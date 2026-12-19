@@ -41,8 +41,17 @@ def timing(tag, scene, i):
         allocated = e["secondary_bytes"][(e["start"] + j) % len(paths)]
         assert 0 <= allocated - 1920 * 1080 * 16 - 40 * mixed < 2**20
         assert 0 < n
+    # A cold probe only needs fresh fallback samples at the requested output.
+    # Amortize the reusable work alone. Charge a full new repair on every frame.
+    refresh = sum(e.get("refresh", []))
+    correction = refresh * (1 - 1 / len(paths))
+    extra = 0
+    if refresh:
+        assert sum(t > 0 for t in e["refresh"]) == 1 and e["refresh"][e["radius"]] > 0
+        a, b, c, n = e["bins"][e["radius"]]
+        extra = (n - a - 2 * b) * (1 - 1 / len(paths))
     return dict(
-        path=mean(paths),
+        path=mean(paths) + correction,
         geometry=mean(e["visibility_seconds"]),
         resolve=o["resolve"],
         post=o["total"] - o["resolve"],
@@ -50,7 +59,7 @@ def timing(tag, scene, i):
         failed=failed,
         cold=rec["wall"] + failed,
         ring=e["packet_bytes"],
-        spp=mean(b[3] for b in e["bins"]) / (1920 * 1080),
+        spp=(mean(b[3] for b in e["bins"]) + extra) / (1920 * 1080),
     )
 
 

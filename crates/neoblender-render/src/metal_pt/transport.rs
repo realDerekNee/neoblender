@@ -50,6 +50,7 @@ pub(crate) struct Trace {
     pub(crate) clips: Vec<serde_json::Value>,
     pub(crate) thirds: Vec<usize>,
     pub(crate) extras: Vec<usize>,
+    pub(crate) refresh: Vec<f64>,
     angles: Buffer,
     pub(crate) visibility_seconds: f64,
     pso: Pso,
@@ -176,6 +177,7 @@ impl Trace {
             clips: Vec::new(),
             thirds: Vec::new(),
             extras: Vec::new(),
+            refresh: Vec::new(),
             angles,
             visibility_seconds: 0.,
             pso,
@@ -202,6 +204,7 @@ impl Trace {
         time: usize,
         count: u32,
         audit: Option<&std::path::Path>,
+        emit: bool,
     ) -> Result<(), String> {
         let [full_w, full_h] = self.size;
         let pixels = full_w as usize * full_h as usize;
@@ -214,6 +217,8 @@ impl Trace {
         let separate = self.classify.is_some();
         let capacity = if self.mode & (1 << 27) != 0 { 3 } else { 2 };
         let diagnostic = pixels / 256 * 304 * 8;
+        let fallback = self.scheme >= 20;
+        self.refresh.push(0.);
         if audit.is_some() {
             // SAFETY: the previous launch has retired. The diagnostic is
             // restricted to 8-aligned sensors and a shared storage queue.
@@ -263,7 +268,19 @@ impl Trace {
                 &self.pso
             };
             let queued = separate && pass >= 2 && !reference;
-            let count = if queued {
+            let native = fallback && queued && b == 2;
+            // A protected pixel can never be a temporal donor. A warm-up
+            // slot needs only its invalid marker; it has no output of its own.
+            if native && !emit {
+                continue;
+            }
+            let count = if native {
+                match self.scheme {
+                    20 => 16,
+                    21 | 23 => 24,
+                    _ => 32,
+                }
+            } else if queued {
                 let scale = if self.mode & (1 << 29) != 0 {
                     [1, 2, 2][b]
                 } else if self.mode & 16384 != 0 {
@@ -312,6 +329,15 @@ impl Trace {
                 let seed = 15401u32.wrapping_add((time as u32).wrapping_mul(7919));
                 let mut params = s.animation_params(cam, None, win, 0, count, count, seed, 0.);
                 params.guide_mode = self.mode;
+                if native {
+                    params.seed = 42u32.wrapping_add((time as u32).wrapping_mul(1009));
+                }
+                if self.scheme == 11 {
+                    params.max_bounce = params.max_bounce.min(2);
+                }
+                if self.scheme == 12 {
+                    params.max_bounce = params.max_bounce.min(3);
+                }
                 if queued {
                     params.sample_start = (capacity * b * pixels) as u32 + start;
                 }
@@ -398,6 +424,9 @@ impl Trace {
             }
             commands.wait_checked()?;
             s.profile_trace(&commands);
+            if native {
+                *self.refresh.last_mut().unwrap() = begin.elapsed().as_secs_f64();
+            }
             if visibility || classify {
                 self.visibility_seconds += begin.elapsed().as_secs_f64();
             }
@@ -419,7 +448,7 @@ impl Trace {
                 }
                 let total: usize = self.bins[..3].iter().sum();
                 self.thirds.push(result[114] as usize);
-                let interleaved = (3..=6).contains(&self.scheme);
+                let interleaved = (3..=12).contains(&self.scheme);
                 let min_occupied = if interleaved { pixels / 2 } else { pixels };
                 let complements = if self.mode & (1 << 25) != 0 {
                     result[3] as usize

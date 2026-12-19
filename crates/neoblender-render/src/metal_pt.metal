@@ -4602,15 +4602,50 @@ kernel void transport_bins(constant Params &P [[buffer(1)]],
             bin=max(bin,third?2u:uint(second));
         }
     }
+    if(F.reserved>=20u){
+        // All four quadrants make the same decision. Probe IDs contain the
+        // first object/material plus a reflected endpoint for polished hits.
+        uint2 center=xy/2u*F.cells+F.cells/2u;
+        uint2 shape=uint2(P.film_w,P.film_h)*(F.cells/2u);
+        uint key=grid[center.y*shape.x+center.x];
+        bool risk=false;
+        int radius=F.reserved==23u?2:(F.reserved==24u?4:3);
+        for(int v=-radius;v<radius;v++)for(int u=-radius;u<radius;u++){
+            uint2 pt=uint2(clamp(int2(center)+int2(u,v),0,int2(shape)-1));
+            uint other=grid[pt.y*shape.x+pt.x];
+            risk|=key!=other;
+        }
+        if(risk){
+            uint q=atomic_fetch_add_explicit(counts+2,1u,memory_order_relaxed);
+            jobs[4u*n+q]=id;
+            // No past or future frame may borrow one of these samples.
+            PathPacket nullp={half4(0),half4(0),half4(0),half4(0,0,0,-4),half4(0,0,0,-1)};
+            ring[id]=nullp;
+            return;
+        }
+        bin=min(bin,1u);
+    }
+    if(F.reserved>=13u && F.reserved<=15u && !mixed && !sharp){
+        if(F.reserved==13u && bin==1u && (sid==0u || sid==3u))bin=0u;
+        if(F.reserved==14u && bin==1u && (sid!=0u))bin=0u;
+        if(F.reserved==15u && bin==1u && ((xy.x^xy.y^P.seed)&1u))bin=0u;
+    }
     // Sample opposing sensor quadrants on alternating frames. A discontinuity
     // in primary IDs keeps the whole pixel, including any mixed quadrant.
-    if(F.reserved>=3u && F.reserved<=6u && !mixed){
+    if(F.reserved>=3u && F.reserved<=12u && !mixed){
         uint2 origin=xy/2u*F.cells+F.cells/2u-1u;
         uint pitch=P.film_w*(F.cells/2u);
         uint index=origin.y*pitch+origin.x;
         uint key=grid[index];
         bool edge=key!=grid[index+1u] || key!=grid[index+pitch] || key!=grid[index+pitch+1u];
         bool keep=edge || (sharp && F.reserved!=6u);
+        if(F.reserved>=7u){
+            // Separate a low-cost single sample from a doubled, narrow-lobe sample.
+            if(F.reserved==7u){keep=true;bin=0;}
+            else if(F.reserved==8u){keep=true;if(bin<2u && !sharp && !edge)bin=0;}
+            else if(F.reserved==10u){keep|=bin==2u;}
+            else keep|=bin>0u;
+        }
         if(!keep && ((xy.x^xy.y^P.seed)&1u)){
             // An invalid normal is a hole, distinct from a real black sample.
             PathPacket empty={half4(0),half4(0),half4(0),half4(0,0,0,-3),half4(0,0,0,-1)};
@@ -4640,7 +4675,7 @@ kernel void transport_bins(constant Params &P [[buffer(1)]],
         }
     }
     if(mixed){
-        uint k=sharp?2u:1u;
+        uint k=(sharp && F.reserved<20u)?2u:1u;
         if(apportion)k=min(k,uint(l.fraction<.75f)+uint(l.fraction<.5f));
         uint b=atomic_fetch_add_explicit(counts+k,1u,memory_order_relaxed);
         jobs[k*capacity*n+b]=id|0x80000000u;
@@ -4741,6 +4776,25 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
     bool glass=false, follow=false;
     uint2 native=xy/2u;
     uint stratum=(xy.x&1u)+2u*(xy.y&1u);
+    if(F.reserved>=20u && P.sample_count>=16u){
+        // Deterministic current-frame Sobol paths with the production film
+        // filter. Partition by index, without conditioning on a grid cell.
+        for(uint k=0;k<P.sample_count;k++){
+            Sampler s=sampler_new(native.x,native.y,P.seed,k*4u+stratum);
+            float4 uc=next4(s,sobol_t);
+            float2 delta=float2(filter_offset(ftab,uc.x),filter_offset(ftab,uc.y));
+            float3 dir=film_beam(P,(float2(native)+.5f+delta)/(.5f*film_size(P)));
+            PathState st;
+            path_init(st,eye,dir);
+            while(path_step(A,c,st,s)){}
+            surface+=st.L;alb+=st.albedo;nrm+=st.normal;
+        }
+        float norm=1.f/float(P.sample_count);
+        PathPacket exact={half4(path_rgb(surface*norm),0.h),half4(0),half4(path_rgb(alb*norm),0.h),
+                          half4(path_rgb(nrm*norm),-4.h),half4(0,0,0,-1)};
+        packets[xy.y*P.film_w+xy.x]=exact;
+        return;
+    }
     bool sensor=(P.guide_mode&16u)!=0u;
     float2 native_size=.5f*film_size(P);
     bool cells=P.guide_mode&1024u;

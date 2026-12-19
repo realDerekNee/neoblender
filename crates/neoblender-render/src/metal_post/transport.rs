@@ -75,6 +75,20 @@ impl Options {
             "paired" => 4,
             "cross" => 5,
             "single" => 6,
+            "fullone" => 7,
+            "edge" => 8,
+            "lobe" => 9,
+            "bend" => 10,
+            "shell" => 11,
+            "quiet" => 12,
+            "trim" => 13,
+            "brass" => 14,
+            "polish" => 15,
+            "native64" => 20,
+            "native96" => 21,
+            "native128" => 22,
+            "inset96" => 23,
+            "wide128" => 24,
             _ => 0,
         };
         let mode = match mode {
@@ -97,7 +111,9 @@ impl Options {
             "broad" => OPTICAL | DIRECTIONAL | RELAXED,
             "rays2" => OPTICAL | DIRECTIONAL | COARSE,
             "contact" => JOINED,
-            "cap2" | "diagonal" | "paired" | "cross" | "single" => (SPARSE & !FINE) | TWO_PATHS,
+            "cap2" | "diagonal" | "paired" | "cross" | "single" | "fullone" | "edge" | "lobe" | "bend" | "shell"
+            | "quiet" | "trim" | "brass" | "polish" => (SPARSE & !FINE) | TWO_PATHS,
+            "native64" | "native96" | "native128" | "inset96" | "wide128" => (SPARSE & !FINE) | TWO_PATHS,
             "multi" | "audit" => SPARSE | THIRD_LAYER,
             "response" => SPARSE | THIRD_LAYER | MATERIAL_RESPONSE,
             "tangent" => SPARSE | CLIP_TRIANGLE | LOCAL_TANGENT,
@@ -307,6 +323,7 @@ pub fn render(
     let mut outputs = Vec::new();
     let mut nn_ms = 0.;
     let setup = clock.elapsed().as_secs_f64();
+    let requested = span.clone();
     for i in span {
         let range = taps(i, frames.len(), radius);
         while next < range.end {
@@ -334,6 +351,7 @@ pub fn render(
                 next,
                 samples / 4,
                 diagnostics.as_deref().filter(|_| next == i),
+                requested.contains(&next),
             )?;
             times.push(t.elapsed().as_secs_f64());
             geometry.push(trace.visibility_seconds);
@@ -448,7 +466,7 @@ pub fn render(
     *stats = renderer.stats;
     eprintln!(
         "transport {}",
-        serde_json::json!({"start":first,"radius":radius,"setup":setup,"bins":distribution,"visibility_seconds":geometry,"path_seconds":times,"outputs":outputs,"clips":trace.clips,"thirds":trace.thirds,"extras":trace.extras,"scratch_bytes":trace.scratch_bytes(),"packet_bytes":trace.retained_bytes(),"primary_bytes":trace.ring.length(),"secondary_bytes":trace.tails.iter().map(|t| t.as_ref().map_or(0,|v| v.length())).collect::<Vec<_>>(),"motion":motion})
+        serde_json::json!({"start":first,"radius":radius,"setup":setup,"bins":distribution,"visibility_seconds":geometry,"path_seconds":times,"outputs":outputs,"clips":trace.clips,"thirds":trace.thirds,"extras":trace.extras,"refresh":trace.refresh,"scratch_bytes":trace.scratch_bytes(),"packet_bytes":trace.retained_bytes(),"primary_bytes":trace.ring.length(),"secondary_bytes":trace.tails.iter().map(|t| t.as_ref().map_or(0,|v| v.length())).collect::<Vec<_>>(),"motion":motion})
     );
     Ok(())
 }
