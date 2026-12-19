@@ -1,0 +1,13 @@
+scene,setting,cap,seam,rms16,gradient_p99,gradient_peak
+phone_dark,original,144,384,0.1789,1.0,2.0
+phone_dark,original,144,896,0.1921,1.0,1.0
+phone_dark,early,144,384,0.1789,1.0,2.0
+phone_dark,early,144,896,0.1921,1.0,1.0
+perfume_glass,original,144,384,0.0968,1.0,4.0
+perfume_glass,original,144,896,0.0828,0.0,6.0
+perfume_glass,early,144,384,0.0968,1.0,4.0
+perfume_glass,early,144,896,0.0828,0.0,6.0
+speaker_light,original,144,256,0.3523,1.0,2.0
+speaker_light,original,144,1024,0.3488,1.0,2.0
+speaker_light,early,144,256,0.3523,1.0,2.0
+speaker_light,early,144,1024,0.3488,1.0,2.0

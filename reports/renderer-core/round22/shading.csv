@@ -1,0 +1,7 @@
+scene,variant,camera_queues_ms,intersect_ms,shade_ms,shadow_ms,raw_changed_px,raw_max,final_changed_px,final_max
+phone_dark,packed,7.1,5.86,22.52,3.94,0,0,0,0
+phone_dark,fixed,7.08,5.97,15.19,3.94,0,0,2052,1
+perfume_glass,packed,7.37,8.6,33.06,3.16,0,0,0,0
+perfume_glass,fixed,7.37,8.62,24.3,3.11,0,0,0,0
+speaker_light,packed,7.05,8.28,46.4,6.42,0,0,0,0
+speaker_light,fixed,7.28,8.17,29.48,6.35,0,0,0,0

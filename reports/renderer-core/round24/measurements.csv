@@ -1,0 +1,7 @@
+scene,engine,setting,spp,ms,trace_ms,denoise_ms,denoiser,psnr,ssim,edge_db,outliers,passed
+phone_dark,prototype,original,144,139.032,93.01,40.673,oidn-quality-metal,50.46774,0.9986904,41.00669,65,True
+phone_dark,prototype,early,144,140.227,93.547,40.8,oidn-quality-metal,50.46859,0.9986908,41.00736,65,True
+perfume_glass,prototype,original,144,604.779,531.868,67.337,oidn-quality-metal,38.69908,0.9888703,28.72449,5494,True
+perfume_glass,prototype,early,144,595.487,521.111,67.992,oidn-quality-metal,38.69908,0.9888703,28.72449,5494,True
+speaker_light,prototype,original,144,330.673,272.798,54.605,oidn-quality-metal,52.56812,0.9966056,46.74569,0,True
+speaker_light,prototype,early,144,338.775,281.253,53.763,oidn-quality-metal,52.56812,0.9966056,46.74569,0,True

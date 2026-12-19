@@ -1,0 +1,10 @@
+group,acquired_local,discarded,retries,calls
+perfume_glass_full,2026-12-19T07:29:37,0,0,4
+perfume_glass_roi4,2026-12-19T07:28:37,0,0,4
+perfume_glass_roi8,2026-12-19T07:28:26,0,0,4
+phone_dark_full,2026-12-19T07:29:33,0,0,4
+phone_dark_roi4,2026-12-19T07:28:36,0,0,4
+phone_dark_roi8,2026-12-19T07:27:56,0,0,4
+speaker_light_full,2026-12-19T07:30:05,0,0,4
+speaker_light_roi4,2026-12-19T07:28:40,0,0,4
+speaker_light_roi8,2026-12-19T07:28:29,0,0,4
