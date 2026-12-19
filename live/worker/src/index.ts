@@ -3,7 +3,9 @@
 //   /            the scripted two-agent build (replay)
 //   /real        the real Claude Code + Codex build, as a time-lapse
 //   /r/<id>      a live room: anyone with the link can watch; nobody can type into it
-//   POST /rooms  a new room → { id, view, up }; `up` (with its key) is for the agent's local relay only
+//   POST /rooms  a new room → { id, view, up }; rate-limited per IP, and once the ROOM_CREATE_KEY secret is set,
+//                needs `Authorization: Bearer <it>` (our relays hold it). `up` (with the room's own key) is for
+//                that relay only.
 //
 //   agent's computer:  neoblender ──localhost──▶ relay ──one WebSocket (up, with key)──▶ Room ──▶ every viewer
 //
@@ -14,6 +16,16 @@
 export interface Env {
   ASSETS: Fetcher;
   ROOM: DurableObjectNamespace;
+  ROOM_LIMIT: { limit(o: { key: string }): Promise<{ success: boolean }> };
+  GATE: DurableObjectNamespace;
+  ROOM_CREATE_KEY?: string; // `wrangler secret put ROOM_CREATE_KEY`
+}
+
+/** Equal without leaking where they differ (both hashed first, so lengths never matter). */
+async function same(a: string, b: string) {
+  const h = async (x: string) => crypto.subtle.digest("SHA-256", new TextEncoder().encode(x));
+  const [x, y] = await Promise.all([h(a), h(b)]);
+  return (crypto.subtle as SubtleCrypto & { timingSafeEqual(a: ArrayBuffer, b: ArrayBuffer): boolean }).timingSafeEqual(x, y);
 }
 
 const ID = /^[A-Za-z0-9]{12,40}$/;
@@ -32,6 +44,19 @@ export default {
     const p = url.pathname;
     if (p === "/real" || p === "/real/") return Response.redirect(`${url.origin}/?rec=/recordings/real.nbl&lapse=1`, 302);
     if (p === "/rooms" && req.method === "POST") {
+      // Only our relays open rooms: a per-IP limit first (it also slows guessing), then the shared key.
+      const ip = req.headers.get("CF-Connecting-IP") ?? "unknown";
+      if (!(await env.ROOM_LIMIT.limit({ key: ip })).success) return new Response("too many rooms, try again in a minute", { status: 429 });
+      // The edge limiter above is loose (counted per location); these are exact: per IP, and for the whole site.
+      for (const [name, max, ms] of [[`ip:${ip}`, 10, 10 * 60_000], ["all", 300, 24 * 3600_000]] as const) {
+        const g = (await (await env.GATE.get(env.GATE.idFromName(name)).fetch("https://gate/", { method: "POST", body: JSON.stringify({ max, ms }) })).json()) as { ok: boolean; retry: number };
+        if (!g.ok) return new Response(`too many rooms, try again in ${g.retry} s`, { status: 429, headers: { "Retry-After": String(g.retry) } });
+      }
+      // Once the share key is set (`wrangler secret put ROOM_CREATE_KEY`), opening a room requires it.
+      if (env.ROOM_CREATE_KEY) {
+        const given = (req.headers.get("Authorization") ?? "").replace(/^Bearer\s+/i, "");
+        if (!given || !(await same(given, env.ROOM_CREATE_KEY))) return new Response("opening a room needs the share key", { status: 401 });
+      }
       const id = token(16), key = token(32);
       const r = await env.ROOM.get(env.ROOM.idFromName(id)).fetch("https://room/init", { method: "POST", body: key });
       if (!r.ok) return new Response("could not open a room", { status: 500 });
@@ -155,5 +180,19 @@ async function kindOf(m: ArrayBuffer): Promise<string | undefined> {
     return JSON.parse(dec.decode(raw)).kind;
   } catch {
     return undefined;
+  }
+}
+
+/** An exact sliding-window counter: { max, ms } → ok, or how many seconds until one more is allowed. */
+export class Gate {
+  constructor(private state: DurableObjectState) {}
+  async fetch(req: Request): Promise<Response> {
+    const { max, ms } = (await req.json()) as { max: number; ms: number };
+    const now = Date.now();
+    const times = ((await this.state.storage.get<number[]>("t")) ?? []).filter((t) => now - t < ms);
+    if (times.length >= max) return Response.json({ ok: false, retry: Math.max(1, Math.ceil((ms - (now - times[0])) / 1000)) });
+    times.push(now);
+    await this.state.storage.put("t", times);
+    return Response.json({ ok: true, retry: 0 });
   }
 }

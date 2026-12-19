@@ -8,7 +8,8 @@
 //   RECORD=recordings/x.nbl bun relay.ts   also append every frame to a recording (replayable offline)
 //   NB_HTTP=http://127.0.0.1:8765          forward viewers' own edits to a NeoBlender HTTP worker
 //   UPSTREAM=ws://host/rooms/<id>/up       also forward every frame to a room (the hosted fan-out for remote viewers)
-//   SHARE=https://neoblender.flowith.io    open a room there and stream to it (prints the link anyone can watch)
+//   SHARE=https://neoblender.flowith.io    open a room there and stream to it (prints the link anyone can watch);
+//                                          with the share key in NEOBLENDER_SHARE_KEY once the site requires one
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, normalize } from "node:path";
 import type { ServerWebSocket } from "bun";
@@ -20,8 +21,10 @@ const NB_HTTP = process.env.NB_HTTP;
 // SHARE=https://neoblender.flowith.io: open a room there and stream this session to it; prints the link to watch.
 let UPSTREAM = process.env.UPSTREAM;
 if (process.env.SHARE) {
-  const r = await fetch(`${process.env.SHARE.replace(/\/$/, "")}/rooms`, { method: "POST" });
-  if (!r.ok) throw new Error(`could not open a room: ${r.status}`);
+  // Opening a room takes the share key when the site requires one: NEOBLENDER_SHARE_KEY.
+  const shareKey = process.env.NEOBLENDER_SHARE_KEY ?? "";
+  const r = await fetch(`${process.env.SHARE.replace(/\/$/, "")}/rooms`, { method: "POST", headers: shareKey ? { Authorization: `Bearer ${shareKey}` } : {} });
+  if (!r.ok) throw new Error(`could not open a room: ${r.status} ${await r.text()}`);
   const room = (await r.json()) as { id: string; view: string; up: string };
   UPSTREAM = room.up;
   console.log(`watch: ${room.view}`);
