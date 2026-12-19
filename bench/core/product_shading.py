@@ -1,6 +1,7 @@
 """Cost and convergence on independent single images. All production jobs use quiet.main."""
 
 import sys
+
 from product_focus import sample
 from product_score import compare, root
 from products import render, scenes
@@ -11,7 +12,7 @@ def measure(scene, name, fixed, profile=False):
     stage = "round22"
     if (root / stage / f"{scene}_{label}.jsonl").exists():
         return
-    opts = dict(NB_CORE_LOBES=int(fixed), NB_WAVEFRONT=1)
+    opts = {"NB_CORE_LOBES": int(fixed), "NB_WAVEFRONT": 1}
     if profile:
         render(stage, "v22", scene, label, 8, 4, NB_DEBUG=1, NB_PROFILE_PASSES=1, raw=True, **opts)
     else:
@@ -22,7 +23,7 @@ if __name__ == "__main__":
     if sys.argv[2] == "run":
         for profile in (False, True):
             for i, scene in enumerate(scenes):
-                for fixed in ((True, False) if i % 2 == 0 else (False, True)):
+                for fixed in (True, False) if i % 2 == 0 else (False, True):
                     measure(scene, "fixed" if fixed else "packed", fixed, profile)
     else:
         compare("round22", {s: ["fixed", "packed"] for s in scenes}, "材质分量固定索引   /   同采样对照")
