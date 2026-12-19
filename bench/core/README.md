@@ -188,9 +188,11 @@ python3 bench/core/diffuse.py "$out" score
 
 ## 统一物理验收和计时
 
+**Mac mini 排队**　所有内核测量和质量探针共用 `quiet.lease`。每次释放公共 GPU 锁后，整条内核线至少让出 30 秒。预检中止、弃样和另起进程也计入。冷却期间不占用公共锁。与公共锁同目录的 `.renderer-core-gpu-bench.lock.turn` 仅供内核线使用，记录单调时钟的取得和释放纳秒、释放时的系统时间纳秒及 PID。重新排队时先做进程检查。测试使用临时目录里的独立锁。
+
 先运行物理审查线 `44e679e` 的统一脚本。物理档在启动新进程前设置 `NB_PHYSICS_REFERENCE=1`，关闭间接钳制和光泽过滤，光泽反弹上限随总深度变为 12，启用互易材质和镜面灯端采样。默认产品档维持钳制 10、过滤 1 和光泽反弹 4。`NB_PHYSICS_UNCLAMPED=1` 只关钳制，供配对计量。物理档的灯端提议可用 `NB_PHYSICS_CONNECT=0` 单独关闭。
 
-在此 Mac 的内核工作树执行。需要已获取的两条 Git 历史、离线 Cargo 依赖、Metal、OIDN、Blender 和 `.core-env/bin/python` 中的 Python 3.12+、NumPy 与 SciPy。工具在 `.audit/tools-r2` 展开，使用测试 SHA 的已提交源码。只替换锁启动器，沿用本机进程预检、共享锁和抢占检查。每个完整提交首次执行会创建新目录。重复评分不渲染。
+在此 Mac 的内核工作树执行。需要已获取的两条 Git 历史、离线 Cargo 依赖、Metal、OIDN、Blender 和 `.core-env/bin/python` 中的 Python 3.12+、NumPy 与 SciPy。工具在 `.audit/tools-r2` 展开，使用测试 SHA 的已提交源码。只替换锁启动器，沿用本机进程预检、共享锁和抢占检查。每个完整提交首次执行会创建新目录。重复评分不渲染。第二个可选参数为包含完整 `cycles/` 的旧验收目录，传递给官方 `--cycles-from` 核对设置再复用。
 
 ```sh
 rev=$(git rev-parse HEAD)

@@ -13,6 +13,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 
 LOCK = Path(os.getenv("NB_BENCH_LOCK", "../../.gpu-bench.lock")).resolve()
+COOLDOWN_NS = 30_000_000_000
 ALLOWED = {
     "gpu_bench",
     "core_bench",
@@ -143,9 +144,53 @@ def prepared_pid():
 
 @contextmanager
 def lease(file=None):
+    """Reserve the renderer-core turn, then acquire the actual shared GPU lease.
+
+    All drivers, including independent subprocesses of the physics audit,
+    share the same sidecar. No other line needs to read or lock it.
+    """
+    path = LOCK.with_name(".renderer-core-" + LOCK.name.lstrip(".") + ".turn")
+    with path.open("a+b") as turn:
+        try:
+            fcntl.flock(turn, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield None
+            return
+        turn.seek(0)
+        previous = turn.readlines()
+        now = time.monotonic_ns()
+        if previous:
+            last = previous[-1].split()
+            # An interrupted writer or machine restart cannot certify that
+            # the previous owner has already waited 30 seconds.
+            if len(last) != 4 or not all(x.isdigit() for x in last) or int(last[1]) > now:
+                turn.write(f"\n0 {now} {time.time_ns()} 0\n".encode())
+                yield None
+                return
+            if now - int(last[1]) < COOLDOWN_NS:
+                yield None
+                return
+        acquired = None
+        try:
+            with _publish(file) as held:
+                if held is not None:
+                    acquired = time.monotonic_ns()
+                    turn.write(b"active\n")
+                    turn.flush()
+                yield held
+        finally:
+            # _publish has already removed our public PID. Record every
+            # release, including an aborted preflight or discarded render.
+            if acquired is not None:
+                turn.write(f"{acquired} {time.monotonic_ns()} {time.time_ns()} {os.getpid()}\n".encode())
+                turn.flush()
+
+
+@contextmanager
+def _publish(file=None):
     """Publish the locked PID atomically. A waiter can reuse its private file between attempts."""
     if file is None:
-        with prepared_pid() as candidate, lease(candidate) as holder:
+        with prepared_pid() as candidate, _publish(candidate) as holder:
             yield holder
         return
     pid = str(os.getpid())

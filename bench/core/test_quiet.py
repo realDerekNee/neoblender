@@ -14,17 +14,62 @@ import quiet
 
 class LeaseTest(unittest.TestCase):
     def test_waiter_prepares_off_lock_and_can_retry_after_handoff(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(quiet, "LOCK", Path(tmp) / "test.lock"):
+        with (
+            tempfile.TemporaryDirectory(dir=".") as tmp,
+            patch.object(quiet, "LOCK", Path(tmp) / "test.lock"),
+            patch.object(quiet.time, "monotonic_ns", return_value=1_000_000_000) as clock,
+        ):
             with quiet.prepared_pid() as candidate:
                 self.assertFalse(quiet.LOCK.exists())
                 with quiet.lease() as existing:
                     with quiet.lease(candidate) as second:
                         self.assertIsNone(second)
                     self.assertTrue(quiet.owns(existing))
+                self.assertFalse(quiet.LOCK.exists())
+                clock.return_value = 30_999_999_999
+                with quiet.lease(candidate) as early:
+                    self.assertIsNone(early)
+                    self.assertFalse(quiet.LOCK.exists())
+                clock.return_value = 31_000_000_000
                 with quiet.lease(candidate) as acquired:
                     self.assertTrue(quiet.owns(acquired))
                 self.assertFalse(quiet.LOCK.exists())
             self.assertFalse(Path(candidate.name).exists())
+
+    def test_aborted_jobs_cool_down_and_foreign_work_can_run_during_the_pause(self):
+        with (
+            tempfile.TemporaryDirectory(dir=".") as tmp,
+            patch.object(quiet, "LOCK", Path(tmp) / "test.lock"),
+            patch.object(quiet.time, "monotonic_ns", return_value=1_000_000_000) as clock,
+        ):
+            with self.assertRaises(InterruptedError), quiet.lease() as held:
+                self.assertTrue(quiet.owns(held))
+                clock.return_value = 26_000_000_000
+                raise InterruptedError()
+            self.assertFalse(quiet.LOCK.exists())
+            with quiet._publish() as foreign:
+                self.assertTrue(quiet.owns(foreign))
+                with quiet.lease() as early:
+                    self.assertIsNone(early)
+            clock.return_value = 55_999_999_999
+            with patch.object(quiet, "_publish", side_effect=AssertionError), quiet.lease() as early:
+                self.assertIsNone(early)
+            clock.return_value += 1
+            with quiet.lease() as next_job:
+                self.assertTrue(quiet.owns(next_job))
+
+    def test_new_process_respects_same_release(self):
+        import subprocess
+        import sys
+        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.object(quiet, "LOCK", Path(tmp).resolve() / "test.lock"):
+            with quiet.lease() as holder:
+                self.assertTrue(quiet.owns(holder))
+            subprocess.run(
+                [sys.executable, "-c", "import quiet\nwith quiet.lease() as h: assert h is None and not quiet.LOCK.exists()"],
+                cwd=Path(__file__).resolve().parent,
+                env=dict(os.environ, NB_BENCH_LOCK=str(quiet.LOCK)),
+                check=True,
+            )
 
     def test_flock_and_shlock_interop(self):
         with (
