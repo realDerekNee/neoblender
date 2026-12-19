@@ -1,0 +1,6 @@
+7 parts, 7 materials, 0 warnings []
+loaded in 0.037s, camera [-0.9, -2.68, 0.92] -> [0.85, -2.58, 0.66], target [0.0, -0.4, 0.44]
+
+thread 'main' (32690272) panicked at crates/neoblender-cli/examples/film.rs:279:14:
+called `Result::unwrap()` on an `Err` value: "diagnostic and interleaved modes need 4 strata and dimensions divisible by 8"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
