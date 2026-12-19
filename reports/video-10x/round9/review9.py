@@ -95,7 +95,8 @@ def export(tag):
     status = "通过画质验收" if ok else "画质未通过"
     if shot == "pavilion":
         status = "开头被遮挡，仅作诊断"
-    path = p / (shot + "-comparison.mp4")
+    stem = tag if tag == "burst4" else shot
+    path = p / (stem + "-comparison.mp4")
     if recovery:
         data = read("queue1b-video.json")
         assert [x["first"] for x in data["attempts"]] == [0, 31]
@@ -116,7 +117,7 @@ def export(tag):
                 continue
             ff.stdin.write(card.tobytes())
             if i in ((16, 201) if shot == "flight" else (103, 229)):
-                card.save(p / f"{shot}-F{i:03}.png")
+                card.save(p / f"{stem}-F{i:03}.png")
     assert ff.returncode == 0 and i == 239
     print(path.name, path.stat().st_size, flush=True)
 
