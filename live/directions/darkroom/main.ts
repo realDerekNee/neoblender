@@ -1,7 +1,7 @@
 // Direction A · Darkroom. The agent's attention is a beam of light: each part is traced in light, then
 // develops into steel, gold and sapphire under the spot, and the camera works like a watch commercial.
 import * as THREE from "three";
-import { direct, typeInto, dsl, opLine, titleOf, sayOf, focusOf, lookedAt, lookPoint, isPhoto } from "../../client/director";
+import { direct, typeInto, dsl, esc, opLine, titleOf, sayOf, focusOf, lookedAt, lookPoint, isPhoto } from "../../client/director";
 import { Mark, AGENTS } from "./marks";
 import type { Look } from "../../client/theatre";
 import type { Step } from "../../client/live";
@@ -45,12 +45,17 @@ const dark: Look = {
 const light: Look = {
   ...dark,
   name: "whiteroom",
-  tone: "neutral",
+  // The same tone mapping as the dark look and the engine's own pictures (AgX), so a material reads as the
+  // same colour everywhere (Neutral kept a pale green enamel bright mint against the render's grey-green).
+  // AgX would grey the white page, so the background is lifted to map back to the same pale page.
+  bgGain: 3.1,
   framePad: 1.35,
   frame: "subject",
   closeMin: 0.7,
   elev: { whole: 0.3, close: 0.42 },
-  base: { color: "#e2ded7", roughness: 0.3 }, // a pale stone in the white room; the photo keeps the real black one
+  // A pale stone in the white room (the photo keeps the real black one). Not a material colour, so it keeps its
+  // own light: as pale as it was before the look moved to AgX.
+  base: { color: "#e2ded7", roughness: 0.3, env: 3.5 },
   bg: 0xf3f2ef,
   env: "paper",
   envIntensity: 0.9,
@@ -58,7 +63,9 @@ const light: Look = {
   key: { color: 0xffffff, intensity: 1.6, spot: true },
   shadow: 0.45,
   pool: undefined,
-  envDielectric: 1.5, // the image light got darker for the steel's sake; the leather and dial keep their brightness
+  // Paint, enamel, leather: the lit side close to the material's own colour (measured: a pale green enamel
+  // renders at its base colour, not a washed-out mint; a tan strap stays tan). 1.5 pushed them past it.
+  envDielectric: 0.7,
   metalRoughness: 1,
   bloom: null, // on white, bloom turned the key's glint into a white haze
   develop: {
@@ -146,7 +153,9 @@ const app = direct($("c") as HTMLCanvasElement, { light, dark }, {
     }
     if (at) {
       const held = app.view.hold !== null || new URLSearchParams(location.search).has("step");
-      sp.op(at, performance.now(), held || lp ? 1e9 : 900);
+      // A look (a measurement, an inspected part) stays on its point until the next call.
+      const look = lp !== null || lookedAt(h).length > 0;
+      sp.op(at, performance.now(), held || look ? 1e9 : 900);
       if (held) for (const [a, o] of marks) if (a !== step.agent) o.busyUntil = 0;
       const sub = app.view.subjectBox;
       for (const o of marks.values()) if (!sub.isEmpty()) o.anchor.copy(sub.getCenter(new THREE.Vector3()).setY(sub.max.y));
@@ -157,7 +166,7 @@ const app = direct($("c") as HTMLCanvasElement, { light, dark }, {
       // Only a finished picture (path trace, Cycles, EEVEE) develops on screen; the engine's viewport previews
       // (grids, axes, CAM/QUAD labels) are the agent's own glances and stay off stage.
       if (step.call.imageUrl && isPhoto(h)) develop(step);
-    } else photo.classList.remove("on");
+    } else showPhoto(false);
   },
   onCheck(kind, a, b, text) {
     check = { a, b, text: kind === "fail" ? `${a} inside ${b}` : text, ok: kind === "pass", t0: performance.now() };
@@ -166,7 +175,7 @@ const app = direct($("c") as HTMLCanvasElement, { light, dark }, {
     $("time").innerHTML = "";
     check = null;
     calls = [];
-    photo.classList.remove("on");
+    showPhoto(false);
   },
 }, "dark", { rec: "../../recordings/duo.nbl" });
 
@@ -209,15 +218,38 @@ function caption(agent: string, no: string, what: string, text: string) {
   if ($("t").dataset.text !== text) (typeInto($("t"), text), ($("t").dataset.text = text));
 }
 
+// The photo replaces the live scene, so the scene's marks and tags step back (they point into the 3D view, not
+// the picture); who made it is credited on the picture's own line instead.
+function showPhoto(on: boolean) {
+  photo.classList.toggle("on", on);
+  document.documentElement.classList.toggle("photo-on", on);
+}
+const photoImg = photo.querySelector("img") as HTMLImageElement;
+// Tall screens show the whole picture as a band across the middle: its line sits right above the band.
+function placePhotoLine() {
+  const pm = $("pm");
+  const W = photo.clientWidth, H = photo.clientHeight;
+  const bandH = photoImg.naturalWidth ? (W * photoImg.naturalHeight) / photoImg.naturalWidth : H;
+  const band = W / H < 0.8 && bandH < H;
+  document.documentElement.classList.toggle("photo-band", band);
+  pm.style.top = band ? `${Math.max(86, (H - bandH) / 2 - pm.offsetHeight - 10)}px` : "";
+}
+photoImg.addEventListener("load", placePhotoLine);
+addEventListener("resize", placePhotoLine);
 function develop(step: Step) {
-  (photo.querySelector("img") as HTMLImageElement).src = step.call.imageUrl!;
+  photoImg.src = step.call.imageUrl!;
   const h = step.call.h;
   const a = h.args ?? {};
   const how = a.mode === "cycles" ? "Cycles" : a.mode === "eevee" ? "EEVEE" : "Path traced";
-  $("pm").textContent = [how, a.width && a.height ? `${a.width}×${a.height}` : "", a.samples ? `${a.samples} spp` : "", h.t_call ? `${((h.t_emit - h.t_call) / 1000).toFixed(1)} s` : ""].filter(Boolean).join(" · ");
-  setTimeout(() => photo.classList.add("on"), 400);
+  const facts = [how, a.width && a.height ? `${a.width}×${a.height}` : "", a.samples ? `${a.samples} spp` : ""];
+  const took = h.t_call ? `<span class="tm"> · ${((h.t_emit - h.t_call) / 1000).toFixed(1)} s</span>` : ""; // dropped on narrow screens
+  const by = AGENTS[step.agent];
+  $("pm").innerHTML =
+    (by ? `<span class="by"><span class="gl" style="color:${css(step.agent)}">${by.glyph}</span>${esc(by.name)}</span> · ` : "") + esc(facts.filter(Boolean).join(" · ")) + took;
+  placePhotoLine();
+  setTimeout(() => showPhoto(true), 400);
 }
-photo.onclick = () => photo.classList.remove("on");
+photo.onclick = () => showPhoto(false);
 $("theme").onclick = () => {
   app.setTheme(app.theme === "dark" ? "light" : "dark");
   for (const sp of marks.values()) sp.setTheme(app.theme);

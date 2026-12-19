@@ -64,6 +64,21 @@ header b { color: var(--ink); font-weight: 600; letter-spacing: .02em; text-tran
 .photo img { width: 100%; height: 100%; object-fit: cover; filter: brightness(.2) contrast(1.4) blur(6px); transition: filter 3.2s cubic-bezier(.2,.7,.2,1); }
 .photo.on img { filter: none; }
 .photo .m { position: absolute; left: 34px; top: 64px; font: 500 11px var(--mono); letter-spacing: .12em; color: rgba(255,255,255,.6); text-transform: uppercase; }
+.photo .m .by { text-transform: none; letter-spacing: .02em; color: rgba(255,255,255,.85); font: 600 12px var(--f); }
+.photo .m .by .gl { display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -2px; }
+.photo .m .by .gl svg { width: 100%; height: 100%; display: block; }
+.photo-on #tags { opacity: 0; transition: opacity .6s; }
+/* A full-bleed photo: the words over it turn light, with a soft shade at the top and bottom edges (in either
+   theme; the page's own ink would vanish into a dark render). A photo shown as a band (tall screens): the
+   words stay on the page, in its ink. */
+.photo-on:not(.photo-band) { --ink: #f4f1ec; --ink2: rgba(244,241,236,.62); --ink3: rgba(244,241,236,.32); --warm: #ffcf9e; }
+.photo::after { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .6s;
+  background: linear-gradient(to bottom, rgba(0,0,0,.42), rgba(0,0,0,0) 30%, rgba(0,0,0,0) 62%, rgba(0,0,0,.48)); }
+.photo-on:not(.photo-band) .photo::after { opacity: 1; }
+.photo-band .photo .m { color: var(--ink2); letter-spacing: .02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+[data-theme="light"].photo-on:not(.photo-band) .cap { top: auto; bottom: 44px; } /* over the photo: as in the dark look */
+.photo-band .photo .m .by { color: var(--ink); }
+@media (max-width: 640px) { .photo .m .tm { display: none; } }
 /* Tall screens: the whole picture across the width, not a crop of its middle. */
 @media (max-aspect-ratio: 4/5) { .photo img { object-fit: contain; } }
 

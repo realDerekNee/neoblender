@@ -244,7 +244,8 @@ export function lookedAt(h: Header): string[] {
 }
 
 /** Where a measurement was taken, in the engine's coordinates: the contact point, the middle of the two
- *  closest points, or a ray's hit (all printed in the answer). The agent's cursor points there. */
+ *  closest points, a ray's hit, or the top of one part's bounds (all printed in the answer). The agent's
+ *  cursor points there. */
 export function lookPoint(h: Header): [number, number, number] | null {
   if (!isObserve(h) || h.args?.mode !== "measure") return null;
   const t = h.text ?? "";
@@ -255,7 +256,14 @@ export function lookPoint(h: Header): [number, number, number] | null {
     return [(v[0] + v[3]) / 2, (v[1] + v[4]) / 2, (v[2] + v[5]) / 2];
   }
   const one = new RegExp(String.raw`(?:\bat|\bpoint) ${P}`).exec(t);
-  return one ? [Number(one[1]), Number(one[2]), Number(one[3])] : null;
+  if (one) return [Number(one[1]), Number(one[2]), Number(one[3])];
+  // One part's bounds: the middle of its top (engine Z is up).
+  const b = new RegExp(String.raw`BOUNDS\[[^\]]*\]: min ${P} max ${P}`).exec(t);
+  if (b) {
+    const v = b.slice(1).map(Number);
+    return [(v[0] + v[3]) / 2, (v[1] + v[4]) / 2, v[5]];
+  }
+  return null;
 }
 
 /** What a call does, in a few words, for the caption when the agent's own words are not streamed. */

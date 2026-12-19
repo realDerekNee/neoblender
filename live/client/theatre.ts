@@ -18,6 +18,7 @@ type Mat = SceneMsg["materials"][string] & { ccr?: number; an?: number; th?: num
 export type Look = {
   name: string;
   bg: number; // clear colour
+  bgGain?: number; // the clear colour is lifted by this (linear) before tone mapping, so a pale page stays pale
   env: "studio" | "darkroom" | "paper";
   envIntensity: number;
   exposure: number;
@@ -50,7 +51,7 @@ export type Look = {
   overviewAfter?: number; // ms of quiet before the camera pulls back to everything (hero looks)
   settle?: number; // hero looks: between steps the camera rests this close (share of the hero's radius); overview uses overviewR
   overviewR?: number;
-  base?: { color: string; roughness: number }; // light looks: lift a dark base so the subject reads (the photo keeps the real one)
+  base?: { color: string; roughness: number; env?: number }; // light looks: lift a dark base so the subject reads (the photo keeps the real one); env: its image light
   portraitPad?: number; // tall screens (phones): framePad times this
   portraitR?: number; // hero looks on phones: frame this share of the hero's radius, always the whole head
   closeMax?: number; // hero looks: an operation frames at most this share of the hero
@@ -199,6 +200,10 @@ export class Theatre {
     this.ground.material.depthWrite = false;
     this.pool.renderOrder = 1;
     this.ground.renderOrder = 2;
+    // Neither is a surface the eye sees: ambient occlusion read them as a floor and darkened it under anything
+    // overhanging (on the light page, a grey patch floating under a lamp shade, a streak beside its arm).
+    this.ground.userData.noPost = true;
+    this.pool.userData.noPost = true;
 
     const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
     this.composer = new EffectComposer(this.renderer, rt);
@@ -243,7 +248,7 @@ export class Theatre {
 
   setLook(look: Look) {
     this.look = look;
-    this.scene.background = new THREE.Color(look.bg);
+    this.scene.background = new THREE.Color(look.bg).multiplyScalar(look.bgGain ?? 1);
     this.renderer.toneMappingExposure = look.exposure;
     this.renderer.toneMapping = look.tone === "neutral" ? THREE.NeutralToneMapping : THREE.AgXToneMapping;
     this.framePad = look.framePad ?? 1.7;
@@ -273,7 +278,8 @@ export class Theatre {
     } else if (this.bloom) this.bloom.enabled = false;
     for (const p of this.parts.values()) {
       p.mat.envMap = this.envTex;
-      p.mat.envMapIntensity = look.envIntensity * (p.mat.userData.dielectric ? look.envDielectric ?? 1 : 1);
+      const lifted = p.mat.userData.lifted && look.base?.env;
+      p.mat.envMapIntensity = look.envIntensity * (lifted ? look.base!.env! : p.mat.userData.dielectric ? look.envDielectric ?? 1 : 1);
       p.uni.uEdge.value.setHex(look.develop.edge.color);
       p.uni.uClayCol.value.setHex(look.develop.clay);
       if (p.lines) (p.lines.material as THREE.ShaderMaterial).uniforms.uColor.value.setHex(look.develop.lines.color);
@@ -612,7 +618,7 @@ export class Theatre {
         if (lift && !base!.mat.userData.lifted && base!.mat.userData.finish === "plain") {
           base!.mat.color.set(lift.color);
           base!.mat.roughness = lift.roughness;
-          base!.mat.envMapIntensity = this.look.envIntensity * (this.look.envDielectric ?? 1);
+          base!.mat.envMapIntensity = this.look.envIntensity * (lift.env ?? this.look.envDielectric ?? 1);
           base!.mat.userData.lifted = true;
         }
       }
