@@ -14,6 +14,9 @@ from PIL import Image
 root = Path(sys.argv[1]).resolve()
 out = Path(sys.argv[2]).resolve()
 out.mkdir(parents=True, exist_ok=True)
+with Image.open(root / "phone" / "000.png") as first:
+    resolution = first.size
+assert resolution in [(1280, 720), (1920, 1080)]
 names = ["phone", "perfume", "stage"]
 common = ["ffmpeg", "-v", "error", "-nostdin", "-n", "-threads", "3", "-filter_threads", "2"]
 colors = [
@@ -48,8 +51,7 @@ def verify(path, n):
     )["streams"][0]
     print(path.name, rec)
     assert (rec["width"], rec["height"], rec["avg_frame_rate"], int(rec["nb_read_frames"])) == (
-        1280,
-        720,
+        *resolution,
         "24/1",
         n,
     )
@@ -71,7 +73,7 @@ with assembly.open("w") as concat, (out / "cadence.csv").open("w") as table:
             assert h not in seen
             seen.add(h)
             with Image.open(p) as pic:
-                assert pic.size == (1280, 720)
+                assert pic.size == resolution
                 rgb = pic.convert("RGB")
                 if k in [0, 35, 59]:
                     sheet.paste(
