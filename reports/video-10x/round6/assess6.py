@@ -49,7 +49,16 @@ def read(tag, scene, i, archive=False):
     if tag == "truth":
         with ZipFile(previous / "evidence.zip") as src:
             data = src.read(f"ref/{scene}-{i:03}.png")
-        return photo(data), None
+        rgb = photo(data)
+        if scene == "classroom":
+            rows = table(here.parent / "production/references.csv")
+            images = {int(r["frame"]): r["sha256"] for r in rows if r["scene"] == scene}
+            assert sha256(data).hexdigest() == images[i]
+        else:
+            rows = table(here.parent / "round4/blind-references.csv")
+            images = {int(r["frame"]): r["sha256_rgb"] for r in rows}
+            assert sha256(rgb.tobytes()).hexdigest() == images[i]
+        return rgb, None
     if tag in ("base64", "hold17"):
         (r,) = [v for v in load_old(tag) if v["frame"] == i and v["scene"] == scene and not v["errors"]]
         with ZipFile(previous / "evidence.zip") as src:
@@ -71,7 +80,7 @@ def read(tag, scene, i, archive=False):
         with ZipFile(here / "exports.zip") as z:
             vid = z.read(tag + "/" + r["name"])
             key = tag + "/" + file.stem + ".png"
-            if key in z.namelist():
+            if tag in z.read("raw.txt").decode().splitlines():
                 raw = Image.open(BytesIO(z.read(key))).convert("RGBA").tobytes()
     else:
         vid = file.read_bytes()
@@ -100,7 +109,8 @@ def costs(tag, scene, i):
             assert 4 * pixels <= a + b + c <= 8 * pixels
             # Each classified quadrant contributes its main layer once
             # and may contribute one complement. n is actual full paths.
-            assert n >= a + b + c
+            scales = {"dense": (4, 8), "lean": (2, 3), "light6": (2, 3)}.get(r["variant"], (2, 4))
+            assert n == (r["spp"] // 4) * (a + scales[0] * b + scales[1] * c)
         spp = mean(b[-1] / pixels for b in bins)
         split = mean(sum(b[:3]) / (4 * pixels) - 1 for b in bins)
     else:
@@ -133,6 +143,14 @@ def values(img, truth, scene):
 
 
 def evaluate(tags, archive=False):
+    for tag in tags:
+        rows = load(tag)
+        assert all(r["tag"] == tag for r in rows)
+        expected = {(scene, i) for scene in cases for i in cases[scene]}
+        assert {(r["scene"], r["frame"]) for r in rows} == expected
+        assert (
+            len({(r["program"], r["spp"], r["radius"], r["variant"]) for r in rows if not r["errors"]}) == 1
+        )
     records, summary = [], []
     for scene, ids in cases.items():
         assert sha(stock_file[scene]) == stock_time[scene]["sha256"]
@@ -237,6 +255,10 @@ def save(path, rows):
 def verify():
     tags = [r["tag"] for r in table(here / "summary.csv") if r["scene"] == "classroom" and r["speed"]]
     assert set(tags) == {f.stem for f in here.glob("*.jsonl")}
+    with ZipFile(here / "exports.zip") as z:
+        raw_tags = z.read("raw.txt").decode().splitlines()
+        assert raw_tags and set(raw_tags).issubset(tags)
+        assert len(z.namelist()) == 1 + (len(tags) + len(raw_tags)) * sum(map(len, cases.values()))
     records, summary = evaluate(tags, True)
     for results, file in [(records, "frames.csv"), (summary, "summary.csv")]:
         saved = table(here / file)
