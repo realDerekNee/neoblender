@@ -317,6 +317,63 @@ done
 - `NB_CORE_REFINE` 是首轮与总采样上限之间的第二个可选判断点。只有波前静帧、已启动 `NB_CORE_FOCUS` 时才有作用。透射范围和其附近暗倒影保持高样本数。`NB_CORE_EARLY_SPAN=1` 在有第二次判断的透射场景提前使用该投影范围。`NB_CORE_SURROUND=2|4|8` 只在纯不透明场景提前停止平坦、颜色与受光一致的暗部和亮部。基于样本的停止规则可能带来偏差，关闭自适应可保留固定采样。
 - `product_recheck.py` 固定三种子和设置，`shared.csv` 含全部单图，`budget.csv` 取种子中位数并拒绝为有失败样本的一组计算加速比。对比图和 `speed.csv` 展示首种子。通过时可额外运行 `python3 bench/core/product_overview.py "$out" round26` 生成整幅对比。第 22 至 25 轮需先取消 `NB_BENCH_CONTROLS`。离线局部分析用第 13 轮的 16 spp 原始线性颜色，仅用于定位，未输入任何一轮渲染。
 
+### 复核静帧第 30 至 48 轮
+
+沿用上面的固定场景、参考图和第 26 轮同机基线。先在新输出目录准备好前轮数据，保留原始回执的时间戳。每个二进制只构建一次。命令中的 Python 环境需要 NumPy、SciPy、Pillow。第 32 轮的汇总另需 reportlab、pypdf、PyMuPDF 和 macOS 字体。
+
+```sh
+set -e
+out=../../neoblender-renderer/core
+export NB_BENCH_CONTROLS=round26 NB_BENCH_STOP_ON_RESET=1
+for pair in 9738cea/v34 1d1b690/v36 1d1b690/v37 a49b623/v38 d0c9cc7/v39 c8a8aef/v40 d398baf/v41 dfc5ee9/v45 b2d70d0/v46 8b1359c/v47 8e39946/v48
+do
+  bash bench/core/build_products.sh "$out" "${pair%/*}" "${pair#*/}"
+done
+check_products() {
+  python3 bench/core/product_recheck.py "$out" run "$@"
+  python3 bench/core/product_recheck.py "$out" score "$@"
+  python3 bench/core/product_metrics.py "$out" "$1"
+  python3 bench/core/mac_fault_windows.py "$out" "$1"
+  python3 bench/core/product_budget.py "$out" "$1"
+  python3 bench/core/product_chart.py "$out" "$1"
+  if ! grep -q "prototype.*,False," "$out/$1/speed.csv"
+  then
+    python3 bench/core/product_overview.py "$out" "$1"
+  fi
+}
+check_products round30 v29 1 16 12 80 160 365,2027,7919 8
+check_products round31 v31 1 16 12 80 160 365,2027,7919 4 1
+check_products round32 v31 1 16 12 96 160 365,2027,7919 8 1
+python3 bench/core/product_digest.py "$out"
+check_products round33 v31 1 16 12 96 160 1337,6067,104729 8 1
+check_products round34 v34 1 16 12 80 160 365,2027,7919 2 1
+check_products round35 v34 1 16 12 80 160 365,2027,7919 8 1
+check_products round36 v36 1 16 12 80 160 365,2027,7919 8 1 albedo
+check_products round37 v37 1 16 12 80 160 365,2027,7919 8 1 albedo balanced
+check_products round38 v38 1 16 12 80 160 365,2027,7919 8 1 albedo default 4
+python3 bench/core/product_shading.py "$out" rect
+check_products round39 v39 1 16 12 80 160 365,2027,7919 8 1 albedo default 4 1
+check_products round40 v40 1 16 12 80 160 365,2027,7919 8 1 albedo default 4 1 1
+check_products round41 v41 1 16 12 80 160 365,2027,7919 2 1 albedo default 0 1 1 1
+check_products round42 v40 1 16 12 80 160 1337,6067,104729 8 1 albedo default 4 1 1
+check_products round43 v41 1 16 12 80 160 1337,6067,104729 8 1 albedo default 4 1 1 1
+check_products round44 v41 1 16 12 80 160 365,2027,7919 8 1 albedo default 4 1 1 1
+check_products round45 v45 1 16 12 80 160 365,2027,7919 8 1 albedo default 4 2 1 1
+check_products round46 v46 1 16 12 80 160 365,2027,7919 8 1 albedo default 4 2 2 1
+check_products round47 v47 1 16 12 80 160 365,2027,7919 8 1 albedo default 4 2 3 1
+check_products round48 v48 1 16 12 80 160 365,2027,7919 8 1 albedo default 4 2 3 1 48
+python3 bench/core/product_margin.py "$out" round36 round34
+python3 bench/core/product_glass.py "$out"
+python3 bench/core/product_residual.py "$out" round36
+```
+
+- 脚本参数顺序为轮次、构建版本、固定分量、外侧压缩上限、主判断点、中间判断点、总采样上限、种子列表，后续可选参数为不透明早停点、提前保护倒影、玻璃预滤、临时颜色网络、暗部判断点、矩形选光、玻璃稳定性、暗部滤波和仅限不透明场景的中段判断点。实际传入值保存在每轮的 `recipe.json`。第 37 轮是只用于测试的颜色网络替换。
+- `NB_CORE_GLASS_AUX=albedo` 仅限玻璃分区成功且使用 `selective` 降噪的 Metal 静帧。保留反照率预滤和法线输入。`NB_CORE_DIM=4` 仅在不透明场景选择 8 spp 早停时，额外给暗处一次提前判断。`NB_CORE_DARK=1` 在不透明静帧的残差处理里对暗渐变沿纵向做有条件的对称均值。
+- `NB_CORE_RECT=1` 只为总候选数 1 至 8、解析灯均为矩形的局部选光编译专用分支，函数常量 10 保存候选数。环境光、网格灯的概率和采样顺序不变。第 39 轮额外比较 8 spp 未降噪图和三种子成片的 8 位显示像素。`NB_CORE_STABLE=1` 仅允许在第二次判断、至少 32 spp、所有主射线均击中透射材质且无明显引导图边缘时按两组样本和亮度二阶矩提前停止，仍会检查邻域。
+- `NB_CORE_RECT=2` 在上述条件下、场景无透射和体积时，对粗糙且低金属度的首交点按受光面朝向调整选择概率。保留四分之一原分布，按原概率和提议概率之比校正直接光贡献。MIS 两侧沿用原概率，函数常量 11 控制这一分支。
+- `NB_CORE_STABLE=2` 增加亮玻璃内部在首次判断时停止的选项，后续仍保护投影倒影范围。`3` 在启用提前保护时再增加一次 2 spp 的近黑边界检查。未见透射投影时不会在 2 spp 停止。`NB_CORE_OPAQUE_REFINE=48` 只提前不透明场景的第二次判断，受主判断点和 `NB_CORE_REFINE` 限制。以上选项均默认关闭。
+- `product_residual.py` 在全部三次渲染结束后才读取参考图，分整幅、局部高频及亮度区列出显示域平方误差。三个种子间的样本方差只用于描述波动。
+
 ### 低风险 Metal 排查
 
 只回放已知的样本窗口。不要在共享桌面上反复跑触发过超时的整段高采样。
