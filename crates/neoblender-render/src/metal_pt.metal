@@ -4516,10 +4516,11 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
             // Never infer a background from screen coordinates. Retain the
             // pilot on midtones, bright highlights on dark surfaces, dark
             // shadows on light receivers and all guide discontinuities.
-            // A two-sample look is too noisy to classify a bright
+            // The extra early pass is too noisy to classify a bright
             // surround. Reserve it for very dim, flat receivers. The
             // existing dilation vetoes neighbours of highlights and edges.
-            bool dim_only=P.sample_start+P.sample_count==2u;
+            bool dim_only=P.sample_start+P.sample_count==2u ||
+                (atomic_load_explicit(&limits[3],memory_order_relaxed)&2u)!=0u;
             bool dark=dim_only ? maxc(a)<0.70f && maxc(c)<0.012f*n
                                : maxc(a)<0.025f && maxc(c)<0.016f*n;
             bool bright=!dim_only && min(a.x,min(a.y,a.z))>0.7f && min(c.x,min(c.y,c.z))>0.50f*n;
@@ -4535,7 +4536,7 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
             bool through=half_sum[i].w>0.f;
             // At the optional first decision use the same span, but a
             // lower threshold outside it. Keep the stricter pilot guides.
-            bool span=second || atomic_load_explicit(&limits[3],memory_order_relaxed)!=0u;
+            bool span=second || (atomic_load_explicit(&limits[3],memory_order_relaxed)&1u)!=0u;
             float limit=second ? 0.004f : (span ? 0.002f : 0.00010f);
             detail = detail || through || maxc(c)>limit*n;
             if (span) {
@@ -4570,7 +4571,7 @@ kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *
         bool protect=false;
         if ((P.guide_mode&0xc000u)==0xc000u && P.adaptive_min_spp>0u &&
             (P.sample_start+P.sample_count>P.adaptive_min_spp ||
-             atomic_load_explicit(&count[3],memory_order_relaxed)!=0u)) {
+             (atomic_load_explicit(&count[3],memory_order_relaxed)&1u)!=0u)) {
             uint l=P.width-atomic_load_explicit(&count[1],memory_order_relaxed);
             uint r=atomic_load_explicit(&count[2],memory_order_relaxed);
             uint pad=max(8u,P.width/40u);

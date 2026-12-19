@@ -16,6 +16,8 @@ def main():
     assert early_span in (0, 1)
     glass = sys.argv[13] if len(sys.argv) > 13 else "default"
     color = sys.argv[14] if len(sys.argv) > 14 else "default"
+    dim = int(sys.argv[15]) if len(sys.argv) > 15 else 0
+    assert dim == 0 or (dim == 4 and surround == 8 and int(pilot) > 8)
     assert glass in ("default", "albedo")
     assert color == "default" or (version == "v37" and color == "balanced")
     d = root / stage
@@ -39,6 +41,8 @@ def main():
         shot["glass"] = glass
     if color != "default":
         shot["color"] = color
+    if dim:
+        shot["dim"] = dim
     file = d / "recipe.json"
     if file.exists():
         assert json.loads(file.read_text()) == shot
@@ -62,10 +66,13 @@ def main():
                     NB_CORE_EARLY_SPAN=early_span,
                     NB_CORE_GLASS_AUX=glass,
                     NB_BENCH_FILTER=color,
+                    NB_CORE_DIM=dim,
                 )
     elif action == "score":
         rows = []
         title = " → ".join(n for n in [str(surround), pilot, mid, cap] if n != "0")
+        if dim:
+            title = f"{dim} → {title}"
         for seed in reversed(seeds):
             compare(
                 stage,

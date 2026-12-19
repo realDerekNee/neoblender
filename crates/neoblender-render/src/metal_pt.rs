@@ -767,6 +767,7 @@ impl Drop for AnimAcc {
 
 struct AdaptiveGpu {
     early_span: bool,
+    dim_stop: Option<u32>,
     indices: Option<Buffer>,
     half_sum: Buffer,
     active: Buffer,
@@ -784,11 +785,12 @@ impl AdaptiveGpu {
         };
         Ok(Self {
             early_span: false,
+            dim_stop: None,
             indices: compact.then(|| private(npx * 4)).transpose()?,
             half_sum: private(npx * 16)?,
             own: private(npx * 4)?,
             active: buf_with(&g.dev, &vec![1u32; npx]).ok_or("adaptive mask")?,
-            // [live, reverse leftmost, one past rightmost, early span]
+            // [live, reverse leftmost, one past rightmost, decision flags]
             count: buf_with(&g.dev, &[0u32; 4]).ok_or("adaptive count")?,
             check: g.make_plain_pso("adaptive_check")?,
             dilate: g.make_plain_pso("adaptive_dilate")?,
@@ -805,12 +807,14 @@ impl AdaptiveGpu {
     ) -> Result<(Retained<ProtocolObject<dyn MTLCommandBuffer>>, usize), String> {
         let npx = p.width as usize * p.height as usize;
         unsafe {
+            let dim_only = self.dim_stop == Some(p.sample_start + p.sample_count);
+            let flags = u32::from(self.early_span) | (u32::from(dim_only) << 1);
             // Shared storage. The previous adaptive command has completed.
             self.count
                 .contents()
                 .as_ptr()
                 .cast::<[u32; 4]>()
-                .write([0, 0, 0, u32::from(self.early_span)]);
+                .write([0, 0, 0, flags]);
         }
         let cb = g.queue.commandBuffer().ok_or("adaptive command buffer")?;
         let enc = cb.computeCommandEncoder().ok_or("adaptive encoder")?;
@@ -2566,7 +2570,13 @@ fn render_attempt(
             .ok()
             .filter(|&k| use_wf && !has_transmission && matches!(k, 2 | 4 | 8) && k < n)
     });
+    // At four samples noisy illumination on bright receivers is still
+    // ambiguous. Only a dim, spatially smooth receiver may retire here.
+    // Keep the original eight-sample decision on everything else.
+    let dim_stop =
+        (surround == Some(8) && neoblender_ir::envvar::var("CORE_DIM").as_deref() == Ok("4")).then_some(4u32);
     let next_stop = |start: u32| match prefix {
+        Some(_) if dim_stop.is_some_and(|k| start < k) => 4,
         Some(n) if start < n => surround.filter(|&k| start < k).unwrap_or(n),
         Some(_) => refine.filter(|&n| start < n).unwrap_or(spp),
         None => adaptive.map_or(spp, |a| a.next_stop(start, spp)),
@@ -2575,7 +2585,7 @@ fn render_attempt(
         done < spp
             && prefix.map_or_else(
                 || adaptive.is_some_and(|a| a.is_check(done)),
-                |n| n == done || Some(done) == refine || Some(done) == surround,
+                |n| n == done || Some(done) == refine || Some(done) == surround || Some(done) == dim_stop,
             )
     };
     if let Some(n) = prefix {
@@ -2597,6 +2607,9 @@ fn render_attempt(
     #[cfg(test)]
     let compact = compact && !crate::metal_still::TEST_DENSE.get();
     let mut adaptive_gpu = adaptive.map(|_| AdaptiveGpu::new(g, npx, compact)).transpose()?;
+    if let Some(mask) = adaptive_gpu.as_mut() {
+        mask.dim_stop = dim_stop;
+    }
     // Keep this local to a two-decision, transmissive still. Upper guide
     // bits are the Sobol offset and low bits belong to other samplers.
     if refine.is_some() && has_transmission && neoblender_ir::envvar::var("CORE_EARLY_SPAN").as_deref() == Ok("1") {
@@ -5851,11 +5864,12 @@ fn core_metal_surround_requires_consistent_illumination() {
             guide_mode: 0x4800,
             ..Default::default()
         };
-        let run = |spp, a: f32, c: f32, centre: f32| {
+        let decision = |dim_stop, spp, a: f32, c: f32, centre: f32| {
             let m = spp as f32;
             let p = Params { sample_count: spp, ..p };
             let n = buf_with(&g.dev, &[[0f32, 0., m, m]; 15]).unwrap();
             let mut mask = AdaptiveGpu::new(g, 15, false).unwrap();
+            mask.dim_stop = dim_stop;
             mask.half_sum = buf_with(&g.dev, &[[0f32; 4]; 15]).unwrap();
             let a = buf_with(&g.dev, &[[m * a, m * a, m * a, m]; 15]).unwrap();
             let mut rgb = [[m * c; 4]; 15];
@@ -5864,6 +5878,11 @@ fn core_metal_surround_requires_consistent_illumination() {
             let (_, count) = crate::metal_still::run(true, 0, |t| mask.check(g, &p, &c, &a, &n, t)).unwrap();
             count
         };
+        assert_eq!(decision(Some(4), 4, 0.5, 0.005, 0.005), 0);
+        assert_eq!(decision(Some(4), 4, 0.5, 0.005, 0.25), 3);
+        assert_eq!(decision(Some(4), 4, 0.8, 1., 1.), 15);
+        assert_eq!(decision(Some(4), 8, 0.8, 1., 1.), 0);
+        let run = |spp, a, c, centre| decision(None, spp, a, c, centre);
         assert_eq!(run(2, 0.5, 0.005, 0.005), 0);
         assert_eq!(run(2, 0.5, 0.005, 0.25), 3);
         assert_eq!(run(2, 0.8, 1., 1.), 15);
