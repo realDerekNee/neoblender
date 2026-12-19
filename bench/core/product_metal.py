@@ -159,7 +159,7 @@ def config(root):
     }
 
 
-def run_neo(stage, scene, seed, label, *, switches=None):
+def run_neo(stage, scene, seed, label, *, switches=None, program=binary):
     target = stage / label
     target.mkdir(exist_ok=True)
     key = f"{scene}_{seed}"
@@ -175,7 +175,7 @@ def run_neo(stage, scene, seed, label, *, switches=None):
         "BENCH_DUMP_LINEAR": str(raw),
     }
     cmd = [
-        str(binary),
+        str(program),
         "still",
         str(work / "scenes" / (scene + ".nb")),
         str(w),

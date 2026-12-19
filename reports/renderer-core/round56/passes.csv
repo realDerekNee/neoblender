@@ -1,0 +1,7 @@
+scene,variant,spp,queue_ms,hit_ms,shade_ms,shadow_ms,shading_pct
+phone_dark,core,4,2.16,4.41,24.42,3.39,71.02966841186736
+phone_dark,queued,4,2.31,4.86,18.09,3.64,62.59515570934256
+perfume_glass,core,4,2.01,5.84,11.82,2.47,53.387533875338754
+perfume_glass,queued,4,1.52,6.32,12.13,2.19,54.73826714801444
+speaker_light,core,4,2.39,6.54,42.02,5.31,74.68894418769996
+speaker_light,queued,4,2.53,6.58,30.32,4.89,68.4115523465704

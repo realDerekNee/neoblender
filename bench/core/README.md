@@ -508,3 +508,17 @@ PYTHONPATH=bench/core "$P" -c 'from physics_check import build; build("c64f907",
 ```
 
 手机清漆的 CPU 诊断使用上文 Studio v56 源码归档。执行 `coat_test.py "$out" build`、`coat_test.py "$out" run` 和 `coat_test.py "$out" score`，需要第 56 轮材质分区文件。两组都关闭降噪，不计时。仅对一次性归档添加一个开关，考查清漆对基底镜面反射的覆盖判断。临时关闭这个判断会破坏互易模型，不能作为正式画质或性能配置。
+
+### 第 61 轮原路径节流和分区双预滤
+
+`6e36b9f` 修正了 `NB_CORE_PACED=1` 时原路径没有实际等待队列排空的问题。之前两种路径都将批次减至一个样本，原路径缺少主动间隔。第 56、57 轮因此撤回原路径的计时。对每个新进程验证 4 次渲染都出现主动间隔，并复核热渲染与预热的 RGBA8。如果不一致，该组计时留空。
+
+`NB_CORE_AUX=packed NB_CORE_ROI=16` 用于 64 spp 起的高质量 Metal 完整静帧。仅对识别出平滑边缘且足以节省网络面积的画面做横向压缩，维持反照率和法线的双预滤。未命中时保持全图高质量预滤。默认关闭，不改变已有 `selective` 或显式设备设置。
+
+```sh
+bash bench/core/build_products.sh "$out" 6e36b9f v57
+"$P" bench/core/paired_pacing.py "$out" run
+"$P" bench/core/paired_pacing.py "$out" score
+```
+
+重用第 56、57 轮已计时的两组 Cycles 原图。输入文件、参数和浮点图摘要必须一致。另有分组计时回执恢复命令 `metal_groups.py "$out" target/原目录 receipts 原分组列表`，只在整批 `lease.json` 和 `completed.json` 均已保存时分发已完成分组的回执。若已有回执不一致即报错，不重做 GPU 工作。

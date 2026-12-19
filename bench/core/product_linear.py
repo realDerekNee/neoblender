@@ -130,7 +130,7 @@ def run(root):
                     rec["warm_ms"] == median(rec["ms"])
                     and len(rec["ms"]) == 3
                     and min(rec["ms"]) > 0
-                    and rec["drift"] == 0
+                    and (label not in group or rec["drift"] == 0)
                 )
                 frame = image(dest / "linear.f32")
                 left[key] = frame
@@ -177,6 +177,19 @@ def run(root):
                     ),
                 }
             )
+            # A failed replay from a single-seed diagnostic cannot
+            # substitute its warm-up for a measured image. Invalidate
+            # every timing and image comparison from that diagnostic.
+            valid = all(v["drift"] == 0 for v in subset)
+            details[-1]["validated"] = valid
+            if not valid:
+                assert len(chosen) == 1 and label not in group
+                for key in list(details[-1]):
+                    if key.endswith(("_pct", "_ms")):
+                        details[-1][key] = ""
+                for key in list(records[-1]):
+                    if key.endswith(("_ms", "_pct")) or key == "max_abs_vs_core":
+                        records[-1][key] = ""
             if len(chosen) == 3:
                 averaged[label] = a.mean_img(left, scene)
                 r = a.compare_pair(
@@ -212,7 +225,15 @@ def run(root):
                     color,
                     True,
                 )
-                text(501 + 489 * j, y0 + 347, f"{t:.1f} ms", 24, FG, True, "rm")
+                text(
+                    501 + 489 * j,
+                    y0 + 347,
+                    "撤回计时" if label == "reference" else f"{t:.1f} ms",
+                    24,
+                    FG,
+                    True,
+                    "rm",
+                )
         for j, label in enumerate(["cycles", "reference", "core", "queued"]):
             panel.paste(tile(averaged[label], 464, 261), (44 + 489 * j, y0 + 55))
         text(48, y0 + 387, "线性图    /    两种子", 18, SOFT)
@@ -264,6 +285,15 @@ def run(root):
     a.save(stage / "passes.csv", prof)
     panel.save(stage / "compare.png")
     cuts.save(stage / "detail.png")
+    # This snapshot only reduced legacy batch size. The legacy control
+    # lacked the requested drain policy and has to be measured again.
+    for row in [*records, *rows, *details]:
+        if row.get("label", row.get("variant")) == "reference":
+            for col in row:
+                if col.endswith("_ms") and col != "cycles_ms":
+                    row[col] = ""
+            if "validated" in row:
+                row["validated"] = False
     for name, data in [("raw", records), ("speed", rows), ("ablation", details)]:
         a.save(stage / (name + ".csv"), data)
 

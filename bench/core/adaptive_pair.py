@@ -153,7 +153,14 @@ def score(root, stage):
             panel.paste(
                 tile(a.mean_img(pics, subject), 464, 261), (44 + 489 * j, y + 15)
             )
-            text(47 + 489 * j, y + 327, f"{t:.1f} ms", 24, FG, True)
+            text(
+                47 + 489 * j,
+                y + 327,
+                "撤回计时" if label == "old" else f"{t:.1f} ms",
+                24,
+                FG,
+                True,
+            )
             text(
                 500 + 489 * j,
                 y + 327,
@@ -179,6 +186,9 @@ def score(root, stage):
         SOFT,
     )
     panel.save(stage / "compare.png")
+    for r in rows:
+        if r["variant"] == "old":
+            r["total_ms"] = r["trace_ms"] = r["denoise_ms"] = ""
     a.save(stage / "speed.csv", rows)
 
 

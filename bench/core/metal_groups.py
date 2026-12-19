@@ -31,12 +31,34 @@ def commands(root):
     }
 
 
+def publish_receipts(job, dest, todo):
+    receipt = json.loads((dest / "lease.json").read_text())
+    ok = json.loads((dest / "completed.json").read_text())
+    assert ok == todo[: len(ok)] and 0 < receipt["seconds"] < 600
+    for label in ok:
+        target = job[label][0] / "lease.json"
+        # The output names need not match the group, e.g. a candidate
+        # writes to queued/. Create the receipt directory independently.
+        target.parent.mkdir(parents=True, exist_ok=True)
+        expected = {**receipt, "shared": ok, "group": label}
+        if target.exists():
+            if json.loads(target.read_text()) != expected:
+                raise FileExistsError(target)
+        else:
+            with target.open("x") as f:
+                json.dump(expected, f, indent=2)
+    if todo != ok:
+        raise SystemExit(f"Incomplete group, first failed job {todo[len(ok)]}")
+
+
 def main():
     root = Path(sys.argv[1]).resolve()
     job = commands(root)
     dest = Path(sys.argv[2]).resolve()
     dest.mkdir(exist_ok=True, parents=True)
-    if sys.argv[3] == "worker":
+    if sys.argv[3] == "receipts":
+        publish_receipts(job, dest, sys.argv[4:])
+    elif sys.argv[3] == "worker":
         todo = sys.argv[4:]
         ok = []
         for label in todo:
@@ -62,16 +84,7 @@ def main():
         if (dest / "completed.json").exists():
             raise FileExistsError(dest)
         mb.batch(dest, str(root), str(dest), "worker", *todo)
-        receipt = json.loads((dest / "lease.json").read_text())
-        ok = json.loads((dest / "completed.json").read_text())
-        assert ok == todo[: len(ok)]
-        for label in ok:
-            target = job[label][0] / "lease.json"
-            target.write_text(
-                json.dumps({**receipt, "shared": ok, "group": label}, indent=2)
-            )
-        if todo != ok:
-            raise SystemExit(f"Incomplete group, first failed job {todo[len(ok)]}")
+        publish_receipts(job, dest, todo)
 
 
 if __name__ == "__main__":
