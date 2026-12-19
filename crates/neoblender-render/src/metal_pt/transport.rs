@@ -160,7 +160,7 @@ impl Trace {
             .newBufferWithLength_options(
                 if clip {
                     words * 24
-                } else if (40..=44).contains(&scheme) {
+                } else if matches!(scheme,40..=44|53..=57) {
                     // One 32-bit Sobol key per native sensor.
                     words / 4
                 } else if mode & (1 << 31) != 0 {
@@ -235,7 +235,7 @@ impl Trace {
         let separate = self.classify.is_some();
         let capacity = if self.mode & (1 << 27) != 0 { 3 } else { 2 };
         let diagnostic = pixels / 256 * 304 * 8;
-        let fallback = matches!(self.scheme,20..=27|45..=47);
+        let fallback = matches!(self.scheme,20..=27|45..=52);
         let completing = phase == Pass::Complete;
         if !completing {
             self.refresh.push(0.);
@@ -268,7 +268,9 @@ impl Trace {
             let reference = pass == 5;
             self.filter.reserved = if completing && pass == 1 {
                 99 // collect the already marked quadrants
-            } else if matches!(self.scheme, 45..=47) {
+            } else if matches!(self.scheme, 49..=52) {
+                26 // same protection, two paths in all other quadrants
+            } else if matches!(self.scheme, 45..=48) {
                 25 // use the same footprint as wide160
             } else if reference {
                 2
@@ -306,8 +308,8 @@ impl Trace {
                 match self.scheme {
                     20 => 16,
                     21 | 23 => 24,
-                    25 | 45 => 40,
-                    26 | 46 => 48,
+                    25 | 45 | 48..=50 => 40,
+                    26 | 46 | 51 | 52 => 48,
                     47 => 56,
                     _ => 32,
                 }
@@ -358,7 +360,7 @@ impl Trace {
                     film_h: if queued { full_h } else { h },
                 };
                 let seed = 15401u32.wrapping_add((time as u32).wrapping_mul(7919));
-                let anchor = (40..=44).contains(&self.scheme);
+                let anchor = matches!(self.scheme,40..=44|53..=57);
                 let reference_cam = if visibility && anchor {
                     self.anchor.as_ref()
                 } else {
@@ -372,6 +374,9 @@ impl Trace {
                     params.up1[3] = c.half_h;
                 }
                 params.sample_group = time as u32;
+                if visibility && self.scheme >= 53 {
+                    params.fwd1[3] = 1.;
+                }
                 params.guide_mode = self.mode;
                 if native {
                     params.seed = 42u32.wrapping_add((time as u32).wrapping_mul(1009));
@@ -502,7 +507,8 @@ impl Trace {
                 }
                 let total: usize = self.bins[..3].iter().sum();
                 self.thirds.push(result[114] as usize);
-                let interleaved = (3..=12).contains(&self.scheme) || matches!(self.scheme, 19 | 30 | 31 | 33 | 40 | 41);
+                let interleaved =
+                    (3..=12).contains(&self.scheme) || matches!(self.scheme, 19 | 30 | 31 | 33 | 40 | 41 | 53..=57);
                 let min_occupied = if (34..=38).contains(&self.scheme) {
                     pixels / 4
                 } else if interleaved {

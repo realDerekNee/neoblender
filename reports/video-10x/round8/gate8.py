@@ -32,7 +32,7 @@ def count_paths(variant, row, emit):
     # Each job is one quadrant of one optical sheet. Classifier rays are
     # timed but do not contribute radiance to these counts.
     a, b, c, n = row
-    if variant.startswith(("defer", "native", "wide")):
+    if variant.startswith(("defer", "native", "wide", "linear", "even", "silk")):
         fallback = int("".join(k for k in variant if k.isdigit()))
         scale = fallback // 4 if emit else 0
         assert c % 4 == 0
@@ -85,8 +85,14 @@ def pixels(tag, scene, i, archive=False):
     rec, _ = attempt(tag, scene, i)
     file = (r / tag / rec["name"]).with_suffix(".rgba")
     if archive:
-        with ZipFile(p / "native.zip") as z:
-            data = Image.open(BytesIO(z.read(tag + "/" + file.stem + ".png"))).convert("RGBA").tobytes()
+        key = tag + "/" + file.stem + ".png"
+        found = []
+        for archive_file in sorted(p.glob("native-*.zip")):
+            with ZipFile(archive_file) as z:
+                if key in z.namelist():
+                    found.append(z.read(key))
+        (blob,) = found
+        data = Image.open(BytesIO(blob)).convert("RGBA").tobytes()
     else:
         data = file.read_bytes()
     assert sha256(data).hexdigest() == rec["rgba"]
@@ -108,17 +114,26 @@ def check(tag, scene, verify=False):
 
 if __name__ == "__main__":
     if sys.argv[1] == "--pack":
-        with ZipFile(p / "native.zip", "w") as z:
-            for file in sorted(p.glob("*-gate.csv")):
-                (item,) = table(file)
-                scene, tag = item["scene"], item["tag"]
-                for i in assess6.cases[scene]:
-                    frame = pixels(tag, scene, i)
-                    rec, _ = attempt(tag, scene, i)
-                    stream = BytesIO()
-                    Image.fromarray(frame).save(stream, "PNG")
-                    z.writestr(tag + "/" + Path(rec["name"]).stem + ".png", stream.getvalue())
+        groups = [table(f)[0] for f in sorted(p.glob("*-gate.csv"))]
+        groups.append(dict(scene="classroom", tag="mixed"))
+        index, used = 1, 0
+        for item in groups:
+            scene, tag = item["scene"], item["tag"]
+            for i in assess6.cases[scene]:
+                frame = pixels(tag, scene, i)
+                rec, _ = attempt(tag, scene, i)
+                stream = BytesIO()
+                Image.fromarray(frame).save(stream, "PNG")
+                data = stream.getvalue()
+                if used + len(data) > 38 * 1024 * 1024:
+                    index += 1
+                    used = 0
+                with ZipFile(p / f"native-{index}.zip", "a" if used else "w") as z:
+                    z.writestr(tag + "/" + Path(rec["name"]).stem + ".png", data)
+                used += len(data)
     elif sys.argv[1] == "--verify":
+        for i in assess6.cases["classroom"]:
+            pixels("mixed", "classroom", i, True)
         for file in sorted(p.glob("*-gate.csv")):
             (item,) = table(file)
             check(item["tag"], item["scene"], True)

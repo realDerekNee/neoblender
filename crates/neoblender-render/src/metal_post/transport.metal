@@ -13,7 +13,7 @@ struct Batch {
 };
 
 inline bool alternating(uint scheme){
-    return (scheme>=3u && scheme<=12u)||scheme==19u||scheme==30u||scheme==31u||(scheme>=33u && scheme<=38u)||scheme==40u||scheme==41u;
+    return (scheme>=3u && scheme<=12u)||scheme==19u||scheme==30u||scheme==31u||(scheme>=33u && scheme<=38u)||scheme==40u||scheme==41u||scheme>=53u;
 }
 inline float2 path_project(Camera c,float3 v,uint2 size){
     float k=dot(c.fwd.xyz,v);

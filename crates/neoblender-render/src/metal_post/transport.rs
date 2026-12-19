@@ -114,6 +114,16 @@ impl Options {
             "defer160" => 45,
             "defer192" => 46,
             "defer224" => 47,
+            "linear160" => 48,
+            "even160" => 49,
+            "silk160" => 50,
+            "silk192" => 51,
+            "even192" => 52,
+            "sail" => 53,
+            "keel" => 54,
+            "foil" => 55,
+            "wake" => 56,
+            "broadside" => 57,
             "protect" => 26,
             "guard" => 27,
             _ => 0,
@@ -142,11 +152,15 @@ impl Options {
             | "quiet" | "trim" | "brass" | "polish" => (SPARSE & !FINE) | TWO_PATHS,
             "native64" | "native96" | "native128" | "inset96" | "wide128" | "wide160" | "defer160" | "defer192"
             | "defer224" | "protect" | "guard" => (SPARSE & !FINE) | TWO_PATHS,
+            "linear160" | "silk160" | "silk192" => (SPARSE & !(FINE | NEAREST)) | TWO_PATHS,
+            "even160" | "even192" => (SPARSE & !FINE) | TWO_PATHS,
             "stream" | "duet" | "arc" | "weave" | "fan" | "swing" | "pivot" | "stride" => (SPARSE & !FINE) | TWO_PATHS,
             "facet" | "mesh" | "tile" | "span" => (SPARSE & !FINE) | TWO_PATHS | ANGULAR_EXTENT,
             "span3" => (SPARSE & !FINE) | LEAN | ANGULAR_EXTENT,
             "steady" | "bank" => (SPARSE & !FINE) | LEAN,
-            "cycle" | "net" | "quasi" | "braid" | "anchor" => (SPARSE & !FINE) | TWO_PATHS,
+            "sail" | "keel" | "foil" | "wake" | "broadside" | "cycle" | "net" | "quasi" | "braid" | "anchor" => {
+                (SPARSE & !FINE) | TWO_PATHS
+            }
             "multi" | "audit" => SPARSE | THIRD_LAYER,
             "response" => SPARSE | THIRD_LAYER | MATERIAL_RESPONSE,
             "tangent" => SPARSE | CLIP_TRIANGLE | LOCAL_TANGENT,
@@ -312,7 +326,7 @@ pub fn render(
     let hi = [w * 2, h * 2];
     // Preserve the original queue layout and classification while delaying
     // only the independent paths. No filtered future pixel can be a donor.
-    let deferred = matches!(options.scheme, 45..=47);
+    let deferred = matches!(options.scheme, 45..=52);
     let post_scheme = if deferred { 25 } else { options.scheme };
     let mut trace = Trace::new(gpu, hi, slots, options.mode, options.scheme)?;
     // The digital sequence must have the same coordinates after a restart.

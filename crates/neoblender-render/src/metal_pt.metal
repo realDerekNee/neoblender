@@ -4278,7 +4278,20 @@ kernel void transport_visibility(primitive_acceleration_structure accel [[buffer
             pos=(.5f+.5f*a/z)*film_size(P)*.25f;
         }
         uint2 tile=as_type<uint2>(int2(floor(clamp(pos,-1.e7f,1.e7f))));
-        ((device uint*)faces)[p.y*(P.film_w/4u)+p.x]=hash_combine(tile.x,tile.y);
+        uint key=hash_combine(tile.x,tile.y);
+        if(P.fwd1.w>0.f){
+            uint width=255u;
+            if(first.hit){
+                TriV tri=triv[first.tri];
+                float3 e=tri.e1.xyz,f=tri.e2.xyz;
+                float longest=max(max(length(e),length(f)),length(e-f));
+                float footprint=first.t*8.f*P.half_w/float(P.film_w);
+                float span=abs(dot(cross(e,f),d))/max(longest*footprint,1.e-12f);
+                width=uint(clamp(span,0.f,255.f));
+            }
+            key=(key&0xffffffu)|(width<<24u);
+        }
+        ((device uint*)faces)[p.y*(P.film_w/4u)+p.x]=key;
     }
     if((P.guide_mode&0x80000000u) && all((pixel&3u)==uint2(2u))){
         // Pixels across the shortest projected altitude. One cheap estimate
@@ -4659,7 +4672,9 @@ kernel void transport_bins(constant Params &P [[buffer(1)]],
             ring[id]=nullp;
             return;
         }
-        bin=min(bin,1u);
+        // With a protected contour the remaining noise can be spatially
+        // broad. Use a second stratum even on diffuse surfaces in this ablation.
+        bin=F.reserved==26u?1u:min(bin,1u);
     }
     if(F.reserved>=13u && F.reserved<=15u && !mixed && !sharp){
         if(F.reserved==13u && bin==1u && (sid==0u || sid==3u))bin=0u;
@@ -4671,6 +4686,23 @@ kernel void transport_bins(constant Params &P [[buffer(1)]],
     }
     if(!mixed && !sharp && bin==1u){
         if(F.reserved==42u || ((F.reserved==43u || F.reserved==29u) && ((xy.x^xy.y^P.seed)&1u)))bin=0u;
+    }
+    if(F.reserved>=53u && !mixed && !sharp && bin<2u){
+        uint2 p=xy/2u;
+        uint extent=((device const uint*)faces)[p.y*(P.film_w/2u)+p.x]>>24u;
+        uint pitch=P.film_w*2u;
+        uint origin=p.y*4u*pitch+p.x*4u;
+        uint key=grid[origin];
+        bool edge=key!=grid[origin+3u] || key!=grid[origin+3u*pitch] || key!=grid[origin+3u*pitch+3u];
+        uint threshold=F.reserved==53u?32u:(F.reserved==54u?64u:(F.reserved==55u?128u:16u));
+        bool broad=!edge && extent>=threshold;
+        uint phase=(xy.x^xy.y^P.seed)&1u;
+        if(broad && phase && (F.reserved!=57u || bin==0u)){
+            PathPacket blank={half4(0),half4(0),half4(0),half4(0,0,0,-3),half4(0,0,0,-1)};
+            ring[id]=blank;
+            return;
+        }
+        if(broad || F.reserved==56u || (F.reserved==57u && phase))bin=0u;
     }
     if(F.reserved>=34u && F.reserved<=38u && !mixed && !sharp){
         uint2 p=xy/2u;
@@ -4942,7 +4974,7 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
             }
             else if(P.sample_count==1u){amplitude=weight;weight=1.f;}
         }
-        if(F.reserved>=40u && F.reserved<=44u && !mixed) {
+        if(((F.reserved>=40u && F.reserved<=44u) || F.reserved>=53u) && !mixed) {
             uint clock=P.sample_group;
             uint key=keys[native.y*(P.film_w/2u)+native.x];
             uint pair=(stratum^(stratum>>1u)^P.seed)&1u;
@@ -4950,6 +4982,12 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
             // Extra paths and the rarer off-diagonal samples have their
             // own scrambled sequences. Avoid counting a sample twice.
             uint domain=k*2u+(F.reserved<=41u?pair:0u);
+            if(F.reserved>=53u){
+                key&=0xffffffu;
+                // New paths on a dense diagonal supplement the common pair.
+                domain=2u*k+pair;
+                index=2u*clock+(stratum&1u);
+            }
             s=sampler_new(key,domain,0xdad54315u,index);
             s.group=1u;
         }
