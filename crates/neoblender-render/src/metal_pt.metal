@@ -2628,6 +2628,81 @@ inline void atomic_add_f32(device float *addr, float val) {
     }
 }
 
+#ifdef NB_LEGACY_SSS
+// Isotropic legacy walk from explore/material-nodes eaef949. Restrict
+// the exit to the same object even when others share the material.
+// Isotropic random walk. Sample the distance from a mixture of three
+// exponentials. A boundary has mass T and an interior collision density
+// sigma_t*T. In both cases divide by the full mixture, not the chosen channel.
+inline float walk_uniform(thread uint &rng) {
+    rng += 0x9e3779b9u;
+    return to_unit(hash_u32(rng));
+}
+
+inline bool random_walk(thread const Accels &a, thread const Ctx &c, uint object_id,
+                        float3 radius, float3 albedo, float3 n, float4 u, float3 dir,
+                        thread float3 &p, thread HitG &hit, thread float3 &weight,
+                        uint rng) {
+    float3 color = saturate(albedo);
+    // Legacy isotropic radius convention and single-scattering albedo fit.
+    float3 sigma = (4.f * PI_F) / max(radius, float3(1.e-6f));
+    float3 alpha = clamp(mix(1.8260524f * pow(atan(5.112468f * color), float3(1.096861f)),
+                              .4963102f * pow(atan(4.235009f * color), float3(2.40603f)),
+                              sqrt(sqrt(color))), 0.f, .999999f);
+    float3 origin = offset_ray(p,-n);
+    uint entry = hit.tri;
+    weight = float3(1);
+    intersection_params flags;
+    flags.assume_geometry_type(geometry_type::triangle);
+    flags.force_opacity(forced_opacity::non_opaque);
+    // The safety bound applies per invocation, independent of path depth.
+    for(uint k=0; k<128u; ++k) {
+        float3 w = weight * alpha;
+        float total = w.x+w.y+w.z;
+        if (!(total>0.f)) return false;
+        w /= total;
+        float choose = k ? walk_uniform(rng) : u.w;
+        float rate = choose<w.x ? sigma.x : (choose<w.x+w.y ? sigma.y : sigma.z);
+        float distance = -log(1.f-walk_uniform(rng)) / rate;
+        intersection_query<triangle_data> q;
+        q.reset(ray(origin,dir,0.f,distance),a.opaque,flags);
+        while(q.next()) {
+            if(q.get_candidate_intersection_type()!=intersection_type::triangle) continue;
+            uint j = c.prim_to_tri[q.get_candidate_primitive_id()];
+            if ((k || j!=entry) && c.tris[j].obj==object_id && dot(c.tris[j].gn.xyz,dir)>0.f)
+                q.commit_triangle_intersection();
+        }
+        bool exit = q.get_committed_intersection_type()==intersection_type::triangle;
+        float t = exit ? q.get_committed_distance() : distance;
+        float3 mass = exp(-t*sigma);
+        if (!exit) mass *= sigma;
+        float pdf = dot(w,mass);
+        if (!(pdf>0.f)) return false;
+        weight *= mass / pdf;
+        if (exit) {
+            hit.tri = c.prim_to_tri[q.get_committed_primitive_id()];
+            float2 uv = q.get_committed_triangle_barycentric_coord();
+            hit.u=uv.x; hit.v=uv.y; hit.t=t;
+            p=surface_point(c,origin,dir,t,hit.tri,uv.x,uv.y);
+            return true;
+        }
+        weight *= alpha;
+        // Roulette bounds the expected cost even for nearly white scattering.
+        if (k>=3u) {
+            float keep = min(maxc(weight),.95f);
+            if (walk_uniform(rng)>=keep) return false;
+            weight /= keep;
+        }
+        origin += t*dir;
+        float z = 2.f*walk_uniform(rng)-1.f, phi=2.f*PI_F*walk_uniform(rng);
+        float r = sqrt(max(0.f,1.f-z*z));
+        dir = float3(r*cos(phi),r*sin(phi),z);
+    }
+    return false;
+}
+
+#endif
+
 // Returns false once the path has terminated (its result is in st.L / st.albedo / st.normal).
 inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread PathState &st, thread Sampler &s) {
     if (st.guard >= 64) return false;
@@ -2797,6 +2872,52 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         }
 
         if (st.terminate_next) return false;
+
+#ifdef NB_LEGACY_SSS
+        // RefractiveWalk from material-nodes eaef949. Entry emission and
+        // guides have already been evaluated. Only diffuse energy can walk.
+        if ((m.flags & 4u) && !backfacing && cl.n && cl.lobes[cl.n - 1u].kind == K_DIFFUSE) {
+            Lobe diff = cl.lobes[cl.n - 1u];
+            float fraction = m.color2.w;
+            float prob = saturate(fraction * diff.sw / cl.sw_sum);
+            float4 u = next4(s, c.sobol);
+            if (u.x < prob) {
+                uint seed = hash_combine(s.pixel_seed, hash_combine(s.sample_index, s.group));
+                float3 gain, t, b;
+                // Legacy entry uses the refracted visible-normal distribution.
+                // Surface Fresnel is already in the diffuse closure weight.
+                float3 axis = ensure_valid_specular_reflection(ng, wi, n);
+                make_frame(axis, t, b);
+                float3 local_wi = to_local(wi, t, b, axis);
+                if (local_wi.z <= 0.f) return false;
+                float3 micro = to_world(sample_vndf(local_wi, ggx_alpha(rough * rough), u.y, u.z), t, b, axis);
+                float3 entry = refract(-wi, micro, 1.f / m.p1.y);
+                if (dot(ng, entry) >= 0.f) return false;
+                if (!random_walk(accel, c, tri.obj, m.color2.xyz, base, ng, u, entry, p, h, gain, seed)) return false;
+                tri = c.tris[h.tri];
+                n = ng = wi = tri.gn.xyz;
+                float3 smooth = (1.f - h.u - h.v) * float3(tri.n0.xyz)
+                                + h.u * float3(tri.n1.xyz) + h.v * float3(tri.n2.xyz);
+                if (dot(smooth, ng) > 1.e-6f) n = normalize(smooth);
+                paired = false;
+                st.tp *= gain * (fraction / prob) * diff.weight / max(base, float3(1.e-6f));
+                diff.n = n;
+                diff.weight = float3(1);
+                diff.sw = 1.f;
+                cl.ng = ng;
+                cl.n = 1u;
+                cl.sw_sum = 1.f;
+                cl.lobes[0] = diff;
+            } else {
+                st.tp /= (1.f - prob);
+                cl.sw_sum -= fraction * diff.sw;
+                diff.weight *= 1.f - fraction;
+                diff.sw *= 1.f - fraction;
+                if (diff.sw > 0.f) cl.lobes[cl.n - 1u] = diff;
+                else --cl.n;
+            }
+        }
+#endif
 
         if (st.bounce > 1) {
             float prob = min(sqrt(maxc(st.tp)), 1.0f);

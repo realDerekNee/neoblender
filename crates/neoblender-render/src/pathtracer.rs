@@ -3703,6 +3703,9 @@ fn trace_path<const SPLIT: bool>(
     out
 }
 
+mod legacy_sss;
+pub use legacy_sss::{render_pathtrace_legacy_sss, LegacySubsurface};
+
 pub fn render_pathtrace(scene: &Scene, frame: &EvaluatedFrame, opts: &PathTraceOptions) -> ImageBuffer {
     render_pathtrace_with_stats(scene, frame, opts).0
 }
@@ -3723,7 +3726,7 @@ pub fn render_pathtrace_gpu_only(
     frame: &EvaluatedFrame,
     opts: &PathTraceOptions,
 ) -> Result<(ImageBuffer, PathTraceStats), String> {
-    try_trace(scene, frame, opts, true).map(|result| apply_still_look(scene, opts, result))
+    try_trace(scene, frame, opts, true, &[]).map(|result| apply_still_look(scene, opts, result))
 }
 
 fn apply_still_look(
@@ -3911,7 +3914,7 @@ fn render_pathtrace_traced(
     frame: &EvaluatedFrame,
     opts: &PathTraceOptions,
 ) -> (ImageBuffer, PathTraceStats) {
-    try_trace(scene, frame, opts, false).expect("CPU fallback always enabled")
+    try_trace(scene, frame, opts, false, &[]).expect("CPU fallback always enabled")
 }
 
 fn try_trace(
@@ -3919,6 +3922,7 @@ fn try_trace(
     frame: &EvaluatedFrame,
     opts: &PathTraceOptions,
     require_gpu: bool,
+    scatter: &[(usize, LegacySubsurface)],
 ) -> Result<(ImageBuffer, PathTraceStats), String> {
     let t0 = Instant::now();
     let w = opts.width.max(1);
@@ -3962,7 +3966,7 @@ fn try_trace(
         half_h,
     } = post_rays;
     let post_wanted = crate::haze::wanted(scene, &post_rays, w, h);
-    let transmissive = ctx.mats.iter().any(|m| m.m.transmission > 1e-4);
+    let transmissive = !scatter.is_empty() || ctx.mats.iter().any(|m| m.m.transmission > 1e-4);
     let seed = (opts.seed as u32) ^ ((opts.seed >> 32) as u32);
 
     // Decided on the whole frame, so a window samples exactly as the full render does.
@@ -3988,7 +3992,9 @@ fn try_trace(
             focus,
         };
         let nn = denoise && pick_denoiser(true, spp, win.film_npx(), transmissive) == Denoiser::MetalNn;
-        match crate::metal_pt::render(&ctx, &cam, win, spp, seed, nn, opts.denoise_scale, adaptive, None) {
+        match crate::metal_pt::render(
+            &ctx, &cam, win, spp, seed, nn, opts.denoise_scale, adaptive, None, scatter,
+        ) {
             Ok(g) => {
                 pre_denoised = g.denoised.map(|v| PreDenoised {
                     hdr: v,
@@ -5348,6 +5354,7 @@ pub(crate) fn capture_hdr(
         opts.denoise_scale,
         adaptive,
         Some(&plan),
+        &[],
     )?;
     let pre = g.denoised.map(|hdr| PreDenoised {
         hdr,

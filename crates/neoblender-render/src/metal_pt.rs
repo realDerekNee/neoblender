@@ -1448,12 +1448,14 @@ fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retai
     dev.newLibraryWithURL_error(&url).ok()
 }
 
-fn init() -> Result<Gpu, String> {
+fn init(legacy_sss: bool) -> Result<Gpu, String> {
     let dev = system_default_device().ok_or("no Metal device")?;
     if !dev.supportsRaytracing() {
         return Err(format!("{} has no ray-tracing support", dev.name()));
     }
-    let lib = if let Some(lib) = load_precompiled_library(&dev) {
+    // Compile the additional ray-query code only for the explicit SSS API.
+    let cached = if legacy_sss { None } else { load_precompiled_library(&dev) };
+    let lib = if let Some(lib) = cached {
         lib
     } else {
         let opts = MTLCompileOptions::new();
@@ -1464,9 +1466,10 @@ fn init() -> Result<Gpu, String> {
             opts.setMathMode(MTLMathMode::Fast);
         }
         let src = format!(
-            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n{SRC}",
+            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n{}{SRC}",
             u8::from(crate::pathtracer::physics_reference()),
             u8::from(crate::pathtracer::physics_unclamped()),
+            if legacy_sss { "#define NB_LEGACY_SSS 1\n" } else { "" },
         );
         dev.newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
             .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?
@@ -1810,7 +1813,12 @@ fn needs_ideal_guides(mats: &[MatG]) -> bool {
 
 fn gpu() -> Result<&'static Gpu, String> {
     static G: OnceLock<Result<Gpu, String>> = OnceLock::new();
-    G.get_or_init(init).as_ref().map_err(|e| e.clone())
+    G.get_or_init(|| init(false)).as_ref().map_err(|e| e.clone())
+}
+
+fn scattering_gpu() -> Result<&'static Gpu, String> {
+    static G: OnceLock<Result<Gpu, String>> = OnceLock::new();
+    G.get_or_init(|| init(true)).as_ref().map_err(|e| e.clone())
 }
 
 /// Apply the optional residual filter after OIDN. Keep the denoised
@@ -2139,6 +2147,7 @@ pub(crate) fn render(
     nn_scale: Option<f32>,
     adaptive: Option<crate::adaptive::Adaptive>,
     plan: Option<&crate::lightmix::GroupPlan>,
+    scatter: &[(usize, crate::pathtracer::LegacySubsurface)],
 ) -> Result<GpuImage, String> {
     let core = plan.is_some() || crate::renderer_core_enabled();
     let mut progress = ReferenceProgress::new(
@@ -2159,6 +2168,7 @@ pub(crate) fn render(
                     nn_scale,
                     adaptive,
                     plan,
+                    scatter,
                     attempt,
                     &mut progress,
                 )
@@ -2185,6 +2195,7 @@ fn render_attempt(
     nn_scale: Option<f32>,
     adaptive: Option<crate::adaptive::Adaptive>,
     plan: Option<&crate::lightmix::GroupPlan>,
+    scatter: &[(usize, crate::pathtracer::LegacySubsurface)],
     attempt: &Attempt,
     progress: &mut ReferenceProgress,
 ) -> Result<Option<GpuImage>, String> {
@@ -2203,7 +2214,8 @@ fn render_attempt(
         }
     };
     let tp = std::time::Instant::now();
-    let g = gpu()?;
+    let scattering = !scatter.is_empty();
+    let g = if scattering { scattering_gpu()? } else { gpu()? };
     lap("metal init", tp);
     let tp = std::time::Instant::now();
     let dev = &*g.dev;
@@ -2213,7 +2225,15 @@ fn render_attempt(
     }
 
     // --- scene buffers + acceleration structure (cached across unchanged-scene renders) --------
-    let mats: Vec<MatG> = ctx.mats.iter().map(mat_g).collect();
+    let mut mats: Vec<MatG> = ctx.mats.iter().map(mat_g).collect();
+    for &(index, profile) in scatter {
+        if !tris.iter().any(|tri| tri.mat_idx as usize == index) {
+            return Err("no triangles for legacy subsurface material".into());
+        }
+        // Slot layout from material-nodes eaef949. No procedural color2 here.
+        mats[index].flags |= 4;
+        mats[index].color2 = v4(profile.radius, profile.weight);
+    }
     let objinv: Vec<[f32; 4]> = ctx.obj_inv.iter().flat_map(|m| m.iter().copied()).collect();
     let ls = &ctx.lights;
     let mut lights: Vec<LightG> = ls.analytic.iter().map(light_g).collect();
@@ -2619,6 +2639,7 @@ fn render_attempt(
     };
     let reference = core && spp >= 1024 && adaptive.is_none() && plan.is_none();
     let use_wf = plan.is_none()
+        && !scattering // wf_shade has no acceleration structure for the walk
         && !textured
         && match neoblender_ir::envvar::var("WAVEFRONT").ok().as_deref() {
             Some("0") => false,
@@ -3197,7 +3218,11 @@ fn render_attempt(
             source_query,
         )?;
         // --- dispatch: a few samples per command buffer keeps each one far below the GPU watchdog ----
-        let max_b = attempt.batch(attempt.paths(PATHS_PER_DISPATCH), film_npx, spp);
+        let max_b = if scattering {
+            1 // Bound command length for nested ray queries as in material-nodes.
+        } else {
+            attempt.batch(attempt.paths(PATHS_PER_DISPATCH), film_npx, spp)
+        };
         batch = max_b;
         let tew = pso.threadExecutionWidth().max(1);
         if dbg {
@@ -3219,7 +3244,7 @@ fn render_attempt(
         let budget = match neoblender_ir::envvar::var("CORE_BANDS").as_deref() {
             Ok("0") => 0,
             Ok("small") => 131_072,
-            _ if progress.backed_off => 131_072,
+            _ if progress.backed_off || scattering => 131_072,
             _ => 393_216,
         };
         while s0 < stop {
