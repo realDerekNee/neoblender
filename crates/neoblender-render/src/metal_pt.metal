@@ -4073,6 +4073,11 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             device const MatG &m = mats[tri.mat];
             float3 p = surface_point(c, o, d, wh.x, htri, wh.y, wh.z);
             bool paired = FC_HAS_TRANSMISSION && tri.gn.w > 1.5f && is_paired_hit(c,as_type<uint>(wr.o_skip.w),htri,wh.x,p);
+            // A glossy floor can be nearly black for the whole pilot even
+            // when its reflected glass has high variance. Mark the actual
+            // reflected interface, not every pixel on the floor.
+            if ((P.guide_mode & 0x400u) && !camera_ray && n_diff == 0u && m.p1.z > WEIGHT_CUTOFF)
+                outs[pid].L.w = 2.0f;
             if (camera_ray) {
                 outs[pid].nrm.w = half(min(wh.x, 65000.0f));
                 // Both modes keep L.w positive for valid samples. They
@@ -4560,9 +4565,11 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
         float var = max(0.f, sum[i].w / n - y*y);
         float tol = P.adaptive_threshold * (y + 0.006f);
         bool glass = half_sum[i].w > 0.f;
-        bool mixed = glass && half_sum[i].w < n;
-        bool protect = (glass && n < 64.f) || (mixed && n < 128.f)
-                    || (sharp_caustics(P) && n < 32.f);
+        // Prevent selection of false zeroes on dark specular paths. A
+        // guided receiver must get samples from the post-pilot proposal.
+        bool protect = (glass && n < 128.f) ||
+                       (glass && y < 0.002f && n < 256.f) ||
+                       (sharp_caustics(P) && n < 64.f);
         bool stable = var <= (n-1.f)*tol*tol && maxc(d)/n <= 2.5f*tol;
         own[i] = !protect && stable ? 1u : 0u;
         return;

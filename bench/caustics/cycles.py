@@ -1,6 +1,7 @@
 """Inside Blender. Build linear, disjoint 8192-spp references and time persistent Cycles."""
 
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -104,7 +105,7 @@ elif stage == "combine":
         img.save_render(str(dest / (key + ".png")), scene=s)
     output(spp=8192, means=means, denoise=False, adaptive=False, seed_source="eq5" if n == 1024 else "117")
 else:
-    c.seed = 42
+    c.seed = int(os.environ.get("BENCH_CYCLES_SEED", "42"))
     c.use_denoising = True
     c.denoiser = "OPENIMAGEDENOISE"
     if hasattr(c, "denoising_use_gpu"):

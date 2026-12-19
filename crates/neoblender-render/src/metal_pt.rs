@@ -5707,7 +5707,9 @@ fn core_metal_caustic_mask() {
         assert_eq!(count(16., 0., false, false, false), 0);
         assert_eq!(count(16., 0., false, true, false), 7);
         assert_eq!(count(32., 32., false, false, false), 3);
-        assert_eq!(count(64., 64., false, false, false), 0);
+        assert_eq!(count(64., 64., false, false, false), 3);
+        assert_eq!(count(32., 0., false, true, false), 7);
+        assert_eq!(count(64., 0., false, true, false), 0);
         assert_eq!(count(64., 63., false, false, false), 3);
         assert_eq!(count(128., 63., false, false, false), 0);
         assert_eq!(count(128., 0., true, false, false), 3);

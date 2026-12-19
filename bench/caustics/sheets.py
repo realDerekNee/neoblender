@@ -1,7 +1,6 @@
 """Compose annotated benchmark sheets from the original AgX PNGs. Scaling is for viewing only."""
 
 import csv
-from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -34,18 +33,18 @@ def sheet(w, h):
     return image, ImageDraw.Draw(image)
 
 
-def delta(device):
+def delta():
     rect = (614, 350, 732, 400)
     ref = openpng(out / "reference/perfume_glass/ref.png").crop(rect)
-    n = 8192 if device == "metal" else 4096
-    root = out / "edge" if device == "metal" else Path("target")
-    imgs = [ref] + [openpng(root / f"delta{k}.png") for k in [0, 1]]
+    n = 8192
+    root = out / "cpu8192/perfume_glass"
+    imgs = [ref] + [openpng(root / f"d{k}.png") for k in [0, 1]]
     canvas, draw = sheet(1512, 648)
     text(draw, (28, 18), "暗场香水   /   零粗糙度玻璃的亮边", 27, bold=True)
     text(
         draw,
         (28, 66),
-        f"{device.upper()}    ·    同机位 118 × 50 像素    ·    放大 4 倍    ·    无降噪    ·    下排为绝对误差 × 4",
+        "CPU    ·    同机位 118 × 50 像素    ·    放大 4 倍    ·    无降噪    ·    下排为绝对误差 × 4",
         19,
         muted,
     )
@@ -69,7 +68,7 @@ def delta(device):
             d = ImageDraw.Draw(full)
             d.rectangle((112, 122, 230, 172), outline=gold, width=2)
             canvas.paste(full.resize((230, 237), Image.Resampling.LANCZOS), (col + 105, 370))
-    canvas.save(out / f"perfume-{device}.png")
+    canvas.save(out / "perfume-edge.png")
 
 
 def read():
@@ -87,7 +86,36 @@ def pick(rows, name, engine, tags=None, best=False):
     return max(candidates, key=lambda r: float(r["PSNR"]))
 
 
-def gallery(tags, filename, names=scenes, best=False, heading=None):
+def final_choices():
+    """Median warm times, illustrated by the registered seed-42 frames."""
+    with (out / "validation.csv").open() as f:
+        validated = list(csv.DictReader(f))
+    with (out / "replicates.csv").open() as f:
+        reps = list(csv.DictReader(f))
+    choices = {}
+    for name in scenes:
+        group = [r for r in validated if r["scene"] == name and r["passed"] == "3"]
+        if not group:
+            continue
+        row = min(group, key=lambda r: float(r["experimental_ms"]))
+        picks = [None]
+        for kind, spp, ms in [
+            ("cycles", row["cycles_spp"].split("/")[0], row["cycles_ms"]),
+            ("classic", "128", row["original_ms"]),
+            (row["variant"], row["spp"], row["experimental_ms"]),
+        ]:
+            img = next(
+                r
+                for r in reps
+                if r["scene"] == name and r["stage"] == kind and r["spp"] == spp and r["seed"] == "42"
+            )
+            assert not img["miss128"]
+            picks.append(dict(img, ms=ms, meets128="True"))
+        choices[name] = picks
+    return choices
+
+
+def gallery(tags, filename, names=scenes, best=False, heading=None, variants=None, validated=None):
     rows = read()
     width = 464
     pad = 14
@@ -103,7 +131,9 @@ def gallery(tags, filename, names=scenes, best=False, heading=None):
     text(
         draw,
         (22, 68),
-        "同一张 Cycles 8192 spp 原图评分。时间为热渲染毫秒。橙色表示至少一项未达原路径门槛。",
+        "图像、采样上限和分数取种子 42，耗时为三个种子的热运行中位数。两侧各自通过同种子原路径 128 spp 的五项门槛。"
+        if validated
+        else "同一张 Cycles 8192 spp 原图评分。时间为热渲染毫秒。橙色表示至少一项未达原路径门槛。",
         20,
         muted,
     )
@@ -112,17 +142,23 @@ def gallery(tags, filename, names=scenes, best=False, heading=None):
         text(
             draw,
             (22, y),
-            label[name] + "    " + ("1280 × 720" if name == scenes[0] else "640 × 360"),
+            (variants[k][1] if variants else label[name])
+            + "    "
+            + ("1280 × 720" if name == scenes[0] else "640 × 360"),
             20,
             teal,
             True,
         )
-        choices = [
-            None,
-            pick(rows, name, "cycles"),
-            pick(rows, name, "classic"),
-            pick(rows, name, "nb", tags[name], best),
-        ]
+        choices = (
+            validated[name]
+            if validated
+            else [
+                None,
+                pick(rows, name, "cycles"),
+                pick(rows, name, "classic"),
+                pick(rows, name, "nb", {variants[k][0]} if variants else tags[name], best),
+            ]
+        )
         for j, r in enumerate(choices):
             x = 22 + step * j
             path = out.parent / r["path"] if r else out / "reference" / name / "ref.png"
@@ -138,14 +174,18 @@ def gallery(tags, filename, names=scenes, best=False, heading=None):
     canvas.save(out / filename)
 
 
-def detail(name, tags, filename, best=False):
+def detail(name, tags, filename, best=False, validated=None):
     rows = read()
-    picks = [
-        None,
-        pick(rows, name, "cycles"),
-        pick(rows, name, "classic"),
-        pick(rows, name, "nb", tags, best),
-    ]
+    picks = (
+        validated[name]
+        if validated
+        else [
+            None,
+            pick(rows, name, "cycles"),
+            pick(rows, name, "classic"),
+            pick(rows, name, "nb", tags, best),
+        ]
+    )
     pics = [openpng(out.parent / r["path"] if r else out / "reference" / name / "ref.png") for r in picks]
     w = 424
     canvas, draw = sheet(4 * w + 40, 1020)
@@ -186,16 +226,96 @@ def detail(name, tags, filename, best=False):
     canvas.save(out / filename)
 
 
+def directions():
+    import json
+
+    canvas, draw = sheet(1868, 1088)
+    text(draw, (24, 14), "水杯   /   方向引导能减少多少噪声", 31, bold=True)
+    text(
+        draw,
+        (24, 68),
+        "同一焦散区、同一显示变换。前两排为两个随机种子的原始输出，末排为降噪后。数值越大越好。",
+        19,
+        muted,
+    )
+    with (out / "variance.csv").open() as f:
+        stats = {v["variant"]: v for v in csv.DictReader(f) if v["scene"] == "water"}
+    rows = read()
+    box = boxes["water"][1]
+    ref = openpng(out / "reference/water/ref.png")
+    for k, (name, raw, den) in enumerate(
+        [
+            ("Cycles 参考    8192 spp", None, None),
+            ("余弦采样    128 spp", "raw", "cosine"),
+            ("16 spp 学习    共 128 spp", "short", "guide16"),
+            ("32 spp 学习    共 128 spp", "test", "guide32"),
+        ]
+    ):
+        x = 24 + k * 458
+        text(draw, (x, 111), name, 21, teal if k == 3 else ink, True)
+        row = next((r for r in rows if r["tag"] == den and r["scene"] == "water" and r["spp"] == "128"), None)
+        for j, seed in enumerate((42, 171, 0)):
+            y = 178 + j * 295
+            if raw and seed:
+                data = json.loads((out / f"probe/{raw}{seed}/water/results.json").read_text())[0]
+                pic = openpng(data["png"])
+            elif raw:
+                pic = openpng(out.parent / row["path"])
+            else:
+                pic = ref
+            if j == 1 and not k:
+                full = pic.resize((430, 242), Image.Resampling.LANCZOS)
+                ImageDraw.Draw(full).rectangle(
+                    tuple(round(430 * v / pic.width) for v in box), outline=gold, width=2
+                )
+                canvas.paste(full, (x, y))
+            else:
+                canvas.paste(pic.crop(box).resize((430, 264), Image.Resampling.NEAREST), (x, y))
+        if k:
+            text(draw, (x, 145), f"双种子噪声   {float(stats[raw]['secondary']):.2f} dB", 16, muted)
+            text(draw, (x, 733), f"降噪后对参考   {float(row['secondary']):.2f} dB", 17, muted)
+        else:
+            text(draw, (x, 733), "参考局部", 17, muted)
+    canvas.save(out / "water-guide.png")
+
+
 if __name__ == "__main__":
     first = {n: {"v1"} for n in scenes}
     second = {"water": {"v3"}, "perfume_glass": {"v3"}}
     optimized = {**{n: {"focus"} for n in scenes}, "perfume_glass": {"focusDelta"}}
-    delta("metal")
+    delta()
+    gallery(
+        {"perfume_glass": {"focusDelta"}},
+        "perfume-focus.png",
+        ("perfume_glass",),
+        heading="香水    试采样与理想界面",
+    )
     gallery(first, "round1.png", heading="第一轮    透射区域的自适应采样")
     gallery(second, "round2.png", ("perfume_glass", "water"), heading="第二轮    理想玻璃与接收面引导")
     gallery(
         {"perfume_glass": {"v4"}}, "round3.png", ("perfume_glass",), heading="第三轮    连续界面的条件分层"
     )
     gallery(optimized, "round4.png", heading="第四轮    试采样与理想界面")
-    for name in scenes:
-        detail(name, second.get(name, first[name]), name + "-detail.png")
+    directions()
+    variants = [
+        ("cosine", "固定样本，余弦采样"),
+        ("guide16", "固定样本，16 spp 学习"),
+        ("guide32", "固定样本，32 spp 学习"),
+    ]
+    gallery(
+        {},
+        "round5.png",
+        ("water",) * len(variants),
+        heading="第五轮    水杯方向引导与降噪",
+        variants=variants,
+    )
+    last = {n: {"guard"} for n in scenes}
+    gallery(last, "round6a.png", heading="第六轮    保护间接玻璃光路")
+    last["water"] = {"noguide"}
+    gallery(last, "round6.png", heading="第六轮    保留暗部倒影，关闭方向引导")
+    detail("perfume_glass", {"v3"}, "perfume-variance.png")
+    passed = final_choices()
+    if len(passed) == len(scenes):
+        gallery({}, "matched.png", heading="原路径 128 spp 画质门槛    三个种子复核", validated=passed)
+        for name in scenes:
+            detail(name, None, name + "-detail.png", validated=passed)

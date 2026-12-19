@@ -27,6 +27,12 @@ if [[ ! -x "$work/base/gpu_bench" ]]; then
     overlay f55be81
     build gpu_bench "$work/base"
 fi
+# Reproduce the initial adaptive pilot, before the reflected-glass guard.
+if [[ ! -x "$work/pilot/gpu_bench" ]]; then
+    mkdir -p "$work/pilot"
+    overlay 7315c4e
+    build gpu_bench "$work/pilot"
+fi
 overlay
 build gpu_bench "$work"
 cp bench/caustics/crop.rs "$src/$render/examples/core_bench.rs"

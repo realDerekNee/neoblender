@@ -13,6 +13,8 @@ here = Path(__file__).resolve().parent
 sys.path.insert(0, str(here.parent / "core"))
 import quiet
 
+sys.path.pop(0)  # Do not shadow caustics/score.py with the core CLI.
+
 work = Path("target/caustics").resolve()
 out = Path(os.getenv("CAUSTICS_OUT", "../../neoblender-renderer/caustics")).resolve()
 studio = out.parent / "round1/eq5"
@@ -64,7 +66,9 @@ def guarded(log, args, **env):
 def executable(version, name="gpu_bench"):
     # Archived step builds are optional. Each experiment has explicit feature flags.
     path = work / version / name
-    if version and version != "base" and not path.exists():
+    if version in ("v1", "v3", "v4") and not path.exists():
+        return work / "pilot" / name
+    if version and version not in ("base", "short") and not path.exists():
         return work / name
     return path
 
@@ -147,6 +151,7 @@ def export(name):
 
 def cycles(name, tag, stage, parts):
     blend = (studio / "blend" if name == scenes[0] else work) / (name + ".blend")
+    assert blend.is_file(), f"Export {name} before benchmarking"
     folder = out / tag / name
     lines = guarded(
         folder / (stage + ".log"),
@@ -183,66 +188,49 @@ def reference(name):
     cycles(name, "reference", "combine", parts)
 
 
-def stripes(name):
-    """Untimed high-spp diagnostics. Limit per-job exposure and preserve full film Sobol coordinates."""
-    from PIL import Image
+# Registered CPU diagnostics; the full frame / warm measurements stay on Metal.
+patches = {
+    "perfume_glass": (614, 350, 118, 50),
+    "ring": (266, 31, 108, 64),
+    "water": (316, 265, 144, 72),
+    "whisky": (270, 122, 104, 72),
+}
 
-    dest = out / "probe/converged" / name
+
+def check_patch(name):
+    dest = out / "cpu8192" / name
     dest.mkdir(parents=True, exist_ok=True)
     width, height = size(name)
-    block = 24 if width == 1280 else 40
-    flags = {
-        "NB_RENDER_CORE": 1,
-        "NB_WAVEFRONT": 1,
-        "NB_ADAPTIVE": 0,
-        "NB_CAUSTICS_DELTA": 1,
-        "NB_CAUSTICS_SHARP": int(name == "water"),
-        "DENOISE": 0,
-    }
-    full = Image.new("RGB", (width, height))
-    for y in range(0, height, block):
-        h = min(block, height - y)
-        rect = [0, y, width, h]
-        file = dest / f"strip_{y:04}.png"
-        receipt = file.with_suffix(".json")
-        if not (file.exists() and receipt.exists()):
-            lines = guarded(
-                file.with_suffix(".log"),
-                [
-                    work / "core_bench",
-                    here / (name + ".nb"),
-                    "metal",
-                    8192,
-                    ",".join(map(str, rect)),
-                    file,
-                    width,
-                    height,
-                ],
-                **flags,
-            )
-            row = json.loads(lines[-1])
-            assert row["rect"] == rect and row["device"] == "metal" and row["spp"] == 8192
-            receipt.write_text(json.dumps(row))
-        assert json.loads(receipt.read_text())["rect"] == rect
-        with Image.open(file) as image:
-            assert image.size == (width, h)
-            full.paste(image.convert("RGB"), (0, y))
-    path = dest / (name + "_8192spp.png")
-    full.save(path)
-    row = {
-        "scene": name,
-        "device": "metal",
-        "spp": 8192,
-        "denoiser": "none",
-        "png": str(path),
-        "flags": {k: str(v) for k, v in flags.items()},
-        "strip_height": block,
-        "w": width,
-        "h": height,
-        "seed": 42,
-    }
-    (dest / "results.json").write_text(json.dumps([row], indent=2))
-    print("verified strips", name, flush=True)
+    rect = patches[name]
+    for delta in (0, 1) if name == "perfume_glass" else (0,):
+        file = dest / f"d{delta}.png"
+        flags = {
+            "NB_RENDER_CORE": 1,
+            "NB_ADAPTIVE": 0,
+            "NB_CAUSTICS_DELTA": delta,
+            "NB_CAUSTICS_SHARP": int(name == "water"),
+            "RAYON_NUM_THREADS": 10,
+            "BENCH_REQUIRE_GPU": 0,
+        }
+        lines = guarded(
+            file.with_suffix(".log"),
+            [
+                work / "core_bench",
+                here / (name + ".nb"),
+                "cpu",
+                8192,
+                ",".join(map(str, rect)),
+                file,
+                width,
+                height,
+            ],
+            **flags,
+        )
+        row = json.loads(lines[-1])
+        assert row["rect"] == list(rect) and row["device"] == "cpu" and row["spp"] == 8192
+        row.update(scene=name, flags=flags, png=str(file))
+        file.with_suffix(".json").write_text(json.dumps(row, indent=2))
+        print("CPU check", name, rect, delta, flush=True)
 
 
 def main(stage, names):
@@ -302,6 +290,49 @@ def main(stage, names):
                         NB_CORE_AUX="selective",
                         NB_DENOISER="quality",
                     )
+        elif stage == "confirm":
+            for seed in (42, 171, 353):
+                if seed != 42 and name != "perfume_glass":
+                    nb(name, "replica/classic" + str(seed), 128, 3, seed, binary="base", classic=True)
+                nb(
+                    name,
+                    f"replica/guard-{seed}",
+                    160 if name != "water" else 192,
+                    3,
+                    seed,
+                    adaptive=0.02,
+                    NB_CAUSTICS_DELTA=1,
+                    NB_CAUSTICS_ADAPT=1,
+                    NB_CORE_AUX="selective",
+                    NB_WAVEFRONT=1,
+                    NB_DENOISER="quality",
+                )
+        elif stage == "confirmExtra":
+            for seed in (42, 171, 353):
+                nb(
+                    name,
+                    f"replica/extra-{seed}",
+                    "176,192,224" if name == "perfume_glass" else "192,256",
+                    3,
+                    seed,
+                    adaptive=0.02,
+                    NB_CAUSTICS_DELTA=1,
+                    NB_CAUSTICS_ADAPT=1,
+                    NB_CORE_AUX="selective",
+                    NB_WAVEFRONT=1,
+                    NB_DENOISER="quality",
+                )
+        elif stage == "checkCycles":
+            budgets = {"perfume_glass": "448,512", "water": "128,160", "whisky": "160,192", "ring": "160,192"}
+            for seed in (171, 353):
+                os.environ["BENCH_CYCLES_SEED"] = str(seed)
+                try:
+                    cycles(name, "replica/cycles" + str(seed), "0.01", budgets[name])
+                finally:
+                    os.environ.pop("BENCH_CYCLES_SEED", None)
+        elif stage == "off":
+            # The matched water setup still explicitly requests SHARP.
+            nb(name, "probe/off", 128, 1, 42, den=False, dump=True, NB_WAVEFRONT=1)
         elif stage == "tests":
             test = max(
                 (
@@ -316,19 +347,65 @@ def main(stage, names):
             )
             guarded(work / "tests.log", [test, "--test-threads=1"])
             return
-        elif stage == "converge":
-            stripes(name)
-        elif stage == "hq":
+        elif stage == "check":
+            check_patch(name)
+        elif stage in ("cosine", "guide32", "guide16"):
+            assert name == "water"
             nb(
                 name,
                 stage,
-                "512,1024",
+                "64,96,128,192,256",
                 3,
-                binary="v3",
+                binary="short" if stage == "guide16" else "v3",
+                NB_CAUSTICS_GUIDE=int(stage != "cosine"),
+                NB_WAVEFRONT=1,
+                NB_CORE_AUX="selective",
+                NB_DENOISER="quality",
+            )
+        elif stage == "short":
+            assert name == "water"
+            for seed in (42, 171):
+                nb(
+                    name,
+                    "probe/short" + str(seed),
+                    128,
+                    1,
+                    seed,
+                    den=False,
+                    binary="short",
+                    NB_CAUSTICS_GUIDE=1,
+                    NB_WAVEFRONT=1,
+                )
+        elif stage == "guard":
+            nb(
+                name,
+                stage,
+                "128,160,256",
+                3,
+                adaptive=0.02,
                 NB_CAUSTICS_DELTA=1,
+                NB_CAUSTICS_GUIDE=int(name == "water"),
+                NB_CAUSTICS_ADAPT=1,
+                NB_CORE_AUX="selective",
                 NB_WAVEFRONT=1,
                 NB_DENOISER="quality",
+            )
+        elif stage == "fine":
+            assert name in ("water", "whisky", "ring")
+            cycles(name, "cyclesFine", "0.01", "96,160,192" if name != "ring" else "32,48,96,160")
+        elif stage == "noguide":
+            assert name == "water"
+            nb(
+                name,
+                stage,
+                "128,160,192,256",
+                3,
+                adaptive=0.02,
+                NB_CAUSTICS_DELTA=1,
+                NB_CAUSTICS_ADAPT=1,
                 NB_CORE_AUX="selective",
+                NB_WAVEFRONT=1,
+                NB_DENOISER="quality",
             )
         elif stage == "raw":
             for seed in (42, 171):
@@ -344,24 +421,6 @@ def main(stage, names):
                     NB_CAUSTICS_GUIDE=1,
                     NB_CAUSTICS_DELTA=1,
                     NB_WAVEFRONT=1,
-                )
-        elif stage == "crop":
-            for delta in (0, 1):
-                dest = out / "edge" / f"delta{delta}.png"
-                guarded(
-                    dest.with_suffix(".log"),
-                    [
-                        executable("v3", "core_bench"),
-                        here / (name + ".nb"),
-                        "metal",
-                        8192,
-                        "614,350,118,50",
-                        dest,
-                    ],
-                    NB_ADAPTIVE=0,
-                    NB_RENDER_CORE=1,
-                    NB_WAVEFRONT=1,
-                    NB_CAUSTICS_DELTA=delta,
                 )
         elif stage == "v1":
             nb(
