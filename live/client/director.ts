@@ -14,6 +14,8 @@ export type Hooks = {
   onShow?(i: number, step: Step, live: boolean): void;
   onCheck?(kind: "fail" | "pass", a: string, b: string, text: string): void;
   onDone?(): void;
+  /** Something viewers should know: the room's history is full, or a mesh was too large to stream. */
+  onNotice?(kind: "truncated" | "omitted", n: number): void;
   onReset?(): void;
   onLive?(state: "live" | "replay" | "offline"): void;
   /** Replay pacing: `ratio` = real time / shown time for the wait before the next frame (time-lapse cue). */
@@ -91,6 +93,8 @@ export function direct(canvas: HTMLCanvasElement, looks: { light: Look; dark: Lo
     } else if (ev.type === "task") hooks.onTask?.(ev.text);
     else if (ev.type === "thought") hooks.onThought?.(ev.text, sess.steps.length + 1, ev.agent);
     else if (ev.type === "done") hooks.onDone?.();
+    else if (ev.type === "truncated") hooks.onNotice?.("truncated", ev.kept);
+    else if (ev.type === "omitted") hooks.onNotice?.("omitted", ev.tris);
     else if (ev.type === "step") {
       hooks.onStep?.(ev.step);
       if (follow) {

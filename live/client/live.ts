@@ -9,7 +9,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 
 export type Header = {
   v: number;
-  kind: "call" | "note" | "reset";
+  kind: "call" | "note" | "reset" | "meshes"; // meshes: a big call's meshes, sent ahead of it (no step)
   seq?: number;
   iface?: string;
   tool?: string;
@@ -28,6 +28,8 @@ export type Header = {
   type?: "task" | "thought" | "done" | "status";
   step?: number;
   agent?: string; // who made the call or wrote the note
+  omitted?: { h: string; nt: number; min: number[]; max: number[] }[]; // meshes too large to stream: outline only
+  kept?: number; // status "history-truncated": bytes the room kept
 };
 export type SceneMsg = {
   objects: { id: string; mesh: string | null; mat: string; m: number[]; vis: boolean; parent: string | null }[];
@@ -167,6 +169,8 @@ export class Session {
   done = false;
   lastScene: SceneMsg | null = null;
   meshBlobs = new Map<string, { buf: ArrayBuffer; off: number; m: MeshMsg }>();
+  /** Meshes the engine did not send (too large to stream): their box and size, drawn as an outline. */
+  omitted = new Map<string, { nt: number; min: number[]; max: number[] }>();
   listeners: ((ev: SessionEvent) => void)[] = [];
 
   on(fn: (ev: SessionEvent) => void) {
@@ -185,6 +189,7 @@ export class Session {
       this.pendingBy.clear();
       this.done = false;
       this.lastScene = null;
+      this.omitted.clear();
       this.emit({ type: "reset" });
       return;
     }
@@ -201,10 +206,17 @@ export class Session {
         this.emit({ type: "done" });
       } else if (h.role === "user") {
         this.emit({ type: "user", text: h.text ?? "" });
+      } else if (h.type === "status" && h.text === "history-truncated") {
+        this.emit({ type: "truncated", kept: h.kept ?? 0 });
       }
       return;
     }
     for (const m of h.meshes ?? []) this.meshBlobs.set(m.h, f.section ? { buf: f.section, off: m.off, m } : { buf: f.blobs, off: f.blobOff + m.off, m });
+    if (h.kind === "meshes") return; // ahead of their call
+    for (const o of h.omitted ?? []) {
+      if (!this.omitted.has(o.h)) this.emit({ type: "omitted", tris: o.nt });
+      this.omitted.set(o.h, o);
+    }
     const prev = new Map((this.lastScene?.objects ?? []).map((o) => [o.id, o]));
     const next = h.scene!;
     const added: string[] = [];
@@ -232,7 +244,9 @@ export type SessionEvent =
   | { type: "thought"; text: string; frame: Frame; agent?: string }
   | { type: "step"; step: Step }
   | { type: "user"; text: string }
-  | { type: "done" };
+  | { type: "done" }
+  | { type: "truncated"; kept: number } // the room's history is full: later steps only reached live viewers
+  | { type: "omitted"; tris: number }; // a mesh too large to stream (drawn as its outline)
 
 // ---------- three.js scene ----------
 

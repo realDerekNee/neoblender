@@ -26,6 +26,20 @@ NEOBLENDER_LIVE=share neoblender mcp          # or: serve --port 8765, or: eval 
   the pictures the agent was shown and its finished stills (path trace, Cycles, EEVEE; also read from the file when
   they are saved). Nothing is sent unless `NEOBLENDER_LIVE` is set.
 
+### Big scenes
+
+- Each call sends only the meshes the room does not have yet. CLI calls remember this per folder too, so a
+  long CLI session costs about what an MCP one does.
+- A call with many new meshes goes out as several frames (meshes first), none near the room's 30 MB limit.
+- One mesh too large for any frame (about 10 M triangles) is not sent to a room: watchers see its outline, the
+  page says why, and the engine prints it for the user. A local relay has no such limit.
+- A room keeps the first 384 MB of a session (in memory up to 48 MB, the rest streamed from its storage to
+  people who join later). Past that, later steps reach only people watching live; the engine and the page say so.
+- The viewer keeps big scenes smooth: shadows are redrawn only when something moves; settled parts of one
+  material are batched (from 200 parts); quality steps down while frames are slow (no ambient occlusion, then no
+  depth of field, then a pixel ratio of 1 and plain glass), and a very heavy scene says so on the page.
+  `?quality=0` (to 3) pins the level, for stills and recordings.
+
 To watch only on this computer, run the relay (`bun relay.ts`), set `NEOBLENDER_LIVE=http://127.0.0.1:7788`
 and open http://127.0.0.1:7788/.
 

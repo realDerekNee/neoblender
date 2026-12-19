@@ -75,7 +75,14 @@ type Part = {
   box: THREE.Box3; // world
   slide?: { from: THREE.Vector3; t0: number; dur: number };
   grow?: { from: THREE.Vector3; anchor: THREE.Vector3; t0: number; dur: number };
+  matKey?: string; // its engine material, for batching
+  outline?: boolean; // a mesh too large to stream, drawn as its box
+  batched?: { b: Batch; id: number }; // drawn by its material's batch (its own mesh hidden)
 };
+
+/** Many settled parts of one material drawn in one call (a big scene: thousands of draw calls become a few). */
+type Batch = { mesh: THREE.BatchedMesh; geo: Map<string, number>; verts: number; idx: number; inst: number; capV: number; capI: number; capN: number; dielectric: boolean };
+const BATCH_FROM = 200; // parts; below this every part keeps its own mesh, exactly as before
 
 export type Dim = { id: string; a: THREE.Vector3; b: THREE.Vector3; from: number; to: number; t0: number; dur: number; until: number };
 export type Flag = { a: string; b: string; text: string; state: "fail" | "fixed"; t0: number; piece?: THREE.Mesh; at: THREE.Vector3 };
@@ -103,6 +110,16 @@ export class Theatre {
   pool: THREE.Mesh;
   bokeh: BokehPass | null = null;
   gtao: GTAOPass | null = null;
+  // Rendering effort. Shadows are drawn again only when something moved; the quality level steps down (no AO,
+  // then no depth of field, then a pixel ratio of 1) while frames are slow, and back up when there is room.
+  shadowDirty = 3;
+  quality = Math.max(0, Math.min(3, Number(new URLSearchParams(location.search).get("quality") ?? 0) || 0));
+  qualityFloor = 0; // where a heavy scene (or a phone) starts
+  frameMs = 16;
+  qualityAt = 0;
+  raisedAt = 0;
+  slowSince = 0;
+  onQuality: ((level: number, load: { tris: number; parts: number; heavy: boolean }) => void) | null = null;
   bloom: UnrealBloomPass | null = null;
   look: Look;
   /** Where the agent's attention is (smoothed), for overlays and the spotlight. */
@@ -145,6 +162,7 @@ export class Theatre {
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     this.renderer.toneMapping = THREE.AgXToneMapping;
     this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.autoUpdate = false; // see shadowDirty
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.localClippingEnabled = true;
     // A GPU reset elsewhere on the machine can take the context. Keep the page, and when the browser hands
@@ -265,17 +283,20 @@ export class Theatre {
     const pm = this.pool.material as THREE.MeshBasicMaterial;
     pm.color.setHex(look.pool?.color ?? 0xffffff);
     pm.opacity = look.pool?.opacity ?? 0;
-    if (this.gtao) {
-      this.gtao.enabled = look.ao > 0;
-      this.gtao.blendIntensity = look.ao;
-    }
-    if (this.bokeh) this.bokeh.enabled = !!look.dof;
+    if (this.gtao) this.gtao.blendIntensity = look.ao;
+    this.applyQuality();
+    this.shadowDirty = 3;
     if (this.bloom && look.bloom) {
       this.bloom.enabled = true;
       this.bloom.strength = look.bloom.strength;
       this.bloom.radius = look.bloom.radius;
       this.bloom.threshold = look.bloom.threshold;
     } else if (this.bloom) this.bloom.enabled = false;
+    for (const b of this.batches.values()) {
+      const m = b.mesh.material as THREE.MeshPhysicalMaterial;
+      m.envMap = this.envTex;
+      m.envMapIntensity = look.envIntensity * (b.dielectric ? look.envDielectric ?? 1 : 1);
+    }
     for (const p of this.parts.values()) {
       p.mat.envMap = this.envTex;
       const lifted = p.mat.userData.lifted && look.base?.env;
@@ -562,14 +583,27 @@ export class Theatre {
     const seen = new Set<string>();
     let stagger = 0;
     for (const o of scene.objects) {
-      if (!o.vis || !o.mesh || !sess.meshBlobs.has(o.mesh)) continue;
+      if (!o.vis || !o.mesh) continue;
+      const outline = !sess.meshBlobs.has(o.mesh) ? sess.omitted.get(o.mesh) : undefined;
+      if (!outline && !sess.meshBlobs.has(o.mesh)) continue;
       seen.add(o.id);
       const msg = (scene.materials[o.mat] ?? Object.values(scene.materials)[0]) as Mat;
       const key = `${o.mesh}|${JSON.stringify(msg)}|${o.m.join()}`;
       const cur = this.parts.get(o.id);
       if (cur && cur.key === key) continue;
-      const geo = this.geometry(o.mesh, sess);
+      const geo = outline ? this.outlineGeometry(o.mesh, outline) : this.geometry(o.mesh, sess);
       const p = this.part(o.id, geo, msg, o.m);
+      p.matKey = JSON.stringify(msg);
+      p.outline = !!outline;
+      if (outline) {
+        // Too large to stream: its box, faint, with crisp edges.
+        p.mat.transparent = true;
+        p.mat.opacity = 0.18;
+        p.mat.depthWrite = false;
+        p.mesh.castShadow = false;
+        const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: this.look.develop.edge.color, transparent: true, opacity: 0.8 }));
+        p.mesh.add(edges);
+      }
       p.key = key;
       if (cur) {
         // Same part, new shape or place: move or resize from where it was instead of appearing again.
@@ -601,6 +635,7 @@ export class Theatre {
     this.subjectBox.copy(this.sceneBox);
     if (this.parts.size >= 1) {
       let base: Part | null = null;
+      this.basePart = null;
       let area = 0;
       for (const p of this.parts.values()) {
         const s3 = p.box.getSize(new THREE.Vector3());
@@ -608,6 +643,8 @@ export class Theatre {
       }
       const bs = base!.box.getSize(new THREE.Vector3());
       if (base!.box.min.y <= this.sceneBox.min.y + 1e-4 && bs.y < 0.35 * Math.max(bs.x, bs.z)) {
+        this.basePart = base;
+        if (base!.batched) this.unbatch(base!);
         if (this.parts.size > 1) {
           this.subjectBox.makeEmpty();
           for (const p of this.parts.values()) if (p !== base) this.subjectBox.union(p.box);
@@ -644,9 +681,186 @@ export class Theatre {
     else this.heroBox.union(outer);
     this.fitGround();
     this.attend(focusIds.length ? focusIds : [], animate);
+    this.weigh();
+  }
+
+  private outlineGeometry(hash: string, o: { min: number[]; max: number[] }) {
+    const key = "outline:" + hash;
+    let g = this.geoms.get(key);
+    if (g) return g;
+    const sx = Math.max(1e-6, o.max[0] - o.min[0]), sy = Math.max(1e-6, o.max[1] - o.min[1]), sz = Math.max(1e-6, o.max[2] - o.min[2]);
+    g = new THREE.BoxGeometry(sx, sy, sz).translate((o.min[0] + o.max[0]) / 2, (o.min[1] + o.max[1]) / 2, (o.min[2] + o.max[2]) / 2);
+    g.computeBoundingBox();
+    g.computeBoundingSphere();
+    this.geoms.set(key, g);
+    return g;
+  }
+
+  /** How heavy the scene is: a big one (or a phone) starts at a lighter quality level instead of stuttering first. */
+  /** ?quality=N pins the level (stills, recordings, comparisons): no stepping down, no heavy-scene start. */
+  pinned = new URLSearchParams(location.search).has("quality");
+
+  private weigh() {
+    let tris = 0;
+    for (const p of this.parts.values()) {
+      const g = p.mesh.geometry;
+      tris += (g.index ? g.index.count : g.getAttribute("position").count) / 3;
+    }
+    const parts = this.parts.size;
+    const phone = matchMedia("(pointer: coarse)").matches || Math.min(innerWidth, innerHeight) < 600;
+    let floor = tris > 6e6 || parts > 4000 ? 3 : tris > 2e6 || parts > 1500 ? 2 : tris > 8e5 || parts > 600 ? 1 : 0;
+    if (phone) floor = Math.min(3, floor + 1);
+    this.load = { tris, parts };
+    this.glass();
+    if (!this.pinned && floor > this.qualityFloor) {
+      this.qualityFloor = floor;
+      if (this.quality < floor) this.setQuality(floor);
+    }
+  }
+  load = { tris: 0, parts: 0 };
+  batches = new Map<string, Batch>();
+  batchedAt = 0;
+  basePart: Part | null = null;
+
+  /** A settled part: done revealing, not moving, opaque, not the base (the light look restyles it). */
+  private settled(p: Part) {
+    return !p.perf && !p.fly && !p.slide && !p.grow && !p.outline && p !== this.basePart && p.uni.uDissolve.value >= 0.999 &&
+      p.uni.uClay.value === 0 && !p.mat.transparent && p.mat.transmission < 0.5 && !!p.matKey && !!p.mesh.geometry.index;
+  }
+
+  /** In a big scene, settled parts move into their material's batch, a few hundred at a time per frame. */
+  private consolidate(now: number) {
+    if (this.parts.size < BATCH_FROM || now - this.batchedAt < 400) return;
+    this.batchedAt = now;
+    let n = 0;
+    for (const p of this.parts.values()) {
+      if (p.batched || !this.settled(p)) continue;
+      this.batch(p);
+      if (++n >= 600) break;
+    }
+    if (n) this.shadowDirty = 3;
+  }
+
+  private batch(p: Part) {
+    let b = this.batches.get(p.matKey!);
+    if (!b) {
+      // The batch's material: the part's own (same finish shader), fixed at its finished state.
+      const proto = this.part("__batch", p.mesh.geometry, JSON.parse(p.matKey!) as Mat, new THREE.Matrix4().toArray());
+      this.root.remove(proto.mesh);
+      proto.uni.uDissolve.value = 1;
+      proto.uni.uClay.value = 0;
+      const mesh = new THREE.BatchedMesh(64, 65536, 196608, proto.mat);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = false;
+      this.root.add(mesh);
+      b = { mesh, geo: new Map(), verts: 0, idx: 0, inst: 0, capV: 65536, capI: 196608, capN: 64, dielectric: !!proto.mat.userData.dielectric };
+      this.batches.set(p.matKey!, b);
+    }
+    const g = p.mesh.geometry;
+    let gid = b.geo.get(g.uuid);
+    if (gid === undefined) {
+      const v = g.getAttribute("position").count, i = g.index!.count;
+      if (b.verts + v > b.capV || b.idx + i > b.capI) {
+        while (b.verts + v > b.capV) b.capV *= 2;
+        while (b.idx + i > b.capI) b.capI *= 2;
+        b.mesh.setGeometrySize(b.capV, b.capI);
+      }
+      gid = b.mesh.addGeometry(g);
+      b.geo.set(g.uuid, gid);
+      b.verts += v;
+      b.idx += i;
+    }
+    if (b.inst + 1 > b.capN) {
+      b.capN *= 2;
+      b.mesh.setInstanceCount(b.capN);
+    }
+    const id = b.mesh.addInstance(gid);
+    b.inst++;
+    b.mesh.setMatrixAt(id, p.mesh.matrix);
+    p.mesh.visible = false;
+    p.batched = { b, id };
+  }
+
+  private unbatch(p: Part) {
+    if (!p.batched) return;
+    p.batched.b.mesh.deleteInstance(p.batched.id);
+    p.batched = undefined;
+    p.mesh.visible = true;
+  }
+
+  private dropBatches() {
+    for (const b of this.batches.values()) {
+      this.root.remove(b.mesh);
+      b.mesh.dispose();
+      (b.mesh.material as THREE.Material).dispose();
+    }
+    this.batches.clear();
+  }
+
+  private setQuality(q: number) {
+    this.quality = Math.max(0, Math.min(3, q));
+    this.qualityAt = performance.now();
+    this.applyQuality();
+    this.onQuality?.(this.quality, { ...this.load, heavy: false });
+  }
+
+  /** At the lightest level of a big scene, glass becomes plain see-through: real transmission renders the whole
+   *  scene once more every frame. Back to glass as soon as the level rises. */
+  private glass() {
+    const light = this.quality >= 3 && this.parts.size >= BATCH_FROM;
+    for (const p of this.parts.values()) {
+      const m = p.mat, u = m.userData;
+      if (light && m.transmission > 0 && u.glass === undefined) {
+        u.glass = { t: m.transmission, a: m.opacity, tr: m.transparent, dw: m.depthWrite };
+        m.transmission = 0;
+        m.transparent = true;
+        m.opacity = Math.min(m.opacity, 0.35);
+        m.depthWrite = false;
+        m.needsUpdate = true;
+      } else if (!light && u.glass) {
+        Object.assign(m, { transmission: u.glass.t, opacity: u.glass.a, transparent: u.glass.tr, depthWrite: u.glass.dw });
+        u.glass = undefined;
+        m.needsUpdate = true;
+      }
+    }
+  }
+
+  private applyQuality() {
+    this.glass();
+    const q = this.quality;
+    if (this.gtao) this.gtao.enabled = this.look.ao > 0 && q < 1;
+    if (this.bokeh) this.bokeh.enabled = !!this.look.dof && q < 2;
+    const pr = q >= 3 ? Math.min(devicePixelRatio, 1) : Math.min(devicePixelRatio, 2);
+    if (this.renderer.getPixelRatio() !== pr) {
+      this.renderer.setPixelRatio(pr);
+      this.resize();
+    }
+  }
+
+  /** Called every frame with the real frame time: step down while slow, back up (rarely) when there is room. */
+  private govern(ms: number, now: number) {
+    if (this.pinned) return;
+    if (ms > 250) return; // a hidden tab or a stall, not the scene
+    this.frameMs += (ms - this.frameMs) * 0.08;
+    const slow = this.frameMs > 36; // under ~28 frames a second
+    if (slow && this.quality < 3 && now - this.qualityAt > 1500) return this.setQuality(this.quality + 1);
+    if (!slow && this.frameMs < 14 && this.quality > this.qualityFloor && now - this.qualityAt > 6000 && now - this.raisedAt > 20000) {
+      this.raisedAt = now;
+      return this.setQuality(this.quality - 1);
+    }
+    // Lightest already and still slow for a while: the page says so (once).
+    if (this.quality === 3 && this.frameMs > 50) {
+      if (!this.slowSince) this.slowSince = now;
+      else if (now - this.slowSince > 3000 && this.slowSince > 0) {
+        this.slowSince = -1;
+        this.onQuality?.(3, { ...this.load, heavy: true });
+      }
+    } else if (this.slowSince > 0) this.slowSince = 0;
   }
 
   private retire(p: Part) {
+    if (p.batched && this.batches.has(p.matKey!)) this.unbatch(p);
     this.root.remove(p.mesh);
     if (p.points) this.root.remove(p.points);
     if (p.lines) this.root.remove(p.lines);
@@ -678,6 +892,7 @@ export class Theatre {
     const kd = new THREE.Vector3(0.55, 1.0, 0.35).normalize().multiplyScalar(r * 5);
     this.key.position.copy(c).add(kd);
     this.key.target.position.copy(c);
+    this.shadowDirty = 3;
   }
 
   // ---------- size changes and clearance checks, made visible ----------
@@ -747,13 +962,15 @@ export class Theatre {
 
   /** Back to an empty stage (a new session, or a scrub that rebuilds). */
   clear() {
-    for (const p of this.parts.values()) this.retire(p);
+    this.dropBatches(); // all at once (retiring would delete each instance)
+    for (const p of this.parts.values()) (p.batched = undefined), this.retire(p);
     this.parts.clear();
     for (const f of this.flags) if (f.piece) this.root.remove(f.piece);
     this.flags = [];
     this.dims = [];
     this.landing = null;
     this.landedAll = false;
+    this.shadowDirty = 3;
   }
 
   /** Every part takes its material at once, in a sweep across the subject (used by drawing looks). */
@@ -827,6 +1044,7 @@ export class Theatre {
 
   private tick() {
     const now = performance.now();
+    this.govern(now - this.last, now);
     const dt = Math.min(0.05, (now - this.last) / 1000);
     this.last = now;
     const hold = this.hold;
@@ -972,6 +1190,14 @@ export class Theatre {
     }
     this.controls.update();
     for (const fn of this.onFrame) fn(dt);
+    this.consolidate(now);
+    // Shadows only while something moves (and a few frames after): a still scene is not drawn twice a frame.
+    let moving = !!this.landing;
+    if (!moving) for (const p of this.parts.values()) if (p.perf || p.fly || p.slide || p.grow) { moving = true; break; }
+    if (moving || this.shadowDirty > 0) {
+      this.renderer.shadowMap.needsUpdate = true;
+      if (!moving) this.shadowDirty--;
+    }
     this.composer.render(dt);
     if (this.painted.length) {
       const cbs = this.painted;
@@ -1029,7 +1255,14 @@ export class Theatre {
   /** A still of just these parts (or everything), rendered off screen on `bg`, as a JPEG data URL. */
   still(ids: string[] | null, w: number, h: number, bg: number): string {
     const hidden: THREE.Object3D[] = [];
-    if (ids) for (const p of this.parts.values()) if (!ids.includes(p.id) && p.mesh.visible) (hidden.push(p.mesh), (p.mesh.visible = false));
+    const shown: THREE.Object3D[] = [];
+    if (ids) {
+      for (const b of this.batches.values()) if (b.mesh.visible) (hidden.push(b.mesh), (b.mesh.visible = false));
+      for (const p of this.parts.values()) {
+        if (!ids.includes(p.id) && p.mesh.visible) (hidden.push(p.mesh), (p.mesh.visible = false));
+        else if (ids.includes(p.id) && p.batched) (shown.push(p.mesh), (p.mesh.visible = true));
+      }
+    }
     const box = ids ? this.boxOf(ids) : this.sceneBox.clone();
     const cam = new THREE.PerspectiveCamera(30, w / h, 0.0005, 10);
     const c = box.getCenter(new THREE.Vector3());
@@ -1049,6 +1282,7 @@ export class Theatre {
     this.scene.background = prevBg;
     [this.ground.visible, this.pool.visible] = prevGround;
     for (const o of hidden) o.visible = true;
+    for (const o of shown) o.visible = false;
     rt.dispose();
     const cv = document.createElement("canvas");
     cv.width = w;
@@ -1092,7 +1326,9 @@ function decodeQ16w(buf: ArrayBuffer, off: number, m: import("./live").MeshMsg) 
 }
 
 /** Smooth normals within the engine's crease angle, weighted by face area: a big flat cap stays flat instead of
- *  bending toward its small chamfer (equal weights fan a disc into visible wedges). Returns non-indexed geometry. */
+ *  bending toward its small chamfer (equal weights fan a disc into visible wedges). Returns indexed geometry: a
+ *  vertex is split only where its corners' normals differ (a crease), so a smooth surface keeps one vertex per
+ *  point — about a third of the memory and vertex work of one vertex per corner, with the same shading. */
 function creasedNormals(P: Float32Array, idx: Uint32Array, crease: number) {
   const nt = idx.length / 3, nv = P.length / 3;
   const fn = new Float32Array(nt * 3), un = new Float32Array(nt * 3);
@@ -1102,8 +1338,10 @@ function creasedNormals(P: Float32Array, idx: Uint32Array, crease: number) {
     const vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
     const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
     const l = Math.hypot(x, y, z);
-    fn.set([x, y, z], t * 3);
-    if (l > 0) un.set([x / l, y / l, z / l], t * 3);
+    fn[t * 3] = x;
+    fn[t * 3 + 1] = y;
+    fn[t * 3 + 2] = z;
+    if (l > 0) (un[t * 3] = x / l), (un[t * 3 + 1] = y / l), (un[t * 3 + 2] = z / l);
   }
   const start = new Uint32Array(nv + 1);
   for (let i = 0; i < idx.length; i++) start[idx[i] + 1]++;
@@ -1111,10 +1349,14 @@ function creasedNormals(P: Float32Array, idx: Uint32Array, crease: number) {
   const fill = start.slice(0, nv), tris = new Uint32Array(idx.length);
   for (let i = 0; i < idx.length; i++) tris[fill[idx[i]]++] = (i / 3) | 0;
   const cos = Math.cos(crease);
-  const outP = new Float32Array(idx.length * 3), outN = new Float32Array(idx.length * 3);
+  // Output vertices: one per (point, normal); per point a short chain of the ones made so far.
+  let cap = Math.max(16, Math.ceil(nv * 1.25));
+  let outP = new Float32Array(cap * 3), outN = new Float32Array(cap * 3), next = new Int32Array(cap);
+  const head = new Int32Array(nv).fill(-1);
+  const outI = new Uint32Array(idx.length);
+  let count = 0;
   for (let i = 0; i < idx.length; i++) {
     const v = idx[i], t = (i / 3) | 0;
-    outP.set(P.subarray(v * 3, v * 3 + 3), i * 3);
     let x = 0, y = 0, z = 0;
     for (let j = start[v]; j < start[v + 1]; j++) {
       const s = tris[j];
@@ -1123,13 +1365,34 @@ function creasedNormals(P: Float32Array, idx: Uint32Array, crease: number) {
       y += fn[s * 3 + 1];
       z += fn[s * 3 + 2];
     }
-    const l = Math.hypot(x, y, z);
-    if (l > 0) outN.set([x / l, y / l, z / l], i * 3);
-    else outN.set([un[t * 3], un[t * 3 + 1], un[t * 3 + 2] || 1], i * 3);
+    let l = Math.hypot(x, y, z);
+    if (l > 0) (x /= l), (y /= l), (z /= l);
+    else (x = un[t * 3]), (y = un[t * 3 + 1]), (z = un[t * 3 + 2] || 1);
+    let k = head[v];
+    while (k >= 0 && outN[k * 3] * x + outN[k * 3 + 1] * y + outN[k * 3 + 2] * z < 0.99999) k = next[k];
+    if (k < 0) {
+      if (count === cap) {
+        cap *= 2;
+        const p2 = new Float32Array(cap * 3), n2 = new Float32Array(cap * 3), x2 = new Int32Array(cap);
+        p2.set(outP), n2.set(outN), x2.set(next);
+        (outP = p2), (outN = n2), (next = x2);
+      }
+      k = count++;
+      outP[k * 3] = P[v * 3];
+      outP[k * 3 + 1] = P[v * 3 + 1];
+      outP[k * 3 + 2] = P[v * 3 + 2];
+      outN[k * 3] = x;
+      outN[k * 3 + 1] = y;
+      outN[k * 3 + 2] = z;
+      next[k] = head[v];
+      head[v] = k;
+    }
+    outI[i] = k;
   }
   const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.BufferAttribute(outP, 3));
-  g.setAttribute("normal", new THREE.BufferAttribute(outN, 3));
+  g.setAttribute("position", new THREE.BufferAttribute(outP.slice(0, count * 3), 3));
+  g.setAttribute("normal", new THREE.BufferAttribute(outN.slice(0, count * 3), 3));
+  g.setIndex(new THREE.BufferAttribute(outI, 1));
   return g;
 }
 
