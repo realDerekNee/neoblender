@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 pub(crate) struct GroupPlan {
     pub names: Vec<String>,
     pub indices: Vec<u32>,
+    pub film_rows: Vec<[f32; 4]>,
 }
 
 impl GroupPlan {
@@ -42,7 +43,11 @@ impl GroupPlan {
             }
             indices.push(index as u32);
         }
-        Ok(Self { names, indices })
+        Ok(Self {
+            names,
+            indices,
+            film_rows: Vec::new(),
+        })
     }
 }
 

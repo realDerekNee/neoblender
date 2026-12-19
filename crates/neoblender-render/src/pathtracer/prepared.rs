@@ -1,6 +1,9 @@
 //! Reuse a frozen still's geometry, decoded images and Metal buffers across sample budgets.
 //! This deliberately stores no accumulated radiance or denoised frame.
 use super::*;
+#[path = "layers.rs"]
+mod layers;
+pub use layers::{LayerFilm, LayerObject};
 
 /// Optional rectangle roll and Emission -> Mix Shader ray-length falloff.
 #[derive(Default, Clone, Copy)]

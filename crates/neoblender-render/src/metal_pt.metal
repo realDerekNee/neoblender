@@ -111,6 +111,7 @@ struct Ctx {
     device const TexTriG *uvs;
     device const TexSceneG *texscene;
     uint simd_width;
+    device const float4 *film_rows;
     device float4 *layers; // this pixel of plane zero (world), only for FC_LIGHTMIX
 };
 
@@ -2473,10 +2474,10 @@ inline float3 add_clamped(thread float3 &L, float3 cc, int bounce_for_clamp) {
 }
 
 // One thread owns a pixel for a whole pass. No atomics, no per-group paths.
-inline void accumulate(thread const Ctx &c, uint group, thread float3 &L, float3 cc, int bounce, float scale = 1.f) {
+inline float3 accumulate(thread const Ctx &c, uint group, thread float3 &L, float3 cc, int bounce, float scale = 1.f) {
     float3 add;
     if (c.P->limits.w) {
-        if (!all(isfinite(cc))) return;
+        if (!all(isfinite(cc))) return float3(0);
         float limit = bounce>0 ? c.P->controls.y : c.P->controls.x;
         float sum = dot(abs(cc),float3(1.f));
         add = (limit>0.f && sum>limit) ? cc * (limit/sum) : cc;
@@ -2485,7 +2486,8 @@ inline void accumulate(thread const Ctx &c, uint group, thread float3 &L, float3
     } else {
         add = add_clamped(L, cc, bounce);
     }
-    if (FC_LIGHTMIX) c.layers[group * c.P->width * c.P->height].xyz += add;
+    if (FC_LIGHTMIX && c.P->group_count < 20u) c.layers[group * c.P->width * c.P->height].xyz += add;
+    return add;
 }
 
 inline float3 xform_point(thread const Ctx &c, uint obj, float3 p) {
@@ -2877,6 +2879,7 @@ struct PathState {
     // Distance from the last real scatter survives null/alpha intersections.
     float mis_pdf, min_ray_pdf, path_len, mis_distance, prim_depth, raster_depth;
     uint bounce, n_diff, n_gloss, n_trans, n_transp, n_vol, guard, skip_tri;
+    uint first_lobe, receiver_mask;
     bool camera_ray, terminate_next, aov_open, glossy_ray;
 };
 
@@ -2888,12 +2891,109 @@ inline void path_init(thread PathState &st, float3 o, float3 d) {
     st.surface_only=false; st.repeat_surface=false;
 #endif
     st.receiver=0.f;
+    st.first_lobe=L_DIFFUSE;
+    st.receiver_mask=0u;
     st.o = o; st.d = d;
     st.tp = float3(1); st.L = float3(0); st.albedo = float3(0); st.normal = float3(0); st.aov_tp = float3(1);
     st.mis_pdf = 0.0f; st.min_ray_pdf = FLT_MAX; st.path_len = 0.0f; st.mis_distance = 0.0f; st.prim_depth = 65000.0f; st.raster_depth=-1.f;
     st.bounce = 0; st.n_diff = 0; st.n_gloss = 0; st.n_trans = 0; st.n_transp = 0; st.n_vol = 0; st.guard = 0;
     st.skip_tri = 0xffffffffu;
     st.camera_ray = true; st.glossy_ray=false; st.terminate_next = false; st.aov_open = true;
+}
+
+// The prepared layer path reserves at least 20 planes. Ordinary LightMix
+// has at most 10. Neither variant changes path sampling or uses atomics.
+inline bool layer_film(thread const Ctx &c) {
+    return FC_LIGHTMIX && c.P->group_count >= 20u;
+}
+
+inline device float4 &plane(thread const Ctx &c, uint i) {
+    return c.layers[i * c.P->width * c.P->height];
+}
+
+inline bool lamp_allowed(uint mask, uint group) {
+    return group <= 2u || (mask & (1u << ((group - 3u) & 31u))) == 0u;
+}
+
+// Camera hits go to Environment or Emit. A sampled emitter and its MIS
+// counterpart (a path ending at that emitter) use the same direct bin.
+inline void path_add(thread const Ctx &c, thread const PathState &st, float3 value,
+                     uint primary_plane, bool next_event=false) {
+    if (!layer_film(c)) return;
+    uint i = st.camera_ray ? primary_plane :
+        2u + 2u * st.first_lobe + uint(next_event || st.bounce > 1u);
+    plane(c,i).xyz += value;
+}
+
+inline bool diffuse_kind(thread const Lobe &l) {
+#ifdef NB_NODES
+    if (l.kind == K_TOON) return l.spec.x <= 0.f;
+#endif
+    return l.kind==K_DIFFUSE || l.kind==K_CONE || l.kind==K_TRANSLUCENT || l.kind==K_SHEEN;
+}
+
+inline void direct_passes(thread const Ctx &c, thread const Closure &cl, float3 wi,
+                          float3 wo, float3 total, float3 add) {
+    bool trans = dot(cl.ng,wo) < 0.f;
+    float3 diffuse=0.f, transmission=0.f;
+    for (uint i=0; i<cl.n; ++i) {
+        thread const Lobe &l=cl.lobes[i];
+        if (diffuse_kind(l)) diffuse+=eval_lobe(l,wi,wo,trans).xyz;
+        else if (trans) transmission+=eval_lobe(l,wi,wo,trans).xyz;
+    }
+    // Split *after* applying the shared sample clamp, including paired draws.
+    float3 scale=add/max(total,1.e-30f);
+    plane(c,2).xyz+=diffuse*scale;
+    plane(c,4).xyz+=add-(diffuse+transmission)*scale;
+    plane(c,6).xyz+=transmission*scale;
+}
+
+// Bounded ID histograms. Keep integer-valued IDs, including any float hash
+// NaN payloads, out of fast-math operations. Hash names only when writing EXR.
+inline void film_crypto(thread const Ctx &c, float3 ids, float weight) {
+    uint depth=(c.P->group_count-20u)/3u;
+    if (!depth) return;
+    for (uint kind=0; kind<3; ++kind) {
+        if (ids[kind]==0.f) continue;
+        bool found=false;
+        for (uint j=0;j<depth;++j) {
+            device float4 &bin=plane(c,20u+kind*depth+j);
+            if (bin.x==ids[kind] || bin.x==0.f) {
+                bin.x=ids[kind]; bin.y+=weight;
+                found=true;
+                break;
+            }
+        }
+        if (!found) plane(c,19).z+=weight;
+    }
+}
+
+inline void film_surface(thread const Ctx &c, thread const PathState &st, thread const Closure &cl,
+                         float4 id, float4 info, float3 n, float3 p, uint obj, uint si) {
+    float weight=saturate(avg3(st.tp));
+    plane(c,13).xyz+=n*weight;
+    plane(c,14).xyz+=p*weight;
+    plane(c,15).x+=weight;
+    if (uint(id.w)&4u) plane(c,15).y+=weight;
+    if (si==0u && plane(c,16).x==0.f) {
+        plane(c,16).xyz=float3(dot(p-c.P->eye.xyz,c.P->fwd.xyz),info.zw);
+        plane(c,17).xyz=p;
+        plane(c,18).x=float(obj+1u);
+    }
+    film_crypto(c,id.xyz,weight);
+    for(uint i=0;i<cl.n;i++) {
+        thread const Lobe &l=cl.lobes[i];
+        float3 color=st.tp*l.weight;
+        if (diffuse_kind(l)) plane(c,10).xyz+=color;
+        else if(l.kind==K_GLASS) {
+            float fr=fresnel_dielectric(abs(dot(l.n,st.d)),l.eta).x;
+            plane(c,11).xyz+=color*fr;
+            plane(c,12).xyz+=color*l.tint*(1.f-fr);
+        } else if(l.kind==K_SPEC || l.kind==K_COAT) {
+            plane(c,11).xyz+=color*(l.sw/max(avg3(l.weight),1.e-10f));
+        } else if(l.kind==K_METAL) plane(c,11).xyz+=color*l.tint;
+        else plane(c,11).xyz+=color;
+    }
 }
 
 inline float vol_eq_pdf(float3 o, float3 d, float t_geo, float3 lp, float t) {
@@ -3255,7 +3355,9 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     }
                 }
             }
-            accumulate(c,0u,st.L,st.tp*contrib,int(st.bounce));
+            float3 volume=accumulate(c,0u,st.L,st.tp*contrib,int(st.bounce));
+            path_add(c,st,volume,8u,true);
+            if(layer_film(c) && st.camera_ray) plane(c,15).x+=avg3(st.tp*(1.f-tr));
             st.tp*=tr;
         }
         if(!fiber && h.hit && (c.mats[c.tris[h.tri].mat].flags&16384u)){
@@ -3287,7 +3389,9 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     if (has_vol) {
                         clt *= exp(-sigma_t * t);
                     }
-                    accumulate(c, l.group, st.L, clt, int(st.bounce) - 1);
+                    if (layer_film(c) && !lamp_allowed(st.receiver_mask,l.group)) continue;
+                    float3 lamp=accumulate(c, l.group, st.L, clt, int(st.bounce) - 1);
+                    path_add(c,st,lamp,1u);
                     if (st.aov_open) {
                         st.albedo = st.aov_tp * min(rect_radiance(l, t), float3(4.0f));
                         st.aov_open = false;
@@ -3313,7 +3417,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                                 ShadowWeight vis = shadow_tr(accel, c, pv, pv, ls.dir, tmax, 0xffffffffu, MAX_TRANSPARENT-st.n_transp);
                                 if (shadow_max(vis) > 0.0f) {
                                     float ph = hg_phase(dot(d, ls.dir), P.fog_anisotropy);
-                                    accumulate(c, ls.group, st.L, st.tp * vol_w * tr_med * ls.le * (ph * vis / ls.pdf), int(st.bounce));
+                                    float3 fog=accumulate(c, ls.group, st.L, st.tp * vol_w * tr_med * ls.le * (ph * vis / ls.pdf), int(st.bounce));
+                                    path_add(c,st,fog,8u,true);
                                 }
                             }
                         }
@@ -3338,7 +3443,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             if (!st.camera_ray && st.mis_pdf > 0.0f && P.env_entry >= 0) {
                 w = power_heuristic(st.mis_pdf, window_pdf(c,o-d*st.mis_distance,d) * reverse_light_pdf(c,o-d*st.mis_distance,uint(P.env_entry),st.receiver));
             }
-            accumulate(c, 0u, st.L, st.tp * le * w, int(st.bounce) - 1);
+            float3 sky=accumulate(c, 0u, st.L, st.tp * le * w, int(st.bounce) - 1);
+            path_add(c,st,sky,0u);
             if (st.aov_open) st.albedo = st.aov_tp * min(le, float3(4.0f));
             return false;
         }
@@ -3346,6 +3452,16 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         TriG tri = c.tris[h.tri];
         device const MatG &m = c.mats[fiber?P.curves.y:tri.mat];
         float3 p = surface_point(c, o, d, h.t, h.tri, h.u, h.v);
+        float4 identity=0.f, metadata=0.f;
+        if (layer_film(c) && !fiber) {
+            identity=c.film_rows[1u+2u*tri.obj];
+            metadata=c.film_rows[2u+2u*tri.obj];
+            if (st.camera_ray && (uint(identity.w)&2u)) {
+                st.o=p; st.skip_tri=h.tri; st.path_len+=h.t;
+                return true;
+            }
+            if (st.camera_ray && (uint(identity.w)&1u) && c.film_rows[0].x>0.f) return false;
+        }
         bool paired = FC_HAS_TRANSMISSION && is_paired_hit(c,incoming_skip,h.tri,h.t,p);
         if (st.camera_ray) st.prim_depth = min(h.t, 65000.0f);
         st.path_len += h.t;
@@ -3567,6 +3683,10 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 aov.sum_w=1.f; aov.nonspec_w=1.f;
             }
         }
+        if (layer_film(c)) {
+            st.receiver_mask=uint(metadata.x)|(uint(metadata.y)<<16);
+            if(st.camera_ray) film_surface(c,st,cl,identity,metadata,n,p,tri.obj,s.sample_index);
+        }
         // Commit entry guides even when absorption or roulette kills the
         // walk. Its throughput must not affect the surface features.
         if (st.aov_open) {
@@ -3685,7 +3805,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     w = power_heuristic(st.mis_pdf, lp);
                 }
             }
-            accumulate(c, 1u, st.L, st.tp * cl.emission * w, int(st.bounce) - 1);
+            float3 emitted=accumulate(c, 1u, st.L, st.tp * cl.emission * w, int(st.bounce) - 1);
+            path_add(c,st,emitted,1u);
         }
 
         if (st.terminate_next) return false;
@@ -3743,6 +3864,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 #else
             if (sample_light(c, p, draw, ls, n, s,st.camera_ray,GuideLobe{wi,rough,metal},st.receiver)) {
 #endif
+                if(layer_film(c) && !lamp_allowed(st.receiver_mask,ls.group)) continue;
                 if (ls.pdf > 0.0f && !is_zero(ls.le)) {
                     float4 fe = eval_closure(cl, wi, ls.dir);
                     if (!is_zero(fe.xyz)) {
@@ -3752,6 +3874,10 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                         float3 tr_med = has_vol ? (isfinite(ls.dist) ? exp(-sigma_t * ls.dist) : float3(0.0f)) : float3(1.0f);
                         if (maxc(tr_med) > 1e-6f) {
                             ShadowWeight vis = shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri, MAX_TRANSPARENT-st.n_transp);
+                            if (layer_film(c) && st.camera_ray && (uint(identity.w)&4u)) {
+                                float3 unoccluded=st.tp*tr_med*fe.xyz*ls.le*((paired_nee?.5f:1.f)/ls.pdf);
+                                plane(c,19).xy+=float2(avg3(unoccluded),avg3(unoccluded*vis));
+                            }
                             if (shadow_max(vis) > 0.0f) {
 #ifdef NB_NODES
                                 float mis_pdf=ls.pdf*(pair_area?2.f:1.f);
@@ -3759,7 +3885,9 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 #else
                                 float w = ls.mis && !direct_only ? power_heuristic(ls.pdf, fe.w) : 1.0f;
 #endif
-                                accumulate(c, ls.group, st.L, st.tp * tr_med * fe.xyz * ls.le * (vis * w / ls.pdf), int(st.bounce), paired_nee ? .5f : 1.f);
+                                float3 add=accumulate(c, ls.group, st.L, st.tp * tr_med * fe.xyz * ls.le * (vis * w / ls.pdf), int(st.bounce), paired_nee ? .5f : 1.f);
+                                if(layer_film(c) && st.camera_ray) direct_passes(c,cl,wi,ls.dir,fe.xyz,add);
+                                else path_add(c,st,add,2u,true);
                             }
                         }
                     }
@@ -3776,6 +3904,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 #ifdef NB_NODES
         st.node_label=label; st.alpha_draw=-1.f; st.surface_only=false;
 #endif
+        if (layer_film(c) && st.camera_ray) st.first_lobe=label;
         st.bounce += 1;
         if (st.bounce > P.max_bounce) st.terminate_next = true;
         st.glossy_ray = label == L_GLOSSY;
@@ -4524,6 +4653,7 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
     uint idx = gid.y * P.width + gid.x;
     if (FC_LIGHTMIX) {
         c.layers = groups + idx;
+        c.film_rows = groups + P.group_count * P.width * P.height;
         if (P.sample_start == 0u) {
             for (uint i = 0; i < P.group_count; ++i) c.layers[i * P.width * P.height] = float4(0.f);
         }

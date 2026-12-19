@@ -1,0 +1,134 @@
+"""Independent score phase. Cycles data only enters through this module."""
+
+import csv
+import json
+from collections import Counter
+from pathlib import Path
+
+import numpy as np
+from composite import composite
+from film import read_exr, write_exr
+from PIL import Image, ImageDraw
+
+
+def metrics(actual, ref):
+    if actual.shape != ref.shape:
+        raise ValueError(f"shape mismatch {actual.shape} != {ref.shape}")
+    if not np.isfinite(actual).all() or not np.isfinite(ref).all():
+        raise ValueError("nonfinite image")
+    a, b = actual.astype(float), ref.astype(float)
+    rmse = float(np.mean((a - b) ** 2) ** 0.5)
+    norm = float(np.mean(b * b) ** 0.5)
+    return {
+        "n": a.size,
+        "mean": float(a.mean()),
+        "reference_mean": float(b.mean()),
+        "mae": float(abs(a - b).mean()),
+        "rmse": rmse,
+        "nrmse": rmse / norm if norm else None,
+        "maximum": float(abs(a - b).max()),
+    }
+
+
+def channel_scores(native, cycles):
+    for name, b in sorted(cycles.items()):
+        if name.startswith("Composite") or name == "":
+            continue
+        if name not in native:
+            yield {"pass_name": name, "status": "missing"}
+            continue
+        a = native[name]
+        if a.shape != b.shape:
+            yield {"pass_name": name, "status": "shape mismatch"}
+            continue
+
+        def row(key, x, y, name=name):
+            return dict(pass_name=name + key, status="compared", **metrics(x, y))
+
+        if ".Crypto" in name:
+            yield row(".weights", a[..., 1::2], b[..., 1::2])
+            match = a[..., ::2].view(np.uint32) == b[..., ::2].view(np.uint32)
+            visible = (a[..., 1::2] + b[..., 1::2]) > 0
+            yield {
+                "pass_name": name + ".id",
+                "status": "bit comparison",
+                "n": int(visible.sum()),
+                "mismatch": float(1 - match[visible].mean()) if visible.any() else 0,
+            }
+        elif name.endswith(".Depth"):
+            ma, mb = a < 1.0e9, b < 1.0e9
+            yield row(".foreground", ma, mb)
+            if (ma & mb).any():
+                yield row(".overlap", a[ma & mb], b[ma & mb])
+        else:
+            yield row("", a, b)
+            if name.endswith(".Combined"):
+                yield row(".RGB", a[..., :3], b[..., :3])
+                yield row(".A", a[..., 3:], b[..., 3:])
+
+
+def sheet(path, items):
+    images = []
+    for title, x in items:
+        v = x[..., :3].clip(0)
+        v = np.where(v < 0.0031308, 12.92 * v, 1.055 * v ** (1 / 2.4) - 0.055)
+        im = Image.fromarray(np.rint(v.clip(0, 1) * 255).astype("uint8"))
+        images.append((title, im))
+    w, h = images[0][1].size
+    k = max(1, 384 // w)
+    panel = Image.new("RGB", ((w * k + 8) * len(items) + 8, h * k + 42), (28, 29, 33))
+    draw = ImageDraw.Draw(panel)
+    for i, (title, im) in enumerate(images):
+        x = 8 + i * (w * k + 8)
+        draw.text((x, 9), title, fill="white")
+        panel.paste(im.resize((w * k, h * k), Image.Resampling.NEAREST), (x, 34))
+    panel.save(path)
+
+
+def score(folder, native=None):
+    g = json.loads((folder / "graph.json").read_text())
+    cycles = read_exr(folder / "cycles.exr")
+    ref = read_exr(folder / "blender.exr")[""]
+    seen = Counter()
+    replay = composite(g, cycles, seen)
+    write_exr(folder / "replay.exr", {"Composite.Combined": replay})
+    rows = [dict(pass_name="Composite.same-input", status="compared", **metrics(replay, ref))]
+    items = [
+        ("Blender composite", ref),
+        ("Neo graph / Cycles inputs", replay),
+        ("Absolute error x4", abs(ref - replay) * 4),
+    ]
+    if native:
+        out = read_exr(native)
+        rows.extend(channel_scores(out, cycles))
+        full = out["Composite.Combined"]
+        rows.append(dict(pass_name="Composite.native", status="compared", **metrics(full, ref)))
+        items.insert(0, ("Neo Metal + Neo graph", full))
+    sheet(folder / "compare.png", items)
+    with (folder / "scores.csv").open("w", newline="") as f:
+        writer = csv.DictWriter(
+            f,
+            [
+                "pass_name",
+                "status",
+                "n",
+                "mean",
+                "reference_mean",
+                "mae",
+                "rmse",
+                "nrmse",
+                "maximum",
+                "mismatch",
+            ],
+        )
+        writer.writeheader()
+        writer.writerows(rows)
+    (folder / "visited.json").write_text(json.dumps(seen, indent=2))
+    print(rows[0], flush=True)
+    return rows
+
+
+if __name__ == "__main__":
+    import sys
+
+    score(Path(sys.argv[1]), *sys.argv[2:])

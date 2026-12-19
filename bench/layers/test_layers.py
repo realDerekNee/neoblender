@@ -1,0 +1,126 @@
+"""Offline invariants. The scene and graph jobs additionally exercise actual Blender and Metal."""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+from compare import channel_scores
+from composite import Unsupported, blur, composite, histogram
+from film import crypto, develop, matte_bits, murmur, read_exr, vectors, write_exr
+
+
+def socket(name, kind, default, link=None):
+    return {"identifier": name, "name": name, "type": kind, "value": default, "link": link}
+
+
+def node(op, *inputs, props=None, **kw):
+    return {"op": op, "props": props or {}, "mute": False, "inputs": inputs, **kw}
+
+
+def graph():
+    nodes = {}
+    for l in ["Fore", "Back"]:
+        nodes[l] = node(
+            "CompositorNodeRLayers", props={"layer": l}, outputs={"Image": ["Image", "RGBA", None]}
+        )
+    nodes["over"] = node(
+        "CompositorNodeAlphaOver",
+        socket("Background", "RGBA", None, ["Back", "Image"]),
+        socket("Foreground", "RGBA", None, ["Fore", "Image"]),
+        socket("Factor", "VALUE", 0.5),
+        socket("Type", "MENU", "Over"),
+        socket("Straight", "BOOLEAN", False),
+    )
+    nodes["sink"] = node(
+        "NodeGroupOutput", socket("Image", "RGBA", None, ["over", "Image"]), props={"is_active_output": True}
+    )
+    return {
+        "scene": "Test",
+        "compositing": True,
+        "graph": nodes,
+        "layers": [{"name": l, "enabled": True} for l in ["Fore", "Back"]],
+    }
+
+
+class Layers(unittest.TestCase):
+    def setUp(self):
+        self.passes = {
+            "Fore.Combined": np.array([[[0.2, 0, 0, 0.25]]], np.float32),
+            "Back.Combined": np.array([[[0, 0.6, 0, 1]]], np.float32),
+        }
+
+    def test_hash_and_matte_exponents(self):
+        self.assertEqual(murmur("foo"), 0xF6A5C420)
+        self.assertEqual(murmur("hello"), 0x248BFA47)
+        self.assertEqual(matte_bits(""), 0x00800000)
+
+    def test_crypto_signed_bits_and_ranking(self):
+        bins = np.zeros((2, 1, 1, 3), np.float32)
+        bins[:, 0, 0] = [[1, 1, 0], [2, 3, 0]]
+        passes, meta = crypto(bins, {"a": 1, "foo": 2}, 4, "Front.CryptoObject")
+        name = "Front.CryptoObject00"
+        self.assertEqual(passes[name].view(np.uint32)[0, 0, 0], murmur("foo"))
+        np.testing.assert_array_equal(passes[name][0, 0, 1::2], [0.75, 0.25])
+        self.assertIn("Front.CryptoObject", meta.values())
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "a.exr"
+            write_exr(p, passes, meta)
+            got = read_exr(p)
+            np.testing.assert_array_equal(got[name].view(np.uint32), passes[name].view(np.uint32))
+            rows = list(channel_scores(got, passes))
+            self.assertEqual(rows[1]["mismatch"], 0.0)
+            self.assertEqual(rows[0]["rmse"], 0.0)
+
+    def test_over_premultiplied_hdr(self):
+        g = graph()
+        g["graph"]["unused"] = node("unconnected")
+        np.testing.assert_allclose(composite(g, self.passes), [[[0.1, 0.525, 0, 1]]], rtol=1e-6)
+
+    def test_unsupported_link_fails(self):
+        g = graph()
+        g["graph"]["over"]["op"] = "Unknown"
+        with self.assertRaises(Unsupported):
+            composite(g, self.passes)
+
+    def test_nested_group_and_mute(self):
+        g = graph()
+        sub = {
+            "input": node("NodeGroupInput"),
+            "out": node(
+                "NodeGroupOutput",
+                socket("result", "RGBA", None, ["input", "source"]),
+                props={"is_active_output": True},
+            ),
+        }
+        g["graph"]["group"] = node(
+            "CompositorNodeGroup", socket("source", "RGBA", None, ["over", "Image"]), group=sub
+        )
+        g["graph"]["sink"]["inputs"][0]["link"] = ["group", "result"]
+        g["graph"]["over"].update(mute=True, bypass={"Image": 1})
+        np.testing.assert_array_equal(composite(g, self.passes), self.passes["Fore.Combined"])
+        self.assertEqual(histogram(g["graph"])["NodeGroupOutput"], 2)
+
+    def test_blur_preserves_uniform(self):
+        a = np.full((5, 8, 4), 1.2, np.float32)
+        np.testing.assert_allclose(blur(a, [12, 12]), a)
+
+    def test_vectors_follow_mesh_chunks(self):
+        p = np.zeros((2, 4, 3))
+        m = np.stack([np.eye(4)] * 3)
+        m[:, 0, 3] = [0, -0.5, 0.75]
+        v = vectors(p, np.full((2, 4), 2), [["key", 65537]], [{"projection": m}])
+        np.testing.assert_allclose(v[0, 0], [-1, 0, -1.5, 0])
+
+    def test_truncated_film_fails(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            (folder / "layer.nbf").write_bytes(bytes(20))
+            (folder / "scene.json").write_text(json.dumps({"height": 1, "width": 1}))
+            with self.assertRaises(ValueError):
+                develop(folder)
+
+
+if __name__ == "__main__":
+    unittest.main()

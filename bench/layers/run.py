@@ -1,0 +1,187 @@
+"""Render a .blend with Neo Metal and a standalone compositor. Run from repository root."""
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+
+from composite import composite, histogram
+from film import develop, write_exr
+
+HERE = Path(__file__).resolve().parent
+PROD = HERE.parent / "production"
+BINARY = Path("target/release/examples/production").resolve()
+BLENDER = os.getenv("BLENDER", "/Applications/Blender.app/Contents/MacOS/Blender")
+
+
+def checked(cmd, log, lease=False, env=None):
+    command = ([HERE / "lock.sh"] if lease else []) + cmd
+    with log.open("w") as f:
+        ret = subprocess.run(command, stdout=f, stderr=subprocess.STDOUT, env=env, check=False)
+    s = log.read_text(errors="replace")
+    if ret.returncode or "Metal retry" in s:
+        raise RuntimeError(f"{log}: failed with {ret.returncode}\n{s[-2200:]}")
+    return s
+
+
+def blender(src, script, job, log, lease):
+    env = dict(
+        os.environ,
+        NB_BENCH_LAUNCH_NS=str(time.time_ns()),
+        NB_PACK_IMAGES="1",
+        NB_COMPRESS_GEOMETRY="1",
+        NB_MATERIAL_NODES="1",
+    )
+    env.pop("PYTHONPATH", None)
+    return checked(
+        [
+            BLENDER,
+            "-b",
+            "--factory-startup",
+            "-Y",
+            "-t",
+            "4",
+            "--python-exit-code",
+            "2",
+            src,
+            "-P",
+            script,
+            "--",
+            job,
+        ],
+        log,
+        lease,
+        env,
+    )
+
+
+def inspect(src, folder):
+    file = folder / "graph.json"
+    blender(src, HERE / "inspect_scene.py", file, folder / "inspect.log", False)
+    info = json.loads(file.read_text())
+    with src.open("rb") as f:
+        info["source_sha256"] = hashlib.file_digest(f, "sha256").hexdigest()
+    file.write_text(json.dumps(info, indent=2))
+    return info
+
+
+def render(folder, spp, seed):
+    spec = json.loads((folder / "scene.json").read_text())
+    if spec["tiles"]:
+        sys.path.insert(0, str(HERE.parent / "material_nodes"))
+        from render import tiles
+
+        tiles(folder, spec["tiles"])
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("NB_", "HB_")) or k == "NB_BENCH_LOCK"}
+    env.update(NB_RENDER_CORE="1", NB_ADAPTIVE="0", NB_PACK_IMAGES="1")
+    job = {"out": str(folder), "spp": spp, "seed": seed, "ref": True, "runs": 1, "tag": "neo", "layer": True}
+    log = checked([BINARY, json.dumps(job)], folder / "metal.log", True, env)
+    (result,) = [json.loads(line[7:]) for line in log.splitlines() if line.startswith("RESULT ")]
+    if result != {"device": "metal", "view_layer": spec["view_layer"], "samples": spp}:
+        raise RuntimeError(f"unexpected render {result}")
+
+
+def assemble(folder, graph, layers):
+    images, headers, records = {}, {}, []
+    for row, d in zip([l for l in graph["layers"] if l["enabled"]], layers, strict=True):
+        spec = json.loads((d / "scene.json").read_text())
+        if row["name"] != spec["view_layer"] or spec["frame"] != graph["frame"]:
+            raise ValueError("snapshot does not match layer/frame")
+        values, meta, record = develop(d)
+        audit = json.loads((d / "audit.json").read_text())
+        record.update(
+            material_paths=dict(Counter(a.get("path", "fixed") for a in audit.values())),
+            approximated=sum(bool(a.get("approximations")) for a in audit.values()),
+            notes=spec["notes"],
+            baked_tiles=spec["tiles"],
+        )
+        images.update(values)
+        headers.update(meta)
+        records.append(record)
+    seen = Counter()
+    result = composite(graph, images, seen)
+    images["Composite.Combined"] = result
+    write_exr(folder / "neo.exr", images, headers)
+    report = {
+        "frame": graph["frame"],
+        "enabled": records,
+        "nodes": histogram(graph["graph"]),
+        "evaluated": seen,
+        "transport": "Metal",
+        "compositor": "NumPy/SciPy",
+        "autoexec": False,
+    }
+    (folder / "layer-report.json").write_text(json.dumps(report, indent=2))
+    return report
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("blend", type=Path)
+    p.add_argument("out", type=Path)
+    p.add_argument("--height", type=int, help="omit to use project resolution")
+    p.add_argument("--spp", type=int, default=16)
+    p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--reference", action="store_true")
+    p.add_argument("--inspect", action="store_true")
+    p.add_argument(
+        "--discard-geometry", action="store_true", help="free snapshot storage after each successful layer"
+    )
+    a = p.parse_args()
+    src = a.blend.resolve(strict=True)
+    folder = a.out.resolve()
+    folder.mkdir(parents=True, exist_ok=False)
+    graph = inspect(src, folder)
+    if a.inspect:
+        print(histogram(graph["graph"]).most_common())
+        return
+    if not BINARY.is_file():
+        raise FileNotFoundError(BINARY)
+    _, h, percent = graph["size"]
+    height = a.height or h * percent // 100
+    if a.spp < 1 or height < 1 or not (0 <= a.seed <= 2**31 - 1):
+        p.error("invalid image size, sample count or seed")
+    layers = []
+    for i, row in enumerate(graph["layers"]):
+        if not row["enabled"]:
+            continue
+        if shutil.disk_usage(folder).free < 650 * 2**20:
+            raise RuntimeError("insufficient scratch space")
+        d = folder / str(i)
+        d.mkdir()
+        layers.append(d)
+        print("Capturing", row["name"], flush=True)
+        job = {"height": height, "out": str(d), "view_layer": row["name"]}
+        blender(src, PROD / "capture.py", json.dumps(job), d / "capture.log", True)
+        render(d, a.spp, a.seed)
+        if a.discard_geometry:
+            for pattern in (
+                "geometry.bin",
+                "overlay.bin",
+                "curves.bin",
+                "node*.rgba",
+                "attr*.bin",
+                "tiles*.tga",
+                "map*.png",
+            ):
+                for path in d.glob(pattern):
+                    path.unlink()
+    assemble(folder, graph, layers)
+    if a.reference:
+        from compare import score
+
+        reference = folder / "reference"
+        reference.mkdir()
+        job = {"height": height, "out": str(reference), "spp": a.spp, "seed": a.seed}
+        blender(src, HERE / "reference.py", json.dumps(job), reference / "cycles.log", True)
+        score(reference, folder / "neo.exr")
+
+
+if __name__ == "__main__":
+    main()

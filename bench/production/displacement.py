@@ -135,6 +135,18 @@ def offsets(node, positions, normals, uv, matrix, lo, hi, attribute=None):
             return get(1) + get(0) * (1 - 2 * get(1))
         if n.type == "BRIGHTCONTRAST":
             return np.maximum(0, get(0) * (1 + get(2)) + get(1) - 0.5 * get(2))
+        if n.type == "CURVE_RGB":
+            m = n.mapping
+            m.initialize()
+            require(m.tone == "STANDARD", "filmlike displacement curve")
+            fac, rgb = get(0), get(1)
+            grid = np.linspace(0, 1, 1025)
+            combined = [m.evaluate(m.curves[3], x) for x in grid]
+            corrected = np.column_stack([
+                np.interp(rgb[:, k], grid, [m.evaluate(m.curves[k], x) for x in combined])
+                for k in range(3)
+            ])
+            return rgb + fac * (corrected - rgb)
         if n.type == "GAMMA":
             a, g = get(0), get(1)
             return np.where(g == 0, 1, np.power(a, g, out=a.astype(float), where=a > 0))

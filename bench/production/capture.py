@@ -19,7 +19,7 @@ sys.path[:0] = [str(here), str(here.parents[1] / "interop/web")]
 import portal
 from node_graph import bind_instance, Unsupported
 import displacement
-from config import out, r, sc
+from config import job, layer, out, r, sc
 from materials import (
     Materials,
     active,
@@ -63,6 +63,14 @@ result = dict(
     triangles=0,
     curves=0,
 )
+
+
+layer_capture = None
+if layer is not None:
+    from layer_capture import LayerCapture, motion
+
+    transforms = motion(sc, layer) if job.get("motion", layer.use_pass_vector) else None
+    layer_capture = LayerCapture(sc, layer, result, transforms)
 
 
 def unit(x):
@@ -171,6 +179,8 @@ def lamp(o, m):
             sy *= math.sqrt(math.pi / 4)
             notes.append([o.name, "disk as equal-area rectangle"])
         k.update(position=list(p), target=list(p + d), size=[sx, sy])
+    if layer_capture:
+        layer_capture.light(o)
     profiles.append(
         dict(axis=list(m.col[0].xyz.normalized()), reach=reach, smooth=smooth, falloff_smooth=falloff_smooth)
     )
@@ -252,6 +262,9 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
         ix = ix[:, ::-1]
     for slot in slots:
         mat = o.material_slots[int(slot)].material if slot < len(o.material_slots) else None
+        if layer_capture:
+            mat = layer_capture.layer.material_override or mat
+            layer_capture.block(o, mat, matrix)
         selected = ix if len(slots) == 1 else ix[ids == slot]
         corners3 = np.take(v, selected, axis=0)
         plane = gradient_coords(mat, local) if len(tri) <= 16 else None
@@ -358,6 +371,8 @@ class Capture(bpy.types.RenderEngine):
         try:
             self_clock = time.perf_counter()
             assert dg.mode == "RENDER"
+            if layer_capture and dg.view_layer.name != layer_capture.layer.name:
+                raise RuntimeError(f"unexpected evaluated layer {dg.view_layer.name}")
             camera(dg.scene_eval.camera)
             shared = {"remaining": 128 << 20}
             path = out / "geometry.bin"
@@ -490,6 +505,8 @@ bpy.ops.render.render(scene=sc.name)
 (out / "partial-audit.json").write_text(json.dumps(materials.audit, indent=2))
 if "error" in result or not result["triangles"]:
     raise RuntimeError(result.get("error", "empty capture"))
+if layer_capture:
+    layer_capture.finish()
 before_tiles = time.perf_counter()
 atlas_side = materials.bake(source_scene=sc)
 after_tiles = time.perf_counter()

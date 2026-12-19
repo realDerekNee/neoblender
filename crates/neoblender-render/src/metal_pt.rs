@@ -2944,10 +2944,22 @@ fn render_attempt(
             .filter(|n| *n <= u32::MAX as usize)
             .ok_or("too many AOV pixels")?;
         params.pad_g[1] = plan.names.len() as u32;
-        Some(
-            dev.newBufferWithLength_options(entries * 16, MTLResourceOptions::StorageModeShared)
-                .ok_or("LightMix allocation failed")?,
-        )
+        let size = entries
+            .checked_add(plan.film_rows.len())
+            .and_then(|n| n.checked_mul(16))
+            .ok_or("film allocation overflow")?;
+        let buffer = dev
+            .newBufferWithLength_options(size, MTLResourceOptions::StorageModeShared)
+            .ok_or("LightMix allocation failed")?;
+        if !plan.film_rows.is_empty() {
+            // The read-only tail is disjoint from all writable pixel planes. Metal's
+            // argument table is already full for textured adaptive renders.
+            unsafe {
+                let tail = buffer.contents().as_ptr().cast::<[f32; 4]>().add(entries);
+                std::ptr::copy_nonoverlapping(plan.film_rows.as_ptr(), tail, plan.film_rows.len());
+            }
+        }
+        Some(buffer)
     } else {
         None
     };
@@ -3762,7 +3774,12 @@ fn render_attempt(
                 use rayon::prelude::*;
                 values
                     .par_chunks(npx)
-                    .map(|plane| {
+                    .enumerate()
+                    .map(|(index, plane)| {
+                        // Index, first-sample depth and ranked matte tuples are discrete.
+                        if matches!(index, 16 | 17 | 18 | 20..) {
+                            return plane.iter().map(|p| [p[0], p[1], p[2]]).collect();
+                        }
                         plane
                             .iter()
                             .zip(counts)

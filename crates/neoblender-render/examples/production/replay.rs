@@ -53,3 +53,65 @@ pub fn run(job: &Value) {
     }
     assert!(tonemap::agx_is_exact());
 }
+
+/// Write all linear planes atomically. The header records dimensions, sample
+/// count and plane count. No display conversion, fallback, or external pixels.
+pub fn layer(
+    still: &mut neoblender_render::pathtracer::PreparedMetalStill<'_>,
+    opts: &PathTraceOptions,
+    spec: &Value,
+    out: &Path,
+) {
+    use neoblender_render::pathtracer::LayerObject;
+    use std::io::{BufWriter, Write};
+    let mut objects = vec![];
+    let blocks = spec["blocks"].as_array().unwrap();
+    let data = spec["layer_blocks"].as_array().unwrap();
+    assert_eq!(data.len(), blocks.len());
+    for (block, row) in blocks.iter().zip(data) {
+        let flags = row["flags"].as_u64().unwrap();
+        let object = LayerObject {
+            ids: serde_json::from_value(row["ids"].clone()).unwrap(),
+            indices: serde_json::from_value(row["indices"].clone()).unwrap(),
+            holdout: flags & 1 != 0,
+            indirect_only: flags & 2 != 0,
+            catcher: flags & 4 != 0,
+            excluded_lights: serde_json::from_value(row["deny"].clone()).unwrap(),
+        };
+        let count = block[1].as_u64().unwrap().div_ceil(65536);
+        objects.extend(std::iter::repeat_n(object, count as usize));
+    }
+    let links: Vec<u32> = serde_json::from_value(spec["link_bits"].clone()).unwrap();
+    let film = still
+        .render_layer(
+            opts.samples,
+            opts.seed,
+            &objects,
+            &links,
+            spec["crypto_depth"].as_u64().unwrap_or(0) as usize,
+            spec["film_transparent"] == true,
+        )
+        .unwrap();
+    let tmp = out.join("layer.part");
+    let mut f = BufWriter::new(fs::File::create(&tmp).unwrap());
+    f.write_all(b"NBF1").unwrap();
+    for v in [opts.width, opts.height, opts.samples, film.passes.len() as u32 + 3] {
+        f.write_all(&v.to_le_bytes()).unwrap();
+    }
+    for plane in [&film.raw, &film.denoising_albedo, &film.denoising_normal]
+        .into_iter()
+        .chain(&film.passes)
+    {
+        assert_eq!(plane.len(), (opts.width * opts.height) as usize);
+        for &value in plane.iter().flatten() {
+            assert!(value.is_finite(), "non-finite film");
+            f.write_all(&value.to_le_bytes()).unwrap();
+        }
+    }
+    f.flush().unwrap();
+    fs::rename(tmp, out.join("layer.nbf")).unwrap();
+    println!(
+        "RESULT {}",
+        serde_json::json!({"device":"metal","view_layer": spec["view_layer"], "samples":opts.samples})
+    );
+}

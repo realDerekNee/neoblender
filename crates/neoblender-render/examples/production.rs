@@ -441,6 +441,11 @@ fn render_job(job: Value) {
                     configured
                 }
             });
+            if job["layer"] == true {
+                assert_eq!((runs, chunks, opts.denoise), (1, 1, false));
+                replay::layer(still, &opts, &spec, out);
+                return;
+            }
             still.render(opts.samples, opts.seed, opts.denoise).unwrap()
         };
         ms.push(begin.elapsed().as_secs_f64() * 1000.);
