@@ -1030,6 +1030,14 @@ inline FiberTerms fiber_terms(thread const Lobe &l,float3 wi) {
     f.sin_i=z; f.cos_i=cos_i;
     f.variance=l.alpha*float4(1,.25,4,4);
     f.s=l.sw;
+#ifdef NB_INSTANCED
+    // The evaluated graph keeps the mixture probability in sw. A linked
+    // coat narrows only the primary reflection, leaving TT and TRT intact.
+    if(l.axis.w>0.f){
+        f.s=l.axis.x;
+        f.variance.x=l.axis.y;
+    }
+#endif
     f.scale=1.f/tanh(.5f*PI_F/f.s);
     f.azimuth=float3(2.f*gamma_i,PI_F+2.f*(gamma_i-gamma_t),2.f*gamma_i-4.f*gamma_t);
     return f;
@@ -1056,7 +1064,11 @@ inline float4 fiber_eval(thread const Lobe &l,float3 wi,float3 wo) {
     float3 v=exp(-abs(delta)/f.s);
     float3 az=f.scale*v/(f.s*(1.f+v)*(1.f+v));
     float4 pdf=axial*float4(az,1.f/TAU_F);
-    return float4(f.r*pdf.x+f.tt*pdf.y+f.trt*pdf.z+f.residual*pdf.w,dot(f.prob,pdf));
+    float3 value=f.r*pdf.x+f.tt*pdf.y+f.trt*pdf.z+f.residual*pdf.w;
+#ifdef NB_INSTANCED
+    value*=l.spec;
+#endif
+    return float4(value,dot(f.prob,pdf));
 }
 inline float3 fiber_sample(thread const Lobe &l,float3 wi,float4 u, thread uint &label) {
     FiberTerms f=fiber_terms(l,wi);
@@ -1401,6 +1413,18 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
         wo = to_world(sample_cos_hemisphere(u.y / prob, u.z), t, b, l.n);
         label = L_GLOSSY;
     } else if (l.kind == K_FIBER) {
+#ifdef NB_INSTANCED
+        if(l.eta>1.f&&c.n>1u){
+            // Draw a fiber mode conditioned on the selected closure.
+            float begin=0.f;
+            for(uint slot=0;slot<c.n;slot++){
+                float end=begin+c.lobes[slot].sw;
+                if(target<end||slot+1u==c.n)break;
+                begin=end;
+            }
+            u.x=saturate((target-begin)/l.sw);
+        }
+#endif
         wo=l.eta<=1.f ? legacy_hair_sample(l,wi,u.yz,label) : fiber_sample(l,wi,u,label);
 #ifdef NB_NODES
     } else if(l.kind==K_TOON){

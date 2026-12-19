@@ -401,6 +401,7 @@ struct NodeRay {
 struct NodePoint {
 #ifdef NB_INSTANCED
     float3 localPosition, fiberTangent, emitter;
+    float ribbonHeight;
     float2 window,allowCaustics;
     float4 strand, strandColor;
     float random;
@@ -1058,6 +1059,23 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
             continue;
         }
 #ifdef NB_INSTANCED
+        if(kind==15u){
+            float randomFactor=1.f+2.f*(NODE_F(9)-.5f)*saturate(NODE_F(8));
+            float beta=clamp(rough*randomFactor,.001f,1.f);
+            float radial=NODE_F(5)*randomFactor;
+            float3 extinction=log(max(base,1.e-8f))/fiber_scale(radial);
+            radial=clamp(radial,.001f,1.f);
+            float scale=.62665707f*(radial*(.265f+1.194f*radial)+5.372f*pow(radial,22.f));
+            float primary=fiber_variance(max(.001f,beta*(1.f-saturate(NODE_F(6)))));
+            float4 params=float4(max(blur,scale),max(blur,primary),0.f,1.f);
+            float3 tangent=q.channelStride?q.t:q.fiberTangent;
+            // The common fiber basis uses the opposite sign from ribbon v's
+            // offset in the azimuthal scattering formula.
+            float3 side=safe_normalize(cross(tangent,wi))*q.ribbonHeight;
+            node_push(cl,aov,want,K_FIBER,tangent,extinction*extinction,w,
+                      max(blur,fiber_variance(beta)),max(1.0001f,ior),side,params,0.f,w);
+            continue;
+        }
         if(kind==14u){
             bool fallback=is_zero(NODE_RGB(2));
             float3 axis=fallback?(q.channelStride?q.b:q.fiberTangent):safe_normalize(NODE_RGB(2));

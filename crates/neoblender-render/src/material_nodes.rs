@@ -263,7 +263,7 @@ impl Program {
             return Err("a medium must be the only closure on a null boundary".into());
         }
         for leaf in leaves {
-            let kind = index(&leaf[0], if instanced { 15 } else { 14 })?;
+            let kind = index(&leaf[0], if instanced { 16 } else { 14 })?;
             let multi = index(&leaf[1], 2)?;
             rows.push([kind as f32, multi as f32, 0., 0.]);
             let mut inputs = [[0.; 4]; 7];
@@ -334,6 +334,12 @@ mod tests {
         let program = read(&d).unwrap();
         assert_eq!(program.rows[11][..2], [3., 2.]);
         assert!(!program.transparent && !program.medium);
+        d["node_graph"]["leaves"][0][0] = json!(15);
+        assert!(Program::read(Path::new("."), &d, &mut Atlas::default()).is_err());
+        assert!(!read(&d).unwrap().medium);
+        d["node_graph"]["leaves"][0][0] = json!(16);
+        assert!(read(&d).is_err());
+        d["node_graph"]["leaves"][0][0] = json!(14);
         for (i, bad) in [(1, 6), (2, 8)] {
             let mode = d["node_graph"]["ops"][i][1].take();
             d["node_graph"]["ops"][i][1] = json!(bad);

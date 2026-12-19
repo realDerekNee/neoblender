@@ -652,6 +652,22 @@ class Compiler:
                 require(socket.is_linked, "missing shader branch")
                 self.shader_link(socket, w, depth + 1)
             return
+        if self.instanced and t == "BSDF_HAIR_PRINCIPLED":
+            require(len(self.leaves) < 8 and self.lobes < 8, "excess hair lobes")
+            require(n.model == "CHIANG" and n.parametrization == "COLOR", "unsupported hair model or pigment")
+            require(not n.inputs["Offset"].is_linked and n.inputs["Offset"].default_value == 0, "Chiang tilt")
+            require(not n.inputs["IOR"].is_linked and n.inputs["IOR"].default_value > 1, "Chiang fiber IOR")
+            args = [self.zero] * 28
+            args[0] = weight
+            for slot, name in ((1, "Color"), (3, "Roughness"), (4, "IOR"), (5, "Radial Roughness"),
+                               (6, "Coat"), (8, "Random Roughness")):
+                args[slot] = self.input(n.inputs[name])
+            args[7] = self.one
+            socket = n.inputs["Random"]
+            args[9] = self.input(socket) if socket.is_linked else self.emit("strand", mode=5)
+            self.leaves.append([15, 0, args])
+            self.lobes += 1
+            return
         if self.instanced and t == "BSDF_HAIR":
             require(len(self.leaves) < 8 and self.lobes < 8, "excess hair lobes")
             args = [self.zero] * 28
@@ -863,7 +879,7 @@ class Compiler:
                 self.meta.pop("emission_strength", None)
                 self.meta["node_transparent"] = True
             else:
-                require(kind >= 11, "surface shader on volume socket")
+                require(11 <= kind <= 13, "surface shader on volume socket")
         disp = next(
             (
                 o.inputs["Displacement"].links[0].from_node

@@ -68,6 +68,8 @@ __attribute__((always_inline)) inline NodePoint project_point(thread const Scene
         q.fiberTangent=tangent;q.axis=tangent;
         q.n=q.ng=q.local_n=safe_normalize(q.wi-dot(tangent,q.wi)*tangent);
         q.localPosition=point.xyz;
+        float3 ribbonAxis=safe_normalize(cross(tangent,q.wi));
+        q.ribbonHeight=clamp(dot(q.p-point.xyz,ribbonAxis)/max(point.w,1.e-8f),-1.f,1.f);
         q.p=q.localPosition;
         q.b=cross(q.n,tangent);q.t=tangent;
         float4 root=b.roots[2u*(mesh.channel+strand)];

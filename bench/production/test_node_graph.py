@@ -58,6 +58,30 @@ class TestNodeGraph(unittest.TestCase):
         for _, _, args in self.graph.leaves:
             self.assertEqual(args[1:6], [self.graph.literal(v) for v in defaults.values()])
 
+    def test_chiang_color_keeps_coat_and_random_inputs(self):
+        self.graph.instanced = True
+        sockets = {
+            k: SimpleNamespace(is_linked=False, default_value=v)
+            for k, v in {
+                "Color": 0.53, "Offset": 0.0, "IOR": 1.55, "Roughness": 0.23,
+                "Radial Roughness": 0.8, "Coat": 0.17, "Random Roughness": 0.5, "Random": 0.0,
+            }.items()
+        }
+        hair = SimpleNamespace(mute=False, type="BSDF_HAIR_PRINCIPLED",
+                               model="CHIANG", parametrization="COLOR", inputs=sockets)
+        self.graph.shader(hair, self.graph.one)
+        kind, flags, args = self.graph.leaves[0]
+        self.assertEqual((kind, flags), (15, 0))
+        self.assertEqual(args[3:7], [self.graph.literal(v) for v in (0.23, 1.55, 0.8, 0.17)])
+        self.assertEqual(args[8], self.graph.literal(0.5))
+        self.assertEqual(self.graph.ops[args[9]][:2], ["strand", 5])
+        sockets["Offset"].default_value = 0.2
+        with self.assertRaises(Unsupported):
+            self.graph.shader(hair, self.graph.one)
+        hair.model = "HUANG"
+        with self.assertRaises(Unsupported):
+            self.graph.shader(hair, self.graph.one)
+
     def test_hard_register_limit(self):
         for i in range(2, 64):
             self.graph.literal(i)
