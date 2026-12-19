@@ -16,13 +16,15 @@ NEOBLENDER_LIVE=share neoblender mcp          # or: serve --port 8765, or: eval 
 ```
 
 - It prints `NeoBlender live: anyone with this link can watch: https://neoblender.flowith.io/r/…` on stderr.
-- Over MCP the agent also gets the link once, with its first tool answer, so it can pass it on.
+- Over MCP the agent also gets the link once, with its first tool answer, and is asked to give it to the user.
 - `neoblender serve` reports it in `GET /health` (`"live"`).
 - One-shot CLI calls from the same folder reuse their room for 12 hours: one link follows a whole task.
 - The agent is named from its harness (Claude Code, Codex) or, over MCP, by the client itself.
-- Anyone with the link can watch; nobody can type into a room. Late joiners get the session so far.
-- What is sent: each call's tool, arguments, result text, the scene (objects, materials, lights, camera, meshes)
-  and the pictures the agent was shown. Nothing is sent unless `NEOBLENDER_LIVE` is set.
+- Anyone with the link can watch; nobody can type into a room. Late joiners get the session so far, also after
+  the agent has finished: a room keeps its session for 30 days after its last frame, then it is deleted.
+- What is sent: each call's tool, arguments, result text, the scene (objects, materials, lights, camera, meshes),
+  the pictures the agent was shown and its finished stills (path trace, Cycles, EEVEE; also read from the file when
+  they are saved). Nothing is sent unless `NEOBLENDER_LIVE` is set.
 
 To watch only on this computer, run the relay (`bun relay.ts`), set `NEOBLENDER_LIVE=http://127.0.0.1:7788`
 and open http://127.0.0.1:7788/.
@@ -44,8 +46,9 @@ Viewer parameters: `?theme=light|dark`, `?rec=<url>` (a recording), `?lapse=1`, 
   background thread through a bounded queue and are dropped, never waited on. Frames: `NBL2` (deflated header;
   meshes welded, quantised to 16 bits, deltas as varints, deflated; renders as progressive JPEG). To a room it
   posts batches with the system curl, as `neoblender fetch` does.
-- `worker/` — neoblender.flowith.io: the viewer, the two recordings, rooms (Durable Objects). Opening a room is
-  rate-limited (10 per IP per 10 minutes, 300 a day). Deploy: `bun build.ts && npx wrangler deploy` in `worker/`.
+- `worker/` — neoblender.flowith.io: the viewer, the two recordings, rooms (Durable Objects; a room's session is
+  kept in its SQLite storage). Opening a room is rate-limited (10 per IP per 10 minutes, 300 a day). Deploy:
+  `bun build.ts && npx wrangler deploy` in `worker/`.
 - `relay.ts` — local fan-out and recording (`RECORD=recordings/x.nbl`); `SHARE=https://neoblender.flowith.io`
   streams through it to a new room.
 - `client/` — decoding, the session model, the three.js theatre (`theatre.ts`), replay pacing (`lapse.ts`),
