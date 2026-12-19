@@ -20,7 +20,7 @@ audit = "23e3a593c6b550e21d701d239234a49ca7f61147"
 cases = ("meters1", "millimeters1", "meters2", "millimeters2", "clearChannel", "matched")
 
 
-def build(rev):
+def build(rev, *, trace=False):
     # Reuse the audit's scene adapter. Instrument a disposable archive
     # only, at the same point immediately before applying the view.
     dest = work / ("physics-" + rev)
@@ -41,6 +41,9 @@ def build(rev):
     probe = subprocess.check_output(["git", "show", audit + ":bench/physics/probe.rs"], text=True)
     probe = probe.replace("pathtracer::physics_brdf, ", "")
     probe = probe[:probe.index("    for (name, m)")] + probe[probe.index("    for (name, v)"):]
+    if trace:
+        assert probe.count('"seed":opts.seed') == 1
+        probe = probe.replace('"seed":opts.seed', '"seed":opts.seed,"trace_ms":stats.trace_ms')
     (lib / "src/bin").mkdir(exist_ok=True)
     (lib / "src/bin/core_bench.rs").write_text(probe)
     manifest = lib / "Cargo.toml"

@@ -1688,9 +1688,10 @@ fn init() -> Result<Gpu, String> {
             opts.setMathMode(MTLMathMode::Fast);
         }
         let src = format!(
-            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n{SRC}",
+            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_LAYER_MEAN {}\n{SRC}",
             u8::from(crate::pathtracer::physics_reference()),
             u8::from(crate::pathtracer::physics_unclamped()),
+            u8::from(layer_mean_enabled()),
         );
         dev.newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
             .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?
@@ -2203,6 +2204,60 @@ pub(crate) fn queue_ptr() -> Option<*mut c_void> {
 /// Name of the Metal device if the GPU backend is usable on this machine.
 pub fn device_name() -> Option<String> {
     gpu().ok().map(|g| g.name.clone())
+}
+
+// Pipeline specialization and material uploads must agree for this process.
+// The default path keeps the R2 reference evaluation intact.
+fn layer_mean_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        crate::pathtracer::physics_reference() && neoblender_ir::envvar::var("CORE_LAYER_MEAN").as_deref() == Ok("1")
+    })
+}
+
+fn still_materials(g: &Gpu, mats: &[MatG]) -> Result<Buffer, String> {
+    let buffer = buf_with(&g.dev, mats).ok_or("material buffer")?;
+    if !layer_mean_enabled() || !mats.iter().any(|m| m.p1[3] > 1e-5 || m.p1[1] != 1.0) {
+        return Ok(buffer);
+    }
+    static PREPARE: OnceLock<Result<Pso, String>> = OnceLock::new();
+    let pso = PREPARE
+        .get_or_init(|| g.make_plain_pso("prepare_layer_means"))
+        .as_ref()
+        .map_err(|e| e.clone())?;
+    let cb = g.queue.commandBuffer().ok_or("layer mean command")?;
+    cb.setLabel(Some(&NSString::from_str("reference layer means")));
+    let enc = cb.computeCommandEncoder().ok_or("layer mean encoder")?;
+    enc.setComputePipelineState(pso);
+    // SAFETY: MatG has the shader's repr(C) layout. The command writes
+    // only two padding lanes in the newly allocated private copy, with
+    // exactly one invocation per material. The lookup table is read-only.
+    unsafe {
+        enc.setBuffer_offset_atIndex(Some(&buffer), 0, 0);
+        enc.setBuffer_offset_atIndex(Some(&g.tab), 0, 1);
+    }
+    enc.dispatchThreads_threadsPerThreadgroup(
+        MTLSize {
+            width: mats.len(),
+            height: 1,
+            depth: 1,
+        },
+        MTLSize {
+            width: 32,
+            height: 1,
+            depth: 1,
+        },
+    );
+    enc.endEncoding();
+    cb.commit();
+    cb.waitUntilCompleted();
+    if cb.status() != MTLCommandBufferStatus::Completed {
+        return Err(format!("reference layer means failed: {:?}", cb.error()));
+    }
+    if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+        eprintln!("nb: prepared reference layer means for {} materials", mats.len());
+    }
+    Ok(buffer)
 }
 
 fn mat_g(mi: &crate::pathtracer::MatInfo) -> MatG {
@@ -2838,7 +2893,7 @@ fn render_attempt(
     let upload_shading = || -> Result<ShadingBuffers, String> {
         Ok(ShadingBuffers {
             key: shading_key,
-            b_mats: buf_with(dev, &mats).ok_or("buffer")?,
+            b_mats: still_materials(g, &mats)?,
             b_objinv: buf_with(dev, &objinv).ok_or("buffer")?,
             b_lights: buf_with(dev, &lights).ok_or("buffer")?,
             b_sel_cdf: if di != 0 {

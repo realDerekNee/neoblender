@@ -17,3 +17,4 @@ __pycache__/
 .neoblender-volumes/
 
 /.integrate/
+/.audit/tools-r2/

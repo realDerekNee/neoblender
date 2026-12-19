@@ -107,7 +107,27 @@ def baseline():
         csvout(part, rows)
 
 
+def require_historical(stage):
+    """No new speed tables from the old, unmatched Studio settings."""
+    if stage not in {f"round{i}" for i in range(13, 37) if i != 33}:
+        raise ValueError("Legacy ratios are frozen. Use physics_r2.sh and matched, timed Cycles settings.")
+
+
 def gate(row, target):
+    """A necessary display check only. R2 raw acceptance and timing are separate."""
+    try:
+        for name in ("psnr", "ssim", "edge_db"):
+            x, y = float(row[name]), float(target[name])
+            if not (math.isfinite(x) and math.isfinite(y) and x >= y):
+                return False
+        a, b = float(row["outliers"]), float(target["outliers"])
+        return a.is_integer() and b.is_integer() and 0 <= a <= b <= 720 * 1280
+    except (KeyError, ValueError, OverflowError, TypeError):
+        return False
+
+
+def legacy_gate(row, target):
+    """Replay the frozen R1 3-metric decisions for historical reports only."""
     return all(float(row[k]) >= float(target[k]) for k in ("psnr", "ssim", "edge_db"))
 
 
@@ -121,12 +141,12 @@ def best_baselines(scene, *, confirm=True):
         for e in ("classic", "core", "cycles")
     }
     target = next(i for i in raw["classic"] if i["setting"] == "nb_auto" and i["spp"] == "128")
-    old = {e: cheapest([r for r in rr if gate(r, target)]) for e, rr in raw.items()}
+    old = {e: cheapest([r for r in rr if legacy_gate(r, target)]) for e, rr in raw.items()}
     if confirm:
         fresh = {r["engine"]: r for r in rows_of(controls / "controls.csv") if r["scene"] == scene}
         assert set(fresh) == {"classic", "cycles"}
         for k, r in fresh.items():
-            assert r.pop("passed") == "True" and gate(r, target), r
+            assert r.pop("passed") == "True" and legacy_gate(r, target), r
             assert (r["setting"], r["spp"]) == (old[k]["setting"], old[k]["spp"])
             old[k] = r
     return target, old
@@ -151,6 +171,7 @@ def base_path(row):
 def compare(stage, labels, title):
     from score import sheet
 
+    require_historical(stage)
     d = root / stage
     scores = []
     wins = []
@@ -171,15 +192,15 @@ def compare(stage, labels, title):
                 row = point(scene, "prototype", label, x, ref)
                 mine.append(row)
                 paths[label, x["spp"]] = x["png"]
-        best = cheapest([x for x in mine if gate(x, target)])
+        best = cheapest([x for x in mine if legacy_gate(x, target)])
         if not best:
             best = max(mine, key=lambda x: x["psnr"])
-        scores.extend(dict(x, passed=gate(x, target)) for x in mine)
+        scores.extend(dict(x, passed=legacy_gate(x, target)) for x in mine)
         for label, x in [("target", target), *old.items(), ("prototype", best)]:
-            ok = gate(x, target)
+            ok = legacy_gate(x, target)
             ratios = {
                 f"vs_{key}": round(float(old[key]["ms"]) / float(x["ms"]), 4)
-                if ok and (not strict or gate(x, old[key])) else ""
+                if ok and (not strict or legacy_gate(x, old[key])) else ""
                 for key in ("classic", "cycles")
             }
             wins.append(dict(x, engine=label, passed=ok, **ratios))
@@ -187,7 +208,7 @@ def compare(stage, labels, title):
         for label, row in [("Cycles", old["cycles"]), ("原路径", old["classic"]), ("新内核", best)]:
             path = paths[row["setting"], row["spp"]] if row is best else base_path(row)
             desc = f"{label}  {int(row['spp'])} spp   ·   {float(row['ms']):.0f} ms   ·   {float(row['psnr']):.2f} dB"
-            if not gate(row, target):
+            if not legacy_gate(row, target):
                 desc += "  未达标"
             tiles.append((path, desc))
         tiles.append((data["nbref"]["png"], "NeoBlender   ·   8192 spp   ·   参考"))

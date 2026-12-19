@@ -1,0 +1,4 @@
+scene,engine,setting,spp,ms,trace_ms,denoise_ms,denoiser,psnr,ssim,edge_db,outliers,seed,classic_ms,cycles_ms,cycles_psnr,cycles_ssim,cycles_edge_db,cycles_outliers
+phone_dark,prototype,shared365,160,109.805,72.481,32.178,oidn-quality-metal,50.27862,0.9985777,40.86839,60,365,484.625,1399.522,50.42029,0.9986574,40.90345,65
+perfume_glass,prototype,shared365,160,457.385,411.638,40.193,oidn-quality-metal,38.82639,0.9887184,28.85346,5342,365,1464.142,3553.845,39.84751,0.9892918,29.86981,4344
+speaker_light,prototype,shared365,160,226.225,178.707,43.981,oidn-quality-metal,51.92366,0.9961829,46.13346,1,365,1399.983,957.337,51.79274,0.9960591,45.26799,7

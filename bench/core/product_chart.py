@@ -4,9 +4,10 @@ import json
 import sys
 
 from PIL import Image, ImageDraw, ImageFont
-from product_score import controls, root, rows_of
+from product_score import controls, require_historical, root, rows_of
 
 stage = sys.argv[2]
+require_historical(stage)
 d = root / stage
 scores = list(rows_of(d / "budget.csv"))
 assert [r["scene"] for r in scores] == ["phone_dark", "perfume_glass", "speaker_light"]

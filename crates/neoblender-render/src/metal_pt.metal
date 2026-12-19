@@ -18,6 +18,9 @@ constant uint MAX_TRANSPARENT = 8;
 #ifndef NB_REF
 #define NB_REF 0
 #endif
+#ifndef NB_LAYER_MEAN
+#define NB_LAYER_MEAN 0
+#endif
 #ifndef NB_UNCLAMPED
 #define NB_UNCLAMPED 0
 #endif
@@ -804,6 +807,9 @@ struct Lobe { uint kind; float alpha; float eta; float sw; float3 n; float3 tint
 struct Closure {
 #if NB_REF
     device const float *tab;
+#if NB_LAYER_MEAN
+    float2 layer_sums; // coat, specular
+#endif
 #endif
     Lobe lobes[MAX_LOBES]; uint n; float sw_sum; float3 emission; float3 ng; };
 // Denoiser-guide accumulation (Cycles: diffuse-ish lobes' albedo, specular chains pass through).
@@ -853,6 +859,38 @@ inline float layer_reflection(device const float *tab, float alpha, float mu, fl
     return saturate(mix(multi, single, ee.x));
 }
 
+#if NB_REF
+// The same midpoint integral as exit_layer, independent of both ray
+// directions. Store the sum, retaining the original order and final scale.
+inline float layer_sum(device const float *tab, float alpha, float eta) {
+    float avg = 0.f;
+    for (uint j = 0; j < 16; ++j) {
+        float mu = sqrt((float(j) + 0.5f) / 16.f);
+        avg += layer_reflection(tab, alpha, mu, eta);
+    }
+    return avg;
+}
+
+#endif
+
+#if NB_REF && NB_LAYER_MEAN
+// One thread per material on a still shading-cache miss. Two unused .w
+// channels in MatG carry the sums. Zero requests the uncached evaluation
+// (also covers animation, where this prepass is never submitted).
+kernel void prepare_layer_means(device MatG *mats [[buffer(0)]],
+                                device const float *tab [[buffer(1)]],
+                                uint i [[thread_position_in_grid]]) {
+    device MatG &m = mats[i];
+    // Prepared materials use color2.w for layer weights, never overwrite them.
+    if ((m.flags & ~3u) != 0u) return;
+    float cr = saturate(m.p2.x);
+    float r = saturate(m.base.w);
+    float ior = max(m.p1.y, 1.e-5f);
+    if (m.p1.w > WEIGHT_CUTOFF) m.emis.w = layer_sum(tab, cr*cr, COAT_IOR);
+    if (abs(ior - 1.f) > 1.e-6f) m.color2.w = layer_sum(tab, r*r, ior);
+}
+#endif
+
 // Directional LTC scale, shear and single-scatter albedo. See sheen_ltc.in.
 inline float3 sheen_ltc(device const float *tab, float mu, float roughness) {
     float2 st = saturate(float2(mu, roughness)) * 31.f;
@@ -873,6 +911,9 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
     if (FC_FIXED_LOBES) c = Closure{};
 #if NB_REF
     c.tab = tab;
+#if NB_LAYER_MEAN
+    c.layer_sums = 0.f;
+#endif
 #endif
     c.n = 0; c.sw_sum = 0.0f; c.emission = float3(0); c.ng = ng;
     if (FC_HAS_TEXTURE && unlit) {c.emission=emission;return c;}
@@ -903,6 +944,9 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         float3 em = NB_REF ? float3(1.f) : energy_multiplier(tab, ca, mu, float3(fresnel_dielectric_fss(COAT_IOR)));
         float3 cw = w * coat_w;
         Lobe l; l.kind = K_COAT; l.n = cn; l.alpha = max(ca, blur); l.eta = COAT_IOR; l.tint = float3(1);
+#if NB_REF && NB_LAYER_MEAN
+        if ((m.flags & ~3u) == 0u && l.alpha == ca && cr == saturate(m.p2.x)) c.layer_sums.x = m.emis.w;
+#endif
         l.weight = cw * em; l.sw = avg3(cw) * albedo;
         push_lobe(c, l, cw * albedo, ca, want_aov, aov);
         float a = coat_w * albedo;
@@ -976,6 +1020,11 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         float layer = NB_REF ? layer_reflection(tab, alpha0, mu, ior)
                              : albedo * em.x * tab_e(tab, alpha0, mu).x;
         Lobe l; l.kind = K_SPEC; l.n = sn; l.alpha = max(alpha0, blur); l.eta = ior; l.tint = float3(1);
+#if NB_REF && NB_LAYER_MEAN
+        // Brushed or mapped roughness can vary across the same material.
+        float static_r = saturate(m.base.w);
+        if ((m.flags & ~3u) == 0u && l.alpha == static_r * static_r && ior == max(m.p1.y, 1.e-5f)) c.layer_sums.y = m.color2.w;
+#endif
         l.weight = w * em; l.sw = avg3(w) * layer;
         push_lobe(c, l, w * layer, alpha0, want_aov, aov);
         w = max(w * (1.0f - layer), float3(0));
@@ -1186,11 +1235,11 @@ inline float exit_layer(thread const Closure &c, uint kind, float3 wo) {
             uncovered = 1.f - w;
         } else if (cover.kind == K_SPEC && kind == K_DIFFUSE) w = uncovered;
         else continue;
-        float avg = 0.f;
-        for (uint j = 0; j < 16; ++j) {
-            float mu = sqrt((float(j) + 0.5f) / 16.f);
-            avg += layer_reflection(c.tab, cover.alpha, mu, cover.eta);
-        }
+        float cached = 0.f;
+#if NB_LAYER_MEAN
+        cached = cover.kind == K_COAT ? c.layer_sums.x : c.layer_sums.y;
+#endif
+        float avg = cached > 0.f ? cached : layer_sum(c.tab, cover.alpha, cover.eta);
         exit -= w * layer_reflection(c.tab, cover.alpha, abs(dot(wo, cover.n)), cover.eta);
         mean -= w * (avg / 16.f);
     }
