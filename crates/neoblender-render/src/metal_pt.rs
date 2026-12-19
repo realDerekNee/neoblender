@@ -1238,6 +1238,8 @@ fn geometry_key(tris: &[crate::bvh::PackedTri], classes: &[u8], core: bool) -> u
 }
 
 struct Gpu {
+    // Opt-in, single-pixel path audit. The regular metallib contains no logging instructions.
+    path_log: Option<std::path::PathBuf>,
     dev: Device,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     lib: Retained<ProtocolObject<dyn MTLLibrary>>,
@@ -1677,7 +1679,8 @@ fn init() -> Result<Gpu, String> {
     if !dev.supportsRaytracing() {
         return Err(format!("{} has no ray-tracing support", dev.name()));
     }
-    let lib = if let Some(lib) = load_precompiled_library(&dev) {
+    let path_log = std::env::var_os("NB_STILL_PATHS").map(std::path::PathBuf::from);
+    let lib = if let Some(lib) = path_log.is_none().then(|| load_precompiled_library(&dev)).flatten() {
         lib
     } else {
         let opts = MTLCompileOptions::new();
@@ -1687,12 +1690,15 @@ fn init() -> Result<Gpu, String> {
         } else {
             opts.setMathMode(MTLMathMode::Fast);
         }
-        let src = format!(
+        let mut src = format!(
             "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_LAYER_MEAN {}\n{SRC}",
             u8::from(crate::pathtracer::physics_reference()),
             u8::from(crate::pathtracer::physics_unclamped()),
             u8::from(layer_mean_enabled()),
         );
+        if path_log.is_some() {
+            src.insert_str(0, "#define NB_PATH_LOG 1\n");
+        }
         dev.newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
             .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?
     };
@@ -1741,6 +1747,7 @@ fn init() -> Result<Gpu, String> {
     let name = dev.name().to_string();
     // Compile PSOs lazily on first use so opaque CLI runs never pay for 8 unused wavefront pipelines.
     Ok(Gpu {
+        path_log,
         dev,
         queue,
         lib,
@@ -2444,6 +2451,7 @@ fn still_filter_widths() {
 /// Only CPU-derived data and immutable texture buffers are retained here. AS
 /// ownership and invalidation stay in the ordinary shared renderer cache.
 pub(crate) struct CurveSet {
+    pub(crate) cubic: bool,
     pub(crate) ribbons: bool,
     pub(crate) material: u32,
     pub(crate) roughness: [f32; 2],
@@ -2455,10 +2463,22 @@ impl CurveSet {
     fn stride(&self) -> usize {
         self.points.len() / self.roots.len()
     }
+    fn control_points(&self) -> std::borrow::Cow<'_, [[f32; 4]]> {
+        if !self.cubic {
+            return self.points.as_slice().into();
+        }
+        let mut keys = Vec::with_capacity(self.points.len() + 2 * self.roots.len());
+        for strand in self.points.chunks_exact(self.stride()) {
+            keys.push(strand[0]);
+            keys.extend_from_slice(strand);
+            keys.push(strand[strand.len() - 1]);
+        }
+        keys.into()
+    }
     fn geometry_key(&self, base: u128) -> u128 {
         fnv1a_128(&[
-            b"linear-curves",
-            &[self.ribbons as u8],
+            b"curves",
+            &[self.ribbons as u8, self.cubic as u8],
             &base.to_le_bytes(),
             slice_bytes(&self.points),
             slice_bytes(&self.roots),
@@ -2469,6 +2489,7 @@ impl CurveSet {
 #[test]
 fn still_curve_shape_cache_key() {
     let mut set = CurveSet {
+        cubic: false,
         ribbons: false,
         material: 0,
         roughness: [0.4, 0.],
@@ -2478,6 +2499,15 @@ fn still_curve_shape_cache_key() {
     let round = set.geometry_key(0);
     set.ribbons = true;
     assert_ne!(round, set.geometry_key(0));
+    let linear = set.geometry_key(0);
+    set.cubic = true;
+    assert_ne!(linear, set.geometry_key(0));
+    set.roots.push([1., 1.]);
+    set.points.extend([[0., 1., 2., 0.1], [0., 2., 3., 0.1]]);
+    let keys = set.control_points();
+    assert_eq!(keys.len(), 8);
+    assert_eq!(keys[3], set.points[1]);
+    assert_eq!(keys[4], set.points[2]);
 }
 
 #[derive(Default)]
@@ -2493,6 +2523,9 @@ pub(crate) struct StillBuffers {
     no_shadow: Vec<usize>,
     pub(crate) lamp_flags: Vec<(bool, bool)>,
     pub(crate) glossy: Vec<usize>,
+    pub(crate) ramps: Vec<(usize, Vec<[f32; 4]>, Option<[f32; 2]>)>,
+    pub(crate) pairs: Vec<(usize, [f32; 14])>,
+    pub(crate) beckmann: Vec<usize>,
     pub(crate) sheen: Vec<(usize, [f32; 5])>,
     pub(crate) spec_levels: std::collections::BTreeMap<usize, crate::textures::LoadedMap>,
     pub(crate) filtered: Vec<(usize, f32)>,
@@ -2508,6 +2541,19 @@ pub(crate) struct StillBuffers {
 impl StillBuffers {
     pub(crate) fn set_no_shadow(&mut self, indices: Vec<usize>) {
         self.no_shadow = indices;
+        self.geometry = None;
+    }
+    pub(crate) fn enable_cubic_ribbons(&mut self) -> Result<(), String> {
+        let curves = self.curves.as_mut().ok_or("missing curve set")?;
+        if !curves.ribbons || curves.points.len() + 2 * curves.roots.len() > u32::MAX as usize {
+            return Err("invalid cubic ribbon set".into());
+        }
+        curves.cubic = true;
+        self.geometry = None;
+        Ok(())
+    }
+    pub(crate) fn clear_ramps(&mut self) {
+        self.ramps.clear();
         self.geometry = None;
     }
     pub(crate) fn reset_maps(&mut self) {
@@ -2640,7 +2686,7 @@ fn render_attempt(
                 curves.roughness[0],
                 curves.roughness[1],
                 curves.ribbons as u8 as f32,
-                0.,
+                curves.cubic as u8 as f32,
             ];
         }
         for &(index, [r, g, b, weight, roughness]) in &state.sheen {
@@ -2694,6 +2740,9 @@ fn render_attempt(
             mats[index].pscale = blend;
             mats[index].pa = gain;
         }
+        for &index in &state.beckmann {
+            mats[index].flags |= 32768 | 32;
+        }
         for &index in &state.glossy {
             mats[index].flags |= 32;
         }
@@ -2729,6 +2778,47 @@ fn render_attempt(
             mats[index].pa = slot as f32;
             objinv.extend(rows);
         }
+        for &(index, [r, g, b, factor, blend, gain, rough, coat, coat_rough, sr, sg, sb, sw, rs]) in &state.pairs {
+            let m = &mut mats[index];
+            if m.flags & (1 | 64 | 256 | 512 | 1024 | 4096 | 16384) != 0
+                || state.scatter.iter().any(|(i, _)| *i == index)
+                || state.voronoi.iter().any(|(i, _)| *i == index)
+                || state.curves.as_ref().is_some_and(|c| c.material as usize == index)
+            {
+                return Err("incompatible dielectric pair".into());
+            }
+            m.flags |= 65536;
+            m.color2 = [r, g, b, factor];
+            if objinv.len() >= 1 << 24 {
+                return Err("dielectric table offset too large".into());
+            }
+            m.pa = objinv.len() as f32;
+            objinv.push([blend, gain, rs, 0.]);
+            objinv.push([sr, sg, sb, sw]);
+            m.p2[2] = rough;
+            m.p2[3] = coat;
+            m.p2[0] = coat_rough;
+        }
+        for (index, table, pane) in &state.ramps {
+            let m = &mut mats[*index];
+            if m.flags & !(2 | 8192) != 0
+                || objinv.len() >= 1 << 24
+                || state.curves.as_ref().is_some_and(|c| c.material as usize == *index)
+            {
+                return Err("incompatible Facing table".into());
+            }
+            m.pa = objinv.len() as f32;
+            objinv.extend_from_slice(table);
+            if let Some([shadow, rough]) = pane {
+                if state.curves.is_some() {
+                    return Err("shadow glass with curves is unsupported".into());
+                }
+                m.flags |= 131072;
+                m.color2 = [*shadow, *rough, 0., 0.];
+            } else {
+                m.flags |= 262144;
+            }
+        }
     }
     let ls = &ctx.lights;
     let mut lights: Vec<LightG> = ls.analytic.iter().map(light_g).collect();
@@ -2752,6 +2842,25 @@ fn render_attempt(
             light.group = id;
         }
     }
+    // A finite distant disk can be sampled both by its own solid angle and
+    // by a continuation ray. Use the strongest eligible sun. All other lamps
+    // keep their usual estimators. An ideal directional light has no disk.
+    let sun_mode = neoblender_ir::envvar::var("STILL_SUN");
+    let sun = if plan.is_none()
+        && ctx.fog_density == 0.
+        && still.as_ref().is_some_and(|s| s.limits.is_some())
+        && !matches!(neoblender_ir::envvar::var("STILL_PROBE").as_deref(), Ok("lamp"))
+        && sun_mode.as_deref() != Ok("off")
+    {
+        lights
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.kind == 2 && l.a[3] < 0.999999 && l.has_spot & 4 == 0)
+            .max_by(|(_, a), (_, b)| a.le[3].total_cmp(&b.le[3]))
+            .map(|(i, _)| i)
+    } else {
+        None
+    };
     // Ordinary portals guide the environment proposal. Finite cards
     // additionally bound its radiance. Both share the environment slot
     // and stay outside the analytic emitter range and selection table.
@@ -2831,8 +2940,11 @@ fn render_attempt(
         .iter()
         .zip(&mats)
         .map(|(mi, m)| {
-            u8::from(m.flags & 8192 != 0 || mi.transparency > 0. || mi.maps.as_ref().is_some_and(|a| a.has_alpha()))
-                | (u8::from(m.p1[2] > 1e-5) << 1)
+            u8::from(
+                m.flags & (8192 | 131072) != 0
+                    || mi.transparency > 0.
+                    || mi.maps.as_ref().is_some_and(|a| a.has_alpha()),
+            ) | (u8::from(m.p1[2] > 1e-5) << 1)
         })
         .collect();
     let core = attempt.core;
@@ -2877,6 +2989,12 @@ fn render_attempt(
     } else {
         &ls.mesh_alias
     };
+    let sun = sun.filter(|_| di == 0);
+    if let Some(index) = sun {
+        let l = &mut lights[index];
+        l.d[0] = (std::f32::consts::TAU * (1. - l.a[3])).recip();
+        l.d[1] = if sun_mode.as_deref() == Ok("mis") { 0. } else { 1. };
+    }
     let shading_key = fnv1a_128(&[
         &[u8::from(di != 0), distribution as u8],
         slice_bytes(&ls.mesh_center),
@@ -3041,13 +3159,19 @@ fn render_attempt(
                     return Err("invalid fiber AS layout".into());
                 }
                 let stride = curve.stride();
+                let keys = curve.control_points();
+                let key_stride = stride + if curve.cubic { 2 } else { 0 };
                 let indices: Vec<u32> = (0..curve.roots.len())
-                    .flat_map(|i| (0..stride - 1).map(move |j| (i * stride + j) as u32))
+                    .flat_map(|i| (0..stride - 1).map(move |j| (i * key_stride + j) as u32))
                     .collect();
-                let points = buf_with(dev, &curve.points).ok_or("curve points")?;
+                let points = buf_with(dev, keys.as_ref()).ok_or("curve points")?;
                 let starts = buf_with(dev, &indices).ok_or("curve starts")?;
                 let geo = MTLAccelerationStructureCurveGeometryDescriptor::descriptor();
-                geo.setCurveBasis(MTLCurveBasis::Linear);
+                geo.setCurveBasis(if curve.cubic {
+                    MTLCurveBasis::CatmullRom
+                } else {
+                    MTLCurveBasis::Linear
+                });
                 if curve.ribbons {
                     geo.setCurveType(MTLCurveType::Flat);
                     geo.setCurveEndCaps(MTLCurveEndCaps::None);
@@ -3060,11 +3184,11 @@ fn render_attempt(
                 geo.setRadiusFormat(MTLAttributeFormat::Float);
                 geo.setOpaque(true);
                 // SAFETY: tightly interleaved float4 buffer. All u32 start
-                // indices address a pair of consecutive points on one strand.
+                // indices address two or four consecutive keys on one strand.
                 unsafe {
                     geo.setSegmentCount(indices.len());
-                    geo.setSegmentControlPointCount(2);
-                    geo.setControlPointCount(curve.points.len());
+                    geo.setSegmentControlPointCount(if curve.cubic { 4 } else { 2 });
+                    geo.setControlPointCount(keys.len());
                     geo.setControlPointBuffer(Some(&points));
                     geo.setControlPointStride(16);
                     geo.setRadiusBuffer(Some(&points));
@@ -3167,7 +3291,24 @@ fn render_attempt(
     if guide && (progress.stride != 0 || adaptive.is_some()) {
         return Err("indirect guiding requires fixed samples without checkpoints".into());
     }
-    let color_bytes = (npx * if guide { 32 } else { 16 }).max(16);
+    // A path has at most 64 steps. The audit shader writes 20 float4 records
+    // per step after the regular one-pixel accumulator, indexed by absolute sample.
+    let path_bytes = if g.path_log.is_some() {
+        if npx != 1
+            || spp > 64
+            || guide
+            || plan.is_some()
+            || progress.stride != 0
+            || adaptive.is_some()
+            || !still.as_ref().is_some_and(|s| s.limits.is_some())
+        {
+            return Err("path audit requires one fixed prepared pixel and at most 64 samples".into());
+        }
+        spp as usize * 64 * 20 * 16
+    } else {
+        0
+    };
+    let color_bytes = (npx * if guide { 32 } else { 16 }).max(16) + path_bytes;
     let need_alloc = acc_guard
         .as_ref()
         .map_or(true, |p| p.cap_px < npx || p.acc_c.length() < color_bytes);
@@ -3190,6 +3331,12 @@ fn render_attempt(
     progress.restore(acc_ref, npx);
     let (acc_c, acc_a, acc_n) = (acc_ref.acc_c.clone(), acc_ref.acc_a.clone(), acc_ref.acc_n.clone());
 
+    if path_bytes != 0 {
+        // The buffer is shared and idle between render attempts under acc_pool.
+        unsafe {
+            std::ptr::write_bytes(acc_c.contents().as_ptr().cast::<u8>().add(16), 0, path_bytes);
+        }
+    }
     lap("upload", tp);
     let tp = std::time::Instant::now();
     let glass_guide = if crate::pathtracer::physics_reference() {
@@ -3269,6 +3416,10 @@ fn render_attempt(
         params.curves = [c.stride() as u32, c.material, tris.len() as u32, c.points.len() as u32];
     }
     let limits = still.as_ref().and_then(|s| s.limits);
+    // With no LightMix layers this word is free in prepared stills.
+    if let Some(index) = sun {
+        params.pad_g[1] = index as u32 + 1;
+    }
     if let Some(config) = limits {
         let [a, b, d] = config.bounces;
         params.limits = [a, b, d, 1 + (lights.len() - source_count) as u32];
@@ -4521,6 +4672,18 @@ fn render_attempt(
             prev_end = prev_end.max(cb.GPUEndTime());
         }
         eprintln!("hb: gpu WF isolated passes (diagnostic, {} CBs): queue/raygen/resolve={:.2}ms traversal={:.2}ms (fast={:.2}ms exact={:.2}ms) shading={:.2}ms shadow traversal={:.2}ms", cbs.len(), ms[0], ms[1] + ms[4], ms[1], ms[4], ms[2], ms[3]);
+    }
+    if let Some(root) = &g.path_log {
+        // All command buffers have completed. This is not used in timing trials.
+        let bytes = unsafe { std::slice::from_raw_parts(acc_c.contents().as_ptr().cast::<u8>().add(16), path_bytes) };
+        std::fs::write(root.join(format!("paths-{}-{}-{seed}.bin", win.x, win.y)), bytes).map_err(|e| e.to_string())?;
+        let names = ctx
+            .mats
+            .iter()
+            .map(|m| m.m.name.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        std::fs::write(root.join("materials.txt"), names).map_err(|e| e.to_string())?;
     }
     lap("gpu render", tp);
     let tp = std::time::Instant::now();

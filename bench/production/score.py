@@ -119,6 +119,18 @@ def independent_mse(im, a, b):
     return float(np.mean((x - a) * (x - b), dtype=np.float64))
 
 
+def proposal(record):
+    return (
+        record.get("light_sampling", "auto"),
+        record.get("sun_sampling", "off"),
+        record.get("cubic_ribbons", False),
+    )
+
+
+def reference_gate(db):
+    return bool(np.isfinite(db) and db > 35)
+
+
 def check_transport(record, expected=None):
     """Legacy references predate profiles. Only the source setting can use them."""
     profile = record.get("profile", "scene")
@@ -169,7 +181,7 @@ def score(tag, ref, dest, split_check=False, scenes=None):
                 or evidence.get("denoise", False)
             ):
                 raise ValueError(f"invalid reference in {folder}")
-            sampling[e] = evidence.get("light_sampling", "auto")
+            sampling[e] = proposal(evidence)
             seeds[e] = set(evidence.get("seeds", [evidence["seed"]]))
             if "seeds" in evidence and (
                 len(seeds[e]) != evidence["chunks"] or len(evidence["seeds"]) != len(seeds[e])
@@ -177,6 +189,7 @@ def score(tag, ref, dest, split_check=False, scenes=None):
                 raise ValueError(f"repeated reference in {folder}")
         refs = {e: Image.open(d / f"{e}_{ref}r.png") for e, d in homes.items()}
         cross = quality(refs["neo"], refs["cycles"])
+        reference_pass = ref == 512 and refs["neo"].height == 1080 and reference_gate(cross[0])
         scores = {}
         estimates = {}
         residuals = {}
@@ -194,8 +207,10 @@ def score(tag, ref, dest, split_check=False, scenes=None):
                 if data["ref"] or len(data["ms"]) < 3:
                     continue
                 transport = check_transport(data, transport)
-                if data.get("light_sampling", "auto") != sampling[e]:
-                    raise ValueError(f"candidate and reference use different light proposals: {file}")
+                if proposal(data) != sampling[e]:
+                    raise ValueError(
+                        f"candidate and reference use different proposals or curve bases: {file}"
+                    )
                 img = Image.open(file.with_suffix(".png"))
                 if data["height"] != refs[e].height or img.size != refs[e].size or data["seed"] in seeds[e]:
                     raise ValueError(file)
@@ -240,6 +255,9 @@ def score(tag, ref, dest, split_check=False, scenes=None):
                     reference_noise_mse=residuals.get(e, ""),
                     independent_mse=estimates.get((e, spp), ""),
                     meets_self_threshold=ok,
+                    sun_sampling=data.get("sun_sampling", ""),
+                    cubic_ribbons=data.get("cubic_ribbons", ""),
+                    ref_pair_above_35=reference_pass,
                     ref_pair_psnr=cross[0],
                     ref_pair_ssim=cross[1],
                     times=data["ms"],
@@ -247,7 +265,7 @@ def score(tag, ref, dest, split_check=False, scenes=None):
                     load_ms=data.get("load_ms", ""),
                 )
             )
-        print(name, "ref gap", cross.round(4), "gate", gate.round(4), "qualified", best)
+        print(name, "ref gap", cross.round(4), "gate", gate.round(4), "self convergence", best)
         # Show the cheapest measured self-qualified setting. Even if the
         # individual noise targets match, cross-engine fidelity can still fail.
         chosen = []
@@ -266,7 +284,9 @@ def score(tag, ref, dest, split_check=False, scenes=None):
         delta = Image.fromarray(np.minimum(255, np.abs(a - b) * 3).astype("uint8"))
         chosen.append((delta, "两引擎参考图 RGB 绝对差 ×3"))
         caption = f"{title}    ·    参考图 SSIM {cross[1]:.4f}"
-        if "neo" in best:
+        if not reference_pass:
+            caption += f"      原图 {cross[0]:.2f} dB，未通过 1080 行 512 样本验收"
+        elif "neo" in best and "cycles" in best:
             caption += f"      自身收敛耗时比  {best['cycles'][1] / best['neo'][1]:.2f}×"
         comparisons.append((caption, chosen))
         cols = []

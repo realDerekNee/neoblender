@@ -11,19 +11,24 @@ pub fn run(job: &Value) {
     let exposure = job["exposure"].as_f64().unwrap() as f32;
     let engine = job["engine"].as_str().unwrap();
     assert!(matches!(engine, "neo" | "cycles") && index <= 1);
-    let stem = format!("{engine}_probe{spp}-{index}");
+    let reference = job["rgb_reference"] == true;
+    let stem = if reference {
+        format!("{engine}_{spp}r")
+    } else {
+        format!("{engine}_probe{spp}-{index}")
+    };
     let data = fs::read(path.join(format!("{stem}.aov"))).unwrap();
     let u = |i: usize| u32::from_le_bytes(data[i..i + 4].try_into().unwrap());
     let (w, h) = (u(0), u(4));
     assert!(h <= 1080 && w <= 4096 && h > 0 && w > 0);
     let len = w as usize * h as usize;
-    assert_eq!(data.len(), 8 + 36 * len);
+    assert_eq!(data.len(), 8 + (if reference { 12 } else { 36 }) * len);
     let planes: Vec<[f32; 3]> = data[8..]
         .chunks_exact(12)
         .map(|v| std::array::from_fn(|i| f32::from_le_bytes(v[4 * i..4 * i + 4].try_into().unwrap())))
         .collect();
     let (color, guides) = planes.split_at(len);
-    let (albedo, normal) = guides.split_at(len);
+    let (albedo, normal) = guides.split_at(if reference { 0 } else { len });
     let view = PathTraceOptions::default().view;
     let save = |label: &str, pixels: &[[f32; 3]]| {
         assert!(pixels.iter().flatten().all(|x| x.is_finite()));
@@ -39,12 +44,17 @@ pub fn run(job: &Value) {
         .save_png(&path.join(format!("{stem}-{label}.png")))
         .unwrap();
     };
-    save("raw", color);
+    if !reference {
+        save("raw", color);
+    }
     for (label, a, n) in [
         ("rgb", None, None),
         ("albedo", Some(albedo), None),
         ("both", Some(albedo), Some(normal)),
     ] {
+        if reference && a.is_some() {
+            continue;
+        }
         let (pixels, device) =
             oidn::denoise_on_profile(w as usize, h as usize, color, a, n, spp, true, true).expect("OIDN quality");
         println!("{stem} {label} {device}");

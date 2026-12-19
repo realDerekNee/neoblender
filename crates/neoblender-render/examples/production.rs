@@ -202,6 +202,9 @@ fn main() {
         .collect();
     let shift = serde_json::from_value(spec["shift"].clone()).unwrap();
     use neoblender_render::pathtracer::ScatterProfile;
+    let mut facing = std::collections::BTreeMap::new();
+    let mut glass = std::collections::BTreeMap::new();
+    let mut pairs = std::collections::BTreeMap::new();
     let mut gloss_mix = std::collections::BTreeMap::new();
     let mut translucent = std::collections::BTreeMap::new();
     let mut overlay = std::collections::BTreeSet::new();
@@ -212,6 +215,15 @@ fn main() {
     let mut fresnel = std::collections::BTreeMap::new();
     let mut fields = std::collections::BTreeMap::new();
     for (name, mat) in spec["materials"].as_object().unwrap() {
+        if let Some(curve) = mat.get("facing_table") {
+            facing.insert(name.clone(), serde_json::from_value(curve.clone()).unwrap());
+        }
+        if let Some(params) = mat.get("ray_glass") {
+            glass.insert(name.clone(), serde_json::from_value(params.clone()).unwrap());
+        }
+        if let Some(mix) = mat.get("dielectric_pair") {
+            pairs.insert(name.clone(), serde_json::from_value(mix.clone()).unwrap());
+        }
         if let Some(mix) = mat.get("fixed_gloss") {
             gloss_mix.insert(name.clone(), serde_json::from_value(mix.clone()).unwrap());
         }
@@ -277,6 +289,13 @@ fn main() {
         .unwrap()
         .iter()
         .filter(|(_, d)| d["glossy"] == true)
+        .map(|(k, _)| k.clone())
+        .collect();
+    let beckmann = spec["materials"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(_, d)| d["beckmann"] == true)
         .map(|(k, _)| k.clone())
         .collect();
     let no_shadow = spec["materials"]
@@ -394,7 +413,12 @@ fn main() {
                     Some("BOX") => neoblender_render::pathtracer::StillFilter::Box,
                     _ => neoblender_render::pathtracer::StillFilter::BlackmanHarris,
                 })
+                .with_facing_ramps(&facing, &glass)
+                .unwrap()
+                .with_dielectric_pairs(&pairs)
+                .unwrap()
                 .with_glossy(&glossy)
+                .with_beckmann(&beckmann)
                 .without_shadows(&no_shadow)
                 .with_filtered_bump(&filtered)
                 .with_sheen_slopes(&slopes)
@@ -416,9 +440,14 @@ fn main() {
                     let radial = m["radial_roughness"].as_f64().unwrap_or(0.4) as f32;
                     let random = m["random_roughness"].as_f64().unwrap_or(0.) as f32;
                     let ribbons = spec["curve_shape"].as_str() == Some("RIBBONS");
-                    configured
+                    let fibers = configured
                         .with_curve_shape(name, [radial, random], points, roots, ribbons)
-                        .unwrap()
+                        .unwrap();
+                    if ribbons && job["cubic_ribbons"] == true {
+                        fibers.with_cubic_ribbons().unwrap()
+                    } else {
+                        fibers
+                    }
                 } else {
                     configured
                 };
@@ -434,6 +463,19 @@ fn main() {
                     configured
                 }
             });
+            if let Some(pixels) = job["trace_pixels"].as_array() {
+                assert!(std::env::var_os("NB_STILL_PATHS").is_some());
+                assert!(!opts.denoise && !probe && chunks == 1 && runs == 1 && (1..=128).contains(&pixels.len()));
+                for xy in pixels {
+                    let [x, y]: [u32; 2] = serde_json::from_value(xy.clone()).unwrap();
+                    assert!(x < opts.width && y < opts.height);
+                    let pixel = neoblender_render::pathtracer::PixelRect { x, y, w: 1, h: 1 };
+                    still
+                        .render_region(opts.samples, opts.seed, false, Some(pixel))
+                        .unwrap();
+                }
+                return;
+            }
             still
                 .render_region(opts.samples, opts.seed, opts.denoise, region)
                 .unwrap()

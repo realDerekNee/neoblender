@@ -106,7 +106,7 @@ Release tests include an ignored 16 × 16 Metal regression for clipping, retaine
 ## Measurement and limits
 
 - The launcher uses a process check, a shared GPU lock, five Blender render and Rayon threads, three CPU chart threads, low priority, fault detection, a timeout and pauses between chunks. Each 1080-high raw chunk uses at most 32 samples. The same command resumes matching raw checkpoints. Use a fresh round after changing inputs. At 1080 lines the default is fixed sampling. The explicit diagnostic below is limited to short denoised candidates.
-- Blender evaluates the RENDER depsgraph without auto-running embedded scripts. geometry.bin stores little-endian f32 xyz, corner normal and UV per triangle corner. curves.bin stores world xyz and radius as float4 followed by a float2 UV per root. One set of equal-length opaque linear strands can share the scene with opaque meshes. The exporter preserves ray-facing ribbons and round curves. A missing shape in old files still means round. A separate native Metal curve acceleration structure also handles shadows. The four-component Chiang model uses longitudinal scattering, trimmed logistic azimuth and random roughness per strand. Once the incident path PDF falls, the source glossy filter widens longitudinal variance and radial scale. The denoiser receives the transverse frame direction and an absorption-based albedo. Prefer the quality OIDN path for prepared scenes with curves or subsurface scattering at 24 samples or above when available. The material chart interpolates eight intercept coordinates. Zero cuticle offset and direct color only. The random sequence and curve basis can differ from Cycles.
+- Blender evaluates the RENDER depsgraph without auto-running embedded scripts. geometry.bin stores little-endian f32 xyz, corner normal and UV per triangle corner. curves.bin stores world xyz and radius as float4 followed by a float2 UV per root. One set of equal-length opaque strands can share the scene with opaque meshes. The exporter preserves ray-facing ribbons and round curves. A missing shape in old files still means round. A separate native Metal curve acceleration structure also handles shadows. The four-component Chiang model uses longitudinal scattering, trimmed logistic azimuth and random roughness per strand. Once the incident path PDF falls, the source glossy filter widens longitudinal variance and radial scale. The denoiser receives the transverse frame direction and an absorption-based albedo. Prefer the quality OIDN path for prepared scenes with curves or subsurface scattering at 24 samples or above when available. The material chart interpolates eight intercept coordinates. Zero cuticle offset and direct color only. The random sequence and curve basis can differ from Cycles.
 - Cycles evaluates unlit 384 × 384 parameter charts. Texture-limited color batches use 12 samples on Metal when available, with a pause between batches. Other chart jobs use CPU. Intermediate RGB atlases are split by up to three workers. World shaders use empty-scene panoramas. NeoBlender traces the entire image from geometry, material inputs and lighting. No Cycles camera frame or illumination cache enters the renderer. Some displacement graphs are approximated on a unit UV plane. For highly incoherent normal charts an isotropic cone preserves the first moment when integrating diffuse response. The original surface metric, pixel derivatives and directional anisotropy can differ. See audit.json.
 - Prepared Metal stills support camera shift, primary near clipping, source lamp axes, linear and Smootherstep lamp ranges, per-lobe limits, Fast GI Replace, reflective panes, independent camera sky and rectangular window proposals mixed with full-sphere sampling. MIS includes overlapping portals. The bridge still approximates sky cards. The source reconstruction filter selects Gaussian, box or Blackman-Harris. For nonconstant skies seen through portals, the default proposal uses uniform emitter indices and uniform solid angle within a selected aperture. The full-sphere component remains in the mixture. Evaluate the same PDF on escape. A fixed clamp can make means change with proposal choice. Monster uses RGB free flights with repeated isotropic scattering, roulette, a 128-step bound, same-material boundaries, next-event estimation and indirect continuation at exit. Anisotropy, open shells, nested materials and texture-varying radii need separate handling. The F1 Euclidean 3D Voronoi subset supports object coordinates, affine roughness and coat roughness, inverted bump via an analytic gradient, and a scalar Fresnel input for specular level. Other cell metrics, fractal detail, nonuniform jitter and finite footprint filtering are not implemented.
 - For method details compare Blender's [random walk](https://github.com/blender/blender/blob/main/intern/cycles/kernel/integrator/subsurface_random_walk.h), [legacy radius convention](https://github.com/blender/blender/blob/main/intern/cycles/kernel/closure/bssrdf.h) and [Fast GI bounce accounting](https://github.com/blender/blender/blob/main/intern/cycles/kernel/integrator/path_state.h). The benchmark used Blender 5.3.0.
@@ -423,3 +423,98 @@ python3 bench/production/check_regions.py r19 r20 target/regressions.csv --regre
 The region check compares independent split references for the light pouf
 and the chin. The score script also checks the light proposal against the
 associated reference. For legacy records a missing proposal means auto.
+
+## Round 21 · cross-engine references and rare paths
+
+Use an independent full-frame comparison before considering a speed claim.
+Keep the same source controls, camera, film, exposure, AgX transform and
+sampling budget. The strict test uses the two delivered 1080-line 512 spp
+PNGs directly. PSNR must exceed 35 dB. A separate pair of Cycles films
+with disjoint seeds checks the size of the noise floor. Only change the
+seed for this repeat. Never rescale or mix the engines' pixels.
+
+```sh
+python3 bench/production/run.py capture classroom --height 1080 --round inputs21 --fresh
+for engine in neo cycles
+do
+  python3 bench/production/run.py "$engine" classroom --height 1080 --round inputs21 --passes 32r --chunks 4 --parts 4
+done
+python3 bench/production/run.py cycles classroom --height 1080 --round repeat21 --passes 32r --chunks 4 --parts 4 --raw-seed 701
+p=target/production/classroom
+python3 bench/core/quiet.py /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -Y -t 3 --python-exit-code 2 -P bench/production/verify_display.py -- "$p/inputs21/neo_512r.json" "$p/inputs21/cycles_512r.json"
+python3 bench/production/cross_reference.py "$p/inputs21" "$p/inputs21" --repeat "$p/repeat21"
+python3 bench/production/replay.py "$p/inputs21" --reference --spp 512
+```
+
+For fur use 16r and eight parts with four chunks each. Verification develops
+two disjoint half-budgets from the saved linear sums. The cross-product of
+the split errors estimates persistent disagreement. Half the difference of
+the two halves estimates noise in a full film. Display nonlinearities make
+these estimates approximate. The optional RGB-only replay uses OIDN on each
+linear average separately. Both the noise model and the denoised pair are
+diagnostic. Neither can satisfy the original PNG threshold.
+
+### Solar disk and trace replay
+
+Prepared Metal stills use the brightest eligible finite sun for a second
+directional proposal. Delta, explicitly excluded, volume, grid and LightMix
+cases retain the old direct estimator. The analytic emitter stores the
+integrated value. Divide that and its selection mass by the disk solid
+angle before computing the power heuristic against the full BSDF PDF.
+Trace the complementary BSDF shadow query at the same vertex, including
+the last allowed bounce. Close to a mirror alignment, replace the disk's
+part of the ordinary light mixture by one guaranteed draw. Keep all
+other light probabilities unchanged. The split decision precedes both
+draws. No measured brightness or reference pixel drives the decision.
+
+To isolate sampling, run all variants on the same capture. Use different
+round directories to keep the inputs fixed and prevent overwrites.
+
+```sh
+for mode in off mis split
+do
+  python3 bench/production/run.py capture classroom --height 1080 --round "sun$mode"
+  NB_STILL_SUN="$mode" python3 bench/production/run.py neo classroom --height 1080 --profile physical --round "sun$mode" --passes 32 --probe
+done
+p=target/production/classroom
+python3 bench/production/trace_paths.py "$p/sunoff" target/paths-before --count 24
+python3 bench/production/trace_paths.py "$p/sunsplit" target/paths-after --rank-from "$p/sunoff" --count 24
+python3 bench/production/sun_check.py target/solar-energy
+```
+
+The audit compiles a separate instrumented kernel for one-pixel replays.
+It ranks paired linear RGB differences, keeps absolute film coordinates
+and replays all 32 samples with the brighter seed. The exported CSV lists
+each bounce of the sample with the largest RGB sum. The decoder fails
+if averaging the replays does not reproduce the probed pixel. Indices are
+zero based. The outgoing continuation PDF generally differs from the BSDF
+density evaluated in the sampled light direction. The discrete sun PMF
+in old traces is converted to inverse steradians for comparison. The
+legacy light value remains integrated. The new light value is radiance.
+The light fields describe the last visible explicit draw in that step.
+
+### Supported graph subsets
+
+- Constant Diffuse + empty Mix Shader preserves closure weight in either
+  socket order. A grayscale geometry attribute may pass through Gamma
+  before Overlay. This uses gamma-corrected vertex values, so a gradient
+  across a triangle is approximate.
+- Isotropic Beckmann Glossy uses its own NDF and Smith term. At grazing
+  angles the sampling proposal switches to visible GGX and both directions
+  use its PDF. Constant mixed gloss and anisotropy still have limitations.
+- A static pair of compatible Principled dielectrics may combine a textured
+  base with a Fresnel-driven second layer and either sheen or clearcoat.
+  The supported shared BOX mapping selects the dominant object-space face
+  of each triangle. It omits projection blends at seams.
+- Facing ramps use 257 linear samples in the incoming cosine. A recognized
+  glass group with achromatic shadow tint also produces an experimental
+  diffuse/shadow bypass and curve-driven reflection in `audit.json` only.
+  That branch darkened the region in two independent 512 spp comparisons.
+  Captures retain the earlier dielectric approximation. To replay the
+  rejected candidate in a separate capture, update the corresponding
+  material in `scene.json` with the fields in its `experimental_glass`
+  record. Keep this diagnostic separate from production reference films.
+- Production ribbons use Catmull–Rom segments with duplicated endpoint
+  control points. The acceleration structure, intersection radius, center
+  and tangent use the same basis. Set NB_PRODUCTION_SPLINE=0 for the linear
+  control. The general prepared API still defaults to linear strands.

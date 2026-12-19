@@ -199,6 +199,11 @@ def main():
                         p.error("NB_STILL_PROBE requires a raw probe")
                     job["experiment"] = os.environ["NB_STILL_PROBE"]
                 job["smooth_falloff"] = args.smooth_falloff is not False
+                if name == "fur":
+                    job["cubic_ribbons"] = os.environ.get("NB_PRODUCTION_SPLINE", "1") == "1"
+                job["sun_sampling"] = os.environ.get("NB_STILL_SUN", "split")
+                if job["sun_sampling"] not in ("off", "mis", "split"):
+                    p.error("NB_STILL_SUN must be off, mis or split")
                 job["light_sampling"] = os.environ.get("NB_STILL_GLOBAL_LIGHTS", "auto")
             if args.probe:
                 if args.mode == "cycles":
