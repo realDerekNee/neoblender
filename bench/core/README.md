@@ -50,14 +50,14 @@ fn preview(
 
 ## 本机复现
 
-在工作树根目录运行。使用干净的 `11d87b0` 源码另行构建基线，将这里的 `crates/neoblender-render/examples/sweep_full.rs` 复制到基线源码的相同目录，作为独立的外部调用方编译。将原版 `neoblender`、`gpu_bench` 和此 `sweep_full` 放进 `target/core-baseline/`。Mac 需要可用的 Metal 光追设备和系统的 shlock。锁路径默认相对本工作树根目录为 `../../.gpu-bench.lock`。其它放置方式需设置 `NB_BENCH_LOCK`，确保所有人共享同一条路径。每个计时进程运行前后及执行期间检查进程，遇竞争作废重跑。
+在工作树根目录运行。使用干净的 `11d87b0` 源码另行构建基线，将这里的 `crates/neoblender-render/examples/sweep_full.rs` 复制到基线源码的相同目录，作为独立的外部调用方编译。将原版 `neoblender`、`gpu_bench` 和此 `sweep_full` 放进 `target/core-baseline/`。Mac 需要可用的 Metal 光追设备和系统的 shlock。锁路径默认相对本工作树根目录为 `../../.gpu-bench.lock`。其它放置方式需设置 `NB_BENCH_LOCK`，确保所有人共享同一条路径。每个计时进程运行前后及执行期间检查进程，遇竞争作废重跑。默认看到任何 NeoBlender 进程均等待。若有常驻服务，可手工指定已知可信的 CLI 绝对路径 `NB_BENCH_DAEMON`。只有 PID 一致、已就绪、闲置超过一秒、无请求在处理时才允许跑，计时期间请求计数有变化也算竞争。用 `python3 bench/core/test_quiet.py` 验证。
 
 ```sh
 cargo build --release -p neoblender-render --examples
 cargo test --release -p neoblender-render --lib core_
 python3 bench/core/lanterns.py > target/lanterns.nb
 out=../../neoblender-renderer/core
-python3 bench/core/run.py "$out" bvh intersect as fast_as one references batch
+python3 bench/core/run.py "$out" bvh intersect as fast_as one references batch archive
 python3 bench/core/run.py "$out" di reuse guided adaptive denoise raw ref
 python3 bench/core/compare_cycles.py "$out"
 python3 bench/core/run.py "$out" detail metal_oidn glass_guide

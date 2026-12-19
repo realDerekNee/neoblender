@@ -41,6 +41,20 @@ def mix(scene, label, spp, w=640, h=360, runs=5):
 
 if __name__ == "__main__":
     for stage in sys.argv[2:]:
+        if stage == "archive":
+            job(
+                "round1",
+                "archive",
+                "NB_WRITE_EXR=1",
+                "NB_RENDER_CORE=1",
+                bins / "relight_batch",
+                "bench/core/dial.nb",
+                "@/archive",
+                640,
+                360,
+                64,
+                "bench/core/edits.jsonl",
+            )
         if stage == "one":
             mix("bench/core/dial.nb", "dial16", 16)
             mix("bench/core/dial.nb", "dial64", 64)
@@ -119,8 +133,8 @@ if __name__ == "__main__":
                 1,
                 "@/ref",
             )
-        if stage == "as":
-            for mode in ["default", "core"]:
+        if stage in {"as", "trace_gpu"}:
+            for mode in ["default", "core"] if stage == "as" else []:
                 job(
                     "round1",
                     "as_" + mode,
@@ -131,7 +145,7 @@ if __name__ == "__main__":
                     "@/as_" + mode,
                     "post_1_6",
                 )
-            for mode in ["cpu", "gpu"]:
+            for mode in ["cpu", "gpu"] if stage == "as" else ["gpu"]:
                 job(
                     "round1",
                     "trace_" + mode,
