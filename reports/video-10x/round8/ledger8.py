@@ -45,6 +45,17 @@ def check_file(path):
     for j, a in enumerate(attempts):
         assert a["index"] == j and a["first"] == len(expected)
         assert bool(a["code"]) == (j != len(attempts) - 1)
+        if a.get("ticks"):
+            samples = [x for x in a["ticks"] if x["phase"] == "sample"]
+            first = max(0, a["first"] - int(log["variant"].split(",")[0]))
+            assert [x["frame"] for x in samples] == list(range(first, first + len(samples)))
+            assert sum(x["seconds"] for x in a["ticks"]) <= a["wall"]
+            if not a["code"]:
+                (event,) = a["stats"]
+                for k, duration in enumerate(event["path_seconds"]):
+                    total = sum(x["seconds"] for x in a["ticks"] if x["frame"] == first + k)
+                    assert abs(total - duration) < 1e-7
+                assert all(x["ok"] for x in a["ticks"])
         good = a["frames"]
         if a["code"] and len(expected) + good == 240:
             good -= 1
@@ -123,6 +134,9 @@ def check_file(path):
         last_repair=mean(x[2] / (4 * N) for x in bins) if scene == "classroom" else 0.0,
         last_refresh=mean(event["refresh"][emitted:]),
         path_sum=sum(event["path_seconds"]),
+        all_path=sum(x["seconds"] for a in attempts for x in a["ticks"])
+        if all("ticks" in a for a in attempts)
+        else "",
         last_geometry=mean(event["visibility_seconds"][emitted:]),
         last_resolve=mean(row["resolve"] for row in event["outputs"]),
         last_nn_write=mean(row["total"] - row["resolve"] for row in event["outputs"]),

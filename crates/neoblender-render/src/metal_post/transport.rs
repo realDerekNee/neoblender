@@ -389,6 +389,18 @@ pub fn render(
     let mut outputs = Vec::new();
     let mut nn_ms = 0.;
     let setup = clock.elapsed().as_secs_f64();
+    // Opt-in per-dispatch telemetry survives error returns that preclude
+    // emitting the usual end-of-shot JSON. Never synchronize the GPU here.
+    let timed = neoblender_ir::envvar::var("ANIM_TRANSPORT_TIMINGS").as_deref() == Ok("1");
+    let report = |i: usize, phase: &str, result: Result<(), String>, elapsed: f64| {
+        if timed {
+            eprintln!(
+                "path_tick {}",
+                serde_json::json!({"frame":i,"phase":phase,"ok":result.is_ok(),"seconds":elapsed})
+            );
+        }
+        result.map(|()| elapsed)
+    };
     let requested = span.clone();
     let camera = |index: usize| {
         let c = cams[index];
@@ -413,7 +425,7 @@ pub fn render(
                 gpu.update_dirty(&inc.tris, &inc.obj_inv, &upd.dirty_ranges)?;
                 renderer.stats.total_moved_tris += upd.moved_tris;
             }
-            trace.sample(
+            let result = trace.sample(
                 gpu,
                 &camera(next),
                 next,
@@ -424,28 +436,28 @@ pub fn render(
                 } else {
                     metal_pt::transport::Pass::Full
                 },
-            )?;
-            times.push(t.elapsed().as_secs_f64());
+            );
+            times.push(report(next, "sample", result, t.elapsed().as_secs_f64())?);
             geometry.push(trace.visibility_seconds);
             distribution.push(trace.bins);
             next += 1;
         }
         if deferred {
             let t = Instant::now();
-            trace.sample(
+            let result = trace.sample(
                 gpu,
                 &camera(i),
                 i,
                 samples / 4,
                 None,
                 metal_pt::transport::Pass::Complete,
-            )?;
+            );
+            let elapsed = report(i, "complete", result, t.elapsed().as_secs_f64())?;
             let j = i - first;
             if distribution[j][2] != trace.bins[2] {
                 return Err("deferred queue does not match the classified mask".into());
             }
             distribution[j][3] += trace.bins[3];
-            let elapsed = t.elapsed().as_secs_f64();
             times[j] += elapsed;
             trace.refresh[j] = elapsed;
         }

@@ -95,6 +95,7 @@ def roll(scene, label, fault="no"):
         env.update(
             NB_CACHE_DIR=str(work / "cache"),
             NB_ANIM_TRANSPORT=variant,
+            NB_ANIM_TRANSPORT_TIMINGS="1",
             NB_ANIM_SHOT_SPAN=f"{cursor},{240 - cursor}",
         )
         t = perf_counter()
@@ -135,6 +136,7 @@ def roll(scene, label, fault="no"):
             code=proc.returncode,
             errors=errors,
             stats=event,
+            ticks=[json.loads(line[10:]) for line in messages if line.startswith("path_tick ")],
             injected=deliberate,
         )
         record["attempts"].append(info)
