@@ -324,6 +324,39 @@ pub(super) fn density(b: &FogBox, p: V) -> f32 {
     wave * wave * (3. * (1. - edge)).clamp(0., 1.)
 }
 
+// Beer-Lambert at infinity is a channel-wise limit. Avoid 0 * infinity.
+#[inline]
+fn fog_transmittance(sigma: [f32; 3], distance: f32) -> [f32; 3] {
+    if distance.is_finite() {
+        sigma.map(|s| (-s * distance).exp())
+    } else {
+        sigma.map(|s| if s == 0.0 { 1.0 } else { 0.0 })
+    }
+}
+
+#[test]
+fn physics_fog_infinite_clear_channel() {
+    let sigma = [0., 0.5, 1.];
+    assert_eq!(fog_transmittance(sigma, f32::INFINITY), [1., 0., 0.]);
+    assert_eq!(fog_transmittance(sigma, 2.), [1., (-1.0f32).exp(), (-2.0f32).exp()]);
+}
+
+#[test]
+fn infinite_flight_marginalizes_clear_channels() {
+    let inf = f32::INFINITY;
+    let o = [0.; 3];
+    let d = [0., 0., 1.];
+    for (sigma, expected) in [
+        ([0., 0.5, 1.], [3., 0., 0.]),
+        ([0., 1., 0.], [1.5, 0., 1.5]),
+        ([0.; 3], [1.; 3]),
+    ] {
+        let (weight, scatter) = flight(None, sigma, o, d, inf, 0., [0.1, 0.4, 0.5, 0.2]);
+        assert!(scatter.is_none());
+        assert_eq!(weight, expected);
+    }
+}
+
 pub(super) fn transmit(b: Option<&FogBox>, sigma: V, o: V, d: V, end: f32) -> V {
     let depth = if let Some(b) = b {
         let Some((lo, hi)) = segment(b, o, d, end) else {
@@ -353,12 +386,10 @@ pub(super) fn transmit(b: Option<&FogBox>, sigma: V, o: V, d: V, end: f32) -> V 
         } else {
             hi - lo
         }
-    } else if !end.is_finite() {
-        return [0.; 3];
     } else {
         end
     };
-    sigma.map(|s| (-s * depth).exp())
+    fog_transmittance(sigma, depth)
 }
 
 /// Sample an indirect continuation. The RGB mixture is normalized separately
@@ -401,11 +432,7 @@ pub(super) fn flight(b: Option<&FogBox>, sigma: V, o: V, d: V, end: f32, g: f32,
     }
     let norm = |w: V| scale(w, 3. / (w[0] + w[1] + w[2]).max(1e-30));
     if target >= mass {
-        let tr = if mass.is_finite() {
-            sigma.map(|s| (-s * mass).exp())
-        } else {
-            [0.; 3]
-        };
+        let tr = fog_transmittance(sigma, mass);
         return (norm(tr), None);
     }
     let w = norm(sigma.map(|s| s * (-s * target).exp()));

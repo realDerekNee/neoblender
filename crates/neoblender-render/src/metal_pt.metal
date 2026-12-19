@@ -2487,9 +2487,15 @@ inline float fog_field(thread const Ctx &c, float3 p) {
     return wave*wave*saturate(3.f*(1.f-maxc(abs(offset)/P.fog_extent.xyz)));
 }
 
+// A zero-extinction component passes even at infinite distance.
+inline float3 fog_transmittance(float3 sigma, float distance) {
+    if (isfinite(distance)) return exp(-sigma * distance);
+    return select(float3(0.f), float3(1.f), sigma == 0.f);
+}
+
 inline float3 fog_tr(thread const Ctx &c, float3 sigma, float3 o, float3 d, float end) {
     constant Params &P=*c.P;
-    if (!local_fog(P)) return isfinite(end) ? exp(-sigma*end) : float3(0.f);
+    if (!local_fog(P)) return fog_transmittance(sigma,end);
     float2 seg = fog_segment(P,o,d,end);
     float depth = seg.y-seg.x;
     if (depth <= 0.f) return float3(1.f);
@@ -2713,12 +2719,7 @@ inline bool volume_flight(thread const Ctx &c, float3 o, float3 d, float end, fl
         }
     }
     bool scatter = target < mass;
-    if (!scatter && !isfinite(mass)) {
-        // A zero-extinction channel escaped the legacy infinite world.
-        weight = float3(0.f);
-        return false;
-    }
-    float3 w = scatter ? sigma*exp(-sigma*target) : exp(-sigma*mass);
+    float3 w = scatter ? sigma*exp(-sigma*target) : fog_transmittance(sigma,mass);
     weight = w * (3.f/max(w.x+w.y+w.z,1e-30f));
     if (scatter) {
         float pdf;
@@ -2967,7 +2968,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 float4 u_light = next4(s, c.sobol);
                 float3 pv, vol_w; LightSample ls; float phase_g;
                 if (volume_nee(c,o,d,t_geo,u0,u1,u_light,s,pv,vol_w,ls,phase_g)) {
-                    if (ls.pdf > 0.0f && (local_fog(P) || isfinite(ls.dist)) && !is_zero(ls.le)) {
+                    if (ls.pdf > 0.0f && !is_zero(ls.le)) {
                         float3 tr_med = fog_tr(c,sigma_t,pv,ls.dir,ls.dist);
                         if (maxc(tr_med) > 1e-6f) {
                             float tmax = ls.dist * (1.0f - 1e-4f);
@@ -2998,7 +2999,6 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     st.path_len += t; return true;
                 }
             } else {
-                if (!local_fog(P) && !isfinite(t_geo)) return false;
                 tr_geo = fog_tr(c,sigma_t,o,d,t_geo);
             }
             if (maxc(tr_geo) <= 1e-8f) return false;
@@ -4506,7 +4506,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                     float4 u_light = next4(s, sobol_t);
                     float3 pv, vol_w; LightSample ls; float phase_g;
                     if (volume_nee(c,o,d,t_geo,u0,u1,u_light,s,pv,vol_w,ls,phase_g)) {
-                        if (ls.pdf > 0.0f && (local_fog(P) || isfinite(ls.dist)) && !is_zero(ls.le)) {
+                        if (ls.pdf > 0.0f && !is_zero(ls.le)) {
                             float3 tr_med = fog_tr(c,sigma_t,pv,ls.dir,ls.dist);
                             if (maxc(tr_med) > 1e-6f) {
                                 float ph = hg_phase(dot(d,ls.dir),phase_g);
@@ -4543,7 +4543,6 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                         alive = true; break;
                     }
                 } else {
-                    if (!local_fog(P) && !isfinite(t_geo)) break;
                     tr_geo = fog_tr(c,sigma_t,o,d,t_geo);
                 }
                 if (maxc(tr_geo) <= 1e-8f) break;

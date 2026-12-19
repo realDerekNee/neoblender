@@ -2170,6 +2170,8 @@ fn glass_split_routes_first_interface_and_preserves_clamped_sum() {
 }
 
 mod volume;
+#[cfg(test)]
+mod infinity_test;
 
 /// Evaluate equiangular sampling PDF on `[0, t_geo]` for a light centered at `lp`.
 #[inline]
@@ -2925,7 +2927,7 @@ fn trace_path<const SPLIT: bool>(
                 if let Some((t_vol, vol_w)) = sample_vol_distance(ctx, o, d, t_geo, u0, u1) {
                     let pv = add(o, scale(d, t_vol));
                     if let Some(ls) = sample_light(&ctx.lights, &ctx.env, ctx.cpu_tris(), pv, u_light) {
-                        if ls.pdf > 0.0 && (medium.is_some() || ls.dist.is_finite()) && !is_zero(ls.le) {
+                        if ls.pdf > 0.0 && !is_zero(ls.le) {
                             let tr_med = volume::transmit(medium, sigma_t, pv, ls.dir, ls.dist);
                             if maxc(tr_med) > 1e-6 {
                                 let tmax = ls.dist * (1.0 - 1e-4);
