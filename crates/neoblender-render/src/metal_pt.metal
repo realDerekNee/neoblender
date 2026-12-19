@@ -56,7 +56,7 @@ struct Params {
     uint env_w, env_h;
     float env_strength, env_total;
     uint env_solid, n_sel;
-    float4 env_solid_color;
+    float4 env_solid_color; // xyz = solid radiance, w = Mapping rotation in turns
     float4 camera_bg;
     float4 eye, fwd, right, up;
     float half_w, half_h, aperture, focus;
@@ -1200,17 +1200,10 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
 // World map (envmap.rs)
 // ------------------------------------------------------------------------------------------------
 
-inline float2 dir_to_uv(float3 d) {
-    float len = max(length(d), 1e-12f);
-    float u = 0.5f - atan2(d.y, d.x) / TAU_F;
-    float v = 1.0f - acos(clamp(d.z / len, -1.0f, 1.0f)) / PI_F;
+inline float2 env_uv(thread const Ctx &c, float3 d) {
+    float u = 0.5f - atan2(d.y, d.x) / TAU_F - c.P->env_solid_color.w;
+    float v = 1.0f - atan2(length(d.xy), d.z) / PI_F;
     return float2(u - floor(u), v);
-}
-inline float3 uv_to_dir(float u, float v) {
-    float phi = (0.5f - u) * TAU_F;
-    float theta = (1.0f - v) * PI_F;
-    float st = sin(theta);
-    return float3(st * cos(phi), st * sin(phi), cos(theta));
 }
 inline bool env_black(thread const Ctx &c) { return c.P->env_strength <= 0.0f || c.P->env_total <= 0.0f; }
 inline float3 env_texel(thread const Ctx &c, int i, int j) {
@@ -1219,9 +1212,7 @@ inline float3 env_texel(thread const Ctx &c, int i, int j) {
     int jj = clamp(j, 0, h - 1);
     return c.env_px[jj * w + ii].xyz;
 }
-inline float3 env_eval(thread const Ctx &c, float3 d) {
-    if (c.P->env_solid != 0u) return c.P->env_solid_color.xyz * c.P->env_strength;
-    float2 uv = dir_to_uv(d);
+inline float3 env_eval_uv(thread const Ctx &c, float2 uv) {
     float x = uv.x * float(c.P->env_w) - 0.5f;
     float y = (1.0f - uv.y) * float(c.P->env_h) - 0.5f;
     float x0 = floor(x), y0 = floor(y);
@@ -1232,6 +1223,10 @@ inline float3 env_eval(thread const Ctx &c, float3 d) {
     float3 bot = cc + (e - cc) * fx;
     return (top + (bot - top) * fy) * c.P->env_strength;
 }
+inline float3 env_eval(thread const Ctx &c, float3 d) {
+    if (c.P->env_solid != 0u) return c.P->env_solid_color.xyz * c.P->env_strength;
+    return env_eval_uv(c, env_uv(c, d));
+}
 inline uint find_cdf(device const float *cdf, uint n, float u) {
     // largest i with cdf[i] <= u within [0, n-1]; cdf has n+1 entries
     uint lo = 0, hi = n;
@@ -1241,23 +1236,18 @@ inline uint find_cdf(device const float *cdf, uint n, float u) {
     }
     return min(lo, n > 0 ? n - 1 : 0u);
 }
-inline float env_pdf_texel(thread const Ctx &c, uint i, uint j) {
+inline float env_pdf_uv(thread const Ctx &c, float2 uv) {
     uint w = c.P->env_w, h = c.P->env_h;
-    float theta = (float(j) + 0.5f) / float(h) * PI_F;
-    float st = sin(theta);
-    if (st <= 0.0f || c.P->env_total <= 0.0f) return 0.0f;
+    uint i = min(uint(uv.x * float(w)), w - 1);
+    uint j = min(uint((1.0f - uv.y) * float(h)), h - 1);
     float3 px = c.env_px[j * w + i].xyz;
     float lum = max(0.2126f * px.x + 0.7152f * px.y + 0.0722f * px.z, 0.0f) + 1e-6f;
-    float p_uv = lum * st / c.P->env_total * float(w * h);
-    return p_uv / (2.0f * PI_F * PI_F * st);
+    return lum / c.P->env_total; // exact solid-angle integral from EnvMap::sampling_integral
 }
 inline float env_pdf(thread const Ctx &c, float3 d) {
     if (env_black(c)) return 0.0f;
     if (c.P->env_solid != 0u) return 1.0f / (4.0f * PI_F);
-    float2 uv = dir_to_uv(d);
-    uint i = min(uint(uv.x * float(c.P->env_w)), c.P->env_w - 1);
-    uint j = min(uint((1.0f - uv.y) * float(c.P->env_h)), c.P->env_h - 1);
-    return env_pdf_texel(c, i, j);
+    return env_pdf_uv(c, env_uv(c, d));
 }
 inline bool env_sample(thread const Ctx &c, float u1, float u2, thread float3 &d, thread float3 &le, thread float &pdf) {
     if (env_black(c)) return false;
@@ -1288,13 +1278,20 @@ inline bool env_sample(thread const Ctx &c, float u1, float u2, thread float3 &d
     }
     uint j = k / w;
     uint i = k - j * w;
-    float fy = u2;
-    float u = (float(i) + fx) / float(w);
-    float v = 1.0f - (float(j) + fy) / float(h);
-    d = uv_to_dir(u, v);
-    pdf = env_pdf_texel(c, i, j);
-    if (pdf <= 0.0f) return false;
-    le = env_eval(c, d);
+    // Linearly sample z using sin²(theta/2) from the nearer pole, as in EnvMap::sample.
+    bool south = j >= h - j;
+    uint row = south ? h - 1u - j : j;
+    float fy = south ? 1.0f - u2 : u2;
+    float delta = 0.5f * PI_F / float(h);
+    float a = sin(float(row) * delta), b = sin(float(row + 1u) * delta);
+    float q = clamp(a * a + fy * (b * b - a * a), 0.0f, 1.0f);
+    float r = 2.0f * sqrt(q * (1.0f - q));
+    float z = (1.0f - 2.0f * q) * (south ? -1.0f : 1.0f);
+    float phi = (0.5f - (float(i) + fx) / float(w) - c.P->env_solid_color.w) * TAU_F;
+    d = float3(r * cos(phi), r * sin(phi), z);
+    float2 uv = env_uv(c, d);
+    pdf = env_pdf_uv(c, uv);
+    le = env_eval_uv(c, uv);
     return true;
 }
 
@@ -1326,8 +1323,16 @@ inline float rect_sample(float3 p, float3 cc, float3 axu, float lu, float3 axv, 
     float b0sq = b0 * b0;
     float k = TAU_F - g2 - g3;
     float s = g0 + g1 - k;
-    out = cc;
-    if (!(s > 1e-9f)) return 0.0f;
+    // The spherical excess loses precision for tiny emitters. For a BSDF
+    // hit the caller passes the intersection in out, so both paths use
+    // the same area-to-solid-angle Jacobian at that point.
+    if (!(s > 1e-3f)) {
+        if (has_rand) out = cc + x * (lu * (r1 - 0.5f)) + y * (lv * (r2 - 0.5f));
+        float3 to = out - p;
+        float d2 = dot(to, to);
+        float denom = lu * lv * fabs(dot(cc - p, z));
+        return denom > 0.0f ? d2 * sqrt(d2) / denom : 0.0f;
+    }
     if (has_rand) {
         float au = r1 * s + k;
         float fu = (cos(au) * b0 - b1) / sin(au);
@@ -1353,6 +1358,48 @@ inline bool rect_intersect(float3 o, float3 d, float3 cc, float3 u, float3 v, fl
     if (!(t > 0.0f)) return false;
     float3 q = o + d * t - cc;
     return fabs(dot(q, u)) <= lu * 0.5f && fabs(dot(q, v)) <= lv * 0.5f;
+}
+
+// Same MIS domain as the CPU. pdf excludes discrete light selection.
+struct AnalyticHit { float dist; float3 le; float pdf; };
+
+inline AnalyticHit sun_hit(float3 irradiance, float cos_half) {
+    // Uniform cone sampling, normalized by the projected area of the cone.
+    float pdf = 1.0f / (TAU_F * (1.0f - cos_half));
+    return AnalyticHit{INFINITY, irradiance * (pdf * (2.0f / (1.0f + cos_half))), pdf};
+}
+
+inline float disk_pdf(float r, float d2, float cs) {
+    return d2 / (PI_F * r * r * max(cs, 1e-6f));
+}
+
+inline bool analytic_hit(LightG l, float3 o, float3 d, float3 source, float limit, thread AnalyticHit &hit) {
+    if (FC_RECT_ENTRIES != 0u || l.kind == 0u) {
+        float t;
+        if (!rect_intersect(o, d, l.a.xyz, l.b.xyz, l.c.xyz, l.a.w, l.b.w, l.d.xyz, t) || t >= limit) return false;
+        float3 q = o + d * t;
+        float pdf = rect_sample(source, l.a.xyz, l.b.xyz, l.a.w, l.c.xyz, l.b.w, false, 0.0f, 0.0f, q);
+        hit = AnalyticHit{t, l.le.xyz, pdf};
+        return true;
+    }
+    if (l.kind == 1u && l.a.w > 0.0f && l.has_spot == 0u) {
+        // Through alpha the emitter still faces the original scattering point.
+        float3 axis = safe_normalize(l.a.xyz - source);
+        float cs = dot(d, axis);
+        if (cs <= 0.0f) return false;
+        float3 to = l.a.xyz - o;
+        float dist = dot(to, axis) / cs;
+        float3 delta = d * dist - to;
+        if (dist <= 0.0f || dist >= limit || dot(delta, delta) > l.a.w * l.a.w) return false;
+        float3 full = (o + dist * d) - source;
+        hit = AnalyticHit{dist, l.le.xyz, disk_pdf(l.a.w, dot(full, full), cs)};
+        return true;
+    }
+    if (l.kind == 2u && !isfinite(limit) && l.a.w < 1.0f && dot(d, l.a.xyz) >= l.a.w) {
+        hit = sun_hit(l.le.xyz, l.a.w);
+        return true;
+    }
+    return false;
 }
 
 struct LightSample { float3 dir; float dist; float3 le; float pdf; bool mis; uint group; };
@@ -1479,7 +1526,7 @@ inline bool select_light(thread const Ctx &c, float3 p, float u, thread uint &ou
 // selection PDF still defines a partition of unity with BSDF hits. We correct
 // the light sample's radiance separately, so a ray offset cannot change the
 // MIS weight at a cell boundary. See light_grid.rs for the CDF layout.
-inline uint rect_end(constant Params &p) {
+inline uint emitter_end(constant Params &p) {
     return p.light_irrad.z > 0.f ? uint(p.light_irrad.z)-1u : p.n_lights;
 }
 
@@ -1623,13 +1670,11 @@ inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, fl
         float r = l.a.w;
         float3 q = lp;
         float3 lightn = safe_normalize(p - lp);
-        float pdf_area_fac = 1.0f;
         if (r > 0.0f) {
             float3 t, b;
             make_frame(lightn, t, b);
             float2 dd = sample_disk(u.y, u.z);
             q = q + t * (dd.x * r) + b * (dd.y * r);
-            pdf_area_fac = 1.0f / (PI_F * r * r);
         }
         float3 to = q - p;
         float d2 = dot(to, to);
@@ -1650,21 +1695,22 @@ inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, fl
             if (att <= 0.0f) return false;
             le *= att;
         }
-        float pdf = r > 0.0f ? pdf_area_fac * d2 / max(fabs(dot(lightn, -dir)), 1e-6f) : d2;
-        out.dir = dir; out.dist = dist; out.le = le; out.pdf = pdf * psel; out.mis = false;
+        float pdf = r > 0.0f ? disk_pdf(r, d2, fabs(dot(lightn, -dir))) : d2;
+        out.dir = dir; out.dist = dist; out.le = le; out.pdf = pdf * psel; out.mis = r > 0.0f && l.has_spot == 0u;
         return true;
     }
     // sun
     float3 sd = l.a.xyz;
     float cos_half = l.a.w;
-    float3 dir = sd;
-    if (cos_half < 0.999999f) {
-        float z = mix(1.0f, cos_half, u.y);
-        float r = sqrt(max(1.0f - z * z, 0.0f));
+    out.dir = sd; out.dist = INFINITY; out.le = l.le.xyz; out.pdf = psel; out.mis = false;
+    if (cos_half < 1.0f) {
+        float dz = (1.0f - cos_half) * u.y;
+        float r = sqrt(dz * (2.0f - dz));
         float phi = TAU_F * u.z;
-        dir = safe_normalize(to_world(float3(r * cos(phi), r * sin(phi), z), l.b.xyz, l.c.xyz, sd));
+        out.dir = safe_normalize(to_world(float3(r * cos(phi), r * sin(phi), 1.0f - dz), l.b.xyz, l.c.xyz, sd));
+        AnalyticHit sun = sun_hit(l.le.xyz, cos_half);
+        out.le = sun.le; out.pdf *= sun.pdf; out.mis = true;
     }
-    out.dir = dir; out.dist = INFINITY; out.le = l.le.xyz; out.pdf = psel; out.mis = false;
     return true;
 }
 
@@ -2313,18 +2359,18 @@ inline void specular_guide(thread const Accels &A, thread const Ctx &c,
         float t_geo = h.hit ? h.t : INFINITY;
         if (step > 0u) {
             float t_lt = t_geo;
-            int hit_li = -1;
-            for (uint li = 0u; li < rect_end(*c.P); ++li) {
-                LightG l = c.lights[li];
-                if (l.kind != 0u) continue;
-                float tl;
-                if (rect_intersect(o, d, l.a.xyz, l.b.xyz, l.c.xyz, l.a.w, l.b.w, l.d.xyz, tl) && tl < t_lt) {
-                    t_lt = tl;
-                    hit_li = int(li);
+            float3 hit_le = float3(0);
+            bool found = false;
+            for (uint li = 0u; li < emitter_end(*c.P); ++li) {
+                AnalyticHit hit;
+                if (analytic_hit(c.lights[li], o, d, o, t_lt, hit)) {
+                    t_lt = hit.dist;
+                    hit_le = hit.le;
+                    found = true;
                 }
             }
-            if (hit_li >= 0) {
-                alb += tp * min(c.lights[hit_li].le.xyz, float3(4.0f));
+            if (found) {
+                alb += tp * min(hit_le, float3(4.0f));
                 pop = true;
             }
         }
@@ -2598,23 +2644,18 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 1e-6f);
 
         if (!st.camera_ray) {
-            for (uint li = 0; li < rect_end(P); li++) {
+            float3 mis_o = o - d * st.mis_distance;
+            for (uint li = 0; li < emitter_end(P); ++li) {
                 LightG l = c.lights[li];
-                if (l.kind != 0u) continue;
-                float t;
-                if (rect_intersect(o, d, l.a.xyz, l.b.xyz, l.c.xyz, l.a.w, l.b.w, l.d.xyz, t) && t < t_geo) {
-                    float3 dummy;
-                    float3 mis_o = o - d * st.mis_distance;
-                    float pdf_sa = rect_sample(mis_o, l.a.xyz, l.b.xyz, l.a.w, l.c.xyz, l.b.w, false, 0.0f, 0.0f, dummy);
-                    float lp = pdf_sa * light_sel_pdf(c, mis_o, li);
+                AnalyticHit hit;
+                if (analytic_hit(l, o, d, mis_o, t_geo, hit)) {
+                    float lp = hit.pdf * light_sel_pdf(c, mis_o, li);
                     float w = st.mis_pdf > 0.0f ? power_heuristic(st.mis_pdf, lp) : 1.0f;
-                    float3 clt = st.tp * l.le.xyz * w;
-                    if (has_vol) {
-                        clt *= exp(-sigma_t * t);
-                    }
+                    float3 clt = st.tp * hit.le * w;
+                    if (has_vol) clt *= fog_transmittance(sigma_t, hit.dist);
                     accumulate(c, l.group, st.L, clt, int(st.bounce) - 1);
                     if (st.aov_open) {
-                        st.albedo = st.aov_tp * min(l.le.xyz, float3(4.0f));
+                        st.albedo = st.aov_tp * min(hit.le, float3(4.0f));
                         st.aov_open = false;
                     }
                 }
@@ -4115,23 +4156,17 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 1e-6f);
 
             if (!camera_ray) {
-                for (uint li = 0u; li < rect_end(P); li++) {
-                    LightG l = lights[li];
-                    if (FC_RECT_ENTRIES == 0u && l.kind != 0u) continue;
-                    float t;
-                    if (rect_intersect(o, d, l.a.xyz, l.b.xyz, l.c.xyz, l.a.w, l.b.w, l.d.xyz, t) && t < t_geo) {
-                        float3 dummy;
-                        float3 mis_o = o - d * mis_distance;
-                        float pdf_sa = rect_sample(mis_o, l.a.xyz, l.b.xyz, l.a.w, l.c.xyz, l.b.w, false, 0.0f, 0.0f, dummy);
-                        float lp = pdf_sa * light_sel_pdf(c, mis_o, li);
+                float3 mis_o = o - d * mis_distance;
+                for (uint li = 0u; li < emitter_end(P); ++li) {
+                    AnalyticHit hit;
+                    if (analytic_hit(lights[li], o, d, mis_o, t_geo, hit)) {
+                        float lp = hit.pdf * light_sel_pdf(c, mis_o, li);
                         float w = mis_pdf > 0.0f ? power_heuristic(mis_pdf, lp) : 1.0f;
-                        float3 clt = tp * l.le.xyz * w;
-                        if (has_vol) {
-                            clt *= exp(-sigma_t * t);
-                        }
+                        float3 clt = tp * hit.le * w;
+                        if (has_vol) clt *= fog_transmittance(sigma_t, hit.dist);
                         add_clamped(L_add, clt, int(bounce) - 1);
                         if (aov_open) {
-                            outs[pid].alb = half4(half3(aov_tp * min(l.le.xyz, float3(4.0f))), 0.0h);
+                            outs[pid].alb = half4(half3(aov_tp * min(hit.le, float3(4.0f))), 0.0h);
                             aov_open = false;
                         }
                     }

@@ -1165,17 +1165,10 @@ NB_INLINE bool sample_closure(const Closure &c, float3 wi, float4 u, float3 &wo,
 // World map (envmap.rs)
 // ------------------------------------------------------------------------------------------------
 
-NB_INLINE float2 dir_to_uv(float3 d) {
-    float len = fmaxf(length(d), 1e-12f);
-    float u = 0.5f - atan2f(d.y, d.x) / TAU_F;
-    float v = 1.0f - acosf(clampf(d.z / len, -1.0f, 1.0f)) / PI_F;
+NB_INLINE float2 env_uv(float3 d) {
+    float u = 0.5f - atan2f(d.y, d.x) / TAU_F - PP().env_solid_color[3];
+    float v = 1.0f - atan2f(sqrtf(d.x * d.x + d.y * d.y), d.z) / PI_F;
     return make_float2(u - floorf(u), v);
-}
-NB_INLINE float3 uv_to_dir(float u, float v) {
-    float phi = (0.5f - u) * TAU_F;
-    float theta = (1.0f - v) * PI_F;
-    float st = sinf(theta);
-    return f3(st * cosf(phi), st * sinf(phi), cosf(theta));
 }
 NB_INLINE bool env_black() { return PP().env_strength <= 0.0f || PP().env_total <= 0.0f; }
 NB_INLINE float3 env_texel(int i, int j) {
@@ -1184,9 +1177,7 @@ NB_INLINE float3 env_texel(int i, int j) {
     int jj = min(max(j, 0), h - 1);
     return ENV_PX((uint32_t)(jj * w + ii));
 }
-NB_INLINE float3 env_eval(float3 d) {
-    if (PP().env_solid != 0u) return v3(PP().env_solid_color) * PP().env_strength;
-    float2 uv = dir_to_uv(d);
+NB_INLINE float3 env_eval_uv(float2 uv) {
     float x = uv.x * (float)PP().env_w - 0.5f;
     float y = (1.0f - uv.y) * (float)PP().env_h - 0.5f;
     float x0 = floorf(x), y0 = floorf(y);
@@ -1197,6 +1188,10 @@ NB_INLINE float3 env_eval(float3 d) {
     float3 bot = cc + (e - cc) * fx;
     return (top + (bot - top) * fy) * PP().env_strength;
 }
+NB_INLINE float3 env_eval(float3 d) {
+    if (PP().env_solid != 0u) return v3(PP().env_solid_color) * PP().env_strength;
+    return env_eval_uv(env_uv(d));
+}
 NB_INLINE uint32_t find_cdf(uint32_t n, float u) {
     // largest i with cdf[i] <= u within [0, n-1]; cdf has n+1 entries
     uint32_t lo = 0, hi = n;
@@ -1206,23 +1201,18 @@ NB_INLINE uint32_t find_cdf(uint32_t n, float u) {
     }
     return min(lo, n > 0 ? n - 1 : 0u);
 }
-NB_INLINE float env_pdf_texel(uint32_t i, uint32_t j) {
+NB_INLINE float env_pdf_uv(float2 uv) {
     uint32_t w = PP().env_w, h = PP().env_h;
-    float theta = ((float)j + 0.5f) / (float)h * PI_F;
-    float st = sinf(theta);
-    if (st <= 0.0f || PP().env_total <= 0.0f) return 0.0f;
+    uint32_t i = min((uint32_t)(uv.x * (float)w), w - 1);
+    uint32_t j = min((uint32_t)((1.0f - uv.y) * (float)h), h - 1);
     float3 px = ENV_PX(j * w + i);
     float lum = fmaxf(0.2126f * px.x + 0.7152f * px.y + 0.0722f * px.z, 0.0f) + 1e-6f;
-    float p_uv = lum * st / PP().env_total * (float)(w * h);
-    return p_uv / (2.0f * PI_F * PI_F * st);
+    return lum / PP().env_total; // exact solid-angle integral from EnvMap::sampling_integral
 }
 NB_INLINE float env_pdf(float3 d) {
     if (env_black()) return 0.0f;
     if (PP().env_solid != 0u) return 1.0f / (4.0f * PI_F);
-    float2 uv = dir_to_uv(d);
-    uint32_t i = min((uint32_t)(uv.x * (float)PP().env_w), PP().env_w - 1);
-    uint32_t j = min((uint32_t)((1.0f - uv.y) * (float)PP().env_h), PP().env_h - 1);
-    return env_pdf_texel(i, j);
+    return env_pdf_uv(env_uv(d));
 }
 NB_INLINE bool env_sample(float u1, float u2, float3 &d, float3 &le, float &pdf) {
     if (env_black()) return false;
@@ -1253,13 +1243,20 @@ NB_INLINE bool env_sample(float u1, float u2, float3 &d, float3 &le, float &pdf)
     }
     uint32_t j = k / w;
     uint32_t i = k - j * w;
-    float fy = u2;
-    float u = ((float)i + fx) / (float)w;
-    float v = 1.0f - ((float)j + fy) / (float)h;
-    d = uv_to_dir(u, v);
-    pdf = env_pdf_texel(i, j);
-    if (pdf <= 0.0f) return false;
-    le = env_eval(d);
+    // Linearly sample z using sin²(theta/2) from the nearer pole, as in EnvMap::sample.
+    bool south = j >= h - j;
+    uint32_t row = south ? h - 1u - j : j;
+    float fy = south ? 1.0f - u2 : u2;
+    float delta = 0.5f * PI_F / (float)h;
+    float a = sinf((float)row * delta), b = sinf((float)(row + 1u) * delta);
+    float q = clampf(a * a + fy * (b * b - a * a), 0.0f, 1.0f);
+    float r = 2.0f * sqrtf(q * (1.0f - q));
+    float z = (1.0f - 2.0f * q) * (south ? -1.0f : 1.0f);
+    float phi = (0.5f - ((float)i + fx) / (float)w - PP().env_solid_color[3]) * TAU_F;
+    d = f3(r * cosf(phi), r * sinf(phi), z);
+    float2 uv = env_uv(d);
+    pdf = env_pdf_uv(uv);
+    le = env_eval_uv(uv);
     return true;
 }
 

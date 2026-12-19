@@ -2548,10 +2548,10 @@ fn render_attempt(
         env_w: env.width as u32,
         env_h: env.height as u32,
         env_strength: env.strength,
-        env_total: env.total,
+        env_total: env.sampling_integral(),
         env_solid: env.solid.is_some() as u32,
         n_sel: ls.sel_pdf.len() as u32,
-        env_solid_color: v4(env.solid.unwrap_or([0.0; 3]), 0.0),
+        env_solid_color: v4(env.solid.unwrap_or([0.0; 3]), env.rotation_turns),
         camera_bg: v4(
             ctx.camera_background.unwrap_or([0.; 3]),
             ctx.camera_background.is_some() as u32 as f32,
@@ -2574,12 +2574,17 @@ fn render_attempt(
             ((ctx.raster_emission_visible as u32) | ((ctx.raster_direct_rough as u32) << 1)) as f32,
         ),
         mesh_sphere: v4(ls.mesh_center, ls.mesh_radius),
-        // z is one plus the last potentially visible rectangle range (0 = legacy).
+        // z = 1 + the upper bound of the BSDF-visible lights (0 scans all).
         light_irrad: [
             ls.env_irrad,
             ls.mesh_power,
             if core {
-                (lights.iter().rposition(|l| l.kind == 0).map_or(0, |i| i + 1) + 1) as f32
+                let end = lights.iter().rposition(|l| match l.kind {
+                    0 => true,
+                    1 => l.a[3] > 0.,
+                    _ => l.a[3] < 1.,
+                });
+                end.map_or(1, |i| i + 2) as f32
             } else {
                 0.
             },
@@ -4239,9 +4244,9 @@ impl GpuAnimSession {
             env_w: env.width as u32,
             env_h: env.height as u32,
             env_strength: env.strength,
-            env_total: env.total,
+            env_total: env.sampling_integral(),
             env_solid: env.solid.is_some() as u32,
-            env_solid_color: v4(env.solid.unwrap_or([0.0; 3]), 0.0),
+            env_solid_color: v4(env.solid.unwrap_or([0.0; 3]), env.rotation_turns),
             camera_bg: v4(
                 ctx.camera_background.unwrap_or([0.; 3]),
                 ctx.camera_background.is_some() as u32 as f32,
