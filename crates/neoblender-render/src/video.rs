@@ -94,6 +94,36 @@ fn pathtrace_lookahead(mode: VideoMode, frames: usize) -> Option<usize> {
     Some(frames.div_ceil(4).clamp(8, 16))
 }
 
+pub(crate) fn render_stills(
+    scene: &Scene,
+    frames: &[EvaluatedFrame],
+    opts: &crate::PathTraceOptions,
+    stdin: &mut dyn Write,
+    anim_stats: &mut AnimRenderStats,
+) -> Result<(), String> {
+    frames.iter().try_for_each(|frame| {
+        let start = std::time::Instant::now();
+        let (image, st) = crate::render_pathtrace_with_stats(scene, frame, opts);
+        let ms = start.elapsed().as_secs_f64() * 1e3;
+        anim_stats.frames_rendered += 1;
+        anim_stats.denoiser = st.denoiser;
+        anim_stats.filter_host_ms += st.denoise_ms;
+        if st.device == "cpu" {
+            anim_stats.cpu_frames += 1;
+            anim_stats.render_cpu_ms += ms;
+        } else {
+            anim_stats.single_frame_gpu_frames += 1;
+            anim_stats.single_frame_gpu_ms += ms;
+        }
+        let write = std::time::Instant::now();
+        stdin
+            .write_all(&image.rgba)
+            .map_err(|e| format!("writing still frame: {e}"))?;
+        anim_stats.write_ms += write.elapsed().as_secs_f64() * 1e3;
+        Ok(())
+    })
+}
+
 fn find_ffmpeg() -> &'static str {
     if Path::new("/opt/homebrew/bin/ffmpeg").exists() {
         "/opt/homebrew/bin/ffmpeg"
@@ -226,6 +256,23 @@ pub fn render_video_mp4_with_display(
         .map(|s| s.eq_ignore_ascii_case("gif"))
         .unwrap_or(false);
 
+    let path_traced = matches!(mode, VideoMode::PathTrace { .. });
+    let stills =
+        path_traced && vopts.shutter <= 1e-4 && neoblender_ir::envvar::var("VIDEO_DENOISE").as_deref() == Ok("still");
+    let temporal = cfg!(target_os = "macos")
+        && vopts.shutter <= 1e-4
+        && vopts.temporal_stability
+        && device.resolve() != RenderDevice::Cpu
+        && matches!(
+            mode,
+            VideoMode::PathTrace {
+                samples: 8..,
+                denoise: true
+            }
+        )
+        && !crate::pathtracer::denoise_disabled_by_env()
+        && neoblender_ir::envvar::var("VIDEO_DENOISE").as_deref() == Ok("temporal");
+    let rgb = path_traced && neoblender_ir::envvar::var("VIDEO_RGB").map_or(stills || temporal, |v| v == "1");
     let ffmpeg = find_ffmpeg();
     let size_arg = format!("{}x{}", width, height);
     let fps_arg = format!("{:.3}", fps);
@@ -252,6 +299,21 @@ pub fn render_video_mp4_with_display(
         cmd.args([
             "-vf",
             "split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer",
+        ]);
+    } else if rgb {
+        // Preserve the displayed RGB bytes, even on saturated one-pixel
+        // highlights. No 4:2:0 chroma resampling or limited-range roundtrip.
+        cmd.args([
+            "-c:v",
+            "libx264rgb",
+            "-pix_fmt",
+            "rgb24",
+            "-crf",
+            "0",
+            "-preset",
+            "ultrafast",
+            "-movflags",
+            "+faststart",
         ]);
     } else {
         cmd.args([
@@ -328,6 +390,35 @@ pub fn render_video_mp4_with_display(
                 }
             }
             res
+        }
+        #[cfg(target_os = "macos")]
+        VideoMode::PathTrace { samples, .. } if temporal => crate::pathtracer::video_temporal::render(
+            scene,
+            frames,
+            &crate::PathTraceOptions {
+                width,
+                height,
+                samples,
+                device,
+                view,
+                exposure,
+                ..Default::default()
+            },
+            &mut stdin,
+            &mut anim_stats,
+        ),
+        VideoMode::PathTrace { samples, denoise } if stills => {
+            let opts = crate::PathTraceOptions {
+                width,
+                height,
+                samples,
+                denoise,
+                device,
+                view,
+                exposure,
+                ..Default::default()
+            };
+            render_stills(scene, frames, &opts, &mut stdin, &mut anim_stats)
         }
         VideoMode::PathTrace { samples, denoise } => {
             let shutter = vopts.shutter.clamp(0.0, 1.0) as f64;
@@ -608,6 +699,38 @@ pub fn render_video_mp4_with_display(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_filters_requiring_linear_guides_leave_the_fast_animation_queue() {
+        use crate::pathtracer::explicit_video_filter;
+        for value in ["Quality", "oidn", "ATROUS", "a-trous"] {
+            assert!(explicit_video_filter(Some(value)));
+        }
+        for value in [None, Some("metal-nn"), Some("default"), Some("0"), Some("off")] {
+            assert!(!explicit_video_filter(value));
+        }
+    }
+
+    #[test]
+    fn still_sequence_writes_the_displayed_bytes_once() {
+        let scene = neoblender_ir::Scene::default();
+        let frame = EvaluatedFrame::default();
+        let opts = crate::PathTraceOptions {
+            width: 12,
+            height: 10,
+            samples: 1,
+            denoise: false,
+            device: RenderDevice::Cpu,
+            ..Default::default()
+        };
+        let (img, _) = crate::render_pathtrace_with_stats(&scene, &frame, &opts);
+        let mut stats = AnimRenderStats::default();
+        let mut buf = Vec::new();
+        render_stills(&scene, &[frame.clone(), frame], &opts, &mut buf, &mut stats).unwrap();
+        assert_eq!(buf, img.rgba.repeat(2));
+        assert_eq!(stats.frames_rendered, 2);
+        assert_eq!(stats.cpu_frames, 2);
+    }
 
     #[test]
     fn lookahead_is_bounded_only_for_pathtraced_movies() {

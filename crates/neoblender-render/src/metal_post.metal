@@ -11,7 +11,7 @@ struct PostParams {
     uint4 flags; // same camera, temporal enabled, bypass NN, dump display stages
     float4 gamut[3];
     float4 logs;
-    float4 display; // exposure gain, display mode, reserved, reserved
+    float4 display; // exposure gain, display mode, vignette amount, reserved
 };
 inline float3 ray_dir(Camera c, float x,float y,float w,float h) {
     float sx=(2.f*x/w-1.f)*c.right.w,sy=(1.f-2.f*y/h)*c.up.w;
@@ -209,6 +209,16 @@ kernel void post_frame(constant PostParams &P [[buffer(0)]],
     }
     out[i]=packed_float3(cur);
     float3 c=clamp(display_rgb(lut,P,cur)*255.f+.5f,0.f,255.f);
+    if (P.display.z>0.f) {
+        // Match look.rs: apply the lens to the quantized display image.
+        float2 v=(2.f*float2(x,y)+1.f-float2(w,h))/length(float2(w,h));
+        float t=rsqrt(1.f-.55f*min(1.f,P.display.z))-1.f;
+        float inv=1.f/(1.f+t*dot(v,v));
+        float3 s=floor(c)/255.f;
+        float3 lin=select(pow((s+.055f)/1.055f,float3(2.4f)),s/12.92f,s<=.04045f);
+        lin*=inv*inv;
+        c=clamp(255.f*select(1.055f*pow(lin,float3(1.f/2.4f))-.055f,12.92f*lin,lin<=.0031308f)+.5f,0.f,255.f);
+    }
     rgba[i]=uchar4(uchar3(c),255);
 }
 
