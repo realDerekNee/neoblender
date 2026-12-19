@@ -175,6 +175,7 @@ def lamp(o, m):
             falloff_smooth=falloff_smooth,
             cast_shadow=l.use_shadow,
             mis=l.cycles.use_multiple_importance_sampling,
+            max_bounces=l.cycles.max_bounces,
         )
     )
     lights.append(dict(id=str(len(lights)) + o.name, kind=k, energy=power, color=rgb))

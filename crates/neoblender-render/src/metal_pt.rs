@@ -2144,7 +2144,7 @@ pub(crate) struct StillBuffers {
     pub(crate) limits: Option<crate::pathtracer::StillLimits>,
     pub(crate) camera_glossy: Vec<usize>,
     no_shadow: Vec<usize>,
-    pub(crate) lamp_flags: Vec<(bool, bool)>,
+    pub(crate) lamp_flags: Vec<(bool, bool, Option<u32>)>,
     pub(crate) glossy: Vec<usize>,
     pub(crate) ramps: Vec<(usize, Vec<[f32; 4]>, Option<[f32; 2]>)>,
     pub(crate) pairs: Vec<(usize, [f32; 14])>,
@@ -2447,8 +2447,11 @@ fn render_attempt(
     let mut lights: Vec<LightG> = ls.analytic.iter().map(light_g).collect();
     if let Some(state) = &still {
         // Keep bit zero for the spot cone. The card mask is stored separately.
-        for (light, &(no_shadow, no_mis)) in lights.iter_mut().zip(&state.lamp_flags) {
-            light.has_spot |= (u32::from(no_shadow) << 1) | (u32::from(no_mis) << 2);
+        for (light, &(no_shadow, no_mis, limit)) in lights.iter_mut().zip(&state.lamp_flags) {
+            // Bits 3..31 store the first excluded depth. Zero denotes no limit.
+            // The path guard itself stops at 64, so larger limits never bind.
+            let stop = limit.filter(|&n| n < 64).map_or(0, |n| n + 1);
+            light.has_spot |= (u32::from(no_shadow) << 1) | (u32::from(no_mis) << 2) | (stop << 3);
         }
         for (light, &[reach, smooth]) in lights.iter_mut().zip(&state.falloff) {
             light.falloff_smooth = smooth;

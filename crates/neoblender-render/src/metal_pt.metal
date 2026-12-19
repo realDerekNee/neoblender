@@ -1816,6 +1816,14 @@ inline uint grid_light(thread const Ctx &c,float3 p,float3 normal,float u,uint s
     return picked;
 }
 
+// Preserve the light-selection distribution. Reject a disallowed draw
+// without redistributing its probability to the remaining emitters.
+inline bool lamp_visible_at(thread const Ctx &c,uint idx,uint bounce) {
+    if (idx>=c.P->n_lights) return true;
+    uint stop=c.lights[idx].has_spot>>3u;
+    return !stop || bounce<stop;
+}
+
 inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, float psel, thread LightSample &out) {
     out.emitter = idx;
     out.unshadowed = idx<c.P->n_lights && (c.lights[idx].has_spot&2u);
@@ -3108,7 +3116,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if (!st.camera_ray) {
             for (uint li = 0; li < rect_end(P); li++) {
                 LightG l = c.lights[li];
-                if (l.kind != 0u || (l.has_spot&4u) || (P.limits.w && (P.guide_mode&16u))) continue;
+                if (l.kind != 0u || (l.has_spot&4u) || (P.limits.w && (P.guide_mode&16u)) ||
+                    !lamp_visible_at(c,li,st.bounce-1u)) continue;
                 float t;
                 if (rect_intersect(o, d, l.a.xyz, l.b.xyz, l.c.xyz, l.a.w, l.b.w, l.d.xyz, t) && t < t_geo) {
                     float3 dummy;
@@ -3141,7 +3150,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     float3 pv = o + d * t_vol;
                     LightSample ls;
                     if (sample_light(c, pv, u_light, ls, float3(0.f), s,false,GuideLobe{float3(0.f),1.f,0.f})) {
-                        if (ls.pdf > 0.0f && isfinite(ls.dist) && !is_zero(ls.le)) {
+                        if (ls.pdf > 0.0f && isfinite(ls.dist) && !is_zero(ls.le) && lamp_visible_at(c,ls.emitter,st.bounce)) {
                             float3 tr_med = exp(-sigma_t * ls.dist);
                             if (maxc(tr_med) > 1e-6f) {
                                 float tmax = ls.dist * (1.0f - 1e-4f);
@@ -3520,7 +3529,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             bool dedicated = split_sun && k == 1u;
             bool valid = dedicated ? sample_emitter(c,p,u_light,sun-1u,1.f,ls)
                                    : sample_light(c,p,draw,ls,n,s,st.camera_ray,GuideLobe{wi,rough,metal});
-            if (valid && (dedicated || !split_sun || ls.emitter+1u != sun)) {
+            if (valid && (dedicated || !split_sun || ls.emitter+1u != sun) && lamp_visible_at(c,ls.emitter,st.bounce)) {
                 if (ls.pdf > 0.0f && !is_zero(ls.le)) {
                     float4 fe = eval_closure(cl, wi, ls.dir);
                     if (!is_zero(fe.xyz)) {
@@ -3558,7 +3567,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         // Complete the same direct integral on BSDF samples, once, at
         // this vertex. Shadow and card visibility use the same ray origins
         // and transparent budget as explicit sampling, including at depth limits.
-        if (sun) {
+        if (sun && lamp_visible_at(c,sun-1u,st.bounce)) {
             LightG l = c.lights[sun-1u];
             if (dot(wo,l.a.xyz) >= l.a.w) {
                 float q = (split_sun ? 1.f : light_sel_pdf(c,p,sun-1u,n)) * l.d.x;

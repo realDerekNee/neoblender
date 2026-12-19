@@ -17,6 +17,8 @@ pub struct AreaProfile {
     pub no_shadow: bool,
     /// Exclude this rectangle from BSDF hits, sampling it only via NEE.
     pub no_mis: bool,
+    /// Inclusive Cycles light depth. None keeps legacy snapshots unlimited.
+    pub max_bounces: Option<u32>,
 }
 
 /// Optional scattering models on an evaluated mesh. Names must
@@ -126,7 +128,9 @@ impl<'a> PreparedMetalStill<'a> {
                     *v = normalize(cross(neg(n), *u));
                 }
             }
-            buffers.lamp_flags.push((profile.no_shadow, profile.no_mis));
+            buffers
+                .lamp_flags
+                .push((profile.no_shadow, profile.no_mis, profile.max_bounces));
             buffers.falloff.push([
                 if profile.smootherstep {
                     -profile.reach
@@ -903,6 +907,32 @@ mod tests {
         assert!(setup(false)
             .with_fixed_gloss(&std::collections::BTreeMap::from([("green".into(), [1., 1., 1., 1.2])]))
             .is_err());
+        // The same point lamp can illuminate the green receiver only if
+        // its depth limit includes the transmission through the front pane.
+        let mut through = fixture.clone();
+        let glass = through.materials.get_mut("red").unwrap();
+        glass.transmission = 1.;
+        glass.roughness = 0.;
+        glass.base_color = [1.; 3];
+        glass.ior = 1.;
+        let lamp = |max_bounces| {
+            let profile = AreaProfile {
+                max_bounces,
+                no_shadow: true,
+                ..Default::default()
+            };
+            PreparedMetalStill::new(&through, &ev, &opts, [0.; 2], 0., &[profile])
+                .unwrap()
+                .with_limits(limits, &Default::default())
+                .unwrap()
+                .render(2, opts.seed, false)
+                .unwrap()
+                .0
+                .rgba[center + 1]
+        };
+        assert!(lamp(Some(0)) < 5);
+        assert!(lamp(Some(1)) > 30);
+        assert_eq!(lamp(None), lamp(Some(1)));
         let mut other = scene.clone();
         other.objects.remove("red");
         let _ = crate::render_pathtrace_gpu_only(&other, &ev, &opts).unwrap();

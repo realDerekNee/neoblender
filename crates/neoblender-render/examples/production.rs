@@ -192,6 +192,7 @@ fn main() {
             smootherstep: v["smooth"] == true,
             no_shadow: v["cast_shadow"] == false,
             no_mis: v["mis"] == false,
+            max_bounces: v["max_bounces"].as_u64().map(|n| u32::try_from(n).unwrap()),
             // Only populated for a constant Smooth input on the Quadratic socket.
             falloff_smooth: if job["smooth_falloff"] != false {
                 v["falloff_smooth"].as_f64().unwrap_or_default() as f32

@@ -250,7 +250,7 @@ def main(args, *, worker_nice=0):
         raise ValueError("expected a benchmark binary")
     test_binary = Path(args[0]).name.startswith("neoblender_render-")
     if worker_nice:
-        if not isinstance(worker_nice, int) or not 1 <= worker_nice <= 19:
+        if type(worker_nice) is not int or not 1 <= worker_nice <= 19:
             raise ValueError("only lower the priority of a validated worker")
         args = ["/usr/bin/nice", "-n", str(worker_nice), *args]
     # Safety investigations must not repeat an incident to get a valid time.
