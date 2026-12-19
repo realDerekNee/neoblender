@@ -94,6 +94,12 @@ fn pathtrace_lookahead(mode: VideoMode, frames: usize) -> Option<usize> {
     Some(frames.div_ceil(4).clamp(8, 16))
 }
 
+// The film benchmark can keep one rolling window while the downstream
+// encoder uses exactly the same independent GOPs as the reference.
+#[cfg(target_os = "macos")]
+#[doc(hidden)]
+pub use crate::metal_post::transport::render as render_transport_rgba;
+
 fn find_ffmpeg() -> &'static str {
     if Path::new("/opt/homebrew/bin/ffmpeg").exists() {
         "/opt/homebrew/bin/ffmpeg"

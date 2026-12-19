@@ -155,7 +155,7 @@ fn run(
     Ok(())
 }
 
-pub(crate) fn render(
+pub fn render(
     scene: &Scene,
     frames: &[EvaluatedFrame],
     size: [u32; 2],

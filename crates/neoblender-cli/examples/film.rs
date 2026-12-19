@@ -212,6 +212,22 @@ fn main() {
             out,
         )
         .unwrap(),
+        #[cfg(target_os = "macos")]
+        "roll" => {
+            let mut dest = std::fs::File::create_new(out).unwrap();
+            let mut stats = Default::default();
+            neoblender_render::video::render_transport_rgba(
+                &s,
+                &frames,
+                [w, h],
+                spp,
+                &std::env::var("NB_ANIM_TRANSPORT").unwrap(),
+                &mut dest,
+                &mut stats,
+            )
+            .unwrap();
+            stats
+        }
         "fine" | "still" | "ref" => {
             let video = args[5] == "fine";
             let mut r = AnimSequenceRenderer::new(&s, &frames[0], w, h, spp, true, video);
