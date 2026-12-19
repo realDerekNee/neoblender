@@ -1,0 +1,55 @@
+"""Recheck native port regressions from accept.py data. Does not certify speed or a product preset."""
+import argparse
+import csv
+import json
+
+from accept import START, report
+from convergence import score as convergence
+
+
+def rows(path):
+    with path.open() as f:
+        return list(csv.DictReader(f))
+
+
+def check(root, rec, high=None):
+    if rec['adapter']!='native' or set(rec['profiles'])!={'physics','product'}:
+        raise ValueError('Need a native two-preset port, including the unclamped control.')
+    report(root,rec)
+    path = root/rec['binary']
+    summary = {r['profile']:r for r in rows(path/'summary.csv')}
+    product = {r['check']:r for r in rows(path/'checks.csv') if r['run']=='product'}
+    cycles = {r['case']:r for r in rows(path/'cycles.csv') if r['profile']=='product'}
+    physics = summary['physics']
+    passed = (physics['energy_passed']=='True' and
+              all(product[k]['passed']=='True' for k in
+                  ('matched','millimeters1','millimeters2','clearChannel','negative','nonfinite'))
+              and all(r['passed']=='True' for r in cycles.values())
+              and float(cycles['clamp100']['neo_clip_pct'])>0)
+    if high:
+        # Require the native budget on all other scenes and the high-spp rerun
+        # on both glass ports. Preserve all original numbers and pass flags.
+        spatial = all(r['spatial_passed']=='True' for r in rows(path/'cycles.csv')
+                      if r['profile']=='physics' and r['case'] not in ('port2','port60'))
+        converged = convergence(high,dict(rec,profiles=['physics']),16384)
+        passed = passed and spatial and converged
+    print(rec['ref'],rec['revision'][:12],'port regression',passed,
+          'fixed-budget physics',physics['passed'],'product',summary['product']['passed'])
+    return passed
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--out', required=True, help='Full two-preset accept.py run')
+    ap.add_argument('--high', help='Optional convergence.py root with ports-16384/')
+    opts = ap.parse_args()
+    dest = (START/opts.out).resolve()
+    records = json.loads((dest/'manifest.json').read_text())
+    if not records:
+        raise ValueError('Missing candidates')
+    results = [check(dest,r,(START/opts.high).resolve() if opts.high else None) for r in records]
+    return int(not all(results))
+
+
+if __name__=='__main__':
+    raise SystemExit(main())

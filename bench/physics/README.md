@@ -1,4 +1,8 @@
-# NeoBlender 统一验收 · R2
+# NeoBlender 统一验收
+
+[R3 留出集与倍数评测](HOLDOUT.md) 先固定候选 SHA 再抽取十帧。每轮独立抽题，所有候选共享同一份题面。这里的固定回归样例用于诊断和验收，不用于训练后再报倍数。
+
+## 两档物理验收
 
 在任意待测分支的仓库根目录运行。脚本和被测代码可以分开放置。只取已提交的 Git 对象，原工作树、暂存区和未提交改动都不参与。标准入口是共享静帧 Metal 波前路径，互易性直接调用该提交的 CPU 闭包。使用 macOS、支持光追的 Metal、Xcode、Rust、Python 3.12+、NumPy、SciPy、Blender 5.x 和 shlock。先准备仓库锁定的 Cargo 依赖，编译时使用离线模式。可选暗部试验还需 OIDN。
 
@@ -112,3 +116,28 @@ With no argument it builds the current core-compatible HEAD in `.audit`, runs th
 - Reciprocity checks are for reflected directions on one side of the interface. No claim is made about transmitted adjoint transport or independent Metal BSDF evaluation. A nonfinite check on the beauty will miss discarded paths. A single seed cannot establish expectation. Preserve the separate ablations.
 - The moving-object example uses 17 × 192 × 128 display RGB frames. Unencoded transport is tested before any external preflight, fallback or delivery encoding. The integer 4 is the subpixel parameter for queue1. See motion.rs and video.py. No full-resolution delivery speed can be inferred.
 - R1 thresholds are engineering tolerances, not blinded statistical tests. When adopting these for future work freeze the tolerances before seeing candidate output. Keep signed linear checks, display quality, temporal stability and elapsed time separate.
+
+## R3 六个移植分支与四条新线
+
+每个 `audit/port-<线名>` 都从对应线当轮的冻结提交出发，有一个独立移植提交。先核对父提交和自己的历史。开关和测试写在目标渲染器中，评分脚本集中在审查分支。移植不默认开启高成本参考光路。各线原本没有内核的暗部提前停采条件，因此只接入已有降噪路径适用的均值修复。视频 10x 旧版的高样本质量档可在 CPU 上降噪。
+
+在审查工作树中，`--ref` 可重复使用。实际运行前先取得所需引用。以下示例保留固定预算的完整失败记录，在高样本下额外复核两个折射场景。
+
+```sh
+D=.audit/port-01
+python3 bench/physics/accept.py --out "$D" --profile both --ref origin/audit/port-video-denoise
+python3 bench/physics/convergence.py --out "$D" --spp 16384
+python3 bench/physics/port_check.py --out "$D" --high "$D"
+
+python3 bench/physics/accept.py --out .audit/new-01 --profile both \
+    --ref origin/explore/first-frame --ref origin/explore/renderer-integrated \
+    --ref origin/explore/material-nodes --ref origin/explore/huge-scenes
+```
+
+`port_check.py` 单独核对物理参考 45 项、6 个微光源检查、9 项配对能量及产品档基础修复、负数、非有限、钳制路径和配对均值。传入 `--high` 时另外要求物理档七个原预算空间检查和两个 16384 spp 折射复测。只要原预算空间误差或产品档有一项未过，`accept.py` 的完整判定仍为失败。`convergence.py` 默认复核原清单中的全部档位，移植回归仅从中读取物理档。完整数据与回归结果应同时发布。各线在自身工作树可以独立运行以下 Rust 检查。
+
+```sh
+cargo test --locked -p neoblender-render --lib
+NB_PHYSICS_REFERENCE=1 cargo test --locked -p neoblender-render --lib physics_ -- --include-ignored
+cargo test --locked -p neoblender-render --lib mean_check
+```
