@@ -3303,7 +3303,7 @@ fn spatial_indices(vertices: &[f32], ids: &mut [u32]) -> Option<Vec<[u32; 3]>> {
 }
 
 impl GpuAnimSession {
-    pub(crate) fn new(ctx: &Ctx) -> Result<Self, String> {
+    pub(crate) fn new(ctx: &Ctx, had_opaque_ties: bool) -> Result<Self, String> {
         if ctx.mats.iter().any(|m| m.m.anisotropic > 0.0 || m.m.graph.is_some()) {
             return Err("anisotropic / node-graph materials render on the CPU path tracer".into());
         }
@@ -3372,7 +3372,10 @@ impl GpuAnimSession {
             ids[k].push(i as u32);
         }
         let has_transmission = mats.iter().any(|m| m.p1[2] > 1e-5);
-        let opaque_indices = if ids[1].is_empty() && !has_transmission {
+        // Preserve the original non-indexed path unless the mesh scan found
+        // coincident faces. Spatial ordering can cost throughput on clean
+        // meshes and Metal makes no guarantee about equal-distance hits.
+        let opaque_indices = if had_opaque_ties && ids[1].is_empty() && !has_transmission {
             spatial_indices(&verts[0], &mut ids[0])
         } else {
             None

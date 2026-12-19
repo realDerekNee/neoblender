@@ -4930,7 +4930,7 @@ impl AnimSequenceRenderer {
                 fog_anisotropy: scene.environment.fog_anisotropy.clamp(-0.95, 0.95),
                 _p: std::marker::PhantomData,
             };
-            let gpu = crate::metal_pt::GpuAnimSession::new(&ctx).ok();
+            let gpu = crate::metal_pt::GpuAnimSession::new(&ctx, inc.had_opaque_ties).ok();
             // Bound memory of two geometry/AS slots and the leased per-frame
             // NN activations. Large scenes and shutter substeps retain the
             // synchronous path. This can be disabled for exact A/B tests.
@@ -4940,7 +4940,7 @@ impl AnimSequenceRenderer {
                 && total_tris <= 250_000
                 && neoblender_ir::envvar::var_os("NN_PROFILE").is_none()
             {
-                crate::metal_pt::GpuAnimSession::new(&ctx)
+                crate::metal_pt::GpuAnimSession::new(&ctx, inc.had_opaque_ties)
                     .ok()
                     .map(|s| (crate::bvh::IncrementalSceneTris::for_metal(scene, first_frame), s))
             } else {

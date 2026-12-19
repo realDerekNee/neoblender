@@ -1090,6 +1090,8 @@ pub struct IncrementalSceneTris {
     pub obj_ids: Vec<String>,
     pub obj_inv: Vec<[[f32; 4]; 3]>,
     slots: Vec<ObjSlot>,
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) had_opaque_ties: bool,
 }
 
 #[inline]
@@ -1589,6 +1591,8 @@ impl IncrementalSceneTris {
         let mut tris = Vec::new();
         let mut obj_ids = Vec::new();
         let mut obj_inv = Vec::new();
+        #[cfg(any(target_os = "macos", test))]
+        let mut had_opaque_ties = false;
         let mut slots = Vec::new();
 
         for (id, obj) in &scene.objects {
@@ -1624,7 +1628,14 @@ impl IncrementalSceneTris {
                 // Compute crease-aware normals once in local space, then transform to frame 0 world space.
                 let local = flatten_single_object(scene, frame, id, mat_idx, obj_idx, Some(Mat4::IDENTITY));
                 let local = if resolve_ties {
-                    unique_opaque_faces(local, &materials[mat_idx as usize])
+                    #[cfg(any(target_os = "macos", test))]
+                    let before = local.len();
+                    let unique = unique_opaque_faces(local, &materials[mat_idx as usize]);
+                    #[cfg(any(target_os = "macos", test))]
+                    {
+                        had_opaque_ties |= unique.len() < before;
+                    }
+                    unique
                 } else {
                     local
                 };
@@ -1651,6 +1662,8 @@ impl IncrementalSceneTris {
             obj_ids,
             obj_inv,
             slots,
+            #[cfg(any(target_os = "macos", test))]
+            had_opaque_ties,
         }
     }
 
@@ -1889,6 +1902,8 @@ mod source_normal_tests {
         let mut gpu = IncrementalSceneTris::for_metal(&scene, &frame);
         assert_eq!(input.tris.len(), 8);
         assert_eq!(gpu.tris.len(), 4);
+        assert!(gpu.had_opaque_ties);
+        assert!(!input.had_opaque_ties);
         assert_eq!(gpu.tris[0].geo_n, input.tris[0].geo_n);
         assert_eq!(gpu.tris[1].e2, input.tris[3].e2);
         frame
@@ -1912,7 +1927,9 @@ mod source_normal_tests {
             },
         ] {
             scene.materials.insert("studio_clay".into(), mat);
-            assert_eq!(IncrementalSceneTris::for_metal(&scene, &frame).tris.len(), 8);
+            let preserved = IncrementalSceneTris::for_metal(&scene, &frame);
+            assert_eq!(preserved.tris.len(), 8);
+            assert!(!preserved.had_opaque_ties);
         }
     }
 
