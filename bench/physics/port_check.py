@@ -26,6 +26,8 @@ def check(root, rec, high=None):
                   ('matched','millimeters1','millimeters2','clearChannel','negative','nonfinite'))
               and all(r['passed']=='True' for r in cycles.values())
               and float(cycles['clamp100']['neo_clip_pct'])>0)
+    if rec['dark']:
+        passed = passed and physics['pilot_passed']=='True'
     if high:
         # Require the native budget on all other scenes and the high-spp rerun
         # on both glass ports. Preserve all original numbers and pass flags.
@@ -42,11 +44,14 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--out', required=True, help='Full two-preset accept.py run')
     ap.add_argument('--high', help='Optional convergence.py root with ports-16384/')
+    ap.add_argument('--require-dark', action='store_true', help='Reject records without raw and beauty dark probes')
     opts = ap.parse_args()
     dest = (START/opts.out).resolve()
     records = json.loads((dest/'manifest.json').read_text())
     if not records:
         raise ValueError('Missing candidates')
+    if opts.require_dark and not all(r.get('dark') for r in records):
+        raise ValueError('Missing --dark measurements')
     results = [check(dest,r,(START/opts.high).resolve() if opts.high else None) for r in records]
     return int(not all(results))
 

@@ -3,11 +3,19 @@ import json, unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import numpy as np
-from accept import tile_error, clipped, check_run, isolated, work
+from accept import dark_mode, tile_error, clipped, check_run, isolated, work
 from adapter import specialize
 from profiles import plan, cases
 
 class Audit(unittest.TestCase):
+    def test_pilot_backend_is_locked(self):
+        record = {'dark_denoiser':'oidn-quality'}
+        self.assertEqual(dark_mode({}, 'pilot-beauty'), 'oidn-quality-metal')
+        self.assertEqual(dark_mode(record, 'pilot-beauty'), 'oidn-quality')
+        self.assertEqual(dark_mode(record, 'pilot-raw'), 'none')
+        with self.assertRaises(ValueError):
+            dark_mode({'dark_denoiser':'none'}, 'pilot-beauty')
+
     def test_paired_profiles(self):
         p, q, c = [plan(k) for k in ('physics','product','control')]
         self.assertEqual(p['cases'], q['cases'])

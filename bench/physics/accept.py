@@ -105,6 +105,18 @@ def compare_pair(profile,k,paired,a,b,ao,bo):
         neo_clip_pct=ca,cycles_clip_pct=cb,clip_gap_pp=diff,
         passed=bool(abs(d)<=limit and diff<=1))
 
+DARK_MODES = ('oidn-quality-metal', 'oidn-quality')
+
+
+def dark_mode(rec, label):
+    # Older audit manifests required explicit Metal OIDN. Never auto-accept
+    # the fallback observed in a log as the intended backend.
+    expected = rec.get('dark_denoiser', DARK_MODES[0])
+    if expected not in DARK_MODES or label not in ('pilot-raw', 'pilot-beauty'):
+        raise ValueError('Unknown dark probe or quality denoiser')
+    return expected if label == 'pilot-beauty' else 'none'
+
+
 def report(root, rec):
     name = rec['binary']
     dest = root/name
@@ -168,11 +180,14 @@ def report(root, rec):
             for v in expected.values(): v['denoise'] = label=='pilot-beauty'
             if (directory/'revision.txt').read_text().strip()!=rec['revision']:
                 raise ValueError(f'Pilot SHA mismatch in {directory}')
-            denoiser = 'oidn-quality-metal' if label=='pilot-beauty' else 'none'
+            denoiser = dark_mode(rec, label)
             for key,frame in check_run(directory,expected,denoiser).items():
                 tiles.append(dict(run=label,case=key,**tile_error(frame,point_sum(expected[key]))))
             cfg = json.loads((directory/'settings.json').read_text())
-            if not all(cfg.get('NB_'+k)==v for k,v in (t.split('=') for t in PILOT.split())):
+            cfg.pop('NB_BENCH_LOCK', None)
+            flags = {'NB_RENDER_CORE':'1','NB_WAVEFRONT':'1'}
+            flags.update({'NB_'+k:v for k,v in (t.split('=') for t in PILOT.split())})
+            if cfg != flags:
                 raise ValueError(f'Changed pilot flags in {directory}')
             values = [r for r in metrics(directory) if r['check'].endswith('_channel')]
             if len(values)!=6: raise ValueError('Expected six matched-luminance probes')
@@ -222,8 +237,12 @@ def main():
     ap.add_argument('--blender',default='/Applications/Blender.app/Contents/MacOS/Blender')
     ap.add_argument('--mirror',action='store_true',help='Test the renderer-caustics sharp+delta mirror specialization separately')
     ap.add_argument('--dark',action='store_true',help='Also run the core pilot raw and denoised stress checks')
+    ap.add_argument('--dark-denoiser', choices=DARK_MODES,
+                    help='Require the named quality backend for --dark (default oidn-quality-metal)')
     ap.add_argument('--score',action='store_true',help='Read results from --out without compiling or rendering')
     args = ap.parse_args()
+    if args.dark_denoiser and (not args.dark or args.all or args.score):
+        ap.error('--dark-denoiser requires an explicit --dark measurement without --all or --score')
     dest = (START/args.out).resolve()
     manifest = dest/'manifest.json'
     if not __debug__:
@@ -243,6 +262,7 @@ def main():
                                ref+'^{commit}'],text=True).strip()
         records.append(dict(ref=ref,revision=sha,binary=f'probe-{i}-{sha[:12]}',profiles=profiles,
                             dark=args.dark and (not args.all or ref.endswith('/renderer-core')),
+                            dark_denoiser=args.dark_denoiser or DARK_MODES[0],
                             mirror=args.mirror and (not args.all or ref.endswith('/renderer-caustics'))))
     manifest.write_text(json.dumps(records,indent=2))
     # Never share an extraction directory between builds. Guard the shared

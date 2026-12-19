@@ -125,19 +125,22 @@ With no argument it builds the current core-compatible HEAD in `.audit`, runs th
 
 ```sh
 D=.audit/port-01
-python3 bench/physics/accept.py --out "$D" --profile both --ref origin/audit/port-video-denoise
+python3 bench/physics/accept.py --out "$D" --profile both --dark --ref origin/audit/port-video-denoise
 python3 bench/physics/convergence.py --out "$D" --spp 16384
-python3 bench/physics/port_check.py --out "$D" --high "$D"
+python3 bench/physics/port_check.py --out "$D" --high "$D" --require-dark
 
 python3 bench/physics/accept.py --out .audit/new-01 --profile both \
     --ref origin/explore/first-frame --ref origin/explore/renderer-integrated \
     --ref origin/explore/material-nodes --ref origin/explore/huge-scenes
 ```
 
-`port_check.py` 单独核对物理参考 45 项、6 个微光源检查、9 项配对能量及产品档基础修复、负数、非有限、钳制路径和配对均值。传入 `--high` 时另外要求物理档七个原预算空间检查和两个 16384 spp 折射复测。只要原预算空间误差或产品档有一项未过，`accept.py` 的完整判定仍为失败。`convergence.py` 默认复核原清单中的全部档位，移植回归仅从中读取物理档。完整数据与回归结果应同时发布。各线在自身工作树可以独立运行以下 Rust 检查。
+使用 `--dark` 时，暗部原始与降噪结果也必须通过。`--require-dark` 会拒收缺这个探针的记录。默认严格要求 `oidn-quality-metal`。针对原生仅有 `oidn-quality` 标签的旧版视频 10x，在独立目录里执行 `accept.py --dark --dark-denoiser oidn-quality`，其他参数同上。指定的标签写入清单，重新评分时不能自动放宽。此项只验暗部均值与跳变，不能证明分支支持内核的全部停采选项。
+
+`port_check.py` 单独核对物理参考 45 项、6 个微光源检查、9 项配对能量及产品档基础修复、负数、非有限、钳制路径和配对均值。传入 `--high` 时另外要求物理档七个原预算空间检查和两个 16384 spp 折射复测。只要原预算空间误差或产品档有一项未过，`accept.py` 的完整判定仍为失败。`convergence.py` 默认复核原清单中的全部档位，移植回归仅从中读取物理档。完整数据与回归结果应同时发布。各线在自身工作树可以独立运行以下 Rust 检查。共享 Mac 上以审查脚本目录的 `lock.sh` 保护会使用 GPU 的测试。
 
 ```sh
-cargo test --locked -p neoblender-render --lib
-NB_PHYSICS_REFERENCE=1 cargo test --locked -p neoblender-render --lib physics_ -- --include-ignored
-cargo test --locked -p neoblender-render --lib mean_check
+LOCK_SH="$AUDIT/bench/physics/lock.sh"
+sh "$LOCK_SH" cargo test --locked -p neoblender-render --lib
+NB_PHYSICS_REFERENCE=1 sh "$LOCK_SH" cargo test --locked -p neoblender-render --lib physics_ -- --include-ignored
+sh "$LOCK_SH" cargo test --locked -p neoblender-render --lib mean_check
 ```
