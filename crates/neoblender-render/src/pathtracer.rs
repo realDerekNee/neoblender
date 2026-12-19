@@ -3381,6 +3381,33 @@ fn apply_still_look(
     (img, stats)
 }
 
+// Both the lens displacement and the focus plane live in the same coordinates as the mesh.
+fn lens_in_scene_units(cam: &neoblender_ir::Camera, units: neoblender_ir::Units, distance: f64) -> (f32, f32) {
+    match cam.dof_fstop {
+        Some(fs) if fs > 0.0 => {
+            let metres_per_unit = units.to_meters_scale();
+            let focal = (cam.lens_mm * 0.001).max(1e-3) / metres_per_unit;
+            let focus = cam.dof_focus_dist.unwrap_or(distance).max(0.05 / metres_per_unit);
+            ((0.5 * focal / fs.max(0.1)) as f32, focus as f32)
+        }
+        _ => (0.0, 1.0),
+    }
+}
+
+#[test]
+fn physics_lens_scale_is_invariant() {
+    use neoblender_ir::{Camera, Units};
+    let mut cam = Camera { lens_mm: 100., dof_fstop: Some(2.), ..Default::default() };
+    for units in [Units::Meters, Units::Millimeters, Units::Centimeters, Units::Feet, Units::Inches] {
+        let m = units.to_meters_scale() as f32;
+        let (r, f) = lens_in_scene_units(&cam, units, 2. / units.to_meters_scale());
+        assert!((r * m - 0.025).abs() < 1e-6);
+        assert!((f * m - 2.).abs() < 1e-6);
+    }
+    cam.dof_fstop = None;
+    assert_eq!(lens_in_scene_units(&cam, Units::Millimeters, 1000.), (0., 1.));
+}
+
 fn prepare_still(
     scene: &Scene,
     frame: &EvaluatedFrame,
@@ -3457,14 +3484,7 @@ fn prepare_still(
     let fwd_f = [forward.x as f32, forward.y as f32, forward.z as f32];
     let right_f = [right.x as f32, right.y as f32, right.z as f32];
     let up_f = [cam_up.x as f32, cam_up.y as f32, cam_up.z as f32];
-    let (aperture, focus) = match cam.dof_fstop {
-        Some(fs) if fs > 0.0 => {
-            let focal_m = (cam.lens_mm * 0.001).max(1e-3) as f32;
-            let fd = cam.dof_focus_dist.unwrap_or_else(|| (target - eye).length()).max(0.05) as f32;
-            (0.5 * focal_m / (fs as f32).max(0.1), fd)
-        }
-        _ => (0.0, 1.0),
-    };
+    let (aperture, focus) = lens_in_scene_units(&cam, scene.units, (target - eye).length());
 
     // Camera-ray additions after the denoiser (crate::haze): haze / fog and the sky's sun disc.
     let post_rays = crate::haze::CameraRays {
@@ -4957,14 +4977,7 @@ fn resolve_gpu_camera(scene: &Scene, frame: &EvaluatedFrame, aspect: f64) -> (cr
         half_w,
         half_h,
     };
-    let (aperture, focus) = match cam.dof_fstop {
-        Some(fs) if fs > 0.0 => {
-            let focal_m = (cam.lens_mm * 0.001).max(1e-3) as f32;
-            let fd = cam.dof_focus_dist.unwrap_or_else(|| (target - eye).length()).max(0.05) as f32;
-            (0.5 * focal_m / (fs as f32).max(0.1), fd)
-        }
-        _ => (0.0, 1.0),
-    };
+    let (aperture, focus) = lens_in_scene_units(&cam, scene.units, (target - eye).length());
     (cf, aperture, focus)
 }
 
