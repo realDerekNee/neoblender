@@ -43,8 +43,14 @@ def events(start, end, *, reader=subprocess.check_output):
     return sorted(times)
 
 
-def intervals(folder):
-    for path in sorted(folder.glob("*.log")):
+def intervals(folder, receipts_only=False):
+    # Archived queues may have stopped before obtaining a lease for a job.
+    # Iterate over actual receipts in this mode. Still require a valid log,
+    # lease and receipt timestamp for every measurement we publish.
+    logs = folder.glob("*.log")
+    if receipts_only:
+        logs = (receipt.with_suffix(".log") for receipt in folder.glob("*.jsonl"))
+    for path in sorted(logs):
         if path.stem.endswith("_cyclecontrol"):
             receipt = folder / "cycles_check" / (path.stem.removesuffix("_cyclecontrol") + ".json")
         else:
@@ -77,8 +83,8 @@ def measured_ranges(windows):
     yield start, end
 
 
-def audit(folder, *, reader=subprocess.check_output):
-    windows = list(intervals(folder))
+def audit(folder, *, reader=subprocess.check_output, receipts_only=False):
+    windows = list(intervals(folder, receipts_only))
     times = {event for a, b in measured_ranges(windows) for event in events(a, b, reader=reader)}
     collisions = []
     with (folder / "recoveries.csv").open("w", newline="") as output:
@@ -96,8 +102,9 @@ def audit(folder, *, reader=subprocess.check_output):
 if __name__ == "__main__":
     root = Path(sys.argv[1]).resolve()
     found = []
-    for stage in sys.argv[2:]:
+    receipts = sys.argv[2:3] == ["--receipts-only"]
+    for stage in sys.argv[3 if receipts else 2:]:
         assert stage.startswith("round") and stage[5:].isdecimal()
-        found.extend(audit(root / stage))
+        found.extend(audit(root / stage, receipts_only=receipts))
     if found:
         raise SystemExit("Exclude and rerun the affected groups")

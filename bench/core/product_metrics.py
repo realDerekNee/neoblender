@@ -64,7 +64,7 @@ def audit(d):
     csvout(d / "leases.csv", leases)
 
 
-def profile(d):
+def profile(d, *, raw_only=False):
     out = []
     rect = d.name == "round39"
     vector = d.name == "round50"
@@ -98,21 +98,22 @@ def profile(d):
             if name == variants[0]:
                 other = img
             delta = abs(img - other) * 255
-            if rect or vector:
-                other_dir = "round49" if vector else "round38"
-                folder = d if name == variants[1] else d.parent / other_dir
-                full = np.stack(
-                    [
-                        pixels(
-                            records(folder / f"{scene}_shared{seed}.jsonl")[0]["png"]
-                        )
-                        for seed in new["seeds"]
-                    ]
-                )
-            else:
-                full = pixels(records(d / f"{scene}_{name}.jsonl")[0]["png"])
-            if name == variants[0]:
-                baseline = full
+            if not raw_only:
+                if rect or vector:
+                    other_dir = "round49" if vector else "round38"
+                    folder = d if name == variants[1] else d.parent / other_dir
+                    full = np.stack(
+                        [
+                            pixels(
+                                records(folder / f"{scene}_shared{seed}.jsonl")[0]["png"]
+                            )
+                            for seed in new["seeds"]
+                        ]
+                    )
+                else:
+                    full = pixels(records(d / f"{scene}_{name}.jsonl")[0]["png"])
+                if name == variants[0]:
+                    baseline = full
             out.append(
                 {
                     "scene": scene,
@@ -124,8 +125,8 @@ def profile(d):
                     "shadow_ms": h,
                     "raw_changed_px": int((delta.max(-1) > 0).sum()),
                     "raw_max": round(delta.max()),
-                    "final_changed_px": int((abs(full - baseline).max(-1) > 0).sum()),
-                    "final_max": round(abs(full - baseline).max() * 255),
+                    "final_changed_px": "" if raw_only else int((abs(full - baseline).max(-1) > 0).sum()),
+                    "final_max": "" if raw_only else round(abs(full - baseline).max() * 255),
                 }
             )
     csvout(d / "shading.csv", out)

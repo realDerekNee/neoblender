@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from mac_fault_windows import audit, events, measured_ranges
+from mac_fault_windows import audit, events, intervals, measured_ranges
 
 
 class RecoveryTest(unittest.TestCase):
@@ -31,6 +31,17 @@ class RecoveryTest(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             list(measured_ranges([]))
+
+    def test_stopped_queue_still_requires_a_log_for_every_receipt(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            path = Path(tmp)
+            (path / "pending.log").write_text("waiting")
+            with self.assertRaises(ValueError):
+                list(intervals(path))
+            self.assertEqual(list(intervals(path, receipts_only=True)), [])
+            (path / "finished.jsonl").touch()
+            with self.assertRaises(FileNotFoundError):
+                list(intervals(path, receipts_only=True))
 
     def test_only_last_lease_counts_and_end_is_inclusive(self):
         stamp = "2026-12-19"

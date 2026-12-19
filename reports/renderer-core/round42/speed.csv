@@ -1,0 +1,2 @@
+scene,engine,setting,spp,ms,trace_ms,denoise_ms,denoiser,psnr,ssim,edge_db,outliers,seed,classic_ms,cycles_ms,cycles_psnr,cycles_ssim,cycles_edge_db,cycles_outliers
+phone_dark,prototype,shared1337,160,110.622,73.164,32.058,oidn-quality-metal,49.56709,0.998474,40.09436,142,1337,484.625,1399.522,50.42029,0.9986574,40.90345,65
