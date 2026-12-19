@@ -634,15 +634,13 @@ impl Material {
                 clearcoat_roughness: 0.35,
                 ..base
             },
-            // Frosted white (opal) bottle glass, as skincare bottles: milky, part of the light passes through softly
-            // so edges and thin parts glow; a light satin sheen. `matte_glass` is the opaque phone back.
+            // Frosted (acid-etched) bottle glass, as skincare bottles: all light passes through a rough surface, so
+            // the glass reads milky and translucent, edges and thin parts glow. `matte_glass` is the opaque phone back.
             "opal_glass" => Self {
-                base_color: [0.93, 0.93, 0.92],
-                roughness: 0.4,
+                base_color: [0.88, 0.88, 0.87],
+                roughness: 0.32,
                 ior: 1.5,
-                transmission: 0.35,
-                clearcoat: 0.2,
-                clearcoat_roughness: 0.3,
+                transmission: 1.0,
                 ..base
             },
             // Glossy black glass (a screen that is off, piano black): almost no diffuse, a perfect coat.

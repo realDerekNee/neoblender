@@ -202,6 +202,15 @@ pub fn presets() -> &'static [ShotPreset] {
         OVER,
         SIDE,
     ];
+    const PACKSHOT: &[ShotLight] = &[
+        // E-commerce packshot: a small key far up on one side draws a clean, defined shadow across the white floor;
+        // a big soft fill from the camera keeps the shadow side readable; a top light lifts the sweep to white.
+        light("key", -50.0, 48.0, 6.0, (0.7, 0.7), 0.0),
+        light("fill", 12.0, 12.0, 5.0, (6.0, 4.0), -1.0),
+        light("top", 0.0, 84.0, 4.0, (5.0, 4.0), -1.2),
+        OVER,
+        SIDE,
+    ];
     const CINEMATIC: &[ShotLight] = &[
         warm(light("key", 55.0, 30.0, 4.5, (1.2, 1.2), 0.0), 3400.0),
         warm(light("rim", -150.0, 30.0, 3.6, (0.6, 3.5), 1.0), 9000.0),
@@ -280,6 +289,34 @@ pub fn presets() -> &'static [ShotPreset] {
                 env_color: [1.0, 1.0, 1.0],
                 view: "neutral",
                 exposure: 0.0,
+                bloom: 0.0,
+                look: NO_LOOK,
+            },
+            ShotPreset {
+                name: "packshot",
+                summary: "catalogue packshot: pure white sweep, one clean directional shadow, true colour, 85 mm",
+                // Straight on, a little above: a catalogue shows the front (and its label) square to the camera.
+                angle: (0.0, 5.0),
+                lens_mm: 85.0,
+                fill: 0.72,
+                dof_blur_px: 0.0,
+                backdrop: Backdrop::Cyc,
+                backdrop_color: [0.92, 0.92, 0.92],
+                backdrop_roughness: 1.0,
+                backdrop_coat: 0.0,
+                backdrop_ior: 1.0,
+                frame_below: 0.0,
+                wall_dist: 4.0,
+                floor_drop: 0.0,
+                key_irradiance: 3.0,
+                lights: PACKSHOT,
+                // A white world from the open front evens the wall out with the floor.
+                env: EnvPreset::Solid,
+                env_strength: 0.5,
+                env_color: [1.0, 1.0, 1.0],
+                // Standard sRGB so the lit sweep clips to pure white while the subject stays just below it.
+                view: "standard",
+                exposure: -0.45,
                 bloom: 0.0,
                 look: NO_LOOK,
             },
@@ -397,6 +434,7 @@ pub fn preset(name: &str) -> Option<&'static ShotPreset> {
     let n = match n.as_str() {
         "dark" | "hero" | "apple_dark" | "product_dark" => "hero_dark",
         "light" | "white" | "apple_light" | "product_light" => "hero_light",
+        "pack" | "pack_shot" | "catalog" | "catalogue" | "ecommerce" | "white_packshot" => "packshot",
         "float" | "floating" => "float_light",
         "glass" => "glass_dark",
         "cinema" | "film" | "moody" => "cinematic",
@@ -874,7 +912,8 @@ pub fn resolve_shot(scene: &Scene, ev: &EvaluatedFrame, spec: &ShotSpec) -> Resu
                 // White on white loses the subject: a pale subject on a light set gets a light grey sweep instead
                 // (what a product photographer does), so its shading reads against the background.
                 let bc = p.backdrop_color;
-                if luminance(bc) > 0.5 && subject_albedo(scene, &spec.subject, ev) > 0.55 {
+                // (Not on a packshot: its sweep is lit past white on purpose, so a white subject still reads.)
+                if p.name != "packshot" && luminance(bc) > 0.5 && subject_albedo(scene, &spec.subject, ev) > 0.55 {
                     [0.6, 0.605, 0.615]
                 } else {
                     bc

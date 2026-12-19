@@ -7,5 +7,7 @@ edition.workspace = true
 neoblender-ir = { path = "../neoblender-ir" }
 neoblender-kernel = { path = "../neoblender-kernel" }
 neoblender-export = { path = "../neoblender-export" }
+# SVG pictures for material(image=...): watch faces, labels (text with system fonts).
+resvg = "0.51"
 serde.workspace = true
 serde_json.workspace = true

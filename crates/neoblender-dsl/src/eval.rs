@@ -5,6 +5,7 @@ use neoblender_kernel::*;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
+mod images;
 mod placement;
 mod resources;
 mod shot;
@@ -3439,7 +3440,18 @@ impl SceneSession {
                     part.support = None;
                 }
             }
-            "mat" | "material" => part.material_id = self.material_binding(&a, true)?,
+            "mat" | "material" => {
+                part.material_id = self.material_binding(&a, true)?;
+                // A picture on the part (image=): UVs from the part's shape, unless a named textured material comes
+                // back onto a mesh that already has them.
+                let textured = self.scene.materials.get(&part.material_id).is_some_and(|m| {
+                    m.maps.as_ref().is_some_and(|mp| mp.base_color.is_some() || mp.emissive.is_some())
+                });
+                if a.kw.contains_key("image") || (textured && part.mesh.uvs.len() != part.mesh.positions.len()) {
+                    let mode = a.str_or(99, "project", "auto")?;
+                    images::project_uvs(&mut part.mesh, &mode)?;
+                }
+            }
             "attach" => {
                 let spec = a.str_or(0, "bone", "")?;
                 let (rig_id, bone_name) = if let Some((r, b)) = spec.split_once('.') {
