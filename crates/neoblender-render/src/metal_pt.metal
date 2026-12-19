@@ -2333,6 +2333,12 @@ inline float vol_eq_pdf(float3 o, float3 d, float t_geo, float3 lp, float t) {
     return big_d / (dt * dist_sq);
 }
 
+// A zero-extinction component passes even at infinite distance.
+inline float3 fog_transmittance(float3 sigma, float distance) {
+    if (isfinite(distance)) return exp(-sigma * distance);
+    return select(float3(0.f), float3(1.f), sigma == 0.f);
+}
+
 inline bool sample_vol_distance(thread const Ctx &c, float3 o, float3 d, float t_geo, float u0, float u1,
                                 thread float &out_t, thread float3 &out_w) {
     constant Params &P = *c.P;
@@ -2466,8 +2472,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     }
                 }
             }
-            if (!isfinite(t_geo)) return false;
-            float3 tr_geo = exp(-sigma_t * t_geo);
+            float3 tr_geo = fog_transmittance(sigma_t, t_geo);
             if (maxc(tr_geo) <= 1e-8f) return false;
             st.tp *= tr_geo;
         }
@@ -2602,7 +2607,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 if (!is_zero(fe.xyz)) {
                     float3 so = offset_ray(p, dot(ng, ls.dir) >= 0.0f ? ng : -ng);
                     float tmax = isfinite(ls.dist) ? ls.dist * (1.0f - 1e-4f) : INFINITY;
-                    float3 tr_med = has_vol ? (isfinite(ls.dist) ? exp(-sigma_t * ls.dist) : float3(0.0f)) : float3(1.0f);
+                    float3 tr_med = has_vol ? fog_transmittance(sigma_t, ls.dist) : float3(1.0f);
                     if (maxc(tr_med) > 1e-6f) {
                         float vis = shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri, MAX_TRANSPARENT-st.n_transp);
                         if (vis > 0.0f) {
@@ -4884,8 +4889,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                         }
                     }
                 }
-                if (!isfinite(t_geo)) break;
-                float3 tr_geo = exp(-sigma_t * t_geo);
+                float3 tr_geo = fog_transmittance(sigma_t, t_geo);
                 if (maxc(tr_geo) <= 1e-8f) break;
                 tp *= tr_geo;
             }
@@ -5030,7 +5034,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                 if (ls.pdf > 0.0f && !is_zero(ls.le)) {
                     float4 fe = eval_closure(cl, wi, ls.dir);
                     if (!is_zero(fe.xyz)) {
-                        float3 tr_med = has_vol ? (isfinite(ls.dist) ? exp(-sigma_t * ls.dist) : float3(0.0f)) : float3(1.0f);
+                        float3 tr_med = has_vol ? fog_transmittance(sigma_t, ls.dist) : float3(1.0f);
                         if (maxc(tr_med) > 1e-6f) {
                             float w = ls.mis && !direct_only ? power_heuristic(ls.pdf, fe.w) : 1.0f;
                             float3 contrib = tp * tr_med * fe.xyz * ls.le * (w / ls.pdf);

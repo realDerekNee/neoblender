@@ -2284,6 +2284,23 @@ fn vol_eq_pdf(o: [f32; 3], d: [f32; 3], t_geo: f32, lp: [f32; 3], t: f32) -> f32
     big_d / (dt * dist_sq)
 }
 
+// Beer-Lambert at infinity is a channel-wise limit. Avoid 0 * infinity.
+#[inline]
+fn fog_transmittance(sigma: [f32; 3], distance: f32) -> [f32; 3] {
+    if distance.is_finite() {
+        sigma.map(|s| (-s * distance).exp())
+    } else {
+        sigma.map(|s| if s == 0.0 { 1.0 } else { 0.0 })
+    }
+}
+
+#[test]
+fn physics_fog_infinite_clear_channel() {
+    let sigma = [0., 0.5, 1.];
+    assert_eq!(fog_transmittance(sigma, f32::INFINITY), [1., 0., 0.]);
+    assert_eq!(fog_transmittance(sigma, 2.), [1., (-1.0f32).exp(), (-2.0f32).exp()]);
+}
+
 /// Sample a single-scattering distance along `(o, d)` in `[0, t_geo]` using a 50/50 mixture of
 /// truncated exponential and equiangular sampling toward finite analytic lights.
 /// Cycles `ShaderNodeVolumeScatter` has `sigma_s = sigma_t = fog_color * fog_density` (RGB).
@@ -3016,14 +3033,7 @@ fn trace_path<const SPLIT: bool>(
                     }
                 }
             }
-            if !t_geo.is_finite() {
-                break;
-            }
-            let tr_geo = [
-                (-sigma_t[0] * t_geo).exp(),
-                (-sigma_t[1] * t_geo).exp(),
-                (-sigma_t[2] * t_geo).exp(),
-            ];
+            let tr_geo = fog_transmittance(sigma_t, t_geo);
             if maxc(tr_geo) <= 1e-8 {
                 break;
             }
@@ -3315,19 +3325,7 @@ fn trace_path<const SPLIT: bool>(
                     };
                     // Start at `p` (un-offset): `bvh4::transmittance` skips `h.tri` and uses tmin=-1e-6 for
                     // transparent surfaces (catching coplanar glass resting on opaque geometry) and tmin=1e-5 for opaque.
-                    let tr_med = if has_vol {
-                        if ls.dist.is_finite() {
-                            [
-                                (-sigma_t[0] * ls.dist).exp(),
-                                (-sigma_t[1] * ls.dist).exp(),
-                                (-sigma_t[2] * ls.dist).exp(),
-                            ]
-                        } else {
-                            [0.0; 3]
-                        }
-                    } else {
-                        [1.0; 3]
-                    };
+                    let tr_med = if has_vol { fog_transmittance(sigma_t, ls.dist) } else { [1.; 3] };
                     if maxc(tr_med) > 1e-6 {
                         let vis = shadow(
                             ctx.bvh4(),
