@@ -22,7 +22,7 @@ use crate::envmap::{build_alias_table, AliasEntry, EnvMap};
 use crate::image::ImageBuffer;
 use crate::microfacet::{
     energy_multiplier, f0_from_ior, fresnel_dielectric, fresnel_dielectric_fss, ggx_alpha, ggx_d_aniso, ggx_d_at,
-    ggx_lambda, ggx_lambda_aniso, glass_energy_multiplier, sample_vndf, sample_vndf_aniso, tables,
+    ggx_lambda, ggx_lambda_aniso, sample_vndf, sample_vndf_aniso, tables,
 };
 use crate::sampler::Sampler;
 use crate::textures::{LoadedMaps, Surface};
@@ -1547,11 +1547,8 @@ fn build_closure(
             tint_t = mul(tint_t, m.nominal_transmittance());
         }
         let eta = if backfacing { 1.0 / ior } else { ior };
-        let em = if physics_reference() || eta == 1.0 {
-            [1.; 3]
-        } else {
-            glass_energy_multiplier(alpha0, mu, eta, tint_t)
-        };
+        // The P6 reciprocal residual is paid in compensated_lobe. An extra
+        // incident-only multiplier here would double count it on the default path.
         let refl = lerp(f0_from_ior(ior), 1.0, t.s_ior(alpha0, mu, ior.max(1.0 / ior)));
         let alb = refl + (1.0 - refl) * avg(tint_t);
         c.push(Lobe {
@@ -1562,7 +1559,7 @@ fn build_closure(
             eta,
             f0: [f0_from_ior(ior); 3],
             tint_t,
-            weight: mul(tw, em),
+            weight: tw,
             sw: avg(tw) * alb,
             albedo: scale(tw, alb),
             aniso: None,
@@ -1804,7 +1801,7 @@ fn residual_energy(l: &Lobe, mu: f32) -> (f32, f32) {
 
 fn compensated_lobe(c: &Closure, l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bool) -> ([f32; 3], f32) {
     let (mut f, mut pdf) = eval_lobe(l, wi, wo, trans);
-    if !physics_reference() { return (f, pdf); }
+    if !physics_reference() && l.kind != LobeKind::Glass { return (f, pdf); }
     let (di, da) = residual_energy(l, dot(l.n, wi).max(0.));
     // Mixture probability identical to sample_closure. On transmission
     // only the VNDF part has support. For glass the loss is returned as
@@ -1825,7 +1822,8 @@ fn compensated_lobe(c: &Closure, l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bo
         let ms = color.map(|x| multi_tint(x, 1. - da));
         f = add(f, scale(mul(l.weight, ms), factor));
     }
-    (scale(f, exit_layer(c, l.kind, wo)), pdf)
+    if physics_reference() { f = scale(f, exit_layer(c, l.kind, wo)); }
+    (f, pdf)
 }
 
 /// Full closure evaluation with one-sample MIS over lobes.
@@ -1973,7 +1971,7 @@ fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32; 4], guide: Option<(&LightS
         None => make_frame(l.n),
     };
     let mut u = u;
-    let prob = if physics_reference() {
+    let prob = if physics_reference() || l.kind == LobeKind::Glass {
         residual_energy(l, dot(l.n, wi).max(0.)).0.min(0.9)
     } else { 0. };
     let (wo, label) = match l.kind {

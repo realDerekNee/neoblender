@@ -57,20 +57,23 @@ __attribute__((always_inline)) inline NodePoint project_point(thread const Scene
     q.view=q.p-b.cam[0].xyz;
     q.view=float3(dot(q.view,b.cam[2].xyz),dot(q.view,b.cam[3].xyz),dot(q.view,b.cam[1].xyz));
     if(h.type==intersection_type::curve){
-        uint strand=h.primitive_id/(mesh.stride-1u);
-        uint k=mesh.base+h.primitive_id+strand;
+        uint strand=h.primitive_id/(mesh.stride-3u);
+        uint k=mesh.base+h.primitive_id+3u*strand+1u;
         float4 a=b.points[k],c=b.points[k+1];
         float t=h.curve_parameter;
-        float3 tangent=safe_normalize(c.xyz-a.xyz);
+        float4 va=.5f*(c-b.points[k-1]),vb=.5f*(b.points[k+2]-a);
+        float4 m=3.f*(c-a)-2.f*va-vb,u=2.f*(a-c)+va+vb;
+        float4 point=a+t*(va+t*(m+t*u));
+        float3 tangent=safe_normalize(va.xyz+t*(2.f*m.xyz+3.f*t*u.xyz));
         q.fiberTangent=tangent;q.axis=tangent;
         q.n=q.ng=q.local_n=safe_normalize(q.wi-dot(tangent,q.wi)*tangent);
-        q.localPosition=mix(a.xyz,c.xyz,t);
+        q.localPosition=point.xyz;
         q.p=q.localPosition;
         q.b=cross(q.n,tangent);q.t=tangent;
         float4 root=b.roots[2u*(mesh.channel+strand)];
         q.uv=root.xy;
         q.strandColor=b.roots[2u*(mesh.channel+strand)+1u];
-        q.strand=float4(mix(b.arcs[k],b.arcs[k+1],t),root.z,2.f*mix(a.w,c.w,t),to_unit(hash_u32(uint(root.w))));
+        q.strand=float4(mix(b.arcs[k],b.arcs[k+1],t),root.z,max(0.f,2.f*point.w),to_unit(hash_u32(uint(root.w))));
         return q;
     }
     float3x3 model=float3x3(float3(inst.x),float3(inst.y),float3(inst.z));
@@ -258,11 +261,7 @@ inline float4 visible_bsdf(thread const Closure &cl,float3 wi,float3 wo,uint mas
     for(uint i=0;i<cl.n;i++){
         auto l=cl.lobes[i];
         uint channel=trans?8u:(l.kind==K_DIFFUSE?2u:4u);
-#if NB_REF
         float4 val=compensated_lobe(cl,l,wi,wo,trans);
-#else
-        float4 val=eval_lobe(l,wi,wo,trans);
-#endif
         if(channel&mask)result.xyz+=val.xyz;
         result.w+=val.w*l.sw;
     }

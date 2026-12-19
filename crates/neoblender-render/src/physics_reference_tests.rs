@@ -134,3 +134,33 @@ fn physics_furnace_sample_measure() {
     }
     assert!(worst <= 0.01, "worst normalized furnace error {worst}");
 }
+
+#[test]
+fn rough_glass_reciprocity_without_a_profile_override() {
+    // The default renderer also needs the reciprocal residual. The audit
+    // reference mode alone masked a directional multiplier in this branch.
+    for roughness in [0.24, 0.59, 0.93] {
+        let m = Material {
+            base_color: [0.17, 0.51, 0.96],
+            ior: 1.47,
+            roughness,
+            transmission: 1.,
+            ..Default::default()
+        };
+        for a in [0.07, 0.26, 0.60, 0.99] {
+            let wi = direction(a, 0.22);
+            for b in [0.1, 0.3, 0.83, 1.] {
+                for phi in [0.39, 2.27, 3.07] {
+                    let wo = direction(b, phi);
+                    let f = eval_closure(&closure(&m, wi), wi, wo).0;
+                    let g = eval_closure(&closure(&m, wo), wo, wi).0;
+                    for (x, y) in f.into_iter().zip(g) {
+                        let (x, y) = (x / b, y / a);
+                        assert!(x >= 0. && y >= 0.);
+                        assert!(2. * (x - y).abs() <= 0.001 * (x + y).max(1e-8), "{x} against {y}");
+                    }
+                }
+            }
+        }
+    }
+}

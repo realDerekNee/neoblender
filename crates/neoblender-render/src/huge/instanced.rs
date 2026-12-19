@@ -7,6 +7,7 @@ use std::io::Write;
 
 #[derive(Deserialize)]
 struct Spec {
+    basis: String,
     width: u32,
     height: u32,
     camera: [[f32; 4]; 10],
@@ -69,7 +70,8 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
     let queue = d.newCommandQueue().ok_or("queue")?;
     let (w, h) = (spec.width, spec.height);
     let c = &spec.stats;
-    if w == 0
+    if spec.basis != "catmull_rom"
+        || w == 0
         || h == 0
         || u64::from(w) * u64::from(h) > 10000000
         || spec.assets.is_empty()
@@ -183,7 +185,7 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
         if count == 0
             || nch > 8
             || if stride > 0 {
-                stride < 2
+                stride < 4
                     || base + stride * count > c.points as u64
                     || s.channel as u64 + count > c.strands as u64
                     || !matches!(attrs, 0)
@@ -206,11 +208,11 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
             s.mat as u32,
         ]);
         if stride > 0 {
-            if index.len() as u64 + (stride - 1) * count > 44000000 {
+            if index.len() as u64 + (stride - 3) * count > 44000000 {
                 return Err("hair index budget".into());
             }
             for i in 0..s.count {
-                index.extend((0..s.stride - 1).map(|j| i * s.stride + j));
+                index.extend((0..s.stride - 3).map(|j| i * s.stride + j));
             }
         }
     }
@@ -277,14 +279,14 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
         } else {
             let curve = MTLAccelerationStructureCurveGeometryDescriptor::descriptor();
             curve.setCurveType(MTLCurveType::Flat);
-            curve.setCurveBasis(MTLCurveBasis::Linear);
+            curve.setCurveBasis(MTLCurveBasis::CatmullRom);
             curve.setCurveEndCaps(MTLCurveEndCaps::None);
             curve.setIndexType(MTLIndexType::UInt32);
             curve.setControlPointFormat(MTLAttributeFormat::Float3);
             curve.setRadiusFormat(MTLAttributeFormat::Float);
             unsafe {
-                curve.setSegmentControlPointCount(2);
-                curve.setSegmentCount((s.count * (s.stride - 1)) as usize);
+                curve.setSegmentControlPointCount(4);
+                curve.setSegmentCount((s.count * (s.stride - 3)) as usize);
                 curve.setControlPointCount((s.count * s.stride) as usize);
                 curve.setControlPointBuffer(Some(&points));
                 curve.setControlPointBufferOffset(s.base as usize * 16);
@@ -337,6 +339,7 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
     eprintln!("BVH complete at {ready:.1} ms");
     let mut times = vec![];
     let mut gpu = vec![];
+    let mut handoff = vec![];
     for i in 0..runs {
         let begin = Instant::now();
         let mut busy = 0.;
@@ -348,7 +351,7 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
                 for b in &blas {
                     enc.useResource_usage(ProtocolObject::from_ref(&**b), MTLResourceUsage::Read);
                 }
-                let params = [w, h, sample, spp, seed + i * 41, nlights, 0, 0];
+                let params = [w, h, sample, spp, seed, nlights, 0, 0];
                 unsafe {
                     enc.setAccelerationStructure_atBufferIndex(Some(&top), 0);
                     enc.setBytes_length_atIndex(NonNull::from(&params).cast(), 32, 1);
@@ -395,13 +398,15 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
         }
         times.push(begin.elapsed().as_secs_f64() * 1e3);
         gpu.push(busy);
+        let write_start = Instant::now();
         let pixels = unsafe { std::slice::from_raw_parts(film.contents().as_ptr().cast::<u8>(), output_size) };
         validate_positions(pixels)?;
         File::create(dir.join(format!("{tag}-{i}.film")))
             .and_then(|mut f| f.write_all(pixels))
             .map_err(|e| e.to_string())?;
+        handoff.push(write_start.elapsed().as_secs_f64() * 1e3);
     }
     Ok(
-        json!({"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs}),
+        json!({"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs}),
     )
 }

@@ -242,7 +242,8 @@ def paths(o, ps):
     mat = o.material_slots[s.material - 1].material
     m = bind(mat, np.zeros(3), np.ones(3), o)
     step = (1 << s.render_step) + 1
-    if n * step + stats["points"] > 44000000:
+    stride = step + 2  # Endpoint padding for cubic Catmull-Rom segments.
+    if n * stride + stats["points"] > 44000000:
         raise ValueError("curve allocation budget")
     print("HAIR", o.name, s.name, parents, n, step, flush=True)
     total = 0
@@ -328,12 +329,18 @@ def paths(o, ps):
                         ]
                     elif begin == first:
                         warnings.append([o.name, "missing strand color", name])
-        root[good].tofile(roots)
-        np.concatenate([coords, radius[:, :, None]], axis=-1)[good].astype(
+        # Preserve the original strand indices, including empty cache paths.
+        # Give zero-length paths zero projected width.
+        radius[~good] = 0.0
+        root.tofile(roots)
+        knots = np.concatenate([coords, radius[:, :, None]], axis=-1).astype(
             "<f4", copy=False
-        ).tofile(points)
-        norm[good].astype("<f4", copy=False).tofile(intercept)
-        total += int(good.sum())
+        )
+        np.pad(knots, ((0, 0), (1, 1), (0, 0)), mode="edge").tofile(points)
+        np.pad(norm, ((0, 0), (1, 1)), mode="edge").astype("<f4", copy=False).tofile(
+            intercept
+        )
+        total += ni
     if total:
         index = len(assets)
         assets.append(
@@ -342,13 +349,13 @@ def paths(o, ps):
                 mat=len(materials) - 1,
                 base=stats["points"],
                 count=total,
-                stride=step,
+                stride=stride,
                 channel=stats["strands"],
             )
         )
         place([index], np.eye(4), o, 0)
         stats["strands"] += total
-        stats["points"] += total * step
+        stats["points"] += total * stride
 
 
 def place(ids, matrix, o, rnd):
@@ -481,16 +488,18 @@ class Export(bpy.types.RenderEngine):
                     continue
                 if o.type == "LIGHT":
                     lamp(o, i.matrix_world)
-                elif o.type in ("MESH", "CURVE", "FONT", "SURFACE"):
+                elif o.type in ("CURVE", "FONT", "SURFACE"):
+                    # Blender 5.3 enumerates evaluated mesh components separately
+                    # from legacy curve containers. Converting those containers a
+                    # second time also emits phantom particle copies. Cycles
+                    # synchronizes mesh components, not each container.to_mesh().
+                    stats["legacy_containers"] = stats.get("legacy_containers", 0) + 1
+                    continue
+                elif o.type == "MESH":
+                    stats["mesh_records"] = stats.get("mesh_records", 0) + 1
                     key = (o.original.as_pointer(), o.data.as_pointer())
                     if key not in seen:
-                        if o.type == "MESH":
-                            seen[key] = mesh_object(o, o.data)
-                        else:
-                            try:
-                                seen[key] = mesh_object(o, o.to_mesh())
-                            finally:
-                                o.to_mesh_clear()
+                        seen[key] = mesh_object(o, o.data)
                     place(
                         seen[key],
                         i.matrix_world,
@@ -501,6 +510,7 @@ class Export(bpy.types.RenderEngine):
                     raise ValueError(o.type)
             flush()
             scene = dict(
+                basis="catmull_rom",
                 assets=assets,
                 materials=materials,
                 lamps=lamps,

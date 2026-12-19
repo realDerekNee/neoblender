@@ -1015,9 +1015,7 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
     device const float4 *leaf = node_eval(g, q, reg);
     #endif
     Closure cl;
-#if NB_REF
     cl.tab = ctx.tab;
-#endif
     cl.n = 0;
     cl.sw_sum = 0.f;
     cl.ng = q.ng;
@@ -1147,13 +1145,10 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
             float eta = q.back ? 1.f / ior : ior;
             float3 tr = kind == 0u ? sqrt(cb) : float3(1);
             float3 tw = w * trans * (kind == 0u ? float3(1) : base);
-            float3 em = multi && !NB_REF && eta != 1.f ? glass_energy_multiplier(tab, alpha, mu, eta, tr) : float3(1);
-            if (kind == 0u && multi && !NB_REF && alpha > 1.e-4f) {
-                float2 energy = tab_glass_e(tab, alpha, mu, eta);
-                float3 mult = tr * energy.y / max(1.f - tr * (1.f - energy.y), 1.e-6f);
-                em = 1.f + mult * ((1.f - energy.x) / energy.x);
-            }
-            node_push(cl, aov, want, K_GLASS, sn, tw * em, tw, ax, eta, tr, axis, film, kind == 4u ? float3(-1) : spec);
+            // Preserve single-scatter and refraction-only nodes. Multi-GGX glass
+            // uses the same loss term in sampling and evaluation on both profiles.
+            Lobe glass={K_GLASS,ax,eta,avg3(tw),sn,tr,tw,axis,film,kind==4u?float3(-1):spec,multi&&kind!=4u};
+            push_lobe(cl,glass,tw,ax,want,aov);
             w *= 1.f - trans;
         }
         if (maxc(w) <= 0.f)

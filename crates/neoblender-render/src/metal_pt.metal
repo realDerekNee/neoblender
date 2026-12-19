@@ -816,12 +816,11 @@ struct Lobe { uint kind; float alpha; float eta; float sw; float3 n; float3 tint
     float4 axis = float4(0);
     float2 film = float2(0);
     float3 spec = float3(1);
+    bool multiple = true;
 #endif
 };
 struct Closure {
-#if NB_REF
     device const float *tab;
-#endif
     Lobe lobes[MAX_LOBES]; uint n; float sw_sum; float3 emission; float3 ng; };
 // Denoiser-guide accumulation (Cycles: diffuse-ish lobes' albedo, specular chains pass through).
 struct Aov { float3 diff_alb; float3 spec_alb; float3 nsum; float sum_w; float nonspec_w; };
@@ -876,9 +875,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
                              float3 wi, bool backfacing, float blur, bool want_aov, thread Aov &aov, float metal, float3 emission, bool unlit, float3 sheen_n) {
     Closure c;
     if (FC_FIXED_LOBES) c = Closure{};
-#if NB_REF
     c.tab = tab;
-#endif
     c.n = 0; c.sw_sum = 0.0f; c.emission = float3(0); c.ng = ng;
     if (FC_HAS_TEXTURE && unlit) {c.emission=emission;return c;}
     float3 w = float3(1.0f);
@@ -950,11 +947,10 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         float3 tw = w * trans;
         float3 tint_t = sqrt(cb);
         float eta = backfacing ? 1.0f / ior : ior;
-        float3 em = NB_REF || eta == 1.f ? float3(1.f) : glass_energy_multiplier(tab, alpha0, mu, eta, tint_t);
         float refl = mix(f0_from_ior(ior), 1.0f, tab_s_ior(tab, alpha0, mu, max(ior, 1.0f / ior)));
         float alb = refl + (1.0f - refl) * avg3(tint_t);
         Lobe l; l.kind = K_GLASS; l.n = sn; l.alpha = max(alpha0, blur); l.eta = eta; l.tint = tint_t;
-        l.weight = tw * em; l.sw = avg3(tw) * alb;
+        l.weight = tw; l.sw = avg3(tw) * alb;
         push_lobe(c, l, tw * alb, alpha0, want_aov, aov);
         w *= (1.0f - trans);
     }
@@ -1245,8 +1241,11 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
     return float4(l.weight * (is_trans ? tr : refl) * g, pdf);
 }
 
-#if NB_REF
 inline float2 residual_energy(device const float *tab, thread const Lobe &l, float mu) {
+    if (!NB_REF && (!FC_HAS_TRANSMISSION || l.kind != K_GLASS)) return float2(0);
+#ifdef NB_NODES
+    if (l.kind == K_GLASS && !l.multiple) return float2(0);
+#endif
     if (l.kind == K_DIFFUSE || l.kind > K_GLASS || l.alpha <= 1.e-4f || (l.kind == K_GLASS && l.eta == 1.f)) return float2(0);
     float2 ee = l.kind == K_GLASS ? tab_glass_e(tab, l.alpha, mu, l.eta) : tab_e(tab, l.alpha, mu);
     return max(1.f - ee, float2(0));
@@ -1293,10 +1292,9 @@ inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, fl
         float3 ms = color * (1.f - loss.y) / max(1.f - color * loss.y, float3(1.e-6f));
         r.xyz += l.weight * ms * factor;
     }
-    r.xyz *= exit_layer(c, l.kind, wo);
+    if (NB_REF) r.xyz *= exit_layer(c, l.kind, wo);
     return r;
 }
-#endif
 
 inline void add_lobe(thread const Lobe &l, float3 wi, float3 wo, bool trans,
                      thread float3 &f, thread float &pdf) {
@@ -1323,11 +1321,15 @@ inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo) {
         // Preserve both evaluation and CDF order from build_closure.
         add_lobe(c.lobes[K_COAT], wi, wo, geo_trans, f, pdf);
         add_lobe(c.lobes[K_METAL], wi, wo, geo_trans, f, pdf);
-        if (FC_HAS_TRANSMISSION) add_lobe(c.lobes[K_GLASS], wi, wo, geo_trans, f, pdf);
+        if (FC_HAS_TRANSMISSION && c.lobes[K_GLASS].sw > 0.f) {
+            float4 r = compensated_lobe(c,c.lobes[K_GLASS],wi,wo,geo_trans);
+            f += r.xyz;
+            pdf += c.lobes[K_GLASS].sw*r.w;
+        }
         add_lobe(c.lobes[K_SPEC], wi, wo, geo_trans, f, pdf);
         add_lobe(c.lobes[K_DIFFUSE], wi, wo, geo_trans, f, pdf);
     } else for (uint i = 0; i < c.n; i++) {
-        float4 r = eval_lobe(c.lobes[i], wi, wo, geo_trans);
+        float4 r = compensated_lobe(c, c.lobes[i], wi, wo, geo_trans);
         f += r.xyz;
         pdf += c.lobes[i].sw * r.w;
     }
@@ -1391,14 +1393,11 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
     float correction = 1.f;
     float3 t, b;
     make_frame(l.n, t, b);
-#if NB_REF
     float prob = min(residual_energy(c.tab, l, max(dot(l.n, wi), 0.f)).x, 0.9f);
     if (u.y < prob) {
         wo = to_world(sample_cos_hemisphere(u.y / prob, u.z), t, b, l.n);
         label = L_GLOSSY;
-    } else
-#endif
-    if (l.kind == K_FIBER) {
+    } else if (l.kind == K_FIBER) {
         wo=l.eta<=1.f ? legacy_hair_sample(l,wi,u.yz,label) : fiber_sample(l,wi,u,label);
 #ifdef NB_NODES
     } else if(l.kind==K_TOON){
@@ -1503,9 +1502,7 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
 #ifdef NB_NODES
         if(l.axis.w>0.f){t=l.axis.xyz;b=cross(l.n,t);}
 #endif
-#if NB_REF
         u.y = (u.y - prob) / (1.f - prob);
-#endif
         float3 wil = to_local(wi, t, b, l.n);
         if (wil.z <= 0.0f) return false;
         float3 hl = sample_vndf(wil, ggx_alpha(l.alpha), u.y, u.z);
