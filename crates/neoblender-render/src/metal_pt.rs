@@ -1549,10 +1549,11 @@ fn init() -> Result<Gpu, String> {
             opts.setMathMode(MTLMathMode::Fast);
         }
         let src = format!(
-            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_LAYER_MEAN {}\n{SRC}",
+            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n{SRC}",
             u8::from(crate::pathtracer::physics_reference()),
             u8::from(crate::pathtracer::physics_unclamped()),
             u8::from(layer_mean_enabled()),
+            u8::from(fixed_reference_enabled()),
         );
         dev.newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
             .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?
@@ -2069,6 +2070,13 @@ fn layer_mean_enabled() -> bool {
     *ENABLED.get_or_init(|| {
         crate::pathtracer::physics_reference() && neoblender_ir::envvar::var("CORE_LAYER_MEAN").as_deref() == Ok("1")
     })
+}
+
+// Material means and specialisation are chosen together when compiling
+// the physical library. Respect the original layout in all other modes.
+fn fixed_reference_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| layer_mean_enabled() && neoblender_ir::envvar::var("CORE_LOBES").as_deref() == Ok("2"))
 }
 
 fn still_materials(g: &Gpu, mats: &[MatG]) -> Result<Buffer, String> {
@@ -2930,7 +2938,7 @@ fn render_attempt(
     if use_wf {
         let wfc = g.wf_common()?;
         let shade = ShadeSpec::for_still(
-            core && neoblender_ir::envvar::var("CORE_LOBES").as_deref() == Ok("1"),
+            core && (fixed_reference_enabled() || neoblender_ir::envvar::var("CORE_LOBES").as_deref() == Ok("1")),
             match neoblender_ir::envvar::var("CORE_RECT").as_deref() {
                 Ok("2") if core && di == 0 && !has_transmission && !has_volume => 2,
                 Ok("1" | "2") if core && di == 0 => 1,

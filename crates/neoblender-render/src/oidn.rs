@@ -57,6 +57,8 @@ const OIDN_DEVICE_TYPE_METAL: i32 = 5;
 
 type Handle = *mut c_void;
 
+type DeviceCall = unsafe extern "C" fn(Handle);
+
 #[allow(non_snake_case)]
 struct Api {
     oidnNewDevice: unsafe extern "C" fn(i32) -> Handle,
@@ -75,7 +77,9 @@ struct Api {
     /// Optional: only a fixed `inputScale` (region renders) needs it.
     oidnSetFilterFloat: Option<unsafe extern "C" fn(Handle, *const c_char, f32)>,
     oidnCommitFilter: unsafe extern "C" fn(Handle),
-    oidnExecuteFilter: unsafe extern "C" fn(Handle),
+    oidnExecuteFilter: DeviceCall,
+    // Optional pair. Do not queue any filter without a device fence.
+    queued_filters: Option<(DeviceCall, DeviceCall)>,
     oidnReleaseFilter: unsafe extern "C" fn(Handle),
 }
 
@@ -181,6 +185,15 @@ fn load_api() -> Option<Api> {
             },
             oidnCommitFilter: sym!(oidnCommitFilter),
             oidnExecuteFilter: sym!(oidnExecuteFilter),
+            queued_filters: {
+                let optional = |name: &CStr| {
+                    // SAFETY: the two optional OIDN functions both have
+                    // signature void(opaque_handle). The library is pinned.
+                    let p = unsafe { dlsym(h, name.as_ptr()) };
+                    (!p.is_null()).then(|| unsafe { std::mem::transmute::<*mut c_void, DeviceCall>(p) })
+                };
+                optional(c"oidnExecuteFilterAsync").zip(optional(c"oidnSyncDevice"))
+            },
             oidnReleaseFilter: sym!(oidnReleaseFilter),
         });
     }
@@ -602,11 +615,33 @@ unsafe fn run(
     // Always execute the colour filter. A device error below evicts the
     // entire plan, including any newly cached guide inputs.
     let first = if reuse { plan.filters.len() - 1 } else { 0 };
-    for &f in &plan.filters[first..] {
-        (api.oidnExecuteFilter)(f);
-    }
+    let filters = &plan.filters[first..];
+    let queued = api.queued_filters.filter(|_| {
+        !edit
+            && d.kind == "metal"
+            && key.2 == 6
+            && filters.len() > 1
+            && crate::renderer_core_enabled()
+            && neoblender_ir::envvar::var("CORE_OIDN_BATCH").as_deref() == Ok("1")
+    });
     let n = key.0 * key.1;
     let mut out = vec![[0.0f32; 3]; n];
+    // SAFETY: prefilters and colour share one ordered OIDN device. The
+    // plan owns every input/output buffer. No borrowed host memory is
+    // queued, and the fence precedes readback, error checks and eviction.
+    if let Some((enqueue, sync)) = queued {
+        for &f in filters {
+            enqueue(f);
+        }
+        sync(dev);
+        if dbg {
+            eprintln!("oidn[metal]: queued {} filters", filters.len());
+        }
+    } else {
+        for &f in filters {
+            (api.oidnExecuteFilter)(f);
+        }
+    }
     (api.oidnReadBuffer)(plan.output, 0, n * 12, out.as_mut_ptr() as *mut c_void);
     if dbg {
         eprintln!("oidn[{}]: execute {:.1}ms", d.kind, t.elapsed().as_secs_f64() * 1000.0);
