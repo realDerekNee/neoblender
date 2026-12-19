@@ -82,6 +82,27 @@ impl Attempt {
         ((capacity / pixels.max(1)) as u32).clamp(1, spp.min(limit))
     }
 
+    // The opaque wavefront pool needs 204 bytes per live path. Use
+    // at most 1/32 of Metal's recommended working set for automatic
+    // selection. Explicit wavefront mode retains its previous floor.
+    fn wavefront_budget(working_set: usize) -> usize {
+        working_set / 32 / 204
+    }
+
+    pub fn wavefront_capacity(&self, working_set: usize) -> usize {
+        self.paths(Self::wavefront_budget(working_set).clamp(1_310_720, 3_700_000))
+    }
+
+    // The reported long opaque stalls were inside the fused shader.
+    // Keep hardware intersection, shading and shadow traversal in separate
+    // dispatches on eligible references. Never force a new large allocation
+    // on a large film or a low-memory device. Do not switch on a retry:
+    // one reference must keep a single integrator across checkpoints.
+    pub fn split_reference(&self, fixed: bool, film_pixels: usize, working_set: usize) -> bool {
+        let budget = Self::wavefront_budget(working_set);
+        self.core && fixed && budget >= 1_310_720 && (1..=budget.min(2_097_152)).contains(&film_pixels)
+    }
+
     // Keep sample reduction and the 8x8 threadgroup shape unchanged. A
     // dispatch covers contiguous complete rows, including for window renders.
     pub fn band_rows(&self, width: u32, height: u32, samples: u32, budget: u32) -> u32 {
@@ -313,6 +334,23 @@ impl Drop for Passes<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_only_with_room_for_the_whole_wavefront_pass() {
+        let room = 16usize << 30;
+        for serial in [false, true] {
+            let a = Attempt::new(true, serial);
+            let frame = 1280 * 720;
+            assert!(a.split_reference(true, frame, room));
+            assert!(a.split_reference(true, 1920 * 1080, room));
+            assert!(!a.split_reference(false, frame, room));
+            assert!(!a.split_reference(true, frame, 4usize << 30));
+            assert!(!a.split_reference(true, 3840 * 2160, room * 4));
+            assert!(!a.split_reference(true, 0, room));
+            assert!(!a.split_reference(true, usize::MAX, room));
+            assert!(!Attempt::new(false, serial).split_reference(true, frame, room));
+        }
+    }
 
     #[test]
     fn reference_backoff_needs_an_idle_interval() {

@@ -2484,12 +2484,21 @@ fn render_attempt(
     } else {
         None
     };
+    let reference = core && spp >= 1024 && adaptive.is_none() && plan.is_none();
     let use_wf = plan.is_none()
         && !textured
         && match neoblender_ir::envvar::var("WAVEFRONT").ok().as_deref() {
             Some("0") => false,
             Some("1") => true,
-            _ => has_transmission || has_transparent,
+            _ => {
+                has_transmission
+                    || has_transparent
+                    || attempt.split_reference(
+                        reference && !has_volume && !raster && !nn,
+                        film_npx,
+                        dev.recommendedMaxWorkingSetSize() as usize,
+                    )
+            }
         };
 
     let mut _wf_guard_hold = None;
@@ -2576,7 +2585,6 @@ fn render_attempt(
             .ok_or("command buffer")
     };
     progress.backed_off |= attempt.recovering();
-    let reference = core && spp >= 1024 && adaptive.is_none() && plan.is_none();
     let mut passes = Passes::new(attempt, dbg || profile_passes, reference, progress.backed_off);
     if details.is_some() {
         passes.isolate();
@@ -2601,8 +2609,7 @@ fn render_attempt(
             di != 0,
             source_query,
         )?;
-        let vram_paths = (dev.recommendedMaxWorkingSetSize() as usize / 32) / 204;
-        let wf_cap = attempt.paths(vram_paths.clamp(1_310_720, 3_700_000));
+        let wf_cap = attempt.wavefront_capacity(dev.recommendedMaxWorkingSetSize() as usize);
         // A window fits several of the full frame's passes into one; wf_resolve still adds them pass by pass.
         let film_batch = attempt.batch(wf_cap, film_npx, spp);
         let max_b = attempt.batch(wf_cap, npx, spp);
