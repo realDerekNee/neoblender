@@ -29,6 +29,7 @@ type V = [f32; 3];
 type Result<T> = std::result::Result<T, String>;
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Manifest {
     assets: Vec<Asset>,
     eye: V,
@@ -47,6 +48,7 @@ struct Manifest {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Lamp {
     position: V,
     color: V,
@@ -64,7 +66,7 @@ enum Kind {
 }
 
 #[derive(Default, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 struct Shading {
     kind: Kind,
     emission: V,
@@ -104,19 +106,63 @@ impl Shading {
     }
 }
 
+// The flat wire format predates material graphs. A flattened Shading used to
+// silently discard e.g. glass roughness, turning it into a perfect interface.
+// Decode the entire record strictly before allocating any device resources.
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DiskAsset {
+    verts: u32,
+    faces: u32,
+    size: u32,
+    color: V,
+    offsets: Vec<V>,
+    #[serde(default)]
+    bundles: Vec<u32>,
+    #[serde(default)]
+    kind: Kind,
+    #[serde(default)]
+    emission: V,
+    #[serde(default)]
+    radius: V,
+    #[serde(default)]
+    ior: f32,
+    #[serde(default)]
+    veins: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(from = "DiskAsset")]
 struct Asset {
     verts: u32,
     faces: u32,
     size: u32,
     color: V,
     offsets: Vec<V>,
-    #[serde(flatten)]
     shading: Shading,
-    #[serde(default)]
     bundles: Vec<u32>,
-    #[serde(skip)]
     bases: Vec<[V; 3]>,
+}
+
+impl From<DiskAsset> for Asset {
+    fn from(input: DiskAsset) -> Self {
+        Self {
+            verts: input.verts,
+            faces: input.faces,
+            size: input.size,
+            color: input.color,
+            offsets: input.offsets,
+            bundles: input.bundles,
+            shading: Shading {
+                kind: input.kind,
+                emission: input.emission,
+                radius: input.radius,
+                ior: input.ior,
+                veins: input.veins,
+            },
+            bases: Vec::new(),
+        }
+    }
 }
 
 #[repr(C)]
@@ -1307,6 +1353,23 @@ mod tests {
             }
         }
         assert!(covered.iter().all(|&x| x));
+    }
+
+    #[test]
+    fn disk_assets_never_drop_bsdf_inputs() {
+        let mut a = serde_json::json!({
+            "verts":3,"faces":1,"size":0,"color":[1,1,1],"offsets":[[0,0,0]],
+            "kind":"glass","ior":1.52,"emission":[0,0,0],
+        });
+        let glass = serde_json::from_value::<Asset>(a.clone()).unwrap();
+        assert_eq!(glass.shading.pack().unwrap().kind, 2);
+        for field in ["roughness", "hair_bsdf", "nodes", "material_index", "normal_map"] {
+            a[field] = serde_json::json!(0.25);
+            assert!(serde_json::from_value::<Asset>(a.clone()).is_err(), "{field}");
+            a.as_object_mut().unwrap().remove(field);
+        }
+        a["kind"] = serde_json::json!("principled_hair");
+        assert!(serde_json::from_value::<Asset>(a).is_err());
     }
 
     #[test]
