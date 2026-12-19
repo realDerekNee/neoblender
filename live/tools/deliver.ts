@@ -32,6 +32,12 @@ for (const [name, d] of Object.entries(DIRS)) {
     for (let attempt = 0; attempt < 4; attempt++) {
       const p = await openPage();
       await p.go(`${B}/${d.slug}/?theme=${s.theme}&${s.q}`, s.phone ? { w: 390, h: 844, dpr: 3, mobile: true } : { w: 1440, h: 900, dpr: 2 });
+      // On a busy GPU the replay can take seconds to reach the held step: wait for it, then let the camera settle.
+      const want = Number(/step=(\d+)/.exec(s.q)?.[1] ?? 0);
+      for (let t = 0; t < 40 && want; t++) {
+        if ((await p.eval(`globalThis.__nb?.sess.steps.length ?? 0`)) >= want) break;
+        await sleep(500);
+      }
       await sleep(s.wait ?? 4500);
       const lost = p.errors.some((e) => /WebGL context|context lost|CONTEXT_LOST/i.test(e));
       if (!lost) await p.shot(`${out}/${name}-${kind}.png`);

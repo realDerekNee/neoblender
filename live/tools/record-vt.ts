@@ -17,6 +17,8 @@ const SHIM = `(() => {
   window.setTimeout = (fn, ms, ...a) => { const i = id++; timers.set(i, { at: vt + Math.max(0, +ms || 0), fn, a }); return i; };
   window.setInterval = (fn, ms, ...a) => { const i = id++; timers.set(i, { at: vt + Math.max(1, +ms || 1), fn, a, every: Math.max(1, +ms || 1) }); return i; };
   window.clearTimeout = window.clearInterval = (i) => timers.delete(i);
+  const realRAF = window.requestAnimationFrame.bind(window);
+  window.__presented = () => new Promise((r) => realRAF(() => realRAF(r))); // two real frames: what was drawn is on screen
   window.requestAnimationFrame = (fn) => { rafs.push(fn); return rafs.length; };
   window.cancelAnimationFrame = () => {};
   window.__advance = (ms) => {
@@ -52,6 +54,9 @@ async function take(): Promise<boolean> {
   let mark = performance.now();
   for (let i = 0; i < total; i++) {
     await p.send("Runtime.evaluate", { expression: `__advance(${dt})` });
+    // Wait until the browser has really presented the frame: in long runs on a busy GPU, the heaviest frame (the
+    // first part: shader compiles, shadows) was sometimes captured as a block pattern before it was drawn.
+    await p.eval("__presented()");
     const r = await p.send("Page.captureScreenshot", { format: "jpeg", quality: 92 });
     writeFileSync(`${dir}/${String(i).padStart(5, "0")}.jpg`, Buffer.from(r.result.data, "base64"));
     if (i % 15 === 14) {

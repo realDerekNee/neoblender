@@ -40,7 +40,7 @@ const dark: Look = {
   settle: 0.74, // between steps the watch stays big; only a quiet moment pulls back
   overviewR: 1.3, // the quiet look: the head with the start of its straps, not the whole stone
   portraitPad: 0.58, // phones: the whole head nearly edge to edge (portraitR), from a little higher
-  portraitR: 0.92,
+  portraitR: 1.1, // the lugs too, at any angle
 };
 const light: Look = {
   ...dark,
