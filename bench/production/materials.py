@@ -67,11 +67,57 @@ def color(sock):
     return [1.0, 1.0, 1.0]
 
 
+def gradient_coords(mat, xyz):
+    """Use the actual local domain for a planar Texture Coordinate -> Mapping -> Gradient."""
+    if not mat or not mat.node_tree or not len(xyz):
+        return None
+    root = active(mat.node_tree, "OUTPUT_MATERIAL")
+    if not root or root.type not in ("EMISSION", "BSDF_PRINCIPLED"):
+        return None
+    for n in descendants(root):
+        if n.type != "TEX_GRADIENT":
+            continue
+        mapping = source(n.inputs[0])
+        tex = source(mapping.inputs[0]) if mapping and mapping.type == "MAPPING" else None
+        if (
+            tex
+            and tex.type == "TEX_COORD"
+            and not tex.object
+            and mapping.inputs[0].links[0].from_socket.name == "Object"
+        ):
+            lo, hi = xyz.min(0), xyz.max(0)
+            extent = hi - lo
+            if min(extent[:2]) > 0 and extent[2] < 0.05 * max(extent[:2]):
+                return (lo, hi)
+    return None
+
+
+def hair_grid(mesh):
+    # Eight independent UV charts, one per segment. Supply both real strand
+    # root UV and an intercept at the center of that segment to the shader.
+    corners = [(0, 0), (1, 0), (1, 1), (0, 1)]
+    verts = [((i % 4 + x) / 4, (i // 4 + y) / 2, 0) for i in range(8) for x, y in corners]
+    mesh.from_pydata(verts, [], [tuple(range(i, i + 4)) for i in range(0, 32, 4)])
+    roots = mesh.uv_layers.new(name="nbRoot")
+    for k in range(32):
+        roots.data[k].uv = corners[k % 4]
+    lengths = mesh.uv_layers.new(name="nbLength")
+    for k in range(32):
+        lengths.data[k].uv = ((k // 4 + 0.5) / 8, 0)
+
+
+def replace_output(nt, original, value):
+    for link in list(original.links):
+        nt.links.new(value, link.to_socket)
+
+
 class Materials:
     def __init__(self):
         self.table = {}
         self.tiles = []
         self.audit = {}
+        self.planes = {}
+        self.hair_grid = set()
 
     def tile(self, mat, sock, field):
         i = len(self.tiles)
@@ -117,10 +163,45 @@ class Materials:
         if n.type == "GROUP":
             issues.append("group approximated")
             if any(a.type in ("BSDF_GLASS", "BSDF_TRANSPARENT") for a in n.node_tree.nodes):
-                rec.update(transmission=1.0, roughness=0.02)
+                tint = n.inputs.get("Color: Main") or n.inputs.get("Color")
+                rough = value(n, "Rough", 0.02)
+                glass = next((a for a in n.node_tree.nodes if a.type == "BSDF_GLASS"), None)
+                if glass and n.inputs.get("Glass_Glossiness"):
+                    # Older files insert one or two explicit sqrt conversions.
+                    socket = glass.inputs["Roughness"]
+                    exponent = 1.0
+                    for _ in range(4):
+                        a = source(socket)
+                        if not a or a.type != "MATH" or a.operation != "POWER" or a.inputs[1].is_linked:
+                            break
+                        exponent *= a.inputs[1].default_value
+                        socket = a.inputs[0]
+                    if (
+                        socket.is_linked
+                        and socket.links[0].from_socket.name == "Glass_Glossiness"
+                        and exponent > 0
+                    ):
+                        rough = max(0.0, value(n, "Glass_Glossiness", 0.0)) ** exponent
+                rec.update(
+                    transmission=1.0,
+                    metallic=0.0,
+                    base_color=color(tint) if tint else [1.0] * 3,
+                    roughness=rough,
+                    ior=value(n, "Glass_IOR", value(n, "IOR", 1.45)),
+                )
+                issues.append("glass ray switches and absorption omitted")
         if n.type == "BSDF_PRINCIPLED":
-            if value(n, "Subsurface Weight", 0) > 0:
-                issues.append("subsurface replaced with diffuse")
+            weight = value(n, "Subsurface Weight", 0)
+            if weight > 0:
+                scale = value(n, "Subsurface Scale", 0)
+                if scale > 0 and not n.inputs["Subsurface Radius"].is_linked:
+                    rec.update(
+                        chord_radius=[v * scale for v in n.inputs["Subsurface Radius"].default_value],
+                        chord_weight=weight,
+                    )
+                    issues.append("single chord direct scattering instead of random walk")
+                else:
+                    issues.append("subsurface replaced with diffuse")
             rec.update(
                 roughness=value(n, "Roughness", 0.5),
                 metallic=value(n, "Metallic", 0),
@@ -143,6 +224,8 @@ class Materials:
             rec.update(transmission=1.0, roughness=value(n, "Roughness", 0), ior=value(n, "IOR", 1.45))
         elif n.type == "BSDF_GLOSSY":
             rec.update(metallic=1.0, roughness=value(n, "Roughness", 0.25))
+            if n.inputs["Roughness"].is_linked:
+                rec.update(roughness=1.0, roughness_tile=self.tile(mat, n.inputs["Roughness"], "Roughness"))
         elif n.type == "BSDF_DIFFUSE" and not issues:
             rec.update(ior=1.0, metallic=0.0)
         elif n.type == "BSDF_TRANSPARENT":
@@ -155,11 +238,45 @@ class Materials:
                 ior=1.0,
             )
             if n.inputs["Strength"].is_linked:
-                issues.append("spatial emission")
+                factor = source(n.inputs["Strength"])
+                gradient = (
+                    source(factor.inputs[0])
+                    if factor.type == "MATH" and factor.operation == "MULTIPLY"
+                    else None
+                )
+                mapping = (
+                    source(gradient.inputs[0])
+                    if gradient
+                    and gradient.type == "TEX_GRADIENT"
+                    and gradient.gradient_type == "QUADRATIC_SPHERE"
+                    else None
+                )
+                if (
+                    key in self.planes
+                    and mapping
+                    and mapping.type == "MAPPING"
+                    and mapping.vector_type == "TEXTURE"
+                    and not factor.inputs[1].is_linked
+                ):
+                    import numpy as np
+
+                    lo, hi = self.planes[key]
+                    u = (np.arange(32) + 0.5) / 32
+                    grid = np.stack(np.meshgrid(u, u, [0.5]), axis=-1)
+                    local = lo + (hi - lo) * grid
+                    scale = np.array(mapping.inputs["Scale"].default_value)
+                    strength = np.maximum(1.0 - np.linalg.norm(local / scale, axis=-1), 0.0) ** 2
+                    rec.update(emission_strength=float(strength.mean() * factor.inputs[1].default_value))
+                    issues.append("quadratic emission area mean")
+                else:
+                    issues.append("spatial emission")
             return key
         elif n.type == "BSDF_HAIR_PRINCIPLED":
             rec.update(roughness=value(n, "Roughness", 0.4), ior=value(n, "IOR", 1.55))
-            issues.append("hair closure replaced with ribbon BSDF")
+            rec.update(fiber=True)
+            issues.append("cylindrical diffuse fiber on ribbons")
+            if key in self.hair_grid:
+                issues.append("root UV with quantized intercept")
         elif n.type not in ("GROUP", "BSDF_DIFFUSE"):
             issues.append("unsupported closure " + n.type)
         s = n.inputs.get("Base Color") or n.inputs.get("Color")
@@ -174,6 +291,10 @@ class Materials:
         if "BUMP" in self.audit[key]["nodes"]:
             issues.append("bump omitted")
         for a in nodes:
+            if key in self.hair_grid and (
+                a.type == "HAIR_INFO" or a.type == "ATTRIBUTE" and a.attribute_name == "surface_uv_coordinate"
+            ):
+                continue
             if a.type in (
                 "OBJECT_INFO",
                 "ATTRIBUTE",
@@ -184,7 +305,9 @@ class Materials:
             ):
                 issues.append(a.type + " on flat tile")
             if a.type == "TEX_COORD" and any(o.is_linked for o in a.outputs if o.name != "UV"):
-                issues.append("non-UV coordinates approximated")
+                issues.append(
+                    "planar object mapping" if key in self.planes else "non-UV coordinates approximated"
+                )
         self.audit[key]["approximations"] = sorted(set(issues))
         return key
 
@@ -224,8 +347,22 @@ class Materials:
                     if n.type == "OUTPUT_MATERIAL":
                         nt.nodes.remove(n)
                 uv = nt.nodes.new("ShaderNodeTexCoord").outputs["UV"]
+                hair = mat.name_full in self.hair_grid
+                plane = self.planes.get(mat.name_full)
                 for n in list(nt.nodes):
+                    if n.type == "TEX_COORD" and plane is not None and not n.object:
+                        obj_pos = nt.nodes.new("ShaderNodeAttribute")
+                        obj_pos.attribute_name = "nbPos"
+                        replace_output(nt, n.outputs["Object"], obj_pos.outputs["Vector"])
+                    if hair and n.type == "ATTRIBUTE" and n.attribute_name == "surface_uv_coordinate":
+                        layer = nt.nodes.new("ShaderNodeUVMap")
+                        layer.uv_map = "nbRoot"
+                        replace_output(nt, n.outputs["Vector"], layer.outputs[0])
                     if n.type == "HAIR_INFO":
+                        if hair:
+                            layer = nt.nodes.new("ShaderNodeUVMap")
+                            layer.uv_map = "nbLength"
+                            uv = layer.outputs[0]
                         sep = nt.nodes.new("ShaderNodeSeparateXYZ")
                         nt.links.new(uv, sep.inputs[0])
                         for link in list(n.outputs["Intercept"].links):
@@ -234,10 +371,18 @@ class Materials:
                 nt.links.new(src, emit.inputs[0])
                 nt.links.new(emit.outputs[0], nt.nodes.new("ShaderNodeOutputMaterial").inputs[0])
                 mesh = bpy.data.meshes.new("tile")
-                mesh.from_pydata([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [], [(0, 1, 2, 3)])
-                layer = mesh.uv_layers.new(name="UVMap")
-                for k, v in enumerate(mesh.vertices):
-                    layer.data[k].uv = v.co.xy
+                if hair:
+                    hair_grid(mesh)
+                else:
+                    mesh.from_pydata([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [], [(0, 1, 2, 3)])
+                    layer = mesh.uv_layers.new(name="UVMap")
+                    for k, v in enumerate(mesh.vertices):
+                        layer.data[k].uv = v.co.xy
+                    if plane is not None:
+                        lo, hi = plane
+                        positions = mesh.attributes.new("nbPos", "FLOAT_VECTOR", "POINT")
+                        for k, v in enumerate(mesh.vertices):
+                            positions.data[k].vector = lo + (hi - lo) * (v.co.x, v.co.y, 0.5)
                 mesh.materials.append(m)
                 obj = bpy.data.objects.new("tile", mesh)
                 sc.collection.objects.link(obj)

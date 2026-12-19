@@ -139,19 +139,38 @@ fn main() {
         })
         .collect();
     let shift = serde_json::from_value(spec["shift"].clone()).unwrap();
+    use neoblender_render::pathtracer::ScatterProfile;
+    let mut scattering = std::collections::BTreeMap::new();
+    for (name, mat) in spec["materials"].as_object().unwrap() {
+        if let Some(weight) = mat["chord_weight"].as_f64() {
+            scattering.insert(
+                name.clone(),
+                ScatterProfile::Chord {
+                    weight: weight as f32,
+                    radius: serde_json::from_value(mat["chord_radius"].clone()).unwrap(),
+                },
+            );
+        } else if mat["fiber"].as_bool() == Some(true) {
+            scattering.insert(name.clone(), ScatterProfile::Fiber);
+        }
+    }
+    assert_eq!(opts.height as u64, job["height"].as_u64().unwrap());
     let mut prepared = None;
     let mut ms = Vec::new();
+    let mut seeds = Vec::new();
     let mut trace = Vec::new();
     let mut den = Vec::new();
     let runs = job["runs"].as_u64().unwrap();
     let chunks = job["chunks"].as_u64().unwrap_or(1);
     assert!(chunks == 1 || (!opts.denoise && runs == 1 && chunks > 1));
+    let mut seen = std::collections::HashSet::new();
     let mut sum = vec![[0f64; 3]; (opts.width * opts.height) as usize];
     for i in 0..runs * chunks {
         let opts = PathTraceOptions {
             seed: opts.seed + if chunks > 1 { i } else { 0 },
             ..opts.clone()
         };
+        seeds.push(opts.seed);
         let begin = Instant::now();
         let (mut im, st) = if std::env::var_os("NB_PRODUCTION_ONESHOT").is_some() {
             neoblender_render::render_pathtrace_gpu_only(&scene, &frame, &opts).unwrap()
@@ -166,6 +185,8 @@ fn main() {
                     &profiles,
                 )
                 .unwrap()
+                .with_scattering(&scattering)
+                .unwrap()
             });
             still.render(opts.samples, opts.seed, opts.denoise).unwrap()
         };
@@ -178,6 +199,10 @@ fn main() {
             let bytes = fs::read(&path).unwrap();
             fs::remove_file(path).unwrap();
             assert_eq!(bytes.len(), 8 + 36 * sum.len());
+            assert!(
+                seen.insert(bytes[8..8 + 12 * sum.len()].to_vec()),
+                "duplicate linear sample chunk"
+            );
             for (px, rgb) in sum.iter_mut().zip(bytes[8..].chunks_exact(12)) {
                 for (c, f) in px.iter_mut().zip(rgb.chunks_exact(4)) {
                     *c += f32::from_le_bytes(f.try_into().unwrap()) as f64;
@@ -201,7 +226,7 @@ fn main() {
                 .unwrap();
             println!(
                 "RESULT {}",
-                json!({"load_ms":load_ms,"ms":ms,"trace_ms":trace,"denoise_ms":den,"device":st.device,
+                json!({"seeds":seeds,"load_ms":load_ms,"ms":ms,"trace_ms":trace,"denoise_ms":den,"device":st.device,
                      "denoiser":st.denoiser,"width":opts.width,"exposure":opts.exposure,"agx_exact":neoblender_render::tonemap::agx_is_exact()})
             );
         }

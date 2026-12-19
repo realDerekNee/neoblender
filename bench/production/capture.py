@@ -15,7 +15,15 @@ here = Path(__file__).resolve().parent
 sys.path[:0] = [str(here), str(here.parents[1] / "interop/web")]
 import portal
 from config import out, r, sc
-from materials import Materials, active, color, descendants, source, world
+from materials import (
+    Materials,
+    active,
+    color,
+    descendants,
+    gradient_coords,
+    source,
+    world,
+)
 
 start = time.perf_counter()
 materials = Materials()
@@ -150,7 +158,8 @@ def geometry(f, o, m, mesh):
     if abs(np.linalg.det(rot)) < 1.0e-18:
         notes.append([o.name, "singular transform"])
         return
-    pos = data(mesh.vertices, "co", 3) @ rot.T + matrix[:3, 3]
+    local = data(mesh.vertices, "co", 3)
+    pos = local @ rot.T + matrix[:3, 3]
     corners = data(mesh.loops, "vertex_index", 1, np.int32).ravel()
     v = np.empty((len(corners), 8), np.float32)
     v[:, :3] = pos[corners]
@@ -163,16 +172,27 @@ def geometry(f, o, m, mesh):
     ids = data(tri, "material_index", 1, np.int32).ravel()
     for slot in np.unique(ids):
         mat = o.material_slots[int(slot)].material if slot < len(o.material_slots) else None
-        emit(f, mat, v[ix[ids == slot]])
+        corners3 = v[ix[ids == slot]]
+        plane = gradient_coords(mat, local) if len(tri) <= 16 else None
+        if plane is not None:
+            materials.planes[mat.name_full] = plane
+            lo, hi = plane
+            corners3[:, :, 6:] = (local[corners[ix[ids == slot]], :2] - lo[:2]) / (hi - lo)[:2]
+        emit(f, mat, corners3)
 
 
-def ribbons(f, o, m, segments=6):
+def ribbons(f, o, m, segments=8):
     # Keep every strand. Subsample length only; widths and positions come from evaluated Curves.
     a = o.data.attributes
     points = data(a["position"].data, "vector", 3)
     rad = data(a["radius"].data, "value", 1)
     offsets = data(o.data.curve_offset_data, "value", 1, np.int32).ravel()
     mat = o.active_material
+    roots = None
+    attr = a.get("surface_uv_coordinate")
+    if attr and attr.domain == "CURVE" and attr.data_type == "FLOAT2" and mat:
+        roots = data(attr.data, "vector", 2)
+        materials.hair_grid.add(mat.name_full)
     eye = np.array(result["camera"]["position"], np.float32)
     t = np.array(m, np.float32)
     result["curves"] += len(offsets) - 1
@@ -193,6 +213,11 @@ def ribbons(f, o, m, segments=6):
             v[:, :, j, 6] = u
             v[:, :, j, 7] = 0.5
         quads = np.concatenate((v[:, :-1], v[:, 1:]), axis=2)
+        if roots is not None:
+            # Keep samples inside the chart border under bilinear filtering.
+            root = np.clip(roots[i : i + len(p)], 0.006, 0.994)
+            grid = np.array([(k % 4, k // 4) for k in range(8)], np.float32)
+            quads[:, :, :, 6:] = ((root[:, None, :] + grid) / (4, 2))[:, :, None, :]
         emit(f, mat, quads[:, :, [0, 1, 2, 2, 1, 3]])
 
 

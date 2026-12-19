@@ -2003,6 +2003,7 @@ pub(crate) struct StillBuffers {
     textures: Option<TextureBuffers>,
     pub(crate) falloff: Vec<f32>,
     pub(crate) film: [f32; 3],
+    pub(crate) scatter: Vec<(usize, crate::pathtracer::ScatterProfile)>,
 }
 
 /// Render `spp` samples per pixel on the GPU. Returns per-pixel averages of radiance, denoiser albedo
@@ -2098,7 +2099,21 @@ fn render_attempt(
     }
 
     // --- scene buffers + acceleration structure (cached across unchanged-scene renders) --------
-    let mats: Vec<MatG> = ctx.mats.iter().map(mat_g).collect();
+    let mut mats: Vec<MatG> = ctx.mats.iter().map(mat_g).collect();
+    let scattering = still.as_ref().is_some_and(|b| !b.scatter.is_empty());
+    if let Some(state) = &still {
+        use crate::pathtracer::ScatterProfile;
+        for &(index, profile) in &state.scatter {
+            match profile {
+                ScatterProfile::Chord { radius, weight } => {
+                    mats[index].flags |= 4;
+                    // Shared with procedural color 2, mutually exclusive by construction.
+                    mats[index].color2 = v4(radius, weight);
+                }
+                ScatterProfile::Fiber => mats[index].flags |= 8,
+            }
+        }
+    }
     let objinv: Vec<[f32; 4]> = ctx.obj_inv.iter().flat_map(|m| m.iter().copied()).collect();
     let ls = &ctx.lights;
     let mut lights: Vec<LightG> = ls.analytic.iter().map(light_g).collect();
@@ -2514,6 +2529,7 @@ fn render_attempt(
     };
     let reference = core && spp >= 1024 && adaptive.is_none() && plan.is_none();
     let use_wf = plan.is_none()
+        && !scattering
         && !textured
         && match neoblender_ir::envvar::var("WAVEFRONT").ok().as_deref() {
             Some("0") => false,

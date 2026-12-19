@@ -102,6 +102,10 @@ def main():
             if len(rows) != 1:
                 raise RuntimeError(str(log))
             print(rows[0], flush=True)
+            if args.mode != "capture":
+                seeds = [job["seed"] + i if ref else job["seed"] for i in range(job["runs"] * job["chunks"])]
+                if rows[0].get("seeds") != seeds or len(rows[0]["ms"]) != len(seeds):
+                    raise RuntimeError(f"wrong seeds or sample count: {log}")
             if args.mode == "capture":
                 from PIL import Image
 

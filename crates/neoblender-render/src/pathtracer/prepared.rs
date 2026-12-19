@@ -11,6 +11,16 @@ pub struct AreaProfile {
     pub reach: f32,
 }
 
+/// Optional approximations for scattering on an evaluated mesh. Names must
+/// identify a single surface type. These are not Cycles' full closures.
+#[derive(Copy, Clone)]
+pub enum ScatterProfile {
+    /// RGB mean free paths in scene units and a [0,1] subsurface weight.
+    Chord { radius: [f32; 3], weight: f32 },
+    /// Camera-facing strips with opposed smooth normals across the width.
+    Fiber,
+}
+
 /// Prepared Metal-only still. All scene inputs, including image pixels, are frozen at
 /// construction. Recreate after any edit. Each call starts again from sample zero.
 pub struct PreparedMetalStill<'a> {
@@ -90,6 +100,29 @@ impl<'a> PreparedMetalStill<'a> {
             camera,
             buffers,
         })
+    }
+
+    /// Attach an explicit approximation before tracing. Preserve the ordinary
+    /// renderer's exact material layout and behavior for all untagged surfaces.
+    pub fn with_scattering(
+        mut self,
+        profiles: &std::collections::BTreeMap<String, ScatterProfile>,
+    ) -> Result<Self, String> {
+        self.buffers.scatter.clear();
+        for (i, mi) in self.ctx.mats.iter().enumerate() {
+            if let Some(&profile) = profiles.get(&mi.m.name) {
+                if mi.has_proc || mi.m.transmission > 0. || mi.m.metallic > 0. {
+                    return Err("scattering approximation requires a nonprocedural dielectric".into());
+                }
+                if let ScatterProfile::Chord { radius, weight } = profile {
+                    if !(0.0..=1.).contains(&weight) || radius.iter().any(|x| !x.is_finite() || *x < 0.) {
+                        return Err("invalid scattering profile".into());
+                    }
+                }
+                self.buffers.scatter.push((i, profile));
+            }
+        }
+        Ok(self)
     }
 
     pub fn render(&mut self, samples: u32, seed: u64, denoise: bool) -> Result<(ImageBuffer, PathTraceStats), String> {

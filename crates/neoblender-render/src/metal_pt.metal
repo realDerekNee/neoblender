@@ -731,6 +731,7 @@ inline float3 glass_energy_multiplier(device const float *tab, float alpha, floa
 #define K_METAL 2u
 #define K_COAT 3u
 #define K_GLASS 4u
+#define K_FIBER 5u
 #define L_DIFFUSE 0u
 #define L_GLOSSY 1u
 #define L_TRANSMIT 2u
@@ -849,6 +850,12 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
 // returns f*cos in xyz, pdf in w
 inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_trans) {
     float3 n = l.n;
+    if (l.kind == K_FIBER) {
+        // Integrate a cosine lobe over uniform radial normals of a cylinder.
+        // Its projected width is sin(theta), normalized over the full sphere.
+        float sn = length(cross(n, wo)) * (INV_PI_F * INV_PI_F);
+        return float4(l.weight * sn, sn);
+    }
     if (l.kind == K_DIFFUSE) {
         if (geo_trans) return float4(0);
         float c = dot(n, wo);
@@ -930,7 +937,12 @@ inline bool sample_closure(thread const Closure &c, float3 wi, float4 u, float3 
     float correction = 1.f;
     float3 t, b;
     make_frame(l.n, t, b);
-    if (l.kind == K_DIFFUSE) {
+    if (l.kind == K_FIBER) {
+        float phi = (2.0f * PI_F) * u.w;
+        float3 radial = cos(phi) * t + sin(phi) * b;
+        wo = to_world(sample_cos_hemisphere(u.y, u.z), l.n, cross(radial, l.n), radial);
+        label = L_DIFFUSE;
+    } else if (l.kind == K_DIFFUSE) {
         wo = to_world(sample_cos_hemisphere(u.y, u.z), t, b, l.n);
         // Change only the conditional proposal of the diffuse lobe. The
         // original mixture PDF is still used by MIS and the glossy filter.
@@ -984,7 +996,7 @@ inline bool sample_closure(thread const Closure &c, float3 wi, float4 u, float3 
         }
     }
     bool gtrans = dot(c.ng, wo) < 0.0f;
-    if ((label == L_TRANSMIT) != gtrans) return false;
+    if (l.kind != K_FIBER && (label == L_TRANSMIT) != gtrans) return false;
     float4 e = eval_closure(c, wi, wo);
     if (!(e.w > 0.0f) || is_zero(e.xyz)) return false;
     f = e.xyz*correction;
@@ -2519,6 +2531,40 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         float metal=m.p1.x;float3 emission=m.emis.xyz;bool unlit=false;
         if(FC_HAS_TEXTURE)sample_surface(c,h.tri,h.u,h.v,base,rough,metal,emission,n,unlit);
         if (backfacing) n = -n;
+        if ((m.flags & 8u) != 0u) {
+            // Invert the two-flux diffuse reflectance model for a thick layer.
+            // Per-fiber scattering albedo is higher than the final coat color.
+            float3 r = saturate(base);
+            base = 4.f * r / ((1.f + r) * (1.f + r));
+        }
+        if ((m.flags & 4u) && st.camera_ray && !backfacing && !st.terminate_next) {
+            // Bounded single-chord approximation. Transfer part of the diffuse
+            // response to a visible light at the exit, retaining front gloss.
+            // No search through nested materials and no random-walk loop.
+            float4 u = next4(s,c.sobol);
+            float3 x, y;
+            make_frame(-ng,x,y);
+            float3 w = to_world(sample_cos_hemisphere(u.x,u.y),x,y,-ng);
+            float3 inside = offset_ray(p,-ng);
+            HitG exit = closest_hit_hw(accel,c,inside,w);
+            if (exit.hit && c.tris[exit.tri].mat == tri.mat && exit.tri != h.tri) {
+                float3 out_n = c.tris[exit.tri].gn.xyz;
+                if (dot(w,out_n)>0.f) {
+                    float3 transfer = m.color2.w * exp(-exit.t / max(m.color2.xyz,float3(1.e-6f)));
+                    float3 q = surface_point(c,inside,w,exit.t,exit.tri,exit.u,exit.v);
+                    LightSample light;
+                    if (sample_light(c,q,next4(s,c.sobol),light,out_n,s,false,GuideLobe{out_n,1.f,0.f})
+                         && light.pdf>0.f && dot(out_n,light.dir)>0.f && !is_zero(light.le)) {
+                        float limit = isfinite(light.dist) ? light.dist*(1.f-1.e-4f) : INFINITY;
+                        float vis = shadow_tr(accel,c,q,offset_ray(q,out_n),light.dir,limit,exit.tri,MAX_TRANSPARENT-st.n_transp);
+                        float3 scattered = sqrt(saturate(base)) * transfer * light.le
+                                           * (vis * dot(out_n,light.dir) * INV_PI_F / light.pdf);
+                        accumulate(c,light.group,st.L,st.tp * scattered,int(st.bounce));
+                    }
+                    base *= 1.f - transfer;
+                }
+            }
+        }
 
         float blur_pdf = FILTER_GLOSSY * st.min_ray_pdf;
         float blur = blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
@@ -2527,6 +2573,14 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
         Closure cl = build_closure(m, c.tab, base, rough, n, ng, wi, backfacing, blur, st.aov_open, aov, metal, emission, unlit);
 
+        if ((m.flags & 8u) && cl.n > 0u && cl.lobes[cl.n-1].kind == K_DIFFUSE) {
+            // Normals at the two sides of a strip tilt in opposite directions.
+            float3 axis = cross(gn, float3(tri.n1.xyz) - float3(tri.n0.xyz));
+            if (dot(axis,axis)>1.e-8f) {
+                cl.lobes[cl.n-1].n = normalize(axis);
+                cl.lobes[cl.n-1].kind = K_FIBER;
+            }
+        }
         if(FC_HAS_RASTER && st.camera_ray && !is_zero(P.raster_lighting.xyz) && !unlit)
             accumulate(c, 0u, st.L, st.tp*P.raster_lighting.xyz*base*(1.f-metal)*(1.f-m.p1.z),int(st.bounce)-1);
         if (!is_zero(cl.emission) && (!FC_HAS_RASTER || (uint(P.raster_lighting.w)&1u)==0u || st.camera_ray)) {
