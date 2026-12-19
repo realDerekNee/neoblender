@@ -176,6 +176,15 @@ pub fn presets() -> &'static [ShotPreset] {
         // A pool on the floor behind the subject: separation from the dark.
         warm(light("pool", 180.0, 60.0, 3.5, (3.0, 3.0), -1.4), 4200.0),
     ];
+    const LINEUP: &[ShotLight] = &[
+        // A row seen from slightly above: a wide scrim on the far side for the gradient on every back, strips for
+        // the outer edges, a top light for the tops.
+        light("key", -35.0, 22.0, 4.5, (8.0, 3.0), 0.0),
+        light("top", 160.0, 70.0, 4.0, (8.0, 3.0), -0.2),
+        light("strip_l", -100.0, 25.0, 4.5, (0.7, 5.0), 0.4),
+        light("strip_r", 105.0, 25.0, 4.5, (0.7, 5.0), 0.2),
+        light("kicker", 25.0, 45.0, 5.0, (3.0, 2.0), -1.4),
+    ];
     const PRODUCT_LOOK: LookSettings = LookSettings {
         vignette: 0.1,
         chromatic: 0.0,
@@ -190,7 +199,7 @@ pub fn presets() -> &'static [ShotPreset] {
                 summary: "product on black: glossy black floor, scrim gradients on faces, strip-lit edges, 85 mm",
                 angle: (30.0, 6.0),
                 lens_mm: 85.0,
-                fill: 0.92,
+                fill: 0.88,
                 dof_blur_px: 1.0,
                 backdrop: Backdrop::Floor,
                 backdrop_color: [0.004, 0.004, 0.0045],
@@ -214,13 +223,13 @@ pub fn presets() -> &'static [ShotPreset] {
                 summary: "product on white: seamless sweep, top light with a soft contact shadow, true colour, 85 mm",
                 angle: (25.0, 14.0),
                 lens_mm: 85.0,
-                fill: 0.88,
+                fill: 0.82,
                 dof_blur_px: 1.0,
                 backdrop: Backdrop::Cyc,
                 backdrop_color: [0.85, 0.85, 0.85],
                 backdrop_roughness: 0.9,
                 backdrop_coat: 0.0,
-                backdrop_ior: 1.5,
+                backdrop_ior: 1.0,
                 wall_dist: 3.5,
                 floor_drop: 0.0,
                 key_irradiance: 3.0,
@@ -238,13 +247,13 @@ pub fn presets() -> &'static [ShotPreset] {
                 summary: "product floating over a white sweep, its soft shadow right below, 85 mm near eye level",
                 angle: (24.0, 6.0),
                 lens_mm: 85.0,
-                fill: 0.8,
+                fill: 0.76,
                 dof_blur_px: 1.0,
                 backdrop: Backdrop::Cyc,
                 backdrop_color: [0.85, 0.85, 0.85],
                 backdrop_roughness: 0.9,
                 backdrop_coat: 0.0,
-                backdrop_ior: 1.5,
+                backdrop_ior: 1.0,
                 wall_dist: 3.5,
                 floor_drop: 0.25,
                 key_irradiance: 3.0,
@@ -262,7 +271,7 @@ pub fn presets() -> &'static [ShotPreset] {
                 summary: "glass and liquids on black velvet: back strips draw every edge, a panel behind lights the liquid, 100 mm",
                 angle: (18.0, 5.0),
                 lens_mm: 100.0,
-                fill: 0.9,
+                fill: 0.84,
                 dof_blur_px: 1.0,
                 backdrop: Backdrop::Cyc,
                 backdrop_color: [0.003, 0.003, 0.0032],
@@ -278,6 +287,30 @@ pub fn presets() -> &'static [ShotPreset] {
                 env_color: [0.0, 0.0, 0.0],
                 view: "agx",
                 exposure: 0.4,
+                bloom: 0.0,
+                look: PRODUCT_LOOK,
+            },
+            ShotPreset {
+                name: "lineup",
+                summary: "a row of the subject (copies=, colors=) on black, seen from slightly above, cropped at the bottom",
+                angle: (22.0, 20.0),
+                lens_mm: 85.0,
+                fill: 1.12,
+                dof_blur_px: 1.0,
+                backdrop: Backdrop::Floor,
+                backdrop_color: [0.004, 0.004, 0.0045],
+                backdrop_roughness: 0.12,
+                backdrop_coat: 0.0,
+                backdrop_ior: 1.5,
+                wall_dist: 3.0,
+                floor_drop: 0.0,
+                key_irradiance: 3.0,
+                lights: LINEUP,
+                env: EnvPreset::Solid,
+                env_strength: 1.0,
+                env_color: [0.0, 0.0, 0.0],
+                view: "agx-punchy",
+                exposure: 0.6,
                 bloom: 0.0,
                 look: PRODUCT_LOOK,
             },
@@ -322,6 +355,7 @@ pub fn preset(name: &str) -> Option<&'static ShotPreset> {
         "float" | "floating" => "float_light",
         "glass" => "glass_dark",
         "cinema" | "film" | "moody" => "cinematic",
+        "row" | "lineup_dark" | "colors" => "lineup",
         other => other,
     };
     presets().iter().find(|p| p.name == n)
@@ -354,6 +388,9 @@ pub struct ShotSpec {
     pub dropped: Vec<String>,
     /// Framing of the shot's own camera (`None` with `cam=`).
     pub framing: Option<ShotFraming>,
+    /// `copies=`: the subject repeated side by side (a product line-up), `colors=` for each copy's main material.
+    pub copies: u32,
+    pub colors: Vec<[f32; 3]>,
 }
 
 /// How the shot's own camera frames the subject: from `angle` (azimuth / elevation, degrees, `cam(angle=)`
@@ -367,6 +404,9 @@ pub struct ShotFraming {
     pub lens_mm: f64,
     pub fill: f64,
     pub aspect: f64,
+    /// Space kept above the subject, as a fraction of the frame height. The subject sits in the band below it;
+    /// when it is taller than the band it is cropped at the bottom, never at the top.
+    pub headroom: f64,
 }
 
 /// Eye and target that frame `subject` as `f` asks (projected box, not a bounding sphere: a tall phone fills a
@@ -426,7 +466,36 @@ pub fn fit_camera(subject: Aabb, f: &ShotFraming) -> (Vec3, Vec3) {
             hi = mid;
         }
     }
-    (c + dir * hi, c)
+    // Vertical placement: centre the subject in the band under the headroom, or pin its top under the headroom and
+    // crop the bottom when it does not fit. Pan the camera (eye and target together) along its up axis.
+    let top = 1.0 - 2.0 * f.headroom.clamp(0.0, 0.4);
+    let bottom = -0.94;
+    let mut target = c;
+    for _ in 0..4 {
+        let eye = target + dir * hi;
+        let ys: Vec<f64> = corners
+            .iter()
+            .map(|&p| {
+                let v = p - eye;
+                v.dot(up) / (v.dot(fwd).max(1e-9) * ty)
+            })
+            .collect();
+        let (lo, hi_y) = ys
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &y| (a.min(y), b.max(y)));
+        let shift = if hi_y - lo <= top - bottom {
+            0.5 * (lo + hi_y) - 0.5 * (top + bottom)
+        } else {
+            hi_y - top
+        };
+        if shift.abs() < 1e-4 {
+            break;
+        }
+        // NDC y moves by -shift when the camera pans up by shift * depth * ty at the subject's depth.
+        let depth = (c - eye).dot(fwd).max(1e-9);
+        target = target + up * (shift * depth * ty);
+    }
+    (target + dir * hi, target)
 }
 
 impl ShotSpec {
@@ -565,7 +634,7 @@ pub fn resolve_shot(scene: &Scene, ev: &EvaluatedFrame, spec: &ShotSpec) -> Resu
         Backdrop::None => None,
         kind => {
             let height = (sb.max.z - sb.min.z).max(0.0);
-            let floor_z = sb.min.z - p.floor_drop * height - 2e-4 * radius;
+            let floor_z = sb.min.z - p.floor_drop * height - 0.01 * radius;
             let dist_cam = (center - eye).length();
             let half_fov = (cam.sensor_width_mm / (2.0 * cam.lens_mm)).atan();
             let mesh = match kind {
@@ -641,17 +710,24 @@ fn cyc_mesh(
     let height = (reach * half_fov.tan() * 1.4 + (center.z - floor_z)).max(6.0 * radius);
     let front = dist_cam * 1.2 + 2.0 * radius;
     // Profile (s along `back`, z above the floor): floor from -front to the cove start, cove, wall up to height.
-    let mut prof: Vec<(f64, f64)> = vec![(-front, 0.0), (0.0, 0.0)];
+    // Straight runs are cut into steps of about one subject radius: no long sliver triangles.
+    let step = radius.max(1e-6);
     let s0 = wall - cove;
-    if s0 > 0.0 {
-        prof.push((s0, 0.0));
+    let mut prof: Vec<(f64, f64)> = Vec::new();
+    let n_floor = (((s0.max(0.0) + front) / step).ceil() as usize).clamp(2, 400);
+    for k in 0..=n_floor {
+        prof.push((-front + (s0.max(0.0) + front) * k as f64 / n_floor as f64, 0.0));
     }
     let segs = 24;
     for i in 1..=segs {
         let a = (i as f64 / segs as f64) * PI * 0.5;
         prof.push((s0 + cove * a.sin(), cove * (1.0 - a.cos())));
     }
-    prof.push((wall, height));
+    let z_cove = cove;
+    let n_wall = (((height - z_cove) / step).ceil() as usize).clamp(1, 400);
+    for k in 1..=n_wall {
+        prof.push((wall, z_cove + (height - z_cove) * k as f64 / n_wall as f64));
+    }
     let origin = Vec3::new(center.x, center.y, floor_z);
     let to3 =
         |(ps, pz): (f64, f64), side: f64| (origin + back * ps + right * (side * half_w) + Vec3::Z * pz).to_array();
@@ -673,13 +749,17 @@ fn cyc_mesh(
 /// `flip` swaps the winding so the front faces the subject.
 fn slab_mesh(f: &[(f64, f64)], o: &[(f64, f64)], to3: &dyn Fn((f64, f64), f64) -> [f64; 3], flip: bool) -> TriMesh {
     let n = f.len() as u32;
-    let mut positions = Vec::with_capacity(4 * f.len());
-    for side in [-1.0, 1.0] {
+    // Columns across the width keep the triangles short (no sliver spanning the whole sweep).
+    const COLS: u32 = 32;
+    let cols = COLS + 1;
+    let mut positions = Vec::with_capacity(2 * cols as usize * f.len());
+    for c in 0..cols {
+        let side = -1.0 + 2.0 * c as f64 / COLS as f64;
         positions.extend(f.iter().map(|&p| to3(p, side)));
         positions.extend(o.iter().map(|&p| to3(p, side)));
     }
-    // Vertex index: side s (0 left, 1 right), layer l (0 front, 1 offset), profile point i.
-    let v = |s: u32, l: u32, i: u32| s * 2 * n + l * n + i;
+    // Vertex index: column c (0 left .. COLS right), layer l (0 front, 1 offset), profile point i.
+    let v = |c: u32, l: u32, i: u32| c * 2 * n + l * n + i;
     let mut indices: Vec<[u32; 3]> = Vec::new();
     let mut quad = |a: u32, b: u32, c: u32, d: u32| {
         indices.push([a, b, c]);
@@ -687,15 +767,19 @@ fn slab_mesh(f: &[(f64, f64)], o: &[(f64, f64)], to3: &dyn Fn((f64, f64), f64) -
     };
     for i in 0..n - 1 {
         // Front and offset surfaces across the width.
-        quad(v(0, 0, i), v(1, 0, i), v(1, 0, i + 1), v(0, 0, i + 1));
-        quad(v(0, 1, i), v(0, 1, i + 1), v(1, 1, i + 1), v(1, 1, i));
+        for c in 0..COLS {
+            quad(v(c, 0, i), v(c + 1, 0, i), v(c + 1, 0, i + 1), v(c, 0, i + 1));
+            quad(v(c, 1, i), v(c, 1, i + 1), v(c + 1, 1, i + 1), v(c + 1, 1, i));
+        }
         // End caps: the band between front and offset at each side.
         quad(v(0, 0, i), v(0, 0, i + 1), v(0, 1, i + 1), v(0, 1, i));
-        quad(v(1, 0, i), v(1, 1, i), v(1, 1, i + 1), v(1, 0, i + 1));
+        quad(v(COLS, 0, i), v(COLS, 1, i), v(COLS, 1, i + 1), v(COLS, 0, i + 1));
     }
     // The two open ends of the band (front edge of the floor, top edge of the wall).
-    quad(v(0, 0, 0), v(0, 1, 0), v(1, 1, 0), v(1, 0, 0));
-    quad(v(0, 0, n - 1), v(1, 0, n - 1), v(1, 1, n - 1), v(0, 1, n - 1));
+    for c in 0..COLS {
+        quad(v(c, 0, 0), v(c, 1, 0), v(c + 1, 1, 0), v(c + 1, 0, 0));
+        quad(v(c, 0, n - 1), v(c + 1, 0, n - 1), v(c + 1, 1, n - 1), v(c, 1, n - 1));
+    }
     if flip {
         for t in &mut indices {
             t.swap(1, 2);
@@ -706,30 +790,49 @@ fn slab_mesh(f: &[(f64, f64)], o: &[(f64, f64)], to3: &dyn Fn((f64, f64), f64) -
     m
 }
 
-/// A large round floor (a thin 48-gon disc, closed), top face at `floor_z`, wide enough to reach past the frame.
+/// A large square floor (a thin closed slab), top face at `floor_z`, wide enough to reach past the frame, as a
+/// uniform grid of near-square cells (long or tiny sliver triangles show as streaks on the GPU at grazing angles).
 fn floor_mesh(center: Vec3, floor_z: f64, radius: f64, dist_cam: f64, half_fov: f64) -> TriMesh {
     let r = (dist_cam * (1.0 + 3.0 * half_fov.tan()) * 4.0).max(40.0 * radius);
     let thick = 0.02 * radius;
-    let n = 48u32;
-    // 0: top centre, 1..=n top rim, n+1: bottom centre, n+2..=2n+1 bottom rim.
-    let mut positions = vec![[center.x, center.y, floor_z]];
-    for i in 0..n {
-        let a = i as f64 / n as f64 * 2.0 * PI;
-        positions.push([center.x + r * a.cos(), center.y + r * a.sin(), floor_z]);
+    let n = 64u32;
+    let at = |i: u32| -r + 2.0 * r * i as f64 / n as f64;
+    let mut positions = Vec::with_capacity(((n + 1) * (n + 1) + 4) as usize);
+    for j in 0..=n {
+        for i in 0..=n {
+            positions.push([center.x + at(i), center.y + at(j), floor_z]);
+        }
     }
-    positions.push([center.x, center.y, floor_z - thick]);
-    for i in 0..n {
-        let a = i as f64 / n as f64 * 2.0 * PI;
-        positions.push([center.x + r * a.cos(), center.y + r * a.sin(), floor_z - thick]);
+    let v = |i: u32, j: u32| j * (n + 1) + i;
+    let b0 = positions.len() as u32;
+    for (x, y) in [(-r, -r), (r, -r), (r, r), (-r, r)] {
+        positions.push([center.x + x, center.y + y, floor_z - thick]);
     }
     let mut indices = Vec::new();
-    for i in 0..n {
-        let (t0, t1) = (1 + i, 1 + (i + 1) % n);
-        let (b0, b1) = (n + 2 + i, n + 2 + (i + 1) % n);
-        indices.push([0, t0, t1]);
-        indices.push([n + 1, b1, b0]);
-        indices.push([t0, b0, b1]);
-        indices.push([t0, b1, t1]);
+    for j in 0..n {
+        for i in 0..n {
+            let (a, b, c, d) = (v(i, j), v(i + 1, j), v(i + 1, j + 1), v(i, j + 1));
+            indices.push([a, b, c]);
+            indices.push([a, c, d]);
+        }
+    }
+    // Bottom and the four sides, joined to the top's border vertices.
+    indices.push([b0, b0 + 2, b0 + 1]);
+    indices.push([b0, b0 + 3, b0 + 2]);
+    let border: [(Vec<u32>, u32, u32); 4] = [
+        ((0..=n).map(|i| v(i, 0)).collect(), b0, b0 + 1),
+        ((0..=n).map(|j| v(n, j)).collect(), b0 + 1, b0 + 2),
+        ((0..=n).rev().map(|i| v(i, n)).collect(), b0 + 2, b0 + 3),
+        ((0..=n).rev().map(|j| v(0, j)).collect(), b0 + 3, b0),
+    ];
+    for (edge, lo, hi) in border.iter() {
+        // Fan each side from its two bottom corners: first half to `lo`, second half to `hi`.
+        let m = edge.len() - 1;
+        for k in 0..m {
+            let corner = if k < m / 2 { *lo } else { *hi };
+            indices.push([edge[k], corner, edge[k + 1]]);
+        }
+        indices.push([edge[m / 2], *lo, *hi]);
     }
     let mut m = TriMesh::new(positions, indices);
     m.compute_normals(30.0);
@@ -784,6 +887,7 @@ mod tests {
             lens_mm: 85.0,
             fill: 0.9,
             aspect: 16.0 / 9.0,
+            headroom: 0.0,
         };
         let (eye, target) = fit_camera(b, &f);
         let d = (eye - target).length();
@@ -812,8 +916,10 @@ mod tests {
         // The first triangle is the front of the floor: up. Each profile segment adds 8 triangles; the front of the
         // last segment is the wall, facing the camera (at -Y).
         assert!(face(0).z > 0.9, "{:?}", face(0));
-        let segments = m.indices.len() / 8;
-        let wall = face(8 * (segments - 1));
+        // Per profile segment: 2 triangles per column front and back, plus 4 for the end caps.
+        let per = 4 * 32 + 4;
+        let segments = (m.indices.len() - 4 * 32) / per;
+        let wall = face(per * (segments - 1));
         assert!(wall.y < -0.9, "{wall:?}");
         let f = floor_mesh(Vec3::ZERO, 0.0, 1.0, 8.0, 0.2);
         assert!(f.normals[0][2] > 0.99);

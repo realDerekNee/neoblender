@@ -7,6 +7,39 @@ description: Ultra-fast, token-efficient headless 3D modeling, animation, and PB
 
 Prefer the compact DSL for fast native iteration. Existing trusted `import bpy` scripts can use `neoblender bpy script.py --out scene.glb`; pass `--native-only` to require native execution or `--blender-only` to force real Blender. NeoBlender compiles compact declarative DSL into watertight meshes, articulated FK/IK animations, 3ms studio previews, built-in PBR path-traced renders, `.glb`/`.usda`/`.3mf`/`.stl`/`.obj`, AND 100% native `.blend` scenes.
 
+## Finished product picture in three calls: `shot(...)`
+
+For product, packshot, hero and cinematic stills write only the model and one `shot` line; do not
+place lights, floors, env or cameras yourself (shot hides a flat floor of yours and frames, lights,
+grades the subject from its real size; the top keeps headroom, crops happen at the bottom).
+
+```bash
+cat > out/shot.nb <<'NB'
+units("m")
+body = box(0.07, 0.008, 0.15) | bevel(0.004, sel="all", segs=4) | ground() | material("satin_titanium")
+shot("hero_dark", subject=body)
+NB
+neoblender eval out/shot.nb --lint --json --shots out/looks.png --pathtrace out/draft.png --quality draft -W 960 -H 540
+neoblender eval out/shot.nb --pathtrace out/final.png --quality final -W 1920 -H 1080
+```
+
+1. One call gives lint, a sheet of every preset on your model (`--shots`, about 0.3 s; MCP
+   `nb_render` `mode: "shots"`) and a draft of your shot. Look once, change the preset name or an
+   argument, then render the final (128 spp; MCP `quality: "final"`). One draft is usually enough.
+2. Presets: `hero_dark` (black, glossy floor, gradients, edge strips), `hero_light` (white sweep, soft
+   contact shadow; pale subjects get a light grey sweep), `float_light` (floating over its shadow),
+   `glass_dark` (glass and liquids: black velvet, edges drawn white, liquid backlit), `lineup`
+   (`copies=4, colors=[#1d1d1f, #e3e4e5, #9bb5ce]`: a colour row seen from above, cropped at the
+   bottom; colors go on the copies' main material), `cinematic` (warm key, cold rim, film look).
+3. Arguments: `angle=(az, elev)` (raise elev to look into open products), `fill=` (subject size in the
+   frame; above 1 crops the bottom), `aspect="4:5"`, `lens=`, `side="left"`, `key=` (stops),
+   `color=` (backdrop), `backdrop="cyc"|"floor"|"none"`, `fstop=`, `look="cinema"|"none"`, `view=`,
+   `exposure=`, `cam="mine"`, `subject=[a, b]`.
+4. Studio materials (measured metals): `anodized_aluminum`, `space_black`, `polished_aluminum`,
+   `stainless_steel`, `satin_titanium`, `polished_gold`, `rose_gold`, `polished_silver`, `sapphire`,
+   `optical_glass`, `matte_glass` (etched phone back), `black_glass` (screen, piano black),
+   `white_ceramic`, `soft_touch`, `gloss_plastic`, `silicone`, `knit_fabric`, `leather`; any takes `color=`.
+
 ## CLI quick reference (no MCP setup required)
 
 From the repository root, put `target/release` on PATH after the README build.
@@ -46,53 +79,6 @@ large floors/background objects can make the subject small. Use explicit
 camera position/target or a named subject for tighter framing. Inspect the
 `--lint --json` projected coverage and iterate the camera or lens rather than
 assuming fill is a screen-width percentage.
-
-## Finished pictures in one line: `shot(...)`
-
-Model the subject, then let a designed set light and frame it. Do not hand-place lights,
-floors or cameras for product, packshot or hero stills: `shot` brings a backdrop (seamless
-sweep or endless floor), studio lights sized and placed for the subject as the camera sees it
-(large scrims for gradients on flat faces, tall strips for edge highlights, a top light), a
-long-lens camera, world, lens look and colour grade, all scaled to the subject.
-
-```bash
-cat > out/shot.nb <<'NB'
-units("m")
-body = box(0.07, 0.008, 0.15) | bevel(0.004, sel="all", segs=4) | ground() | material("satin_titanium")
-shot("hero_dark", subject=body)
-NB
-neoblender eval out/shot.nb --shots out/looks.png -W 960 -H 540
-neoblender eval out/shot.nb --pathtrace out/draft.png -W 960 -H 540 --quality draft
-neoblender eval out/shot.nb --pathtrace out/final.png -W 1920 -H 1080 --quality final
-```
-
-1. `--shots sheet.png` (MCP `nb_render` `mode: "shots"`) renders the subject under every preset
-   in one call (about 0.2 s for five 480x270 drafts) and names them left to right: pick one.
-2. Edit with `--quality draft` (4 spp, denoised), deliver with `--quality final` (128 spp,
-   adaptive). MCP: `nb_render` `quality`.
-3. Presets: `hero_dark` (product on black, glossy black floor, scrim gradients on faces,
-   strip-lit edges), `hero_light` (white seamless sweep, top light with a soft contact shadow,
-   true colour), `float_light` (subject floating over its soft shadow), `glass_dark` (glass and
-   liquids on black velvet: back strips outline every edge, a panel behind lights the liquid),
-   `cinematic` (warm hard key, cold rim, a pool of light behind, film look).
-4. Adjust instead of re-lighting: `angle=(az, elev)`, `lens=` mm, `fill=` (how much of the
-   frame the subject's outline spans: 1 = edge to edge, above 1 crops like a product hero),
-   `aspect="4:5"` (frame for that picture shape; default 16:9), `side="left"`,
-   `key=` stops on every light, `color=#rrggbb` backdrop, `backdrop="cyc"|"floor"|"none"`,
-   `fstop=` or `dof=` (pixels of blur allowed on the subject; small real products stay sharp,
-   so depth of field is usually off), `look="cinema"|"none"`, `bloom=`, `view=`, `exposure=`,
-   `cam="mine"` to keep your own camera. Call `shot` again to switch presets; a later `env(...)`,
-   `look(...)` or `light_*` with a shot light's id (`shot_key`, `shot_strip_l`, ...) overrides that part.
-5. A flat floor of your own under the subject is hidden (a warning says so); `backdrop="none"`
-   keeps your set. A white or pale subject on `hero_light` / `float_light` gets a light grey sweep
-   so it does not vanish into the background (`color=` overrides). `subject=` may be a list; without it every visible object except floors is framed.
-6. The grade travels with the scene: `view` `agx-punchy` (contrast for dark sets) or `neutral`
-   (Khronos PBR Neutral, true colour for white sets). `--look` / `--exposure` override it.
-7. Studio materials (measured metal reflectance): `anodized_aluminum` (any `color=`),
-   `space_black`, `polished_aluminum`, `stainless_steel`, `satin_titanium`, `polished_gold`,
-   `rose_gold`, `polished_silver`, `sapphire`, `optical_glass`, `matte_glass` (etched phone back,
-   any `color=`), `black_glass` (screen off, piano black), `white_ceramic`, `soft_touch`,
-   `gloss_plastic`, `silicone`, `knit_fabric`, `leather`.
 
 To iterate on one part of a still, add `--region x,y,w,h` (pixels, or fractions
 like `0.25,0.2,0.5,0.4`) to the same `--pathtrace` command: only that rectangle
@@ -244,13 +230,13 @@ For delivery, pass `--require-expect` to native CLI `eval` or `require_expect: t
 - HDRI world: `env("studio_softbox", hdri="studio.hdr", strength=1.0, rotation=90)`: an equirectangular Radiance `.hdr` lights the scene and is the background (the preset is ignored); `rotation=` turns it about Z in degrees (Blender Mapping node `Rotation Z`). A missing or non-`.hdr` file (e.g. `.exr`) is an error: convert it to `.hdr`.
 - `light_area("key", pos=(3,-3,4), target=(0,0,0.5), size=(2,2), energy=200, color=#fff7ec)`
 - `light_sun("sun", dir=(-0.6,-0.5,-1), energy=3.5)` · `light_point(...)` · `light_spot(...)`; a light declared again under its id replaces it, as an object does
-- Real sun for a place and time: `light_sun("sun", lat=29.9792, lon=31.1342, date="2026-12-21", time="16:40", utc=2)` (NOAA solar position; scene +X is east, +Y north; `north=30` if geographic north is turned 30° counter-clockwise from +Y). Colour and energy come from the air unless you give them: a high sun ≈ 4.5 W/m², near sunset deep orange and 2-4 stops darker (expose for it: `--exposure` about -0.5 into the sun, +1..+2 for a lit subject). Without `utc=` the time is local mean solar time (warning); a sun below the horizon is an error that names that day's sunrise and sunset.
-- Physical sky: `env("sky", turbidity=1.2, ground=#8a7a66)` follows the scene's sun light (`sun="id"` if there are several), Rayleigh + Mie + ozone with multiple scattering (matches Blender's Multiple Scattering Sky Texture), baked into the world map for every engine; `turbidity` 1.2 very clean (default, ≈ Blender's `aerosol_density=1`) .. 2 clear .. 3 light haze .. 10 very hazy (more aerosol: bigger, brighter glow and a redder, dimmer sun); `strength=` scales sky and auto sun together. The sun disc shows to the camera (added after the trace; the sun light does all the sun's lighting).
-- Haze: `visibility=12000` (metres to 2 % contrast) fades distant surfaces into the horizon colour; `env("sky")` brings its own air's haze (`visibility=0`: none). `ground_fog=40, fog_height=4` adds low fog (visibility at the ground, height in m). Any `env(...)`, still renders; `fog=` is the slower path-traced volume.
-- **Prefer `light_rig(subject)` to guessing positions and watts** for product / studio shots: `light_rig(vase, roles="key,fill,rim", side="right", type="area", key=3, temp=5600)` places role lights around the subject as the camera sees it (key 40° to camera-right and 35° up; fill and rim on the other side; `roles="all"` adds back and top) at `dist=3` subject radii, power from `key=` irradiance in W/m² (3 ≈ Blender's Sun at strength 3), softness from fixed angular sizes. It resolves after the whole script (final subject size, auto-framed camera), so it follows scale and camera changes; lights are `rig_key`, `rig_fill`, ...; calling it again replaces them (`id="other"` for a second rig). Metal subjects usually want `roles="all"` (the top light).
-- Place one light by what it does (resolved after the script, from the camera): `light_area("spec", highlight=ball, dist=2, irradiance=6)` puts the highlight where the camera's ray toward `ball` hits it (or on a point `(x,y,z)` as the camera sees it); `direct=obj` sits on the surface normal; `light_spot("s", shadow=(x,y,0), caster=ball)` drops the caster's shadow on the point. `irradiance=` sets the power from the distance; errors name the line (no camera, ray misses, light blocked by another object).
+- Real sun: `light_sun("sun", lat=29.9792, lon=31.1342, date="2026-12-21", time="16:40", utc=2)` (NOAA position; +X east, +Y north, `north=` turns it); colour and energy follow the air unless given (sunset: orange, 2-4 stops darker; expose with `--exposure`); a sun below the horizon is an error naming sunrise and sunset.
+- Physical sky: `env("sky", turbidity=1.2, ground=#8a7a66)` follows the sun light (`sun="id"` if several), matches Blender's Multiple Scattering Sky; `turbidity` 1.2 clean .. 3 light haze .. 10 very hazy; `strength=` scales sky and sun.
+- Haze: `visibility=12000` (metres to 2 % contrast) fades distance; `ground_fog=40, fog_height=4` adds low fog; `fog=` is the slower path-traced volume.
+- Outside `shot`, prefer `light_rig(subject, roles="key,fill,rim", side="right", key=3, temp=5600)` to guessing positions and watts: role lights around the subject as the camera sees it (`roles="all"` adds back and top, good for metal), `dist=3` radii, `key=` irradiance in W/m²; resolved after the script; lights `rig_key`, ...; calling it again replaces them.
+- Place one light by what it does: `light_area("spec", highlight=ball, dist=2, irradiance=6)` puts the highlight where the camera sees `ball` (or a point); `direct=obj` on the surface normal; `light_spot("s", shadow=(x,y,0), caster=ball)` drops the shadow there.
 - Units (as Cycles): area `energy` is watts from one face, irradiance on its axis `E = P/(π d²)` while small against `d` (`irradiance=` / `key=` use the exact rectangle formula); point/spot `E = P/(4π d²)`; sun `energy` is W/m². Area lights are invisible to camera rays (seen only in reflections).
-- Lens and film look on path-traced stills and MP4: `look()` (restrained: a little vignetting, halation and grain) or `look("cinema", vignette=0.35, chromatic=0.3, halation=0.5, grain=0.3)` (each 0..1, 0 = off; `look("none")` turns it off). Lens first (chromatic aberration, vignetting), then film (warm halation around highlights, fine mid-tone grain that changes every frame); applied to the finished picture, so every renderer gives the same result. Studio previews, `--cycles` / `--eevee` and `.blend` don't carry it.
+- Lens and film look on path-traced stills and MP4: `look()` (restrained) or `look("cinema", vignette=0.35, chromatic=0.3, halation=0.5, grain=0.3)` (each 0..1; `look("none")` off); applied to the finished picture; not in studio previews, `--cycles` or `.blend`.
 - `cam("hero", frame="all", angle=(38, 25), fill=0.72, lens=50, dof_fstop=2.8)` · exact placement: `cam("hero", pos=(4,-4,2), target=(0,0,0.5), lens=35)` (`target=` also takes an object: its box center); with no `cam(...)` at all the scene is shot as `cam("main", frame="all")`
 
 ### Animation & Articulated Rigs (FK + IK)

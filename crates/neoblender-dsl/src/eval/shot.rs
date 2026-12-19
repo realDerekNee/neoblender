@@ -7,7 +7,7 @@ use neoblender_kernel::shot::{self, Backdrop, ShotFraming, ShotSpec};
 
 const ARGS: &[&str] = &[
     "preset", "subject", "angle", "lens", "fill", "backdrop", "color", "key", "side", "dof", "fstop", "cam", "id",
-    "look", "bloom", "exposure", "view", "aspect",
+    "look", "bloom", "exposure", "view", "aspect", "copies", "colors",
 ];
 
 impl SceneSession {
@@ -138,6 +138,7 @@ impl SceneSession {
                 lens_mm: lens,
                 fill,
                 aspect,
+                headroom: 0.1,
             });
             let cam = Camera {
                 id: id.clone(),
@@ -196,6 +197,19 @@ impl SceneSession {
             exposure: Some(exposure),
         });
 
+        let copies = a.f64_or(99, "copies", if preset.name == "lineup" { 4.0 } else { 1.0 })?;
+        if !(1.0..=12.0).contains(&copies) || copies.fract() != 0.0 {
+            return Err(format!(
+                "shot: copies={copies}: how many of the subject stand side by side, 1..12"
+            ));
+        }
+        let colors = match a.kw.get("colors") {
+            None => Vec::new(),
+            Some(Value::List(xs) | Value::Tuple(xs)) => {
+                xs.iter().map(|x| x.as_color("colors")).collect::<Result<Vec<_>, _>>()?
+            }
+            Some(v) => vec![v.as_color("colors")?],
+        };
         let spec = ShotSpec {
             id: id.clone(),
             preset,
@@ -210,6 +224,8 @@ impl SceneSession {
             fstop,
             dropped: Vec::new(),
             framing,
+            copies: copies as u32,
+            colors,
         };
         // Placeholder lights and backdrop: posed at the end of the script.
         for lid in spec.light_ids() {
@@ -254,6 +270,148 @@ impl SceneSession {
         Ok(Value::Unit)
     }
 
+    /// Removes the copies a line-up shot made (objects tagged `shot_copy:<id>` and their recoloured materials).
+    fn drop_copies(&mut self, id: &str) {
+        let tag = format!("shot_copy:{id}");
+        let gone: Vec<(String, String)> = self
+            .scene
+            .objects
+            .values()
+            .filter(|o| o.tags.contains(&tag))
+            .map(|o| (o.id.clone(), o.material_id.clone()))
+            .collect();
+        for (oid, mid) in gone {
+            self.scene.objects.remove(&oid);
+            if mid.contains("__shot") {
+                self.scene.materials.remove(&mid);
+            }
+        }
+    }
+
+    /// A line-up: the subject's objects copied side by side along the camera's right, `colors` on each copy's main
+    /// material (the subject material with the most area). Returns the copies' ids.
+    fn make_copies(&mut self, ev: &neoblender_ir::EvaluatedFrame, spec: &ShotSpec) -> Result<Vec<String>, String> {
+        if spec.copies <= 1 {
+            return Ok(Vec::new());
+        }
+        let f = spec.framing.as_ref();
+        let az = f.map(|f| f.azimuth_deg).unwrap_or(spec.preset.angle.0).to_radians();
+        let right = neoblender_ir::Vec3::new(az.cos(), az.sin(), 0.0);
+        let back = neoblender_ir::Vec3::new(-az.sin(), az.cos(), 0.0);
+        let sb = shot::subject_box(&self.scene, ev, &spec.subject)?;
+        let ext = sb.max - sb.min;
+        let width = (ext.x * right.x).abs() + (ext.y * right.y).abs();
+        // Overlapping row: each copy a little to the right and behind the one before (as product line-ups are shot).
+        let pitch = width * 0.78;
+        let ids: Vec<String> = if spec.subject.is_empty() {
+            ev.object_aabb
+                .keys()
+                .filter(|id| {
+                    self.scene
+                        .objects
+                        .get(*id)
+                        .is_some_and(|o| o.visible && !o.tags.iter().any(|t| t == "floor" || t == "backdrop"))
+                })
+                .cloned()
+                .collect()
+        } else {
+            spec.subject.clone()
+        };
+        // Main material: the colour of the product — the most visible area among its non-metal, opaque materials (a
+        // phone's back, a speaker's fabric), else the most visible area overall.
+        // Area the camera sees: triangles facing it whose centre is not hidden by another part (a phone's screen
+        // faces away; the inside face of a thin screen plate faces the camera but is hidden by the body).
+        let el = f.map(|f| f.elevation_deg).unwrap_or(spec.preset.angle.1).to_radians();
+        let toward_cam = neoblender_ir::Vec3::new(el.cos() * az.sin(), -el.cos() * az.cos(), el.sin());
+        let mut all = TriMesh::new(Vec::new(), Vec::new());
+        let mut tri_mat: Vec<(String, bool)> = Vec::new();
+        for id in &ids {
+            if let Some(o) = self.scene.objects.get(id) {
+                if let (Some(m), Some(mat), Some(w)) = (
+                    self.scene.meshes.get(&o.mesh_id),
+                    self.scene.materials.get(&o.material_id),
+                    ev.object_world.get(id),
+                ) {
+                    let wm = m.transformed(w);
+                    let base = all.positions.len() as u32;
+                    all.positions.extend_from_slice(&wm.positions);
+                    all.indices.extend(wm.indices.iter().map(|t| t.map(|i| i + base)));
+                    let paint = mat.metallic < 0.5 && mat.transmission < 0.5;
+                    tri_mat.extend(std::iter::repeat_n((o.material_id.clone(), paint), wm.indices.len()));
+                }
+            }
+        }
+        let bvh = neoblender_kernel::MeshBvh::build(&all);
+        let eps = sb.diagonal() * 1e-4;
+        let mut area: std::collections::BTreeMap<String, (f64, bool)> = Default::default();
+        for (t, tri) in all.indices.iter().enumerate() {
+            let [p, q, r] = tri.map(|i| neoblender_ir::Vec3::from_array(all.positions[i as usize]));
+            let c = (q - p).cross(r - p);
+            let facing = c.normalized().dot(toward_cam);
+            if facing <= 0.0 {
+                continue;
+            }
+            let centre = (p + q + r) / 3.0;
+            let ray = neoblender_ir::Ray::new(centre + toward_cam * eps, toward_cam);
+            if bvh.raycast(&all, &ray, 0.0, f64::INFINITY).is_some() {
+                continue;
+            }
+            let (mid, paint) = &tri_mat[t];
+            let e = area.entry(mid.clone()).or_insert((0.0, *paint));
+            e.0 += 0.5 * c.length() * facing;
+        }
+        let main = area
+            .iter()
+            .filter(|(_, (_, paint))| *paint)
+            .max_by(|a, b| a.1 .0.total_cmp(&b.1 .0))
+            .or_else(|| area.iter().max_by(|a, b| a.1 .0.total_cmp(&b.1 .0)))
+            .map(|(k, _)| k.clone());
+        let tag = format!("shot_copy:{}", spec.id);
+        let mut made = Vec::new();
+        for k in 1..spec.copies {
+            let offset = right * (pitch * k as f64) + back * (0.45 * width * k as f64);
+            let color = spec.colors.get(k as usize - 1).copied();
+            let mut recolored: Option<String> = None;
+            if let (Some(c), Some(m)) = (color, main.as_ref()) {
+                if let Some(base) = self.scene.materials.get(m).cloned() {
+                    let mid = format!("{m}__shot{k}");
+                    let mut mat = base;
+                    mat.name = mid.clone();
+                    mat.base_color = c;
+                    self.scene.materials.insert(mid.clone(), mat);
+                    recolored = Some(mid);
+                }
+            }
+            for id in &ids {
+                let Some(o) = self.scene.objects.get(id).cloned() else {
+                    continue;
+                };
+                let mut c = o.clone();
+                c.id = format!("{id}__shot{k}");
+                if let Some(p) = &o.parent {
+                    if ids.contains(p) {
+                        c.parent = Some(format!("{p}__shot{k}"));
+                    }
+                }
+                if c.parent.as_ref().is_none_or(|p| !p.ends_with(&format!("__shot{k}"))) {
+                    let t = &mut c.transform.translation;
+                    t[0] += offset.x;
+                    t[1] += offset.y;
+                    t[2] += offset.z;
+                }
+                if let (Some(mid), Some(main)) = (&recolored, &main) {
+                    if &o.material_id == main {
+                        c.material_id = mid.clone();
+                    }
+                }
+                c.tags.push(tag.clone());
+                made.push(c.id.clone());
+                self.scene.objects.insert(c.id.clone(), c);
+            }
+        }
+        Ok(made)
+    }
+
     /// Removes the shot `id` (lights, backdrop object, its camera stays) and shows the floors it hid.
     fn drop_shot(&mut self, id: &str) {
         let mut gone: Vec<(Vec<String>, String, Vec<String>)> = Vec::new();
@@ -264,6 +422,7 @@ impl SceneSession {
             }
             _ => true,
         });
+        self.drop_copies(id);
         for (lights, backdrop, hidden) in gone {
             self.scene.lights.retain(|l| !lights.contains(&l.id));
             if let Some(o) = self.scene.objects.remove(&backdrop) {
@@ -291,6 +450,38 @@ impl SceneSession {
                 o.visible = true;
             }
         }
+        // A line-up's copies first: framing and lights see the whole row.
+        self.drop_copies(&spec.id);
+        let copies = self.make_copies(ev, spec)?;
+        let extended;
+        let spec = if copies.is_empty() {
+            spec
+        } else {
+            let mut s = spec.clone();
+            if s.subject.is_empty() {
+                s.subject = ev
+                    .object_aabb
+                    .keys()
+                    .filter(|id| {
+                        self.scene
+                            .objects
+                            .get(*id)
+                            .is_some_and(|o| o.visible && !o.tags.iter().any(|t| t == "floor" || t == "backdrop"))
+                    })
+                    .cloned()
+                    .collect();
+            }
+            s.subject.extend(copies);
+            extended = s;
+            &extended
+        };
+        let rows;
+        let ev = if spec.copies > 1 {
+            rows = neoblender_kernel::evaluate_frame(&self.scene, ev.frame);
+            &rows
+        } else {
+            ev
+        };
         // The shot's own camera: framed on the subject's projected box (then the lights follow it).
         let refit;
         let ev = if let Some(f) = &spec.framing {
