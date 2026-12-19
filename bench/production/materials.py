@@ -205,6 +205,7 @@ class Materials:
     def __init__(self):
         self.table = {}
         self.tiles = []
+        self.specular_tiles = []
         self.audit = {}
         self.planes = {}
         self.hair_grid = set()
@@ -309,9 +310,46 @@ class Materials:
                 issues.append("object F1 with analytic bump gradient")
             elif n.inputs["Coat Roughness"].is_linked:
                 issues.append("linked coat roughness omitted")
+            # A flat chart cannot reconstruct the displaced tangent frame.
+            # Grazing sheen and linked specular maps amplify this error.
+            normal_input = source(n.inputs.get("Normal"))
+            displaced_tangent = (
+                normal_input
+                and normal_input.type == "NORMAL_MAP"
+                and any(
+                    a.type == "OUTPUT_MATERIAL" and a.is_active_output and a.inputs["Displacement"].is_linked
+                    for a in mat.node_tree.nodes
+                )
+            )
             spec = n.inputs.get("Specular IOR Level")
             if spec and spec.is_linked:
-                if not cell or not cell[2][0]:
+                inputs = list(descendants(source(spec)))
+                if (
+                    not cell
+                    and not displaced_tangent
+                    and rec["transmission"] == 0
+                    and any(k.type == "TEX_IMAGE" for k in inputs)
+                    and all(
+                        k.type
+                        in {
+                            "TEX_IMAGE",
+                            "INVERT",
+                            "UVMAP",
+                            "MAPPING",
+                            "TEX_COORD",
+                            "VALTORGB",
+                            "MATH",
+                            "RGB",
+                            "VALUE",
+                            "GAMMA",
+                        }
+                        for k in inputs
+                    )
+                ):
+                    self.specular_tiles.append(
+                        (key, (mat.original, spec.node.name, list(spec.node.inputs).index(spec), "Specular"))
+                    )
+                elif not cell or not cell[2][0]:
                     issues.append("linked specular level omitted")
             elif spec and abs(spec.default_value - 0.5) > 1.0e-5 and rec["transmission"] == 0:
                 # Recover the IOR of a dielectric with the same normal-incidence F0.
@@ -325,7 +363,32 @@ class Materials:
             if n.inputs.get("Sheen Weight") and (
                 n.inputs["Sheen Weight"].is_linked or value(n, "Sheen Weight", 0) > 0
             ):
-                issues.append("sheen omitted")
+                if (
+                    not cell
+                    and not displaced_tangent
+                    and not weight
+                    and not rec["metallic"]
+                    and not rec["transmission"]
+                    and not rec["clearcoat"]
+                    and all(
+                        not n.inputs[field].is_linked
+                        for field in (
+                            "Sheen Weight",
+                            "Sheen Roughness",
+                            "Sheen Tint",
+                            "Metallic",
+                            "Transmission Weight",
+                            "Coat Weight",
+                        )
+                    )
+                ):
+                    rec["sheen"] = [
+                        *color(n.inputs["Sheen Tint"]),
+                        value(n, "Sheen Weight", 0),
+                        value(n, "Sheen Roughness", 0.5),
+                    ]
+                else:
+                    issues.append("sheen omitted")
             if value(n, "Emission Strength", 0) > 0 and not n.inputs["Emission Color"].is_linked:
                 rec.update(
                     emission=color(n.inputs["Emission Color"]),
@@ -464,6 +527,10 @@ class Materials:
         return key
 
     def bake(self, source_scene, size=384):
+        # Append extra scalar inputs last to keep existing atlas slots stable.
+        for key, tile in self.specular_tiles:
+            self.table[key]["specular_tile"] = len(self.tiles)
+            self.tiles.append(tile)
         # Small batches limit texture residency even for 4K libraries.
         # Box-integrate high-frequency color charts. A single jittered
         # lookup over a large weave aliases individual threads into blotches.
@@ -483,7 +550,7 @@ class Materials:
         for start in range(0, len(self.tiles), batch_size):
             batch = self.tiles[start : start + batch_size]
             sc = blank("parameter")
-            if integrate and any(field == "Color" for _, _, _, field in batch):
+            if integrate and any(field in ("Color", "Specular") for _, _, _, field in batch):
                 sc.cycles.samples = 12
                 if use_metal:
                     sc.cycles.device = "GPU"

@@ -11,6 +11,8 @@ pub struct AreaProfile {
     pub reach: f32,
     /// Interpolate the Mix factor with a fifth-degree smootherstep.
     pub smootherstep: bool,
+    /// Constant Smooth input to Light Falloff -> Quadratic, in distance squared.
+    pub falloff_smooth: f32,
 }
 
 /// Optional scattering models on an evaluated mesh. Names must
@@ -95,7 +97,11 @@ impl<'a> PreparedMetalStill<'a> {
         let mut buffers = crate::metal_pt::StillBuffers::default();
         let enabled = scene.lights.iter().zip(profiles).filter(|(l, _)| l.energy > 0.);
         for (light, (_, profile)) in ctx.lights.analytic.iter_mut().zip(enabled) {
-            if !profile.reach.is_finite() || profile.reach < 0. {
+            if !profile.reach.is_finite()
+                || profile.reach < 0.
+                || !profile.falloff_smooth.is_finite()
+                || profile.falloff_smooth < 0.
+            {
                 return Err("invalid lamp range".into());
             }
             if let LightShape::Rect {
@@ -114,11 +120,14 @@ impl<'a> PreparedMetalStill<'a> {
                     *v = normalize(cross(neg(n), *u));
                 }
             }
-            buffers.falloff.push(if profile.smootherstep {
-                -profile.reach
-            } else {
-                profile.reach
-            });
+            buffers.falloff.push([
+                if profile.smootherstep {
+                    -profile.reach
+                } else {
+                    profile.reach
+                },
+                profile.falloff_smooth,
+            ]);
         }
         if !clip_start.is_finite() || clip_start < 0. {
             return Err("invalid clip plane".into());
@@ -141,6 +150,39 @@ impl<'a> PreparedMetalStill<'a> {
             camera,
             buffers,
         })
+    }
+
+    /// Constant Principled sheen (linear tint, weight, roughness) on plain
+    /// dielectrics, plus optional baked Specular IOR Level textures.
+    pub fn with_fabric(
+        mut self,
+        layers: &std::collections::BTreeMap<String, [f32; 5]>,
+        levels: &std::collections::BTreeMap<String, neoblender_ir::ImageMap>,
+    ) -> Result<Self, String> {
+        self.buffers.sheen.clear();
+        self.buffers.spec_levels.clear();
+        self.buffers.reset_maps();
+        for (i, mi) in self.ctx.mats.iter().enumerate() {
+            if let Some(&layer) = layers.get(&mi.m.name) {
+                if mi.has_proc
+                    || mi.m.transmission > 0.
+                    || mi.m.metallic > 0.
+                    || mi.m.clearcoat > 0.
+                    || !layer.iter().all(|x| x.is_finite() && *x >= 0.)
+                    || layer[3] > 1.
+                    || layer[4] > 1.
+                {
+                    return Err(format!("invalid or incompatible sheen on {}", mi.m.name));
+                }
+                self.buffers.sheen.push((i, layer));
+            }
+            if let Some(map) = levels.get(&mi.m.name) {
+                let level = crate::textures::LoadedMap::load(map)
+                    .ok_or_else(|| format!("missing specular level on {}", mi.m.name))?;
+                self.buffers.spec_levels.insert(i, level);
+            }
+        }
+        Ok(self)
     }
 
     /// Attach an explicit approximation before tracing. Preserve the ordinary
@@ -508,6 +550,18 @@ mod tests {
         let red = front.render(2, opts.seed, false).unwrap().0;
         assert_eq!(red.rgba, regular.rgba);
         assert!(red.rgba[0] > 100 && red.rgba[1] < 5);
+        // A top layer attenuates emission even with zero environment.
+        // With zero weight, the original textured frame must be recovered.
+        let mut cloth = PreparedMetalStill::new(&scene, &ev, &opts, [0.; 2], 0., &[]).unwrap();
+        let mut layers = std::collections::BTreeMap::from([("red".to_string(), [1.; 5])]);
+        cloth = cloth.with_fabric(&layers, &Default::default()).unwrap();
+        let attenuated = cloth.render(2, opts.seed, false).unwrap().0;
+        assert!(attenuated.rgba[0] > 0 && attenuated.rgba[0] < red.rgba[0]);
+        layers.get_mut("red").unwrap()[3] = 0.;
+        cloth = cloth.with_fabric(&layers, &Default::default()).unwrap();
+        assert_eq!(cloth.render(2, opts.seed, false).unwrap().0.rgba, red.rgba);
+        layers.get_mut("red").unwrap()[4] = f32::NAN;
+        assert!(cloth.with_fabric(&layers, &Default::default()).is_err());
         let green = back.render(2, opts.seed, false).unwrap().0;
         assert!(green.rgba[1] > 100 && green.rgba[0] < 5);
         // This emitter sums to 1 in RGB. The custom direct clamp bounds

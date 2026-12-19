@@ -116,6 +116,7 @@ def lamp(o, m):
     nodes = list(descendants(root))
     em = next((n for n in nodes if n.type == "EMISSION"), None)
     reach = 0.0
+    falloff_smooth = 0.0
     smooth = False
     if em:
         rgb = [a * b for a, b in zip(rgb, color(em.inputs[0]), strict=True)]
@@ -124,7 +125,15 @@ def lamp(o, m):
             power *= em.inputs[1].default_value
         elif v.type in ("LIGHT_FALLOFF", "TEX_IES"):
             power *= v.inputs["Strength"].default_value
-            notes.append([o.name, v.type + " scalar strength only"])
+            if (
+                v.type == "LIGHT_FALLOFF"
+                and em.inputs[1].links[0].from_socket.name == "Quadratic"
+                and not v.inputs["Smooth"].is_linked
+                and not v.inputs["Strength"].is_linked
+            ):
+                falloff_smooth = max(0.0, v.inputs["Smooth"].default_value)
+            else:
+                notes.append([o.name, v.type + " scalar strength only"])
         else:
             notes.append([o.name, "linked strength"])
         if root.type == "MIX_SHADER":
@@ -158,7 +167,9 @@ def lamp(o, m):
             sy *= math.sqrt(math.pi / 4)
             notes.append([o.name, "disk as equal-area rectangle"])
         k.update(position=list(p), target=list(p + d), size=[sx, sy])
-    profiles.append(dict(axis=list(m.col[0].xyz.normalized()), reach=reach, smooth=smooth))
+    profiles.append(
+        dict(axis=list(m.col[0].xyz.normalized()), reach=reach, smooth=smooth, falloff_smooth=falloff_smooth)
+    )
     lights.append(dict(id=str(len(lights)) + o.name, kind=k, energy=power, color=rgb))
 
 

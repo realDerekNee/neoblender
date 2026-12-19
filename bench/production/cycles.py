@@ -53,6 +53,19 @@ probe = job.get("probe", False)
 if probe:
     import OpenEXR
 
+    if job.get("no_walk"):
+        changed = []
+        for mat in bpy.data.materials:
+            if not mat.node_tree:
+                continue
+            for n in mat.node_tree.nodes:
+                if n.type != "BSDF_PRINCIPLED":
+                    continue
+                weight = n.inputs["Subsurface Weight"]
+                if not weight.is_linked and weight.default_value > 0:
+                    changed.append(mat.name)
+                    weight.default_value = 0
+        print("NO_WALK", changed, flush=True)
     if job.get("tree") != "scene":
         c.use_light_tree = job["tree"] == "on"
     if job["diffuse"] is not None:

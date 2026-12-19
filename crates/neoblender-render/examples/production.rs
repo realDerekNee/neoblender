@@ -11,6 +11,24 @@ fn read_json(path: &Path) -> Value {
     serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
 }
 
+fn tile(out: &Path, v: &Value) -> Option<ImageMap> {
+    v.as_u64().map(|i| {
+        let path = out.join(format!("map{i}.png"));
+        assert!(path.is_file());
+        ImageMap {
+            path: path.to_str().unwrap().into(),
+            transform: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
+            wrap_s: 1000,
+            wrap_t: 1000,
+            flip_y: true,
+            srgb: true,
+            channel: 0,
+            uv_set: 0,
+            nearest: false,
+        }
+    })
+}
+
 fn load(out: &Path, spec: &Value) -> Scene {
     let mut scene = Scene::default();
     let cam: Camera = serde_json::from_value(spec["camera"].clone()).unwrap();
@@ -26,33 +44,16 @@ fn load(out: &Path, spec: &Value) -> Scene {
     if env["camera_color"].is_array() && std::env::var_os("NB_NO_CAMERA_BG").is_none() {
         scene.environment.camera_background = Some(serde_json::from_value(env["camera_color"].clone()).unwrap());
     }
-    let tile = |v: &Value| {
-        v.as_u64().map(|i| {
-            let path = out.join(format!("map{i}.png"));
-            assert!(path.is_file());
-            ImageMap {
-                path: path.to_str().unwrap().into(),
-                transform: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
-                wrap_s: 1000,
-                wrap_t: 1000,
-                flip_y: true,
-                srgb: true,
-                channel: 0,
-                uv_set: 0,
-                nearest: false,
-            }
-        })
-    };
     for (id, desc) in spec["materials"].as_object().unwrap() {
         let mut value = serde_json::to_value(Material::default()).unwrap();
         value.as_object_mut().unwrap().extend(desc.as_object().unwrap().clone());
         let mut mat: Material = serde_json::from_value(value).unwrap();
         mat.name = id.clone();
         let maps = MaterialMaps {
-            base_color: tile(&desc["base_tile"]),
-            roughness: tile(&desc["roughness_tile"]),
-            metallic: tile(&desc["metallic_tile"]),
-            normal: tile(&desc["normal_tile"]),
+            base_color: tile(out, &desc["base_tile"]),
+            roughness: tile(out, &desc["roughness_tile"]),
+            metallic: tile(out, &desc["metallic_tile"]),
+            normal: tile(out, &desc["normal_tile"]),
             normal_scale: [desc["normal_strength"].as_f64().unwrap_or(1.) as f32; 2],
             ..Default::default()
         };
@@ -122,6 +123,13 @@ fn main() {
     let out = Path::new(job["out"].as_str().unwrap());
     let mut spec = read_json(&out.join("scene.json"));
     let probe = job["probe"] == true;
+    if probe && job["no_walk"] == true {
+        for mat in spec["materials"].as_object_mut().unwrap().values_mut() {
+            for key in ["subsurface_weight", "chord_weight"] {
+                mat.as_object_mut().unwrap().remove(key);
+            }
+        }
+    }
     if probe && job["diffuse"].is_number() {
         spec["limits"]["bounces"][0] = job["diffuse"].clone();
     }
@@ -150,13 +158,28 @@ fn main() {
             axis: Some(serde_json::from_value(v["axis"].clone()).unwrap()),
             reach: v["reach"].as_f64().unwrap() as f32,
             smootherstep: v["smooth"] == true,
+            // Retain the previous baseline until the sky-card conversion
+            // and room irradiance agree with the evaluated source scene.
+            falloff_smooth: if job["smooth_falloff"] == true {
+                v["falloff_smooth"].as_f64().unwrap_or_default() as f32
+            } else {
+                0.
+            },
         })
         .collect();
     let shift = serde_json::from_value(spec["shift"].clone()).unwrap();
     use neoblender_render::pathtracer::ScatterProfile;
     let mut scattering = std::collections::BTreeMap::new();
+    let mut layers = std::collections::BTreeMap::new();
+    let mut levels = std::collections::BTreeMap::new();
     let mut fields = std::collections::BTreeMap::new();
     for (name, mat) in spec["materials"].as_object().unwrap() {
+        if let Some(layer) = mat.get("sheen") {
+            layers.insert(name.clone(), serde_json::from_value(layer.clone()).unwrap());
+        }
+        if let Some(map) = tile(out, &mat["specular_tile"]) {
+            levels.insert(name.clone(), map);
+        }
         if let Some(v) = mat.get("voronoi") {
             let [params, roughness, layer]: [[f32; 4]; 3] = serde_json::from_value(v.clone()).unwrap();
             fields.insert(
@@ -303,6 +326,8 @@ fn main() {
                 .with_voronoi(&fields)
                 .unwrap()
                 .with_scattering(&scattering)
+                .unwrap()
+                .with_fabric(&layers, &levels)
                 .unwrap();
                 let configured = if let Some((name, points, roots)) = curves.take() {
                     let m = &spec["materials"][name];

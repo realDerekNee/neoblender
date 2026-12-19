@@ -582,6 +582,7 @@ struct TextureBuffers {
 fn texture_buffers(
     dev: &ProtocolObject<dyn MTLDevice>,
     ctx: &crate::pathtracer::Ctx,
+    levels: Option<&std::collections::BTreeMap<usize, crate::textures::LoadedMap>>,
 ) -> Result<TextureBuffers, String> {
     use crate::textures::LoadedMap;
     let mut pixels = Vec::<u32>::new();
@@ -644,6 +645,14 @@ fn texture_buffers(
             ];
             tm.factors = [m.scale[0], m.scale[1], m.ao_strength, m.alpha_test];
         }
+        if let Some(map) = levels.and_then(|l| l.get(&mats.len())) {
+            let id = add(Some(map))?;
+            if id >= 0x00ff_ffff {
+                return Err("specular map index overflow".into());
+            }
+            // Low byte is reserved for texture flags. Zero means no level map.
+            tm.ids1[3] |= (id + 1) << 8;
+        }
         mats.push(tm);
     }
     let bg = add(ctx.camera_background_map.as_ref())?;
@@ -682,7 +691,8 @@ fn texture_buffers(
 struct LightG {
     kind: u32,
     has_spot: u32,
-    _pad: [u32; 2],
+    group: u32,
+    falloff_smooth: f32,
     a: [f32; 4],
     b: [f32; 4],
     c: [f32; 4],
@@ -1410,6 +1420,10 @@ fn init() -> Result<Gpu, String> {
     tab.extend_from_slice(&t.glass_e_inv);
     tab.extend_from_slice(&t.glass_e_avg);
     tab.extend_from_slice(&t.glass_e_inv_avg);
+    // Keep in sync with the offset in sheen_ltc(). GGX uses 16^2/16^3 planes.
+    debug_assert_eq!(tab.len(), 3 * 16 * 16 * 16 + 3 * 16 * 16 + 16);
+    const SHEEN: [i32; 3072] = include!("sheen_ltc.in");
+    tab.extend(SHEEN.iter().map(|x| *x as f32 * 1e-5));
     let sobol: Vec<u32> = SOBOL_BYTES.iter().flatten().flatten().copied().collect();
     let tab = buf_with(&dev, &tab).ok_or("buffer")?;
     let sobol = buf_with(&dev, &sobol).ok_or("buffer")?;
@@ -2077,17 +2091,22 @@ pub(crate) struct StillBuffers {
     pub(crate) filter: crate::pathtracer::StillFilter,
     geometry: Option<u128>,
     textures: Option<TextureBuffers>,
-    pub(crate) falloff: Vec<f32>,
+    pub(crate) falloff: Vec<[f32; 2]>,
     pub(crate) film: [f32; 3],
     pub(crate) limits: Option<crate::pathtracer::StillLimits>,
     pub(crate) camera_glossy: Vec<usize>,
     pub(crate) glossy: Vec<usize>,
+    pub(crate) sheen: Vec<(usize, [f32; 5])>,
+    pub(crate) spec_levels: std::collections::BTreeMap<usize, crate::textures::LoadedMap>,
     pub(crate) filtered: Vec<(usize, f32)>,
     pub(crate) voronoi: Vec<(usize, [[f32; 4]; 6])>,
     pub(crate) portals: Vec<[[f32; 3]; 3]>,
     pub(crate) scatter: Vec<(usize, crate::pathtracer::ScatterProfile)>,
 }
 impl StillBuffers {
+    pub(crate) fn reset_maps(&mut self) {
+        self.textures = None;
+    }
     pub(crate) fn attach_curves(&mut self, curves: CurveSet) {
         self.curves = Some(curves);
         self.geometry = None;
@@ -2202,6 +2221,18 @@ fn render_attempt(
                 0.,
             ];
         }
+        for &(index, [r, g, b, weight, roughness]) in &state.sheen {
+            if mats[index].flags & 1 != 0
+                || state.scatter.iter().any(|(i, _)| *i == index)
+                || state.voronoi.iter().any(|(i, _)| *i == index)
+                || state.curves.as_ref().is_some_and(|c| c.material as usize == index)
+            {
+                return Err("sheen conflicts with procedural, scattering or curve parameters".into());
+            }
+            mats[index].flags |= 256;
+            mats[index].color2 = [r, g, b, weight];
+            mats[index].pa = roughness;
+        }
         for &(index, cosine) in &state.filtered {
             mats[index].flags |= 64;
             mats[index].pscale = cosine;
@@ -2239,7 +2270,8 @@ fn render_attempt(
     let ls = &ctx.lights;
     let mut lights: Vec<LightG> = ls.analytic.iter().map(light_g).collect();
     if let Some(state) = &still {
-        for (light, &reach) in lights.iter_mut().zip(&state.falloff) {
+        for (light, &[reach, smooth]) in lights.iter_mut().zip(&state.falloff) {
+            light.falloff_smooth = smooth;
             if light.kind == 0 {
                 light.c[3] = reach;
             }
@@ -2250,7 +2282,7 @@ fn render_attempt(
             return Err("light group layout mismatch".into());
         }
         for (light, &id) in lights.iter_mut().zip(&plan.indices) {
-            light._pad[0] = id;
+            light.group = id;
         }
     }
     // Portals are proposal data only. Never include them in the number of
@@ -2726,6 +2758,9 @@ fn render_attempt(
         let mode = match neoblender_ir::envvar::var("STILL_GLOBAL_LIGHTS").as_deref() {
             Ok("1") => 1.,
             Ok("uniform") => 2.,
+            Ok("sky") => 4.,
+            Ok("mesh") => 5.,
+            Ok("paired") => 6.,
             Ok("0") => 0.,
             // Outside luminance is a poor predictor of irradiance behind
             // walls and blinds. Stratify sky portals and lamps as peers.
@@ -2746,18 +2781,20 @@ fn render_attempt(
         ];
     }
     let has_volume = ctx.fog_density > 0.0 && ctx.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6;
-    let textured =
-        ctx.mats.iter().any(|m| m.maps.is_some()) || ctx.camera_background_map.is_some() || ctx.raster_fog.is_some();
+    let textured = still.as_ref().is_some_and(|s| !s.spec_levels.is_empty())
+        || ctx.mats.iter().any(|m| m.maps.is_some())
+        || ctx.camera_background_map.is_some()
+        || ctx.raster_fog.is_some();
     let transient;
     let texture_data = if !textured {
         None
     } else if let Some(state) = still {
         if state.textures.is_none() {
-            state.textures = Some(texture_buffers(dev, ctx)?);
+            state.textures = Some(texture_buffers(dev, ctx, Some(&state.spec_levels))?);
         }
         state.textures.as_ref()
     } else {
-        transient = texture_buffers(dev, ctx)?;
+        transient = texture_buffers(dev, ctx, None)?;
         Some(&transient)
     };
     let raster = params.raster_lighting.iter().any(|x| *x != 0.);
@@ -4354,7 +4391,7 @@ impl GpuAnimSession {
                 || ctx.camera_background_map.is_some()
                 || ctx.raster_fog.is_some()
             {
-                Some(texture_buffers(dev, ctx)?)
+                Some(texture_buffers(dev, ctx, None)?)
             } else {
                 None
             },

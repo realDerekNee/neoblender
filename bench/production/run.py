@@ -34,6 +34,14 @@ def main():
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--raw-seed", type=int, default=117)
     p.add_argument("--parts", type=int, default=1, help="release the shared lease between raw batches")
+    p.add_argument(
+        "--no-walk", action="store_true", help="probe only, disable constant Principled subsurface weight"
+    )
+    p.add_argument(
+        "--smooth-falloff",
+        action="store_true",
+        help="Neo experiment: apply captured quadratic Light Falloff smoothing",
+    )
     p.add_argument("--probe", action="store_true", help="dump raw radiance, albedo and normals at two seeds")
     p.add_argument(
         "--tree", choices=["scene", "off", "on"], default="scene", help="Cycles light tree for a probe"
@@ -43,6 +51,10 @@ def main():
     )
     p.add_argument("--fresh", action="store_true", help="bypass scene cache lookup on capture")
     args = p.parse_args()
+    if args.smooth_falloff and args.mode != "neo":
+        p.error("--smooth-falloff requires Neo")
+    if args.no_walk and not args.probe:
+        p.error("--no-walk is a diagnostic only")
     if args.probe and (
         args.mode == "capture"
         or args.chunks != 1
@@ -107,10 +119,12 @@ def main():
                 tag=args.mode + "_" + band,
             )
             if args.mode == "neo":
+                job["smooth_falloff"] = args.smooth_falloff
                 job["light_sampling"] = os.environ.get("NB_STILL_GLOBAL_LIGHTS", "auto")
             if args.probe:
                 job.update(
                     probe=True,
+                    no_walk=args.no_walk,
                     tree=args.tree,
                     diffuse=args.diffuse,
                     tag=args.mode + "_probe" + band,
@@ -192,9 +206,9 @@ def main():
                 if rows[0].get("seeds") != seeds or len(rows[0]["ms"]) != len(seeds):
                     raise RuntimeError(f"wrong seeds or sample count: {log}")
             if args.mode == "capture":
-                from PIL import Image
-
                 from concurrent.futures import ThreadPoolExecutor
+
+                from PIL import Image
 
                 side = rows[0]["atlas_side"]
                 count = rows[0]["tiles"]

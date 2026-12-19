@@ -113,3 +113,58 @@ Release tests include an ignored 16 × 16 Metal regression for clipping, retaine
 - Preserve frame, camera, aspect and exposure. Both engines use AgX without a look and disable compositing, sequencing, border, dithering and transparent film. At seed 42 measure one first frame and the median of two warm repeats including denoising. File-to-PNG is launch through saving. For NeoBlender add capture through tile splitting to the Rust launch through saving, excluding queue waits and pauses between runs. Time spent inside the capture, including the small pauses between charts, is counted. Each budget reuses the measured capture duration. Warm renders reuse geometry and texture buffers. No radiance is reused. System and shader caches affect timings.
 - Independent raw references start at seed 117. Average disjoint batches in linear RGB using f64. Cycles uses float EXR and NeoBlender uses float AOV. Apply the display transform once. Reject duplicate sample buffers within a batch and reused seeds across batches. The display check replays each engine's linear input through Blender and writes disjoint half-reference images.
 - The raw gate requires matching or exceeding Cycles at 32 samples against its own reference on PSNR, 7 × 7 sample SSIM and PSNR over the most detailed decile in that engine's high reference. Score the full RGB8 film before reducing previews. The optional split check requires positive cross-product MSE no higher than Cycles at 32. This check was added after observing noisy indoor references. For two independent halves A and B and a trial I, average (I − A)(I − B) to reduce the effect of reference noise. Tone mapping creates residual bias. Preserve the uncorrected scores. Only compare qualifying budgets. Inspect the two high-sample images, full-resolution crops and differences separately before making any visual parity claim.
+
+### Separating noise and appearance, round 17
+
+Use the original per-engine gate above. Measure the gap between references
+separately, after verify_display.py has written disjoint A and B halves.
+
+```sh
+python3 bench/production/decompose.py demo6 target/reports/gap.csv
+```
+
+For means of the two display-space halves, estimate noise with one quarter
+of the mean squared difference between the halves, per engine. Subtract
+both variances from the measured mean-image MSE. This is also the average
+of the two possible cross-products of differences with disjoint halves.
+Keep signed results. This diagnostic assumes uncorrelated errors and
+includes tone-map and quantization bias. The fraction describes MSE only.
+The SSIM column uses the actual full render. A block size of 8 averages
+non-overlapping 8 by 8 RGB blocks and drops incomplete border blocks for
+diagnosis only. Scores and times still use the full frame.
+
+For the Monster entry-guide regression, capture the same source to two
+fresh directories with identical settings. Keep the walk active for
+production. The diagnostic removes constant top-level Principled
+subsurface weights on hands and monster. The control changes transport
+while preserving their surface features.
+
+```sh
+for t in walk17 control17; do
+    python3 bench/production/run.py capture monster --round "$t" --height 1080
+done
+for e in cycles neo; do
+    python3 bench/production/run.py "$e" monster --round walk17 --height 1080 --probe --passes 32
+    python3 bench/production/run.py "$e" monster --round control17 --height 1080 --probe --passes 32 --no-walk
+done
+python3 bench/production/check_walk.py target/production/monster/walk17 target/production/monster/control17
+```
+
+Classroom has three optional light-selection tests. Set
+`NB_STILL_GLOBAL_LIGHTS=sky` to reserve one third of draws for the
+environment, `mesh` for half the draws on the mesh group, or `paired`
+for two antithetic light samples after the first surface. The other
+emitters retain support. The paired estimates use the same single-draw
+MIS density as emitter hits and average after clamping. Add
+`--smooth-falloff` on Neo to evaluate captured constant Quadratic Light
+Falloff smoothing for finite lamps. Use separate captures per experiment
+and the same settings on trial and reference. Smoothing increased the
+reference gap in this room. None of these options replaces the default.
+
+Flat exports static image-based Specular IOR Level and constant Principled
+sheen on compatible dielectrics. The Metal closure uses the interpolated
+LTC fit in [Blender's shader tables](https://github.com/blender/blender/blob/main/intern/cycles/scene/shader.tables).
+See src/sheen_ltc.in in the renderer crate for attribution and conversion.
+Unresolved displaced height fields sample the azimuth of the existing
+normal cone for sheen. Tangent normal maps combined with displacement
+still lack a reliable frame. Check the capture audit for omissions.
