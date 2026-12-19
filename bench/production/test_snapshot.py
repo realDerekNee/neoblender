@@ -5,10 +5,27 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from snapshot import Snapshot
+import numpy as np
+from snapshot import Snapshot, duplicate_interface
 
 
 class TestSnapshot(unittest.TestCase):
+    def test_only_exact_duplicate_interfaces(self):
+        block = np.arange(24, dtype="<f4").reshape(1, 3, 8)
+        seen = set()
+        glass = dict(transmission=1, alpha=1)
+        for material in (dict(transmission=0.7), dict(glass, alpha=0.5), {}):
+            for _ in range(2):
+                self.assertFalse(duplicate_interface(seen, "g", material, block))
+        self.assertFalse(duplicate_interface(seen, "g", glass, block))
+        self.assertTrue(duplicate_interface(seen, "g", glass, block.copy()))
+        self.assertFalse(duplicate_interface(seen, "g shadow off", glass, block))
+        self.assertFalse(duplicate_interface(seen, "g", glass, block[:, ::-1].copy()))
+        for i in (0, 3, 6):
+            other = block.copy()
+            other[0, 1, i] = np.nextafter(other[0, 1, i], np.float32(0))
+            self.assertFalse(duplicate_interface(seen, "g", glass, other))
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(dir=Path("target"))
         self.addCleanup(tmp.cleanup)

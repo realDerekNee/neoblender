@@ -415,6 +415,30 @@ impl<'a> PreparedMetalStill<'a> {
         Ok(self)
     }
 
+    /// Interpret the normal texture as two packed, linear height fields.
+    /// Parameters are strength, signed distance, displacement scale and mode
+    /// (1 = Bump Normal multiplied by an image, 2 = scalar image offset).
+    pub fn with_height_fields(
+        mut self,
+        heights: &std::collections::BTreeMap<String, [f32; 4]>,
+    ) -> Result<Self, String> {
+        self.buffers.heights.clear();
+        for (index, mi) in self.ctx.mats.iter().enumerate() {
+            if let Some(&params) = heights.get(&mi.m.name) {
+                if mi.has_proc
+                    || mi.maps.as_ref().and_then(|m| m.normal.as_ref()).is_none()
+                    || !params.iter().all(|v| v.is_finite())
+                    || params[0] < 0.
+                    || !matches!(params[3], 1.0 | 2.0)
+                {
+                    return Err(format!("invalid height field for {}", mi.m.name));
+                }
+                self.buffers.heights.push((index, params));
+            }
+        }
+        Ok(self)
+    }
+
     /// For subpixel displacement the averaged normal can approach zero.
     /// Treat the first moment of an isotropic chart as a cone inclination.
     /// Keep ordinary coherent maps, including seams and macro normals, intact.
@@ -774,6 +798,12 @@ mod tests {
         assert!(PreparedMetalStill::new(&scene, &ev, &opts, [0.; 2], 0., &[])
             .unwrap()
             .with_layer_fresnel(&invalid)
+            .is_err());
+        // A missing normal texture may never turn into a device texture lookup.
+        let no_field = std::collections::BTreeMap::from([("red".into(), [0.2, 1., 0.05, 2.])]);
+        assert!(PreparedMetalStill::new(&scene, &ev, &opts, [0.; 2], 0., &[])
+            .unwrap()
+            .with_height_fields(&no_field)
             .is_err());
         assert!(red.rgba[0] > 100 && red.rgba[1] < 5);
         // A top layer attenuates emission even with zero environment.

@@ -185,7 +185,7 @@ inline void sample_surface(thread const Ctx &c,uint tri,float u,float v,thread f
     base*=b.xyz*mix(1.f,sample_map(c,tm.ids1.z,tri,u,v).x,clamp(tm.factors.z,0.f,1.f));
     rough*=sample_map(c,tm.ids0.y,tri,u,v).y;metal*=sample_map(c,tm.ids0.z,tri,u,v).z;
     emission*=unlit?b.xyz:sample_map(c,tm.ids0.w,tri,u,v).xyz;
-    if(tm.ids1.y!=0xffffffffu && !(c.mats[c.tris[tri].mat].flags&64u)){
+    if(tm.ids1.y!=0xffffffffu && !(c.mats[c.tris[tri].mat].flags&(64u|524288u))){
         ImageDescG m=c.images[tm.ids1.y];TexTriG t=c.uvs[tri];TriV g=c.triv[tri];
         float2 p0=tex_transform(m,map_uv(t.a,m.info.w)),p1=tex_transform(m,map_uv(t.b,m.info.w)),p2=tex_transform(m,map_uv(t.c,m.info.w));
         float2 du=p1-p0,dv=p2-p0;float det=du.x*dv.y-du.y*dv.x;
@@ -958,6 +958,10 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
     float3 dw = max(base, float3(0)) * w;
     if (maxc(dw) > 0.0f) {
         Lobe l; l.kind = K_DIFFUSE; l.n = n; l.alpha = 1.0f; l.eta = 1.0f; l.tint = float3(1);
+        if(m.flags&524288u) {
+            l.eta=0.f;
+            l.tint=coat_n;
+        }
         if(m.flags&64u){ l.kind=K_CONE; l.eta=m.pscale; }
         l.weight = dw; l.sw = avg3(dw);
         push_lobe(c, l, dw, 1.0f, want_aov, aov);
@@ -1086,7 +1090,16 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
         if (geo_trans) return float4(0);
         float c = dot(n, wo);
         if (c <= 0.0f) return float4(0);
-        return float4(l.weight * (c * INV_PI_F), c * INV_PI_F);
+        float shadow=1.f;
+        if (l.eta==0.f) {
+            // The smooth surface blocks light under the mapped normal.
+            // GGX masking changes the value, never the proposal density.
+            float z=dot(l.tint,wo), alignment=dot(l.tint,n);
+            if (z*alignment<0.f) return float4(0);
+            float a2=saturate(.125f*(1.f/max(1.e-12f,alignment*alignment)-1.f));
+            shadow=1.f/(1.f+ggx_lambda(z,a2));
+        }
+        return float4(l.weight * (c * INV_PI_F*shadow), c * INV_PI_F);
     }
     if (!FC_HAS_TRANSMISSION || l.kind != K_GLASS) {
         if (geo_trans) return float4(0);
@@ -3059,6 +3072,55 @@ inline float3 cell_gradient(thread const Ctx &c,uint slot,float3 p,float3 n,floa
     return grad-n*dot(n,grad);
 }
 
+// Two UNORM16 fields, high byte first. Unpacking commutes with texture filtering.
+inline float2 surface_heights(thread const Ctx &c,uint id,float2 uv) {
+    float4 s=sample_image(c,id,uv);
+    return (256.f*s.xz+s.yw)*(1.f/257.f);
+}
+inline float3 perturb_height(float3 n,float3 x,float3 y,float2 dh,float distance,float strength) {
+    float3 u=cross(y,n),v=cross(n,x);
+    float det=dot(x,u);
+    if (abs(det)<1.e-16f) return n;
+    float3 slope=dh.x*u+dh.y*v;
+    float3 unit=safe_normalize(n-slope*(distance/det));
+    return safe_normalize(mix(n,unit,strength));
+}
+inline float3 height_normal(thread const Ctx &c,uint tri,float u,float v,float3 n,float3 ng,
+                            float footprint,float4 params,thread float3 &reference) {
+    TriV g=c.triv[tri];
+    float3 rx=cross(g.e2.xyz,ng),ry=cross(ng,g.e1.xyz);
+    float det=dot(g.e1.xyz,rx);
+    if(abs(det)<1.e-15f || footprint<=1.e-8f)return n;
+    // Reconstruct the same isotropic surface differential from the ray cone
+    // on each triangle. Solve for barycentric changes in world units.
+    float3 axis=cross(float3(1),ng);
+    if(dot(axis,axis)<1.e-12f)axis=cross(float3(-1,1,1),ng);
+    float3 x=safe_normalize(axis)*footprint, y=cross(ng,x);
+    TexTriG t=c.uvs[tri];
+    float2 du=t.b.xy-t.a.xy,dv=t.c.xy-t.a.xy;
+    float2 uv=t.a.xy+u*du+v*dv;
+    float2 dx=(dot(rx,x)*du+dot(ry,x)*dv)/det;
+    float2 dy=(dot(rx,y)*du+dot(ry,y)*dv)/det;
+    uint id=c.texmats[c.tris[tri].mat].ids1.y;
+    float2 a=surface_heights(c,id,uv);
+    float2 b=surface_heights(c,id,uv+dx);
+    float2 d=surface_heights(c,id,uv+dy);
+    float2 heights=float2(b.x,d.x)-a.x;
+    float gain=params.z;
+    if(params.w==1.f) {
+        // Normal -> Value. Freeze the inner derivative over the footprint
+        // instead of taking a second finite difference across texel seams.
+        gain*=avg3(perturb_height(n,x,y,heights,params.y,params.x));
+    } else {
+        // A scalar connected to Displacement is broadcast to XYZ, then
+        // projected onto the surface normal in bump-only rendering.
+        gain*=n.x+n.y+n.z;
+    }
+    float3 displaced=perturb_height(n,x,y,float2(b.y,d.y)-a.y,gain,1.f);
+    if(params.w==2.f)reference=displaced;
+    return perturb_height(displaced,x,y,heights,params.y,params.x);
+}
+
 inline float still_mis(constant Params &P,float a,float b,bool nee) {
     if(P.limits.w && (P.guide_mode&1u)) return nee || b<=0.f ? 1.f : 0.f;
     if(P.limits.w && (P.guide_mode&2u)) return a/max(a+b,1.e-30f);
@@ -3327,6 +3389,12 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             n=safe_normalize(mix(n,bumped,saturate(params.y)));
         }
         if (backfacing) n = -n;
+        if (FC_HAS_TEXTURE && (m.flags & 524288u)) {
+            float step=st.path_len*(2.f*P.half_w/film_size(P).x);
+            float3 reference=n;
+            n=height_normal(c,h.tri,h.u,h.v,n,ng,step,c.objinv[uint(m.pscale)],reference);
+            coat_n=backfacing ? -reference : reference;
+        }
         // Unresolved slope variance also broadens the specular lobe.
         if (m.flags & 64u) rough=min(1.f,pow(pow(rough,4.f)+1.f-m.pscale*m.pscale,.25f));
 

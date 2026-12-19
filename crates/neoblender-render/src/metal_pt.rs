@@ -2152,6 +2152,7 @@ pub(crate) struct StillBuffers {
     pub(crate) sheen: Vec<(usize, [f32; 5])>,
     pub(crate) spec_levels: std::collections::BTreeMap<usize, crate::textures::LoadedMap>,
     pub(crate) filtered: Vec<(usize, f32)>,
+    pub(crate) heights: Vec<(usize, [f32; 4])>,
     pub(crate) fresnel: Vec<(usize, [f32; 2])>,
     pub(crate) voronoi: Vec<(usize, [[f32; 4]; 6])>,
     pub(crate) card_visibility: Vec<u32>,
@@ -2400,6 +2401,15 @@ fn render_attempt(
             mats[index].flags |= 128;
             mats[index].pa = slot as f32;
             objinv.extend(rows);
+        }
+        for &(index, params) in &state.heights {
+            let m = &mut mats[index];
+            if m.flags & (1 | 64 | 128 | 16384) != 0 || objinv.len() >= 1 << 24 {
+                return Err("height field conflicts with material input".into());
+            }
+            m.flags |= 524288;
+            m.pscale = objinv.len() as f32;
+            objinv.push(params);
         }
         for &(index, [r, g, b, factor, blend, gain, rough, coat, coat_rough, sr, sg, sb, sw, rs]) in &state.pairs {
             let m = &mut mats[index];

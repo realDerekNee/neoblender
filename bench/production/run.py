@@ -327,6 +327,9 @@ def main():
 
                 with ThreadPoolExecutor(max_workers=3) as pool:
                     list(pool.map(split, range((count + side * side - 1) // (side * side))))
+                from height_fields import finish
+
+                finish(base, json.loads((base / "scene.json").read_text())["materials"])
                 start = rows[0].pop("launch_ns")
                 cached_ok = snapshot.save(base, rows[0])
                 rows[0].update(

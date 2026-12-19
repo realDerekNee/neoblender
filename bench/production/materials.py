@@ -958,6 +958,22 @@ class Materials:
         return key
 
     def bake(self, source_scene, size=384):
+        from height_fields import plan, stage
+
+        for key, rec in self.table.items():
+            if rec.get("displacement_bump") and "shadow_source" not in rec:
+                mat = self.tiles[rec["normal_tile"]][0]
+                fields = plan(mat, rec.get("uv_repeat"))
+                if fields:
+                    rec["height_field"] = stage(out, rec["normal_tile"], fields)
+                    issues = self.audit[key]["approximations"]
+                    issues[:] = [
+                        s
+                        for s in issues
+                        if s
+                        not in ("bump via UV plane", "combined shader bump and displacement via UV plane")
+                    ]
+                    issues.append("image bump and displacement with compact ray differential")
         # Append extra scalar inputs last to keep existing atlas slots stable.
         for key, tile in self.specular_tiles:
             self.table[key]["specular_tile"] = len(self.tiles)
@@ -970,6 +986,7 @@ class Materials:
                 rec.get("sheen")
                 and rec.get("uv_repeat")
                 and rec.get("displacement_bump")
+                and "height_field" not in rec
                 and "shadow_source" not in rec
             ):
                 mat, node, socket, field = self.tiles[rec["normal_tile"]]
@@ -978,6 +995,8 @@ class Materials:
                     self.tiles.append((mat, node, socket, "Slope"))
         for rec in self.table.values():
             if parent := rec.pop("shadow_source", None):
+                if "height_field" in self.table[parent]:
+                    rec["height_field"] = self.table[parent]["height_field"]
                 if "slope_tile" in self.table[parent]:
                     rec["slope_tile"] = self.table[parent]["slope_tile"]
                 if "specular_tile" in self.table[parent]:

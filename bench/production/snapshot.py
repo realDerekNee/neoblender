@@ -18,6 +18,22 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def duplicate_interface(seen, key, material, block):
+    """Avoid ping-pong at an exactly repeated, identically oriented glass boundary.
+
+    The key includes ray visibility and per-instance variants. Compare every
+    corner (world position, orientation, normal and UV), without a tolerance.
+    Never coalesce opposite boundaries or a second pane across a thin gap.
+    """
+    if material.get("transmission") != 1 or material.get("alpha", 1) != 1:
+        return False
+    token = (key, hashlib.sha256(block).digest())
+    if token in seen:
+        return True
+    seen.add(token)
+    return False
+
+
 def assets(path):
     scene = json.loads((path / "scene.json").read_text())
     count = scene["tiles"]
@@ -60,6 +76,7 @@ class Snapshot:
         for f in (
             "capture.py",
             "materials.py",
+            "height_fields.py",
             "config.py",
             "run.py",
             "snapshot.py",
