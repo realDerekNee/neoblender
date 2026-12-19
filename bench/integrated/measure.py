@@ -30,6 +30,25 @@ def result(p, ref):
     return row
 
 
+def require_control(rows, label, keys, lower=()):
+    """Qualify only at the actual measured Cycles score, including the source gate."""
+    ctrl = next((r for r in rows if r["trial"] == label), None)
+    for row in rows:
+        row["original_ok"] = row["ok"]
+        misses = (
+            [
+                k
+                for k in keys
+                if not (float(row[k]) <= float(ctrl[k]) if k in lower else float(row[k]) >= float(ctrl[k]))
+            ]
+            if ctrl
+            else ["no_control"]
+        )
+        row["vs_cycles_misses"] = ",".join(misses)
+        row["ok"] = row["original_ok"] and not misses
+    return rows
+
+
 def product():
     sys.path.insert(0, str(ROOT / "bench/core"))
     from product_score import Ref, gate, rows_of
@@ -61,6 +80,10 @@ def product():
                     ok=ok,
                 )
             )
+    for scene in SCENES:
+        require_control(
+            [r for r in data if r["scene"] == scene], scene + "-cycles", ("psnr", "ssim", "edge_db")
+        )
     save("products.csv", data)
 
 
@@ -96,6 +119,7 @@ def water():
         data.append(
             dict(trial=path.parent.name, ms=r["warm_ms"], **m, misses=",".join(misses), ok=not misses)
         )
+    require_control(data, "water-cycles", checks, ("table_p99", "glass_p99"))
     save("water.csv", data)
 
 

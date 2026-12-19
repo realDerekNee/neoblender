@@ -47,7 +47,10 @@ class Totals(unittest.TestCase):
 
         rows = [result(name, 1, 2, True, True) for name in NAMES[:-1]]
         rows.append(result("film", 100, 300, True, True))
-        self.assertAlmostEqual(aggregate(rows)["full_speedup"], 314 / 107)
+        self.assertAlmostEqual(aggregate(rows, True, True)["full_speedup"], 314 / 107)
+        self.assertIsNone(aggregate(rows)["full_speedup"])
+        self.assertIsNone(aggregate(rows, True, False)["full_speedup"])
+        self.assertIsNone(aggregate(rows, False, True)["full_speedup"])
         rows[-1] = result("film", 100, 300, False, True)
         self.assertIsNone(aggregate(rows)["full_speedup"])
         self.assertEqual(aggregate(rows)["subset_speedup"], 2)
@@ -70,3 +73,16 @@ class Totals(unittest.TestCase):
         self.assertIsNone(result("film", 1, 30, True, None)["speedup"])
         with self.assertRaises(ValueError):
             result("volume", 0, 10, True, True)
+
+    def test_actual_control_supersedes_the_nominal_gate(self):
+        from measure import require_control
+
+        rows = [
+            {"trial": "c", "ok": True, "db": 35, "p99": 3.832},
+            {"trial": "a", "ok": True, "db": 36, "p99": 3.834},
+            {"trial": "b", "ok": True, "db": 34, "p99": 3.7},
+        ]
+        require_control(rows, "c", ("db", "p99"), ("p99",))
+        self.assertEqual([r["ok"] for r in rows], [True, False, False])
+        self.assertEqual(rows[1]["vs_cycles_misses"], "p99")
+        self.assertEqual(rows[2]["vs_cycles_misses"], "db")

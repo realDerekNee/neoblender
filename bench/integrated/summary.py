@@ -122,7 +122,13 @@ def score(base):
                 c_ok = False if ctrl["psnr90"] < mid["gate"] else None
                 parity = read_csv(base / f"film/parity-{ctrl['spp']}.csv")
                 if [int(x["frame"]) for x in parity] == list(range(181)):
-                    ok = mid["mid_ok"] and all(float(x["neo"]) >= float(x["control"]) for x in parity)
+                    ok = (
+                        mid["mid_ok"]
+                        and mid["temporal"] >= ctrl["psnr90"]
+                        and all(
+                            float(x["neo"]) >= max(float(x["control"]), float(x["cycles"])) for x in parity
+                        )
+                    )
                     c_ok = ctrl["psnr90"] >= mid["gate"] and all(
                         float(x["cycles"]) >= float(x["control"]) for x in parity
                     )
@@ -131,7 +137,7 @@ def score(base):
         yield result(name, neo, cy, ok, c_ok, recipe)
 
 
-def aggregate(rows):
+def aggregate(rows, physics=None, stability=None):
     if sorted(r["scene"] for r in rows) != sorted(NAMES):
         raise ValueError("require one row per workload")
     selected = [r for r in rows if r["qualified"]]
@@ -143,7 +149,9 @@ def aggregate(rows):
         "subset_neo_s": neo,
         "subset_cycles_s": cy,
         "subset_speedup": cy / neo if selected else None,
-        "full_speedup": cy / neo if len(selected) == len(NAMES) else None,
+        "linear_gate": physics,
+        "temporal_gate": stability,
+        "full_speedup": cy / neo if len(selected) == len(NAMES) and physics and stability else None,
     }
 
 
@@ -153,7 +161,15 @@ def main(base):
         w = csv.DictWriter(f, fieldnames=rows[0].keys())
         w.writeheader()
         w.writerows(rows)
-    totals = aggregate(rows)
+    checks = read_csv(base / "physics/metal.csv")
+    energy = all(c["passed"] == "True" for c in checks) if len(checks) == 45 else None
+    motion = read(base / "physics/motion/video-denoise/summary.json")
+    film = read(base / "film/stability.json")
+    diagnostic = read(base / "film/stability-native.json")
+    stable = motion.get("ok") and film.get("ok")
+    if diagnostic.get("ok") is False:
+        stable = False
+    totals = aggregate(rows, energy, stable)
     (base / "totals.json").write_text(json.dumps(totals, indent=2))
     print(totals)
 

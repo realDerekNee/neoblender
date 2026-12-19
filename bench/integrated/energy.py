@@ -1,0 +1,146 @@
+"""Separate untimed linear-light passes on the same integrated source and settings."""
+
+import csv
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+
+import numpy as np
+from locked import REPORT, ROOT, locked
+from physical import WORK, binary
+from PIL import Image
+from scipy.ndimage import convolve, median_filter
+from stills import digest
+
+PROBES = WORK / "target/release/examples"
+BASE = ROOT / "target/energy"
+
+
+def trial(group, tag, cmd, params, image, ref):
+    if tag in records:
+        return
+    raw = BASE / f"{tag}.f32"
+    log = out / f"{tag}.log"
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("NB_", "BENCH_", "HB_"))}
+    env.update({k: str(v) for k, v in params.items()})
+    env.update(PHYS_HDR=str(raw), NB_BENCH_MEASURE_LAUNCH="1")
+    if raw.exists():
+        raw.unlink()
+    job = locked(cmd, env=env, capture_output=True, text=True)
+    log.write_text(job.stderr + "\n" + job.stdout)
+    job.check_returncode()
+    x = np.fromfile(raw, "<f4").reshape(ref.shape).astype(float)
+    assert np.isfinite(ref).all() and np.isfinite(x).all()
+    # Match the source probe's top-left origin and signed RGB energy.
+    avg = x.mean(axis=(0, 1))
+    truth = ref.mean(axis=(0, 1), dtype=np.float64)
+    bias = 100 * (avg / truth - 1)
+    y = x.mean(axis=-1)
+    mask = (y > 8 * median_filter(y, size=3)) & (y > 2 * y.mean()) & (y > 1e-4)
+    spikes = (mask & (convolve(mask.astype(int), np.ones((3, 3), int), mode="constant") == 1)).sum()
+    diff = np.abs(
+        np.asarray(Image.open(image[0]).convert("RGB"), np.int16)
+        - np.asarray(Image.open(image[1]).convert("RGB"), np.int16)
+    )
+    records[tag] = {
+        "scene": group,
+        "trial": tag,
+        "ref_mean": truth.mean(),
+        "mean": avg.mean(),
+        "mean_pct": 100 * (avg.mean() / truth.mean() - 1),
+        "worst_pct": max(abs(bias)),
+        "red_pct": bias[0],
+        "green_pct": bias[1],
+        "blue_pct": bias[2],
+        "nonfinite": 0,
+        "negative": (x < -1e-6).sum(),
+        "isolated": spikes,
+        "repeat_mae": diff.mean(),
+        "repeat_max": diff.max(),
+        "linear_sha256": digest(raw),
+    }
+    print(tag, records[tag]["mean_pct"], spikes, records[tag]["repeat_mae"], flush=True)
+    with (out / "energy.csv").open("w") as f:
+        w = csv.DictWriter(f, fieldnames=records[tag].keys())
+        w.writeheader()
+        w.writerows(records.values())
+    raw.unlink()
+
+
+def stills():
+    for p in sorted((dest / "stills").glob("*/result.json")):
+        item = json.loads(p.read_text())
+        if not item["flags"]:
+            continue
+        r = item["row"]
+        name = r["scene"]
+        # A single new draw. The probe writes the beauty immediately before display.
+        cmd = list(item["command"])
+        cmd[0] = PROBES / "gpu_bench"
+        cmd[-2:] = ["1", BASE]
+        assert digest(r["png"]) == item["png_sha256"]
+        ref = np.load(BASE / f"{name}.npy")
+        trial(name, p.parent.name, cmd, item["flags"], [r["png"], BASE / Path(r["png"]).name], ref)
+
+
+def volume():
+    p = dest / "volume"
+    inp = BASE / "035.nb"
+    shutil.copyfile(p / "035.nb", inp)
+    ref = np.load(ROOT / "target/vol2/hero/phone/mean.npy")[::-1]
+    flags = {
+        "NB_RENDER_CORE": 1,
+        "NB_WAVEFRONT": 1,
+        "NB_ADAPTIVE": 0.01,
+        "NB_CORE_FOCUS": 80,
+        "NB_CORE_PACK": 1,
+        "NB_DENOISER": "quality",
+        "DENOISE": 1,
+        "RAYON_NUM_THREADS": 4,
+    }
+    trial(
+        "volume",
+        "volume",
+        [PROBES / "volume_frames", "1920", "640", inp],
+        flags,
+        [p / "035.png", BASE / "035.png"],
+        ref,
+    )
+
+
+def production():
+    for name in ("classroom", "monster"):
+        p = ROOT / "target/production" / name / ("int" + dest.name[1:])
+        if not (p / "cycles_512r.json").is_file():
+            continue
+        meta = json.loads((p / "cycles_512r.json").read_text())
+        ref = np.zeros((meta["height"], meta["width"], 3))
+        for k in range(meta["parts"]):
+            a = np.fromfile(p / f"cycles_512r.{k}.linear", "<f8").reshape(*ref.shape[:2], 4)
+            ref += a[::-1, :, :3] / meta["chunks"]
+        job = json.loads((p / "neo_128.json").read_text())
+        job.update(tag="integrated_energy", runs=1)
+        cmd = [PROBES / "production", json.dumps(job)]
+        trial(
+            name,
+            name + "128",
+            cmd,
+            {"NB_RENDER_CORE": 1, "NB_ADAPTIVE": 0, "RAYON_NUM_THREADS": 5},
+            [p / "neo_128.png", p / "integrated_energy.png"],
+            ref,
+        )
+
+
+if __name__ == "__main__":
+    binary("candidate")
+    dest = REPORT / "integrated" / sys.argv[1]
+    out = dest / "linear"
+    out.mkdir(parents=True, exist_ok=True)
+    records = {}
+    if (out / "energy.csv").exists():
+        with (out / "energy.csv").open() as fh:
+            records = {r["trial"]: r for r in csv.DictReader(fh)}
+    for stage in sys.argv[2:]:
+        {"stills": stills, "volume": volume, "production": production}[stage]()

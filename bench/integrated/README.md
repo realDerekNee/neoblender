@@ -32,3 +32,24 @@ A full workload is one copy of every still plus one complete movie. Divide the s
 The products batch repeats the bright speaker at fixed 128 spp, chosen from an offline rescore of the archived quality ladder. Run group speaker for the 256 spp fallback. Use phone.py ROUND delivery 96 for a complete, timed lossless RGB Cycles movie. It holds the lock internally, keeps only one PNG at a time, and records the full elapsed time including encoding. For a positive film result, verify that the 181 per-frame comparisons are from exactly those deliveries. The F090 threshold is the original 64-spp static score in video-denoise/quality.csv, with a separate diagnostic rescoring the still on the common reference.
 
 Run summary.py ROUND after the three measure.py passes, the volume score, and the movie checks. It exports summary.csv and totals.json, leaves missing and unqualified ratios blank, and keeps unmatched times visible. For water the eleven numeric checks are necessary, and visual approval is separate. Treat all ratios as comparisons to the tested controls only.
+
+## Physics R1 amendment
+
+Use the frozen physics suite at 23e3a59. Only the three renderer fixes through bb17d29 are in the integrated history. physical.py prepares disposable, instrumented crates at the current revision and reads five frozen reference arrays from the audit evidence archive. Never time those binaries. Their linear readback is before the 8-bit transform. Run the audit and offline scoring in separate processes.
+
+```sh
+"$py" bench/integrated/physical.py "$r" build cpu cpu-sharp
+"$lock" /bin/zsh bench/integrated/batch.sh "$r" physics
+"$lock" /bin/zsh bench/integrated/batch.sh "$r" actual
+/Applications/Blender.app/Contents/Resources/5.3/python/bin/python3.13 bench/integrated/linear_refs.py
+"$lock" /bin/zsh bench/integrated/batch.sh "$r" linear
+"$lock" /bin/zsh bench/integrated/batch.sh "$r" linear-rest
+"$py" bench/integrated/measure.py "$r" product
+"$py" bench/integrated/measure.py "$r" water
+"$py" bench/integrated/measure.py "$r" production
+"$py" bench/integrated/summary.py "$r"
+```
+
+Raw production sums and the volume mean must still be present for linear-rest. The default suite and SHARP + DELTA ablation are reported independently. The latter cannot certify the former. Each trial must meet both its original numeric gates and the actual timed control. Check failures per trial in the CSV files. In summary.csv a per-scene ratio refers to the recorded image tests only. totals.json separately requires the 45 common tests, all eight rows and the motion checks. No interpolation or per-frame extrapolation is used.
+
+For the full movie, stability.py ROUND native checks 181 frames relative to the video team's existing independent raw 256 samples (seed 587). Their timing logs are excluded. This is a supplementary diagnostic. For a positive result use stability.py ROUND cycles under gpu-lock.sh with the full independent r256 sequence and decoded Cycles and integrated deliveries. The 17-frame synthetic motion test follows physics R1. It cannot certify any full film on its own.

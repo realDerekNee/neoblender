@@ -85,7 +85,7 @@ def run(folder, cmd, flags, prefix, scene, input_file, ref_file):
             break
         time.sleep(2)
     job.check_returncode()
-    rows = [json.loads(x[len(prefix) :]) for x in job.stdout.splitlines() if x.startswith(prefix)]
+    rows = [json.loads(x[len(prefix) :]) for x in job.stdout.splitlines() if x.startswith(prefix or "{")]
     assert len(rows) == 1, folder
     r = rows[0]
     if r["device"].lower() != "metal" or not r["warm_ms"] > 0:
@@ -178,6 +178,24 @@ def main(dest, modes):
                     dest,
                     "speaker_light",
                     seed,
+                    f"fixed{cap}",
+                    cap,
+                    {
+                        "NB_CORE_FOCUS": 0,
+                        "NB_CORE_REFINE": 0,
+                        "NB_CORE_SURROUND": 0,
+                        "NB_ADAPTIVE": 0,
+                        "NB_CORE_ROI": 0,
+                    },
+                )
+    # Chosen from the pre-integration Quality ladder against Cycles 8192.
+    if "actual" in modes:
+        for i in SEEDS:
+            for name, cap in zip(SCENES, (256, 512, 128)):
+                neo(
+                    dest,
+                    name,
+                    i,
                     f"fixed{cap}",
                     cap,
                     {
