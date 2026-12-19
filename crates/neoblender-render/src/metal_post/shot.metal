@@ -38,7 +38,7 @@ inline uchar4 shot_display(constant ShotParams &p, device const packed_float3 *l
         }
         offset += r.z*r.w;
     }
-    return uchar4(uchar3(clamp(agx(lut, p.post, hdr) * 255.f + .5f, 0.f, 255.f)), 255);
+    return uchar4(uchar3(clamp(display_rgb(lut, p.post, hdr) * 255.f + .5f, 0.f, 255.f)), 255);
 }
 
 // Identical eye: L(eye, direction) includes every bounce, even through

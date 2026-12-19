@@ -144,14 +144,21 @@ impl MetalPost {
     /// Unsupported transforms fall back to the shared CPU display function.
     /// Punchy is registered by the optional studio look module.
     pub(crate) fn set_display(&mut self, view: crate::ViewTransform, exposure: f32) -> bool {
+        let Some(display) = Self::display_params(view, exposure) else {
+            return false;
+        };
+        self.display = display;
+        true
+    }
+
+    pub(crate) fn display_params(view: crate::ViewTransform, exposure: f32) -> Option<[f32; 4]> {
         let mode = match view {
             crate::ViewTransform::AgX => 0.,
             crate::ViewTransform::Neutral => 1.,
             v if Some(v) == crate::ViewTransform::from_str_loose("agx-punchy") => 2.,
-            _ => return false,
+            _ => return None,
         };
-        self.display = [exposure.exp2(), mode, 0., 0.];
-        true
+        Some([exposure.exp2(), mode, 0., 0.])
     }
     pub(crate) fn render(&mut self, frame: &AnimFrameGpu, cam: CameraFrame) -> Result<ImageBuffer, String> {
         let npx = self.width as usize * self.height as usize;

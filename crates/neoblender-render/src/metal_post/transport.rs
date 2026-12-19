@@ -402,6 +402,20 @@ pub fn render(
     writer: &mut impl Write,
     stats: &mut AnimRenderStats,
 ) -> Result<(), String> {
+    render_with_display(scene, frames, size, samples, spec, [1., 0., 0., 0.], writer, stats)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_with_display(
+    scene: &Scene,
+    frames: &[EvaluatedFrame],
+    size: [u32; 2],
+    samples: u32,
+    spec: &str,
+    transform: [f32; 4],
+    writer: &mut impl Write,
+    stats: &mut AnimRenderStats,
+) -> Result<(), String> {
     let clock = Instant::now();
     let options = Options::parse(spec, samples)?;
     let [w, h] = size;
@@ -414,7 +428,12 @@ pub fn render(
         return Err("diagnostic and interleaved modes need 4 strata and dimensions divisible by 8".into());
     }
     let env = &scene.environment;
-    if env.fog_density > 0. || env.raster_fog.is_some() || env.bloom.is_some() || env.look.is_some() {
+    if env.fog_box.is_some()
+        || env.fog_density > 0.
+        || env.raster_fog.is_some()
+        || env.bloom.is_some()
+        || env.look.is_some()
+    {
         return Err("path transport does not yet support volumes or lens effects".into());
     }
     let span = super::shot::checkpoint::span(
@@ -668,7 +687,7 @@ pub fn render(
         let current = Camera::from(cams[i]);
         let mut p = Batch {
             post: Params {
-                display: [1., 0., 0., 0.],
+                display: transform,
                 current,
                 previous: current,
                 size: [w, h, n, post_scheme],

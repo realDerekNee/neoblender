@@ -82,6 +82,7 @@ pub(crate) fn plan(
         || shutter != 0.0
         || env.look.is_some()
         || env.bloom.is_some()
+        || env.fog_box.is_some()
         || env.fog_density > 0.0
         || env.raster_fog.is_some()
         || env.camera_background_map.is_some()
@@ -265,6 +266,7 @@ impl Plan {
         scene: &Scene,
         frames: &[EvaluatedFrame],
         samples: u32,
+        display: [f32; 4],
         writer: &mut impl Write,
         stats: &mut AnimRenderStats,
     ) -> Result<(), String> {
@@ -395,7 +397,7 @@ impl Plan {
             mirror,
             tune: [0, clean as u32, filter as u32, root as u32],
             post: Params {
-                display: [1., 0., 0., 0.],
+                display,
                 current: cameras[0],
                 previous: cameras[0],
                 size: [w, h, size, 0],
@@ -855,9 +857,11 @@ mod tests {
 
     #[test]
     fn shader_parameter_block_matches_metal() {
+        assert_eq!(std::mem::size_of::<Params>(), 240);
+        assert_eq!(std::mem::offset_of!(ShotParams, cameras), 240);
         assert_eq!(
             std::mem::size_of::<ShotParams>(),
-            224 + 16 * 64 + 16 + repair::LIMIT * 16 + 16 + 32 + 48
+            240 + 16 * 64 + 16 + repair::LIMIT * 16 + 16 + 32 + 48
         );
         assert_eq!(std::mem::align_of::<ShotParams>(), 16);
     }

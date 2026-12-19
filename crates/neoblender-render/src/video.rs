@@ -310,6 +310,13 @@ pub fn render_video_mp4_with_display(
         Err(_) => None,
     };
     #[cfg(target_os = "macos")]
+    let shot_display = if shot.is_some() || transport.is_some() {
+        crate::metal_post::MetalPost::display_params(view, exposure)
+            .ok_or("selected experimental video path does not support this view transform")?
+    } else {
+        [1., 0., 0., 0.]
+    };
+    #[cfg(target_os = "macos")]
     if (stills || temporal) && (shot.is_some() || transport.is_some()) {
         return Err("select only one of NB_VIDEO_DENOISE, NB_ANIM_SHOT or NB_ANIM_TRANSPORT".into());
     }
@@ -461,19 +468,22 @@ pub fn render_video_mp4_with_display(
             render_stills(scene, frames, &opts, &mut stdin, &mut anim_stats)
         }
         #[cfg(target_os = "macos")]
-        VideoMode::PathTrace { samples, .. } if transport.is_some() => crate::metal_post::transport::render(
-            scene,
-            frames,
-            [width, height],
-            samples,
-            transport.as_deref().unwrap(),
-            &mut stdin,
-            &mut anim_stats,
-        ),
+        VideoMode::PathTrace { samples, .. } if transport.is_some() => {
+            crate::metal_post::transport::render_with_display(
+                scene,
+                frames,
+                [width, height],
+                samples,
+                transport.as_deref().unwrap(),
+                shot_display,
+                &mut stdin,
+                &mut anim_stats,
+            )
+        }
         #[cfg(target_os = "macos")]
         VideoMode::PathTrace { samples, .. } if shot.is_some() => {
             let plan = shot.expect("checked shot plan");
-            plan.render(scene, frames, samples.max(1), &mut stdin, &mut anim_stats)
+            plan.render(scene, frames, samples.max(1), shot_display, &mut stdin, &mut anim_stats)
         }
         VideoMode::PathTrace { samples, denoise } => {
             let shutter = vopts.shutter.clamp(0.0, 1.0) as f64;

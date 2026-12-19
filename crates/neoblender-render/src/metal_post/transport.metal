@@ -434,6 +434,6 @@ kernel void output_film(constant Batch &p [[buffer(0)]],device const packed_floa
     if(p.post.size.w>=71u && any((as_type<uint3>(hdr)&0x7f800000u)==0x7f800000u)){
         rgba[i]=uchar4(0);return;
     }
-    float3 color=agx(lut,p.post,hdr);
+    float3 color=display_rgb(lut,p.post,hdr);
     rgba[i]=uchar4(uchar3(clamp(color*255.f+.5f,0.f,255.f)),255);
 }

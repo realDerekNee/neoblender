@@ -149,7 +149,7 @@ pub fn render_auto_rgba(
         }
         let plan =
             crate::metal_post::shot::plan(s, frames, size[0], size[1], 0., RenderDevice::Gpu)?.ok_or("missing shot")?;
-        plan.render(s, frames, 64, dest, stats)
+        plan.render(s, frames, 64, [1., 0., 0., 0.], dest, stats)
     } else {
         render_transport_rgba(s, frames, size, 4, name, dest, stats)
     }
