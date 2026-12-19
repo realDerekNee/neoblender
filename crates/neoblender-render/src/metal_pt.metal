@@ -42,6 +42,7 @@ constant bool FC_FIXED_LOBES [[function_constant(9)]];
 // Nonzero only when every analytic light is rectangular. Local entries
 // include environment and mesh, which must be checked before lights[idx].
 constant uint FC_RECT_ENTRIES [[function_constant(10)]];
+constant bool FC_RECT_PROJECTED [[function_constant(11)]];
 
 struct Params {
     uint width, height, sample_start, sample_count;
@@ -1517,12 +1518,57 @@ inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, fl
     return true;
 }
 
+// A receiver-facing proposal for short rectangle lists. Keep the original
+// selection PMF in the MIS heuristic on *both* techniques. The proposal
+// has at least a quarter of its support even at grazing angles. One light
+// is evaluated and one visibility query is issued, as in the local path.
+inline bool projected_emitter(thread const Ctx &c, float3 p, float3 normal,
+                              float4 u, thread LightSample &out) {
+    float2 weights[8];
+    float2 total=0.f;
+    uint count=0u, last=0u;
+    for(uint i=0u;i<FC_RECT_ENTRIES;i++) {
+        float w=light_local_weight(c,p,i);
+        float proj=1.f;
+        if(i<c.P->n_lights && int(i)!=c.P->mesh_entry && int(i)!=c.P->env_entry && w>0.f) {
+            LightG l=c.lights[i];
+            float3 v=l.a.xyz-p;
+            float w2=max(dot(v,v),1.e-12f);
+            // Soften the horizon by the apparent emitter size. Preserve a
+            // broad proposal for the environment and emissive meshes.
+            float inv=rsqrt(w2+l.d.w);
+            proj=clamp(dot(normal,v)*inv + 0.4f*sqrt(l.d.w)*inv,0.f,1.f);
+        }
+        weights[i]=float2(w,w*proj);
+        if(w>0.f) {total+=weights[i]; count+=1; last=i;}
+    }
+    if(count==0u || !(total.x>0.f)) return false;
+    float floor_p=LIGHT_MIX_FLOOR/float(count);
+    float sum=0.f;
+    for(uint i=0u;i<FC_RECT_ENTRIES;i++) {
+        float2 v=weights[i];
+        if(v.x<=0.f) continue;
+        float original=(1.f-LIGHT_MIX_FLOOR)*(v.x/total.x)+floor_p;
+        float facing=total.y>0.f ? (1.f-LIGHT_MIX_FLOOR)*(v.y/total.y)+floor_p : original;
+        float prob=0.25f*original+0.75f*facing;
+        sum+=prob;
+        if(u.x<sum || i==last) {
+            if(!sample_emitter(c,p,u,i,original,out)) return false;
+            out.le*=original/prob;
+            return true;
+        }
+    }
+    return false;
+}
+
 inline bool sample_light(thread const Ctx &c, float3 p, float4 u, thread LightSample &out,
                          float3 normal, thread const Sampler &s,bool primary,GuideLobe guide) {
     uint idx=0u;
     float psel=0.f;
     uint mode=uint(c.P->light_irrad.w);
     if (!FC_GRID || mode==0u) {
+        if (FC_RECT_PROJECTED && primary && guide.rough>=0.3f && guide.metal<0.35f)
+            return projected_emitter(c,p,normal,u,out);
         if (!select_light(c,p,u.x,idx,psel)) return false;
         return sample_emitter(c,p,u,idx,psel,out);
     }

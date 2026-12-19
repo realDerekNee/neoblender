@@ -929,11 +929,12 @@ const MAX_RECT_ENTRIES: u32 = 8;
 struct ShadeSpec {
     fixed_lobes: bool,
     rect_entries: u32,
+    projected: bool,
 }
 
 impl ShadeSpec {
-    fn for_still(fixed_lobes: bool, specialize: bool, lights: &[LightG], entries: u32) -> Self {
-        let eligible = specialize
+    fn for_still(fixed_lobes: bool, rect: u8, lights: &[LightG], entries: u32) -> Self {
+        let eligible = matches!(rect, 1 | 2)
             && !lights.is_empty()
             && (1..=MAX_RECT_ENTRIES).contains(&entries)
             && lights.len() <= entries as usize
@@ -941,11 +942,17 @@ impl ShadeSpec {
         Self {
             fixed_lobes,
             rect_entries: if eligible { entries } else { 0 },
+            projected: eligible && rect == 2,
         }
     }
 
     fn cache_group(self) -> usize {
-        (self.fixed_lobes as usize) | ((self.rect_entries as usize) << 1)
+        let layout = if self.projected {
+            MAX_RECT_ENTRIES + self.rect_entries
+        } else {
+            self.rect_entries
+        };
+        (self.fixed_lobes as usize) | ((layout as usize) << 1)
     }
 }
 
@@ -953,17 +960,82 @@ impl ShadeSpec {
 fn small_area_light_specializations_keep_distinct_cache_slots() {
     let rect = LightG::default();
     let point = LightG { kind: 1, ..rect };
-    let slot = |l: &[LightG], n| ShadeSpec::for_still(true, true, l, n).rect_entries;
+    let slot = |l: &[LightG], n| ShadeSpec::for_still(true, 1, l, n).rect_entries;
     assert_eq!(slot(&[rect, rect], 4), 4); // plus mesh and environment
     assert_eq!(slot(&[rect, point], 2), 0);
     assert_eq!(slot(&[rect, rect], 1), 0);
     assert_eq!(slot(&[], 1), 0);
     assert_eq!(slot(&[rect], MAX_RECT_ENTRIES + 1), 0);
-    assert_eq!(ShadeSpec::for_still(true, false, &[rect], 1).rect_entries, 0);
+    assert_eq!(ShadeSpec::for_still(true, 0, &[rect], 1).rect_entries, 0);
     for n in 0..=MAX_RECT_ENTRIES {
         for fixed in [false, true] {
-            let spec = ShadeSpec::for_still(fixed, true, &[rect], n);
+            let spec = ShadeSpec::for_still(fixed, 1, &[rect], n);
             assert_eq!(spec.cache_group(), n as usize * 2 + usize::from(fixed));
+            let second = ShadeSpec::for_still(fixed, 2, &[rect], n);
+            assert_eq!(second.projected, n > 0);
+            assert_eq!(
+                second.cache_group(),
+                spec.cache_group() + if n == 0 { 0 } else { 2 * MAX_RECT_ENTRIES as usize }
+            );
+            for m in [0, 3, 255] {
+                let generic = ShadeSpec::for_still(fixed, m, &[rect], n);
+                assert_eq!(generic.cache_group(), usize::from(fixed));
+            }
+            assert!(!ShadeSpec::for_still(fixed, 2, &[point], n).projected);
+        }
+    }
+}
+
+#[test]
+fn projected_rectangles_preserve_support_and_mis_energy() {
+    // Reference quadrature over the same discrete proposal as
+    // projected_emitter. Condition on arbitrary visibility, emitter
+    // integrals and BSDF pdf. Neither pass may assume the other visible.
+    let mut state = 0x151c6df5u32;
+    let mut uniform = || {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        state as f64 / u32::MAX as f64
+    };
+    for n in 1..=MAX_RECT_ENTRIES as usize {
+        for case in 0..1024 {
+            let mut w = [0.; 8];
+            let mut projected = [0.; 8];
+            for i in 0..n {
+                if i == 0 || uniform() > 0.25 {
+                    w[i] = 10f64.powf(uniform() * 10. - 5.);
+                    projected[i] = w[i]
+                        * if case % 8 == 0 {
+                            0.
+                        } else {
+                            (2. * uniform() - 1.).max(0.)
+                        };
+                }
+            }
+            let mass: f64 = w.iter().sum();
+            let projected_mass: f64 = projected.iter().sum();
+            let floor = 0.02 / w.iter().filter(|&&x| x > 0.).count() as f64;
+            let (mut norm, mut reference, mut expected) = (0., 0., 0.);
+            for i in 0..n {
+                if w[i] == 0. {
+                    continue;
+                }
+                let p = 0.98 * w[i] / mass + floor;
+                let projected = if projected_mass > 0. {
+                    0.98 * projected[i] / projected_mass + floor
+                } else {
+                    p
+                };
+                let q = 0.25 * p + 0.75 * projected;
+                assert!(q > 0. && p / q <= 4.);
+                norm += q;
+                let bsdf = uniform();
+                let f = if uniform() > 0.5 { uniform() } else { 0. };
+                let mis = p * p / (p * p + bsdf * bsdf);
+                reference += f;
+                expected += q * (p / q) * f * mis / p + f * (1. - mis);
+            }
+            assert!((norm - 1.).abs() < 1e-12);
+            assert!((expected - reference).abs() < 1e-12);
         }
     }
 }
@@ -1191,6 +1263,11 @@ impl Gpu {
                 NonNull::new(&shade.rect_entries as *const u32 as *mut c_void).unwrap(),
                 MTLDataType::UInt,
                 10,
+            );
+            fc.setConstantValue_type_atIndex(
+                NonNull::new(&shade.projected as *const bool as *mut c_void).unwrap(),
+                MTLDataType::Bool,
+                11,
             );
         }
         let func = self
@@ -1522,7 +1599,7 @@ fn init() -> Result<Gpu, String> {
         history_update_pso: OnceLock::new(),
         render_refine_psos: std::array::from_fn(|_| OnceLock::new()),
         guide_random,
-        wf_spec: (0..128 * (1 + MAX_RECT_ENTRIES)).map(|_| OnceLock::new()).collect(),
+        wf_spec: (0..128 * (1 + 2 * MAX_RECT_ENTRIES)).map(|_| OnceLock::new()).collect(),
         tab,
         sobol,
         ftab,
@@ -2778,12 +2855,19 @@ fn render_attempt(
         let wfc = g.wf_common()?;
         let shade = ShadeSpec::for_still(
             core && neoblender_ir::envvar::var("CORE_LOBES").as_deref() == Ok("1"),
-            core && di == 0 && neoblender_ir::envvar::var("CORE_RECT").as_deref() == Ok("1"),
+            match neoblender_ir::envvar::var("CORE_RECT").as_deref() {
+                Ok("2") if core && di == 0 && !has_transmission && !has_volume => 2,
+                Ok("1" | "2") if core && di == 0 => 1,
+                _ => 0,
+            },
             &lights,
             params.n_sel,
         );
         if shade.rect_entries != 0 && neoblender_ir::envvar::var_os("DEBUG").is_some() {
-            eprintln!("nb: fixed local entries {}", shade.rect_entries);
+            eprintln!(
+                "nb: fixed local entries {} projected {}",
+                shade.rect_entries, shade.projected
+            );
         }
         let wfs = g.wf_spec(
             has_transparent,
