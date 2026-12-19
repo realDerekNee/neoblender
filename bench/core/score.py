@@ -167,6 +167,10 @@ def multi():
         "grid128",
         "spatial",
         "spatial_raw",
+        "guided",
+        "guided8",
+        "guided_raw",
+        "guided8_raw",
     ]:
         data = two / (method + ".jsonl")
         if not data.exists():
@@ -205,7 +209,7 @@ def multi():
     csvout(two / "speed.csv", rows)
     if (two / "ref.aov").exists():
         hdr = []
-        for mode in ["ref", "base", "grid", "ris4", "spatial", "guided"]:
+        for mode in ["ref", "base", "grid", "ris4", "spatial", "guided", "guided8"]:
             path = two / (mode + ".aov")
             if not path.exists():
                 continue
@@ -262,6 +266,33 @@ def timings():
                 }
             )
     csvout(one / "acceleration.csv", stats)
+
+
+def prepare():
+    rows = []
+    for i in range(3):
+        names = [f"prepare_{v}_{i}" for v in range(2)]
+        if not all((one / (k + ".jsonl")).exists() for k in names):
+            continue
+        src, dst = [records(one / (k + ".jsonl"))[0] for k in names]
+        assert not src["core"] and dst["core"]
+        for op, prefix in [("moved_ms", "move"), ("edit_ms", "edit")]:
+            errors = []
+            for j in [0, 1, 8, 9, 13]:
+                a, b = [pixels(one / k / f"{prefix}_{j}.png") for k in names]
+                errors.append(int(np.count_nonzero(np.any(a != b, axis=2))))
+            t0, t1 = [statistics.median(x[op][1:]) for x in (src, dst)]
+            rows.append(
+                {
+                    "trial": i,
+                    "operation": prefix,
+                    "base_ms": round(t0, 3),
+                    "core_ms": round(t1, 3),
+                    "speedup": round(t0 / t1, 3),
+                    "different_px": sum(errors),
+                }
+            )
+    csvout(one / "prepare.csv", rows)
 
 
 def summary():
@@ -321,6 +352,8 @@ def summary():
                     "ris4",
                     "ris8",
                     "spatial",
+                    "guided",
+                    "guided8",
                     "den_metal-nn",
                     "den_quality",
                     "den_atrous",
@@ -363,7 +396,10 @@ def summary():
 
 def detail():
     stage = root / "round3"
-    rows, tiles = [], []
+    rows, tiles, guides = [], [], []
+    # [x0, y0, x1, y1) in the fixed 640 x 360 camera. Respectively:
+    # clear orb's refracted checker, focused light in the shadow, metal ticks.
+    regions = {"glass": (30, 150, 265, 267), "caustics": (60, 238, 207, 325), "dial": (142, 197, 357, 282)}
     for name, title in [("glass", "透明与磨砂玻璃"), ("caustics", "玻璃聚光"), ("dial", "金属旋钮")]:
         ref = stage / (name + "_ref.jsonl")
         if not ref.exists():
@@ -375,7 +411,18 @@ def detail():
         grad = np.sqrt(np.mean(hp**2, axis=2))
         edges = grad >= np.quantile(grad, 0.90)
         group = {}
-        for method in ["base", "core", "nn", "high", "adaptive"]:
+        for method in [
+            "base",
+            "core",
+            "nn",
+            "high",
+            "adaptive",
+            "gpu_high",
+            "gpu_fast",
+            "guide",
+            "raw",
+            "guided_raw",
+        ]:
             f = stage / (name + "_" + method + ".jsonl")
             if not f.exists():
                 continue
@@ -383,7 +430,10 @@ def detail():
                 assert r["device"] == "metal"
                 psnr, ssim = quality(r["png"], reference)
                 sample = pixels(r["png"])
-                edge_mse = np.mean(((sample - rgb)[edges]) ** 2)
+                x0, y0, x1, y1 = regions[name]
+                delta = sample - rgb
+                roi = delta[y0:y1, x0:x1]
+                edge_mse = np.mean(delta[edges] ** 2)
                 edge_psnr = -10 * math.log10(max(edge_mse, 1e-16))
                 hp_test = sample - uniform_filter(sample, (3, 3, 1))
                 contrast = np.sum(hp_test[edges] * hp[edges]) / np.sum(hp[edges] ** 2)
@@ -396,11 +446,19 @@ def detail():
                     "ssim": ssim,
                     "edge_db": round(edge_psnr, 3),
                     "detail": round(contrast, 4),
+                    "roi_db": round(-10 * math.log10(max(np.mean(roi**2), 1e-16)), 3),
+                    "roi_bias_255": round(np.mean(roi) * 255, 4),
                     "denoiser": r["denoiser"],
                     "denoise_ms": round(r["denoise_ms"], 3),
                 }
                 rows.append(row)
                 group[(method, r["spp"])] = (Path(r["png"]), row)
+        if all((m, 16) in group for m in ["nn", "guide"]):
+            examples = []
+            for m, label in [("nn", "原采样"), ("guide", "折射方向引导")]:
+                file, stat = group[(m, 16)]
+                examples.append((file, f"{label}   /   {stat['ms']:.1f} ms   ·   局部 {stat['roi_db']:.2f} dB"))
+            guides.append([*examples, (reference, title + "    /    4096 spp 参考图")])
         if all((m, 16) in group for m in ["nn", "high"]):
 
             def tile(method, label, group=group):
@@ -414,6 +472,8 @@ def detail():
                 [tile("nn", "Metal NN"), tile("high", "OIDN 高"), (reference, title + "    /    4096 spp 参考图")]
             )
     csvout(stage / "speed.csv", rows)
+    if guides:
+        sheet(stage / "guide.png", "玻璃与焦散   /   引导漫反射方向，16 spp", guides)
     if tiles:
         sheet(stage / "compare.png", "高光、折射与焦散   /   16 spp 预览", tiles)
 
@@ -454,13 +514,81 @@ def batch():
         sheet(one / "batch.png", "一次采集，连续试五次灯光和曝光", tiles)
 
 
+def sweep():
+    stage = root / "round4"
+    rows = []
+    for trial in range(4):
+        if not all((stage / f"{side}{trial}.jsonl").exists() for side in ["core", "base"]):
+            continue
+        new, base = (records(stage / f"{side}{trial}.jsonl") for side in ["core", "base"])
+        assert len(new) == len(base) == 27
+        assert all(r["trace_ms"] == 0 for r in new[1:])
+        total = new[0]["first_ms"] + sum(r["edit_ms"] for r in new[1:])
+        old = sum(r["render_ms"] for r in base)
+        rows.append(
+            {
+                "trial": trial,
+                "warm": int(trial > 0),
+                "base_ms": round(old, 3),
+                "capture_ms": round(new[0]["first_ms"], 3),
+                "changes_ms": round(total - new[0]["first_ms"], 3),
+                "core_ms": round(total, 3),
+                "gain": round(old / total, 3),
+                "base_png_ms": round(sum(r["write_ms"] for r in base), 3),
+                "core_png_ms": round(sum(r["write_ms"] for r in new), 3),
+                "base_wall_ms": round(base[-1]["elapsed_ms"], 3),
+                "core_wall_ms": round(new[-1]["elapsed_ms"], 3),
+                "wall_gain": round(base[-1]["elapsed_ms"] / new[-1]["elapsed_ms"], 3),
+            }
+        )
+    csvout(stage / "speed.csv", rows)
+    if len(rows) != 4 or not (stage / "ref.jsonl").exists():
+        return
+    ref = records(stage / "ref.jsonl")
+    data = []
+    for i, (b, n, r) in enumerate(zip(base, new, ref, strict=True)):
+        bp, bs = quality(b["path"], r["path"])
+        cp, cs = quality(n["path"], r["path"])
+        pp, ps = quality(n["path"], b["path"])
+        data.append(
+            {
+                "index": i,
+                "base_db": bp,
+                "core_db": cp,
+                "delta_db": round(cp - bp, 5),
+                "base_ssim": bs,
+                "core_ssim": cs,
+                "delta_ssim": round(cs - bs, 7),
+                "pair_db": pp,
+                "pair_ssim": ps,
+            }
+        )
+    csvout(stage / "quality.csv", data)
+    # Include both the biggest gain and the biggest drop.
+    order = sorted(range(len(data)), key=lambda i: data[i]["delta_db"])
+    tiles = []
+    for i in dict.fromkeys([0, order[0], order[len(order) // 2], order[-1]]):
+        q = data[i]
+        tiles.append(
+            [
+                (base[i]["path"], f"灯光 {i:02d}    原版   /   {q['base_db']:.2f} dB"),
+                (new[i]["path"], f"分组重打光    /   {q['core_db']:.2f} dB"),
+                (ref[i]["path"], "独立追踪    /    1024 spp"),
+            ]
+        )
+    sheet(stage / "compare.png", "27 组灯光   /   初始、分差最小、中位和最大", tiles)
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 2 or "one" in sys.argv:
         mix()
         timings()
+        prepare()
         batch()
     if len(sys.argv) == 2 or "two" in sys.argv:
         multi()
         summary()
     if len(sys.argv) == 2 or "three" in sys.argv:
         detail()
+    if len(sys.argv) == 2 or "four" in sys.argv:
+        sweep()

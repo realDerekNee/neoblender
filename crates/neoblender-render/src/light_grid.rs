@@ -14,6 +14,8 @@ pub(crate) fn mode(n: usize, enabled: bool) -> u32 {
         Ok("ris2") => 2,
         Ok("ris4") => 4,
         Ok("ris8") => 8,
+        Ok("guided") => 0x204,
+        Ok("guided8") => 0x208,
         Ok("spatial") => 0x102, // Two local candidates plus a neighbouring reservoir.
         _ => 1,
     }
@@ -128,5 +130,52 @@ mod tests {
         }
         assert!((mass - 1.).abs() < 1e-12);
         assert!((mean - f.iter().sum::<f64>()).abs() < 1e-12);
+    }
+}
+
+#[cfg(test)]
+mod glass_tests {
+    use crate::sampler::Sampler;
+
+    // Conditional diffuse estimator used in metal_pt.metal. The uniform
+    // cone is not clipped at the horizon, rejected samples carry zero.
+    #[test]
+    fn core_glass_guide_preserves_furnace_and_gradient() {
+        let count = 1 << 17;
+        for (nz, edge) in [(1f64, 0.95f64), (0.5, 0.72), (0.04, 0.68), (0.94, 0.985)] {
+            let nx = (1. - nz * nz).sqrt();
+            let mut furnace = 0.;
+            let mut gradient = 0.;
+            let mut in_cone = 0.;
+            for i in 0..count {
+                let [_, a, b, u] = Sampler::new(42, 8, 23, i).next4().map(f64::from);
+                let phi = std::f64::consts::TAU * b;
+                let (x, z) = if u < 0.25 {
+                    let t = 1. - a * (1. - edge);
+                    let r = (1. - t * t).sqrt() * phi.cos();
+                    (nx * t + nz * r, nz * t - nx * r)
+                } else {
+                    (a.sqrt() * phi.cos(), (1. - a).sqrt())
+                };
+                if z <= 0. {
+                    continue;
+                }
+                let inside = nx * x + nz * z >= edge;
+                let q = if inside { 0.5 / (1. - edge) } else { 0. };
+                let w = z / (0.75 * z + 0.25 * q);
+                assert!(w <= 4. / 3. + 1e-10);
+                if inside {
+                    in_cone += w;
+                }
+                furnace += w;
+                gradient += w * (1. + 0.35 * x + 0.5 * z);
+            }
+            let n = count as f64;
+            assert!((furnace / n - 1.).abs() < 0.002);
+            assert!((gradient / n - 4. / 3.).abs() < 0.002);
+            if nz == 1. {
+                assert!((in_cone / n - (1. - edge * edge)).abs() < 0.002);
+            }
+        }
     }
 }

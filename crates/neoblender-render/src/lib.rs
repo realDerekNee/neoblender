@@ -29,6 +29,7 @@ pub mod denoiser;
 mod diagnostics;
 pub mod envmap;
 mod haze;
+mod hdr_exr;
 pub mod image;
 #[cfg(any(test, target_os = "macos"))]
 mod light_grid;

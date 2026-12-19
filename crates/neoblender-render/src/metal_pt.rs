@@ -446,6 +446,33 @@ struct Params {
     /// 0 = the whole pass at once.
     sample_group: u32,
     pad_g: [u32; 3],
+    glass_guide: [f32; 4],
+}
+
+// Prefer a large polished refractor. The sphere is a proposal, never a
+// visibility bound. The remaining cosine component retains full support.
+fn glass_proposal(tris: &[crate::bvh::PackedTri], mats: &[MatG]) -> [f32; 4] {
+    let mut bounds = std::collections::BTreeMap::new();
+    for tri in tris {
+        let m = &mats[tri.mat_idx as usize];
+        if m.p1[2] < 0.5 || m.base[3] > 0.18 {
+            continue;
+        }
+        let aabb = tri.aabb();
+        let (lo, hi) = bounds.entry(tri.obj_idx).or_insert(aabb);
+        for d in 0..3 {
+            lo[d] = lo[d].min(aabb.0[d]);
+            hi[d] = hi[d].max(aabb.1[d]);
+        }
+    }
+    let mut guide = [0.; 4];
+    for (lo, hi) in bounds.values() {
+        let r = (0..3).map(|d| 0.5 * (hi[d] - lo[d])).fold(0f32, f32::max);
+        if r.is_finite() && r > guide[3] {
+            guide = v4(std::array::from_fn(|d| 0.5 * (hi[d] + lo[d])), r);
+        }
+    }
+    guide
 }
 
 /// Convert f32 to IEEE 754 binary16 (half-precision float) for compact GPU vertex normals.
@@ -667,7 +694,7 @@ struct MeshL {
     le: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 368);
+const _: () = assert!(std::mem::size_of::<Params>() == 384);
 const _: () = assert!(std::mem::size_of::<TriG>() == 48);
 const _: () = assert!(std::mem::size_of::<MatG>() == 96);
 const _: () = assert!(std::mem::size_of::<LightG>() == 96);
@@ -2072,7 +2099,13 @@ pub(crate) fn render(
 
     lap("upload", tp);
     let tp = std::time::Instant::now();
+    let glass_guide = if core && has_transmission && neoblender_ir::envvar::var("CORE_GI").as_deref() == Ok("glass") {
+        glass_proposal(tris, &mats)
+    } else {
+        [0.; 4]
+    };
     let mut params = Params {
+        glass_guide,
         width: w,
         height: h,
         win_x: win.x,
@@ -3891,6 +3924,7 @@ impl GpuAnimSession {
             film_h: 0,
             sample_group: 0,
             pad_g: [0; 3],
+            glass_guide: [0.; 4],
         };
 
         let raster = self.raster_lighting.iter().any(|x| *x != 0.);

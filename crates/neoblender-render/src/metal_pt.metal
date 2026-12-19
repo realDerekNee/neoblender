@@ -58,6 +58,7 @@ struct Params {
     // Wavefront passes of a region render: samples are added to the accumulators in groups of this many (the full
     // frame's pass size); 0 = the whole pass at once.
     uint sample_group, pad_g0, group_count, pad_g2;
+    float4 glass_guide;
 };
 
 // Frame pixel of buffer pixel `p`, and the frame size the camera spans (see Params).
@@ -897,7 +898,7 @@ inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo) {
     return float4(f, c.sw_sum > 0.0f ? pdf / c.sw_sum : 0.0f);
 }
 
-inline bool sample_closure(thread const Closure &c, float3 wi, float4 u, thread float3 &wo, thread float3 &f, thread float &pdf, thread uint &label) {
+inline bool sample_closure(thread const Closure &c, float3 wi, float4 u, float3 p, float4 guide, thread float3 &wo, thread float3 &f, thread float &pdf, thread uint &label) {
     if (c.n == 0 || c.sw_sum <= 0.0f) return false;
     float target = u.x * c.sw_sum;
     float acc = 0.0f;
@@ -907,10 +908,36 @@ inline bool sample_closure(thread const Closure &c, float3 wi, float4 u, thread 
         if (target < acc) { li = i; break; }
     }
     Lobe l = c.lobes[li];
+    float correction = 1.f;
     float3 t, b;
     make_frame(l.n, t, b);
     if (l.kind == K_DIFFUSE) {
         wo = to_world(sample_cos_hemisphere(u.y, u.z), t, b, l.n);
+        // Change only the conditional proposal of the diffuse lobe. The
+        // original mixture PDF is still used by MIS and the glossy filter.
+        // u.w was unused for diffuse, independent of the lobe choice.
+        if (FC_HAS_TRANSMISSION && guide.w>0.f) {
+            float3 delta=guide.xyz-p;
+            float d2=max(dot(delta,delta),1.e-12f);
+            float3 axis=delta*rsqrt(d2);
+            float sin2=guide.w*guide.w/d2;
+            if (sin2>0.0025f && sin2<0.99f && dot(l.n,axis)>0.f) {
+                float edge=sqrt(1.f-sin2);
+                float mix_p=0.25f;
+                if (u.w<mix_p) {
+                    float z=1.f-u.y*(1.f-edge);
+                    float phi=2.f*PI_F*u.z;
+                    float r=sqrt(max(0.f,1.f-z*z));
+                    float3 ax,ay;
+                    make_frame(axis,ax,ay);
+                    wo=to_world(float3(r*cos(phi),r*sin(phi),z),ax,ay,axis);
+                }
+                float cosine=dot(l.n,wo);
+                if (cosine<=0.f) return false;
+                float cone=dot(axis,wo)>=edge ? 0.5f/(1.f-edge) : 0.f;
+                correction=cosine/((1.f-mix_p)*cosine+mix_p*cone);
+            }
+        }
         label = L_DIFFUSE;
     } else {
         float3 wil = to_local(wi, t, b, l.n);
@@ -941,7 +968,7 @@ inline bool sample_closure(thread const Closure &c, float3 wi, float4 u, thread 
     if ((label == L_TRANSMIT) != gtrans) return false;
     float4 e = eval_closure(c, wi, wo);
     if (!(e.w > 0.0f) || is_zero(e.xyz)) return false;
-    f = e.xyz;
+    f = e.xyz*correction;
     pdf = e.w;
     return true;
 }
@@ -1244,9 +1271,33 @@ inline float reservoir_target(thread const Ctx &c,float3 p,float3 normal,uint i)
     return max(g,1.e-12f);
 }
 
-inline uint grid_light(thread const Ctx &c,float3 p,float3 normal,float u,uint seed,uint mode,bool primary,
+// Primary-only RIS proxy. Integrate an approximate GGX lobe over the
+// angular extent of the emitter, retaining a broad base for non-specular
+// energy. Visibility and the actual BSDF are evaluated only at the winner.
+struct GuideLobe { float3 wi; float rough; float metal; };
+inline float guided_target(thread const Ctx &c, float3 p, float3 n, uint i, GuideLobe b) {
+    float g=light_local_weight(c,p,i);
+    if (i>=c.P->n_lights || c.lights[i].kind==2u) return max(g,1.e-12f);
+    LightG l=c.lights[i];
+    float3 to=l.a.xyz-p;
+    float d2=max(dot(to,to),1.e-12f);
+    float3 wo=to*rsqrt(d2);
+    float NoV=max(dot(n,b.wi),0.08f);
+    float NoL=max(dot(n,wo),0.f);
+    float3 h=b.wi+wo;
+    float NoH=max(0.f,dot(n,h))*rsqrt(max(dot(h,h),1.e-10f));
+    float alpha=b.rough*b.rough;
+    float a2=clamp(alpha*alpha+0.25f*l.d.w/d2,0.0016f,1.f);
+    float den=max(1.f+(a2-1.f)*NoH*NoH,a2);
+    float f=mix(0.04f,0.8f,b.metal);
+    float spec=f*a2/(den*den*4.f*NoV)*min(1.f,NoL*8.f);
+    return max(g*(0.08f+NoL*(1.f-b.metal)+min(spec,64.f)),1.e-12f);
+}
+
+inline uint grid_light(thread const Ctx &c,float3 p,float3 normal,float u,uint seed,uint mode,bool primary,GuideLobe guide,
                        thread float &correction) {
-    uint count=mode&255u;
+    bool guided=(mode&512u)!=0u;
+    uint count=guided && !primary ? 1u : mode&255u;
     device const float *data=c.sel_cdf;
     uint dim=uint(data[3]);
     float3 lo=float3(data[0], data[1], data[2]), scale=float3(data[4], data[5], data[6]);
@@ -1268,7 +1319,7 @@ inline uint grid_light(thread const Ctx &c,float3 p,float3 normal,float u,uint s
         float uk=to_unit((uint(u*16777216.f) ^ (k*(16777216u/count))) << 8);
         uint i=k==0u ? picked : find_cdf(row,n,uk);
         float prob=row[i+1u]-row[i];
-        float g=reservoir_target(c,p,normal,i);
+        float g=guided ? guided_target(c,p,normal,i,guide) : reservoir_target(c,p,normal,i);
         float w=g/prob;
         total+=w;
         if (k==0u || to_unit(hash_u32(seed+k)) * total < w) {
@@ -1395,7 +1446,7 @@ inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, fl
 }
 
 inline bool sample_light(thread const Ctx &c, float3 p, float4 u, thread LightSample &out,
-                         float3 normal, thread const Sampler &s,bool primary) {
+                         float3 normal, thread const Sampler &s,bool primary,GuideLobe guide) {
     uint idx=0u;
     float psel=0.f;
     uint mode=uint(c.P->light_irrad.w);
@@ -1405,7 +1456,7 @@ inline bool sample_light(thread const Ctx &c, float3 p, float4 u, thread LightSa
     }
     float correction;
     uint seed=hash_u32(hash_combine(s.pixel_seed ^ 0xbf58476du,s.sample_index) ^ hash_u32(s.group));
-    idx=grid_light(c,p,normal,u.x,seed,mode,primary,correction);
+    idx=grid_light(c,p,normal,u.x,seed,mode,primary,guide,correction);
     if (!sample_emitter(c,p,u,idx,c.sel_pdf[idx],out)) return false;
     out.le*=correction;
     return true;
@@ -2300,7 +2351,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 if (sample_vol_distance(c, o, d, t_geo, u0, u1, t_vol, vol_w)) {
                     float3 pv = o + d * t_vol;
                     LightSample ls;
-                    if (sample_light(c, pv, u_light, ls, float3(0.f), s,false)) {
+                    if (sample_light(c, pv, u_light, ls, float3(0.f), s,false,GuideLobe{float3(0.f),1.f,0.f})) {
                         if (ls.pdf > 0.0f && isfinite(ls.dist) && !is_zero(ls.le)) {
                             float3 tr_med = exp(-sigma_t * ls.dist);
                             if (maxc(tr_med) > 1e-6f) {
@@ -2444,7 +2495,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         float4 u_bsdf = next4(s, c.sobol);
 
         LightSample ls;
-        if (sample_light(c, p, u_light, ls, n, s,st.camera_ray)) {
+        if (sample_light(c, p, u_light, ls, n, s,st.camera_ray,GuideLobe{wi,rough,metal})) {
             if (ls.pdf > 0.0f && !is_zero(ls.le)) {
                 float4 fe = eval_closure(cl, wi, ls.dir);
                 if (!is_zero(fe.xyz)) {
@@ -2464,7 +2515,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 
         if (direct_only)return false;
         float3 wo, f; float pdf; uint label;
-        if (!sample_closure(cl, wi, u_bsdf, wo, f, pdf, label)) return false;
+        if (!sample_closure(cl, wi, u_bsdf, p, P.glass_guide, wo, f, pdf, label)) return false;
         st.tp *= f * (1.0f / pdf);
         if (maxc(st.tp) <= 0.0f || !isfinite(st.tp.x)) return false;
         st.bounce += 1;
@@ -3797,7 +3848,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                     if (sample_vol_distance(c, o, d, t_geo, u0, u1, t_vol, vol_w)) {
                         float3 pv = o + d * t_vol;
                         LightSample ls;
-                        if (sample_light(c, pv, u_light, ls, float3(0.f), s,false)) {
+                        if (sample_light(c, pv, u_light, ls, float3(0.f), s,false,GuideLobe{float3(0.f),1.f,0.f})) {
                             if (ls.pdf > 0.0f && isfinite(ls.dist) && !is_zero(ls.le)) {
                                 float3 tr_med = exp(-sigma_t * ls.dist);
                                 if (maxc(tr_med) > 1e-6f) {
@@ -3936,7 +3987,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             float4 u_bsdf = next4(s, sobol_t);
 
             LightSample ls;
-            if (sample_light(c, p, u_light, ls, n, s,camera_ray)) {
+            if (sample_light(c, p, u_light, ls, n, s,camera_ray,GuideLobe{wi,rough,m.p1.x})) {
                 if (ls.pdf > 0.0f && !is_zero(ls.le)) {
                     float4 fe = eval_closure(cl, wi, ls.dir);
                     if (!is_zero(fe.xyz)) {
@@ -3960,7 +4011,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
 
             if (direct_only)break;
             float3 wo, f; float pdf; uint label;
-            if (!sample_closure(cl, wi, u_bsdf, wo, f, pdf, label)) break;
+            if (!sample_closure(cl, wi, u_bsdf, p, P.glass_guide, wo, f, pdf, label)) break;
             tp *= f * (1.0f / pdf);
             if (maxc(tp) <= 0.0f || !isfinite(tp.x)) break;
             bounce += 1u;

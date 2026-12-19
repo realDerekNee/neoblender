@@ -15,7 +15,7 @@ fn ms(t: Instant) -> f64 {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().collect();
     if args.len() < 6 {
-        return Err("usage: relight_batch scene.nb DIR W H SPP [edits.jsonl|-] [--check]".into());
+        return Err("usage: relight_batch scene.nb DIR W H SPP [edits.jsonl|-] [--check|--warm]".into());
     }
     let out = Path::new(&args[2]);
     std::fs::create_dir_all(out)?;
@@ -41,11 +41,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ..Default::default()
     };
     let eval_ms = ms(t);
+    if args.get(7).is_some_and(|v| v == "--warm") {
+        let warm = render_hdr(scene, &ev, &opts)?;
+        let _ = warm.display(&warm.beauty, scene, opts.view, opts.exposure)?;
+    }
+    let batch = Instant::now();
     let t = Instant::now();
     let frame = render_hdr(scene, &ev, &opts)?;
     let first = frame.display(&frame.beauty, scene, opts.view, opts.exposure)?;
     let first_ms = ms(t);
+    let write_start = Instant::now();
     first.save_png(&out.join("capture.png"))?;
+    let write_ms = ms(write_start);
+    let exr = if std::env::var("NB_WRITE_EXR").as_deref() == Ok("1") {
+        let path = out.join("capture.exr");
+        let write = Instant::now();
+        frame.write_exr(io::BufWriter::new(std::fs::File::create(&path)?))?;
+        Some(json!({"path":path,"write_ms":ms(write)}))
+    } else {
+        None
+    };
     // Discard one warm-up in both paths, measure one complete capture.
     let mut warm = 0.;
     let mut full = 0.;
@@ -66,7 +81,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "{}",
         json!({"device":frame.stats.device,"eval_ms":eval_ms,"first_ms":first_ms,
-        "capture_ms":warm,"full_ms":full,"groups":frame.groups.keys().collect::<Vec<_>>(),"spp":opts.samples,"path":out.join("capture.png")})
+        "exr":exr,"write_ms":write_ms,"capture_ms":warm,"full_ms":full,"groups":frame.groups.keys().collect::<Vec<_>>(),"spp":opts.samples,"path":out.join("capture.png")})
     );
     io::stdout().flush()?;
     for (i, line) in reader.lines().enumerate() {
@@ -124,7 +139,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 fresh.save_png(&out.join(format!("full_{i}.png")))?;
             }
             Ok(
-                json!({"index":i,"path":path,"edit_ms":duration,"write_ms":write_ms,"fresh_ms":fresh_ms,"denoiser":stats.denoiser,"trace_ms":stats.trace_ms}),
+                json!({"index":i,"elapsed_ms":ms(batch),"path":path,"edit_ms":duration,"write_ms":write_ms,"fresh_ms":fresh_ms,"denoiser":stats.denoiser,"trace_ms":stats.trace_ms}),
             )
         };
         match process() {

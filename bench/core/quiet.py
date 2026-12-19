@@ -12,6 +12,8 @@ ALLOWED = {
     "core_bench",
     "lightmix",
     "relight_batch",
+    "sweep_full",
+    "rt_compare",
     "cycles_bench",
     "neoblender",
     "Blender",
@@ -43,6 +45,7 @@ def main(args):
             "NB_DEBUG",
             "NB_RENDER_CORE",
             "NB_CORE_DI",
+            "NB_CORE_GI",
             "NB_ADAPTIVE",
             "NB_ADAPTIVE_MIN",
             "NB_DENOISER",
@@ -52,8 +55,10 @@ def main(args):
             "SEED",
             "BENCH_DEVICE",
             "NB_OIDN_DEVICE",
+            "NB_OIDN_DEBUG",
             "NB_OIDN_QUALITY",
             "NB_DUMP_AOV",
+            "NB_WRITE_EXR",
         }:
             raise ValueError(key)
         env[key] = value

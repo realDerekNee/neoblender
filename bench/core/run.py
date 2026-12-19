@@ -262,3 +262,163 @@ if __name__ == "__main__":
                     "bench/core/edits.jsonl",
                     "--check",
                 )
+        if stage == "intersect":
+            job("round1", "rays", bins / "rt_compare", "target/lanterns.nb")
+        if stage == "metal_oidn":
+            for name, scene in [
+                ("glass", "bench/scenes/q01_glass_transmission.nb"),
+                ("caustics", "bench/scenes/q02_caustics.nb"),
+                ("dial", "bench/core/dial.nb"),
+            ]:
+                label = name + "_gpu_high"
+                job(
+                    "round3",
+                    label,
+                    "NB_RENDER_CORE=1",
+                    "NB_DENOISER=quality",
+                    "NB_OIDN_DEVICE=metal",
+                    "NB_OIDN_DEBUG=1",
+                    bins / "gpu_bench",
+                    "still",
+                    scene,
+                    640,
+                    360,
+                    "16,32,64,128",
+                    5,
+                    "@/" + label,
+                )
+        if stage == "guided":
+            import os
+
+            scratch = Path(os.getenv("NB_BENCH_EXAMPLES", str(bins)))
+            for method in ["guided", "guided8"]:
+                job(
+                    "round2",
+                    method,
+                    "NB_RENDER_CORE=1",
+                    "NB_CORE_DI=" + method,
+                    scratch / "gpu_bench",
+                    "still",
+                    "target/lanterns.nb",
+                    640,
+                    360,
+                    "4,8,16,32,64",
+                    4,
+                    "@/" + method,
+                )
+                job(
+                    "round2",
+                    method + "_raw",
+                    "NB_RENDER_CORE=1",
+                    "NB_CORE_DI=" + method,
+                    "NB_DUMP_AOV=@/" + method,
+                    "DENOISE=0",
+                    "NB_ADAPTIVE=0",
+                    scratch / "gpu_bench",
+                    "still",
+                    "target/lanterns.nb",
+                    640,
+                    360,
+                    "16,64,256",
+                    2,
+                    "@/" + method + "_raw",
+                )
+        if stage == "glass_guide":
+            import os
+
+            scratch = Path(os.getenv("NB_BENCH_EXAMPLES", str(bins)))
+            for name, scene in [
+                ("caustics", "bench/scenes/q02_caustics.nb"),
+                ("glass", "bench/scenes/q01_glass_transmission.nb"),
+            ]:
+                for mode, settings, counts in [
+                    ("guide", ["NB_DENOISER=metal-nn", "NB_CORE_GI=glass"], "4,16,32,64"),
+                    ("raw", ["DENOISE=0", "NB_CORE_GI=off"], "16,64,256"),
+                    ("guided_raw", ["DENOISE=0", "NB_CORE_GI=glass"], "16,64,256"),
+                    (
+                        "gpu_fast",
+                        ["NB_DENOISER=oidn", "NB_OIDN_QUALITY=high", "NB_OIDN_DEVICE=metal"],
+                        "16,32,64,128",
+                    ),
+                ]:
+                    label = name + "_" + mode
+                    job(
+                        "round3",
+                        label,
+                        "NB_RENDER_CORE=1",
+                        *settings,
+                        scratch / "gpu_bench",
+                        "still",
+                        scene,
+                        640,
+                        360,
+                        counts,
+                        4,
+                        "@/" + label,
+                    )
+        if stage == "fast_as":
+            for trial in range(3):
+                for core in (trial % 2, 1 - trial % 2):
+                    label = "prepare_" + str(core) + "_" + str(trial)
+                    job(
+                        "round1",
+                        label,
+                        "NB_RENDER_CORE=" + str(core),
+                        "NB_CORE_DI=off",
+                        bins / "core_bench",
+                        "target/lanterns.nb",
+                        "@/" + label,
+                        "post_1_6",
+                    )
+        if stage in {"sweep", "sweep_ref"}:
+            from itertools import product
+
+            # Three RGB choices per lamp. Capture counts as the neutral position.
+            unit = [1.0, 1.0, 1.0]
+            combos = product(
+                [unit, [0.4, 0.66, 1.45], [1.35, 0.76, 0.45]],
+                [unit, [1.6, 0.48, 0.18], [0.22, 0.65, 1.55]],
+                [unit, [0.0, 0.0, 0.0], [0.65, 1.4, 1.5]],
+            )
+            assert next(combos) == (unit, unit, unit)
+            dest = root / "round4"
+            dest.mkdir(parents=True, exist_ok=True)
+            commands = dest / "gains.jsonl"
+            commands.write_text(
+                "".join(
+                    json.dumps({"gains": dict(zip(["key", "rim", "fill"], rgb, strict=True))}) + "\n"
+                    for rgb in combos
+                )
+            )
+            if stage == "sweep_ref":
+                job(
+                    "round4",
+                    "ref",
+                    "NB_ADAPTIVE=0",
+                    "NB_RENDER_CORE=0",
+                    baseline.parent / "sweep_full",
+                    "bench/core/dial.nb",
+                    "@/ref",
+                    640,
+                    360,
+                    1024,
+                    commands,
+                    "--reference",
+                )
+            else:
+                for trial in range(4):
+                    for side in ["core", "base"] if trial % 2 == 0 else ["base", "core"]:
+                        label = side + str(trial)
+                        job(
+                            "round4",
+                            label,
+                            "NB_RENDER_CORE=" + str(int(side == "core")),
+                            bins / "relight_batch" if side == "core" else baseline.parent / "sweep_full",
+                            "bench/core/dial.nb",
+                            "@/" + label,
+                            640,
+                            360,
+                            64,
+                            commands,
+                            *(["--warm"] if trial else []),
+                        )
