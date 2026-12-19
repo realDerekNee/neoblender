@@ -3,8 +3,9 @@ import json
 import tempfile
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
-from paired import AUDIT, SEEDS, PROFILE, prepare, collect, np
+from paired import AUDIT, SEEDS, PROFILE, prepare, collect, np, render_batch
 from scenes import frames, generate, UNITS, NODES
 from reduce import variants, simplify, signature
 from fixtures_fuzz import check_regressions, regression_cases
@@ -98,6 +99,45 @@ class AuditTests(unittest.TestCase):
         row=collect(self.out,self.recipes,"trial")["scene"]
         self.assertTrue(row["passed"] and row["spatial_passed"])
         self.assertEqual(row["spp_per_seed"],64)
+
+    def test_scoring_is_read_only_in_replay(self):
+        original=b"preserved"
+        path=self.dest/"scores.json"
+        path.write_bytes(original)
+        collect(self.out,self.recipes,"trial",save=False)
+        self.assertEqual(path.read_bytes(),original)
+
+    def test_frozen_hdr_paths_are_portable_only_when_explicit(self):
+        old=self.out
+        self.recipes["scene"]["world"].update(pattern="stripe",hdri_rotation_deg=10.)
+        self.out=old.parent/"frozen"
+        plan=prepare(self.out,self.recipes)
+        for file in old.glob("*.f32"):
+            file.rename(self.out/file.name)
+        (old/"actual.json").rename(self.out/"actual.json")
+        self.dest.rename(self.out/"trial")
+        moved=self.out.rename(old.parent/"moved")
+        with self.assertRaisesRegex(ValueError,"settings mismatch"):
+            collect(moved,self.recipes,"trial",save=False)
+        rows=collect(moved,self.recipes,"trial",save=False,relocated=True)
+        self.assertTrue(rows["scene"]["passed"])
+        next(iter(plan["cases"].values()))["world"]["hdri_path"]="/not/the/same.hdr"
+        (moved/"plan.json").write_text(json.dumps(plan))
+        with self.assertRaisesRegex(ValueError,"wrong HDR input"):
+            collect(moved,self.recipes,"trial",save=False,relocated=True)
+
+    def test_batch_holds_only_one_lease_and_releases_on_failure(self):
+        seen=[]
+        with patch("paired.lease") as lease:
+            with self.assertRaises(ValueError):
+                with render_batch() as jobs:
+                    jobs.append(lambda:seen.append("first"))
+                    jobs.append(lambda:int("failed"))
+                    jobs.append(lambda:seen.append("last"))
+                    lease.assert_not_called()
+            self.assertEqual(seen,["first"])
+            lease.assert_called_once_with()
+            lease.return_value.__exit__.assert_called_once()
 
     def test_black_film_is_not_an_energy_pass(self):
         for path in self.dest.glob("*.f32"):

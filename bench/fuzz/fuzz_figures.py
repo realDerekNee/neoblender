@@ -61,7 +61,8 @@ def sheet(shard, out, before, after, names, title="Paired regressions"):
             r = scores[b][name]
             ok = r["passed"] and r["spatial_passed"]
             color = "#69d8c4" if ok else "#ffb084"
-            delta = f"Energy  {r['delta_pct']:+.2f}%" if "delta_pct" in r else "Black film"
+            digits = 4 if abs(abs(r.get("delta_pct",0))-2) < .01 else 2
+            delta = f"Energy  {r['delta_pct']:+.{digits}f}%" if "delta_pct" in r else "Black film"
             err = f"NRMSE  {r['nrmse_pct']:.2f}%" if "nrmse_pct" in r else "Unscored"
             label(left+(i+1)*step,y+201,delta,17,color,True)
             label(left+(i+3)*step,y+201,err,17,color,True)

@@ -51,7 +51,7 @@ def tags(v):
                 alpha=int(any(q["material"]["alpha"] != 1 for q in v["objects"].values())))
 
 
-def records(shard, probes, replay=True):
+def records(shard, probes, replay=True, relocated=False):
     source=json.loads((shard/"recipes.json").read_text())
     if (shard/"reference.sha").read_text() != digest(HERE/"reference.py"):
         raise ValueError(f"Cycles implementation changed in {shard}")
@@ -66,7 +66,7 @@ def records(shard, probes, replay=True):
         path=shard/b/"scores.json"
         frozen=json.loads(path.read_text())
         if replay:
-            actual=collect(shard,source,b)
+            actual=collect(shard,source,b,save=False,relocated=relocated)
             if frozen!=actual:
                 raise ValueError(f"score mismatch in {shard} {b}")
         if set(frozen) != set(source):
@@ -122,7 +122,7 @@ def main(args):
                     raise ValueError("unexpected probe device or preset")
                 if revisions.setdefault(b,info)!=info:
                     raise ValueError("mixed binary or flags")
-            rows.extend(records(shard,probes,not args.quick))
+            rows.extend(records(shard,probes,not args.quick,args.relocated))
             if not args.quick:
                 h=hashlib.sha256()
                 for file in sorted(shard.rglob("*")):
@@ -198,4 +198,5 @@ if __name__=="__main__":
     p.add_argument("--after",required=True)
     p.add_argument("--expect",type=int)
     p.add_argument("--quick",action="store_true")
+    p.add_argument("--relocated",action="store_true")
     main(p.parse_args())

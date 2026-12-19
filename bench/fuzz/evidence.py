@@ -5,7 +5,7 @@ from pathlib import Path
 
 from summarize import write, summary
 from fixtures_fuzz import check_regressions
-from figures import sheet, CAPTIONS
+from fuzz_figures import sheet, CAPTIONS
 
 
 def data(path, name):
@@ -70,6 +70,10 @@ def main(root, out, after):
     for name,group,title in (("lighting",list(CAPTIONS)[:6],"Light transport"),
                              ("world",list(CAPTIONS)[6:],"Materials, optics and the environment")):
         sheet(controls,out/(name+".png"),"before",after,{k:CAPTIONS[k] for k in group},title)
+    material_sheets(high,out,after)
+
+
+def material_sheets(high,out,after):
     sheet(high,out/"materials.png","before",after,{
         "alloy":"Tinted metal|white world",
         "alloy_white":"White metal|control",
@@ -79,6 +83,14 @@ def main(root, out, after):
         "glass_back":"Rough glass|back lighting",
         "r279":"Rough glass|octahedron",
     },"Multiple scattering at 2,048 spp per seed")
+    sheet(high,out/"remaining.png","before",after,{
+        "r311":"Rough glass|HDR world",
+        "r343":"Rough glass|finite aperture",
+        "r118":"Glass, coverage|and volume",
+        "r206":"Clear coat|thin slab",
+        "r113":"Transmission|isolated highlight",
+        "r324":"Transmission|high variance",
+    },"Remaining differences at 2,048 spp per seed")
 
 
 if __name__=="__main__":

@@ -76,7 +76,18 @@ def prepare(out, recipes):
     return job
 
 
-def run(out, binaries, *, device="metal", cycles=True):
+@contextlib.contextmanager
+def render_batch():
+    """Prepare all inputs first, then run a bounded list of rendering jobs back-to-back."""
+    jobs = []
+    yield jobs
+    if jobs:
+        with lease():
+            for job in jobs:
+                job()
+
+
+def run(out, binaries, *, device="metal", cycles=True, batch=None):
     out = out.resolve()
     env = {k:v for k,v in os.environ.items() if not k.startswith(("NB_", "HB_"))}
     env.update(RAYON_NUM_THREADS="5", NB_PHYSICS_REFERENCE="1")
@@ -101,29 +112,36 @@ def run(out, binaries, *, device="metal", cycles=True):
         dest.mkdir()
         (dest/"source.json").write_text(json.dumps(dict(commit=(AUDIT/(b+".sha")).read_text().strip(),
             binary=digest(AUDIT/b), env={k:v for k,v in env.items() if k.startswith("NB_")}, device=device)))
-    with lease(), contextlib.ExitStack() as stack:
-        def stream(path):
-            return stack.enter_context(path.open("w"))
-        if any(digest(AUDIT/b) != json.loads((out/b/"source.json").read_text())["binary"] for b in binaries):
-            raise ValueError("probe changed in queue")
-        if digest(HERE/"reference.py") != (out/"reference.sha").read_text():
-            raise ValueError("reference changed in queue")
-        proc = sp.Popen(cmd, stdout=stream(out/"cycles.log"), stderr=sp.STDOUT, env=env) if cycles else None
-        try:
-            for b in binaries:
-                dest = out/b
-                sp.run([str(AUDIT/b), str(out/"plan.json"), str(dest), device],
-                       stdout=stream(dest/"data.jsonl"), stderr=stream(dest/"run.log"),
-                       env=env, check=True, timeout=600)
-            if proc and proc.wait(timeout=600):
-                raise RuntimeError(f"Cycles failed: {out}/cycles.log")
-        finally:
-            if proc and proc.poll() is None:
-                proc.terminate()
-                proc.wait()
+    def execute():
+        with contextlib.ExitStack() as stack:
+            def stream(path):
+                return stack.enter_context(path.open("w"))
+            if any(digest(AUDIT/b) != json.loads((out/b/"source.json").read_text())["binary"] for b in binaries):
+                raise ValueError("probe changed in queue")
+            if digest(HERE/"reference.py") != (out/"reference.sha").read_text():
+                raise ValueError("reference changed in queue")
+            proc = sp.Popen(cmd, stdout=stream(out/"cycles.log"), stderr=sp.STDOUT, env=env) if cycles else None
+            try:
+                for b in binaries:
+                    dest = out/b
+                    sp.run([str(AUDIT/b), str(out/"plan.json"), str(dest), device],
+                           stdout=stream(dest/"data.jsonl"), stderr=stream(dest/"run.log"),
+                           env=env, check=True, timeout=600)
+                if proc and proc.wait(timeout=600):
+                    raise RuntimeError(f"Cycles failed: {out}/cycles.log")
+            finally:
+                if proc and proc.poll() is None:
+                    proc.terminate()
+                    proc.wait()
+
+    if batch is None:
+        with render_batch() as jobs:
+            jobs.append(execute)
+    else:
+        batch.append(execute)
 
 
-def collect(out, recipes, b):
+def collect(out, recipes, b, *, save=True, relocated=False):
     out = out.resolve()
     job = json.loads((out/"plan.json").read_text())
     actual = json.loads((out/"actual.json").read_text())
@@ -150,6 +168,13 @@ def collect(out, recipes, b):
                 key = f'{name}_{c["seed"]-seed}'
                 k = f"{key}_{seed}"
                 r, a = records[k], actual[k]
+                if pattern and relocated:
+                    # Do not access the archived absolute path. Verify the local
+                    # bytes and accept relocation of just the directory.
+                    stored = cases[k]["world"]["hdri_path"]
+                    if not Path(stored).is_absolute() or Path(stored).name != pattern+".hdr":
+                        raise ValueError(f"wrong HDR input {k}")
+                    c["world"]["hdri_path"] = stored
                 if (dict(c, frame_id=key) != cases[k] or
                         (r["spp"], r["seed"], r["device"], r["denoiser"]) !=
                         (c["spp"], c["seed"], source["device"], "none") or
@@ -177,7 +202,8 @@ def collect(out, recipes, b):
                      negatives=[sum(int((a<0).sum()) for a in f.values()) for f in films],
                      isolated=[accept.isolated(im) for im in means])
         result[name] = score
-    (dest/"scores.json").write_text(json.dumps(result, allow_nan=False, indent=1))
+    if save:
+        (dest/"scores.json").write_text(json.dumps(result, allow_nan=False, indent=1))
     return result
 
 
