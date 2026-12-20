@@ -1473,15 +1473,16 @@ inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo, uint s
     float pdf = 0.0f;
     float diffuse_pdf = 0.f;
     for (uint i = 0; i < c.n; ++i) {
+        // The reference normal stored for a displaced dielectric bounds
+        // support of the entire evaluated lobe, including GGX multiple
+        // scattering. Cycles tests this side for NEE and other-lobe eval
+        // only. Keep the density of a sampled glossy event intact.
+        if (c.lobes[i].kind==K_SPEC && i!=sampled &&
+            dot(c.lobes[i].tint,wo)*dot(c.lobes[i].tint,c.lobes[i].n)<0.f) continue;
 #if NB_RECIPROCAL
         if (c.lobes[i].sw <= 0.f) continue;
         float4 r = compensated_lobe(c, c.lobes[i], wi, wo, geo_trans);
 #else
-        // A dielectric reflection may leak through the displaced surface
-        // when evaluated for a light or another BSDF sample. Cycles only
-        // applies the side test here, not to a sampled glossy lobe.
-        if (c.lobes[i].kind==K_SPEC && i!=sampled &&
-            dot(c.lobes[i].tint,wo)*dot(c.lobes[i].tint,c.lobes[i].n)<0.f) continue;
         float4 r = eval_lobe(c.lobes[i], wi, wo, geo_trans);
 #endif
         f += r.xyz;
