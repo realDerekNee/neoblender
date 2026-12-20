@@ -2018,6 +2018,55 @@ inline bool node_pair_lights(thread const Ctx &c) {
     return FC_HAS_TEXTURE && !FC_HAS_VOLUME && !FC_GRID && (c.P->n_sel<=2u || c.P->n_sel>4u);
 }
 #endif
+// A power-CDF block followed by point-dependent panel sampling. Two
+// streaming passes avoid one private array per lane. Keep the CDF for the
+// grid/RIS kernels: their separate radiance correction uses that measure.
+constant uint PANEL_BLOCK = 128u;
+
+inline float panel_weight(thread const Ctx &c, float3 p, uint i) {
+    if (i < c.P->n_lights && c.lights[i].kind == 0u) {
+        LightG l = c.lights[i];
+        float3 to = p - l.a.xyz;
+        float front = dot(to, l.d.xyz);
+        if (front <= 0.f) return 0.f;
+        float d2 = dot(to, to);
+        float area = l.a.w * l.b.w;
+        float flux = sqrt(dot(l.le.xyz, l.le.xyz) / 3.f) * area;
+        float projected = max(front * rsqrt(max(d2, 1e-20f)), 0.05f);
+        return flux * projected / max(d2, 0.25f * area);
+    }
+    return light_local_weight(c, p, i);
+}
+
+// Negative u requests evaluation of a specific emitter at the MIS origin.
+__attribute__((noinline)) float panel_distribution(thread const Ctx &c, float3 p, float u,
+                                                    thread uint &idx) {
+    uint first = idx / PANEL_BLOCK * PANEL_BLOCK;
+    uint end = min(first + PANEL_BLOCK, c.P->n_sel);
+    float total = 0.f;
+    bool panels = false;
+    for (uint i = first; i < end; ++i) {
+        panels |= i < c.P->n_lights && c.lights[i].kind == 0u;
+        total += panel_weight(c, p, i);
+    }
+    if (!panels || !isfinite(total) || total <= 0.f) return c.sel_pdf[idx];
+    float base = c.sel_cdf[first], limit = c.sel_cdf[end];
+    float scale = (1.f - LIGHT_MIX_FLOOR) / total;
+    float floor_p = LIGHT_MIX_FLOOR / float(end - first);
+    float sum = 0.f, lo = base;
+    for (uint i = first; i < end; ++i) {
+        sum += panel_weight(c, p, i);
+        float t = sum * scale + float(i - first + 1u) * floor_p;
+        float hi = i + 1u == end ? limit : min(base + (limit - base) * t, limit);
+        if (u < 0.f ? i == idx : u < hi) {
+            idx = i;
+            return hi - lo;
+        }
+        lo = hi;
+    }
+    return 0.f;
+}
+
 #ifdef NB_NODES
 inline float node_single_pdf(thread const Ctx &c, float3 p, uint target) {
     if (node_all_lights(c)) return 1.f;
@@ -2032,7 +2081,10 @@ inline float light_sel_pdf(thread const Ctx &c, float3 p, uint target) {
         if (mass > 0.f) return int(target) == index ? mass : (1.f-mass)/float(n-1u);
     }
     if (c.P->fast_gi.z>=2.f) return 1.f/float(n);
-    if (n > MAX_LOCAL_LIGHTS || c.P->fast_gi.z>0.f) return c.sel_pdf[target];
+    if (n > MAX_LOCAL_LIGHTS || c.P->fast_gi.z>0.f) {
+        if (FC_GRID && c.P->light_irrad.w != 0.f || c.P->fast_gi.z > 0.f) return c.sel_pdf[target];
+        return panel_distribution(c, p, -1.f, target);
+    }
     if (n == 1u) return light_local_weight(c, p, 0u) > 0.0f ? 1.0f : 0.0f;
     float sum_w = 0.0f, tw = 0.0f;
     uint n_pos = 0u;
@@ -2098,7 +2150,7 @@ inline bool select_light(thread const Ctx &c, float3 p, float u, thread uint &ou
     }
     if (n > MAX_LOCAL_LIGHTS || c.P->fast_gi.z>0.f) {
         uint idx = find_cdf(c.sel_cdf, n, u);
-        float psel = c.sel_pdf[idx];
+        float psel = (FC_GRID && c.P->light_irrad.w != 0.f || c.P->fast_gi.z > 0.f) ? c.sel_pdf[idx] : panel_distribution(c, p, u, idx);
         if (psel <= 0.0f) return false;
         out_idx = idx; out_psel = psel;
         return true;
