@@ -1,0 +1,15 @@
+[
+  {
+    "ref": "709a556b",
+    "revision": "709a556b73725adac2d746d4da7f96a57c787128",
+    "binary": "probe-0-709a556b7372",
+    "profiles": [
+      "physics"
+    ],
+    "dark": false,
+    "dark_denoiser": "oidn-quality-metal",
+    "mirror": false,
+    "adapter": "native",
+    "probe_sha256": "fd44f3be56fcc1acc805a55dec5ec0cfc3680e9c4aeccbd6c2ebfd4430e4e8d2"
+  }
+]

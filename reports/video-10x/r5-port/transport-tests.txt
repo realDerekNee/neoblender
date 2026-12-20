@@ -1,0 +1,12 @@
+
+running 8 tests
+test pathtracer::analytic_light_tests::physics_point_energy_and_hit_pdf ... ok
+test pathtracer::analytic_light_tests::physics_sun_hit_pdf ... ok
+test pathtracer::physics_fog_infinite_clear_channel ... ok
+test pathtracer::physics_lens_scale_is_invariant ... ok
+test pathtracer::physics_matched_glass_uses_discrete_mass ... ok
+test pathtracer::physics_mist_is_unit_independent ... ok
+test pathtracer::physics_rect_tiny_emitter_area_pdf ... ok
+test pathtracer::physics_sun_projected_energy ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 174 filtered out; finished in 0.00s
