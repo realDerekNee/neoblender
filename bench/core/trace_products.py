@@ -7,16 +7,26 @@ from pathlib import Path
 import metal_batch as mb
 import product_metal as pm
 from product_linear import load
-from trace_adaptive import ADAPT, PRESET
+from trace_adaptive import ADAPT, FOCUS, PRESET
 from trace_breakdown import SAFE, dump, execute
 
 OLD = {**ADAPT, **pm.flags["reference"]}
 FAST = {**PRESET, "NB_CORE_SORT": "0"}
+MAT = {**FAST, "NB_CORE_MATERIALS": "1"}
+EARLY = {**FOCUS, **MAT}
+PACK = {**MAT, "NB_CORE_OIDN_BATCH": "1", "NB_CORE_AUX": "packed", "NB_CORE_ROI": "16"}
+FILTERS = {
+    "ref": FAST,
+    "mat": MAT,
+    "net": {**PACK, "NB_CORE_NET": "fast"},
+    "native": {**MAT, "NB_DENOISER": "metal-nn"},
+    "pilot": {**EARLY, "NB_CORE_NET": "fast"},
+}
 PAIR = {"old": OLD, "fast": FAST}
 
 
 def settings(n):
-    return {74: (74, PAIR), 75: (75, PAIR)}[n]
+    return {74: (74, PAIR), 75: (75, PAIR), 76: (76, FILTERS)}[n]
 
 
 def plan(n):

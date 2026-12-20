@@ -16,7 +16,15 @@ from trace_breakdown import SAFE
 from trace_panels import TITLES, counters
 from trace_products import plan, settings
 
-LABELS = {"old": "原路径", "fast": "新内核"}
+LABELS = {
+    "old": "原路径",
+    "fast": "新内核",
+    "mat": "材质特化",
+    "net": "分区 OIDN 快档",
+    "native": "Metal 原生",
+    "pilot": "分段停采 + 快档",
+    "ref": "新内核对照",
+}
 
 
 # Timings from the same *actual* frame, adding exactly to warm_ms.
