@@ -705,11 +705,11 @@ inline float3 energy_multiplier(device const float *tab, float alpha, float mu, 
     }
     return out;
 }
-inline float2 tab_glass_e(device const float *tab, float alpha, float mu, float eta) {
-    const uint OFF_GE = TAB_RES * TAB_RES + TAB_RES + TAB_RES * TAB_RES * TAB_RES;
-    const uint OFF_GE_INV = OFF_GE + TAB_RES * TAB_RES * TAB_RES;
-    const uint OFF_GE_AVG = OFF_GE_INV + TAB_RES * TAB_RES * TAB_RES;
-    const uint OFF_GE_INV_AVG = OFF_GE_AVG + TAB_RES * TAB_RES;
+inline float2 lookup_glass(device const float *tab, float alpha, float mu, float eta, uint offset) {
+    uint OFF_GE = offset;
+    uint OFF_GE_INV = OFF_GE + TAB_RES * TAB_RES * TAB_RES;
+    uint OFF_GE_AVG = OFF_GE_INV + TAB_RES * TAB_RES * TAB_RES;
+    uint OFF_GE_INV_AVG = OFF_GE_AVG + TAB_RES * TAB_RES;
     device const float *tbl = eta >= 1.0f ? (tab + OFF_GE) : (tab + OFF_GE_INV);
     device const float *tavg = eta >= 1.0f ? (tab + OFF_GE_AVG) : (tab + OFF_GE_INV_AVG);
     uint r0, r1, y0, y1, z0, z1; float tr, ty, tz;
@@ -719,7 +719,11 @@ inline float2 tab_glass_e(device const float *tab, float alpha, float mu, float 
     float acc = table_lerp3(tbl, r0, r1, y0, y1, z0, z1, tr, ty, tz);
     float eav = mix(mix(tavg[r0 * TAB_RES + z0], tavg[r0 * TAB_RES + z1], tz),
                     mix(tavg[r1 * TAB_RES + z0], tavg[r1 * TAB_RES + z1], tz), tr);
-    return float2(clamp(acc, 1e-3f, 1.0f), clamp(eav, 1e-3f, 1.0f));
+    return float2(acc, eav);
+}
+inline float2 tab_glass_e(device const float *tab, float alpha, float mu, float eta) {
+    uint offset = TAB_RES * TAB_RES + TAB_RES + TAB_RES * TAB_RES * TAB_RES;
+    return clamp(lookup_glass(tab, alpha, mu, eta, offset), 1.e-3f, 1.f);
 }
 inline float3 glass_energy_multiplier(device const float *tab, float alpha, float mu, float eta, float3 tint_t) {
     if (alpha <= 1e-4f) return float3(1.0f);
@@ -959,7 +963,11 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
 #if NB_REF
 inline float2 residual_energy(device const float *tab, thread const Lobe &l, float mu) {
     if (l.kind == K_DIFFUSE || l.alpha <= 1.e-4f || (l.kind == K_GLASS && l.eta == 1.f)) return float2(0);
-    float2 ee = l.kind == K_GLASS ? tab_glass_e(tab, l.alpha, mu, l.eta) : tab_e(tab, l.alpha, mu);
+    if (l.kind == K_GLASS) {
+        uint offset = 3 * TAB_RES * TAB_RES + TAB_RES + 3 * TAB_RES * TAB_RES * TAB_RES;
+        return lookup_glass(tab, l.alpha, mu, l.eta, offset);
+    }
+    float2 ee = tab_e(tab, l.alpha, mu);
     return max(1.f - ee, float2(0));
 }
 
@@ -987,37 +995,24 @@ inline float exit_layer(thread const Closure &c, uint kind, float3 wo) {
     return max(0.f, exit) / max(mean, 1e-6f);
 }
 
-// Probability of crossing the interface, mean loss, mean Fresnel.
-// Projected solid angle on the far side carries eta^2 in radiance mode.
-inline float3 glass_escape(device const float *tab, thread const Lobe &l, float local_loss) {
-    float far_eta = 1.f / l.eta;
-    float far_loss = 1.f - tab_glass_e(tab, l.alpha, 1.f, far_eta).y;
-    float eta2 = l.eta * l.eta;
-    float total = local_loss + eta2 * far_loss;
-    float through = eta2 * far_loss / max(total, 1.e-8f);
-    float fresnel = mix(fresnel_dielectric_fss(l.eta), fresnel_dielectric_fss(far_eta), through);
-    return float3(through, total / (1.f + eta2), fresnel);
-}
-
 inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, float3 wi, float3 wo, bool trans) {
     float4 r = eval_lobe(l, wi, wo, trans);
     float2 loss = residual_energy(c.tab, l, max(dot(l.n, wi), 0.f));
     float p = min(loss.x, 0.9f);
     r.w *= 1.f - p;
     float mu = trans ? -dot(l.n, wo) : dot(l.n, wo);
-    bool glass = l.kind == K_GLASS;
-    if ((!trans || glass) && mu > 0.f && loss.x > 0.f) {
-        float3 split = glass ? glass_escape(c.tab, l, loss.y)
-                             : float3(0.f, loss.y, fresnel_dielectric_fss(l.eta));
-        float chance = trans ? split.x : 1.f - split.x;
-        r.w += p * chance * mu * INV_PI_F;
-        float2 out = trans ? 1.f - tab_glass_e(c.tab, l.alpha, mu, 1.f / l.eta)
-                           : residual_energy(c.tab, l, mu);
-        float factor = loss.x * chance * out.x * mu * INV_PI_F / max(out.y, 1.e-8f);
-        float3 color = float3(split.z);
+    if (trans && l.kind == K_GLASS && l.eta != 1.f) {
+        float ext = l.eta >= 1.f ? dot(l.n, wi) : -dot(l.n, wo);
+        r.xyz *= glass_energy_multiplier(c.tab, l.alpha, max(ext, 0.f), max(l.eta, 1.f / l.eta), l.tint);
+    } else if (!trans && mu > 0.f && loss.x > 0.f) {
+        r.w += p * mu * INV_PI_F;
+        float out = residual_energy(c.tab, l, mu).x;
+        float factor = loss.x * out * mu * INV_PI_F / max(loss.y, 1.e-8f);
+        float fresnel = fresnel_dielectric_fss(l.eta);
+        float3 color = float3(fresnel);
         if (l.kind == K_METAL) color = mix(l.tint, float3(1.f), 1.f / 21.f);
-        if (glass) color = mix(l.tint, float3(1.f), split.z);
-        r.xyz += l.weight * multi_tint(color, split.y) * factor;
+        if (l.kind == K_GLASS) color = mix(l.tint, float3(1.f), fresnel);
+        r.xyz += l.weight * multi_tint(color, loss.y) * factor;
     }
     r.xyz *= exit_layer(c, l.kind, wo);
     return r;
@@ -1122,12 +1117,7 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
     float prob = min(loss.x, 0.9f);
     if (u.y < prob) {
         wo = to_world(sample_cos_hemisphere(u.y / prob, u.z), t, b, l.n);
-        if (l.kind == K_GLASS && u.w < glass_escape(c.tab, l, loss.y).x) {
-            wo = -wo;
-            label = L_TRANSMIT;
-        } else {
-            label = L_GLOSSY;
-        }
+        label = L_GLOSSY;
     } else
 #endif
     if (l.kind == K_DIFFUSE) {

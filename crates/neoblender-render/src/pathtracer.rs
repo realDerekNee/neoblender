@@ -1895,25 +1895,19 @@ fn residual_energy(l: &Lobe, mu: f32) -> (f32, f32) {
     }
     let (e, ea) = if l.kind == LobeKind::Glass {
         if l.eta == 1. { return (0., 0.); }
-        tables().glass_e(l.alpha, mu, l.eta)
+        return crate::microfacet::glass_reflection_loss(l.alpha, mu, l.eta);
     } else {
         tables().e(l.alpha, mu)
     };
     ((1. - e).max(0.), (1. - ea).max(0.))
 }
 
-// The missing energy of a dielectric can escape on either side. Integrate
-// (1-E) on each hemisphere in projected solid angle, weighting the far
-// side by eta^2. Reversing the ray then swaps the two masses and gives
-// the radiance transport Jacobian without breaking reflection symmetry.
-fn glass_escape(l: &Lobe, local_loss: f32) -> (f32, f32, f32) {
-    let far_eta = 1. / l.eta;
-    let far_loss = 1. - tables().glass_e(l.alpha, 1., far_eta).1;
-    let eta2 = l.eta * l.eta;
-    let total = local_loss + eta2 * far_loss;
-    let through = eta2 * far_loss / total.max(1e-8);
-    let fresnel = lerp(fresnel_dielectric_fss(l.eta), fresnel_dielectric_fss(far_eta), through);
-    (through, total / (1. + eta2), fresnel)
+// Use the exterior direction to normalise transmission in *both* transport
+// directions. The same multiplicative factor preserves the Snell Jacobian.
+// Pure reflection gets the complementary energy as a symmetric additive lobe.
+fn glass_gain(l: &Lobe, wi: [f32; 3], wo: [f32; 3]) -> [f32; 3] {
+    let mu = if l.eta >= 1. { dot(l.n, wi) } else { -dot(l.n, wo) };
+    glass_energy_multiplier(l.alpha, mu.max(0.), l.eta.max(1. / l.eta), l.tint_t)
 }
 
 fn compensated_lobe(c: &Closure, l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bool) -> ([f32; 3], f32) {
@@ -1923,28 +1917,19 @@ fn compensated_lobe(c: &Closure, l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bo
     let p = di.min(0.9);
     pdf *= 1. - p;
     let mu = if trans { -dot(l.n, wo) } else { dot(l.n, wo) };
-    let glass = l.kind == LobeKind::Glass;
-    if (!trans || glass) && mu > 0. && di > 0. {
-        let (through, avg_loss, fresnel) = if glass {
-            glass_escape(l, da)
-        } else {
-            (0., da, fresnel_dielectric_fss(l.eta))
-        };
-        let chance = if trans { through } else { 1. - through };
-        pdf += p * chance * mu * FRAC_1_PI;
-        let (out, norm) = if trans {
-            let (e, ea) = tables().glass_e(l.alpha, mu, 1. / l.eta);
-            (1. - e, 1. - ea)
-        } else {
-            (residual_energy(l, mu).0, da)
-        };
-        let factor = di * chance * out * mu * FRAC_1_PI / norm.max(1e-8);
+    if trans && l.kind == LobeKind::Glass && l.eta != 1. {
+        f = mul(f, glass_gain(l, wi, wo));
+    } else if !trans && mu > 0. && di > 0. {
+        pdf += p * mu * FRAC_1_PI;
+        let out = residual_energy(l, mu).0;
+        let factor = di * out * mu * FRAC_1_PI / da.max(1e-8);
+        let fresnel = fresnel_dielectric_fss(l.eta);
         let color = match l.kind {
             LobeKind::Metal => l.f0.map(|x| lerp(x, 1., 1. / 21.)),
             LobeKind::Glass => l.tint_t.map(|x| lerp(x, 1., fresnel)),
             _ => [fresnel; 3],
         };
-        let ms = color.map(|x| multi_tint(x, 1. - avg_loss));
+        let ms = color.map(|x| multi_tint(x, 1. - da));
         f = add(f, scale(mul(l.weight, ms), factor));
     }
     (scale(f, exit_layer(c, l.kind, wo)), pdf)
@@ -2095,18 +2080,14 @@ fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32; 4], guide: Option<(&LightS
         None => make_frame(l.n),
     };
     let mut u = u;
-    let (loss, avg_loss) = if physics_reference() {
+    let (loss, _) = if physics_reference() {
         residual_energy(l, dot(l.n, wi).max(0.))
     } else { (0., 0.) };
     let prob = loss.min(0.9);
     let (wo, label) = match l.kind {
         _ if u[1] < prob => {
             let wo = to_world(sample_cos_hemisphere(u[1] / prob, u[2]), t, b, l.n);
-            if l.kind == LobeKind::Glass && u[3] < glass_escape(l, avg_loss).0 {
-                (neg(wo), Label::Transmit)
-            } else {
-                (wo, Label::Glossy)
-            }
+            (wo, Label::Glossy)
         }
         LobeKind::Diffuse => (to_world(sample_cos_hemisphere(u[1], u[2]), t, b, l.n), Label::Diffuse),
         LobeKind::Spec | LobeKind::Metal | LobeKind::Coat | LobeKind::Glass => {

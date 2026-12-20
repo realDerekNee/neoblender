@@ -431,30 +431,121 @@ impl Tables {
     /// `eta` is the relative IOR (`ior` when entering, `1/ior` when exiting).
     #[inline]
     pub fn glass_e(&self, alpha: f32, mu: f32, eta: f32) -> (f32, f32) {
-        let (r0, r1, tr) = lerp_idx(alpha.max(0.0).sqrt());
-        let (y0, y1, ty) = lerp_idx(mu.max(0.0).sqrt());
-        let (z0, z1, tz) = lerp_idx(((eta - 1.0) / (eta + 1.0)).abs().sqrt());
         let (tbl, tbl_avg) = if eta >= 1.0 {
             (&self.glass_e, &self.glass_e_avg)
         } else {
             (&self.glass_e_inv, &self.glass_e_inv_avg)
         };
-        let mut acc = 0.0f32;
-        for (r, wr) in [(r0, 1.0 - tr), (r1, tr)] {
-            for (y, wy) in [(y0, 1.0 - ty), (y1, ty)] {
-                for (z, wz) in [(z0, 1.0 - tz), (z1, tz)] {
-                    acc += tbl[(r * RES + y) * RES + z] * wr * wy * wz;
-                }
-            }
-        }
-        let mut avg = 0.0f32;
-        for (r, wr) in [(r0, 1.0 - tr), (r1, tr)] {
-            for (z, wz) in [(z0, 1.0 - tz), (z1, tz)] {
-                avg += tbl_avg[r * RES + z] * wr * wz;
-            }
-        }
-        (acc.clamp(1e-3, 1.0), avg.clamp(1e-3, 1.0))
+        let (e, avg) = sample_glass_table(alpha, mu, eta, tbl, tbl_avg);
+        (e.clamp(1e-3, 1.), avg.clamp(1e-3, 1.))
     }
+}
+
+fn sample_glass_table(alpha: f32, mu: f32, eta: f32, tbl: &[f32], tbl_avg: &[f32]) -> (f32, f32) {
+    let (r0, r1, tr) = lerp_idx(alpha.max(0.0).sqrt());
+    let (y0, y1, ty) = lerp_idx(mu.max(0.0).sqrt());
+    let (z0, z1, tz) = lerp_idx(((eta - 1.0) / (eta + 1.0)).abs().sqrt());
+    let mut acc = 0.0f32;
+    for (r, wr) in [(r0, 1.0 - tr), (r1, tr)] {
+        for (y, wy) in [(y0, 1.0 - ty), (y1, ty)] {
+            for (z, wz) in [(z0, 1.0 - tz), (z1, tz)] {
+                acc += tbl[(r * RES + y) * RES + z] * wr * wy * wz;
+            }
+        }
+    }
+    let mut avg = 0.0f32;
+    for (r, wr) in [(r0, 1.0 - tr), (r1, tr)] {
+        for (z, wz) in [(z0, 1.0 - tz), (z1, tz)] {
+            avg += tbl_avg[r * RES + z] * wr * wz;
+        }
+    }
+    (acc, avg)
+}
+
+/// Directional deficit left on the reflection side after correcting GGX transmission.
+/// Stored separately from the product LUT so that product kernels and the existing
+/// cache have exactly their previous layout. Packed as the two 3-D tables followed
+/// by their two cosine-weighted means, in the same order as glass_e.
+pub(crate) fn reflection_tables() -> &'static [f32] {
+    static DATA: OnceLock<Vec<f32>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let tab = tables();
+        let cells = 2 * RES * RES * RES;
+        let rows: Vec<f32> = (0..cells)
+            .into_par_iter()
+            .map(|i| {
+                let r = (i / (RES * RES)) % RES;
+                let y = (i / RES) % RES;
+                let z = i % RES;
+                let inv = i >= cells / 2;
+                if r == 0 || z == 0 {
+                    return 0.;
+                }
+                let axis = |p: usize| (p as f32 / (RES - 1) as f32).powi(2);
+                let a = axis(r);
+                let mu = axis(y).max(1e-4);
+                let eta = (1. + axis(z)) / (1. - axis(z)).max(1e-4);
+                let (ef, _) = tab.glass_e(a, mu, eta);
+                if !inv {
+                    // Outside, restore the reflected share R / (R+T) of the missing
+                    // flux. R is the unnormalised Fresnel-weighted reflection integral.
+                    let f0 = f0_from_ior(eta);
+                    let r = tab.e(a, mu).0 * (f0 + (1. - f0) * tab.s_ior(a, mu, eta));
+                    return (r / ef).min(1.) * (1. - ef);
+                }
+
+                // Inside, Snell maps a ray to the low-index side at a different
+                // angle. Integrate that same correction in reverse, rather than
+                // applying a second, unrelated inverse-albedo gain. The leftover
+                // power stays on this side. VNDF integration includes rejected paths.
+                let wi = [(1. - mu * mu).sqrt(), 0., mu];
+                let li = ggx_lambda(mu, a * a);
+                let mut transmitted_gain = 0.;
+                const N: u32 = 1024;
+                for k in 0..N {
+                    let h = sample_vndf(wi, a, (k as f32 + 0.5) / N as f32, radical_inverse2(k));
+                    let ci = wi[0] * h[0] + wi[2] * h[2];
+                    if ci <= 0. {
+                        continue;
+                    }
+                    let (f, ct) = fresnel_dielectric(ci, 1. / eta);
+                    let out = mu * eta - h[2] * (ci * eta - ct);
+                    if f >= 1. || out <= 0. {
+                        continue;
+                    }
+                    let g = (1. + li) / (1. + li + ggx_lambda(out, a * a));
+                    let t = tab.glass_e(a, out, eta).0;
+                    transmitted_gain += (1. - f) * g * (1. / t - 1.);
+                }
+                (1. - tab.glass_e(a, mu, 1. / eta).0 - transmitted_gain / N as f32).max(0.)
+            })
+            .collect();
+        let mut data = rows;
+        for i in 0..2 * RES * RES {
+            let base = (i / RES) * (RES * RES) + i % RES;
+            // The LUT is linear between knots in sqrt(mu). Integrate
+            // exactly with respect to 2*mu dmu = 4*x^3 dx.
+            let mut avg = 0.;
+            for y in 0..RES - 1 {
+                let x0 = y as f64 / (RES - 1) as f64;
+                let x1 = (y + 1) as f64 / (RES - 1) as f64;
+                let f0 = data[base + y * RES] as f64;
+                let f1 = data[base + (y + 1) * RES] as f64;
+                let slope = (f1 - f0) / (x1 - x0);
+                avg += (f0 - x0 * slope) * (x1.powi(4) - x0.powi(4)) + 0.8 * slope * (x1.powi(5) - x0.powi(5));
+            }
+            data.push(avg as f32);
+        }
+        data
+    })
+}
+
+pub(crate) fn glass_reflection_loss(alpha: f32, mu: f32, eta: f32) -> (f32, f32) {
+    let tab = reflection_tables();
+    let off = usize::from(eta < 1.);
+    let start = off * RES * RES * RES;
+    let means = (2 * RES + off) * RES * RES;
+    sample_glass_table(alpha, mu, eta, &tab[start..], &tab[means..])
 }
 
 /// Multiscatter GGX energy multiplier on the single-scatter lobe (Cycles `microfacet_ggx_preserve_energy`

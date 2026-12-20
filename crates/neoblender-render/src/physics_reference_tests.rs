@@ -170,12 +170,57 @@ fn physics_rough_glass_splits_recovered_power() {
         let c = closure(&m, wi);
         let l = c.lobes[0];
         assert!(l.kind == LobeKind::Glass);
-        let reverse = Lobe { eta: 1. / eta, ..l };
-        let (x, ax, fx) = glass_escape(&l, residual_energy(&l, 1.).1);
-        let (y, ay, fy) = glass_escape(&reverse, residual_energy(&reverse, 1.).1);
-        assert!(x > 0. && y > 0.);
-        assert!((x + y - 1.).abs() < 2e-5);
-        assert!((ax - ay).abs() < 2e-5);
-        assert!((fx - fy).abs() < 2e-5);
+        // Reverse both directions and the surface normal. For radiance
+        // transport reciprocity includes a factor eta^2 on transmission.
+        let back = Lobe { eta: 1. / eta, n: neg(l.n), ..l };
+        let mut traversed = 0;
+        for i in 1..=1024 {
+            let wo = neg(direction(radical_inverse(i, 2), 2. * PI * radical_inverse(i, 3)));
+            let (f, _) = compensated_lobe(&c, &l, wi, wo, true);
+            let (g, _) = compensated_lobe(&c, &back, wo, wi, true);
+            for (x, y) in f.into_iter().zip(g) {
+                let x = x / -wo[2];
+                let y = y * eta * eta / wi[2];
+                assert!(x.is_finite() && y.is_finite());
+                if x > 0. { traversed += 1; }
+                assert!((x-y).abs() < 0.001 * x.max(y) + 1e-5, "{x} vs {y}");
+            }
+        }
+        assert!(traversed > 32);
     }
+}
+
+#[test]
+#[ignore = "NB_PHYSICS_REFERENCE=1"]
+fn physics_two_sided_rough_glass_power() {
+    assert!(physics_reference());
+    // Two independent, uniformly lit half-spaces. An all-white environment
+    // alone cannot expose an incorrect reflection/transmission split.
+    let mut worst = 0_f64;
+    for eta in [1.17, 1.5, 2.] {
+        for roughness in [0.78, 0.94] {
+            let m = Material { ior: eta, base_color: [1.; 3], transmission: 1., roughness, ..Default::default() };
+            for mu in [0.25, 0.71, 1.] {
+                let wi = direction(mu, 0.);
+                let c = closure(&m, wi);
+                let (mut r, mut t) = (0., 0.);
+                const N: u32 = 65536;
+                for i in 1..=N {
+                    let u = [2, 3, 5, 7].map(|b| radical_inverse(i, b));
+                    if let Some((_, value, pdf, label)) = sample_closure(&c, wi, u, None) {
+                        let v = f64::from(avg(value) / pdf) / f64::from(N);
+                        if label == Label::Transmit { t += v; } else { r += v; }
+                    }
+                }
+                worst = worst.max((r+t-1.).abs());
+                println!("glass r={roughness} eta={eta} mu={mu} R={r:.6} T={t:.6}");
+                if eta == 1.5 && roughness == 0.94 && mu == 1. {
+                    // Independent normal-incidence, projected-solid-angle
+                    // quadrature of GGX: R_ss/(R_ss+T_ss) = 0.01683.
+                    assert!((r - 0.01683).abs() < 0.0007);
+                }
+            }
+        }
+    }
+    assert!(worst < 0.01, "maximum furnace error: {worst}");
 }
