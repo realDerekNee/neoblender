@@ -4206,7 +4206,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                     if ((l.pad1 & rtype) != 0u) continue;
                     float t;
                     AnalyticHit hit;
-                    if (FC_RECT_ENTRIES == 0u && l.kind != 0u) {
+                    if (l.kind != 0u) {
                         if (!round_light_hit(l, o, d, o - d * mis_distance, t_geo, hit)) continue;
                     } else if (rect_intersect(o, d, l.a.xyz, l.b.xyz, l.c.xyz, l.a.w, l.b.w, l.d.xyz, t) && t < t_geo) {
                         float3 dummy;
