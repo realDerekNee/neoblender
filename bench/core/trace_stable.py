@@ -114,6 +114,19 @@ def config(root, n):
             modes.append(("refGuard", dict(variants)["refGuard"]))
         ids = {114: (13147, 33857, 52813), 115: TRIM, 116: (16319, 37447, 57163)}[n]
         return "7a2761071fde", ids, arm, modes, "ref80e085", n == 114
+    if n in (117, 118, 119, 120):
+        _, ids, arm, earlier, _, _ = config(root, n - 3 if n < 120 else 114)
+        if n == 120:
+            ids = (1931, 25997, 48647)
+        base = dict(earlier)["ref80e085"]
+        extra = {**base, "NB_CORE_PLANE_EDGE": "5"}
+        modes = [
+            ("ref80e090", {**extra, "NB_ADAPTIVE": "0.09"}),
+            ("ref80e085", base),
+            ("refSlot85", extra),
+            ("ref64e080", {**extra, "NB_ADAPTIVE": "0.08"}),
+        ]
+        return "813c674cfed4", ids, arm, modes, "ref80e090", n == 117
     raise ValueError(n)
 
 
@@ -151,6 +164,8 @@ def rank_phone(root):
 
 
 def limit(arm, label):
+    if label == "refSlot85":
+        return 80
     if label in ("refShort", "ref64split"):
         return 64
     m = re.fullmatch(r"ref(48|64|80|96)e[0-9]+", label)
@@ -167,7 +182,7 @@ def reference(root, n):
 
 
 def binary_number(n):
-    return {113: 112, 115: 114, 116: 114}.get(n, n)
+    return {113: 112, 115: 114, 116: 114, 118: 117, 119: 117, 120: 117}.get(n, n)
 
 
 def plan(root, n):

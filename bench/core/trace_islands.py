@@ -1,4 +1,4 @@
-"""One FIFO turn for a fixed three-panel holdout. Never look at results between panels."""
+"""One FIFO turn for fixed independent panels. Never look at results between panels."""
 
 import shutil
 import sys
@@ -9,7 +9,7 @@ import trace_gate as gate
 import trace_stable as stable
 from product_linear import load
 
-GROUP = (114, 115, 116)
+GROUP = (117, 118, 119, 120) if "--slots" in sys.argv else (114, 115, 116)
 
 
 def verify(root):
@@ -19,7 +19,7 @@ def verify(root):
         d = root / f"round{n}"
         batch = load(d / "batch.json")
         assert batch == stable.plan(root, n) and (d / "PLAN.md").is_file()
-        assert batch["audit"] == (n == 114)
+        assert batch["audit"] == (n == GROUP[0])
         selected = [
             j for j in batch["jobs"] if j["mode"].startswith(batch["primary"] + "_")
         ]
@@ -37,21 +37,30 @@ def verify(root):
                     tuple(sorted(j["settings"].items())),
                 )
             )
-    assert len(signatures) == 1 and len(seeds) == 9
+    assert len(signatures) == 1 and len(seeds) == 3 * len(GROUP)
 
 
 def main(root, action):
     assert gate.R6
-    first = root / "round114"
+    first = root / f"round{GROUP[0]}"
     if action == "run":
         for n in GROUP:
             stable.main(root, "prepare", n)
         verify(root)
         mb.quiet.MAX_JOB_SECONDS = 270
-        mb.batch(first, str(root), "worker", "--r6")
+        mb.batch(
+            first,
+            str(root),
+            "worker",
+            "--r6",
+            *(["--slots"] if "--slots" in sys.argv else []),
+        )
         rev = load(first / "batch.json")["snapshot"]
         # A single shared receipt, never add these durations together.
-        for folder in (root / "round115", root / "round116", root / "physics-r6" / rev):
+        for folder in [
+            *(root / f"round{n}" for n in GROUP[1:]),
+            root / "physics-r6" / rev,
+        ]:
             assert not (folder / "lease.json").exists()
             shutil.copyfile(first / "lease.json", folder / "lease.json")
         gate.main(root, "score", rev)

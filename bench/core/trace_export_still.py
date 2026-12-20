@@ -9,7 +9,23 @@ from trace_portable import SEEDS, errors, extract, key, replay, rows
 
 
 def package(root, n):
-    assert n in (99, 102, 104, 105, 107, 109, 112, 113, 114, 115, 116)
+    assert n in (
+        99,
+        102,
+        104,
+        105,
+        107,
+        109,
+        112,
+        113,
+        114,
+        115,
+        116,
+        117,
+        118,
+        119,
+        120,
+    )
     d = root / f"round{n}"
     extract(d, n)
     if n == 113:
