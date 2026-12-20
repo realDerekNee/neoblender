@@ -1,0 +1,106 @@
+{
+  "sha": "f07e4e8757a8d5c3185652884028c17534028144c81452cdc2075c2e34e3a68e",
+  "movie": "attic-slow.mp4",
+  "crop": [
+    687,
+    192,
+    1151,
+    353
+  ],
+  "probe": {
+    "width": 1920,
+    "height": 1080,
+    "r_frame_rate": "24/1",
+    "duration": "40.000000",
+    "nb_read_frames": "960"
+  },
+  "stills": [
+    {
+      "reason": "motion",
+      "frame": 140,
+      "score": "0.5354 levels",
+      "crop": [
+        664,
+        317,
+        968,
+        494
+      ],
+      "center": [
+        816,
+        405
+      ],
+      "file": "attic-motion-F140-200.png",
+      "sha": "a6f97b1d3daea625ec798acedad6291f5dcfd29a7be323983bddb8002923f1a5"
+    },
+    {
+      "reason": "time",
+      "frame": 147,
+      "score": "1.074x",
+      "crop": [
+        760,
+        227,
+        1064,
+        404
+      ],
+      "center": [
+        912,
+        315
+      ],
+      "file": "attic-time-F147-200.png",
+      "sha": "1a105758512f061ab660cc03827a2f798ca36ecf26a8c52af93f25e13acc4984"
+    },
+    {
+      "reason": "space",
+      "frame": 201,
+      "score": "-0.474 dB",
+      "crop": [
+        760,
+        227,
+        1064,
+        404
+      ],
+      "center": [
+        912,
+        315
+      ],
+      "file": "attic-space-F201-200.png",
+      "sha": "0d27b12445e1a6db34c2bf6a39aa3a68d66674f2e601214ef01aacb3d07674d4"
+    },
+    {
+      "reason": "metal",
+      "frame": 201,
+      "score": "-0.474 dB",
+      "crop": [
+        767,
+        184,
+        1071,
+        361
+      ],
+      "center": [
+        919,
+        272
+      ],
+      "file": "attic-metal-F201-200.png",
+      "sha": "f42f94067bdf02cc5810bf1f82fd11c0cfa7870aff9825e42578083e8714057b"
+    },
+    {
+      "reason": "eye",
+      "frame": 201,
+      "score": "-0.474 dB",
+      "crop": [
+        605,
+        293,
+        909,
+        470
+      ],
+      "center": [
+        757,
+        381
+      ],
+      "file": "attic-eye-F201-200.png",
+      "sha": "69552d667f3a6aee490e67d1f3009caf517e51ac911d4d44a22283a5047c8f43"
+    }
+  ],
+  "base": "58a94fc47b4e6aae5346e0b153bf4ff8ab74ff263a62ac97edeb1750bb9cb9ee",
+  "test": "cd49cf06786eb445c440ea70f0cb5101a13912a702cd5267ee6cbe9396c7d26f"
+}
