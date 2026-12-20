@@ -9,7 +9,7 @@ from PIL import Image
 from scipy.ndimage import gaussian_filter, maximum_filter
 from trace_detail_gate import cameras
 from trace_panels164 import display
-from trace_reference168 import signed
+from trace_reference168 import covered, signed
 from trace_score161 import load, pm, q, save
 from trace_suite164 import glass, read_film
 
@@ -65,11 +65,16 @@ def main(root):
     d = root / "round162"
     score = signed_archive(root)
     print("old eq6 vs other product reference", score)
-    ref = signed(root)
+    reference = signed(root) if covered(root) else None
     rows = read(d / "cases.csv")
     controls = cameras(root)
     summary = []
     for i, seed in enumerate(glass.SEEDS):
+        other = glass.SEEDS[(i + 1) % len(glass.SEEDS)]
+        ref = reference if reference is not None else controls[other]
+        first = (
+            "Cycles 8192" if reference is not None else f"Cycles 128 · 另一颗 {other}"
+        )
         images = [display(ref, seed, True), display(controls[seed], seed, True)]
         picks = sorted(
             [x for x in rows if x["scene"] == glass.SCENE and int(x["pair"]) == i],
@@ -92,7 +97,7 @@ def main(root):
         for j, (img, label) in enumerate(
             zip(
                 images,
-                ["Cycles 8192", "Cycles 128", "A   /   关闭", "B   /   四维与半球"],
+                [first, f"Cycles 128 · {seed}", "A   /   关闭", "B   /   四维与半球"],
                 strict=True,
             )
         ):
@@ -106,7 +111,16 @@ def main(root):
             out.paste(pix, (left, 143))
             for row in detail(img, images[0]):
                 summary.append(
-                    {"seed": seed, "view": ("reference", "cycles", "A", "B")[j], **row}
+                    {
+                        "seed": seed,
+                        "view": (
+                            "reference" if reference is not None else "alternate",
+                            "cycles",
+                            "A",
+                            "B",
+                        )[j],
+                        **row,
+                    }
                 )
         out.save(d / f"detail-{seed}.png")
     save(d / "review.csv", summary)

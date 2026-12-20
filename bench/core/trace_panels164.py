@@ -11,6 +11,7 @@ from physics_r2_report import FG, GOLD, MINT, SOFT, canvas, read
 from PIL import Image
 from trace_pair162 import SCENE, SEEDS, choose, glass, pm
 from trace_port161 import CAPS
+from trace_reference168 import covered
 from trace_score161 import q
 from trace_suite164 import arrays, read_film
 
@@ -134,7 +135,14 @@ def four(root):
         ("classroom", "教室"),
         ("monster", "Monster"),
     ]:
-        ref, cys = arrays(root, k)
+        if k == glass.SCENE and not covered(root):
+            # Two explicitly labelled controls, never an unrelated transport film.
+            cys = [root / f"round128/cycles/{k}_{s}.f32" for s in glass.SEEDS]
+            ref = q.load(cys[1], (720, 1280, 3))
+            first_label = f"128 · 对照 {glass.SEEDS[1]}"
+        else:
+            ref, cys = arrays(root, k)
+            first_label = "8192" if k in (SCENE, glass.SCENE) else "512 降采样"
         a, b = sorted(
             [x for x in rows if x["scene"] == k and x["pair"] == "0"],
             key=lambda r: r["arm"],
@@ -145,13 +153,20 @@ def four(root):
             *[read_film(f, ref.shape) for f in (cys[0], a["file"], b["file"])],
         ):
             imgs.append(display(x, int(a["seed"]), k in (SCENE, glass.SCENE)))
-        layers.append((label, a, b, imgs, cys[0].stem.split("_")[-1]))
+        layers.append((label, a, b, imgs, cys[0].stem.split("_")[-1], first_label))
         if k == glass.SCENE:
             plate, _, t = canvas(2080, 916)
-            t(28, 48, "香水    /    同一颗种子的内底矩形与反射亮线", 34, FG, True)
+            t(28, 48, "香水    /    瓶底矩形与倒影右侧亮线", 34, FG, True)
             for i, (im, txt) in enumerate(
                 zip(
-                    imgs, ["Cycles 8192", "Cycles 128", "Neo  A", "Neo  B"], strict=True
+                    imgs,
+                    [
+                        "Cycles " + first_label,
+                        f"Cycles 128 · {glass.SEEDS[0]}",
+                        "Neo  A",
+                        "Neo  B",
+                    ],
+                    strict=True,
                 )
             ):
                 x = 24 + i * 514
@@ -180,17 +195,17 @@ def four(root):
     fig, _, t = canvas(2160, 1538)
     t(36, 46, "逐景核对    /    A 关闭两项，B 同时开启", 38, FG, True)
     for i, context in enumerate(
-        ["共同高样本参考", "Cycles 128", "A  对照", "B  四维与半球"]
+        ["参考或独立对照", "Cycles 128", "A  对照", "B  四维与半球"]
     ):
         t(36 + i * 529, 108, context, 24, MINT, True)
-    for j, (label, a, b, images, control) in enumerate(layers):
+    for j, (label, a, b, images, control, first_label) in enumerate(layers):
         y = 147 + j * 343
         for i, x in enumerate(images):
             left = 36 + i * 529
             scaled = resized(x, 508 if x.width > x.height else 286)
             fig.paste(scaled, (left + (508 - scaled.width) // 2, y))
             line = [
-                label + "    /    " + ("8192" if j < 2 else "512 降采样"),
+                label + "    /    " + first_label,
                 ("Metal" if j < 2 else "CPU") + "    /    " + control,
                 str(a["seed"])
                 + "    /    "

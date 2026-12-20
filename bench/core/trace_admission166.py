@@ -159,6 +159,9 @@ def admit(s, rows, arms, draws):
         all(str(r["drift"]) in ("", "0", "0.0", "False") for r in arms)
         and int(s["changed_on_repeat"]) == 0
     )
+    expected = 1 if s.get("scene") in {"junk", "spring"} else 3
+    if any(int(r["controls"]) != expected for r in draws):
+        raise ValueError("Missing or extra quality controls")
     n_ok = sum(
         int(r["passes"]) == int(r["controls"]) and r["local"] == "True" for r in draws
     )
@@ -211,7 +214,7 @@ def all_scenes(root):
         for f in ("summary", "quality", "cases", "pairs"):
             files[f"{n}/{f}.csv"] = pm.digest(d / (f + ".csv"))
         for r in read(d / "summary.csv"):
-            if r.get("source", "measured") != "measured":
+            if r.get("source", "measured") != "measured" or not int(r["tested"]):
                 assert r["ready"] == "False"
                 rows.append(r | {"stable": "False"})
                 continue

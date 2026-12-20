@@ -91,6 +91,17 @@ def fill(root, t, until):
     mb.locked()
 
 
+def covered(root):
+    """A full-frame score may only be requested after release and all 64 blocks."""
+    base = root / "round162/strict"
+    if not (base / "owner.json").is_file():
+        return False
+    own = load(base / "owner.json")
+    if not (Path(own["from"]) / "lease.json").is_file():
+        return False
+    return load(base / "result.json")["samples"] == 8192
+
+
 def signed(root, diagnostics=False):
     """Use only a complete optically matching film for admission."""
     from trace_score161 import q
@@ -101,7 +112,9 @@ def signed(root, diagnostics=False):
     own = load(d / "strict/owner.json")
     receipt = load(Path(own["from"]) / "lease.json")
     assert 0 < receipt["seconds"] < 600 and receipt["holder"] == own["holder"]
-    assert info["effective"] == meta["settings"] == plan(root)["settings"]
+    assert meta == plan(root)
+    assert info["effective"] == meta["settings"]
+    assert 0 < (d / "strict/result.json").stat().st_mtime_ns <= receipt["end_ns"]
     settings = info["effective"]
     assert (
         settings["sample_clamp_indirect"],

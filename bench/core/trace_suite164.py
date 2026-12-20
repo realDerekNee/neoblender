@@ -10,6 +10,7 @@ from trace_closeup import stat
 from trace_pair162 import SCENE, SEEDS, folder, g, glass, load, pm
 from trace_projects163 import SEEDS as PROJECT_SEEDS
 from trace_projects163 import controls, draw_id, validate_cycles
+from trace_reference168 import covered
 from trace_score161 import q, save
 
 
@@ -201,7 +202,8 @@ def tables(root, d, data, hasref):
     controls_scores = []
     for k in dict.fromkeys(r["scene"] for r in data):
         items = [r for r in data if r["scene"] == k]
-        if hasref:
+        scoring = hasref and (k != glass.SCENE or covered(root))
+        if scoring:
             ref, ctrl = arrays(root, k)
             shape = ref.shape
             controls_data = [q.score(q.load(im, shape), ref) for im in ctrl]
@@ -209,6 +211,8 @@ def tables(root, d, data, hasref):
                 controls_scores.append(
                     {"scene": k, "source": str(f), "sha": pm.digest(f), **stats}
                 )
+        elif k == glass.SCENE:
+            shape = (720, 1280, 3)
         else:
             first = load(Path(items[0]["file"]).parent / "trace/result.json")
             shape = (first["height"], first["width"], 3)
@@ -216,11 +220,10 @@ def tables(root, d, data, hasref):
         if k == glass.SCENE:
             truths = gate.refs(root)
             cams = gate.cameras(root)
-        if hasref:
+        if scoring or k == glass.SCENE:
             for r in items:
                 path = Path(r["file"])
                 film = read_film(path, shape)
-                neo = q.score(film, ref)
                 local = True
                 if k == glass.SCENE:
                     y, c, b = gate.measure(
@@ -235,6 +238,9 @@ def tables(root, d, data, hasref):
                     details.append(y)
                     cross.extend(c)
                     block.extend(b)
+                if not scoring:
+                    continue
+                neo = q.score(film, ref)
                 num = sum(q.passes(neo, b) for b in controls_data)
                 quality.append(
                     {

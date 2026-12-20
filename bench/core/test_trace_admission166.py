@@ -5,6 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from trace_admission166 import admit, dump, pm, visible
+from trace_reference168 import covered
 
 
 def sample():
@@ -95,6 +96,39 @@ class Admission(unittest.TestCase):
         arms[0]["owner"] = "wrong"
         with self.assertRaises(AssertionError):
             admit(s, rows, arms, checks)
+
+    def test_no_vacuous_pass(self):
+        for count in (0, 1, 2, 4):
+            s, rows, arms, checks = sample()
+            checks[0].update(controls=count, passes=count)
+            with self.assertRaises(ValueError):
+                admit(s, rows, arms, checks)
+        s, rows, arms, checks = sample()
+        for r in checks:
+            r.update(controls=1, passes=1)
+        self.assertEqual(
+            admit(s | {"scene": "junk"}, rows, arms, checks)["ready"], "True"
+        )
+        with self.assertRaises(ValueError):
+            admit(s | {"scene": "phone_dark"}, rows, arms, checks)
+
+    def test_no_fallback_to_mismatched_film(self):
+        with TemporaryDirectory(dir=pm.work) as tmp:
+            root = Path(tmp)
+            d = root / "round162/strict"
+            d.mkdir(parents=True)
+            (d.parent / "common.npy").write_bytes(
+                b"other transport, should never be read"
+            )
+            self.assertFalse(covered(root))
+            dump(d / "owner.json", {"from": tmp})
+            dump(d / "result.json", {"samples": 8192})
+            self.assertFalse(covered(root))
+            dump(root / "lease.json", {"holder": 1234})
+            self.assertTrue(covered(root))
+            for count in (0, 128, 4096, 7936, 8191, 8193):
+                dump(d / "result.json", {"samples": count})
+                self.assertFalse(covered(root))
 
     def test_guard(self):
         for key, val in (("passes", 2), ("local", "False")):

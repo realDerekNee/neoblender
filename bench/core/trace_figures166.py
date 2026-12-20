@@ -307,9 +307,9 @@ def total(root):
         t(
             2042,
             y,
-            f"{v['passes']}/{v['tested']}",
+            f"{v['passes']}/{v['tested']}" if int(v["tested"]) else "待参考",
             25,
-            MINT if v["passes"] == v["tested"] else GOLD,
+            MINT if v["passes"] == v["tested"] and int(v["tested"]) else GOLD,
         )
     t(
         47,
