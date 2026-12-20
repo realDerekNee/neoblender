@@ -147,18 +147,48 @@ subsequent render-button trial hit ErrorHang during refinement. Its
 batch was discarded and the 360-line Monster group was stopped.
 
 In the evidence archive, `main/revisions.json` identifies the measured
-code for each scene. The separate `control` folder holds the post-port
-Classroom run before the shared-vertex optimization against the same
-Cycles controls. All 180-line edit trials use the ordinary full exports
-from the port as their reference.
+code for each scene. The `control` folder holds both 360-line scenes
+on `f5064358`. The Monster data and paired Cycles trials are shared
+between the folders. The Classroom 360-line trials are independent.
+The complete 96-edit series and the ordinary full exports are from
+`f5064358`. For `31cfa27e`, only the 24 Classroom high-tier basic edits
+completed. An ErrorHang in the subsequent structural group stopped
+the real-scene GPU work. No timing or pixel claim is made for those
+unfinished trials.
 
-A separate diagnostic uses `--height 180` on both engines and on
-`compare_new.py`. It requires matching native 180-line references. Its
-measurements never count toward the 360-line 500 ms target. Leave the
-stopped configurations off on the shared machine. Use the captured
-evidence for offline checks.
+The optional `--height 180` on both engines and on `compare_new.py`
+requires matching native 180-line references. This diagnostic was
+not run. It cannot qualify for the 360-line 500 ms target. Leave the
+stopped configurations off on the shared machine. Use the archive
+for offline checks.
 
 ```sh
 python3 "$DATA/recheck.py" "$DATA"
+python3 bench/first_frame/verify_round.py "$DATA/control" \
+  --edits "$DATA/edits" --full "$DATA/full"
+python3 "$DATA/physics/harness/port_check.py" --out "$DATA/port/physics/metal"
 python3 "$DATA/physics/harness/port_check.py" --out "$DATA/physics/metal"
 ```
+
+## Recorded medians on M4 Pro
+
+All entries are milliseconds through the PNG write. The preinstalled
+groups exclude an empty Blender process startup. The forced build includes
+startup. Neo uses the passing 12-sample settings for these comparisons.
+
+| Scene and revision | New file | Cycles | Render after open | Cycles | Forced build |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Classroom f5064358 | 927.3 | 1444.8 | 788.3 | 1479.3 | 2802.6 |
+| Classroom 31cfa27e | 727.2 | 1444.8 | 724.4 | 1479.3 | 2829.2 |
+| Monster f5064358 | 1253.1 | 2214.2 | 769.2 | 1987.1 | 2263.1 |
+
+The port passed 36/36 image checks and produced zero differing RGBA
+pixels for 96/96 edits. Only 78 edits took less than 100 ms. Classroom
+on the revised validation also passed 18/18 images and matched all
+24 completed edits, 23 below 100 ms. Its slowest move fell from 181.95
+to 102.08 ms. Across six moves and undos the median rose from 52.54
+to 66.70 ms as guarding newly coincident positions required two more
+rebuilds. Both revisions passed the two CPU and Metal transport profiles
+with 45/45 common and 6/6 small-light checks. The separate fixed-budget
+spatial test passed 7/9 in both profiles. The two port scenes exceeded
+the spatial limit.
