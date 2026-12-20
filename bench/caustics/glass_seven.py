@@ -173,7 +173,11 @@ def main(specs):
             for spec in specs:
                 print("begin", time.strftime("%FT%T"), spec, flush=True)
                 try:
-                    if spec.startswith("first:"):
+                    if spec == "audit7":
+                        import physics_r6
+                        physics_r6.use_r7()
+                        physics_r6.render(worker)
+                    elif spec.startswith("first:"):
                         _, key, n = spec.split(":")
                         assert not plans[key][4] and 0 < int(n) <= len(plan(key))
                         split(key, guarded_entry(measured), int(n))

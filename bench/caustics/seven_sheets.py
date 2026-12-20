@@ -77,26 +77,39 @@ baseline = {
     "whisky":"studio.t.l.j.z.c.cross-r6slice-512-10-42-1",
 }
 
-def summary():
+def summary(ported=False):
     rows = read(root/"comparisons.csv")
     water_pick, = read(root/"water-test.csv")
     selected = []
     for width in ("1920","640"):
         for scene in order:
             all_rows = [r for r in rows if r["scene"]==scene and r["w"]==width
-                        and r["seed"]=="42" and r["cpu_overlap"]=="0"]
+                        and r["seed"]=="42" and r["cpu_overlap"]=="0"
+                        and ("-r7scene-" in r["tag"])==ported]
             for ctrl in sorted({r["control"] for r in all_rows},reverse=True):
                 group = [r for r in all_rows if r["control"]==ctrl]
                 eligible = [r for r in group if r["matched_x"]]
                 chosen = min(eligible,key=lambda r:float(r["first_ms"])) if eligible else None
                 test = "five"
-                if scene=="water" and width=="1920":
+                if scene=="water" and width=="1920" and ported:
+                    from round_seven import focus_widths, load, TOL
+                    ref = focus_widths(load(prod/"1920/water/cycles/probmean.png"))
+                    for item in sorted(eligible,key=lambda r:float(r["first_ms"])):
+                        trial = focus_widths(load(out/item["png"])[810:,1215:1305])
+                        if all(abs(trial[k]["edge10_90"]-ref[k]["edge10_90"])<=TOL for k in ref):
+                            chosen = item
+                            test = "five+edges"
+                            break
+                    else:
+                        chosen = None
+                elif scene=="water" and width=="1920":
                     chosen = next(r for r in group if r["tag"]==water_pick["chosen"])
                     assert chosen["misses"] in ("subject","")
                     test = "water-12" if chosen["misses"] else "five+edges"
                 if not chosen:
                     continue
-                initial = next((r for r in group if r["tag"]==baseline[scene]),None) if width=="1920" else None
+                initial = next((r for r in rows if r["scene"]==scene and r["w"]==width and
+                               r["control"]==ctrl and r["tag"]==baseline[scene]),None) if width=="1920" else None
                 old_x = initial["matched_x"] if initial else ""
                 x = float(chosen["cy_ms"])/float(chosen["first_ms"])
                 selected.append(dict(scene=scene,w=width,control=ctrl,test=test,cy_ms=chosen["cy_ms"],
@@ -104,11 +117,12 @@ def summary():
                                      first_ms=chosen["first_ms"],x=round(x,6),baseline_x=old_x,
                                      **{m:round(float(chosen[m]),7) for m in criteria},
                                      tag=chosen["tag"],png=chosen["png"]))
-    csvfile(root/"summary.csv",selected)
+    if selected:
+        csvfile(root/("ported.csv" if ported else "summary.csv"),selected)
     return selected
 
 
-def montage(r):
+def montage(r,ported=False):
     n, w = r["scene"],int(r["w"])
     partial = r["control"].startswith("partial")
     split = r["control"].startswith("split") or partial
@@ -125,7 +139,8 @@ def montage(r):
     dx=span+22
     height=1128 if w==1920 else 642
     im,d=sheet(dx*len(labels)+54,height)
-    text(d,(38,24),f"{label[n]}     /     {w} × {w*9//16}",33,ink,True)
+    marker = "   /   物理 R7" if ported else ""
+    text(d,(38,24),f"{label[n]}     /     {w} × {w*9//16}"+marker,33,ink,True)
     caution = "独立分组，计各组实测耗时之和" if split else "单次自适应对照"
     if partial:
         caution = "画质核对   ·   Cycles 使用三个 Metal 组和一个 CPU 组，未计总倍数"
@@ -161,7 +176,7 @@ def montage(r):
             text(d,(x,top),area[n][i]+detail,20,color)
             im.paste(src.crop((l,a,l+span,a+226)),(x,top+37))
     suffix = "-mixed" if partial else "-split" if split else ""
-    im.save(root/(n+"-"+str(w)+suffix+".png"))
+    im.save(root/(n+"-"+str(w)+suffix+("-port" if ported else "")+".png"))
 
 
 def old_ring():
@@ -225,5 +240,7 @@ if __name__=="__main__":
     picks=summary()
     for row in picks:
         montage(row)
+    for row in summary(ported=True):
+        montage(row,ported=True)
     old_ring()
     speeds(picks)

@@ -15,6 +15,19 @@ AUDIT = STAGE / "bench/physics"
 BIN = STAGE / ".audit"
 DEST = p.GLASS / "r6/audit"
 NAME = "physics_probe"
+ADAPTER = "native-r6"
+
+
+def use_r7():
+    """Opt into the audit team's frozen R7 suite in a fresh process."""
+    global SUITE, REV, STAGE, AUDIT, BIN, DEST, ADAPTER
+    SUITE = "6f0fa3971b24639197d113a023c416af53563826"
+    REV = "b494a2a47821173dcbb1347e216bef92d463a4f8"
+    STAGE = p.REPO / "target/caustics-r7/audit-scene"
+    AUDIT = STAGE / "bench/physics"
+    BIN = STAGE / ".audit"
+    DEST = p.GLASS / "r7/audit"
+    ADAPTER = "native-r7"
 
 
 def prepare():
@@ -27,9 +40,9 @@ def prepare():
     from fixtures import build as fixtures
     from profiles import FLAGS, cases, needle_cases, plan
     if not (BIN / NAME).exists():
-        assert build(NAME, revision=REV, source_repo=p.REPO) == "native-r6"
+        assert build(NAME, revision=REV, source_repo=p.REPO) == ADAPTER
     assert (BIN / (NAME+".sha")).read_text().strip() == REV
-    record = dict(binary=NAME, revision=REV, suite=SUITE, adapter="native-r6", profiles=["physics","product"],
+    record = dict(binary=NAME, revision=REV, suite=SUITE, adapter=ADAPTER, profiles=["physics","product"],
                   mirror=True, dark=False, probe_sha256=p.sha(BIN / NAME))
     p.put(DEST/"record.json",record)
     for mode in ("physics","product","control","lamp-0","lamp-1"):
@@ -89,4 +102,8 @@ def score():
 
 
 if __name__ == "__main__":
+    if sys.argv[2:] == ["r7"]:
+        use_r7()
+    elif sys.argv[2:]:
+        raise SystemExit("Expected prepare/score [r7]")
     {"prepare":prepare,"score":score}[sys.argv[1]]()
