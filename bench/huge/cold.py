@@ -35,9 +35,12 @@ def measure(
     workers=0,
     compositor="project",
     staged=False,
+    precompile=False,
 ):
     if not 0 <= workers <= 3 or compositor not in ("project", "gpu"):
         raise ValueError("invalid first-open options")
+    if precompile and not staged:
+        raise ValueError("program discovery needs staged export")
     if staged and not bulk_mesh:
         raise ValueError("overlap needs indexed geometry and early handoff")
     blend = asset(scene).resolve()
@@ -51,6 +54,8 @@ def measure(
         Path(os.environ.get("CARGO_TARGET_DIR", "target"))
         / "release/examples/instanced"
     )
+    with exe.open("rb") as stream:
+        signature = hashlib.file_digest(stream, "sha256").hexdigest()
     job = {
         "scene": scene,
         "blend": str(blend),
@@ -62,6 +67,7 @@ def measure(
         "bulk_mesh": bulk_mesh,
         "early": bulk_mesh,
         "staged": staged,
+        "precompile": precompile,
         "workers": workers,
         "compositor": compositor,
     }
@@ -227,6 +233,10 @@ def measure(
         "pid": os.getpid(),
         **build_time(render["intervals"]),
     }
+    with exe.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != signature:
+            raise ValueError("executable changed during capture")
+    (out / "signature").write_text(signature)
     (out / "result.json").write_text(json.dumps(record, indent=2, allow_nan=False))
     return record
 
@@ -240,6 +250,11 @@ if __name__ == "__main__":
     ap.add_argument("--workers", type=int, choices=range(4), default=0)
     ap.add_argument("--bulk-mesh", action="store_true")
     ap.add_argument("--staged", action="store_true")
+    ap.add_argument(
+        "--precompile",
+        action="store_true",
+        help="publish evaluated programs before walking full geometry",
+    )
     ap.add_argument("--compositor", choices=("project", "gpu"), default="project")
     args = ap.parse_args()
     if not re.fullmatch("[a-zA-Z0-9-]+", args.tag) or not 1 <= args.spp <= 4096:

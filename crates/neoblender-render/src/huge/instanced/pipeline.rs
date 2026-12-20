@@ -1,0 +1,214 @@
+//! A hint may start compilation, but cannot provide geometry, node data or
+//! any shader used without a byte-for-byte check against the final graph.
+use super::*;
+
+#[derive(Deserialize)]
+pub(super) struct Inputs {
+    pub w: u32,
+    pub h: u32,
+    pub depth: f32,
+    pub radius: f32,
+    pub round: bool,
+}
+
+#[derive(Deserialize)]
+struct Hint {
+    inputs: Inputs,
+    programs: Vec<Value>,
+}
+
+pub(super) struct Plan {
+    pub source: String,
+    pub entries: Vec<&'static str>,
+    pub group: u32,
+    pub pending_size: usize,
+    pub specialize: bool,
+    pub reconstruct: bool,
+    pub deferred: bool,
+    pub wave: bool,
+    pub query: bool,
+}
+
+impl Plan {
+    pub fn same_code(&self, code: &(String, Vec<&str>)) -> bool {
+        self.source == code.0 && self.entries == code.1
+    }
+}
+pub(super) struct Generator<'a> {
+    pub layer_offset: usize,
+    pub spp: u32,
+    pub profile: bool,
+    pub debug: &'a str,
+}
+impl Generator<'_> {
+    pub fn build(
+        &self,
+        inputs: Inputs,
+        registers: usize,
+        features: &features::Features,
+        shadows: &Shadows,
+        layouts: &Layouts,
+    ) -> Plan {
+        let Inputs {
+            w,
+            h,
+            depth,
+            radius,
+            round,
+        } = inputs;
+        let Generator {
+            layer_offset,
+            spp,
+            profile,
+            debug,
+        } = *self;
+
+        let pending_size = (w * h) as usize * 64 * (depth.clamp(0., 8.) as usize + 1);
+        // Scattering needs depth-ordered segments. Surface-only paths can move
+        // direct visibility to a separate shader, including through null fog.
+        let deferred = !profile
+            && !shadows.scattering
+            && (0.0..=8.).contains(&depth)
+            && depth.fract() == 0.
+            && pending_size <= 768 << 20;
+        // With scattering, regroup the surviving paths by the next surface
+        // before evaluating its graph. Use a bounded double buffer. Splitting
+        // the already coherent hair paths this way increased their GPU time.
+        let wave =
+            !profile && shadows.scattering && (1.0..=8.).contains(&depth) && depth.fract() == 0. && w * h <= 3000000;
+
+        let reconstruct = (deferred || wave) && w >= 2 && h >= 2 && (0.5..=1.5).contains(&radius);
+        let debug = format!("{debug}#define NB_FOOTPRINT {}\n", u8::from(reconstruct));
+
+        let debug = format!(
+            "{debug}#define NB_DEFER {}\n#define NB_ROUND {}\n",
+            u8::from(deferred),
+            u8::from(round)
+        );
+        let query = !profile && !shadows.scattering && !shadows.fallback;
+        let debug = format!("{debug}#define NB_QUERY {}\n", u8::from(query));
+        let group = sample_group(w * h, spp, deferred.then_some(pending_size), wave);
+        let debug = format!(
+            "{debug}#define NB_GROUP {group}u\n#define NB_WAVE {}\n{}",
+            u8::from(wave),
+            features.defines()
+        );
+        let reference = crate::pathtracer::physics_reference();
+        let unclamped = crate::pathtracer::physics_unclamped();
+        let debug = format!("{debug}#define NB_LAYER_BASE {layer_offset}u\n");
+        let source = format!(
+        "{debug}#define NB_PROJECT_REGS {registers}\n#define NB_INSTANCED 1\n#define NB_NODES 1\n#define NB_REF {}\n#define NB_UNCLAMPED {}\n{}",
+        u8::from(reference),
+        u8::from(unclamped),
+        include_str!("../../metal_pt.metal")
+            .replace("// NB_NODE_LIBRARY", include_str!("../../material_nodes.metal"))
+            .replace(
+                "// NB_INSTANCED_LIBRARY",
+                &include_str!("../instanced.metal").replace("// SHADOW_GRAPH", &shadows.source())
+            )
+    );
+        let specialize = wave && !layouts.fallback;
+        let source = if specialize {
+            source.replace("// NB_COMPILED_GRAPH", &layouts.source())
+        } else {
+            source
+        };
+        // Material layouts determine the shader. Neither mesh upload nor acceleration
+        // structure construction needs it. Joining a scoped worker also fences error
+        // paths so no compiler can outlive the frame's resource guard.
+        let mut entries = vec!["trace_instanced"];
+        if wave {
+            entries.extend(["order_paths", "dispatch_paths"]);
+            if !reconstruct && group > 1 {
+                entries.push("fold_samples");
+            }
+        }
+        if deferred {
+            entries.push("resolve_instanced");
+        }
+        if reconstruct {
+            entries.push("reconstruct_instanced");
+        }
+        if profile {
+            entries.push("replay_instanced");
+        }
+
+        Plan {
+            source,
+            entries,
+            group,
+            pending_size,
+            specialize,
+            reconstruct,
+            deferred,
+            wave,
+            query,
+        }
+    }
+    pub fn predict(&self, dir: &Path) -> Result<Plan> {
+        let file = File::open(dir.join("programs.json")).map_err(|e| e.to_string())?;
+        let hint: Hint = serde_json::from_reader(BufReader::new(file)).map_err(|e| e.to_string())?;
+        if !(1..=32768).contains(&hint.programs.len())
+            || !(1..=10_000_000).contains(&(u64::from(hint.inputs.w) * u64::from(hint.inputs.h)))
+        {
+            return Err("invalid compilation hint".into());
+        }
+        let mut features = features::Features::default();
+        let mut shadows = Shadows::default();
+        let mut layouts = Layouts::default();
+        let mut atlas = Atlas::streaming();
+        let mut registers = 0;
+        for mut m in hint.programs {
+            // Compilation is independent of per-instance numbers, attribute
+            // offsets and stream lengths. Plan one triangle and read no assets.
+            m["node_instance"] = json!(vec![[0.; 4]; 11]);
+            m["node_attr"] = json!(0);
+            let mut p = Program::layout_instanced(dir, &m, &mut atlas, 3)?;
+            registers = registers.max(p.rows[11][0] as usize);
+            features.observe(&m);
+            shadows.add(&m, &mut p);
+            layouts.observe(&mut p);
+        }
+        Ok(self.build(hint.inputs, registers, &features, &shadows, &layouts))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_requires_both_source_and_pipeline_family() {
+        let build = |strands, registers| {
+            let generator = Generator {
+                layer_offset: 0,
+                spp: 9,
+                profile: false,
+                debug: "#define NB_BORDER 0\n",
+            };
+            generator.build(
+                Inputs {
+                    w: 2160,
+                    h: 1080,
+                    depth: 4.,
+                    radius: 1.5,
+                    round: strands,
+                },
+                registers,
+                &features::Features::default(),
+                &Shadows {
+                    scattering: true,
+                    ..Default::default()
+                },
+                &Layouts::default(),
+            )
+        };
+        let hint = build(true, 30);
+        let mut signature = (hint.source, hint.entries);
+        assert!(build(true, 30).same_code(&signature));
+        assert!(!build(true, 31).same_code(&signature));
+        assert!(!build(false, 30).same_code(&signature));
+        signature.1.pop();
+        assert!(!build(true, 30).same_code(&signature));
+    }
+}

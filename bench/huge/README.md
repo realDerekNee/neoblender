@@ -831,3 +831,62 @@ the samples, including the exact executable digest, effective camera
 values, source SHA and per-frame clocks. A shared GPU collision,
 fallback, cache hit or invalid checksum disqualifies the corresponding
 timing run.
+
+## R9 · Measuring first use and reuse of compiled Metal pipelines
+
+The ordinary instanced executable stores binary archives in
+`~/Library/Caches/NeoBlender/instanced-v1`. Set `NB_INSTANCED_ARCHIVES`
+to a separate directory to isolate a test or to an empty string to
+disable the cache. Each archive describes a complete pipeline family.
+The key includes the device registry ID, full generated Metal source and
+entry points. Only a successful strict Metal lookup for **every** entry
+is a hit. Corrupt or incompatible entries are rebuilt. A cache write
+failure is recorded and rendering can continue. No geometry, texture,
+camera values, illumination, film or node output is taken from a pipeline
+archive. A different scene can reuse a compatible family. Changes that
+alter the compiled shader, such as a different path group size, may need
+another archive.
+
+With `--staged`, the capture starts the renderer at project open, publishes
+the graph before the batch of mesh writes completes, and releases the
+geometry separately. The last fence protects texture and tangent reads.
+`--precompile` adds an earlier discovery pass through evaluated material
+programs. This is useful when decoding large scenes with material workers.
+A speculative pipeline is used only if the final shader source and entry
+list both match exactly. All startup work and waits are charged to the
+same first-frame clock. The elapsed time reported for compiling overlaps
+part of the export and BVH build.
+
+Use a new directory and new output tags for each cohort. The following
+example assumes the R8 toolchain, assets and bulk mesh library above.
+Each command runs under the standard shared GPU lease. Run on a machine
+with enough free disk for four full exports or deduplicate only byte-identical
+streams after each process has completely exited.
+
+```sh
+run="r9-$(date +%s)"
+export NB_INSTANCED_ARCHIVES="$PWD/target/huge/archives-$run"
+export NB_CLAMP_INDIRECT=1
+test -n "$run" && test ! -e "$NB_INSTANCED_ARCHIVES" || exit 1
+for tag in "first-$run" "again-$run"; do
+    "$P" bench/huge/cold.py "$tag" junk 9 --bulk-mesh --staged --workers 2 --precompile
+    "$P" bench/huge/cold.py "$tag" spring 16 --bulk-mesh --staged
+done
+```
+
+Keep the CPU compositor for the formal comparison. Constant masks of
+eligible immutable groups are evaluated by Blender in a private copy
+and retained only inside the current fixed render session. Compare to
+independent 32-sample Cycles measurements under identical project bounce,
+clamping, glossy filtering, exposure and compositing settings. Report
+the empty archive and the later hit separately. An empty application
+archive does not imply an empty system driver cache.
+
+`pipeline_score.py` checks pairs recorded with an executable SHA-256 in
+each cold folder's `signature` file. The capture CLI records the exact
+executable digest beside each result. The scorer's optional `--profile SPLIT REPLAY` reads a separate two-run Junk Shop trace
+made with `NB_INSTANCED_TIMESTAMPS=1` and a one-sample `--replay` trace.
+Enabling timestamps introduces extra command buffer boundaries. Keep
+both diagnostic runs out of the formal speed and quality cohort.
+The traversal and material graph replays are nested microbenchmarks
+and cannot be summed with the full rendering time.

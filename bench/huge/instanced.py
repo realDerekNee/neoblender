@@ -460,8 +460,7 @@ def mesh_object(o, mesh):
     return ids
 
 
-@timed
-def paths(o, ps, emitter_start):
+def path_source(o, ps):
     s = ps.settings
     md = next(
         (
@@ -479,7 +478,16 @@ def paths(o, ps, emitter_start):
     n = n or parents
     if not n:
         return
-    mat = o.material_slots[s.material - 1].material
+    return md, parents, first, n, o.material_slots[s.material - 1].material
+
+
+@timed
+def paths(o, ps, emitter_start):
+    source = path_source(o, ps)
+    if not source:
+        return
+    md, parents, first, n, mat = source
+    s = ps.settings
     m = bind(mat, np.zeros(3), np.ones(3), o)
     step = (1 << s.render_step) + 1
     stride = step + 2  # Endpoint padding for cubic Catmull-Rom segments.
@@ -720,6 +728,45 @@ def camera(o):
     ]
 
 
+def publish_programs(dg, cam):
+    # Discover mesh and strand programs in the same order as bind(). Keep
+    # no instance handles across iterations. program() memoizes image IDs
+    # and nodes, while actual bindings still come from the geometry pass.
+    seen_meshes = set()
+    round_curves = False
+    for instance in dg.object_instances:
+        o = instance.object
+        if instance.show_particles:
+            for ps in o.particle_systems:
+                src = path_source(o, ps)
+                if src:
+                    round_curves = True
+                    program(src[-1])
+        if not instance.show_self or o.type != "MESH":
+            continue
+        mesh = o.data
+        key = (o.original.as_pointer(), mesh.as_pointer())
+        if key in seen_meshes or not mesh.polygons:
+            continue
+        seen_meshes.add(key)
+        face = mesh.attributes.get("material_index")
+        slots = np.unique(data(face.data, "value", 1, np.int32)) if face else [0]
+        for slot in slots:
+            program(o.material_slots[int(slot)].material)
+    hint = {
+        "inputs": {
+            "depth": cam[6][0],
+            "radius": cam[7][3],
+            "w": sc.render.resolution_x,
+            "h": sc.render.resolution_y,
+            "round": round_curves,
+        },
+        "programs": list(programs.values()),
+    }
+    (out / "programs.json").write_text(json.dumps(hint, allow_nan=False))
+    return time.perf_counter()
+
+
 class Export(bpy.types.RenderEngine):
     bl_idname = "NB_INSTANCE_CAPTURE"
     bl_label = "Native instance capture"
@@ -735,7 +782,16 @@ class Export(bpy.types.RenderEngine):
                 self.end_result(self.begin_result(0, 0, 1, 1))
                 complete = True
                 return
-            global batch, published_at, published_atlas, layout_at, geometry_at
+            global \
+                batch, \
+                published_at, \
+                published_atlas, \
+                layout_at, \
+                geometry_at, \
+                manifest_at
+            if req.get("precompile"):
+                layout_at = publish_programs(dg, cam)
+                (out / "graph").touch(exist_ok=False)
             packer = Batch(geom, parts) if req.get("bulk_mesh") else nullcontext()
             # Batch drains all native jobs and drops the borrowed RNA views
             # before the graph callback returns, including on failure.
@@ -794,8 +850,12 @@ class Export(bpy.types.RenderEngine):
                 # Only graph layout and stream counts are stable here. Batch
                 # still owns borrowed mesh buffers until its context exits.
                 if req.get("early") and req.get("staged"):
-                    layout_at = time.perf_counter()
-                    (out / "graph").touch(exist_ok=False)
+                    manifest_at = time.perf_counter()
+                    if req.get("precompile"):
+                        (out / "manifest").touch(exist_ok=False)
+                    else:
+                        layout_at = manifest_at
+                        (out / "graph").touch(exist_ok=False)
             batch = None
             if req.get("early"):
                 # The second fence permits reading the finished geometry.
@@ -820,7 +880,7 @@ class Export(bpy.types.RenderEngine):
 
 
 complete = False
-published_atlas = published_at = layout_at = geometry_at = None
+published_atlas = published_at = layout_at = geometry_at = manifest_at = None
 records = []
 sc.render.use_compositing = False
 sc.render.film_transparent = alpha
@@ -851,6 +911,9 @@ print(
         {
             "stats": stats,
             "atlas": published_atlas if published_atlas is not None else atlas.finish(),
+            "manifest_ms": 1000 * (manifest_at - start)
+            if manifest_at is not None
+            else None,
             "geometry_ms": 1000 * (geometry_at - start)
             if geometry_at is not None
             else None,

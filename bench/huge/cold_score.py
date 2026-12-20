@@ -70,7 +70,8 @@ def validate(record, scene, snapshot, timed, post):
         ):
             raise ValueError("invalid pipeline handoff")
         geometry = record["capture"].get("geometry_ms", layout)
-        if not layout <= geometry <= export:
+        manifest = record["capture"].get("manifest_ms", layout)
+        if not layout <= manifest <= geometry <= export:
             raise ValueError("geometry published outside the graph/texture fences")
         # Renderer load includes its wait for the final publication fence.
         # Attribute production after the layout fence overlaps this interval.

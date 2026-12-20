@@ -81,6 +81,10 @@ class FirstFrame(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "geometry published"):
                 self.assess()
         capture["geometry_ms"] = 1150
+        capture["manifest_ms"] = 1200
+        with self.assertRaisesRegex(ValueError, "geometry published"):
+            self.assess()
+        capture["manifest_ms"] = 980
         for run in [self.timed, self.record["render"]]:
             run["timestamps"] = [[0, 0, 0, 0, "trace_shade", 1.25]]
             with self.assertRaises(ValueError):

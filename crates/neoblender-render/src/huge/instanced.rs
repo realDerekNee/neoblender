@@ -9,6 +9,7 @@ mod archive;
 mod features;
 mod footprint;
 mod moments;
+mod pipeline;
 
 // Small wavefront programs often share a layout but not texture IDs or
 // constants. Reuse the checked node emitter. Bound code size on both axes,
@@ -377,6 +378,41 @@ fn render_inner<'scope>(
         launch
     };
     let bootstrap_ms = (start - launch).as_secs_f64() * 1e3;
+    let compile = |source: String, entries: Vec<&'static str>| {
+        let device = dev.clone();
+        std::thread::Builder::new()
+            .name("scene-pipeline".into())
+            .spawn_scoped(scope, move || {
+                autoreleasepool(|_| {
+                    let (pipes, stats) = archive::compile(&device, &source, &entries)?;
+                    Ok::<_, String>((pipes, stats, start.elapsed().as_secs_f64() * 1e3))
+                })
+            })
+            .map_err(|e| e.to_string())
+    };
+    let preview = if early && dir.join("programs.json").is_file() {
+        let generator = pipeline::Generator {
+            layer_offset,
+            spp,
+            profile: false,
+            debug: "#define NB_BORDER 0\n",
+        };
+        let prediction = generator.predict(dir);
+        let worker = match prediction {
+            Ok(p) => {
+                let task = compile(p.source.clone(), p.entries.clone())?;
+                Some(((p.source, p.entries), task))
+            }
+            Err(reason) => {
+                eprintln!("skipping pipeline preview: {reason}");
+                None
+            }
+        };
+        wait_for("manifest")?;
+        worker
+    } else {
+        None
+    };
     let mut spec: Spec = serde_json::from_reader(BufReader::new(
         File::open(dir.join("native.json")).map_err(|e| e.to_string())?,
     ))
@@ -502,36 +538,6 @@ fn render_inner<'scope>(
     for &(i, _, _) in &offsets {
         code[i + 7][2] = (code.len() - i) as f32;
     }
-    let depth = spec.camera[6][0];
-    let pending_size = (w * h) as usize * 64 * (depth.clamp(0., 8.) as usize + 1);
-    // Scattering needs depth-ordered segments. Surface-only paths can move
-    // direct visibility to a separate shader, including through null fog.
-    let deferred = !profile
-        && !shadows.scattering
-        && (0.0..=8.).contains(&depth)
-        && depth.fract() == 0.
-        && pending_size <= 768 << 20;
-    // With scattering, regroup the surviving paths by the next surface
-    // before evaluating its graph. Use a bounded double buffer. Splitting
-    // the already coherent hair paths this way increased their GPU time.
-    let wave = !profile && shadows.scattering && (1.0..=8.).contains(&depth) && depth.fract() == 0. && w * h <= 3000000;
-    let radius = spec.camera[7][3];
-    let reconstruct = (deferred || wave) && w >= 2 && h >= 2 && (0.5..=1.5).contains(&radius);
-    let debug = format!("{debug}#define NB_FOOTPRINT {}\n", u8::from(reconstruct));
-    let round = spec.stats.strands > 0;
-    let debug = format!(
-        "{debug}#define NB_DEFER {}\n#define NB_ROUND {}\n",
-        u8::from(deferred),
-        u8::from(round)
-    );
-    let query = !profile && !shadows.scattering && !shadows.fallback;
-    let debug = format!("{debug}#define NB_QUERY {}\n", u8::from(query));
-    let group = sample_group(w * h, spp, deferred.then_some(pending_size), wave);
-    let debug = format!(
-        "{debug}#define NB_GROUP {group}u\n#define NB_WAVE {}\n{}",
-        u8::from(wave),
-        features.defines()
-    );
     let reference = crate::pathtracer::physics_reference();
     let unclamped = crate::pathtracer::physics_unclamped();
     let mut effective = [spec.camera[6], spec.camera[7], spec.camera[8]];
@@ -541,53 +547,47 @@ fn render_inner<'scope>(
     if unclamped {
         effective[2][0..2].fill(0.);
     }
-    let debug = format!("{debug}#define NB_LAYER_BASE {layer_offset}u\n");
-    let source = format!(
-        "{debug}#define NB_PROJECT_REGS {registers}\n#define NB_INSTANCED 1\n#define NB_NODES 1\n#define NB_REF {}\n#define NB_UNCLAMPED {}\n{}",
-        u8::from(reference),
-        u8::from(unclamped),
-        include_str!("../metal_pt.metal")
-            .replace("// NB_NODE_LIBRARY", include_str!("../material_nodes.metal"))
-            .replace(
-                "// NB_INSTANCED_LIBRARY",
-                &include_str!("instanced.metal").replace("// SHADOW_GRAPH", &shadows.source())
-            )
-    );
-    let specialize = wave && !layouts.fallback;
-    let source = if specialize {
-        source.replace("// NB_COMPILED_GRAPH", &layouts.source())
-    } else {
-        source
+
+    let depth = spec.camera[6][0];
+    let radius = spec.camera[7][3];
+    let round = spec.stats.strands > 0;
+    let generator = pipeline::Generator {
+        layer_offset,
+        spp,
+        profile,
+        debug: &debug,
     };
-    // Material layouts determine the shader. Neither mesh upload nor acceleration
-    // structure construction needs it. Joining a scoped worker also fences error
-    // paths so no compiler can outlive the frame's resource guard.
-    let mut entries = vec!["trace_instanced"];
-    if wave {
-        entries.extend(["order_paths", "dispatch_paths"]);
-        if !reconstruct && group > 1 {
-            entries.push("fold_samples");
+    let inputs = pipeline::Inputs {
+        w,
+        h,
+        depth,
+        radius,
+        round,
+    };
+    let plan = generator.build(inputs, registers, &features, &shadows, &layouts);
+    let predicted = preview.as_ref().is_some_and(|(code, _)| plan.same_code(code));
+    let pipeline::Plan {
+        group,
+        pending_size,
+        specialize,
+        reconstruct,
+        deferred,
+        wave,
+        query,
+        source,
+        entries,
+    } = plan;
+    let compile = match preview {
+        Some((_, worker)) if predicted => worker,
+        other => {
+            // Discard a bad prediction. Never run stale code, and never
+            // overlap two heavy compiler jobs in a single guarded process.
+            if let Some((_, worker)) = other {
+                let _ = worker.join();
+            }
+            compile(source, entries)?
         }
-    }
-    if deferred {
-        entries.push("resolve_instanced");
-    }
-    if reconstruct {
-        entries.push("reconstruct_instanced");
-    }
-    if profile {
-        entries.push("replay_instanced");
-    }
-    let device = dev.clone();
-    let compile = std::thread::Builder::new()
-        .name("scene-pipeline".into())
-        .spawn_scoped(scope, move || {
-            autoreleasepool(|_| {
-                let (pipes, stats) = archive::compile(&device, &source, &entries)?;
-                Ok::<_, String>((pipes, stats, start.elapsed().as_secs_f64() * 1e3))
-            })
-        })
-        .map_err(|e| e.to_string())?;
+    };
     // The compiler only consumes source. Wait for Batch to finish writing
     // all streams before uploading buffers or starting any BLAS builds.
     let pending_geometry = Instant::now();
@@ -861,7 +861,8 @@ fn render_inner<'scope>(
     let texture_ms = atlas_start.elapsed().as_secs_f64() * 1e3;
     drop(atlas);
     drop(code);
-    let (mut pipes, cache, pipeline_ms) = compile.join().map_err(|_| "Metal pipeline worker panicked")??;
+    let (mut pipes, mut cache, pipeline_ms) = compile.join().map_err(|_| "Metal pipeline worker panicked")??;
+    cache["matched_preview"] = json!(predicted);
     let mut pipe = |name: &str| pipes.remove(name).ok_or_else(|| format!("missing pipeline {name}"));
     let pso = pipe("trace_instanced")?;
     eprintln!("Pipeline {pipeline_ms:.1} ms, acceleration structures {bvh_done:.1} ms");

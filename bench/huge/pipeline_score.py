@@ -57,7 +57,8 @@ def compare(first, restart):
         c = row["capture"]
         if a["status"] != status or (a["write_ms"] > 0) != (status == "empty"):
             raise ValueError("expected new archive followed by strict hit")
-        if not 0 < c["layout_ms"] <= c["geometry_ms"] <= c["published_ms"]:
+        manifest = c.get("manifest_ms", c["layout_ms"])
+        if not 0 < c["layout_ms"] <= manifest <= c["geometry_ms"] <= c["published_ms"]:
             raise ValueError("out-of-order publication")
         # CPU timestamps in each process are intervals. Align at graph
         # publication. A short polling delay is not deducted from the frame.
@@ -70,6 +71,7 @@ def compare(first, restart):
                 "archive": a,
                 "first_ms": row["first_ms"],
                 "graph_ms": c["layout_ms"],
+                "manifest_ms": manifest,
                 "geometry_ms": c["geometry_ms"],
                 "export_ms": c["published_ms"],
                 "estimated_overlap_ms": overlap,
