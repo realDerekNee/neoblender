@@ -68,8 +68,8 @@ def check():
     def good(r):
         return abs(float(r["delta_pct"]))<=2
     receipt=dict(port=rec,summary=rows,physics_pairs=len(pairs),physics_max_abs=max(pairs),
-                 old_pass=sum(map(good,before)),corrected_pass=sum(abs(r["energy_pct"])<=2 for r in blind),
-                 sweep=sum(abs(r["energy_pct"])<=2 and r["nrmse_pct"]<=6 for r in sweep),
+                 old_pass=sum(map(good,before)),corrected_pass=int(sum(abs(r["energy_pct"])<=2 for r in blind)),
+                 sweep=int(sum(abs(r["energy_pct"])<=2 and r["nrmse_pct"]<=6 for r in sweep)),
                  max_abs_vs_reference=max(r["max_abs_vs_reference"] for r in records))
     print(receipt,flush=True)
     (dest/"proof.json").write_text(json.dumps(receipt,indent=2)+"\n")

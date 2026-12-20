@@ -1,0 +1,10 @@
+test pathtracer::physics_reference_tests::physics_delta_glass_has_mass_and_no_continuous_density ... ok
+test pathtracer::physics_reference_tests::physics_delta_coat_removes_only_its_reflected_mass ... ok
+test pathtracer::physics_reference_tests::physics_coat_preserves_substrate_interface ... ok
+test pathtracer::physics_reference_tests::physics_rough_glass_splits_recovered_power ... ok
+test pathtracer::physics_reference_tests::physics_reflection_sweep ... ok
+test pathtracer::physics_reference_tests::physics_coat_furnace_smooth_over_rough ... ok
+test pathtracer::physics_reference_tests::physics_conductor_spectral_balance ... ok
+test pathtracer::physics_reference_tests::physics_furnace_sample_measure ... ok
+test pathtracer::physics_reference_tests::physics_two_sided_rough_glass_power ... ok
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 195 filtered out; finished in 0.17s

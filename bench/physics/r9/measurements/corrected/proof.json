@@ -1,0 +1,45 @@
+{
+  "port": {
+    "ref": "9536ff2de708c64cb764219a4c589afef4f9a85a",
+    "revision": "9536ff2de708c64cb764219a4c589afef4f9a85a",
+    "binary": "p9536ff2de7",
+    "profiles": [
+      "physics",
+      "product"
+    ],
+    "adapter": "native-r7",
+    "dark": false,
+    "mirror": false,
+    "probe_sha256": "9e0648825533338289555d5049061200ef0cb3505020870cdc0067b63225795f"
+  },
+  "summary": [
+    {
+      "profile": "physics",
+      "common": "45",
+      "spatial": "7",
+      "compared": "9",
+      "stress": "6",
+      "clean": "True",
+      "energy_passed": "True",
+      "image_passed": "False",
+      "passed": "False"
+    },
+    {
+      "profile": "product",
+      "common": "45",
+      "spatial": "7",
+      "compared": "9",
+      "stress": "6",
+      "clean": "True",
+      "energy_passed": "True",
+      "image_passed": "False",
+      "passed": "False"
+    }
+  ],
+  "physics_pairs": 52,
+  "physics_max_abs": 0.0,
+  "old_pass": 11,
+  "corrected_pass": 26,
+  "sweep": 104,
+  "max_abs_vs_reference": 1.7881393432617188e-07
+}
