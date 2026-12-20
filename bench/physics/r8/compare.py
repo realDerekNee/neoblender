@@ -48,7 +48,7 @@ for case in cases:
     runs=int(os.environ.get('R8_RUNS','1'))
     assert not (d/(tag+'-0.aov')).exists()
     (d/'scene.json').write_text(json.dumps(spec))
-    job=dict(out=str(d),spp=int(samples),seed=117,ref=True,probe=True,tag=tag,height=spec['height'],runs=runs)
+    job=dict(out=str(d),spp=int(samples),seed=int(os.environ.get('R8_SEED','117')),ref=True,probe=True,tag=tag,height=spec['height'],runs=runs)
     print('start',case,flush=True)
     env=dict(os.environ, NB_ADAPTIVE="0",NB_RENDER_CORE="1",NB_DUMP_AOV=str(d/'probe'))
     with (d/(tag+'.log')).open('w') as log:

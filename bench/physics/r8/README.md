@@ -62,3 +62,11 @@ cycles.py 的 magenta 变体只将外部文件丢失的玻璃法线贴图替换�
 capture-fix.patch 从材质节点 0cd6e9b0 到 db9cb7bc。缺失外部图像按 Cycles 的洋红色和不透明 alpha 编译，保留审计提示和图中其余分支。原文件恢复后重新捕获即可读入图片。旧粒子系统以渲染依赖图的 show_particles 为准，允许发射面隐藏。使用子路径、真实裁剪长度和沿弧长变化的半径，在同场有透明面的情况下输出逐帧面向相机的线带三角形。原生 CURVES 导出保持不变。该近似不等价于沿每条间接射线转动的解析曲线，也没有加入旧粒子实例或复杂根部 UV 的支持。原件增加 116,908 个三角形，玻璃材质保留 Glass 和 Glossy 两个叶节点。
 
 单测可在相应节点工作树下运行。创建 target 目录后，执行 PYTHONPATH=bench/production python3 -m unittest bench/production/test_legacy_ribbons.py bench/production/test_node_graph.py。共 22 项，包括零坐标、剪短的子路径、隐藏的修改器、导出上限和缺失文件。场景变体只用于证明原因，正式对拍均回到未经改动的原件。
+
+## R8 整图与高采样复核
+
+measurements/d110.csv 保留各阶段和各预算的所有种子，R8 使用 db9cb7bc 的导出修复。R7 和 R8 均按原件 228×128 的相机视图，未降噪。64 spp 的两张都通过原节点线的双侧与能量判定，但分区未过。512 与 1024 spp 下每个种子都通过这三项。1024 spp 的全图能量绝对偏差最大 0.274%，分区最大 5.216%。这些数字衡量能量与分区，不能替代原始像素 NRMSE。
+
+高采样不做裁亮、拟合曝光或滤波。convergence.py 单独检查两组同等预算的原始图。Cycles CPU 两组为 42/83 与 124/165。Metal 两组为 117/158 与 199/240，第二组给 compare.py 设置 R8_SEED=199。两组均设置 R8_RUNS=2，每种子 8192 spp。分别列出两组，另将各端的 A 与 A、B 与 B 等权累积到每条流 16384 spp，再核对两条流的全样本均值。原始门槛与单独的未滤波像素误差均保留。
+
+image_check.py 传入工作树根目录可检查缺图。旧版 huge-scenes、render-layers 都会抛 invalid image size，ba960cb3 和 8b909136 及材质节点 db9cb7bc 通过。两条线保留自己的曲线通道。
