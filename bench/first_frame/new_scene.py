@@ -64,14 +64,51 @@ def geometry_digest(folder, first, count):
     return h.hexdigest()
 
 
+def static_digest(folder, spec):
+    """Hash the logical concatenation without constructing a second whole mesh."""
+    first, count = spec["collection_range"]
+    slots = {key: (start, n) for key, start, n in spec["static_blocks"]}
+    if len(slots) != len(spec["static_blocks"]):
+        raise ValueError("duplicate static slot")
+    digest = hashlib.sha256()
+    position = 0
+    with ((folder/"geometry.bin").open("rb") as main, (folder/"static.raw").open("rb") as static,
+          (folder/"collection.raw").open("rb") as group):
+        for index, (_, n, *_) in enumerate(spec["blocks"]):
+            if first <= position < first + count:
+                source = group
+                if position+n > first+count:
+                    raise ValueError("partial collection slot")
+            elif index in slots:
+                start, expected = slots.pop(index)
+                if n != expected or start < 0:
+                    raise ValueError("inconsistent static slot")
+                source = static
+                source.seek(start*96)
+            else:
+                source = main
+            left = n*96
+            while left:
+                buf = source.read(min(1<<20, left))
+                if not buf:
+                    raise ValueError("truncated mesh range")
+                digest.update(buf)
+                left -= len(buf)
+            position += n
+        if slots or group.read(1) or main.read(1) or position != spec["triangles"]:
+            raise ValueError("unconsumed geometry")
+    return digest.hexdigest()
+
+
 def digest(folder):
     # Validation runs after both images have been written.
     result = {}
     for pattern in ("*.bin", "world.hdr", "tiles*.tga", "mip*.tga", "*.png"):
         for path in sorted(folder.glob(pattern)):
             if path.name == "geometry.bin" and (folder / "collection.raw").exists():
-                span = json.loads((folder / "scene.json").read_text())["collection_range"]
-                result[path.name] = geometry_digest(folder, *span)
+                spec = json.loads((folder / "scene.json").read_text())
+                result[path.name] = (static_digest(folder, spec) if "static_blocks" in spec
+                                     else geometry_digest(folder, *spec["collection_range"]))
                 continue
             h = hashlib.sha256()
             with path.open("rb") as f:
@@ -138,7 +175,7 @@ def measure(args):
                     raise ValueError("shared gzip input requires local Monster material workers")
                 from shared_blend import expand_once
                 expanded = Path(tmp) / src.name
-                job["shared_input"] = expand_once(src, expanded, request_ns, direct=args.stream_mesh)
+                job["shared_input"] = expand_once(src, expanded, request_ns)
                 src = expanded
             if args.overlap_geometry and not (args.bulk_mesh and args.early_bvh):
                 raise ValueError("geometry overlap requires --bulk-mesh and --early-bvh")

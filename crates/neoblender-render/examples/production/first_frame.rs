@@ -100,7 +100,7 @@ fn triangle(b: &[u8], overlay: &[u8], mat_idx: u32, obj_idx: u32) -> Option<Pack
 }
 
 pub fn read(out: &Path, scene: &Scene, blocks: &[Value], first: usize, patch: bool) -> (Vec<PackedTri>, usize) {
-    read_parts(out, scene, blocks, first, patch, None)
+    read_parts(out, scene, blocks, first, patch, None, &[])
 }
 
 pub fn read_parts(
@@ -110,6 +110,7 @@ pub fn read_parts(
     first: usize,
     patch: bool,
     span: Option<[usize; 2]>,
+    static_blocks: &[[usize; 3]],
 ) -> (Vec<PackedTri>, usize) {
     use std::os::unix::fs::FileExt;
     let file = fs::File::open(out.join(if patch { "patch.bin" } else { "geometry.bin" })).unwrap();
@@ -123,33 +124,58 @@ pub fn read_parts(
     // Give each chunk its final range up front. FileExt reads at explicit
     // offsets, so workers share neither a file cursor nor an input buffer.
     let local = bytes as usize / 96;
+    let mut extra = 0;
+    let auxiliary = (!static_blocks.is_empty()).then(|| {
+        assert!(!patch && span.is_some() && static_blocks.len() <= blocks.len());
+        let input = fs::File::open(out.join("static.raw")).unwrap();
+        let bytes = input.metadata().unwrap().len() as usize;
+        assert!(bytes % 96 == 0 && bytes <= 6_000_000 * 96);
+        let mut ranges = Vec::with_capacity(static_blocks.len());
+        for &[index, start, n] in static_blocks {
+            assert!(index < blocks.len() && start < bytes / 96 && n > 0 && n <= bytes / 96 - start);
+            ranges.push((start, start + n));
+            extra += n;
+        }
+        ranges.sort_unstable();
+        assert!(ranges.windows(2).all(|p| p[0].1 <= p[1].0));
+        input
+    });
     let [at, length] = span.unwrap_or([local, 0]);
-    assert!(at <= local && length <= 6_000_000 - local);
+    assert!(local + extra <= 6_000_000 && at <= local + extra && length <= 6_000_000 - local - extra);
     let part = span.map(|_| {
         assert!(!patch && length > 0);
         let part = fs::File::open(out.join("collection.raw")).unwrap();
         assert_eq!(part.metadata().unwrap().len(), (length * 96) as u64);
         part
     });
-    let capacity = local + length;
+    let capacity = local + length + extra;
     let mut tris = Vec::<PackedTri>::with_capacity(capacity);
     let mut remaining = &mut tris.spare_capacity_mut()[..capacity];
     let mut jobs = vec![];
     let (mut pos, mut offset, mut slot) = (0, 0, first);
-    for block in blocks {
+    let mut spans = static_blocks.iter().peekable();
+    let mut main_pos = 0;
+    for (i, block) in blocks.iter().enumerate() {
         let material = block[0].as_str().unwrap();
         let mat = scene.materials.keys().position(|m| m == material).unwrap() + 1;
         let mut n = block[1].as_u64().unwrap() as usize;
         assert!(n <= remaining.len());
         // The splice must coincide with material block boundaries.
-        let (source, skip) = if pos < at {
+        if pos < at {
             assert!(pos + n <= at);
-            (&file, 0)
-        } else if pos < at + length {
+        }
+        let (source, mut input) = if (at..at + length).contains(&pos) {
             assert!(pos + n <= at + length);
-            (part.as_ref().unwrap(), at)
+            (part.as_ref().unwrap(), pos - at)
+        } else if spans.peek().is_some_and(|p| p[0] == i) {
+            let &[_, start, count] = spans.next().unwrap();
+            assert!(n == count && block[2] != true);
+            (auxiliary.as_ref().unwrap(), start)
         } else {
-            (&file, length)
+            let start = main_pos;
+            main_pos += n;
+            assert!(main_pos <= local);
+            (&file, start)
         };
         while n > 0 {
             let size = n.min(65536);
@@ -164,14 +190,16 @@ pub fn read_parts(
                 mat as u32,
                 slot as u32,
                 source,
-                pos - skip,
+                input,
             ));
+            input += size;
             slot += 1;
             pos += size;
             offset += bytes;
             n -= size;
         }
     }
+    assert!(spans.next().is_none() && main_pos == local);
     assert_eq!((pos, offset), (capacity, attr.len()));
     let written: Vec<_> = jobs
         .into_par_iter()
@@ -582,10 +610,21 @@ mod tests {
             let group: Vec<_> = main.drain(at * 96..(at + len) * 96).collect();
             fs::write(root.join("geometry.bin"), main).unwrap();
             fs::write(root.join("collection.raw"), group).unwrap();
-            let actual = read_parts(&root, &scene, &blocks, 0, false, Some([at, len]));
+            let actual = read_parts(&root, &scene, &blocks, 0, false, Some([at, len]), &[]);
             assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
         }
-        assert!(std::panic::catch_unwind(|| { read_parts(&root, &scene, &blocks, 0, false, Some([1, 1])) }).is_err());
+        assert!(std::panic::catch_unwind(|| { read_parts(&root, &scene, &blocks, 0, false, Some([1, 1]), &[]) }).is_err());
+        // The static file can be in a different order than the draw list.
+        fs::write(root.join("geometry.bin"), []).unwrap();
+        fs::write(root.join("collection.raw"), &corners[96..288]).unwrap();
+        fs::write(root.join("static.raw"), [&corners[288..], &corners[..96]].concat()).unwrap();
+        let load = |parts: &[[usize; 3]]| read_parts(&root, &scene, &blocks, 0, false, Some([1, 2]), parts);
+        let actual = load(&[[0, 1, 1], [2, 0, 1]]);
+        assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
+        for parts in [[[0, 1, 1], [2, 1, 1]], [[0, 1, 1], [2, 2, 1]], [[2, 0, 1], [0, 1, 1]]] {
+            assert!(std::panic::catch_unwind(|| load(&parts)).is_err());
+        }
+        fs::remove_file(root.join("static.raw")).unwrap();
         fs::remove_file(root.join("geometry.bin")).unwrap();
         fs::remove_file(root.join("collection.raw")).unwrap();
         fs::remove_dir(root).unwrap();

@@ -449,6 +449,8 @@ def publish_capture():
         early = dict(blocks=blocks, materials=materials.table, camera=result["camera"])
         if split_plan:
             early["collection_range"] = result["collection_range"]
+            if static_objects:
+                early["static_blocks"] = result["static_blocks"]
         (out / "blocks.json").write_text(json.dumps(early))
         print("GEOMETRY_READY", flush=True)
     before_tiles = time.perf_counter()
@@ -556,8 +558,7 @@ class Capture(bpy.types.RenderEngine):
                 rows = {}
                 if static_objects:
                     rows = static_mesh.import_rows(out, int(os.environ["NB_BENCH_LAUNCH_NS"]), static_objects, profile)
-                    if not job.get("stream_mesh"):
-                        raw = files.enter_context((out / "static.raw").open("rb"))
+                    result["static_blocks"] = []
 
                 if job.get("stream_mesh"):
                     shared["batch"].front(out, dg, split_plan, rows, int(os.environ["NB_BENCH_LAUNCH_NS"]))
@@ -571,13 +572,12 @@ class Capture(bpy.types.RenderEngine):
                         elif name in static_objects:
                             obj, matrix, offset, parts = rows.pop(name)
                             first = len(blocks)
+                            # The auxiliary file is immutable. Forward its material
+                            # ranges in logical draw order without a second copy.
                             for slot, _, count in parts:
+                                result["static_blocks"].append([len(blocks), offset//96, count])
                                 emit(f, obj.material_slots[slot].material, None, matrix, deferred=count)
-                            count = sum(p[2] for p in parts)
-                            if job.get("stream_mesh"):
-                                shared["batch"].accept_static(name, offset, count)
-                            else:
-                                static_mesh.copy_range(raw.fileno(), f, offset, count*96)
+                                offset += count*96
                             owners.append([name, first, len(blocks), False])
                         else:
                             break

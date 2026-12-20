@@ -247,8 +247,12 @@ fn run_job(mut job: Value) {
                 assert!(job["split_collection"].is_string());
                 serde_json::from_value::<[usize; 2]>(v.clone()).unwrap()
             });
-            let geometry =
-                first_frame::read_parts(root, &minimal, preview["blocks"].as_array().unwrap(), 0, false, range);
+            let parts: Vec<[usize; 3]> = preview.get("static_blocks")
+                .map(|v| serde_json::from_value(v.clone()).unwrap()).unwrap_or_default();
+            assert_eq!(!parts.is_empty(), job["static_mesh"] == true);
+            let geometry = first_frame::read_parts(
+                root, &minimal, preview["blocks"].as_array().unwrap(), 0, false, range, &parts,
+            );
             let large = eye.iter().any(|x| x.abs() >= 16.)
                 || geometry.0.iter().any(|t| {
                     let (lo, hi) = t.aabb();
@@ -309,6 +313,7 @@ fn run_job(mut job: Value) {
                 if let Some((preview, geometry)) = early {
                     assert_eq!(preview["blocks"], spec["blocks"]);
                     assert_eq!(preview["collection_range"], spec["collection_range"]);
+                    assert_eq!(preview["static_blocks"], spec["static_blocks"]);
                     assert!(preview["materials"]
                         .as_object()
                         .unwrap()

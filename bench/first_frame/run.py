@@ -1,6 +1,6 @@
 """Run from the worktree root under the shared gpu-lock.sh lease."""
 import argparse
-from contextlib import ExitStack, suppress
+from contextlib import ExitStack, nullcontext, suppress
 import json
 import os
 import queue
@@ -239,14 +239,17 @@ def pipeline(src, folder, job, start, open_job=None, open_renderer=None):
     capture_log = folder / "capture.log"
     metal_log = folder / (job["tag"] + ".log")
     job["pipeline"] = True
-    if job.get("eager_shaders"):
-        job["predicted_glass"] = predict_glass(src)
-    payload = dict(job, direct=True, await_capture=True)
     env = dict(os.environ, NB_BENCH_LAUNCH_NS=str(start))
     charts = full_charts = None
     hint_ms = geometry_ready_ms = None
     progressive = bool(job.get("mip_size"))
     with ExitStack() as stack, metal_log.open("w") as f, capture_log.open("w") as cap:
+        # Dispatch the main graph before even the shader hint scan. Only
+        # resident hosts use this order: a one-shot launch may itself block.
+        primary = stack.enter_context(open_job(job)) if open_job and job.get("stream_mesh") else None
+        if job.get("eager_shaders"):
+            job["predicted_glass"] = predict_glass(src)
+        payload = dict(job, direct=True, await_capture=True)
         baker = ChartWorkers(stack, folder, job, src, env, open_job) if job.get("stream_charts") else None
         process = open_renderer(payload) if open_renderer else subprocess.Popen(
             [BINARY, json.dumps(payload)], stdin=subprocess.PIPE, stdout=subprocess.PIPE if progressive else f,
@@ -254,8 +257,13 @@ def pipeline(src, folder, job, start, open_job=None, open_renderer=None):
         with process as worker:
             events = Events(worker, f) if progressive else None
             try:
-                capture = open_job(job) if open_job else subprocess.Popen(
-                    blender(src, "capture", job), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, text=True)
+                if primary is not None:
+                    capture = nullcontext(primary)
+                elif open_job:
+                    capture = open_job(job)
+                else:
+                    capture = subprocess.Popen(blender(src, "capture", job), stdout=subprocess.PIPE,
+                                               stderr=subprocess.STDOUT, env=env, text=True)
                 with capture as proc:
                     for line in proc.stdout:
                         cap.write(line)

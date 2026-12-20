@@ -113,21 +113,3 @@ int nb_mesh_stream(const Mesh *meshes, size_t n, float *out, size_t count, int p
     }
     return 0;
 }
-
-// Inflate exactly one gzip member, including trailer CRC and size checks.
-// The mapped source is read-only. No temporary copy of the entire file.
-#include <limits.h>
-#include <zlib.h>
-
-int nb_scene_inflate(const void *input, size_t bytes, void *output, size_t size) {
-    if (!input || !output || !bytes || bytes>UINT_MAX || !size || size>(512u<<20)) return -1;
-    z_stream z = {0};
-    z.next_in = (Bytef *)input;
-    z.avail_in = (uInt)bytes;
-    z.next_out = output;
-    z.avail_out = (uInt)size;
-    if (inflateInit2(&z, 15+16) != Z_OK) return -2;
-    int status = inflate(&z, Z_FINISH);
-    int valid = status==Z_STREAM_END && z.total_in==bytes && z.total_out==size;
-    return inflateEnd(&z)==Z_OK && valid ? 0 : -3;
-}

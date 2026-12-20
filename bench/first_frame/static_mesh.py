@@ -4,7 +4,6 @@ The main scene supplies visibility, transforms, slots and draw order. Only
 the disposable factory host reads the unmodified Mesh IDs for these objects.
 """
 import json
-import os
 from pathlib import Path
 import sys
 import time
@@ -100,12 +99,3 @@ def import_rows(folder, started, objects, profile):
         raise ValueError("invalid static geometry length")
     profile["static_triangles"] = sum(n for _, _, _, parts in rows.values() for _, _, n in parts)
     return rows
-
-
-def copy_range(src, dst, offset, size):
-    while size:
-        chunk = os.pread(src, min(1 << 20, size), offset)
-        if not chunk or dst.write(chunk) != len(chunk):
-            raise ValueError("truncated static geometry")
-        offset += len(chunk)
-        size -= len(chunk)

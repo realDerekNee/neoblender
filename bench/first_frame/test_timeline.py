@@ -11,7 +11,7 @@ import zlib
 from chart_stream import instance_guess, publish_prediction
 from collection_mesh import insert
 from compare_new import check_geometry, check_settings
-from new_scene import geometry_digest
+from new_scene import geometry_digest, static_digest
 from shared_blend import expand_once
 from timeline import ledger
 
@@ -104,13 +104,6 @@ class FirstPng(unittest.TestCase):
             ledger(dict(row, first_stages=dict(s, trace_gpu=16)), capture)
 
     def test_only_one_complete_request_local_source(self):
-        self.check_expansion(False)
-
-    @unittest.skipUnless(Path("target/release/libnbmesh.dylib").is_file(), "build the mesh helper")
-    def test_direct_expansion_checks_crc_length_and_trailing_data(self):
-        self.check_expansion(True)
-
-    def check_expansion(self, direct):
         with TemporaryDirectory() as tmp:
             src, dst = [Path(tmp)/p for p in ("input", "expanded")]
             raw = b"BLENDER-v400" + bytes(4096)
@@ -119,13 +112,13 @@ class FirstPng(unittest.TestCase):
                             good[:12]+bytes(7)+good[19:]]:
                 src.write_bytes(invalid)
                 with self.assertRaises((ValueError, zlib.error)):
-                    expand_once(src, dst, time.time_ns(), direct=direct)
+                    expand_once(src, dst, time.time_ns())
                 self.assertFalse(dst.exists())
             src.write_bytes(good)
-            self.assertEqual(expand_once(src, dst, time.time_ns(), direct=direct)["bytes"], len(raw))
+            self.assertEqual(expand_once(src, dst, time.time_ns())["bytes"], len(raw))
             self.assertEqual(dst.read_bytes(), raw)
             with self.assertRaises(FileExistsError):
-                expand_once(src, dst, time.time_ns(), direct=direct)
+                expand_once(src, dst, time.time_ns())
 
     def test_logical_splice_hash_and_truncation(self):
         with TemporaryDirectory() as tmp:
@@ -138,6 +131,22 @@ class FirstPng(unittest.TestCase):
             for span in [(3, 1), (0, 2), (-1, 1)]:
                 with self.assertRaises(ValueError):
                     geometry_digest(folder, *span)
+
+    def test_static_ranges_interleave_with_collection_and_main_in_draw_order(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            a, b, c, d, e = [bytes([i])*96 for i in range(5)]
+            (folder/"geometry.bin").write_bytes(a+e)
+            (folder/"collection.raw").write_bytes(c)
+            (folder/"static.raw").write_bytes(d+b)
+            spec = dict(triangles=5, blocks=[["mat", 1]]*5,
+                        collection_range=[2, 1], static_blocks=[[1, 1, 1], [3, 0, 1]])
+            self.assertEqual(static_digest(folder, spec), hashlib.sha256(a+b+c+d+e).hexdigest())
+            with self.assertRaises(ValueError):
+                static_digest(folder, dict(spec, static_blocks=spec["static_blocks"]*2))
+            (folder/"static.raw").write_bytes((d+b)[:-1])
+            with self.assertRaises(ValueError):
+                static_digest(folder, spec)
 
     def test_stale_material_order_and_short_stream_fail_closed(self):
         with TemporaryDirectory() as tmp:

@@ -3,4 +3,4 @@
 set -eu
 mkdir -p target/release
 clang -std=c11 -O3 -ffp-contract=off -fblocks -Wall -Wextra -Werror -dynamiclib \
-  bench/first_frame/bulk_mesh.c -lz -o target/release/libnbmesh.dylib
+  bench/first_frame/bulk_mesh.c -o target/release/libnbmesh.dylib
