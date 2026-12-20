@@ -210,9 +210,11 @@ class Compiler:
     def image(self, n, uv, alpha):
         im = n.image
         require(im and im.source in ("FILE", "GENERATED"), "missing image or animated/UDIM texture")
+        # Legacy packed files can have an empty color-space name until the
+        # image buffer is read. Query dimensions before inspecting metadata.
+        w, h = im.size
         space = im.colorspace_settings.name
         require(space in ("sRGB", "Non-Color", "Linear Rec.709", "Raw"), "image space " + space)
-        w, h = im.size
         require(0 < w * h <= 4096**2, "invalid image size")
         packed = not im.is_float and os.environ.get("NB_PACK_IMAGES", "0") == "1"
         pixels = w * h
@@ -263,7 +265,15 @@ class Compiler:
 
     def output(self, out, shift):
         n = out.node
-        require(not n.mute, "muted node")
+        if n.mute:
+            # Blender supplies a specific bypass per output. In particular a
+            # muted Mix may use A, not the first enabled socket (Factor).
+            links = [link.from_socket for link in n.internal_links if link.to_socket == out]
+            require(
+                len(links) == 1 and links[0].type == out.type and out.type in ("VALUE", "RGBA", "VECTOR"),
+                "muted output without an unambiguous typed bypass",
+            )
+            return self.input(links[0], shift)
         t = n.type
 
         def get(k):

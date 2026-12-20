@@ -549,7 +549,15 @@ after_tiles = time.perf_counter()
 result["tiles"] = len(materials.tiles)
 result["node_images"] = len(materials.node_images)
 result["node_attributes"] = materials.attr_count
-(out / "scene.json").write_text(json.dumps(result, indent=2))
+# Instance variants can repeat large color lookup tables thousands of times.
+# Keep the same JSON schema and numeric precision. In compressed captures
+# the whitespace alone can otherwise exceed the geometry stream.
+if result.get("geometry_gzip"):
+    snapshot = json.dumps(result, separators=(",", ":"))
+else:
+    snapshot = json.dumps(result, indent=2)
+(out / "scene.json").write_text(snapshot)
+del snapshot
 (out / "audit.json").write_text(json.dumps(materials.audit, indent=2))
 print(
     "RESULT "

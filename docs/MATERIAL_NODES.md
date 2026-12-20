@@ -66,6 +66,16 @@ export only. Surface shader support for Noise remains a separate path.
 For BOTH, a failed surface graph may still omit the extra shader bump.
 The audit records any actual geometric movement independently.
 
+### Packed images and muted sockets
+
+The exporter queries the image dimensions before validating the color
+space. This loads legacy packed files whose color-space name starts empty.
+The same supported-space checks still apply. Muted scalar, vector and color
+outputs use the unique matching input from Blender's internal links when
+its type agrees with the output. Shader bypass and ambiguous conversions
+remain explicit fallbacks. With compressed geometry the JSON snapshot now
+omits indentation. Numeric precision, paths and fields are unchanged.
+
 ### Compiled sockets and paired validation
 
 With `NB_COMPILE_NODES=1`, fixed-socket graphs allocate one register
