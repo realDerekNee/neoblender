@@ -13,6 +13,26 @@ from node_graph import Compiler, Unsupported, pointiness
 
 
 class CompilerTests(unittest.TestCase):
+    def test_wave_phase_preserves_operands_and_register_limit(self):
+        for phase in (0, 1, 0.52):
+            for n in (14, 40, 64):
+                c = Compiler(None, {})
+                w = c.emit("wave", [c.zero, c.one, c.zero, c.one, c.one, c.one, c.literal(phase)])
+                follower = c.emit("scalar", [w])
+                c.leaves = [[0, 1, [c.zero, w, follower, c.one]]]
+                while len(c.ops) < n:
+                    c.literal(len(c.ops) + 2)
+                c.stabilize_wave_phases()
+                extra = int(phase in (0, 1) and n < 40)
+                self.assertEqual(len(c.ops), n + extra)
+                i = w + extra
+                self.assertEqual(c.leaves[0][2], [0, i, i + 1, 1])
+                self.assertEqual(c.ops[i + 1][2], [i])
+                self.assertEqual(c.ops[i][2][:6], [0, 1, 0, 1, 1, 1])
+                value = c.ops[c.ops[i][2][6]]
+                self.assertEqual(value[1], extra)
+                self.assertEqual(value[3][0][0], phase)
+
     def test_arithmetic_folds_before_cse(self):
         c = Compiler(None, {})
         a, b = c.literal(0.5), c.literal(0.125)

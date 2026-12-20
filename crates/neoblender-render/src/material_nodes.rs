@@ -161,7 +161,9 @@ impl Program {
                 // distortion). The generated source is the cache key: a
                 // keyframe leaving zero must select a different program.
                 let value = self.rows[rows];
-                if value == [0.; 4] || value == [1.; 4] {
+                // Mode 1 is a varying constant (e.g. an animated Wave phase).
+                // It must keep the same source even when passing through 0 or 1.
+                if mode != 1 && (value == [0.; 4] || value == [1.; 4]) {
                     writeln!(out, "r[{i}]=float4({}.f);", value[0] as u32).ok()?;
                 } else {
                     writeln!(out, "r[{i}]=g[{rows}];").ok()?;
@@ -511,6 +513,11 @@ mod tests {
         assert!(a.contains("r[0]=float4(0.f)") && a.contains("r[1]=float4(1.f)"));
         d["node_graph"]["ops"][3][3][0] = json!([0, 0, 0, 0]);
         assert_ne!(a, load(&d));
+        d["node_graph"]["ops"][3][1] = json!(1);
+        for phase in [0., 1., 0.156, -0.25] {
+            d["node_graph"]["ops"][3][3][0] = json!([phase, phase, phase, phase]);
+            assert_eq!(a, load(&d));
+        }
         d["node_graph"]["leaves"][0][2][13] = json!(1);
         assert!(!load(&d).contains("NB_FIXED_SOCKETS"));
     }

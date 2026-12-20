@@ -848,6 +848,28 @@ class Compiler:
             changes[end + 1] -= 1
         require(max(np.cumsum(changes)) <= 64, "over 64 live registers")
 
+    def stabilize_wave_phases(self):
+        # The exporter interns literal zero and one. Crossing either value
+        # would remove a Wave phase register and change the Metal program.
+        # Restore a buffer-backed literal just before its use. Larger graphs
+        # use the interpreter, and must keep their existing register budget.
+        if len(self.ops) >= 40:
+            return
+        split = {i for i, (op, _, args, _) in enumerate(self.ops)
+                 if op == "wave" and args[6] in (self.zero, self.one)}
+        if not split or len(self.ops) + len(split) > 40:
+            return
+        ops, registers = [], []
+        for i, (op, mode, args, rows) in enumerate(self.ops):
+            inputs = [registers[k] for k in args]
+            if i in split:
+                inputs[6] = len(ops)
+                ops.append(["constant", 1, [], self.ops[args[6]][3]])
+            registers.append(len(ops))
+            ops.append([op, mode, inputs, rows])
+        self.ops = ops
+        self.leaves = [[kind, mode, [registers[k] for k in args]] for kind, mode, args in self.leaves]
+
     def lower_pointiness(self):
         """Use a spare corner channel only when it has no other reader."""
         probe = next((op for op in self.ops if op[0] == "pointiness"), None)
@@ -977,6 +999,7 @@ class Compiler:
             if sampling == "NONE" or (sampling == "AUTO" and estimate <= 0.5):
                 self.meta.pop("emission")
                 self.meta.pop("emission_strength")
+        self.stabilize_wave_phases()
         self.meta["node_graph"] = dict(
             uv_name=next(iter(self.uv_names), ""),
             version=2,
