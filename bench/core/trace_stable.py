@@ -10,6 +10,7 @@ import metal_batch as mb
 import product_metal as pm
 import trace_adaptive as ta
 import trace_gate as gate
+from physics_r2_report import read
 from product_linear import load
 from trace_breakdown import SAFE, dump, execute
 from trace_dispatch import check
@@ -81,8 +82,55 @@ def config(root, n):
                 ("ref80e095", "0.095"),
             ]
         )
-        return "03bad1efa022", seeds, arm, modes, "ref64e095", True
+        return "2ad0afa0f809", seeds, arm, modes, "ref64e095", True
+    if n == 113:
+        rev, _, arm, arms, pre, _ = config(root, 112)
+        picked = rank_phone(root)[0]["mode"]
+        shoulder = "ref64e085" if picked == pre else pre
+        labels = [picked, shoulder, "refGuard"]
+        assert len(set(labels)) == 3
+        return (
+            rev,
+            (13147, 33857, 52813),
+            arm,
+            [(v, dict(arms)[v]) for v in labels],
+            picked,
+            False,
+        )
     raise ValueError(n)
+
+
+def rank_phone(root):
+    d = root / "round112"
+    assert load(d / "batch.json") == plan(root, 112)
+    robust = {r["mode"]: r for r in read(d / "robust.csv")}
+    measured = read(d / "speed.csv")
+    options = []
+    for r in measured:
+        name = r["mode"]
+        if name == "refGuard" or r["qualified"] != "True":
+            continue
+        t = robust[name]
+        if int(t["cross"]) != 9:
+            continue
+        tail = float(t["max"])
+        verified = tail <= 100.7 and float(r["speed"]) >= 10
+        headroom = float(r["worst_pct"]) <= 5.6 and float(r["worst_bias_pct"]) <= 1.5
+        options.append(
+            {
+                "mode": name,
+                "met": verified,
+                "margin": headroom,
+                "max": tail,
+                "ms": float(r["ms"]),
+            }
+        )
+    if not options:
+        raise ValueError("no qualified comparison")
+    return sorted(
+        options,
+        key=lambda v: (not v["met"], not v["margin"], v["max"], v["ms"], v["mode"]),
+    )
 
 
 def limit(arm, label):
@@ -103,7 +151,7 @@ def reference(root, n):
 
 def plan(root, n):
     snap, seeds, arm, modes, primary, audit = config(root, n)
-    version = pm.work / f"v{n}"
+    version = pm.work / f"v{112 if n == 113 else n}"
     exe = version / "gpu_bench"
     tests = version / "metal_budget_tests"
     jobs = []
@@ -179,7 +227,7 @@ def main(root, action, n):
     batch = plan(root, n)
     native = root / "physics-r6" / batch["snapshot"]
     spec = reference(root, n)
-    unit = pm.work / f"v{n}/metal_budget_tests"
+    unit = pm.work / f"v{112 if n == 113 else n}/metal_budget_tests"
     if action == "run":
         d.mkdir(parents=True, exist_ok=True)
         assert not any((d / f).exists() for f in ("batch.json", "lease.json", "cycles"))
@@ -189,6 +237,9 @@ def main(root, action, n):
                 meta["revision"].startswith(batch["snapshot"])
                 and not (native / "lease.json").exists()
             )
+        if n == 113:
+            dump(d / "selection.json", rank_phone(root))
+            assert batch["sha"] == load(root / "round112/batch.json")["sha"]
         c.mkdir()
         dump(c / "plan.json", spec)
         (c / "cycles128.py").write_text(pm.blender_script())
