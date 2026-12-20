@@ -5268,6 +5268,11 @@ impl GpuAnimSession {
             // fresh-path ledger is separate from these normalization weights.
             let counts = unsafe { std::slice::from_raw_parts(acc_a.contents().as_ptr().cast::<[f32; 4]>(), npx) };
             check_shutter_counts(counts, total_spp).map_err(TraceFailure::Incomplete)?;
+            // Report observed counts only after the complete slot-by-slot check.
+            // A history weight must never be advertised as a fresh path count.
+            if self.stable.is_none() && neoblender_ir::envvar::var("ANIM_LOG_COUNTS").as_deref() == Ok("1") {
+                eprintln!("verified_shutter {} {}", counts.len(), counts[0][3] as u32);
+            }
         }
         // Opt-in first-frame diagnostics compare *before* neural filtering.
         if let Some(dir) = neoblender_ir::envvar::var_os("ANIM_SHUTTER_DUMP") {
