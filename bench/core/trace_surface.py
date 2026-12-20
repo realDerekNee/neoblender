@@ -28,9 +28,12 @@ def swatch(r, mask):
     )
 
 
-def main(root):
-    d = root / "round112"
-    keys = ((105, "refTrim"), (112, "ref64e095"))
+def main(root, number=112):
+    assert number in (112, 115)
+    d = root / f"round{number}"
+    earlier = 105 if number == 112 else 115
+    latest = "ref64e095" if number == 112 else "ref80e085"
+    keys = ((earlier, "refTrim"), (number, latest))
     refs = {s: d / f"cycles/phone_dark_{s}.f32" for s in SEEDS}
     cy = {s: image(p, 1280, 720)[LENS] for s, p in refs.items()}
     m = plate(np.mean(list(cy.values()), axis=0))
@@ -48,8 +51,8 @@ def main(root):
     )
     title = (
         "Cycles Metal    128 上限",
-        "第 105 轮    refTrim",
-        "第 112 轮    ref64e095",
+        f"第 {earlier} 轮    refTrim",
+        f"第 {number} 轮    {latest}",
     )
     rows = []
     exe = build(True)
@@ -122,4 +125,4 @@ def main(root):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    main(Path(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) > 2 else 112)
