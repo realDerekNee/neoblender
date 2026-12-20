@@ -20,6 +20,11 @@ GROUP = (
 )
 
 
+# The optimized R7 build runs both products under the same probe set.
+# One request and one deadline for the full batch, including both Cycles jobs.
+PANELS = GROUP + ((128,) if GROUP[0] == 129 else ())
+
+
 def verify(root):
     signatures = set()
     seeds = set()
@@ -46,13 +51,18 @@ def verify(root):
                 )
             )
     assert len(signatures) == 1 and len(seeds) == 3 * len(GROUP)
+    if GROUP[0] == 129:
+        d = root / "round128"
+        scene = load(d / "batch.json")
+        assert scene == stable.plan(root, 128) and not scene["audit"]
+        assert scene["sha"] == batch["sha"] and (d / "PLAN.md").is_file()
 
 
 def main(root, action):
     assert gate.R6
     first = root / f"round{GROUP[0]}"
     if action == "run":
-        for n in GROUP:
+        for n in PANELS:
             stable.main(root, "prepare", n)
         verify(root)
         mb.quiet.MAX_JOB_SECONDS = 270
@@ -67,7 +77,7 @@ def main(root, action):
         rev = load(first / "batch.json")["snapshot"]
         # A single shared receipt, never add these durations together.
         for folder in [
-            *(root / f"round{n}" for n in GROUP[1:]),
+            *(root / f"round{n}" for n in PANELS[1:]),
             root / gate.FOLDER / rev,
         ]:
             assert not (folder / "lease.json").exists()
@@ -77,7 +87,7 @@ def main(root, action):
     assert action == "worker"
     mb.locked()
     verify(root)
-    for n in GROUP:
+    for n in PANELS:
         print("panel", n, flush=True)
         stable.main(root, "worker", n)
 

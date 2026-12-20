@@ -152,9 +152,7 @@ def calculate(root, n):
             root,
             n,
             main,
-            "refMask"
-            if n == 122
-            else next(v["mode"] for v in table if v["mode"] != main),
+            "refMask" if n == 122 else "refT48",
         )
 
 

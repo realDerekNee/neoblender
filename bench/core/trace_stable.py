@@ -148,6 +148,20 @@ def config(root, n):
             ("refWalk14", {**walk, "NB_CORE_GLASS_WALK": "14"}),
         ]
         return "308546bf6402", ids, arm, modes, "refWalk7", False
+    if n == 128:
+        _, ids, arm, full, _, _ = config(root, 122)
+        walk = {
+            **dict(full)["refWalk14"],
+            "NB_CORE_GLASS_GRID": "compact",
+            "NB_CORE_GLASS_MARGIN": "1",
+            "NB_CORE_GLASS_BALANCE": "32",
+        }
+        modes = [
+            ("refT32", walk),
+            ("refT48", {**walk, "NB_CORE_GLASS_BALANCE": "48"}),
+            ("refWide", {**walk, "NB_CORE_GLASS_WALK": "7"}),
+        ]
+        return "5a346b4ad019", ids, arm, modes, "refT32", False
     if n in (123, 124, 125, 129, 130, 131):
         _, ids, arm, earlier, _, _ = config(root, n - (15 if n >= 129 else 9))
         flags = dict(earlier)["ref80e085"]
@@ -210,7 +224,7 @@ def reference(root, n):
 
 
 def binary_number(n):
-    if n in (129, 130, 131):
+    if n in (128, 129, 130, 131):
         return 129
     if 122 <= n <= 125:
         return 123
@@ -298,6 +312,11 @@ def validate(j, log):
         walk = j["settings"].get("NB_CORE_GLASS_WALK")
         if walk:
             assert log.count(f"nb: glass walk steps={walk} depth=12") == 4
+            if "NB_CORE_GLASS_BALANCE" in j["settings"]:
+                terminal = j["settings"]["NB_CORE_GLASS_BALANCE"]
+                assert log.count(f"nb: glass terminal={terminal} primary=32/64") == 4
+                assert log.count("nb: exterior glass pilot with padded span") == 4
+                assert len(re.findall(r"nb: glass flux .* compact=true", log)) == 4
             assert log.count("nb: submit overlap=true") == 4
             slack = re.findall(
                 r"serial deadline min_slack_us=([.\d]+) requested_ms=3", log
