@@ -114,7 +114,7 @@ def projects(d, p, check):
                 assert [cap["width"], cap["height"]] == st["res"] and post[
                     "configured"
                 ] == c["configured"]
-                assert all(post[x] == st[x] for x in ["view", "look"])
+                assert all(post[x] == st[x] for x in ["view", "look", "compositor"])
             film = f / "final.rgb"
             assert pm.digest(film) == m["sha"] == post["rows"][-1]["sha"]
             values = [

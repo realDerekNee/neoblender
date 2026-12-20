@@ -15,10 +15,11 @@ import metal_batch as mb
 import numpy as np
 from trace_common161 import pool
 from trace_holdout_capture import FILES
-from trace_port_huge import EXE, HERE, REV, build, dump, load, pm, verify
+from trace_port_huge import REV, dump, load, pm
+from trace_stripes167 import EXE, HERE, WORK, audit, build, prepare, verify
 
 CAPS = {"spring": 12, "junk": 8}
-SEEDS = (17431, 5129, 26713)
+SEEDS = (69061, 5129, 26713)
 FLAGS = {
     "NB_MATERIAL_NODES": "1",
     "NB_PACK_IMAGES": "1",
@@ -43,6 +44,7 @@ def plan(root, k):
     assert data["asset"] == FILES[k] and blend.is_file()
     return {
         "revision": REV,
+        "bounded": prepare(root),
         "scene": k,
         "source": str(blend),
         "sha": data["sha"],
@@ -261,6 +263,10 @@ def arm(d, t, work, p, cfg, scene, s, i, a, until):
         np.array(n["effective_controls"], np.float32),
         np.array(scene["camera"][6:9], np.float32),
     )
+    # Device runtime has to report direct path budget and actual command spans.
+    bounds = audit(n)
+    dump(folder / "limits.json", bounds)
+    assert bounds["max_paths"] <= WORK
     films = []
     with tempfile.TemporaryDirectory(dir=work) as output:
         out = Path(output)
@@ -283,6 +289,7 @@ def arm(d, t, work, p, cfg, scene, s, i, a, until):
             },
             until,
         )
+        assert post["compositor"] or post["passes"] == [0]
         for j, r in enumerate(post["rows"]):
             films.append(pm.digest(out / f"{j}.film"))
             assert pm.digest(out / f"{j}.rgb") == r["sha"]
@@ -325,14 +332,57 @@ def arm(d, t, work, p, cfg, scene, s, i, a, until):
     print(p["scene"], a, s, total, flush=True)
 
 
-def native(root, d, t, p, until):
-    if not (root / "round162/full-build.json").exists():
-        build(root)
-    from trace_timed_film import confirm
+def check_passthrough(root, t, p, until):
+    # No synthetic performance measurements. Replay the archived RGB at
+    # native resolution through the disabled compositor with non-unit alpha.
+    shared = root.parent / "integrated/r13/huge" / p["scene"]
+    if not (shared / "cycles/result.json").exists():
+        return
+    ref = load(shared / "cycles/result.json")["result"]
+    if ref["transport"]["compositor"]:
+        return
+    mb.locked()
+    assert load(shared / "input.json")["source"]["sha256"] == p["sha"]
+    w, h = ref["transport"]["res"]
+    raw = shared / "cycles/32-17431.rgb"
+    assert pm.digest(raw) == ref["rows"][0]["rgb_sha256"]
+    x = np.fromfile(raw, "<f4").reshape(h, w, 3)
+    with tempfile.TemporaryDirectory(dir=HERE) as tmp:
+        dest = Path(tmp)
+        frame = np.zeros((h, w, 3, 4), dtype="<f4")
+        frame[:, :, 0, :3] = x[::-1]
+        frame[:, :, 0, 3] = np.linspace(0.25, 1.25, w, dtype="<f4")
+        frame.tofile(dest / "0.film")
+        del frame
+        result = blender(
+            t / "flat_check",
+            "composite",
+            {
+                "blend": p["source"],
+                "scene": p["scene"],
+                "out": str(dest),
+                "source": str(dest),
+                "compositor": "project",
+                "width": w,
+                "height": h,
+                "spp": 1,
+                "count": 1,
+                "auto_threads": False,
+            },
+            until,
+        )
+        assert result["compositor"] is False and result["rows"][0]["sha"] == pm.digest(
+            raw
+        ) == pm.digest(dest / "0.rgb")
+    mb.locked()
 
-    confirm(root / "round162/full-build.log", HERE)
+
+def native(root, d, t, p, until):
+    if not (root / "round163/bounded.json").exists():
+        build(root)
     assert b"NB_TRIAL_VECTOR_SUPPORT" in EXE.read_bytes()
     dump(t / "build.json", verify(root))
+    check_passthrough(root, t, p, until)
     with tempfile.TemporaryDirectory(prefix=p["scene"] + "-", dir=HERE) as temp:
         work = Path(temp)
         cfg = {
@@ -412,6 +462,13 @@ def main(root, action, k, name, what):
     end = time.monotonic() + 526
     assert pm.digest(Path(p["source"])) == p["sha"]
     if what != "ref":
+        if (
+            os.environ.get("REPLAY_COMPACT") == "1"
+            and shutil.disk_usage(d).free < 7 * G
+        ):
+            from trace_workingset167 import fit
+
+            fit(t, min(end - 110, time.monotonic() + 52), 7 * G)
         native(root, d, t, p, end)
     if what != "native" and not (t / "pending.json").exists():
         reference(root, d, p, end)

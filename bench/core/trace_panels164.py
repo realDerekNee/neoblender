@@ -204,15 +204,30 @@ def project(root, n):
     items = read(d / "cases.csv")
     both = (d / "cycles/32-17431.png").is_file()
     panel, _, t = canvas(2124, 1510)
+    active = n == 163
     t(
         32,
         51,
-        ("Spring" if n == 163 else "Junk Shop") + "    /    完整工程合成输出",
+        (
+            "Spring    /    完整工程合成输出"
+            if active
+            else "Junk Shop    /    完整工程原始输出"
+        ),
         36,
         FG,
         True,
     )
-    t(2090, 51, "保留相机、材质图、实例、细分、毛发与原工程合成", 22, MINT, False, "rm")
+    t(
+        2090,
+        51,
+        "保留相机、材质图、实例、细分、毛发与原工程合成"
+        if active
+        else "原工程关闭合成，读取 Combined 线性结果",
+        22,
+        MINT,
+        False,
+        "rm",
+    )
     for row in range(3):
         a, b = sorted(
             [x for x in items if x["pair"] == str(row)], key=lambda x: x["arm"]
