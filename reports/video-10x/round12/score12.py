@@ -63,6 +63,10 @@ def audit(k):
     else:
         prior.q.check_lock(lock)
     assert a["wall"] + c["wall"] + read(k + "-ref256")["wall"] <= lock["wall"] + 0.05
+    return delivery(k, a, c)
+
+
+def delivery(k, a, c):
     assert a["route"] == "ordinary" and not a["auto"] and c["auto"]
     assert [x["frame"] for x in c["early"]] == times
     assert a["discount"] == sum(j["seconds"] for j in a["native"]["stock_jobs"] if not j["finished"])
