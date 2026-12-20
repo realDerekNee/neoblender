@@ -448,14 +448,16 @@ impl Map {
             height: 1,
             depth: 1,
         };
+        let limited = setting("CAUSTICS_LIMITED", 0) == 1;
         let correction = if self.header[29] == CASCADE {
             // The narrow deposit kernel controls photon noise at the cell
             // scale. Optionally estimate curvature over a larger support to
             // correct broad highlights without increasing that bandwidth.
-            // Never compose the two gain modes. Pairwise flux caps are the same.
+            // Never compose the two gain modes. Both operators limit donor flux.
             let reach = setting("CAUSTICS_SPAN", 0);
             let gain = setting("CAUSTICS_EXCHANGE", 0);
-            if (1..=24).contains(&reach) && (1..=125).contains(&gain) {
+            let max_gain = if limited { 500 } else { 125 };
+            if (1..=24).contains(&reach) && (1..=max_gain).contains(&gain) {
                 Some((reach, gain as f32 / 1000.))
             } else {
                 reconstruction(self.sigma, setting("CAUSTICS_RECON", 0))
@@ -515,7 +517,11 @@ impl Map {
                 enc.setComputePipelineState(filter);
                 // Use only dead separable-filter scratch. Correct individual
                 // depth bins before the suffix sum so every budget stays nested.
-                let passes: &[u32] = if correction.is_some() {
+                let passes: &[u32] = if correction.is_some() && limited {
+                    eprintln!("caustic-monotone: per-layer minmod");
+                    p.sample_count = 0;
+                    &[0, 1, 5, 4, 3, 4, 2]
+                } else if correction.is_some() {
                     &[0, 1, 3, 4, 2]
                 } else if layers > 1 {
                     &[0, 1, 2]
@@ -603,6 +609,35 @@ mod tests {
         }
         eprintln!("GGX interpolation max error {peak:e}");
         assert!(peak < 2e-5);
+    }
+
+    #[test]
+    fn limited_exchange_is_antisymmetric_and_rejects_extrema() {
+        // Only the scalar trend is shared across channels; each exchange
+        // always transports the donor colour, with at most four neighbours.
+        fn exchange([c, a, b, d]: [f32; 4], left: f32, right: f32) -> f32 {
+            let sign = if a >= b { 1. } else { -1. };
+            let mag = (a - b).abs().min(sign * (c - a)).min(sign * (b - d)).max(0.);
+            let portion = (0.5 * mag / a.min(b).max(1e-7)).min(0.2);
+            sign * portion * if a >= b { right } else { left }
+        }
+        assert_eq!(exchange([0., 1., 0., 0.], 1., 1.), 0.);
+        assert_eq!(exchange([1., 1., 0., 0.], 1., 1.), 0.);
+        assert!(exchange([3., 2., 1., 0.], 2., 1.) > 0.);
+        for c in 0..8 {
+            for a in 0..8 {
+                for b in 0..8 {
+                    for d in 0..8 {
+                        let [u, x, y, v] = [c, a, b, d].map(|k| k as f32);
+                        let left = (u + v) * 0.25;
+                        let right = (x + y) * 0.5;
+                        let f = exchange([u, x, y, v], left, right);
+                        assert_eq!(f, -exchange([v, y, x, u], right, left));
+                        assert!(left + 4. * f >= 0. && right - 4. * f >= 0.);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

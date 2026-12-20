@@ -197,6 +197,7 @@ def run():
     trials = []
     checks = []
     edges = []
+    windows = []
     cache = {key(row): row for row in read(root / "quality.csv")}
     for hd in (False, True):
         for n in configs:
@@ -223,6 +224,43 @@ def run():
                     raise ValueError(entry)
                 profiles.append(profile(raw, diag))
                 group.append(row_for(n, w, entry, target, ref, digest, cache))
+            window = base / str(w) / n / "cycles/windowed.json"
+            if hd and window.exists():
+                data = json.loads(window.read_text())
+                assert (
+                    data["diagnostic"] and data["spp"] == 8192 and data["scene"] == n and data["seed"] == 42
+                )
+                assert data["sources"] == [f"strip{i}.json" for i in range(8)]
+                for i, file in enumerate(data["sources"]):
+                    info = json.loads((window.parent / file).read_text())
+                    assert (info["stage"], info["count"], info["seed"], info["spp"]) == (
+                        f"strip{i}",
+                        8192,
+                        42,
+                        8192,
+                    )
+                    assert (
+                        info["denoise"]
+                        and abs(info["threshold"] - 0.010) < 1e-6
+                        and info["device"] == "metal"
+                    )
+                entry = ("windowed", window.with_suffix(".png"), 42, 8192, 0.0, "windowed")
+                q = row_for(n, w, entry, target, ref, digest, cache)
+                q["first_ms"] = ""
+                for v in group:
+                    if v["role"] not in ("previous", "original", "registered"):
+                        continue
+                    diffs = {k: round(v[k] - q[k], 7) for k in criteria}
+                    windows.append(
+                        {
+                            "scene": n,
+                            "tag": v["tag"],
+                            "sum_control_ms": data["sum_render_ms"],
+                            "misses": " ".join(k for k in criteria if diffs[k] < 0),
+                            **{"delta_" + k: diffs[k] for k in criteria},
+                        }
+                    )
+                group.append(q)
             trials.extend(group)
             results = list(comparison_rows(group))
             checks.extend(results)
@@ -243,6 +281,7 @@ def run():
     csvfile(root / "profile.csv", profiles)
     csvfile(root / "matches.csv", checks)
     csvfile(root / "edge.csv", edges)
+    csvfile(root / "windowed.csv", windows)
 
 
 if __name__ == "__main__":

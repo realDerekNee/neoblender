@@ -4232,6 +4232,21 @@ kernel void caustic_filter(constant Params &P [[buffer(0)]],device uint *m [[buf
                            uint i [[thread_position_in_grid]]) {
     uint w=m[27],h=m[28],n=w*h;
     device float4 *planes=reinterpret_cast<device float4 *>(m+32);
+    if(P.sample_start==5u) {
+        // Estimate the local trend separately from the narrow density
+        // reconstruction. This scalar is used only as a slope limiter.
+        // Read an immutable plane and write into the unused second half.
+        uint pos=i%n,x=pos%w,y=pos/w;
+        float total=0.f,den=0.f;
+        for(int v=-2;v<=2;v++) for(int u=-2;u<=2;u++) {
+            if(uint(int(x)+u)>=w || uint(int(y)+v)>=h)continue;
+            float wgt=float((3-abs(v))*(3-abs(u)));
+            total+=wgt*avg3(planes[int(i)+v*int(w)+u].xyz);
+            den+=wgt;
+        }
+        planes[i+n*m[20]]=float4(planes[i].xyz,total/den);
+        return;
+    }
     if(P.sample_start==3u) {
         // Exchange equal and opposite flux along each valid pair. A dark
         // neighbour can give up at most 1/8 of its own channel per pair.
@@ -4246,9 +4261,25 @@ kernel void caustic_filter(constant Params &P [[buffer(0)]],device uint *m [[buf
             uint jump=axis<2u?d:d*w;
             bool left=(axis&1u)!=0u;
             if(left?pos<d:pos+d>=count)continue;
-            float3 b=planes[left?i-jump:i+jump].xyz;
-            float3 limit=min(a,b)*0.125f;
-            exchange+=clamp((a-b)*P.adaptive_threshold,-limit,limit);
+            uint j=left?i-jump:i+jump;
+            float3 b=planes[j].xyz;
+            if(P.sample_count==0u) {
+                // Minmod limiter across four equally spaced centres.
+                // On either side of a peak, at a step, or on a plateau
+                // opposing slopes suppress the exchange. A matched pair
+                // computes the same donor RGB and exactly opposite signs.
+                if(left?(pos<2u*d || pos+d>=count):(pos<d || pos+2u*d>=count))continue;
+                float a0=planes[i].w,b0=planes[j].w;
+                float c0=planes[left?i+jump:i-jump].w;
+                float d0=planes[left?j-jump:j+jump].w;
+                float sign_ab=a0>=b0?1.f:-1.f;
+                float mag=max(0.f,min(abs(a0-b0),min(sign_ab*(c0-a0),sign_ab*(b0-d0))));
+                float portion=min(.2f,P.adaptive_threshold*mag/max(1.e-7f,min(a0,b0)));
+                exchange+=sign_ab*portion*(a0>=b0?b:a);
+            } else {
+                float3 limit=min(a,b)*0.125f;
+                exchange+=clamp((a-b)*P.adaptive_threshold,-limit,limit);
+            }
         }
         planes[i+n*m[20]]=float4(a+exchange,0.f);
         return;
