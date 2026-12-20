@@ -1,0 +1,93 @@
+{
+  "revision": "0676c9fb2db9",
+  "opt_in": true,
+  "selected": [
+    {
+      "scene": "perfume_glass",
+      "scene_sha256": "fd0f7ccc52c2637bf834dae33becccbefa2a91626498b1242311ec08cc73cb6c",
+      "mode": "refCull",
+      "role": "one_shot_glass_record_only",
+      "spp": 96,
+      "width": 1280,
+      "height": 720,
+      "denoise": true,
+      "glossy": 12,
+      "environment": {
+        "NB_CORE_PACED": "1",
+        "NB_DEVICE": "gpu",
+        "NB_RENDER_CORE": "1",
+        "NB_WAVEFRONT": "1",
+        "NB_PHYSICS_REFERENCE": "1",
+        "NB_DENOISER": "quality",
+        "NB_CORE_DIFFUSE": "0",
+        "NB_ADAPTIVE": "0.075",
+        "RAYON_NUM_THREADS": "5",
+        "NB_CORE_TRACE": "1",
+        "NB_CORE_SORT": "0",
+        "NB_CORE_MATERIALS": "1",
+        "NB_GLASS_RESOLVE": "1",
+        "NB_ADAPTIVE_MIN": "4",
+        "NB_CORE_OIDN_BATCH": "1",
+        "NB_CORE_ROI": "64",
+        "NB_CORE_AUX": "albedo",
+        "NB_CORE_LOW_AUX": "1",
+        "NB_CORE_CHECK_EARLY": "1",
+        "NB_CORE_TILE_ADAPT": "1",
+        "NB_CORE_TRACE_PATHS": "16384",
+        "NB_CORE_GUIDE_HDR": "1",
+        "NB_CORE_GLASS_MIN": "8",
+        "NB_CORE_GLASS_FLUX": "1",
+        "NB_CORE_GLASS_ERROR": "1",
+        "NB_CORE_RECT": "1",
+        "NB_CORE_PACE_BUSY": "1",
+        "NB_CORE_JOIN_CHECK": "1",
+        "NB_CORE_OVERLAP": "1",
+        "NB_CORE_DEADLINE": "1",
+        "NB_CORE_GLASS_WALK": "14",
+        "NB_CORE_GLASS_GRID": "compact",
+        "NB_CORE_GLASS_MARGIN": "1",
+        "NB_CORE_GLASS_BALANCE": "32",
+        "NB_CORE_GLASS_CULL": "1"
+      },
+      "threads": 5,
+      "seeds": [
+        1877,
+        7937,
+        16381
+      ],
+      "linear_worst_pct": 5.896673533831633,
+      "energy_worst_pct": 0.09019214026053657,
+      "cross_within": 9,
+      "cross_linear_worst_pct": 5.937368173776468,
+      "cross_energy_worst_pct": 0.12527961356454398,
+      "price_qualified": false,
+      "quality_passed": true,
+      "cycles_same_lease": false,
+      "dark_worst_pct": 1.324803472635172,
+      "post_raw_worst_pct": 1.5284587838260366,
+      "ms": 918.8629999999999,
+      "cycles_ms": 1220.9423761814833,
+      "cycles_speed": null
+    }
+  ],
+  "cycles_baseline": {
+    "round": 128,
+    "same_lease": false,
+    "role": "historical_only",
+    "lease": {
+      "seconds": 153.74944895800002,
+      "end_ns": 1797782061270856000,
+      "holder": 20400,
+      "time": "Sun Dec 20 07:54:21 2026"
+    },
+    "sha256": {
+      "plan.json": "656fb7574cda1bf90e39b9b60a1cea62157758f4536efcf8076932c2557dbde0",
+      "cycles128.py": "787ca065c8d5316266bde4fcb374c8ac73f9a05ad0f46e5095df1e9793e7ce83",
+      "actual.json": "e7d32c0ca31b7e8445eb04d1dfe5e14382c93311af384d1b342f7a4857d290ec",
+      "blender.log": "71b8d9def38ec9f19e287bb480722beafd22447ad013e6ec4783b4e196ceb3df",
+      "perfume_glass_1877.f32": "d8a6866996e4abee56216e11f847d0ac88f61c18f8a81d5b7dd52780e8bb3204",
+      "perfume_glass_7937.f32": "aa71495b482e2ff76bc98ccb0872f8e1341c286d58a73adf03320358899d9d56",
+      "perfume_glass_16381.f32": "b2676db9436d9c6c28cda0088fce9ba6e584b73b9a26772bbcbfb0bfff5766f7"
+    }
+  }
+}

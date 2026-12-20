@@ -1,0 +1,10 @@
+scene,run,n,spp,traversal,shadow,bounce,drift
+perfume_glass,refControl_16381,4,96,0,0,0,0
+perfume_glass,refControl_1877,4,96,0,0,0,0
+perfume_glass,refControl_7937,4,96,0,0,0,0
+perfume_glass,refCull64_16381,4,96,0,0,0,0
+perfume_glass,refCull64_1877,4,96,0,0,0,0
+perfume_glass,refCull64_7937,4,96,0,0,0,0
+perfume_glass,refCull_16381,4,96,0,0,0,0
+perfume_glass,refCull_1877,4,96,0,0,0,0
+perfume_glass,refCull_7937,4,96,0,0,0,0
