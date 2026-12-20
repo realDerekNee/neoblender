@@ -29,17 +29,15 @@ def plan(root):
         and opt["NB_CORE_MATERIALS"] == "1"
         and opt["NB_CORE_PLANE_STOP"] in ("4", "8")
     )
-    paced = {
-        **opt,
-        "NB_CORE_OPAQUE_BATCH": "1",
-        "NB_CORE_PACE_BUSY": "1",
-        "NB_CORE_CURVES": "1",
-    }
-    join = {**paced, "NB_CORE_JOIN_CHECK": "1"}
-    arms = [("refSplit", opt)]
-    if opt != paced:
-        arms.append(("refCurve", paced))
-    arms.append(("refJoin", join))
+    # R101's reciprocal curves slowed down all three seeds. Keep a
+    # same-build control, but isolate each dispatch change without them.
+    assert chosen["primary"] == "refPace128" and "NB_CORE_CURVES" not in opt
+    join = {**opt, "NB_CORE_JOIN_CHECK": "1"}
+    arms = [
+        ("refSplit", opt),
+        ("refCurve", {**opt, "NB_CORE_CURVES": "1"}),
+        ("refJoin", join),
+    ]
     view = {**join, "NB_CORE_AGX_FLOOR": "1"}
     arms.append(("refView", view))
     arms += [
