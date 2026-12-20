@@ -1,5 +1,7 @@
 # Offline video denoising on Metal
 
+The [round 11 plan](round11/PLAN.md) requires parity on every frame. Historical midpoint ratios are excluded from the results.
+
 ## Sample counts on standard Metal exports
 
 With `eval --mp4-pathtrace -s N` the renderer traces N fresh paths per
