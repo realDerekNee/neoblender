@@ -2155,7 +2155,7 @@ pub(crate) struct StillBuffers {
     pub(crate) filter: crate::pathtracer::StillFilter,
     geometry: Option<u128>,
     textures: Option<TextureBuffers>,
-    pub(crate) falloff: Vec<[f32; 2]>,
+    pub(crate) falloff: Vec<[f32; 4]>,
     pub(crate) film: [f32; 3],
     pub(crate) limits: Option<crate::pathtracer::StillLimits>,
     pub(crate) camera_glossy: Vec<usize>,
@@ -2399,10 +2399,13 @@ fn render_attempt(
     let ls = &ctx.lights;
     let mut lights: Vec<LightG> = ls.analytic.iter().map(light_g).collect();
     if let Some(state) = &still {
-        for (light, &[reach, smooth]) in lights.iter_mut().zip(&state.falloff) {
+        for (light, &[reach, smooth, half_angle, ellipse]) in lights.iter_mut().zip(&state.falloff) {
             light.falloff_smooth = smooth;
             if light.kind == 0 {
                 light.c[3] = reach;
+                // Rectangles don't use the spot flag. Keep the shared ABI:
+                // magnitude encodes half-angle, sign bit enables ellipse support.
+                light.has_spot = half_angle.to_bits() | ((ellipse as u32) << 31);
             }
         }
     }
@@ -2668,7 +2671,7 @@ fn render_attempt(
                 vbufs.push(vb);
             }
             if let Some(curve) = curves {
-                if ids[0].is_empty() || !ids[1].is_empty() {
+                if ids[0].is_empty() {
                     return Err("invalid fiber AS layout".into());
                 }
                 let stride = curve.stride();
@@ -2770,6 +2773,9 @@ fn render_attempt(
         (false, false) => (&sc.accels[0], &sc.accels[1]),
         _ => (&sc.accels[0], &sc.accels[0]),
     };
+    if curves.is_some() && sc.has_transparent && (plan.is_none() || adaptive.is_some()) {
+        return Err("mixed curve and alpha geometry requires fixed film sampling".into());
+    }
     let accels = &sc.accels;
     let vbufs = &sc.vbufs;
     let b_tris = &sc.b_tris;
@@ -3566,6 +3572,11 @@ fn render_attempt(
                         enc.setBuffer_offset_atIndex(Some(b), 0, i);
                     }
                     if let Some(tlas) = &placements {tlas.bind(&enc);}
+                    // Buffer 28 is free on fixed film jobs. Keep both triangle
+                    // AS intact and place native hair in the third BLAS.
+                    if plan.is_some() && sc.has_transparent && adaptive.is_none() {
+                        enc.setAccelerationStructure_atBufferIndex(accels.last().map(|x| &**x), 28);
+                    }
                     if let Some(b) = &groups {
                         enc.setBuffer_offset_atIndex(Some(b), 0, 14);
                     }
@@ -3796,7 +3807,7 @@ fn render_attempt(
                     .enumerate()
                     .map(|(index, plane)| {
                         // Index, first-sample depth and ranked matte tuples are discrete.
-                        if matches!(index, 16 | 17 | 18 | 21..) {
+                        if matches!(index, 16 | 17 | 18 | 23..) {
                             return plane.iter().map(|p| [p[0], p[1], p[2]]).collect();
                         }
                         plane

@@ -220,6 +220,8 @@ fn render_job(job: Value) {
             axis: Some(serde_json::from_value(v["axis"].clone()).unwrap()),
             reach: v["reach"].as_f64().unwrap() as f32,
             smootherstep: v["smooth"] == true,
+            ellipse: v["ellipse"] == true,
+            spread: v["spread"].as_f64().map(|v| v as f32),
             // Retain the previous baseline until the sky-card conversion
             // and room irradiance agree with the evaluated source scene.
             falloff_smooth: if job["smooth_falloff"] == true {
@@ -336,7 +338,7 @@ fn render_job(job: Value) {
     let mut curves = spec["curve_material"].as_str().map(|name| {
         let n = spec["curves"].as_u64().unwrap() as usize;
         let size = spec["points_per_strand"].as_u64().unwrap() as usize;
-        assert!(size >= 2 && n > 0 && n.checked_mul(size).unwrap() <= 8_000_000);
+        assert!(size >= 2 && n > 0 && n.checked_mul(size).unwrap() <= 24_000_000);
         let mut file = fs::File::open(out.join("curves.bin")).unwrap();
         assert_eq!(file.metadata().unwrap().len() as usize, n * (size * 16 + 8));
         fn floats<const N: usize>(file: &mut fs::File, n: usize) -> Vec<[f32; N]> {
@@ -405,8 +407,6 @@ fn render_job(job: Value) {
                 .with_surface_inputs(&translucent, &overlay)
                 .unwrap()
                 .with_fabric(&layers, &levels)
-                .unwrap()
-                .with_material_nodes(out, &spec["materials"])
                 .unwrap();
                 let configured = if let Some((name, points, roots)) = curves.take() {
                     let m = &spec["materials"][name];
@@ -429,6 +429,8 @@ fn render_job(job: Value) {
                 } else {
                     configured
                 };
+                // Attach programs after curve material slots have been allocated.
+                let configured = configured.with_material_nodes(out, &spec["materials"]).unwrap();
                 if let Some(settings) = limits {
                     configured
                         .with_limits(settings, &pane_names)

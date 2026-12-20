@@ -1,5 +1,6 @@
 """Develop the Metal film into Blender-style named scene-linear EXR channels."""
 
+import gzip
 import json
 import struct
 
@@ -63,7 +64,7 @@ def crypto(bins, identities, spp, prefix):
     return passes, meta
 
 
-def vectors(p, obj, blocks, data):
+def vectors(p, obj, blocks, data, folder=None):
     """Project each visible hit into the adjacent frames in film pixels."""
     h, w = p.shape[:2]
     result = np.zeros((h, w, 4), np.float32)
@@ -78,8 +79,26 @@ def vectors(p, obj, blocks, data):
         return result
     matrices = np.array([d.get("projection", np.zeros((3, 4, 4))) for d in rows], np.float32)
     xyz = p[valid]
-    xyzw = np.column_stack([xyz, np.ones(len(xyz), np.float32)])
-    clip = np.einsum("nijk,nk->nij", matrices[indices[valid]], xyzw)
+    times = np.ones((len(xyz), 3, 4), np.float32)
+    times[..., :3] = xyz[:, None, :]
+    if any("deform" in r for r in rows):
+        ids = indices[valid]
+        for i in np.unique(ids):
+            record = rows[i]
+            if "deform" not in record:
+                continue
+            path = folder / f"deform{int(record['deform'])}.npy"
+            triangles = np.load(path, mmap_mode="r", allow_pickle=False)
+            mask = ids == i
+            # The same barycentric surface point is followed through all
+            # three poses. Projecting before interpolation breaks perspective.
+            tri, u, v = xyz[mask].T
+            tri = tri.astype(np.int64) - record["first_triangle"]
+            if (tri < 0).any() or (tri >= len(triangles)).any() or triangles.shape[1:] != (3, 3, 3):
+                raise ValueError("deformation track outside geometry block")
+            bary = np.column_stack([1-u-v, u, v])
+            times[mask, :, :3] = np.einsum("nk,ntkj->ntj", bary, triangles[tri])
+    clip = np.einsum("nijk,nik->nij", matrices[indices[valid]], times)
     uv = clip[..., :2] / np.maximum(clip[..., 3:], 1.0e-8) * [w * 0.5, h * 0.5]
     result[valid] = np.hstack([uv[:, 1] - uv[:, 0], uv[:, 0] - uv[:, 2]])
     return result
@@ -87,17 +106,19 @@ def vectors(p, obj, blocks, data):
 
 def develop(folder):
     spec = json.loads((folder / "scene.json").read_text())
-    with (folder / "layer.nbf").open("rb") as f:
+    source = folder / "layer.nbf"
+    archived = not source.exists()
+    with (gzip.open(folder / "layer.nbf.gz", "rb") if archived else source.open("rb")) as f:
         magic, w, h, spp, count = struct.unpack("<4s4I", f.read(20))
         depth = spec.get("crypto_depth", 0)
-        if (magic, w, h, count) != (
-            b"NBF2",
+        base = {b"NBF2": 21, b"NBF3": 23}.get(magic)
+        if not base or (w, h, count) != (
             spec["width"],
             spec["height"],
-            24 + 3 * depth,
+            3 + base + 3 * depth,
         ) or not spp:
             raise ValueError("wrong layer film layout")
-        arr = np.fromfile(f, "<f4").reshape(count, h, w, 3)
+        arr = (np.frombuffer(f.read(), "<f4") if archived else np.fromfile(f, "<f4")).reshape(count, h, w, 3)
     if not np.isfinite(arr).all():
         raise ValueError("nonfinite film")
     raw, albedo, guide = arr[:3]
@@ -106,13 +127,21 @@ def develop(folder):
     transparent = spec["film_transparent"]
     mask = np.clip(p[15, ..., 0:1], 0, 1) if transparent else np.ones((h, w, 1), np.float32)
     rgb = raw - p[0] if transparent else raw
-    # Approximate direct-only catcher. The ratio is defined on lit receivers,
-    # white elsewhere. Preserve raw transport planes for the energy audit.
+    # NBF2 contains a scalar direct visibility ratio. New films isolate
+    # entire catcher paths, including indirect transport, in scene RGB.
     lit = p[19, ..., 0:1]
     fraction = np.divide(p[19, ..., 1:2], lit, out=np.ones_like(lit), where=lit > 0)
     catcher = p[15, ..., 1:2].clip(0, 1)
     caught = 1 - catcher * (1 - fraction)
-    if transparent and np.any(catcher):
+    if base == 23 and np.any(catcher):
+        received, unoccluded = p[21:23]
+        ratio = np.divide(received, unoccluded, out=np.ones_like(received), where=unoccluded > 1e-8)
+        caught = 1 + catcher * (ratio - 1)
+        if transparent:
+            rgb = rgb - received
+            fraction = ratio.mean(axis=-1, keepdims=True)
+            mask = np.clip(mask - catcher * (1 if spec.get("separate_catcher") else fraction), 0, 1)
+    elif transparent and np.any(catcher):
         rgb = rgb * (1 - catcher)
         mask = np.clip(mask - catcher * (1 if spec.get("separate_catcher") else fraction), 0, 1)
     z = p[16, ..., 0:1]
@@ -140,12 +169,12 @@ def develop(folder):
         "Denoising Specular Albedo": p[20],
         "Denoising Roughness": p[18, ..., 2:3] / spp,
         "Denoising Depth": np.where(p[15, ..., 0:1] < 1 - 0.5 / spp, np.finfo(np.float32).max / spp, d_depth),
-        "Shadow Catcher": np.repeat(caught, 3, axis=2),
+        "Shadow Catcher": np.broadcast_to(caught, raw.shape),
     }
     if spec.get("ao_distance", 0) > 0:
         passes["Ambient Occlusion"] = np.repeat(p[15, ..., 2:3], 3, axis=2)
     if any("projection" in row for row in spec["layer_blocks"]):
-        passes["Vector"] = vectors(p[17], p[18, ..., 0], spec["blocks"], spec["layer_blocks"])
+        passes["Vector"] = vectors(p[17], p[18, ..., 0], spec["blocks"], spec["layer_blocks"], folder)
     for k, kind in enumerate(["Diffuse", "Glossy", "Transmission"]):
         color = p[10 + k]
         passes[kind + " Color"] = color
@@ -157,7 +186,7 @@ def develop(folder):
     if depth:
         for i, kind in enumerate(["Object", "Material", "Asset"]):
             matte, headers = crypto(
-                p[21 + i * depth : 21 + (i + 1) * depth],
+                p[base + i * depth : base + (i + 1) * depth],
                 spec["identities"][i],
                 spp,
                 prefix + "Crypto" + kind,

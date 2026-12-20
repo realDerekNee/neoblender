@@ -387,10 +387,17 @@ struct NodeRay {
     float distance=0.f;
     uint transparent=0;
     float4 probe=float4(0,0,0,1);
+    // A placed triangle and a strand cannot use the base mesh's normal frame.
+    uint frame=0;
+    uint placement=0;
+    float3 n=0.f, gn=0.f, point=0.f, tangent=0.f;
+    float2 root=0.f;
+    float4 strand=0.f;
 };
 struct NodePoint {
     NodeRay ray;
     float3 view;
+    float3 localPoint, origin;
     float edge, pixel;
     float3 p, n, ng, wi, du, dv, t, b, axis, local_n;
     float2 uv, window;
@@ -405,6 +412,8 @@ inline NodePoint node_point(thread const Ctx &ctx, uint tri, float u, float v, f
     TexTriG uv = ctx.uvs[tri];
     q.bary = float3(1.f - u - v, u, v);
     q.p = geo.v0.xyz + geo.e1.xyz * u + geo.e2.xyz * v;
+    q.localPoint = q.p;
+    q.origin = g[6].xyz;
     q.wi = wi;
     float3 view=q.p-ctx.P->eye.xyz;
     q.view=float3(dot(view,ctx.P->right.xyz),dot(view,ctx.P->up.xyz),dot(view,ctx.P->fwd.xyz));
@@ -443,7 +452,8 @@ constant float NODE_STEP_SIZE = .0005f;
 inline float3 node_coordinate(thread const NodePoint &q, device const float4 *g, uint mode) {
     float3 delta = mode < 32u ? float3(0) : NODE_STEP_SIZE * (mode < 64u ? q.t : q.b);
     float4 p = float4(q.p + delta, 1.);
-    float3 local = float3(dot(g[0], p), dot(g[1], p), dot(g[2], p));
+    float4 objectPoint=float4(q.localPoint + delta,1.f);
+    float3 local = float3(dot(g[0], objectPoint), dot(g[1], objectPoint), dot(g[2], objectPoint));
     switch (mode % 32u) {
     case 0:
         return (local - g[3].xyz) * g[4].xyz + select(float3(0), float3(.5f), g[4].xyz == 0.f);
@@ -469,7 +479,7 @@ inline float3 node_coordinate(thread const NodePoint &q, device const float4 *g,
     case 9:
         return reflect(-q.wi, q.n);
     case 10:
-        return g[6].xyz;
+        return q.origin;
     case 11:
         return g[5].xyz;
     case 12:
@@ -479,7 +489,7 @@ inline float3 node_coordinate(thread const NodePoint &q, device const float4 *g,
     case 14:
         return float3(g[7].x);
     case 15:
-        return float3(g[7].y);
+        return float3(q.ray.placement ? to_unit(hash_u32(q.ray.placement)) : g[7].y);
     case 17:
         return float3(q.window,0.f);
     default:
@@ -592,11 +602,21 @@ __attribute__((always_inline)) inline void node_op(device const float4 *g,thread
             val = float3(mode == 2u ? 1.f - pow(mu, exponent) : fresnel_dielectric(mu, q.back ? 1.f / eta : eta).x);
             break;
         }
+        case 40:
+            val = mode == 4u ? safe_normalize(q.wi-dot(q.wi,q.t)*q.t) : float3(mode == 0u ? float(q.ray.frame == 2u) :
+                  mode == 5u ? q.ray.strand.w : q.ray.strand[mode-1u]);
+            break;
+        case 42: // Planar arrays of input fields. Each plane follows triangle corner order.
         case 12: {
             device const float4 *values = g + uint(g[11].z);
-            uint3 ix = min(q.attributes, uint3(uint(g[11].w) - 1u));
+            uint count = uint(g[11].w);
+            if (code == 42u) {
+                count /= (mode >> 4u) + 1u;
+                values += count * (mode & 15u);
+            }
+            uint3 ix = min(q.attributes, uint3(count - 1u));
             float4 attr = values[ix.x] * q.bary.x + values[ix.y] * q.bary.y + values[ix.z] * q.bary.z;
-            val = mode == 3u ? float3(attr.w) : mode >= 2u ? float3(avg3(attr.xyz)) : attr.xyz;
+            val = code == 42u ? attr.xyz : mode == 3u ? float3(attr.w) : mode >= 2u ? float3(avg3(attr.xyz)) : attr.xyz;
             break;
         }
         case 13: {
@@ -732,6 +752,16 @@ __attribute__((always_inline)) inline void node_op(device const float4 *g,thread
             break;
         }
         case 23:
+            if (mode & 2u) {
+                // The 1-, 2- and 3-component procedural hashes share a final
+                // mixer. Adjust all three starting words for the key length.
+                uint x=as_type<uint>(a.x);
+                val=float3(hash_uint3(x-8u,0u-8u,0u-8u),
+                           hash_uint3(x-4u,as_type<uint>(1.f)-4u,0u-4u),
+                           hash_uint3(x-4u,as_type<uint>(2.f)-4u,0u-4u))/4294967295.f;
+                if (!(mode & 1u)) val=val.xxx;
+                break;
+            }
             val = node_hash(a);
             if (!mode)
                 val = val.xxx;
@@ -837,7 +867,7 @@ device const float4 *node_eval(device const float4 *g, thread const NodePoint &q
     device const float4 *op = g + 12;
     for (uint i = 0; i < uint(g[11].x); i++) {
         uint len=uint(op[0].z);
-        node_op(g,q,r,i,uint(op[0].x),uint(op[0].y),len,uint4(op[1]),uint4(op[2]),uint2(op[3].xy),op+4);
+        node_op(g,q,r,uint(op[0].w),uint(op[0].x),uint(op[0].y),len,uint4(op[1]),uint4(op[2]),uint2(op[3].xy),op+4);
         op+=4+len;
     }
     return op;
@@ -912,12 +942,33 @@ inline void node_ggx(thread const Lobe &l, float3 h, float3 wi, float3 wo, threa
 #define NODE_F(id) NODE_REF(id).x
 #define NODE_RGB(id) NODE_REF(id).xyz
 
+inline void hit_frame(thread const Ctx &ctx, thread NodePoint &q, thread const NodeRay &ray) {
+    q.ray = ray;
+    if (!ray.frame) return;
+    q.p = ray.point;
+    if (FC_PLACEMENTS && ray.placement) {
+        device const float4 *m=ctx.film_rows+ray.placement+1u;
+        float4 o=float4(q.origin,1.f);
+        q.origin=float3(dot(m[0],o),dot(m[1],o),dot(m[2],o));
+    }
+    q.back = dot(ray.gn, q.wi) < 0.f;
+    q.ng = q.back ? -ray.gn : ray.gn;
+    q.n = ray.n;
+    make_frame(q.n,q.t,q.b);
+    if (ray.frame == 2u) {
+        q.uv = ray.root;
+        q.t = ray.tangent;
+        q.b = safe_normalize(cross(q.n,q.t));
+        q.local_n = q.n;
+    }
+}
+
 // Shadow transmittance and light samples share exactly the surface register program.
 inline float4 node_radiance_or_pass(thread const Ctx &ctx, uint tri, float u, float v, float3 wi, bool pass, NodeRay rayInfo=NodeRay{}) {
-    device const MatG &m = ctx.mats[ctx.tris[tri].mat];
+    device const MatG &m = ctx.mats[rayInfo.frame == 2u ? ctx.P->curves.y : ctx.tris[tri].mat];
     device const float4 *g = ctx.objinv + uint(m.pscale);
     NodePoint q = node_point(ctx, tri, u, v, wi, g);
-    q.ray=rayInfo;
+    hit_frame(ctx, q, rayInfo);
     float4 reg[64];
     device const float4 *leaf = node_eval(g, q, reg);
     float3 total = 0.f;
@@ -967,9 +1018,10 @@ inline float3 node_oren(float3 color, float sigma, float nv, float nl, float vl)
 inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, float3 wi, float blur, bool want,
                             thread Aov &aov, thread float3 &base, thread float &rough, thread float &ior,
                             thread float3 &n, thread float4 &scatter, thread float3 &profile, NodeRay rayInfo) {
-    device const float4 *g = ctx.objinv + uint(ctx.mats[ctx.tris[tri].mat].pscale);
+    uint slot=rayInfo.frame == 2u ? ctx.P->curves.y : ctx.tris[tri].mat;
+    device const float4 *g = ctx.objinv + uint(ctx.mats[slot].pscale);
     NodePoint q = node_point(ctx, tri, u, v, wi, g);
-    q.ray=rayInfo;
+    hit_frame(ctx, q, rayInfo);
     float4 reg[64];
     device const float4 *leaf = node_eval(g, q, reg);
     Closure cl;
@@ -1000,6 +1052,33 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
             float angle=.5f*PI_F*max(.00001f,rough),fade=.5f*PI_F*saturate(ior);
             float3 axis=multi?reflect(-wi,n):n;
             node_push(cl,aov,want,K_TOON,axis,w*base,w*base,angle,fade,n,0.f,0.f,float3(multi?1.f:0.f));
+            continue;
+        }
+        if(kind==15u){
+            float randomFactor=1.f+2.f*(NODE_F(9)-.5f)*saturate(NODE_F(8));
+            float beta=clamp(rough*randomFactor,.001f,1.f);
+            float radial=NODE_F(5)*randomFactor;
+            float3 extinction=log(max(base,1.e-8f))/fiber_scale(radial);
+            radial=clamp(radial,.001f,1.f);
+            float scale=.62665707f*(radial*(.265f+1.194f*radial)+5.372f*pow(radial,22.f));
+            float primary=fiber_variance(max(.001f,beta*(1.f-saturate(NODE_F(6)))));
+            float4 params=float4(max(blur,scale),max(blur,primary),0.f,1.f);
+            float3 tangent=q.t;
+            // The common fiber basis uses the opposite sign from ribbon v's
+            // offset in the azimuthal scattering formula.
+            float3 side=safe_normalize(cross(tangent,wi))*clamp(dot(q.n,safe_normalize(cross(tangent,wi))),-.9999f,.9999f);
+            node_push(cl,aov,want,K_FIBER,tangent,extinction*extinction,w,
+                      max(blur,fiber_variance(beta)),max(1.0001f,ior),side,params,0.f,w);
+            continue;
+        }
+        if(kind==14u){
+            bool fallback=is_zero(NODE_RGB(2));
+            float3 axis=fallback?(q.ray.frame==2u?q.t:q.b):safe_normalize(NODE_RGB(2));
+            float offset=fallback&&q.ray.frame!=2u?0.f:-NODE_F(5);
+            float3 reflectance=w*base;
+            float azimuth=clamp(NODE_F(4),.001f,1.f)*(multi?-1.f:1.f);
+            node_push(cl,aov,want,K_FIBER,axis,reflectance,reflectance,clamp(rough,.001f,1.f),azimuth,
+                      float3(offset,0,0),0.f,0.f,1.f);
             continue;
         }
         if(kind>=10u) continue;

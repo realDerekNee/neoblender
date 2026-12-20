@@ -8,7 +8,8 @@ import numpy as np
 def motion(scene, layer):
     import bpy
 
-    # Sample only for vector output. Store transforms per object, never per vertex.
+    # Only store vertex snapshots for shape keys and modified meshes. The
+    # camera clip matrix must be sampled at each time, including lens changes.
     frame, sub = scene.frame_current, scene.frame_subframe
     samples = []
     try:
@@ -26,7 +27,20 @@ def motion(scene, layer):
                 scale_y=r.pixel_aspect_y,
             )
             clip = proj @ camera.matrix_world.normalized().inverted()
-            samples.append({o.name: np.array(clip @ o.evaluated_get(dg).matrix_world) for o in layer.objects})
+            sample = {}
+            for obj in layer.objects:
+                o = obj.evaluated_get(dg)
+                matrix = np.array(clip @ o.matrix_world)
+                deform = None
+                if o.type == "MESH" and (obj.data.shape_keys or any(m.show_render for m in obj.modifiers)):
+                    mesh = o.data
+                    xyz = np.empty((len(mesh.vertices), 3), np.float32)
+                    mesh.vertices.foreach_get("co", xyz.ravel())
+                    loops = np.empty(len(mesh.loops), np.int32)
+                    mesh.loops.foreach_get("vertex_index", loops)
+                    deform = xyz, loops
+                sample[obj.name_full] = matrix, deform
+            samples.append(sample)
     finally:
         scene.frame_set(frame, subframe=sub)
     return [samples[2], samples[0], samples[1]]
@@ -70,6 +84,7 @@ class LayerCapture:
             else 0,
             view_layer=layer.name,
             film_transparent=scene.render.film_transparent,
+            transparent_bounces=scene.cycles.transparent_max_bounces,
             volume_bounces=scene.cycles.volume_bounces,
             separate_catcher=layer.cycles.use_pass_shadow_catcher,
             ao_distance=(
@@ -82,7 +97,8 @@ class LayerCapture:
         )
 
     def light(self, o):
-        self.links.append(receivers(o.original.light_linking.receiver_collection))
+        links = o.original.light_linking
+        self.links.append((receivers(links.receiver_collection), receivers(links.blocker_collection)))
 
     def instancer(self, parent):
         """A linked source object need not have a base in the current view layer."""
@@ -129,22 +145,49 @@ class LayerCapture:
             "receiver": name,
             "indices": [original.pass_index, mat.pass_index if mat else 0],
         }
-        if self.transforms and all(name in s for s in self.transforms):
+        if self.transforms and all(original.name_full in s for s in self.transforms):
             inv = np.linalg.inv(matrix.astype(np.float64))
-            record["projection"] = [(s[name] @ inv).tolist() for s in self.transforms]
+            record["projection"] = [(s[original.name_full][0] @ inv).tolist() for s in self.transforms]
         self.metadata.append(record)
+
+    def deformation(self, o, local, corners, selected, folder):
+        record = self.metadata[-1]
+        if "projection" not in record or self.instancer_flags:
+            return
+        tracks = [s[o.original.name_full] for s in self.transforms]
+        if not any(d is not None for _, d in tracks):
+            return
+        if not all(d is not None and d[0].shape == local.shape and np.array_equal(corners, d[1])
+                   for _, d in tracks) or not np.allclose(tracks[0][1][0], local, atol=1e-6):
+            record["motion_limit"] = "evaluated topology changed, rigid projection only"
+            return
+        if all(np.array_equal(d[0], local) for _, d in tracks):
+            return
+        index = len(self.metadata) - 1
+        target = folder / f"deform{index}.npy"
+        shape = (len(selected), 3, 3, 3)
+        stream = np.lib.format.open_memmap(target, mode="w+", dtype="<f4", shape=shape)
+        for axis, (_, (xyz, _)) in enumerate(tracks):
+            stream[:, axis] = xyz[corners[selected]]
+        stream.flush()
+        record.update(deform=index, first_triangle=self.result["triangles"],
+                      projection=[m.tolist() for m, _ in tracks])
 
     def finish(self):
         lights = [link for link, l in zip(self.links, self.result["lights"], strict=True) if l["energy"] > 0]
-        slots = [i for i, link in enumerate(lights) if link]
+        slots = [i for i, link in enumerate(lights) if any(link)]
         if len(slots) > 32:
             raise ValueError("at most 32 independently linked analytic lights")
-        self.result["link_bits"] = [slots.index(i) + 1 if link else 0 for i, link in enumerate(lights)]
+        self.result["link_bits"] = [slots.index(i) + 1 if any(link) else 0 for i, link in enumerate(lights)]
         for record in self.metadata:
             name = record.pop("receiver")
-            record["deny"] = sum(
-                1 << k for k, i in enumerate(slots) if not lights[i][1].get(name, lights[i][0])
-            )
+            for channel, key in enumerate(("deny", "skip_shadow")):
+                mask = 0
+                for bit, i in enumerate(slots):
+                    rule = lights[i][channel]
+                    if rule and not rule[1].get(name, rule[0]):
+                        mask |= 1 << bit
+                record[key] = mask
 
 
 class Instances:

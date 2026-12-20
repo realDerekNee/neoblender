@@ -80,6 +80,8 @@ pub fn layer(
             catcher: flags & 4 != 0,
             camera_only: flags & 8 != 0,
             excluded_lights: serde_json::from_value(row["deny"].clone()).unwrap(),
+            excluded_shadows: row["skip_shadow"].as_u64().unwrap_or(0).try_into().unwrap(),
+            deformation: row["deform"].is_u64(),
         };
         let count = block[1].as_u64().unwrap().div_ceil(65536);
         objects.extend(std::iter::repeat_n(object, count as usize));
@@ -142,6 +144,7 @@ pub fn layer(
             LayerSettings {
                 crypto_depth: spec["crypto_depth"].as_u64().unwrap_or(0) as usize,
                 transparent: spec["film_transparent"] == true,
+                transparent_bounces: spec["transparent_bounces"].as_u64().map(|n| n.try_into().unwrap()),
                 volume_bounces: spec["volume_bounces"].as_u64().unwrap_or(0).min(8) as u32,
                 emissive_fields,
                 assets,
@@ -152,7 +155,7 @@ pub fn layer(
         .unwrap();
     let tmp = out.join("layer.part");
     let mut f = BufWriter::new(fs::File::create(&tmp).unwrap());
-    f.write_all(b"NBF2").unwrap();
+    f.write_all(b"NBF3").unwrap();
     for v in [opts.width, opts.height, opts.samples, film.passes.len() as u32 + 3] {
         f.write_all(&v.to_le_bytes()).unwrap();
     }

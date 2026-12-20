@@ -152,6 +152,10 @@ def ies_profile(n):
 
 
 class Compiler:
+    field_inputs = False
+    strand_inputs = False
+    layer_inputs = False
+
     def __init__(self, out, images):
         self.out, self.images = out, images
         self.ops, self.leaves = [], []
@@ -179,7 +183,8 @@ class Compiler:
         key = (op, mode, tuple(args), tuple(map(tuple, rows)))
         if key in self.emitted:
             return self.emitted[key]
-        require(len(self.ops) < 64, "over 64 registers")
+        limit = 384 if self.strand_inputs or self.layer_inputs else 64
+        require(len(self.ops) < limit, f"over {limit} registers")
         self.emitted[key] = len(self.ops)
         self.ops.append([op, mode, list(args), list(rows)])
         return len(self.ops) - 1
@@ -472,10 +477,21 @@ class Compiler:
             if n.space == "TANGENT":
                 self.needs.add("MikkTSpace")
             return self.emit("normal", [get("Color"), get("Strength")], enum(n.space, "TANGENT WORLD OBJECT"))
+        if self.strand_inputs and t == "HAIR_INFO":
+            return self.emit(
+                "strand",
+                mode=enum(
+                    out.name.replace(" ", ""),
+                    "IsStrand Intercept Length Thickness TangentNormal Random",
+                ),
+            )
         if t == "BUMP":
             require(not shift, "nested bump")
             a = [self.input(n.inputs["Height"], axis) for axis in range(3)]
             return self.emit("bump", [*a, normal(), get("Strength"), get("Distance")], int(n.invert))
+        if (self.layer_inputs or self.strand_inputs) and t == "TEX_WHITE_NOISE" and n.noise_dimensions == "1D":
+            # In 5.3 the 1D node exposes only W, with no Vector socket.
+            return self.emit("white", [get("W")], 2 + int(out.name == "Color"))
         if t.startswith("TEX_"):
             # Some migrated textures have no vector socket (e.g. 1-D inputs).
             # Report them to the material audit instead of aborting every layer.
@@ -597,6 +613,35 @@ class Compiler:
                 require(socket.is_linked, "missing shader branch")
                 self.shader_link(socket, w, depth + 1)
             return
+        if self.strand_inputs and t == "BSDF_HAIR_PRINCIPLED":
+            require(len(self.leaves) < 8 and self.lobes < 8, "excess hair lobes")
+            require(n.model == "CHIANG" and n.parametrization == "COLOR", "unsupported hair model or pigment")
+            require(not n.inputs["Offset"].is_linked and n.inputs["Offset"].default_value == 0, "Chiang tilt")
+            require(not n.inputs["IOR"].is_linked and n.inputs["IOR"].default_value > 1, "Chiang fiber IOR")
+            args = [self.zero] * 28
+            args[0] = weight
+            for slot, name in ((1, "Color"), (3, "Roughness"), (4, "IOR"), (5, "Radial Roughness"),
+                               (6, "Coat"), (8, "Random Roughness")):
+                args[slot] = self.input(n.inputs[name])
+            args[7] = self.one
+            socket = n.inputs["Random"]
+            args[9] = self.input(socket) if socket.is_linked else self.emit("strand", mode=5)
+            self.leaves.append([15, 0, args])
+            self.lobes += 1
+            return
+        if self.strand_inputs and t == "BSDF_HAIR":
+            require(len(self.leaves) < 8 and self.lobes < 8, "excess hair lobes")
+            args = [self.zero] * 28
+            args[0] = weight
+            args[1] = self.input(n.inputs["Color"])
+            args[2] = self.input(n.inputs["Tangent"]) if n.inputs["Tangent"].is_linked else self.zero
+            args[3] = self.input(n.inputs["RoughnessU"])
+            args[4] = self.input(n.inputs["RoughnessV"])
+            args[5] = self.input(n.inputs["Offset"])
+            args[7] = self.one
+            self.leaves.append([14, enum(n.component.upper(), "REFLECTION TRANSMISSION"), args])
+            self.lobes += 1
+            return
         kind = enum(
             t,
             "BSDF_PRINCIPLED BSDF_DIFFUSE BSDF_GLOSSY BSDF_GLASS BSDF_REFRACTION BSDF_TRANSLUCENT BSDF_TRANSPARENT EMISSION BSDF_SHEEN BSDF_TOON HOLDOUT VOLUME_ABSORPTION VOLUME_SCATTER PRINCIPLED_VOLUME",
@@ -629,9 +674,13 @@ class Compiler:
             require(not n.inputs["Thin Wall"].is_linked, "linked thin wall toggle")
             thin = bool(fixed("Thin Wall"))
             if used("Subsurface Weight") or thin:
-                require(thin or not depth, "mixed subsurface")
+                require(thin or not depth or self.field_inputs, "mixed subsurface")
                 method = n.subsurface_method
-                mode = 4 if thin else 1 + enum(method, "RANDOM_WALK_LEGACY RANDOM_WALK RANDOM_WALK_SKIN")
+                if self.field_inputs and not thin and method == "BURLEY":
+                    self.issues.append("Burley radius transferred to isotropic random walk")
+                    mode = 1
+                else:
+                    mode = 4 if thin else 1 + enum(method, "RANDOM_WALK_LEGACY RANDOM_WALK RANDOM_WALK_SKIN")
                 scatter = self.emit(
                     "scatter", [val("Subsurface Radius"), val("Subsurface Scale"), val("Subsurface Weight")]
                 )

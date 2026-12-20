@@ -34,7 +34,9 @@ start = time.perf_counter()
 dependencies = sorted(set(bpy.utils.blend_paths(absolute=True, packed=False)))
 load_ms = (time.time_ns() - int(os.environ["NB_BENCH_LAUNCH_NS"])) / 1.0e6
 materials = Materials()
+materials.layer_inputs = layer is not None
 height_queue = []
+surface_queue = []
 emission_queue = []
 blocks, lights, profiles, notes = [], [], [], []
 result = dict(
@@ -133,7 +135,14 @@ def lamp(o, m):
     falloff_smooth = 0.0
     smooth = False
     if em:
-        rgb = [a * b for a, b in zip(rgb, color(em.inputs[0]), strict=True)]
+        tint = None
+        if layer_capture:
+            from emissive_fields import static_color
+
+            tint = static_color(em.inputs[0])
+            if tint is None and source(em.inputs[0]).type != "BLACKBODY":
+                notes.append([o.name, "dynamic emitter tint unsupported"])
+        rgb = [a * b for a, b in zip(rgb, tint if tint is not None else color(em.inputs[0]), strict=True)]
         v = source(em.inputs[1])
         if not v:
             power *= em.inputs[1].default_value
@@ -176,16 +185,17 @@ def lamp(o, m):
     else:
         sx = l.size * m.col[0].xyz.length
         sy = (l.size_y if l.shape in ("RECTANGLE", "ELLIPSE") else l.size) * m.col[1].xyz.length
-        if l.shape in ("DISK", "ELLIPSE"):
+        if not layer_capture and l.shape in ("DISK", "ELLIPSE"):
             sx *= math.sqrt(math.pi / 4)
             sy *= math.sqrt(math.pi / 4)
             notes.append([o.name, "disk as equal-area rectangle"])
         k.update(position=list(p), target=list(p + d), size=[sx, sy])
     if layer_capture:
         layer_capture.light(o)
-    profiles.append(
-        dict(axis=list(m.col[0].xyz.normalized()), reach=reach, smooth=smooth, falloff_smooth=falloff_smooth)
-    )
+    profile = dict(axis=list(m.col[0].xyz.normalized()), reach=reach, smooth=smooth, falloff_smooth=falloff_smooth)
+    if layer_capture and l.type == "AREA":
+        profile.update(ellipse=l.shape in ("DISK", "ELLIPSE"), spread=l.spread)
+    profiles.append(profile)
     lights.append(dict(id=str(len(lights)) + o.name, kind=k, energy=power, color=rgb))
 
 
@@ -268,6 +278,8 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
             mat = layer_capture.layer.material_override or mat
             layer_capture.block(o, mat, matrix)
         selected = ix if len(slots) == 1 else ix[ids == slot]
+        if layer_capture and layer_capture.transforms:
+            layer_capture.deformation(o, local, corners, selected, out)
         corners3 = np.take(v, selected, axis=0)
         plane = gradient_coords(mat, local) if len(tri) <= 16 else None
         if plane is not None:
@@ -307,6 +319,14 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
                     reason = "geometry displacement unsupported: " + str(exc)
                     materials.audit[key]["approximations"].append(reason)
                     raise RuntimeError(f"{key} requires actual geometry: {reason}") from exc
+        if (layer_capture and mat and mat.node_tree and materials.audit[key].get("path") == "fallback"
+                and materials.table[key].get("alpha", 1.0) == 1.0
+                and "GROUP" in materials.audit[key].get("nodes", ())):
+            import layer_fields
+
+            key = layer_fields.queue(
+                surface_queue, materials, key, o, mat, mesh, local, normals, corners, selected, matrix, data
+            )
         if "node_graph" in materials.table[key]:
             name = materials.table[key]["node_graph"].get("uv_name")
             if name:
@@ -408,6 +428,10 @@ class Capture(bpy.types.RenderEngine):
             from contextlib import nullcontext
 
             use_instances = layer_capture and job.get("instances", True)
+            if layer_capture:
+                from layer_strands import Strands
+
+                strands = Strands()
             with (
                 stream as f,
                 (out / "overlay.bin").open("wb") as attributes,
@@ -418,6 +442,9 @@ class Capture(bpy.types.RenderEngine):
 
                     pooled = Instances(result, placements)
                 for i in dg.object_instances:
+                    # An emitter can hide its own mesh but still render PATH hair.
+                    if layer_capture and i.show_particles and not i.is_instance and i.object.particle_systems:
+                        strands.capture(i.object, out, result, materials, sc.cycles_curves.shape)
                     if not i.show_self:
                         continue
                     o, m = i.object, i.matrix_world
@@ -468,6 +495,8 @@ class Capture(bpy.types.RenderEngine):
                         notes.append([o.name, "unsupported " + o.type])
                 if use_instances:
                     pooled.finish()
+                if layer_capture:
+                    strands.finish(out)
             print("MESH_EXPORT_SECONDS", time.perf_counter() - self_clock)
             self.end_result(self.begin_result(0, 0, 1, 1))
         except Exception:
@@ -561,6 +590,11 @@ if "error" in result or not result["triangles"]:
     raise RuntimeError(result.get("error", "empty capture"))
 if layer_capture:
     layer_capture.finish()
+    if surface_queue:
+        import layer_fields
+
+        layer_fields.finish(out, materials, surface_queue)
+        surface_queue.clear()
     if emission_queue:
         import emissive_fields
 

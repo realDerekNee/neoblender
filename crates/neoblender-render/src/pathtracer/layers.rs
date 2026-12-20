@@ -13,6 +13,8 @@ pub struct LayerObject {
     pub catcher: bool,
     pub camera_only: bool,
     pub excluded_lights: u32,
+    pub excluded_shadows: u32,
+    pub deformation: bool,
 }
 
 /// Optional film features. A zero distance disables the AO visibility ray.
@@ -20,6 +22,7 @@ pub struct LayerObject {
 pub struct LayerSettings {
     pub crypto_depth: usize,
     pub transparent: bool,
+    pub transparent_bounces: Option<u32>,
     pub ao_distance: f32,
     /// Additional homogeneous medium events after the first sampled point.
     pub volume_bounces: u32,
@@ -51,7 +54,7 @@ pub struct LayerFilm {
     pub passes: Vec<Vec<[f32; 3]>>,
 }
 
-pub(crate) const BASE_PLANES: usize = 21;
+pub(crate) const BASE_PLANES: usize = 23;
 
 impl crate::lightmix::GroupPlan {
     pub(crate) fn film(objects: &[LayerObject], links: &[u32], settings: &LayerSettings) -> Result<Self, String> {
@@ -67,8 +70,12 @@ impl crate::lightmix::GroupPlan {
         if crypto_depth > 16 || links.iter().any(|&v| v > 32) {
             return Err("film depth or light link index out of range".into());
         }
+        let budget = settings.transparent_bounces.unwrap_or(8);
+        if budget > 1024 {
+            return Err("transparent bounce budget out of range".into());
+        }
         let mut rows = vec![[
-            transparent as u8 as f32,
+            (1 + budget) as f32 * if transparent { 1. } else { -1. },
             ao_distance,
             0.,
             settings.volume_bounces.min(8) as f32,
@@ -81,13 +88,20 @@ impl crate::lightmix::GroupPlan {
             let flags = o.holdout as u32
                 | ((o.indirect_only as u32) << 1)
                 | ((o.catcher as u32) << 2)
-                | ((o.camera_only as u32) << 3);
+                | ((o.camera_only as u32) << 3)
+                | ((o.deformation as u32) << 4);
             rows.push([a, b, c, flags as f32]);
             rows.push([
                 (o.excluded_lights & 65535) as f32,
                 (o.excluded_lights >> 16) as f32,
                 o.indices[0] as f32,
                 o.indices[1] as f32,
+            ]);
+            rows.push([
+                (o.excluded_shadows & 65535) as f32,
+                (o.excluded_shadows >> 16) as f32,
+                0.,
+                0.,
             ]);
         }
         if !settings.emissive_fields.is_empty() {
@@ -237,11 +251,11 @@ mod tests {
         };
         let build = |s: &LayerSettings| crate::lightmix::GroupPlan::film(&[o], &[], s);
         let p = build(&settings).unwrap();
-        assert_eq!(p.film_rows[0][3], 50.);
+        assert_eq!(p.film_rows[0][3], 66.);
         assert_eq!(p.film_rows[1][3], 8.);
-        assert_eq!(p.film_rows[3][0], 1.);
-        assert_eq!(p.film_rows[4], [1., 0.5, 0.25, 9.]);
-        assert_eq!(p.film_rows[13], [0., 1., 2., 3.]);
+        assert_eq!(p.film_rows[4][0], 1.);
+        assert_eq!(p.film_rows[5], [1., 0.5, 0.25, 9.]);
+        assert_eq!(p.film_rows[14], [0., 1., 2., 3.]);
         settings.emissive_fields[0].side = 3;
         assert!(build(&settings).is_err());
         settings.emissive_fields[0].side = 2;
@@ -265,8 +279,8 @@ mod tests {
             ..Default::default()
         };
         let p = crate::lightmix::GroupPlan::film(&[o], &[0, 32], &settings).unwrap();
-        assert_eq!(p.names.len(), 39);
-        assert_eq!(p.film_rows[0], [1., 2., 0., 8.]);
+        assert_eq!(p.names.len(), 41);
+        assert_eq!(p.film_rows[0], [9., 2., 0., 8.]);
         assert_eq!(p.film_rows[1][3], 5.);
         assert_eq!(p.film_rows[2], [1., 32768., 0., 0.]);
         assert!(crate::lightmix::GroupPlan::film(&[o], &[33], &settings).is_err());

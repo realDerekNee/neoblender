@@ -49,8 +49,9 @@ class LayerVisibility(unittest.TestCase):
             use_pass_ambient_occlusion=False,
             cycles=Obj(use_pass_shadow_catcher=False),
         )
-        scene = Obj(render=Obj(film_transparent=True), cycles=Obj(volume_bounces=0))
+        scene = Obj(render=Obj(film_transparent=True), cycles=Obj(volume_bounces=0, transparent_max_bounces=128))
         capture = LayerCapture(scene, layer, {}, None)
+        self.assertEqual(capture.result["transparent_bounces"], 128)
         for parent in (base(3, True), base(4, matte=True), None, base(3, True)):
             capture.instancer(parent)
             capture.block(base(1), None, None)

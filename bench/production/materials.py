@@ -204,6 +204,8 @@ def replace_output(nt, original, value):
 
 
 class Materials:
+    layer_inputs = False
+
     def __init__(self):
         self.table = {}
         self.tiles = []
@@ -346,6 +348,7 @@ class Materials:
                 self.audit[key]["path"] = "fixed"
             else:
                 compiler = node_graph.Compiler(out, self.node_images)
+                compiler.layer_inputs = self.layer_inputs
                 try:
                     self.table[key] = compiler.compile(n, mat)
                     path = "nodes" if "node_graph" in self.table[key] else "compiled-fixed"
@@ -872,8 +875,21 @@ def world(w):
         and (not bg.inputs[0].is_linked or source(bg.inputs[0]).type in ("RGB", "BLACKBODY"))
     ):
         return dict(bg_color=color(bg.inputs[0]), strength=bg.inputs[1].default_value, **camera)
-    panorama(w, "world.hdr", 1024)
-    return dict(hdri_path=str(out / "world.hdr"), strength=1.0, bg_color=[0.0] * 3)
+    if camera:
+        # Panorama rays are camera rays. Disconnect the camera-only fork on
+        # a temporary world or we will use the backdrop to light the model.
+        lighting = w.copy()
+        try:
+            tree = lighting.node_tree
+            mix = active(tree, "OUTPUT_WORLD")
+            tree.links.remove(mix.inputs[0].links[0])
+            mix.inputs[0].default_value = 0.0
+            panorama(lighting, "world.hdr", 1024)
+        finally:
+            bpy.data.worlds.remove(lighting)
+    else:
+        panorama(w, "world.hdr", 1024)
+    return dict(hdri_path=str(out / "world.hdr"), strength=1.0, bg_color=[0.0] * 3, **camera)
 
 
 def panorama(w, filename, width):

@@ -128,10 +128,32 @@ impl Program {
         let ops = list(&graph["ops"])?;
         let leaves = list(&graph["leaves"])?;
         if (graph["version"] != 1 && graph["version"] != 2)
-            || !(1..=64).contains(&ops.len())
+            || !(1..=384).contains(&ops.len())
             || !(1..=8).contains(&leaves.len())
         {
             return Err("invalid node program size or version".into());
+        }
+        // The VM has 64 registers, not a 64-instruction lifetime limit.
+        // A closure is consumed after the last instruction, so its inputs
+        // must remain live across every subsequent branch.
+        let mut slots: Vec<usize> = (0..ops.len()).collect();
+        if ops.len() > 64 {
+            let mut last = slots.clone();
+            for (i, op) in ops.iter().enumerate() {
+                for r in list(&op[2])? {
+                    last[index(r, i)?] = i;
+                }
+            }
+            for leaf in leaves {
+                for r in list(&leaf[2])? {
+                    last[index(r, ops.len())?] = ops.len();
+                }
+            }
+            let mut free_at = [0; 64];
+            for (i, slot) in slots.iter_mut().enumerate() {
+                *slot = free_at.iter().position(|t| *t <= i).ok_or("more than 64 live node registers")?;
+                free_at[*slot] = last[i] + 1;
+            }
         }
         let instance: [Row; 11] = serde_json::from_value(desc["node_instance"].clone()).map_err(|e| e.to_string())?;
         let mut rows = instance.to_vec();
@@ -179,6 +201,8 @@ impl Program {
                 Some("occlusion") => (37, 3),
                 Some("gabor") => (38, 5),
                 Some("ies") => (39, 2),
+                Some("strand") => (40, 0),
+                Some("corner_field") => (42, 0),
                 _ => return Err("unknown node operation".into()),
             };
             let packed = op[0] == "image8";
@@ -194,13 +218,21 @@ impl Program {
                 10 => (2..=64).contains(&payload) && payload % 2 == 0,
                 _ => payload == 0,
             };
-            if (i == 0 && code != 0) || !valid || (code == 7 && mode > 3) || (code == 12 && !desc["node_attr"].is_u64())
+            if (i == 0 && code != 0)
+                || !valid
+                || (code == 7 && mode > 3)
+                || (matches!(code, 12 | 42) && !desc["node_attr"].is_u64())
+                || (code == 40 && mode > 5)
+                || (code == 42 && mode % 16 > mode / 16)
             {
                 return Err("invalid node payload".into());
             }
             let mut inputs = [[0.; 4]; 3];
             refs(&op[2], n, i, &mut inputs)?;
-            rows.push([code as f32, mode as f32, payload as f32, 0.]);
+            for value in inputs.iter_mut().flatten() {
+                *value = slots[*value as usize] as f32;
+            }
+            rows.push([code as f32, mode as f32, payload as f32, slots[i] as f32]);
             rows.extend(inputs);
             if code == 15 {
                 let image = &op[3][0];
@@ -216,7 +248,7 @@ impl Program {
                 rows.push(serde_json::from_value::<Row>(row.clone()).map_err(|e| e.to_string())?);
             }
         }
-        if leaves.iter().any(|l| l[0].as_u64().is_some_and(|v| v >= 11))
+        if leaves.iter().any(|l| l[0].as_u64().is_some_and(|v| (11..=13).contains(&v)))
             && (leaves.len() != 1
                 || desc["node_transparent"] != true
                 || ops.iter().any(|op| {
@@ -226,7 +258,7 @@ impl Program {
             return Err("a medium must be the only closure on a null boundary".into());
         }
         for leaf in leaves {
-            let kind = index(&leaf[0], 14)?;
+            let kind = index(&leaf[0], 16)?;
             let multi = index(&leaf[1], 2)?;
             rows.push([kind as f32, multi as f32, 0., 0.]);
             let mut inputs = [[0.; 4]; 7];
@@ -236,6 +268,9 @@ impl Program {
                 ops.len(),
                 &mut inputs,
             )?;
+            for value in inputs.iter_mut().flatten() {
+                *value = slots[*value as usize] as f32;
+            }
             rows.extend(inputs);
         }
 
@@ -256,6 +291,14 @@ impl Program {
         if desc["node_attr"].is_u64() {
             let id = index(&desc["node_attr"], 16384)?;
             let offset = asset(root, format!("attr{id}.rgba"), None, false, &mut rows)?;
+            let size = rows.len() - offset;
+            let mut fields = None;
+            for op in ops.iter().filter(|op| op[0] == "corner_field") {
+                let count = 1 + index(&op[1], 256)? / 16;
+                if size == 0 || size % (3 * count) != 0 || fields.replace(count).is_some_and(|n| n != count) {
+                    return Err("invalid corner field stride".into());
+                }
+            }
             if rows.len() >= 1 << 24 {
                 return Err("oversized attribute buffer".into());
             }
@@ -268,7 +311,7 @@ impl Program {
         Ok(Self {
             rows,
             transparent: desc["node_transparent"] == true,
-            medium: leaves.iter().any(|l| l[0].as_u64().is_some_and(|v| v >= 11)),
+            medium: leaves.iter().any(|l| l[0].as_u64().is_some_and(|v| (11..=13).contains(&v))),
             queries: ops.iter().any(|op| op[0] == "occlusion"),
         })
     }
@@ -396,7 +439,25 @@ mod tests {
             d["node_graph"]["ops"][1] = bad;
             assert!(load(&d).is_err());
         }
-        d["node_graph"]["ops"] = json!(vec![json!(["constant", 0, [], [[0, 0, 0, 0]]]); 65]);
+        d["node_graph"]["ops"] = json!(vec![json!(["constant", 0, [], [[0, 0, 0, 0]]]); 385]);
+        assert!(load(&d).is_err());
+    }
+
+    #[test]
+    fn node_registers_keep_live_leaf_inputs_and_reject_exhaustion() {
+        let ops = vec![json!(["constant", 0, [], [[0, 0, 0, 0]]]); 85];
+        let mut d = json!({"node_instance":vec![[0.;4];11],"node_graph":{"version":1,
+            "ops":ops, "leaves":[[1,0,vec![0;26]],[1,0,vec![84;26]]]}});
+        let load = |x: &Value| Program::read(Path::new("."), x, &mut Atlas::default());
+        let p = load(&d).unwrap();
+        assert_eq!(p.rows[12 + 5*84][3], 1.);
+        assert_eq!(p.rows[12 + 5*85 + 1][0], 0.);
+        assert_eq!(p.rows[12 + 5*85 + 9][0], 1.);
+        d["node_graph"]["leaves"] = json!((0..3).map(|j|
+            json!([1,0,(26*j..26*j+26).collect::<Vec<_>>()])
+        ).collect::<Vec<_>>());
+        assert_eq!(load(&d).err().as_deref(), Some("more than 64 live node registers"));
+        d["node_graph"]["ops"][2] = json!(["scalar", 0, [999], []]);
         assert!(load(&d).is_err());
     }
 }

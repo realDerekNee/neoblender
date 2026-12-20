@@ -82,7 +82,7 @@ def identifier(n, o):
     return None
 
 
-def leaves(node):
+def leaves(node, feeds=None):
     found = set()
     seen = set()
 
@@ -112,12 +112,12 @@ def leaves(node):
                 if i.enabled:
                     walk(i, groups)
 
-    for i in list(node.inputs)[:3]:
-        walk(i, ())
+    for i, path in feeds if feeds is not None else [(s, ()) for s in list(node.inputs)[:3]]:
+        walk(i, path)
     return sorted(found)
 
 
-def geometry_field(mat, fields, strength=None):
+def geometry_field(mat, fields, strength=None, feeds=None):
     tree = bpy.data.node_groups.new("Displacement capture", "GeometryNodeTree")
     nodes = tree.nodes
     tree.interface.new_socket(name="Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
@@ -146,6 +146,10 @@ def geometry_field(mat, fields, strength=None):
                     value = np.mean(value[:3])
                 elif src.type == "VALUE" and dst.type in ("VECTOR", "RGBA"):
                     value = (value,) * 3 + ((1.0,) if dst.type == "RGBA" else ())
+                elif src.type == "VECTOR" and dst.type == "RGBA":
+                    value = tuple(value[:3]) + (1.0,)
+                elif src.type == "RGBA" and dst.type == "VECTOR":
+                    value = tuple(value[:3])
                 dst.default_value = value
             return
         o = src.links[0].from_socket
@@ -182,6 +186,21 @@ def geometry_field(mat, fields, strength=None):
             tree.links.new(x.outputs[0], dst)
             return
         key = (groups, n)
+        if n.type == "TEX_IMAGE":
+            require(n.image and n.projection == "FLAT" and n.inputs[0].is_linked, "field texture projection")
+            if key not in memo:
+                x = nodes.new("GeometryNodeImageTexture")
+                memo[key] = x
+                x.inputs["Image"].default_value = n.image
+                x.interpolation, x.extension = n.interpolation, n.extension
+                wire(n.inputs[0], x.inputs["Vector"], groups)
+            tree.links.new(memo[key].outputs[index], dst)
+            return
+        if n.type == "RGB":
+            x = nodes.new("FunctionNodeInputColor")
+            x.color = o.default_value[:len(x.color)]
+            tree.links.new(x.outputs[0], dst)
+            return
         if key not in memo:
             require(n.bl_idname.startswith("ShaderNode"), "invalid field operator")
             x = nodes.new(
@@ -230,6 +249,18 @@ def geometry_field(mat, fields, strength=None):
                     wire(s, x.inputs[i], groups)
         tree.links.new(memo[key].outputs[index], dst)
 
+    if feeds is not None:
+        for index, (src, path) in enumerate(feeds):
+            if index:
+                new = nodes.new("GeometryNodeStoreNamedAttribute")
+                new.domain = "POINT"
+                tree.links.new(store.outputs["Geometry"], new.inputs["Geometry"])
+                tree.links.new(new.outputs["Geometry"], end.inputs[0])
+                store = new
+            store.data_type = "FLOAT" if src.type == "VALUE" else "FLOAT_VECTOR"
+            store.inputs["Name"].default_value = f"nb_input_{index}"
+            wire(src, store.inputs["Value"], path)
+        return tree
     if strength is not None:
         wire(strength, store.inputs["Value"])
         return tree
@@ -247,12 +278,12 @@ def geometry_field(mat, fields, strength=None):
     return tree
 
 
-def snapshot(obj, material, mesh, local, normals, corners, selected, matrix, data):
+def snapshot(obj, material, mesh, local, normals, corners, selected, matrix, data, feeds=None):
     """Detach loop-domain inputs before Blender frees the render dependency graph."""
     loops, remap = np.unique(selected, return_inverse=True)
     verts = corners[loops]
     arrays = {}
-    for index, key in enumerate(leaves(root(material))):
+    for key in leaves(None if feeds is not None else root(material), feeds):
         cat, name, channel = key
         if cat == "pos":
             v = local[verts]
@@ -294,7 +325,7 @@ def snapshot(obj, material, mesh, local, normals, corners, selected, matrix, dat
     return arrays, normals[loops], matrix[:3, :3].copy(), remap.reshape(selected.shape), corners[selected]
 
 
-def evaluate(scene, mat, sample, cache):
+def evaluate(scene, mat, sample, cache, feeds=None):
     arrays, normals, matrix, remap, indices = sample
     count = len(normals)
     mesh = bpy.data.meshes.new("Field samples")
@@ -313,12 +344,24 @@ def evaluate(scene, mat, sample, cache):
     scene.collection.objects.link(obj)
     try:
         if mat not in cache:
-            cache[mat] = geometry_field(mat, fields)
+            cache[mat] = geometry_field(mat, fields, feeds=feeds)
         mod = obj.modifiers.new("Evaluate", "NODES")
         mod.node_group = cache[mat]
         dg = bpy.context.evaluated_depsgraph_get()
         dg.update()
-        result = obj.evaluated_get(dg).data.attributes.get("nb_displacement")
+        attrs = obj.evaluated_get(dg).data.attributes
+        if feeds is not None:
+            values = np.ones((len(feeds), count, 4), np.float32)
+            for i, (socket, path) in enumerate(feeds):
+                a = attrs.get(f"nb_input_{i}")
+                require(a and len(a.data) == count, "missing shader input field")
+                scalar = socket.type == "VALUE"
+                data = np.empty((count, 1 if scalar else 3), np.float32)
+                a.data.foreach_get("value" if scalar else "vector", data.ravel())
+                values[i, :, :3] = data
+            require(np.isfinite(values).all(), "non-finite shader field")
+            return values[:, remap]
+        result = attrs.get("nb_displacement")
         require(result and len(result.data) == count, "missing displacement field")
         height = np.empty(count, np.float32)
         result.data.foreach_get("value", height)

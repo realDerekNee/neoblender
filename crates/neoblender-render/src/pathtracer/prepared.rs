@@ -16,6 +16,10 @@ pub struct AreaProfile {
     pub smootherstep: bool,
     /// Constant Smooth input to Light Falloff -> Quadratic, in distance squared.
     pub falloff_smooth: f32,
+    /// Elliptical support inside the rectangular sampling domain.
+    pub ellipse: bool,
+    /// Full beam angle in radians. None is a Lambertian emitter.
+    pub spread: Option<f32>,
 }
 
 /// Optional scattering models on an evaluated mesh. Names must
@@ -106,6 +110,7 @@ impl<'a> PreparedMetalStill<'a> {
                 || profile.reach < 0.
                 || !profile.falloff_smooth.is_finite()
                 || profile.falloff_smooth < 0.
+                || profile.spread.is_some_and(|v| !v.is_finite() || !(0.0..=std::f32::consts::PI).contains(&v))
             {
                 return Err("invalid lamp range".into());
             }
@@ -132,6 +137,11 @@ impl<'a> PreparedMetalStill<'a> {
                     profile.reach
                 },
                 profile.falloff_smooth,
+                match profile.spread {
+                    Some(v) if v < std::f32::consts::PI => 0.5 * v.max(0.001),
+                    _ => 0.,
+                },
+                u32::from(profile.ellipse) as f32,
             ]);
         }
         if !clip_start.is_finite() || clip_start < 0. {
@@ -289,14 +299,8 @@ impl<'a> PreparedMetalStill<'a> {
         {
             return Err("invalid curve geometry".into());
         }
-        if self.ctx.tris.is_empty()
-            || self
-                .ctx
-                .mats
-                .iter()
-                .any(|m| m.transparency > 0. || m.maps.as_ref().is_some_and(|a| a.has_alpha()))
-        {
-            return Err("curves require an opaque triangle scene".into());
+        if self.ctx.tris.is_empty() {
+            return Err("curves require a triangle scene".into());
         }
         let m = self.scene.materials.get(name).ok_or("missing curve material")?.clone();
         if m.alpha != 1.
