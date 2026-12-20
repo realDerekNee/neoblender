@@ -664,32 +664,22 @@ done
 
 从第 90 轮画面选定暗区后，先用第 84、94 轮未滤波裁片、90 轮成片及 95 轮两线程 CPU 输出定位停采偏差。其后在 `8fcfb771` 冻结 [Metal 计划](../../reports/renderer-core/round96/PLAN.md)，保留新的 1877、7937、16381 三颗种子。第 96 轮以 `ref48` 为主选，不因成绩更换角色。只延长首表面玻璃路径的开关在默认设置下关闭。显式设 `NB_RENDER_CORE=1 NB_CORE_CHECK_EARLY=1 NB_ADAPTIVE_MIN=4 NB_CORE_GLASS_MIN=48` 后，水平投影带先保留到 8。此后首次相交记录过透射材质的像素和一圈邻居保留到 48。96 为额外对照，两个下限都受请求采样上限约束。
 
-先按上节生成第 94 轮的源码副本、参考图和输入。第 96 轮构建使用内核提交 7fd4ca87。请在该版本的独立目录里构建 Metal 单元测试程序，复制 Cargo 输出的测试文件到 `target/single/v96/metal_budget_tests`。将计划原文放入新证据目录的 `round96/PLAN.md`。仅对尚未执行的目录运行前两组命令。R6 原生验收、两项掩码测试、Cycles 和 Neo 的成片计时共用一次队列。发生设备恢复时整批计时作废并停用该配置。
+**第 96 轮遇到设备恢复，整批计时撤销，GPU 入口已禁用。** 7fd4ca87 的 R6 原生验收、两项 Metal 掩码测试与三颗 Cycles 参考都在此之前完整写出。第七个 Neo 任务缺少完成回执，连同已写出的浮点图一并排除。只复查前六个完整任务的图像，不计算任何倍数，不输出使用配置。
+
+以下命令只读既有渲染结果。需要第 90、94、95、96 轮的原始图和对应的本地编译产物。第 95 轮的两线程实验程序为 `trace_sparse_cpu.py`。第 96 轮的物理数据按原脚本的 `--score` 模式读取，由于两项空间误差超标，预期退出码为 1。该命令不能替代速度测试的成功回执。
 
 ```sh
-"$PY" bench/core/trace_sparse_cpu.py "$OUT"
 "$PY" bench/core/trace_sparse_report.py "$OUT" 95
-
-bash bench/core/build_products.sh "$OUT" 7fd4ca87 v96
-cargo test --target-dir target/core-s96 --release -p neoblender-render --lib --no-run
-# 复制上一步生成的单元测试程序后执行
-"$PY" bench/core/trace_gate.py "$OUT" build 7fd4ca87 --r6
-"$PY" bench/core/trace_sparse.py "$OUT" run 96 --r6
-
-# 以下为离线复算，需要原始线性图、日志和对应可执行文件
-"$PY" bench/core/trace_frontier.py "$OUT" 96
-"$PY" bench/core/trace_budget_report.py "$OUT" 96
-"$PY" bench/core/trace_receipts.py "$OUT" 96
-"$PY" bench/core/trace_frozen.py "$OUT" 96
 "$PY" bench/core/trace_sparse_report.py "$OUT" 96
 "$PY" bench/core/trace_sparse_regions.py "$OUT"
+"$PY" .audit/tools-r6/bench/physics/accept.py --out "$OUT/physics-r6/7fd4ca87ea36" --score
 ```
 
-区域复算会重现第 90 轮四块既有裁片的均值和误差，并额外写出各渲染器内部三种种子配对的差异。该项用两张图的平均平方能量作为分母，单独列示，不从验收误差中扣除。所有区域只供诊断，不参与内核采样分配。
+区域复算会重现第 90 轮四块既有裁片的均值和误差。第 96 轮另列 Cycles 三种种子配对的差异，采用两张图的平均平方能量作为分母，不从验收误差中扣除。所有区域只供诊断，不参与内核采样分配。
 
 ### 只用仓库中的报告复算
 
-不装渲染器或第三方包也可以用 Python 3.10+ 在仓库根目录复算第 90 与 96 轮的每个价格点。仅检查仓库里的时间和误差统计，不调用设备。
+不装渲染器或第三方包也可以用 Python 3.10+ 在仓库根目录复算第 90 轮的七项计时、第 96 轮的作废状态与六对浮点裁片。全程不调用 GPU。
 
 ```sh
 python3 bench/core/trace_portable.py reports/renderer-core/round90 reports/renderer-core/round96
@@ -697,4 +687,4 @@ python3 bench/core/trace_portable.py reports/renderer-core/round90 reports/rende
 
 `moments.json` 每组按实拍种子列出四项线性累积量，依次为整图 Neo RGB 总和、Cycles RGB 总和、两图差的平方和、Cycles 的平方和。另有 `pair`，先逐像素平均前两颗种子，再累加同样四项。脚本用它们复算能量、NRMSE 与通过状态，再从两边每次的实际耗时复算倍数。第 96 轮还从 `patches.zip` 直接重算暗区，条目为 69 行、59 列、RGB 交错、小端 float32，按原始画面顺序存放。
 
-全幅累积量无法还原像素。要从原片重建这些文件，在原始数据目录完成上面的完整复验后执行 `"$PY" bench/core/trace_portable.py --extract "$OUT/round90" "$OUT/round96"`。这一步需要 NumPy 和原始浮点图。
+第 90 轮的全幅累积量无法还原像素。要从原片重建这些文件，在原始数据目录完成上面的完整复验后执行 `"$PY" bench/core/trace_portable.py --extract "$OUT/round90"`。这一步需要 NumPy 和原始浮点图。

@@ -76,9 +76,9 @@ def measure(d, row, seeds, records):
 
 
 def report(root, n):
-    assert n in (88, 90, 93, 96)
+    assert n in (88, 90, 93)
     d = root / f"round{n}"
-    cycle = d / "cycles" if n in (90, 96) else root / "round70/cycles"
+    cycle = d / "cycles" if n == 90 else root / "round70/cycles"
     assert 0 < load(d / "lease.json")["seconds"] < 600
     rows = read(d / "speed.csv")
     seeds = read(d / "seed.csv")

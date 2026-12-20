@@ -171,6 +171,8 @@ def stages(dest, j, batch, spec):
 
 
 def assess(root, n):
+    if n == 96:
+        raise ValueError("Discarded batch. Use trace_sparse_report.py offline.")
     audit = (
         Path(".audit/tools-r6/bench/physics").resolve() if n >= 88 else tm.timed.AUDIT
     )
@@ -180,16 +182,9 @@ def assess(root, n):
     assert Path(a.__file__).resolve().parent == audit.resolve()
 
     d = root / f"round{n}"
-    cy = d / "cycles" if n in (90, 96) else root / "round70/cycles"
-    if n == 96:
-        import trace_sparse as sparse
-
-        ids = sparse.SEEDS
-        spec = sparse.reference(root)
-        assert (cy / "cycles128.py").read_text() == pm.blender_script()
-    else:
-        ids = seed_set(79) if n == 90 else pm.seeds
-        spec = reference(root, 79) if n == 90 else ta.config(root)
+    ids = seed_set(79) if n == 90 else pm.seeds
+    cy = d / "cycles" if n == 90 else root / "round70/cycles"
+    spec = reference(root, 79) if n == 90 else ta.config(root)
     records = ta.tc.verify(cy, spec)
     assert (
         0
@@ -200,8 +195,6 @@ def assess(root, n):
     batch = load(d / "batch.json")
     if n == 83:
         from trace_products import plan
-    elif n == 96:
-        from trace_sparse import plan
     elif n == 93:
         from trace_guarded import plan
     elif n == 90:
@@ -300,8 +293,7 @@ def assess(root, n):
             )
     save(d / "seed.csv", seeds)
     save(d / "speed.csv", rows)
-    if n != 96:
-        plot(root, n, rows)
+    plot(root, n, rows)
     return rows
 
 

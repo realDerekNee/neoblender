@@ -1,4 +1,4 @@
-"""Replay the R90/R96 price gates from exported evidence with plain Python 3.10+.
+"""Replay the R90 price gates and R96 image diagnostics from exported evidence with plain Python 3.10+.
 
 The report archives contain scalar image sums, not whole frames. Use --extract only
 in the original raw data directory after the native audit. This extra check does
@@ -13,7 +13,7 @@ import struct
 import sys
 from pathlib import Path
 from statistics import median
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZipFile
 
 SEEDS = {90: (1013, 2027, 4051), 96: (1877, 7937, 16381)}
 SHAPE = (720, 1280, 3)
@@ -35,10 +35,10 @@ def sums(x, y):
 def extract(d, n):
     import numpy as np
 
+    assert n == 90
     seeds = SEEDS[n]
     known = {(key(r), int(r["seed"])): r["hash"] for r in rows(d, "seed.csv")}
     info = {}
-    crops = {}
     for row in rows(d, "speed.csv"):
         scene = row["scene"]
         name = key(row)
@@ -58,18 +58,9 @@ def extract(d, n):
             }
             a.append(x)
             b.append(y)
-            if n == 96:
-                for mode, film in [(row["mode"], x), ("cy", y)]:
-                    crops[mode + suffix + ".f32"] = (
-                        film[393:462, 619:678].astype("<f4").tobytes()
-                    )
         sm["pair"] = sums((a[0] + a[1]) / 2, (b[0] + b[1]) / 2)
         info[name] = sm
     (d / "moments.json").write_text(json.dumps(info, indent=2, allow_nan=False) + "\n")
-    if crops:
-        with ZipFile(d / "patches.zip", "w", ZIP_DEFLATED, compresslevel=4) as f:
-            for k, buf in sorted(crops.items()):
-                f.writestr(k, buf)
 
 
 def close(a, b):
@@ -90,7 +81,45 @@ def patches(d):
     with ZipFile(d / "patches.zip") as f:
         assert f.testzip() is None
         records = rows(d, "window.csv")
-        assert len(records) == 15
+        assert len(records) == 6 and all(
+            r["timing_eligible"] == "False" for r in records
+        )
+        assert len(f.namelist()) == 9 and all(
+            f"cy_{s}.f32" in f.namelist() for s in SEEDS[96]
+        )
+        assert not any(
+            (d / k).exists() for k in ("speed.csv", "profile.json", "lease.json")
+        )
+        with ZipFile(d / "evidence.zip") as z:
+            assert z.testzip() is None and "lease.json" not in z.namelist()
+            for k in (
+                "window.csv",
+                "discard.json",
+                "recheck.csv",
+                "counters.csv",
+                "PLAN.md",
+            ):
+                assert z.read(k) == (d / k).read_bytes()
+            incident = json.loads(z.read("discard.json"))
+            assert (
+                incident["timing_eligible"] is False
+                and incident["status"] == "discarded"
+            )
+            base = "perfume_glass/" + incident["job"] + "/"
+            assert base + "actual.json" not in z.namelist()
+            assert b"kIOGPUCommandBufferCallbackErrorInnocentVictim" in z.read(
+                base + "gpu.log"
+            )
+            for row in records:
+                completed = (
+                    "perfume_glass/" + row["mode"] + "_" + row["seed"] + "/actual.json"
+                )
+                v = json.loads(z.read(completed))
+                assert (
+                    v["linear_hash"] == row["hash"]
+                    and not any(v["limits"])
+                    and not v["drift"]
+                )
         for row in records:
             suffix = "_" + row["seed"]
             x, y = pixels(row["mode"] + suffix), pixels("cy" + suffix)
@@ -109,13 +138,16 @@ def patches(d):
 
 
 def replay(d, n):
+    if n == 96:
+        patches(d)
+        print("96 discarded. Six completed patch pairs checked. No timing.")
+        return
+    assert n == 90
     seeds = SEEDS[n]
     info = json.loads((d / "moments.json").read_bytes())
     rec = {(key(r), int(r["seed"])): r for r in rows(d, "seed.csv")}
     table = rows(d, "speed.csv")
-    assert len(info) == len(table) == (7 if n == 90 else 5) and len(rec) == 3 * len(
-        table
-    )
+    assert len(info) == len(table) == 7 and len(rec) == 3 * len(table)
     with ZipFile(d / "evidence.zip") as f:
         assert not f.testzip()
         for name in [
@@ -207,11 +239,11 @@ def replay(d, n):
                 round(median(left), 2),
                 f"{float(row['speed']):.2f}x" if ok else "failed",
             )
-    if n == 96:
-        patches(d)
 
 
 if __name__ == "__main__":
+    if not sys.argv[1:] or sys.argv[1:] == ["--extract"]:
+        raise SystemExit("usage: trace_portable.py [--extract] round90 [round96]")
     if not __debug__:
         raise RuntimeError("Run without -O")
     for folder in sys.argv[1:]:

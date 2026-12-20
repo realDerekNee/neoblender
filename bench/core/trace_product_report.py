@@ -67,10 +67,7 @@ def measure(dest, record):
 
 def qualify(a, spec, sc, left, right, stats, profile="physics"):
     ids = tuple(s["seed"] for s in stats)
-    if ids not in (seed_set(75), seed_set(79)):
-        from trace_sparse import SEEDS
-
-        assert ids == SEEDS
+    assert ids in (seed_set(75), seed_set(79))
     third = stats[-1]
     if ids == pm.seeds:
         assert tuple(a.SEEDS) == ids[:2]

@@ -1,17 +1,23 @@
 """Independent coverage check inside the fixed amber patch. Never re-rank on this result."""
 
 import json
+import subprocess
 import sys
 from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import numpy as np
 import product_metal as pm
+import trace_adaptive as ta
+import trace_sparse as sparse
 from paired_pacing import save
 from physics_r2_report import FG, GOLD, MINT, SOFT, canvas, read
 from product_linear import image, load, tile
 from trace_closeup import stat
+from trace_frontier import stages
+from trace_panels import counters
 from trace_products import seed_set
-from trace_sparse import ARMS, SC, SEEDS, SNAPSHOT
+from trace_sparse import SC, SEEDS, SNAPSHOT
 from trace_sparse_cpu import WINDOW
 from trace_split_report import cy, decode, neo
 
@@ -32,13 +38,11 @@ def coverage(x):
 
 
 def frames(root, n):
-    assert n in (90, 96)
+    assert n == 90
     d = root / f"round{n}"
-    seeds = seed_set(79) if n == 90 else SEEDS
+    seeds = seed_set(79)
     films = read(d / "seed.csv")
     table = [v for v in read(d / "speed.csv") if v["scene"] == SC]
-    if n == 96:
-        assert {r["mode"] for r in table} == {m for m, _, _, _ in ARMS}
     cases = {}
     for s in seeds:
         cases[s, "cy"] = image(d / f"cycles/{SC}_{s}.f32", 1280, 720)
@@ -194,120 +198,100 @@ def initial(root):
             )
 
 
-def final(root):
+def inspect_discard(root):
     d = root / "round96"
-    cases, entries, cross = frames(root, 96)
-    save(d / "window.csv", entries)
-    save(d / "cross.csv", cross)
-    data = {(r["mode"], r["seed"]): r for r in entries}
-    rows = {r["mode"]: r for r in read(d / "speed.csv")}
-    board, _, txt = canvas(1700, 1410)
-    txt(36, 53, "香水暗区    /    只延长命中玻璃的采样", 38, FG, True)
-    txt(1664, 53, "Mac mini    ·    Metal    ·    独立三种子", 24, MINT, False, "rm")
-    for i, label in enumerate(
-        [
-            "Cycles    /    128 上限",
-            "基线    /    8 样本",
-            "主选    /    48 样本",
-            "对照    /    96 样本",
-        ]
-    ):
-        txt(33 + i * 413, 122, label, 25, FG, True)
-    for i, s in enumerate(SEEDS):
-        for j, m in enumerate(("cy", "ref8", "ref48", "ref96")):
-            x = 33 + j * 413
-            y = 159 + i * 366
-            a = cases[s, m]
-            board.paste(tile(a[372:480, 544:736], 392, 221), (x, y))
-            vals = coverage(a[WINDOW])
-            txt(
-                x,
-                y + 256,
-                f"暗区 {vals['mean']:.4f}    ·    近黑 {vals['near_black_pct']:.1f}%",
-                22,
-                FG,
-                True,
-            )
-            if m == "cy":
-                txt(x, y + 299, f"种子 {s}", 22, SOFT)
-            else:
-                r = data[m, s]
-                txt(
-                    x,
-                    y + 299,
-                    f"局部 {r['linear_pct']:.1f}%    ·    整帧 {float(r['whole_pct']):.3f}%",
-                    21,
-                    MINT if float(r["whole_pct"]) <= 6 else GOLD,
-                )
-    txt(
-        36,
-        1281,
-        "后三列的样本数为玻璃区域下限，均为 96 上限、光泽 12。暗区按同一 59 × 69 像素统计。所有百分误差为线性 NRMSE。",
-        22,
-        SOFT,
+    assert not any(
+        (d / x).exists() for x in ["lease.json", "speed.csv", "profile.json"]
     )
-    txt(
-        36,
-        1344,
-        "取同一曝光与坐标。近黑按单像素 RGB 均值小于 0.0001 统计。局部误差与整帧过线分开报告。",
-        22,
-        SOFT,
+    assert (d / "PLAN.md").read_bytes() == subprocess.check_output(
+        ["git", "show", "8fcfb771:reports/renderer-core/round96/PLAN.md"]
     )
-    board.save(d / "compare.png")
-    out = []
-    for mode, r in rows.items():
-        v = [data[mode, s] for s in SEEDS]
-        improves = all(
-            x["linear_pct"] < data["ref8", x["seed"]]["linear_pct"]
-            and x["near_black_pct"] <= 2
-            for x in v
-        )
-        pairs = [q for q in cross if q["mode"] == mode]
-        item = {
-            "mode": mode,
-            "frame_pass": r["qualified"],
-            "improved": improves,
-            "local_pass": all(x["local_within"] for x in v),
-            "cross_pass": sum(t["within"] for t in pairs),
-            "cross_worst_pct": max(t["linear_pct"] for t in pairs),
-            "near_black_max": max(x["near_black_pct"] for x in v),
-            "local_worst_pct": max(x["linear_pct"] for x in v),
-            "bias_max_pct": max(abs(x["energy_pct"]) for x in v),
-            "mean_local": np.mean([x["mean"] for x in v]),
-            "mean_cy": np.mean([x["cy_mean"] for x in v]),
-            "ms": r["ms"],
-            "speed": r["speed"],
-        }
-        out.append(item)
-        print(mode, item)
-    save(d / "checks.csv", out)
-    main = next(t for t in out if t["mode"] == "ref48")
-    row = rows["ref48"]
-    settings = load(d / SC / f"ref48_{SEEDS[0]}" / "plan.json")
-    flags = {
-        k: v
-        for k, v in settings["flags"].items()
-        if (k.startswith("NB_") or k == "RAYON_NUM_THREADS")
-        and k not in {"NB_DEBUG", "NB_OIDN_DEBUG"}
+    batch = load(d / "batch.json")
+    assert batch == sparse.plan(96)
+    spec = sparse.reference(root)
+    assert (d / "cycles/cycles128.py").read_text() == pm.blender_script()
+    ta.tc.verify(d / "cycles", spec)
+    fail = batch["jobs"][6]
+    assert fail["mode"] == "product48_7937"
+    failed = d / SC / fail["mode"]
+    log = (failed / "gpu.log").read_text()
+    assert not (failed / "actual.json").exists()
+    assert log.count("ray limits traversal=0 shadow=0 bounce=0") == 3
+    assert (
+        "Metal trace command 207 failed" in log
+        and "kIOGPUCommandBufferCallbackErrorInnocentVictim" in log
+    )
+    assert "wf spp 88..96 lanes 89282 rows 60+5" in log
+    assert all(not (d / SC / j["mode"]).exists() for j in batch["jobs"][7:])
+    assert len(counters(d)) == 6
+    incident = {
+        "status": "discarded",
+        "timing_eligible": False,
+        "device_recovery": True,
+        "reported_by_driver": "kIOGPUCommandBufferCallbackErrorInnocentVictim",
+        "job": fail["mode"],
+        "frame": 4,
+        "revision": SNAPSHOT,
+        "jobs_completed": 6,
+        "jobs_planned": len(batch["jobs"]),
+        "command": 207,
+        "spp_half_open": [88, 96],
+        "active": 89282,
+        "row_start": 60,
+        "rows": 5,
+        "retried": False,
     }
-    if row["speed"] and main["improved"]:
-        spec = {
-            "revision": SNAPSHOT,
-            "scene": SC,
-            "scene_sha256": settings["input"],
-            "opt_in": True,
-            "spp": 96,
-            "glossy": 12,
-            "denoise": True,
-            "width": 1280,
-            "height": 720,
-            "environment": flags,
-            "seeds": list(SEEDS),
-            "frame_pass": True,
-            "local_pass": main["local_pass"],
-        }
-        (d / "profile.json").write_text(json.dumps(spec, indent=2) + "\n")
-    panel, _, caption = canvas(2640, 934)
+    (d / "discard.json").write_text(json.dumps(incident, indent=2) + "\n")
+    cases = {(s, "cy"): image(d / f"cycles/{SC}_{s}.f32", 1280, 720) for s in SEEDS}
+    rows = []
+    for job in batch["jobs"][:6]:
+        path = d / SC / job["mode"]
+        rec = stages(path, job, batch, spec)
+        assert rec["same_schedule"] and not rec["drift"]
+        seed = job["seed"]
+        mode = job["mode"].rsplit("_", 1)[0]
+        film = cases[seed, mode] = image(path / "linear.f32", 1280, 720)
+        target = cases[seed, "cy"]
+        a, b = film.astype(float), target.astype(float)
+        w, z = a[WINDOW], b[WINDOW]
+        delta, err = stat(w, z)
+        bias, raw = stat(a, b)
+        rows.append(
+            {
+                "mode": mode,
+                "seed": seed,
+                "glossy": rec["glossy"],
+                "cap": job["spp"],
+                "avg_spp": rec["avg_spp"],
+                "max_command_ms": rec["max_ms"],
+                "whole_energy_pct": bias,
+                "whole_pct": raw,
+                **coverage(w),
+                "cy_mean": z.mean(),
+                "cy_near_black_pct": coverage(z)["near_black_pct"],
+                "energy_pct": delta,
+                "linear_pct": err,
+                "squared_share_pct": 100
+                * np.square(w - z).sum()
+                / np.square(a - b).sum(),
+                "timing_eligible": False,
+                "hash": rec["hash"],
+            }
+        )
+    save(d / "window.csv", rows)
+    with ZipFile(d / "patches.zip", "w", ZIP_DEFLATED, compresslevel=4) as z:
+        for (s, m), v in sorted(cases.items()):
+            z.writestr(f"{m}_{s}.f32", v[WINDOW].astype("<f4").tobytes())
+    return cases, rows
+
+
+def discard(root):
+    d = root / "round96"
+    cases, rows = inspect_discard(root)
+    s = SEEDS[0]
+    chosen = {v["mode"]: v for v in rows if v["seed"] == s}
+    assert len(chosen) == 5
+    panel, _, text = canvas(2640, 938)
     for j, (label, m) in enumerate(
         [
             ("Cycles Metal    /    128 上限", "cy"),
@@ -315,33 +299,86 @@ def final(root):
         ]
     ):
         x = 32 + 1296 * j
-        caption(x, 52, label, 34, FG, True)
-        panel.paste(tile(cases[SEEDS[-1], m], 1280, 720), (x, 102))
-    caption(
+        text(x, 52, label, 34, FG, True)
+        panel.paste(tile(cases[s, m], 1280, 720), (x, 102))
+    text(
         32,
-        871,
-        f"种子 {SEEDS[-1]}    ·    每侧原尺寸 1280 × 720    ·    光泽反弹上限 12    ·    同一显示变换",
-        26,
+        872,
+        "种子 1877    ·    每侧原尺寸 1280 × 720    ·    光泽上限 12    ·    同一显示变换",
+        28,
         SOFT,
     )
-    r = data["ref48", SEEDS[-1]]
-    caption(
-        2604,
-        871,
-        f"本张整帧线性 {float(r['whole_pct']):.3f}%    ·    暗区线性 {r['linear_pct']:.2f}%",
-        25,
-        FG,
-        True,
-        "rm",
-    )
+    text(2604, 872, "仅供图像诊断    /    设备恢复，整批计时作废", 27, GOLD, True, "rm")
     panel.save(d / "perfume.png")
+    board, _, txt = canvas(1708, 1204)
+    txt(34, 55, "香水暗区    /    只延长玻璃区域的采样", 38, FG, True)
+    txt(1670, 55, "仅一颗种子完成全部对照    ·    不计时", 24, GOLD, True, "rm")
+    for j, (m, label) in enumerate(
+        [
+            ("cy", "Cycles    /    128 上限"),
+            ("ref8", "基线    /    下限 8"),
+            ("ref48", "主选    /    下限 48"),
+            ("ref96", "对照    /    下限 96"),
+        ]
+    ):
+        x = 34 + j * 415
+        txt(x, 133, label, 26, FG, True)
+        v = cases[s, m]
+        board.paste(tile(v[248:608, 512:768], 384, 540), (x, 174))
+        board.paste(tile(v[372:480, 544:736], 384, 216), (x, 730))
+        stats = coverage(v[WINDOW])
+        txt(
+            x,
+            989,
+            f"暗区 {stats['mean']:.4f}    ·    近黑 {stats['near_black_pct']:.1f}%",
+            22,
+            FG,
+            True,
+        )
+        if m == "cy":
+            txt(x, 1035, "种子 1877    ·    光泽深度 12", 21, SOFT)
+        else:
+            r = chosen[m]
+            txt(
+                x,
+                1035,
+                f"局部 {r['linear_pct']:.1f}%    ·    整帧 {r['whole_pct']:.3f}%",
+                21,
+                SOFT,
+            )
+    txt(
+        34,
+        1103,
+        "下排放大两倍。近黑按 59 × 69 像素内的单像素 RGB 均值低于 0.0001 计算。局部与整帧误差均为线性 NRMSE。",
+        22,
+        SOFT,
+    )
+    txt(
+        34,
+        1160,
+        "后三列均为 96 上限，其余参数相同。第二颗种子遇到设备恢复，不能据此判断三种子是否过线。",
+        22,
+        GOLD,
+    )
+    board.save(d / "compare.png")
+    for r in rows:
+        print(
+            r["seed"],
+            r["mode"],
+            *(
+                round(r[k], 5)
+                for k in (
+                    "avg_spp",
+                    "mean",
+                    "cy_mean",
+                    "near_black_pct",
+                    "linear_pct",
+                    "whole_pct",
+                )
+            ),
+        )
 
 
 if __name__ == "__main__":
     root = Path(sys.argv[1]).resolve()
-    if sys.argv[2] == "95":
-        initial(root)
-    elif sys.argv[2] == "96":
-        final(root)
-    else:
-        raise ValueError(sys.argv[2])
+    {"95": initial, "96": discard}[sys.argv[2]](root)
