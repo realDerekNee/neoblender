@@ -200,6 +200,13 @@ Quality correspondence is based on a single frame per clip against each
 renderer's own high-spp image. Report the measured PSNR differences alongside
 the ratio, independently of the per-frame still acceptance tests.
 
+After collecting `runs.csv` (scene, run, seconds, chosen_median), the selected
+JSON/MP4 pairs and review images, run
+`python3 -B "$B/movie_times.py" "$O" "$D" "$F"`. This verifies the stream
+metadata, chunk charges and chosen median before writing `movie-times.csv`.
+To use a complete clean repeat in `$O/cycles/repeat`, append `--repeat detail`
+or list the other repeated scene names. The original measurements remain intact.
+
 ## Per-frame acceptance
 
 The reference below is a separate, raw 256 spp image for **every** time step,
