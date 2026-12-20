@@ -396,6 +396,7 @@ struct NodePoint {
     float2 uv;
     float3 bary;
     uint3 attributes;
+    float particle;
     bool back;
 };
 inline NodePoint node_point(thread const Ctx &ctx, uint tri, float u, float v, float3 wi, device const float4 *g) {
@@ -418,6 +419,7 @@ inline NodePoint node_point(thread const Ctx &ctx, uint tri, float u, float v, f
     q.n = length(sn) > 1.e-7f ? normalize(sn) * (q.back ? -1.f : 1.f) : q.ng;
     q.local_n = safe_normalize(float3(dot(g[8].xyz, q.n), dot(g[9].xyz, q.n), dot(g[10].xyz, q.n)));
     q.uv = q.bary.x * uv.a.xy + u * uv.b.xy + v * uv.c.xy;
+    q.particle = uv.a.w;
     q.attributes = uint3(max(float3(uv.a.z, uv.b.z, uv.c.z), 0.f));
     float2 e = uv.b.xy - uv.a.xy, f = uv.c.xy - uv.a.xy;
     float det = e.x * f.y - e.y * f.x;
@@ -475,6 +477,10 @@ inline float3 node_coordinate(thread const NodePoint &q, device const float4 *g,
         return float3(g[7].x);
     case 15:
         return float3(g[7].y);
+    case 17:
+        return float3(float(hash_components(uint(q.particle),0u,0u,2u))*(1.f/4294967295.f));
+    case 18:
+        return float3(q.particle);
     default:
         return q.local_n;
     }
@@ -588,6 +594,11 @@ __attribute__((always_inline)) inline void node_op(device const float4 *g,thread
         case 12: {
             device const float4 *values = g + uint(g[11].z);
             uint3 ix = min(q.attributes, uint3(uint(g[11].w) - 1u));
+            if (mode == 5u) {
+                uint representative = uint(values[ix.x].x);
+                val = float3(float(hash_components(representative,0u,0u,1u))*(1.f/4294967295.f));
+                break;
+            }
             float4 attr = values[ix.x] * q.bary.x + values[ix.y] * q.bary.y + values[ix.z] * q.bary.z;
             val = mode == 3u ? float3(attr.w) : mode >= 2u ? float3(avg3(attr.xyz)) : attr.xyz;
             break;
@@ -886,18 +897,91 @@ inline float3 node_vndf(float3 wi, float2 width, float2 u) {
     float2 xy = v.xy + sqrt(max(0.f, 1.f - z * z)) * float2(cos(phi), sin(phi));
     return safe_normalize(float3(xy * width, max(1.e-7f, v.z + z)));
 }
-inline void node_ggx(thread const Lobe &l, float3 h, float3 wi, float3 wo, thread float &d, thread float &li,
+// Smith-Beckmann, as in Cycles closure/bsdf_microfacet.h. Sample
+// projected slopes in the stretched frame by inverting the visible CDF.
+// W. Jakob, An Improved Visible Normal Sampling Routine for the Beckmann
+// Distribution. Inverse erf polynomial from M. Giles (2010).
+inline float node_inv_erf(float x) {
+    x=clamp(x,-.99999994f,.99999994f);
+    float w=-log((1.f-x)*(1.f+x));
+    float p;
+    if (w<5.f) {
+        w-=2.5f;
+        p=2.81022636e-08f;
+        p=3.43273939e-07f+p*w;
+        p=-3.5233877e-06f+p*w;
+        p=-4.39150654e-06f+p*w;
+        p=.00021858087f+p*w;
+        p=-.00125372503f+p*w;
+        p=-.00417768164f+p*w;
+        p=.246640727f+p*w;
+        p=1.50140941f+p*w;
+    } else {
+        w=sqrt(w)-3.f;
+        p=-.000200214257f;
+        p=.000100950558f+p*w;
+        p=.00134934322f+p*w;
+        p=-.00367342844f+p*w;
+        p=.00573950773f+p*w;
+        p=-.0076224613f+p*w;
+        p=.00943887047f+p*w;
+        p=1.00167406f+p*w;
+        p=2.83297682f+p*w;
+    }
+    return p*x;
+}
+inline float3 node_beckmann(float3 wi, float2 width, float2 u) {
+    float3 v=safe_normalize(float3(wi.xy*width,wi.z));
+    float2 slope;
+    if (v.z>.99999f) {
+        float phi=TAU_F*u.y;
+        slope=sqrt(-log(max(u.x,1.e-10f)))*float2(cos(phi),sin(phi));
+    } else {
+        float s=length(v.xy), cot=v.z/s, e=exp(-cot*cot);
+        float t=1.f/(1.f+.3275911f*cot);
+        float upper=1.f-e*t*(.254829592f+t*(-.284496736f+t*(1.421413741f+t*(-1.453152027f+1.061405429f*t))));
+        // Multiply the CDF by cot to avoid infinities at grazing incidence.
+        float k=.564189584f, target=u.x*(cot*(1.f+upper)+k*e);
+        float rhs=u.x*(cot*(1.f+upper)+k*(1.f-upper*upper));
+        float lo=-1.f, hi=upper;
+        float x=(rhs-cot-k)/(.5f*cot+sqrt(max(0.f,.25f*cot*cot+k*(cot+k-rhs))));
+        for(uint j=0;j<4u;j++) {
+            float a=node_inv_erf(x);
+            float r=cot*(1.f+x)+k*exp(-a*a)-target;
+            if (abs(r)<1.e-6f) break;
+            if (r>0.f) hi=x; else lo=x;
+            float next=x-r/max(1.e-8f,cot-a);
+            x=next>lo && next<hi ? next : .5f*(hi+lo);
+        }
+        float2 dir=v.xy/s;
+        slope=dir*node_inv_erf(x)+float2(-dir.y,dir.x)*node_inv_erf(2.f*u.y-1.f);
+    }
+    return safe_normalize(float3(-width*slope,1.f));
+}
+inline float node_beckmann_lambda(float t2) {
+    if (t2<.39f) return 0.f;
+    float a=rsqrt(t2);
+    return max(0.f,(1.f+a*(.396f*a-1.259f))/(a*(3.535f+2.181f*a)));
+}
+inline void node_microfacet(thread const Lobe &l, float3 h, float3 wi, float3 wo, thread float &d, thread float &li,
                      thread float &lo) {
-    if (l.axis.w <= 0.f)
+    if (l.axis.w == 0.f)
         return;
     float3 t = l.axis.xyz, b = cross(l.n, t);
-    float2 width = max(float2(l.alpha, l.axis.w), float2(1.e-5f));
+    float2 width = max(float2(l.alpha, abs(l.axis.w)), float2(1.e-5f));
     float3 m = to_local(h, t, b, l.n);
     float2 slope = m.xy / width;
     float a = dot(slope, slope) + m.z * m.z;
     d = INV_PI_F / (width.x * width.y * a * a);
     float3 i = to_local(wi, t, b, l.n), o = to_local(wo, t, b, l.n);
     float2 ix = i.xy * width, ox = o.xy * width;
+    if (l.axis.w<0.f) {
+        float z2=max(m.z*m.z,1.e-12f);
+        d=INV_PI_F*exp(-dot(slope,slope)/z2)/(width.x*width.y*z2*z2);
+        li=node_beckmann_lambda(dot(ix,ix)/max(i.z*i.z,1.e-15f));
+        lo=node_beckmann_lambda(dot(ox,ox)/max(o.z*o.z,1.e-15f));
+        return;
+    }
     li = .5f * (sqrt(1.f + dot(ix, ix) / max(i.z * i.z, 1.e-15f)) - 1.f);
     lo = .5f * (sqrt(1.f + dot(ox, ox) / max(o.z * o.z, 1.e-15f)) - 1.f);
 }
@@ -974,7 +1058,7 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
     device const float *tab = ctx.tab;
     for (uint i = 0; i < uint(g[11].y); i++, leaf += 8) {
         uint kind = uint(leaf[0].x);
-        bool multi = leaf[0].y > 0.f;
+        bool multi = leaf[0].y == 1.f;
         float3 w = float3(NODE_F(0) * saturate(NODE_F(7)));
         if (kind == 6u || maxc(w) <= 0.f)
             continue;
@@ -983,6 +1067,10 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
         ior = max(NODE_F(4), 1.e-5f);
         n = is_zero(NODE_RGB(2)) ? q.n : safe_normalize(NODE_RGB(2));
         if(kind==8u){
+            if (multi) {
+                node_push(cl,aov,want,K_VELVET,n,w*base,w*base,max(.01f,rough),0.f,0.f,0.f,0.f,1.f);
+                continue;
+            }
             float3 ltc=sheen_ltc(tab,dot(n,wi),rough);
             if(ltc.x>1.e-5f && ltc.z>1.e-5f){
                 float3 sw=w*base*ltc.z;
@@ -1053,6 +1141,16 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
                 ax = max(blur, alpha / aspect);
                 axis = float4(t * cos(phi) + cross(sn, t) * sin(phi), max(blur, alpha * aspect));
             }
+        }
+        // A negative secondary width tags Beckmann. Reuse the same
+        // orthonormal frame for sampling the VNDF and evaluating D and G.
+        if (leaf[0].y == 2.f && ax > 1.414214e-5f) {
+            if (axis.w <= 0.f) {
+                float3 t, b;
+                make_frame(sn,t,b);
+                axis = float4(t,ax);
+            }
+            axis.w = -axis.w;
         }
         float2 film = float2(NODE_F(21), NODE_F(22));
         float3 spec = max(NODE_RGB(17), 0.f);

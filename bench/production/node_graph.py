@@ -204,7 +204,7 @@ class Compiler:
 
     def coord(self, name, shift=0):
         self.needs.add(name)
-        names = "Generated Object UV Position Normal TrueNormal Incoming Backfacing Tangent Reflection Location Color Alpha Index Material Random ObjectNormal"
+        names = "Generated Object UV Position Normal TrueNormal Incoming Backfacing Tangent Reflection Location Color Alpha Index Material Random ObjectNormal ParticleRandom ParticleIndex"
         return self.emit("coord", mode=enum(name, names) + 32 * shift)
 
     def image(self, n, uv, alpha):
@@ -391,7 +391,13 @@ class Compiler:
             if n.uv_map:
                 self.uv_names.add(n.uv_map)
             return self.coord("UV", shift)
+        if t == "PARTICLE_INFO" and out.name in ("Random", "Index"):
+            return self.coord("Particle" + out.name)
         if t == "NEW_GEOMETRY":
+            if out.name.replace(" ", "") == "RandomPerIsland":
+                require(self.attribute in (None, "__ISLAND__"), "multiple attributes")
+                self.attribute = "__ISLAND__"
+                return self.emit("attribute", mode=5)
             if out.name == "Pointiness":
                 require(self.attribute in (None, "__POINTINESS__"), "multiple attributes")
                 self.attribute = "__POINTINESS__"
@@ -617,7 +623,8 @@ class Compiler:
 
         if kind in (0, 2, 3, 4):
             require(
-                n.distribution in ("GGX", "MULTI_GGX") or (kind == 4 and not used("Roughness")),
+                n.distribution in ("GGX", "MULTI_GGX")
+                or (kind in (2, 3, 4) and n.distribution == "BECKMANN"),
                 "non-GGX microfacet",
             )
         scatter, settings = self.zero, self.zero
@@ -696,11 +703,15 @@ class Compiler:
             settings,
         ]
         multi = int(getattr(n, "distribution", None) == "MULTI_GGX")
+        if kind in (2, 3, 4) and n.distribution == "BECKMANN":
+            # Keep the distribution even at zero roughness. Cycles can
+            # broaden it after a diffuse bounce via Filter Glossy.
+            multi = 2
         if kind == 9:
             args[3:5] = [val("Size"), val("Smooth")]
             multi = int(n.component == "GLOSSY")
         if kind == 8:
-            require(getattr(n, "distribution", "MICROFIBER") == "MICROFIBER", "non-microfiber sheen")
+            multi = enum(getattr(n, "distribution", "MICROFIBER"), "MICROFIBER ASHIKHMIN")
         if kind >= 11:
             require(not depth and not used("Blackbody Intensity"), "mixed volume or blackbody volume")
             require(not any(i.is_linked for i in n.inputs), "heterogeneous volume")
@@ -795,17 +806,23 @@ class Compiler:
                 and not disp.inputs["Midlevel"].is_linked
                 and not disp.inputs["Scale"].is_linked
                 and mat.displacement_method in ("BUMP", "BOTH")
-                and len(self.leaves) == 1,
+                and all(kind < 11 for kind, _, _ in self.leaves),
                 "unsupported material displacement",
             )
-            args = self.leaves[0][2]
+            # The material-output bump belongs to the surface as a whole.
+            # Share height probes across all closures in a Mix/Add tree.
+            # BOTH still displaces actual vertices in displacement.py.
             heights = [self.input(disp.inputs["Height"], shift) for shift in range(3)]
-            normal = args[2] if args[2] != self.zero else self.coord("Normal")
-            args[2] = self.emit(
-                "bump",
-                [*heights, normal, self.one, self.input(disp.inputs["Scale"])],
-                2 if disp.space == "OBJECT" else 0,
-            )
+            scale = self.input(disp.inputs["Scale"])
+            for kind, _, args in self.leaves:
+                if kind in (6, 7):
+                    continue
+                normal = args[2] if args[2] != self.zero else self.coord("Normal")
+                args[2] = self.emit(
+                    "bump",
+                    [*heights, normal, self.one, scale],
+                    2 if disp.space == "OBJECT" else 0,
+                )
         # Cycles generates ORCO on the undisplaced surface. Evaluating it
         # from the displaced hit position makes textures slide on animation.
         original_coordinates = bool(disp and mat.displacement_method != "BUMP" and "Generated" in self.needs)
@@ -861,6 +878,33 @@ def fixed_surface(n):
             for k in ("Coat Tint", "Specular Tint")
         )
     )
+
+
+def island_roots(count, edges):
+    """Match the ordered union-by-rank forest in Cycles blender/mesh.cpp.
+
+    The identity of the representative matters. Unordered traversals or
+    welding coincident vertices change the value on an entire mesh island.
+    """
+    parents = list(range(count))
+    ranks = bytearray(count)
+
+    def root(i):
+        while parents[i] != i:
+            parents[i] = parents[parents[i]]
+            i = parents[i]
+        return i
+
+    for x, y in edges:
+        a, b = root(int(x)), root(int(y))
+        if a == b:
+            continue
+        if ranks[a] < ranks[b]:
+            a, b = b, a
+        parents[b] = a
+        if ranks[a] == ranks[b]:
+            ranks[a] += 1
+    return np.fromiter((root(i) for i in range(count)), dtype=np.int32, count=count)
 
 
 def pointiness(points, normals, edges):
@@ -923,6 +967,20 @@ def bind_instance(materials, key, o, mat, matrix, local, mesh, selected, corners
     desc = materials.table[key]
     graph = desc["node_graph"]
 
+    # A particle index travels with geometry, not the shader table. Reuse
+    # the program for simple ramps without any transform-dependent sockets.
+    if "node_instance" in desc and not graph["attribute"] and not graph.get("original_coordinates"):
+        needs = set(graph["needs"])
+        if (
+            needs & {"ParticleRandom", "ParticleIndex"}
+            and needs <= {"ParticleRandom", "ParticleIndex", "UV", "Normal", "Backfacing", "Incoming"}
+            and all(
+                op[0] in ("constant", "coord", "ramp", "weight", "scalar", "math", "mix", "hue_sat")
+                for op in graph["ops"]
+            )
+        ):
+            return key
+
     # An unconnected tangent uses generated coordinates.
     inv = np.linalg.inv(matrix)[:3]
     lo, hi = local.min(axis=0), local.max(axis=0)
@@ -972,6 +1030,11 @@ def bind_instance(materials, key, o, mat, matrix, local, mesh, selected, corners
                 else "mesh tangents unavailable, UV derivative frame"
             )
             return key
+    elif attr == "__ISLAND__":
+        require(len(local) <= 1 << 24, "mesh island vertex index exceeds exact float range")
+        ids = island_roots(len(local), data(mesh.edges, "vertices", 2, np.int32))
+        values = np.zeros((*selected.shape, 4), np.float32)
+        values[:, :, 0] = ids[corners[selected]]
     elif attr == "__POINTINESS__":
         q = pointiness(local, data(mesh.vertices, "normal", 3), data(mesh.edges, "vertices", 2, np.int32))
         values = np.ones((*selected.shape, 4), np.float32)

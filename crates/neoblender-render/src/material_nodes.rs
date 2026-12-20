@@ -5,6 +5,32 @@ use serde_json::Value;
 use std::{fs, path::Path};
 type Row = [f32; 4];
 
+/// Float program bases and relative image offsets must round-trip through
+/// binary32. Keep small programs packed. Above 2^24 rows align all starts
+/// (including the image atlas) to 16 float4s, exact through 2^28 rows.
+pub(crate) fn atlas_layout(
+    prefix: usize,
+    programs: impl Iterator<Item = usize> + Clone,
+    images: usize,
+) -> Result<(usize, usize), String> {
+    let overflow = "node offset overflow";
+    let sizes = std::iter::once(prefix).chain(programs);
+    let total = |align: usize| {
+        sizes
+            .clone()
+            .try_fold(0usize, |offset, rows| {
+                offset.checked_add(rows.checked_next_multiple_of(align)?)
+            })
+            .ok_or(overflow)
+    };
+    let alignment = if total(1)? >= 1 << 24 { 16 } else { 1 };
+    let start = total(alignment)?;
+    if start >= (1 << 24) * alignment || start.checked_add(images).ok_or(overflow)? > u32::MAX as usize {
+        return Err(overflow.into());
+    }
+    Ok((alignment, start))
+}
+
 #[derive(Default)]
 pub(crate) struct Atlas {
     pub rows: Vec<Row>,
@@ -92,7 +118,15 @@ impl Program {
             let rows = offset + 4;
             literals.push((code == 0).then(|| self.rows[rows]));
             if code == 0 {
-                writeln!(out, "r[{i}]=g[{rows}];").ok()?;
+                // These literals also control disabled branches (e.g. Wave
+                // distortion). The generated source is the cache key: a
+                // keyframe leaving zero must select a different program.
+                let value = self.rows[rows];
+                if value == [0.; 4] || value == [1.; 4] {
+                    writeln!(out, "r[{i}]=float4({}.f);", value[0] as u32).ok()?;
+                } else {
+                    writeln!(out, "r[{i}]=g[{rows}];").ok()?;
+                }
             } else {
                 let [a, b, c, d] = self.rows[offset + 1].map(|x| x as usize);
                 let [e, f, h, j] = self.rows[offset + 2].map(|x| x as usize);
@@ -234,7 +268,8 @@ impl Program {
         }
         for leaf in leaves {
             let kind = index(&leaf[0], 14)?;
-            let multi = index(&leaf[1], 2)?;
+            // Microfacet mode 2 is Beckmann on Glossy, Glass and Refraction.
+            let multi = index(&leaf[1], if matches!(kind, 2..=4) { 3 } else { 2 })?;
             rows.push([kind as f32, multi as f32, 0., 0.]);
             let mut inputs = [[0.; 4]; 7];
             refs(
@@ -286,6 +321,36 @@ mod tests {
     use super::*;
     use serde_json::json;
     #[test]
+    fn atlas_layout_preserves_large_offsets_without_padding_small_scenes() {
+        let rows = [8_910_329, 8_246_569, 113];
+        let (align, start) = atlas_layout(11, rows.into_iter(), 1 << 20).unwrap();
+        assert_eq!(align, 16);
+        let mut base = 11usize;
+        for len in rows {
+            base = base.next_multiple_of(align);
+            assert_eq!(base, (base as f32) as usize);
+            assert_eq!(start - base, ((start - base) as f32) as usize);
+            base += len;
+        }
+        assert_eq!(base.next_multiple_of(align), start);
+        assert_eq!(atlas_layout(9, [17, 3].into_iter(), 0).unwrap(), (1, 29));
+        for n in [1 << 28, usize::MAX] {
+            assert!(atlas_layout(2, [n].into_iter(), 0).is_err());
+            assert!(atlas_layout(2, [12].into_iter(), n.saturating_mul(16)).is_err());
+        }
+    }
+
+    #[test]
+    fn beckmann_mode_only_on_supported_closures() {
+        for kind in [0, 1, 2, 3, 4, 5, 6, 7, 8] {
+            let d = json!({"node_instance":vec![[0.;4];11],"node_graph":{"version":2,
+                "ops":[["constant",0,[],[[1,1,1,1]]]],"leaves":[[kind,2,vec![0;28]]]}});
+            let ok = Program::read(Path::new("."), &d, &mut Atlas::default()).is_ok();
+            assert_eq!(ok, (2..=4).contains(&kind));
+        }
+    }
+
+    #[test]
     fn generated_code_is_structural_and_never_embeds_payloads() {
         let mut args = vec![0; 28];
         for i in [0, 7, 17] {
@@ -313,6 +378,9 @@ mod tests {
         assert!(!a.contains("23456"));
         d["node_graph"]["ops"][3][3][0][0] = json!(0.8);
         assert_eq!(a, load(&d));
+        assert!(a.contains("r[0]=float4(0.f)") && a.contains("r[1]=float4(1.f)"));
+        d["node_graph"]["ops"][3][3][0] = json!([0, 0, 0, 0]);
+        assert_ne!(a, load(&d));
         d["node_graph"]["leaves"][0][2][13] = json!(1);
         assert!(!load(&d).contains("NB_FIXED_SOCKETS"));
     }

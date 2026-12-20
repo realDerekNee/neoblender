@@ -700,7 +700,8 @@ class Materials:
         # lookup over a large weave aliases individual threads into blotches.
         sc_source = source_scene
         integrate = sc_source.render.use_simplify and sc_source.cycles.texture_limit_render != "OFF"
-        if integrate:
+        use_metal = False
+        if integrate and os.environ.get("NB_CPU_CAPTURE") != "1":
             prefs = bpy.context.preferences.addons["cycles"].preferences
             prefs.compute_device_type = "METAL"
             prefs.get_devices()
@@ -855,6 +856,29 @@ def destroy(sc):
 
 
 def world(w):
+    # A camera-only world is a backdrop, including when the shader is just
+    # a white Background. It must not enter either branch of light MIS.
+    vis = getattr(w, "cycles_visibility", None)
+    if vis and not (vis.diffuse or vis.glossy or vis.transmission or vis.scatter):
+        env = dict(bg_color=[0.0] * 3, strength=1.0)
+        if vis.camera:
+            bg = active(w.node_tree, "OUTPUT_WORLD")
+            if not bg:
+                env["camera_color"] = list(w.color)
+            elif bg.type == "BACKGROUND" and not any(i.is_linked for i in bg.inputs):
+                env["camera_color"] = [x * bg.inputs[1].default_value for x in color(bg.inputs[0])]
+            else:
+                panorama(w, "camera.hdr", 2048)
+                env["camera_panorama"] = True
+        return env
+    env = lighting_world(w)
+    if vis and not vis.camera:
+        env.pop("camera_panorama", None)
+        env["camera_color"] = [0.0] * 3
+    return env
+
+
+def lighting_world(w):
     camera = {}
     bg = active(w.node_tree, "OUTPUT_WORLD") if w else None
     if not bg:
@@ -876,12 +900,16 @@ def world(w):
         and (not bg.inputs[0].is_linked or source(bg.inputs[0]).type in ("RGB", "BLACKBODY"))
     ):
         return dict(bg_color=color(bg.inputs[0]), strength=bg.inputs[1].default_value, **camera)
-    panorama(w, "world.hdr", 1024)
+    # A small analytic sun can occupy only a handful of texels. Integrate
+    # its edge in direction space before building the sampling distribution.
+    sun = any(node.type == "TEX_SKY" and getattr(node, "sun_disc", False) for node in descendants(bg))
+    panorama(w, "world.hdr", 2048 if sun else 1024, samples=4 if sun else 1)
     return dict(hdri_path=str(out / "world.hdr"), strength=1.0, bg_color=[0.0] * 3)
 
 
-def panorama(w, filename, width):
+def panorama(w, filename, width, samples=1):
     sc = blank("world")
+    sc.cycles.samples = samples
     sc.world = w
     sc.camera.data.type = "PANO"
     sc.camera.data.panorama_type = "EQUIRECTANGULAR"

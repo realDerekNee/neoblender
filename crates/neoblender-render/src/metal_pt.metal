@@ -345,8 +345,8 @@ inline float next1(thread Sampler &s) {
 // ------------------------------------------------------------------------------------------------
 
 inline uint rotl(uint x, uint k) { return (x << k) | (x >> (32u - k)); }
-inline uint hash_uint3(uint kx, uint ky, uint kz) {
-    uint init = 0xdeadbeefu + (3u << 2) + 13u;
+inline uint hash_components(uint kx, uint ky, uint kz, uint dimensions) {
+    uint init = 0xdeadbeefu + (dimensions << 2) + 13u;
     uint a = init + kx, b = init + ky, c = init + kz;
     c ^= b; c -= rotl(b, 14);
     a ^= c; a -= rotl(c, 11);
@@ -356,6 +356,9 @@ inline uint hash_uint3(uint kx, uint ky, uint kz) {
     b ^= a; b -= rotl(a, 14);
     c ^= b; c -= rotl(b, 24);
     return c;
+}
+inline uint hash_uint3(uint kx, uint ky, uint kz) {
+    return hash_components(kx,ky,kz,3u);
 }
 // Extend the 3-component cell hash with a fourth lane for decorrelated Y/Z.
 inline uint cell_hash4(uint3 v, uint w) {
@@ -784,6 +787,7 @@ inline float3 glass_energy_multiplier(device const float *tab, float alpha, floa
 #define MAX_LOBES 8
 #define K_THIN 9u
 #define K_TOON 10u
+#define K_VELVET 11u
 #else
 #define MAX_LOBES 5
 #endif
@@ -1081,6 +1085,18 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
         return legacy_hair_eval(l,wi,wo);
     }
 #ifdef NB_NODES
+    if (l.kind==K_VELVET) {
+        // Cycles legacy Ashikhmin velvet uses a uniform hemisphere PDF.
+        float ni=dot(n,wi), no=dot(n,wo);
+        if (geo_trans || min(ni,no)<=0.f) return 0.f;
+        float3 h=safe_normalize(wi+wo);
+        float nh=dot(n,h), ih=abs(dot(wi,h));
+        if (abs(nh)>=.99999f || ih<=1.e-5f) return 0.f;
+        float q=1.f/(l.alpha*l.alpha), s2=1.f-nh*nh;
+        float dist=INV_PI_F*q*exp(-q*nh*nh/s2)/(s2*s2);
+        float g=min(1.f,2.f*max(nh/ih,1.e-5f)*min(ni,no));
+        return float4(l.weight*(.25f*dist*g/ni),.5f*INV_PI_F);
+    }
     if(l.kind==K_TOON){
         float cutoff=cos(min(l.alpha+l.eta,.5f*PI_F));
         float mu=clamp(dot(n,wo),-1.f,1.f);
@@ -1159,7 +1175,7 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
         float d = ggx_d_at(n, h, a2);
         float li = ggx_lambda(cni, a2), lo = ggx_lambda(cno, a2);
 #ifdef NB_NODES
-        node_ggx(l,h,wi,wo,d,li,lo);
+        node_microfacet(l,h,wi,wo,d,li,lo);
 #endif
         float common = d / cni * 0.25f;
         float pdf = common / (1.0f + li);
@@ -1195,7 +1211,7 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
     float d = ggx_d_at(n, h, a2);
     float li = ggx_lambda(cni, a2), lo = ggx_lambda(cno, a2);
 #ifdef NB_NODES
-        node_ggx(l,h,wi,wo,d,li,lo);
+        node_microfacet(l,h,wi,wo,d,li,lo);
 #endif
     float common = d / cni * (is_trans ? (eta / hl) * (eta / hl) * fabs(chi * cho) : 0.25f);
     float lobe_pdf = is_trans ? 1.0f - pr : pr;
@@ -1220,7 +1236,7 @@ inline float node_bump_visibility(float4 frame, float3 n, float3 wo) {
 }
 #endif
 
-inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo) {
+inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo, uint hidden=0u) {
     bool geo_trans = dot(c.ng, wo) < 0.0f;
     float3 f = float3(0);
     float pdf = 0.0f;
@@ -1234,7 +1250,14 @@ inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo) {
             r.xyz *= visibility;
         }
 #endif
-        f += r.xyz;
+        // Lamp visibility selects contributions, not the sampling PDF.
+        uint kind=c.lobes[i].kind;
+        bool diffuse=kind==K_DIFFUSE || kind==K_SHEEN || kind==K_CONE;
+#ifdef NB_NODES
+        diffuse=diffuse || kind==K_VELVET || (kind==K_TOON && c.lobes[i].spec.x==0.f);
+#endif
+        uint ray=geo_trans?8u:(diffuse?2u:4u);
+        if (!(hidden&ray)) f+=r.xyz;
         pdf += c.lobes[i].sw * r.w;
     }
     return float4(f, c.sw_sum > 0.0f ? pdf / c.sw_sum : 0.0f);
@@ -1266,6 +1289,10 @@ inline bool sample_closure(thread const Closure &c, float3 wi, float4 u, float3 
         }
         wo = fiber_sample(l,wi,u,label);
 #ifdef NB_NODES
+    } else if(l.kind==K_VELVET){
+        float z=u.y,r=sqrt(max(0.f,1.f-z*z)),phi=TAU_F*u.z;
+        wo=l.n*z+r*(t*cos(phi)+b*sin(phi));
+        label=L_DIFFUSE;
     } else if(l.kind==K_TOON){
         float z=mix(1.f,cos(min(l.alpha+l.eta,.5f*PI_F)),u.y);
         float r=sqrt(max(0.f,1.f-z*z)),phi=TAU_F*u.z;
@@ -1337,13 +1364,14 @@ inline bool sample_closure(thread const Closure &c, float3 wi, float4 u, float3 
         label = L_DIFFUSE;
     } else {
 #ifdef NB_NODES
-        if(l.axis.w>0.f){t=l.axis.xyz;b=cross(l.n,t);}
+        if(l.axis.w!=0.f){t=l.axis.xyz;b=cross(l.n,t);}
 #endif
         float3 wil = to_local(wi, t, b, l.n);
         if (wil.z <= 0.0f) return false;
         float3 hl = sample_vndf(wil, ggx_alpha(l.alpha), u.y, u.z);
 #ifdef NB_NODES
-        if(l.axis.w>0.f)hl=node_vndf(wil,max(float2(l.alpha,l.axis.w),float2(1.e-5f)),u.yz);
+        if(l.axis.w<0.f)hl=node_beckmann(wil,max(float2(l.alpha,-l.axis.w),float2(1.e-5f)),u.yz);
+        else if(l.axis.w>0.f)hl=node_vndf(wil,max(float2(l.alpha,l.axis.w),float2(1.e-5f)),u.yz);
 #endif
         float3 h = to_world(hl, t, b, l.n);
         float chi = dot(wi, h);
@@ -1433,25 +1461,32 @@ inline uint find_cdf(device const float *cdf, uint n, float u) {
     }
     return min(lo, n > 0 ? n - 1 : 0u);
 }
-inline float env_pdf_texel(thread const Ctx &c, uint i, uint j) {
-    uint w = c.P->env_w, h = c.P->env_h;
-    float theta = (float(j) + 0.5f) / float(h) * PI_F;
-    float st = sin(theta);
-    if (st <= 0.0f || c.P->env_total <= 0.0f) return 0.0f;
-    float3 px = c.env_px[j * w + i].xyz;
-    float lum = max(0.2126f * px.x + 0.7152f * px.y + 0.0722f * px.z, 0.0f) + 1e-6f;
-    float p_uv = lum * st / c.P->env_total * float(w * h);
-    return p_uv / (2.0f * PI_F * PI_F * st);
+// The alias table stores masses at texel centers. Distribute each mass
+// with the same tent as bilinear radiance. A pointwise box PDF misses the
+// bright shoulder of a solar disc and creates rare very large estimates.
+// Longitude wraps, and reflecting latitude at a pole reproduces clamping.
+inline float env_tent(float u) {
+    return u<.5f ? sqrt(2.f*u)-1.f : 1.f-sqrt(2.f*(1.f-u));
+}
+inline float env_mass(thread const Ctx &c,int i,int j) {
+    int h=int(c.P->env_h);
+    float theta=(float(clamp(j,0,h-1))+.5f)*PI_F/float(h);
+    float lum=dot(env_texel(c,i,j),float3(.2126f,.7152f,.0722f));
+    return (max(lum,0.f)+1.e-6f)*sin(theta);
 }
 inline float env_pdf(thread const Ctx &c, float3 d) {
-    if (env_black(c)) return 0.0f;
-    if (c.P->env_solid != 0u) return 1.0f / (4.0f * PI_F);
-    float2 uv = dir_to_uv(d);
-    uint i = min(uint(uv.x * float(c.P->env_w)), c.P->env_w - 1);
-    uint j = min(uint((1.0f - uv.y) * float(c.P->env_h)), c.P->env_h - 1);
-    return env_pdf_texel(c, i, j);
+    if (env_black(c)) return 0.f;
+    if (c.P->env_solid != 0u) return 1.f / (4.f * PI_F);
+    float2 uv=dir_to_uv(d), wh=float2(c.P->env_w,c.P->env_h);
+    float2 xy=float2(uv.x,1.f-uv.y)*wh-.5f;
+    int i=int(floor(xy.x)),j=int(floor(xy.y));
+    float2 f=fract(xy);
+    float a=mix(env_mass(c,i,j),env_mass(c,i+1,j),f.x);
+    float b=mix(env_mass(c,i,j+1),env_mass(c,i+1,j+1),f.x);
+    float p_uv=mix(a,b,f.y)*(wh.x*wh.y/c.P->env_total);
+    return p_uv/(2.f*PI_F*PI_F*max(length(d.xy),1.e-8f));
 }
-inline bool env_sample(thread const Ctx &c, float u1, float u2, thread float3 &d, thread float3 &le, thread float &pdf) {
+inline bool env_sample(thread const Ctx &c, float u1, float u2, float u3, thread float3 &d, thread float3 &le, thread float &pdf) {
     if (env_black(c)) return false;
     if (c.P->env_solid != 0u) {
         float z = 1.0f - 2.0f * u1;
@@ -1480,11 +1515,13 @@ inline bool env_sample(thread const Ctx &c, float u1, float u2, thread float3 &d
     }
     uint j = k / w;
     uint i = k - j * w;
-    float fy = u2;
-    float u = (float(i) + fx) / float(w);
-    float v = 1.0f - (float(j) + fy) / float(h);
-    d = uv_to_dir(u, v);
-    pdf = env_pdf_texel(c, i, j);
+    // Keep the alias residual only when the spare variate chose a portal.
+    if (u3>=0.f) fx=u3;
+    float u = (float(i) + .5f + env_tent(fx)) / float(w);
+    float y = (float(j) + .5f + env_tent(u2)) / float(h);
+    float v = abs(1.f-abs(y));
+    d = uv_to_dir(u,v);
+    pdf = env_pdf(c,d);
     if (pdf <= 0.0f) return false;
     le = env_eval(c, d);
     return true;
@@ -1600,7 +1637,7 @@ inline float window_pdf(thread const Ctx &c,float3 p,float3 d) {
     return total>0.f ? .15f*uniform+.85f*xp/total : uniform;
 }
 inline bool window_sample(thread const Ctx &c,float3 p,float4 u,thread float3 &d,thread float3 &le,thread float &pdf){
-    if(c.P->limits.w<=1u) return env_sample(c,u.y,u.z,d,le,pdf);
+    if(c.P->limits.w<=1u) return env_sample(c,u.y,u.z,u.w,d,le,pdf);
     float sum=0.f;
     if(u.w<.85f){
         for(uint k=1u;k<c.P->limits.w;k++) sum+=portal_weight(c.lights[c.P->n_lights+k-1u],p);
@@ -1622,7 +1659,7 @@ inline bool window_sample(thread const Ctx &c,float3 p,float4 u,thread float3 &d
         else
             d=safe_normalize(l.a.xyz-p+(u.y-.5f)*l.b.xyz*l.a.w+(u.z-.5f)*l.c.xyz*l.b.w);
         le=env_eval(c,d);
-    } else if(!env_sample(c,u.y,u.z,d,le,pdf)) return false;
+    } else if(!env_sample(c,u.y,u.z,-1.f,d,le,pdf)) return false;
     pdf=window_pdf(c,p,d);
     return pdf>0.f && isfinite(pdf);
 }
@@ -1634,18 +1671,21 @@ inline float lamp_factor(float reach,float distance) {
     float u=saturate(1.f-distance/abs(reach));
     return reach>0.f ? u : u*u*u*(10.f+u*(6.f*u-15.f));
 }
-inline float quadratic_factor(LightG l, float dist2) {
-    return l.falloff_smooth > 0.f ? dist2 / (l.falloff_smooth + dist2) : 1.f;
+inline float falloff_factor(LightG l, float dist2) {
+    // Cycles svm/light_path.h modulates radiance before the geometry factor.
+    uint power=(l.has_spot>>1)&3u;
+    float gain=power==2u ? dist2 : power==1u ? sqrt(dist2) : 1.f;
+    return l.falloff_smooth > 0.f ? gain*dist2 / (l.falloff_smooth + dist2) : gain;
 }
 inline float3 rect_radiance(LightG l, float distance) {
-    return l.le.xyz*lamp_factor(l.c.w,distance)*quadratic_factor(l,distance*distance);
+    return l.le.xyz*lamp_factor(l.c.w,distance)*falloff_factor(l,distance*distance);
 }
 // Off-axis film shift changes the ray slope, not the thin-lens focal plane.
 // Blender's near clip applies only to primary rays, after sampling the lens.
 inline float3 clip_primary(constant Params &P, float3 o, float3 d) {
     return P.eye.w>0.f ? o + d*(P.eye.w/max(dot(P.fwd.xyz,d),1.e-6f)) : o;
 }
-struct LightSample { float3 dir; float dist; float3 le; float pdf; bool mis; uint group; };
+struct LightSample { float3 dir; float dist; float3 le; float pdf; bool mis; uint group; uint hidden; };
 
 constant uint MAX_LOCAL_LIGHTS = 16u;
 constant float LIGHT_MIX_FLOOR = 0.02f;
@@ -1680,7 +1720,7 @@ inline float light_local_weight(thread const Ctx &c, float3 p, uint idx) {
         float dist2 = dot(to, to);
         float d2 = max(dist2, l.d.w);
         float att = 1.0f;
-        if (l.has_spot != 0u) {
+        if (l.has_spot & 1u) {
             float inv_d = rsqrt(max(dist2, 1e-12f));
             float cs = -dot(to, l.b.xyz) * inv_d;
             float r = l.a.w;
@@ -1945,6 +1985,7 @@ inline uint grid_light(thread const Ctx &c,float3 p,float3 normal,float u,uint s
 }
 
 inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, float psel, thread LightSample &out) {
+    out.hidden = 0u;
     out.group = !FC_LIGHTMIX ? 0u : int(idx) == c.P->env_entry ? 0u :
         (int(idx) == c.P->mesh_entry ? 1u : c.lights[idx].group);
     if (int(idx) == c.P->env_entry) {
@@ -1967,6 +2008,7 @@ inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, fl
         AliasEntry ae = c.mesh_alias[bucket];
         uint mi = rem < ae.prob ? bucket : ae.alias;
         MeshL ml = c.meshl[mi];
+        out.hidden = c.mats[c.tris[ml.tri].mat].flags >> 16;
         float pm = ml.pm;
         TriV tv = c.triv[ml.tri];
         float a = u.y, b = u.z;
@@ -1992,6 +2034,7 @@ inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, fl
         return true;
     }
     LightG l = c.lights[idx];
+    out.hidden = l.has_spot >> 4;
     if (l.kind == 0u) {
         float3 cc = l.a.xyz, au = l.b.xyz, av = l.c.xyz, ln = l.d.xyz;
         float lu = l.a.w, lv = l.b.w;
@@ -2023,8 +2066,8 @@ inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, fl
         if (d2 <= 1e-12f) return false;
         float dist = sqrt(d2);
         float3 dir = to / dist;
-        float3 le = l.le.xyz * quadratic_factor(l,d2);
-        if (l.has_spot != 0u) {
+        float3 le = l.le.xyz * falloff_factor(l,d2);
+        if (l.has_spot & 1u) {
             float cs = dot(-dir, l.b.xyz);
             float cos_half = l.b.w, smooth = l.c.x;
             float att;
@@ -2474,7 +2517,7 @@ inline ShadowWeight shadow_tr(thread const Accels &A, thread const Ctx &c, float
             uint tri = c.prim_to_tri[c.P->n_opaque + q.get_candidate_primitive_id()];
             if (tri == skip_tri) continue;
             float2 uv=q.get_candidate_triangle_barycentric_coord();
-            if ((c.mats[c.tris[tri].mat].flags & 16u) != 0u) continue;
+            if ((c.mats[c.tris[tri].mat].flags & (16u << 16)) != 0u) continue;
             ShadowWeight pass = texture_alpha(c,tri,uv.x,uv.y);
 #ifdef NB_NODES
             if(FC_HAS_TEXTURE && (c.mats[c.tris[tri].mat].flags&16384u)){
@@ -2920,7 +2963,8 @@ struct PathState {
     // Distance from the last real scatter survives null/alpha intersections.
     float mis_pdf, min_ray_pdf, path_len, mis_distance, prim_depth, raster_depth;
     uint bounce, n_diff, n_gloss, n_trans, n_transp, n_vol, guard, skip_tri;
-    bool camera_ray, terminate_next, aov_open, glossy_ray;
+    uint visibility;
+    bool camera_ray, terminate_next, aov_open;
 };
 
 inline void path_init(thread PathState &st, float3 o, float3 d) {
@@ -2936,7 +2980,7 @@ inline void path_init(thread PathState &st, float3 o, float3 d) {
     st.mis_pdf = 0.0f; st.min_ray_pdf = FLT_MAX; st.path_len = 0.0f; st.mis_distance = 0.0f; st.prim_depth = 65000.0f; st.raster_depth=-1.f;
     st.bounce = 0; st.n_diff = 0; st.n_gloss = 0; st.n_trans = 0; st.n_transp = 0; st.n_vol = 0; st.guard = 0;
     st.skip_tri = 0xffffffffu;
-    st.camera_ray = true; st.glossy_ray=false; st.terminate_next = false; st.aov_open = true;
+    st.camera_ray = true; st.visibility=1u; st.terminate_next = false; st.aov_open = true;
 }
 
 inline float vol_eq_pdf(float3 o, float3 d, float t_geo, float3 lp, float t) {
@@ -3237,6 +3281,19 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
     {
         uint incoming_skip = st.skip_tri;
         HitG h = beauty_hit(accel, c, o, d, incoming_skip);
+        // Ignore hidden geometry before medium boundaries, alpha and BSDF
+        // evaluation. A visibility mask must not spend transparent bounces,
+        // random dimensions or change distance from the last scatter.
+        if (P.limits.w && h.hit && (c.mats[c.tris[h.tri].mat].flags & (st.visibility << 16))) {
+            float offset = 0.f;
+            for (uint i=0u; i<64u; i++) {
+                offset+=h.t;
+                float3 hit=surface_point(c,o+d*(offset-h.t),d,h.t,h.tri,h.u,h.v);
+                h=beauty_hit(accel,c,hit,d,h.tri);
+                if (!h.hit || !(c.mats[c.tris[h.tri].mat].flags & (st.visibility << 16))) break;
+            }
+            if (h.hit) h.t+=offset;
+        }
         bool fiber=false;
         uint seg=0;
         if (P.curves.x) {
@@ -3318,7 +3375,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if (!st.camera_ray) {
             for (uint li = 0; li < rect_end(P); li++) {
                 LightG l = c.lights[li];
-                if (l.kind != 0u) continue;
+                if (l.kind != 0u || ((l.has_spot >> 4) & st.visibility)) continue;
                 float t;
                 if (rect_intersect(o, d, l.a.xyz, l.b.xyz, l.c.xyz, l.a.w, l.b.w, l.d.xyz, t) && t < t_geo) {
                     float3 dummy;
@@ -3433,11 +3490,10 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if(!fiber && (m.flags&32768u))rayInfo.probe=node_queries(accel,c,s,h,p,wi,n,gn,m);
 #endif
         if (FC_HAS_TRANSPARENT) {
-            bool skip_pane = (m.flags & 16u) && !st.camera_ray && !st.glossy_ray;
-            float transparency = skip_pane ? 1.f : texture_alpha(c,h.tri,h.u,h.v);
+            float transparency = texture_alpha(c,h.tri,h.u,h.v);
 #ifdef NB_NODES
             float3 pass=float3(transparency);
-            if(FC_HAS_TEXTURE && (m.flags&8192u) && !skip_pane){
+            if(FC_HAS_TEXTURE && (m.flags&8192u)){
                 float4 transmission=node_radiance_or_pass(c,h.tri,h.u,h.v,wi,true,rayInfo);
                 pass=transmission.xyz;
                 // Split additive branches by mass. Pure coloured transparency always passes.
@@ -3463,7 +3519,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 float ua = next1(s);
 #endif
 #ifdef NB_NODES
-                if((m.flags&8192u) && !skip_pane)
+                if((m.flags&8192u))
                     st.tp*=ua<transparency?pass/transparency:float3(1.f/max(1.f-transparency,1.e-7f));
 #endif
                 if (ua < transparency) {
@@ -3499,6 +3555,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             }
         }
         float metal=m.p1.x;float3 emission=m.emis.xyz;bool unlit=false;
+#ifndef NB_NO_SURFACE_MAPS
         if (fiber && FC_HAS_TEXTURE) {
             uint id=c.texmats[P.curves.y].ids0.x;
             float length_index=clamp(intercept*8.f-.5f,0.f,7.f);
@@ -3512,7 +3569,9 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             float shift=(1.f-h.u-h.v)*corners.a.z+h.u*corners.b.z+h.v*corners.c.z;
             base += shift*min(base,1.f-base);
         }
+#endif
         float coat_roughness=m.p2.x, surface_ior=m.p1.y;
+#ifndef NB_NO_SURFACE_MAPS
         if (FC_HAS_TEXTURE && !fiber) {
             uint id = c.texmats[tri.mat].ids1.w >> 8u;
             if (id) {
@@ -3521,6 +3580,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 surface_ior = (1.f+root)/(1.f-root);
             }
         }
+#endif
         if (m.flags & 128u) {
             uint slot=uint(m.pa);
             float4 params=c.objinv[3u*slot+3u], curves=c.objinv[3u*slot+4u];
@@ -3790,7 +3850,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             if (sample_light(c, p, draw, ls, n, s,st.camera_ray,GuideLobe{wi,rough,metal},st.receiver)) {
 #endif
                 if (ls.pdf > 0.0f && !is_zero(ls.le)) {
-                    float4 fe = eval_closure(cl, wi, ls.dir);
+                    float4 fe = eval_closure(cl, wi, ls.dir, ls.hidden);
                     if (!is_zero(fe.xyz)) {
                         float3 so = offset_ray(p, dot(ng, ls.dir) >= 0.0f ? ng : -ng);
                         if (fiber) so=fiber_origin(center,tangent,radius,ls.dir);
@@ -3824,7 +3884,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 #endif
         st.bounce += 1;
         if (st.bounce > P.max_bounce) st.terminate_next = true;
-        st.glossy_ray = label == L_GLOSSY;
+        st.visibility = 2u << label;
         if (label == L_DIFFUSE) { st.n_diff += 1; if (st.n_diff > (P.limits.w ? P.limits.x : MAX_DIFFUSE)) st.terminate_next = true; }
         else if (label == L_GLOSSY) { st.n_gloss += 1; if (st.n_gloss > (P.limits.w ? P.limits.y : MAX_GLOSSY)) st.terminate_next = true; }
         else { st.n_trans += 1; if (st.n_trans > (P.limits.w ? P.limits.z : MAX_TRANSMISSION)) st.terminate_next = true; }

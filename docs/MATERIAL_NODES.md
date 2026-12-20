@@ -6,6 +6,46 @@ renderer used by the `production` example. The public Scene material, CPU,
 CUDA and native temporal animation paths retain their existing behavior.
 Round 4 adds a frame-sequence path through this same production reader.
 
+## Round 5 snapshot changes
+
+The production capture now encodes per-instance ray exclusions as
+`hidden_rays` on a material variant. Bits 0 through 4 stand for camera,
+diffuse, glossy, transmission and shadow. The shadow-only exclusion goes
+through the non-opaque acceleration structure. It does not change surface
+alpha. Analytic light profiles carry the three scattering bits, the Light
+Falloff output (0 quadratic, 1 linear, 2 constant) and Smooth. Unless
+explicitly disabled in the job, Smooth applies to direct samples and lamp
+hits. A world visible only to the camera has zero illumination.
+
+Glossy, Glass and Refraction accept distribution tag 2 for Beckmann.
+Keep this tag for a sharp surface because Filter Glossy can broaden it
+later in the path. Sheen tag 1 selects legacy Ashikhmin velvet. Material
+output bump heights may feed several surface closures. DISPLACEMENT and
+BOTH still move the evaluated vertices before building the acceleration
+structure. Bump-only settings never replace requested geometric movement.
+
+Geometry Random Per Island uses the representative of an ordered
+union-by-rank forest over the evaluated edges, stored in attribute mode 5.
+Particle Random and Index use coordinate modes 17 and 18. Blocks using
+these inputs have an optional fourth integer, the parent particle index.
+The production reader places it in the second auxiliary UV lane. Missing
+particle records use index zero. Re-export captures to pick up any new
+inputs. Use the matching reader and Metal source together.
+
+The environment sampler now reconstructs the alias masses with a tent,
+including longitude wrap and pole reflection. The forward and reverse
+densities use the same mixture. The panorama for a procedural solar disc
+uses a 2048 by 1024 direction grid with four samples per texel. This is a
+world-only evaluation. No scene radiance or camera pixels enter the graph.
+`NB_CPU_CAPTURE=1` restricts unlit parameter tile evaluation to CPU.
+
+Programs above the binary32 exact integer range use aligned starting
+rows. Exact zero and one constants are part of the Metal specialization
+key. Ordinary animated scalar and color values stay in the GPU buffer.
+`bench/material_nodes/fixtures5.py` provides paired tests and
+`demo_controls.py` provides isolated changes to the Cycles inputs. These
+controls are for diagnosis only. Use both original seeds for acceptance.
+
 ## Round 4 integration
 
 A snapshot contains **one** render view layer. The exporter, Cycles

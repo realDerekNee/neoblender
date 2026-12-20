@@ -4,7 +4,7 @@
 mod replay;
 use neoblender_ir::{Camera, EnvPreset, EvaluatedFrame, ImageMap, Material, MaterialMaps, Scene, SceneObject, TriMesh};
 use neoblender_render::{PathTraceOptions, RenderDevice};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{fs, io::Read, path::Path, time::Instant};
 
 fn read_json(path: &Path) -> Value {
@@ -79,6 +79,9 @@ fn load(out: &Path, spec: &Value) -> Scene {
         let mut left = block[1].as_u64().unwrap();
         remaining = remaining.checked_sub(left).expect("geometry exceeds triangle budget");
         let mut attr_start = 0u32;
+        let particle = block
+            .get(3)
+            .map(|v| v.as_u64().filter(|i| *i < 1 << 24).expect("invalid particle index") as f64);
         while left > 0 {
             let n = left.min(65536) as usize;
             left -= n as u64;
@@ -112,6 +115,12 @@ fn load(out: &Path, spec: &Value) -> Scene {
                     .chunks_exact(4)
                     .map(|x| [f32::from_le_bytes(x.try_into().unwrap()) as f64, 0.])
                     .collect();
+            }
+            if let Some(index) = particle {
+                mesh.extra_uvs.resize(3 * n, [0.; 2]);
+                for uv in &mut mesh.extra_uvs {
+                    uv[1] = index;
+                }
             }
             let id = format!("block{:06}", scene.objects.len());
             scene.meshes.insert(id.clone(), mesh);
@@ -220,13 +229,23 @@ fn render_job(job: Value) {
             axis: Some(serde_json::from_value(v["axis"].clone()).unwrap()),
             reach: v["reach"].as_f64().unwrap() as f32,
             smootherstep: v["smooth"] == true,
-            // Retain the previous baseline until the sky-card conversion
-            // and room irradiance agree with the evaluated source scene.
-            falloff_smooth: if job["smooth_falloff"] == true {
+            // Opt out only for an explicit diagnostic replay.
+            falloff_smooth: if job["smooth_falloff"] != false {
                 v["falloff_smooth"].as_f64().unwrap_or_default() as f32
             } else {
                 0.
             },
+        })
+        .collect();
+    let lamp_shaders: Vec<(u32, u32)> = spec["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(spec["lights"].as_array().unwrap())
+        .filter(|(_, light)| light["energy"].as_f64().unwrap_or(0.) > 0.)
+        .map(|(v, _)| {
+            let value = |key: &str| v.get(key).map_or(0u32, |n| serde_json::from_value(n.clone()).unwrap());
+            (value("falloff_power"), value("hidden_rays"))
         })
         .collect();
     let shift = serde_json::from_value(spec["shift"].clone()).unwrap();
@@ -405,6 +424,8 @@ fn render_job(job: Value) {
                 .with_surface_inputs(&translucent, &overlay)
                 .unwrap()
                 .with_fabric(&layers, &levels)
+                .unwrap()
+                .with_light_shaders(&lamp_shaders)
                 .unwrap()
                 .with_material_nodes(out, &spec["materials"])
                 .unwrap();

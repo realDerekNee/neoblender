@@ -332,6 +332,18 @@ impl<'a> PreparedMetalStill<'a> {
         Ok(self)
     }
 
+    /// Per enabled light, Cycles Light Falloff power (0, 1 or 2) and
+    /// hidden ray bits (2 diffuse, 4 glossy, 8 transmission).
+    pub fn with_light_shaders(mut self, shaders: &[(u32, u32)]) -> Result<Self, String> {
+        if shaders.len() != self.buffers.falloff.len()
+            || shaders.iter().any(|&(power, hidden)| power > 2 || hidden & !14 != 0)
+        {
+            return Err("invalid light shader parameters".into());
+        }
+        self.buffers.light_shaders = shaders.to_vec();
+        Ok(self)
+    }
+
     /// Attach validated Blender surface programs to a prepared production still.
     pub fn with_material_nodes(
         mut self,
@@ -339,9 +351,14 @@ impl<'a> PreparedMetalStill<'a> {
         descriptions: &serde_json::Value,
     ) -> Result<Self, String> {
         self.buffers.nodes.clear();
+        self.buffers.hidden_rays.clear();
         self.buffers.node_images = Default::default();
         for (index, mi) in self.ctx.mats.iter().enumerate() {
             let desc = &descriptions[&mi.m.name];
+            if let Some(mask) = desc.get("hidden_rays") {
+                let bits = mask.as_u64().filter(|&n| n < 32).ok_or("invalid visibility mask")?;
+                self.buffers.hidden_rays.push((index, bits as u32));
+            }
             if desc.get("node_graph").is_some() {
                 if mi.has_proc
                     || self.buffers.voronoi.iter().any(|(j, _)| *j == index)
@@ -659,15 +676,17 @@ mod tests {
             .unwrap();
         let dim = capped.render(2, opts.seed, false).unwrap().0;
         assert!(dim.rgba[0] > 0 && dim.rgba[0] < 80 && dim.rgba[1] < 5);
-        assert!(capped
-            .with_scattering(&std::collections::BTreeMap::from([(
-                "red".into(),
-                ScatterProfile::RandomWalk {
-                    radius: [-1.; 3],
-                    weight: 1.
-                }
-            )]))
-            .is_err());
+        assert!(
+            capped
+                .with_scattering(&std::collections::BTreeMap::from([(
+                    "red".into(),
+                    ScatterProfile::RandomWalk {
+                        radius: [-1.; 3],
+                        weight: 1.
+                    }
+                )]))
+                .is_err()
+        );
         // Changing only the radius or control points must invalidate the
         // curve AS even if the underlying triangles and their materials match.
         let mut hair_scene = scene.clone();

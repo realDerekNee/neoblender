@@ -121,6 +121,7 @@ def lamp(o, m):
     em = next((n for n in nodes if n.type == "EMISSION"), None)
     reach = 0.0
     falloff_smooth = 0.0
+    falloff_power = 0
     smooth = False
     if em:
         rgb = [a * b for a, b in zip(rgb, color(em.inputs[0]), strict=True)]
@@ -131,10 +132,13 @@ def lamp(o, m):
             power *= v.inputs["Strength"].default_value
             if (
                 v.type == "LIGHT_FALLOFF"
-                and em.inputs[1].links[0].from_socket.name == "Quadratic"
+                and em.inputs[1].links[0].from_socket.name in ("Quadratic", "Linear", "Constant")
                 and not v.inputs["Smooth"].is_linked
                 and not v.inputs["Strength"].is_linked
             ):
+                falloff_power = ("Quadratic", "Linear", "Constant").index(
+                    em.inputs[1].links[0].from_socket.name
+                )
                 falloff_smooth = max(0.0, v.inputs["Smooth"].default_value)
             else:
                 notes.append([o.name, v.type + " scalar strength only"])
@@ -172,12 +176,23 @@ def lamp(o, m):
             notes.append([o.name, "disk as equal-area rectangle"])
         k.update(position=list(p), target=list(p + d), size=[sx, sy])
     profiles.append(
-        dict(axis=list(m.col[0].xyz.normalized()), reach=reach, smooth=smooth, falloff_smooth=falloff_smooth)
+        dict(
+            axis=list(m.col[0].xyz.normalized()),
+            reach=reach,
+            smooth=smooth,
+            falloff_smooth=falloff_smooth,
+            falloff_power=falloff_power,
+            hidden_rays=sum(
+                1 << bit
+                for bit, ray in enumerate(("diffuse", "glossy", "transmission"), 1)
+                if not getattr(o, "visible_" + ray)
+            ),
+        )
     )
     lights.append(dict(id=str(len(lights)) + o.name, kind=k, energy=power, color=rgb))
 
 
-def emit(f, mat, arr, matrix, pane=False, overlay_key=None, node_key=None):
+def emit(f, mat, arr, matrix, hidden=0, overlay_key=None, node_key=None, particle=None):
     if not arr.size:
         return
     if not np.isfinite(arr).all():
@@ -196,13 +211,27 @@ def emit(f, mat, arr, matrix, pane=False, overlay_key=None, node_key=None):
             materials.audit[variant] = dict(materials.audit[key])
             key = variant
         materials.table[key]["world_to_local"] = inv
-    if pane:
-        variant = key + " [camera + glossy]"
+    if hidden:
+        # Instances sharing a shader can have different Cycles visibility.
+        variant = f"{key} [hidden rays {hidden}]"
         if variant not in materials.table:
-            materials.table[variant] = dict(materials.table[key], camera_glossy=True)
-            materials.audit[variant] = dict(materials.audit[key])
+            materials.table[variant] = dict(materials.table[key], hidden_rays=hidden)
+            materials.audit[variant] = dict(materials.audit[key], hidden_rays=hidden)
         key = variant
-    blocks.append([key, n, True] if overlay_key else [key, n])
+    needs = materials.table[key].get("node_graph", {}).get("needs", ())
+    if "ParticleRandom" in needs or "ParticleIndex" in needs:
+        index = 0
+        if particle is not None and particle.particle_system is not None:
+            # Like Cycles, use the first persistent ID for parent particles
+            # and the default particle record for unsupported children.
+            candidate = particle.persistent_id[0]
+            if 0 <= candidate < len(particle.particle_system.particles):
+                index = candidate
+        if index >= 1 << 24:
+            raise ValueError("particle index exceeds exact float range")
+        blocks.append([key, n, False, index])
+    else:
+        blocks.append([key, n, True] if overlay_key else [key, n])
     if (len(blocks) % 16 == 1 or arr.nbytes > 2**20) and shutil.disk_usage(
         out
     ).free < 512 * 1024 * 1024 + arr.nbytes:
@@ -214,7 +243,7 @@ def emit(f, mat, arr, matrix, pane=False, overlay_key=None, node_key=None):
         encoded.tofile(f)
 
 
-def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
+def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0, particle=None):
     tri = mesh.loop_triangles
     if not len(tri):
         return
@@ -252,6 +281,11 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
     v[:, 6:] = tex if tex is not None else 0.0
     if np.linalg.det(rot) < 0:
         ix = ix[:, ::-1]
+    hidden = sum(
+        1 << bit
+        for bit, ray in enumerate(("camera", "diffuse", "glossy", "transmission", "shadow"))
+        if not getattr(o, "visible_" + ray)
+    )
     for slot in slots:
         mat = o.material_slots[int(slot)].material if slot < len(o.material_slots) else None
         selected = ix if len(slots) == 1 else ix[ids == slot]
@@ -287,13 +321,6 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
         if plane is not None and "node_graph" not in materials.table[key]:
             lo, hi = plane
             corners3[:, :, 6:] = (local[corners[selected], :2] - lo[:2]) / (hi - lo)[:2]
-        pane = (
-            not o.visible_shadow
-            and not o.visible_diffuse
-            and not o.visible_transmission
-            and o.visible_camera
-            and o.visible_glossy
-        )
         variant = None
         if (
             attributes is not None
@@ -313,7 +340,7 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
                         shift = (2 * rgb[selected, 0] - 1) * amount
                         shift.astype("<f4", copy=False).tofile(attributes)
                         result["corner_overlay"] = True
-        emit(f, mat, corners3, matrix, pane, variant, key)
+        emit(f, mat, corners3, matrix, hidden, variant, key, particle)
 
 
 def curves(o, m):
@@ -385,20 +412,16 @@ class Capture(bpy.types.RenderEngine):
                     elif o.type == "CURVES":
                         curves(o, m)
                     elif o.type in ("MESH", "CURVE", "SURFACE", "FONT", "META"):
-                        if not o.visible_shadow and (not o.visible_camera or not o.visible_diffuse):
-                            if (
-                                not o.visible_diffuse
-                                and not o.visible_transmission
-                                and o.visible_camera
-                                and o.visible_glossy
-                            ):
-                                notes.append([o.name, "camera + glossy pane"])
-                            else:
-                                notes.append([o.name, "ray-selective pane omitted"])
-                                continue
                         if o.type == "MESH":
                             geometry(
-                                f, o, m, o.data, shared, attributes, (i.random_id & 0xFFFFFFFF) / 4294967295.0
+                                f,
+                                o,
+                                m,
+                                o.data,
+                                shared,
+                                attributes,
+                                (i.random_id & 0xFFFFFFFF) / 4294967295.0,
+                                i,
                             )
                         else:
                             try:

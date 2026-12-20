@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import numpy as np
-from node_graph import Compiler, Unsupported, corner_uv, strand_offsets
+from node_graph import Compiler, Unsupported, corner_uv, island_roots, strand_offsets
 
 
 class TestNodeGraph(unittest.TestCase):
@@ -15,6 +15,20 @@ class TestNodeGraph(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.out = Path(tmp.name)
         self.graph = Compiler(self.out, {})
+
+    def test_ordered_islands_keep_actual_root_and_separate_coincident_vertices(self):
+        edges = np.array([[3, 1], [0, 2], [1, 2], [4, 5], [2, 0]], dtype=np.int32)
+        np.testing.assert_array_equal(island_roots(7, edges), [3, 3, 3, 3, 4, 4, 6])
+        np.testing.assert_array_equal(island_roots(3, []), [0, 1, 2])
+
+    def test_particle_id_does_not_alias_object_id(self):
+        for name, mode in [
+            ("Random", 15),
+            ("ObjectNormal", 16),
+            ("ParticleRandom", 17),
+            ("ParticleIndex", 18),
+        ]:
+            self.assertEqual(self.graph.ops[self.graph.coord(name)][1], mode)
 
     def test_cse_and_shifted_inputs(self):
         a = self.graph.coord("UV")

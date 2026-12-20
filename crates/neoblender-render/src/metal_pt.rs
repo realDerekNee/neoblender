@@ -21,7 +21,7 @@ use objc2_metal::*;
 
 use crate::metal_still::{Attempt, Passes};
 use crate::microfacet::tables;
-use crate::pathtracer::{filter_table, Ctx, LightShape};
+use crate::pathtracer::{Ctx, LightShape, filter_table};
 use crate::sampler::SOBOL_BYTES;
 
 const SRC: &str = include_str!("metal_pt.metal");
@@ -1760,11 +1760,11 @@ fn needs_ideal_guides(mats: &[MatG]) -> bool {
 
 // A single bounded slot for the most recent structure. Each active render
 // keeps an Arc even if a second scene replaces the slot mid-flight.
-fn specialized_gpu(still: &StillBuffers, single_light: bool) -> Option<Arc<Gpu>> {
+fn specialized_gpu(still: &StillBuffers, single_light: bool, no_maps: bool) -> Option<Arc<Gpu>> {
     type Specialization = Option<(String, Arc<Gpu>)>;
     static CACHE: Mutex<Specialization> = Mutex::new(None);
     let (_, first) = still.nodes.first()?;
-    let body = first.specialize(single_light)?;
+    let mut body = first.specialize(single_light)?;
     if still
         .nodes
         .iter()
@@ -1772,6 +1772,9 @@ fn specialized_gpu(still: &StillBuffers, single_light: bool) -> Option<Arc<Gpu>>
         .any(|(_, p)| p.specialize(single_light).as_ref() != Some(&body))
     {
         return None;
+    }
+    if no_maps && body.contains("#define NB_FIXED_SOCKETS") {
+        body.push_str("\n#define NB_NO_SURFACE_MAPS 1\n");
     }
     let mut cache = CACHE.lock().ok()?;
     if let Some((key, device)) = cache.as_ref() {
@@ -2144,9 +2147,11 @@ pub(crate) struct StillBuffers {
     geometry: Option<u128>,
     textures: Option<TextureBuffers>,
     pub(crate) falloff: Vec<[f32; 2]>,
+    pub(crate) light_shaders: Vec<(u32, u32)>,
     pub(crate) film: [f32; 3],
     pub(crate) limits: Option<crate::pathtracer::StillLimits>,
     pub(crate) camera_glossy: Vec<usize>,
+    pub(crate) hidden_rays: Vec<(usize, u32)>,
     pub(crate) glossy: Vec<usize>,
     pub(crate) sheen: Vec<(usize, [f32; 5])>,
     pub(crate) spec_levels: std::collections::BTreeMap<usize, crate::textures::LoadedMap>,
@@ -2256,9 +2261,15 @@ fn render_attempt(
     let tp = std::time::Instant::now();
     let nodes = still.as_ref().is_some_and(|s| !s.nodes.is_empty());
     let specialized = if nodes {
+        let no_maps = !ctx.mats.iter().any(|m| m.maps.is_some())
+            && ctx.camera_background_map.is_none()
+            && ctx.raster_fog.is_none()
+            && still
+                .as_ref()
+                .is_some_and(|s| s.spec_levels.is_empty() && s.overlay.is_empty());
         match std::env::var("NB_COMPILE_NODES").as_deref() {
-            Ok("1") => still.as_deref().and_then(|s| specialized_gpu(s, true)),
-            Ok("quality") => still.as_deref().and_then(|s| specialized_gpu(s, false)),
+            Ok("1") => still.as_deref().and_then(|s| specialized_gpu(s, true, no_maps)),
+            Ok("quality") => still.as_deref().and_then(|s| specialized_gpu(s, false, no_maps)),
             _ => None,
         }
     } else {
@@ -2339,7 +2350,11 @@ fn render_attempt(
             mats[index].flags |= 32;
         }
         for &index in &state.camera_glossy {
-            mats[index].flags |= 16;
+            // Legacy window captures hide diffuse, transmission and shadow.
+            mats[index].flags |= (2 | 8 | 16) << 16;
+        }
+        for &(index, mask) in &state.hidden_rays {
+            mats[index].flags |= mask << 16;
         }
         for &(index, profile) in &state.scatter {
             match profile {
@@ -2358,11 +2373,14 @@ fn render_attempt(
     // Append two records after the existing transforms. They participate in
     // shading_key, so moving the texture does not invalidate the geometry.
     if let Some(state) = &still {
-        let atlas_start = objinv.len() + state.nodes.iter().map(|(_, p)| p.rows.len()).sum::<usize>();
+        let (align, atlas_start) = crate::material_nodes::atlas_layout(
+            objinv.len(),
+            state.nodes.iter().map(|(_, p)| p.rows.len()),
+            state.node_images.rows.len(),
+        )?;
+        objinv.reserve_exact(atlas_start + state.node_images.rows.len() - objinv.len());
         for (index, program) in &state.nodes {
-            if atlas_start >= 1 << 24 {
-                return Err("node offset overflow".into());
-            }
+            objinv.resize(objinv.len().next_multiple_of(align), [0.; 4]);
             let m = &mut mats[*index];
             m.flags |= 4096
                 | (u32::from(program.transparent) << 13)
@@ -2373,6 +2391,7 @@ fn render_attempt(
             objinv.extend_from_slice(&program.rows);
             objinv[start + 7][2] = (atlas_start - start) as f32;
         }
+        objinv.resize(atlas_start, [0.; 4]);
         objinv.extend_from_slice(&state.node_images.rows);
         for &(index, rows) in &state.voronoi {
             let slot = u32::try_from(objinv.len() / 3).map_err(|_| "too many transforms")?;
@@ -2387,6 +2406,10 @@ fn render_attempt(
     let ls = &ctx.lights;
     let mut lights: Vec<LightG> = ls.analytic.iter().map(light_g).collect();
     if let Some(state) = &still {
+        for (light, &(power, hidden)) in lights.iter_mut().zip(&state.light_shaders) {
+            // Bit 0 remains the spot flag. Finite sky cards are appended below.
+            light.has_spot |= (power << 1) | (hidden << 4);
+        }
         for (light, &[reach, smooth]) in lights.iter_mut().zip(&state.falloff) {
             light.falloff_smooth = smooth;
             if light.kind == 0 {
@@ -2477,8 +2500,11 @@ fn render_attempt(
         .iter()
         .zip(&mats)
         .map(|(mi, m)| {
-            u8::from(m.flags & (8192 | 16) != 0 || mi.transparency > 0. || mi.maps.as_ref().is_some_and(|a| a.has_alpha()))
-                | (u8::from(m.p1[2] > 1e-5) << 1)
+            u8::from(
+                m.flags & (8192 | (16 << 16)) != 0
+                    || mi.transparency > 0.
+                    || mi.maps.as_ref().is_some_and(|a| a.has_alpha()),
+            ) | (u8::from(m.p1[2] > 1e-5) << 1)
         })
         .collect();
     let core = attempt.core;
@@ -3157,10 +3183,9 @@ fn render_attempt(
             };
             params.sample_count = samples.min(next_stop(s0) - s0);
             debug_assert!(params.sample_count > 0 && lanes * params.sample_count as usize <= need_paths);
-            let mask =
-                adaptive_gpu
-                    .as_ref()
-                    .map_or(&acc_a, |a| if packed { a.indices.as_ref().unwrap() } else { &a.active });
+            let mask = adaptive_gpu
+                .as_ref()
+                .map_or(&acc_a, |a| if packed { a.indices.as_ref().unwrap() } else { &a.active });
             s0 += params.sample_count;
             let new_pass = || -> Result<_, String> {
                 let cb = trace_command()?;
@@ -3702,7 +3727,16 @@ fn render_attempt(
             ms[label] += gpu_elapsed(std::slice::from_ref(cb), prev_end);
             prev_end = prev_end.max(cb.GPUEndTime());
         }
-        eprintln!("hb: gpu WF isolated passes (diagnostic, {} CBs): queue/raygen/resolve={:.2}ms traversal={:.2}ms (fast={:.2}ms exact={:.2}ms) shading={:.2}ms shadow traversal={:.2}ms", cbs.len(), ms[0], ms[1] + ms[4], ms[1], ms[4], ms[2], ms[3]);
+        eprintln!(
+            "hb: gpu WF isolated passes (diagnostic, {} CBs): queue/raygen/resolve={:.2}ms traversal={:.2}ms (fast={:.2}ms exact={:.2}ms) shading={:.2}ms shadow traversal={:.2}ms",
+            cbs.len(),
+            ms[0],
+            ms[1] + ms[4],
+            ms[1],
+            ms[4],
+            ms[2],
+            ms[3]
+        );
     }
     lap("gpu render", tp);
     let tp = std::time::Instant::now();
