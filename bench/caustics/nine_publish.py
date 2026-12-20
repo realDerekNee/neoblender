@@ -111,7 +111,9 @@ def make(repeats):
         "- 13:17:11 PST，额外的手机 R8 显式内核对照触发 Metal Hang，退出 76，已登记停用。未重试或追查。未报告显式内核整组速度。该次排在四个默认对照和首轮三种子测试之后。",
         "- 初版的玻璃链开关与已有通用开关重名，误走通用入口的一帧不计成绩。R9d 使用独立的 `NB_CAUSTICS_VNDF_CHAIN`。脚本 52 项、渲染单元 20 项、白炉等物理 9 项通过。没有重跑完整物理矩阵。",
         "- 已从原始 PNG 重新计算 16 张入选帧和 4 张 Cycles 对照，校验参考、成图与二进制摘要，并从原始首帧时间重新计算倍数。代码、配置和报告随独立分支提交。固定测试集保留的四景未读取、未渲染。没有合入 dev。"]
-    (ROOT/"README.md").write_text("\n".join(start)+"\n")
+    start[2:2] = ['> 研发档案，限分支内分析。Cycles 用的是冻结计时，本文的跨轮倍数仅供参考。正式 README 仅使用集成版在同一台 Mac mini、同一批次实测并通过验收的结果。', ""]
+    (ROOT/"EXPERIMENT.md").write_text("\n".join(start)+"\n")
+    (ROOT/"README.md").write_text('# 玻璃与焦散 R9 · 历史实验\n\n> 研发档案，限分支内分析。Cycles 用的是冻结计时，本文的跨轮倍数仅供参考。正式 README 仅使用集成版在同一台 Mac mini、同一批次实测并通过验收的结果。\n\n[实验记录、并排图与冻结计时](EXPERIMENT.md) · [手机 Metal Hang 停用说明](../r10/METAL-HANG.md)\n')
     from nine_verify import verify
     verify()
     print("finished",now,"paired",repeats,"receipts",len(all_configs))

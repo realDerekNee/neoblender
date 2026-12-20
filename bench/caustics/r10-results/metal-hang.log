@@ -1,0 +1,17 @@
+stationary Blender 72020 Sat Dec 19 20:18:41 2026 SN 0:10.01
+clear / GPU queue + PID 57259 2026-12-20T13:17:09
+stationary Blender 72020 Sat Dec 19 20:18:41 2026 SN 0:10.01
+stationary Blender 72020 Sat Dec 19 20:18:41 2026 SN 0:10.01
+stationary Blender 72020 Sat Dec 19 20:18:41 2026 SN 0:10.01
+stationary Blender 72020 Sat Dec 19 20:18:41 2026 SN 0:10.01
+DISCARD, stopping on fault Metal retry l core=true source_query=false refittable=true lights=5 selection=0
+hb: upload            9.66 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 12590 (transparent 0, vol false, adapt 0.000, cache_hit false)
+nb: Metal failure trace command 282, host seconds kernel [1139879.680232,1139879.680241] gpu [1139879.687794,1139879.784275]
+nb: Metal retry 1/1, restarting at sample 0 (Metal trace command 282 failed (2) [fused spp 46..47 rows 1000..1080]: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang))
+hb: metal init        0.00 ms
+nb: still AS refit generation 0
+nb: Metal core=true source_query=false refittable=true lights=5 selection=0
+hb: upload            2.96 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 12590 (transparent 0, vol false, adapt 0.000, cache_hit false)
+
