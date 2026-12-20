@@ -1452,9 +1452,7 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
     float3 t, b;
     make_frame(l.n, t, b);
 #if NB_RECIPROCAL
-    if (l.kind == K_GLASS && !(c.caustics & (trans ? 2u : 1u))) return float4(0);
-    if (c.directional) return r;
-    float2 loss = residual_energy(c.tab, l, max(dot(l.n, wi), 0.f));
+    float2 loss = c.directional ? float2(0.f) : residual_energy(c.tab, l, max(dot(l.n, wi), 0.f));
     float prob = min(loss.x, 0.9f);
     if (u.y < prob) {
         wo = to_world(sample_cos_hemisphere(u.y / prob, u.z), t, b, l.n);
