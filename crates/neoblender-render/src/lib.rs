@@ -1638,7 +1638,7 @@ mod tests {
                     let psnr = -10. * (sum as f64 / (a.rgba.len() as f64 * 255. * 255.)).max(1e-16).log10();
                     worst = worst.min(psnr);
                     if let Some(dir) = &dest {
-                        if (i == 7 && w == 321) || sum > 0 {
+                        if (i == 7 && w == 321) || (case == "glass" && i == 11) || (case == "reuse" && i == 4) || sum > 0 {
                             for (mode, image) in [("serial", a), ("batch", b)] {
                                 image
                                     .save_png(&dir.join(format!("{case}_{direct}_{i}_{mode}.png")))

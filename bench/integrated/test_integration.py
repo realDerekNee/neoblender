@@ -10,6 +10,30 @@ host = (src / "metal_pt.rs").read_text()
 
 
 class Integration(unittest.TestCase):
+    def test_prepared_roulette_only_on_dark_resolved_surfaces(self):
+        start = metal.index("// Null hits above must consume alpha first.")
+        end = metal.index("float3 smooth_n = n;", start)
+        early = metal[start:end]
+        self.assertLess(metal.index("if (ua < transparency)"), start)
+        self.assertLess(end, metal.index("sample_surface(c,h.tri", start))
+        for flag in ("P.limits.w", "!FC_HAS_VOLUME", "!FC_HAS_RASTER", "!fiber",
+                     "!st.camera_ray", "!st.aov_open", "is_zero(m.emis.xyz)",
+                     "if (st.terminate_next) return false", "!(m.flags & 4u)"):
+            self.assertIn(flag, early)
+        self.assertEqual(early.count("survive_surface(st.tp, s, interval_mass)"), 1)
+        self.assertIn("rr = false;", early)
+        emission = metal.index("st.tp * cl.emission * w", end)
+        self.assertLess(emission, metal.index("if (rr && !survive_surface", emission))
+
+    def test_curve_and_fog_features_have_independent_storage(self):
+        self.assertNotIn("m.flags |= 1 << 27", host)
+        self.assertNotIn("m.flags & (1u << 27)", metal)
+        self.assertIn("strand_colors_start = objinv.len() as u32 + 1", host)
+        self.assertIn("P.strand_colors_start - 1u", metal)
+        self.assertIn("FC_FOG_MODE [[function_constant(18)]]", metal)
+        self.assertIn("NonNull::from(&fog_mode).cast(), MTLDataType::UInt, 18", host)
+        self.assertIn("WF_VARIANTS * 4", host)
+
     def test_material_features_preserve_all_ray_visibility_masks(self):
         for name, bit in (("MATERIAL_TINTED_GLOSS", 29), ("MATERIAL_NOISE_BUMP", 30),
                           ("TEXTURE_ALPHA_GLOSS", 3)):
@@ -100,7 +124,7 @@ class Integration(unittest.TestCase):
         self.assertIn("params.flight_guide = 1;", host)
         self.assertNotIn("guide_mode |= 0x200;", host)
         self.assertIn("flight_guide", metal.split("struct Params {", 1)[1].split("};", 1)[0])
-        self.assertIn("uint4 transparency", metal.split("struct Params {", 1)[1].split("};", 1)[0])
+        self.assertIn("uint2 transparency", metal.split("struct Params {", 1)[1].split("};", 1)[0])
 
     def test_liquid_pilot_reserves_flight_buffer(self):
         self.assertNotIn("FLIGHT_GUIDE", metal)

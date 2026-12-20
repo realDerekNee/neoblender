@@ -153,7 +153,7 @@ struct Params {
     uint packed_refine, replay_stride_minus_one, replay_offset, flight_guide;
     uint2 transparency; // source transparent limit, present (zero is meaningful)
     float ao_factor;
-    uint ao_pad;
+    uint strand_colors_start; // objinv row + 1, independent of ray visibility
 };
 
 // Frame pixel of buffer pixel `p`, and the frame size the camera spans (see Params).
@@ -4076,7 +4076,7 @@ constant float PHYSICAL_FLIGHT = -2.f;
 constant float EMPTY_HISTORY = -1.f;
 inline bool collect_flights(constant Params &p) {
     uint stop = (p.guide_mode & 0x4000u) ? min(128u, p.adaptive_min_spp) : 128u;
-    return (p.flight_guide!=0u) && p.sample_start<stop;
+    return (p.flight_guide != 0u) && p.sample_start<stop;
 }
 inline float3 flight_prior(constant Params &p, device const float4 *history, uint idx) {
     if (p.sample_start<4u) return EMPTY_HISTORY;
@@ -5186,6 +5186,28 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             }
         }
 
+        // Null hits above must consume alpha first. On a prepared, dark secondary
+        // surface with closed guides there is nothing left to accumulate on
+        // termination. Texture emission only multiplies m.emis. Random walks
+        // can change both the sampler and throughput and must keep the old order.
+        // An emissive hit must collect its MIS contribution before roulette.
+#if !defined(NB_PATH_LOG) && !defined(NB_LATE_SURFACE_RR)
+        if (P.limits.w && !FC_HAS_VOLUME && !FC_HAS_RASTER && !fiber &&
+            !st.camera_ray && !st.aov_open && is_zero(m.emis.xyz)) {
+            if (st.terminate_next) return false;
+            if (rr && !(m.flags & 4u)) {
+                if (!survive_surface(st.tp, s, interval_mass)) {
+#ifdef NB_STAGE_HIST
+                    atomic_fetch_add_explicit(hist + 96u + hop, 1u, memory_order_relaxed);
+#endif
+                    return false;
+                }
+                // No sampling between here and the late site for these materials.
+                rr = false;
+            }
+        }
+#endif
+
         if (FC_HAS_TEXTURE && st.camera_ray && st.raster_depth<0.f && c.texscene->fog.w>0.f) st.raster_depth=st.path_len*dot(d,P.fwd.xyz);
         float3 smooth_n = n;
         float3 base = (m.flags&262144u) ? angle.xyz : m.base.xyz;
@@ -5206,8 +5228,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             }
         }
         float metal=m.p1.x;float3 emission=m.emis.xyz;bool unlit=false;
-        if (fiber && (m.flags & (1u << 27))) {
-            base *= strand_color(c.objinv + uint(m.pa), seg / (P.curves.x - 1u), intercept);
+        if (fiber && P.strand_colors_start != 0u) {
+            base *= strand_color(c.objinv + (P.strand_colors_start - 1u), seg / (P.curves.x - 1u), intercept);
         } else if (fiber && FC_HAS_TEXTURE) {
             uint id=c.texmats[P.curves.y].ids0.x;
             float length_index=clamp(intercept*8.f-.5f,0.f,7.f);

@@ -533,7 +533,7 @@ struct Params {
     /// Transparent shader limits for production stills. Keep the Metal ABI aligned.
     transparency: [u32; 2],
     ao_factor: f32,
-    ao_pad: u32,
+    strand_colors_start: u32, // One-based objinv offset. Zero means no curve lookup.
 }
 
 // Prefer a large polished refractor. The sphere is a proposal, never a
@@ -1929,6 +1929,9 @@ impl Gpu {
                         false,
                         false,
                         ShadeSpec::default(),
+                        false,
+                        false,
+                        0,
                     )
                 };
                 Ok(BoundPsos {
@@ -3700,6 +3703,7 @@ fn render_attempt(
             }
         }
     }
+    let mut strand_colors_start = 0u32;
     let mut objinv: Vec<[f32; 4]> = ctx.obj_inv.iter().flat_map(|m| m.iter().copied()).collect();
     // Append two records after the existing transforms. They participate in
     // shading_key, so moving the texture does not invalidate the geometry.
@@ -3803,12 +3807,11 @@ fn render_attempt(
         }
         // Append variable-length color records after the three-row transform table.
         if let Some(curves) = state.curves.as_ref().filter(|_| !state.strand_colors.is_empty()) {
-            let m = &mut mats[curves.material as usize];
             if objinv.len() >= 1 << 24 || state.strand_colors.len() != 259 + curves.roots.len() * 2 {
                 return Err("invalid strand color buffer".into());
             }
-            m.flags |= 1 << 27;
-            m.pa = objinv.len() as f32;
+            // MatG bits 24..28 are ray visibility. The ramp belongs to the curve collection.
+            strand_colors_start = objinv.len() as u32 + 1;
             objinv.extend_from_slice(&state.strand_colors);
         }
     }
@@ -4442,6 +4445,7 @@ fn render_attempt(
     };
 
     if let Some(c) = curves {
+        params.strand_colors_start = strand_colors_start;
         params.curves = [c.stride() as u32, c.material, tris.len() as u32, c.points.len() as u32];
     }
     // With no LightMix layers this word is free in prepared stills.
@@ -7870,7 +7874,13 @@ impl GpuAnimSession {
         }
 
         self.refit_count = self.refit_count.wrapping_add(1);
-        let do_rebuild = self.refit_count % 24 == 0;
+        // A refractor split across the opaque and masked acceleration
+        // structures can revisit a pose after disjoint per-slot refits. Make
+        // traversal bounds depend on this pose only, even on the last frame.
+        // Retain both slots and their independent accumulation leases. Static
+        // holds returned above and other scene types keep the periodic refit.
+        let do_rebuild = (self.has_transmission && self.has_transparent)
+            || self.refit_count % 24 == 0;
         let cb = self.g.queue.commandBuffer().ok_or("command buffer")?;
         let ae = cb.accelerationStructureCommandEncoder().ok_or("AS encoder")?;
         for g_idx in 0..2 {
@@ -8009,7 +8019,7 @@ impl GpuAnimSession {
             fast_gi: [0.; 4],
             transparency: [0; 2],
             ao_factor: 1.,
-            ao_pad: 0,
+            strand_colors_start: 0,
             flight_guide: 0,
             packed_refine: 0,
             replay_stride_minus_one: 0,
