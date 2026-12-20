@@ -165,3 +165,39 @@ class GeometryWriter:
         finally:
             self.worker.shutdown()
             self.output.close()
+
+class CaptureBuffers:
+    """Delay placement writes and avoid a second on-disk mesh during displacement.
+
+    Each stream can spill to the current job directory for larger scenes.
+    No persistent input cache or cross-frame reuse.
+    """
+    def __init__(self, folder, limit=256 << 20):
+        from tempfile import SpooledTemporaryFile
+        self.folder = folder
+        self.mesh = SpooledTemporaryFile(max_size=limit, dir=folder)
+        self.placements = SpooledTemporaryFile(max_size=limit, dir=folder)
+
+    def source(self):
+        self.mesh.seek(0)
+        return self.mesh
+
+    def publish(self, displaced, instances):
+        import shutil
+
+        def copy(stream, name):
+            length = stream.seek(0, io.SEEK_END)
+            stream.seek(0)
+            with (self.folder / name).open("xb") as out:
+                shutil.copyfileobj(stream, out, 1 << 20)
+                if out.tell() != length:
+                    raise IOError("short capture transfer")
+
+        try:
+            if not displaced:
+                copy(self.mesh, "geometry.bin")
+            if instances:
+                copy(self.placements, "instances.bin")
+        finally:
+            self.mesh.close()
+            self.placements.close()

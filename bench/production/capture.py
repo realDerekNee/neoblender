@@ -34,6 +34,10 @@ start = time.perf_counter()
 dependencies = sorted(set(bpy.utils.blend_paths(absolute=True, packed=False)))
 load_ms = (time.time_ns() - int(os.environ["NB_BENCH_LAUNCH_NS"])) / 1.0e6
 phases = {}
+buffers = None
+if job.get("stream") and os.environ.get("NB_COMPRESS_GEOMETRY") == "1":
+    from frame_stream import CaptureBuffers
+    buffers = CaptureBuffers(out)
 phase_start = start
 
 
@@ -445,7 +449,7 @@ class Capture(bpy.types.RenderEngine):
                 result["geometry_gzip"] = True
             if compressed and job.get("stream"):
                 from frame_stream import GeometryWriter
-                stream = GeometryWriter(path)
+                stream = GeometryWriter(buffers.mesh)
             else:
                 stream = gzip.open(path, "wb", compresslevel=1) if compressed else path.open("wb")
             from contextlib import nullcontext
@@ -458,7 +462,8 @@ class Capture(bpy.types.RenderEngine):
             with (
                 stream as f,
                 (out / "overlay.bin").open("wb") as attributes,
-                ((out / "instances.bin").open("wb") if use_instances else nullcontext()) as placements,
+                (nullcontext(buffers.placements) if buffers and use_instances else
+                 (out / "instances.bin").open("wb") if use_instances else nullcontext()) as placements,
             ):
                 if use_instances:
                     from layer_capture import Instances
@@ -638,7 +643,8 @@ if layer_capture:
     if height_queue:
         import height_fields
 
-        height_fields.patch(out, result.get("geometry_gzip"), height_queue)
+        height_fields.patch(out, result.get("geometry_gzip"), height_queue,
+                            buffers.source() if buffers else None)
         result["displacement_fields"] = len(height_queue)
         height_queue.clear()
 stage("displacement")
@@ -653,6 +659,9 @@ result["node_attributes"] = materials.attr_count
 if siblings:
     layer_batch.finish_variants(siblings, layer_capture, result, emission_queue)
     stage("view_edits")
+if buffers:
+    buffers.publish(bool(result.get("displacement_fields")), layer_capture and job.get("instances", True))
+    stage("publish_geometry")
 (out / "scene.json").write_text(json.dumps(result, indent=2))
 (out / "audit.json").write_text(json.dumps(materials.audit, indent=2))
 print(

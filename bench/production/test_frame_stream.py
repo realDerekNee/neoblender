@@ -8,7 +8,7 @@ import unittest
 
 import numpy as np
 
-from frame_stream import GeometryWriter, Pages, png_layout, rgba8
+from frame_stream import CaptureBuffers, GeometryWriter, Pages, png_layout, rgba8
 from layer_batch import groups
 
 
@@ -61,6 +61,26 @@ class FrameStream(unittest.TestCase):
             stream.write(b"tail")
             self.assertEqual(stream.tell(), len(original) + 4)
         self.assertEqual(gzip.decompress(path.read_bytes()), original + b"tail")
+
+    def test_capture_buffers_spill_and_displacement(self):
+        for limit in [1, 4096]:
+            for patched in (True, False):
+                folder = self.root / (str(limit) + str(patched))
+                folder.mkdir()
+                staged = CaptureBuffers(folder, limit)
+                with GeometryWriter(staged.mesh, 20) as stream:
+                    stream.write(b"mesh" * 60)
+                staged.placements.write(b"pose")
+                with gzip.open(staged.source(), "rb") as f:
+                    self.assertEqual(f.read(), b"mesh"*60)
+                path = folder / "geometry.bin"
+                self.assertFalse(path.exists())
+                if patched:
+                    path.write_bytes(gzip.compress(b"altered"))
+                staged.publish(patched, True)
+                self.assertEqual(gzip.decompress(path.read_bytes()), b"altered" if patched else b"mesh"*60)
+                self.assertEqual((folder/"instances.bin").read_bytes(), b"pose")
+                self.assertTrue(staged.mesh.closed and staged.placements.closed)
 
     def test_pages_only_reuse_unchanged_files(self):
         values = np.array([1, .1, .5, .5], np.float32)
