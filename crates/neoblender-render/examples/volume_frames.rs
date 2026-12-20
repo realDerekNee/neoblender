@@ -3,7 +3,7 @@
 #[cfg(target_os = "macos")]
 fn main() -> Result<(), String> {
     use neoblender_render::{PathTraceOptions, RenderDevice};
-    let args: Vec<_> = std::env::args().skip(1).collect();
+    let mut args: Vec<_> = std::env::args().skip(1).collect();
     // Motion-only sidecars for the editable Blender editions. Geometry and
     // material definitions come from the reference scene evaluated at frame 36.
     if args.first().is_some_and(|v| v == "--motion") {
@@ -24,8 +24,22 @@ fn main() -> Result<(), String> {
         }
         return Ok(());
     }
+    // Read evaluated Cycles RNA exported by the bridge. Leave legacy
+    // DSL-only fixtures untouched when the caller supplies no fragment.
+    let transport = if args.first().is_some_and(|v| v == "--cycles") {
+        let path = args.get(1).ok_or("missing Cycles settings path")?;
+        let data = std::fs::read(path).map_err(|e| e.to_string())?;
+        let fragment: serde_json::Value = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
+        let settings: neoblender_ir::CyclesSettings =
+            serde_json::from_value(fragment["cycles"].clone()).map_err(|e| e.to_string())?;
+        eprintln!("volume_frames authored transport: {settings:?}");
+        args.drain(..2);
+        Some(settings)
+    } else {
+        None
+    };
     if !(3..=10).contains(&args.len()) {
-        return Err("volume_frames WIDTH SPP FRAME.nb ... (one to eight frames)".into());
+        return Err("volume_frames [--cycles SETTINGS.json] WIDTH SPP FRAME.nb ... (one to eight frames)".into());
     }
     let width: u32 = args[0].parse().map_err(|_| "invalid width")?;
     let samples = args[1].parse().map_err(|_| "invalid spp")?;
@@ -43,6 +57,9 @@ fn main() -> Result<(), String> {
         let start = std::time::Instant::now();
         let mut session = neoblender_dsl::SceneSession::new();
         session.eval_script(&std::fs::read_to_string(name).map_err(|e| e.to_string())?, true)?;
+        if let Some(settings) = transport {
+            session.scene.cycles = Some(settings);
+        }
         let scene = &session.scene;
         let ev = neoblender_kernel::evaluate_frame(scene, scene.timeline.start_frame as f64);
         let preprocess = start.elapsed();

@@ -63,7 +63,10 @@ fn consume_forward_rays() {
         session
             .eval_script(&std::fs::read_to_string(src).unwrap(), true)
             .unwrap();
+        let transport = Transport::resolve(&session.scene);
+        let max_bounce = Transport::depth(&session.scene, 12);
         let env = &session.scene.environment;
+        let volume_limit = session.scene.cycles.map_or(env.volume_bounces.min(4), |c| c.volume_bounces);
         let b = env.fog_box.as_ref().unwrap();
         let mut writer = BufWriter::new(std::fs::File::create(path.with_extension("new")).unwrap());
         let data = std::fs::read(&path).unwrap();
@@ -74,8 +77,9 @@ fn consume_forward_rays() {
             let bounce = vals[19] as u32;
             let mut c = v(13);
             if bounce > 1 && volume::roulette_depth(vals[20] > 0., bounce, vals[21] as u32) {
-                let sample = vals[23] == 0. && vals[22] < env.volume_bounces as f32 && bounce < 12;
-                c = volume::forward_emitter(
+                let sample = vals[23] == 0. && vals[22] < volume_limit as f32 && bounce < max_bounce;
+                c = volume::forward_emitter_with_limit(
+                    transport.indirect,
                     b,
                     v(0),
                     v(3),
@@ -87,7 +91,7 @@ fn consume_forward_rays() {
                 );
             }
             let mut rgb = [0.; 3];
-            add_clamped(&mut rgb, c, bounce as i32 - 1);
+            add_clamped(transport, &mut rgb, c, bounce as i32 - 1);
             writer.write_all(rgb.map(f32::to_le_bytes).as_flattened()).unwrap();
         }
         println!("FROZEN {name:?} {}", data.len() / 96);

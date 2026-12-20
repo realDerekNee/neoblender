@@ -1658,9 +1658,9 @@ fn wavefront_steps(max_bounce: u32, alpha: bool, transmission: bool, physics: bo
 
 #[test]
 fn wavefront_allows_the_last_physical_specular_hit() {
-    let product = if crate::pathtracer::reciprocal_bsdf()
-        && (crate::pathtracer::physics_reference()
-            || neoblender_ir::envvar::var("VOLUME_GLOSSY_LIMIT").as_deref() != Ok("4")) { 12 } else { 8 };
+    // The helper above constructs an explicit 4 diffuse + 4 glossy
+    // product. Process-wide R6 glossy overrides no longer select its depth.
+    let product = 8;
     for depth in 1..=48 {
         for physics in [false, true] {
             assert_eq!(wavefront_steps(depth, true, false, physics), depth as usize + 10);

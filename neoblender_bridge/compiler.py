@@ -124,6 +124,15 @@ def configure_cycles_device(scene: bpy.types.Scene, prefer_gpu: bool = True) -> 
     return device_label
 
 
+def volume_transport(scene_dict: dict, external: bool) -> dict:
+    """An explicit Cycles zero wins. Never reset evaluated RNA on an external base."""
+    settings = dict(scene_dict.get("cycles") or {})
+    if not external and "volume_bounces" not in settings:
+        env = scene_dict.get("environment") or {}
+        settings["volume_bounces"] = int(env.get("volume_bounces", 0))
+    return settings
+
+
 def configure_render_look(scene: bpy.types.Scene, cycles=None, preserve=False) -> None:
     """Pin the settings NeoBlender's path tracer mirrors (Blender 5.x defaults, set explicitly so a
     .blend renders the same regardless of the user's startup file)."""
@@ -2073,10 +2082,7 @@ def compile_scene(
     _lap("depsgraph")
     # 11. Auto-configure Cycles GPU + OIDN denoiser, pin light paths and colour management
     configure_cycles_device(scene, prefer_gpu=True)
-    configure_render_look(scene, scene_dict.get("cycles"), preserve=bool(external_blends))
-    env = scene_dict.get("environment") or {}
-    if getattr(scene, "cycles", None) is not None:
-        scene.cycles.volume_bounces = int(env.get("volume_bounces", 0))
+    configure_render_look(scene, volume_transport(scene_dict, bool(external_blends)), preserve=bool(external_blends))
     captured=scene_dict.get("capture_display")
     if captured:
         # Current Blender OCIO includes Khronos PBR Neutral; ACES variants

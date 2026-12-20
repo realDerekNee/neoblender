@@ -188,7 +188,8 @@ fn next_box(hit: Option<(f32, f32)>, at: f32, hi: f32) -> (bool, f32) {
 /// indirect lighting, not an extra absorption coefficient.
 #[cfg(test)]
 pub(super) fn forward_emitter(b: &FogBox, o: V, d: V, end: f32, tp: V, c: V, sigma: V, sample: bool) -> V {
-    forward_emitter_with_limit(30., b, o, d, end, tp, c, sigma, sample)
+    let transport = super::Transport::resolve(&neoblender_ir::Scene::default());
+    forward_emitter_with_limit(transport.indirect, b, o, d, end, tp, c, sigma, sample)
 }
 
 pub(super) fn forward_emitter_with_limit(limit: f32, b: &FogBox, o: V, d: V, end: f32, tp: V, c: V, sigma: V, sample: bool) -> V {
@@ -782,17 +783,29 @@ mod tests {
         assert_eq!(a[86], [0.03; 3]);
     }
 
-    // Derive the expected preset from the requested flags, independently
-    // of the production clamp switch. Run both branches in separate test
-    // processes because transport settings are cached for the process.
+    // The R7 default scene carries Cycles' indirect limit of 10.
+    // Only the two explicit physics controls bypass authored limits.
     fn expected_forward(open: f32, capped: f32) -> f32 {
         let flag = |k| neoblender_ir::envvar::var(k).as_deref() == Ok("1");
-        if flag("PHYSICS_REFERENCE") || flag("PHYSICS_UNCLAMPED")
-            || !(flag("LEGACY_TRANSPORT") || flag("CLAMP_INDIRECT"))
-        {
+        if flag("PHYSICS_REFERENCE") || flag("PHYSICS_UNCLAMPED") {
             open
         } else {
             capped
+        }
+    }
+
+    #[test]
+    fn forward_respects_scene_clamp_including_zero_without_caching() {
+        use neoblender_ir::{CyclesSettings, Scene};
+        let b = slab();
+        for (cap, expected) in [(10., 5.), (0., 10.), (4., 2.), (10., 5.)] {
+            let settings = CyclesSettings { sample_clamp_indirect: cap, ..Default::default() };
+            let scene = Scene { cycles: Some(settings), ..Default::default() };
+            let transport = super::super::Transport::resolve(&scene);
+            let result = forward_emitter_with_limit(
+                transport.indirect, &b, [0.; 3], [1., 0., 0.], 0.5, [0.25; 3], [20.; 3], [1.; 3], false,
+            );
+            assert_eq!(result, [expected_forward(10., expected); 3]);
         }
     }
 
