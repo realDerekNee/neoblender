@@ -41,6 +41,13 @@ def figures(base, out):
                                      "r9708":"Rough metal|regression",
                                      "r1648":"Mirror metal|glass neighbour"},
           "Conductor   /   directional response")
+    if (base/"flux"/"shortgap"/"scores.json").exists():
+        panel("flux", "diagonal", {
+            "enter_16":"Entering|cosine 0.718",
+            "exit_16":"Exiting|cosine 0.718",
+            "exit_0":"Exiting|cosine 0.125",
+            "exit_31":"Exiting|cosine 0.992",
+        }, "Two triangles   /   investigating the diagonal")
     if (base/"coat-tail"/"shortgap"/"scores.json").exists():
         names = {k: ("Coat off" if k.endswith("_bare") else "Coat on") + "|increased samples"
                  for k in read(base/"coat-tail"/"recipes.json") if not k.startswith("ind")}
