@@ -129,6 +129,12 @@ pub(super) struct Attempt {
     transient: Cell<bool>,
 }
 
+// Diagnostics and FIFO benchmarks must surface the first failed command.
+// Synthetic failures injected by the recovery tests do not touch a device.
+fn replay_driver_error(code: isize, message: &str, stop_on_reset: bool) -> bool {
+    !stop_on_reset && recoverable(code, message)
+}
+
 fn recoverable(code: isize, message: &str) -> bool {
     let code = Error(code as usize);
     code == Error::Timeout
@@ -292,7 +298,8 @@ impl Attempt {
             let (code, msg) = error
                 .map(|e| (e.code(), e.localizedDescription().to_string()))
                 .unwrap_or((-1, "unknown command error".into()));
-            self.transient.set(recoverable(code, &msg));
+            let stop = neoblender_ir::envvar::var("BENCH_STOP_ON_RESET").as_deref() == Ok("1");
+            self.transient.set(replay_driver_error(code, &msg, stop));
             let location = cb.label().map_or(String::new(), |s| format!(" [{s}]"));
             return Err(format!(
                 "Metal {stage} command {index} failed ({code}){location}: {msg}"
@@ -707,6 +714,27 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn benchmark_stops_before_a_second_metal_submission() {
+        for (code, msg) in [
+            (1, "kIOGPUCommandBufferCallbackErrorHang"),
+            (1, "kIOGPUCommandBufferCallbackErrorInnocentVictim"),
+            (1, "kIOGPUCommandBufferCallbackErrorImpactingInteractivity"),
+            (2, "timeout"),
+        ] {
+            assert!(replay_driver_error(code, msg, false));
+            let mut attempts = 0;
+            let result: Result<(), String> = run(true, 0, |attempt| {
+                attempts += 1;
+                attempt.transient.set(replay_driver_error(code, msg, true));
+                Err(msg.to_string())
+            });
+            assert_eq!(result.unwrap_err(), msg);
+            assert_eq!(attempts, 1);
+        }
+        assert!(!replay_driver_error(1, "other error", false));
     }
 
     #[test]
