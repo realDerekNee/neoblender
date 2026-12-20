@@ -3277,6 +3277,24 @@ mod guide_tests {
             assert_eq!(lights.mesh[0].le, scale(emission, alpha));
             let hit = mats[0].surface(&tri, 0.2, 0.3, [0.; 3], 0., tri.geo_n);
             assert_eq!(hit.emission, emission);
+            // Exercise both sides of the parallel threshold with sparse
+            // emitters at chunk boundaries. Degenerates must retain MAX.
+            let dark = PackedTri { e1: [0.; 3], ..tri };
+            let mut large = vec![dark; 65537];
+            let indices = [0, 16383, 16384, 32768, 49151, 65536];
+            for &i in &indices {
+                large[i] = tri;
+            }
+            let parallel = build_lights(&scene, &large, 2., &mats, &env);
+            let serial = build_lights(&scene, &[tri; 6], 2., &mats, &env);
+            assert_eq!(parallel.mesh.len(), indices.len());
+            assert_eq!(parallel.sel_pdf, serial.sel_pdf);
+            for (idx, &i) in indices.iter().enumerate() {
+                assert_eq!(parallel.mesh[idx].tri, i as u32);
+                assert_eq!(parallel.mesh[idx].pm, serial.mesh[idx].pm);
+                assert_eq!(parallel.tri_to_mesh[i], idx as u32);
+            }
+            assert_eq!(parallel.tri_to_mesh[16385], u32::MAX);
         }
     }
 

@@ -214,56 +214,85 @@ fn run_job(mut job: Value) {
                 }
             }
             let root = Path::new(job["out"].as_str().unwrap());
+            let read_corners = || {
+                milestone(&job, "geometry");
+                let begin = Instant::now();
+                let preview = read_json(&root.join("blocks.json"));
+                let palette = preview["materials"].as_object().unwrap();
+                let mut minimal = Scene::default();
+                minimal.materials.clear();
+                for key in palette.keys() {
+                    minimal.materials.insert(key.clone(), Material::default());
+                }
+                let range = preview.get("collection_range").map(|v| {
+                    assert!(job["split_collection"].is_string());
+                    serde_json::from_value::<[usize; 2]>(v.clone()).unwrap()
+                });
+                let parts: Vec<[usize; 3]> = preview.get("static_blocks")
+                    .map(|v| serde_json::from_value(v.clone()).unwrap()).unwrap_or_default();
+                assert_eq!(!parts.is_empty(), job["static_mesh"] == true);
+                let geometry = first_frame::read_parts(
+                    root, &minimal, preview["blocks"].as_array().unwrap(), 0, false, range, &parts,
+                );
+                eprintln!("NB_STAGE corners {:.6}", begin.elapsed().as_secs_f64() * 1000.);
+                milestone(&job, "corners_read");
+                (preview, geometry)
+            };
             let mut position_scale = None;
-            let positions = if job["stream_mesh"] == true {
+            let (positions, (preview, geometry)) = if job["stream_mesh"] == true {
                 use rayon::prelude::*;
                 assert_eq!(ready.trim(), "positions");
                 assert_eq!(job["overlap_geometry"], true);
                 milestone(&job, "positions");
-                // Start the world map and its GPU alias table before the
-                // corner stream arrives. Dispatch still verifies the full
-                // environment, including the final HDR file identity.
-                let path = root.join("world.ready");
-                let world = path.is_file().then(|| {
-                    let mut scene = Scene::default();
-                    apply_world(root, &mut scene, &read_json(&path));
-                    std::thread::spawn(move || {
+                // The immutable corner file can arrive before the AS is
+                // submitted. A scoped reader owns just the geometry line.
+                // It must exit before the atlas line is read, even on EOF.
+                let (token, corners) = std::thread::scope(|scope| {
+                    let reader = scope.spawn(|| {
+                        let mut line = String::new();
+                        if std::io::stdin().read_line(&mut line).unwrap() == 0 {
+                            return None;
+                        }
+                        assert_eq!(line.trim(), "geometry");
+                        Some(read_corners())
+                    });
+                    // Start the world map and its GPU alias table before the
+                    // corner stream arrives. Dispatch still verifies the full
+                    // environment, including the final HDR file identity.
+                    let path = root.join("world.ready");
+                    let world = path.is_file().then(|| {
+                        let mut scene = Scene::default();
+                        apply_world(root, &mut scene, &read_json(&path));
+                        scope.spawn(move || {
+                            let start = Instant::now();
+                            let result = PreparedMetalStill::prewarm_world(&scene.environment);
+                            eprintln!("NB_STAGE world_prepare {:.6}", start.elapsed().as_secs_f64() * 1000.);
+                            result
+                        })
+                    });
+                    let points = first_frame::positions(&root.join("positions.raw"));
+                    let token = PreparedMetalStill::stage_positions(&points).unwrap();
+                    milestone(&job, "as_started");
+                    // Reconstructed endpoints are exactly the inputs to PackedTri::aabb.
+                    // Check the shader prediction on the narrow stream during the build.
+                    position_scale = Some(points.par_iter().with_min_len(8192)
+                        .any(|p| p.iter().flatten().any(|v| v.abs() >= 16.)));
+                    drop(points);
+                    let corners = reader.join().unwrap();
+                    if let Some(task) = world {
                         let start = Instant::now();
-                        let result = PreparedMetalStill::prewarm_world(&scene.environment);
-                        eprintln!("NB_STAGE world_prepare {:.6}", start.elapsed().as_secs_f64() * 1000.);
-                        result
-                    })
+                        task.join().unwrap().unwrap();
+                        eprintln!("NB_STAGE world_wait {:.6}", start.elapsed().as_secs_f64() * 1000.);
+                    }
+                    (token, corners)
                 });
-                let points = first_frame::positions(&root.join("positions.raw"));
-                let token = PreparedMetalStill::stage_positions(&points).unwrap();
-                milestone(&job, "as_started");
-                // Reconstructed endpoints are exactly the inputs to PackedTri::aabb.
-                // Check the shader prediction on the narrow stream during the build.
-                position_scale = Some(points.par_iter().with_min_len(8192)
-                    .any(|p| p.iter().flatten().any(|v| v.abs() >= 16.)));
-                drop(points);
-                ready.clear();
-                if std::io::stdin().read_line(&mut ready).unwrap() == 0 {
-                    return;
-                }
-                if let Some(task) = world {
-                    let start = Instant::now();
-                    task.join().unwrap().unwrap();
-                    eprintln!("NB_STAGE world_wait {:.6}", start.elapsed().as_secs_f64() * 1000.);
-                }
-                Some(token)
+                let Some(geometry) = corners else { return };
+                (Some(token), geometry)
             } else {
-                None
+                assert_eq!(ready.trim(), "geometry");
+                (None, read_corners())
             };
-            assert_eq!(ready.trim(), "geometry");
-            milestone(&job, "geometry");
-            let preview = read_json(&root.join("blocks.json"));
             let palette = preview["materials"].as_object().unwrap();
-            let mut minimal = Scene::default();
-            minimal.materials.clear();
-            for key in palette.keys() {
-                minimal.materials.insert(key.clone(), Material::default());
-            }
             let alpha = palette
                 .values()
                 .any(|m| (!single && m["no_shadow"] == true) || m["alpha"].as_f64().unwrap_or(1.) < 1.);
@@ -271,17 +300,6 @@ fn run_job(mut job: Value) {
                 .values()
                 .any(|m| m["transmission"].as_f64().unwrap_or(0.) > 1e-5);
             let eye: [f32; 3] = serde_json::from_value(preview["camera"]["position"].clone()).unwrap();
-            let begin = Instant::now();
-            let range = preview.get("collection_range").map(|v| {
-                assert!(job["split_collection"].is_string());
-                serde_json::from_value::<[usize; 2]>(v.clone()).unwrap()
-            });
-            let parts: Vec<[usize; 3]> = preview.get("static_blocks")
-                .map(|v| serde_json::from_value(v.clone()).unwrap()).unwrap_or_default();
-            assert_eq!(!parts.is_empty(), job["static_mesh"] == true);
-            let geometry = first_frame::read_parts(
-                root, &minimal, preview["blocks"].as_array().unwrap(), 0, false, range, &parts,
-            );
             let large = eye.iter().any(|x| x.abs() >= 16.)
                 || position_scale.unwrap_or_else(|| {
                     geometry.0.iter().any(|t| {
@@ -289,7 +307,6 @@ fn run_job(mut job: Value) {
                         lo.into_iter().chain(hi).any(|v| v.abs() >= 16.)
                     })
                 });
-            eprintln!("NB_STAGE corners {:.6}", begin.elapsed().as_secs_f64() * 1000.);
             milestone(&job, "corners");
             let geometry = if job["overlap_geometry"] == true {
                 let input = PreparedMetalStill::stage_with_positions(
