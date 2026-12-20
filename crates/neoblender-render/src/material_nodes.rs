@@ -276,6 +276,15 @@ impl Program {
         }
         let instance: [Row; 11] = serde_json::from_value(desc["node_instance"].clone()).map_err(|e| e.to_string())?;
         let mut rows = instance.to_vec();
+        if !instanced {
+            // An unused inverse-transpose padding component. Older snapshots
+            // inherit Blender's enabled default without shifting any offsets.
+            rows[8][3] = match graph.get("bump_map_correction") {
+                None | Some(Value::Bool(true)) => 0.,
+                Some(Value::Bool(false)) => -1.,
+                _ => return Err("invalid bump map correction switch".into()),
+            };
+        }
         rows.push([ops.len() as f32, leaves.len() as f32, 0., 0.]);
         let mut images = Vec::new();
         for (i, op) in ops.iter().enumerate() {
@@ -507,6 +516,18 @@ mod tests {
                 assert_eq!(program.rows[17][1], mode as f32);
             }
         }
+    }
+
+    #[test]
+    fn bump_shadow_correction_defaults_on_and_round_trips_off() {
+        let mut d = json!({"node_instance":vec![[0.;4];11],"node_graph":{"version":2,
+            "ops":[["constant",0,[],[[1,1,1,1]]]],"leaves":[[1,0,vec![0;28]]]}});
+        let load = |d: &Value| Program::read(Path::new("."), d, &mut Atlas::default());
+        assert_eq!(load(&d).unwrap().rows[8][3], 0.);
+        d["node_graph"]["bump_map_correction"] = json!(false);
+        assert_eq!(load(&d).unwrap().rows[8][3], -1.);
+        d["node_graph"]["bump_map_correction"] = json!(0);
+        assert!(load(&d).is_err());
     }
 
     #[test]
