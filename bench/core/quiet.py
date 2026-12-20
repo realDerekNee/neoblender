@@ -6,6 +6,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -53,9 +54,29 @@ def turn_log():
 
 
 @contextmanager
+def cancel_on_termination():
+    """Let the FIFO unwind on SIGTERM, after stopping the renderer group."""
+    if (
+        threading.current_thread() is not threading.main_thread()
+        or signal.getsignal(signal.SIGTERM) != signal.SIG_DFL
+    ):
+        yield
+        return
+
+    def cancel(signum, _frame):
+        raise SystemExit(128 + signum)
+
+    previous = signal.signal(signal.SIGTERM, cancel)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
+@contextmanager
 def gpu_turn():
     """Serialize only our own cooldown and receipts. One FIFO entry per batch."""
-    with turn_log().open("a+b") as turn:
+    with cancel_on_termination(), turn_log().open("a+b") as turn:
         fcntl.flock(turn, fcntl.LOCK_EX)
         turn.seek(0)
         previous = turn.readlines()

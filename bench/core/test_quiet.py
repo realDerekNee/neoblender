@@ -1,6 +1,7 @@
 """Test the queue adapter without touching the Mac GPU queue."""
 
 import os
+import signal
 import sys
 import tempfile
 import unittest
@@ -166,6 +167,32 @@ class LeaseTest(unittest.TestCase):
             )
             stop.assert_called_once_with(job, group=True)
         self.assertEqual(self.events, ["enter", "exit"])
+
+    def test_term_stops_child_before_release_and_restores_handler(self):
+        def terminate(**_kwargs):
+            handler = signal.getsignal(signal.SIGTERM)
+            self.assertTrue(callable(handler))
+            handler(signal.SIGTERM, None)
+
+        previous = signal.getsignal(signal.SIGTERM)
+        if previous != signal.SIG_DFL:
+            self.skipTest("test runner handles SIGTERM")
+        with (
+            patch.object(quiet.subprocess, "Popen") as launch,
+            patch.object(
+                quiet,
+                "stop_child",
+                side_effect=lambda *a, **k: self.events.append("stop"),
+            ),
+            self.assertRaises(SystemExit) as cancelled,
+        ):
+            launch.return_value.__enter__.return_value.communicate.side_effect = (
+                terminate
+            )
+            quiet.main(["gpu_bench"])
+        self.assertEqual(cancelled.exception.code, 128 + signal.SIGTERM)
+        self.assertEqual(signal.getsignal(signal.SIGTERM), previous)
+        self.assertEqual(self.events, ["enter", "stop", "exit"])
 
     def test_interrupted_job_is_stopped_before_release(self):
         with (
