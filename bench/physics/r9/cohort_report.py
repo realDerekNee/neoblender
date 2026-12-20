@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import shutil
 import sys
-from zipfile import ZipFile, ZIP_DEFLATED
+from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 from campaign import DATA, FUZZ, PROFILES, draw, restored, signature, sha
 
@@ -85,8 +85,9 @@ def proof(cases, key, complete):
             assert images==set((DATA/"failed"/key).glob("*.png"))
             with ZipFile(OUT/f"{key}-failed.zip","w",ZIP_DEFLATED) as z:
                 for p in sorted(images):
-                    z.write(p,p.relative_to(DATA))
-                z.write(OUT/f"{key}-failed.csv",f"{key}-failed.csv")
+                    z.writestr(ZipInfo(p.relative_to(DATA).as_posix()),p.read_bytes(),compress_type=ZIP_DEFLATED)
+                name=f"{key}-failed.csv"
+                z.writestr(ZipInfo(name),(OUT/name).read_bytes(),compress_type=ZIP_DEFLATED)
     else:
         assert not complete, (key,missing,todo)
     (OUT/f"{key}.json").write_text(json.dumps(details,indent=2)+"\n")

@@ -1,0 +1,127 @@
+{
+  "signature": {
+    "audit9": "837114d1348342be5aa9df9365687c32bcd73c958003823f3f7824d448b270e6",
+    "corrected.py": "2fbcdb1d606d30618e51269b9e58222e384a62589fe8612ade7972e82c5f9471",
+    "prepare.py": "174a336f9436ba4124653ed888b232c83194a14acbb3c7d7d7d8ee118e809eb0",
+    "instrument.rs": "3c6b4b1759f2ee5b4147859dc8e37487d01607a60f2b2ea95d57e77aceb8dc08",
+    "scenes.py": "073a05444b82c5e82763d29381d235a4b2299ea6bde9f2a2b6e12689bca2fb26",
+    "reference.py": "15fe870e676cf1e416d47a14ac5bc4c78ea43df1c34fab01610a74be57221782",
+    "paired.py": "b53a76924b6d23f5662a0c266e88c664d8bbaad9cb83b693331f8b8302ecf0d4",
+    "accept.py": "c6b61c0212fba3f6d3c9f419159770fb70a484712101a4d7109b8154ed6a3664",
+    "generator": "0885ca349a3224c2c5d3f4dfaea904830e2f3f23",
+    "renderer": "9536ff2de708c64cb764219a4c589afef4f9a85a",
+    "seeds": [
+      233,
+      9941
+    ],
+    "driver": "abf5e153fe5e7f14ea30cacb6cda2dcd270908aac8311bd1d324d70caad1b04d"
+  },
+  "receipts": [
+    {
+      "blender": "5.3.0",
+      "stage": "screen",
+      "profile": "r6",
+      "settings": [
+        {
+          "max_bounces": 12,
+          "diffuse_bounces": 4,
+          "transmission_bounces": 12,
+          "transparent_max_bounces": 8,
+          "volume_bounces": 0,
+          "sample_clamp_direct": 0,
+          "pixel_filter_type": "BLACKMAN_HARRIS",
+          "filter_width": 1.5,
+          "use_denoising": false,
+          "use_adaptive_sampling": false,
+          "caustics_reflective": true,
+          "caustics_refractive": true,
+          "sample_clamp_indirect": 0,
+          "blur_glossy": 0,
+          "glossy_bounces": 8
+        },
+        {
+          "max_bounces": 12,
+          "diffuse_bounces": 4,
+          "transmission_bounces": 12,
+          "transparent_max_bounces": 8,
+          "volume_bounces": 0,
+          "sample_clamp_direct": 0,
+          "pixel_filter_type": "BLACKMAN_HARRIS",
+          "filter_width": 1.5,
+          "use_denoising": false,
+          "use_adaptive_sampling": false,
+          "caustics_reflective": true,
+          "caustics_refractive": true,
+          "sample_clamp_indirect": 0,
+          "blur_glossy": 0,
+          "glossy_bounces": 8
+        }
+      ],
+      "seconds": 20.826616040896624,
+      "temp_bytes": 35489787,
+      "files": 5166,
+      "first": "r10979",
+      "n": 500,
+      "digest": "9634e853e4dbf392b0d25ec62f742e40c49b9336623028f76e4d3455014bc244"
+    },
+    {
+      "blender": "5.3.0",
+      "stage": "screen",
+      "profile": "r6",
+      "settings": [
+        {
+          "max_bounces": 12,
+          "diffuse_bounces": 4,
+          "transmission_bounces": 12,
+          "transparent_max_bounces": 8,
+          "volume_bounces": 0,
+          "sample_clamp_direct": 0,
+          "pixel_filter_type": "BLACKMAN_HARRIS",
+          "filter_width": 1.5,
+          "use_denoising": false,
+          "use_adaptive_sampling": false,
+          "caustics_reflective": true,
+          "caustics_refractive": true,
+          "sample_clamp_indirect": 0,
+          "blur_glossy": 0,
+          "glossy_bounces": 8
+        },
+        {
+          "max_bounces": 12,
+          "diffuse_bounces": 4,
+          "transmission_bounces": 12,
+          "transparent_max_bounces": 8,
+          "volume_bounces": 0,
+          "sample_clamp_direct": 0,
+          "pixel_filter_type": "BLACKMAN_HARRIS",
+          "filter_width": 1.5,
+          "use_denoising": false,
+          "use_adaptive_sampling": false,
+          "caustics_reflective": true,
+          "caustics_refractive": true,
+          "sample_clamp_indirect": 0,
+          "blur_glossy": 0,
+          "glossy_bounces": 8
+        }
+      ],
+      "seconds": 50.14954304206185,
+      "temp_bytes": 35027987,
+      "files": 5022,
+      "first": "r3751",
+      "n": 500,
+      "digest": "e17c9dbf63fbcb98dab2f32dcaf4900831eb4e1bcd4f33fcb0b4145ca482c94c"
+    }
+  ],
+  "screen": {
+    "n": 1000,
+    "usable": 987,
+    "passed": 555,
+    "near_noise": 430,
+    "strong": 2,
+    "black_both": 13,
+    "black_one": 0,
+    "rate_pct": 56.23100303951368
+  },
+  "missing": 0,
+  "todo": 445
+}
