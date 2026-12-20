@@ -100,7 +100,7 @@ def native(n, d):
 
 def cycles(d, variant):
     records = list(map(json.loads, (d / "raw.jsonl").read_text().splitlines()))
-    assert all(not x["probe"] for x in records)
+    assert all(not x["probe"] and not x.get("replay") for x in records)
     z, rows = score("perfume", [(x["frame"], Path(x["out"]) / (variant + ".png")) for x in records])
     for x in rows:
         r = next(k for k in records if k["frame"] == x["frame"])
