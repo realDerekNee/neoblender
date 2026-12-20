@@ -1465,6 +1465,24 @@ struct EnvGpuCache {
     env_alias: Buffer,
 }
 
+// Nonzero keeps the precision path. Only bit zero opts into core's
+// emitter-first fog estimator. A change of scene units must not select it.
+fn hit_modes(core: bool, source_query: bool) -> u32 {
+    u32::from(core) | (u32::from(source_query) << 1)
+}
+
+#[test]
+fn geometry_precision_does_not_select_a_volume_estimator() {
+    for core in [false, true] {
+        for scale in [1., 16., 1000.] {
+            let source = needs_source_query([0., -scale, 0.]);
+            let modes = hit_modes(core, source);
+            assert_eq!(modes != 0, core || source);
+            assert_eq!(modes & 1 != 0, core);
+        }
+    }
+}
+
 // If all vertex coordinates fit strictly inside (-16,16), each edge
 // spans <32 along any axis. Four epsilon times this span is below the
 // near-origin step of 1/65536. Keep barycentric reconstruction for long
@@ -4514,7 +4532,7 @@ fn render_attempt(
         [0.; 4]
     };
     let mut params = Params {
-        precise_hit: u32::from(core || source_query),
+        precise_hit: hit_modes(core, source_query),
         guide_mode: (u32::from(ctx.sharp_caustics) << 9) | (u32::from(ctx.delta_glass) << 6),
         glass_guide,
         fog_box: fog_params(ctx),
@@ -8307,7 +8325,7 @@ impl GpuAnimSession {
             film_h: win.film_h,
             sample_group: 0,
             pad_g: [0; 2],
-            precise_hit: u32::from(crate::renderer_core_enabled()),
+            precise_hit: hit_modes(crate::renderer_core_enabled(), false),
             fog_box: self.fog_box,
             volume_bounces: self.volume_bounces,
             medium: self.medium,

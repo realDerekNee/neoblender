@@ -4551,7 +4551,9 @@ inline bool volume_nee(thread const Ctx &c, float3 o, float3 d, float t_geo,
     // Select the emitter first. Uniform selection gives every lamp support,
     // including a tight spot with low integrated power. Keep the legacy
     // point-dependent selector for mesh emitters, environment and large rigs.
-    bool paired = P.precise_hit != 0u && P.n_sel == P.n_lights && P.n_sel <= MAX_LOCAL_LIGHTS;
+    // Only core requests emitter-first sampling. Bit 1 is for precise
+    // geometry at large coordinates and must not change the estimator.
+    bool paired = (P.precise_hit & 1u) != 0u && P.n_sel == P.n_lights && P.n_sel <= MAX_LOCAL_LIGHTS;
     uint idx = min(uint(u.x * float(P.n_sel)), P.n_sel-1u);
     // In a uniform analytic rig the fractional part of the light selector
     // is uniform conditional on the selected light. Use the same scrambled
