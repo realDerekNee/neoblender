@@ -1,8 +1,8 @@
 """Produce full-resolution sample and GPU cost accounting from path_audit CSVs.
 
 Usage: python observation_cost.py DIRECTORY [SCENE ...]
-The guide's GPU time is measured as a residual only if every compact trace
-has a stage record and the renderer reports an inclusive trace total.
+The inclusive GPU profile includes visibility, temporal reconstruction and
+the optional lighting guide. These do not belong to the full-res queues.
 """
 import argparse
 import csv
@@ -61,17 +61,19 @@ def account(scene, meta, plans, stages, observations):
     if guide != meta['temporal_guide_paths']:
         raise ValueError('inconsistent guide count')
     timing = meta.get('timing', {})
+    # Resolve::run, filter and motion also call profile_trace. Keep this
+    # overhead separate even for scenes without a low-res guide.
     remaining = None
     if 'trace_gpu_ms' in timing:
         remaining = timing['trace_gpu_ms'] - sum(totals.values())
-        if not math.isfinite(remaining) or remaining < -.001 or (not guide and abs(remaining) > .001):
+        if not math.isfinite(remaining) or remaining < -.001:
             raise ValueError('unexpected GPU trace residual')
         remaining = max(0., remaining)
     obs = meta['temporal_observation_paths']
     call = timing.get('trace_call_ms')
     summary = dict(scene=scene, frames=frames, observations=len(keys), observation_spp=obs/(pixels*frames),
                    guide_spp=guide/(pixels*frames), repair_spp=meta['temporal_repair_paths']/(pixels*frames),
-                   obs_gpu_ms=totals['key'], repair_gpu_ms=totals['repair'], guide_residual_ms=remaining,
+                   obs_gpu_ms=totals['key'], repair_gpu_ms=totals['repair'], other_gpu_ms=remaining,
                    obs_gpu_ms_per_full_spp=totals['key']*pixels/obs,
                    call_ms=call, call_ms_per_full_spp=call*pixels/(obs+guide) if call is not None else None,
                    reproject_ms=timing.get('reproject_host_ms'), filter_ms=timing.get('filter_host_ms'),

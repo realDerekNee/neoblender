@@ -20,8 +20,11 @@ class Accounting(unittest.TestCase):
         groups, shot = account('test', meta, rows, clocks, keys)
         self.assertEqual(shot['obs_gpu_ms_per_full_spp'], 6)
         self.assertEqual(shot['call_ms_per_full_spp'], 7)
-        self.assertEqual(shot['guide_residual_ms'], 2)
+        self.assertEqual(shot['other_gpu_ms'], 2)
         self.assertEqual(sum(g['paths'] for g in groups), 7)
+        direct = [dict(rows[0], guide_paths=0, total=6), *rows[1:]]
+        _, no_guide = account('direct', dict(meta, temporal_guide_paths=0), direct, clocks, keys)
+        self.assertEqual(no_guide['other_gpu_ms'], 2)
         for invalid in [clocks[:-1], clocks*2, [dict(clocks[0], tier0_ms=1), clocks[1]]]:
             with self.assertRaises(ValueError):
                 account('test', meta, rows, invalid, keys)

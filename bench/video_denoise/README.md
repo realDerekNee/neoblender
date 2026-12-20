@@ -714,8 +714,10 @@ the script checks coverage, nonempty queues and agreement with the GPU
 total to 0.0001 ms. Tier meanings depend on scene motion and pass type.
 Join on `frame` with `SCENE-paths.csv` and keep keys and repairs separate.
 Run `python observation_cost.py DIRECTORY` to validate all four streams
-and write `stage-cost.csv` and `observation-cost.csv`. A low-resolution
-guide contributes to the full trace total but is outside the key clock.
+and write `stage-cost.csv` and `observation-cost.csv`. The inclusive trace
+timer also covers visibility, classification, reprojection, lighting
+correction and the optional low-resolution guide. Their aggregate is
+`other_gpu_ms`, outside the full-resolution observation and repair clocks.
 
 The temporal session precomputes direction-independent integrals for
 reciprocal material layers once. `NB_VIDEO_LAYER_CACHE=0` forces the
