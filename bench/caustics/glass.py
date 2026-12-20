@@ -172,6 +172,11 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
                 opts["NB_CAUSTICS_ALLOC"] = int(f[1:])
             elif f in ("o", "j"):
                 opts["NB_CAUSTICS_OVERLAP"] = 1 if f == "o" else 2
+            elif f.startswith("v"):
+                assert mode == "cascade" and not any(k.startswith("r") for k in flags)
+                span, weight = map(int, f[1:].split("w"))
+                assert 1 <= span <= 24 and 1 <= weight <= 125
+                opts.update(NB_CAUSTICS_SPAN=span, NB_CAUSTICS_EXCHANGE=weight)
             elif f.startswith("r"):
                 assert mode == "cascade" and 1 <= int(f[1:]) <= 200
                 opts["NB_CAUSTICS_RECON"] = int(f[1:])
@@ -214,7 +219,7 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
         raise RuntimeError(f"missing glass pair {log}")
     if "NB_CAUSTICS_ALLOC" in opts and f"caustic-allocation: {opts['NB_CAUSTICS_ALLOC']}" not in diag:
         raise RuntimeError(f"missing allocation {log}")
-    if "NB_CAUSTICS_RECON" in opts and "caustic-reconstruction:" not in diag:
+    if ("NB_CAUSTICS_RECON" in opts or "NB_CAUSTICS_SPAN" in opts) and "caustic-reconstruction:" not in diag:
         raise RuntimeError(f"missing photon correction {log}")
     if "c" in flags and "caustic-curves:" not in diag:
         raise RuntimeError(f"missing directional curves {log}")

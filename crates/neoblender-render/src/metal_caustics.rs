@@ -449,7 +449,17 @@ impl Map {
             depth: 1,
         };
         let correction = if self.header[29] == CASCADE {
-            reconstruction(self.sigma, setting("CAUSTICS_RECON", 0))
+            // The narrow deposit kernel controls photon noise at the cell
+            // scale. Optionally estimate curvature over a larger support to
+            // correct broad highlights without increasing that bandwidth.
+            // Never compose the two gain modes. Pairwise flux caps are the same.
+            let reach = setting("CAUSTICS_SPAN", 0);
+            let gain = setting("CAUSTICS_EXCHANGE", 0);
+            if (1..=24).contains(&reach) && (1..=125).contains(&gain) {
+                Some((reach, gain as f32 / 1000.))
+            } else {
+                reconstruction(self.sigma, setting("CAUSTICS_RECON", 0))
+            }
         } else {
             None
         };
