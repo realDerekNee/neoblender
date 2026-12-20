@@ -235,6 +235,25 @@ class ParallelGeometryTest(unittest.TestCase):
 
 
 class QualityTest(unittest.TestCase):
+    def test_open_comparison_separates_compiled_and_reused_inputs(self):
+        from compare_opens import check_route
+        stages = dict(library=1, pipeline=1, denoiser_compile=1)
+        row = dict(direct=True, still_only=True, runs=1, seed=42, seeds=[42], pipeline=True,
+                   variant=23, early_materials=True, stream_charts=True, mip_size=192,
+                   refinement={"device": "metal"}, file_to_png_ms=10, stages=stages)
+        check_route(row, "cold")
+        packed = dict(row, variant=None, pipeline_pack=True, stages={"bundle_hit": 1})
+        check_route(packed, "distributed")
+        check_route(dict(packed, early_materials=False), "on_demand")
+        check_route(dict(packed, early_materials=False, cache_hit=True), "cached")
+        for bad in (dict(row, cache_hit=True), dict(row, pipeline_pack=True),
+                    dict(row, stages=dict(stages, bundle_hit=1)), dict(row, stages={}),
+                    dict(row, blender_pool=True), dict(row, file_to_png_ms=float("nan")), packed):
+            with self.assertRaises(ValueError):
+                check_route(bad, "cold")
+        with self.assertRaises(ValueError):
+            check_route(dict(packed, stages={"bundle_miss": 1}), "distributed")
+
     def test_second_anchor_and_detail_both_veto(self):
         from gate import score_pair
         from PIL import Image

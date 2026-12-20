@@ -404,6 +404,8 @@ def main():
             except (OSError, ValueError):
                 row["cached"] = False
         record(folder / "capture.json", row, dict(job, tag="capture"))
+        if job.get("pipeline"):
+            (folder / (tag + "-capture.json")).write_bytes((folder / "capture.json").read_bytes())
 
     log = folder / (tag + ".log")
     if a.mode == "cycles":
