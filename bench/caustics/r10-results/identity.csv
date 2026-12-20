@@ -1,0 +1,14 @@
+scene,timing_excluded,left,right,pixels,identical_f32,identical_png,pixels_f32,peak_f32,pixels_png,peak_png
+phone_dark,False,t02-b14,t02-g14b,921600,True,True,0,0,0,0
+phone_dark,True,t02-b14,t05-b14,921600,False,False,91239,0.0002357959747314453,20,1.0
+phone_dark,True,t02-b14,t05-g14c,921600,True,True,0,0,0,0
+phone_dark,True,t02-g14b,t05-b14,921600,False,False,91239,0.0002357959747314453,20,1.0
+phone_dark,True,t02-g14b,t05-g14c,921600,True,True,0,0,0,0
+phone_dark,True,t05-b14,t05-g14c,921600,False,False,91239,0.0002357959747314453,20,1.0
+speaker_light,False,t02-b14,t02-g14b,921600,True,True,0,0,0,0
+speaker_light,True,t02-b14,t05-b14,921600,True,True,0,0,0,0
+speaker_light,True,t02-b14,t05-g14c,921600,True,True,0,0,0,0
+speaker_light,True,t02-g14b,t05-b14,921600,True,True,0,0,0,0
+speaker_light,True,t02-g14b,t05-g14c,921600,True,True,0,0,0,0
+speaker_light,True,t05-b14,t05-g14c,921600,True,True,0,0,0,0
+volume,True,t05-b14,t05-g14c,2073600,True,True,0,0,0,0

@@ -1,6 +1,7 @@
 """Run the integrated exporter unchanged and report its original compositor switch."""
-import runpy
+
 import json
+import runpy
 import sys
 from pathlib import Path
 

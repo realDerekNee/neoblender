@@ -1,0 +1,28 @@
+verified idle Studio worker 72020 (602, 58870, 28890, 215573, 44, 11032996416, 1148351401824625, 4)
+2026-12-20T15:38:22 lock 38114 Blender NB_PHYSICS_REFERENCE 0
+Traceback (most recent call last):
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/bench/huge/instanced.py", line 816, in render
+    lamp(o, i.matrix_world)
+    ~~~~^^^^^^^^^^^^^^^^^^^
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/bench/huge/instanced.py", line 647, in lamp
+    raise ValueError("linked light " + o.name)
+ValueError: linked light Light controlled falloff
+Traceback (most recent call last):
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics/bench/caustics/ten_capture.py", line 10, in <module>
+    exported = runpy.run_path(str(root / "bench/huge/instanced.py"), run_name="__main__")
+  File "<frozen runpy>", line 287, in run_path
+  File "<frozen runpy>", line 98, in _run_module_code
+  File "<frozen runpy>", line 88, in _run_code
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/bench/huge/instanced.py", line 960, in <module>
+    raise RuntimeError("incomplete export")
+RuntimeError: incomplete export
+
+Error: script failed, file: '/Users/dereknee/Documents/flowith/.worktrees/nb-caustics/bench/caustics/ten_capture.py', exiting.
+2026-12-20T15:38:24 end 38114 1
+
+00:00.250  blend            | Read blend: "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/monster_under_the_bed_sss_demo_by_metin_seven.blend"
+MATERIAL light softboxes 13 [7] []
+failed {'degenerate': 0, 'points': 0, 'corners': 18, 'extra': 0, 'strands': 0, 'triangles': 6, 'expanded': 6, 'placements': 0, 'mesh_records': 3}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

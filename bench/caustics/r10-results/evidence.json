@@ -1642,5 +1642,863 @@
       }
     },
     "excluded": true
+  },
+  "t05": {
+    "ticket": {
+      "pid": 23664,
+      "build": "g14c",
+      "head": "1458ecdc802da8571b0c753793793767eefe1b62",
+      "requests": [
+        "phone_dark:365:1:ba",
+        "speaker_light:365:1:ab",
+        "volume:42:1:ab",
+        "perfume_glass:365:4:ab",
+        "perfume_glass:2027:4:ba",
+        "perfume_glass:7919:4:ab",
+        "water:365:4:ba",
+        "water_ref:117:1:ab",
+        "monster:17431:3:ba"
+      ],
+      "joined": "2026-12-21T07:21:34+08:00",
+      "completed": [
+        "phone_dark:365:1:ba",
+        "speaker_light:365:1:ab",
+        "volume:42:1:ab"
+      ],
+      "acquired": "2026-12-21T07:33:32+08:00",
+      "finished": "2026-12-21T07:34:22+08:00",
+      "held": 49.891
+    },
+    "fifo_log_pst": [
+      "2026-12-20 15:33:32  take   nb-caustics-final      pid 23664  \u7b49\u4e86 11m57s    nb-caustics R10 t05",
+      "2026-12-20 15:34:22  free   nb-caustics-final      pid 23664  \u62ff\u4e86 49s       nb-caustics R10 t05"
+    ],
+    "details": {
+      "volume-input/volume-controls.json": {
+        "volume": {
+          "sample_clamp_direct": 0.0,
+          "sample_clamp_indirect": 10.0,
+          "blur_glossy": 1.0,
+          "max_bounces": 12,
+          "glossy_bounces": 4,
+          "diffuse_bounces": 4,
+          "transmission_bounces": 12,
+          "volume_bounces": 0,
+          "transparent_max_bounces": 8,
+          "caustics_reflective": true,
+          "caustics_refractive": true,
+          "min_light_bounces": 0,
+          "min_transparent_bounces": 0
+        }
+      }
+    },
+    "jobs": {
+      "perfume_glass-365-4-ab/b14": {
+        "request": {
+          "start": "2026-12-21T07:34:15+08:00",
+          "owner": 23664,
+          "command": [
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/b14/gpu_bench",
+            "still",
+            "/Users/dereknee/Documents/flowith/neoblender-renderer/round1/scenes/perfume_glass.nb",
+            "1280",
+            "720",
+            "160",
+            "4",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t05/perfume_glass-365-4-ab/b14"
+          ],
+          "flags": {
+            "NB_DEVICE": "gpu",
+            "BENCH_REQUIRE_GPU": 1,
+            "BENCH_DEVICE": "gpu",
+            "DENOISE": 1,
+            "NB_BENCH_LINEAR": 1,
+            "NB_PHYSICS_REFERENCE": 0,
+            "NB_DENOISER": "quality",
+            "NB_DEBUG": 1,
+            "NB_RENDER_CORE": 0,
+            "NB_CORE_TRACE": 0,
+            "NB_WAVEFRONT": 1,
+            "NB_ADAPTIVE_MIN": 1,
+            "NB_CORE_DIFFUSE": 0,
+            "NB_ADAPTIVE": 0.01,
+            "NB_OIDN_PREFILTER": "accurate",
+            "RAYON_NUM_THREADS": 5,
+            "SEED": 365,
+            "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+          },
+          "binary": "d014041810705f565b2c85262efb8270044542c398c6beb29b5d4b93dcfd9764"
+        },
+        "log_sha256": "3b781bb82570ef729ad7c57d5de12b6ed34717a1f0c90a9a49e7f7f67c325da0",
+        "events": [
+          "2026-12-20T15:34:16 lock 23664 gpu_bench NB_PHYSICS_REFERENCE 0",
+          "NB_SCENE_EFFECTIVE 0.0,10.0,1.0,12,4,4,12,0,8",
+          "DISCARD {('37593', 'ffmpeg'), ('37600', 'ffmpeg')} None"
+        ],
+        "result": null
+      },
+      "phone_dark-365-1-ba/b14": {
+        "request": {
+          "start": "2026-12-21T07:33:36+08:00",
+          "owner": 23664,
+          "command": [
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/b14/gpu_bench",
+            "still",
+            "/Users/dereknee/Documents/flowith/neoblender-renderer/round1/scenes/phone_dark.nb",
+            "1280",
+            "720",
+            "128",
+            "1",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t05/phone_dark-365-1-ba/b14"
+          ],
+          "flags": {
+            "NB_DEVICE": "gpu",
+            "BENCH_REQUIRE_GPU": 1,
+            "BENCH_DEVICE": "gpu",
+            "DENOISE": 1,
+            "NB_BENCH_LINEAR": 1,
+            "NB_PHYSICS_REFERENCE": 0,
+            "NB_DENOISER": "quality",
+            "NB_DEBUG": 1,
+            "NB_RENDER_CORE": 0,
+            "NB_CORE_TRACE": 0,
+            "NB_WAVEFRONT": 1,
+            "NB_ADAPTIVE_MIN": 1,
+            "NB_CORE_DIFFUSE": 0,
+            "NB_ADAPTIVE": 0.019,
+            "NB_OIDN_PREFILTER": "accurate",
+            "RAYON_NUM_THREADS": 5,
+            "SEED": 365,
+            "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+          },
+          "binary": "d014041810705f565b2c85262efb8270044542c398c6beb29b5d4b93dcfd9764"
+        },
+        "log_sha256": "63134124bf6235cd947d0502b3707c6ad911359d73c8ea976204c9e53db0e495",
+        "events": [
+          "2026-12-20T15:33:36 lock 23664 gpu_bench NB_PHYSICS_REFERENCE 0",
+          "NB_SCENE_EFFECTIVE 0.0,10.0,1.0,12,4,4,12,0,8"
+        ],
+        "result": {
+          "name": "phone_dark",
+          "build": "b14",
+          "w": 1280,
+          "h": 720,
+          "spp": 128,
+          "seed": 365,
+          "input": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+          "raw": "6561bab328f331c75c35bc8ad2fa90162e3d790ac2a685b4b75b00cb2f3534b9",
+          "png": "c5bfdf9bd24e631e7d42bf858c93b4d2b404ae1c3ed8776f4d272d6f25a04750",
+          "diagnostic": [],
+          "hot": {
+            "cap": 128,
+            "denoise": [],
+            "ms": [],
+            "seed": 365,
+            "trace": []
+          },
+          "avg_spp": 35.252795138888885,
+          "row": {
+            "denoise": true,
+            "denoise_ms": 0.0,
+            "denoiser": "oidn-quality",
+            "device": "metal",
+            "eval_ms": 6.376334,
+            "first_denoise_ms": 650.6603749999999,
+            "first_ms": 2165.016292,
+            "first_trace_ms": 1504.1972079999998,
+            "h": 720,
+            "mode": "still",
+            "png": "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t05/phone_dark-365-1-ba/b14/phone_dark_128spp.png",
+            "scene": "phone_dark",
+            "spp": 128,
+            "trace_ms": 0.0,
+            "w": 1280,
+            "warm_ms": 0.0
+          }
+        }
+      },
+      "phone_dark-365-1-ba/g14c": {
+        "request": {
+          "start": "2026-12-21T07:33:32+08:00",
+          "owner": 23664,
+          "command": [
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/g14c/gpu_bench",
+            "still",
+            "/Users/dereknee/Documents/flowith/neoblender-renderer/round1/scenes/phone_dark.nb",
+            "1280",
+            "720",
+            "128",
+            "1",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t05/phone_dark-365-1-ba/g14c"
+          ],
+          "flags": {
+            "NB_DEVICE": "gpu",
+            "BENCH_REQUIRE_GPU": 1,
+            "BENCH_DEVICE": "gpu",
+            "DENOISE": 1,
+            "NB_BENCH_LINEAR": 1,
+            "NB_PHYSICS_REFERENCE": 0,
+            "NB_DENOISER": "quality",
+            "NB_DEBUG": 1,
+            "NB_RENDER_CORE": 0,
+            "NB_CORE_TRACE": 0,
+            "NB_WAVEFRONT": 1,
+            "NB_ADAPTIVE_MIN": 1,
+            "NB_CORE_DIFFUSE": 0,
+            "NB_ADAPTIVE": 0.019,
+            "NB_OIDN_PREFILTER": "accurate",
+            "RAYON_NUM_THREADS": 5,
+            "SEED": 365,
+            "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+          },
+          "binary": "4e3d3c9fda97850ddbbbe0eba51f79ea2ad0c368d92985c288de26f5e5a27fc1"
+        },
+        "log_sha256": "ce9b72f0e08245502100dce7a3f89da41f4804d1e52a461eceea148e27cb2ed8",
+        "events": [
+          "2026-12-20T15:33:33 lock 23664 gpu_bench NB_PHYSICS_REFERENCE 0",
+          "NB_SCENE_EFFECTIVE 0.0,10.0,1.0,12,4,4,12,0,8"
+        ],
+        "result": {
+          "name": "phone_dark",
+          "build": "g14c",
+          "w": 1280,
+          "h": 720,
+          "spp": 128,
+          "seed": 365,
+          "input": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+          "raw": "d4d1aafb4b9bc32f54deef1083759be85fb07f744e910fa8d45984bc89f5dec2",
+          "png": "62764bf50be3880fca4def21484fe91ff24e29048368649a55e1f3a4385bad77",
+          "diagnostic": [
+            "nb: glass sampling transmission=false wf=true survival=false confidence=false"
+          ],
+          "hot": {
+            "cap": 128,
+            "denoise": [],
+            "ms": [],
+            "seed": 365,
+            "trace": []
+          },
+          "avg_spp": 35.252795138888885,
+          "row": {
+            "denoise": true,
+            "denoise_ms": 0.0,
+            "denoiser": "oidn-quality",
+            "device": "metal",
+            "eval_ms": 4.21125,
+            "first_denoise_ms": 640.487083,
+            "first_ms": 3103.796667,
+            "first_trace_ms": 2453.416667,
+            "h": 720,
+            "mode": "still",
+            "png": "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t05/phone_dark-365-1-ba/g14c/phone_dark_128spp.png",
+            "scene": "phone_dark",
+            "spp": 128,
+            "trace_ms": 0.0,
+            "w": 1280,
+            "warm_ms": 0.0
+          }
+        }
+      },
+      "speaker_light-365-1-ab/b14": {
+        "request": {
+          "start": "2026-12-21T07:33:39+08:00",
+          "owner": 23664,
+          "command": [
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/b14/gpu_bench",
+            "still",
+            "/Users/dereknee/Documents/flowith/neoblender-renderer/round1/scenes/speaker_light.nb",
+            "1280",
+            "720",
+            "48",
+            "1",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t05/speaker_light-365-1-ab/b14"
+          ],
+          "flags": {
+            "NB_DEVICE": "gpu",
+            "BENCH_REQUIRE_GPU": 1,
+            "BENCH_DEVICE": "gpu",
+            "DENOISE": 1,
+            "NB_BENCH_LINEAR": 1,
+            "NB_PHYSICS_REFERENCE": 0,
+            "NB_DENOISER": "quality",
+            "NB_DEBUG": 1,
+            "NB_RENDER_CORE": 0,
+            "NB_CORE_TRACE": 0,
+            "NB_WAVEFRONT": 1,
+            "NB_ADAPTIVE_MIN": 1,
+            "NB_CORE_DIFFUSE": 0,
+            "NB_ADAPTIVE": 0.05,
+            "NB_OIDN_PREFILTER": "accurate",
+            "RAYON_NUM_THREADS": 5,
+            "SEED": 365,
+            "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+          },
+          "binary": "d014041810705f565b2c85262efb8270044542c398c6beb29b5d4b93dcfd9764"
+        },
+        "log_sha256": "73c64f0b5289368d25472a3804e0f427c82c974a5b1364ec12fd3a3bdb8d7c9e",
+        "events": [
+          "2026-12-20T15:33:39 lock 23664 gpu_bench NB_PHYSICS_REFERENCE 0",
+          "NB_SCENE_EFFECTIVE 0.0,10.0,1.0,12,4,4,12,0,8"
+        ],
+        "result": {
+          "name": "speaker_light",
+          "build": "b14",
+          "w": 1280,
+          "h": 720,
+          "spp": 48,
+          "seed": 365,
+          "input": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+          "raw": "7406e8924a5dae905a0020ce3717b198121da180a248f294ff4392330ceaf049",
+          "png": "2fddbb8cb659a0985d06f53972b508c3b0afb61c4a8c3995ea511b9e4a6bdafa",
+          "diagnostic": [],
+          "hot": {
+            "cap": 48,
+            "denoise": [],
+            "ms": [],
+            "seed": 365,
+            "trace": []
+          },
+          "avg_spp": 39.68038194444445,
+          "row": {
+            "denoise": true,
+            "denoise_ms": 0.0,
+            "denoiser": "oidn-quality",
+            "device": "metal",
+            "eval_ms": 2.066041,
+            "first_denoise_ms": 649.690875,
+            "first_ms": 1287.219167,
+            "first_trace_ms": 630.512042,
+            "h": 720,
+            "mode": "still",
+            "png": "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t05/speaker_light-365-1-ab/b14/speaker_light_48spp.png",
+            "scene": "speaker_light",
+            "spp": 48,
+            "trace_ms": 0.0,
+            "w": 1280,
+            "warm_ms": 0.0
+          }
+        }
+      },
+      "speaker_light-365-1-ab/g14c": {
+        "request": {
+          "start": "2026-12-21T07:33:41+08:00",
+          "owner": 23664,
+          "command": [
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/g14c/gpu_bench",
+            "still",
+            "/Users/dereknee/Documents/flowith/neoblender-renderer/round1/scenes/speaker_light.nb",
+            "1280",
+            "720",
+            "48",
+            "1",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t05/speaker_light-365-1-ab/g14c"
+          ],
+          "flags": {
+            "NB_DEVICE": "gpu",
+            "BENCH_REQUIRE_GPU": 1,
+            "BENCH_DEVICE": "gpu",
+            "DENOISE": 1,
+            "NB_BENCH_LINEAR": 1,
+            "NB_PHYSICS_REFERENCE": 0,
+            "NB_DENOISER": "quality",
+            "NB_DEBUG": 1,
+            "NB_RENDER_CORE": 0,
+            "NB_CORE_TRACE": 0,
+            "NB_WAVEFRONT": 1,
+            "NB_ADAPTIVE_MIN": 1,
+            "NB_CORE_DIFFUSE": 0,
+            "NB_ADAPTIVE": 0.05,
+            "NB_OIDN_PREFILTER": "accurate",
+            "RAYON_NUM_THREADS": 5,
+            "SEED": 365,
+            "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+          },
+          "binary": "4e3d3c9fda97850ddbbbe0eba51f79ea2ad0c368d92985c288de26f5e5a27fc1"
+        },
+        "log_sha256": "b910784023d82a203dab3d9db331ced436fc06421717f4d0b95135ae60f2faa3",
+        "events": [
+          "2026-12-20T15:33:41 lock 23664 gpu_bench NB_PHYSICS_REFERENCE 0",
+          "NB_SCENE_EFFECTIVE 0.0,10.0,1.0,12,4,4,12,0,8"
+        ],
+        "result": {
+          "name": "speaker_light",
+          "build": "g14c",
+          "w": 1280,
+          "h": 720,
+          "spp": 48,
+          "seed": 365,
+          "input": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+          "raw": "7406e8924a5dae905a0020ce3717b198121da180a248f294ff4392330ceaf049",
+          "png": "2fddbb8cb659a0985d06f53972b508c3b0afb61c4a8c3995ea511b9e4a6bdafa",
+          "diagnostic": [
+            "nb: glass sampling transmission=false wf=true survival=false confidence=false"
+          ],
+          "hot": {
+            "cap": 48,
+            "denoise": [],
+            "ms": [],
+            "seed": 365,
+            "trace": []
+          },
+          "avg_spp": 39.68038194444445,
+          "row": {
+            "denoise": true,
+            "denoise_ms": 0.0,
+            "denoiser": "oidn-quality",
+            "device": "metal",
+            "eval_ms": 2.032042,
+            "first_denoise_ms": 645.695333,
+            "first_ms": 2401.1118749999996,
+            "first_trace_ms": 1748.309916,
+            "h": 720,
+            "mode": "still",
+            "png": "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t05/speaker_light-365-1-ab/g14c/speaker_light_48spp.png",
+            "scene": "speaker_light",
+            "spp": 48,
+            "trace_ms": 0.0,
+            "w": 1280,
+            "warm_ms": 0.0
+          }
+        }
+      },
+      "volume-42-1-ab/b14": {
+        "request": {
+          "start": "2026-12-21T07:33:47+08:00",
+          "owner": 23664,
+          "command": [
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/b14/gpu_bench",
+            "still",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t05/volume-input/035.nb",
+            "1920",
+            "1080",
+            "640",
+            "1",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t05/volume-42-1-ab/b14"
+          ],
+          "flags": {
+            "NB_DEVICE": "gpu",
+            "BENCH_REQUIRE_GPU": 1,
+            "BENCH_DEVICE": "gpu",
+            "DENOISE": 1,
+            "NB_BENCH_LINEAR": 1,
+            "NB_PHYSICS_REFERENCE": 0,
+            "NB_DENOISER": "quality",
+            "NB_DEBUG": 1,
+            "NB_RENDER_CORE": 1,
+            "RAYON_NUM_THREADS": 4,
+            "NB_VOLUME_PROFILE": "scene",
+            "INTEGRATED_VOLUME_SETTINGS": "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t05/volume-input/volume-controls.json",
+            "NB_WAVEFRONT": 0,
+            "NB_ADAPTIVE": 0.01,
+            "NB_CORE_FOCUS": 80,
+            "NB_CORE_PACK": 1,
+            "SEED": 42,
+            "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+          },
+          "binary": "d014041810705f565b2c85262efb8270044542c398c6beb29b5d4b93dcfd9764"
+        },
+        "log_sha256": "95cf8ef9ca9e73a53784e41d1146abbf33a06a607c82880a64e299016807ddac",
+        "events": [
+          "2026-12-20T15:33:47 lock 23664 gpu_bench NB_PHYSICS_REFERENCE 0",
+          "NB_SCENE_EFFECTIVE 0.0,10.0,1.0,12,4,4,12,0,8"
+        ],
+        "result": {
+          "name": "volume",
+          "build": "b14",
+          "w": 1920,
+          "h": 1080,
+          "spp": 640,
+          "seed": 42,
+          "input": "4e252d9965466be57885076948523229308cba0c88f8ead778611248faa7d79f",
+          "raw": "493d4b21603b91a102fcf6355bd8389586641dd8378e0daaa345381a381fdf14",
+          "png": "bf13c3aba32817ccfab4c452db73aa4adf9007c3f1d890d3883701cf0764d2a5",
+          "diagnostic": [],
+          "hot": {
+            "cap": 640,
+            "denoise": [],
+            "ms": [],
+            "seed": 42,
+            "trace": []
+          },
+          "avg_spp": 166.4519212962963,
+          "row": {
+            "denoise": true,
+            "denoise_ms": 0.0,
+            "denoiser": "oidn-quality-metal",
+            "device": "metal",
+            "eval_ms": 9.667208,
+            "first_denoise_ms": 628.569625,
+            "first_ms": 13925.329749999999,
+            "first_trace_ms": 13275.44325,
+            "h": 1080,
+            "mode": "still",
+            "png": "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t05/volume-42-1-ab/b14/035_640spp.png",
+            "scene": "035",
+            "spp": 640,
+            "trace_ms": 0.0,
+            "w": 1920,
+            "warm_ms": 0.0
+          }
+        }
+      },
+      "volume-42-1-ab/g14c": {
+        "request": {
+          "start": "2026-12-21T07:34:01+08:00",
+          "owner": 23664,
+          "command": [
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/g14c/gpu_bench",
+            "still",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t05/volume-input/035.nb",
+            "1920",
+            "1080",
+            "640",
+            "1",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t05/volume-42-1-ab/g14c"
+          ],
+          "flags": {
+            "NB_DEVICE": "gpu",
+            "BENCH_REQUIRE_GPU": 1,
+            "BENCH_DEVICE": "gpu",
+            "DENOISE": 1,
+            "NB_BENCH_LINEAR": 1,
+            "NB_PHYSICS_REFERENCE": 0,
+            "NB_DENOISER": "quality",
+            "NB_DEBUG": 1,
+            "NB_RENDER_CORE": 1,
+            "RAYON_NUM_THREADS": 4,
+            "NB_VOLUME_PROFILE": "scene",
+            "INTEGRATED_VOLUME_SETTINGS": "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t05/volume-input/volume-controls.json",
+            "NB_WAVEFRONT": 0,
+            "NB_ADAPTIVE": 0.01,
+            "NB_CORE_FOCUS": 80,
+            "NB_CORE_PACK": 1,
+            "SEED": 42,
+            "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+          },
+          "binary": "4e3d3c9fda97850ddbbbe0eba51f79ea2ad0c368d92985c288de26f5e5a27fc1"
+        },
+        "log_sha256": "d6fb6696f09886262583c8e909e6bb685d9b6a7e0b95755b06e5c4954d7033d8",
+        "events": [
+          "2026-12-20T15:34:02 lock 23664 gpu_bench NB_PHYSICS_REFERENCE 0",
+          "NB_SCENE_EFFECTIVE 0.0,10.0,1.0,12,4,4,12,0,8"
+        ],
+        "result": {
+          "name": "volume",
+          "build": "g14c",
+          "w": 1920,
+          "h": 1080,
+          "spp": 640,
+          "seed": 42,
+          "input": "4e252d9965466be57885076948523229308cba0c88f8ead778611248faa7d79f",
+          "raw": "493d4b21603b91a102fcf6355bd8389586641dd8378e0daaa345381a381fdf14",
+          "png": "bf13c3aba32817ccfab4c452db73aa4adf9007c3f1d890d3883701cf0764d2a5",
+          "diagnostic": [
+            "nb: glass sampling transmission=false wf=false survival=false confidence=false"
+          ],
+          "hot": {
+            "cap": 640,
+            "denoise": [],
+            "ms": [],
+            "seed": 42,
+            "trace": []
+          },
+          "avg_spp": 166.4519212962963,
+          "row": {
+            "denoise": true,
+            "denoise_ms": 0.0,
+            "denoiser": "oidn-quality-metal",
+            "device": "metal",
+            "eval_ms": 12.823334000000001,
+            "first_denoise_ms": 631.128876,
+            "first_ms": 12993.179082999999,
+            "first_trace_ms": 12342.302459,
+            "h": 1080,
+            "mode": "still",
+            "png": "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t05/volume-42-1-ab/g14c/035_640spp.png",
+            "scene": "035",
+            "spp": 640,
+            "trace_ms": 0.0,
+            "w": 1920,
+            "warm_ms": 0.0
+          }
+        }
+      },
+      "volume-input/ir": {
+        "request": {
+          "start": "2026-12-21T07:33:44+08:00",
+          "owner": 23664,
+          "command": [
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/b14/volume_ir",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t05/volume-input/035.nb"
+          ],
+          "flags": {},
+          "binary": "761d306b23ebd24c5729cb1394db2b6aa3e307f001b39b7d859573f3aea11842"
+        },
+        "log_sha256": "59336b7d817a53e912f92239967af1c7eac670af9af2a02f3c1906e669899573",
+        "events": [
+          "2026-12-20T15:33:45 lock 23664 volume_ir NB_PHYSICS_REFERENCE 0"
+        ],
+        "result": null
+      },
+      "volume-input/profile": {
+        "request": {
+          "start": "2026-12-21T07:33:45+08:00",
+          "owner": 23664,
+          "command": [
+            "/Applications/Blender.app/Contents/MacOS/Blender",
+            "-b",
+            "--factory-startup",
+            "-Y",
+            "-t",
+            "4",
+            "--python-exit-code",
+            "1",
+            "-P",
+            "bench/volume/v2/ref_blender.py",
+            "--",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t05/volume-input/scene.json",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t05/volume-input",
+            "1920",
+            "256",
+            "0",
+            "1"
+          ],
+          "flags": {
+            "NB_VOLUME_PROFILE": "scene",
+            "INTEGRATED_CAPTURE_ONLY": 1,
+            "INTEGRATED_VOLUME_SETTINGS": "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t05/volume-input/volume-controls.json"
+          },
+          "binary": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+        },
+        "log_sha256": "43f0fe357e498d99759f7df008d54544e9f212b701ecf33dd609c37ef8537bbc",
+        "events": [
+          "2026-12-20T15:33:46 lock 23664 Blender NB_PHYSICS_REFERENCE 0"
+        ],
+        "result": null
+      }
+    },
+    "excluded": true
+  },
+  "t06": {
+    "ticket": {
+      "pid": 38114,
+      "build": "g14c",
+      "head": "1458ecdc802da8571b0c753793793767eefe1b62",
+      "requests": [
+        "monster:17431:3:ba",
+        "spring:17431:3:ab",
+        "perfume_glass:365:4:ab",
+        "perfume_glass:2027:4:ba",
+        "perfume_glass:7919:4:ab",
+        "water:365:4:ba",
+        "water_ref:117:1:ab",
+        "phone_dark:365:1:ab"
+      ],
+      "joined": "2026-12-21T07:34:43+08:00",
+      "completed": [],
+      "acquired": "2026-12-21T07:38:22+08:00",
+      "unsupported": [
+        "monster:17431:3:ba"
+      ],
+      "finished": "2026-12-21T07:38:40+08:00",
+      "held": 18.007
+    },
+    "fifo_log_pst": [
+      "2026-12-20 15:38:22  take   nb-caustics-final      pid 38114  \u7b49\u4e86 3m38s     nb-caustics R10 t06",
+      "2026-12-20 15:38:40  free   nb-caustics-final      pid 38114  \u62ff\u4e86 18s       nb-caustics R10 t06"
+    ],
+    "details": {
+      "spring-17431-3-ab/capture.json": {
+        "name": "spring",
+        "w": 2164,
+        "h": 1080,
+        "frame": 5,
+        "camera": [
+          [
+            -2.403360366821289,
+            -5.155169486999512,
+            -0.2906454801559448,
+            0.10000000149011612
+          ],
+          [
+            -0.30193275213241577,
+            0.9224574565887451,
+            0.24064257740974426,
+            3.726383328437805
+          ],
+          [
+            0.9403398633003235,
+            0.32970190048217773,
+            -0.08401075005531311,
+            0.002272727272727273
+          ],
+          [
+            0.1568366438150406,
+            -0.2009201943874359,
+            0.966971218585968,
+            10000.0
+          ],
+          [
+            -0.3600000137329107,
+            -0.17966729491872005,
+            0.3600000137329107,
+            0.17966729491872005
+          ],
+          [
+            0.007149390986233017,
+            0.010999832242634122,
+            0.015228746060051979,
+            0.0
+          ],
+          [
+            3,
+            4,
+            4,
+            12
+          ],
+          [
+            64,
+            0,
+            1.0,
+            1.2999999523162842
+          ],
+          [
+            0.0,
+            10.0,
+            0.0,
+            0.0
+          ],
+          [
+            10.0,
+            0,
+            1.0,
+            0.0
+          ]
+        ],
+        "src": "90af49d119964920274b889732defc696fb53106912bd172ce6554a43ce87542",
+        "native": "48c72af64a038d0cfd04ed29340d9634d7d1bd8a8f0125c0aaacdde51af13fc9",
+        "stats": {
+          "degenerate": 1341,
+          "points": 33324542,
+          "corners": 5786268,
+          "extra": 4223340,
+          "strands": 1859114,
+          "triangles": 1928756,
+          "expanded": 666998756,
+          "placements": 245091,
+          "mesh_records": 140052,
+          "legacy_containers": 380009
+        },
+        "glass_graphs": 17,
+        "materials": 91,
+        "compositor": true,
+        "notes": []
+      }
+    },
+    "jobs": {
+      "monster-17431-3-ba/capture": {
+        "request": {
+          "start": "2026-12-21T07:38:22+08:00",
+          "owner": 38114,
+          "command": [
+            "/Applications/Blender.app/Contents/MacOS/Blender",
+            "-b",
+            "--factory-startup",
+            "-Y",
+            "-t",
+            "6",
+            "--python-exit-code",
+            "1",
+            "-P",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics/bench/caustics/ten_capture.py",
+            "--",
+            "{\"scene\": \"monster\", \"blend\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/monster_under_the_bed_sss_demo_by_metin_seven.blend\", \"height\": 1080, \"out\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/export-ek9y1p_5\", \"bulk_mesh\": true, \"edits\": null, \"seal\": false, \"pillow\": \"/Users/dereknee/Documents/flowith/.worktrees/.nb-venv/lib/python3.12/site-packages\"}"
+          ],
+          "flags": {
+            "NB_MATERIAL_NODES": 1,
+            "NB_PACK_IMAGES": 1,
+            "NB_LARGE_ATLAS": 1,
+            "NB_CLAMP_INDIRECT": 1,
+            "NB_PHYSICS_REFERENCE": 0,
+            "INTEGRATED_FOOTPRINT": 1
+          },
+          "binary": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+        },
+        "log_sha256": "57531a8355191c0d350fe8f93e1bb585a96494c0b0e0d572b736d11dc8547391",
+        "events": [
+          "2026-12-20T15:38:22 lock 38114 Blender NB_PHYSICS_REFERENCE 0",
+          "ValueError: linked light Light controlled falloff",
+          "RuntimeError: incomplete export",
+          "Error: script failed, file: '/Users/dereknee/Documents/flowith/.worktrees/nb-caustics/bench/caustics/ten_capture.py', exiting."
+        ],
+        "result": null
+      },
+      "spring-17431-3-ab/b14": {
+        "request": {
+          "start": "2026-12-21T07:38:32+08:00",
+          "owner": 38114,
+          "command": [
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/b14/instanced",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/export-2x2xhksq",
+            "32",
+            "17431",
+            "3",
+            "trial"
+          ],
+          "flags": {
+            "NB_MATERIAL_NODES": 1,
+            "NB_PACK_IMAGES": 1,
+            "NB_LARGE_ATLAS": 1,
+            "NB_CLAMP_INDIRECT": 1,
+            "NB_PHYSICS_REFERENCE": 0,
+            "INTEGRATED_FOOTPRINT": 1
+          },
+          "binary": "061a98dc55c063d9edaf8801def1aa6afbd8822db9dbb83ccf4c6781b82d1f43"
+        },
+        "log_sha256": "5097b9ec8e56800540449f949b3bcbb417377443c3b28d17eac187e96983975c",
+        "events": [
+          "2026-12-20T15:38:33 lock 38114 instanced NB_PHYSICS_REFERENCE 0",
+          "thread 'main' (46257189) panicked at crates/neoblender-render/examples/instanced.rs:19:107:",
+          "called `Result::unwrap()` on an `Err` value: \"huge Metal command failed: Some(NSError { code: 2, localizedDescription: \\\"Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)\\\", domain: \\\"MTLCommandBufferErrorDomain\\\", userInfo: {\\\"NSLocalizedDescription\\\": <__NSCFString: 0x7a76cc8060>, \\\"NSUnderlyingError\\\": <NSError: 0x7a7702ccc0>}, .. })\"",
+          "DISCARD set() Metal command buffer error"
+        ],
+        "result": null
+      },
+      "spring-17431-3-ab/capture": {
+        "request": {
+          "start": "2026-12-21T07:38:24+08:00",
+          "owner": 38114,
+          "command": [
+            "/Applications/Blender.app/Contents/MacOS/Blender",
+            "-b",
+            "--factory-startup",
+            "-Y",
+            "-t",
+            "6",
+            "--python-exit-code",
+            "1",
+            "-P",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics/bench/caustics/ten_capture.py",
+            "--",
+            "{\"scene\": \"spring\", \"blend\": \"/Users/dereknee/Documents/flowith/.scene-library/dl/spring/blender-2-87fa4cd2c41b4fac82ea2780d98c105d.blend\", \"height\": 1080, \"out\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/export-2x2xhksq\", \"bulk_mesh\": true, \"edits\": null, \"seal\": false, \"pillow\": \"/Users/dereknee/Documents/flowith/.worktrees/.nb-venv/lib/python3.12/site-packages\"}"
+          ],
+          "flags": {
+            "NB_MATERIAL_NODES": 1,
+            "NB_PACK_IMAGES": 1,
+            "NB_LARGE_ATLAS": 1,
+            "NB_CLAMP_INDIRECT": 1,
+            "NB_PHYSICS_REFERENCE": 0,
+            "INTEGRATED_FOOTPRINT": 1
+          },
+          "binary": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+        },
+        "log_sha256": "b1d428898d8347cf74b6339c2fa6ddb41fbe32842cabe9ba6420fc7bf42295f2",
+        "events": [
+          "2026-12-20T15:38:25 lock 38114 Blender NB_PHYSICS_REFERENCE 0"
+        ],
+        "result": null
+      }
+    },
+    "excluded": true
   }
 }

@@ -34,3 +34,16 @@ target/g14a/gpu_bench still bench/caustics/water.nb 640 360 3072 3 target/paired
 ```
 
 第 214 个命令 `[wf spp 1696..1712 lanes 55710 rows 0+88]` 报 `Caused GPU Hang Error`。程序退出 1，监控器返回 76。该组合采用先实验后基线的顺序，因此原版未运行。无配对结果，不外推到基线。已停用实验构建及此组高采样渲染，两侧均不再提交。仅记录故障。
+
+## R10 第三处停用 · 集成原版 Spring
+
+**集成最终版请跳过这一整组。** 台北时间 2026-12-21 07:38:32–40，FIFO PID 38114，t06。Spring 帧 5，2164 × 1080，32 spp，种子 17431，请求连续 3 次。A 先行，日志最后完成 8 spp，随后出现 `Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)`，子进程返回 −6，独占监控器返回 76。立即放锁，停用两侧。B 尚未进入，故障不能归给本轮玻璃候选。不复现，不推断原因。
+
+- 原版渲染代码 `1458ecdc802da8571b0c753793793767eefe1b62`。工作目录 `/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final`。程序 SHA-256 `061a98dc55c063d9edaf8801def1aa6afbd8822db9dbb83ccf4c6781b82d1f43` 与集成 R14 的 instanced 完全一致。
+- [渲染命令](spring-request.json) · [导出命令](spring-input.json) · [源文件、相机和材质指纹](spring-control.json) · [故障日志](spring-hang.log)。原始工程 SHA-256 `90af49d119964920274b889732defc696fb53106912bd172ce6554a43ce87542`。导出目录随本票释放，以下仅记录现场命令，请勿执行。
+
+```text
+NB_MATERIAL_NODES=1 NB_PACK_IMAGES=1 NB_LARGE_ATLAS=1 NB_CLAMP_INDIRECT=1 NB_PHYSICS_REFERENCE=0 INTEGRATED_FOOTPRINT=1 NB_BENCH_STOP_ON_RESET=1 \
+/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/b14/instanced \
+/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/export-2x2xhksq 32 17431 3 trial
+```
