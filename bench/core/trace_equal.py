@@ -38,15 +38,26 @@ NAMES = {
 }
 
 
-def modes(scene):
+def schedule(d):
+    if d.name == "round73":
+        return (*SEEDS, 365), {SAFE[0]: 120, SAFE[1]: 192}
+    assert d.name == "round71"
+    return SEEDS, LOW
+
+
+def modes(scene, d):
+    if d.name == "round73":
+        # Only native classic for each product, plus the three core steps.
+        return ["native" if scene == SAFE[0] else "old", "base", "fast", "packed"]
     return list(ARMS) if scene == SAFE[0] else list(ARMS)[1:]
 
 
 def worker(d):
     mb.locked()
-    for i, seed in enumerate(SEEDS):
+    seeds, caps = schedule(d)
+    for i, seed in enumerate(seeds):
         for scene in SAFE[:: (-1 if i % 2 else 1)]:
-            order = modes(scene)
+            order = modes(scene, d)
             for name in order[i:] + order[:i]:
                 execute(
                     d,
@@ -54,7 +65,7 @@ def worker(d):
                     f"{name}_{seed}",
                     {"NB_PHYSICS_REFERENCE": "0", "DENOISE": "1", **ARMS[name]},
                     w=1280,
-                    spp=LOW[scene],
+                    spp=caps[scene],
                     runs=4,
                     seed=seed,
                     program=PROGRAM,
@@ -63,6 +74,7 @@ def worker(d):
 
 
 def score(root, d):
+    seeds, caps = schedule(d)
     counters(d)
     assert 0 < load(d / "lease.json")["seconds"] < 600
     with (root / "round66/history.csv").open() as f:
@@ -71,7 +83,13 @@ def score(root, d):
     panel, _, text = canvas(2036, 1092)
     text(38, 52, "同一份采样预算    /    追踪与降噪分开核算", 39, FG, True)
     text(
-        1992, 53, "720p   ·   三个种子   ·   每次调用都检查触顶", 22, SOFT, False, "rm"
+        1992,
+        53,
+        f"720p   ·   {len(seeds)} 个种子   ·   每次调用都检查触顶",
+        22,
+        SOFT,
+        False,
+        "rm",
     )
     rows = []
     summary = []
@@ -82,10 +100,10 @@ def score(root, d):
         assert all(float(cy[k]) == v for k, v in target.items())
         ref = Ref(eq[scene]["nbref"]["png"])
         y = 135 + 448 * j
-        text(39, y, TITLES[scene] + f"    /    {LOW[scene]} spp", 25, MINT, True)
-        for name in modes(scene):
+        text(39, y, TITLES[scene] + f"    /    {caps[scene]} spp", 25, MINT, True)
+        for name in modes(scene, d):
             points = []
-            for seed in SEEDS:
+            for seed in seeds:
                 dest = d / scene / f"{name}_{seed}"
                 r = load(dest / "actual.json")
                 cfg = load(dest / "plan.json")["flags"]
@@ -93,7 +111,7 @@ def score(root, d):
                 assert cfg["NB_ADAPTIVE"] == cfg["NB_PHYSICS_REFERENCE"] == "0"
                 assert (
                     r["seed"] == seed
-                    and r["spp"] == LOW[scene]
+                    and r["spp"] == caps[scene]
                     and not any(r["limits"])
                 )
                 assert (
@@ -128,7 +146,7 @@ def score(root, d):
             row = {
                 "scene": scene,
                 "mode": name,
-                "spp": LOW[scene],
+                "spp": caps[scene],
                 "cy_ms": cy["ms"],
                 "cy_spp": cy["spp"],
                 "accepted": sum(x["valid"] for x in points),
@@ -163,9 +181,9 @@ def score(root, d):
                 r = next(
                     v for v in summary if v["scene"] == scene and v["mode"] == name
                 )
-                number = f"{r['ms']:.1f} ms    通过 {r['accepted']}/3"
+                number = f"{r['ms']:.1f} ms    通过 {r['accepted']}/{len(seeds)}"
                 extra = f"追踪 {r['trace_ms']:.0f}    降噪 {r['den_ms']:.0f} ms"
-                ok = r["accepted"] == 3
+                ok = r["accepted"] == len(seeds)
             text(x, y + 52, title, 22, FG, True)
             tile(panel, src, x, y + 82, 368)
             text(x, y + 327, number, 22, MINT if ok else GOLD, True)
@@ -185,14 +203,16 @@ def score(root, d):
 
 if __name__ == "__main__":
     root = Path(sys.argv[1]).resolve()
-    d = root / "round71"
+    tag = sys.argv[3] if len(sys.argv) > 3 else "round71"
+    assert tag in ("round71", "round73")
+    d = root / tag
     if sys.argv[2] == "run":
         assert not d.exists() and PROGRAM.is_file()
         assert all(
             load(root / "round69" / s / "low/actual.json")["spp"] == LOW[s]
             for s in SAFE
         )
-        mb.batch(d, str(root), "worker")
+        mb.batch(d, str(root), "worker", tag)
     elif sys.argv[2] == "worker":
         worker(d)
     elif sys.argv[2] == "score":
