@@ -777,3 +777,10 @@ python3 -B "$B/replay_audit.py" phone "$O/ct10p96" "$O/phone-replays.csv"
 The first render in a fresh process may cost more. Each replacement
 includes the whole first render, image write and lossless encode. Compare
 the replacement count alongside the total cost.
+
+### Independent frames
+
+`python3 -B "$B/held_frames.py" "$O"` checks the full-frame scores in
+`other-frames.csv` against the decoded images and a separate Cycles 512
+spp reference. It shows native crops with full-image and edge PSNR.
+These extra frames do not participate in the fit or change a preset.

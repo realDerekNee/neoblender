@@ -2,6 +2,7 @@
 import argparse
 import csv
 import hashlib
+import json
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -21,6 +22,8 @@ def draw_sheet(out, references, rows):
     for col, (name, color) in enumerate([('NeoBlender    /    temporal', NEW), ('Cycles    /    OIDN', OLD),
                                           ('Cycles    /    2048 spp 无降噪', TEXT)]):
         label(draw, pad+622*col, 165, name, 26, color)
+    with (out/'runs.csv').open() as stream:
+        runs = list(csv.DictReader(stream))
     for index, row in enumerate(rows):
         scene = row['scene']
         name, x, y = SHOTS[scene]
@@ -46,8 +49,21 @@ def draw_sheet(out, references, rows):
             label(draw, pad+col*622, loc, f'{db:.5f} dB    /    {seconds:.2f} 秒    /    {level}', 22, [NEW, OLD][col])
         label(draw, pad+1244, loc, f'{name}    F{mid:03}', 23)
         ratio = row['common_reference_ratio']
-        label(draw, pad+1244+width, loc, f'{float(ratio):.2f}×' if ratio else '未定价', 28, TEXT, 'rm')
-    label(draw, pad, 1570, '同分只指各片标定帧。三次独占取 Neo 中位数，Cycles 逐帧实测，含写 PNG 和编码，未计分段启动与拼接。', 22, DIM)
+        triple = sum(run['scene'] == scene for run in runs) == 3
+        if ratio:
+            if not triple or json.loads(row['overlap']):
+                raise ValueError('ratio without isolated movie timing')
+            caption = f'{float(ratio):.2f}×'
+        elif json.loads(row['overlap']):
+            caption = '并发干扰，仅供诊断'
+        elif not triple:
+            caption = '单次计时，仅供诊断'
+        elif str(row['db_matched']) != 'True':
+            caption = '标定分数不同'
+        else:
+            caption = '未报倍数'
+        label(draw, pad+1244+width, loc, caption, 28, TEXT, 'rm')
+    label(draw, pad, 1570, '同分仅指各片标定帧。列出倍数的镜头取 Neo 三次独占中位数。Cycles 含写 PNG 和编码，未计分段启动与拼接。', 22, DIM)
     page.save(out/'shared.png')
 
 
