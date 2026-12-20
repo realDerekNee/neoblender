@@ -1,0 +1,41 @@
+# R10 集成版物理审查
+
+## 样本与版本
+
+- 集成版固定在 `d4b69a442f04b012b2b04eb5f411d219305547f7`，含 R8 适配 `9d302e63`、灯光提案分布修正 `2198307c` 和独立采样标志 `85240dbd`。原版统计不加载节点补丁。
+- 千景清单、生成脚本及判定全部沿用 R9。以 `../r9/measurements/corrected` 为比较基线，旧表里的 `old_r5`、`old_r6` 表示更早的笔记本历史。对比 R9 请用 `*-vs-r9.csv`。初筛 64 spp，未通过或全黑再跑 1,024 spp。两颗种子 233、9941，控制图与产品图分别采集，含快门切片。只保留统计及最终没过的拼图（含双方全黑），图中依次是 Cycles、集成版、4 倍绝对差。度量使用未降噪线性 RGB。
+- R9 旧版 Principled 次表面散射从可见微表面法线折射进入介质。集成版对应 `RefractiveWalk`（命名材质），使用相同半径、比例和权重。测试通过集成版自带的 `bench-linear` 获取成片。物理探针额外公开同一组 CPU 互易性检查，着色器保持原样。
+- 原版与补丁版均用各自原生 `production` 读取相同节点快照，种子 117，与留存的双 Cycles 种子 42、83 比较。Wave 采用与 R9 相同的相位稳定化。所有 89 份 R9 结果先验 SHA-256，场景逐项对齐。常规回归使用已经固定的 Cycles 输入和线性参考，产品档与物理档各自打分。
+- 额外 16 个独立种子只用于诊断。重测 R5 历史八景和各档新增失分（超过 24 时优先取明显偏差和能量差最大的 24 景），保留每颗种子统计及输入版本。每轮同时跑 R9 修正程序、集成程序与 Cycles，不改变正式分数。
+
+## 在审查工作树复验
+
+使用同一台 Mac 的 R7–R9 基准输入缓存，包含 R7 细扫、R8 的 Cycles 参考、节点快照、R9 生成器导出及修正程序。分别见 `checks.py`、`../r9/prepare.py`、`../r9/corrected.py`。需 Python 3.12+、NumPy、Pillow、Blender 5.3 和 Metal。用独立的 Cargo 目标目录。每一条 GPU 命令均通过共享 FIFO。后台执行时等待 PID 结束并检查退出码。
+
+```sh
+b=bench/physics/r10
+t="$PWD/target/r10"
+export NB_BENCH_LOCK=/Users/derek/Documents/.gpu-bench.lock
+export CARGO_TARGET_DIR="$PWD/.audit/target"
+export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_OPT_LEVEL=2
+export OMP_NUM_THREADS=3 RAYON_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1
+mkdir -p "$t" .audit
+python3 "$b/project.py" snapshot
+(cd "$t/base" && NB_PHYSICS_REFERENCE=1 cargo test --locked --release -p neoblender-render --lib physics_reference_tests -- --ignored --test-threads=3)
+(cd "$t/base" && cargo build --locked --release -p neoblender-render --example production)
+cp "$CARGO_TARGET_DIR/release/examples/production" "$t/integrated"
+python3 "$b/project.py" compile
+python3 "$b/random10.py" check
+python3 "$b/checks.py" check
+python3 "$b/compare.py" test
+python3 "$b/recheck.py" check
+for profile in r5 r6; do
+  python3 bench/physics/gpu_fifo.py python3 -u "$b/random10.py" "$profile" || exit 1
+done
+python3 bench/physics/gpu_fifo.py python3 -u "$b/checks.py"
+python3 "$b/compare.py"
+python3 bench/physics/gpu_fifo.py python3 -u "$b/checks.py" nodes "$t/patched" "$b/measurements/fixed"
+python3 bench/physics/gpu_fifo.py python3 -u "$b/recheck.py"
+```
+
+`$t/patched` 从独立移植分支按相同选项构建 `production`。只比较同一源版本及构建产物的整套分片。更换编译环境后先为新产物建立单独的目录和 SHA 清单。不要混用已发布的摘要。
