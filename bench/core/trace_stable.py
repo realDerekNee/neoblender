@@ -130,6 +130,24 @@ def config(root, n):
     if n == 121:
         _, ids, arm, modes, _, _ = config(root, 119)
         return "558f7922747b", ids, arm, modes, "refSlot85", True
+    if n == 122:
+        _, ids, arm, controls, _, _ = config(root, 109)
+        base = dict(controls)["refMask"]
+        walk = {
+            **base,
+            "NB_CORE_TRACE_PATHS": "16384",
+            "NB_CORE_RECT": "1",
+            "NB_CORE_PACE_BUSY": "1",
+            "NB_CORE_JOIN_CHECK": "1",
+            "NB_CORE_OVERLAP": "1",
+            "NB_CORE_DEADLINE": "1",
+        }
+        modes = [
+            ("refWalk7", {**walk, "NB_CORE_GLASS_WALK": "7"}),
+            ("refMask", base),
+            ("refWalk14", {**walk, "NB_CORE_GLASS_WALK": "14"}),
+        ]
+        return "17650be14e2b", ids, arm, modes, "refWalk7", True
     raise ValueError(n)
 
 
@@ -252,6 +270,24 @@ def validate(j, log):
     if j["scene"] == SAFE[1]:
         assert j["settings"]["NB_CORE_GLASS_ERROR"] == "1"
         assert "fixed 48" not in log and log.count("nb: glass flux ") == 4
+        walk = j["settings"].get("NB_CORE_GLASS_WALK")
+        if walk:
+            assert log.count(f"nb: glass walk steps={walk} depth=12") == 4
+            assert log.count("nb: submit overlap=true") == 4
+            slack = re.findall(
+                r"serial deadline min_slack_us=([.\d]+) requested_ms=3", log
+            )
+            assert len(slack) == 4 and min(map(float, slack)) >= 0
+            tiles = re.findall(
+                r"trace tiles=\d+ path_cap=(\d+) final_cap=\d+ max_paths=(\d+) max_ms=([.\d]+)",
+                log,
+            )
+            assert len(tiles) == 4 and all(
+                0 < int(k) <= int(cap) <= 16384 and 0 < float(t) <= 12
+                for cap, k, t in tiles
+            )
+        else:
+            assert "nb: glass walk" not in log
         tagged = re.findall(r"masked glass 16=(\d+) 32=(\d+) 64=(\d+)", log)
         assert len(tagged) == 4 and len(set(tagged)) == 1 and int(tagged[0][2]) > 0
         caps = re.findall(

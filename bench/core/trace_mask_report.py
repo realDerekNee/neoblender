@@ -15,7 +15,7 @@ from trace_refill import SC, SEEDS
 from trace_sparse_cpu import WINDOW
 
 
-def inspect(root, n):
+def inspect(root, n, mode="refMask"):
     dest = root / f"round{n}"
     cpu = n == 108
     target = refs(root)
@@ -38,7 +38,7 @@ def inspect(root, n):
             p = np.load(dest / f"{s}-masked.npz")
             raw, out = p["raw"], p["out"]
         else:
-            job = dest / SC / f"refMask_{s}"
+            job = dest / SC / f"{mode}_{s}"
             a, b, c = [
                 image(job / f"linear.{ext}", 1280, 720)
                 for ext in ("raw", "oidn", "f32")
@@ -118,7 +118,7 @@ def inspect(root, n):
                 crops[f"stage_{s}_{key}"] = z[key]
             for key in ["raw", "f32"]:
                 crops[f"metal_{s}_{key}"] = image(
-                    dest / SC / f"refMask_{s}/linear.{key}", 1280, 720
+                    dest / SC / f"{mode}_{s}/linear.{key}", 1280, 720
                 )[WINDOW]
         np.savez_compressed(dest / "crops.npz", **crops)
     for r in result:
@@ -126,4 +126,4 @@ def inspect(root, n):
 
 
 if __name__ == "__main__":
-    inspect(Path(sys.argv[1]), int(sys.argv[2]))
+    inspect(Path(sys.argv[1]), int(sys.argv[2]), *sys.argv[3:])

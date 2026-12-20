@@ -34,6 +34,7 @@ SEEDS = {
     119: (16319, 37447, 57163),
     120: (1931, 25997, 48647),
     121: (16319, 37447, 57163),
+    122: (1877, 7937, 16381),
 }
 MODES = {
     90: 7,
@@ -53,6 +54,7 @@ MODES = {
     119: 4,
     120: 4,
     121: 4,
+    122: 3,
 }
 
 SHAPE = (720, 1280, 3)
@@ -314,7 +316,7 @@ def replay(d, n):
         return
     assert n in MODES
     seeds = SEEDS[n]
-    if n in (99, 109):
+    if n in (99, 109, 122):
         verify_glass(d, n)
     info = json.loads((d / "moments.json").read_bytes())
     rec = {(key(r), int(r["seed"])): r for r in rows(d, "seed.csv")}
@@ -439,7 +441,14 @@ def replay(d, n):
                 assert len(samples) == 9
                 close(summary["max"], max(samples))
                 close(summary["min"], min(samples))
-                assert int(summary["pass_count"]) == sum(v <= 100.7 for v in samples)
+                threshold = (
+                    median(right) / 10
+                    if n >= 122 and row["scene"] == "perfume_glass"
+                    else 100.7
+                )
+                assert int(summary["pass_count"]) == sum(
+                    v <= threshold for v in samples
+                )
                 assert int(summary["cross"]) == within
                 print(label, "budget", summary["pass_count"], "/9, max", max(samples))
             if ok:

@@ -75,6 +75,11 @@ def heat(root, n):
     cross = []
     for name, _ in modes:
         batch = next(r for r in records if r["mode"] == name)
+        threshold = (
+            batch["cy_ms"] / 10
+            if n >= 122 and arm["scene"] == "perfume_glass"
+            else 100.7
+        )
         sample = []
         for s in ids:
             p = d / arm["scene"] / f"{name}_{s}"
@@ -108,7 +113,7 @@ def heat(root, n):
                         "den": den,
                         "other": ms - tr - den,
                         **layers(f),
-                        "in_budget": ms <= 100.7,
+                        "in_budget": ms <= threshold,
                     }
                 )
         hot += sample
