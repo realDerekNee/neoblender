@@ -51,7 +51,11 @@ do not consume these programs.
   the object in the same queryable AS partition as masked surfaces.
   Emissive geometry with this mask still needs light sampling validation.
 * The evaluated curve exporter accepts reflected or transmitted legacy
-  Hair and the existing direct-color Chiang fiber model. Legacy fibers
+  Hair and the existing direct-color Chiang fiber model. Check the
+  number of evaluated strands before reading the offset array. Blender
+  can expose an offset sentinel on empty hair data even when the batch
+  reader expects no values. Nonempty data must span all control points.
+  Legacy fibers
   use separate longitudinal and azimuthal distributions. Reflection draws
   cover the full sampled support even for radial widths above 0.5. Direct
   lighting still tests the strand hemisphere. The shader reverses the

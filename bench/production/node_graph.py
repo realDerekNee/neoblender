@@ -891,6 +891,20 @@ def pointiness(points, normals, edges):
     return blurred[index]
 
 
+def strand_offsets(hair, read):
+    # Empty evaluated Curves can expose an offset sentinel of length one
+    # while RNA foreach_get expects a buffer of length zero.
+    count = len(hair.curves)
+    if not count:
+        return None
+    if len(hair.curve_offset_data) != count + 1:
+        raise ValueError(f"{hair.name}: inconsistent evaluated curve count")
+    offsets = read(hair.curve_offset_data, "value", 1, np.int32).ravel()
+    if offsets[0] != 0 or offsets[-1] != len(hair.points):
+        raise ValueError(f"{hair.name}: inconsistent evaluated curve offsets")
+    return offsets
+
+
 def corner_uv(layer, count, data):
     if layer is None:
         return None

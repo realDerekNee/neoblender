@@ -17,7 +17,7 @@ from mathutils import Vector
 here = Path(__file__).resolve().parent
 sys.path[:0] = [str(here), str(here.parents[1] / "interop/web")]
 import portal
-from node_graph import bind_instance, corner_uv, Unsupported
+from node_graph import bind_instance, corner_uv, strand_offsets, Unsupported
 import displacement
 from config import out, r, sc
 from materials import (
@@ -319,11 +319,11 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
 def curves(o, m):
     # One opaque curve set with uniform strand topology. Keep every evaluated
     # control point, radius and root coordinate, independent of the camera.
-    a = o.data.attributes
-    offsets = data(o.data.curve_offset_data, "value", 1, np.int32).ravel()
-    count = len(offsets) - 1
-    if count == 0:
+    offsets = strand_offsets(o.data, data)
+    if offsets is None:
         return
+    count = len(offsets) - 1
+    a = o.data.attributes
     steps = int(offsets[1])
     if result["curves"] or steps < 2 or not np.all(np.diff(offsets) == steps):
         raise ValueError("requires one set of equal-length curves")

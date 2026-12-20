@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import numpy as np
-from node_graph import Compiler, Unsupported, corner_uv
+from node_graph import Compiler, Unsupported, corner_uv, strand_offsets
 
 
 class TestNodeGraph(unittest.TestCase):
@@ -33,6 +33,24 @@ class TestNodeGraph(unittest.TestCase):
         self.assertIsNone(corner_uv(layer, 4, read))
         self.assertIsNone(corner_uv(None, 3, read))
         self.assertEqual(corner_uv(SimpleNamespace(data=[0, 1, 2]), 3, read), ("uv", 3, 2))
+
+    def test_evaluated_curve_sentinel_and_offsets(self):
+        hair = SimpleNamespace(name="comb", curves=[], points=[], curve_offset_data=[0])
+        self.assertIsNone(strand_offsets(hair, self.fail))
+        hair.curves = range(2)
+        hair.points = range(6)
+        with self.assertRaisesRegex(ValueError, "curve count"):
+            strand_offsets(hair, self.fail)
+
+        def read(collection, field, width, dtype):
+            self.assertEqual((field, width), ("value", 1))
+            return np.array(collection, dtype=dtype).reshape(-1, width)
+
+        hair.curve_offset_data = [0, 3, 6]
+        np.testing.assert_array_equal(strand_offsets(hair, read), [0, 3, 6])
+        hair.curve_offset_data = [0, 3, 7]
+        with self.assertRaisesRegex(ValueError, "curve offsets"):
+            strand_offsets(hair, read)
 
     def test_hard_register_limit(self):
         for i in range(2, 64):
