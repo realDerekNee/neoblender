@@ -788,11 +788,11 @@ inline float3 energy_multiplier(device const float *tab, float alpha, float mu, 
     }
     return out;
 }
-inline float2 tab_glass_e(device const float *tab, float alpha, float mu, float eta) {
-    const uint OFF_GE = TAB_RES * TAB_RES + TAB_RES + TAB_RES * TAB_RES * TAB_RES;
-    const uint OFF_GE_INV = OFF_GE + TAB_RES * TAB_RES * TAB_RES;
-    const uint OFF_GE_AVG = OFF_GE_INV + TAB_RES * TAB_RES * TAB_RES;
-    const uint OFF_GE_INV_AVG = OFF_GE_AVG + TAB_RES * TAB_RES;
+inline float2 lookup_glass(device const float *tab, float alpha, float mu, float eta, uint offset) {
+    uint OFF_GE = offset;
+    uint OFF_GE_INV = OFF_GE + TAB_RES * TAB_RES * TAB_RES;
+    uint OFF_GE_AVG = OFF_GE_INV + TAB_RES * TAB_RES * TAB_RES;
+    uint OFF_GE_INV_AVG = OFF_GE_AVG + TAB_RES * TAB_RES;
     device const float *tbl = eta >= 1.0f ? (tab + OFF_GE) : (tab + OFF_GE_INV);
     device const float *tavg = eta >= 1.0f ? (tab + OFF_GE_AVG) : (tab + OFF_GE_INV_AVG);
     uint r0, r1, y0, y1, z0, z1; float tr, ty, tz;
@@ -802,7 +802,11 @@ inline float2 tab_glass_e(device const float *tab, float alpha, float mu, float 
     float acc = table_lerp3(tbl, r0, r1, y0, y1, z0, z1, tr, ty, tz);
     float eav = mix(mix(tavg[r0 * TAB_RES + z0], tavg[r0 * TAB_RES + z1], tz),
                     mix(tavg[r1 * TAB_RES + z0], tavg[r1 * TAB_RES + z1], tz), tr);
-    return float2(clamp(acc, 1e-3f, 1.0f), clamp(eav, 1e-3f, 1.0f));
+    return float2(acc, eav);
+}
+inline float2 tab_glass_e(device const float *tab, float alpha, float mu, float eta) {
+    uint offset = TAB_RES * TAB_RES + TAB_RES + TAB_RES * TAB_RES * TAB_RES;
+    return clamp(lookup_glass(tab, alpha, mu, eta, offset), 1.e-3f, 1.f);
 }
 inline float3 glass_energy_multiplier(device const float *tab, float alpha, float mu, float eta, float3 tint_t) {
     if (eta == 1.f) return float3(1.f);
@@ -837,6 +841,7 @@ inline float3 glass_energy_multiplier(device const float *tab, float alpha, floa
 #define L_TRANSMIT 2u
 #define L_STRAIGHT 3u
 #define L_MIRROR 4u
+#define L_REFRACT 5u
 #define MAX_LOBES 5
 #define GUIDE_ROUGHNESS 0.075f
 
@@ -902,12 +907,32 @@ inline float3 multi_tint(float3 color, float avg_loss) {
 }
 
 inline float layer_reflection(device const float *tab, float alpha, float mu, float eta) {
+    if (alpha == 0.f) return fresnel_dielectric(mu, eta).x;
     float2 ee = tab_e(tab, alpha, mu);
     float s = tab_s_ior(tab, alpha, mu, max(eta, 1.f / eta));
     float single = mix(f0_from_ior(eta), 1.f, s);
     float f = fresnel_dielectric_fss(eta);
     float multi = multi_tint(float3(f), 1.f - ee.y).x;
     return saturate(mix(multi, single, ee.x));
+}
+
+// Directional and mean flux blocked between dielectric interfaces.
+// See pathtracer/coat.rs. The reference-only table follows the product
+// and glass reflection tables. Its first dimension is coat roughness.
+inline float2 coat_loss(device const float *tab, float alpha, float mu, float eta, float coat_alpha) {
+    if (eta < 1.f) return float2(0.f);
+    uint slice = TAB_RES * TAB_RES * TAB_RES;
+    device const float *data = tab + TAB_RES + 5u * TAB_RES * TAB_RES + 5u * slice + 3072u; // sheen LTC precedes reflection data
+    uint c0, c1, r0, r1, y0, y1, z0, z1;
+    float tc, tr, ty, tz;
+    lerp_idx(sqrt(coat_alpha), c0, c1, tc);
+    lerp_idx(sqrt(alpha), r0, r1, tr);
+    lerp_idx(sqrt(mu), y0, y1, ty);
+    lerp_idx(sqrt((eta - 1.f) / (eta + 1.f)), z0, z1, tz);
+    float a = table_lerp3(data + c0 * slice, r0, r1, y0, y1, z0, z1, tr, ty, tz);
+    float b = table_lerp3(data + c1 * slice, r0, r1, y0, y1, z0, z1, tr, ty, tz);
+    float mean = table_lerp3(data + TAB_RES * slice, c0, c1, r0, r1, z0, z1, tc, tr, tz);
+    return float2(mix(a, b, tc), mean);
 }
 
 #if NB_REF
@@ -1007,6 +1032,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         float a = coat_w * albedo;
         w = max(w - a * w, float3(0));
     }
+    float coat_entry = w.x;
     if (!SIMPLE_SURFACES && !is_zero(emission)) c.emission = emission * w;
 
     if (m.flags & 512u) {
@@ -1065,12 +1091,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         w *= (1.0f - trans);
     }
 
-    float3 covered = float3(0);
-    if (NB_REF && coat_w > WEIGHT_CUTOFF) {
-        float exposed = (1.f - metallic) * (1.f - trans) * (1.f - coat_w);
-        covered = max(w - exposed, float3(0));
-        w = float3(exposed);
-    }
+    // Pass the coat transmission through to the substrate specular lobe.
     if (fabs(ior - 1.0f) > 1e-6f && maxc(w) > 0.0f) {
         float f0 = f0_from_ior(ior);
         float s = tab_s_ior(tab, alpha0, mu, max(ior, 1.0f / ior));
@@ -1087,11 +1108,17 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         if ((m.flags & ~3u) == 0u && l.alpha == static_r * static_r && ior == max(m.p1.y, 1.e-5f)) c.layer_sums.y = m.color2.w;
 #endif
         l.weight = w * em; l.sw = avg3(w) * layer;
-        push_lobe(c, l, w * layer, alpha0, want_aov, aov);
-        w = max(w * (1.0f - layer), float3(0));
+        float escaped = layer;
+        if (NB_REF && coat_w > WEIGHT_CUTOFF) {
+            float cr = saturate(m.p2.x);
+            float blocked = coat_loss(tab, alpha0, mu, ior, cr * cr).x;
+            escaped = max(0.f, layer - coat_w * blocked / coat_entry);
+        }
+        push_lobe(c, l, w * escaped, alpha0, want_aov, aov);
+        w = max(w * (1.0f - escaped), float3(0));
     }
 
-    float3 dw = max(base, float3(0)) * (w + covered);
+    float3 dw = max(base, float3(0)) * w;
     if (maxc(dw) > 0.0f) {
         Lobe l; l.kind = K_DIFFUSE; l.n = n; l.alpha = 1.0f; l.eta = 1.0f; l.tint = float3(1);
         if(m.flags&524288u) {
@@ -1199,7 +1226,7 @@ inline float bump_visibility(float3 reference,float3 normal,float3 wo) {
     return 1.f/(1.f+ggx_lambda(z,a2));
 }
 inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_trans) {
-    if (NB_REF && l.kind == K_METAL && l.alpha == 0.f) return float4(0);
+    if (NB_REF && l.kind != K_DIFFUSE && l.kind <= K_GLASS && l.alpha == 0.f) return float4(0);
     float3 n = l.n;
     if (l.kind == K_FIBER) return fiber_eval(l,wi,wo);
     if (l.kind == K_TRANSLUCENT) {
@@ -1286,10 +1313,11 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
     float3 hu = is_trans ? -(wo * eta + wi) : (wi + wo);
     float hl = length(hu);
     if (hl <= 1e-12f) return float4(0);
-    // As Cycles' bsdf_microfacet_eval (pathtracer.rs eval_lobe): no flip of H, no refraction-validity test, |cos|
-    // in the Fresnel term. Light sampling reaches pairs no microfacet produces; Cycles counts them.
+    // The reference cosine proposal also reaches directions for which
+    // the single-scatter transmission has no support (pathtracer.rs).
     float3 h = hu / hl;
     float chi = dot(h, wi), cho = dot(h, wo);
+    if (NB_REF && is_trans && (chi * cho >= 0.f || chi * dot(h, n) <= 0.f)) return float4(0);
     float fr = fresnel_dielectric(fabs(chi), eta).x;
     float3 refl = float3(fr);
     float3 tr = l.tint * (1.0f - fr);
@@ -1308,33 +1336,75 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
 #if NB_REF
 inline float2 residual_energy(device const float *tab, thread const Lobe &l, float mu) {
     if (l.kind > K_GLASS) return float2(0.f);
-    if (l.kind == K_DIFFUSE || l.alpha <= 1.e-4f || (l.kind == K_GLASS && l.eta == 1.f)) return float2(0);
-    float2 ee = l.kind == K_GLASS ? tab_glass_e(tab, l.alpha, mu, l.eta) : tab_e(tab, l.alpha, mu);
+    if (l.kind == K_DIFFUSE || l.kind > K_GLASS || l.alpha <= 1.e-4f || (l.kind == K_GLASS && l.eta == 1.f)) return float2(0);
+    if (l.kind == K_GLASS) {
+        uint offset = 3 * TAB_RES * TAB_RES + TAB_RES + 3 * TAB_RES * TAB_RES * TAB_RES + 3072u; // sheen LTC precedes reflection data
+        return lookup_glass(tab, l.alpha, mu, l.eta, offset);
+    }
+    float2 ee = tab_e(tab, l.alpha, mu);
     return max(1.f - ee, float2(0));
 }
 
+// See pathtracer.rs. The specular substrate shares min(Ti, To) through
+// its coat. Diffuse exit normalization integrates the joint transmission.
 inline float exit_layer(thread const Closure &c, uint kind, float3 wo) {
-    if (kind == K_COAT || kind == K_SPEC) return 1.f;
-    float exit = 1.f, mean = 1.f, uncovered = 1.f;
+    if (kind == K_COAT) return 1.f;
+    float exit = 1.f, coat_w = 0.f, coat_alpha = 0.f, spec_alpha = 0.f, spec_eta = 1.f;
+    bool spec = false;
+    float returned_mean = 0.f;
     for (uint i = 0; i < (FC_FIXED_LOBES ? 2u : c.n); ++i) {
         uint slot = FC_FIXED_LOBES ? (i == 0u ? K_COAT : K_SPEC) : i;
         Lobe cover = c.lobes[slot];
         if (cover.sw <= 0.f) continue;
-        float w;
         if (cover.kind == K_COAT) {
-            w = cover.weight.x;
-            uncovered = 1.f - w;
-        } else if (cover.kind == K_SPEC && kind == K_DIFFUSE) w = uncovered;
-        else continue;
-        float cached = 0.f;
-#if NB_LAYER_MEAN
-        cached = cover.kind == K_COAT ? c.layer_sums.x : c.layer_sums.y;
-#endif
-        float avg = cached > 0.f ? cached : layer_sum(c.tab, cover.alpha, cover.eta);
-        exit -= w * layer_reflection(c.tab, cover.alpha, abs(dot(wo, cover.n)), cover.eta);
-        mean -= w * (avg / 16.f);
+            coat_w = cover.weight.x;
+            coat_alpha = cover.alpha;
+            exit -= coat_w * layer_reflection(c.tab, coat_alpha, abs(dot(wo, cover.n)), cover.eta);
+            if (kind == K_SPEC) {
+                float entry = 1.f - cover.sw;
+                return entry > 0.f ? min(exit, entry) / entry : 0.f;
+            }
+        } else if (cover.kind == K_SPEC && kind == K_DIFFUSE) {
+            spec = true;
+            spec_alpha = cover.alpha;
+            spec_eta = cover.eta;
+            float mu = abs(dot(wo, cover.n));
+            float escaped = layer_reflection(c.tab, spec_alpha, mu, spec_eta);
+            if (coat_w > 0.f) {
+                float2 blocked = coat_loss(c.tab, spec_alpha, mu, spec_eta, coat_alpha);
+                if (exit > 0.f) escaped = max(0.f, escaped - coat_w * blocked.x / exit);
+                returned_mean = coat_w * blocked.y;
+            }
+            exit *= 1.f - escaped;
+        }
     }
+    if (coat_w == 0.f && !spec) return 1.f;
+    float coat_sum = 0.f, spec_sum = 0.f;
+    for (uint i = 0; i < 16; ++i) {
+        float mu = sqrt((float(i) + 0.5f) / 16.f);
+        float r = coat_w > 0.f ? layer_reflection(c.tab, coat_alpha, mu, COAT_IOR) : 0.f;
+        coat_sum += r;
+        if (spec) spec_sum += (1.f - coat_w * r) * layer_reflection(c.tab, spec_alpha, mu, spec_eta);
+    }
+    float mean = 1.f - coat_w * (coat_sum / 16.f) - spec_sum / 16.f + returned_mean;
     return max(0.f, exit) / max(mean, 1e-6f);
+}
+
+// Shared with pathtracer/conductor.rs. Apply one factor on each leg.
+inline float3 conductor_gain(device const float *tab, thread const Lobe &l, float mu) {
+    uint slice = TAB_RES * TAB_RES * TAB_RES;
+    device const float *values = tab + TAB_RES + 5u * TAB_RES * TAB_RES + (6u + TAB_RES) * slice + 3072u; // sheen LTC precedes reflection data
+    uint r0, r1, y0, y1;
+    float tr, ty;
+    lerp_idx(sqrt(l.alpha), r0, r1, tr);
+    lerp_idx(sqrt(max(mu, 0.f)), y0, y1, ty);
+    float3 gain;
+    for (int k=0; k<3; ++k) {
+        uint z0, z1; float tz;
+        lerp_idx(sqrt(l.tint[k]), z0, z1, tz);
+        gain[k] = table_lerp3(values, r0, r1, y0, y1, z0, z1, tr, ty, tz);
+    }
+    return gain;
 }
 
 inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, float3 wi, float3 wo, bool trans) {
@@ -1343,17 +1413,23 @@ inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, fl
     float2 loss = residual_energy(c.tab, l, max(dot(l.n, wi), 0.f));
     float p = min(loss.x, 0.9f);
     r.w *= 1.f - p;
-    float mu = dot(l.n, wo);
-    if (!trans && mu > 0.f && loss.x > 0.f) {
+    float mu = trans ? -dot(l.n, wo) : dot(l.n, wo);
+    if (l.kind == K_METAL) {
+        if (!trans && mu > 0.f && l.alpha > 1.e-4f) {
+            r.w += p * mu * INV_PI_F;
+            r.xyz *= conductor_gain(c.tab,l,dot(l.n,wi)) * conductor_gain(c.tab,l,mu);
+        }
+    } else if (trans && l.kind == K_GLASS && l.eta != 1.f) {
+        float ext = l.eta >= 1.f ? dot(l.n, wi) : -dot(l.n, wo);
+        r.xyz *= glass_energy_multiplier(c.tab, l.alpha, max(ext, 0.f), max(l.eta, 1.f / l.eta), l.tint);
+    } else if (!trans && mu > 0.f && loss.x > 0.f) {
         r.w += p * mu * INV_PI_F;
         float out = residual_energy(c.tab, l, mu).x;
-        float factor = loss.x * out * mu * INV_PI_F / max(loss.y, 1.e-6f);
+        float factor = loss.x * out * mu * INV_PI_F / max(loss.y, 1.e-8f);
         float fresnel = fresnel_dielectric_fss(l.eta);
         float3 color = float3(fresnel);
-        if (l.kind == K_METAL) color = mix(l.tint, float3(1.f), 1.f / 21.f);
         if (l.kind == K_GLASS) color = mix(l.tint, float3(1.f), fresnel);
-        float3 ms = multi_tint(color, loss.y);
-        r.xyz += l.weight * ms * factor;
+        r.xyz += l.weight * multi_tint(color, loss.y) * factor;
     }
     return r;
 }
@@ -1582,6 +1658,31 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
         label = L_STRAIGHT;
         return true;
     }
+#if NB_REF
+    if (l.kind != K_DIFFUSE && l.kind <= K_GLASS && l.alpha == 0.f) {
+        float ci = saturate(dot(wi,l.n));
+        float2 fc = fresnel_dielectric(ci,l.eta);
+        wo = 2.f * ci * l.n - wi;
+        float3 value = float3(fc.x);
+        pdf = l.sw / c.sw_sum;
+        label = L_MIRROR;
+        if (l.kind == K_GLASS) {
+            float3 tr = (1.f - fc.x) * l.tint;
+            float pr = fc.x / max(fc.x + avg3(tr), 1.e-12f);
+            if (u.w < pr) {
+                pdf *= pr;
+            } else {
+                wo = safe_normalize(l.n * (ci / l.eta - fc.y) - wi / l.eta);
+                value = tr;
+                pdf *= 1.f - pr;
+                label = L_REFRACT;
+            }
+        }
+        if ((dot(c.ng,wo) < 0.f) != (label == L_REFRACT) || pdf <= 0.f) return false;
+        f = l.weight * value * exit_layer(c,l.kind,wo);
+        return true;
+    }
+#endif
     float correction = 1.f;
     float3 t, b;
     make_frame(l.n, t, b);
@@ -2850,7 +2951,10 @@ inline bool departing(uint skip) {
     return (skip & ~SURFACE_TRI_MASK) == SOURCE_ALPHA_BIT;
 }
 inline uint departure_id(constant Params &P, uint tri, float distance) {
-    return FC_SOURCE_QUERY && long_segment(P, distance) && tri < SURFACE_TRI_MASK
+    // A short ray can land on a large triangle. Its span controls the
+    // hardware intersection error, independently of the incoming distance.
+    // Reject only the specific planar primitive the path just left.
+    return FC_SOURCE_QUERY && (NB_REF ? P.precise_hit != 0u : long_segment(P, distance)) && tri < SURFACE_TRI_MASK
         ? tri | SOURCE_ALPHA_BIT : 0xffffffffu;
 }
 __attribute__((noinline)) HitG other_face(thread const Accels &A, thread const Ctx &c, float3 o, float3 d,
@@ -4985,9 +5089,9 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         // Null surfaces do not change this normal. Reverse emitter PDFs
         // use the same orientation as the forward next-event proposal.
         st.mis_n=n;
-        st.mis_pdf = (delta || label == L_STRAIGHT || label == L_MIRROR) ? 0.f : pdf;
+        st.mis_pdf = (delta || label == L_STRAIGHT || label == L_REFRACT || label == L_MIRROR) ? 0.f : pdf;
         st.mis_distance = 0.0f;
-        if (!delta && label != L_STRAIGHT && label != L_MIRROR) st.min_ray_pdf = min(st.min_ray_pdf, pdf);
+        if (!delta && label != L_STRAIGHT && label != L_REFRACT && label != L_MIRROR) st.min_ray_pdf = min(st.min_ray_pdf, pdf);
         st.camera_ray = false;
         // At edges keep the existing numerical offset to avoid hitting a
         // neighboring triangle of the same surface due to rounding.
@@ -7853,9 +7957,9 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             if (label == L_DIFFUSE) { n_diff += 1u; if (n_diff > MAX_DIFFUSE) terminate_next = true; }
             else if (label == L_GLOSSY || label == L_MIRROR) { n_gloss += 1u; if (!NB_REF && n_gloss > MAX_GLOSSY) terminate_next = true; }
             else { n_trans += 1u; if (n_trans > MAX_TRANSMISSION) terminate_next = true; }
-            mis_pdf = (single || delta || label == L_STRAIGHT || label == L_MIRROR) ? 0.f : pdf;
+            mis_pdf = (single || delta || label == L_STRAIGHT || label == L_REFRACT || label == L_MIRROR) ? 0.f : pdf;
             mis_distance = 0.0f;
-            if (!delta && label != L_STRAIGHT && label != L_MIRROR) min_ray_pdf = min(min_ray_pdf, pdf);
+            if (!delta && label != L_STRAIGHT && label != L_REFRACT && label != L_MIRROR) min_ray_pdf = min(min_ray_pdf, pdf);
             camera_ray = false;
             // Use the same exact interior-face/self-exclusion rule as path_step.
             // For near (flag == 1) triangles, cull hits outside the conservative
