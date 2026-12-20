@@ -437,7 +437,7 @@ pub(super) fn density(b: &FogBox, p: V) -> f32 {
 
 // Beer-Lambert at infinity is a channel-wise limit. Avoid 0 * infinity.
 #[inline]
-fn fog_transmittance(sigma: [f32; 3], distance: f32) -> [f32; 3] {
+pub(super) fn fog_transmittance(sigma: [f32; 3], distance: f32) -> [f32; 3] {
     if distance.is_finite() {
         sigma.map(|s| (-s * distance).exp())
     } else {
