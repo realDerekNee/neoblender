@@ -2858,7 +2858,7 @@ fn add_path_contribution<const SPLIT: bool>(
     c: [f32; 3],
     bounce: i32,
 ) {
-    let bounce = if out.sharp_caustics { 0 } else { bounce };
+    let bounce = if out.sharp_caustics && transport.directional == 0 { 0 } else { bounce };
     add_clamped(transport, &mut out.l, c, bounce);
     if SPLIT {
         add_clamped(transport, &mut split.color[branch as usize], c, bounce);
@@ -3973,7 +3973,7 @@ fn trace_path<const SPLIT: bool>(
 
         // Filter glossy
         let blur_pdf = ctx.transport.inv_blur * min_ray_pdf;
-        let blur = if filter_glossy() && !ctx.sharp_caustics && blur_pdf < 1.0 {
+        let blur = if ctx.transport.inv_blur > 0. && (ctx.transport.directional != 0 || !ctx.sharp_caustics) && blur_pdf < 1.0 {
             (1.0 - blur_pdf).sqrt() * 0.5
         } else {
             0.0
