@@ -332,11 +332,7 @@ def check_source(graph, refs, trials, legacy_source):
     return verified
 
 
-def score(out, refs, trials=None, legacy_source=None, wall=False):
-    out.mkdir(parents=True, exist_ok=True)
-    settings, images, graph = reference(refs)
-    high = images[:2]
-    csv_file(out/"reference.csv", stability(high))
+def graph_checks(out, settings, images, graph):
     graph_scores, node_scores = [], []
     for meta, img in zip(settings, images, strict=True):
         seen = Counter()
@@ -349,15 +345,10 @@ def score(out, refs, trials=None, legacy_source=None, wall=False):
         graph_scores.append(dict(seed=meta["seed"], spp=meta["samples"], **metrics(replay[..., :3], img[FINAL][..., :3])))
     csv_file(out/"graph.csv", graph_scores)
     csv_file(out/"nodes.csv", node_scores)
-    if not trials:
-        return
-    graph = check_source(graph, refs, trials, legacy_source)
-    if len(images) != 4 or (not wall and settings[2]["samples"] != settings[3]["samples"]):
-        raise ValueError("two matched low-spp baselines required")
-    if any(not 0 < m["samples"] < settings[0]["samples"] for m in settings[2:]):
-        raise ValueError("reference needs more samples than the timed runs")
+
+
+def paired_films(graph, trials, settings, images, wall):
     paired = {"Cycles": images[2:], "Neo": []}
-    passes = []
     binaries = set()
     for d, meta in zip(trials, settings[2:], strict=True):
         report = json.loads((d/"layer-report.json").read_text())
@@ -378,14 +369,16 @@ def score(out, refs, trials=None, legacy_source=None, wall=False):
             if (runtime["seed"], runtime["spp"]) != (meta["seed"], expected_spp):
                 raise ValueError("timed run does not match baseline seed and samples")
         native = read_exr(d/"neo.exr")
-        if not set(high[0]).issubset(native):
+        if not set(images[0]).issubset(native):
             raise ValueError("missing source passes")
         paired["Neo"].append(native)
     if len(binaries) != 1:
         raise ValueError("mixed native binaries")
-    receipts = list(times(settings, trials, wall))
-    csv_file(out/"timing.csv", receipts)
-    in_budget = [row["within_five_percent"] for row in receipts if wall and "within_five_percent" in row]
+    return paired
+
+
+def pass_checks(out, settings, high, paired):
+    passes = []
     for label, frames in paired.items():
         for idx, img in enumerate(frames):
             for hi, ref in enumerate(high):
@@ -394,6 +387,26 @@ def score(out, refs, trials=None, legacy_source=None, wall=False):
                                        ref_seed=settings[hi]["seed"], **row))
     csv_file(out/"passes.csv", passes)
     csv_file(out/"pass-pairs.csv", summarize_passes(passes))
+
+
+def score(out, refs, trials=None, legacy_source=None, wall=False):
+    out.mkdir(parents=True, exist_ok=True)
+    settings, images, graph = reference(refs)
+    high = images[:2]
+    csv_file(out/"reference.csv", stability(high))
+    graph_checks(out, settings, images, graph)
+    if not trials:
+        return
+    graph = check_source(graph, refs, trials, legacy_source)
+    if len(images) != 4 or (not wall and settings[2]["samples"] != settings[3]["samples"]):
+        raise ValueError("two matched low-spp baselines required")
+    if any(not 0 < m["samples"] < settings[0]["samples"] for m in settings[2:]):
+        raise ValueError("reference needs more samples than the timed runs")
+    paired = paired_films(graph, trials, settings, images, wall)
+    receipts = list(times(settings, trials, wall))
+    csv_file(out/"timing.csv", receipts)
+    in_budget = [row["within_five_percent"] for row in receipts if wall and "within_five_percent" in row]
+    pass_checks(out, settings, high, paired)
     results, blocks, masks = [], [], []
     for name, key, mask in regions(high):
         def cut(group):

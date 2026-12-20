@@ -1,0 +1,157 @@
+{
+  "layers": [
+    {
+      "capture": {
+        "seconds": 161.94748275000893,
+        "other_render_pids": [
+          "14154",
+          "14356"
+        ],
+        "source_sha256": "f59c9c88c59e8947b9f8521e6ee48e00e3481312e69a976263086fce9b258c8a",
+        "job": {
+          "height": 480,
+          "view_layer": "Background",
+          "instances": true,
+          "out": "/Users/dereknee/Documents/flowith-space/.worktrees/render-layers/target/r3/r5/neo-83/1"
+        },
+        "batch": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "export": {
+          "atlas_side": 4,
+          "startup_ms": 12504.792,
+          "phase_seconds": {
+            "world_and_setup": 7.888634000002639,
+            "depsgraph": 12.817303666990483,
+            "mesh_and_instances": 70.45260400000552,
+            "render_cleanup": 1.0243276660039555,
+            "surface_fields": 26.454074833993218,
+            "emission_fields": 1.1481323750049341,
+            "displacement": 11.372328249999555,
+            "texture_atlas": 11.566457166001783,
+            "view_edits": 4.333930333988974,
+            "publish_geometry": 1.520112208003411
+          },
+          "texture_pages": {
+            "hits": 0,
+            "misses": 5,
+            "bytes_saved": 0
+          },
+          "world_ms": 7888.632125002914,
+          "geometry_ms": 123268.78266700078,
+          "material_ms": 11566.443082992919,
+          "triangles": 5413540,
+          "curves": 9740,
+          "lights": 6,
+          "materials": 250,
+          "tiles": 42,
+          "seconds": 148.77657299999555,
+          "launch_ns": 1797745612932527000
+        }
+      },
+      "trace_seconds": 66.59759354099515,
+      "other_render_pids": [],
+      "renderer_sha256": "06baaa57f2df771dcd831e3fe667e2f50f03713c3ed43d0bb98e62d8de5adcb0",
+      "seed": 83,
+      "spp": 16,
+      "streamed_film": true
+    },
+    {
+      "capture": {
+        "seconds": 0.18533570900035556,
+        "other_render_pids": [],
+        "source_sha256": "f59c9c88c59e8947b9f8521e6ee48e00e3481312e69a976263086fce9b258c8a",
+        "job": {
+          "height": 480,
+          "view_layer": "Foreground",
+          "instances": true,
+          "out": "/Users/dereknee/Documents/flowith-space/.worktrees/render-layers/target/r3/r5/neo-83/2"
+        },
+        "batch": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "export": null
+      },
+      "trace_seconds": 22.254072416006238,
+      "other_render_pids": [],
+      "renderer_sha256": "06baaa57f2df771dcd831e3fe667e2f50f03713c3ed43d0bb98e62d8de5adcb0",
+      "seed": 83,
+      "spp": 16,
+      "streamed_film": true
+    },
+    {
+      "capture": {
+        "seconds": 0.18615595900337212,
+        "other_render_pids": [
+          "16178"
+        ],
+        "source_sha256": "f59c9c88c59e8947b9f8521e6ee48e00e3481312e69a976263086fce9b258c8a",
+        "job": {
+          "height": 480,
+          "view_layer": "Fog_foreground",
+          "instances": true,
+          "out": "/Users/dereknee/Documents/flowith-space/.worktrees/render-layers/target/r3/r5/neo-83/3"
+        },
+        "batch": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "export": null
+      },
+      "trace_seconds": 10.507302250000066,
+      "other_render_pids": [
+        "16178"
+      ],
+      "renderer_sha256": "06baaa57f2df771dcd831e3fe667e2f50f03713c3ed43d0bb98e62d8de5adcb0",
+      "seed": 83,
+      "spp": 16,
+      "streamed_film": true
+    },
+    {
+      "capture": {
+        "seconds": 0.19195395900169387,
+        "other_render_pids": [],
+        "source_sha256": "f59c9c88c59e8947b9f8521e6ee48e00e3481312e69a976263086fce9b258c8a",
+        "job": {
+          "height": 480,
+          "view_layer": "Fog_background",
+          "instances": true,
+          "out": "/Users/dereknee/Documents/flowith-space/.worktrees/render-layers/target/r3/r5/neo-83/4"
+        },
+        "batch": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "export": null
+      },
+      "trace_seconds": 9.854373333000694,
+      "other_render_pids": [],
+      "renderer_sha256": "06baaa57f2df771dcd831e3fe667e2f50f03713c3ed43d0bb98e62d8de5adcb0",
+      "seed": 83,
+      "spp": 16,
+      "streamed_film": true
+    }
+  ],
+  "assembly_seconds": 3.7491547079989687,
+  "cold_seconds": 278.0325776249956,
+  "compact": true,
+  "isolated": false,
+  "share_holdouts": true,
+  "other_render_pids": [
+    "14154",
+    "14356"
+  ],
+  "engine": "Neo",
+  "seed": 83,
+  "spp": 16
+}

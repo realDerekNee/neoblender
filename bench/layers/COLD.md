@@ -80,3 +80,22 @@ done
 质量门槛同时要求两次单图对两张独立高样本参考的四种误差差值均不为正、单帧噪声不高于 Cycles、系统偏差不高于 Cycles。后两项由独立种子的差值与残差内积估计，详见 [双种子协议](PAIRED.md)。保留带符号的平方偏差估计，负值只在开方显示时截到零。高动态范围异常值全部保留。图像展示使用同一份 Filmic 变换，放大和双种子平均仅用于诊断。
 
 脸部矩形在前景层取左上原点的 x=[324,486)、y=[155,305)，最终合成按 Flip X 对位。固定材质遮罩取上一版两个种子都归于同一材质的像素。通道对照只看原工程开启的项目。深度把前后景分错和重叠区 Z 距离分开，法线把缺失、分量误差和重叠区夹角分开。Cryptomatte 分别对位检查 ID 位模式、权重和按 ID 实际提取的覆盖率 L1，最后一项允许排名互换。
+
+## R6 产品档复测
+
+普通导入保留工程光路。工程显式设置非零钳制时，主动开启 R6 场景钳制。单独指定 `--r6-product` 会在 Neo 计时进程内对每层应用不钳制、不做光泽过滤、光泽上限 8。保留总反弹数、漫反射和透射上限、AO、像素过滤器。原工程从不改写。时钟保留 `capture.project_limits` 和 `capture.effective_limits`。原场景最大反弹数为 4，配置光泽上限 8 不代表每条光路都能走满 8 次。Cycles 两份参考和同时间对照均保留原工程光路，用来评估产品配置与工程目标的差异。
+
+种子 83 有已归档的 R5 结果。下例选择独立输出目录测同一个种子。计划值用上一组实际 Cycles 记录标定，只影响采样数。比较器拒绝缺少产品档记录、参考设置不一致、重复参考种子或图层记录不一致的输出。计时结束和放锁之后才读参考。
+
+```sh
+r=target/r3
+out="$r/new-product"
+mkdir -p "$out"
+printf '%s\n' '{"estimated_setup":196.79006650973753,"estimated_per_spp":0.6925875030241935,"bulk_mesh":true,"parallel_charts":true}' > "$out/neo-83.pair.json"
+python3 bench/layers/cold.py "$src" "$out/neo-83" --seed 83 --spp 16 --compact --share-holdouts --r6-product
+python3 bench/layers/matched_frame.py "$out/score" "$config" "$src" "$r/r5/neo-83" "$out/neo-83" "$out/cycles-83" --high "$old/ref-a" "$old/ref-b" --previous "$old/ready/neo-42" "$old/ready/neo-83"
+python3 bench/layers/cold_times.py "$out/score/cold-times.csv" "$r/r5/neo-83" "$out/neo-83"
+env -u PYTHONPATH "$BLENDER" -b --factory-startup -Y -t 3 --python-exit-code 2 -P bench/layers/readback.py -- "$out/cycles-83" "$out/neo-83/neo.exr" "$out/score/readback-83.json"
+```
+
+若计划中 `deferred` 为真，须先另行运行上文的 Cycles 命令，再执行评分。只有实际用时相差不超过 5% 的结果才进入同时间讨论。单个种子只报告逐帧误差、通道、带符号能量差和显示差。4 × 4 与 8 × 8 的线性均值只作低频诊断。独立双种子的噪声与系统偏差仍用上面的完整协议。
