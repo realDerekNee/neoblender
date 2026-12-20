@@ -183,3 +183,22 @@ fn filtered_polished_glass_has_no_rough_residual() {
     l.guide_alpha = l.alpha;
     assert!(residual_energy(&l, 0.25).0 > 0.);
 }
+
+
+#[test]
+fn physics_additive_multiscatter_includes_two_encounters() {
+    // Sum the repeated encounters as separate paths instead of using
+    // the closed form. A white furnace alone misses this color error.
+    for escape in [0.18_f32, 0.5, 0.85, 1.] {
+        for tint in [0., 0.04, 0.25, 0.72, 1.] {
+            let mut throughput = tint;
+            let mut returned = 0.;
+            for _ in 0..160 {
+                throughput *= tint;
+                returned += escape * throughput;
+                throughput *= 1. - escape;
+            }
+            assert!((super::multi_tint(tint, escape) - returned).abs() < 2e-6);
+        }
+    }
+}
