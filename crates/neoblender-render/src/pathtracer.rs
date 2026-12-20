@@ -5215,6 +5215,9 @@ pub(crate) enum OidnDevice {
     // Only compress quiet margins. Use the accurate network for both
     // auxiliary images on a packed frame and on a full-frame fallback.
     PreferMetalPacked,
+    // Only on a detected band with both guides at the final (128+) budget.
+    // Keep the normal input, skip its RT prefilter, and prefilter albedo.
+    PreferMetalAlbedo,
     Edit,
 }
 
@@ -5225,6 +5228,7 @@ fn still_guide_policy(transmission: bool, spp: u32, mode: Option<&str>, explicit
         return OidnDevice::PreferMetal;
     }
     match (mode, transmission) {
+        (Some("albedo"), _) if full && spp >= 128 => OidnDevice::PreferMetalAlbedo,
         (Some("packed"), _) if full => OidnDevice::PreferMetalPacked,
         (Some("clean"), false) => OidnDevice::PreferMetalCleanGuides,
         (Some("selective"), false) if full => OidnDevice::PreferMetalPlane,
@@ -5244,6 +5248,7 @@ fn still_guides_require_opt_in_and_respect_explicit_controls() {
                 Some("clean"),
                 Some("selective"),
                 Some("packed"),
+                Some("albedo"),
                 Some("unknown"),
             ] {
                 for full in [true, false] {
@@ -5256,6 +5261,7 @@ fn still_guides_require_opt_in_and_respect_explicit_controls() {
                     );
                     assert_eq!(policy == PreferMetalBalancedGuides, eligible && glass && n >= 128);
                     assert_eq!(policy == PreferMetalPlane, eligible && !glass);
+                    assert_eq!(policy == PreferMetalAlbedo, mode == Some("albedo") && n >= 128 && full);
                     assert_eq!(policy == PreferMetalPacked, mode == Some("packed") && n >= 64 && full);
                     assert!(matches!(
                         policy,
@@ -5264,6 +5270,7 @@ fn still_guides_require_opt_in_and_respect_explicit_controls() {
                             | PreferMetalPlane
                             | PreferMetalBalancedGuides
                             | PreferMetalPacked
+                            | PreferMetalAlbedo
                     ));
                 }
             }

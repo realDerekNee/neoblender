@@ -326,6 +326,48 @@ fn packed_network(request: Option<&str>) -> Option<(i32, &'static str)> {
     }
 }
 
+// Resolve only a copy of the full-frame plan. A missing band, an incompatible
+// exposure or a failed packed filter must leave the original plan untouched.
+fn packed_plan(
+    mut key: Key,
+    width: usize,
+    policy: crate::pathtracer::OidnDevice,
+    glass_aux: Option<&str>,
+    network: Option<&str>,
+) -> (Key, &'static str) {
+    use crate::pathtracer::OidnDevice;
+    key.0 = width;
+    key.3 = packed_guides(key.3, glass_aux);
+    key.6 = Some(1.0_f32.to_bits());
+    let mut backend = "metal";
+    if policy == OidnDevice::PreferMetalAlbedo {
+        key.3 = Guides::BalancedAlbedo;
+        backend = "oidn-packed-albedo-metal";
+    } else if policy == OidnDevice::PreferMetalPacked {
+        if let Some((quality, name)) = packed_network(network) {
+            key.2 = quality;
+            key.3 = Guides::Noisy;
+            backend = name;
+        }
+    }
+    (key, backend)
+}
+
+#[test]
+fn packed_albedo_is_an_explicit_two_input_plan_with_an_accurate_fallback() {
+    use crate::pathtracer::OidnDevice::*;
+    let base: Key = (1280, 720, 6, Guides::Prefilter, true, true, None);
+    for net in [None, Some("high"), Some("fast")] {
+        let (plan, label) = packed_plan(base, 448, PreferMetalAlbedo, None, net);
+        assert_eq!(label, "oidn-packed-albedo-metal");
+        assert!(plan == (448, 720, 6, Guides::BalancedAlbedo, true, true, Some(1.0_f32.to_bits())));
+        assert!(plan.3.prefilter(false) && !plan.3.prefilter(true));
+        let (regular, _) = packed_plan(base, 448, PreferMetalPacked, Some("albedo"), net);
+        assert!(regular.3 != plan.3);
+        assert!(base.3 == Guides::Prefilter && base.0 == 1280 && base.6.is_none());
+    }
+}
+
 #[test]
 fn packed_experiments_keep_unrequested_networks_and_identify_actual_backend() {
     for key in [None, Some(""), Some("default"), Some("0")] {
@@ -779,6 +821,7 @@ pub(crate) fn denoise_scaled(
             | OidnDevice::PreferMetalPlane
             | OidnDevice::PreferMetalBalancedGuides
             | OidnDevice::PreferMetalPacked
+            | OidnDevice::PreferMetalAlbedo
     ) && neoblender_ir::envvar::var_os("OIDN_DEVICE").is_none()
     {
         if let Some(gd) = gpu_device() {
@@ -797,6 +840,7 @@ pub(crate) fn denoise_scaled(
                         OidnDevice::PreferMetalPlane
                             | OidnDevice::PreferMetalBalancedGuides
                             | OidnDevice::PreferMetalPacked
+                            | OidnDevice::PreferMetalAlbedo
                     )
                 {
                     let step = neoblender_ir::envvar::var("CORE_ROI").ok().and_then(|s| s.parse().ok());
@@ -808,23 +852,13 @@ pub(crate) fn denoise_scaled(
                             let scale = input_scale.unwrap_or_else(|| crate::denoiser::oidn_autoexposure(w, h, color));
                             if g.api.oidnSetFilterFloat.is_some() && scale.is_finite() && (1e-6..=1e6).contains(&scale)
                             {
-                                let mut region = gpu_key;
-                                region.0 = band.packed_width();
-                                region.3 = packed_guides(
-                                    region.3,
+                                let (region, backend) = packed_plan(
+                                    gpu_key,
+                                    band.packed_width(),
+                                    policy,
                                     neoblender_ir::envvar::var("CORE_GLASS_AUX").ok().as_deref(),
+                                    neoblender_ir::envvar::var("CORE_NET").ok().as_deref(),
                                 );
-                                let mut backend = "metal";
-                                if policy == OidnDevice::PreferMetalPacked {
-                                    if let Some((network, name)) =
-                                        packed_network(neoblender_ir::envvar::var("CORE_NET").ok().as_deref())
-                                    {
-                                        region.2 = network;
-                                        region.3 = Guides::Noisy;
-                                        backend = name;
-                                    }
-                                }
-                                region.6 = Some(1.0_f32.to_bits());
                                 if neoblender_ir::envvar::var_os("DEBUG").is_some() {
                                     eprintln!(
                                         "nb: oidn region {band:?} network {}x{h} prefilter albedo={} normal={}",
