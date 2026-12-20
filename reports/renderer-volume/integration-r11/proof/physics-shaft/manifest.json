@@ -1,0 +1,13 @@
+{
+  "binary": "probe-shaft",
+  "ref": "714e8fbf29793a468155c279126f316bde762f01",
+  "revision": "714e8fbf29793a468155c279126f316bde762f01",
+  "profiles": [
+    "physics",
+    "product"
+  ],
+  "dark": false,
+  "mirror": false,
+  "adapter": "native-r7",
+  "probe_sha256": "9a97310da0424ceb53864c88c75ef6c27ba20cd0ea85b24e7567aa858efbcbba"
+}

@@ -1,0 +1,218 @@
+{
+  "phone_dark": {
+    "cycles": {
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "blur_glossy": 1.0,
+      "max_bounces": 12,
+      "diffuse_bounces": 4,
+      "glossy_bounces": 4,
+      "transmission_bounces": 12,
+      "volume_bounces": 0,
+      "transparent_max_bounces": 8,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "use_light_tree": true
+    },
+    "extra": {
+      "samples": 4096,
+      "min_light_bounces": 0,
+      "min_transparent_bounces": 0,
+      "use_adaptive_sampling": true,
+      "adaptive_min_samples": 0,
+      "adaptive_threshold": 0.009999999776482582,
+      "use_denoising": true,
+      "seed": 0
+    },
+    "sha256": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+    "engine": "BLENDER_EEVEE",
+    "frame": 0,
+    "res": [
+      1920,
+      1080,
+      100
+    ],
+    "blender": "5.3.0",
+    "view": "AgX"
+  },
+  "perfume_glass": {
+    "cycles": {
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "blur_glossy": 1.0,
+      "max_bounces": 12,
+      "diffuse_bounces": 4,
+      "glossy_bounces": 4,
+      "transmission_bounces": 12,
+      "volume_bounces": 0,
+      "transparent_max_bounces": 8,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "use_light_tree": true
+    },
+    "extra": {
+      "samples": 4096,
+      "min_light_bounces": 0,
+      "min_transparent_bounces": 0,
+      "use_adaptive_sampling": true,
+      "adaptive_min_samples": 0,
+      "adaptive_threshold": 0.009999999776482582,
+      "use_denoising": true,
+      "seed": 0
+    },
+    "sha256": "d86ac79332ed7d5e20140cff4f6c65759f38652d07866ca91618e980af4a794c",
+    "engine": "BLENDER_EEVEE",
+    "frame": 0,
+    "res": [
+      1920,
+      1080,
+      100
+    ],
+    "blender": "5.3.0",
+    "view": "AgX"
+  },
+  "speaker_light": {
+    "cycles": {
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "blur_glossy": 1.0,
+      "max_bounces": 12,
+      "diffuse_bounces": 4,
+      "glossy_bounces": 4,
+      "transmission_bounces": 12,
+      "volume_bounces": 0,
+      "transparent_max_bounces": 8,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "use_light_tree": true
+    },
+    "extra": {
+      "samples": 4096,
+      "min_light_bounces": 0,
+      "min_transparent_bounces": 0,
+      "use_adaptive_sampling": true,
+      "adaptive_min_samples": 0,
+      "adaptive_threshold": 0.009999999776482582,
+      "use_denoising": true,
+      "seed": 0
+    },
+    "sha256": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "engine": "BLENDER_EEVEE",
+    "frame": 0,
+    "res": [
+      1920,
+      1080,
+      100
+    ],
+    "blender": "5.3.0",
+    "view": "AgX"
+  },
+  "phone": {
+    "cycles": {
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "blur_glossy": 1.0,
+      "max_bounces": 12,
+      "diffuse_bounces": 4,
+      "glossy_bounces": 4,
+      "transmission_bounces": 12,
+      "volume_bounces": 0,
+      "transparent_max_bounces": 8,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "use_light_tree": true
+    },
+    "extra": {
+      "samples": 256,
+      "min_light_bounces": 0,
+      "min_transparent_bounces": 0,
+      "use_adaptive_sampling": false,
+      "adaptive_min_samples": 0,
+      "adaptive_threshold": 0.009999999776482582,
+      "use_denoising": false,
+      "seed": 0
+    },
+    "sha256": "4a69e9359551001977e92ad7d6703e13f904373a80df40dae30d9ebac48b3ddf",
+    "engine": "CYCLES",
+    "frame": 36,
+    "res": [
+      1920,
+      1080,
+      100
+    ],
+    "blender": "5.3.0",
+    "view": "AgX"
+  },
+  "perfume": {
+    "cycles": {
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "blur_glossy": 1.0,
+      "max_bounces": 12,
+      "diffuse_bounces": 4,
+      "glossy_bounces": 4,
+      "transmission_bounces": 12,
+      "volume_bounces": 2,
+      "transparent_max_bounces": 8,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "use_light_tree": true
+    },
+    "extra": {
+      "samples": 256,
+      "min_light_bounces": 0,
+      "min_transparent_bounces": 0,
+      "use_adaptive_sampling": false,
+      "adaptive_min_samples": 0,
+      "adaptive_threshold": 0.009999999776482582,
+      "use_denoising": false,
+      "seed": 0
+    },
+    "sha256": "9ca6dcec012690765aa36eaf5bc55879825cfd278a55ab162fa64f538fb4d279",
+    "engine": "CYCLES",
+    "frame": 36,
+    "res": [
+      1920,
+      1080,
+      100
+    ],
+    "blender": "5.3.0",
+    "view": "AgX"
+  },
+  "stage": {
+    "cycles": {
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "blur_glossy": 1.0,
+      "max_bounces": 12,
+      "diffuse_bounces": 4,
+      "glossy_bounces": 4,
+      "transmission_bounces": 12,
+      "volume_bounces": 0,
+      "transparent_max_bounces": 8,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "use_light_tree": true
+    },
+    "extra": {
+      "samples": 256,
+      "min_light_bounces": 0,
+      "min_transparent_bounces": 0,
+      "use_adaptive_sampling": false,
+      "adaptive_min_samples": 0,
+      "adaptive_threshold": 0.009999999776482582,
+      "use_denoising": false,
+      "seed": 0
+    },
+    "sha256": "c7a8bbd58be447f930b5358d0e58d83af9a4fd37c9add4b30eee6ae1f8b34c3b",
+    "engine": "CYCLES",
+    "frame": 36,
+    "res": [
+      1920,
+      1080,
+      100
+    ],
+    "blender": "5.3.0",
+    "view": "AgX"
+  }
+}

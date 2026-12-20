@@ -1,0 +1,13 @@
+{
+  "binary": "probe-edge",
+  "ref": "8bcefdbaff34bcbf323c5ba9482377bf829f663b",
+  "revision": "8bcefdbaff34bcbf323c5ba9482377bf829f663b",
+  "profiles": [
+    "physics",
+    "product"
+  ],
+  "dark": false,
+  "mirror": false,
+  "adapter": "native-r7",
+  "probe_sha256": "429f25d178b67fd2e0591275001fd56a4f9e05ea0280efc6b35c91d5ace40b13"
+}
