@@ -4641,7 +4641,11 @@ fn render_attempt(
         // serial check and display pacing apply after each command.
         let grids = if short && core && prepared_still
             && matches!(budget, 12_288 | 16_384)
-            && film_npx <= 640 * 360 && spp <= 12
+            && crate::metal_still::short_still(film_npx, spp)
+            // Only prepared, bounded bundle launches get the 13-sample
+            // extension. Never group the forced-compile diagnostic.
+            && (spp <= 12 || (budget == 12_288 && batch == 1
+                && std::env::var_os("NB_FIRST_FRAME_BUNDLE").is_some()))
             && adaptive.is_none() && prefix.is_none() && details.is_none()
             && std::env::var_os("NB_FIRST_FRAME_GROUP_BANDS").is_some()
         {

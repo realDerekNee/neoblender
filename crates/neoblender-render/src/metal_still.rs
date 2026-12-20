@@ -248,12 +248,19 @@ struct Pacing {
     gap: Duration,
 }
 
+// A small film can afford the extra sample required by legacy light
+// selection without increasing the work per dispatch or queue depth.
+// Keep the original ceiling on larger films and on long reference runs.
+pub(super) fn short_still(pixels: usize, spp: u32) -> bool {
+    (pixels <= 640 * 360 && spp <= 12) || (pixels <= 360 * 360 && spp == 13)
+}
+
 impl Pacing {
     fn preview(pixels: usize, spp: u32) -> Option<Self> {
         // Keep the GPU queue strictly serial. Short bounded previews
         // yield once per 10 ms of work, instead of sleeping for 3 ms
         // after almost every sample. Long renders keep their old policy.
-        (pixels <= 640 * 360 && spp <= 12).then_some(Self {
+        short_still(pixels, spp).then_some(Self {
             inflight: 1,
             burst: Duration::from_millis(10),
             gap: Duration::from_millis(1),
@@ -456,6 +463,11 @@ mod tests {
         assert_eq!(short.inflight, 1);
         assert_eq!(short.pause(Duration::from_millis(9)), None);
         assert_eq!(short.pause(Duration::from_millis(10)), Some(Duration::from_millis(1)));
+        let small = Pacing::preview(360 * 360, 13).unwrap();
+        assert_eq!(small.inflight, 1);
+        assert_eq!(small.pause(Duration::from_millis(10)), Some(Duration::from_millis(1)));
+        assert!(Pacing::preview(360 * 360 + 1, 13).is_none());
+        assert!(Pacing::preview(360 * 360, 14).is_none());
         assert!(Pacing::preview(640 * 360, 13).is_none());
         assert!(Pacing::preview(641 * 360, 8).is_none());
         assert!(Pacing::new(false, false).is_none());

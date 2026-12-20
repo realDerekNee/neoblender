@@ -56,6 +56,10 @@ def verify(root, name, *, hosts=True):
                     raise ValueError("unexpected cold render")
                 if tier == "hosts":
                     elapsed = check_hosts(row, "neo", False)
+                    if name == "monster" and row["spp"] == 13:
+                        for timing in (stages, row["refinement_stages"]):
+                            if timing["grids_per_command"] != 4 or timing["command_count"] != 39:
+                                raise ValueError("expected three bounded commands per Monster sample")
                     check_geometry(row, cap, elapsed)
                     if not stamp == row["launch_ns"] <= row["host_begin_ns"] < row["prepared_ns"]:
                         raise ValueError("unaccounted host launch")
