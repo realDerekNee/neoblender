@@ -1005,6 +1005,10 @@ class Materials:
                 issues.append("object fBM with compact ray differential")
             else:
                 issues.append("bump omitted")
+        # Cycles always blocks reflection across the original smooth
+        # normal. Only the extra softening is optional (on by default).
+        if "normal_tile" in rec and not getattr(getattr(mat, "cycles", None), "use_bump_map_correction", True):
+            rec["use_bump_map_correction"] = False
         if any(
             a.type == "OUTPUT_MATERIAL" and a.is_active_output and a.inputs["Displacement"].is_linked
             for a in mat.node_tree.nodes

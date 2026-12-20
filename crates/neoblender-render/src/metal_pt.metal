@@ -11,6 +11,8 @@ using namespace raytracing;
 #define MATERIAL_TINTED_GLOSS (1u << 29)
 #define MATERIAL_NOISE_BUMP (1u << 30)
 #define TEXTURE_ALPHA_GLOSS (1u << 3)
+#define TEXTURE_HARD_BOUNDARY (1u << 4)
+#define TEXTURE_TANGENT_DATA (1u << 5)
 #define PI_F 3.14159265358979323846f
 #define TAU_F 6.28318530717958647692f
 #define INV_PI_F 0.31830988618379067154f
@@ -1489,11 +1491,11 @@ inline float3 fiber_sample(thread const Lobe &l,float3 wi,float4 u, thread uint 
 }
 
 // returns f*cos in xyz, pdf in w
-inline float bump_visibility(float3 reference,float3 normal,float3 wo) {
+inline float bump_visibility(float3 reference,float3 normal,float3 wo,bool smooth=true) {
     if (is_zero(reference)) return 1.f;
     float z=dot(reference,wo), alignment=dot(reference,normal);
     if (z*alignment<0.f) return 0.f;
-    if (abs(alignment)>=1.f || abs(z)>=1.f) return 1.f;
+    if (!smooth || abs(alignment)>=1.f || abs(z)>=1.f) return 1.f;
     if (abs(z)<1.e-6f) return 0.f;
     float a2=saturate(.125f*(1.f/max(1.e-12f,alignment*alignment)-1.f));
     return 1.f/(1.f+ggx_lambda(z,a2));
@@ -1538,7 +1540,9 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
         float c = dot(n, wo);
         if (c <= 0.0f) return float4(0);
         // GGX masking changes the value, never the proposal density.
-        float shadow=l.eta==0.f ? bump_visibility(l.tint,n,wo) : 1.f;
+        // Diffuse has no IOR. Zero encodes a smoothed bump boundary,
+        // negative a hard one, and positive an ordinary unperturbed lobe.
+        float shadow=l.eta<=0.f ? bump_visibility(l.tint,n,wo,l.eta==0.f) : 1.f;
         if (shadow==0.f) return float4(0);
         return float4(l.weight * (c * INV_PI_F*shadow), c * INV_PI_F);
     }
@@ -1746,6 +1750,23 @@ inline void add_lobe(thread const Lobe &l, float3 wi, float3 wo, bool trans,
         float4 r = eval_lobe(l, wi, wo, trans);
         f += r.xyz;
         pdf += l.sw * r.w;
+    }
+}
+
+// A tangent normal may point towards light below the original smooth
+// surface. Keep the face-forward, pre-map normal for Cycles' visibility
+// test. Do this before merging the independent second Principled shader.
+// The glossy test belongs only to evaluation, see eval_closure().
+inline void bound_mapped_lobes(thread Closure &cl, float3 smooth_n, bool soften) {
+    for (uint i=0; i<(FC_FIXED_LOBES ? MAX_LOBES : cl.n); ++i) {
+        thread Lobe &l=cl.lobes[i];
+        if (l.sw<=0.f) continue;
+        if (l.kind==K_DIFFUSE) {
+            l.eta=soften ? 0.f : -1.f;
+            l.tint=smooth_n;
+        } else if (l.kind==K_SPEC) {
+            l.tint=smooth_n;
+        }
     }
 }
 
@@ -5388,6 +5409,12 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             pair_mix = next1(s)<pair_mix ? 1.f : 0.f;
         float reflection = bypass ? 1.f : (pane ? angle.w : 0.f);
         Closure cl = build_closure(P.transport.directional != 0, st.diffuse_ray ? P.transport.caustics : 3u, m, c.tab, base, rough, coat_roughness, surface_ior, n, ng, wi, backfacing, blur, st.aov_open, aov, metal, emission, unlit, sheen_n, backfacing ? -coat_n : coat_n,1.f-pair_mix-reflection);
+        // Height fields carry their own reference. Cone-filtered maps
+        // represent a distribution, not a single resolved tangent normal.
+        if (FC_HAS_TEXTURE && use_directional(cl) && !fiber && !(m.flags & (64u|524288u)) &&
+            (c.texmats[tri.mat].ids1.w & TEXTURE_TANGENT_DATA)) {
+            bound_mapped_lobes(cl, backfacing ? -smooth_n : smooth_n, !(c.texmats[tri.mat].ids1.w & TEXTURE_HARD_BOUNDARY));
+        }
         if (reflection>0.f) {
             float alpha=m.color2.y*m.color2.y;
             float3 tint=angle.xyz*reflection;

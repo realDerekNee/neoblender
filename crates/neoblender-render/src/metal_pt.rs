@@ -681,12 +681,16 @@ struct TextureBuffers {
 const MATERIAL_TINTED_GLOSS: u32 = 1 << 29;
 const MATERIAL_NOISE_BUMP: u32 = 1 << 30;
 const TEXTURE_ALPHA_GLOSS: u32 = 1 << 3;
+// Use texture flags: all upper material bits are allocated, including tinted gloss at 29.
+const TEXTURE_HARD_BOUNDARY: u32 = 1 << 4;
+const TEXTURE_TANGENT_DATA: u32 = 1 << 5;
 
 fn texture_buffers(
     dev: &ProtocolObject<dyn MTLDevice>,
     ctx: &crate::pathtracer::Ctx,
     levels: Option<&std::collections::BTreeMap<usize, crate::textures::LoadedMap>>,
     alpha_gloss: &[usize],
+    hard_boundaries: &[usize],
 ) -> Result<TextureBuffers, String> {
     use crate::textures::LoadedMap;
     let mut pixels = Vec::<u32>::new();
@@ -747,6 +751,12 @@ fn texture_buffers(
                 add(m.ao.as_ref())?,
                 1 | ((m.transparent as u32) << 1) | ((m.unlit as u32) << 2),
             ];
+            // Capture marks resolved tangent maps as data. A color-managed
+            // chart is a baked approximation that can also encode a Bump
+            // node. It has no source tangent normal to constrain here.
+            if m.normal.as_ref().is_some_and(|normal| !normal.spec.srgb) {
+                tm.ids1[3] |= TEXTURE_TANGENT_DATA;
+            }
             tm.factors = [m.scale[0], m.scale[1], m.ao_strength, m.alpha_test];
         }
         if let Some(map) = levels.and_then(|l| l.get(&mats.len())) {
@@ -759,6 +769,9 @@ fn texture_buffers(
         }
         if alpha_gloss.contains(&mats.len()) {
             tm.ids1[3] |= TEXTURE_ALPHA_GLOSS;
+        }
+        if hard_boundaries.contains(&mats.len()) && tm.ids1[1] != u32::MAX {
+            tm.ids1[3] |= TEXTURE_HARD_BOUNDARY;
         }
         mats.push(tm);
     }
@@ -3531,6 +3544,7 @@ pub(crate) struct StillBuffers {
     pub(crate) node_images: crate::material_nodes::Atlas,
     pub(crate) nodes: Vec<(usize, crate::material_nodes::Program)>,
     no_shadow: Vec<usize>,
+    hard_normal_boundaries: Vec<usize>,
     pub(crate) lamp_flags: Vec<(bool, bool, Option<u32>)>,
     pub(crate) glossy: Vec<usize>,
     pub(crate) ramps: Vec<(usize, Vec<[f32; 4]>, Option<[f32; 2]>)>,
@@ -3569,6 +3583,10 @@ impl StillBuffers {
         curves.cubic = true;
         self.geometry = None;
         Ok(())
+    }
+    pub(crate) fn set_hard_normal_boundaries(&mut self, materials: Vec<usize>) {
+        self.hard_normal_boundaries = materials;
+        self.textures = None;
     }
     pub(crate) fn clear_ramps(&mut self) {
         self.ramps.clear();
@@ -4691,11 +4709,13 @@ fn render_attempt(
         None
     } else if let Some(state) = still {
         if state.textures.is_none() {
-            state.textures = Some(texture_buffers(dev, ctx, Some(&state.spec_levels), &state.alpha_gloss)?);
+            state.textures = Some(texture_buffers(
+                dev, ctx, Some(&state.spec_levels), &state.alpha_gloss, &state.hard_normal_boundaries,
+            )?);
         }
         state.textures.as_ref()
     } else {
-        transient = texture_buffers(dev, ctx, None, &[])?;
+        transient = texture_buffers(dev, ctx, None, &[], &[])?;
         Some(&transient)
     };
     let raster = params.raster_lighting.iter().any(|x| *x != 0.);
@@ -7993,7 +8013,7 @@ impl GpuAnimSession {
                 || ctx.camera_background_map.is_some()
                 || ctx.raster_fog.is_some()
             {
-                Some(texture_buffers(dev, ctx, None, &[])?)
+                Some(texture_buffers(dev, ctx, None, &[], &[])?)
             } else {
                 None
             },
