@@ -2716,7 +2716,8 @@ fn mat_g(mi: &crate::pathtracer::MatInfo) -> MatG {
         proc_: if mi.has_proc { proc_ } else { 0 },
         pscale,
         pa,
-        flags: (mi.bump.is_some() as u32) | ((mi.maps.as_ref().is_some_and(|m| m.has_alpha()) as u32) << 1),
+        flags: (mi.bump.is_some() as u32) | ((mi.maps.as_ref().is_some_and(|m| m.has_alpha()) as u32) << 1)
+            | ((m.ray_hidden & 31) << 24),
     }
 }
 
@@ -2760,6 +2761,8 @@ fn light_g(l: &crate::pathtracer::AnalyticLight) -> LightG {
             g.c = v4(frame.1, 0.0);
         }
     }
+    // Upper group byte: the ray types that do not see the light (ray visibility).
+    g.group = (l.hidden & 31) << 24;
     g
 }
 
@@ -3318,7 +3321,7 @@ fn render_attempt(
             return Err("light group layout mismatch".into());
         }
         for (light, &id) in lights.iter_mut().zip(&plan.indices) {
-            light.group = id;
+            light.group = (light.group & 0xff00_0000) | id;
         }
     }
     // A finite distant disk can be sampled both by its own solid angle and
@@ -3421,6 +3424,7 @@ fn render_attempt(
         .map(|(mi, m)| {
             u8::from(
                 m.flags & (8192 | 131072) != 0
+                    || mi.m.ray_hidden != 0
                     || mi.transparency > 0.
                     || mi.maps.as_ref().is_some_and(|a| a.has_alpha()),
             ) | (u8::from(m.p1[2] > 1e-5) << 1)
