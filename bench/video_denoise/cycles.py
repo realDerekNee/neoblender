@@ -1,6 +1,7 @@
 """Run inside Blender, with the same .blend as the animation. Save native RGB PNGs."""
 import bpy
 import json
+import os
 from pathlib import Path
 import sys
 import time
@@ -40,11 +41,16 @@ for sample in samples.split(','):
         path = out / sample / f'{f:03d}.png'
         if path.exists():
             continue
+        # A long sequence can resume on a fresh lease between complete images.
+        if time.monotonic() + 25 > float(os.environ.get('NB_BENCH_DEADLINE', 'inf')):
+            break
         scene.frame_set(f)
         scene.render.filepath = str(path)
+        started = time.monotonic()
         t = time.perf_counter()
         bpy.ops.render.render(write_still=True)
         elapsed = time.perf_counter() - t
         assert path.exists()
         print('CYCLESJSON', json.dumps(dict(device=gpus, frame=f, spp=n, oidn=not is_ref, seconds=elapsed,
+            started=started, ended=time.monotonic(),
             blender=bpy.app.version_string, path=str(path))),flush=True)

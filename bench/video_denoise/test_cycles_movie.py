@@ -1,0 +1,155 @@
+"""CPU-only coverage of the movie timer and its GPU lease limits."""
+from contextlib import contextmanager
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import time
+import unittest
+from unittest.mock import Mock, patch
+
+import bounded
+from cycles_movie import has_overlap, load_records, movie, render_chunk
+from movie_times import check_chunks, chosen_median, ratios, traced_spp
+
+
+class MovieTimer(unittest.TestCase):
+    def test_one_shared_queue_entry_per_batch_including_exception(self):
+        with TemporaryDirectory(dir='.') as d, patch.object(bounded, 'queue') as shared:
+            with self.assertRaisesRegex(RuntimeError, 'stop'):
+                with bounded.lease(Path(d) / 'log', 'first'):
+                    raise RuntimeError('stop')
+            with bounded.lease(Path(d) / 'log', 'second'):
+                pass
+            self.assertEqual([call.args for call in shared.call_args_list], [('first',), ('second',)])
+            self.assertEqual(shared.return_value.__enter__.call_count, 2)
+            self.assertEqual(shared.return_value.__exit__.call_count, 2)
+
+    def test_provider_is_required_and_owns_both_ends_of_the_ticket(self):
+        provider = Mock()
+        events = []
+
+        @contextmanager
+        def gpu_lock(cmd):
+            events.append(('enter', cmd))
+            try:
+                yield
+            finally:
+                events.append(('leave', cmd))
+
+        provider.gpu_lock = gpu_lock
+        with TemporaryDirectory(dir='.') as d:
+            log = Path(d) / 'log'
+            with patch.dict(sys.modules, {'gpu_lock': provider}):
+                for name in ('trial', 'repeat'):
+                    with bounded.lease(log, name):
+                        events.append(('work', name))
+            self.assertEqual(events, [
+                ('enter', 'video-denoise trial'), ('work', 'trial'), ('leave', 'video-denoise trial'),
+                ('enter', 'video-denoise repeat'), ('work', 'repeat'), ('leave', 'video-denoise repeat'),
+            ])
+            with patch.dict(sys.modules, {'gpu_lock': None}):
+                with self.assertRaises(ImportError), bounded.lease(log, 'no-provider'):
+                    self.fail('must never run outside the shared queue')
+
+    def test_lease_clamps_long_requests(self):
+        start = time.monotonic()
+        b = bounded.Batch(lambda *args: None, 3600)
+        self.assertLessEqual(b.left(), 550)
+        self.assertLess(b.limit - start, 600)
+
+    def test_deadline_terminates_child(self):
+        log = []
+        b = bounded.Batch(lambda *args: log.append(args), 1.25)
+        with patch.object(bounded, 'renderers', return_value=set()):
+            with self.assertRaises(TimeoutError):
+                b.run([sys.executable, '-c', 'import time; time.sleep(20)'], 'timeout')
+        self.assertLess(time.monotonic() - b.start, 10)
+        self.assertEqual(log[-1][0], 'timeout')
+        self.assertLess(log[-1][4], 0)
+
+    def test_incomplete_and_inconsistent_runs(self):
+        with TemporaryDirectory(dir='.') as d:
+            path = Path(d) / 'fast.jsonl'
+            row = dict(frame=0, spp=7, seconds=1., oidn=True, device=['GPU'])
+            path.write_text(json.dumps(row))
+            self.assertEqual(load_records(path, 'fast'), [row])
+            for changes in [dict(frame=2), dict(frame=0), dict(spp=8), dict(oidn=False),
+                            dict(device=[]), dict(seconds=0)]:
+                other = dict(row, frame=1)
+                other.update(changes)
+                path.write_text(json.dumps(row) + '\n' + json.dumps(other))
+                with self.assertRaises(ValueError):
+                    load_records(path, 'fast')
+
+    def test_effective_spp_counts_fresh_paths_including_partial_frames(self):
+        details = dict(width=3, height=4, frames=2, requested_spp=256,
+                       temporal_observation_paths=60, temporal_guide_paths=4, temporal_repair_paths=14)
+        self.assertEqual(traced_spp(details), 3.25)
+        for invalid in (dict(frames=0), dict(temporal_repair_paths=-1), dict(temporal_guide_paths=None)):
+            with self.assertRaises(ValueError):
+                traced_spp(dict(details, **invalid))
+
+    def test_publish_ratios_only_with_isolation_and_parity(self):
+        self.assertEqual(ratios(True, [], 2., 5., 1.), (2.5, 3.))
+        self.assertEqual(ratios(False, [], 2., 5., 1.), (None, None))
+        self.assertEqual(ratios(True, [('1', 'ffmpeg')], 2., 5., 1.), (None, None))
+
+    def test_timing_selection(self):
+        runs = [dict(run=str(i), seconds=t, chosen_median=str(i == 1))
+                for i, t in enumerate((2., 3., 1.), 1)]
+        self.assertEqual(chosen_median(runs), 2.)
+        for change in [dict(seconds=float('nan')), dict(run='2'), dict(seconds=4.), dict(chosen_median='False')]:
+            with self.assertRaises(ValueError):
+                chosen_median([dict(runs[0], **change), *runs[1:]])
+
+    def test_reject_mixed_or_incomplete_timings(self):
+        first = dict(seconds=1., encode_seconds=.3, part='phone-000-001.mp4', device=['GPU'],
+                     blender='5', render_overlap=[], encode_overlap=[])
+        last = dict(first, encode_seconds=0.)
+        check_chunks('phone', [first, last], True)
+        for change in [dict(encode_seconds=.3), dict(part='phone-000-002.mp4'), dict(blender='6'),
+                       dict(device=['other']), dict(seconds=float('inf')), dict(render_overlap=['test']),
+                       dict(encode_overlap=['test'])]:
+            with self.assertRaises(ValueError):
+                check_chunks('phone', [first, dict(last, **change)], True)
+
+    def test_isolated_run_retries_same_frames_and_yields_to_active_renderer(self):
+        bad = [dict(frame=0, part='phone-000-000.mp4', render_overlap=[['7', 'ffmpeg']], encode_overlap=[])]
+        self.assertTrue(has_overlap(bad))
+        clean = [dict(bad[0], render_overlap=[])]
+        self.assertFalse(has_overlap(clean))
+        with TemporaryDirectory(dir='.') as d, patch('cycles_movie.lease') as lease, \
+                patch('cycles_movie.time.sleep'), patch('cycles_movie.renderers') as active, \
+                patch('cycles_movie.render_chunk', side_effect=[bad, clean, RuntimeError('end')]) as render:
+            lease.return_value.__enter__.return_value.left.return_value = 100
+            active.side_effect = [set(), {('7', 'ffmpeg')}, set(), set()]
+            with self.assertRaisesRegex(RuntimeError, 'end'):
+                movie('phone', Path('film.blend'), Path(d), isolated=True)
+            self.assertEqual(lease.call_count, 2)
+            self.assertEqual([call.args[3] for call in render.call_args_list], [0, 0, 1])
+            self.assertEqual(json.loads((Path(d) / 'phone.jsonl').read_text()), clean[0])
+
+    def test_resume_after_partial_chunk_and_charge_encode_once(self):
+        class FakeBatch:
+            def run(self, command, name, stdout=None, **kwargs):
+                if command[0] == 'blender':
+                    self.frames = command[-2]
+                    for i in [80, 81]:
+                        row = dict(frame=i, spp=96, seconds=3., oidn=True, device=['GPU'], path='temp')
+                        print('CYCLESJSON', json.dumps(row), file=stdout)
+                elif command[0] == 'ffmpeg':
+                    self.length = command[command.index('-frames:v') + 1]
+                return 0, set()
+        runner = FakeBatch()
+        with TemporaryDirectory(dir='.') as d:
+            rows = render_chunk(runner, 'phone', 'test.blend', 80, Path(d), Path(d))
+        self.assertEqual(runner.frames.split(','), list(map(str, range(80, 160))))
+        self.assertEqual(runner.length, '2')
+        self.assertEqual(rows[0]['part'], 'phone-080-081.mp4')
+        self.assertGreater(rows[0]['encode_seconds'], 0.)
+        self.assertEqual(rows[1]['encode_seconds'], 0.)
+
+
+if __name__ == '__main__':
+    unittest.main()

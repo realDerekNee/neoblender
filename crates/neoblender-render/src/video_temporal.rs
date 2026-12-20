@@ -8,6 +8,23 @@ use std::io::Write;
 
 type Pose = (CameraFrame, f32, f32);
 
+// Reserve the short prefix for an opaque, unlit black absorber. It is
+// still promoted at coverage changes. Keep unknown textures and reflective
+// lobes on the normal path even if the material's base color happens to be black.
+fn is_black_absorber(m: &neoblender_ir::scene::Material) -> bool {
+    m.base_color == [0.; 3]
+        && m.emission_strength == 0.
+        && m.alpha == 1.
+        && m.roughness >= 0.95
+        && m.transmission == 0.
+        && m.ior == 1.
+        && m.metallic == 0.
+        && m.clearcoat == 0.
+        && matches!(m.procedural, neoblender_ir::scene::ProceduralTex::None)
+        && m.maps.is_none()
+        && m.graph.is_none()
+}
+
 fn compatible(scene: &Scene, frames: &[EvaluatedFrame]) -> bool {
     if scene
         .materials
@@ -205,7 +222,14 @@ fn key(
         Output::Still
     };
     let custom = output.filter(true, opt.samples, pixels, transmission) != Denoiser::MetalNn;
-    let seed = (opt.seed as u32).wrapping_add((index as u32).wrapping_mul(0x9e3779b9));
+    // A static observation and its interior probes need matching Sobol
+    // dimensions at the same film coordinate. Moving views and fine
+    // reprojection use independent full-resolution observations.
+    let seed = if budget.stratum == Stratum::Static {
+        opt.seed as u32
+    } else {
+        (opt.seed as u32).wrapping_add((index as u32).wrapping_mul(0x9e3779b9))
+    };
     let mut budget = budget;
     // For a locked-off camera the same low-resolution Sobol sequence
     // measures changes in lighting with much less sampling noise. The
@@ -213,7 +237,7 @@ fn key(
     let stationary = budget.accumulates();
     let guide_seed = if stationary { opt.seed as u32 } else { seed } ^ 0x71fa3f24;
     if stationary && index == 0 {
-        budget.prefix = budget.prefix.max(budget.detail.div_ceil(8));
+        budget.prefix = budget.prefix.max((budget.detail * 12).div_ceil(64));
     }
     // The fine guide keeps the original staggered sampling of static
     // contours. A coarser guide uses fresh curve samples on every frame.
@@ -271,10 +295,11 @@ fn budgets(samples: u32, stratum: Stratum, pixels: u64) -> (Budget, u32) {
     let density = (1920 * 1080 / pixels.max(1)).clamp(1, 64) as u32;
     let motion = matches!(stratum, Stratum::Moving | Stratum::MovingAndEdges);
     let (base, focus, guide, divisor, repair) = match stratum {
-        Stratum::Static => (16, 168, 0, 1, 168),
+        Stratum::Static => (2, 168, 0, 1, 168),
         Stratum::Fine => (10, 116, 0, 1, 192),
         Stratum::Moving | Stratum::MovingAndEdges if density >= 16 => (density, 256, 30, 2, 0),
-        Stratum::Moving | Stratum::MovingAndEdges => (density, 64, 22, 6, 0),
+        Stratum::MovingAndEdges => (density, 64, 22, 6, 0),
+        Stratum::Moving => (density, 64, 20, 6, 0),
     };
     let scale = |n: u32| samples.saturating_mul(n).div_ceil(64).min(2048);
     (
@@ -366,6 +391,9 @@ pub(crate) fn render(
     if stratum == Stratum::Static {
         for (flags, id) in moving.iter_mut().zip(&renderer.inc.obj_ids) {
             if let Some(m) = scene.materials.get(&scene.objects[id].material_id) {
+                if is_black_absorber(m) {
+                    *flags |= 8;
+                }
                 if m.metallic < 0.5 && m.emission_strength == 0. && m.base_color.iter().sum::<f32>() > 1.6 {
                     *flags |= 2;
                 }
@@ -560,6 +588,51 @@ mod tests {
         assert_eq!(motion_window(8, 24), 6..=10);
         assert_eq!(motion_window(24, 24), 22..=24);
         assert_eq!(motion_window(1, 2), 0..=2);
+    }
+
+    #[test]
+    fn a_dark_color_alone_cannot_shortcut_an_observation() {
+        use neoblender_ir::scene::Material;
+        let plain = Material {
+            base_color: [0.; 3],
+            emission_strength: 0.,
+            alpha: 1.,
+            roughness: 1.,
+            ior: 1.,
+            metallic: 0.,
+            transmission: 0.,
+            clearcoat: 0.,
+            ..Material::default()
+        };
+        assert!(is_black_absorber(&plain));
+        for material in [
+            Material {
+                ior: 1.5,
+                ..plain.clone()
+            },
+            Material {
+                alpha: 0.7,
+                ..plain.clone()
+            },
+            Material {
+                emission_strength: 1.,
+                ..plain.clone()
+            },
+            Material {
+                metallic: 1.,
+                ..plain.clone()
+            },
+            Material {
+                clearcoat: 0.5,
+                ..plain.clone()
+            },
+            Material {
+                base_color: [0.001; 3],
+                ..plain
+            },
+        ] {
+            assert!(!is_black_absorber(&material));
+        }
     }
 
     #[test]

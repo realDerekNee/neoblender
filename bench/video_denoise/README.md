@@ -1,5 +1,57 @@
 # Offline video denoising on Metal
 
+## Sample counts on standard Metal exports
+
+With `eval --mp4-pathtrace -s N` the renderer traces N fresh paths per
+pixel on a normal frame. The CLI no longer truncates the video request
+to 64. Temporal stabilization after denoising remains independent of
+the raw sample budget. An export without a sample count still uses the quick
+preview budget. Use `NB_ANIM_TEMPORAL_REUSE=1` to explicitly allow preview
+path reduction, or `0` to disable it. In that preview the first frame uses
+the requested count. Afterward, when there is transmission, a default
+static-scene pass traces 3 paths and queues a fourth for selected pixels.
+The history cap does not count as newly traced paths.
+
+`requested_spp` reports the request. `full_spp_frames` counts complete
+uniform Metal dispatches and `sample_reuse_frames` counts frames using
+the raw history pass with a predecessor. `uniform_spp` is null unless all
+output frames have a confirmed uniform dispatch. Do not infer fresh path
+counts from the request in a cached, adaptive, shuttered, mixed-backend
+or sparse temporal render. The opt-in temporal mode below reports its own
+path counts. In diagnostic runs, `NB_ANIM_SPP_STATS=1` waits for GPU
+completion and verifies every count against the requested spp before
+denoising each uniform frame. This readback affects timings.
+
+To check a small section without changing the scene, set
+`NB_MP4_FRAME_RANGE=136:148` for `eval --mp4`. Positions are zero-based
+and inclusive. The renderer evaluates the original full timeline before
+slicing. The clip restarts the seed cycle and temporal history. For a
+four-phase sequence choose a start divisible by four and leave a warm-up
+before the target. Encoding and history can differ from a full export.
+
+Run `python3 bench/video_denoise/sample_check.py BIN OUT` inside a
+shared queue lease to exercise both the one-slot and forced fused paths,
+an implicit preview and an explicit opt-in to budget reduction.
+
+## Narrow specular reflections
+
+For complete uniform animation passes at 32 spp or above, the resident
+Metal NN path uses the measured second moment of path luminance. After
+the network, a spatial pass fits the direction of clustered high-variance
+samples and averages along the reflection in linear HDR. It rejects
+isolated peaks, isotropic noise, saturated colors and depth breaks.
+The pass runs before display history and video encoding. Still output,
+raw history, adaptive runs and sparse temporal repairs do not use it.
+
+For the Studio film22 regression, render F136–148 at 1920×1080 with
+`NB_DENOISER=metal-nn` and 256 spp and an independent F144 still with
+128 spp. Run `python3 bench/video_denoise/glints.py old.mp4 new.mp4 still.png out`.
+Check the RMS and count of positive residuals above 24 code values on
+each tracked 5×61 strip. Compare mean brightness and the lens contours
+too. Removing the reflection would artificially lower the RMS.
+
+## Opt-in video filters
+
 The existing movie path remains the default. With zero shutter and path tracing,
 `NB_VIDEO_DENOISE=still` renders every frame with the still renderer. It uses the
 same seed and display transform as an independent image. This is the expensive
@@ -24,14 +76,18 @@ colour never enters the raw path sums.
   normal and count together. The 3×3 footprint must retain object IDs and
   depth. Moving objects always start fresh. Use a shared sample sequence for
   the guide, independent sequences at full resolution, and reduce history
-  weight as the illumination changes. For sparse, smooth receivers, bound the change in the historical RGB
-  estimate by the ratio of the two guides. At most 64 effective paths come from
-  earlier sums. Clear this state on any skipped accumulation pass.
-  At a 64 spp request and 1080p the guide gets 22 spp at 1/6 resolution.
-  Start the first frame at 8 spp and later observations at 1 spp. Trace
-  moving silhouettes, revealed contours and detected planar shadow edges to
-  64 spp, moving interiors to 38, static curved detail to 17 and changing
-  reflections to at least 5. A moving camera disables same-pixel accumulation.
+  weight as the illumination changes. Bound the correction of historical
+  RGB by the ratio of the two guides and shorten the exposure to old light
+  on changing receivers. Clear this state on any skipped accumulation pass.
+  Filter along the local tangent of curved surfaces using only neighbours
+  on the same object with compatible normal, radiance and depth.
+  At a 64 spp request and 1080p the stationary camera guide gets 20 spp
+  at 1/6 resolution. Start the first frame at 12 spp and later observations
+  at 1 spp. Trace moving silhouettes, revealed contours and detected
+  planar shadow edges to 64 spp, moving interiors to 40, static curved
+  detail to 16 and changing reflections to at least 6.
+  Newly exposed flat receivers get at least 16 paths after a history reset.
+  A moving camera disables same-pixel accumulation.
   At or below 1/16 of 1080p, keep the half-resolution guide and tight history
   rejection. P8 uses 48/256 spp and a 30 spp guide.
 * On a static set, camera travel places observations at most
@@ -43,9 +99,19 @@ colour never enters the raw path sums.
   the residual locally. At boundaries, match retraced edges along the
   contour. A single occluded view can trigger more paths on a bright
   receiver. For faster travel, use a wider mask and Lanczos reconstruction.
-  At 1080p and a request of 64 spp, start with 16 paths, extend contour
-  pixels to 168 and bright planar detail to 164. Repairs get 168 paths
-  at edges and glints, 136 at lighting probes. For this sparse-observation
+  At 1080p and 64 requested spp, slow-camera observations use a
+  2-path prefix, extend regular receivers to 17 and bright surfaces
+  to 42, with 168 paths at contours and 128 at bright probe sites.
+  A miss or a black absorber can keep the short prefix outside a contour.
+  The observation and correction share film coordinates and sample
+  sequences. For external denoisers, save raw normalized radiance on
+  every fifth row. At compatible probe sites, subtract the estimated
+  common noise in linear light before fitting a local illumination plane.
+  Resident filters have no raw sample rows and skip this subtraction.
+  Intermediate repairs use 168 paths at occlusions and glints, 128 for
+  lighting probes and 80 on selected curved edges. Reconstruct missing
+  edge positions along the local tangent. Untraced positions contribute
+  no measurements. For this sparse-observation
   route, at 64 spp or more and with transmission, renderer-core uses the
   balanced albedo and normal prefilter ahead of the quality OIDN colour
   network. Explicit filter, device and guide options retain priority.
@@ -92,9 +158,14 @@ on the standard 2+8 budget.
 
 Run from the worktree root on the Mac mini. Install FFmpeg with libx264rgb,
 Blender 5.3, and Python with NumPy, Pillow, SciPy and scikit-image. Use a clean
-scratch directory per run. `locked.py` acquires the shared flock/PID lease in
-`bench/core/quiet.py` and rejects timing overlap (exit 75). The default lock path
-is relative to this worktree. Set `NB_BENCH_LOCK` explicitly for another layout.
+scratch directory per run. Each `locked.py` command and each movie chunk
+takes one ticket via the Mac mini workspace provider
+`/Users/dereknee/Documents/flowith/neoblender-renderer/tools/gpu_lock.py`.
+Use `gpu-lock.sh --status` in that directory to inspect the queue. The queue
+owns acquisition and release. Do not wrap a queue-aware program in another
+lock command. A child reaching its 550-second budget is stopped, and
+`locked.py` rejects timing overlap (exit 75). Keep CPU-only analysis outside
+the queue.
 
 The original phone uses the Studio branch's lineup DSL, AgX Punchy and exposure.
 `studio.py` builds a private git archive under target using Studio e23eb0c and
@@ -103,7 +174,7 @@ CLI from f55be81 using the same Studio overlay for the new shots, or pass an
 already built CLI in OLD. The archived phone movie is always the phone baseline.
 
 ```bash
-export NB_BENCH_LOCK="$PWD/../../.gpu-bench.lock" NEOBLENDER_DAEMON=0
+export NEOBLENDER_DAEMON=0
 export NEOBLENDER_BLENDER_MODE=oneshot NB_RENDER_CORE=1 NB_WAVEFRONT=1
 export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 F="$PWD/../../neoblender-renderer/round1/film"
@@ -136,7 +207,7 @@ for s in fast detail; do
     locked blender -b "$D/$s.blend" --python-exit-code 1 -P "$B/cycles.py" -- \
       "$D/cy-$s" 12 48,52,56,80,84,88 >>"$D/cy-$s.log" 2>&1
   fi
-  locked python3 "$B/compare.py" "$s" "$D/$s-old.mp4" "$D/$s.mp4" "$D/$s-still" "$O"
+  python3 "$B/compare.py" "$s" "$D/$s-old.mp4" "$D/$s.mp4" "$D/$s-still" "$O"
 done
 for seg in 80:100 0:39 40:79 101:140 141:180; do
   locked env NB_DENOISER=quality RESIDENT=1 "$BIN/examples/video_frames" "$F/film.nb" \
@@ -146,12 +217,12 @@ locked "$BIN/examples/video_frames" "$F/film.nb" 1920 1080 64 80 100 5 42 "$D/st
 locked env DENOISE=0 "$BIN/examples/video_frames" "$F/film.nb" 1920 1080 512 15 165 30 587 "$D/phone-ref" agx-punchy 0.6
 locked blender -b "$F/film.blend" --python-exit-code 1 -P "$B/cycles.py" -- \
   "$D/cy-phone" 90 48,64,96,128,36,40,44 >"$D/cy-phone.log" 2>&1
-locked python3 "$B/compare.py" phone "$F/neoblender_lineup_1080p.mp4" "$D/phone.mp4" "$D/anchors" "$O" "$D"
+python3 "$B/compare.py" phone "$F/neoblender_lineup_1080p.mp4" "$D/phone.mp4" "$D/anchors" "$O" "$D"
 python3 "$B/quality.py" "$D" "$F" "$O"
 # Default video path with an exact camera stop, no temporal opt-in.
 movie default "$BIN/neoblender" "${F}2/film4.nb" film4
 locked "$BIN/examples/video_frames" "${F}2/film4.nb" 1920 1080 64 178 180 1 42 "$D/film4-still" agx-punchy 0.6
-locked python3 "$B/tail.py" "${F}2/film4_nb.mp4" "$D/film4.mp4" "$D/film4-still" "$O"
+python3 "$B/tail.py" "${F}2/film4_nb.mp4" "$D/film4.mp4" "$D/film4-still" "$O"
 ```
 
 ## Interpreting scores
@@ -172,6 +243,54 @@ PSNR is RGB over 8-bit display values, edge PSNR uses reference luma Sobel
 magnitude above 80, and SSIM uses Rec.709 luma. Cycles times are measured
 render-to-PNG with persistent data and include first-use overhead. No timing
 extrapolation from a single frame is a measured full-sequence speedup.
+
+## Measured Cycles sequence times
+
+Use the same exported .blend files as the calibration frames. The commands
+below take the shared GPU lock internally. Run from the worktree root.
+Each acquisition is limited to 550 seconds with a 25-second margin before
+starting another frame. With `--isolated`, each group contains at most ten
+frames. Discard any group with a detected concurrent renderer or encoder and
+retry from its first frame. Release the ticket if the other job is still active.
+Only a clean, completely encoded group advances the resume cursor. Reuse a directory only with identical settings and inputs.
+
+```bash
+python3 -B "$B/test_cycles_movie.py"
+python3 -B "$B/cycles_movie.py" phone "$F/film.blend" "$O/cycles" --isolated
+python3 -B "$B/cycles_movie.py" fast "$D/fast.blend" "$O/cycles" --isolated
+python3 -B "$B/cycles_movie.py" detail "$D/detail.blend" "$O/cycles" --isolated
+```
+
+Keep the 96/7/88 spp presets fixed throughout each clip. The frame records
+include the device, denoiser, spp, render-to-PNG time and concurrent processes.
+Review overlap records and repeat affected batches in a new directory. Sum all
+frame times, then add the measured lossless RGB H.264 encodes (charged once
+per chunk). Report the render-only comparison too. The separate stream copy
+that joins chunks, Blender process startup and lock waits are excluded.
+Divide by the median NeoBlender movie time, including its own encode.
+Quality correspondence is based on a single frame per clip against each
+renderer's own high-spp image. Report the measured PSNR differences alongside
+the times. Recompute the per-frame quality gates from the lossless sequence
+reports before publishing ratios. Leave both ratio columns blank for clips
+that fail a gate or have recorded overlap. The `nb_traced_spp` column is the
+sum of observation, low-resolution guide and local repair camera paths divided
+by output width, height and frame count. It excludes reused history, secondary
+bounces and the nominal sample setting.
+
+After collecting `runs.csv` (scene, run, seconds, chosen_median), the selected
+JSON/MP4 pairs and review images, run
+`python3 -B "$B/movie_times.py" "$O" "$D" "$F"`. This verifies the stream
+metadata, chunk charges, chosen median and exact RGB match of both
+calibration images against the timed movies before writing `movie-times.csv`.
+To use a complete clean repeat in `$O/cycles/repeat`, append `--repeat detail`
+or list the other repeated scene names. The original measurements remain intact.
+Use `--require-isolation` for published ratios. This rejects recorded Cycles
+overlaps, including concurrent encodes. Exclude NeoBlender overlaps before
+writing the three trials to `runs.csv`. On macOS, `--sheet` also draws the
+calibration frames and measured full-movie times in `movie-times.png`.
+Run `python3 -B "$B/cycles_review.py" "$O"` to compare all three pairs in
+`cycles-review.mp4`. This CPU-only preview repeats source frames at quarter
+speed with a native-resolution crop. All metrics use the lossless masters.
 
 ## Per-frame acceptance
 
@@ -225,15 +344,15 @@ for s in phone fast detail; do
   still="$D/$s-still"
   if [[ $s == phone ]]; then before="$PREVIOUS/phone-rgb.mp4"; still="$D/anchors"; fi
   cp "$D/$s.json" "$R/"
-  locked python3 "$B/review.py" "$s" "$before" "$D/$s.mp4" "$still" "$R" "$D"
-  locked python3 "$B/parity.py" "$s" "$D/$s.mp4" "$still" "$D/gt-256-$s" "$R" || test "$?" = 1
+  python3 "$B/review.py" "$s" "$before" "$D/$s.mp4" "$still" "$R" "$D"
+  python3 "$B/parity.py" "$s" "$D/$s.mp4" "$still" "$D/gt-256-$s" "$R" || test "$?" = 1
   test -s "$R/$s-parity.csv" || exit 2
 done
-locked python3 "$B/trail.py" "$D/fast-old.mp4" "$D/fast.mp4" "$D/fast-still" "$D/gt-256-fast" "$R"
+python3 "$B/trail.py" "$D/fast-old.mp4" "$D/fast.mp4" "$D/fast-still" "$D/gt-256-fast" "$R"
 cargo build --release -p neoblender-render --example video_motion
 locked env -u NB_RENDER_CORE -u NB_WAVEFRONT NB_VIDEO_DENOISE=temporal NB_VIDEO_RGB=1 \
   target/release/examples/video_motion "$D/p8"
-locked ffmpeg -v error -y -i "$D/p8/candidate.mp4" -pix_fmt rgba -f rawvideo "$D/p8/candidate.rgba"
+ffmpeg -v error -y -i "$D/p8/candidate.mp4" -pix_fmt rgba -f rawvideo "$D/p8/candidate.rgba"
 cp "$D/p8/p8.json" "$R/"
 python3 "$B/p8.py" "$D/p8" "$D/p8" "$R"
 python3 "$B/test_verify.py"
@@ -245,7 +364,7 @@ python3 "$B/verify.py" "$PREVIOUS/timing.csv" "$R"
 To make the optional P8 comparison video, unpack only
 `.audit/motion/video-denoise/*.rgba` from the R1 physics audit evidence ZIP.
 Pass that folder, the new P8 folder and the report folder to
-`locked python3 "$B/p8_review.py" "$AUDIT" "$D/p8" "$R"`. The comparison
+`python3 "$B/p8_review.py" "$AUDIT" "$D/p8" "$R"`. The comparison
 requires matching reference and control RGB bytes.
 
 ## Comparing two runs
@@ -259,7 +378,7 @@ still minus video error. The script checks frame order, still metrics and
 the number of masked pixels. Use the same source frames and references
 for both runs. The release decision stays in `verify.py`.
 
-Use `locked python3 "$B/loss_maps.py" "$PREVIOUS_ROUND" "$R" "$D"`
+Use `python3 "$B/loss_maps.py" "$PREVIOUS_ROUND" "$R" "$D"`
 for maps of the signed local MSE difference on the 512 spp phone sweep
 and selected fast frames. These diagnostics measure the same decoded RGB
 values as the per-frame comparisons. The maps use fixed colour limits
@@ -290,8 +409,8 @@ To run a full check with the definitions from Reproduction:
   done
   locked env DENOISE=0 "$BIN/examples/video_frames" "$F/film.nb" \
     1920 1080 512 105 109 1 587 "$D/band" agx-punchy 0.6
-  locked python3 "$B/score_sweep.py" "$D/phone.mp4" "$D/still" "$D/band" "$R"
-  locked python3 "$B/parity.py" phone "$D/phone.mp4" "$D/still" "$D/ref" "$R"
+  python3 "$B/score_sweep.py" "$D/phone.mp4" "$D/still" "$D/band" "$R"
+  python3 "$B/parity.py" phone "$D/phone.mp4" "$D/still" "$D/ref" "$R"
 )
 ```
 
