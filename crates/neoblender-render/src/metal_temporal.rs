@@ -818,11 +818,11 @@ impl Budget {
         match self.stratum {
             // Contours, probe sites / nearby receivers, bright fields, other fields.
             Stratum::Static if self.quality => [self.detail, scale(162, 168), scale(88, 168), scale(20, 168)],
-            // Moving silhouettes and interiors, curves, then grazing receivers.
+            // Silhouettes, interiors and initial flat history, curves, then flat refreshes.
             Stratum::Moving if self.quality && self.locked_camera() => {
                 // Keep every refreshed tier distinguishable from the check prefix.
                 let fresh = |n| scale(n, 64).max((self.prefix + 1).min(self.detail));
-                [self.detail, fresh(45), fresh(42), fresh(10)]
+                [self.detail, fresh(37), fresh(46), fresh(11)]
             }
             Stratum::Static => [self.detail, scale(128, 168), scale(42, 168), scale(17, 168)],
             Stratum::Moving if self.locked_camera() => [self.detail, scale(44, 64), scale(17, 64), scale(6, 64)],
@@ -878,6 +878,20 @@ mod temporal_queue_tests {
         assert_eq!(actual.len(), 2);
         assert!(actual.iter().all(|pass| pass.live == 0 && pass.samples == 1));
         assert_eq!(plan.paths(512), 1024);
+    }
+
+    #[test]
+    fn first_flat_measurement_has_an_interior_budget() {
+        let b = Budget {
+            prefix: 1,
+            detail: 153,
+            coarse: 25,
+            divisor: 6,
+            stratum: Stratum::Moving,
+            quality: true,
+        };
+        assert_eq!(b.limits(), [153, 89, 110, 27]);
+        assert_eq!(Budget { quality: false, ..b }.limits(), [153, 106, 41, 15]);
     }
 
     #[test]

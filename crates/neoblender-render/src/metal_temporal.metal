@@ -66,7 +66,7 @@ kernel void primary_depth(constant Inputs &p [[buffer(0)]],device Surface *depth
             float incidence=abs(dot(float3(v.normal.xyz),ray_for(p,xy)));
             bool grazing=incidence<.48f;
 #if TEMPORAL_QUALITY
-            if(contrast>0.052f && grazing)v.normal.w=5.h;
+            if(contrast>0.175f && grazing)v.normal.w=5.h;
 #else
             if(contrast>0.03f && grazing)v.normal.w=5.h;
 #endif
@@ -154,7 +154,7 @@ kernel void find_detail(constant Inputs &p [[buffer(0)]], device const Surface *
             // planes where a weak reflection can move for many frames.
             float error=max(0.34f*peak,dot(trend,trend));
             bool reliable=error<0.000107f && dot(drift,drift)<0.00034f;
-            if(complex && !boundary && a.normal.w!=2.h && error<0.0007f && dot(drift,drift)<.00042f)
+            if(complex && !boundary && a.normal.w!=2.h && error<0.0021f && dot(drift,drift)<0.00126f)
                 reliable=true;
             if(!complex && a.normal.w==0.h && error<0.0004f && dot(drift,drift)<0.00027f)
                 reliable=true;
@@ -177,9 +177,11 @@ kernel void find_detail(constant Inputs &p [[buffer(0)]], device const Surface *
         } else if(a.normal.w==5.h) {
             tier=2;
         } else if(a.normal.w!=2.h && a.obj!=0xffffffffu) {
-            // The neighborhood changed, but the center is not a
-            // disocclusion or a fast grazing reflection.
-            tier=3;
+            // A flat, front-facing receiver can persist from the very first
+            // observation. Seed that history at the interior budget. Later
+            // updates use the lower flat rate unless visibility changes.
+            float facing=abs(dot(float3(a.normal.xyz),ray_for(p,xy)));
+            tier=(p.size.w==0 && facing>0.48f)?1u:3u;
 #else
         } else if(a.normal.w==5.h) {
             tier=2;
