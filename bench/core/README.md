@@ -536,3 +536,40 @@ bash bench/core/build_products.sh "$out" 6e36b9f v57
 ```sh
 python3 bench/core/trace_review.py reports/renderer-core target/trace-review
 ```
+
+### 产品成片与物理 R5
+
+第 74 轮起固定使用 Studio 的两份成片，原场景和 Cycles 设置见 `trace_cycles.py`、`trace_adaptive.py`。仅在新的本机工作树中复跑。每一步保留已有的结果目录，计时命令遇到设备错误立即停止。所有 `run` 通过 `metal_batch.batch` 与 `quiet` 进入团队 FIFO，各自只持一次锁，间隔至少 30 秒。无需在脚本外再拿一次锁。
+
+| 轮 | 提取源码 | 内容 |
+|---|---|---|
+| 74 | `3fe1c808` | 紧凑与常规辅助图小图验证，R5 基线 |
+| 75 | `71ef8339` | 互易基底、离散透射、导体，原路径和固定槽位 |
+| 76 | `745a4ed3` | 材质特化、单次 OIDN、原生网络 |
+| 77 | `4b785a08` | 透射静帧守恒重建与误差分配 |
+
+构建从冻结版本 `17f802c` 取 Studio 的 DSL、相机、灯光定义，再覆盖对应提交的内核。每个输出目录均存探针散列。对照为波前原路径，`NB_RENDER_CORE=0`，通过 `NB_OIDN_DEVICE=metal` 固定同类后端。仅试验进程设置 `NB_PHYSICS_REFERENCE=1`。所有版本均包含每命令 32768 像素的镜面辅助图上限。
+
+```sh
+OUT=../../neoblender-renderer/core
+PY=.core-env/bin/python
+bash bench/core/build_products.sh "$OUT" 4b785a08 v77
+"$PY" bench/core/trace_products.py "$OUT" run 77
+"$PY" bench/core/trace_products.py "$OUT" score 77
+# 需要留存的第 70、74、75、77 轮线性文件
+"$PY" bench/core/trace_edges.py "$OUT" 77 fast
+```
+
+新内核的 `NB_CORE_TRACE=1 NB_CORE_SORT=0` 可配合 `NB_CORE_MATERIALS=1`。纯光滑介质跳过无贡献的直接光估计，保留 Sobol 维度。若要求完整 OIDN，保持 `NB_DENOISER=quality`。分区单滤波需要 `NB_CORE_AUX=packed NB_CORE_ROI=16 NB_CORE_NET=fast`，对应统计值 `oidn-packed-fast-metal`，图像不适合分区时保留高质量全帧回退。快速网络、原生网络和改变停采计划的结果独立成列。每张图保留线性输出的摘要、逐种子误差和实际设备。
+
+`NB_GLASS_RESOLVE=1` 对两条路径的完整物理静帧有效。必须存在透射材质、至少 64 spp，且已用 OIDN 或 Metal NN 降噪。追加处理占用降噪时间，`NB_DEBUG=1` 打印 `nb: glass resolve`。动画、裁窗、原始输出和无透射静帧跳过。此开关仅在当前进程中有效。实验性 `NB_CORE_ERROR=1` 需要波前和有效的 `NB_CORE_FOCUS`、`NB_CORE_REFINE` 两个停采点，第一次正式检查不少于 8 spp。
+
+R5 取审查线原样评分器和探针。构建离线执行，渲染单独排队，`score` 只读现存图像。源文件、输入、设备、设置及二进制都校验。比较使用 `physics-r2/c64f907f1cf2/cycles` 通过同设置预检的原始参考。若更换参考，请先在自有工作区重新验证计划，禁止混用不同的物理与产品档。
+
+```sh
+mkdir -p .audit/tools-r5
+git archive 6a955c57 bench/physics | tar -x -C .audit/tools-r5
+"$PY" bench/core/trace_gate.py "$OUT" build 71ef8339
+"$PY" bench/core/trace_gate.py "$OUT" run 71ef8339
+"$PY" bench/core/trace_gate.py "$OUT" score 71ef8339
+```
