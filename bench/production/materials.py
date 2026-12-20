@@ -320,6 +320,13 @@ class Materials:
         if not n:
             issues.append("viewport fallback")
             return key
+        # Cycles has no closure for Eevee Specular. An active surface
+        # output with just this node still blocks both camera and shadow
+        # rays. Neither its viewport color nor a dielectric lobe survives.
+        if n.type == "EEVEE_SPECULAR" and not n.mute and not volume:
+            rec.update(base_color=[0.0] * 3, metallic=0.0, roughness=0.0, ior=1.0)
+            self.audit[key]["path"] = "cycles-empty-surface"
+            return key
         if n.type in ("BSDF_HAIR", "BSDF_HAIR_PRINCIPLED") and key in self.hair_grid:
             self.audit[key]["path"] = "fibers"
             if n.type == "BSDF_HAIR":
