@@ -132,6 +132,20 @@ def variant(spec, job, mode):
                 if mode == "off":
                     sockets[3] = 0
                 else:
+                    if mode not in ("varying", "absorb", "scatter"):
+                        raise ValueError(mode)
+                    if mode in ("absorb", "scatter"):
+                        # Black absorption input makes sigma_t = density for
+                        # either albedo. The difference isolates in-scattering.
+                        if ops[sockets[5]][3][0][:3] != [0, 0, 0] or sockets[24]:
+                            raise ValueError(
+                                "requires black absorption socket and no emission"
+                            )
+                        if mode == "absorb":
+                            sockets[1] = 0
+                        else:
+                            ops.append(["constant", 0, [], [[0.5, 0.5, 0.5, 1.0]]])
+                            sockets[1] = len(ops) - 1
                     (noise,) = [i for i, o in enumerate(ops) if o[0:2] == ["noise", 2]]
                     d = sockets[3]
                     ops.append(["math", 4, [noise, d, d], []])
@@ -199,6 +213,11 @@ if __name__ == "__main__":
         action="store_true",
         help="set the volume bounce budget to zero for the smoke control",
     )
+    p.add_argument(
+        "--components",
+        action="store_true",
+        help="also render matched black and grey scattering albedos in the varying field",
+    )
     args = p.parse_args()
     if (
         not all(re.fullmatch("[a-zA-Z0-9-]+", x) for x in [args.tag, args.source])
@@ -207,6 +226,8 @@ if __name__ == "__main__":
         p.error("check tags or sample count")
     for name in args.cases:
         src, spec, job = description(name, args.source, args.spp)
+        if args.components and job["probe"] == "medium":
+            job["modes"] += ["absorb", "scatter"]
         if args.direct_only:
             if job["probe"] != "medium":
                 p.error("--direct-only is a smoke control")

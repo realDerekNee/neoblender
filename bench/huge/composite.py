@@ -112,6 +112,10 @@ if requested == "project" and os.getenv("NB_STATIC_MASK", "1") == "1":
 rows = []
 for i in range(job["count"]):
     t = time.perf_counter()
+    if job.get("frames"):
+        # Scene evaluation and geometry capture were timed at export. Set
+        # the compositor time without updating a second viewport graph.
+        sc.frame_current = job["frames"][i]
     if i == 0:
         prep_ms = 1000 * (t - start)
     if single is not None:
@@ -171,6 +175,7 @@ for i in range(job["count"]):
     r.image_settings.color_depth = "8"
     rows.append(
         {
+            **({"frame": sc.frame_current} if job.get("frames") else {}),
             "phases_ms": phases,
             "ms": elapsed * 1000,
             "sha": hashlib.sha256(rgb).hexdigest(),

@@ -125,12 +125,16 @@ def load_pair(case, native, cycles):
 
 def score(case, native, cycles):
     job, (n, c) = load_pair(case, native, cycles)
+    pairs = {mode: (mode, "off") for mode in job["modes"] if mode != "off"}
+    if "scatter" in pairs:
+        # In both modified materials sigma_t is exactly the same pointwise.
+        # Remove the absorbing render to measure only the returned light.
+        pairs["scatter"] = ("scatter", "absorb")
     return {
         "job": job,
         **{
-            mode: response((n[mode], n["off"]), (c[mode], c["off"]))
-            for mode in job["modes"]
-            if mode != "off"
+            name: response((n[first], n[base]), (c[first], c[base]))
+            for name, (first, base) in pairs.items()
         },
     }
 

@@ -9,6 +9,7 @@ mod archive;
 mod features;
 mod footprint;
 mod moments;
+mod motion;
 mod pipeline;
 mod registers;
 mod shared;
@@ -666,11 +667,11 @@ fn render_inner<'scope>(
     }
     let geometry_wait_ms = pending_geometry.elapsed().as_secs_f64() * 1e3;
     let stream = |name, count, stride| read_stream(d, dir, name, count, stride);
-    let corners = stream("corners.bin", c.corners, 32)?;
+    let mut corners = stream("corners.bin", c.corners, 32)?;
     let points = stream("points.bin", c.points, 16)?;
     let roots = stream("roots.bin", c.strands, 32)?;
     let arcs = stream("arcs.bin", c.points, 4)?;
-    let channels = stream("channels.bin", c.extra, 16)?;
+    let mut channels = stream("channels.bin", c.extra, 16)?;
     let mut placements = stream("instances.bin", c.placements, 64)?;
     let mut descriptors = Vec::new();
     let data = region(&mut placements, 0, c.placements, 64)?;
@@ -702,7 +703,7 @@ fn render_inner<'scope>(
             }
         }
     }
-    let instances = buf_with(d, &descriptors).ok_or("instances")?;
+    let mut instances = buf_with(d, &descriptors).ok_or("instances")?;
     drop(descriptors);
     let mut meta = vec![];
     let mut index = vec![];
@@ -767,7 +768,7 @@ fn render_inner<'scope>(
     }
     .ok_or("pixel filter")?;
     let sobol = buf_with(d, &net).ok_or("Sobol tables")?;
-    let mut lights = spec.lamps;
+    let mut lights = std::mem::take(&mut spec.lamps);
     let nlights = lights.len() as u32;
     if lights.is_empty() {
         lights.push([[0.; 4]; 6]);
@@ -777,7 +778,7 @@ fn render_inner<'scope>(
     if spec.border.is_some() {
         camera.push([left as f32, top as f32, full.0 as f32, full.1 as f32]);
     }
-    let cam = buf_with(d, &camera).ok_or("camera")?;
+    let mut cam = buf_with(d, &camera).ok_or("camera")?;
     let output_size = (w * h) as usize * 48;
     let film = d
         .newBufferWithLength_options(output_size * group as usize, MTLResourceOptions::StorageModeShared)
@@ -788,6 +789,11 @@ fn render_inner<'scope>(
     let prep = start.elapsed().as_secs_f64() * 1e3;
     let mut intervals = vec![];
     let mut blas = vec![];
+    let updates = std::env::var_os("NB_FRAME_UPDATES").map(std::path::PathBuf::from);
+    if updates.is_some() && (profile || staged || spec.border.is_some() || dir.join("delta.json").exists()) {
+        return Err("frame changes require a completed, full, unedited capture".into());
+    }
+    let mut geometry = Vec::new();
     // Bound transient memory. Independent bottom-level builds share an encoder
     // but never overlap their scratch buffers.
     let mut batch = Vec::new();
@@ -857,6 +863,9 @@ fn render_inner<'scope>(
         desc.setUsage(MTLAccelerationStructureUsage::PreferFastBuild);
         let sizes = d.accelerationStructureSizesWithDescriptor(&desc);
         transient += sizes.buildScratchBufferSize;
+        if updates.is_some() {
+            geometry.push((desc.clone(), sizes.buildScratchBufferSize));
+        }
         batch.push((desc, sizes.accelerationStructureSize, sizes.buildScratchBufferSize));
         if transient > 384 << 20 || batch.len() >= 64 {
             submit(&mut batch, &mut blas, &mut peak)?;
@@ -1030,8 +1039,37 @@ fn render_inner<'scope>(
     // Separate command buffers add overhead; never mix these with timings.
     let split = std::env::var_os("NB_INSTANCED_TIMESTAMPS").is_some();
     let mut timestamps = Vec::new();
+    let mut frame_updates = Vec::new();
     for i in 0..runs {
         let begin = Instant::now();
+        // Every command from frame i-1 has completed, including resolve and
+        // handoff. Only change shared storage inside this quiescent interval.
+        if let Some(path) = updates.as_deref() {
+            let frame = motion::Frame::load(path, i, &spec)?;
+            frame.pose(&spec, &mut cam, &mut placements, &mut instances)?;
+            let mut build = Vec::new();
+            for &id in &frame.meshes {
+                motion::patch(path, i, id, &spec, &mut corners, &mut channels)?;
+                let (shape, bytes) = &geometry[id];
+                let work = d
+                    .newBufferWithLength_options((*bytes).max(16), MTLResourceOptions::StorageModePrivate)
+                    .ok_or("patch scratch")?;
+                let cmd = queue.commandBuffer().ok_or("patch command")?;
+                let enc = cmd.accelerationStructureCommandEncoder().ok_or("patch encoder")?;
+                enc.buildAccelerationStructure_descriptor_scratchBuffer_scratchBufferOffset(&blas[id], shape, &work, 0);
+                enc.endEncoding();
+                peak = peak.max(d.currentAllocatedSize());
+                build.push(complete(&cmd)?);
+            }
+            if frame.moved() != 0 || !frame.meshes.is_empty() {
+                let cmd = queue.commandBuffer().ok_or("frame TLAS command")?;
+                let enc = cmd.accelerationStructureCommandEncoder().ok_or("frame TLAS encoder")?;
+                enc.buildAccelerationStructure_descriptor_scratchBuffer_scratchBufferOffset(&top, &desc, &scratch, 0);
+                enc.endEncoding();
+                build.push(complete(&cmd)?);
+            }
+            frame_updates.push(json!({"ms":begin.elapsed().as_secs_f64()*1e3,"intervals":build,"moved":frame.moved(),"meshes":frame.meshes}));
+        }
         let shared_output = mapped.as_ref().map(|f| &f[i as usize]);
         let mut busy = 0.;
         let mut shadow = 0.;
@@ -1317,6 +1355,9 @@ fn render_inner<'scope>(
         Value::Null
     };
     let mut report = json!({"geometry_wait_ms":geometry_wait_ms,"bootstrap_ms":bootstrap_ms,"setup_ms":setup_ms,"timestamps":timestamps,"archive":cache,"staged":staged,"attribute_wait_ms":wait_ms,"texture_ms":texture_ms,"shared_filter":reconstruct,"effective_controls":effective,"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs});
+    if updates.is_some() {
+        report["frame_updates"] = Value::Array(frame_updates);
+    }
     report["shared_film"] = json!(mapped.is_some());
     Ok(report)
 }

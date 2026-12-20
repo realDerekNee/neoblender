@@ -101,6 +101,12 @@ __attribute__((always_inline)) inline NodePoint project_point(thread const Scene
     q.window=window;
     q.view=q.p-b.cam[0].xyz;
     q.view=float3(dot(q.view,b.cam[2].xyz),dot(q.view,b.cam[3].xyz),dot(q.view,b.cam[1].xyz));
+    // Window on an indirect hit is its own camera projection. Inheriting
+    // the primary sample pins reflections of window-mapped emitters to
+    // the foreground pixel. The lens sample still owns the primary UV.
+    if((info.flags&1u)==0u && abs(q.view.z)>1.e-7f){
+        q.window=(q.view.xy/q.view.z-b.cam[4].xy)/(b.cam[4].zw-b.cam[4].xy);
+    }
     if(h.type==intersection_type::curve){
         uint strand=h.primitive_id/(mesh.stride-3u);
         uint k=mesh.base+h.primitive_id+3u*strand+1u;
@@ -109,17 +115,22 @@ __attribute__((always_inline)) inline NodePoint project_point(thread const Scene
         float4 va=.5f*(c-b.points[k-1]),vb=.5f*(b.points[k+2]-a);
         float4 m=3.f*(c-a)-2.f*va-vb,u=2.f*(a-c)+va+vb;
         float4 point=a+t*(va+t*(m+t*u));
-        float3 tangent=safe_normalize(va.xyz+t*(2.f*m.xyz+3.f*t*u.xyz));
+        // The curve AS and control points share emitter space. A rigid
+        // placement moves both the ribbon centre and its tangent. Keep the
+        // original position available for object-space shader inputs.
+        float3x3 basis=float3x3(float3(inst.x),float3(inst.y),float3(inst.z));
+        float3 center=basis*point.xyz+float3(inst.offset);
+        float3 tangent=safe_normalize(basis*(va.xyz+t*(2.f*m.xyz+3.f*t*u.xyz)));
         q.fiberTangent=tangent;q.axis=tangent;
         q.n=q.ng=q.local_n=safe_normalize(q.wi-dot(tangent,q.wi)*tangent);
         q.localPosition=point.xyz;
         float3 ribbonAxis=safe_normalize(cross(tangent,q.wi));
-        q.ribbonHeight=clamp(dot(q.p-point.xyz,ribbonAxis)/max(point.w,1.e-8f),-1.f,1.f);
+        q.ribbonHeight=clamp(dot(q.p-center,ribbonAxis)/max(point.w,1.e-8f),-1.f,1.f);
 #if NB_ROUND
         q.ng=q.wi;
         q.n=q.local_n=safe_normalize(q.n*sqrt(max(0.f,1.f-q.ribbonHeight*q.ribbonHeight))+ribbonAxis*q.ribbonHeight);
 #else
-        q.p=q.localPosition;
+        q.p=center;
 #endif
         q.b=cross(q.n,tangent);q.t=tangent;
         float4 root=b.roots[2u*(mesh.channel+strand)];
@@ -421,6 +432,15 @@ inline float restricted_probability(uint count){
     return 1.f/float(count);
 #endif
 }
+// With shadows disabled, a lamp draw sees through blockers but a BSDF
+// continuation still stops there. Use the same non-tree reference PDF
+// on both sides. Keep the actual spatial sampling probability in le.
+inline bool reference_lamp(bool shadow, bool spatial, uint mask){
+#ifdef NB_MASKED_LIGHT_PDF
+    if(!shadow)return true;
+#endif
+    return !spatial && restricted_lamp(mask);
+}
 struct SampledLamp{float3 dir,le;float dist,misPdf,total,referencePdf;uint mask;bool shadow;};
 __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBuffers &b,uint count,float3 p,float3 u,bool spatialMis=false,uint receiver=0u){
     SampledLamp v={};
@@ -465,11 +485,11 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
             }
             v.dist=length(delta);v.dir=delta/max(1.e-9f,v.dist);
         }
-        if(!spatialMis&&restricted_lamp(v.mask))v.misPdf*=restricted_probability(count)*total/a;
+        if(reference_lamp(v.shadow,spatialMis,v.mask))v.misPdf*=restricted_probability(count)*total/a;
 #if NB_PAIR_VISIBILITY
         // A competing continuous diffuse draw can hit a finite softbox.
         // Keep the actual spatial selection probability in le and misPdf.
-        if(spatialMis&&receiver&&restricted_lamp(v.mask)&&(v.mask&2u)&&isfinite(v.misPdf))
+        if(v.shadow&&spatialMis&&receiver&&restricted_lamp(v.mask)&&(v.mask&2u)&&isfinite(v.misPdf))
             v.referencePdf=v.misPdf*restricted_probability(count)*total/a;
 #endif
         break;
@@ -521,7 +541,7 @@ inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,floa
             }
             jac=cosine/(t*t);
         }
-        float other=!spatialMis&&restricted_lamp(uint(l.power.w))?restricted_probability(count)/(area*jac):
+        float other=reference_lamp(l.z.w>0.f,spatialMis,uint(l.power.w))?restricted_probability(count)/(area*jac):
                     light_importance(l,p,receiver)/(total*area*jac);
         float weight=pdf==0.f?1.f:pair_balance(pdf,other);
         radiance+=l.power.xyz*(scale*INV_PI_F*weight/area);

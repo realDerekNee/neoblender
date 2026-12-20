@@ -1,0 +1,254 @@
+"""Score motion and geometry changes, never substitute a neighboring frame."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+
+import numpy as np
+from audit import HALVES, SEEDS
+from linear_groups import SAMPLES, checked_rgb
+from linear_groups import SEEDS as HIGH
+from native_gate import split_control
+from official import PINNED
+from project_score import bias, match, scores
+from run import LIMIT, ROOT
+from score import read, rgb
+from split_gate import assess
+
+
+def verify_take(take, baseline):
+    reference = read(baseline)
+    packet = read(take)
+    if (
+        reference["controls"]
+        or not packet["controls"]
+        or [r["frame"] for r in packet["rows"]] != [5, 6, 7, 8, 8]
+    ):
+        raise ValueError("need evaluated controls and a full graph comparison")
+    proof = {}
+    for i, (first, second) in enumerate(
+        zip(reference["rows"], packet["rows"], strict=True)
+    ):
+        if first["pose"] != second["pose"] or first["meshes"] != second["meshes"]:
+            raise ValueError(("pose or geometry changed", i))
+        for key in ("camera", "character"):
+            if i and (first["pose"][key] == reference["rows"][i - 1]["pose"][key]) != (
+                i == 4
+            ):
+                raise ValueError(("wrong keyframe", i, key))
+        for f in [f"{i}.json"] + [f"{i}-{s}.bin" for s in first["meshes"]]:
+            data = (take / f).read_bytes()
+            if data != (baseline / f).read_bytes():
+                raise ValueError(("inconsistent export", f))
+            proof[f] = hashlib.sha256(data).hexdigest()
+    if reference["rows"][-1].get("changed", 0) <= 0:
+        raise ValueError("missing mesh change")
+    return proof
+
+
+def checked(path):
+    row = read(path)
+    if (
+        not 0 < row["footprint"] <= LIMIT
+        or not 0 < row["compiler_inclusive_upper"] <= 27 << 30
+    ):
+        raise ValueError("memory limit")
+    records = [
+        json.loads(l[7:])
+        for l in (path / "run.log").read_text().splitlines()
+        if l.startswith("RESULT ")
+    ]
+    if len(records) != 1 or any(row[k] != v for k, v in records[0].items()):
+        raise ValueError("execution evidence mismatch")
+    return row
+
+
+def run(native, cycles, take, full, spp):
+    base = ROOT / "takes"
+    steps = read(base / take)["rows"]
+    out = {
+        "packets": verify_take(base / take, base / full),
+        "steps": steps,
+        "spp": spp,
+        "frames": [],
+    }
+    cbase = ROOT / "r3" / cycles / "spring/cycles"
+    current = checked(cbase)
+    source = read(base / take)["source"]
+    if source != read(base / full)["source"]:
+        raise ValueError("export source mismatch")
+    graph = json.loads((ROOT / "r4" / source / "spring/native.json").read_text())
+    cfg = current["transport"]
+    if current["job"]["take"] != [0, 1, 2, 3, 4] or len(current["rows"]) != 5:
+        raise ValueError("a continuous Cycles session is required")
+    for key in ["camera", "character"]:
+        if any(
+            r["pose"][key] != p["pose"][key]
+            for r, p in zip(current["rows"], steps, strict=True)
+        ):
+            raise ValueError("unmatched animation")
+    w, h = cfg["res"]
+    shape = (h, w, 3)
+
+    def control(i, seed, budget):
+        folder = (
+            cbase
+            if seed == SEEDS[0]
+            else ROOT / "r3" / (cycles + f"r{seed}f{i}") / "spring/cycles"
+        )
+        c = checked(folder)
+        if (
+            c["transport"] != cfg
+            or c["job"]["sha256"] != PINNED["spring"]
+            or c["configured"] != current["project_device"]
+            or c["job"]["debug"]
+            or c["job"]["backend"] != "cycles"
+        ):
+            raise ValueError("different Cycles setup")
+        (row,) = [r for r in c["rows"] if r["step"] == i]
+        if (
+            row["pose"] != steps[i]["pose"]
+            or row["spp"] != budget
+            or row["seed"] != seed
+        ):
+            raise ValueError(("different motion", i, seed))
+        name = folder / f"{i}-{budget}-{seed}"
+        return name, row["rgb_sha256"]
+
+    pairs = {}
+    for seed in (*SEEDS, *HALVES):
+        name = native if seed == SEEDS[0] else native + "r" + str(seed)
+        path = ROOT / "r4" / name / "spring"
+        post = ROOT / "r4" / ("c" + name) / "spring"
+        a, b = checked(path), checked(post)
+        if not (
+            a["args"]["source"] == source
+            and b["args"]["source"] == name
+            and a["args"]["take"] == take
+            and a["shared_film"]
+            and a["metal_rt"]
+            and a["border"] is None
+            and a["replay"] is None
+            and a["seed"] == seed
+            and a["spp"] == (128 if seed in HALVES else spp)
+            and a["sha256"] == b["sha256"] == PINNED["spring"]
+            and b["passes"] == [0]
+            and b["configured"] == current["project_device"]
+            and len(a["ms"])
+            == len(a["handoff_ms"])
+            == len(b["rows"])
+            == len(a["frame_updates"])
+            == 5
+            and np.array_equal(
+                np.array(a["effective_controls"], "f4"),
+                np.array(graph["camera"][6:9], "f4"),
+            )
+        ):
+            raise ValueError(("different native setup", seed))
+        for i, step in enumerate(steps):
+            packet = a["frame_updates"][i]
+            if (
+                step["moved"] != packet["moved"]
+                or step["meshes"] != packet["meshes"]
+                or b["rows"][i]["frame"] != step["frame"]
+            ):
+                raise ValueError("wrong updates")
+        pairs[seed] = a, b, post
+    a, b, _ = pairs[SEEDS[0]]
+    out["transport"] = cfg
+    out["resources"] = {
+        "cycles": current["footprint"],
+        "neo": max(a["footprint"], b["footprint"], read(base / take)["footprint"]),
+        "metal": a["metal"],
+        "initial_as_ms": a["bvh_ms"],
+    }
+    for i in range(1, 5):
+        j = steps[i]
+
+        def capture(seed, i=i):
+            _n, p, folder = pairs[seed]
+            path, sha = control(i, seed, 128 if seed in HALVES else 32)
+            return ((folder / str(i), p["rows"][i]["sha"]), (path, sha))
+
+        def linear(pair):
+            return checked_rgb(pair[0].with_suffix(".rgb"), pair[1], shape)
+
+        def display(pair):
+            return rgb(pair[0].with_suffix(".png"))
+
+        half = [capture(s) for s in HALVES]
+        n, c = ([linear(x[k]) for x in half] for k in (0, 1))
+        estimate = split_control(n, c)
+        linear_check = bias(sum(n) / 2, sum(c) / 2)
+        del n, c
+        own, common = ([display(x[k]) for x in half] for k in (0, 1))
+        ref = np.zeros(shape, "f8")
+        proofs = []
+        for seed in HIGH:
+            pair = control(i, seed, SAMPLES["spring"])
+            ref += linear(pair) / len(HIGH)
+            proofs.append(pair[1])
+        signal = np.sum(ref**2)
+
+        def distance(pair, ref=ref, signal=signal):
+            return float(100 * np.sqrt(np.sum((linear(pair) - ref) ** 2) / signal))
+
+        rows = []
+        for seed in SEEDS:
+            n, c = capture(seed)
+            baseline = scores("spring", display(c), common)
+            test = display(n)
+            rows.append(
+                {
+                    "seed": seed,
+                    "neo": distance(n),
+                    "cycles": distance(c),
+                    "sha": [n[1], c[1]],
+                    "common": bool(match(scores("spring", test, common), baseline)),
+                    "own": bool(match(scores("spring", test, own), baseline)),
+                }
+            )
+        gate = assess(
+            estimate, linear_check, rows, all(r["common"] and r["own"] for r in rows)
+        )
+        neo = j["ms"] + a["ms"][i] + a["handoff_ms"][i] + b["rows"][i]["ms"]
+        seconds = current["rows"][i]["ms"][0]
+        speed = seconds / neo
+        t = {
+            "export": j["ms"],
+            "trace_and_update": a["ms"][i],
+            "gpu": a["trace_ms"][i],
+            "update": a["frame_updates"][i],
+            "readback": a["handoff_ms"][i],
+            "post": b["rows"][i]["ms"],
+            "neo": neo,
+            "cycles": seconds,
+            "speed": speed,
+        }
+        entry = {
+            "index": i,
+            "frame": j["frame"],
+            "timing_ms": t,
+            "linear": linear_check,
+            "split": estimate,
+            "high": proofs,
+            "reference_spp": SAMPLES["spring"] * len(HIGH),
+            "noise": rows,
+            "gate": gate,
+            "pass_5x": bool(gate["full_and_display"] and speed >= 5),
+        }
+        print(i, speed, gate, flush=True)
+        out["frames"].append(entry)
+    return out
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    for arg in ["native", "cycles", "take", "full"]:
+        p.add_argument(arg)
+    p.add_argument("spp", type=int)
+    p.add_argument("out", type=Path)
+    args = p.parse_args()
+    result = run(args.native, args.cycles, args.take, args.full, args.spp)
+    args.out.write_text(json.dumps(result, indent=2, allow_nan=False))

@@ -358,6 +358,16 @@ def render():
     print("TRANSPORT", json.dumps(settings), flush=True)
     rows = []
     metal = None
+    take = job.get("take")
+    if take is not None:
+        sys.path.insert(0, str(root / "bench/huge"))
+        from spring_take import STEPS, advance, rig, state
+
+        if job["scene"] != "spring" or r.use_motion_blur:
+            raise ValueError("requires the Spring shot without shutter integration")
+        control, scarf = rig(sc)
+        if len(take) != len(job["sweep"].split(",")):
+            raise ValueError("one sample budget per take step")
     for spec in job["sweep"].split(","):
         spp, seed, count = map(int, spec.split(":"))
         times = []
@@ -369,6 +379,14 @@ def render():
             t = time.perf_counter()
             if not rows and not times:
                 prep = (t - start) * 1000
+            if take is not None:
+                step = take[len(rows)]
+                if count != 1 or not 0 <= step < len(STEPS):
+                    raise ValueError("invalid step")
+                if step == len(STEPS) - 1 and not rows:
+                    advance(sc, scarf, step - 1)
+                advance(sc, scarf, step)
+                frame_ms = (time.perf_counter() - t) * 1000
             if bpy.ops.render.render() != {"FINISHED"}:
                 raise ValueError("incomplete")
             elapsed = (time.perf_counter() - t) * 1000
@@ -376,7 +394,9 @@ def render():
             print("FRAME", spp, seed, elapsed, flush=True)
             if [r.compositor_device, r.compositor_precision] != configured:
                 raise ValueError("compositor changed during render")
-            if (c.samples, c.seed) != (spp, seed) or settings != transport():
+            if (c.samples, c.seed) != (spp, seed) or dict(
+                settings, frame=STEPS[step] if take is not None else settings["frame"]
+            ) != transport():
                 raise ValueError("settings changed during render")
             if not rows and len(times) == 1:
                 if observer:
@@ -386,7 +406,7 @@ def render():
                     raise RuntimeError("footprint")
                 footprint = info[30]
                 bounds = [policy.build_stat(i) for i in range(8)] if policy else None
-        stem = dest / f"{spp}-{seed}"
+        stem = dest / (("" if take is None else f"{step}-") + f"{spp}-{seed}")
         result = bpy.data.images["Render Result"]
         result.save_render(str(stem.with_suffix(".png")), scene=sc)
         r.image_settings.file_format = "OPEN_EXR"
@@ -413,6 +433,11 @@ def render():
                 "seed": seed,
                 "spp": spp,
                 "rgb_sha256": hashlib.sha256(scene_rgb).hexdigest(),
+                **(
+                    {"step": step, "frame_ms": frame_ms, "pose": state(sc, control)}
+                    if take is not None
+                    else {}
+                ),
             }
         )
     print(

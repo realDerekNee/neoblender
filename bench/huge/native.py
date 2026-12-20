@@ -108,6 +108,26 @@ def run(args, key, lease=None, *, film_fd=None):
     env.setdefault("NB_CLAMP_INDIRECT", "1")
     env.pop("NB_INSTANCED_PROFILE", None)
     env.pop("NB_FILM_FD", None)
+    env.pop("NB_FRAME_UPDATES", None)
+    take = getattr(args, "take", None)
+    if take:
+        if (
+            key != "spring"
+            or args.action not in ("trace", "compose")
+            or args.replay
+            or not re.fullmatch("[a-zA-Z0-9-]+", take)
+        ):
+            raise ValueError("invalid animated job")
+        folder = (ROOT / "takes" / take).resolve()
+        packet = json.loads((folder / "result.json").read_text())
+        if len(packet["rows"]) != args.repeat:
+            raise ValueError("wrong number of frames")
+        if args.action == "trace":
+            if args.source != packet["source"]:
+                raise ValueError("mismatched animation snapshot")
+            env["NB_FRAME_UPDATES"] = str(folder)
+        else:
+            job["frames"] = [row["frame"] for row in packet["rows"]]
     extra = {} if film_fd is None else {"pass_fds": (film_fd,)}
     if args.action == "trace":
         if film_fd is not None:
@@ -131,6 +151,8 @@ def run(args, key, lease=None, *, film_fd=None):
     else:
         src = (BASE / args.source / key).resolve()
         result = json.loads((src / "result.json").read_text())
+        if result["args"].get("take") != take:
+            raise ValueError("compositor take differs from trace")
         if bool(result.get("shared_film")) != (film_fd is not None):
             raise ValueError("shared film only exists during the paired invocation")
         if film_fd is not None:

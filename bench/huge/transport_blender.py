@@ -94,6 +94,17 @@ def density(mode):
         assert not d.is_linked and d.default_value == 3
         d.default_value = 0
     else:
+        if mode in ("absorb", "scatter"):
+            color = vol.inputs["Color"]
+            if (
+                tuple(vol.inputs["Absorption Color"].default_value[:3]) != (0, 0, 0)
+                or vol.inputs["Emission Strength"].default_value != 0
+            ):
+                raise ValueError("unmatched medium")
+            for link in list(color.links):
+                tree.links.remove(link)
+            rho = 0.0 if mode == "absorb" else 0.5
+            color.default_value = (rho, rho, rho, 1.0)
         # The original noise is signed and unnormalized. Keep all downstream
         # colors intact. Evaluate max(0, 3 * Fac + 3) as the test density.
         (noise,) = [n for n in tree.nodes if n.type == "TEX_NOISE"]

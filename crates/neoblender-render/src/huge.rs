@@ -322,8 +322,8 @@ fn instance(mesh: u32, offset: V, [x, y, z]: [V; 3]) -> MTLAccelerationStructure
     }
 }
 
-// Called exclusively on freshly allocated shared (zero-initialized) buffers,
-// before descriptor creation or GPU use. Offsets are in elements, not bytes.
+// Access shared storage only before submission or after every previous command
+// using this storage has completed. Offsets are in elements, not bytes.
 fn region(buffer: &mut Buffer, offset: u32, count: u32, stride: usize) -> Result<&mut [u8]> {
     let start = offset as usize * stride;
     let len = count as usize * stride;
