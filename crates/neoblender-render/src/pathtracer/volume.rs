@@ -644,12 +644,26 @@ mod tests {
         assert_eq!(a[86], [0.03; 3]);
     }
 
+    // Derive the expected preset from the requested flags, independently
+    // of the production clamp switch. Run both branches in separate test
+    // processes because transport settings are cached for the process.
+    fn expected_forward(open: f32, capped: f32) -> f32 {
+        let flag = |k| neoblender_ir::envvar::var(k).as_deref() == Ok("1");
+        if flag("PHYSICS_REFERENCE") || flag("PHYSICS_UNCLAMPED")
+            || !(flag("LEGACY_TRANSPORT") || flag("CLAMP_INDIRECT"))
+        {
+            open
+        } else {
+            capped
+        }
+    }
+
     #[test]
     fn forward_lamp_inside_volume_applies_survival_after_clamp() {
         let b = slab();
         let hit = |t, c| forward_emitter(&b, [0.; 3], [1., 0., 0.], t, [0.25; 3], [c; 3], [1.; 3], false);
         assert_eq!(hit(0.5, 1.), [0.5; 3]);
-        assert_eq!(hit(0.5, 20.), [5.; 3]);
+        assert_eq!(hit(0.5, 20.), [expected_forward(10., 5.); 3]);
         assert_eq!(hit(2., 1.), [1.; 3]);
     }
 
@@ -706,15 +720,15 @@ mod tests {
         assert_eq!(path(0.85, 0.1, 1.), 0.5);
         // Into fog or liquid. First compensate roulette at the null surface,
         // then apply the terminal probability after clamping.
-        assert!((path(0.6, 0.3, 9.) - 5. * 0.5_f32.sqrt()).abs() < 1e-5);
+        assert!((path(0.6, 0.3, 9.) - expected_forward(9., 5.) * 0.5_f32.sqrt()).abs() < 1e-5);
         assert!((path(-0.6, 0.3, 1.) - 0.5_f32.sqrt()).abs() < 1e-5);
         // After crossing back to air, a dim hit stays dim and unscaled.
         assert_eq!(path(0.6, 0.5, 1.), 1.);
-        assert!((path(0.6, 0.5, 20.) - 5. * 0.5_f32.sqrt()).abs() < 1e-5);
+        assert!((path(0.6, 0.5, 20.) - expected_forward(20., 5. * 0.5_f32.sqrt())).abs() < 1e-5);
         let mut homogeneous = slab();
         homogeneous.center = [2., 0., 0.];
         let cross = forward_emitter(&homogeneous, [0.; 3], ray, 4., [0.25; 3], [20.; 3], [0.001; 3], false);
-        assert!((cross[0] - 5. * 0.5_f32.sqrt()).abs() < 1e-5);
+        assert!((cross[0] - expected_forward(20., 5. * 0.5_f32.sqrt())).abs() < 1e-5);
     }
 
     #[test]
@@ -746,7 +760,8 @@ mod tests {
         assert!((path(2.4, 1.)[0] - tp.sqrt()).abs() < 1e-5);
         assert_eq!(path(3., 1.), [1.; 3]);
         for t in [2.4, 3.] {
-            assert!((path(t, 30.)[0] - 10. * prob * tp.sqrt()).abs() < 1e-5);
+            let open = if t < 2.5 { 30. * tp.sqrt() } else { 30. };
+            assert!((path(t, 30.)[0] - expected_forward(open, 10. * prob * tp.sqrt())).abs() < 1e-5);
         }
     }
 
@@ -754,8 +769,8 @@ mod tests {
     fn forward_clamp_uses_escape_mass_only_when_flight_is_sampled() {
         let b = bottle();
         let light = |sample| forward_emitter(&b, [0.6, 0., 0.], [1., 0., 0.], 0.3, [1.; 3], [80.; 3], [2.; 3], sample);
-        assert!((light(true)[0] - 10. * (-0.2_f32).exp()).abs() < 1e-5);
-        assert_eq!(light(false), [10.; 3]);
+        assert!((light(true)[0] - expected_forward(80., 10. * (-0.2_f32).exp())).abs() < 1e-5);
+        assert_eq!(light(false), [expected_forward(80., 10.); 3]);
     }
 
     #[test]
