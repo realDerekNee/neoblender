@@ -4920,7 +4920,7 @@ inline bool manifold_sample(device atomic_uint *ctrl,uint i,float4 u, thread flo
 
 // Nested path families in both directions. The committed layer is the
 // largest one that respects the remaining path and glossy limits.
-inline uint cascade_layer(uint remaining,uint glossy) {
+inline uint cascade_layer(constant Params &P,uint remaining,uint glossy) {
     uint depth=remaining>=10u?1u:remaining>=8u?2u:remaining>=6u?4u:remaining>=4u?5u:6u;
     uint left=P.transport.glossy-min(P.transport.glossy,glossy);
     uint refl=left>=4u?1u:left==3u?3u:left==2u?4u:left==1u?6u:7u;
@@ -4929,7 +4929,7 @@ inline uint cascade_layer(uint remaining,uint glossy) {
 inline uint cascade_depth(uint layer) {
     return layer==1u?10u:layer<4u?8u:layer==4u?6u:layer==5u?4u:2u;
 }
-inline uint cascade_gloss(uint layer) {
+inline uint cascade_gloss(constant Params &P,uint layer) {
     return layer==0u?P.transport.glossy:layer<=2u?4u:layer==3u?3u:layer<=5u?2u:layer==6u?1u:0u;
 }
 
@@ -5025,7 +5025,7 @@ kernel void caustic_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctr
             diff++;
             tp*=m.base.xyz;
             uint remaining=min(P.max_bounce-b,P.transport.transmission-trans);
-            uint layer=b==0u?0u:cascade_layer(remaining,gloss);
+            uint layer=b==0u?0u:cascade_layer(P,remaining,gloss);
             float3 indirect;
             accounted_until=0u;
             // In the paired BSDF-only control, ctrl has no map storage.
@@ -5033,7 +5033,7 @@ kernel void caustic_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctr
                table_lookup(P,ctrl,p,layer,indirect)){
                 L+=tp*indirect;
                 accounted_until=b+1u+(b==0u?P.max_bounce:cascade_depth(layer));
-                accounted_gloss=gloss+cascade_gloss(layer);
+                accounted_gloss=gloss+cascade_gloss(P,layer);
             }
             // Large horizontal triangles self-occlude with an origin on
             // the plane even at positive tmin. Apply the same normal offset
@@ -5840,7 +5840,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             uint cap=deep ? min(6u,P.max_bounce) : P.max_bounce;
             if(layered && layer>0u) {
                 cap=cascade ? cascade_depth(layer) : (10u-layer*2u);
-                uint max_refl=cascade ? cascade_gloss(layer) : 3u;
+                uint max_refl=cascade ? cascade_gloss(P,layer) : 3u;
                 mapped=mapped && n_gloss<=(marker>>8u)+max_refl;
             }
             if (!camera_ray && !(mapped && bounce>start && bounce-start<=cap)) {
@@ -6088,7 +6088,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                 uint slice=behind ? (remaining>=8u ? 1u : remaining>=6u ? 2u : 3u) : 0u;
                 if(cascade && !camera_ray) {
                     eligible=remaining>=2u && n_gloss<=4u;
-                    slice=cascade_layer(remaining,n_gloss);
+                    slice=cascade_layer(P,remaining,n_gloss);
                 }
                 float3 indirect;
                 if(eligible && gn.z>0.99999f && !backfacing && table_lookup(P,ctrl,p,slice,indirect)) {
