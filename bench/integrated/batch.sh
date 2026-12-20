@@ -1,16 +1,19 @@
 #!/bin/zsh
-# The only entry point for a batch is the workspace's unmodified gpu-lock.sh.
+# Enqueue each render separately. A short group can also share a parent FIFO ticket.
 set -eu
 here=bench/integrated
 py=../.nb-venv/bin/python3
 round=$1
 group=$2
-if [[ "$(<../../.gpu-bench.lock)" != "$PPID" ]]; then
-    echo 'Run under neoblender-renderer/tools/gpu-lock.sh' >&2
-    exit 2
+unset INTEGRATED_LOCK_OWNER
+if [[ -f ../../.gpu-bench.lock && "$(<../../.gpu-bench.lock)" == "$PPID" ]]; then
+    if [[ "$(ps -p "$PPID" -o command=)" != *"gpu_lock.py run -- "* ]]; then
+        echo 'Expected the FIFO runner as the parent, refusing nested acquisition' >&2
+        exit 2
+    fi
+    export INTEGRATED_LOCK_OWNER=$PPID
 fi
-export INTEGRATED_LOCK_OWNER=$PPID
-echo "$(date) start $group lock=$PPID"
+echo "$(date) start $group owner=${INTEGRATED_LOCK_OWNER:-per-command}"
 case $group in
     linear) "$py" "$here/energy.py" "$round" stills ;;
     linear-rest) "$py" "$here/energy.py" "$round" volume production ;;
