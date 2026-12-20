@@ -1448,7 +1448,7 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
             f = e.xyz;
             return pdf > 0.f && !is_zero(f);
         }
-        if(l.eta>1.f&&c.n>1u){
+        if(l.eta>1.f&&c.n>1u&&l.sw>0.f){
             // Draw a fiber mode conditioned on the selected closure.
             float begin=0.f;
             for(uint slot=0;slot<c.n;slot++){
