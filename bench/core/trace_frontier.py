@@ -26,12 +26,7 @@ def stages(dest, j, batch, spec):
     flags = {**pm.common, "SEED": str(j["seed"]), **j["settings"]}
     assert p["sha256"] == batch["sha"] and p["flags"] == flags
     assert p["input"] == spec["cases"][key]["sha256"]
-    assert (
-        flags["NB_CORE_PACED"]
-        == flags["NB_PHYSICS_REFERENCE"]
-        == flags["BENCH_REQUIRE_GPU"]
-        == "1"
-    )
+    assert flags["NB_CORE_PACED"] == flags["BENCH_REQUIRE_GPU"] == "1"
     assert flags["NB_DENOISER"] == "quality" and flags["DENOISE"] == "1"
     assert (
         rec["device"],
@@ -49,6 +44,25 @@ def stages(dest, j, batch, spec):
     log = (dest / "gpu.log").read_text()
     assert "Metal retry" not in log and log.count("backoff=true") == 4
     assert re.findall(HITS, log) == [("0", "0", "0")] * 4
+    if int(dest.parents[1].name.removeprefix("round")) >= 88:
+        ref = j["mode"].startswith("ref")
+        assert flags["NB_PHYSICS_REFERENCE"] == str(int(ref))
+        assert (
+            log.count(
+                f"nb: transport reference={str(ref).lower()} reciprocal=true unclamped=true filter_glossy=false"
+            )
+            == 4
+        )
+        assert log.count("materials=true") == 4
+        assert log.count("nb: glass resolve ") == (
+            4
+            if j["scene"] == SAFE[1]
+            and j["spp"] >= 64
+            and flags.get("NB_GLASS_RESOLVE") == "1"
+            else 0
+        )
+    else:
+        assert flags["NB_PHYSICS_REFERENCE"] == "1"
     fs = log.split("hb: metal wf")[1:]
     assert len(fs) == 4
     cap = int(flags["NB_CORE_TRACE_PATHS"])
@@ -81,7 +95,7 @@ def stages(dest, j, batch, spec):
         )
         times.append(float(t[5]))
         tiles.append(int(t[1]))
-        budgets.append(int(t[3]))
+        budgets.append(int((re.findall(r"floor=(\d+) increases=", f) or [t[3]])[0]))
         g = re.findall(r"nb: guide commands=(\d+) pixel_cap=(\d+) max_ms=([\d.]+)", f)
         if g:
             assert len(g) == 1 and int(g[0][0]) > 1 and int(g[0][1]) == 32768
@@ -117,6 +131,7 @@ def stages(dest, j, batch, spec):
         ),
         "den_median_ms": median(rec["den"]),
         "den_peak_ms": max(rec["den"]),
+        "glossy": 12 if flags["NB_PHYSICS_REFERENCE"] == "1" else 8,
         "avg_spp": paths / N,
         "first_check": schedule[0][1] if schedule else None,
         "path_cap": cap,
@@ -134,8 +149,13 @@ def stages(dest, j, batch, spec):
 
 
 def assess(root, n):
-    sys.path.insert(0, str(tm.timed.AUDIT))
+    audit = (
+        Path(".audit/tools-r6/bench/physics").resolve() if n >= 88 else tm.timed.AUDIT
+    )
+    sys.path.insert(0, str(audit))
     import accept as a
+
+    assert Path(a.__file__).resolve().parent == audit.resolve()
 
     d = root / f"round{n}"
     cy = root / "round70/cycles"
@@ -183,7 +203,8 @@ def assess(root, n):
                     )
                 )
             seeds.extend(run)
-            q = qualify(a, spec, scene, pics, refs, run)
+            profile = "physics" if run[0]["glossy"] == 12 else "product"
+            q = qualify(a, spec, scene, pics, refs, run, profile=profile)
             ok = q["qualified"] = bool(
                 q["qualified"]
                 and all(abs(t["bias_pct"]) <= 2 and t["raw_pct"] <= 6 for t in run)
@@ -194,12 +215,13 @@ def assess(root, n):
                 scene=scene,
                 mode=mode,
                 spp=t["spp"],
+                glossy=t["glossy"],
                 **q,
                 worst_pct=max(x["raw_pct"] for x in run),
                 worst_bias_pct=max(abs(x["bias_pct"]) for x in run),
                 cy_ms=cyc,
                 ms=ms,
-                speed=cyc / ms if ok else "",
+                speed=cyc / ms if ok and n != 85 else "",
                 seed=t["seed"],
                 trace_ms=t["trace_ms"],
                 denoise_ms=t["denoise_ms"],
@@ -229,7 +251,7 @@ def assess(root, n):
                         "max_ms",
                     )
                 ],
-                round(cyc / ms, 3) if ok else "-",
+                round(cyc / ms, 3) if ok and n != 85 else "-",
             )
     save(d / "seed.csv", seeds)
     save(d / "speed.csv", rows)
@@ -255,6 +277,19 @@ def plot(root, n, rows):
         other = min(
             [x for x in r if x is not fastest] or r, key=lambda x: x["worst_pct"]
         )
+        if n >= 88:
+
+            def select(depth):
+                candidates = [x for x in r if x["glossy"] == depth]
+                return min(
+                    candidates or r,
+                    key=lambda x: (
+                        not x["qualified"],
+                        x["ms"] if x["qualified"] else x["worst_pct"],
+                    ),
+                )
+
+            fastest, other = select(8), select(12)
         y = 112 + 464 * i
         text = TITLES[scene]
         txt(38, y, text + "    /    Cycles Metal   128 spp", 24, FG, True)
@@ -275,6 +310,10 @@ def plot(root, n, rows):
                 if col == 1
                 else "另一组实测"
             )
+            if n >= 88:
+                title = ("产品 8" if row["glossy"] == 8 else "同深度 12") + (
+                    " 通过" if row["qualified"] else " 未过"
+                )
             txt(
                 x,
                 y,
@@ -285,7 +324,9 @@ def plot(root, n, rows):
             )
             board.paste(tile(pic, 512, 288), (x, y + 33))
             passed = row["qualified"]
-            price = f"{row['speed']:.2f}×" if passed else "未达标"
+            price = (
+                (f"{row['speed']:.2f}×" if n != 85 else "R6 前") if passed else "未达标"
+            )
             txt(
                 x,
                 y + 357,

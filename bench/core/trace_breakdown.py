@@ -47,7 +47,13 @@ def execute(
     assert flags["NB_CORE_PACED"] == flags["BENCH_REQUIRE_GPU"] == "1"
     assert flags["BENCH_DEVICE"] == "gpu"
     eq6 = d.name in ("round69", "round71", "round73") and scene in SAFE
-    assert flags["NB_PHYSICS_REFERENCE"] == ("0" if eq6 else "1")
+    product = (
+        d.name
+        in {"round88", "round89", "round90", "round91", "round92", "round93", "round94"}
+        and scene in SAFE
+        and not mode.startswith("ref")
+    )
+    assert flags["NB_PHYSICS_REFERENCE"] == ("0" if eq6 or product else "1")
     h = w * 9 // 16
     cmd = [
         str(program),
@@ -98,7 +104,7 @@ def execute(
         expected = "oidn-packed-" + flags["NB_CORE_NET"] + "-metal"
     if (
         flags.get("NB_CORE_LOW_AUX") == "1"
-        and flags.get("NB_CORE_AUX") == "albedo"
+        and flags.get("NB_CORE_AUX") in ("albedo", "packed")
         and "nb: oidn region" not in data
     ):
         expected = (

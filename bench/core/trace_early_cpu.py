@@ -72,11 +72,12 @@ def instrument(src):
     )
 
 
-def run(root):
-    d = root / "round86"
+def run(root, version=86):
+    assert version in (86, 88)
+    d = root / f"round{version}"
     d.mkdir(parents=True, exist_ok=True)
-    film.BUILD = pm.work / "cpu-early86"
-    film.SRC = pm.work / "source-v86"
+    film.BUILD = pm.work / f"cpu-early{version}"
+    film.SRC = pm.work / f"source-v{version}"
     if not film.BUILD.exists():
         shutil.copytree(film.SRC, film.BUILD)
     filt = film.prepare(instrument=instrument)
@@ -94,12 +95,19 @@ def run(root):
             ref = image(root / f"round70/cycles/{sc}_{seed}.f32", 1280, 720).astype(
                 float
             )
+            if version == 88:
+                experiments = (
+                    [(4, 64), (4, 96), (4, 128), (8, 96)]
+                    if sc == SAFE[0]
+                    else [(4, 96), (4, 128), (8, 96)]
+                )
             for first, spp in experiments:
                 with tempfile.TemporaryDirectory(dir=pm.work) as tmp:
                     td = Path(tmp)
                     env = {
                         **film.ENV,
                         "NB_RENDER_CORE": "1",
+                        "NB_PHYSICS_REFERENCE": str(int(version == 86)),
                         "NB_CORE_GUIDE_HDR": "1",
                         "NB_ADAPTIVE": "0.05",
                         "NB_ADAPTIVE_MIN": str(first),
@@ -176,4 +184,4 @@ def run(root):
 
 
 if __name__ == "__main__":
-    run(Path(sys.argv[1]).resolve())
+    run(Path(sys.argv[1]).resolve(), int(sys.argv[2]) if len(sys.argv) > 2 else 86)

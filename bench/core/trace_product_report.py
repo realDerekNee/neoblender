@@ -65,13 +65,13 @@ def measure(dest, record):
     }
 
 
-def qualify(a, spec, sc, left, right, stats):
+def qualify(a, spec, sc, left, right, stats, profile="physics"):
     ids = tuple(s["seed"] for s in stats)
     assert ids in (seed_set(75), seed_set(79))
     third = stats[-1]
     if ids == pm.seeds:
         assert tuple(a.SEEDS) == ids[:2]
-        ind = a.compare_pair("physics", sc, spec["cases"], left, right, left, right)
+        ind = a.compare_pair(profile, sc, spec["cases"], left, right, left, right)
     else:
         # R2 compare_pair fixes the original two seed IDs. Preserve the
         # real keys in the new holdout, using its same metrics directly.

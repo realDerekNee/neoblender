@@ -16,11 +16,44 @@ def variants(n, scene):
             return [("one", s, {}) for s in (4, 6, 8, 12, 16, 24, 32)]
         hdr = {"NB_CORE_GUIDE_HDR": "1"}
         return [("hdr", s, hdr) for s in (8, 16, 24, 32, 48, 64, 128)]
+    if n == 88:
+        common = {"NB_PHYSICS_REFERENCE": "0", "NB_CORE_TILE_ADAPT": "1"}
+        if scene == SAFE[1]:
+            common["NB_CORE_GUIDE_HDR"] = "1"
+
+        def early(k):
+            return {
+                **common,
+                "NB_CORE_CHECK_EARLY": "1",
+                "NB_ADAPTIVE_MIN": str(k),
+                "NB_CORE_ROI": "32",
+            }
+
+        matched = {"NB_PHYSICS_REFERENCE": "1"}
+        both = {"NB_CORE_AUX": "packed", "NB_CORE_NET": "joint"}
+        trials = [
+            ("base", 128, common),
+            ("f4s", 96, early(4)),
+            ("f4s", 128, early(4)),
+            ("f8s", 96, early(8)),
+            ("ref", 128, {**common, **matched}),
+            ("ref4s", 96, {**early(4), **matched}),
+        ]
+        if scene == SAFE[0]:
+            return trials + [
+                ("f4s", 64, early(4)),
+                ("joint4s", 96, {**early(4), **both}),
+                ("joint8s", 96, {**early(8), **both}),
+            ]
+        return trials + [
+            ("f8s", 128, early(8)),
+            ("ideal", 128, {"NB_PHYSICS_REFERENCE": "0", "NB_CORE_TILE_ADAPT": "1"}),
+        ]
     raise ValueError(n)
 
 
 def plan(n):
-    ver = {85: 85}[n]
+    ver = {85: 85, 88: 88}[n]
     exe = pm.work / f"v{ver}/gpu_bench"
     jobs = []
     for i, seed in enumerate(pm.seeds):
