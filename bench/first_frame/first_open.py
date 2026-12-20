@@ -24,10 +24,12 @@ def command(scene, dest, *, pack=None, backend=None, pillow=None, baseline=False
         if not baseline:
             args.extend(["--overlap", "--direct-manifest", "--phase-filter", "--eval-threads",
                          "8" if scene == "junk-shop" else "0"])
-            # Packed image projects can delegate the texture expansion
-            # while the serial mesh graph preserves modifier ordering.
             if scene == "junk-shop":
                 args.extend(["--workers", "3"])
+            elif scene == "spring":
+                # The host checks that a relocated gzip is self-contained.
+                # Inflation and temporary writes count against the first PNG.
+                args.append("--native-source")
         return args
 
     if not pack:

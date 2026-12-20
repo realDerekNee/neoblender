@@ -67,4 +67,6 @@ class FilmTests(unittest.TestCase):
             for flag in ("--eval-threads", "--phase-filter", "--direct-manifest"):
                 self.assertNotIn(flag, a)
                 self.assertIn(flag, b)
+            self.assertNotIn("--native-source", a)
+            self.assertEqual("--native-source" in b, scene == "spring")
             self.assertEqual(a[a.index("--spp") + 1], b[b.index("--spp") + 1])

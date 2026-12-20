@@ -1,7 +1,10 @@
+from pathlib import Path
 import struct
+import sys
 from types import SimpleNamespace
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "production"))
 from source_colors import rgb_shape, source_image
 
 
