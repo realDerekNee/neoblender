@@ -94,6 +94,31 @@ fn tile_budget_glass_floor_is_explicit_and_never_overrides_regular_schedules() {
     }
 }
 
+// On a compact opaque queue, 16 consecutive samples can still fit
+// within one serial command. Only combine whole film reduction groups.
+// A subsequent budget change will only affect row partitioning.
+pub(super) fn opaque_batch(normal: u32, live: usize, limit: usize, group: u32, spp: u32) -> u32 {
+    if group == 1 && (1..=limit.min(TRACE_PATHS) / 16).contains(&live) && spp >= 16 {
+        16
+    } else {
+        normal
+    }
+}
+
+#[test]
+fn tile_budget_opaque_tail_never_exceeds_a_single_strip() {
+    for cap in [0, 32768, 49152, 131072, 262144] {
+        for live in [1, 2048, 8192, 16384, 16385, 921600] {
+            for group in [1, 2, 8] {
+                let depth = opaque_batch(8, live, cap, group, 128);
+                assert!(depth == 8 || (depth == 16 && live * 16 <= cap && group == 1));
+            }
+        }
+    }
+    assert_eq!(opaque_batch(8, 12000, 262144, 1, 128), 16);
+    assert_eq!(opaque_batch(8, 12, 262144, 1, 8), 8);
+}
+
 pub(super) fn early_stop(first: Option<u32>, start: u32) -> Option<u32> {
     first.and_then(|n| {
         if start < n {
@@ -546,12 +571,37 @@ impl Pacing {
     }
 }
 
+// Never count time spent preparing another command as time executing
+// on the GPU. Limit the host interval too. Bad timestamps fail closed.
+fn count_busy(busy: Duration, elapsed: Duration, seconds: f64) -> Option<Duration> {
+    if !seconds.is_finite() || seconds <= 0. || seconds > 1. {
+        return None;
+    }
+    if elapsed >= Duration::from_millis(10) {
+        return Some(elapsed);
+    }
+    Some(busy + Duration::from_secs_f64(seconds))
+}
+
+#[test]
+fn tile_budget_busy_time_needs_completed_commands_and_a_wall_limit() {
+    let ms = Duration::from_millis;
+    let pace = Pacing::new(true, true).unwrap();
+    for value in [0., -1., f64::NAN, f64::INFINITY] {
+        assert!(count_busy(ms(0), ms(6), value).is_none());
+    }
+    assert_eq!(pace.pause(count_busy(ms(3), ms(7), 0.001).unwrap()), None);
+    assert_eq!(pace.pause(count_busy(ms(4), ms(7), 0.001).unwrap()), Some(ms(3)));
+    assert_eq!(pace.pause(count_busy(ms(1), ms(10), 0.0001).unwrap()), Some(ms(3)));
+}
+
 pub(super) struct Passes<'a> {
     attempt: &'a Attempt,
     keep: bool,
     pacing: Option<Pacing>,
     limit: usize,
     last_yield: Instant,
+    gpu_burst: Option<Duration>,
     pub yields: usize,
     checked: usize,
     total: usize,
@@ -567,6 +617,7 @@ impl<'a> Passes<'a> {
             pacing,
             limit: pacing.map_or(3, |p| p.inflight),
             last_yield: Instant::now(),
+            gpu_burst: None,
             yields: 0,
             checked: 0,
             total: 0,
@@ -587,11 +638,29 @@ impl<'a> Passes<'a> {
         (self.attempt.core || self.attempt.serial) && pending >= self.limit
     }
 
+    pub(super) fn count_serial_gpu_time(&mut self) {
+        if self.attempt.serial && self.limit == 1 {
+            self.gpu_burst = Some(Duration::ZERO);
+        }
+    }
+
     pub fn submitted(&mut self, cb: Command) -> Result<(), String> {
+        let timer = self.gpu_burst.map(|_| cb.clone());
         self.commands.push(cb);
         if self.must_drain(self.commands.len() - self.checked) {
             self.finish()?;
-            if let Some(gap) = self.pacing.and_then(|p| p.pause(self.last_yield.elapsed())) {
+            if let Some(cb) = timer {
+                self.gpu_burst = count_busy(
+                    self.gpu_burst.unwrap(),
+                    self.last_yield.elapsed(),
+                    cb.GPUEndTime() - cb.GPUStartTime(),
+                );
+            }
+            if let Some(gap) = self
+                .pacing
+                .and_then(|p| p.pause(self.gpu_burst.unwrap_or_else(|| self.last_yield.elapsed())))
+            {
+                self.gpu_burst = self.gpu_burst.map(|_| Duration::ZERO);
                 std::thread::sleep(gap);
                 self.last_yield = Instant::now();
                 self.yields += 1;

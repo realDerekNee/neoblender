@@ -813,6 +813,7 @@ impl Drop for AnimAcc {
 
 struct AdaptiveGpu {
     neighbor: bool,
+    flat_end: u32,
     glass_floor: u32,
     interior: bool,
     early_span: bool,
@@ -836,6 +837,7 @@ impl AdaptiveGpu {
         };
         Ok(Self {
             neighbor: false,
+            flat_end: 0,
             glass_floor: 0,
             interior: false,
             early_span: false,
@@ -869,7 +871,8 @@ impl AdaptiveGpu {
                 | (u32::from(self.error_aware) << 4)
                 | (u32::from(self.neighbor && p.sample_start + p.sample_count == 1) << 5)
                 | (u32::from(self.glass_floor > 8 && p.sample_start + p.sample_count < self.glass_floor) << 6)
-                | (u32::from(self.interior && p.sample_start + p.sample_count == 48) << 7);
+                | (u32::from(self.interior && p.sample_start + p.sample_count == 48) << 7)
+                | (self.flat_end << 8);
             // Shared storage. The previous adaptive command has completed.
             // Bright glass pixels can retire at the first decision. Keep
             // their projected extent when protecting reflected pixels at
@@ -2328,7 +2331,12 @@ fn curve_specialization() -> bool {
 // record offset, zero for all other producers (including animation).
 const CURVE_LEN: usize = crate::microfacet::RES;
 
+#[cfg(test)]
 fn coated_records(mats: &[MatG]) -> Option<Vec<MatG>> {
+    direction_records(mats, false)
+}
+
+fn direction_records(mats: &[MatG], conductors: bool) -> Option<Vec<MatG>> {
     if mats.is_empty() || mats.len() > 256 {
         return None;
     }
@@ -2336,6 +2344,36 @@ fn coated_records(mats: &[MatG]) -> Option<Vec<MatG>> {
     for (i, m) in mats.iter().enumerate() {
         let [metal, ior, trans, coat] = m.p1;
         let (r, cr) = (m.base[3], m.p2[0]);
+        // Collapse the two invariant axes of the trilinear reciprocal
+        // conductor gain. Leave mapped, mixed, and layered metals alone.
+        if conductors
+            && m.flags == 0
+            && m.proc_ == 0
+            && metal == 1.
+            && trans == 0.
+            && coat == 0.
+            && (0.01..=1.).contains(&r)
+            && m.base[..3].iter().all(|x| (0.0..=1.).contains(x))
+        {
+            let data = out.get_or_insert_with(|| mats.to_vec());
+            data[i].flags = ((data.len() - i) as u32) << 2;
+            let sample = |k: usize| {
+                let x = (k.min(CURVE_LEN - 1) as f32) / (CURVE_LEN - 1) as f32;
+                let [a, b, c] = crate::pathtracer::conductor::gain(r * r, x * x, [m.base[0], m.base[1], m.base[2]]);
+                [a, b, c, 0.]
+            };
+            let mut left = sample(0);
+            for t in 1..=CURVE_LEN {
+                let right = sample(t);
+                data.push(MatG {
+                    base: left,
+                    p1: right,
+                    ..*m
+                });
+                left = right;
+            }
+            continue;
+        }
         if m.flags != 0
             || m.proc_ != 0
             || metal != 0.
@@ -2420,9 +2458,54 @@ fn cached_coat_intervals_match_direct_lookup_including_both_endpoints() {
     }
 }
 
+#[test]
+fn cached_conductor_uses_the_same_knots_and_direction_on_both_legs() {
+    let mut m = MatG {
+        base: [0.616, 0.582, 0.544, 0.26],
+        p1: [1., 1.5, 0., 0.],
+        p2: [0.; 4],
+        emis: [0.; 4],
+        color2: [0.; 4],
+        proc_: 0,
+        pscale: 0.,
+        pa: 0.,
+        flags: 0,
+    };
+    assert!(direction_records(&[m], false).is_none());
+    for r in [0.011, 0.26, 0.71, 1.] {
+        m.base[3] = r;
+        let src = [
+            m,
+            MatG { proc_: 1, ..m },
+            MatG {
+                p1: [1., 1.5, 0., 1.],
+                ..m
+            },
+            MatG { flags: 2, ..m },
+            m,
+        ];
+        let data = direction_records(&src, true).unwrap();
+        assert_eq!(data.len(), src.len() + 2 * CURVE_LEN);
+        assert_eq!((data[1].flags, data[2].flags, data[3].flags), (0, 0, 2));
+        for i in [0, 4] {
+            let offset = (data[i].flags >> 2) as usize;
+            for t in 0..=1024 {
+                let mu = t as f32 / 1024.;
+                let x = mu.sqrt() * (CURVE_LEN - 1) as f32;
+                let d = &data[i + offset + x as usize];
+                let direct = crate::pathtracer::conductor::gain(r * r, mu, [m.base[0], m.base[1], m.base[2]]);
+                for (j, expected) in direct.into_iter().enumerate() {
+                    let got = d.base[j] + x.fract() * (d.p1[j] - d.base[j]);
+                    assert!((expected - got).abs() < 3e-6, "{r} {mu} {expected} {got}");
+                }
+            }
+        }
+    }
+}
+
 fn still_materials(g: &Gpu, mats: &[MatG]) -> Result<Buffer, String> {
     let extended = if curve_specialization() {
-        coated_records(mats)
+        direction_records(mats, material_specialization())
     } else {
         None
     };
@@ -3229,6 +3312,17 @@ fn render_attempt(
     };
     let first = early.map(|(n, _)| n);
     let neighbor = neighbor && first == Some(4);
+    let flat_end = if neighbor {
+        match neoblender_ir::envvar::var("CORE_PLANE_STOP").as_deref() {
+            Ok("4") => 4,
+            Ok("8") => 8,
+            _ => 0,
+        }
+    } else {
+        0
+    };
+    let opaque_batch =
+        flat_end != 0 && attempt.recovering() && neoblender_ir::envvar::var("CORE_OPAQUE_BATCH").as_deref() == Ok("1");
     let adaptive = adaptive.or_else(|| early.map(|(_, a)| a)).or_else(|| {
         prefix?;
         crate::metal_still::short_pilot(spp, neoblender_ir::envvar::var("ADAPTIVE").as_deref().ok())
@@ -3343,6 +3437,10 @@ fn render_attempt(
     let mut adaptive_gpu = adaptive.map(|_| AdaptiveGpu::new(g, npx, compact)).transpose()?;
     if let Some(mask) = adaptive_gpu.as_mut() {
         mask.neighbor = neighbor;
+        mask.flat_end = flat_end;
+        if dbg && flat_end > 0 {
+            eprintln!("nb: plane samples={flat_end} sparse_batch={opaque_batch}");
+        }
         mask.glass_floor = glass_floor;
         mask.interior =
             glass_floor == 48 && hdr_guide && neoblender_ir::envvar::var("CORE_GLASS_INTERIOR").as_deref() == Ok("1");
@@ -3410,6 +3508,12 @@ fn render_attempt(
     };
     progress.backed_off |= attempt.recovering();
     let mut passes = Passes::new(attempt, dbg || profile_passes, reference, progress.backed_off);
+    if flat_end > 0 && attempt.recovering() && neoblender_ir::envvar::var("CORE_PACE_BUSY").as_deref() == Ok("1") {
+        passes.count_serial_gpu_time();
+        if dbg {
+            eprintln!("nb: serial active time, 5 ms burst, 10 ms wall guard");
+        }
+    }
     if details.is_some() {
         passes.isolate();
     }
@@ -3574,6 +3678,7 @@ fn render_attempt(
         let mut floor = budget;
         let mut increases = 0_u32;
         let mut next_row = 0;
+        let mut pass_cap = 0;
         let mut tile_count = 0usize;
         let mut max_paths = 0usize;
         let mut max_ms = 0f64;
@@ -3586,8 +3691,18 @@ fn render_attempt(
             let lanes = if packed { live } else { npx };
             let total_rows = lanes.div_ceil(w as usize);
             params.pad_g[0] = if packed { live as u32 } else { 0 };
+            // Freeze the depth across a pass, even if the previous
+            // strip made the serial scheduler change its row budget.
+            if next_row == 0 {
+                pass_cap = budget.min(need_paths);
+            }
             let samples = if packed {
-                attempt.packed_batch(need_paths, live, spp, film_batch)
+                let normal = attempt.packed_batch(need_paths, live, spp, film_batch);
+                if opaque_batch {
+                    crate::metal_still::opaque_batch(normal, live, pass_cap, film_batch, spp)
+                } else {
+                    normal
+                }
             } else {
                 batch
             };
@@ -4281,6 +4396,20 @@ fn render_attempt(
         let s = unsafe { std::slice::from_raw_parts(b.contents().as_ptr() as *const [f32; 4], npx) };
         if adaptive_threshold > 0.0 {
             let sa = unsafe { std::slice::from_raw_parts(acc_a.contents().as_ptr() as *const [f32; 4], npx) };
+            if flat_end > 0 && s.len() >= 262144 {
+                // Each input is an immutable completed float4 plane. The
+                // output is densely packed for OIDN, in original pixel order.
+                use rayon::prelude::*;
+                return s
+                    .par_iter()
+                    .zip(sa.par_iter())
+                    .with_min_len(32768)
+                    .map(|(p, a)| {
+                        let k = 1.0 / a[3].max(1.0);
+                        [p[0] * k, p[1] * k, p[2] * k]
+                    })
+                    .collect();
+            }
             s.iter()
                 .zip(sa.iter())
                 .map(|(p, a)| {
@@ -7218,6 +7347,38 @@ fn core_metal_budget_masks() {
         assert_eq!(test(17, 17, 1, false, &[]), 17 * 17 - 11 * 11);
         assert_eq!(test(17, 17, 1, true, &[]), 17 * 17 - 11 * 11 + 16);
         assert_eq!(test(5, 2, 1, false, &[]), 10);
+        // Mark a planar interior from the 16 surrounding probes.
+        // A very bright centre changes its neighbours' decisions but
+        // does not change its own tag. On pass two only the tag is read.
+        for floor in [4, 8] {
+            let w = 11usize;
+            let n = w * w;
+            let mut mask = AdaptiveGpu::new(g, n, true).unwrap();
+            mask.neighbor = true;
+            mask.flat_end = floor;
+            let mut colors = vec![[0f32; 4]; n];
+            for (i, v) in colors.iter_mut().enumerate() {
+                v[0] = (i % 3) as f32 * 0.2;
+            }
+            colors[n / 2][0] = 50.;
+            let c = buf_with(&g.dev, &colors).unwrap();
+            mask.half_sum = buf_with(&g.dev, &vec![[0f32; 4]; n]).unwrap();
+            for step in [1, 4, 8] {
+                let params = Params {
+                    width: w as u32,
+                    height: w as u32,
+                    guide_mode: 0x1800,
+                    adaptive_threshold: 0.4,
+                    sample_start: step - 1,
+                    sample_count: 1,
+                    ..Default::default()
+                };
+                let aux = buf_with(&g.dev, &vec![[0f32, 0., 0., step as f32]; n]).unwrap();
+                crate::metal_still::run(true, 0, |a| mask.check(g, &params, &c, &aux, &aux, a)).unwrap();
+                let tag = unsafe { mask.active.contents().as_ptr().cast::<u32>().add(n / 2).read() };
+                assert_eq!(tag, if step < floor { 2 } else { 0 });
+            }
+        }
         // A bright centre alone must not promote itself to the second
         // prefix in a sparse glass interior. A mixed primary hit must.
         let w = 9;

@@ -906,7 +906,8 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
     c.curve = nullptr;
     float4 entry_row=0.f;
     uint offset = m.flags >> 2;
-    if (FC_FIXED_LOBES && !FC_HAS_TEXTURE && offset && rough_in == m.base.w && blur == 0.f)
+    if (FC_FIXED_LOBES && !FC_HAS_TEXTURE && offset && rough_in == m.base.w && blur == 0.f &&
+        (m.p1.x == 0.f || (metal == 1.f && all(base == m.base.xyz))))
         c.curve = (&m) + offset;
 #endif
 #if NB_RECIPROCAL
@@ -965,6 +966,10 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         Lobe l; l.kind = K_METAL; l.n = sn; l.alpha = max(alpha0, blur); l.eta = 1.0f; l.tint = cb;
         l.weight = mw * em; l.sw = avg3(mw) * avg3(alb);
         push_lobe(c, l, mw * alb, alpha0, want_aov, aov);
+#if NB_CURVES && NB_MATERIALS
+        // No remaining substrate, even if the conductor is covered.
+        if (FC_FIXED_LOBES && metallic == 1.f) return c;
+#endif
         w *= (1.0f - metallic);
     }
 
@@ -1162,6 +1167,14 @@ inline float3 conductor_gain(device const float *tab, thread const Lobe &l, floa
     return gain;
 }
 
+#if NB_CURVES && NB_MATERIALS
+inline float3 metal_direction(device const MatG *curve, float mu) {
+    float x=sqrt(saturate(mu))*float(TAB_RES-1);
+    uint i=min(uint(x),TAB_RES-1);
+    return mix(curve[i].base.xyz,curve[i].p1.xyz,x-float(i));
+}
+#endif
+
 inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, float3 wi, float3 wo, bool trans) {
     float4 r = eval_lobe(l, wi, wo, trans);
     float2 loss = residual_energy(c.tab, l, max(dot(l.n, wi), 0.f));
@@ -1171,6 +1184,11 @@ inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, fl
     if (l.kind == K_METAL) {
         if (!trans && mu > 0.f && l.alpha > 1.e-4f) {
             r.w += p * mu * INV_PI_F;
+#if NB_CURVES && NB_MATERIALS
+            if (c.curve) {
+                r.xyz *= metal_direction(c.curve,dot(l.n,wi)) * metal_direction(c.curve,mu);
+            } else
+#endif
             r.xyz *= conductor_gain(c.tab,l,dot(l.n,wi)) * conductor_gain(c.tab,l,mu);
         }
     } else if (trans && l.kind == K_GLASS && l.eta != 1.f) {
@@ -1367,7 +1385,11 @@ inline bool sample_delta_glass(float3 sn, float3 ng, float3 wi, float eta, float
 inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float3 wi, float4 u, float3 p, float4 guide, thread float3 &wo, thread float3 &f, thread float &pdf, thread uint &label) {
     if (c.n == 0 || c.sw_sum <= 0.0f) return false;
     float target = u.x * c.sw_sum;
+#if NB_CURVES && NB_MATERIALS
+    Lobe l = (FC_FIXED_LOBES && c.n==1u && c.lobes[K_METAL].sw>0.f) ? c.lobes[K_METAL] : pick_lobe(c,target);
+#else
     Lobe l = pick_lobe(c, target);
+#endif
     if (l.kind == K_METAL && l.alpha == 0.f) {
         float cosine = saturate(dot(wi, l.n));
         wo = 2.f * cosine * l.n - wi;
@@ -5225,11 +5247,13 @@ kernel void wf_resolve_refine(constant Params &P [[buffer(0)]],
 // requested opaque pilot, use the other 16 pixels at radii 1 and 3
 // instead. Never test the radiance of the pixel being allocated. Sharp
 // changes in normals, albedo or light and the film edges retain work.
-inline bool still_neighbors_flat(uint i, uint w, uint h,
+inline uint still_neighbors_flat(uint i, uint w, uint h, bool planes,
                                  device const float4 *sum, device const float4 *aov,
                                  device const float4 *normals) {
     uint x=i%w, y=i/w;
-    if(x<3u || y<3u || x+3u>=w || y+3u>=h) return false;
+    if(x<3u || y<3u || x+3u>=w || y+3u>=h) return 0u;
+    float sum_peak=0.f, peak=0.f;
+    bool quiet=true;
     float3 n=normals[i-1u].xyz, a=aov[i-1u].xyz, c=sum[i-1u].xyz;
     for(int r=1; r<=3; r+=2) {
         for(int dy=-r; dy<=r; dy+=r) {
@@ -5238,12 +5262,19 @@ inline bool still_neighbors_flat(uint i, uint w, uint h,
                 uint j=uint(int(y)+dy)*w+uint(int(x)+dx);
                 float3 u=aov[j].xyz, v=sum[j].xyz;
                 if(!all(abs(n-normals[j].xyz)<=0.045f) ||
-                   !all(abs(a-u)<=0.02f+0.03f*max(abs(a),abs(u))) ||
-                   !all(abs(c-v)<=0.001f+0.05f*max(abs(c),abs(v)))) return false;
+                   !all(abs(a-u)<=0.02f+0.03f*max(abs(a),abs(u)))) return 0u;
+                quiet=quiet && all(abs(c-v)<=0.001f+0.05f*max(abs(c),abs(v)));
+                if(!planes && !quiet) return 0u;
+                float brightness=maxc(v);
+                sum_peak+=brightness;
+                peak=max(peak,brightness);
             }
         }
     }
-    return true;
+    if(quiet || (planes && peak<0.027f && sum_peak<16.f*0.0045f)) return 1u;
+    // Tag a bounded, uniform receiver once. Do not revisit the centre
+    // sample's brightness when enforcing its prefix at four or eight.
+    return planes && peak<4.f && sum_peak<16.f ? 2u:0u;
 }
 
 // Cycles shared adaptive criterion: half-buffer error and 3x3 neighbour check.
@@ -5255,7 +5286,8 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
     if(i>=P.width*P.height)return;
     if(!active[i]){own[i]=1u;return;}
     if(P.sample_start+P.sample_count==1u && (atomic_load_explicit(&limits[3],memory_order_relaxed)&32u)) {
-        own[i]=still_neighbors_flat(i,P.width,P.height,sum,aov,normals) ? 1u:0u;
+        bool planes=(atomic_load_explicit(&limits[3],memory_order_relaxed)>>8)!=0u;
+        own[i]=still_neighbors_flat(i,P.width,P.height,planes,sum,aov,normals);
         return;
     }
     float n=max(aov[i].w,1.f);
@@ -5426,7 +5458,9 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
         own[i]=detail ? 0u : weak;
         return;
     }
-    float threshold=P.adaptive_threshold;
+    // Active tag 2 belongs only to the opaque plane allocator. Its
+    // split test can still retain an adjacent edge via ordinary dilation.
+    float threshold=active[i]==2u ? 0.70f : P.adaptive_threshold;
     if ((P.guide_mode & 0x2000u) && n >= 128.f && half_sum[i].w == n) {
         // Reject mixed-material footprints, very dark receivers and large
         // relative second moments. Neighbour dilation still follows.
@@ -5454,17 +5488,22 @@ kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *
         }
         // The pilot already tested two rings. Dilating again would leak the
         // centre pixel back into its own stop decision via a neighbour.
-        if(P.sample_start+P.sample_count==48u && (P.guide_mode&0xc080u)==0x8080u &&
+        uint options=atomic_load_explicit(&count[3],memory_order_relaxed);
+        bool pilot=P.sample_start+P.sample_count==1u && (options&32u);
+        if(active[i]==2u && (options>>8)!=0u && P.sample_start+P.sample_count>=(options>>8)) {
+            conv=true;
+        } else if(P.sample_start+P.sample_count==48u && (P.guide_mode&0xc080u)==0x8080u &&
            own[i]==3u && (atomic_load_explicit(&count[3],memory_order_relaxed)&128u)) {
             conv=true;
-        } else if(P.sample_start+P.sample_count==1u && (atomic_load_explicit(&count[3],memory_order_relaxed)&32u)) {
-            conv=own[i]!=0u;
+        } else if(pilot) {
+            conv=own[i]==1u;
         } else for(int y=max(0,int(gid.y)-1);y<=min(int(P.height)-1,int(gid.y)+1);++y)
             for(int x=max(0,int(gid.x)-1);x<=min(int(P.width)-1,int(gid.x)+1);++x) {
                 uint mark=own[uint(y)*P.width+uint(x)];
                 conv=conv && mark!=0u && !(protect && mark==2u);
             }
-        stay=active[i]!=0u && !conv;active[i]=stay?1u:0u;
+        stay=active[i]!=0u && !conv;
+        active[i]=stay ? (pilot && own[i]==2u ? 2u:active[i]) : 0u;
     }
     uint cnt=simd_sum(stay?1u:0u);
     uint base=0;
