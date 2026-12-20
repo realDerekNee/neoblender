@@ -2,6 +2,7 @@
 import gzip
 import hashlib
 import json
+import struct
 import sys
 import tempfile
 import unittest
@@ -10,9 +11,11 @@ from types import SimpleNamespace as NS
 
 import numpy as np
 
-from film import vectors
+from film import develop, vectors
+from material_scores import material_ids
+from motion import prepare
 from paired import archive
-from quality import check_source, compare_pairs, error_budget, mask_scores, pair, regions
+from quality import check_source, compare_pairs, error_budget, mask_scores, pair, ranking_distance, regions
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "production"))
 from layer_capture import LayerCapture, receivers
@@ -21,6 +24,51 @@ from layer_fields import pack
 
 
 class Calibration(unittest.TestCase):
+    def test_averaged_motion_is_not_depth_or_divided_by_spp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            camera = dict(position=[0, 0, 1], target=[0, 0, 0], up=[0, 1, 0])
+            row = dict(projection=[np.eye(4).tolist()]*3)
+            spec = dict(width=2, height=1, view_layer="View", film_transparent=True,
+                        layer_blocks=[row], blocks=[["A", 1]], camera=camera, triangles=1)
+            prepare(folder, spec)
+            rigid = np.fromfile(folder/"motion.bin", "<f4").reshape(3, 3, 4)
+            np.testing.assert_array_equal(rigid[0], np.eye(4)[[0, 1, 3]])
+            (folder/"scene.json").write_text(json.dumps(spec))
+            data = np.zeros((26, 1, 2, 3), "<f4")
+            data[3+16, 0, 0] = [5., 4., 9.]
+            data[3+17, 0, 0] = [-3., 2., -1.]
+            data[3+18, 0, 0] = [.5, 32., 8.]
+            data[0, 0, 1] = [1., 2., 3.]
+            data[3+21, 0, 1] = data[0, 0, 1]
+            data[3+15, 0, 1, :2] = 1.
+            with (folder/"layer.nbf").open("wb") as f:
+                f.write(struct.pack("<4s4I", b"NBF4", 2, 1, 16, 26))
+                f.write(data.tobytes())
+            images, _, report = develop(folder)
+            np.testing.assert_array_equal(images["View.Vector"][0, 0], [-3., 2., -1., .5])
+            np.testing.assert_array_equal(images["View.Vector"][0, 1], [0]*4)
+            self.assertEqual(images["View.Depth"][0, 0, 0], 5.)
+            self.assertEqual(images["View.Material Index"][0, 0, 0], 9.)
+            self.assertEqual(report["max_abs_residual_with_catcher"], 0.)
+            self.assertEqual(report["max_abs_residual"], 3.)
+
+    def test_materials_follow_split_mesh_ids_and_keep_background_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            spec = dict(width=4, height=1, identities=[{}, {"a": 1, "b": 2}],
+                        blocks=[["first", 65537], ["second", 1]],
+                        layer_blocks=[dict(ids=[1, 1, 1]), dict(ids=[1, 2, 1])])
+            (folder/"scene.json").write_text(json.dumps(spec))
+            data = np.zeros((26, 1, 4, 3), "<f4")
+            data[21, 0, :, 0] = [0, 1, 2, 3]
+            with gzip.open(folder/"layer.nbf.gz", "wb") as f:
+                f.write(struct.pack("<4s4I", b"NBF3", 4, 1, 16, 26))
+                f.write(data.tobytes())
+            names, ids = material_ids(folder)
+            self.assertEqual(names, {1: "a", 2: "b"})
+            np.testing.assert_array_equal(ids, [[0, 1, 1, 2]])
+
     def test_legacy_cycles_logs_bound_to_native_snapshot(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
@@ -60,6 +108,21 @@ class Calibration(unittest.TestCase):
             self.assertTrue(row["error_pass"])
             self.assertFalse(row["all_four_pass"])
             self.assertAlmostEqual(row["worst_gap_mse"], .0625)
+
+    def test_signed_reference_margin_including_ties(self):
+        a = np.ones((4, 3), dtype=np.float32)
+        high = [a*.75, a*1.25]
+        # H=1, halfway between the two candidates at 1.5.
+        out = ranking_distance(high, {"Neo": [a, 2*a], "Cycles": [2*a, a]})
+        self.assertEqual(out["margin_a_rel"], .5)
+        self.assertEqual(out["margin_b_rel"], -.5)
+        self.assertEqual(out["margin_a_floors"], 2.)
+        self.assertEqual(out["margin_b_floors"], -2.)
+        tied = ranking_distance(high, {"Neo": [a, 1.5*a], "Cycles": [a, .5*a]})
+        self.assertIsNone(tied["margin_a_rel"])
+        self.assertEqual(tied["margin_b_rel"], 0.)
+        same = ranking_distance([a, a], {"Neo": [a, a], "Cycles": [2*a, 2*a]})
+        self.assertIsNone(same["margin_a_floors"])
 
     def test_archive_preserves_every_byte(self):
         data = b"NBF3" + np.arange(15000, dtype="<f4").tobytes()
@@ -110,6 +173,15 @@ class Calibration(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             np.save(folder/"deform5.npy", track)
+            data[0]["first_triangle"] = 0
+            prepare(folder, dict(blocks=blocks, layer_blocks=data))
+            payload = np.fromfile(folder/"motion.bin", "<f4").reshape(3, 3, 4)
+            clip = payload @ np.array([.25, .25, .5, 0.])
+            uv = clip[:, :2]/clip[:, 2:] * [4, 1]
+            np.testing.assert_allclose(uv, [[0., 0.], [-1., 0.], [0., .25]])
+            data[0]["first_triangle"] = 7
+            with self.assertRaises(ValueError):
+                prepare(folder, dict(blocks=blocks, layer_blocks=data))
             result = vectors(pos, obj, blocks, data, folder)
             np.testing.assert_allclose(result[0, 0], [-1, 0, 0, -.25])
             self.assertEqual(np.count_nonzero(result), 2)

@@ -121,6 +121,7 @@ def discard_geometry(d):
     """Release only derived geometry and unlit textures after film verification."""
     for pattern in (
         "geometry.bin",
+        "motion.bin",
         "instances.bin",
         "attr*.rgba",
         "overlay.bin",
@@ -137,6 +138,10 @@ def discard_geometry(d):
 
 def render(folder, spp, seed):
     spec = json.loads((folder / "scene.json").read_text())
+    if any("projection" in row for row in spec["layer_blocks"]):
+        import motion
+
+        motion.prepare(folder, spec)
     if adapt_legacy_scattering(spec):
         (folder / "scene.json").write_text(json.dumps(spec, indent=2))
     if spec["tiles"]:

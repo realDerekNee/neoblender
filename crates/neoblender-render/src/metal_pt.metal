@@ -2991,7 +2991,7 @@ struct PathState {
     uint first_lobe, receiver_mask;
     float matte_survival;
     uint volume_crossings;
-    bool camera_ray, terminate_next, aov_open, glossy_ray, catcher;
+    bool camera_ray, terminate_next, aov_open, glossy_ray, catcher, film_data_written;
 };
 
 inline void path_init(thread PathState &st, float3 o, float3 d) {
@@ -3003,6 +3003,7 @@ inline void path_init(thread PathState &st, float3 o, float3 d) {
 #endif
     st.receiver=0.f;
     st.catcher=false;
+    st.film_data_written=false;
     st.matte_survival=0.f;
     st.volume_crossings=0u;
     st.first_lobe=L_DIFFUSE;
@@ -3033,7 +3034,9 @@ inline bool lamp_allowed(uint mask, uint group) {
 // counterpart (a path ending at that emitter) use the same direct bin.
 inline void path_add(thread const Ctx &c, thread const PathState &st, float3 value,
                      uint primary_plane, bool next_event=false) {
-    if (!layer_film(c)) return;
+    // Catcher lighting contributes to the ratio, not the foreground
+    // lighting passes. Preserve surface data and BSDF color for both.
+    if (!layer_film(c) || st.catcher) return;
     uint i = st.camera_ray ? primary_plane :
         2u + 2u * st.first_lobe + uint(next_event || st.bounce > 1u);
     plane(c,i).xyz += value;
@@ -3082,11 +3085,43 @@ inline void film_crypto(thread const Ctx &c, float3 ids, float weight) {
     }
 }
 
-inline void film_depth(thread const Ctx &c, float4 id, float4 info, float3 p, uint obj, HitG hit) {
-    if (plane(c,16).x != 0.f) return;
-    plane(c,16).xyz=float3(dot(p-c.P->eye.xyz,c.P->fwd.xyz),info.zw);
-    plane(c,17).xyz=(uint(id.w)&16u) ? float3(float(hit.tri),hit.u,hit.v) : p;
-    plane(c,18).x=float(obj+1u);
+inline float2 film_project(thread const Ctx &c, uint row, float4 point) {
+    float2 xy=float2(dot(c.film_rows[row],point),dot(c.film_rows[row+1u],point));
+    return xy * float2(c.P->width,c.P->height) * (.5f/max(dot(c.film_rows[row+2u],point),1.e-8f));
+}
+
+// Depth and indices are first-sample data. Motion is averaged over all
+// eligible camera hits, not over misses or subsequent null intersections.
+inline void film_data(thread const Ctx &c, thread PathState &st, float4 id, float4 info,
+                      float3 p, uint obj, HitG hit, bool first, bool fiber, bool masked, float transparency) {
+    if (st.film_data_written) return;
+    float cutoff=fiber ? .5f : c.film_rows[3u+3u*obj].z;
+    if (!first && cutoff>=0.f) return;
+    float4 span=cutoff<0.f ? c.film_rows[uint(-cutoff)] : float4(cutoff,0.f,0.f,0.f);
+    if (masked ? transparency<=0.f : 1.f-transparency<span.x) return;
+    st.film_data_written=true;
+    if (first && plane(c,16).x==0.f) {
+        plane(c,16).xyz=float3(dot(p-c.P->eye.xyz,c.P->fwd.xyz),info.zw);
+        if (cutoff>=0.f && !fiber) {
+            plane(c,17).xyz=(uint(id.w)&16u) ? float3(float(hit.tri),hit.u,hit.v) : p;
+            plane(c,18).x=float(obj+1u);
+        }
+    }
+    if (span.y==0.f) return;
+    uint row=uint(span.y);
+    float4 point=float4(p,1.f);
+    if (span.w>0.f) {
+        uint tri=hit.tri-uint(span.z);
+        if (tri>=uint(span.w)) return;
+        row+=9u*tri;
+        point=float4(1.f-hit.u-hit.v,hit.u,hit.v,0.f);
+    }
+    float2 uv=film_project(c,row,point);
+    float4 v=float4(film_project(c,row+3u,point)-uv,uv-film_project(c,row+6u,point));
+    device float4 &acc=plane(c,17);
+    acc.w+=1.f;
+    acc.xyz+=(v.xyz-acc.xyz)/acc.w;
+    plane(c,18).x+=(v.w-plane(c,18).x)/acc.w;
 }
 
 inline void film_surface(thread const Ctx &c, thread const PathState &st, thread const Closure &cl,
@@ -3790,9 +3825,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             // A partially transparent holdout has a data surface even when
             // no reflected light belongs to this layer. Decide eligibility
             // before the random choice of an opaque or transparent branch.
-            if(first && (masked ? transparency>0.f :
-               1.f-transparency >= (fiber ? .5f : c.film_rows[3u+3u*tri.obj].z))) {
-                film_depth(c,identity,metadata,p,tri.obj,h);
+            if(layer_film(c) && st.camera_ray) {
+                film_data(c,st,identity,metadata,p,tri.obj,h,first,fiber,masked,transparency);
             }
             if(masked) {
                 // Preserve only the transparent closure. Integrate the
@@ -3856,8 +3890,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     return true;
                 }
             }
-        } else if(first && !masked) {
-            film_depth(c,identity,metadata,p,tri.obj,h);
+        } else if(layer_film(c) && st.camera_ray && !masked) {
+            film_data(c,st,identity,metadata,p,tri.obj,h,first,fiber,false,0.f);
         }
 
         if (masked) return false;
@@ -4219,7 +4253,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                                 float w = ls.mis && !direct_only ? power_heuristic(ls.pdf, fe.w) : 1.0f;
 #endif
                                 float3 add=accumulate(c, ls.group, st.L, st.tp * tr_med * fe.xyz * ls.le * (vis * w / ls.pdf), int(st.bounce), paired_nee ? .5f : 1.f);
-                                if(layer_film(c) && st.camera_ray) direct_passes(c,cl,wi,ls.dir,fe.xyz,add);
+                                if(layer_film(c) && st.camera_ray && !st.catcher) direct_passes(c,cl,wi,ls.dir,fe.xyz,add);
                                 else path_add(c,st,add,2u,true);
                             }
                         }

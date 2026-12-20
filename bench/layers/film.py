@@ -111,7 +111,7 @@ def develop(folder):
     with (gzip.open(folder / "layer.nbf.gz", "rb") if archived else source.open("rb")) as f:
         magic, w, h, spp, count = struct.unpack("<4s4I", f.read(20))
         depth = spec.get("crypto_depth", 0)
-        base = {b"NBF2": 21, b"NBF3": 23}.get(magic)
+        base = {b"NBF2": 21, b"NBF3": 23, b"NBF4": 23}.get(magic)
         if not base or (w, h, count) != (
             spec["width"],
             spec["height"],
@@ -179,7 +179,11 @@ def develop(folder):
     }
     if spec.get("ao_distance", 0) > 0:
         passes["Ambient Occlusion"] = np.repeat(p[15, ..., 2:3], 3, axis=2)
-    if any("projection" in row for row in spec["layer_blocks"]):
+    if magic == b"NBF4":
+        if not any("projection" in row for row in spec["layer_blocks"]):
+            raise ValueError("motion film without projection metadata")
+        passes["Vector"] = np.concatenate((p[17], p[18, ..., :1]), axis=2)
+    elif any("projection" in row for row in spec["layer_blocks"]):
         passes["Vector"] = vectors(p[17], p[18, ..., 0], spec["blocks"], spec["layer_blocks"], folder)
     for k, kind in enumerate(["Diffuse", "Glossy", "Transmission"]):
         color = p[10 + k]
@@ -216,6 +220,11 @@ def develop(folder):
         "crypto_overflow": float(p[19, ..., 2].sum()),
         "catcher_baseline": "isolated" if "catcher_seed" in spec else "direct" if np.any(catcher) else None,
     }
+    if base == 23 and np.any(catcher):
+        # Legacy films also wrote catcher lighting into the regular
+        # bins. Retain both diagnostics instead of hiding either case.
+        report["max_abs_residual_with_catcher"] = float(np.abs(raw - summed - p[21]).max())
+        report["max_abs_remodulated_with_catcher"] = float(np.abs(raw - reconstructed - p[21]).max())
     return result, meta, report
 
 

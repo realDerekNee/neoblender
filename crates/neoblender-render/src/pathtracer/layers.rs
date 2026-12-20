@@ -15,6 +15,8 @@ pub struct LayerObject {
     pub excluded_lights: u32,
     pub excluded_shadows: u32,
     pub deformation: bool,
+    /// Offset in motion, first triangle and triangle count. Zero count means a rigid transform.
+    pub projection: Option<[u32; 3]>,
 }
 
 /// Optional film features. A zero distance disables the AO visibility ray.
@@ -27,6 +29,8 @@ pub struct LayerSettings {
     pub min_transparent_bounces: Option<u32>,
     /// Alpha cutoff used by first-sample depth, index and vector passes.
     pub pass_alpha_threshold: Option<f32>,
+    /// Three x,y,w projections (current, previous, next) per rigid block or deforming triangle.
+    pub motion: Vec<[[f32; 4]; 9]>,
     pub ao_distance: f32,
     /// Additional homogeneous medium events after the first sampled point.
     pub volume_bounces: u32,
@@ -141,6 +145,41 @@ impl crate::lightmix::GroupPlan {
                 rows.extend(f.strength.chunks_exact(4).map(|v| [v[0], v[1], v[2], v[3]]));
             }
         }
+        if !settings.motion.is_empty() {
+            // Keep the object stride unchanged. A negative cutoff links to
+            // the original cutoff and the object's projection span.
+            let base = rows.len() + objects.len();
+            if base + settings.motion.len() * 9 > 1 << 24 {
+                return Err("motion table outside exact film index range".into());
+            }
+            for (i, object) in objects.iter().enumerate() {
+                let mut header = [threshold, 0., 0., 0.];
+                if let Some([offset, first, count]) = object.projection {
+                    if offset as usize + count.max(1) as usize > settings.motion.len()
+                        || first as usize + count as usize > 1 << 24
+                        || (count > 0) != object.deformation
+                    {
+                        return Err("invalid motion span".into());
+                    }
+                    header = [
+                        threshold,
+                        (base + offset as usize * 9) as f32,
+                        first as f32,
+                        count as f32,
+                    ];
+                }
+                rows[3 + i * 3][2] = -(rows.len() as f32);
+                rows.push(header);
+            }
+            for m in &settings.motion {
+                if !m.iter().flatten().all(|v| v.is_finite()) {
+                    return Err("nonfinite motion projection".into());
+                }
+                rows.extend(m);
+            }
+        } else if objects.iter().any(|o| o.projection.is_some()) {
+            return Err("missing motion projections".into());
+        }
         Ok(Self {
             names: vec![String::new(); BASE_PLANES + 3 * crypto_depth],
             indices: links.iter().map(|&bit| bit + 2).collect(),
@@ -239,6 +278,29 @@ impl PreparedMetalStill<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn motion_link_preserves_cutoff_and_checks_spans() {
+        let mut o = LayerObject {
+            deformation: true,
+            projection: Some([0, 12, 2]),
+            ..Default::default()
+        };
+        let mut s = LayerSettings {
+            motion: vec![[[0.; 4]; 9]; 2],
+            pass_alpha_threshold: Some(0.25),
+            ..Default::default()
+        };
+        let plan = crate::lightmix::GroupPlan::film(&[o], &[], &s).unwrap();
+        assert_eq!(plan.film_rows[3][2], -4.);
+        assert_eq!(plan.film_rows[4], [0.25, 5., 12., 2.]);
+        assert_eq!(plan.film_rows.len(), 23);
+        o.projection = Some([1, 12, 2]);
+        assert!(crate::lightmix::GroupPlan::film(&[o], &[], &s).is_err());
+        o.projection = Some([0, 12, 2]);
+        s.motion[0][8][3] = f32::NAN;
+        assert!(crate::lightmix::GroupPlan::film(&[o], &[], &s).is_err());
+    }
+
     #[test]
     fn emission_fields_reject_incompatible_grids() {
         let o = LayerObject {

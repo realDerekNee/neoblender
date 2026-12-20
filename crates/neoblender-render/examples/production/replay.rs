@@ -70,8 +70,23 @@ pub fn layer(
     let data = spec["layer_blocks"].as_array().unwrap();
     assert_eq!(data.len(), blocks.len());
     let mut offsets = vec![0u32];
+    let mut motion_count = 0u32;
+    let mut triangles = 0u32;
     for (block, row) in blocks.iter().zip(data) {
         let flags = row["flags"].as_u64().unwrap();
+        let size = u32::try_from(block[1].as_u64().unwrap()).unwrap();
+        let projection = row.get("projection").map(|_| {
+            let count = if row["deform"].is_u64() {
+                assert_eq!(row["first_triangle"].as_u64(), Some(u64::from(triangles)));
+                size
+            } else {
+                0
+            };
+            let span = [motion_count, if count > 0 { triangles } else { 0 }, count];
+            motion_count = motion_count.checked_add(count.max(1)).unwrap();
+            span
+        });
+        triangles = triangles.checked_add(size).unwrap();
         let object = LayerObject {
             ids: serde_json::from_value(row["ids"].clone()).unwrap(),
             indices: serde_json::from_value(row["indices"].clone()).unwrap(),
@@ -82,10 +97,28 @@ pub fn layer(
             excluded_lights: serde_json::from_value(row["deny"].clone()).unwrap(),
             excluded_shadows: row["skip_shadow"].as_u64().unwrap_or(0).try_into().unwrap(),
             deformation: row["deform"].is_u64(),
+            projection,
         };
         let count = block[1].as_u64().unwrap().div_ceil(65536);
         objects.extend(std::iter::repeat_n(object, count as usize));
         offsets.push(objects.len() as u32);
+    }
+    let mut motion = Vec::new();
+    if motion_count > 0 {
+        assert!(motion_count <= (1 << 24) / 9, "motion table too large");
+        let file = fs::File::open(out.join("motion.bin")).unwrap();
+        assert_eq!(file.metadata().unwrap().len(), u64::from(motion_count) * 144);
+        let mut reader = BufReader::new(file);
+        motion.reserve(motion_count as usize);
+        for _ in 0..motion_count {
+            let mut bytes = [0; 144];
+            reader.read_exact(&mut bytes).unwrap();
+            let mut span = [[0.; 4]; 9];
+            for (v, chunk) in span.iter_mut().flatten().zip(bytes.chunks_exact(4)) {
+                *v = f32::from_le_bytes(chunk.try_into().unwrap());
+            }
+            motion.push(span);
+        }
     }
     let links: Vec<u32> = serde_json::from_value(spec["link_bits"].clone()).unwrap();
     let mut emissive_fields = Vec::new();
@@ -147,6 +180,7 @@ pub fn layer(
                 transparent_bounces: spec["transparent_bounces"].as_u64().map(|n| n.try_into().unwrap()),
                 min_transparent_bounces: spec["min_transparent_bounces"].as_u64().map(|n| n.try_into().unwrap()),
                 pass_alpha_threshold: spec["pass_alpha_threshold"].as_f64().map(|x| x as f32),
+                motion,
                 volume_bounces: spec["volume_bounces"].as_u64().unwrap_or(0).min(8) as u32,
                 emissive_fields,
                 assets,
@@ -157,7 +191,7 @@ pub fn layer(
         .unwrap();
     let tmp = out.join("layer.part");
     let mut f = BufWriter::new(fs::File::create(&tmp).unwrap());
-    f.write_all(b"NBF3").unwrap();
+    f.write_all(if motion_count > 0 { b"NBF4" } else { b"NBF3" }).unwrap();
     for v in [opts.width, opts.height, opts.samples, film.passes.len() as u32 + 3] {
         f.write_all(&v.to_le_bytes()).unwrap();
     }
