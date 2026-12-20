@@ -3666,7 +3666,7 @@ fn trace_path<const SPLIT: bool>(
                     if bounce > 1 && volume::roulette_depth(prev_alpha, bounce, n_transp) {
                         if let Some(b) = medium {
                             let sample = !terminate_next && n_vol < ctx.volume_bounces && bounce < ctx.max_bounce;
-                            c_lt = volume::forward_emitter(b, o, d, t, tp, c_lt, sigma_t, sample);
+                            c_lt = volume::forward_emitter_with_limit(ctx.transport.indirect, b, o, d, t, tp, c_lt, sigma_t, sample);
                         }
                     }
                     #[cfg(test)]

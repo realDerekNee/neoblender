@@ -3082,8 +3082,8 @@ __attribute__((noinline)) float3 forward_emitter(thread const Ctx &ctx, float3 o
         lamp=forward_step(tp,mass,tr,1.f,maxc(sigma)>0.f,flight,seg.y<end);
     }
     // The shared accumulator and both forward-hit kernels use one preset.
-    if (NB_UNCLAMPED) return c * lamp;
-    return c*(lamp*min(1.f,CLAMP_INDIRECT*mass/max(dot(abs(c),float3(1.f)),1e-30f)));
+    if (NB_UNCLAMPED || ctx.P->transport.indirect <= 0.f) return c * lamp;
+    return c*(lamp*min(1.f,ctx.P->transport.indirect*mass/max(dot(abs(c),float3(1.f)),1e-30f)));
 }
 
 // Combine the continuation decisions at invisible interfaces. Only the
