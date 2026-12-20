@@ -5,7 +5,7 @@ import csv
 from pathlib import Path
 
 from cohort import group
-from paired import HERE, digest
+from paired import HERE, digest, np
 from product import selection
 from repeat import read
 from review2 import write
@@ -26,8 +26,11 @@ def validate_control(path, probe):
             frame = name+".f32"
             counts["frames"] += 1
             for folder, key in ((probe,"neo"),("", "cycles")):
-                if (primary/folder/frame).read_bytes() != (off/folder/frame).read_bytes():
+                a,b = (primary/folder/frame).read_bytes(),(off/folder/frame).read_bytes()
+                if a != b:
                     counts[key] += 1
+                    peak = float(np.max(np.abs(np.frombuffer(a,"<f4")-np.frombuffer(b,"<f4"))))
+                    counts[key+"_max"] = max(counts[key+"_max"],peak)
     return counts
 
 
@@ -68,7 +71,11 @@ def main(source, root, out, probe, previous=None, screen=False):
     rows=list(decisions(low,high))
     if not rows or (high and check!=version):
         raise ValueError("different screen and follow-up kernels")
-    controls.update(validate_control(p/"retry",probe))
+    for key,value in validate_control(p/"retry",probe).items():
+        if key.endswith("_max"):
+            controls[key] = max(controls[key],value)
+        else:
+            controls[key] += value
     groups=list(breakdown(rows))
     print("two-stage",groups[0],controls,flush=True)
     write(out/"product.csv",rows)
@@ -106,9 +113,19 @@ def main(source, root, out, probe, previous=None, screen=False):
         f'渲染代码 `{revision[:8]}`。产品档不注入 NB 开关，直接和间接钳位均为 0，光泽过滤 0，光泽上限 8。两端均关闭自适应与降噪，按原始线性 RGB 判定。主样本沿用上一批无放回抽样和两种子。物理参考档和方向性材质诊断都单独统计。',
         "",
         f'相同 Cycles 参数独立执行两次，Neo 对照进程显式设置 `NB_PHYSICS_UNCLAMPED=1`。共比对 {controls["frames"]:,} 对种子及快门子帧，与对照逐字节不同的文件数为 Neo {controls["neo"]}、Cycles {controls["cycles"]}。'
+        f'最大单通道绝对差分别为 {controls["neo_max"]:.4g}、{controls["cycles_max"]:.4g}，全批最高钳位损失差 {max(float(r["clip_gap_pp"] or 0) for r in rows):.4g} 个百分点。'
         '每个有效场景均要求均值偏差不超过 2%，空间 NRMSE 不超过 6%，钳位损失差不超过 1 个百分点。未过且空间误差大于两端种子半差合成值 1.6 倍的有效场景优先排查。',
         "",
         f'探针 SHA-256 为 `{binary}`。']
+    strong=[r for r in residuals if r["final"]=="strong"]
+    if strong:
+        lines.extend(["","## 明显偏差的前十个场景","",
+                      "按空间误差排序，均为每种子 1,024 样本。负号表示 Neo 的均值偏低。","",
+                      "| 场景 | 主材质 | 粗糙度 | 灯 | 均值偏差 | 空间 NRMSE |",
+                      "|---|---|---:|---|---:|---:|"])
+        for r in strong[:10]:
+            lines.append(f'| {r["case"]} | {r["node"]} | {r["roughness"]} | {r["lights"]} | '
+                         f'{float(r["delta_pct"]):+.2f}% | {float(r["nrmse_pct"]):.2f}% |')
     if previous:
         diff=list(differences(rows,previous))
         write(out/"change.csv",diff)
@@ -117,6 +134,16 @@ def main(source, root, out, probe, previous=None, screen=False):
         old=sum(r["r5"]=="pass" for r in diff)
         lines += ["","## 相同场景在两套默认设置下的结果","",
                   f'已修复单位偏差的 R5 通过 {old} 景，R6 通过 {summary["final_pass"]} 景。新增通过 {gains}，失去 {losses}。两版各自与同设置的 Cycles 比较，参考图、材质模型和路径预算同时变化，不能把差值归给单个补丁。[同场景对照](change.csv)']
+        by_node=[]
+        for node in sorted({r["node"] for r in diff}):
+            sample=[r for r in diff if r["node"]==node]
+            by_node.append(dict(node=node,n=len(sample),
+                           old_pass=sum(r["r5"]=="pass" for r in sample),
+                           new_pass=sum(r["r6"]=="pass" for r in sample),
+                           gained=sum(r["r5"]!="pass" and r["r6"]=="pass" for r in sample),
+                           lost=sum(r["r5"]=="pass" and r["r6"]!="pass" for r in sample)))
+        write(out/"change-nodes.csv",by_node)
+        lines.extend(["","[各主材质得失](change-nodes.csv)"])
     (out/"REPORT.md").write_text("\n".join(lines)+"\n")
 
 
