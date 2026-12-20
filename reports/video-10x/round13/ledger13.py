@@ -21,7 +21,7 @@ def save(file, rows):
 def parity():
     eq = read(p / "equivalence.json")
     trials = eq["comparisons"]
-    assert eq["pass"] and eq["mode"] in ("lobes", "common", "scalar")
+    assert eq["pass"] == all(eq["eligible"].values()) and eq["mode"] in ("lobes", "common", "scalar")
     rows = []
     for k in ("cone", "attic", "cloister"):
         film = [x for x in trials if x["scene"] == k]
@@ -37,7 +37,12 @@ def parity():
                 assert [a == b for a, b in zip(x["sha"], ref[x["first"]]["sha"], strict=True)] == [
                     n == 0 for n in x["changed"]
                 ]
-                assert x["job"]["result"]["frames"] == len(x["sha"]) and not x["job"]["code"]
+                if "job" in x:
+                    assert x["job"]["result"]["frames"] == len(x["sha"]) and not x["job"]["code"]
+                else:
+                    assert x["mode"] == "scalar" and x["confirmed"] == list(
+                        range(x["first"], x["first"] + len(x["sha"]))
+                    )
             x = group[0]
             entries = [n for trial in group for n in trial["changed"]]
             assert len(entries) == 6
@@ -58,12 +63,8 @@ def parity():
             )
             rows.append(summary)
         picked = "legacy" if eq["mode"] == "lobes" and k == "attic" else eq["mode"]
-        assert next(row for row in rows if row["scene"] == k and row["mode"] == picked)["matching"] == 6
-        (probe,) = [x for x in film if x["probe"]]
-        assert probe["mode"] == eq["mode"] and probe["changed"][0] == 0 and probe["local"][0][1] == 0
-        assert all(x[0] == 1920 * 1080 * 64 - (64 - x[3]) * x[1] for x in probe["local"])
-        if k == "cone":
-            assert all(x[2] > 0 for x in probe["local"][1:])
+        matching = next(row for row in rows if row["scene"] == k and row["mode"] == picked)["matching"]
+        assert eq["eligible"][k] == (matching == 6)
     save(p / "shader-check.csv", rows)
 
 

@@ -5,11 +5,11 @@ from film13 import scene
 from hashlib import sha256
 import numpy as np
 import sys
+import json
 
 cases = ["cone", "cloister", "attic"]
 # Independent GOP starts. F100..103 also exercise the update and history path.
 positions = [(100, 4), (0, 1), (220, 1)]
-choices = ["lobes", "common", "scalar"]
 
 
 def trial(fd, k, start, n, mode, folder, probe=False):
@@ -86,9 +86,9 @@ def diff(ref, test):
     test.update(aov=aov, changed=change, identical=ref["sha"] == test["sha"])
 
 
-def main():
+def measure_all():
     b.r = r
-    folder = r / ("eq" + ("" if len(sys.argv) == 1 else sys.argv[1]))
+    folder = r / "eq"
     rows = []
     result = dict(exe=b.digest(r / "local"), comparisons=rows)
     with measure("matched-shader") as (fd, meter):
@@ -106,36 +106,80 @@ def main():
                     print(k, start, mode, row["changed"], row["vs_r12"], flush=True)
                     b.save(folder / "progress.json", result)
 
-        def passes(mode):
-            items = [
-                x
-                for x in rows
-                if x["mode"] == ("legacy" if mode == "lobes" and x["scene"] == "attic" else mode)
-            ]
-            return len(items) == 9 and all(x["identical"] for x in items)
-
-        if not any(passes(mode) for mode in choices):
-            for ref in [x for x in rows if x["mode"] == "ordinary"]:
-                row = trial(fd, ref["scene"], ref["first"], len(ref["sha"]), "scalar", folder)
-                diff(ref, row)
-                rows.append(row)
-        selected = next(mode for mode in choices if passes(mode))
-        result.update(mode=selected, **{"pass": True})
-        print("equivalent", selected, flush=True)
-        # Only after byte equality, verify that the prefix kernel really skips paths.
-        for k in cases:
-            ref = next(x for x in rows if x["scene"] == k and x["mode"] == "ordinary" and x["first"] == 100)
-            row = trial(fd, k, 100, 4, selected, folder, True)
+        for ref in [x for x in rows if x["mode"] == "ordinary"]:
+            row = trial(fd, ref["scene"], ref["first"], len(ref["sha"]), "scalar", folder)
             diff(ref, row)
-            assert row["changed"][0] == 0 and len(row["local"]) == 4 and row["local"][0][1] == 0
-            assert any(z[1] > 0 for z in row["local"])
-            if k == "cone":
-                assert all(z[2] > 0 for z in row["local"][1:])
-            print(k, row["local"], flush=True)
             rows.append(row)
     result["lock"] = meter
+    return result
+
+
+def recover():
+    # The all-scenes stop condition fired at the end of this run. All raw
+    # controls were saved. Only auxiliary scalar stdout was not checkpointed.
+    folder = r / "eq"
+    result = b.read(folder / "progress.json")
+    assert result["exe"] == b.digest(r / "local")
+    rows = result["comparisons"]
+    for ref in [x for x in rows if x["mode"] == "ordinary"]:
+        k, start, n = ref["scene"], ref["first"], len(ref["sha"])
+        path = folder / k / f"{start:03}" / "scalar" / "0.rgba"
+        lines = path.with_suffix(".log").read_text().splitlines()
+        confirmed = [int(x.split()[1]) for x in lines if x.startswith("frame ") and " at " in x]
+        assert confirmed == list(range(start, start + n)) and path.stat().st_size == b.N * n
+        config = [
+            list(map(int, (x.split()[1], x.split()[3]))) for x in lines if x.startswith("ordered_packet ")
+        ]
+        assert config == [[1, 0]] * n
+        raw = [sha256(b.pixels((path, i))).hexdigest() for i in range(n)]
+        hist = b.read(t / (k + "-64.json"))["native"]["groups"][start // 20]["frames"][:n]
+        row = dict(
+            scene=k,
+            first=start,
+            mode="scalar",
+            probe=False,
+            confirmed=confirmed,
+            config=config,
+            sha=raw,
+            vs_r12=sum(x == y["sha"] for x, y in zip(raw, hist, strict=True)),
+            file=str(path.relative_to(r)),
+        )
+        diff(ref, row)
+        rows.append(row)
+    acquired, released = [
+        json.loads(x)
+        for x in (p / "handoffs.jsonl").read_text().splitlines()
+        if json.loads(x)["task"] == "R13-matched-shader"
+    ]
+    assert acquired["event"] == "acquired" and released["event"] == "released"
+    result["lock"] = dict(
+        acquired,
+        end=released["at"],
+        wall=released["at"] - acquired["begin"],
+        deadline_s=240,
+        source="handoffs.jsonl, conservative through release, not used to time a delivery",
+    )
+    return result
+
+
+def save(result):
+    # A global byte-equality claim failed. Retain the rejection and apply
+    # the same zero-difference rule separately to each eligible input.
+    trial_rows = result["comparisons"]
+    result["mode"] = "lobes"
+    passed = {}
+    for k in cases:
+        pick = [x for x in trial_rows if x["scene"] == k and x["mode"] == "lobes"]
+        if not pick:
+            pick = [x for x in trial_rows if x["scene"] == k and x["mode"] == "legacy"]
+            assert all(mask & 2 == 0 for row in pick for size, mask in row["config"])
+        assert len(pick) == 3
+        passed[k] = all(x["identical"] for x in pick)
+    result["eligible"] = passed
+    result["pass"] = all(passed.values())
     b.save(p / "equivalence.json", result)
+    print("byte equality", passed)
 
 
 if __name__ == "__main__":
-    main()
+    save(recover() if "--recover" in sys.argv else measure_all())

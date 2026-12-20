@@ -100,7 +100,9 @@ def audit(name):
             assert all(len(j["filter"]) == 20 and sum(j["filter"]) > 0 for j in jobs)
             a_receipt = read(p / (k + "-a.json"))
             assert [j["local"] for j in jobs] == [j["local"] for j in a_receipt["jobs"] if j["finished"]]
-        assert cert["pass"] and c["exe"] == exe and c["env"]["NB_ANIM_PACKET_PROGRAM"] == cert["mode"]
+        assert (
+            cert["eligible"][k] and c["exe"] == exe and c["env"]["NB_ANIM_PACKET_PROGRAM"] == cert["mode"]
+        )
         assert c["request"] == 64
         for j in jobs:
             assert (

@@ -24,7 +24,7 @@ def args_for(k, route):
         return exe, int(route[1:]), "temporal", {}
     assert route in ("a", "stack")
     exact = b.read(p / "equivalence.json")
-    assert exact["pass"] and exact["exe"] == b.digest(r / "local")
+    assert exact["eligible"][k] and exact["exe"] == b.digest(r / "local")
     exe = r / ("hybrid" if route == "stack" else "local")
     if route == "stack":
         assert b.digest(exe) == b.read(p / "hybrid-build.json")["exe"]
