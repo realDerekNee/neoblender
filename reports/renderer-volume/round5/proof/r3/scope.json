@@ -1,0 +1,17 @@
+{
+  "binary": "probe-0-f0ec8a3a704e",
+  "ref": "f0ec8a3a704ed6bafe2171e7f7dd88a29e54de80",
+  "revision": "f0ec8a3a704ed6bafe2171e7f7dd88a29e54de80",
+  "profiles": [
+    "physics"
+  ],
+  "dark": false,
+  "dark_denoiser": "oidn-quality-metal",
+  "mirror": false,
+  "adapter": "native",
+  "probe_sha256": "7b09b542ca8797e0902806212c2cd004ea6eba07b8f1c28c9122b907bcc46d2c",
+  "audit_commit": "90dd5dd",
+  "completed": [
+    "physics"
+  ]
+}
