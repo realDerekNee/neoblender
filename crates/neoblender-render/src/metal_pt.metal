@@ -2931,7 +2931,15 @@ inline bool curve_hit(thread const Accels &A, thread const Ctx &c, float3 o, flo
     return false;
 }
 
-inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, float3 so, float3 d, float tmax, uint skip_tri, uint max_crossings) {
+// Only the opaque query moves its origin. Aim it back at the sampled
+// triangle, or an offset larger than the end margin can put the emitter
+// inside its own shadow segment. Keep p and d for transparency, MIS and BSDF.
+constant uint SHADOW_MESH = 1u << 31;
+constant float SHADOW_END = 1.f - 1.e-4f;
+
+inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, float3 so, float3 d, float light_dist,
+                       uint skip_tri, uint max_crossings, bool mesh_sample = false) {
+    float tmax = isfinite(light_dist) ? light_dist * SHADOW_END : INFINITY;
     if (finite_sky(c) && sky_distance(c,p,d,4u)<tmax) return 0.f;
     if ((FC_PATH_FEATURES & 2u) && c.P->curves.x) {
         HitG curve;
@@ -2939,7 +2947,17 @@ inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, fl
         if (curve_hit(A, c, so, d, tmax, curve, seg)) return 0.f;
     }
     if (c.P->n_opaque > 0u) {
-        ray r(so, d, 0.0f, tmax);
+        float3 direction = d;
+        float end = tmax;
+        if (mesh_sample) {
+            float3 segment = d * light_dist + (p - so);
+            float distance = length(segment);
+            if (distance > 1.e-8f) {
+                direction = segment / distance;
+                end = distance * SHADOW_END;
+            }
+        }
+        ray r(so, direction, 0.0f, end);
         intersector<triangle_data> it;
         it.assume_geometry_type(geometry_type::triangle);
         it.force_opacity(forced_opacity::opaque);
@@ -2947,7 +2965,7 @@ inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, fl
         auto h=it.intersect(r, A.opaque);
         if (h.type == intersection_type::triangle) {
             if (!FC_SOURCE_QUERY || !c.P->precise_hit || skip_tri == 0xffffffffu || c.prim_to_tri[h.primitive_id] != skip_tri ||
-                other_face(A,c,so,d,skip_tri,tmax,true).hit) return 0.f;
+                other_face(A,c,so,direction,skip_tri,end,true).hit) return 0.f;
         }
     }
     if (!FC_HAS_TRANSPARENT || c.P->has_transparent == 0u) return 1.0f;
@@ -3922,8 +3940,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                         if (ls.pdf > 0.0f && isfinite(ls.dist) && !is_zero(ls.le) && lamp_visible_at(c,ls.emitter,st.bounce)) {
                             float3 tr_med = exp(-sigma_t * ls.dist);
                             if (maxc(tr_med) > 1e-6f) {
-                                float tmax = ls.dist * (1.0f - 1e-4f);
-                                float vis = ls.unshadowed ? 1.f : shadow_tr(accel, c, pv, pv, ls.dir, tmax, 0xffffffffu, remaining);
+                                float vis = ls.unshadowed ? 1.f : shadow_tr(accel, c, pv, pv, ls.dir, ls.dist, 0xffffffffu, remaining);
                                 if (vis > 0.0f) {
                                     float ph = hg_phase(dot(d, ls.dir), P.fog_anisotropy);
                                     if (ls.mis && st.n_vol < P.transport.volume) ph *= power_heuristic(ls.pdf, ph);
@@ -4363,10 +4380,10 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     if (!is_zero(fe.xyz)) {
                         float3 so = offset_ray(p, dot(ng, ls.dir) >= 0.0f ? ng : -ng);
                         if (fiber) so = m.color2.z > 0.f ? p : fiber_origin(center,tangent,radius,ls.dir);
-                        float tmax = isfinite(ls.dist) ? ls.dist * (1.0f - 1e-4f) : INFINITY;
                         float3 tr_med = has_vol ? fog_transmittance(sigma_t, ls.dist) : float3(1.0f);
                         if (maxc(tr_med) > 1e-6f) {
-                            float vis = ls.unshadowed ? 1.f : shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri, remaining);
+                            float vis = ls.unshadowed ? 1.f : shadow_tr(accel, c, p, so, ls.dir, ls.dist, h.tri, remaining,
+                                                                          int(ls.emitter) == P.mesh_entry && !fiber);
                             if (vis > 0.0f) {
                                 float w=1.f;
                                 if (ls.mis && !direct_only) {
@@ -5313,9 +5330,9 @@ struct WfOut {
 };
 
 struct WfShadow {
-    float4 so_tmax;  // xyz = shadow origin, w = tmax
+    float4 so_dist;  // xyz = shifted shadow origin, w = light distance before the end margin
     float4 d_pid;    // xyz = shadow dir,    w = as_type<float>(pid)
-    float4 c_bclamp; // xyz = contrib,       w = as_type<float>(bounce | transparent_bounces << 8)
+    float4 c_bclamp; // xyz = contrib,       w = as_type<float>(bounce | transparent_bounces << 8 | mesh flag)
 };
 
 constant uint WF_TG = 64u;
@@ -5828,7 +5845,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                                 if (maxc(tr_med) > 1e-6f) {
                                     float ph = hg_phase(dot(d, ls.dir), P.fog_anisotropy);
                                     if (ls.mis && n_vol < P.transport.volume) ph *= power_heuristic(ls.pdf, ph);
-                                    sh_vol.so_tmax = float4(pv, ls.dist * (1.0f - 1e-4f));
+                                    sh_vol.so_dist = float4(pv, ls.dist);
                                     sh_vol.d_pid = float4(ls.dir, as_type<float>(pid));
                                     sh_vol.c_bclamp = float4(tp * vol_w * tr_med * ls.le * (ph / ls.pdf), as_type<float>((bounce & 0xffu) | (n_transp << 8)));
                                     sh_vol_p = float4(pv, as_type<float>(0xffffffffu));
@@ -5992,10 +6009,11 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                             float3 contrib = tp * tr_med * fe.xyz * ls.le * (w / ls.pdf);
                             if (maxc(contrib) > 1e-6f) {
                                 float3 so = offset_ray(p, dot(ng, ls.dir) >= 0.0f ? ng : -ng);
-                                float tmax = isfinite(ls.dist) ? ls.dist * (1.0f - 1e-4f) : INFINITY;
-                                sh.so_tmax = float4(so, tmax);
+                                sh.so_dist = float4(so, ls.dist);
                                 sh.d_pid = float4(ls.dir, as_type<float>(pid));
-                                sh.c_bclamp = float4(contrib, as_type<float>((bounce & 0xffu) | (n_transp << 8)));
+                                // Store the mesh flag above the bounce counters.
+                                uint flags = int(ls.emitter) == P.mesh_entry ? SHADOW_MESH : 0u;
+                                sh.c_bclamp = float4(contrib, as_type<float>((bounce & 0xffu) | (n_transp << 8) | flags));
                                 sh_p = float4(p, as_type<float>(htri));
                                 emit_shadow = true;
                             }
@@ -6069,7 +6087,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
     uint sidx = sbase + soff;
     if (emit_shadow) {
         shadows[sidx] = sh;
-        if (FC_HAS_TRANSPARENT || (FC_SOURCE_QUERY && P.precise_hit)) {
+        if (FC_HAS_TRANSPARENT || (FC_SOURCE_QUERY && P.precise_hit) || (as_type<uint>(sh.c_bclamp.w) & SHADOW_MESH)) {
             shadows_p[sidx] = sh_p;
         }
         sidx += 1u;
@@ -6127,12 +6145,14 @@ kernel void wf_shadow(primitive_acceleration_structure accel [[buffer(0)]],
     Accels A;
     A.opaque = accel;
     A.transp = taccel;
-    float3 sp = FC_HAS_TRANSPARENT ? shadows_p[tid].xyz : float3(0.0f);
+    uint counts = as_type<uint>(sh.c_bclamp.w);
+    bool mesh_sample = (counts & SHADOW_MESH) != 0u;
+    float3 sp = (FC_HAS_TRANSPARENT || mesh_sample) ? shadows_p[tid].xyz : float3(0.0f);
     uint skip_tri = (FC_HAS_TRANSPARENT || (FC_SOURCE_QUERY && P.precise_hit)) ? as_type<uint>(shadows_p[tid].w) : 0xffffffffu;
     // A shadow ray inherits the transparent bounce count of its parent path.
-    uint counts = as_type<uint>(sh.c_bclamp.w);
-    float vis = shadow_tr(A, c, sp, sh.so_tmax.xyz, sh.d_pid.xyz, sh.so_tmax.w, skip_tri,
-                          P.transport.transparent - min(counts >> 8, P.transport.transparent));
+    counts &= ~SHADOW_MESH;
+    float vis = shadow_tr(A, c, sp, sh.so_dist.xyz, sh.d_pid.xyz, sh.so_dist.w, skip_tri,
+                          P.transport.transparent - min(counts >> 8, P.transport.transparent), mesh_sample);
     if (vis > 0.0f) {
         uint pid = as_type<uint>(sh.d_pid.w);
         float3 cc = sh.c_bclamp.xyz * vis;
