@@ -1,6 +1,6 @@
 # 体积候选复验
 
-已测 `explore/volume-integrated-r11` 的 [e10a2fc1](measurements/e10a2fc1c7e4/build.json)，分叉点 `895895fe`。到本次测量，新增两笔 f14ff22e、e10a2fc1 都只交报告。上游已撤掉边缘和烟带两种自适应实验。此处不为两个未交付的试验程序背书。
+已测 `explore/volume-integrated-r11` 的 [e10a2fc1](measurements/e10a2fc1c7e4/build.json)，分叉点 `895895fe`。初版 f14ff22e 做过单独门槛检查。随后在 e10a2fc1 实跑全量。正式报告 49cee2ae 又加了 6 个报告文件，[八个构建输入对象](measurements/lineage.json) 均与实测提交相同。三笔都只交报告。上游已撤掉边缘和烟带两种自适应实验。此处不为两个未交付的试验程序背书。
 
 | 实跑 | 初筛通过 | 1024 spp 重跑 | 有效通过 | 相对同树 R10 原版新增失分 |
 |---|---:|---:|---:|---:|

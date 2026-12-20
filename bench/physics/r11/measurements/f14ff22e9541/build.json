@@ -1,0 +1,23 @@
+{
+  "commit": "f14ff22e9541a7440da8f89776400e8fd28d67f2",
+  "subject": "Record the integrated base, isolated shader candidates and physical regressions [skip ci]",
+  "objects": {
+    "crates": "32d186e64249dfaed21c2ea2cfadd9b6d37647fb",
+    "Cargo.toml": "7d8e0a53ae97d9e38bfd1fb6771c7c4b2de50412",
+    "Cargo.lock": "a6aa9343de3f4d974cd9017f1310cefe2f22b057",
+    "bench/core/dial.nb": "f4b160bfe1fec80e732bfd73fad1cfb743be05a6",
+    "bench/core/panels.nb": "1fddc26c2783faf3664132dcec61c856258e154c",
+    "bench/core/precision.nb": "48903ea47644e8ab3d506914731d2a1c2cb1ea70",
+    "bench/core/precision_m.nb": "001cc28735533e6162e4d8a7b05f0f534cddb88a",
+    "bench/scenes/q02_caustics.nb": "f27652ee79e40665fd682a08285c8596f78835f4"
+  },
+  "metallib_sha256": "5df1ae394a5b36eff397a59a0150b83c727989e0800bb8b72882eff4a651b59e",
+  "metallib_bytes": 1536408,
+  "adapter": "68819a0f1c74f4f4e5d454252a253e5c5c5358ec31ccc2612be272293feed2b8",
+  "binaries": {
+    "libtests": "fdd11ddb493a0a4dd3650629d39a2a59c2b62df8309ac0f46ab2f2933e3db386",
+    "pf14ff22e95": "5a9b3621bdc48575355b33c5eba6546e415412ec2fbdf456d6065460284792d7",
+    "pf14ff22e95.sha": "089070b51f268dd2eb71277d00070da65ac4e7d34ff15efda08cd34de4fa9fd5"
+  },
+  "working_bytes": 909594624
+}

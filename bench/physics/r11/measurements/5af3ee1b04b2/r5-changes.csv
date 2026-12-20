@@ -1,0 +1,3 @@
+vs,case,node,change,before,after,old_reason,new_reason,before_spp,after_spp,before_delta_pct,after_delta_pct,before_nrmse_pct,after_nrmse_pct,before_clip_gap_pp,after_clip_gap_pp
+R10_stock,r11072,principled,gained,strong,pass,energy,ok,1024,1024,-2.537511124631464,-0.21404678552590095,3.4452829949894257,1.6688510349389913,0.007671068832482142,0.008294383474105604
+R10_stock,r2524,principled,gained,resample,pass,clamp,ok,1024,1024,0.034536291706466216,0.0651113682522686,2.0137184386543447,1.6833573544851412,1.019277820903286,0.3262056226258303

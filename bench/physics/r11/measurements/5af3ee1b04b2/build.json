@@ -1,0 +1,23 @@
+{
+  "commit": "5af3ee1b04b21e3bf04e7808090040399c672eba",
+  "subject": "R10: restore the projected small-rig light proposal for folded graphs and strand azimuths",
+  "objects": {
+    "crates": "8c3bae168e26d03c4e93182226979f96911a69d5",
+    "Cargo.toml": "7d8e0a53ae97d9e38bfd1fb6771c7c4b2de50412",
+    "Cargo.lock": "a6aa9343de3f4d974cd9017f1310cefe2f22b057",
+    "bench/core/dial.nb": "f4b160bfe1fec80e732bfd73fad1cfb743be05a6",
+    "bench/core/panels.nb": "1fddc26c2783faf3664132dcec61c856258e154c",
+    "bench/core/precision.nb": "48903ea47644e8ab3d506914731d2a1c2cb1ea70",
+    "bench/core/precision_m.nb": "001cc28735533e6162e4d8a7b05f0f534cddb88a",
+    "bench/scenes/q02_caustics.nb": "f27652ee79e40665fd682a08285c8596f78835f4"
+  },
+  "metallib_sha256": "a21102665bc5db57bb7040207957fb9771983ef1f3616769da3813564f2b770d",
+  "metallib_bytes": 1536520,
+  "adapter": "68819a0f1c74f4f4e5d454252a253e5c5c5358ec31ccc2612be272293feed2b8",
+  "binaries": {
+    "p5af3ee1b04": "0526e07c7504a3dd0ebda9d7f24f150f1fafaf2bd4fc5c1e0c6f44c4955deeb2",
+    "libtests": "b0469a3556f48f46ba7b72c33fc8eb841f3e0ef791051c4ee7a1308ed390aa8d",
+    "p5af3ee1b04.sha": "39c7516044aa9fe448a11e362692d36ebc667825f5d3e708c757a3e3eea57515"
+  },
+  "working_bytes": 990478336
+}

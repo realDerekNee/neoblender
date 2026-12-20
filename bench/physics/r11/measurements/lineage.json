@@ -1,0 +1,45 @@
+{
+  "explore/volume-integrated-r11": {
+    "tip": "49cee2aecb01b2eb86822659e0efa3f375e7fcd8",
+    "measured": "e10a2fc1c7e414528039c2b38694094d1803ddac",
+    "base": "895895fee5191e88d6af7fd9be67a061c668112a",
+    "render_inputs_match_base": true,
+    "render_inputs_match_measured": true,
+    "intervening_files": [
+      "reports/renderer-volume/integration-r11/REPORT.md",
+      "reports/renderer-volume/integration-r11/detail.csv",
+      "reports/renderer-volume/integration-r11/detail.py",
+      "reports/renderer-volume/integration-r11/plates.py",
+      "reports/renderer-volume/integration-r11/proof/linear-large.csv",
+      "reports/renderer-volume/integration-r11/variation.csv"
+    ],
+    "branch_commits": [
+      "f14ff22e9541a7440da8f89776400e8fd28d67f2 Record the integrated base, isolated shader candidates and physical regressions [skip ci]",
+      "e10a2fc1c7e414528039c2b38694094d1803ddac Verify 21 paired Studio trials and withhold both adaptive changes [skip ci]",
+      "49cee2aecb01b2eb86822659e0efa3f375e7fcd8 Document the rejection on frozen regions and check same-seed variability [skip ci]"
+    ],
+    "branch_build_and_bench_changes": []
+  },
+  "explore/renderer-integrated": {
+    "tip": "1458ecdc802da8571b0c753793793767eefe1b62",
+    "measured": "5af3ee1b04b21e3bf04e7808090040399c672eba",
+    "base": "5af3ee1b04b21e3bf04e7808090040399c672eba",
+    "render_inputs_match_base": true,
+    "render_inputs_match_measured": true,
+    "intervening_files": [
+      "bench/huge/composite.py",
+      "bench/huge/project.py",
+      "bench/integrated/release_policy.py",
+      "bench/integrated/test_release_policy.py"
+    ],
+    "branch_commits": [
+      "1458ecdc802da8571b0c753793793767eefe1b62 Use shared release feature checks and infer active compositor passes from the project [skip ci]"
+    ],
+    "branch_build_and_bench_changes": [
+      "bench/huge/composite.py",
+      "bench/huge/project.py",
+      "bench/integrated/release_policy.py",
+      "bench/integrated/test_release_policy.py"
+    ]
+  }
+}
