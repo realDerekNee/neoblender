@@ -646,3 +646,19 @@ unset. The camera and the seed use full-frame coordinates for every band.
 Avoid this setting with filters that mix adjacent pixels across a band
 boundary. Check a full-frame render against one produced in bands before
 continuing. Report any measured rounding differences.
+
+For a new comparison with the prior build, keep the three clean movies
+and their original JSON files on *each* side. Capture identical input
+scenes and flags, and keep a shared log. Run
+
+```sh
+python3 bench/video_denoise/timing_pair.py phone "$PRIOR" "$OUT" "$OUT/log.txt"
+```
+
+Each root contains trials/phone-times.csv with the fields scene, run,
+record, seconds, chosen_median, spp, binary_sha256 and sha256. Save the
+movies and logs as trials/RECORD/phone-rgb.mp4 and trials/RECORD/phone.json.
+Publish the selected pair at the root as well. The comparison checks six
+lease records, build consistency within each set, sample counts, output
+settings and file identities. It measures runtime changes only. Evaluate
+the selected movies against independent controls before claiming quality.
