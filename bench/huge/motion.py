@@ -16,7 +16,9 @@ from linear_groups import SEEDS as HIGH
 from run import BLENDER, ROOT, guarded
 
 
-def cycles(tag, steps, spp, seed, *, states=None, clip=False, defer=False):
+def cycles(
+    tag, steps, spp, seed, *, states=None, clip=False, defer=False, auto_threads=False
+):
     sweep = ",".join(f"{spp}:{seed}:1" for _ in steps)
     args = SimpleNamespace(
         tag=tag,
@@ -32,6 +34,7 @@ def cycles(tag, steps, spp, seed, *, states=None, clip=False, defer=False):
         states=states,
         skeletal=clip,
         defer_frame=defer,
+        auto_threads=auto_threads,
         pixels_only=clip and seed != SEEDS[0],
         take=steps,
     )
@@ -199,6 +202,16 @@ if __name__ == "__main__":
     p.add_argument("--source", default="mesh12")
     p.add_argument("--spp", type=int, default=12)
     p.add_argument("--seed", type=int, default=SEEDS[0])
+    p.add_argument(
+        "--auto-threads",
+        action="store_true",
+        help="use Blender CPU defaults in timed Cycles playback",
+    )
+    p.add_argument(
+        "--defer-frame",
+        action="store_true",
+        help="evaluate the frame in the render dependency graph",
+    )
     args = p.parse_args()
     if (
         not args.prefix.isalnum()
@@ -225,4 +238,6 @@ if __name__ == "__main__":
             SEEDS[0],
             states=args.states,
             clip=args.skeletal,
+            defer=args.defer_frame,
+            auto_threads=args.auto_threads,
         )

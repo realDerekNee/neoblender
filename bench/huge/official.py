@@ -89,7 +89,14 @@ def execute(args, key):
     job["rigs"] = args.backend != "inspect" and scripts_allowed(key, src, sha)
     if key == "barber" and job["rigs"]:
         job["dependencies"] = verify(ASSETS)
-    cmd = [BLENDER, "-b", "--factory-startup", "-y" if job["rigs"] else "-Y", "-t", "6"]
+    cmd = [
+        BLENDER,
+        "-b",
+        "--factory-startup",
+        "-y" if job["rigs"] else "-Y",
+        "-t",
+        "0" if job.get("auto_threads") else "6",
+    ]
     if args.debug:
         cmd.extend(["--debug-cycles", "--log-level", "trace", "--log", "cycles"])
     child_env = None
@@ -181,7 +188,10 @@ def execute(args, key):
         if not args.software_bvh and "Hardware Ray-Tracing: On" not in log:
             raise ValueError("Expected Metal RT")
     (dest / "result.json").write_text(json.dumps(data, indent=2, ensure_ascii=False))
-    print(key, args.backend, stats["footprint"], result.get("rows"), flush=True)
+    rows = result.get("rows")
+    if job.get("take") and rows:
+        rows = [(r["step"], r["spp"], r["seed"], r["ms"]) for r in rows]
+    print(key, args.backend, stats["footprint"], rows, flush=True)
 
 
 if __name__ == "__main__":
@@ -191,6 +201,11 @@ if __name__ == "__main__":
         "backend", choices=["inspect", "cycles", "hybrid", "cpu-proof", "nodes"]
     )
     p.add_argument("scenes", nargs="+", choices=SCENES)
+    p.add_argument(
+        "--auto-threads",
+        action="store_true",
+        help="let Blender schedule CPU work on every available core",
+    )
     p.add_argument("--debug", action="store_true")
     p.add_argument("--compositor", choices=["project", "gpu"], default="project")
     p.add_argument("--sweep", default="32:17431:1")
@@ -205,7 +220,10 @@ if __name__ == "__main__":
     if args.compositor == "gpu" and (args.backend != "cycles" or args.debug):
         p.error("GPU composition is a separate Cycles timing control")
     if (
-        args.states or args.optimization or args.software_bvh or args.aux_passes
+        (args.states and (args.scenes != ["spring"] or args.backend != "cycles"))
+        or args.optimization
+        or args.software_bvh
+        or args.aux_passes
     ) and args.scenes != ["shot"]:
         p.error("compiler probe options require the isolated lighting shot")
     for s in args.scenes:

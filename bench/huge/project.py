@@ -282,8 +282,11 @@ def render():
     # 5.3 can crash when freeing a persistent Metal session after the fog
     # layers of Sprite Fright. Both jobs release this session at frame end.
     r.use_persistent_data = job["scene"] != "sprite" and job.get("persistent", True)
-    r.threads_mode = "FIXED"
-    r.threads = 6
+    if job.get("auto_threads"):
+        r.threads_mode = "AUTO"
+    else:
+        r.threads_mode = "FIXED"
+        r.threads = 6
     r.dither_intensity = 0
     r.filepath = str(dest / "frame")
     # Direct file-output nodes to this job's private folder. Keep every node
@@ -458,6 +461,7 @@ def render():
             {
                 "transport": settings,
                 "persistent": r.use_persistent_data,
+                "cpu_threads": [r.threads_mode, r.threads],
                 "configured": configured,
                 "project_device": project_device,
                 "project": describe(),
