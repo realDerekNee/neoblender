@@ -41,6 +41,10 @@ def figures(base, out):
                                      "r9708":"Rough metal|regression",
                                      "r1648":"Mirror metal|glass neighbour"},
           "Conductor   /   directional response")
+    if (base/"coat-tail"/"shortgap"/"scores.json").exists():
+        names = {k: ("Coat off" if k.endswith("_bare") else "Coat on") + "|increased samples"
+                 for k in read(base/"coat-tail"/"recipes.json")}
+        panel("coat-tail", "coat-tail", names, "Clearcoat   /   the two remaining pairs")
     if (base/"boundary"/"shortgap"/"scores.json").exists():
         panel("boundary", "exit", {
             "exit_front_150_94_71":"Inside reflection|IOR 1.5, cosine 0.71",

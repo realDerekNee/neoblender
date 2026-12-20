@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from cohort import group
-from paired import collect, prepare, run
+from paired import collect, prepare, render_batch, run
 from repeat import read
 from review2 import details, matched, write
 
@@ -53,15 +53,37 @@ def subset(base, count):
     return cases, labels
 
 
-def main(base, report, count, check):
+def coat_cases(base):
+    """Only the pairs failing with the hero coat on, but passing with it off."""
+    source = base/"pilot/retest"
+    recipes = read(source/"recipes.json")
+    scores = read(source/"shortgap/scores.json")
+    cases = {}
+    for k in scores:
+        if (k+"_bare" in scores and group(scores[k]) != "pass"
+                and group(scores[k+"_bare"]) == "pass"):
+            # One pair was already checked at 16k in closeup.py.
+            n = 65536 if k in read(base/"closeup/recipes.json") else 16384
+            for q in (k, k+"_bare"):
+                cases[q] = dict(recipes[q], spp=n)
+    return cases
+
+
+def main(base, report, count, check, coat=False):
     cases, labels = subset(base, count)
     print("selected", Counter((v["dataset"], v["reason"]) for v in labels.values()))
     path = base/"confirmed"
     probes = ["split", "shortgap"]
+    extra = coat_cases(base) if coat else {}
+    tail = base/"coat-tail"
     if not check:
         prepare(path, cases)
         (path/"labels.json").write_text(json.dumps(labels))
-        run(path, probes)
+        with render_batch() as batch:
+            run(path, probes, batch=batch)
+            if extra:
+                prepare(tail, extra)
+                run(tail, probes, batch=batch)
     elif cases != read(path/"recipes.json") or labels != read(path/"labels.json"):
         raise ValueError("different retest inputs")
     data = {}
@@ -77,6 +99,18 @@ def main(base, report, count, check):
     report.mkdir(parents=True, exist_ok=True)
     write(report/"confirmed.csv", [dict(row, **labels[row["case"]])
                                    for row in details("confirmed", data)])
+    if extra:
+        if read(tail/"recipes.json") != extra:
+            raise ValueError("mismatched coat follow-up")
+        panel = {}
+        for b in probes:
+            if read(tail/b/"source.json") != read(path/b/"source.json"):
+                raise ValueError("different coat probe")
+            panel[b] = collect(tail, extra, b, save=not check, relocated=check)
+            if check and panel[b] != read(tail/b/"scores.json"):
+                raise ValueError("different coat scores")
+        write(report/"coat-tail.csv", [dict(row, spp=extra[row["case"]]["spp"])
+                                       for row in details("coat-tail", panel)])
     print("confirmed status", Counter((labels[k]["dataset"], labels[k]["reason"], group(data["split"][k]), group(data["shortgap"][k]))
                                       for k in cases))
 
@@ -87,5 +121,6 @@ if __name__ == "__main__":
     p.add_argument("report", type=Path)
     p.add_argument("--count", type=int, default=12000)
     p.add_argument("--check", action="store_true")
+    p.add_argument("--coat", action="store_true", help="also increase the budget for on-only failures")
     args = p.parse_args()
-    main(args.root, args.report, args.count, args.check)
+    main(args.root, args.report, args.count, args.check, args.coat)

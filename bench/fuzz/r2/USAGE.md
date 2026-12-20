@@ -23,7 +23,7 @@ python3 bench/fuzz/probe.py shortgap b4cc224 --sss
 
 ## 最小回归集
 
-[固定回归配方](regressions.json) 含首轮原图、清漆独立界面、理想玻璃、方向性金属、短反弹的米与毫米对照，以及自动缩减后已修复的案例。最后一个探针必须逐项同时通过能量和空间门槛。未修复的最小场景保留在 [全部七个缩减结果](minimal.json)，其中不满足回归门槛的例子仍计入总报告。
+[28 个固定回归配方](regressions.json) 含首轮原图、清漆独立界面、理想玻璃、方向性金属、短反弹的米与毫米对照，以及自动缩减后已修复的案例。最后一个探针必须逐项同时通过能量和空间门槛。未修复的最小场景保留在 [全部七个缩减结果](minimal.json)，其中不满足回归门槛的例子仍计入总报告。
 
 ```sh
 python3 bench/fuzz/regress2.py .audit/new-regressions --probes split shortgap
@@ -51,14 +51,14 @@ python3 -u bench/fuzz/calibrate.py .audit/rnd2 --source .audit --probes layers r
 python3 -u bench/fuzz/cohort.py replay .audit .audit/rnd2/previous shortgap --batch 5
 python3 -u bench/fuzz/cohort.py followup .audit .audit/rnd2/followup shortgap --reduced .audit/rnd2/reduced
 python3 -u bench/fuzz/closeup.py .audit/rnd2 --probes balanced shortgap
-python3 -u bench/fuzz/retest2.py .audit/rnd2 .audit/rnd2/review
+python3 -u bench/fuzz/retest2.py .audit/rnd2 .audit/rnd2/review --coat
 python3 -u bench/fuzz/glass_paths.py .audit/rnd2 .audit/rnd2/review
 ```
 
 - 复用前重新展开原配方，逐项比对旧计划、种子、HDRI 文件名和字节。允许改变绝对目录。导入旧浮点图时优先用只读用途的硬链接，原图不改写。Neo 重新渲染，旧版与新版均用相同 Cycles 参考。
 - 对原可比自由组合中待复采的 2,874 个场景，按名称排序后用随机种子 1907 无放回抽取 384 个，双端均升到每种子 1,024 样本。另给同一群体的全部 92 个双端黑图制作仅关闭世界雾的对照。两项都不替换主统计的原始行。
 - 7 个代表问题的删减只用旧版的失败签名来选场景。每个配方最多 9 个可删特征，在规定操作下穷举，图幅固定 16 × 16，每种子 1,024 样本。判定条件见 [缩减说明](../README.md)。组合两个方向的半差仅用于诊断，绝不放宽验收门槛。
-- 完成两批主筛再运行 `retest2.py`。从两批自由组合中提取任一端单边黑图、旧版通过而新版失败或任一版有强偏差的场景。保留原始索引，前缀区分场景种子，按每种子 1,024 样本重渲染 Cycles 和两个 Neo 版本。复测不会覆盖原始通过率。
+- 完成两批主筛再运行 `retest2.py`。从两批自由组合中提取任一端单边黑图、旧版通过而新版失败或任一版有强偏差的场景。保留原始索引，前缀区分场景种子，按每种子 1,024 样本重渲染 Cycles 和两个 Neo 版本。复测不会覆盖原始通过率。`--coat` 对开清漆失败、关清漆通过的配对另作高采样复测，已经有 16,384 样本复测的场景加到 65,536，其余加到 16,384。
 - `closeup.py` 在等价物理尺度下改变表示单位，并复查单种子亮点、狭窄高光和粗玻璃。复查图像不混入原始分母。
 
 ## 只读复算
@@ -69,7 +69,7 @@ python3 -u bench/fuzz/glass_paths.py .audit/rnd2 .audit/rnd2/review
 python3 bench/fuzz/review2.py .audit/unpacked-r2 .audit/review-r2
 python3 bench/fuzz/closeup.py .audit/unpacked-r2 --check --probes balanced shortgap
 python3 bench/fuzz/regress2.py .audit/unpacked-r2 --replay
-python3 bench/fuzz/retest2.py .audit/unpacked-r2 .audit/review-r2 --check
+python3 bench/fuzz/retest2.py .audit/unpacked-r2 .audit/review-r2 --check --coat
 python3 bench/fuzz/glass_paths.py .audit/unpacked-r2 .audit/review-r2 --check
 python3 bench/fuzz/breakdown.py .audit/review-r2
 python3 bench/fuzz/residuals.py .audit/unpacked-r2 .audit/review-r2

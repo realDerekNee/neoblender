@@ -1,0 +1,7 @@
+run,branch,check,value,limit,unit,passed,note
+physics,shortgap,nonfinite,0.0,0,channels,True,
+physics,shortgap,negative,0.0,0,channels,True,
+physics,shortgap,isolated,0.0,0,pixels,True,
+physics,shortgap,tinyvirtual_17431,0.029041434992982396,5,%,True,
+physics,shortgap,tinyvirtual_69061,-0.007903999789360405,5,%,True,
+physics,shortgap,tinyvirtual_91387,0.06682700653919404,5,%,True,

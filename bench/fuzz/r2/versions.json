@@ -9,9 +9,9 @@
   },
   "device": "metal"
  },
- "balanced": {
-  "commit": "a3143ca852fed0e24f96bebfa57b727e45175c45",
-  "binary": "7e8e7801926e02fed28a64bc3f922a92077c89b0f894583f53a7289daca4119a",
+ "shortgap": {
+  "commit": "b4cc22419f54b4fa4039861b8621bd4d89d2c843",
+  "binary": "1b1ef008ba212a562dcca29900975faf36d109b529013b019a282a63b71b5ec0",
   "env": {
    "NB_PHYSICS_REFERENCE": "1",
    "NB_RENDER_CORE": "1",
@@ -37,6 +37,16 @@
  "recovered": {
   "commit": "f148b1ae958902b57ee6b0149234be3b48e4fb42",
   "binary": "0cd96df715440eadc58a2346f8419fdb41edf0acf077418b69f10690e5832945",
+  "env": {
+   "NB_PHYSICS_REFERENCE": "1",
+   "NB_RENDER_CORE": "1",
+   "NB_WAVEFRONT": "1"
+  },
+  "device": "metal"
+ },
+ "balanced": {
+  "commit": "a3143ca852fed0e24f96bebfa57b727e45175c45",
+  "binary": "7e8e7801926e02fed28a64bc3f922a92077c89b0f894583f53a7289daca4119a",
   "env": {
    "NB_PHYSICS_REFERENCE": "1",
    "NB_RENDER_CORE": "1",
