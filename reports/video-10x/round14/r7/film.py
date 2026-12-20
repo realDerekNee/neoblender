@@ -1,10 +1,10 @@
-"""Regress the whole brass shot on R7. Keep all R6 grades, locks and films separate."""
+"""Regress the whole brass shot on the selected port. Keep all R6 grades, locks and films separate."""
 
 import json
 import shutil
 import sys
 
-from build_port import docs, scratch, sha, read
+from build_port import docs, scratch, sha, read, version
 
 sys.path.insert(0, str(docs.parent))
 key = "attic"
@@ -42,7 +42,7 @@ def film(which):
     check()
     assert not (docs / (key + {"new": "", "base": "-64", "truth": "-ref256"}[which] + ".json")).exists()
     ticket = driver.ticket
-    driver.ticket = lambda task: ticket("R7-" + task)
+    driver.ticket = lambda task: ticket(version + "-" + task)
     try:
         if which == "base":
             driver.film(key)
@@ -52,7 +52,7 @@ def film(which):
             import deliver14
 
             # Give the unmodified delivery driver a private readout directory
-            # with the exact B code plus its separate R7 executable manifest.
+            # with the exact B code plus its separate port executable manifest.
             dest = scratch / "candidate-docs"
             dest.mkdir()
             for f in read(docs / "frozen.json")["code"]:
@@ -89,8 +89,8 @@ def offline(verify):
     for tag in ("attic-64", "attic", "attic-ref256"):
         for row in score.read(tag)["locks"]:
             score.lock(row)
-            assert row["task"].startswith("R14-R7-")
-    print("R7 brass checked", score.read("attic-review")["probe"])
+            assert row["task"].startswith(f"R14-{version}-")
+    print(version, "brass checked", score.read("attic-review")["probe"])
 
 
 if __name__ == "__main__":

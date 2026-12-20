@@ -1,8 +1,8 @@
-"""Offline checks on the R7 movie and its own reference, with R6 deltas for context."""
+"""Offline checks on the selected movie and its own reference, with R6 deltas for context."""
 
 import json
 import sys
-from build_port import docs, scratch, read
+from build_port import docs, scratch, read, version
 
 sys.path.insert(0, str(docs.parent))
 import score14 as s  # noqa: E402
@@ -19,7 +19,8 @@ def queue(verify):
         receipts.extend(s.read(tag)["locks"])
     receipts.sort(key=lambda row: row["begin"])
     events = list(map(json.loads, (docs / "handoffs.jsonl").read_text().splitlines()))
-    previous = json.loads((docs.parent / "handoffs.jsonl").read_text().splitlines()[-1])["at"]
+    prior = docs.parent if version == "R7" else docs.parent / "r7"
+    previous = json.loads((prior / "handoffs.jsonl").read_text().splitlines()[-1])["at"]
     rows = []
     for m, a, b in zip(receipts, events[::2], events[1::2], strict=True):
         s.lock(m)
@@ -33,7 +34,7 @@ def queue(verify):
         rows.append(dict(**row, delay=delay))
     s.g.store("locks.csv", rows, verify)
     print(
-        "R7",
+        version,
         len(rows),
         "tickets, max",
         max(x["wall"] for x in rows),
@@ -44,7 +45,10 @@ def queue(verify):
 
 def compare(verify):
     rows = []
-    for tag, folder in (("R6", docs.parent), ("R7", docs)):
+    arms = [("R6", docs.parent), ("R7", docs.parent / "r7")]
+    if version == "R8":
+        arms.append(("R8", docs))
+    for tag, folder in arms:
         scores = s.q.table(folder / "attic-quality.csv")
         stages = s.q.table(folder / "attic-stages.csv")
         (summary,) = s.q.table(folder / "attic-result.csv")

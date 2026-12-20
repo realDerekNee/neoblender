@@ -1,4 +1,4 @@
-"""Run R7's unmodified scorer and matched profiles with the Mac mini's shared FIFO."""
+"""Run the port's unmodified scorer and matched profiles with the Mac mini's shared FIFO."""
 
 import csv
 import os
@@ -9,9 +9,11 @@ import sys
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZIP_DEFLATED
 
-from build_port import docs, git, read, revision, root, save, scratch
+from build_port import docs, git, read, revision, root, save, scratch, version
 
-audit = "6f0fa3971b24639197d113a023c416af53563826"
+audit = {"R7": "6f0fa3971b24639197d113a023c416af53563826", "R8": "7dedd70a57a8295872cbf741f9ca73fc87abd803"}[
+    version
+]
 files = (
     "accept.py",
     "fixtures.py",
@@ -60,9 +62,10 @@ def evaluate(probe):
     def metal(binary, folder, modes, dark, mirror):
         assert modes == ["physics", "product", "control"] and not dark and not mirror
         os.environ["NB_BENCH_LOCK"] = str(run14.b.lock_path)
-        with run14.ticket("R7-audit") as (fd, receipt):
+        with run14.ticket(version + "-audit") as (fd, receipt):
             sp.run(
-                [sys.executable, Path(__file__).resolve(), "probe", binary, folder.resolve()],
+                [sys.executable, Path(__file__).resolve(), "probe", binary, folder.resolve()]
+                + (["--r8"] if version == "R8" else []),
                 pass_fds=(fd,),
                 check=True,
                 timeout=220,
@@ -100,7 +103,7 @@ def table(name):
 def verify():
     scratch.mkdir(parents=True, exist_ok=True)
     lease = read(record / "lease.json")
-    assert lease["exclusive"] and 0 < lease["wall"] < 240 and lease["task"] == "R14-R7-audit"
+    assert lease["exclusive"] and 0 < lease["wall"] < 240 and lease["task"] == f"R14-{version}-audit"
     with TemporaryDirectory(dir=scratch) as tmp:
         folder = Path(tmp)
         with ZipFile(record / "evidence.zip") as z:
