@@ -262,9 +262,28 @@ inline void box_surface(thread const Ctx &c,uint tri,float3 p,bool backfacing,
         n=tangent_normal(c.triv[tri],t.b.xy-t.a.xy,t.c.xy-t.a.xy,n,local);
     }
 }
+// The linear RGB before Hue/Saturation also feeds Bump.Height. Each
+// image keeps its own footprint and is decoded after bilinear lookup.
+inline float3 tiled_color(thread const Ctx &c, TexMatG tm, float2 uv, float scale) {
+    float3 a = decode_byte_color(sample_image(c, tm.ids0.x, uv).xyz);
+    float3 b = decode_byte_color(sample_image(c, tm.ids1.z, uv * scale).xyz);
+    return mix(a, b, tm.factors.z) * sample_image(c, tm.ids1.y, uv).xyz;
+}
 inline void sample_surface(thread const Ctx &c,uint tri,float u,float v,thread float3 &base,thread float &rough,thread float &metal,thread float3 &emission,thread float3 &n,thread bool &unlit){
     TexMatG tm=c.texmats[c.tris[tri].mat];
     if(!(tm.ids1.w&1u))return;
+    device const MatG &m = c.mats[c.tris[tri].mat];
+    if (m.flags & 524288u) {
+        float4 params = c.objinv[uint(m.pscale)];
+        if (params.w == 4.f) {
+            TexTriG t = c.uvs[tri];
+            float2 uv = t.a.xy + u * (t.b.xy - t.a.xy) + v * (t.c.xy - t.a.xy);
+            float3 rgb = tiled_color(c, tm, uv, params.z);
+            float value = max(rgb.x, max(rgb.y, rgb.z));
+            base *= max(mix(float3(value), rgb, tm.factors.x), float3(0));
+            return;
+        }
+    }
     float4 b=sample_map(c,tm.ids0.x,tri,u,v);
     // Only Blender cutouts with a connected Alpha socket store associated
     // RGB. Undo association after filtering and before byte-space decode.
@@ -3616,6 +3635,14 @@ inline float3 height_normal(thread const Ctx &c,uint tri,float u,float v,float3 
     float2 dx=(dot(rx,x)*du+dot(ry,x)*dv)/det;
     float2 dy=(dot(rx,y)*du+dot(ry,y)*dv)/det;
     uint id=c.texmats[c.tris[tri].mat].ids1.y;
+    if (params.w == 4.f) {
+        TexMatG tm = c.texmats[c.tris[tri].mat];
+        float3 luma = float3(.2126f, .7152f, .0722f);
+        float center = dot(tiled_color(c, tm, uv, params.z), luma);
+        float2 h = float2(dot(tiled_color(c, tm, uv + dx, params.z), luma),
+                          dot(tiled_color(c, tm, uv + dy, params.z), luma));
+        return perturb_height(n, x, y, h - center, params.y, params.x);
+    }
     // The automatic Displacement-to-Bump node uses width 0.1. A shader
     // Bump has its own width (1 for the supported graphs). Use the same
     // step in the finite difference and its denominator.

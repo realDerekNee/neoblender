@@ -355,7 +355,8 @@ def finish(out, table):
     slots = {
         m["normal_tile"]: m["height_field"]
         for m in table.values()
-        if "height_field" in m
+        # The tiled RGB mix stores a native multiplier in the normal slot.
+        if "height_field" in m and m["height_field"][3] != 4
     }
     for i, params in slots.items():
         path = out / f"field{i}.npy"

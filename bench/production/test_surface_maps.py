@@ -23,10 +23,42 @@ from surface_maps import (
     srgb,
     stage_plane,
     static_uv,
+    texture_repeat,
 )
 
 
 class SurfaceMaps(unittest.TestCase):
+    def test_texture_mode_scales_inverse_uv_without_translating(self):
+        def socket(*value):
+            return SimpleNamespace(default_value=value, is_linked=False)
+
+        inputs = dict(Location=socket(0, 0, 0), Rotation=socket(0, 0, 0), Scale=socket(0.1, 0.1, 1))
+        node = SimpleNamespace(vector_type="TEXTURE", inputs=inputs)
+        self.assertAlmostEqual(texture_repeat(node), 10.0)
+        node.vector_type = "POINT"
+        self.assertAlmostEqual(texture_repeat(node), 0.1)
+        for scale in ((1, 2, 1), (0, 0, 1), (np.inf, np.inf, 1), (-1, -1, 1)):
+            inputs["Scale"] = socket(*scale)
+            self.assertIsNone(texture_repeat(node))
+        inputs["Scale"] = socket(10, 10, 1)
+        inputs["Location"] = socket(1, 0, 0)
+        self.assertIsNone(texture_repeat(node))
+        inputs["Location"] = socket(0, 0, 0)
+        inputs["Scale"].is_linked = True
+        self.assertIsNone(texture_repeat(node))
+
+    def test_repeated_bump_keeps_original_texture_sizes(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td)
+            rec = dict(normal_tile=1, height_field=[0.2, 0.1, 10, 4])
+            for k, size in enumerate([8, 8, 5]):
+                native(out, rec, k, np.full((size, size, 3), 40 + k, np.uint8))
+            finish(out, {"surface": rec})
+            for k, size in enumerate([8, 8, 5]):
+                with Image.open(out / f"map{k}.png") as im:
+                    self.assertEqual(im.size, (size, size))
+                    self.assertEqual(im.getpixel((0, 0)), (40 + k,) * 3)
+
     def test_box_without_uv_has_a_separate_tangent_chart(self):
         points = np.array([[[1, 0, 0], [0, 1, 0], [1, 0, 1]]], dtype="f")
         normals = np.broadcast_to([0, 0, 1], points.shape)

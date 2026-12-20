@@ -681,7 +681,7 @@ def link_plane(tree, plane):
             tree.links.new(coords[1], n.inputs["Vector"])
 
 
-def chart(out, mat, base, bump, rough, width, height, plane=None):
+def chart(out, mat, base, bump, rough, width, height, plane=None, modulation=None):
     """Unlit linear EXR. Left panel is RGB. Right panel is (height, roughness, 0)."""
     import bpy
     import OpenEXR
@@ -709,7 +709,15 @@ def chart(out, mat, base, bump, rough, width, height, plane=None):
             for n in list(tree.nodes):
                 if n.type == "OUTPUT_MATERIAL":
                     tree.nodes.remove(n)
-            if x == 0:
+            if x == 0 and modulation:
+                # Keep only the multiplier. Unlink the two-image blend in
+                # this temporary graph, leaving the mask and tint intact.
+                mix = tree.nodes[modulation]
+                a = [s for s in mix.inputs if s.enabled][1]
+                tree.links.remove(a.links[0])
+                a.default_value = (1, 1, 1, 1)
+                source = next(s for s in mix.outputs if s.enabled)
+            elif x == 0:
                 source = tree.nodes[base[1]].inputs[base[2]].links[0].from_socket
             else:
                 fields = tree.nodes.new("ShaderNodeCombineXYZ")
@@ -863,6 +871,93 @@ def stage_plane(out, rec, tiles, limit, plane):
     return True
 
 
+def texture_repeat(mapping):
+    """Uniform texture-space scale, including Blender's inverse Texture mode."""
+    if not mapping or mapping.vector_type not in {"POINT", "VECTOR", "TEXTURE"}:
+        return
+    if any(mapping.inputs[k].is_linked for k in ("Location", "Rotation", "Scale")):
+        return
+    if any(any(mapping.inputs[k].default_value) for k in ("Location", "Rotation")):
+        return
+    x, y, _ = mapping.inputs["Scale"].default_value
+    if x != y or not math.isfinite(x) or x <= 0:
+        return
+    return 1 / x if mapping.vector_type == "TEXTURE" else x
+
+
+def repeated_bump(out, rec, tiles, limit, base, bump, w, h, strength, distance):
+    """Separate a high-frequency RGB mix shared by diffuse color and height.
+
+    Both source images must be repeatable byte textures. The remaining
+    UV graph is a component-wise multiplier. The color socket may add
+    saturation after the multiply, while height uses the original RGB.
+    """
+    mat, node, index, _ = base
+    bsdf = mat.node_tree.nodes[node]
+    if bsdf.type != "BSDF_DIFFUSE" or any(
+        k in rec for k in ("roughness_tile", "multiplier_tile", "metallic_tile", "base_repeat")
+    ):
+        return
+    sat = linked(bsdf.inputs[index], "HUE_SAT", "Color")
+    if not sat or any(sock.is_linked for sock in list(sat.inputs)[:4]):
+        return
+    hue, saturation, value, factor = (sock.default_value for sock in list(sat.inputs)[:4])
+    if (hue, value, factor) != (0.5, 1.0, 1.0) or not 0 <= saturation <= 2:
+        return
+    product = linked(sat.inputs["Color"], "MIX", "Result")
+    if (
+        not product
+        or product != linked(bump.inputs["Height"], "MIX", "Result")
+        or product.data_type != "RGBA"
+        or product.blend_type != "MULTIPLY"
+    ):
+        return
+    sockets = [s for s in product.inputs if s.enabled]
+    if len(sockets) != 3:
+        return
+    inputs = static_mix(sockets[1])
+    if not inputs:
+        return
+    amount, left, right = inputs
+    a, b = (linked(s, "TEX_IMAGE", "Color") for s in (left, right))
+    if not a or not b or a.inputs["Vector"].is_linked:
+        return
+    if any(
+        n.interpolation != "Linear"
+        or n.image.source != "FILE"
+        or n.image.is_float
+        or n.image.colorspace_settings.name != "sRGB"
+        or n.image.depth != 24
+        for n in (a, b)
+    ):
+        return
+    mapping = linked(b.inputs["Vector"], "MAPPING", "Vector")
+    scale = texture_repeat(mapping)
+    if not scale or not linked(mapping.inputs["Vector"], "TEX_COORD", "UV"):
+        return
+    if scale * max(b.image.size) <= max(w, h):
+        return
+    first, detail = image_bytes(a.image, limit), image_bytes(b.image, limit)
+    if first is None or detail is None:
+        return
+    rgb = chart(out, mat, base, bump, None, w, h, modulation=product.name)[:, :w]
+    if not np.isfinite(rgb).all() or rgb.min() < -1e-5 or rgb.max() > 1.00001:
+        return
+    i, j, k = rec["normal_tile"], rec["base_tile"], len(tiles)
+    tiles.append((*base[:3], "Native"))
+    rec.update(
+        height_field=[strength, distance, scale, 4],
+        encoded_base=True,
+        detail_mix=dict(tile=k, factor=amount, saturation=saturation),
+    )
+    native(out, rec, i, np.rint(255 * np.clip(rgb, 0, 1)).astype(np.uint8))
+    native(out, rec, j, first)
+    native(out, rec, k, detail)
+    for idx in (i, j):
+        tiles[idx] = (*tiles[idx][:3], "Native")
+    return True
+
+
 def stage_bump(out, rec, tiles, limit):
     """Plain diffuse/gloss closures whose height input is a static UV graph."""
     if (
@@ -923,6 +1018,8 @@ def stage_bump(out, rec, tiles, limit):
     w, h = (max(im.size[k] for im in images) for k in (0, 1))
     if max(w, h) > min(limit or 2048, 2048) or min(w, h) < 32:
         return
+    if repeated_bump(out, rec, tiles, limit, base, bump, w, h, strength, distance):
+        return True
     chart_rgb = chart(out, mat, base, bump, rough, w, h)
     if (
         not np.isfinite(chart_rgb).all()

@@ -419,6 +419,9 @@ impl<'a> PreparedMetalStill<'a> {
     /// Parameters are strength, signed distance, displacement scale and mode
     /// (1 = Bump Normal multiplied by an image, 2 = scalar image offset,
     /// 3 = linear tangent-space XYZ with a companded displacement channel).
+    /// Mode 4 evaluates two byte images and a multiplier at the hit. Slot
+    /// order is base, AO (repeated detail), normal (linear modulation).
+    /// The third parameter holds the uniform UV scale of the detail.
     pub fn with_height_fields(
         mut self,
         heights: &std::collections::BTreeMap<String, [f32; 4]>,
@@ -430,7 +433,15 @@ impl<'a> PreparedMetalStill<'a> {
                     || mi.maps.as_ref().and_then(|m| m.normal.as_ref()).is_none()
                     || !params.iter().all(|v| v.is_finite())
                     || params[0] < 0.
-                    || !matches!(params[3], 1.0 | 2.0 | 3.0)
+                    || !matches!(params[3], 1.0 | 2.0 | 3.0 | 4.0)
+                    || (params[3] == 4.
+                        && (params[2] <= 0.
+                            || !mi.maps.as_ref().is_some_and(|m| {
+                                m.base.is_some()
+                                    && m.ao.is_some()
+                                    && (0.0..=1.).contains(&m.ao_strength)
+                                    && (0.0..=2.).contains(&m.scale[0])
+                            })))
                 {
                     return Err(format!("invalid height field for {}", mi.m.name));
                 }
