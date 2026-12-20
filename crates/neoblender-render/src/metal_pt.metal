@@ -387,18 +387,42 @@ inline Sampler sampler_new(uint px, uint py, uint frame_seed, uint si) {
     s.group = 0;
     return s;
 }
+#ifndef NB_SOBOL4
+#define NB_SOBOL4 0
+#endif
+#ifndef NB_REFLECT_SUPPORT
+#define NB_REFLECT_SUPPORT 0
+#endif
+#if NB_SOBOL4
+inline uint4 sobol4(constant uint *T, uint index) {
+    constant uint4 *t = reinterpret_cast<constant uint4 *>(T);
+    return t[index & 255u] ^ t[256u + ((index >> 8) & 255u)]
+         ^ t[512u + ((index >> 16) & 255u)] ^ t[768u + (index >> 24)];
+}
+#endif
 inline uint sobol(constant uint *T, uint index, uint dim) {
+#if NB_SOBOL4
+    return sobol4(T, index)[dim];
+#else
     if (dim == 0u) return reverse_bits(index);
     constant uint *t = T + dim * 1024u;
     return t[index & 0xffu] ^ t[256u + ((index >> 8) & 0xffu)] ^ t[512u + ((index >> 16) & 0xffu)] ^ t[768u + (index >> 24)];
+#endif
 }
 inline float4 next4(thread Sampler &s, constant uint *T) {
     uint seed = hash_u32(hash_combine(s.pixel_seed, s.group));
     s.group += 1;
     uint idx = nus(s.sample_index, seed);
     float4 o;
+#if NB_SOBOL4
+    uint4 point = sobol4(T, idx);
+#endif
     for (uint d = 0; d < 4; d++) {
+#if NB_SOBOL4
+        uint sv = point[d];
+#else
         uint sv = sobol(T, idx, d);
+#endif
         uint dseed = hash_u32(hash_combine(seed, d + 1));
         o[d] = to_unit(nus(sv, dseed));
     }
@@ -1265,6 +1289,12 @@ inline float3 metal_direction(device const MatG *curve, float mu) {
 #endif
 
 inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, float3 wi, float3 wo, bool trans) {
+#if NB_REFLECT_SUPPORT
+    // Diffuse has no unresolved microfacet energy. Reflection-only lobes
+    // have zero value and zero PDF in the opposite geometric hemisphere.
+    if (trans && l.kind < K_GLASS) return float4(0);
+    if (l.kind == K_DIFFUSE) return eval_lobe(l, wi, wo, trans, use_directional(c));
+#endif
     float4 r = eval_lobe(l, wi, wo, trans, use_directional(c));
     if (l.kind == K_GLASS && !(allowed_caustics(c) & (trans ? 2u : 1u))) return float4(0);
     if (use_directional(c)) return r;
@@ -1396,6 +1426,9 @@ inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo) {
 #endif
     for (uint i = 0; i < (FC_FIXED_LOBES ? MAX_LOBES : c.n); ++i) {
         if (c.lobes[i].sw <= 0.f) continue;
+#if NB_REFLECT_SUPPORT
+        if (geo_trans && c.lobes[i].kind < K_GLASS) continue;
+#endif
         float4 r = compensated_lobe(c, c.lobes[i], wi, wo, geo_trans);
         f += r.xyz * exit_layer(c, c.lobes[i].kind, wo);
         pdf += c.lobes[i].sw * r.w;

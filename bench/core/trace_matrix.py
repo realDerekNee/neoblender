@@ -37,6 +37,9 @@ LABELS = {
     "split": "原概率分层",
     "support": "邻域支持",
     "border": "画边切向估计",
+    "vec": "四维 Sobol",
+    "hemi": "反射半球裁剪",
+    "both": "四维＋半球",
 }
 
 
@@ -78,6 +81,11 @@ def read_case(d, r, hot):
         active = k == PRODUCTS[0] and "nb: oidn region Layout" in log
     if mode == "border":
         active = "nb: glass detail " in log
+    if mode in {"vec", "hemi", "both"}:
+        enabled = mode != "hemi"
+        hemi = mode != "vec"
+        assert f"nb: bounce sobol4={int(enabled)} support={int(hemi)}" in log
+        active = enabled or "reciprocal=true" in log
     if mode == "id":
         active = "primitive identity eligible=true" in log
     if mode == "cells":

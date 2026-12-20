@@ -1756,7 +1756,9 @@ fn system_default_device() -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
 
 #[allow(clippy::const_is_empty)] // Build script emits an empty sentinel when the Metal CLI is unavailable.
 fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retained<ProtocolObject<dyn MTLLibrary>>> {
-    if neoblender_ir::envvar::var("CORE_BSDF_CELLS").as_deref() == Ok("1")
+    if neoblender_ir::envvar::var("CORE_SOBOL4").as_deref() == Ok("1")
+        || neoblender_ir::envvar::var("CORE_REFLECT_SUPPORT").as_deref() == Ok("1")
+        || neoblender_ir::envvar::var("CORE_BSDF_CELLS").as_deref() == Ok("1")
         || neoblender_ir::envvar::var("CORE_DIRECT_ID").as_deref() == Ok("1")
         || neoblender_ir::envvar::var("CORE_EARLY_RR").as_deref() == Ok("1")
         || crate::pathtracer::physics_reference() || !crate::pathtracer::reciprocal_bsdf()
@@ -1782,6 +1784,52 @@ fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retai
     let path_str = path.to_str()?;
     let url = NSURL::fileURLWithPath(&NSString::from_str(path_str));
     dev.newLibraryWithURL_error(&url).ok()
+}
+
+// Transpose only the byte contributions. The four direction numbers for a
+// byte value occupy one 16-byte vector. No changes to sequence or scrambling.
+fn sobol_words(interleaved: bool) -> Vec<u32> {
+    let t = &SOBOL_BYTES;
+    if !interleaved {
+        return t.iter().flatten().flatten().copied().collect();
+    }
+    let mut data = Vec::with_capacity(4 * 1024);
+    for byte in 0..4 {
+        for value in 0..256 {
+            for dim in t {
+                data.push(dim[byte][value]);
+            }
+        }
+    }
+    data
+}
+
+#[test]
+fn sobol_vectors_match_every_byte_and_mixed_indices() {
+    let native = sobol_words(false);
+    let vectors = sobol_words(true);
+    assert_eq!(vectors.len(), 4096);
+    for i in 0..1024 {
+        for d in 0..4 {
+            assert_eq!(vectors[i * 4 + d], native[d * 1024 + i]);
+        }
+    }
+    for k in 0u32..=65535 {
+        let index = k.wrapping_mul(0x9e37_79b9);
+        for d in 0..4 {
+            let mut a = 0;
+            let mut b = 0;
+            for (i, byte) in index.to_le_bytes().into_iter().enumerate() {
+                let offset = i * 256 + byte as usize;
+                a ^= vectors[offset * 4 + d];
+                b ^= native[d * 1024 + offset];
+            }
+            assert_eq!(a, b);
+            if d == 0 {
+                assert_eq!(a, index.reverse_bits());
+            }
+        }
+    }
 }
 
 // Optional layout for the common GGX energy and dielectric lookups.
@@ -1879,6 +1927,8 @@ fn init() -> Result<Gpu, String> {
     } else {
         0
     };
+    let sobol4 = u8::from(neoblender_ir::envvar::var("CORE_SOBOL4").as_deref() == Ok("1"));
+    let support = u8::from(neoblender_ir::envvar::var("CORE_REFLECT_SUPPORT").as_deref() == Ok("1"));
     let lib = if let Some(lib) = load_precompiled_library(&dev) {
         lib
     } else {
@@ -1890,7 +1940,7 @@ fn init() -> Result<Gpu, String> {
             opts.setMathMode(MTLMathMode::Fast);
         }
         let src = format!(
-            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n#define NB_MATERIALS {}\n#define NB_CURVES {}\n#define NB_INLINE_OPAQUE {}\n#define NB_GLASS_WALK {}\n#define NB_GLASS_STRATA {}\n#define NB_GLASS_CULL {}\n#define NB_GLASS_PACKETS {}\n#define NB_DIRECT_ID {}\n#define NB_EARLY_RR {}\n#define NB_BSDF_CELLS {cells}\n{SRC}",
+            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n#define NB_MATERIALS {}\n#define NB_CURVES {}\n#define NB_INLINE_OPAQUE {}\n#define NB_GLASS_WALK {}\n#define NB_GLASS_STRATA {}\n#define NB_GLASS_CULL {}\n#define NB_GLASS_PACKETS {}\n#define NB_DIRECT_ID {}\n#define NB_EARLY_RR {}\n#define NB_BSDF_CELLS {cells}\n#define NB_SOBOL4 {sobol4}\n#define NB_REFLECT_SUPPORT {support}\n{SRC}",
             u8::from(crate::pathtracer::physics_reference()),
             u8::from(crate::pathtracer::physics_unclamped()),
             u8::from(crate::pathtracer::reciprocal_bsdf()),
@@ -1912,7 +1962,10 @@ fn init() -> Result<Gpu, String> {
     };
     let queue = dev.newCommandQueue().ok_or("no command queue")?;
 
-    let sobol: Vec<u32> = SOBOL_BYTES.iter().flatten().flatten().copied().collect();
+    let sobol = sobol_words(sobol4 != 0);
+    if (sobol4 | support) != 0 && neoblender_ir::envvar::var_os("DEBUG").is_some() {
+        eprintln!("nb: bounce sobol4={sobol4} support={support}");
+    }
     if cells != 0 && neoblender_ir::envvar::var_os("DEBUG").is_some() {
         eprintln!("nb: packed GGX tables offset={cells}");
     }
