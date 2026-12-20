@@ -5402,3 +5402,99 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
     packets[index+extra*plane]=out;
     if(separate && !mixed && !extra)packets[index+plane].geometry.w=0.h;
 }
+
+// Fresh-prefix sampling for proven uniform opaque shutters. No new arguments
+// on the tracing kernel: its existing continue-to-target mode skips the work.
+// Clip the growing emitter footprint against each slab over a common t.
+// Radius is per-axis and includes the entire rectangular emitter, not just
+// a ray to its center. False positives conservatively cost fresh samples.
+inline bool stable_overlap(float3 p, float3 d, float3 radius, float3 lo, float3 hi, float end) {
+    float t0=0.f, t1=end;
+    for(uint j=0; j<3; ++j) {
+        float v=d[j]+radius[j], w=d[j]-radius[j];
+        float a=lo[j]-p[j], b=hi[j]-p[j];
+        if(v>0.f) t0=max(t0,a/v);
+        else if(v<0.f) t1=min(t1,a/v);
+        else if(a>0.f) return false;
+        if(w>0.f) t1=min(t1,b/w);
+        else if(w<0.f) t0=max(t0,b/w);
+        else if(b<0.f) return false;
+        if(t0>t1) return false;
+    }
+    return true;
+}
+
+inline bool stable_blocked(float3 pos, float halo, constant Params &P, constant Params &prev,
+                           device const LightG *lights, constant float4 *boxes) {
+    for(uint b=0; b<uint(boxes[0].x); ++b) {
+        float3 lo=boxes[1+2*b].xyz-halo, hi=boxes[2+2*b].xyz+halo;
+        if(stable_overlap(pos,P.eye.xyz-pos,float3(0.f),lo,hi,1.f) ||
+           stable_overlap(pos,prev.eye.xyz-pos,float3(0.f),lo,hi,1.f)) return true;
+        for(uint k=0; k<P.n_lights; ++k) {
+            LightG l=lights[k];
+            if(l.kind==2u) {
+                if(l.a.w<=0.f) return true;
+                float slope=sqrt(max(0.f,1.f-l.a.w*l.a.w))/l.a.w;
+                if(stable_overlap(pos,l.a.xyz,float3(slope),lo,hi,FLT_MAX)) return true;
+            } else {
+                float3 radius=l.kind==0u ? .5f*(abs(l.b.xyz)*l.a.w+abs(l.c.xyz)*l.b.w) : float3(l.a.w);
+                if(stable_overlap(pos,l.a.xyz-pos,radius,lo,hi,1.f)) return true;
+            }
+        }
+    }
+    return false;
+}
+
+kernel void stable_merge(device float4 *C [[buffer(0)]], device float4 *A [[buffer(1)]],
+                         device float4 *N [[buffer(2)]], device const float4 *oldC [[buffer(3)]],
+                         device const float4 *oldA [[buffer(4)]], device const float4 *oldN [[buffer(5)]],
+                         device const LightG *lights [[buffer(6)]], device uchar *mark [[buffer(7)]],
+                         constant Params &prev [[buffer(8)]], constant float4 *boxes [[buffer(9)]],
+                         constant Params &P [[buffer(10)]], uint2 gid [[thread_position_in_grid]]) {
+    uint i=gid.y*P.width+gid.x+P.replay_offset;
+    uint2 pixel=film_px(P,gid*(1u+P.replay_stride_minus_one));
+    const bool primary=P.replay_offset==0u;
+    float fresh=float(P.sample_start);
+    if(A[i].w!=fresh) return; // sentinel remains invalid, forcing a retry
+    if(primary) mark[i]=0;
+    float4 c=C[i]/fresh, a=A[i]/fresh, n=N[i]/fresh;
+    // Mixed foreground/background, silhouettes and rough normals keep the full budget.
+    if(!(n.w>0.f && n.w<64999.f && dot(n.xyz,n.xyz)>.997f)) return;
+    float2 q=(float2(pixel)+.5f)/film_size(P)*2.f-1.f;
+    float3 dir=normalize(P.fwd.xyz+P.right.xyz*(q.x*P.half_w)-P.up.xyz*(q.y*P.half_h));
+    float3 pos=P.eye.xyz+dir*n.w, ray=pos-prev.eye.xyz;
+    float footprint=max(n.w*P.pixel_spread,1e-6f);
+    if(stable_blocked(pos,3.f*footprint,P,prev,lights,boxes)) {
+        if(primary) mark[i]=2;
+        return;
+    }
+    float z=dot(ray,prev.fwd.xyz);
+    if(z<=0.f) return;
+    float2 uv=float2(dot(ray,prev.right.xyz)/prev.half_w,-dot(ray,prev.up.xyz)/prev.half_h);
+    float2 xy=(uv/z+1.f)*.5f*film_size(prev)-.5f;
+    if(!all(xy>=0.f) || !all(xy<film_size(prev)-1.f)) return;
+    uint2 ij=uint2(xy);
+    float2 f=fract(xy);
+    float range=length(ray), scale=max(maxc(c.xyz),.015f);
+    float4 history=float4(0.f);
+    float3 low=float3(FLT_MAX), high=float3(0.f);
+    for(uint j=0;j<4;++j) {
+        uint index=(ij.y+(j>>1u))*prev.width+ij.x+(j&1u);
+        float4 old_n=oldN[index]*(1.f/64.f);
+        if(abs(old_n.w-range)>max(3.f*footprint,.001f*range) ||
+           dot(old_n.xyz,n.xyz)<.996f || maxc(abs(oldA[index].xyz*(1.f/64.f)-a.xyz))>.012f) return;
+        float4 x=oldC[index]*(1.f/64.f);
+        low=min(low,x.xyz); high=max(high,x.xyz);
+        history+=x*((j&1u)?f.x:1.f-f.x)*((j&2u)?f.y:1.f-f.y);
+    }
+    // Bound the bilinear footprint and the current view-dependent residual.
+    float err=maxc(abs(c.xyz-history.xyz));
+    if(maxc(high-low)>.18f*scale+.007f || err>.22f*scale+.005f || !all(isfinite(history))) return;
+    // The current sample count is logged separately from radiance weight.
+    // Normals, depth and albedo come entirely from this frame, never stale guides.
+    float keep=min(.70f,1.f-fresh/64.f);
+    C[i]=mix(c,history,keep)*64.f;
+    A[i]=float4(a.xyz*64.f,64.f);
+    N[i]=n*64.f;
+    if(primary) mark[i]=1;
+}
