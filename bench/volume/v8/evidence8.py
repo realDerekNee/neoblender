@@ -17,8 +17,28 @@ def write(out, tag):
     proof.mkdir(exist_ok=True, parents=True)
     bottle(tag, out)
     examine(tag, out, 1792, 144)
+    from PIL import Image
+
     data = []
+    replays = []
     for i in [6, 31, 36]:
+        paths = [base / tag / d / "perfume" / f"{i-1:03d}.png" for d in ("study", "take")]
+        if all(p.exists() for p in paths):
+            assert paths[0].with_suffix(".nb").read_bytes() == paths[1].with_suffix(".nb").read_bytes()
+            a, b = [np.array(Image.open(p).convert("RGB"), dtype=np.int16) for p in paths]
+            delta = np.abs(a - b)
+            replays.append(
+                dict(
+                    frame=i,
+                    study=paths[0],
+                    timed=paths[1],
+                    pixels=delta.shape[0] * delta.shape[1],
+                    changed=int(np.any(delta != 0, axis=2).sum()),
+                    maximum=int(delta.max()),
+                    mean_abs=delta.mean(),
+                    over_one=int(np.any(delta > 1, axis=2).sum()),
+                )
+            )
         ref = hero("perfume", i)
         z = patch(ref, 720, 690, 244, 124) @ W
         for name, p in [
@@ -41,6 +61,8 @@ def write(out, tag):
                 )
             )
     table(proof / "body.csv", data)
+    if replays:
+        table(proof / "reruns.csv", replays)
     trials = []
     for candidate in ("matched", "guide", tag, "study-32", "study-64"):
         d = base / candidate / "windows"

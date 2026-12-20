@@ -54,17 +54,31 @@ done
 "$py" "$a"/search8.py pilot stage
 "$py" "$a"/rim8.py pilot
 "$py" "$a"/search8.py pilot perfume
+"$py" "$a"/midpoints8.py cycles
+"$py" "$a"/midpoints8.py pilot
 "$py" "$a"/glint_limit.py
 "$py" "$a"/glass8.py "$b"/out pilot
 "$py" "$a"/packet8.py freeze pilot '{"phone":[4096,80],"stage":[112,0],"perfume":[1792,144]}'
 "$py" "$a"/take8.py pilot
 "$py" "$a"/evidence8.py "$b"/out pilot
 "$py" "$a"/summarize8.py "$b"/out/proof
+"$py" "$a"/verify8.py "$b"/out/proof
 "$py" "$a"/session8.py blindref
 "$py" "$a"/packet8.py render pilot
-"$py" "$a"/packet8.py issue pilot "$b"/out
+"$py" "$a"/edition8.py "$b"/out/proof
+"$py" "$a"/packet8.py issue edition "$b"/out
+"$py" "$a"/races8.py "$b"/out
 ```
 
 Cycles 参数依次为场景、帧号、样本上限、阈值乘一万。原生参数为场景、上限、起步、批大小和各帧号，起步 0 表示固定采样。实际计时会受混批顺序、首次启动和机器负载影响。原始日志与逐帧表保留这些信息。前轮开发帧的参考分组不重新计时。glint_limit 使用同相机的边框渲染，不向计时表写任何条目。
 
-新匿名组固定用第二组机位。封包工具只在本机 target/vol8/pilot/sealed 中写随机答案，对外输出文件只含匿名数据。只向审片者提供单独的 ZIP。重跑时复用已冻结的分配。
+新匿名组固定用第二组机位。封包工具只在本机 target/vol8/edition/sealed 中写随机答案，对外输出文件只含匿名数据。只向审片者提供单独的 ZIP。重跑时复用已冻结的分配。
+
+复算已发布的每档结果只需 Python 3 标准库。用 `python3 bench/volume/v8/verify8.py reports/renderer-volume/round8/proof` 检查 13 帧覆盖、逐档失败帧、两半阈值、渲染原始记录和通过档的配对总耗时。该检查不重算图像指标，不读取盲测文件。
+
+本轮在共享盘空间不足时压缩了本分支的旧缓存，后缀 .v8z。当前保留压缩的内容限于 target/vol2/hero/v5-* 下的 324 份旧浮点缓存，恢复约需 2.16 GiB。原始 PNG、场景、当前计时、盲测和第 36 帧香水、凹月原始样本不受影响。若需在本机重新拆分旧样本、补旧层或读取先前浮点缓存，先在有足够空间时运行下列命令。需要 NumPy 和 zstd，工具检查 SHA-256 和逐字节回读。恢复要求剩余至少 9 GiB，空间不足时可续跑。CSV 复算、直接看图、盲测均不依赖旧浮点缓存。
+
+```sh
+../.nb-vol/py/bin/python bench/volume/v8/restore8.py verify
+../.nb-vol/py/bin/python bench/volume/v8/restore8.py restore
+```

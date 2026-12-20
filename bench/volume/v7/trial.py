@@ -36,19 +36,22 @@ def batch(d, folder, n, items, spp, minimum):
     if minimum and spp >= 1024:
         logs = log.read_bytes()[offset:].decode().rsplit("clear / flock", 1)[-1]
         active = re.findall(r"nb: active (\d+)/2073600 after (\d+)", logs)
-        assert len(active) == 2 * len(items), active
+        tiers, rem = divmod(len(active), len(items))
+        assert not rem and tiers in (2, 3), active
         path = folder / "cost.jsonl"
         entries = load(path)
         for j, r in enumerate(entries[-len(items) :]):
-            (first, t), (last, u) = active[2 * j : 2 * j + 2]
-            assert int(first) == r["refined"] and int(t) == minimum and int(last) <= int(first)
-            assert minimum < int(u) < spp
+            checks = [(int(c), int(t)) for c, t in active[tiers * j : tiers * (j + 1)]]
+            assert checks[0] == (r["refined"], minimum)
+            assert all(0 <= b <= a <= 2073600 and x < y < spp for (a, x), (b, y) in zip(checks, checks[1:]))
+            ends = [t for _, t in checks[1:]] + [spp]
             r.update(
-                middle=int(u),
-                top=int(last),
-                effective=minimum
-                + ((int(u) - minimum) * int(first) + (spp - int(u)) * int(last)) / 2073600,
+                middle=checks[-1][1],
+                top=checks[-1][0],
+                effective=minimum + sum((end - t) * c for (c, t), end in zip(checks, ends)) / 2073600,
             )
+            if tiers == 3:
+                r.update(receiver=checks[1][1], edge_pixels=checks[1][0])
         path.with_suffix(".tmp").write_text("".join(json.dumps(r) + "\n" for r in entries))
         path.with_suffix(".tmp").replace(path)
 

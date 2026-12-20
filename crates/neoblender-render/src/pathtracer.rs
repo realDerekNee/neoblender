@@ -5493,7 +5493,12 @@ fn render_cpu_impl<const SPLIT: bool>(
     if let (Some(a), false) = (adaptive, SPLIT) {
         return render_cpu_adaptive(ctx, &cam, spp, seed, has_ideal_guide, a);
     }
-    let step = volume::pilot_samples();
+    let mesh = ctx
+        .fog_box
+        .as_ref()
+        .and_then(|b| b.liquid.as_ref())
+        .is_some_and(|l| l.interfaces.is_some());
+    let step = volume::pilot_samples(mesh);
     let stride = if primary { wu } else { 1 };
     let mut history = vec![volume::PrimaryHistory::default(); h as usize * stride];
     let mut prior = vec![];

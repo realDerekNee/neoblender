@@ -1,0 +1,4 @@
+frame,study,timed,pixels,changed,maximum,mean_abs,over_one
+6,target/vol8/pilot/study/perfume/005.png,target/vol8/pilot/take/perfume/005.png,2073600,11990,1,0.0019749871399176956,0
+31,target/vol8/pilot/study/perfume/030.png,target/vol8/pilot/take/perfume/030.png,2073600,6330,1,0.0010312178497942387,0
+36,target/vol8/pilot/study/perfume/035.png,target/vol8/pilot/take/perfume/035.png,2073600,7715,1,0.0012575552983539095,0
