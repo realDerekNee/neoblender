@@ -1824,10 +1824,35 @@ fn system_default_device() -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
     }
 }
 
+// The built-in library, preview archives and unchanged MSL source must
+// agree on all transport switches. Unclamped is the product default in R6.
+fn product_transport() -> bool {
+    use crate::pathtracer as pt;
+    product_switches(
+        pt::physics_reference(),
+        pt::reciprocal_bsdf(),
+        pt::filter_glossy(),
+        pt::physics_unclamped(),
+    )
+}
+
+fn product_switches(reference: bool, reciprocal: bool, blur: bool, unclamped: bool) -> bool {
+    !reference && reciprocal && !blur && unclamped
+}
+
+#[test]
+fn preview_only_accepts_the_shipped_transport() {
+    for mask in 0..16 {
+        assert_eq!(
+            product_switches(mask & 1 != 0, mask & 2 != 0, mask & 4 != 0, mask & 8 != 0),
+            mask == 0b1010
+        );
+    }
+}
+
 #[allow(clippy::const_is_empty)] // Build script emits an empty sentinel when the Metal CLI is unavailable.
 fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retained<ProtocolObject<dyn MTLLibrary>>> {
-    if crate::pathtracer::physics_reference() || !crate::pathtracer::reciprocal_bsdf()
-        || crate::pathtracer::filter_glossy() || !crate::pathtracer::physics_unclamped()
+    if !product_transport()
         || PRECOMPILED_LIB.is_empty()
         || neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some()
     {
@@ -1916,14 +1941,13 @@ fn init() -> Result<Gpu, String> {
         };
         // Keep the default source and still-only entry point byte-for-byte.
         let audit;
-        let source = if crate::pathtracer::physics_reference() || !crate::pathtracer::reciprocal_bsdf()
-        || crate::pathtracer::filter_glossy() || !crate::pathtracer::physics_unclamped() {
+        let source = if !product_transport() {
             audit = format!(
                 "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n{source}",
                 u8::from(crate::pathtracer::physics_reference()),
                 u8::from(crate::pathtracer::physics_unclamped()),
-            u8::from(crate::pathtracer::reciprocal_bsdf()),
-            u8::from(crate::pathtracer::filter_glossy()),
+                u8::from(crate::pathtracer::reciprocal_bsdf()),
+                u8::from(crate::pathtracer::filter_glossy()),
             );
             audit.as_str()
         } else {

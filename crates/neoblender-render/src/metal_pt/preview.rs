@@ -74,8 +74,9 @@ pub(super) fn pipeline(
     function: &ProtocolObject<dyn MTLFunction>,
     flags: [bool; 9],
 ) -> Option<Pso> {
-    // Never mix either of the audit modes with a product archive.
-    if crate::pathtracer::physics_unclamped() {
+    // Only the transport used by the unmodified product shader can
+    // consume or publish this archive. Reference and overrides bypass it.
+    if !product_transport() {
         return None;
     }
     let bundle = directory("NB_FIRST_FRAME_BUNDLE");
