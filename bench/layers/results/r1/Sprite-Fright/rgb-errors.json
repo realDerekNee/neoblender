@@ -29,17 +29,17 @@
   },
   "Composite.native": {
     "pixels": 12800,
-    "pixels_above_one_either": 1141,
-    "actual_max": 25.149368286132812,
+    "pixels_above_one_either": 1146,
+    "actual_max": 25.145465850830078,
     "reference_max": 489.322021484375,
     "worst_xy_from_top_left": [
       80,
       22
     ],
     "worst_actual": [
-      1.6586421728134155,
-      1.4436806440353394,
-      1.2368786334991455
+      1.6528135538101196,
+      1.4380805492401123,
+      1.2333524227142334
     ],
     "worst_reference": [
       489.322021484375,
@@ -47,18 +47,18 @@
       0.0
     ],
     "pixel_rmse_p50_p90_p99": [
-      0.013221958871703209,
-      0.48019175870520026,
-      7.534570877259059
+      0.00790827190712158,
+      0.48296806219925176,
+      7.53383630667633
     ],
     "top_1pct_count": 128,
-    "top_1pct_squared_error_share": 0.9861589480117753,
-    "above_one_squared_error_share": 0.9997255287511945
+    "top_1pct_squared_error_share": 0.9861699030365632,
+    "above_one_squared_error_share": 0.9997276196871837
   },
   "Background.Combined": {
     "pixels": 12800,
     "pixels_above_one_either": 20,
-    "actual_max": 0.5752875208854675,
+    "actual_max": 0.625440776348114,
     "reference_max": 3.1239125728607178,
     "worst_xy_from_top_left": [
       46,
@@ -75,18 +75,18 @@
       0.11706423759460449
     ],
     "pixel_rmse_p50_p90_p99": [
-      2.6208758845179767e-06,
-      0.02451566979682492,
-      0.1058081844086723
+      3.644061043465116e-05,
+      0.03097550188686259,
+      0.17820350025618326
     ],
     "top_1pct_count": 128,
-    "top_1pct_squared_error_share": 0.9337934440559533,
-    "above_one_squared_error_share": 0.6881952872582198
+    "top_1pct_squared_error_share": 0.8525576765290214,
+    "above_one_squared_error_share": 0.5914926775120035
   },
   "Foreground.Combined": {
     "pixels": 12800,
-    "pixels_above_one_either": 1041,
-    "actual_max": 8.792463302612305,
+    "pixels_above_one_either": 1047,
+    "actual_max": 8.792472839355469,
     "reference_max": 62.38080978393555,
     "worst_xy_from_top_left": [
       79,
@@ -104,12 +104,12 @@
     ],
     "pixel_rmse_p50_p90_p99": [
       0.0,
-      0.3860268163725645,
+      0.3882229617170884,
       2.930044813956398
     ],
     "top_1pct_count": 128,
-    "top_1pct_squared_error_share": 0.8578010485530577,
-    "above_one_squared_error_share": 0.991772531010532
+    "top_1pct_squared_error_share": 0.8563877664974037,
+    "above_one_squared_error_share": 0.9917804584750936
   },
   "Fog_foreground.Combined": {
     "pixels": 12800,

@@ -9,15 +9,16 @@
       "expanded_triangles": 8287592446,
       "extra_instances": 3624565,
       "layer": "Background",
-      "max_abs_residual": 2.9802322387695312e-08,
-      "max_abs_remodulated": 2.9802322387695312e-08,
+      "max_abs_residual": 5.960464477539063e-08,
+      "max_abs_remodulated": 0.002615705830976367,
       "crypto_overflow": 0.0,
       "material_paths": {
-        "fallback": 85,
+        "fallback": 81,
+        "sided-nodes": 34,
         "fixed": 1,
         "nodes": 91
       },
-      "approximated": 97,
+      "approximated": 127,
       "notes": [
         [
           "LGT-fill",
@@ -44,7 +45,7 @@
           "mixed legacy BSDF, subsurface weight 1 omitted, transmission and metal retained"
         ]
       ],
-      "baked_tiles": 49,
+      "baked_tiles": 53,
       "emission_fields": [
         {
           "name": "ENV-fog_beam_bg",
@@ -81,11 +82,12 @@
       "max_abs_remodulated": 9.5367431640625e-07,
       "crypto_overflow": 0.0,
       "material_paths": {
-        "fallback": 89,
+        "fallback": 85,
+        "sided-nodes": 34,
         "fixed": 1,
         "nodes": 91
       },
-      "approximated": 101,
+      "approximated": 131,
       "notes": [
         [
           "GEO-bird_body.feathers",
@@ -128,7 +130,7 @@
           "mixed legacy BSDF, subsurface weight 1 omitted, transmission and metal retained"
         ]
       ],
-      "baked_tiles": 49,
+      "baked_tiles": 53,
       "emission_fields": [
         {
           "name": "ENV-fog_beam_bg",
