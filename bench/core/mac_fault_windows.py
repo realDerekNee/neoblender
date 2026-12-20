@@ -57,7 +57,7 @@ def intervals(folder, receipts_only=False):
             receipt = path.with_suffix(".jsonl")
         if not receipt.exists():
             raise ValueError(f"missing receipt {path.name}")
-        starts = re.findall(r"^clear / flock \+ PID \d+ (\S+)$", path.read_text(), re.MULTILINE)
+        starts = re.findall(r"^(?:clear / flock \+ PID|renderer-core / FIFO) \d+ (\S+)$", path.read_text(), re.MULTILINE)
         if not starts:
             raise ValueError(f"no lease {path.name}")
         # Conservative: the guard logs the start rounded down to whole

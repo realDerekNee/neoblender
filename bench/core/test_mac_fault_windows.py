@@ -50,7 +50,7 @@ class RecoveryTest(unittest.TestCase):
             for name in ("img", "scene_cyclecontrol"):
                 (path / f"{name}.log").write_text(
                     f"clear / flock + PID 2 {stamp}T07:00:00\nDISCARD\n"
-                    f"clear / flock + PID 3 {stamp}T07:01:10\n"
+                    f"renderer-core / FIFO 3 {stamp}T07:01:10\n"
                 )
             (path / "cycles_check").mkdir()
             for file in (path / "img.jsonl", path / "cycles_check" / "scene.json"):
