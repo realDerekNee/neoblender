@@ -63,3 +63,56 @@ def denoise(rgba, blender):
             release(filt)
     finally:
         close(device)
+
+
+def phase_order(n):
+    """Keep neighbouring reconstruction footprints apart, mirror at the join."""
+    import numpy as np
+    return np.concatenate((np.arange(0, n, 2), np.arange(1, n, 2)[::-1]))
+
+
+def _tent(a):
+    import numpy as np
+    b = np.pad(a, ((1, 1), (1, 1), (0, 0)), mode="reflect")
+    b = .5 * b[1:-1] + .25 * (b[:-2] + b[2:])
+    return .5 * b[:, 1:-1] + .25 * (b[:, :-2] + b[:, 2:])
+
+
+def develop(pixels, blender, shared):
+    """Denoise one Combined plane. The renderer can splat a ray into 3x3 pixels.
+
+    A shared sample leaves correlated texture that a single RT pass may keep.
+    Detect a high contrast floor across the frame, using a sparse set of
+    adjacent pairs. Smooth films retain the original single pass. Neither
+    the gate nor a reference image participates in this decision.
+    """
+    import numpy as np
+    h, w, _ = pixels.shape
+    contrast = 0.
+    if shared and min(h, w) >= 32:
+        luma = pixels[::4, :, :3] @ np.array([.2126, .7152, .0722], np.float32)
+        left, right = luma[:, :-1], luma[:, 1:]
+        floor = .1 * float(np.abs(luma).mean()) + 1e-6
+        contrast = float(np.median(np.abs(left - right) / (np.abs(left) + np.abs(right) + floor)))
+    split = contrast > .05
+    if split:
+        original = pixels[:, :, :3].copy()
+        # Pack four interleaved subimages in one full-size OIDN invocation.
+        # Only the scatter is in-place. All phase pixels have a unique owner.
+        order = np.ix_(phase_order(h), phase_order(w))
+        packed = np.ascontiguousarray(pixels[order])
+        denoise(packed, blender)
+        pixels[order] = packed
+    denoise(pixels, blender)
+    if split:
+        # Preserve the original radiance on high-contrast boundaries selected
+        # from the *cleaned* image. A lone noisy sample cannot open its own edge.
+        rgb = pixels[:, :, :3]
+        base = _tent(rgb)
+        floor = .5 * float(np.abs(original).mean()) + 1e-6
+        local = np.max(np.abs(rgb - base) / (np.abs(base) + floor), axis=2, keepdims=True)
+        retain = np.minimum(1., 3. * _tent(local))
+        rgb += (original - rgb) * retain
+        if not np.isfinite(rgb).all():
+            raise ValueError("invalid detail reconstruction")
+    return dict(shared_filter=shared, median_contrast=contrast, phases=4 if split else 1)

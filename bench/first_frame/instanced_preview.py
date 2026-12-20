@@ -40,7 +40,7 @@ def blender():
         return
     from film_planes import open_film, unpack
     sys.path.insert(0, str(HOST.parent))
-    from film_filter import denoise
+    from film_filter import develop
 
     if bpy.data.filepath:
         raise RuntimeError("needs an empty host")
@@ -57,7 +57,8 @@ def blender():
     sc = capture["sc"]
     w, h = sc.render.resolution_x, sc.render.resolution_y
     # Read only after a successful process exit, never on first file creation.
-    if sys.stdin.readline().strip() != "FILM":
+    token = sys.stdin.readline().strip()
+    if token not in ("FILM", "SHARED"):
         raise RuntimeError("renderer failed")
     started = time.time_ns()
     with open_film(out / "preview-0.film", w, h) as film:
@@ -65,7 +66,12 @@ def blender():
     if not np.isfinite(pixels).all():
         raise ValueError("invalid native film")
     filtering = time.time_ns()
-    denoise(pixels, bpy.app.binary_path)
+    reconstruction = develop(pixels, bpy.app.binary_path, token == "SHARED")
+    gain = float(sc.cycles.film_exposure)
+    if not np.isfinite(gain) or gain < 0:
+        raise ValueError("invalid film exposure")
+    if gain != 1.:
+        pixels[:, :, :3] *= gain
     filtered = time.time_ns()
     image = bpy.data.images.new("Combined", width=w, height=h, alpha=True, float_buffer=True)
     image.alpha_mode = "PREMUL"
@@ -78,6 +84,7 @@ def blender():
     image.save_render(str(out / "first.png"), scene=sc)
     end = time.time_ns()
     print("SAVED", json.dumps(dict(width=w, height=h, saved_ns=end, pid=os.getpid(),
+                                   exposure=sc.view_settings.exposure, film_exposure=gain, filter_info=reconstruction,
                                    readback_ms=(filtering-started)/1e6, denoiser="OIDN CPU",
                                    denoise_ms=(filtered-filtering)/1e6, encode_ms=(end-encode)/1e6,
                                    file_to_png_ms=(end-request["request_ns"])/1e6)), flush=True)
@@ -137,7 +144,9 @@ def preview(args):
                NB_EARLY_BOOTSTRAP=str(int(args.overlap)), NB_BENCH_STOP_ON_RESET="1")
     for key in ("NB_FILM_FD", "NB_FRAME_UPDATES", "NB_INSTANCED_PROFILE"):
         env.pop(key, None)
-    threads = 6 if args.scene == "spring" else 1
+    threads = args.eval_threads
+    if threads is None:
+        threads = 6 if args.scene == "spring" else 1
     app = [driver.BLENDER, "-b", "--factory-startup", "-Y", "--disable-depsgraph-on-file-load",
            "-t", str(threads), "--python-exit-code", "2", "-P", HOST]
     with tempfile.TemporaryDirectory(dir=dest) as tmp, ExitStack() as resources:
@@ -169,7 +178,7 @@ def preview(args):
                         src = expanded
                 job = dict(scene=NAMES[args.scene], blend=str(src), height=360, out=tmp, count=1,
                            pillow=str(args.pillow.resolve(strict=True)), spp=args.spp,
-                           early=True, staged=True, bulk_mesh=True, precompile=True, workers=len(workers))
+                           early=True, staged=True, bulk_mesh=True, precompile=not args.direct_manifest, workers=len(workers))
                 for lane, proc in enumerate(workers):
                     proc.stdin.write(json.dumps(dict(job=job, lane=lane)) + "\n")
                     proc.stdin.flush()
@@ -201,7 +210,9 @@ def preview(args):
                             trace.terminate()
                 if any(proc.wait(timeout=15) for proc in workers):
                     raise RuntimeError("material reader failed")
-                host.stdin.write("FILM\n")
+                # A completed, validated trace selects the reconstruction mode.
+                shared = args.phase_filter and result(gpu)["shared_filter"]
+                host.stdin.write("SHARED\n" if shared else "FILM\n")
                 host.stdin.flush()
                 if host.wait(timeout=15):
                     raise RuntimeError("film conversion failed")
@@ -219,6 +230,7 @@ def preview(args):
         shutil.copyfile(out / "first.png", dest / "first.png")
         data.update(name=args.scene, overlap=args.overlap, shared_input=native, backend=BACKEND, executable=exe_hash,
                     evaluation_threads=threads, material_workers=len(workers), restored=bool(capture["restored"]),
+                    direct_manifest=args.direct_manifest, phase_filter=args.phase_filter,
                     spp=args.spp, seeds=[42], capture=capture, metal=stats,
                     request_ns=start, startup_ms=(start-launch)/1e6, launch_metal_ms=(dispatch-start)/1e6)
         (dest / "first.json").write_text(json.dumps(data, indent=2))
@@ -235,6 +247,11 @@ if __name__ == "__main__":
         p.add_argument("--backend", type=Path, required=True)
         p.add_argument("--pillow", type=Path, required=True, help="Blender Python's compatible site-packages")
         p.add_argument("--overlap", action="store_true")
+        p.add_argument("--eval-threads", type=int, choices=range(13), help="Blender graph threads, 0 selects auto")
+        p.add_argument("--direct-manifest", action="store_true",
+                       help="compile from the exact graph at the geometry fence, skipping the instance prepass")
+        p.add_argument("--phase-filter", action="store_true",
+                       help="decorrelate noisy shared camera samples before the final OIDN pass")
         p.add_argument("--native-source", action="store_true")
         p.add_argument("--workers", type=int, default=0, choices=range(4))
         p.add_argument("--spp", type=int, default=12, choices=range(1, 33))
