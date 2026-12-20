@@ -85,7 +85,12 @@ def parse(root, n):
 
 def summary(root, last, choices):
     out = root / f"round{last}"
-    tables = {n: parse(root, n) for n in range(74, last + 1)}
+    requested = sorted({n for group in choices for _, n, _ in group})
+    # A failed receipt must not be decoded as a completed benchmark.
+    for n in requested:
+        d = root / f"round{n}"
+        assert (d / "lease.json").exists() and not (d / "discard.json").exists()
+    tables = {n: parse(root, n) for n in requested}
     all_rows = [r for table in tables.values() for r in table.values()]
     save(out / "ledger.csv", all_rows)
     panel, draw, txt = canvas(1740, 1170)
@@ -168,17 +173,15 @@ def summary(root, last, choices):
 
 
 if __name__ == "__main__":
-    # Each scene contains a predeclared baseline, an equivalent preset,
-    # then the two cheaper schedules that retain every failed pass flag.
     summary(
         Path(sys.argv[1]).resolve(),
-        78,
+        77,
         [
             [
                 ("原路径", 77, "old"),
+                ("新内核", 77, "fast"),
                 ("材质特化", 77, "mat"),
-                ("短试采双预滤", 78, "low"),
-                ("短试采快档", 78, "quick"),
+                ("停采和快档", 77, "pilot"),
             ]
             for _ in SAFE
         ],

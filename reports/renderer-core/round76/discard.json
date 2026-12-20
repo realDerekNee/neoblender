@@ -1,0 +1,16 @@
+{
+  "planned": 120,
+  "completed": 10,
+  "failed": 1,
+  "not_attempted": 109,
+  "valid_timing": false,
+  "queue_pid": 91412,
+  "command": 27,
+  "sample_range": [
+    26,
+    27
+  ],
+  "stage": "trace",
+  "code": "InnocentVictim",
+  "cause": null
+}
