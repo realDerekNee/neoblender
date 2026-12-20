@@ -24,6 +24,7 @@ pub(super) fn refine(dst: &mut [V], raw: &[V], b: &FogBox, spp: u32, width: usiz
     let base = (spp as f32 / 2048.).sqrt().min(0.5);
     let plume = !b.voxels.is_empty();
     let liquid = b.liquid.is_some();
+    let open_liquid = liquid && !counts.is_empty() && super::physics_unclamped();
     let gains: Vec<_> = (0..nx * ny)
         .into_par_iter()
         .map(|i| {
@@ -123,7 +124,19 @@ pub(super) fn refine(dst: &mut [V], raw: &[V], b: &FogBox, spp: u32, width: usiz
             // resampled interface the pixel mean carries the sparkle. Keep
             // its actual value, including dark gaps along a specular line.
             let n = counts.get(y * width + x).copied().map_or(spp, u32::from);
-            let weight = if liquid && n > spp {
+            // Extra samples alone are not evidence for a raw residual.
+            // In the uncapped preset, reject a lone positive impulse even
+            // on a promoted pixel. Two pixels of support may be separated
+            // by a dark interstice. Only the confidence uses neighbours.
+            let isolated = open_liquid && n > spp && super::maxc(delta) > peak + 0.003 && {
+                let bright = super::maxc(raw[y * width + x]);
+                !((y.saturating_sub(2))..=(y + 2).min(height - 1)).any(|j| {
+                    (x.saturating_sub(2)..=(x + 2).min(width - 1)).any(|k| {
+                        (j != y || k != x) && super::maxc(raw[j * width + k]) >= 0.35 * bright
+                    })
+                })
+            };
+            let weight = if liquid && n > spp && !isolated {
                 weight.max((n as f32 / 2048.).sqrt().min(1.))
             } else {
                 weight
@@ -789,6 +802,21 @@ mod tests {
         }
         assert!(dst[120][0] < 0.6);
         assert_eq!(dst[37], [0.5; 3]);
+    }
+
+    #[test]
+    fn uncapped_sampling_count_is_not_evidence_of_a_real_glint() {
+        let mut dst = vec![[0.5; 3]; 144];
+        let mut raw = dst.clone();
+        raw[65] = [1000.; 3];
+        let mut counts = vec![144; 144];
+        counts[65] = 1792;
+        refine(&mut dst, &raw, &bottle(), 144, 12, &counts);
+        if super::super::physics_unclamped() {
+            assert!(dst[65][0] < 0.6);
+        } else {
+            assert!(dst[65][0] > 900.);
+        }
     }
 
     #[test]

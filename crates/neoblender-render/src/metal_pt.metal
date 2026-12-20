@@ -5495,14 +5495,24 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
             // cannot directly set its own final denominator.
             int2 p=int2(i % P.width, i / P.width);
             bool glint=false;
-            uint stable=0, noisy=0;
+            // Without an indirect cap one exceptional path can promote
+            // hundreds of unrelated neighbours. Require two different
+            // off-centre pixels and at least one non-degenerate moment.
+            // Neither test clips radiance nor reads the target pixel.
+            uint bright=0, stable=0, noisy=0;
+            bool supported=false;
             for (int y=-9; y<=9 && !glint; y+=3)
                 for (int x=-9; x<=9; x+=3) {
                     int2 q=p+int2(x,y);
                     if ((!x && !y) || any(q<0) || q.x>=int(P.width) || q.y>=int(P.height)) continue;
                     float4 v=sum[uint(q.y)*P.width+uint(q.x)];
                     float Y=dot(v.xyz,float3(0.2126f,0.7152f,0.0722f));
-                    if (maxc(v.xyz)>1.2f*n && Y*Y<5.f*v.w) { glint=true; break; }
+                    if (maxc(v.xyz)>1.2f*n && Y*Y<5.f*v.w) {
+                        ++bright;
+                        supported = supported || Y*Y>=1.5f*v.w;
+                        glint = !NB_UNCLAMPED || (bright>=2u && supported);
+                        if (glint) break;
+                    }
                     if(abs(x)<=6 && abs(y)<=6 && v.w>0.f) {
                         stable+=uint(Y*Y>0.28f*n*v.w);
                         noisy+=uint(Y*Y<0.07f*n*v.w);

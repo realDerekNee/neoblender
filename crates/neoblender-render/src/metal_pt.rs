@@ -6045,7 +6045,8 @@ fn core_metal_focus_liquid_neighbors() {
         assert_eq!(expected(8), 12);
         assert_eq!(expected(0), 9);
         for i in [0, 1, 6, 7, 8, 9, 10, 15, 16] {
-            assert_eq!(check(i, true, false), expected(i as i32));
+            let n = if crate::pathtracer::physics_unclamped() { 0 } else { expected(i as i32) };
+            assert_eq!(check(i, true, false), n);
         }
         // On the second check only the two pixels on either side remain
         // active. The center alone cannot prolong its own sampling.
@@ -6084,6 +6085,21 @@ fn core_metal_focus_liquid_neighbors() {
         let color = buf_with(&g.dev, &c).unwrap();
         let (_, last) = crate::metal_still::run(true, 0, |r| mask.check(g, &params, &color, &a, &a, r)).unwrap();
         assert_eq!(last, 0);
+
+        // Two impulsive neighbours alone should not promote the centre.
+        // A second significant contribution on one of them should.
+        params.sample_start = 0;
+        params.sample_count = 144;
+        for supported in [false, true] {
+            let mask = AdaptiveGpu::new(g, 289, true).unwrap();
+            let mut film = [[0f32; 4]; 289];
+            film[8 * 17 + 5] = [432., 432., 432., 432. * 432.];
+            film[8 * 17 + 11] = [432., 432., 432., 432. * 432. / if supported { 2. } else { 1. }];
+            let rgb = buf_with(&g.dev, &film).unwrap();
+            crate::metal_still::run(true, 0, |r| mask.check(g, &params, &rgb, &a, &a, r)).unwrap();
+            let center = unsafe { *mask.active.contents().as_ptr().cast::<u32>().add(8 * 17 + 8) };
+            assert_eq!(center, u32::from(supported || !crate::pathtracer::physics_unclamped()));
+        }
     });
 }
 
