@@ -105,7 +105,7 @@ def check(root, available=False):
         assert len(x) == 24
         return statistics.stdev(x)
 
-    sd0, sd1 = spread("control"), spread("new64")
+    sd0, sd1 = spread("control"), spread(manifest.get("seed_variant", "new64"))
     q = next(r for r in read("paired.csv") if r["dataset"] == "fresh")
     assert math.isclose(100 * (1 - sd1 / sd0), float(q["improvement_pct"]))
     print("24 fresh seeds", round(sd0, 6), round(sd1, 6))

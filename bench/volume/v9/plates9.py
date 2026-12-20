@@ -116,12 +116,12 @@ def products(out, phone, stage, phone_cap=1024, stage_cap=64):
     )
 
 
-def crescent(out):
+def crescent(out, tag_new="new64"):
     # Uniformly spaced seeds, specified before checking results. No ranking by error.
     rows = []
     for j in (16, 24, 32, 39):
         seed = 1237 + 3343 * j
-        paths = [base / tag / "windows" / f"crescent-792-{seed}.png" for tag in ("control", "new64")]
+        paths = [base / tag / "windows" / f"crescent-792-{seed}.png" for tag in ("control", tag_new)]
         entries = [(p, f"种子 {seed}") for p in paths]
         with Image.open(hero("crescent", 36)) as im:
             g = base / "crescent-reference.png"

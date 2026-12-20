@@ -2,7 +2,7 @@
 
 这组实验沿用第八轮的本机数据目录。先按 [第八轮说明](../v8/REPLAY.md) 准备场景、原始光路设置、八个独立种子生成的两半参考、原始 2048 参考、旧版构建和时间记录。独立种子对照要保留第八轮的 pilot 测试二进制。脚本按原文件的 SHA-256 校验四个工程，使用 1920 × 1080、AgX 和工程里的光路参数。曝光和光源与生成参考的脚本一致。
 
-从仓库根目录执行下列命令。队列沿用 v7 的进程检查、内存保护、磁盘检查和共享 GPU 锁。每个短进程都独立申请，用完先释放再冷却。遇到其他工作抢占时丢弃本批计时并重做。日志中的退出码 75 或 77 属于这些无效批次。出现其他异常会写入 target/vol9/stop，先查日志和设备状态再决定是否恢复。
+从仓库根目录执行。先定义下列变量和 run_volume_batch。用正式内核时跳过 wisp 的构建，直接看下节。历史 wisp 是审查移植前的实现，需用 a995474 的代码单独构建。队列沿用 v7 的进程检查、内存保护、磁盘检查和共享 GPU 锁。每个短进程都独立申请，用完先释放再冷却。遇到其他工作抢占时丢弃本批计时并重做。日志中的退出码 75 或 77 属于这些无效批次。出现其他异常会写入 target/vol9/stop，先查日志和设备状态再决定是否恢复。
 
 ```sh
 v=bench/volume
@@ -26,6 +26,27 @@ run_volume_batch() {
     wait "$task"
 }
 ```
+
+## 正式 R7 内核
+
+最终指纹对应 5930565 的渲染库。先准备第八轮输入和测试构建，安装本机已有的 numpy、scipy、Pillow，保留本仓库的审查提交 08a0e46 和参考资料。在下文三支片一节运行 stock9、capture9 和 search9。前轮数据和 wisp 只用来保留对照与诊断。正式数据用新的标签，仍在共享锁下逐批执行。
+
+```sh
+"$py" "$t"/run9.py build formal
+run_volume_batch "$t"/formal9.py settings tests
+run_volume_batch "$t"/formal9.py filming,stage,64,8,3 mini,phone,1024,16,3
+run_volume_batch "$t"/formal9.py glass80,perfume,1792,80,3,6,31,36 glass80,perfume,1792,80,3,56,60,51
+run_volume_batch "$t"/formal9.py glass80,perfume,1792,80,3
+run_volume_batch "$t"/formal9.py glass1280,perfume,1280,80,3,6,31,36 glass1280,perfume,1280,80,3
+run_volume_batch "$t"/formal9.py seeds sampling="$q"/out
+run_volume_batch "$t"/matrix9.py 5930565
+"$py" "$t"/proof9.py "$q"/out formal
+"$py" "$t"/verify9.py "$q"/out/proof
+```
+
+settings 用 Blender 读取四个原工程和每个抽样帧。11 项设置必须与已保存的值逐项相同。正式任务在创建进程前清除旧的光路开关，volume_frames 经 --cycles 读入同一份 JSON，诊断二进制通过 NB_PROBE_CYCLES_JSON 读入。场景文件的哈希、正式构建指纹、逐帧测量和照片哈希分别在 saved.json、build.json、frames.csv 和 accepted.csv。凹月的 control 与开发组由下文 repeat9 生成。正式 24 对结果写入 fresh.csv 和 paired.csv，旧开关复测带 -switches 后缀。
+
+matrix9 在 target/vol9/upstream-r7 中展开固定版本的物理验收工具，用 git 里的指定提交独立构建探针。只调整编译并行度和共享机锁，保持审查场景、评分代码和门槛。验收在本机跑自己的 Cycles 对照。目录可断点续跑。
 
 ## 三支片
 
@@ -102,10 +123,6 @@ sampling9 将竖边和瓶身的带留白小窗单独导出为采样示意图，�
 python3 bench/volume/v9/verify9.py reports/renderer-volume/round9/proof
 ```
 
-共享盘空间波动时，本轮把本分支第二轮的 38 份旧诊断 NPY 和第三至五轮的 22 份旧诊断 AOV 也按第八轮格式无损收纳，合计释放 1148479792 字节。没有改动原始图像、场景或留出集。每项转换已做 SHA-256 和逐字节回读，可按第八轮 REPLAY.md 中的 restore8.py 恢复。当前轮脚本无需展开旧 AOV。
-
-另有 84 份可重建的旧 Cargo 缓存已逐字节核对并以 zstd 收纳，位于 target/r3、target/vol5/upstream/.audit/target、target/vol7/upstream-r6/.audit/target 下，后缀 .rlib.zst 或 .rmeta.zst，仅涉及这些旧缓存。完整映射与原始 SHA-256 见报告 proof/old-artifacts.log，路径相对于 target。需要旧文件时可对单个文件执行 zstd -d。当前构建不依赖它们。
-
 ## 不完整的计时断点
 
 只有在一支片的双方都跑完且通过时才会写该片的倍数。尚未齐全时可在新目录用以下命令汇出当前进度，它会标出未完成场景。去掉 --available 时会严格要求三支片 78 行全部齐备。port_check9 只检查 R7 预发布光路差异的三方文本兼容性和已保存的 RNA 字段，不会替换内核。它需要本地存在对应的审查分支提交。
@@ -127,9 +144,8 @@ run_volume_batch "$t"/bounded9.py wisp "$q"/out
 "$py" "$t"/verify9.py "$q"/out/proof
 ```
 
-本机另将早先工作目录中的中间二进制、Cargo 编译缓存和旧诊断文件无损收纳。包含上面的 84 项在内，共 361 项按 zstd 逐字节还原，完整内容和路径按报告 proof/old-artifacts.log、old-binaries.log、old-diagnostics.log 所列的 SHA-256 核验。已交付图像、场景工程、逐批参考浮点缓存和留出组均保留。当前轮复算不需要恢复这些旧路径。如果要重跑更早轮次，在磁盘空间充足时可用下列命令。expand 保留压缩文件，拒绝覆盖不同内容的现有文件。第八轮的 .v8z 使用其自己的 restore8.py。
+磁盘恢复后，曾临时无损收纳的 361 份旧构建和诊断文件、60 份旧 NPY 与 AOV 都已还原到原路径，并逐项核验原始哈希。见 proof/restore-ours.log 和对应清单。之前交付的图片、留出帧和高采样参考缓存保持原状。验证 zstd 那一组的原文件时可以执行以下命令。
 
 ```sh
 "$py" "$t"/cache9.py reports/renderer-volume/round9/proof verify
-"$py" "$t"/cache9.py reports/renderer-volume/round9/proof expand
 ```
