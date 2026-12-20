@@ -1,0 +1,2 @@
+{"event": "acquired", "task": "R14-motion17-r7-r6", "inode": 152892441, "wait": 1103.5426424581092, "begin": 1797784684.336735, "pid": 52259, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797783549.795478, "ready": 1797783580.799902, "cooldown": 30.999541997909546}}
+{"task": "R14-motion17-r7-r6", "event": "released", "at": 1797784695.099506}
