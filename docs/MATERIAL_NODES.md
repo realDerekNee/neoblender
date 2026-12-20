@@ -6,6 +6,26 @@ renderer used by the `production` example. The public Scene material, CPU,
 CUDA and native temporal animation paths retain their existing behavior.
 Round 4 adds a frame-sequence path through this same production reader.
 
+## Physics audit R6 on the material branch
+
+The five port commits through 10f2e8e were applied in order after
+3f769b2. The corresponding integration head is 6861e8c. Keep the
+material graph evaluator and rough-glass conventions together with
+the new coat and conductor tables. The prepared reader still passes
+the per-snapshot StillLimits. Do not infer a demo's effective clamp
+from the independent physics probe defaults. No follow-up change
+to Blender scene-limit extraction is included here.
+
+Default product transport uses reciprocal interfaces without glossy
+filtering or clamping and a glossy limit of eight. A directional
+Cycles BSDF comparison is a separate reference setting. The port
+also validates refit corners and extends wavefront dispatch through
+the last allowed specular hit. Rebuild the Metal kernels together
+with the host library. The two profiles each passed 45 physics and
+six small-light checks on this branch, with seven of nine spatial
+comparisons passing at the standard settings. The port2 and port60
+cases require a separate convergence study.
+
 ## Round 6 snapshot changes
 
 The Metal graph interpreter accepts opcodes 40 and 41 for 3D Euclidean
