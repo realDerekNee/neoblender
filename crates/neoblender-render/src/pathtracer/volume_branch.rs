@@ -15,6 +15,10 @@ fn volume_branch_window() {
         session
             .eval_script(&std::fs::read_to_string(a[0]).unwrap(), true)
             .unwrap();
+        if let Some(path) = std::env::var_os("NB_PROBE_CYCLES_JSON") {
+            let data: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            session.scene.cycles = Some(serde_json::from_value(data["cycles"].clone()).unwrap());
+        }
         let scene = &session.scene;
         let ev = neoblender_kernel::evaluate_frame(scene, scene.timeline.start_frame as f64);
         let rect = PixelRect {

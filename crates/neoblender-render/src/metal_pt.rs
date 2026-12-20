@@ -2914,7 +2914,13 @@ fn render_attempt(
         0
     };
     // Broad transitions cost less than the specular peaks within them.
-    let edge_samples = if liquid_pilot { 320 } else { 896 };
+    let edge_samples = if liquid_pilot {
+        320
+    } else {
+        // Leave the 1k preset unchanged. At higher caps give silhouettes
+        // a larger budget as well as the much sparser specular endpoints.
+        (3 * (spp / 4)).clamp(896, 1536)
+    };
     let next_stop = |start: u32| match prefix {
         Some(n) if start < n => n,
         Some(_) if start < receiver => receiver,

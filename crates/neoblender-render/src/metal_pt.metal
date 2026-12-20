@@ -5622,8 +5622,8 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
             // interval several pixels wide. Only a high-energy event
             // can schedule this wider search footprint. Moderate
             // fluctuations in a smooth medium stay in the near tier.
-            for(int y=-18; y<=18 && !glint; y+=3)
-                for(int x=-18; x<=18; x+=3) {
+            for(int y=-21; y<=21 && !glint; y+=3)
+                for(int x=-21; x<=21; x+=3) {
                     if(max(abs(x),abs(y))<=6) continue;
                     int2 q=p+int2(x,y);
                     if(any(q<0) || q.x>=int(P.width) || q.y>=int(P.height)) continue;
@@ -5632,7 +5632,26 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
                     float Y=dot(v.xyz,float3(0.2126f,0.7152f,0.0722f));
                     if(Y*Y<5.f*v.w){glint=true; break;}
                 }
-            own[i]=glint ? 0u : (stable>=3u && noisy>=8u ? 2u : 1u);
+            // A grazing reflection can be a series of moderate, sparse
+            // events on a thin line. Require distinct evidence on the
+            // same axis outside the dilation footprint. Save this decision
+            // from the pilot only, as for an isolated high-energy event.
+            uint aligned=0;
+            for (int k=0; k<4 && !glint; ++k) {
+                int2 axis=k==0 ? int2(1,0) : int2(k==1 ? 0 : k==2 ? 1 : -1,1);
+                uint hits=0;
+                for (int j=-13; j<=13; ++j) {
+                    if (abs(j)<3) continue;
+                    int2 q=p+j*axis;
+                    if (any(q<0) || q.x>=int(P.width) || q.y>=int(P.height)) continue;
+                    float4 v=sum[uint(q.y)*P.width+uint(q.x)];
+                    if (maxc(v.xyz)<=max(64.f,0.5f*n)) continue;
+                    float Y=dot(v.xyz,float3(0.2126f,0.7152f,0.0722f));
+                    if (Y*Y<5.f*v.w && ++hits>=3u) { glint=true; break; }
+                }
+                aligned=max(aligned,hits);
+            }
+            own[i]=glint ? 0u : (aligned>=2u || (stable>=3u && noisy>=8u) ? 2u : 1u);
             return;
         }
         if (n<float(P.adaptive_min_spp)) {

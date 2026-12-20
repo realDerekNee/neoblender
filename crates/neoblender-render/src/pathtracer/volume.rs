@@ -5,6 +5,38 @@ use neoblender_ir::FogBox;
 
 type V = [f32; 3];
 
+/// A pilot identifies *where* to integrate. It is too noisy to be a detail
+/// layer. Only restore raw transport on a resolved highlight, including the
+/// dark samples between bright lobes. The support must itself be well sampled.
+fn restore_glints(dst: &mut [V], raw: &[V], width: usize, counts: &[u16]) {
+    use rayon::prelude::*;
+    let height = dst.len() / width;
+    dst.par_chunks_mut(width).enumerate().for_each(|(y, row)| {
+        for (x, smooth) in row.iter_mut().enumerate() {
+            let i = y * width + x;
+            let n = counts[i];
+            if n < 512 {
+                continue;
+            }
+            let mut peak: f32 = 0.;
+            for v in y.saturating_sub(1)..=(y + 1).min(height - 1) {
+                for u in x.saturating_sub(1)..=(x + 1).min(width - 1) {
+                    let j = v * width + u;
+                    if counts[j] >= 512 {
+                        peak = peak.max(super::maxc(raw[j]));
+                    }
+                }
+            }
+            // Fade in over one stop around scene-linear white. Do not
+            // sharpen a high-variance flat patch simply because it received
+            // more samples. Neither colours nor residuals are copied.
+            let gain = ((peak - 0.75) / 0.75).clamp(0., 1.);
+            let weight = gain * (n as f32 / 2048.).sqrt().min(1.);
+            *smooth = add(*smooth, scale(sub(raw[i], *smooth), weight));
+        }
+    });
+}
+
 /// Soft shrinkage of this pixel's own Monte Carlo residual in linear light.
 /// Preserve fine transport detail lost by the denoiser. The weight follows
 /// the standard error of a sample mean and is bounded in deep shadows.
@@ -12,6 +44,14 @@ type V = [f32; 3];
 pub(super) fn refine(dst: &mut [V], raw: &[V], b: &FogBox, spp: u32, width: usize, counts: &[u16]) {
     use rayon::prelude::*;
     if width == 0 || dst.is_empty() || raw.len() != dst.len() {
+        return;
+    }
+    // Focused renders use the actual per-pixel budgets. Do not add
+    // independent Monte Carlo noise back on top of denoised fog.
+    if counts.len() == dst.len() {
+        if b.liquid.is_some() && b.voxels.is_empty() {
+            restore_glints(dst, raw, width, counts);
+        }
         return;
     }
     const N: usize = 12;
@@ -93,13 +133,6 @@ pub(super) fn refine(dst: &mut [V], raw: &[V], b: &FogBox, spp: u32, width: usiz
                 let amount = if plume { 0.29 } else { 0.26 };
                 gain *= 1. - amount * power / (power + 0.16);
             }
-            let n = counts.get(y * width + x).copied().map_or(spp, u32::from);
-            // Free-space samples need not set the reconstruction strength
-            // of the receiver. Respect its actual sample count, up to the
-            // original dense receiver budget.
-            if !plume && !liquid && spp > 0 && spp <= 32 && n > spp {
-                gain *= (n.min(96) as f32 / spp as f32).sqrt();
-            }
             let delta = sub(raw[y * width + x], *smooth);
             // A lone positive sample beside a thin highlight is unreliable.
             // Keep the original limit on a supported line or edge. Neighbours
@@ -126,14 +159,6 @@ pub(super) fn refine(dst: &mut [V], raw: &[V], b: &FogBox, spp: u32, width: usiz
             let limit = knee * (peak + 0.003);
             let mag = super::maxc(delta.map(f32::abs)) * gain;
             let weight = gain * limit / (limit * limit + mag * mag).sqrt();
-            // A pilot only identifies where to integrate longer. On a
-            // resampled interface the pixel mean carries the sparkle. Keep
-            // its actual value, including dark gaps along a specular line.
-            let weight = if liquid && n > spp {
-                weight.max((n as f32 / 2048.).sqrt().min(1.))
-            } else {
-                weight
-            };
             *smooth = add(*smooth, scale(delta, weight));
         }
     });
@@ -922,6 +947,31 @@ mod tests {
         let light = |sample| forward_emitter(&b, [0.6, 0., 0.], [1., 0., 0.], 0.3, [1.; 3], [80.; 3], [2.; 3], sample);
         assert!((light(true)[0] - expected_forward(80., 10. * (-0.2_f32).exp())).abs() < 1e-5);
         assert_eq!(light(false), [expected_forward(80., 10.); 3]);
+    }
+
+    #[test]
+    fn focused_smooth_medium_never_reintroduces_pilot_grain() {
+        let raw: Vec<_> = (0..144).map(|i| [if i % 2 == 0 { 0.3 } else { 0.1 }; 3]).collect();
+        for n in [80, 320, 2048] {
+            let mut dst = vec![[0.2; 3]; 144];
+            refine(&mut dst, &raw, &bottle(), 80, 12, &[n; 144]);
+            assert!(dst.iter().all(|v| *v == [0.2; 3]));
+        }
+    }
+
+    #[test]
+    fn glint_support_cannot_come_from_a_pilot_outlier_or_wrap_rows() {
+        let mut dst = vec![[0.2; 3]; 144];
+        let mut raw = dst.clone();
+        let mut n = [2048; 144];
+        raw[11] = [4.; 3];
+        raw[12] = [0.1; 3];
+        raw[13] = [5.; 3];
+        n[13] = 80;
+        refine(&mut dst, &raw, &bottle(), 80, 12, &n);
+        assert_eq!(dst[11], raw[11]);
+        assert_eq!(dst[12], [0.2; 3]);
+        assert_eq!(dst[13], [0.2; 3]);
     }
 
     #[test]
