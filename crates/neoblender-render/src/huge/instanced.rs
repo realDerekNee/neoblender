@@ -413,8 +413,9 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
     let wave = !profile && shadows.scattering && (1.0..=8.).contains(&depth) && depth.fract() == 0. && w * h <= 3000000;
     let debug = format!("{debug}#define NB_WAVE {}\n", u8::from(wave));
     let source = format!(
-        "{debug}#define NB_PROJECT_REGS {registers}\n#define NB_INSTANCED 1\n#define NB_NODES 1\n#define NB_REF {}\n{}",
+        "{debug}#define NB_PROJECT_REGS {registers}\n#define NB_INSTANCED 1\n#define NB_NODES 1\n#define NB_REF {}\n#define NB_UNCLAMPED {}\n{}",
         u8::from(crate::pathtracer::physics_reference()),
+        u8::from(crate::pathtracer::physics_unclamped()),
         include_str!("../metal_pt.metal")
             .replace("// NB_NODE_LIBRARY", include_str!("../material_nodes.metal"))
             .replace(
