@@ -365,6 +365,17 @@ pub fn bump_params(proc: &ProceduralTex) -> Option<(f32, f32)> {
     }
 }
 
+/// Bump node parameters for a material: its procedural's, with `bump_strength` overriding the strength (0: no bump).
+#[inline]
+pub fn material_bump(m: &neoblender_ir::Material) -> Option<(f32, f32)> {
+    let (strength, distance) = bump_params(&m.procedural)?;
+    match m.bump_strength {
+        Some(s) if s <= 0.0 => None,
+        Some(s) => Some((s.min(1.0), distance)),
+        None => Some((strength, distance)),
+    }
+}
+
 /// Height (the value wired into the Bump node) at object-space point `co`.
 #[inline]
 pub fn eval_height(proc: &ProceduralTex, co: [f32; 3]) -> f32 {

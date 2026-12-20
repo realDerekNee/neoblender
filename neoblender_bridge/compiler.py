@@ -596,6 +596,7 @@ def _build_material(mat_id: str, spec: Dict[str, Any]) -> bpy.types.Material:
             proc=proc,
             base_color=base_color,
             roughness=roughness,
+            bump_strength=spec.get("bump_strength"),
         )
 
     return mat
@@ -717,6 +718,7 @@ def _attach_procedural_nodes(
     proc: Dict[str, Any],
     base_color: List[float],
     roughness: float,
+    bump_strength: Optional[float] = None,
 ) -> None:
     nodes = nt.nodes
     links = nt.links
@@ -750,12 +752,15 @@ def _attach_procedural_nodes(
         links.new(noise_fac, fac_in)
         links.new(res_out, bsdf.inputs["Base Color"])
 
-        bump = nodes.new("ShaderNodeBump")
-        bump.location = (-160, -140)
-        bump.inputs["Strength"].default_value = 0.14
-        bump.inputs["Distance"].default_value = 0.01
-        links.new(noise_fac, bump.inputs["Height"])
-        links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+        # The material's bump_strength overrides the texture's own (0: the grain stays in the colour only).
+        strength = 0.14 if bump_strength is None else min(float(bump_strength), 1.0)
+        if strength > 0.0:
+            bump = nodes.new("ShaderNodeBump")
+            bump.location = (-160, -140)
+            bump.inputs["Strength"].default_value = strength
+            bump.inputs["Distance"].default_value = 0.01
+            links.new(noise_fac, bump.inputs["Height"])
+            links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
 
     elif proc_type == "checker":
         scale = float(proc.get("scale", 2.0))

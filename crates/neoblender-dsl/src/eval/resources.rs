@@ -287,6 +287,11 @@ impl SceneSession {
             mat.clearcoat_roughness = v.as_f64("coat_roughness")? as f32;
             customized = true;
         }
+        if let Some(v) = a.kw.get("bump") {
+            // Strength of the texture's bump (tex=...); 0 keeps the pattern in the colour only.
+            mat.bump_strength = Some(v.as_f64("bump")?.clamp(0.0, 1.0) as f32);
+            customized = true;
+        }
         if let Some(v) = a.kw.get("emission_color").or_else(|| a.kw.get("emission")) {
             mat.emission = v.as_color("emission")?;
             if mat.emission_strength == 0.0 {

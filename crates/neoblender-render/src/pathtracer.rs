@@ -16,7 +16,7 @@
 use crate::bvh::{flatten_scene_tris, resolve_camera, Bvh, PackedTri};
 use crate::bvh4::Bvh4;
 use crate::clock::Instant;
-use crate::cycles_tex::{bump_params, eval_height, graph_from_fac, noise_graph_fac, noise_graph_roughness};
+use crate::cycles_tex::{bump_params, eval_height, material_bump, graph_from_fac, noise_graph_fac, noise_graph_roughness};
 use crate::denoiser::{denoise_atrous, DenoiseBuffers};
 use crate::envmap::{build_alias_table, AliasEntry, EnvMap};
 use crate::image::ImageBuffer;
@@ -4034,7 +4034,7 @@ fn prepare_still(
         .map(|m| {
             let emission = scale(m.emission, m.emission_strength.max(0.0));
             let transparency = (1.0 - m.alpha.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-            let bump = bump_params(&m.procedural);
+            let bump = material_bump(&m);
             let has_proc = !matches!(m.procedural, ProceduralTex::None);
             let maps = m.maps.as_ref().map(LoadedMaps::load);
             MatInfo {
@@ -4422,7 +4422,7 @@ impl Progressive {
             .map(|m| {
                 let emission = scale(m.emission, m.emission_strength.max(0.0));
                 let transparency = (1.0 - m.alpha.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-                let bump = bump_params(&m.procedural);
+                let bump = material_bump(&m);
                 let has_proc = !matches!(m.procedural, ProceduralTex::None);
                 let maps = m.maps.as_ref().map(LoadedMaps::load);
                 MatInfo {
@@ -5999,7 +5999,7 @@ impl AnimSequenceRenderer {
                 .map(|m| {
                     let emission = scale(m.emission, m.emission_strength.max(0.0));
                     let transparency = (1.0 - m.alpha.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-                    let bump = bump_params(&m.procedural);
+                    let bump = material_bump(&m);
                     let has_proc = !matches!(m.procedural, ProceduralTex::None);
                     MatInfo {
                         m: m.clone(),
@@ -6675,7 +6675,7 @@ fn anim_ctx<'a>(scene: &Scene, inc: &crate::bvh::IncrementalSceneTris, h: u32) -
         .map(|m| {
             let emission = scale(m.emission, m.emission_strength.max(0.0));
             let transparency = (1.0 - m.alpha.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-            let bump = bump_params(&m.procedural);
+            let bump = material_bump(&m);
             let has_proc = !matches!(m.procedural, ProceduralTex::None);
             MatInfo {
                 m: m.clone(),
