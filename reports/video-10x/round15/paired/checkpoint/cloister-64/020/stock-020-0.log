@@ -1,0 +1,43 @@
+24 parts, 16 materials, 0 warnings []
+loaded in 0.051s, camera [17.043514644351465, 14.508786610878662, 1.3976987447698745] -> [17.464853556485355, 14.61213389121339, 1.4430125523012554], target [20.00502092050209, 20.0, 1.598284518828452]
+verified_shutter 2073600 64
+frame 20 at 4.544s
+verified_shutter 2073600 64
+frame 21 at 8.658s
+verified_shutter 2073600 64
+frame 22 at 12.779s
+verified_shutter 2073600 64
+frame 23 at 16.899s
+verified_shutter 2073600 64
+frame 24 at 21.032s
+verified_shutter 2073600 64
+frame 25 at 25.164s
+verified_shutter 2073600 64
+frame 26 at 29.299s
+verified_shutter 2073600 64
+frame 27 at 33.435s
+verified_shutter 2073600 64
+frame 28 at 37.580s
+verified_shutter 2073600 64
+frame 29 at 41.722s
+verified_shutter 2073600 64
+frame 30 at 45.868s
+verified_shutter 2073600 64
+frame 31 at 50.019s
+nb: retrying Metal shutter from sample zero at sample 52 (shutter replay mismatch at (63, 55))
+verified_shutter 2073600 64
+frame 32 at 57.530s
+verified_shutter 2073600 64
+frame 33 at 61.677s
+verified_shutter 2073600 64
+frame 34 at 65.829s
+verified_shutter 2073600 64
+frame 35 at 69.984s
+verified_shutter 2073600 64
+frame 36 at 74.146s
+verified_shutter 2073600 64
+frame 37 at 78.302s
+verified_shutter 2073600 64
+frame 38 at 82.467s
+verified_shutter 2073600 64
+frame 39 at 86.632s

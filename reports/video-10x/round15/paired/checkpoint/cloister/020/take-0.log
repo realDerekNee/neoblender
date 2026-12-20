@@ -1,0 +1,7 @@
+24 parts, 16 materials, 0 warnings []
+r15 surface_history=true prefix=10 detail=144
+gpu_done guide 320 180 57600 230400 0 4=57600
+
+thread 'main' (46063620) panicked at crates/neoblender-cli/examples/film.rs:216:87:
+called `Result::unwrap()` on an `Err` value: "Metal animation trace failed: Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace

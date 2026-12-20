@@ -16,7 +16,7 @@ from PIL import Image, ImageDraw
 from offline15 import docs, work, detail, g, q, references, boxes
 from stages14 import rgb
 import review15 as view
-from closeout import receipt, report
+import closeout
 
 root = docs / "paired"
 
@@ -25,8 +25,23 @@ def sources(scene, count, verify):
     assert scene in ("cloister", "cone") and 20 <= count <= 240 and count % 20 == 0
     rows = []
     for tag in (scene + "-64", scene):
-        item, full = receipt(tag, "verify" if verify else "live")
-        assert item and report(tag, item, full, "verify" if verify else "live")["frames"] >= count
+        checkpoint = root / "checkpoint" / f"{tag}.json"
+        if verify and checkpoint.is_file():
+            # Use the sealed checkpoint even if another lease finished later.
+            saved = closeout.partial
+            try:
+                closeout.partial = checkpoint.parent
+                item = json.loads(checkpoint.read_text())
+                assert closeout.report(tag, item, False, "verify")["frames"] >= count
+            finally:
+                closeout.partial = saved
+            if (docs / f"{tag}.json").is_file():
+                full = json.loads((docs / f"{tag}.json").read_text())
+                assert item["groups"] == full["groups"][:len(item["groups"])]
+        else:
+            mode = "verify" if verify else "live"
+            item, full = closeout.receipt(tag, mode)
+            assert item and closeout.report(tag, item, full, mode)["frames"] >= count
         for j in range(count // 20):
             first = j * 20
             group = item["groups"][j]
