@@ -1,0 +1,17 @@
+
+running 1 test
+test fetch::tests::live_download_of_a_small_public_file ... FAILED
+
+failures:
+
+---- fetch::tests::live_download_of_a_small_public_file stdout ----
+
+thread 'fetch::tests::live_download_of_a_small_public_file' (45712578) panicked at crates/neoblender-cli/src/fetch/tests.rs:312:6:
+called `Result::unwrap()` on an `Err` value: Refusal { code: "offline", message: "could not resolve 'dl.polyhaven.org' (offline, or no such name): failed to lookup address information: nodename nor servname provided, or not known" }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    fetch::tests::live_download_of_a_small_public_file
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 107 filtered out; finished in 0.01s

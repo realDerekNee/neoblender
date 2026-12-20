@@ -1,0 +1,5 @@
+9256147e R10: isolate the volume proposal bit from source-hit precision on large coordinates
+6fbbc60a R10: restore the projected small-rig light proposal for folded graphs and strand azimuths
+0e9fd7de R10: preserve triangle corner addresses, bump shadows and strand sampling in prepared node exports
+c865bcca R10: skip duplicate exit attenuation in directional Metal closures
+bbd24847 Route explicit Blender graphs and legacy strands through the checked fused Metal interpreter

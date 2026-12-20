@@ -1,0 +1,36 @@
+Sun Dec 20 14:18:49 PST 2026 TAKE audit 44520
+target/int14/gpu_bench: OK
+target/int14/instanced: OK
+target/int14/libnbmesh.dylib: OK
+target/int14/neoblender: OK
+target/int14/production: OK
+target/int14/volume_frames: OK
+target/int14/volume_ir: OK
+verified idle Studio worker 72020 (602, 52895, 26326, 195900, 43, 10407592625, 1143579036604166, 4)
+Sun Dec 20 14:18:50 2026 verify post-r10/metal 473
+Sun Dec 20 14:19:05 2026 post-r10/metal 0
+verified idle Studio worker 72020 (602, 52895, 26326, 195900, 43, 10408585916, 1143594300603375, 4)
+verified idle Studio worker 72020 (602, 52895, 26326, 195900, 43, 10408585916, 1143594334058458, 4)
+Sun Dec 20 14:19:05 2026 verify workspace 457
+Sun Dec 20 14:19:43 2026 workspace 101
+unverified Blender activity 72020 (602, 52895, 26326, 195900, 43, 10408585916, 1143594334058458, 4) (602, 52923, 26338, 195992, 44, 10412787375, 1143632024620916, 4)
+verified idle Studio worker 72020 (602, 52923, 26338, 195992, 44, 10413090791, 1143633654634125, 4)
+verified idle Studio worker 72020 (602, 52923, 26338, 195992, 44, 10413090791, 1143633703097958, 4)
+Sun Dec 20 14:19:45 2026 verify metal-correctness 418
+Sun Dec 20 14:20:06 2026 metal-correctness 0
+verified idle Studio worker 72020 (602, 52923, 26338, 195992, 44, 10414617333, 1143654885471916, 4)
+verified idle Studio worker 72020 (602, 52923, 26338, 195992, 44, 10414617333, 1143654921616458, 4)
+Sun Dec 20 14:20:06 2026 verify core-animation 397
+Sun Dec 20 14:20:10 2026 core-animation 0
+verified idle Studio worker 72020 (602, 52923, 26338, 195992, 44, 10415025125, 1143659049702208, 4)
+verified idle Studio worker 72020 (602, 52923, 26338, 195992, 44, 10415025125, 1143659085378291, 4)
+Sun Dec 20 14:20:10 2026 verify switch-0 393
+Sun Dec 20 14:20:14 2026 switch-0 0
+verified idle Studio worker 72020 (602, 52923, 26338, 195992, 44, 10415277166, 1143662516266083, 4)
+verified idle Studio worker 72020 (602, 52923, 26338, 195992, 44, 10415277166, 1143662551528875, 4)
+Sun Dec 20 14:20:14 2026 verify switch-1 389
+Sun Dec 20 14:20:14 2026 switch-1 0
+verified idle Studio worker 72020 (602, 52923, 26338, 195992, 44, 10415277166, 1143662856780333, 4)
+verified idle Studio worker 72020 (602, 52923, 26338, 195992, 44, 10415277166, 1143662893575458, 4)
+Sun Dec 20 14:20:14 2026 verify switch-2 389
+Sun Dec 20 14:20:19 2026 switch-2 101

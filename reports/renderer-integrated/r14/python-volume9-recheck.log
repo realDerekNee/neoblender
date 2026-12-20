@@ -1,0 +1,10 @@
+test_detect_isolated_vs_cluster (__main__.GateTest.test_detect_isolated_vs_cluster) ... ok
+test_location_gate_rejects_correct_count_at_wrong_positions (__main__.GateTest.test_location_gate_rejects_correct_count_at_wrong_positions) ... ok
+test_one_to_one (__main__.GateTest.test_one_to_one) ... ok
+test_original_reference_counts (__main__.GateTest.test_original_reference_counts) ... ok
+test_reject_short_and_duplicate (__main__.GateTest.test_reject_short_and_duplicate) ... ok
+
+----------------------------------------------------------------------
+Ran 5 tests in 0.781s
+
+OK

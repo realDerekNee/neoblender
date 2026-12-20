@@ -1,0 +1,9 @@
+test_compositor_from_project (test_release_policy.ReleasePolicy.test_compositor_from_project) ... ok
+test_known_hang_rejected (test_release_policy.ReleasePolicy.test_known_hang_rejected) ... ok
+test_mixed_features_rejected (test_release_policy.ReleasePolicy.test_mixed_features_rejected) ... ok
+test_same_path_after_renaming (test_release_policy.ReleasePolicy.test_same_path_after_renaming) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.000s
+
+OK

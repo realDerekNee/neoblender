@@ -1,0 +1,83 @@
+{
+  "passed": 740,
+  "failed": 1,
+  "ignored": 53,
+  "missing": [
+    "bvh4::tests::core_simd_paired",
+    "pathtracer::infinity_test::emitter_in_fog_respects_transport_preset",
+    "pathtracer::replay_test::volume_window_series",
+    "pathtracer::terminal_light_tests::terminal_light_follows_clamp_preset",
+    "pathtracer::volume_probe::volume_probe",
+    "progressive_timing::prepare_time_of_a_real_scene"
+  ],
+  "failures": [
+    "tests::gpu_matches_cpu_in_a_window"
+  ],
+  "physical": {
+    "metal-physics-common": [
+      45,
+      45,
+      45
+    ],
+    "metal-physics-needle": [
+      6,
+      6,
+      6
+    ],
+    "metal-product-common": [
+      45,
+      45,
+      45
+    ],
+    "metal-product-needle": [
+      6,
+      6,
+      6
+    ],
+    "cpu-physics-common": [
+      45,
+      45,
+      45
+    ],
+    "cpu-physics-needle": [
+      6,
+      6,
+      6
+    ],
+    "cpu-product-common": [
+      45,
+      45,
+      45
+    ],
+    "cpu-product-needle": [
+      6,
+      6,
+      6
+    ]
+  },
+  "python": 0,
+  "python_suites": 0,
+  "other": {
+    "metal-correctness": true,
+    "switch-0": true,
+    "switch-1": true,
+    "switch-2": false,
+    "core-animation": true,
+    "python-final": false,
+    "cli-roundtrip": false,
+    "vol-probe": false,
+    "volume-window": false,
+    "fog-strict": false,
+    "terminal-strict-0": false,
+    "terminal-strict-1": false,
+    "wasm-timing": false,
+    "bvh-timing": false,
+    "clear-0": false,
+    "clear-1": false,
+    "test_camera_clip": false,
+    "test_editable_booleans": false
+  },
+  "window": [
+    "GPU window diverges from the CPU window: 36.8 dB"
+  ]
+}

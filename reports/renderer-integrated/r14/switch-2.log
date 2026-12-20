@@ -1,0 +1,15 @@
+
+running 1 test
+nb: animation frame 9 failed (Metal animation trace failed: Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)), invalidating temporal history
+
+thread 'tests::gpu_matches_cpu_switching_slots_preserves_history' (45766852) panicked at crates/neoblender-render/src/lib.rs:1470:17:
+slot switch disagrees with single slot at 9 (glass=true, 45.35587161418774 dB)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test tests::gpu_matches_cpu_switching_slots_preserves_history ... FAILED
+
+failures:
+
+failures:
+    tests::gpu_matches_cpu_switching_slots_preserves_history
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 446 filtered out; finished in 5.28s

@@ -1,0 +1,13 @@
+branch,commit,subject,decision
+explore/renderer-core,956c247d2c8930b621b0541dace0323b0f071143,Record paired strict phone screening and freeze three new seeds for independent confirmation,未在集成版逐场证实，不收
+explore/renderer-core,a39188f1d55fde7d0358c0d1fd95ba66bb01debb,Validate frozen phone profiles on unseen seeds with same-turn Cycles and separate product controls,未在集成版逐场证实，不收
+explore/renderer-core,deafe8b80d20f05cec591551d303fd28db59e848,Trace full Spring dispatch costs and prevent one-way or drifting wins from reaching defaults,未在集成版逐场证实，不收
+explore/renderer-caustics,b9d79e765ba2d1c0ce98031ba8d8cafd7367531f,Generate four-scene timing and validation sheets from complete seed groups,未在集成版逐场证实，不收
+explore/renderer-caustics,de425777ef846a82fabbc3084ed9368a12d641d7,"Publish verified 1080p glass timings, 54 water edges and reverse-order stock controls",未在集成版逐场证实，不收
+explore/video-denoise,bbfa9f842e20372c5637405a85c7fa4c56e01221,Keep compact temporal rays in spatial order and skip redundant primary queue atomics,未在集成版逐场证实，不收
+explore/video-denoise,3de9f0627e141f7d57634c677e925a1af27187ba,"Account for prefix, sparse tiers and gather using completed Metal timestamps",未在集成版逐场证实，不收
+explore/video-denoise,b50d583622299238347a63b2a2357b2b38db6979,Reconcile GPU cost by stage and separate shared-reference comparisons from release limits,未在集成版逐场证实，不收
+explore/video-denoise,2c11685c09ab89bed5eb2ede1e14ab24866a52e0,Show the decoded calibration crops next to the verified high-sample reference,未在集成版逐场证实，不收
+explore/video-denoise,d7bfef5b17276019ca5236ff1b7c2a454c57abb6,"Keep visibility, reconstruction and guides separate from camera path timing",未在集成版逐场证实，不收
+explore/video-10x,b6c3702bf9020c5990b2e4a7819679c82a44dab3,"Deliver the full R15 brass regression with verified slow motion, groove measurements and retry evidence [skip ci]",未在集成版逐场证实，不收
+explore/video-10x,8f09622fa63f7440a1b52ef34017e71ccbe704ae,"Report brass detail gains, temporal residuals, and the remaining cost of the R15 quality preset [skip ci]",未在集成版逐场证实，不收

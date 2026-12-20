@@ -1,0 +1,21 @@
+{
+  "audit": {
+    "ticket": "audit",
+    "owner": "44520",
+    "status": 76,
+    "wait_s": 816,
+    "hold_s": 90,
+    "REQUEST": "2026-12-20T14:05:13",
+    "TAKE": "2026-12-20T14:18:49",
+    "END": "2026-12-20T14:20:19",
+    "RETURN": "2026-12-20T14:20:20"
+  },
+  "phone_dark": {
+    "ticket": "phone_dark",
+    "owner": null,
+    "status": null,
+    "wait_s": null,
+    "hold_s": null,
+    "REQUEST": "2026-12-20T14:20:36"
+  }
+}
