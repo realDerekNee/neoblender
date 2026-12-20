@@ -3057,7 +3057,12 @@ fn render_attempt(
         let need_paths = npx * (batch as usize);
         // Full stills only. Adaptive/classification buffers have independent
         // meanings. No previous-frame or reference image is involved.
+        #[cfg(test)]
+        let use_history = std::env::var_os("NB_BRANCH_NO_PRIOR").is_none();
+        #[cfg(not(test))]
+        let use_history = true;
         let flight_history = if core
+            && use_history
             && has_transparent
             && params.medium.liquid[1][3] > 0.
             && progress.stride == 0
@@ -3084,6 +3089,10 @@ fn render_attempt(
             None
         };
         // History scratch is indexed by the dense film, never by a packed lane.
+        #[cfg(test)]
+        if std::env::var_os("NB_PROBE_STAGES").is_some() {
+            eprintln!("nb: stages history={} adaptive={} prefix={prefix:?}", flight_history.is_some(), adaptive_gpu.is_some());
+        }
         let history_stop = prefix.unwrap_or(128).min(128);
         let pilot = crate::pathtracer::volume_pilot_samples(params.medium.liquid_offset != 0).min(history_stop);
         let update_flight = if !crate::pathtracer::physics_unclamped() && flight_history.is_some() {

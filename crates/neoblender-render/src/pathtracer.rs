@@ -3657,8 +3657,21 @@ fn trace_path<const SPLIT: bool>(
     let mut aov_tp = [1.0f32; 3];
     let mut path_len = 0.0f32;
     let mut raster_depth = None;
+    #[cfg(test)]
+    let (mut scattered_in_liquid, mut from_gap) = (false, false);
 
     loop {
+        #[cfg(test)]
+        let record = SPLIT && volume_branch::enabled();
+        #[cfg(test)]
+        let route = volume_branch::Route {
+            bounce, volume: n_vol, transmission: n_trans, transparent: n_transp,
+            wet: scattered_in_liquid, crossed: from_gap || (record && volume_branch::zone(ctx, o) == "gap"),
+        };
+        #[cfg(test)]
+        if record {
+            from_gap = route.crossed;
+        }
         let mut interval_mass = None;
         let hit = ctx.beauty_hit(o, d, skip, contact_source.take());
         let t_geo = hit.as_ref().map(|h| h.t).unwrap_or(f32::INFINITY);
@@ -3741,6 +3754,19 @@ fn trace_path<const SPLIT: bool>(
                         n_vol as f32,
                         u32::from(terminate_next) as f32,
                     ]);
+                    #[cfg(test)]
+                    if record {
+                        let cap = |v| ctx.transport.clamp(v, bounce as i32 - 1);
+                        let mut unbounded = before;
+                        if bounce > 1 && volume::roulette_depth(prev_alpha, bounce, n_transp) {
+                            if let Some(b) = medium {
+                                let sample = !terminate_next && n_vol < ctx.volume_bounces && bounce < ctx.max_bounce;
+                                unbounded = volume::forward_emitter_with_limit(0., b, o, d, t, tp, before, sigma_t, sample);
+                            }
+                        }
+                        volume_branch::record(split.branch, "lamp", route, li as i32,
+                            volume_branch::zone(ctx, o), cap(c_lt), cap(before), cap(unbounded));
+                    }
                     add_path_contribution::<SPLIT>(ctx.transport, &mut out, split.branch, split, c_lt, bounce as i32 - 1);
                     if aov_open {
                         out.albedo = mul(aov_tp, le.map(|v| v.min(4.0)));
@@ -3779,6 +3805,11 @@ fn trace_path<const SPLIT: bool>(
                                     let ph = hg_phase(dot(d, ls.dir), volume::phase(medium, pv, ctx.fog_anisotropy));
                                     // Phase continuations suppress emitter hits already covered here.
                                     let c = scale(mul(mul(mul(tp, vol_w), tr_med), ls.le), ph * vis / ls.pdf);
+                                    #[cfg(test)]
+                                    if record {
+                                        let e = ctx.transport.clamp(c, bounce as i32);
+                                        volume_branch::record(split.branch, "in_scatter", route, -1, volume_branch::zone(ctx, pv), e, e, e);
+                                    }
                                     add_path_contribution::<SPLIT>(ctx.transport, &mut out, split.branch, split, c, bounce as i32);
                                 }
                             }
@@ -3815,6 +3846,10 @@ fn trace_path<const SPLIT: bool>(
                         break;
                     }
                     o = add(o, scale(d, t));
+                    #[cfg(test)]
+                    if record {
+                        scattered_in_liquid |= volume_branch::zone(ctx, o) == "wet";
+                    }
                     min_ray_pdf = volume::filter_pdf(medium, o, ctx.fog_anisotropy, d, wo, min_ray_pdf);
                     d = wo;
                     prev_alpha = false;
@@ -3859,6 +3894,11 @@ fn trace_path<const SPLIT: bool>(
             } else {
                 1.0
             };
+            #[cfg(test)]
+            if record {
+                let e = ctx.transport.clamp(scale(mul(tp, le), w), bounce as i32 - 1);
+                volume_branch::record(split.branch, "world", route, -1, volume_branch::zone(ctx, o), e, e, e);
+            }
             add_path_contribution::<SPLIT>(ctx.transport, &mut out, split.branch, split, scale(mul(tp, le), w), bounce as i32 - 1);
             if aov_open {
                 out.albedo = mul(aov_tp, [le[0].min(4.0), le[1].min(4.0), le[2].min(4.0)]);
@@ -4019,6 +4059,11 @@ fn trace_path<const SPLIT: bool>(
         // Source raster ambient is not a specular environment. Preserve its
         // diffuse term on camera-visible surfaces without injecting a GI source.
         if camera_ray && !is_zero(ctx.raster_ambient) && !mi.maps.as_ref().is_some_and(|m| m.unlit) {
+            #[cfg(test)]
+            if record {
+                let e = ctx.transport.clamp(mul(tp, mul(ctx.raster_ambient, scale(surf.base, (1. - surf.metallic) * (1. - mi.m.transmission)))), bounce as i32 - 1);
+                volume_branch::record(split.branch, "ambient", route, -1, volume_branch::zone(ctx, p), e, e, e);
+            }
             add_path_contribution::<SPLIT>(ctx.transport,
                 &mut out,
                 split.branch,
@@ -4053,6 +4098,11 @@ fn trace_path<const SPLIT: bool>(
             } else {
                 1.0
             };
+            #[cfg(test)]
+            if record {
+                let e = ctx.transport.clamp(scale(mul(tp, cl.emission), w), bounce as i32 - 1);
+                volume_branch::record(split.branch, "mesh", route, -1, volume_branch::zone(ctx, p), e, e, e);
+            }
             add_path_contribution::<SPLIT>(ctx.transport,
                 &mut out,
                 split.branch,
@@ -4159,6 +4209,11 @@ fn trace_path<const SPLIT: bool>(
                             } else {
                                 GlassBranch::Other
                             };
+                            #[cfg(test)]
+                            if record {
+                                let e = ctx.transport.clamp(c, bounce as i32);
+                                volume_branch::record(branch, "surface", route, -1, volume_branch::zone(ctx, p), e, e, e);
+                            }
                             add_path_contribution::<SPLIT>(ctx.transport, &mut out, branch, split, c, bounce as i32);
                         }
                     }
@@ -5187,6 +5242,8 @@ fn render_cpu_impl<const SPLIT: bool>(
     let primary = ctx.volume_bounces > 0
         && ctx.fog_box.as_ref().is_some_and(|b| b.liquid.is_some())
         && !physics_unclamped() && spp >= 16;
+    #[cfg(test)]
+    let primary = primary && !(SPLIT && std::env::var_os("NB_BRANCH_NO_PRIOR").is_some());
     if let (Some(a), false) = (adaptive, SPLIT) {
         return render_cpu_adaptive(ctx, &cam, spp, seed, has_ideal_guide, a);
     }
@@ -5654,7 +5711,10 @@ fn finish_hdr(
     // Buffers cover the window (the whole frame unless a region is rendered).
     let (w, h) = (win.w, win.h);
     let wu = w as usize;
-    if let Some(p) = neoblender_ir::envvar::var_os("DUMP_AOV") {
+    let dump = neoblender_ir::envvar::var_os("DUMP_AOV");
+    #[cfg(test)]
+    let dump = dump.filter(|p| !volume_probe::means(&p.to_string_lossy(), "raw", w, &color));
+    if let Some(p) = dump {
         // Debug: raw denoiser inputs (u32 w, u32 h, then color, albedo, normal as f32 RGB) for offline
         // denoiser validation (bench/denoise_quality.py).
         let mut b: Vec<u8> = Vec::with_capacity(8 + 36 * color.len());
@@ -5835,14 +5895,27 @@ fn finish_render(
         let (base, counts) = volume_focus.unwrap_or((spp, Vec::new()));
         #[cfg(test)]
         if let (Ok(path), Ok(_)) = (std::env::var("NB_DUMP_AOV"), std::env::var("NB_VOLUME_PROBE")) {
-            let bytes: Vec<_> = final_hdr
-                .iter()
-                .flat_map(|p| p.map(f32::to_le_bytes))
-                .flatten()
-                .collect();
-            std::fs::write(format!("{path}.clean"), bytes).unwrap();
+            if !volume_probe::means(&path, "oidn", w, &final_hdr) {
+                let bytes: Vec<_> = final_hdr.iter().flat_map(|p| p.map(f32::to_le_bytes)).flatten().collect();
+                std::fs::write(format!("{path}.clean"), bytes).unwrap();
+            }
+            if std::env::var_os("NB_PROBE_STAGES").is_some() {
+                for (suffix, rgb) in [("raw", color.as_slice()), ("oidn", final_hdr.as_slice())] {
+                    to_image(opts, w, h, rgb)
+                        .save_png(std::path::Path::new(&format!("{path}.{suffix}.png")))
+                        .unwrap();
+                }
+            }
         }
         volume::refine(&mut final_hdr, &color, medium, base, w as usize, &counts);
+        #[cfg(test)]
+        if let (Ok(path), Ok(_)) = (std::env::var("NB_DUMP_AOV"), std::env::var("NB_PROBE_STAGES")) {
+            // Same trace and display transfer for every stage. No editing of the production film.
+            if !volume_probe::means(&path, "final", w, &final_hdr) {
+                let bytes: Vec<_> = final_hdr.iter().flat_map(|p| p.map(f32::to_le_bytes)).flatten().collect();
+                std::fs::write(format!("{path}.final"), bytes).unwrap();
+            }
+        }
         stats.denoise_ms += start.elapsed().as_secs_f64() * 1000.;
     }
     if let Some(post) = post {

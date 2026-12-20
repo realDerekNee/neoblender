@@ -123,6 +123,41 @@ if plan.get("inspect"):
         sc.frame_set(i)
         checks[str(i)] = optical(sc)
     Path(plan["inspect"]).write_text(json.dumps(checks, sort_keys=True, indent=1, default=str) + "\n")
+# Counterfactuals affect a disposable copy in memory only. Never alter the
+# renderer profile or save a .blend. Keep extinction fixed for absorption.
+control = plan.get("control", "normal")
+assert control in ("normal", "absorber", "opaque-alpha", "mute-key", "no-outer")
+if control == "absorber":
+    tree = bpy.data.materials["Fog medium"].node_tree
+    scatter = next(n for n in tree.nodes if n.type == "VOLUME_SCATTER")
+    absorb = next(n for n in tree.nodes if n.type == "VOLUME_ABSORPTION")
+    sigma = np.array(scatter.inputs["Color"].default_value[:3]) * scatter.inputs["Density"].default_value
+    sigma += (1.0 - np.array(absorb.inputs["Color"].default_value[:3])) * absorb.inputs[
+        "Density"
+    ].default_value
+    assert np.allclose(sigma, [1.52, 2.32, 3.28])
+    scatter.inputs["Density"].default_value = 0.0
+    absorb.inputs["Density"].default_value = max(sigma)
+    absorb.inputs["Color"].default_value = (*list(1.0 - sigma / max(sigma)), 1.0)
+if control == "opaque-alpha":
+    nodes = [
+        n
+        for m in bpy.data.materials
+        if m.name.startswith("clear_glass_")
+        for n in m.node_tree.nodes
+        if n.type == "BSDF_PRINCIPLED"
+    ]
+    assert len(nodes) == 3
+    for n in nodes:
+        assert n.inputs["Alpha"].default_value == 0.25
+        n.inputs["Alpha"].default_value = 1.0
+if control == "no-outer":
+    mat = bpy.data.materials["Fog medium.001"]
+    next(n for n in mat.node_tree.nodes if n.type == "VOLUME_SCATTER").inputs["Density"].default_value = 0.0
+if control == "mute-key":
+    ob = bpy.data.objects["p108"]
+    assert abs(ob.data.energy - 70) < 0.001
+    ob.data.energy = 0.0
 prefs = bpy.context.preferences.addons["cycles"].preferences
 prefs.compute_device_type = "METAL"
 prefs.get_devices()
