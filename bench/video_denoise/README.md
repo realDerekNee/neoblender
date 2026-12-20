@@ -521,3 +521,19 @@ substantial number of camera paths for accuracy and is not a speed preset.
   data, screen coordinates or frame numbers are supplied to the estimator.
   The frame and crop coordinates used by the analysis are scoring inputs
   only.
+
+### Temporal error attribution
+
+After the full phone parity run, execute
+
+```sh
+python3 bench/video_denoise/temporal_probe.py "$OUT" "$DATA"
+```
+
+The probe decodes the timed clip, checks it against every score in
+`phone-parity.csv`, and allocates excess temporal squared error on failed
+transitions to independent motion, gradient and screen-space partitions.
+Each must sum back to the original measured penalty. The display-space
+triplet experiment is diagnostic only. Neither its output nor its metrics
+can enter the official timing, movie or acceptance files. A synthetic
+short flash tests the risk of attenuating real highlights.
