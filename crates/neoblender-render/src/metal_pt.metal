@@ -4457,6 +4457,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         bool first=layer_film(c) && st.camera_ray && s.sample_index==0u;
         bool data_done=st.film_data_written;
         float3 data_normal=n;
+        float split_prob=1.f, null_prob=0.f;
+        float3 null_throughput=0.f;
         if (fiber ? bool(m.flags&8192u) : FC_HAS_TRANSPARENT) {
             bool skip_pane = (m.flags & 16u) && !st.camera_ray && !st.glossy_ray;
             float transparency = skip_pane ? 1.f : fiber ? 0.f : texture_alpha(c,h.tri,h.u,h.v);
@@ -6488,9 +6490,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             float nl = length(nraw);
             float3 n = nl > 1e-7f ? nraw / nl : gn;
 
-            float split_prob=1.f, null_prob=0.f;
-        float3 null_throughput=0.f;
-        if (FC_HAS_TRANSPARENT) {
+            if (FC_HAS_TRANSPARENT) {
                 float transparency = m.p2.y;
                 if (transparency > 0.0f) {
                     float ua = next1(s);
