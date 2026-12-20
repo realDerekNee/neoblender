@@ -147,7 +147,12 @@ def config(root, n):
             ("refMask", base),
             ("refWalk14", {**walk, "NB_CORE_GLASS_WALK": "14"}),
         ]
-        return "17650be14e2b", ids, arm, modes, "refWalk7", True
+        return "308546bf6402", ids, arm, modes, "refWalk7", False
+    if n in (123, 124, 125):
+        _, ids, arm, earlier, _, _ = config(root, n - 9)
+        flags = dict(earlier)["ref80e085"]
+        modes = [("ref80e085", flags), ("refPrior", flags)]
+        return "308546bf6402", ids, arm, modes, "ref80e085", n == 123
     raise ValueError(n)
 
 
@@ -185,7 +190,7 @@ def rank_phone(root):
 
 
 def limit(arm, label):
-    if label == "refSlot85":
+    if label in ("refSlot85", "refPrior"):
         return 80
     if label in ("refShort", "ref64split"):
         return 64
@@ -203,6 +208,8 @@ def reference(root, n):
 
 
 def binary_number(n):
+    if 122 <= n <= 125:
+        return 123
     return {113: 112, 115: 114, 116: 114, 118: 117, 119: 117, 120: 117, 121: 117}.get(
         n, n
     )
@@ -215,7 +222,7 @@ def plan(root, n):
     tests = version / "metal_budget_tests"
     jobs = []
     for i, s in enumerate(seeds):
-        shift = i * len(modes) // 3
+        shift = (n + i) % 2 if n in (123, 124, 125) else i * len(modes) // 3
         for label, flags in modes[shift:] + modes[:shift]:
             jobs.append(
                 {
@@ -224,13 +231,25 @@ def plan(root, n):
                     "spp": limit(arm, label),
                     "seed": s,
                     "mode": f"{label}_{s}",
-                    "program": str(exe),
+                    "program": str(
+                        pm.work / "v122/gpu_bench" if label == "refPrior" else exe
+                    ),
                 }
             )
     assert len({j["mode"] for j in jobs}) == len(jobs) == 3 * len(modes)
     return {
         "snapshot": snap,
         "sha": pm.digest(exe),
+        **(
+            {
+                "before": {
+                    "snapshot": "17650be14e2b",
+                    "sha": pm.digest(pm.work / "v122/gpu_bench"),
+                }
+            }
+            if n in (123, 124, 125)
+            else {}
+        ),
         "tests": pm.digest(tests),
         "primary": primary,
         "audit": audit,
@@ -306,7 +325,8 @@ def main(root, action, n):
     d = root / f"round{n}"
     c = d / "cycles"
     batch = plan(root, n)
-    native = root / "physics-r6" / batch["snapshot"]
+    assert (n >= 122) == gate.R7
+    native = root / gate.FOLDER / batch["snapshot"]
     spec = reference(root, n)
     unit = pm.work / f"v{binary_number(n)}/metal_budget_tests"
     if action in ("run", "prepare"):
@@ -328,7 +348,7 @@ def main(root, action, n):
         if action == "prepare":
             return
         mb.quiet.MAX_JOB_SECONDS = 270
-        mb.batch(d, str(root), "worker", str(n), "--r6")
+        mb.batch(d, str(root), "worker", str(n), *gate.SWITCH)
         if batch["audit"]:
             shutil.copyfile(d / "lease.json", native / "lease.json")
             gate.main(root, "score", batch["snapshot"])

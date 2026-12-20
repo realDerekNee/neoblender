@@ -35,6 +35,9 @@ SEEDS = {
     120: (1931, 25997, 48647),
     121: (16319, 37447, 57163),
     122: (1877, 7937, 16381),
+    123: (13147, 33857, 52813),
+    124: (3041, 18427, 44119),
+    125: (16319, 37447, 57163),
 }
 MODES = {
     90: 7,
@@ -55,6 +58,9 @@ MODES = {
     120: 4,
     121: 4,
     122: 3,
+    123: 2,
+    124: 2,
+    125: 2,
 }
 
 SHAPE = (720, 1280, 3)
@@ -358,7 +364,8 @@ def replay(d, n):
                 a = json.loads(f.read(prefix + "actual.json"))
                 plan = json.loads(f.read(prefix + "plan.json"))
                 assert (
-                    plan["sha256"] == batch["sha"]
+                    plan["sha256"]
+                    == (batch["before"] if row["mode"] == "refPrior" else batch)["sha"]
                     and a["linear_hash"] == single["hash"]
                 )
                 assert a["device"] == "metal" and a["seed"] == s and a["attempts"] == 4

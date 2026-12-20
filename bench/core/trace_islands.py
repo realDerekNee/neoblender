@@ -9,7 +9,13 @@ import trace_gate as gate
 import trace_stable as stable
 from product_linear import load
 
-GROUP = (117, 118, 119, 120) if "--slots" in sys.argv else (114, 115, 116)
+GROUP = (
+    (123, 124, 125)
+    if gate.R7
+    else (117, 118, 119, 120)
+    if "--slots" in sys.argv
+    else (114, 115, 116)
+)
 
 
 def verify(root):
@@ -52,14 +58,14 @@ def main(root, action):
             first,
             str(root),
             "worker",
-            "--r6",
+            *gate.SWITCH,
             *(["--slots"] if "--slots" in sys.argv else []),
         )
         rev = load(first / "batch.json")["snapshot"]
         # A single shared receipt, never add these durations together.
         for folder in [
             *(root / f"round{n}" for n in GROUP[1:]),
-            root / "physics-r6" / rev,
+            root / gate.FOLDER / rev,
         ]:
             assert not (folder / "lease.json").exists()
             shutil.copyfile(first / "lease.json", folder / "lease.json")

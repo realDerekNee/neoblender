@@ -25,7 +25,8 @@ def stages(dest, j, batch, spec):
     rec = load(dest / "actual.json")
     p = load(dest / "plan.json")
     flags = {**pm.common, "SEED": str(j["seed"]), **j["settings"]}
-    assert p["sha256"] == batch["sha"] and p["flags"] == flags
+    binary = batch["before"] if j["mode"].startswith("refPrior_") else batch
+    assert p["sha256"] == binary["sha"] and p["flags"] == flags
     assert p["input"] == spec["cases"][key]["sha256"]
     assert flags["NB_CORE_PACED"] == flags["BENCH_REQUIRE_GPU"] == "1"
     assert flags["NB_DENOISER"] == "quality" and flags["DENOISE"] == "1"
