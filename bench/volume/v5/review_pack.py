@@ -11,15 +11,19 @@ from plates import regions
 from review import encode
 
 
-def pack(out):
+def pack(out, available=None):
     results = []
-    archive = out / "Review-39.zip"
     by_frame = [(n, i) for n in names for i in frames]
+    if available is not None:
+        assert available and set(available) <= set(by_frame)
+        by_frame = [k for k in by_frame if k in available]
+    count = len(by_frame)
+    archive = out / f"Review-{count}.zip"
     secrets.SystemRandom().shuffle(by_frame)
     with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_STORED) as z:
         z.writestr(
             "对照方法.txt",
-            "39 组同场景、同相机的 1080p 静帧。每组 A、B 的顺序单独随机。每组含全幅和同一位置的 200% 最近邻局部，未改色。局部位置在同一镜头各帧上固定，产品会移动。建议先在同一显示器 100% 查看全幅，再以 100% 显示已放大的局部，记录哪张是 Cycles、理由与信心，最后查看独立答案表。\n",
+            f"{count} 组同场景、同相机的 1080p 静帧。每组 A、B 的顺序单独随机。每组含全幅和同一位置的 200% 最近邻局部，未改色。局部位置在同一镜头各帧上固定，产品会移动。建议先在同一显示器 100% 查看全幅，再以 100% 显示已放大的局部，记录哪张是 Cycles、理由与信心，最后查看独立答案表。\n",
         )
         for j, (n, i) in enumerate(by_frame, 1):
             native = base / output_folder / n / f"{i-1:03d}.png"
@@ -49,7 +53,7 @@ def pack(out):
                     )
                 )
     with zipfile.ZipFile(archive) as z:
-        assert len(z.namelist()) == 157 and z.testzip() is None
+        assert len(z.namelist()) == 1 + 4 * count and z.testzip() is None
     table(out / "review-key.csv", results)
 
 

@@ -55,20 +55,32 @@ def samples(d):
     glass(d)
 
 
-def pack(out, tag):
+def pack(out, tag, checkpoint=False):
     proof = out / "proof"
-    verify(proof)
-    dest = out / "Replay-39.zip"
+    if checkpoint:
+        from progress import verify_progress
+
+        assert verify_progress(proof) < 39
+        dest = out / "Replay-checkpoint.zip"
+    else:
+        verify(proof)
+        dest = out / "Replay-39.zip"
     with zipfile.ZipFile(dest, "x", compression=zipfile.ZIP_STORED) as packet:
-        for p in [v / "check_capture.py", v / "verify_six.py", v.parent / "score.py"]:
+        if checkpoint:
+            packet.writestr(
+                "CHECKPOINT",
+                "Only frames with eight valid seeds enter paired scoring. See proof/index.csv.\n",
+            )
+        for p in [v / "check_capture.py", v / "verify_six.py", v / "progress.py", v.parent / "score.py"]:
             packet.write(p, p.name)
         packet.writestr(
             "读我.txt",
-            "有标签的复核包。请在完成匿名对照后再看。解压后安装 NumPy、SciPy 与 Pillow，运行 python3 check_capture.py。仅复算时间表可运行 python3 verify_six.py proof。frames 每组含原生成片、两张 1024 spp 与一张 2048 spp 的 AgX 参考图，以及双方的场景源文件。glass.npz 保存原始线性测量窗口与凹月噪声试验窗口。完整 256 spp 批次的线性图留在实验机。\n",
+            "有标签的复核包。请在完成匿名对照后再看。解压后安装 NumPy、SciPy 与 Pillow，运行 python3 check_capture.py。断点包用 python3 progress.py proof 复算时间表，完整包用 python3 verify_six.py proof。frames 包含全部 39 张原生成片、首半组参考和双方的场景源文件。仅在完成 8 批的帧中另有后半组与 2048 spp AgX 参考图。glass.npz 保存原始线性测量窗口与凹月噪声试验窗口。完整 256 spp 批次的线性图留在实验机。\n",
         )
         for p in [proof / "glass.npz", *sorted(proof.rglob("*.csv"))]:
             packet.write(p, str(p.relative_to(out)))
-        for row in read(proof, "timing"):
+        finished = {(r["scene"], int(r["frame"])) for r in read(proof, "timing")}
+        for row in read(proof, "first-half"):
             n, i = row["scene"], int(row["frame"])
             src = base / tag / n / f"{i-1:03d}.png"
             ref = root / "hero" / key(n, i)
@@ -81,7 +93,8 @@ def pack(out, tag):
                 "A.png": ref / "reference-1024.png",
                 "B.png": ref / "holdout.png",
             }.items():
-                packet.write(path, prefix + filename)
+                if (n, i) in finished or filename not in ("2048.png", "B.png"):
+                    packet.write(path, prefix + filename)
     with zipfile.ZipFile(dest) as z:
         assert z.testzip() is None
         print(dest, dest.stat().st_size, len(z.namelist()))
@@ -93,5 +106,5 @@ if __name__ == "__main__":
         if job == "samples":
             samples(out / "proof")
         else:
-            assert job == "pack"
-            pack(out, "final")
+            assert job in ("pack", "checkpoint")
+            pack(out, "final", job == "checkpoint")

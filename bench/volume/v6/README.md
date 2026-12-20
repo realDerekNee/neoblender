@@ -63,3 +63,17 @@ python3 "$v/blind.py" "$out" final /path/to/completed-scores.csv
 ```
 
 第二条在独立答卷已填完后执行。内部自测用 `inspect_pairs.py prepare final`，每张三个局部。按页用 `inspect_pairs.py record 'A/低/理由' 'B/中/理由' 'A/高/理由'` 逐组追加，全部填完才执行 `inspect_pairs.py score "$proof"`。示例选项只说明格式。两套顺序均重新随机，不能互用答案，也不能由自测推断人眼识别率。
+
+## 队列因共用机争用暂停时
+
+`verify_six.py` 只接受 312 批全部有效的完整实验。中途存档使用下面的独立检查，不会把缺少 B 半组的帧算入双向画质、较快半组、2048 或匿名对照。先按上文完成 first_half、cohort 和局部测量。每次新建交付目录，保存第五轮 130 批文件，复制 inputs、events、routes 三表。写断点前确保没有本线在写批次，按下式另做导出。
+
+```sh
+python3 "$v/progress.py" "$proof" snapshot
+python3 "$v/progress.py" "$proof"
+python3 "$v/blind.py" "$out" final --checkpoint archive verify sheets
+python3 "$v/replay_pack.py" "$out" samples checkpoint
+python3 "$v/check_capture.py" "$out/Replay-checkpoint.zip"
+```
+
+`progress.py` 不带 snapshot 时仅需标准库，复验 39 个位置各自已接受的种子、旧批次、时间和完整子集的双向门槛。`index.csv` 中 left 是剩余批数，`all-batches.csv` 包含已接受的全部记录，`batches.csv` 只含完成 2048 spp 的帧。断点复核包仍有全部 39 个位置的原生图和第一半。封存最后一页不足三对的模型自测时，在 prepare 命令末尾加 finish。完成断点后需要另用新目录和新随机顺序，不复用已揭晓的内部试题。

@@ -87,7 +87,7 @@ def make(out, tag):
             ],
         )
         q = sorted([r for r in quality if r["scene"] == n], key=lambda r: -abs(float(r["worst"])))
-        assert len(q) == 13
+        assert 3 <= len(q) <= 13
         views = []
         for r in q[:3]:
             i = int(r["frame"])

@@ -65,7 +65,15 @@ def glass(d):
 
 def study(d):
     p = d / "proof"
-    verify(p)
+    if (d / "CHECKPOINT").is_file():
+        from progress import verify_progress
+
+        print("PARTIAL CHECKPOINT. No verdict on missing frames.")
+        count = verify_progress(p)
+        assert count < 39
+    else:
+        verify(p)
+        count = 39
     glass(p)
     tests = read(p, "halves")
     full = read(p, "quality")
@@ -107,7 +115,20 @@ def study(d):
             check(halves["B" if target == "A" else "A"], halves[target], row, "other_")
         del halves, candidate
         print(n, i, checked, "image comparisons verified", flush=True)
-    assert checked == 195
+    inputs = read(p, "inputs")
+    assert checked == 5 * count
+    for a in first:
+        n, i = a["scene"], int(a["frame"])
+        if any(t["scene"] == n and t["frame"] == a["frame"] for t in full):
+            continue
+        folder = d / "frames" / f"{n}-{i:02d}"
+        (source,) = [q for q in inputs if q["scene"] == n and int(q["frame"]) == i]
+        for file, k in [("film.nb", "native_source_sha"), ("reference.nb", "reference_source_sha")]:
+            assert sha256((folder / file).read_bytes()).hexdigest() == source[k]
+        assert not (folder / "2048.png").is_file() and not (folder / "B.png").is_file()
+        check(read_rgb("native.png", a["native_sha"]), read_rgb("A.png", a["reference_a_sha"]), a)
+    assert checked == 5 * count + 39 - count
+    print("Verified", checked, "comparisons on all 39 positions")
 
 
 if __name__ == "__main__":
