@@ -18,6 +18,9 @@ constant uint MAX_VOLUME = 0;
 #ifndef NB_REF
 #define NB_REF 0
 #endif
+#ifndef NB_GLASS_WALK
+#define NB_GLASS_WALK 0
+#endif
 #ifndef NB_INLINE_OPAQUE
 #define NB_INLINE_OPAQUE 0
 #endif
@@ -4333,6 +4336,167 @@ kernel void wf_prep_exact(device uint *ctrl [[buffer(0)]], uint tid [[thread_pos
 // Fast-path wavefront traversal: pure hardware intersector + analytical
 // paired_boundary_fast with ZERO intersection_query overhead in registers.
 // Only rare grazing self-hits or >255-partner overflow triangles spill to q_exact.
+inline HitG wf_candidate(primitive_acceleration_structure accel,
+                         primitive_acceleration_structure taccel, constant Params &P,
+                         device const uint *prim_to_tri, WfRay r,
+                         device const TriG *tris, device const MatG *mats,
+                         device const TriV *triv, device const uint *partners,
+                         thread bool &need_exact, thread uint &left) {
+    float3 o = r.o_skip.xyz;
+    float3 d = r.d_len.xyz;
+    uint skip = as_type<uint>(r.o_skip.w);
+    Ctx c;
+    c.P = &P;
+    c.prim_to_tri = prim_to_tri;
+    c.tris = tris;
+    c.mats = mats;
+    c.triv = triv;
+    c.partners = partners;
+    intersector<triangle_data> it;
+    it.assume_geometry_type(geometry_type::triangle);
+    it.force_opacity(forced_opacity::opaque);
+    HitG out;
+    out.hit = false;
+    if (FC_HAS_TRANSMISSION && skip != 0xffffffffu && (skip & EXACT_SURFACE_BIT) != 0u) {
+        uint sid = skip & SURFACE_TRI_MASK;
+        bool source_alpha = FC_HAS_TRANSPARENT && (skip & SOURCE_ALPHA_BIT) != 0u;
+        TriG st = tris[sid];
+        HitG partner;
+        partner.hit = false;
+        if (st.gn.w > 2.5f) {
+            partner = paired_boundary_fast(c, o, sid);
+        } else if (st.gn.w > 1.5f) {
+            need_exact = true;
+        }
+        if (!need_exact && partner.hit && dot(d, st.gn.xyz) > 0.0f) {
+            out = partner;
+        } else if (!need_exact) {
+            uint reject = partner.hit ? partner.tri : sid;
+            float nd = fabs(dot(d, st.gn.xyz));
+            float hw_tmin = (nd > 0.05f) ? min(32.0f * FLT_EPSILON * max(maxc(abs(o)), 1.0f) / nd, 2e-6f) : 0.0f;
+            float tmax = INFINITY;
+            if (P.n_opaque > 0u) {
+                float tmin_op = (source_alpha && !partner.hit) ? 0.0f : hw_tmin;
+                auto h = it.intersect(ray(o, d, tmin_op, tmax), accel);
+                if (h.type == intersection_type::triangle) {
+                    uint htri = prim_to_tri[h.primitive_id];
+                    if ((!source_alpha || partner.hit) && (htri == sid || htri == reject)) {
+                        if (h.distance < 1e-5f) {
+                            h = it.intersect(ray(o, d, h.distance + 5e-7f, tmax), accel);
+                            if (h.type == intersection_type::triangle) {
+                                htri = prim_to_tri[h.primitive_id];
+                                if (htri == sid || htri == reject) {
+                                    need_exact = true;
+                                } else {
+                                    out.hit = true; out.t = h.distance; tmax = h.distance;
+                                    out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
+                                    out.tri = htri;
+                                }
+                            }
+                        } else {
+                            need_exact = true;
+                        }
+                    } else {
+                        out.hit = true; out.t = h.distance; tmax = h.distance;
+                        out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
+                        out.tri = htri;
+                    }
+                }
+            }
+            if (!need_exact && FC_HAS_TRANSPARENT && P.has_transparent != 0u) {
+                float tmin_tr = (!source_alpha && !partner.hit) ? 0.0f : hw_tmin;
+                auto h = it.intersect(ray(o, d, tmin_tr, tmax), taccel);
+                if (h.type == intersection_type::triangle && h.distance < tmax) {
+                    uint htri = prim_to_tri[P.n_opaque + h.primitive_id];
+                    if ((source_alpha || partner.hit) && (htri == sid || htri == reject)) {
+                        if (h.distance < 1e-5f) {
+                            h = it.intersect(ray(o, d, h.distance + 5e-7f, tmax), taccel);
+                            if (h.type == intersection_type::triangle && h.distance < tmax) {
+                                htri = prim_to_tri[P.n_opaque + h.primitive_id];
+                                if (htri == sid || htri == reject) {
+                                    need_exact = true;
+                                } else {
+                                    out.hit = true; out.t = h.distance;
+                                    out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
+                                    out.tri = htri;
+                                }
+                            }
+                        } else {
+                            need_exact = true;
+                        }
+                    } else {
+                        out.hit = true; out.t = h.distance;
+                        out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
+                        out.tri = htri;
+                    }
+                }
+            }
+        }
+    } else {
+        float tmin_r = (FC_HAS_TRANSPARENT && skip != 0xffffffffu && !(FC_SOURCE_QUERY && P.precise_hit && departing(skip))) ? 1e-7f : 0.0f;
+        float tmax = INFINITY;
+        if (P.n_opaque > 0u) {
+            auto h = it.intersect(ray(o, d, tmin_r, tmax), accel);
+            if (h.type == intersection_type::triangle) {
+                out.hit = true; out.t = h.distance; tmax = h.distance;
+                out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
+                out.tri = prim_to_tri[h.primitive_id];
+            }
+        }
+        if (FC_HAS_TRANSPARENT && P.has_transparent != 0u) {
+            auto h = it.intersect(ray(o, d, tmin_r, tmax), taccel);
+            if (h.type == intersection_type::triangle && h.distance < tmax) {
+                uint htri = prim_to_tri[P.n_opaque + h.primitive_id];
+                if (skip != 0xffffffffu && htri == skip) {
+                    if (h.distance < 1e-5f) {
+                        h = it.intersect(ray(o, d, h.distance + 5e-7f, tmax), taccel);
+                        if (h.type == intersection_type::triangle && h.distance < tmax) {
+                            htri = prim_to_tri[P.n_opaque + h.primitive_id];
+                            if (htri == skip) {
+                                need_exact = true;
+                            } else {
+                                out.hit = true; out.t = h.distance;
+                                out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
+                                out.tri = htri;
+                            }
+                        }
+                    } else {
+                        need_exact = true;
+                    }
+                } else {
+                    out.hit = true; out.t = h.distance;
+                    out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
+                    out.tri = htri;
+                }
+            }
+        }
+    }
+    if (FC_SOURCE_QUERY && P.precise_hit && departing(skip) && out.hit && out.tri == (skip & SURFACE_TRI_MASK)) {
+        Accels a;
+        a.opaque = accel; a.transp = taccel;
+        out = other_face(a, c, o, d, out.tri, INFINITY, false, left);
+    }
+    if (!need_exact && FC_HAS_TRANSMISSION && out.hit) {
+        float4 gn = tris[out.tri].gn;
+        if (gn.w > 1.5f && dot(d, gn.xyz) < 0.0f && mats[tris[out.tri].mat].p1.z <= WEIGHT_CUTOFF) {
+            if (!is_paired_hit(c, skip, out.tri, out.t, o) && possible_pair_uv(triv[out.tri], float2(out.u, out.v))) {
+                if (gn.w > 2.5f) {
+                    TriV tv = triv[out.tri];
+                    float3 p = tv.v0.xyz + out.u * tv.e1.xyz + out.v * tv.e2.xyz;
+                    HitG p2 = paired_boundary_fast(c, p, out.tri);
+                    if (p2.hit && dot(d, tris[p2.tri].gn.xyz) > 0.0f) {
+                        p2.t = out.t;
+                        out = p2;
+                    }
+                } else {
+                    need_exact = true;
+                }
+            }
+        }
+    }
+    return out;
+}
+
 inline void wf_intersect_impl(primitive_acceleration_structure accel,
                          primitive_acceleration_structure taccel,
                          constant Params &P,
@@ -4355,159 +4519,9 @@ inline void wf_intersect_impl(primitive_acceleration_structure accel,
     if (tid < n_act) {
         pid = q_in[tid];
         WfRay r = rays[pid];
-        float3 o = r.o_skip.xyz;
-        float3 d = r.d_len.xyz;
-        uint skip = as_type<uint>(r.o_skip.w);
-        Ctx c;
-        c.P = &P;
-        c.prim_to_tri = prim_to_tri;
-        c.tris = tris;
-        c.mats = mats;
-        c.triv = triv;
-        c.partners = partners;
-        intersector<triangle_data> it;
-        it.assume_geometry_type(geometry_type::triangle);
-        it.force_opacity(forced_opacity::opaque);
-        HitG out;
-        out.hit = false;
-        if (FC_HAS_TRANSMISSION && skip != 0xffffffffu && (skip & EXACT_SURFACE_BIT) != 0u) {
-            uint sid = skip & SURFACE_TRI_MASK;
-            bool source_alpha = FC_HAS_TRANSPARENT && (skip & SOURCE_ALPHA_BIT) != 0u;
-            TriG st = tris[sid];
-            HitG partner;
-            partner.hit = false;
-            if (st.gn.w > 2.5f) {
-                partner = paired_boundary_fast(c, o, sid);
-            } else if (st.gn.w > 1.5f) {
-                need_exact = true;
-            }
-            if (!need_exact && partner.hit && dot(d, st.gn.xyz) > 0.0f) {
-                out = partner;
-            } else if (!need_exact) {
-                uint reject = partner.hit ? partner.tri : sid;
-                float nd = fabs(dot(d, st.gn.xyz));
-                float hw_tmin = (nd > 0.05f) ? min(32.0f * FLT_EPSILON * max(maxc(abs(o)), 1.0f) / nd, 2e-6f) : 0.0f;
-                float tmax = INFINITY;
-                if (P.n_opaque > 0u) {
-                    float tmin_op = (source_alpha && !partner.hit) ? 0.0f : hw_tmin;
-                    auto h = it.intersect(ray(o, d, tmin_op, tmax), accel);
-                    if (h.type == intersection_type::triangle) {
-                        uint htri = prim_to_tri[h.primitive_id];
-                        if ((!source_alpha || partner.hit) && (htri == sid || htri == reject)) {
-                            if (h.distance < 1e-5f) {
-                                h = it.intersect(ray(o, d, h.distance + 5e-7f, tmax), accel);
-                                if (h.type == intersection_type::triangle) {
-                                    htri = prim_to_tri[h.primitive_id];
-                                    if (htri == sid || htri == reject) {
-                                        need_exact = true;
-                                    } else {
-                                        out.hit = true; out.t = h.distance; tmax = h.distance;
-                                        out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
-                                        out.tri = htri;
-                                    }
-                                }
-                            } else {
-                                need_exact = true;
-                            }
-                        } else {
-                            out.hit = true; out.t = h.distance; tmax = h.distance;
-                            out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
-                            out.tri = htri;
-                        }
-                    }
-                }
-                if (!need_exact && FC_HAS_TRANSPARENT && P.has_transparent != 0u) {
-                    float tmin_tr = (!source_alpha && !partner.hit) ? 0.0f : hw_tmin;
-                    auto h = it.intersect(ray(o, d, tmin_tr, tmax), taccel);
-                    if (h.type == intersection_type::triangle && h.distance < tmax) {
-                        uint htri = prim_to_tri[P.n_opaque + h.primitive_id];
-                        if ((source_alpha || partner.hit) && (htri == sid || htri == reject)) {
-                            if (h.distance < 1e-5f) {
-                                h = it.intersect(ray(o, d, h.distance + 5e-7f, tmax), taccel);
-                                if (h.type == intersection_type::triangle && h.distance < tmax) {
-                                    htri = prim_to_tri[P.n_opaque + h.primitive_id];
-                                    if (htri == sid || htri == reject) {
-                                        need_exact = true;
-                                    } else {
-                                        out.hit = true; out.t = h.distance;
-                                        out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
-                                        out.tri = htri;
-                                    }
-                                }
-                            } else {
-                                need_exact = true;
-                            }
-                        } else {
-                            out.hit = true; out.t = h.distance;
-                            out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
-                            out.tri = htri;
-                        }
-                    }
-                }
-            }
-        } else {
-            float tmin_r = (FC_HAS_TRANSPARENT && skip != 0xffffffffu && !(FC_SOURCE_QUERY && P.precise_hit && departing(skip))) ? 1e-7f : 0.0f;
-            float tmax = INFINITY;
-            if (P.n_opaque > 0u) {
-                auto h = it.intersect(ray(o, d, tmin_r, tmax), accel);
-                if (h.type == intersection_type::triangle) {
-                    out.hit = true; out.t = h.distance; tmax = h.distance;
-                    out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
-                    out.tri = prim_to_tri[h.primitive_id];
-                }
-            }
-            if (FC_HAS_TRANSPARENT && P.has_transparent != 0u) {
-                auto h = it.intersect(ray(o, d, tmin_r, tmax), taccel);
-                if (h.type == intersection_type::triangle && h.distance < tmax) {
-                    uint htri = prim_to_tri[P.n_opaque + h.primitive_id];
-                    if (skip != 0xffffffffu && htri == skip) {
-                        if (h.distance < 1e-5f) {
-                            h = it.intersect(ray(o, d, h.distance + 5e-7f, tmax), taccel);
-                            if (h.type == intersection_type::triangle && h.distance < tmax) {
-                                htri = prim_to_tri[P.n_opaque + h.primitive_id];
-                                if (htri == skip) {
-                                    need_exact = true;
-                                } else {
-                                    out.hit = true; out.t = h.distance;
-                                    out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
-                                    out.tri = htri;
-                                }
-                            }
-                        } else {
-                            need_exact = true;
-                        }
-                    } else {
-                        out.hit = true; out.t = h.distance;
-                        out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
-                        out.tri = htri;
-                    }
-                }
-            }
-        }
-        if (FC_SOURCE_QUERY && P.precise_hit && departing(skip) && out.hit && out.tri == (skip & SURFACE_TRI_MASK)) {
-            Accels a;
-            a.opaque = accel; a.transp = taccel;
-            out = other_face(a, c, o, d, out.tri, INFINITY, false, left);
-        }
-        if (!need_exact && FC_HAS_TRANSMISSION && out.hit) {
-            float4 gn = tris[out.tri].gn;
-            if (gn.w > 1.5f && dot(d, gn.xyz) < 0.0f && mats[tris[out.tri].mat].p1.z <= WEIGHT_CUTOFF) {
-                if (!is_paired_hit(c, skip, out.tri, out.t, o) && possible_pair_uv(triv[out.tri], float2(out.u, out.v))) {
-                    if (gn.w > 2.5f) {
-                        TriV tv = triv[out.tri];
-                        float3 p = tv.v0.xyz + out.u * tv.e1.xyz + out.v * tv.e2.xyz;
-                        HitG p2 = paired_boundary_fast(c, p, out.tri);
-                        if (p2.hit && dot(d, tris[p2.tri].gn.xyz) > 0.0f) {
-                            p2.t = out.t;
-                            out = p2;
-                        }
-                    } else {
-                        hits[pid] = float4(out.t, out.u, out.v, as_type<float>(out.tri));
-                        need_exact = true;
-                    }
-                }
-            }
-        }
+        HitG out = wf_candidate(accel,taccel,P,prim_to_tri,r,tris,mats,triv,partners,need_exact,left);
+        if (need_exact && out.hit && as_type<uint>(r.o_skip.w)==0xffffffffu)
+            hits[pid] = float4(out.t, out.u, out.v, as_type<float>(out.tri));
         if (!left) {
             record_limit(wf_limits(P, ctrl), 0u);
             need_exact = false;
@@ -4706,6 +4720,9 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
 #if NB_INLINE_OPAQUE
                      primitive_acceleration_structure accel [[buffer(25),function_constant(FC_INLINE_RAYS)]],
                      device const uint *prim_to_tri [[buffer(26),function_constant(FC_INLINE_RAYS)]],
+#if NB_GLASS_WALK
+                     device const uint *walk_partners [[buffer(27),function_constant(FC_INLINE_RAYS)]],
+#endif
 #endif
                      uint simd_width [[threads_per_simdgroup]],
                      uint tid [[thread_position_in_grid]]) {
@@ -4723,7 +4740,11 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
         pid = q_in[tid];
         WfRay wr = rays[pid];
         float4 wh;
-#if NB_INLINE_OPAQUE & 1
+#if NB_GLASS_WALK
+        if (FC_INLINE_RAYS) {
+            wh = float4(0.f); // filled at each step, including the first
+        } else
+#elif NB_INLINE_OPAQUE & 1
         if (FC_INLINE_RAYS) {
             // Only the one-query opaque path. Source query, exact
             // contacts and transparent traversal keep wf_intersect.
@@ -4781,6 +4802,48 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
         c.sel_cdf = sel_cdf; c.sel_pdf = sel_pdf; c.meshl = meshl; c.mesh_alias = mesh_alias; c.tri_to_mesh = tri_to_mesh;
         c.env_px = env_px; c.env_alias = env_alias; c.tab = tab; c.sobol = sobol_t;
 
+#if NB_GLASS_WALK
+        // Same Sobol stream, throughput, mask and accumulation order. A live
+        // lane can stay local for several bounces before the next compaction.
+        // The host permits this only with one AS, no volume, no source query.
+        uint segment=0u;
+        do {
+            if (FC_INLINE_RAYS) {
+                c.prim_to_tri=prim_to_tri;
+                c.partners=walk_partners;
+                wr.o_skip.xyz=o;
+                wr.d_len.xyz=d;
+                bool exact=false;
+                uint left=QUERY_LIMIT;
+                HitG h=wf_candidate(accel,accel,P,prim_to_tri,wr,tris,mats,triv,walk_partners,exact,left);
+                if (left && exact) {
+                    // Same rare boundary lookup as wf_intersect_exact. The
+                    // coincident opaque substrate must not win a tie.
+                    Accels a; a.opaque=accel; a.transp=accel;
+                    uint skip=as_type<uint>(wr.o_skip.w);
+                    if (skip!=0xffffffffu) {
+                        h=beauty_hit(a,c,o,d,skip,left);
+                    } else if (h.hit) {
+                        TriV tv=triv[h.tri];
+                        HitG other=paired_boundary(a,c,tv.v0.xyz+h.u*tv.e1.xyz+h.v*tv.e2.xyz,h.tri,left);
+                        if (other.hit && dot(d,tris[other.tri].gn.xyz)>0.f) {
+                            other.t=h.t;
+                            h=other;
+                        }
+                    }
+                }
+                if (!left) {
+                    record_limit(wf_limits(P,ctrl),0u);
+                    alive=false;
+                    break;
+                }
+                wh=h.hit ? float4(h.t,h.u,h.v,as_type<float>(h.tri))
+                         : float4(INFINITY,0.f,0.f,as_type<float>(0xffffffffu));
+                alive=false;
+                next_skip=0xffffffffu;
+                L_add=float3(0.f);
+            }
+#endif
         do {
             if (wh.x < 0.f) break; // traversal cutoff, preserve prior radiance
             if (guard >= BOUNCE_LIMIT) { record_limit(wf_limits(P, ctrl), 2u); break; }
@@ -5074,6 +5137,16 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
         if (!is_zero(L_add)) {
             outs[pid].L.xyz += L_add;
         }
+#if NB_GLASS_WALK
+            if (FC_INLINE_RAYS) {
+                if (emit_shadow) {
+                    wf_apply_shadow(accel,accel,P,tris,mats,prim_to_tri,sh,outs,ctrl,float3(0.f),0xffffffffu);
+                    emit_shadow=false;
+                }
+                wr.o_skip.w=as_type<float>(next_skip);
+            }
+        } while (FC_INLINE_RAYS && alive && ++segment < NB_GLASS_WALK);
+#endif
         if (alive) {
             rays[pid].o_skip = float4(o, as_type<float>(next_skip));
             rays[pid].d_len = float4(d, mis_distance);

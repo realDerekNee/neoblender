@@ -1470,7 +1470,7 @@ impl Gpu {
                 MTLDataType::Bool,
                 11,
             );
-            if inline_opaque() != 0 {
+            if inline_mode() != 0 {
                 fc.setConstantValue_type_atIndex(
                     NonNull::new(&shade.inline_rays as *const bool as *mut c_void).unwrap(),
                     MTLDataType::Bool,
@@ -1786,7 +1786,7 @@ fn init() -> Result<Gpu, String> {
             opts.setMathMode(MTLMathMode::Fast);
         }
         let src = format!(
-            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n#define NB_MATERIALS {}\n#define NB_CURVES {}\n#define NB_INLINE_OPAQUE {}\n{SRC}",
+            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n#define NB_MATERIALS {}\n#define NB_CURVES {}\n#define NB_INLINE_OPAQUE {}\n#define NB_GLASS_WALK {}\n{SRC}",
             u8::from(crate::pathtracer::physics_reference()),
             u8::from(crate::pathtracer::physics_unclamped()),
             u8::from(crate::pathtracer::reciprocal_bsdf()),
@@ -1795,7 +1795,8 @@ fn init() -> Result<Gpu, String> {
             u8::from(fixed_reference_enabled()),
             u8::from(material_specialization()),
             u8::from(curve_specialization()),
-            inline_opaque(),
+            inline_mode(),
+            glass_walk(),
         );
         dev.newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
             .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?
@@ -1862,7 +1863,7 @@ fn init() -> Result<Gpu, String> {
         history_update_pso: OnceLock::new(),
         render_refine_psos: std::array::from_fn(|_| OnceLock::new()),
         guide_random,
-        wf_spec: (0..128 * (1 + 2 * MAX_RECT_ENTRIES) * if inline_opaque() == 0 { 1 } else { 2 })
+        wf_spec: (0..128 * (1 + 2 * MAX_RECT_ENTRIES) * if inline_mode() == 0 { 1 } else { 2 })
             .map(|_| OnceLock::new())
             .collect(),
         tab,
@@ -2394,10 +2395,31 @@ fn material_specialization() -> bool {
     })
 }
 
+// Only compile the local walk when requested. Its PSO uses the same
+// inline cache group as opaque fusion, never both in one Metal library.
+fn glass_walk() -> usize {
+    static STEPS: OnceLock<usize> = OnceLock::new();
+    *STEPS.get_or_init(|| {
+        if !material_specialization() {
+            return 0;
+        }
+        match neoblender_ir::envvar::var("CORE_GLASS_WALK").as_deref() {
+            Ok("2") => 2,
+            Ok("4") => 4,
+            Ok("7") => 7,
+            Ok("14") => 14,
+            _ => 0,
+        }
+    })
+}
+
 // Process-wide shader variant. Bit 0 traces the closest hit in shade,
 // bit 1 traces the one visibility ray there. Still choose the generic
 // PSO for any pass with different traversal or queue semantics.
-fn inline_opaque() -> u8 {
+fn inline_mode() -> u8 {
+    if glass_walk() != 0 {
+        return 3;
+    }
     static MODE: OnceLock<u8> = OnceLock::new();
     *MODE.get_or_init(|| {
         if material_specialization() {
@@ -3560,10 +3582,10 @@ fn render_attempt(
         mask.flat_end = flat_end;
         if flat_end != 0 && !has_transmission {
             mask.plane_edge = match neoblender_ir::envvar::var("CORE_PLANE_EDGE").as_deref() {
-                Ok("1") => 1, // eight-pixel ring
-                Ok("2") => 2, // two rings, redistribute dim surfaces
-                Ok("3") => 3, // one ring, redistribute dim surfaces
-                Ok("4") => 4, // two rings, retain original dim threshold
+                Ok("1") => 1,                                     // eight-pixel ring
+                Ok("2") => 2,                                     // two rings, redistribute dim surfaces
+                Ok("3") => 3,                                     // one ring, redistribute dim surfaces
+                Ok("4") => 4,                                     // two rings, retain original dim threshold
                 Ok("5") if spp >= 32 && progress.start == 0 => 5, // flat surface between opposed edges
                 _ => 0,
             };
@@ -3641,7 +3663,30 @@ fn render_attempt(
     };
     progress.backed_off |= attempt.recovering();
     let mut passes = Passes::new(attempt, dbg || profile_passes, reference, progress.backed_off);
-    if flat_end > 0 && attempt.recovering() && neoblender_ir::envvar::var("CORE_PACE_BUSY").as_deref() == Ok("1") {
+    // A fresh compact pilot is mandatory. Never reroute a resumed film,
+    // animation or diagnostic through a different intersection pipeline.
+    let walk = glass_walk() != 0
+        && compact
+        && attempt.recovering()
+        && hdr_guide
+        && glass_floor == 8
+        && progress.start == 0
+        && spp >= 64
+        && film_npx == npx
+        && params.max_bounce <= 12
+        && !has_transparent
+        && !has_volume
+        && !source_query
+        && !raster
+        && !textured
+        && di == 0
+        && !profile_passes
+        && diagnostic.is_none()
+        && neoblender_ir::envvar::var("CORE_GLASS_ERROR").as_deref() == Ok("1");
+    if (flat_end > 0 || walk)
+        && attempt.recovering()
+        && neoblender_ir::envvar::var("CORE_PACE_BUSY").as_deref() == Ok("1")
+    {
         passes.count_serial_gpu_time();
         if dbg {
             eprintln!("nb: serial active time, 5 ms burst, 10 ms wall guard");
@@ -3696,7 +3741,10 @@ fn render_attempt(
             &lights,
             params.n_sel,
         );
-        let inline = if flat_end != 0
+        let inline = if walk {
+            3
+        } else if glass_walk() == 0
+            && flat_end != 0
             && !sort
             && !raster
             && !source_query
@@ -3704,12 +3752,14 @@ fn render_attempt(
             && diagnostic.is_none()
             && sort_opaque_paths(has_transmission, has_transparent, has_volume, di == 0)
         {
-            inline_opaque()
+            inline_mode()
         } else {
             0
         };
         shade.inline_rays = inline != 0;
-        if dbg && shade.inline_rays {
+        if dbg && walk {
+            eprintln!("nb: glass walk steps={} depth={}", glass_walk(), params.max_bounce);
+        } else if dbg && shade.inline_rays {
             eprintln!("nb: in-shade opaque mode={inline}");
         }
         if shade.rect_entries != 0 && neoblender_ir::envvar::var_os("DEBUG").is_some() {
@@ -3807,8 +3857,7 @@ fn render_attempt(
         // A short, already-serial opaque pass can run the error check
         // behind its final resolve. Do not raise its path or time limits.
         let join = serial_tiles
-            && flat_end > 0
-            && !has_transmission
+            && ((flat_end > 0 && !has_transmission) || walk)
             && !profile_passes
             && diagnostic.is_none()
             && neoblender_ir::envvar::var("CORE_JOIN_CHECK").as_deref() == Ok("1");
@@ -3847,7 +3896,13 @@ fn render_attempt(
             mask.glass_error = glass_error;
         }
         let guarded_glass = serial_tiles && (glass_floor >= 48 || glass_error);
-        let path_cap = if guarded_glass {
+        if walk && !glass_error {
+            return Err("glass walk requires a bounded pilot".into());
+        }
+        let path_cap = if walk {
+            // Even the pilot uses the smaller refill limit.
+            path_cap.min(crate::metal_still::GLASS_REFILL)
+        } else if guarded_glass {
             crate::metal_still::glass_tile_cap(path_cap, s0)
         } else {
             path_cap
@@ -3889,7 +3944,9 @@ fn render_attempt(
             }
             let samples = if packed {
                 let normal = attempt.packed_batch(need_paths, live, spp, film_batch);
-                if opaque_batch {
+                if walk && film_batch == 1 {
+                    crate::metal_still::walk_batch(normal, w as usize, pass_cap)
+                } else if opaque_batch {
                     crate::metal_still::opaque_batch(normal, live, pass_cap, film_batch, spp)
                 } else {
                     normal
@@ -4089,7 +4146,12 @@ fn render_attempt(
                     enc.setBuffer_offset_atIndex(Some(b_partners), 0, 29);
                 }
             }
-            for step in 0..max_steps {
+            let rounds = if walk {
+                max_steps.div_ceil(glass_walk())
+            } else {
+                max_steps
+            };
+            for step in 0..rounds {
                 let (q_in, q_out) = if step % 2 == 0 {
                     (&wf.q_a, &wf.q_b)
                 } else {
@@ -4161,7 +4223,7 @@ fn render_attempt(
                         );
                     }
                 }
-                if (has_transmission || has_transparent) && step > 0 {
+                if !walk && (has_transmission || has_transparent) && step > 0 {
                     split_pass!(1usize, step);
                     enc.setComputePipelineState(&wfs.intersect_exact);
                     unsafe {
@@ -4194,6 +4256,9 @@ fn render_attempt(
                     if shade.inline_rays {
                         enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 25);
                         enc.setBuffer_offset_atIndex(Some(&b_p2t), 0, 26);
+                        if walk {
+                            enc.setBuffer_offset_atIndex(Some(b_partners), 0, 27);
+                        }
                     }
                     enc.setBytes_length_atIndex(params_ptr, params_len, 0);
                     bind_shading(&enc, q_in, q_out);

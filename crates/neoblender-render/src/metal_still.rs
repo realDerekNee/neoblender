@@ -169,6 +169,51 @@ pub(super) const GLASS_STOP_MS: f64 = 12.;
 pub(super) const GLASS_FRONT: usize = 32_768;
 pub(super) const GLASS_REFILL: usize = 16_384;
 
+// Pick a power of two so a packed pass ends at the next Sobol check.
+// On 1280-wide films four samples fill three rows of a 16K command.
+// Eight fill only one. Ties favour the deeper queue. Never change the
+// film reduction group or round a real path out of the command limit.
+pub(super) fn walk_batch(normal: u32, width: usize, budget: usize) -> u32 {
+    let lanes = budget / width.max(1);
+    [1, 2, 4, 8]
+        .into_iter()
+        .filter(|&k| k <= normal && k as usize <= lanes)
+        .max_by_key(|&k| {
+            let n = lanes / k as usize;
+            let rows = if n < 8 { n } else { n / 8 * 8 };
+            (rows * k as usize, k)
+        })
+        .unwrap_or(1)
+}
+
+#[test]
+fn tile_budget_walk_preserves_all_samples_and_commands() {
+    assert_eq!(walk_batch(8, 1280, GLASS_REFILL), 4);
+    for width in [16, 511, 1280, 1920, 3840] {
+        for budget in [10240, 12288, GLASS_REFILL] {
+            for normal in 1..=8 {
+                let k = walk_batch(normal, width, budget);
+                assert!(k <= normal && k.is_power_of_two());
+                let mut done = 0;
+                for check in [4, 8, 16, 32, 48, 64, 80, 96] {
+                    while done < check {
+                        let depth = k.min(check - done) as usize;
+                        let mut left = 73 * width + 17;
+                        while left > 0 {
+                            let rows = compact_rows(width, left, depth, budget).unwrap();
+                            let paths = (rows * width).min(left);
+                            assert!(paths > 0 && paths * depth <= budget);
+                            left -= paths;
+                        }
+                        done += depth as u32;
+                    }
+                    assert_eq!(done, check);
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn glass_tile_cap(current: usize, start: u32) -> usize {
     current.min(if start < 4 { GLASS_FRONT } else { GLASS_REFILL })
 }
