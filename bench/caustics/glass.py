@@ -37,6 +37,7 @@ def cy(name, w, stage, arg="0"):
     blend = (run.studio / "blend" if name == "perfume_glass" else run.work) / (name + ".blend")
     tile = int(arg.split("x")[1]) if stage != "combine" and "x" in arg else 0
     stop = {
+        ("whisky", 1920, "strip3", 0),
         ("water", 1920, "tier3072", 768),
         ("whisky", 1920, "tier768", 256),
         ("whisky", 1920, "tier3072", 768),
@@ -362,7 +363,8 @@ def task(spec):
         run.main("tests", [name])
     elif stage == "windowed":
         # Split the round between strips when the next strip would exceed the budget.
-        assert w == 1920 and name in ("whisky", "water")
+        if name != "water" or w != 1920:
+            raise ValueError("Only the HD water diagnostic is still enabled")
         for i in range(8):
             cy(name, w, f"strip{i}", "0.010")
         strip_join(base / str(w) / name / "cycles")

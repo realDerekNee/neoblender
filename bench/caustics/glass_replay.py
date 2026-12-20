@@ -23,9 +23,9 @@ def cases():
                 yield "band0:water:640"
                 yield f"borders:{key}"
             tile = ("x" + str({"whisky": 256, "water": 384, "ring": 768}[name])) if tiled else ""
-            if hd and name in ("whisky", "water"):
+            if hd and name == "water":
                 yield f"windowed:{key}"
-            else:
+            elif not (hd and name == "whisky"):
                 yield f"adaptive:{key}:0.010" + tile
             if not hd:
                 yield f"adaptive42:{key}:0.010"
