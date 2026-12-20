@@ -6774,3 +6774,7 @@ mod physics_reference_tests;
 #[cfg(test)]
 #[path = "physics_many_tests.rs"]
 mod physics_many_tests;
+
+#[cfg(test)]
+#[path = "terminal_light_tests.rs"]
+mod terminal_light_tests;
