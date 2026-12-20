@@ -10,7 +10,7 @@ import zlib
 
 from chart_stream import instance_guess, publish_prediction
 from collection_mesh import insert
-from compare_new import check_geometry
+from compare_new import check_geometry, check_settings
 from new_scene import geometry_digest
 from shared_blend import expand_once
 from timeline import ledger
@@ -33,6 +33,32 @@ class FirstPng(unittest.TestCase):
         for change in (dict(prepack_hit=0), dict(t_submitted=11), dict(t_geometry=6), dict(early_hit=0)):
             with self.assertRaises(ValueError):
                 check_geometry(dict(row, first_stages=dict(stages, **change)), capture, 13)
+
+    def test_streamed_positions_require_a_real_mesh_and_joined_workers(self):
+        stages = dict(t_positions=3, t_as_started=4, t_geometry=7, t_corners=8,
+                      t_submitted=9, t_wait=10, t_atlas=11, t_render=12, prepack_hit=1, early_hit=1)
+        row = dict(stream_mesh=True, static_mesh=True, split_collection="part", hosts=[dict(mesh_count=1)],
+                   overlap_geometry=True, bulk_mesh=True, early_bvh=True, first_stages=stages)
+        stats = dict(bulk_triangles=2, static_triangles=3, static_ready_ms=1, static_objects=1,
+                     position_tasks=1, corner_tasks=1)
+        capture = dict(geometry_ready_ms=7, triangles=9, stages=stats,
+                       collection=dict(bulk_instances=1, bulk_triangles=4, ready_ms=5))
+        check_geometry(row, capture, 13)
+        for change in (dict(static_ready_ms=8), dict(static_triangles=2), dict(position_tasks=0)):
+            with self.assertRaises(ValueError):
+                check_geometry(row, dict(capture, stages=dict(stats, **change)), 13)
+        with self.assertRaises(ValueError):
+            check_geometry(dict(row, first_stages=dict(stages, t_as_started=9)), capture, 13)
+
+    def test_scene_settings_come_from_the_paired_render(self):
+        limits = dict(bounces=[6, 6, 18], transparent_bounces=12, volume_bounces=0,
+                      caustics=[True, True], clamp=[0, 10], blur=1, width=1.5, source_filter="GAUSSIAN")
+        scene = dict(bounces=18, limits=dict(limits, ao_distance=0.))
+        baseline = dict(bounces=18, limits=limits)
+        check_settings(scene, baseline)
+        for change in (dict(bounces=8), dict(limits={}), dict(limits=dict(limits, transparent_bounces=8))):
+            with self.assertRaises(ValueError):
+                check_settings(scene, dict(baseline, **change))
 
     def test_instance_hint_cannot_override_actual_bin_order(self):
         self.assertEqual(sorted(instance_guess(i) for i in range(1, 8)), [i/8 for i in range(1, 8)])
@@ -78,6 +104,13 @@ class FirstPng(unittest.TestCase):
             ledger(dict(row, first_stages=dict(s, trace_gpu=16)), capture)
 
     def test_only_one_complete_request_local_source(self):
+        self.check_expansion(False)
+
+    @unittest.skipUnless(Path("target/release/libnbmesh.dylib").is_file(), "build the mesh helper")
+    def test_direct_expansion_checks_crc_length_and_trailing_data(self):
+        self.check_expansion(True)
+
+    def check_expansion(self, direct):
         with TemporaryDirectory() as tmp:
             src, dst = [Path(tmp)/p for p in ("input", "expanded")]
             raw = b"BLENDER-v400" + bytes(4096)
@@ -86,13 +119,13 @@ class FirstPng(unittest.TestCase):
                             good[:12]+bytes(7)+good[19:]]:
                 src.write_bytes(invalid)
                 with self.assertRaises((ValueError, zlib.error)):
-                    expand_once(src, dst, time.time_ns())
+                    expand_once(src, dst, time.time_ns(), direct=direct)
                 self.assertFalse(dst.exists())
             src.write_bytes(good)
-            self.assertEqual(expand_once(src, dst, time.time_ns())["bytes"], len(raw))
+            self.assertEqual(expand_once(src, dst, time.time_ns(), direct=direct)["bytes"], len(raw))
             self.assertEqual(dst.read_bytes(), raw)
             with self.assertRaises(FileExistsError):
-                expand_once(src, dst, time.time_ns())
+                expand_once(src, dst, time.time_ns(), direct=direct)
 
     def test_logical_splice_hash_and_truncation(self):
         with TemporaryDirectory() as tmp:

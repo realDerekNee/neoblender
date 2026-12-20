@@ -556,7 +556,8 @@ class Capture(bpy.types.RenderEngine):
                 rows = {}
                 if static_objects:
                     rows = static_mesh.import_rows(out, int(os.environ["NB_BENCH_LAUNCH_NS"]), static_objects, profile)
-                    raw = files.enter_context((out / "static.raw").open("rb"))
+                    if not job.get("stream_mesh"):
+                        raw = files.enter_context((out / "static.raw").open("rb"))
 
                 if job.get("stream_mesh"):
                     shared["batch"].front(out, dg, split_plan, rows, int(os.environ["NB_BENCH_LAUNCH_NS"]))
@@ -572,7 +573,11 @@ class Capture(bpy.types.RenderEngine):
                             first = len(blocks)
                             for slot, _, count in parts:
                                 emit(f, obj.material_slots[slot].material, None, matrix, deferred=count)
-                            static_mesh.copy_range(raw.fileno(), f, offset, sum(p[2] for p in parts)*96)
+                            count = sum(p[2] for p in parts)
+                            if job.get("stream_mesh"):
+                                shared["batch"].accept_static(name, offset, count)
+                            else:
+                                static_mesh.copy_range(raw.fileno(), f, offset, count*96)
                             owners.append([name, first, len(blocks), False])
                         else:
                             break

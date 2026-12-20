@@ -99,6 +99,15 @@ def check_geometry(row, capture, elapsed):
         raise ValueError("expected a verified opaque acceleration structure")
 
 
+def check_settings(scene, baseline):
+    limits = baseline.get("limits", {})
+    required = {"bounces", "transparent_bounces", "volume_bounces", "caustics", "clamp", "blur",
+                "width", "source_filter"}
+    if (not required <= limits.keys() or baseline.get("bounces") != scene["bounces"]
+            or any(scene["limits"].get(k) != limits[k] for k in required)):
+        raise ValueError("scene path settings differ from the Cycles render")
+
+
 def compare(neo, cycles, barrier, *, height=360):
     if len(neo) != 3 or len(cycles) != 3:
         raise ValueError("need three opens from each renderer")
@@ -108,7 +117,7 @@ def compare(neo, cycles, barrier, *, height=360):
     result = dict(barrier=barrier, neo=[], cycles=[], quality=[])
     for engine, group in [("cycles", cycles), ("neo", neo)]:
         tag = "cycles" if engine == "cycles" else "first"
-        for folder in group:
+        for index, folder in enumerate(group):
             row = load(folder / (tag+".json"))
             elapsed = check_hosts(row, engine, barrier, height=height)
             if row["request_ns"] in stamps:
@@ -139,6 +148,12 @@ def compare(neo, cycles, barrier, *, height=360):
                 config.append(bool(row.get("shared_input")))
                 config.append(row.get("split_collection"))
                 check_geometry(row, capture, elapsed)
+                if row.get("stream_mesh"):
+                    check_settings(load(folder/"scene.json"), load(cycles[index]/"cycles.json"))
+                    if bool(row.get("residual")) != bool(row["first_stages"].get("residual_filter")):
+                        raise ValueError("preview residual pass differs from the request")
+                    if bool(row.get("residual")) != bool(row["refinement_stages"].get("residual_filter")):
+                        raise ValueError("full residual pass differs from the request")
                 if settings is not None and config != settings:
                     raise ValueError("mixed settings or input geometry")
                 settings = config

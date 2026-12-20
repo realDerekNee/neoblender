@@ -45,12 +45,19 @@ def expand(lib, fd, jobs, positions):
     put(fd, out, first * fields * 4)
 
 
-def extract(path, offset, count, fd, first):
+def extract(path, offset, count, fd, first, corners=None):
+    # A static block also occupies a real span in the main corner stream.
+    # Reuse these reads instead of serially copying the entire source again.
+    if corners:
+        dst, pos = corners
     with path.open("rb") as f:
         f.seek(offset)
         while count:
             n = min(32768, count)
             buf = f.read(n*96)
+            if corners:
+                put(dst, buf, pos)
+                pos += len(buf)
             points = np.frombuffer(buf, "<f4").reshape(n, 3, 8)[:, :, :3]
             put(fd, np.ascontiguousarray(points), first*36)
             count -= n
@@ -68,6 +75,7 @@ class Stream(Batch):
         self.positions = False
         self.held = []
         self.prepared = deque()
+        self.static_spans = {}
 
     def flush(self):
         if self.jobs:
@@ -109,12 +117,18 @@ class Stream(Batch):
         if len(self.jobs) >= 32 or desc.first + desc.triangles - self.jobs[0][0].first >= 16384:
             self.flush()
 
-    def copy_positions(self, path, offset, count):
+    def accept_static(self, name, offset, count):
+        start = self.stream.tell()
+        if self.static_spans.pop(name) != (start, offset, count):
+            raise ValueError("static draw order changed after position handoff")
+        self.stream.seek(start + count*96)
+
+    def copy_positions(self, path, offset, count, corners=None):
         self.flush()
         first = self.stream.tell()//96
         if first + count > 6_000_000:
             raise ValueError("position count exceeds scene budget")
-        self.futures.append(self.pool.submit(extract, path, offset, count, self.fd, first))
+        self.futures.append(self.pool.submit(extract, path, offset, count, self.fd, first, corners))
         self.stream.seek((first+count)*96)
 
     def mesh(self, obj):
@@ -146,15 +160,24 @@ class Stream(Batch):
                         group[obj.name_full] = offset, n
                         offset += n*96
 
+                external = 0
+
                 def splice():
+                    nonlocal external
                     if not split:
                         return
                     for name in split[2][len(draw):]:
                         if name in group:
                             self.copy_positions(folder/"collection.raw", *group[name])
+                            # A contiguous collection is read directly by
+                            # Rust, so it has no storage in geometry.bin.
+                            external += group[name][1]*96
                         elif name in rows:
                             _, _, offset, parts = rows[name]
-                            self.copy_positions(folder/"static.raw", offset, sum(p[2] for p in parts))
+                            start = self.stream.tell()-external
+                            n = sum(p[2] for p in parts)
+                            self.static_spans[name] = (start, offset, n)
+                            self.copy_positions(folder/"static.raw", offset, n, (saved.fileno(), start))
                         else:
                             break
                         draw.append(name)
@@ -200,7 +223,7 @@ class Stream(Batch):
                 begin = time.perf_counter()
                 self.join()
                 self.stream.flush()
-                if os.fstat(self.fd).st_size != self.stream.tell():
+                if self.static_spans or os.fstat(self.fd).st_size != self.stream.tell():
                     raise ValueError("truncated streamed mesh")
                 self.stats["bulk_expand_ms"] = (time.perf_counter()-begin)*1000
                 self.stats["write_ms"] += self.stats["bulk_expand_ms"]

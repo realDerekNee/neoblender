@@ -138,7 +138,7 @@ def measure(args):
                     raise ValueError("shared gzip input requires local Monster material workers")
                 from shared_blend import expand_once
                 expanded = Path(tmp) / src.name
-                job["shared_input"] = expand_once(src, expanded, request_ns)
+                job["shared_input"] = expand_once(src, expanded, request_ns, direct=args.stream_mesh)
                 src = expanded
             if args.overlap_geometry and not (args.bulk_mesh and args.early_bvh):
                 raise ValueError("geometry overlap requires --bulk-mesh and --early-bvh")
