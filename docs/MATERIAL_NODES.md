@@ -66,6 +66,18 @@ export only. Surface shader support for Noise remains a separate path.
 For BOTH, a failed surface graph may still omit the extra shader bump.
 The audit records any actual geometric movement independently.
 
+### Bevel and geometric visibility
+
+Bevel samples the cubic kernel in the geometric frame and traverses
+the local disk segment for all same-object triangle hits. Foreign
+geometry does not truncate that segment. Cycles estimates the sum
+with a weighted subset when its local hit buffer is full. This path
+accumulates the full sum. It preserves the incoming normal by adding
+the change from the unmodified shading normal, skips blurry indirect
+paths below the Cycles PDF cutoff of 8, and uses a separate sampler
+so the bevel sample count does not change the primary light draws.
+The local filter operates on the object IDs of the prepared geometry.
+
 ### Packed images and muted sockets
 
 The exporter queries the image dimensions before validating the color
@@ -193,8 +205,8 @@ do not consume these programs.
   Falloff, AO, Bevel, Wireframe, Tangent, UV Map and Color Attribute.
   Named UV binding takes one layer. AO and Bevel share one query per
   surface graph. The probe uses a cosine ray for AO and samples projected
-  cubic disks for Bevel. The latter uses the nearest hit on a matching
-  object. Strip boundaries and thin geometry may differ from Cycles.
+  cubic disks for Bevel. Bevel accumulates same-object hits within each
+  finite segment. Split object IDs can still introduce boundaries.
   The path inputs cover common camera, depth and scattering flags.
   Singular, shadow, volume and mixed light paths need separate checks.
 * Color support includes RGB Curves, Hue/Saturation, Brightness/Contrast,
