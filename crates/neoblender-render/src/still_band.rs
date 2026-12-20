@@ -267,6 +267,34 @@ fn difference(x: Rgb, y: Rgb) -> f32 {
 }
 
 impl Along<'_> {
+    // Reflected lettering need not have an albedo or normal boundary.
+    // Preserve a relative intensity step repeated in an adjacent parallel
+    // line. Reject both sides of a symmetric tap to avoid shifting edges.
+    #[inline]
+    fn reflected_edge(&self, c: usize, j: usize, side: usize, inv: f32) -> bool {
+        let luma = |i: usize| {
+            let p = self.src[i];
+            p[0] + 2. * p[1] + p[2]
+        };
+        let jump = |x, y| {
+            let a = luma(x);
+            let b = luma(y);
+            (a - b) / ((a + b) + 0.2 / inv)
+        };
+        let d = jump(c, j);
+        if d.abs() < 0.02 {
+            return false;
+        }
+        // Strong steps may have different coverage on the next line.
+        // Keep a one-pixel stroke between two otherwise flat neighbours.
+        let tol = (0.10 + 0.7 * d.abs().min(0.4)) * d.abs();
+        let left = jump(c - side, j - side);
+        let right = jump(c + side, j + side);
+        (left - d).abs() <= tol
+            || (right - d).abs() <= tol
+            || (left.abs() < 0.002 && right.abs() < 0.002 && (jump(c - side, c + side).abs() < 0.01))
+    }
+
     #[inline]
     fn filter(&self, c: usize, i: usize, peak: f32, inv: f32) -> Rgb {
         let center = self.src[c];
@@ -285,7 +313,11 @@ impl Along<'_> {
                 }
                 let neg = self.src[c - r * dc];
                 let pos = self.src[c + r * dc];
-                if difference(center, neg).max(difference(center, pos)) * inv >= 0.4 * (0.15 + peak) {
+                let side = if dc == 1 { self.row } else { 1 };
+                if difference(center, neg).max(difference(center, pos)) * inv >= 0.3 * (0.15 + peak)
+                    || self.reflected_edge(c, c - r * dc, side, inv)
+                    || self.reflected_edge(c, c + r * dc, side, inv)
+                {
                     break;
                 }
                 for k in 0..3 {
@@ -331,6 +363,29 @@ mod tests {
         normals[i - band.width] = [1., 0., 0.];
         assert_eq!(band.expand_guided(&c, 2., Some((&a, &normals)))[i], original[i]);
         assert_eq!(band.expand_guided(&c, 2., Some((&a[..i], &normals))), original);
+    }
+    #[test]
+    fn tangent_preserves_reflected_lines_without_a_material_edge() {
+        let band = Band {
+            width: 112,
+            left: 32,
+            right: 32,
+            step: 4,
+        };
+        let w = band.packed_width();
+        let h = 25;
+        let mut n = vec![[0., 0., 1.]; h * band.width];
+        for row in n.chunks_exact_mut(band.width) {
+            for (x, p) in row.iter_mut().enumerate() {
+                p[0] = x as f32 * 0.01;
+            }
+        }
+        let a = vec![[0.5; 3]; n.len()];
+        let mut c = vec![[1.; 3]; h * w];
+        c[12 * w..13 * w].fill([0.92; 3]);
+        for scale in [0.02, 1., 5.] {
+            assert_eq!(band.expand(&c, scale), band.expand_guided(&c, scale, Some((&a, &n))));
+        }
     }
     #[test]
     fn keeps_full_band_and_alignment() {

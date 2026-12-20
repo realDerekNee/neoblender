@@ -15,8 +15,12 @@ from trace_plate import LENS, diagnostic, plate
 from trace_tangent_cpu import FOLDER, SEEDS, H, W, get, image, sample, stat
 
 
-def compile_rust():
-    code = Path("crates/neoblender-render/src/still_band.rs").resolve()
+def compile_rust(revision=None):
+    src = Path("crates/neoblender-render/src/still_band.rs")
+    code = src.resolve()
+    if revision:
+        code = FOLDER / "band-replay.rs"
+        code.write_bytes(subprocess.check_output(["git", "show", f"{revision}:{src}"]))
     work = FOLDER / "direction.rs"
     work.write_text(
         f'#[path="{code}"] mod still_band;\n'
@@ -71,7 +75,7 @@ fn main(){
 
 
 def evaluate(root):
-    exe = compile_rust()
+    exe = compile_rust("846f3ffd54c4")
     agx = build(True)
     d = root / "round110"
     rows = []
