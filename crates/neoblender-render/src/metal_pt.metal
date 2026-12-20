@@ -846,7 +846,7 @@ struct Closure {
 #ifdef NB_INSTANCED
     // Diffusion replaces the surface closures, but the outgoing ray still
     // crosses the dielectric interface. Retain its roughness and relative IOR.
-    float2 bssrdf_exit = float2(0);
+    float3 bssrdf_exit = float3(0);
 #endif
 #endif
 };
@@ -1364,6 +1364,17 @@ inline float2 residual_energy(device const float *tab, thread const Lobe &l, flo
     return max(1.f - ee, float2(0));
 }
 
+#ifdef NB_INSTANCED
+// Approximate the return through one leg of a pigmented diffuse layer.
+// Use reflected energy for the RGB weights. The square root converts
+// two-pass reflectance to a one-way survival factor. A scalar preserves
+// hue, is independent of direction and never adds energy to the old model.
+inline float substrate_return(float3 tint){
+    float3 a=saturate(tint);
+    return sqrt(dot(a,a)/max(1.e-7f,a.x+a.y+a.z));
+}
+#endif
+
 // See pathtracer.rs. The specular substrate shares min(Ti, To) through
 // its coat. Diffuse exit normalization integrates the joint transmission.
 inline float exit_layer(thread const Closure &c, uint kind, float3 wo) {
@@ -1422,6 +1433,14 @@ inline float exit_layer(thread const Closure &c, uint kind, float3 wo) {
         float avg=mix(a[r0],a[r1],u);
         float multi=multi_tint(float3(fresnel_dielectric_fss(spec_eta)),1.f-avg).x;
         float refl=mix(es,e,f0_from_ior(spec_eta))+(1.f-e)*multi;
+        // Use the same compensation for a diffuse hit and a diffusion
+        // exit. Keep the white furnace and multi-layer cases unchanged.
+        if(c.bssrdf_exit.y>0.f)refl*=c.bssrdf_exit.z;
+        else if(c.n==2u){
+            for(uint j=0;j<c.n;j++){
+                if(c.lobes[j].kind==K_DIFFUSE)refl*=substrate_return(c.lobes[j].tint);
+            }
+        }
         return max(0.f,exit)/max(1.f-refl,1.e-6f);
     }
 #endif

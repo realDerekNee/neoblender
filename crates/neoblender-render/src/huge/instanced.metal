@@ -374,8 +374,24 @@ inline float3 receiver_dir(uint k){
     return (float3(uint3(k,k>>8,k>>16)&255u)-128.f)*(1.f/127.f);
 }
 inline float light_importance(constant LampData &l,float3 p,uint receiver){
+#if NB_DEFER
+    // Only the in-kernel tracer retains all 32 receiver bits. The bottom
+    // 24 bits encode direction; the high byte restricts a known lone lobe.
+    if((receiver>>24u)!=0u && (uint(l.power.w)&(receiver>>24u))==0u)return 0.f;
+#endif
+#if NB_WAVE
+    // Broad sources in participating media: temper the near-field
+    // estimate and use the norm of RGB power for both sides of MIS.
+    float power=length(l.power.xyz);
+    constexpr float radius=.5f;
+    constexpr float floorWeight=.01f;
+#else
+    float power=maxc(l.power.xyz);
+    constexpr float radius=.25f;
+    constexpr float floorWeight=.045f;
+#endif
     uint kind=uint(l.center.w);
-    if(kind==2u)return maxc(l.power.xyz)*(receiver?max(.08f,-dot(receiver_dir(receiver),l.z.xyz)):1.f);
+    if(kind==2u)return power*(receiver?max(.08f,-dot(receiver_dir(receiver),l.z.xyz)):1.f);
     float3 d=l.center.xyz-p;
     float r2=dot(d,d);
     if((kind==0u||kind==4u)&&dot(d,l.z.xyz)>0.f)return 0.f;
@@ -388,9 +404,9 @@ inline float light_importance(constant LampData &l,float3 p,uint receiver){
         float span=min(1.f,.35f*sqrt(area)*inv);
         float t=max(0.f,c+span);
         float w=c>=span?c:t*t/max(1.e-7f,4.f*span);
-        factor*=max(.045f,w);
+        factor*=max(floorWeight,w);
     }
-    return factor*maxc(l.power.xyz)/max(1.e-10f,r2+.25f*area);
+    return factor*power/max(1.e-10f,r2+radius*area);
 }
 // A ribbon can expose a reflection and a transmission lobe even on
 // the same geometric side. Use the spatial proposal for ribbons and
@@ -876,6 +892,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
     ray r(cam[0].xyz+delta,d,cam[0].w/z,cam[3].w/z);
     float3 tp=1,L=0,emission=0,ao=0;
     float alpha=1.f,min_pdf=1.e12f;
+    float rouletteScale=1.f;
     NodeRay info={};info.flags=1u;
     uint mask=1u;
     bool previousSpatialMis=false;
@@ -907,8 +924,8 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         // A hit after a BSDF draw belongs to the previous lighting event.
         // The first such hit is still direct light. A newly sampled lamp at
         // this vertex instead uses the current bounce, including in queues.
-        float limit=NB_UNCLAMPED?0.f:(info.depth.x?cam[8].y:cam[8].x);
-        float hitLimit=NB_UNCLAMPED?0.f:(info.depth.x>1u?cam[8].y:cam[8].x);
+        float limit=NB_UNCLAMPED?0.f:rouletteScale*(info.depth.x?cam[8].y:cam[8].x);
+        float hitLimit=NB_UNCLAMPED?0.f:rouletteScale*(info.depth.x>1u?cam[8].y:cam[8].x);
         ProjectHit h={};
 #if NB_WAVE
         if(stage && step==first){
@@ -1098,7 +1115,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                     // event and to a diffuse hit without spatial diffusion.
                     for(uint k=0;k<cl.n;k++){
                         if(cl.lobes[k].kind==K_SPEC)
-                            cl.bssrdf_exit=float2(cl.lobes[k].alpha,cl.lobes[k].eta);
+                            cl.bssrdf_exit=float3(cl.lobes[k].alpha,cl.lobes[k].eta,substrate_return(l.tint));
                     }
                     cl.n=1;cl.sw_sum=1.f;cl.ng=ng;wi=ng;
                     cl.smooth_ref=float4(0); // New normal after a subsurface exit.
@@ -1116,13 +1133,24 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             bool ribbon=h.type==intersection_type::curve;
             receiver=ribbon?0u:encode_receiver(n);
             previousSpatialMis=ribbon;
+#if NB_DEFER
+            if(camera && cl.n==1u && cl.lobes[0].kind==K_DIFFUSE)receiver|=2u<<24u;
+            if(camera && cl.n==1u && cl.lobes[0].kind==K_SPEC)receiver|=4u<<24u;
+#endif
 #ifdef NB_MASKED_LIGHT_PDF
             // A projected exit is a single diffuse closure too. Keep its
             // surface normal in the proposal and carry the same MIS choice
             // through the continuation queue for a possible BSDF lamp hit.
             previousSpatialMis=previousSpatialMis||(info.depth.x==0u && cl.n==1);
 #endif
-            lamp=draw_lamp(b,batch.lights,p,next4(stream,net).xyz,previousSpatialMis,receiver);
+            float4 lu=next4(stream,net);
+            // Randomly shifted, evenly spaced light CDF strata for the
+            // complete sample budget (including non-powers of two).
+            if(camera){
+                uint shift=hash_u32(pixel^0xdacaf7b3u);
+                lu.x=fract(to_unit(shift)+float(sid)/float(batch.spp));
+            }
+            lamp=draw_lamp(b,batch.lights,p,lu.xyz,previousSpatialMis,receiver);
         }
         if(maxc(lamp.le)>0.f){
             float4 eval=visible_bsdf(cl,wi,lamp.dir,lamp.mask);
@@ -1148,11 +1176,38 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                         packed_float3(lamp.dir),limit,packed_float3(tp*bsdf*lamp.le),0u,window,weights};
                 }else L+=clipped(tp*bsdf*lamp.le,limit);
 #else
-                float3 vis=visibility(as,b,p,ng,lamp,window);
-                L+=clipped(tp*bsdf*lamp.le*vis,limit);
+                // For dim unobstructed contributions, sample visibility
+                // proportionally and compensate with inverse probability.
+                // Never change the threshold on a clamped contribution.
+                float3 energy=tp*bsdf*lamp.le;
+                float test=1.f;
+#if NB_WAVE
+                if(limit==0.f)test=clamp(128.f*maxc(energy),.03125f,1.f);
+#endif
+                if(to_unit(hash_u32(seed^0x59d2f41bu^step))<test){
+                    float3 vis=visibility(as,b,p,ng,lamp,window);
+                    L+=clipped(energy*vis,limit)/test;
+                }
 #endif
             }
         }
+#if NB_DEFER
+        // On a smooth mirror/refraction mixture, looking up unoccluded
+        // radiance in the deterministic mirror direction is cheap. Use
+        // it ONLY to select a lobe. The sampled ray still tests all
+        // blockers, and its discrete PDF includes the new probability.
+        if(camera && cl.n==2u && cl.lobes[0].alpha==0.f && cl.lobes[1].alpha==0.f){
+            for(uint j=0u;j<2u;++j){
+                Lobe mirror=cl.lobes[j];
+                if(mirror.kind!=K_METAL || cl.lobes[1u-j].kind!=K_GLASS)continue;
+                float3 reflected=reflect(-wi,mirror.n);
+                float3 incident=lamp_hits(b,batch.lights,1.f,p,reflected,0.f,INFINITY,4u,0.f,false,0u);
+                float extra=mirror.sw*min(16.f,maxc(incident));
+                cl.sw_sum+=extra;
+                cl.lobes[j].sw+=extra;
+            }
+        }
+#endif
         float3 wo,f;uint label;float pdf;
         float4 u=next4(stream,net);
         if(!sample_closure(ctx,cl,wi,u,p,float4(0),wo,f,pdf,label))break;
@@ -1164,6 +1219,25 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         if(label==L_DIFFUSE){mask=2u;info.flags=36u;info.depth.y++;}
         else if(label==L_GLOSSY||label==L_MIRROR){mask=4u;info.flags=40u;info.depth.z++;}
         else {mask=8u;info.flags=64u;info.depth.w++;}
+        // Early roulette avoids long, dim continuation chains. Scaling
+        // both throughput and clip thresholds makes the estimator
+        // E[clip(x/p,L/p)] on survivors equal to clip(x,L) overall.
+#if NB_DEFER
+        if(info.depth.x>=3u && info.depth.x<=4u && cam[6].x<=3.f){
+            float chance=clamp(maxc(tp)/rouletteScale,.25f,1.f);
+            if(to_unit(hash_u32(seed^info.depth.x*0xa511e9b3u))>=chance)break;
+            tp/=chance;
+            rouletteScale/=chance;
+        }
+#elif NB_WAVE
+        // These queues do not carry an additional clamp scale. Use the
+        // earlier test only when the project has no indirect limit.
+        if(info.depth.x>=2u && info.depth.x<=3u && cam[8].y==0.f){
+            float chance=clamp(2.f*maxc(tp),.25f,1.f);
+            if(to_unit(hash_u32(seed^info.depth.x*0xa511e9b3u))>=chance)break;
+            tp/=chance;
+        }
+#endif
         if(info.depth.x>3u && info.depth.x<=uint(cam[6].x) && all(info.depth.yzw<=uint3(cam[6].yzw))){
             float survive=min(1.f,sqrt(maxc(tp)));
             if(random_f(seed)>=survive)break;
