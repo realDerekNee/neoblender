@@ -63,7 +63,9 @@ for name, v in job['cases'].items():
         mat.use_nodes = True
         nodes = mat.node_tree.nodes
         nodes.clear()
-        if m['transmission']:
+        if m.get('alpha') == 0:
+            bsdf = nodes.new('ShaderNodeBsdfTransparent')
+        elif m['transmission']:
             bsdf = nodes.new('ShaderNodeBsdfGlass')
             bsdf.inputs['IOR'].default_value = m['ior']
             bsdf.distribution = 'MULTI_GGX'
@@ -73,7 +75,8 @@ for name, v in job['cases'].items():
             assert m['ior']==1 and not m['clearcoat']
             bsdf = nodes.new('ShaderNodeBsdfDiffuse')
         bsdf.inputs['Color'].default_value = m['base_color']+[1]
-        bsdf.inputs['Roughness'].default_value = m['roughness'] if m['metallic'] or m['transmission'] else 0.
+        if 'Roughness' in bsdf.inputs:
+            bsdf.inputs['Roughness'].default_value = m['roughness'] if m['metallic'] or m['transmission'] else 0.
         mat.node_tree.links.new(bsdf.outputs[0], nodes.new('ShaderNodeOutputMaterial').inputs[0])
         mesh.materials.append(mat)
     for item in v['lights']:
