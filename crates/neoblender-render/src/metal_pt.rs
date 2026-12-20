@@ -779,6 +779,24 @@ struct LightG {
     le: [f32; 4],
 }
 
+// The extra half of the diffuse proposal only pays off when its target
+// can actually be hit. When clamping is enabled, doubling the throughput
+// of the remaining cosine samples can also change the clipped integral.
+fn allow_mirror_connection(clamp: [f32; 2], lights: &[LightG]) -> bool {
+    clamp == [0.; 2] && lights.iter().any(|l| l.kind == 0 && l.has_spot & 4 == 0)
+}
+
+#[test]
+fn still_mirror_proposal_requires_reachable_unclipped_emission() {
+    let area = LightG::default();
+    let invisible = LightG { has_spot: 4, ..area };
+    let point = LightG { kind: 1, ..area };
+    assert!(!allow_mirror_connection([0.; 2], &[invisible, point]));
+    assert!(!allow_mirror_connection([5., 0.], &[area]));
+    assert!(!allow_mirror_connection([0., 10.], &[area]));
+    assert!(allow_mirror_connection([0.; 2], &[point, invisible, area]));
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct MeshL {
@@ -3119,6 +3137,30 @@ impl CurveSet {
     fn stride(&self) -> usize {
         self.points.len() / self.roots.len()
     }
+    /// Curves Info.Intercept is normalized chord length at each key. The
+    /// radius is a shading attribute and never contributes to this distance.
+    fn intercepts(&self) -> Vec<f32> {
+        let mut result = Vec::with_capacity(self.points.len());
+        for strand in self.points.chunks_exact(self.stride()) {
+            let start = result.len();
+            let mut length = 0.0f32;
+            result.push(length);
+            for pair in strand.windows(2) {
+                let [x, y, z, _] = pair[0];
+                let [a, b, c, _] = pair[1];
+                length += ((x - a) * (x - a) + (y - b) * (y - b) + (z - c) * (z - c)).sqrt();
+                result.push(length);
+            }
+            if length > 0.0 && length.is_finite() {
+                for t in &mut result[start..] {
+                    *t /= length;
+                }
+            } else {
+                result[start..].fill(0.0);
+            }
+        }
+        result
+    }
     fn control_points(&self) -> std::borrow::Cow<'_, [[f32; 4]]> {
         if !self.cubic {
             return self.points.as_slice().into();
@@ -3140,6 +3182,29 @@ impl CurveSet {
             slice_bytes(&self.roots),
         ])
     }
+}
+
+#[test]
+fn still_curve_intercepts() {
+    let set = CurveSet {
+        cubic: true,
+        ribbons: true,
+        material: 0,
+        roughness: [0.4, 0.25],
+        points: vec![
+            [0., 0., 0., 0.1],
+            [0., 3., 4., 0.6],
+            [15., 3., 4., 0.2],
+            [3., 1., 2., 0.1],
+            [3., 1., 2., 0.2],
+            [3., 1., 2., 0.3],
+            [3., 2., 1., 0.3],
+            [3., 0., 1., 0.2],
+            [3., 0., 1., 0.1],
+        ],
+        roots: vec![[0., 0.]; 3],
+    };
+    assert_eq!(set.intercepts(), [0., 0.25, 1., 0., 0., 0., 0., 1., 1.]);
 }
 
 #[test]
@@ -3983,11 +4048,12 @@ fn render_attempt(
             b_tris: buf_with(dev, &tri_g).ok_or("buffer")?,
             b_triv: if let Some(curve) = curves {
                 // The typed triangle array is followed by float4 controls
-                // and float2 root coordinates in the same shared binding.
+                // then float2 root coordinates and one float per key.
                 let bytes = [
                     slice_bytes(&tri_v),
                     slice_bytes(&curve.points),
                     slice_bytes(&curve.roots),
+                    slice_bytes(&curve.intercepts()),
                 ]
                 .concat();
                 buf_with(dev, &bytes).ok_or("curve shading")?
@@ -4092,15 +4158,13 @@ fn render_attempt(
     }
     lap("upload", tp);
     let tp = std::time::Instant::now();
+    let limits = still.as_ref().and_then(|s| s.limits);
     let glass_guide = if (crate::pathtracer::physics_reference() || crate::pathtracer::reciprocal_bsdf())
         && ls.mirror_plane[..3].iter().any(|&x| x != 0.)
+        && allow_mirror_connection(limits.map_or([0.; 2], |v| v.clamp), &lights[..source_count])
     {
         // A negative signed height distinguishes a plane from a glass cone.
-        if ls.mirror_plane[3] > 0. {
-            ls.mirror_plane.map(|x| -x)
-        } else {
-            ls.mirror_plane
-        }
+        if ls.mirror_plane[3] > 0. { ls.mirror_plane.map(|x| -x) } else { ls.mirror_plane }
     } else if crate::pathtracer::physics_reference() {
         [0.; 4]
     } else if core && has_transmission && neoblender_ir::envvar::var("CORE_GI").as_deref() == Ok("glass") {
@@ -4182,7 +4246,6 @@ fn render_attempt(
     if let Some(c) = curves {
         params.curves = [c.stride() as u32, c.material, tris.len() as u32, c.points.len() as u32];
     }
-    let limits = still.as_ref().and_then(|s| s.limits);
     // With no LightMix layers this word is free in prepared stills.
     if let Some(index) = sun {
         params.pad_g[1] = index as u32 + 1;

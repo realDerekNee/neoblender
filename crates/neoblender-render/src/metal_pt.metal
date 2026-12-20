@@ -326,9 +326,28 @@ inline void box_surface(thread const Ctx &c,uint tri,float3 p,bool backfacing,
         n=tangent_normal(c.triv[tri],t.b.xy-t.a.xy,t.c.xy-t.a.xy,n,local);
     }
 }
+// The linear RGB before Hue/Saturation also feeds Bump.Height. Each
+// image keeps its own footprint and is decoded after bilinear lookup.
+inline float3 tiled_color(thread const Ctx &c, TexMatG tm, float2 uv, float scale) {
+    float3 a = decode_byte_color(sample_image(c, tm.ids0.x, uv).xyz);
+    float3 b = decode_byte_color(sample_image(c, tm.ids1.z, uv * scale).xyz);
+    return mix(a, b, tm.factors.z) * sample_image(c, tm.ids1.y, uv).xyz;
+}
 inline void sample_surface(thread const Ctx &c,uint tri,float u,float v,thread float3 &base,thread float &rough,thread float &metal,thread float3 &emission,thread float3 &n,thread bool &unlit){
     TexMatG tm=c.texmats[c.tris[tri].mat];
     if(!(tm.ids1.w&1u))return;
+    device const MatG &m = c.mats[c.tris[tri].mat];
+    if (m.flags & 524288u) {
+        float4 params = c.objinv[uint(m.pscale)];
+        if (params.w == 4.f) {
+            TexTriG t = c.uvs[tri];
+            float2 uv = t.a.xy + u * (t.b.xy - t.a.xy) + v * (t.c.xy - t.a.xy);
+            float3 rgb = tiled_color(c, tm, uv, params.z);
+            float value = max(rgb.x, max(rgb.y, rgb.z));
+            base *= max(mix(float3(value), rgb, tm.factors.x), float3(0));
+            return;
+        }
+    }
     float4 b=sample_map(c,tm.ids0.x,tri,u,v);
     // Only Blender cutouts with a connected Alpha socket store associated
     // RGB. Undo association after filtering and before byte-space decode.
@@ -514,9 +533,7 @@ inline float next1(thread Sampler &s) {
 // ------------------------------------------------------------------------------------------------
 
 inline uint rotl(uint x, uint k) { return (x << k) | (x >> (32u - k)); }
-inline uint hash_uint3(uint kx, uint ky, uint kz) {
-    uint init = 0xdeadbeefu + (3u << 2) + 13u;
-    uint a = init + kx, b = init + ky, c = init + kz;
+inline uint texture_hash_final(uint a, uint b, uint c) {
     c ^= b; c -= rotl(b, 14);
     a ^= c; a -= rotl(c, 11);
     b ^= a; b -= rotl(a, 25);
@@ -525,6 +542,17 @@ inline uint hash_uint3(uint kx, uint ky, uint kz) {
     b ^= a; b -= rotl(a, 14);
     c ^= b; c -= rotl(b, 24);
     return c;
+}
+inline uint hash_uint3(uint kx, uint ky, uint kz) {
+    uint init = 0xdeadbeefu + (3u << 2) + 13u;
+    return texture_hash_final(init + kx, init + ky, init + kz);
+}
+// Curves Info.Random is a persistent material attribute. In a single
+// evaluated strand set its two keys are the curve index and zero. Use
+// the full inclusive float conversion, independent of path RNG state.
+inline float curve_random(uint strand) {
+    uint init = 0xdeadbeefu + (2u << 2) + 13u;
+    return float(texture_hash_final(init + strand, init, init)) * 0x1p-32f;
 }
 // The 3D F1 lattice uses PCG3D on signed integer cells. Multiply
 // modulo 2^32, but preserve the sign in the middle arithmetic shift.
@@ -1667,12 +1695,14 @@ inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo, uint s
     float3 f = float3(0);
     float pdf = 0.0f;
     float diffuse_pdf = 0.f;
+    bool behind_spec = FC_FIXED_LOBES && c.lobes[K_SPEC].sw>0.f && sampled!=K_SPEC &&
+        dot(c.lobes[K_SPEC].tint,wo)*dot(c.lobes[K_SPEC].tint,c.lobes[K_SPEC].n)<0.f;
 #if NB_RECIPROCAL
 #if NB_FIXED_REF
     if (FC_FIXED_LOBES && !diffuse_share && !hidden) {
         // Same numeric slot order as the physical loop below.
         add_fixed_ref<K_DIFFUSE>(c, wi, wo, geo_trans, f, pdf);
-        add_fixed_ref<K_SPEC>(c, wi, wo, geo_trans, f, pdf);
+        if (!behind_spec) add_fixed_ref<K_SPEC>(c, wi, wo, geo_trans, f, pdf);
         add_fixed_ref<K_METAL>(c, wi, wo, geo_trans, f, pdf);
         add_fixed_ref<K_COAT>(c, wi, wo, geo_trans, f, pdf);
         if (FC_HAS_TRANSMISSION) add_fixed_ref<K_GLASS>(c, wi, wo, geo_trans, f, pdf);
@@ -1681,6 +1711,8 @@ inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo, uint s
     for (uint i = 0; i < (FC_FIXED_LOBES ? MAX_LOBES : c.n); ++i) {
         if (c.lobes[i].sw <= 0.f) continue;
         if (hidden != 0u && (lobe_ray(c.lobes[i].kind, geo_trans) & hidden) != 0u) continue;
+        if (c.lobes[i].kind==K_SPEC && i!=sampled &&
+            dot(c.lobes[i].tint,wo)*dot(c.lobes[i].tint,c.lobes[i].n)<0.f) continue;
         float4 r = compensated_lobe(c, c.lobes[i], wi, wo, geo_trans);
         f += r.xyz * exit_layer(c, c.lobes[i].kind, wo);
         pdf += c.lobes[i].sw * r.w;
@@ -1695,7 +1727,7 @@ inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo, uint s
         add_lobe(c.lobes[K_COAT], wi, wo, geo_trans, f, pdf);
         add_lobe(c.lobes[K_METAL], wi, wo, geo_trans, f, pdf);
         if (FC_HAS_TRANSMISSION) add_lobe(c.lobes[K_GLASS], wi, wo, geo_trans, f, pdf);
-        add_lobe(c.lobes[K_SPEC], wi, wo, geo_trans, f, pdf);
+        if (!behind_spec) add_lobe(c.lobes[K_SPEC], wi, wo, geo_trans, f, pdf);
         add_lobe(c.lobes[K_DIFFUSE], wi, wo, geo_trans, f, pdf);
     } else if (SIMPLE_SURFACES && !diffuse_share && !FC_HAS_TEXTURE) {
         if(c.n > 0u) {
@@ -1902,7 +1934,9 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
             float3 origin = p + 2.f * (guide.w - dot(m, p)) * m;
             for (uint i = 0; i < ctx.P->n_lights; ++i) {
                 LightG light = ctx.lights[i];
-                if (light.kind != 0u) continue;
+                // Match the forward lamp hit mask. NEE-only rectangles
+                // cannot be reached by a diffuse -> mirror continuation.
+                if (light.kind != 0u || (light.has_spot & 4u)) continue;
                 float3 v = light.a.xyz - origin, normal = light.d.xyz;
                 float3 a = light.b.xyz, b = light.c.xyz;
                 float lu = light.a.w, lv = light.b.w, height = dot(v, normal);
@@ -2190,8 +2224,14 @@ inline float disk_pdf(float r, float d2, float cs) {
 }
 
 inline float quadratic_factor(LightG l, float dist2);
+// Only bit 0 describes a spot. A finite depth is encoded above bit
+// 2 and is tested separately by lamp_visible_at on both techniques.
+// An unshadowed NEE sample must not compete with an occluded hit.
+inline bool disk_has_mis(LightG l) {
+    return l.a.w > 0.f && (l.has_spot & 7u) == 0u;
+}
 inline bool round_light_hit(LightG l, float3 o, float3 d, float3 source, float limit, thread AnalyticHit &hit) {
-    if (l.kind == 1u && l.a.w > 0.0f && l.has_spot == 0u) {
+    if (l.kind == 1u && disk_has_mis(l)) {
         // Through alpha the emitter still faces the original scattering point.
         float3 axis = safe_normalize(l.a.xyz - source);
         float cs = dot(d, axis);
@@ -2754,7 +2794,8 @@ inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, fl
             le *= att;
         }
         float pdf = r > 0.0f ? disk_pdf(r, d2, fabs(dot(lightn, -dir))) : d2;
-        out.dir = dir; out.dist = dist; out.le = le; out.pdf = pdf * psel; out.mis = r > 0.0f && l.has_spot == 0u;
+        out.dir = dir; out.dist = dist; out.le = le; out.pdf = pdf * psel;
+        out.mis = disk_has_mis(l) && !(c.P->limits.w && (c.P->guide_mode & 16u));
         return true;
     }
     // sun
@@ -4690,6 +4731,14 @@ inline float3 height_normal(thread const Ctx &c,uint tri,float u,float v,float3 
     float2 dx=(dot(rx,x)*du+dot(ry,x)*dv)/det;
     float2 dy=(dot(rx,y)*du+dot(ry,y)*dv)/det;
     uint id=c.texmats[c.tris[tri].mat].ids1.y;
+    if (params.w == 4.f) {
+        TexMatG tm = c.texmats[c.tris[tri].mat];
+        float3 luma = float3(.2126f, .7152f, .0722f);
+        float center = dot(tiled_color(c, tm, uv, params.z), luma);
+        float2 h = float2(dot(tiled_color(c, tm, uv + dx, params.z), luma),
+                          dot(tiled_color(c, tm, uv + dy, params.z), luma));
+        return perturb_height(n, x, y, h - center, params.y, params.x);
+    }
     // The automatic Displacement-to-Bump node uses width 0.1. A shader
     // Bump has its own width (1 for the supported graphs). Use the same
     // step in the finite difference and its denominator.
@@ -4963,7 +5012,10 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             if(dot(tangent,tangent)<.99f || dot(n,n)<.99f) return false;
             backfacing=false;
             root=clamp(uv[strand],.006f,.994f);
-            intercept=(float(seg%(stride-1u))+h.u)/float(stride-1u);
+            // The geometric parameter is local to the segment. Interpolate
+            // the arclength attribute even on a cubic intersection.
+            device const float *arc=reinterpret_cast<device const float *>(uv+P.curves.w/stride);
+            intercept=mix(arc[point],arc[point+1u],h.u);
         }
         bool rr = roulette_depth(st.bounce, st.n_transp, st.mis_distance);
         // The Light Path switch belongs to the incoming ray. Null events
@@ -5118,7 +5170,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         }
 
         if (fiber) {
-            float random=1.f + m.color2.y * (2.f*to_unit(hash_u32(seg/(P.curves.x-1u)))-1.f);
+            float random=1.f + m.color2.y * (2.f*curve_random(seg/(P.curves.x-1u))-1.f);
             float radial=clamp(m.color2.x*random,.04f,.95f);
             // Glossy filtering applies to the converted angular widths,
             // not to the pigment or the incoming material roughness.

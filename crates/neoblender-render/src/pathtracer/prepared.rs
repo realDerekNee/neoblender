@@ -419,6 +419,9 @@ impl<'a> PreparedMetalStill<'a> {
     /// Parameters are strength, signed distance, displacement scale and mode
     /// (1 = Bump Normal multiplied by an image, 2 = scalar image offset,
     /// 3 = linear tangent-space XYZ with a companded displacement channel).
+    /// Mode 4 evaluates two byte images and a multiplier at the hit. Slot
+    /// order is base, AO (repeated detail), normal (linear modulation).
+    /// The third parameter holds the uniform UV scale of the detail.
     pub fn with_height_fields(
         mut self,
         heights: &std::collections::BTreeMap<String, [f32; 4]>,
@@ -430,7 +433,15 @@ impl<'a> PreparedMetalStill<'a> {
                     || mi.maps.as_ref().and_then(|m| m.normal.as_ref()).is_none()
                     || !params.iter().all(|v| v.is_finite())
                     || params[0] < 0.
-                    || !matches!(params[3], 1.0 | 2.0 | 3.0)
+                    || !matches!(params[3], 1.0 | 2.0 | 3.0 | 4.0)
+                    || (params[3] == 4.
+                        && (params[2] <= 0.
+                            || !mi.maps.as_ref().is_some_and(|m| {
+                                m.base.is_some()
+                                    && m.ao.is_some()
+                                    && (0.0..=1.).contains(&m.ao_strength)
+                                    && (0.0..=2.).contains(&m.scale[0])
+                            })))
                 {
                     return Err(format!("invalid height field for {}", mi.m.name));
                 }
@@ -701,6 +712,10 @@ impl<'a> PreparedMetalStill<'a> {
         {
             return Err("invalid path settings".into());
         }
+        // The general preview constructor floors the total at one. With
+        // explicit scene limits, zero is a real direct-light-only render.
+        // The kernel still evaluates emitter hits on the terminal ray.
+        self.ctx.max_bounce = self.opts.max_bounces;
         self.buffers.limits = Some(limits);
         self.buffers.camera_glossy.clear();
         for (i, mi) in self.ctx.mats.iter().enumerate() {
@@ -1173,6 +1188,38 @@ mod tests {
         assert!(lamp(Some(0)) < 5);
         assert!(lamp(Some(1)) > 30);
         assert_eq!(lamp(None), lamp(Some(1)));
+        let direct_only = PathTraceOptions { max_bounces: 0, ..opts.clone() };
+        let profile = AreaProfile { no_shadow: true, ..Default::default() };
+        let mut direct = PreparedMetalStill::new(&through, &ev, &direct_only, [0.; 2], 0., &[profile])
+            .unwrap()
+            .with_limits(limits, &Default::default())
+            .unwrap();
+        assert_eq!(direct.ctx.max_bounce, 0);
+        assert!(direct.render(2, opts.seed, false).unwrap().0.rgba[center + 1] < 5);
+        // A finite but inactive lamp depth must not disable disk MIS.
+        // Keep the seed fixed so this checks the actual proposal, not
+        // just whether two noisy means happen to agree.
+        let mut disk = fixture.clone();
+        disk.objects.remove("red");
+        disk.lights[0].kind = neoblender_ir::LightKind::Point {
+            position: [0., 0., -2.],
+            radius: 0.8,
+        };
+        disk.lights[0].energy = 8.;
+        let disk_image = |max_bounces, no_mis| {
+            let profile = AreaProfile { max_bounces, no_mis, ..Default::default() };
+            PreparedMetalStill::new(&disk, &ev, &opts, [0.; 2], 0., &[profile])
+                .unwrap()
+                .with_limits(limits, &Default::default())
+                .unwrap()
+                .render(2, opts.seed, false)
+                .unwrap()
+                .0
+                .rgba
+        };
+        let unlimited = disk_image(None, false);
+        assert_ne!(unlimited, disk_image(None, true));
+        assert_eq!(unlimited, disk_image(Some(32), false));
         let mut other = scene.clone();
         other.objects.remove("red");
         let _ = crate::render_pathtrace_gpu_only(&other, &ev, &opts).unwrap();

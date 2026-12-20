@@ -11,6 +11,7 @@ from surface_maps import (
     associated_rgba,
     box_frame,
     box_height,
+    box_tangent_uv,
     box_uv,
     box_weights,
     constant_color,
@@ -22,10 +23,65 @@ from surface_maps import (
     srgb,
     stage_plane,
     static_uv,
+    texture_repeat,
 )
 
 
 class SurfaceMaps(unittest.TestCase):
+    def test_texture_mode_scales_inverse_uv_without_translating(self):
+        def socket(*value):
+            return SimpleNamespace(default_value=value, is_linked=False)
+
+        inputs = dict(Location=socket(0, 0, 0), Rotation=socket(0, 0, 0), Scale=socket(0.1, 0.1, 1))
+        node = SimpleNamespace(vector_type="TEXTURE", inputs=inputs)
+        self.assertAlmostEqual(texture_repeat(node), 10.0)
+        node.vector_type = "POINT"
+        self.assertAlmostEqual(texture_repeat(node), 0.1)
+        for scale in ((1, 2, 1), (0, 0, 1), (np.inf, np.inf, 1), (-1, -1, 1)):
+            inputs["Scale"] = socket(*scale)
+            self.assertIsNone(texture_repeat(node))
+        inputs["Scale"] = socket(10, 10, 1)
+        inputs["Location"] = socket(1, 0, 0)
+        self.assertIsNone(texture_repeat(node))
+        inputs["Location"] = socket(0, 0, 0)
+        inputs["Scale"].is_linked = True
+        self.assertIsNone(texture_repeat(node))
+
+    def test_repeated_bump_keeps_original_texture_sizes(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td)
+            rec = dict(normal_tile=1, height_field=[0.2, 0.1, 10, 4])
+            for k, size in enumerate([8, 8, 5]):
+                native(out, rec, k, np.full((size, size, 3), 40 + k, np.uint8))
+            finish(out, {"surface": rec})
+            for k, size in enumerate([8, 8, 5]):
+                with Image.open(out / f"map{k}.png") as im:
+                    self.assertEqual(im.size, (size, size))
+                    self.assertEqual(im.getpixel((0, 0)), (40 + k,) * 3)
+
+    def test_box_without_uv_has_a_separate_tangent_chart(self):
+        points = np.array([[[1, 0, 0], [0, 1, 0], [1, 0, 1]]], dtype="f")
+        normals = np.broadcast_to([0, 0, 1], points.shape)
+        record = dict(object_box=np.eye(3, 4), box_blend=0.25, normal_tile=0)
+        uv = box_tangent_uv(record, points, normals, False)
+        np.testing.assert_allclose(uv, [[[0, 0.5], [0.25, 0.5], [0, 0.75]]], atol=1e-6)
+        record["object_box"] = np.eye(3, 4)[[1, 2, 0]] * 5
+        np.testing.assert_array_equal(uv, box_tangent_uv(record, points, normals, False))
+        self.assertIsNone(box_tangent_uv(record, points, normals, True))
+
+    def test_box_longitude_seam_and_poles(self):
+        points = np.array([[[-1, 0.01, 0], [-1, -0.01, 0], [-1, 0, 1]],
+                           [[0, 0, 0], [0, 0, -1], [0, 0, 1]]], dtype="f")
+        normals = np.broadcast_to([0, 0, 1], points.shape)
+        record = dict(object_box=np.eye(3, 4), box_blend=0.25, normal_tile=2)
+        uv = box_tangent_uv(record, points, normals, False)
+        self.assertTrue(np.isfinite(uv).all())
+        self.assertLess(np.ptp(uv[0, :, 0]), 0.004)
+        del record["box_blend"]
+        np.testing.assert_array_equal(
+            box_tangent_uv(record, points, normals, True), box_uv(points, normals.sum(axis=1))
+        )
+
     def test_plane_rejects_view_dependent_coordinates_without_replacing_tiles(self):
         tree = SimpleNamespace(
             nodes=[

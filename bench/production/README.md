@@ -706,3 +706,46 @@ unclamped results, including the per-seed excess NRMSE ceiling of 0.005.
 Score new local Cycles captures separately with the same frozen job plan.
 Report this as a known regression only. An independent holdout and the
 production quality gates are still needed for a speed claim.
+
+### Round 25 · R6 transport and regional controls
+
+Use the five ports from `audit/port-r6-production-scenes` in order
+(`9eb4070`, `07e9ebc`, `b419b73`, `bd5972f`, `bd9fb7c`). Replay using
+the native R6 probe from `explore/physics-audit` at `8f882a9`, once
+per profile. Preserve the original 512-sample spatial scores when
+reporting the separate 16,384-sample paired portal diagnostic.
+
+The R6 product defaults use reciprocal scattering, no indirect clamp,
+no glossy filter and a glossy limit of eight. Prepared production shots
+still supply the captured scene controls. Check the effective numbers
+for both renderers. The production `physical` comparison keeps the direct
+clamp. For a fully unclamped pair also set the direct clamp to zero in
+both inputs. Keep the per-lobe and Fast GI settings identical in each
+pair. Previous throughput measurements do not apply to this transport.
+
+Regenerate captures for the following changes.
+
+- On BOX-mapped meshes without a UV layer the image lookup still uses
+  the object projection. The normal-map tangent uses a separate spherical
+  coordinate with the seam unwrapped per triangle. Smooth per-corner
+  tangents can still differ.
+- For a recognized Diffuse graph sharing color and bump, preserve two
+  repeated byte images and a separate modulation chart. Evaluate the
+  original texture scales before mixing. The color branch can adjust
+  saturation while height uses the undisturbed product.
+- Curve randomness uses the strand index. Root-to-tip shading uses
+  cumulative control-polygon length, interpolated within the hit segment.
+
+For the room diagnostic use two independent raw probes per engine.
+Measure signed differences of linear RGB means over the same primary
+material mask. A 0/1/full total-depth sweep estimates the accumulated
+change after each limit, including any change to sampling at the terminal
+hit. `--diffuse 0` only changes the diffuse limit. To isolate analytic
+lights keep emissive geometry, world and portal rectangles fixed.
+
+For finite point-light depth, run the prepared-textures Metal regression
+through the shared guard. A nonbinding finite limit must preserve the
+round emitter's hit and direct-sampling MIS at the same seed. A binding
+limit must still exclude the light. Check explicit zero total depth with
+the same fixture. The mirror proposal requires an eligible opaque plane,
+a visible area emitter and unclamped transport.

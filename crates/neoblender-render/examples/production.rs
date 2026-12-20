@@ -56,7 +56,7 @@ fn load(out: &Path, spec: &Value) -> Scene {
         value.as_object_mut().unwrap().extend(desc.as_object().unwrap().clone());
         let mut mat: Material = serde_json::from_value(value).unwrap();
         mat.name = id.clone();
-        let maps = MaterialMaps {
+        let mut maps = MaterialMaps {
             transparent: desc["alpha_gloss"] == true,
             base_color: tile(out, &desc["base_tile"]).map(|mut map| {
                 map.srgb = desc["encoded_base"] != true;
@@ -98,6 +98,18 @@ fn load(out: &Path, spec: &Value) -> Scene {
             normal_scale: [desc["normal_strength"].as_f64().unwrap_or(1.) as f32; 2],
             ..Default::default()
         };
+        if let Some(detail) = desc["detail_mix"].as_object() {
+            // Mode 4 shares the three existing color, AO and normal
+            // bindings. Its two scalar controls replace AO and XY gain.
+            assert!(maps.ao.is_none());
+            assert_eq!(desc["height_field"][3].as_f64(), Some(4.));
+            maps.ao = tile(out, &detail["tile"]).map(|mut t| {
+                t.srgb = false;
+                t
+            });
+            maps.ao_strength = detail["factor"].as_f64().unwrap() as f32;
+            maps.normal_scale = [detail["saturation"].as_f64().unwrap() as f32; 2];
+        }
         if maps != MaterialMaps::default() {
             mat.maps = Some(maps);
         }

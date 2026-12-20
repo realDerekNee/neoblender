@@ -1173,8 +1173,13 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
     {
         let mut largest = 0.;
         for tri in tris {
-            let m = &mats[tri.mat_idx as usize].m;
-            if m.metallic >= 1. && m.roughness == 0. {
+            let info = &mats[tri.mat_idx as usize];
+            let m = &info.m;
+            // A constant metal socket on a cutout, a transmission mix or
+            // a texture-driven surface is not evidence of a planar mirror.
+            if m.metallic >= 1. && m.roughness == 0. && info.transparency == 0.
+                && m.transmission == 0. && info.maps.is_none() && !info.has_proc && info.bump.is_none()
+            {
                 let a = cross(tri.e1, tri.e2);
                 let area2 = dot(a, a);
                 if area2 > largest {
