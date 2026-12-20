@@ -79,10 +79,11 @@ class QueueClient(unittest.TestCase):
 
     def test_idle_worker_requires_continuity(self):
         from studio_idle import Monitor, still_idle
-        old = (1, 2, 3, 4, 5, 100, 10)
-        new = (1, 2, 3, 4, 5, 5100, 700000010)
+        old = (1, 2, 3, 4, 5, 100, 10, 4)
+        new = (1, 2, 3, 4, 5, 5100, 700000010, 4)
         self.assertTrue(still_idle(old, new))
-        for index in range(6):
+        self.assertTrue(still_idle(old, (1, 9, 6, 27, 5, 10000, 700000010, 4)))
+        for index in [0,1,2,3,4,5,7]:
             changed = list(new)
             changed[index] += 1_000_000
             self.assertFalse(still_idle(old, tuple(changed)))
