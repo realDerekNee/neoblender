@@ -8,7 +8,11 @@ mkdir -p target/intbin
 cp target/release/neoblender target/release/examples/{gpu_bench,production,volume_ir,volume_frames} target/intbin/
 py=../.nb-venv/bin/python3
 r=${ROUND:?Set ROUND to a new round such as r7}
-for group in products water water-cy capture motion volume volref; do
+fifo=../../neoblender-renderer/tools/gpu-lock.sh
+for group in phone_dark perfume_glass speaker_light; do
+    "$fifo" --run /bin/zsh bench/integrated/batch.sh "$r" "$group" || exit 1
+done
+for group in water water-cy capture motion volume volref; do
     /bin/zsh bench/integrated/batch.sh "$r" "$group" || exit 1
 done
 for s in classroom monster; do
@@ -22,15 +26,30 @@ for case in product water production; do
 done
 ```
 
-Use the workspace FIFO after the operator announces the cutover. Each measured command enters the queue through `python3 ../../neoblender-renderer/tools/gpu_lock.py run --`. There is no legacy polling fallback. Start batch.sh directly to release the lock between commands. A short group can instead run under one parent FIFO ticket. The 570-second safety limit is shared by all measured children in that group and excludes time waiting for the ticket. An expired or lost slot invalidates the measurement. A truncated movie never qualifies. Every measured job verifies PID, inode, and process ancestry and takes an advisory lock on the same inode. Other renderers, lost leases, command buffer errors and retries invalidate a job. Only the video encoder belonging to the measured CLI is exempt. Archive raw logs before retrying. Keep the GPU free for other teams between batches. The scene cache, volume parts and raw production images live in target. Reuse reference pixels only with verified identical geometry, settings and camera. Recreate timed controls for the new round.
+The shared Mac uses the workspace FIFO. Each measured command enters the queue through `python3 ../../neoblender-renderer/tools/gpu_lock.py run --`. There is no legacy polling fallback. Start batch.sh directly to release the lock between commands. A short group can instead run under one parent FIFO ticket. The 570-second safety limit is shared by all measured children in that group and excludes time waiting for the ticket. An expired or lost slot invalidates the measurement. A truncated movie never qualifies. Every measured job verifies PID, inode, and process ancestry and takes an advisory lock on the same inode. Other renderers, lost leases, command buffer errors and retries invalidate a job. Only the video encoder belonging to the measured CLI is exempt. Archive raw logs before retrying. Keep the GPU free for other teams between batches. The scene cache, volume parts and raw production images live in target. Reuse reference pixels only with verified identical geometry, settings and camera. Recreate timed controls for the new round.
 
 Product tests require every seed to pass PSNR, SSIM, edge PSNR and the outlier-pixel count on the Studio Cycles 8192 image. Compare every metric with the actual timed Cycles frame and the original acceptance floor. The water test applies eleven independent-seed tests. Real scenes use the Cycles 32 control and Cycles 512 split reference. Fog compares both directions of a held-out pair of 1024-sample images. Motion checks F090 before attempting the expensive full reference pass. A failed checkpoint rejects a movie. A successful checkpoint alone cannot validate 181 frames. Use phone.py with refs, cycles SPP, then parity SPP for that check. Cycles PNG times alone exclude video encoding.
 
 A full workload is one copy of every still plus one complete movie. Divide the sum of qualified Cycles times by the sum of qualified integrated times only after all eight pass. Report incomplete matches separately. Archive.py is an offline diagnostic for archived core outputs only.
 
-The products batch repeats the bright speaker at fixed 128 spp, chosen from an offline rescore of the archived quality ladder. Run group speaker for the 256 spp fallback. Use phone.py ROUND delivery 96 for a complete, timed lossless RGB Cycles movie. It holds the lock internally, keeps only one PNG at a time, and records the full elapsed time including encoding. For a positive film result, verify that the 181 per-frame comparisons are from exactly those deliveries. The F090 threshold is the original 64-spp static score in video-denoise/quality.csv, with a separate diagnostic rescoring the still on the common reference.
+The speaker group uses paced 64 spp with a 0.05 threshold. The shared Mac experienced speaker hangs at 720p, fixed 128 spp with seeds 233 and 2027. Leave that combination suspended, including the paced path. Never submit a fallback on the same ticket after a fault. Use a scene name with energy.py (for example, water) to limit readback to that scene. Archive interrupted trials outside the active stills directory. On the shared Mac, split the 96 spp control over two tickets as described below. For a positive film result, verify that the 181 per-frame comparisons are from exactly those deliveries. The F090 threshold is the original 64-spp static score in video-denoise/quality.csv, with a separate diagnostic rescoring the still on the common reference.
 
 Run summary.py ROUND after the three measure.py passes, the volume score, and the movie checks. It exports summary.csv and totals.json, leaves missing and unqualified ratios blank, and keeps unmatched times visible. For water the eleven numeric checks are necessary, and visual approval is separate. Treat all ratios as comparisons to the tested controls only.
+
+## Bounded 96 spp Cycles delivery
+
+Run each group in sequence, with one outstanding ticket. Keep the same revision, machine, Blender build and film input throughout. The two segments cover frames 0–89 and 90–180. Each timed segment includes a fresh first frame and lossless RGB encoding. The final wall time is the sum of the two active delivery times and the measured stream copy. Queue waits and quality checks are excluded. Preserve the split timing label when reporting this result.
+
+```sh
+fifo=../../neoblender-renderer/tools/gpu-lock.sh
+for group in film-0 film-1 film-join; do
+    "$fifo" --run /bin/zsh bench/integrated/batch.sh "$r" "$group" || exit 1
+done
+# Once the complete raw Cycles r256 reference is available
+"$fifo" --run /bin/zsh bench/integrated/batch.sh "$r" film-score
+```
+
+The join checks the provenance, coverage and timings before muxing. Compare all 181 decoded RGB frame digests before writing cycles96.json. The common stability pass generates parity-96.csv from the same decoded delivery. If any part fails, archive it and do not accept a partial film.
 
 ## Physics R1 amendment
 

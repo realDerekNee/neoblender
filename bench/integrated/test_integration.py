@@ -192,3 +192,17 @@ class LinearParity(unittest.TestCase):
             self.assertIsNone(rows[-2]["speedup"])
             self.assertIsNone(rows[-1]["speedup"])
             self.assertEqual(rows[0]["speedup"], 2.0)
+
+
+class VolumeParity(unittest.TestCase):
+    def test_compare_to_measured_faster_half(self):
+        from summary import volume_passes
+
+        v = dict(psnr=40.0, ssim=0.95, detail=36.0, outliers=5)
+        pair = dict(seconds=[2, 1], NB_A=v, B_A=v, NB_B=v, A_B=v, vs2048=v, controls2048=[v, v])
+        self.assertTrue(volume_passes(pair))
+        for delta in (dict(psnr=41), dict(ssim=0.96), dict(detail=37), dict(outliers=4)):
+            self.assertFalse(volume_passes(pair | dict(controls2048=[v, v | delta])))
+            self.assertFalse(volume_passes(pair | dict(seconds=[1, 2], controls2048=[v | delta, v])))
+        self.assertFalse(volume_passes(pair | dict(controls2048=[])))
+        self.assertFalse(volume_passes(pair | dict(B_A=v | dict(psnr=41))))

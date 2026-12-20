@@ -92,3 +92,57 @@ class QueueClient(unittest.TestCase):
     def test_reset_guard_inherited_by_child(self):
         check = "import os; assert os.environ['NB_BENCH_STOP_ON_RESET']=='1'"
         self.assertEqual(locked.inside([sys.executable, "-c", check]), 0)
+
+    def test_competition_after_launch_must_not_auto_repeat(self):
+        with patch.object(locked, "competitors", return_value=[("1234", "ffmpeg")]):
+            self.assertEqual(locked.inside([sys.executable, "-c", "pass"]), 76)
+
+    def test_known_speaker_hangs_do_not_launch(self):
+        import stills
+        with patch.object(stills, "run") as run:
+            for seed in (233, 2027):
+                with self.assertRaises(ValueError):
+                    stills.neo(self.tmp, "speaker_light", seed, "fixed128", 128)
+            run.assert_not_called()
+
+    def test_failed_trial_logs_survive_reentry(self):
+        import stills
+        root = self.tmp
+        log = root / "trial0.log"
+        log.write_text("DISCARD")
+        with patch.object(stills, "locked") as start, self.assertRaises(FileExistsError):
+            stills.run(root, [sys.executable], {}, "", "test", log, log)
+        start.assert_not_called()
+        self.assertEqual(log.read_text(), "DISCARD")
+
+    def test_water_readback_skips_other_stills(self):
+        import energy
+        sample = self.tmp / "stills/speaker_light-paced64-365"
+        sample.mkdir(parents=True)
+        (sample / "result.json").write_text('{"flags":{"SEED":365},"row":{"scene":"speaker_light"}}')
+        with patch.object(energy, "dest", self.tmp, create=True), patch.object(energy, "trial") as run:
+            energy.stills(only="water")
+            run.assert_not_called()
+
+    def test_single_product_budgets(self):
+        import stills
+        for scene, caps in (("phone_dark", [160, 256]), ("perfume_glass", [160, 512]),
+                            ("speaker_light", [64])):
+            with patch.object(stills, "run") as render:
+                stills.main("test", [scene])
+                rows = [c.args for c in render.call_args_list]
+                self.assertEqual([r[4] for r in rows], [scene] * (1 + len(caps) * 3))
+                self.assertEqual([int(r[1][5]) for r in rows[1:]], [n for n in caps for _ in stills.SEEDS])
+                self.assertEqual([r[2]["SEED"] for r in rows[1:]], stills.SEEDS * len(caps))
+                if scene == "speaker_light":
+                    self.assertTrue(all(r[2]["NB_CORE_PACED"] == 1 for r in rows[1:]))
+
+    def test_round_cutoff_only_shortens_the_slot(self):
+        with patch.object(locked.subprocess, "Popen") as launch:
+            with patch.dict(os.environ, INTEGRATED_STOP_AT="1"):
+                self.assertEqual(locked.inside(["dummy"]), 76)
+            t = time.time() - locked.quiet.MAX_JOB_SECONDS - 5
+            os.utime(self.pidfile, (t, t))
+            with patch.dict(os.environ, INTEGRATED_STOP_AT=str(time.time() + 3600)):
+                self.assertEqual(locked.inside(["dummy"]), 76)
+            launch.assert_not_called()

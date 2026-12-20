@@ -70,13 +70,15 @@ def trial(group, tag, cmd, params, image, ref):
     raw.unlink()
 
 
-def stills():
+def stills(only=None):
     for p in sorted((dest / "stills").glob("*/result.json")):
         item = json.loads(p.read_text())
         if not item["flags"]:
             continue
         r = item["row"]
         name = r["scene"]
+        if only is not None and name != only:
+            continue
         # A single new draw. The probe writes the beauty immediately before display.
         cmd = list(item["command"])
         cmd[0] = PROBES / "gpu_bench"
@@ -151,4 +153,7 @@ if __name__ == "__main__":
         with (out / "energy.csv").open() as fh:
             records = {r["trial"]: r for r in csv.DictReader(fh)}
     for stage in sys.argv[2:]:
-        {"stills": stills, "volume": volume, "production": production}[stage]()
+        if stage in ("phone_dark", "perfume_glass", "speaker_light", "water"):
+            stills(only=stage)
+        else:
+            {"stills": stills, "volume": volume, "production": production}[stage]()

@@ -87,6 +87,16 @@ def main(source):
         w.writeheader()
         w.writerows(result)
 
+    if common:
+        # Use the decoded timed delivery, including the actual encoder output.
+        # A separate render of the same frames can differ from that delivery.
+        with (out / "parity-96.csv").open("w") as f:
+            w = csv.DictWriter(f, fieldnames=["frame", "control", "neo", "cycles", "ok"])
+            w.writeheader()
+            for row in result:
+                t, v, c = (row[tag + "_db"] for tag in ("still", "neo", "cycles"))
+                w.writerow(dict(frame=row["frame"], control=t, neo=v, cycles=c, ok=v >= c >= t))
+
     def rms(tag):
         return float(np.sqrt(np.mean([r[tag + "_mse_delta"] for r in result[1:]])))
 

@@ -13,7 +13,10 @@ from pathlib import Path
 
 import bpy
 
-folder, sample = sys.argv[sys.argv.index("--") + 1 :]
+folder, sample, *bounds = sys.argv[sys.argv.index("--") + 1 :]
+first, stop = map(int, bounds) if bounds else (0, 181)
+assert 0 <= first < stop <= 181
+suffix = f"-{first:03d}-{stop - 1:03d}" if bounds else ""
 root = Path(folder).resolve()
 root.mkdir(parents=True, exist_ok=True)
 scene = bpy.context.scene
@@ -42,7 +45,7 @@ c.denoising_use_gpu = True
 c.use_adaptive_sampling = False
 c.samples = int(sample)
 c.seed = 0
-dest = root / f"cycles{sample}.mp4"
+dest = root / f"cycles{sample}{suffix}.mp4"
 temp = root / f"frame-{os.getpid()}.png"
 r.filepath = str(temp)
 assert not dest.exists() and not temp.exists()
@@ -73,7 +76,7 @@ cmd = [
 frames = []
 start = time.perf_counter()
 with subprocess.Popen(cmd, stdin=subprocess.PIPE) as proc:
-    for i in range(181):
+    for i in range(first, stop):
         scene.frame_set(i)
         t = time.perf_counter()
         assert bpy.ops.render.render(write_still=True) == {"FINISHED"}
@@ -87,6 +90,8 @@ with subprocess.Popen(cmd, stdin=subprocess.PIPE) as proc:
     assert proc.wait() == 0
 wall = time.perf_counter() - start
 data = {
+    "first": first,
+    "stop": stop,
     "times": frames,
     "seconds": wall,
     "render": sum(frames),

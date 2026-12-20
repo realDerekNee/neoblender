@@ -9,6 +9,7 @@ import time
 
 from locked import REPORT, ROOT, locked
 from stills import BLENDER, digest
+from summary import volume_passes
 
 V2 = ROOT / "bench/volume/v2"
 sys.path.insert(0, str(V2))
@@ -133,16 +134,17 @@ def score():
         return metrics(pixels(x), pixels(y))
 
     q = [pair(p, a), pair(b, a), pair(p, b), pair(a, b)]
-    ok = all(q[i][k] >= q[i + 1][k] for i in (0, 2) for k in ("psnr", "ssim", "detail"))
+    seconds = [sum(r["net"] for r in part) for part in [rows[:4], rows[4:]]]
     data = {
-        "ok": ok,
+        "seconds": seconds,
+        "controls2048": [pair(im, dest / "reference-2048.png") for im in (a, b)],
         "vs2048": pair(p, dest / "reference-2048.png"),
         "NB_A": q[0],
         "B_A": q[1],
         "NB_B": q[2],
         "A_B": q[3],
-        "seconds": [sum(r["net"] for r in part) for part in [rows[:4], rows[4:]]],
     }
+    data["ok"] = volume_passes(data)
     (dest / "score.json").write_text(json.dumps(data, indent=2))
     print(data)
 

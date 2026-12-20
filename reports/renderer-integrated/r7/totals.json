@@ -1,0 +1,10 @@
+{
+  "matched": 0,
+  "count": 8,
+  "subset_neo_s": 0,
+  "subset_cycles_s": 0,
+  "subset_speedup": null,
+  "linear_gate": false,
+  "temporal_gate": false,
+  "full_speedup": null
+}

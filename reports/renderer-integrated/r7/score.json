@@ -1,0 +1,51 @@
+{
+  "seconds": [
+    80.54685891559348,
+    77.85715375118889
+  ],
+  "controls2048": [
+    {
+      "psnr": 54.607,
+      "ssim": 0.997387,
+      "detail": 48.534,
+      "outliers": 27
+    },
+    {
+      "psnr": 54.559,
+      "ssim": 0.997386,
+      "detail": 48.42,
+      "outliers": 26
+    }
+  ],
+  "vs2048": {
+    "psnr": 42.051,
+    "ssim": 0.993474,
+    "detail": 32.976,
+    "outliers": 4249
+  },
+  "NB_A": {
+    "psnr": 41.919,
+    "ssim": 0.992357,
+    "detail": 32.891,
+    "outliers": 4277
+  },
+  "B_A": {
+    "psnr": 50.111,
+    "ssim": 0.993708,
+    "detail": 42.991,
+    "outliers": 142
+  },
+  "NB_B": {
+    "psnr": 41.921,
+    "ssim": 0.992355,
+    "detail": 32.893,
+    "outliers": 4219
+  },
+  "A_B": {
+    "psnr": 50.111,
+    "ssim": 0.993708,
+    "detail": 42.99,
+    "outliers": 142
+  },
+  "ok": false
+}

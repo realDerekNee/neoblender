@@ -1,0 +1,9 @@
+scene,recipe,neo_s,cycles_s,neo_ok,cycles_ok,qualified,speedup,gap_to_10x_s,display_pair_ok,linear_ok,temporal_ok
+phone_dark,core,0.219729208,1.3956183749251068,False,True,False,,,False,False,
+perfume_glass,core,0.908742292,4.109086582902819,False,True,False,,,False,False,
+speaker_light,paced64,1.018621667,0.9273856249637902,False,False,False,,,False,,
+classroom,,,,,,False,,,False,,
+monster,,,,,,False,,,False,,
+volume,80-640,4.441628375,77.85715375118889,False,True,False,,,False,True,
+water,cascade,1.290282167,34.20798133406788,False,False,False,,,False,True,
+film,temporal64,32.035027625,,False,,False,,,False,True,False

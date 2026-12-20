@@ -77,6 +77,23 @@ def result(name, neo, cycles, neo_ok, cy_ok, recipe=""):
     }
 
 
+def volume_passes(data):
+    """Check both disjoint halves and match the faster actual half against the shared image."""
+    high = ("psnr", "ssim", "detail")
+    try:
+        times, halves = data["seconds"], data["controls2048"]
+        if len(times) != 2 or len(halves) != 2 or not all(math.isfinite(t) and t > 0 for t in times):
+            return False
+        if not all(data[a][k] >= data[b][k] for a, b in (("NB_A", "B_A"), ("NB_B", "A_B")) for k in high):
+            return False
+        neo, cy = data["vs2048"], halves[times.index(min(times))]
+        if not all(math.isfinite(row[k]) for row in (neo, cy) for k in (*high, "outliers")):
+            return False
+        return all(neo[k] >= cy[k] for k in high) and 0 <= neo["outliers"] <= cy["outliers"]
+    except (KeyError, IndexError, TypeError, ValueError):
+        return False
+
+
 def score(base):
     products = read_csv(base / "products.csv")
     prod = read_csv(base / "production.csv")
@@ -102,7 +119,7 @@ def score(base):
             q = read(base / "volume/score.json")
             neo = params["ms"] / 1000 if params else None
             cy = min(q["seconds"]) if q else None
-            ok = q.get("ok")
+            ok = volume_passes(q) if q else None
             c_ok = True if q else None
             recipe = "80-640"
         else:

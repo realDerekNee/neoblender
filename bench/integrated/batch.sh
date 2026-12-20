@@ -7,7 +7,8 @@ round=$1
 group=$2
 unset INTEGRATED_LOCK_OWNER
 if [[ -f ../../.gpu-bench.lock && "$(<../../.gpu-bench.lock)" == "$PPID" ]]; then
-    if [[ "$(ps -p "$PPID" -o command=)" != *"gpu_lock.py run -- "* ]]; then
+    parent=$(ps -p "$PPID" -o command=)
+    if [[ "$parent" != *"gpu_lock.py run -- "* && "$parent" != *"gpu-lock.sh --run "* ]]; then
         echo 'Expected the FIFO runner as the parent, refusing nested acquisition' >&2
         exit 2
     fi
@@ -18,9 +19,12 @@ case $group in
     linear) "$py" "$here/energy.py" "$round" stills ;;
     linear-rest) "$py" "$here/energy.py" "$round" volume production ;;
     physics) "$py" "$here/physical.py" "$round" metal metal-sharp metal-reference motion ;;
-    products) "$py" "$here/stills.py" "$round" core cycles fixed128 ;;
+    phone_dark|perfume_glass|speaker_light)
+        "$py" "$here/stills.py" "$round" "$group"
+        "$py" "$here/energy.py" "$round" "$group" ;;
+    products) "$py" "$here/stills.py" "$round" phone_dark perfume_glass speaker_light ;;
     actual) "$py" "$here/stills.py" "$round" actual ;;
-    speaker) "$py" "$here/stills.py" "$round" fixed256 ;;
+    speaker) "$py" "$here/stills.py" "$round" speaker_light ;;
     water) "$py" "$here/stills.py" "$round" water ;;
     water-cy) "$py" "$here/stills.py" "$round" water-cycles ;;
     stability) "$py" "$here/stability.py" "$round" native ;;
@@ -37,6 +41,8 @@ case $group in
         scene=${group%-ref}
         "$py" "$here/locked.py" production cycles "$scene" --profile audit --round "int${round#r}" --height 1080 --passes 32r --chunks 4 --parts 4
         "$py" "$here/locked.py" /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -Y -t 3 --python-exit-code 2 -P bench/production/verify_display.py -- "target/production/$scene/int${round#r}/cycles_512r.json" ;;
+    film-0|film-1|film-join) "$py" "$here/film_parts.py" "$round" "${group#film-}" ;;
+    film-score) "$py" "$here/stability.py" "$round" cycles ;;
     film-control) "$py" "$here/phone.py" "$round" delivery 96 ;;
     capture) "$py" "$here/locked.py" production capture classroom monster --height 1080 --round "int${round#r}" ;;
     volume) "$py" "$here/volume.py" "$round" native ;;

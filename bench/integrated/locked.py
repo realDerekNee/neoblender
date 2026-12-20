@@ -81,6 +81,10 @@ def inside(args, owner=None):
         # children of the same batch. Never renew the budget for each child.
         age = max(0.0, time.time() - os.fstat(fp.fileno()).st_mtime)
         deadline = time.monotonic() + quiet.MAX_JOB_SECONDS - age
+        # A round may have less time left than the ticket. A cutoff can
+        # only shorten the shared time limit, never extend or reset it.
+        if cutoff := os.getenv("INTEGRATED_STOP_AT"):
+            deadline = min(deadline, time.monotonic() + float(cutoff) - time.time())
         if time.monotonic() >= deadline:
             print("DISCARD expired GPU slot", file=sys.stderr)
             return 76
@@ -120,7 +124,9 @@ def inside(args, owner=None):
                 return 76
             if collisions or reason:
                 print("DISCARD", collisions, reason, file=sys.stderr)
-                return 76 if reason else 75
+                # A launched render has consumed its trial. Only a preflight
+                # refusal (75) may be polled by the same ticket.
+                return 76
             return job.returncode
 
 

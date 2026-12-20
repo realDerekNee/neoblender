@@ -1,0 +1,11 @@
+{
+  "gate": 41.0561,
+  "still_check": 31.56643043416205,
+  "resident": 31.543094326744917,
+  "cycles32_archive": 39.44243350415712,
+  "ref_sha256": "b9596ba99404103205976bb7afca6270cbd7ae741d0a0bae14b51f8dff292ff9",
+  "temporal": 30.9101634835572,
+  "delta": -10.145936516442802,
+  "mid_ok": false,
+  "delta_resident": -0.6329308431877188
+}

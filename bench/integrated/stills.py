@@ -78,6 +78,8 @@ def run(folder, cmd, flags, prefix, scene, input_file, ref_file):
         ):
             raise ValueError(f"stale trial: {folder}")
         return
+    if any(folder.glob("trial*.log")):
+        raise FileExistsError(f"archive the failed attempt before starting a new trial: {folder}")
     print(time.strftime("%T"), folder.name, flush=True)
     for n in range(3):
         job = locked(cmd, env=env, capture_output=True, text=True)
@@ -103,6 +105,8 @@ def run(folder, cmd, flags, prefix, scene, input_file, ref_file):
 
 
 def neo(dest, name, seed, tag="core", cap=160, extra=None):
+    if name == "speaker_light" and cap == 128 and seed in (233, 2027):
+        raise ValueError("suspended 720p speaker configuration after Metal Hang")
     water = name == "water"
     w, h = (640, 360) if water else (1280, 720)
     src = ROOT / "bench/caustics/water.nb" if water else REPORT / f"round1/scenes/{name}.nb"
@@ -162,8 +166,36 @@ def cycles(dest, name):
     )
 
 
+def product(dest, name):
+    """One product per FIFO ticket. Use the same flags on its linear replay."""
+    cycles(dest, name)
+    if name == "speaker_light":
+        for seed in SEEDS:
+            neo(dest, name, seed, "paced64", 64, {
+                "NB_CORE_PACED": 1, "NB_ADAPTIVE": 0.05, "NB_CORE_FOCUS": 0,
+                "NB_CORE_REFINE": 0, "NB_CORE_SURROUND": 0,
+            })
+        return
+    for seed in SEEDS:
+        neo(dest, name, seed)
+    fixed_product(dest, name, {"phone_dark": 256, "perfume_glass": 512}[name])
+
+
+def fixed_product(dest, name, cap):
+    if name == "speaker_light" and cap == 128:
+        raise ValueError("suspended 720p speaker configuration after Metal Hang")
+    for seed in SEEDS:
+        neo(dest, name, seed, f"fixed{cap}", cap, {
+            "NB_CORE_FOCUS": 0, "NB_CORE_REFINE": 0, "NB_CORE_SURROUND": 0,
+            "NB_ADAPTIVE": 0, "NB_CORE_ROI": 0,
+        })
+
+
 def main(dest, modes):
     dest = REPORT / "integrated" / dest / "stills"
+    for name in SCENES:
+        if name in modes:
+            product(dest, name)
     if "core" in modes:
         for i in SEEDS:
             for s in SCENES:
@@ -171,42 +203,13 @@ def main(dest, modes):
     if "cycles" in modes:
         for s in SCENES:
             cycles(dest, s)
-    # Keep the same display and denoiser. Price the extra paths needed by bright materials.
     for cap in (128, 256):
         if f"fixed{cap}" in modes:
-            for seed in SEEDS:
-                neo(
-                    dest,
-                    "speaker_light",
-                    seed,
-                    f"fixed{cap}",
-                    cap,
-                    {
-                        "NB_CORE_FOCUS": 0,
-                        "NB_CORE_REFINE": 0,
-                        "NB_CORE_SURROUND": 0,
-                        "NB_ADAPTIVE": 0,
-                        "NB_CORE_ROI": 0,
-                    },
-                )
-    # Chosen from the pre-integration Quality ladder against Cycles 8192.
+            fixed_product(dest, "speaker_light", cap)
     if "actual" in modes:
-        for i in SEEDS:
-            for name, cap in zip(SCENES, (256, 512, 128)):
-                neo(
-                    dest,
-                    name,
-                    i,
-                    f"fixed{cap}",
-                    cap,
-                    {
-                        "NB_CORE_FOCUS": 0,
-                        "NB_CORE_REFINE": 0,
-                        "NB_CORE_SURROUND": 0,
-                        "NB_ADAPTIVE": 0,
-                        "NB_CORE_ROI": 0,
-                    },
-                )
+        fixed_product(dest, "phone_dark", 256)
+        fixed_product(dest, "perfume_glass", 512)
+        product(dest, "speaker_light")
     if "water" in modes:
         for i in (42, 171, 353):
             neo(dest, "water", i, "cascade", 3072)
