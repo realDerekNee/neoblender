@@ -1,6 +1,6 @@
 # Static large scenes on Metal RT
 
-This experiment measures geometry capacity, build cost and time to a fixed image quality on Apple Silicon. It lives in `neoblender_render::huge`. Other render backends, CLI defaults and the public path-tracing entry point are unchanged.
+This experiment measures geometry capacity, build cost and time to a fixed image quality on Apple Silicon. It lives in `neoblender_render::huge`. The R8 branch also carries the physics audit R6 changes to shared transport and the general product defaults.
 
 ## First round geometry
 
@@ -724,3 +724,110 @@ Use the fixed camera and identical seeds for each on/off pair. Compare
 the signed gain, cross-residual and per-image error together. A gain
 near one cannot exclude spatial errors or differences in unrelated
 materials. Check high-sample crops of backlit hair after changing MIS.
+
+## R8 • Staged first open and per-path reconstruction
+
+The evaluated array reader, native packer, material-library loader and
+instance batching follow [first-frame at 5258a25b](https://github.com/realDerekNee/neoblender/tree/5258a25b/bench/first_frame).
+Keep positions and normals in the local BLAS coordinate system. The
+placement buffer carries each instance transform. The batch reads
+evaluated RNA arrays inside the render callback and falls back to
+`foreach_get` on an unexpected layout. Shared topology never outlives
+the callback. The verified snapshot key includes the native packer.
+
+For a new directory, two optional factory Blender workers load materials
+from that same file when the capture starts. An image may be linked only
+when its source bytes, Blender version, encoding, dimensions, alpha mode,
+color space and output length agree. Other images use the original host.
+Neither helper accepts a previous rendering, image estimate or snapshot.
+The process monitor measures the host, helpers and Metal child together.
+Never run either benchmark outside the shared GPU lease. Do not combine
+a first-open measurement with a cache hit or a retained Cycles session.
+
+With `--bulk-mesh --staged`, the layout marker allows compilation after
+the graph and indexed geometry are complete. The final ready marker
+requires all decoded textures, n-gon jobs and per-corner tangent
+attributes. This wait is charged inside renderer load. MikkTSpace uses
+the original evaluated render triangles. A missing or malformed stream
+fails the run. Report both time to layout and time to full publication.
+Add only the former to renderer load in a serial breakdown. The formal
+first-frame timer still spans original project load through completed
+composition. Record the first compilation separately from subsequent opens.
+
+Use a fresh tag per run. Build the native executable and mesh helper,
+then time a virgin open before any other use of that exact GPU pipeline.
+The factory hosts are running when the project-open timer starts on
+both sides. Do not purge shared macOS caches.
+
+```sh
+P=.venv-bpy/bin/python
+sh bench/first_frame/build_mesh.sh
+SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" cargo build --locked --offline --release -p neoblender-render --example instanced -j 2
+"$P" -m unittest discover -s bench/huge
+"$P" bench/huge/cold.py open8 junk 12 --bulk-mesh --workers 2 --staged
+"$P" bench/huge/cold.py open8 spring 16 --bulk-mesh --staged
+"$P" bench/huge/cold.py next8 junk 12 --bulk-mesh --workers 2 --staged
+"$P" bench/huge/cold.py next8 spring 16 --bulk-mesh --staged
+"$P" bench/huge/cold.py gpu8 junk 12 --bulk-mesh --workers 2 --staged --compositor gpu
+"$P" bench/huge/cold.py gpu8 spring 16 --bulk-mesh --staged --compositor gpu
+"$P" bench/huge/official.py r8probe cycles spring junk --debug
+"$P" bench/huge/official.py r8main cycles spring junk --sweep 32:17431:4,32:69061:1,32:91387:1,128:233:1,128:9941:1
+"$P" bench/huge/official.py r8gpu cycles spring junk --sweep 32:17431:4 --compositor gpu
+"$P" bench/huge/native.py capture mesh8 spring junk --bulk-mesh
+```
+
+The general R6 product preset disables clamping. The project harness
+explicitly requests the two blend-file clamp limits with
+`NB_CLAMP_INDIRECT=1`. The project path already reads glossy depth and
+blur from the camera block. The JSON trace records the effective limits.
+Keep experimental preset runs separate. A diagnostic override for
+unclamped transport must fail a formal score when either original limit
+is nonzero. Retain CPU/AUTO for the main comparison. GPU/FULL is a
+separate, paired control for both engines.
+
+A lens sample comes from one unit film cell. Within that cell the
+proposal is the sum of all overlapping normalized Blackman–Harris
+windows. The two outer cells extend to the external supports, mirroring
+the right edge. Gather each independent path in deterministic order
+with its exact filter weights, compactly stored as half precision, once
+visibility or all wavefront stages have completed. The lane count times
+the number of groups is exactly the requested per-pixel sample budget.
+No previous-frame radiance is read. The filter tests integrate the
+mass, centroid and variance including both image boundaries.
+
+For the original CPU comparison, pair each seed with its corresponding
+32-sample Cycles frame. Reuse only the independent reference films from
+the verified R6 four-seed run. Each reference must match the project hash,
+transport, camera and image dimensions. For a new project or transport
+regenerate them as in R7. For the optional GPU comparison, recompose
+the same four films and compare the resulting pixels and total time.
+
+```sh
+out=target/huge/r8/check
+mkdir -p "$out"
+for scene in spring junk; do
+    n=16
+    if [ "$scene" = junk ]; then n=12; fi
+    "$P" bench/huge/native.py paired main8 "$scene" --source mesh8 --spp "$n" --seed 17431 --repeat 4
+    "$P" bench/huge/native.py compose gmain8 "$scene" --source main8 --spp "$n" --seed 17431 --repeat 4 --compositor gpu
+    for seed in 69061 91387 233 9941; do
+        spp=$n
+        if [ "$seed" -lt 10000 ]; then spp=128; fi
+        "$P" bench/huge/native.py paired "main8r$seed" "$scene" --source mesh8 --spp "$spp" --seed "$seed"
+    done
+    "$P" bench/huge/split_gate.py "$scene" mesh8 main8 main8r "$n" "$out/$scene.json" --cycles r8 --high r6
+    "$P" bench/huge/cold_score.py "$scene" main8 "$out/cold-$scene.json" open8 next8
+done
+"$P" bench/huge/compositor_pair.py main8 gmain8 "$out"
+```
+
+For a formal first-frame ratio, divide Cycles `first_ms` by the first
+record from `cold_score.py`. The independent `split_gate.py` result also
+contains a first-frame estimate for the older multi-process pipeline.
+That estimate combines separate invocations and double counts startup
+when applied to the staged path. Only its steady-state ratio applies
+to this comparison. Store independent timing and image controls with
+the samples, including the exact executable digest, effective camera
+values, source SHA and per-frame clocks. A shared GPU collision,
+fallback, cache hit or invalid checksum disqualifies the corresponding
+timing run.
