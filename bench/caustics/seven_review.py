@@ -28,15 +28,29 @@ def ring():
 
 def stages():
     q=read(root/"profile.csv")
-    selected=read(root/"summary.csv")
     rows=[]
-    for name in ["perfume_glass","ring"]:
-        winner=next(r["tag"] for r in selected if r["scene"]==name and r["w"]=="1920" and r["control"]=="tier1536")
-        for tag in [baseline[name],winner]:
-            r=next(v for v in q if v["tag"]==tag and v["scene"]==name and v["w"]=="1920")
-            rows.append({k:r[k] for k in ("scene","tag","first_ms","cpu_bvh_ms","metal_AS_ms","metal_init_ms",
-                    "metal_library_ms","eye_pso_ms","gpu_walk_ms","aux_guide_ms","denoise_ms","mean_spp",
-                    "ns_per_sample","kernel_pct")})
+    def picks(path):
+        return {r["scene"]:r for r in read(root/path)
+                if r["w"]=="1920" and r["control"].startswith("tier")}
+    before, after = picks("summary.csv"), picks("ported.csv")
+    for name,original in baseline.items():
+        entries = [("r6", original)]
+        for mode,films in (("pre",before), ("ported",after)):
+            if name in films:
+                entries.append((mode,films[name]["tag"]))
+        for mode,tag in entries:
+            r=next((v for v in q if v["tag"]==tag and v["scene"]==name and v["w"]=="1920"),None)
+            if r is None and mode=="r6":
+                continue
+            assert r is not None
+            # Some substeps overlap. The gap uses actual wall time, never
+            # a sum of individual stage stamps or an estimated warm run.
+            budget = round(float(after[name]["cy_ms"])/10, 3) if name in after else ""
+            gap = round(float(r["first_ms"])-budget, 3) if budget!="" else ""
+            rows.append(dict(version=mode, budget_ms=budget, over_ms=gap,
+                        **{k:r[k] for k in ("scene","tag","first_ms","cpu_bvh_ms","metal_AS_ms","metal_init_ms",
+                        "metal_library_ms","eye_pso_ms","photon_pre_ms","gpu_walk_ms","aux_guide_ms","denoise_ms",
+                        "readback_ms","mean_spp","ns_per_sample","kernel_pct")}))
     csvfile(root/"selected-profile.csv",rows)
 
 

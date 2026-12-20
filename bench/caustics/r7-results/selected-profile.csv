@@ -1,5 +1,10 @@
-scene,tag,first_ms,cpu_bvh_ms,metal_AS_ms,metal_init_ms,metal_library_ms,eye_pso_ms,gpu_walk_ms,aux_guide_ms,denoise_ms,mean_spp,ns_per_sample,kernel_pct
-perfume_glass,studio.t.p.l.j.y.c.a2.cross.cond-r6slice-736-5-42-1,2850.48,1.13,0.65,39.36,2.57,0.2,2202.84,20.83,295.474,110.2108,9.63904,77.28
-perfume_glass,studio.t.p.l.j.y.c.a2.cross.cond.thin.h-r7delta-672-7-42-1,2401.123,1.1,0.65,39.68,2.73,0.2,1790.99,21.21,296.286,89.7892,9.61931,74.59
-ring,studio.t.l.j.x.c-r6slice-1536-8-42-1,5276.348,1.47,0.86,38.94,2.61,0.2,4718.38,2.87,296.076,473.842,4.80213,89.425
-ring,studio.t.l.j.x.c.thin.a2.plane-r7delta-1792-9-42-1,3655.443,1.49,0.85,45.84,3.09,0.2,3042.29,3.08,307.794,244.4378,6.00215,83.226
+version,budget_ms,over_ms,scene,tag,first_ms,cpu_bvh_ms,metal_AS_ms,metal_init_ms,metal_library_ms,eye_pso_ms,photon_pre_ms,gpu_walk_ms,aux_guide_ms,denoise_ms,readback_ms,mean_spp,ns_per_sample,kernel_pct
+r6,5335.155,34.166,water,cascade.d.n1440.s6.k131072.l.j.cic-r6native-640-6-42-1,5369.321,0.67,0.46,32.52,2.71,0.13,1415.047,3516.51,57.63,296.556,7.94,196.9222,8.61177,65.493
+pre,5335.155,-337.69,water,cascade.d.n1440.s6.k131072.l.j.cic-r6native-608-7-42-1,4997.465,0.68,0.47,38.12,2.72,0.13,1410.899,3147.21,57.4,294.905,7.74,178.3666,8.50917,62.976
+ported,5335.155,-275.874,water,cascade.d.n1440.s6.k131072.l.j.cic-r7scene-640-6-42-1,5059.281,0.71,0.48,32.04,2.62,0.14,1336.927,3284.91,56.1,297.201,7.92,196.8358,8.04812,64.928
+r6,1848.836,1001.644,perfume_glass,studio.t.p.l.j.y.c.a2.cross.cond-r6slice-736-5-42-1,2850.48,1.13,0.65,39.36,2.57,0.2,0.0,2202.84,20.83,295.474,7.64,110.2108,9.63904,77.28
+pre,1848.836,552.287,perfume_glass,studio.t.p.l.j.y.c.a2.cross.cond.thin.h-r7delta-672-7-42-1,2401.123,1.1,0.65,39.68,2.73,0.2,0.0,1790.99,21.21,296.286,8.21,89.7892,9.61931,74.59
+ported,1848.836,1246.536,perfume_glass,studio.t.p.l.j.y.c.a2.cross.cond.thin.h-r7scene-720-6-42-1,3095.372,1.18,2.87,648.68,607.14,0.2,0.0,1867.4,21.35,296.849,8.03,99.3449,9.06498,60.329
+r6,2115.456,3160.892,ring,studio.t.l.j.x.c-r6slice-1536-8-42-1,5276.348,1.47,0.86,38.94,2.61,0.2,0.0,4718.38,2.87,296.076,7.85,473.842,4.80213,89.425
+pre,2115.456,1539.987,ring,studio.t.l.j.x.c.thin.a2.plane-r7delta-1792-9-42-1,3655.443,1.49,0.85,45.84,3.09,0.2,0.0,3042.29,3.08,307.794,8.06,244.4378,6.00215,83.226
+ported,2115.456,903.024,ring,studio.t.l.j.x.c.thin.a2.plane-r7scene-1536-9-42-1,3018.48,1.38,0.84,38.86,2.56,0.17,0.0,2434.99,3.02,307.498,7.68,212.7857,5.51861,80.669
