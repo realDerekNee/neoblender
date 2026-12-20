@@ -1058,6 +1058,9 @@ inline Closure node_surface(uint caustics, thread const Ctx &ctx, uint tri, floa
     cl.n = 0;
     cl.sw_sum = 0.f;
     cl.ng = q.ng;
+#ifdef NB_PREPARED_GRAPH
+    cl.smooth_ref = float4(q.n, g[8].w < 0.f ? -1.f : 1.f);
+#endif
     cl.emission = 0.f;
     device const float *tab = ctx.tab;
     for (uint i = 0; i < uint(g[11].y); i++, leaf += 8) {

@@ -146,6 +146,13 @@ fn load(out: &Path, spec: &Value) -> Scene {
         let mat = block[0].as_str().unwrap();
         assert!(scene.materials.contains_key(mat));
         let mut left = block[1].as_u64().unwrap();
+        // Attribute records follow triangle corners, even across upload chunks.
+        let attribute = spec["materials"][mat]["node_attr"].is_u64();
+        let mut attr_start = 0u32;
+        if attribute {
+            assert!(left < (1 << 24) / 3, "inexact node corner index");
+            assert_ne!(block.get(2).and_then(Value::as_bool), Some(true), "overlay and node corner conflict");
+        }
         while left > 0 {
             let n = left.min(65536) as usize;
             left -= n as u64;
@@ -164,6 +171,11 @@ fn load(out: &Path, spec: &Value) -> Scene {
                 mesh.positions.push([f(0), f(1), f(2)]);
                 mesh.normals.push([f(3), f(4), f(5)]);
                 mesh.uvs.push([f(6), f(7)]);
+            }
+            if attribute {
+                let end = attr_start + 3 * n as u32;
+                mesh.extra_uvs = (attr_start..end).map(|i| [i as f64, 0.]).collect();
+                attr_start = end;
             }
             if block.get(2).and_then(Value::as_bool).unwrap_or(false) {
                 let data = corner_data.get_or_insert_with(|| fs::File::open(out.join("overlay.bin")).unwrap());

@@ -1706,7 +1706,7 @@ impl Gpu {
     }
 
     // Use the checked graph interpreter already shared with the instanced
-    // backend. Compile only for explicit DAGs and the legacy hair closure.
+    // backend. Only node exports and legacy hair use this library.
     fn node_pso(&self, flags: [bool; 9]) -> Result<&ProtocolObject<dyn MTLComputePipelineState>, String> {
         let lib = self.node_lib.get_or_init(|| {
             let opts = MTLCompileOptions::new();
@@ -4668,8 +4668,8 @@ fn render_attempt(
         params.env_solid |= 4;
     }
     // Graph inputs use UV and texture buffers even with an empty image atlas.
-    // This also selects the fused dispatch, never the ordinary wavefront PSO.
-    let textured = nodes
+    // The legacy strand closure has no UV program or image buffers of its own.
+    let textured = still.as_ref().is_some_and(|s| !s.nodes.is_empty())
         || still.as_ref().is_some_and(|s| !s.spec_levels.is_empty())
         || ctx.mats.iter().any(|m| m.maps.is_some())
         || ctx.camera_background_map.is_some()
@@ -4705,6 +4705,7 @@ fn render_attempt(
     let reference = core && spp >= 1024 && adaptive.is_none() && plan.is_none();
     let preset = core && trace_preset();
     let use_wf = plan.is_none()
+        && !nodes
         && limits.is_none()
         && !scattering
         && !textured
