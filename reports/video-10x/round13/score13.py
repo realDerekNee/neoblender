@@ -111,6 +111,9 @@ def audit(name):
                 and j["paths"] == sum(row[0] for row in j["local"])
             )
             assert j["local"][0][1] == 0
+            assert all(row[1] > 0 for row in j["local"][1:])
+            if k == "cone":
+                assert all(row[2] > 0 for row in j["local"][1:])
             for paths, used, guard, prefix in j["local"]:
                 assert paths == 1920 * 1080 * 64 - used * (64 - prefix) and used + guard <= 1920 * 1080
                 assert prefix == int(c["env"]["NB_ANIM_STABLE_SPP"])

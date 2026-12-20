@@ -5,3 +5,7 @@
 {"task": "R13-cone-b16-F000", "event": "released", "at": 1797732042.178935}
 {"event": "acquired", "task": "R13-matched-shader", "inode": 151856558, "wait": 2003.896566624986, "begin": 1797734077.071445, "pid": 88911, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797732042.178935, "ready": 1797732073.184027, "cooldown": 30.998108863830566}}
 {"task": "R13-matched-shader", "event": "released", "at": 1797734229.281749}
+{"event": "acquired", "task": "R13-cone-b16-F000", "inode": 151868542, "wait": 560.208947459003, "begin": 1797734820.4991732, "pid": 370, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797734229.281749, "ready": 1797734260.2915368, "cooldown": 30.999519109725952}}
+{"task": "R13-cone-b16-F000", "event": "released", "at": 1797734858.138731}
+{"event": "acquired", "task": "R13-cone-a-F000", "inode": 151875014, "wait": 444.56437454209663, "begin": 1797735333.711633, "pid": 13205, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797734858.138731, "ready": 1797734889.148161, "cooldown": 30.999510049819946}}
+{"task": "R13-cone-a-F000", "event": "released", "at": 1797735480.618597}

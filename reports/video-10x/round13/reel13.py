@@ -16,10 +16,12 @@ X, Y = 928, 522
 coords = [(24, 106), (968, 106), (24, 678), (968, 678)]
 titles = {
     "a": "A   /   局部减样",
-    "b16": "B   /   视频降噪    16 spp",
-    "b8": "B   /   视频降噪    8 spp",
-    "stack": "A+B   /   局部减样与五帧降噪",
+    "b16": "B   /   降噪 16 档",
+    "b8": "B   /   降噪 8 档",
+    "stack": "A+B   /   五帧叠加",
     "64": "原版   /   逐帧    64 spp",
+    "u16": "降噪    /    固定 16 spp",
+    "u8": "降噪    /    固定 8 spp",
     "prior": "第 12 轮   /   合批    64 spp",
 }
 
@@ -86,7 +88,10 @@ def template(key, labels, rows, slow):
         base = name == "64"
         col = gold if base else teal if row["accepted"] == "True" else rose
         caption = "基准" if base else ("通过" if row["accepted"] == "True" else "未通过")
-        label(draw, (x, y - 24), titles[name], 23, white, bold=True)
+        desc = titles[name]
+        if name in ("a", "stack", "b16", "b8"):
+            desc += f"     实测 {float(row['avg_spp']):.2f} spp"
+        label(draw, (x, y - 24), desc, 23, white, bold=True)
         label(draw, (x + 490, y - 24), caption, 20, col, bold=True)
         timing = (
             f"{float(rows[1]['base']):.2f} s"
@@ -183,7 +188,9 @@ def render(key, labels, suffix=""):
 
 if __name__ == "__main__":
     for k in sys.argv[1:]:
-        if k.endswith("-stack"):
+        if k.endswith("-fixed"):
+            render(k.split("-")[0], ["64", "stack", "u16", "u8"], "-fixed")
+        elif k.endswith("-stack"):
             render(k.split("-")[0], ["64", "a", "b16", "stack"], "-stack")
         else:
             render(k, ["64", "a" if (p / (k + "-a-result.csv")).exists() else "prior", "b16", "b8"])
