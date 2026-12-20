@@ -1,0 +1,39 @@
+{
+  "shader": {
+    "cover-before-product.metallib": "543cc31526b81def43101e9ecd5c3c35ab02ac58c94e9af9099181051d3ec6dd",
+    "cover-huge-product.metallib": "7376137bd937df04132a0b38667c674955e76ffbe0214dff8b9797b4154e2c59",
+    "cover-integrated-product.metallib": "7376137bd937df04132a0b38667c674955e76ffbe0214dff8b9797b4154e2c59",
+    "cover-candidate-product.metallib": "7376137bd937df04132a0b38667c674955e76ffbe0214dff8b9797b4154e2c59",
+    "cover-before-reference.metallib": "010897f073fd9afdadafacb521adf5c40dee228e24e4114a7462e692635fb8cf",
+    "cover-huge-reference.metallib": "e5f048bc4312cb4182bbda3c28bcda707c3d748fc7ab14891ad918542125bbd3",
+    "cover-integrated-reference.metallib": "e5f048bc4312cb4182bbda3c28bcda707c3d748fc7ab14891ad918542125bbd3",
+    "cover-candidate-reference.metallib": "e5f048bc4312cb4182bbda3c28bcda707c3d748fc7ab14891ad918542125bbd3",
+    "cover-before-masked.metallib": "cb1cc0ecd69ba6af5d2fb3e9b7b7570574a544e2b7d7cedf40d4b9192bcf5424",
+    "cover-huge-masked.metallib": "4055189fb7bfe63086a96f019ff3182f392993cf88e87a710a2fbc8274c8ab82",
+    "cover-integrated-masked.metallib": "4055189fb7bfe63086a96f019ff3182f392993cf88e87a710a2fbc8274c8ab82",
+    "cover-candidate-masked.metallib": "4055189fb7bfe63086a96f019ff3182f392993cf88e87a710a2fbc8274c8ab82"
+  },
+  "lut": "c1e104f228013424ce3f527d160899c8ff28a7868d30d693862ecbc8e723c9e2",
+  "graph": "0e3381158ebcd7b370c5944e090372b029c2fad5811bfe9b2fc2ec8c35899134",
+  "builds": {
+    "before": "40cff558e618d583fee009076c9658c36b5d22b4^",
+    "huge": "40cff558e618d583fee009076c9658c36b5d22b4",
+    "integrated": "2b2a51a33a0e09166e273b58518c9debff8c8eeb",
+    "candidate": "9256147e26e8bb8ac96339cf61a170d17d83a148"
+  },
+  "device": "Apple M5 Max",
+  "results": {
+    "cover-before-product.metallib.f32": "c7c53a747aa934810fa54a2e07803c9dc455f0c8d0897a421592a36a30a59543",
+    "cover-huge-product.metallib.f32": "037da1f5b67e8002edf74e6b5e40c433d4e4731dec5becb4199a605f89fe4685",
+    "cover-integrated-product.metallib.f32": "037da1f5b67e8002edf74e6b5e40c433d4e4731dec5becb4199a605f89fe4685",
+    "cover-candidate-product.metallib.f32": "037da1f5b67e8002edf74e6b5e40c433d4e4731dec5becb4199a605f89fe4685",
+    "cover-before-reference.metallib.f32": "0cc9d02eeefceb85cd5bcbeeda5580f921f4d3ca4d81670289b91ead760032cf",
+    "cover-huge-reference.metallib.f32": "0cc9d02eeefceb85cd5bcbeeda5580f921f4d3ca4d81670289b91ead760032cf",
+    "cover-integrated-reference.metallib.f32": "0cc9d02eeefceb85cd5bcbeeda5580f921f4d3ca4d81670289b91ead760032cf",
+    "cover-candidate-reference.metallib.f32": "0cc9d02eeefceb85cd5bcbeeda5580f921f4d3ca4d81670289b91ead760032cf",
+    "cover-before-masked.metallib.f32": "c7c53a747aa934810fa54a2e07803c9dc455f0c8d0897a421592a36a30a59543",
+    "cover-huge-masked.metallib.f32": "037da1f5b67e8002edf74e6b5e40c433d4e4731dec5becb4199a605f89fe4685",
+    "cover-integrated-masked.metallib.f32": "037da1f5b67e8002edf74e6b5e40c433d4e4731dec5becb4199a605f89fe4685",
+    "cover-candidate-masked.metallib.f32": "037da1f5b67e8002edf74e6b5e40c433d4e4731dec5becb4199a605f89fe4685"
+  }
+}

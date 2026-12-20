@@ -1,0 +1,55 @@
+{
+  "before": {
+    "revision": "c94cb5c6fe60dc17b2a7c6fe900466da237ab43a",
+    "blobs": {
+      "base": "27709abe6df95ecd31620f7e844031d0219536e9",
+      "nodes": "cd5a76b7ac8b02ae31dc7f1c40af392798f97ce8",
+      "scatter": "2d105ea1aed16e63e28d254d1c0cb92bf240f8aa",
+      "macros": "3aaf147c1784902b17a08bbb3cd966bb05ab086d",
+      "moments": "6d29ed15d4dd06e85f540e484e670b9fb74df479"
+    }
+  },
+  "huge": {
+    "revision": "40cff558e618d583fee009076c9658c36b5d22b4",
+    "blobs": {
+      "base": "3b17b1081b0f99dbbc3718292ad3caa5609e5208",
+      "nodes": "ed779d03be83062fa73a6f6bac9c3d9eab894b1a",
+      "scatter": "2d105ea1aed16e63e28d254d1c0cb92bf240f8aa",
+      "macros": "3aaf147c1784902b17a08bbb3cd966bb05ab086d",
+      "moments": "6d29ed15d4dd06e85f540e484e670b9fb74df479"
+    }
+  },
+  "import": {
+    "revision": "384096c289deb63294f1884e040f501cf50c61e6",
+    "blobs": {
+      "base": "3b17b1081b0f99dbbc3718292ad3caa5609e5208",
+      "nodes": "ed779d03be83062fa73a6f6bac9c3d9eab894b1a",
+      "scatter": "2d105ea1aed16e63e28d254d1c0cb92bf240f8aa",
+      "macros": "6682cc114e6453e1789a60f40c7e3f587031c440",
+      "moments": "6d29ed15d4dd06e85f540e484e670b9fb74df479"
+    }
+  },
+  "integrated": {
+    "revision": "2b2a51a33a0e09166e273b58518c9debff8c8eeb",
+    "blobs": {
+      "base": "3b17b1081b0f99dbbc3718292ad3caa5609e5208",
+      "nodes": "ed779d03be83062fa73a6f6bac9c3d9eab894b1a",
+      "scatter": "2d105ea1aed16e63e28d254d1c0cb92bf240f8aa",
+      "macros": "6682cc114e6453e1789a60f40c7e3f587031c440",
+      "moments": "6d29ed15d4dd06e85f540e484e670b9fb74df479"
+    },
+    "ordinary_exit_guard": false
+  },
+  "candidate": {
+    "revision": "9256147e26e8bb8ac96339cf61a170d17d83a148",
+    "blobs": {
+      "base": "2c0b13a7bfe1fa4c6eb67999c63931944be6f3e2",
+      "nodes": "f6f15745e6626ae0b6c8494c24cbbe7a1cd0ff13",
+      "scatter": "2d105ea1aed16e63e28d254d1c0cb92bf240f8aa",
+      "macros": "6682cc114e6453e1789a60f40c7e3f587031c440",
+      "moments": "6d29ed15d4dd06e85f540e484e670b9fb74df479"
+    },
+    "ordinary_exit_guard": true
+  },
+  "inherited_commit": false
+}

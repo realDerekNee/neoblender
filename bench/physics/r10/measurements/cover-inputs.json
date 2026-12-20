@@ -1,0 +1,24 @@
+{
+  "skin": {
+    "data_sha": "8726fca1a67f8177dbf68cacffb9ba38d60754352b083a9e33d7ba5c5644caaa",
+    "summary_sha": "062524e614b1db939f67122b34a3d79840200def796ab2dc41d4fee36b5a6caf",
+    "seeds": [
+      726173,
+      920989,
+      9701,
+      23003,
+      50021,
+      182847,
+      316727,
+      627491
+    ]
+  },
+  "six-picks": {
+    "data_sha": "6e0df835ac85af98887f1a2bd464ae4dc997301e86957d67e41363fa29a00918",
+    "summary_sha": "a4969249b3e5b4c86002f53fce4275be1e0fb32d5c6c4d771d5861978283d032",
+    "seeds": [
+      726173,
+      920989
+    ]
+  }
+}
