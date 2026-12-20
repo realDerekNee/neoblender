@@ -73,7 +73,8 @@ impl Transport {
         let depth = if alpha || transmission || reference {
             total
         } else {
-            total.min(self.diffuse.saturating_add(self.glossy))
+            // Volume scattering can continue the path without a surface hit.
+            total.min(self.diffuse.saturating_add(self.glossy).saturating_add(self.volume))
         };
         let extra = if alpha { self.transparent } else { 0 };
         depth.saturating_add(extra).saturating_add(2).min(64) as usize
@@ -83,6 +84,15 @@ impl Transport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn r7_volume_steps_are_independent_of_surface_limits() {
+        let c = Transport { volume: 3, ..Default::default() };
+        assert_eq!(c.steps(12, false, false, false), 5);
+        assert_eq!(c.steps(1, false, false, false), 3);
+        assert_eq!(c.steps(12, false, false, true), 14);
+    }
 
     #[test]
     fn r7_defaults_distinguish_omitted_values_and_zero() {
