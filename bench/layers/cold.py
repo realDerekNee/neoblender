@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 
+from compact_film import compact
 import paired
 import run
 
@@ -77,16 +78,21 @@ def capture(args, folder, start, binary, peers):
                                        export=stats if i == batch[0] else None)
                         print("Captured", name, round(elapsed, 3), flush=True)
                         t = time.perf_counter()
-                        run.render(d, args.spp, args.seed)
+                        stream = args.compact and not any(row["flags"] & 4 for row in spec["layer_blocks"])
+                        if stream:
+                            compact(d, lambda: run.render(d, args.spp, args.seed))
+                        else:
+                            run.render(d, args.spp, args.seed)
                         trace = time.perf_counter() - t
                         if binary != paired.digest(run.BINARY):
                             raise RuntimeError("renderer changed during cold frame")
                         records[i] = dict(capture=receipt, trace_seconds=trace, other_render_pids=other,
-                                          renderer_sha256=binary, seed=args.seed, spp=args.spp)
+                                          renderer_sha256=binary, seed=args.seed, spp=args.spp,
+                                          streamed_film=stream)
                         save(d / "time.json", records[i])
                         print("Rendered", name, round(trace, 3), flush=True)
                         # Bound active scratch. Accounting includes any overlap with compression.
-                        if args.compact:
+                        if args.compact and not stream:
                             futures.append(pool.submit(paired.archive, d))
                         origin = time.perf_counter()
                     for i in batch:
