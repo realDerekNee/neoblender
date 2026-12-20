@@ -28,6 +28,8 @@ class QueueClient(unittest.TestCase):
         stack.enter_context(patch.object(locked, "LOCK", self.pidfile))
         self.busy = stack.enter_context(patch.object(locked.quiet, "competing", return_value=[]))
         stack.enter_context(patch.dict(os.environ, {"INTEGRATED_LOCK_OWNER": ""}))
+        # The synthetic monotonic clock is independent of an enclosing round.
+        os.environ.pop("INTEGRATED_STOP_AT", None)
         self.log = stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
 
     def test_limits_are_not_clean_trials(self):

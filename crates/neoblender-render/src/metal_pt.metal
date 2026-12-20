@@ -4142,7 +4142,7 @@ inline float walk_uniform(thread uint &rng) {
 inline bool random_walk(thread const Accels &a, thread const Ctx &c, uint material,
                         float3 radius, float3 albedo, float3 n, float4 u, float3 dir,
                         thread float3 &p, thread HitG &hit, thread float3 &weight,
-                        uint rng, Sampler sequence) {
+                        uint rng, Sampler sequence, device atomic_uint *limits) {
     float3 color = saturate(albedo);
     // Legacy isotropic radius convention and single-scattering albedo fit.
     float3 sigma = (4.f * PI_F) / max(radius, float3(1.e-6f));
@@ -4202,7 +4202,9 @@ inline bool random_walk(thread const Accels &a, thread const Ctx &c, uint materi
             } else {
                 intersection_query<triangle_data> q;
                 q.reset(segment,a.opaque,flags);
+                uint left = QUERY_LIMIT;
                 while(q.next()) {
+                    if (--left == 0u) { q.abort(); record_limit(limits, 0u); return false; }
                     if(q.get_candidate_intersection_type()!=intersection_type::triangle) continue;
                     uint j = c.prim_to_tri[q.get_candidate_primitive_id()];
                     if ((k || j!=entry) && c.tris[j].mat==material && dot(c.tris[j].gn.xyz,dir)>0.f)
@@ -4825,7 +4827,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     make_frame(-ng,t,b);
                     entry = to_world(sample_cos_hemisphere(u.y,u.z),t,b,-ng);
                 }
-                if (!random_walk(accel,c,tri.mat,m.color2.xyz,base,ng,u,entry,p,h,gain,seed,s)) return false;
+                if (!random_walk(accel,c,tri.mat,m.color2.xyz,base,ng,u,entry,p,h,gain,seed,s,limits)) return false;
                 tri = c.tris[h.tri];
                 n = ng = gn = wi = tri.gn.xyz;
                 if (refract_entry) {

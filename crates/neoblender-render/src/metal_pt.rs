@@ -415,7 +415,7 @@ fn ray_iteration_budgets_cover_all_candidate_loops() {
             covered += 1;
         }
     }
-    assert_eq!(covered, 6);
+    assert_eq!(covered, 7);
     assert!(SRC.contains("if (alive && guard >= BOUNCE_LIMIT)"));
     assert!(SRC.contains("if (st.guard >= BOUNCE_LIMIT)"));
 }
