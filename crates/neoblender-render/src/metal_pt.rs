@@ -1430,7 +1430,9 @@ fn system_default_device() -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
 
 #[allow(clippy::const_is_empty)] // Build script emits an empty sentinel when the Metal CLI is unavailable.
 fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retained<ProtocolObject<dyn MTLLibrary>>> {
-    if crate::pathtracer::physics_unclamped() || PRECOMPILED_LIB.is_empty() || neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some() {
+    if crate::pathtracer::physics_reference() || !crate::pathtracer::reciprocal_bsdf()
+        || crate::pathtracer::filter_glossy() || !crate::pathtracer::physics_unclamped()
+        || PRECOMPILED_LIB.is_empty() || neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some() {
         return None;
     }
     let home = std::env::var("HOME").ok()?;
@@ -1464,9 +1466,11 @@ fn init() -> Result<Gpu, String> {
             opts.setMathMode(MTLMathMode::Fast);
         }
         let src = format!(
-            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n{SRC}",
+            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n{SRC}",
             u8::from(crate::pathtracer::physics_reference()),
             u8::from(crate::pathtracer::physics_unclamped()),
+            u8::from(crate::pathtracer::reciprocal_bsdf()),
+            u8::from(crate::pathtracer::filter_glossy()),
         );
         dev.newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
             .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?
@@ -1490,7 +1494,7 @@ fn init() -> Result<Gpu, String> {
     tab.extend_from_slice(&t.glass_e_inv);
     tab.extend_from_slice(&t.glass_e_avg);
     tab.extend_from_slice(&t.glass_e_inv_avg);
-    if crate::pathtracer::physics_reference() {
+    if crate::pathtracer::reciprocal_bsdf() {
         tab.extend_from_slice(crate::microfacet::reflection_tables());
         tab.extend_from_slice(crate::pathtracer::coat::data());
         tab.extend_from_slice(crate::pathtracer::conductor::data());
@@ -2530,8 +2534,13 @@ fn render_attempt(
 
     lap("upload", tp);
     let tp = std::time::Instant::now();
-    let glass_guide = if crate::pathtracer::physics_reference() {
-        ls.mirror_plane
+    // A plane (n,h) and (-n,-h) are identical. Encode a plane with h<=0
+    // so it cannot be confused with a positive-radius glass proposal.
+    let plane = ls.mirror_plane;
+    let glass_guide = if crate::pathtracer::reciprocal_bsdf() && plane[..3].iter().any(|&x| x != 0.) {
+        if plane[3] > 0. { plane.map(|x| -x) } else { plane }
+    } else if crate::pathtracer::physics_reference() {
+        [0.; 4]
     } else if core && has_transmission && neoblender_ir::envvar::var("CORE_GI").as_deref() == Ok("glass") {
         glass_proposal(tris, &mats)
     } else {
