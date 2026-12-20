@@ -190,6 +190,25 @@ for i in range(job["runs"] * chunks):
     if not job["ref"] and i == 0:
         bpy.data.images["Render Result"].save_render(str(out / (job["tag"] + ".png")), scene=sc)
         file_to_png_ms = (time.time_ns() - int(os.environ["NB_BENCH_LAUNCH_NS"])) / 1e6
+    if job.get("capture_linear") and i + 1 == job["runs"]:
+        assert chunks == 1 and not probe and not job["ref"]
+        tmp = out / (job["tag"] + ".exr")
+        fmt, depth_bits = r.image_settings.file_format, r.image_settings.color_depth
+        try:
+            r.image_settings.file_format = "OPEN_EXR"
+            r.image_settings.color_depth = "32"
+            bpy.data.images["Render Result"].save_render(str(tmp), scene=sc)
+            im = bpy.data.images.load(str(tmp), check_existing=False)
+            values = np.empty(total.size, np.float32)
+            im.pixels.foreach_get(values)
+            if not np.isfinite(values).all():
+                raise ValueError("invalid timed pixels")
+            values.reshape(total.shape)[::-1, :, :3].astype("<f4").tofile(out / (job["tag"] + ".f32"))
+            bpy.data.images.remove(im)
+            tmp.unlink()
+        finally:
+            r.image_settings.file_format = fmt
+            r.image_settings.color_depth = depth_bits
     if not job["ref"] and job["height"] > 540:
         time.sleep(max(0.35, times[-1] / 1000))
     if chunks > 1:

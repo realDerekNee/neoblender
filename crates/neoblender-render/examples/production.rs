@@ -534,6 +534,13 @@ fn main() {
             ..opts.clone()
         };
         seeds.push(opts.seed);
+        #[cfg(feature = "bench-linear")]
+        let capture = job["capture_linear"] == true && i + 1 == runs;
+        #[cfg(feature = "bench-linear")]
+        if capture {
+            assert!(chunks == 1 && !probe && region.is_none());
+            neoblender_render::pathtracer::arm_linear_capture();
+        }
         let begin = Instant::now();
         let (mut im, st) = if std::env::var_os("NB_PRODUCTION_ONESHOT").is_some() {
             neoblender_render::render_pathtrace_gpu_only(&scene, &frame, &opts).unwrap()
@@ -652,6 +659,13 @@ fn main() {
                 .unwrap()
         };
         ms.push(begin.elapsed().as_secs_f64() * 1000.);
+        #[cfg(feature = "bench-linear")]
+        if capture {
+            let rgb = neoblender_render::pathtracer::take_linear_capture().expect("missing timed frame");
+            assert_eq!(rgb.len(), opts.width as usize * opts.height as usize);
+            let bytes: Vec<_> = rgb.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+            fs::write(png.with_extension("f32"), bytes).unwrap();
+        }
         trace.push(st.trace_ms);
         den.push(st.denoise_ms);
         assert_eq!(st.device, "metal");
