@@ -122,6 +122,27 @@ def check(root):
     )
     panel.save(d / "prior.png")
     save(d / "prior.csv", results)
+    checks = []
+    for trial in results:
+        if trial["mode"] == "cycles":
+            continue
+        for ctrl in results:
+            if ctrl["mode"] != "cycles":
+                continue
+            checks.append(
+                {
+                    "eligible": False,
+                    "arm": trial["mode"],
+                    "seed": trial["seed"],
+                    "control": ctrl["seed"],
+                    "noise": trial["noise_pct"],
+                    "control_noise": ctrl["noise_pct"],
+                    "margin": ctrl["noise_pct"] - trial["noise_pct"],
+                    "quality_only": q.passes(trial, ctrl),
+                }
+            )
+    assert len(checks) == 18
+    save(d / "prior-cross.csv", checks)
 
 
 if __name__ == "__main__":

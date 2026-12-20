@@ -307,7 +307,7 @@ def total(root):
         t(
             2042,
             y,
-            f"{v['passes']}/{v['tested']}" if int(v["tested"]) else "待参考",
+            f"{v['passes']}/{v['tested']}" if int(v["tested"]) else "未计分",
             25,
             MINT if v["passes"] == v["tested"] and int(v["tested"]) else GOLD,
         )
@@ -321,7 +321,7 @@ def total(root):
     t(
         47,
         1434,
-        "达标图包含 A 和 B。每张须对全部适用的 Cycles 控制通过噪声与偏差门槛，香水还需通过局部细节验收。",
+        "达标图包含 A 和 B。未计分表示缺少计划内的同工程参考。香水与 Junk Shop 的存档对照另列，不能用于计时。",
         23,
         SOFT,
     )

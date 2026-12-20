@@ -1,0 +1,66 @@
+{
+  "eq5": "d86ac79332ed7d5e20140cff4f6c65759f38652d07866ca91618e980af4a794c",
+  "eq6": "388f3c5e5aff92042b4767544b26eda1c1fb138140c2d59ac332233c8768e126",
+  "plain_bytes": 1377313,
+  "eq5_plain": "207a658ba708e14e9717c8db13b5b629bd6b3111e62c6041988cca0c587e2d01",
+  "eq6_plain": "18fdb6bcd25178ed2bb6ac19743ea769e0435c96ec8a385481c1bc9a44ff285b",
+  "differences": 20,
+  "records": [
+    {
+      "block": 407887,
+      "byte": 409447,
+      "record": "Mesh",
+      "type": "int",
+      "member": "face_sets_color_seed",
+      "field_offset": 1560,
+      "bytes": 4,
+      "eq5": 1476560211,
+      "eq6": -2002114775
+    },
+    {
+      "block": 426437,
+      "byte": 427997,
+      "record": "Mesh",
+      "type": "int",
+      "member": "face_sets_color_seed",
+      "field_offset": 1560,
+      "bytes": 4,
+      "eq5": 1476560211,
+      "eq6": -2002114775
+    },
+    {
+      "block": 441483,
+      "byte": 443043,
+      "record": "Mesh",
+      "type": "int",
+      "member": "face_sets_color_seed",
+      "field_offset": 1560,
+      "bytes": 4,
+      "eq5": 1476560211,
+      "eq6": -2002114775
+    },
+    {
+      "block": 456529,
+      "byte": 458089,
+      "record": "Mesh",
+      "type": "int",
+      "member": "face_sets_color_seed",
+      "field_offset": 1560,
+      "bytes": 4,
+      "eq5": 1476560211,
+      "eq6": -2002114775
+    },
+    {
+      "block": 474203,
+      "byte": 475763,
+      "record": "Mesh",
+      "type": "int",
+      "member": "face_sets_color_seed",
+      "field_offset": 1560,
+      "bytes": 4,
+      "eq5": 1476560211,
+      "eq6": -2002114775
+    }
+  ],
+  "eligible": false
+}
