@@ -2603,7 +2603,7 @@ fn render_attempt(
     // A plane (n,h) and (-n,-h) are identical. Encode a plane with h<=0
     // so it cannot be confused with a positive-radius glass proposal.
     let plane = ls.mirror_plane;
-    let glass_guide = if crate::pathtracer::reciprocal_bsdf() && plane[..3].iter().any(|&x| x != 0.) {
+    let glass_guide = if (crate::pathtracer::physics_reference() || crate::pathtracer::reciprocal_bsdf()) && plane[..3].iter().any(|&x| x != 0.) {
         if plane[3] > 0. { plane.map(|x| -x) } else { plane }
     } else if crate::pathtracer::physics_reference() {
         [0.; 4]
