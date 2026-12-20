@@ -146,11 +146,11 @@ struct ContactCache {
 }
 impl ContactCache {
     fn new(tris: &[crate::bvh::PackedTri], mats: &[MatG]) -> Self {
-        let mut glass_bounds: Vec<_> = tris
-            .iter()
-            .filter(|t| mats[t.mat_idx as usize].p1[2] > 1e-5)
-            .map(|t| t.aabb())
-            .collect();
+        Self::from_palette(tris, |i| mats[i as usize].p1[2] > 1e-5)
+    }
+
+    fn from_palette(tris: &[crate::bvh::PackedTri], glass: impl Fn(u32) -> bool) -> Self {
+        let mut glass_bounds: Vec<_> = tris.iter().filter(|t| glass(t.mat_idx)).map(|t| t.aabb()).collect();
         glass_bounds.sort_unstable_by(|a, b| a.0[0].total_cmp(&b.0[0]));
         let mut glo = [f32::INFINITY; 3];
         let mut ghi = [f32::NEG_INFINITY; 3];
@@ -621,17 +621,17 @@ struct TextureBuffers {
     uv: Buffer,
     scene: Buffer,
 }
+fn tex_triangle(t: &crate::bvh::PackedTri) -> TexTriG {
+    let pair = |a: [f32; 2], b: [f32; 2]| [a[0], a[1], b[0], b[1]];
+    TexTriG {
+        a: pair(t.uv0, t.extra_uv[0]),
+        b: pair(t.uv1, t.extra_uv[1]),
+        c: pair(t.uv2, t.extra_uv[2]),
+    }
+}
+
 fn texture_uv(tris: &[crate::bvh::PackedTri]) -> Vec<TexTriG> {
-    tris.iter()
-        .map(|t| {
-            let pair = |a: [f32; 2], b: [f32; 2]| [a[0], a[1], b[0], b[1]];
-            TexTriG {
-                a: pair(t.uv0, t.extra_uv[0]),
-                b: pair(t.uv1, t.extra_uv[1]),
-                c: pair(t.uv2, t.extra_uv[2]),
-            }
-        })
-        .collect()
+    tris.iter().map(tex_triangle).collect()
 }
 
 fn texture_buffers(
@@ -729,14 +729,21 @@ fn texture_buffers(
         scene.fog = [fog.near, fog.far, fog.density, 1.];
         scene.fog_color = v4(fog.color, 0.);
     }
-    let uv = texture_uv(&ctx.tris);
+    let uv = if spare == 0 && ctx.tris.len() >= 65536 && std::env::var_os("NB_FIRST_FRAME_SHARED_UPLOAD").is_some() {
+        initial::uv(dev, &ctx.tris)
+    } else {
+        None
+    };
+    let uv = uv
+        .or_else(|| editable_buffer(dev, &texture_uv(&ctx.tris), spare))
+        .ok_or("texture uv")?;
     Ok(TextureBuffers {
         slots,
         used: pixels.len() * 4,
         pixels: buf_with(dev, &pixels).ok_or("texture pixels")?,
         desc: buf_with(dev, &desc).ok_or("texture desc")?,
         mats: buf_with(dev, &mats).ok_or("texture mats")?,
-        uv: editable_buffer(dev, &uv, spare).ok_or("texture uv")?,
+        uv,
         scene: buf_with(dev, &[scene]).ok_or("texture scene")?,
     })
 }
@@ -2516,6 +2523,7 @@ fn still_curve_shape_cache_key() {
 #[derive(Default)]
 pub(crate) struct StillBuffers {
     pending_build: Option<initial::Build>,
+    pending_upload: Option<initial::Prepared>,
     pub(crate) spare: usize,
     pub(crate) curves: Option<CurveSet>,
     pub(crate) filter: crate::pathtracer::StillFilter,
@@ -2546,6 +2554,12 @@ pub(crate) struct StillBuffers {
     pub(crate) scatter: Vec<(usize, crate::pathtracer::ScatterProfile)>,
 }
 impl StillBuffers {
+    pub(crate) fn prepack(&mut self, triangles: &[crate::bvh::PackedTri], glass: Vec<bool>) {
+        if self.pending_build.is_some() {
+            self.pending_upload = initial::Prepared::new(triangles, glass);
+        }
+    }
+
     pub(crate) fn stage_first(&mut self, tris: &[crate::bvh::PackedTri]) -> Result<(), String> {
         if tris.len() >= 65536
             && std::env::var_os("NB_FIRST_FRAME_PREBUILD").is_some()
@@ -2656,6 +2670,7 @@ impl StillBuffers {
             scale,
         };
         self.resize = self.geometry.take().map(|key| (key, edit));
+        self.pending_upload = None;
         self.previous = None;
         self.changed.clear();
         self.blocks.clear();
@@ -2668,6 +2683,7 @@ impl StillBuffers {
     }
 
     pub(crate) fn dirty(&mut self, range: std::ops::Range<usize>, scale: f32) {
+        self.pending_upload = None;
         self.resize = None;
         self.scale = scale;
         if let Some(key) = self.geometry.take() {
@@ -2684,7 +2700,9 @@ impl StillBuffers {
         let data = slice_bytes(tris);
         let base = if core && data.len() >= 1024 * 1024 {
             let n = std::mem::size_of::<crate::bvh::PackedTri>();
-            if self.blocks.is_empty() || self.previous.is_none() {
+            if let Some(prepared) = self.pending_upload.as_mut() {
+                self.blocks = std::mem::take(&mut prepared.blocks);
+            } else if self.blocks.is_empty() || self.previous.is_none() {
                 self.blocks = data.par_chunks(KEY_CHUNK).map(|v| fnv1a_128(&[v])).collect();
             } else {
                 // The byte boundary can cut through a triangle. Rehash
@@ -2840,6 +2858,7 @@ fn render_attempt(
     }
 
     // --- scene buffers + acceleration structure (cached across unchanged-scene renders) --------
+    let scene_buffers = Stage::start("scene_buffers");
     let mut mats: Vec<MatG> = ctx.mats.iter().map(mat_g).collect();
     let scattering = still
         .as_ref()
@@ -3158,6 +3177,7 @@ fn render_attempt(
         let ranges = std::mem::take(&mut state.changed);
         state.previous.take().map(|old| (old, ranges, state.scale))
     });
+    let prepared_upload = still.as_deref_mut().and_then(|b| b.pending_upload.take());
     let curves = still.as_ref().and_then(|b| b.curves.as_ref());
     if let (Some(sc), Some((previous, ranges, scale))) = (sc_guard.as_mut(), dirty) {
         if core
@@ -3202,8 +3222,12 @@ fn render_attempt(
         }
     } else {
         let packing = Stage::start("pack");
-        let mut isolated = false;
-        let (flags, partners) = if pending_build.is_some() && mats.iter().all(|m| m.p1[2] <= 1e-5) {
+        let prepared_upload = prepared_upload
+            .filter(|p| core && pending_build.is_some() && spare == 0 && curves.is_none() && p.classes == classes);
+        let mut isolated = prepared_upload.is_some();
+        let (flags, partners) = if isolated {
+            (Vec::new(), vec![0; tris.len().max(1)])
+        } else if pending_build.is_some() && mats.iter().all(|m| m.p1[2] <= 1e-5) {
             // No transmissive material means there cannot be opposing
             // dielectric partners. The isolated case has all-zero flags.
             isolated = true;
@@ -3211,14 +3235,21 @@ fn render_attempt(
         } else {
             contact_buffers(tris, &mats, false, &mut isolated).expect("initial contact buffers")
         };
-        let direct = if core
+        let mut prepared_contacts = None;
+        let direct = if let Some(upload) = prepared_upload {
+            if timing() {
+                eprintln!("NB_STAGE prepack_hit 1");
+            }
+            prepared_contacts = upload.contacts;
+            Some(upload.direct)
+        } else if core
             && still.is_some()
             && curves.is_none()
             && !tris.is_empty()
             && std::env::var_os("NB_FIRST_FRAME_SHARED_UPLOAD").is_some()
             && tris.iter().all(|t| classes[t.mat_idx as usize] & 1 == 0)
         {
-            initial::upload(dev, tris, &flags, spare)
+            initial::upload(dev, tris, initial::Flags::Full(&flags), spare)
         } else {
             None
         };
@@ -3434,7 +3465,9 @@ fn render_attempt(
         let has_transmission = mats.iter().any(|m| m.p1[2] > 1e-5);
         sc_guard = Some(SceneGpuCache {
             isolated,
-            contacts: (still.is_some() && has_transmission && curves.is_none()).then(|| ContactCache::new(tris, &mats)),
+            contacts: prepared_contacts.or_else(|| {
+                (still.is_some() && has_transmission && curves.is_none()).then(|| ContactCache::new(tris, &mats))
+            }),
             large_geometry,
             key: scene_key,
             refits,
@@ -3538,6 +3571,8 @@ fn render_attempt(
     let (acc_c, acc_a, acc_n) = (acc_ref.acc_c.clone(), acc_ref.acc_a.clone(), acc_ref.acc_n.clone());
 
     lap("upload", tp);
+    drop(scene_buffers);
+    let bindings = Stage::start("bindings");
     let tp = std::time::Instant::now();
     let glass_guide = if crate::pathtracer::physics_reference() {
         ls.mirror_plane
@@ -3666,6 +3701,7 @@ fn render_attempt(
         None
     } else if let Some(state) = still {
         if state.textures.is_none() {
+            let _time = Stage::start("texture_init");
             state.textures = Some(texture_buffers(dev, ctx, Some(&state.spec_levels), state.spare)?);
         }
         state.textures.as_ref()
@@ -3805,6 +3841,8 @@ fn render_attempt(
             .ok_or("command buffer")
     };
     progress.backed_off |= attempt.recovering();
+    drop(bindings);
+    let dispatch_wall = Stage::start("dispatch_wall");
     let mut passes = Passes::new(
         attempt,
         dbg || profile_passes || timing(),
@@ -4233,6 +4271,14 @@ fn render_attempt(
             _ if progress.backed_off || scattering => 131_072,
             _ => 393_216,
         };
+        let preencode = short
+            && core
+            && prepared_still
+            && budget == 16_384
+            && adaptive.is_none()
+            && prefix.is_none()
+            && details.is_none()
+            && std::env::var_os("NB_FIRST_FRAME_PREENCODE").is_some();
         while s0 < stop {
             params.sample_start = s0;
             params.sample_count = batch.min(next_stop(s0) - s0);
@@ -4329,8 +4375,12 @@ fn render_attempt(
                     },
                 );
                 enc.endEncoding();
-                cb.commit();
-                passes.submitted(cb)?;
+                if preencode {
+                    passes.commit_serial(cb)?;
+                } else {
+                    cb.commit();
+                    passes.submitted(cb)?;
+                }
             }
             params.sample_group = 0;
             params.pad_g[0] = 0;
@@ -4347,6 +4397,12 @@ fn render_attempt(
                 if live == 0 {
                     break;
                 }
+            }
+        }
+        if preencode {
+            passes.drain_paced()?;
+            if timing() {
+                eprintln!("NB_STAGE serial_preencode 1");
             }
         }
     }
@@ -4415,6 +4471,8 @@ fn render_attempt(
     };
     // Reject a failed trace before downstream work acquires the shared NN plan.
     passes.finish()?;
+    drop(dispatch_wall);
+    let nn_wall = Stage::start("nn_wall");
     #[cfg(test)]
     if progress.stride != 0 {
         progress.check_counts(acc_ref, npx, spp);
@@ -4444,6 +4502,16 @@ fn render_attempt(
         let gpu_ms = gpu_elapsed(cbs, as_end);
         if timing() {
             eprintln!("NB_STAGE trace_gpu {gpu_ms:.6}");
+            eprintln!("NB_STAGE command_count {}", cbs.len());
+            eprintln!("NB_STAGE pace_sleep {:.6}", passes.paused.as_secs_f64() * 1000.);
+            eprintln!(
+                "NB_STAGE pace_inside {:.6}",
+                passes.paused_before_last.as_secs_f64() * 1000.
+            );
+            if let (Some(first), Some(last)) = (cbs.first(), cbs.last()) {
+                let span = (last.GPUEndTime() - first.GPUStartTime()) * 1000.;
+                eprintln!("NB_STAGE trace_span {span:.6}");
+            }
         }
         if has_guides && cbs.len() >= 2 {
             let (guide, trace) = cbs.split_last().unwrap();
@@ -4473,6 +4541,10 @@ fn render_attempt(
     let mut denoise_scale = None;
     let denoised = pending.and_then(|p| match p.wait_profiled(trace_end) {
         Ok((v, gpu_ms, read_ms, scale)) => {
+            if timing() {
+                eprintln!("NB_STAGE nn_gpu {gpu_ms:.6}");
+                eprintln!("NB_STAGE nn_read {read_ms:.6}");
+            }
             if dbg {
                 eprintln!("hb: metal-nn gpu  {gpu_ms:7.2} ms");
                 eprintln!("hb: nn readback   {read_ms:7.2} ms");
@@ -4485,6 +4557,7 @@ fn render_attempt(
             None
         }
     });
+    drop(nn_wall);
     let denoise_ms = if denoised.is_some() {
         tp.elapsed().as_secs_f64() * 1e3
     } else {

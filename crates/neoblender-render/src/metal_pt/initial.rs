@@ -11,6 +11,56 @@ pub(super) struct Direct {
     pub(super) large: bool,
 }
 
+/// Speculative data belongs to one move-only StagedWorld. Dirty and
+/// topology_changed discard it before a modified triangle can be consumed.
+pub(super) struct Prepared {
+    pub(super) classes: Vec<u8>,
+    pub(super) direct: Direct,
+    pub(super) blocks: Vec<u128>,
+    pub(super) contacts: Option<ContactCache>,
+}
+
+impl Prepared {
+    pub(super) fn new(tris: &[crate::bvh::PackedTri], glass: Vec<bool>) -> Option<Self> {
+        use rayon::prelude::*;
+        let _time = Stage::start("prepack_wall");
+        let has_glass = glass.iter().any(|v| *v);
+        let dielectric = |i: u32| glass[i as usize];
+        let (isolated, blocks) = rayon::join(
+            || !has_glass || crate::contact_pair::isolated_dielectrics(tris, dielectric),
+            || {
+                slice_bytes(tris)
+                    .par_chunks(KEY_CHUNK)
+                    .map(|v| fnv1a_128(&[v]))
+                    .collect()
+            },
+        );
+        if !isolated {
+            return None;
+        }
+        // Metal objects stay on the owner thread. The sibling job only
+        // reads the immutable triangle slice and the material mask.
+        let (direct, contacts) = std::thread::scope(|scope| {
+            let task = has_glass.then(|| scope.spawn(|| ContactCache::from_palette(tris, dielectric)));
+            let direct = gpu()
+                .ok()
+                .and_then(|g| upload(&g.dev, tris, Flags::Isolated(&glass), 0));
+            (direct, task.map(|t| t.join().unwrap()))
+        });
+        Some(Self {
+            classes: glass.into_iter().map(|b| (b as u8) << 1).collect(),
+            direct: direct?,
+            blocks,
+            contacts,
+        })
+    }
+}
+
+pub(super) enum Flags<'a> {
+    Full(&'a [(f32, [f32; 3])]),
+    Isolated(&'a [bool]),
+}
+
 fn allocate<T>(dev: &ProtocolObject<dyn MTLDevice>, count: usize) -> Option<Buffer> {
     let size = count.checked_mul(size_of::<T>())?;
     if size == 0 || size > isize::MAX as usize {
@@ -29,10 +79,26 @@ unsafe fn prefix<T>(buf: &mut Buffer, n: usize) -> &mut [MaybeUninit<T>] {
     unsafe { std::slice::from_raw_parts_mut(ptr.cast::<MaybeUninit<T>>(), n) }
 }
 
+pub(super) fn uv(dev: &ProtocolObject<dyn MTLDevice>, tris: &[crate::bvh::PackedTri]) -> Option<Buffer> {
+    use rayon::prelude::*;
+    let _time = Stage::start("uv_upload");
+    let mut uv = allocate::<TexTriG>(dev, tris.len())?;
+    // SAFETY: the fresh buffer has one record per triangle, is exclusively
+    // held here, and is completely initialized before binding it to Metal.
+    unsafe { prefix::<TexTriG>(&mut uv, tris.len()) }
+        .par_iter_mut()
+        .zip_eq(tris)
+        .with_min_len(8192)
+        .for_each(|(dst, tri)| {
+            dst.write(tex_triangle(tri));
+        });
+    Some(uv)
+}
+
 pub(super) fn upload(
     dev: &ProtocolObject<dyn MTLDevice>,
     tris: &[crate::bvh::PackedTri],
-    flags: &[(f32, [f32; 3])],
+    flags: Flags<'_>,
     spare: usize,
 ) -> Option<Direct> {
     use rayon::prelude::*;
@@ -58,14 +124,17 @@ pub(super) fn upload(
     let _fill = Stage::start("mesh_fill");
     let large = tris
         .par_iter()
-        .zip_eq(flags)
         .zip_eq(g)
         .zip_eq(e)
         .zip_eq(v)
         .zip_eq(ids)
         .enumerate()
         .with_min_len(8192)
-        .map(|(i, (((((t, flag), gt), et), vt), id))| {
+        .map(|(i, ((((t, gt), et), vt), id))| {
+            let flag = match flags {
+                Flags::Full(values) => values[i],
+                Flags::Isolated(glass) => (u8::from(glass[t.mat_idx as usize]) as f32, [0.; 3]),
+            };
             let (geo, edge, points) = pack_triangle(t, flag.0, flag.1);
             gt.write(geo);
             et.write(edge);

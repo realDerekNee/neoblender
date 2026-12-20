@@ -43,11 +43,36 @@ def read_open(log, start, barrier=False, request_ns=None):
     return m
 
 
+def geometry_digest(folder, first, count):
+    """Hash the logical byte order after timing, as if one host had exported it."""
+    h = hashlib.sha256()
+    with (folder / "geometry.bin").open("rb") as f, (folder / "collection.raw").open("rb") as group:
+        if group.seek(0, 2) != count * 96 or f.seek(0, 2) < first * 96 or min(first, count) < 0:
+            raise ValueError("invalid parallel geometry range")
+        group.seek(0)
+        f.seek(0)
+        left = first * 96
+        while left:
+            data = f.read(min(left, 1 << 20))
+            if not data:
+                raise ValueError("truncated mesh")
+            h.update(data)
+            left -= len(data)
+        for stream in (group, f):
+            while chunk := stream.read(1 << 20):
+                h.update(chunk)
+    return h.hexdigest()
+
+
 def digest(folder):
     # Validation runs after both images have been written.
     result = {}
     for pattern in ("*.bin", "world.hdr", "tiles*.tga", "mip*.tga", "*.png"):
         for path in sorted(folder.glob(pattern)):
+            if path.name == "geometry.bin" and (folder / "collection.raw").exists():
+                span = json.loads((folder / "scene.json").read_text())["collection_range"]
+                result[path.name] = geometry_digest(folder, *span)
+                continue
             h = hashlib.sha256()
             with path.open("rb") as f:
                 for buf in iter(lambda: f.read(1 << 20), b""):
@@ -61,7 +86,8 @@ def measure(args):
     if not cycles and (not args.still_only or not args.pipeline_pack or args.shader_cache):
         raise ValueError("supply a read-only pipeline pack and --still-only")
     if cycles and (args.shader_cache or args.pipeline_pack or args.still_only or args.world_worker
-                   or args.material_workers or args.camera_only_bakes
+                   or args.material_workers or args.camera_only_bakes or args.overlap_geometry or args.share_source
+                   or args.split_collection
                    or args.early_bvh or args.bulk_mesh or args.shared_upload or args.short_pacing
                    or args.render_graph_only or args.fine_bands):
         raise ValueError("Cycles uses its own renderer")
@@ -72,8 +98,8 @@ def measure(args):
     with tempfile.TemporaryDirectory(dir=dest) as tmp, Hosts() as hosts:
         begin = time.time_ns()
         workers = 2 if cycles else args.chart_workers
-        keys, launched = hosts.prepare(args.scene, chart_threads(workers, args.world_worker),
-                                       cycles=cycles, workers=workers, world=args.world_worker)
+        keys, launched = hosts.prepare(args.scene, chart_threads(workers, args.world_worker), cycles=cycles,
+                                       workers=workers, world=args.world_worker, split=bool(args.split_collection))
         ready = time.time_ns()
         assert launched
         start = request_ns = time.time_ns()
@@ -92,6 +118,20 @@ def measure(args):
             job["world_worker"] = args.world_worker
             job["material_workers"] = args.material_workers
             job["camera_only_bakes"] = args.camera_only_bakes
+            job["overlap_geometry"] = args.overlap_geometry
+            if args.split_collection:
+                if not args.material_workers or not args.overlap_geometry or args.scene != "monster":
+                    raise ValueError("split mesh requires Monster, local material workers and geometry overlap")
+                job["split_collection"] = args.split_collection
+            if args.share_source:
+                if not args.material_workers or args.scene != "monster":
+                    raise ValueError("shared gzip input requires local Monster material workers")
+                from shared_blend import expand_once
+                expanded = Path(tmp) / src.name
+                job["shared_input"] = expand_once(src, expanded, request_ns)
+                src = expanded
+            if args.overlap_geometry and not (args.bulk_mesh and args.early_bvh):
+                raise ValueError("geometry overlap requires --bulk-mesh and --early-bvh")
             if args.material_workers and (args.world_worker or not args.render_graph_only):
                 raise ValueError("material workers need a single full render host and inline world")
         if args.barrier:
@@ -114,6 +154,8 @@ def measure(args):
                     or result["first_stages"].get("bundle_miss") or result["device"] != "metal"):
                 raise ValueError("expected a first render with a shipped binary")
             logs = [folder / "capture.log"] + [folder / f"first-charts{i}.log" for i in range(job["chart_workers"])]
+            if args.split_collection:
+                logs.append(folder / "collection.log")
             driver.record(folder / "first-capture.json", captured, job)
         opened = [read_open(p, start, args.barrier and not (i and args.material_workers), request_ns)
                   for i, p in enumerate(logs)]
@@ -149,7 +191,11 @@ def main():
     p.add_argument("--world-worker", type=int, default=0, choices=range(1, 12),
                    help="reserve the last worker for panorama generation, with this many threads")
     p.add_argument("--bulk-mesh", action="store_true")
+    p.add_argument("--overlap-geometry", action="store_true",
+                   help="upload positions and submit the opaque BVH before the preview chart barrier")
     p.add_argument("--material-workers", action="store_true", help="UV workers read local materials only")
+    p.add_argument("--share-source", action="store_true", help="expand a self-contained gzip .blend once per request")
+    p.add_argument("--split-collection", help="evaluate a static mesh collection in an independent reader")
     p.add_argument("--camera-only-bakes", action="store_true", help="omit light sampling tables in unlit charts")
     p.add_argument("--render-graph-only", action="store_true")
     p.add_argument("--barrier", action="store_true", help="pause all hosts after file open until first render")

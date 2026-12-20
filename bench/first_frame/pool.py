@@ -25,8 +25,9 @@ def chart_threads(workers, world):
 class Job:
     """One framed exchange. Drain output and close input before reuse."""
 
-    def __init__(self, proc, src, started, job, charts):
-        self.start(proc, dict(job=job, charts=charts, src=str(src), started=started), charts)
+    def __init__(self, proc, src, started, job, charts, collection_worker=False):
+        self.start(proc, dict(job=job, charts=charts, src=str(src), started=started,
+                              collection_worker=collection_worker), charts)
 
     def start(self, proc, payload, charts, metal=False):
         self.proc = proc
@@ -108,7 +109,7 @@ class Hosts(ExitStack):
                 proc.kill()
                 proc.wait()
 
-    def prepare(self, scene, threads, *, cycles=False, workers=2, world=0):
+    def prepare(self, scene, threads, *, cycles=False, workers=2, world=0, split=False):
         # Command-line thread budgets must match the one-shot captures:
         # serial subdivision for classroom, six graph threads for Monster.
         budget = [threads]*workers
@@ -117,6 +118,10 @@ class Hosts(ExitStack):
         if workers not in (1, 2, 3) or min(budget) < 1 or sum(budget) > 12 or (world and workers < 2):
             raise ValueError("invalid chart worker count or thread budget")
         keys = [("geometry", 1 if scene == "classroom" else 6)] + list(enumerate(budget))
+        if split:
+            # A different scheduling order can perturb Skin + Subsurf by
+            # one float. Keep those meshes together on the serial host.
+            keys.append(("collection", 1))
         if cycles:
             keys = [("cycles", 5)]
         pending = []
@@ -144,7 +149,8 @@ class Hosts(ExitStack):
         workers = job.get("chart_workers", 2)
         world = job.get("world_worker", 0)
         threads = chart_threads(workers, world)
-        keys, startup = self.prepare(job["name"], threads, workers=workers, world=world)
+        split = bool(job.get("split_collection"))
+        keys, startup = self.prepare(job["name"], threads, workers=workers, world=world, split=split)
         job.update(mip_size=mip, chart_workers=workers, bake_threads=threads, stream_charts=True,
                    eager_shaders=True, parallel_geometry=True, blender_pool=True,
                    host_start=startup, host_ready_ms=(time.time_ns()-start)/1e6, cache_hit=False)
@@ -157,7 +163,19 @@ class Hosts(ExitStack):
         def open_renderer(payload):
             return MetalJob(renderer, payload, start)
 
-        return driver.pipeline(src, folder, job, start, open_job, open_renderer if renderer else None)
+        if not split:
+            return driver.pipeline(src, folder, job, start, open_job, open_renderer if renderer else None)
+        # One auxiliary host, one request. A successful render callback and
+        # complete export are mandatory even if Metal already has the data.
+        log = folder / "collection.log"
+        with Job(self.processes[keys[-1]], src, start, job, False, collection_worker=True) as host, log.open("w") as f:
+            events = driver.Events(host, f)
+            try:
+                capture, result = driver.pipeline(src, folder, job, start, open_job)
+            finally:
+                events.finish(host)
+        capture["collection"], _ = driver.inspect_log(log, host.returncode)
+        return capture, result
 
     def render(self, root, row):
         start = time.time_ns()

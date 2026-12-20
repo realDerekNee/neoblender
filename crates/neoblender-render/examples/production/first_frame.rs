@@ -55,6 +55,17 @@ fn triangle(b: &[u8], overlay: &[u8], mat_idx: u32, obj_idx: u32) -> Option<Pack
 }
 
 pub fn read(out: &Path, scene: &Scene, blocks: &[Value], first: usize, patch: bool) -> (Vec<PackedTri>, usize) {
+    read_parts(out, scene, blocks, first, patch, None)
+}
+
+pub fn read_parts(
+    out: &Path,
+    scene: &Scene,
+    blocks: &[Value],
+    first: usize,
+    patch: bool,
+    span: Option<[usize; 2]>,
+) -> (Vec<PackedTri>, usize) {
     use std::os::unix::fs::FileExt;
     let file = fs::File::open(out.join(if patch { "patch.bin" } else { "geometry.bin" })).unwrap();
     let bytes = file.metadata().unwrap().len();
@@ -66,7 +77,16 @@ pub fn read(out: &Path, scene: &Scene, blocks: &[Value], first: usize, patch: bo
     };
     // Give each chunk its final range up front. FileExt reads at explicit
     // offsets, so workers share neither a file cursor nor an input buffer.
-    let capacity = bytes as usize / 96;
+    let local = bytes as usize / 96;
+    let [at, length] = span.unwrap_or([local, 0]);
+    assert!(at <= local && length <= 6_000_000 - local);
+    let part = span.map(|_| {
+        assert!(!patch && length > 0);
+        let part = fs::File::open(out.join("collection.raw")).unwrap();
+        assert_eq!(part.metadata().unwrap().len(), (length * 96) as u64);
+        part
+    });
+    let capacity = local + length;
     let mut tris = Vec::<PackedTri>::with_capacity(capacity);
     let mut remaining = &mut tris.spare_capacity_mut()[..capacity];
     let mut jobs = vec![];
@@ -76,12 +96,31 @@ pub fn read(out: &Path, scene: &Scene, blocks: &[Value], first: usize, patch: bo
         let mat = scene.materials.keys().position(|m| m == material).unwrap() + 1;
         let mut n = block[1].as_u64().unwrap() as usize;
         assert!(n <= remaining.len());
+        // The splice must coincide with material block boundaries.
+        let (source, skip) = if pos < at {
+            assert!(pos + n <= at);
+            (&file, 0)
+        } else if pos < at + length {
+            assert!(pos + n <= at + length);
+            (part.as_ref().unwrap(), at)
+        } else {
+            (&file, length)
+        };
         while n > 0 {
             let size = n.min(65536);
             let bytes = if block[2] == true { size * 12 } else { 0 };
             let (dst, rest) = remaining.split_at_mut(size);
             remaining = rest;
-            jobs.push((pos, dst, offset, bytes != 0, mat as u32, slot as u32));
+            jobs.push((
+                pos,
+                dst,
+                offset,
+                bytes != 0,
+                mat as u32,
+                slot as u32,
+                source,
+                pos - skip,
+            ));
             slot += 1;
             pos += size;
             offset += bytes;
@@ -91,13 +130,13 @@ pub fn read(out: &Path, scene: &Scene, blocks: &[Value], first: usize, patch: bo
     assert_eq!((pos, offset), (capacity, attr.len()));
     let written: Vec<_> = jobs
         .into_par_iter()
-        .map_init(Vec::new, |buf, (base, dst, start, over, m, o)| {
+        .map_init(Vec::new, |buf, (base, dst, start, over, m, o, source, input)| {
             let mut keep = 0;
             // Read at most 768 KiB per worker at once. Preserve the
             // original object index even across several IO operations.
             for first in (0..dst.len()).step_by(8192) {
                 buf.resize((dst.len() - first).min(8192) * 96, 0);
-                file.read_exact_at(buf, ((base + first) * 96) as u64).unwrap();
+                source.read_exact_at(buf, ((input + first) * 96) as u64).unwrap();
                 for (i, corners) in buf.chunks_exact(96).enumerate() {
                     let j = start + 12 * (first + i);
                     let w = if over { &attr[j..j + 12] } else { &[] };
@@ -386,6 +425,37 @@ pub fn redraw(still: &mut PreparedMetalStill<'_>, out: &Path, opts: &PathTraceOp
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_collection_keeps_full_slots_and_rejects_a_partial_block() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target")
+            .join(format!("split-test-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let mut scene = Scene::default();
+        scene.materials.clear();
+        scene.materials.insert("a".into(), Material::default());
+        let blocks = [json!(["a", 1]), json!(["a", 2]), json!(["a", 1])];
+        let mut corners = vec![0u8; 96 * 4];
+        for (i, t) in corners.chunks_exact_mut(96).enumerate() {
+            t[32..36].copy_from_slice(&(1. + i as f32).to_le_bytes());
+            t[68..72].copy_from_slice(&1f32.to_le_bytes());
+        }
+        fs::write(root.join("geometry.bin"), &corners).unwrap();
+        let expected = read(&root, &scene, &blocks, 0, false);
+        for [at, len] in [[0, 1], [1, 2], [3, 1]] {
+            let mut main = corners.clone();
+            let group: Vec<_> = main.drain(at * 96..(at + len) * 96).collect();
+            fs::write(root.join("geometry.bin"), main).unwrap();
+            fs::write(root.join("collection.raw"), group).unwrap();
+            let actual = read_parts(&root, &scene, &blocks, 0, false, Some([at, len]));
+            assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
+        }
+        assert!(std::panic::catch_unwind(|| { read_parts(&root, &scene, &blocks, 0, false, Some([1, 1])) }).is_err());
+        fs::remove_file(root.join("geometry.bin")).unwrap();
+        fs::remove_file(root.join("collection.raw")).unwrap();
+        fs::remove_dir(root).unwrap();
+    }
 
     #[test]
     fn chunked_reads_keep_overlay_and_object_slots_after_rejected_faces() {

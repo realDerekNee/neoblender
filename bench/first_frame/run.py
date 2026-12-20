@@ -106,8 +106,9 @@ class Events:
         # A failed renderer can leave the chart readers waiting for their
         # next page. Close stdin first. Popen.__exit__ alone closes stdout
         # first and can deadlock against the reader thread.
-        with suppress(BrokenPipeError):
-            proc.stdin.close()
+        if proc.stdin is not None:
+            with suppress(BrokenPipeError):
+                proc.stdin.close()
         try:
             proc.wait(timeout=15)
         except subprocess.TimeoutExpired:
@@ -264,9 +265,12 @@ def pipeline(src, folder, job, start, open_job=None, open_renderer=None):
                             worker.stdin.write("geometry\n")
                             worker.stdin.flush()
                         if line.startswith("RESULT "):
+                            result_ms = (time.time_ns() - start) / 1e6
                             result = json.loads(line[7:])
+                            preview_ms = result_ms
                             if baker:
                                 charts = (baker.preview if progressive else baker.finish)(result["tiles"])
+                                preview_ms = (time.time_ns() - start) / 1e6
                                 scene_file = folder / "scene.json"
                                 scene = json.loads(scene_file.read_text())
                                 scene["environment"].update(charts.pop("environment"))
@@ -301,7 +305,8 @@ def pipeline(src, folder, job, start, open_job=None, open_renderer=None):
         capture["refinement"] = full_charts
         trace = metal_log.read_text().split("PREVIEW ", 1)
         row.update(preview=preview, first_stages=metric_totals(trace[0]), refinement_stages=metric_totals(trace[1]))
-    capture.update(capture_ms=ready, shader_hint_ms=hint_ms, geometry_ready_ms=geometry_ready_ms, split_ms=0.)
+    capture.update(capture_ms=ready, shader_hint_ms=hint_ms, geometry_ready_ms=geometry_ready_ms,
+                   result_ms=result_ms, preview_join_ms=preview_ms, split_ms=0.)
     row.update(stages=metrics, direct=True, file_to_png_ms=row["launch_to_png_ms"])
     return capture, row
 
@@ -333,6 +338,9 @@ def setup(args):
                       NB_FIRST_FRAME_SINGLE_AS="1", NB_FIRST_FRAME_SHORT="1")
     os.environ.pop("NB_FIRST_FRAME_SHARED_UPLOAD", None)
     os.environ.pop("NB_FIRST_FRAME_PREBUILD", None)
+    os.environ.pop("NB_FIRST_FRAME_PREENCODE", None)
+    if getattr(args, "overlap_geometry", False) and getattr(args, "fine_bands", False):
+        os.environ["NB_FIRST_FRAME_PREENCODE"] = "1"
     if getattr(args, "fine_bands", False):
         os.environ["NB_CORE_BANDS"] = "first-frame-fine"
     if getattr(args, "early_bvh", False):

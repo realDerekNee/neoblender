@@ -42,6 +42,8 @@ from materials import (
 
 start = time.perf_counter()
 dependencies = sorted(set(bpy.utils.blend_paths(absolute=True, packed=False)))
+if job.get("shared_input") and dependencies:
+    raise ValueError("a relocated .blend must be self-contained")
 load_ms = (time.time_ns() - int(os.environ["NB_BENCH_LAUNCH_NS"])) / 1.0e6
 materials = Materials()
 profile = dict(triangulate_ms=0., translate_ms=0., write_ms=0.)
@@ -429,6 +431,7 @@ def curves(o, m):
 # while Blender still owns the evaluated meshes. The caller waits for a
 # successful render and process exit before accepting the measurement.
 early_handoff = job.get("bulk_mesh") and job.get("pipeline") and pages is not None
+split_plan = None
 
 
 def publish_capture():
@@ -438,12 +441,15 @@ def publish_capture():
         # The chart bake appends specular map indices but never renumbers
         # material slots or moves triangles. Hand off immutable corner data.
         early = dict(blocks=blocks, materials=materials.table, camera=result["camera"])
+        if split_plan:
+            early["collection_range"] = result["collection_range"]
         (out / "blocks.json").write_text(json.dumps(early))
         print("GEOMETRY_READY", flush=True)
     before_tiles = time.perf_counter()
     world_ms = 1000 * (before_geometry - start)
     if pages is not None:
-        pages.flush(final=True)
+        if not job.get("overlap_geometry"):
+            pages.flush(final=True)
         atlas_side = 4
     else:
         atlas_side = materials.bake(source_scene=sc, threads=job.get("bake_threads", 3))
@@ -455,8 +461,9 @@ def publish_capture():
         result["owners"] = owners
         result["chart_domains"] = sorted(set(materials.planes) | materials.hair_grid)
         result["tile_sources"] = [[m.name_full, n, i, k] for m, n, i, k in materials.tiles]
-    (out / "scene.json").write_text(json.dumps(result, indent=2))
-    (out / "audit.json").write_text(json.dumps(materials.audit, indent=2))
+    indent = None if early_handoff else 2
+    (out / "scene.json").write_text(json.dumps(result, indent=indent))
+    (out / "audit.json").write_text(json.dumps(materials.audit, indent=indent))
     print(
         "RESULT "
         + json.dumps(
@@ -481,6 +488,29 @@ def publish_capture():
 
 
 
+@contextlib.contextmanager
+def handoff(stream, overlay, started):
+    """Publish after the batch is unmapped, before the OS closes dirty files.
+
+    A new reader sees the complete immutable byte stream after flush. Close
+    failures still invalidate the request at the GRAPH_FINISHED barrier.
+    """
+    yield
+    stream.flush()
+    overlay.flush()
+    if split_plan:
+        items, at, _ = split_plan
+        first = owners[at][1]
+        count = collection_mesh.insert(out, int(os.environ["NB_BENCH_LAUNCH_NS"]), items,
+                                       blocks[first:first+len(items)], profile)
+        result["collection_range"] = [sum(b[1] for b in blocks[:first]), count]
+        result["triangles"] += count
+        if result["triangles"] > 6_000_000:
+            raise RuntimeError("shared machine triangle budget exceeded")
+    profile["mesh_ms"] = (time.perf_counter() - started) * 1000
+    publish_capture()
+
+
 class Capture(bpy.types.RenderEngine):
     bl_idname = "NB_PRODUCTION"
     bl_label = "NeoBlender production"
@@ -492,12 +522,16 @@ class Capture(bpy.types.RenderEngine):
                 profile["graph_eval_ms"] = 1000 * (self_clock - before_geometry)
             assert dg.mode == "RENDER"
             camera(dg.scene_eval.camera)
+            if early_handoff:
+                profile["camera_ready_ms"] = 1000 * (time.perf_counter()-self_clock)
             if pages is not None and pages.needs_instances and not job.get("render_graph_only"):
                 measured("plan_ms", pages.hint, evaluated_objects(dg))
             shared = {"remaining": 128 << 20}
             with contextlib.ExitStack() as files:
                 f = files.enter_context((out / "geometry.bin").open("w+b" if job.get("bulk_mesh") else "wb"))
                 attributes = files.enter_context((out / "overlay.bin").open("wb"))
+                if job.get("overlap_geometry"):
+                    files.enter_context(handoff(f, attributes, self_clock))
                 if job.get("bulk_mesh"):
                     sys.path.insert(0, str(here.parent / "first_frame"))
                     from bulk_mesh import Batch
@@ -509,10 +543,26 @@ class Capture(bpy.types.RenderEngine):
                     sys.path.insert(0, str(here.parent / "first_frame"))
                     from parallel_geometry import ParallelGeometry
                     shared["writer"] = files.enter_context(ParallelGeometry(f, profile))
+                def splice():
+                    # Single-slot, shadow-casting, non-overlay objects. Start
+                    # their charts now and let the main graph keep walking.
+                    for obj in split_plan[0]:
+                        first = len(blocks)
+                        key = measured("translate_ms", materials.lookup, obj.material_slots[0].material)
+                        if "voronoi" in materials.table[key]:
+                            raise ValueError("object coordinates require the main graph")
+                        blocks.append([key, 0])
+                        owners.append([obj.name_full, first, len(blocks), False])
+                        pages.flush()
+
+                if early_handoff:
+                    profile["walk_start_ms"] = 1000 * (time.perf_counter()-self_clock)
                 for i in dg.object_instances:
                     if not i.show_self:
                         continue
                     o, m = i.object, i.matrix_world
+                    if split_plan and len(owners) == split_plan[1]:
+                        splice()
                     first = len(blocks)
                     if o.type == "LIGHT":
                         lamp(o, m)
@@ -545,11 +595,21 @@ class Capture(bpy.types.RenderEngine):
                         notes.append([o.name, "unsupported " + o.type])
                     if job.get("first_frame") and len(blocks) > first:
                         owners.append([o.name_full, first, len(blocks), bool(i.is_instance)])
+                if split_plan:
+                    if len(owners) == split_plan[1]:
+                        splice()
+                    if [o[0] for o in owners] != split_plan[2] or any(o[3] for o in owners):
+                        raise ValueError("render graph did not preserve collection order")
                 if early_handoff:
+                    if job.get("overlap_geometry"):
+                        # The order and domain of every material are known.
+                        # Start the last page before the native batch writes.
+                        pages.flush(final=True)
                     profile["graph_walk_ms"] = 1000 * (time.perf_counter()-self_clock)
-            profile["mesh_ms"] = (time.perf_counter() - self_clock) * 1000
-            if early_handoff:
-                publish_capture()
+            if not job.get("overlap_geometry"):
+                profile["mesh_ms"] = (time.perf_counter() - self_clock) * 1000
+                if early_handoff:
+                    publish_capture()
             print("MESH_EXPORT_SECONDS", time.perf_counter() - self_clock)
             self.end_result(self.begin_result(0, 0, 1, 1))
         except Exception:
@@ -674,10 +734,17 @@ if not job.get("live"):
             if np.linalg.norm(edges[1]) > 1.0e-5:
                 result["portals"].append([corners.mean(0).tolist(), edges[1].tolist(), edges[2].tolist()])
     if pages is not None and job.get("early_materials"):
-        measured("plan_ms", pages.hint, source_objects(sc))
+        measured("plan_ms", pages.hint, source_objects(sc), job.get("overlap_geometry", False))
+    if job.get("split_collection"):
+        import collection_mesh
+        if not (early_handoff and job.get("material_workers") and job.get("first_frame") and job.get("overlap_geometry")):
+            raise ValueError("unsupported mesh split")
+        split_plan = collection_mesh.plan(sc, job["split_collection"])
     bpy.utils.register_class(Capture)
     r.engine = Capture.bl_idname
     before_geometry = time.perf_counter()
+    if early_handoff:
+        profile["graph_begin_ms"] = (time.time_ns()-int(os.environ["NB_BENCH_LAUNCH_NS"]))/1e6
     bpy.ops.render.render(scene=sc.name)
     if "error" in result or not result["triangles"]:
         raise RuntimeError(result.get("error", "empty capture"))

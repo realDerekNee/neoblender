@@ -1,0 +1,115 @@
+import gzip
+import hashlib
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import time
+from types import SimpleNamespace
+import unittest
+import zlib
+
+from chart_stream import instance_guess, publish_prediction
+from collection_mesh import insert
+from new_scene import geometry_digest
+from shared_blend import expand_once
+from timeline import ledger
+
+
+class FirstPng(unittest.TestCase):
+    def test_instance_hint_cannot_override_actual_bin_order(self):
+        self.assertEqual(sorted(instance_guess(i) for i in range(1, 8)), [i/8 for i in range(1, 8)])
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            prediction = dict(page=4, rows=[["oak", "Mix", 6, "Overlay/0.25"]])
+            truth = dict(page=4, rows=[["oak", "Mix", 6, "Overlay/0.75"]])
+            (folder / "predicted4.tga").write_bytes(b"wrong")
+            self.assertFalse(publish_prediction(folder, prediction, truth))
+            self.assertFalse(list(folder.iterdir()))
+
+    def test_one_clock_including_png_and_overlapping_bvh(self):
+        s = dict(t_geometry=51, t_corners=60, t_wait=70, t_atlas=81, t_prepare=83, t_render=89,
+                 t_encode=118, device_wall=27, dispatch_wall=15, trace_gpu=11, trace_span=14,
+                 pace_sleep=2, nn_wall=5, nn_read=.5, nn_gpu=3, film=2, look=0, png_encode=1.8,
+                 png_write=.2, build=11, command_count=12)
+        row = dict(file_to_png_ms=185, first_command_ms=120, launch_to_png_ms=120, first_stages=s)
+        capture = dict(geometry_ready_ms=50, result_ms=52, preview_join_ms=79, capture_ms=80)
+        trial = ledger(row, capture)
+        self.assertEqual(trial["renderer_wait"], 10)
+        self.assertEqual(trial["phases"]["atlas_ipc"], 1)
+        self.assertEqual(sum(trial["phases"].values()), 40)
+        serial = dict(row, fine_bands=True, first_stages=dict(s, pace_inside=1.5))
+        parts = ledger(serial, capture)["phases"]
+        self.assertEqual(parts["between_commands"], 1.5)
+        self.assertEqual(parts["dispatch_edges"], .5)
+        self.assertEqual(sum(parts.values()), 40)
+        serial["first_stages"]["pace_inside"] = 3
+        with self.assertRaises(ValueError):
+            ledger(serial, capture)
+        s["t_wait"] = 80.75
+        trial = ledger(row, capture)
+        self.assertEqual(trial["renderer_wait"], 0)
+        self.assertEqual(trial["phases"]["geometry_remainder"], .75)
+        self.assertEqual(trial["phases"]["atlas_ipc"], .25)
+        s["t_wait"] = 82
+        with self.assertRaises(ValueError):
+            ledger(row, capture)
+        s["t_wait"] = 70
+        with self.assertRaises(ValueError):
+            ledger(dict(row, first_command_ms=118), capture)
+        with self.assertRaises(ValueError):
+            ledger(dict(row, first_stages=dict(s, trace_gpu=16)), capture)
+
+    def test_only_one_complete_request_local_source(self):
+        with TemporaryDirectory() as tmp:
+            src, dst = [Path(tmp)/p for p in ("input", "expanded")]
+            raw = b"BLENDER-v400" + bytes(4096)
+            good = gzip.compress(raw)
+            for invalid in [b"BLENDER", gzip.compress(b"x"*32), good[:-2], good+good,
+                            good[:12]+bytes(7)+good[19:]]:
+                src.write_bytes(invalid)
+                with self.assertRaises((ValueError, zlib.error)):
+                    expand_once(src, dst, time.time_ns())
+                self.assertFalse(dst.exists())
+            src.write_bytes(good)
+            self.assertEqual(expand_once(src, dst, time.time_ns())["bytes"], len(raw))
+            self.assertEqual(dst.read_bytes(), raw)
+            with self.assertRaises(FileExistsError):
+                expand_once(src, dst, time.time_ns())
+
+    def test_logical_splice_hash_and_truncation(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            a, b, c = [bytes([i])*96 for i in (1, 2, 3)]
+            (folder/"geometry.bin").write_bytes(a+c)
+            (folder/"collection.raw").write_bytes(b)
+            for i, full in enumerate((b+a+c, a+b+c, a+c+b)):
+                self.assertEqual(geometry_digest(folder, i, 1), hashlib.sha256(full).hexdigest())
+            for span in [(3, 1), (0, 2), (-1, 1)]:
+                with self.assertRaises(ValueError):
+                    geometry_digest(folder, *span)
+
+    def test_stale_material_order_and_short_stream_fail_closed(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            a = SimpleNamespace(name_full="paint")
+            item = SimpleNamespace(name_full="ball", material_slots=[SimpleNamespace(material=a)])
+            row = dict(start=10, parts=[["ball", "paint", 23]])
+            (folder/"collection.json").write_text(json.dumps(row))
+            blocks = [["paint", 0]]
+
+            def read(stamp=10):
+                return insert(folder, stamp, [item], blocks, {})
+
+            (folder/"collection.raw").write_bytes(bytes(23*96))
+            self.assertEqual(read(), 23)
+            self.assertEqual(blocks, [["paint", 23]])
+            blocks[0][1] = 0
+            with self.assertRaises(ValueError):
+                read(11)
+            a.name_full = "changed"
+            with self.assertRaises(ValueError):
+                read()
+            a.name_full = "paint"
+            (folder/"collection.raw").write_bytes(bytes(21*96))
+            with self.assertRaises(ValueError):
+                read()

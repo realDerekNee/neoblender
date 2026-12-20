@@ -81,12 +81,23 @@ def evaluated_objects(graph):
             yield instance.object, (instance.random_id & 0xFFFFFFFF) / 4294967295.
 
 
-def early_pages(objects):
-    """Predict bake inputs only. Defer a random-dependent tail to the render graph."""
+def instance_guess(index):
+    """Cover the unit interval in mirrored base-two van der Corput order."""
+    value, weight = 1., .5
+    while index:
+        value -= weight * (index & 1)
+        weight *= .5
+        index >>= 1
+    return value
+
+
+def early_pages(objects, speculate=False):
+    """Predict bake inputs only. The actual graph must confirm every page."""
     from materials import Materials, gradient_coords
     import numpy as np
 
     mats = Materials()
+    instances = {}
 
     def complete():
         return [manifest(mats, p) for p in range(min(len(mats.tiles) // PAGE, MAX_EARLY_PAGES))]
@@ -126,9 +137,16 @@ def early_pages(objects):
             if overlay:
                 name, _, socket, cuts, _ = overlay
                 if mesh.color_attributes.get(name):
-                    if cuts and rand is None:
-                        return complete(), True
-                    mats.overlay_variant(mat, socket, cuts, rand if rand is not None else 0.5)
+                    sample = rand
+                    if cuts and sample is None:
+                        if not speculate:
+                            return complete(), True
+                        # Only the order in which intervals are first visited
+                        # matters. The worker bakes the exact bin midpoint.
+                        key = mat.name_full
+                        instances[key] = instances.get(key, 0) + 1
+                        sample = instance_guess(instances[key])
+                    mats.overlay_variant(mat, socket, cuts, sample if sample is not None else 0.5)
             if len(mats.tiles) >= PAGE * MAX_EARLY_PAGES:
                 return complete(), False
     mats.append_specular()
@@ -155,11 +173,11 @@ class Pages:
         self.hinted = 0
         self.needs_instances = False
 
-    def hint(self, objects):
+    def hint(self, objects, speculate=False):
         if self.pages:
             raise ValueError("hints must precede evaluated pages")
         try:
-            plan, self.needs_instances = early_pages(objects)
+            plan, self.needs_instances = early_pages(objects, speculate)
             lines = [json.dumps(dict(data, hint=True), allow_nan=False) for data in plan[self.hinted:]]
         except (ValueError, KeyError, IndexError, TypeError, AttributeError, RuntimeError) as exc:
             print("Skipping chart prediction", str(exc), flush=True)

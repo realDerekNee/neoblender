@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 
 from compare_new import compare, load
 from gate import evaluate
+from timeline import ledger
 from verify import compare as compare_edits, difference, pixels
 
 
@@ -58,6 +59,8 @@ def check_scene(root, scene):
             seen.add(row["request_ns"])
             if tag == "first":
                 verify_image_pair(folder, tag, row)
+                if row.get("overlap_geometry"):
+                    ledger(row, load(folder / "first-capture.json"))
 
     cold = root / "cold" / scene
     tags = ["raw1", "raw2", "raw3"]
@@ -71,6 +74,8 @@ def check_scene(root, scene):
         row = load(cold / (tag + ".json"))
         capture = load(cold / (tag + "-capture.json"))
         check_cold(row, capture, seen)
+        if "t_atlas" in row["first_stages"]:
+            ledger(row, capture)
         verify_image_pair(cold, tag, row)
         elapsed.append(row["file_to_png_ms"])
         launch.append(capture["stages"]["blender_start_ms"])

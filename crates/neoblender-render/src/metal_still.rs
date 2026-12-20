@@ -285,6 +285,10 @@ pub(super) struct Passes<'a> {
     limit: usize,
     last_yield: Instant,
     pub yields: usize,
+    pub paused: Duration,
+    // Sleeps before the latest submitted command, excluding any last
+    // post-completion pause that falls outside the GPU timestamp span.
+    pub paused_before_last: Duration,
     checked: usize,
     total: usize,
     pub commands: Vec<Command>,
@@ -300,6 +304,8 @@ impl<'a> Passes<'a> {
             limit: pacing.map_or(3, |p| p.inflight),
             last_yield: Instant::now(),
             yields: 0,
+            paused: Duration::ZERO,
+            paused_before_last: Duration::ZERO,
             checked: 0,
             total: 0,
             commands: Vec::new(),
@@ -322,14 +328,35 @@ impl<'a> Passes<'a> {
     }
 
     pub fn submitted(&mut self, cb: Command) -> Result<(), String> {
+        self.paused_before_last = self.paused;
         self.commands.push(cb);
         if self.attempt.core && self.commands.len() - self.checked >= self.limit {
-            self.finish()?;
-            if let Some(gap) = self.pacing.and_then(|p| p.pause(self.last_yield.elapsed())) {
-                std::thread::sleep(gap);
-                self.last_yield = Instant::now();
-                self.yields += 1;
-            }
+            self.drain_paced()?;
+        }
+        Ok(())
+    }
+
+    /// The CPU may encode a new band while the GPU is busy. It may not
+    /// submit it before the preceding band is checked and pacing is paid.
+    pub fn commit_serial(&mut self, cb: Command) -> Result<(), String> {
+        assert!(self.attempt.serial && self.limit == 1);
+        if self.commands.len() != self.checked {
+            self.drain_paced()?;
+        }
+        cb.commit();
+        self.paused_before_last = self.paused;
+        self.commands.push(cb);
+        Ok(())
+    }
+
+    pub fn drain_paced(&mut self) -> Result<(), String> {
+        self.finish()?;
+        if let Some(gap) = self.pacing.and_then(|p| p.pause(self.last_yield.elapsed())) {
+            let start = Instant::now();
+            std::thread::sleep(gap);
+            self.last_yield = Instant::now();
+            self.paused += self.last_yield.duration_since(start);
+            self.yields += 1;
         }
         Ok(())
     }

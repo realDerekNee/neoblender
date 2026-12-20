@@ -154,12 +154,24 @@ fn main() {
 }
 
 #[cfg(target_os = "macos")]
+fn milestone(job: &Value, label: &str) {
+    if let Some(ns) = first_frame::launch_ns(job) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        eprintln!("NB_STAGE t_{label} {:.6}", now.saturating_sub(ns) as f64 / 1e6);
+    }
+}
+
+#[cfg(target_os = "macos")]
 fn run_job(mut job: Value) {
     if job["replay"] == true {
         return replay::run(&job);
     }
     let direct = job["direct"] == true;
     let mut early = None;
+    let mut staged = None;
     if direct {
         neoblender_render::prepare_persistent();
         if job["await_capture"] == true {
@@ -198,6 +210,7 @@ fn run_job(mut job: Value) {
                 }
             }
             assert_eq!(ready.trim(), "geometry");
+            milestone(&job, "geometry");
             let root = Path::new(job["out"].as_str().unwrap());
             let preview = read_json(&root.join("blocks.json"));
             let palette = preview["materials"].as_object().unwrap();
@@ -214,13 +227,34 @@ fn run_job(mut job: Value) {
                 .any(|m| m["transmission"].as_f64().unwrap_or(0.) > 1e-5);
             let eye: [f32; 3] = serde_json::from_value(preview["camera"]["position"].clone()).unwrap();
             let begin = Instant::now();
-            let geometry = first_frame::read(root, &minimal, preview["blocks"].as_array().unwrap(), 0, false);
+            let range = preview.get("collection_range").map(|v| {
+                assert!(job["split_collection"].is_string());
+                serde_json::from_value::<[usize; 2]>(v.clone()).unwrap()
+            });
+            let geometry =
+                first_frame::read_parts(root, &minimal, preview["blocks"].as_array().unwrap(), 0, false, range);
             let large = eye.iter().any(|x| x.abs() >= 16.)
                 || geometry.0.iter().any(|t| {
                     let (lo, hi) = t.aabb();
                     lo.into_iter().chain(hi).any(|v| v.abs() >= 16.)
                 });
             eprintln!("NB_STAGE corners {:.6}", begin.elapsed().as_secs_f64() * 1000.);
+            milestone(&job, "corners");
+            let geometry = if job["overlap_geometry"] == true {
+                let input = PreparedMetalStill::stage_world(geometry.0, geometry.1, palette.len()).unwrap();
+                milestone(&job, "submitted");
+                let hints: Vec<_> = std::iter::once(false)
+                    .chain(
+                        palette
+                            .values()
+                            .map(|m| m["transmission"].as_f64().unwrap_or(0.) > 1e-5),
+                    )
+                    .collect();
+                staged = Some(input.upload(hints));
+                None
+            } else {
+                Some(geometry)
+            };
             early = Some((preview, geometry));
             // Never serialize chart decode, geometry packing or AS build
             // behind compilation. The real dispatch waits on the same PSO.
@@ -228,10 +262,12 @@ fn run_job(mut job: Value) {
                 let _ = neoblender_render::pathtracer::PreparedMetalStill::prewarm_tiled(alpha, glass, large);
             });
             ready.clear();
+            milestone(&job, "wait");
             if std::io::stdin().read_line(&mut ready).unwrap() == 0 {
                 return;
             }
             job["atlas"] = json!(ready.trim().parse::<usize>().unwrap());
+            milestone(&job, "atlas");
         }
     }
     let out = Path::new(job["out"].as_str().unwrap());
@@ -254,6 +290,7 @@ fn run_job(mut job: Value) {
             || {
                 if let Some((preview, geometry)) = early {
                     assert_eq!(preview["blocks"], spec["blocks"]);
+                    assert_eq!(preview["collection_range"], spec["collection_range"]);
                     assert!(preview["materials"]
                         .as_object()
                         .unwrap()
@@ -261,7 +298,13 @@ fn run_job(mut job: Value) {
                         .eq(scene.materials.keys()));
                     geometry
                 } else {
-                    first_frame::read(out, &scene, spec["blocks"].as_array().unwrap(), 0, false)
+                    Some(first_frame::read(
+                        out,
+                        &scene,
+                        spec["blocks"].as_array().unwrap(),
+                        0,
+                        false,
+                    ))
                 }
             },
             || {
@@ -275,7 +318,7 @@ fn run_job(mut job: Value) {
                 }
             },
         );
-        Some(geo)
+        geo
     } else {
         None
     };
@@ -475,13 +518,18 @@ fn run_job(mut job: Value) {
             ..opts.clone()
         };
         seeds.push(opts.seed);
+        if i == 0 {
+            milestone(&job, "prepare");
+        }
         let begin = Instant::now();
         let (mut im, st) = if std::env::var_os("NB_PRODUCTION_ONESHOT").is_some() {
             neoblender_render::render_pathtrace_gpu_only(&scene, &frame, &opts).unwrap()
         } else {
             let still = prepared.get_or_insert_with(|| {
                 let near = spec["near"].as_f64().unwrap_or(0.) as f32;
-                let configured = if let Some((tris, n)) = packed.take() {
+                let configured = if let Some(world) = staged.take() {
+                    PreparedMetalStill::from_staged_world(&scene, &opts, shift, near, &profiles, world)
+                } else if let Some((tris, n)) = packed.take() {
                     PreparedMetalStill::from_world_triangles(&scene, &opts, shift, near, &profiles, tris, n)
                 } else {
                     PreparedMetalStill::new(&scene, &frame, &opts, shift, near, &profiles)
@@ -534,6 +582,9 @@ fn run_job(mut job: Value) {
                     configured
                 }
             });
+            if i == 0 {
+                milestone(&job, "render");
+            }
             still.render(opts.samples, opts.seed, opts.denoise).unwrap()
         };
         ms.push(begin.elapsed().as_secs_f64() * 1000.);
@@ -567,13 +618,20 @@ fn run_job(mut job: Value) {
             }));
         }
         if i == 0 && chunks == 1 && !probe {
-            im.save_png(&png).unwrap();
+            milestone(&job, "encode");
+            let encode = Instant::now();
+            let bytes = im.encode_png();
+            let writing = Instant::now();
+            fs::write(&png, bytes).unwrap();
             if let Some(ns) = first_frame::launch_ns(&job) {
                 let finish = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap()
                     .as_nanos();
                 launch_to_png_ms = Some((finish - ns) as f64 / 1.0e6);
+                let write_ms = writing.elapsed().as_secs_f64() * 1000.;
+                eprintln!("NB_STAGE png_encode {:.6}", (writing - encode).as_secs_f64() * 1000.);
+                eprintln!("NB_STAGE png_write {write_ms:.6}");
             }
         }
         let refinement = if job["mip_size"].is_number() {

@@ -36,13 +36,18 @@ def serve():
     staged = None
     while line := sys.stdin.readline():
         packet = json.loads(line)
+        split = packet.get("collection_worker", False)
         partial = packet.get("charts", False) and packet["job"].get("material_workers", False)
-        count = 0
-        if partial and (number or staged is not None or bpy.data.filepath):
-            raise ValueError("material-only loading requires an unused factory host")
+        count = objects = 0
+        if (partial or split) and (number or staged is not None or bpy.data.filepath):
+            raise ValueError("partial loading requires an unused factory host")
         if staged is None:
             opening = time.time_ns()
-            if partial:
+            if split:
+                sys.path.insert(0, str(here))
+                from collection_mesh import load_group, export_group
+                scene, objects = load_group(bpy, packet["src"], packet["job"]["split_collection"])
+            elif partial:
                 count = load_materials(bpy, packet["src"])
             elif bpy.ops.wm.open_mainfile(filepath=packet["src"], load_ui=False, use_scripts=False) != {"FINISHED"}:
                 raise RuntimeError("failed to open Blender source")
@@ -65,7 +70,8 @@ def serve():
         if cycles:
             assert not packet["charts"] and number == 1
             script = here.parent / "production/cycles.py"
-        sys.path[:] = base
+        if not split:
+            sys.path[:] = base
         for name in ("config", "materials", "chart_stream", "parallel_geometry", "portal"):
             sys.modules.pop(name, None)
         sys.argv[:] = [str(script), "--", json.dumps(job)]
@@ -73,8 +79,12 @@ def serve():
         os.environ["NB_FILE_OPEN_NS"] = str(packet["started"] if staged else opening)
         print("NB_OPEN " + json.dumps(dict(sequence=number, pid=os.getpid(), start=packet["started"],
                                           opening=opening, opened=opened, staged=bool(staged),
-                                          material_count=count)), flush=True)
+                                          material_count=count, mesh_count=objects)), flush=True)
         staged = None
+        if split:
+            export_group(bpy, scene, job, packet["started"])
+            print("NB_HOST_DONE", flush=True)
+            continue
         scope = runpy.run_path(str(script), run_name="__main__")
         if not packet["charts"] and not cycles:
             bpy.utils.unregister_class(scope["Capture"])

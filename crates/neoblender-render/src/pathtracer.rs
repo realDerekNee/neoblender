@@ -3969,7 +3969,9 @@ fn apply_still_look(
 #[cfg(target_os = "macos")]
 mod prepared;
 #[cfg(target_os = "macos")]
-pub use prepared::{AreaProfile, PreparedMetalStill, ScatterProfile, StillFilter, StillLimits, VoronoiSurface};
+pub use prepared::{
+    AreaProfile, PreparedMetalStill, ScatterProfile, StagedWorld, StillFilter, StillLimits, VoronoiSurface,
+};
 
 // Both the lens displacement and the focus plane live in the same coordinates as the mesh.
 fn lens_in_scene_units(cam: &neoblender_ir::Camera, units: neoblender_ir::Units, distance: f64) -> (f32, f32) {

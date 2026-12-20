@@ -158,6 +158,26 @@ fn orient(light: &mut AnalyticLight, axis: Option<[f32; 3]>) -> Result<(), Strin
     Ok(())
 }
 
+/// Owns exactly one ordered triangle stream, including any pending opaque
+/// acceleration build. No global slot or lookup by scene name is involved.
+pub struct StagedWorld {
+    triangles: Vec<PackedTri>,
+    ids: Vec<String>,
+    material_count: usize,
+    buffers: crate::metal_pt::StillBuffers,
+}
+
+impl StagedWorld {
+    /// A hint may only eliminate work when all final opacity and transmission
+    /// classes match, including the implicit default material at slot zero.
+    pub fn upload(mut self, glass: Vec<bool>) -> Self {
+        if glass.len() == self.material_count + 1 {
+            self.buffers.prepack(&self.triangles, glass);
+        }
+        self
+    }
+}
+
 impl<'a> PreparedMetalStill<'a> {
     /// `shift` is the film center offset at unit distance (right/up).
     /// Pass one profile per source light, or an empty slice for ordinary IR lighting.
@@ -190,8 +210,18 @@ impl<'a> PreparedMetalStill<'a> {
         triangles: Vec<PackedTri>,
         object_count: usize,
     ) -> Result<Self, String> {
+        let world = Self::stage_world(triangles, object_count, scene.materials.len())?;
+        Self::from_staged_world(scene, opts, shift, clip_start, profiles, world)
+    }
+
+    /// Validate and submit the immutable positions before the UV workers
+    /// finish. Final material keys and block order are checked by the caller.
+    pub fn stage_world(
+        triangles: Vec<PackedTri>,
+        object_count: usize,
+        material_count: usize,
+    ) -> Result<StagedWorld, String> {
         if object_count > 6_000_000
-            || !scene.objects.is_empty()
             || triangles
                 .par_windows(2)
                 .with_min_len(16384)
@@ -199,11 +229,32 @@ impl<'a> PreparedMetalStill<'a> {
             || triangles
                 .par_iter()
                 .with_min_len(16384)
-                .any(|t| t.obj_idx as usize >= object_count || t.mat_idx as usize > scene.materials.len() || !finite(t))
+                .any(|t| t.obj_idx as usize >= object_count || t.mat_idx as usize > material_count || !finite(t))
         {
             return Err("invalid packed input".into());
         }
         let ids = (0..object_count).map(|i| format!("block{i:06}")).collect();
+        let mut buffers = crate::metal_pt::StillBuffers::default();
+        buffers.stage_first(&triangles)?;
+        Ok(StagedWorld {
+            triangles,
+            ids,
+            material_count,
+            buffers,
+        })
+    }
+
+    pub fn from_staged_world(
+        scene: &'a Scene,
+        opts: &PathTraceOptions,
+        shift: [f32; 2],
+        clip_start: f32,
+        profiles: &[AreaProfile],
+        world: StagedWorld,
+    ) -> Result<Self, String> {
+        if !scene.objects.is_empty() || scene.materials.len() != world.material_count {
+            return Err("invalid packed input".into());
+        }
         Self::from_input(
             scene,
             &EvaluatedFrame::default(),
@@ -211,7 +262,7 @@ impl<'a> PreparedMetalStill<'a> {
             shift,
             clip_start,
             profiles,
-            Some((triangles, ids)),
+            Some(world),
         )
     }
 
@@ -222,7 +273,7 @@ impl<'a> PreparedMetalStill<'a> {
         shift: [f32; 2],
         clip_start: f32,
         profiles: &[AreaProfile],
-        packed: Option<(Vec<PackedTri>, Vec<String>)>,
+        packed: Option<StagedWorld>,
     ) -> Result<Self, String> {
         if opts.device.resolve() == RenderDevice::Cpu
             || opts.window.is_some()
@@ -234,10 +285,10 @@ impl<'a> PreparedMetalStill<'a> {
             return Err("invalid light profile count or lens shift".into());
         }
         let direct = packed.is_some();
-        let mut buffers = crate::metal_pt::StillBuffers::default();
-        if let Some((triangles, _)) = &packed {
-            buffers.stage_first(triangles)?;
-        }
+        let (mut buffers, packed) = match packed {
+            Some(world) => (world.buffers, Some((world.triangles, world.ids))),
+            None => (crate::metal_pt::StillBuffers::default(), None),
+        };
         let (mut ctx, cam, aperture, focus) = prepare_still_input(scene, frame, opts, false, packed, |name, start| {
             if std::env::var_os("NB_FIRST_FRAME_TIMING").is_some() {
                 let name = if name == "bvh" { "flatten" } else { name };
@@ -947,6 +998,8 @@ impl<'a> PreparedMetalStill<'a> {
             || !self.buffers.scatter.is_empty()
             || self.ctx.mats.iter().any(|m| m.m.transmission > 1e-4);
         let nn = denoise && pick_denoiser(true, spp, win.film_npx(), transmissive) == Denoiser::MetalNn;
+        let timed = std::env::var_os("NB_FIRST_FRAME_TIMING").is_some();
+        let device_start = Instant::now();
         let g = crate::metal_pt::render(
             &self.ctx,
             &self.camera,
@@ -959,6 +1012,7 @@ impl<'a> PreparedMetalStill<'a> {
             None,
             Some(&mut self.buffers),
         )?;
+        let finish_start = Instant::now();
         let pre = g.denoised.map(|hdr| PreDenoised {
             hdr,
             ms: g.denoise_ms,
@@ -979,7 +1033,20 @@ impl<'a> PreparedMetalStill<'a> {
             self.scene.environment.bloom.as_ref(),
             None,
         );
-        Ok(apply_still_look(self.scene, &opts, result))
+        let display_start = Instant::now();
+        let image = apply_still_look(self.scene, &opts, result);
+        if timed {
+            eprintln!(
+                "NB_STAGE device_wall {:.6}",
+                (finish_start - device_start).as_secs_f64() * 1000.
+            );
+            eprintln!(
+                "NB_STAGE film {:.6}",
+                (display_start - finish_start).as_secs_f64() * 1000.
+            );
+            eprintln!("NB_STAGE look {:.6}", display_start.elapsed().as_secs_f64() * 1000.);
+        }
+        Ok(image)
     }
 }
 

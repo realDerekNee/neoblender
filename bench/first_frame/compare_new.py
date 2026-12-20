@@ -22,15 +22,27 @@ def check_hosts(row, engine, barrier):
             or row.get("variant") or row.get("resident") or row["barrier"] != barrier
             or row["seeds"] != [42] or row["edits"] or row["runs"] != 1 or row["height"] != 360):
         raise ValueError("unexpected scene reuse or render settings")
-    if (len(hosts) != (1 if engine == "cycles" else 1+row["chart_workers"])
+    split = bool(row.get("split_collection"))
+    if split and (engine != "neo" or row.get("name") != "monster" or not row.get("material_workers")
+                  or not row.get("overlap_geometry")):
+        raise ValueError("unexpected mesh worker configuration")
+    if (len(hosts) != (1 if engine == "cycles" else 1+row["chart_workers"]+int(split))
             or len({h["pid"] for h in hosts}) != len(hosts)
             or stamp < row["prepared_ns"] or not row["startup_ms"] > 0):
         raise ValueError("invalid host preparation")
     start = hosts[0]["start"]
+    if row.get("shared_input"):
+        source = row["shared_input"]
+        if (engine != "neo" or not row.get("material_workers")
+                or not 0 <= source["begin_ms"] < source["begin_ms"] + source["inflate_ms"]
+                <= source["ready_ms"] <= (min(h["opening"] for h in hosts) - stamp)/1e6):
+            raise ValueError("source must be expanded inside the same file request")
     for index, host in enumerate(hosts):
-        partial = bool(index and row.get("material_workers"))
-        staged = barrier and not partial
+        mesh_reader = split and index == len(hosts)-1
+        partial = bool(index and row.get("material_workers") and not mesh_reader)
+        staged = barrier and not (partial or mesh_reader)
         if (host["sequence"] != 1 or host["staged"] != staged or host["start"] != start
+                or (host.get("mesh_count", 0) > 0) != mesh_reader
                 or (host.get("material_count", 0) > 0) != partial
                 or not stamp <= host["opening"] <= host["opened"]
                 or (host["opened"] > start if staged else host["opening"] < start)
@@ -84,6 +96,7 @@ def compare(neo, cycles, barrier):
                     reference[image] = data
             if engine == "neo":
                 capture = load(folder / "first-capture.json")
+                stages = row["first_stages"]
                 if capture["launch_ns"] != row["hosts"][0]["start"] or not capture["triangles"]:
                     raise ValueError("missing fresh geometry")
                 config = [row[k] for k in ("name","spp","mip_size","chart_workers","bulk_mesh",
@@ -91,6 +104,21 @@ def compare(neo, cycles, barrier):
                 config += [row["sha256"][x] for x in ("geometry.bin","overlay.bin")]
                 config += [row.get("world_worker", 0), row["bake_threads"], row.get("early_bvh", False)]
                 config += [row.get(k, False) for k in ("fine_bands", "material_workers", "camera_only_bakes")]
+                config.append(row.get("overlap_geometry", False))
+                config.append(bool(row.get("shared_input")))
+                config.append(row.get("split_collection"))
+                if row.get("split_collection"):
+                    aux = capture["collection"]
+                    if (aux["bulk_instances"] != row["hosts"][-1]["mesh_count"]
+                            or aux["bulk_triangles"] + capture["stages"]["bulk_triangles"] != capture["triangles"]
+                            or not 0 < aux["ready_ms"] <= capture["geometry_ready_ms"]):
+                        raise ValueError("missing or late auxiliary geometry")
+                if row.get("overlap_geometry") and not (
+                        row.get("bulk_mesh") and row.get("early_bvh") and stages.get("prepack_hit") == 1
+                        and capture["geometry_ready_ms"] <= stages["t_geometry"] <= stages["t_corners"]
+                        <= stages["t_submitted"] <= stages["t_wait"] <= stages["t_atlas"]
+                        <= stages["t_render"] < render):
+                    raise ValueError("geometry was not staged before the atlas barrier")
                 if row.get("early_bvh") and row["first_stages"].get("early_hit") != 1:
                     raise ValueError("expected a verified opaque acceleration structure")
                 if settings is not None and config != settings:
