@@ -153,13 +153,13 @@ def ratios(quality_passed, overlap, seconds, render, encode, nb_db, cy_db):
 
 
 def compare(out, data, film, name, source, require_isolation=False, single=False,
-            *, samples=None, phone_limit=None, reference_root=None):
+            *, samples=None, phone_limit=None, reference_root=None, threshold=None):
     from quality import cycles_reference, read, shared_scores
 
     spp, count, fps, mid = PROFILES[name]
     if samples is not None:
         spp = samples
-    rows = load_records(source / (name + '.jsonl'), name, spp)
+    rows = load_records(source / (name + '.jsonl'), name, spp, threshold)
     if len(rows) != count:
         raise ValueError(f'{name} has {len(rows)} Cycles frames, expected {count}')
     check_chunks(name, rows, require_isolation or single)
@@ -191,7 +191,7 @@ def compare(out, data, film, name, source, require_isolation=False, single=False
     passed = check(name, count, None, out)['passed']
     allowed = passed and (name != 'phone' or (phone_limit is not None and 0 < neo <= phone_limit))
     trace_ratio, ratio = ratios(allowed, overlap, neo, render, encode, nb_db, cy_db)
-    return dict(scene=name, frames=count, fps=fps, calibration_frame=mid, cycles_spp=spp,
+    return dict(scene=name, frames=count, fps=fps, calibration_frame=mid, cycles_spp=spp, cycles_threshold=threshold,
                 nb_traced_spp=traced_spp(details), quality_passed=passed, db_matched=same_db(nb_db, cy_db),
                 nb_mid_db=nb_db, cycles_mid_db=cy_db, mid_delta_db=round(nb_db-cy_db, 4),
                 reference_sha256=hashlib.sha256(ref.read_bytes()).hexdigest(),
@@ -227,7 +227,8 @@ def comparison_sheet(out, data, single=False):
         label(draw, 48, top+238, f"实追 {row['nb_traced_spp']:.2f} 条 / 像素", 22, DIM)
         sources = [(out / f'{scene}-after.png', 'NeoBlender', 'nb', NEW),
                    ((out / row['records']).parent / f'{scene}-mid.png',
-                    f"Cycles {row['cycles_spp']} spp", 'cycles', OLD)]
+                    (f"Cycles ≤{row['cycles_spp']} spp" if row['cycles_threshold'] else
+                     f"Cycles {row['cycles_spp']} spp"), 'cycles', OLD)]
         for k, (path, title, prefix, color) in enumerate(sources):
             left = 355+k*772
             with Image.open(path) as image:
@@ -258,10 +259,13 @@ if __name__ == '__main__':
     parser.add_argument('--cycles-root', type=Path, help='resume from an existing checkpoint directory')
     parser.add_argument('--samples', action='append', nargs=2, default=[], metavar=('SCENE', 'SPP'),
                         help='measured Cycles level for this movie, checked against every frame')
+    parser.add_argument('--threshold', action='append', nargs=2, default=[], metavar=('SCENE', 'THRESHOLD'),
+                        help='Cycles adaptive sampling, SPP is the maximum')
     parser.add_argument('--baseline', type=Path, help='original timing.csv, required for a phone ratio')
     args = parser.parse_args()
     profiles = {name: int(spp) for name, spp in args.samples}
-    if set(profiles).difference(PROFILES):
+    thresholds = {name: float(value) for name, value in args.threshold}
+    if (set(profiles) | set(thresholds)).difference(PROFILES):
         parser.error('unknown scene')
     phone_limit = None
     if args.baseline:
@@ -274,7 +278,8 @@ if __name__ == '__main__':
         if name in args.repeat:
             source /= 'repeat'
         row = compare(args.results, args.scratch, args.film, name, source, args.require_isolation, args.single_trial,
-                      samples=profiles.get(name), phone_limit=phone_limit, reference_root=args.reference_root)
+                      samples=profiles.get(name), phone_limit=phone_limit, reference_root=args.reference_root,
+                      threshold=thresholds.get(name))
         row['records'] = os.path.relpath(source / (name + '.jsonl'), args.results)
         print(name, 'NeoBlender', row['nb_seconds'], 'Cycles', row['cycles_seconds'],
               'ratio', row['full_ratio'], 'overlap', row['overlap'])

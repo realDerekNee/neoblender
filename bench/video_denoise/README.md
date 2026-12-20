@@ -671,3 +671,18 @@ Publish the selected pair at the root as well. The comparison checks six
 lease records, build consistency within each set, sample counts, output
 settings and file identities. It measures runtime changes only. Evaluate
 the selected movies against independent controls before claiming quality.
+
+### Fixed and adaptive Cycles calibration
+
+To search between integer Cycles levels without changing the NeoBlender
+estimator, pass e.g. `24@0.03` to `cycles.py`. This is a *cap* of 24 spp
+with the native adaptive stopping threshold 0.03, four minimum samples,
+seed 0 and the same OIDN output. Bare integers remain nonadaptive. The
+`rN` control is always fixed-rate, unfiltered and uses seed 587. Select a
+setting on the calibration image, then run the entire movie with
+`cycles_movie.py --samples 24 --threshold 0.03 --isolated`. Give
+`movie_times.py` the same setting (`--samples fast 24 --threshold fast 0.03`
+for the fast shot). The example numbers are illustrative. A checkpoint
+with a different threshold or minimum is rejected. Always score the actual
+timed, decoded midpoint again. A search result or a value interpolated
+between two measured levels cannot certify a ratio.

@@ -126,6 +126,21 @@ class MovieTimer(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     load_records(path, 'fast')
 
+    def test_adaptive_trials_must_use_one_recorded_threshold_and_seed(self):
+        row = dict(frame=0, spp=24, seconds=1., oidn=True, device=['GPU'],
+                   threshold=.08, min_samples=4, seed=0)
+        with TemporaryDirectory(dir='.') as d:
+            path = Path(d) / 'fast.jsonl'
+            path.write_text(json.dumps(row))
+            self.assertEqual(load_records(path, 'fast', 24, .08), [row])
+            for threshold in [None, 0, .02, float('nan')]:
+                with self.assertRaises(ValueError):
+                    load_records(path, 'fast', 24, threshold)
+            for change in [dict(seed=587), dict(min_samples=8), dict(threshold=None)]:
+                path.write_text(json.dumps(row) + '\n' + json.dumps(dict(row, frame=1, **change)))
+                with self.assertRaises(ValueError):
+                    load_records(path, 'fast', 24, .08)
+
     def test_effective_spp_counts_fresh_paths_including_partial_frames(self):
         details = dict(width=3, height=4, frames=2, requested_spp=256,
                        temporal_observation_paths=60, temporal_guide_paths=4, temporal_repair_paths=14)

@@ -29,10 +29,17 @@ scene.render.image_settings.compression = 0
 scene.render.dither_intensity = 0.
 scene.cycles.denoiser = 'OPENIMAGEDENOISE'
 scene.cycles.denoising_use_gpu = True
-scene.cycles.use_adaptive_sampling = False
 for sample in samples.split(','):
     is_ref = sample.startswith('r')
-    n = int(sample.lstrip('r'))
+    count, sep, value = sample.lstrip('r').partition('@')
+    n = int(count)
+    threshold = float(value) if sep else None
+    if n <= 0 or (sep and (is_ref or not 0 < threshold <= 1)):
+        raise ValueError('expected N, rN or N@threshold for Cycles')
+    scene.cycles.use_adaptive_sampling = bool(sep)
+    if sep:
+        scene.cycles.adaptive_threshold = threshold
+        scene.cycles.adaptive_min_samples = 4
     scene.cycles.samples = n
     scene.cycles.use_denoising = not is_ref
     scene.cycles.seed = 587 if is_ref else 0
@@ -52,5 +59,6 @@ for sample in samples.split(','):
         elapsed = time.perf_counter() - t
         assert path.exists()
         print('CYCLESJSON', json.dumps(dict(device=gpus, frame=f, spp=n, oidn=not is_ref, seconds=elapsed,
+            threshold=threshold, min_samples=4 if sep else None, seed=scene.cycles.seed,
             started=started, ended=time.monotonic(),
             blender=bpy.app.version_string, path=str(path))),flush=True)

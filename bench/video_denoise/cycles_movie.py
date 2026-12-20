@@ -18,25 +18,40 @@ PROFILES = {'phone': (96, 181, 30, 90), 'fast': (7, 25, 24, 12), 'detail': (88, 
 BLENDER_SCRIPT = Path(__file__).resolve().with_name('cycles.py')
 
 
-def load_records(path, name, samples=None):
+def sample_label(spp, threshold):
+    if type(spp) is not int or spp <= 0:
+        raise ValueError('expected a positive integer sample count')
+    if threshold is None:
+        return str(spp)
+    if not 0 < threshold <= 1:
+        raise ValueError('invalid Cycles adaptive threshold')
+    return f'{spp}@{threshold}'
+
+
+def config_matches(row, threshold):
+    return (row.get('threshold') == threshold and row.get('seed', 0) == 0 and
+            row.get('min_samples') == (4 if threshold is not None else None))
+
+
+def load_records(path, name, samples=None, threshold=None):
     spp, count, _, _ = PROFILES[name]
     if samples is not None:
-        if type(samples) is not int or samples < 1:
-            raise ValueError('expected a positive integer sample count')
         spp = samples
+    sample_label(spp, threshold)
     rows = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
     if len(rows) > count or any(
-        row['frame'] != i or row['spp'] != spp or not row['device'] or
+        not config_matches(row, threshold) or row['frame'] != i or row['spp'] != spp or not row['device'] or
         not row['oidn'] or not row['seconds'] > 0 for i, row in enumerate(rows)
     ):
         raise ValueError(f'invalid or non-contiguous frames in {path}')
     return rows
 
 
-def render_chunk(batch, name, blend, start, output, temp, chunk_frames=80, isolated=False, samples=None):
+def render_chunk(batch, name, blend, start, output, temp, chunk_frames=80, isolated=False, samples=None, threshold=None):
     spp, count, fps, mid = PROFILES[name]
     if samples is not None:
         spp = samples
+    level = sample_label(spp, threshold)
     if not 1 <= chunk_frames <= 80:
         raise ValueError('invalid chunk size')
     frames = range(start, min(count, start + chunk_frames))
@@ -45,7 +60,7 @@ def render_chunk(batch, name, blend, start, output, temp, chunk_frames=80, isola
     with logfile.open('w') as log:
         code, overlap = batch.run(
             ['blender', '-b', blend, '--python-exit-code', '1', '-P', BLENDER_SCRIPT,
-             '--', temp, ','.join(map(str, frames)), str(spp)],
+             '--', temp, ','.join(map(str, frames)), level],
             name + str(start), stdout=log, stderr=subprocess.STDOUT)
     if isolated:
         overlap.update(before | renderers())
@@ -53,11 +68,11 @@ def render_chunk(batch, name, blend, start, output, temp, chunk_frames=80, isola
             for line in logfile.read_text(errors='replace').splitlines()
             if 'CYCLESJSON ' in line]
     if code or not rows or len(rows) > len(frames) or any(
-        r['frame'] != frames[i] or r['spp'] != spp or not r['device'] or
+        not config_matches(r, threshold) or r['frame'] != frames[i] or r['spp'] != spp or not r['device'] or
         not r['oidn'] or not r['seconds'] > 0 for i, r in enumerate(rows)
     ):
         raise RuntimeError(f'check {logfile}')
-    images = temp / str(spp)
+    images = temp / level
     if start <= mid < start + len(rows):
         shutil.copyfile(images / f'{mid:03}.png', output / f'{name}-mid.png')
     part = f'{name}-{start:03}-{start + len(rows) - 1:03}.mp4'
@@ -85,13 +100,13 @@ def has_overlap(rows):
     return any(r['render_overlap'] or r['encode_overlap'] for r in rows)
 
 
-def movie(name, blend, output, isolated=False, samples=None):
+def movie(name, blend, output, isolated=False, samples=None, threshold=None):
     _, count, _, _ = PROFILES[name]
     output.mkdir(parents=True, exist_ok=True)
     target = Path('target')
     target.mkdir(exist_ok=True)
     record = output / (name + '.jsonl')
-    rows = load_records(record, name, samples)
+    rows = load_records(record, name, samples, threshold)
     if isolated and has_overlap(rows):
         raise ValueError('use a clean output directory for isolated timings')
     master = output / f'{name}-rgb.mp4'
@@ -107,7 +122,7 @@ def movie(name, blend, output, isolated=False, samples=None):
                     break
                 with tempfile.TemporaryDirectory(prefix='.cycles-', dir=target) as temp:
                     chunk = render_chunk(batch, name, blend, len(rows), output, Path(temp),
-                                         10 if isolated else 80, isolated, samples)
+                                         10 if isolated else 80, isolated, samples, threshold)
                 if isolated and has_overlap(chunk):
                     batch.log('discard overlapping chunk', chunk[0]['part'])
                     # Retry the same range only if the other renderer has
@@ -147,5 +162,6 @@ if __name__ == '__main__':
     parser.add_argument('--isolated', action='store_true',
                         help='discard overlapping groups and yield the GPU while another renderer is present')
     parser.add_argument('--samples', type=int, help='override the historical calibration level')
+    parser.add_argument('--threshold', type=float, help='Cycles adaptive stopping threshold, minimum four samples')
     args = parser.parse_args()
-    movie(args.scene, args.blend.resolve(strict=True), args.output, args.isolated, args.samples)
+    movie(args.scene, args.blend.resolve(strict=True), args.output, args.isolated, args.samples, args.threshold)
