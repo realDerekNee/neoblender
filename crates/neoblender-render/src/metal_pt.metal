@@ -4176,7 +4176,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             float4 params=c.objinv[uint(m.pa)];
             float ior2=layer_ior(m.p1.y,dot(wi,smooth_n),params.x,params.y);
             float3 sn2=backfacing ? -smooth_n : smooth_n;
-            Closure second=build_closure(m,c.tab,m.color2.xyz,m.p2.z,m.p2.x,ior2,sn2,ng,wi,backfacing,blur,st.aov_open,aov,params.w,float3(0),false,sn2,sn2,pair_mix,true,c.objinv[uint(m.pa)+1u],params.z);
+            Closure second=build_closure(P.transport.directional != 0, st.diffuse_ray ? P.transport.caustics : 3u, m,c.tab,m.color2.xyz,m.p2.z,m.p2.x,ior2,sn2,ng,wi,backfacing,blur,st.aov_open,aov,params.w,float3(0),false,sn2,sn2,pair_mix,true,c.objinv[uint(m.pa)+1u],params.z);
             for(uint j=0;j<second.n && cl.n<MAX_LOBES;++j) {
                 cl.lobes[cl.n++]=second.lobes[j];
                 cl.sw_sum+=second.lobes[j].sw;
