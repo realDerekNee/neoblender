@@ -7,6 +7,7 @@ from pathlib import Path
 import metal_batch as mb
 import product_metal as pm
 import trace_cpu_film as cpu
+import trace_gate as gate
 import trace_general as g
 from product_linear import load
 from trace_breakdown import dump
@@ -17,6 +18,7 @@ EXE = g.pr.LOCAL / "production160"
 BUILD = pm.work / "production-160"
 STUDIO = pm.work / "v160/gpu_bench"
 SEED = 49367
+REV = "210a718e781a"
 
 
 def build():
@@ -102,12 +104,16 @@ def plan(root):
 
 def main(root, action):
     d = root / "round160"
+    audit = root / gate.FOLDER / REV
+    assert gate.R8 and (audit / "manifest.json").exists()
     batch = plan(root)
     if action == "run":
         assert (d / "PLAN.md").exists() and not (d / "batch.json").exists()
         dump(d / "batch.json", batch)
         mb.quiet.MAX_JOB_SECONDS = 395
-        mb.batch(d, str(root), "worker")
+        mb.batch(d, str(root), "worker", "--r8")
+        shutil.copy2(d / "lease.json", audit / "lease.json")
+        gate.main(root, "score", REV)
         return
     mb.locked()
     assert action == "worker" and load(d / "batch.json") == batch
@@ -123,10 +129,16 @@ def main(root, action):
                 in log
             )
     mb.locked()
+    gate.main(root, "worker", REV)
+    mb.locked()
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "build":
+    if sys.argv[1] == "audit":
+        assert gate.R8
+        gate.CYCLES = "physics-r8/a9bfb067a66b"
+        gate.main(Path(sys.argv[2]).resolve(), "build", REV)
+    elif sys.argv[1] == "build":
         build()
     else:
         main(Path(sys.argv[1]).resolve(), sys.argv[2])

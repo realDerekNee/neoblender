@@ -78,7 +78,12 @@ def read_case(d, r, hot):
     if mode in ("sample", "nested", "pair", "soft", "split"):
         active = "nb: glass strata=" in log
     if mode in ("scan", "slot", "support"):
-        active = k == PRODUCTS[0] and "nb: oidn region Layout" in log
+        opts = j.get("settings", {})
+        active = (
+            opts.get("NB_CORE_ISLANDS") == "1"
+            and opts.get("NB_CORE_ROI") == "64"
+            and "nb: oidn region Layout" in log
+        )
     if mode == "border":
         active = "nb: glass detail " in log
     if mode in {"vec", "hemi", "both"}:
