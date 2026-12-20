@@ -23,6 +23,11 @@ def edit(scene, case):
     if case == "bar-world":
         for ray in ("diffuse", "glossy", "transmission", "scatter"):
             setattr(scene.world.cycles_visibility, ray, True)
+    elif case in ("bar-area", "bar-nospot", "bar-nopoint"):
+        kind = case.partition("-")[2].removeprefix("no").upper()
+        for lamp in lamps:
+            if lamp.data.type == kind:
+                lamp.hide_render = True
     elif case == "bar-fog":
         scene.objects["ENV-Fog.001"].hide_render = True
     elif case in ("bar-lights", "bar-glossy", "bar-smooth", "bar-linear"):
@@ -42,6 +47,14 @@ def edit(scene, case):
                     else:
                         for link in list(node.outputs["Linear"].links):
                             tree.links.new(node.outputs["Quadratic"], link.to_socket)
+    elif case == "clock-noblur":
+        scene.cycles.blur_glossy = 0
+    elif case == "clock-sampleoff":
+        scene.world.cycles.sampling_method = "NONE"
+    elif case == "clock-ggx":
+        for node in bpy.data.materials["wallClock_Glass"].node_tree.nodes:
+            if node.type == "BSDF_GLASS":
+                node.distribution = "GGX"
     elif case == "clock-shadow":
         scene.objects["glass"].visible_shadow = True
     elif case in ("clock-bare", "clock-white", "clock-barewhite"):

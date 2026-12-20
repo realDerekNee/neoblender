@@ -66,6 +66,27 @@ export only. Surface shader support for Noise remains a separate path.
 For BOTH, a failed surface graph may still omit the extra shader bump.
 The audit records any actual geometric movement independently.
 
+### Compiled sockets and paired validation
+
+With `NB_COMPILE_NODES=1`, fixed-socket graphs allocate one register
+per validated operation. A graph whose only varying inputs are attributes
+loads barycentrics and attribute IDs directly. If material maps, overlays,
+camera maps and raster fog are all absent, its Metal source excludes those
+lookups while retaining the triangle data. The structural cache key
+includes these choices. Changing a graph to read Geometry or Camera Data
+must restore construction of the full shading point. Ordinary fixed
+scenes use the same function constants as before.
+
+Run `python3 bench/material_nodes/paired_report.py manifest.csv output`
+for a completed batch. The header is `name,after,before,sha256`. The two
+directory columns are relative to the current directory. Leave before
+empty for unpaired cases and sha256 empty for synthetic tests. Duplicate
+source digests, different paired scene or reference bytes, or a mix of
+executables within either column cause validation errors. Cases with
+no AOV stay in the status denominator. The script repacks the linear
+images and checks each table against its archive. A historical baseline
+with different snapshots belongs in a separate comparison column.
+
 ## Round 4 integration
 
 A snapshot contains **one** render view layer. The exporter, Cycles

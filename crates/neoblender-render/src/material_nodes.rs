@@ -112,9 +112,13 @@ impl Program {
         let mut offset = 12;
         let mut literals = Vec::with_capacity(count);
         let mut ray_input = false;
+        let mut attributes_only = true;
         for i in 0..count {
             let [code, mode, len, _] = self.rows[offset].map(|x| x as usize);
             ray_input |= (35..=37).contains(&code);
+            // Math, color, ramp and procedural operations use only their
+            // input registers. Attribute reads require barycentrics and IDs.
+            attributes_only &= matches!(code, 0 | 2..=10 | 12 | 18..=23);
             let rows = offset + 4;
             literals.push((code == 0).then(|| self.rows[rows]));
             if code == 0 {
@@ -151,6 +155,10 @@ impl Program {
                 .all(|i| constant(i, 0.))
             && constant(16, 0.5)
         {
+            if attributes_only {
+                out.push_str("#define NB_ATTRIBUTES_ONLY 1\n");
+            }
+            writeln!(out, "#define NB_SOCKET_REGISTERS {count}").ok()?;
             writeln!(out,"#define NB_FIXED_SOCKETS 1\n#define NB_BASE_REG {}\n#define NB_ROUGH_REG {}\n#define NB_IOR_REG {}\n#define NB_METAL_REG {}",index(1),index(3),index(4),index(5)).ok()?;
         }
         writeln!(out, "return g+{offset};").ok()?;
@@ -369,6 +377,10 @@ mod tests {
         };
         let a = load(&d);
         assert!(a.contains("NB_FIXED_SOCKETS"));
+        assert!(a.contains("NB_ATTRIBUTES_ONLY") && a.contains("NB_SOCKET_REGISTERS 4"));
+        let mut varying = d.clone();
+        varying["node_graph"]["ops"][3] = json!(["coord", 0, [], []]);
+        assert!(!load(&varying).contains("NB_ATTRIBUTES_ONLY"));
         let quality = Program::read(Path::new("."), &d, &mut Atlas::default())
             .unwrap()
             .specialize(false)

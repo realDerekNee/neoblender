@@ -55,6 +55,12 @@ constant bool FC_FIXED_LOBES [[function_constant(9)]];
 constant uint FC_RECT_ENTRIES [[function_constant(10)]];
 #endif
 
+#ifdef NB_NO_SURFACE_MAPS
+#define NB_HAS_SURFACE_MAPS false
+#else
+#define NB_HAS_SURFACE_MAPS FC_HAS_TEXTURE
+#endif
+
 struct Params {
     uint width, height, sample_start, sample_count;
     uint seed, max_bounce, n_lights, n_mesh;
@@ -180,7 +186,7 @@ inline float4 sample_map(thread const Ctx &c,uint id,uint tri,float u,float v) {
 inline float texture_alpha(thread const Ctx &c,uint tri,float u,float v) {
     uint mid=c.tris[tri].mat;
     float tr=c.mats[mid].p2.y;
-    if(FC_HAS_TEXTURE){
+    if(NB_HAS_SURFACE_MAPS){
         TexMatG tm=c.texmats[mid];
         if((tm.ids1.w&2u)||tm.factors.w>0.f){
             float a=clamp((1.f-tr)*sample_map(c,tm.ids0.x,tri,u,v).w*sample_map(c,tm.ids1.x,tri,u,v).y,0.f,1.f);
@@ -887,7 +893,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
     if (FC_FIXED_LOBES) c = Closure{};
     c.tab = tab;
     c.n = 0; c.sw_sum = 0.0f; c.emission = float3(0); c.ng = ng;
-    if (FC_HAS_TEXTURE && unlit) {c.emission=emission;return c;}
+    if (NB_HAS_SURFACE_MAPS && unlit) {c.emission=emission;return c;}
     float3 w = float3(1.0f);
     float rough = clamp(rough_in, 0.0f, 1.0f);
     float alpha0 = rough * rough;
@@ -2251,7 +2257,7 @@ inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, fl
         if (cos_l <= 1e-6f) return false;
         out.dir = dir; out.dist = dist; out.le = ml.le.xyz; out.pdf = psel * pm / ml.area * d2 / cos_l; out.mis = true;
         // Use the same UV emission at a sampled light point and a BSDF hit.
-        if (FC_HAS_TEXTURE) {
+        if (NB_HAS_SURFACE_MAPS) {
             TexMatG tm=c.texmats[c.tris[ml.tri].mat];
             out.le *= sample_map(c,tm.ids0.w,ml.tri,a,b).xyz;
 #ifdef NB_NODES
@@ -3663,7 +3669,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             float3 le = st.camera_ray && P.camera_bg.w > 0.0f ? P.camera_bg.xyz : env_eval(c, d);
             if (cards && !isfinite(t_geo)) le=float3(0);
             if (st.camera_ray && P.env_solid==2u) le=env_texture(c,d);
-            if (FC_HAS_TEXTURE && st.camera_ray && c.texscene->bg.x!=0xffffffffu) {
+            if (NB_HAS_SURFACE_MAPS && st.camera_ray && c.texscene->bg.x!=0xffffffffu) {
                 float k=max(dot(d,P.fwd.xyz),1e-6f);
                 le=sample_image(c,c.texscene->bg.x,float2(.5f+.5f*dot(d,P.right.xyz)/(k*P.half_w),.5f-.5f*dot(d,P.up.xyz)/(k*P.half_h))).xyz;
             }
@@ -3769,7 +3775,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             }
         }
 
-        if (FC_HAS_TEXTURE && st.camera_ray && st.raster_depth<0.f && c.texscene->fog.w>0.f) st.raster_depth=st.path_len*dot(d,P.fwd.xyz);
+        if (NB_HAS_SURFACE_MAPS && st.camera_ray && st.raster_depth<0.f && c.texscene->fog.w>0.f) st.raster_depth=st.path_len*dot(d,P.fwd.xyz);
         float3 base = m.base.xyz;
         float rough = m.base.w;
         if (m.proc != 0u) {
@@ -3854,9 +3860,15 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 #ifdef NB_FIXED_SOCKETS
         if(!fiber && FC_HAS_TEXTURE && (m.flags&4096u)){
             device const float4 *g=c.objinv+uint(m.pscale);
+#ifdef NB_ATTRIBUTES_ONLY
+            NodePoint q={};
+            TexTriG uv=c.uvs[h.tri];
+            q.bary=float3(1.f-h.u-h.v,h.u,h.v);
+            q.attributes=uint3(max(float3(uv.a.z,uv.b.z,uv.c.z),0.f));
+#else
             NodePoint q=node_point(c,h.tri,h.u,h.v,wi,g);
-
-            float4 r[64];
+#endif
+            float4 r[NB_SOCKET_REGISTERS];
             node_eval(g,q,r);
             base=max(0.f,r[NB_BASE_REG].xyz);
             rough=saturate(r[NB_ROUGH_REG].x);
@@ -4973,7 +4985,7 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
                 float4 observed=float4(outgoing,1.f)*weight;
                 guide_moment+=simd_sum(observed)-observed;
             }
-            if(FC_HAS_TEXTURE && st.raster_depth>=0.f){
+            if(NB_HAS_SURFACE_MAPS && st.raster_depth>=0.f){
                 float4 f=c.texscene->fog;float z=st.raster_depth;float a;
                 if(f.z>0.f)a=1.f-exp(-pow(f.z*z,2.f));
                 else {float t=clamp((z-f.x)/max(f.y-f.x,1e-6f),0.f,1.f);a=t*t*(3.f-2.f*t);}

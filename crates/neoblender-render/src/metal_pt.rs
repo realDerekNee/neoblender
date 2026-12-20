@@ -1413,10 +1413,17 @@ fn init(nodes: bool, specialization: &str) -> Result<Gpu, String> {
             } else {
                 "NB_NODES"
             };
+            // Texture coordinates still travel in the per-triangle buffer even
+            // when no conventional material or camera maps need sampling.
+            let maps = if specialization.contains("#define NB_NO_SURFACE_MAPS") {
+                "#define NB_NO_SURFACE_MAPS 1\n"
+            } else {
+                ""
+            };
             expanded = format!(
-                "#define {define} 1\n{}",
+                "#define {define} 1\n{maps}{}",
                 SRC.replace("// NB_NODE_LIBRARY", include_str!("material_nodes.metal"))
-                    .replace("// NB_COMPILED_GRAPH", specialization)
+                    .replace("// NB_COMPILED_GRAPH", specialization.strip_suffix(maps).unwrap_or(specialization))
             );
             expanded.as_str()
         } else {
