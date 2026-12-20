@@ -1,0 +1,28 @@
+{
+  "scene": "film-prior",
+  "head": "8893dc68156e6c241c3f957121efec326c57923e",
+  "executable": "ea3cc9ebdb67207219bcde4da166545a4eab732ca4abc914b2868ece7da14589",
+  "flags": {
+    "NB_PHYSICS_REFERENCE": "0",
+    "NB_WAVEFRONT": "1",
+    "NB_RENDER_CORE": "1",
+    "NB_DENOISER": "quality",
+    "NB_CORE_DIFFUSE": "0",
+    "BENCH_REQUIRE_GPU": "1",
+    "BENCH_DEVICE": "gpu",
+    "DENOISE": "1",
+    "NB_ADAPTIVE": "0",
+    "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "SEED": "365",
+    "ONLY_EVERY": "1",
+    "TEMPORAL": "1"
+  },
+  "files": {
+    "film-prior/film_f000.png": "f1773acf786ab26307972c7fea408cc15a3d5684c8c98b2c40adba3d63a2673f",
+    "film-prior/film_f090.png": "58b211437ca9821dc697180394c21e91b440e57dcd764618184fd8a9b7fc315c",
+    "film-prior/film_f180.png": "7f56bf5586a19c610cdef6f758da4af6b0b787a58b05ac2b1615fbdbde33e035"
+  },
+  "input": "fb23eeda97e4d714b6f6000f61fd8e165e02089c4f90d196121794d88df4348f",
+  "spp": 16,
+  "renderer": "170b2ebe337b48c05d9b789ff595c792f31b221b"
+}

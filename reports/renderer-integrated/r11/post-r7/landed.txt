@@ -1,0 +1,4 @@
+8cc864714ae3e286204a086747366cec07eef963 Port R7 per-scene Cycles transport and rough BSDF corrections to renderer-integrated on R6
+5d45ce4f529dd7027fdece505a302e28ac502d0e Port R7 per-scene Cycles transport and rough BSDF corrections to renderer-integrated on R6
+4eb4e17108087f0ed0343e2a156c0fb16c9513f6 Include volume continuations in the opaque wavefront budget
+64a7849db0f5a9a14c33d1ac74422194a9ecf449 Retain the R6 thin-sheet cutoff only in strict CPU transport

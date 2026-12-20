@@ -1,0 +1,72 @@
+{
+  "bench/production/run.py": [
+    {
+      "id": 0,
+      "line": 74,
+      "ours": 6,
+      "theirs": 20,
+      "ours_id": "5b74fc61f5",
+      "theirs_id": "5fb5756ff4"
+    }
+  ],
+  "crates/neoblender-render/src/metal_pt.metal": [
+    {
+      "id": 0,
+      "line": 153,
+      "ours": 2,
+      "theirs": 3,
+      "ours_id": "6776a6abc4",
+      "theirs_id": "8c71b3d41b"
+    },
+    {
+      "id": 1,
+      "line": 1058,
+      "ours": 9,
+      "theirs": 2,
+      "ours_id": "552470042f",
+      "theirs_id": "2b66a47fe6"
+    },
+    {
+      "id": 2,
+      "line": 1342,
+      "ours": 6,
+      "theirs": 1,
+      "ours_id": "cd89dcf748",
+      "theirs_id": "a650b2d68d"
+    },
+    {
+      "id": 3,
+      "line": 3311,
+      "ours": 6,
+      "theirs": 58,
+      "ours_id": "054c21bcfd",
+      "theirs_id": "f3faee7dba"
+    },
+    {
+      "id": 4,
+      "line": 5509,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "57f3d9c0dd",
+      "theirs_id": "83b7759ebc"
+    },
+    {
+      "id": 5,
+      "line": 5565,
+      "ours": 2,
+      "theirs": 2,
+      "ours_id": "8fbf25c71b",
+      "theirs_id": "b6aa0c6395"
+    }
+  ],
+  "crates/neoblender-render/src/metal_pt.rs": [
+    {
+      "id": 0,
+      "line": 8010,
+      "ours": 82,
+      "theirs": 3,
+      "ours_id": "e0047929ef",
+      "theirs_id": "8b4e6275cc"
+    }
+  ]
+}

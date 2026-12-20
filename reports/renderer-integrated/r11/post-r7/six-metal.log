@@ -1,0 +1,23 @@
+running 4 tests
+test metal_pt::flight_test::guided_slab_conserves_rgb ... guide slab 0 max error 0.0003400
+guide slab 1 max error 0.0003400
+guide slab 2 max error 0.0002455
+guide slab 3 max error 0.0000000
+guide slab 4 max error 0.0000000
+guide slab 5 max error 0.0005786
+ok
+test metal_pt::flight_test::sharp_glass_does_not_enable_volume_history ... ok
+test pathtracer::prepared::tests::prepared_textures_survive_eviction_and_clip_only_primary_rays ... ok
+test tests::core_animation_audit ... AUDIT,original,96,64,4,false,12,269.076,25.727,0,0,160.0000
+AUDIT,original,96,64,4,true,12,39.539,28.897,0,0,160.0000
+AUDIT,motion,321,181,4,false,12,125.709,103.722,0,0,160.0000
+AUDIT,motion,321,181,4,true,12,119.939,102.312,0,0,160.0000
+AUDIT,history,321,181,8,false,12,196.513,169.399,0,0,160.0000
+AUDIT,history,321,181,8,true,12,184.955,171.651,0,0,160.0000
+AUDIT,glass,321,181,16,false,12,317.969,292.583,0,0,160.0000
+AUDIT,glass,321,181,16,true,12,307.689,292.714,0,0,160.0000
+AUDIT,reuse,96,64,4,false,12,43.834,26.412,0,0,160.0000
+AUDIT,reuse,96,64,4,true,12,40.030,29.353,0,0,160.0000
+ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 382 filtered out; finished in 6.12s

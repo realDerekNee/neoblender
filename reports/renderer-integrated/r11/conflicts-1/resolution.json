@@ -1,0 +1,96 @@
+{
+  "crates/neoblender-render/src/metal_pt.metal": [
+    {
+      "id": 0,
+      "line": 8900,
+      "ours": 33,
+      "theirs": 16,
+      "ours_id": "e50b721e45",
+      "theirs_id": "a9fcb9b15d",
+      "resolution": "保留体积路径对透明次数的掩码和 flight_history 累计。仅无体积的不透明路径使用新增的常驻绑定阴影核。",
+      "resolved_id": "1939d3b41a"
+    },
+    {
+      "id": 1,
+      "line": 9572,
+      "ours": 3,
+      "theirs": 2,
+      "ours_id": "040df8f45f",
+      "theirs_id": "2cb29da4ef",
+      "resolution": "保留焦散的停采条件与分支括号，同时传递玻璃的分级采样目标。",
+      "resolved_id": "4dc2933aa8"
+    }
+  ],
+  "crates/neoblender-render/src/metal_pt.rs": [
+    {
+      "id": 0,
+      "line": 2709,
+      "ours": 1,
+      "theirs": 6,
+      "ours_id": "05ff4a6f0d",
+      "theirs_id": "b978132e89",
+      "resolution": "新结构保留动画线的 animation_lights 默认值 0。",
+      "resolved_id": "05ff4a6f0d"
+    },
+    {
+      "id": 1,
+      "line": 5584,
+      "ours": 39,
+      "theirs": 44,
+      "ours_id": "6ca5c1b757",
+      "theirs_id": "43160e11e0",
+      "resolution": "将不透明常驻绑定放到焦散 eye 分支前，着色表恢复第 13 槽的体积历史。eye 单独调度，普通路径才逐跳。",
+      "resolved_id": "19cacf5b8f"
+    },
+    {
+      "id": 2,
+      "line": 5776,
+      "ours": 29,
+      "theirs": 1,
+      "ours_id": "a7615023ca",
+      "theirs_id": "d0bb0307f7",
+      "resolution": "两种 wavefront 调度均走补过历史槽的共享绑定函数。",
+      "resolved_id": "d0bb0307f7"
+    },
+    {
+      "id": 3,
+      "line": 5902,
+      "ours": 2,
+      "theirs": 5,
+      "ours_id": "3176157d4b",
+      "theirs_id": "424101ef3b",
+      "resolution": "保留拆分后的 replay_offset 行偏移，避免覆盖用于灯光与焦散的 pad_g 字段。",
+      "resolved_id": "3176157d4b"
+    },
+    {
+      "id": 4,
+      "line": 6007,
+      "ours": 2,
+      "theirs": 9,
+      "ours_id": "f1adccec21",
+      "theirs_id": "9a01ccab07",
+      "resolution": "保留 eye 的计数日志及内核显式清空的空闲预算与计时。",
+      "resolved_id": "94cdb10d9b"
+    },
+    {
+      "id": 5,
+      "line": 9393,
+      "ours": 39,
+      "theirs": 34,
+      "ours_id": "67fafcfefc",
+      "theirs_id": "a11218d1ac",
+      "resolution": "并列保留焦散掩码和邻近平面两项 Metal 专测。",
+      "resolved_id": "3e6735cfef"
+    },
+    {
+      "id": 6,
+      "line": 9474,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "4bfc143289",
+      "theirs_id": "60558f0153",
+      "resolution": "保持 ignore 属性，更新为需要队列的测试提示。",
+      "resolved_id": "60558f0153"
+    }
+  ]
+}

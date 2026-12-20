@@ -1,0 +1,176 @@
+{
+  "crates/neoblender-render/src/metal_pt.metal": [
+    {
+      "id": 0,
+      "line": 91,
+      "ours": 25,
+      "theirs": 4,
+      "ours_id": "9b8baa4abc",
+      "theirs_id": "02b9b15f6e",
+      "resolution": "保留已有网格体积常量 11，将雾模式与固定波瓣和矩形灯分离到常量 18。",
+      "resolved_id": "43af87b4b6"
+    },
+    {
+      "id": 1,
+      "line": 181,
+      "ours": 3,
+      "theirs": 1,
+      "ours_id": "132d82ea93",
+      "theirs_id": "bf6a221cdf",
+      "resolution": "上下文同时持有轨迹记录和三维密度纹理。",
+      "resolved_id": "fe68b4532e"
+    },
+    {
+      "id": 2,
+      "line": 4017,
+      "ours": 1,
+      "theirs": 4,
+      "ours_id": "9430903b99",
+      "theirs_id": "e21950bae1",
+      "resolution": "保留专用的历史标记并按自适应试采上限停止收集。",
+      "resolved_id": "3d6dd8593d"
+    },
+    {
+      "id": 3,
+      "line": 8367,
+      "ours": 4,
+      "theirs": 1,
+      "ours_id": "73a3ce86bd",
+      "theirs_id": "3af6af6b89",
+      "resolution": "保留内联加速结构绑定，增加三维纹理 0。",
+      "resolved_id": "b14fd3e990"
+    },
+    {
+      "id": 4,
+      "line": 9484,
+      "ours": 10,
+      "theirs": 18,
+      "ours_id": "fc7eb675cc",
+      "theirs_id": "9117b3f185",
+      "resolution": "保留焦散的边缘与亮区保护，追加网格雾束的邻域检测。",
+      "resolved_id": "3d25117f7b"
+    }
+  ],
+  "crates/neoblender-render/src/metal_pt.rs": [
+    {
+      "id": 0,
+      "line": 1623,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "9318f9baad",
+      "theirs_id": "358ca5f324",
+      "resolution": "流水线使用动态缓存，另为雾模式预留四组。",
+      "resolved_id": "9318f9baad"
+    },
+    {
+      "id": 1,
+      "line": 1666,
+      "ours": 1,
+      "theirs": 0,
+      "ours_id": "0fe7f65377",
+      "theirs_id": "e3b0c44298",
+      "resolution": "保留独立的体积网格和光路特性默认值。",
+      "resolved_id": "0fe7f65377"
+    },
+    {
+      "id": 2,
+      "line": 1688,
+      "ours": 38,
+      "theirs": 1,
+      "ours_id": "8f93ec4b6d",
+      "theirs_id": "c23d4a0933",
+      "resolution": "保留原有特化器与快门掩码，新增独立雾模式，普通路径为 0。",
+      "resolved_id": "3fe8fc6c00"
+    },
+    {
+      "id": 3,
+      "line": 1787,
+      "ours": 29,
+      "theirs": 4,
+      "ours_id": "edb4188102",
+      "theirs_id": "f7a16e72cd",
+      "resolution": "雾模式写入常量 18，避免覆盖矩形灯 10。",
+      "resolved_id": "a9d2d21440"
+    },
+    {
+      "id": 4,
+      "line": 1884,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "4747afd84b",
+      "theirs_id": "be40ae375e",
+      "resolution": "保留生产场景 path_features，非波前的雾模式由包装器传默认值。",
+      "resolved_id": "4747afd84b"
+    },
+    {
+      "id": 5,
+      "line": 1997,
+      "ours": 1,
+      "theirs": 2,
+      "ours_id": "37ecf4021a",
+      "theirs_id": "5d1c709727",
+      "resolution": "缓存键在场景特性与着色组之间插两位雾模式。",
+      "resolved_id": "f69b6a0aa9"
+    },
+    {
+      "id": 6,
+      "line": 2020,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "9736fef2ea",
+      "theirs_id": "e57b7c68e0",
+      "resolution": "求交与阴影调用独立特化器，保留特性和快门默认值，额外传入雾模式。",
+      "resolved_id": "751db40252"
+    },
+    {
+      "id": 7,
+      "line": 2044,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "9736fef2ea",
+      "theirs_id": "e57b7c68e0",
+      "resolution": "着色调用独立特化器，保留特性和快门默认值，额外传入雾模式。",
+      "resolved_id": "751db40252"
+    },
+    {
+      "id": 8,
+      "line": 2177,
+      "ours": 11,
+      "theirs": 2,
+      "ours_id": "33e0745cab",
+      "theirs_id": "298fd928e1",
+      "resolution": "保留场景控制与 R6 材质宏，新增网格体积试采宏。",
+      "resolved_id": "e0226b3cea"
+    },
+    {
+      "id": 9,
+      "line": 4721,
+      "ours": 97,
+      "theirs": 23,
+      "ours_id": "9c97af4119",
+      "theirs_id": "0fcc15a7d0",
+      "resolution": "合入体积接收面和边缘预算，保留焦散、玻璃、邻域与反射分档。",
+      "resolved_id": "34ba7667ad"
+    },
+    {
+      "id": 10,
+      "line": 5043,
+      "ours": 286,
+      "theirs": 16,
+      "ours_id": "80798c6325",
+      "theirs_id": "6e4d86ad3b",
+      "resolution": "保留焦散眼路径与探针，网格密度可用时传纹理雾模式，物理参考不走硬件插值。",
+      "resolved_id": "8b6923a588"
+    },
+    {
+      "id": 11,
+      "line": 5976,
+      "ours": 3,
+      "theirs": 32,
+      "ours_id": "30c956978b",
+      "theirs_id": "85362a7a8f",
+      "resolution": "加入纹理绑定，同时沿用内联加速结构与共享参数表。",
+      "resolved_id": "7681cbf130"
+    }
+  ]
+}

@@ -1,0 +1,90 @@
+{
+  "job": {
+    "chunks": 1,
+    "height": 1080,
+    "name": "flat",
+    "spp": 32,
+    "ref": true,
+    "runs": 2,
+    "seed": 42,
+    "part": 0,
+    "parts": 1,
+    "out": ".worktrees/nb-integrated-r4/target/production/flat/int11",
+    "tag": "micro7_Velvet",
+    "profile": "scene",
+    "smooth_falloff": true,
+    "sun_sampling": "split",
+    "light_sampling": "portal-diffuse",
+    "probe": true,
+    "no_walk": false,
+    "region": [
+      579,
+      400,
+      80,
+      80
+    ],
+    "tree": "scene",
+    "diffuse": null
+  },
+  "record": {
+    "agx_exact": true,
+    "applied_profile": "scene",
+    "controls": [
+      5.0,
+      10.0,
+      1.0
+    ],
+    "denoise_ms": [
+      0.0,
+      0.0
+    ],
+    "denoiser": "none",
+    "device": "metal",
+    "exposure": 1.115999698638916,
+    "film_height": 1080,
+    "film_width": 1767,
+    "height": 80,
+    "launch_to_png_ms": null,
+    "load_ms": 101.38875,
+    "ms": [
+      2885.428,
+      64.085791
+    ],
+    "path_limits": [
+      12,
+      8,
+      6,
+      12,
+      0,
+      24
+    ],
+    "seeds": [
+      42,
+      83
+    ],
+    "source_controls": [
+      5.0,
+      10.0,
+      1.0
+    ],
+    "trace_ms": [
+      1820.6583329999999,
+      63.597125000000005
+    ],
+    "transport_depth": [
+      12,
+      8
+    ],
+    "width": 80
+  },
+  "head": "8893dc68156e6c241c3f957121efec326c57923e",
+  "sha": [
+    "c1004934ca1607f03000a237bfccc4aaca762a10dd9aa782daa9eb412716788f",
+    "d3cb782d9f9d388f055ac849b3d8897f280d32905cfb37bcb37be77e86212fcb",
+    "9122a07691bb762b3094008bca509d68e2507d133037a4dd41972c29621b8c01",
+    "0027fcbd73411cce7f49b3d86c22c03d18980e22641083da9d8ba82d9fc94e25",
+    "288b10a87071d0f6a3d4db8e07b9c1f2f2dc75b49dd5caab77a27c100a686d23",
+    "535e6d3908c8d8534eb4daf36da29a5e2e2b3c949af8c666bb8c81b577708b34",
+    "83ef43195c7fb152ccc78ba60f7e620eddf7ce72f44ccf906932db0cade1f8a0"
+  ]
+}

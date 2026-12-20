@@ -1,0 +1,90 @@
+{
+  "job": {
+    "chunks": 1,
+    "height": 1080,
+    "name": "flat",
+    "spp": 32,
+    "ref": true,
+    "runs": 2,
+    "seed": 42,
+    "part": 0,
+    "parts": 1,
+    "out": ".worktrees/nb-integrated-r4/target/production/flat/int11",
+    "tag": "micro7_Fabric_Sofa",
+    "profile": "scene",
+    "smooth_falloff": true,
+    "sun_sampling": "split",
+    "light_sampling": "portal-diffuse",
+    "probe": true,
+    "no_walk": false,
+    "region": [
+      1300,
+      452,
+      80,
+      80
+    ],
+    "tree": "scene",
+    "diffuse": null
+  },
+  "record": {
+    "agx_exact": true,
+    "applied_profile": "scene",
+    "controls": [
+      5.0,
+      10.0,
+      1.0
+    ],
+    "denoise_ms": [
+      0.0,
+      0.0
+    ],
+    "denoiser": "none",
+    "device": "metal",
+    "exposure": 1.115999698638916,
+    "film_height": 1080,
+    "film_width": 1767,
+    "height": 80,
+    "launch_to_png_ms": null,
+    "load_ms": 101.477792,
+    "ms": [
+      2668.1720840000003,
+      70.04150000000001
+    ],
+    "path_limits": [
+      12,
+      8,
+      6,
+      12,
+      0,
+      24
+    ],
+    "seeds": [
+      42,
+      83
+    ],
+    "source_controls": [
+      5.0,
+      10.0,
+      1.0
+    ],
+    "trace_ms": [
+      1609.281583,
+      69.61729199999999
+    ],
+    "transport_depth": [
+      12,
+      8
+    ],
+    "width": 80
+  },
+  "head": "8893dc68156e6c241c3f957121efec326c57923e",
+  "sha": [
+    "60a233cfa1d23031661fdddc14578cf6d3dd3320fae87a396e3d16ef2ad3be37",
+    "5a1ef0c93d18d30257625eb0a4325b828436def6c42dc5334aea0010bf87f6c3",
+    "9122a07691bb762b3094008bca509d68e2507d133037a4dd41972c29621b8c01",
+    "0027fcbd73411cce7f49b3d86c22c03d18980e22641083da9d8ba82d9fc94e25",
+    "288b10a87071d0f6a3d4db8e07b9c1f2f2dc75b49dd5caab77a27c100a686d23",
+    "535e6d3908c8d8534eb4daf36da29a5e2e2b3c949af8c666bb8c81b577708b34",
+    "83ef43195c7fb152ccc78ba60f7e620eddf7ce72f44ccf906932db0cade1f8a0"
+  ]
+}

@@ -1,0 +1,2 @@
+run,frame,pixels,width,height,bbox_inclusive,x,y,channel,maximum,serial_rgba,batch_rgba,rgba_db,absolute_mean,over24
+run3,original_true_5,1697,96,64,0 0 95 63,37,46,1,28.0,"[175, 178, 180, 255]","[202, 206, 206, 255]",44.31409259922043,0.3718668619791667,4

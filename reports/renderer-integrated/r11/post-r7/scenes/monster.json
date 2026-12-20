@@ -1,0 +1,77 @@
+{
+  "scene": "monster",
+  "head": "8893dc68156e6c241c3f957121efec326c57923e",
+  "executable": "edb9d33f300baaf6f777190d972f6258900306c567e436366f81a58887696d7b",
+  "flags": {
+    "NB_PHYSICS_REFERENCE": "0",
+    "NB_RENDER_CORE": "1",
+    "NB_ADAPTIVE": "0",
+    "NB_CLAMP_INDIRECT": "1",
+    "NB_FILTER_GLOSSY": "1",
+    "RAYON_NUM_THREADS": "5",
+    "PHYS_HDR": "neoblender-renderer/integrated/r11/post-r7/scenes/monster.f32"
+  },
+  "files": {
+    "monster.png": "16bb8e86aef2db0caaec60dc4407249acfbcd6b83b6d0604f1a029b9baef2d56",
+    "monster.f32": "c2161ded8d15805e94525af468a343b1f39aa56e0528707c9683a67481fb74a4"
+  },
+  "job": {
+    "chunks": 1,
+    "height": 1080,
+    "name": "monster",
+    "spp": 64,
+    "ref": false,
+    "runs": 1,
+    "seed": 42,
+    "part": 0,
+    "parts": 1,
+    "out": ".worktrees/nb-integrated-r4/.integrate/r7-scene11/monster",
+    "tag": "verify7",
+    "profile": "scene",
+    "smooth_falloff": true,
+    "sun_sampling": "split",
+    "light_sampling": "auto"
+  },
+  "cycles": {
+    "sample_clamp_direct": 0.0,
+    "sample_clamp_indirect": 10.0,
+    "blur_glossy": 1.0,
+    "max_bounces": 18,
+    "glossy_bounces": 6,
+    "diffuse_bounces": 6,
+    "transmission_bounces": 18,
+    "volume_bounces": 0,
+    "transparent_max_bounces": 12,
+    "caustics_reflective": true,
+    "caustics_refractive": true
+  },
+  "original": "8d2252825352e383494dd12780bc4951505f8cd240e3e918b5772cfcba283874",
+  "capture": "db45ed251f3d95de736f1f7fc6295a421730f75f2f93b5ad4c0e6e32087c6d33",
+  "settings": {
+    "path_limits": [
+      18,
+      6,
+      6,
+      18,
+      0,
+      12
+    ],
+    "controls": [
+      0.0,
+      10.0,
+      1.0
+    ],
+    "source_controls": [
+      0.0,
+      10.0,
+      1.0
+    ],
+    "denoiser": "oidn-quality-metal",
+    "seeds": [
+      42
+    ],
+    "device": "metal",
+    "width": 1080,
+    "height": 1080
+  }
+}

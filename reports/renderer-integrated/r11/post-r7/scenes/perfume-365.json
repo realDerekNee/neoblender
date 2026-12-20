@@ -1,0 +1,37 @@
+{
+  "scene": "perfume-365",
+  "head": "8893dc68156e6c241c3f957121efec326c57923e",
+  "executable": "15d7f5ec776aa21f90e40e9eaecfc84a6b5d57b9bb0d92bcf9b0109d61d1d6ae",
+  "flags": {
+    "NB_PHYSICS_REFERENCE": "0",
+    "NB_WAVEFRONT": "1",
+    "NB_RENDER_CORE": "1",
+    "NB_DENOISER": "quality",
+    "NB_CORE_DIFFUSE": "0",
+    "BENCH_REQUIRE_GPU": "1",
+    "BENCH_DEVICE": "gpu",
+    "DENOISE": "1",
+    "NB_OIDN_PREFILTER": "accurate",
+    "NB_CORE_LOBES": "1",
+    "NB_CORE_FOCUS": "0",
+    "NB_CORE_REFINE": "0",
+    "NB_CORE_SURROUND": "0",
+    "NB_CORE_EARLY_SPAN": "1",
+    "NB_CORE_ROI": "0",
+    "NB_CORE_DIM": "0",
+    "NB_CORE_RECT": "0",
+    "NB_CORE_STABLE": "0",
+    "NB_CORE_DARK": "0",
+    "NB_ADAPTIVE": "0",
+    "SEED": "365",
+    "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "PHYS_HDR": "neoblender-renderer/integrated/r11/post-r7/scenes/perfume-365.f32"
+  },
+  "files": {
+    "perfume-365/perfume_glass_640spp.png": "b90a2db120ac6b439773e52c19cc096fe16094a8f31a6b242270979527d04328",
+    "perfume-365.f32": "244aec35387409547fe4a4eeb782f8be23d468d865b3b01d8ecc545770dc7992"
+  },
+  "input": "fd0f7ccc52c2637bf834dae33becccbefa2a91626498b1242311ec08cc73cb6c",
+  "seed": 365,
+  "spp": 640
+}

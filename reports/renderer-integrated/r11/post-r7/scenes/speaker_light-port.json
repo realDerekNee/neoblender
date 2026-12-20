@@ -1,0 +1,25 @@
+{
+  "scene": "speaker_light-port",
+  "head": "8893dc68156e6c241c3f957121efec326c57923e",
+  "executable": "67290a8b3628a2f363f621494abe499ed13c0cfc76b6a7f34d17845b7c74a921",
+  "flags": {
+    "NB_PHYSICS_REFERENCE": "0",
+    "NB_WAVEFRONT": "1",
+    "NB_RENDER_CORE": "1",
+    "NB_DENOISER": "quality",
+    "NB_CORE_DIFFUSE": "0",
+    "BENCH_REQUIRE_GPU": "1",
+    "BENCH_DEVICE": "gpu",
+    "DENOISE": "1",
+    "NB_ADAPTIVE": "0",
+    "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "SEED": "365",
+    "NB_OIDN_PREFILTER": "accurate"
+  },
+  "files": {
+    "speaker_light-port/speaker_light_32spp.png": "6013f2c1e7826a81fef39eb0dd8593d56b5e32bf5b2cc6803c838486cd6168ad"
+  },
+  "input": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+  "spp": 32,
+  "renderer": "8893dc68156e6c241c3f957121efec326c57923e"
+}

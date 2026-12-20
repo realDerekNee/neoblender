@@ -1,0 +1,146 @@
+{
+  "spp": 256,
+  "source": "d34d3d8a5809fe655d360c42ca9be7b2ef0ef86861784565a429bd1bb4786fac",
+  "blender": "5.3.0",
+  "images": [
+    {
+      "mode": {
+        "controls": [
+          0.0,
+          10.0,
+          1.0
+        ],
+        "depth": [
+          12,
+          4,
+          4,
+          12,
+          0,
+          8
+        ],
+        "source": {
+          "sample_clamp_direct": 0.0,
+          "sample_clamp_indirect": 10.0,
+          "blur_glossy": 1.0,
+          "max_bounces": 12,
+          "glossy_bounces": 4,
+          "diffuse_bounces": 4,
+          "transmission_bounces": 12,
+          "volume_bounces": 0,
+          "transparent_max_bounces": 8
+        },
+        "device": "GPU",
+        "metal": [
+          "Apple M4 Pro (GPU - 20 cores)"
+        ],
+        "seed": 19937,
+        "minimum": [
+          0,
+          0
+        ],
+        "caustics": [
+          true,
+          true
+        ],
+        "frame": 0,
+        "view": "AgX",
+        "dither": 0.0
+      },
+      "path": "film-check-000.png",
+      "sha256": "ba06e09a182933caf81a997dd93fb9d6d945030e2cc01d361fa4f1c58ae9b512"
+    },
+    {
+      "mode": {
+        "controls": [
+          0.0,
+          10.0,
+          1.0
+        ],
+        "depth": [
+          12,
+          4,
+          4,
+          12,
+          0,
+          8
+        ],
+        "source": {
+          "sample_clamp_direct": 0.0,
+          "sample_clamp_indirect": 10.0,
+          "blur_glossy": 1.0,
+          "max_bounces": 12,
+          "glossy_bounces": 4,
+          "diffuse_bounces": 4,
+          "transmission_bounces": 12,
+          "volume_bounces": 0,
+          "transparent_max_bounces": 8
+        },
+        "device": "GPU",
+        "metal": [
+          "Apple M4 Pro (GPU - 20 cores)"
+        ],
+        "seed": 19937,
+        "minimum": [
+          0,
+          0
+        ],
+        "caustics": [
+          true,
+          true
+        ],
+        "frame": 90,
+        "view": "AgX",
+        "dither": 0.0
+      },
+      "path": "film-check-090.png",
+      "sha256": "bd9eb551c80bd77fca2aae7f504c0df6b344600b9c0e4ebab634224b1c108ad4"
+    },
+    {
+      "mode": {
+        "controls": [
+          0.0,
+          10.0,
+          1.0
+        ],
+        "depth": [
+          12,
+          4,
+          4,
+          12,
+          0,
+          8
+        ],
+        "source": {
+          "sample_clamp_direct": 0.0,
+          "sample_clamp_indirect": 10.0,
+          "blur_glossy": 1.0,
+          "max_bounces": 12,
+          "glossy_bounces": 4,
+          "diffuse_bounces": 4,
+          "transmission_bounces": 12,
+          "volume_bounces": 0,
+          "transparent_max_bounces": 8
+        },
+        "device": "GPU",
+        "metal": [
+          "Apple M4 Pro (GPU - 20 cores)"
+        ],
+        "seed": 19937,
+        "minimum": [
+          0,
+          0
+        ],
+        "caustics": [
+          true,
+          true
+        ],
+        "frame": 180,
+        "view": "AgX",
+        "dither": 0.0
+      },
+      "path": "film-check-180.png",
+      "sha256": "3e1302f5e392d11d972cc78f1a525b533aa8a5274499cf20d18bb0e77b5fe510"
+    }
+  ],
+  "script": "9b16d79242592fd3e66625e6dfcfc3f90f7f1c79c59a54577af9a7d58534bc28"
+}

@@ -1,0 +1,88 @@
+{
+  "bench/production/run.py": [
+    {
+      "id": 0,
+      "line": 74,
+      "ours": 6,
+      "theirs": 20,
+      "ours_id": "5b74fc61f5",
+      "theirs_id": "5fb5756ff4",
+      "resolution": "保留显式审查与场景配置检查，叠加每个进程钳制和光泽开关的上下文恢复。",
+      "resolved_id": "c4bf7bead4"
+    }
+  ],
+  "crates/neoblender-render/src/metal_pt.metal": [
+    {
+      "id": 0,
+      "line": 153,
+      "ours": 2,
+      "theirs": 3,
+      "ours_id": "6776a6abc4",
+      "theirs_id": "8c71b3d41b",
+      "resolution": "透明上限仍占两个字，余下两字承载 AO 权重和毛发色表，保留体积历史及回放偏移。",
+      "resolved_id": "b8ae888e60"
+    },
+    {
+      "id": 1,
+      "line": 1058,
+      "ours": 9,
+      "theirs": 2,
+      "ours_id": "552470042f",
+      "theirs_id": "2b66a47fe6",
+      "resolution": "先记录材料本征宽度，再按固定波瓣或普通索引放入闭包。",
+      "resolved_id": "d5a4048db0"
+    },
+    {
+      "id": 2,
+      "line": 1342,
+      "ours": 6,
+      "theirs": 1,
+      "ours_id": "cd89dcf748",
+      "theirs_id": "a650b2d68d",
+      "resolution": "保留互易层预计算，对叠加凹凸和置换的布料也传入参考法线。",
+      "resolved_id": "1ee3b8221f"
+    },
+    {
+      "id": 3,
+      "line": 3311,
+      "ours": 6,
+      "theirs": 58,
+      "ours_id": "054c21bcfd",
+      "theirs_id": "f3faee7dba",
+      "resolution": "增加曲线自交拒绝函数，同时保留阴影消融、查询次数和透明上限。",
+      "resolved_id": "87146411a7"
+    },
+    {
+      "id": 4,
+      "line": 5509,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "57f3d9c0dd",
+      "theirs_id": "83b7759ebc",
+      "resolution": "Fast GI 末段按可见距离处理漫射天空，并保留隐藏灯光。",
+      "resolved_id": "24b9c9b2a1"
+    },
+    {
+      "id": 5,
+      "line": 5565,
+      "ours": 2,
+      "theirs": 2,
+      "ours_id": "8fbf25c71b",
+      "theirs_id": "b6aa0c6395",
+      "resolution": "用条带表面作为毛发光线起点，继续传递阴影深度和查询计数。",
+      "resolved_id": "aaa98ca28f"
+    }
+  ],
+  "crates/neoblender-render/src/metal_pt.rs": [
+    {
+      "id": 0,
+      "line": 8010,
+      "ours": 82,
+      "theirs": 3,
+      "ours_id": "e0047929ef",
+      "theirs_id": "8b4e6275cc",
+      "resolution": "动画初始化匹配透明两字与 AO 默认值，保留回放、体积、镜面引导和异步槽逻辑。",
+      "resolved_id": "a0f833e9ba"
+    }
+  ]
+}

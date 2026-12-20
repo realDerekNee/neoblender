@@ -1,0 +1,25 @@
+{
+  "scene": "phone_dark-port",
+  "head": "8893dc68156e6c241c3f957121efec326c57923e",
+  "executable": "67290a8b3628a2f363f621494abe499ed13c0cfc76b6a7f34d17845b7c74a921",
+  "flags": {
+    "NB_PHYSICS_REFERENCE": "0",
+    "NB_WAVEFRONT": "1",
+    "NB_RENDER_CORE": "1",
+    "NB_DENOISER": "quality",
+    "NB_CORE_DIFFUSE": "0",
+    "BENCH_REQUIRE_GPU": "1",
+    "BENCH_DEVICE": "gpu",
+    "DENOISE": "1",
+    "NB_ADAPTIVE": "0",
+    "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "SEED": "365",
+    "NB_OIDN_PREFILTER": "accurate"
+  },
+  "files": {
+    "phone_dark-port/phone_dark_32spp.png": "c9c7bcaf711fced71d007b2805613566cf22c897ec84431d0632b3602d75dafd"
+  },
+  "input": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+  "spp": 32,
+  "renderer": "8893dc68156e6c241c3f957121efec326c57923e"
+}

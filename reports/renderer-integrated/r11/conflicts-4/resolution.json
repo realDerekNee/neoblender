@@ -1,0 +1,14 @@
+{
+  "crates/neoblender-render/src/metal_pt.rs": [
+    {
+      "id": 0,
+      "line": 7956,
+      "ours": 1,
+      "theirs": 15,
+      "ours_id": "39baa5302f",
+      "theirs_id": "00fff93789",
+      "resolution": "沿用前方已计算的 use_wf，新增有共同前缀、无剩余任务时的整帧 gather。",
+      "resolved_id": "9abc280bf0"
+    }
+  ]
+}

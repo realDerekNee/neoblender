@@ -1,0 +1,94 @@
+{
+  "name": "monster",
+  "out": ".worktrees/nb-integrated-r4/target/production/monster/int11",
+  "spp": 32,
+  "height": 1080,
+  "ref": true,
+  "profile": "scene",
+  "parts": 4,
+  "part": 3,
+  "chunks": 16,
+  "runs": 1,
+  "tag": "cycles_512r",
+  "seed": 21017,
+  "device": [
+    "Apple M4 Pro (GPU - 20 cores)"
+  ],
+  "applied_profile": "scene",
+  "source_controls": [
+    0.0,
+    10.0,
+    1.0
+  ],
+  "controls": [
+    0.0,
+    10.0,
+    1.0
+  ],
+  "transport_depth": [
+    18,
+    6
+  ],
+  "path_limits": [
+    18,
+    6,
+    6,
+    18,
+    0,
+    12
+  ],
+  "seeds": [
+    21017,
+    21018,
+    21019,
+    21020,
+    21021,
+    21022,
+    21023,
+    21024,
+    21025,
+    21026,
+    21027,
+    21028,
+    22029,
+    22030,
+    22031,
+    22032
+  ],
+  "ms": [
+    3010.144083062187,
+    2299.286084016785,
+    2352.9315411578864,
+    2333.477375097573,
+    3013.907790882513,
+    2309.0745829977095,
+    2354.35412498191,
+    2363.9664170332253,
+    2983.8866251520813,
+    2313.2457081228495,
+    2359.318499919027,
+    2353.30425016582,
+    3006.074791075662,
+    2298.8163330592215,
+    2359.3037088867277,
+    2341.145084006712
+  ],
+  "blender": "5.3.0",
+  "frame": 1,
+  "exposure": 0.30000001192092896,
+  "width": 1080,
+  "denoise": false,
+  "file_to_png_ms": null,
+  "linear_sha256": [
+    "0922e63d6c5a550e4d3ec3bafcb65879b999e328dc79bab1d5257b85d116fc65",
+    "315b9c6aa1a96342125663e2198b4687be5e3f31c640cc9419bc21f5a080d288",
+    "6c4c3db68568d0b23873443bc2986e5869a9ca03a93067be74d819f2da4af3f4",
+    "0997ef0d271ab32da11758e95564b60195d0fe7965760e2e593b86d469c03039"
+  ],
+  "reference_only": true,
+  "split_db": 29.970555841069555,
+  "display_max": 0.0,
+  "display_mae": 0.0,
+  "png_sha256": "c0304916c78c0cf30fb5dce28f386f44ffbae2703c873a6defe60f85d0245b1c",
+  "head": "170b2ebe337b48c05d9b789ff595c792f31b221b"
+}

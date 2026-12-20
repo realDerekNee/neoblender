@@ -1,0 +1,18 @@
+verified idle Studio worker 72020 (602, 31071, 16928, 123883, 44, 7582831000, 1119114353310083, 4)
+2026-12-20T07:31:06 lock 1629 neoblender_render-9c81fd1e4ee86814 NB_PHYSICS_REFERENCE 0
+
+running 1 test
+test tests::gpu_matches_cpu_in_a_window ... FAILED
+
+failures:
+
+failures:
+    tests::gpu_matches_cpu_in_a_window
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 385 filtered out; finished in 4.60s
+
+
+thread 'tests::gpu_matches_cpu_in_a_window' (43766357) panicked at crates/neoblender-render/src/lib.rs:706:13:
+GPU window diverges from the CPU window: 36.8 dB
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+2026-12-20T07:31:10 end 1629 101

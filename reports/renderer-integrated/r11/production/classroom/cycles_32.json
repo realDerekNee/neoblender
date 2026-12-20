@@ -1,0 +1,57 @@
+{
+  "name": "classroom",
+  "out": ".worktrees/nb-integrated-r4/target/production/classroom/int11",
+  "spp": 32,
+  "height": 1080,
+  "ref": false,
+  "profile": "scene",
+  "parts": 1,
+  "part": 0,
+  "chunks": 1,
+  "runs": 3,
+  "tag": "cycles_32",
+  "seed": 42,
+  "device": [
+    "Apple M4 Pro (GPU - 20 cores)"
+  ],
+  "applied_profile": "scene",
+  "source_controls": [
+    5.5,
+    3.0,
+    1.2000000476837158
+  ],
+  "controls": [
+    5.5,
+    3.0,
+    1.2000000476837158
+  ],
+  "transport_depth": [
+    8,
+    3
+  ],
+  "path_limits": [
+    8,
+    3,
+    2,
+    6,
+    1,
+    8
+  ],
+  "seeds": [
+    42,
+    42,
+    42
+  ],
+  "ms": [
+    4383.517541922629,
+    3676.6354159917682,
+    3675.635499879718
+  ],
+  "blender": "5.3.0",
+  "frame": 1,
+  "exposure": 0.0,
+  "width": 1920,
+  "denoise": true,
+  "file_to_png_ms": 7420.971,
+  "png_sha256": "7d2c5e777f3c3c63f15df00a8f7503ceb3a1f4a950a5431b5019418277f7e0d1"
+}

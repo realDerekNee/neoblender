@@ -1,0 +1,30 @@
+{
+  "crates/neoblender-cli/src/lib.rs": [
+    {
+      "id": 0,
+      "line": 478,
+      "ours": 8,
+      "theirs": 0,
+      "ours_id": "a3747f79d3",
+      "theirs_id": "e3b0c44298"
+    },
+    {
+      "id": 1,
+      "line": 1219,
+      "ours": 0,
+      "theirs": 1,
+      "ours_id": "e3b0c44298",
+      "theirs_id": "25f2d6ef32"
+    }
+  ],
+  "crates/neoblender-render/src/metal_pt.rs": [
+    {
+      "id": 0,
+      "line": 9020,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "74839f1feb",
+      "theirs_id": "e3a19abd5b"
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+verified idle Studio worker 72020 (602, 29128, 16091, 117478, 44, 7215405291, 1115820193789125, 4)
+2026-12-20T06:36:12 lock 68173 production NB_PHYSICS_REFERENCE 0
+2026-12-20T06:37:19 end 68173 0
+DISCARD {('84327', 'offline_flux'), ('84369', 'offline_flux'), ('84350', 'gain_last'), ('84569', 'gain_narrow'), ('84271', 'gain_coarser'), ('84294', 'gain_fine'), ('84336', 'gain_coarser'), ('84343', 'gain_half'), ('84622', 'gain_last'), ('84575', 'gain_fine'), ('84562', 'gain_fine12'), ('84264', 'gain_fine'), ('84662', 'gain_fine12'), ('84602', 'gain_coarser'), ('84287', 'gain_last'), ('84584', 'gain_fine12'), ('84555', 'gain_last'), ('84671', 'gain_finehalf'), ('84676', 'gain_fine'), ('84610', 'gain_narrow'), ('84359', 'gain_fine')} None
+
+RESULT {"agx_exact":true,"applied_profile":"scene","controls":[5.5,3.0,1.2000000476837158],"denoise_ms":[626.229166,461.459167,461.95891700000004],"denoiser":"oidn-quality-metal","device":"metal","exposure":0.0,"film_height":1080,"film_width":1920,"height":1080,"launch_to_png_ms":20072.811,"load_ms":41.504,"ms":[20011.905917,18449.649375,18474.9425],"path_limits":[8,3,2,6,1,8],"seeds":[42,42,42],"source_controls":[5.5,3.0,1.2000000476837158],"trace_ms":[18812.167833,17973.153541,17997.860542000002],"transport_depth":[8,3],"width":1920}

@@ -1,0 +1,9 @@
+verified idle Studio worker 72020 (602, 29023, 16046, 117133, 44, 7075048625, 1114280452179000, 4)
+2026-12-20T06:10:32 lock 52548 production NB_PHYSICS_REFERENCE 0
+nb: Metal failure trace command 320, host seconds kernel [1114308.559678,1114308.559690] gpu [1114308.587208,1114308.695727]
+
+thread 'main' (43430345) panicked at crates/neoblender-render/examples/production.rs:634:18:
+called `Result::unwrap()` on an `Err` value: "Metal trace command 320 failed (1) [fused spp 53..54 rows 200..400]: Impacting Interactivity (0000000e:kIOGPUCommandBufferCallbackErrorImpactingInteractivity)"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+2026-12-20T06:11:00 end 52548 -6
+DISCARD set() Metal command buffer error
