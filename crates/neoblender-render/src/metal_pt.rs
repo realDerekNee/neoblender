@@ -1150,6 +1150,7 @@ fn resize_still(
     mats: &[MatG],
     edit: BlockResize,
     attempt: &Attempt,
+    compute_key: impl FnOnce(),
 ) -> Result<Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>, String> {
     if sc.has_transparent
         || sc.refits.is_none()
@@ -1222,6 +1223,10 @@ fn resize_still(
         Ok(())
     })();
     drop(packing);
+    // Splicing shifts the chunk boundaries of every later triangle.
+    // Compute the same full key while the GPU builds from its own vertex
+    // buffer. No GPU reader depends on the CPU's canonical triangle slice.
+    compute_key();
     attempt.wait(&cb, "AS resize", 1)?;
     upload?;
     if timing() {
@@ -3023,17 +3028,6 @@ fn render_attempt(
         })
         .collect();
     let core = attempt.core;
-    let scene_key = match still.as_deref_mut() {
-        Some(state) if core || state.curves.is_some() => state.current_key(tris, &classes, core),
-        _ => geometry_key(tris, &classes, core),
-    };
-    let dirty = still.as_deref_mut().and_then(|state| {
-        let ranges = std::mem::take(&mut state.changed);
-        state.previous.take().map(|old| (old, ranges, state.scale))
-    });
-    let spare = still.as_ref().map_or(0, |state| state.spare);
-    let resize = still.as_deref_mut().and_then(|state| state.resize.take());
-    let curves = still.as_ref().and_then(|b| b.curves.as_ref());
     let di = crate::light_grid::mode(ls, core);
     let distribution = if di != 0 {
         crate::light_grid::Distribution::configured()
@@ -3100,19 +3094,40 @@ fn render_attempt(
             b_t2m: buf_with(dev, &ls.tri_to_mesh).ok_or("buffer")?,
         })
     };
+    let spare = still.as_ref().map_or(0, |state| state.spare);
+    let resize = still.as_deref_mut().and_then(|state| state.resize.take());
+    let defer_key = core && resize.is_some() && still.as_ref().is_some_and(|s| s.curves.is_none());
+    let mut compute_key = || {
+        let _timer = Stage::start("geometry_key");
+        match still.as_deref_mut() {
+            Some(state) if core || state.curves.is_some() => state.current_key(tris, &classes, core),
+            _ => geometry_key(tris, &classes, core),
+        }
+    };
+    let mut scene_key = (!defer_key).then(&mut compute_key);
     let mut resident = g.scene_cache.lock().map_err(|_| "scene cache lock")?;
     // Publish only a completed scene. All early exits leave the cache empty.
     let mut sc_guard = resident.take();
     let mut cache_hit = false;
     let mut as_build_cb = None;
     if let (Some(sc), Some((previous, edit))) = (sc_guard.as_mut(), resize) {
-        if core && curves.is_none() && previous == sc.key && previous != scene_key {
-            as_build_cb = resize_still(g, sc, tris, &mats, edit, attempt)?;
+        // A different primitive count forces a new AS. Only the predecessor
+        // can be patched. Any refusal falls through to ordinary validation.
+        if defer_key && previous == sc.key && edit.removed != edit.inserted {
+            as_build_cb = resize_still(g, sc, tris, &mats, edit, attempt, || {
+                scene_key = Some(compute_key());
+            })?;
             if as_build_cb.is_some() {
-                sc.key = scene_key;
+                sc.key = scene_key.expect("successful resize computed its key");
             }
         }
     }
+    let scene_key = scene_key.unwrap_or_else(compute_key);
+    let dirty = still.as_deref_mut().and_then(|state| {
+        let ranges = std::mem::take(&mut state.changed);
+        state.previous.take().map(|old| (old, ranges, state.scale))
+    });
+    let curves = still.as_ref().and_then(|b| b.curves.as_ref());
     if let (Some(sc), Some((previous, ranges, scale))) = (sc_guard.as_mut(), dirty) {
         if core
             && curves.is_none()
@@ -3495,6 +3510,11 @@ fn render_attempt(
         params.curves = [c.stride() as u32, c.material, tris.len() as u32, c.points.len() as u32];
     }
     let limits = still.as_ref().and_then(|s| s.limits);
+    // Only the fused sampler carries the lamp shadow override through
+    // visibility. Preserve it even on untextured previews without limits.
+    let unshadowed = still
+        .as_ref()
+        .is_some_and(|s| s.lamp_flags.iter().any(|&(skip, _)| skip));
     if let Some(config) = limits {
         let [a, b, d] = config.bounces;
         params.limits = [a, b, d, 1 + (lights.len() - source_count) as u32];
@@ -3568,6 +3588,8 @@ fn render_attempt(
     let reference = core && spp >= 1024 && adaptive.is_none() && plan.is_none();
     let use_wf = plan.is_none()
         && limits.is_none()
+        && !unshadowed
+        && !preview::still_only()
         && !scattering
         && !textured
         && match neoblender_ir::envvar::var("WAVEFRONT").ok().as_deref() {
