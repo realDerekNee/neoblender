@@ -4974,7 +4974,22 @@ fn render_attempt(
             if !mirror && neoblender_ir::envvar::var("CAUSTICS_FINE").as_deref() == Ok("1") {
                 params.guide_mode |= 1;
             }
-            static STUDIO: [OnceLock<Result<Pso, String>>; 5] = [const { OnceLock::new() }; 5];
+            // Studio has no alpha transparency, raster import or volume grids. Its unused
+            // function constants specialize direct-light and compensation
+            // code only. A different class must never reuse a cached PSO.
+            let class = if curves.is_some()
+                && crate::pathtracer::reciprocal_bsdf()
+                && !crate::pathtracer::filter_glossy()
+                && neoblender_ir::envvar::var("CAUSTICS_SPECIALIZE").as_deref() == Ok("1")
+            {
+                caustics::studio_class(&mats).min(if ctx.delta_glass { 3 } else { 2 })
+            } else {
+                0
+            };
+            if class != 0 {
+                eprintln!("caustic-specialized: class={class}");
+            }
+            static STUDIO: [OnceLock<Result<Pso, String>>; 11] = [const { OnceLock::new() }; 11];
             if !mirror && neoblender_ir::envvar::var("CAUSTICS_STRATIFY").as_deref() == Ok("1") {
                 params.guide_mode |= 0x20;
                 if neoblender_ir::envvar::var("CAUSTICS_PAIR").as_deref() == Ok("1") {
@@ -4990,21 +5005,21 @@ fn render_attempt(
             );
             Some(
                 STUDIO[if mirror {
-                    4
+                    10
                 } else {
-                    usize::from(directions) + 2 * usize::from(curves.is_some())
+                    usize::from(directions) + 2 * (usize::from(curves.is_some()) + class)
                 }]
                 .get_or_init(|| {
                     g.make_spec_pso_features(
                         "studio_eye",
-                        false,
+                        class == 3,
                         false,
                         !mirror,
                         curves.is_some(),
+                        class >= 1,
                         false,
                         false,
-                        false,
-                        false,
+                        class == 2,
                         true,
                         ShadeSpec::default(),
                         directions,

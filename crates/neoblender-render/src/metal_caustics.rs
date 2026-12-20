@@ -53,6 +53,25 @@ pub(super) fn studio_supported(p: &Params, mats: &[MatG], lights: &[LightG], spp
         })
 }
 
+/// Upper bound over every transmissive material used by studio_eye.
+/// Class 1 cannot run the explicit light branch on a dielectric. Class
+/// 2 additionally has identically zero reciprocal loss in studio_curves.
+/// Class 3 contains only mathematically smooth transmissive interfaces.
+/// The caller must also require that delta glass is enabled for class 3.
+/// These are the shader's existing cut-offs, not roughness substitutions.
+pub(super) fn studio_class(mats: &[MatG]) -> usize {
+    let mut class = None;
+    for m in mats.iter().filter(|m| m.p1[2] > 0.) {
+        let alpha = m.base[3] * m.base[3];
+        if !(alpha < 0.035) {
+            return 0;
+        }
+        let k = if m.base[3] == 0. { 3 } else if alpha <= 1e-4 { 2 } else { 1 };
+        class = Some(class.map_or(k, |v: usize| v.min(k)));
+    }
+    class.unwrap_or(0)
+}
+
 /// Every emitter is a rectangle in its supporting plane. A ball
 /// strictly separated from all these planes cannot contain a lamp hit,
 /// even along a chord that crosses multiple dielectric interfaces.
@@ -618,6 +637,31 @@ impl Map {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn specialize_only_when_all_interfaces_agree() {
+        let mut a = fixture().2[0];
+        a.p1 = [0., 2.417, 1., 0.];
+        a.base[3] = 0.008;
+        let mut b = a;
+        b.base[3] = 0.7;
+        assert_eq!(studio_class(&[a, b]), 0);
+        b.p1[2] = 0.;
+        assert_eq!(studio_class(&[b]), 0);
+        assert_eq!(studio_class(&[a, b]), 2);
+        let table = studio_curves(&[a]);
+        assert!(table[KNOTS..KNOTS + 2].iter().all(|k| k[..3] == [0.; 3]));
+        assert!(table[KNOTS + 2..].iter().all(|k| *k == [0.; 4]));
+        b.p1[2] = 1.;
+        b.base[3] = 0.;
+        assert_eq!(studio_class(&[b]), 3);
+        assert_eq!(studio_class(&[a, b]), 2);
+        for (rough, class) in [(0.01, 2), (0.01001, 1), (0.187, 1), (0.1871, 0), (f32::NAN, 0)] {
+            b.base[3] = rough;
+            assert_eq!(studio_class(&[b, a]), class);
+            assert_eq!(studio_class(&[a, b]), class);
+        }
+    }
 
     #[test]
     fn studio_curve_keeps_ggx_energy_on_both_sides() {

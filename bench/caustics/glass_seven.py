@@ -1,0 +1,144 @@
+"""R7. One local submitter, one shared GPU ticket, requeue at 280s."""
+import json
+import os
+import sys
+import time
+
+import glass
+import glass_six
+import run
+from score import db, load
+
+# Same products as R6, different seeds for each film. Keep nominal
+# adaptive ceilings separate from actual fixed sample counts.
+plans = {
+    "small": ("whisky", 640, 2048, 4, False, 200003),
+    "stone": ("ring", 640, 2048, 4, False, 600011),
+    "cup": ("water", 640, 2048, 4, False, 700013),
+    "band": ("ring", 640, 768, 4, True, 800017),
+    "whisky": ("whisky", 1920, 1024, 8, False, 300007),
+    "ring": ("ring", 1920, 1152, 4, True, 400009),
+    "fixed": ("ring", 1920, 1152, 4, False, 500009),
+}
+# If the first disjoint halves are too noisy, extend the very same
+# sequence by full groups. No adaptive choice of which draws to drop.
+for base, extra in {"small": (8,12,16), "whisky": (12,16,20,24,32)}.items():
+    name, width, n, _, adaptive, first = plans[base]
+    for total in extra:
+        plans[base+str(total)] = name, width, n, total, adaptive, first
+seeds = (101, 211, 353, 467, 587, 709, 827, 953, 1061, 1181, 1297, 1423)
+
+
+def plan(key):
+    name, w, n, count, adaptive, first = plans[key]
+    stem = key.rstrip("0123456789")
+    return [(f"film{stem}{j:02}", n, first + 1009*j, adaptive) for j in range(count)]
+
+
+def check_split(folder, key):
+    import numpy as np
+    from product_six import check_settings
+    from glass_round import sha
+
+    name, width, n, count, adaptive, _ = plans[key]
+    join = "join" + key
+    meta = json.loads((folder / (join + ".json")).read_text())
+    assert count % 2 == 0 and meta["spp"] == n * count and meta["stage"] == join
+    assert len(set(meta["seeds"])) == len(meta["seeds"]) == count
+    assert meta["sources"] == [p[0] for p in plan(key)]
+    total = 0
+    for j, (stage, spp, seed, denoise) in enumerate(plan(key)):
+        m = json.loads((folder / (stage + ".json")).read_text())
+        check_settings(m, name, width)
+        assert all(m[k] == meta[k] for k in ("version","scene","w","h","look","exposure","threshold","denoise"))
+        assert (m["stage"], m["auto_tile"], m["seed"]) == (stage, 768, seed)
+        assert (m["offset"], m["spp"], m["count"], m["denoise"]) == (0, spp, spp, denoise)
+        assert m["ms"] > 0 and not m["persistent_warmup"] and meta["seeds"][j] == seed
+        assert abs(m["threshold"] - .010 * adaptive) < 1.e-6
+        total += m["ms"]
+    assert abs(meta["sum_render_ms"] - total) < .001
+    paths = [folder / (join + suffix + ".png") for suffix in ("A", "B", "")]
+    a,b,full = map(load, paths)
+    assert a.shape == b.shape == full.shape == (width*9//16, width, 3)
+    assert not np.array_equal(a,b) and np.isfinite(full).all()
+    psnr = db((a-b)**2)
+    return dict(scene=name,w=width,key=key,parts=count,cap_each=n,adaptive=int(adaptive),
+                samples_or_cap=n*count,ab_db=psnr,passed=int(psnr > 40),sum_render_ms=round(total,3),
+                seeds=" ".join(map(str,meta["seeds"])),sha_a=sha(paths[0]),sha_b=sha(paths[1]),sha_out=sha(paths[2]))
+
+
+def untimed(log, args, **settings):
+    from physics_r5 import capture
+
+    assert set(settings) == {"NB_BENCH_TIMEOUT_S"}
+    assert args[0] == run.blender and args[-2].startswith(("film","join","full"))
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with run.serial_worker() as worker:
+        return capture(worker, log, args)
+
+
+def checked_reference(splits, base):
+    # Exactly the first cumulative checkpoint that passed. No taking
+    # whichever mean happens to favour a particular renderer.
+    candidates = [k for k in splits if k.rstrip("0123456789")==base and splits[k]["passed"]]
+    return min(candidates,key=lambda k:plans[k][3],default=None)
+
+
+def split(key, measured):
+    name, w, _, _, adaptive, _ = plans[key]
+    folder = glass.base / str(w) / name / "cycles"
+    films = plan(key)
+    run.guarded = measured if adaptive else guarded_entry(untimed)
+    for stage, n, seed, denoise in films:
+        glass.cy(name, w, stage, f"{n}_{seed}_{int(denoise)}x768")
+    run.guarded = guarded_entry(untimed)
+    glass.cy(name, w, "join"+key, ",".join(q[0] for q in films))
+    result = check_split(folder, key)
+    print(key, "A/B", result["ab_db"], "passed", result["passed"], flush=True)
+
+
+def disabled(log):
+    if log.with_suffix(log.suffix+".retired").is_file():
+        raise RuntimeError(f"Disabled after a previous device error: {log}")
+
+
+def guarded_entry(fn):
+    def call(log, args, **settings):
+        disabled(log)
+        try:
+            return fn(log, args, **settings)
+        except RuntimeError:
+            message = run.trial_diagnostics(log) if log.exists() else ""
+            if any(k in message for k in ("InnocentVictim", "GPU Hang", "Metal retry",
+                                           "Metal error", "GPU rendering failed", "MTLCommandBufferError")):
+                log.with_suffix(log.suffix+".retired").write_text(time.strftime("%FT%T")+"\n")
+            raise
+    return call
+
+
+def main(specs):
+    print("worker", os.getpid(), time.strftime("%FT%T"), flush=True)
+    original, measured = glass.base, run.guarded
+    try:
+        glass.base = original / "r7/product6"
+        with run.serial_worker() as worker, glass_six.idle_filter():
+            for spec in specs:
+                print("begin", time.strftime("%FT%T"), spec, flush=True)
+                try:
+                    if spec.startswith("split:"):
+                        split(spec.split(":")[1], guarded_entry(measured))
+                    else:
+                        run.guarded = guarded_entry(untimed if spec.startswith("full:") else measured)
+                        glass.task(spec)
+                except RuntimeError as exc:
+                    worker.release()
+                    if not any(s in str(exc) for s in (" exit ", "Device error", "capture", "contention", "Disabled after")):
+                        raise
+                    print("DROPPED",spec,str(exc),flush=True)
+    finally:
+        glass.base, run.guarded = original, measured
+    print("done", time.strftime("%FT%T"), flush=True)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

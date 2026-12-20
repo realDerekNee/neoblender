@@ -2,6 +2,8 @@
 import json
 import math
 from statistics import median
+
+import numpy as np
 from glass_score import fixed_film
 from round_six import (root, trials, limits as legacy_limits, criteria, edges, row_for, key, read, load, sha,
                        csvfile, qualified_ms)
@@ -42,6 +44,39 @@ def product_ref(cy, scene, width):
     return film
 
 
+def bottom_only(scene, w, path, cy, ps):
+    """Independent crop only. Do not add a row to comparisons or use for selection."""
+    media = list(trials(path))
+    ps.extend(m for _,m in media)
+    if (scene,w) != ("whisky",1920) or not (cy/"tier512.json").exists():
+        return
+    regions = []
+    for i in (1,0):
+        j = cy/f"band{i}.json"
+        if not j.exists():
+            return
+        r = json.loads(j.read_text())
+        check_settings(r,scene,w)
+        assert (r["seed"],r["count"],r["offset"],r["threshold"],r["denoise"]) == (117,8192,0,0,False)
+        assert (r["y0"],r["y1"]) == (945-i*135,1080-i*135)
+        regions.append(load(j.with_suffix(".png")))
+    ref = np.concatenate(regions,axis=0)
+    assert ref.shape == (270,w,3)
+    c = json.loads((cy/"tier512.json").read_text())
+    check_settings(c,scene,w)
+    assert c["seed"] == 42 and c["spp"] == c["count"] == 512 and c["denoise"]
+    assert abs(c["threshold"]-.01)<1e-6 and not c["persistent_warmup"]
+    entries = [("cycles",cy/"tier512.png",42,512,c["ms"],"tier512")]+[entry for entry,_ in media]
+    rows = []
+    for role, png, seed, cap, ms, tag in entries:
+        patch = load(png)[810:]
+        assert patch.shape == ref.shape
+        rows.append(dict(scene=scene,w=w,role=role,tag=tag,y0=810,y1=1080,seed=seed,cap=cap,
+                         ms=ms,patch_psnr=-10*math.log10(float(np.mean((ref-patch)**2))),
+                         partial=1,png=str(png.relative_to(prod)),sha256=sha(png)))
+    csvfile(prod/"whisky-crop.csv",rows)
+
+
 def compare():
     old = read(prod / "quality.csv")
     cache = {key(r): r for r in old}
@@ -53,6 +88,7 @@ def compare():
         cy = path / "cycles"
         fixed = product_ref(cy,scene,w)
         if not fixed or not path.is_dir():
+            bottom_only(scene,w,path,cy,ps)
             continue
         ref, ref_sha = load(fixed), sha(fixed)
         def score(entry):
@@ -93,6 +129,12 @@ def finalists(qs,ps,ds):
     # Screening may use a CPU-only overlap. A confirmed timing may not.
     choices = {r["scene"]:r["tag"] for r in read(prod/"selected.csv")}
     summary = []
+    # Report the five-metric screen and the independent, sharper
+    # reference condition separately. Never substitute the 32k mean
+    # or rank a scene for which the reference was interrupted.
+    focus = {r["tag"]:r for r in read(prod/"focus-summary.csv")}
+    e32 = {r["tag"]:r for r in read(prod/"edge.csv") if r["reference"]=="mean"}
+    screen = []
     for (w,scene),cap in limits.items():
         rows = [r for r in ds if r["w"]==w and r["scene"]==scene and r["target"] and r["seed"]==42]
         if not rows:
@@ -100,8 +142,21 @@ def finalists(qs,ps,ds):
         first = next((r for r in rows if r["tag"]==anchors[w,scene]),rows[0])
         eligible = [r for r in rows if r["fastest_x"] and not r["cpu_overlap"] and "-r6time" not in r["tag"]]
         best = min(eligible, key=lambda r:r["first_ms"], default=first)
+        if w==1920 and scene=="water" and focus:
+            for row in sorted(eligible,key=lambda r:r["first_ms"]):
+                f=focus[row["tag"]]
+                e=e32[row["tag"]]
+                screen.append(dict(tag=row["tag"],ms=row["first_ms"],five_x=row["fastest_x"],
+                                   within_32k=e["within"],worst_32k=e["worst"],
+                                   within_131k=f["within"],worst_131k=f["worst"],
+                                   both=int(f["within"]==e["within"]=="18")))
+            strict = [r for r in eligible if focus[r["tag"]]["within"]=="18"]
+            if strict:
+                best = min(strict,key=lambda r:r["first_ms"])
         if w==1920 and scene in choices:
             best = next(r for r in rows if r["tag"]==choices[scene])
+            if scene=="water" and focus:
+                assert focus[best["tag"]]["within"]=="18"
         def config(r):
             ids = r["tag"].split("-")
             return ids[0],ids[2:]
@@ -121,6 +176,7 @@ def finalists(qs,ps,ds):
                             x=best["qualified_ms"]/t if verified else "",misses=" ".join(misses),
                             **{k:min(r[k] for r in repeats+[best]) for k in criteria}))
     csvfile(prod/"summary.csv",summary)
+    csvfile(prod/"water-screen.csv",screen)
 
 
 if __name__=="__main__":

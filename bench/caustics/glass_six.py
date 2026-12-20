@@ -154,7 +154,10 @@ def untimed_film(log, args, **settings):
 
 def main(specs):
     print("worker", os.getpid(), time.strftime("%FT%T"), flush=True)
-    with run.serial_worker(), idle_filter():
+    with run.serial_worker() as batch, idle_filter():
+        if specs and specs[0] == "--once":
+            batch.single_round = True
+            specs = specs[1:]
         for spec in specs:
             print("begin", time.strftime("%FT%T"), spec, flush=True)
             if spec == "audit6":

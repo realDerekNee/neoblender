@@ -100,3 +100,15 @@
 ## 23:19:46 进入测量 · R6 钻戒 Cycles 自适应对照
 
 2026-12-19 PST，队列 PID 77099。Blender 5.3.0 Metal，1920 × 1080，种子 42，阈值 0.010，上限 4608 spp，tile 256，OIDN，R6 产品档。命令缓冲状态 5，`kIOGPUCommandBufferCallbackErrorInnocentVictim`，退出 1。整帧无效，停用该配置，不重跑、不归因。日志位于 `glass/r6/product6/1920/ring/cycles/tier4608.tile256.log`。另取原序列的 1536 上限作新的独立对照，不替代 4608 档结论。
+
+## 01:48:48 进入测量 · R6 威士忌 Cycles 固定参考
+
+2026-12-20 PST，队列 PID 20887。Blender 5.3.0 Metal，1920 × 1080，种子 117，固定 8192 spp，无降噪，传感器 band2，图像纵坐标 [675, 810)。命令缓冲状态 5，`kIOGPUCommandBufferCallbackErrorInnocentVictim`，退出 1。停止全组参考，不重跑，不归因。完整成片与同画质倍数留空。此前的 band0 和 band1 仅可作局部诊断。日志位于 `glass/r6/product6/1920/whisky/cycles/band2.log`。
+
+## 02:28:08 进入测量 · 640 威士忌固定参考
+
+2026-12-20 PST，队列 PID 96329。Blender 5.3.0 Metal，640 × 360，种子 117，固定 8192 spp，无降噪，完整相机。命令缓冲状态 5，`kIOGPUCommandBufferCallbackErrorInnocentVictim`，退出 1。停用该配置，不重跑，不归因。日志位于 `glass/r6/product6/640/whisky/cycles/full.log`。
+
+## 03:05:34 进入测量 · R7 钻戒 640 × 360
+
+2026-12-20 PST，队列 PID 39687。Blender 5.3.0 Metal，种子 42，自适应 0.010、上限 3072 spp、OIDN、默认分块。命令缓冲状态 5，`kIOGPUCommandBufferCallbackErrorInnocentVictim`，退出 1。作废并停用，不重跑、不归因。日志位于 `glass/r7/product6/640/ring/cycles/tier3072.log`。另设 1536 对照和四个独立种子的 768 自适应上限，不混用时间。

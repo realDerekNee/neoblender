@@ -41,6 +41,7 @@ class GpuRounds:
         self.started = None
         self.high = {}
         self.number = 0
+        self.single_round = False
         self.idle_tick = False
 
     def release(self):
@@ -55,7 +56,14 @@ class GpuRounds:
             estimate = 65 if kind == "strip" else 150
             if len(args) > 6 and "product6" in Path(args[-4]).parts:
                 scene, stage = str(args[-5]), str(args[-2])
-                if stage.startswith("band"):
+                if stage.startswith("film"):
+                    n = int(str(args[-1]).split("_")[0])
+                    kind = f"split-{scene}-{args[-3]}-{n}"
+                    estimate = (35 if str(args[-3]) == "640" else
+                                58 if scene == "ring" else 55 if n <= 512 else 103)
+                elif stage.startswith("join"):
+                    kind, estimate = "linear-merge", 20
+                elif stage.startswith("band"):
                     # One 1920 x 135 fixed-spp camera region. Reserve
                     # additional time for the longest through-glass rays.
                     kind = "band-" + scene
@@ -80,6 +88,9 @@ class GpuRounds:
         if self.started is not None and time.monotonic() - self.started + needed > 280:
             self.release()
         if self.started is None:
+            if self.number and self.single_round:
+                print("End of single GPU round", flush=True)
+                raise SystemExit(0)
             self.number += 1
             self.lease.enter_context(quiet.gpu_lock(cmd=f"nb-caustics serial batch {self.number}"))
             self.started = time.monotonic()  # FIFO wait is outside the budget.
