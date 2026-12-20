@@ -1,0 +1,2 @@
+scene,base,wall,speed,base_render,render,base_retries,retries,valid_paths,observed,guide,geometry_queries,avg_spp,path_ratio,counts_ok,continuous,distribution,main,extra,gate,accepted,ten_x,worst
+attic,560.0732829826884,74.67684478289448,7.4999591186661805,556.465494832024,73.92283437494189,7,1,3624834744,3569538744,55296000,497664000,7.283698929398148,8.786744293024796,True,True,2=84781668 4=350376128 12=29138760 40=20279610 64=13087834,False,False,False,False,False,140
