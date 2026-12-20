@@ -4877,11 +4877,17 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
         float3 f,wo;
         float pdf;
         bool strata=(P.guide_mode&0x20u) && glass;
+        // The pinhole never uses the two lens coordinates. Integrate
+        // camera position and primary lobe as one three-dimensional
+        // Sobol projection. Leave both VNDF coordinates independent.
+        bool pinhole=b==0u && (P.group_count&64u) && P.aperture==0.f;
+        if(pinhole && strata)carry=uc.z;
         float4 ub;
         if(delta && strata && carry>=0.f) s.group++;
         else if(strata && !delta && (P.group_count&16u))ub=studio_pair(s,sobol_t,carry);
         else ub=next4(s,sobol_t);
         if(strata && carry>=0.f)ub.w=carry;
+        if(pinhole && !glass)ub.x=uc.z;
         carry=-1.f;
         if(delta){
             if(!sample_delta_glass(cl,wi,ub.w,wo,f,pdf,label))break;

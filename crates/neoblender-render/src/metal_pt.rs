@@ -1404,8 +1404,14 @@ fn init() -> Result<Gpu, String> {
             u8::from(crate::pathtracer::physics_reference()),
             u8::from(crate::pathtracer::physics_unclamped()),
         );
-        dev.newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
-            .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?
+        let compile_time = std::time::Instant::now();
+        let lib = dev
+            .newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
+            .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?;
+        if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+            eprintln!("hb: metal library {:.2} ms", compile_time.elapsed().as_secs_f64() * 1e3);
+        }
+        lib
     };
     let queue = dev.newCommandQueue().ok_or("no command queue")?;
 
@@ -2721,6 +2727,9 @@ fn render_attempt(
         passes.isolate();
     }
     let mut pass_labels = Vec::new();
+    // Retain indices only for the debug counters. Never split the eye
+    // dispatches or add additional synchronization for profiling.
+    let mut eye_checks = Vec::new();
     let batch;
     let mut s0 = progress.start;
     // Do not split a pass: reduction order must be independent of the
@@ -2793,6 +2802,11 @@ fn render_attempt(
                     params.pad_g[1] |= 32;
                     eprintln!("caustic-chord: radius {}", ball[3].sqrt());
                 }
+            }
+            if !mirror && params.aperture == 0. && neoblender_ir::envvar::var("CAUSTICS_PINHOLE").as_deref() == Ok("1")
+            {
+                params.pad_g[1] |= 64;
+                eprintln!("caustic-pinhole: camera lobe");
             }
             if !mirror && neoblender_ir::envvar::var("CAUSTICS_FINE").as_deref() == Ok("1") {
                 params.guide_mode |= 1;
@@ -3312,6 +3326,9 @@ fn render_attempt(
                     .as_ref()
                     .unwrap()
                     .check(g, &params, &acc_c, &acc_a, &acc_n, attempt)?;
+                if dbg && eye.is_some() {
+                    eye_checks.push(passes.commands.len());
+                }
                 passes.submitted(cb)?;
                 if profile_passes {
                     pass_labels.push(0usize);
@@ -3576,6 +3593,16 @@ fn render_attempt(
             .as_ref()
             .map_or(0.0, |cb| gpu_elapsed(std::slice::from_ref(cb), 0.0));
         let gpu_ms = gpu_elapsed(cbs, as_end);
+        if !eye_checks.is_empty() {
+            let ms = eye_checks
+                .iter()
+                .map(|&i| {
+                    let prev = if i == 0 { as_end } else { cbs[i - 1].GPUEndTime() };
+                    gpu_elapsed(&cbs[i..=i], prev)
+                })
+                .sum::<f64>();
+            eprintln!("hb: eye checks   {ms:.3} ms");
+        }
         if has_guides && cbs.len() >= 2 {
             let (guide, trace) = cbs.split_last().unwrap();
             let prior = trace.last().map_or(as_end, |cb| cb.GPUEndTime());

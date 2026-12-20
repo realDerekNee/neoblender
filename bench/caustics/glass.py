@@ -162,6 +162,9 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
             elif f in ("e1", "e2"):
                 assert den
                 opts["NB_CAUSTICS_LOCAL_GAIN"] = int(f[1:])
+            elif f == "q":
+                assert mode == "studio" and "t" in flags
+                opts["NB_CAUSTICS_PINHOLE"] = 1
             elif f == "h":
                 assert mode == "studio" and "g" not in flags
                 opts["NB_CAUSTICS_CHORD"] = 1
@@ -213,6 +216,8 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
         raise RuntimeError(f"missing filter execution {log}")
     if "NB_CAUSTICS_LOCAL_GAIN" in opts and "caustic-local-gain:" not in diag:
         raise RuntimeError(f"missing gain control {log}")
+    if "q" in flags and "caustic-pinhole:" not in diag:
+        raise RuntimeError(f"missing pinhole {log}")
     if "h" in flags and "caustic-chord:" not in diag:
         raise RuntimeError(f"missing chord {log}")
     if "b" in flags and "caustic-pair:" not in diag:

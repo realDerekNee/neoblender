@@ -95,6 +95,11 @@ def profile(record, log):
         "metal_AS_ms": lap("gpu AS build"),
         "upload_ms": lap("upload"),
         "metal_init_ms": lap("metal init"),
+        "metal_library_ms": lap("metal library") if "hb: metal library" in log else "",
+        "adaptive_gpu_ms": lap("eye checks") if "hb: eye checks" in log else "",
+        "eye_ns_ex_checks": round((cost - lap("eye checks")) * 1.0e6 / count, 5)
+        if count and "hb: eye checks" in log
+        else "",
         "eye_pso_ms": lap("eye pipeline"),
         "wf_pso_ms": lap("wf pipelines"),
         "before_walk_ms": lap("before walk"),
