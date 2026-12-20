@@ -2,15 +2,18 @@
 
 import json
 import math
+import sys
 import zipfile
 
 import numpy as np
-from physics_run import base, cases, extra, run, seeds, variants
+from physics_run import cases, extra, results, run, seeds, variants
 from PIL import Image
 from scipy.ndimage import convolve, median_filter
 from scipy.optimize import brentq
 from score import csvfile
 from sheets import gold, muted, sheet, teal, text
+
+base = results()
 
 
 def mask(img):
@@ -186,5 +189,6 @@ def evaluate():
 
 
 if __name__ == "__main__":
+    base = results(*sys.argv[1:])
     physics()
     evaluate()

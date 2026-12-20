@@ -95,7 +95,17 @@ else:
         c.use_auto_tile = True
         c.tile_size = int(tile)
         meta["auto_tile"] = c.tile_size
-    if stage.startswith("part"):
+    if stage.startswith("band"):
+        # Keep the original camera, pixel coordinates, and all 8192 samples.
+        # Blender's border indexes start at the bottom. Fractions are dyadic.
+        i = int(stage[4:])
+        assert 0 <= i < 8 and h % 8 == 0
+        r.use_border = True
+        r.use_crop_to_border = True
+        r.border_min_x, r.border_max_x = 0.0, 1.0
+        r.border_min_y, r.border_max_y = i / 8, (i + 1) / 8
+        meta.update(y0=h * (7 - i) // 8, y1=h * (8 - i) // 8)
+    elif stage.startswith("part"):
         c.use_sample_subset = True
         c.sample_offset = int(arg)
         c.sample_subset_length = 1024
@@ -118,7 +128,7 @@ else:
     ms = (time.perf_counter() - start) * 1000
     if "FINISHED" not in result or c.samples != tiers.get(stage, 8192):
         raise RuntimeError("incomplete Cycles reference")
-    if not c.use_adaptive_sampling and ms < (1500 if stage.startswith("part") else 3000):
+    if not c.use_adaptive_sampling and ms < (1500 if stage.startswith(("part", "band")) else 3000):
         raise RuntimeError("Unexpectedly short reference")
     img = bpy.data.images["Render Result"]
     if stage.startswith("part"):

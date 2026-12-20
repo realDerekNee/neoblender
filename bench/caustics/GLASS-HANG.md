@@ -28,3 +28,27 @@
 - 构建为 `4721189` 叠加到 Studio 17f802c，程序 SHA-256 `edc0e0ca96f0b372d74c8313d7507507ced432e79603a73efe86d10dc6b6eb70`。场景 `bench/caustics/ring.nb` SHA-256 `75f6152f085913b1133b9036cf74f50d96dc3bd65bcd59e5aab460993d7f0081`。
 - 照片模式一次，3072 上限，种子 171。NB_RENDER_CORE=1，NB_WAVEFRONT=1，NB_CORE_DIFFUSE=0，NB_CORE_AUX=selective，DENOISE=1，NB_DENOISER=quality，NB_ADAPTIVE=0.006。NB_CAUSTICS_ 前缀下 TRANSPORT=studio，FUSED=1，ADAPT=2，DELTA=1，STRATIFY=1，FINE 和 DIRECTIONS 未设置。此场景有透射，未分派平面镜路径。四盏灯，无光圈。
 - 命令 552，`wf spp 1184..1189 lanes 347484`，GPU 时间戳 1055980.288095–1055980.384492，监控发现重试即停。日志在 `glass/1920/ring/studio.t-p5-3072-6-171-1/render.log`。同阈值的 640 × 360 三个种子已完成，1080p 的种子 42 有效。高清不能声明跨种子可用。
+
+## 14:50:17 进入测量 · Cycles 香水 1280 × 720
+
+2026-12-19 PST，锁主 1635。Blender 5.3.0 Cycles Metal，种子 42，自适应 0.010、上限 6144 spp、OIDN。日志在 26.632 s 报命令缓冲状态 5、`kIOGPUCommandBufferCallbackErrorInnocentVictim`，进程退出 1。未产生有效记录，不计图、不计时。该配置已从后续队列与复跑列表移除。只记录事件，不复现、不归因。其他已停止的实验不变。
+
+- 日志在交付目录 `glass/1280/perfume_glass/cycles/tier6144.log`。
+
+## 15:09:38 进入测量 · Cycles 威士忌 1920 × 1080
+
+2026-12-19 PST，锁主 67109。Blender 5.3.0 Cycles Metal，整帧、种子 42、自适应 0.010、上限 8192 spp、OIDN。日志在 168.186 s 报命令缓冲状态 5、`kIOGPUCommandBufferCallbackErrorInnocentVictim`，进程退出 1。无有效记录，不计图、不计时。移除这项整帧设置，不复现、不归因。高清对照沿用钻戒既有的 768 像素原生分块配置，每次完整渲染一次，结果另记。
+
+- 日志在交付目录 `glass/1920/whisky/cycles/adaptive.log`，和分块对照的 `adaptive.tiles.log` 分开保留。
+
+## 15:14:29 进入测量 · Cycles 水杯 1920 × 1080
+
+2026-12-19 PST，锁主 25558。Blender 5.3.0 Cycles Metal，固定 8192 的第一段，种子 117、偏移 0、长度 1024，无自适应和降噪，整幅计算。日志在 9.969 s 报命令缓冲状态 5、`kIOGPUCommandBufferCallbackErrorInnocentVictim`，进程退出 1。无有效记录，不计图、不计时。取消该场景的整套采样子集及其合成，不复现、不归因。分块整图的标准对照与子集实验分开。
+
+- 日志在交付目录 `glass/1920/water/cycles/part0.log`。
+
+## 15:36:20 进入测量 · Cycles 钻戒 1920 × 1080
+
+2026-12-19 PST，锁主 52754。Blender 5.3.0 Cycles Metal，原生 768 像素分块、种子 42、自适应 0.010、上限 3072 spp、OIDN。日志在 15.217 s 报命令缓冲状态 5、`kIOGPUCommandBufferCallbackErrorInnocentVictim`，进程退出 1。无有效记录，不计图、不计时。移除此档并取消钻戒连续固定 8192 的可选计时，不复现、不归因。此前独立完成的 Cycles 固定 8192 子集参考和自适应上限 8192 记录保留。
+
+- 日志在交付目录 `glass/1920/ring/cycles/tier3072.tiles.log`。
