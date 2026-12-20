@@ -230,6 +230,57 @@ pub fn render_video_mp4_with_display(
     exposure: f32,
     out_path: &Path,
 ) -> Result<AnimRenderStats, String> {
+    render_video_mp4_with_sampling(
+        scene,
+        frames,
+        eval_at,
+        width,
+        height,
+        mode,
+        vopts,
+        device,
+        view,
+        exposure,
+        VideoSampling::Full,
+        out_path,
+    )
+}
+
+/// Whether the standard Metal movie can spend fewer new paths by borrowing
+/// raw radiance. This is independent of stabilizing the denoised output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VideoSampling {
+    Full,
+    Preview,
+}
+
+impl VideoSampling {
+    fn reuse(self, setting: Option<&str>) -> bool {
+        match setting {
+            Some(value) => value == "1",
+            None => self == Self::Preview,
+        }
+    }
+}
+
+/// Like [`render_video_mp4_with_display`], with an explicit preview policy.
+/// An explicit NB_ANIM_TEMPORAL_REUSE overrides the policy. The separate
+/// NB_VIDEO_DENOISE=temporal pass uses its own adaptive budgets.
+#[allow(clippy::too_many_arguments)]
+pub fn render_video_mp4_with_sampling(
+    scene: &Scene,
+    frames: &[EvaluatedFrame],
+    eval_at: Option<&dyn Fn(f64) -> EvaluatedFrame>,
+    width: u32,
+    height: u32,
+    mode: VideoMode,
+    vopts: VideoOptions,
+    device: RenderDevice,
+    view: crate::ViewTransform,
+    exposure: f32,
+    sampling: VideoSampling,
+    out_path: &Path,
+) -> Result<AnimRenderStats, String> {
     if frames.is_empty() {
         return Err("Cannot render video: frames slice is empty".to_string());
     }
@@ -458,7 +509,8 @@ pub fn render_video_mp4_with_display(
                 allow_zero_copy,
                 device,
             )
-            .with_display(view, exposure);
+            .with_display(view, exposure)
+            .with_sample_reuse(sampling.reuse(neoblender_ir::envvar::var("ANIM_TEMPORAL_REUSE").ok().as_deref()));
             // Display history stays ordered on one post queue (or the CPU consumer). Two scene
             // slots can have GPU commands outstanding; the event-dependent NN
             // queue reads only an owned accumulation lease. The bounded channel
@@ -699,6 +751,17 @@ pub fn render_video_mp4_with_display(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fixed_samples_are_independent_of_display_stabilization() {
+        assert!(!VideoSampling::Full.reuse(None));
+        assert!(VideoSampling::Preview.reuse(None));
+        for mode in [VideoSampling::Full, VideoSampling::Preview] {
+            assert!(!mode.reuse(Some("0")));
+            assert!(mode.reuse(Some("1")));
+            assert!(!mode.reuse(Some("invalid")));
+        }
+    }
 
     #[cfg(target_os = "macos")]
     #[test]

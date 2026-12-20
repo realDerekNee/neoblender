@@ -1,5 +1,40 @@
 # Offline video denoising on Metal
 
+## Sample counts on standard Metal exports
+
+With `eval --mp4-pathtrace -s N` the renderer traces N fresh paths per
+pixel on a normal frame. The CLI no longer truncates the video request
+to 64. Temporal stabilization after denoising remains independent of
+the raw sample budget. An export without a sample count still uses the quick
+preview budget. Use `NB_ANIM_TEMPORAL_REUSE=1` to explicitly allow preview
+path reduction, or `0` to disable it. In that preview the first frame uses
+the requested count. Afterward, when there is transmission, a default
+static-scene pass traces 3 paths and queues a fourth for selected pixels.
+The history cap does not count as newly traced paths.
+
+`requested_spp` reports the request. `full_spp_frames` counts complete
+uniform Metal dispatches and `sample_reuse_frames` counts frames using
+the raw history pass with a predecessor. `uniform_spp` is null unless all
+output frames have a confirmed uniform dispatch. Do not infer fresh path
+counts from the request in a cached, adaptive, shuttered, mixed-backend
+or sparse temporal render. The opt-in temporal mode below reports its own
+path counts. In diagnostic runs, `NB_ANIM_SPP_STATS=1` waits for GPU
+completion and verifies every count against the requested spp before
+denoising each uniform frame. This readback affects timings.
+
+To check a small section without changing the scene, set
+`NB_MP4_FRAME_RANGE=136:148` for `eval --mp4`. Positions are zero-based
+and inclusive. The renderer evaluates the original full timeline before
+slicing. The clip restarts the seed cycle and temporal history. For a
+four-phase sequence choose a start divisible by four and leave a warm-up
+before the target. Encoding and history can differ from a full export.
+
+Run `python3 bench/video_denoise/sample_check.py BIN OUT` inside a
+shared queue lease to exercise both the one-slot and forced fused paths,
+an implicit preview and an explicit opt-in to budget reduction.
+
+## Opt-in video filters
+
 The existing movie path remains the default. With zero shutter and path tracing,
 `NB_VIDEO_DENOISE=still` renders every frame with the still renderer. It uses the
 same seed and display transform as an independent image. This is the expensive
