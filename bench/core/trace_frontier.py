@@ -48,6 +48,10 @@ def stages(dest, j, batch, spec):
         from trace_dispatch import check
 
         check(j, log)
+    if int(dest.parents[1].name.removeprefix("round")) >= 107:
+        import trace_stable
+
+        trace_stable.validate(j, log)
     assert re.findall(HITS, log) == [("0", "0", "0")] * 4
     if int(dest.parents[1].name.removeprefix("round")) >= 88:
         ref = j["mode"].startswith("ref")
@@ -209,6 +213,14 @@ def assess(root, n):
             d / "cycles",
             trace_verify_dispatch.reference(root, n),
         )
+    elif n >= 107:
+        import trace_stable
+
+        ids, cy, spec = (
+            trace_stable.config(root, n)[1],
+            d / "cycles",
+            trace_stable.reference(root, n),
+        )
     records = ta.tc.verify(cy, spec)
     assert (
         0
@@ -217,7 +229,9 @@ def assess(root, n):
         and 0 < load(cy.parent / "lease.json")["seconds"] < 600
     )
     batch = load(d / "batch.json")
-    if n == 99:
+    if n >= 107:
+        from trace_stable import plan
+    elif n == 99:
         from trace_refill import plan
     elif n == 102:
         from trace_independent import plan
@@ -241,7 +255,7 @@ def assess(root, n):
         trace_holdout.plan(root)
         if n == 90
         else plan(root, n)
-        if n in (104, 105)
+        if n in (104, 105) or n >= 107
         else plan(root if n in (102, 103) else n)
     )
     if n == 90:
