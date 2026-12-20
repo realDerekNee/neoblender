@@ -1,0 +1,97 @@
+{
+  "11-glass": {
+    "base": "1758ffedbab528dd2fdd25bf3380610267b14b8e",
+    "commit": "3249039175f3765f2556a8edac6b7c2fdcdd4abf",
+    "title": "Partition rough glass by directional reflectance and enforce the reverse Snell Jacobian",
+    "cases": [
+      "glass_front",
+      "glass_back"
+    ],
+    "tests": [
+      "physics_two_sided_rough_glass_power"
+    ],
+    "recipe": "bench/physics/fuzz/11-glass.json",
+    "portable": "1d0d1e2c31175c64d0c26a9283c90e27a680ca94",
+    "portable_base": "5c33995a34c1d112e906ef76dd06d3f90b1ed4ed"
+  },
+  "12-coat": {
+    "base": "3249039175f3765f2556a8edac6b7c2fdcdd4abf",
+    "commit": "993a724e975c6d774bbb7ba2d9025a48127ffee8",
+    "title": "Preserve the substrate highlight under a transmissive coat with reciprocal attenuation",
+    "cases": [
+      "coat_100_24",
+      "coat_50_24",
+      "coat_0_24"
+    ],
+    "tests": [
+      "physics_coat_preserves_substrate_interface"
+    ],
+    "recipe": "bench/physics/fuzz/12-coat.json",
+    "portable": "47e8bf3d823766d00afed384099cc87158a3ed07",
+    "portable_base": "1d0d1e2c31175c64d0c26a9283c90e27a680ca94"
+  },
+  "13-delta": {
+    "base": "993a724e975c6d774bbb7ba2d9025a48127ffee8",
+    "commit": "c5470856a20dd3f69cebd44e97299b5168c907c4",
+    "title": "Treat exactly smooth dielectric reflections and refractions as discrete events in the reference kernel",
+    "cases": [
+      "smooth_glass"
+    ],
+    "tests": [
+      "physics_delta_glass_has_mass_and_no_continuous_density"
+    ],
+    "recipe": "bench/physics/fuzz/13-delta.json",
+    "portable": "5d3e0c3c74b532bb102d64255305d375dbcd2c71",
+    "portable_base": "47e8bf3d823766d00afed384099cc87158a3ed07"
+  },
+  "14-return": {
+    "base": "c5470856a20dd3f69cebd44e97299b5168c907c4",
+    "commit": "f148b1ae958902b57ee6b0149234be3b48e4fb42",
+    "title": "Return internally blocked coat energy to the substrate and use exact Fresnel in the smooth limit",
+    "cases": [
+      "coat_100_0",
+      "min_r7993",
+      "min_r3633"
+    ],
+    "tests": [
+      "physics_delta_coat_removes_only_its_reflected_mass",
+      "physics_coat_furnace_smooth_over_rough"
+    ],
+    "recipe": "bench/physics/fuzz/14-return.json",
+    "portable": "f948e483ad296d419c418a9a36b05e522c4da878",
+    "portable_base": "5d3e0c3c74b532bb102d64255305d375dbcd2c71"
+  },
+  "15-metal": {
+    "base": "22c1a25c6d1e7c86c7849f6cf526712788b29421",
+    "commit": "a3143ca852fed0e24f96bebfa57b727e45175c45",
+    "title": "Balance the conductor reflection kernel symmetrically against directional spectral energy",
+    "cases": [
+      "alloy",
+      "alloy_white",
+      "min_r3152",
+      "min_r4779"
+    ],
+    "tests": [
+      "physics_conductor_spectral_balance"
+    ],
+    "recipe": "bench/physics/fuzz/15-metal.json",
+    "portable": "42892d8762332e9ba0bf2b16dcc04f1dbd66eef8",
+    "portable_base": "f948e483ad296d419c418a9a36b05e522c4da878"
+  },
+  "16-depart": {
+    "base": "23ca16ae0ed20d6e1485c78a910ab184d37e9bd2",
+    "commit": "b4cc22419f54b4fa4039861b8621bd4d89d2c843",
+    "title": "Retain source triangle exclusion after short legs in large reference scenes",
+    "cases": [
+      "min_r4604",
+      "r4604_meters",
+      "r4604_millimeters",
+      "r6148_meters",
+      "r6148_millimeters"
+    ],
+    "tests": [],
+    "recipe": "bench/physics/fuzz/16-depart.json",
+    "portable": "9d257ba258443497c3cc11d8253c9fb8d4e22f2b",
+    "portable_base": "42892d8762332e9ba0bf2b16dcc04f1dbd66eef8"
+  }
+}
