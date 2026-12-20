@@ -1453,7 +1453,11 @@ fn build_closure(
     };
 
     // Coat
-    let coat_w = if physics_reference() { m.clearcoat.clamp(0., 1.) } else { m.clearcoat.max(0.) };
+    let coat_w = if physics_reference() {
+        m.clearcoat.clamp(0., 1.)
+    } else {
+        m.clearcoat.max(0.)
+    };
     if coat_w > WEIGHT_CUTOFF {
         let cn = ensure_valid_specular_reflection(ng, wi, n);
         let cr = m.clearcoat_roughness.clamp(0.0, 1.0);
@@ -1465,7 +1469,11 @@ fn build_closure(
         } else {
             lerp(f0, 1.0, t.s_ior(ca, mu, COAT_IOR))
         };
-        let em = if physics_reference() { [1.; 3] } else { energy_multiplier(ca, mu, [fresnel_dielectric_fss(COAT_IOR); 3]) };
+        let em = if physics_reference() {
+            [1.; 3]
+        } else {
+            energy_multiplier(ca, mu, [fresnel_dielectric_fss(COAT_IOR); 3])
+        };
         let cw = scale(w, coat_w);
         c.push(Lobe {
             kind: LobeKind::Coat,
@@ -1509,7 +1517,11 @@ fn build_closure(
             lerp(clamped_base[1], 1.0, 1.0 / 21.0),
             lerp(clamped_base[2], 1.0, 1.0 / 21.0),
         ];
-        let em = if physics_reference() { [1.; 3] } else { energy_multiplier(alpha0, mu, fss) };
+        let em = if physics_reference() {
+            [1.; 3]
+        } else {
+            energy_multiplier(alpha0, mu, fss)
+        };
         let mw = scale(w, metallic);
         let s = (1.0 - mu).powi(5);
         let alb = [
@@ -1587,7 +1599,11 @@ fn build_closure(
         let f0 = f0_from_ior(ior);
         let s = t.s_ior(alpha0, mu, ior.max(1.0 / ior));
         let albedo = lerp(f0, 1.0, s);
-        let em = if physics_reference() { [1.; 3] } else { energy_multiplier(alpha0, mu, [fresnel_dielectric_fss(ior); 3]) };
+        let em = if physics_reference() {
+            [1.; 3]
+        } else {
+            energy_multiplier(alpha0, mu, [fresnel_dielectric_fss(ior); 3])
+        };
         // Cycles (Multiscatter GGX) folds the multi-bounce Fresnel darkening em / energy_scale = em * E into the
         // specular closure's weight, so its sample weight, albedo and the layer taken off the base carry it too
         // (closure_layer_albedo); the bare single-scatter estimate over-darkened rough bases (roughness 1: -2.4%).
@@ -1705,7 +1721,9 @@ fn eval_lobe(l: &Lobe, wi: [f32; 3], wo: [f32; 3], geo_trans: bool) -> ([f32; 3]
                 return ([0.0; 3], 0.0);
             }
             let eta = l.eta;
-            if eta == 1. { return ([0.; 3], 0.); } // discrete straight-through only
+            if eta == 1. {
+                return ([0.; 3], 0.);
+            } // discrete straight-through only
             let hu = if is_trans {
                 neg(add(scale(wo, eta), wi))
             } else {
@@ -1790,7 +1808,9 @@ fn residual_energy(l: &Lobe, mu: f32) -> (f32, f32) {
         return (0., 0.);
     }
     let (e, ea) = if l.kind == LobeKind::Glass {
-        if l.eta == 1. { return (0., 0.); }
+        if l.eta == 1. {
+            return (0., 0.);
+        }
         tables().glass_e(l.alpha, mu, l.eta)
     } else {
         tables().e(l.alpha, mu)
@@ -1800,7 +1820,9 @@ fn residual_energy(l: &Lobe, mu: f32) -> (f32, f32) {
 
 fn compensated_lobe(c: &Closure, l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bool) -> ([f32; 3], f32) {
     let (mut f, mut pdf) = eval_lobe(l, wi, wo, trans);
-    if !physics_reference() { return (f, pdf); }
+    if !physics_reference() {
+        return (f, pdf);
+    }
     let (di, da) = residual_energy(l, dot(l.n, wi).max(0.));
     // Mixture probability identical to sample_closure. On transmission
     // only the VNDF part has support. For glass the loss is returned as
@@ -1896,7 +1918,11 @@ fn physics_matched_glass_uses_discrete_mass() {
 // through the cosine half. Correct the conditional proposal only, leaving
 // the complementary NEE weights unchanged.
 fn mirror_proposal(
-    lights: &LightSet, p: [f32; 3], n: [f32; 3], u: [f32; 4], mut wo: [f32; 3],
+    lights: &LightSet,
+    p: [f32; 3],
+    n: [f32; 3],
+    u: [f32; 4],
+    mut wo: [f32; 3],
 ) -> Option<([f32; 3], f32)> {
     let [x, y, z, h] = lights.mirror_plane;
     let m = [x, y, z];
@@ -1906,7 +1932,17 @@ fn mirror_proposal(
     let fold = |d| sub(d, scale(m, 2. * dot(m, d)));
     let origin = add(p, scale(m, 2. * (h - dot(m, p))));
     for light in &lights.analytic {
-        let LightShape::Rect { c, u: a, v: b, lu, lv, n: normal } = light.shape else { continue };
+        let LightShape::Rect {
+            c,
+            u: a,
+            v: b,
+            lu,
+            lv,
+            n: normal,
+        } = light.shape
+        else {
+            continue;
+        };
         let v = sub(c, origin);
         let height = dot(v, normal);
         if lu * lv <= 0. || height.abs() < 1e-6 {
@@ -1918,20 +1954,31 @@ fn mirror_proposal(
             wo = normalize(fold(add(v, q)));
         }
         let cos = dot(n, wo) * FRAC_1_PI;
-        if cos <= 0. { return None; }
+        if cos <= 0. {
+            return None;
+        }
         let dir = fold(wo);
         let d = dot(dir, normal);
         let t = if d != 0. { height / d } else { 0. };
         let off = sub(scale(dir, t), v);
         let inside = dot(off, a).abs() <= lu * 0.5 && dot(off, b).abs() <= lv * 0.5;
-        let q = if t > 0. && (lamp || inside) { t * t / (lu * lv * d.abs()) } else { 0. };
+        let q = if t > 0. && (lamp || inside) {
+            t * t / (lu * lv * d.abs())
+        } else {
+            0.
+        };
         return Some((wo, 2. * cos / (cos + q)));
     }
     Some((wo, 1.))
 }
 
 /// Sample the closure. Returns (wo, f*cos, pdf, label).
-fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32; 4], guide: Option<(&LightSet, [f32; 3])>) -> Option<([f32; 3], [f32; 3], f32, Label)> {
+fn sample_closure(
+    c: &Closure,
+    wi: [f32; 3],
+    u: [f32; 4],
+    guide: Option<(&LightSet, [f32; 3])>,
+) -> Option<([f32; 3], [f32; 3], f32, Label)> {
     if c.n == 0 || c.sw_sum <= 0.0 {
         return None;
     }
@@ -1950,7 +1997,9 @@ fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32; 4], guide: Option<(&LightS
     if physics_reference() && l.kind == LobeKind::Metal && l.alpha == 0. {
         let cosine = dot(wi, l.n).clamp(0., 1.);
         let wo = sub(scale(l.n, 2. * cosine), wi);
-        if dot(wo, c.ng) <= 0. { return None; }
+        if dot(wo, c.ng) <= 0. {
+            return None;
+        }
         let tint = l.f0.map(|v| lerp(v, 1., (1. - cosine).powi(5)));
         return Some((wo, mul(l.weight, tint), l.sw / c.sw_sum, Label::Mirror));
     }
@@ -1971,9 +2020,14 @@ fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32; 4], guide: Option<(&LightS
     let mut u = u;
     let prob = if physics_reference() {
         residual_energy(l, dot(l.n, wi).max(0.)).0.min(0.9)
-    } else { 0. };
+    } else {
+        0.
+    };
     let (wo, label) = match l.kind {
-        _ if u[1] < prob => (to_world(sample_cos_hemisphere(u[1] / prob, u[2]), t, b, l.n), Label::Glossy),
+        _ if u[1] < prob => (
+            to_world(sample_cos_hemisphere(u[1] / prob, u[2]), t, b, l.n),
+            Label::Glossy,
+        ),
         LobeKind::Diffuse => (to_world(sample_cos_hemisphere(u[1], u[2]), t, b, l.n), Label::Diffuse),
         LobeKind::Spec | LobeKind::Metal | LobeKind::Coat | LobeKind::Glass => {
             u[1] = (u[1] - prob) / (1. - prob);
@@ -3451,7 +3505,11 @@ fn trace_path<const SPLIT: bool>(
                     };
                     // Start at `p` (un-offset): `bvh4::transmittance` skips `h.tri` and uses tmin=-1e-6 for
                     // transparent surfaces (catching coplanar glass resting on opaque geometry) and tmin=1e-5 for opaque.
-                    let tr_med = if has_vol { fog_transmittance(sigma_t, ls.dist) } else { [1.; 3] };
+                    let tr_med = if has_vol {
+                        fog_transmittance(sigma_t, ls.dist)
+                    } else {
+                        [1.; 3]
+                    };
                     if maxc(tr_med) > 1e-6 {
                         let vis = shadow(
                             ctx.bvh4(),
@@ -3495,9 +3553,11 @@ fn trace_path<const SPLIT: bool>(
             break;
         };
         if SPLIT {
-            split.branch = split
-                .branch
-                .at_hit(camera_ray, mi.m.transmission > WEIGHT_CUTOFF, matches!(label, Label::Transmit | Label::StraightThrough));
+            split.branch = split.branch.at_hit(
+                camera_ray,
+                mi.m.transmission > WEIGHT_CUTOFF,
+                matches!(label, Label::Transmit | Label::StraightThrough),
+            );
         }
         tp = mul(tp, scale(f, 1.0 / pdf));
         if maxc(tp) <= 0.0 || !tp[0].is_finite() {
