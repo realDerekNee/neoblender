@@ -191,7 +191,9 @@ struct MediumSpan{
 // Integrate heterogeneous extinction on the same intervals used to sample
 // a collision. The exponential target is in optical depth, not world units.
 // Both incident and light paths evaluate Generated in local space.
-__attribute__((noinline)) MediumSpan medium_span(thread const SceneBuffers &b,uint id,
+// Keep the free-flight sample and its weight in the same inline path.
+// With noinline, identical Junk Shop replays diverged inside the fog on M5 Max.
+__attribute__((always_inline)) inline MediumSpan medium_span(thread const SceneBuffers &b,uint id,
        float3 origin,float3 dir,float dist,float target){
     MediumSpan result={};result.T=1;
     ProjectPlacement place=b.places[id];

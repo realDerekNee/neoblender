@@ -402,15 +402,16 @@ mkdir -p "$out"
 "$P" bench/huge/native.py capture stream5 spring junk
 for scene in spring junk
 do
-    "$P" bench/huge/native.py paired go5 "$scene" --source stream5 --repeat 4
+    "$P" bench/huge/native.py paired stable5 "$scene" --source stream5 --repeat 4
     for entry in 128:233 128:9941 32:69061 32:91387
     do
-        tag=go5r${entry#*:}
+        tag=stable5r${entry#*:}
         "$P" bench/huge/native.py paired "$tag" "$scene" --source stream5 --spp "${entry%:*}" --seed "${entry#*:}"
     done
-    "$P" bench/huge/native_gate.py "$scene" stream5 go5 go5r "$out/$scene.json" --cycles-prefix r5
+    "$P" bench/huge/native_gate.py "$scene" stream5 stable5 stable5r "$out/$scene.json" --cycles-prefix r5
 done
-"$P" bench/huge/native_figures.py "$out" --spring cgo5 --junk cgo5 --cycles-prefix r5
+"$P" bench/huge/check_repeats.py stable5 spring junk > "$out/repeat-hashes.json"
+"$P" bench/huge/native_figures.py "$out" --spring cstable5 --junk cstable5 --cycles-prefix r5
 "$P" bench/huge/native.py trace replay5 spring junk --source stream5 --spp 1 --replay
 ```
 
@@ -431,6 +432,12 @@ Both 32-sample timings use the first call and the median of three subsequent
 calls with identical camera, frame and seed. Repeat time includes film handoff
 and composition. Keep GPU command times separate. Shadow resolve time is a
 subset of the GPU trace. No adaptive sampling or denoising is enabled.
+
+Compare all repeats before removing the raw films. The repeat check hashes
+all three pre-compositor passes, the linear RGB file and decoded PNG pixels.
+It detects changes within a fixed-seed run on one device. On M5 Max an
+out-of-line medium_span produced sparse changes in the Junk Shop smoke.
+Keep this regression separate from independent-seed quality tests.
 
 A standalone 1-sample replay uses the serial integrator with counters, six
 slots per pixel, no deferred light queue and no material bins. Camera replays
