@@ -65,6 +65,7 @@ result = dict(
         "max_bounces", "diffuse_bounces", "glossy_bounces", "transmission_bounces",
         "transparent_max_bounces", "volume_bounces", "sample_clamp_direct",
         "sample_clamp_indirect", "blur_glossy", "caustics_reflective", "caustics_refractive", "use_light_tree",
+        "min_light_bounces", "min_transparent_bounces",
     )},
     bounces=sc.cycles.max_bounces,
     limits=dict(
