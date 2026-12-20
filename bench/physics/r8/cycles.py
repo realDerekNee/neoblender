@@ -91,6 +91,22 @@ if 'index' in case:
     (dest/'index.json').write_text(json.dumps(['unknown']+[m.name for m in bpy.data.materials]))
 if 'noclamp' in case:c.sample_clamp_indirect=0.
 if 'tree' in case:c.use_light_tree=True
+if 'noemitmis' in case or 'emitmis' in case:
+    for m in bpy.data.materials:
+        m.cycles.emission_sampling='NONE' if 'noemitmis' in case else 'FRONT_BACK'
+if 'nolightpath' in case:
+    for m in bpy.data.materials:
+        if m.node_tree:
+            for n in m.node_tree.nodes:
+                if n.type=='BSDF_TRANSPARENT':n.inputs[0].default_value=(0,0,0,1)
+if 'glassonly' in case:
+    m=bpy.data.materials['frosted glass']
+    nt=m.node_tree
+    nt.links.new(next(n for n in nt.nodes if n.type=='BSDF_GLASS').outputs[0],next(n for n in nt.nodes if n.type=='OUTPUT_MATERIAL' and n.is_active_output).inputs[0])
+if 'purepass' in case:
+    m=bpy.data.materials['frosted glass']
+    nt=m.node_tree
+    nt.links.new(next(n for n in nt.nodes if n.type=='BSDF_TRANSPARENT').outputs[0],next(n for n in nt.nodes if n.type=='OUTPUT_MATERIAL' and n.is_active_output).inputs[0])
 for seed in seeds:
     c.seed=int(seed)
     path = dest/f"{seed}.exr"
