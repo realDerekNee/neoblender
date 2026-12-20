@@ -6958,3 +6958,7 @@ mod core_di_tests {
 #[cfg(test)]
 #[path = "physics_reference_tests.rs"]
 mod physics_reference_tests;
+
+#[cfg(test)]
+#[path = "terminal_light_tests.rs"]
+mod terminal_light_tests;
