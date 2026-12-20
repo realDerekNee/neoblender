@@ -80,7 +80,9 @@ struct Params {
     float4 controls;  // RGB sum clamp direct / indirect, glossy blur, filter width ratio
     uint4 curves; // points per strand (0 disables), material, triangle count, point count
     float4 fast_gi; // AO bounces, AO distance, emitter selection mode, filter bank
-    uint4 transparency; // source transparent limit, present (zero is meaningful), reserved
+    uint2 transparency; // source transparent limit, present (zero is meaningful)
+    float ao_factor;
+    uint ao_pad;
 };
 
 // Frame pixel of buffer pixel `p`, and the frame size the camera spans (see Params).
@@ -3744,17 +3746,22 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             }
         }
         st.skip_tri = 0xffffffffu;
-        // Fast GI keeps translucent continuation, lamps and background.
-        // Transmission and the first glossy reflection do not use a bounce.
-        if (P.fast_gi.x>0.f && st.n_diff+st.n_gloss-uint(st.n_gloss>0u)>=uint(P.fast_gi.x)) {
+        // Cycles path_state_ao_bounce excludes transmission and the first
+        // glossy reflection. The terminal segment may still see emission,
+        // alpha transparency or the world. Its tmax applies to lamps too.
+        uint ao_depth = st.bounce - st.n_trans - uint(st.n_gloss > 0u);
+        bool ao_ray = P.fast_gi.x > 0.f && ao_depth >= uint(P.fast_gi.x);
+        float ray_end = ao_ray && P.fast_gi.y > 0.f ? P.fast_gi.y : INFINITY;
+        if (ao_ray) {
             st.terminate_next=true;
-            if(h.hit && P.fast_gi.y>0.f && h.t>P.fast_gi.y) h.hit=false;
+            if(h.hit && h.t>ray_end) h.hit=false;
         }
-        float t_geo = h.hit ? h.t : INFINITY;
+        float t_geo = h.hit ? h.t : ray_end;
         bool cards=finite_sky(c);
+        bool card_hit=false;
         if(cards) {
             float t=sky_distance(c,o,d,st.camera_ray ? 2u : 1u);
-            if (t<t_geo) { t_geo=t; h.hit=false; }
+            if (t<t_geo) { t_geo=t; h.hit=false; card_hit=true; }
         }
 
         float3 sigma_t = FC_HAS_VOLUME ? (P.fog_color_density.xyz * P.fog_color_density.w) : float3(0.0f);
@@ -3824,7 +3831,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 
         if (!h.hit) {
             float3 le = st.camera_ray && P.camera_bg.w > 0.0f ? P.camera_bg.xyz : env_eval(c, d);
-            if (cards && !isfinite(t_geo)) le=float3(0);
+            if (cards && !card_hit) le=float3(0);
+            if (ao_ray && !card_hit) le *= P.ao_factor;
             if (st.camera_ray && (P.env_solid&3u)==3u) le=env_texture(c,d);
             if (FC_HAS_TEXTURE && st.camera_ray && c.texscene->bg.x!=0xffffffffu) {
                 float k=max(dot(d,P.fwd.xyz),1e-6f);

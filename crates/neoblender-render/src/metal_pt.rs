@@ -454,7 +454,9 @@ struct Params {
     curves: [u32; 4],
     fast_gi: [f32; 4],
     /// Transparent shader limits for production stills. Keep the Metal ABI aligned.
-    transparency: [u32; 4],
+    transparency: [u32; 2],
+    ao_factor: f32,
+    ao_pad: u32,
 }
 
 // Prefer a large polished refractor. The sphere is a proposal, never a
@@ -2314,6 +2316,7 @@ pub(crate) struct StillBuffers {
     pub(crate) film: [f32; 3],
     pub(crate) limits: Option<crate::pathtracer::StillLimits>,
     pub(crate) transparent_bounces: Option<u32>,
+    pub(crate) ao_factor: Option<f32>,
     pub(crate) camera_glossy: Vec<usize>,
     no_shadow: Vec<usize>,
     pub(crate) lamp_flags: Vec<(bool, bool, Option<u32>)>,
@@ -3312,8 +3315,9 @@ fn render_attempt(
         let [a, b, d] = config.bounces;
         params.limits = [a, b, d, 1 + (lights.len() - source_count) as u32];
         if let Some(limit) = still.as_ref().and_then(|s| s.transparent_bounces) {
-            params.transparency = [limit, 1, 0, 0];
+            params.transparency = [limit, 1];
         }
+        params.ao_factor = still.as_ref().and_then(|s| s.ao_factor).unwrap_or(1.);
         // Low bits are available in the fixed-sample still kernel.
         params.guide_mode |= match neoblender_ir::envvar::var("STILL_PROBE").as_deref() {
             Ok("nee") => 1,
@@ -5372,7 +5376,9 @@ impl GpuAnimSession {
             controls: [0.; 4],
             curves: [0; 4],
             fast_gi: [0.; 4],
-            transparency: [0; 4],
+            transparency: [0; 2],
+            ao_factor: 1.,
+            ao_pad: 0,
         };
 
         let raster = self.raster_lighting.iter().any(|x| *x != 0.);

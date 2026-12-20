@@ -571,6 +571,8 @@ fn main() {
                     configured
                         .with_limits(settings, &pane_names)
                         .unwrap()
+                        .with_ao_factor(spec["limits"]["ao_factor"].as_f64().unwrap_or(1.) as f32)
+                        .unwrap()
                         .with_transparent_bounces(
                             spec["limits"]["transparent_bounces"]
                                 .as_u64()

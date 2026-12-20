@@ -29,7 +29,7 @@ from materials import (
     source,
     world,
 )
-from snapshot import duplicate_interface
+from snapshot import duplicate_interface, fast_gi
 
 start = time.perf_counter()
 dependencies = sorted(set(bpy.utils.blend_paths(absolute=True, packed=False)))
@@ -52,12 +52,7 @@ result = dict(
         blur=sc.cycles.blur_glossy,
         width=sc.cycles.filter_width,
         source_filter=sc.cycles.pixel_filter_type,
-        ao_bounces=(
-            sc.cycles.ao_bounces_render
-            if sc.render.use_simplify and sc.cycles.use_fast_gi and sc.cycles.fast_gi_method == "REPLACE"
-            else 0
-        ),
-        ao_distance=getattr(getattr(sc.world, "light_settings", None), "distance", 0.0),
+        **fast_gi(sc),
     ),
     lights=lights,
     profiles=profiles,

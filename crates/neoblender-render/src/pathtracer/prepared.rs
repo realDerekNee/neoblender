@@ -714,6 +714,16 @@ impl<'a> PreparedMetalStill<'a> {
         self
     }
 
+    /// Cycles Fast GI REPLACE multiplies only a terminal background hit by
+    /// the world's AO factor. Old captures default to unit intensity.
+    pub fn with_ao_factor(mut self, factor: f32) -> Result<Self, String> {
+        if !factor.is_finite() || factor < 0. {
+            return Err("invalid AO factor".into());
+        }
+        self.buffers.ao_factor = Some(factor);
+        Ok(self)
+    }
+
     /// Use the evaluated scene's path limits. Transparent surfaces tagged
     /// here participate in camera and glossy rays only, e.g. window reflections.
     pub fn with_limits(
