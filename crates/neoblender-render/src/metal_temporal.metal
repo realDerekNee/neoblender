@@ -403,7 +403,7 @@ kernel void resolve_frame(constant Inputs &p [[buffer(0)]], device const Surface
         // nearest view. Keep the original timing of large lighting changes.
         float contrast=length(d/(a.rgb+b.rgb+.05f));
         float agreement=1.f-smoothstep(.065f,.20f,contrast);
-        c+=(.5f-t)*(p.weights.w>0.f ? .68f : 0.12f)*agreement*d;
+        c+=(.5f-t)*(p.weights.w>0.f ? p.weights.w : 0.12f)*agreement*d;
     }
     // At an occlusion the two pixel filters integrate different visible
     // surfaces. Trace this pixel again at the requested camera time.

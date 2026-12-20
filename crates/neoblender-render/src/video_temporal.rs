@@ -119,6 +119,46 @@ fn observations(frames: &[EvaluatedFrame], poses: &[Pose], width: u32, height: u
     Some(keys)
 }
 
+// For a short dolly around an unchanged subject the screen-space cap can
+// force redundant observations. Bound actual travel over *each* proposed
+// interval, including reversals. Never extend the user-specified span or
+// apply this to a cut, moving light, pan to a new subject or fast orbit.
+// The caller has already checked optics and continuity in observations().
+fn dolly_observations(frames: &[EvaluatedFrame], poses: &[Pose], span: usize, original: usize) -> Option<Vec<usize>> {
+    let first = frames.first()?;
+    let end = frames.len() - 1;
+    let count = end.div_ceil(12);
+    if span < 12 || frames.len() != poses.len() || count < 2 || count + 1 >= original {
+        return None;
+    }
+    if frames.iter().any(|f| {
+        f.camera_target != first.camera_target
+            || f.object_world != first.object_world
+            || f.object_aabb != first.object_aabb
+            || f.scene_aabb != first.scene_aabb
+    }) {
+        return None;
+    }
+    let target = first.camera_target.map(|x| x as f32);
+    let keys: Vec<_> = (0..=count).map(|i| (i * end + count / 2) / count).collect();
+    for interval in keys.windows(2) {
+        let group = &poses[interval[0]..=interval[1]];
+        let mut travel = 0.;
+        for pair in group.windows(2) {
+            let (a, b) = (pair[0].0, pair[1].0);
+            let z = dot(sub(target, a.eye), a.fwd);
+            if z <= 0. || dot(group[0].0.fwd, b.fwd) < 0.995 || dot(group[0].0.up, b.up) < 0.995 {
+                return None;
+            }
+            travel += len(sub(b.eye, a.eye)) / z;
+        }
+        if !travel.is_finite() || travel > 0.05 {
+            return None;
+        }
+    }
+    Some(keys)
+}
+
 fn update(renderer: &mut AnimSequenceRenderer, scene: &Scene, frame: &EvaluatedFrame) -> Result<(), String> {
     let gpu = renderer.gpu.as_mut().ok_or("temporal requires Metal")?;
     let t = Instant::now();
@@ -416,7 +456,22 @@ pub(crate) fn render(
         }
     }
     let quality = neoblender_ir::envvar::var("VIDEO_TEMPORAL_QUALITY").as_deref() == Ok("1");
-    let (budget, repair_spp) = budgets(opt.samples, stratum, w as u64 * h as u64, quality);
+    let (mut budget, mut repair_spp) = budgets(opt.samples, stratum, w as u64 * h as u64, quality);
+    let mut endpoint = budget.detail * 3 / 4;
+    let mut dense_blend = if dense { 0.68 } else { 0. };
+    // Keep the fine-detail reprojection estimator. Lower its independent
+    // edge and repair costs only when the longer baseline is supported.
+    if quality && dense {
+        if let Some(wider) = dolly_observations(frames, &poses, span, keys.len()) {
+            keys = wider;
+            let scaled = |n| opt.samples.saturating_mul(n).div_ceil(64).clamp(1, 2048);
+            budget.prefix = scaled(9);
+            budget.detail = scaled(101);
+            endpoint = scaled(93);
+            repair_spp = scaled(64);
+            dense_blend = 0.50;
+        }
+    }
     // Select the estimator from the actual camera travel before adding
     // extra observations. A shorter interval does not turn a slow move
     // into a fast orbit or disable local lighting probes.
@@ -477,7 +532,7 @@ pub(crate) fn render(
         // first when rapid camera travel raises the observation rate.
         let mut budget = budget;
         if dense && keys.len() > 2 && (i == 0 || i + 1 == frames.len()) {
-            budget.detail = (budget.detail * 3 / 4).max(budget.prefix);
+            budget.detail = endpoint.max(budget.prefix);
         }
         key(renderer, scene, &frames[i], poses[i], opt, resolve, budget, i)
     };
@@ -561,7 +616,7 @@ pub(crate) fn render(
                         right: &right,
                         before: earlier.as_ref().unwrap_or(&left),
                         after: queued.as_ref().unwrap_or(&right),
-                        weights: [t, prior_rate, next_rate, if dense { 1. } else { 0. }],
+                        weights: [t, prior_rate, next_rate, dense_blend],
                     },
                     repair_spp,
                     opt.seed as u32,
@@ -765,6 +820,26 @@ cam("run",pos=(0,-5.5,1.25),target=(0,0,0.41),lens=50)
             0.,
             1.,
         )
+    }
+
+    #[test]
+    fn wider_dolly_windows_require_bounded_motion_and_a_static_subject() {
+        let mut frames = vec![EvaluatedFrame::default(); 25];
+        let mut cameras = vec![pose(); 25];
+        for (i, c) in cameras.iter_mut().enumerate() {
+            c.0.eye[0] = i as f32 * 0.003;
+        }
+        assert_eq!(dolly_observations(&frames, &cameras, 12, 4), Some(vec![0, 12, 24]));
+        assert!(dolly_observations(&frames, &cameras, 11, 4).is_none());
+        assert!(dolly_observations(&frames, &cameras, 12, 3).is_none());
+        frames[4].camera_target[0] = 0.01;
+        assert!(dolly_observations(&frames, &cameras, 12, 4).is_none());
+        frames[4] = EvaluatedFrame::default();
+        cameras[6].0.eye[0] = -0.02;
+        assert!(dolly_observations(&frames, &cameras, 12, 4).is_none());
+        cameras[6] = cameras[5];
+        cameras[6].0.fwd = [0.6, 0., -0.8];
+        assert!(dolly_observations(&frames, &cameras, 12, 4).is_none());
     }
 
     #[test]

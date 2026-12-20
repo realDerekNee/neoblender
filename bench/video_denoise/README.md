@@ -545,8 +545,16 @@ substantial number of camera paths for accuracy and is not a speed preset.
   restores the skipped lanes from history before normalization and
   denoising. A guide with zero prefix still counts as an observation.
   The five-frame filter still validates and reprojects history.
-* Dense camera moves, moving cameras with object motion and the small
-  motion test retain their original path selection. No movie IDs, reference
+* In a dense camera move around an unchanged subject and fixed target,
+  try evenly spaced intervals of up to 12 frames. Require at least two
+  intervals, fewer observations overall, an allowed span of at least 12
+  and cumulative travel within 5% of subject depth per interval. Check
+  forward and up alignment at each time. At 64 requested spp use a 9-path
+  prefix, 101 paths on interior detail, 93 on endpoint detail and 64
+  on rejected pixels. Reduce blending across the wider baseline, keeping
+  the fine-detail visibility tests. Faster orbits, moving lights, moving
+  cameras with object motion and small moving scenes keep their usual
+  path selection. No movie IDs, reference
   data, screen coordinates or frame numbers are supplied to the estimator.
   The frame and crop coordinates used by the analysis are scoring inputs
   only.
