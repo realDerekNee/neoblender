@@ -9,7 +9,7 @@ from paired_pacing import save
 from physics_r2_report import read
 
 
-def build(studio=False):
+def build(studio=False, size=(1280, 720)):
     src = Path("crates/neoblender-render/src").resolve()
     work = Path("target/single")
     imports = look = ""
@@ -36,7 +36,9 @@ def build(studio=False):
     code = (src / "pathtracer.rs").read_text()
     begin = code.index("const AGX_FLOOR_BOUND:")
     end = code.index("#[test]", begin)
-    program = work / ("agx_studio.rs" if studio else "agx_probe.rs")
+    program = work / (
+        "agx_studio.rs" if studio else f"agx_probe_{size[0]}_{size[1]}.rs"
+    )
     program.write_text(
         f'#[path="{src}/tonemap.rs"] mod tonemap;\n'
         f'#[path="{src}/cache_dir.rs"] mod cache_dir;\n'
@@ -76,6 +78,12 @@ fn main(){
 }
 """
     )
+    if size != (1280, 720):
+        w, h = size
+        assert not studio and 0 < w <= 16384 and 0 < h <= 16384
+        text = program.read_text()
+        assert text.count("(1280,720)") == 2
+        program.write_text(text.replace("(1280,720)", f"({w},{h})"))
     args = [
         "rustc",
         "--edition=2021",
