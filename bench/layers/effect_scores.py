@@ -36,7 +36,10 @@ def motion(neo, cycles):
     yield dict(region="all", **metrics(actual, expected))
     total = np.square(actual-expected, dtype=np.float64).sum()
     same = ids[0] == ids[1]
-    for label, mask in (("same_index", same), ("different_index", ~same)):
+    covered = [im["Hero.Combined"][..., 3] > 0 for im in (neo, cycles)]
+    for label, mask in (("same_index", same), ("different_index", ~same),
+                        ("one_sided_alpha", covered[0] ^ covered[1]),
+                        ("both_positive_alpha", covered[0] & covered[1])):
         if mask.any():
             share = np.square(actual[mask]-expected[mask], dtype=np.float64).sum()
             yield dict(region=label, squared_error_share=share/total if total else None,
@@ -49,6 +52,21 @@ def motion(neo, cycles):
             for j, field in enumerate(["prev_x", "prev_y", "next_x", "next_y"]):
                 a, b = actual[mask, j], expected[mask, j]
                 yield dict(region=label+"_"+name, component=field, **metrics(a, b))
+
+
+def vector_outliers(neo, cycles):
+    """Record every pixel whose joint four-component vector error exceeds one pixel."""
+    a, b = (im["Hero.Vector"] for im in (neo, cycles))
+    energy = np.square(a-b, dtype=np.float64).sum(axis=2)
+    total = energy.sum()
+    for y, x in zip(*np.nonzero(energy > 1), strict=True):
+        row = dict(x=int(x), y=int(y), norm=energy[y, x]**.5, squared_error_share=energy[y, x]/total)
+        for label, frame in (("neo", neo), ("cycles", cycles)):
+            row[label+"_alpha"] = frame["Hero.Combined"][y, x, 3]
+            row[label+"_id"] = frame["Hero.Object Index"][y, x, 0]
+            for k, field in enumerate(["prev_x", "prev_y", "next_x", "next_y"]):
+                row[label+"_"+field] = frame["Hero.Vector"][y, x, k]
+        yield row
 
 
 def light_delta(base, control, name):
@@ -107,6 +125,7 @@ if __name__ == "__main__":
     args.out.mkdir(parents=True, exist_ok=True)
     pair = films(args.moving)
     csv_file(args.out/"motion.csv", motion(*pair))
+    csv_file(args.out/"motion-outliers.csv", vector_outliers(*pair))
     if args.thin:
         csv_file(args.out/"matte.csv", thin_mattes(args.thin))
     if args.receiver and args.blocker:

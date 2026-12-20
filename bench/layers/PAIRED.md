@@ -77,6 +77,8 @@ python3 bench/layers/effect_scores.py "$root/moving" "$root/score" \
 
 `motion.csv` 逐分量检查相同物体索引的像素和向内腐蚀两像素的区域。静止对象的参考向量为零时使用绝对误差。`links.csv` 比较解除链接造成的 RGB 变化，列出两个变化向量的 RMS、余弦相似度与逐像素误差。参考或测试的响应为零时，余弦留空。计算区域和同档设置随表保留。
 
+`motion-outliers.csv` 逐像素列出四分量差向量的欧氏长度超过 1 像素的点，含双方原始向量、Alpha、首样本对象索引和占全幅平方误差的比例。索引相同不能证明覆盖率相同。运动向量会累积后续相机采样，首个采样未击中时索引仍可能同时为零。报告保留未分组的全幅结果。
+
 ## 遮罩小场景
 
 固定相机，透过一张完全透明的挖空面观察八张透明度不同的挖空面。背后另有一张不透明挖空面。两份工程只改变 `min_transparent_bounces`。在卡片中心各取 6 × 6 像素，单列 Alpha 和深度。当第二张卡片透射率为 T 且此时允许终止时，进入下一张不透明挖空面的路径继续概率为 √T。遮罩权重在路径补偿前写入，损失的权重期望为 T(1−√T)。若仍在保底反弹次数以内，期望值为零。这个推导只覆盖此处的中性透明卡片。
@@ -92,3 +94,19 @@ python3 bench/layers/effect_scores.py "$root/moving" "$root/score" \
 ```
 
 新的 Blender 对照在图层清单内记录主文件 SHA-256。对缺少该字段的早期双种子实验，`quality.py` 要求用 `--legacy-source` 指定原文件，逐一核对四份原始日志的加载路径，再校验文件摘要和两份原生清单。每次计时记录也必须与相应单层的记录完全一致。原始图像和日志始终保留。
+
+## 在本机用第二轮已交付的 EXR 复算
+
+从本工作树根目录运行。这里读取原始结果，不启动渲染器。压缩报告包中只有预览与表格。原始 EXR、原工程、捕获记录和原日志在本机。分材质工具还需要临时目录中的原生浮点通道文件。
+
+```sh
+pub=../../neoblender-render-layers/r2
+set -- --high "$pub/ref-a" "$pub/ref-b" --low "$pub/low-a" "$pub/low-b" \
+    --neo "$pub/neo-42" "$pub/neo-83"
+python3 bench/layers/quality.py target/r2-check "$@" \
+    --legacy-source ../render-layers-cache/sprite30/Blender-3.0.blend
+python3 bench/layers/proof.py target/r2-check \
+    /Applications/Blender.app/Contents/Resources/5.2/datafiles/colormanagement/config.ocio "$@"
+python3 bench/layers/effect_scores.py "$pub/effects/moving-3" target/r2-check/effects \
+    --receiver "$pub/effects/rcv-3" --blocker "$pub/effects/blk-3" --thin "$pub/effects"
+```

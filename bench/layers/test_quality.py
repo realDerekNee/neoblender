@@ -12,6 +12,7 @@ from types import SimpleNamespace as NS
 import numpy as np
 
 from film import develop, vectors
+from effect_scores import vector_outliers
 from material_scores import material_ids
 from motion import prepare
 from paired import archive
@@ -24,6 +25,17 @@ from layer_fields import pack
 
 
 class Calibration(unittest.TestCase):
+    def test_vector_outlier_uses_joint_norm_and_keeps_total_error(self):
+        def frame(v, alpha):
+            return {"Hero.Vector": np.array([v]), "Hero.Combined": np.array([[[0, 0, 0, alpha]]*2]),
+                    "Hero.Object Index": np.zeros((1, 2, 1))}
+        a = frame([[0, 1, 0, 0], [0, 1, 0, 1]], 1/128)
+        b = frame([[0]*4]*2, 0)
+        row, = vector_outliers(a, b)
+        self.assertEqual((row["x"], row["y"]), (1, 0))
+        self.assertEqual(row["neo_alpha"], 1/128)
+        self.assertAlmostEqual(row["squared_error_share"], 2/3)
+
     def test_pass_diagnostics_pair_by_both_seeds(self):
         def event(engine, test, ref, value):
             return dict(pass_name="ID", engine=engine, seed=test, ref_seed=ref,
