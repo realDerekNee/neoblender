@@ -914,3 +914,14 @@ not a mesh-light sampler. It does not reproduce arbitrary Cycles light
 trees, visibility links or user overrides to mesh-emission sampling.
 New snapshots carry the light-tree setting, older snapshots assume it
 was disabled. Verify it against the original project before comparing.
+
+At a camera hit with only one active surface lobe, both ways of
+reaching an analytic light can use the actual spatial proposal in
+the power heuristic. A fully diffused base may leave one reflective
+lobe at entry. Its projected exit also has a single diffuse lobe.
+Carry this choice through the continuation queue separately from the
+normal used to select the light. Retain the restricted-lamp heuristic
+for multi-lobe hits and indirect bounces, where visibility masks and
+project clamping affect the result. To test this change, compare both
+the original and SSS-disabled scene at identical seeds. Inspect the
+nose as well as the brow and validate the timed frames separately.

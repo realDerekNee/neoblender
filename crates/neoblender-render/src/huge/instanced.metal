@@ -351,9 +351,10 @@ inline float light_importance(constant LampData &l,float3 p,uint receiver){
     return factor*maxc(l.power.xyz)/max(1.e-10f,r2+.25f*area);
 }
 // A ribbon can expose a reflection and a transmission lobe even on
-// the same geometric side. Match its actual spatial proposal for MIS
-// in both directions. Preserve the uniform heuristic for restricted
-// surface lamps, with the true selection probability still in le.
+// the same geometric side. Use the spatial proposal for ribbons and
+// single-lobe camera lighting. Preserve the non-tree heuristic for
+// mixed visibility classes and indirect (potentially clamped) light.
+// In every case the actual draw probability remains in le.
 inline bool restricted_lamp(uint mask){return (mask&14u)!=14u;}
 inline float restricted_probability(uint count){
 #ifdef NB_MASKED_LIGHT_PDF
@@ -363,7 +364,7 @@ inline float restricted_probability(uint count){
 #endif
 }
 struct SampledLamp{float3 dir,le;float dist,misPdf,total;uint mask;bool shadow;};
-__attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBuffers &b,uint count,float3 p,float3 u,bool fiber=false,uint receiver=0u){
+__attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBuffers &b,uint count,float3 p,float3 u,bool spatialMis=false,uint receiver=0u){
     SampledLamp v={};
     float total=0;
     for(uint i=0;i<count;i++) total+=light_importance(b.lights[i],p,receiver);
@@ -406,7 +407,7 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
             }
             v.dist=length(delta);v.dir=delta/max(1.e-9f,v.dist);
         }
-        if(!fiber&&restricted_lamp(v.mask))v.misPdf*=restricted_probability(count)*total/a;
+        if(!spatialMis&&restricted_lamp(v.mask))v.misPdf*=restricted_probability(count)*total/a;
         break;
     }
     return v;
@@ -424,7 +425,7 @@ inline float lamp_hit_pdf(uint label,float pdf){
     return label==L_STRAIGHT||label==L_REFRACT||label==L_MIRROR ? 0.f : pdf;
 }
 inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,float3 p,float3 dir,
-                         float start,float end,uint mask,float pdf,bool fiber,uint receiver){
+                         float start,float end,uint mask,float pdf,bool spatialMis,uint receiver){
     float3 radiance=0;
     if(total<=0.f)return radiance;
     for(uint i=0;i<count;i++){
@@ -456,7 +457,7 @@ inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,floa
             }
             jac=cosine/(t*t);
         }
-        float other=!fiber&&restricted_lamp(uint(l.power.w))?restricted_probability(count)/(area*jac):
+        float other=!spatialMis&&restricted_lamp(uint(l.power.w))?restricted_probability(count)/(area*jac):
                     light_importance(l,p,receiver)/(total*area*jac);
         float weight=pdf==0.f?1.f:pair_balance(pdf,other);
         radiance+=l.power.xyz*(scale*INV_PI_F*weight/area);
@@ -829,7 +830,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
     float alpha=1.f,min_pdf=1.e12f;
     NodeRay info={};info.flags=1u;
     uint mask=1u;
-    bool previousFiber=false;
+    bool previousSpatialMis=false;
     uint receiver=0u;
     Ctx ctx;ctx.tab=tables;
     float3 glow=0,previousP=0;
@@ -843,7 +844,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         L=task.radiance;alpha=task.alpha;previousP=task.previous;previousPdf=task.pdf;
         glow=task.glow;previousTotal=task.total;emission=task.emission;stream.group=task.group;
         ao=task.ao;window=task.window;mask=task.mask&63u;first=task.step;
-        previousFiber=(task.mask&64u)!=0u;
+        previousSpatialMis=(task.mask&64u)!=0u;
         info.flags=task.flags&255u;receiver=task.flags>>8u;info.transparent=task.transparent;medium=task.medium;info.depth=task.depth;
         scatters=task.scatters;
     }
@@ -893,7 +894,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         next[dest]=Continuation{packed_float3(r.origin),index+lane*(batch.w*batch.h),packed_float3(r.direction),seed,
             packed_float3(tp),min_pdf,packed_float3(L),alpha,packed_float3(previousP),previousPdf,
             packed_float3(glow),previousTotal,packed_float3(emission),stream.group,packed_float3(ao),scatters,
-            window,mask|(uint(previousFiber)<<6u),step,info.flags|(receiver<<8u),info.transparent,medium,h.instance_id,info.depth,h.primitive_id,h.distance,h.type==intersection_type::curve?float2(h.curve_parameter,0):h.triangle_barycentric_coord};
+            window,mask|(uint(previousSpatialMis)<<6u),step,info.flags|(receiver<<8u),info.transparent,medium,h.instance_id,info.depth,h.primitive_id,h.distance,h.type==intersection_type::curve?float2(h.curve_parameter,0):h.triangle_barycentric_coord};
         uint rank=atomic_fetch_add_explicit(active+16u+(stage+1u)*64u+bin,1u,memory_order_relaxed);
         rank_and_bin[dest]=(rank<<6u)|bin;
         return;
@@ -902,7 +903,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         if(!camera&&previousTotal>0.f){
             float offset=max(0.f,dot(r.origin-previousP,r.direction));
             float end=h.type==intersection_type::none?INFINITY:offset+h.distance;
-            L+=clipped(tp*lamp_hits(b,batch.lights,previousTotal,previousP,r.direction,offset,end,mask,previousPdf,previousFiber,receiver),hitLimit);
+            L+=clipped(tp*lamp_hits(b,batch.lights,previousTotal,previousP,r.direction,offset,end,mask,previousPdf,previousSpatialMis,receiver),hitLimit);
         }
         if(h.type==intersection_type::none){
             if(cam[5].w>0.f&&camera)alpha=1.f-avg3(tp);
@@ -1012,6 +1013,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         float surface_prob=1.f;
         SampledLamp lamp={};
         bool lit_entry=false;
+        bool entrySpatialMis=false;
         if(scatter.w>0.f&&maxc(scatter.xyz)>1.e-6f&&info.depth.y==0u){
             for(uint j=0;j<cl.n;j++){
                 Lobe l=cl.lobes[j];
@@ -1027,7 +1029,12 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                 cl.lobes[j].sw*=1.f-amount;
                 if(cl.sw_sum>1.e-7f){
                     receiver=encode_receiver(n);
-                    SampledLamp light=draw_lamp(b,batch.lights,p,next4(stream,net).xyz,false,receiver);
+#ifdef NB_MASKED_LIGHT_PDF
+                    // Full diffusion removes this diffuse lobe from the entry.
+                    // A sole remaining lobe has one visibility class.
+                    entrySpatialMis=info.depth.x==0u && cl.n==2 && amount==1.f;
+#endif
+                    SampledLamp light=draw_lamp(b,batch.lights,p,next4(stream,net).xyz,entrySpatialMis,receiver);
                     lamp.total=light.total;
                     if(maxc(light.le)>0.f){
                         float4 eval=visible_bsdf(cl,wi,light.dir,light.mask);
@@ -1056,10 +1063,18 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             }
         }
         if(maxc(tp)<=0.f||cl.sw_sum<=0.f)break;
-        previousFiber=h.type==intersection_type::curve;
+        previousSpatialMis=entrySpatialMis;
         if(!lit_entry){
-            receiver=previousFiber?0u:encode_receiver(n);
-            lamp=draw_lamp(b,batch.lights,p,next4(stream,net).xyz,previousFiber,receiver);
+            bool ribbon=h.type==intersection_type::curve;
+            receiver=ribbon?0u:encode_receiver(n);
+            previousSpatialMis=ribbon;
+#ifdef NB_MASKED_LIGHT_PDF
+            // A projected exit is a single diffuse closure too. Keep its
+            // surface normal in the proposal and carry the same MIS choice
+            // through the continuation queue for a possible BSDF lamp hit.
+            previousSpatialMis=previousSpatialMis||(info.depth.x==0u && cl.n==1);
+#endif
+            lamp=draw_lamp(b,batch.lights,p,next4(stream,net).xyz,previousSpatialMis,receiver);
         }
         if(maxc(lamp.le)>0.f){
             float4 eval=visible_bsdf(cl,wi,lamp.dir,lamp.mask);
