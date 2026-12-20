@@ -5837,6 +5837,10 @@ pub struct AnimRenderStats {
     pub static_reuse_frames: usize,
     pub moving_glass_adaptive_frames: usize,
     pub moving_glass_full_frames: usize,
+    /// Complete incremental Metal frames with a uniform, full path count.
+    pub full_spp_frames: usize,
+    /// Frames eligible to replace new paths with reprojected raw radiance.
+    pub sample_reuse_frames: usize,
 }
 
 impl AnimRenderStats {
@@ -6322,6 +6326,20 @@ impl AnimSequenceRenderer {
         }
     }
 
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut, unused_variables))]
+    pub(crate) fn with_sample_reuse(mut self, allow: bool) -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            if let Some(gpu) = &mut self.gpu {
+                gpu.allow_sample_reuse = allow;
+            }
+            if let Some((_, gpu)) = &mut self.secondary {
+                gpu.allow_sample_reuse = allow;
+            }
+        }
+        self
+    }
+
     /// Select the same display transform and exposure as a still. Apply before
     /// the first frame. Temporal history remains in scene-linear space.
     pub fn with_display(mut self, view: ViewTransform, exposure: f32) -> Self {
@@ -6411,6 +6429,8 @@ impl AnimSequenceRenderer {
             self.stats.deferred_wait_ms = p.deferred_wait_ms;
             self.stats.moving_glass_adaptive_frames = p.moving_glass_adaptive_frames;
             self.stats.moving_glass_full_frames = p.moving_glass_full_frames;
+            self.stats.full_spp_frames = p.full_spp_frames;
+            self.stats.sample_reuse_frames = p.sample_reuse_frames;
             self.stats.builds = p.builds;
             self.stats.refits = p.refits;
             // Command-buffer timestamp windows from separate queues. Actual

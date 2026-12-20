@@ -3328,6 +3328,7 @@ fn render_attempt(
             stride: 4,
             inv,
             scale: nn_scale,
+            smooth_glints: false,
         };
         crate::metal_nn::submit(w as usize, h as usize, &inputs)
             .map_err(|e| crate::metal_nn::warn_once(&e))
@@ -3869,6 +3870,7 @@ pub(crate) struct GpuAnimSession {
     deferred_event: Option<Retained<ProtocolObject<dyn MTLEvent>>>,
     event_value: u64,
     last_trace: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
+    pub(crate) allow_sample_reuse: bool,
     history: Option<AnimHistory>,
     moving_glass: MovingGlass,
     contact_cache: Option<ContactCache>,
@@ -3887,6 +3889,8 @@ pub struct GpuAnimProfile {
     pub deferred_wait_ms: f64,
     pub moving_glass_adaptive_frames: usize,
     pub moving_glass_full_frames: usize,
+    pub full_spp_frames: usize,
+    pub sample_reuse_frames: usize,
     pub builds: usize,
     pub refits: usize,
     pub(crate) trace_intervals: Vec<(f64, f64)>,
@@ -3904,6 +3908,8 @@ impl GpuAnimProfile {
         self.deferred_wait_ms += other.deferred_wait_ms;
         self.moving_glass_adaptive_frames += other.moving_glass_adaptive_frames;
         self.moving_glass_full_frames += other.moving_glass_full_frames;
+        self.full_spp_frames += other.full_spp_frames;
+        self.sample_reuse_frames += other.sample_reuse_frames;
         self.builds += other.builds;
         self.refits += other.refits;
         self.trace_intervals.extend_from_slice(&other.trace_intervals);
@@ -4182,6 +4188,7 @@ impl GpuAnimSession {
             deferred_event: None,
             event_value: 0,
             last_trace: None,
+            allow_sample_reuse: neoblender_ir::envvar::var("ANIM_TEMPORAL_REUSE").map_or(true, |v| v == "1"),
             history: None,
             moving_glass: MovingGlass::default(),
             // The initial partner flags already describe these triangles.
@@ -4590,9 +4597,8 @@ impl GpuAnimSession {
             params.pad_g[0] = lanes as u32;
         }
         let mut cbs = TraceCommands::default();
-        let temporal_reuse_enabled = neoblender_ir::envvar::var("ANIM_TEMPORAL_REUSE").map_or(true, |v| v != "0");
         let moving = !self.moving_glass.swept.is_empty();
-        let eligible = temporal_reuse_enabled
+        let eligible = self.allow_sample_reuse
             && need_temporal_aovs
             && denoise
             && finalize
@@ -5529,6 +5535,30 @@ impl GpuAnimSession {
             hist.params = Some(params);
             hist.frame_seq = hist.frame_seq.wrapping_add(1);
         }
+        // Count complete uniform dispatches separately from shortened
+        // history passes, adaptive tracing, substeps and regional repairs.
+        if finalize && sample_start == 0 && sample_count == total_spp && repair.is_none() {
+            if has_prev {
+                self.profile.sample_reuse_frames += 1;
+            } else if anim_adaptive == 0. && pass1_spp == total_spp {
+                if neoblender_ir::envvar::var_os("ANIM_SPP_STATS").is_some() {
+                    // Diagnostic only. Wait before reading the shared count plane
+                    // and before the ideal-guide pass or any postprocessing.
+                    for cb in cbs.iter() {
+                        wait_anim_command(cb, "sample audit")?;
+                    }
+                    // SAFETY: this frame owns all npx float4 entries, initialized
+                    // by the completed trace. Their w component counts new paths.
+                    let counts =
+                        unsafe { std::slice::from_raw_parts(acc_a.contents().as_ptr().cast::<[f32; 4]>(), npx) };
+                    if counts.iter().any(|p| p[3] != total_spp as f32) {
+                        return Err(format!("nonuniform animation sample count, expected {total_spp}"));
+                    }
+                    eprintln!("nb: verified {npx} pixels at {total_spp} fresh spp");
+                }
+                self.profile.full_spp_frames += 1;
+            }
+        }
         if self.texture_data.is_none()
             && self.has_ideal_guide
             && guide_mode() != 1
@@ -5563,6 +5593,16 @@ impl GpuAnimSession {
         } else {
             1.0 / total_spp.max(1) as f32
         };
+        // Only complete, independent animation traces have unbiased second
+        // moments and a common path count here. History and sparse repair
+        // carry different statistics and use their own reconstruction.
+        let smooth_glints = inv > 0.
+            && total_spp >= 32
+            && finalize
+            && sample_start == 0
+            && sample_count == total_spp
+            && repair.is_none()
+            && !separate_filter;
         if let (true, Some((post, cam_post, temporal_post, index))) = (zero_copy, gpu_post.take()) {
             // Diagnostics are opt-in and frame-selective. Unselected frames keep the
             // ordinary one-plane allocation even in a diagnostic run.
@@ -5620,6 +5660,7 @@ impl GpuAnimSession {
                     stride: 4,
                     inv,
                     scale: None,
+                    smooth_glints,
                 };
                 let nn =
                     crate::metal_nn::submit_animation_post(w as usize, h as usize, &inputs, dependency, |cb, out| {
@@ -5715,6 +5756,7 @@ impl GpuAnimSession {
                     stride: 4,
                     inv,
                     scale: None,
+                    smooth_glints,
                 };
                 match crate::metal_nn::submit_animation(w as usize, h as usize, &inputs, dependency) {
                     Ok(nn) => pending.nn = Some(nn),
@@ -5748,6 +5790,7 @@ impl GpuAnimSession {
                 stride: 4,
                 inv,
                 scale: None,
+                smooth_glints,
             };
             let pending = crate::metal_nn::submit(w as usize, h as usize, &inputs)?;
             let (v, gpu_ms, read_ms, _) = pending.wait_profiled(trace_end)?;
