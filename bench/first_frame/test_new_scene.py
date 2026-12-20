@@ -285,6 +285,17 @@ class PairedTimers(unittest.TestCase):
             self.assertEqual(check_hosts(row, "neo", barrier), 10 if barrier else 13)
             piped = dict(expansion, blocks=4, write_ms=.04, overlap_ms=.03)
             self.assertEqual(check_hosts(dict(row, shared_input=piped), "neo", barrier), 10 if barrier else 13)
+            simultaneous = dict(row, parallel_open=True, stream_mesh=True,
+                                shared_input=dict(piped, ready_ms=.15))
+            if barrier:
+                with self.assertRaises(ValueError):
+                    check_hosts(simultaneous, "neo", barrier)
+            else:
+                self.assertEqual(check_hosts(simultaneous, "neo", barrier), 13.)
+                for early in ([main, dict(uv, opening=main["opening"]), part],
+                              [main, uv, dict(part, opening=main["opening"])]):
+                    with self.assertRaises(ValueError):
+                        check_hosts(dict(simultaneous, hosts=early), "neo", barrier)
             for change in (dict(overlap_ms=.041), dict(overlap_ms=.01), dict(blocks=0)):
                 with self.assertRaises(ValueError):
                     check_hosts(dict(row, shared_input=dict(piped, **change)), "neo", barrier)

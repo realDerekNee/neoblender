@@ -123,7 +123,7 @@ def measure(args):
     if not cycles and (not args.still_only or not args.pipeline_pack or args.shader_cache):
         raise ValueError("supply a read-only pipeline pack and --still-only")
     if cycles and (args.shader_cache or args.pipeline_pack or args.still_only or args.world_worker
-                   or args.material_workers or args.camera_only_bakes or args.overlap_geometry or args.share_source
+                   or args.material_workers or args.camera_only_bakes or args.overlap_geometry or args.share_source or args.parallel_open
                    or args.split_collection
                    or args.early_bvh or args.bulk_mesh or args.shared_upload or args.short_pacing
                    or args.render_graph_only or args.group_bands or args.fine_bands or args.bounded_bands or args.static_mesh or args.stream_mesh
@@ -170,13 +170,21 @@ def measure(args):
                 if not args.material_workers or not args.overlap_geometry or args.scene != "monster":
                     raise ValueError("split mesh requires Monster, local material workers and geometry overlap")
                 job["split_collection"] = args.split_collection
+            if args.parallel_open and not (args.share_source and args.split_collection):
+                raise ValueError("parallel open requires shared input and split workers")
             if args.share_source:
                 if not args.material_workers or args.scene != "monster":
                     raise ValueError("shared gzip input requires local Monster material workers")
                 from shared_blend import expand_once
                 expanded = Path(tmp) / src.name
-                job["shared_input"] = expand_once(src, expanded, request_ns)
-                src = expanded
+                if args.parallel_open and not args.barrier:
+                    # The primary reads the original file while the auxiliary
+                    # copy is being prepared. The button benchmark still arms
+                    # the original R7 path synchronously before the barrier.
+                    job["parallel_open"] = True
+                else:
+                    job["shared_input"] = expand_once(src, expanded, request_ns)
+                    src = expanded
             if args.overlap_geometry and not (args.bulk_mesh and args.early_bvh):
                 raise ValueError("geometry overlap requires --bulk-mesh and --early-bvh")
             if args.material_workers and (args.world_worker or not args.render_graph_only):
@@ -243,6 +251,7 @@ def main():
     p.add_argument("--overlap-geometry", action="store_true",
                    help="upload positions and submit the opaque BVH before the preview chart barrier")
     p.add_argument("--material-workers", action="store_true", help="UV workers read local materials only")
+    p.add_argument("--parallel-open", action="store_true", help="open the original on the main host during auxiliary expansion")
     p.add_argument("--share-source", action="store_true", help="expand a self-contained gzip .blend once per request")
     p.add_argument("--static-mesh", action="store_true", help="read independent geometry on the mesh host")
     p.add_argument("--split-collection", help="evaluate a static mesh collection in an independent reader")

@@ -42,7 +42,7 @@ from materials import (
 
 start = time.perf_counter()
 dependencies = sorted(set(bpy.utils.blend_paths(absolute=True, packed=False)))
-if job.get("shared_input") and dependencies:
+if (job.get("shared_input") or job.get("parallel_open")) and dependencies:
     raise ValueError("a relocated .blend must be self-contained")
 load_ms = (time.time_ns() - int(os.environ["NB_BENCH_LAUNCH_NS"])) / 1.0e6
 materials = Materials()

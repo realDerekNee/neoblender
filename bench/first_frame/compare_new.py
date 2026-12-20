@@ -32,11 +32,15 @@ def check_hosts(row, engine, barrier, *, height=360):
             or stamp < row["prepared_ns"] or not row["startup_ms"] > 0):
         raise ValueError("invalid host preparation")
     start = hosts[0]["start"]
+    concurrent = row.get("parallel_open", False)
+    if concurrent and (not split or barrier or not row.get("shared_input") or not row.get("stream_mesh")):
+        raise ValueError("parallel opening requires a new split file request")
     if row.get("shared_input"):
         source = row["shared_input"]
+        readers = hosts[1:] if concurrent else hosts
         if (engine != "neo" or not row.get("material_workers")
                 or not 0 <= source["begin_ms"] < source["begin_ms"] + source["inflate_ms"]
-                <= source["ready_ms"] <= (min(h["opening"] for h in hosts) - stamp)/1e6):
+                <= source["ready_ms"] <= (min(h["opening"] for h in readers) - stamp)/1e6):
             raise ValueError("source must be expanded inside the same file request")
         if "blocks" in source:
             work = source["inflate_ms"] + source["write_ms"] - source["overlap_ms"]
@@ -151,7 +155,7 @@ def compare(neo, cycles, barrier, *, height=360):
                 config += [row.get(k, False) for k in ("fine_bands", "material_workers", "camera_only_bakes")]
                 config += [row.get(k, False) for k in
                            ("overlap_geometry", "stream_mesh", "static_mesh", "bounded_bands", "residual", "defer_full")]
-                config.append(bool(row.get("shared_input")))
+                config.extend([bool(row.get(k)) for k in ("shared_input", "parallel_open", "group_bands")])
                 config.append("blocks" in row.get("shared_input", {}))
                 config.append(row.get("split_collection"))
                 check_geometry(row, capture, elapsed)

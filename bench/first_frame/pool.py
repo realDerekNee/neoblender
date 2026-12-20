@@ -155,8 +155,27 @@ class Hosts(ExitStack):
                    eager_shaders=True, parallel_geometry=True, blender_pool=True,
                    host_start=startup, host_ready_ms=(time.time_ns()-start)/1e6, cache_hit=False)
 
+        primary = None
+        if job.get("parallel_open"):
+            from shared_blend import expand_once
+            if not split or job.get("barrier") or not job.get("stream_mesh") or startup:
+                raise ValueError("need fresh, ready split hosts without a barrier")
+            # Host lifetime belongs to this ExitStack even if inflate fails.
+            # The original and the auxiliary reads must name the same file.
+            def identity(path):
+                st = path.stat()
+                return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+            original = src
+            signature = identity(original)
+            primary = self.enter_context(Job(self.processes[keys[0]], original, start, job, False))
+            src = folder.parent / original.name
+            job["shared_input"] = expand_once(original, src, start)
+
         def open_job(data):
             slot = data.get("chart_slot")
+            if primary is not None and slot is None:
+                return primary
             key = keys[0 if slot is None else slot+1]
             return Job(self.processes[key], src, start, data, slot is not None)
 
@@ -174,6 +193,8 @@ class Hosts(ExitStack):
                 capture, result = driver.pipeline(src, folder, job, start, open_job)
             finally:
                 events.finish(host)
+        if primary is not None and signature != identity(original):
+            raise RuntimeError("source changed during parallel read")
         capture["collection"], _ = driver.inspect_log(log, host.returncode)
         return capture, result
 
