@@ -71,7 +71,7 @@ def inspect(root, n):
         top = 147 + 327 * i
         text(32, top + 110, str(s), 26, FG, True)
         text(32, top + 155, "成片 / 原始", 18, SOFT)
-        delta = stat(out, raw)[0]
+        delta = stat(out.astype(float), raw.astype(float))[0]
         text(32, top + 186, f"{delta:+.2f}%", 21, MINT if abs(delta) <= 2 else GOLD)
         for col, film in enumerate([orig, raw, out, mean]):
             left = 155 + col * 328
@@ -89,12 +89,12 @@ def inspect(root, n):
         result.append(
             {
                 "seed": s,
-                "old_pct": stat(orig, mean)[0],
+                "old_pct": stat(orig.astype(float), mean)[0],
                 "raw_pct": stat(raw, mean)[0],
                 "post_raw_pct": delta,
-                "post_pct": stat(out, mean)[0],
+                "post_pct": stat(out.astype(float), mean)[0],
                 **{
-                    f"vs_{t}": stat(out, ref)[0]
+                    f"vs_{t}": stat(out.astype(float), ref)[0]
                     for t, ref in zip(IDS, target, strict=True)
                 },
             }
@@ -111,6 +111,16 @@ def inspect(root, n):
     if not cpu:
         save(dest / "flux.csv", rows)
         save(dest / "commands.csv", cmds)
+        crops = {f"cycles_{s}": r for s, r in zip(IDS, target, strict=True)}
+        for s in SEEDS:
+            z = np.load(dest / f"crop_{s}_8.npz")
+            for key in z.files:
+                crops[f"stage_{s}_{key}"] = z[key]
+            for key in ["raw", "f32"]:
+                crops[f"metal_{s}_{key}"] = image(
+                    dest / SC / f"refMask_{s}/linear.{key}", 1280, 720
+                )[WINDOW]
+        np.savez_compressed(dest / "crops.npz", **crops)
     for r in result:
         print(*[round(float(v), 4) for v in r.values()])
 

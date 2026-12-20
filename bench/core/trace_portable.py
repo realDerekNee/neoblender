@@ -22,8 +22,11 @@ SEEDS = {
     102: (1571, 5657, 13859),
     104: (7127, 11939, 29017),
     105: (3041, 18427, 44119),
+    107: (3041, 18427, 44119),
+    109: (1877, 7937, 16381),
+    112: (3041, 18427, 44119),
 }
-MODES = {90: 7, 99: 1, 102: 2, 104: 3, 105: 3}
+MODES = {90: 7, 99: 1, 102: 2, 104: 3, 105: 3, 107: 8, 109: 1, 112: 10}
 
 SHAPE = (720, 1280, 3)
 
@@ -152,7 +155,7 @@ def patches(d):
             close(100 * count / 4071, row["near_black_pct"])
 
 
-def verify_glass(d):
+def verify_glass(d, n=99):
     """Read this specific NumPy archive without importing numpy or loading pickles."""
 
     def avg(name):
@@ -171,7 +174,7 @@ def verify_glass(d):
         assert log.read("flux.csv") == (d / "flux.csv").read_bytes()
         target = {s: avg("cycles_" + str(s)) for s in (8311, 15493, 23887)}
         reference = sum(target.values()) / len(target)
-        for s in SEEDS[99]:
+        for s in SEEDS[n]:
             raw = avg(f"metal_{s}_raw")
             for row in rows(d, "flux.csv"):
                 if int(row["seed"]) != s:
@@ -184,7 +187,14 @@ def verify_glass(d):
                     close(100 * (level / v - 1), row[f"ref{k}"])
             out = avg(f"metal_{s}_f32")
             close(out, avg(f"stage_{s}_out"))
-            assert abs(out / raw - 1) <= 0.02
+            if n == 99:
+                assert abs(out / raw - 1) <= 0.02
+            else:
+                row = next(v for v in rows(d, "cross.csv") if int(v["seed"]) == s)
+                close(100 * (out / raw - 1), row["post_raw_pct"])
+                close(100 * (out / reference - 1), row["post_pct"])
+                for k, v in target.items():
+                    close(100 * (out / v - 1), row[f"vs_{k}"])
             print(
                 s,
                 "glass vs raw",
@@ -194,7 +204,10 @@ def verify_glass(d):
                 "%",
             )
         for row in rows(d, "commands.csv"):
-            assert float(row["max_ms"]) <= 12 and int(row["largest"]) <= 16384
+            assert (
+                float(row["max_ms"]) <= 12
+                and int(row["largest" if n == 99 else "paths"]) <= 16384
+            )
         assert log.read("commands.csv") == (d / "commands.csv").read_bytes()
         assert len(rows(d, "commands.csv")) == 12
 
@@ -274,8 +287,8 @@ def replay(d, n):
         return
     assert n in MODES
     seeds = SEEDS[n]
-    if n == 99:
-        verify_glass(d)
+    if n in (99, 109):
+        verify_glass(d, n)
     info = json.loads((d / "moments.json").read_bytes())
     rec = {(key(r), int(r["seed"])): r for r in rows(d, "seed.csv")}
     table = rows(d, "speed.csv")
@@ -285,7 +298,7 @@ def replay(d, n):
         for name in [
             "seed.csv",
             "speed.csv",
-            "verified.csv" if n == 90 else "pacing.csv",
+            "verified.csv" if n == 90 else "hot.csv" if n >= 107 else "pacing.csv",
             "PLAN.md",
             "counters.csv",
         ]:
@@ -305,6 +318,7 @@ def replay(d, n):
             assert float(row["clip_pp"]) == 0
             ok = abs(e) <= 2 and r <= 6
             left, right = [], []
+            samples = []
             for s in seeds:
                 single = rec[label, s]
                 e, r = errors(accum[str(s)]["sums"])
@@ -357,6 +371,21 @@ def replay(d, n):
                 assert len(times) == 4
                 for ms, reported in zip(times[1:], b["ms"], strict=True):
                     close(ms, reported)
+                if n >= 107:
+                    runs = [
+                        v
+                        for v in rows(d, "hot.csv")
+                        if v["mode"] == row["mode"] and int(v["seed"]) == s
+                    ]
+                    for i, (v, ms) in enumerate(zip(runs, a["ms"], strict=True)):
+                        close(v["ms"], ms)
+                        close(v["trace"], a["trace"][i])
+                        close(v["den"], a["den"][i])
+                        assert (
+                            int(v["run"]) == i + 1
+                            and str(ms <= 100.7) == v["in_budget"]
+                        )
+                        samples.append(ms)
                 left.append(median(a["ms"]))
                 right.append(median(times[1:]))
                 close(left[-1], single["ms"])
@@ -376,6 +405,16 @@ def replay(d, n):
                         e, r = errors(v)
                         within += int(abs(e) <= 2 and r <= 6)
                 print(label, "cross", within, "/9")
+            if n >= 107:
+                summary = next(
+                    v for v in rows(d, "robust.csv") if v["mode"] == row["mode"]
+                )
+                assert len(samples) == 9
+                close(summary["max"], max(samples))
+                close(summary["min"], min(samples))
+                assert int(summary["pass_count"]) == sum(v <= 100.7 for v in samples)
+                assert int(summary["cross"]) == within
+                print(label, "budget", summary["pass_count"], "/9, max", max(samples))
             if ok:
                 close(median(right) / median(left), row["speed"])
             print(

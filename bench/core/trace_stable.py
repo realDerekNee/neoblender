@@ -59,7 +59,37 @@ def config(root, n):
         }
         del settings["NB_CORE_GLASS_INTERIOR"]
         return "28335dfa43e3", SEEDS, j, [("refMask", settings)], "refMask", True
+    if n == 112:
+        _, seeds, arm, controls, _, _ = config(root, 107)
+        guard = dict(controls)["refGuard"]
+        deadline = {**guard, "NB_CORE_DEADLINE": "1"}
+        edge = {**deadline, "NB_CORE_TANGENT": "1"}
+        modes = [
+            ("refGuard", guard),
+            ("refDeadline", deadline),
+            ("refTangent", edge),
+            ("refShort", {**deadline, "NB_ADAPTIVE": "0.095"}),
+        ]
+        modes.extend(
+            (k, {**edge, "NB_ADAPTIVE": q})
+            for k, q in [
+                ("ref64e085", "0.085"),
+                ("ref64e090", "0.09"),
+                ("ref64e095", "0.095"),
+                ("ref64e100", "0.1"),
+                ("ref48e090", "0.09"),
+                ("ref80e095", "0.095"),
+            ]
+        )
+        return "846f3ffd54c4", seeds, arm, modes, "ref64e095", True
     raise ValueError(n)
+
+
+def limit(arm, label):
+    if label == "refShort":
+        return 64
+    m = re.fullmatch(r"ref(48|64|80)e[0-9]+", label)
+    return int(m[1]) if m else arm["spp"]
 
 
 def reference(root, n):
@@ -84,6 +114,7 @@ def plan(root, n):
                 {
                     **arm,
                     "settings": flags,
+                    "spp": limit(arm, label),
                     "seed": s,
                     "mode": f"{label}_{s}",
                     "program": str(exe),
@@ -106,6 +137,15 @@ def validate(j, log):
         opts = j["settings"]
         assert log.count("shared opaque bindings") == 4 * int(
             opts.get("NB_CORE_BOUND", 0)
+        )
+        assert log.count("tangent resolve within native band") == 4 * int(
+            opts.get("NB_CORE_TANGENT", 0)
+        )
+        slacks = re.findall(
+            r"serial deadline min_slack_us=([.\d]+) requested_ms=3", log
+        )
+        assert len(slacks) == 4 * int(opts.get("NB_CORE_DEADLINE", 0)) and all(
+            float(v) >= 0 for v in slacks
         )
         edge = opts.get("NB_CORE_PLANE_EDGE")
         assert re.findall(r"plane edge mode=(\d+)", log) == ([edge] * 4 if edge else [])

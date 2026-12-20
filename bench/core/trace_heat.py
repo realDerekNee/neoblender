@@ -1,7 +1,6 @@
 """Per-frame pacing, blemish tests, physical R6 receipts, and strict nine-frame cut."""
 
 import re
-import shutil
 import sys
 import zipfile
 from pathlib import Path
@@ -27,7 +26,7 @@ def archive(root, d, snap):
         assert [
             r[k] for k in ("common", "stress", "clean", "energy_passed", "pilot_passed")
         ] == ["45", "6", "True", "True", "True"]
-    shutil.copyfile(src / "summary.csv", d / "recheck.csv")
+    (d / "recheck.csv").write_text((src / "summary.csv").read_text())
     with zipfile.ZipFile(d / "audit.zip", "w", zipfile.ZIP_DEFLATED) as z:
         for p in [
             *src.glob("*.csv"),
