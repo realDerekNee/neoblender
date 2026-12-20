@@ -1,0 +1,49 @@
+verified idle Studio worker 72020 (602, 31071, 16928, 123883, 44, 7583517958, 1119121203343541, 4)
+2026-12-20T07:31:12 lock 1629 neoblender_render-9c81fd1e4ee86814 NB_PHYSICS_REFERENCE 0
+
+running 1 test
+SIMD {"coherent":true,"n":4096,"near_ms":11.4715,"neon":false,"rays":32768,"shadow_ms":9.566792,"step":1}
+SIMD {"coherent":true,"n":4096,"near_ms":11.459041999999998,"neon":true,"rays":32768,"shadow_ms":9.367375000000001,"step":1}
+SIMD {"coherent":true,"n":4096,"near_ms":11.329542,"neon":true,"rays":32768,"shadow_ms":9.436375,"step":2}
+SIMD {"coherent":true,"n":4096,"near_ms":11.623709,"neon":false,"rays":32768,"shadow_ms":9.805541,"step":2}
+SIMD {"coherent":true,"n":4096,"near_ms":11.506792,"neon":false,"rays":32768,"shadow_ms":9.54975,"step":3}
+SIMD {"coherent":true,"n":4096,"near_ms":11.466083,"neon":true,"rays":32768,"shadow_ms":9.403458,"step":3}
+SIMD {"coherent":true,"n":4096,"near_ms":11.349833,"neon":true,"rays":32768,"shadow_ms":9.378625,"step":4}
+SIMD {"coherent":true,"n":4096,"near_ms":11.445500000000001,"neon":false,"rays":32768,"shadow_ms":9.687875,"step":4}
+SIMD {"coherent":true,"n":4096,"near_ms":11.630125,"neon":false,"rays":32768,"shadow_ms":9.777167,"step":5}
+SIMD {"coherent":true,"n":4096,"near_ms":11.28125,"neon":true,"rays":32768,"shadow_ms":9.336625,"step":5}
+SIMD {"coherent":false,"n":4096,"near_ms":13.074667,"neon":false,"rays":32768,"shadow_ms":11.431583,"step":1}
+SIMD {"coherent":false,"n":4096,"near_ms":12.765291999999999,"neon":true,"rays":32768,"shadow_ms":11.035207999999999,"step":1}
+SIMD {"coherent":false,"n":4096,"near_ms":12.786833,"neon":true,"rays":32768,"shadow_ms":11.087167,"step":2}
+SIMD {"coherent":false,"n":4096,"near_ms":13.193833,"neon":false,"rays":32768,"shadow_ms":11.672417,"step":2}
+SIMD {"coherent":false,"n":4096,"near_ms":13.1235,"neon":false,"rays":32768,"shadow_ms":11.431291,"step":3}
+SIMD {"coherent":false,"n":4096,"near_ms":12.738125,"neon":true,"rays":32768,"shadow_ms":11.056667,"step":3}
+SIMD {"coherent":false,"n":4096,"near_ms":12.7385,"neon":true,"rays":32768,"shadow_ms":11.061708,"step":4}
+SIMD {"coherent":false,"n":4096,"near_ms":13.07325,"neon":false,"rays":32768,"shadow_ms":11.663291,"step":4}
+SIMD {"coherent":false,"n":4096,"near_ms":13.088208,"neon":false,"rays":32768,"shadow_ms":11.404333,"step":5}
+SIMD {"coherent":false,"n":4096,"near_ms":12.751333,"neon":true,"rays":32768,"shadow_ms":11.073791,"step":5}
+SIMD {"coherent":true,"n":65536,"near_ms":18.74225,"neon":false,"rays":32768,"shadow_ms":10.630875,"step":1}
+SIMD {"coherent":true,"n":65536,"near_ms":18.754666,"neon":true,"rays":32768,"shadow_ms":10.415083000000001,"step":1}
+SIMD {"coherent":true,"n":65536,"near_ms":18.473041,"neon":true,"rays":32768,"shadow_ms":10.261375,"step":2}
+SIMD {"coherent":true,"n":65536,"near_ms":18.825458,"neon":false,"rays":32768,"shadow_ms":10.695708999999999,"step":2}
+SIMD {"coherent":true,"n":65536,"near_ms":18.472875,"neon":false,"rays":32768,"shadow_ms":10.674707999999999,"step":3}
+SIMD {"coherent":true,"n":65536,"near_ms":18.697584,"neon":true,"rays":32768,"shadow_ms":10.338625,"step":3}
+SIMD {"coherent":true,"n":65536,"near_ms":18.554083,"neon":true,"rays":32768,"shadow_ms":10.358374999999999,"step":4}
+SIMD {"coherent":true,"n":65536,"near_ms":18.877333,"neon":false,"rays":32768,"shadow_ms":10.741041,"step":4}
+SIMD {"coherent":true,"n":65536,"near_ms":18.563208,"neon":false,"rays":32768,"shadow_ms":10.729042,"step":5}
+SIMD {"coherent":true,"n":65536,"near_ms":18.629125,"neon":true,"rays":32768,"shadow_ms":10.294541,"step":5}
+SIMD {"coherent":false,"n":65536,"near_ms":21.484416999999997,"neon":false,"rays":32768,"shadow_ms":15.703999999999999,"step":1}
+SIMD {"coherent":false,"n":65536,"near_ms":21.0925,"neon":true,"rays":32768,"shadow_ms":15.134500000000001,"step":1}
+SIMD {"coherent":false,"n":65536,"near_ms":20.906833,"neon":true,"rays":32768,"shadow_ms":15.024041,"step":2}
+SIMD {"coherent":false,"n":65536,"near_ms":21.682541999999998,"neon":false,"rays":32768,"shadow_ms":15.95375,"step":2}
+SIMD {"coherent":false,"n":65536,"near_ms":21.740958000000003,"neon":false,"rays":32768,"shadow_ms":16.028582999999998,"step":3}
+SIMD {"coherent":false,"n":65536,"near_ms":20.887334,"neon":true,"rays":32768,"shadow_ms":15.21425,"step":3}
+SIMD {"coherent":false,"n":65536,"near_ms":21.2325,"neon":true,"rays":32768,"shadow_ms":15.534832999999999,"step":4}
+SIMD {"coherent":false,"n":65536,"near_ms":21.58625,"neon":false,"rays":32768,"shadow_ms":15.993792,"step":4}
+SIMD {"coherent":false,"n":65536,"near_ms":21.325833,"neon":false,"rays":32768,"shadow_ms":15.941417,"step":5}
+SIMD {"coherent":false,"n":65536,"near_ms":21.20225,"neon":true,"rays":32768,"shadow_ms":15.63825,"step":5}
+test bvh4::tests::core_simd_paired ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 385 filtered out; finished in 1.37s
+
+2026-12-20T07:31:14 end 1629 0

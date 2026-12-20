@@ -1,0 +1,11 @@
+verified idle Studio worker 72020 (602, 31071, 16928, 123883, 44, 7584067166, 1119124790466541, 4)
+2026-12-20T07:31:16 lock 1629 neoblender_wasm-31891a64382aa7f4 NB_PHYSICS_REFERENCE 0
+
+running 1 test
+test progressive_timing::prepare_time_of_a_real_scene ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.00s
+
+evaluate_frame 34.417µs
+Progressive::new 3.655875ms tris 722
+2026-12-20T07:31:16 end 1629 0

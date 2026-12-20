@@ -17,7 +17,7 @@ for p in logs:
     if not p.is_file():continue
     log=read(p)
     for block in re.split(r'^running \d+ tests?\s*$',log,flags=re.M)[1:]:
-        tests=re.findall(r'^test (\S+) \.\.\. ',block,re.M)
+        tests=re.findall(r'^test (\S+) \.\.\.(?: |$)',block,re.M)
         counts=res(block)
         if not counts:continue
         assert len(counts)==1,(p,counts)
@@ -42,6 +42,17 @@ with (out/'extra-status.csv').open('w') as f:
     w.writeheader()
     w.writerows(rows)
 def count(s):return sum(r['status']==s for r in rows)
-summary=dict(workspace=dict(zip(['passed','failed','ignored'],totals)),ignored={s:count(s) for s in ('PASS','FAIL','PENDING')},switch=[(res(read(out/f'switch-{k}.log')) or [[None]])[0][0] if (out/f'switch-{k}.log').is_file() else None for k in range(3)],python=sum(map(int,re.findall(r'^Ran (\d+) tests?',read(out/'python-final.log'),re.M))) if (out/'python-final.log').exists() else None)
+def python_passed(path):
+    # Count only complete successful unittest invocations from the non-GPU suite.
+    if not path.is_file():
+        return None
+    text = read(path)
+    counts = re.findall(r'^Ran (\d+) tests? in [^\n]+\n\s*OK$', text, re.M)
+    if not counts or len(counts) != len(re.findall(r'^Ran ', text, re.M)) or re.search(r'^(FAILED|ERROR|FAIL)\b', text, re.M):
+        return None
+    return sum(map(int, counts))
+
+summary=dict(workspace=dict(zip(['passed','failed','ignored'],totals)),ignored={s:count(s) for s in ('PASS','FAIL','PENDING')},switch=[(res(read(out/f'switch-{k}.log')) or [[None]])[0][0] if (out/f'switch-{k}.log').is_file() else None for k in range(3)],
+             python=python_passed(out/'python-cpu.log'))
 (out/'tests.json').write_text(json.dumps(summary,indent=2)+'\n')
 print(summary)

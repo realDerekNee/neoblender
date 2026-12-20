@@ -1,0 +1,9 @@
+    Finished `release` profile [optimized] target(s) in 0.04s
+     Running unittests src/lib.rs (target/release/deps/neoblender_render-7fac2cba8c5e7c73)
+
+running 1 test
+test pathtracer::terminal_light_tests::terminal_light_follows_clamp_preset ... EMITTER false false 0.8703262333745241 87.03264331655758 100.0000229558807
+EMITTER false true 0.869740526615999 86.9740646128145 100.00001374112651
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 386 filtered out; finished in 2.18s

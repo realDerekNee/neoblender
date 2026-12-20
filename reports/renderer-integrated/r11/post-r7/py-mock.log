@@ -1,0 +1,45 @@
+test_anthropic (__main__.OfflineTests.test_anthropic) ... $WORKSPACE/.worktrees/nb-integrated-r4/bench/eval/lib/score.py:30: ResourceWarning: unclosed file <_io.TextIOWrapper name='$WORKSPACE/.worktrees/nb-integrated-r4/bench/eval/tasks/hs04_vase_revolve/task.json' mode='r' encoding='UTF-8'>
+  t = json.load(open(os.path.join(d, "task.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+$WORKSPACE/.worktrees/nb-integrated-r4/bench/eval/lib/prompts.py:19: ResourceWarning: unclosed file <_io.TextIOWrapper name='$WORKSPACE/.worktrees/nb-integrated-r4/bench/eval/prompts/system_hb.md' mode='r' encoding='UTF-8'>
+  return open(os.path.join(PROMPTS, name)).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+$WORKSPACE/.worktrees/nb-integrated-r4/bench/eval/lib/prompts.py:24: ResourceWarning: unclosed file <_io.TextIOWrapper name='$WORKSPACE/.worktrees/nb-integrated-r4/SKILL.md' mode='r' encoding='UTF-8'>
+  return _read("system_hb.md").replace("{{SKILL_MD}}", open(SKILL_MD).read().strip())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+$WORKSPACE/.worktrees/nb-integrated-r4/bench/eval/lib/prompts.py:19: ResourceWarning: unclosed file <_io.TextIOWrapper name='$WORKSPACE/.worktrees/nb-integrated-r4/bench/eval/prompts/user.md' mode='r' encoding='UTF-8'>
+  return open(os.path.join(PROMPTS, name)).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+$WORKSPACE/.worktrees/nb-integrated-r4/bench/eval/lib/score.py:51: ResourceWarning: unclosed file <_io.TextIOWrapper name='$WORKSPACE/.worktrees/nb-integrated-r4/bench/eval/tasks/hs04_vase_revolve/ref.hb' mode='r' encoding='UTF-8'>
+  return open(os.path.join(task["dir"], REF_FILES[tool])).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_openai (__main__.OfflineTests.test_openai) ... $WORKSPACE/.worktrees/nb-integrated-r4/bench/eval/lib/prompts.py:19: ResourceWarning: unclosed file <_io.TextIOWrapper name='$WORKSPACE/.worktrees/nb-integrated-r4/bench/eval/prompts/system_bpy.md' mode='r' encoding='UTF-8'>
+  return open(os.path.join(PROMPTS, name)).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+$WORKSPACE/.worktrees/nb-integrated-r4/bench/eval/lib/score.py:51: ResourceWarning: unclosed file <_io.TextIOWrapper name='$WORKSPACE/.worktrees/nb-integrated-r4/bench/eval/tasks/hs04_vase_revolve/ref_bpy.py' mode='r' encoding='UTF-8'>
+  return open(os.path.join(task["dir"], REF_FILES[tool])).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+test_google (__main__.OfflineTests.test_google) ... ok
+test_extract_code (__main__.OfflineTests.test_extract_code) ... ok
+test_sanitize (__main__.OfflineTests.test_sanitize) ... ok
+test_spend_guard_refuses (__main__.OfflineTests.test_spend_guard_refuses) ... $WORKSPACE/.worktrees/nb-integrated-r4/bench/eval/lib/estimate.py:33: ResourceWarning: unclosed file <_io.TextIOWrapper name='$WORKSPACE/.worktrees/nb-integrated-r4/bench/eval/config/prices.json' mode='r' encoding='UTF-8'>
+  return json.load(open(PRICES_PATH))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.518s
+
+OK
+plan: 1 model(s) x 1 tasks x 2 tracks x 1 samples = 2 attempts
+  anthropic:claude-opus-5-5          hb   est. cost low $0.08  mid $0.14  high $0.3  hard cap $0.37
+  anthropic:claude-opus-5-5          bpy  est. cost low $0.04  mid $0.1  high $0.27  hard cap $0.32
+  total estimate: mid $0.24, high $0.57, hard cap $0.69
+REFUSING: paid models requested without --approve-spend USD (DK approval required before spending).
+plan: 1 model(s) x 1 tasks x 2 tracks x 1 samples = 2 attempts
+  anthropic:claude-opus-5-5          hb   est. cost low $0.08  mid $0.14  high $0.3  hard cap $0.37
+  anthropic:claude-opus-5-5          bpy  est. cost low $0.04  mid $0.1  high $0.27  hard cap $0.32
+  total estimate: mid $0.24, high $0.57, hard cap $0.69
+REFUSING: mid estimate exceeds approved $0.00 (use --force-budget to start anyway; the run still stops at the budget).

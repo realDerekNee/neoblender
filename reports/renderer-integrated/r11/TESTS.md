@@ -11,7 +11,7 @@
 
 ## 接入 R7 的工作区 `8893dc68`
 
-以三路构建、单测试线程执行 cargo test --release --workspace --offline --no-fail-fast，无用例过滤。[工作区原始日志](post-r7/workspace.log)为 **677 通过、5 失败、51 默认忽略**。验证测试代码更新后，重新执行渲染库不带过滤的测试，得到 [337 通过、1 失败、49 默认忽略](post-r7/library-recheck.log)。最后的全部目标检查和测试程序构建通过。修订仅在测试代码，提交 `23e49f4a`。没有将库级追验当作全工作区重跑。
+以三路构建、单测试线程执行 cargo test --release --workspace --offline --no-fail-fast，无用例过滤。[工作区原始日志](post-r7/workspace.log)为 **677 通过、5 失败、51 默认忽略**。验证测试代码更新后，重新执行渲染库不带过滤的测试，得到 [337 通过、1 失败、49 默认忽略](post-r7/library-recheck.log)。最后的[全部目标检查](post-r7/final-check.log)和[测试程序构建](post-r7/final-no-run.log)通过。修订仅在测试代码，提交 `23e49f4a`。没有将库级追验当作全工作区重跑。
 
 | 项目 | 首次结果 | 修复或复核 |
 |---|---|---|
@@ -37,4 +37,6 @@
 
 ## Python 与配套工具
 
-R7 审查测试首次在缺少渲染器源码的独立脚本目录报 1 个文件错误，补足本分支源码后 [28/28](post-r7/python-audit-native.log)。集成测试首次有两处过期断言，更新后 [55/55](post-r7/integration-final.log)。[非 GPU 套件](post-r7/python-cpu.log) 285 项通过，包含这 55 项。体积 v9 的 5 项和 localhost 模拟服务的 6 项也通过。因辅助矩阵提前停止，本轮缺少两个无界面 Blender 桥接用例、含 bpy 的端到端模拟和完整组合的最终追验。未在其他会话持锁时额外启动 Blender。
+R7 审查测试首次在缺少渲染器源码的独立脚本目录报 1 个文件错误，补足本分支源码后 [28/28](post-r7/python-audit-native.log)。集成测试首次有两处过期断言，更新后 [55/55](post-r7/integration-final.log)。[非 GPU 套件](post-r7/python-cpu.log) 285 项通过，包含这 55 项。[体积 v9 的 5 项](post-r7/python-volume9-recheck.log)和[本地模拟服务的 6 项](post-r7/py-mock.log)也通过。因辅助矩阵提前停止，本轮缺少两个无界面 Blender 桥接用例、含 bpy 的端到端模拟和完整组合的最终追验。未在其他会话持锁时额外启动 Blender。
+
+[汇总脚本](post-r7/check_tests.py)从原始日志重建[测试计数](post-r7/tests.json)。其中 Python 一栏只统计非 GPU 套件完整通过的用例，额外单跑的重叠用例不累加。
