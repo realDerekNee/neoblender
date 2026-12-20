@@ -49,6 +49,8 @@ def worker(a, graph):
         raise ValueError("disabled view layer")
     capture = a.out / "capture" / str(a.layer)
     if not a.reuse:
+        if shutil.disk_usage(a.out).free < 1200 * 2**20:
+            raise RuntimeError("scratch space changed while waiting for the lease")
         capture.mkdir(parents=True)
         job = {"height": a.height, "out": str(capture), "view_layer": row["name"], "instances": True}
         other = peers()
@@ -67,6 +69,9 @@ def worker(a, graph):
     if a.capture_only:
         return
     for seed in a.seeds:
+        size = (26 + 3*spec["crypto_depth"]) * spec["width"] * spec["height"] * 12
+        if shutil.disk_usage(a.out).free < size + 300 * 2**20:
+            raise RuntimeError("not enough space for another raw film")
         dest = a.out / f"{a.tag}-{seed}" / str(a.layer)
         dest.mkdir(parents=True)
         other = peers()
@@ -102,8 +107,11 @@ def main():
     p.add_argument("--reuse", action="store_true")
     p.add_argument("--assemble", action="store_true")
     p.add_argument("--archive", action="store_true", help="verify and gzip each newly rendered film outside timing")
+    p.add_argument("--discard-geometry", action="store_true", help="release this run's scratch after checking both films")
     p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     a = p.parse_args()
+    if a.discard_geometry and (a.reuse or a.capture_only or a.assemble):
+        p.error("can only discard a freshly rendered capture")
     graph = json.loads(a.graph.read_text())
     if digest(a.source) != graph["source_sha256"] or a.seeds[0] == a.seeds[1] or a.spp < 1:
         raise ValueError("source or sampling mismatch")
@@ -112,6 +120,8 @@ def main():
     a.out.mkdir(parents=True, exist_ok=True)
     ids = [i for i, row in enumerate(graph["layers"]) if row["enabled"]]
     if a.assemble:
+        if not run.parent_has_lease():
+            return run.checked([sys.executable, *sys.argv], a.out / f"{a.tag}-assembly.log", True)
         all_times = {}
         for seed in a.seeds:
             folder = a.out / f"{a.tag}-{seed}"
@@ -141,6 +151,8 @@ def main():
                     archive(d)
                 if develop(d)[2]["spp"] != a.spp:
                     raise RuntimeError("invalid sample count")
+            if a.discard_geometry:
+                run.discard_geometry(a.out / "capture" / str(i))
         print("Verified", i, flush=True)
 
 

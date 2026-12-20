@@ -1,5 +1,6 @@
 """Make shared-transform comparison sheets from the linear score inputs."""
 import argparse
+import json
 from pathlib import Path
 
 import numpy as np
@@ -58,6 +59,7 @@ def load(d, neo=False):
 def sheets(out, config, high, low=None, trials=None):
     out.mkdir(parents=True, exist_ok=True)
     display = view(config)
+    high_spp = json.loads((high[0]/"reference.json").read_text())["samples"]
     high = list(map(load, high))
     truth = {k: pair(high[0][k], high[1][k]) for k in (FINAL, FG, BG, *FOG)}
     def image_diff(x, y):
@@ -66,25 +68,28 @@ def sheets(out, config, high, low=None, trials=None):
     ha, hb = [display(t[FINAL]) for t in high]
     layout(out/"reference.png", [[ha, hb], [display(truth[FINAL]), image_diff(ha, hb)]],
            ["Cycles   /   reference A", "Cycles   /   reference B"],
-           ["512 spp each    ·    scene-linear to Filmic, 0 EV", "Left    linear average     /     Right    absolute Filmic difference ×4"])
+           [f"{high_spp} spp each    ·    scene-linear to Filmic, 0 EV", "Left    linear average     /     Right    absolute Filmic difference ×4"])
     if not trials:
         return
     for i, (l, t) in enumerate(zip(low, trials, strict=True)):
         seed = ["a","b"][i]
+        data = json.loads((l/"reference.json").read_text())
+        low_spp, seed_id = data["samples"], data["seed"]
         cy, neo = load(l), load(t, True)
         ref_img, cy_img, neo_img = (display(img[FINAL]) for img in (truth, cy, neo))
         layout(out/f"final-{seed}.png", [[ref_img, neo_img], [cy_img, image_diff(neo_img, ref_img)]],
                ["Cycles    /    reference & timed baseline", "Neo    /    timed result & residual"],
-               ["Left    Cycles 2 × 512 spp     /     Right    Neo 16 spp",
-                "Left    Cycles 16 spp     /     Right    Neo vs reference, absolute Filmic difference ×4"])
+               [f"Left    Cycles 2 × {high_spp} spp     /     Right    Neo {low_spp} spp    ·    seed {seed_id}",
+                f"Left    Cycles {low_spp} spp     /     Right    Neo vs reference, absolute Filmic difference ×4"])
         if i:
             continue
-        labels = ["Cycles   2 × 512", "Cycles   16", "Neo   16"]
+        labels = [f"Cycles   2 × {high_spp}", f"Cycles   {low_spp}", f"Neo   {low_spp}"]
+        zoom = truth[FG].shape[1]/960
         regions = [(FG, (250, 108, 530, 348), "Face"), (FG, (70, 22, 350, 262), "Hair"),
                    (BG, (383, 225, 663, 465), "Foliage   +3 EV")]
-        lines = [[display(src[k], 8. if k == BG else 1).crop(rect).resize((560,480),Image.Resampling.NEAREST)
+        lines = [[display(src[k], 8. if k == BG else 1).crop(tuple(round(x*zoom) for x in rect)).resize((560,480),Image.Resampling.NEAREST)
                   for src in (truth, cy, neo)] for k, rect, _ in regions]
-        layout(out/"detail.png", lines, labels, [r[2]+"    /    2×, unflipped source layer" for r in regions])
+        layout(out/"detail.png", lines, labels, [r[2]+f"    /    {2/zoom:g}×, unflipped source layer" for r in regions])
         lines = []
         names = []
         for k, gain in zip([BG, *FOG], [8., 8., 32.], strict=True):

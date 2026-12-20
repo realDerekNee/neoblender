@@ -117,6 +117,24 @@ def side_inputs(folder, spec):
             (folder / f"node{index}.rgba").write_bytes(pixels)
 
 
+def discard_geometry(d):
+    """Release only derived geometry and unlit textures after film verification."""
+    for pattern in (
+        "geometry.bin",
+        "instances.bin",
+        "attr*.rgba",
+        "overlay.bin",
+        "curves.bin",
+        "node*.rgba",
+        "attr*.bin",
+        "emission*.bin",
+        "tiles*.tga",
+        "map*.png",
+    ):
+        for path in d.glob(pattern):
+            path.unlink()
+
+
 def render(folder, spp, seed):
     spec = json.loads((folder / "scene.json").read_text())
     if adapt_legacy_scattering(spec):
@@ -263,20 +281,7 @@ def main():
             _, _, verified = develop(d)
             if verified["spp"] != a.spp:
                 raise ValueError("wrong sample count")
-            for pattern in (
-                "geometry.bin",
-                "instances.bin",
-                "attr*.rgba",
-                "overlay.bin",
-                "curves.bin",
-                "node*.rgba",
-                "attr*.bin",
-                "emission*.bin",
-                "tiles*.tga",
-                "map*.png",
-            ):
-                for path in d.glob(pattern):
-                    path.unlink()
+            discard_geometry(d)
     assemble(folder, graph, layers, a.all_passes)
     if a.reference:
         from compare import score

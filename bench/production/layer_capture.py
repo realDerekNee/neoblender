@@ -84,6 +84,7 @@ class LayerCapture:
             else 0,
             view_layer=layer.name,
             film_transparent=scene.render.film_transparent,
+            pass_alpha_threshold=layer.pass_alpha_threshold,
             transparent_bounces=scene.cycles.transparent_max_bounces,
             volume_bounces=scene.cycles.volume_bounces,
             separate_catcher=layer.cycles.use_pass_shadow_catcher,

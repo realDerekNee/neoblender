@@ -124,12 +124,41 @@ def stability(high):
         if not norm:
             continue
         scale = rms(a-b) * .5 / norm
-        block_noise = None
-        if mask is None:
-            block_noise = .5 * rms(box_average(a-b)) / rms(box_average(truth))
+        def block_noise(side):
+            if mask is None:
+                return .5 * rms(box_average(a-b, side)) / rms(box_average(truth, side))
         yield dict(region=name, mean_noise_rel=scale, seed_gap_rel=2*scale,
                    energy_gap=(mean(a)-mean(b))/mean(truth) if mean(truth) else None,
-                   block8_noise_rel=block_noise, noise_lt_6pct=scale <= .06)
+                   block2_noise_rel=block_noise(2), block4_noise_rel=block_noise(4),
+                   block8_noise_rel=block_noise(8), noise_lt_6pct=scale <= .06)
+
+
+def compare_pairs(name, high, paired):
+    rows = {engine: error_budget(high, frames) for engine, frames in paired.items()}
+    neo, cy = rows["Neo"], rows["Cycles"]
+    for engine, row in rows.items():
+        yield dict(region=name, engine=engine, **row,
+                   error_pass=neo["individual_nrmse"] <= cy["individual_nrmse"],
+                   ref_a_pass=neo["ref_a_nrmse"] <= cy["ref_a_nrmse"],
+                   ref_b_pass=neo["ref_b_nrmse"] <= cy["ref_b_nrmse"],
+                   both_seeds_pass=all(neo[k] <= cy[k] for k in ("seed_a_nrmse", "seed_b_nrmse")),
+                   noise_pass=neo["single_noise_rel"] <= cy["single_noise_rel"])
+
+
+def mask_scores(name, key, mask, high, paired):
+    """Depth membership and continuous alpha measure different edges."""
+    for suffix in ("alpha", "depth"):
+        def values(frame):
+            if suffix == "depth":
+                return (frame[key.replace(".Combined", ".Depth")][..., 0] < 1e9).astype(float)
+            return frame[key][..., 3].astype(float)
+        target = pair(*map(values, high))[mask]
+        for engine, frames in paired.items():
+            for i, frame in enumerate(frames):
+                sample = values(frame)[mask]
+                yield dict(region=name, channel=suffix, engine=engine, replica=i,
+                           coverage=mean(sample), reference=mean(target), mae=mean(abs(sample-target)),
+                           rmse=rms(sample-target), mismatch=mean((sample > .5) != (target > .5)))
 
 
 def csv_file(path, rows):
@@ -167,17 +196,51 @@ def reference(paths):
     return settings, images, graph
 
 
+def times(settings, trials):
+    for meta in settings:
+        yield dict(engine="Cycles", seed=meta["seed"], spp=meta["samples"],
+                   render_save_seconds=meta["render_and_save_seconds"])
+    for folder, meta in zip(trials, settings[2:], strict=True):
+        prefix, seed = folder.name.rsplit("-", 1)
+        if int(seed) != meta["seed"]:
+            raise ValueError("timing directory has wrong seed")
+        t = json.loads((folder.parent / f"{prefix}-timings.json").read_text())[seed]
+        capture = trace = 0.
+        for i, layer in enumerate(t["layers"]):
+            job = layer["capture"]
+            if (job["job"]["view_layer"] != meta["layers"][i]
+                    or layer["seed"] != meta["seed"] or layer["spp"] != meta["samples"]):
+                raise ValueError("unmatched assembled timing")
+            capture += job["seconds"]
+            trace += layer["trace_seconds"]
+            yield dict(engine="Neo", layer=meta["layers"][i], seed=int(seed), spp=meta["samples"],
+                       capture_seconds=job["seconds"], trace_save_seconds=layer["trace_seconds"],
+                       capture_peers=len(job["other_render_pids"]), trace_peers=len(layer["other_render_pids"]))
+        if len(t["layers"]) != len(meta["layers"]):
+            raise ValueError("missing timed layers")
+        yield dict(engine="Neo", seed=int(seed), spp=meta["samples"], capture_seconds=capture,
+                   trace_save_seconds=trace, assemble_seconds=t["assembly_seconds"],
+                   cold_seconds=capture+trace+t["assembly_seconds"],
+                   replay_seconds=trace+t["assembly_seconds"])
+
+
 def score(out, refs, trials=None):
     out.mkdir(parents=True, exist_ok=True)
     settings, images, graph = reference(refs)
     high = images[:2]
     csv_file(out/"reference.csv", stability(high))
-    graph_scores = []
+    graph_scores, node_scores = [], []
     for meta, img in zip(settings, images, strict=True):
         seen = Counter()
-        replay = composite(graph, {k: v for k, v in img.items() if k != FINAL}, seen)
+        def inspect_output(name, socket, value):
+            if isinstance(value, np.ndarray) and value.ndim == 3 and value.shape[-1] >= 3:
+                rgb = value[..., :3]
+                node_scores.append(dict(seed=meta["seed"], spp=meta["samples"], name=name,
+                                        socket=socket, mean=mean(rgb), rms=rms(rgb), peak=float(rgb.max())))
+        replay = composite(graph, {k: v for k, v in img.items() if k != FINAL}, seen, inspect_output=inspect_output)
         graph_scores.append(dict(seed=meta["seed"], spp=meta["samples"], **metrics(replay[..., :3], img[FINAL][..., :3])))
     csv_file(out/"graph.csv", graph_scores)
+    csv_file(out/"nodes.csv", node_scores)
     if not trials:
         return
     if len(images) != 4 or settings[2]["samples"] != settings[3]["samples"]:
@@ -210,6 +273,7 @@ def score(out, refs, trials=None):
         paired["Neo"].append(native)
     if len(binaries) != 1:
         raise ValueError("mixed native binaries")
+    csv_file(out/"timing.csv", times(settings, trials))
     for label, frames in paired.items():
         for idx, img in enumerate(frames):
             for hi, ref in enumerate(high):
@@ -217,20 +281,22 @@ def score(out, refs, trials=None):
                     passes.append(dict(engine=label, seed=settings[idx+2]["seed"],
                                        ref_seed=settings[hi]["seed"], **row))
     csv_file(out/"passes.csv", passes)
-    results = []
+    results, blocks, masks = [], [], []
     for name, key, mask in regions(high):
         def cut(group):
             return [x[key][..., :3] if mask is None else x[key][..., :3][mask] for x in group]
-        rows = {engine: error_budget(cut(high), cut(frames)) for engine, frames in paired.items()}
-        neo, cy = rows["Neo"], rows["Cycles"]
-        for engine, row in rows.items():
-            results.append(dict(region=name, engine=engine, **row,
-                error_pass=neo["individual_nrmse"] <= cy["individual_nrmse"],
-                ref_a_pass=neo["ref_a_nrmse"] <= cy["ref_a_nrmse"],
-                ref_b_pass=neo["ref_b_nrmse"] <= cy["ref_b_nrmse"],
-                both_seeds_pass=all(neo[k] <= cy[k] for k in ("seed_a_nrmse", "seed_b_nrmse")),
-                noise_pass=neo["single_noise_rel"] <= cy["single_noise_rel"]))
+        results.extend(compare_pairs(name, cut(high), {k: cut(v) for k, v in paired.items()}))
+        if mask is None:
+            for side in (4, 8):
+                def pool(frames):
+                    return [box_average(im, side) for im in cut(frames)]
+                rows = compare_pairs(name, pool(high), {k: pool(v) for k, v in paired.items()})
+                blocks.extend(dict(side=side, **r) for r in rows)
+        if key != FINAL:
+            masks.extend(mask_scores(name, key, mask if mask is not None else Ellipsis, high, paired))
     csv_file(out/"quality.csv", results)
+    csv_file(out/"blocks.csv", blocks)
+    csv_file(out/"masks.csv", masks)
     return results
 
 

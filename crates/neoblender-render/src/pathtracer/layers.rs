@@ -23,6 +23,8 @@ pub struct LayerSettings {
     pub crypto_depth: usize,
     pub transparent: bool,
     pub transparent_bounces: Option<u32>,
+    /// Alpha cutoff used by first-sample depth, index and vector passes.
+    pub pass_alpha_threshold: Option<f32>,
     pub ao_distance: f32,
     /// Additional homogeneous medium events after the first sampled point.
     pub volume_bounces: u32,
@@ -71,6 +73,10 @@ impl crate::lightmix::GroupPlan {
             return Err("film depth or light link index out of range".into());
         }
         let budget = settings.transparent_bounces.unwrap_or(8);
+        let threshold = settings.pass_alpha_threshold.unwrap_or(0.5);
+        if !(0.0..=1.0).contains(&threshold) {
+            return Err("invalid film alpha cutoff".into());
+        }
         if budget > 1024 {
             return Err("transparent bounce budget out of range".into());
         }
@@ -100,7 +106,7 @@ impl crate::lightmix::GroupPlan {
             rows.push([
                 (o.excluded_shadows & 65535) as f32,
                 (o.excluded_shadows >> 16) as f32,
-                0.,
+                threshold,
                 0.,
             ]);
         }
@@ -267,6 +273,7 @@ mod tests {
     fn layer_layout_and_high_bit_are_exact() {
         let o = LayerObject {
             excluded_lights: 0x80000001,
+            excluded_shadows: 0x40000002,
             holdout: true,
             catcher: true,
             ..Default::default()
@@ -283,6 +290,7 @@ mod tests {
         assert_eq!(p.film_rows[0], [9., 2., 0., 8.]);
         assert_eq!(p.film_rows[1][3], 5.);
         assert_eq!(p.film_rows[2], [1., 32768., 0., 0.]);
+        assert_eq!(p.film_rows[3], [2., 16384., 0.5, 0.]);
         assert!(crate::lightmix::GroupPlan::film(&[o], &[33], &settings).is_err());
         assert!(
             crate::lightmix::GroupPlan::film(

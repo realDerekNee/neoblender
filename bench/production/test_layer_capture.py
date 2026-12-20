@@ -47,6 +47,7 @@ class LayerVisibility(unittest.TestCase):
             use_pass_cryptomatte_material=False,
             use_pass_cryptomatte_asset=False,
             use_pass_ambient_occlusion=False,
+            pass_alpha_threshold=.5,
             cycles=Obj(use_pass_shadow_catcher=False),
         )
         scene = Obj(render=Obj(film_transparent=True), cycles=Obj(volume_bounces=0, transparent_max_bounces=128))

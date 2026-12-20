@@ -3078,19 +3078,21 @@ inline void film_crypto(thread const Ctx &c, float3 ids, float weight) {
     }
 }
 
+inline void film_depth(thread const Ctx &c, float4 id, float4 info, float3 p, uint obj, HitG hit) {
+    if (plane(c,16).x != 0.f) return;
+    plane(c,16).xyz=float3(dot(p-c.P->eye.xyz,c.P->fwd.xyz),info.zw);
+    plane(c,17).xyz=(uint(id.w)&16u) ? float3(float(hit.tri),hit.u,hit.v) : p;
+    plane(c,18).x=float(obj+1u);
+}
+
 inline void film_surface(thread const Ctx &c, thread const PathState &st, thread const Closure &cl,
-                         float4 id, float4 info, float3 n, float3 p, uint obj, uint si, HitG hit) {
+                         float4 id, float3 n, float3 p) {
     float weight=saturate(avg3(st.tp));
     plane(c,13).xyz+=n*weight;
     plane(c,14).xyz+=p*weight;
     plane(c,15).x+=weight;
     plane(c,18).y+=weight*length(p-c.P->eye.xyz);
     if (uint(id.w)&4u) plane(c,15).y+=weight;
-    if (si==0u && plane(c,16).x==0.f) {
-        plane(c,16).xyz=float3(dot(p-c.P->eye.xyz,c.P->fwd.xyz),info.zw);
-        plane(c,17).xyz=(uint(id.w)&16u) ? float3(float(hit.tri),hit.u,hit.v) : p;
-        plane(c,18).x=float(obj+1u);
-    }
     film_crypto(c,id.xyz,weight);
     float rough=0.f;
     for(uint i=0;i<cl.n;i++) {
@@ -3765,6 +3767,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         }
         if(!fiber && (m.flags&32768u))rayInfo.probe=node_queries(accel,c,s,h,p,wi,n,gn,m);
 #endif
+        bool first=layer_film(c) && st.camera_ray && s.sample_index==0u;
         if (fiber ? bool(m.flags&8192u) : FC_HAS_TRANSPARENT) {
             bool skip_pane = (m.flags & 16u) && !st.camera_ray && !st.glossy_ray;
             float transparency = skip_pane ? 1.f : fiber ? 0.f : texture_alpha(c,h.tri,h.u,h.v);
@@ -3776,9 +3779,20 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 // Split additive branches by mass. Pure coloured transparency always passes.
                 float f=avg3(pass);
                 transparency=transmission.w>0.f ? f/(f+transmission.w) : 1.f;
+            }
+#endif
+            // A partially transparent holdout has a data surface even when
+            // no reflected light belongs to this layer. Decide eligibility
+            // before the random choice of an opaque or transparent branch.
+            if(first && (!masked || transparency>0.f) &&
+               1.f-transparency >= (fiber ? .5f : c.film_rows[3u+3u*tri.obj].z)) {
+                film_depth(c,identity,metadata,p,tri.obj,h);
+            }
+#ifdef NB_NODES
+            if (FC_HAS_TEXTURE && (m.flags&8192u) && !skip_pane) {
                 // Composite the first two partially covered camera surfaces explicitly.
                 // The scattering branch is already weighted in node_surface.
-                if(!masked && !fiber && !placement && st.camera_ray && st.n_transp<2u && transparency>0.f && transparency<1.f){
+                if(!masked && !fiber && !placement && st.camera_ray && st.n_transp<min(2u,transparency_limit(c)) && transparency>0.f && transparency<1.f){
                     st.pass_tri=h.tri;
                     st.pass_origin=p;
                     st.pass_tp=st.tp*pass;
@@ -3813,6 +3827,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     return true;
                 }
             }
+        } else if(first && !masked) {
+            film_depth(c,identity,metadata,p,tri.obj,h);
         }
 
         if (masked) return false;
@@ -3955,7 +3971,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     // Foreground emission and transparent paths stay separate.
                     plane(c,21).xyz-=st.L;
                 }
-                film_surface(c,st,cl,identity,metadata,n,p,tri.obj,s.sample_index,h);
+                film_surface(c,st,cl,identity,n,p);
                 float ao_distance=c.film_rows[0].y;
                 if (ao_distance>0.f && !fiber) {
                     // A separate stream keeps every beauty path invariant when AO is toggled.

@@ -149,7 +149,7 @@ def blur(image, size):
 RLAYERS = {"Image": "Combined", "Z": "Depth"}
 
 
-def composite(manifest, passes, visited=None):
+def composite(manifest, passes, visited=None, *, inspect_output=None):
     active = [l["name"] for l in manifest["layers"] if l["enabled"]]
     first = passes[active[0] + ".Combined"]
     h, w = first.shape[:2]
@@ -161,6 +161,12 @@ def composite(manifest, passes, visited=None):
     def evaluate(tree, inputs, output=None):
         @lru_cache(None)
         def get(key, socket):
+            value = compute(key, socket)
+            if inspect_output is not None and tree is manifest["graph"]:
+                inspect_output(key, socket, value)
+            return value
+
+        def compute(key, socket):
             n = tree[key]
             kind = n["op"]
             op = kind.removeprefix("ShaderNode").removeprefix("CompositorNode")

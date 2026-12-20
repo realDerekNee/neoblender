@@ -145,6 +145,7 @@ pub fn layer(
                 crypto_depth: spec["crypto_depth"].as_u64().unwrap_or(0) as usize,
                 transparent: spec["film_transparent"] == true,
                 transparent_bounces: spec["transparent_bounces"].as_u64().map(|n| n.try_into().unwrap()),
+                pass_alpha_threshold: spec["pass_alpha_threshold"].as_f64().map(|x| x as f32),
                 volume_bounces: spec["volume_bounces"].as_u64().unwrap_or(0).min(8) as u32,
                 emissive_fields,
                 assets,
