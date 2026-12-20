@@ -572,3 +572,22 @@ python3 bench/video_denoise/edge_recheck.py "$OLD_MOVIES" "$OUT" "$DATA"
 The edge check decodes the current lossless movie. It scores the union
 of old and new failing transitions and checks the final two exposures
 for exact equality. Run the ordinary parity and sweep gates first.
+
+### Local shoulder check on the phone movie
+
+Run `python3 bench/video_denoise/shoulder.py PREVIOUS CURRENT DATA TRUTH DEST`.
+PREVIOUS and CURRENT contain the lossless 181-frame phone masters. DATA
+contains the unchanged full-frame stills and 256 spp references. TRUTH
+holds independently rendered, unfiltered 120 × 420 native windows at
+(1000, 340), using the full 1920 × 1080 projection. Use `roi117_8192.png`,
+`roi116_4096.png` and `roi118_4096.png`. A 256 spp control (seed 587) must
+match the corresponding full-frame crop within rare one-code rounding
+differences. Additional `roiNNN_4096.png` windows are included in the CSV.
+
+The affected column was located on the previous movie. Average RGB across
+rows 550–579 at x=1063, then compare its depression relative to the two
+adjacent columns with the depression in the high-sample image. Also report
+the worst discrepancy over x=1055–1071, and RGB PSNR over x=1030–1099 for
+the full height of the window. No ground truth, absolute shot coordinates
+or frame numbers enter the renderer. Use the regular parity and motion
+checks for acceptance across the complete sequence.
