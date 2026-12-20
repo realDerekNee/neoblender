@@ -156,7 +156,7 @@ python3 "$B/quality.py" "$D" "$F" "$O"
 # Default video path with an exact camera stop, no temporal opt-in.
 movie default "$BIN/neoblender" "${F}2/film4.nb" film4
 locked "$BIN/examples/video_frames" "${F}2/film4.nb" 1920 1080 64 178 180 1 42 "$D/film4-still" agx-punchy 0.6
-locked python3 "$B/tail.py" "${F}2/film4_nb.mp4" "$D/film4.mp4" "$D/film4-still" "$O"
+python3 "$B/tail.py" "${F}2/film4_nb.mp4" "$D/film4.mp4" "$D/film4-still" "$O"
 ```
 
 ## Interpreting scores
@@ -208,7 +208,8 @@ the ratio, independently of the per-frame still acceptance tests.
 After collecting `runs.csv` (scene, run, seconds, chosen_median), the selected
 JSON/MP4 pairs and review images, run
 `python3 -B "$B/movie_times.py" "$O" "$D" "$F"`. This verifies the stream
-metadata, chunk charges and chosen median before writing `movie-times.csv`.
+metadata, chunk charges, chosen median and exact RGB match of both
+calibration images against the timed movies before writing `movie-times.csv`.
 To use a complete clean repeat in `$O/cycles/repeat`, append `--repeat detail`
 or list the other repeated scene names. The original measurements remain intact.
 Use `--require-isolation` for published ratios. This rejects recorded Cycles

@@ -21,6 +21,19 @@ def stream(path, count, fps):
         raise ValueError(f'unexpected stream for {path}: {info}')
 
 
+def check_midpoint(movie, frame, image):
+    """Reject a stale review PNG, even when its dimensions and filename match."""
+    from PIL import Image
+
+    raw = subprocess.check_output([
+        'ffmpeg', '-nostdin', '-v', 'error', '-threads', '2', '-i', movie,
+        '-vf', f"select='eq(n,{frame})'", '-frames:v', '1', '-pix_fmt', 'rgb24',
+        '-f', 'rawvideo', '-'])
+    with Image.open(image) as reference:
+        if reference.size != (1920, 1080) or raw != reference.convert('RGB').tobytes():
+            raise ValueError(f'{image} does not match frame {frame} of {movie}')
+
+
 def check_chunks(name, rows, require_isolation=False):
     if not rows:
         raise ValueError('empty Cycles timing')
@@ -63,6 +76,8 @@ def compare(out, data, film, name, source, require_isolation=False):
     check_chunks(name, rows, require_isolation)
     for directory in (source, out):
         stream(directory / f'{name}-rgb.mp4', count, fps)
+    check_midpoint(source / f'{name}-rgb.mp4', mid, source / f'{name}-mid.png')
+    check_midpoint(out / f'{name}-rgb.mp4', mid, out / f'{name}-after.png')
     with (out / 'runs.csv').open() as file:
         runs = [r for r in csv.DictReader(file) if r['scene'] == name]
     neo = chosen_median(runs)

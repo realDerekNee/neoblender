@@ -1,11 +1,12 @@
 """CPU-only coverage of the movie timer and its GPU lease limits."""
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import bounded
 from cycles_movie import load_records, render_chunk
@@ -23,6 +24,33 @@ class MovieTimer(unittest.TestCase):
             self.assertEqual([call.args for call in shared.call_args_list], [('first',), ('second',)])
             self.assertEqual(shared.return_value.__enter__.call_count, 2)
             self.assertEqual(shared.return_value.__exit__.call_count, 2)
+
+    def test_provider_is_required_and_owns_both_ends_of_the_ticket(self):
+        provider = Mock()
+        events = []
+
+        @contextmanager
+        def gpu_lock(cmd):
+            events.append(('enter', cmd))
+            try:
+                yield
+            finally:
+                events.append(('leave', cmd))
+
+        provider.gpu_lock = gpu_lock
+        with TemporaryDirectory(dir='.') as d:
+            log = Path(d) / 'log'
+            with patch.dict(sys.modules, {'gpu_lock': provider}):
+                for name in ('trial', 'repeat'):
+                    with bounded.lease(log, name):
+                        events.append(('work', name))
+            self.assertEqual(events, [
+                ('enter', 'video-denoise trial'), ('work', 'trial'), ('leave', 'video-denoise trial'),
+                ('enter', 'video-denoise repeat'), ('work', 'repeat'), ('leave', 'video-denoise repeat'),
+            ])
+            with patch.dict(sys.modules, {'gpu_lock': None}):
+                with self.assertRaises(ImportError), bounded.lease(log, 'no-provider'):
+                    self.fail('must never run outside the shared queue')
 
     def test_lease_clamps_long_requests(self):
         start = time.monotonic()
