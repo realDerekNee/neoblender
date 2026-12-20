@@ -148,6 +148,9 @@ def compare(scene, tag, timed_tag, *, restart=False):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument(
+        "--restart", action="store_true", help="require a validated input cache hit"
+    )
     p.add_argument("scene", choices=("spring", "junk"))
     p.add_argument("trace")
     p.add_argument("out", type=Path)
@@ -155,5 +158,7 @@ if __name__ == "__main__":
     opts = p.parse_args()
     if len(set(opts.runs)) != len(opts.runs):
         p.error("duplicate run")
-    records = [compare(opts.scene, tag, opts.trace) for tag in opts.runs]
+    records = [
+        compare(opts.scene, tag, opts.trace, restart=opts.restart) for tag in opts.runs
+    ]
     opts.out.write_text(json.dumps(records, indent=2, allow_nan=False))

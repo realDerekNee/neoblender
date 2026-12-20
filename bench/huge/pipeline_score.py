@@ -1,6 +1,7 @@
 """Validate fresh archive and independent restart logs. Profile data is separate."""
 
 import argparse
+import hashlib
 import json
 from collections import defaultdict
 from pathlib import Path
@@ -132,21 +133,53 @@ def read(folder):
     return json.loads((folder / "result.json").read_text())
 
 
+def compare_files(a, b, *, restored=False):
+    if (a / "signature").read_bytes() != (b / "signature").read_bytes():
+        raise ValueError("different executables")
+    first, restart = read(a), read(b)
+    timings = compare(first, restart, restored=restored)
+    if restored:
+        if (
+            first["pid"] == restart["pid"]
+            or restart["job"]["reuse_from"] != str(a.resolve())
+            or not first["job"]["seal"]
+            or not first["seal_ms"] > 0
+        ):
+            raise ValueError("not a fresh process reopening this export")
+        digests = []
+        for loc, record in ((a, first), (b, restart)):
+            with (loc / "0.rgb").open("rb") as f:
+                h = hashlib.file_digest(f, "sha256").hexdigest()
+            if h != record["post"]["rows"][0]["sha"]:
+                raise ValueError("damaged linear result")
+            digests.append(h)
+        if digests[0] != digests[1]:
+            raise ValueError("restart differs from sealed render")
+        timings[0]["seal_ms"] = first["seal_ms"]
+        timings[1]["verify_ms"] = restart["capture"]["restored"]["verify_ms"]
+        timings[1]["rgb_sha256"] = digests[0]
+    return timings
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("prefix", type=Path, help="output JSON")
     ap.add_argument("first")
     ap.add_argument("restart")
+    ap.add_argument("--scene", choices=("junk", "spring"))
+    ap.add_argument(
+        "--restored",
+        action="store_true",
+        help="require sealed inputs and byte-identical output",
+    )
     ap.add_argument(
         "--profile", action="append", nargs=2, default=[], metavar=("SPLIT", "REPLAY")
     )
     args = ap.parse_args()
     result = {}
-    for key in ("junk", "spring"):
+    for key in [args.scene] if args.scene else ("junk", "spring"):
         a, b = [ROOT / "cold" / tag / key for tag in (args.first, args.restart)]
-        if (a / "signature").read_bytes() != (b / "signature").read_bytes():
-            raise ValueError("different executables")
-        result[key] = compare(read(a), read(b))
+        result[key] = compare_files(a, b, restored=args.restored)
     result["diagnostics"] = {
         split: diagnostic(
             read(ROOT / "r4" / split / "junk"), read(ROOT / "r4" / replay / "junk")

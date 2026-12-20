@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from pipeline_score import compare
+from pipeline_score import compare, compare_files
 from restart import restore, seal
 from snapshot_cache import digest
 from test_pipeline_score import log
@@ -129,3 +129,35 @@ class Restart(unittest.TestCase):
         info["source"] = "another project"
         with self.assertRaises(ValueError):
             compare(first, warm, restored=True)
+
+    def test_pair_binds_restart_to_actual_export_and_exact_float_image(self):
+        first, second = log(), log()
+        first["job"]["seal"] = True
+        first["seal_ms"] = 4.0
+        second["job"]["reuse_from"] = str(self.cache.resolve())
+        second["render"]["archive"].update(status="hit", write_ms=0)
+        data = self.load()
+        data["source"] = second["sha256"]
+        second["capture"].update(restored=data, stats=data["stats"], atlas={"hits": 1})
+        for pid, (path, row) in enumerate([(self.cache, first), (self.out, second)], 1):
+            row["pid"] = pid
+            (path / "0.rgb").write_bytes(b"linear")
+            row["post"]["rows"] = [{"sha": digest(path / "0.rgb")}]
+            (path / "signature").write_text("binary signature")
+            (path / "result.json").write_text(json.dumps(row))
+
+        def compare_pair():
+            (self.out / "result.json").write_text(json.dumps(second))
+            return compare_files(self.cache, self.out, restored=True)
+
+        self.assertEqual(compare_pair()[0]["seal_ms"], 4)
+        second["pid"] = first["pid"]
+        with self.assertRaisesRegex(ValueError, "fresh process"):
+            compare_pair()
+        second["pid"] = 2
+        (self.out / "0.rgb").write_bytes(b"edited")
+        with self.assertRaisesRegex(ValueError, "damaged"):
+            compare_pair()
+        second["post"]["rows"][0]["sha"] = digest(self.out / "0.rgb")
+        with self.assertRaisesRegex(ValueError, "differs"):
+            compare_pair()

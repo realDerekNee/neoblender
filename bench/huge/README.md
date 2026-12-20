@@ -997,3 +997,71 @@ eye, nose and brow. The renderer evaluates the two transmittance products
 on one set of shadow intersections for eligible masked diffuse lights.
 A change of spatial MIS weight must leave the reference mixture invariant.
 Never apply a correction once per hit or to a graph with matching opacity.
+
+## R11 · Reopening an immutable scene and handing frames to Blender
+
+Use fresh tags and a fresh archive directory for each cold trial. Keep each
+trial and its restart on the same local filesystem. The commands below use
+the protected GPU lease internally. Build the mesh helper as in R8, build
+the release `instanced` example, and optionally enable the fused CPU film
+unpack step. The vector and NumPy paths validate all three passes.
+
+```sh
+sh bench/huge/build_planes.sh
+P=.venv-bpy/bin/python
+export NB_INSTANCED_ARCHIVES="$PWD/target/huge/archives/r11example"
+export NB_CLAMP_INDIRECT=1
+"$P" bench/huge/cold.py first11demo junk 8 --staged --precompile --bulk-mesh --workers 2 --parallel-post --seal
+"$P" bench/huge/cold.py again11demo junk 8 --staged --precompile --bulk-mesh --parallel-post --reuse-from first11demo
+"$P" bench/huge/pipeline_score.py target/huge/reuse11demo.json first11demo again11demo --scene junk --restored
+```
+
+For Spring use 12 spp and omit `--parallel-post` and `--workers 2`.
+A seal is created **after** the image is available. Report `seal_ms`
+separately and include it when measuring time to a reusable cache. The
+restart checks the source, toolchain, frame, resolution, external
+dependencies and each stream before linking anything into a fresh directory.
+Do not modify the linked inputs. A miss causes a full export. Verify
+`capture.restored`, the Metal archive status and output pixels independently.
+Rebuild the acceleration structures and trace the entire image each time.
+A hit applies only to these pinned, immutable projects. Changes during live
+editing must use the normal capture or incremental update path.
+
+For a loaded scene, use a completed capture (here `mesh8`) with one fresh
+output tag per call. Use `--shared-film` only in paired mode. Keep the
+standalone trace and compose commands when saved films are required.
+
+```sh
+"$P" bench/huge/native.py paired example11j junk --source mesh8 --spp 8 --seed 17431 --repeat 4 --shared-film
+"$P" bench/huge/native.py paired example11s spring --source mesh8 --spp 12 --seed 17431 --repeat 4 --shared-film
+```
+
+The paired host gives the two sequential children a private unlinked POSIX
+shared memory descriptor. Each accumulation buffer is page aligned and is
+backed by the corresponding Metal mapping. The compositor maps it read-only
+after tracer exit. At most eight full frames and 1 GiB can be in flight.
+The descriptor closes even on a failed run. Unsupported modes fail before
+scoring. There is no saved `.film` for later replay. Compare each linear RGB
+SHA-256 against the file path, including the first frame. Both paths use the
+original project compositor by default.
+
+Compute loaded-frame cost by adding renderer wall time, handoff validation
+and CPU compositing for each frame before taking medians. Mapping and
+allocation of the buffer set belong to setup. Use the three calls after
+warmup, paired with three measured Cycles calls at 32 spp. Compare the two
+128-spp splits for bias and all three production seeds against the same
+high-sample reference. Report all group ratios and the ratio of the two
+nine-frame medians. Separate diagnostic runs with
+`NB_INSTANCED_TIMESTAMPS=1` introduce GPU fences and are unsuitable for
+speed comparisons. These repeated, fixed-camera frames do not measure
+animation or scene editing.
+
+The optimized tracer reuses material registers after their last consumer,
+leaving slot zero live and falling back to the graph interpreter for
+unsupported layouts. The light proposal stratifies the camera CDF. Early
+roulette rescales throughput and any applicable clamp together. Only
+unclamped contributions use probabilistic visibility in the wavefront path.
+The reciprocal diffuse return factor under an uncoated dielectric is an
+approximation shared by ordinary and projected diffusion exits. Check skin
+with scattering both enabled and disabled, reporting the absolute color
+error separately from the relative error of the much weaker difference.
