@@ -496,3 +496,28 @@ decoded frame counts, midpoints and renderer metadata. It does not relax
 the quality gates. Ratios describe elapsed times at the designated Cycles
 calibration levels. The fixed midpoint is a check on calibration, not a
 test of physical equivalence between renderers.
+
+### Higher-fidelity temporal experiment
+
+Enable both `NB_VIDEO_DENOISE=temporal` and `NB_VIDEO_TEMPORAL_QUALITY=1`.
+Leave the second variable unset to use the original temporal budget.
+The ordinary video path remains the default. The extra mode trades a
+substantial number of camera paths for accuracy and is not a speed preset.
+
+* Slow camera moves with static geometry keep the existing classification.
+  The observation spacing is then capped at six frames. At a request of
+  64 spp, observation queues target 222/215/117/67 paths. Rejected
+  samples and glints, sparse probes, bevels and changing flat receivers
+  get 454/160/155/388 fresh paths respectively. A local fit uses only
+  traced, matching surfaces and downweights normal and radiance changes.
+* For fixed cameras with motion at 1080p, independent sample counts are
+  153/153/101/89 for moving edges, moving interiors, static curves and
+  changing or grazing receivers. The common 24-path prefix is included
+  in each of these counts. A matched sample sequence lowers temporal
+  differences on static pixels. Raw sums are not reused with this
+  sequence. The five-frame filter still validates and reprojects history.
+* Dense camera moves, moving cameras with object motion and the small
+  motion test retain their original path selection. No movie IDs, reference
+  data, screen coordinates or frame numbers are supplied to the estimator.
+  The frame and crop coordinates used by the analysis are scoring inputs
+  only.

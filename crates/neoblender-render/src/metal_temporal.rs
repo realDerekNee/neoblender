@@ -75,6 +75,7 @@ pub(crate) struct Resolve {
     w: u32,
     h: u32,
     flags: Buffer,
+    quality: bool,
     previous: Option<Buffer>,
     previous_guide: Option<Buffer>,
     // Only a stationary camera can reuse path/AOV sums at the same
@@ -100,13 +101,14 @@ fn alloc(g: &Gpu, bytes: usize) -> Result<Buffer, String> {
 }
 
 impl Resolve {
-    pub(crate) fn new(session: &GpuAnimSession, w: u32, h: u32, flags: &[u32]) -> Result<Self, String> {
+    pub(crate) fn new(session: &GpuAnimSession, w: u32, h: u32, flags: &[u32], quality: bool) -> Result<Self, String> {
         let g = session.g;
         let n = w as usize * h as usize;
         let opts = MTLCompileOptions::new();
         opts.setMathMode(MTLMathMode::Safe);
         let source = format!(
-            "#define PROBE_PITCH {PROBE_PITCH}\n{}",
+            "#define PROBE_PITCH {PROBE_PITCH}\n#define TEMPORAL_QUALITY {}\n{}",
+            u32::from(quality),
             include_str!("metal_temporal.metal")
         );
         let lib = g
@@ -127,6 +129,7 @@ impl Resolve {
             repair_paths: 0,
             w,
             h,
+            quality,
             flags: buf_with(&g.dev, flags).ok_or("temporal object flags")?,
             previous: None,
             previous_guide: None,
@@ -207,13 +210,16 @@ impl Resolve {
         } else {
             None
         };
-        let stationary = budget.accumulates();
+        let stationary = budget.locked_camera();
         self.run(s, cam, &d, None, Some((budget.stratum, stationary)), smooth.as_ref())?;
         let plan = self.plan(budget.prefix, budget.limits())?;
         self.observation_paths += plan.paths(self.w as usize * self.h as usize);
         let live = plan.live();
         let samples = if live == 0 { budget.prefix } else { budget.detail };
-        let accumulate = stationary && live > 0 && samples > budget.prefix;
+        // Reusing sums from an identical Sobol prefix would count the
+        // same camera paths repeatedly. Keep the paired guide for change
+        // detection and use the bidirectional reprojection pass instead.
+        let accumulate = stationary && !budget.quality && live > 0 && samples > budget.prefix;
         if accumulate && self.sums.is_none() {
             let bytes = self.w as usize * self.h as usize * 16;
             self.sums = Some([alloc(s.g, bytes)?, alloc(s.g, bytes)?, alloc(s.g, bytes)?]);
@@ -252,7 +258,10 @@ impl Resolve {
         if smooth.is_some() {
             self.previous = Some(d.clone());
             // Never let a skipped pass supply an older set of sums.
-            self.previous_guide = smooth.as_ref().filter(|_| accumulate).map(|v| v.0.clone());
+            self.previous_guide = smooth
+                .as_ref()
+                .filter(|_| accumulate || budget.quality)
+                .map(|v| v.0.clone());
         }
         // The external key filter receives a copy of the raw, per-pixel
         // normalized HDR image. Save only sensor rows used by light probes
@@ -373,7 +382,7 @@ impl Resolve {
             if neighbors.weights[3] > 0. {
                 [samples; TIERS]
             } else {
-                repair_limits(samples)
+                repair_limits(samples, self.quality)
             },
         )?;
         self.repair_paths += plan.paths(n);
@@ -696,6 +705,7 @@ pub(crate) struct Budget {
     pub stratum: Stratum,
     pub coarse: u32,
     pub divisor: u32,
+    pub quality: bool,
 }
 
 // Fractions apply to the total paths at a physical pixel, including
@@ -703,7 +713,7 @@ pub(crate) struct Budget {
 impl Budget {
     // Only a locked-off camera supplies valid same-pixel history.
     // Small, dense guides retain their independent per-time observations.
-    pub(crate) fn accumulates(self) -> bool {
+    pub(crate) fn locked_camera(self) -> bool {
         self.stratum == Stratum::Moving && self.divisor > 3
     }
 
@@ -711,14 +721,28 @@ impl Budget {
         let scale = |n: u32, base: u32| (self.detail * n).div_ceil(base).clamp(self.prefix, self.detail);
         match self.stratum {
             // Contours, probe sites / nearby receivers, bright fields, other fields.
+            Stratum::Static if self.quality => [self.detail, scale(162, 168), scale(88, 168), scale(50, 168)],
+            // Moving silhouettes and interiors, curves, then grazing receivers.
+            Stratum::Moving if self.quality && self.locked_camera() => {
+                [self.detail, self.detail, scale(42, 64), scale(37, 64)]
+            }
             Stratum::Static => [self.detail, scale(128, 168), scale(42, 168), scale(17, 168)],
-            Stratum::Moving if self.accumulates() => [self.detail, scale(44, 64), scale(17, 64), scale(6, 64)],
+            Stratum::Moving if self.locked_camera() => [self.detail, scale(44, 64), scale(17, 64), scale(6, 64)],
             _ => [self.detail; TIERS],
         }
     }
 }
 
-fn repair_limits(samples: u32) -> [u32; TIERS] {
+fn repair_limits(samples: u32, quality: bool) -> [u32; TIERS] {
+    if quality {
+        // Disocclusions, sparse lighting measurements, bevels, dense penumbrae.
+        return [
+            samples,
+            (samples * 59).div_ceil(168),
+            (samples * 57).div_ceil(168),
+            (samples * 388).div_ceil(454),
+        ];
+    }
     let probes = (samples * 128).div_ceil(168);
     let bevels = (samples * 96).div_ceil(168);
     [samples, probes, bevels, probes]
@@ -750,6 +774,19 @@ mod temporal_queue_tests {
     }
 
     #[test]
+    fn dense_repairs_are_disjoint_and_bounded() {
+        for samples in 1..=2048 {
+            let limits = repair_limits(samples, true);
+            let plan = Plan::new(24, 0, limits, [3, 5, 7, 9]).unwrap();
+            assert!(limits.iter().all(|n| (1..=samples).contains(n)));
+            assert_eq!(
+                plan.paths(24),
+                limits.iter().zip([3, 5, 7, 9]).map(|(&a, n)| a as u64 * n).sum::<u64>()
+            );
+        }
+    }
+
+    #[test]
     fn only_stationary_coarse_observations_share_radiance() {
         let b = Budget {
             prefix: 1,
@@ -757,8 +794,9 @@ mod temporal_queue_tests {
             stratum: Stratum::Moving,
             coarse: 22,
             divisor: 6,
+            quality: false,
         };
-        assert!(b.accumulates());
+        assert!(b.locked_camera());
         assert_eq!(b.limits(), [64, 44, 17, 6]);
         let start = Budget { prefix: 8, ..b };
         assert_eq!(start.limits(), [64, 44, 17, 8]);
@@ -769,7 +807,7 @@ mod temporal_queue_tests {
                 ..b
             },
         ] {
-            assert!(!other.accumulates());
+            assert!(!other.locked_camera());
             assert_eq!(other.limits(), [64; TIERS]);
         }
     }
@@ -799,9 +837,10 @@ mod temporal_queue_tests {
                 stratum: Stratum::Static,
                 coarse: 0,
                 divisor: 1,
+                quality: false,
             };
             let limits = key.limits();
-            let repair = repair_limits((spp * 168).div_ceil(64).min(2048));
+            let repair = repair_limits((spp * 168).div_ceil(64).min(2048), false);
             assert!(limits[0] >= limits[1] && limits[1] >= limits[2] && limits[2] >= limits[3]);
             assert!(limits[3] >= key.prefix);
             assert!(repair.iter().all(|&n| n > 0 && n <= repair[0]));
@@ -852,7 +891,11 @@ mod temporal_queue_tests {
     #[test]
     fn compact_path_totals_match_the_batches_even_across_pool_sizes() {
         let pixels = 1920 * 1080;
-        for (prefix, limits) in [(0, repair_limits(168)), (2, [168, 128, 42, 17]), (1, [64, 40, 16, 6])] {
+        for (prefix, limits) in [
+            (0, repair_limits(168, false)),
+            (2, [168, 128, 42, 17]),
+            (1, [64, 40, 16, 6]),
+        ] {
             let plan = Plan::new(pixels, prefix, limits, [703, 524_291, 1_110_111, 0]).unwrap();
             for capacity in [pixels, 2 * pixels] {
                 let mut total = 0;

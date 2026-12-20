@@ -225,7 +225,9 @@ fn key(
     // A static observation and its interior probes need matching Sobol
     // dimensions at the same film coordinate. Moving views and fine
     // reprojection use independent full-resolution observations.
-    let seed = if budget.stratum == Stratum::Static {
+    // With matched sampling, camera-space noise is correlated deliberately.
+    // These observations are combined only after visibility and colour tests.
+    let seed = if budget.stratum == Stratum::Static || (budget.quality && budget.locked_camera()) {
         opt.seed as u32
     } else {
         (opt.seed as u32).wrapping_add((index as u32).wrapping_mul(0x9e3779b9))
@@ -233,10 +235,10 @@ fn key(
     let mut budget = budget;
     // For a locked-off camera the same low-resolution Sobol sequence
     // measures changes in lighting with much less sampling noise. The
-    // full-resolution observations still use independent paths.
-    let stationary = budget.accumulates();
+    // standard budget also varies the full-resolution samples over time.
+    let stationary = budget.locked_camera();
     let guide_seed = if stationary { opt.seed as u32 } else { seed } ^ 0x71fa3f24;
-    if stationary && index == 0 {
+    if stationary && !budget.quality && index == 0 {
         budget.prefix = budget.prefix.max((budget.detail * 12).div_ceil(64));
     }
     // The fine guide keeps the original staggered sampling of static
@@ -287,14 +289,19 @@ fn key(
 
 // Nominal path allocations at a 64 spp request. Scale the prefix and the
 // high-frequency queue together, keeping at least one path on every pixel.
-fn budgets(samples: u32, stratum: Stratum, pixels: u64) -> (Budget, u32) {
+fn budgets(samples: u32, stratum: Stratum, pixels: u64, quality: bool) -> (Budget, u32) {
     // Small targets can afford more paths per pixel within the same ray
     // budget. The coarse guide also needs finer sampling there to resolve
     // narrow moving shadows. Never lower the requested moving-edge count
     // below the nominal samples, up to the path queue's 2048 cap.
     let density = (1920 * 1080 / pixels.max(1)).clamp(1, 64) as u32;
     let motion = matches!(stratum, Stratum::Moving | Stratum::MovingAndEdges);
+    // The opt-in detail budget leaves dense orbits, moving cameras and
+    // the small-target motion estimator unchanged.
+    let quality = quality && (stratum == Stratum::Static || (stratum == Stratum::Moving && density < 16));
     let (base, focus, guide, divisor, repair) = match stratum {
+        Stratum::Static if quality => (2, 222, 0, 1, 454),
+        Stratum::Moving if quality => (24, 153, 36, 6, 0),
         Stratum::Static => (2, 168, 0, 1, 168),
         Stratum::Fine => (10, 116, 0, 1, 192),
         Stratum::Moving | Stratum::MovingAndEdges if density >= 16 => (density, 256, 30, 2, 0),
@@ -309,6 +316,7 @@ fn budgets(samples: u32, stratum: Stratum, pixels: u64) -> (Budget, u32) {
             stratum,
             coarse: scale(guide),
             divisor,
+            quality,
         },
         scale(repair),
     )
@@ -371,7 +379,7 @@ pub(crate) fn render(
     let fixed = poses.iter().all(|p| p.0 == poses[0].0);
     let relit = fixed && frames.iter().any(|f| !crate::video::same_radiance_state(f, &frames[0]));
     let motion = moving.contains(&1) || plan.is_none() || relit;
-    let keys: Vec<_> = if motion {
+    let mut keys: Vec<_> = if motion {
         (0..frames.len()).collect()
     } else {
         plan.unwrap()
@@ -403,8 +411,17 @@ pub(crate) fn render(
             }
         }
     }
-    let mut resolve = Resolve::new(gpu, w, h, &moving)?;
-    let (budget, repair_spp) = budgets(opt.samples, stratum, w as u64 * h as u64);
+    let quality = neoblender_ir::envvar::var("VIDEO_TEMPORAL_QUALITY").as_deref() == Ok("1");
+    let (budget, repair_spp) = budgets(opt.samples, stratum, w as u64 * h as u64, quality);
+    // Select the estimator from the actual camera travel before adding
+    // extra observations. A shorter interval does not turn a slow move
+    // into a fast orbit or disable local lighting probes.
+    if budget.quality && stratum == Stratum::Static && span > 6 {
+        if let Some(shorter) = observations(frames, &poses, w, h, 6) {
+            keys = shorter;
+        }
+    }
+    let mut resolve = Resolve::new(gpu, w, h, &moving, budget.quality)?;
     if neoblender_ir::envvar::var_os("DEBUG").is_some() {
         eprintln!("nb: temporal observations {keys:?} motion {motion} dense {dense}");
     }
@@ -484,7 +501,7 @@ pub(crate) fn render(
                     weights: [
                         i as f32,
                         (frames.len() - 1 - i) as f32,
-                        u32::from(budget.accumulates()) as f32,
+                        u32::from(budget.locked_camera()) as f32,
                         0.,
                     ],
                 },
@@ -641,7 +658,7 @@ mod tests {
             let motion = matches!(stratum, Stratum::Moving | Stratum::MovingAndEdges);
             let mut previous = 0;
             for samples in [8, 16, 64, 128, 1024, u32::MAX] {
-                let (b, repair) = budgets(samples, stratum, 1920 * 1080);
+                let (b, repair) = budgets(samples, stratum, 1920 * 1080, false);
                 assert!(b.prefix >= 1 && b.prefix <= b.detail && b.detail <= 2048);
                 assert!(b.detail >= previous);
                 previous = b.detail;
@@ -652,15 +669,42 @@ mod tests {
     }
 
     #[test]
+    fn matched_budget_is_local_and_bounded() {
+        for (stratum, pixels) in [
+            (Stratum::Moving, 192 * 128),
+            (Stratum::MovingAndEdges, 1920 * 1080),
+            (Stratum::Fine, 1920 * 1080),
+        ] {
+            let (standard, a) = budgets(64, stratum, pixels, false);
+            let (detail, b) = budgets(64, stratum, pixels, true);
+            assert!(!detail.quality);
+            assert_eq!(
+                (detail.prefix, detail.detail, detail.coarse, b),
+                (standard.prefix, standard.detail, standard.coarse, a)
+            );
+        }
+        for n in [8, 64, 128, 2048, u32::MAX] {
+            for s in [Stratum::Moving, Stratum::Static] {
+                let (b, repair) = budgets(n, s, 1920 * 1080, true);
+                assert!(b.quality && b.detail >= n.min(2048) && b.detail <= 2048);
+                assert!(b.prefix >= 1 && b.prefix <= b.detail);
+                assert_eq!(b.locked_camera(), s == Stratum::Moving);
+                assert_eq!(repair > 0, s == Stratum::Static);
+                assert!(repair <= 2048);
+            }
+        }
+    }
+
+    #[test]
     fn current_paths_protect_motion_and_projected_edges() {
         for s in [Stratum::Moving, Stratum::MovingAndEdges] {
-            let (full, _) = budgets(64, s, 1920 * 1080);
-            let (small, _) = budgets(64, s, 192 * 128);
+            let (full, _) = budgets(64, s, 1920 * 1080, false);
+            let (small, _) = budgets(64, s, 192 * 128, false);
             assert!(full.detail >= 64);
             assert_eq!((small.prefix, small.detail, small.divisor), (48, 256, 2));
             for n in [8, 16, 64, 512, 2048] {
                 for area in [1, 320 * 180, 640 * 480, 1920 * 1080, 3840 * 2160] {
-                    let (b, _) = budgets(n, s, area);
+                    let (b, _) = budgets(n, s, area, false);
                     assert!(b.detail >= n && b.detail >= b.prefix && b.prefix >= 1 && b.coarse > 0);
                 }
             }
