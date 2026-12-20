@@ -688,6 +688,21 @@ class Compiler:
             self.leaves.append([14, enum(n.component.upper(), "REFLECTION TRANSMISSION"), args])
             self.lobes += 1
             return
+        if t == "SUBSURFACE_SCATTERING" and n.falloff == "BURLEY":
+            # Keep the other Add/Mix closures. Use the local limit of the
+            # normalized profile until standalone spatial diffusion is available.
+            require(len(self.leaves) < 8 and self.lobes < 8, "excess diffuse lobes")
+            args = [self.zero] * 28
+            args[0] = weight
+            args[1] = self.input(n.inputs["Color"])
+            if n.inputs["Normal"].is_linked:
+                args[2] = self.input(n.inputs["Normal"])
+            args[4] = self.literal(1.5)
+            args[7] = self.one
+            self.leaves.append([1, 0, args])
+            self.lobes += 1
+            self.issues.append("standalone Burley uses the local diffuse limit")
+            return
         kind = enum(
             t,
             "BSDF_PRINCIPLED BSDF_DIFFUSE BSDF_GLOSSY BSDF_GLASS BSDF_REFRACTION BSDF_TRANSLUCENT BSDF_TRANSPARENT EMISSION BSDF_SHEEN BSDF_TOON HOLDOUT VOLUME_ABSORPTION VOLUME_SCATTER PRINCIPLED_VOLUME",
@@ -933,6 +948,14 @@ class Compiler:
         if self.attribute and "MikkTSpace" in self.needs:
             self.issues.append("UV derivative tangent frame alongside named attribute")
         require(len(self.uv_names) <= 1, "multiple named UV sets")
+        # This metadata is the sampling proxy only. Camera/BSDF hits
+        # always evaluate the original graph, even for unsampled emission.
+        sampling = getattr(getattr(mat, "cycles", None), "emission_sampling", None)
+        if "emission" in self.meta:
+            estimate = max(self.meta["emission"]) * self.meta["emission_strength"]
+            if sampling == "NONE" or (sampling == "AUTO" and estimate <= 0.5):
+                self.meta.pop("emission")
+                self.meta.pop("emission_strength")
         self.meta["node_graph"] = dict(
             uv_name=next(iter(self.uv_names), ""),
             version=2,

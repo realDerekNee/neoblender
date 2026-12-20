@@ -1074,6 +1074,7 @@ pub struct CyclesSettings {
     pub blur_glossy: f32,
     pub caustics_reflective: bool,
     pub caustics_refractive: bool,
+    pub use_light_tree: bool,
 }
 
 impl Default for CyclesSettings {
@@ -1090,6 +1091,7 @@ impl Default for CyclesSettings {
             blur_glossy: 1.,
             caustics_reflective: true,
             caustics_refractive: true,
+            use_light_tree: true,
         }
     }
 }

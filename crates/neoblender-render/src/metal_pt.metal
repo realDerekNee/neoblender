@@ -68,7 +68,7 @@ constant uint FC_RECT_ENTRIES [[function_constant(10)]];
 struct Transport {
     uint diffuse, glossy, transmission, transparent;
     float direct, indirect, inv_blur;
-    uint caustics, volume, directional, pad0, pad1;
+    uint caustics, volume, directional, flat_lights, pad1;
 };
 struct Params {
     uint width, height, sample_start, sample_count;
@@ -2165,7 +2165,7 @@ inline float3 rect_radiance(LightG l, float distance) {
 inline float3 clip_primary(constant Params &P, float3 o, float3 d) {
     return P.eye.w>0.f ? o + d*(P.eye.w/max(dot(P.fwd.xyz,d),1.e-6f)) : o;
 }
-struct LightSample { float3 dir; float dist; float3 le; float pdf; bool mis; uint group; };
+struct LightSample { float reference_ratio; float3 dir; float dist; float3 le; float pdf; bool mis; uint group; };
 
 constant uint MAX_LOCAL_LIGHTS = 16u;
 constant float LIGHT_MIX_FLOOR = 0.02f;
@@ -2305,6 +2305,10 @@ inline float light_sel_pdf(thread const Ctx &c, float3 p, uint target) {
 #endif
     uint n = FC_RECT_ENTRIES != 0u ? FC_RECT_ENTRIES : c.P->n_sel;
     if (n == 0u) return 0.0f;
+    // Flat light distribution uses the same CDF and masses on both MIS paths.
+    if (!FC_GRID && c.P->transport.flat_lights && c.P->fast_gi.z==0.f && !c.P->limits.w) {
+        return c.sel_pdf[target];
+    }
     if (c.P->fast_gi.z >= 4.f && c.P->fast_gi.z < 6.f) {
         int index;
         float mass = group_mass(c,index);
@@ -2361,6 +2365,12 @@ inline float reverse_light_pdf(thread const Ctx &c,float3 p,uint i,float3 receiv
 inline bool select_light(thread const Ctx &c, float3 p, float u, thread uint &out_idx, thread float &out_psel, float3 receiver=0.f) {
     uint n = FC_RECT_ENTRIES != 0u ? FC_RECT_ENTRIES : c.P->n_sel;
     if (n == 0u) return false;
+    // Flat light distribution uses the same CDF and masses on both MIS paths.
+    if (!FC_GRID && c.P->transport.flat_lights && c.P->fast_gi.z==0.f && !c.P->limits.w) {
+        out_idx = find_cdf(c.sel_cdf, n, u);
+        out_psel = c.sel_pdf[out_idx];
+        return out_psel > 0.f;
+    }
     if (c.P->fast_gi.z >= 4.f && c.P->fast_gi.z < 6.f) {
         int index;
         float mass = group_mass(c,index);
@@ -2516,7 +2526,19 @@ inline uint grid_light(thread const Ctx &c,float3 p,float3 normal,float u,uint s
     return picked;
 }
 
+// Prepared stills retain the low-variance proposal q. A clamp is nonlinear:
+// apply it at the reference selection density p, then multiply by p/q.
+// Direct lighting and a later BSDF hit must agree on the same MIS density.
+inline bool flat_clamp(thread const Ctx &c, int bounce) {
+    return !NB_UNCLAMPED && !FC_GRID && c.P->transport.flat_lights && c.P->limits.w &&
+           c.P->fast_gi.z==0.f && (bounce>0 ? c.P->controls.y : c.P->controls.x)>0.f;
+}
+inline float hit_selection(thread const Ctx &c, uint bounce, uint i, float proposal) {
+    return flat_clamp(c, int(bounce)-1) ? c.sel_pdf[i] : proposal;
+}
+
 inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, float psel, thread LightSample &out) {
+    out.reference_ratio = c.P->transport.flat_lights && psel>0.f ? c.sel_pdf[idx]/psel : 1.f;
     out.group = !FC_LIGHTMIX ? 0u : int(idx) == c.P->env_entry ? 0u :
         (int(idx) == c.P->mesh_entry ? 1u : c.lights[idx].group);
     if (int(idx) == c.P->env_entry) {
@@ -3489,6 +3511,8 @@ inline bool wants_ideal_guide(device const MatG &m) {
 
 // Per-lane path state; path_step advances one segment (exactly the CPU tracer's loop body).
 struct PathState {
+    float branch_mass;
+    float pass_mass;
 #ifdef NB_NODES
     uint node_label, medium;
     float alpha_draw;
@@ -3503,6 +3527,14 @@ struct PathState {
     bool camera_ray, terminate_next, aov_open, glossy_ray, diffuse_ray;
 };
 
+// Evaluating both sides of an additive transparency split reduces noise.
+// Reconstruct the stochastic throughput before clamping, then average.
+// For an unsplit path the measure is one.
+inline void accumulate_path(thread const Ctx &c, uint group, thread PathState &st,
+                           float3 cc, int bounce, float scale=1.f) {
+    accumulate(c, group, st.L, cc/st.branch_mass, bounce, scale*st.branch_mass);
+}
+
 inline void path_init(thread PathState &st, float3 o, float3 d) {
 #ifdef NB_NODES
     st.node_label=0u; st.medium=0xffffffffu;
@@ -3510,6 +3542,7 @@ inline void path_init(thread PathState &st, float3 o, float3 d) {
     st.pass_tri=0xffffffffu;
     st.surface_only=false; st.repeat_surface=false;
 #endif
+    st.branch_mass=st.pass_mass=1.f;
     st.receiver=0.f;
     st.o = o; st.d = d;
     st.tp = float3(1); st.L = float3(0); st.albedo = float3(0); st.normal = float3(0); st.aov_tp = float3(1);
@@ -3903,7 +3936,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     }
                 }
             }
-            accumulate(c,0u,st.L,st.tp*contrib,int(st.bounce));
+            accumulate_path(c, 0u, st,st.tp*contrib,int(st.bounce));
             st.tp*=tr;
         }
         if(!fiber && h.hit && (c.mats[c.tris[h.tri].mat].flags&16384u)){
@@ -3934,13 +3967,13 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     float pdf_sa = rect_sample(mis_o, l.a.xyz, l.b.xyz, l.a.w, l.c.xyz, l.b.w, false, 0.0f, 0.0f, dummy);
                     hit = AnalyticHit{t, rect_radiance(l, t), pdf_sa};
                 } else continue;
-                float lp = hit.pdf * reverse_light_pdf(c,(o - d * st.mis_distance),li,st.receiver);
+                float lp = hit.pdf * hit_selection(c,st.bounce,li,reverse_light_pdf(c,(o - d * st.mis_distance),li,st.receiver));
                 float w = st.mis_pdf > 0.0f ? power_heuristic(st.mis_pdf, lp) : 1.0f;
                 float3 clt = st.tp * hit.le * w;
                 if (has_vol) {
                     clt *= fog_transmittance(sigma_t, hit.dist);
                 }
-                accumulate(c, l.group, st.L, clt, int(st.bounce) - 1);
+                accumulate_path(c, l.group, st, clt, int(st.bounce) - 1);
                 if (st.aov_open) {
                     st.albedo = st.aov_tp * min(hit.le, float3(4.0f));
                     st.aov_open = false;
@@ -3964,9 +3997,10 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                                 float tmax = ls.dist * (1.0f - 1e-4f);
                                 ShadowWeight vis = shadow_tr(accel, c, pv, pv, ls.dir, tmax, 0xffffffffu, P.transport.transparent-st.n_transp);
                                 if (shadow_max(vis) > 0.0f) {
+                                    float correction = flat_clamp(c,int(st.bounce)) ? ls.reference_ratio : 1.f;
                                     float ph = hg_phase(dot(d, ls.dir), P.fog_anisotropy);
-                                    if (ls.mis && st.n_vol < P.transport.volume) ph *= power_heuristic(ls.pdf, ph);
-                                    accumulate(c, ls.group, st.L, st.tp * vol_w * tr_med * ls.le * (ph * vis / ls.pdf), int(st.bounce));
+                                    if (ls.mis && st.n_vol < P.transport.volume) ph *= power_heuristic(ls.pdf*correction, ph);
+                                    accumulate_path(c, ls.group, st, st.tp * vol_w * tr_med * ls.le * (ph * vis / (ls.pdf*correction)), int(st.bounce), correction);
                                 }
                             }
                         }
@@ -3999,9 +4033,9 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             }
             float w = 1.0f;
             if (!st.camera_ray && st.mis_pdf > 0.0f && P.env_entry >= 0) {
-                w = power_heuristic(st.mis_pdf, window_pdf(c,o-d*st.mis_distance,d) * reverse_light_pdf(c,o-d*st.mis_distance,uint(P.env_entry),st.receiver));
+                w = power_heuristic(st.mis_pdf, window_pdf(c,o-d*st.mis_distance,d) * hit_selection(c,st.bounce,uint(P.env_entry),reverse_light_pdf(c,o-d*st.mis_distance,uint(P.env_entry),st.receiver)));
             }
-            accumulate(c, 0u, st.L, st.tp * le * w, int(st.bounce) - 1);
+            accumulate_path(c, 0u, st, st.tp * le * w, int(st.bounce) - 1);
             if (st.aov_open) st.albedo = st.aov_tp * min(le, float3(4.0f));
             return false;
         }
@@ -4052,6 +4086,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         rayInfo.transparent=st.n_transp;
         if(!fiber && (m.flags&32768u))rayInfo.probe=node_queries(accel,c,s,h,p,wi,n,gn,m);
 #endif
+        float split_prob=1.f, null_prob=0.f;
+        float3 null_throughput=0.f;
         if (FC_HAS_TRANSPARENT) {
             bool skip_pane = (m.flags & 16u) && !st.camera_ray && !st.glossy_ray;
             float transparency = skip_pane ? 1.f : texture_alpha(c,h.tri,h.u,h.v);
@@ -4063,12 +4099,29 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 // Split additive branches by mass. Pure coloured transparency always passes.
                 float f=avg3(pass);
                 transparency=transmission.w>0.f ? f/(f+transmission.w) : 1.f;
-                // Composite the first two partially covered camera surfaces explicitly.
-                // The scattering branch is already weighted in node_surface.
-                if(st.camera_ray && st.n_transp<2u && transparency>0.f && transparency<1.f){
+                // Keep NEE unconditional. For an Add closure the null lobe
+                // and scattering lobe both carry energy. A Mix with coverage
+                // summing to one retains the existing alpha estimator.
+                bool additive = transparency>0.f && transparency<1.f &&
+                                avg3(pass)>transparency*(1.f+1.e-6f);
+                if (additive && !NB_REF && !NB_UNCLAMPED && P.limits.w &&
+                    P.controls.y>0.f && !st.terminate_next) {
+                    if (st.camera_ray && st.n_transp<min(2u,P.transport.transparent)) {
+                        st.pass_origin=p;
+                        st.pass_tri=h.tri;
+                        st.pass_tp=st.tp*pass;
+                        st.pass_mass=st.branch_mass*transparency;
+                        split_prob=1.f-transparency;
+                    } else {
+                        null_throughput=pass;
+                        null_prob=transparency;
+                    }
+                    transparency=0.f;
+                } else if(st.camera_ray && st.n_transp<2u && transparency>0.f && transparency<1.f){
                     st.pass_tri=h.tri;
                     st.pass_origin=p;
                     st.pass_tp=st.tp*pass;
+                    st.pass_mass=st.branch_mass;
                     transparency=0.f;
                 }
             }
@@ -4337,7 +4390,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         }
 
         if(FC_HAS_RASTER && st.camera_ray && !is_zero(P.raster_lighting.xyz) && !unlit)
-            accumulate(c, 0u, st.L, st.tp*P.raster_lighting.xyz*base*(1.f-metal)*(1.f-m.p1.z),int(st.bounce)-1);
+            accumulate_path(c, 0u, st, st.tp*P.raster_lighting.xyz*base*(1.f-metal)*(1.f-m.p1.z),int(st.bounce)-1);
         if (!is_zero(cl.emission) && (!FC_HAS_RASTER || (uint(P.raster_lighting.w)&1u)==0u || st.camera_ray)) {
             float w = 1.0f;
             if (!st.camera_ray && st.mis_pdf > 0.0f && P.mesh_entry >= 0) {
@@ -4347,11 +4400,11 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     float pm = ml.pm;
                     float cos_l = max(fabs(dot(gn, d)), 1e-6f);
                     float dist = h.t + st.mis_distance;
-                    float lp = reverse_light_pdf(c,o-d*st.mis_distance,uint(P.mesh_entry),st.receiver) * pm / ml.area * dist * dist / cos_l;
+                    float lp = hit_selection(c,st.bounce,uint(P.mesh_entry),reverse_light_pdf(c,o-d*st.mis_distance,uint(P.mesh_entry),st.receiver)) * pm / ml.area * dist * dist / cos_l;
                     w = power_heuristic(st.mis_pdf, lp);
                 }
             }
-            accumulate(c, 1u, st.L, st.tp * cl.emission * w, int(st.bounce) - 1);
+            accumulate_path(c, 1u, st, st.tp * cl.emission * w, int(st.bounce) - 1);
         }
 
         if (st.terminate_next) return false;
@@ -4419,13 +4472,16 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                         if (maxc(tr_med) > 1e-6f) {
                             ShadowWeight vis = shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri, P.transport.transparent-st.n_transp);
                             if (shadow_max(vis) > 0.0f) {
+                                bool flat = flat_clamp(c,int(st.bounce));
+                                float correction = flat ? ls.reference_ratio : 1.f;
 #ifdef NB_NODES
-                                float mis_pdf=ls.pdf*(pair_area?2.f:1.f);
+                                float mis_pdf=ls.pdf*(flat ? correction : pair_area ? 2.f : 1.f);
+                                fe.w *= split_prob*(1.f-null_prob);
                                 float w = ls.mis && !direct_only ? power_heuristic(mis_pdf, fe.w) : 1.0f;
 #else
-                                float w = ls.mis && !direct_only ? power_heuristic(ls.pdf, fe.w) : 1.0f;
+                                float w = ls.mis && !direct_only ? power_heuristic(ls.pdf*correction, fe.w) : 1.0f;
 #endif
-                                accumulate(c, ls.group, st.L, st.tp * tr_med * fe.xyz * ls.le * (vis * w / ls.pdf), int(st.bounce), paired_nee ? .5f : 1.f);
+                                accumulate_path(c, ls.group, st, st.tp * tr_med * fe.xyz * ls.le * (vis * w / (ls.pdf*correction)), int(st.bounce), correction*(paired_nee ? .5f : 1.f));
                             }
                         }
                     }
@@ -4433,11 +4489,22 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             }
         }
 
+        if (null_prob>0.f && next1(s)<null_prob) {
+            if (++st.n_transp>P.transport.transparent) return false;
+            st.tp*=null_throughput/null_prob;
+            st.mis_distance+=h.t;
+            st.o=p;
+            st.skip_tri=h.tri;
+            return true;
+        }
         if (direct_only)return false;
         float3 wo, f; float pdf; uint label;
         float4 proposal = !NB_REF && st.camera_ray && incident.w<0.f ? incident : P.glass_guide;
         if (!sample_closure(c, cl, wi, u_bsdf, p, proposal, wo, f, pdf, label)) return false;
+        pdf *= 1.f-null_prob;
         st.tp *= f * (1.0f / pdf);
+        st.branch_mass *= split_prob;
+        pdf *= split_prob;
         if (maxc(st.tp) <= 0.0f || !isfinite(st.tp.x)) return false;
 #ifdef NB_NODES
         st.node_label=label; st.alpha_draw=-1.f; st.surface_only=false;
@@ -5286,12 +5353,13 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
                 float3 saved=st.L, origin=st.pass_origin, through=st.pass_tp;
                 float3 albedo=st.albedo, normal=st.normal;
                 float depth=st.prim_depth, raster=st.raster_depth;
+                float pass_mass=st.pass_mass;
                 uint skip=st.pass_tri;
                 bool repeat_surface=st.repeat_surface;
                 path_init(st,origin,camera_d);
                 if(repeat_surface) st.surface_only=true;
                 else {st.n_transp=layers+1u; st.skip_tri=skip;}
-                st.L=saved; st.tp=through;
+                st.L=saved; st.tp=through; st.branch_mass=pass_mass;
                 st.albedo=albedo; st.normal=normal; st.aov_open=false;
                 st.prim_depth=depth; st.raster_depth=raster;
             }
