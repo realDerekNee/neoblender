@@ -15,7 +15,8 @@ pub(crate) struct Transport {
     pub caustics: u32,
     pub volume: u32,
     pub directional: u32,
-    pub padding: [u32; 2],
+    pub flat_lights: u32,
+    pub padding: u32,
 }
 
 impl Transport {
@@ -58,7 +59,8 @@ impl Transport {
             inv_blur: if c.blur_glossy > 0. { c.blur_glossy.recip() } else { 0. },
             caustics: u32::from(c.caustics_reflective) | (u32::from(c.caustics_refractive) << 1),
             directional: u32::from(!reference && source.is_some()),
-            padding: [0; 2],
+            flat_lights: u32::from(!reference && !c.use_light_tree),
+            padding: 0,
         }
     }
 
@@ -92,6 +94,15 @@ mod tests {
         assert_eq!(c.steps(12, false, false, false), 5);
         assert_eq!(c.steps(1, false, false, false), 3);
         assert_eq!(c.steps(12, false, false, true), 14);
+    }
+
+    #[test]
+    fn r8_light_selection_is_per_scene_and_never_overrides_reference() {
+        let legacy: CyclesSettings = serde_json::from_str(r#"{"use_light_tree":false}"#).unwrap();
+        assert_eq!(Transport::new(Some(legacy), false, false).flat_lights, 1);
+        assert_eq!(Transport::new(Some(legacy), true, false).flat_lights, 0);
+        assert_eq!(Transport::new(None, false, false).flat_lights, 0);
+        assert!(serde_json::from_str::<CyclesSettings>("{}").unwrap().use_light_tree);
     }
 
     #[test]
