@@ -559,6 +559,18 @@ fn main() {
                     let fibers = configured
                         .with_curve_shape(name, [radial, random], points, roots, ribbons)
                         .unwrap();
+                    let fibers = if let Some(colors) = m.get("strand_colors") {
+                        fibers
+                            .with_strand_colors(
+                                serde_json::from_value(colors["noise"].clone()).unwrap(),
+                                serde_json::from_value(colors["gradient"].clone()).unwrap(),
+                                serde_json::from_value(colors["factors"].clone()).unwrap(),
+                                serde_json::from_value(colors["ramps"].clone()).unwrap(),
+                            )
+                            .unwrap()
+                    } else {
+                        fibers
+                    };
                     if ribbons && job["cubic_ribbons"] == true {
                         fibers.with_cubic_ribbons().unwrap()
                     } else {

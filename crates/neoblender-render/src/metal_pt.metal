@@ -2855,14 +2855,69 @@ inline float4 facing_response(thread const Ctx &c,device const MatG &m,float mu)
     return mix(table[i],table[i+1u],s-float(i));
 }
 
+// Ribbon hits are points on the ray-facing strip. Launch secondary rays at
+// the hit and reject near hits using the *candidate's* local diameter. An
+// origin shifted to a source cylinder misses fine occlusion between strands.
+inline bool curve_hit(thread const Accels &A, thread const Ctx &c, float3 o, float3 d,
+                      float tmax, thread HitG &h, thread uint &segment) {
+    intersector<curve_data> it;
+    it.assume_geometry_type(geometry_type::curve);
+    it.force_opacity(forced_opacity::opaque);
+    uint stride = c.P->curves.x;
+    float2 kind = c.mats[c.P->curves.y].color2.zw; // ribbon, cubic
+    device const float4 *cp = reinterpret_cast<device const float4 *>(c.triv + c.P->curves.z);
+    float start = 0.f;
+    while (start < tmax) {
+        auto hit = it.intersect(ray(o + start*d, d, 0.f, tmax-start), A.transp);
+        if (hit.type != intersection_type::curve) return false;
+        uint seg = hit.primitive_id;
+        float u = hit.curve_parameter, t = hit.distance + start;
+        bool accept = kind.x == 0.f || kind.y == 0.f || (u > 0.f && u < 1.f);
+        if (kind.x > 0.f && accept) {
+            uint i = seg + seg / (stride - 1u);
+            float a = cp[i].w, b = cp[i+1u].w;
+            float r = mix(a, b, u);
+            if (kind.y > 0.f) {
+                uint local = seg % (stride - 1u);
+                float prev = cp[i - uint(local > 0u)].w;
+                float next = cp[i + 1u + uint(local + 2u < stride)].w;
+                float c1 = .5f*(b-prev), c2 = prev-2.5f*a+2.f*b-.5f*next;
+                float c3 = 1.5f*(a-b)+.5f*(next-prev);
+                r = a + u*(c1 + u*(c2 + u*c3));
+            }
+            accept = t * length(d) > 2.f*r;
+        }
+        if (accept) {
+            h = HitG{true, t, u, 0.f, 0u};
+            segment = seg;
+            return true;
+        }
+        if (!(t >= start)) return false;
+        // Advancing tmin alone can return the same rounded intersection
+        // on a Metal strip. Move forward along the ray and preserve its
+        // original upper bound and distance for the next candidate.
+        float3 origin = o + start*d;
+        start = max(t + 2.e-7f, nextafter(t, INFINITY));
+        if (all(origin == o + start*d)) {
+            // A world-space ulp can exceed the near-hit epsilon far from
+            // the origin. Advance one representable step on the major axis.
+            float3 a = abs(d);
+            uint k = a.x > a.y ? 0u : 1u;
+            if (a.z > a[k]) k = 2u;
+            if (!(a[k] > 0.f)) return false;
+            float next = nextafter(origin[k], copysign(INFINITY, d[k]));
+            start += abs(next - origin[k]) / a[k];
+        }
+    }
+    return false;
+}
+
 inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, float3 so, float3 d, float tmax, uint skip_tri, uint max_crossings) {
     if (finite_sky(c) && sky_distance(c,p,d,4u)<tmax) return 0.f;
     if ((FC_PATH_FEATURES & 2u) && c.P->curves.x) {
-        intersector<curve_data> it;
-        it.assume_geometry_type(geometry_type::curve);
-        it.force_opacity(forced_opacity::opaque);
-        it.accept_any_intersection(true);
-        if(it.intersect(ray(so,d,0.f,tmax),A.transp).type==intersection_type::curve) return 0.f;
+        HitG curve;
+        uint seg;
+        if (curve_hit(A, c, so, d, tmax, curve, seg)) return 0.f;
     }
     if (c.P->n_opaque > 0u) {
         ray r(so, d, 0.0f, tmax);
@@ -3571,11 +3626,26 @@ inline bool random_walk(thread const Accels &a, thread const Ctx &c, uint materi
     return false;
 }
 
-// The BSDF already accounts for travel across the fiber. Continue on
+// For round primitives, the BSDF accounts for travel across the fiber. Continue on
 // the outgoing side of its circular cross section, also for shadow rays.
 inline float3 fiber_origin(float3 center,float3 axis,float radius,float3 dir) {
     float3 radial=safe_normalize(dir-axis*dot(axis,dir));
     return center+radial*(radius*1.002f+1.e-7f);
+}
+
+inline float3 soft_light(float3 a, float3 b) {
+    return a * (a + 2.f * b * (1.f - a));
+}
+
+inline float3 strand_color(device const float4 *rows, uint strand, float h) {
+    float4 lo = rows[0], hi = rows[1];
+    float x = saturate(h) * 256.f;
+    uint i = min(255u, uint(x));
+    float3 tint = mix(rows[2u+i].xyz, rows[3u+i].xyz, x - float(i));
+    device const float4 *root = rows + 259u + 2u*strand;
+    float3 mask = soft_light(mix(tint, root[0].xyz, lo.w), root[1].xyz);
+    float3 base = mix(lo.xyz, hi.xyz, saturate(h));
+    return mix(base, soft_light(base, mask), hi.w);
 }
 
 inline float layer_ior(float ior,float mu,float blend,float gain) {
@@ -3738,16 +3808,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         bool fiber=false;
         uint seg=0;
         if ((FC_PATH_FEATURES & 2u) && P.curves.x) {
-            intersector<curve_data> it;
-            it.assume_geometry_type(geometry_type::curve);
-            it.force_opacity(forced_opacity::opaque);
-            auto cr=it.intersect(ray(o,d,0.f,h.hit?h.t:INFINITY),accel.transp);
-            if(cr.type==intersection_type::curve) {
-                // All subsequent triangle-only accesses are masked or use
-                // the first valid triangle as a temporary register value.
-                h=HitG{true,cr.distance,cr.curve_parameter,0.f,0u};
-                fiber=true; seg=cr.primitive_id;
-            }
+            // The hair branch uses a valid dummy triangle slot for masked reads.
+            fiber = curve_hit(accel, c, o, d, h.hit ? h.t : INFINITY, h, seg);
         }
         st.skip_tri = 0xffffffffu;
         // Cycles path_state_ao_bounce excludes transmission and the first
@@ -3971,7 +4033,9 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             }
         }
         float metal=m.p1.x;float3 emission=m.emis.xyz;bool unlit=false;
-        if (fiber && FC_HAS_TEXTURE) {
+        if (fiber && (m.flags & (1u << 27))) {
+            base *= strand_color(c.objinv + uint(m.pa), seg / (P.curves.x - 1u), intercept);
+        } else if (fiber && FC_HAS_TEXTURE) {
             uint id=c.texmats[P.curves.y].ids0.x;
             float length_index=clamp(intercept*8.f-.5f,0.f,7.f);
             uint a=uint(length_index), b=min(a+1u,7u);
@@ -4247,7 +4311,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                                              background && P.fast_gi.z==11.f && !diffuse_ao ? &diffuse : nullptr);
                     if (!is_zero(fe.xyz)) {
                         float3 so = offset_ray(p, dot(ng, ls.dir) >= 0.0f ? ng : -ng);
-                        if (fiber) so=fiber_origin(center,tangent,radius,ls.dir);
+                        if (fiber) so = m.color2.z > 0.f ? p : fiber_origin(center,tangent,radius,ls.dir);
                         float tmax = isfinite(ls.dist) ? ls.dist * (1.0f - 1e-4f) : INFINITY;
                         float3 tr_med = has_vol ? fog_transmittance(sigma_t, ls.dist) : float3(1.0f);
                         if (maxc(tr_med) > 1e-6f) {
@@ -4294,7 +4358,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 float q = (split_sun ? 1.f : light_sel_pdf(c,p,sun-1u,n)) * l.d.x;
                 float w = label == L_STRAIGHT ? 1.f : still_mis(P,pdf,q,false);
                 float3 so = offset_ray(p,dot(ng,wo)>=0.f ? ng : -ng);
-                if (fiber) so=fiber_origin(center,tangent,radius,wo);
+                if (fiber) so = m.color2.z > 0.f ? p : fiber_origin(center,tangent,radius,wo);
                 float vis = (l.has_spot&2u) ? 1.f : shadow_tr(accel,c,p,so,wo,INFINITY,h.tri,remaining);
                 float3 value = st.tp * l.le.xyz * (l.d.x * w * vis);
                 accumulate(c,0u,st.L,value,int(st.bounce));
@@ -4323,7 +4387,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         // At edges keep the existing numerical offset to avoid hitting a
         // neighboring triangle of the same surface due to rounding.
         if (fiber) {
-            st.o=fiber_origin(center,tangent,radius,wo);
+            st.o = m.color2.z > 0.f ? p : fiber_origin(center,tangent,radius,wo);
             st.skip_tri=0xffffffffu;
         } else if (FC_HAS_TRANSMISSION && ((m.p1.z > WEIGHT_CUTOFF && tri.gn.w>0.5f) || paired) && h.tri < SURFACE_TRI_MASK &&
             min(1.0f - h.u - h.v, min(h.u, h.v)) > 2e-7f) {

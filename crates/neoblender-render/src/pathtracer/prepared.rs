@@ -2,6 +2,74 @@
 //! This deliberately stores no accumulated radiance or denoised frame.
 use super::*;
 
+fn strand_colors(
+    roots: &[[f32; 2]],
+    noise: [f32; 4],
+    gradient: [[f32; 3]; 2],
+    factors: [f32; 2],
+    ramps: &[Vec<[f32; 3]>; 3],
+) -> Result<Vec<[f32; 4]>, String> {
+    let [scale, detail, rough, lac] = noise;
+    let mut colors = gradient
+        .iter()
+        .flatten()
+        .chain(factors.iter())
+        .chain(ramps.iter().flatten().flatten());
+    if !noise.iter().all(|v| v.is_finite())
+        || !(0.0..=15.).contains(&detail)
+        || !(0.0..=1.).contains(&rough)
+        || !(0.0..=1000.).contains(&lac)
+        || ramps.iter().any(|v| v.len() != 257)
+        || !colors.all(|v| (0.0..=1.).contains(v))
+        || roots.len() > (u32::MAX as usize - 259) / 2
+    {
+        return Err("invalid strand ramp, noise or gradient".into());
+    }
+    let mut rows = Vec::with_capacity(259 + 2 * roots.len());
+    for ([r, g, b], f) in gradient.into_iter().zip(factors) {
+        rows.push([r, g, b, f]);
+    }
+    rows.extend(ramps[0].iter().map(|&[r, g, b]| [r, g, b, 0.]));
+    let sample = |table: &[[f32; 3]], v: f32| {
+        let x = v.clamp(0., 1.) * 256.;
+        let i = (x as usize).min(255);
+        let t = x - i as f32;
+        let mut rgb = [0.; 4];
+        for k in 0..3 {
+            rgb[k] = table[i][k] + t * (table[i + 1][k] - table[i][k]);
+        }
+        rgb
+    };
+    for &[u, v] in roots {
+        let f = crate::cycles_tex::tex_noise_fac([u, v, 0.], scale, detail, rough, lac);
+        if !f.is_finite() {
+            return Err("non-finite strand noise".into());
+        }
+        rows.push(sample(&ramps[1], f));
+        rows.push(sample(&ramps[2], v));
+    }
+    Ok(rows)
+}
+
+#[test]
+fn strand_color_endpoints_and_root_lookup() {
+    let roots = [[0., 0.], [0., 1.]];
+    let mut tables = std::array::from_fn(|_| (0..=256).map(|i| [i as f32 / 256.; 3]).collect::<Vec<_>>());
+    let build = |r: &[Vec<[f32; 3]>; 3]| strand_colors(&roots, [0.; 4], [[0.; 3], [1.; 3]], [0.4, 0.7], r);
+    let rows = build(&tables).unwrap();
+    assert_eq!(rows.len(), 263);
+    assert_eq!(rows[0][3], 0.4);
+    assert_eq!(rows[1][3], 0.7);
+    assert_eq!(rows[258][0], 1.);
+    assert_eq!(rows[259][0], 0.5);
+    assert_eq!(rows[260][0], 0.);
+    assert_eq!(rows[262][0], 1.);
+    tables[1][0][1] = f32::NAN;
+    assert!(build(&tables).is_err());
+    tables[1].clear();
+    assert!(build(&tables).is_err());
+}
+
 /// Optional rectangle roll and Emission -> Mix Shader ray-length falloff.
 #[derive(Default, Clone, Copy)]
 pub struct AreaProfile {
@@ -371,6 +439,20 @@ impl<'a> PreparedMetalStill<'a> {
     /// to the strand's own keys. The logical segment numbering is unchanged.
     pub fn with_cubic_ribbons(mut self) -> Result<Self, String> {
         self.buffers.enable_cubic_ribbons()?;
+        Ok(self)
+    }
+
+    /// Mix the intercept gradient with colors driven by noise and the root's V coordinate.
+    /// Precompute the two root colors once, leaving the smooth length ramp to the shader.
+    pub fn with_strand_colors(
+        mut self,
+        noise: [f32; 4],
+        gradient: [[f32; 3]; 2],
+        factors: [f32; 2],
+        ramps: [Vec<[f32; 3]>; 3],
+    ) -> Result<Self, String> {
+        let curves = self.buffers.curves.as_ref().ok_or("missing curve set")?;
+        self.buffers.strand_colors = strand_colors(&curves.roots, noise, gradient, factors, &ramps)?;
         Ok(self)
     }
 

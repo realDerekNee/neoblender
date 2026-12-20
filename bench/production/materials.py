@@ -930,11 +930,18 @@ class Materials:
                 random_roughness=value(n, "Random Roughness", 0),
                 offset=value(n, "Offset", 0),
             )
-            issues.append("Chiang fibers, root UV charts, strand hash")
+            issues.append("Chiang fibers, strand hash")
             if value(n, "Offset", 0) != 0 or n.model != "CHIANG" or n.parametrization != "COLOR":
                 issues.append("converted to zero-offset Chiang direct color")
             if key in self.hair_grid:
-                issues.append("root UV with quantized intercept")
+                from strand_colors import strand_colors
+
+                palette = strand_colors(n.inputs["Color"]) if n.parametrization == "COLOR" else None
+                if palette:
+                    rec["strand_colors"] = palette
+                    issues.append("interpolated RGB ramps at strand roots and arc length")
+                else:
+                    issues.append("root UV with quantized intercept")
         elif n.type not in ("GROUP", "BSDF_DIFFUSE"):
             issues.append("unsupported closure " + n.type)
         s = n.inputs.get("Base Color") or n.inputs.get("Color")
@@ -943,6 +950,7 @@ class Materials:
             if (
                 s.is_linked
                 and "facing_table" not in rec
+                and "strand_colors" not in rec
                 and "base_tile" not in rec
                 and source(s).type not in ("RGB", "BLACKBODY")
             ):
@@ -1013,7 +1021,9 @@ class Materials:
             ):
                 continue
             if key in self.hair_grid and (
-                a.type == "HAIR_INFO" or a.type == "ATTRIBUTE" and a.attribute_name == "surface_uv_coordinate"
+                a.type == "HAIR_INFO"
+                or a.type == "ATTRIBUTE" and a.attribute_name == "surface_uv_coordinate"
+                or a.type == "TEX_NOISE" and "strand_colors" in rec
             ):
                 continue
             if a.type in (

@@ -2309,6 +2309,7 @@ fn still_curve_shape_cache_key() {
 #[derive(Default)]
 pub(crate) struct StillBuffers {
     pub(crate) curves: Option<CurveSet>,
+    pub(crate) strand_colors: Vec<[f32; 4]>,
     pub(crate) filter: crate::pathtracer::StillFilter,
     geometry: Option<u128>,
     textures: Option<TextureBuffers>,
@@ -2689,6 +2690,16 @@ fn render_attempt(
             m.flags |= 16777216;
             m.pscale = objinv.len() as f32;
             objinv.extend(rows);
+        }
+        // Append variable-length color records after the three-row transform table.
+        if let Some(curves) = state.curves.as_ref().filter(|_| !state.strand_colors.is_empty()) {
+            let m = &mut mats[curves.material as usize];
+            if objinv.len() >= 1 << 24 || state.strand_colors.len() != 259 + curves.roots.len() * 2 {
+                return Err("invalid strand color buffer".into());
+            }
+            m.flags |= 1 << 27;
+            m.pa = objinv.len() as f32;
+            objinv.extend_from_slice(&state.strand_colors);
         }
     }
     let ls = &ctx.lights;
