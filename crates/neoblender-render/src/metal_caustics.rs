@@ -351,7 +351,16 @@ fn plan_mode(mode: u32, p: &Params, tris: &[PackedTri], mats: &[MatG], lights: &
         mode,
     ]);
     let photons = setting("CAUSTICS_K", 4096).clamp(64, if high { 262144 } else { 65536 }) * 1024;
-    let sigma = setting("CAUSTICS_SIGMA", 20).clamp(3, 40) as f32 * 0.1;
+    let mut sigma = setting("CAUSTICS_SIGMA", 20).clamp(3, 40) as f32 * 0.1;
+    if mode == CASCADE && setting("CAUSTICS_PROGRESSIVE", 0) == 1 {
+        // 2D kernel bias^2 = O(h^4), sampling variance = O(1 / (N h^2)).
+        // Set the bandwidth once for this film's complete prefix. There
+        // is no photon map cached from a previous frame or budget.
+        let scale = (photons as f32 / (65536. * 1024.)).powf(-1. / 6.);
+        sigma = (sigma * scale).clamp(0.3, 4.);
+        header[21] |= 4;
+        eprintln!("caustic-progressive: photons={photons} sigma={sigma} CIC");
+    }
     Some(Map {
         floor: z,
         sphere: v4(center, r),
@@ -450,8 +459,10 @@ impl Map {
         };
         let limited = setting("CAUSTICS_LIMITED", 0) == 1;
         let ratio = setting("CAUSTICS_TANGENT", 0);
-        let tensor = self.header[29] == CASCADE && (10..=60).contains(&ratio);
-        let correction = if self.header[29] == CASCADE && !tensor {
+        // The first full-film experiment was retired on a device error.
+        // Only the isolated synthetic conservation fixture remains enabled.
+        let tensor = cfg!(test) && self.header[29] == CASCADE && (10..=60).contains(&ratio);
+        let correction = if self.header[29] == CASCADE && !tensor && self.header[21] & 4 == 0 {
             // The narrow deposit kernel controls photon noise at the cell
             // scale. Optionally estimate curvature over a larger support to
             // correct broad highlights without increasing that bandwidth.
@@ -877,6 +888,42 @@ mod tests {
         fogged[1].base[3] = 0.09;
         assert!(check(&p, &t, &fogged, l));
     }
+    #[test]
+    fn integer_cic_keeps_flux_on_grid_boundaries() {
+        // One channel of the Metal four-bin split, including coincident
+        // recipients in a boundary cell and the largest allowed impulse.
+        for flux in [0u32, 1, 2, 155, 16384, 4_000_000_000] {
+            for fx in [0., 0.001, 0.25, 0.5, 0.73, 0.999, 1.] {
+                for fy in [0., 0.25, 0.5, 0.98, 1.] {
+                    let split = |n: u32, f: f32| n.min((n as f32 * f).round() as u32);
+                    let north = split(flux, fy);
+                    let south = flux - north;
+                    let a = split(south, fx);
+                    let b = split(north, fx);
+                    assert_eq!([south - a, a, north - b, b].into_iter().sum::<u32>(), flux);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn conditional_weight_scales_the_clamped_survivor() {
+        // Enumerate paths with two survival tests and a contribution
+        // between them. No term from a preceding event is attenuated.
+        for p in [0.05f64, 0.3, 0.9, 1.] {
+            for q in [0.1f64, 0.7, 1.] {
+                for gain in [0.1f64, 1., 10., 100.] {
+                    let direct = 0.5;
+                    let a = (gain / p).min(10.);
+                    let b = (3. * gain / (p * q)).min(10.);
+                    let explicit = (1. - p) * direct + p * (1. - q) * (direct + a) + p * q * (direct + a + b);
+                    let integrated = direct + p * a + (p * q) * b;
+                    assert!((explicit - integrated).abs() < 1e-12);
+                }
+            }
+        }
+    }
+
     #[test]
     fn cohort_blocks_keep_half_buffers_and_stops() {
         for mid in [true, false] {

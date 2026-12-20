@@ -4198,13 +4198,32 @@ kernel void caustic_emit(constant Params &P [[buffer(0)]], device uint *m [[buff
     // Sample the power mixture with a nonzero floor for dim fill lights.
     float sum = 0.f;
     for (uint j=0u;j<P.n_lights;j++) sum += lights[j].le.w;
-    float sel = to_unit(hash_u32(i^P.seed));
+    bool progressive=(m[21]&4u)!=0u;
     uint li=0u;
     float prob=0.f;
-    for (;li<P.n_lights;li++) {
-        prob=0.9f*lights[li].le.w/sum+0.1f/float(P.n_lights);
-        if (sel<prob || li+1u==P.n_lights) break;
-        sel-=prob;
+    if(progressive) {
+        // Each emitter receives a contiguous Sobol interval. Use the
+        // actual integer quota in its PDF, including the final remainder.
+        float cdf=0.f;
+        uint begin=0u;
+        for(;li<P.n_lights;li++) {
+            cdf+=.9f*lights[li].le.w/sum+.1f/float(P.n_lights);
+            uint end=li+1u==P.n_lights ? P.sample_count :
+                clamp(uint(round(cdf*float(P.sample_count))),begin+1u,
+                      P.sample_count-(P.n_lights-1u-li));
+            if(i<end) {
+                prob=float(end-begin)/float(P.sample_count);
+                break;
+            }
+            begin=end;
+        }
+    } else {
+        float sel = to_unit(hash_u32(i^P.seed));
+        for (;li<P.n_lights;li++) {
+            prob=0.9f*lights[li].le.w/sum+0.1f/float(P.n_lights);
+            if (sel<prob || li+1u==P.n_lights) break;
+            sel-=prob;
+        }
     }
     LightG l=lights[li];
     float3 o=l.a.xyz+(u.x-.5f)*l.a.w*l.b.xyz+(u.y-.5f)*l.b.w*l.c.xyz;
@@ -4280,10 +4299,34 @@ kernel void caustic_emit(constant Params &P [[buffer(0)]], device uint *m [[buff
                 atomic_store_explicit(a+31,1u,memory_order_relaxed);
                 return;
             }
-            for(uint j=0u;j<3u;j++) {
-                uint inc=uint(value[j]+0.5f);
-                uint was=atomic_fetch_add_explicit(a+at+j,inc,memory_order_relaxed);
-                if (was+inc<was) atomic_store_explicit(a+31,1u,memory_order_relaxed);
+            if(progressive) {
+                // Cloud-in-cell in the *receiver plane*. The four deposits
+                // sum to the same integer flux as one point hit. Clamp
+                // border recipients, never the photon's radiance.
+                uint w=m[27],h=m[28];
+                uint plane=at-4u*(uint(q.x)+uint(q.y)*w);
+                float2 center=clamp(q-.5f,float2(0.f),float2(w-1u,h-1u));
+                uint2 lo=uint2(center),hi=min(lo+1u,uint2(w-1u,h-1u));
+                float2 f=fract(center);
+                uint4 at4=plane+4u*(uint4(lo.x,hi.x,lo.x,hi.x)+w*uint4(lo.y,lo.y,hi.y,hi.y));
+                for(uint j=0u;j<3u;j++) {
+                    uint inc=uint(value[j]+.5f);
+                    uint north=min(inc,uint(round(float(inc)*f.y)));
+                    uint south=inc-north;
+                    uint left=min(south,uint(round(float(south)*f.x)));
+                    uint right=min(north,uint(round(float(north)*f.x)));
+                    uint4 parts=uint4(south-left,left,north-right,right);
+                    for(uint k=0u;k<4u;k++) {
+                        uint old=atomic_fetch_add_explicit(a+at4[k]+j,parts[k],memory_order_relaxed);
+                        if(old+parts[k]<old)atomic_store_explicit(a+31,1u,memory_order_relaxed);
+                    }
+                }
+            } else {
+                for(uint j=0u;j<3u;j++) {
+                    uint inc=uint(value[j]+0.5f);
+                    uint was=atomic_fetch_add_explicit(a+at+j,inc,memory_order_relaxed);
+                    if (was+inc<was) atomic_store_explicit(a+31,1u,memory_order_relaxed);
+                }
             }
             atomic_fetch_add_explicit(a+at+3,1u,memory_order_relaxed);
             atomic_fetch_add_explicit(a+30,1u,memory_order_relaxed);
@@ -4833,6 +4876,14 @@ inline uint studio_order(uint base,uint rank,uint seed,constant uint *T) {
     return result&15u;
 }
 
+// A continued path has the same virtual throughput, bounce budget and
+// clamp as the stochastic survivor. Marginalize only *after* the clamp.
+inline void studio_add(constant Params &P,thread float3 &L,float3 cc,int depth,float mass) {
+    float3 value=0.f;
+    add_clamped(P,value,cc,depth);
+    L+=mass*value;
+}
+
 kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl [[buffer(1)]],
     primitive_acceleration_structure accel [[buffer(2)]],device const TriG *tris [[buffer(3)]],
     device const TriV *triv [[buffer(4)]],device const MatG *mats [[buffer(5)]],
@@ -4902,7 +4953,7 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
     uint trans=0u,gloss=0u,diff=0u;
     float mis=0.f,min_pdf=FLT_MAX,carry=-1.f;
     bool aov_open=true, guided=false;
-    float correction=1.f;
+    float correction=1.f,mass=1.f;
     float3 prefix=0.f;
     float3 alb=1.f;
     intersector<triangle_data> it;
@@ -4928,14 +4979,14 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
                     (!hit || t<h.distance)) {
                     float lp=t*t/(max(1.e-10f,-dot(d,l.d.xyz))*l.a.w*l.b.w*float(P.n_lights));
                     float wt=mis>0.f?power_heuristic(mis,lp):1.f;
-                    add_clamped(P,L,tp*l.le.xyz*wt,int(b)-1);
+                    studio_add(P,L,tp*l.le.xyz*wt,int(b)-1,mass);
                     if(aov_open){result.alb.xyz=half3(alb*min(l.le.xyz,4.f));aov_open=false;}
                 }
             }
         }
         if (!hit) {
             float3 e=b==0u && P.camera_bg.w>0.f?P.camera_bg.xyz:env;
-            add_clamped(P,L,tp*e,int(b)-1);
+            studio_add(P,L,tp*e,int(b)-1,mass);
             if(aov_open)result.alb.xyz=half3(alb*min(e,4.f));
             break;
         }
@@ -5113,7 +5164,15 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
             float survive=min(sqrt(maxc(tp)),1.f);
             if(survive<=0.f)break;
             if(survive<1.f) {
-                if((P.group_count&1024u) && (P.guide_mode&0x20u) && glass && carry>=0.f) {
+                if((P.group_count&2048u) && glass && diff==0u) {
+                    // The only nonzero branch has probability survive.
+                    // Retain the original auxiliary guides on killed paths
+                    // and consume exactly the same Sobol dimension.
+                    if(aov_open) {
+                        if(next1(s)>=survive)aov_open=false;
+                    } else s.group++;
+                    mass*=survive;
+                }else if((P.group_count&1024u) && (P.guide_mode&0x20u) && glass && carry>=0.f) {
                     // Within the selected Fresnel interval the residual
                     // is uniform. The surviving part maps back onto [0,1).
                     // Advance the independent group as in the base path.
@@ -5146,7 +5205,7 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
                     float3 so=offset_ray(p,dot(ng,ld)>0.f?ng:-ng);
                     auto shadow=it.intersect(ray(so,ld,1.e-7f,sqrt(t2)*.9999f),accel);
                     if(shadow.type==intersection_type::none)
-                        add_clamped(P,L,tp*l.le.xyz*e.xyz*(power_heuristic(lp,e.w)/lp),int(b));
+                        studio_add(P,L,tp*l.le.xyz*e.xyz*(power_heuristic(lp,e.w)/lp),int(b),mass);
                 }
             }
         }

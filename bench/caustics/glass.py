@@ -247,10 +247,14 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
             elif f.startswith("dc"):
                 assert mode == "studio" and 64 <= int(f[2:]) < int(grid)
                 opts["NB_CAUSTICS_DIELECTRIC_CAP"] = int(f[2:])
+            elif f == "cond":
+                assert mode == "studio" and "g" not in flags and "i" not in flags
+                opts["NB_CAUSTICS_CONDITIONAL"] = 1
+            elif f == "cic":
+                assert mode == "cascade" and not any(k.startswith(("m", "v", "r", "an")) for k in flags)
+                opts["NB_CAUSTICS_PROGRESSIVE"] = 1
             elif f.startswith("an"):
-                assert mode == "cascade" and 10 <= int(f[2:]) <= 60
-                assert not any(k.startswith(("v", "m", "r")) for k in flags)
-                opts["NB_CAUSTICS_TANGENT"] = int(f[2:])
+                raise ValueError("Retired tensor film, see GLASS-HANG.md")
             elif f.startswith(("v", "m")):
                 assert mode == "cascade" and not any(k.startswith("r") for k in flags)
                 span, weight = map(int, f[1:].split("w"))
@@ -306,10 +310,12 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
         raise RuntimeError(f"missing allocation {log}")
     if ("NB_CAUSTICS_RECON" in opts or "NB_CAUSTICS_SPAN" in opts) and "caustic-reconstruction:" not in diag:
         raise RuntimeError(f"missing photon correction {log}")
+    if "cond" in flags and "caustic-conditional:" not in diag:
+        raise RuntimeError(f"missing conditional survival {log}")
+    if "NB_CAUSTICS_PROGRESSIVE" in opts and "caustic-progressive:" not in diag:
+        raise RuntimeError(f"missing progressive estimate {log}")
     if "NB_CAUSTICS_DIELECTRIC_CAP" in opts and "caustic-primary-budget:" not in diag:
         raise RuntimeError(f"missing primary budget {log}")
-    if "NB_CAUSTICS_TANGENT" in opts and "caustic-tensor:" not in diag:
-        raise RuntimeError(f"missing tensor estimator {log}")
     if "NB_CAUSTICS_LIMITED" in opts and "caustic-monotone:" not in diag:
         raise RuntimeError(f"missing limiter {log}")
     if "c" in flags and "caustic-curves:" not in diag:

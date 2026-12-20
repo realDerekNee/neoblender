@@ -2871,6 +2871,14 @@ fn render_attempt(
                     eprintln!("caustic-order: 16 samples across dispatches");
                 }
             }
+            if !mirror
+                && !directions
+                && params.pad_g[1] & 1024 == 0
+                && neoblender_ir::envvar::var("CAUSTICS_CONDITIONAL").as_deref() == Ok("1")
+            {
+                params.pad_g[1] |= 2048;
+                eprintln!("caustic-conditional: integrate glass survival");
+            }
             if !mirror && neoblender_ir::envvar::var("CAUSTICS_FINE").as_deref() == Ok("1") {
                 params.guide_mode |= 1;
             }

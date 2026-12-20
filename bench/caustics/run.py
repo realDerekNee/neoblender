@@ -41,6 +41,7 @@ class GpuRounds:
         self.started = None
         self.high = {}
         self.number = 0
+        self.idle_tick = False
 
     def release(self):
         self.lease.close()
@@ -78,6 +79,7 @@ class GpuRounds:
         remaining = max(1, int(295 - (t0 - self.started)))
         try:
             os.environ[key] = str(min(int(prior or "300"), remaining))
+            self.idle_tick = False
             result = quiet.main(args.copy())
         except BaseException:
             self.release()
@@ -88,7 +90,11 @@ class GpuRounds:
             else:
                 os.environ[key] = prior
         self.high[kind] = max(self.high.get(kind, 0), 1.3 * (time.monotonic() - t0))
-        if result or time.monotonic() - self.started >= 280:
+        # A dormant process accounting tick invalidates this sample.
+        # A fresh measurement can use the remainder of the same lease.
+        # Busy renderers, resets and all other errors release immediately.
+        retry_idle = result == 75 and self.idle_tick
+        if (result and not retry_idle) or time.monotonic() - self.started >= 280:
             self.release()
         return result
 

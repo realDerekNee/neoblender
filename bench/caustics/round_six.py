@@ -35,6 +35,9 @@ def trials(path):
                                              "Metal retry", "GPU path tracer unavailable")
         )
         meta = profile(r, diagnostics)
+        text = (j.parent / "render.log").read_text()
+        preflight = text.rsplit("clear / GPU queue + PID", 1)[0].splitlines()[-5:]
+        meta["cpu_overlap"] = int("R6 CPU overlap" in diagnostics or any("R6 CPU overlap" in s for s in preflight))
         exe = work / tag.split("-")[1] / "gpu_bench"
         assert Path(r["binary"]) == exe
         meta["binary_sha"] = sha(exe) if exe.exists() else r["sha256"]
@@ -44,6 +47,12 @@ def trials(path):
 
 def passing(q, cy):
     return [c for c in cy if all(q[k] >= c[k] for k in criteria)]
+
+
+def qualified_ms(control, cy):
+    # Count a faster camera renderer only if its own output reaches
+    # the chosen control on all five axes. Never count a cheaper miss.
+    return min(c["first_ms"] for c in cy if passing(c, [control]))
 
 
 def measurements():
@@ -65,15 +74,15 @@ def measurements():
         for entry, meta in trials(base / str(w) / scene):
             q = score(entry)
             ps.append(meta)
-            ok = passing(q, cy)
             for c in cy:
                 diff = {k: q[k] - c[k] for k in criteria}
                 failures = " ".join(k for k, v in diff.items() if v < 0)
-                ds.append(dict(scene=scene, w=w, tag=q["tag"], seed=q["seed"], spp=q["cap"],
+                ds.append(dict(scene=scene, w=w, tag=q["tag"], seed=q["seed"], spp=q["cap"], cpu_overlap=meta["cpu_overlap"],
                                cy_cap=c["cap"], target=int(c["cap"] == cap), first_ms=q["first_ms"],
                                cy_ms=c["first_ms"], **diff, misses=failures,
                                matched_x=c["first_ms"] / q["first_ms"] if not failures else "",
-                               fastest_x=min(v["first_ms"] for v in ok) / q["first_ms"] if ok and not failures else ""))
+                               qualified_ms=qualified_ms(c, cy),
+                               fastest_x=qualified_ms(c, cy) / q["first_ms"] if not failures else ""))
     csvfile(root / "quality.csv", qs)
     csvfile(root / "profile.csv", ps)
     csvfile(root / "comparisons.csv", ds)

@@ -1,6 +1,8 @@
 """R6 serial runner. Authoritative shared admission and timeout stay in run.GpuRounds."""
 
 import contextlib
+import hashlib
+from pathlib import Path
 import os
 import subprocess
 import sys
@@ -8,6 +10,50 @@ import time
 
 import glass
 import run
+
+
+# These exact builds assert Cpu, no denoiser, and mode still. Their
+# presence is recorded per trial, for screening only. Final timing runs
+# do not enable this exception, even if a file has the same name.
+CPU_DIAGNOSTICS = {
+    "trace_raw_cycles.py": "fcc462772bbf48ddf800557b9cce0a28a2f11eb4382982321288f3987d325cd4",
+    "raw_neo": "30871687022afea71dfbc404f2fc7d527903c34fb52cfb783099ec2015bf8364",
+    "cpu_film": "b90f26010130b0eece6d0922cdafa812f1db0ab65a7de99c6209404fd00de90e",
+    "cpu_schedule": "cc3fe9140a254d5ea8a999017841d9cfa7689836b09abe364c39d7fde7ab296d",
+}
+
+
+def diagnostic(pid, name):
+    if os.getenv("R6_QUALITY_ONLY") != "1":
+        return False
+    try:
+        if name == "Blender":
+            argv = subprocess.check_output(
+                ["ps", "-p", str(int(pid)), "-o", "command="], text=True, stderr=subprocess.DEVNULL,
+            ).split()
+            if "--python" not in argv:
+                return False
+            script = Path(argv[argv.index("--python") + 1])
+            if not script.is_absolute() and str(script) == "bench/core/trace_raw_cycles.py":
+                paths = subprocess.check_output(
+                    ["/usr/sbin/lsof", "-a", "-p", str(int(pid)), "-d", "cwd", "-Fn"],
+                    text=True, stderr=subprocess.DEVNULL,
+                ).splitlines()
+                dirs = [Path(line[1:]) for line in paths if line.startswith("n/")]
+                if len(dirs) != 1:
+                    return False
+                script = dirs[0] / script
+            return (script.is_absolute() and script.name == "trace_raw_cycles.py"
+                    and hashlib.sha256(script.read_bytes()).hexdigest() == CPU_DIAGNOSTICS[script.name])
+        if name not in {"cpu_schedule", "cpu_film", "raw_neo"}:
+            return False
+        path = Path(subprocess.check_output(
+            ["ps", "-p", str(int(pid)), "-o", "comm="], text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip())
+        return path.name == name and hashlib.sha256(path.read_bytes()).hexdigest() == CPU_DIAGNOSTICS[name]
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return False
 
 
 def stationary(pid):
@@ -47,12 +93,22 @@ def idle_filter(check=stationary):
                     if check(pid) == current:
                         allowed[pid] = current
         busy = []
+        tick = []
         for pid, name in original(child, counters):
-            if pid in allowed and name == "Blender" and check(pid) == allowed[pid]:
+            if pid not in allowed and diagnostic(pid, name):
+                print("R6 CPU overlap", pid, name, file=sys.stderr)
+                continue
+            current = check(pid) if pid in allowed and name == "Blender" else None
+            if current and current == allowed[pid]:
                 print("stationary Blender", pid, *allowed[pid], file=sys.stderr)
+            elif child is not None and current and current[:2] == allowed[pid][:2]:
+                tick.append((pid, name))
             else:
                 busy.append((pid, name))
-        return busy
+        if tick and not busy and run._worker is not None:
+            run._worker.idle_tick = True
+            print("discard stationary CPU tick, recheck before reuse", file=sys.stderr)
+        return busy + tick
 
     run.quiet.competing = contenders
     try:
