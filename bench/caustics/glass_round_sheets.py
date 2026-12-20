@@ -251,7 +251,7 @@ def main():
         if not r["ratio"]:
             continue
         comparison(r, frames)
-        if r["policy"] == "sharp":
+        if r["policy"] in ("sharp", "verified"):
             edge_chart(r, frames)
 
 

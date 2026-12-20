@@ -7,7 +7,13 @@ from tempfile import TemporaryDirectory
 
 from glass import allow_neo, strip_join
 from glass_round import criteria, profile
-from glass_summary import featured, scope, select
+from glass_summary import (
+    featured,
+    material_qualification,
+    scope,
+    select,
+    water_triplets,
+)
 from PIL import Image
 
 
@@ -51,6 +57,27 @@ class TestStrictSelection(unittest.TestCase):
         self.assertEqual(scope(pts, set(), edges, protect=False), {"p", "b", "d"})
         self.assertEqual(scope(pts, set(), edges, protect=False, sharp=True), {"d"})
         self.assertEqual(scope([dict(r, w="640") for r in pts], {"b", "d"}, edges), {"d"})
+
+    def test_drop_five_pass_speed_when_material_gate_fails(self):
+        raw = dict(result("a", 1), scene="water", w="640")
+        high = dict(raw, w="1920")
+        edges = {("a", "right9"): {"median_delta_width": "-0.1"}, ("a", "all"): {"median_delta_width": "0.1"}}
+        out = list(material_qualification([raw, high], set(), edges))
+        self.assertEqual([r["material_misses"] for r in out], ["dual_reference_11", "width_all"])
+        self.assertTrue(all(r["ratio_if_qualified"] == "" for r in out))
+        self.assertTrue(raw["ratio_if_qualified"])
+        self.assertTrue(next(material_qualification([raw], {"a"}, edges))["ratio_if_qualified"])
+
+    def test_one_missing_or_failed_additional_seed_excludes_a_triplet(self):
+        raw = dict(result("case-42-1", 1500), scene="water", w="1920", material_misses="")
+        a = dict(
+            raw, tag="case-171-1", role="diagnostic", ratio_if_qualified="", material_misses="diagnostic"
+        )
+        b = dict(a, tag="case-353-1")
+        self.assertEqual(list(water_triplets([raw, a])), [])
+        self.assertEqual(list(water_triplets([raw, a, b])), [raw])
+        self.assertEqual(list(water_triplets([raw, a, dict(b, misses="receiver")])), [])
+        self.assertEqual(list(water_triplets([raw, a, dict(b, material_misses="diagnostic width_all")])), [])
 
     def test_retired_limits_do_not_enter_the_queue(self):
         allow_neo("ring", 640, [3072], 171, True)

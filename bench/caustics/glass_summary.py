@@ -78,6 +78,17 @@ def scope(frames, good, edges, protect=True, sharp=False):
 def featured(rows):
     """Select the same headline in the four-way table and the paired crops."""
     for r in rows:
+        if (
+            r["scene"] == "water"
+            and r["w"] == "1920"
+            and any(
+                t["scene"] == "water" and t["w"] == "1920" and t["policy"] == "verified" and t["ratio"]
+                for t in rows
+            )
+        ):
+            if r["policy"] == "verified":
+                yield r
+            continue
         if r["w"] != "1920":
             if r["policy"] == "same-tier":
                 yield r
@@ -86,11 +97,52 @@ def featured(rows):
             yield r
 
 
+def material_qualification(checks, good, edges):
+    """A five-metric pass alone must never put a failed water frame in the speed column."""
+    for r in checks:
+        tag = r["tag"]
+        failed = []
+        if r["role"] not in ("previous", "registered"):
+            failed.append("control" if r["role"] == "original" else "diagnostic")
+        if "-r4map-" in tag:
+            failed.append("superseded")
+        if r["scene"] == "water":
+            if r["w"] == "640" and tag not in good:
+                failed.append("dual_reference_11")
+            elif r["w"] == "1920":
+                failed.extend(
+                    "width_" + g
+                    for g in ("right9", "all")
+                    if not float(edges[tag, g]["median_delta_width"]) <= 0
+                )
+        yield {
+            **r,
+            "material_misses": " ".join(failed),
+            "ratio_if_qualified": "" if failed else r["ratio_if_qualified"],
+        }
+
+
+def water_triplets(material):
+    """Extra cross-check. Never time a different seed in place of the registered first frame."""
+    by_tag = {(v["tag"], v["cycles_cap"]): v for v in material if v["scene"] == "water"}
+    for (tag, cap), v in by_tag.items():
+        if not (tag.endswith("-42-1") and v["role"] == "registered" and v["ratio_if_qualified"]):
+            continue
+        for seed in (171, 353):
+            alt = by_tag.get((tag.removesuffix("-42-1") + f"-{seed}-1", cap))
+            if alt is None or alt["misses"] or alt["material_misses"] != "diagnostic":
+                break
+        else:
+            yield v
+
+
 def collect():
     raw = read(root / "quality.csv")
-    matches = read(root / "matches.csv")
+    matches = read(root / "five.csv")
     good = native_water(raw)
     edges = {(r["tag"], r["group"]): r for r in read(root / "edge.csv") if r["side"] == "both"}
+    material = list(material_qualification(matches, good, edges))
+    csvfile(root / "matches.csv", material)
     output = []
     for hd in (False, True):
         for n in order:
@@ -105,7 +157,9 @@ def collect():
             assert old["tag"] == prior["tag"] and old["neo_ms"] == prior["first_ms"]
             original = next((r for r in frames if r["role"] == "original"), {})
             caps = [r["cap"] for r in frames if r["role"] == "cycles"]
-            for policy in ("old-tier", "same-tier", "protect", "matched", "sharp"):
+            for policy in ("old-tier", "same-tier", "protect", "matched", "sharp", "verified"):
+                if policy == "verified" and n != "water":
+                    continue
                 if (hd and policy in ("old-tier", "same-tier")) or (
                     policy == "sharp" and (n != "water" or not hd)
                 ):
@@ -114,7 +168,16 @@ def collect():
                     frames, good, edges, protect=policy in ("old-tier", "protect"), sharp=policy == "sharp"
                 )
                 target = None if policy not in ("old-tier", "same-tier") else int(old["highest_passed_cap"])
-                hit = select(checks, allowed, target)
+                panel = (
+                    checks
+                    if (hd and n == "water" and policy == "matched")
+                    else [r for r in material if here(r)]
+                )
+                if policy == "verified":
+                    panel = list(water_triplets(panel))
+                    if not hd:
+                        target = int(old["highest_passed_cap"])
+                hit = select(panel, allowed, target)
                 attempt = next(
                     (r for r in checks if hit and r["tag"] == hit["tag"] and r["cycles_cap"] == "8192"), {}
                 )

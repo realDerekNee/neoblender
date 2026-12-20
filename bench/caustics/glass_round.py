@@ -300,7 +300,7 @@ def run():
                     )
     csvfile(root / "quality.csv", trials)
     csvfile(root / "profile.csv", profiles)
-    csvfile(root / "matches.csv", checks)
+    csvfile(root / "five.csv", checks)
     csvfile(root / "edge.csv", edges)
     csvfile(root / "flanks.csv", flanks)
     csvfile(root / "windowed.csv", windows)

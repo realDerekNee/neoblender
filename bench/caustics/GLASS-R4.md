@@ -48,7 +48,7 @@ env NB_DEBUG=1 ../.nb-venv/bin/python3 bench/caustics/glass.py nb:whisky:640:stu
 
 ## 读数
 
-- quality.csv 记录所有通过完整性检查的帧。matches.csv 保留失败项。每一项比较以相同的独立固定参考计算 PSNR、SSIM、最强边缘十分位 PSNR、主体区域与反射或接收区 PSNR。五项均不低于该档 Cycles 才给倍数。同一目标若有更快的 Cycles 档也达到五项，取其中耗时最短者。
-- summary.csv 的 matched 选通过的最高实测上限，再选该档最快的合格帧。protect 还要求五项均不低于上轮 Neo。same-tier 固定上轮通过的 Cycles 档，old-tier 在此基础上还保留 protect 约束。水杯原分辨率还要通过双参考 11 项。sharp 要求 1080p 水杯右端与全段的宽度差同时不大于零。
+- quality.csv 记录所有通过完整性检查的帧。five.csv 是五项原始对照。matches.csv 另列控制组和水杯附加门槛，未过时清空合格倍数。time_only 只代表耗时比。每一项比较以相同的独立固定参考计算 PSNR、SSIM、最强边缘十分位 PSNR、主体区域与反射或接收区 PSNR。五项均不低于该档 Cycles 才给倍数。同一目标若有更快的 Cycles 档也达到五项，取其中耗时最短者。
+- summary.csv 的 matched 选通过的最高实测上限，再选该档最快的合格帧。protect 还要求五项均不低于上轮 Neo。same-tier 固定上轮通过的 Cycles 档，old-tier 在此基础上还保留 protect 约束。水杯原分辨率还要通过双参考 11 项。sharp 要求 1080p 水杯右端与全段的宽度差同时不大于零。verified 继续要求种子 42、171、353 全部通过各自分辨率的门槛，仍只用 42 计时。1080p 水杯主表有 verified 时优先用它，否则只用 sharp。matched 仅用作五项分数通过但未约束宽度时的诊断。
 - 水杯沿用 71 个位置、每处上下两条边。右端为 x=1249…1273、步长 3 的最后 9 个位置。分别按每条边相对峰顶和外侧基底的 10% 与 90% 求亚像素交点，先做逐边差再取中位数。另列中心位移、峰值、高分位绝对差、上下两侧、6 像素尺度梯度投影。flanks.csv 保留每一条边的宽度、半高位置变化、峰值与最大坡度比。不以单个宽度数字替代全图或视觉判断。
 - queue.csv 只摘本线新调度器的完整轮次，时间戳按秒显示，实际持有时长以共享工具的 held 字段为准。order.csv 对比同一二进制、同尺寸、同种子下开启或关闭排序的样本总数、逐像素差异与原始 AOV 文件。
