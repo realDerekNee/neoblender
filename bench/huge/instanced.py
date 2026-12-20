@@ -55,6 +55,7 @@ from export_cache import (
     patch_scene,
     placement_edits,
     vector_block,
+    volume_texture_frame,
 )
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "first_frame"))
@@ -381,6 +382,14 @@ def mesh_object(o, mesh):
         mat = o.material_slots[slot].material
         m = bind(mat, lo, hi, o)
         graph = m["node_graph"]
+        if "Generated" in graph.get("needs", ()) and any(
+            leaf[0] in (11, 12, 13) for leaf in graph["leaves"]
+        ):
+            # Do this after binding the material copy. Different mesh objects
+            # sharing one volume shader can have different texture spaces.
+            original = o.original.data
+            if isinstance(original, bpy.types.Mesh):
+                m["node_instance"][3:5] = volume_texture_frame(original)
         if (
             graph.get("original_coordinates")
             or mat.displacement_method != "BUMP"

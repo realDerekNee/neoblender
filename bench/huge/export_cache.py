@@ -15,6 +15,26 @@ from pathlib import Path
 import numpy as np
 
 
+def volume_texture_frame(mesh):
+    """Generated mapping of the source mesh, in its local coordinates.
+
+    A procedural volume is evaluated between the two boundary intersections.
+    Its texture space stays attached to the source, even when subdivision or
+    displacement changes the extents of the evaluated shell.
+    """
+    center = np.asarray(mesh.texspace_location, dtype=np.float32)
+    radius = np.asarray(mesh.texspace_size, dtype=np.float32)
+    if (
+        center.shape != (3,)
+        or radius.shape != (3,)
+        or not (np.isfinite(center).all() and np.isfinite(radius).all())
+    ):
+        raise ValueError("invalid volume texture space")
+    # The device maps a collapsed axis to the center of its texture.
+    scale = np.divide(0.5, radius, where=radius != 0, out=np.zeros_like(radius))
+    return [[*(center - radius).tolist(), 0.0], [*scale.tolist(), 0.0]]
+
+
 def _platform_digest():
     if sys.platform == "darwin":
         try:

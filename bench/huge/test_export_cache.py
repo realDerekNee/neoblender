@@ -222,3 +222,18 @@ class Updates(unittest.TestCase):
             export["args"]["edits"] = {"lens": 52}
             with self.assertRaises(ValueError):
                 require_original(base, export, {})
+
+
+class VolumeTextureTests(unittest.TestCase):
+    def test_generated_volume_frame_uses_authored_texture_space(self):
+        from export_cache import volume_texture_frame
+
+        mesh = SimpleNamespace(
+            texspace_location=(2, -1, 0), texspace_size=(4, 0, 0.125)
+        )
+        origin, scale = volume_texture_frame(mesh)
+        self.assertEqual(origin, [-2.0, -1.0, -0.125, 0.0])
+        self.assertEqual(scale, [0.125, 0.0, 4.0, 0.0])
+        mesh.texspace_size = (float("nan"), 1, 1)
+        with self.assertRaises(ValueError):
+            volume_texture_frame(mesh)
