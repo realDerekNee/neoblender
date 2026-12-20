@@ -712,6 +712,10 @@ impl<'a> PreparedMetalStill<'a> {
         {
             return Err("invalid path settings".into());
         }
+        // The general preview constructor floors the total at one. With
+        // explicit scene limits, zero is a real direct-light-only render.
+        // The kernel still evaluates emitter hits on the terminal ray.
+        self.ctx.max_bounce = self.opts.max_bounces;
         self.buffers.limits = Some(limits);
         self.buffers.camera_glossy.clear();
         for (i, mi) in self.ctx.mats.iter().enumerate() {
@@ -1182,6 +1186,14 @@ mod tests {
         assert!(lamp(Some(0)) < 5);
         assert!(lamp(Some(1)) > 30);
         assert_eq!(lamp(None), lamp(Some(1)));
+        let direct_only = PathTraceOptions { max_bounces: 0, ..opts.clone() };
+        let profile = AreaProfile { no_shadow: true, ..Default::default() };
+        let mut direct = PreparedMetalStill::new(&through, &ev, &direct_only, [0.; 2], 0., &[profile])
+            .unwrap()
+            .with_limits(limits, &Default::default())
+            .unwrap();
+        assert_eq!(direct.ctx.max_bounce, 0);
+        assert!(direct.render(2, opts.seed, false).unwrap().0.rgba[center + 1] < 5);
         // A finite but inactive lamp depth must not disable disk MIS.
         // Keep the seed fixed so this checks the actual proposal, not
         // just whether two noisy means happen to agree.
