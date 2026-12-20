@@ -4,6 +4,13 @@ def specialize(src):
     shader = (src/'metal_pt.metal').read_text()
     rust = (src/'metal_pt.rs').read_text()
     cpu = (src/'pathtracer.rs').read_text()
+    if 'struct Transport {' in shader and 'Transport::resolve(scene)' in cpu:
+        if not ('P.transport.direct' in shader and 'P.transport.indirect' in shader
+                and 'P.transport.caustics' in shader and 'P.transport.inv_blur' in shader
+                and 'transport: ctx.transport' in rust and 'transport: self.transport' in rust
+                and 'ctx.transport.glossy' in cpu and 'ctx.transport.caustics' in cpu):
+            raise ValueError('Incomplete scene transport mapping')
+        return 'native-r7'
     required = ['MAX_DIFFUSE = 4;', 'MAX_TRANSMISSION = 12;',
                 'MAX_TRANSPARENT = 8;', 'CLAMP_INDIRECT = 30.0f;', 'FILTER_GLOSSY = 1.0f;']
     if not all(x in shader for x in required) or 'FILTER_WIDTH: f32 = 3.0;' not in cpu:

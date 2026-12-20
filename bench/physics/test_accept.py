@@ -41,7 +41,7 @@ class Audit(unittest.TestCase):
         validate_transport('native-r6', ['physics', 'product'])
         with self.assertRaisesRegex(ValueError, 'R6'):
             validate_transport('native', ['product'])
-        self.assertEqual(specialize(Path('crates/neoblender-render/src')), 'native-r6')
+        self.assertEqual(specialize(Path('crates/neoblender-render/src')), 'native-r7')
 
     def test_convergence_and_resolution_controls(self):
         from convergence import high

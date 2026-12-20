@@ -24,7 +24,7 @@ def fixed_spatial(scores):
 
 
 def check(root, rec, high=None):
-    if rec['adapter']!='native-r6' or set(rec['profiles'])!={'physics','product'}:
+    if rec['adapter'] not in ('native-r6','native-r7') or set(rec['profiles'])!={'physics','product'}:
         raise ValueError('Need a native two-preset port, including the unclamped control.')
     report(root,rec)
     path = root/rec['binary']

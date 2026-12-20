@@ -29,6 +29,8 @@ for name, v in job['cases'].items():
     s.render.threads_mode = 'FIXED'
     s.render.threads = 5
     settings = dict(job['cycles'], samples=v['spp'], seed=v['seed'])
+    if job.get('profile') == 'product':
+        settings.update(v.get('cycles', {}))
     for key, value in settings.items():
         setattr(s.cycles, key, value)
     actual = {k:getattr(s.cycles,k) for k in settings}

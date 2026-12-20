@@ -1,4 +1,8 @@
 """Join the workspace FIFO and hold the shlock lease until the direct child exits."""
+import fcntl
+from contextlib import closing
+import tempfile
+import select
 import json
 import os
 from pathlib import Path
@@ -45,14 +49,37 @@ def run(args):
     tmp.write_text(json.dumps(dict(pid=pid, waiter=pid, cwd=os.getcwd(),
                                    cmd='physics/' + Path(args[0]).name, since=time.time())))
     tmp.replace(mine)
+    # The Studio guard uses a locked, populated PID inode. Publish the
+    # same way, but only when our FIFO ticket is first.
+    candidate = tempfile.NamedTemporaryFile(dir=queue, prefix='.lease-')
+    candidate.write(f'{pid}\n'.encode())
+    candidate.flush()
+    fcntl.flock(candidate, fcntl.LOCK_EX)
     held = None
     try:
         while True:
-            if first(queue, mine) and not lock.exists():
-                if subprocess.run(['shlock', '-f', lock, '-p', str(pid)]).returncode == 0:
-                    held = lock.stat()
-                    break
-            time.sleep(.2)
+            if not first(queue, mine):
+                time.sleep(.1)
+                continue
+            try:
+                os.link(candidate.name, lock)
+                held = os.fstat(candidate.fileno())
+                break
+            except FileExistsError:
+                # Match concurrent Studio jobs that reacquire within milliseconds.
+                if not hasattr(select, "kqueue"):
+                    time.sleep(.05)
+                    continue
+                try:
+                    with lock.open('rb') as current, closing(select.kqueue()) as events:
+                        ev = select.kevent(current.fileno(), filter=select.KQ_FILTER_VNODE,
+                            flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                            fflags=select.KQ_NOTE_DELETE | select.KQ_NOTE_RENAME)
+                        events.control([ev], 0, 0)
+                        if lock.exists() and os.path.samestat(os.fstat(current.fileno()), lock.stat()):
+                            events.control(None, 1, 1)
+                except FileNotFoundError:
+                    pass
         mine.unlink(missing_ok=True)
         if int(lock.read_text()) != pid:
             raise RuntimeError('GPU lease owner mismatch')
@@ -67,6 +94,7 @@ def run(args):
         mine.unlink(missing_ok=True)
         if held and lock.exists() and os.path.samestat(held, lock.stat()) and int(lock.read_text()) == pid:
             lock.unlink()
+        candidate.close()
 
 
 if __name__ == '__main__':

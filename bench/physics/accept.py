@@ -5,7 +5,7 @@ from pathlib import Path
 START = Path.cwd()
 from build import build as compile_probe, here, work
 from fixtures import build
-from profiles import (SEEDS, PAIRS, FLAGS, PORT60, PILOT, cases, paired_cases,
+from profiles import (settings, SEEDS, PAIRS, FLAGS, PORT60, PILOT, cases, paired_cases,
                       plan, needle_cases, dark_cases, validate_transport)
 from run import run
 from score import load, save, metrics, meanerr, nrmse, np, median_filter, point_sum
@@ -25,7 +25,7 @@ def cycles(profile, dest, blender, job=None):
         sp.run(cmd, check=True, stdout=log, stderr=sp.STDOUT)
     actual = json.loads((dest/'actual.json').read_text())
     for k,c in job['cases'].items():
-        expected = dict(job['cycles'], samples=c['spp'], seed=c['seed'])
+        expected = settings(job,c)
         if actual[k]['settings'] != expected or (dest/(k+'.f32')).stat().st_size != c['w']*c['h']*12:
             raise ValueError(f'Cycles mismatch for {k}')
 
@@ -146,8 +146,8 @@ def report(root, rec):
             if json.loads((ref/'plan.json').read_text()) != json.loads(json.dumps(job)):
                 raise ValueError(f'Cycles input mismatch for {key}')
             actual = json.loads((ref/'actual.json').read_text())
-            for k,c in paired.items():
-                if actual[k]['settings'] != dict(job['cycles'],samples=c['spp'],seed=c['seed']):
+            for k,c in job["cases"].items():
+                if actual[k]['settings'] != settings(job,c):
                     raise ValueError(f'Cycles preset mismatch for {k}')
                 images[k] = rgb(ref,k,c)
         core = metrics(folder,selected=set(build()['cases'])-{'cornell'},

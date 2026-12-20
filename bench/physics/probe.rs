@@ -11,6 +11,7 @@ where
 }
 fn setup(v: &Value) -> (Scene, EvaluatedFrame) {
     let mut scene = Scene::default();
+    scene.cycles = v.get("cycles").map(|value| from_value(value.clone()).unwrap());
     let cam = patch(Camera::default(), &v["camera"]);
     let mut frame = EvaluatedFrame {
         camera_pos: cam.position,
