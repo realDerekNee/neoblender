@@ -85,7 +85,7 @@ struct Params {
     float4 controls;  // RGB sum clamp direct / indirect, glossy blur, filter width ratio
     uint4 curves; // points per strand (0 disables), material, triangle count, point count
     float4 fast_gi; // AO bounces, AO distance, emitter selection mode, filter bank
-    uint4 transport; // transparent hit budget for scene-configured fused stills
+    uint4 still_budget; // transparent hit budget for scene-configured fused stills
 };
 
 // Frame pixel of buffer pixel `p`, and the frame size the camera spans (see Params).
@@ -3134,7 +3134,7 @@ struct PathState {
     // Distance from the last real scatter survives null/alpha intersections.
     float mis_pdf, min_ray_pdf, path_len, mis_distance, prim_depth, raster_depth;
     uint bounce, n_diff, n_gloss, n_trans, n_transp, n_vol, guard, skip_tri;
-    bool camera_ray, terminate_next, aov_open, glossy_ray;
+    bool camera_ray, terminate_next, aov_open, glossy_ray, diffuse_ray;
 };
 
 inline void path_init(thread PathState &st, float3 o, float3 d) {
@@ -3336,7 +3336,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
     if (st.guard >= 64) return false;
     st.guard += 1;
     constant Params &P = *c.P;
-    uint transparent_limit = P.limits.w && !NB_REF ? P.transport.x : P.transport.transparent;
+    uint transparent_limit = P.limits.w && !NB_REF ? P.still_budget.x : P.transport.transparent;
     float3 o = st.o, d = st.d;
     {
         uint incoming_skip = st.skip_tri;

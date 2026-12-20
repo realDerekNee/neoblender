@@ -490,7 +490,7 @@ struct Params {
     controls: [f32; 4],
     curves: [u32; 4],
     fast_gi: [f32; 4],
-    transport: [u32; 4],
+    still_budget: [u32; 4],
 }
 
 // Prefer a large polished refractor. The sphere is a proposal, never a
@@ -3997,7 +3997,7 @@ fn render_attempt(
         params.transport.glossy = b;
         params.transport.transmission = d;
         params.limits = [a, b, d, 1 + (lights.len() - source_count) as u32];
-        params.transport[0] = still.as_ref().and_then(|s| s.transparent_limit).unwrap_or(8);
+        params.still_budget[0] = still.as_ref().and_then(|s| s.transparent_limit).unwrap_or(8);
         let mode = match sampling.as_deref() {
             Ok("1") => 1.,
             Ok("uniform") => 2.,
@@ -6143,7 +6143,7 @@ impl GpuAnimSession {
             controls: [0.; 4],
             curves: [0; 4],
             fast_gi: [0.; 4],
-            transport: [0; 4],
+            still_budget: [0; 4],
         };
 
         let raster = self.raster_lighting.iter().any(|x| *x != 0.);
