@@ -21,3 +21,16 @@ NEOBLENDER_DAEMON=0 NEOBLENDER_BLENDER_MODE=oneshot TMPDIR=/Users/dereknee/Docum
 ```
 
 `Metal trace command 282 failed (2) [fused spp 46..47 rows 1000..1080]: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)`。监控器发现 Metal retry 后立即作废。保留 `glass/r9/controls/phone/core/0-r8scene/render.log` 及同名 `.retired`，`d9045c2d` 在脚本中禁止重交。
+
+## R10 另一次水杯错误，整组已停用
+
+2026-12-21 06:32:58–06:33:12 台北时间，FIFO PID 57315。此次运行用了集成基线 `1458ecdc802da8571b0c753793793767eefe1b62` 加本地实验 `g14a`。当时未提交候选。两份变更文件为 `metal_pt.rs` 和 `metal_pt.metal`，构建时差分 SHA-256 为 `ba0530aedbccdcfe25367af38f30a0fc95242028e22a63b6d1c7463c4f81da7e`，程序 SHA-256 为 `55944195ae8d9f602395a0cc59dda8ce292af4f993897eee850135171e1a3904`。
+
+[原始命令和全部渲染参数](water-request.json) · [日志](water-hang.log)。工作目录 `/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final`，输入 SHA-256 为 `d41c1861d425a860588904be64c2747256f4ee46b4751dd406aee42300e94e12`。下列是命令记录，禁止执行。
+
+```text
+SEED=42 NB_RENDER_CORE=1 NB_WAVEFRONT=1 NB_ADAPTIVE=0.005 NB_CAUSTICS_TRANSPORT=cascade NB_CAUSTICS_ADAPT=2 NB_CAUSTICS_FUSED=1 [其余参数见原始 JSON]
+target/g14a/gpu_bench still bench/caustics/water.nb 640 360 3072 3 target/paired/t01/water-42-3-ba/g14a
+```
+
+第 214 个命令 `[wf spp 1696..1712 lanes 55710 rows 0+88]` 报 `Caused GPU Hang Error`。程序退出 1，监控器返回 76。该组合采用先实验后基线的顺序，因此原版未运行。无配对结果，不外推到基线。已停用实验构建及此组高采样渲染，两侧均不再提交。仅记录故障。

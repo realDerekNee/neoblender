@@ -150,3 +150,7 @@
 Mac mini M4 Pro，队列 PID 57259。额外对照 `nine_defaults`，`r8scene`、`phone_dark.nb`、1920 × 1080、64 spp、种子 42、连续三次请求、`NB_RENDER_CORE=1`，无焦散开关。日志为 `Metal trace command 282 failed (2) [fused spp 46..47 rows 1000..1080]` 和 `Caused GPU Hang Error`。守卫检测到 Metal retry，13:17:11 停止，退出码 76，整组显式内核比较不计。原记录在 `glass/r9/controls/phone/core/0-r8scene/render.log`，有同名 `.retired` 标记。停用此组合，未追查或重新提交。四个不设 `NB_RENDER_CORE` 的默认对照先前已独立完成。
 
 [已核对的渲染提交、命令、二进制和输入指纹](r10-results/METAL-HANG.md) · [故障日志](r10-results/metal-hang.log)。
+
+## R10 集成版上的本地试验 · 水杯组合停用
+
+2026-12-21 台北时间 06:33，集成版 `1458ecdc` 加未提交的本地计权补丁，水杯 640×360、3072 spp、seed 42、3 次，波前命令 214 报 Metal Hang。基线尚未运行。停用该构建及该参数组，不复跑。[完整记录](r10-results/METAL-HANG.md) · [原始命令](r10-results/water-request.json) · [故障日志](r10-results/water-hang.log)。

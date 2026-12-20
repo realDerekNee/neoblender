@@ -1,0 +1,616 @@
+verified idle Studio worker 72020 (602, 53035, 26386, 196362, 44, 10487582333, 1144428099206791, 4)
+2026-12-20T14:32:59 lock 57315 gpu_bench NB_PHYSICS_REFERENCE 0
+hb: bvh               0.95 ms
+hb: mats+env          0.02 ms
+NB_SCENE_EFFECTIVE 0.0,10.0,1.0,12,4,4,12,0,8
+hb: lights+tables     0.07 ms
+hb: metal library 4.65 ms
+hb: metal init       48.26 ms
+nb: still AS refit generation 0
+hb: metal-nn init    2.88 ms (shader compile 0.39 ms, 13 pipelines)
+nb: Metal core=true source_query=true refittable=true lights=2 selection=0
+hb: upload            6.47 ms
+nb: glass sampling transmission=true wf=true survival=true confidence=true
+nb: trace preset=false fixed=false sort_hits=false materials=false
+nb: transport reference=false reciprocal=true unclamped=false filter_glossy=true
+hb: metal wf    shade_tg 1024 tris 5164 (transparent 0, trans true, vol false, steps 14, batch 9, adapt 0.025, cache_hit false)
+hb: adaptive after   96 spp:  52.2% of pixels still active
+nb: active 120213/230400 after 96
+hb: adaptive after  112 spp:  48.4% of pixels still active
+nb: active 111505/230400 after 112
+hb: adaptive after  128 spp:  45.8% of pixels still active
+nb: active 105606/230400 after 128
+hb: adaptive after  144 spp:  44.1% of pixels still active
+nb: active 101651/230400 after 144
+hb: adaptive after  160 spp:  42.7% of pixels still active
+nb: active 98286/230400 after 160
+hb: adaptive after  176 spp:  41.5% of pixels still active
+nb: active 95664/230400 after 176
+hb: adaptive after  192 spp:  40.6% of pixels still active
+nb: active 93463/230400 after 192
+hb: adaptive after  208 spp:  39.7% of pixels still active
+nb: active 91481/230400 after 208
+hb: adaptive after  224 spp:  38.9% of pixels still active
+nb: active 89693/230400 after 224
+hb: adaptive after  240 spp:  38.3% of pixels still active
+nb: active 88194/230400 after 240
+hb: adaptive after  256 spp:  37.8% of pixels still active
+nb: active 87013/230400 after 256
+hb: adaptive after  272 spp:  37.3% of pixels still active
+nb: active 85892/230400 after 272
+hb: adaptive after  288 spp:  36.8% of pixels still active
+nb: active 84819/230400 after 288
+hb: adaptive after  304 spp:  36.4% of pixels still active
+nb: active 83874/230400 after 304
+hb: adaptive after  320 spp:  36.0% of pixels still active
+nb: active 82967/230400 after 320
+hb: adaptive after  336 spp:  35.7% of pixels still active
+nb: active 82140/230400 after 336
+hb: adaptive after  352 spp:  35.3% of pixels still active
+nb: active 81338/230400 after 352
+hb: adaptive after  368 spp:  35.0% of pixels still active
+nb: active 80632/230400 after 368
+hb: adaptive after  384 spp:  34.7% of pixels still active
+nb: active 79995/230400 after 384
+hb: adaptive after  400 spp:  34.4% of pixels still active
+nb: active 79330/230400 after 400
+hb: adaptive after  416 spp:  34.2% of pixels still active
+nb: active 78733/230400 after 416
+hb: adaptive after  432 spp:  33.9% of pixels still active
+nb: active 78133/230400 after 432
+hb: adaptive after  448 spp:  33.6% of pixels still active
+nb: active 77527/230400 after 448
+hb: adaptive after  464 spp:  33.4% of pixels still active
+nb: active 76959/230400 after 464
+hb: adaptive after  480 spp:  33.2% of pixels still active
+nb: active 76475/230400 after 480
+hb: adaptive after  496 spp:  33.0% of pixels still active
+nb: active 75965/230400 after 496
+hb: adaptive after  512 spp:  32.8% of pixels still active
+nb: active 75487/230400 after 512
+hb: adaptive after  528 spp:  32.6% of pixels still active
+nb: active 75021/230400 after 528
+hb: adaptive after  544 spp:  32.4% of pixels still active
+nb: active 74582/230400 after 544
+hb: adaptive after  560 spp:  32.2% of pixels still active
+nb: active 74131/230400 after 560
+hb: adaptive after  576 spp:  32.0% of pixels still active
+nb: active 73652/230400 after 576
+hb: adaptive after  592 spp:  31.8% of pixels still active
+nb: active 73251/230400 after 592
+hb: adaptive after  608 spp:  31.6% of pixels still active
+nb: active 72885/230400 after 608
+hb: adaptive after  624 spp:  31.5% of pixels still active
+nb: active 72466/230400 after 624
+hb: adaptive after  640 spp:  31.3% of pixels still active
+nb: active 72072/230400 after 640
+hb: adaptive after  656 spp:  31.1% of pixels still active
+nb: active 71686/230400 after 656
+hb: adaptive after  672 spp:  30.9% of pixels still active
+nb: active 71287/230400 after 672
+hb: adaptive after  688 spp:  30.8% of pixels still active
+nb: active 70977/230400 after 688
+hb: adaptive after  704 spp:  30.6% of pixels still active
+nb: active 70588/230400 after 704
+hb: adaptive after  720 spp:  30.5% of pixels still active
+nb: active 70244/230400 after 720
+hb: adaptive after  736 spp:  30.3% of pixels still active
+nb: active 69852/230400 after 736
+hb: adaptive after  752 spp:  30.2% of pixels still active
+nb: active 69479/230400 after 752
+hb: adaptive after  768 spp:  30.0% of pixels still active
+nb: active 69135/230400 after 768
+hb: adaptive after  784 spp:  29.9% of pixels still active
+nb: active 68835/230400 after 784
+hb: adaptive after  800 spp:  29.7% of pixels still active
+nb: active 68539/230400 after 800
+hb: adaptive after  816 spp:  29.6% of pixels still active
+nb: active 68201/230400 after 816
+hb: adaptive after  832 spp:  29.5% of pixels still active
+nb: active 67896/230400 after 832
+hb: adaptive after  848 spp:  29.3% of pixels still active
+nb: active 67588/230400 after 848
+hb: adaptive after  864 spp:  29.2% of pixels still active
+nb: active 67292/230400 after 864
+hb: adaptive after  880 spp:  29.1% of pixels still active
+nb: active 66980/230400 after 880
+hb: adaptive after  896 spp:  29.0% of pixels still active
+nb: active 66717/230400 after 896
+hb: adaptive after  912 spp:  28.8% of pixels still active
+nb: active 66461/230400 after 912
+hb: adaptive after  928 spp:  28.7% of pixels still active
+nb: active 66181/230400 after 928
+hb: adaptive after  944 spp:  28.6% of pixels still active
+nb: active 65939/230400 after 944
+hb: adaptive after  960 spp:  28.5% of pixels still active
+nb: active 65672/230400 after 960
+hb: adaptive after  976 spp:  28.4% of pixels still active
+nb: active 65402/230400 after 976
+hb: adaptive after  992 spp:  28.3% of pixels still active
+nb: active 65177/230400 after 992
+hb: adaptive after 1008 spp:  28.2% of pixels still active
+nb: active 64967/230400 after 1008
+hb: adaptive after 1024 spp:  28.1% of pixels still active
+nb: active 64726/230400 after 1024
+hb: adaptive after 1040 spp:  28.0% of pixels still active
+nb: active 64504/230400 after 1040
+hb: adaptive after 1056 spp:  27.9% of pixels still active
+nb: active 64220/230400 after 1056
+hb: adaptive after 1072 spp:  27.8% of pixels still active
+nb: active 63953/230400 after 1072
+hb: adaptive after 1088 spp:  27.6% of pixels still active
+nb: active 63698/230400 after 1088
+hb: adaptive after 1104 spp:  27.5% of pixels still active
+nb: active 63469/230400 after 1104
+hb: adaptive after 1120 spp:  27.4% of pixels still active
+nb: active 63237/230400 after 1120
+hb: adaptive after 1136 spp:  27.3% of pixels still active
+nb: active 62986/230400 after 1136
+hb: adaptive after 1152 spp:  27.2% of pixels still active
+nb: active 62709/230400 after 1152
+hb: adaptive after 1168 spp:  27.1% of pixels still active
+nb: active 62447/230400 after 1168
+hb: adaptive after 1184 spp:  27.0% of pixels still active
+nb: active 62233/230400 after 1184
+hb: adaptive after 1200 spp:  26.9% of pixels still active
+nb: active 62013/230400 after 1200
+hb: adaptive after 1216 spp:  26.8% of pixels still active
+nb: active 61757/230400 after 1216
+hb: adaptive after 1232 spp:  26.7% of pixels still active
+nb: active 61521/230400 after 1232
+hb: adaptive after 1248 spp:  26.6% of pixels still active
+nb: active 61315/230400 after 1248
+hb: adaptive after 1264 spp:  26.5% of pixels still active
+nb: active 61076/230400 after 1264
+hb: adaptive after 1280 spp:  26.4% of pixels still active
+nb: active 60796/230400 after 1280
+hb: adaptive after 1296 spp:  26.3% of pixels still active
+nb: active 60572/230400 after 1296
+hb: adaptive after 1312 spp:  26.2% of pixels still active
+nb: active 60347/230400 after 1312
+hb: adaptive after 1328 spp:  26.1% of pixels still active
+nb: active 60129/230400 after 1328
+hb: adaptive after 1344 spp:  26.0% of pixels still active
+nb: active 59922/230400 after 1344
+hb: adaptive after 1360 spp:  25.9% of pixels still active
+nb: active 59727/230400 after 1360
+hb: adaptive after 1376 spp:  25.8% of pixels still active
+nb: active 59513/230400 after 1376
+hb: adaptive after 1392 spp:  25.7% of pixels still active
+nb: active 59296/230400 after 1392
+hb: adaptive after 1408 spp:  25.7% of pixels still active
+nb: active 59102/230400 after 1408
+hb: adaptive after 1424 spp:  25.6% of pixels still active
+nb: active 58900/230400 after 1424
+hb: adaptive after 1440 spp:  25.5% of pixels still active
+nb: active 58748/230400 after 1440
+hb: adaptive after 1456 spp:  25.4% of pixels still active
+nb: active 58552/230400 after 1456
+hb: adaptive after 1472 spp:  25.3% of pixels still active
+nb: active 58330/230400 after 1472
+hb: adaptive after 1488 spp:  25.2% of pixels still active
+nb: active 58165/230400 after 1488
+hb: adaptive after 1504 spp:  25.2% of pixels still active
+nb: active 57971/230400 after 1504
+hb: adaptive after 1520 spp:  25.1% of pixels still active
+nb: active 57814/230400 after 1520
+hb: adaptive after 1536 spp:  25.0% of pixels still active
+nb: active 57616/230400 after 1536
+hb: adaptive after 1552 spp:  24.9% of pixels still active
+nb: active 57428/230400 after 1552
+hb: adaptive after 1568 spp:  24.8% of pixels still active
+nb: active 57235/230400 after 1568
+hb: adaptive after 1584 spp:  24.8% of pixels still active
+nb: active 57101/230400 after 1584
+hb: adaptive after 1600 spp:  24.7% of pixels still active
+nb: active 56842/230400 after 1600
+hb: adaptive after 1616 spp:  24.6% of pixels still active
+nb: active 56601/230400 after 1616
+hb: adaptive after 1632 spp:  24.5% of pixels still active
+nb: active 56447/230400 after 1632
+hb: adaptive after 1648 spp:  24.4% of pixels still active
+nb: active 56288/230400 after 1648
+hb: adaptive after 1664 spp:  24.3% of pixels still active
+nb: active 56100/230400 after 1664
+hb: adaptive after 1680 spp:  24.2% of pixels still active
+nb: active 55872/230400 after 1680
+hb: adaptive after 1696 spp:  24.2% of pixels still active
+nb: active 55710/230400 after 1696
+hb: adaptive after 1712 spp:  24.1% of pixels still active
+nb: active 55548/230400 after 1712
+hb: adaptive after 1728 spp:  24.0% of pixels still active
+nb: active 55380/230400 after 1728
+hb: adaptive after 1744 spp:  24.0% of pixels still active
+nb: active 55241/230400 after 1744
+hb: adaptive after 1760 spp:  23.9% of pixels still active
+nb: active 55064/230400 after 1760
+hb: adaptive after 1776 spp:  23.8% of pixels still active
+nb: active 54889/230400 after 1776
+hb: adaptive after 1792 spp:  23.8% of pixels still active
+nb: active 54738/230400 after 1792
+hb: adaptive after 1808 spp:  23.7% of pixels still active
+nb: active 54544/230400 after 1808
+hb: adaptive after 1824 spp:  23.6% of pixels still active
+nb: active 54377/230400 after 1824
+hb: adaptive after 1840 spp:  23.5% of pixels still active
+nb: active 54238/230400 after 1840
+hb: adaptive after 1856 spp:  23.5% of pixels still active
+nb: active 54096/230400 after 1856
+hb: adaptive after 1872 spp:  23.4% of pixels still active
+nb: active 53970/230400 after 1872
+hb: adaptive after 1888 spp:  23.3% of pixels still active
+nb: active 53796/230400 after 1888
+hb: adaptive after 1904 spp:  23.3% of pixels still active
+nb: active 53659/230400 after 1904
+hb: adaptive after 1920 spp:  23.2% of pixels still active
+nb: active 53487/230400 after 1920
+hb: adaptive after 1936 spp:  23.2% of pixels still active
+nb: active 53386/230400 after 1936
+hb: adaptive after 1952 spp:  23.1% of pixels still active
+nb: active 53279/230400 after 1952
+hb: adaptive after 1968 spp:  23.0% of pixels still active
+nb: active 53087/230400 after 1968
+hb: adaptive after 1984 spp:  23.0% of pixels still active
+nb: active 52914/230400 after 1984
+hb: adaptive after 2000 spp:  22.9% of pixels still active
+nb: active 52728/230400 after 2000
+hb: adaptive after 2016 spp:  22.8% of pixels still active
+nb: active 52578/230400 after 2016
+hb: adaptive after 2032 spp:  22.8% of pixels still active
+nb: active 52458/230400 after 2032
+hb: adaptive after 2048 spp:  22.7% of pixels still active
+nb: active 52347/230400 after 2048
+hb: adaptive after 2064 spp:  22.7% of pixels still active
+nb: active 52217/230400 after 2064
+hb: adaptive after 2080 spp:  22.6% of pixels still active
+nb: active 52063/230400 after 2080
+hb: adaptive after 2096 spp:  22.5% of pixels still active
+nb: active 51945/230400 after 2096
+hb: adaptive after 2112 spp:  22.5% of pixels still active
+nb: active 51802/230400 after 2112
+hb: adaptive after 2128 spp:  22.4% of pixels still active
+nb: active 51710/230400 after 2128
+hb: adaptive after 2144 spp:  22.4% of pixels still active
+nb: active 51582/230400 after 2144
+hb: adaptive after 2160 spp:  22.3% of pixels still active
+nb: active 51480/230400 after 2160
+hb: adaptive after 2176 spp:  22.3% of pixels still active
+nb: active 51369/230400 after 2176
+hb: adaptive after 2192 spp:  22.2% of pixels still active
+nb: active 51257/230400 after 2192
+hb: adaptive after 2208 spp:  22.2% of pixels still active
+nb: active 51120/230400 after 2208
+hb: adaptive after 2224 spp:  22.1% of pixels still active
+nb: active 50999/230400 after 2224
+hb: adaptive after 2240 spp:  22.1% of pixels still active
+nb: active 50889/230400 after 2240
+hb: adaptive after 2256 spp:  22.0% of pixels still active
+nb: active 50800/230400 after 2256
+hb: adaptive after 2272 spp:  22.0% of pixels still active
+nb: active 50661/230400 after 2272
+hb: adaptive after 2288 spp:  21.9% of pixels still active
+nb: active 50548/230400 after 2288
+hb: adaptive after 2304 spp:  21.9% of pixels still active
+nb: active 50465/230400 after 2304
+hb: adaptive after 2320 spp:  21.9% of pixels still active
+nb: active 50358/230400 after 2320
+hb: adaptive after 2336 spp:  21.8% of pixels still active
+nb: active 50256/230400 after 2336
+hb: adaptive after 2352 spp:  21.8% of pixels still active
+nb: active 50161/230400 after 2352
+hb: adaptive after 2368 spp:  21.7% of pixels still active
+nb: active 49960/230400 after 2368
+hb: adaptive after 2384 spp:  21.6% of pixels still active
+nb: active 49833/230400 after 2384
+hb: adaptive after 2400 spp:  21.6% of pixels still active
+nb: active 49669/230400 after 2400
+hb: adaptive after 2416 spp:  21.5% of pixels still active
+nb: active 49578/230400 after 2416
+hb: adaptive after 2432 spp:  21.5% of pixels still active
+nb: active 49458/230400 after 2432
+hb: adaptive after 2448 spp:  21.4% of pixels still active
+nb: active 49331/230400 after 2448
+hb: adaptive after 2464 spp:  21.4% of pixels still active
+nb: active 49214/230400 after 2464
+hb: adaptive after 2480 spp:  21.3% of pixels still active
+nb: active 49109/230400 after 2480
+hb: adaptive after 2496 spp:  21.2% of pixels still active
+nb: active 48960/230400 after 2496
+hb: adaptive after 2512 spp:  21.2% of pixels still active
+nb: active 48863/230400 after 2512
+hb: adaptive after 2528 spp:  21.2% of pixels still active
+nb: active 48756/230400 after 2528
+hb: adaptive after 2544 spp:  21.1% of pixels still active
+nb: active 48660/230400 after 2544
+hb: adaptive after 2560 spp:  21.0% of pixels still active
+nb: active 48491/230400 after 2560
+hb: adaptive after 2576 spp:  21.0% of pixels still active
+nb: active 48366/230400 after 2576
+hb: adaptive after 2592 spp:  20.9% of pixels still active
+nb: active 48266/230400 after 2592
+hb: adaptive after 2608 spp:  20.9% of pixels still active
+nb: active 48158/230400 after 2608
+hb: adaptive after 2624 spp:  20.9% of pixels still active
+nb: active 48050/230400 after 2624
+hb: adaptive after 2640 spp:  20.8% of pixels still active
+nb: active 47972/230400 after 2640
+hb: adaptive after 2656 spp:  20.8% of pixels still active
+nb: active 47883/230400 after 2656
+hb: adaptive after 2672 spp:  20.7% of pixels still active
+nb: active 47776/230400 after 2672
+hb: adaptive after 2688 spp:  20.7% of pixels still active
+nb: active 47696/230400 after 2688
+hb: adaptive after 2704 spp:  20.7% of pixels still active
+nb: active 47587/230400 after 2704
+hb: adaptive after 2720 spp:  20.6% of pixels still active
+nb: active 47495/230400 after 2720
+hb: adaptive after 2736 spp:  20.6% of pixels still active
+nb: active 47398/230400 after 2736
+hb: adaptive after 2752 spp:  20.5% of pixels still active
+nb: active 47311/230400 after 2752
+hb: adaptive after 2768 spp:  20.5% of pixels still active
+nb: active 47205/230400 after 2768
+hb: adaptive after 2784 spp:  20.5% of pixels still active
+nb: active 47129/230400 after 2784
+hb: adaptive after 2800 spp:  20.4% of pixels still active
+nb: active 47046/230400 after 2800
+hb: adaptive after 2816 spp:  20.4% of pixels still active
+nb: active 46930/230400 after 2816
+hb: adaptive after 2832 spp:  20.3% of pixels still active
+nb: active 46825/230400 after 2832
+hb: adaptive after 2848 spp:  20.3% of pixels still active
+nb: active 46750/230400 after 2848
+hb: adaptive after 2864 spp:  20.3% of pixels still active
+nb: active 46702/230400 after 2864
+hb: adaptive after 2880 spp:  20.2% of pixels still active
+nb: active 46614/230400 after 2880
+hb: adaptive after 2896 spp:  20.2% of pixels still active
+nb: active 46540/230400 after 2896
+hb: adaptive after 2912 spp:  20.1% of pixels still active
+nb: active 46417/230400 after 2912
+hb: adaptive after 2928 spp:  20.1% of pixels still active
+nb: active 46302/230400 after 2928
+hb: adaptive after 2944 spp:  20.0% of pixels still active
+nb: active 46158/230400 after 2944
+hb: adaptive after 2960 spp:  20.0% of pixels still active
+nb: active 46074/230400 after 2960
+hb: adaptive after 2976 spp:  19.9% of pixels still active
+nb: active 45953/230400 after 2976
+hb: adaptive after 2992 spp:  19.9% of pixels still active
+nb: active 45849/230400 after 2992
+hb: adaptive after 3008 spp:  19.9% of pixels still active
+nb: active 45743/230400 after 3008
+hb: adaptive after 3024 spp:  19.8% of pixels still active
+nb: active 45674/230400 after 3024
+hb: adaptive after 3040 spp:  19.8% of pixels still active
+nb: active 45575/230400 after 3040
+hb: adaptive after 3056 spp:  19.8% of pixels still active
+nb: active 45526/230400 after 3056
+nb: commands n=384 p50=22.8189 p99=49.8551 max=54.5925 span=54.5925 ms
+nb: guide commands=8 pixel_cap=32768 max_ms=2.0142
+hb: gpu guide       8.78 ms (auxiliary, included in kernel total)
+hb: gpu AS build    2.01 ms
+hb: gpu kernel   6629.53 ms (392 command buffers, 9 spp each)
+hb: gpu render     8124.14 ms
+hb: readback          1.08 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: haze+sun          0.00 ms
+hb: bvh               0.65 ms
+hb: mats+env          0.01 ms
+hb: lights+tables     0.01 ms
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=true refittable=true lights=2 selection=0
+hb: upload            0.13 ms
+nb: glass sampling transmission=true wf=true survival=true confidence=true
+nb: trace preset=false fixed=false sort_hits=false materials=false
+nb: transport reference=false reciprocal=true unclamped=false filter_glossy=true
+hb: metal wf    shade_tg 1024 tris 5164 (transparent 0, trans true, vol false, steps 14, batch 9, adapt 0.025, cache_hit true)
+hb: adaptive after   96 spp:  52.2% of pixels still active
+nb: active 120213/230400 after 96
+hb: adaptive after  112 spp:  48.4% of pixels still active
+nb: active 111505/230400 after 112
+hb: adaptive after  128 spp:  45.8% of pixels still active
+nb: active 105606/230400 after 128
+hb: adaptive after  144 spp:  44.1% of pixels still active
+nb: active 101651/230400 after 144
+hb: adaptive after  160 spp:  42.7% of pixels still active
+nb: active 98286/230400 after 160
+hb: adaptive after  176 spp:  41.5% of pixels still active
+nb: active 95664/230400 after 176
+hb: adaptive after  192 spp:  40.6% of pixels still active
+nb: active 93463/230400 after 192
+hb: adaptive after  208 spp:  39.7% of pixels still active
+nb: active 91481/230400 after 208
+hb: adaptive after  224 spp:  38.9% of pixels still active
+nb: active 89693/230400 after 224
+hb: adaptive after  240 spp:  38.3% of pixels still active
+nb: active 88194/230400 after 240
+hb: adaptive after  256 spp:  37.8% of pixels still active
+nb: active 87013/230400 after 256
+hb: adaptive after  272 spp:  37.3% of pixels still active
+nb: active 85892/230400 after 272
+hb: adaptive after  288 spp:  36.8% of pixels still active
+nb: active 84819/230400 after 288
+hb: adaptive after  304 spp:  36.4% of pixels still active
+nb: active 83874/230400 after 304
+hb: adaptive after  320 spp:  36.0% of pixels still active
+nb: active 82967/230400 after 320
+hb: adaptive after  336 spp:  35.7% of pixels still active
+nb: active 82140/230400 after 336
+hb: adaptive after  352 spp:  35.3% of pixels still active
+nb: active 81338/230400 after 352
+hb: adaptive after  368 spp:  35.0% of pixels still active
+nb: active 80632/230400 after 368
+hb: adaptive after  384 spp:  34.7% of pixels still active
+nb: active 79995/230400 after 384
+hb: adaptive after  400 spp:  34.4% of pixels still active
+nb: active 79330/230400 after 400
+hb: adaptive after  416 spp:  34.2% of pixels still active
+nb: active 78733/230400 after 416
+hb: adaptive after  432 spp:  33.9% of pixels still active
+nb: active 78133/230400 after 432
+hb: adaptive after  448 spp:  33.6% of pixels still active
+nb: active 77527/230400 after 448
+hb: adaptive after  464 spp:  33.4% of pixels still active
+nb: active 76959/230400 after 464
+hb: adaptive after  480 spp:  33.2% of pixels still active
+nb: active 76475/230400 after 480
+hb: adaptive after  496 spp:  33.0% of pixels still active
+nb: active 75965/230400 after 496
+hb: adaptive after  512 spp:  32.8% of pixels still active
+nb: active 75487/230400 after 512
+hb: adaptive after  528 spp:  32.6% of pixels still active
+nb: active 75021/230400 after 528
+hb: adaptive after  544 spp:  32.4% of pixels still active
+nb: active 74582/230400 after 544
+hb: adaptive after  560 spp:  32.2% of pixels still active
+nb: active 74131/230400 after 560
+hb: adaptive after  576 spp:  32.0% of pixels still active
+nb: active 73652/230400 after 576
+hb: adaptive after  592 spp:  31.8% of pixels still active
+nb: active 73251/230400 after 592
+hb: adaptive after  608 spp:  31.6% of pixels still active
+nb: active 72885/230400 after 608
+hb: adaptive after  624 spp:  31.5% of pixels still active
+nb: active 72466/230400 after 624
+hb: adaptive after  640 spp:  31.3% of pixels still active
+nb: active 72072/230400 after 640
+hb: adaptive after  656 spp:  31.1% of pixels still active
+nb: active 71686/230400 after 656
+hb: adaptive after  672 spp:  30.9% of pixels still active
+nb: active 71287/230400 after 672
+hb: adaptive after  688 spp:  30.8% of pixels still active
+nb: active 70977/230400 after 688
+hb: adaptive after  704 spp:  30.6% of pixels still active
+nb: active 70588/230400 after 704
+hb: adaptive after  720 spp:  30.5% of pixels still active
+nb: active 70244/230400 after 720
+hb: adaptive after  736 spp:  30.3% of pixels still active
+nb: active 69852/230400 after 736
+hb: adaptive after  752 spp:  30.2% of pixels still active
+nb: active 69479/230400 after 752
+hb: adaptive after  768 spp:  30.0% of pixels still active
+nb: active 69135/230400 after 768
+hb: adaptive after  784 spp:  29.9% of pixels still active
+nb: active 68835/230400 after 784
+hb: adaptive after  800 spp:  29.7% of pixels still active
+nb: active 68539/230400 after 800
+hb: adaptive after  816 spp:  29.6% of pixels still active
+nb: active 68201/230400 after 816
+hb: adaptive after  832 spp:  29.5% of pixels still active
+nb: active 67896/230400 after 832
+hb: adaptive after  848 spp:  29.3% of pixels still active
+nb: active 67588/230400 after 848
+hb: adaptive after  864 spp:  29.2% of pixels still active
+nb: active 67292/230400 after 864
+hb: adaptive after  880 spp:  29.1% of pixels still active
+nb: active 66980/230400 after 880
+hb: adaptive after  896 spp:  29.0% of pixels still active
+nb: active 66717/230400 after 896
+hb: adaptive after  912 spp:  28.8% of pixels still active
+nb: active 66461/230400 after 912
+hb: adaptive after  928 spp:  28.7% of pixels still active
+nb: active 66181/230400 after 928
+hb: adaptive after  944 spp:  28.6% of pixels still active
+nb: active 65939/230400 after 944
+hb: adaptive after  960 spp:  28.5% of pixels still active
+nb: active 65672/230400 after 960
+hb: adaptive after  976 spp:  28.4% of pixels still active
+nb: active 65402/230400 after 976
+hb: adaptive after  992 spp:  28.3% of pixels still active
+nb: active 65177/230400 after 992
+hb: adaptive after 1008 spp:  28.2% of pixels still active
+nb: active 64967/230400 after 1008
+hb: adaptive after 1024 spp:  28.1% of pixels still active
+nb: active 64726/230400 after 1024
+hb: adaptive after 1040 spp:  28.0% of pixels still active
+nb: active 64504/230400 after 1040
+hb: adaptive after 1056 spp:  27.9% of pixels still active
+nb: active 64220/230400 after 1056
+hb: adaptive after 1072 spp:  27.8% of pixels still active
+nb: active 63953/230400 after 1072
+hb: adaptive after 1088 spp:  27.6% of pixels still active
+nb: active 63698/230400 after 1088
+hb: adaptive after 1104 spp:  27.5% of pixels still active
+nb: active 63469/230400 after 1104
+hb: adaptive after 1120 spp:  27.4% of pixels still active
+nb: active 63237/230400 after 1120
+hb: adaptive after 1136 spp:  27.3% of pixels still active
+nb: active 62986/230400 after 1136
+hb: adaptive after 1152 spp:  27.2% of pixels still active
+nb: active 62709/230400 after 1152
+hb: adaptive after 1168 spp:  27.1% of pixels still active
+nb: active 62447/230400 after 1168
+hb: adaptive after 1184 spp:  27.0% of pixels still active
+nb: active 62233/230400 after 1184
+hb: adaptive after 1200 spp:  26.9% of pixels still active
+nb: active 62013/230400 after 1200
+hb: adaptive after 1216 spp:  26.8% of pixels still active
+nb: active 61757/230400 after 1216
+hb: adaptive after 1232 spp:  26.7% of pixels still active
+nb: active 61521/230400 after 1232
+hb: adaptive after 1248 spp:  26.6% of pixels still active
+nb: active 61315/230400 after 1248
+hb: adaptive after 1264 spp:  26.5% of pixels still active
+nb: active 61076/230400 after 1264
+hb: adaptive after 1280 spp:  26.4% of pixels still active
+nb: active 60796/230400 after 1280
+hb: adaptive after 1296 spp:  26.3% of pixels still active
+nb: active 60572/230400 after 1296
+hb: adaptive after 1312 spp:  26.2% of pixels still active
+nb: active 60347/230400 after 1312
+hb: adaptive after 1328 spp:  26.1% of pixels still active
+nb: active 60129/230400 after 1328
+hb: adaptive after 1344 spp:  26.0% of pixels still active
+nb: active 59922/230400 after 1344
+hb: adaptive after 1360 spp:  25.9% of pixels still active
+nb: active 59727/230400 after 1360
+hb: adaptive after 1376 spp:  25.8% of pixels still active
+nb: active 59513/230400 after 1376
+hb: adaptive after 1392 spp:  25.7% of pixels still active
+nb: active 59296/230400 after 1392
+hb: adaptive after 1408 spp:  25.7% of pixels still active
+nb: active 59102/230400 after 1408
+hb: adaptive after 1424 spp:  25.6% of pixels still active
+nb: active 58900/230400 after 1424
+hb: adaptive after 1440 spp:  25.5% of pixels still active
+nb: active 58748/230400 after 1440
+hb: adaptive after 1456 spp:  25.4% of pixels still active
+nb: active 58552/230400 after 1456
+hb: adaptive after 1472 spp:  25.3% of pixels still active
+nb: active 58330/230400 after 1472
+hb: adaptive after 1488 spp:  25.2% of pixels still active
+nb: active 58165/230400 after 1488
+hb: adaptive after 1504 spp:  25.2% of pixels still active
+nb: active 57971/230400 after 1504
+hb: adaptive after 1520 spp:  25.1% of pixels still active
+nb: active 57814/230400 after 1520
+hb: adaptive after 1536 spp:  25.0% of pixels still active
+nb: active 57616/230400 after 1536
+hb: adaptive after 1552 spp:  24.9% of pixels still active
+nb: active 57428/230400 after 1552
+hb: adaptive after 1568 spp:  24.8% of pixels still active
+nb: active 57235/230400 after 1568
+hb: adaptive after 1584 spp:  24.8% of pixels still active
+nb: active 57101/230400 after 1584
+hb: adaptive after 1600 spp:  24.7% of pixels still active
+nb: active 56842/230400 after 1600
+hb: adaptive after 1616 spp:  24.6% of pixels still active
+nb: active 56601/230400 after 1616
+hb: adaptive after 1632 spp:  24.5% of pixels still active
+nb: active 56447/230400 after 1632
+hb: adaptive after 1648 spp:  24.4% of pixels still active
+nb: active 56288/230400 after 1648
+hb: adaptive after 1664 spp:  24.3% of pixels still active
+nb: active 56100/230400 after 1664
+hb: adaptive after 1680 spp:  24.2% of pixels still active
+nb: active 55872/230400 after 1680
+hb: adaptive after 1696 spp:  24.2% of pixels still active
+nb: active 55710/230400 after 1696
+hb: adaptive after 1712 spp:  24.2% of pixels still active
+nb: active 55710/230400 after 1712
+nb: Metal failure trace command 214, host seconds kernel [1144440.994381,1144440.994418] gpu [1144440.994449,1144441.022471]
+GPU benchmark failed before CPU fallback (Metal trace command 214 failed (2) [wf spp 1696..1712 lanes 55710 rows 0+88]: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang))
+2026-12-20T14:33:12 end 57315 1
+DISCARD set() Metal command buffer error
+
