@@ -542,14 +542,22 @@ class Capture(bpy.types.RenderEngine):
                     # Only borrow from the validated Blender RNA layout. Other
                     # versions can still batch owned arrays from foreach_get.
                     borrow = bpy.app.version[:2] == (5, 3) and sys.byteorder == "little"
-                    shared["batch"] = files.enter_context(Batch(f, profile, borrow))
+                    if job.get("stream_mesh"):
+                        from mesh_stream import Stream
+                        shared["batch"] = files.enter_context(Stream(f, profile, borrow))
+                    else:
+                        shared["batch"] = files.enter_context(Batch(f, profile, borrow))
                 elif job.get("parallel_geometry"):
                     sys.path.insert(0, str(here.parent / "first_frame"))
                     from parallel_geometry import ParallelGeometry
                     shared["writer"] = files.enter_context(ParallelGeometry(f, profile))
+                rows = {}
                 if static_objects:
                     rows = static_mesh.import_rows(out, int(os.environ["NB_BENCH_LAUNCH_NS"]), static_objects, profile)
                     raw = files.enter_context((out / "static.raw").open("rb"))
+
+                if job.get("stream_mesh"):
+                    shared["batch"].front(out, dg, split_plan, rows, int(os.environ["NB_BENCH_LAUNCH_NS"]))
 
                 def splice():
                     order = split_plan[2]
@@ -608,6 +616,10 @@ class Capture(bpy.types.RenderEngine):
                             geometry(
                                 f, o, m, o.data, shared, attributes, (i.random_id & 0xFFFFFFFF) / 4294967295.0
                             )
+                        elif job.get("stream_mesh"):
+                            mesh = shared["batch"].mesh(o)
+                            if mesh:
+                                geometry(f, o, m, mesh, shared)
                         else:
                             try:
                                 mesh = o.to_mesh()

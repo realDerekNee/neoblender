@@ -179,6 +179,18 @@ impl Build {
             .for_each(|(dst, tri)| {
                 dst.write(triangle_points(tri));
             });
+        Self::submit(vertices, n)
+    }
+
+    pub(super) fn positions(points: &[[[f32; 3]; 3]]) -> Result<Self, String> {
+        let _stage = Stage::start("early_submit");
+        let vertices = buf_with(&gpu()?.dev, points).ok_or("provisional vertices")?;
+        Self::submit(vertices, points.len())
+    }
+
+    fn submit(vertices: Buffer, n: usize) -> Result<Self, String> {
+        let gpu = gpu()?;
+        let dev = &*gpu.dev;
         let geo = MTLAccelerationStructureTriangleGeometryDescriptor::descriptor();
         geo.setVertexBuffer(Some(&vertices));
         geo.setVertexStride(12);

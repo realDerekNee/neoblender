@@ -89,7 +89,7 @@ def measure(args):
                    or args.material_workers or args.camera_only_bakes or args.overlap_geometry or args.share_source
                    or args.split_collection
                    or args.early_bvh or args.bulk_mesh or args.shared_upload or args.short_pacing
-                   or args.render_graph_only or args.fine_bands or args.bounded_bands or args.static_mesh):
+                   or args.render_graph_only or args.fine_bands or args.bounded_bands or args.static_mesh or args.stream_mesh):
         raise ValueError("Cycles uses its own renderer")
     driver.setup(args)
     dest = args.dest.resolve()
@@ -109,7 +109,7 @@ def measure(args):
         job.update(blender_pool=True, engine=args.engine, host_start=False, cache_hit=False,
                    scene_resident=False, still_only=args.still_only, pipeline_pack=not cycles,
                    archive=False, short_pacing=args.short_pacing, shared_upload=args.shared_upload,
-                   early_bvh=args.early_bvh, fine_bands=args.fine_bands)
+                   early_bvh=args.early_bvh, fine_bands=args.fine_bands, bounded_bands=args.bounded_bands)
         job["bulk_mesh"] = args.bulk_mesh and not cycles
         job["render_graph_only"] = args.render_graph_only and not cycles
         job["barrier"] = args.barrier
@@ -118,6 +118,9 @@ def measure(args):
             job["world_worker"] = args.world_worker
             job["material_workers"] = args.material_workers
             job["camera_only_bakes"] = args.camera_only_bakes
+            if args.stream_mesh and not args.overlap_geometry:
+                raise ValueError("streaming requires --overlap-geometry")
+            job["stream_mesh"] = args.stream_mesh
             job["overlap_geometry"] = args.overlap_geometry
             if args.static_mesh:
                 if not args.split_collection:
@@ -158,10 +161,6 @@ def measure(args):
                     or result["first_stages"].get("bundle_miss") or result["device"] != "metal"):
                 raise ValueError("expected a first render with a shipped binary")
             logs = [folder / "capture.log"] + [folder / f"first-charts{i}.log" for i in range(job["chart_workers"])]
-            if args.static_mesh:
-                if not args.split_collection:
-                    raise ValueError("static mesh reading requires a split collection")
-                job["static_mesh"] = True
             if args.split_collection:
                 logs.append(folder / "collection.log")
             driver.record(folder / "first-capture.json", captured, job)

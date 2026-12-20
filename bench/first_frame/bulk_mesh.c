@@ -33,24 +33,28 @@ static inline simd_float3 tail(const float *p, size_t i) {
     return (simd_float3){p[0],p[1],p[2]};
 }
 
-static int expand(const Mesh *m, uint32_t base, uint32_t count, float *out) {
+static int expand(const Mesh *m, uint32_t base, uint32_t count, float *out, int positions) {
     const float *a = m->world, *b = m->inverse;
     const simd_float3 x = {a[0],a[4],a[8]}, y = {a[1],a[5],a[9]}, z = {a[2],a[6],a[10]};
     const simd_float3 w = {a[3],a[7],a[11]};
     const simd_float3 r = {b[0],b[1],b[2]}, s = {b[3],b[4],b[5]}, t = {b[6],b[7],b[8]};
     for (uint32_t i = base; i < base+count; ++i) {
-        float *p = out + ((size_t)m->first+i)*24;
-        for (int j = 0; j < 3; ++j, p+=8) {
+        float *p = out + ((size_t)m->first+i)*(positions ? 9 : 24);
+        for (int j = 0; j < 3; ++j, p+=(positions ? 3 : 8)) {
             uint32_t k = (uint32_t)m->tri[i*3+(m->reverse ? 2-j:j)];
             if (k >= m->corners) return -2;
             uint32_t v = (uint32_t)m->corner[k];
             if (v >= m->points) return -3;
             simd_float3 pos = v >= (m->points & ~3u) ? tail(m->point_tail,v)
                                                     : transform(x,y,z,m->point+(size_t)v*3)+w;
+            p[0]=pos.x; p[1]=pos.y; p[2]=pos.z;
+            if (positions) {
+                if (!isfinite(p[0]) || !isfinite(p[1]) || !isfinite(p[2])) return -4;
+                continue;
+            }
             simd_float3 n = transform(r,s,t,m->normal+(size_t)k*3);
             n /= fmaxf(sqrtf(n.x*n.x + n.y*n.y + n.z*n.z), 1.e-20f);
             if (k >= (m->corners & ~3u)) n=tail(m->normal_tail,k);
-            p[0]=pos.x; p[1]=pos.y; p[2]=pos.z;
             p[3]=n.x; p[4]=n.y; p[5]=n.z;
             p[6]=m->uv ? m->uv[2*(size_t)k] : 0.f;
             p[7]=m->uv ? m->uv[2*(size_t)k+1] : 0.f;
@@ -81,7 +85,7 @@ int nb_mesh_batch(const Mesh *meshes, size_t n, float *out, size_t capacity) {
             size_t chunks=(m->triangles+step-1)/step;
             while (next<chunks) {
                 uint32_t base=(uint32_t)(next*step), left=m->triangles-base;
-                int rc=expand(m,base,left<step ? left : (uint32_t)step,out);
+                int rc=expand(m,base,left<step ? left : (uint32_t)step,out,0);
                 if (rc) { atomic_store(&error,rc); return; }
                 next+=lanes;
             }
@@ -89,4 +93,23 @@ int nb_mesh_batch(const Mesh *meshes, size_t n, float *out, size_t capacity) {
         }
     });
     return atomic_load(&error);
+}
+
+// Called from a bounded worker pool. Require dense, disjoint output spans;
+// each worker has its own array and no access to Blender or file cursors.
+int nb_mesh_stream(const Mesh *meshes, size_t n, float *out, size_t count, int positions) {
+    if (!out || !meshes || !n || count>6000000) return -1;
+    size_t end=0;
+    for (size_t i=0; i<n; i++) {
+        const Mesh *m=&meshes[i];
+        if (!m->point || !m->corner || !m->tri || !m->triangles || (!positions && !m->normal)
+            || m->first!=end || end+m->triangles>count) return -1;
+        end+=m->triangles;
+    }
+    if (end!=count) return -1;
+    for (size_t i=0; i<n; i++) {
+        int rc=expand(meshes+i,0,meshes[i].triangles,out,positions);
+        if (rc) return rc;
+    }
+    return 0;
 }

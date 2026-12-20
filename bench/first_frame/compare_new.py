@@ -75,10 +75,20 @@ def check_geometry(row, capture, elapsed):
     stages = row["first_stages"]
     if row.get("split_collection"):
         aux = capture["collection"]
+        local = capture["stages"].get("static_triangles", 0)
+        if row.get("static_mesh") and not (
+                local > 0 and capture["stages"]["static_objects"] > 0
+                and 0 < capture["stages"]["static_ready_ms"] <= capture["geometry_ready_ms"]):
+            raise ValueError("missing static mesh handoff")
         if (aux["bulk_instances"] != row["hosts"][-1]["mesh_count"]
-                or aux["bulk_triangles"] + capture["stages"]["bulk_triangles"] != capture["triangles"]
+                or aux["bulk_triangles"] + local + capture["stages"]["bulk_triangles"] != capture["triangles"]
                 or not 0 < aux["ready_ms"] <= capture["geometry_ready_ms"]):
             raise ValueError("missing or late auxiliary geometry")
+    if row.get("stream_mesh") and not (
+            row.get("overlap_geometry") and 0 < stages["t_positions"] <= stages["t_as_started"]
+            <= stages["t_corners"] and stages["t_positions"] <= stages["t_geometry"]
+            and capture["stages"]["position_tasks"] and capture["stages"]["corner_tasks"]):
+        raise ValueError("missing position handoff")
     if row.get("overlap_geometry") and not (
             row.get("bulk_mesh") and row.get("early_bvh") and stages.get("prepack_hit") == 1
             and capture["geometry_ready_ms"] <= stages["t_geometry"] <= stages["t_corners"]
@@ -124,7 +134,8 @@ def compare(neo, cycles, barrier, *, height=360):
                 config += [row["sha256"][x] for x in ("geometry.bin","overlay.bin")]
                 config += [row.get("world_worker", 0), row["bake_threads"], row.get("early_bvh", False)]
                 config += [row.get(k, False) for k in ("fine_bands", "material_workers", "camera_only_bakes")]
-                config.append(row.get("overlap_geometry", False))
+                config += [row.get(k, False) for k in
+                           ("overlap_geometry", "stream_mesh", "static_mesh", "bounded_bands")]
                 config.append(bool(row.get("shared_input")))
                 config.append(row.get("split_collection"))
                 check_geometry(row, capture, elapsed)
@@ -138,7 +149,8 @@ def compare(neo, cycles, barrier, *, height=360):
             result[engine].append(elapsed)
         result[engine+"_median_ms"] = median(result[engine])
     result["height"] = height
-    result["target"] = height == 360 and result["neo_median_ms"] < 500.
+    result["target_ms"] = 800. if settings[0] == "monster" else 500.
+    result["target"] = height == 360 and result["neo_median_ms"] < result["target_ms"]
     return result
 
 

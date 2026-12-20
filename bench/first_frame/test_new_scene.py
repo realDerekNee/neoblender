@@ -36,6 +36,7 @@ class ChartRouting(unittest.TestCase):
         group.page_workers = 2
         group.next_hint = group.next_page = 0
         group.pages = []
+        group.upgrading = False
         group.events[0].receive.side_effect = [0, 2]
         group.events[1].receive.side_effect = [1]
         group.finish = Mock()
@@ -44,6 +45,8 @@ class ChartRouting(unittest.TestCase):
         for page in range(3):
             group.submit(json.dumps(dict(page=page))+"\n")
         out = SimpleNamespace(stdin=io.StringIO())
+        group.start_full()
+        self.assertEqual(out.stdin.getvalue(), "")
         group.refine(out, 44)
         self.assertEqual(out.stdin.getvalue(), "0\n1\n2\n")
         group.events[-1].receive.assert_not_called()
@@ -102,6 +105,13 @@ class FirstOpen(unittest.TestCase):
             self.assertNotIn("NB_FIRST_FRAME_PREBUILD", os.environ)
             self.assertNotIn("NB_FIRST_FRAME_SHARED_UPLOAD", os.environ)
             self.assertEqual(os.environ["NB_CORE_BANDS"], "first-frame")
+            args.bounded_bands = args.overlap_geometry = True
+            setup(args)
+            self.assertEqual(os.environ["NB_CORE_BANDS"], "first-frame-bounded")
+            self.assertNotIn("NB_FIRST_FRAME_PREENCODE", os.environ)
+            args.fine_bands = True
+            with self.assertRaises(ValueError):
+                setup(args)
 
     def opening(self, **extra):
         return "NB_OPEN " + json.dumps(dict(dict(sequence=1, start=100, opening=101, opened=105), **extra)) + "\n"

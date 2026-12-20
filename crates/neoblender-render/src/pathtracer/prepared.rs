@@ -158,6 +158,10 @@ fn orient(light: &mut AnalyticLight, axis: Option<[f32; 3]>) -> Result<(), Strin
     Ok(())
 }
 
+/// A speculative one-use build. The final upload still checks every byte
+/// of the reconstructed vertex stream before accepting this AS.
+pub struct StagedPositions(crate::metal_pt::StillBuffers);
+
 /// Owns exactly one ordered triangle stream, including any pending opaque
 /// acceleration build. No global slot or lookup by scene name is involved.
 pub struct StagedWorld {
@@ -221,6 +225,27 @@ impl<'a> PreparedMetalStill<'a> {
         object_count: usize,
         material_count: usize,
     ) -> Result<StagedWorld, String> {
+        Self::stage_with_positions(triangles, object_count, material_count, None)
+    }
+
+    /// Submit the canonical positions while Blender still produces attributes.
+    pub fn stage_positions(points: &[[[f32; 3]; 3]]) -> Result<StagedPositions, String> {
+        if points.is_empty() || points.len() > 6_000_000 || points.par_iter().with_min_len(8192)
+            .any(|p| p.iter().flatten().any(|v| !v.is_finite())) {
+            return Err("invalid position stream".into());
+        }
+        let mut buffers = crate::metal_pt::StillBuffers::default();
+        buffers.stage_positions(points)?;
+        Ok(StagedPositions(buffers))
+    }
+
+    /// Bind complete ordered attributes to their provisional acceleration.
+    pub fn stage_with_positions(
+        triangles: Vec<PackedTri>,
+        object_count: usize,
+        material_count: usize,
+        positions: Option<StagedPositions>,
+    ) -> Result<StagedWorld, String> {
         if object_count > 6_000_000
             || triangles
                 .par_windows(2)
@@ -234,7 +259,7 @@ impl<'a> PreparedMetalStill<'a> {
             return Err("invalid packed input".into());
         }
         let ids = (0..object_count).map(|i| format!("block{i:06}")).collect();
-        let mut buffers = crate::metal_pt::StillBuffers::default();
+        let mut buffers = positions.map(|p| p.0).unwrap_or_default();
         buffers.stage_first(&triangles)?;
         Ok(StagedWorld {
             triangles,

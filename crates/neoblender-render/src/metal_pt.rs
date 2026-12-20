@@ -2735,13 +2735,23 @@ impl StillBuffers {
         }
     }
 
-    pub(crate) fn stage_first(&mut self, tris: &[crate::bvh::PackedTri]) -> Result<(), String> {
-        if tris.len() >= 65536
+    fn can_stage(count: usize) -> bool {
+        count >= 65536
             && std::env::var_os("NB_FIRST_FRAME_PREBUILD").is_some()
             && std::env::var_os("NB_FIRST_FRAME_SHARED_UPLOAD").is_some()
             && std::env::var_os("NB_FIRST_FRAME_SINGLE_AS").is_some()
             && neoblender_ir::envvar::var("CORE_PACED").as_deref() == Ok("1")
-        {
+    }
+
+    pub(crate) fn stage_positions(&mut self, points: &[[[f32; 3]; 3]]) -> Result<(), String> {
+        if Self::can_stage(points.len()) {
+            self.pending_build = Some(initial::Build::positions(points)?);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn stage_first(&mut self, tris: &[crate::bvh::PackedTri]) -> Result<(), String> {
+        if self.pending_build.is_none() && Self::can_stage(tris.len()) {
             self.pending_build = Some(initial::Build::start(tris)?);
         }
         Ok(())

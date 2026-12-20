@@ -31,6 +31,10 @@ def serve():
     here = Path(__file__).resolve().parent
     base = list(sys.path)
     import numpy  # load once, before reporting readiness
+    # Load code only. Both engines receive the very first file path after READY.
+    sys.path.insert(0, str(here))
+    import mesh_stream
+    sys.path[:] = base
     print("NB_HOST_READY", flush=True)
     number = 0
     staged = None

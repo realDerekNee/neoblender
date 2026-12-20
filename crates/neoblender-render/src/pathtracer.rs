@@ -4089,7 +4089,7 @@ fn apply_still_look(
 mod prepared;
 #[cfg(target_os = "macos")]
 pub use prepared::{
-    AreaProfile, PreparedMetalStill, ScatterProfile, StagedWorld, StillFilter, StillLimits, VoronoiSurface,
+    AreaProfile, PreparedMetalStill, ScatterProfile, StagedPositions, StagedWorld, StillFilter, StillLimits, VoronoiSurface,
 };
 
 // Both the lens displacement and the focus plane live in the same coordinates as the mesh.

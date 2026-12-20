@@ -220,6 +220,7 @@ class ChartStream(unittest.TestCase):
         pool.workers = [(SimpleNamespace(stdin=io.StringIO()), None)]
         pool.page_workers = len(pool.workers)
         pool.pages = ["test"]
+        pool.upgrading = False
         pool.events = [events("PAGE 1\n")]
         with self.assertRaises(ValueError):
             pool.refine(SimpleNamespace(stdin=io.StringIO()), 1)

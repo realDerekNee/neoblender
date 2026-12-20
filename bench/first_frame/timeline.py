@@ -36,7 +36,7 @@ def ledger(row, capture):
         other = tail.pop("device_setup_and_release")
         tail.update(scene_buffers=s["scene_buffers"], bindings=s["bindings"],
                     device_other=other-s["scene_buffers"]-s["bindings"])
-    if row.get("fine_bands") and "pace_inside" in s:
+    if (row.get("fine_bands") or row.get("bounded_bands")) and "pace_inside" in s:
         # One serial command at a time. A gap describes only this queue.
         # Other queues and the CPU can be doing work throughout the gap.
         if not 0 <= s["pace_inside"] <= s["pace_sleep"]:
@@ -46,7 +46,15 @@ def ledger(row, capture):
     tail["bookkeeping"] = end-ready-sum(tail.values())
     if not all(math.isfinite(v) and v >= -.05 for v in tail.values()):
         raise ValueError(f"invalid time partition {tail}")
-    return dict(png=end, geometry=geometry, capture=ready, tail=end-ready, phases=tail,
+    overlap = {}
+    if row.get("stream_mesh"):
+        if not (0 < s["t_positions"] <= s["t_as_started"] <= s["t_corners"]
+                and s["t_positions"] <= s["t_geometry"] and s["early_hit"] == 1):
+            raise ValueError("unverified provisional acceleration")
+        overlap.update(positions=s["t_positions"], as_submit=s["t_as_started"],
+                       export_lead=geometry-s["t_as_started"],
+                       overlapped_build=min(s["build"], max(0., geometry-s["t_as_started"])))
+    return dict(**overlap, png=end, geometry=geometry, capture=ready, tail=end-ready, phases=tail,
                 geometry_ipc=s["t_geometry"]-geometry, handoff=capture["result_ms"]-geometry,
                 wait_for_pages=capture["preview_join_ms"]-capture["result_ms"],
                 scene_patch=ready-capture["preview_join_ms"],

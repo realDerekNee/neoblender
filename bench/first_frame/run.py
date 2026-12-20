@@ -136,6 +136,7 @@ class ChartWorkers:
         self.next_hint = 0
         self.events = []
         self.pages = []
+        self.upgrading = False
         self.page_workers = job["chart_workers"] - int(bool(job.get("world_worker")))
         if self.page_workers < 1:
             raise ValueError("need at least one UV worker")
@@ -180,11 +181,17 @@ class ChartWorkers:
             proc.stdin.flush()
         return self.combine([log.receive("MIP") for log in self.events], expected)
 
-    def refine(self, renderer, expected):
+    def start_full(self):
+        if self.upgrading:
+            return
+        self.upgrading = True
         for page, line in enumerate(self.pages):
             proc = self.workers[page % self.page_workers][0]
             proc.stdin.write(line)
             proc.stdin.flush()
+
+    def refine(self, renderer, expected):
+        self.start_full()
         for page in range(len(self.pages)):
             got = self.events[page % self.page_workers].receive("PAGE")
             if got != page:
@@ -260,6 +267,9 @@ def pipeline(src, folder, job, start, open_job=None, open_renderer=None):
                             hint_ms = (time.time_ns() - start) / 1e6
                             worker.stdin.write(line[8:])
                             worker.stdin.flush()
+                        if line.strip() == "POSITIONS_READY":
+                            worker.stdin.write("positions\n")
+                            worker.stdin.flush()
                         if line.strip() == "GEOMETRY_READY":
                             geometry_ready_ms = (time.time_ns()-start)/1e6
                             worker.stdin.write("geometry\n")
@@ -280,6 +290,10 @@ def pipeline(src, folder, job, start, open_job=None, open_renderer=None):
                             worker.stdin.write(f"{side}\n")
                             worker.stdin.flush()
                             if events:
+                                if job.get("stream_mesh"):
+                                    # Full charts have distinct paths. Do not block
+                                    # the first PNG on either their I/O or upload.
+                                    baker.start_full()
                                 preview = events.receive("PREVIEW")
                                 print("PREVIEW", json.dumps(preview), flush=True)
                                 full_charts = baker.refine(worker, result["tiles"])
@@ -323,6 +337,7 @@ def shader_options(parser):
     parser.add_argument("--pipeline-pack", type=Path, help="read-only Metal binaries produced by pack.py")
     parser.add_argument("--shared-upload", action="store_true", help="pack directly into new shared Metal buffers")
     parser.add_argument("--early-bvh", action="store_true", help="overlap the first opaque AS with shading setup")
+    parser.add_argument("--stream-mesh", action="store_true", help="build from positions while exporting corners")
     parser.add_argument("--bounded-bands", action="store_true", help="serial 12K path budget, no pre-encoding")
     parser.add_argument("--fine-bands", action="store_true", help="bound both preview and full dispatches to 16K paths")
     parser.add_argument("--short-pacing", action="store_true", help="shorter idle intervals for small serial renders")
@@ -427,7 +442,11 @@ def main():
                runs=1, ref=False, chunks=1, parts=1, part=0, tag=tag, edits=edits[:a.through],
                still_only=a.still_only, archive=bool(a.shader_cache), pipeline_pack=bool(a.pipeline_pack),
                short_pacing=a.short_pacing, shared_upload=a.shared_upload, early_bvh=a.early_bvh,
-               fine_bands=a.fine_bands)
+               fine_bands=a.fine_bands, bounded_bands=a.bounded_bands)
+    if a.stream_mesh:
+        if not (a.mode == "fast" and a.bulk_mesh and a.early_bvh and a.stream_charts and a.mip_size):
+            p.error("streamed meshes require fresh bulk geometry, early BVH and progressive charts")
+        job.update(stream_mesh=True, overlap_geometry=True)
     if a.eager_shaders:
         if not a.stream_charts:
             p.error("--eager-shaders requires --stream-charts")

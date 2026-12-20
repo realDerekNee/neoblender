@@ -123,7 +123,7 @@ class Batch:
         self.stats["bulk_read_ms"] += 1000*(time.perf_counter()-t)
         return record
 
-    def submit(self, record, loops, matrix, inverse, reverse, uv=None):
+    def submit(self, record, loops, matrix, inverse, reverse, uv=None, *, positions=False):
         xyz, corner, normals, tex = record[:4]
         if uv is not None:
             tex = uv
@@ -142,14 +142,15 @@ class Batch:
                     tex.ctypes.data if tex is not None else None, loops.ctypes.data,
                     len(xyz), n, len(loops), base//96, int(reverse))
         desc.world[:] = matrix[:3].ravel().tolist()
-        desc.inverse[:] = inverse.ravel().tolist()
+        if not positions:
+            desc.inverse[:] = inverse.ravel().tolist()
         # The bundled ARM64 BLAS may use different multiply-add rounding
         # on a final partial four-row tile. Use the original expression
         # with the original shape for those rows, including the 1-row case.
         if (left := len(xyz) % 4):
             tail = (xyz @ matrix[:3, :3].T)[-left:] + matrix[:3, 3]
             desc.point_tail[:3*left] = tail.ravel().tolist()
-        if (left := n % 4):
+        if not positions and (left := n % 4):
             tail = (normals @ inverse)[-left:]
             tail = tail / np.maximum(np.linalg.norm(tail, axis=-1, keepdims=True), 1.e-20)
             desc.normal_tail[:3*left] = tail.ravel().tolist()

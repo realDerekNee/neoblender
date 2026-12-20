@@ -8,6 +8,51 @@ fn word(data: &[u8], i: usize) -> f32 {
     f32::from_le_bytes(data[4 * i..4 * i + 4].try_into().unwrap())
 }
 
+fn cross(e1: [f32; 3], e2: [f32; 3]) -> [f32; 3] {
+    [0, 1, 2].map(|k| e1[(k + 1) % 3] * e2[(k + 2) % 3] - e1[(k + 2) % 3] * e2[(k + 1) % 3])
+}
+
+/// Reproduce triangle() rejection and triangle_points() rounding, including
+/// the sign of zero. File order is also the AS primitive order.
+pub fn positions(path: &Path) -> Vec<[[f32; 3]; 3]> {
+    use std::os::unix::fs::FileExt;
+    let file = fs::File::open(path).unwrap();
+    let bytes = file.metadata().unwrap().len();
+    assert!(bytes > 0 && bytes <= 6_000_000 * 36 && bytes % 36 == 0);
+    const CHUNK: usize = 16384;
+    let mut points = vec![[[0f32; 3]; 3]; bytes as usize / 36];
+    let counts: Vec<_> = points.par_chunks_mut(CHUNK).enumerate().map(|(i, dst)| {
+        let offset = (i * CHUNK * 36) as u64;
+        // SAFETY: tightly packed f32 triples, all bit patterns valid. The
+        // read exclusively borrows this disjoint chunk until it returns.
+        let raw = unsafe { std::slice::from_raw_parts_mut(dst.as_mut_ptr().cast::<u8>(), dst.len() * 36) };
+        file.read_exact_at(raw, offset).unwrap();
+        let mut written = 0;
+        for j in 0..dst.len() {
+            let [a, b, c] = dst[j];
+            let edge = |p: [f32; 3]| [0, 1, 2].map(|k| p[k] - a[k]);
+            let (e1, e2) = (edge(b), edge(c));
+            let [x, y, z] = cross(e1, e2);
+            if (x*x + y*y + z*z).sqrt() < 1e-12 {
+                continue;
+            }
+            let add = |e: [f32; 3]| [0, 1, 2].map(|k| a[k] + e[k]);
+            dst[written] = [a, add(e1), add(e2)];
+            written += 1;
+        }
+        written
+    }).collect();
+    let mut len = 0;
+    for (i, n) in counts.into_iter().enumerate() {
+        if i*CHUNK != len {
+            points.copy_within(i*CHUNK..i*CHUNK + n, len);
+        }
+        len += n;
+    }
+    points.truncate(len);
+    points
+}
+
 // Same f32 edge/area test and f64 normalization as the authored-normal
 // path of flatten_single_object. Never reconstruct vertices from edges
 // when applying a translation: Blender has already rounded each corner.
@@ -17,7 +62,7 @@ fn triangle(b: &[u8], overlay: &[u8], mat_idx: u32, obj_idx: u32) -> Option<Pack
     let edge = |i: usize| [0, 1, 2].map(|k| word(b, i + k) - v0[k]);
     let e1 = edge(8);
     let e2 = edge(16);
-    let [x, y, z] = [0, 1, 2].map(|k| e1[(k + 1) % 3] * e2[(k + 2) % 3] - e1[(k + 2) % 3] * e2[(k + 1) % 3]);
+    let [x, y, z] = cross(e1, e2);
     let len = (x * x + y * y + z * z).sqrt();
     if len < 1e-12 {
         return None;
@@ -425,6 +470,24 @@ pub fn redraw(still: &mut PreparedMetalStill<'_>, out: &Path, opts: &PathTraceOp
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn position_stream_rounds_as_edges_and_compacts_across_chunk_boundaries() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target")
+            .join(format!("positions-test-{}", std::process::id()));
+        let point = [-0.0f32, 1e8, 0., 1., 1., 0., 0., 0., 1.];
+        let buf: Vec<_> = point.iter().flat_map(|p| p.to_le_bytes()).collect();
+        let mut bytes = buf.repeat(16385);
+        bytes[36..72].fill(0);
+        fs::write(&path, &bytes).unwrap();
+        let output = positions(&path);
+        assert_eq!(output.len(), 16384);
+        assert!(output.iter().all(|[a, b, _]| a[0].is_sign_negative() && b[1] == 0.));
+        fs::write(&path, &bytes[..37]).unwrap();
+        assert!(std::panic::catch_unwind(|| positions(&path)).is_err());
+        fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn split_collection_keeps_full_slots_and_rejects_a_partial_block() {

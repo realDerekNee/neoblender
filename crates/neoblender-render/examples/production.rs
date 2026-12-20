@@ -209,9 +209,25 @@ fn run_job(mut job: Value) {
                     return;
                 }
             }
+            let root = Path::new(job["out"].as_str().unwrap());
+            let positions = if job["stream_mesh"] == true {
+                assert_eq!(ready.trim(), "positions");
+                assert_eq!(job["overlap_geometry"], true);
+                milestone(&job, "positions");
+                let token = PreparedMetalStill::stage_positions(
+                    &first_frame::positions(&root.join("positions.raw")),
+                ).unwrap();
+                milestone(&job, "as_started");
+                ready.clear();
+                if std::io::stdin().read_line(&mut ready).unwrap() == 0 {
+                    return;
+                }
+                Some(token)
+            } else {
+                None
+            };
             assert_eq!(ready.trim(), "geometry");
             milestone(&job, "geometry");
-            let root = Path::new(job["out"].as_str().unwrap());
             let preview = read_json(&root.join("blocks.json"));
             let palette = preview["materials"].as_object().unwrap();
             let mut minimal = Scene::default();
@@ -241,7 +257,9 @@ fn run_job(mut job: Value) {
             eprintln!("NB_STAGE corners {:.6}", begin.elapsed().as_secs_f64() * 1000.);
             milestone(&job, "corners");
             let geometry = if job["overlap_geometry"] == true {
-                let input = PreparedMetalStill::stage_world(geometry.0, geometry.1, palette.len()).unwrap();
+                let input = PreparedMetalStill::stage_with_positions(
+                    geometry.0, geometry.1, palette.len(), positions,
+                ).unwrap();
                 milestone(&job, "submitted");
                 let hints: Vec<_> = std::iter::once(false)
                     .chain(
