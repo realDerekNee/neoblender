@@ -1,0 +1,20 @@
+{
+  "revision": "682170f",
+  "groups": [
+    "off1",
+    "on1",
+    "on2",
+    "off2"
+  ],
+  "seeds": [
+    123,
+    233,
+    9941,
+    91387
+  ],
+  "spp": 32,
+  "w": 192,
+  "h": 128,
+  "reference": "NB_PHYSICS_REFERENCE=1",
+  "switch": "NB_CORE_LAYER_MEAN"
+}

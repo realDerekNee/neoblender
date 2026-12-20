@@ -1,0 +1,16 @@
+{
+  "seconds": 174.684426292,
+  "end_ns": 1797724349259767000,
+  "holder": 98885,
+  "time": "Sat Dec 19 15:52:29 2026",
+  "shared": [
+    "product_cycles",
+    "product_candidate",
+    "product_core",
+    "product_reference",
+    "product_ablations",
+    "adaptive",
+    "incoming"
+  ],
+  "group": "incoming"
+}

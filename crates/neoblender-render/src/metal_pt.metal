@@ -18,6 +18,9 @@ constant uint MAX_TRANSPARENT = 8;
 #ifndef NB_REF
 #define NB_REF 0
 #endif
+#ifndef NB_FIXED_REF
+#define NB_FIXED_REF 0
+#endif
 #ifndef NB_LAYER_MEAN
 #define NB_LAYER_MEAN 0
 #endif
@@ -1315,9 +1318,48 @@ inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, fl
         float3 ms = color * (1.f - loss.y) / max(1.f - color * loss.y, float3(1.e-6f));
         r.xyz += l.weight * ms * factor;
     }
-    r.xyz *= exit_layer(c, l.kind, wo);
     return r;
 }
+
+#if NB_FIXED_REF
+// In fixed-slot mode there can be at most two attenuating layers. Metal
+// and glass see the same coat, diffuse sees the coat plus exposed spec.
+// Save the coat prefix once, without changing either subtraction order.
+inline float2 fixed_exit_factors(thread const Closure &c, float3 wo) {
+    bool diffuse = c.lobes[K_DIFFUSE].sw > 0.f;
+    if (!diffuse && c.lobes[K_METAL].sw <= 0.f && c.lobes[K_GLASS].sw <= 0.f) return 1.f;
+    float exit = 1.f, mean = 1.f, uncovered = 1.f;
+    thread const Lobe &coat = c.lobes[K_COAT];
+    if (coat.sw > 0.f) {
+        float w = coat.weight.x;
+        uncovered -= w;
+        float avg = c.layer_sums.x;
+        if (avg <= 0.f) avg = layer_sum(c.tab, coat.alpha, coat.eta);
+        exit -= w * layer_reflection(c.tab, coat.alpha, abs(dot(wo, coat.n)), coat.eta);
+        mean -= w * (avg / 16.f);
+    }
+    float coating = max(0.f, exit) / max(mean, 1.e-6f);
+    thread const Lobe &spec = c.lobes[K_SPEC];
+    if (diffuse && spec.sw > 0.f) {
+        float avg = c.layer_sums.y;
+        if (avg <= 0.f) avg = layer_sum(c.tab, spec.alpha, spec.eta);
+        exit -= uncovered * layer_reflection(c.tab, spec.alpha, abs(dot(wo, spec.n)), spec.eta);
+        mean -= uncovered * (avg / 16.f);
+    }
+    return float2(coating, max(0.f, exit) / max(mean, 1.e-6f));
+}
+
+template<uint K>
+inline void add_fixed_ref(thread const Closure &c, float3 wi, float3 wo, bool trans, float exit,
+                          thread float3 &f, thread float &pdf) {
+    Lobe l = c.lobes[K];
+    if (l.sw <= 0.f) return;
+    l.kind = K; // push_lobe's fixed-slot invariant
+    float4 r = compensated_lobe(c, l, wi, wo, trans);
+    f += r.xyz * exit;
+    pdf += l.sw * r.w;
+}
+#endif
 #endif
 
 inline void add_lobe(thread const Lobe &l, float3 wi, float3 wo, bool trans,
@@ -1334,10 +1376,21 @@ inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo) {
     float3 f = float3(0);
     float pdf = 0.0f;
 #if NB_REF
+#if NB_FIXED_REF
+    if (FC_FIXED_LOBES) {
+        float2 factors = fixed_exit_factors(c, wo);
+        // Same numeric slot order as the physical loop below.
+        add_fixed_ref<K_DIFFUSE>(c, wi, wo, geo_trans, factors.y, f, pdf);
+        add_fixed_ref<K_SPEC>(c, wi, wo, geo_trans, 1.f, f, pdf);
+        add_fixed_ref<K_METAL>(c, wi, wo, geo_trans, factors.x, f, pdf);
+        add_fixed_ref<K_COAT>(c, wi, wo, geo_trans, 1.f, f, pdf);
+        if (FC_HAS_TRANSMISSION) add_fixed_ref<K_GLASS>(c, wi, wo, geo_trans, factors.x, f, pdf);
+    } else
+#endif
     for (uint i = 0; i < (FC_FIXED_LOBES ? MAX_LOBES : c.n); ++i) {
         if (c.lobes[i].sw <= 0.f) continue;
         float4 r = compensated_lobe(c, c.lobes[i], wi, wo, geo_trans);
-        f += r.xyz;
+        f += r.xyz * exit_layer(c, c.lobes[i].kind, wo);
         pdf += c.lobes[i].sw * r.w;
     }
 #else

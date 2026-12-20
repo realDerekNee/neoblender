@@ -387,6 +387,35 @@ fn history_budget(spp: u32, base_override: Option<u32>) -> (u32, u32, u32) {
     (base, refine, cap)
 }
 
+// The last shaded vertex can spawn a terminate_next ray. It still has to
+// test for emission and environment. The product shader bounds opaque paths
+// by four diffuse + four glossy scatters. NB_REF lifts the glossy limit,
+// so applying that bound would discard legitimate high-order reflections.
+// Each alpha pass consumes another step. Match the shader's guard of 64.
+fn wavefront_steps(max_bounce: u32, alpha: bool, transmission: bool, physics: bool) -> usize {
+    let depth = if alpha || transmission || physics {
+        max_bounce
+    } else {
+        max_bounce.min(8)
+    };
+    depth.saturating_add(if alpha { 10 } else { 2 }).min(64) as usize
+}
+
+#[test]
+fn wavefront_allows_the_last_physical_specular_hit() {
+    for depth in 1..=48 {
+        for physics in [false, true] {
+            assert_eq!(wavefront_steps(depth, true, false, physics), depth as usize + 10);
+            assert_eq!(wavefront_steps(depth, true, true, physics), depth as usize + 10);
+            assert_eq!(wavefront_steps(depth, false, true, physics), depth as usize + 2);
+            let opaque = if physics { depth } else { depth.min(8) };
+            assert_eq!(wavefront_steps(depth, false, false, physics), opaque as usize + 2);
+        }
+    }
+    assert_eq!(wavefront_steps(12, false, false, true), 14);
+    assert_eq!(wavefront_steps(u32::MAX, true, true, true), 64);
+}
+
 // Both wavefront dispatches index the same pool as sample * pixel_count + pixel.
 // Size once for the larger pass. History can disable adaptive sampling even
 // when the environment requested four-sample batches.
@@ -1730,10 +1759,11 @@ fn init() -> Result<Gpu, String> {
             opts.setMathMode(MTLMathMode::Fast);
         }
         let mut src = format!(
-            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_LAYER_MEAN {}\n{SRC}",
+            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n{SRC}",
             u8::from(crate::pathtracer::physics_reference()),
             u8::from(crate::pathtracer::physics_unclamped()),
             u8::from(layer_mean_enabled()),
+            u8::from(fixed_reference_enabled()),
         );
         if path_log.is_some() {
             src.insert_str(0, "#define NB_PATH_LOG 1\n");
@@ -2260,6 +2290,13 @@ fn layer_mean_enabled() -> bool {
     *ENABLED.get_or_init(|| {
         crate::pathtracer::physics_reference() && neoblender_ir::envvar::var("CORE_LAYER_MEAN").as_deref() == Ok("1")
     })
+}
+
+// Material means and specialisation are chosen together when compiling
+// the physical library. Respect the original layout in all other modes.
+fn fixed_reference_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| layer_mean_enabled() && neoblender_ir::envvar::var("CORE_LOBES").as_deref() == Ok("2"))
 }
 
 fn still_materials(g: &Gpu, mats: &[MatG]) -> Result<Buffer, String> {
@@ -3933,7 +3970,7 @@ fn render_attempt(
                 && !train
                 && !studio
                 && transport.is_none()
-                && neoblender_ir::envvar::var("CORE_LOBES").as_deref() == Ok("1")
+                && (fixed_reference_enabled() || neoblender_ir::envvar::var("CORE_LOBES").as_deref() == Ok("1"))
                 && ordinary_lobes(&mats),
             match neoblender_ir::envvar::var("CORE_RECT").as_deref() {
                 Ok("2") if core && di == 0 && !has_transmission && !has_volume => 2,
@@ -3963,7 +4000,18 @@ fn render_attempt(
         let wf_cap = attempt.wavefront_capacity(dev.recommendedMaxWorkingSetSize() as usize);
         // A window fits several of the full frame's passes into one; wf_resolve still adds them pass by pass.
         let film_batch = attempt.batch(wf_cap, film_npx, spp);
-        let max_b = attempt.batch(wf_cap, npx, spp);
+        let max_b = if core
+            && adaptive.is_none()
+            && plan.is_none()
+            && !has_volume
+            && !progress.backed_off
+            && diagnostic.is_none()
+            && neoblender_ir::envvar::var("CORE_BUNDLE").as_deref() == Ok("1")
+        {
+            attempt.bundled_batch(wf_cap, npx, spp, film_batch, progress.stride)
+        } else {
+            attempt.batch(wf_cap, npx, spp)
+        };
         batch = film_batch.max(max_b / film_batch * film_batch);
         if compact || batch > film_batch {
             params.sample_group = film_batch;
@@ -4014,13 +4062,12 @@ fn render_attempt(
             });
         }
         let wf = wf_guard.as_ref().unwrap();
-        let max_steps = if has_transparent {
-            (ctx.max_bounce + 10) as usize
-        } else if has_transmission || (has_volume && ctx.volume_bounces > 0) {
-            (ctx.max_bounce + 2) as usize
-        } else {
-            (ctx.max_bounce.min(8) + 2) as usize
-        };
+        let max_steps = wavefront_steps(
+            ctx.max_bounce,
+            has_transparent,
+            has_transmission || (has_volume && ctx.volume_bounces > 0),
+            crate::pathtracer::physics_reference(),
+        );
         if dbg {
             eprintln!(
                 "hb: metal wf    shade_tg {} tris {} (transparent {}, trans {}, vol {}, steps {}, batch {}, adapt {:.3}, cache_hit {})",
@@ -6448,13 +6495,12 @@ impl GpuAnimSession {
                 });
             }
             let wf = wf_guard.as_ref().unwrap();
-            let max_steps = if self.has_transparent {
-                (self.max_bounce + 10) as usize
-            } else if self.has_transmission || (has_volume && self.volume_bounces > 0) {
-                (self.max_bounce + 2) as usize
-            } else {
-                (self.max_bounce.min(8) + 2) as usize
-            };
+            let max_steps = wavefront_steps(
+                self.max_bounce,
+                self.has_transparent,
+                self.has_transmission || (has_volume && self.volume_bounces > 0),
+                crate::pathtracer::physics_reference(),
+            );
             let compact_rows = lanes.div_ceil(w as usize);
             let indices = repair.as_ref().map_or(&acc_a, |r| r.indices);
             let mut done = 0u32;
@@ -7127,13 +7173,12 @@ impl GpuAnimSession {
                     params.medium.liquid_offset != 0,
                 )?;
                 let wf = _wf_guard_hold.as_ref().unwrap().as_ref().unwrap();
-                let max_steps = if self.has_transparent {
-                    (self.max_bounce + 10) as usize
-                } else if self.has_transmission || (has_volume && self.volume_bounces > 0) {
-                    (self.max_bounce + 2) as usize
-                } else {
-                    (self.max_bounce.min(8) + 2) as usize
-                };
+                let max_steps = wavefront_steps(
+                    self.max_bounce,
+                    self.has_transparent,
+                    self.has_transmission || (has_volume && self.volume_bounces > 0),
+                    crate::pathtracer::physics_reference(),
+                );
                 let wf_tg = MTLSize {
                     width: 64,
                     height: 1,

@@ -71,7 +71,8 @@ def batch(dest, *worker_args):
     print(receipt, round(seconds, 3), "seconds")
 
 
-# Use the actual render-call clock. No EXR export or pixel readback in that clock.
+# Force a real background render each time. Follow bench/cycles_gpu_bench.py
+# and subtract a separate save of the identical result. Retain both clocks.
 ENABLE = """
     pref = bpy.context.preferences.addons['cycles'].preferences
     pref.compute_device_type = 'METAL'
@@ -87,11 +88,18 @@ ENABLE = """
 """
 TIMED = """
     import time
-    ms = []
+    ms, gross, write = [], [], []
+    s.render.image_settings.exr_codec = 'NONE'
+    copy = dest.with_name("timing-write.exr")
     for i in range(4):
         t = time.perf_counter()
-        result = bpy.ops.render.render(write_still=False)
-        ms.append(1000*(time.perf_counter()-t))
+        result = bpy.ops.render.render(write_still=True)
+        gross.append(1000*(time.perf_counter()-t))
         assert result == {'FINISHED'} and s.cycles.device == 'GPU'
-    bpy.data.images['Render Result'].save_render(str(dest), scene=s)
+        t = time.perf_counter()
+        bpy.data.images['Render Result'].save_render(str(copy), scene=s)
+        write.append(1000*(time.perf_counter()-t))
+        ms.append(gross[-1]-write[-1])
+        copy.unlink()
+    assert all(t>0 for t in ms[1:])
 """

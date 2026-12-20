@@ -1,0 +1,29 @@
+running 7 tests
+test pathtracer::mean_check_keeps_linear_dc_and_rejects_unsafe_frames ... ok
+test pathtracer::mean_check_varies_continuously_with_frame_size ... ok
+test pathtracer::physics_fog_infinite_clear_channel ... ok
+test pathtracer::physics_lens_scale_is_invariant ... ok
+test pathtracer::physics_matched_glass_uses_discrete_mass ... ok
+test pathtracer::physics_reference_tests::physics_furnace_sample_measure ... metal=1 trans=0 coat=0 r=0.68 mu=0.19 R+T=0.998246
+metal=1 trans=0 coat=0 r=0.68 mu=0.7 R+T=0.997549
+metal=1 trans=0 coat=0 r=0.68 mu=1 R+T=0.998800
+metal=1 trans=0 coat=0 r=1 mu=0.19 R+T=0.997666
+metal=1 trans=0 coat=0 r=1 mu=0.7 R+T=0.998043
+metal=1 trans=0 coat=0 r=1 mu=1 R+T=0.998260
+metal=0 trans=1 coat=0 r=0.51 mu=0.19 R+T=0.999762
+metal=0 trans=1 coat=0 r=0.51 mu=0.7 R+T=1.000555
+metal=0 trans=1 coat=0 r=0.51 mu=1 R+T=0.999147
+metal=0 trans=0 coat=0 r=0.63 mu=0.19 R+T=0.999528
+metal=0 trans=0 coat=0 r=0.63 mu=0.7 R+T=0.999492
+metal=0 trans=0 coat=0 r=0.63 mu=1 R+T=0.999710
+metal=0 trans=0 coat=1 r=0.42 mu=0.19 R+T=1.000064
+metal=0 trans=0 coat=1 r=0.42 mu=0.7 R+T=0.998223
+metal=0 trans=0 coat=1 r=0.42 mu=1 R+T=0.999158
+metal=0 trans=0 coat=0.5 r=0.54 mu=0.19 R+T=1.000106
+metal=0 trans=0 coat=0.5 r=0.54 mu=0.7 R+T=0.998833
+metal=0 trans=0 coat=0.5 r=0.54 mu=1 R+T=0.999441
+ok
+test pathtracer::physics_reference_tests::physics_reflection_sweep ... 720 pairs, max relative difference 0.0002286%
+ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 171 filtered out; finished in 0.07s

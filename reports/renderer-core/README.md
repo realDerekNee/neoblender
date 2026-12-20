@@ -1,5 +1,13 @@
 # NeoBlender 渲染内核原型
 
+**产品诊断和着色**　[第 56 轮固定采样与清漆诊断](round56/REPORT.md) · [第 57 轮自适应降噪](round57/REPORT.md) · [第 59 轮入射能量缓存](round59/REPORT.md)。768×432 下手机与音箱的选择性降噪约为 15 和 18 ms，香水仍需约 76 ms。入射能量缓存未带来收益。[第 54 轮](round54/REPORT.md)的 720p 音箱两次出现 Metal Hang，相关内核计时已撤回。[第 55 轮](round55/REPORT.md)记录了固定槽位的早期着色实验。
+
+**完整光泽深度**　[第 58 轮实测](round58/REPORT.md) · [并排图](round58/summary.png)。物理档 45/45，与实测 Cycles Metal 达到逐图门槛 7/9。七项中有三项快过原路径。两项玻璃接收面仍超线。
+
+**历史记录**　[第 53 轮](round53/REPORT.md)的不透明场景受旧的调度上限影响，撤回同设置倍数。[第 52 轮着色拆分](round52/REPORT.md)的混合材质追踪节省 19.9%，其余四组无收益。
+
+**R2 统一验收**　[第 51 轮](round51/REPORT.md) 物理档共同项 45/45，同参数 Cycles 均值 9/9、空间 7/9。玻璃接收面两项超线，整套未通过。[并排图](round51/compare.png) · [玻璃噪声](round51/noise.png) · [尺寸复核](round51/size.png)。早期产品档速度不能转作物理档结论。
+
 **第 22 至 32 轮** [一页对比图和速度](round32/rounds22-32.pdf) · [高清图](round32/rounds22-32.png) · [原始速度表](round32/rounds22-32.csv) · [统一参数的 9 张结果](round32/REPORT.md)。第 32 轮按实际 Cycles 档复核，手机、香水、音箱分别通过 0/3、0/3、3/3。音箱对 Cycles 为 3.91 倍。其余不计同画质倍数。
 
 [材质着色](round22/REPORT.md) · [分区降噪](round23/REPORT.md) · [提前终止](round24/REPORT.md) · [二次判断](round25/REPORT.md) · [重测基线](round26/REPORT.md) · [玻璃暗倒影](round27/REPORT.md) · [缩小网络](round28/REPORT.md) · [4 spp 早停](round29/REPORT.md) · [8 spp 早停](round30/REPORT.md) · [提前保护投影](round31/REPORT.md)

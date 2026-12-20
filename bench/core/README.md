@@ -425,3 +425,100 @@ python3 bench/core/short_stage.py "$out"
 - 钻戒只取 `fdc556b` 源码归档和 `17f802c` 场景接口。脚本只提交每批 3 或 7 spp 的 12 个小任务。高采样量的原测试及他人工作树均不在执行路径上。
 - 诊断仅供短任务。静帧波前使用 `NB_CORE_DIAGNOSTICS=encoders` 时，每批保留一个追踪命令，每一跳给求交、精确求交、着色、阴影和队列单独命名并申请编码器状态。`NB_CORE_DIAGNOSTICS=stages` 进一步在各阶段间等待 GPU 完成。两档都在故障后停止，不能用于测速。系统可能只返回 Affected，不能据此指认具体指令。
 - 只对原始本机回执运行 `python3 bench/core/mac_fault_windows.py "$out" round22`。额外的 320×180 诊断在 `round22/checks` 内，验证命令数量和 RGB 差异，不进入渲染速度统计。
+
+## 第 51 至 57 轮复测
+
+同机共用 `../../.gpu-bench.lock`。释放后跨进程让出 30 秒。按批次预约，单批最多 570 秒，超时终止本批进程组。旧版常驻服务的进程预检已取消。各个命令从内核工作树根目录运行，环境与第 51 轮一致。运行前按上文展开 `44e679e` 的审查脚本并完成 `c5bf634` 原生审查。中断后可用 `r2_resume.py` 补缺少的组，完整组核对 SHA、场景和回执。该脚本沿用两个官方评分器，未全过时返回 1。
+
+```sh
+P=.core-env/bin/python
+out=../../neoblender-renderer/core
+"$P" bench/core/r2_resume.py "$out/physics-r2/c5bf6344c293"
+"$P" bench/core/physics_r2_report.py "$out/physics-r2/c5bf6344c293" "$out/round51"
+
+# 从未编译过的快照开始。相同快照已有一次性归档时复用其二进制。
+"$P" bench/core/layer_means.py "$out" build 682170f
+"$P" bench/core/r2_timing.py "$out" build
+bash bench/core/build_products.sh "$out" 2c3152e v56
+"$P" bench/core/layer_means.py "$out" run 682170f
+"$P" bench/core/layer_means.py "$out" score 682170f
+"$P" bench/core/r2_timing.py "$out" run
+"$P" bench/core/r2_timing.py "$out" score
+
+# 产品场景为伴随试验，使用 Studio 17f802c 的 DSL 和本机配对导出。
+"$P" bench/core/product_metal.py "$out" run cycles candidate core reference ablations
+"$P" bench/core/product_linear.py "$out"
+"$P" bench/core/linear_residual.py "$out" 56
+
+# 专用着色器回放，使用原生材质和线性输出，独立于官方打分。
+PYTHONPATH=bench/core "$P" -c 'from physics_check import build; build("2227d76",trace=True)' "$out"
+"$P" bench/core/reference_replay.py "$out" run
+"$P" bench/core/reference_replay.py "$out" score
+
+# 同一上限和显式噪声阈值的产品对照
+"$P" bench/core/adaptive_pair.py "$out" run
+"$P" bench/core/adaptive_pair.py "$out" score
+"$P" bench/core/linear_residual.py "$out" 57
+```
+
+- `metal_groups.py` 将上述已备好输入的短任务放在同一把锁内依次运行，仍受 570 秒限制。示例为 `"$P" bench/core/metal_groups.py "$out" target/group-01 fixtures cycles layers`。如果某个子任务抛错，立即结束本批，只为本批中已经完整成功的任务写入收据。超时、失锁、重试、设备回退均不采用。
+- Cycles Metal 复用审查脚本和物理档 `plan.json`，只改变设备并增加持久化与计时。为确保后台每次都重渲，`write_still=True` 并从每次调用扣掉同一帧另存未压缩 EXR 的实测时间。保留原始两段时间。Neo 用 `render_pathtrace_with_stats`，把全精度写盘安排在预热，并核对三次热运行的 RGBA8。各自按同种子三次取中位数，再在两个种子间求平均。只列同时通过官方该场景与实际计时图均值、钳制和空间检查的单项耗时比。整套验收还有失败时禁止概括成整套同画质提速。
+- `NB_PHYSICS_REFERENCE=1 NB_RENDER_CORE=1 NB_WAVEFRONT=1 NB_CORE_LAYER_MEAN=1` 缓存常量层积分，若命中时粗糙度变化则重算。`NB_CORE_LOBES=2` 仅在这个组合下选择专门的物理槽位求值。未开层积分时不改变布局。`NB_CORE_OIDN_BATCH=1` 在 OIDN 的 Metal 高质量多滤波流程中顺序排队，读回前同步。缺少异步符号时保留原流程。上述实验默认关闭，整图计时从不跨帧复用已渲染的颜色。
+- 产品线性原图不能等同于九张标准场景。第 56 轮使用 768×432、64 spp、三个种子、物理传输参数和高质量 OIDN。额外的 `roi` 为分区降噪实验。相机、材质和场景取各自文件，参数和摘要见 `cycles/plan.json`。先检查线性偏差，再讨论能否按独立参考图追平各自的成片。旧产品参考与新物理参数不配对。
+- 第 54 轮在音箱的追踪阶段发生两次 Metal Hang。原任务的 Cycles 部分在此前已完成，保留设置和原图。Neo 整组作废。用 `interrupted_stills.py` 只从原始帧复算画质。第 56、57 轮的产品计时用 `2c3152e` 的 `NB_CORE_PACED=1`，原路径与新内核均一次只允许一条追踪命令在途。768×432 全活跃区每批一个样本。每当连续工作满 5 ms，就在队列排空后等待至少 3 ms，时间计入。错误直接返回，禁止自动重跑。该开关独立于底层实现的选择，默认关闭。只表示调整工作量和调度，未解决 GPU 卡死根因。
+- 原路径指同一提交及物理修复、相同波前追踪方式、`NB_RENDER_CORE=0`。第 57 轮自适应上限 64 spp、阈值 0.05、两端都启用高质量 OIDN。各自的实际收敛规则不同，前两种子平均和第三种子留出分别核对线性误差。第 58 轮重测原路径、内核和优化档，采用第 53 轮的固定采样设置和完整光泽深度。
+
+### 第 58 轮深反射与第 59 轮入射能量回放
+
+第 53、55 轮使用旧的调度上限。不透明、无透明贴图时，物理档要求完整的光泽反射预算。第 58 轮的 `2c3152e` 修正了 3 处波前调度上限，每条光路仍受原有 64 步保护。运行前需要第 51、52、55 轮输入，`44e679e` 审查代码和第 53 轮的旧二进制。本轮每个源码快照只构建一次。运行下面各组时使用空的新输出目录，保留已完成的运行回执。
+
+```sh
+PYTHONPATH=bench/core "$P" -c 'from physics_check import build; build("2c3152e",timed=True)' "$out"
+"$P" bench/core/physical_depth.py "$out" prepare
+"$P" bench/core/physical_depth.py "$out" run
+"$P" bench/core/physical_depth.py "$out" score
+"$P" bench/core/incoming.py "$out" build
+"$P" bench/core/incoming.py "$out" prepare
+"$P" bench/core/incoming.py "$out" run
+"$P" bench/core/incoming.py "$out" score
+```
+
+- `physical_depth.py` 复用审查线相同设置的 Cycles CPU 图，原始验收调用 `accept.py --score` 和 `boundary.py --score`。另用 Metal 对两边同时重测。旧版只参加双镜面阶梯实验。额外着色档不改审查脚本的开关，另跑 52 张原始输入并对实际计时帧重算。
+- `incoming.py` 只修改工作树内一次性源码归档。两批对照按 A、B、B、A 顺序执行，使用新的修复版本，评估同一次命中在直接光估计和间接光采样中共享能量查表值的影响。
+- 为减少排队，`product_metal.py "$out" run` 不带分组名仅准备输入，`adaptive_pair.py "$out" prepare` 和 `incoming.py "$out" prepare` 同理。随后只运行一次 `metal_groups.py "$out" target/新目录 product_cycles product_candidate product_core product_reference product_ablations adaptive incoming` 即可一起测量，仍应用 570 秒总上限。
+- 材质误差分解使用 Blender 后台 CPU 端网格求交，不会发出渲染请求。对首交材质分区，另统计距离边界两像素之外的均值偏差。回放第 54 轮时只取已完成的候选图。
+
+```sh
+B=/Applications/Blender.app/Contents/MacOS/Blender
+"$B" --background --factory-startup --disable-autoexec -t 2 "$out/../round1/eq5/blend/phone_dark.blend" --python-exit-code 2 --python bench/core/phone_mask.py -- "$out/round56"
+"$B" --background --factory-startup --disable-autoexec -t 2 "$out/../round1/eq5/blend/phone_dark.blend" --python-exit-code 2 --python bench/core/phone_mask.py -- "$out/round54" "$out/round56/phone720"
+"$P" bench/core/phone_metrics.py "$out/round54"
+"$P" bench/core/phone_metrics.py "$out/round56"
+```
+
+### 第 60 轮小画幅批次
+
+`NB_RENDER_CORE=1 NB_CORE_BUNDLE=1` 允许固定采样的 Metal 波前静帧在同一批内计算多个完整的 64 样本组。仍逐组累加。只在单批最多 524288 条路径、512 spp、能对齐检查点时生效。分组重打光、体积、自适应、诊断、恢复和保守调度不会开启。第 60 轮沿用第 58 轮的原生审查和计时流程，先以原开关作统一验收，再以优化档重放 52 张物理输入，四组正反序验证合批是否改变图像。
+
+```sh
+PYTHONPATH=bench/core "$P" -c 'from physics_check import build; build("c64f907",timed=True)' "$out"
+"$P" bench/core/physical_depth.py "$out" prepare 60
+"$P" bench/core/physical_depth.py "$out" run 60
+"$P" bench/core/physical_depth.py "$out" score 60
+```
+
+手机清漆的 CPU 诊断使用上文 Studio v56 源码归档。执行 `coat_test.py "$out" build`、`coat_test.py "$out" run` 和 `coat_test.py "$out" score`，需要第 56 轮材质分区文件。两组都关闭降噪，不计时。仅对一次性归档添加一个开关，考查清漆对基底镜面反射的覆盖判断。临时关闭这个判断会破坏互易模型，不能作为正式画质或性能配置。
+
+### 第 61 轮原路径节流和分区双预滤
+
+`6e36b9f` 修正了 `NB_CORE_PACED=1` 时原路径没有实际等待队列排空的问题。之前两种路径都将批次减至一个样本，原路径缺少主动间隔。第 56、57 轮因此撤回原路径的计时。对每个新进程验证 4 次渲染都出现主动间隔，并复核热渲染与预热的 RGBA8。如果不一致，该组计时留空。
+
+`NB_CORE_AUX=packed NB_CORE_ROI=16` 用于 64 spp 起的高质量 Metal 完整静帧。仅对识别出平滑边缘且足以节省网络面积的画面做横向压缩，维持反照率和法线的双预滤。未命中时保持全图高质量预滤。默认关闭，不改变已有 `selective` 或显式设备设置。
+
+```sh
+bash bench/core/build_products.sh "$out" 6e36b9f v57
+"$P" bench/core/paired_pacing.py "$out" run
+"$P" bench/core/paired_pacing.py "$out" score
+```
+
+重用第 56、57 轮已计时的两组 Cycles 原图。输入文件、参数和浮点图摘要必须一致。另有分组计时回执恢复命令 `metal_groups.py "$out" target/原目录 receipts 原分组列表`，只在整批 `lease.json` 和 `completed.json` 均已保存时分发已完成分组的回执。若已有回执不一致即报错，不重做 GPU 工作。

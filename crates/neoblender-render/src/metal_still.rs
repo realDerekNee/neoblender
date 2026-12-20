@@ -119,6 +119,28 @@ impl Attempt {
         ((capacity / pixels.max(1)) as u32).clamp(1, spp.min(limit))
     }
 
+    // A small film can leave much of a wavefront idle even at 64 spp.
+    // Submit several 64-sample groups together. wf_resolve still reduces
+    // each group in order. Never enlarge a recovery dispatch or cross a
+    // checkpoint. Keep the combined job under the serial path budget.
+    pub fn bundled_batch(&self, capacity: usize, pixels: usize, spp: u32, group: u32, stride: u32) -> u32 {
+        let ordinary = self.batch(capacity, pixels, spp);
+        if !self.core || self.serial || group != 64 || spp <= group || pixels == 0 {
+            return ordinary;
+        }
+        let paths = capacity.min(524_288);
+        let limit = ((paths / pixels) as u32).min(512).min(spp);
+        let groups = limit / group;
+        if groups < 2 {
+            return ordinary;
+        }
+        let bound = (2..=groups)
+            .rev()
+            .find(|count| stride.is_multiple_of(group * count))
+            .unwrap_or(1);
+        group * bound
+    }
+
     // The opaque wavefront pool needs 204 bytes per live path. Use
     // at most 1/32 of Metal's recommended working set for automatic
     // selection. Explicit wavefront mode retains its previous floor.
@@ -213,6 +235,12 @@ pub(super) fn run<T>(
     start: u32,
     mut render: impl FnMut(&Attempt) -> Result<T, String>,
 ) -> Result<T, String> {
+    // A shared display can request the conservative path up front.
+    // This is explicit for *both* sides of a benchmark. No replay on
+    // failure, no second workload, and no change to the requested spp.
+    if neoblender_ir::envvar::var("CORE_PACED").as_deref() == Ok("1") {
+        return render(&Attempt::new(core, true));
+    }
     #[cfg(test)]
     if core && SERIAL.get() {
         return render(&Attempt::new(true, true));
@@ -321,9 +349,15 @@ impl<'a> Passes<'a> {
         self.limit = 1;
     }
 
+    // Explicit serial mode also applies to a core-off control. Reducing
+    // batch size alone leaves the entire command stream outstanding.
+    fn must_drain(&self, pending: usize) -> bool {
+        (self.attempt.core || self.attempt.serial) && pending >= self.limit
+    }
+
     pub fn submitted(&mut self, cb: Command) -> Result<(), String> {
         self.commands.push(cb);
-        if self.attempt.core && self.commands.len() - self.checked >= self.limit {
+        if self.must_drain(self.commands.len() - self.checked) {
             self.finish()?;
             if let Some(gap) = self.pacing.and_then(|p| p.pause(self.last_yield.elapsed())) {
                 std::thread::sleep(gap);
@@ -406,6 +440,31 @@ fn second_decision_is_bounded_and_opt_in() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_serial_drains_each_submission_for_legacy_and_core() {
+        for core in [false, true] {
+            let serial = Attempt::new(core, true);
+            let paced = Passes::new(&serial, false, false, false);
+            assert!(!paced.must_drain(0));
+            assert!(paced.must_drain(1));
+            assert!(paced.pacing.is_some());
+            let ordinary = Attempt::new(core, false);
+            let queue = Passes::new(&ordinary, false, false, false);
+            assert!(!queue.must_drain(1));
+            assert_eq!(queue.must_drain(3), core);
+        }
+    }
+
+    #[test]
+    fn serial_720p_limits_group_size_for_both_paths() {
+        for core in [false, true] {
+            let a = Attempt::new(core, true);
+            let cap = a.wavefront_capacity(16usize << 30);
+            assert_eq!(a.batch(cap, 1280 * 720, 128), 1);
+            assert_eq!(Pacing::new(false, a.recovering()).unwrap().inflight, 1);
+        }
+    }
 
     #[test]
     fn short_pilot_respects_fixed_samples_and_only_restores_explicit_requests() {
@@ -505,6 +564,36 @@ mod tests {
             assert!(result.is_err());
             assert_eq!(n, expected);
         }
+    }
+
+    #[test]
+    fn small_wavefronts_preserve_resolve_groups_and_reference_boundaries() {
+        let cap = 2_097_152;
+        for (core, serial) in [(false, false), (false, true), (true, true), (true, false)] {
+            let attempt = Attempt::new(core, serial);
+            for spp in [1, 63, 64, 65, 128, 129, 191, 320, 512, 513, 2048, 8192] {
+                for pixels in [1, 576, 1600, 2304, 4096, 4097, 8192, 320 * 180, 768 * 432, 1280 * 720] {
+                    let group = attempt.batch(cap, pixels, spp);
+                    for stride in [0, 192, 256] {
+                        let batch = attempt.bundled_batch(cap, pixels, spp, group, stride);
+                        assert!(batch >= group && batch <= spp && batch.is_multiple_of(group));
+                        if batch > group {
+                            assert!(core && !serial && group == 64);
+                            assert!(stride.is_multiple_of(batch));
+                            assert!(pixels * batch as usize <= 524_288);
+                        }
+                        if !core || serial || pixels > 4096 {
+                            assert_eq!(batch, group);
+                        }
+                    }
+                }
+            }
+        }
+        let a = Attempt::new(true, false);
+        assert_eq!(a.bundled_batch(cap, 576, 512, 64, 0), 512);
+        assert_eq!(a.bundled_batch(cap, 4096, 2048, 64, 256), 128);
+        assert_eq!(a.bundled_batch(cap, 576, 2048, 64, 256), 256);
+        assert_eq!(a.bundled_batch(cap, 576, 2048, 32, 256), 64);
     }
 
     #[test]
