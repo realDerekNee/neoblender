@@ -1,0 +1,26 @@
+{
+  "cadence-4": {
+    "specialization": [
+      "nb: compiling matched flight pilots 4 4"
+    ],
+    "sha": "80eca302617583d333d585caf7600e1dbd731a8f87cae8170f54c759dd3b6cb6",
+    "log_sha": "39a8e43386e192008ba046a41a3f5a85d36432348e9dbac3e419abcc936d2168"
+  },
+  "clear-16": {
+    "specialization": [],
+    "sha": "bcb4915685ec0c36a38ffe0d99ec4e6171817f041b4fdeaeeb6229feaf1ea303",
+    "log_sha": "2d87747cedf174658574bc3dddb39806ee4c81730a42400a590aa763dcbfde1f"
+  },
+  "cadence-64": {
+    "specialization": [
+      "nb: compiling matched flight pilots 64 64"
+    ],
+    "sha": "f372a412e77df0d0bf4ab2ba4a84a102c54ff693c3ba9da3ba2dc9720f568feb",
+    "log_sha": "be2cc405aa1abf42921831c4b764d1bf4f879160b340df79ef5e2c7c9672a622"
+  },
+  "probe": {
+    "source": "692fff830a8b0a364bada754c33fe43459b0df8f91a3d5d46cd2541793920066",
+    "revision": "62c38694e4a3a8a81fbad1a0d0e46cbc568ff09d",
+    "test": "a5f1cf4ebb8904659210c71d8fdd44591ba2e18f6b1fbc97a10d8c9de74910f8"
+  }
+}

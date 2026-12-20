@@ -81,6 +81,28 @@ def status(rows, cy):
     )
 
 
+def verify_port(folder, trials):
+    plan = {"stage": {1, 6, 36, 60}, "phone": {6, 11, 16, 60}, "perfume": {6, 31, 36, 56}}
+    key = lambda row: (row["scene"], int(row["frame"]))
+    previous = {key(r): r for r in read(folder / "previous.csv")}
+    probe = {key(r): r for r in trials if r["tag"] == "r8port"}
+    pairs = read(folder / "port.csv")
+    expected = {(scene, i) for scene, positions in plan.items() for i in positions}
+    assert len(previous) == 39
+    assert len(pairs) == len(probe) == 12 and {key(r) for r in pairs} == set(probe) == expected
+    for r in pairs:
+        prior = previous[key(r)]
+        newer = probe[key(r)]
+        assert r["r7"] == prior["sha256"] and r["r8"] == newer["sha256"]
+        assert r["split_pass"] == newer["numeric"] == "True"
+        assert float(r["r7_to_ref"]) == float(prior["full"])
+        assert math.isclose(float(r["r8_to_ref"]), float(newer["full"]), rel_tol=1.0e-12)
+        assert 0 <= float(r["rmse"]) <= float(r["max_delta"]) <= 1.0
+        assert (r["same"] == "True") == (float(r["rmse"]) == 0.0)
+        assert abs(float(r["r8_to_ref"]) - float(r["r7_to_ref"])) <= float(r["rmse"]) + 1.0e-12
+    print("R7/R8:", len(pairs), "pairs, identical", sum(r["same"] == "True" for r in pairs))
+
+
 def check(folder, images=False):
     c = read(folder / "cycles.csv")
     assert len(c) == 39
@@ -91,6 +113,7 @@ def check(folder, images=False):
         assert passed((n, "cycles"), g)
         cy[n] = g
     data = read(folder / "trials.csv")
+    verify_port(folder, data)
     groups = defaultdict(list)
     for row in data:
         groups[row["scene"], row["tag"]].append(row)
