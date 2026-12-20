@@ -48,6 +48,8 @@ class RoundThree(unittest.TestCase):
 
     def test_no_profile_leak(self):
         self.assertEqual(flags("metal", "product", 0, False), {})
+        with self.assertRaises(ValueError):
+            flags("metal","product",0,True)
         self.assertEqual(flags("metal", "control", 0, False), dict(NB_PHYSICS_UNCLAMPED="1"))
         self.assertEqual(settings("physics", 0)["volume_bounces"], 0)
         self.assertEqual(settings("physics", 1)["volume_bounces"], 1)

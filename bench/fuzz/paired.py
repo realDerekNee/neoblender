@@ -77,6 +77,8 @@ def settings(profile, volume_bounces):
 
 def flags(device, profile, volume_bounces, cycles_bsdf):
     result = {}
+    if cycles_bsdf and profile != "physics":
+        raise ValueError("directional override is only valid on the reference path")
     if profile == "physics":
         result.update(NB_PHYSICS_REFERENCE="1")
         if device == "metal":
@@ -154,6 +156,11 @@ def run(out, binaries, *, device="metal", cycles=True, batch=None, workers=1,
     for b in binaries:
         if not b.isidentifier() or not b.isascii():
             raise ValueError(b)
+        # Earlier probes silently ignore these switches. Never count them
+        # as running the requested extension in a new campaign.
+        for opt, enabled in (("VOLUME_BOUNCES",volume_bounces), ("CYCLES_BSDF",cycles_bsdf)):
+            if enabled and opt.encode() not in (AUDIT/b).read_bytes():
+                raise ValueError(f"probe {b} lacks {opt}")
         if sss and (device != "metal" or not (AUDIT/(b+".sss")).exists()
                     or (AUDIT/(b+".sss")).read_text() != (AUDIT/(b+".sha")).read_text()):
             raise ValueError("SSS requires an extended Metal probe")
@@ -329,17 +336,17 @@ def campaign(args):
         if not recipes:
             continue
         prepare(out, recipes)
-        run(out, args.probes)
+        run(out, args.probes, cycles_bsdf=args.cycles_bsdf)
         # Canonicalize any tuples via the frozen recipes before scoring.
         for b in args.probes:
-            scores = collect(out, json.loads((out/"recipes.json").read_text()), b)
+            scores = collect(out, json.loads((out/"recipes.json").read_text()), b, cycles_bsdf=args.cycles_bsdf)
             print(out, b, len(scores), "energy", sum(r["passed"] for r in scores.values()),
                   "spatial", sum(r["spatial_passed"] for r in scores.values()), flush=True)
         (out/"done").write_text(json.dumps(vars_for_replay(args)))
     if not args.screen_only and (args.width, args.spp) == (16, 64):
         from resample import follow_up
         for b in args.probes:
-            follow_up(args.out, args.out/"adjudicated"/b, b, args.batch)
+            follow_up(args.out, args.out/"adjudicated"/b, b, args.batch, cycles_bsdf=args.cycles_bsdf)
 
 
 def vars_for_replay(args):
@@ -361,6 +368,8 @@ if __name__ == "__main__":
     draw.add_argument("--studio", action="store_true", help="Only unconstrained material / light combinations")
     parser.add_argument("--minimal", action="store_true")
     parser.add_argument("--sss", action="store_true")
+    parser.add_argument("--cycles-bsdf", action="store_true",
+                        help="Directional Cycles BSDF, retaining the reference integrator limits")
     parser.add_argument("--screen-only", action="store_true",
                         help="Skip automatic 1024-spp follow-up of failed 16x16, 64-spp screens")
     parser.add_argument("--probes", nargs="+", default=["before"])

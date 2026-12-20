@@ -31,7 +31,7 @@ def tile(a, white, width):
     return im.resize((width,width),Image.Resampling.NEAREST)
 
 
-def sheet(shard, out, before, after, names, title="Paired regressions"):
+def sheet(shard, out, before, after, names, title="Paired regressions", *, product=False):
     data = json.loads((shard/"recipes.json").read_text())
     scores = {b:json.loads((shard/b/"scores.json").read_text()) for b in (before,after)}
     side, left, step = 192, 252, 214
@@ -39,7 +39,8 @@ def sheet(shard, out, before, after, names, title="Paired regressions"):
     draw = ImageDraw.Draw(canvas)
     def label(x,y,text,size=19,ink="#d6e3ee",bold=False):
         draw.text((x,y),text,fill=ink,font=font(size,bold))
-    label(30,24,"NEOBLENDER    /    PHYSICS    +    CYCLES",16,"#69d8c4",True)
+    profile = "PRODUCT" if product else "PHYSICS"
+    label(30,24,f"NEOBLENDER    /    {profile}    +    CYCLES",16,"#69d8c4",True)
     label(30,54,title,37,"#ffffff",True)
     label(30,108,"Energy and NRMSE measured in linear RGB, two seeds. One exposure per row. Residuals show absolute RGB differences.",18)
     for i,text in enumerate(("Cycles", "Before", "After", "Before error  ×4", "After error  ×4")):
@@ -67,7 +68,9 @@ def sheet(shard, out, before, after, names, title="Paired regressions"):
             label(left+(i+1)*step,y+201,delta,17,color,True)
             label(left+(i+3)*step,y+201,err,17,color,True)
         draw.line((30,y+236,canvas.width-34,y+236),fill="#34414d",width=1)
-    label(30,canvas.height-50,"Energy tolerance ±2%    /    NRMSE limit 6%    /    No denoising, adaptive sampling, clamping or glossy filtering",17)
+    footer = ("Energy ±2%    /    NRMSE 6%    /    Clip gap 1 pp    /    Indirect clamp 10, glossy filter 1, no denoising"
+              if product else "Energy tolerance ±2%    /    NRMSE limit 6%    /    No denoising, adaptive sampling, clamping or glossy filtering")
+    label(30,canvas.height-50,footer,17)
     canvas.save(out)
 
 
