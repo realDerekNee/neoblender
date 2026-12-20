@@ -1,0 +1,2 @@
+scene,passed,strict_psnr,strict_all,base,wall,speed,avg_spp,motion_safe_groups,continuous,global_gate,edge_gate,areas,center,main_psnr,main_ssim,main_tmae,extra_psnr,extra_ssim,extra_tmae
+attic,True,True,True,577.581167621538,199.76921286061406,2.8912421456279978,22.522449383519806,0,True,True,True,metal=True eye=True,-0.031718243652027134,0.3778708607988577,2.26458376438865e-05,1.0491277038469284,0.397642441656167,4.5789417685848655e-05,1.0346016667309519

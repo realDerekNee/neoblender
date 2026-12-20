@@ -2,6 +2,10 @@
 
 import json
 import sys
+from zipfile import ZipFile
+from pathlib import Path
+
+from development import check
 from offline15 import score, docs, g, keys, read, delivery
 
 
@@ -10,13 +14,38 @@ def clips(k, verify):
     full, _ = delivery(k, k)
     assert plan["exe"] == full["exe"] == read("frozen")["exe"]
     data = []
-    for pilot in plan["cases"]:
+    replay = []
+    decoded = enumerate(g.frames(docs / (k + ".mp4")))
+    for pilot in sorted(plan["cases"], key=lambda v: v["first"]):
         if pilot["key"] != k:
             continue
         first = pilot["first"]
         group = full["groups"][first // 20]
         (job,) = [t for t in full["jobs"] if t["first"] == first and t["finished"]]
         assert job["surface_history"] == pilot["static"]
+        with ZipFile(docs / f"Q-{k}-tests.zip") as z:
+            observed = {Path(f).name: z.read(f) for f in z.namelist() if f.startswith(f"{k}-{first}/")}
+        frames, earlier, _ = check(observed, pilot, read("Q-build"))
+        counts = json.loads(observed["jobs.json"])[-1]["counters"]
+        for j, rgb in decoded:
+            if j < first:
+                continue
+            slot = j - first
+            diff = abs(frames[slot].astype("i2") - rgb)
+            replay.append(
+                dict(
+                    first=first,
+                    frame=j,
+                    same_source=earlier[slot]["sha"] == group["frames"][slot]["sha"],
+                    same_decoded=not diff.any(),
+                    decoded_mae=float(diff.mean()),
+                    decoded_max=int(diff.max()),
+                )
+            )
+            if slot == 19:
+                break
+        recent = replay[-20:]
+        assert [x["frame"] for x in recent] == list(range(first, first + 20))
         data.append(
             dict(
                 scene=k,
@@ -26,11 +55,20 @@ def clips(k, verify):
                 film_paths=job["paths"],
                 same_paths=pilot["paths"] == job["paths"],
                 same_group_bytes=pilot["sha"] == group["sha"],
+                same_counters=counts == job["counters"],
+                source_matches=sum(t["same_source"] for t in recent),
+                decoded_matches=sum(t["same_decoded"] for t in recent),
+                decoded_mae=sum(t["decoded_mae"] for t in recent) / 20,
+                decoded_max=max(t["decoded_max"] for t in recent),
                 pilot=pilot["sha"],
                 film=group["sha"],
             )
         )
     assert len(data) == (4 if k == "attic" else 1)
+    for _ in decoded:
+        pass
+    assert len(replay) == 20 * len(data)
+    g.store(k + "-replay-frames.csv", replay, verify)
     g.store(k + "-replay.csv", data, verify)
     print(k, "identical pilots", sum(x["same_group_bytes"] for x in data), "/", len(data))
 
