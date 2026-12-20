@@ -4829,19 +4829,21 @@ impl GpuAnimSession {
                     enc.setBuffer_offset_atIndex(Some(&acc_a), 0, 9);
                     enc.setBuffer_offset_atIndex(Some(indices), step.offset, 10);
                 }
-                let gx = (w as usize).div_ceil(8);
-                let gy = rows.div_ceil(8);
+                // In a compact pass adjacent lanes come from one spatial
+                // tile. An 8x8 group would instead mix eight unrelated
+                // regions separated by a full image row in the list.
+                let group = if step.live > 0 && w >= 64 {
+                    MTLSize { width: 64, height: 1, depth: 1 }
+                } else {
+                    MTLSize { width: 8, height: 8, depth: 1 }
+                };
                 enc.dispatchThreadgroups_threadsPerThreadgroup(
                     MTLSize {
-                        width: gx,
-                        height: gy,
+                        width: (w as usize).div_ceil(group.width),
+                        height: rows.div_ceil(group.height),
                         depth: params.sample_count as usize,
                     },
-                    MTLSize {
-                        width: 8,
-                        height: 8,
-                        depth: 1,
-                    },
+                    group,
                 );
 
                 let wf_tg = MTLSize {
@@ -4982,11 +4984,7 @@ impl GpuAnimSession {
                         height: rows,
                         depth: 1,
                     },
-                    MTLSize {
-                        width: 8,
-                        height: 8,
-                        depth: 1,
-                    },
+                    group,
                 );
                 enc.endEncoding();
                 cb.commit();

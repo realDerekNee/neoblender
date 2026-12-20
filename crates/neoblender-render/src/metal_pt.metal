@@ -4017,6 +4017,17 @@ kernel void wf_raygen(constant Params &P [[buffer(0)]],
             outs[pid].nrm = half4(0.0h, 0.0h, 0.0h, 65000.0h);
         }
     }
+    // A temporal queue already lists exactly its surviving camera sites.
+    // The physical path id is therefore also the primary queue slot.
+    // Preserve compaction if the shader can suppress any listed sample.
+    if (live && !(P.guide_mode & 0x900u) && P.adaptive_threshold == 0.f) {
+        if (valid) {
+            q_out[pid] = pid;
+            if (pid == 0u)
+                atomic_store_explicit(&ctrl[0], npx * P.sample_count, memory_order_relaxed);
+        }
+        return;
+    }
     uint lane = valid ? 1u : 0u;
     uint off = simd_prefix_exclusive_sum(lane);
     uint tot = simd_sum(lane);

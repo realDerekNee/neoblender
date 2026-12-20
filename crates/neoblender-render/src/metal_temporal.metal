@@ -91,6 +91,21 @@ inline bool probe_site(uint2 xy, bool bright){
     uint step=bright?2u:0u;
     return xy.y%pitch==pitch/2u && xy.x%pitch==(pitch/2u+step*(xy.y/pitch))%pitch;
 }
+// Keep adjacent surface sites together when appending to the four
+// disjoint lists. Each active SIMD group reserves one span per tier.
+// No lane reads a neighbour's inactive tier, including on partial tiles.
+inline void append_site(device atomic_uint *count, device uint *indices,
+                        uint pixels, uint idx, uint tier) {
+    for (uint t = 0; t < 4; ++t) {
+        uint emit = uint(t == tier);
+        uint n = simd_sum(emit);
+        uint offset = simd_prefix_exclusive_sum(emit);
+        uint base = 0u;
+        if (simd_is_first() && n) base = atomic_fetch_add_explicit(count + t, n, memory_order_relaxed);
+        base = simd_broadcast_first(base);
+        if (emit) indices[pixels * t + base + offset] = idx;
+    }
+}
 // Give extra paths to coverage changes and curved surfaces. On a moving
 // set every visible part of the moving object needs fresh illumination.
 kernel void find_detail(constant Inputs &p [[buffer(0)]], device const Surface *depth [[buffer(1)]],
@@ -196,8 +211,7 @@ kernel void find_detail(constant Inputs &p [[buffer(0)]], device const Surface *
 #endif
             return;
         }
-        uint k=atomic_fetch_add_explicit(count+tier,1u,memory_order_relaxed);
-        indices[k+tier*p.size.x*p.size.y]=idx;
+        append_site(count, indices, p.size.x * p.size.y, idx, tier);
         return;
     }
     if(p.size.z!=1 || reveal) focus|=complex;
@@ -222,8 +236,7 @@ kernel void find_detail(constant Inputs &p [[buffer(0)]], device const Surface *
     }else if(!focus){
         return;
     }
-    uint k=atomic_fetch_add_explicit(count+tier,1u,memory_order_relaxed);
-    indices[k+p.size.x*p.size.y*tier]=idx;
+    append_site(count, indices, p.size.x * p.size.y, idx, tier);
 }
 // Windowed sinc for small repeating geometry. Do not clamp each tap to
 // the four closest samples: that would remove subpixel maxima.
@@ -519,8 +532,7 @@ kernel void resolve_frame(constant Inputs &p [[buffer(0)]], device const Surface
                 forecast[idx]=float4(c,(nearX?4.f:5.f)+(skip?2.f:0.f));
                 if(skip)return;
                 uint tier=(dim || risk>.065f)?3u:1u;
-                uint n=atomic_fetch_add_explicit(count+tier,1u,memory_order_relaxed);
-                indices[n+tier*size.x*size.y]=idx;
+                append_site(count, indices, p.size.x * p.size.y, idx, tier);
                 return;
             }
         }
@@ -532,8 +544,7 @@ kernel void resolve_frame(constant Inputs &p [[buffer(0)]], device const Surface
 #if TEMPORAL_QUALITY
         if(glint && bright && !rejected && !mirror && !flank)tier=3u;
 #endif
-        uint k=atomic_fetch_add_explicit(count+tier,1u,memory_order_relaxed);
-        indices[k+p.size.x*p.size.y*tier]=idx;
+        append_site(count, indices, p.size.x * p.size.y, idx, tier);
     }
 }
 
