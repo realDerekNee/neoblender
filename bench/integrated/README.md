@@ -13,9 +13,9 @@ for group in products water water-cy capture motion volume volref; do
     "$lock" /bin/zsh bench/integrated/batch.sh "$r" "$group" || exit 1
 done
 for s in classroom monster; do
-    "$py" bench/integrated/locked.py production cycles "$s" --profile physical --round "int${r#r}" --height 1080 --passes 32 --runs 3
-    "$py" bench/integrated/locked.py production neo "$s" --profile physical --round "int${r#r}" --height 1080 --passes 32,64,128 --runs 3
-    "$py" bench/integrated/locked.py production cycles "$s" --profile physical --round "int${r#r}" --height 1080 --passes 32r --chunks 4 --parts 4
+    "$py" bench/integrated/locked.py production cycles "$s" --profile audit --round "int${r#r}" --height 1080 --passes 32 --runs 3
+    "$py" bench/integrated/locked.py production neo "$s" --profile audit --round "int${r#r}" --height 1080 --passes 32,64,128 --runs 3
+    "$py" bench/integrated/locked.py production cycles "$s" --profile audit --round "int${r#r}" --height 1080 --passes 32r --chunks 4 --parts 4
     "$py" bench/integrated/locked.py /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -Y -t 3 --python-exit-code 2 -P bench/production/verify_display.py -- "target/production/$s/int${r#r}/cycles_512r.json"
 done
 for case in product water production; do
@@ -57,3 +57,5 @@ For the full movie, stability.py ROUND native checks 181 frames relative to the 
 ## Physical mode from round 2 onward
 
 Freeze the engine revision and the executables before entering the queue. For measurements based on 44316d5 the integration harness selects NB_PHYSICS_REFERENCE=1 for all measured native paths and linear replays. The R1 harness at 1f2714b remains the reproduction point for the original defaults. Never compare a timed run using one mode with an audit of another. Run the CPU checks with `physical.py r2 build cpu cpu-sharp cpu-reference`, and the Metal and motion checks via the physics batch. The two additional modes diagnose differences. Only the measured configuration can qualify. The production captures and reference files in target must match the current scene and camera. The reducer requires energy replays at the selected budgets for all seven stills, the 45 distinct Metal probes and the real film stability test. Signed per-scene RGB deviations and isolated pixels are published alongside the original gates. The R3 audit amendment requires absolute linear mean error ≤ 2% and worst-channel error ≤ 3% for every selected still and seed. Nonfinite values, duplicate trials and missing replays block certification. A failed film stability check suppresses the film ratio and total. A subset ratio can appear only for a proper subset of the workload. Use the frozen audit binary only for readback.
+
+Starting with round 4, use the explicit production profile `audit` on both timed engines, the 512 spp Cycles reference and all production energy replays. It sets both clamps and glossy filtering to zero and matches the glossy bounce limit to the total bounce limit. The original `physical` profile retains the source direct clamp and rejects environment overrides. Results and references from those profiles cannot be mixed. The audit score checks the actual controls and both depths in every record.

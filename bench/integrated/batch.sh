@@ -28,11 +28,11 @@ case $group in
         for engine in cycles neo; do
             budgets=32
             if [[ "$engine" == neo ]]; then budgets=32,64,128; fi
-            "$py" "$here/locked.py" production "$engine" "$group" --profile physical --round "int${round#r}" --height 1080 --passes "$budgets" --runs 3
+            "$py" "$here/locked.py" production "$engine" "$group" --profile audit --round "int${round#r}" --height 1080 --passes "$budgets" --runs 3
         done ;;
     classroom-ref|monster-ref)
         scene=${group%-ref}
-        "$py" "$here/locked.py" production cycles "$scene" --profile physical --round "int${round#r}" --height 1080 --passes 32r --chunks 4 --parts 4
+        "$py" "$here/locked.py" production cycles "$scene" --profile audit --round "int${round#r}" --height 1080 --passes 32r --chunks 4 --parts 4
         "$py" "$here/locked.py" /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -Y -t 3 --python-exit-code 2 -P bench/production/verify_display.py -- "target/production/$scene/int${round#r}/cycles_512r.json" ;;
     film-control) "$py" "$here/phone.py" "$round" delivery 96 ;;
     capture) "$py" "$here/locked.py" production capture classroom monster --height 1080 --round "int${round#r}" ;;

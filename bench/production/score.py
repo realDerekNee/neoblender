@@ -150,6 +150,7 @@ def check_transport(record, expected=None):
     if profile != record.get("applied_profile") or profile not in (
         "scene",
         "physical",
+        "audit",
         "no-indirect",
         "no-glossy",
     ):
@@ -160,11 +161,24 @@ def check_transport(record, expected=None):
         0 if profile in ("physical", "no-indirect") else indirect,
         0 if profile in ("physical", "no-glossy") else glossy,
     ]
+    if profile == "audit":
+        controls = [0, 0, 0]
+        depth = record.get("transport_depth")
+        if (not isinstance(depth, list) or len(depth) != 2 or type(depth[0]) is not int
+                or depth[0] < 0 or depth != [depth[0]] * 2):
+            raise ValueError("missing or truncated audit glossy depth")
     if record["controls"] != controls or not np.isfinite(controls).all():
         raise ValueError("effective clamp or filter differs from request")
     if expected and (profile != expected[0] or expected[1] is not None and controls != expected[1]):
         raise ValueError("mixed transport settings in score")
     return profile, controls
+
+
+def require_audit_pair(reference, trial):
+    for record in (reference, trial):
+        check_transport(record, ("audit", [0, 0, 0]))
+    if trial["transport_depth"] != reference["transport_depth"]:
+        raise ValueError("mixed audit bounce limits")
 
 
 def score(tag, ref, dest, split_check=False, scenes=None):

@@ -151,7 +151,17 @@ fn main() {
     let controls = |s: &Value| json!([s["limits"]["clamp"][0], s["limits"]["clamp"][1], s["limits"]["blur"]]);
     let original = controls(&spec);
     assert!(original.as_array().unwrap().iter().all(Value::is_number));
-    assert!(matches!(profile, "scene" | "physical" | "no-indirect" | "no-glossy"));
+    assert!(matches!(
+        profile,
+        "scene" | "physical" | "audit" | "no-indirect" | "no-glossy"
+    ));
+    if profile == "audit" {
+        assert_eq!(std::env::var("NB_PHYSICS_REFERENCE").as_deref(), Ok("1"));
+        spec["limits"]["clamp"] = json!([0., 0.]);
+        spec["limits"]["blur"] = json!(0.);
+        spec["limits"]["bounces"][1] = spec["bounces"].clone();
+    }
+    let depth = json!([spec["bounces"], spec["limits"]["bounces"][1]]);
     if matches!(profile, "physical" | "no-indirect") {
         spec["limits"]["clamp"][1] = json!(0.);
     }
@@ -572,7 +582,7 @@ fn main() {
             }
             println!(
                 "RESULT {}",
-                json!({"applied_profile":profile,"source_controls":original,"controls":effective,"launch_to_png_ms":launch_to_png_ms,"seeds":seeds,"load_ms":load_ms,"ms":ms,"trace_ms":trace,"denoise_ms":den,"device":st.device,
+                json!({"applied_profile":profile,"source_controls":original,"controls":effective,"transport_depth":depth,"launch_to_png_ms":launch_to_png_ms,"seeds":seeds,"load_ms":load_ms,"ms":ms,"trace_ms":trace,"denoise_ms":den,"device":st.device,
                      "denoiser":st.denoiser,"width":width,"height":height,"film_width":opts.width,"film_height":opts.height,"exposure":opts.exposure,"agx_exact":neoblender_render::tonemap::agx_is_exact()})
             );
         }

@@ -33,6 +33,10 @@ def transport():
 
 original = transport()
 profile = job["profile"]
+if profile == "audit":
+    c.sample_clamp_direct = c.sample_clamp_indirect = c.blur_glossy = 0
+    c.glossy_bounces = c.max_bounces
+depth = [c.max_bounces, c.glossy_bounces]
 if profile in ("physical", "no-indirect"):
     c.sample_clamp_indirect = 0
 if profile in ("physical", "no-glossy"):
@@ -152,7 +156,7 @@ for i in range(job["runs"] * chunks):
     if bpy.ops.render.render() != {"FINISHED"}:
         raise RuntimeError("Cycles did not finish")
     times.append((time.perf_counter() - start) * 1000)
-    if effective != transport():
+    if effective != transport() or depth != [c.max_bounces, c.glossy_bounces]:
         raise RuntimeError("scene overrode clamp or glossy settings")
     if c.seed != seeds[-1] or c.samples != job["spp"] or c.use_denoising == job["ref"]:
         raise RuntimeError("scene overrode benchmark settings")
@@ -247,6 +251,7 @@ print(
             applied_profile=profile,
             source_controls=original,
             controls=effective,
+            transport_depth=depth,
             seeds=seeds,
             ms=times,
             blender=bpy.app.version_string,

@@ -40,15 +40,23 @@ def require_scene_transport(env):
             raise ValueError(f"unset the audit override {name} before measuring a production profile")
 
 
+def require_profile(profile, env):
+    if profile == "audit":
+        if env.get("NB_PHYSICS_REFERENCE") != "1":
+            raise ValueError("audit requires explicit NB_PHYSICS_REFERENCE=1")
+    else:
+        require_scene_transport(env)
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("mode", choices=("cycles", "capture", "neo"))
     p.add_argument("scenes", nargs="+", choices=list(SCENES))
     p.add_argument(
         "--profile",
-        choices=["scene", "physical", "no-indirect", "no-glossy"],
+        choices=["scene", "physical", "audit", "no-indirect", "no-glossy"],
         default="scene",
-        help="use the scene controls or disable indirect clamping, glossy filtering or both",
+        help="scene or reduced controls. audit disables both clamps and filtering, with full glossy depth",
     )
     p.add_argument("--round", default="r1")
     p.add_argument("--height", type=int, default=180)
@@ -98,7 +106,7 @@ def main():
     )
     args = p.parse_args()
     if args.mode == "neo":
-        require_scene_transport(os.environ)
+        require_profile(args.profile, os.environ)
     if args.adaptive is not None and (
         args.mode != "neo"
         or args.probe

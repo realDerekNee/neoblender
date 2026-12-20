@@ -112,6 +112,9 @@ def volume():
 
 
 def production():
+    sys.path.insert(0, str(ROOT / "bench/production"))
+    from score import require_audit_pair
+
     for name in ("classroom", "monster"):
         p = ROOT / "target/production" / name / ("int" + dest.name[1:])
         if not (p / "cycles_512r.json").is_file():
@@ -123,6 +126,7 @@ def production():
             ref += a[::-1, :, :3] / meta["chunks"]
         for path in sorted(p.glob("neo_[0-9]*.json")):
             job = json.loads(path.read_text())
+            require_audit_pair(meta, job)
             suffix = path.stem.removeprefix("neo_")
             tag = "integrated_energy_" + suffix
             job.update(tag=tag, runs=1)

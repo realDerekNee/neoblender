@@ -132,7 +132,7 @@ def production():
     sys.path.insert(0, str(ROOT / "bench/production"))
     import numpy as np
     from PIL import Image
-    from score import independent_mse, passes_gate, quality
+    from score import independent_mse, passes_gate, quality, require_audit_pair
 
     data = []
     for s in ("classroom", "monster"):
@@ -150,6 +150,7 @@ def production():
         a, b = [
             np.asarray(Image.open(p / f"cycles_512r.{k}.png").convert("RGB"), np.float32) for k in ("a", "b")
         ]
+        require_audit_pair(meta, load(p / "cycles_32.json"))
         cy = Image.open(p / "cycles_32.png")
         gate = quality(cy, ref)
         control = independent_mse(cy, a, b)
@@ -157,8 +158,7 @@ def production():
             r = load(path)
             if r["ref"] or len(r["ms"]) < 3:
                 continue
-            if {r.get("applied_profile"), meta.get("applied_profile")} != {"physical"}:
-                raise ValueError("physical transport controls required for both engines")
+            require_audit_pair(meta, r)
             assert r["seed"] not in meta["seeds"] and r["height"] == ref.height
             im = Image.open(path.with_suffix(".png"))
             q = quality(im, ref)

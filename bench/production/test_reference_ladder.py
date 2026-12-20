@@ -4,7 +4,8 @@ import unittest
 import numpy as np
 from certify import error_stats
 from reference_ladder import validate_streams
-from run import require_scene_transport
+from run import require_profile, require_scene_transport
+from score import require_audit_pair
 
 
 class IndependentFilms(unittest.TestCase):
@@ -15,6 +16,26 @@ class IndependentFilms(unittest.TestCase):
             for prefix in ("NB_", "HB_"):
                 with self.assertRaisesRegex(ValueError, key):
                     require_scene_transport({prefix + key: "1"})
+
+    def test_explicit_audit_transport(self):
+        require_profile("audit", {"NB_PHYSICS_REFERENCE": "1"})
+        for profile in ("scene", "physical", "no-glossy", "no-indirect"):
+            with self.assertRaises(ValueError):
+                require_profile(profile, {"NB_PHYSICS_REFERENCE": "1"})
+        for env in ({}, {"HB_PHYSICS_REFERENCE": "1"}, {"NB_PHYSICS_UNCLAMPED": "1"}):
+            with self.assertRaises(ValueError):
+                require_profile("audit", env)
+
+    def test_matching_audit_transport(self):
+        valid = dict(profile="audit", applied_profile="audit", source_controls=[5, 3, 1],
+                     controls=[0, 0, 0], transport_depth=[12, 12])
+        require_audit_pair(valid, valid)
+        for change in (dict(profile="physical", applied_profile="physical", controls=[5, 0, 0]),
+                       dict(controls=[5, 0, 0]), dict(transport_depth=[12, 4]),
+                       dict(transport_depth=None), dict(transport_depth=[8, 8]), dict(region=[1, 2])):
+            for pair in ((valid, valid | change), (valid | change, valid)):
+                with self.assertRaises(ValueError):
+                    require_audit_pair(*pair)
 
     def setUp(self):
         rng = np.random.default_rng(31415)
