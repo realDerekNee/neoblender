@@ -57,6 +57,12 @@ python3 bench/first_frame/first_open.py spring target/pairs/1/B/spring --backend
 python3 bench/first_frame/new_scene.py spring cycles target/controls/1/spring
 ```
 
+The third Sponza B preview at `d814f1bc` contained a wide strip of missing
+geometry. That six-scene run failed. Keep it in the evidence, even if the
+full refinement looks fine. The preset now uses bounded bands for Sponza.
+The grouped fine schedule is rejected before loading the project. This is
+a precaution, not an attribution of cause. Keep new control pairs separate.
+
 Use `--baseline` for A. For the four flat scenes run A from an identical
 snapshot with the R9 executable (`b267e2bb`) and the same extended pack.
 Both sides include the constant Mix Color emission import fix. The first-open

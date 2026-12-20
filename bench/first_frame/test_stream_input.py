@@ -118,6 +118,19 @@ class ProductTests(unittest.TestCase):
             else:
                 self.assertEqual(before[before.index("--mip") + 1], after[after.index("--mip") + 1])
 
+    def test_reject_stopped_sponza_schedule_before_launch(self):
+        from first_open import command
+        from bench.first_frame.run import check_schedule
+        for before in (False, True):
+            args = command("sponza", "out", pack="pack", baseline=before)
+            self.assertIn("--bounded-bands", args)
+            self.assertNotIn("--fine-bands", args)
+        request = NS(scene="sponza", group_bands=True, fine_bands=True)
+        with self.assertRaisesRegex(ValueError, "Sponza"):
+            check_schedule(request)
+        request.fine_bands = False
+        check_schedule(request)
+
     def test_wide_inputs_not_exposed_to_the_live_service(self):
         from resident import request
         for name in ("spring", "junk-shop", "bistro", "sponza"):
