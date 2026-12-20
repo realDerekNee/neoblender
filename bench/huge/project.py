@@ -359,6 +359,29 @@ def render():
         raise ValueError("wrong compositor")
     settings = transport()
     print("TRANSPORT", json.dumps(settings), flush=True)
+    samples = None
+    if job.get("stage_trace"):
+        if not job["debug"]:
+            raise ValueError("stage traces are diagnostic, never timed")
+
+        def hook(name):
+            def record(*unused):
+                if samples is not None:
+                    samples.append([name, (time.perf_counter() - t) * 1000.0])
+
+            return record
+
+        for name in (
+            "render_init",
+            "render_pre",
+            "render_post",
+            "render_complete",
+            "depsgraph_update_pre",
+            "depsgraph_update_post",
+            "frame_change_pre",
+            "frame_change_post",
+        ):
+            getattr(bpy.app.handlers, name).append(hook(name))
     rows = []
     metal = None
     take = job.get("take")
@@ -386,6 +409,9 @@ def render():
             sc.update_tag()
             bpy.context.view_layer.update()
         for _ in range(count):
+            if job.get("stage_trace"):
+                samples = []
+                print("STAGE_BEGIN", flush=True)
             t = time.perf_counter()
             if not rows and not times:
                 prep = (t - start) * 1000
@@ -405,6 +431,9 @@ def render():
             if bpy.ops.render.render() != {"FINISHED"}:
                 raise ValueError("incomplete")
             elapsed = (time.perf_counter() - t) * 1000
+            if samples is not None:
+                print("STAGES", json.dumps(samples), flush=True)
+                samples = None
             times.append(elapsed)
             print("FRAME", spp, seed, elapsed, flush=True)
             if [r.compositor_device, r.compositor_precision] != configured:

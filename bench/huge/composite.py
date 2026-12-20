@@ -57,8 +57,11 @@ r.dither_intensity = 0
 r.image_settings.file_format = "PNG"
 r.image_settings.color_mode = "RGB"
 r.image_settings.color_depth = "8"
-r.threads_mode = "FIXED"
-r.threads = 6
+if job.get("auto_threads"):
+    r.threads_mode = "AUTO"
+else:
+    r.threads_mode = "FIXED"
+    r.threads = 6
 tree = sc.compositing_node_group
 if any(n.type == "OUTPUT_FILE" for n in tree.nodes):
     raise ValueError("unexpected output path")
@@ -195,6 +198,7 @@ print(
             ),
             "project_device": project_device,
             "configured": configured,
+            "cpu_threads": [r.threads_mode, r.threads],
             "requested": requested,
             "prep_ms": prep_ms,
             "passes": sorted(images),

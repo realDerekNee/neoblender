@@ -75,7 +75,9 @@ def run(args, key, lease=None, *, film_fd=None):
         "--factory-startup",
         "-Y",
         "-t",
-        "6",
+        "0"
+        if args.action == "compose" and getattr(args, "auto_threads", False)
+        else "6",
         "--python-exit-code",
         "1",
         "-P",
@@ -159,6 +161,7 @@ def run(args, key, lease=None, *, film_fd=None):
             job["film_fd"] = film_fd
         job.update(
             compositor=getattr(args, "compositor", "project"),
+            auto_threads=getattr(args, "auto_threads", False),
             source=str(src),
             spp=result["spp"],
             count=len(result["ms"]),
@@ -246,6 +249,11 @@ if __name__ == "__main__":
     )
     ap.add_argument("--bulk-mesh", action="store_true")
     ap.add_argument("--spp", type=int, default=32)
+    ap.add_argument(
+        "--auto-threads",
+        action="store_true",
+        help="use Blender default CPU scheduling for the original compositor",
+    )
     ap.add_argument("--seed", type=int, default=17431)
     ap.add_argument("--repeat", type=int, default=1)
     ap.add_argument("--replay", action="store_true", help="diagnostic only, no scoring")

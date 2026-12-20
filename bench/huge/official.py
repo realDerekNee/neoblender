@@ -99,6 +99,10 @@ def execute(args, key):
     ]
     if args.debug:
         cmd.extend(["--debug-cycles", "--log-level", "trace", "--log", "cycles"])
+    if job.get("stage_trace"):
+        if not args.debug:
+            raise ValueError("stage traces are diagnostic")
+        cmd.append("--debug-depsgraph-time")
     child_env = None
     if job["rigs"]:
         # Give both jobs independent copies of the same scene's warm kernel
@@ -207,6 +211,7 @@ if __name__ == "__main__":
         help="let Blender schedule CPU work on every available core",
     )
     p.add_argument("--debug", action="store_true")
+    p.add_argument("--stage-trace", action="store_true")
     p.add_argument("--compositor", choices=["project", "gpu"], default="project")
     p.add_argument("--sweep", default="32:17431:1")
     p.add_argument(
