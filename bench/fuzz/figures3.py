@@ -7,13 +7,13 @@ from paired import np, accept, SEEDS
 from repeat import read
 
 
-def grid(labels, rows, title, subtitle, out, linear=False):
+def grid(labels, rows, title, subtitle, out, linear=False, edition="03"):
     side, left, step = 206, 257, 230
     canvas=Image.new("RGB",(left+len(labels)*step+10,175+len(rows)*269),"#10151d")
     draw=ImageDraw.Draw(canvas)
     def label(x,y,t,size=18,color="#c2ceda",bold=False):
         draw.text((x,y),t,font=font(size,bold),fill=color)
-    label(30,21,"NEOBLENDER     /     DIFFERENTIAL RENDERING     /     03",15,"#65dfc7",True)
+    label(30,21,f"NEOBLENDER     /     DIFFERENTIAL RENDERING     /     {edition}",15,"#65dfc7",True)
     label(30,47,title,36,"white",True)
     label(30,96,subtitle)
     for i,head in enumerate(labels):

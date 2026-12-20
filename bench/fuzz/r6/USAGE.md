@@ -33,3 +33,21 @@ python3 bench/fuzz/review6.py .audit/rnd2 .audit/rnd6 .audit/r6-results --previo
 ```
 
 没有旧档复判文件时省略 `--previous`。只查看完整的第一阶段可加 `--screen`。正式回放会比对所有原始图、Cycles 实际设置、Neo 环境变量、两种子和快门子帧，核对同一构建及复判样本集合。按主材质汇总的明显偏差是排查入口，仍要用相同输入做消融才能确认原因。
+
+在正式复判后，可用 `python3 bench/fuzz/figures6.py .audit/rnd6 .audit/r6-results` 重建按主材质挑出的空间偏差图。每类只选明显偏差中 NRMSE 最高的一景。每行从左到右是 Cycles、Neo、两端绝对误差、Cycles 种子半差和 Neo 种子半差。后三列均放大四倍，整行共享显示曝光。表中数值来自变换前的线性 RGB。
+
+## 回归子集
+
+[26 个明显偏差的配方](strong.json) 完整保留场景、分辨率、样本数和种子来源。每个键都能独立重放。此处只提供随机原景，尚未逐一缩减。可在仓库根目录使用同一队列与锁重测全部子集。
+
+```sh
+PYTHONPATH=bench/fuzz python3 - <<'PY'
+from pathlib import Path
+from product import measure
+from repeat import read
+cases=read(Path("bench/fuzz/r6/strong.json"))
+measure(Path(".audit/r6-residuals/shard-000000"),cases,"product6")
+PY
+```
+
+团队目录中的 `r6/evidence.zip` 保留全部原始帧和设置。包内有逐文件校验值。解压至空的 `.audit/rnd6`，并将第二轮归档解压至 `.audit/rnd2` 后执行“只读回放”。R6 包 SHA-256 为 `e470d22ce9434ca916a315bf755b2425037beeecd8aef83fd3bfc5a9664a8e64`。

@@ -2,6 +2,7 @@
 import argparse
 from collections import Counter
 import csv
+import json
 from pathlib import Path
 
 from cohort import group
@@ -54,6 +55,21 @@ def differences(rows, previous):
                    r5_spp=v["spp"],r6_spp=r["spp"],r5_nrmse=v["nrmse_pct"],r6_nrmse=r["nrmse_pct"])
 
 
+def stratify(low, rows):
+    # The two highest roughness choices in scenes.py. Include secondary
+    # objects and assign each draw once, even when several nodes qualify.
+    bins = {k:Counter() for k in ("glass","transmission","metal","other")}
+    for r in rows:
+        v=low[r["case"]][0]
+        nodes={o.get("node") for o in v["objects"].values()
+               if o["material"]["roughness"] in (.78,.94)}
+        key=next((k for k in ("glass","transmission","metal") if k in nodes),"other")
+        bins[key][r["final"]]+=1
+    return [dict(node=k,n=sum(c.values()),passed=c["pass"],strong=c["strong"],
+                 noise=c["resample"],dark=c["black-both"],one_black=c["black-one"])
+            for k,c in bins.items()]
+
+
 def main(source, root, out, probe, previous=None, screen=False):
     p=root/"product"
     population,_=load_panel(source/"open","shortgap")
@@ -83,6 +99,9 @@ def main(source, root, out, probe, previous=None, screen=False):
     residuals=sorted((r for r in rows if r["final"]!="pass"),
                      key=lambda r:(r["final"]!="strong",-float(r["nrmse_pct"] or 0)))
     write(out/"failures.csv",residuals)
+    write(out/"roughness.csv",stratify(low,rows))
+    cases={r["case"]:high[r["case"]][0] for r in residuals if r["final"]=="strong"}
+    (out/"strong.json").write_text(json.dumps(cases,indent=2,allow_nan=False)+"\n")
     summary=groups[0]
     revision,binary=next(iter(version))
     n=summary["n"]

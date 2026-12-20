@@ -1,0 +1,9 @@
+node,n,old_pass,new_pass,gained,lost
+coat,134,133,129,0,4
+diffuse,122,121,120,0,1
+glass,131,127,83,0,44
+metal,120,117,110,0,7
+mix,116,112,111,0,1
+principled,127,124,122,0,2
+sss,112,108,105,0,3
+transmission,138,132,121,3,14

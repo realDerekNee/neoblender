@@ -1,6 +1,6 @@
 # NeoBlender 对拍第三轮
 
-MacBook Pro · 2026-12-20 · `explore/fuzz-vs-cycles` · [移植清单](PORTS.md) · [复现方法](USAGE.md) · [R6 新默认档](../r6/USAGE.md)
+MacBook Pro · 2026-12-20 · `explore/fuzz-vs-cycles` · [移植清单](PORTS.md) · [复现方法](USAGE.md) · [R6 新默认档](../r6/REPORT.md)
 
 **长焦半白已消除。** 原例的 50 个纯白像素降到零，32 个内部角度均恢复连续。内部正视玻璃反射在方向性材质下从 0.49355 降至 0.06567，Cycles 为 0.06601。R5 单位修复后的产品档复判通过 974/1,000 景，物理档另列。
 
