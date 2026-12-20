@@ -286,8 +286,12 @@ fn main() {
     let mut levels = std::collections::BTreeMap::new();
     let mut fresnel = std::collections::BTreeMap::new();
     let mut fields = std::collections::BTreeMap::new();
+    let mut shadow_ramps = std::collections::BTreeMap::new();
     let mut noise = std::collections::BTreeMap::new();
     for (name, mat) in spec["materials"].as_object().unwrap() {
+        if let Some(curve) = mat.get("shadow_ramp") {
+            shadow_ramps.insert(name.clone(), serde_json::from_value(curve.clone()).unwrap());
+        }
         if let Some(curve) = mat.get("facing_table") {
             facing.insert(name.clone(), serde_json::from_value(curve.clone()).unwrap());
         }
@@ -536,6 +540,8 @@ fn main() {
                     _ => neoblender_render::pathtracer::StillFilter::BlackmanHarris,
                 })
                 .with_facing_ramps(&facing, &glass)
+                .unwrap()
+                .with_shadow_ramps(&shadow_ramps)
                 .unwrap()
                 .with_principled_pairs(&pairs)
                 .unwrap()

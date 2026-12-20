@@ -2934,6 +2934,7 @@ inline bool curve_hit(thread const Accels &A, thread const Ctx &c, float3 o, flo
 // Only the opaque query moves its origin. Aim it back at the sampled
 // triangle, or an offset larger than the end margin can put the emitter
 // inside its own shadow segment. Keep p and d for transparency, MIS and BSDF.
+constant uint SHADOW_RAMP = 1u << 28;
 constant uint SHADOW_MESH = 1u << 31;
 constant float SHADOW_END = 1.f - 1.e-4f;
 
@@ -2986,11 +2987,14 @@ inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, fl
             if ((c.mats[c.tris[tri].mat].flags & (16u|8192u)) != 0u) continue;
             float pass = texture_alpha(c,tri,uv.x,uv.y);
             device const MatG &mat=c.mats[c.tris[tri].mat];
-            if (mat.flags & 131072u) {
+            if (mat.flags & (131072u | SHADOW_RAMP)) {
                 TriG t=c.tris[tri];
                 float3 n=(1.f-uv.x-uv.y)*float3(t.n0.xyz)+uv.x*float3(t.n1.xyz)+uv.y*float3(t.n2.xyz);
                 float mu=dot(length(n)>1.e-7f ? normalize(n) : t.gn.xyz,d);
-                pass=mat.color2.x*(1.f-facing_response(c,mat,mu).w);
+                float4 curve = facing_response(c, mat, mu);
+                // A shadow-only node branch can amplify transmission. Its
+                // response is independent of the ordinary surface lobes.
+                pass = (mat.flags & SHADOW_RAMP) ? curve.x : mat.color2.x * (1.f - curve.w);
             }
             trans *= pass;
             crossings += 1;
@@ -3334,7 +3338,7 @@ inline void specular_guide(thread const Accels &A, thread const Ctx &c,
                     bool near_hit = m.p1.z > WEIGHT_CUTOFF && (tri.gn.w > 1.5f ||
                         (tri.gn.w > 0.5f && (c.triv[h.tri].v0.w == 0.0f || possible_pair_uv(c.triv[h.tri], float2(h.u, h.v)))));
                     bool use_exact = (near_hit || paired) && h.tri < SURFACE_TRI_MASK;
-                    uint exact_skip = h.tri | EXACT_SURFACE_BIT | ((m.p2.y > 0.0f || (m.flags & (2u|8192u|131072u))) ? SOURCE_ALPHA_BIT : 0u);
+                    uint exact_skip = h.tri | EXACT_SURFACE_BIT | ((m.p2.y > 0.0f || (m.flags & (2u|8192u|131072u|SHADOW_RAMP))) ? SOURCE_ALPHA_BIT : 0u);
                     float3 next_tp = tp * cl.spec_alb;
                     if (cl.ideal_sw.z > 0.0f) {
                         float2 fc = fresnel_dielectric(ci, cl.eta);
@@ -4462,7 +4466,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             min(1.0f - h.u - h.v, min(h.u, h.v)) > 2e-7f) {
             TriV tv = c.triv[h.tri];
             st.o = tv.v0.xyz + h.u * tv.e1.xyz + h.v * tv.e2.xyz;
-            st.skip_tri = h.tri | EXACT_SURFACE_BIT | ((m.p2.y > 0.0f || (m.flags & (2u|8192u|131072u))) ? SOURCE_ALPHA_BIT : 0u);
+            st.skip_tri = h.tri | EXACT_SURFACE_BIT | ((m.p2.y > 0.0f || (m.flags & (2u|8192u|131072u|SHADOW_RAMP))) ? SOURCE_ALPHA_BIT : 0u);
         } else {
             st.o = offset_ray(p, dot(ng, wo) >= 0.0f ? ng : -ng);
             st.skip_tri = departure_id(P, h.tri);
@@ -6047,7 +6051,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                 min(1.0f - wh.y - wh.z, min(wh.y, wh.z)) > 2e-7f) {
                 TriV tv = c.triv[htri];
                 o = tv.v0.xyz + wh.y * tv.e1.xyz + wh.z * tv.e2.xyz;
-                next_skip = htri | EXACT_SURFACE_BIT | ((m.p2.y > 0.0f || (m.flags & (2u|8192u|131072u))) ? SOURCE_ALPHA_BIT : 0u);
+                next_skip = htri | EXACT_SURFACE_BIT | ((m.p2.y > 0.0f || (m.flags & (2u|8192u|131072u|SHADOW_RAMP))) ? SOURCE_ALPHA_BIT : 0u);
             } else {
                 o = offset_ray(p, dot(ng, wo) >= 0.0f ? ng : -ng);
                 next_skip = departure_id(P, htri);

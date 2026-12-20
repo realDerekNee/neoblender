@@ -7,6 +7,7 @@ import time
 
 import bpy
 from config import out
+from shadow_glass import shadow_curve
 
 
 def source(sock):
@@ -711,6 +712,9 @@ class Materials:
                     # the transparent path can apply the same tint repeatedly.
                     rec.update(ray_glass=v[0], facing_table=v[1])
                     issues.append("sampled Facing reflection curve, volumetric absorption omitted")
+                elif (curve := shadow_curve(n)) is not None:
+                    rec["shadow_ramp"] = curve
+                    issues.append("sampled normal-dependent shadow transmission")
                 else:
                     issues.append("glass ray switches and absorption omitted")
         if n.type == "BSDF_PRINCIPLED":

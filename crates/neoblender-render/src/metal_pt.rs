@@ -2306,6 +2306,8 @@ fn still_curve_shape_cache_key() {
     assert_eq!(keys[4], set.points[2]);
 }
 
+const SHADOW_RAMP: u32 = 1 << 28;
+
 #[derive(Default)]
 pub(crate) struct StillBuffers {
     pub(crate) curves: Option<CurveSet>,
@@ -2322,6 +2324,7 @@ pub(crate) struct StillBuffers {
     no_shadow: Vec<usize>,
     pub(crate) lamp_flags: Vec<(bool, bool, Option<u32>)>,
     pub(crate) glossy: Vec<usize>,
+    pub(crate) shadow_ramps: Vec<(usize, Vec<f32>)>,
     pub(crate) ramps: Vec<(usize, Vec<[f32; 4]>, Option<[f32; 2]>)>,
     pub(crate) pairs: Vec<(usize, [f32; 15])>,
     pub(crate) beckmann: Vec<usize>,
@@ -2358,6 +2361,10 @@ impl StillBuffers {
         curves.cubic = true;
         self.geometry = None;
         Ok(())
+    }
+    pub(crate) fn clear_shadow_ramps(&mut self) {
+        self.shadow_ramps.clear();
+        self.geometry = None;
     }
     pub(crate) fn clear_ramps(&mut self) {
         self.ramps.clear();
@@ -2659,6 +2666,18 @@ fn render_attempt(
                 m.flags |= 262144;
             }
         }
+        for (index, table) in &state.shadow_ramps {
+            let m = &mut mats[*index];
+            // The prepared surface kernel binds objinv for shadow queries.
+            if state.limits.is_none() || state.curves.is_some() || m.flags & !(2 | 8192) != 0
+                || objinv.len() >= 1 << 24
+            {
+                return Err("incompatible shadow transmission ramp".into());
+            }
+            m.flags |= SHADOW_RAMP;
+            m.pa = objinv.len() as f32;
+            objinv.extend(table.iter().map(|v| [*v, 0., 0., 0.]));
+        }
         for &index in &state.encoded_bases {
             mats[index].flags |= 1048576;
         }
@@ -2821,7 +2840,7 @@ fn render_attempt(
         .zip(&mats)
         .map(|(mi, m)| {
             u8::from(
-                m.flags & (8192 | 131072) != 0
+                m.flags & (8192 | 131072 | SHADOW_RAMP) != 0
                     || mi.transparency > 0.
                     || mi.maps.as_ref().is_some_and(|a| a.has_alpha()),
             ) | (u8::from(m.p1[2] > 1e-5) << 1)

@@ -92,6 +92,7 @@ class Snapshot:
         for f in (
             "capture.py",
             "materials.py",
+            "shadow_glass.py",
             "height_fields.py",
             "surface_maps.py",
             "config.py",

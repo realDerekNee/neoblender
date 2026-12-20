@@ -630,6 +630,26 @@ impl<'a> PreparedMetalStill<'a> {
         Ok(self)
     }
 
+    /// Achromatic Transparent BSDF on shadow rays only. Keep the original
+    /// glass closure and all other ray types unchanged.
+    pub fn with_shadow_ramps(
+        mut self,
+        ramps: &std::collections::BTreeMap<String, Vec<f32>>,
+    ) -> Result<Self, String> {
+        self.buffers.clear_shadow_ramps();
+        for (i, m) in self.ctx.mats.iter().enumerate() {
+            if let Some(table) = ramps.get(&m.m.name) {
+                if m.has_proc || m.m.transmission != 1. || table.len() != 257
+                    || table.iter().any(|x| !x.is_finite() || *x < 0.)
+                {
+                    return Err("invalid shadow transmission ramp".into());
+                }
+                self.buffers.shadow_ramps.push((i, table.clone()));
+            }
+        }
+        Ok(self)
+    }
+
     /// Linear RGB ramps indexed by abs(dot(normal, incoming)).
     /// A glass group also has an achromatic transparent tint and GGX roughness.
     pub fn with_facing_ramps(
