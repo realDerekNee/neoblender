@@ -70,7 +70,7 @@ fn bounds(w: usize, c: &[Rgb], a: &[Rgb], n: &[Rgb], protect_edges: bool) -> (us
 impl Band {
     pub(super) fn detect(w: usize, h: usize, step: usize, c: &[Rgb], a: &[Rgb], n: &[Rgb]) -> Option<Self> {
         let count = w.checked_mul(h)?;
-        if !matches!(step, 4 | 8 | 16 | 32)
+        if !matches!(step, 4 | 8 | 16 | 32 | 64)
             || w < 512
             || h < 128
             || !w.is_multiple_of(ALIGN)
@@ -84,7 +84,7 @@ impl Band {
             .enumerate()
             .map(|(i, tile)| {
                 let r = i * w * BLOCK..(i + 1) * w * BLOCK;
-                bounds(w, tile, &a[r.clone()], &n[r], step == 32)
+                bounds(w, tile, &a[r.clone()], &n[r], step >= 32)
             })
             .reduce(|| (w, 0), |(x, y), (u, v)| (x.min(u), y.max(v)));
         // Ambiguous masks or little possible saving keep the ordinary pass.
@@ -92,14 +92,19 @@ impl Band {
             return None;
         }
         // A fixed compression ratio can waste most of the margin on
-        // alignment padding. At the experimental 16x ceiling, choose the
-        // smallest aligned network. Prefer smaller strides in ties.
-        let (start, pad) = if step >= 16 { (4, 32) } else { (step, PAD) };
+        // alignment padding. Prefer smaller strides in ties. Only the
+        // explicit 64x ceiling tries a one-alignment halo. Retain at least
+        // eight low-resolution context samples in each packed margin.
+        let (start, pad) = match step {
+            64 => (4, ALIGN),
+            16 | 32 => (4, 32),
+            _ => (step, PAD),
+        };
         let band = (start..=step)
             .map(|stride| {
                 // Only the final network width must be aligned. The two
                 // margins need whole boxes, not individually aligned ones.
-                let (left, right) = if step == 32 {
+                let (left, right) = if step >= 32 {
                     let left = lo.saturating_sub(pad) / stride;
                     let right = w.saturating_sub(hi + pad) / stride;
                     let mut total = left + right;
@@ -123,6 +128,7 @@ impl Band {
                     step: stride,
                 }
             })
+            .filter(|b| step != 64 || [b.left, b.right].into_iter().all(|n| n == 0 || n >= 8 * b.step))
             .min_by_key(|b| b.packed_width())?;
         (band.packed_width() <= w * 3 / 4).then_some(band)
     }
@@ -262,6 +268,13 @@ mod tests {
             }
             assert!(b.left <= lo.saturating_sub(32) && b.right <= w.saturating_sub(hi + 32));
             assert_eq!(b.expand(&b.pack(&film, 2.), 2.), film);
+            let tight = select(64);
+            assert!(tight.packed_width().is_multiple_of(ALIGN));
+            assert!(tight.left <= lo.saturating_sub(16) && tight.right <= w.saturating_sub(hi + 16));
+            assert!([tight.left, tight.right]
+                .into_iter()
+                .all(|n| n == 0 || n >= 8 * tight.step));
+            assert_eq!(tight.expand(&tight.pack(&film, 2.), 2.), film);
         }
     }
 

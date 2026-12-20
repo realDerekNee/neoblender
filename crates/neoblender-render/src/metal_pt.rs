@@ -3289,6 +3289,15 @@ fn render_attempt(
         }
         params.adaptive_min_spp = n;
     }
+    // An independent four-sample check can otherwise retire rare paths
+    // behind the bottle and on its receiver. Use the primary glass span
+    // only for the first check. Never change a requested minimum of eight.
+    if first == Some(4) && has_transmission && neoblender_ir::envvar::var("CORE_GLASS_MIN").as_deref() == Ok("8") {
+        params.guide_mode |= 0x8000; // class without the short-pilot bit
+        if dbg {
+            eprintln!("nb: glass span protected through 8 samples");
+        }
+    }
     params.guide_mode |= 0x400; // COUNT_LIMITS, stills only
     let hdr_guide = core && use_wf && has_transmission && crate::pathtracer::integrated_hdr_requested();
     if hdr_guide {
@@ -7112,4 +7121,52 @@ mod moving_glass_tests {
             assert!(moving_glass_budget(spp).is_none());
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "run under the shared Metal queue"]
+fn core_metal_budget_masks() {
+    objc2::rc::autoreleasepool(|_| {
+        let g = gpu().unwrap();
+        let test = |w: usize, h: usize, samples: u32, bright: bool, hits: &[usize]| {
+            let n = w * h;
+            let pilot = samples == 1;
+            let params = Params {
+                width: w as u32,
+                height: h as u32,
+                guide_mode: 0x1800 | if pilot { 0 } else { 0x8000 },
+                adaptive_threshold: 0.25,
+                sample_count: samples,
+                adaptive_min_spp: 16,
+                ..Default::default()
+            };
+            let mut mask = AdaptiveGpu::new(g, n, true).unwrap();
+            mask.neighbor = pilot;
+            let mut tagged = vec![[0f32; 4]; n];
+            for &i in hits {
+                tagged[i][3] = 1.;
+            }
+            mask.half_sum = buf_with(&g.dev, &tagged).unwrap();
+            let mut rgb = vec![[0f32; 4]; n];
+            if bright {
+                rgb[n / 2][0] = 50.;
+            }
+            let color = buf_with(&g.dev, &rgb).unwrap();
+            let aux = buf_with(&g.dev, &vec![[0., 0., 0., samples as f32]; n]).unwrap();
+            let (_, count) =
+                crate::metal_still::run(true, 0, |a| mask.check(g, &params, &color, &aux, &aux, a)).unwrap();
+            count
+        };
+        // A single bright centre changes its two rings only. No second
+        // dilation and no invocation can access outside the film.
+        assert_eq!(test(17, 17, 1, false, &[]), 17 * 17 - 11 * 11);
+        assert_eq!(test(17, 17, 1, true, &[]), 17 * 17 - 11 * 11 + 16);
+        assert_eq!(test(5, 2, 1, false, &[]), 10);
+        // Projected interval [25,61] plus eight pixels on either side.
+        assert_eq!(test(97, 1, 4, false, &[25, 61]), 53);
+        assert_eq!(test(97, 1, 4, false, &[0]), 9);
+        assert_eq!(test(97, 1, 4, false, &[]), 97);
+        assert_eq!(test(97, 1, 8, false, &[25, 61]), 0);
+    });
 }

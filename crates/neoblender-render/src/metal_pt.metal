@@ -5261,6 +5261,20 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
     float n=max(aov[i].w,1.f);
     float3 c=sum[i].xyz,d=abs(c-2.f*half_sum[i].xyz);
     float err=(d.x+d.y+d.z)/n/(1e-4f+sqrt(max((c.x+c.y+c.z)/n,0.f)));
+    if ((P.guide_mode&0xc000u)==0x8000u && P.sample_start+P.sample_count==4u) {
+        // All lanes participate on the first check, including the entire
+        // receiver. Dilation uses these bounds only after an encoder fence.
+        bool through=half_sum[i].w>0.f;
+        uint x=i%P.width;
+        uint l=simd_max(through ? P.width-x : 0u);
+        uint r=simd_max(through ? x+1u : 0u);
+        if(simd_is_first() && r) {
+            atomic_fetch_max_explicit(&limits[1],l,memory_order_relaxed);
+            atomic_fetch_max_explicit(&limits[2],r,memory_order_relaxed);
+        }
+        own[i]=err<P.adaptive_threshold ? 2u:0u;
+        return;
+    }
     if (P.guide_mode & 0x4000u) {
         // Classify the active pixels on the GPU. Retain the full budget on
         // guide discontinuities. Dilate afterwards with the ordinary mask.
@@ -5402,9 +5416,10 @@ kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *
         uint i=gid.y*P.width+gid.x;
         bool conv=true;
         bool protect=false;
-        if ((P.guide_mode&0xc000u)==0xc000u && P.adaptive_min_spp>0u &&
+        bool glass_min=(P.guide_mode&0xc000u)==0x8000u && P.sample_start+P.sample_count==4u;
+        if (glass_min || ((P.guide_mode&0xc000u)==0xc000u && P.adaptive_min_spp>0u &&
             (P.sample_start+P.sample_count>P.adaptive_min_spp ||
-             (atomic_load_explicit(&count[3],memory_order_relaxed)&1u)!=0u)) {
+             (atomic_load_explicit(&count[3],memory_order_relaxed)&1u)!=0u))) {
             uint l=P.width-atomic_load_explicit(&count[1],memory_order_relaxed);
             uint r=atomic_load_explicit(&count[2],memory_order_relaxed);
             uint pad=max(8u,P.width/40u);
