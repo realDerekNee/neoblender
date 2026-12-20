@@ -418,15 +418,16 @@ impl Resolve {
         let n = self.w as usize * self.h as usize;
         // Only one thread can own this pass. Both GPU commands complete
         // before CPU access; the image borrow expires before the next pass.
-        self.run(session, cam, &self.work, Some(neighbors), None, None)?;
-        let plan = self.plan(
-            0,
-            if neighbors.weights[3] > 0. {
-                [samples; TIERS]
-            } else {
-                repair_limits(samples, self.quality)
-            },
-        )?;
+        let dense = neighbors.weights[3] > 0.;
+        let limits = if dense {
+            [samples; TIERS]
+        } else {
+            repair_limits(samples, self.quality)
+        };
+        let plan = confirm_visibility(n, frame, self.quality && !dense, || {
+            self.run(session, cam, &self.work, Some(neighbors), None, None)?;
+            self.plan(0, limits)
+        })?;
         self.report_plan(frame, &plan, 0)?;
         self.repair_paths += plan.paths(n);
         let live = plan.live();
@@ -656,6 +657,29 @@ pub(super) struct Plan {
     pub(super) prefix: u32,
     limits: [u32; TIERS],
     counts: [u32; TIERS],
+}
+
+// A complete loss of reprojection on a slow camera move is unusual.
+// Confirm it once, before tracing any paths or publishing counters.
+// The second pass recomputes depth and both endpoint projections. It
+// owns all the buffers used by the subsequent repair. A genuine full
+// rejection remains a full rejection. Never retry a command failure.
+fn confirm_visibility(
+    pixels: usize,
+    frame: usize,
+    enabled: bool,
+    mut classify: impl FnMut() -> Result<Plan, String>,
+) -> Result<Plan, String> {
+    let first = classify()?;
+    if !enabled || first.counts[0] as usize != pixels {
+        return Ok(first);
+    }
+    let confirmed = classify()?;
+    eprintln!(
+        "NB_VIDEO_VISIBILITY frame={frame} first={:?} confirmed={:?}",
+        first.counts, confirmed.counts
+    );
+    Ok(confirmed)
 }
 
 impl Plan {
@@ -898,6 +922,36 @@ mod temporal_queue_tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn confirm_only_a_successful_complete_rejection_once() {
+        let plan = |n| Plan::new(12, 0, [16, 8, 8, 12], [n, 0, 0, 0]);
+        for (enabled, initial, next, calls) in
+            [(false, 12, 4, 1), (true, 11, 4, 1), (true, 12, 4, 2), (true, 12, 12, 2)]
+        {
+            let mut runs = 0;
+            let result = confirm_visibility(12, 0, enabled, || {
+                runs += 1;
+                plan(if runs == 1 { initial } else { next })
+            })
+            .unwrap();
+            assert_eq!(runs, calls);
+            assert_eq!(result.counts[0], if runs == 1 { initial } else { next });
+        }
+        for failure in [1, 2] {
+            let mut runs = 0;
+            let result = confirm_visibility(12, 0, true, || {
+                runs += 1;
+                if runs == failure {
+                    Err("command failed".into())
+                } else {
+                    plan(12)
+                }
+            });
+            assert_eq!(runs, failure);
+            assert_eq!(result.unwrap_err(), "command failed");
         }
     }
 
