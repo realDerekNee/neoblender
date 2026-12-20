@@ -1,4 +1,4 @@
-"""Development diagnostics only. Choose R6 truth and base as soon as available."""
+"""Development diagnostics only. Only compare complete R6 targets and matching R6 references."""
 
 import sys
 from io import BytesIO
@@ -40,17 +40,16 @@ def ground(k, i):
     path = r / (k + "-ref256") / name
     if path.is_file():
         return "r6", np.asarray(Image.open(path).convert("RGB"))
-    folder = u if k == "cloister" else t
+    folder = p
     with ZipFile(folder / f"{k}-truth-{g.ids.index(i) // 5}.zip") as blob:
-        return "archive", np.asarray(Image.open(BytesIO(blob.read(name))).convert("RGB"))
+        return "r6", np.asarray(Image.open(BytesIO(blob.read(name))).convert("RGB"))
 
 
 def trial(name, k, strict):
     meta = read(name + "-tests")
     output = []
     base = p / f"{k}-64.mp4"
-    if not base.is_file():
-        base = t / base.name
+    assert base.is_file() and q.sha(base) == read(k + "-64")["sha"]
     prev0 = prev1 = prior = None
     for job in sorted(meta["cases"], key=lambda j: j["first"]):
         if job["k"] != k:
