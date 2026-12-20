@@ -5374,14 +5374,22 @@ kernel void wf_resolve_refine(constant Params &P [[buffer(0)]],
 // reads the same immutable one-sample guides, never the centre RGB.
 inline uint plane_changes(uint x, uint y, uint w, uint h, int r,
                           float3 n, float3 a, device const float4 *aov,
-                          device const float4 *normals) {
-    uint edges=0u;
+                          device const float4 *normals, bool opposite) {
+    uint edges=0u, sides=0u;
     for(int dy=-r; dy<=r; dy+=r) for(int dx=-r; dx<=r; dx+=r) {
         if(!dx && !dy) continue;
         uint j=uint(clamp(int(y)+dy,0,int(h)-1))*w+uint(clamp(int(x)+dx,0,int(w)-1));
         float3 b=aov[j].xyz;
         if(any(abs(n-normals[j].xyz)>0.045f) ||
-           any(abs(a-b)>0.02f+0.03f*max(abs(a),abs(b)))) ++edges;
+           any(abs(a-b)>0.02f+0.03f*max(abs(a),abs(b)))) {
+            ++edges;
+            if(opposite) {
+                // Opposite positions on a 3x3 stencil sum to eight.
+                uint bit=uint(4+3*(dy/r)+dx/r);
+                if(sides & (1u<<(8u-bit))) return 9u; // outside the count range
+                sides |= 1u<<bit;
+            }
+        }
     }
     return edges;
 }
@@ -5392,7 +5400,8 @@ inline uint still_neighbors_flat(uint i, uint w, uint h, bool planes, uint edge_
     uint x=i%w, y=i/w;
     if(x<3u || y<3u || x+3u>=w || y+3u>=h) return 0u;
     float sum_peak=0.f, peak=0.f;
-    bool quiet=true;
+    bool quiet=true, wide_flat=true;
+    bool slot=planes && edge_mode==5u;
     float3 n=normals[i-1u].xyz, a=aov[i-1u].xyz, c=sum[i-1u].xyz;
     for(int r=1; r<=3; r+=2) {
         for(int dy=-r; dy<=r; dy+=r) {
@@ -5401,7 +5410,10 @@ inline uint still_neighbors_flat(uint i, uint w, uint h, bool planes, uint edge_
                 uint j=uint(int(y)+dy)*w+uint(int(x)+dx);
                 float3 u=aov[j].xyz, v=sum[j].xyz;
                 if(!all(abs(n-normals[j].xyz)<=0.045f) ||
-                   !all(abs(a-u)<=0.02f+0.03f*max(abs(a),abs(u)))) return 0u;
+                   !all(abs(a-u)<=0.02f+0.03f*max(abs(a),abs(u)))) {
+                    if(!slot || r==1) return 0u;
+                    wide_flat=false;
+                }
                 quiet=quiet && all(abs(c-v)<=0.001f+0.05f*max(abs(c),abs(v)));
                 if(!planes && !quiet) return 0u;
                 float brightness=maxc(v);
@@ -5411,14 +5423,18 @@ inline uint still_neighbors_flat(uint i, uint w, uint h, bool planes, uint edge_
         }
     }
     if(planes && edge_mode!=0u && sum_peak>16.f*0.0045f && peak<4.f && sum_peak<16.f) {
-        uint local_edges=plane_changes(x,y,w,h,8,n,a,aov,normals);
-        if(edge_mode==1u || edge_mode==3u) {
+        uint local_edges=plane_changes(x,y,w,h,8,n,a,aov,normals,slot);
+        // A locally flat patch with two opposing guide edges is likely
+        // to have variable visibility. Keep its independent pilot tag.
+        if(slot && local_edges==9u) return 3u;
+        if(edge_mode==1u || edge_mode==3u || slot) {
             if(local_edges>0u) return 0u;
-        } else if(local_edges>=2u || plane_changes(x,y,w,h,16,n,a,aov,normals)>=3u) {
+        } else if(local_edges>=2u || plane_changes(x,y,w,h,16,n,a,aov,normals,false)>=3u) {
             return 0u;
         }
     }
-    float dim=(edge_mode==2u || edge_mode==3u) ? 0.007f:0.0045f;
+    if(!wide_flat) return 0u;
+    float dim=(edge_mode==2u || edge_mode==3u || slot) ? 0.007f:0.0045f;
     if(quiet || (planes && peak<6.f*dim && sum_peak<16.f*dim)) return 1u;
     // Tag a bounded, uniform receiver once. Do not revisit the centre
     // sample's brightness when enforcing its prefix at four or eight.
@@ -5673,8 +5689,13 @@ kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *
             target=P.sample_start+P.sample_count==8u ? own[i] : active[i];
             if(target<16u) target=0u;
         }
+        bool slots=plane_end!=0u && ((options>>16)&7u)==5u;
         if(target!=0u) {
             conv=P.sample_start+P.sample_count>=target;
+        } else if(slots && active[i]==3u && P.sample_start+P.sample_count<32u) {
+            // Only prevent retirement. Do not force neighbours to continue,
+            // or retire a high-error pixel at the minimum.
+            conv=false;
         } else if(active[i]==2u && plane_end!=0u && P.sample_start+P.sample_count>=plane_end) {
             conv=true;
         } else if(P.sample_start+P.sample_count==48u && (P.guide_mode&0xc080u)==0x8080u &&
@@ -5688,7 +5709,9 @@ kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *
                 conv=conv && mark!=0u && !(protect && mark==2u);
             }
         stay=active[i]!=0u && !conv;
-        active[i]=stay ? (target!=0u ? target : (pilot && own[i]==2u ? 2u:active[i])) : 0u;
+        uint tag=pilot && own[i]==2u ? 2u : active[i];
+        if(slots && pilot && own[i]==3u) tag=3u;
+        active[i]=stay ? (target!=0u ? target : tag) : 0u;
     }
     uint cnt=simd_sum(stay?1u:0u);
     uint base=0;
