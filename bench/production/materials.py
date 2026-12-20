@@ -231,7 +231,14 @@ class Materials:
         if not mix or mix.type != "MIX" or mix.blend_type != "OVERLAY" or mix.data_type != "RGBA":
             return
         f, a, b = [x for x in mix.inputs if x.enabled]
+        gamma = 1.0
         attr = source(b)
+        if attr and attr.type == "GAMMA":
+            gamma = value(attr, "Gamma", None)
+            if gamma is None or not 0 < gamma <= 10:
+                return
+            b = attr.inputs["Color"]
+            attr = source(b)
         if (
             f.is_linked
             or not a.is_linked
@@ -259,7 +266,7 @@ class Materials:
                 cuts.add(float(test.inputs[1].default_value))
         if len(cuts) > 4:
             return
-        record = (attr.attribute_name, float(f.default_value), a, sorted(cuts))
+        record = (attr.attribute_name, float(f.default_value), a, sorted(cuts), gamma)
         self.overlays[name] = record
         return record
 
@@ -324,8 +331,41 @@ class Materials:
                 ):
                     translucent = [*color(tint), max(0.0, min(1.0, n.inputs[0].default_value))]
                     rec["incoming_translucent"] = translucent
+        # The empty input of a Mix Shader contributes zero closure weight.
+        diffuse_gain = None
+        fixed_gloss = False
+        if n.type == "MIX_SHADER" and not n.inputs[0].is_linked:
+            diffuse, glossy = source(n.inputs[1]), source(n.inputs[2])
+            only = diffuse or glossy
+            if (
+                bool(diffuse) != bool(glossy)
+                and only.type == "BSDF_DIFFUSE"
+                and value(only, "Roughness", None) == 0
+            ):
+                factor = min(1.0, max(0.0, float(n.inputs[0].default_value)))
+                diffuse_gain = (1.0 - factor) if diffuse else factor
+            if (
+                diffuse
+                and glossy
+                and diffuse.type == "BSDF_DIFFUSE"
+                and glossy.type == "BSDF_GLOSSY"
+                and glossy.distribution in {"GGX", "BECKMANN"}
+                and not glossy.inputs["Color"].is_linked
+                and value(glossy, "Anisotropy", None) == 0
+                and not glossy.inputs["Roughness"].is_linked
+                and value(diffuse, "Roughness", None) == 0
+                and source(diffuse.inputs["Normal"]) == source(glossy.inputs["Normal"])
+            ):
+                rec["fixed_gloss"] = [
+                    *color(glossy.inputs["Color"]),
+                    min(1.0, max(0.0, float(n.inputs[0].default_value))),
+                ]
+                rec["ior"] = 1.0
+                if glossy.distribution == "BECKMANN":
+                    issues.append("constant Beckmann gloss approximated by GGX")
+                fixed_gloss = True
         if n.type in ("ADD_SHADER", "MIX_SHADER"):
-            if not translucent:
+            if not translucent and not fixed_gloss and diffuse_gain is None:
                 issues.append("layered shader collapsed")
             closures = [a for a in reversed(nodes) if a.type.startswith("BSDF_")]
             order = [
@@ -513,6 +553,8 @@ class Materials:
             rec.update(transmission=1.0, roughness=value(n, "Roughness", 0), ior=value(n, "IOR", 1.45))
         elif n.type == "BSDF_GLOSSY":
             rec.update(metallic=1.0, roughness=value(n, "Roughness", 0.25), glossy=True)
+            if n.distribution == "BECKMANN" and value(n, "Anisotropy", None) == 0:
+                rec["beckmann"] = True
             if n.inputs["Roughness"].is_linked:
                 rec.update(roughness=1.0, roughness_tile=self.tile(mat, n.inputs["Roughness"], "Roughness"))
         elif n.type == "BSDF_DIFFUSE" and not issues:
@@ -580,6 +622,8 @@ class Materials:
             rec["base_color"] = color(s)
             if s.is_linked and "base_tile" not in rec and source(s).type not in ("RGB", "BLACKBODY"):
                 rec["base_tile"] = self.tile(mat, s, "Color")
+        if diffuse_gain is not None:
+            rec["base_color"] = [v * diffuse_gain for v in rec["base_color"]]
         normal = source(n.inputs.get("Normal"))
         if normal and normal.type == "NORMAL_MAP" and normal.inputs["Color"].is_linked:
             rec["normal_tile"] = self.tile(mat, normal.inputs["Color"], "Normal")
@@ -643,6 +687,10 @@ class Materials:
             self.table[key]["specular_tile"] = len(self.tiles)
             self.tiles.append(tile)
         self.specular_tiles.clear()
+        for rec in self.table.values():
+            if parent := rec.pop("shadow_source", None):
+                if "specular_tile" in self.table[parent]:
+                    rec["specular_tile"] = self.table[parent]["specular_tile"]
 
     def bake(self, source_scene, size=384, *, threads=3, first_page=0, prefix="tiles", crop=None):
         self.render_ms = 0.

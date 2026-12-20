@@ -11,6 +11,8 @@ from pathlib import Path
 
 import bpy
 
+script_ns = time.time_ns()
+
 here = Path(__file__).resolve().parent
 sys.path[:0] = [str(here), str(here.parents[1] / "interop/web")]
 from config import job, out, r, sc
@@ -20,7 +22,10 @@ from config import job, out, r, sc
 if job.get("stream_charts"):
     sys.path.insert(0, str(here.parent / "first_frame"))
     from chart_stream import Pages, has_glass
-    print("PREWARM " + ("glass" if has_glass(bpy.data.materials) else "solid"), flush=True)
+    glass = has_glass(bpy.data.materials)
+    secondary = any(o.type == "MESH" and not o.visible_shadow and o.visible_camera
+                    for o in bpy.data.objects)
+    print("PREWARM " + ("alpha-" if secondary else "") + ("glass" if glass else "solid"), flush=True)
 
 import numpy as np
 from mathutils import Vector
@@ -40,6 +45,11 @@ dependencies = sorted(set(bpy.utils.blend_paths(absolute=True, packed=False)))
 load_ms = (time.time_ns() - int(os.environ["NB_BENCH_LAUNCH_NS"])) / 1.0e6
 materials = Materials()
 profile = dict(triangulate_ms=0., translate_ms=0., write_ms=0.)
+if "NB_FILE_OPEN_NS" in os.environ:
+    launched = int(os.environ["NB_BENCH_LAUNCH_NS"])
+    opening = int(os.environ["NB_FILE_OPEN_NS"])
+    profile.update(blender_start_ms=(opening-launched)/1e6, open_file_ms=(script_ns-opening)/1e6,
+                   import_ms=load_ms-(script_ns-launched)/1e6)
 owners = []
 pages = None
 if job.get("stream_charts"):
@@ -193,12 +203,19 @@ def lamp(o, m):
             notes.append([o.name, "disk as equal-area rectangle"])
         k.update(position=list(p), target=list(p + d), size=[sx, sy])
     profiles.append(
-        dict(axis=list(m.col[0].xyz.normalized()), reach=reach, smooth=smooth, falloff_smooth=falloff_smooth)
+        dict(
+            axis=list(m.col[0].xyz.normalized()),
+            reach=reach,
+            smooth=smooth,
+            falloff_smooth=falloff_smooth,
+            cast_shadow=l.use_shadow,
+            mis=l.cycles.use_multiple_importance_sampling,
+        )
     )
     lights.append(dict(id=str(len(lights)) + o.name, kind=k, energy=power, color=rgb))
 
 
-def emit(f, mat, arr, matrix, pane=False, overlay_key=None, *, deferred=0):
+def emit(f, mat, arr, matrix, pane=False, overlay_key=None, *, deferred=0, cast_shadow=True):
     n = deferred
     if not n:
         if not arr.size:
@@ -223,6 +240,13 @@ def emit(f, mat, arr, matrix, pane=False, overlay_key=None, *, deferred=0):
         variant = key + " [camera + glossy]"
         if variant not in materials.table:
             materials.table[variant] = dict(materials.table[key], camera_glossy=True)
+            materials.audit[variant] = dict(materials.audit[key])
+        key = variant
+    if not cast_shadow and not pane:
+        # The same linked material may also be used by shadow-casting objects.
+        variant = key + " [shadow off]"
+        if variant not in materials.table:
+            materials.table[variant] = dict(materials.table[key], no_shadow=True, shadow_source=key)
             materials.audit[variant] = dict(materials.audit[key])
         key = variant
     blocks.append([key, n, True] if overlay_key else [key, n])
@@ -270,7 +294,7 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
         mat = o.material_slots[slot].material if slot < len(o.material_slots) else None
         pane = (not o.visible_shadow and not o.visible_diffuse and not o.visible_transmission
                 and o.visible_camera and o.visible_glossy)
-        emit(f, mat, None, matrix, pane, deferred=len(ix))
+        emit(f, mat, None, matrix, pane, deferred=len(ix), cast_shadow=o.visible_shadow)
         writer.submit(record, matrix)
         return
     pos = local @ rot.T + matrix[:3, 3]
@@ -300,17 +324,25 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
         if attributes is not None and mat and mesh.color_attributes:
             overlay = measured("translate_ms", materials.corner_overlay, mat)
             if overlay:
-                name, amount, socket, cuts = overlay
+                name, amount, socket, cuts, gamma = overlay
                 color_layer = mesh.color_attributes.get(name)
-                if color_layer and color_layer.domain == "CORNER":
+                if color_layer and color_layer.domain in ("POINT", "CORNER"):
                     rgb = data(color_layer.data, "color", 4)[:, :3]
+                    if color_layer.domain == "POINT":
+                        rgb = rgb[corners]
                     if np.max(np.ptp(rgb, axis=1)) < 1.0e-5:
                         variant = measured("translate_ms", materials.overlay_variant, mat, socket, cuts, rand)
                         # Overlay(x,g)-x = (2g-1) * min(x,1-x), linear in g.
-                        shift = (2 * rgb[selected, 0] - 1) * amount
+                        g = rgb[selected, 0]
+                        if gamma != 1.0:
+                            # Interpolate gamma-corrected corner values. Exact
+                            # for constant colors, approximate on gradients.
+                            g = np.power(np.maximum(g, 0), gamma)
+                            materials.audit[variant]["corner_gamma"] = gamma
+                        shift = (2 * g - 1) * amount
                         shift.astype("<f4", copy=False).tofile(attributes)
                         result["corner_overlay"] = True
-        emit(f, mat, corners3, matrix, pane, variant)
+        emit(f, mat, corners3, matrix, pane, variant, cast_shadow=o.visible_shadow)
 
 
 def curves(o, m):

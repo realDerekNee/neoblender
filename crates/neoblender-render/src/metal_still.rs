@@ -197,6 +197,11 @@ pub(super) fn run<T>(
     start: u32,
     mut render: impl FnMut(&Attempt) -> Result<T, String>,
 ) -> Result<T, String> {
+    // The first-frame runner shares a display GPU. Use the bounded,
+    // single-in-flight schedule on the *first* attempt and never retry it.
+    if neoblender_ir::envvar::var("CORE_PACED").as_deref() == Ok("1") {
+        return render(&Attempt::new(core, true));
+    }
     #[cfg(test)]
     if core && SERIAL.get() {
         return render(&Attempt::new(true, true));
@@ -211,6 +216,9 @@ pub(super) fn run<T>(
         Err(e) if core && first.transient.get() => e,
         result => return result,
     };
+    if neoblender_ir::envvar::var("BENCH_STOP_ON_RESET").as_deref() == Ok("1") {
+        return Err(original);
+    }
     #[cfg(test)]
     REPLAY_FROM.set(Some(start));
     // Rate-limit recovery across simultaneous clients. The first render

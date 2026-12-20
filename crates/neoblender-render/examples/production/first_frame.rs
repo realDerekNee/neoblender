@@ -294,6 +294,57 @@ pub fn serve(
     }
 }
 
+/// One stream owns at most one borrowed Scene and one set of GPU buffers.
+/// Returning to the outer loop drops both before loading the next capture.
+/// The device, compiled pipeline states and denoiser live across opens.
+pub fn resident() {
+    neoblender_render::prepare_persistent();
+    loop {
+        println!("READY");
+        std::io::stdout().flush().unwrap();
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).unwrap() == 0 {
+            return;
+        }
+        let job: Value = serde_json::from_str(&line).unwrap();
+        assert!(job["keep_open"] == true && job["direct"] == true && job["runs"] == 1);
+        assert!(job["ref"] == false && job["chunks"] == 1 && job["atlas"].is_number());
+        assert!(job["live"].is_null() && job["mip_size"].is_null() && job["await_capture"].is_null());
+        super::run_job(job);
+        neoblender_render::clear_registered_images();
+    }
+}
+
+/// A repeat always starts tracing at sample zero. Inputs can only be
+/// replaced at a scene boundary after the host revalidates the manifest.
+pub fn redraw(still: &mut PreparedMetalStill<'_>, out: &Path, opts: &PathTraceOptions) {
+    std::io::stdout().flush().unwrap();
+    for line in std::io::stdin().lock().lines() {
+        let request: Value = serde_json::from_str(&line.unwrap()).unwrap();
+        if request["op"] == "close" {
+            break;
+        }
+        assert_eq!(request["op"], "render");
+        let seed = request["seed"].as_u64().unwrap();
+        let spp = request["spp"].as_u64().unwrap();
+        let tag = request["tag"].as_str().unwrap();
+        assert!((1..=32).contains(&spp));
+        assert!(!tag.is_empty() && tag.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'));
+        let start = Instant::now();
+        let (image, stats) = still.render(spp as u32, seed, true).unwrap();
+        let elapsed = start.elapsed().as_secs_f64() * 1000.;
+        image.save_png(&out.join(format!("{tag}.png"))).unwrap();
+        println!(
+            "RESULT {}",
+            json!({"refinement":null,"seeds":[seed],"load_ms":0.,"ms":[elapsed],
+                   "trace_ms":[stats.trace_ms],"denoise_ms":[stats.denoise_ms],
+                   "device":stats.device,"denoiser":stats.denoiser,"width":opts.width,
+                   "exposure":opts.exposure,"agx_exact":neoblender_render::tonemap::agx_is_exact()})
+        );
+        std::io::stdout().flush().unwrap();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

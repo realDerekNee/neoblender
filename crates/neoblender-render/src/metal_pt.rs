@@ -9,6 +9,8 @@
 //! material has alpha transparency (non-opaque, so shadow rays can see them as candidates and multiply
 //! their pass-through fraction, like `Bvh4::transmittance`).
 
+mod preview;
+
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -1485,6 +1487,12 @@ impl Gpu {
             .lib
             .newFunctionWithName_constantValues_error(&NSString::from_str(name), &fc)
             .map_err(|e| format!("Metal function {name} specialize failed: {}", e.localizedDescription()))?;
+        if name == "render" {
+            let flags = [ht, hv, hs, textured, raster, adaptive, lightmix, grid, source_query];
+            if let Some(pso) = preview::pipeline(&self.dev, &func, flags) {
+                return Ok(pso);
+            }
+        }
         self.dev
             .newComputePipelineStateWithFunction_error(&func)
             .map_err(|e| format!("Metal pipeline {name} failed: {}", e.localizedDescription()))
@@ -1762,7 +1770,7 @@ fn init() -> Result<Gpu, String> {
         .ok()
         .and_then(|v| v.parse::<u64>().ok());
     let preview_entry = variant.map(|n| format!("render_cold_{n}"));
-    let cached = if variant.is_none() {
+    let cached = if variant.is_none() && !preview::still_only() {
         load_precompiled_library(&dev)
     } else {
         None
@@ -1780,7 +1788,15 @@ fn init() -> Result<Gpu, String> {
         let source = preview_entry
             .as_ref()
             .map(|entry| SRC.replacen("kernel void render(", &format!("kernel void {entry}("), 1));
-        dev.newLibraryWithSource_options_error(&NSString::from_str(source.as_deref().unwrap_or(SRC)), Some(&opts))
+        let source = source.as_deref().unwrap_or(SRC);
+        let still;
+        let source = if preview::still_only() {
+            still = format!("#define NB_FIRST_FRAME_STILL 1\n{source}");
+            &still
+        } else {
+            source
+        };
+        dev.newLibraryWithSource_options_error(&NSString::from_str(source), Some(&opts))
             .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?
     };
     drop(library_time);
@@ -2490,8 +2506,12 @@ pub(crate) struct StillBuffers {
     pub(crate) falloff: Vec<[f32; 2]>,
     pub(crate) film: [f32; 3],
     pub(crate) limits: Option<crate::pathtracer::StillLimits>,
+    no_shadow: Vec<usize>,
+    pub(crate) lamp_flags: Vec<(bool, bool)>,
     pub(crate) camera_glossy: Vec<usize>,
     pub(crate) glossy: Vec<usize>,
+    pub(crate) beckmann: Vec<usize>,
+    pub(crate) gloss_mix: Vec<(usize, [f32; 4])>,
     pub(crate) sheen: Vec<(usize, [f32; 5])>,
     pub(crate) spec_levels: std::collections::BTreeMap<usize, crate::textures::LoadedMap>,
     pub(crate) filtered: Vec<(usize, f32)>,
@@ -2503,6 +2523,15 @@ pub(crate) struct StillBuffers {
     pub(crate) scatter: Vec<(usize, crate::pathtracer::ScatterProfile)>,
 }
 impl StillBuffers {
+    pub(crate) fn set_no_shadow(&mut self, indices: Vec<usize>) {
+        if self.no_shadow != indices {
+            self.no_shadow = indices;
+            self.geometry = None;
+            self.previous = None;
+            self.resize = None;
+        }
+    }
+
     // The last render has completed. On the first higher resolution page
     // reserve space for its peers, so later updates touch only their own
     // texels and descriptors. Same-size node edits never move the atlas.
@@ -2782,6 +2811,15 @@ fn render_attempt(
         .is_some_and(|b| !b.scatter.is_empty() || b.curves.is_some());
     if let Some(state) = &still {
         use crate::pathtracer::ScatterProfile;
+        // The secondary acceleration structure is already used for curves.
+        // SSS boundary queries currently use the opaque structure exclusively.
+        if !state.no_shadow.is_empty()
+            && (state.curves.is_some() || state.scatter.iter().any(|(i, _)| state.no_shadow.contains(i)))
+        {
+            return Err(
+                "non-shadow surfaces need a separate triangle AS and cannot themselves be walk boundaries".into(),
+            );
+        }
         if let Some(curves) = &state.curves {
             mats[curves.material as usize].color2 = [
                 curves.roughness[0],
@@ -2802,8 +2840,18 @@ fn render_attempt(
             mats[index].color2 = [r, g, b, weight];
             mats[index].pa = roughness;
         }
-        for &(index, tint) in &state.translucent {
+        for &(index, mix) in &state.gloss_mix {
             if mats[index].flags & (1 | 256) != 0
+                || state.scatter.iter().any(|(i, _)| *i == index)
+                || state.curves.as_ref().is_some_and(|c| c.material as usize == index)
+            {
+                return Err("incompatible gloss mix".into());
+            }
+            mats[index].flags |= 4096;
+            mats[index].color2 = mix;
+        }
+        for &(index, tint) in &state.translucent {
+            if mats[index].flags & (1 | 256 | 4096) != 0
                 || state.scatter.iter().any(|(i, _)| *i == index)
                 || state.curves.as_ref().is_some_and(|c| c.material as usize == index)
             {
@@ -2819,8 +2867,14 @@ fn render_attempt(
             mats[index].flags |= 64;
             mats[index].pscale = cosine;
         }
+        for &index in &state.beckmann {
+            mats[index].flags |= 32768 | 32;
+        }
         for &index in &state.glossy {
             mats[index].flags |= 32;
+        }
+        for &index in &state.no_shadow {
+            mats[index].flags |= 8192;
         }
         for &index in &state.camera_glossy {
             mats[index].flags |= 16;
@@ -2855,6 +2909,10 @@ fn render_attempt(
     let ls = &ctx.lights;
     let mut lights: Vec<LightG> = ls.analytic.iter().map(light_g).collect();
     if let Some(state) = &still {
+        // Keep bit zero for the spot cone. The card mask is stored separately.
+        for (light, &(no_shadow, no_mis)) in lights.iter_mut().zip(&state.lamp_flags) {
+            light.has_spot |= (u32::from(no_shadow) << 1) | (u32::from(no_mis) << 2);
+        }
         for (light, &[reach, smooth]) in lights.iter_mut().zip(&state.falloff) {
             light.falloff_smooth = smooth;
             if light.kind == 0 {
@@ -2895,7 +2953,7 @@ fn render_attempt(
             });
         }
     }
-    let meshl: Vec<MeshL> = ls
+    let mut meshl: Vec<MeshL> = ls
         .mesh
         .iter()
         .map(|m| MeshL {
@@ -2937,6 +2995,18 @@ fn render_attempt(
         }
     };
 
+    // A shadow exclusion alone does not make an object transparent.
+    // Fused stills may keep such surfaces in the primary AS. If a real
+    // alpha map exists, use the original two-AS path for both classes.
+    let single = plan.is_none()
+        && still
+            .as_ref()
+            .is_some_and(|s| s.limits.is_some() && !s.no_shadow.is_empty())
+        && std::env::var_os("NB_FIRST_FRAME_SINGLE_AS").is_some()
+        && !ctx
+            .mats
+            .iter()
+            .any(|mi| mi.transparency > 0. || mi.maps.as_ref().is_some_and(|a| a.has_alpha()));
     // Geometry and contact labels depend on the triangle stream and just two
     // properties of the material palette. Do not reuse after an alpha-map or
     // dielectric transition, even if the vertex positions are unchanged.
@@ -2945,8 +3015,11 @@ fn render_attempt(
         .iter()
         .zip(&mats)
         .map(|(mi, m)| {
-            u8::from(mi.transparency > 0. || mi.maps.as_ref().is_some_and(|a| a.has_alpha()))
-                | (u8::from(m.p1[2] > 1e-5) << 1)
+            u8::from(
+                (!single && m.flags & 8192 != 0)
+                    || mi.transparency > 0.
+                    || mi.maps.as_ref().is_some_and(|a| a.has_alpha()),
+            ) | (u8::from(m.p1[2] > 1e-5) << 1)
         })
         .collect();
     let core = attempt.core;
@@ -2967,6 +3040,33 @@ fn render_attempt(
     } else {
         crate::light_grid::Distribution::Local
     };
+    // Match the non-tree lamp/triangle split for finite emissive cards.
+    // Within the card group we still sample windows in solid angle.
+    let sampling = neoblender_ir::envvar::var("STILL_GLOBAL_LIGHTS");
+    let card_mode = matches!(sampling.as_deref().unwrap_or("auto"), "auto" | "area")
+        && still.as_ref().is_some_and(|s| s.limits.is_some())
+        && di == 0
+        && source_count > 0
+        && ls.env_entry.is_some()
+        && ls.mesh_entry.is_some()
+        && !meshl.is_empty()
+        && lights.len() > source_count
+        && lights[source_count..].iter().all(|l| l.has_spot & 1 != 0);
+    let mut card_prob = 0.;
+    let area_alias;
+    let alias = if card_mode {
+        let areas: Vec<_> = meshl.iter().map(|m| m.area).collect();
+        let total: f32 = areas.iter().sum();
+        let cards: f32 = lights[source_count..].iter().map(|l| l.a[3] * l.b[3]).sum();
+        card_prob = (0.5 * cards / (total + cards)).clamp(1e-6, 0.5 - 1e-6);
+        for m in &mut meshl {
+            m.pm = m.area / total;
+        }
+        area_alias = crate::envmap::build_alias_table(&areas);
+        &area_alias
+    } else {
+        &ls.mesh_alias
+    };
     let fixed_key = fnv1a_128(&[
         &[u8::from(di != 0), distribution as u8],
         slice_bytes(&ls.mesh_center),
@@ -2977,7 +3077,7 @@ fn render_attempt(
         slice_bytes(&meshl),
         slice_bytes(&ls.sel_cdf),
         slice_bytes(&ls.sel_pdf),
-        slice_bytes(&ls.mesh_alias),
+        slice_bytes(alias),
         slice_bytes(&ls.tri_to_mesh),
     ]);
     let shading_key = fnv1a_128(&[&fixed_key.to_le_bytes(), slice_bytes(&mats), slice_bytes(&lights)]);
@@ -2996,7 +3096,7 @@ fn render_attempt(
             .ok_or("light distribution buffer")?,
             b_sel_pdf: buf_with(dev, &ls.sel_pdf).ok_or("buffer")?,
             b_meshl: buf_with(dev, &meshl).ok_or("buffer")?,
-            b_mesh_alias: buf_with(dev, &ls.mesh_alias).ok_or("buffer")?,
+            b_mesh_alias: buf_with(dev, alias).ok_or("buffer")?,
             b_t2m: buf_with(dev, &ls.tri_to_mesh).ok_or("buffer")?,
         })
     };
@@ -3295,7 +3395,6 @@ fn render_attempt(
     let mut acc_guard = g.acc_pool.lock().map_err(|_| "acc pool lock")?;
     // Only guided stills need a second float4 plane. It has the same
     // pixel ownership as accumulation, including across small dispatches.
-    let sampling = neoblender_ir::envvar::var("STILL_GLOBAL_LIGHTS");
     let guide = sampling.as_deref() == Ok("guided") && still.as_ref().is_some_and(|s| s.limits.is_some());
     if guide && (progress.stride != 0 || adaptive.is_some()) {
         return Err("indirect guiding requires fixed samples without checkpoints".into());
@@ -3406,6 +3505,10 @@ fn render_attempt(
             Ok("mesh") => 5.,
             Ok("paired") => 6.,
             Ok("guided") => 7.,
+            _ if card_mode => {
+                params.light_irrad[0] = card_prob;
+                8.
+            }
             Ok("0") => 0.,
             // Outside luminance is a poor predictor of irradiance behind
             // walls and blinds. Stratify sky portals and lamps as peers.
@@ -3445,6 +3548,10 @@ fn render_attempt(
     let raster = params.raster_lighting.iter().any(|x| *x != 0.);
     // Mega kernel owns the whole sample loop of each pixel, so layer accumulation
     // needs no atomics and never races a wavefront shadow queue.
+    // group_count is unused by the fused beauty pass outside LightMix.
+    if single {
+        params.pad_g[1] = 1;
+    }
     let groups = if let Some(plan) = plan {
         let entries = npx
             .checked_mul(plan.names.len())
@@ -3956,7 +4063,7 @@ fn render_attempt(
             source_query,
         )?;
         // --- dispatch: a few samples per command buffer keeps each one far below the GPU watchdog ----
-        let max_b = if scattering {
+        let max_b = if scattering || (attempt.recovering() && std::env::var_os("NB_FIRST_FRAME_SHORT").is_some()) {
             1
         } else {
             attempt.batch(attempt.paths(PATHS_PER_DISPATCH), film_npx, spp)

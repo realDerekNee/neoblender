@@ -136,7 +136,15 @@ fn main() {
 }
 #[cfg(target_os = "macos")]
 fn main() {
-    let mut job: Value = serde_json::from_str(&std::env::args().nth(1).unwrap()).unwrap();
+    let job: Value = serde_json::from_str(&std::env::args().nth(1).unwrap()).unwrap();
+    if job["resident"] == true {
+        return first_frame::resident();
+    }
+    run_job(job);
+}
+
+#[cfg(target_os = "macos")]
+fn run_job(mut job: Value) {
     if job["replay"] == true {
         return replay::run(&job);
     }
@@ -147,9 +155,15 @@ fn main() {
         if job["await_capture"] == true {
             // The loader can give us a cheap guess before Blender opens.
             // Avoid compiling two large variants on a correct prediction.
+            let single = std::env::var_os("NB_FIRST_FRAME_SINGLE_AS").is_some();
             if let Some(glass) = job["predicted_glass"].as_bool() {
                 std::thread::spawn(move || {
-                    let _ = neoblender_render::pathtracer::PreparedMetalStill::prewarm_tiled(false, glass, false);
+                    // A glass scene may contain shadow-only exclusions in the secondary AS.
+                    let _ = neoblender_render::pathtracer::PreparedMetalStill::prewarm_tiled(
+                        glass && !single,
+                        glass,
+                        false,
+                    );
                 });
             }
             let mut ready = String::new();
@@ -157,7 +171,8 @@ fn main() {
                 return;
             }
             if job["stream_charts"] == true {
-                let glass = match ready.trim() {
+                let alpha = !single && ready.trim().starts_with("alpha-");
+                let glass = match ready.trim().trim_start_matches("alpha-") {
                     "glass" => true,
                     "solid" => false,
                     _ => panic!("missing shader hint"),
@@ -165,7 +180,7 @@ fn main() {
                 // The input material graph can suggest a likely variant
                 // before evaluated corner data resolves all feature bits.
                 std::thread::spawn(move || {
-                    let _ = neoblender_render::pathtracer::PreparedMetalStill::prewarm_tiled(false, glass, false);
+                    let _ = neoblender_render::pathtracer::PreparedMetalStill::prewarm_tiled(alpha, glass, false);
                 });
                 ready.clear();
                 if std::io::stdin().read_line(&mut ready).unwrap() == 0 {
@@ -181,7 +196,9 @@ fn main() {
             for key in palette.keys() {
                 minimal.materials.insert(key.clone(), Material::default());
             }
-            let alpha = palette.values().any(|m| m["alpha"].as_f64().unwrap_or(1.) < 1.);
+            let alpha = palette
+                .values()
+                .any(|m| (!single && m["no_shadow"] == true) || m["alpha"].as_f64().unwrap_or(1.) < 1.);
             let glass = palette
                 .values()
                 .any(|m| m["transmission"].as_f64().unwrap_or(0.) > 1e-5);
@@ -275,6 +292,8 @@ fn main() {
         .iter()
         .map(|v| AreaProfile {
             axis: Some(serde_json::from_value(v["axis"].clone()).unwrap()),
+            no_shadow: v["cast_shadow"] == false,
+            no_mis: v["mis"] == false,
             reach: v["reach"].as_f64().unwrap() as f32,
             smootherstep: v["smooth"] == true,
             // Retain the previous baseline until the sky-card conversion
@@ -288,6 +307,9 @@ fn main() {
         .collect();
     let shift = serde_json::from_value(spec["shift"].clone()).unwrap();
     use neoblender_render::pathtracer::ScatterProfile;
+    let mut no_shadow = std::collections::BTreeSet::new();
+    let mut gloss_mix = std::collections::BTreeMap::new();
+    let mut beckmann = std::collections::BTreeSet::new();
     let mut translucent = std::collections::BTreeMap::new();
     let mut overlay = std::collections::BTreeSet::new();
     let mut scattering = std::collections::BTreeMap::new();
@@ -295,6 +317,15 @@ fn main() {
     let mut levels = std::collections::BTreeMap::new();
     let mut fields = std::collections::BTreeMap::new();
     for (name, mat) in spec["materials"].as_object().unwrap() {
+        if mat["no_shadow"] == true {
+            no_shadow.insert(name.clone());
+        }
+        if let Some(mix) = mat.get("fixed_gloss") {
+            gloss_mix.insert(name.clone(), serde_json::from_value(mix.clone()).unwrap());
+        }
+        if mat["beckmann"] == true {
+            beckmann.insert(name.clone());
+        }
         if let Some(mix) = mat.get("incoming_translucent") {
             translucent.insert(name.clone(), serde_json::from_value(mix.clone()).unwrap());
         }
@@ -452,6 +483,10 @@ fn main() {
                     _ => neoblender_render::pathtracer::StillFilter::BlackmanHarris,
                 })
                 .with_glossy(&glossy)
+                .with_beckmann(&beckmann)
+                .without_shadows(&no_shadow)
+                .with_fixed_gloss(&gloss_mix)
+                .unwrap()
                 .with_filtered_bump(&filtered)
                 .with_voronoi(&fields)
                 .unwrap()
@@ -587,6 +622,9 @@ fn main() {
                 json!({"refinement":refinement, "launch_to_png_ms":launch_to_png_ms,"seeds":seeds,"load_ms":load_ms,"ms":ms,"trace_ms":trace,"denoise_ms":den,"device":st.device,
                      "denoiser":st.denoiser,"width":opts.width,"exposure":opts.exposure,"agx_exact":neoblender_render::tonemap::agx_is_exact()})
             );
+            if job["keep_open"] == true {
+                first_frame::redraw(prepared.as_mut().unwrap(), out, &opts);
+            }
         }
     }
 }

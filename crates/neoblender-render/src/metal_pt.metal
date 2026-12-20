@@ -643,6 +643,20 @@ inline void graph_from_fac(device const MatG &m, float f, thread float3 &albedo,
 // ------------------------------------------------------------------------------------------------
 
 constant float MIN_GGX_ALPHA = 1e-4f;
+// Smith masking for isotropic Beckmann. Use a direct normal-distribution
+// draw except at grazing incidence, where the visible GGX proposal avoids
+// wasting most of the directions. The PDF switch depends only on wi.
+inline float beckmann_lambda(float z, float a2) {
+    float a = z*rsqrt(max(1.e-20f,a2*(1.f-z*z)));
+    if (a >= 1.6f) return 0.f;
+    return max(0.f,(1.f-1.259f*a+.396f*a*a)/(3.535f*a+2.181f*a*a));
+}
+inline float3 beckmann_normal(float alpha, float u, float v) {
+    float r = alpha*sqrt(-log(max(1.f-u,1.e-12f)));
+    float phi = 2.f*PI_F*v;
+    return normalize(float3(r*cos(phi),r*sin(phi),1.f));
+}
+
 inline float ggx_alpha(float alpha) { return max(alpha, MIN_GGX_ALPHA); }
 inline float ggx_d_at(float3 n, float3 h, float a2) {
     float c = dot(n, h);
@@ -873,6 +887,13 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
     float mu = max(dot(wi, sn), 0.0f);
     float3 cb = clamp(base, 0.0f, 1.0f);
 
+    if (m.flags & 4096u) {
+        float3 reflectance = m.color2.xyz*m.color2.w;
+        Lobe l = Lobe{K_METAL, max(alpha0,blur), -1.f, avg3(reflectance),sn,m.color2.xyz,float3(m.color2.w)};
+        push_lobe(c,l,reflectance,alpha0,want_aov,aov);
+        w *= 1.f-m.color2.w;
+        ior_in=1.f;
+    }
     float metallic = clamp(metallic_in, 0.0f, 1.0f);
     if (metallic > WEIGHT_CUTOFF) {
         float3 fss = mix(cb, float3(1.0f), 1.0f / 21.0f);
@@ -884,7 +905,12 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         if (m.flags & 32u) {
             l.eta = -1.f;
             alb = cb;
-            em = energy_multiplier(tab, alpha0, mu, cb);
+            if (m.flags & 32768u) {
+                l.eta = -2.f; // isotropic Beckmann, no GGX multiple scattering
+                em = float3(1.f);
+            } else {
+                em = energy_multiplier(tab, alpha0, mu, cb);
+            }
         }
         l.weight = mw * em; l.sw = avg3(mw) * avg3(alb);
         push_lobe(c, l, mw * alb, alpha0, want_aov, aov);
@@ -1067,6 +1093,18 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
         }
         float alpha = ggx_alpha(l.alpha);
         float a2 = alpha * alpha;
+        if (l.kind == K_METAL && l.eta == -2.f) {
+            // Use the transverse component for sharp highlights to avoid
+            // cancellation in 1-cos^2(theta).
+            float z = clamp(dot(n,h),0.f,1.f);
+            float z2 = max(z*z,1.e-12f);
+            float3 t = cross(n,h);
+            float d = exp(-dot(t,t)/(a2*z2))*INV_PI_F/(a2*z2*z2);
+            float g = .25f*d/(cni*(1.f+beckmann_lambda(cni,a2)+beckmann_lambda(cno,a2)));
+            float pdf = cni > alpha ? .25f*d*z/max(chi,1.e-12f)
+                : .25f*ggx_d_at(n,h,a2)/(cni*(1.f+ggx_lambda(cni,a2)));
+            return float4(l.weight*f*g,pdf);
+        }
         float d = ggx_d_at(n, h, a2);
         float li = ggx_lambda(cni, a2), lo = ggx_lambda(cno, a2);
         float common = d / cni * 0.25f;
@@ -1194,7 +1232,9 @@ inline bool sample_closure(thread const Closure &c, float3 wi, float4 u, float3 
     } else {
         float3 wil = to_local(wi, t, b, l.n);
         if (wil.z <= 0.0f) return false;
-        float3 hl = sample_vndf(wil, ggx_alpha(l.alpha), u.y, u.z);
+        float alpha = ggx_alpha(l.alpha);
+        float3 hl = (l.kind == K_METAL && l.eta == -2.f && wil.z > alpha)
+            ? beckmann_normal(alpha,u.y,u.z) : sample_vndf(wil,alpha,u.y,u.z);
         float3 h = to_world(hl, t, b, l.n);
         float chi = dot(wi, h);
         if (chi <= 0.0f) return false;
@@ -1485,7 +1525,7 @@ inline float3 rect_radiance(LightG l, float distance) {
 inline float3 clip_primary(constant Params &P, float3 o, float3 d) {
     return P.eye.w>0.f ? o + d*(P.eye.w/max(dot(P.fwd.xyz,d),1.e-6f)) : o;
 }
-struct LightSample { float3 dir; float dist; float3 le; float pdf; bool mis; uint group; };
+struct LightSample { float3 dir; float dist; float3 le; float pdf; bool mis; bool unshadowed; uint group; };
 
 constant uint MAX_LOCAL_LIGHTS = 16u;
 constant float LIGHT_MIX_FLOOR = 0.02f;
@@ -1520,7 +1560,7 @@ inline float light_local_weight(thread const Ctx &c, float3 p, uint idx) {
         float dist2 = dot(to, to);
         float d2 = max(dist2, l.d.w);
         float att = 1.0f;
-        if (l.has_spot != 0u) {
+        if ((l.has_spot & 1u) != 0u) {
             float inv_d = rsqrt(max(dist2, 1e-12f));
             float cs = -dot(to, l.b.xyz) * inv_d;
             float r = l.a.w;
@@ -1559,6 +1599,11 @@ inline float light_sel_pdf(thread const Ctx &c, float3 p, uint target) {
         float mass = group_mass(c,index);
         if (mass > 0.f) return int(target) == index ? mass : (1.f-mass)/float(n-1u);
     }
+    if (c.P->fast_gi.z==8.f) {
+        if (int(target)==c.P->env_entry) return c.P->light_irrad.x;
+        if (int(target)==c.P->mesh_entry) return .5f-c.P->light_irrad.x;
+        return .5f/float(c.P->n_lights);
+    }
     if (c.P->fast_gi.z>=2.f) return 1.f/float(n);
     if (n > MAX_LOCAL_LIGHTS || c.P->fast_gi.z>0.f) return c.sel_pdf[target];
     if (n == 1u) return light_local_weight(c, p, 0u) > 0.0f ? 1.0f : 0.0f;
@@ -1591,6 +1636,13 @@ inline bool select_light(thread const Ctx &c, float3 p, float u, thread uint &ou
             }
             return true;
         }
+    }
+    if (c.P->fast_gi.z==8.f) {
+        uint lamps=c.P->n_lights;
+        if(u<.5f) out_idx=min(uint(2.f*u*float(lamps)),lamps-1u);
+        else out_idx=uint(u-.5f<c.P->light_irrad.x ? c.P->env_entry : c.P->mesh_entry);
+        out_psel=light_sel_pdf(c,p,out_idx);
+        return out_psel>0.f;
     }
     if (c.P->fast_gi.z>=2.f) {
         out_idx=min(uint(u*float(n)),n-1u); out_psel=1.f/float(n);
@@ -1734,6 +1786,7 @@ inline uint grid_light(thread const Ctx &c,float3 p,float3 normal,float u,uint s
 }
 
 inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, float psel, thread LightSample &out) {
+    out.unshadowed = idx < c.P->n_lights && (c.lights[idx].has_spot & 2u);
     out.group = !FC_LIGHTMIX ? 0u : int(idx) == c.P->env_entry ? 0u :
         (int(idx) == c.P->mesh_entry ? 1u : c.lights[idx].group);
     if (int(idx) == c.P->env_entry) {
@@ -1787,7 +1840,7 @@ inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, fl
         float3 to = q - p;
         float dist = length(to);
         if (dist <= 1e-7f) return false;
-        out.dir = to / dist; out.dist = dist; out.le = rect_radiance(l, dist); out.pdf = pdf * psel; out.mis = true;
+        out.dir = to / dist; out.dist = dist; out.le = rect_radiance(l, dist); out.pdf = pdf * psel; out.mis = !(l.has_spot & 4u);
         return true;
     }
     if (l.kind == 1u) {
@@ -1809,7 +1862,7 @@ inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, fl
         float dist = sqrt(d2);
         float3 dir = to / dist;
         float3 le = l.le.xyz * quadratic_factor(l,d2);
-        if (l.has_spot != 0u) {
+        if ((l.has_spot & 1u) != 0u) {
             float cs = dot(-dir, l.b.xyz);
             float cos_half = l.b.w, smooth = l.c.x;
             float att;
@@ -2230,8 +2283,29 @@ inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, fl
         it.accept_any_intersection(true);
         auto h=it.intersect(r, A.opaque);
         if (h.type == intersection_type::triangle) {
-            if (!FC_SOURCE_QUERY || !c.P->precise_hit || skip_tri == 0xffffffffu || c.prim_to_tri[h.primitive_id] != skip_tri ||
-                other_face(A,c,so,d,skip_tri,tmax,true).hit) return 0.f;
+            if (!FC_LIGHTMIX && !FC_HAS_TRANSPARENT && c.P->limits.w && c.P->group_count) {
+                // Fast any-hit for ordinary blockers. Only an excluded face
+                // or the departure face needs an enumerating query. A second
+                // opaque surface behind the shade must still cast a shadow.
+                uint source = FC_SOURCE_QUERY && c.P->precise_hit ? skip_tri : 0xffffffffu;
+                uint first = c.prim_to_tri[h.primitive_id];
+                if (first != source && !(c.mats[c.tris[first].mat].flags & 8192u)) return 0.f;
+                intersection_params ip;
+                ip.assume_geometry_type(geometry_type::triangle);
+                ip.force_opacity(forced_opacity::non_opaque);
+                intersection_query<triangle_data> q;
+                q.reset(r, A.opaque, ip);
+                while (q.next()) {
+                    uint id = c.prim_to_tri[q.get_candidate_primitive_id()];
+                    if (id != source && !(c.mats[c.tris[id].mat].flags & 8192u)) {
+                        q.abort();
+                        return 0.f;
+                    }
+                }
+            } else if (!FC_SOURCE_QUERY || !c.P->precise_hit || skip_tri == 0xffffffffu ||
+                       c.prim_to_tri[h.primitive_id] != skip_tri || other_face(A,c,so,d,skip_tri,tmax,true).hit) {
+                return 0.f;
+            }
         }
     }
     if (!FC_HAS_TRANSPARENT || c.P->has_transparent == 0u) return 1.0f;
@@ -2249,7 +2323,7 @@ inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, fl
             uint tri = c.prim_to_tri[c.P->n_opaque + q.get_candidate_primitive_id()];
             if (tri == skip_tri) continue;
             float2 uv=q.get_candidate_triangle_barycentric_coord();
-            if ((c.mats[c.tris[tri].mat].flags & 16u) != 0u) continue;
+            if ((c.mats[c.tris[tri].mat].flags & (16u|8192u)) != 0u) continue;
             float pass = texture_alpha(c,tri,uv.x,uv.y);
             trans *= pass;
             crossings += 1;
@@ -2506,7 +2580,7 @@ inline void specular_guide(thread const Accels &A, thread const Ctx &c,
             int hit_li = -1;
             for (uint li = 0u; li < rect_end(*c.P); ++li) {
                 LightG l = c.lights[li];
-                if (l.kind != 0u) continue;
+                if (l.kind != 0u || (l.has_spot & 4u)) continue;
                 float tl;
                 if (rect_intersect(o, d, l.a.xyz, l.b.xyz, l.c.xyz, l.a.w, l.b.w, l.d.xyz, tl) && tl < t_lt) {
                     t_lt = tl;
@@ -2587,7 +2661,7 @@ inline void specular_guide(thread const Accels &A, thread const Ctx &c,
                     bool near_hit = m.p1.z > WEIGHT_CUTOFF && (tri.gn.w > 1.5f ||
                         (tri.gn.w > 0.5f && (c.triv[h.tri].v0.w == 0.0f || possible_pair_uv(c.triv[h.tri], float2(h.u, h.v)))));
                     bool use_exact = (near_hit || paired) && h.tri < SURFACE_TRI_MASK;
-                    uint exact_skip = h.tri | EXACT_SURFACE_BIT | ((m.p2.y > 0.0f || (m.flags & 2u)) ? SOURCE_ALPHA_BIT : 0u);
+                    uint exact_skip = h.tri | EXACT_SURFACE_BIT | ((m.p2.y > 0.0f || (m.flags & (FC_HAS_TRANSPARENT ? (2u|8192u) : 2u))) ? SOURCE_ALPHA_BIT : 0u);
                     float3 next_tp = tp * cl.spec_alb;
                     if (cl.ideal_sw.z > 0.0f) {
                         float2 fc = fresnel_dielectric(ci, cl.eta);
@@ -2886,7 +2960,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if (!st.camera_ray) {
             for (uint li = 0; li < rect_end(P); li++) {
                 LightG l = c.lights[li];
-                if (l.kind != 0u) continue;
+                if (l.kind != 0u || (l.has_spot & 4u)) continue;
                 float t;
                 if (rect_intersect(o, d, l.a.xyz, l.b.xyz, l.c.xyz, l.a.w, l.b.w, l.d.xyz, t) && t < t_geo) {
                     float3 dummy;
@@ -2921,7 +2995,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                             float3 tr_med = exp(-sigma_t * ls.dist);
                             if (maxc(tr_med) > 1e-6f) {
                                 float tmax = ls.dist * (1.0f - 1e-4f);
-                                float vis = shadow_tr(accel, c, pv, pv, ls.dir, tmax, 0xffffffffu, MAX_TRANSPARENT-st.n_transp);
+                                float vis = ls.unshadowed ? 1.f : shadow_tr(accel, c, pv, pv, ls.dir, tmax, 0xffffffffu, MAX_TRANSPARENT-st.n_transp);
                                 if (vis > 0.0f) {
                                     float ph = hg_phase(dot(d, ls.dir), P.fog_anisotropy);
                                     accumulate(c, ls.group, st.L, st.tp * vol_w * tr_med * ls.le * (ph * vis / ls.pdf), int(st.bounce));
@@ -3236,7 +3310,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                         float tmax = isfinite(ls.dist) ? ls.dist * (1.0f - 1e-4f) : INFINITY;
                         float3 tr_med = has_vol ? (isfinite(ls.dist) ? exp(-sigma_t * ls.dist) : float3(0.0f)) : float3(1.0f);
                         if (maxc(tr_med) > 1e-6f) {
-                            float vis = shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri, MAX_TRANSPARENT-st.n_transp);
+                            float vis = ls.unshadowed ? 1.f : shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri, MAX_TRANSPARENT-st.n_transp);
                             if (vis > 0.0f) {
                                 float w = ls.mis && !direct_only ? power_heuristic(ls.pdf, fe.w) : 1.0f;
                                 accumulate(c, ls.group, st.L, st.tp * tr_med * fe.xyz * ls.le * (vis * w / ls.pdf), int(st.bounce), paired_nee ? .5f : 1.f);
@@ -3272,7 +3346,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             min(1.0f - h.u - h.v, min(h.u, h.v)) > 2e-7f) {
             TriV tv = c.triv[h.tri];
             st.o = tv.v0.xyz + h.u * tv.e1.xyz + h.v * tv.e2.xyz;
-            st.skip_tri = h.tri | EXACT_SURFACE_BIT | ((m.p2.y > 0.0f || (m.flags & 2u)) ? SOURCE_ALPHA_BIT : 0u);
+            st.skip_tri = h.tri | EXACT_SURFACE_BIT | ((m.p2.y > 0.0f || (m.flags & (FC_HAS_TRANSPARENT ? (2u|8192u) : 2u))) ? SOURCE_ALPHA_BIT : 0u);
         } else {
             st.o = offset_ray(p, dot(ng, wo) >= 0.0f ? ng : -ng);
             st.skip_tri = departure_id(P, h.tri, h.t);
@@ -3500,6 +3574,7 @@ kernel void compact_ideal_guides(constant Params &P [[buffer(0)]],
 // (catching moving shadows on frame 1), blends ONLY radiance (keeping acc_a and
 // acc_n 100% current-frame), and compacts rejected/glass/disoccluded pixels into
 // refine_q for coherent Pass-3 refinement.
+#ifndef NB_FIRST_FRAME_STILL
 struct HistoryHit { float depth; uint tri; float u, v; };
 
 // Moving transparent objects can cast caustics, affect shadow rays or appear
@@ -3942,6 +4017,8 @@ kernel void history_update_refined(device const float4 *acc_c [[buffer(0)]],
     hist_c[idx] = float4(acc_c[idx].xyz / tot_n, tot_n);
 }
 
+#endif // NB_FIRST_FRAME_STILL
+
 kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
                    constant Params &P [[buffer(1)]],
                    device const TriG *tris [[buffer(2)]],
@@ -4110,6 +4187,7 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
 // Wavefront path tracer (split intersect / shade / shadow + SIMD-compacted active path queues)
 // ------------------------------------------------------------------------------------------------
 
+#ifndef NB_FIRST_FRAME_STILL
 struct WfRay {
     float4 o_skip; // xyz = origin, w = as_type<float>(skip_tri)
     float4 d_len;  // xyz = dir,    w = distance since previous nontransparent scatter
@@ -4602,7 +4680,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             if (!camera_ray) {
                 for (uint li = 0u; li < rect_end(P); li++) {
                     LightG l = lights[li];
-                    if (l.kind != 0u) continue;
+                    if (l.kind != 0u || (l.has_spot & 4u)) continue;
                     float t;
                     if (rect_intersect(o, d, l.a.xyz, l.b.xyz, l.c.xyz, l.a.w, l.b.w, l.d.xyz, t) && t < t_geo) {
                         float3 dummy;
@@ -4827,7 +4905,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                 min(1.0f - wh.y - wh.z, min(wh.y, wh.z)) > 2e-7f) {
                 TriV tv = c.triv[htri];
                 o = tv.v0.xyz + wh.y * tv.e1.xyz + wh.z * tv.e2.xyz;
-                next_skip = htri | EXACT_SURFACE_BIT | ((m.p2.y > 0.0f || (m.flags & 2u)) ? SOURCE_ALPHA_BIT : 0u);
+                next_skip = htri | EXACT_SURFACE_BIT | ((m.p2.y > 0.0f || (m.flags & (FC_HAS_TRANSPARENT ? (2u|8192u) : 2u))) ? SOURCE_ALPHA_BIT : 0u);
             } else {
                 o = offset_ray(p, dot(ng, wo) >= 0.0f ? ng : -ng);
                 next_skip = departure_id(P, htri, wh.x);
@@ -5121,6 +5199,8 @@ kernel void wf_resolve_refine(constant Params &P [[buffer(0)]],
 
 // Cycles shared adaptive criterion: half-buffer error and 3x3 neighbour check.
 // Host dispatches only at Adaptive::next_stop; stopped pixels never resume.
+#endif // NB_FIRST_FRAME_STILL
+
 kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4 *sum [[buffer(1)]],
     device const float4 *half_sum [[buffer(2)]], device const float4 *aov [[buffer(3)]],
     device const uint *active [[buffer(4)]],device uint *own [[buffer(5)]],device const float4 *normals [[buffer(6)]], uint i [[thread_position_in_grid]]) {
