@@ -2566,7 +2566,9 @@ fn render_attempt(
         });
     }
     let sc = sc_guard.as_ref().unwrap();
-    let source_query = core && (sc.large_geometry || needs_source_query(cam.eye));
+    // Coordinate precision is a property of the scene, independent of
+    // scheduling and the choice of product or reference shading.
+    let source_query = sc.large_geometry || needs_source_query(cam.eye);
     if dbg {
         eprintln!(
             "nb: Metal core={core} source_query={source_query} refittable={} lights={} selection={di}",
@@ -2628,7 +2630,7 @@ fn render_attempt(
         [0.; 4]
     };
     let mut params = Params {
-        precise_hit: u32::from(core),
+        precise_hit: u32::from(core || source_query),
         glass_guide,
         width: w,
         height: h,
