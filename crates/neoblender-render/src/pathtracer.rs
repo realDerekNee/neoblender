@@ -2175,7 +2175,8 @@ pub(crate) fn coated_direction(rough: f32, cr: f32, ior: f32, mu: f32) -> [f32; 
 // L is the specular flux blocked on exit (see coat.rs). Apply T(wo)/<T>
 // using the same redistribution and quadrature in both directions.
 fn exit_layer(c: &Closure, kind: LobeKind, wo: [f32; 3]) -> f32 {
-    if !reciprocal_bsdf() {
+    // The directional model accounts for the entry layer in the weight.
+    if c.directional || !reciprocal_bsdf() {
         return 1.;
     }
     if kind == LobeKind::Coat {
@@ -2324,6 +2325,75 @@ enum Label {
     StraightThrough,
     Refract,
     Mirror,
+}
+
+#[cfg(test)]
+mod directional_sampling_tests {
+    use super::*;
+
+    fn authored() -> Closure {
+        Closure {
+            directional: true,
+            caustics: 3,
+            lobes: [EMPTY_LOBE; MAX_LOBES],
+            n: 0,
+            ng: [0., 0., 1.],
+            sw_sum: 0.,
+            emission: [0.; 3],
+        }
+    }
+
+    #[test]
+    fn r8_directional_metal_draws_from_the_pdf_used_in_mis() {
+        let mut c = authored();
+        c.push(Lobe {
+            kind: LobeKind::Metal,
+            alpha: 0.5,
+            f0: [0.7; 3],
+            weight: [1.; 3],
+            sw: 1.,
+            ..EMPTY_LOBE
+        });
+        let wi = c.ng;
+        let l = &c.lobes[0];
+        let residual = residual_energy(l, 1.).0.min(0.9);
+        assert!(residual > 0.01);
+        // Both sides of the reciprocal proposal's mixture boundary must
+        // still produce a GGX sample in the authored directional model.
+        for u in [0.003, 0.5 * residual, residual + 0.01] {
+            let h = sample_vndf(wi, ggx_alpha(l.alpha), u, 0.31);
+            let expected = sub(scale(h, 2. * dot(wi, h)), wi);
+            let (wo, f, pdf, label) = sample_closure(&c, wi, [0.2, u, 0.31, 0.8], None).unwrap();
+            assert!(label == Label::Glossy);
+            assert!(maxc(sub(wo, expected).map(f32::abs)) < 2e-6, "{wo:?} vs {expected:?}");
+            assert_eq!((f, pdf), eval_lobe_for_ray(true, l, wi, wo, false));
+        }
+    }
+
+    #[test]
+    fn r8_directional_delta_substrate_does_not_apply_reciprocal_coat_twice() {
+        let mut c = authored();
+        c.push(Lobe {
+            kind: LobeKind::Coat,
+            eta: 1.5,
+            alpha: 0.25,
+            weight: [1.; 3],
+            sw: 0.1,
+            ..EMPTY_LOBE
+        });
+        c.push(Lobe {
+            kind: LobeKind::Spec,
+            eta: 1.5,
+            weight: [0.9; 3],
+            sw: 0.9,
+            ..EMPTY_LOBE
+        });
+        let wi = [0.96, 0., 0.28];
+        let (_, f, pdf, label) = sample_closure(&c, wi, [0.8; 4], None).unwrap();
+        assert!(label == Label::Mirror);
+        assert_eq!(f, [0.9 * fresnel_dielectric(wi[2], 1.5).0; 3]);
+        assert_eq!(pdf, 0.9);
+    }
 }
 
 #[test]
@@ -2494,7 +2564,9 @@ fn sample_closure(
         None => make_frame(l.n),
     };
     let mut u = u;
-    let prob = if reciprocal_bsdf() {
+    // Match compensated_lobe and the Metal draw. A directional closure
+    // reports only the GGX density, with no cosine residual component.
+    let prob = if !c.directional && reciprocal_bsdf() {
         residual_energy(l, dot(l.n, wi).max(0.)).0.min(0.9)
     } else {
         0.
