@@ -26,8 +26,14 @@ def combined_hash(rows):
     return hashlib.sha256(''.join(rows).encode('ascii')).hexdigest()
 
 
-def large(s,lease,verify):
-    from huge13 import source
+def large(s,lease,verify,*,untuned=False):
+    if untuned:
+        from delivery_large13 import source
+        from delivery13 import BLIND
+        assert s in BLIND
+    else:
+        from huge13 import source
+        assert s in ('spring','junk')
     d=l.o/'huge'/lease['scene']
     if not (d/'quality.json').exists():return [],()
     src,entry=source(l,s)
@@ -35,7 +41,7 @@ def large(s,lease,verify):
     t=proof['pair']
     assert t==l.read(d/'timed.json') and t['scene']==s and t['head']==l.head
     assert t['owner']==lease['owner'] and t['clean']==lease['exclusive']
-    assert t['source']==entry and t['seed']==17431 and t['cap']==(12 if s=='spring' else 8)
+    assert t['source']==entry and t['seed']==17431 and t['cap']==(32 if untuned else 12 if s=='spring' else 8)
     def data(tag):
         req,log=verify(d/tag,lease)
         p=l.read(d/tag/'result.json')

@@ -67,7 +67,7 @@ def one(s,action,rows,seeds):
         cy_noise=cy['linear']['noise_pct'],neo_noise=max(r['linear']['noise_pct'] for r in group),
         neo_bias=max(abs(r['linear']['bias_pct']) for r in group),neo_worst=max(r['linear']['worst_pct'] for r in group),
         cy_bias=cy['linear']['bias_pct'],cy_worst=cy['linear']['worst_pct'],evidence=action+'-trials.csv',seeds=list(seeds))
-def still(s,action,a):
+def still(s,action,a,*,visual=None):
     folder=out/'stills'/(s+'-qualify' if action=='optical' else s+'-next' if action=='direction' else s)
     ref=l.reference(s)
     src=l.from_file(out,s)
@@ -100,8 +100,11 @@ def still(s,action,a):
         replay(r,path.parent/f'{s}_{cap}spp.f32',common)
         rows.append(r)
     if not any(r['tag']=='cycles' for r in rows):return None
+    if visual is not None:
+        assert s=='perfume_glass'
+        rows=visual(rows)
     return one(s,action,rows,(365,2027,7919))
-def real(s,a):
+def real(s,a,*,delivery=False):
     d=out/'production'/s
     receipts=l.read(d/'receipt.json')
     src=l.from_file(out,s)
@@ -112,13 +115,13 @@ def real(s,a):
     assert all(l.digest(previous/f)==h for f,h in receipts['files'].items())
     common=e.load(d/'common.npy')
     rows=[]
-    evidence=d/'complete' if a['scene'].endswith('full') else d
-    if (evidence/'capture.json').is_file() and a['scene'].endswith('full'):
+    evidence=d/'complete' if delivery or a['scene'].endswith('full') else d
+    if (evidence/'capture.json').is_file() and (delivery or a['scene'].endswith('full')):
         capture=l.read(evidence/'capture.json')
         verify_job(evidence/'capture_scene',a)
         maps=l.read(evidence/'material-maps.json')
         assert all(f'map{k}.png' in maps['files'] for k in maps['referenced'])
-        source=l.root/'target/production'/s/'int13complete'
+        source=l.root/'target/production'/s/('int13delivery' if delivery else 'int13complete')
         assert capture['input']==receipts['source']
         assert all(l.digest(source/k)==capture['files'][k]==h for k,h in maps['files'].items())
     for p in sorted(evidence.glob('*/record.json')):
