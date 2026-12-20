@@ -1027,6 +1027,7 @@ inline float3 glass_energy_multiplier(device const float *tab, float alpha, floa
 #define GUIDE_ROUGHNESS 0.075f
 // Ray visibility (Cycles' Ray Visibility), the RayVisibility bits of neoblender-ir. A material's flags bits 2-6 hold
 // the ray types that pass through its surfaces; a light's high group byte those that do not see it.
+#define WF_DIFFUSE_BIT (1u << 31)
 #define RV_CAMERA 1u
 #define RV_DIFFUSE 2u
 #define RV_GLOSSY 4u
@@ -8654,7 +8655,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
         uint n_trans = (wbits >> 12) & 0x3fu;
         uint n_transp = (wbits >> 18) & 0x3fu;
         // Bits 27..30 hold visibility, including the camera bit.
-        bool diffuse_ray = (wbits & (1u << 31)) != 0;
+        bool diffuse_ray = (wbits & WF_DIFFUSE_BIT) != 0;
         bool camera_ray = ((wbits >> 24) & 1u) != 0u;
         bool terminate_next = ((wbits >> 25) & 1u) != 0u;
         bool aov_open = ((wbits >> 26) & 1u) != 0u;
@@ -9128,7 +9129,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             states[pid].aov_minpdf = float4(aov_tp, min_ray_pdf);
             uint nz = (s.group & 0x3ffu) | ((guard & 0xffu) << 10) | ((bounce & 0xffu) << 18) | ((n_vol & 0x3fu) << 26);
             uint nw = (n_diff & 0x3fu) | ((n_gloss & 0x3fu) << 6) | ((n_trans & 0x3fu) << 12) | ((n_transp & 0x3fu) << 18)
-                    | (diffuse_ray ? (1u << 31) : 0u) | (camera_ray ? (1u << 24) : 0u) | (terminate_next ? (1u << 25) : 0u) | (aov_open ? (1u << 26) : 0u)
+                    | (diffuse_ray ? WF_DIFFUSE_BIT : 0u) | (camera_ray ? (1u << 24) : 0u) | (terminate_next ? (1u << 25) : 0u) | (aov_open ? (1u << 26) : 0u)
                     | ((rtype & 15u) << 27);
             states[pid].meta = uint4(pixel_idx, sample_index, nz, nw);
         }

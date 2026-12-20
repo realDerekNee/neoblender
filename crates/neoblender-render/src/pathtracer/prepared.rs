@@ -953,6 +953,7 @@ impl<'a> PreparedMetalStill<'a> {
             g.volume_focus,
             self.scene.environment.bloom.as_ref(),
             None,
+            None, // Prepared renders never join independent caustic films.
         );
         Ok(apply_still_look(self.scene, &opts, result))
     }

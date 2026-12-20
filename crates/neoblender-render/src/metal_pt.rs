@@ -418,6 +418,22 @@ fn ray_iteration_budgets_cover_all_candidate_loops() {
 }
 
 #[test]
+fn wavefront_diffuse_and_ray_visibility_are_independent() {
+    assert!(SRC.contains("#define WF_DIFFUSE_BIT (1u << 31)"));
+    assert!(SRC.contains("(wbits & WF_DIFFUSE_BIT) != 0"));
+    assert!(SRC.contains("(diffuse_ray ? WF_DIFFUSE_BIT : 0u)"));
+    assert!(SRC.contains("(wbits >> 27) & 15u"));
+    assert!(SRC.contains("((rtype & 15u) << 27)"));
+    for ray in 0..16u32 {
+        for diffuse in [false, true] {
+            let flags = (ray << 27) | ((diffuse as u32) << 31) | ((1 << 27) - 1);
+            assert_eq!((flags >> 27) & 15, ray);
+            assert_eq!(flags >> 31 != 0, diffuse);
+        }
+    }
+}
+
+#[test]
 fn wavefront_allows_the_last_physical_specular_hit() {
     let product = 8;
     for depth in 1..=48 {
