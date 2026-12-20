@@ -108,16 +108,29 @@ def main(root, action):
             assert data == load(batch)
         for rec in data["jobs"] + data.get("cross", []):
             records.append((d, n, rec))
+    # After the invalid camera-glossy flag was identified, put the two
+    # compatibility proxies last. Keep per-scene control brackets unchanged.
+    if (root / "round153/second/input-fix.json").exists():
+        records.sort(key=lambda x: x[2]["scene"] in ("spring", "junk"))
     if action == "check":
         return
-    if action in ("run", "continue"):
+    if action in ("run", "continue", "resume", "finish"):
         perfume = root / "round152"
         assert glass.plan(root, 152) == load(perfume / "batch.json")
         if action == "run":
             assert not (perfume / glass.SCENE).exists()
         else:
             assert (perfume / "lease.json").exists()
-        receipt = root / "round153" / ("first" if action == "run" else "second")
+        receipt = (
+            root
+            / "round153"
+            / {
+                "run": "first",
+                "continue": "second",
+                "resume": "third",
+                "finish": "fourth",
+            }[action]
+        )
         mb.quiet.MAX_JOB_SECONDS = 525
         mb.batch(receipt, str(root), "worker", str(receipt))
         if action == "run":
