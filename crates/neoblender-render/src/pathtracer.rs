@@ -3965,7 +3965,9 @@ fn trace_path<const SPLIT: bool>(
                 n_transp += 1;
             }
             skip = h.tri;
-            if n_transp > ctx.transport.transparent {
+            // Keep the R6 sheet cutoff in strict mode. In product a straight
+            // pass consumes only the separate transparent budget.
+            if (physics_reference() && bounce >= ctx.max_bounce) || n_transp > ctx.transport.transparent {
                 break;
             }
             continue;
