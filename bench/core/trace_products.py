@@ -29,11 +29,33 @@ RESTORE = {
     "mat": {**MAT, "NB_GLASS_RESOLVE": "1"},
     "pilot": {**ERROR, "NB_GLASS_RESOLVE": "1", "NB_CORE_NET": "fast"},
 }
+CURVES = {**RESTORE["mat"], "NB_CORE_CURVES": "1"}
+LOW = {
+    **ERROR,
+    **CURVES,
+    "NB_CORE_FOCUS": "8",
+    "NB_CORE_OPAQUE_REFINE": "24",
+    "NB_CORE_REFINE": "24",
+    "NB_CORE_SURROUND": "4",
+}
+BUDGET = {
+    "mat": RESTORE["mat"],
+    "curve": CURVES,
+    "low": LOW,
+    "quick": {**LOW, "NB_CORE_NET": "fast"},
+    "mid": {**LOW, "NB_CORE_NET": "balanced"},
+}
 PAIR = {"old": OLD, "fast": FAST}
 
 
 def settings(n):
-    return {74: (74, PAIR), 75: (75, PAIR), 76: (76, FILTERS), 77: (77, RESTORE)}[n]
+    return {
+        74: (74, PAIR),
+        75: (75, PAIR),
+        76: (76, FILTERS),
+        77: (77, RESTORE),
+        78: (78, BUDGET),
+    }[n]
 
 
 def plan(n):

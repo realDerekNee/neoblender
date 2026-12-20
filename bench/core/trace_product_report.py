@@ -18,6 +18,10 @@ from trace_products import plan, settings
 
 LABELS = {
     "old": "原路径",
+    "curve": "方向曲线",
+    "low": "短试采 + 双预滤",
+    "quick": "短试采 + 快档",
+    "mid": "短试采 + 平衡档",
     "fast": "新内核",
     "mat": "材质特化",
     "net": "分区 OIDN 快档",
@@ -151,6 +155,8 @@ def assess(root, n):
                 assert log.count("nb: adaptive relative error active") == (
                     4 if flags.get("NB_CORE_ERROR") == "1" else 0
                 )
+                if flags.get("NB_CORE_CURVES") and scene == SAFE[0]:
+                    assert re.search(r"nb: coated curve count=[1-9]", log)
                 resolve = flags.get("NB_GLASS_RESOLVE") == "1" and scene == SAFE[1]
                 assert log.count("nb: glass resolve ") == (4 if resolve else 0)
                 if flags.get("NB_CORE_NET"):
