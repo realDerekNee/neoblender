@@ -21,6 +21,8 @@ CASES = (
     "LightConstant",
     "LightSmooth",
     "CameraWorld",
+    "WorldMix",
+    "WorldColor",
     "ShadowVisibility",
     "CameraVisibility",
     "GlossyVisibility",
@@ -100,6 +102,28 @@ def fixture(name):
     elif name == "CameraWorld":
         vis = sc.world.cycles_visibility
         vis.glossy = vis.diffuse = vis.transmission = vis.scatter = False
+    elif name in ("WorldMix", "WorldColor"):
+        # With no lamps, accidentally using camera rays for both panoramas
+        # leaves a black sphere against a black backdrop.
+        for light in bpy.data.lights:
+            light.energy = 0
+        tree = sc.world.node_tree
+        path = tree.nodes.new("ShaderNodeLightPath").outputs["Is Camera Ray"]
+        bg = tree.nodes.get("Background")
+        if name == "WorldMix":
+            strength = tree.nodes.new("ShaderNodeValue").outputs[0]
+            strength.default_value = 1.5
+            tree.links.new(strength, bg.inputs["Strength"])
+            mix = tree.nodes.new("ShaderNodeMixShader")
+            tree.links.new(path, mix.inputs[0])
+            tree.links.new(bg.outputs[0], mix.inputs[1])
+            tree.links.new(mix.outputs[0], tree.nodes.get("World Output").inputs[0])
+        else:
+            mix = tree.nodes.new("ShaderNodeMixRGB")
+            tree.links.new(path, mix.inputs[0])
+            mix.inputs[1].default_value = (0.25, 0.5, 0.75, 1.0)
+            mix.inputs[2].default_value = (0.0, 0.0, 0.0, 1.0)
+            tree.links.new(mix.outputs[0], bg.inputs[0])
     elif name == "ShadowVisibility":
         # Share a shader with the sphere. Hide the overhead blocker only
         # from shadow rays, leaving camera and secondary visibility alone.

@@ -878,28 +878,53 @@ def world(w):
     return env
 
 
+def camera_switches(bg):
+    for node in descendants(bg):
+        if node.type == "LIGHT_PATH":
+            output = node.outputs.get("Is Camera Ray")
+            if output and output.is_linked:
+                yield output
+
+
 def lighting_world(w):
-    camera = {}
     bg = active(w.node_tree, "OUTPUT_WORLD") if w else None
     if not bg:
         return dict(bg_color=list(w.color) if w else [0.0] * 3, strength=1.0)
-    if bg.type == "MIX_SHADER" and source(bg.inputs[0]) and source(bg.inputs[0]).type == "LIGHT_PATH":
-        if bg.inputs[0].links[0].from_socket.name == "Is Camera Ray":
-            # Keep the camera branch as a directional panorama. This is the
-            # original world evaluated in an empty scene without any geometry.
-            panorama(w, "camera.hdr", 2048)
-            camera["camera_panorama"] = True
+    if not any(camera_switches(bg)):
+        return world_radiance(w, bg)
+
+    # A panoramic camera still casts camera rays. Bake the backdrop once
+    # and force only the camera predicate to false in a private lighting
+    # tree. This also covers switches inside the Background color/strength.
+    panorama(w, "camera.hdr", 2048)
+    if bg.type == "MIX_SHADER" and not bg.mute and bg.inputs[0].is_linked:
+        factor = bg.inputs[0].links[0].from_socket
+        if factor.node.type == "LIGHT_PATH" and factor.name == "Is Camera Ray":
             bg = source(bg.inputs[1])
-            # With no scattering branch the world is only visible to
-            # camera rays. It contributes no environment light.
             if bg is None:
-                return dict(bg_color=[0.0] * 3, strength=1.0, **camera)
+                return dict(bg_color=[0.0] * 3, strength=1.0, camera_panorama=True)
+
+    lights = w.copy()
+    try:
+        tree = lights.node_tree
+        zero = tree.nodes.new("ShaderNodeValue").outputs[0]
+        zero.default_value = 0.0
+        for output in list(camera_switches(active(tree, "OUTPUT_WORLD"))):
+            replace_output(tree, output, zero)
+        env = world_radiance(lights, bg)
+        env["camera_panorama"] = True
+        return env
+    finally:
+        bpy.data.worlds.remove(lights)
+
+
+def world_radiance(w, bg):
     if (
         bg.type == "BACKGROUND"
         and not bg.inputs[1].is_linked
         and (not bg.inputs[0].is_linked or source(bg.inputs[0]).type in ("RGB", "BLACKBODY"))
     ):
-        return dict(bg_color=color(bg.inputs[0]), strength=bg.inputs[1].default_value, **camera)
+        return dict(bg_color=color(bg.inputs[0]), strength=bg.inputs[1].default_value)
     # A small analytic sun can occupy only a handful of texels. Integrate
     # its edge in direction space before building the sampling distribution.
     sun = any(node.type == "TEX_SKY" and getattr(node, "sun_disc", False) for node in descendants(bg))

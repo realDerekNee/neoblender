@@ -66,6 +66,19 @@ export only. Surface shader support for Noise remains a separate path.
 For BOTH, a failed surface graph may still omit the extra shader bump.
 The audit records any actual geometric movement independently.
 
+### Separate world lighting from camera backgrounds
+
+Re-export worlds driven by Light Path > Is Camera Ray. When a linked
+camera predicate occurs in the active root tree, capture stores the
+original backdrop in camera.hdr, then replaces the predicate by zero
+on a private World copy for the lighting panorama. The copy is removed
+even if baking fails. In particular a textured Background reached
+through Mix Shader now retains both its lighting and its camera flag.
+This also handles a switch on the color or strength of Background.
+Other light path tests and switches internal to nested node groups
+still require per-ray world evaluation. The renderer format is unchanged.
+The lamp-free WorldMix and WorldColor fixtures check the two forms.
+
 ### Bevel and geometric visibility
 
 Bevel samples the cubic kernel in the geometric frame and traverses
