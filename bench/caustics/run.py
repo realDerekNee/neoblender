@@ -70,7 +70,23 @@ class GpuRounds:
         t0 = time.monotonic()
         # quiet checks the ticket owner's PID and the inode while the
         # official helper re-enters the current process's existing lease.
-        result = quiet.main(args.copy())
+        # A cold render can exceed the estimate. Keep the existing child
+        # watchdog, but cap it by the time left in this specific round.
+        # Leave time for the direct child to exit and the FIFO to release.
+        key = "NB_BENCH_TIMEOUT_S"
+        prior = os.environ.get(key)
+        remaining = max(1, int(295 - (t0 - self.started)))
+        try:
+            os.environ[key] = str(min(int(prior or "300"), remaining))
+            result = quiet.main(args.copy())
+        except BaseException:
+            self.release()
+            raise
+        finally:
+            if prior is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = prior
         self.high[kind] = max(self.high.get(kind, 0), 1.3 * (time.monotonic() - t0))
         if result or time.monotonic() - self.started >= 280:
             self.release()
