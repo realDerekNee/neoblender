@@ -37,6 +37,8 @@ def cy(name, w, stage, arg="0"):
     blend = (run.studio / "blend" if name == "perfume_glass" else run.work) / (name + ".blend")
     tile = int(arg.split("x")[1]) if stage != "combine" and "x" in arg else 0
     stop = {
+        ("whisky", 1920, "adaptive", 384),
+        ("water", 1920, "adaptive", 768),
         ("whisky", 1920, "adaptive", 0),
         ("whisky", 1920, "adaptive", 768),
         ("ring", 1920, "tier3072", 768),
@@ -157,7 +159,10 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
                 opts["NB_CAUSTICS_DIRECTIONS"] = 1
             elif f == "p":
                 opts["NB_CAUSTICS_FINE"] = 1
-            elif f in {"a1", "a2", "a3"}:
+            elif f == "b":
+                assert mode == "studio" and "t" in flags
+                opts["NB_CAUSTICS_PAIR"] = 1
+            elif f in {"a1", "a2", "a3", "a4", "a5"}:
                 opts["NB_CAUSTICS_ALLOC"] = int(f[1:])
             elif f == "o":
                 opts["NB_CAUSTICS_OVERLAP"] = 1
@@ -193,6 +198,8 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
         marker = "caustic-eye: " + ("studio" if mode == "studio" else "fused")
         if diag.count(marker) < len(spp) * int(runs):
             raise RuntimeError(f"specialization missing {log}")
+    if "b" in flags and "caustic-pair:" not in diag:
+        raise RuntimeError(f"missing glass pair {log}")
     if "NB_CAUSTICS_ALLOC" in opts and f"caustic-allocation: {opts['NB_CAUSTICS_ALLOC']}" not in diag:
         raise RuntimeError(f"missing allocation {log}")
     if "NB_CAUSTICS_RECON" in opts and "caustic-reconstruction:" not in diag:

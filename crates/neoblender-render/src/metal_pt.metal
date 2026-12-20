@@ -4571,6 +4571,19 @@ inline float4 studio_reflect(thread const StudioSurface &m,float3 wi,float3 wo,f
     float nd=co*INV_PI_F;
     return float4(m.diffuse*nd+f*(common/(li+ggx_lambda(co,a2))),mix(nd,common/li,m.pr));
 }
+// The Fresnel decision after the first stratified interface already
+// has an independent conditional uniform variate. Use dimensions 0,1
+// of the current Owen group for VNDF and fetch its third coordinate
+// only at the first interface. The skipped coordinates are never reused.
+inline float4 studio_pair(thread Sampler &s,constant uint *T,float carry) {
+    uint seed=hash_u32(hash_combine(s.pixel_seed,s.group++));
+    uint idx=nus(s.sample_index,seed);
+    float u=to_unit(nus(reverse_bits(idx),hash_u32(hash_combine(seed,1u))));
+    float v=to_unit(nus(sobol(T,idx,1u),hash_u32(hash_combine(seed,2u))));
+    float w=carry;
+    if(w<0.f)w=to_unit(nus(sobol(T,idx,2u),hash_u32(hash_combine(seed,3u))));
+    return float4(0.f,u,v,w);
+}
 // Product variant of the fused camera walk. Glossy receivers need the
 // conditional PDFs of both lobes: a Lambertian irradiance lookup would
 // double-count the specular image and defeat Filter Glossy and clamping.
@@ -4860,6 +4873,7 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
         bool strata=(P.guide_mode&0x20u) && glass;
         float4 ub;
         if(delta && strata && carry>=0.f) s.group++;
+        else if(strata && !delta && (P.group_count&16u))ub=studio_pair(s,sobol_t,carry);
         else ub=next4(s,sobol_t);
         if(strata && carry>=0.f)ub.w=carry;
         carry=-1.f;
@@ -5714,22 +5728,28 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
         // pedestal of smooth receivers. A mixed glass footprint, dark
         // specular chain or noisy RGB half-buffer retains the original
         // guard. No change to path weights, sample order or radiance.
-        if (P.group_count>=2u && !protect) {
+        uint alloc=P.group_count&15u;
+        bool interior=false;
+        if (alloc>=2u && !protect) {
             float marked=half_sum[i].w;
             bool mixed=marked>0.f && marked<n;
             float3 normal=normals[i].xyz/n;
             bool smooth=dot(normal,normal)>.999f;
             if (!mixed && (smooth || !glass)) {
-                float factor=P.group_count==2u?1.5f:2.25f;
+                interior=alloc>=4u && n>=256.f && (!glass || y>.025f);
+                float factor=alloc==3u?2.25f:alloc==4u?1.f:1.5f;
                 // Retain the original tolerance on dark glass.
                 float floor=sqrt(max(y,0.f)+0.001f)*.24f;
                 float candidate=P.adaptive_threshold*max(y+.006f,floor);
-                if(!glass)tol=min(tol*3.f,candidate*factor);
+                if(!glass && alloc!=4u)tol=min(tol*3.f,candidate*factor);
                 else if(y>.025f)tol*=sqrt(factor);
             }
         }
         bool stable = var <= (n-1.f)*tol*tol && maxc(d)/n <= 2.5f*tol;
-        own[i] = !protect && stable ? 1u : 0u;
+        // A fully covered interior with a margin on BOTH tests can
+        // stop on its own. Mixed footprints always use neighbour vetoes.
+        bool confident = interior && var<=.5625f*(n-1.f)*tol*tol && maxc(d)/n<=1.875f*tol;
+        own[i] = !protect && stable ? (confident?2u:1u) : 0u;
         return;
     }
     if (P.guide_mode & 0x4000u) {
@@ -5772,7 +5792,7 @@ kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *
         for(int y=max(0,int(gid.y)-1);y<=min(int(P.height)-1,int(gid.y)+1);++y)
             for(int x=max(0,int(gid.x)-1);x<=min(int(P.width)-1,int(gid.x)+1);++x)
                 conv=conv && own[uint(y)*P.width+uint(x)]!=0u;
-        stay=active[i]!=0u && !conv;active[i]=stay?1u:0u;
+        stay=active[i]!=0u && !conv && own[i]!=2u;active[i]=stay?1u:0u;
     }
     uint cnt=simd_sum(stay?1u:0u);
     uint base=0;

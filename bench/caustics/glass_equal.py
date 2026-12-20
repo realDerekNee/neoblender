@@ -65,8 +65,8 @@ def inputs(name, w):
         assert all(v[k] == meta[k] for k in ("scene", "h", "glossy", "clamp", "look", "exposure", "version"))
         assert v["offset"] == 0 and not v["persistent_warmup"]
         tile = 768 if hd and name in ("ring", "whisky", "water") else None
-        if hd and name == "whisky" and limit == 8192:
-            tile = 384
+        if hd and name in ("whisky", "water") and limit == 8192:
+            tile = 256 if name == "whisky" else 384
         assert v.get("auto_tile") == tile
         yield "cycles", file.with_suffix(".png"), 42, limit, v["ms"], tag
     if not hd and (cy / "adaptive.json").exists():

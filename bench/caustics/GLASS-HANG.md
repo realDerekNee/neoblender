@@ -56,3 +56,11 @@
 ## 17:28:30 进入测量 · Cycles 威士忌 1920 × 1080
 
 2026-12-19 PST，队列 PID 72997。Blender 5.3.0 Metal，种子 42，阈值 0.010，上限 8192 spp，OIDN，原生 768 像素分块。命令缓冲状态 5，`kIOGPUCommandBufferCallbackErrorInnocentVictim`，退出 1。该配置停用，只记录、弃样，不复跑或归因。此前 17:20:40 的轮次因检测到并发工作被丢弃。保留 `glass/1920/whisky/cycles/adaptive.tiles.log`。另测 384 像素原生分块，包含分块开销。
+
+## 17:37:42 进入测量 · Cycles 水杯 1920 × 1080
+
+2026-12-19 PST，队列 PID 73005。Blender 5.3.0 Metal，种子 42，阈值 0.010，上限 8192 spp，OIDN，原生 768 像素分块。命令缓冲状态 5，`kIOGPUCommandBufferCallbackErrorInnocentVictim`，退出 1。停用该配置，弃样，不复现或归因。日志位于 `glass/1920/water/cycles/adaptive.tiles.log`。两轮有干扰，另测 384 像素原生分块。
+
+## 17:40:13 进入测量 · Cycles 威士忌 1920 × 1080
+
+2026-12-19 PST，队列 PID 83640。Blender 5.3.0 Metal，种子 42，阈值 0.010，上限 8192 spp，OIDN，原生 384 像素分块。命令缓冲状态 5，`kIOGPUCommandBufferCallbackErrorInnocentVictim`，退出 1。停用该配置，弃样，不复现或归因。日志位于 `glass/1920/whisky/cycles/adaptive.tile384.log`。

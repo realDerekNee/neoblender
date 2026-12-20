@@ -2601,7 +2601,7 @@ fn render_attempt(
     #[cfg(test)]
     let prefix = crate::metal_still::TEST_PREFIX.get().or(prefix);
     // Only opt-in full-frame stills with explicit sample budgets.
-    // Paired class tests and 3x3 dilation remain in force.
+    // All variants retain both the second moment and class tests.
     let allocation = if caustic
         && plan.is_none()
         && !reference
@@ -2611,7 +2611,7 @@ fn render_attempt(
         neoblender_ir::envvar::var("CAUSTICS_ALLOC")
             .ok()
             .and_then(|s| s.parse::<u32>().ok())
-            .filter(|v| (1..=3).contains(v))
+            .filter(|v| (1..=5).contains(v))
             .unwrap_or(0)
     } else {
         0
@@ -2793,6 +2793,10 @@ fn render_attempt(
             static STUDIO: [OnceLock<Result<Pso, String>>; 5] = [const { OnceLock::new() }; 5];
             if !mirror && neoblender_ir::envvar::var("CAUSTICS_STRATIFY").as_deref() == Ok("1") {
                 params.guide_mode |= 0x20;
+                if neoblender_ir::envvar::var("CAUSTICS_PAIR").as_deref() == Ok("1") {
+                    params.pad_g[1] |= 16;
+                    eprintln!("caustic-pair: two-coordinate VNDF");
+                }
             }
             eprintln!(
                 "caustic-eye: {} lights={} aperture={}",
