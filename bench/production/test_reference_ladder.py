@@ -5,7 +5,7 @@ import numpy as np
 from certify import error_stats
 from reference_ladder import validate_streams
 from run import require_profile, require_scene_transport
-from score import require_audit_pair
+from score import require_audit_pair, require_audit_parts
 
 
 class IndependentFilms(unittest.TestCase):
@@ -25,6 +25,19 @@ class IndependentFilms(unittest.TestCase):
         for env in ({}, {"HB_PHYSICS_REFERENCE": "1"}, {"NB_PHYSICS_UNCLAMPED": "1"}):
             with self.assertRaises(ValueError):
                 require_profile("audit", env)
+
+    def test_mixed_raw_reference_rejected(self):
+        valid = dict(profile="audit", applied_profile="audit", source_controls=[5, 3, 1],
+                     controls=[0, 0, 0], transport_depth=[12, 12], name="classroom",
+                     tag="cycles_512r", height=1080, width=1920, parts=4, spp=32)
+        parts = [valid | dict(part=i) for i in range(4)]
+        require_audit_parts(valid, parts)
+        for change in (dict(name="monster"), dict(part=3), dict(controls=[5, 0, 0]),
+                       dict(transport_depth=[8, 8]), dict(profile="physical")):
+            with self.assertRaises(ValueError):
+                require_audit_parts(valid, [parts[0] | change, *parts[1:]])
+        with self.assertRaises(ValueError):
+            require_audit_parts(valid, parts[1:])
 
     def test_matching_audit_transport(self):
         valid = dict(profile="audit", applied_profile="audit", source_controls=[5, 3, 1],

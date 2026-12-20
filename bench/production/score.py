@@ -181,6 +181,16 @@ def require_audit_pair(reference, trial):
         raise ValueError("mixed audit bounce limits")
 
 
+def require_audit_parts(record, parts):
+    """Prevent a resumed reference from inheriting the profile of its final part."""
+    if len(parts) != record["parts"] or not parts:
+        raise ValueError("incomplete audit reference")
+    for i, part in enumerate(parts):
+        require_audit_pair(record, part)
+        if part["part"] != i or any(part[k] != record[k] for k in ("name", "tag", "parts", "spp", "height", "width")):
+            raise ValueError("mixed audit reference parts")
+
+
 def score(tag, ref, dest, split_check=False, scenes=None):
     dest.mkdir(exist_ok=True, parents=True)
     records, panels, comparisons = [], [], []

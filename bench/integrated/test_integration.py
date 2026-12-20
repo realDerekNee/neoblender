@@ -128,6 +128,22 @@ class Totals(unittest.TestCase):
 
 
 class LinearParity(unittest.TestCase):
+    def test_reject_corrupted_linear_evidence(self):
+        from summary import energy_passes
+
+        good = dict(mean_pct=2, worst_pct=3, red_pct=3, green_pct=2, blue_pct=1,
+                    mean=102, ref_mean=100, nonfinite=0)
+        self.assertTrue(energy_passes(good))
+        for change in (dict(red_pct=100), dict(blue_pct=-100), dict(worst_pct=1),
+                       dict(green_pct="nan"), dict(red_pct=""), dict(mean=200),
+                       dict(ref_mean=0), dict(nonfinite=1), dict(mean_pct=None)):
+            with self.subTest(change=change):
+                self.assertFalse(energy_passes(good | change))
+        for key in good:
+            with self.subTest(missing=key):
+                self.assertFalse(energy_passes({k: v for k, v in good.items() if k != key}))
+
+
     def test_reject_energy_bias_even_when_every_frame_and_probe_passes(self):
         import csv
         import tempfile

@@ -367,6 +367,10 @@ def main():
                 records = [
                     json.loads((base / (job["tag"] + f".p{k}.json")).read_text()) for k in range(args.parts)
                 ]
+                if args.profile == "audit":
+                    from score import require_audit_parts
+
+                    require_audit_parts(record, records)
                 for k in ("ms", "seeds", "denoise_ms", "trace_ms"):
                     if k in record:
                         record[k] = [v for z in records for v in z[k]]

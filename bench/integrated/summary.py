@@ -155,6 +155,29 @@ def aggregate(rows, physics=None, stability=None):
     }
 
 
+def energy_passes(x):
+    """Recheck the individual channels and means if provided by the linear probe."""
+    try:
+        mean = float(x["mean_pct"])
+        worst = abs(float(x["worst_pct"]))
+        if int(x["nonfinite"]) or not (abs(mean) <= 2 and worst <= 3):
+            return False
+        rgb = ("red_pct", "green_pct", "blue_pct")
+        if any(k in x for k in rgb):
+            errors = [abs(float(x[k])) for k in rgb]
+            if not all(e <= 3 for e in errors) or not math.isclose(max(errors), worst, abs_tol=1e-9):
+                return False
+        if "mean" in x or "ref_mean" in x:
+            actual, target = float(x["mean"]), float(x["ref_mean"])
+            if not (math.isfinite(actual) and math.isfinite(target) and target > 0):
+                return False
+            if not math.isclose(100 * (actual / target - 1), mean, abs_tol=1e-9):
+                return False
+        return True
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False
+
+
 def reference_checks(base, rows):
     probes = read_csv(base / "physics/metal-reference.csv")
     if len(probes) != 45 or len({r["check"] for r in probes}) != 45:
@@ -182,10 +205,7 @@ def reference_checks(base, rows):
             x = energy.get(key)
             if not x or x.get("NB_PHYSICS_REFERENCE") != "1":
                 return None
-            if int(x["nonfinite"]) or not all(math.isfinite(float(x[k])) for k in ("mean_pct", "worst_pct")):
-                return False
-            # Linear means must qualify independently of the display metrics.
-            if abs(float(x["mean_pct"])) > 2 or abs(float(x["worst_pct"])) > 3:
+            if not energy_passes(x):
                 return False
     return True
 
