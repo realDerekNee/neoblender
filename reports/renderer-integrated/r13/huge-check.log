@@ -1,0 +1,44 @@
+   Compiling syn v3.0.10
+    Checking block2 v0.6.2
+   Compiling neoblender-render v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/crates/neoblender-render)
+    Checking dispatch2 v0.3.1
+    Checking objc2-foundation v0.3.2
+   Compiling synstructure v0.14.0
+   Compiling bytemuck_derive v1.12.1
+   Compiling zerofrom-derive v0.1.8
+    Checking zerofrom v0.1.8
+   Compiling yoke-derive v0.8.4
+    Checking bytemuck v1.25.2
+    Checking font-types v0.12.7
+    Checking yoke v0.8.4
+   Compiling serde_derive v1.0.229
+    Checking read-fonts v0.47.0
+    Checking serde v1.0.229
+    Checking neoblender-ir v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/crates/neoblender-ir)
+    Checking tiny-skia-path v0.12.0
+    Checking rgb v0.8.53
+    Checking tiny-skia v0.12.0
+    Checking objc2-metal v0.3.2
+    Checking neoblender-kernel v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/crates/neoblender-kernel)
+    Checking skrifa v0.50.0
+    Checking harfrust v0.16.2
+    Checking neoblender-export v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/crates/neoblender-export)
+    Checking usvg v0.51.0
+    Checking resvg v0.51.0
+    Checking neoblender-dsl v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/crates/neoblender-dsl)
+warning: associated items `specialize` and `read` are never used
+   --> crates/neoblender-render/src/material_nodes.rs:149:19
+    |
+145 | impl Program {
+    | ------------ associated items in this implementation
+...
+149 |     pub(crate) fn specialize(&self, single_light: bool) -> Option<String> {
+    |                   ^^^^^^^^^^
+...
+210 |     pub fn read(root: &Path, desc: &Value, atlas: &mut Atlas) -> Result<Self, String> {
+    |            ^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `neoblender-render` (lib) generated 1 warning
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 11.66s

@@ -1,0 +1,8 @@
+   Compiling neoblender-ir v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/crates/neoblender-ir)
+   Compiling neoblender-render v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/crates/neoblender-render)
+   Compiling neoblender-kernel v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/crates/neoblender-kernel)
+   Compiling neoblender-export v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/crates/neoblender-export)
+   Compiling neoblender-dsl v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/crates/neoblender-dsl)
+   Compiling neoblender-bridge v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/crates/neoblender-bridge)
+   Compiling neoblender-cli v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/crates/neoblender-cli)
+    Finished `release` profile [optimized] target(s) in 1m 07s

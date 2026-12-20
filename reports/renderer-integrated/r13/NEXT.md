@@ -1,0 +1,57 @@
+# R13 交接
+
+**未领过票，优先按此顺序跑**　optical、monster、spring、junk、classroom、water、volume、film。
+
+先查 [总表](REPORT.md)、[每票记录](tickets.csv)、[测试](TESTS.md) 和共享目录里最新 queue.log。现场的批次文件优先于本文。未收到更新指令前，原八项加 Spring 和 Junk Shop 共十项。四个留出场景封存。以 DK 最新指令为准。此前的 “11:25” 按来信时约余 9 小时理解，预计为北京时间 12 月 21 日 11:25，即洛杉矶 12 月 20 日 19:25。即使届时其他线已停，仍需 FIFO 和独占核验。
+
+## 续测
+
+1. 用 git worktree list 确认 explore/renderer-integrated 仍在 .worktrees/nb-integrated-r4。不要碰冻结的旧工作树、共享锁或同步器。检查现有进程以及 GPU 状态，如有本任务在执行则不要并发。只 fetch 八线并记录增量，先完成未首测项，不替换渲染程序。
+2. 站在上述集成工作树执行下列只读校验。冻结版本 d4b69a442f04b012b2b04eb5f411d219305547f7 已推送，HEAD 可以是只增加报告和离线计分脚本的后代。不得重置 HEAD。若有其它代码变更、程序不匹配或数据缺失，停止混合成绩，记录原因并按新版本另开完整一轮。
+
+```zsh
+d=../../neoblender-renderer
+o=$d/integrated/r13
+py=../.nb-venv/bin/python3
+git status --short --branch
+"$d"/tools/gpu-lock.sh --status
+"$py" .integrate/frozen13.py
+tail -6 "$o"/queue.log
+df -h .
+```
+
+3. 仅在无活跃票时为下一时段设置新的截止时间。保留旧时段截止值，不更改正在执行的作业。每时段不超过 3 小时，提前为汇报和推送留时间。一次只跑一个未尝试的项目。下面示例须以实时目录为准。
+
+```zsh
+stamp=$(date +%Y%m%dT%H%M%S)
+mkdir -p "$o"/intervals
+cp "$o/stop.txt" "$o/intervals/$stamp-previous-stop.txt"
+echo $(( $(date +%s) + 9800 )) > "$o/stop.txt"
+for item in optical monster spring junk classroom water volume film
+do
+  if [[ ! -e "$o/batch-$item.log" ]]; then
+    /bin/zsh .integrate/fifo13.sh "$item"
+    break
+  fi
+done
+```
+
+脚本内部使用官方 gpu-lock.sh --run 和 kill -0 后台等待，命令在后台会话中运行，等待结束后再排下一张。禁止提前终止等待中的票，不要跨轮挂第二份。检查排队人数、最近服务时间和时段剩余时间，预留完整一票的空间。硬上限 570 秒，约 5 分钟一组。不得改共享锁参数。若遇外部作业、超时、CPU 回退或 GPU 错误，记下命令、PID 和场景，保留作废，不得重复试到截止。禁跑已知 Hang 组合，特别是雾中限幅、退役的 152/352 样本教室档和旧音箱故障种子。音箱高样本参考仅使用未作废的分块。
+
+4. 每票后运行以下复核。主计时版未变化才允许累计，禁止其他线计时拼接。同一时段完成后补写 DETAILS.md 和 observations.json，再生成报告并发布。保留原现场数据，不覆盖已测原始票。影片不能用片段替代线性和时间稳定性复验，现有采集器不具备完整线性影片授分能力。
+
+```zsh
+"$py" .integrate/proof13.py
+"$py" .integrate/tests13.py
+"$py" .integrate/table13.py
+"$py" .integrate/next13.py
+"$py" .integrate/publish13.py
+"$py" .integrate/pack13.py
+"$py" .integrate/frozen13.py
+```
+
+5. 推送范围限定 reports/renderer-integrated/r13 以及离线计分器 bench/integrated/equal_noise.py 与 test_equal_noise.py。保留提交署名，检查远端只更新集成分支。完整十项之前无几何平均、无最差项。候选变更必须逐个与直接基线对照十项，不得把未验证项默认打开。定稿时另读 neoblender-readme-renderer/定稿要的数据.md，按同机同版本重测，不用内部回归或原线倍数填代。
+
+## 回归缺口
+
+默认窗口 CPU 与 GPU 36.8 dB，关闭波前仍失败，显式传输或严格档通过。继续在冻结版以外隔离定位，不放宽阈值。香水全图噪声合格但瓶内有明显斑块。优先审查高动态范围下邻域分配与标准降噪的暗部残差，不对瓶身区域做特判。R13 手机全局诊断与细测分开，不能把非独占的首票速度用于发布。参见 [手机](PHONE.md) 和 [方法](METHOD.md)。

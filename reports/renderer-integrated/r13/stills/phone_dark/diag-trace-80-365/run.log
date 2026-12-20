@@ -1,0 +1,77 @@
+UNSCORED, CPU peer during preflight
+quality only, CPU peer 70920 filmcaskcpu029
+verified idle Studio worker 72020 (602, 46095, 23401, 173467, 44, 9104910708, 1131292517657500, 4)
+2026-12-20T10:54:04 lock 62575 gpu_bench NB_PHYSICS_REFERENCE 0
+quality only, CPU peer 73931 filmcaskcpu030
+hb: bvh               1.74 ms
+hb: mats+env          0.03 ms
+NB_SCENE_EFFECTIVE 0.0,10.0,1.0,12,4,4,12,0,8
+hb: lights+tables     0.08 ms
+hb: metal library 4.81 ms
+hb: metal init       56.99 ms
+nb: still AS refit generation 0
+hb: metal-nn init    3.54 ms (shader compile 0.48 ms, 13 pipelines)
+nb: Metal core=true source_query=false refittable=true lights=5 selection=0
+hb: upload            6.96 ms
+nb: trace preset=true fixed=false sort_hits=true materials=false
+nb: transport reference=false reciprocal=true unclamped=false filter_glossy=true
+hb: metal wf    shade_tg 1024 tris 12590 (transparent 0, trans false, vol false, steps 10, batch 2, adapt 0.000, cache_hit false)
+nb: commands n=40 p50=16.9400 p99=17.4097 max=27.1005 span=27.1005 ms
+hb: gpu AS build    1.54 ms
+hb: gpu kernel    686.82 ms (40 command buffers, 2 spp each)
+hb: gpu render      885.80 ms
+hb: readback          4.32 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: haze+sun          0.00 ms
+hb: bvh               1.62 ms
+hb: mats+env          0.02 ms
+hb: lights+tables     0.03 ms
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=5 selection=0
+hb: upload            0.26 ms
+nb: trace preset=true fixed=false sort_hits=true materials=false
+nb: transport reference=false reciprocal=true unclamped=false filter_glossy=true
+hb: metal wf    shade_tg 1024 tris 12590 (transparent 0, trans false, vol false, steps 10, batch 2, adapt 0.000, cache_hit true)
+nb: commands n=40 p50=16.9736 p99=17.3937 max=17.4668 span=17.4668 ms
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    680.43 ms (40 command buffers, 2 spp each)
+hb: gpu render      684.76 ms
+hb: readback          0.76 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: haze+sun          0.00 ms
+hb: bvh               1.83 ms
+hb: mats+env          0.02 ms
+hb: lights+tables     0.03 ms
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=5 selection=0
+hb: upload            0.17 ms
+nb: trace preset=true fixed=false sort_hits=true materials=false
+nb: transport reference=false reciprocal=true unclamped=false filter_glossy=true
+hb: metal wf    shade_tg 1024 tris 12590 (transparent 0, trans false, vol false, steps 10, batch 2, adapt 0.000, cache_hit true)
+nb: commands n=40 p50=17.1924 p99=17.4810 max=17.5098 span=17.5098 ms
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    687.34 ms (40 command buffers, 2 spp each)
+hb: gpu render      692.25 ms
+hb: readback          0.80 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: haze+sun          0.00 ms
+hb: bvh               1.90 ms
+hb: mats+env          0.02 ms
+hb: lights+tables     0.03 ms
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=5 selection=0
+hb: upload            1.32 ms
+nb: trace preset=true fixed=false sort_hits=true materials=false
+nb: transport reference=false reciprocal=true unclamped=false filter_glossy=true
+hb: metal wf    shade_tg 1024 tris 12590 (transparent 0, trans false, vol false, steps 10, batch 2, adapt 0.000, cache_hit true)
+nb: commands n=40 p50=17.2245 p99=17.5302 max=17.5512 span=17.5512 ms
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    688.34 ms (40 command buffers, 2 spp each)
+hb: gpu render      693.06 ms
+hb: readback          0.78 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: haze+sun          0.00 ms
+BENCH_HOT {"cap":80,"denoise":[206.022875,205.708875,206.736333],"ms":[904.7139579999999,912.138209,918.6765],"seed":365,"trace":[687.5595,695.225041,697.214209]}
+2026-12-20T10:54:08 end 62575 0
+
+{"denoise":true,"denoise_ms":206.022875,"denoiser":"oidn-quality-metal","device":"metal","eval_ms":3.6081659999999998,"first_denoise_ms":523.630042,"first_ms":1493.400416,"first_trace_ms":956.064125,"h":720,"mode":"still","png":"/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r13/stills/phone_dark/diag-trace-80-365/phone_dark_80spp.png","scene":"phone_dark","spp":80,"trace_ms":695.225041,"w":1280,"warm_ms":912.138209}

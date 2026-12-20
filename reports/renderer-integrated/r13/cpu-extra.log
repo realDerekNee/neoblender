@@ -1,0 +1,7 @@
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 403 filtered out; finished in 0.53s
+passed dump_tex_grid
+passed srgb_u8_table_matches_exact_encode_exhaustive
+----------------------------------------------------------------------
+Ran 5 tests in 0.776s
+
+OK

@@ -1,0 +1,55 @@
+{
+  "start": 5120,
+  "end": 6144,
+  "seconds": 21.567515749949962,
+  "transport": {
+    "controls": [
+      0.0,
+      10.0,
+      1.0
+    ],
+    "depth": [
+      12,
+      4,
+      4,
+      12,
+      0,
+      8
+    ],
+    "source": {
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "blur_glossy": 1.0,
+      "max_bounces": 12,
+      "glossy_bounces": 4,
+      "diffuse_bounces": 4,
+      "transmission_bounces": 12,
+      "volume_bounces": 0,
+      "transparent_max_bounces": 8
+    },
+    "device": "GPU",
+    "metal": [
+      "Apple M4 Pro (GPU - 20 cores)"
+    ],
+    "seed": 0,
+    "minimum": [
+      0,
+      0
+    ],
+    "caustics": [
+      true,
+      true
+    ],
+    "frame": 0,
+    "view": "AgX",
+    "dither": 0.0
+  },
+  "head": "c02cd7cd91e287576bc0feeba20f3a5440dadf75",
+  "source": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+  "worker": "68623139521829941d9327b55c9e9f6bcb7579fa1c89732239dcb5a3da18b4ff",
+  "script": "d4415ee120cdb5fffc2a08149d7cd4a31651d440008ef7f98c3bb6e5fdc3f05d",
+  "hashes": {
+    "chunk_005120_512.exr": "f6d7c33e9a0d6af24f80182c5117a4970ede34d517b802ce60129bb5a3304d20",
+    "chunk_005632_512.exr": "fc06fb879f94eb52130abc344a0c22e3da6d91645ebca102538d99fbdd3b829a"
+  }
+}

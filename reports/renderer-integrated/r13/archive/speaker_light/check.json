@@ -1,0 +1,42 @@
+{
+  "blend": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+  "archive": {
+    "device": "METAL",
+    "blender": "5.3.0",
+    "mode": "still",
+    "w": 1280,
+    "h": 720,
+    "spp": 8192,
+    "chunks": 8,
+    "denoiser": "NONE",
+    "adaptive": false,
+    "first_ms": 141030.32545687165,
+    "warm_ms": 141030.32545687165,
+    "png": "/Users/dereknee/Documents/flowith/neoblender-renderer/round1/eq5/ref/speaker_light_cycles_8192spp.png"
+  },
+  "halves": {
+    "noise_pct": 0.6281841235009166,
+    "nrmse_pct": 0.6281843887357812,
+    "bias_pct": -0.0006390646450096621,
+    "rgb_pct": [
+      -0.0005651689699916802,
+      -0.0006555441779776667,
+      -0.0006973066619728467
+    ],
+    "worst_pct": 0.0006973066619728467,
+    "negative": 0,
+    "psnr": 43.34782711354562
+  },
+  "files": {
+    "chunk_000000_1024.exr": "a62e166b0cf0b1adf2a14192cfbc2337b342d263d2844a9795af26f704289c96",
+    "chunk_001024_1024.exr": "7e13e158f1b50d9b914f0e20c525c988a6e3e65d28263c74e3248d3d3bdcadd1",
+    "chunk_002048_1024.exr": "88a945aa456bd1a81ac0957439bdc5b4fd54f6bdc3fbea1416d5f4c47860aa99",
+    "chunk_003072_1024.exr": "779b5e8bb57191051ddec4e87da9d200a4ce8647e9a96bdb519baca4dc4c5348",
+    "chunk_004096_1024.exr": "a6391a27e94ca7fd5cc41ac6a458f1fbc7fa896a0436bcfe90104f668a0c4025",
+    "chunk_005120_1024.exr": "953164fefe7d22dd50dbd1b1799e36fb574e800ff72bdc3dfdaf7030447d5fcf",
+    "chunk_006144_1024.exr": "99d014d47406b7c61c9bbd3dc7b86af458a9720795a9e79be76d42f686d9e1a3",
+    "chunk_007168_1024.exr": "4424abb3354e4a8578e4a21fafe2ba009bba906d824c91028dd30435d41a130e"
+  },
+  "linear": "24a159ff632087e7d3664e07f5cc2ca3603780b2cfbad6c65fa03d892386d592",
+  "status": "historical diagnostics only"
+}

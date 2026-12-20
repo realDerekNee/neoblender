@@ -1,0 +1,12 @@
+
+running 1 test
+test pathtracer::infinity_test::infinite_render_probe ... CHECK background 1 0 0
+CHECK flight 1.0015733506944444 0 0
+CHECK sun 0.4804128837875194 0 0
+CHECK no_fog 0.4804128837875194 0.4611963575395445 0.432371585112479
+CHECK local 1 0.6014882771091329 0.3617981808880965
+CHECK opaque 0 0 0
+CHECK two_clear 1 0 1
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 403 filtered out; finished in 1.72s

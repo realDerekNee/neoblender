@@ -1,0 +1,122 @@
+verified idle Studio worker 72020 (602, 47480, 23998, 178033, 44, 9290416875, 1132955161093291, 4)
+2026-12-20T11:21:46 lock 75481 gpu_bench NB_PHYSICS_REFERENCE 0
+hb: bvh               1.21 ms
+hb: mats+env          0.07 ms
+NB_SCENE_EFFECTIVE 0.0,10.0,1.0,12,4,4,12,0,8
+hb: lights+tables     0.10 ms
+hb: metal library 1031.45 ms
+hb: metal init     1072.17 ms
+nb: still AS refit generation 0
+hb: metal-nn init    3.60 ms (shader compile 0.82 ms, 13 pipelines)
+nb: Metal core=true source_query=false refittable=true lights=5 selection=0
+hb: upload            8.38 ms
+nb: trace preset=true fixed=true sort_hits=false materials=false
+nb: transport reference=false reciprocal=true unclamped=false filter_glossy=true
+hb: metal wf    shade_tg 1024 tris 9162 (transparent 0, trans true, vol false, steps 14, batch 1, adapt 0.250, cache_hit false)
+hb: adaptive after   16 spp:   9.7% of pixels still active
+nb: active 88982/921600 after 16
+hb: adaptive after   32 spp:   9.5% of pixels still active
+nb: active 87659/921600 after 32
+hb: adaptive after   48 spp:   9.3% of pixels still active
+nb: active 85839/921600 after 48
+hb: adaptive after   64 spp:   9.2% of pixels still active
+nb: active 85031/921600 after 64
+nb: trace tiles=314 path_cap=262144 final_cap=32768 max_paths=256000 max_ms=14.3862 floor=32768 increases=0
+nb: trace idle gaps=163 checkpoint=0 backoff=true
+nb: commands n=318 p50=3.1072 p99=9.0479 max=14.3862 span=14.3862 ms
+nb: guide commands=29 pixel_cap=32768 max_ms=3.5847
+hb: gpu guide      31.03 ms (auxiliary, included in kernel total)
+hb: gpu AS build    2.81 ms
+hb: gpu kernel   1056.81 ms (347 command buffers, 1 spp each)
+hb: gpu render     3107.55 ms
+hb: readback          4.30 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: haze+sun          0.00 ms
+hb: bvh               1.02 ms
+hb: mats+env          0.01 ms
+hb: lights+tables     0.02 ms
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=5 selection=0
+hb: upload            0.09 ms
+nb: trace preset=true fixed=true sort_hits=false materials=false
+nb: transport reference=false reciprocal=true unclamped=false filter_glossy=true
+hb: metal wf    shade_tg 1024 tris 9162 (transparent 0, trans true, vol false, steps 14, batch 1, adapt 0.250, cache_hit true)
+hb: adaptive after   16 spp:   9.7% of pixels still active
+nb: active 88982/921600 after 16
+hb: adaptive after   32 spp:   9.5% of pixels still active
+nb: active 87659/921600 after 32
+hb: adaptive after   48 spp:   9.3% of pixels still active
+nb: active 85839/921600 after 48
+hb: adaptive after   64 spp:   9.2% of pixels still active
+nb: active 85031/921600 after 64
+nb: trace tiles=209 path_cap=262144 final_cap=65536 max_paths=256000 max_ms=6.8491 floor=65536 increases=0
+nb: trace idle gaps=116 checkpoint=0 backoff=true
+nb: commands n=213 p50=3.5377 p99=5.7371 max=6.8491 span=6.8491 ms
+nb: guide commands=29 pixel_cap=32768 max_ms=1.7840
+hb: gpu guide      18.45 ms (auxiliary, included in kernel total)
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    711.75 ms (242 command buffers, 1 spp each)
+hb: gpu render     1339.64 ms
+hb: readback          1.03 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: haze+sun          0.00 ms
+hb: bvh               0.97 ms
+hb: mats+env          0.01 ms
+hb: lights+tables     0.02 ms
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=5 selection=0
+hb: upload            0.16 ms
+nb: trace preset=true fixed=true sort_hits=false materials=false
+nb: transport reference=false reciprocal=true unclamped=false filter_glossy=true
+hb: metal wf    shade_tg 1024 tris 9162 (transparent 0, trans true, vol false, steps 14, batch 1, adapt 0.250, cache_hit true)
+hb: adaptive after   16 spp:   9.7% of pixels still active
+nb: active 88982/921600 after 16
+hb: adaptive after   32 spp:   9.5% of pixels still active
+nb: active 87659/921600 after 32
+hb: adaptive after   48 spp:   9.3% of pixels still active
+nb: active 85839/921600 after 48
+hb: adaptive after   64 spp:   9.2% of pixels still active
+nb: active 85031/921600 after 64
+nb: trace tiles=220 path_cap=262144 final_cap=40960 max_paths=256000 max_ms=6.7414 floor=32768 increases=1
+nb: trace idle gaps=124 checkpoint=0 backoff=true
+nb: commands n=224 p50=3.2930 p99=5.9516 max=6.7414 span=6.7414 ms
+nb: guide commands=29 pixel_cap=32768 max_ms=1.8774
+hb: gpu guide      21.14 ms (auxiliary, included in kernel total)
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    759.36 ms (253 command buffers, 1 spp each)
+hb: gpu render     1427.37 ms
+hb: readback          1.03 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: haze+sun          0.00 ms
+hb: bvh               0.93 ms
+hb: mats+env          0.01 ms
+hb: lights+tables     0.02 ms
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=5 selection=0
+hb: upload            0.09 ms
+nb: trace preset=true fixed=true sort_hits=false materials=false
+nb: transport reference=false reciprocal=true unclamped=false filter_glossy=true
+hb: metal wf    shade_tg 1024 tris 9162 (transparent 0, trans true, vol false, steps 14, batch 1, adapt 0.250, cache_hit true)
+hb: adaptive after   16 spp:   9.7% of pixels still active
+nb: active 88982/921600 after 16
+hb: adaptive after   32 spp:   9.5% of pixels still active
+nb: active 87659/921600 after 32
+hb: adaptive after   48 spp:   9.3% of pixels still active
+nb: active 85839/921600 after 48
+hb: adaptive after   64 spp:   9.2% of pixels still active
+nb: active 85031/921600 after 64
+nb: trace tiles=227 path_cap=262144 final_cap=32768 max_paths=256000 max_ms=9.0755 floor=32768 increases=0
+nb: trace idle gaps=143 checkpoint=0 backoff=true
+nb: commands n=231 p50=3.5759 p99=7.7697 max=9.0755 span=9.0755 ms
+nb: guide commands=29 pixel_cap=32768 max_ms=2.5255
+hb: gpu guide      26.80 ms (auxiliary, included in kernel total)
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    875.49 ms (260 command buffers, 1 spp each)
+hb: gpu render     1644.46 ms
+hb: readback          1.07 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: haze+sun          0.00 ms
+BENCH_HOT {"cap":80,"denoise":[206.82820800000002,208.45458299999999,213.096],"ms":[1552.299041,1641.48925,1863.140083],"seed":365,"trace":[1341.975084,1429.720125,1646.754958]}
+2026-12-20T11:21:56 end 75481 0
+
+{"denoise":true,"denoise_ms":208.45458299999999,"denoiser":"oidn-quality-metal","device":"metal","eval_ms":2.1592909999999996,"first_denoise_ms":495.19041699999997,"first_ms":4692.94525,"first_trace_ms":4194.040916999999,"h":720,"mode":"still","png":"/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r13/stills/perfume_glass/auto0.05-80-365/perfume_glass_80spp.png","scene":"perfume_glass","spp":80,"trace_ms":1429.720125,"w":1280,"warm_ms":1641.48925}

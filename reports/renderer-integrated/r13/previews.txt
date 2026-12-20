@@ -1,0 +1,169 @@
+explore/renderer-core dcac7618e9129b6ed58ae8962b739be57e731af5 1
+13747197d25680d3656d662ed0d0c24b683095dc
+crates/neoblender-render/src/metal_pt.metal
+crates/neoblender-render/src/metal_pt.rs
+crates/neoblender-render/src/pathtracer.rs
+crates/neoblender-render/src/pathtracer/transport.rs
+
+Auto-merging crates/neoblender-ir/src/scene.rs
+Auto-merging crates/neoblender-render/src/metal_pt.metal
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/metal_pt.metal
+Auto-merging crates/neoblender-render/src/metal_pt.rs
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/metal_pt.rs
+Auto-merging crates/neoblender-render/src/pathtracer.rs
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/pathtracer.rs
+Auto-merging crates/neoblender-render/src/pathtracer/transport.rs
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/pathtracer/transport.rs
+Auto-merging neoblender_bridge/compiler.py
+
+render-studio 85323c71ebc74109f239918d480ac43b7a62b3bf 0
+4ffb8e74f27af92c452304d637792ffc1c80d573
+
+explore/renderer-caustics 14b073d26784d04d6f786066b9bf58a343033911 1
+ebcfdbec5fb2e26b5ad4ce3d765d07c96cc4e865
+crates/neoblender-render/src/metal_pt.metal
+crates/neoblender-render/src/pathtracer.rs
+crates/neoblender-render/src/pathtracer/transport.rs
+
+Auto-merging crates/neoblender-ir/src/scene.rs
+Auto-merging crates/neoblender-render/src/metal_pt.metal
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/metal_pt.metal
+Auto-merging crates/neoblender-render/src/pathtracer.rs
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/pathtracer.rs
+Auto-merging crates/neoblender-render/src/pathtracer/transport.rs
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/pathtracer/transport.rs
+Auto-merging neoblender_bridge/compiler.py
+
+explore/video-denoise 9810c7ee15aac327ff3a35b47fb1e10092bfd52a 0
+f8e625e268ecaccef02b881120f3ece3d426b5dc
+
+explore/volume-light 51b262e8bc8cc0b92693227fccc997edabb9965b 1
+27603d4465ee3b0a8e7ec3910971d49c2c140326
+crates/neoblender-render/src/metal_pt.metal
+crates/neoblender-render/src/metal_pt.rs
+crates/neoblender-render/src/pathtracer.rs
+crates/neoblender-render/src/pathtracer/transport.rs
+
+Auto-merging crates/neoblender-ir/src/scene.rs
+Auto-merging crates/neoblender-render/src/metal_pt.metal
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/metal_pt.metal
+Auto-merging crates/neoblender-render/src/metal_pt.rs
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/metal_pt.rs
+Auto-merging crates/neoblender-render/src/pathtracer.rs
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/pathtracer.rs
+Auto-merging crates/neoblender-render/src/pathtracer/transport.rs
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/pathtracer/transport.rs
+Auto-merging crates/neoblender-render/src/pathtracer/volume.rs
+Auto-merging neoblender_bridge/compiler.py
+
+explore/production-scenes 9da6b9b38c405d925b73ad925e6821ce2258d181 1
+9dc162966d865ab9e4e6cd95e9d22ae04c2bed66
+crates/neoblender-render/src/metal_pt.metal
+crates/neoblender-render/src/metal_pt.rs
+crates/neoblender-render/src/pathtracer.rs
+crates/neoblender-render/src/pathtracer/transport.rs
+neoblender_bridge/compiler.py
+
+Auto-merging bench/production/capture.py
+Auto-merging bench/production/materials.py
+Auto-merging crates/neoblender-ir/src/scene.rs
+Auto-merging crates/neoblender-render/examples/production.rs
+Auto-merging crates/neoblender-render/src/metal_pt.metal
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/metal_pt.metal
+Auto-merging crates/neoblender-render/src/metal_pt.rs
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/metal_pt.rs
+Auto-merging crates/neoblender-render/src/pathtracer.rs
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/pathtracer.rs
+Auto-merging crates/neoblender-render/src/pathtracer/prepared.rs
+Auto-merging crates/neoblender-render/src/pathtracer/transport.rs
+CONFLICT (add/add): Merge conflict in crates/neoblender-render/src/pathtracer/transport.rs
+Auto-merging neoblender_bridge/compiler.py
+CONFLICT (content): Merge conflict in neoblender_bridge/compiler.py
+
+explore/video-10x 48246a7402c45275465db1302ac1327a8ba2cd62 1
+e4564d8a9635de3997ab18fa63a2f661f6a4194c
+crates/neoblender-render/src/metal_pt.metal
+crates/neoblender-render/src/pathtracer.rs
+crates/neoblender-render/src/pathtracer/transport.rs
+
+Auto-merging crates/neoblender-ir/src/scene.rs
+Auto-merging crates/neoblender-render/src/metal_pt.metal
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/metal_pt.metal
+Auto-merging crates/neoblender-render/src/pathtracer.rs
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/pathtracer.rs
+Auto-merging crates/neoblender-render/src/pathtracer/transport.rs
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/pathtracer/transport.rs
+Auto-merging neoblender_bridge/compiler.py
+
+explore/huge-scenes 40cff558e618d583fee009076c9658c36b5d22b4 1
+64d9d79a135ca77bb846766997e3317d526bf1a8
+bench/huge/build_planes.sh
+bench/huge/instanced.py
+bench/huge/snapshot_cache.py
+bench/huge/test_r8_surface.py
+bench/production/capture.py
+bench/production/materials.py
+bench/production/snapshot.py
+crates/neoblender-ir/src/scene.rs
+crates/neoblender-render/Cargo.toml
+crates/neoblender-render/examples/production.rs
+crates/neoblender-render/src/huge.rs
+crates/neoblender-render/src/huge/instanced/pipeline.rs
+crates/neoblender-render/src/metal_pt.metal
+crates/neoblender-render/src/metal_pt.rs
+crates/neoblender-render/src/pathtracer.rs
+crates/neoblender-render/src/pathtracer/conductor.rs
+crates/neoblender-render/src/pathtracer/prepared.rs
+crates/neoblender-render/src/pathtracer/transport.rs
+crates/neoblender-render/src/physics_reference_tests.rs
+crates/neoblender-render/src/terminal_light_tests.rs
+neoblender_bridge/compiler.py
+neoblender_bridge/cycles_settings.py
+
+Auto-merging Cargo.lock
+CONFLICT (add/add): Merge conflict in bench/huge/build_planes.sh
+Auto-merging bench/huge/instanced.py
+CONFLICT (add/add): Merge conflict in bench/huge/instanced.py
+Auto-merging bench/huge/snapshot_cache.py
+CONFLICT (add/add): Merge conflict in bench/huge/snapshot_cache.py
+Auto-merging bench/huge/test_r8_surface.py
+CONFLICT (add/add): Merge conflict in bench/huge/test_r8_surface.py
+Auto-merging bench/production/capture.py
+CONFLICT (content): Merge conflict in bench/production/capture.py
+Auto-merging bench/production/materials.py
+CONFLICT (content): Merge conflict in bench/production/materials.py
+Auto-merging bench/production/snapshot.py
+CONFLICT (content): Merge conflict in bench/production/snapshot.py
+Auto-merging bench/production/test_snapshot.py
+Auto-merging crates/neoblender-ir/src/scene.rs
+CONFLICT (content): Merge conflict in crates/neoblender-ir/src/scene.rs
+Auto-merging crates/neoblender-render/Cargo.toml
+CONFLICT (content): Merge conflict in crates/neoblender-render/Cargo.toml
+Auto-merging crates/neoblender-render/examples/production.rs
+CONFLICT (content): Merge conflict in crates/neoblender-render/examples/production.rs
+Auto-merging crates/neoblender-render/src/cuda_pt.rs
+Auto-merging crates/neoblender-render/src/huge.rs
+CONFLICT (add/add): Merge conflict in crates/neoblender-render/src/huge.rs
+Auto-merging crates/neoblender-render/src/huge/instanced/pipeline.rs
+CONFLICT (add/add): Merge conflict in crates/neoblender-render/src/huge/instanced/pipeline.rs
+Auto-merging crates/neoblender-render/src/lib.rs
+Auto-merging crates/neoblender-render/src/metal_pt.metal
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/metal_pt.metal
+Auto-merging crates/neoblender-render/src/metal_pt.rs
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/metal_pt.rs
+Auto-merging crates/neoblender-render/src/pathtracer.rs
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/pathtracer.rs
+Auto-merging crates/neoblender-render/src/pathtracer/conductor.rs
+CONFLICT (add/add): Merge conflict in crates/neoblender-render/src/pathtracer/conductor.rs
+Auto-merging crates/neoblender-render/src/pathtracer/prepared.rs
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/pathtracer/prepared.rs
+Auto-merging crates/neoblender-render/src/pathtracer/transport.rs
+CONFLICT (add/add): Merge conflict in crates/neoblender-render/src/pathtracer/transport.rs
+Auto-merging crates/neoblender-render/src/physics_reference_tests.rs
+CONFLICT (add/add): Merge conflict in crates/neoblender-render/src/physics_reference_tests.rs
+Auto-merging crates/neoblender-render/src/terminal_light_tests.rs
+CONFLICT (add/add): Merge conflict in crates/neoblender-render/src/terminal_light_tests.rs
+Auto-merging neoblender_bridge/compiler.py
+CONFLICT (content): Merge conflict in neoblender_bridge/compiler.py
+Auto-merging neoblender_bridge/cycles_settings.py
+CONFLICT (add/add): Merge conflict in neoblender_bridge/cycles_settings.py
