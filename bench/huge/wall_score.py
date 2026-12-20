@@ -3,7 +3,6 @@
 import json
 
 import numpy as np
-
 from audit import HALVES, SEEDS
 from linear_groups import SAMPLES, checked_rgb
 from linear_groups import SEEDS as HIGH

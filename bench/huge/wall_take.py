@@ -59,14 +59,16 @@ def launch(command, folder, env, lock, fd, timeout):
             while proc.poll() is None:
                 ids = descendants(proc.pid)
                 rss = sum(footprint(pid) or 0 for pid in ids)
-                external = compiler_bytes()
+                # Include the monitor and all XPC Metal compilers, even those
+                # serving other users. Leave at least 33 GiB of the 64 GiB Mac.
+                external = compiler_bytes() + (footprint(os.getpid()) or 0)
                 peak = max(peak, rss)
                 total = max(total, rss + external)
                 elapsed = time.monotonic() - started
                 print(f"{elapsed:.4f},{rss},{external}", file=mem, flush=True)
                 if not rss and proc.poll() is None:
                     raise RuntimeError("memory probe unavailable")
-                if rss > 28 << 30 or total > 30 << 30:
+                if total > 31 << 30:
                     raise MemoryError("Studio memory guard")
                 if not quiet.owns(lock) or elapsed > timeout:
                     raise RuntimeError("lost lease or timeout")
