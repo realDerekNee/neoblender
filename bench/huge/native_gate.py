@@ -13,7 +13,7 @@ from pathlib import Path
 
 import numpy as np
 from audit import HALVES, SEEDS
-from native_score import compare
+from native_score import compare, require_project_compositor
 from project_score import BASE, ROIS, bias, match, scores
 from run import LIMIT, ROOT
 from score import read, rgb
@@ -83,6 +83,7 @@ def sweep(key, snapshot, first, prefix, cycles_prefix=""):
         tag = first if seed == SEEDS[0] else prefix + str(seed)
         post = base / ("c" + tag) / key
         n, p = read(base / tag / key), read(post)
+        require_project_compositor(p)
         for folder, rec in ((base / tag / key, n), (post, p)):
             records = [
                 json.loads(line[7:])
@@ -105,6 +106,7 @@ def sweep(key, snapshot, first, prefix, cycles_prefix=""):
                 raise ValueError("asset mix")
         if (
             n.get("replay") is not None
+            or n.get("border") is not None
             or n["args"]["source"] != snapshot
             or p["args"]["source"] != tag
             or (n["spp"], n["seed"], n["width"], n["height"]) != (spp, seed, w, h)

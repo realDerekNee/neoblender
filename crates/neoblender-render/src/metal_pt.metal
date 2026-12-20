@@ -28,6 +28,9 @@ constant float COAT_IOR = 1.5f;
 constant float WEIGHT_CUTOFF = 1e-5f;
 constant uint TAB_RES = 16;
 
+#ifndef NB_COMPACT
+#define NB_COMPACT 0
+#endif
 #ifdef NB_INSTANCED
 constant bool FC_HAS_TEXTURE=true;
 constant bool FC_FIXED_LOBES=false;
@@ -802,7 +805,10 @@ inline float3 glass_energy_multiplier(device const float *tab, float alpha, floa
 #define L_STRAIGHT 3u
 #define L_MIRROR 4u
 #ifdef NB_NODES
-#define MAX_LOBES 8
+#ifndef NB_LOBES
+#define NB_LOBES 8
+#endif
+#define MAX_LOBES NB_LOBES
 #define K_THIN 9u
 #define K_TOON 10u
 #else
@@ -1134,14 +1140,14 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
     if (NB_REF && l.kind == K_METAL && l.alpha == 0.f) return float4(0);
     float3 n = l.n;
     if (l.kind == K_FIBER) {
-        if (l.eta > 1.f) return fiber_eval(l,wi,wo);
+        if (!NB_COMPACT && l.eta > 1.f) return fiber_eval(l,wi,wo);
 #ifndef NB_INSTANCED
         if ((l.eta < 0.f) != geo_trans) return float4(0);
 #endif
         return legacy_hair_eval(l,wi,wo);
     }
 #ifdef NB_NODES
-    if(l.kind==K_TOON){
+    if(!NB_COMPACT && l.kind==K_TOON){
         float cutoff=cos(min(l.alpha+l.eta,.5f*PI_F));
         float mu=clamp(dot(n,wo),-1.f,1.f);
         if(geo_trans||dot(l.tint,wo)<=0.f||mu<=cutoff)return float4(0);
@@ -1154,7 +1160,7 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
         float pdf = geo_trans ? max(0.f,-dot(n,wo))*INV_PI_F : 0.f;
         return float4(l.weight*pdf,pdf);
     }
-    if (l.kind == K_SHEEN) {
+    if (!NB_COMPACT && l.kind == K_SHEEN) {
         float z = dot(n,wo);
         if (geo_trans || z <= 0.f) return float4(0);
         float3 axis = wi - n*dot(wi,n);
@@ -1168,7 +1174,7 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
         float pdf = INV_PI_F*z*d*d;
         return float4(l.weight*pdf,pdf);
     }
-    if(l.kind==K_CONE) {
+    if(!NB_COMPACT && l.kind==K_CONE) {
         if(geo_trans) return float4(0);
         // Integrate max(0,A cos(phi)+B) over uniformly oriented normals
         // with fixed inclination. The same marginal drives the MIS density.
@@ -1192,7 +1198,7 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
     }
     if (!FC_HAS_TRANSMISSION || l.kind != K_GLASS) {
 #ifdef NB_NODES
-        if(l.kind==K_THIN){wo=reflect(wo,n);geo_trans=!geo_trans;}
+        if(!NB_COMPACT && l.kind==K_THIN){wo=reflect(wo,n);geo_trans=!geo_trans;}
 #endif
         if (geo_trans) return float4(0);
         float cni = dot(n, wi), cno = dot(n, wo);
@@ -1201,7 +1207,7 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
         float chi = max(dot(h, wi), 0.0f);
         float3 f;
 #ifdef NB_NODES
-        if (l.kind==K_THIN) f=1.f;
+        if (!NB_COMPACT && l.kind==K_THIN) f=1.f;
         else
 #endif
         if (l.kind == K_METAL) {
@@ -1246,7 +1252,7 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
 #ifdef NB_NODES
     if(l.spec.x<0.f){refl=0.f;tr=l.tint;}
     else {
-        float3 f=l.film.x>.1f || any(l.spec!=1.f)?node_spec(abs(chi),eta,l.spec,l.film):float3(fr);
+        float3 f=(!NB_COMPACT && l.film.x>.1f) || any(l.spec!=1.f)?node_spec(abs(chi),eta,l.spec,l.film):float3(fr);
         refl=f;tr=l.tint*(1.f-f);
     }
 #endif
@@ -1448,7 +1454,7 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
         label = L_GLOSSY;
     } else if (l.kind == K_FIBER) {
 #ifdef NB_INSTANCED
-        if(l.eta>1.f&&c.n>1u){
+        if(!NB_COMPACT && l.eta>1.f&&c.n>1u){
             // Draw a fiber mode conditioned on the selected closure.
             float begin=0.f;
             for(uint slot=0;slot<c.n;slot++){
@@ -1458,7 +1464,7 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
             }
             u.x=saturate((target-begin)/l.sw);
         }
-        wo=l.eta<=1.f ? legacy_hair_sample(l,wi,u.yz,label) : fiber_sample(l,wi,u,label);
+        wo=(NB_COMPACT || l.eta<=1.f) ? legacy_hair_sample(l,wi,u.yz,label) : fiber_sample(l,wi,u,label);
 #else
         if (l.eta <= 1.f) {
             // A legacy strand has one closure. Cycles samples the entire
@@ -1473,7 +1479,7 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
         wo = fiber_sample(l,wi,u,label);
 #endif
 #ifdef NB_NODES
-    } else if(l.kind==K_TOON){
+    } else if(!NB_COMPACT && l.kind==K_TOON){
         float z=mix(1.f,cos(min(l.alpha+l.eta,.5f*PI_F)),u.y);
         float r=sqrt(max(0.f,1.f-z*z)),phi=TAU_F*u.z;
         wo=l.n*z+r*(t*cos(phi)+b*sin(phi));
@@ -1483,13 +1489,13 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
     } else if (l.kind == K_TRANSLUCENT) {
         wo = -to_world(sample_cos_hemisphere(u.y,u.z),t,b,l.n);
         label = L_TRANSMIT;
-    } else if (l.kind == K_SHEEN) {
+    } else if (!NB_COMPACT && l.kind == K_SHEEN) {
         float3 axis = wi - l.n*dot(l.n,wi);
         if (dot(axis,axis) > 1.e-9f) { t = normalize(axis); b = cross(l.n,t); }
         float3 v = sample_cos_hemisphere(u.y,u.z);
         wo = safe_normalize(t*(v.x-l.eta*v.z) + b*v.y + l.n*(l.alpha*v.z));
         label = L_DIFFUSE;
-    } else if(l.kind==K_CONE){
+    } else if(!NB_COMPACT && l.kind==K_CONE){
         float phi=TAU_F*u.w;
         float3 axis=l.n*l.eta+sqrt(max(0.f,1.f-l.eta*l.eta))*(t*cos(phi)+b*sin(phi));
         make_frame(axis,t,b);
@@ -1592,7 +1598,7 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
 #ifdef NB_NODES
             if(l.spec.x<0.f){if(fc.y<=0.f)return false;refl=0.f;tr=avg3(l.tint);}
             else{
-                float3 reflectance=l.film.x>.1f || any(l.spec!=1.f)?node_spec(chi,l.eta,l.spec,l.film):float3(fc.x);
+                float3 reflectance=(!NB_COMPACT && l.film.x>.1f) || any(l.spec!=1.f)?node_spec(chi,l.eta,l.spec,l.film):float3(fc.x);
                 refl=avg3(reflectance);tr=avg3(l.tint*(1.f-reflectance));
             }
 #endif
@@ -1609,7 +1615,7 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
             wo = h * (2.0f * chi) - wi;
             label = L_GLOSSY;
 #ifdef NB_NODES
-            if(l.kind==K_THIN){wo=reflect(wo,l.n);label=L_TRANSMIT;}
+            if(!NB_COMPACT && l.kind==K_THIN){wo=reflect(wo,l.n);label=L_TRANSMIT;}
 #endif
         }
     }

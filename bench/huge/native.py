@@ -89,6 +89,7 @@ def run(args, key, lease=None):
         src = (BASE / args.source / key).resolve()
         result = json.loads((src / "result.json").read_text())
         job.update(
+            compositor=getattr(args, "compositor", "project"),
             source=str(src),
             spp=result["spp"],
             count=len(result["ms"]),
@@ -143,6 +144,12 @@ if __name__ == "__main__":
         type=json.loads,
         help="JSON with lens, lights, static mesh locations or scalar material edits",
     )
+    ap.add_argument(
+        "--compositor",
+        choices=("project", "gpu"),
+        default="project",
+        help="use the original compositor, or opt into a separate GPU/FULL measurement",
+    )
     ap.add_argument("--spp", type=int, default=32)
     ap.add_argument("--seed", type=int, default=17431)
     ap.add_argument("--repeat", type=int, default=1)
@@ -150,6 +157,8 @@ if __name__ == "__main__":
     args = ap.parse_args()
     if not all(re.fullmatch("[a-zA-Z0-9-]+", x) for x in (args.tag, args.source)):
         ap.error("invalid tag")
+    if args.compositor != "project" and args.action not in ("paired", "compose"):
+        ap.error("--compositor requires paired or compose")
     if args.replay and (args.action != "trace" or args.spp != 1 or args.repeat != 1):
         ap.error("ray replay needs trace --spp 1 --repeat 1")
     if args.edits and args.action not in ("capture", "update"):

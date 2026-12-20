@@ -22,6 +22,16 @@ if (
 out = Path(job["out"])
 sc = bpy.context.scene
 r = sc.render
+project_device = [r.compositor_device, r.compositor_precision]
+requested = job.get("compositor", "project")
+if requested == "gpu":
+    r.compositor_device = "GPU"
+    r.compositor_precision = "FULL"
+elif requested != "project":
+    raise ValueError("unknown compositor")
+configured = [r.compositor_device, r.compositor_precision]
+if requested == "gpu" and configured != ["GPU", "FULL"]:
+    raise ValueError("requested full precision GPU unavailable")
 w, h = job["width"], job["height"]
 if w != round(h * r.resolution_x / r.resolution_y) or not r.use_compositing:
     raise ValueError("camera framing")
@@ -79,9 +89,11 @@ for i in range(job["count"]):
     if i == 0:
         prep_ms = 1000 * (t - start)
     pixels = np.fromfile(Path(job["source"]) / f"{i}.film", "<f4").reshape(h, w, 3, 4)
+    loaded = time.perf_counter()
     pixels /= job["spp"]
     if not np.isfinite(pixels).all() or pixels[:, :, 0, :3].max() <= 0:
         raise ValueError("invalid native passes")
+    normalized = time.perf_counter()
     for j, node in images.items():
         node.image.pixels.foreach_set(
             np.ascontiguousarray(pixels[::-1, :, j, :]).ravel()
@@ -89,9 +101,19 @@ for i in range(job["count"]):
         node.image.update()
     tree.update_tag()
     sc.update_tag()
+    ready = time.perf_counter()
     if bpy.ops.render.render() != {"FINISHED"}:
         raise ValueError("incomplete film")
-    elapsed = time.perf_counter() - t
+    done = time.perf_counter()
+    elapsed = done - t
+    if [r.compositor_device, r.compositor_precision] != configured:
+        raise ValueError("compositor changed")
+    phases = {
+        "read": (loaded - t) * 1000,
+        "normalize": (normalized - loaded) * 1000,
+        "nodes": (ready - normalized) * 1000,
+        "blender": (done - ready) * 1000,
+    }
     stem = out / str(i)
     res = bpy.data.images["Render Result"]
     res.save_render(str(stem.with_suffix(".png")), scene=sc)
@@ -113,12 +135,21 @@ for i in range(job["count"]):
     path.unlink()
     r.image_settings.file_format = "PNG"
     r.image_settings.color_depth = "8"
-    rows.append({"ms": elapsed * 1000, "sha": hashlib.sha256(rgb).hexdigest()})
+    rows.append(
+        {
+            "phases_ms": phases,
+            "ms": elapsed * 1000,
+            "sha": hashlib.sha256(rgb).hexdigest(),
+        }
+    )
 print(
     "RESULT",
     json.dumps(
         {
             "rows": rows,
+            "project_device": project_device,
+            "configured": configured,
+            "requested": requested,
             "prep_ms": prep_ms,
             "passes": sorted(images),
             "view": sc.view_settings.view_transform,

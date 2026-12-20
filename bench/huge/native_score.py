@@ -58,9 +58,25 @@ def require_original(folder, export, trace):
         or args.get("source") != "capture"
         or (folder / "delta.json").exists()
         or trace.get("replay") is not None
+        or trace.get("border") is not None
         or export.get("atlas", {}).get("hits", 0)
     ):
         raise ValueError("timings require unedited full export and normal tracing")
+
+
+def require_project_compositor(post):
+    # Historical captures predate the switch and were run unmodified.
+    if (
+        post["args"].get("compositor", "project") != "project"
+        or post.get("requested", "project") != "project"
+        or post.get("configured", ["CPU", "AUTO"]) != ["CPU", "AUTO"]
+        or post.get("project_device", ["CPU", "AUTO"]) != ["CPU", "AUTO"]
+        or (
+            "compositor" in post["args"]
+            and not {"requested", "project_device", "configured"}.issubset(post)
+        )
+    ):
+        raise ValueError("official score requires the original CPU compositor")
 
 
 def compare(key, src, tag, composite, cycles_prefix=""):
@@ -86,6 +102,7 @@ def compare(key, src, tag, composite, cycles_prefix=""):
     folders = [ROOT / "r4" / t / key for t in (src, tag, composite)]
     e, n, p = map(read, folders)
     require_original(folders[0], e, n)
+    require_project_compositor(p)
     for record in (e, n, p):
         if record["sha256"] != c["job"]["sha256"] or record["key"] != key:
             raise ValueError("different blend")

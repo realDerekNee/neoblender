@@ -688,11 +688,16 @@ __attribute__((always_inline)) inline void node_op(device const float4 *g,thread
             if (mode & 2u) {
                 float3 sum = 0.f;
                 float amp = 1.f;
+                float3 x = 0.f;
                 for (int octave = 0; octave <= int(ceil(detail)); octave++) {
-                    float3 x = float3(snoise_3d(p));
-                    if (mode & 1u) {
-                        x.y = snoise_3d(p + node_offset(3));
-                        x.z = snoise_3d(p + node_offset(4));
+                    // With unit lacunarity all octaves have identical coordinates.
+                    // Reuse the lookup but preserve the signed accumulation order.
+                    if (octave == 0 || lac != 1.f) {
+                        x = float3(snoise_3d(p));
+                        if (mode & 1u) {
+                            x.y = snoise_3d(p + node_offset(3));
+                            x.z = snoise_3d(p + node_offset(4));
+                        }
                     }
                     sum += amp * x * saturate(detail + 1.f - float(octave));
                     p *= lac;
@@ -873,7 +878,7 @@ __attribute__((always_inline)) inline void node_op(device const float4 *g,thread
     r[i] = float4(val, 1);
 }
 
-#ifdef NB_PLAIN_GRAPH
+#if defined(NB_PLAIN_GRAPH) || (defined(NB_INSTANCED) && NB_WAVE)
 __attribute__((always_inline)) inline
 #else
 __attribute__((noinline))
@@ -928,7 +933,7 @@ inline float3 node_film(float mu, float eta, float2 film) {
 }
 inline float3 node_spec(float mu, float eta, float3 tint, float2 film) {
     float f0 = f0_from_ior(eta);
-    if (film.x > .1f) {
+    if (!NB_COMPACT && film.x > .1f) {
         float3 f = node_film(mu, eta, film);
         return f * mix(float3(1), tint, saturate((1.f - f) / max(1.f - f0, 1.e-7f)));
     }
@@ -1044,7 +1049,7 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
         rough = saturate(NODE_F(3));
         ior = max(NODE_F(4), 1.e-5f);
         n = is_zero(NODE_RGB(2)) ? q.n : safe_normalize(NODE_RGB(2));
-        if(kind==8u){
+        if(!NB_COMPACT && kind==8u){
             float3 ltc=sheen_ltc(tab,dot(n,wi),rough);
             if(ltc.x>1.e-5f && ltc.z>1.e-5f){
                 float3 sw=w*base*ltc.z;
@@ -1052,14 +1057,14 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
             }
             continue;
         }
-        if(kind==9u){
+        if(!NB_COMPACT && kind==9u){
             float angle=.5f*PI_F*max(.00001f,rough),fade=.5f*PI_F*saturate(ior);
             float3 axis=multi?reflect(-wi,n):n;
             node_push(cl,aov,want,K_TOON,axis,w*base,w*base,angle,fade,n,0.f,0.f,float3(multi?1.f:0.f));
             continue;
         }
 #ifdef NB_INSTANCED
-        if(kind==15u){
+        if(!NB_COMPACT && kind==15u){
             float randomFactor=1.f+2.f*(NODE_F(9)-.5f)*saturate(NODE_F(8));
             float beta=clamp(rough*randomFactor,.001f,1.f);
             float radial=NODE_F(5)*randomFactor;
@@ -1100,14 +1105,14 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
         }
         float3 medium = NODE_RGB(27);
         float4 volume = NODE_REF(26);
-        bool thin = medium.x == 4.f;
+        bool thin = !NB_COMPACT && medium.x == 4.f;
         if (medium.x > 0.f && !thin) {
             scatter = volume;
             profile = medium;
         }
         float3 cn = is_zero(NODE_RGB(12)) ? q.n : safe_normalize(NODE_RGB(12));
         cn = ensure_valid_specular_reflection(q.ng, wi, cn);
-        if (NODE_F(13) > WEIGHT_CUTOFF) {
+        if (!NB_COMPACT && NODE_F(13) > WEIGHT_CUTOFF) {
             float3 ltc = sheen_ltc(tab, dot(cn, wi), saturate(NODE_F(14)));
             if (ltc.x > 1.e-5f && ltc.z > 1.e-5f) {
                 float3 sw = w * ltc.z * max(NODE_RGB(15), 0.f) * NODE_F(13);
@@ -1147,7 +1152,7 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
                 axis = float4(t * cos(phi) + cross(sn, t) * sin(phi), max(blur, alpha * aspect));
             }
         }
-        float2 film = float2(NODE_F(21), NODE_F(22));
+        float2 film = NB_COMPACT ? float2(0) : float2(NODE_F(21), NODE_F(22));
         float3 spec = max(NODE_RGB(17), 0.f);
         float3 cb = saturate(base);
         float metal = kind == 2u ? 1.f : saturate(NODE_F(5));

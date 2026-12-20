@@ -492,3 +492,81 @@ objects. New topology, hair changes, driven bindings, new images, node links
 or frame changes require a full capture. A full capture with a previous
 source can reuse clean packed textures by content digest and decoding
 parameters. The score rejects both edits and cache-primed captures.
+
+## R6 · Matched timing, optional GPU compositing and transport response
+
+The instanced Metal tracer evaluates up to four independent samples at
+once. Each sample keeps its own camera jitter, path, light and Sobol
+sequence. Accumulation is deterministic in increasing sample order.
+The group size divides the requested sample count. Additional path and
+film storage is limited to a 4 GiB working set for batched launches.
+Odd sample counts and the ray replay path still use one lane.
+
+For scattering scenes the next intersection travels with the path.
+A GPU scan of the 64 material bins sets the next dispatch size. No CPU
+readback is needed between bounces. For surface scenes the visibility
+kernel applies queued lights per lane in path order. The material
+feature analysis runs on the validated graph after applying edits.
+An unproved feature keeps the general shader.
+
+Use new tags for each attempt. The commands below use a pinned, unedited
+capture from R5. For a fresh workspace use the R5 capture command first.
+Run on macOS with the shared lease and memory guards described above.
+With P set to the Python environment and out to an empty report directory,
+run the timing and convergence tests separately.
+
+```sh
+"$P" bench/huge/official.py r6probe cycles spring junk --debug
+"$P" bench/huge/official.py r6main cycles spring junk --sweep 32:17431:4,32:69061:1,32:91387:1,128:233:1,128:9941:1
+for scene in spring junk; do
+    "$P" bench/huge/native.py paired stable6 "$scene" --source stream5 --repeat 4
+    for entry in 128:233 128:9941 32:69061 32:91387; do
+        seed="${entry#*:}"
+        "$P" bench/huge/native.py paired "stable6r$seed" "$scene" --source stream5 --spp "${entry%:*}" --seed "$seed"
+    done
+    "$P" bench/huge/native_gate.py "$scene" stream5 stable6 stable6r "$out/$scene.json" --cycles-prefix r6
+done
+"$P" bench/huge/check_repeats.py stable6 spring junk
+"$P" bench/huge/native.py compose gpu6 spring junk --source stable6 --compositor gpu
+"$P" bench/huge/compositor_pair.py stable6 gpu6 "$out"
+"$P" bench/huge/native_figures.py "$out" --spring cstable6 --junk cstable6 --cycles-prefix r6
+```
+
+The default compositor setting is `project`. The two pinned projects use
+CPU/AUTO. The optional `--compositor gpu` uses GPU/FULL without modifying
+the saved file. Replay the exact same Combined, Emission and AO buffers
+as above to isolate the difference. The formal score rejects this option.
+Phase timings include the input read, normalization, image-node updates
+and Blender call. Compute the median after adding each frame's phases.
+
+```sh
+for scene in spring junk; do
+    samples=384
+    if [ "$scene" = junk ]; then samples=896; fi
+    i=0
+    for seed in 11371 35267 71429 93563; do
+        "$P" bench/huge/official.py "r6ref$i" cycles "$scene" --sweep "$samples:$seed:1"
+        "$P" bench/huge/native.py paired "high6$i" "$scene" --source stream5 --spp "$samples" --seed "$seed"
+        i=$((i+1))
+    done
+    "$P" bench/huge/linear_groups.py "$scene" stream5 high6 r6 "$out/high-$scene.json"
+done
+"$P" bench/huge/transport.py cycles pairs6 stream5 spring-skin junk-skin junk-smoke
+"$P" bench/huge/transport.py native stable6 stream5 spring-skin junk-skin junk-smoke
+"$P" bench/huge/transport_score.py stable6 pairs6 "$out/transport.json"
+```
+
+The four extra seeds are a separate matched-budget convergence check.
+They never enter 32-sample timing or replace the original 2 × 128
+linear test. The response probes use two 1024-sample seeds, fixed
+top-left pixel crops of the original camera and pre-compositor linear
+Combined passes. Both engines vary a single property in memory. The
+smoke probe additionally connects the existing noise Fac to density
+via max(0, 3 × Fac + 3). No edited scene participates in timing.
+
+For each engine subtract the disabled image from the enabled one at
+each seed. Compare these response images across engines. Store the
+unadjusted difference, half-split noise and signed cross-products.
+If independent halves cannot resolve a positive signal or squared
+residual, report it as unresolved. The isolated tests cannot certify
+all materials, all pixels or arbitrary volume nesting.

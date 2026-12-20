@@ -5,11 +5,16 @@ use crate::material_nodes::{Atlas, Program};
 use serde_json::{json, Value};
 use std::io::Write;
 
+mod features;
+
 #[derive(Deserialize)]
 struct Spec {
     basis: String,
     width: u32,
     height: u32,
+    /// Optional diagnostic window, in top-left coordinates of the full film.
+    #[serde(default)]
+    border: Option<[u32; 4]>,
     camera: [[f32; 4]; 10],
     lamps: Vec<[[f32; 4]; 6]>,
     materials: Vec<Value>,
@@ -248,6 +253,25 @@ impl Shadows {
     }
 }
 
+/// Bound simultaneous sample storage. Batches keep independent path state,
+/// never borrow a sample from another pixel, and preserve summation order.
+fn sample_group(pixels: u32, spp: u32, visibility: Option<usize>, wave: bool) -> u32 {
+    let film = pixels as usize * 48;
+    let queues = if wave {
+        pixels as usize * (192 * 2 + 8)
+    } else {
+        visibility.unwrap_or_default()
+    };
+    if queues > 0 {
+        for n in [4, 2] {
+            if spp % n == 0 && n as usize * (film + queues) <= 4usize << 30 && pixels * n <= 12_000_000 {
+                return n;
+            }
+        }
+    }
+    1
+}
+
 pub fn render(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result<Value> {
     if !(1..=4096).contains(&spp)
         || !(1..=8).contains(&runs)
@@ -288,7 +312,18 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
         String::new()
     };
     let queue = d.newCommandQueue().ok_or("queue")?;
-    let (w, h) = (spec.width, spec.height);
+    let full = (spec.width, spec.height);
+    let [left, top, w, h] = spec.border.unwrap_or([0, 0, full.0, full.1]);
+    if left > full.0
+        || top > full.1
+        || w > full.0 - left
+        || h > full.1 - top
+        || u64::from(full.0) * u64::from(full.1) > 10_000_000
+        || (profile && spec.border.is_some())
+    {
+        return Err("invalid diagnostic window".into());
+    }
+    let debug = format!("{debug}#define NB_BORDER {}\n", u8::from(spec.border.is_some()));
     let c = &spec.stats;
     if spec.basis != "catmull_rom"
         || w == 0
@@ -359,8 +394,10 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
     let mut offsets = Vec::new();
     let mut max_regs = 0;
     let mut shadows = Shadows::default();
+    let mut features = features::Features::default();
     for m in &spec.materials {
         let mut program = Program::read_instanced(dir, m, &mut atlas).map_err(|e| format!("{}: {e}", m["name"]))?;
+        features.observe(m);
         let n = code.len();
         max_regs = max_regs.max(program.rows[11][0] as u32);
         if program.queries {
@@ -411,7 +448,12 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
     // before evaluating its graph. Use a bounded double buffer. Splitting
     // the already coherent hair paths this way increased their GPU time.
     let wave = !profile && shadows.scattering && (1.0..=8.).contains(&depth) && depth.fract() == 0. && w * h <= 3000000;
-    let debug = format!("{debug}#define NB_WAVE {}\n", u8::from(wave));
+    let group = sample_group(w * h, spp, deferred.then_some(pending_size), wave);
+    let debug = format!(
+        "{debug}#define NB_GROUP {group}u\n#define NB_WAVE {}\n{}",
+        u8::from(wave),
+        features.defines()
+    );
     let source = format!(
         "{debug}#define NB_PROJECT_REGS {registers}\n#define NB_INSTANCED 1\n#define NB_NODES 1\n#define NB_REF {}\n#define NB_UNCLAMPED {}\n{}",
         u8::from(crate::pathtracer::physics_reference()),
@@ -514,22 +556,26 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
         lights.push([[0.; 4]; 6]);
     }
     let lamps = buf_with(d, &lights).ok_or("lamps")?;
-    let cam = buf_with(d, &spec.camera).ok_or("camera")?;
+    let mut camera = spec.camera.to_vec();
+    if spec.border.is_some() {
+        camera.push([left as f32, top as f32, full.0 as f32, full.1 as f32]);
+    }
+    let cam = buf_with(d, &camera).ok_or("camera")?;
     let output_size = (w * h) as usize * 48;
     let film = d
-        .newBufferWithLength_options(output_size, MTLResourceOptions::StorageModeShared)
+        .newBufferWithLength_options(output_size * group as usize, MTLResourceOptions::StorageModeShared)
         .ok_or("film")?;
-    let stages = if wave { depth as usize + 2 } else { 1 };
+    let stages = if wave { depth as usize + 1 } else { 1 };
     let continuations = if wave {
         let paths = || {
-            d.newBufferWithLength_options((w * h) as usize * 192, MTLResourceOptions::StorageModePrivate)
+            d.newBufferWithLength_options((w * h * group) as usize * 192, MTLResourceOptions::StorageModePrivate)
                 .ok_or("continuation")
         };
         let counters = d
             .newBufferWithLength_options(4096, MTLResourceOptions::StorageModeShared)
             .ok_or("counts")?;
         let rank = || {
-            d.newBufferWithLength_options((w * h) as usize * 4, MTLResourceOptions::StorageModePrivate)
+            d.newBufferWithLength_options((w * h * group) as usize * 4, MTLResourceOptions::StorageModePrivate)
                 .ok_or("ranks")
         };
         let f = lib
@@ -538,13 +584,33 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
         let p = d
             .newComputePipelineStateWithFunction_error(&f)
             .map_err(|e| e.localizedDescription().to_string())?;
-        Some((counters, [paths()?, paths()?], rank()?, rank()?, p))
+        let f = lib
+            .newFunctionWithName(&NSString::from_str("dispatch_paths"))
+            .ok_or("path scan")?;
+        let scan = d
+            .newComputePipelineStateWithFunction_error(&f)
+            .map_err(|e| e.localizedDescription().to_string())?;
+        let args = d
+            .newBufferWithLength_options(16, MTLResourceOptions::StorageModePrivate)
+            .ok_or("indirect size")?;
+        Some((counters, [paths()?, paths()?], rank()?, rank()?, p, scan, args))
+    } else {
+        None
+    };
+    let fold = if wave && group > 1 {
+        let f = lib
+            .newFunctionWithName(&NSString::from_str("fold_samples"))
+            .ok_or("film reduction")?;
+        Some(
+            d.newComputePipelineStateWithFunction_error(&f)
+                .map_err(|e| e.localizedDescription().to_string())?,
+        )
     } else {
         None
     };
     let resolve = if deferred {
         let b = d
-            .newBufferWithLength_options(pending_size, MTLResourceOptions::StorageModePrivate)
+            .newBufferWithLength_options(pending_size * group as usize, MTLResourceOptions::StorageModePrivate)
             .ok_or("shadow queue")?;
         let f = lib
             .newFunctionWithName(&NSString::from_str("resolve_instanced"))
@@ -701,7 +767,7 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
         let begin = Instant::now();
         let mut busy = 0.;
         let mut shadow = 0.;
-        for pass in 0..if profile { 20 } else { spp } {
+        for pass in 0..if profile { 20 } else { spp / group } {
             let mode = if pass > 15 && profile {
                 pass - 10
             } else if profile {
@@ -709,7 +775,7 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
             } else {
                 0
             };
-            let sample = if profile { 0 } else { pass };
+            let sample = if profile { 0 } else { pass * group };
             if let Some((active, ..)) = &continuations {
                 unsafe {
                     active.contents().as_ptr().cast::<u8>().write_bytes(0, 4096);
@@ -721,7 +787,21 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
                     for stage in 0..if phase == 0 { stages } else { 1 } {
                         let params = [w, h, sample, spp, seed, nlights, mode, stage as u32];
                         if stage > 0 {
-                            let (active, _, ranks, order, sort) = continuations.as_ref().unwrap();
+                            let (active, _, ranks, order, sort, scan, args) = continuations.as_ref().unwrap();
+                            let e = cb.computeCommandEncoder().ok_or("queue length")?;
+                            e.setComputePipelineState(scan);
+                            unsafe {
+                                e.setBytes_length_atIndex(NonNull::from(&params).cast(), 32, 1);
+                                e.setBuffer_offset_atIndex(Some(active), 0, 19);
+                                e.setBuffer_offset_atIndex(Some(args), 0, 24);
+                            }
+                            let simd = MTLSize {
+                                width: 32,
+                                height: 1,
+                                depth: 1,
+                            };
+                            e.dispatchThreads_threadsPerThreadgroup(simd, simd);
+                            e.endEncoding();
                             let e = cb.computeCommandEncoder().ok_or("reorder")?;
                             e.setComputePipelineState(sort);
                             unsafe {
@@ -730,18 +810,11 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
                                 e.setBuffer_offset_atIndex(Some(ranks), 0, 22);
                                 e.setBuffer_offset_atIndex(Some(order), 0, 23);
                             }
-                            e.dispatchThreads_threadsPerThreadgroup(
-                                MTLSize {
-                                    width: (w * h) as usize,
-                                    height: 1,
-                                    depth: 1,
-                                },
-                                MTLSize {
-                                    width: 64,
-                                    height: 1,
-                                    depth: 1,
-                                },
-                            );
+                            unsafe {
+                                e.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                                    args, 0, simd,
+                                );
+                            }
                             e.endEncoding();
                         }
                         let enc = cb.computeCommandEncoder().ok_or("encode")?;
@@ -756,7 +829,7 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
                             enc.useResource_usage(ProtocolObject::from_ref(&**b), MTLResourceUsage::Read);
                         }
                         unsafe {
-                            if let Some((active, queues, ranks, order, _)) = &continuations {
+                            if let Some((active, queues, ranks, order, ..)) = &continuations {
                                 enc.setBuffer_offset_atIndex(Some(ranks), 0, 22);
                                 enc.setBuffer_offset_atIndex(Some(order), 0, 23);
                                 enc.setBuffer_offset_atIndex(Some(active), 0, 19);
@@ -794,15 +867,52 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
                                 enc.setBuffer_offset_atIndex(Some(*b), 0, j + 2);
                             }
                         }
+                        if stage > 0 {
+                            let args = &continuations.as_ref().unwrap().6;
+                            unsafe {
+                                enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                                    args,
+                                    0,
+                                    MTLSize {
+                                        width: 32,
+                                        height: 1,
+                                        depth: 1,
+                                    },
+                                );
+                            }
+                        } else {
+                            enc.dispatchThreads_threadsPerThreadgroup(
+                                MTLSize {
+                                    width: w as usize,
+                                    height: if phase == 0 { (h * group) as usize } else { h as usize },
+                                    depth: 1,
+                                },
+                                MTLSize {
+                                    width: if phase == 1 { 16 } else { 8 },
+                                    height: if phase == 1 { 8 } else { 4 },
+                                    depth: 1,
+                                },
+                            );
+                        }
+                        enc.endEncoding();
+                    }
+                    if let Some(pipeline) = &fold {
+                        let pixels = w * h;
+                        let enc = cb.computeCommandEncoder().ok_or("fold")?;
+                        enc.setComputePipelineState(pipeline);
+                        unsafe {
+                            enc.setBuffer_offset_atIndex(Some(&film), 0, 0);
+                            enc.setBytes_length_atIndex(NonNull::from(&pixels).cast(), 4, 1);
+                        }
                         enc.dispatchThreads_threadsPerThreadgroup(
                             MTLSize {
-                                width: w as usize,
-                                height: h as usize,
+                                width: pixels as usize,
+                                height: 1,
                                 depth: 1,
                             },
                             MTLSize {
-                                width: if stage == 0 { 8 } else { 32 },
-                                height: if stage == 0 { 4 } else { 1 },
+                                width: 64,
+                                height: 1,
                                 depth: 1,
                             },
                         );
@@ -837,14 +947,14 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
                     // The command buffer has completed. Each stage can only
                     // enqueue one task per surviving path.
                     let n = unsafe { std::slice::from_raw_parts(active.contents().as_ptr().cast::<u32>(), stages + 1) };
-                    if n[stages] != 0 || n[1..].windows(2).any(|p| p[0] < p[1]) || n[1] > w * h {
+                    if n[stages] != 0 || n[1..].windows(2).any(|p| p[0] < p[1]) || n[1] > w * h * group {
                         return Err("invalid continuation counts".into());
                     }
                     stream_counts.push(n[1..stages].to_vec());
                 }
             }
-            if sample == 0 || sample % 8 == 7 {
-                eprintln!("sample {sample} GPU {busy:.1} ms");
+            if sample == 0 || (sample + group) % 8 == 0 {
+                eprintln!("samples {} GPU {busy:.1} ms", sample + group);
             }
         }
         times.push(begin.elapsed().as_secs_f64() * 1e3);
@@ -881,13 +991,30 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
         Value::Null
     };
     Ok(
-        json!({"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs}),
+        json!({"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs}),
     )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batching_respects_the_sampling_budget_and_working_set() {
+        const HD: u32 = 2160 * 1080;
+        assert_eq!(sample_group(HD, 32, Some(HD as usize * 64 * 5), false), 4);
+        assert_eq!(sample_group(HD, 30, Some(HD as usize * 64 * 5), false), 2);
+        assert_eq!(sample_group(HD, 31, Some(HD as usize * 64 * 5), false), 1);
+        assert_eq!(sample_group(HD, 32, None, false), 1);
+        assert_eq!(sample_group(HD, 1, None, true), 1);
+        assert_eq!(sample_group(3_000_000, 32, None, true), 2);
+        assert_eq!(sample_group(10_000_000, 32, Some(650 << 20), false), 1);
+        for n in 1..=128 {
+            let lanes = sample_group(HD, n, None, true);
+            assert!(n % lanes == 0 && lanes <= 4);
+            assert!(u64::from(lanes * HD) * 440 <= 4 << 30);
+        }
+    }
     fn material(kind: u32) -> Value {
         let instance = [[0.; 4]; 11];
         let mut inputs = [0; 28];
@@ -939,6 +1066,7 @@ mod tests {
             basis: "catmull_rom".into(),
             width: 16,
             height: 16,
+            border: None,
             camera: [[0.; 4]; 10],
             lamps: vec![],
             materials: vec![m.clone()],
