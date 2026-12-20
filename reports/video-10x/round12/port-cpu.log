@@ -1,0 +1,50 @@
+433cac774685ff7cab0a37cd8320ec0089ef2b0c
+NB_PHYSICS_REFERENCE=1 cargo test --offline --locked -p neoblender-render --lib -- --include-ignored --nocapture --test-threads=1 physics_ mean_check_
+running 7 tests
+test pathtracer::mean_check_keeps_linear_dc_and_rejects_unsafe_frames ... ok
+test pathtracer::mean_check_varies_continuously_with_frame_size ... ok
+test pathtracer::physics_fog_infinite_clear_channel ... ok
+test pathtracer::physics_lens_scale_is_invariant ... ok
+test pathtracer::physics_matched_glass_uses_discrete_mass ... ok
+test pathtracer::physics_reference_tests::physics_furnace_sample_measure ... metal=1 trans=0 coat=0 r=0.68 mu=0.19 R+T=0.998246
+metal=1 trans=0 coat=0 r=0.68 mu=0.7 R+T=0.997549
+metal=1 trans=0 coat=0 r=0.68 mu=1 R+T=0.998800
+metal=1 trans=0 coat=0 r=1 mu=0.19 R+T=0.997666
+metal=1 trans=0 coat=0 r=1 mu=0.7 R+T=0.998043
+metal=1 trans=0 coat=0 r=1 mu=1 R+T=0.998260
+metal=0 trans=1 coat=0 r=0.51 mu=0.19 R+T=0.999762
+metal=0 trans=1 coat=0 r=0.51 mu=0.7 R+T=1.000555
+metal=0 trans=1 coat=0 r=0.51 mu=1 R+T=0.999147
+metal=0 trans=0 coat=0 r=0.63 mu=0.19 R+T=0.999528
+metal=0 trans=0 coat=0 r=0.63 mu=0.7 R+T=0.999492
+metal=0 trans=0 coat=0 r=0.63 mu=1 R+T=0.999710
+metal=0 trans=0 coat=1 r=0.42 mu=0.19 R+T=1.000064
+metal=0 trans=0 coat=1 r=0.42 mu=0.7 R+T=0.998223
+metal=0 trans=0 coat=1 r=0.42 mu=1 R+T=0.999158
+metal=0 trans=0 coat=0.5 r=0.54 mu=0.19 R+T=1.000106
+metal=0 trans=0 coat=0.5 r=0.54 mu=0.7 R+T=0.998833
+metal=0 trans=0 coat=0.5 r=0.54 mu=1 R+T=0.999441
+ok
+test pathtracer::physics_reference_tests::physics_reflection_sweep ... 720 pairs, max relative difference 0.0002286%
+ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 160 filtered out; finished in 2.11s
+
+cargo test --offline --locked -p neoblender-render --lib -- --test-threads=1 metal_post::transport::tests uniform_shutter_tests metal_pt::shutter_tests
+running 14 tests
+test metal_post::transport::tests::all_queue_variants_keep_the_same_sensor_and_layer_bindings ... ok
+test metal_post::transport::tests::experimental_rates_do_not_alias_the_fallback_or_clip_buffers ... ok
+test metal_post::transport::tests::reject_ambiguous_rigid_islands ... ok
+test metal_post::transport::tests::rolling_window_uses_each_time_once_and_never_reads_a_replaced_slot ... ok
+test metal_post::transport::tests::shader_flags_match_the_recorded_variants ... ok
+test metal_post::transport::tests::single_site_workgroups_cover_each_quadrant_once ... ok
+test metal_post::transport::tests::swept_volume_includes_interior_turns_only_in_range ... ok
+test metal_post::transport::tests::validate_sample_strata_and_maximum_radius ... ok
+test metal_pt::shutter_tests::fixed_shutter_specializes_only_proven_features ... ok
+test metal_pt::shutter_tests::gpu_matches_cpu_shutter_bounds_retries_and_preserves_uneven_budgets ... ok
+test metal_pt::shutter_tests::gpu_matches_cpu_shutter_checks_rays_even_when_counts_are_complete ... ok
+test metal_pt::shutter_tests::gpu_matches_cpu_shutter_keeps_indexed_refits_in_scene_order ... ok
+test metal_pt::shutter_tests::gpu_matches_cpu_shutter_replays_all_samples_after_partial_writes ... ok
+test pathtracer::uniform_shutter_tests::only_identical_shutter_poses_can_be_coalesced ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 153 filtered out; finished in 0.01s
