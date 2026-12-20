@@ -2741,7 +2741,7 @@ fn render_attempt(
         neoblender_ir::envvar::var("CAUSTICS_ALLOC")
             .ok()
             .and_then(|s| s.parse::<u32>().ok())
-            .filter(|v| (1..=5).contains(v))
+            .filter(|v| (1..=5).contains(v) || (*v == 6 && studio_scene))
             .unwrap_or(0)
     } else {
         0
@@ -3032,11 +3032,20 @@ fn render_attempt(
                 && neoblender_ir::envvar::var("CAUSTICS_PACKET").as_deref() == Ok("1");
             let chain = !mirror && class != 3 && params.pad_g[1] & 16 == 0
                 && neoblender_ir::envvar::var("CAUSTICS_CHAIN").as_deref() == Ok("1");
-            let variant = usize::from(packet) + 2 * usize::from(chain);
+            // One area sample for each emitter. In this kernel no
+            // surface-source queries run, so feature 8 is available.
+            // Don't change the distribution before a nonlinear clamp.
+            let each = !mirror && !directions && lights.len() > 1
+                && params.transport.direct == 0. && params.transport.indirect == 0.
+                && neoblender_ir::envvar::var("CAUSTICS_EACH").as_deref() == Ok("1");
+            if each {
+                eprintln!("caustic-each: {} rectangles", lights.len());
+            }
+            let variant = usize::from(packet) + 2 * usize::from(chain) + 4 * usize::from(each);
             if variant != 0 {
                 eprintln!("caustic-cohort: packet={packet} chain={chain}");
             }
-            static STUDIO: [OnceLock<Result<Pso, String>>; 88] = [const { OnceLock::new() }; 88];
+            static STUDIO: [OnceLock<Result<Pso, String>>; 176] = [const { OnceLock::new() }; 176];
             eprintln!(
                 "caustic-eye: {} lights={} aperture={}",
                 if mirror { "mirror" } else { "studio" },
@@ -3060,7 +3069,7 @@ fn render_attempt(
                         packet,
                         chain,
                         class == 2,
-                        true,
+                        !each,
                         directions,
                     )
                 })

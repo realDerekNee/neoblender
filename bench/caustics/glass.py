@@ -262,7 +262,9 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
             elif f == "b":
                 assert mode == "studio" and "t" in flags
                 opts["NB_CAUSTICS_PAIR"] = 1
-            elif f in {"a1", "a2", "a3", "a4", "a5"}:
+            elif f in {"a1", "a2", "a3", "a4", "a5", "a6"}:
+                if f == "a6":
+                    assert version.startswith("r9") and mode == "studio"
                 opts["NB_CAUSTICS_ALLOC"] = int(f[1:])
             elif f in ("o", "j"):
                 opts["NB_CAUSTICS_OVERLAP"] = 1 if f == "o" else 2
@@ -274,6 +276,9 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
                 assert mode == "studio" and den and runs == "1" and "_" not in grid
                 assert 128 <= int(grid) <= 1536
                 opts["NB_CAUSTICS_PARTS"] = parts
+            elif f == "each":
+                assert version.startswith("r9") and mode=="studio" and "g" not in flags
+                opts["NB_CAUSTICS_EACH"]=1
             elif f in ("packet","chain"):
                 assert version.startswith("r9") and mode=="studio" and "t" in flags
                 opts["NB_CAUSTICS_"+f.upper()]=1
@@ -350,6 +355,8 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
         raise RuntimeError(f"missing allocation {log}")
     if ("NB_CAUSTICS_RECON" in opts or "NB_CAUSTICS_SPAN" in opts) and "caustic-reconstruction:" not in diag:
         raise RuntimeError(f"missing photon correction {log}")
+    if "each" in flags and "caustic-each:" not in diag:
+        raise RuntimeError(f"missing emitter stratification {log}")
     for flag in ("packet","chain"):
         if flag in flags and flag+"=true" not in diag:
             raise RuntimeError(f"missing {flag} {log}")

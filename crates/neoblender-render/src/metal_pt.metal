@@ -5328,6 +5328,10 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
     for(uint b=0u;b<=P.max_bounce+1u;b++) {
         auto h=it.intersect(ray(o,d,1.e-7f,INFINITY),accel);
         bool hit=h.type==intersection_type::triangle;
+        // With one proposal per rectangle, n_j * p_j in the power
+        // heuristic is the full solid-angle density for light j. The
+        // same factor applies at its matching BSDF ray hit below.
+        float inverse_choice=FC_SOURCE_QUERY?float(P.n_lights):1.f;
         // In the planar variant every rectangle connection following a
         // diffuse event is integrated at that event, including one
         // mirror bounce. Keep the camera's view of the mirror itself.
@@ -5343,7 +5347,7 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
                 float t;
                 if(rect_intersect(o,d,l.a.xyz,l.b.xyz,l.c.xyz,l.a.w,l.b.w,l.d.xyz,t) &&
                     (!hit || t<h.distance)) {
-                    float lp=t*t/(max(1.e-10f,-dot(d,l.d.xyz))*l.a.w*l.b.w*float(P.n_lights));
+                    float lp=t*t/(max(1.e-10f,-dot(d,l.d.xyz))*l.a.w*l.b.w*inverse_choice);
                     float wt=mis>0.f?power_heuristic(mis,lp):1.f;
                     studio_add(P,L,tp*l.le.xyz*wt,int(b)-1,mass);
                     if(aov_open){result.alb.xyz=half3(alb*min(l.le.xyz,4.f));aov_open=false;}
@@ -5605,25 +5609,31 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
         // Keep the same random dimension after skipping a light draw.
         if (nee) {
             float4 ul=next4(s,sobol_t);
-            uint j=min(uint(ul.x*P.n_lights), P.n_lights-1u);
-            LightG l=lights[j];
-            float3 q=l.a.xyz+(ul.y-.5f)*l.a.w*l.b.xyz+(ul.z-.5f)*l.b.w*l.c.xyz;
-            float3 r=q-p;
-            float t2=dot(r,r);
-            float3 ld=r*rsqrt(max(t2,1.e-16f));
-            float ce=-dot(ld,l.d.xyz);
-            if(ce>0.f && t2>1.e-12f) {
-                float lp=t2/(ce*l.a.w*l.b.w*float(P.n_lights));
+            uint chosen=min(uint(ul.x*P.n_lights), P.n_lights-1u);
+            for(uint k=0u;k<(FC_SOURCE_QUERY?1u:P.n_lights);k++) {
+                uint j=FC_SOURCE_QUERY?chosen:k;
+                // Shift each stratum on the unit torus. No extra Owen
+                // dimensions or change to subsequent lobe samples.
+                float2 uv_light=FC_SOURCE_QUERY?ul.yz:fract(ul.yz+float2(.375f,.625f)*float(k));
+                LightG l=lights[j];
+                float3 q=l.a.xyz+(uv_light.x-.5f)*l.a.w*l.b.xyz+(uv_light.y-.5f)*l.b.w*l.c.xyz;
+                float3 r=q-p;
+                float t2=dot(r,r);
+                float3 ld=r*rsqrt(max(t2,1.e-16f));
+                float ce=-dot(ld,l.d.xyz);
+                if(ce>0.f && t2>1.e-12f) {
+                    float lp=t2/(ce*l.a.w*l.b.w*inverse_choice);
 #if NB_RECIPROCAL
-                float4 e=glass && !FC_HAS_RASTER?compensated_lobe(cl,cl.lobes[0],wi,ld,dot(ng,ld)<0.f):studio_reflect(surface,wi,ld,ng);
+                    float4 e=glass && !FC_HAS_RASTER?compensated_lobe(cl,cl.lobes[0],wi,ld,dot(ng,ld)<0.f):studio_reflect(surface,wi,ld,ng);
 #else
-                float4 e=glass?eval_lobe(cl.lobes[0],wi,ld,dot(ng,ld)<0.f):studio_reflect(surface,wi,ld,ng);
+                    float4 e=glass?eval_lobe(cl.lobes[0],wi,ld,dot(ng,ld)<0.f):studio_reflect(surface,wi,ld,ng);
 #endif
-                if(maxc(e.xyz)>0.f) {
-                    float3 so=offset_ray(p,dot(ng,ld)>0.f?ng:-ng);
-                    auto shadow=it.intersect(ray(so,ld,1.e-7f,sqrt(t2)*.9999f),accel);
-                    if(shadow.type==intersection_type::none)
-                        studio_add(P,L,tp*l.le.xyz*e.xyz*(power_heuristic(lp,e.w)/lp),int(b),mass);
+                    if(maxc(e.xyz)>0.f) {
+                        float3 so=offset_ray(p,dot(ng,ld)>0.f?ng:-ng);
+                        auto shadow=it.intersect(ray(so,ld,1.e-7f,sqrt(t2)*.9999f),accel);
+                        if(shadow.type==intersection_type::none)
+                            studio_add(P,L,tp*l.le.xyz*e.xyz*(power_heuristic(lp,e.w)/lp),int(b),mass);
+                    }
                 }
             }
         }
@@ -6559,7 +6569,7 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
             float3 normal=normals[i].xyz/n;
             bool smooth=dot(normal,normal)>.999f;
             if (!mixed && (smooth || !glass)) {
-                interior=alloc>=4u && n>=256.f && (!glass || y>.025f);
+                interior=(alloc==4u || alloc==5u) && n>=256.f && (!glass || y>.025f);
                 float factor=alloc==3u?2.25f:alloc==4u?1.f:1.5f;
                 // Retain the original tolerance on dark glass.
                 float floor=sqrt(max(y,0.f)+0.001f)*.24f;
@@ -6567,10 +6577,16 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
                 if(!glass && alloc!=4u)tol=min(tol*3.f,candidate*factor);
                 else if(y>.025f)tol*=sqrt(factor);
             }
+            // A smooth receiving surface may see glass in *some*
+            // reflection paths. Requiring all 8 neighbours to stop
+            // penalizes an entire tile around one high-variance path.
+            // Mode 6 keeps mode 2's tolerance, minimum observations
+            // and dark guard. Require both independent margins below.
+            if(alloc==6u)interior=smooth && n>=64.f && (!glass || y>.002f);
         }
         bool stable = var <= (n-1.f)*tol*tol && maxc(d)/n <= 2.5f*tol;
-        // A fully covered interior with a margin on BOTH tests can
-        // stop on its own. Mixed footprints always use neighbour vetoes.
+        // Only a qualified interior with a margin on BOTH tests can
+        // stop on its own. Otherwise the 3x3 neighbourhood must agree.
         bool confident = interior && var<=.5625f*(n-1.f)*tol*tol && maxc(d)/n<=1.875f*tol;
         own[i] = !protect && stable ? (confident?2u:1u) : 0u;
         return;

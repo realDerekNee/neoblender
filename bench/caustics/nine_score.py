@@ -9,13 +9,9 @@ from round_seven import root as r7, focus_widths, TOL, prod
 from run import trial_diagnostics, out
 
 
-def passed(a,b):
-    return all(float(a[k])>=float(b[k]) for k in criteria)
-
-
 def point(control, trial, meta, edge_ok, peak):
     delta={k:round(float(trial[k])-float(control[k]),7) for k in criteria}
-    missed=[k for k in criteria if delta[k]<0]
+    missed=[k for k in criteria if float(trial[k])<float(control[k])]
     if edge_ok not in ("",18):
         missed.append("width")
     if meta["overlap"]:
@@ -50,6 +46,7 @@ def inspect():
             assert "caustic-eye:" in log and not any(k in log for k in ("InnocentVictim","GPU Hang","Metal retry","DISCARD","fallback"))
             meta=profile(r,log)
             meta["overlap"]=int("R6 CPU overlap" in log)
+            assert meta["sample_count"]>0 and meta["gpu_walk_ms"]>0 and meta["gpu_walk_ms"]<meta["first_ms"]
             profiles.append(meta)
             entry=("trial",f,r["seed"],r["spp"],r["first_ms"],r["tag"])
             q=row_for(s,1920,entry,data,ref,control["ref_sha"],cache)
