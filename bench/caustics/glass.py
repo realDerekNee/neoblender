@@ -37,6 +37,7 @@ def cy(name, w, stage, arg="0"):
     blend = (run.studio / "blend" if name == "perfume_glass" else run.work) / (name + ".blend")
     tile = int(arg.split("x")[1]) if stage != "combine" and "x" in arg else 0
     stop = {
+        ("whisky", 1920, "tier3072", 768),
         ("water", 1920, "adaptive", 384),
         ("whisky", 1920, "tier1536", 768),
         ("whisky", 1920, "adaptive", 256),
@@ -210,9 +211,10 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
             elif f in ("e1", "e2"):
                 assert den
                 opts["NB_CAUSTICS_LOCAL_GAIN"] = int(f[1:])
-            elif f in ("q", "x"):
+            elif f in ("q", "x", "y", "z", "i"):
                 assert mode == "studio" and "t" in flags
-                opts["NB_CAUSTICS_PINHOLE"] = 1 if f == "q" else 2
+                assert "g" not in flags or f in ("q", "x")
+                opts["NB_CAUSTICS_PINHOLE"] = {"q": 1, "x": 2, "y": 3, "z": 4, "i": 5}[f]
             elif f == "h":
                 assert mode == "studio" and "g" not in flags
                 opts["NB_CAUSTICS_CHORD"] = 1

@@ -33,7 +33,9 @@ def cases():
                 if hd and name == "whisky" and limit == 1536:
                     yield f"tier768:{key}:0.010x256"
                     continue
-                if (name == "perfume_glass" and limit == 6144) or (name == "ring" and hd and limit == 3072):
+                if (name == "perfume_glass" and limit == 6144) or (
+                    name in ("ring", "whisky") and hd and limit == 3072
+                ):
                     # Discarded Cycles Metal frame. Keep the failed setting off the replay list.
                     continue
                 yield f"tier{limit}:{key}:0.010" + ("x768" if tiled else "")

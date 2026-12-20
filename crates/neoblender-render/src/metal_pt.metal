@@ -4873,7 +4873,14 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
             float survive=min(sqrt(maxc(tp)),1.f);
             if(survive<=0.f)break;
             if(survive<1.f) {
-                if(next1(s)>=survive) break;
+                if((P.group_count&1024u) && (P.guide_mode&0x20u) && glass && carry>=0.f) {
+                    // Within the selected Fresnel interval the residual
+                    // is uniform. The surviving part maps back onto [0,1).
+                    // Advance the independent group as in the base path.
+                    s.group++;
+                    if(carry>=survive)break;
+                    carry=min(carry/survive,0.99999994f);
+                }else if(next1(s)>=survive)break;
                 tp/=survive;
             }
         }
@@ -4991,6 +4998,15 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
                 guided=true;
             }
             tp*=fe.xyz/pdf;
+            // A pinhole leaves camera.w free. On an unguided opaque
+            // primary event, the directional sample also leaves ub.w
+            // unused. Use exactly one as the first Fresnel coordinate
+            // if the very next surface is glass. Never reuse a value
+            // consumed by lobe selection, the lens or cone guiding.
+            if(pinhole && !FC_TABLE) {
+                if(P.group_count&256u)carry=ub.w;
+                else if(P.group_count&512u)carry=uc.w;
+            }
         }
         if(!delta)min_pdf=min(min_pdf,pdf);
         mis=nee?pdf:0.f;

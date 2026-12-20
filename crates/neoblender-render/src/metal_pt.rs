@@ -2813,6 +2813,18 @@ fn render_attempt(
                         params.pad_g[1] |= 64 | 128;
                         eprintln!("caustic-pinhole: camera direction");
                     }
+                    Ok("3") if !directions => {
+                        params.pad_g[1] |= 64 | 256;
+                        eprintln!("caustic-pinhole: BSDF to glass");
+                    }
+                    Ok("4") if !directions => {
+                        params.pad_g[1] |= 64 | 512;
+                        eprintln!("caustic-pinhole: camera to glass");
+                    }
+                    Ok("5") if !directions => {
+                        params.pad_g[1] |= 64 | 1024;
+                        eprintln!("caustic-pinhole: stratified glass survival");
+                    }
                     _ => {}
                 }
             }
