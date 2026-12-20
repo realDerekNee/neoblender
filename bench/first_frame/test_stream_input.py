@@ -139,6 +139,14 @@ class ProductTests(unittest.TestCase):
         request.fine_bands = False
         check_schedule(request)
 
+    def test_reject_stopped_sponza_13_before_launch(self):
+        from bench.first_frame.run import check_schedule
+        request = NS(scene="sponza", height=360, spp=13, bounded_bands=True, group_bands=True)
+        with self.assertRaisesRegex(ValueError, "Sponza"):
+            check_schedule(request)
+        request.spp = 12
+        check_schedule(request)
+
     def test_wide_inputs_not_exposed_to_the_live_service(self):
         from resident import request
         for name in ("spring", "junk-shop", "bistro", "sponza"):

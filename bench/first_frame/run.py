@@ -393,6 +393,10 @@ def check_schedule(args):
     if (getattr(args, "scene", None) == "sponza" and getattr(args, "fine_bands", False)
             and getattr(args, "group_bands", False)):
         raise ValueError("disabled grouped fine bands after a corrupt Sponza preview")
+    if (getattr(args, "scene", None) == "sponza" and getattr(args, "height", 0) == 360
+            and getattr(args, "spp", 0) == 13 and getattr(args, "bounded_bands", False)
+            and getattr(args, "group_bands", False)):
+        raise ValueError("disabled Sponza grouped bounded 13 spp after ErrorHang")
     if (getattr(args, "scene", None) == "bistro" and getattr(args, "spp", 0) == 32
             and args.height == 360 and args.bounded_bands and args.group_bands):
         raise ValueError("disabled Bistro 360/32 grouped bounded trace after ErrorHang")
