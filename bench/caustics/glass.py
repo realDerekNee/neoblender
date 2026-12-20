@@ -37,6 +37,7 @@ def cy(name, w, stage, arg="0"):
     blend = (run.studio / "blend" if name == "perfume_glass" else run.work) / (name + ".blend")
     tile = int(arg.split("x")[1]) if stage != "combine" and "x" in arg else 0
     stop = {
+        ("whisky", 1920, "adaptive", 256),
         ("whisky", 1920, "adaptive", 384),
         ("water", 1920, "adaptive", 768),
         ("whisky", 1920, "adaptive", 0),
@@ -86,10 +87,55 @@ def cy(name, w, stage, arg="0"):
     if not stage.startswith("part"):
         img = Image.open(dest / (("ref" if stage == "combine" else stage) + ".png"))
         height = w * 9 // 16
-        assert img.size == (w, height // 8 if stage.startswith("band") else height)
+        pixel_width = rec["x1"] - rec["x0"] if stage.startswith("strip") else w
+        assert img.size == (pixel_width, height // 8 if stage.startswith("band") else height)
         img.verify()
     out.write_text(json.dumps(rec, indent=2))
     print(name, w, stage, round(rec.get("ms", 0)), flush=True)
+
+
+def strip_join(dest):
+    """Quality evidence only. Exclude repeated setup and border costs from matches."""
+    if (dest / "windowed.json").is_file():
+        return
+    w, h = 1920, 1080
+    records = [dest / f"strip{i}.json" for i in range(8)]
+    if not all(path.is_file() for path in records):
+        return
+    image = Image.new("RGB", (w, h))
+    ms = 0.0
+    for i, path in enumerate(records):
+        r = json.loads(path.read_text())
+        x = i * 240
+        x0, x1 = max(x - 30, 0), min(w, x + 270)
+        assert (r["x0"], r["x1"], r["stage"]) == (x0, x1, f"strip{i}")
+        assert (r["seed"], r["scene"], r["w"], r["h"], r["device"]) == (42, dest.parent.name, w, h, "metal")
+        assert (r["spp"], r["count"], r["offset"]) == (8192, 8192, 0)
+        assert r["denoise"] and abs(r["threshold"] - 0.010) < 1e-6
+        ms += r["ms"]
+        with Image.open(path.with_suffix(".png")) as src:
+            assert src.size == (x1 - x0, h)
+            image.paste(src.convert("RGB").crop((x - x0, 0, x - x0 + 240, h)), (x, 0))
+    image.save(dest / "windowed.png")
+    (dest / "windowed.json").write_text(
+        json.dumps(
+            {
+                "scene": dest.parent.name,
+                "w": w,
+                "h": h,
+                "device": "metal",
+                "seed": 42,
+                "spp": 8192,
+                "diagnostic": True,
+                "overlap_per_side": 30,
+                "threshold": 0.010,
+                "denoise": True,
+                "sum_render_ms": ms,
+                "sources": [p.name for p in records],
+            },
+            indent=2,
+        )
+    )
 
 
 def stitch(dest, w):
@@ -288,6 +334,14 @@ def task(spec):
             )
     elif stage == "tests":
         run.main("tests", [name])
+    elif stage == "windowed":
+        # One diagnostic film, disjoint kept pixels. As for fixed-reference
+        # borders, the child monitor re-enters our own official queue ticket.
+        assert w == 1920 and name in ("whisky", "water")
+        with run.quiet.gpu_lock(cmd=f"nb-caustics {name} 1080p quality strips"):
+            for i in range(8):
+                cy(name, w, f"strip{i}", "0.010")
+        strip_join(base / str(w) / name / "cycles")
     elif stage == "borders":
         # One untimed fixed film. Each child writes one disjoint camera region.
         # The official helper supports same-process nesting by the child monitor.
