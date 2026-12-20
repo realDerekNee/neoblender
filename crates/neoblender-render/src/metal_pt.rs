@@ -2513,6 +2513,7 @@ fn still_curve_shape_cache_key() {
 
 #[derive(Default)]
 pub(crate) struct StillBuffers {
+    pending_build: Option<initial::Build>,
     pub(crate) spare: usize,
     pub(crate) curves: Option<CurveSet>,
     pub(crate) filter: crate::pathtracer::StillFilter,
@@ -2543,6 +2544,18 @@ pub(crate) struct StillBuffers {
     pub(crate) scatter: Vec<(usize, crate::pathtracer::ScatterProfile)>,
 }
 impl StillBuffers {
+    pub(crate) fn stage_first(&mut self, tris: &[crate::bvh::PackedTri]) -> Result<(), String> {
+        if tris.len() >= 65536
+            && std::env::var_os("NB_FIRST_FRAME_PREBUILD").is_some()
+            && std::env::var_os("NB_FIRST_FRAME_SHARED_UPLOAD").is_some()
+            && std::env::var_os("NB_FIRST_FRAME_SINGLE_AS").is_some()
+            && neoblender_ir::envvar::var("CORE_PACED").as_deref() == Ok("1")
+        {
+            self.pending_build = Some(initial::Build::start(tris)?);
+        }
+        Ok(())
+    }
+
     pub(crate) fn set_no_shadow(&mut self, indices: Vec<usize>) {
         if self.no_shadow != indices {
             self.no_shadow = indices;
@@ -3109,6 +3122,7 @@ fn render_attempt(
             b_t2m: buf_with(dev, &ls.tri_to_mesh).ok_or("buffer")?,
         })
     };
+    let pending_build = still.as_deref_mut().and_then(|state| state.pending_build.take());
     let spare = still.as_ref().map_or(0, |state| state.spare);
     let resize = still.as_deref_mut().and_then(|state| state.resize.take());
     let defer_key = core && resize.is_some() && still.as_ref().is_some_and(|s| s.curves.is_none());
@@ -3178,10 +3192,23 @@ fn render_attempt(
             }
         }
     }
-    if !cache_hit {
+    // Account for the command even if a cache hit or different final
+    // opacity classes make the speculative build unnecessary.
+    if cache_hit {
+        if let Some(build) = pending_build.as_ref() {
+            build.wait(attempt)?;
+        }
+    } else {
         let packing = Stage::start("pack");
         let mut isolated = false;
-        let (flags, partners) = contact_buffers(tris, &mats, false, &mut isolated).expect("initial contact buffers");
+        let (flags, partners) = if pending_build.is_some() && mats.iter().all(|m| m.p1[2] <= 1e-5) {
+            // No transmissive material means there cannot be opposing
+            // dielectric partners. The isolated case has all-zero flags.
+            isolated = true;
+            (vec![(0., [0.; 3]); tris.len()], vec![0; tris.len().max(1)])
+        } else {
+            contact_buffers(tris, &mats, false, &mut isolated).expect("initial contact buffers")
+        };
         let direct = if core
             && still.is_some()
             && curves.is_none()
@@ -3265,7 +3292,19 @@ fn render_attempt(
         }
         let mut accels: Vec<Retained<ProtocolObject<dyn MTLAccelerationStructure>>> = Vec::new();
         let mut vbufs: Vec<Buffer> = Vec::new();
-        {
+        if let Some(build) = pending_build.as_ref() {
+            build.wait(attempt)?;
+        }
+        if let Some(build) = pending_build.filter(|build| {
+            spare == 0 && source.is_none() && direct.as_ref().is_some_and(|upload| build.matches(upload))
+        }) {
+            if timing() {
+                eprintln!("NB_STAGE early_hit 1");
+            }
+            accels.push(build.accel.clone());
+            vbufs.push(direct.as_ref().unwrap().vertices.clone());
+            as_build_cb = Some(build.command());
+        } else {
             let cb = g.queue.commandBuffer().ok_or("command buffer")?;
             let ae = cb.accelerationStructureCommandEncoder().ok_or("AS encoder")?;
             let mut scratch_bufs = Vec::new();
@@ -4181,6 +4220,7 @@ fn render_attempt(
         let budget = match neoblender_ir::envvar::var("CORE_BANDS").as_deref() {
             Ok("0") => 0,
             // Bound the work in one preview command on the shared GPU.
+            Ok("first-frame-fine") => 16_384,
             Ok("first-frame") => 32_768,
             Ok("small") => 131_072,
             _ if progress.backed_off || scattering => 131_072,
@@ -5012,9 +5052,14 @@ fn pack_triangle(t: &crate::bvh::PackedTri, flag: f32, meta: [f32; 3]) -> (TriG,
         e1: v4(t.e1, meta[1]),
         e2: v4(t.e2, meta[2]),
     };
+    (g, v, triangle_points(t))
+}
+
+#[inline]
+fn triangle_points(t: &crate::bvh::PackedTri) -> [[f32; 3]; 3] {
     let v1 = std::array::from_fn(|i| t.v0[i] + t.e1[i]);
     let v2 = std::array::from_fn(|i| t.v0[i] + t.e2[i]);
-    (g, v, [t.v0, v1, v2])
+    [t.v0, v1, v2]
 }
 
 // With only opaque geometry, all three destination buffers use the original

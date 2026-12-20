@@ -317,6 +317,8 @@ def shader_options(parser):
     parser.add_argument("--shader-cache", type=Path, help="local Metal binary archive directory")
     parser.add_argument("--pipeline-pack", type=Path, help="read-only Metal binaries produced by pack.py")
     parser.add_argument("--shared-upload", action="store_true", help="pack directly into new shared Metal buffers")
+    parser.add_argument("--early-bvh", action="store_true", help="overlap the first opaque AS with shading setup")
+    parser.add_argument("--fine-bands", action="store_true", help="bound both preview and full dispatches to 16K paths")
     parser.add_argument("--short-pacing", action="store_true", help="shorter idle intervals for small serial renders")
     parser.add_argument("--still-only", action="store_true", help="compile without wavefront or history kernels")
 
@@ -329,7 +331,14 @@ def setup(args):
                       NB_RENDER_CORE="1", NB_BENCH_STOP_ON_RESET="1", NB_ADAPTIVE="0",
                       NB_FIRST_FRAME_TIMING="1", NB_CORE_PACED="1", NB_CORE_BANDS="first-frame" if getattr(args, "height", 360) > 180 else "small",
                       NB_FIRST_FRAME_SINGLE_AS="1", NB_FIRST_FRAME_SHORT="1")
-    os.environ.pop("NB_FIRST_FRAME_SHARED_UPLOAD",None)
+    os.environ.pop("NB_FIRST_FRAME_SHARED_UPLOAD", None)
+    os.environ.pop("NB_FIRST_FRAME_PREBUILD", None)
+    if getattr(args, "fine_bands", False):
+        os.environ["NB_CORE_BANDS"] = "first-frame-fine"
+    if getattr(args, "early_bvh", False):
+        if not args.shared_upload or getattr(args, "mode", "fast") != "fast":
+            raise ValueError("--early-bvh requires a fresh stream and --shared-upload")
+        os.environ["NB_FIRST_FRAME_PREBUILD"] = "1"
     if getattr(args, "shared_upload", False):
         os.environ["NB_FIRST_FRAME_SHARED_UPLOAD"] = "1"
     if args.still_only:
@@ -404,7 +413,8 @@ def main():
     job = dict(out=str(folder), name=a.scene, height=a.height, spp=a.spp, seed=a.seed, first_frame=True, smooth_falloff=True,
                runs=1, ref=False, chunks=1, parts=1, part=0, tag=tag, edits=edits[:a.through],
                still_only=a.still_only, archive=bool(a.shader_cache), pipeline_pack=bool(a.pipeline_pack),
-               short_pacing=a.short_pacing, shared_upload=a.shared_upload)
+               short_pacing=a.short_pacing, shared_upload=a.shared_upload, early_bvh=a.early_bvh,
+               fine_bands=a.fine_bands)
     if a.eager_shaders:
         if not a.stream_charts:
             p.error("--eager-shaders requires --stream-charts")

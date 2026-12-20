@@ -85,7 +85,10 @@ def compare(neo, cycles, barrier):
                 config = [row[k] for k in ("name","spp","mip_size","chart_workers","bulk_mesh",
                           "render_graph_only","shared_upload","short_pacing","denoiser")]
                 config += [row["sha256"][x] for x in ("geometry.bin","overlay.bin")]
-                config += [row.get("world_worker", 0), row["bake_threads"]]
+                config += [row.get("world_worker", 0), row["bake_threads"], row.get("early_bvh", False)]
+                config += [row.get("fine_bands", False)]
+                if row.get("early_bvh") and row["first_stages"].get("early_hit") != 1:
+                    raise ValueError("expected a verified opaque acceleration structure")
                 if settings is not None and config != settings:
                     raise ValueError("mixed settings or input geometry")
                 settings = config

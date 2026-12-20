@@ -60,7 +60,9 @@ def measure(args):
     cycles = args.engine == "cycles"
     if not cycles and (not args.still_only or not args.pipeline_pack or args.shader_cache):
         raise ValueError("supply a read-only pipeline pack and --still-only")
-    if cycles and (args.shader_cache or args.pipeline_pack or args.still_only or args.world_worker):
+    if cycles and (args.shader_cache or args.pipeline_pack or args.still_only or args.world_worker
+                   or args.early_bvh or args.bulk_mesh or args.shared_upload or args.short_pacing
+                   or args.render_graph_only or args.fine_bands):
         raise ValueError("Cycles uses its own renderer")
     driver.setup(args)
     dest = args.dest.resolve()
@@ -79,7 +81,8 @@ def measure(args):
         folder.mkdir()
         job.update(blender_pool=True, engine=args.engine, host_start=False, cache_hit=False,
                    scene_resident=False, still_only=args.still_only, pipeline_pack=not cycles,
-                   archive=False, short_pacing=args.short_pacing, shared_upload=args.shared_upload)
+                   archive=False, short_pacing=args.short_pacing, shared_upload=args.shared_upload,
+                   early_bvh=args.early_bvh, fine_bands=args.fine_bands)
         job["bulk_mesh"] = args.bulk_mesh and not cycles
         job["render_graph_only"] = args.render_graph_only and not cycles
         job["barrier"] = args.barrier

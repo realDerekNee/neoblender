@@ -83,3 +83,89 @@ pub(super) fn upload(
         large,
     })
 }
+
+/// Speculative acceleration for the first immutable world. No shading data
+/// or frame enters the GPU scene cache at this point.
+pub(super) struct Build {
+    vertices: Buffer,
+    cb: Retained<ProtocolObject<dyn MTLCommandBuffer>>,
+    pub(super) accel: Retained<ProtocolObject<dyn MTLAccelerationStructure>>,
+}
+
+impl Build {
+    pub(super) fn start(tris: &[crate::bvh::PackedTri]) -> Result<Self, String> {
+        use rayon::prelude::*;
+        let _stage = Stage::start("early_submit");
+        let gpu = gpu()?;
+        let dev = &*gpu.dev;
+        let n = tris.len();
+        let mut vertices = allocate::<[[f32; 3]; 3]>(dev, n).ok_or("initial vertices")?;
+        // SAFETY: single owner of a new shared allocation. Every worker
+        // initializes its own complete range before the encoder can see it.
+        let slots = unsafe { prefix::<[[f32; 3]; 3]>(&mut vertices, n) };
+        slots
+            .par_iter_mut()
+            .zip_eq(tris)
+            .with_min_len(8192)
+            .for_each(|(dst, tri)| {
+                dst.write(triangle_points(tri));
+            });
+        let geo = MTLAccelerationStructureTriangleGeometryDescriptor::descriptor();
+        geo.setVertexBuffer(Some(&vertices));
+        geo.setVertexStride(12);
+        geo.setTriangleCount(n);
+        geo.setOpaque(true);
+        geo.setAllowDuplicateIntersectionFunctionInvocation(false);
+        let desc = MTLPrimitiveAccelerationStructureDescriptor::descriptor();
+        desc.setUsage(MTLAccelerationStructureUsage::Refit);
+        let gd: Retained<MTLAccelerationStructureGeometryDescriptor> = Retained::into_super(geo);
+        desc.setGeometryDescriptors(Some(&NSArray::from_retained_slice(&[gd])));
+        let sizes = dev.accelerationStructureSizesWithDescriptor(&desc);
+        let accel = dev
+            .newAccelerationStructureWithSize(sizes.accelerationStructureSize)
+            .ok_or("initial AS")?;
+        let scratch = dev
+            .newBufferWithLength_options(
+                sizes.buildScratchBufferSize.max(16),
+                MTLResourceOptions::StorageModePrivate,
+            )
+            .ok_or("initial scratch")?;
+        let cb = gpu.queue.commandBuffer().ok_or("initial command buffer")?;
+        let ae = cb.accelerationStructureCommandEncoder().ok_or("initial AS encoder")?;
+        ae.buildAccelerationStructure_descriptor_scratchBuffer_scratchBufferOffset(&accel, &desc, &scratch, 0);
+        ae.endEncoding();
+        // The retaining command buffer owns scratch through completion.
+        cb.commit();
+        Ok(Self { vertices, cb, accel })
+    }
+
+    pub(super) fn wait(&self, attempt: &Attempt) -> Result<(), String> {
+        let _stage = Stage::start("early_wait");
+        attempt.wait(&self.cb, "initial AS build", 1)?;
+        if timing() {
+            eprintln!("NB_STAGE build {:.6}", gpu_elapsed(std::slice::from_ref(&self.cb), 0.));
+        }
+        Ok(())
+    }
+
+    pub(super) fn matches(&self, direct: &Direct) -> bool {
+        // Only called for a completed, opaque, non-editable upload. Compare
+        // against the *final* vertices, including order and signed zero.
+        let a = &self.vertices;
+        let b = &direct.vertices;
+        if a.length() != b.length() {
+            return false;
+        }
+        // SAFETY: the completed input and fresh upload both contain fully
+        // initialized shared xyz triples, without spare capacity or padding.
+        unsafe {
+            let left = std::slice::from_raw_parts(a.contents().as_ptr().cast::<u8>(), a.length());
+            let right = std::slice::from_raw_parts(b.contents().as_ptr().cast::<u8>(), b.length());
+            left == right
+        }
+    }
+
+    pub(super) fn command(self) -> Retained<ProtocolObject<dyn MTLCommandBuffer>> {
+        self.cb
+    }
+}

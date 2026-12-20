@@ -192,9 +192,13 @@ impl<'a> PreparedMetalStill<'a> {
     ) -> Result<Self, String> {
         if object_count > 6_000_000
             || !scene.objects.is_empty()
-            || triangles.windows(2).any(|v| v[0].obj_idx > v[1].obj_idx)
             || triangles
-                .iter()
+                .par_windows(2)
+                .with_min_len(16384)
+                .any(|v| v[0].obj_idx > v[1].obj_idx)
+            || triangles
+                .par_iter()
+                .with_min_len(16384)
                 .any(|t| t.obj_idx as usize >= object_count || t.mat_idx as usize > scene.materials.len() || !finite(t))
         {
             return Err("invalid packed input".into());
@@ -230,6 +234,10 @@ impl<'a> PreparedMetalStill<'a> {
             return Err("invalid light profile count or lens shift".into());
         }
         let direct = packed.is_some();
+        let mut buffers = crate::metal_pt::StillBuffers::default();
+        if let Some((triangles, _)) = &packed {
+            buffers.stage_first(triangles)?;
+        }
         let (mut ctx, cam, aperture, focus) = prepare_still_input(scene, frame, opts, false, packed, |name, start| {
             if std::env::var_os("NB_FIRST_FRAME_TIMING").is_some() {
                 let name = if name == "bvh" { "flatten" } else { name };
@@ -239,7 +247,6 @@ impl<'a> PreparedMetalStill<'a> {
         if crate::haze::wanted(scene, &cam, opts.width, opts.height) {
             return Err("camera-space haze or sun disc needs the ordinary renderer".into());
         }
-        let mut buffers = crate::metal_pt::StillBuffers::default();
         let enabled = scene.lights.iter().zip(profiles).filter(|(l, _)| l.energy > 0.);
         for (light, (_, profile)) in ctx.lights.analytic.iter_mut().zip(enabled) {
             if !profile.reach.is_finite()

@@ -54,6 +54,32 @@ class ChartRouting(unittest.TestCase):
 
 
 class FirstOpen(unittest.TestCase):
+    def test_early_build_is_opt_in_and_requires_a_fresh_shared_upload(self):
+        from bench.first_frame.run import setup
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        import os
+
+        args = SimpleNamespace(early_bvh=True, shared_upload=False, still_only=True,
+                               shader_cache=None, pipeline_pack=None, short_pacing=True,
+                               fine_bands=True, mode="fast")
+        with patch.dict(os.environ, clear=True):
+            with self.assertRaises(ValueError):
+                setup(args)
+            args.shared_upload = True
+            args.mode = "live"
+            with self.assertRaises(ValueError):
+                setup(args)
+            args.mode = "fast"
+            setup(args)
+            self.assertEqual(os.environ["NB_FIRST_FRAME_PREBUILD"], "1")
+            self.assertEqual(os.environ["NB_CORE_BANDS"], "first-frame-fine")
+            args.shared_upload = args.early_bvh = args.fine_bands = False
+            setup(args)
+            self.assertNotIn("NB_FIRST_FRAME_PREBUILD", os.environ)
+            self.assertNotIn("NB_FIRST_FRAME_SHARED_UPLOAD", os.environ)
+            self.assertEqual(os.environ["NB_CORE_BANDS"], "first-frame")
+
     def opening(self, **extra):
         return "NB_OPEN " + json.dumps(dict(dict(sequence=1, start=100, opening=101, opened=105), **extra)) + "\n"
 
