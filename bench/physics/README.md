@@ -4,6 +4,8 @@
 
 [多面灯开发集与 f02 回放](MANY.md) 提供选灯概率、灯面 PDF、命中 MIS 和雾中终端灯的复测入口。
 
+[R6 双精度接触对照与放大图](contact/README.md) 包含独立几何、角度和正负对照说明。
+
 ## 两档物理验收
 
 在任意待测分支的仓库根目录运行。脚本和被测代码可以分开放置。只取已提交的 Git 对象，原工作树、暂存区和未提交改动都不参与。标准入口是共享静帧 Metal 波前路径，互易性直接调用该提交的 CPU 闭包。使用 macOS、支持光追的 Metal、Xcode、Rust、Python 3.12+、NumPy、SciPy、Blender 5.x 和 shlock。先准备仓库锁定的 Cargo 依赖，编译时使用离线模式。可选暗部试验还需 OIDN。
@@ -26,15 +28,29 @@ python3 bench/physics/accept.py --all --profile both --dark --mirror --out .audi
 python3 bench/physics/accept.py --score --out .audit/all-01
 ```
 
-在独立工具目录下也可通过绝对路径运行。脚本在工具目录的 `.audit` 里临时展开源码，复用 Cargo target。不要同时运行 R1 的 build.py。`--blender` 可指定可执行文件，默认 `/Applications/Blender.app/Contents/MacOS/Blender`。每组渲染自动执行 `lock.sh`。此机使用 `/Users/dereknee/Documents/flowith-space/.gpu-bench.lock`，其他机器可设置 `NB_BENCH_LOCK`。不要再套一层同一把锁。每次执行前清除环境中的 NB/HB 渲染开关，只保留锁位置。
+在独立工具目录下也可通过绝对路径运行。脚本在工具目录的 `.audit` 里临时展开源码，复用 Cargo target。不要同时运行 R1 的 build.py。`--blender` 可指定可执行文件，默认 `/Applications/Blender.app/Contents/MacOS/Blender`。每组渲染通过 `lock.sh` 在锁文件旁的 `.gpu-queue` 按到达顺序排队，排到首位再使用 shlock。此机使用 `/Users/dereknee/Documents/flowith-space/.gpu-bench.lock`，其他机器可设置 `NB_BENCH_LOCK`。不要再套一层同一把锁。每次执行前清除环境中的 NB/HB 渲染开关，只保留锁位置。
+
+## 玻璃内部出射与长焦回归
+
+第三轮对拍提供的原始配方在 `fuzz/17-diagonal.json`、`fuzz/19-directional.json`、`fuzz/20-delta.json`。17 的两种顶点顺序必须按键排序，放在同一渲染进程内，不能逐帧重启。黑片应全黑，玻璃两帧不应出现纯白像素，图像均值在 0.40 到 0.55 之间。
+
+`NB_PHYSICS_REFERENCE=1 NB_CYCLES_BSDF=1` 是额外的方向性对照。它保留参考路径设置，改变多散射与分层模型。单独使用 `NB_CYCLES_BSDF` 不会改变产品档。比较 `exit_front_150_94_100` 和 `exit_back_150_94_100` 时必须分别列出两个半球。此组独立运行，不纳入互易性成绩。19 与 20 各有一个 Rust 测试。
+
+```sh
+cargo test --offline --locked -p neoblender-render --lib metal_refit_preserves_shared_corners
+cargo test --offline --locked -p neoblender-render --lib smooth_point_does_not_pick_up_a_continuous_specular_peak
+NB_PHYSICS_REFERENCE=1 NB_CYCLES_BSDF=1 cargo test --offline --locked -p neoblender-render --lib cycles_directional_bsdf -- --ignored
+```
 
 ## 两档和能量对照
 
 | 配置 | 直接 / 间接钳制 | Filter Glossy | 总 / 漫反射 / 光泽 / 透射 | 用途 |
 |---|---|---|---|---|
-| `physics` | 0 / 0 | 0 | 12 / 4 / 12 / 12 | 物理参考，在审查补丁上另启用互易模型和灯端提议 |
-| `product` | 0 / 10 | 1 | 12 / 4 / 4 / 12 | 生产光路的原始线性输出 |
-| `control` | 0 / 0 | 1 | 12 / 4 / 4 / 12 | 只给产品档计量钳制损失，程序自动运行 |
+| `physics` | 0 / 0 | 0 | 12 / 4 / 12 / 12 | 物理参考，开启互易模型和灯端提议 |
+| `product` | 0 / 0 | 0 | 12 / 4 / 8 / 12 | 同一互易模型和灯端提议，使用产品深度 |
+| `control` | 0 / 0 | 0 | 12 / 4 / 8 / 12 | 显式关闭钳制，产品档自动配对复跑 |
+
+R6 的产品档要求 `native-r6`。旧的冻结记录用当时的脚本重放，R5 工具的提交是 `6a955c5`。产品档不加渲染开关，控制组单独设置 `NB_PHYSICS_UNCLAMPED=1`。两者都应保持 HDR。开发对照可分别打开 `NB_CLAMP_INDIRECT=1`（上限 10）或 `NB_FILTER_GLOSSY=1`。两项独立。 `NB_LEGACY_TRANSPORT=1` 恢复旧档传输选择和四次光泽上限，不能还原其他提交的实现。显式指定的场景限制另计。
 
 两边透明反弹 8，体积反弹 0，Blackman-Harris 宽 1.5。固定采样，关闭自适应和降噪。相机、三角形、灯、图幅、种子和每种子的样本预算共用同一份输入。Cornell 每边 2048 spp × 2，另八景每边 512 spp × 2。种子 233 与 9941。Cycles 使用 CPU、32 位线性 EXR，保存并回读实际设置。Neo 使用 Metal，拒绝 CPU 回退，取显示变换前的 RGB float32。相同种子编号不保证两个采样器产生相同光路。光滑镜面、玻璃及 Lambert 分别使用对应的 Cycles 着色节点，两个引擎的闭包、采样器和光源选择器实现仍有差别。这里不计时，不核发速度结论。
 
@@ -138,7 +154,7 @@ python3 bench/physics/accept.py --out .audit/new-01 --profile both \
 
 使用 `--dark` 时，暗部原始与降噪结果也必须通过。`--require-dark` 会拒收缺这个探针的记录。默认严格要求 `oidn-quality-metal`。针对原生仅有 `oidn-quality` 标签的旧版视频 10x，在独立目录里执行 `accept.py --dark --dark-denoiser oidn-quality`，其他参数同上。指定的标签写入清单，重新评分时不能自动放宽。此项只验暗部均值与跳变，不能证明分支支持内核的全部停采选项。
 
-`port_check.py` 单独核对物理参考 45 项、6 个微光源检查、9 项配对能量及产品档基础修复、负数、非有限、钳制路径和配对均值。传入 `--high` 时另外要求物理档七个原预算空间检查和两个 16384 spp 折射复测。只要原预算空间误差或产品档有一项未过，`accept.py` 的完整判定仍为失败。`convergence.py` 默认复核原清单中的全部档位，移植回归仅从中读取物理档。完整数据与回归结果应同时发布。各线在自身工作树可以独立运行以下 Rust 检查。共享 Mac 上以审查脚本目录的 `lock.sh` 保护会使用 GPU 的测试。
+`port_check.py` 单独核对两档各 45 项、6 个微光源检查、9 项配对能量及产品档高亮白炉零钳制。传入 `--high` 时另外要求物理档七个原预算空间检查和两个 16384 spp 折射复测。只要原预算空间误差或产品档有一项未过，`accept.py` 的完整判定仍为失败。`convergence.py` 默认复核原清单中的全部档位，移植回归仅从中读取物理档。完整数据与回归结果应同时发布。各线在自身工作树可以独立运行以下 Rust 检查。共享 Mac 上以审查脚本目录的 `lock.sh` 保护会使用 GPU 的测试。
 
 ```sh
 LOCK_SH="$AUDIT/bench/physics/lock.sh"
