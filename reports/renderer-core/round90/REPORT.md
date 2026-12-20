@@ -29,4 +29,4 @@ R6 未修改的 `compare_pair` 按 1013、2027 的实际图像执行，固定的
 
 本批共享队列持有 101.88 秒，Cycles 24 帧、Neo 84 帧。主追踪最长 8.8344 ms。遍历、阴影、弹射触顶均为 0。没有回退、重试或同种子漂移。第 89 轮整批未参与任何排名或成绩。
 
-[并排原图](compare.png) · [预算分解](pacing.csv) · [每颗种子](seed.csv) · [全部回执和日志](evidence.zip)
+[整帧累积量](moments.json) · [免安装复算包](../round94/replay.zip) · [并排原图](compare.png) · [预算分解](pacing.csv) · [每颗种子](seed.csv) · [全部回执和日志](evidence.zip)

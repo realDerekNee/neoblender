@@ -10,7 +10,11 @@ import bpy
 root = Path(sys.argv[sys.argv.index("--") + 1]).resolve()
 plan = json.loads((root / "round70/cycles/plan.json").read_text())
 guides = "--guides" in sys.argv
-d = root / ("round84/cy_guides" if guides else "round84/cycles")
+amber = "--amber" in sys.argv
+assert not (guides and amber)
+d = root / (
+    "round97/cycles" if amber else ("round84/cy_guides" if guides else "round84/cycles")
+)
 d.mkdir(parents=True, exist_ok=True)
 shot = plan["cases"]["perfume_glass_233"]
 assert (
@@ -31,7 +35,7 @@ s.render.resolution_y = 720
 s.render.resolution_percentage = 100
 s.render.use_border = True
 s.render.use_crop_to_border = True
-x, y, w, h = 512, 192, 256, 416
+x, y, w, h = (619, 393, 59, 69) if amber else (512, 192, 256, 416)
 # Cycles uses bottom-up film coords. Verify the data window when decoding.
 s.render.border_min_x = (x + 0.01) / 1280
 s.render.border_max_x = (x + w + 0.01) / 1280
@@ -94,10 +98,10 @@ meta = {
     "objects": objects,
     "jobs": {},
 }
-for seed in [233, 9941, 365]:
+for seed in [8311, 15493, 23887] if amber else [233, 9941, 365]:
     opts = {
         **plan["cycles"],
-        "samples": 128 if guides else 512,
+        "samples": 8192 if amber else (128 if guides else 512),
         "seed": seed,
         "use_denoising": False,
         "denoising_use_gpu": False,

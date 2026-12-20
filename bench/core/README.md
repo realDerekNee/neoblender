@@ -688,3 +688,16 @@ python3 bench/core/trace_portable.py reports/renderer-core/round90 reports/rende
 `moments.json` 每组按实拍种子列出四项线性累积量，依次为整图 Neo RGB 总和、Cycles RGB 总和、两图差的平方和、Cycles 的平方和。另有 `pair`，先逐像素平均前两颗种子，再累加同样四项。脚本用它们复算能量、NRMSE 与通过状态，再从两边每次的实际耗时复算倍数。第 96 轮还从 `patches.zip` 直接重算暗区，条目为 69 行、59 列、RGB 交错、小端 float32，按原始画面顺序存放。
 
 第 90 轮的全幅累积量无法还原像素。要从原片重建这些文件，在原始数据目录完成上面的完整复验后执行 `"$PY" bench/core/trace_portable.py --extract "$OUT/round90"`。这一步需要 NumPy 和原始浮点图。
+
+## 第 97 轮独立暗区原图
+
+全程 CPU，Blender 固定两个线程。每颗 8192 spp，关闭降噪与自适应。保留原相机的像素坐标，只计算绝对坐标 [619, 678) × [393, 462) 的窗口。使用同一组多层线性 EXR 分解第一次反射和透射的能量，不改原速度判据。
+
+```sh
+# 仅在新目录中渲染。已有原始文件时跳过。
+/Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup --disable-autoexec --threads 2 --python-exit-code 2 --python bench/core/trace_raw_cycles.py -- "$OUT" --amber
+# 以下只读已完成的第 84、94、95、96 和 97 轮输入。
+"$PY" bench/core/trace_amber_reference.py "$OUT"
+```
+
+[第 97 轮报告](../../reports/renderer-core/round97/REPORT.md)的压缩包保留三张未滤波 EXR。第 96 轮图像只读取 `patches.zip` 中的完整回执裁片，后续调试应保持该批速度作废。

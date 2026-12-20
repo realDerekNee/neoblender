@@ -12,7 +12,7 @@ from physics_r2_report import FG, MINT, SOFT, canvas
 from product_linear import tile
 
 
-def decode(file):
+def decode(file, shape=(256, 416)):
     b = file.read_bytes()
     assert struct.unpack_from("<II", b)[0] == 20000630
     i = 8
@@ -27,7 +27,7 @@ def decode(file):
     assert header["compression"] == b"\x00"
     x, y, x1, y1 = struct.unpack("<4i", header["dataWindow"])
     w, h = x1 - x + 1, y1 - y + 1
-    assert (w, h) == (256, 416), (w, h)
+    assert (w, h) == shape, (w, h)
     ch = header["channels"]
     names = []
     z = 0
