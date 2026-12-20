@@ -9,11 +9,7 @@ fn terminal_light_follows_clamp_preset() {
     let prefix = std::env::var("NB_DUMP_AOV").unwrap();
     let measure = |cpu: bool, fog: bool, energy: u32| {
         let mut session = neoblender_dsl::SceneSession::new();
-        let fog_opts = if fog {
-            ",fog=0.0001,fog_color=#ffffff"
-        } else {
-            ""
-        };
+        let fog_opts = if fog { ",fog=0.0001,fog_color=#ffffff" } else { "" };
         let src = format!(
             r#"m1=plane(1.3,1.3) | rot(0,45,0) | mat("gold",color=#ffffff,roughness=0.001)
 m2=plane(1.3,1.3) | rot(0,-45,0) | move(3,0,0) | mat("gold",color=#ffffff,roughness=0.001)
