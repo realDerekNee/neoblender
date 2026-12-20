@@ -1,0 +1,8 @@
+9 parts, 9 materials, 0 warnings []
+gpu_done observed 1920 1080 2073600 16588800 0 8=2073600
+gpu_done observed 1920 1080 2073600 16588800 0 8=2073600
+gpu_done observed 1920 1080 2073600 16588800 0 8=2073600
+
+thread 'main' (40954282) panicked at crates/neoblender-cli/examples/film.rs:216:87:
+called `Result::unwrap()` on an `Err` value: "Metal animation trace failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace

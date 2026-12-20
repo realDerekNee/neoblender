@@ -6514,6 +6514,14 @@ impl AnimSequenceRenderer {
                 } else {
                     1
                 };
+                gpu.begin_stable_shutter(frame_index, packet, self.samples, ap_main);
+                // Scalar control retains the uniform-pose proof, but does not
+                // reorder or group any of the original tracing dispatches.
+                let packet = if packet > 1 && neoblender_ir::envvar::var("ANIM_PACKET_PROGRAM").as_deref() == Ok("scalar") {
+                    1
+                } else {
+                    packet
+                };
                 if width > 1 {
                     eprintln!("ordered_packet {packet} mask {}", gpu.packet_program().unwrap_or(0));
                 }

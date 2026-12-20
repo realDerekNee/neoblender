@@ -1,0 +1,19 @@
+{"event": "acquired", "task": "R13-cloister-reference", "inode": 151803179, "wait": 465.71630750014447, "begin": 1797730428.162207, "pid": 80948, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 0.0, "ready": 1797729962.4479518, "cooldown": 0.0}}
+{"task": "R13-cloister-reference", "event": "released", "at": 1797730593.9625258}
+{"event": "acquired", "task": "R13-cone-GOP-replay", "inode": 151827234, "wait": 878.9901989169884, "begin": 1797731503.957216, "pid": 84714, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797730593.9625258, "ready": 1797730624.97243, "cooldown": 30.99955677986145}}
+{"task": "R13-cone-GOP-replay", "event": "released", "at": 1797731648.543145}
+{"task": "R13-cone-b16-F000", "event": "released", "at": 1797732042.178935}
+{"event": "acquired", "task": "R13-matched-shader", "inode": 151856558, "wait": 2003.896566624986, "begin": 1797734077.071445, "pid": 88911, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797732042.178935, "ready": 1797732073.184027, "cooldown": 30.998108863830566}}
+{"task": "R13-matched-shader", "event": "released", "at": 1797734229.281749}
+{"event": "acquired", "task": "R13-cone-b16-F000", "inode": 151868542, "wait": 560.208947459003, "begin": 1797734820.4991732, "pid": 370, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797734229.281749, "ready": 1797734260.2915368, "cooldown": 30.999519109725952}}
+{"task": "R13-cone-b16-F000", "event": "released", "at": 1797734858.138731}
+{"event": "acquired", "task": "R13-cone-a-F000", "inode": 151875014, "wait": 444.56437454209663, "begin": 1797735333.711633, "pid": 13205, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797734858.138731, "ready": 1797734889.148161, "cooldown": 30.999510049819946}}
+{"task": "R13-cone-a-F000", "event": "released", "at": 1797735480.618597}
+{"event": "acquired", "task": "R13-cone-b8-F000", "inode": 151888527, "wait": 460.09213204099797, "begin": 1797735971.7164109, "pid": 370, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797735480.618597, "ready": 1797735511.627104, "cooldown": 30.99957799911499}}
+{"task": "R13-cone-b8-F000", "event": "released", "at": 1797736000.9240692}
+{"event": "acquired", "task": "R13-cone-u16-F000", "inode": 151904181, "wait": 708.7573336660862, "begin": 1797736740.680374, "pid": 18908, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797736000.9240692, "ready": 1797736031.924706, "cooldown": 30.999503135681152}}
+{"task": "R13-cone-u16-F000", "event": "released", "at": 1797736848.814214}
+{"event": "acquired", "task": "R13-cone-stack-F000", "inode": 151918527, "wait": 511.64937145798467, "begin": 1797737391.468826, "pid": 22659, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797736848.814214, "ready": 1797736879.8204641, "cooldown": 30.99940800666809}}
+{"task": "R13-cone-stack-F000", "event": "released", "at": 1797737540.200725}
+{"event": "acquired", "task": "R13-cone-u8-F000", "inode": 151941334, "wait": 1020.7085499579553, "begin": 1797738591.912717, "pid": 18908, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797737540.200725, "ready": 1797737571.2106361, "cooldown": 30.999485969543457}}
+{"task": "R13-cone-u8-F000", "event": "released", "at": 1797738654.9648042}

@@ -4,7 +4,7 @@ import os
 import sys
 import json
 from pathlib import Path
-from time import perf_counter as clock, time, strftime, sleep
+from time import perf_counter as clock, time, strftime
 import subprocess as sp
 from hashlib import sha256
 import fcntl
@@ -46,64 +46,43 @@ def inputs(key):
 
 @contextmanager
 def exclusive(task):
-    # The other Mac job uses shlock. Publish a live PID before taking the
-    # advisory lock. A flock on the old inode alone is insufficient.
+    """One FIFO ticket per measurement. Only the host helper publishes or releases its PID."""
+    tools = "/Users/dereknee/Documents/flowith/neoblender-renderer/tools"
+    if tools not in sys.path:
+        sys.path.insert(0, tools)
+    from gpu_lock import gpu_lock
+
     wait = clock()
     pid = os.getpid()
-    print(strftime("%T"), "waiting", task, flush=True)
-
-    def claim():
-        if lock_path.exists():
+    print(strftime("%T"), "FIFO waiting", task, pid, flush=True)
+    with gpu_lock(task), lock_path.open("rb") as file:
+        start = time()
+        fd = file.fileno()
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        ino = os.fstat(fd).st_ino
+        assert int(file.read()) == pid
+        with lock_path.open("rb") as test:
             try:
-                with lock_path.open("rb") as f:
-                    if not f.read().strip().isdigit():
-                        return False
-                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    return sp.run(["/usr/bin/shlock", "-f", lock_path, "-p", str(pid)]).returncode == 0
-            except (BlockingIOError, FileNotFoundError):
-                return False
-        return sp.run(["/usr/bin/shlock", "-f", lock_path, "-p", str(pid)]).returncode == 0
-
-    while not claim():
-        sleep(1)
-    with lock_path.open("r+b") as file:
-        ino = os.fstat(file.fileno()).st_ino
-
-        def ours():
-            return (
-                lock_path.exists()
-                and lock_path.stat().st_ino == ino
-                and lock_path.read_text().strip() == str(pid)
-            )
-
-        try:
-            fcntl.flock(file, fcntl.LOCK_EX)
-            assert ours()
-            with lock_path.open("rb") as test:
-                try:
-                    fcntl.flock(test, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    pass
-                else:
-                    raise RuntimeError("second descriptor unexpectedly acquired GPU lock")
-            print(strftime("%T"), "locked", task, flush=True)
-            meter = dict(
-                task=task,
-                inode=ino,
-                wait=clock() - wait,
-                begin=time(),
-                pid=pid,
-                exclusive=True,
-                shlock=True,
-            )
-            start = clock()
-            yield file.fileno(), meter
-            meter.update(wall=clock() - start, end=time())
-            assert ours()
-        finally:
-            if ours():
-                lock_path.unlink()
-            fcntl.flock(file, fcntl.LOCK_UN)
+                fcntl.flock(test, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                pass
+            else:
+                raise RuntimeError("second descriptor unexpectedly acquired GPU lock")
+        print(strftime("%T"), "locked", task, pid, ino, flush=True)
+        meter = dict(
+            task=task,
+            inode=ino,
+            wait=clock() - wait,
+            begin=start,
+            pid=pid,
+            exclusive=True,
+            shlock=True,
+            method="shared gpu_lock FIFO + verified flock",
+        )
+        yield fd, meter
+        assert lock_path.stat().st_ino == ino and int(lock_path.read_text()) == pid
+        meter.update(end=time())
+        meter["wall"] = meter["end"] - start
     print(strftime("%T"), "released", task, round(meter["wall"], 3), flush=True)
 
 

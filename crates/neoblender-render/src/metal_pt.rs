@@ -9,6 +9,7 @@
 //! material has alpha transparency (non-opaque, so shadow rays can see them as candidates and multiply
 //! their pass-through fraction, like `Bvh4::transmittance`).
 
+mod stable;
 pub(crate) mod transport;
 
 use std::ffi::c_void;
@@ -1336,6 +1337,7 @@ struct Gpu {
     compact_guide_psos: [OnceLock<Result<Pso, String>>; 2],
     mark_guide_psos: [OnceLock<Result<Pso, String>>; 2],
     prep_guide_pso: OnceLock<Result<Pso, String>>,
+    stable_pso: OnceLock<Result<Pso, String>>,
     history_init_pso: OnceLock<Result<Pso, String>>,
     history_merge_psos: [OnceLock<Result<Pso, String>>; 2],
     history_apply_pso: OnceLock<Result<Pso, String>>,
@@ -1888,6 +1890,7 @@ fn init() -> Result<Gpu, String> {
         compact_guide_psos: [OnceLock::new(), OnceLock::new()],
         mark_guide_psos: [OnceLock::new(), OnceLock::new()],
         prep_guide_pso: OnceLock::new(),
+        stable_pso: OnceLock::new(),
         history_init_pso: OnceLock::new(),
         history_merge_psos: [OnceLock::new(), OnceLock::new()],
         history_apply_pso: OnceLock::new(),
@@ -5768,6 +5771,7 @@ pub(crate) struct GpuAnimSession {
     deferred_profile: Arc<Mutex<GpuAnimProfile>>,
     deferred_accs: Arc<Mutex<Vec<AccPool>>>,
     shutter_acc: Option<AnimAcc>,
+    stable: Option<stable::State>,
     rgba_pool: Arc<Mutex<Vec<SendBuffer>>>,
     deferred_event: Option<Retained<ProtocolObject<dyn MTLEvent>>>,
     event_value: u64,
@@ -5970,7 +5974,19 @@ impl GpuAnimSession {
         {
             return None;
         }
-        Some(self.material_program)
+        // Keep the same supported set. For byte-sensitive exports, use
+        // the ordinary shader or retain all opaque lobe arithmetic.
+        Some(match neoblender_ir::envvar::var("ANIM_PACKET_PROGRAM").as_deref() {
+            Ok("common" | "scalar") => 0,
+            Ok("lobes") => self.material_program & !2,
+            _ => self.material_program,
+        })
+    }
+
+    pub(crate) fn begin_stable_shutter(&mut self, frame: usize, packet: u32, spp: u32, aperture: f32) {
+        if let Some(state) = &mut self.stable {
+            state.begin(frame, packet, spp, aperture);
+        }
     }
 
     /// The shot kernel uses the exact triangle and vertex normals of the PT.
@@ -6234,6 +6250,7 @@ impl GpuAnimSession {
             deferred_profile: Arc::new(Mutex::new(GpuAnimProfile::default())),
             deferred_accs: Arc::new(Mutex::new(Vec::new())),
             shutter_acc: None,
+            stable: stable::State::requested(),
             rgba_pool: Arc::new(Mutex::new(Vec::new())),
             deferred_event: None,
             event_value: 0,
@@ -6321,6 +6338,13 @@ impl GpuAnimSession {
         self.moving_glass.swept.clear();
         self.moving_glass.overflow = false;
         let tri_v_ptr = self.b_triv.contents().as_ptr() as *mut TriV;
+        if let Some(state) = &mut self.stable {
+            if !dirty_ranges.is_empty() {
+                // Old and new bounds must both be collected before the refit.
+                let old = unsafe { std::slice::from_raw_parts(tri_v_ptr, tris.len()) };
+                state.moved(tris, old, dirty_ranges);
+            }
+        }
         let flags = if self.has_transmission && !dirty_ranges.is_empty() {
             let mats = unsafe {
                 std::slice::from_raw_parts(self.b_mats.contents().as_ptr() as *const MatG, self.material_count)
@@ -7057,9 +7081,14 @@ impl GpuAnimSession {
             }
             _wf_guard_hold = Some(wf_guard);
         } else {
+            if check_grid && total_spp == 64 {
+                if let Some(state) = &mut self.stable {
+                    state.prepare(g, &mut params, acc_ref, &self.b_lights, grid, &mut cbs)?;
+                }
+            }
             let mask =
                 if ordered && params.precise_hit == 0 && params.medium.liquid_offset == 0 && !has_volume && !raster {
-                    self.material_program
+                    self.packet_program().unwrap_or(0)
                 } else {
                     0
                 };
@@ -7993,9 +8022,23 @@ impl GpuAnimSession {
         self.finish_trace(&cbs)?;
         check_replay()?;
         if sample_start != 0 {
-            // No adaptive sampling, history reuse or pending writes here.
+            // Full shutter weight, including any validated history. The
+            // fresh-path ledger is separate from these normalization weights.
             let counts = unsafe { std::slice::from_raw_parts(acc_a.contents().as_ptr().cast::<[f32; 4]>(), npx) };
             check_shutter_counts(counts, total_spp).map_err(TraceFailure::Incomplete)?;
+        }
+        // Opt-in first-frame diagnostics compare *before* neural filtering.
+        if let Some(dir) = neoblender_ir::envvar::var_os("ANIM_SHUTTER_DUMP") {
+            let dir = std::path::PathBuf::from(dir);
+            if !dir.join("c.f32").exists() {
+                for (name, buf) in [("a", &acc_a), ("n", &acc_n), ("c", &acc_c)] {
+                    // SAFETY: all trace writers have completed and the lease
+                    // covers four 32-bit components per film pixel.
+                    let raw = unsafe { std::slice::from_raw_parts(buf.contents().as_ptr().cast::<u8>(), npx * 16) };
+                    let mut file = std::fs::File::create_new(dir.join(format!("{name}.f32"))).map_err(|e| e.to_string())?;
+                    std::io::Write::write_all(&mut file, raw).map_err(|e| e.to_string())?;
+                }
+            }
         }
         let pending = if denoise && !separate_filter && w >= 4 && h >= 4 {
             let inputs = crate::metal_nn::Inputs {
@@ -8040,6 +8083,11 @@ impl GpuAnimSession {
         }
         let out = read_anim_acc(acc_ref, npx, inv, need_temporal_aovs, denoised_opt);
         self.profile.readback_cpu_ms += read_start.elapsed().as_secs_f64() * 1e3;
+        if check_grid && total_spp == 64 {
+            if let Some(state) = &mut self.stable {
+                state.finish(params, acc)?;
+            }
+        }
         Ok(Some(PendingGpuFrame::Ready(out)))
     }
 }

@@ -7,3 +7,17 @@
 {"event": "acquired", "task": "R12-cloister-truth-016", "inode": 149849091, "wait": 655.3922633749899, "begin": 1797719589.437282, "pid": 25131, "exclusive": true, "shlock": true, "method": "PID hard link + fcntl.flock LOCK_EX, second fd verified", "handoff": {"previous_release_or_receipt": 1797718903.043508, "ready": 1797718934.050582, "cooldown": 29.753854036331177}}
 {"task": "R12-cloister-truth-016", "event": "released", "at": 1797719612.272564}
 {"task": "R12-cloister-truth-030", "event": "released", "at": 1797722842.902834}
+{"event": "acquired", "task": "R12-cloister-truth-030", "inode": 150612562, "wait": 78.0213552089408, "begin": 1797722951.9305658, "pid": 224, "exclusive": true, "shlock": true, "method": "one kqueue waiter, PID hard link + fcntl.flock LOCK_EX, second fd verified", "handoff": {"previous_release_or_receipt": 1797722842.902834, "ready": 1797722873.909774, "cooldown": 23.16814684867859}}
+{"task": "R12-cloister-truth-030", "event": "released", "at": 1797722975.0014348}
+{"event": "acquired", "task": "R12-cloister-truth-059", "inode": 150641620, "wait": 1524.6151903329883, "begin": 1797724530.615297, "pid": 224, "exclusive": true, "shlock": true, "method": "one kqueue waiter, PID hard link + fcntl.flock LOCK_EX, second fd verified", "handoff": {"previous_release_or_receipt": 1797722975.0014348, "ready": 1797723006.0100648, "cooldown": 30.99683976173401}}
+{"task": "R12-cloister-truth-059", "event": "released", "at": 1797724554.1408021}
+{"task": "R12-cloister-truth-076", "event": "released", "at": 1797726061.4126139}
+{"event": "acquired", "task": "R12-cloister-reference-sequence", "inode": 151307913, "wait": 1426.4722053331789, "begin": 1797727518.88247, "pid": 31386, "exclusive": true, "shlock": true, "method": "one kqueue waiter, PID hard link + fcntl.flock LOCK_EX, second fd verified", "handoff": {"previous_release_or_receipt": 1797726061.4126139, "ready": 1797726092.420486, "cooldown": 27.39900279045105}}
+{"task": "R12-cloister-reference-sequence", "event": "released", "at": 1797727753.204906}
+{"task": "R12-cloister-truth-076", "event": "released", "at": 1797727805.0158532}
+{"event": "acquired", "task": "R12-cloister-truth-076", "inode": 151751792, "wait": 687.8672405839898, "begin": 1797728523.891456, "pid": 87572, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797727805.0158532, "ready": 1797727836.0252988, "cooldown": 11.871544122695923}}
+{"task": "R12-cloister-truth-076", "event": "released", "at": 1797728547.6652858}
+{"event": "acquired", "task": "R12-port-default", "inode": 151758994, "wait": 534.9854294590186, "begin": 1797729143.4129632, "pid": 66758, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797728547.6652858, "ready": 1797728608.429315, "cooldown": 0.0}}
+{"task": "R12-port-default", "event": "released", "at": 1797729151.107309}
+{"event": "acquired", "task": "R12-port-physics", "inode": 151778439, "wait": 451.5031196249183, "begin": 1797729633.618509, "pid": 72306, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797729151.107309, "ready": 1797729182.116311, "cooldown": 27.266370058059692}}
+{"task": "R12-port-physics", "event": "released", "at": 1797729640.450148}

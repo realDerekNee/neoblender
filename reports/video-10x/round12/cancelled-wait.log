@@ -31,3 +31,49 @@ Traceback (most recent call last):
   File "<checkout>/reports/video-10x/round11/locknotify.py", line 22, in released
     q.control(None, 1, min(delay, 1.0))
 KeyboardInterrupt
+15:56:25 waiting R12-cloister-truth-076 224
+Traceback (most recent call last):
+  File "<checkout>/reports/video-10x/round12/resume12.py", line 184, in <module>
+    refs(sequence[:3])
+  File "<checkout>/reports/video-10x/round12/resume12.py", line 151, in refs
+    with measure(phase) as (fd, m):
+  File "<python>/contextlib.py", line 137, in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+  File "<checkout>/reports/video-10x/round12/single12.py", line 17, in measure
+    with patch.object(gpu_guard, "master", backend), master(name) as (fd, meter):
+  File "<python>/contextlib.py", line 137, in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+  File "<checkout>/reports/video-10x/round12/common12.py", line 42, in fair_master
+    with gpu_guard.master(task) as (fd, meter):
+  File "<python>/contextlib.py", line 137, in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+  File "<checkout>/reports/video-10x/round12/event12.py", line 42, in event_master
+    while True:
+
+KeyboardInterrupt
+16:49:44 waiting R12-cloister-truth-076 74142
+Traceback (most recent call last):
+  File "<checkout>/reports/video-10x/round12/resume12.py", line 184, in <module>
+    refs(sequence[:3])
+  File "<checkout>/reports/video-10x/round12/resume12.py", line 151, in refs
+    with measure(phase) as (fd, m):
+  File "<python>/contextlib.py", line 137, in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+  File "<checkout>/reports/video-10x/round12/single12.py", line 17, in measure
+    with patch.object(gpu_guard, "master", backend), master(name) as (fd, meter):
+  File "<python>/contextlib.py", line 137, in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+  File "<checkout>/reports/video-10x/round12/common12.py", line 42, in fair_master
+    with gpu_guard.master(task) as (fd, meter):
+  File "<python>/contextlib.py", line 137, in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+  File "<checkout>/reports/video-10x/round12/event12.py", line 43, in event_master
+    status = publish(os.fsencode(source), os.fsencode(target))
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+KeyboardInterrupt

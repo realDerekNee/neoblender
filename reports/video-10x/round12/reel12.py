@@ -35,7 +35,10 @@ scenes = {
 
 
 def info(k):
-    (row,) = table(p / f"{k}-result.csv")
+    name = p / f"{k}-result.csv"
+    if not name.exists():
+        name = p / f"{k}-partial-result.csv"
+    (row,) = table(name)
     return row
 
 
@@ -43,6 +46,7 @@ def caption(k, i, rate=1):
     n, title, _, _ = scenes[k]
     src = info(k)
     ok = src["accepted"] == "True"
+    outcome = "成片通过" if ok else ("参考未齐，未验收" if src["accepted"] == "ungraded" else "成片未过线")
     route = "回退逐帧" if src["route"] == "ordinary" else "有序合批 64 spp"
     out = Image.new("RGB", (1920, 1080), ink)
     c = ImageDraw.Draw(out)
@@ -51,7 +55,7 @@ def caption(k, i, rate=1):
     label(
         c,
         (915, 34),
-        route + "     ·     " + ("成片通过" if ok else "成片未过线"),
+        route + "     ·     " + outcome,
         24,
         white if ok else rose,
         bold=True,
@@ -218,7 +222,9 @@ def join(kind, expected):
 if __name__ == "__main__":
     for k in scenes:
         slot = p / (k + "-crop.json")
-        if (not slot.exists() or k in sys.argv[1:]) and (p / f"{k}-result.csv").exists():
+        if (not slot.exists() or k in sys.argv[1:]) and (
+            (p / f"{k}-result.csv").exists() or (p / f"{k}-partial-result.csv").exists()
+        ):
             slot.write_text(json.dumps(regular(k)) + "\n")
     if any(not (p / (k + "-crop.json")).exists() for k in scenes):
         sys.exit(0)
