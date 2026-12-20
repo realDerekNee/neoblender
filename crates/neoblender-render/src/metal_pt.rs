@@ -3812,8 +3812,9 @@ fn render_attempt(
             && diagnostic.is_none()
             && neoblender_ir::envvar::var("CORE_JOIN_CHECK").as_deref() == Ok("1");
         let overlap = join && neoblender_ir::envvar::var("CORE_OVERLAP").as_deref() == Ok("1");
+        let split_gap = overlap && neoblender_ir::envvar::var("CORE_DEADLINE").as_deref() == Ok("1");
         if overlap {
-            passes.overlap_encoding();
+            passes.overlap_encoding(split_gap);
         }
         let clock = serial_tiles && dbg && neoblender_ir::envvar::var("CORE_CLOCK").as_deref() == Ok("1");
         let bound = (join
@@ -4366,6 +4367,10 @@ fn render_attempt(
         // No idle credit crosses the trace boundary or reaches the next frame.
         passes.before_commit();
         if clock {
+            if split_gap {
+                let slack = passes.least_slack.map_or(0., |v| v.as_secs_f64() * 1e6);
+                eprintln!("nb: serial deadline min_slack_us={slack:.3} requested_ms=3");
+            }
             let idle_ms = passes.idle.as_secs_f64() * 1000.;
             eprintln!("nb: submit overlap={overlap} encode={encode_ms:.5} commit={commit_ms:.5} wait={wait_ms:.5} idle={idle_ms:.5}");
         }
