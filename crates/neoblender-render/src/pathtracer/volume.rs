@@ -24,7 +24,6 @@ pub(super) fn refine(dst: &mut [V], raw: &[V], b: &FogBox, spp: u32, width: usiz
     let base = (spp as f32 / 2048.).sqrt().min(0.5);
     let plume = !b.voxels.is_empty();
     let liquid = b.liquid.is_some();
-    let open_liquid = liquid && !counts.is_empty() && super::physics_unclamped();
     let gains: Vec<_> = (0..nx * ny)
         .into_par_iter()
         .map(|i| {
@@ -124,19 +123,7 @@ pub(super) fn refine(dst: &mut [V], raw: &[V], b: &FogBox, spp: u32, width: usiz
             // resampled interface the pixel mean carries the sparkle. Keep
             // its actual value, including dark gaps along a specular line.
             let n = counts.get(y * width + x).copied().map_or(spp, u32::from);
-            // Extra samples alone are not evidence for a raw residual.
-            // In the uncapped preset, reject a lone positive impulse even
-            // on a promoted pixel. Two pixels of support may be separated
-            // by a dark interstice. Only the confidence uses neighbours.
-            let isolated = open_liquid && n > spp && super::maxc(delta) > peak + 0.003 && {
-                let bright = super::maxc(raw[y * width + x]);
-                !((y.saturating_sub(2))..=(y + 2).min(height - 1)).any(|j| {
-                    (x.saturating_sub(2)..=(x + 2).min(width - 1)).any(|k| {
-                        (j != y || k != x) && super::maxc(raw[j * width + k]) >= 0.35 * bright
-                    })
-                })
-            };
-            let weight = if liquid && n > spp && !isolated {
+            let weight = if liquid && n > spp {
                 weight.max((n as f32 / 2048.).sqrt().min(1.))
             } else {
                 weight
@@ -343,11 +330,94 @@ fn flight_channels(tp: V, tr: V, albedo: V) -> V {
     }
 }
 
+/// Give rare bright reflected paths a chance to appear before estimating
+/// the scatter fraction. Keep the pilot independent of packet size.
+pub(crate) fn pilot_samples() -> u32 {
+    #[cfg(test)]
+    if let Some(v) = std::env::var("NB_GUIDE_STEP").ok().and_then(|x| x.parse::<u32>().ok()) {
+        assert!(v.is_power_of_two() && (4..=128).contains(&v));
+        return v;
+    }
+    16
+}
+
+/// Statistics used only for sampling the next primary volume flight.
+/// They do not modify the radiance of a completed path or the denoiser.
+#[derive(Default)]
+pub(super) struct PrimarySample {
+    pub prior: Option<V>,
+    pub tau: f32,
+    pub scatter: bool,
+    pub direct: V,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct PrimaryHistory {
+    scattered: V,
+    total: V,
+    depth: f32,
+    transmitted: u32,
+}
+
+impl PrimaryHistory {
+    pub fn prior(&self) -> V {
+        if super::maxc(self.total) <= 1e-12 {
+            return [-1.; 3];
+        }
+        let lost = if self.transmitted > 0 {
+            -(-self.depth / self.transmitted as f32).exp_m1()
+        } else {
+            1.
+        };
+        std::array::from_fn(|i| {
+            (self.scattered[i] / self.total[i].max(1e-12)).clamp(0., 1.) / lost.max(1e-6)
+        })
+    }
+
+    pub fn record(&mut self, sample: &PrimarySample, rgb: V) {
+        self.total = add(self.total, rgb);
+        if sample.scatter {
+            self.scattered = add(self.scattered, rgb);
+        } else {
+            self.scattered = add(self.scattered, sample.direct);
+            self.depth += sample.tau;
+            self.transmitted += 1;
+        }
+    }
+}
+
+// Keep path selection independent of the current draw. Filter only
+// probability statistics, never the film. The optical depth belongs to
+// the centre ray, not the adjoining medium on the far side of an edge.
+pub(super) fn primary_priors(history: &[PrimaryHistory], w: usize) -> Vec<V> {
+    use rayon::prelude::*;
+    // Gaussian, sigma 1.5 px. The normalizer cancels in the ratio.
+    let kernel: [f32; 6] = std::array::from_fn(|r| (-((r*r) as f32) / 4.5).exp());
+    let filter = |src: &[PrimaryHistory], index: usize, x: usize, n: usize, step: usize| {
+        let mut p = src[index];
+        p.total = [0.; 3];
+        p.scattered = [0.; 3];
+        for u in x.saturating_sub(5)..=(x + 5).min(n - 1) {
+            let item = &src[index - x * step + u * step];
+            let weight = kernel[u.abs_diff(x)];
+            p.scattered = add(p.scattered, scale(item.scattered, weight));
+            p.total = add(p.total, scale(item.total, weight));
+        }
+        p
+    };
+    let tmp: Vec<_> = (0..history.len()).into_par_iter().map(|i| filter(history, i, i % w, w, 1)).collect();
+    let h = history.len() / w;
+    (0..history.len()).into_par_iter().map(|i| filter(&tmp, i, i / w, h, w).prior()).collect()
+}
+
 // First sample scatter vs escape; on escape, remap only that variate. The
 // other one stays independent for eventual channel selection in a later span.
 // Charging transmission by the actual escape PDF matters under a subsequent
 // nonlinear indirect-light cap even if two proposals agree without the cap.
-fn flight_span(ext: V, scatter: V, len: f32, tp: V, weight: &mut V, select: f32, draw: &mut f32) -> Option<f32> {
+fn flight_span(
+    ext: V, scatter: V, len: f32, tp: V, weight: &mut V, select: f32, draw: &mut f32,
+    prior: Option<V>,
+) -> Option<f32> {
     let tr = scale(ext, -len).map(f32::exp);
     if super::maxc(scatter) <= 0. {
         *weight = super::mul(*weight, tr);
@@ -355,7 +425,22 @@ fn flight_span(ext: V, scatter: V, len: f32, tp: V, weight: &mut V, select: f32,
     }
     let albedo = std::array::from_fn(|i| scatter[i] / ext[i].max(1e-30));
     let channel = flight_channels(super::mul(tp, *weight), tr, albedo);
-    let mass = super::mul(channel, tr.map(|x| 1. - x));
+    let lost = tr.map(|x| 1. - x);
+    // A conditional exponential in each non-empty channel, and a separate
+    // atom at the surface. Changing that atom changes BOTH denominators.
+    let prob = if let Some(prior) = prior {
+        let max_loss = super::maxc(lost);
+        std::array::from_fn(|i| {
+            if lost[i] <= 0. {
+                return 0.;
+            }
+            let guided = if prior[0] < 0. { 0.5 } else { (prior[i] * max_loss).min(1.) };
+            0.25 * lost[i] + 0.75 * guided
+        })
+    } else {
+        lost
+    };
+    let mass = super::mul(channel, prob);
     let p = mass.iter().sum::<f32>().clamp(0., 1.);
     if *draw >= p || p <= 0. {
         let inv = 1. / (1. - p).max(1e-30);
@@ -376,6 +461,11 @@ fn flight_span(ext: V, scatter: V, len: f32, tp: V, weight: &mut V, select: f32,
     }
     let dt = (-(1. - (*draw / p) * (1. - tr[k])).max(1e-30).ln() / ext[k].max(1e-30)).min(len);
     let through = scale(ext, -dt).map(f32::exp);
+    let channel = if prior.is_some() {
+        std::array::from_fn(|i| mass[i] / lost[i].max(1e-30))
+    } else {
+        channel
+    };
     let density = dot(channel, super::mul(ext, through));
     *weight = super::mul(*weight, scale(super::mul(scatter, through), 1. / density.max(1e-30)));
     Some(dt)
@@ -396,6 +486,7 @@ fn liquid_flight(
     sigma: V,
     g: f32,
     u: [f32; 4],
+    mut primary: Option<&mut PrimarySample>,
     mass: &mut Option<f32>,
 ) -> (V, Option<(f32, V)>) {
     let (mut at, hi) = interval;
@@ -431,7 +522,11 @@ fn liquid_flight(
             } else {
                 (sigma, sigma, g)
             };
-            if let Some(dt) = flight_span(ext, scatter, stop - at, carry, &mut weight, u[0], &mut draw) {
+            let prior = primary.as_deref_mut().and_then(|p| {
+                p.tau += (stop - at) * super::maxc(ext);
+                p.prior
+            });
+            if let Some(dt) = flight_span(ext, scatter, stop - at, carry, &mut weight, u[0], &mut draw, prior) {
                 return (weight, Some((at + dt, direction(d, anisotropy, u))));
             }
         }
@@ -517,6 +612,7 @@ pub(super) fn transmit(b: Option<&FogBox>, sigma: V, o: V, d: V, end: f32) -> V 
 /// Sample an indirect continuation. The RGB mixture is normalized separately
 /// for a real scatter (density) and for a ray reaching the surface (mass).
 /// Smoke has piecewise-constant extinction in the same cells as transmit.
+#[cfg(test)]
 pub(super) fn flight(
     tp: V,
     b: Option<&FogBox>,
@@ -526,6 +622,21 @@ pub(super) fn flight(
     end: f32,
     g: f32,
     u: [f32; 4],
+    mass: &mut Option<f32>,
+) -> (V, Option<(f32, V)>) {
+    flight_with_primary(tp, b, sigma, o, d, end, g, u, None, mass)
+}
+
+pub(super) fn flight_with_primary(
+    tp: V,
+    b: Option<&FogBox>,
+    sigma: V,
+    o: V,
+    d: V,
+    end: f32,
+    g: f32,
+    u: [f32; 4],
+    primary: Option<&mut PrimarySample>,
     mass: &mut Option<f32>,
 ) -> (V, Option<(f32, V)>) {
     let (lo, hi) = match b {
@@ -539,7 +650,7 @@ pub(super) fn flight(
         None => (0., end),
     };
     if let Some(l) = b.and_then(|b| b.liquid.as_ref()) {
-        return liquid_flight(tp, l, o, d, (lo, hi), end, sigma, g, u, mass);
+        return liquid_flight(tp, l, o, d, (lo, hi), end, sigma, g, u, primary, mass);
     }
     let rate = sigma[((u[0] * 3.) as usize).min(2)];
     let target = if rate > 0. {
@@ -789,21 +900,6 @@ mod tests {
     }
 
     #[test]
-    fn uncapped_sampling_count_is_not_evidence_of_a_real_glint() {
-        let mut dst = vec![[0.5; 3]; 144];
-        let mut raw = dst.clone();
-        raw[65] = [1000.; 3];
-        let mut counts = vec![144; 144];
-        counts[65] = 1792;
-        refine(&mut dst, &raw, &bottle(), 144, 12, &counts);
-        if super::super::physics_unclamped() {
-            assert!(dst[65][0] < 0.6);
-        } else {
-            assert!(dst[65][0] > 900.);
-        }
-    }
-
-    #[test]
     fn liquid_isolated_outlier_needs_a_distinct_neighbour_at_film_edges() {
         // One 12x12 tile, identical local statistics. A lone sample on
         // an edge or corner must get the same bound as an interior one.
@@ -992,7 +1088,7 @@ mod tests {
         let mut u = 0.375;
         let mut w = [1.; 3];
         assert_eq!(
-            flight_span([0., 0.5, 1.], [0.; 3], 2., [1.; 3], &mut w, 0.4, &mut u),
+            flight_span([0., 0.5, 1.], [0.; 3], 2., [1.; 3], &mut w, 0.4, &mut u, None),
             None
         );
         assert_eq!(u, 0.375);
@@ -1127,4 +1223,60 @@ mod tests {
             assert!((moment / n as f32 - g).abs() < 0.0001, "g={g}");
         }
     }
+}
+
+#[test]
+fn guided_primary_preserves_each_channel_of_both_measures() {
+    // Two components of the same measure, including a transparent red
+    // channel. A biased survival weight can otherwise look like lost tint.
+    let ext: V = [0., 0.5, 2.];
+    let scatter: V = [0., 0.15, 1.8];
+    let distance = 1.3;
+    let tr = scale(ext, -distance).map(f32::exp);
+    for prior in [None, Some([-1.; 3]), Some([0.; 3]), Some([1., 0.12, 3.])] {
+        let mut sum = [[0f64; 3]; 2];
+        let mut hits = 0;
+        for j in 0..1024 {
+            for i in 0..512 {
+                let mut w = [1.; 3];
+                let mut draw = (j as f32 + 0.5) / 1024.;
+                let hit = flight_span(
+                    ext, scatter, distance, [1., 0.7, 1.5], &mut w, (i as f32 + 0.5) / 512., &mut draw, prior,
+                );
+                if let Some(t) = hit {
+                    assert!((0.0..=distance).contains(&t));
+                    hits += 1;
+                } else {
+                    assert!((0.0..1.0).contains(&draw));
+                }
+                for c in 0..3 {
+                    sum[usize::from(hit.is_some())][c] += w[c] as f64 / (512. * 1024.);
+                }
+            }
+        }
+        assert!(hits > 0 && hits < 512 * 1024);
+        for c in 0..3 {
+            let goal = scatter[c] / ext[c].max(1e-30) * (1. - tr[c]);
+            assert!((sum[0][c] - tr[c] as f64).abs() < 0.004, "{prior:?} {c} {sum:?}");
+            assert!((sum[1][c] - goal as f64).abs() < 0.004, "{prior:?} {c} {sum:?}");
+        }
+    }
+}
+
+#[test]
+fn primary_depth_is_local_and_unlit_history_is_neutral() {
+    let mut history = [PrimaryHistory::default(); 3];
+    assert_eq!(primary_priors(&history, 3), vec![[-1.; 3]; 3]);
+    for (i, h) in history.iter_mut().enumerate() {
+        let sample = PrimarySample {
+            direct: [0.25; 3],
+            tau: if i == 1 { 2.0f32.ln() } else { 20. },
+            ..Default::default()
+        };
+        h.record(&sample, [1.; 3]);
+    }
+    let p = primary_priors(&history, 3);
+    assert!((p[1][0] - 0.5).abs() < 1e-5);
+    assert!((p[0][0] - 0.25).abs() < 1e-5);
+    assert_eq!(primary_priors(&history, 1), p);
 }

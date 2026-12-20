@@ -306,13 +306,21 @@ pub struct PathTraceStats {
 // Cycles defaults (Blender 5.x)
 const MAX_DIFFUSE: u32 = 4;
 const MAX_GLOSSY: u32 = 8;
-fn glossy_limit() -> u32 {
-    if let Some(s) = source() { return s.glossy; }
-    if reciprocal_bsdf() {
-        MAX_GLOSSY
-    } else {
-        4
-    }
+// R6 binds the bounce budget to the BSDF. A saved Cycles scene can
+// request four glossy events while retaining the reciprocal model.
+// Temporary launcher control until the scene IR carries this setting.
+pub(crate) fn glossy_limit() -> u32 {
+    if let Some(s) = source() {return s.glossy;}
+    static LIMIT: OnceLock<u32> = OnceLock::new();
+    *LIMIT.get_or_init(|| {
+        if !reciprocal_bsdf() {
+            4
+        } else if !physics_reference() && neoblender_ir::envvar::var("VOLUME_GLOSSY_LIMIT").as_deref() == Ok("4") {
+            4
+        } else {
+            MAX_GLOSSY
+        }
+    })
 }
 #[cfg(target_os = "macos")]
 pub(crate) fn opaque_product_budget() -> u32 {
@@ -2970,6 +2978,7 @@ impl GlassBranch {
 struct GlassSplitSample {
     color: [[f32; 3]; 3],
     branch: GlassBranch,
+    primary: volume::PrimarySample,
 }
 
 /// Keep the ordinary estimator unchanged. The const-specialized non-diagnostic
@@ -3060,8 +3069,12 @@ mod infinity_test;
 #[cfg(test)]
 mod replay_test;
 mod volume;
+#[cfg(target_os = "macos")]
+pub(crate) use volume::pilot_samples as volume_pilot_samples;
 #[cfg(test)]
 mod volume_probe;
+#[cfg(test)]
+mod volume_branch;
 
 /// Evaluate equiangular sampling PDF on `[0, t_geo]` for a light centered at `lp`.
 #[inline]
@@ -4017,7 +4030,11 @@ fn trace_path<const SPLIT: bool>(
                 if volume::roulette_depth(prev_alpha, bounce, n_transp) && medium.is_some_and(|b| b.liquid.is_some()) {
                     interval_mass = Some(1.);
                 }
-                let (weight, scatter) = volume::flight(
+                let guide = bounce == 0 && split.primary.prior.is_some();
+                if guide {
+                    split.primary.direct = out.l;
+                }
+                let (weight, scatter) = volume::flight_with_primary(
                     tp,
                     medium,
                     sigma_t,
@@ -4026,8 +4043,12 @@ fn trace_path<const SPLIT: bool>(
                     t_geo,
                     ctx.fog_anisotropy,
                     s.next4(),
+                    guide.then_some(&mut split.primary),
                     &mut interval_mass,
                 );
+                if guide {
+                    split.primary.scatter = scatter.is_some();
+                }
                 if let Some((t, wo)) = scatter {
                     tp = mul(tp, weight);
                     if interval_mass.is_some() && !survive_surface(&mut tp, s, interval_mass) {
@@ -5455,47 +5476,70 @@ fn render_cpu_impl<const SPLIT: bool>(
         aperture,
         focus,
     };
+    let primary = ctx.volume_bounces > 0
+        && ctx.fog_box.as_ref().is_some_and(|b| b.liquid.is_some())
+        && !physics_unclamped() && spp >= 16;
     if let (Some(a), false) = (adaptive, SPLIT) {
         return render_cpu_adaptive(ctx, &cam, spp, seed, has_ideal_guide, a);
     }
-    color
-        .par_chunks_mut(wu)
-        .zip(albedo.par_chunks_mut(wu))
-        .zip(normal.par_chunks_mut(wu))
-        .enumerate()
-        .for_each(|(py, ((rc, ra), rn))| {
-            let mut split_row = split_rows.as_ref().map(|rows| rows[py].lock().unwrap());
-            for px in 0..wu {
-                let mut sc = [0.0f32; 3];
-                let mut sa = [0.0f32; 3];
-                let mut sn = [0.0f32; 3];
-                let mut stats = GlassSplitPixel::default();
-                for si in 0..spp {
-                    let (mut s, o, d) = cam.ray(x0 + px, y0 + py, seed, si);
-                    let mut path_split = GlassSplitSample::default();
-                    let r = trace_path::<SPLIT>(ctx, o, d, &mut s, &mut path_split, hdr);
-                    sc = add(sc, r.l);
-                    sa = add(sa, r.albedo);
-                    sn = add(sn, r.normal);
-                    if SPLIT {
-                        stats.add(&r, &path_split);
+    let step = volume::pilot_samples();
+    let stride = if primary { wu } else { 1 };
+    let mut history = vec![volume::PrimaryHistory::default(); h as usize * stride];
+    let mut prior = vec![];
+    let mut start = 0;
+    while start < spp {
+        let end = if !primary || start >= 128 { spp } else { (2 * start).max(step).min(spp) };
+        color
+            .par_chunks_mut(wu)
+            .zip(albedo.par_chunks_mut(wu))
+            .zip(normal.par_chunks_mut(wu))
+            .zip(history.par_chunks_mut(stride))
+            .enumerate()
+            .for_each(|(py, (((rc, ra), rn), history_row))| {
+                let mut split_row = split_rows.as_ref().map(|rows| rows[py].lock().unwrap());
+                for px in 0..wu {
+                    let mut sc = rc[px];
+                    let mut sa = ra[px];
+                    let mut sn = rn[px];
+                    let mut stats = split_row.as_ref().map_or_else(GlassSplitPixel::default, |row| row[px]);
+                    for si in start..end {
+                        let (mut s, o, d) = cam.ray(x0 + px, y0 + py, seed, si);
+                        let mut path_split = GlassSplitSample::default();
+                        if primary {
+                            path_split.primary.prior = Some(if start == 0 { [-1.; 3] } else { prior[py * wu + px] });
+                        }
+                        let r = trace_path::<SPLIT>(ctx, o, d, &mut s, &mut path_split, hdr);
+                        if primary && end < spp {
+                            history_row[px].record(&path_split.primary, r.l);
+                        }
+                        sc = add(sc, r.l);
+                        sa = add(sa, r.albedo);
+                        sn = add(sn, r.normal);
+                        if SPLIT {
+                            stats.add(&r, &path_split);
+                        }
+                    }
+                    if end == spp && has_ideal_guide {
+                        if let Some((ga, gn)) = cpu_ideal_guide(ctx, &cam, x0 + px, y0 + py, spp, spp as f32) {
+                            sa = ga;
+                            sn = gn;
+                        }
+                    }
+                    let inv_spp = if end == spp { inv_spp } else { 1. };
+                    rc[px] = scale(sc, inv_spp);
+                    ra[px] = scale(sa, inv_spp);
+                    rn[px] = scale(sn, inv_spp);
+                    if let Some(row) = split_row.as_mut() {
+                        if end == spp { stats.finish(spp); }
+                        row[px] = stats;
                     }
                 }
-                if has_ideal_guide {
-                    if let Some((ga, gn)) = cpu_ideal_guide(ctx, &cam, x0 + px, y0 + py, spp, spp as f32) {
-                        sa = ga;
-                        sn = gn;
-                    }
-                }
-                rc[px] = scale(sc, inv_spp);
-                ra[px] = scale(sa, inv_spp);
-                rn[px] = scale(sn, inv_spp);
-                if let Some(row) = split_row.as_mut() {
-                    stats.finish(spp);
-                    row[px] = stats;
-                }
-            }
-        });
+            });
+        if end < spp {
+            prior = volume::primary_priors(&history, wu);
+        }
+        start = end;
+    }
     if let (Some(rows), Some(prefix)) = (split_rows, split_path) {
         // Pixel-major, then branch-major (Other, Reflection, Transmission):
         // color RGB, E[luminance^2], conditional guide albedo RGB,

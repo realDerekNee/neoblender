@@ -1113,6 +1113,7 @@ struct WfCommonPsos {
     prep_step: Pso,
     resolve: Pso,
     resolve_refine: Pso,
+    flight: OnceLock<Result<[Pso; 2], String>>,
 }
 
 // Slots with 1..=8 entries have the same ordered local MIS distribution
@@ -1761,6 +1762,7 @@ impl Gpu {
                     prep_step: self.make_plain_pso("wf_prep_step")?,
                     resolve: self.make_plain_pso("wf_resolve")?,
                     resolve_refine: self.make_plain_pso("wf_resolve_refine")?,
+                    flight: OnceLock::new(),
                 })
             })
             .as_ref()
@@ -1911,6 +1913,7 @@ fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retai
         // R6 product shaders use the generic material layout by default.
         // Specialised uploads must also compile the corresponding variant.
         || layer_mean_enabled()
+        || crate::pathtracer::glossy_limit() != 8
         || PRECOMPILED_LIB.is_empty()
         || neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some()
         || neoblender_ir::envvar::var_os("CLAMP_VALUE").is_some()
@@ -1961,7 +1964,7 @@ fn init() -> Result<Gpu, String> {
         );
         let pinned = if crate::pathtracer::source().is_some() { String::new() } else { pinned };
         let mut src = format!(
-            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n#define NB_MATERIALS {}\n#define NB_CURVES {}\n#define NB_INLINE_OPAQUE {}\n{pinned}{SRC}",
+            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n#define NB_MATERIALS {}\n#define NB_CURVES {}\n#define NB_INLINE_OPAQUE {}\n#define NB_GLOSSY_LIMIT {}u\n#define NB_FLIGHT_PILOT {}u\n{pinned}{SRC}",
             u8::from(crate::pathtracer::physics_reference()),
             u8::from(crate::pathtracer::physics_unclamped()),
             u8::from(crate::pathtracer::reciprocal_bsdf()),
@@ -1971,6 +1974,8 @@ fn init() -> Result<Gpu, String> {
             u8::from(material_specialization()),
             u8::from(curve_specialization()),
             inline_opaque(),
+            crate::pathtracer::glossy_limit(),
+            crate::pathtracer::volume_pilot_samples(),
         );
         if let Some(profile) = crate::pathtracer::source() {
             src.insert_str(0, &profile.definitions());
@@ -5020,10 +5025,25 @@ fn render_attempt(
         {
             // Bit 9 of guide_mode is sharp_caustics, independent of this allocation.
             params.flight_guide = 1;
+            // Two accumulators per pixel. In capped mode cache the prior
+            // separately and share scratch with the separable pilot filter.
+            let slots = if crate::pathtracer::physics_unclamped() {
+                2 * npx + need_paths
+            } else {
+                3 * npx + need_paths.max(2 * npx)
+            };
             Some(
-                dev.newBufferWithLength_options((2 * npx + need_paths) * 16, MTLResourceOptions::StorageModePrivate)
+                dev.newBufferWithLength_options(slots * 16, MTLResourceOptions::StorageModePrivate)
                     .ok_or("volume guide allocation failed")?,
             )
+        } else {
+            None
+        };
+        let pilot = crate::pathtracer::volume_pilot_samples();
+        let update_flight = if !crate::pathtracer::physics_unclamped() && flight_history.is_some() {
+            Some(wfc.flight.get_or_init(|| Ok([
+                g.make_plain_pso("wf_flight_rows")?, g.make_plain_pso("wf_flight_columns")?,
+            ])).as_ref().map_err(|e| e.clone())?)
         } else {
             None
         };
@@ -5212,7 +5232,13 @@ fn render_attempt(
             } else {
                 batch
             };
-            params.sample_count = samples.min(next_stop(s0) - s0);
+            // A region may fit many film samples into one batch. Do not
+            // skip the refresh that would run at this sample in a still.
+            let mut until = next_stop(s0);
+            if update_flight.is_some() && s0 < 128 {
+                until = until.min((s0 + 1).next_power_of_two().max(pilot));
+            }
+            params.sample_count = samples.min(until - s0);
             // The guide is read-only after the pilot. Never read bins
             // still being updated by another lane in the same dispatch.
             if train && s0 < 32 {
@@ -5593,6 +5619,21 @@ fn render_attempt(
                     depth: 1,
                 },
             );
+            if (pilot..=128).contains(&s0) && s0.is_power_of_two() && s0 < spp {
+                if let Some(passes) = update_flight {
+                    for pass in passes {
+                        enc.setComputePipelineState(pass);
+                        unsafe {
+                            enc.setBytes_length_atIndex(params_ptr, params_len, 0);
+                            enc.setBuffer_offset_atIndex(flight_history.as_deref(), 0, 1);
+                        }
+                        enc.dispatchThreads_threadsPerThreadgroup(
+                            MTLSize { width: w as usize, height: h as usize, depth: 1 },
+                            MTLSize { width: 8, height: 8, depth: 1 },
+                        );
+                    }
+                }
+            }
             enc.endEncoding();
             let append_check = join && next_row == total_rows && adaptive.is_some() && check_now(pass_end);
             if append_check {
@@ -9433,8 +9474,7 @@ fn core_metal_focus_liquid_neighbors() {
         assert_eq!(expected(8), 12);
         assert_eq!(expected(0), 9);
         for i in [0, 1, 6, 7, 8, 9, 10, 15, 16] {
-            let n = if crate::pathtracer::physics_unclamped() { 0 } else { expected(i as i32) };
-            assert_eq!(check(i, true, false), n);
+            assert_eq!(check(i, true, false), expected(i as i32));
         }
         // On the second check only the two pixels on either side remain
         // active. The center alone cannot prolong its own sampling.
@@ -9473,21 +9513,6 @@ fn core_metal_focus_liquid_neighbors() {
         let color = buf_with(&g.dev, &c).unwrap();
         let (_, last) = crate::metal_still::run(true, 0, |r| mask.check(g, &params, &color, &a, &a, r)).unwrap();
         assert_eq!(last, 0);
-
-        // Two impulsive neighbours alone should not promote the centre.
-        // A second significant contribution on one of them should.
-        params.sample_start = 0;
-        params.sample_count = 144;
-        for supported in [false, true] {
-            let mask = AdaptiveGpu::new(g, 289, true).unwrap();
-            let mut film = [[0f32; 4]; 289];
-            film[8 * 17 + 5] = [432., 432., 432., 432. * 432.];
-            film[8 * 17 + 11] = [432., 432., 432., 432. * 432. / if supported { 2. } else { 1. }];
-            let rgb = buf_with(&g.dev, &film).unwrap();
-            crate::metal_still::run(true, 0, |r| mask.check(g, &params, &rgb, &a, &a, r)).unwrap();
-            let center = unsafe { *mask.active.contents().as_ptr().cast::<u32>().add(8 * 17 + 8) };
-            assert_eq!(center, u32::from(supported || !crate::pathtracer::physics_unclamped()));
-        }
     });
 }
 
