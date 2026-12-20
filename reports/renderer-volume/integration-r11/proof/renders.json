@@ -2926,5 +2926,800 @@
       ],
       "version": "714e8fbf29793a468155c279126f316bde762f01"
     }
+  },
+  "blindPhone": {
+    "base": {
+      "input": {
+        "scene": "phone",
+        "frame": 16,
+        "mode": "saved",
+        "w": 1920,
+        "h": 1080,
+        "spp": 256,
+        "scene_sha": "5ebccf6443cd192987a4244d05547c9ec7a54a61f4a6a1cb2b8321fdb63e4635",
+        "blend_sha": "4a69e9359551001977e92ad7d6703e13f904373a80df40dae30d9ebac48b3ddf",
+        "env": {
+          "NB_RENDER_CORE": 1,
+          "NB_WAVEFRONT": 1,
+          "NB_DENOISER": "quality",
+          "NB_CORE_DIFFUSE": 0,
+          "NB_DEBUG": 1,
+          "BENCH_REQUIRE_GPU": 1,
+          "BENCH_DEVICE": "gpu",
+          "DENOISE": 0,
+          "SEED": 0,
+          "NB_BENCH_CYCLES": "{\"sample_clamp_direct\":0.0,\"sample_clamp_indirect\":10.0,\"blur_glossy\":1.0,\"max_bounces\":12,\"diffuse_bounces\":4,\"glossy_bounces\":4,\"transmission_bounces\":12,\"volume_bounces\":0,\"transparent_max_bounces\":8,\"caustics_reflective\":true,\"caustics_refractive\":true,\"use_light_tree\":true}",
+          "NB_ADAPTIVE": "off"
+        },
+        "runs": 2
+      },
+      "binary": "0e118a90f26db2ba29b8b6739928c7ddcf1b2ab9b4816b787deb5e27efafc6c3",
+      "first_ms": 2489.5665,
+      "warm_ms": 2410.027542,
+      "trace_ms": 2386.941875,
+      "post_ms": 0.0,
+      "source_sha": "401f767fa99b6e6e1f11612347a0aadf9e0c9f64d43b08303b13048a8452c20b",
+      "denoiser": "none",
+      "eval_ms": 7.462917,
+      "active_first_last": [],
+      "version": "895895fee5191e88d6af7fd9be67a061c668112a"
+    },
+    "edge": {
+      "input": {
+        "scene": "phone",
+        "frame": 16,
+        "mode": "saved",
+        "w": 1920,
+        "h": 1080,
+        "spp": 256,
+        "scene_sha": "5ebccf6443cd192987a4244d05547c9ec7a54a61f4a6a1cb2b8321fdb63e4635",
+        "blend_sha": "4a69e9359551001977e92ad7d6703e13f904373a80df40dae30d9ebac48b3ddf",
+        "env": {
+          "NB_RENDER_CORE": 1,
+          "NB_WAVEFRONT": 1,
+          "NB_DENOISER": "quality",
+          "NB_CORE_DIFFUSE": 0,
+          "NB_DEBUG": 1,
+          "BENCH_REQUIRE_GPU": 1,
+          "BENCH_DEVICE": "gpu",
+          "DENOISE": 0,
+          "SEED": 0,
+          "NB_BENCH_CYCLES": "{\"sample_clamp_direct\":0.0,\"sample_clamp_indirect\":10.0,\"blur_glossy\":1.0,\"max_bounces\":12,\"diffuse_bounces\":4,\"glossy_bounces\":4,\"transmission_bounces\":12,\"volume_bounces\":0,\"transparent_max_bounces\":8,\"caustics_reflective\":true,\"caustics_refractive\":true,\"use_light_tree\":true}",
+          "NB_ADAPTIVE": "off"
+        },
+        "runs": 2
+      },
+      "binary": "d17396ea2309d50e71d14d7c0b12d7b0f3a2e98bb93d988926ca703ad56d35ae",
+      "first_ms": 2516.231875,
+      "warm_ms": 2400.4128339999997,
+      "trace_ms": 2380.357959,
+      "post_ms": 0.0,
+      "source_sha": "06d33c2f53448bf77a846fb736b896de1f1e506199a4cf9e9c3bbd0da4be91fc",
+      "denoiser": "none",
+      "eval_ms": 7.7812920000000005,
+      "active_first_last": [],
+      "version": "8bcefdbaff34bcbf323c5ba9482377bf829f663b"
+    },
+    "shaft": {
+      "input": {
+        "scene": "phone",
+        "frame": 16,
+        "mode": "saved",
+        "w": 1920,
+        "h": 1080,
+        "spp": 256,
+        "scene_sha": "5ebccf6443cd192987a4244d05547c9ec7a54a61f4a6a1cb2b8321fdb63e4635",
+        "blend_sha": "4a69e9359551001977e92ad7d6703e13f904373a80df40dae30d9ebac48b3ddf",
+        "env": {
+          "NB_RENDER_CORE": 1,
+          "NB_WAVEFRONT": 1,
+          "NB_DENOISER": "quality",
+          "NB_CORE_DIFFUSE": 0,
+          "NB_DEBUG": 1,
+          "BENCH_REQUIRE_GPU": 1,
+          "BENCH_DEVICE": "gpu",
+          "DENOISE": 0,
+          "SEED": 0,
+          "NB_BENCH_CYCLES": "{\"sample_clamp_direct\":0.0,\"sample_clamp_indirect\":10.0,\"blur_glossy\":1.0,\"max_bounces\":12,\"diffuse_bounces\":4,\"glossy_bounces\":4,\"transmission_bounces\":12,\"volume_bounces\":0,\"transparent_max_bounces\":8,\"caustics_reflective\":true,\"caustics_refractive\":true,\"use_light_tree\":true}",
+          "NB_ADAPTIVE": "off"
+        },
+        "runs": 2
+      },
+      "binary": "41f44d8abddb89123ff1a5691180bc77d15ba24a1e432ab57eb256671c30a91d",
+      "first_ms": 2636.892583,
+      "warm_ms": 2403.4642919999997,
+      "trace_ms": 2382.8210419999996,
+      "post_ms": 0.0,
+      "source_sha": "cc49f1e53ad59d6b1e2f11cab84c7e7a4ae0a96f1fc48ceaff5ae379dbb8a6bf",
+      "denoiser": "none",
+      "eval_ms": 7.643916,
+      "active_first_last": [],
+      "version": "714e8fbf29793a468155c279126f316bde762f01"
+    }
+  },
+  "blindAdaptive": {
+    "base": {
+      "input": {
+        "scene": "phone",
+        "frame": 16,
+        "mode": "check",
+        "w": 1920,
+        "h": 1080,
+        "spp": 256,
+        "scene_sha": "5ebccf6443cd192987a4244d05547c9ec7a54a61f4a6a1cb2b8321fdb63e4635",
+        "blend_sha": "4a69e9359551001977e92ad7d6703e13f904373a80df40dae30d9ebac48b3ddf",
+        "env": {
+          "NB_RENDER_CORE": 1,
+          "NB_WAVEFRONT": 1,
+          "NB_DENOISER": "quality",
+          "NB_CORE_DIFFUSE": 0,
+          "NB_DEBUG": 1,
+          "BENCH_REQUIRE_GPU": 1,
+          "BENCH_DEVICE": "gpu",
+          "DENOISE": 1,
+          "SEED": 0,
+          "NB_BENCH_CYCLES": "{\"sample_clamp_direct\":0.0,\"sample_clamp_indirect\":10.0,\"blur_glossy\":1.0,\"max_bounces\":12,\"diffuse_bounces\":4,\"glossy_bounces\":4,\"transmission_bounces\":12,\"volume_bounces\":0,\"transparent_max_bounces\":8,\"caustics_reflective\":true,\"caustics_refractive\":true,\"use_light_tree\":true}",
+          "NB_ADAPTIVE": 0.009999999776482582
+        },
+        "runs": 2
+      },
+      "binary": "0e118a90f26db2ba29b8b6739928c7ddcf1b2ab9b4816b787deb5e27efafc6c3",
+      "first_ms": 2303.953291,
+      "warm_ms": 1651.3892919999998,
+      "trace_ms": 1533.690792,
+      "post_ms": 98.76908300000001,
+      "source_sha": "dc17baed9ecded44e71aab11270d80a7a0f6af106375cd116763e40ebd9c4f33",
+      "denoiser": "oidn-quality-metal",
+      "eval_ms": 7.059832999999999,
+      "active_first_last": [
+        [
+          "80",
+          "50.6"
+        ],
+        [
+          "240",
+          "20.2"
+        ]
+      ],
+      "version": "895895fee5191e88d6af7fd9be67a061c668112a"
+    },
+    "edge": {
+      "input": {
+        "scene": "phone",
+        "frame": 16,
+        "mode": "check",
+        "w": 1920,
+        "h": 1080,
+        "spp": 256,
+        "scene_sha": "5ebccf6443cd192987a4244d05547c9ec7a54a61f4a6a1cb2b8321fdb63e4635",
+        "blend_sha": "4a69e9359551001977e92ad7d6703e13f904373a80df40dae30d9ebac48b3ddf",
+        "env": {
+          "NB_RENDER_CORE": 1,
+          "NB_WAVEFRONT": 1,
+          "NB_DENOISER": "quality",
+          "NB_CORE_DIFFUSE": 0,
+          "NB_DEBUG": 1,
+          "BENCH_REQUIRE_GPU": 1,
+          "BENCH_DEVICE": "gpu",
+          "DENOISE": 1,
+          "SEED": 0,
+          "NB_BENCH_CYCLES": "{\"sample_clamp_direct\":0.0,\"sample_clamp_indirect\":10.0,\"blur_glossy\":1.0,\"max_bounces\":12,\"diffuse_bounces\":4,\"glossy_bounces\":4,\"transmission_bounces\":12,\"volume_bounces\":0,\"transparent_max_bounces\":8,\"caustics_reflective\":true,\"caustics_refractive\":true,\"use_light_tree\":true}",
+          "NB_ADAPTIVE": 0.009999999776482582
+        },
+        "runs": 2
+      },
+      "binary": "d17396ea2309d50e71d14d7c0b12d7b0f3a2e98bb93d988926ca703ad56d35ae",
+      "first_ms": 2138.897083,
+      "warm_ms": 1657.138125,
+      "trace_ms": 1536.727375,
+      "post_ms": 100.47141699999999,
+      "source_sha": "177f68940d92bd19f47d5fe30d7e0653140e71be954cd86876c5c3e75e688697",
+      "denoiser": "oidn-quality-metal",
+      "eval_ms": 7.495208,
+      "active_first_last": [
+        [
+          "80",
+          "50.7"
+        ],
+        [
+          "240",
+          "20.2"
+        ]
+      ],
+      "version": "8bcefdbaff34bcbf323c5ba9482377bf829f663b"
+    },
+    "shaft": {
+      "input": {
+        "scene": "phone",
+        "frame": 16,
+        "mode": "check",
+        "w": 1920,
+        "h": 1080,
+        "spp": 256,
+        "scene_sha": "5ebccf6443cd192987a4244d05547c9ec7a54a61f4a6a1cb2b8321fdb63e4635",
+        "blend_sha": "4a69e9359551001977e92ad7d6703e13f904373a80df40dae30d9ebac48b3ddf",
+        "env": {
+          "NB_RENDER_CORE": 1,
+          "NB_WAVEFRONT": 1,
+          "NB_DENOISER": "quality",
+          "NB_CORE_DIFFUSE": 0,
+          "NB_DEBUG": 1,
+          "BENCH_REQUIRE_GPU": 1,
+          "BENCH_DEVICE": "gpu",
+          "DENOISE": 1,
+          "SEED": 0,
+          "NB_BENCH_CYCLES": "{\"sample_clamp_direct\":0.0,\"sample_clamp_indirect\":10.0,\"blur_glossy\":1.0,\"max_bounces\":12,\"diffuse_bounces\":4,\"glossy_bounces\":4,\"transmission_bounces\":12,\"volume_bounces\":0,\"transparent_max_bounces\":8,\"caustics_reflective\":true,\"caustics_refractive\":true,\"use_light_tree\":true}",
+          "NB_ADAPTIVE": 0.009999999776482582
+        },
+        "runs": 2
+      },
+      "binary": "41f44d8abddb89123ff1a5691180bc77d15ba24a1e432ab57eb256671c30a91d",
+      "first_ms": 2113.239042,
+      "warm_ms": 1709.968583,
+      "trace_ms": 1589.305167,
+      "post_ms": 101.22358299999999,
+      "source_sha": "084e35b3b0850bff25086c01a18193fbea9baea510911a59090fd6c0db3a2300",
+      "denoiser": "oidn-quality-metal",
+      "eval_ms": 7.783,
+      "active_first_last": [
+        [
+          "80",
+          "50.6"
+        ],
+        [
+          "240",
+          "20.2"
+        ]
+      ],
+      "version": "714e8fbf29793a468155c279126f316bde762f01"
+    }
+  },
+  "nativePhone": {
+    "base": {
+      "input": {
+        "scene": "phone_dark",
+        "frame": 0,
+        "mode": "saved",
+        "w": 1920,
+        "h": 1080,
+        "spp": 4096,
+        "scene_sha": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+        "blend_sha": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+        "env": {
+          "NB_RENDER_CORE": 1,
+          "NB_WAVEFRONT": 1,
+          "NB_DENOISER": "quality",
+          "NB_CORE_DIFFUSE": 0,
+          "NB_DEBUG": 1,
+          "BENCH_REQUIRE_GPU": 1,
+          "BENCH_DEVICE": "gpu",
+          "DENOISE": 1,
+          "SEED": 0,
+          "NB_BENCH_CYCLES": "{\"sample_clamp_direct\":0.0,\"sample_clamp_indirect\":10.0,\"blur_glossy\":1.0,\"max_bounces\":12,\"diffuse_bounces\":4,\"glossy_bounces\":4,\"transmission_bounces\":12,\"volume_bounces\":0,\"transparent_max_bounces\":8,\"caustics_reflective\":true,\"caustics_refractive\":true,\"use_light_tree\":true}",
+          "NB_ADAPTIVE": 0.009999999776482582
+        },
+        "runs": 2
+      },
+      "binary": "0e118a90f26db2ba29b8b6739928c7ddcf1b2ab9b4816b787deb5e27efafc6c3",
+      "first_ms": 4101.816042,
+      "warm_ms": 3614.4999159999998,
+      "trace_ms": 3486.4575000000004,
+      "post_ms": 99.084209,
+      "source_sha": "49529b14d24f749d4c8106b3e6cac9e35fafb2eda01cb8dc83f14271007c070f",
+      "denoiser": "oidn-quality-metal",
+      "eval_ms": 3.4361669999999997,
+      "active_first_last": [
+        [
+          "80",
+          "19.3"
+        ],
+        [
+          "4080",
+          "1.1"
+        ]
+      ],
+      "version": "895895fee5191e88d6af7fd9be67a061c668112a"
+    },
+    "edge": {
+      "input": {
+        "scene": "phone_dark",
+        "frame": 0,
+        "mode": "saved",
+        "w": 1920,
+        "h": 1080,
+        "spp": 4096,
+        "scene_sha": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+        "blend_sha": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+        "env": {
+          "NB_RENDER_CORE": 1,
+          "NB_WAVEFRONT": 1,
+          "NB_DENOISER": "quality",
+          "NB_CORE_DIFFUSE": 0,
+          "NB_DEBUG": 1,
+          "BENCH_REQUIRE_GPU": 1,
+          "BENCH_DEVICE": "gpu",
+          "DENOISE": 1,
+          "SEED": 0,
+          "NB_BENCH_CYCLES": "{\"sample_clamp_direct\":0.0,\"sample_clamp_indirect\":10.0,\"blur_glossy\":1.0,\"max_bounces\":12,\"diffuse_bounces\":4,\"glossy_bounces\":4,\"transmission_bounces\":12,\"volume_bounces\":0,\"transparent_max_bounces\":8,\"caustics_reflective\":true,\"caustics_refractive\":true,\"use_light_tree\":true}",
+          "NB_ADAPTIVE": 0.009999999776482582
+        },
+        "runs": 2
+      },
+      "binary": "d17396ea2309d50e71d14d7c0b12d7b0f3a2e98bb93d988926ca703ad56d35ae",
+      "first_ms": 4079.13825,
+      "warm_ms": 3617.659708,
+      "trace_ms": 3485.4457079999997,
+      "post_ms": 101.100584,
+      "source_sha": "05931ef07a16464d114a2d929627cdbb55803f49ea1ab32243188ee7d753fc26",
+      "denoiser": "oidn-quality-metal",
+      "eval_ms": 3.392958,
+      "active_first_last": [
+        [
+          "80",
+          "19.3"
+        ],
+        [
+          "4080",
+          "1.1"
+        ]
+      ],
+      "version": "8bcefdbaff34bcbf323c5ba9482377bf829f663b"
+    },
+    "shaft": {
+      "input": {
+        "scene": "phone_dark",
+        "frame": 0,
+        "mode": "saved",
+        "w": 1920,
+        "h": 1080,
+        "spp": 4096,
+        "scene_sha": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+        "blend_sha": "8ceca8507910e3b080c027571c59a33fd2511c165eb2f914d64c35d105637bdc",
+        "env": {
+          "NB_RENDER_CORE": 1,
+          "NB_WAVEFRONT": 1,
+          "NB_DENOISER": "quality",
+          "NB_CORE_DIFFUSE": 0,
+          "NB_DEBUG": 1,
+          "BENCH_REQUIRE_GPU": 1,
+          "BENCH_DEVICE": "gpu",
+          "DENOISE": 1,
+          "SEED": 0,
+          "NB_BENCH_CYCLES": "{\"sample_clamp_direct\":0.0,\"sample_clamp_indirect\":10.0,\"blur_glossy\":1.0,\"max_bounces\":12,\"diffuse_bounces\":4,\"glossy_bounces\":4,\"transmission_bounces\":12,\"volume_bounces\":0,\"transparent_max_bounces\":8,\"caustics_reflective\":true,\"caustics_refractive\":true,\"use_light_tree\":true}",
+          "NB_ADAPTIVE": 0.009999999776482582
+        },
+        "runs": 2
+      },
+      "binary": "41f44d8abddb89123ff1a5691180bc77d15ba24a1e432ab57eb256671c30a91d",
+      "first_ms": 4246.146959,
+      "warm_ms": 3597.8749580000003,
+      "trace_ms": 3467.33525,
+      "post_ms": 97.812708,
+      "source_sha": "2fac9cf93b12a4d41318f5eda683d1625fb59063059f80502345355d899f115e",
+      "denoiser": "oidn-quality-metal",
+      "eval_ms": 3.219125,
+      "active_first_last": [
+        [
+          "80",
+          "19.3"
+        ],
+        [
+          "4080",
+          "1.1"
+        ]
+      ],
+      "version": "714e8fbf29793a468155c279126f316bde762f01"
+    }
+  },
+  "nativePerfume": {
+    "base": {
+      "input": {
+        "scene": "perfume_glass",
+        "frame": 0,
+        "mode": "saved",
+        "w": 1920,
+        "h": 1080,
+        "spp": 4096,
+        "scene_sha": "fd0f7ccc52c2637bf834dae33becccbefa2a91626498b1242311ec08cc73cb6c",
+        "blend_sha": "d86ac79332ed7d5e20140cff4f6c65759f38652d07866ca91618e980af4a794c",
+        "env": {
+          "NB_RENDER_CORE": 1,
+          "NB_WAVEFRONT": 1,
+          "NB_DENOISER": "quality",
+          "NB_CORE_DIFFUSE": 0,
+          "NB_DEBUG": 1,
+          "BENCH_REQUIRE_GPU": 1,
+          "BENCH_DEVICE": "gpu",
+          "DENOISE": 1,
+          "SEED": 0,
+          "NB_BENCH_CYCLES": "{\"sample_clamp_direct\":0.0,\"sample_clamp_indirect\":10.0,\"blur_glossy\":1.0,\"max_bounces\":12,\"diffuse_bounces\":4,\"glossy_bounces\":4,\"transmission_bounces\":12,\"volume_bounces\":0,\"transparent_max_bounces\":8,\"caustics_reflective\":true,\"caustics_refractive\":true,\"use_light_tree\":true}",
+          "NB_ADAPTIVE": 0.009999999776482582
+        },
+        "runs": 2
+      },
+      "binary": "0e118a90f26db2ba29b8b6739928c7ddcf1b2ab9b4816b787deb5e27efafc6c3",
+      "first_ms": 10650.860292000001,
+      "warm_ms": 9946.940291,
+      "trace_ms": 9815.145958000001,
+      "post_ms": 101.568083,
+      "source_sha": "816bee36ce83462d8fe839c27f20e178241ee6efc5f1e6773c1978d6520b8724",
+      "denoiser": "oidn-quality-metal",
+      "eval_ms": 0.864084,
+      "active_first_last": [
+        [
+          "80",
+          "12.9"
+        ],
+        [
+          "4080",
+          "9.0"
+        ]
+      ],
+      "version": "895895fee5191e88d6af7fd9be67a061c668112a"
+    },
+    "edge": {
+      "input": {
+        "scene": "perfume_glass",
+        "frame": 0,
+        "mode": "saved",
+        "w": 1920,
+        "h": 1080,
+        "spp": 4096,
+        "scene_sha": "fd0f7ccc52c2637bf834dae33becccbefa2a91626498b1242311ec08cc73cb6c",
+        "blend_sha": "d86ac79332ed7d5e20140cff4f6c65759f38652d07866ca91618e980af4a794c",
+        "env": {
+          "NB_RENDER_CORE": 1,
+          "NB_WAVEFRONT": 1,
+          "NB_DENOISER": "quality",
+          "NB_CORE_DIFFUSE": 0,
+          "NB_DEBUG": 1,
+          "BENCH_REQUIRE_GPU": 1,
+          "BENCH_DEVICE": "gpu",
+          "DENOISE": 1,
+          "SEED": 0,
+          "NB_BENCH_CYCLES": "{\"sample_clamp_direct\":0.0,\"sample_clamp_indirect\":10.0,\"blur_glossy\":1.0,\"max_bounces\":12,\"diffuse_bounces\":4,\"glossy_bounces\":4,\"transmission_bounces\":12,\"volume_bounces\":0,\"transparent_max_bounces\":8,\"caustics_reflective\":true,\"caustics_refractive\":true,\"use_light_tree\":true}",
+          "NB_ADAPTIVE": 0.009999999776482582
+        },
+        "runs": 2
+      },
+      "binary": "d17396ea2309d50e71d14d7c0b12d7b0f3a2e98bb93d988926ca703ad56d35ae",
+      "first_ms": 10528.691083,
+      "warm_ms": 10104.602417,
+      "trace_ms": 9969.021792,
+      "post_ms": 102.488917,
+      "source_sha": "fc4efb620e9b099f007f0f8e0bc820ca62a5459b7205370a4a7bc8014825183d",
+      "denoiser": "oidn-quality-metal",
+      "eval_ms": 0.7935420000000001,
+      "active_first_last": [
+        [
+          "80",
+          "12.9"
+        ],
+        [
+          "4080",
+          "9.0"
+        ]
+      ],
+      "version": "8bcefdbaff34bcbf323c5ba9482377bf829f663b"
+    },
+    "shaft": {
+      "input": {
+        "scene": "perfume_glass",
+        "frame": 0,
+        "mode": "saved",
+        "w": 1920,
+        "h": 1080,
+        "spp": 4096,
+        "scene_sha": "fd0f7ccc52c2637bf834dae33becccbefa2a91626498b1242311ec08cc73cb6c",
+        "blend_sha": "d86ac79332ed7d5e20140cff4f6c65759f38652d07866ca91618e980af4a794c",
+        "env": {
+          "NB_RENDER_CORE": 1,
+          "NB_WAVEFRONT": 1,
+          "NB_DENOISER": "quality",
+          "NB_CORE_DIFFUSE": 0,
+          "NB_DEBUG": 1,
+          "BENCH_REQUIRE_GPU": 1,
+          "BENCH_DEVICE": "gpu",
+          "DENOISE": 1,
+          "SEED": 0,
+          "NB_BENCH_CYCLES": "{\"sample_clamp_direct\":0.0,\"sample_clamp_indirect\":10.0,\"blur_glossy\":1.0,\"max_bounces\":12,\"diffuse_bounces\":4,\"glossy_bounces\":4,\"transmission_bounces\":12,\"volume_bounces\":0,\"transparent_max_bounces\":8,\"caustics_reflective\":true,\"caustics_refractive\":true,\"use_light_tree\":true}",
+          "NB_ADAPTIVE": 0.009999999776482582
+        },
+        "runs": 2
+      },
+      "binary": "41f44d8abddb89123ff1a5691180bc77d15ba24a1e432ab57eb256671c30a91d",
+      "first_ms": 10405.83675,
+      "warm_ms": 9939.521125000001,
+      "trace_ms": 9806.887832999999,
+      "post_ms": 100.80775,
+      "source_sha": "4783c0488703ba8ab1ece1e82094ab873deb2b39436f843a581e3896d9aaafd7",
+      "denoiser": "oidn-quality-metal",
+      "eval_ms": 0.852625,
+      "active_first_last": [
+        [
+          "80",
+          "12.9"
+        ],
+        [
+          "4080",
+          "9.0"
+        ]
+      ],
+      "version": "714e8fbf29793a468155c279126f316bde762f01"
+    }
+  },
+  "nativeSpeaker": {
+    "base": {
+      "input": {
+        "scene": "speaker_light",
+        "frame": 0,
+        "mode": "saved",
+        "w": 1920,
+        "h": 1080,
+        "spp": 4096,
+        "scene_sha": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+        "blend_sha": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+        "env": {
+          "NB_RENDER_CORE": 1,
+          "NB_WAVEFRONT": 1,
+          "NB_DENOISER": "quality",
+          "NB_CORE_DIFFUSE": 0,
+          "NB_DEBUG": 1,
+          "BENCH_REQUIRE_GPU": 1,
+          "BENCH_DEVICE": "gpu",
+          "DENOISE": 1,
+          "SEED": 0,
+          "NB_BENCH_CYCLES": "{\"sample_clamp_direct\":0.0,\"sample_clamp_indirect\":10.0,\"blur_glossy\":1.0,\"max_bounces\":12,\"diffuse_bounces\":4,\"glossy_bounces\":4,\"transmission_bounces\":12,\"volume_bounces\":0,\"transparent_max_bounces\":8,\"caustics_reflective\":true,\"caustics_refractive\":true,\"use_light_tree\":true}",
+          "NB_ADAPTIVE": 0.009999999776482582
+        },
+        "runs": 2
+      },
+      "binary": "0e118a90f26db2ba29b8b6739928c7ddcf1b2ab9b4816b787deb5e27efafc6c3",
+      "first_ms": 13058.744,
+      "warm_ms": 12599.746041999999,
+      "trace_ms": 12475.967833,
+      "post_ms": 102.1615,
+      "source_sha": "4b2eb68bce6510b368a2ff45ece04dedfdc77bf1b69758481225e095f53d2157",
+      "denoiser": "oidn-quality-metal",
+      "eval_ms": 0.904041,
+      "active_first_last": [
+        [
+          "80",
+          "99.8"
+        ],
+        [
+          "4080",
+          "0.5"
+        ]
+      ],
+      "version": "895895fee5191e88d6af7fd9be67a061c668112a"
+    },
+    "edge": {
+      "input": {
+        "scene": "speaker_light",
+        "frame": 0,
+        "mode": "saved",
+        "w": 1920,
+        "h": 1080,
+        "spp": 4096,
+        "scene_sha": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+        "blend_sha": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+        "env": {
+          "NB_RENDER_CORE": 1,
+          "NB_WAVEFRONT": 1,
+          "NB_DENOISER": "quality",
+          "NB_CORE_DIFFUSE": 0,
+          "NB_DEBUG": 1,
+          "BENCH_REQUIRE_GPU": 1,
+          "BENCH_DEVICE": "gpu",
+          "DENOISE": 1,
+          "SEED": 0,
+          "NB_BENCH_CYCLES": "{\"sample_clamp_direct\":0.0,\"sample_clamp_indirect\":10.0,\"blur_glossy\":1.0,\"max_bounces\":12,\"diffuse_bounces\":4,\"glossy_bounces\":4,\"transmission_bounces\":12,\"volume_bounces\":0,\"transparent_max_bounces\":8,\"caustics_reflective\":true,\"caustics_refractive\":true,\"use_light_tree\":true}",
+          "NB_ADAPTIVE": 0.009999999776482582
+        },
+        "runs": 2
+      },
+      "binary": "d17396ea2309d50e71d14d7c0b12d7b0f3a2e98bb93d988926ca703ad56d35ae",
+      "first_ms": 13320.53275,
+      "warm_ms": 12652.572875,
+      "trace_ms": 12530.3705,
+      "post_ms": 99.831292,
+      "source_sha": "dd32c88489cae72f1e4aebec76ce0e1aceb0291236d159df6aa9c9faef0bec2c",
+      "denoiser": "oidn-quality-metal",
+      "eval_ms": 0.982,
+      "active_first_last": [
+        [
+          "80",
+          "99.8"
+        ],
+        [
+          "4080",
+          "0.5"
+        ]
+      ],
+      "version": "8bcefdbaff34bcbf323c5ba9482377bf829f663b"
+    },
+    "shaft": {
+      "input": {
+        "scene": "speaker_light",
+        "frame": 0,
+        "mode": "saved",
+        "w": 1920,
+        "h": 1080,
+        "spp": 4096,
+        "scene_sha": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+        "blend_sha": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+        "env": {
+          "NB_RENDER_CORE": 1,
+          "NB_WAVEFRONT": 1,
+          "NB_DENOISER": "quality",
+          "NB_CORE_DIFFUSE": 0,
+          "NB_DEBUG": 1,
+          "BENCH_REQUIRE_GPU": 1,
+          "BENCH_DEVICE": "gpu",
+          "DENOISE": 1,
+          "SEED": 0,
+          "NB_BENCH_CYCLES": "{\"sample_clamp_direct\":0.0,\"sample_clamp_indirect\":10.0,\"blur_glossy\":1.0,\"max_bounces\":12,\"diffuse_bounces\":4,\"glossy_bounces\":4,\"transmission_bounces\":12,\"volume_bounces\":0,\"transparent_max_bounces\":8,\"caustics_reflective\":true,\"caustics_refractive\":true,\"use_light_tree\":true}",
+          "NB_ADAPTIVE": 0.009999999776482582
+        },
+        "runs": 2
+      },
+      "binary": "41f44d8abddb89123ff1a5691180bc77d15ba24a1e432ab57eb256671c30a91d",
+      "first_ms": 13141.07075,
+      "warm_ms": 12625.313584000001,
+      "trace_ms": 12500.963416999999,
+      "post_ms": 101.560417,
+      "source_sha": "27afc30f67b6952489249b6678c8e546c0f70d120e5d209d815930cf877c7d8e",
+      "denoiser": "oidn-quality-metal",
+      "eval_ms": 1.0636249999999998,
+      "active_first_last": [
+        [
+          "80",
+          "99.8"
+        ],
+        [
+          "4080",
+          "0.5"
+        ]
+      ],
+      "version": "714e8fbf29793a468155c279126f316bde762f01"
+    }
+  },
+  "nativeWater": {
+    "base": {
+      "input": {
+        "scene": "water",
+        "frame": 0,
+        "mode": "saved",
+        "w": 1920,
+        "h": 1080,
+        "spp": 4096,
+        "scene_sha": "d41c1861d425a860588904be64c2747256f4ee46b4751dd406aee42300e94e12",
+        "blend_sha": "802b7017bbf352bd7f1a49ede15d3f0be48a0df999b4c88f5306990184288b3e",
+        "env": {
+          "NB_RENDER_CORE": 1,
+          "NB_WAVEFRONT": 1,
+          "NB_DENOISER": "quality",
+          "NB_CORE_DIFFUSE": 0,
+          "NB_DEBUG": 1,
+          "BENCH_REQUIRE_GPU": 1,
+          "BENCH_DEVICE": "gpu",
+          "DENOISE": 1,
+          "SEED": 0,
+          "NB_BENCH_CYCLES": "{\"sample_clamp_direct\":0.0,\"sample_clamp_indirect\":10.0,\"blur_glossy\":1.0,\"max_bounces\":12,\"diffuse_bounces\":4,\"glossy_bounces\":4,\"transmission_bounces\":12,\"volume_bounces\":0,\"transparent_max_bounces\":8,\"caustics_reflective\":true,\"caustics_refractive\":true,\"use_light_tree\":true}",
+          "NB_ADAPTIVE": 0.009999999776482582
+        },
+        "runs": 2
+      },
+      "binary": "0e118a90f26db2ba29b8b6739928c7ddcf1b2ab9b4816b787deb5e27efafc6c3",
+      "first_ms": 12468.610832999999,
+      "warm_ms": 11993.574541999998,
+      "trace_ms": 11882.435625,
+      "post_ms": 96.385,
+      "source_sha": "24b117b751690ef5db1d4de9c4b5d9e0755a6c3825e56ba4fda830d6d832a95b",
+      "denoiser": "oidn-quality-metal",
+      "eval_ms": 0.5664170000000001,
+      "active_first_last": [
+        [
+          "80",
+          "52.7"
+        ],
+        [
+          "4080",
+          "6.3"
+        ]
+      ],
+      "version": "895895fee5191e88d6af7fd9be67a061c668112a"
+    },
+    "edge": {
+      "input": {
+        "scene": "water",
+        "frame": 0,
+        "mode": "saved",
+        "w": 1920,
+        "h": 1080,
+        "spp": 4096,
+        "scene_sha": "d41c1861d425a860588904be64c2747256f4ee46b4751dd406aee42300e94e12",
+        "blend_sha": "802b7017bbf352bd7f1a49ede15d3f0be48a0df999b4c88f5306990184288b3e",
+        "env": {
+          "NB_RENDER_CORE": 1,
+          "NB_WAVEFRONT": 1,
+          "NB_DENOISER": "quality",
+          "NB_CORE_DIFFUSE": 0,
+          "NB_DEBUG": 1,
+          "BENCH_REQUIRE_GPU": 1,
+          "BENCH_DEVICE": "gpu",
+          "DENOISE": 1,
+          "SEED": 0,
+          "NB_BENCH_CYCLES": "{\"sample_clamp_direct\":0.0,\"sample_clamp_indirect\":10.0,\"blur_glossy\":1.0,\"max_bounces\":12,\"diffuse_bounces\":4,\"glossy_bounces\":4,\"transmission_bounces\":12,\"volume_bounces\":0,\"transparent_max_bounces\":8,\"caustics_reflective\":true,\"caustics_refractive\":true,\"use_light_tree\":true}",
+          "NB_ADAPTIVE": 0.009999999776482582
+        },
+        "runs": 2
+      },
+      "binary": "d17396ea2309d50e71d14d7c0b12d7b0f3a2e98bb93d988926ca703ad56d35ae",
+      "first_ms": 12629.838333,
+      "warm_ms": 11958.814084,
+      "trace_ms": 11847.543209,
+      "post_ms": 96.69800000000001,
+      "source_sha": "9a83c2c3950bb394d5e538f25756097923bc92c72aa9c98df49506b1966bcce1",
+      "denoiser": "oidn-quality-metal",
+      "eval_ms": 0.576042,
+      "active_first_last": [
+        [
+          "80",
+          "52.7"
+        ],
+        [
+          "4080",
+          "6.3"
+        ]
+      ],
+      "version": "8bcefdbaff34bcbf323c5ba9482377bf829f663b"
+    },
+    "shaft": {
+      "input": {
+        "scene": "water",
+        "frame": 0,
+        "mode": "saved",
+        "w": 1920,
+        "h": 1080,
+        "spp": 4096,
+        "scene_sha": "d41c1861d425a860588904be64c2747256f4ee46b4751dd406aee42300e94e12",
+        "blend_sha": "802b7017bbf352bd7f1a49ede15d3f0be48a0df999b4c88f5306990184288b3e",
+        "env": {
+          "NB_RENDER_CORE": 1,
+          "NB_WAVEFRONT": 1,
+          "NB_DENOISER": "quality",
+          "NB_CORE_DIFFUSE": 0,
+          "NB_DEBUG": 1,
+          "BENCH_REQUIRE_GPU": 1,
+          "BENCH_DEVICE": "gpu",
+          "DENOISE": 1,
+          "SEED": 0,
+          "NB_BENCH_CYCLES": "{\"sample_clamp_direct\":0.0,\"sample_clamp_indirect\":10.0,\"blur_glossy\":1.0,\"max_bounces\":12,\"diffuse_bounces\":4,\"glossy_bounces\":4,\"transmission_bounces\":12,\"volume_bounces\":0,\"transparent_max_bounces\":8,\"caustics_reflective\":true,\"caustics_refractive\":true,\"use_light_tree\":true}",
+          "NB_ADAPTIVE": 0.009999999776482582
+        },
+        "runs": 2
+      },
+      "binary": "41f44d8abddb89123ff1a5691180bc77d15ba24a1e432ab57eb256671c30a91d",
+      "first_ms": 12479.404083000001,
+      "warm_ms": 11946.633,
+      "trace_ms": 11835.297792000001,
+      "post_ms": 96.13458299999999,
+      "source_sha": "8ac8c747969bbfd2e1c65e6a609eeece8d601c89c302af78665ec11a1184025d",
+      "denoiser": "oidn-quality-metal",
+      "eval_ms": 0.60775,
+      "active_first_last": [
+        [
+          "80",
+          "52.7"
+        ],
+        [
+          "4080",
+          "6.3"
+        ]
+      ],
+      "version": "714e8fbf29793a468155c279126f316bde762f01"
+    }
   }
 }

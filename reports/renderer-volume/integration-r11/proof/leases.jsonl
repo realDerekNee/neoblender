@@ -161,3 +161,53 @@
 {"op": "child", "group": "monsterC", "key": "monster-shaft", "wall_s": 7.947627624962479, "rc": 0, "time": 1797804019.351167, "pid": 12920}
 {"op": "child", "group": "monsterC", "key": "monster-base", "wall_s": 8.001082583097741, "rc": 0, "time": 1797804027.355652, "pid": 12920}
 {"op": "release", "group": "monsterC", "elapsed_s": 23.93842125008814, "time": 1797804027.356145, "pid": 12920}
+{"op": "grant", "group": "native-ref-phone_dark", "wait_s": 0.10587596893310547, "time": 1797804257.493315, "pid": 19682}
+{"op": "child", "group": "native-ref-phone_dark", "key": "phone_dark-rna", "wall_s": 0.7542565420735627, "rc": 0, "time": 1797804258.250684, "pid": 19682}
+{"op": "child", "group": "native-ref-phone_dark", "key": "phone_dark-reference", "wall_s": 3.1854227920994163, "rc": 75, "time": 1797804261.439863, "pid": 19682}
+{"op": "grant", "group": "native-clean-phone_dark", "wait_s": 14.323845148086548, "time": 1797804287.197897, "pid": 20044}
+{"op": "child", "group": "native-clean-phone_dark", "key": "phone_dark-rna", "wall_s": 0.6498161249328405, "rc": 0, "time": 1797804287.8504472, "pid": 20044}
+{"op": "child", "group": "native-clean-phone_dark", "key": "phone_dark-reference", "wall_s": 7.751338332891464, "rc": 75, "time": 1797804295.604693, "pid": 20044}
+{"op": "grant", "group": "native-full-phone_dark", "wait_s": 334.45939087867737, "time": 1797804681.755136, "pid": 20846}
+{"op": "child", "group": "native-full-phone_dark", "key": "phone_dark-rna", "wall_s": 0.6960852087941021, "rc": 0, "time": 1797804682.4542952, "pid": 20846}
+{"op": "child", "group": "native-full-phone_dark", "key": "phone_dark-reference", "wall_s": 13.545574292074889, "rc": 0, "time": 1797804696.003617, "pid": 20846}
+{"op": "release", "group": "native-full-phone_dark", "elapsed_s": 14.248881167033687, "time": 1797804696.004042, "pid": 20846}
+{"op": "grant", "group": "nativePhone", "wait_s": 210.93123197555542, "time": 1797805124.47442, "pid": 29170}
+{"op": "child", "group": "nativePhone", "key": "phone_dark-shaft", "wall_s": 7.965301499934867, "rc": 0, "time": 1797805132.442382, "pid": 29170}
+{"op": "child", "group": "nativePhone", "key": "phone_dark-edge", "wall_s": 7.827480708016083, "rc": 0, "time": 1797805140.273348, "pid": 29170}
+{"op": "child", "group": "nativePhone", "key": "phone_dark-base", "wall_s": 7.840135958977044, "rc": 0, "time": 1797805148.117277, "pid": 29170}
+{"op": "release", "group": "nativePhone", "elapsed_s": 23.643319791881368, "time": 1797805148.1177971, "pid": 29170}
+{"op": "grant", "group": "blindPhone", "wait_s": 488.17514395713806, "time": 1797805449.465616, "pid": 29940}
+{"op": "child", "group": "blindPhone", "key": "phone-shaft", "wall_s": 5.16021875012666, "rc": 0, "time": 1797805454.6289248, "pid": 29940}
+{"op": "child", "group": "blindPhone", "key": "phone-edge", "wall_s": 5.034301209030673, "rc": 0, "time": 1797805459.666226, "pid": 29940}
+{"op": "child", "group": "blindPhone", "key": "phone-base", "wall_s": 5.018425917020068, "rc": 0, "time": 1797805464.688406, "pid": 29940}
+{"op": "release", "group": "blindPhone", "elapsed_s": 15.22322166711092, "time": 1797805464.688867, "pid": 29940}
+{"op": "grant", "group": "nativePerfume", "wait_s": 256.9878640174866, "time": 1797805685.219819, "pid": 35548}
+{"op": "child", "group": "nativePerfume", "key": "perfume_glass-rna", "wall_s": 0.6648399999830872, "rc": 0, "time": 1797805685.887944, "pid": 35548}
+{"op": "child", "group": "nativePerfume", "key": "perfume_glass-reference", "wall_s": 13.646303666057065, "rc": 0, "time": 1797805699.5374742, "pid": 35548}
+{"op": "child", "group": "nativePerfume", "key": "perfume_glass-base", "wall_s": 20.71367249987088, "rc": 0, "time": 1797805720.28848, "pid": 35548}
+{"op": "child", "group": "nativePerfume", "key": "perfume_glass-shaft", "wall_s": 20.457550917053595, "rc": 0, "time": 1797805740.749061, "pid": 35548}
+{"op": "child", "group": "nativePerfume", "key": "perfume_glass-edge", "wall_s": 20.74437095783651, "rc": 0, "time": 1797805761.497098, "pid": 35548}
+{"op": "release", "group": "nativePerfume", "elapsed_s": 76.27782970806584, "time": 1797805761.4978628, "pid": 35548}
+{"op": "grant", "group": "blindAdaptive", "wait_s": 459.690043926239, "time": 1797805932.022924, "pid": 29940}
+{"op": "child", "group": "blindAdaptive", "key": "phone-base", "wall_s": 4.074091667076573, "rc": 0, "time": 1797805936.099597, "pid": 29940}
+{"op": "child", "group": "blindAdaptive", "key": "phone-edge", "wall_s": 3.921574000036344, "rc": 0, "time": 1797805940.024791, "pid": 29940}
+{"op": "child", "group": "blindAdaptive", "key": "phone-shaft", "wall_s": 3.9501095418818295, "rc": 0, "time": 1797805943.9781451, "pid": 29940}
+{"op": "release", "group": "blindAdaptive", "elapsed_s": 11.955632917117327, "time": 1797805943.97858, "pid": 29940}
+{"op": "grant", "group": "nativeSpeaker", "wait_s": 245.28057408332825, "time": 1797806049.136692, "pid": 35548}
+{"op": "child", "group": "nativeSpeaker", "key": "speaker_light-rna", "wall_s": 0.6668728748336434, "rc": 0, "time": 1797806049.806981, "pid": 35548}
+{"op": "child", "group": "nativeSpeaker", "key": "speaker_light-reference", "wall_s": 19.749955999897793, "rc": 0, "time": 1797806069.560349, "pid": 35548}
+{"op": "child", "group": "nativeSpeaker", "key": "speaker_light-edge", "wall_s": 26.087262582965195, "rc": 0, "time": 1797806095.684505, "pid": 35548}
+{"op": "child", "group": "nativeSpeaker", "key": "speaker_light-base", "wall_s": 25.77012520795688, "rc": 0, "time": 1797806121.458117, "pid": 35548}
+{"op": "child", "group": "nativeSpeaker", "key": "speaker_light-shaft", "wall_s": 25.88277095812373, "rc": 0, "time": 1797806147.3446, "pid": 35548}
+{"op": "release", "group": "nativeSpeaker", "elapsed_s": 98.20856254105456, "time": 1797806147.3455958, "pid": 35548}
+{"op": "grant", "group": "region-plates", "wait_s": 391.44862484931946, "time": 1797806364.99296, "pid": 41919}
+{"op": "child", "group": "region-plates", "key": "review-1-200", "wall_s": 0.6177923330105841, "rc": 0, "time": 1797806365.647394, "pid": 41919}
+{"op": "child", "group": "region-plates", "key": "review-2-200", "wall_s": 0.5858585829846561, "rc": 0, "time": 1797806366.5204601, "pid": 41919}
+{"op": "release", "group": "region-plates", "elapsed_s": 1.7901968338992447, "time": 1797806366.783146, "pid": 41919}
+{"op": "grant", "group": "nativeWater", "wait_s": 380.8979630470276, "time": 1797806581.5730062, "pid": 35548}
+{"op": "child", "group": "nativeWater", "key": "water-rna", "wall_s": 0.6674055000767112, "rc": 0, "time": 1797806582.2435908, "pid": 35548}
+{"op": "child", "group": "nativeWater", "key": "water-reference", "wall_s": 20.993764583952725, "rc": 0, "time": 1797806603.241009, "pid": 35548}
+{"op": "child", "group": "nativeWater", "key": "water-edge", "wall_s": 24.708975750021636, "rc": 0, "time": 1797806627.9879522, "pid": 35548}
+{"op": "child", "group": "nativeWater", "key": "water-shaft", "wall_s": 24.54343229206279, "rc": 0, "time": 1797806652.534987, "pid": 35548}
+{"op": "child", "group": "nativeWater", "key": "water-base", "wall_s": 24.57940262486227, "rc": 0, "time": 1797806677.117633, "pid": 35548}
+{"op": "release", "group": "nativeWater", "elapsed_s": 95.54532262519933, "time": 1797806677.118654, "pid": 35548}
