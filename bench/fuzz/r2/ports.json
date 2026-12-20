@@ -1,0 +1,133 @@
+{
+  "01-mirror": {
+    "base": "90dd5dd1cb329dc25ccb1713502bbf6e622c8960",
+    "commit": "433f519a2bcde377bf4e501f04d43b22bddd328e",
+    "title": "Restore finite solar and point emitter hits with matched MIS",
+    "cases": [
+      "sun_mirror",
+      "point_mirror",
+      "near_point"
+    ],
+    "tests": [
+      "physics_sun_hit_pdf",
+      "physics_point_energy_and_hit_pdf"
+    ],
+    "recipe": "bench/physics/fuzz/01-mirror.json"
+  },
+  "02-emit": {
+    "base": "90dd5dd1cb329dc25ccb1713502bbf6e622c8960",
+    "commit": "3bc51af0dd39210e0111ab022cd2239b2abc436a",
+    "title": "Weight mesh emitters by stochastic alpha coverage exactly once",
+    "cases": [
+      "emit_mix"
+    ],
+    "tests": [
+      "mesh_emitter_uses_alpha_coverage_once"
+    ],
+    "recipe": "bench/physics/fuzz/02-emit.json"
+  },
+  "03-mist": {
+    "base": "90dd5dd1cb329dc25ccb1713502bbf6e622c8960",
+    "commit": "48ccf68ac24d195205299e2a103143f3a9e2ae36",
+    "title": "Keep infinitesimal nonzero extinction after scene unit conversion",
+    "cases": [
+      "mist_millimeters",
+      "mist_meters"
+    ],
+    "tests": [
+      "physics_mist_is_unit_independent"
+    ],
+    "recipe": "bench/physics/fuzz/03-mist.json"
+  },
+  "04-area": {
+    "base": "90dd5dd1cb329dc25ccb1713502bbf6e622c8960",
+    "commit": "2d30bd1a1590874eb1a9ecf720c13af35514a0e6",
+    "title": "Use area sampling and a matched hit density for tiny rectangles",
+    "cases": [
+      "subpixel",
+      "pin"
+    ],
+    "tests": [
+      "physics_rect_tiny_emitter_area_pdf"
+    ],
+    "recipe": "bench/physics/fuzz/04-area.json"
+  },
+  "05-sun": {
+    "base": "90dd5dd1cb329dc25ccb1713502bbf6e622c8960",
+    "commit": "ecab7f07d1acb29a6ef89e421ceb04122ad4da21",
+    "title": "Normalize finite suns by projected solid angle",
+    "cases": [
+      "wide_sun"
+    ],
+    "tests": [
+      "physics_sun_projected_energy"
+    ],
+    "recipe": "bench/physics/fuzz/05-sun.json"
+  },
+  "06-rotation": {
+    "base": "90dd5dd1cb329dc25ccb1713502bbf6e622c8960",
+    "commit": "5c58248050bc73d3a8a6eac994c2df9b25727051",
+    "title": "Rotate lighting directions without filtering the HDR map twice",
+    "cases": [
+      "stripe"
+    ],
+    "tests": [
+      "fractional_hdri_rotation_uses_one_filter_and_rotates_the_sampler"
+    ],
+    "recipe": "bench/physics/fuzz/06-rotation.json"
+  },
+  "07-poles": {
+    "base": "90dd5dd1cb329dc25ccb1713502bbf6e622c8960",
+    "commit": "0696f5d48b07c6afcca806a97063a12b263fa511",
+    "title": "Match pole filtering and texel solid angles in HDR importance sampling",
+    "cases": [
+      "polar"
+    ],
+    "tests": [
+      "hdri_poles_use_the_opposite_row_but_baked_sky_clamps",
+      "coarse_uniform_hdri_samples_solid_angle"
+    ],
+    "recipe": "bench/physics/fuzz/07-poles.json"
+  },
+  "08-macro": {
+    "base": "90dd5dd1cb329dc25ccb1713502bbf6e622c8960",
+    "commit": "6e20c3610c4a891d83eca618a246a234a57d6305",
+    "title": "Preserve focus distances below five centimetres",
+    "cases": [
+      "macro"
+    ],
+    "tests": [
+      "physics_lens_scale_is_invariant"
+    ],
+    "recipe": "bench/physics/fuzz/08-macro.json"
+  },
+  "09-tint": {
+    "base": "90dd5dd1cb329dc25ccb1713502bbf6e622c8960",
+    "commit": "48961dc7ce48d58753143e5ff039a102ef18c7ff",
+    "title": "Apply both interface encounters in additive multiscattering",
+    "cases": [
+      "alloy",
+      "alloy_white"
+    ],
+    "tests": [
+      "physics_additive_multiscatter_includes_two_encounters"
+    ],
+    "recipe": "bench/physics/fuzz/09-tint.json"
+  },
+  "10-rgbe": {
+    "base": "90dd5dd1cb329dc25ccb1713502bbf6e622c8960",
+    "commit": "176778754789a5eb3eeb1c4e303079388c933e89",
+    "title": "Decode RGBE without a half-step pedestal in zero channels",
+    "cases": [
+      "rgbe"
+    ],
+    "tests": [
+      "hdri_rgbe_keeps_black_channels_black"
+    ],
+    "recipe": "bench/physics/fuzz/10-rgbe.json"
+  },
+  "all": {
+    "base": "90dd5dd1cb329dc25ccb1713502bbf6e622c8960",
+    "commit": "9806be0168c681446b2a9fcc53b88e00d59c74ab"
+  }
+}
