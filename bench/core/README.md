@@ -641,9 +641,20 @@ for n in 88 90 93; do
     "$PY" bench/core/trace_budget_report.py "$OUT" "$n"
     "$PY" bench/core/trace_receipts.py "$OUT" "$n"
 done
+"$PY" bench/core/trace_frozen.py "$OUT" 93
+"$PY" bench/core/trace_frozen.py "$OUT" 90
 "$PY" bench/core/trace_confirm.py "$OUT"
 "$PY" bench/core/trace_closeup.py "$OUT" 88
 "$PY" bench/core/trace_closeup.py "$OUT"
 ```
 
 `NB_CORE_CHECK_EARLY=1` 配合显式的 `NB_ADAPTIVE_MIN=4` 或 `8` 增加检查点。分区降噪可显式设置 `NB_CORE_ROI=32` 或 `64`。64 档收紧保护边缘，仍需两边保留足够上下文。所有这些配置仅在启用新内核时使用。只有完整、不含透射的静帧可以再显式用 `NB_CORE_NEIGHBOR=1 NB_ADAPTIVE_MIN=1` 在首样本后通过邻点试查。该选项可能欠采样孤立的亚像素细节。透射场景可另用 `NB_CORE_GUIDE_HDR=1` 由真实光路提供辅助图。当首检为 4 时，`NB_CORE_GLASS_MIN=8` 为相机命中透射材质的水平投影范围及左右余量保留八个样本。只有对第 90 轮新种子也通过的主方案才会导出到 `profiles.json`。
+
+
+第 94 轮另做两线程 CPU 复核，取独立子目录中的 v94 副本加入首表面与玻璃分类。三颗种子和 512 spp CPU Cycles 裁片均沿用第 84 轮。128 上限原始图沿用第 84 轮 Cycles 自适应原始图，Neo 重算前将首次检查设为 16。命令如下，前两条只可用于新的原始图目录。
+
+```sh
+"$PY" bench/core/trace_raw_check.py "$OUT" render
+"$PY" bench/core/trace_raw_adapt.py "$OUT" 94
+"$PY" bench/core/trace_raw_check.py "$OUT" score
+```
