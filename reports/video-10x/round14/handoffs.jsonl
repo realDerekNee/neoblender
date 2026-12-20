@@ -36,3 +36,17 @@
 {"task": "R14-cone-64-F120", "event": "released", "at": 1797768827.1371799}
 {"event": "acquired", "task": "R14-cone-64-F180", "inode": 152601513, "wait": 1251.6844169159885, "begin": 1797770109.82235, "pid": 61349, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797768827.1371799, "ready": 1797768858.144037, "cooldown": 30.998924016952515}}
 {"task": "R14-cone-64-F180", "event": "released", "at": 1797770276.084061}
+{"event": "acquired", "task": "R14-cloister-64-F000", "inode": 152620269, "wait": 1019.8445030420553, "begin": 1797771326.922382, "pid": 61349, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797770276.084061, "ready": 1797770307.0839932, "cooldown": 30.762930870056152}}
+{"task": "R14-cloister-64-F000", "event": "released", "at": 1797771464.0698261}
+{"event": "acquired", "task": "R14-cloister-64-F020", "inode": 152650282, "wait": 1098.6160862499382, "begin": 1797772593.688184, "pid": 61349, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797771464.0698261, "ready": 1797771495.08034, "cooldown": 30.999073028564453}}
+{"task": "R14-cloister-64-F020", "event": "released", "at": 1797772761.781874}
+{"event": "acquired", "task": "R14-cloister-64-F060", "inode": 152672303, "wait": 1013.9229695000686, "begin": 1797773806.701014, "pid": 61349, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797772761.781874, "ready": 1797772792.7846699, "cooldown": 30.99843192100525}}
+{"task": "R14-cloister-64-F060", "event": "released", "at": 1797773973.569206}
+{"event": "acquired", "task": "R14-cloister-64-F100", "inode": 152689552, "wait": 1296.0119604580104, "begin": 1797775300.582506, "pid": 61349, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797773973.569206, "ready": 1797774004.5789208, "cooldown": 30.99886703491211}}
+{"task": "R14-cloister-64-F100", "event": "released", "at": 1797775473.9868789}
+{"event": "acquired", "task": "R14-cloister-64-F140", "inode": 152719134, "wait": 1236.7290190830827, "begin": 1797776741.7168362, "pid": 61349, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797775473.9868789, "ready": 1797775504.9967449, "cooldown": 30.998268842697144}}
+{"task": "R14-cloister-64-F140", "event": "released", "at": 1797776913.7644758}
+{"event": "acquired", "task": "R14-cloister-64-F180", "inode": 152744769, "wait": 1536.53664466599, "begin": 1797778481.298729, "pid": 61349, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797776913.7644758, "ready": 1797776944.7728698, "cooldown": 30.998745679855347}}
+{"task": "R14-cloister-64-F180", "event": "released", "at": 1797778652.062422}
+{"event": "acquired", "task": "R14-cloister-64-F220", "inode": 152769257, "wait": 1053.6837501670234, "begin": 1797779736.7435148, "pid": 61349, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797778652.062422, "ready": 1797778683.067086, "cooldown": 30.99880290031433}}
+{"task": "R14-cloister-64-F220", "event": "released", "at": 1797779821.759475}
