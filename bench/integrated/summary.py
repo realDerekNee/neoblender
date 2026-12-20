@@ -220,7 +220,17 @@ def reference_checks(base, rows):
             keys = [scene + r["recipe"].removeprefix("neo_")]
         for key in keys:
             x = energy.get(key)
-            if not x or x.get("NB_PHYSICS_REFERENCE") != "1":
+            if not x:
+                return None
+            if (base / "saved-controls.json").exists():
+                from hashlib import sha256
+                source = base / ("volume-controls.json" if scene == "volume" else "saved-controls.json")
+                if not source.exists() or not (base / "revision.txt").exists():
+                    return None
+                if (x.get("NB_PHYSICS_REFERENCE") != "0" or x.get("profile_sha256") != sha256(source.read_bytes()).hexdigest()
+                        or x.get("head") != (base / "revision.txt").read_text().strip()):
+                    return False
+            elif x.get("NB_PHYSICS_REFERENCE") != "1":
                 return None
             if not energy_passes(x):
                 return False

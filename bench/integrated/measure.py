@@ -23,8 +23,12 @@ def load(file):
 
 
 def result(p, ref):
+    from scene_profile import flag, from_file
     record = load(p)
-    if record["flags"] and record["flags"].get("NB_PHYSICS_REFERENCE") != 1:
+    if record["head"] != (folder / "revision.txt").read_text().strip():
+        raise ValueError("mixed revision")
+    if record["flags"] and (record["flags"].get("NB_PHYSICS_REFERENCE") != 0
+            or record["flags"].get("NB_SCENE_TRANSPORT") != flag(from_file(folder, record['row']['scene']))):
         raise ValueError(f"mixed physical modes in {p}")
     row = record["row"]
     assert row["device"].lower() == "metal" and row["warm_ms"] > 0
@@ -98,6 +102,8 @@ def product():
 
 def water():
     sys.path.insert(0, str(ROOT / "bench/caustics"))
+    import os
+    os.environ["INTEGRATED_WATER_REF"] = str(folder / "reference/water")
     from transport_score import load as pixels
     from transport_score import score
 
@@ -121,7 +127,7 @@ def water():
     ]
     data = []
     for path in sorted((folder / "stills").glob("water-*/result.json")):
-        r = result(path, REPORT / "caustics/reference/water/ref.png")
+        r = result(path, folder / "reference/water/ref.png")
         m = score(pixels(r["png"]))
         misses = [k for k in checks if (m[k] - float(target[k])) * (-1 if k.endswith("_p99") else 1) < 0]
         print(path.parent.name, r["warm_ms"], m["PSNR"], misses)
@@ -136,7 +142,8 @@ def production():
     sys.path.insert(0, str(ROOT / "bench/production"))
     import numpy as np
     from PIL import Image
-    from score import independent_mse, passes_gate, quality, require_audit_pair
+    from score import independent_mse, passes_gate, quality
+    from scene_profile import from_file, require_saved, require_parts
 
     data = []
     for s in ("classroom", "monster"):
@@ -154,7 +161,9 @@ def production():
         a, b = [
             np.asarray(Image.open(p / f"cycles_512r.{k}.png").convert("RGB"), np.float32) for k in ("a", "b")
         ]
-        require_audit_pair(meta, load(p / "cycles_32.json"))
+        saved = from_file(folder, s)
+        require_parts(saved, p, meta)
+        require_saved(saved, meta, load(p / "cycles_32.json"))
         cy = Image.open(p / "cycles_32.png")
         gate = quality(cy, ref)
         control = independent_mse(cy, a, b)
@@ -162,7 +171,7 @@ def production():
             r = load(path)
             if r["ref"] or len(r["ms"]) < 3:
                 continue
-            require_audit_pair(meta, r)
+            require_saved(saved, meta, r)
             assert r["seed"] not in meta["seeds"] and r["height"] == ref.height
             im = Image.open(path.with_suffix(".png"))
             q = quality(im, ref)

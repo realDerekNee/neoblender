@@ -45,6 +45,11 @@ c.denoising_use_gpu = True
 c.use_adaptive_sampling = False
 c.samples = int(sample)
 c.seed = 0
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from product_controls import receipt, check
+from scene_profile import from_file
+saved = from_file(root.parent, "film") if (root.parent / "saved-controls.json").exists() else None
+transport = check(receipt(scene, prefs), saved)
 dest = root / f"cycles{sample}{suffix}.mp4"
 temp = root / f"frame-{os.getpid()}.png"
 r.filepath = str(temp)
@@ -81,6 +86,8 @@ with subprocess.Popen(cmd, stdin=subprocess.PIPE) as proc:
         t = time.perf_counter()
         assert bpy.ops.render.render(write_still=True) == {"FINISHED"}
         frames.append(time.perf_counter() - t)
+        if check(receipt(scene, prefs), saved) != dict(transport, frame=i):
+            raise ValueError("animated transport mismatch")
         if i == 90:
             (root / f"cycles{sample}-090.png").write_bytes(temp.read_bytes())
         proc.stdin.write(temp.read_bytes())
@@ -95,6 +102,7 @@ data = {
     "times": frames,
     "seconds": wall,
     "render": sum(frames),
+    "transport": transport,
     "device": gpu,
     "blender": bpy.app.version_string,
     "spp": c.samples,

@@ -160,6 +160,8 @@ class QueueClient(unittest.TestCase):
         for scene, caps in (("phone_dark", [160, 256]), ("perfume_glass", [160, 512]),
                             ("speaker_light", [64])):
             with (patch.object(stills, "run") as render,
+                  patch.object(stills, "from_file", return_value={}),
+                  patch.object(stills, "flag", return_value="0,10,1,12,4,4,12,0,8"),
                   patch.object(stills, "prepare_reference") as create,
                   patch.object(stills, "reference", return_value=self.tmp / "common.png")):
                 stills.main("test", [scene])

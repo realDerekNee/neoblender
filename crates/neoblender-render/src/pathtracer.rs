@@ -34,6 +34,8 @@ use std::sync::OnceLock;
 
 pub(crate) mod coat;
 pub(crate) mod conductor;
+mod source_settings;
+pub(crate) use source_settings::source;
 
 // Read once per process, just like Metal pipeline specialization. Controls
 // deliberately stay separate so a clamp ablation keeps identical filtering.
@@ -89,6 +91,7 @@ fn r6_product_specialization_needs_an_explicit_unclamped_reciprocal_preset() {
 }
 
 pub(crate) fn filter_glossy() -> bool {
+    if let Some(s) = source() { return s.blur > 0.; }
     static OPT: OnceLock<bool> = OnceLock::new();
     *OPT.get_or_init(|| {
         !physics_reference()
@@ -97,6 +100,7 @@ pub(crate) fn filter_glossy() -> bool {
 }
 
 pub(crate) fn physics_unclamped() -> bool {
+    if let Some(s) = source() { return s.indirect == 0.; }
     static OPT: OnceLock<bool> = OnceLock::new();
     *OPT.get_or_init(|| {
         physics_reference()
@@ -266,6 +270,7 @@ pub struct PathTraceStats {
 const MAX_DIFFUSE: u32 = 4;
 const MAX_GLOSSY: u32 = 8;
 fn glossy_limit() -> u32 {
+    if let Some(s) = source() { return s.glossy; }
     if reciprocal_bsdf() {
         MAX_GLOSSY
     } else {
@@ -274,7 +279,7 @@ fn glossy_limit() -> u32 {
 }
 #[cfg(target_os = "macos")]
 pub(crate) fn opaque_product_budget() -> u32 {
-    MAX_DIFFUSE + glossy_limit()
+    source().map_or(MAX_DIFFUSE, |s| s.diffuse) + glossy_limit()
 }
 const MAX_TRANSMISSION: u32 = 12;
 const MAX_TRANSPARENT: u32 = 8;
@@ -625,7 +630,7 @@ fn shadow(
         t_max,
         skip,
         skip2,
-        MAX_TRANSPARENT.saturating_sub(transparent_bounces),
+        source().map_or(MAX_TRANSPARENT, |s| s.transparent).saturating_sub(transparent_bounces),
         |i, uv| {
             let t = &tris[i as usize];
             let m = &mats[t.mat_idx as usize];
@@ -2882,8 +2887,9 @@ fn add_clamped(l: &mut [f32; 3], c: [f32; 3], bounce_for_clamp: i32) {
     let mut c = c;
     if bounce_for_clamp > 0 && !physics_unclamped() {
         let s = c[0].abs() + c[1].abs() + c[2].abs();
-        if s > CLAMP_INDIRECT {
-            c = scale(c, CLAMP_INDIRECT / s);
+        let cap = source().map_or(CLAMP_INDIRECT, |profile| 3. * profile.indirect);
+        if s > cap {
+            c = scale(c, cap / s);
         }
     }
     *l = add(*l, c);
@@ -4069,7 +4075,7 @@ fn trace_path<const SPLIT: bool>(
                 }
                 prev_alpha = true;
                 n_transp += 1;
-                if n_transp > MAX_TRANSPARENT {
+                if n_transp > source().map_or(MAX_TRANSPARENT, |s| s.transparent) {
                     break;
                 }
                 if contact_flag > 1.5 {
@@ -4157,14 +4163,14 @@ fn trace_path<const SPLIT: bool>(
                 n_transp += 1;
             }
             skip = h.tri;
-            if bounce >= ctx.max_bounce || n_transp > MAX_TRANSPARENT {
+            if bounce >= ctx.max_bounce || n_transp > source().map_or(MAX_TRANSPARENT, |s| s.transparent) {
                 break;
             }
             continue;
         }
 
         // Filter glossy
-        let blur_pdf = FILTER_GLOSSY * min_ray_pdf;
+        let blur_pdf = source().map_or(FILTER_GLOSSY, |s| s.filter()) * min_ray_pdf;
         let blur = if filter_glossy() && !ctx.sharp_caustics && blur_pdf < 1.0 {
             (1.0 - blur_pdf).sqrt() * 0.5
         } else {
@@ -4376,7 +4382,7 @@ fn trace_path<const SPLIT: bool>(
         match label {
             Label::Diffuse => {
                 n_diff += 1;
-                if n_diff > MAX_DIFFUSE {
+                if n_diff > source().map_or(MAX_DIFFUSE, |s| s.diffuse) {
                     terminate_next = true;
                 }
             }
@@ -4390,7 +4396,7 @@ fn trace_path<const SPLIT: bool>(
             }
             Label::Transmit | Label::Refract | Label::StraightThrough => {
                 n_trans += 1;
-                if n_trans > MAX_TRANSMISSION {
+                if n_trans > source().map_or(MAX_TRANSMISSION, |s| s.transmission) {
                     terminate_next = true;
                 }
             }
@@ -4622,7 +4628,7 @@ fn prepare_still(
         obj_tex,
         env,
         lights,
-        max_bounce: opts.max_bounces.max(1),
+        max_bounce: source().map_or(opts.max_bounces.max(1), |s| s.max),
         delta_glass: neoblender_ir::envvar::var("CAUSTICS_DELTA").as_deref() == Ok("1"),
         stratify_glass: neoblender_ir::envvar::var("CAUSTICS_CHAIN").as_deref() == Ok("1"),
         sharp_caustics: neoblender_ir::envvar::var("CAUSTICS_SHARP").as_deref() == Ok("1"),
@@ -4650,7 +4656,7 @@ fn prepare_still(
             .raster_lighting
             .as_ref()
             .is_some_and(|r| r.direct_rough),
-        volume_bounces: scene.environment.volume_bounces.min(4),
+        volume_bounces: source().map_or(scene.environment.volume_bounces.min(4), |s| s.volume),
         fog_box: scene.environment.fog_box.clone(),
         fog_density: scene.environment.fog_density.max(0.0),
         fog_color: scene.environment.fog_color,
@@ -5006,7 +5012,7 @@ impl Progressive {
             obj_tex,
             env,
             lights,
-            max_bounce: max_bounces.max(1),
+            max_bounce: source().map_or(max_bounces.max(1), |s| s.max),
             delta_glass: false,
             stratify_glass: false,
             sharp_caustics: false,
@@ -5034,7 +5040,7 @@ impl Progressive {
                 .raster_lighting
                 .as_ref()
                 .is_some_and(|r| r.direct_rough),
-            volume_bounces: scene.environment.volume_bounces.min(4),
+            volume_bounces: source().map_or(scene.environment.volume_bounces.min(4), |s| s.volume),
             fog_box: scene.environment.fog_box.clone(),
             fog_density: scene.environment.fog_density.max(0.0),
             fog_color: scene.environment.fog_color,
@@ -6914,7 +6920,7 @@ impl AnimSequenceRenderer {
                     .raster_lighting
                     .as_ref()
                     .is_some_and(|r| r.direct_rough),
-                volume_bounces: scene.environment.volume_bounces.min(4),
+                volume_bounces: source().map_or(scene.environment.volume_bounces.min(4), |s| s.volume),
                 fog_box: scene.environment.fog_box.clone(),
                 fog_density: scene.environment.fog_density.max(0.0),
                 fog_color: scene.environment.fog_color,
@@ -7629,7 +7635,7 @@ fn anim_ctx<'a>(scene: &Scene, inc: &crate::bvh::IncrementalSceneTris, h: u32) -
             .raster_lighting
             .as_ref()
             .is_some_and(|r| r.direct_rough),
-        volume_bounces: scene.environment.volume_bounces.min(4),
+        volume_bounces: source().map_or(scene.environment.volume_bounces.min(4), |s| s.volume),
         fog_box: scene.environment.fog_box.clone(),
         fog_density: scene.environment.fog_density.max(0.0),
         fog_color: scene.environment.fog_color,

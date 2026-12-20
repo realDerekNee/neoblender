@@ -1867,7 +1867,8 @@ fn system_default_device() -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
 
 #[allow(clippy::const_is_empty)] // Build script emits an empty sentinel when the Metal CLI is unavailable.
 fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retained<ProtocolObject<dyn MTLLibrary>>> {
-    if crate::pathtracer::physics_reference() || !crate::pathtracer::reciprocal_bsdf()
+    if crate::pathtracer::source().is_some() || material_specialization() || curve_specialization()
+        || crate::pathtracer::physics_reference() || !crate::pathtracer::reciprocal_bsdf()
         || crate::pathtracer::filter_glossy() || !crate::pathtracer::physics_unclamped()
         // R6 product shaders use the generic material layout by default.
         // Specialised uploads must also compile the corresponding variant.
@@ -1920,6 +1921,9 @@ fn init() -> Result<Gpu, String> {
             u8::from(material_specialization()),
             u8::from(curve_specialization()),
         );
+        if let Some(profile) = crate::pathtracer::source() {
+            src.insert_str(0, &profile.definitions());
+        }
         if path_log.is_some() {
             src.insert_str(0, "#define NB_PATH_LOG 1\n");
         }

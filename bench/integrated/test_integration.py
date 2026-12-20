@@ -36,6 +36,7 @@ class Integration(unittest.TestCase):
         self.assertIn("params.flight_guide = 1;", host)
         self.assertNotIn("guide_mode |= 0x200;", host)
         self.assertIn("flight_guide", metal.split("struct Params {", 1)[1].split("};", 1)[0])
+        self.assertIn("uint4 transparency", metal.split("struct Params {", 1)[1].split("};", 1)[0])
 
     def test_distinct_repair_and_caustic_bits(self):
         self.assertIn("0x1_1000", host)
@@ -63,10 +64,11 @@ class Integration(unittest.TestCase):
             "packed_refine",
             "replay_offset",
             "flight_guide",
+            "transparency",
         ]
         offsets = [params.index(key) for key in order]
         self.assertEqual(offsets, sorted(offsets))
-        self.assertIn("size_of::<Params>() == 624", host)
+        self.assertIn("size_of::<Params>() == 640", host)
 
 
 class Totals(unittest.TestCase):

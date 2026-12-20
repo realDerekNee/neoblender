@@ -38,6 +38,10 @@ fn load(out: &Path, spec: &Value) -> Scene {
     scene.cameras = vec![cam];
     scene.lights = serde_json::from_value(spec["lights"].clone()).unwrap();
     let env = &spec["environment"];
+    if let Some(volume) = spec["limits"]["volume_bounces"].as_u64() {
+        assert!(volume <= 4, "volume limit would be truncated");
+        scene.environment.volume_bounces = volume as u32;
+    }
     scene.environment.preset = EnvPreset::Solid;
     scene.environment.bg_color = serde_json::from_value(env["bg_color"].clone()).unwrap();
     scene.environment.strength = env["strength"].as_f64().unwrap() as f32;
@@ -210,6 +214,10 @@ fn main() {
     }
     let start = Instant::now();
     let scene = load(out, &spec);
+    let path_limits = json!([
+        spec["bounces"], spec["limits"]["bounces"][1], spec["limits"]["bounces"][0],
+        spec["limits"]["bounces"][2], scene.environment.volume_bounces, spec["limits"]["transparent_bounces"]
+    ]);
     let frame = EvaluatedFrame::default();
     let opts = PathTraceOptions {
         width: spec["width"].as_u64().unwrap() as u32,
@@ -664,7 +672,7 @@ fn main() {
             }
             println!(
                 "RESULT {}",
-                json!({"applied_profile":profile,"source_controls":original,"controls":effective,"transport_depth":depth,"launch_to_png_ms":launch_to_png_ms,"seeds":seeds,"load_ms":load_ms,"ms":ms,"trace_ms":trace,"denoise_ms":den,"device":st.device,
+                json!({"applied_profile":profile,"source_controls":original,"controls":effective,"transport_depth":depth,"path_limits":path_limits,"launch_to_png_ms":launch_to_png_ms,"seeds":seeds,"load_ms":load_ms,"ms":ms,"trace_ms":trace,"denoise_ms":den,"device":st.device,
                      "denoiser":st.denoiser,"width":width,"height":height,"film_width":opts.width,"film_height":opts.height,"exposure":opts.exposure,"agx_exact":neoblender_render::tonemap::agx_is_exact()})
             );
         }

@@ -11,9 +11,15 @@ using namespace raytracing;
 #define TAU_F 6.28318530717958647692f
 #define INV_PI_F 0.31830988618379067154f
 
+#ifdef NB_SCENE_GLOSSY
+constant uint MAX_DIFFUSE = NB_SCENE_DIFFUSE;
+constant uint MAX_TRANSMISSION = NB_SCENE_TRANS;
+constant uint MAX_TRANSPARENT = NB_SCENE_TRANSPARENT;
+#else
 constant uint MAX_DIFFUSE = 4;
 constant uint MAX_TRANSMISSION = 12;
 constant uint MAX_TRANSPARENT = 8;
+#endif
 #ifndef NB_REF
 #define NB_REF 0
 #endif
@@ -38,9 +44,15 @@ constant uint MAX_TRANSPARENT = 8;
 #ifndef NB_BLUR
 #define NB_BLUR 0
 #endif
+#ifdef NB_SCENE_GLOSSY
+constant uint MAX_GLOSSY = NB_SCENE_GLOSSY;
+constant float CLAMP_INDIRECT = NB_SCENE_CLAMP;
+constant float FILTER_GLOSSY = NB_SCENE_FILTER;
+#else
 constant uint MAX_GLOSSY = NB_RECIPROCAL ? 8u : 4u;
 constant float CLAMP_INDIRECT = 30.0f;
 constant float FILTER_GLOSSY = 1.0f;
+#endif
 constant float COAT_IOR = 1.5f;
 constant float WEIGHT_CUTOFF = 1e-5f;
 constant uint TAB_RES = 16;
@@ -7660,7 +7672,7 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
             diff++;
             continue;
         }
-        float blur=NB_BLUR && !sharp_caustics(P) && min_pdf<1.f ? .5f*sqrt(1.f-min_pdf):0.f;
+        float blur=NB_BLUR && !sharp_caustics(P) && FILTER_GLOSSY*min_pdf<1.f ? .5f*sqrt(1.f-FILTER_GLOSSY*min_pdf):0.f;
         bool metal=m.p1.x==1.f;
         float a0=m.base.w*m.base.w;
         float alpha=max(blur,a0);

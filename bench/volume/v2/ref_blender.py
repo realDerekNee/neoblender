@@ -38,6 +38,21 @@ if r6:
     c.blur_glossy = 0
     c.glossy_bounces = 8
     assert (c.sample_clamp_indirect, c.blur_glossy, c.glossy_bounces) == (0, 0, 8)
+if os.getenv("NB_VOLUME_PROFILE") == "scene":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'integrated'))
+    from scene_profile import CONTROLS, LIMITS, flag
+    def profile():
+        return {k:getattr(c,k) for k in CONTROLS+LIMITS+("caustics_reflective","caustics_refractive",
+                                                        "min_light_bounces","min_transparent_bounces")}
+    actual = profile()
+    path = Path(os.environ["INTEGRATED_VOLUME_SETTINGS"])
+    if path.exists():
+        assert json.loads(path.read_text())["volume"] == actual
+    else:
+        path.write_text(json.dumps(dict(volume=actual),indent=2))
+    print("VOLUME_PROFILE", flag(actual))
+    if os.getenv("INTEGRATED_CAPTURE_ONLY") == "1":
+        raise SystemExit(0)
 c.use_adaptive_sampling = False
 c.use_denoising = False
 assert c.volume_bounces == data["environment"].get("volume_bounces", 0)
@@ -110,4 +125,7 @@ if done == total or done in (1, total // 2):
     result.save_render(str(dst / f"reference-{samples*done}.png"), scene=sc)
     if done == total:
         np.save(dst / "mean.npy", buf[:, :, :3])
+if os.getenv("NB_VOLUME_PROFILE") == "scene":
+    assert actual == profile() and c.device == "GPU"
+    stats["transport"] = actual
 print("V2JSON " + json.dumps(stats), flush=True)

@@ -8,6 +8,7 @@ import sys
 import time
 from pathlib import Path
 
+from scene_profile import flag, from_file, require_effective
 from locked import REPORT, ROOT, WORK, locked
 
 BLENDER = "/Applications/Blender.app/Contents/MacOS/Blender"
@@ -16,7 +17,7 @@ BASE = REPORT / "round1/eq5"
 BIN = ROOT / "target/intbin/gpu_bench"
 SEEDS = [365, 2027, 7919]
 FLAGS = {
-    "NB_PHYSICS_REFERENCE": 1,
+    "NB_PHYSICS_REFERENCE": 0,
     "NB_WAVEFRONT": 1,
     "NB_RENDER_CORE": 1,
     "NB_DENOISER": "quality",
@@ -41,7 +42,7 @@ CORE = {
     "NB_ADAPTIVE": 0.01,
 }
 WATER = {
-    "NB_CAUSTICS_SHARP": 1,
+    "NB_CAUSTICS_SHARP": 0,
     "NB_CAUSTICS_ADAPT": 2,
     "NB_CAUSTICS_ADJOINT": 1,
     "NB_CAUSTICS_TRANSPORT": "cascade",
@@ -73,7 +74,7 @@ def reference(dest, name, timed=None):
             or r["chunks"] != 16 or len(set(r["chunk_means"])) != 16
             or meta["args"]["chunk"] != 512 or len(meta["chunks"]) != 16):
         raise ValueError(f"stale or invalid reference {name}")
-    controls = check(r["transport"])
+    controls = check(r["transport"], from_file(dest.parent, name))
     if timed is not None and (controls != timed["transport"] or timed["blender"] != r["blender"]
                               or timed["gpus"] != controls["metal"]):
         raise ValueError(f"control/reference mismatch for {name}")
@@ -142,8 +143,10 @@ def run(folder, cmd, flags, prefix, scene, input_file, ref_file):
         raise ValueError(r)
     if not prefix:
         assert r["scene"] == scene and r["denoiser"] == "oidn-quality-metal"
-        if scene == "water":
-            assert "caustic-eye: fused" in job.stderr
+        require_effective(job.stderr, from_file(folder.parent.parent, scene))
+    elif scene == "water":
+        from product_controls import check
+        check(r["transport"], from_file(folder.parent.parent, scene))
     elif scene != "water":
         assert r["gpus"] and r["scene"] == scene
         reference(folder.parent, scene, r)
@@ -161,9 +164,10 @@ def neo(dest, name, seed, tag="core", cap=160, extra=None):
     w, h = (640, 360) if water else (1280, 720)
     src = ROOT / "bench/caustics/water.nb" if water else REPORT / f"round1/scenes/{name}.nb"
     folder = dest / f"{name}-{tag}-{seed}"
-    ref = REPORT / "caustics/reference/water/ref.png" if water else reference(dest, name)
+    ref = dest.parent / "reference/water/ref.png" if water else reference(dest, name)
     flags = dict(FLAGS, **(WATER if water else CORE), SEED=seed)
     flags.update(extra or {})
+    flags["NB_SCENE_TRANSPORT"] = flag(from_file(dest.parent, name))
     run(
         folder,
         [BIN, "still", src, str(w), str(h), str(cap), "3" if water else "4", folder],
@@ -285,12 +289,13 @@ def main(dest, modes):
                 folder,
                 "raw",
                 "8192",
+                "scene",
             ],
             {},
             "ROW ",
             "water",
             src,
-            REPORT / "caustics/reference/water/ref.png",
+            dest.parent / "reference/water/ref.png",
         )
 
 

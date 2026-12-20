@@ -30,6 +30,12 @@ scene.render.dither_intensity = 0.
 scene.cycles.denoiser = 'OPENIMAGEDENOISE'
 scene.cycles.denoising_use_gpu = True
 scene.cycles.use_adaptive_sampling = False
+integrated = out.parent / "saved-controls.json"
+if integrated.exists():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrated"))
+    from product_controls import receipt, check
+    from scene_profile import from_file
+    scene.render.dither_intensity = 0
 for sample in samples.split(','):
     is_ref = sample.startswith('r')
     n = int(sample.lstrip('r'))
@@ -50,6 +56,8 @@ for sample in samples.split(','):
         t = time.perf_counter()
         bpy.ops.render.render(write_still=True)
         elapsed = time.perf_counter() - t
+        if integrated.exists():
+            check(receipt(scene, prefs), from_file(out.parent, 'film'))
         assert path.exists()
         print('CYCLESJSON', json.dumps(dict(device=gpus, frame=f, spp=n, oidn=not is_ref, seconds=elapsed,
             started=started, ended=time.monotonic(),

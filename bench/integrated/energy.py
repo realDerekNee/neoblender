@@ -13,6 +13,7 @@ from physical import WORK, binary
 from PIL import Image
 from scipy.ndimage import convolve, median_filter
 from stills import digest, reference
+from scene_profile import from_file, flag, require_effective, require_saved, require_parts
 
 PROBES = WORK / "target/release/examples"
 BASE = ROOT / "target/energy"
@@ -25,12 +26,17 @@ def trial(group, tag, cmd, params, image, ref):
     log = out / f"{tag}.log"
     env = {k: v for k, v in os.environ.items() if not k.startswith(("NB_", "BENCH_", "HB_"))}
     env.update({k: str(v) for k, v in params.items()})
-    env.update(NB_PHYSICS_REFERENCE="1", PHYS_HDR=str(raw), NB_BENCH_MEASURE_LAUNCH="1")
+    env.update(NB_PHYSICS_REFERENCE="0", PHYS_HDR=str(raw), NB_BENCH_MEASURE_LAUNCH="1")
     if raw.exists():
         raw.unlink()
     job = locked(cmd, env=env, capture_output=True, text=True)
     log.write_text(job.stderr + "\n" + job.stdout)
     job.check_returncode()
+    if group in ("classroom", "monster"):
+        probe, = [json.loads(s[7:]) for s in job.stdout.splitlines() if s.startswith("RESULT ")]
+        require_saved(from_file(dest, group), dict(profile="scene", **probe))
+    else:
+        require_effective(job.stderr, from_file(dest, group))
     x = np.fromfile(raw, "<f4").reshape(ref.shape).astype(float)
     assert np.isfinite(ref).all() and np.isfinite(x).all()
     # Match the source probe's top-left origin and signed RGB energy.
@@ -46,7 +52,9 @@ def trial(group, tag, cmd, params, image, ref):
     )
     records[tag] = {
         "scene": group,
-        "NB_PHYSICS_REFERENCE": 1,
+        "NB_PHYSICS_REFERENCE": 0,
+        "profile_sha256": digest(dest / ("volume-controls.json" if group == "volume" else "saved-controls.json")),
+        "head": (dest / "revision.txt").read_text().strip(),
         "trial": tag,
         "ref_mean": truth.mean(),
         "mean": avg.mean(),
@@ -85,7 +93,7 @@ def stills(only=None):
         cmd[-2:] = ["1", BASE]
         assert digest(r["png"]) == item["png_sha256"]
         if name == "water":
-            ref = np.load(BASE / f"{name}.npy")
+            ref = np.load(dest / "reference/water/linear.npy")
         else:
             png = reference(dest / "stills", name)
             if digest(png) != item["ref_sha256"]:
@@ -103,6 +111,7 @@ def volume():
         "NB_RENDER_CORE": 1,
         "NB_WAVEFRONT": 1,
         "NB_ADAPTIVE": 0.01,
+        "NB_SCENE_TRANSPORT": flag(from_file(dest, "volume")),
         "NB_CORE_FOCUS": 80,
         "NB_CORE_PACK": 1,
         "NB_DENOISER": "quality",
@@ -132,7 +141,7 @@ def replay_flags(job):
 
 def production(only=None):
     sys.path.insert(0, str(ROOT / "bench/production"))
-    from score import require_audit_pair
+
 
     for name in ("classroom", "monster"):
         if only and name != only:
@@ -147,7 +156,9 @@ def production(only=None):
             ref += a[::-1, :, :3] / meta["chunks"]
         for path in sorted(p.glob("neo_[0-9]*.json")):
             job = json.loads(path.read_text())
-            require_audit_pair(meta, job)
+            saved = from_file(dest, name)
+            require_parts(saved, p, meta)
+            require_saved(saved, meta, job)
             suffix = path.stem.removeprefix("neo_")
             tag = "integrated_energy_" + suffix
             job.update(tag=tag, runs=1)
@@ -164,6 +175,7 @@ def production(only=None):
 
 if __name__ == "__main__":
     binary("candidate")
+    BASE.mkdir(exist_ok=True, parents=True)
     dest = REPORT / "integrated" / sys.argv[1]
     out = dest / "linear"
     out.mkdir(parents=True, exist_ok=True)

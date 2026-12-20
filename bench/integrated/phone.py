@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 from locked import REPORT, ROOT, locked
 from PIL import Image
+from scene_profile import from_file, flag, require_effective
 from stills import BLENDER, digest
 
 src = REPORT / "round1/film"
@@ -39,7 +40,8 @@ def movie():
         os.environ,
         NEOBLENDER_DAEMON="0",
         NB_RENDER_CORE="1",
-        NB_PHYSICS_REFERENCE="1",
+        NB_PHYSICS_REFERENCE="0",
+        NB_SCENE_TRANSPORT=flag(from_file(out.parent, "film")),
         NB_WAVEFRONT="1",
         NB_VIDEO_DENOISE="temporal",
         NB_VIDEO_RGB="1",
@@ -70,7 +72,9 @@ def movie():
     assert d["temporal_keys"] + d["temporal_interiors"] + d["static_reuse_frames"] == 181
     row["binary_sha256"] = digest(cli)
     row["movie_sha256"] = digest(dest)
-    row["NB_PHYSICS_REFERENCE"] = 1
+    require_effective(job.stderr, from_file(out.parent, "film"))
+    row["NB_SCENE_TRANSPORT"] = env["NB_SCENE_TRANSPORT"]
+    row["NB_PHYSICS_REFERENCE"] = 0
     (out / "temporal.json").write_text(json.dumps(row, indent=2))
     print(d["ms"], flush=True)
 

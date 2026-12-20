@@ -9,7 +9,7 @@ from pathlib import Path
 import bpy
 import numpy as np
 
-name, folder, stage, parts = sys.argv[sys.argv.index("--") + 1 :]
+name, folder, stage, parts, *options = sys.argv[sys.argv.index("--") + 1 :]
 dest = Path(folder)
 dest.mkdir(parents=True, exist_ok=True)
 s = bpy.context.scene
@@ -38,11 +38,16 @@ c.use_adaptive_sampling = False
 c.use_denoising = False
 if name != "perfume_glass":
     c.seed = int(os.environ.get("CAUSTICS_REFERENCE_SEED", "117"))
-if name == "water":
+if name == "water" and options != ["scene"]:
     c.blur_glossy = 0
     c.sample_clamp_indirect = 0
 c.use_sample_subset = False
 assert s.view_settings.view_transform == "AgX"
+if options:
+    assert options == ["scene"]
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrated"))
+    from product_controls import receipt
+    transport = receipt(s, p)
 meta = {
     "scene": name,
     "device": "metal",
@@ -54,6 +59,8 @@ meta = {
     "clamp": c.sample_clamp_indirect,
     "view": s.view_settings.view_transform,
 }
+if options:
+    meta["transport"] = transport
 print("CONFIG", meta, flush=True)
 
 
@@ -61,7 +68,10 @@ def render(path):
     s.render.filepath = str(path)
     t = time.perf_counter()
     bpy.ops.render.render(write_still=True)
-    return (time.perf_counter() - t) * 1000
+    ms = (time.perf_counter() - t) * 1000
+    if options and receipt(s, p) != transport:
+        raise RuntimeError("water transport changed")
+    return ms
 
 
 def output(**kw):

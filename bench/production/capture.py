@@ -47,6 +47,7 @@ result = dict(
     bounces=sc.cycles.max_bounces,
     limits=dict(
         bounces=[sc.cycles.diffuse_bounces, sc.cycles.glossy_bounces, sc.cycles.transmission_bounces],
+        volume_bounces=sc.cycles.volume_bounces,
         transparent_bounces=sc.cycles.transparent_max_bounces,
         clamp=[sc.cycles.sample_clamp_direct, sc.cycles.sample_clamp_indirect],
         blur=sc.cycles.blur_glossy,

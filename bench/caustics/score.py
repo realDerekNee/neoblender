@@ -53,6 +53,10 @@ class Metrics:
     def __init__(self, name):
         self.name = name
         self.folder = out / "reference" / name
+        if name == "water":
+            import os
+            if os.getenv("INTEGRATED_WATER_REF"):
+                self.folder = Path(os.environ["INTEGRATED_WATER_REF"])
         self.r = r = load(self.folder / "ref.png")
         assert r.shape == (*size(name)[::-1], 3)
         if name == scenes[0]:

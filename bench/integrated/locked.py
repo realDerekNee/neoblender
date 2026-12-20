@@ -144,7 +144,11 @@ def production():
         print(result.stdout)
         return result.returncode
 
-    os.environ["NB_PHYSICS_REFERENCE"] = "1"
+    # An audit override silently discards a saved clamp and glossy depth.
+    if "--profile" in sys.argv and sys.argv[sys.argv.index("--profile") + 1] == "audit":
+        os.environ["NB_PHYSICS_REFERENCE"] = "1"
+    else:
+        run.require_scene_transport(os.environ)
     quiet.main = guard
     del sys.argv[1]
     run.main()

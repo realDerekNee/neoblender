@@ -9,6 +9,7 @@ import time
 
 from locked import REPORT, ROOT, locked
 from stills import BLENDER, digest
+from scene_profile import flag, from_file, require_effective
 from summary import volume_passes
 
 V2 = ROOT / "bench/volume/v2"
@@ -36,7 +37,9 @@ def render(args, log, **extra):
     env = dict(
         os.environ,
         NB_RENDER_CORE="1",
-        NB_PHYSICS_REFERENCE="1",
+        NB_PHYSICS_REFERENCE="0",
+        NB_VOLUME_PROFILE="scene",
+        INTEGRATED_VOLUME_SETTINGS=str(dest.parent / "volume-controls.json"),
         NB_WAVEFRONT="1",
         NB_ADAPTIVE="0",
         NB_DENOISER="quality",
@@ -48,6 +51,8 @@ def render(args, log, **extra):
     job = locked(list(map(str, args)), capture_output=True, text=True, env=env)
     log.write_text(job.stdout + job.stderr)
     job.check_returncode()
+    if str(args[0]) != BLENDER:
+        require_effective(job.stderr, from_file(dest.parent, "volume"))
     return job.stdout
 
 
@@ -59,6 +64,7 @@ def run():
         dest / "native.log",
         NB_ADAPTIVE="0.01",
         NB_CORE_FOCUS="80",
+        NB_SCENE_TRANSPORT=flag(from_file(dest.parent, "volume")),
         NB_CORE_PACK="1",
         NB_DEBUG="1",
     )
@@ -67,7 +73,8 @@ def run():
     (dest / "native.json").write_text(
         json.dumps(
             {
-                "NB_PHYSICS_REFERENCE": 1,
+                "NB_PHYSICS_REFERENCE": 0,
+                "NB_SCENE_TRANSPORT": flag(from_file(dest.parent, "volume")),
                 "trace_ms": float(row[3]),
                 "denoise_ms": float(row[4]),
                 "ms": float(row[6]),
@@ -84,7 +91,7 @@ def run():
 def reference():
     table = ref / "timings.jsonl"
     rows = [json.loads(s) for s in table.read_text().splitlines()] if table.exists() else []
-    for i in range(8):
+    for i in range(int(os.environ.get("INTEGRATED_VOLUME_PARTS", "8"))):
         if len(rows) > i:
             assert rows[i]["i"] == i and rows[i]["samples"] == 256 and (ref / f"sample{i:03}.npy").is_file()
             continue
@@ -116,6 +123,8 @@ def reference():
             print(json.dumps(r), file=f)
         print(i, r["net"], flush=True)
         time.sleep(2)
+    if int(os.environ.get("INTEGRATED_VOLUME_PARTS", "8")) < 8:
+        return
     sp.run(
         ["/Applications/Blender.app/Contents/Resources/5.3/python/bin/python3.13", V2 / "split.py", "phone"],
         check=True,

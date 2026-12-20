@@ -15,7 +15,7 @@ import numpy as np
 from locked import REPORT, ROOT, locked
 
 AUDIT = "23e3a59"
-TEMP = ROOT / ".integrate"
+TEMP = ROOT / ".integrate/r9"
 PKG = TEMP / "bench/physics"
 WORK = TEMP / ".audit"
 
@@ -30,7 +30,7 @@ def prepare():
     p = PKG / "build.py"
     p.write_text(
         p.read_text().replace(
-            "['git','archive',sha+':crates']", "['git','-C',str(here.parents[2]),'archive',sha+':crates']"
+            "['git','archive',sha+':crates']", "['git','-C',str(here.parents[3]),'archive',sha+':crates']"
         )
     )
     with zipfile.ZipFile(REPORT / "physics-audit/r1/evidence.zip") as z:
