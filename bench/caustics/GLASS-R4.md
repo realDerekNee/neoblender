@@ -36,6 +36,7 @@ GLASS_BUILD=r4local bash bench/caustics/build.sh
 env NB_DEBUG=1 ../.nb-venv/bin/python3 bench/caustics/glass.py nb:whisky:640:studio.t.l.o:r4local:3072:10:42:1
 ../.nb-venv/bin/python3 bench/caustics/glass_round.py
 ../.nb-venv/bin/python3 bench/caustics/glass_round_sheets.py
+../.nb-venv/bin/python3 bench/caustics/glass_round_tables.py
 ../.nb-venv/bin/python3 -m unittest discover -s bench/caustics -p 'test*.py'
 ../.nb-venv/bin/python3 -m unittest discover -s bench/core -p 'test_quiet.py'
 ```
