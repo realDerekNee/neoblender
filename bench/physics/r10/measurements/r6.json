@@ -1,0 +1,351 @@
+{
+  "signature": {
+    "pd4b69a442f": "5a9b3621bdc48575355b33c5eba6546e415412ec2fbdf456d6065460284792d7",
+    "campaign.py": "abf5e153fe5e7f14ea30cacb6cda2dcd270908aac8311bd1d324d70caad1b04d",
+    "prepare.py": "174a336f9436ba4124653ed888b232c83194a14acbb3c7d7d7d8ee118e809eb0",
+    "instrument.rs": "68819a0f1c74f4f4e5d454252a253e5c5c5358ec31ccc2612be272293feed2b8",
+    "scenes.py": "073a05444b82c5e82763d29381d235a4b2299ea6bde9f2a2b6e12689bca2fb26",
+    "reference.py": "15fe870e676cf1e416d47a14ac5bc4c78ea43df1c34fab01610a74be57221782",
+    "paired.py": "b53a76924b6d23f5662a0c266e88c664d8bbaad9cb83b693331f8b8302ecf0d4",
+    "accept.py": "c6b61c0212fba3f6d3c9f419159770fb70a484712101a4d7109b8154ed6a3664",
+    "generator": "0885ca349a3224c2c5d3f4dfaea904830e2f3f23",
+    "renderer": "d4b69a442f04b012b2b04eb5f411d219305547f7",
+    "seeds": [
+      233,
+      9941
+    ],
+    "audit_driver": "eefbc3720e0110ece6b2696c366066f1907d33142ff0b05e2731f0f919cfdc00",
+    "builder": "7d6de8e4b0e7321bef54442da9ce9ffca0971dff577061c1db537fbdac565e4e"
+  },
+  "receipts": [
+    {
+      "blender": "5.3.0",
+      "stage": "retry",
+      "profile": "r6",
+      "settings": [
+        {
+          "max_bounces": 12,
+          "diffuse_bounces": 4,
+          "transmission_bounces": 12,
+          "transparent_max_bounces": 8,
+          "volume_bounces": 0,
+          "sample_clamp_direct": 0,
+          "pixel_filter_type": "BLACKMAN_HARRIS",
+          "filter_width": 1.5,
+          "use_denoising": false,
+          "use_adaptive_sampling": false,
+          "caustics_reflective": true,
+          "caustics_refractive": true,
+          "sample_clamp_indirect": 0,
+          "blur_glossy": 0,
+          "glossy_bounces": 8
+        },
+        {
+          "max_bounces": 12,
+          "diffuse_bounces": 4,
+          "transmission_bounces": 12,
+          "transparent_max_bounces": 8,
+          "volume_bounces": 0,
+          "sample_clamp_direct": 0,
+          "pixel_filter_type": "BLACKMAN_HARRIS",
+          "filter_width": 1.5,
+          "use_denoising": false,
+          "use_adaptive_sampling": false,
+          "caustics_reflective": true,
+          "caustics_refractive": true,
+          "sample_clamp_indirect": 0,
+          "blur_glossy": 0,
+          "glossy_bounces": 8
+        }
+      ],
+      "seconds": 141.89547512494028,
+      "temp_bytes": 32187923,
+      "files": 4606,
+      "first": "r10224",
+      "n": 448,
+      "digest": "5f135e9c9446c04de12fa7d0161306ffe6fcb268b27ce5729399f1ebaab700a2"
+    },
+    {
+      "blender": "5.3.0",
+      "stage": "screen",
+      "profile": "r6",
+      "settings": [
+        {
+          "max_bounces": 12,
+          "diffuse_bounces": 4,
+          "transmission_bounces": 12,
+          "transparent_max_bounces": 8,
+          "volume_bounces": 0,
+          "sample_clamp_direct": 0,
+          "pixel_filter_type": "BLACKMAN_HARRIS",
+          "filter_width": 1.5,
+          "use_denoising": false,
+          "use_adaptive_sampling": false,
+          "caustics_reflective": true,
+          "caustics_refractive": true,
+          "sample_clamp_indirect": 0,
+          "blur_glossy": 0,
+          "glossy_bounces": 8
+        },
+        {
+          "max_bounces": 12,
+          "diffuse_bounces": 4,
+          "transmission_bounces": 12,
+          "transparent_max_bounces": 8,
+          "volume_bounces": 0,
+          "sample_clamp_direct": 0,
+          "pixel_filter_type": "BLACKMAN_HARRIS",
+          "filter_width": 1.5,
+          "use_denoising": false,
+          "use_adaptive_sampling": false,
+          "caustics_reflective": true,
+          "caustics_refractive": true,
+          "sample_clamp_indirect": 0,
+          "blur_glossy": 0,
+          "glossy_bounces": 8
+        }
+      ],
+      "seconds": 19.511854166863486,
+      "temp_bytes": 35457495,
+      "files": 5166,
+      "first": "r10979",
+      "n": 500,
+      "digest": "ea3a7973e83e24c45b72034ac181b7e81717fd92d2420d9aa235b211b4c2233d"
+    },
+    {
+      "blender": "5.3.0",
+      "stage": "screen",
+      "profile": "r6",
+      "settings": [
+        {
+          "max_bounces": 12,
+          "diffuse_bounces": 4,
+          "transmission_bounces": 12,
+          "transparent_max_bounces": 8,
+          "volume_bounces": 0,
+          "sample_clamp_direct": 0,
+          "pixel_filter_type": "BLACKMAN_HARRIS",
+          "filter_width": 1.5,
+          "use_denoising": false,
+          "use_adaptive_sampling": false,
+          "caustics_reflective": true,
+          "caustics_refractive": true,
+          "sample_clamp_indirect": 0,
+          "blur_glossy": 0,
+          "glossy_bounces": 8
+        },
+        {
+          "max_bounces": 12,
+          "diffuse_bounces": 4,
+          "transmission_bounces": 12,
+          "transparent_max_bounces": 8,
+          "volume_bounces": 0,
+          "sample_clamp_direct": 0,
+          "pixel_filter_type": "BLACKMAN_HARRIS",
+          "filter_width": 1.5,
+          "use_denoising": false,
+          "use_adaptive_sampling": false,
+          "caustics_reflective": true,
+          "caustics_refractive": true,
+          "sample_clamp_indirect": 0,
+          "blur_glossy": 0,
+          "glossy_bounces": 8
+        }
+      ],
+      "seconds": 20.17861041612923,
+      "temp_bytes": 34994615,
+      "files": 5022,
+      "first": "r3751",
+      "n": 500,
+      "digest": "293e28a364d32e696124f2f2a11b3e20118f7a1143e8bfc995e10a233f7412f7"
+    }
+  ],
+  "screen": {
+    "n": 1000,
+    "usable": 987,
+    "passed": 552,
+    "near_noise": 433,
+    "strong": 2,
+    "black_both": 13,
+    "black_one": 0,
+    "rate_pct": 55.92705167173252
+  },
+  "missing": 0,
+  "todo": 0,
+  "final": {
+    "n": 1000,
+    "usable": 987,
+    "passed": 924,
+    "near_noise": 63,
+    "strong": 0,
+    "black_both": 13,
+    "black_one": 0,
+    "rate_pct": 93.61702127659575
+  },
+  "old_pass_to_fail": [
+    "r2524",
+    "r11229",
+    "r11386"
+  ],
+  "fail_to_pass": [
+    "r1315",
+    "r3737",
+    "r428",
+    "r4735",
+    "r6846",
+    "r6336",
+    "r2835",
+    "r11895",
+    "r9470",
+    "r9864",
+    "r7161",
+    "r2460",
+    "r9134",
+    "r3511",
+    "r603",
+    "r4172",
+    "r6139",
+    "r1084",
+    "r3578",
+    "r2430",
+    "r10895",
+    "r8617",
+    "r1007",
+    "r3071",
+    "r6228",
+    "r3921"
+  ],
+  "strong26": [
+    [
+      "r1315",
+      "glass",
+      "pass"
+    ],
+    [
+      "r11072",
+      "principled",
+      "resample"
+    ],
+    [
+      "r3737",
+      "glass",
+      "pass"
+    ],
+    [
+      "r4324",
+      "glass",
+      "resample"
+    ],
+    [
+      "r428",
+      "metal",
+      "pass"
+    ],
+    [
+      "r4735",
+      "glass",
+      "pass"
+    ],
+    [
+      "r6846",
+      "metal",
+      "pass"
+    ],
+    [
+      "r6336",
+      "glass",
+      "pass"
+    ],
+    [
+      "r11895",
+      "glass",
+      "pass"
+    ],
+    [
+      "r8446",
+      "glass",
+      "resample"
+    ],
+    [
+      "r9864",
+      "glass",
+      "pass"
+    ],
+    [
+      "r10265",
+      "glass",
+      "resample"
+    ],
+    [
+      "r2460",
+      "glass",
+      "pass"
+    ],
+    [
+      "r9134",
+      "glass",
+      "pass"
+    ],
+    [
+      "r257",
+      "glass",
+      "resample"
+    ],
+    [
+      "r3511",
+      "glass",
+      "pass"
+    ],
+    [
+      "r603",
+      "glass",
+      "pass"
+    ],
+    [
+      "r4172",
+      "glass",
+      "pass"
+    ],
+    [
+      "r6139",
+      "glass",
+      "pass"
+    ],
+    [
+      "r1084",
+      "glass",
+      "pass"
+    ],
+    [
+      "r2430",
+      "glass",
+      "pass"
+    ],
+    [
+      "r8617",
+      "transmission",
+      "pass"
+    ],
+    [
+      "r1007",
+      "glass",
+      "pass"
+    ],
+    [
+      "r3071",
+      "transmission",
+      "pass"
+    ],
+    [
+      "r8136",
+      "mix",
+      "resample"
+    ],
+    [
+      "r3921",
+      "glass",
+      "pass"
+    ]
+  ],
+  "changed_black": []
+}

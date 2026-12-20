@@ -1,0 +1,85 @@
+{
+  "r9": {
+    "n": 1000,
+    "usable": 987,
+    "passed": 929,
+    "near_noise": 58,
+    "strong": 0,
+    "black_both": 13,
+    "black_one": 0,
+    "rate_pct": 94.12360688956434
+  },
+  "r10": {
+    "n": 1000,
+    "usable": 987,
+    "passed": 924,
+    "near_noise": 63,
+    "strong": 0,
+    "black_both": 13,
+    "black_one": 0,
+    "rate_pct": 93.61702127659575
+  },
+  "transition": {
+    "same": 993,
+    "lost": 6,
+    "gained": 1
+  },
+  "cycles": {
+    "same": 991,
+    "spp": 9
+  },
+  "metal": {
+    "different": 978,
+    "same": 13,
+    "spp": 9
+  },
+  "flags": {
+    "ok": 924,
+    "energy+spatial": 11,
+    "spatial": 51,
+    "energy": 1,
+    "black-both": 13
+  },
+  "lost": [
+    "r11072",
+    "r2524",
+    "r4324",
+    "r290",
+    "r10265",
+    "r11386"
+  ],
+  "gained": [
+    "r3578"
+  ],
+  "strong": [],
+  "material": {
+    "coat": {
+      "same": 134
+    },
+    "diffuse": {
+      "same": 122
+    },
+    "glass": {
+      "same": 127,
+      "lost": 3,
+      "gained": 1
+    },
+    "metal": {
+      "same": 119,
+      "lost": 1
+    },
+    "mix": {
+      "same": 116
+    },
+    "principled": {
+      "same": 125,
+      "lost": 2
+    },
+    "sss": {
+      "same": 112
+    },
+    "transmission": {
+      "same": 138
+    }
+  }
+}
