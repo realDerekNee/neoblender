@@ -7,10 +7,20 @@ import os
 import sys
 
 from build import work
-from gpu_fifo import first, run
+from gpu_fifo import first, run, workspace_lock
 
 
 class FifoTests(TestCase):
+    def test_idle_workspace_queue_above_nested_worktree(self):
+        with TemporaryDirectory(dir=work) as tmp, patch.dict(os.environ):
+            os.environ.pop('NB_BENCH_LOCK', None)
+            root = Path(tmp).resolve()
+            (root/'.gpu-queue').mkdir()
+            src = root/'.worktrees'/'audit'/'bench'/'physics'/'gpu_fifo.py'
+            self.assertEqual(workspace_lock(src), root/'.gpu-bench.lock')
+            os.environ['NB_BENCH_LOCK'] = str(root/'custom.lock')
+            self.assertEqual(workspace_lock(src), root/'custom.lock')
+
     def test_order_and_ownership(self):
         with TemporaryDirectory(dir=work) as tmp:
             q = Path(tmp)

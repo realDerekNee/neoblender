@@ -1,0 +1,86 @@
+[
+  {
+    "line": "audit",
+    "revision": "d076fc06e51072d21f9a1e4dd6f17915bc13c16a",
+    "binary_sha256": "57e699c21b25cde71a8bb8394f618c4d7370d6a1541bcb6065e2511bf8f5caa9",
+    "adapter": "native-r7"
+  },
+  {
+    "line": "first-frame",
+    "revision": "9c7077b9db2b22622769000790ed660338a2c497",
+    "binary_sha256": "14cf708ff47f10624d7c26605e7ca4b6c3b6020848c3f7bc16332e9aa5c45797",
+    "adapter": "native-r7"
+  },
+  {
+    "line": "fuzz-vs-cycles",
+    "revision": "5a7d72fdf97ca7474930198c0b35036ce6315f9a",
+    "binary_sha256": "b3bed712fa82c1a522620064d0e1b7613946411731082ada9e7c5f85ba2be5f3",
+    "adapter": "native-r7"
+  },
+  {
+    "line": "huge-scenes",
+    "revision": "c5fe8fe89e543538f197c01f80cc4f51430f005e",
+    "binary_sha256": "34c993f5b666addf9ee8188948d0b961912138a3577535608d01b0ab432d8476",
+    "adapter": "native-r7"
+  },
+  {
+    "line": "material-nodes",
+    "revision": "b3aecae3dd7c12f3ae4645d3072bab255453856e",
+    "binary_sha256": "14d31ba5fcbfc645116353f596c154fdeb5e0fa438cd369b210b8aa31286f038",
+    "adapter": "native-r7"
+  },
+  {
+    "line": "production-scenes",
+    "revision": "495278f68b777eda1f9a9986b6f1fe901e35a2fb",
+    "binary_sha256": "08296837ef20581ba7d8a98a9b37c30ddcb166eef737791c6f982cf5f1d3a496",
+    "adapter": "native-r7"
+  },
+  {
+    "line": "render-layers",
+    "revision": "f39979a64881b7078ba1a6dc8aed0f0547f4bf25",
+    "binary_sha256": "2a52b9439f5eddfbe86184b1e6e94b9e289817d9ec6ce36075373502652fd6ed",
+    "adapter": "native-r7"
+  },
+  {
+    "line": "render-studio",
+    "revision": "4b49e59de4bde1e95af76d035a24e4f0c7b5d3b4",
+    "binary_sha256": "06e16166444127fb2d30c105c13de52ee2e722e4c9eb896ff85bed5d5e3530c6",
+    "adapter": "native-r7"
+  },
+  {
+    "line": "renderer-caustics",
+    "revision": "55c6e5207049cdc24a8d187eda9a931feba1002b",
+    "binary_sha256": "d199bbcfc3d8a39e6844296244866874e9ef44307743c2f8d5474e9fb7a30c76",
+    "adapter": "native-r7"
+  },
+  {
+    "line": "renderer-core",
+    "revision": "e05f45af8504576f3d835034e1ea571271a93c22",
+    "binary_sha256": "3bd2ae7ae6e0bc4c46c42d63c39ba9873f165401c3a6c642c192d7123a463e6c",
+    "adapter": "native-r7"
+  },
+  {
+    "line": "renderer-integrated",
+    "revision": "f778c8fd385ad6d684da1f477bdaa2dfe244ed91",
+    "binary_sha256": "826a96d408372e183a11826f340e4fdf199c67f23075c29a8addb39d2e066980",
+    "adapter": "native-r7"
+  },
+  {
+    "line": "video-10x",
+    "revision": "eb94c6427c93b32f3978256e2a4288c9faa00600",
+    "binary_sha256": "eb114110cced450000adc5d59f10209c25442f1f12aa2f696ec05270d6646707",
+    "adapter": "native-r7"
+  },
+  {
+    "line": "video-denoise",
+    "revision": "6262c5a7bac65c1314c810a4f2dc93e613fdb9fd",
+    "binary_sha256": "6ea2f1f6a5adb15abb5b9167761d6dd0447a8264f5d1fb5407aa4a0e0d3756f5",
+    "adapter": "native-r7"
+  },
+  {
+    "line": "volume-light",
+    "revision": "b4037b9d2f4c12fcdd697ac989af8469a3e10e41",
+    "binary_sha256": "ac299f780afb0b79ea9bc80bb2689bee42ab5d8cfce2ef8195e79886a7176a5a",
+    "adapter": "native-r7"
+  }
+]

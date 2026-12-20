@@ -39,8 +39,20 @@ def first(queue, mine):
     return False
 
 
+def workspace_lock(source):
+    override = os.environ.get('NB_BENCH_LOCK')
+    if override:
+        return Path(override)
+    # Worktrees share the existing queue above the checkout. The lease file
+    # itself disappears when idle, so only look for the permanent directory.
+    for parent in Path(source).resolve().parents:
+        if (parent/'.gpu-queue').is_dir():
+            return parent/'.gpu-bench.lock'
+    return Path('/Users/dereknee/Documents/flowith-space/.gpu-bench.lock')
+
+
 def run(args):
-    lock = Path(os.environ.get('NB_BENCH_LOCK', '/Users/dereknee/Documents/flowith-space/.gpu-bench.lock'))
+    lock = workspace_lock(__file__)
     queue = lock.parent/'.gpu-queue'
     queue.mkdir(exist_ok=True)
     pid = os.getpid()
