@@ -19,6 +19,9 @@ constant uint MAX_VOLUME = 0;
 #ifndef NB_REF
 #define NB_REF 0
 #endif
+#ifndef NB_CURVES
+#define NB_CURVES 0
+#endif
 #ifndef NB_MATERIALS
 #define NB_MATERIALS 0
 #endif
@@ -770,6 +773,9 @@ inline float3 glass_energy_multiplier(device const float *tab, float alpha, floa
 // tint: metal F0 (Schlick base) or glass transmission tint; unused by the other lobes.
 struct Lobe { uint kind; float alpha; float eta; float sw; float3 n; float3 tint; float3 weight; };
 struct Closure {
+#if NB_CURVES
+    device const MatG *curve;
+#endif
 #if NB_REF
     device const float *tab;
 #if NB_LAYER_MEAN
@@ -873,10 +879,30 @@ inline float2 coat_loss(device const float *tab, float alpha, float mu, float et
     return float2(mix(a, b, tc), mean);
 }
 
+#if NB_CURVES
+// Coefficients in the private material tail use exactly the same
+// sqrt(mu) intervals as tab_e, tab_s_ior and the four-axis coat table.
+// The last row is duplicated, so mu = 1 never needs a sentinel read.
+inline float4 cached_coat(device const MatG *records, float mu) {
+    float x = sqrt(saturate(mu)) * float(TAB_RES - 1);
+    uint i = min(uint(x), TAB_RES - 1);
+    float t = x-float(i);
+    device const MatG &r=records[i];
+    return saturate(mix(r.base,r.p1,t) + (t*(1.f-t))*r.p2);
+}
+#endif
+
 inline Closure build_closure(device const MatG &m, device const float *tab, float3 base, float rough_in, float3 n, float3 ng,
                              float3 wi, bool backfacing, float blur, bool want_aov, thread Aov &aov, float metal, float3 emission, bool unlit) {
     Closure c;
     if (FC_FIXED_LOBES) c = Closure{};
+#if NB_CURVES
+    c.curve = nullptr;
+    float4 entry_row=0.f;
+    uint offset = m.flags >> 2;
+    if (FC_FIXED_LOBES && !FC_HAS_TEXTURE && offset && rough_in == m.base.w && blur == 0.f)
+        c.curve = (&m) + offset;
+#endif
 #if NB_REF
     c.tab = tab;
 #if NB_LAYER_MEAN
@@ -897,7 +923,13 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         float ca = cr * cr;
         float mu = max(dot(wi, cn), 0.0f);
         float f0 = f0_from_ior(COAT_IOR);
-        float albedo = NB_REF ? layer_reflection(tab, ca, mu, COAT_IOR)
+#if NB_CURVES
+        if (c.curve) entry_row=cached_coat(c.curve,mu);
+        float albedo = c.curve ? entry_row.x :
+#else
+        float albedo =
+#endif
+                      NB_REF ? layer_reflection(tab, ca, mu, COAT_IOR)
                               : mix(f0, 1.0f, tab_s_ior(tab, ca, mu, COAT_IOR));
         float3 em = NB_REF ? float3(1.f) : energy_multiplier(tab, ca, mu, float3(fresnel_dielectric_fss(COAT_IOR)));
         float3 cw = w * coat_w;
@@ -952,7 +984,11 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         float albedo = mix(f0, 1.0f, s);
         float3 em = NB_REF ? float3(1.f) : energy_multiplier(tab, alpha0, mu, float3(fresnel_dielectric_fss(ior)));
         // Multiscatter darkening em * E rides on the layer, as Cycles' closure_layer_albedo (pathtracer.rs).
-        float layer = NB_REF ? layer_reflection(tab, alpha0, mu, ior)
+        float layer =
+#if NB_CURVES
+            c.curve ? entry_row.y :
+#endif
+            NB_REF ? layer_reflection(tab, alpha0, mu, ior)
                              : albedo * em.x * tab_e(tab, alpha0, mu).x;
         Lobe l; l.kind = K_SPEC; l.n = sn; l.alpha = max(alpha0, blur); l.eta = ior; l.tint = float3(1);
 #if NB_REF && NB_LAYER_MEAN
@@ -964,7 +1000,11 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         float escaped = layer;
         if (NB_REF && coat_w > WEIGHT_CUTOFF) {
             float cr = saturate(m.p2.x);
-            float blocked = coat_loss(tab, alpha0, mu, ior, cr * cr).x;
+            float blocked =
+#if NB_CURVES
+                c.curve ? entry_row.z :
+#endif
+                coat_loss(tab, alpha0, mu, ior, cr * cr).x;
             escaped = max(0.f, layer - coat_w * blocked / coat_entry);
         }
         push_lobe(c, l, w * escaped, alpha0, want_aov, aov);
@@ -1156,17 +1196,34 @@ inline float3 fixed_exit_factors(thread const Closure &c, float3 wo) {
     float2 sums = c.layer_sums;
     if ((covered && sums.x <= 0.f) || (substrate && sums.y <= 0.f))
         sums = layer_integrals(c.tab, w, coat.alpha, substrate, spec.alpha, spec.eta);
-    float exit = covered ? 1.f - w * layer_reflection(c.tab,coat.alpha,abs(dot(wo,coat.n)),coat.eta) : 1.f;
+    float exit;
+#if NB_CURVES
+    // Both lobes use ensure_valid_specular_reflection(ng,wi,n).
+    float4 row = 0.f;
+    if (c.curve && covered) {
+        row=cached_coat(c.curve,abs(dot(wo,coat.n)));
+        exit=1.f-w*row.x;
+    } else
+#endif
+        exit=covered ? 1.f - w * layer_reflection(c.tab,coat.alpha,abs(dot(wo,coat.n)),coat.eta) : 1.f;
     float entry = 1.f - coat.sw;
     float spec_exit = entry > 0.f ? min(exit, entry) / entry : 0.f;
     float mean = 1.f - w * (sums.x / 16.f);
     float coating = max(0.f, exit) / max(mean, 1.e-6f);
     if (!substrate) return float3(coating,coating,spec_exit);
     float mu = abs(dot(wo,spec.n));
-    float escaped = layer_reflection(c.tab,spec.alpha,mu,spec.eta);
+    float escaped =
+#if NB_CURVES
+        c.curve && covered ? row.y :
+#endif
+        layer_reflection(c.tab,spec.alpha,mu,spec.eta);
     float returned_mean = 0.f;
     if (covered) {
-        float2 blocked = coat_loss(c.tab,spec.alpha,mu,spec.eta,coat.alpha);
+        float2 blocked =
+#if NB_CURVES
+            c.curve ? row.zw :
+#endif
+            coat_loss(c.tab,spec.alpha,mu,spec.eta,coat.alpha);
         if (exit > 0.f) escaped = max(0.f,escaped - w * blocked.x / exit);
         returned_mean = w * blocked.y;
     }

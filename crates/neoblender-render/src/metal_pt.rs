@@ -1636,12 +1636,13 @@ fn init() -> Result<Gpu, String> {
             opts.setMathMode(MTLMathMode::Fast);
         }
         let src = format!(
-            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n#define NB_MATERIALS {}\n{SRC}",
+            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n#define NB_MATERIALS {}\n#define NB_CURVES {}\n{SRC}",
             u8::from(crate::pathtracer::physics_reference()),
             u8::from(crate::pathtracer::physics_unclamped()),
             u8::from(layer_mean_enabled()),
             u8::from(fixed_reference_enabled()),
             u8::from(material_specialization()),
+            u8::from(curve_specialization()),
         );
         dev.newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
             .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?
@@ -2237,8 +2238,125 @@ fn material_specialization() -> bool {
     })
 }
 
+fn curve_specialization() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        fixed_reference_enabled()
+            && crate::renderer_core_enabled()
+            && neoblender_ir::envvar::var("CORE_CURVES").as_deref() == Ok("1")
+    })
+}
+
+// The ordinary material indices and ABI never change. For a small,
+// constant layered material set we append a bounded tail of MatG records
+// in this still's private shading buffer. Flags[31:2] store a relative
+// record offset, zero for all other producers (including animation).
+const CURVE_LEN: usize = crate::microfacet::RES;
+
+fn coated_records(mats: &[MatG]) -> Option<Vec<MatG>> {
+    if mats.is_empty() || mats.len() > 256 {
+        return None;
+    }
+    let mut out = None;
+    for (i, m) in mats.iter().enumerate() {
+        let [metal, ior, trans, coat] = m.p1;
+        let (r, cr) = (m.base[3], m.p2[0]);
+        if m.flags != 0
+            || m.proc_ != 0
+            || metal != 0.
+            || trans != 0.
+            || !(1.00001..=4.).contains(&ior)
+            || !(0.0001..=1.).contains(&coat)
+            || !(0.001..=1.).contains(&r)
+            || !(0.001..=1.).contains(&cr)
+        {
+            continue;
+        }
+        let data = out.get_or_insert_with(|| mats.to_vec());
+        let offset = data.len() - i;
+        data[i].flags = (offset as u32) << 2;
+        let sample = |u: f32| {
+            let x = (u / (CURVE_LEN - 1) as f32).min(1.);
+            crate::pathtracer::coated_direction(r, cr, ior, x * x)
+        };
+        let mut left = sample(0.);
+        for t in 0..CURVE_LEN {
+            let mid = sample(t as f32 + 0.5);
+            let right = sample((t + 1) as f32);
+            let quad = std::array::from_fn(|k| 4. * (mid[k] - 0.5 * (left[k] + right[k])));
+            data.push(MatG {
+                base: left,
+                p1: right,
+                p2: quad,
+                ..*m
+            });
+            left = right;
+        }
+        debug_assert_eq!(i + offset + CURVE_LEN, data.len());
+    }
+    out
+}
+
+#[test]
+fn cached_coat_intervals_match_direct_lookup_including_both_endpoints() {
+    assert_eq!(CURVE_LEN, 16);
+    let mut m = MatG {
+        base: [0.; 4],
+        p1: [0., 1.5, 0., 1.],
+        p2: [0.; 4],
+        emis: [0.; 4],
+        color2: [0.; 4],
+        proc_: 0,
+        pscale: 0.,
+        pa: 0.,
+        flags: 0,
+    };
+    assert!(coated_records(&[m]).is_none());
+    for (r, cr, ior) in [
+        (0.34, 0.35, 1.5),
+        (0.3, 0.01, 1.5),
+        (0.001, 1., 1.01),
+        (0.88, 0.47, 2.39),
+        (1., 1., 4.),
+    ] {
+        m.base[3] = r;
+        m.p2[0] = cr;
+        m.p1[1] = ior;
+        assert!(coated_records(&[m; 257]).is_none());
+        let src = [m, MatG { flags: 3, ..m }, MatG { proc_: 1, ..m }, m];
+        let data = coated_records(&src).unwrap();
+        assert_eq!(data.len(), src.len() + 2 * CURVE_LEN);
+        assert_eq!((data[1].flags, data[2].flags), (3, 0));
+        for i in [0, 3] {
+            let base = i + (data[i].flags >> 2) as usize;
+            assert!(base >= src.len() && base + CURVE_LEN <= data.len());
+            for t in 0..=1024 {
+                let mu = t as f32 / 1024.;
+                let x = mu.sqrt() * (CURVE_LEN - 1) as f32;
+                let u = x.fract();
+                let rec = &data[base + x as usize];
+                let direct = crate::pathtracer::coated_direction(r, cr, ior, mu);
+                for (j, v) in direct.into_iter().enumerate() {
+                    let value = (1. - u) * rec.base[j] + u * rec.p1[j] + u * (1. - u) * rec.p2[j];
+                    assert!((v - value).abs() < 3.0e-6, "{r} {ior} {mu} {j} {v} {value}");
+                }
+            }
+        }
+    }
+}
+
 fn still_materials(g: &Gpu, mats: &[MatG]) -> Result<Buffer, String> {
-    let buffer = buf_with(&g.dev, mats).ok_or("material buffer")?;
+    let extended = if curve_specialization() {
+        coated_records(mats)
+    } else {
+        None
+    };
+    if let Some(data) = extended.as_ref() {
+        if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+            eprintln!("nb: coated curve count={}", (data.len() - mats.len()) / CURVE_LEN);
+        }
+    }
+    let buffer = buf_with(&g.dev, extended.as_deref().unwrap_or(mats)).ok_or("material buffer")?;
     if !layer_mean_enabled() || !mats.iter().any(|m| m.p1[3] > 1e-5 || m.p1[1] != 1.0) {
         return Ok(buffer);
     }

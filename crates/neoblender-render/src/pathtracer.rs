@@ -2015,6 +2015,20 @@ fn layer_reflection(alpha: f32, mu: f32, eta: f32) -> f32 {
     lerp(multi, single, e).clamp(0., 1.)
 }
 
+// For fixed nonzero roughness both single-scatter tables are piecewise
+// linear in sqrt(mu). Their product in layer_reflection is quadratic on
+// the same intervals. coat::loss is linear with a constant mean term.
+#[cfg(target_os = "macos")]
+pub(crate) fn coated_direction(rough: f32, cr: f32, ior: f32, mu: f32) -> [f32; 4] {
+    let (a, b) = coat::loss(rough * rough, mu, ior, cr * cr);
+    [
+        layer_reflection(cr * cr, mu, COAT_IOR),
+        layer_reflection(rough * rough, mu, ior),
+        a,
+        b,
+    ]
+}
+
 // For a buried glossy reflection use the largest reciprocal transmission
 // bounded by the coat on both legs: min(Ti, To). This coincides with Ti
 // in the smooth mirror limit. The incident factor Ti = 1 - coat.sw is
