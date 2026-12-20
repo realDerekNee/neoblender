@@ -382,6 +382,24 @@ fn wavefront_steps(max_bounce: u32, alpha: bool, transmission: bool, physics: bo
 }
 
 #[test]
+fn ray_iteration_budgets_cover_all_candidate_loops() {
+    assert!(SRC.contains("constant uint BOUNCE_LIMIT = 64u;"));
+    assert!(SRC.contains("constant uint QUERY_LIMIT = 4096u;"));
+    assert_eq!(wavefront_steps(u32::MAX, true, true, true), 64);
+    let mut lines = SRC.lines();
+    let mut covered = 0;
+    while let Some(line) = lines.next() {
+        if line.contains(".next()") {
+            assert!(lines.next().unwrap().contains("if (--left == 0u) { q.abort();"));
+            covered += 1;
+        }
+    }
+    assert_eq!(covered, 6);
+    assert!(SRC.contains("if (alive && guard >= BOUNCE_LIMIT)"));
+    assert!(SRC.contains("if (st.guard >= BOUNCE_LIMIT)"));
+}
+
+#[test]
 fn wavefront_allows_the_last_physical_specular_hit() {
     for depth in 1..=48 {
         for physics in [false, true] {
@@ -2239,6 +2257,7 @@ fn gpu_elapsed(cbs: &[Retained<ProtocolObject<dyn MTLCommandBuffer>>], mut prior
 /// private to this invocation, so an intervening render may use the pool.
 #[derive(Default)]
 struct ReferenceProgress {
+    limits: [u64; 3],
     backed_off: bool,
     start: u32,
     stride: u32,
@@ -2246,6 +2265,29 @@ struct ReferenceProgress {
 }
 
 impl ReferenceProgress {
+    // Called only after all work on the segment completed. A failed attempt
+    // contributes nothing, just as its partial accumulation is discarded.
+    fn collect_limits(&mut self, buf: &Buffer, byte_offset: usize) -> Result<(), String> {
+        debug_assert!(buf.length() >= byte_offset + 16);
+        // SAFETY: both allocations use StorageModeShared, the offset is a
+        // multiple of 16 and the exclusive pool lease still covers readback.
+        let words = unsafe {
+            buf.contents()
+                .as_ptr()
+                .cast::<u8>()
+                .add(byte_offset)
+                .cast::<[u32; 4]>()
+                .read()
+        };
+        if words[3] != 0 {
+            return Err("Metal ray limit counter overflow".into());
+        }
+        for (sum, count) in self.limits.iter_mut().zip(words) {
+            *sum += u64::from(count);
+        }
+        Ok(())
+    }
+
     fn new(enabled: bool, npx: usize) -> Self {
         let mut p = Self::default();
         #[cfg(test)]
@@ -2342,6 +2384,10 @@ pub(crate) fn render(
             })
         })?;
         if let Some(frame) = frame {
+            let [traversal, shadow, bounce] = progress.limits;
+            if progress.limits != [0; 3] || neoblender_ir::envvar::var_os("DEBUG").is_some() {
+                eprintln!("nb: ray limits traversal={traversal} shadow={shadow} bounce={bounce}");
+            }
             return Ok(frame);
         }
         debug_assert!(progress.start > start && progress.start < spp);
@@ -2680,9 +2726,13 @@ fn render_attempt(
     let npx = (w as usize) * (h as usize);
     // Reuse pooled accumulation buffers (overwritten when sample_start == 0, so zero CPU clearing cost).
     let mut acc_guard = g.acc_pool.lock().map_err(|_| "acc pool lock")?;
-    let need_alloc = acc_guard.as_ref().map_or(true, |p| p.cap_px < npx);
+    // Animation can populate this pool without a tail. Reserve an aligned
+    // float4 for the fused kernel's three limit counters and overflow flag.
+    let bytes = (npx + 1) * 16;
+    let need_alloc = acc_guard
+        .as_ref()
+        .map_or(true, |p| p.cap_px < npx || p.acc_c.length() < bytes);
     if need_alloc {
-        let bytes = (npx * 16).max(16);
         let mk = || {
             dev.newBufferWithLength_options(bytes, MTLResourceOptions::StorageModeShared)
                 .ok_or("acc buffer")
@@ -2887,6 +2937,16 @@ fn render_attempt(
         }
         params.adaptive_min_spp = n;
     }
+    params.guide_mode |= 0x400; // COUNT_LIMITS, stills only
+    let (controls, offset) = if use_wf {
+        // The first 20 words are indirect dispatch state, reset at each
+        // wf_init. Keep four trailing words for the entire segment.
+        (buf_with(dev, &[0u32; 24]).ok_or("still controls")?, 80)
+    } else {
+        // SAFETY: exclusive shared allocation with space checked above.
+        unsafe { std::ptr::write_bytes(acc_c.contents().as_ptr().cast::<u8>().add(npx * 16), 0, 16) };
+        (acc_c.clone(), npx * 16)
+    };
     let profile_passes = use_wf && neoblender_ir::envvar::var_os("PROFILE_PASSES").is_some();
     // The wavefront queue stores pixel indices. The fused kernel can
     // also consume those indices after the single pilot check. Both use
@@ -3140,7 +3200,7 @@ fn render_attempt(
             // 1. wf_init
             enc.setComputePipelineState(&wfc.init);
             unsafe {
-                enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 0);
+                enc.setBuffer_offset_atIndex(Some(&controls), 0, 0);
             }
             enc.dispatchThreads_threadsPerThreadgroup(
                 MTLSize {
@@ -3165,7 +3225,7 @@ fn render_attempt(
                 enc.setBuffer_offset_atIndex(Some(&wf.states), 0, 4);
                 enc.setBuffer_offset_atIndex(Some(&wf.outs), 0, 5);
                 enc.setBuffer_offset_atIndex(Some(&wf.q_a), 0, 6);
-                enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 7);
+                enc.setBuffer_offset_atIndex(Some(&controls), 0, 7);
                 enc.setBuffer_offset_atIndex(Some(&acc_c), 0, 8);
                 enc.setBuffer_offset_atIndex(Some(&acc_a), 0, 9);
                 enc.setBuffer_offset_atIndex(Some(mask), 0, 10);
@@ -3200,7 +3260,7 @@ fn render_attempt(
 
                 enc.setComputePipelineState(&wfc.prep_step);
                 unsafe {
-                    enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 0);
+                    enc.setBuffer_offset_atIndex(Some(&controls), 0, 0);
                 }
                 enc.dispatchThreads_threadsPerThreadgroup(
                     MTLSize {
@@ -3227,14 +3287,14 @@ fn render_attempt(
                     enc.setBuffer_offset_atIndex(Some(&wf.rays), 0, 4);
                     enc.setBuffer_offset_atIndex(Some(&wf.hits), 0, 5);
                     enc.setBuffer_offset_atIndex(Some(q_in), 0, 6);
-                    enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 7);
+                    enc.setBuffer_offset_atIndex(Some(&controls), 0, 7);
                     enc.setBuffer_offset_atIndex(Some(&b_tris), 0, 8);
                     enc.setBuffer_offset_atIndex(Some(&b_mats), 0, 9);
                     enc.setBuffer_offset_atIndex(Some(&b_triv), 0, 10);
                     enc.setBuffer_offset_atIndex(Some(&wf.q_exact), 0, 11);
                     enc.setBuffer_offset_atIndex(Some(&b_partners), 0, 12);
                     enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
-                        &wf.ctrl, 16, wf_tg,
+                        &controls, 16, wf_tg,
                     );
                 }
                 if (has_transmission || has_transparent) && step > 0 {
@@ -3248,13 +3308,13 @@ fn render_attempt(
                         enc.setBuffer_offset_atIndex(Some(&wf.rays), 0, 4);
                         enc.setBuffer_offset_atIndex(Some(&wf.hits), 0, 5);
                         enc.setBuffer_offset_atIndex(Some(&wf.q_exact), 0, 6);
-                        enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 7);
+                        enc.setBuffer_offset_atIndex(Some(&controls), 0, 7);
                         enc.setBuffer_offset_atIndex(Some(&b_tris), 0, 8);
                         enc.setBuffer_offset_atIndex(Some(&b_mats), 0, 9);
                         enc.setBuffer_offset_atIndex(Some(&b_triv), 0, 10);
                         enc.setBuffer_offset_atIndex(Some(&b_partners), 0, 11);
                         enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
-                            &wf.ctrl, 64, wf_tg,
+                            &controls, 64, wf_tg,
                         );
                     }
                     split_pass!(4usize, step);
@@ -3290,14 +3350,14 @@ fn render_attempt(
                         (&wf.shadows, 20),
                         (q_in, 21),
                         (q_out, 22),
-                        (&wf.ctrl, 23),
+                        (&controls, 23),
                         (&wf.shadows_p, 24),
                     ];
                     for (b, i) in bufs {
                         enc.setBuffer_offset_atIndex(Some(b), 0, i);
                     }
                     enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
-                        &wf.ctrl, 16, wf_tg,
+                        &controls, 16, wf_tg,
                     );
                 }
 
@@ -3314,10 +3374,10 @@ fn render_attempt(
                     enc.setBuffer_offset_atIndex(Some(&b_p2t), 0, 5);
                     enc.setBuffer_offset_atIndex(Some(&wf.shadows), 0, 6);
                     enc.setBuffer_offset_atIndex(Some(&wf.outs), 0, 7);
-                    enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 8);
+                    enc.setBuffer_offset_atIndex(Some(&controls), 0, 8);
                     enc.setBuffer_offset_atIndex(Some(&wf.shadows_p), 0, 9);
                     enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
-                        &wf.ctrl, 32, wf_tg,
+                        &controls, 32, wf_tg,
                     );
                 }
                 split_pass!(3usize, step);
@@ -3564,6 +3624,7 @@ fn render_attempt(
     }
     if progress.stride != 0 && s0 < spp {
         passes.finish()?;
+        progress.collect_limits(&controls, offset)?;
         progress.save(acc_ref, npx, s0);
         *resident = sc_guard;
         return Ok(None);
@@ -3599,6 +3660,7 @@ fn render_attempt(
     };
     // Reject a failed trace before downstream work acquires the shared NN plan.
     passes.finish()?;
+    progress.collect_limits(&controls, offset)?;
     #[cfg(test)]
     if progress.stride != 0 {
         progress.check_counts(acc_ref, npx, spp);

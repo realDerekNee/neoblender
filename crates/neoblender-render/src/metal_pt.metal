@@ -1840,6 +1840,22 @@ inline bool sample_light(thread const Ctx &c, float3 p, float4 u, thread LightSa
 struct Accels { primitive_acceleration_structure opaque; primitive_acceleration_structure transp; };
 
 struct HitG { bool hit; float t; float u; float v; uint tri; };
+// One budget across both acceleration structures and all nested candidate
+// searches of a ray. Native intersector.intersect() is opaque to MSL.
+// A cutoff kills the ray, never a miss that would inject environment light.
+constant uint QUERY_LIMIT = 4096u;
+constant uint BOUNCE_LIMIT = 64u;
+constant uint COUNT_LIMITS = 0x400u;
+inline void record_limit(device atomic_uint *counts, uint index) {
+    if (counts && atomic_fetch_add_explicit(counts + index, 1u, memory_order_relaxed) == 0xffffffffu)
+        atomic_store_explicit(counts + 3u, 1u, memory_order_relaxed);
+}
+inline device atomic_uint *wf_limits(constant Params &P, device atomic_uint *ctrl) {
+    // wf_init clears [0, 20) per batch. Stills reserve [20, 24) across batches.
+    return (P.guide_mode & COUNT_LIMITS) ? ctrl + 20 : nullptr;
+}
+inline float4 aborted_hit() { return float4(-1.f, 0.f, 0.f, as_type<float>(0xffffffffu)); }
+
 
 // The ray state already carries a source primitive for alpha/null continuation.
 // Reserve the high bit for *real* surface scatters starting on the face itself.
@@ -1899,7 +1915,7 @@ inline HitG paired_boundary_fast(thread const Ctx &c, float3 p, uint source) {
     return out;
 }
 
-__attribute__((noinline)) HitG paired_boundary(thread const Accels &A, thread const Ctx &c, float3 p, uint source) {
+__attribute__((noinline)) HitG paired_boundary(thread const Accels &A, thread const Ctx &c, float3 p, uint source, thread uint &left) {
     TriG st = c.tris[source];
     if (st.gn.w > 2.5f) return paired_boundary_fast(c, p, source);
     HitG out; out.hit = false;
@@ -1917,6 +1933,7 @@ __attribute__((noinline)) HitG paired_boundary(thread const Accels &A, thread co
         intersection_query<triangle_data> q;
         if (pass==0u) q.reset(probe,A.opaque,ip); else q.reset(probe,A.transp,ip);
         while(q.next()) {
+            if (--left == 0u) { q.abort(); return HitG{}; }
             if(q.get_candidate_intersection_type()!=intersection_type::triangle) continue;
             uint t=c.prim_to_tri[(pass==0u?0u:c.P->n_opaque)+q.get_candidate_primitive_id()];
             if (paired_faces(c,source,t,p)) q.commit_triangle_intersection();
@@ -1934,7 +1951,7 @@ __attribute__((noinline)) HitG paired_boundary(thread const Accels &A, thread co
 
 // Keep the uncommon exact-contact traversal out of the ordinary closest-hit
 // function's live register set. Only a transmissive source sets the marker.
-__attribute__((noinline)) HitG exact_surface_hit(thread const Accels &A, thread const Ctx &c, float3 o, float3 d, uint skip_tri) {
+__attribute__((noinline)) HitG exact_surface_hit(thread const Accels &A, thread const Ctx &c, float3 o, float3 d, uint skip_tri, thread uint &left) {
     HitG out;
     out.hit = false;
     float tmax = INFINITY;
@@ -1942,7 +1959,8 @@ __attribute__((noinline)) HitG exact_surface_hit(thread const Accels &A, thread 
     uint skip = skip_tri & SURFACE_TRI_MASK;
     bool source_alpha = FC_HAS_TRANSPARENT && (skip_tri & SOURCE_ALPHA_BIT) != 0u;
     HitG partner;partner.hit=false;
-    if(c.tris[skip].gn.w>1.5f) partner=paired_boundary(A,c,o,skip);
+    if(c.tris[skip].gn.w>1.5f) partner=paired_boundary(A,c,o,skip, left);
+    if (!left) return HitG{};
     if (partner.hit && dot(d,c.tris[skip].gn.xyz)>0.0f) return partner;
     uint reject = partner.hit ? partner.tri : skip;
     intersector<triangle_data> it;
@@ -1976,6 +1994,7 @@ __attribute__((noinline)) HitG exact_surface_hit(thread const Accels &A, thread 
                     intersection_query<triangle_data> q;
                     q.reset(ray(o, d, 0.0f, tmax),A.opaque, ip);
                     while (q.next()) {
+                        if (--left == 0u) { q.abort(); return HitG{}; }
                         if (q.get_candidate_intersection_type() == intersection_type::triangle &&
                            c.prim_to_tri[q.get_candidate_primitive_id()] != skip &&
                            c.prim_to_tri[q.get_candidate_primitive_id()] != reject) q.commit_triangle_intersection();
@@ -2012,6 +2031,7 @@ __attribute__((noinline)) HitG exact_surface_hit(thread const Accels &A, thread 
                     intersection_query<triangle_data> q;
                     q.reset(ray(o, d, 0.0f, tmax),A.transp, ip);
                     while (q.next()) {
+                        if (--left == 0u) { q.abort(); return HitG{}; }
                         if (q.get_candidate_intersection_type() == intersection_type::triangle &&
                            c.prim_to_tri[c.P->n_opaque + q.get_candidate_primitive_id()] != skip &&
                            c.prim_to_tri[c.P->n_opaque + q.get_candidate_primitive_id()] != reject) q.commit_triangle_intersection();
@@ -2056,7 +2076,7 @@ inline HitG closest_hit_hw(thread const Accels &A, thread const Ctx &c, float3 o
     return out;
 }
 
-inline HitG closest_hit_fast(thread const Accels &A, thread const Ctx &c, float3 o, float3 d, uint skip_tri) {
+inline HitG closest_hit_fast(thread const Accels &A, thread const Ctx &c, float3 o, float3 d, uint skip_tri, thread uint &left) {
     if (!FC_HAS_TRANSPARENT || skip_tri == 0xffffffffu) {
         return closest_hit_hw(A, c, o, d);
     }
@@ -2082,6 +2102,7 @@ inline HitG closest_hit_fast(thread const Accels &A, thread const Ctx &c, float3
         intersection_query<triangle_data> q;
         q.reset(ray(o, d, 0.0f, tmax), A.transp, ip);
         while (q.next()) {
+            if (--left == 0u) { q.abort(); return HitG{}; }
             if (q.get_candidate_intersection_type() == intersection_type::triangle) {
                 uint tri = c.prim_to_tri[c.P->n_opaque + q.get_candidate_primitive_id()];
                 if (tri != skip_tri && q.get_candidate_triangle_distance() > 1e-7f) {
@@ -2112,7 +2133,7 @@ inline uint departure_id(constant Params &P, uint tri, float distance) {
         ? tri | SOURCE_ALPHA_BIT : 0xffffffffu;
 }
 __attribute__((noinline)) HitG other_face(thread const Accels &A, thread const Ctx &c, float3 o, float3 d,
-                                          uint source, float limit, bool opaque_only) {
+                                          uint source, float limit, bool opaque_only, thread uint &left) {
     HitG out;
     out.hit = false;
     intersection_params ip;
@@ -2127,6 +2148,7 @@ __attribute__((noinline)) HitG other_face(thread const Accels &A, thread const C
         if (!pass) q.reset(r, A.opaque, ip);
         else q.reset(r, A.transp, ip);
         while (q.next()) {
+            if (--left == 0u) { q.abort(); return HitG{}; }
             if (q.get_candidate_intersection_type()==intersection_type::triangle &&
                 c.prim_to_tri[base+q.get_candidate_primitive_id()] != source) q.commit_triangle_intersection();
         }
@@ -2141,14 +2163,14 @@ __attribute__((noinline)) HitG other_face(thread const Accels &A, thread const C
     return out;
 }
 
-inline HitG closest_hit(thread const Accels &A, thread const Ctx &c, float3 o, float3 d, uint skip_tri) {
+inline HitG closest_hit(thread const Accels &A, thread const Ctx &c, float3 o, float3 d, uint skip_tri, thread uint &left) {
     // Exact surface continuation. The source belongs to exactly one AS:
     // only that AS needs candidate filtering, the other uses hardware closest.
     // Force non-opaque explicitly or Metal auto-commits opaque source hits.
     if (FC_HAS_TRANSMISSION && skip_tri != 0xffffffffu && (skip_tri & EXACT_SURFACE_BIT)) {
-        return exact_surface_hit(A, c, o, d, skip_tri);
+        return exact_surface_hit(A, c, o, d, skip_tri, left);
     }
-    return closest_hit_fast(A, c, o, d, skip_tri);
+    return closest_hit_fast(A, c, o, d, skip_tri, left);
 }
 
 // Reject the large noncontact area of a substrate triangle before a point
@@ -2163,11 +2185,11 @@ inline bool possible_pair_uv(TriV tv,float2 uv) {
 // At a coincident exit, traversal tie order must not choose the opaque
 // substrate ahead of the dielectric. Only the beauty ray path uses this
 // ordering helper (guide kernels have separate buffer layouts).
-inline HitG beauty_hit(thread const Accels &A, thread const Ctx &c, float3 o, float3 d, uint skip) {
+inline HitG beauty_hit(thread const Accels &A, thread const Ctx &c, float3 o, float3 d, uint skip, thread uint &left) {
     bool check_source = FC_SOURCE_QUERY && c.P->precise_hit && departing(skip);
-    HitG h=closest_hit(A,c,o,d,check_source ? 0xffffffffu : skip);
+    HitG h=closest_hit(A,c,o,d,check_source ? 0xffffffffu : skip, left);
     if (check_source && h.hit && h.tri == (skip & SURFACE_TRI_MASK))
-        h=other_face(A,c,o,d,h.tri,INFINITY,false);
+        h=other_face(A,c,o,d,h.tri,INFINITY,false, left);
     if (FC_HAS_TRANSMISSION && h.hit && c.tris[h.tri].gn.w>1.5f && c.mats[c.tris[h.tri].mat].p1.z<=WEIGHT_CUTOFF && dot(d,c.tris[h.tri].gn.xyz)<0.f) {
         // The ray arriving from inside the dielectric must scatter at its
         // exit first; after it already did so, retain the substrate hit.
@@ -2175,7 +2197,8 @@ inline HitG beauty_hit(thread const Accels &A, thread const Ctx &c, float3 o, fl
             TriV tv=c.triv[h.tri];
             if (!possible_pair_uv(tv,float2(h.u,h.v))) return h;
             float3 p=tv.v0.xyz+h.u*tv.e1.xyz+h.v*tv.e2.xyz;
-            HitG partner=paired_boundary(A,c,p,h.tri);
+            HitG partner=paired_boundary(A,c,p,h.tri, left);
+            if (!left) return HitG{};
             if (partner.hit && dot(d,c.tris[partner.tri].gn.xyz)>0.0f) {
                 partner.t=h.t;return partner;
             }
@@ -2187,7 +2210,9 @@ inline HitG beauty_hit(thread const Accels &A, thread const Ctx &c, float3 o, fl
 // Only alpha transparency lets light through (glass blocks shadow rays, like Cycles).
 // Opaque blockers use `so` (offset from surface); transparent surfaces trace from `p - d*1e-6` skipping
 // `skip_tri` so coplanar glass resting on opaque geometry still attenuates shadows cleanly.
-inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, float3 so, float3 d, float tmax, uint skip_tri, uint max_crossings) {
+inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, float3 so, float3 d, float tmax, uint skip_tri, uint max_crossings,
+                       device atomic_uint *limits) {
+    uint left = QUERY_LIMIT;
     if (c.P->n_opaque > 0u) {
         ray r(so, d, 0.0f, tmax);
         intersector<triangle_data> it;
@@ -2196,8 +2221,9 @@ inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, fl
         it.accept_any_intersection(true);
         auto h=it.intersect(r, A.opaque);
         if (h.type == intersection_type::triangle) {
-            if (!FC_SOURCE_QUERY || !c.P->precise_hit || skip_tri == 0xffffffffu || c.prim_to_tri[h.primitive_id] != skip_tri ||
-                other_face(A,c,so,d,skip_tri,tmax,true).hit) return 0.f;
+            if (!FC_SOURCE_QUERY || !c.P->precise_hit || skip_tri == 0xffffffffu || c.prim_to_tri[h.primitive_id] != skip_tri) return 0.f;
+            if (other_face(A,c,so,d,skip_tri,tmax,true,left).hit) return 0.f;
+            if (!left) { record_limit(limits, 1u); return 0.f; }
         }
     }
     if (!FC_HAS_TRANSPARENT || c.P->has_transparent == 0u) return 1.0f;
@@ -2211,6 +2237,7 @@ inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, fl
     float trans = 1.0f;
     uint crossings = 0;
     while (q.next()) {
+        if (--left == 0u) { q.abort(); record_limit(limits, 1u); return 0.f; }
         if (q.get_candidate_intersection_type() == intersection_type::triangle) {
             uint tri = c.prim_to_tri[c.P->n_opaque + q.get_candidate_primitive_id()];
             if (tri == skip_tri) continue;
@@ -2729,14 +2756,17 @@ inline void atomic_add_f32(device float *addr, float val) {
 }
 
 // Returns false once the path has terminated (its result is in st.L / st.albedo / st.normal).
-inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread PathState &st, thread Sampler &s) {
-    if (st.guard >= 64) return false;
+inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread PathState &st, thread Sampler &s,
+                      device atomic_uint *limits) {
+    if (st.guard >= BOUNCE_LIMIT) { record_limit(limits, 2u); return false; }
     st.guard += 1;
     constant Params &P = *c.P;
     float3 o = st.o, d = st.d;
     {
         uint incoming_skip = st.skip_tri;
-        HitG h = beauty_hit(accel, c, o, d, incoming_skip);
+        uint left = QUERY_LIMIT;
+        HitG h = beauty_hit(accel, c, o, d, incoming_skip, left);
+        if (!left) { record_limit(limits, 0u); return false; }
         st.skip_tri = 0xffffffffu;
         float t_geo = h.hit ? h.t : INFINITY;
 
@@ -2781,7 +2811,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                             float3 tr_med = exp(-sigma_t * ls.dist);
                             if (maxc(tr_med) > 1e-6f) {
                                 float tmax = ls.dist * (1.0f - 1e-4f);
-                                float vis = shadow_tr(accel, c, pv, pv, ls.dir, tmax, 0xffffffffu, MAX_TRANSPARENT-st.n_transp);
+                                float vis = shadow_tr(accel, c, pv, pv, ls.dir, tmax, 0xffffffffu, MAX_TRANSPARENT-st.n_transp, limits);
                                 if (vis > 0.0f) {
                                     float ph = hg_phase(dot(d, ls.dir), P.fog_anisotropy);
                                     accumulate(c, ls.group, st.L, st.tp * vol_w * tr_med * ls.le * (ph * vis / ls.pdf), int(st.bounce));
@@ -2927,7 +2957,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     float tmax = isfinite(ls.dist) ? ls.dist * (1.0f - 1e-4f) : INFINITY;
                     float3 tr_med = has_vol ? fog_transmittance(sigma_t, ls.dist) : float3(1.0f);
                     if (maxc(tr_med) > 1e-6f) {
-                        float vis = shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri, MAX_TRANSPARENT-st.n_transp);
+                        float vis = shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri, MAX_TRANSPARENT-st.n_transp, limits);
                         if (vis > 0.0f) {
                             float w = ls.mis && !direct_only ? power_heuristic(ls.pdf, fe.w) : 1.0f;
                             accumulate(c, ls.group, st.L, st.tp * tr_med * fe.xyz * ls.le * (vis * w / ls.pdf), int(st.bounce));
@@ -3007,7 +3037,7 @@ kernel void ideal_guides(constant Params &P [[buffer(0)]],
     float sy = (1.0f - 2.0f * (float(fp.y) + 0.5f) / H) * P.half_h;
     float3 o = P.eye.xyz;
     float3 d = safe_normalize(P.fwd.xyz + P.right.xyz * sx + P.up.xyz * sy);
-    HitG center = closest_hit_fast(A, c, o, d, 0xffffffffu);
+    HitG center = closest_hit_hw(A, c, o, d);
     if (!center.hit || !wants_ideal_guide(mats[tris[center.tri].mat])) return;
     float3 sa = float3(0), sn = float3(0);
     // High-alpha blended interfaces are mostly straight-through. Keep the
@@ -3076,7 +3106,7 @@ kernel void mark_ideal_guides(constant Params &P [[buffer(0)]],
         float sx = (2.0f * (float(fp.x) + 0.5f) / film_size(P).x - 1.0f) * P.half_w;
         float sy = (1.0f - 2.0f * (float(fp.y) + 0.5f) / film_size(P).y) * P.half_h;
         float3 d = safe_normalize(P.fwd.xyz + P.right.xyz * sx + P.up.xyz * sy);
-        HitG hit = closest_hit_fast(A,c,P.eye.xyz,d,0xffffffffu);
+        HitG hit = closest_hit_hw(A, c, P.eye.xyz, d);
         if (hit.hit && wants_ideal_guide(mats[tris[hit.tri].mat])) {
             active = true;
             if (P.guide_mode == 0u && mats[tris[hit.tri].mat].p2.y >= 0.5f) idx |= 0x80000000u;
@@ -3279,7 +3309,7 @@ kernel void history_merge(constant Params &P [[buffer(0)]], constant Params &Q [
         float sx = (2.f * (float(px) + 0.5f) / float(P.width) - 1.f) * P.half_w;
         float sy = (1.f - 2.f * (float(py) + 0.5f) / float(P.height)) * P.half_h;
         float3 d = safe_normalize(P.fwd.xyz + P.right.xyz * sx + P.up.xyz * sy);
-        HitG h = closest_hit_fast(A, c, P.eye.xyz, d, 0xffffffffu);
+        HitG h = closest_hit_hw(A, c, P.eye.xyz, d);
         if (h.hit) {
             device const MatG &gm = mats[tris[h.tri].mat];
             glass_px = (gm.p1.z > 0.001f || gm.p2.y > 0.001f);
@@ -3571,7 +3601,7 @@ kernel void render_refine(primitive_acceleration_structure accel [[buffer(0)]],
     }
     PathState st;
     path_init(st, o, d);
-    while (path_step(A, c, st, s)) {}
+    while (path_step(A, c, st, s, nullptr)) {}
     float lum = 0.2126f * st.L.x + 0.7152f * st.L.y + 0.0722f * st.L.z;
     if (packed8) {
         float4 radiance = float4(st.L, lum * lum);
@@ -3737,7 +3767,11 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
             }
             PathState st;
             path_init(st, o, d);
-            while (path_step(A, c, st, s)) {}
+            // All 31 fused argument slots are in use. Stills allocate one
+            // extra aligned float4 after the film, outside every color plane.
+            device atomic_uint *limits = (P.guide_mode & COUNT_LIMITS)
+                ? reinterpret_cast<device atomic_uint *>(acc_c + size_t(P.width) * P.height) : nullptr;
+            while (path_step(A, c, st, s, limits)) {}
             if(FC_HAS_TEXTURE && st.raster_depth>=0.f){
                 float4 f=c.texscene->fog;float z=st.raster_depth;float a;
                 if(f.z>0.f)a=1.f-exp(-pow(f.z*z,2.f));
@@ -3945,6 +3979,7 @@ kernel void wf_intersect(primitive_acceleration_structure accel [[buffer(0)]],
                          uint tid [[thread_position_in_grid]]) {
     uint n_act = atomic_load_explicit(&ctrl[2], memory_order_relaxed);
     bool need_exact = false;
+    uint left = QUERY_LIMIT;
     uint pid = 0u;
     if (tid < n_act) {
         pid = q_in[tid];
@@ -4081,7 +4116,7 @@ kernel void wf_intersect(primitive_acceleration_structure accel [[buffer(0)]],
         if (FC_SOURCE_QUERY && P.precise_hit && departing(skip) && out.hit && out.tri == (skip & SURFACE_TRI_MASK)) {
             Accels a;
             a.opaque = accel; a.transp = taccel;
-            out = other_face(a, c, o, d, out.tri, INFINITY, false);
+            out = other_face(a, c, o, d, out.tri, INFINITY, false, left);
         }
         if (!need_exact && FC_HAS_TRANSMISSION && out.hit) {
             float4 gn = tris[out.tri].gn;
@@ -4102,7 +4137,11 @@ kernel void wf_intersect(primitive_acceleration_structure accel [[buffer(0)]],
                 }
             }
         }
-        if (!need_exact) {
+        if (!left) {
+            record_limit(wf_limits(P, ctrl), 0u);
+            need_exact = false;
+            hits[pid] = aborted_hit();
+        } else if (!need_exact) {
             hits[pid] = out.hit ? float4(out.t, out.u, out.v, as_type<float>(out.tri))
                                 : float4(INFINITY, 0.0f, 0.0f, as_type<float>(0xffffffffu));
         }
@@ -4135,13 +4174,14 @@ kernel void wf_intersect_exact(primitive_acceleration_structure accel [[buffer(0
                                device const WfRay *rays [[buffer(4)]],
                                device float4 *hits [[buffer(5)]],
                                device const uint *q_exact [[buffer(6)]],
-                               device const uint *ctrl [[buffer(7)]],
+                               device atomic_uint *ctrl [[buffer(7)]],
                                device const TriG *tris [[buffer(8)]],
                                device const MatG *mats [[buffer(9)]],
                                device const TriV *triv [[buffer(10)]],
                                device const uint *partners [[buffer(11)]],
                                uint tid [[thread_position_in_grid]]) {
-    if (tid >= ctrl[12]) return;
+    if (tid >= atomic_load_explicit(&ctrl[12], memory_order_relaxed)) return;
+    uint left = QUERY_LIMIT;
     uint pid = q_exact[tid];
     WfRay r = rays[pid];
     uint skip = as_type<uint>(r.o_skip.w);
@@ -4153,7 +4193,7 @@ kernel void wf_intersect_exact(primitive_acceleration_structure accel [[buffer(0
     A.opaque = accel;
     A.transp = taccel;
     if (skip != 0xffffffffu) {
-        HitG h = beauty_hit(A, c, r.o_skip.xyz, r.d_len.xyz, skip);
+        HitG h = beauty_hit(A, c, r.o_skip.xyz, r.d_len.xyz, skip, left);
         hits[pid] = h.hit ? float4(h.t, h.u, h.v, as_type<float>(h.tri))
                           : float4(INFINITY, 0.0f, 0.0f, as_type<float>(0xffffffffu));
     } else {
@@ -4162,11 +4202,15 @@ kernel void wf_intersect_exact(primitive_acceleration_structure accel [[buffer(0
         if (htri != 0xffffffffu) {
             TriV tv = triv[htri];
             float3 p = tv.v0.xyz + wh.y * tv.e1.xyz + wh.z * tv.e2.xyz;
-            HitG partner = paired_boundary(A, c, p, htri);
+            HitG partner = paired_boundary(A, c, p, htri, left);
             if (partner.hit && dot(r.d_len.xyz, tris[partner.tri].gn.xyz) > 0.0f) {
                 hits[pid] = float4(wh.x, partner.u, partner.v, as_type<float>(partner.tri));
             }
         }
+    }
+    if (!left) {
+        record_limit(wf_limits(P, ctrl), 0u);
+        hits[pid] = aborted_hit();
     }
 }
 
@@ -4250,7 +4294,8 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
         c.env_px = env_px; c.env_alias = env_alias; c.tab = tab; c.sobol = sobol_t;
 
         do {
-            if (guard >= 64u) break;
+            if (wh.x < 0.f) break; // traversal cutoff, preserve prior radiance
+            if (guard >= BOUNCE_LIMIT) { record_limit(wf_limits(P, ctrl), 2u); break; }
             guard += 1u;
 
             uint htri = as_type<uint>(wh.w);
@@ -4496,6 +4541,12 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             alive = true;
         } while (false);
 
+        // Host dispatches at most 64 steps. Count only a live continuation,
+        // not ordinary termination at a configured depth or by roulette.
+        if (alive && guard >= BOUNCE_LIMIT) {
+            record_limit(wf_limits(P, ctrl), 2u);
+            alive = false;
+        }
         if (!is_zero(L_add)) {
             outs[pid].L.xyz += L_add;
         }
@@ -4572,10 +4623,10 @@ kernel void wf_shadow(primitive_acceleration_structure accel [[buffer(0)]],
                       device const uint *prim_to_tri [[buffer(5)]],
                       device const WfShadow *shadows [[buffer(6)]],
                       device WfOut *outs [[buffer(7)]],
-                      device const uint *ctrl [[buffer(8)]],
+                      device atomic_uint *ctrl [[buffer(8)]],
                       device const float4 *shadows_p [[buffer(9)]],
                       uint tid [[thread_position_in_grid]]) {
-    if (tid >= ctrl[1]) return;
+    if (tid >= atomic_load_explicit(&ctrl[1], memory_order_relaxed)) return;
     WfShadow sh = shadows[tid];
     Ctx c;
     c.P = &P;
@@ -4590,7 +4641,7 @@ kernel void wf_shadow(primitive_acceleration_structure accel [[buffer(0)]],
     // A shadow ray inherits the transparent bounce count of its parent path.
     uint counts = as_type<uint>(sh.c_bclamp.w);
     float vis = shadow_tr(A, c, sp, sh.so_tmax.xyz, sh.d_pid.xyz, sh.so_tmax.w, skip_tri,
-                          MAX_TRANSPARENT - min(counts >> 8, MAX_TRANSPARENT));
+                          MAX_TRANSPARENT - min(counts >> 8, MAX_TRANSPARENT), wf_limits(P, ctrl));
     if (vis > 0.0f) {
         uint pid = as_type<uint>(sh.d_pid.w);
         float3 cc = sh.c_bclamp.xyz * vis;
