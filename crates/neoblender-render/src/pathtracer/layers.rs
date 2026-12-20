@@ -38,6 +38,9 @@ pub struct LayerSettings {
     /// Half-open ranges of mesh indices in the prepared scene.
     pub assets: Vec<[u32; 2]>,
     pub instances: Vec<LayerInstance>,
+    /// Optional unmodified world-space translation and random value used
+    /// by Object Info. Keep procedural inputs independent of the BLAS basis.
+    pub instance_info: Vec<[f32; 4]>,
 }
 
 /// Emission per unit world distance inside a convex, zero-extinction medium.
@@ -215,21 +218,29 @@ impl crate::lightmix::GroupPlan {
             }
             self.instance_ranges.push([start as u32, end as u32]);
         }
+        let info = self.film_rows.len();
+        let exact = !settings.instance_info.is_empty();
+        if exact && (settings.instance_info.len() != settings.instances.len()
+            || !settings.instance_info.iter().flatten().all(|v| v.is_finite()))
+        {
+            return Err("invalid instance shader inputs".into());
+        }
+        self.film_rows.reserve(settings.instance_info.len() + settings.instances.len() * 4);
+        self.film_rows.extend(settings.instance_info);
         let offset = self.film_rows.len();
         if offset > 0xffffff {
             return Err("instance table offset overflow".into());
         }
         self.film_rows[0][2] = offset as f32;
-        self.film_rows.reserve(settings.instances.len() * 4);
-        for instance in settings.instances {
+        for (id, instance) in settings.instances.into_iter().enumerate() {
             let index = instance.asset as usize;
             let &[start, _] = self.instance_ranges.get(index).ok_or("placement asset out of range")?;
             if !instance.transform.iter().flatten().all(|x| x.is_finite()) {
                 return Err("invalid instance transform".into());
             }
             let flag = objects[settings.assets[index][0] as usize].indirect_only;
-            self.film_rows
-                .push([start as f32, index as f32, if flag { 2. } else { 3. }, 0.]);
+            let row = if exact { (info + id) as f32 } else { 0. };
+            self.film_rows.push([start as f32, index as f32, if flag { 2. } else { 3. }, row]);
             self.film_rows.extend(instance.transform);
         }
         Ok(())

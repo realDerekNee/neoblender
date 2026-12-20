@@ -463,7 +463,7 @@ class Capture(bpy.types.RenderEngine):
                 if use_instances:
                     from layer_capture import Instances
 
-                    pooled = Instances(result, placements)
+                    pooled = Instances(result, placements, job.get("exact_instance_info", False))
                 for i in dg.object_instances:
                     # An emitter can hide its own mesh but still render PATH hair.
                     if layer_capture and i.show_particles and not i.is_instance and i.object.particle_systems:
@@ -500,7 +500,7 @@ class Capture(bpy.types.RenderEngine):
                                 notes.append([o.name, "ray-selective pane omitted"])
                                 continue
                         reusable = use_instances and i.is_instance and o.type in ("MESH", "CURVE")
-                        if reusable and pooled.repeated(o, m, layer_capture.instance_key):
+                        if reusable and pooled.repeated(o, m, layer_capture.instance_key, i):
                             continue
                         if o.type == "MESH":
                             geometry(

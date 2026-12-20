@@ -145,6 +145,7 @@ pub fn layer(
     }
     let mut assets = Vec::new();
     let mut instances = Vec::new();
+    let mut instance_info = Vec::new();
     let n = spec["extra_instances"].as_u64().unwrap_or(0);
     if n != 0 {
         assert!(n <= 8_000_000);
@@ -153,7 +154,11 @@ pub fn layer(
             assets.push([offsets[a], offsets[b]]);
         }
         let file = fs::File::open(out.join("instances.bin")).unwrap();
-        assert_eq!(file.metadata().unwrap().len(), n * 52);
+        let exact = spec["instance_info"] == true;
+        assert_eq!(file.metadata().unwrap().len(), n * if exact { 68 } else { 52 });
+        if exact {
+            instance_info.reserve(n as usize);
+        }
         let mut reader = BufReader::new(file);
         instances.reserve(n as usize);
         for _ in 0..n {
@@ -165,6 +170,13 @@ pub fn layer(
                 *v = f32::from_le_bytes(chunk.try_into().unwrap());
             }
             instances.push(LayerInstance { asset, transform });
+            if exact {
+                let mut info = [0; 16];
+                reader.read_exact(&mut info).unwrap();
+                instance_info.push(std::array::from_fn(|i| {
+                    f32::from_le_bytes(info[4 * i..4 * i + 4].try_into().unwrap())
+                }));
+            }
         }
     }
     let field_count = emissive_fields.len();
@@ -185,6 +197,7 @@ pub fn layer(
                 emissive_fields,
                 assets,
                 instances,
+                instance_info,
                 ao_distance: spec["ao_distance"].as_f64().unwrap_or(0.) as f32,
             },
         )

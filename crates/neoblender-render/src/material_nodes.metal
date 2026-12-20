@@ -398,7 +398,7 @@ struct NodePoint {
     NodeRay ray;
     float3 view;
     float3 localPoint, origin;
-    float edge, pixel;
+    float edge, pixel, object_random;
     float3 p, n, ng, wi, du, dv, t, b, axis, local_n;
     float2 uv, window;
     float3 bary;
@@ -414,6 +414,7 @@ inline NodePoint node_point(thread const Ctx &ctx, uint tri, float u, float v, f
     q.p = geo.v0.xyz + geo.e1.xyz * u + geo.e2.xyz * v;
     q.localPoint = q.p;
     q.origin = g[6].xyz;
+    q.object_random = g[7].y;
     q.wi = wi;
     float3 view=q.p-ctx.P->eye.xyz;
     q.view=float3(dot(view,ctx.P->right.xyz),dot(view,ctx.P->up.xyz),dot(view,ctx.P->fwd.xyz));
@@ -489,7 +490,7 @@ inline float3 node_coordinate(thread const NodePoint &q, device const float4 *g,
     case 14:
         return float3(g[7].x);
     case 15:
-        return float3(q.ray.placement ? to_unit(hash_u32(q.ray.placement)) : g[7].y);
+        return float3(q.object_random);
     case 17:
         return float3(q.window,0.f);
     default:
@@ -948,8 +949,17 @@ inline void hit_frame(thread const Ctx &ctx, thread NodePoint &q, thread const N
     q.p = ray.point;
     if (FC_PLACEMENTS && ray.placement) {
         device const float4 *m=ctx.film_rows+ray.placement+1u;
-        float4 o=float4(q.origin,1.f);
-        q.origin=float3(dot(m[0],o),dot(m[1],o),dot(m[2],o));
+        uint info=uint(ctx.film_rows[ray.placement].w);
+        if (info) {
+            // Even a one-ULP translation error changes all three channels of White Noise.
+            float4 supplied=ctx.film_rows[info];
+            q.origin=supplied.xyz;
+            q.object_random=supplied.w;
+        } else {
+            float4 o=float4(q.origin,1.f);
+            q.origin=float3(dot(m[0],o),dot(m[1],o),dot(m[2],o));
+            q.object_random=to_unit(hash_u32(ray.placement));
+        }
     }
     q.back = dot(ray.gn, q.wi) < 0.f;
     q.ng = q.back ? -ray.gn : ray.gn;

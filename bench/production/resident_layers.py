@@ -46,7 +46,7 @@ def main():
                 bpy.context.window.scene = sc
             os.environ["NB_BENCH_LAUNCH_NS"] = str(time.time_ns())
         sc.render.resolution_x, sc.render.resolution_y = size
-        args = dict(height=options["height"], **view(indices[0]), instances=True, stream=True,
+        args = dict(height=options["height"], **view(indices[0]), instances=True, stream=True, exact_instance_info=True,
                     siblings=[view(i) for i in indices[1:]])
         extra = []
         if options.get("share_holdouts") and options["share"]:

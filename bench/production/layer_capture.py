@@ -216,14 +216,17 @@ class Instances:
     to that exact evaluated surface, including all of its material splits.
     """
 
-    def __init__(self, result, stream):
+    def __init__(self, result, stream, exact_inputs=False):
+        self.exact_inputs = exact_inputs
+        if exact_inputs:
+            result["instance_info"] = True
         self.seen = {}
         self.assets = []
         self.result, self.stream = result, stream
         self.count = 0
         self.triangles = 0
 
-    def repeated(self, o, m, flags):
+    def repeated(self, o, m, flags, instance=None):
         key = (o.original.as_pointer(), o.data.as_pointer(), flags)
         if key not in self.seen:
             # Do not use a singular placement as the basis for the rest.
@@ -243,7 +246,14 @@ class Instances:
             self.assets.append([first, end])
         _, inv, _, index, count = self.seen[key]
         transform = m @ inv
-        self.stream.write(struct.pack("<I12f", index, *transform[0], *transform[1], *transform[2]))
+        if self.exact_inputs:
+            # Reconstructing Location from a relative matrix is not stable
+            # enough for procedural nodes consuming the float bit pattern.
+            random = (instance.random_id & 0xFFFFFFFF) / 4294967295.0
+            self.stream.write(struct.pack("<I16f", index, *transform[0], *transform[1],
+                                          *transform[2], *m.translation, random))
+        else:
+            self.stream.write(struct.pack("<I12f", index, *transform[0], *transform[1], *transform[2]))
         self.count += 1
         self.triangles += count
         return True

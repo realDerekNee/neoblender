@@ -3338,7 +3338,6 @@ struct PathState {
     uint bounce, n_diff, n_gloss, n_trans, n_transp, n_vol, guard, skip_tri;
     uint first_lobe, receiver_mask;
     float matte_survival;
-    uint volume_crossings;
     bool camera_ray, terminate_next, aov_open, glossy_ray, catcher, film_data_written;
 };
 
@@ -3353,7 +3352,6 @@ inline void path_init(thread PathState &st, float3 o, float3 d) {
     st.catcher=false;
     st.film_data_written=false;
     st.matte_survival=0.f;
-    st.volume_crossings=0u;
     st.first_lobe=L_DIFFUSE;
     st.receiver_mask=0u;
     st.o = o; st.d = d;
@@ -4016,7 +4014,14 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if(layer_film(c)) {
             uint fields=uint(c.film_rows[0].w)>>4;
             if(fields) {
-                float3 emitted=integrate_emission(c,fields,o,d,t_geo,st.camera_ray,st.volume_crossings);
+                uint bounds=0u;
+                float3 emitted=integrate_emission(c,fields,o,d,t_geo,st.camera_ray,bounds);
+                // Crossing a volume-only box advances roulette but never
+                // increments the transparent surface bounce counter.
+                if (bounds && st.matte_survival>0.f && st.n_transp>uint(c.film_rows[3u].w)) {
+                    for(uint i=0;i<bounds && st.matte_survival>0.f;++i)
+                        st.matte_survival*=sqrt(saturate(maxc(st.tp)/st.matte_survival));
+                }
                 if(!is_zero(emitted)) {
                     float3 add=accumulate(c,1u,st.L,st.tp*emitted,int(st.bounce)-1);
                     path_add(c,st,add,1u);
@@ -4289,10 +4294,10 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 #endif
                 // The matte is written before path-continuation compensation.
                 // Accumulate the expectation of the lost matte weight only,
-                // keeping RGB transport unbiased. Volume boundaries count
-                // as null events even when traversed by the analytic integral.
+                // keeping RGB transport unbiased. Only true null surface
+                // events count toward transparent_min_bounce.
                 uint minimum=uint(c.film_rows[3u+3u*tri.obj].w);
-                if(minimum && st.matte_survival>0.f && st.n_transp+st.volume_crossings>minimum) {
+                if(minimum && st.matte_survival>0.f && st.n_transp>minimum) {
                     float q=sqrt(saturate(maxc(st.tp)/st.matte_survival));
                     plane(c,15).x+=avg3(st.tp*(1.f-through))*(1.f-q);
                     st.matte_survival*=q;

@@ -1,6 +1,7 @@
 """The same linked asset can be placed in collections with incompatible camera masks."""
 
 import io
+import struct
 import unittest
 from types import SimpleNamespace as Obj
 
@@ -73,6 +74,21 @@ class LayerVisibility(unittest.TestCase):
         self.assertEqual(result["instance_assets"], [[1, 2], [0, 1]])
         self.assertEqual(result["expanded_triangles"], 15)
         self.assertEqual(result["extra_instances"], 3)
+
+    def test_object_info_carries_exact_evaluated_origin(self):
+        spec = dict(blocks=[], triangles=1)
+        stream = io.BytesIO()
+        pool = Instances(spec, stream, exact_inputs=True)
+        obj = base(1)
+        self.assertFalse(pool.repeated(obj, Transform(), 0))
+        spec["blocks"].append(("leaf", 1))
+        pool.finish_base(obj, 0)
+        transform = Transform()
+        transform.translation = [np.float32(.01), np.float32(-.12345), np.float32(1.00000025)]
+        self.assertTrue(pool.repeated(obj, transform, 0, Obj(random_id=-1)))
+        self.assertTrue(spec["instance_info"])
+        self.assertEqual(len(stream.getvalue()), 68)
+        self.assertEqual(stream.getvalue()[52:], struct.pack("<4f", *transform.translation, 1.))
 
     def test_backfacing_and_uv_required_for_sided_recovery(self):
         def socket(node, name="Output"):
