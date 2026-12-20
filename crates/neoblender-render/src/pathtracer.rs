@@ -1167,6 +1167,65 @@ pub(crate) fn light_local_weight(ls: &LightSet, p: [f32; 3], idx: usize) -> f32 
     }
 }
 
+// First pick a power-CDF block, then redistribute *only* its original
+// mass. This bounds work for very large rigs without shading every lamp.
+// The same routine evaluates the returned ray at the last scattering point.
+const PANEL_BLOCK: usize = 128;
+
+#[inline]
+fn panel_weight(ls: &LightSet, p: [f32; 3], i: usize) -> f32 {
+    if let Some(l) = ls.analytic.get(i) {
+        if let LightShape::Rect { c, lu, lv, n, .. } = l.shape {
+            let to = sub(p, c);
+            let d2 = dot(to, to);
+            let front = dot(to, n);
+            if front <= 0. {
+                return 0.;
+            }
+            // RMS flux treats all three film channels symmetrically.
+            let area = lu * lv;
+            let flux = (dot(l.le, l.le) / 3.).sqrt() * area;
+            let projected = (front / d2.max(1e-20).sqrt()).max(0.05);
+            return flux * projected / d2.max(0.25 * area);
+        }
+    }
+    light_local_weight(ls, p, i)
+}
+
+#[inline(never)]
+fn panel_distribution(ls: &LightSet, p: [f32; 3], target: usize, draw: Option<f32>) -> (usize, f32) {
+    let start = target / PANEL_BLOCK * PANEL_BLOCK;
+    let end = (start + PANEL_BLOCK).min(ls.sel_pdf.len());
+    let base = ls.sel_cdf[start];
+    let limit = ls.sel_cdf[end];
+    if !ls.analytic.iter().skip(start).take(end - start).any(|l| matches!(l.shape, LightShape::Rect { .. })) {
+        return (target, ls.sel_pdf[target]);
+    }
+    let mut sums = [0.; PANEL_BLOCK];
+    let mut sum = 0.;
+    for i in start..end {
+        sum += panel_weight(ls, p, i);
+        sums[i - start] = sum;
+    }
+    if !sum.is_finite() || sum <= 0. {
+        return (target, ls.sel_pdf[target]);
+    }
+    // Integrate a small uniform component for grazing geometry and MIS
+    // support. Return the width of the actual, rounded CDF interval.
+    let scale = (1. - LIGHT_MIX_FLOOR) / sum;
+    let floor = LIGHT_MIX_FLOOR / (end - start) as f32;
+    let mut lo = base;
+    for i in start..end {
+        let t = sums[i - start] * scale + (i - start + 1) as f32 * floor;
+        let hi = if i + 1 == end { limit } else { (base + (limit - base) * t).min(limit) };
+        if draw.map_or(i == target, |u| u < hi) {
+            return (i, hi - lo);
+        }
+        lo = hi;
+    }
+    (target, 0.)
+}
+
 /// Exact discrete selection probability for light entry `target` at world point `p`.
 /// Must match `select_light` identically for unbiased MIS.
 #[inline]
@@ -1176,7 +1235,7 @@ fn light_sel_pdf(ls: &LightSet, p: [f32; 3], target: usize) -> f32 {
         return 0.0;
     }
     if n > MAX_LOCAL_LIGHTS {
-        return ls.sel_pdf[target];
+        return panel_distribution(ls, p, target, None).1;
     }
     if n == 1 {
         return if light_local_weight(ls, p, 0) > 0.0 { 1.0 } else { 0.0 };
@@ -1208,7 +1267,7 @@ fn select_light(ls: &LightSet, p: [f32; 3], u: f32) -> Option<(usize, f32)> {
     }
     if n > MAX_LOCAL_LIGHTS {
         let idx = find_cdf(&ls.sel_cdf, u);
-        let psel = ls.sel_pdf[idx];
+        let (idx, psel) = panel_distribution(ls, p, idx, Some(u));
         return (psel > 0.0).then_some((idx, psel));
     }
     if n == 1 {
@@ -7250,3 +7309,7 @@ mod physics_reference_tests;
 #[cfg(test)]
 #[path = "terminal_light_tests.rs"]
 mod terminal_light_tests;
+
+#[cfg(test)]
+#[path = "physics_many_tests.rs"]
+mod physics_many_tests;
