@@ -1,25 +1,53 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/banner-zh-dark.jpg">
-  <img src="docs/images/readme/banner-zh-light.jpg" width="100%" alt="NeoBlender：Cycles 画质，最高快 8 倍。给 AI Agent 用的 3D 引擎。">
-</picture>
-
-用代码、或者用你手上现成的 `bpy` 脚本来建模、做动画、做路径追踪渲染，跑在 Apple Metal、NVIDIA OptiX 或 CPU 上，不用打开 Blender。
-
-[English](README.md) · [快速上手](#快速上手) · [跑分](#跑分) · [功能清单](#功能清单) · [不做的事和已知短板](#不做的事和已知短板) · [Agent 技能说明](SKILL.md) · [架构](docs/ARCHITECTURE.md)
-
+<!-- results:hero -->
 <p align="center">
-  <img src="docs/images/readme/race-turntable.gif" width="100%"
-       alt="NeoBlender 和 Blender Cycles 在同一台 Mac 上渲染同一个玻璃产品场景，每一刻两边各自显示已经算完的最好画面。NeoBlender 2.0 秒到高画质，Cycles 要 5.5 秒。">
+  <img src="docs/images/readme/hero-zh.webp" width="100%" alt="NeoBlender：Cycles 画质，全套 6 个场景几何平均快 1.9 倍。四台手机由 NeoBlender 路径追踪，一道光扫过机身。">
 </p>
-<p align="center"><sub>同一台 Mac mini（M4 Pro）、同一个场景、同一个时钟，按真实速度播放。每一刻两边各显示已经算完的最好一张，
-数据来自实测扫描（12-16 按场景现在的相机重跑），不是示意动画：<a href="docs/images/readme/src/make_race.py">这张动图怎么生成的</a>。</sub></p>
+<!-- /results:hero -->
 
+<h3 align="center">和 Blender Cycles 出同一张图，只用它的一小部分时间。</h3>
+
+<p align="center">一个 4.5 MB 的 Rust 程序，给 AI Agent 和渲染流水线用。跑在 Apple Metal、NVIDIA OptiX 或 CPU 上，直接跑你的 <code>bpy</code> 脚本，不用开 Blender 窗口。</p>
+
+<p align="center"><a href="README.md">English</a> · <a href="#快速上手">快速上手</a> · <a href="#跑分">跑分</a> · <a href="#功能清单">功能清单</a> · <a href="SKILL.md">Agent 技能说明</a> · <a href="docs/ARCHITECTURE.md">架构</a></p>
+
+<!-- results:scoreboard -->
 <picture>
-  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/readme/stats-zh-narrow-dark.svg">
-  <source media="(max-width: 600px)" srcset="docs/images/readme/stats-zh-narrow-light.svg">
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/stats-zh-dark.svg">
-  <img src="docs/images/readme/stats-zh-light.svg" width="100%" alt="RTX PRO 6000 上高画质比 Cycles 快 3.2–5.7 倍；Apple M4 Pro 上预览画质快 5.3–7.4 倍（高画质 1.3–2.7 倍）；路径追踪动画快 7.5 倍；全新 NVIDIA 机器第一次出图 2.1 秒（原来 10.5 秒）；363 个 Agent 写的 bpy 脚本 346 个原生能跑；Agent 用 DSL 一次写对 98.6–100%，用 bpy 是 90.3–94.4%。">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/scoreboard-zh-dark.svg">
+  <img src="docs/images/readme/scoreboard-zh-light.svg" width="100%" alt="同画质对比 Blender Cycles，几何平均 1.90×。产品转台 2.71×；机械臂 2.23×；精密法兰 2.08×；玻璃 2.03×；焦散 1.48×；玻璃展亭 1.26×。">
 </picture>
+<!-- /results:scoreboard -->
+
+### 和 Cycles 并排
+
+<!-- results:compare -->
+<p align="center"><img src="docs/images/readme/compare-zh.jpg" width="100%" alt="一杯水，1920×1080：线左边 NeoBlender 5.1 秒，线右边 Cycles 53.4 秒，画面一致。"></p>
+<!-- /results:compare -->
+
+### 单项纪录
+
+<!-- results:records -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/records-zh-dark.jpg">
+  <img src="docs/images/readme/records-zh-light.jpg" width="100%" alt="手机产品图 10.60×（Cycles 1,023 ms，NeoBlender 96 ms）；一杯水 10.55×（Cycles 53.4 s，NeoBlender 5.1 s）；钻戒 7.01×（Cycles 21.2 s，NeoBlender 3.0 s）；香水瓶 5.97×（Cycles 18.5 s，NeoBlender 3.1 s）。">
+</picture>
+<!-- /results:records -->
+
+### 秒出第一张图，改动立刻出图
+
+<!-- results:firstframe -->
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/firstframe-zh-dark.svg">
+  <img src="docs/images/readme/firstframe-zh-light.svg" width="100%" alt="Classroom NeoBlender 0.51 秒，Cycles 1.40 秒；Monster NeoBlender 0.74 秒，Cycles 1.99 秒。之后每次改动中位 51 ms 重新出图，96 次全部低于 100 ms。">
+</picture>
+<!-- /results:firstframe -->
+
+### 视频
+
+<!-- results:film -->
+<p align="center"><img src="docs/images/readme/film-zh.webp" width="100%" alt="拉丝金属盘，25 帧：左 NeoBlender 整段 10.2 s，右 Cycles 62.2 s，同一画质。"></p>
+
+整段路径追踪视频，同画质比 Cycles 快 **6.1×**（拉丝金属盘，25 帧，1920×1080）。
+<!-- /results:film -->
 
 这一页的每个数字都来自可以重跑的报告，计时口径见[计时怎么保证公平](#计时怎么保证公平)。
 
@@ -63,7 +91,7 @@ NeoBlender 是一个约 4.5 MB 的 Rust 程序：既是命令行工具，也是 
 
 | | 无界面 Blender | NeoBlender |
 |---|---|---|
-| **同画质渲染时间** | Cycles = 1 倍 | RTX PRO 6000 上高画质快 3.2–5.7 倍；Mac 上按画质档快 1.2–8.2 倍（[见跑分](#跑分)）|
+| **同画质渲染时间** | Cycles = 1 倍 | <!-- results:why-inline -->全套 6 个场景每一项都更快，几何平均 1.9×（[见跑分](#跑分)）<!-- /results:why-inline --> |
 | **启动** | 每个任务起一个 Blender 进程，或自己管一个常驻进程 | 一个 4.5 MB 的程序；`neoblender daemon` 让 GPU 保持热状态（法兰出图 82.0 → 50.6 毫秒）|
 | **给 Agent 的输出** | 文本日志 | 每条命令一个 JSON：产物路径和大小、检查结果、错误码和修复提示 |
 | **Agent 接入方式** | 自己包一层 `blender -b --python` | 命令行 `--json`、MCP 服务（5 个工具，约 1,150 个 schema token）、HTTP 服务、[SKILL.md](SKILL.md)、[GBNF 语法](grammar/neoblender.gbnf) |
@@ -176,6 +204,39 @@ neoblender daemon start
 MCP 服务提供 5 个工具：`nb_eval`（一次调用完成建模、检查、预览和导出）、`nb_observe`（场景变化、单个零件的拓扑/贴合/取景、导出检查、测量、与参考图比对）、`nb_render`（预览、动画缩略图、路径追踪、Cycles/EEVEE、MP4）、`nb_blend`（查看或写出 `.blend`，受控的 bpy）、`nb_tx`（快照 / 回滚）。上面所有命令都为这一页在 Mac mini M4 Pro 上实际跑过。
 
 ## 跑分
+
+### 全套场景，同一个版本
+
+<!-- results:suite-table -->
+| 场景 | 对 Cycles 同画质倍数 |
+|---|---:|
+| 产品转台（金属、塑料、玻璃） | 2.71× |
+| 机械臂（烤漆金属、玻璃块） | 2.23× |
+| 精密法兰（拉丝钢、螺栓） | 2.08× |
+| 玻璃（透射、折射） | 2.03× |
+| 焦散（穿过玻璃聚出的光） | 1.48× |
+| 玻璃展亭（建筑、天空、水面） | 1.26× |
+| **几何平均** | **1.90×** |
+
+Mac mini M4 Pro，NeoBlender Metal 对 Blender Cycles Metal（Blender 5.3），高画质档（Cycles 128 spp），1280×720，同一个版本（v0.2-dev）。
+<!-- /results:suite-table -->
+
+首屏的大数是全套场景的几何平均，不是挑最好的一项。哪个场景 Cycles 更快，图上就会是一根没到 1× 线的短条。
+
+### 单项纪录
+
+<!-- results:records-table -->
+| 场景 | 分辨率 | Cycles | NeoBlender | 倍数 |
+|---|---|---:|---:|---:|
+| 手机产品图 | 1280×720 | 1,023 ms | 96 ms | **10.60×** |
+| 一杯水 | 1920×1080 | 53.4 s | 5.1 s | **10.55×** |
+| 钻戒 | 1920×1080 | 21.2 s | 3.0 s | **7.01×** |
+| 香水瓶 | 1920×1080 | 18.5 s | 3.1 s | **5.97×** |
+<!-- /results:records-table -->
+
+每一项都在同一台 Mac mini M4 Pro 上和 Cycles 实测计时，只有 NeoBlender 的画面在每一项评分上都追平或超过 Cycles 才算数（整图 PSNR、SSIM、边缘、主体和受光区域；水杯还要求每一条焦散亮带边缘误差在 1 像素内）。手机取三颗种子的中位数，Cycles 同批重跑；几个玻璃场景是两边各一次全新进程的首帧。Blender Studio 的制作场景 **Junk Shop** 和 **Spring**（6.67 亿个实例三角形）在 Mac Studio（M5 Max）上同画质比 Cycles 快 5.35 倍和 5.05 倍。
+
+### 三档画质，Apple 和 NVIDIA
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/chart-speed-zh-dark.svg">

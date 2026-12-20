@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""README hero: a NeoBlender film loop with the wordmark and the suite headline, English and Chinese.
+
+usage: make_hero.py <results.json> <film frames dir> <fonts dir> <out dir> [--fps 15] [--seconds 6]
+
+The film is a NeoBlender path-traced 1920x1080 sequence on pure black (frames f0000.png ...); the
+text column sits on the black, so no matte is needed. The headline number is the suite's geometric
+mean from results.json, so new results re-make the hero. Writes hero-{en,zh}.webp (animated) and
+hero-{en,zh}.jpg (first frame, for places that do not animate).
+
+Fonts: Inter Display (OFL) and Noto Sans SC (OFL), not shipped in the repo.
+"""
+import json
+import math
+import os
+import sys
+
+from PIL import Image, ImageDraw, ImageFont
+
+W, H = 1600, 640
+BG = (0, 0, 0)
+INK = (244, 245, 242)
+SUB = (150, 154, 150)
+ACCENT = (163, 230, 53)
+SUBJECT_X = 760
+
+COPY = {
+    "en": dict(l1="Cycles-quality renders,", l2a="", num="{g}×", l2b=" faster.",
+               sub="Every scene in the suite, one build, same Mac.",
+               tag="The path tracer built for AI agents"),
+    "zh": dict(l1="Cycles 画质，", l2a="快 ", num="{g}", l2b=" 倍。",
+               sub="全套场景，同一个版本，同一台 Mac。",
+               tag="给 AI Agent 用的路径追踪渲染器"),
+}
+
+
+def geomean(xs):
+    return math.exp(sum(math.log(x) for x in xs) / len(xs))
+
+
+def load_fonts(fdir, lang):
+    disp = os.path.join(fdir, "inter/extras/ttf")
+    f = {
+        "mark": ImageFont.truetype(os.path.join(disp, "InterDisplay-SemiBold.ttf"), 40),
+        "head": ImageFont.truetype(os.path.join(disp, "InterDisplay-SemiBold.ttf"), 66),
+        "num": ImageFont.truetype(os.path.join(disp, "InterDisplay-Bold.ttf"), 66),
+        "sub": ImageFont.truetype(os.path.join(disp, "InterDisplay-Regular.ttf"), 26),
+        "tag": ImageFont.truetype(os.path.join(disp, "InterDisplay-Medium.ttf"), 22),
+    }
+    if lang == "zh":
+        cjk = os.path.join(fdir, "NotoSansSC.ttf")
+
+        def var(size, weight):
+            ft = ImageFont.truetype(cjk, size)
+            ft.set_variation_by_axes([weight])
+            return ft
+
+        f["head"] = var(66, 600)
+        f["sub"] = var(26, 400)
+        f["tag"] = var(22, 500)
+    return f
+
+
+def text_layer(lang, g, fonts):
+    """RGBA overlay with the type; the film shows through everywhere else. Baseline-anchored so the
+    Inter numerals and the Noto CJK line share one baseline."""
+    c = COPY[lang]
+    lay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(lay)
+    x = 72
+    d.text((x, 190), "NeoBlender", font=fonts["mark"], fill=INK, anchor="ls")
+    d.text((x, 300), c["l1"], font=fonts["head"], fill=INK, anchor="ls")
+    y, cx = 384, x
+    if c["l2a"]:
+        d.text((cx, y), c["l2a"], font=fonts["head"], fill=INK, anchor="ls")
+        cx += d.textlength(c["l2a"], font=fonts["head"])
+    num = c["num"].format(g=f"{g:.1f}")
+    d.text((cx, y), num, font=fonts["num"], fill=ACCENT, anchor="ls")
+    cx += d.textlength(num, font=fonts["num"])
+    d.text((cx, y), c["l2b"], font=fonts["head"], fill=INK, anchor="ls")
+    d.text((x, 462), c["sub"], font=fonts["sub"], fill=SUB, anchor="ls")
+    return lay
+
+
+def place_frame(frame):
+    """Scale the 1920x1080 film frame so the phones fill the right of the banner."""
+    scale = H / frame.height
+    fw, fh = int(frame.width * scale), H
+    fr = frame.resize((fw, fh), Image.LANCZOS)
+    canvas = Image.new("RGB", (W, H), BG)
+    # the film's subject spans ~x 0.14-0.90 of the frame on black: start it at SUBJECT_X
+    ox = SUBJECT_X - int(0.14 * fw)
+    canvas.paste(fr, (ox, 0))
+    return canvas
+
+
+def main():
+    args = sys.argv[1:]
+    fps, seconds = 15, 6.0
+    if "--fps" in args:
+        i = args.index("--fps"); fps = int(args[i + 1]); del args[i:i + 2]
+    if "--seconds" in args:
+        i = args.index("--seconds"); seconds = float(args[i + 1]); del args[i:i + 2]
+    res_path, frames_dir, fdir, out = args
+    res = json.load(open(res_path))
+    g = geomean([s["x"] for s in res["suite"]["scenes"]])
+    files = sorted(f for f in os.listdir(frames_dir) if f.endswith(".png"))
+    src_fps = 30
+    step = max(1, round(src_fps / fps))
+    picks = files[: int(seconds * src_fps)][::step]
+    os.makedirs(out, exist_ok=True)
+    for lang in ("en", "zh"):
+        lay = text_layer(lang, g, load_fonts(fdir, lang))
+        frames = []
+        for name in picks:
+            base = place_frame(Image.open(os.path.join(frames_dir, name)).convert("RGB"))
+            base.paste(lay, (0, 0), lay)
+            frames.append(base)
+        frames[0].save(os.path.join(out, f"hero-{lang}.jpg"), quality=88, optimize=True, progressive=True)
+        webp = os.path.join(out, f"hero-{lang}.webp")
+        frames[0].save(webp, save_all=True, append_images=frames[1:], duration=int(1000 / fps), loop=0,
+                       quality=80, method=4)
+        print(webp, os.path.getsize(webp), len(frames), "frames")
+
+
+if __name__ == "__main__":
+    main()
