@@ -55,7 +55,9 @@ def water_check(rows):
                            **{k:r[k] for k in criteria},width_ok=sum(abs(d)<=TOL for d in delta),
                            max_px=max(map(abs,delta)),png_sha=r["png_sha"]))
     stats = interval([index[k]["subject"] for k in tags],index[old]["subject"])
-    for metric in set(criteria)-{"subject"}:
+    for metric in criteria:
+        if metric == "subject":
+            continue
         stats["avg_"+metric] = mean(index[k][metric] for k in tags)
     other = all(index[old][k]>=0 and stats["avg_"+k]>=0 for k in criteria if k!="subject")
     assert report[1]["width_ok"]==18 and all(index[backup][k]>=0 for k in criteria)

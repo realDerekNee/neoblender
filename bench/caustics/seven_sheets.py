@@ -222,7 +222,7 @@ def speeds(selected):
         r=rows.get(n)
         for j in range(2):
             v = r and r["x" if j else "baseline_x"]
-            if not v or (n=="whisky" and not j):
+            if not v:
                 text(d,(279,y+41*j),("上轮缺整帧参考" if n=="whisky" and not j else "尚未确认"),19,muted)
                 continue
             color=teal if j else blue
@@ -259,7 +259,7 @@ def revision_chart(before, after):
         text(d,(56,y+34),label[n],23,ink,True)
         old=older.get(n,{})
         new=newer.get(n,{})
-        values=[old.get("baseline_x") if n!="whisky" else None,old.get("x"),new.get("x")]
+        values=[old.get("baseline_x"),old.get("x"),new.get("x")]
         for j,(v,col) in enumerate(zip(values,colors)):
             top=y+j*36
             if not v:
@@ -270,7 +270,9 @@ def revision_chart(before, after):
             d.rounded_rectangle((259,top,x,top+24),radius=4,fill=col)
             text(d,(x+15,top-3),f"{float(v):.2f}×",21,col,True)
     d.line((54,860,1495,860),fill=grid,width=2)
-    text(d,(56,886),"水杯移植前按 12 个种子复验，移植后要求五项和 18 条边同时通过。钻戒分组 4608 单列。",22,muted)
+    text(d,(56,881),"水杯移植前按 12 个种子复验，移植后要求五项和 18 条边同时通过。钻戒分组 4608 单列。",21,muted)
+    if "whisky" in newer and older.get("whisky",{}).get("baseline_x"):
+        text(d,(56,919),"威士忌使用本轮合成的 12,288 spp 固定参考，R6 倍数来自原始成片的重新计分。",20,muted)
     im.save(root/"revisions.png")
 
 
