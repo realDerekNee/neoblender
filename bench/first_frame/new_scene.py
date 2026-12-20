@@ -89,7 +89,7 @@ def measure(args):
                    or args.material_workers or args.camera_only_bakes or args.overlap_geometry or args.share_source
                    or args.split_collection
                    or args.early_bvh or args.bulk_mesh or args.shared_upload or args.short_pacing
-                   or args.render_graph_only or args.fine_bands or args.bounded_bands):
+                   or args.render_graph_only or args.fine_bands or args.bounded_bands or args.static_mesh):
         raise ValueError("Cycles uses its own renderer")
     driver.setup(args)
     dest = args.dest.resolve()
@@ -119,6 +119,10 @@ def measure(args):
             job["material_workers"] = args.material_workers
             job["camera_only_bakes"] = args.camera_only_bakes
             job["overlap_geometry"] = args.overlap_geometry
+            if args.static_mesh:
+                if not args.split_collection:
+                    raise ValueError("static mesh reading requires a split collection")
+                job["static_mesh"] = True
             if args.split_collection:
                 if not args.material_workers or not args.overlap_geometry or args.scene != "monster":
                     raise ValueError("split mesh requires Monster, local material workers and geometry overlap")
@@ -154,6 +158,10 @@ def measure(args):
                     or result["first_stages"].get("bundle_miss") or result["device"] != "metal"):
                 raise ValueError("expected a first render with a shipped binary")
             logs = [folder / "capture.log"] + [folder / f"first-charts{i}.log" for i in range(job["chart_workers"])]
+            if args.static_mesh:
+                if not args.split_collection:
+                    raise ValueError("static mesh reading requires a split collection")
+                job["static_mesh"] = True
             if args.split_collection:
                 logs.append(folder / "collection.log")
             driver.record(folder / "first-capture.json", captured, job)
@@ -197,6 +205,7 @@ def main():
                    help="upload positions and submit the opaque BVH before the preview chart barrier")
     p.add_argument("--material-workers", action="store_true", help="UV workers read local materials only")
     p.add_argument("--share-source", action="store_true", help="expand a self-contained gzip .blend once per request")
+    p.add_argument("--static-mesh", action="store_true", help="read independent geometry on the mesh host")
     p.add_argument("--split-collection", help="evaluate a static mesh collection in an independent reader")
     p.add_argument("--camera-only-bakes", action="store_true", help="omit light sampling tables in unlit charts")
     p.add_argument("--render-graph-only", action="store_true")

@@ -46,7 +46,8 @@ def serve():
             if split:
                 sys.path.insert(0, str(here))
                 from collection_mesh import load_group, export_group
-                scene, objects = load_group(bpy, packet["src"], packet["job"]["split_collection"])
+                scene, objects = load_group(bpy, packet["src"], packet["job"]["split_collection"],
+                                            packet["job"], packet["started"])
             elif partial:
                 count = load_materials(bpy, packet["src"])
             elif bpy.ops.wm.open_mainfile(filepath=packet["src"], load_ui=False, use_scripts=False) != {"FINISHED"}:

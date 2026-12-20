@@ -435,6 +435,7 @@ def curves(o, m):
 # successful render and process exit before accepting the measurement.
 early_handoff = job.get("bulk_mesh") and job.get("pipeline") and pages is not None
 split_plan = None
+static_objects = {}
 
 
 def publish_capture():
@@ -546,7 +547,27 @@ class Capture(bpy.types.RenderEngine):
                     sys.path.insert(0, str(here.parent / "first_frame"))
                     from parallel_geometry import ParallelGeometry
                     shared["writer"] = files.enter_context(ParallelGeometry(f, profile))
+                if static_objects:
+                    rows = static_mesh.import_rows(out, int(os.environ["NB_BENCH_LAUNCH_NS"]), static_objects, profile)
+                    raw = files.enter_context((out / "static.raw").open("rb"))
+
                 def splice():
+                    order = split_plan[2]
+                    while len(owners) < len(order):
+                        name = order[len(owners)]
+                        if len(owners) == split_plan[1]:
+                            splice_group()
+                        elif name in static_objects:
+                            obj, matrix, offset, parts = rows.pop(name)
+                            first = len(blocks)
+                            for slot, _, count in parts:
+                                emit(f, obj.material_slots[slot].material, None, matrix, deferred=count)
+                            static_mesh.copy_range(raw.fileno(), f, offset, sum(p[2] for p in parts)*96)
+                            owners.append([name, first, len(blocks), False])
+                        else:
+                            break
+
+                def splice_group():
                     # Single-slot, shadow-casting, non-overlay objects. Start
                     # their charts now and let the main graph keep walking.
                     for obj in split_plan[0]:
@@ -564,7 +585,7 @@ class Capture(bpy.types.RenderEngine):
                     if not i.show_self:
                         continue
                     o, m = i.object, i.matrix_world
-                    if split_plan and len(owners) == split_plan[1]:
+                    if split_plan:
                         splice()
                     first = len(blocks)
                     if o.type == "LIGHT":
@@ -599,8 +620,7 @@ class Capture(bpy.types.RenderEngine):
                     if job.get("first_frame") and len(blocks) > first:
                         owners.append([o.name_full, first, len(blocks), bool(i.is_instance)])
                 if split_plan:
-                    if len(owners) == split_plan[1]:
-                        splice()
+                    splice()
                     if [o[0] for o in owners] != split_plan[2] or any(o[3] for o in owners):
                         raise ValueError("render graph did not preserve collection order")
                 if early_handoff:
@@ -743,6 +763,9 @@ if not job.get("live"):
         if not (early_handoff and job.get("material_workers") and job.get("first_frame") and job.get("overlap_geometry")):
             raise ValueError("unsupported mesh split")
         split_plan = collection_mesh.plan(sc, job["split_collection"])
+        if job.get("static_mesh"):
+            import static_mesh
+            static_objects = static_mesh.detach(sc, split_plan[0])
     bpy.utils.register_class(Capture)
     r.engine = Capture.bl_idname
     before_geometry = time.perf_counter()

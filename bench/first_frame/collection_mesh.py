@@ -76,11 +76,23 @@ def plan(scene, name):
     return items, first, meshes
 
 
-def load_group(bpy, path, name):
+def load_group(bpy, path, name, job, started):
     with bpy.data.libraries.load(path, link=False) as (source, target):
         if name not in source.collections:
             raise ValueError("missing mesh collection")
         target.collections = [name]
+        if job.get("static_mesh"):
+            for ids, names in ((bpy.data.materials, source.materials), (bpy.data.objects, source.objects)):
+                for item in ids:
+                    if item.name in names:
+                        item.name = ".NB factory " + item.name
+            names = list(source.objects)
+            target.objects = names[:]
+    if job.get("static_mesh"):
+        import static_mesh
+        if [o and o.name_full for o in target.objects] != names:
+            raise ValueError("ambiguous object IDs")
+        static_mesh.export(target.objects, job, started, bpy.app.version)
     collection, = target.collections
     if collection is None or collection.name_full != name:
         raise ValueError("ambiguous mesh collection")
