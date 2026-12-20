@@ -5,11 +5,22 @@ import json
 
 from accept import START, report
 from convergence import score as convergence
+from profiles import PAIRS
 
 
 def rows(path):
     with path.open() as f:
         return list(csv.DictReader(f))
+
+
+def fixed_spatial(scores):
+    """Both presets must keep every non-port scene at the original budget."""
+    expected = {(mode, scene) for mode in ('physics', 'product') for scene in PAIRS}
+    seen = {(row['profile'], row['case']) for row in scores}
+    if len(scores) != len(expected) or seen != expected:
+        raise ValueError('Incomplete or duplicate two-preset scores')
+    return all(row['spatial_passed'] == 'True' for row in scores
+               if row['case'] not in ('port2', 'port60'))
 
 
 def check(root, rec, high=None):
@@ -34,9 +45,8 @@ def check(root, rec, high=None):
     if high:
         # Require the native budget on all other scenes and the high-spp rerun
         # on both glass ports. Preserve all original numbers and pass flags.
-        spatial = all(r['spatial_passed']=='True' for r in rows(path/'cycles.csv')
-                      if r['profile']=='physics' and r['case'] not in ('port2','port60'))
-        converged = convergence(high,dict(rec,profiles=['physics']),16384)
+        spatial = fixed_spatial(rows(path/'cycles.csv'))
+        converged = convergence(high,rec,16384)
         passed = passed and spatial and converged
     print(rec['ref'],rec['revision'][:12],'port regression',passed,
           'fixed-budget physics',physics['passed'],'product',summary['product']['passed'])

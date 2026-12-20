@@ -37,6 +37,7 @@ python3 bench/physics/accept.py --score --out .audit/all-01
 `NB_PHYSICS_REFERENCE=1 NB_CYCLES_BSDF=1` 是额外的方向性对照。它保留参考路径设置，改变多散射与分层模型。单独使用 `NB_CYCLES_BSDF` 不会改变产品档。比较 `exit_front_150_94_100` 和 `exit_back_150_94_100` 时必须分别列出两个半球。此组独立运行，不纳入互易性成绩。19 与 20 各有一个 Rust 测试。
 
 ```sh
+cargo test --offline --locked -p neoblender-render --lib wavefront_allows_the_last_physical_specular_hit
 cargo test --offline --locked -p neoblender-render --lib metal_refit_preserves_shared_corners
 cargo test --offline --locked -p neoblender-render --lib smooth_point_does_not_pick_up_a_continuous_specular_peak
 NB_PHYSICS_REFERENCE=1 NB_CYCLES_BSDF=1 cargo test --offline --locked -p neoblender-render --lib cycles_directional_bsdf -- --ignored
@@ -154,7 +155,7 @@ python3 bench/physics/accept.py --out .audit/new-01 --profile both \
 
 使用 `--dark` 时，暗部原始与降噪结果也必须通过。`--require-dark` 会拒收缺这个探针的记录。默认严格要求 `oidn-quality-metal`。针对原生仅有 `oidn-quality` 标签的旧版视频 10x，在独立目录里执行 `accept.py --dark --dark-denoiser oidn-quality`，其他参数同上。指定的标签写入清单，重新评分时不能自动放宽。此项只验暗部均值与跳变，不能证明分支支持内核的全部停采选项。
 
-`port_check.py` 单独核对两档各 45 项、6 个微光源检查、9 项配对能量及产品档高亮白炉零钳制。传入 `--high` 时另外要求物理档七个原预算空间检查和两个 16384 spp 折射复测。只要原预算空间误差或产品档有一项未过，`accept.py` 的完整判定仍为失败。`convergence.py` 默认复核原清单中的全部档位，移植回归仅从中读取物理档。完整数据与回归结果应同时发布。各线在自身工作树可以独立运行以下 Rust 检查。共享 Mac 上以审查脚本目录的 `lock.sh` 保护会使用 GPU 的测试。
+`port_check.py` 单独核对两档各 45 项、6 个微光源检查、9 项配对能量及产品档高亮白炉零钳制。传入 `--high` 时另外要求两档各七个原预算空间检查和两个 16384 spp 折射复测。只要原预算空间误差或产品档有一项未过，`accept.py` 的完整判定仍为失败。`convergence.py` 默认复核原清单中的全部档位，移植回归同样要求两档，产品档需提供未钳制对照。完整数据与回归结果应同时发布。各线在自身工作树可以独立运行以下 Rust 检查。共享 Mac 上以审查脚本目录的 `lock.sh` 保护会使用 GPU 的测试。
 
 ```sh
 LOCK_SH="$AUDIT/bench/physics/lock.sh"
