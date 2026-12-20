@@ -29,6 +29,9 @@ def checked_rgb(path, sha, shape):
 def groups(key, source, native, cycles):
     n = SAMPLES[key]
     src = read(ROOT / "r4" / source / key)
+    camera = json.loads((ROOT / "r4" / source / key / "native.json").read_text())[
+        "camera"
+    ][6:9]
     control = read(ROOT / "r3" / (cycles + "main") / key / "cycles")
     w, h = control["transport"]["res"]
     shape = (h, w, 3)
@@ -52,6 +55,10 @@ def groups(key, source, native, cycles):
                 raise ValueError("over budget")
         if (
             a.get("border")
+            or not np.array_equal(
+                np.asarray(a.get("effective_controls", camera), "f4"),
+                np.asarray(camera, "f4"),
+            )
             or a.get("replay")
             or c["job"]["debug"]
             or c["job"]["backend"] != "cycles"

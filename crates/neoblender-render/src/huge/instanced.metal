@@ -331,13 +331,13 @@ inline float light_importance(constant LampData &l,float3 p){
     float factor=kind==1u?.25f:max(.03f,dot(-d,l.z.xyz)*rsqrt(max(r2,1.e-12f)));
     return factor*maxc(l.power.xyz)/max(1.e-10f,r2+.25f*area);
 }
-// With restricted visibility only part of the BSDF mixture can illuminate
-// the point. Use the flat lamp distribution for the *balance heuristic*
-// in both directions. The draw still uses spatial importance and its
-// reciprocal in le. Mixing those two probabilities would bias the result.
+// A ribbon can expose a reflection and a transmission lobe even on
+// the same geometric side. Match its actual spatial proposal for MIS
+// in both directions. Preserve the uniform heuristic for restricted
+// surface lamps, with the true selection probability still in le.
 inline bool restricted_lamp(uint mask){return (mask&14u)!=14u;}
 struct SampledLamp{float3 dir,le;float dist,misPdf,total;uint mask;bool shadow;};
-__attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBuffers &b,uint count,float3 p,float3 u){
+__attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBuffers &b,uint count,float3 p,float3 u,bool fiber=false){
     SampledLamp v={};
     float total=0;
     for(uint i=0;i<count;i++) total+=light_importance(b.lights[i],p);
@@ -380,7 +380,7 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
             }
             v.dist=length(delta);v.dir=delta/max(1.e-9f,v.dist);
         }
-        if(restricted_lamp(v.mask))v.misPdf*=total/(a*float(count));
+        if(!fiber&&restricted_lamp(v.mask))v.misPdf*=total/(a*float(count));
         break;
     }
     return v;
@@ -392,13 +392,13 @@ inline float pair_balance(float pdf,float other){
     float t=other/max(1.e-20f,pdf);
     return 1.f/(1.f+t*t);
 }
-// Zero signals a delta event. Straight-through glass and mirror hits have
+// Zero signals a delta event. Straight, refracted and mirror rays have
 // probability mass, never a finite solid-angle PDF competing with NEE.
 inline float lamp_hit_pdf(uint label,float pdf){
-    return label==L_STRAIGHT||label==L_MIRROR ? 0.f : pdf;
+    return label==L_STRAIGHT||label==L_REFRACT||label==L_MIRROR ? 0.f : pdf;
 }
 inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,float3 p,float3 dir,
-                         float start,float end,uint mask,float pdf){
+                         float start,float end,uint mask,float pdf,bool fiber){
     float3 radiance=0;
     if(total<=0.f)return radiance;
     for(uint i=0;i<count;i++){
@@ -430,7 +430,7 @@ inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,floa
             }
             jac=cosine/(t*t);
         }
-        float other=restricted_lamp(uint(l.power.w))?1.f/(float(count)*area*jac):
+        float other=!fiber&&restricted_lamp(uint(l.power.w))?1.f/(float(count)*area*jac):
                     light_importance(l,p)/(total*area*jac);
         float weight=pdf==0.f?1.f:pair_balance(pdf,other);
         radiance+=l.power.xyz*(scale*INV_PI_F*weight/area);
@@ -481,7 +481,8 @@ __attribute__((noinline)) bool scatter_disk(SceneAS as,thread const SceneBuffers
     ray test(p+dir*z+r*(u*cos(phi)+v*sin(phi)),-dir,0.f,2.f*z);
     float pdf=avg3(radial_response(d,r)),sum=0;
     if(pdf<=0.f)return false;
-    float3 out_p=p,out_n=n,out_ng=ng,weight=0;
+    ProjectHit selected={};
+    float3 weight=0;
     for(uint step=0;step<48u&&test.min_distance<test.max_distance;step++){
         auto h=intersect_scene(as,b,test,63u);
         if(h.type==intersection_type::none)break;
@@ -493,13 +494,28 @@ __attribute__((noinline)) bool scatter_disk(SceneAS as,thread const SceneBuffers
         float w=avg3(abs(energy));
         sum+=w;
         if(random_f(seed)*sum<w){
-            weight=energy/w;out_p=q.p;
-            out_n=q.back!=back?-q.n:q.n;
-            out_ng=q.back!=back?-q.ng:q.ng;
+            weight=energy/w;
+            selected=h;
         }
     }
-    p=out_p;surface_n=out_n;ng=out_ng;tp*=weight*sum;
-    return sum>0.f;
+    if(!(sum>0.f))return false;
+    // Shade the selected exit once, after reservoir sampling. The bump
+    // field is evaluated at the exit UV, never copied from the entry.
+    auto exit=project_point(b,selected,test,NodeRay{},float2(0));
+    float4 values[NB_PROJECT_REGS];
+    device const float4 *g=b.programs+shape(b,selected).program;
+    device const float4 *leaf=node_eval(g,exit,values);
+    float3 normal=exit.n;
+    for(uint j=0;j<uint(g[11].y);j++,leaf+=8){
+        if(uint(leaf[0].x)!=0u||leaf[7].z==0.f)continue;
+        float3 bump=values[uint(leaf[1].z)].xyz;
+        if(!is_zero(bump))normal=safe_normalize(bump);
+    }
+    p=exit.p;
+    surface_n=exit.back!=back?-normal:normal;
+    ng=exit.back!=back?-exit.ng:exit.ng;
+    tp*=weight*sum;
+    return true;
 }
 inline float3 clipped(float3 value,float threshold){
     float intensity=avg3(abs(value));
@@ -651,6 +667,8 @@ struct Continuation {
     packed_float3 glow; float total;
     packed_float3 emission; uint group;
     packed_float3 ao; uint scatters;
+    // Visibility is six bits. Carry the previous proposal in bit six
+    // across regrouping without exposing it to the intersection mask.
     float2 window; uint mask,step;
     uint flags,transparent,medium,instance;
     uint4 depth;
@@ -785,6 +803,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
     float alpha=1.f,min_pdf=1.e12f;
     NodeRay info={};info.flags=1u;
     uint mask=1u;
+    bool previousFiber=false;
     Ctx ctx;ctx.tab=tables;
     float3 glow=0,previousP=0;
     float previousTotal=0,previousPdf=0;
@@ -796,7 +815,8 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         seed=task.seed;tp=task.weight;min_pdf=task.minpdf;
         L=task.radiance;alpha=task.alpha;previousP=task.previous;previousPdf=task.pdf;
         glow=task.glow;previousTotal=task.total;emission=task.emission;stream.group=task.group;
-        ao=task.ao;window=task.window;mask=task.mask;first=task.step;
+        ao=task.ao;window=task.window;mask=task.mask&63u;first=task.step;
+        previousFiber=(task.mask&64u)!=0u;
         info.flags=task.flags;info.transparent=task.transparent;medium=task.medium;info.depth=task.depth;
         scatters=task.scatters;
     }
@@ -846,7 +866,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         next[dest]=Continuation{packed_float3(r.origin),index+lane*(batch.w*batch.h),packed_float3(r.direction),seed,
             packed_float3(tp),min_pdf,packed_float3(L),alpha,packed_float3(previousP),previousPdf,
             packed_float3(glow),previousTotal,packed_float3(emission),stream.group,packed_float3(ao),scatters,
-            window,mask,step,info.flags,info.transparent,medium,h.instance_id,info.depth,h.primitive_id,h.distance,h.type==intersection_type::curve?float2(h.curve_parameter,0):h.triangle_barycentric_coord};
+            window,mask|(uint(previousFiber)<<6u),step,info.flags,info.transparent,medium,h.instance_id,info.depth,h.primitive_id,h.distance,h.type==intersection_type::curve?float2(h.curve_parameter,0):h.triangle_barycentric_coord};
         uint rank=atomic_fetch_add_explicit(active+16u+(stage+1u)*64u+bin,1u,memory_order_relaxed);
         rank_and_bin[dest]=(rank<<6u)|bin;
         return;
@@ -855,7 +875,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         if(!camera&&previousTotal>0.f){
             float offset=max(0.f,dot(r.origin-previousP,r.direction));
             float end=h.type==intersection_type::none?INFINITY:offset+h.distance;
-            L+=clipped(tp*lamp_hits(b,batch.lights,previousTotal,previousP,r.direction,offset,end,mask,previousPdf),hitLimit);
+            L+=clipped(tp*lamp_hits(b,batch.lights,previousTotal,previousP,r.direction,offset,end,mask,previousPdf,previousFiber),hitLimit);
         }
         if(h.type==intersection_type::none){
             if(cam[5].w>0.f&&camera)alpha=1.f-avg3(tp);
@@ -965,10 +985,20 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                 Lobe l=cl.lobes[j];
                 if(l.kind!=K_DIFFUSE)continue;
                 float amount=saturate(scatter.w);
-                float prob=amount*l.sw/cl.sw_sum;
+                // Burley samples one of the active RGB profiles. Account
+                // for that channel count in selection only. Throughput on
+                // both branches still divides by the actual probability.
+                float channels=dot(select(float3(0.f),float3(1.f),scatter.xyz>1.e-6f),float3(1.f));
+                float prob=channels*amount*l.sw/(cl.sw_sum+(channels-1.f)*amount*l.sw);
                 if(random_f(seed)<prob){
                     if(!scatter_disk(as,b,h.instance_id,p,ng,n,q.back,tp,scatter.xyz,seed)){tp=0.f;break;}
                     tp*=l.weight*(amount/max(1.e-7f,prob));
+                    // Apply the same reciprocal exit model to the disk
+                    // event and to a diffuse hit without spatial diffusion.
+                    for(uint k=0;k<cl.n;k++){
+                        if(cl.lobes[k].kind==K_SPEC)
+                            cl.bssrdf_exit=float2(cl.lobes[k].alpha,cl.lobes[k].eta);
+                    }
                     cl.n=1;cl.sw_sum=1.f;cl.ng=ng;wi=ng;
                     cl.smooth_ref=float4(0); // New normal after a subsurface exit.
                     cl.lobes[0]=Lobe{K_DIFFUSE,1.f,0.f,1.f,n,float3(1),float3(1)};
@@ -981,7 +1011,8 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             }
         }
         if(maxc(tp)<=0.f||cl.sw_sum<=0.f)break;
-        SampledLamp lamp=draw_lamp(b,batch.lights,p,next4(stream,net).xyz);
+        previousFiber=h.type==intersection_type::curve;
+        SampledLamp lamp=draw_lamp(b,batch.lights,p,next4(stream,net).xyz,previousFiber);
         if(maxc(lamp.le)>0.f){
             float4 eval=visible_bsdf(cl,wi,lamp.dir,lamp.mask);
             float3 bsdf=eval.xyz;

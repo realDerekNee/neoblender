@@ -1120,7 +1120,10 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
                 w *= max(0.f, 1.f - maxc(max(NODE_RGB(15), 0.f)) * ltc.z * NODE_F(13));
             }
         }
-        float coat = max(NODE_F(8), 0.f);
+        // With reciprocal transport, compensated_lobe already supplies
+        // the energy recovery. Applying the old incident-only gain here
+        // would count multiple scattering a second time.
+        float coat = NB_RECIPROCAL ? saturate(NODE_F(8)) : max(NODE_F(8), 0.f);
 #ifdef NB_INSTANCED
         bool reflective=q.allowCaustics.x>0.f, refractive=q.allowCaustics.y>0.f;
 #else
@@ -1128,8 +1131,8 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
 #endif
         if (reflective && coat > WEIGHT_CUTOFF) {
             float cr = saturate(NODE_F(9)), ca = cr * cr, ce = max(1.f, NODE_F(10)), mu = saturate(dot(cn, wi));
-            float albedo = mix(f0_from_ior(ce), 1.f, tab_s_ior(tab, ca, mu, ce));
-            float3 em = energy_multiplier(tab, ca, mu, float3(fresnel_dielectric_fss(ce)));
+            float albedo = NB_RECIPROCAL ? layer_reflection(tab,max(blur,ca),mu,ce) : mix(f0_from_ior(ce), 1.f, tab_s_ior(tab, ca, mu, ce));
+            float3 em = NB_RECIPROCAL ? float3(1) : energy_multiplier(tab, ca, mu, float3(fresnel_dielectric_fss(ce)));
             node_push(cl, aov, want, K_COAT, cn, w * coat * em, w * coat * albedo, max(blur, ca), ce, 1.f, 0.f, 0.f,
                       1.f);
             float path = rsqrt(max(1.e-8f, 1.f - (1.f - mu * mu) / (ce * ce)));
@@ -1158,7 +1161,7 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
         float metal = kind == 2u ? 1.f : saturate(NODE_F(5));
         if (metal > WEIGHT_CUTOFF) {
             float3 fss = kind == 2u ? cb : mix(cb, float3(1), 1.f / 21.f);
-            float3 em = multi && !NB_REF ? energy_multiplier(tab, alpha, mu, fss) : float3(1);
+            float3 em = multi && !NB_REF && !NB_RECIPROCAL ? energy_multiplier(tab, alpha, mu, fss) : float3(1);
             float3 alb = kind == 2u ? cb : mix(cb, float3(1), pow(1.f - mu, 5.f));
             if(reflective) node_push(cl, aov, want, K_METAL, sn, w * metal * em, w * metal * alb, ax, kind == 2u ? -1.f : 1.f, cb,
                       axis, film, spec);
@@ -1204,8 +1207,8 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
             float s = tab_s_ior(tab, alpha, mu, max(eta, 1.f / eta));
             float3 alb = film.x > .1f ? node_film(mu, eta, film) : mix(f0 * spec, float3(1), s);
             float3 em =
-                multi && !NB_REF ? energy_multiplier(tab, alpha, mu, float3(fresnel_dielectric_fss(eta)) * spec) : float3(1);
-            float3 layer = alb * em * tab_e(tab, alpha, mu).x;
+                multi && !NB_REF && !NB_RECIPROCAL ? energy_multiplier(tab, alpha, mu, float3(fresnel_dielectric_fss(eta)) * spec) : float3(1);
+            float3 layer = NB_RECIPROCAL && film.x<=.1f ? float3(layer_reflection(tab,ax,mu,eta)) * spec : alb * em * tab_e(tab, alpha, mu).x;
             node_push(cl, aov, want, K_SPEC, sn, w * em, w * layer, ax, eta, 1.f, axis, film, spec);
             w *= max(1.f - maxc(layer), 0.f);
         }

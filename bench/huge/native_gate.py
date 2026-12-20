@@ -114,6 +114,10 @@ def sweep(
                 raise ValueError("asset mix")
         if (
             n.get("replay") is not None
+            or not np.array_equal(
+                np.asarray(n.get("effective_controls", graph["camera"][6:9]), "f4"),
+                np.asarray(graph["camera"][6:9], "f4"),
+            )
             or n.get("border") is not None
             or n["args"]["source"] != snapshot
             or p["args"]["source"] != tag

@@ -843,6 +843,11 @@ struct Closure {
 #ifdef NB_NODES
     // Unperturbed shading frame. w = 0 on other paths, +/-1 for correction on/off.
     float4 smooth_ref = float4(0);
+#ifdef NB_INSTANCED
+    // Diffusion replaces the surface closures, but the outgoing ray still
+    // crosses the dielectric interface. Retain its roughness and relative IOR.
+    float2 bssrdf_exit = float2(0);
+#endif
 #endif
 };
 // Denoiser-guide accumulation (Cycles: diffuse-ish lobes' albedo, specular chains pass through).
@@ -1392,6 +1397,14 @@ inline float exit_layer(thread const Closure &c, uint kind, float3 wo) {
             exit *= 1.f - escaped;
         }
     }
+#ifdef NB_INSTANCED
+    if (kind == K_DIFFUSE && c.bssrdf_exit.y > 0.f) {
+        spec = true;
+        spec_alpha = c.bssrdf_exit.x;
+        spec_eta = c.bssrdf_exit.y;
+        exit *= 1.f - layer_reflection(c.tab, spec_alpha, abs(dot(wo, c.lobes[0].n)), spec_eta);
+    }
+#endif
     if (coat_w == 0.f && !spec) return 1.f;
     float coat_sum = 0.f, spec_sum = 0.f;
     for (uint i = 0; i < 16; ++i) {
@@ -1565,6 +1578,15 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
         if (l.kind == K_GLASS) {
             float3 tr = (1.f - fc.x) * l.tint;
             float pr = fc.x / max(fc.x + avg3(tr), 1.e-12f);
+#ifdef NB_NODES
+            // A Refraction BSDF has no reflection lobe, including at
+            // zero roughness. Match the finite-width node and reject TIR.
+            if (l.spec.x < 0.f) {
+                if (fc.y <= 0.f) return false;
+                tr = l.tint;
+                pr = 0.f;
+            }
+#endif
             if (u.w < pr) {
                 pdf *= pr;
             } else {
