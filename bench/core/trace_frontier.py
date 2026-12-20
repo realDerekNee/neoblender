@@ -111,7 +111,17 @@ def stages(dest, j, batch, spec):
         else:
             widths.append(1280)
     neighbor = flags.get("NB_CORE_NEIGHBOR") == "1"
-    protect = flags.get("NB_CORE_GLASS_MIN") == "8"
+    floor = int(flags.get("NB_CORE_GLASS_MIN", 0))
+    protect = floor in (8, 48, 96)
+    if floor > 8:
+        assert (
+            log.count(
+                f"nb: primary glass protected through {min(floor, j['spp'])} samples"
+            )
+            == 4
+        )
+    else:
+        assert "nb: primary glass protected through" not in log
     assert log.count("nb: neighbor allocation before split checks") == 4 * neighbor
     assert log.count("nb: glass span protected through 8 samples") == 4 * protect
     if neighbor or protect:
@@ -170,9 +180,16 @@ def assess(root, n):
     assert Path(a.__file__).resolve().parent == audit.resolve()
 
     d = root / f"round{n}"
-    ids = seed_set(79) if n == 90 else pm.seeds
-    cy = d / "cycles" if n == 90 else root / "round70/cycles"
-    spec = reference(root, 79) if n == 90 else ta.config(root)
+    cy = d / "cycles" if n in (90, 96) else root / "round70/cycles"
+    if n == 96:
+        import trace_sparse as sparse
+
+        ids = sparse.SEEDS
+        spec = sparse.reference(root)
+        assert (cy / "cycles128.py").read_text() == pm.blender_script()
+    else:
+        ids = seed_set(79) if n == 90 else pm.seeds
+        spec = reference(root, 79) if n == 90 else ta.config(root)
     records = ta.tc.verify(cy, spec)
     assert (
         0
@@ -183,6 +200,8 @@ def assess(root, n):
     batch = load(d / "batch.json")
     if n == 83:
         from trace_products import plan
+    elif n == 96:
+        from trace_sparse import plan
     elif n == 93:
         from trace_guarded import plan
     elif n == 90:
@@ -281,7 +300,8 @@ def assess(root, n):
             )
     save(d / "seed.csv", seeds)
     save(d / "speed.csv", rows)
-    plot(root, n, rows)
+    if n != 96:
+        plot(root, n, rows)
     return rows
 
 

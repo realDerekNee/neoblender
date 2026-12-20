@@ -659,3 +659,30 @@ done
 "$PY" bench/core/trace_raw_adapt.py "$OUT" 94
 "$PY" bench/core/trace_raw_check.py "$OUT" score
 ```
+
+## 第 95–96 轮的玻璃暗区验证
+
+从第 90 轮画面选定暗区后，先用第 84、94 轮未滤波裁片、90 轮成片及 95 轮两线程 CPU 输出定位停采偏差。其后在 `8fcfb771` 冻结 [Metal 计划](../../reports/renderer-core/round96/PLAN.md)，保留新的 1877、7937、16381 三颗种子。第 96 轮以 `ref48` 为主选，不因成绩更换角色。只延长首表面玻璃路径的开关在默认设置下关闭。显式设 `NB_RENDER_CORE=1 NB_CORE_CHECK_EARLY=1 NB_ADAPTIVE_MIN=4 NB_CORE_GLASS_MIN=48` 后，水平投影带先保留到 8。此后首次相交记录过透射材质的像素和一圈邻居保留到 48。96 为额外对照，两个下限都受请求采样上限约束。
+
+先按上节生成第 94 轮的源码副本、参考图和输入。第 96 轮构建使用内核提交 7fd4ca87。请在该版本的独立目录里构建 Metal 单元测试程序，复制 Cargo 输出的测试文件到 `target/single/v96/metal_budget_tests`。将计划原文放入新证据目录的 `round96/PLAN.md`。仅对尚未执行的目录运行前两组命令。R6 原生验收、两项掩码测试、Cycles 和 Neo 的成片计时共用一次队列。发生设备恢复时整批计时作废并停用该配置。
+
+```sh
+"$PY" bench/core/trace_sparse_cpu.py "$OUT"
+"$PY" bench/core/trace_sparse_report.py "$OUT" 95
+
+bash bench/core/build_products.sh "$OUT" 7fd4ca87 v96
+cargo test --target-dir target/core-s96 --release -p neoblender-render --lib --no-run
+# 复制上一步生成的单元测试程序后执行
+"$PY" bench/core/trace_gate.py "$OUT" build 7fd4ca87 --r6
+"$PY" bench/core/trace_sparse.py "$OUT" run 96 --r6
+
+# 以下为离线复算，需要原始线性图、日志和对应可执行文件
+"$PY" bench/core/trace_frontier.py "$OUT" 96
+"$PY" bench/core/trace_budget_report.py "$OUT" 96
+"$PY" bench/core/trace_receipts.py "$OUT" 96
+"$PY" bench/core/trace_frozen.py "$OUT" 96
+"$PY" bench/core/trace_sparse_report.py "$OUT" 96
+"$PY" bench/core/trace_sparse_regions.py "$OUT"
+```
+
+区域复算会重现第 90 轮四块既有裁片的均值和误差，并额外写出各渲染器内部三种种子配对的差异。该项用两张图的平均平方能量作为分母，单独列示，不从验收误差中扣除。所有区域只供诊断，不参与内核采样分配。

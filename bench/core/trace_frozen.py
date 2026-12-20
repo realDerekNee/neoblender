@@ -28,7 +28,7 @@ def receipts(folder, spec):
 
 
 def report(root, n):
-    assert n in (90, 93)
+    assert n in (90, 93, 96)
     d = root / f"round{n}"
     audit = Path(".audit/tools-r6/bench/physics").resolve()
     for path in audit.glob("*.py"):
@@ -49,6 +49,15 @@ def report(root, n):
             assert (d / name).read_bytes() == subprocess.check_output(
                 ["git", "show", "cd2a1669:reports/renderer-core/round90/" + name]
             )
+    elif n == 96:
+        import trace_sparse as sparse
+
+        spec = sparse.reference(root)
+        folder = d / "cycles"
+        seeds = sparse.SEEDS
+        assert (d / "PLAN.md").read_bytes() == subprocess.check_output(
+            ["git", "show", "8fcfb771:reports/renderer-core/round96/PLAN.md"]
+        )
     else:
         spec = old
         folder = root / "round70/cycles"
