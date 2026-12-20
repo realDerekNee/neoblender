@@ -4460,7 +4460,12 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 
         // Two antithetic estimates of the same conditional integral.
         // Both retain the single-proposal PDF used on emitter hits.
-        bool paired_nee = P.fast_gi.z == 6.f && !st.camera_ray;
+        // A random walk has already selected a surface or a volume
+        // branch. Estimate direct light twice conditionally at that vertex.
+        // Neither MIS density includes the antithetic shift, and clamping
+        // applies to each unscaled contribution before averaging.
+        bool paired_nee = (P.fast_gi.z == 6.f && !st.camera_ray) ||
+                          ((FC_PATH_FEATURES & 1u) && P.limits.w && st.camera_ray && (m.flags & 4u));
         uint sun = !FC_LIGHTMIX && P.limits.w ? P.group_count : 0u;
         bool split_sun = false;
         if (sun && !paired_nee && rough < .45f && blur < .18f) {
