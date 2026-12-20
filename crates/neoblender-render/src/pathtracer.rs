@@ -16,7 +16,7 @@
 use crate::bvh::{flatten_scene_tris, resolve_camera, Bvh, PackedTri};
 use crate::bvh4::Bvh4;
 use crate::clock::Instant;
-use crate::cycles_tex::{bump_params, eval_height, material_bump, graph_from_fac, noise_graph_fac, noise_graph_roughness};
+use crate::cycles_tex::{eval_height, material_bump, graph_from_fac, noise_graph_fac, noise_graph_roughness};
 use crate::denoiser::{denoise_atrous, DenoiseBuffers};
 use crate::envmap::{build_alias_table, AliasEntry, EnvMap};
 use crate::image::ImageBuffer;
