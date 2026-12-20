@@ -241,6 +241,7 @@ impl Resolve {
         let stationary = budget.locked_camera();
         self.run(s, cam, &d, None, Some((budget.stratum, stationary)), smooth.as_ref())?;
         let mut plan = self.plan(budget.prefix, budget.limits())?;
+        plan.serial = budget.quality && budget.stratum == Stratum::Static;
         // The fifth counter marks uncovered lanes. A zero-prefix pass
         // writes every output from either a fresh queue or a validated
         // history slot. Initialization and open backgrounds keep a prefix.
@@ -424,10 +425,11 @@ impl Resolve {
         } else {
             repair_limits(samples, self.quality)
         };
-        let plan = confirm_visibility(n, frame, self.quality && !dense, || {
+        let mut plan = confirm_visibility(n, frame, self.quality && !dense, || {
             self.run(session, cam, &self.work, Some(neighbors), None, None)?;
             self.plan(0, limits)
         })?;
+        plan.serial = self.quality && !dense;
         self.report_plan(frame, &plan, 0)?;
         self.repair_paths += plan.paths(n);
         let live = plan.live();
@@ -655,6 +657,7 @@ fn count_tiles(tiles: &mut [[u32; TIERS]], w: usize, h: usize, tier: usize, indi
 #[derive(Debug)]
 pub(super) struct Plan {
     pub(super) prefix: u32,
+    pub(super) serial: bool,
     limits: [u32; TIERS],
     counts: [u32; TIERS],
 }
@@ -684,7 +687,12 @@ fn confirm_visibility(
 
 impl Plan {
     fn new(pixels: usize, prefix: u32, limits: [u32; TIERS], counts: [u32; TIERS]) -> Result<Self, String> {
-        let plan = Self { prefix, limits, counts };
+        let plan = Self {
+            prefix,
+            limits,
+            counts,
+            serial: false,
+        };
         if plan.live() > pixels || limits.iter().any(|&n| n == 0 || n < prefix || n > limits[0]) {
             return Err("invalid temporal queue ranges".into());
         }
@@ -748,7 +756,7 @@ pub(super) fn batches(
                 let end = p.limits[slot];
                 // Compact suffixes can fill the existing pool. Limit the
                 // working set on larger images and never split one sample.
-                let target = capacity.min(1024 * 1024);
+                let target = capacity.min(if p.serial { 768 * 1024 } else { 1024 * 1024 });
                 let step = (target / live).max(1).min(end as usize) as u32;
                 (p.prefix..end).step_by(step as usize).map(move |start| Batch {
                     start,
@@ -966,6 +974,21 @@ mod temporal_queue_tests {
             });
             assert_eq!(runs, failure);
             assert_eq!(result.unwrap_err(), "command failed");
+        }
+    }
+
+    #[test]
+    fn serial_dolly_preserves_path_totals_with_smaller_submissions() {
+        let pixels = 1920 * 1080;
+        for prefix in [0, 2] {
+            let mut p = Plan::new(pixels, prefix, [350, 145, 140, 310], [20345, 67200, 154237, 27000]).unwrap();
+            p.serial = true;
+            let mut traced = 0;
+            for batch in batches(Some(&p), pixels, 350, 4, 1, 2 * pixels) {
+                assert!(batch.live * batch.samples as usize <= 768 * 1024);
+                traced += (if batch.live == 0 { pixels } else { batch.live }) as u64 * batch.samples as u64;
+            }
+            assert_eq!(traced, p.paths(pixels));
         }
     }
 

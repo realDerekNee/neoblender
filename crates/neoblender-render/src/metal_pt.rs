@@ -4991,11 +4991,14 @@ impl GpuAnimSession {
                 enc.endEncoding();
                 cb.commit();
                 cbs.push(cb);
-                // Keep at most two temporal command buffers in flight. Retain
-                // the handles for the common error checks and GPU timings at
-                // the end of this pass. No replay on a failed command.
-                if plan.is_some() && cbs.len() >= 2 {
-                    cbs[cbs.len() - 2].waitUntilCompleted();
+                // Heavy static observations and their local repairs run
+                // one submission at a time. Other temporal queues allow
+                // two. Retain the handles for the common timings and errors.
+                if let Some(plan) = plan {
+                    let depth = if plan.serial { 1 } else { 2 };
+                    if cbs.len() >= depth {
+                        cbs[cbs.len() - depth].waitUntilCompleted();
+                    }
                 }
             }
             _wf_guard_hold = Some(wf_guard);

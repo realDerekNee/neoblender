@@ -514,7 +514,7 @@ kernel void resolve_frame(constant Inputs &p [[buffer(0)]], device const Surface
                 // Deep shadows and fast changes keep all their sites.
                 float signal=dot(c,float3(.2126f,.7152f,.0722f));
                 bool dim=signal<.56f;
-                bool supported=!dim || (signal>.24f && bend<.31f && abs(a.w-b.w)<.001f);
+                bool supported=!dim || (signal>.28f && bend<.27f && abs(a.w-b.w)<.001f);
                 bool skip=supported && risk<.15f && ((xy.x+xy.y)&1u)!=0u;
                 forecast[idx]=float4(c,(nearX?4.f:5.f)+(skip?2.f:0.f));
                 if(skip)return;

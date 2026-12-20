@@ -516,7 +516,10 @@ substantial number of camera paths for accuracy and is not a speed preset.
   the last queue with nearby receivers. Other glints retain 350 paths.
   Use the two one-sided slopes and the phase of the view interval to
   choose between interleaved and dense measurements. On dim receivers
-  check for agreement between the projected footprints. Keep the forecast
+  check for agreement between the projected footprints, with a tighter
+  curvature bound than on bright surfaces. Run the heavy observation and
+  repair queues serially, targeting 786432 paths per compact batch or one
+  complete sample if larger. Keep the forecast
   if there is no local support for an untraced site. Fit a local
   linear model on the tangent, using only traced samples of the same
   object. Confidence falls with one-sided coverage. On dark diffuse
