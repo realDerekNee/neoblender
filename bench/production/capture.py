@@ -297,10 +297,16 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0, particle=Non
         if os.environ.get("NB_MATERIAL_NODES", "1") != "0":
             try:
                 change = displacement.apply(
-                    mat, local, selected, corners, normals, matrix, corners3, mesh, data
+                    mat, local, selected, corners, normals, matrix, corners3, mesh, data, sc
                 )
                 if change:
-                    materials.audit[key].setdefault("displacement", []).append(change)
+                    report = materials.audit[key]
+                    report.setdefault("displacement", []).append(change)
+                    issues = report.get("approximations", [])
+                    if "displacement omitted" in issues:
+                        issues.remove("displacement omitted")
+                        if mat.displacement_method == "BOTH":
+                            issues.append("geometric displacement applied, extra shader bump omitted")
             except Unsupported as exc:
                 reason = "geometry displacement unsupported: " + str(exc)
                 materials.audit[key]["approximations"].append(reason)

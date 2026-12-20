@@ -78,7 +78,7 @@ def image(n, uv, normals):
     return rgb, v[:, 3:4]
 
 
-def offsets(node, positions, normals, uv, matrix, lo, hi, attribute=None):
+def offsets(node, positions, normals, uv, matrix, lo, hi, attribute=None, scene=None):
     from mathutils import Euler
 
     npoints = len(positions)
@@ -128,6 +128,13 @@ def offsets(node, positions, normals, uv, matrix, lo, hi, attribute=None):
                 return eval_socket(group.inputs[list(n.outputs).index(out)], depth + 1)
             finally:
                 groups.append(group)
+        if n.type == "ATTRIBUTE" and n.attribute_type == "VIEW_LAYER":
+            require(
+                scene and n.attribute_name in ("frame_current", "render.fps") and out.type == "VALUE",
+                "displacement view layer attribute",
+            )
+            value = scene.frame_current if n.attribute_name == "frame_current" else scene.render.fps
+            return np.broadcast_to(np.float32(value), (npoints, 1))
         if n.type == "ATTRIBUTE":
             require(attribute and n.attribute_type == "GEOMETRY", "displacement attribute type")
             return attribute(n.attribute_name, out.name)
@@ -172,6 +179,29 @@ def offsets(node, positions, normals, uv, matrix, lo, hi, attribute=None):
         if n.type == "TEX_IMAGE":
             rgb, alpha = image(n, get(0) if n.inputs[0].is_linked else tex, normals)
             return alpha if out.name == "Alpha" else rgb
+        if n.type == "TEX_NOISE":
+            from displacement_noise import fbm
+
+            require(
+                n.noise_dimensions in ("3D", "4D")
+                and n.noise_type == "FBM"
+                and out.type == "VALUE"
+                and all(
+                    not n.inputs[k].is_linked for k in ("Detail", "Roughness", "Lacunarity", "Distortion")
+                )
+                and n.inputs["Distortion"].default_value == 0,
+                "displacement noise requires undistorted 3D or 4D fBM Factor with fixed octaves",
+            )
+            coords = get("Vector") if n.inputs["Vector"].is_linked else generated
+            if n.noise_dimensions == "4D":
+                coords = np.column_stack((coords, get("W")))
+            return fbm(
+                np.float32(coords) * np.float32(get("Scale")),
+                n.inputs["Detail"].default_value,
+                n.inputs["Roughness"].default_value,
+                n.inputs["Lacunarity"].default_value,
+                n.normalize,
+            )
         if n.type == "TEX_WAVE":
             require(
                 n.wave_type == "BANDS"
@@ -185,6 +215,10 @@ def offsets(node, positions, normals, uv, matrix, lo, hi, attribute=None):
             phase = (p[:, a : a + 1] * get("Scale") + 1e-6) * 0.999999 * 20 + get("Phase Offset")
             return 0.5 - 0.5 * np.cos(phase)
         if n.type == "MATH":
+            if n.operation == "DIVIDE":
+                a, b = get(0), get(1)
+                value = np.divide(a, b, out=np.zeros_like(a, dtype=np.float32), where=b != 0)
+                return np.clip(value, 0, 1) if n.use_clamp else value
             operations = {
                 "ADD": np.add,
                 "SUBTRACT": np.subtract,
@@ -246,7 +280,7 @@ def move(tris, indices, delta, keep_smooth=False):
     )
 
 
-def apply(mat, local, selected, corners, normals, matrix, tris, mesh, data):
+def apply(mat, local, selected, corners, normals, matrix, tris, mesh, data, scene=None):
     if not mat or getattr(mat, "displacement_method", "BUMP") == "BUMP" or not mat.node_tree:
         return
     socket = next(
@@ -287,5 +321,6 @@ def apply(mat, local, selected, corners, normals, matrix, tris, mesh, data):
         local.min(axis=0),
         local.max(axis=0),
         attribute,
+        scene,
     )
     return move(tris, indices, delta, mat.displacement_method == "BOTH")

@@ -46,6 +46,26 @@ key. Ordinary animated scalar and color values stay in the GPU buffer.
 `demo_controls.py` provides isolated changes to the Cycles inputs. These
 controls are for diagnosis only. Use both original seeds for acceptance.
 
+### Reference transport and noise displacement
+
+Commit `146309e` ports `audit/port-material-nodes` at `b5c7d72`.
+It includes the path tracer reference tests, straight-through equal-IOR
+transmission, focus aperture conversion, transparent fog and the dark
+outlier fixes. The two shader overlaps retain the bump projection bounds
+and the R5 visibility masks on compensated lobes. Rebuild both the reader
+and its embedded Metal kernels. The CPU and Metal reference changes in
+this port also affect materials without node graphs.
+
+For geometric displacement the exporter accepts the Factor output of
+undistorted 3D or 4D fBM Noise with constant Detail, Roughness and
+Lacunarity. Scale, coordinates and W may be connected. The input evaluator
+supports safe Divide and the view-layer attributes `frame_current` and
+`render.fps`. It moves existing vertices, respecting seams and sharp normals.
+No extra subdivision is inferred. These additions concern the CPU mesh
+export only. Surface shader support for Noise remains a separate path.
+For BOTH, a failed surface graph may still omit the extra shader bump.
+The audit records any actual geometric movement independently.
+
 ## Round 4 integration
 
 A snapshot contains **one** render view layer. The exporter, Cycles
