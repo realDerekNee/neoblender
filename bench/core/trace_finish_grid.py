@@ -12,6 +12,8 @@ from pathlib import Path
 import metal_batch as mb
 import trace_border as border
 import trace_bounce_grid as bounce
+import trace_cells as cells
+import trace_contact_fixture as fixture
 import trace_gate as gate
 import trace_general as g
 import trace_ordered as ordered
@@ -53,7 +55,7 @@ def main(root, action, tag):
         return
     if action == "run":
         assert not (receipt / "started.json").exists()
-        mb.quiet.MAX_JOB_SECONDS = 535
+        mb.quiet.MAX_JOB_SECONDS = 550
         mb.batch(receipt, str(root), "worker", tag, "--r8")
         for n, d in dirs.items():
             if (d / "done.json").exists() and not (d / "lease.json").exists():
@@ -75,13 +77,65 @@ def main(root, action, tag):
         assert not (d / glass.SCENE).exists()
         glass.measure(d, tasks[159])
         dump(d / "seeds.json", {"elapsed": time.monotonic() - t})
-    for n in (158, 159, 160):
+
+    def audit_once(rev):
+        if (root / gate.FOLDER / rev / "lease.json").exists():
+            return
+        print("physics", rev, flush=True)
+        run_audit(root, rev, "worker")
+        dump(receipt / (rev + ".json"), {"elapsed": time.monotonic() - t})
+
+    # The four main inputs and final physics acceptance have priority.
+    # Extra proxies do not get to displace independent main-scene checks.
+    for n in (153, 155):
+        dirs[n] = root / f"round{n}"
+        tasks[n] = (g if n == 153 else cells).plan(root)
+        assert tasks[n] == load(dirs[n] / "batch.json")
+    digest = load(dirs[153] / "contact-programs.json")
+    # Same host input, shader and warm measurement. Compare an independent
+    # cold fixture build against the original uncached output before use.
+    stages = [(n, "main") for n in (158, 159, 160)]
+    stages.extend((n, k) for k in ("junk", "spring") for n in (153, 155, 158, 159, 160))
+    for n, kind in stages:
+        if n == 153 and kind == "junk":
+            audit_once(AUDITS[0])
+        if n == 153 and kind == "spring" and not (receipt / "verified.json").exists():
+            if time.monotonic() - t > 429:
+                dump(receipt / "pending.json", {"next": "spring"})
+                return
+            rec = next(
+                i
+                for i in tasks[153]["jobs"]
+                if i["scene"] == "spring" and i["variant"] == "base"
+            )
+            verify = rec | {
+                "job": rec["job"] | {"tag": f"verify_{tag}"},
+                "flags": rec["flags"]
+                | {"CORE_CONTACT_FIXTURE": str(fixture.BASE / "contacts.bin")},
+            }
+            assert fixture.pm.digest(fixture.EXES[153]) == digest["153"]["exe"]
+            g.run_one(receipt, verify, fixture.EXES[153])
+            ref = load(dirs[153] / "spring" / rec["job"]["tag"] / "actual.json")
+            actual = load(receipt / "spring" / verify["job"]["tag"] / "actual.json")
+            assert actual["linear"] == ref["linear"]
+            dump(
+                receipt / "verified.json",
+                {"linear": actual["linear"], "elapsed": time.monotonic() - t},
+            )
         d = dirs[n]
         items = tasks[n]["cross" if n == 159 else "jobs"]
-        exe = {158: ordered.EXE, 159: g.EXE, 160: bounce.EXE}[n]
+        exe = {
+            153: g.EXE,
+            155: cells.EXE,
+            158: ordered.EXE,
+            159: g.EXE,
+            160: bounce.EXE,
+        }[n]
         if (d / "done.json").exists():
             continue
         for r in sorted(items, key=lambda r: r["scene"] in ("spring", "junk")):
+            if kind != (r["scene"] if r["scene"] in ("spring", "junk") else "main"):
+                continue
             j = r["job"]
             k = r["scene"]
             path = d / k / j.get("tag", j.get("mode"))
@@ -101,11 +155,21 @@ def main(root, action, tag):
                 print("quarantined", n, k, r["variant"], flush=True)
                 continue
             assert not path.exists()
-            if time.monotonic() - t > 464:
+            if time.monotonic() - t > 512:
                 dump(receipt / "pending.json", {"n": n, "next": str(path)})
                 return
             print(n, k, r["variant"], j["seed"], flush=True)
+            if k == "spring":
+                idx = n if n in fixture.EXES else 153
+                exe = fixture.EXES[idx]
+                assert fixture.pm.digest(exe) == digest[str(idx)]["exe"]
+                r = r | {
+                    "flags": r["flags"]
+                    | {"CORE_CONTACT_FIXTURE": str(fixture.BASE / "contacts.bin")}
+                }
             g.run_one(d, r, exe)
+            if k == "spring":
+                assert "fixture: reused" in (path / "gpu.log").read_text()
             if n == 160 and r["variant"] not in ("base", "end"):
                 assert (
                     f"nb: bounce sobol4={r['flags']['NB_CORE_SOBOL4']} support={r['flags']['NB_CORE_REFLECT_SUPPORT']}"
@@ -114,16 +178,10 @@ def main(root, action, tag):
             dump(
                 path / "checked.json", {"ticket": tag, "elapsed": time.monotonic() - t}
             )
-        dump(d / "done.json", {"ticket": tag, "elapsed": time.monotonic() - t})
-    for rev in AUDITS:
-        if (root / gate.FOLDER / rev / "lease.json").exists():
-            continue
-        if time.monotonic() - t > 425:
-            dump(receipt / "pending.json", {"audit": rev})
-            return
-        print("physics", rev, flush=True)
-        run_audit(root, rev, "worker")
-        dump(receipt / (rev + ".json"), {"elapsed": time.monotonic() - t})
+        if kind == "spring":
+            dump(d / "done.json", {"ticket": tag, "elapsed": time.monotonic() - t})
+    if time.monotonic() - t < 453:
+        audit_once(AUDITS[1])
     mb.locked()
     dump(receipt / "finished.json", {"elapsed": time.monotonic() - t})
 

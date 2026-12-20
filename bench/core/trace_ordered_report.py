@@ -12,7 +12,7 @@ from PIL import Image
 from product_linear import load
 from trace_closeup import stat
 from trace_production_r8 import LOCAL, SCENES, SEEDS, WIDTH
-from trace_room_grid import img
+from trace_room_grid import build, img, view
 
 
 def compare(root):
@@ -80,9 +80,11 @@ def compare(root):
                         left = 762 if name == "original" else 1165
                         top = 149 + row * 449
                         if name == "original":
-                            base = Image.open(
-                                paths[158, "early"].with_suffix(".png")
-                            ).convert("RGB")
+                            base = view(
+                                build(False, (w, 360)),
+                                paths[158, "early"].with_suffix(".linear"),
+                                w,
+                            )
                             assert base.size == (w, 360)
                             x0 = 30 + (640 - w) // 2
                             pic.paste(base, (x0, top + 21))

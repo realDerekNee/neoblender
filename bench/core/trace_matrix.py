@@ -8,7 +8,7 @@ from statistics import median
 import numpy as np
 import product_metal as pm
 from paired_pacing import save
-from physics_r2_report import FG, MINT, SOFT, canvas
+from physics_r2_report import FG, MINT, SOFT, canvas, read
 from PIL import Image
 from product_linear import load
 from trace_agx_sheet import convert
@@ -128,11 +128,19 @@ def diff(a, b):
 def score(root, n, partial=False):
     d = root / f"round{n}"
     recs = load(d / "batch.json")
+    repeat_path = d / "repeats.csv"
+    repeats = (
+        {(r["scene"], r["tag"]): int(r["changed_pixels"]) for r in read(repeat_path)}
+        if repeat_path.exists()
+        else {}
+    )
     hot = []
     rows = []
     for rec in recs["cross" if n in (156, 159) else "jobs"]:
         item = read_case(d, rec, hot)
         if item:
+            source = rec["job"].get("tag")
+            item["display_changed"] = repeats.get((rec["scene"], source), "")
             rows.append(item)
         elif not partial:
             raise ValueError(rec["job"])
@@ -164,6 +172,9 @@ def score(root, n, partial=False):
         item.update(
             {
                 "equal": a["sha"] == first["sha"],
+                "display_valid": all(
+                    r["display_changed"] in (0, "") for r in (*controls, a)
+                ),
                 "raw_equal": a["raw"] == first["raw"] if first["raw"] else "",
                 "bias": bias,
                 "error": err,
@@ -198,6 +209,9 @@ def score(root, n, partial=False):
             mark = "†" if not all(x["equal"] for x in t) else ""
             if not all(x["control_consistent"] for x in t):
                 mark += "!"
+            if not all(x["display_valid"] for x in t):
+                row.append("导出不符")
+                continue
             if not t[0]["applicable"]:
                 row.append("未触发" + mark)
                 continue

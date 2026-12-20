@@ -161,6 +161,9 @@ def tables(root, rounds, d):
         for i, k in enumerate(NAMES):
             subset = [r for r in rows if r["scene"] == k]
             x = 472 + 220 * i
+            if any(r.get("display_valid", "True") != "True" for r in subset):
+                label(x, y + 28, "导出不符", 18, GOLD, False, "mm")
+                continue
             if not subset or subset[0]["applicable"] != "True":
                 label(
                     x,

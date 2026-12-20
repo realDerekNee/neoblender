@@ -9,7 +9,7 @@ from paired_pacing import save
 from physics_r2_report import read
 
 
-def build(studio=False, size=(1280, 720)):
+def build(studio=False, size=(1280, 720), *, exposure=0.0):
     src = Path("crates/neoblender-render/src").resolve()
     work = Path("target/single")
     imports = look = ""
@@ -84,6 +84,22 @@ fn main(){
         text = program.read_text()
         assert text.count("(1280,720)") == 2
         program.write_text(text.replace("(1280,720)", f"({w},{h})"))
+    if exposure:
+        # Offline consistency only. Match the renderer's own f32 exposure
+        # multiplication before sending both display paths the same film.
+        assert not studio and -32 < exposure < 32
+        marker = "        let ra=display_agx_floor("
+        text = program.read_text()
+        assert text.count(marker) == 1
+        program = program.with_stem(program.stem + "_exposed")
+        program.write_text(
+            text.replace(
+                marker,
+                f"        let ev=({exposure!r}f32).exp2();\n"
+                "        let film: Vec<[f32;3]>=film.into_iter().map(|p|p.map(|x|x*ev)).collect();\n"
+                + marker,
+            )
+        )
     args = [
         "rustc",
         "--edition=2021",
