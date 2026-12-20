@@ -140,6 +140,8 @@ def configure_render_look(scene: bpy.types.Scene, cycles=None, preserve=False) -
         "caustics_reflective": True,
         "caustics_refractive": True,
         "use_light_tree": True,
+        "min_light_bounces": 0,
+        "min_transparent_bounces": 0,
         "pixel_filter_type": "BLACKMAN_HARRIS",
         "filter_width": 1.5,
     }

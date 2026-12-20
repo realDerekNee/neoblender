@@ -16,7 +16,8 @@ pub(crate) struct Transport {
     pub volume: u32,
     pub directional: u32,
     pub flat_lights: u32,
-    pub padding: u32,
+    // Kernel limits are inclusive. Keep the size of the shared block fixed.
+    pub roulette_limits: u32,
 }
 
 impl Transport {
@@ -52,7 +53,8 @@ impl Transport {
             caustics: u32::from(c.caustics_reflective) | (u32::from(c.caustics_refractive) << 1),
             directional: u32::from(!reference && source.is_some()),
             flat_lights: u32::from(!reference && !c.use_light_tree),
-            padding: 0,
+            roulette_limits: 1 + c.min_light_bounces.min(1024)
+                | ((1 + c.min_transparent_bounces.min(1024)) << 16),
         }
     }
 
@@ -95,6 +97,18 @@ mod tests {
         assert_eq!(Transport::new(Some(legacy), true, false).flat_lights, 0);
         assert_eq!(Transport::new(None, false, false).flat_lights, 0);
         assert!(serde_json::from_str::<CyclesSettings>("{}").unwrap().use_light_tree);
+    }
+
+    #[test]
+    fn r8_volume_roulette_limits_follow_the_scene() {
+        let scene: CyclesSettings = serde_json::from_str(
+            r#"{"min_light_bounces":3,"min_transparent_bounces":7}"#,
+        ).unwrap();
+        let t = Transport::new(Some(scene), false, false);
+        assert_eq!(t.roulette_limits & 0xffff, 4);
+        assert_eq!(t.roulette_limits >> 16, 8);
+        assert_eq!(Transport::new(None, false, false).roulette_limits, 0x10001);
+        assert_eq!(Transport::new(Some(scene), true, false), Transport::new(None, true, false));
     }
 
     #[test]
