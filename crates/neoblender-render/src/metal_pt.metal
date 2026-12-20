@@ -5464,6 +5464,34 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
         own[i]=0u;
         return;
     }
+    // Freeze a budget on the 8-sample pilot. Read the primary class at
+    // the centre but *only* other pixels' radiance. With independent random
+    // streams, a rare emitter hitting the centre cannot extend its own run.
+    // Empty pilots do not establish low variance in transmissive interiors.
+    if ((P.guide_mode&0xc080u)==0x8080u && P.sample_start+P.sample_count==8u &&
+        (atomic_load_explicit(&limits[3],memory_order_relaxed)&(1u<<20)) &&
+        n==8.f && half_sum[i].w==n) {
+        uint x=i%P.width, y=i/P.width;
+        if(x>0u && x+1u<P.width && y>0u && y+1u<P.height) {
+            bool interior=true;
+            float energy=0.f, second=0.f;
+            for(int dy=-1;dy<=1;++dy) for(int dx=-1;dx<=1;++dx) {
+                if(dx==0 && dy==0) continue;
+                uint j=uint(int(y)+dy)*P.width+uint(int(x)+dx);
+                interior=interior && half_sum[j].w==n && all(abs(normals[j].xyz)<0.01f*n);
+                energy+=dot(sum[j].xyz,float3(0.2126f,0.7152f,0.0722f));
+                second+=sum[j].w;
+            }
+            if(interior) {
+                // E[L^2]/E[L]^2 over 64 observations. Low confidence
+                // receives the conservative cap. Mixed edges use split error.
+                float e2=energy*energy;
+                own[i]=(energy<0.064f || 64.f*second>4.f*e2) ? 64u :
+                    (64.f*second>2.f*e2 ? 32u : 16u);
+                return;
+            }
+        }
+    }
     // Stop a sparse, fully transmissive interior on an identical
     // prefix whether this pixel has seen a rare emitter or not. Test
     // its primary class and the eight *other* paths' guides/radiance.
@@ -5640,7 +5668,14 @@ kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *
         uint options=atomic_load_explicit(&count[3],memory_order_relaxed);
         bool pilot=P.sample_start+P.sample_count==1u && (options&32u);
         uint plane_end=(options>>8)&255u;
-        if(active[i]==2u && plane_end!=0u && P.sample_start+P.sample_count>=plane_end) {
+        uint target=0u;
+        if ((options&(1u<<20)) && (P.guide_mode&0xc080u)==0x8080u) {
+            target=P.sample_start+P.sample_count==8u ? own[i] : active[i];
+            if(target<16u) target=0u;
+        }
+        if(target!=0u) {
+            conv=P.sample_start+P.sample_count>=target;
+        } else if(active[i]==2u && plane_end!=0u && P.sample_start+P.sample_count>=plane_end) {
             conv=true;
         } else if(P.sample_start+P.sample_count==48u && (P.guide_mode&0xc080u)==0x8080u &&
            own[i]==3u && (atomic_load_explicit(&count[3],memory_order_relaxed)&128u)) {
@@ -5653,7 +5688,7 @@ kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *
                 conv=conv && mark!=0u && !(protect && mark==2u);
             }
         stay=active[i]!=0u && !conv;
-        active[i]=stay ? (pilot && own[i]==2u ? 2u:active[i]) : 0u;
+        active[i]=stay ? (target!=0u ? target : (pilot && own[i]==2u ? 2u:active[i])) : 0u;
     }
     uint cnt=simd_sum(stay?1u:0u);
     uint base=0;

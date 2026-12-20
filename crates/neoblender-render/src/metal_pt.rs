@@ -816,6 +816,7 @@ struct AdaptiveGpu {
     flat_end: u32,
     plane_edge: u32,
     glass_floor: u32,
+    glass_error: bool,
     interior: bool,
     early_span: bool,
     stable_glass: bool,
@@ -841,6 +842,7 @@ impl AdaptiveGpu {
             flat_end: 0,
             plane_edge: 0,
             glass_floor: 0,
+            glass_error: false,
             interior: false,
             early_span: false,
             stable_glass: false,
@@ -891,7 +893,8 @@ impl AdaptiveGpu {
                 | (u32::from(self.glass_floor > 8 && p.sample_start + p.sample_count < self.glass_floor) << 6)
                 | (u32::from(self.interior && p.sample_start + p.sample_count == 48) << 7)
                 | (self.flat_end << 8)
-                | (self.plane_edge << 16);
+                | (self.plane_edge << 16)
+                | (u32::from(self.glass_error) << 20);
             // Shared storage. The previous adaptive command has completed.
             // Bright glass pixels can retire at the first decision. Keep
             // their projected extent when protecting reflected pixels at
@@ -3829,7 +3832,19 @@ fn render_attempt(
         let mut commit_ms = 0.;
         let mut wait_ms = 0.;
         let mut joined = 0;
-        let guarded_glass = serial_tiles && glass_floor >= 48;
+        // Pilot budgets require the same short serial commands and stop guard as
+        // deep glass. Never enable the mask on an unbounded or resumed stream.
+        let glass_error = serial_tiles
+            && glass_floor == 8
+            && hdr_guide
+            && s0 == 0
+            && spp >= 64
+            && adaptive_gpu.is_some()
+            && neoblender_ir::envvar::var("CORE_GLASS_ERROR").as_deref() == Ok("1");
+        if let Some(mask) = adaptive_gpu.as_mut() {
+            mask.glass_error = glass_error;
+        }
+        let guarded_glass = serial_tiles && (glass_floor >= 48 || glass_error);
         let path_cap = if guarded_glass {
             crate::metal_still::glass_tile_cap(path_cap, s0)
         } else {
@@ -4327,6 +4342,20 @@ fn render_attempt(
                 };
                 if dbg {
                     eprintln!("nb: active {active_count}/{npx} after {s0}");
+                }
+                if glass_error && dbg && s0 == 8 {
+                    // GPU check is complete here. The common path needs no readback.
+                    let tags = unsafe { std::slice::from_raw_parts(gpu.active.contents().as_ptr().cast::<u32>(), npx) };
+                    let mut counts = [0usize; 3];
+                    for &tag in tags {
+                        match tag {
+                            16 => counts[0] += 1,
+                            32 => counts[1] += 1,
+                            64 => counts[2] += 1,
+                            _ => (),
+                        }
+                    }
+                    eprintln!("nb: masked glass 16={} 32={} 64={}", counts[0], counts[1], counts[2]);
                 }
                 live = active_count;
                 if live == 0 {
@@ -7713,6 +7742,31 @@ fn core_metal_budget_masks() {
             crate::metal_still::run(true, 0, |a| mask.check(g, &params, &color, &aux, &aux, a)).unwrap();
             let centre = unsafe { mask.active.contents().as_ptr().cast::<u32>().add(n / 2).read() };
             assert_eq!(centre, u32::from(primary < 48.));
+        }
+        // A hot centre cannot change its own target. A dark neighbourhood
+        // needs a 64-sample prefix even when both halves are exactly zero.
+        for (lum, second, expected) in [(0f32, 0f32, 64), (8., 8., 16), (8., 24., 32), (8., 56., 64)] {
+            let mut mask = AdaptiveGpu::new(g, n, true).unwrap();
+            mask.glass_error = true;
+            let mut rgb = vec![[lum, lum, lum, second]; n];
+            rgb[n / 2] = [128., 128., 128., 16384.];
+            let color = buf_with(&g.dev, &rgb).unwrap();
+            for step in [8, 16, 32, 48, 64] {
+                let params = Params {
+                    width: w as u32,
+                    height: w as u32,
+                    guide_mode: 0x9880,
+                    adaptive_threshold: 0.1,
+                    sample_start: step - 1,
+                    sample_count: 1,
+                    ..Default::default()
+                };
+                let aux = buf_with(&g.dev, &vec![[0f32, 0., 0., step as f32]; n]).unwrap();
+                mask.half_sum = aux.clone();
+                crate::metal_still::run(true, 0, |a| mask.check(g, &params, &color, &aux, &aux, a)).unwrap();
+                let tag = unsafe { mask.active.contents().as_ptr().cast::<u32>().add(n / 2).read() };
+                assert_eq!(tag, if step < expected { expected } else { 0 });
+            }
         }
         // Projected interval [25,61] plus eight pixels on either side.
         assert_eq!(test(97, 1, 4, false, &[25, 61]), 53);
