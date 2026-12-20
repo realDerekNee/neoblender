@@ -1075,6 +1075,8 @@ pub struct CyclesSettings {
     pub caustics_reflective: bool,
     pub caustics_refractive: bool,
     pub use_light_tree: bool,
+    pub min_light_bounces: u32,
+    pub min_transparent_bounces: u32,
 }
 
 impl Default for CyclesSettings {
@@ -1092,6 +1094,8 @@ impl Default for CyclesSettings {
             caustics_reflective: true,
             caustics_refractive: true,
             use_light_tree: true,
+            min_light_bounces: 0,
+            min_transparent_bounces: 0,
         }
     }
 }
