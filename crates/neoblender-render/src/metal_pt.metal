@@ -68,7 +68,7 @@ constant uint FC_RECT_ENTRIES [[function_constant(10)]];
 struct Transport {
     uint diffuse, glossy, transmission, transparent;
     float direct, indirect, inv_blur;
-    uint caustics, volume, directional, flat_lights, pad1;
+    uint caustics, volume, directional, flat_lights, roulette_limits;
 };
 struct Params {
     uint width, height, sample_start, sample_count;
@@ -2531,7 +2531,8 @@ inline uint grid_light(thread const Ctx &c,float3 p,float3 normal,float u,uint s
 // Direct lighting and a later BSDF hit must agree on the same MIS density.
 inline bool flat_clamp(thread const Ctx &c, int bounce) {
     return !NB_UNCLAMPED && !FC_GRID && c.P->transport.flat_lights && c.P->limits.w &&
-           c.P->fast_gi.z==0.f && (bounce>0 ? c.P->controls.y : c.P->controls.x)>0.f;
+           c.P->fast_gi.z==0.f && ((bounce>0 ? c.P->controls.y : c.P->controls.x)>0.f ||
+                                    (FC_HAS_VOLUME && c.P->fog_color_density.w>0.f));
 }
 inline float hit_selection(thread const Ctx &c, uint bounce, uint i, float proposal) {
     return flat_clamp(c, int(bounce)-1) ? c.sel_pdf[i] : proposal;
@@ -3511,6 +3512,9 @@ inline bool wants_ideal_guide(device const MatG &m) {
 
 // Per-lane path state; path_step advances one segment (exactly the CPU tracer's loop body).
 struct PathState {
+    float primary_scatter_prob, primary_volume;
+    float3 primary_prefix;
+    bool primary_collision;
     float branch_mass;
     float pass_mass;
 #ifdef NB_NODES
@@ -3542,6 +3546,10 @@ inline void path_init(thread PathState &st, float3 o, float3 d) {
     st.pass_tri=0xffffffffu;
     st.surface_only=false; st.repeat_surface=false;
 #endif
+    st.primary_scatter_prob=-1.f;
+    st.primary_volume=0.f;
+    st.primary_collision=false;
+    st.primary_prefix=0.f;
     st.branch_mass=st.pass_mass=1.f;
     st.receiver=0.f;
     st.o = o; st.d = d;
@@ -3576,9 +3584,10 @@ inline float3 fog_transmittance(float3 sigma, float distance) {
 // roulette only branches the indirect path versus the unscattered surface.
 // The caller still applies Beer transmission on the surface branch.
 inline bool continue_volume(thread Sampler &s, float3 tr, float3 scatter_weight, float g,
-                            thread float3 &tp, thread float3 &d, thread float &mis_pdf) {
+                            thread float3 &tp, thread float3 &d, thread float &mis_pdf, float learned=-1.f) {
     float mass = 1.f - avg3(tr);
     float q = maxc(tr) == 0.f ? 1.f : clamp(mass, 0.02f, 0.98f);
+    if (learned>=0.f && q<1.f) q=mix(mass,learned,0.75f);
     if (q < 1.f && next1(s) >= q) {
         tp /= (1.f - q);
         return false;
@@ -3953,6 +3962,15 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         float3 sigma_t = FC_HAS_VOLUME ? (P.fog_color_density.xyz * P.fog_color_density.w) : float3(0.0f);
         bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 0.0f);
 
+        // With a world medium Cycles tests continuation before forward
+        // lamp hits. Only scattering and the next surface receive the
+        // survival compensation. A null interface has a separate counter.
+        bool medium_rr = has_vol && !NB_REF && !NB_UNCLAMPED && P.limits.w &&
+                         P.transport.directional && P.controls.y>0.f;
+        uint rr = P.transport.roulette_limits;
+        bool roulette = st.mis_distance>0.f ? st.n_transp>(rr>>16) : st.bounce>(rr&65535u);
+        float survival = medium_rr && roulette ? min(1.f,sqrt(maxc(st.tp)/st.branch_mass)) : 1.f;
+        if (survival<1.f && (survival<=0.f || next1(s)>=survival)) return false;
         if (!st.camera_ray) {
             for (uint li = 0; li < emitter_end(P); li++) {
                 LightG l = c.lights[li];
@@ -3982,7 +4000,9 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         }
 
         if (has_vol) {
+            st.tp/=survival;
             if (!st.terminate_next) {
+                float3 before_medium=st.L;
                 float u0 = next1(s);
                 float u1 = next1(s);
                 float4 u_light = next4(s, c.sobol);
@@ -4005,8 +4025,25 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                             }
                         }
                     }
+                    if (st.bounce==0u) st.primary_volume+=avg3(st.L-before_medium);
+                    // For indirect scattering in a homogeneous world, use
+                    // a truncated exponential even when the light sample
+                    // was equiangular. Reuse a uniform coordinate, never
+                    // the light-conditioned path weight.
+                    if (medium_rr && st.n_vol < P.transport.volume) {
+                        float sigma=avg3(sigma_t);
+                        float mass=1.f-exp(-sigma*t_geo);
+                        float tail=max(1.f-u1*mass,1.e-7f);
+                        t_vol=-log(tail)/sigma;
+                        vol_w=sigma_t*exp(-sigma_t*t_vol)*(mass/(sigma*tail));
+                        pv=o+d*t_vol;
+                    }
                     if (st.n_vol < P.transport.volume && continue_volume(s, fog_transmittance(sigma_t, t_geo),
-                            vol_w, P.fog_anisotropy, st.tp, st.d, st.mis_pdf)) {
+                            vol_w, P.fog_anisotropy, st.tp, st.d, st.mis_pdf, st.bounce==0u && st.n_transp==0u ? st.primary_scatter_prob : -1.f)) {
+                        if (st.bounce==0u) {
+                            st.primary_collision=true;
+                            st.primary_prefix=st.L;
+                        }
                         st.o = pv;
                         st.path_len += t_vol;
                         st.mis_distance = 0.f;
@@ -4409,7 +4446,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 
         if (st.terminate_next) return false;
 
-        if (st.bounce > 1) {
+        if (st.bounce > 1 && !medium_rr) {
             float prob = min(sqrt(maxc(st.tp)), 1.0f);
             if (prob <= 0.0f) return false;
             if (prob < 1.0f) {
@@ -5285,6 +5322,12 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
     if (!skip_pixel) {
         bool guiding = P.fast_gi.z==7.f;
         uint moment_idx=P.width*P.height+idx;
+        // Learn a proposal for primary volume scattering from completed samples.
+        // Match the defensive 3:1 mixture with physical extinction. A draw
+        // carries the reciprocal of its own probability through the clamp.
+        bool guide_volume=FC_HAS_VOLUME && !NB_REF && !NB_UNCLAMPED && P.limits.w &&
+                          P.transport.directional && P.controls.y>0.f && P.transport.volume>0u;
+        float scattered=0.f;
         float4 guide_moment=guiding && P.sample_start>0u ? acc_c[moment_idx] : float4(0);
         for (uint k = 0; k < P.sample_count; k++) {
             uint si = P.sample_start + k + (P.guide_mode >> 16);
@@ -5330,6 +5373,8 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
             }
             PathState st;
             path_init(st, clip_primary(P,o,d), d);
+            if (guide_volume)
+                st.primary_scatter_prob=avg3(sc)>0.f ? saturate(scattered/avg3(sc)) : .5f;
             // Learn only from already completed neighboring paths in this render.
             // No camera image, cache, target, or extra pilot pass is read.
             float4 incident=float4(0);
@@ -5354,9 +5399,11 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
                 float3 albedo=st.albedo, normal=st.normal;
                 float depth=st.prim_depth, raster=st.raster_depth;
                 float pass_mass=st.pass_mass;
+                float prior_medium=st.primary_volume;
                 uint skip=st.pass_tri;
                 bool repeat_surface=st.repeat_surface;
                 path_init(st,origin,camera_d);
+                st.primary_volume=prior_medium;
                 if(repeat_surface) st.surface_only=true;
                 else {st.n_transp=layers+1u; st.skip_tri=skip;}
                 st.L=saved; st.tp=through; st.branch_mass=pass_mass;
@@ -5375,6 +5422,8 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
                 else {float t=clamp((z-f.x)/max(f.y-f.x,1e-6f),0.f,1.f);a=t*t*(3.f-2.f*t);}
                 st.L=mix(st.L,c.texscene->fog_color.xyz,a);
             }
+            if (guide_volume)
+                scattered+=st.primary_volume + (st.primary_collision ? avg3(st.L-st.primary_prefix) : 0.f);
             sc += st.L; sa += st.albedo; sn += st.normal;
             if (FC_ADAPTIVE && (popcount(si & 0xaaaaaaaau)&1u)) class_a+=st.L;
             float lum = 0.2126f * st.L.x + 0.7152f * st.L.y + 0.0722f * st.L.z;
