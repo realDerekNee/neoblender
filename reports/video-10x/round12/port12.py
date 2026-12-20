@@ -1,4 +1,4 @@
-"""Test a compiled local renderer, with one shared GPU turn per suite or film probe.
+"""Test a compiled local renderer, with one shared GPU turn per suite.
 
 Build the test binary first, then run *it*, not a Cargo process tree, with
 the lock. A timeout in subprocess.run must not leave any GPU user behind.
@@ -98,48 +98,17 @@ def suite(exe, reference):
     )
 
 
-def probe(reference):
-    # Old development fixture only. Render an actual frame through the same public animation entry point.
-    label = "physics" if reference else "product"
-    name = "port-tea-" + label
-    d = r.parent / "r11/tea"
-    exe = r / "ported"
-    path = r / (name + ".rgba")
-    env = dict(NB_ANIM_ORDERED_PACKET="4")
-    if reference:
-        env["NB_PHYSICS_REFERENCE"] = "1"
-    with measure("R12-" + name) as (fd, meter):
-        job, lines = b.run(
-            fd, [exe, d, "512", "288", "64", "raw64", "109", "1", path], r / (name + ".log"), **env
-        )
-    seen = [s for s in lines if s.startswith("ordered_packet ")]
-    expected = ["ordered_packet 1 mask 0" if reference else "ordered_packet 4 mask 7"]
-    good = job["code"] == 0 and seen == expected and path.stat().st_size == 512 * 288 * 4
-    print(name, seen, good, flush=True)
-    return dict(
-        ok=good,
-        job=job,
-        config=seen,
-        expected=expected,
-        sha=b.digest(exe),
-        meter=meter,
-        pixels=b.digest(path) if path.exists() else None,
-    )
-
-
 if __name__ == "__main__":
     results = p / "port-tests.json"
-    tasks = sys.argv[1:] or ["default", "physics", "product-film", "physics-film"]
-    exe = build() if set(tasks) & {"default", "physics"} else None
+    tasks = sys.argv[1:] or ["default", "physics"]
+    if not set(tasks) <= {"default", "physics"}:
+        sys.exit("usage: port12.py [default] [physics]")
+    exe = build()
     data = b.read(results) if results.exists() else {}
     for tag in tasks:
         if tag in data:
-            assert data[tag]["sha"] == b.digest(exe if tag in ("default", "physics") else r / "ported")
+            assert data[tag]["sha"] == b.digest(exe)
             continue
-        if tag in ("default", "physics"):
-            data[tag] = suite(exe, tag == "physics")
-        else:
-            assert tag in ("product-film", "physics-film")
-            data[tag] = probe(tag == "physics-film")
+        data[tag] = suite(exe, tag == "physics")
         b.save(results, data)
     assert all(data[t]["ok"] for t in tasks)

@@ -272,9 +272,9 @@
     "missing": 12
   },
   "handoff": {
-    "count": 6,
+    "count": 8,
     "max_s": 234.32243609428406,
     "min_cooldown_s": 31.006940126419067,
-    "total_wait_s": 4653.915272209095
+    "total_wait_s": 5640.403821293032
   }
 }

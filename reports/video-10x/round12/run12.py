@@ -71,9 +71,13 @@ def fixed():
     )
     seal = p / "freeze.json"
     digests = {}
+    original = b.read(seal) if seal.exists() else None
+    historical = original and original["engine_commit"].startswith("5daa2a5")
     for file in files:
+        if file.name == "locknotify.py" and not historical:
+            continue
         name = str(file.relative_to(root))
-        if seal.exists() and file.name in (
+        if historical and file.name in (
             "run12.py",
             "grade12.py",
             "bench.py",

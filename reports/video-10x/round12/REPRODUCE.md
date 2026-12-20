@@ -12,8 +12,7 @@ python3 "$p/test_protocol.py"
 python3 "$p/verify_p9.py"
 python3 "$p/codec_check.py" --verify
 python3 "$p/audit12.py" --verify
-python3 "$p/score12.py" --verify attic cone
-python3 "$p/partial12.py" --verify
+python3 "$p/score12.py" --verify
 ```
 
 本机 macOS 27.0.1、Rust 1.96.0、FFmpeg 9.0.2、Python 3.11.13、NumPy 2.4.6、SciPy 1.17.1、Pillow 13.0.0。使用 x264 的单独灵敏度试验要求相同编解码环境。视平台和数学库可能有浮点尾差。使用本机虚拟环境时把上面的 `python3` 换为 `.experiment/venv/bin/python`。
@@ -39,4 +38,4 @@ python3 "$p/partial12.py" --verify
 
 ## 物理移植后
 
-在 `433cac7` 构建了 film 和 visibility_probe。物理档的 CPU 专项与时域单测命令在 [port-cpu.log](port-cpu.log)。[移植测试入口](port12.py)先离线构建测试二进制，再按测试套件分别调用公共 FIFO，拿到一张票只运行一次测试程序。默认套件 `python3 "$p/port12.py" default`，物理套件 `python3 "$p/port12.py" physics`。测试在独立进程设置 `NB_PHYSICS_REFERENCE=1`，要求日志确有两种景深设置的 CPU 与 GPU 误差，不能在无 GPU 静默跳过时记作成功。本轮本地没有可供 xcrun 使用的独立 Metal 离线编译工具，未另外下载组件。Rust 示例编译成功不单独证明着色器经过运行验证。
+在 `433cac7` 构建了 film 和 visibility_probe。物理档的 CPU 专项与时域单测命令在 [port-cpu.log](port-cpu.log)。[移植测试入口](port12.py)先离线构建测试二进制，再按测试套件分别调用公共 FIFO，拿到一张票只运行一次测试程序。默认套件 `python3 "$p/port12.py" default`，物理套件 `python3 "$p/port12.py" physics`。测试在独立进程设置 `NB_PHYSICS_REFERENCE=1`，要求日志确有两种景深设置的 CPU 与 GPU 误差，不能在无 GPU 静默跳过时记作成功。本机的 xcrun 缺少独立 Metal 离线编译组件，未另外下载。两次运行都由测试中的真实 Metal / CPU 比对确认运行路径。脚本在已有同一测试二进制收据时复用收据，独立再测应使用新工作目录。

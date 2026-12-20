@@ -147,10 +147,23 @@ def execute(verify):
     g.audit = audit
     g.references = prior.reference
     subset = [k for k in keys if k in sys.argv] or keys
-    intervals = sorted((read(k + "-lock") for k in subset), key=lambda m: m["begin"])
+
+    def interval(k):
+        if (p / (k + "-lock.json")).exists():
+            return read(k + "-lock")
+        assert k == "cloister" and (p / "cloister-partial-result.csv").exists()
+        sessions = read(k + "-sessions")
+        return {"begin": sessions[0]["begin"], "end": sessions[-1]["end"], "partial": True}
+
+    records = {k: interval(k) for k in subset}
+    intervals = sorted(records.values(), key=lambda m: m["begin"])
     assert all(a["end"] <= b["begin"] for a, b in zip(intervals, intervals[1:]))
     for k in subset:
-        g.score(k, verify)
+        if records[k].get("partial"):
+            print(k, "ungraded: verifying original partial pairs only", flush=True)
+            subprocess.run([sys.executable, p / "partial12.py", "--verify"], check=True)
+        else:
+            g.score(k, verify)
 
 
 if __name__ == "__main__":
