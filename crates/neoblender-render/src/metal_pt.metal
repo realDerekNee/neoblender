@@ -7,6 +7,10 @@
 using namespace metal;
 using namespace raytracing;
 
+// MatG visibility is [24..28]. Alpha gloss belongs to TexMatG, below its level-map index.
+#define MATERIAL_TINTED_GLOSS (1u << 29)
+#define MATERIAL_NOISE_BUMP (1u << 30)
+#define TEXTURE_ALPHA_GLOSS (1u << 3)
 #define PI_F 3.14159265358979323846f
 #define TAU_F 6.28318530717958647692f
 #define INV_PI_F 0.31830988618379067154f
@@ -351,7 +355,7 @@ inline void sample_surface(thread const Ctx &c,uint tri,float u,float v,thread f
     float4 b=sample_map(c,tm.ids0.x,tri,u,v);
     // Only Blender cutouts with a connected Alpha socket store associated
     // RGB. Undo association after filtering and before byte-space decode.
-    if ((c.mats[c.tris[tri].mat].flags&67108864u) && b.w>0.f && b.w<1.f)
+    if ((tm.ids1.w & TEXTURE_ALPHA_GLOSS) && b.w>0.f && b.w<1.f)
         b.xyz /= b.w;
     // Cycles filters byte image textures in their stored space. Opt in
     // only for source bytes, leaving decoded atlas and glTF maps alone.
@@ -1250,7 +1254,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
     float3 cb = clamp(base, 0.0f, 1.0f);
 
     if (m.flags & 4096u) {
-        float3 tint = (m.flags&33554432u) ? cb : m.color2.xyz;
+        float3 tint = (m.flags & MATERIAL_TINTED_GLOSS) ? cb : m.color2.xyz;
         float3 reflectance = tint*m.color2.w;
         float3 axis = (m.flags&4194304u) ? ensure_valid_specular_reflection(ng,wi,coat_n) : sn;
         float model = (m.flags&32768u) ? -2.f : -1.f;
@@ -5140,7 +5144,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             n=safe_normalize(mix(n,bumped,saturate(params.y)));
         }
         if (backfacing) n = -n;
-        if (m.flags & 16777216u)
+        if (m.flags & MATERIAL_NOISE_BUMP)
             n=noise_normal(c.objinv+uint(m.pscale),p,n,ng,st.footprint);
         if (FC_HAS_TEXTURE && (m.flags & 524288u)) {
             float3 reference=n;

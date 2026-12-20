@@ -10,6 +10,25 @@ host = (src / "metal_pt.rs").read_text()
 
 
 class Integration(unittest.TestCase):
+    def test_material_features_preserve_all_ray_visibility_masks(self):
+        for name, bit in (("MATERIAL_TINTED_GLOSS", 29), ("MATERIAL_NOISE_BUMP", 30),
+                          ("TEXTURE_ALPHA_GLOSS", 3)):
+            self.assertIn(f"const {name}: u32 = 1 << {bit};", host)
+            self.assertIn(f"#define {name} (1u << {bit})", metal)
+            self.assertIn(f"flags |= {name};" if bit > 3 else f"tm.ids1[3] |= {name};", host)
+            self.assertIn(f"m.flags & {name}" if bit > 3 else f"tm.ids1.w & {name}", metal)
+        self.assertIn("((m.ray_hidden & 31) << 24)", host)
+        self.assertIn("(m.flags >> 24u) & 31u", metal)
+        self.assertIn("Some(&state.spec_levels), &state.alpha_gloss", host)
+        for hidden in range(32):
+            for features in range(8):
+                flags = (hidden << 24) | ((features & 3) << 29)
+                tex = (0xabcde << 8) | 7 | ((features >> 2) << 3)
+                self.assertEqual((flags >> 24) & 31, hidden)
+                self.assertFalse(flags & (1 << 31))
+                self.assertEqual(tex >> 8, 0xabcde)
+                self.assertEqual(tex & 7, 7)
+
     def test_production_energy_proposal_matches_timed_job(self):
         from energy import replay_flags
         normal = replay_flags(dict(light_sampling="auto", sun_sampling="split"))

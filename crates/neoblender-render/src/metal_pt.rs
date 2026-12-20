@@ -658,10 +658,17 @@ struct TextureBuffers {
     uv: Buffer,
     scene: Buffer,
 }
+// MatG.flags[24..=28] holds the five visibility bits. Bit 31 is a curve record.
+// The low byte of TexMatG.ids1.w is independent of both and the high level-map index.
+const MATERIAL_TINTED_GLOSS: u32 = 1 << 29;
+const MATERIAL_NOISE_BUMP: u32 = 1 << 30;
+const TEXTURE_ALPHA_GLOSS: u32 = 1 << 3;
+
 fn texture_buffers(
     dev: &ProtocolObject<dyn MTLDevice>,
     ctx: &crate::pathtracer::Ctx,
     levels: Option<&std::collections::BTreeMap<usize, crate::textures::LoadedMap>>,
+    alpha_gloss: &[usize],
 ) -> Result<TextureBuffers, String> {
     use crate::textures::LoadedMap;
     let mut pixels = Vec::<u32>::new();
@@ -731,6 +738,9 @@ fn texture_buffers(
             }
             // Low byte is reserved for texture flags. Zero means no level map.
             tm.ids1[3] |= (id + 1) << 8;
+        }
+        if alpha_gloss.contains(&mats.len()) {
+            tm.ids1[3] |= TEXTURE_ALPHA_GLOSS;
         }
         mats.push(tm);
     }
@@ -3494,13 +3504,12 @@ fn render_attempt(
             if mats[index].flags & 4096 == 0 {
                 return Err("textured gloss tint requires a fixed mix".into());
             }
-            mats[index].flags |= 33554432;
+            mats[index].flags |= MATERIAL_TINTED_GLOSS;
         }
         for &index in &state.alpha_gloss {
             if mats[index].flags & (32 | 2) != (32 | 2) {
                 return Err("glossy cutout requires texture alpha".into());
             }
-            mats[index].flags |= 67108864;
         }
         for &index in &state.no_shadow {
             mats[index].flags |= 8192;
@@ -3616,7 +3625,7 @@ fn render_attempt(
             if m.flags & !(2 | 4 | 2048 | 8192 | 1048576) != 0 || objinv.len() >= 1 << 24 {
                 return Err("incompatible 3D noise bump".into());
             }
-            m.flags |= 16777216;
+            m.flags |= MATERIAL_NOISE_BUMP;
             m.pscale = objinv.len() as f32;
             objinv.extend(rows);
         }
@@ -4326,11 +4335,11 @@ fn render_attempt(
         None
     } else if let Some(state) = still {
         if state.textures.is_none() {
-            state.textures = Some(texture_buffers(dev, ctx, Some(&state.spec_levels))?);
+            state.textures = Some(texture_buffers(dev, ctx, Some(&state.spec_levels), &state.alpha_gloss)?);
         }
         state.textures.as_ref()
     } else {
-        transient = texture_buffers(dev, ctx, None)?;
+        transient = texture_buffers(dev, ctx, None, &[])?;
         Some(&transient)
     };
     let raster = params.raster_lighting.iter().any(|x| *x != 0.);
@@ -7318,7 +7327,7 @@ impl GpuAnimSession {
                 || ctx.camera_background_map.is_some()
                 || ctx.raster_fog.is_some()
             {
-                Some(texture_buffers(dev, ctx, None)?)
+                Some(texture_buffers(dev, ctx, None, &[])?)
             } else {
                 None
             },
