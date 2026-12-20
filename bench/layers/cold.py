@@ -147,6 +147,43 @@ def run_frame(a):
                                         share_holdouts=a.share_holdouts,
                                         other_render_pids=peers, engine="Neo", seed=a.seed, spp=a.spp))
     print("COLD", a.seed, a.spp, wall, flush=True)
+    return wall
+
+
+def plan_samples(plan, seconds):
+    if set(plan) != {"estimated_setup", "estimated_per_spp"}:
+        raise ValueError("invalid timing plan")
+    overhead, cost = plan["estimated_setup"], plan["estimated_per_spp"]
+    if not (0 <= overhead < 86400 and 0 < cost < 86400):
+        raise ValueError("invalid calibration")
+    return max(1, min(512, round((seconds - overhead)/cost)))
+
+
+def run_trial(a):
+    """Optional back-to-back timing under one lease. No state shared between engines."""
+    plan_path = a.out.with_name(a.out.name + ".pair.json")
+    if a.cycles or not plan_path.exists():
+        run_frame(a)
+        return
+    if a.out.name != f"neo-{a.seed}" or a.spp != 16:
+        raise ValueError("paired timing requires an explicitly named Neo 16 spp trial")
+    plan = json.loads(plan_path.read_text())
+    plan_samples(plan, 1)
+    baseline = a.out.with_name(f"cycles-{a.seed}")
+    if baseline.exists():
+        raise FileExistsError(baseline)
+    seconds = run_frame(a)
+    samples = plan_samples(plan, seconds)
+    deferred = seconds > 300
+    save(a.out / "plan.json", dict(**plan, seconds=seconds, samples=samples, deferred=deferred))
+    if deferred:
+        print("DEFER CYCLES", a.seed, samples, flush=True)
+        return
+    # The next renderer launches immediately without comparison, ref image
+    # access, or any round trip through the person running the benchmark.
+    other = argparse.Namespace(**vars(a))
+    other.cycles, other.out, other.spp = True, baseline, samples
+    run_frame(other)
 
 
 def main():
@@ -166,7 +203,7 @@ def main():
     if a.spp < 1 or a.height < 1 or a.out.exists():
         p.error("use a new output path and positive height and samples")
     if a.worker:
-        return run_frame(a)
+        return run_trial(a)
     a.out.parent.mkdir(parents=True, exist_ok=True)
     return subprocess.call([run.HERE / "lock.sh", sys.executable, "-u", *sys.argv, "--worker"])
 

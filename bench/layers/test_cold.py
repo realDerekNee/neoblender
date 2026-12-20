@@ -6,7 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from cold import share_inputs
+from argparse import Namespace
+from cold import share_inputs, plan_samples, run_trial
 from cold_times import laps
 from cycles_budget import estimate, measure
 from film_lease import earlier, remaining
@@ -54,6 +55,28 @@ class ColdFrame(unittest.TestCase):
         self.assertEqual(estimate(2, [older, row])["try_spp"], 1)
         with self.assertRaises(ValueError):
             estimate(12, [row, row])
+
+    def test_paired_budget_is_timing_only_with_separate_process_settings(self):
+        plan = dict(estimated_setup=100, estimated_per_spp=.5)
+        self.assertEqual(plan_samples(plan, 90), 1)
+        self.assertEqual(plan_samples(plan, 420), 512)
+        with self.assertRaises(ValueError):
+            plan_samples(dict(plan, estimated_per_spp=0), 10)
+        args = Namespace(out=self.dest, cycles=False, spp=16, seed=42)
+        with patch("cold.run_frame", return_value=150) as frame:
+            run_trial(args)
+            frame.assert_called_once_with(args)
+        (self.root/"neo-42.pair.json").write_text(json.dumps(plan))
+        with patch("cold.run_frame", return_value=150) as frame:
+            run_trial(args)
+            self.assertEqual(frame.call_count, 2)
+            baseline = frame.call_args.args[0]
+            self.assertEqual((args.cycles, args.spp, args.out), (False, 16, self.dest))
+            self.assertEqual((baseline.cycles, baseline.spp, baseline.seed), (True, 100, 42))
+            self.assertEqual(baseline.out.name, "cycles-42")
+        with patch("cold.run_frame", return_value=301) as frame:
+            run_trial(args)
+            frame.assert_called_once_with(args)
 
     def test_fifo_and_cooldown(self):
         pid = os.getpid()
