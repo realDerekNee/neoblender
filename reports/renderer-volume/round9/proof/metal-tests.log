@@ -1,0 +1,10 @@
+clear / flock + PID 15284 2026-12-20T06:15:24
+
+running 3 tests
+test metal_pt::core_metal_focus_guards ... ok
+test metal_pt::core_metal_focus_liquid_neighbors ... ok
+test pathtracer::terminal_light_tests::terminal_light_follows_clamp_preset ... EMITTER false false 0.8705149883494919 87.05151882605809 100.00002296469235
+EMITTER false true 0.8698592690154341 86.98593877364854 100.0000136483056
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 224 filtered out; finished in 1.16s

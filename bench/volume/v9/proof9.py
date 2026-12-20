@@ -60,16 +60,16 @@ def budgets(proof):
 def measured_runs(proof, release):
     current = (base / release / "source").read_text().strip()
     if current != stamp():
-        assert release == "wisp"
+        revision = {"wisp": "ff7e308", "formal": "5930565"}[release]
         repo = "crates/neoblender-render/src"
         h = hashlib.sha256()
         paths = subprocess.check_output(
-            ["git", "ls-tree", "-r", "--name-only", "ff7e308", "--", repo], text=True
+            ["git", "ls-tree", "-r", "--name-only", revision, "--", repo], text=True
         ).splitlines()
         for path in sorted(map(Path, paths)):
             if path.suffix in (".rs", ".metal"):
                 h.update(str(path).encode())
-                h.update(subprocess.check_output(["git", "show", f"ff7e308:{path}"]))
+                h.update(subprocess.check_output(["git", "show", f"{revision}:{path}"]))
         assert current == h.hexdigest()
 
     records = []

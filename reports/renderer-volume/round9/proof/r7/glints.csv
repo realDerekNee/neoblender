@@ -1,0 +1,4 @@
+tag,tested,numeric,failed,all13,detail_min,glints,hits,repeat,ref,f1,failed_local,detail_ok,passed
+rna-glass80,3,3,[],False,0.272,125,73,30,138,0.555133,[],True,False
+rna-port-detail,3,3,[],False,0.272,125,73,30,138,0.555133,[],True,False
+rna-port-same,3,3,[],False,0.272,125,73,30,138,0.555133,[],True,False

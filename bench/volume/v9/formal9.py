@@ -111,8 +111,8 @@ def sampling(out):
         slot.dispatch = regular
 
 
-def repeat():
-    d = base / "formal24"
+def repeat(tag="formal24"):
+    d = base / tag
     d.mkdir(exist_ok=True)
     for f in [*list((base / release).glob("neoblender_render-*")), base / release / "source"]:
         dst = d / f.name
@@ -134,8 +134,8 @@ def repeat():
         )
 
     windows.dispatch = job
-    windows.run("formal24")
-    table(base / "formal24.csv", repeat9.stats(["control", "formal24"], 24, 16))
+    windows.run(tag)
+    table(base / (tag + ".csv"), repeat9.stats(["control", tag], 24, 16))
 
 
 if __name__ == "__main__":

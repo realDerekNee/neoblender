@@ -1,0 +1,15 @@
+5930565601fc product 45/45, 6/6, means 9/9, spatial 7 / 9, failed ['port2', 'port60']
+5930565601fc physics 45/45, 6/6, means 9/9, spatial 7 / 9, failed ['port2', 'port60']
+16c9824e5781 product 45/45, 6/6, means 9/9, spatial 7 / 9, failed ['port2', 'port60']
+16c9824e5781 physics 45/45, 6/6, means 9/9, spatial 7 / 9, failed ['port2', 'port60']
+normal-tests 192 passed
+metal-tests 3 passed
+furnace 9 passed
+Original audit negative control, scatter=3 0.7874400615692139 -> 1.0782604217529297
+CPU paired comparison (3 volume bounces) over 16 fresh seeds, signed percent -1.18454611
+Same seeds without indirect clamp, signed percent -0.12722392
+R7 bounds: sheet 11/12/13 matches R6, volume 0/1/3 matches CPU
+39/39 main frames, RGB pixels changed 81909 identical files 21
+Extra byte equality check FAIL 42 / 75
+Detail check, glints, hits [('rna-glass80', '125', '73'), ('rna-port-detail', '125', '73'), ('rna-port-same', '125', '73')]
+Rechecked the fixed gates independently from the file equality diagnostic.

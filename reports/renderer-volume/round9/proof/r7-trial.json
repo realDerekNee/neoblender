@@ -1,0 +1,93 @@
+{
+  "base": "69fae4f634da4a8921260a012d9c2819807e3594",
+  "audit": "e5532ad281371b6ad4dd6aaf2924ad45100de30a",
+  "volume": "ff7e308ddb808157ed677540e3bc82203fcfedc6",
+  "files": {
+    "crates/neoblender-ir/src/scene.rs": {
+      "new": false,
+      "conflicts": 0
+    },
+    "crates/neoblender-render/src/metal_pt.metal": {
+      "new": false,
+      "conflicts": 5
+    },
+    "crates/neoblender-render/src/metal_pt.rs": {
+      "new": false,
+      "conflicts": 3
+    },
+    "crates/neoblender-render/src/microfacet.rs": {
+      "new": false,
+      "conflicts": 0
+    },
+    "crates/neoblender-render/src/pathtracer.rs": {
+      "new": false,
+      "conflicts": 8
+    },
+    "crates/neoblender-render/src/pathtracer/transport.rs": {
+      "new": true,
+      "conflicts": 0
+    },
+    "neoblender_bridge/compiler.py": {
+      "new": false,
+      "conflicts": 1
+    },
+    "neoblender_bridge/cycles_settings.py": {
+      "new": true,
+      "conflicts": 0
+    }
+  },
+  "matching_fields": {
+    "perfume": {
+      "max_bounces": 12,
+      "diffuse_bounces": 4,
+      "glossy_bounces": 4,
+      "transmission_bounces": 12,
+      "transparent_max_bounces": 8,
+      "volume_bounces": 2,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "blur_glossy": 1.0,
+      "caustics_reflective": true,
+      "caustics_refractive": true
+    },
+    "phone": {
+      "max_bounces": 12,
+      "diffuse_bounces": 4,
+      "glossy_bounces": 4,
+      "transmission_bounces": 12,
+      "transparent_max_bounces": 8,
+      "volume_bounces": 0,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "blur_glossy": 1.0,
+      "caustics_reflective": true,
+      "caustics_refractive": true
+    },
+    "stage": {
+      "max_bounces": 12,
+      "diffuse_bounces": 4,
+      "glossy_bounces": 4,
+      "transmission_bounces": 12,
+      "transparent_max_bounces": 8,
+      "volume_bounces": 0,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "blur_glossy": 1.0,
+      "caustics_reflective": true,
+      "caustics_refractive": true
+    },
+    "crescent": {
+      "max_bounces": 12,
+      "diffuse_bounces": 4,
+      "glossy_bounces": 4,
+      "transmission_bounces": 12,
+      "transparent_max_bounces": 8,
+      "volume_bounces": 2,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "blur_glossy": 1.0,
+      "caustics_reflective": true,
+      "caustics_refractive": true
+    }
+  }
+}

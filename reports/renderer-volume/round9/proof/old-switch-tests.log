@@ -1,0 +1,264 @@
+clear / flock + PID 12240 2026-12-20T05:49:57
+
+running 226 tests
+test adaptive::tests::class_a_is_half_of_every_aligned_four ... ok
+test adaptive::tests::cycles_parameters ... ok
+test adaptive::tests::dilation_keeps_neighbours_active ... ok
+test adaptive::tests::error_matches_cycles_expression ... ok
+test bloom::tests::r185_composite_gain_is_three_times_the_five_mip_weights ... ok
+test blender_prep::tests::a_scene_without_a_camera_gets_the_auto_framed_default ... ok
+test bloom::tests::threshold_and_strength_control_hdr_glow ... ok
+test bvh4::tests::core_origin_contacts_preserve_alpha_and_skip ... ok
+test bvh4::tests::core_neon_slabs_match_portable ... ok
+test bvh4::tests::core_parallel_rays_on_slab_faces ... ok
+test bvh4::tests::core_simd_paired ... ignored, timed locally under the shared render lock
+test bvh4::tests::core_parallel_partition_and_visibility ... ok
+test bvh::core_flatten_tests::core_flatten_order_normals_and_degenerate_faces ... ok
+test bvh::source_normal_tests::authored_normals_are_used_as_corner_normals ... ok
+test bvh4::tests::matches_brute_force ... ok
+test bvh::source_normal_tests::dirty_rigid_chunks_match_rebuilt_meshes_across_static_gaps ... ok
+test contact_pair::tests::distant_surface_uses_regular_origin ... ok
+test contact_pair::tests::exact_partner_not_a_real_gap ... ok
+test contact_pair::tests::block_sweep_matches_full_scan ... ok
+test contact_pair::tests::isolated_glass_proof_never_skips_an_opposing_contact ... ok
+test contact_pair::tests::tilted_interface_is_not_coincident ... ok
+test cycles_tex::blender_parity_dump::dump_tex_grid ... ignored
+test cycles_tex::tests::checker_alternates ... ok
+test cycles_tex::tests::hash_matches_cycles_reference_values ... ok
+test cycles_tex::tests::noise_ranges ... ok
+test contact_pair::tests::small_patch_proof_agrees_with_global_sweep_at_boundaries ... ok
+test envmap::tests::coarse_uniform_hdri_samples_solid_angle ... ok
+test envmap::tests::fractional_hdri_rotation_uses_one_filter_and_rotates_the_sampler ... ok
+test envmap::tests::hdri_poles_use_the_opposite_row_but_baked_sky_clamps ... ok
+test envmap::tests::hdri_rgbe_keeps_black_channels_black ... ok
+test envmap::tests::hdri_rotation_is_blender_mapping_rotation_z ... ok
+test envmap::tests::sampling_pdf_is_normalised ... ok
+test cycles_tex::tests::vector_perlin_is_bit_identical ... ok
+test envmap::tests::uv_roundtrip_and_hdr_io ... ok
+test haze::tests::haze_fades_far_surfaces_toward_the_horizon ... ok
+test haze::tests::haze_field_on_a_scene ... ok
+test haze::tests::fog_optical_depth_closed_form ... ok
+test haze::tests::still_render_applies_haze_before_tone_mapping ... ok
+test haze::tests::sun_disc_is_for_camera_rays_only ... ok
+test hdr_exr::tests::exr_lossless_signed_hdr_and_invalid_layout ... ok
+test image::png_tests::chunked_png_decodes_to_the_filtered_rows ... ok
+test haze::tests::sky_world_follows_the_sun_light ... ok
+test image::srgb_tests::srgb_u8_table_matches_exact_encode_exhaustive ... ignored
+test light_grid::glass_tests::core_glass_guide_preserves_furnace_and_gradient ... ok
+test light_grid::glass_tests::core_light_auto_routes ... ok
+test light_grid::tests::core_spatial_reservoir_integral ... ok
+test lightmix::tests::core_furnace_energy ... ok
+test lightmix::tests::core_group_plan_filters_and_validates_ids ... ok
+test lightmix::tests::core_metal_bands_odd_frame ... ignored, requires an idle Metal ray-tracing GPU with NB_RENDER_CORE=1
+test lightmix::tests::core_metal_checkpoint ... ignored, requires an idle Metal ray-tracing GPU with NB_RENDER_CORE=1
+test lightmix::tests::core_metal_groups_conserve_and_refit ... ignored, requires an idle Metal ray-tracing GPU
+test lightmix::tests::core_metal_quality_guide_reuse ... ignored, requires an idle Metal ray-tracing GPU and Metal OIDN
+test lightmix::tests::core_metal_replay ... ignored, requires an idle Metal ray-tracing GPU
+test lightmix::tests::core_metal_replay_adaptive_glass ... ignored, requires an idle Metal ray-tracing GPU with NB_RENDER_CORE=1
+test lightmix::tests::core_metal_scale_invariance ... ignored, requires an idle Metal ray-tracing GPU
+test lightmix::tests::core_metal_sparse_fused ... ignored, requires an idle Metal ray-tracing GPU with NB_RENDER_CORE=1
+test lightmix::tests::strict_trace_refuses_cpu ... ok
+test look::tests::a_window_matches_the_full_picture ... ok
+test look::tests::an_off_look_changes_nothing ... ok
+test image::srgb_tests::srgb_u8_table_matches_exact_encode ... ok
+test look::tests::chromatic_aberration_fringes_grow_towards_the_corners ... ok
+test look::tests::halation_glows_warm_around_highlights_only ... ok
+test look::tests::vignette_darkens_corners_not_the_centre ... ok
+test look::tests::vignette_keeps_the_centre_and_darkens_the_corner_as_specified ... ok
+test look::tests::grain_is_zero_mean_mid_tone_weighted_deterministic_and_per_frame ... ok
+test metal_nn::tests::half_roundtrip ... ok
+test metal_nn::tests::separate_animation_queue_waits_for_producer_event ... ok
+test metal_nn::tests::denoises_synthetic_image ... ok
+test metal_nn::tests::weights_parse ... ok
+test metal_pt::core_metal_diffuse_receivers ... ignored, requires an idle Metal ray-tracing GPU
+test metal_pt::core_metal_focus_guards ... ignored, requires an idle Metal ray-tracing GPU
+test metal_pt::core_metal_focus_liquid_neighbors ... ignored, requires an idle Metal ray-tracing GPU
+test metal_pt::core_metal_plane_filter ... ignored, requires an idle Metal ray-tracing GPU
+test metal_post::tests::gpu_matches_cpu_animation_postprocess ... ok
+test metal_pt::flight_test::concave_intervals_match_cpu ... ignored, run through bench/core/quiet.py on a Metal GPU
+test metal_pt::flight_test::guided_slab_conserves_rgb ... ignored, run through bench/core/quiet.py on a Metal GPU
+test metal_pt::metal_refit_preserves_shared_corners ... ok
+test metal_pt::moving_glass_tests::adaptive_prefix_keeps_a_complete_sample_sequence ... ok
+test metal_pt::moving_glass_tests::full_spp_on_rejected_pixels_even_for_odd_budgets ... ok
+test metal_pt::moving_glass_tests::full_trace_for_large_offscreen_or_ambiguous_refraction ... ok
+test metal_pt::moving_glass_tests::masks_both_endpoints_and_groups_by_object ... ok
+test metal_pt::moving_glass_tests::opaque_upload_keeps_group_indices_and_static_gaps ... ok
+test metal_pt::moving_glass_tests::packed_normals_round_halfway_outward_including_exponent_carry ... ok
+test metal_pt::moving_glass_tests::wavefront_refine_and_prefix_share_the_allocated_batch ... ok
+test metal_pt::single_scatter_specialization_excludes_other_transport ... ok
+test metal_pt::typed_empty_buffers_fit_the_metal_argument ... ok
+test metal_pt::wavefront_allows_the_last_physical_specular_hit ... ok
+test metal_still::tests::bands_cover_the_film_without_crossing_a_row ... ok
+test metal_pt::density_cells_keep_all_corner_bytes_in_xyz_order ... ok
+test metal_still::tests::packing_preserves_sample_groups_and_checkpoints ... ok
+test metal_still::tests::reference_backoff_needs_an_idle_interval ... ok
+test metal_still::tests::short_pilot_respects_fixed_samples_and_only_restores_explicit_requests ... ok
+test metal_still::tests::split_only_with_room_for_the_whole_wavefront_pass ... ok
+test metal_still::tests::still_dispatch_budget_is_bounded ... ok
+test microfacet::tests::anisotropic_ggx_is_normalised_and_reduces_to_isotropic ... ok
+test microfacet::tests::dielectric_fresnel_obeys_reciprocity_and_total_internal_reflection ... ok
+test microfacet::tests::ggx_smooth_peak_and_sub_float_angle_remain_finite ... ok
+test microfacet::tests::tables_behave ... ok
+test oidn::exact_relight_guides_only ... ok
+test outline::tests::a_scene_matches_its_own_silhouette ... ok
+test outline::tests::a_taller_reference_gives_out_gaps_with_an_upward_move ... ok
+test outline::tests::distance_transform_is_exact ... ok
+test outline::tests::errors_name_the_problem ... ok
+test outline::tests::exif_orientation_is_read_and_applied ... ok
+test metal_still::tests::only_transient_failures_replay_once ... ok
+test outline::tests::normalising_closes_thin_gaps_drops_specks_and_fills_holes ... ok
+test outline::tests::subject_from_alpha_plain_or_busy_background ... ok
+test pathtracer::analytic_light_tests::physics_point_energy_and_hit_pdf ... ok
+test pathtracer::analytic_light_tests::physics_sun_hit_pdf ... ok
+test outline::tests::fit_alignment_ignores_framing_but_not_proportion ... ok
+test pathtracer::cycles_directional_bsdf ... ignored, NB_PHYSICS_REFERENCE=1 NB_CYCLES_BSDF=1 in a fresh process
+test pathtracer::glass_split_routes_first_interface_and_preserves_clamped_sum ... ok
+test pathtracer::guide_tests::ideal_glass_and_mirror_guide_hit_rough_surface ... ok
+test pathtracer::guide_tests::mesh_emitter_uses_alpha_coverage_once ... ok
+test pathtracer::core_di_tests::core_discrete_light_support_and_integral ... ok
+test pathtracer::guide_tests::shadow_inherits_transparent_bounce_budget ... ok
+test pathtracer::infinity_test::emitter_in_fog_respects_transport_preset ... ignored, run through bench/volume/v5/forward_profile.py
+test pathtracer::infinity_test::infinite_render_probe ... ignored, run through bench/volume/v5/probe.py under the benchmark lock
+test pathtracer::mean_check_keeps_linear_dc_and_rejects_unsafe_frames ... ok
+test pathtracer::mean_check_varies_continuously_with_frame_size ... ok
+test pathtracer::physics_lens_scale_is_invariant ... ok
+test pathtracer::guide_tests::null_sheet_preserves_area_light_mis ... ok
+test pathtracer::physics_many_tests::physics_many_inverse_cdf ... ok
+test pathtracer::physics_matched_glass_uses_discrete_mass ... ok
+test pathtracer::physics_mist_is_unit_independent ... ok
+test pathtracer::physics_rect_tiny_emitter_area_pdf ... ok
+test pathtracer::physics_reference_tests::physics_additive_multiscatter_includes_two_encounters ... ok
+test pathtracer::physics_reference_tests::physics_coat_furnace_smooth_over_rough ... ignored, NB_PHYSICS_REFERENCE=1
+test pathtracer::physics_reference_tests::physics_coat_preserves_substrate_interface ... ignored, NB_PHYSICS_REFERENCE=1
+test pathtracer::physics_reference_tests::physics_conductor_spectral_balance ... ignored, NB_PHYSICS_REFERENCE=1
+test pathtracer::physics_reference_tests::physics_delta_coat_removes_only_its_reflected_mass ... ignored, NB_PHYSICS_REFERENCE=1
+test pathtracer::physics_reference_tests::physics_delta_glass_has_mass_and_no_continuous_density ... ignored, NB_PHYSICS_REFERENCE=1
+test pathtracer::physics_reference_tests::physics_furnace_sample_measure ... ignored, NB_PHYSICS_REFERENCE=1
+test pathtracer::physics_reference_tests::physics_reflection_sweep ... ignored, NB_PHYSICS_REFERENCE=1
+test pathtracer::physics_reference_tests::physics_rough_glass_splits_recovered_power ... ignored, NB_PHYSICS_REFERENCE=1
+test pathtracer::physics_reference_tests::physics_two_sided_rough_glass_power ... ignored, NB_PHYSICS_REFERENCE=1
+test pathtracer::physics_sun_projected_energy ... ok
+test pathtracer::replay_test::consume_forward_rays ... ignored, requires CPU rays from the pre-change capture
+test pathtracer::replay_test::forward_boundaries ... ignored, instrumented CPU collector, bench/volume/v5/events.py
+test pathtracer::replay_test::volume_window_series ... ignored, small GPU windows under bench/volume/v5/convergence.py
+test pathtracer::smooth_point_does_not_pick_up_a_continuous_specular_peak ... ok
+test pathtracer::still_guides_require_opt_in_and_respect_explicit_controls ... ok
+test pathtracer::terminal_light_tests::terminal_light_follows_clamp_preset ... ignored, set NB_DUMP_AOV to a private output prefix; optionally set NB_FOG_TEST_METAL=1 under a GPU lease
+test pathtracer::transport::tests::r7_defaults_distinguish_omitted_values_and_zero ... ok
+test pathtracer::physics_many_tests::physics_many_rect_and_mis ... ok
+test pathtracer::volume::infinite_flight_marginalizes_clear_channels ... ok
+test pathtracer::volume::physics_fog_infinite_clear_channel ... ok
+test pathtracer::volume::primary_depth_is_local_and_unlit_history_is_neutral ... ok
+test pathtracer::volume::tests::alpha_pass_uses_incoming_depth_for_roulette ... ok
+test pathtracer::volume::tests::endpoints_and_parallel_rays ... ok
+test pathtracer::volume::tests::forward_clamp_uses_escape_mass_only_when_flight_is_sampled ... FAILED
+test pathtracer::volume::tests::forward_crossing_both_walls_and_liquid ... FAILED
+test pathtracer::volume::tests::forward_event_order_and_compensation ... FAILED
+test pathtracer::volume::tests::forward_lamp_inside_volume_applies_survival_after_clamp ... FAILED
+test pathtracer::volume::tests::free_flight_conserves_rgb ... ok
+test pathtracer::volume::tests::glossy_filter_keeps_minimum_of_physical_phase_and_previous_pdf ... ok
+test pathtracer::volume::tests::grid_is_cell_centered_and_continuous ... ok
+test pathtracer::volume::tests::linear_refinement_has_no_synthetic_detail_and_limits_outliers ... ok
+test pathtracer::volume::tests::liquid_focus_uses_own_samples_including_dark_interstices ... ok
+test pathtracer::volume::tests::liquid_isolated_outlier_needs_a_distinct_neighbour_at_film_edges ... ok
+test pathtracer::volume::tests::liquid_residual_keeps_lines_but_shrinks_unrelated_samples ... ok
+test pathtracer::volume::tests::mesh_transport_matches_analytic_segments ... ok
+test pathtracer::volume::tests::nested_absorption_is_reciprocal_and_excludes_glass ... ok
+test pathtracer::volume::tests::nested_free_flight_matches_beer_lambert ... ok
+test pathtracer::volume::tests::phase_mean_is_anisotropy ... ok
+test pathtracer::volume::tests::residual_rolloff_preserves_constant_fields_and_reduces_bright_speckle ... ok
+test pathtracer::volume::tests::rolled_null_interfaces_match_explicit_event_mass ... ok
+test pathtracer::volume::tests::smoke_reciprocity_and_drift ... ok
+test pathtracer::volume::tests::tinted_flight_and_lamp_agree_before_and_after_non_linear_cap ... ok
+test pathtracer::volume::tests::zero_scatter_absorbs_without_generating_a_path_or_spending_a_dimension ... ok
+test pathtracer::volume_branch::volume_branch_window ... ignored, requires a diagnostic manifest, NB_GLASS_SPLIT and NB_DUMP_AOV
+test pathtracer::volume_probe::volume_probe ... ignored, requires the volume render fixtures and a local GPU lease
+test region::tests::composite_changes_only_the_region ... ok
+test region::tests::regions_parse_as_pixels_or_fractions ... ok
+test region::tests::revert_file_carries_its_region ... ok
+test region::tests::windows_cover_the_margin_on_the_unet_grid ... ok
+test sampler::tests::byte_tables_match_bit_loop ... ok
+test sampler::tests::sobol_first_points_are_stratified ... ok
+test sampler::tests::values_in_unit_interval ... ok
+test schedule::tests::a_single_delayed_pair_cannot_erase_a_real_speedup ... ok
+test schedule::tests::delayed_feedback_and_invalid_intervals_cannot_leave_a_trailing_probe ... ok
+test schedule::tests::invalid_timing_and_insufficient_tail_never_force_a_probe ... ok
+test schedule::tests::late_completions_are_not_charged_to_the_next_slot_count ... ok
+test schedule::tests::load_changes_near_the_end_do_not_start_a_recheck ... ok
+test schedule::tests::long_dual_trials_keep_the_full_measurement_window ... ok
+test schedule::tests::persistent_load_changes_can_reverse_a_decision_but_probes_are_bounded ... ok
+test schedule::tests::repeated_sustained_slowdowns_trigger_at_most_two_rechecks ... ok
+test schedule::tests::short_clips_decide_early_with_a_full_pipe_and_alternating_cadence ... ok
+test schedule::tests::short_dual_trial_stops_at_the_strict_cutoff_but_waits_if_it_can_win ... ok
+test schedule::tests::single_on_ties_and_outliers ... ok
+test schedule::tests::uncertain_savings_favor_one_slot_and_the_report_keeps_the_compared_values ... ok
+test temporal::tests::invalid_history_cannot_vouch_for_an_isolated_flash ... ok
+test temporal::tests::isolated_samples_and_flat_shading_do_not_trigger_detail_preservation ... ok
+test temporal::tests::moving_emissive_line_does_not_leave_a_second_line ... ok
+test temporal::tests::peak_limit_keeps_hue_neighbors_and_borders ... ok
+test temporal::tests::pixel_center_roundoff_does_not_drop_reprojected_rows ... ok
+test temporal::tests::stationary_wire_still_averages_highlight_jitter ... ok
+test temporal::tests::supported_ridges_survive_static_accumulation_and_lateral_motion ... ok
+test temporal::tests::temporal_filter_reduces_static_flicker_without_ghosting ... ok
+test tests::core_animation_audit ... ignored, requires an idle Metal ray-tracing GPU
+test pathtracer::volume::guided_primary_preserves_each_channel_of_both_measures ... ok
+test tests::gpu_matches_cpu ... ok
+test tests::gpu_matches_cpu_adaptive ... ok
+test tests::gpu_matches_cpu_batched_animation ... ok
+test tests::gpu_matches_cpu_guarded_glass_animation ... ok
+test tests::gpu_matches_cpu_image_maps ... ok
+test tests::gpu_matches_cpu_in_a_window ... ok
+test tests::opaque_calibration_requires_motion_and_stable_topology ... ok
+test tests::refractor_must_move_between_both_geometry_slots ... ok
+test tests::gpu_matches_cpu_switching_slots_preserves_history ... ok
+test tests::region_margin_makes_the_denoised_region_exact ... ok
+test tests::region_render_over_the_last_render ... ok
+test tests::test_blueprint_svg ... ok
+test tests::test_filmstrip_3x3_with_motion_trails ... ok
+test tests::region_render_with_a_look_matches_the_frame ... ok
+test tests::test_png_encoding_and_drawing ... ok
+test tests::test_procedural_and_environments ... ok
+test tests::test_studio_quad_speed_and_output ... ok
+test tests::test_video_mp4_and_gif ... ok
+test textures::tests::decodes_png_and_jpeg_by_content_not_name ... ok
+test textures::tests::gltf_occlusion_is_kept_but_not_applied ... ok
+test textures::tests::uv_wrap_orientation_and_color_space ... ok
+test tonemap::tests::agx_monotonic_and_bounded ... ok
+test tonemap::tests::rec1886_srgb_cancellation_matches_reference ... ok
+test video::tests::lookahead_is_bounded_only_for_pathtraced_movies ... ok
+test tests::test_pathtracer_and_denoiser ... ok
+
+failures:
+
+---- pathtracer::volume::tests::forward_clamp_uses_escape_mass_only_when_flight_is_sampled stdout ----
+
+thread 'pathtracer::volume::tests::forward_clamp_uses_escape_mass_only_when_flight_is_sampled' (108592955) panicked at crates/neoblender-render/src/pathtracer/volume.rs:910:9:
+assertion failed: (light(true)[0] - expected_forward(80., 10. * (-0.2_f32).exp())).abs() < 1e-5
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- pathtracer::volume::tests::forward_crossing_both_walls_and_liquid stdout ----
+
+thread 'pathtracer::volume::tests::forward_crossing_both_walls_and_liquid' (108592956) panicked at crates/neoblender-render/src/pathtracer/volume.rs:902:13:
+assertion failed: (path(t, 30.)[0] - expected_forward(open, 10. * prob * tp.sqrt())).abs() <
+    1e-5
+
+---- pathtracer::volume::tests::forward_event_order_and_compensation stdout ----
+
+thread 'pathtracer::volume::tests::forward_event_order_and_compensation' (108592957) panicked at crates/neoblender-render/src/pathtracer/volume.rs:861:9:
+assertion failed: (path(0.6, 0.3, 9.) - expected_forward(9., 5.) * 0.5_f32.sqrt()).abs() < 1e-5
+
+---- pathtracer::volume::tests::forward_lamp_inside_volume_applies_survival_after_clamp stdout ----
+
+thread 'pathtracer::volume::tests::forward_lamp_inside_volume_applies_survival_after_clamp' (108592958) panicked at crates/neoblender-render/src/pathtracer/volume.rs:804:9:
+assertion `left == right` failed
+  left: [5.0, 5.0, 5.0]
+ right: [10.0, 10.0, 10.0]
+
+
+failures:
+    pathtracer::volume::tests::forward_clamp_uses_escape_mass_only_when_flight_is_sampled
+    pathtracer::volume::tests::forward_crossing_both_walls_and_liquid
+    pathtracer::volume::tests::forward_event_order_and_compensation
+    pathtracer::volume::tests::forward_lamp_inside_volume_applies_survival_after_clamp
+
+test result: FAILED. 186 passed; 4 failed; 36 ignored; 0 measured; 0 filtered out; finished in 10.99s

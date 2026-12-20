@@ -1,0 +1,7 @@
+cap,layer,tested,numeric,failed,all13,detail_min,glints,hits,repeat,ref,f1,failed_local,detail_ok,passed
+80,noisy,3,0,"[6, 31, 36]",False,-6.431,113,28,16,138,0.223108,"[6, 31, 36]",False,False
+80,oidn,3,3,[],False,0.253,0,0,0,138,0.0,"[6, 31, 36]",False,False
+80,mix,3,3,[],False,0.212,122,74,31,138,0.569231,[],True,False
+96,noisy,3,0,"[6, 31, 36]",False,-5.948,112,34,20,138,0.272,"[6, 31, 36]",False,False
+96,oidn,3,3,[],False,0.44,0,0,0,138,0.0,"[6, 31, 36]",False,False
+96,mix,3,3,[],False,0.53,124,75,32,138,0.572519,[],True,False

@@ -1,0 +1,23 @@
+{
+  "release": "formal",
+  "seed_variant": "formal24",
+  "source": "4c18b1c8ad8c2d370e8adee765d56397258778ba6053904b7c688df507d6a14b",
+  "binary": "1fc5e430076984b25bb8c2439f4ee959ecbf6e1eac4719c7f0cbb05849dce5d0",
+  "frames": [
+    31,
+    6,
+    36,
+    16,
+    60,
+    56,
+    1,
+    11,
+    21,
+    26,
+    41,
+    46,
+    51
+  ],
+  "compared": "Cycles 1024 A and B, original 2048 glints",
+  "threshold": 0.5323741007194245
+}

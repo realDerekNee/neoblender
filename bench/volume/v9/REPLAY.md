@@ -27,9 +27,9 @@ run_volume_batch() {
 }
 ```
 
-## 正式 R7 内核
+## 本轮计时构建，含 R7 前三笔
 
-最终指纹对应 5930565 的渲染库。先准备第八轮输入和测试构建，安装本机已有的 numpy、scipy、Pillow，保留本仓库的审查提交 08a0e46 和参考资料。在下文三支片一节运行 stock9、capture9 和 search9。前轮数据和 wisp 只用来保留对照与诊断。正式数据用新的标签，仍在共享锁下逐批执行。
+计时指纹对应 5930565 的渲染库。使用本轮脚本和 5930565 的渲染器、桥接层与示例程序。在独立的复现实验目录中按下面顺序先做计时、再做移植验证，避免把额外对照计入原始样本。先准备第八轮输入和测试构建，安装本机已有的 numpy、scipy、Pillow，保留本仓库的审查提交 08a0e46 和参考资料。在下文三支片一节运行 stock9、capture9 和 search9。前轮数据和 wisp 只用来保留对照与诊断。正式数据用新的标签，仍在共享锁下逐批执行。
 
 ```sh
 "$py" "$t"/run9.py build formal
@@ -38,6 +38,7 @@ run_volume_batch "$t"/formal9.py filming,stage,64,8,3 mini,phone,1024,16,3
 run_volume_batch "$t"/formal9.py glass80,perfume,1792,80,3,6,31,36 glass80,perfume,1792,80,3,56,60,51
 run_volume_batch "$t"/formal9.py glass80,perfume,1792,80,3
 run_volume_batch "$t"/formal9.py glass1280,perfume,1280,80,3,6,31,36 glass1280,perfume,1280,80,3
+run_volume_batch "$t"/formal9.py glass1536,perfume,1536,80,3,6,31,36 glass1536,perfume,1536,80,3
 run_volume_batch "$t"/formal9.py seeds sampling="$q"/out
 run_volume_batch "$t"/matrix9.py 5930565
 "$py" "$t"/proof9.py "$q"/out formal
@@ -48,6 +49,36 @@ settings 用 Blender 读取四个原工程和每个抽样帧。11 项设置必�
 
 matrix9 在 target/vol9/upstream-r7 中展开固定版本的物理验收工具，用 git 里的指定提交独立构建探针。只调整编译并行度和共享机锁，保持审查场景、评分代码和门槛。验收在本机跑自己的 Cycles 对照。目录可断点续跑。
 
+## 完整 R7 复验
+
+计时结束后，渲染器用 16c9824 构建。使用本线同一个 GPU 锁，保留上述正式试验的图、账本、原来的 54 张 Cycles 物理对照、5930565 的探针与凹月局部输出。薄片边界检查会用到第七轮复验的 f47e883923de CPU 探针，位置为 target/vol7/upstream-r6/.audit/probe-0-f47e883923de 及其同名 .sha 文件。原物理计划使用 08a0e46，专项 volume.py 和 sheet.py 固定在 6f0fa39。无需重建时间基准。
+
+```sh
+"$py" "$t"/run9.py build complete-r7
+run_volume_batch "$t"/after9.py 16c9824 tests
+run_volume_batch "$t"/after9.py 16c9824 matrix boundaries
+run_volume_batch "$t"/control9.py
+run_volume_batch "$t"/cross9.py
+run_volume_batch "$t"/cross9.py --unclamped
+run_volume_batch "$t"/after9.py 16c9824 full="$q"/out/proof
+run_volume_batch "$t"/after9.py 16c9824 focused
+```
+
+focused 在末尾额外要求 75 份文件的 SHA-256 全相等。这个严于画质门槛的检查在本次运行返回 1。保留该失败记录，核实输出完整且无设备异常后，用下列命令把同一版本重复渲染作为对照，检查线性数据、显示图和亮峰匹配的波动。verify_port9 会独立列出文件一致性的实际通过数和失败状态。打包时另存完整 R7 的 39 帧得分 scores.csv。复算时逐帧核对两半参考的门槛、渲染器指纹、参考图和成图哈希、采样档位，并与计时版共用同一份验收函数。
+
+```sh
+run_volume_batch "$t"/deltas9.py repeat
+"$py" "$t"/padding9.py "$q"/out/proof
+"$py" "$t"/verify_port9.py "$q"/out/proof --package
+python3 bench/volume/v9/verify_port9.py reports/renderer-volume/round9/proof
+```
+
+control9 会从审查线 08a0e46 与 aa0ea62 分别构建探针。审查线的旧版本没有本线 6c4cb4e 引入的三处体积深度保护。初次复验假定本线也会截断散射，该断言失败，已改为要求两个体积版本均与 CPU 相符，并单独在原审查提交复现截断。
+
+cross9 用同一体积用例，保持零表面反弹、三次体积反弹。原种子 233 之外再用 16 个固定独立种子对拍两条线的 CPU 输出。使用每张线性图的算术均值，按配对种子重抽 20000 次计算相对偏差区间。第二次只对专项测试场景显式写入 sample_clamp_indirect=0，脚本会核对两份计划的其余数据全部相同。产品工程及其计时不使用此开关。
+
+后两笔只改变不透明波前的体积步数上限和严格 CPU 档的薄片截止条件。主场景回归按计时表冻结的获选参数执行，在三支片上逐帧检查原门槛，记录 RGB 像素差异。R7 复验数据与原计时独立存放。本轮 13 帧速度用 5930565 的记录，下一轮以 16c9824 的渲染器为起点。
+
 ## 三支片
 
 [共同验收](PROTOCOL.md) 在测档前冻结。共 39 个开发机位，局部实验和演示图不能贡献整段耗时。stock9 运行 Blender 自带的自适应和高质量 OIDN。capture9 额外读出原始与降噪两层并用 Cycles 再渲染自动选中的至多两处亮峰密集区。所有补采使用独立种子，原始亮度和降噪层只用于决定区域和合成，渲染过程不加载参考图。数字 100 代表噪声阈值 0.01。
@@ -56,6 +87,7 @@ matrix9 在 target/vol9/upstream-r7 中展开固定版本的物理验收工具�
 run_volume_batch "$t"/stock9.py phone,1024,100 stage,64,100
 run_volume_batch "$t"/stock9.py phone,896,100,60,31,16 stage,56,100,56,60,36 perfume,80,100,36,1,11
 run_volume_batch "$t"/stock9.py phone,896,100 stage,56,100
+run_volume_batch "$t"/stock9.py phone,960,100 stage,52,100
 run_volume_batch "$t"/capture9.py cy 96 100 31 6 36
 run_volume_batch "$t"/capture9.py roi1024 96 100 31 6 36
 run_volume_batch "$t"/search9.py 512 768 1024 1536 2048 1280 1792

@@ -1,0 +1,15 @@
+clear / flock + PID 99551 2026-12-20T05:39:25
+F
+======================================================================
+FAIL: test_disk_floor_is_checked_at_start_and_while_active (__main__.DiskTest.test_disk_floor_is_checked_at_start_and_while_active)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/derek/Documents/.worktrees/neoblender-volume/target/vol9/guard-regression/test_quiet.py", line 55, in test_disk_floor_is_checked_at_start_and_while_active
+    self.assertEqual(quiet.run_locked(*args), 77)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: <MagicMock name='Popen().__enter__().returncode' id='4437016992'> != 77
+
+----------------------------------------------------------------------
+Ran 1 test in 0.002s
+
+FAILED (failures=1)

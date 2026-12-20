@@ -1,0 +1,13 @@
+clear / flock + PID 12240 2026-12-20T05:49:32
+00:00.309  blend            | Read blend: "/Users/derek/Documents/.worktrees/neoblender-volume/target/vol2/editable/perfume.blend"
+R7 RNA perfume 13 {'max_bounces': 12, 'diffuse_bounces': 4, 'glossy_bounces': 4, 'transmission_bounces': 12, 'transparent_max_bounces': 8, 'volume_bounces': 2, 'sample_clamp_direct': 0.0, 'sample_clamp_indirect': 10.0, 'blur_glossy': 1.0, 'caustics_reflective': True, 'caustics_refractive': True}
+00:00.326  blend            | Read blend: "/Users/derek/Documents/.worktrees/neoblender-volume/target/vol2/editable/phone.blend"
+R7 RNA phone 13 {'max_bounces': 12, 'diffuse_bounces': 4, 'glossy_bounces': 4, 'transmission_bounces': 12, 'transparent_max_bounces': 8, 'volume_bounces': 0, 'sample_clamp_direct': 0.0, 'sample_clamp_indirect': 10.0, 'blur_glossy': 1.0, 'caustics_reflective': True, 'caustics_refractive': True}
+00:00.348  blend            | Read blend: "/Users/derek/Documents/.worktrees/neoblender-volume/target/vol2/editable/stage.blend"
+R7 RNA stage 13 {'max_bounces': 12, 'diffuse_bounces': 4, 'glossy_bounces': 4, 'transmission_bounces': 12, 'transparent_max_bounces': 8, 'volume_bounces': 0, 'sample_clamp_direct': 0.0, 'sample_clamp_indirect': 10.0, 'blur_glossy': 1.0, 'caustics_reflective': True, 'caustics_refractive': True}
+00:00.475  blend            | Read blend: "/Users/derek/Documents/.worktrees/neoblender-volume/target/vol4/export/Glass-Studies/crescent.blend"
+R7 RNA crescent 1 {'max_bounces': 12, 'diffuse_bounces': 4, 'glossy_bounces': 4, 'transmission_bounces': 12, 'transparent_max_bounces': 8, 'volume_bounces': 2, 'sample_clamp_direct': 0.0, 'sample_clamp_indirect': 10.0, 'blur_glossy': 1.0, 'caustics_reflective': True, 'caustics_refractive': True}
+R7 six volume overrides OK
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

@@ -1,0 +1,15 @@
+[
+  {
+    "binary": "probe-0-16c9824e5781",
+    "ref": "16c9824e5781ce1257411016edc1a0205fa8b3c6",
+    "revision": "16c9824e5781ce1257411016edc1a0205fa8b3c6",
+    "profiles": [
+      "physics",
+      "product"
+    ],
+    "dark": false,
+    "mirror": false,
+    "adapter": "native-r7",
+    "probe_sha256": "a641c6dc99028d68a7b6a04cca5163417381cafc711f4c35cf607cadc41ffa33"
+  }
+]

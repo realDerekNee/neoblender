@@ -1,0 +1,16 @@
+DISCARD low disk space before launch
+clear / flock + PID 99821 2026-12-20T05:39:36
+DISCARD low disk space
+.....clear / flock + PID 99821 2026-12-20T05:39:36
+nb: Metal retry 1/1, restarting at sample 13
+DISCARD Metal retry nb: Metal retry 1/1, restarting at sample 13
+........DISCARD collision or lost lock before launch
+DISCARD collision or lost lock before launch
+...DISCARD low memory before launch
+clear / flock + PID 99821 2026-12-20T05:39:36
+DISCARD low memory
+.
+----------------------------------------------------------------------
+Ran 17 tests in 0.016s
+
+OK

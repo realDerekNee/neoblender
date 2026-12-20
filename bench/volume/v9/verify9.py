@@ -8,6 +8,42 @@ import csv, sys, json, math, statistics
 from pathlib import Path
 from collections import defaultdict
 
+frames = {1, 6, 11, 16, 21, 26, 31, 36, 41, 46, 51, 56, 60}
+sites = {6, 31, 36}
+
+
+def add(data, k):
+    return sum(float(r[k]) for r in data)
+
+
+def passed(k, g):
+    if set(g) != frames:
+        return False
+    if not all(
+        float(r[f"{a}_{field}"]) >= float(r[f"floor_{a}_{field}"])
+        for a in ["A", "B"]
+        for field in ["psnr", "ssim", "detail"]
+        for r in g.values()
+    ):
+        return False
+    if k[0] != "perfume":
+        return True
+    windows = [g[i] for i in sites]
+    for r in windows:
+        x, y, m = [int(r[j]) for j in ["ref_glints", "glints", "matches"]]
+        if not (
+            0.5 * x <= y <= 1.5 * x
+            and 2 * m / (y + x) >= 36 / 85
+            and float(r["body_std"]) <= 4
+            and float(r["body_low"]) <= 1
+            and int(r["body_bright"]) <= 10
+            and int(r["fog_bright"]) <= 10
+        ):
+            return False
+    x, y, m = [add(windows, j) for j in ["ref_glints", "glints", "matches"]]
+    assert x == 138
+    return 0.7 * x <= y <= 1.3 * x and 2 * m / (y + x) >= 74 / 139
+
 
 def check(root, available=False):
     def read(name):
@@ -15,8 +51,6 @@ def check(root, available=False):
             return list(csv.DictReader(f))
 
     manifest = json.loads((root / "build.json").read_text())
-    frames = {1, 6, 11, 16, 21, 26, 31, 36, 41, 46, 51, 56, 60}
-    sites = {6, 31, 36}
     assert set(manifest["frames"]) == frames and manifest["threshold"] == 74 / 139
     full = defaultdict(dict)
     for r in read("frames.csv"):
@@ -26,37 +60,6 @@ def check(root, available=False):
         group[i] = r
     accepted = {(r["scene"], r["tag"], int(r["frame"])): r for r in read("accepted.csv")}
     assert len(accepted) == len(read("accepted.csv"))
-
-    def add(data, k):
-        return sum(float(r[k]) for r in data)
-
-    def passed(k, g):
-        if set(g) != frames:
-            return False
-        if any(
-            float(r[f"{a}_{field}"]) < float(r[f"floor_{a}_{field}"])
-            for a in ["A", "B"]
-            for field in ["psnr", "ssim", "detail"]
-            for r in g.values()
-        ):
-            return False
-        if k[0] != "perfume":
-            return True
-        windows = [g[i] for i in sites]
-        for r in windows:
-            x, y, m = [int(r[j]) for j in ["ref_glints", "glints", "matches"]]
-            if not (
-                0.5 * x <= y <= 1.5 * x
-                and 2 * m / (y + x) >= 36 / 85
-                and float(r["body_std"]) <= 4
-                and float(r["body_low"]) <= 1
-                and int(r["body_bright"]) <= 10
-                and int(r["fog_bright"]) <= 10
-            ):
-                return False
-        x, y, m = [add(windows, j) for j in ["ref_glints", "glints", "matches"]]
-        assert x == 138
-        return 0.7 * x <= y <= 1.3 * x and 2 * m / (y + x) >= 74 / 139
 
     candidates = defaultdict(list)
     for r in read("tiers.csv"):

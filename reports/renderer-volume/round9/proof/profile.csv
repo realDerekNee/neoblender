@@ -1,0 +1,4 @@
+profile,scene,frame,queue_raygen_resolve_ms,traversal_ms,shading_ms,shadow_traversal_ms,shading_pct
+isolated,perfume,31,260.06,826.92,7734.02,1125.56,77.75572660296625
+isolated,phone,16,158.03,414.64,2167.06,425.21,68.47080829336417
+isolated,stage,36,46.08,47.14,1083.02,61.31,87.5132317886146

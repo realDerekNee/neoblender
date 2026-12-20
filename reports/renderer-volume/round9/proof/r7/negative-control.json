@@ -1,0 +1,26 @@
+{
+  "guards": {
+    "08a0e46": [],
+    "aa0ea62": [],
+    "5930565": [
+      "has_transmission || (has_volume && ctx.volume_bounces > 0),",
+      "self.has_transmission || (has_volume && self.volume_bounces > 0),",
+      "self.has_transmission || (has_volume && self.volume_bounces > 0),"
+    ],
+    "16c9824": [
+      "has_transmission || (has_volume && ctx.volume_bounces > 0),",
+      "self.has_transmission || (has_volume && self.volume_bounces > 0),",
+      "self.has_transmission || (has_volume && self.volume_bounces > 0),"
+    ]
+  },
+  "probes": {
+    "audit_old": {
+      "sha": "08a0e46699d72cd9cab53dc70fe8d577a99498f4",
+      "binary": "14972e3bbbd0d963cc37761b720047803334b4e6e29464d89f4b9461df3ee097"
+    },
+    "audit_fixed": {
+      "sha": "aa0ea6272bc9e83d5534a23618155b809cedbab5",
+      "binary": "7f6b85b6b1708768117fb4a7d958bf1cf2a4f116e31f244cca48e8c240e66b38"
+    }
+  }
+}

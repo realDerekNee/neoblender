@@ -1,0 +1,10 @@
+frame,x,y,samples,repeated,variant,nearest_with_context
+36,990,495,80,True,A,1.0
+36,990,495,80,True,B,0.0
+36,990,495,80,True,combined,0.0
+36,990,495,80,True,R8,8.0
+36,990,495,80,True,rna-glass1280,8.0623
+36,990,495,80,True,rna-glass1536,8.0623
+36,990,495,80,True,rna-glass80,8.0623
+36,990,495,80,True,soft2048-80-100,3.1623
+36,990,495,80,True,soft2048-96-100,3.1623
