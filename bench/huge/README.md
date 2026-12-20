@@ -890,3 +890,13 @@ Enabling timestamps introduces extra command buffer boundaries. Keep
 both diagnostic runs out of the formal speed and quality cohort.
 The traversal and material graph replays are nested microbenchmarks
 and cannot be summed with the full rendering time.
+
+For paired material experiments use `response_groups.measure` on two
+(on, off) tuples, one per renderer. Stack equal full-resolution crops
+in seed order with an explicit list of unique seeds. Use `previous=` for
+the older native pair on exactly the same seeds. The gain change then
+uses the same Cycles reference on both sides. Leave-one-seed-out standard
+errors quantify sensitivity to the seed set. A negative squared signal
+or residual is unresolved. The effect-relative and image-relative
+denominators are reported separately. These diagnostics do not replace
+the timed display, bias or noise gates.
