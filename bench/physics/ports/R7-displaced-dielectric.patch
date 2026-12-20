@@ -175,6 +175,3 @@ index 1802f5d..5ae94b7 100644
          float4 r = eval_lobe(c.lobes[i], wi, wo, geo_trans);
  #endif
          f += r.xyz;
--- 
-2.54.0 (Apple Git-157)
-
