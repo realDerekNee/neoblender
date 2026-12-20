@@ -186,7 +186,7 @@ def adapt(x, y, many=False):
     if (c.sample_id!=4985u) return;
     device float4 *r=c.details+63;
     uint j=uint(r[0].x);
-    if (j>=32u) return;
+    if (j>=256u) return;
     r[1+2*j]=float4(label,st.tp.z,float(st.n_transp),float(st.bounce));
     r[2+2*j]=info;
     r[0].x=float(j+1u);
@@ -211,7 +211,7 @@ def adapt(x, y, many=False):
         assert_eq!(npx,228*128);
         let mut bytes=Vec::new();
         for buf in [&acc_a,&acc_n] {
-            let v=unsafe {std::slice::from_raw_parts(buf.contents().as_ptr() as *const u8, 24704*16)};
+            let v=unsafe {std::slice::from_raw_parts(buf.contents().as_ptr() as *const u8, 25153*16)};
             bytes.extend_from_slice(v);
         }
         std::fs::write(path,bytes).unwrap();

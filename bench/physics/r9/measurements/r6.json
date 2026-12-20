@@ -18,6 +18,100 @@
   "receipts": [
     {
       "blender": "5.3.0",
+      "stage": "retry",
+      "profile": "r6",
+      "settings": [
+        {
+          "max_bounces": 12,
+          "diffuse_bounces": 4,
+          "transmission_bounces": 12,
+          "transparent_max_bounces": 8,
+          "volume_bounces": 0,
+          "sample_clamp_direct": 0,
+          "pixel_filter_type": "BLACKMAN_HARRIS",
+          "filter_width": 1.5,
+          "use_denoising": false,
+          "use_adaptive_sampling": false,
+          "caustics_reflective": true,
+          "caustics_refractive": true,
+          "sample_clamp_indirect": 0,
+          "blur_glossy": 0,
+          "glossy_bounces": 8
+        },
+        {
+          "max_bounces": 12,
+          "diffuse_bounces": 4,
+          "transmission_bounces": 12,
+          "transparent_max_bounces": 8,
+          "volume_bounces": 0,
+          "sample_clamp_direct": 0,
+          "pixel_filter_type": "BLACKMAN_HARRIS",
+          "filter_width": 1.5,
+          "use_denoising": false,
+          "use_adaptive_sampling": false,
+          "caustics_reflective": true,
+          "caustics_refractive": true,
+          "sample_clamp_indirect": 0,
+          "blur_glossy": 0,
+          "glossy_bounces": 8
+        }
+      ],
+      "seconds": 44.882918040966615,
+      "temp_bytes": 14153829,
+      "files": 2022,
+      "first": "r10224",
+      "n": 200,
+      "digest": "9c1a85be701bee25d76ebd1c4c54ef785bee0a3077c0708e57d7e7b8d7703684"
+    },
+    {
+      "blender": "5.3.0",
+      "stage": "retry",
+      "profile": "r6",
+      "settings": [
+        {
+          "max_bounces": 12,
+          "diffuse_bounces": 4,
+          "transmission_bounces": 12,
+          "transparent_max_bounces": 8,
+          "volume_bounces": 0,
+          "sample_clamp_direct": 0,
+          "pixel_filter_type": "BLACKMAN_HARRIS",
+          "filter_width": 1.5,
+          "use_denoising": false,
+          "use_adaptive_sampling": false,
+          "caustics_reflective": true,
+          "caustics_refractive": true,
+          "sample_clamp_indirect": 0,
+          "blur_glossy": 0,
+          "glossy_bounces": 8
+        },
+        {
+          "max_bounces": 12,
+          "diffuse_bounces": 4,
+          "transmission_bounces": 12,
+          "transparent_max_bounces": 8,
+          "volume_bounces": 0,
+          "sample_clamp_direct": 0,
+          "pixel_filter_type": "BLACKMAN_HARRIS",
+          "filter_width": 1.5,
+          "use_denoising": false,
+          "use_adaptive_sampling": false,
+          "caustics_reflective": true,
+          "caustics_refractive": true,
+          "sample_clamp_indirect": 0,
+          "blur_glossy": 0,
+          "glossy_bounces": 8
+        }
+      ],
+      "seconds": 47.50946954195388,
+      "temp_bytes": 14865891,
+      "files": 2166,
+      "first": "r4959",
+      "n": 200,
+      "digest": "24acf0f8918382f71186be84ef4da256b0ca44ca400cf49c0d0755ce4a0ca6f9"
+    },
+    {
+      "blender": "5.3.0",
       "stage": "screen",
       "profile": "r6",
       "settings": [
@@ -263,5 +357,5 @@
     "rate_pct": 55.82573454913881
   },
   "missing": 0,
-  "todo": 449
+  "todo": 49
 }
