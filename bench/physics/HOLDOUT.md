@@ -71,3 +71,13 @@ python3 bench/physics/holdout_report.py "$D" "$DRAW" --out "$D/tables"
 - `frames.csv` 包含每位候选、每帧、每种子、每个引擎的误差、计时中位数、钳制损失率和失败项目。共同的 Cycles 记录随每个候选重复，统计基线时按帧号和种子去重。帧名、种子序号从零起，`seed` 是实际种子。
 - `failures.csv` 每行对应一项失败。比例以小数保存，有符号能量偏差按绝对值判断。`excess` 为 Neo 的 NRMSE 减同预算 Cycles 的 NRMSE，`clip_gap` 为两侧钳制损失率之差的绝对值。两者乘 100 得百分点。`isolated` 按像素、`negatives` 按通道计数。
 - 两张表由已登记的计分脚本复算。输入或保存的成绩不一致会中断导出。有质量失败时依旧导出表格并返回 1。倍数只取 `result.json` 中的 `speedup`，空值代表不发布。
+
+## 抽题后追加的候选
+
+只把原冻结清单中的提交计入正式成绩。补测使用同一份参考、同预算 Cycles 和逐种子关闭钳制的对照。补测的 Neo 目标帧与对照必须单独存放在 `EXTRA/renders/fNN/{target,off}/<binary>/`，每帧两组都已写完才落 `complete` 文件。补测目录另存 `registration.json`（ref、revision、draw）与独立的单条 `builds.json`。从审查工作树执行：
+
+```sh
+python3 bench/physics/supplement.py "$D" "$EXTRA" "$DRAW" --out "$EXTRA/tables"
+```
+
+脚本会重新核验封存摘要，在临时目录只读配对并调用原评分函数。导出的表与正式结果同格式。即使 `quality_passed=true`，后加入的候选也没有和原队列的轮转计时，`eligible=false` 且 `speedup=null`。退出码 1 表示质量门槛未过。重新抽题时可将补测提交预先列入新一轮。
