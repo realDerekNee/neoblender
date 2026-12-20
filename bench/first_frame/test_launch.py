@@ -23,7 +23,10 @@ class ColdLaunch(unittest.TestCase):
                 self.assertNotIn("--group-bands", forced)
                 self.assertIn("--bounded-bands", forced)
                 self.assertNotIn("--fine-bands", forced)
-                self.assertEqual(forced[forced.index("--spp")+1], "11")
+                self.assertEqual(forced[forced.index("--spp")+1], "13")
+                hosts = launch_args(name, "hosts", "dest", "first", "/pack")
+                self.assertEqual(hosts[hosts.index("--spp")+1], "13")
+                self.assertIn("--residual", hosts)
 
     def test_only_disposable_classroom_hosts_lower_refine_priority(self):
         args = launch_args("classroom", "hosts", "dest", "first", "/pack")

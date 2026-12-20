@@ -39,8 +39,10 @@ def launch_args(scene, tier, output, tag, pack, *, keep=False, defer=False):
     if tier in ("cycles", "cycles-stock"):
         return [scene, "cycles", str(output), "--tag", tag, "--spp", "4", "--height", "360"]
     classroom = scene == "classroom"
+    # Monster's legacy Cycles light selection needs 13 samples for the
+    # preview to reach the paired SSIM threshold on both references.
     args = [scene, "neo" if tier == "hosts" else "fast", str(output),
-            "--spp", "12" if classroom else "11", "--height", "360", "--still-only", "--short-pacing",
+            "--spp", "12" if classroom else "13", "--height", "360", "--still-only", "--short-pacing",
             "--bulk-mesh", "--render-graph-only", "--stream-mesh", "--early-bvh", "--shared-upload",
             "--chart-workers", "4" if classroom and tier == "hosts" else "3"]
     if tier == "compile":
