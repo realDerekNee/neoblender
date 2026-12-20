@@ -29,6 +29,26 @@ class SampleLog(unittest.TestCase):
         with self.assertRaises(ValueError):
             path_audit.reconcile(plans, self.meta)
 
+    def test_visibility_recheck_is_not_charged_as_an_extra_repair(self):
+        log = 'NB_VIDEO_VISIBILITY frame=1 first=[3, 0, 0, 0] confirmed=[0, 0, 1, 0]'
+        plans = path_audit.parse([self.key, log, self.repair])
+        frames, _ = path_audit.reconcile(plans, self.meta)
+        self.assertEqual(frames[1][-2], 1)
+        for bad in ([log], [log, log, self.repair], [self.repair, log],
+                    [log.replace('first=[3', 'first=[2'), self.repair],
+                    [log.replace('0, 0, 1', '1, 0, 0'), self.repair],
+                    [log.replace('frame=1', 'frame=0'), self.key]):
+            with self.assertRaises(ValueError):
+                path_audit.parse(bad)
+
+    def test_interior_history_coverage_matches_spatial_plan(self):
+        plans = path_audit.parse([self.key, self.repair])
+        meta = dict(self.meta, temporal_history_pixels=2, temporal_min_history_pixels=2)
+        path_audit.reconcile(plans, meta)
+        for key in ('temporal_history_pixels', 'temporal_min_history_pixels'):
+            with self.assertRaisesRegex(ValueError, key):
+                path_audit.reconcile(plans, dict(meta, **{key: 3}))
+
     def test_duplicate_and_bad_counts(self):
         for lines in ([self.key]*2, [self.key[:-3]], [self.key.replace('counts=[1', 'counts=[2')],
                       [self.key.replace('1, 1, 0, 0', '1, 2, 0, 0').replace('0, 1, 0, 0', '0, 2, 0, 0')]):

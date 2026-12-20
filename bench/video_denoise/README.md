@@ -520,6 +520,12 @@ substantial number of camera paths for accuracy and is not a speed preset.
   object. Confidence falls with one-sided coverage. On dark diffuse
   receivers, a bounded filter uses forecast contrast to reduce highlight
   bleed. Check shadow bias against the independent high-sample windows.
+  If a slow-view repair assigns the entire image to its highest tier,
+  confirm that classification once before tracing. A command error
+  propagates immediately. A second complete rejection still records
+  zero history. With sample logging enabled, path_audit.py checks the
+  NB_VIDEO_VISIBILITY line against the final repair counts, charges
+  those paths once, and reconciles minimum and total history coverage.
   Near an endpoint, dilated foreground motion must agree with the
   visible hit after a round trip. With simple lens settings the display
   stage also buffers a centered window of three distinct images to
