@@ -31,6 +31,24 @@ fn tile(out: &Path, v: &Value) -> Option<ImageMap> {
 
 fn load(out: &Path, spec: &Value) -> Scene {
     let mut scene = Scene::default();
+    // Prefer the evaluated scene. Older captures store only a subset in limits.
+    scene.cycles = Some(if let Some(v) = spec.get("cycles") {
+        serde_json::from_value(v.clone()).expect("invalid Cycles transport")
+    } else {
+        let l = &spec["limits"];
+        let mut c = neoblender_ir::CyclesSettings::default();
+        let read = |v: &Value, default: u32| v.as_u64().map_or(default, |n| u32::try_from(n).unwrap());
+        c.max_bounces = read(&spec["bounces"], c.max_bounces);
+        c.diffuse_bounces = read(&l["bounces"][0], c.diffuse_bounces);
+        c.glossy_bounces = read(&l["bounces"][1], c.glossy_bounces);
+        c.transmission_bounces = read(&l["bounces"][2], c.transmission_bounces);
+        c.transparent_max_bounces = read(&l["transparent_bounces"], c.transparent_max_bounces);
+        c.volume_bounces = read(&l["volume_bounces"], c.volume_bounces);
+        c.sample_clamp_direct = l["clamp"][0].as_f64().unwrap_or(0.) as f32;
+        c.sample_clamp_indirect = l["clamp"][1].as_f64().unwrap_or(10.) as f32;
+        c.blur_glossy = l["blur"].as_f64().unwrap_or(1.) as f32;
+        c
+    });
     let cam: Camera = serde_json::from_value(spec["camera"].clone()).unwrap();
     scene.cameras = vec![cam];
     scene.lights = serde_json::from_value(spec["lights"].clone()).unwrap();

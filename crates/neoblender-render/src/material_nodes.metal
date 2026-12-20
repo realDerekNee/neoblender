@@ -1019,14 +1019,14 @@ inline float3 node_oren(float3 color, float sigma, float nv, float nl, float vl)
         t /= max(max(nl, nv), 1.e-12f);
     float avg = a * PI_F + b * (TAU_F - 5.6f) / 3.f;
     float loss = (1.f - a * PI_F - b * node_oren_g(nv)) * (1.f - a * PI_F - b * node_oren_g(nl));
-    float3 ms = INV_PI_F * color * color * (avg * loss / max(1.f - avg, 1.e-7f)) / (1.f - color * (1.f - avg));
+    float3 ms = INV_PI_F * color * (avg * loss / max(1.f - avg, 1.e-7f)) / (1.f - color * (1.f - avg));
     return nl * (a + b * t + ms);
 }
 #ifdef NB_INSTANCED
-__attribute__((always_inline)) inline Closure node_surface(thread const Ctx &ctx, thread const NodePoint &q, device const float4 *g,
+__attribute__((always_inline)) inline Closure node_surface(uint caustics, thread const Ctx &ctx, thread const NodePoint &q, device const float4 *g,
                             device const float4 *leaf, thread const float4 *reg, float3 wi,float blur,bool want,
 #else
-inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, float3 wi, float blur, bool want,
+inline Closure node_surface(uint caustics, thread const Ctx &ctx, uint tri, float u, float v, float3 wi, float blur, bool want,
 #endif
                             thread Aov &aov, thread float3 &base, thread float &rough, thread float &ior,
                             thread float3 &n, thread float4 &scatter, thread float3 &profile, NodeRay rayInfo) {
@@ -1039,6 +1039,8 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
     #endif
     Closure cl;
     cl.tab = ctx.tab;
+    cl.directional = ctx.P->transport.directional != 0;
+    cl.caustics = caustics;
     cl.n = 0;
     cl.sw_sum = 0.f;
     cl.ng = q.ng;
@@ -1132,7 +1134,7 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
 #ifdef NB_INSTANCED
         bool reflective=q.allowCaustics.x>0.f, refractive=q.allowCaustics.y>0.f;
 #else
-        bool reflective=true, refractive=true;
+        bool reflective=(caustics & 1u) != 0, refractive=(caustics & 2u) != 0;
 #endif
         if (reflective && coat > WEIGHT_CUTOFF) {
             float cr = saturate(NODE_F(9)), ca = cr * cr, ce = max(1.f, NODE_F(10)), mu = saturate(dot(cn, wi));
@@ -1198,6 +1200,8 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
             // Preserve single-scatter and refraction-only nodes. Multi-GGX glass
             // uses the same loss term in sampling and evaluation on both profiles.
             Lobe glass={K_GLASS,ax,eta,avg3(tw),sn,tr,tw,axis,film,kind==4u?float3(-1):spec,multi&&kind!=4u,alpha};
+            if (cl.directional && multi && kind != 4u && eta != 1.f)
+                glass.weight *= glass_energy_multiplier(tab, alpha, mu, eta, tr, true);
             if(reflective||refractive) push_lobe(cl,glass,tw,ax,want,aov);
             w *= 1.f - trans;
         }
