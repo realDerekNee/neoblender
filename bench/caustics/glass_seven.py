@@ -66,10 +66,12 @@ def plan(key):
     if stem=="whisky":
         extra = [384]*6 + [128]*2
         draws.extend((f"filmpeat{k:02}",cap,6200003+1009*k,False) for k,cap in enumerate(extra))
-        # The first 8192 are complete. Never resubmit the failed
-        # 384/512 extension. Each 4096 increment is 16 disjoint pairs.
-        draws.extend((f"filmbarrel{k:03}",128,7100019+1009*k,False)
-                     for k in range(2*(count-32)))
+        # First 8192 plus the single valid 128 Metal draw are frozen.
+        # Balance both halves with independent CPU-only reference draws.
+        if count>32:
+            draws.append(("filmbarrel000",128,7100019,False))
+            draws.extend((f"filmcaskcpu{k:03}",128,8100037+1009*k,False)
+                         for k in range(1,2*(count-32)))
         assert sum(row[1] for row in draws) == n*count
     return draws
 
@@ -94,10 +96,11 @@ def check_split(folder, key):
     total, cpu_ms, cpu_groups = 0, 0, 0
     for j, (stage, spp, seed, denoise) in enumerate(plan(key)):
         m = json.loads((folder / (stage + ".json")).read_text())
-        if stage == "filmringcpu":
-            assert key == "ring" and m["device"] == "cpu" and not m["gpus"]
-            assert m["cpu_only"] and m["threads"] == 6 and not m["timing_eligible"]
-            assert (m["scene"], m["w"], m["h"]) == ("ring", 1920, 1080)
+        if stage == "filmringcpu" or stage.startswith("filmcaskcpu"):
+            assert key=="ring" or (key.startswith("whisky") and not adaptive)
+            assert m["device"] == "cpu" and not m["gpus"]
+            assert m["cpu_only"] and m["threads"] == (6 if key=="ring" else 4) and not m["timing_eligible"]
+            assert (m["scene"], m["w"], m["h"]) == (name, 1920, 1080)
             assert all(m[k] == meta[k] for k in ("clamp", "glossy", "glossy_bounces",
                        "max_bounces", "diffuse_bounces", "transmission_bounces"))
             cpu_ms += m["ms"]
@@ -110,7 +113,8 @@ def check_split(folder, key):
         assert m["ms"] > 0 and not m["persistent_warmup"] and meta["seeds"][j] == seed
         assert abs(m["threshold"] - .010 * adaptive) < 1.e-6
         total += m["ms"]
-    assert cpu_groups == int(key == "ring")
+    expected_cpu = (count-32)*2-1 if key.startswith("whisky") and count>32 else int(key=="ring")
+    assert cpu_groups == expected_cpu
     assert abs(meta["sum_render_ms"] - total) < .001
     paths = [folder / (join + suffix + ".png") for suffix in ("A", "B", "")]
     a,b,full = map(load, paths)
@@ -143,6 +147,10 @@ def checked_reference(splits, base):
 def split(key, measured, initial=None):
     name, w, _, _, adaptive, _ = plans[key]
     folder = glass.base / str(w) / name / "cycles"
+    if key.startswith("whisky") and key!="whisky":
+        if not (folder/("join"+key+".json")).exists():
+            raise RuntimeError("Disabled after device errors. Use whisky_cpu.py for the reference")
+        return check_split(folder,key)
     if key == "paired":
         raise RuntimeError("Disabled after the first paired 1536 device error")
     if key == "ring":

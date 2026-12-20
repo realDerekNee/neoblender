@@ -57,13 +57,18 @@ class TestR7(unittest.TestCase):
             rows = plan(key)
             self.assertEqual(rows[:22],completed)
             self.assertTrue(all(p[1] in (128,384) and tile_for(p[0])==512 for p in rows[22:30]))
-            self.assertTrue(all(p[1]==128 and tile_for(p[0])==384 for p in rows[30:]))
+            if key!="whisky":
+                self.assertEqual(rows[30],("filmbarrel000",128,7100019,False))
+            self.assertTrue(all(p[0].startswith("filmcaskcpu") and p[1]==128 and
+                                tile_for(p[0])==768 for p in rows[31:]))
             self.assertEqual(len(rows[30:]),2*(plans[key][3]-32))
             self.assertNotIn("filmpeat08",[r[0] for r in rows])
             self.assertEqual(sum(r[1] for r in rows),plans[key][3]*256)
         with TemporaryDirectory() as tmp, patch("glass.base",Path(tmp)), patch("run.guarded") as render:
             self.assertRaises(ValueError,cy,"whisky",1920,"filmwhisky22","256_322205_0x768")
             self.assertRaises(ValueError,cy,"whisky",1920,"filmpeat08","384_6208075_0x512")
+            self.assertRaises(ValueError,cy,"whisky",1920,"filmbarrel001","128_7101028_0x384")
+            self.assertRaises(ValueError,cy,"whisky",1920,"filmcaskcpu001","128_8101046_0x768")
             render.assert_not_called()
 
     def test_partial_and_paired_are_disjoint(self):

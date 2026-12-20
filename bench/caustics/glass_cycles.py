@@ -96,7 +96,10 @@ elif stage.startswith("join"):
     for j, m in enumerate(sources):
         assert all(m[k] == meta[k] for k in meta if k != "stage")
         assert all(m[k] == sources[0][k] for k in ("threshold", "denoise"))
-        cpu_fill = stage=="joinring" and m["stage"]=="filmringcpu"
+        cpu_fill = (stage=="joinring" and m["stage"]=="filmringcpu") or (
+            stage.startswith("joinwhisky") and name=="whisky" and m["stage"].startswith("filmcaskcpu"))
+        if cpu_fill:
+            assert m["cpu_only"] and not m["gpus"] and not m["timing_eligible"]
         assert m["count"] == m["spp"] and m["device"] == ("cpu" if cpu_fill else "metal") and not m["offset"]
         img = bpy.data.images.load(str(dest / (m["stage"] + ".exr")), check_existing=False)
         assert tuple(img.size) == (w, h)
@@ -147,14 +150,22 @@ elif stage == "combine":
             np.save(dest / (key + ".npy"), raw.reshape(h, w, 4)[::-1, :, :3].astype(np.float32))
     meta.update(means=means, sources=list(map(str, paths)), spp=16384 if w == 640 else 8192)
 else:
-    cpu_fill = stage == "filmringcpu"
+    cpu_fill = stage == "filmringcpu" or stage.startswith("filmcaskcpu")
     if cpu_fill:
-        assert name=="ring" and w==1920 and arg=="1152_4400021_1x768" and bpy.app.background
+        assert w==1920 and bpy.app.background
+        if stage=="filmringcpu":
+            assert name=="ring" and arg=="1152_4400021_1x768"
+        else:
+            i = int(stage[len("filmcaskcpu"):])
+            assert name=="whisky" and 1<=i<192 and arg==f"128_{8100037+1009*i}_0x768"
         c.device = "CPU"
         r.threads_mode = "FIXED"
-        r.threads = 6
+        r.threads = 6 if name=="ring" else 4
         if hasattr(r, "compositor_device"):
             r.compositor_device = "CPU"
+        if hasattr(c, "denoising_use_gpu"):
+            c.denoising_use_gpu = False
+        meta.update(cpu_only=True, timing_eligible=False, threads=r.threads)
         gpus = []
     else:
         pref = bpy.context.preferences.addons["cycles"].preferences
@@ -249,6 +260,10 @@ else:
     bpy.context.view_layer.update()
     meta["persistent_warmup"] = False
     start = time.perf_counter()
+    if cpu_fill:
+        assert c.device == "CPU" and not getattr(c, "denoising_use_gpu", False)
+        if name=="whisky":
+            assert not c.use_denoising and not c.use_adaptive_sampling and c.samples==128
     result = bpy.ops.render.render(write_still=False)
     ms = (time.perf_counter() - start) * 1000
     if "FINISHED" not in result or c.samples != tiers.get(stage, 8192):
