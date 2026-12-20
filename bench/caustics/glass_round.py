@@ -71,6 +71,9 @@ def observed(folder):
 
 def profile(record, log):
     def number(regex, default=0.0):
+        if record.get("part_seeds"):
+            matches = re.findall(regex, log)
+            return sum(map(float,matches)) if matches else default
         m = re.search(regex, log)
         return float(m.group(1)) if m else default
 
@@ -116,7 +119,7 @@ def profile(record, log):
         "parallel_plan_ms": lap("parallel oidn"),
         "readback_ms": lap("readback"),
         "active_curve": " ".join(
-            f"{end}={active}" for active, end in re.findall(r"nb: active (\d+)/\d+ after (\d+)", log)[:9]
+            f"{end}={active}" for active, end in re.findall(r"nb: active (\d+)/\d+ after (\d+)", log)[:None if record.get("part_seeds") else 9]
         ),
     }
 

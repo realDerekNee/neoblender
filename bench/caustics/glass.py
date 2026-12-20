@@ -254,6 +254,11 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
             elif f.startswith("dc"):
                 assert mode == "studio" and 64 <= int(f[2:]) < int(grid)
                 opts["NB_CAUSTICS_DIELECTRIC_CAP"] = int(f[2:])
+            elif f in ("avg2", "avg3", "avg4"):
+                parts = int(f[-1])
+                assert mode == "studio" and den and runs == "1" and "_" not in grid
+                assert 128 <= int(grid) <= 3072 // parts
+                opts["NB_CAUSTICS_PARTS"] = parts
             elif f == "thin":
                 assert mode == "studio" and "c" in flags
                 opts["NB_CAUSTICS_SPECIALIZE"] = 1
@@ -346,6 +351,12 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
     if any(k in diag for k in ("Metal retry", "InnocentVictim", "GPU Hang", "DISCARD")):
         raise RuntimeError(log)
     assert [v["spp"] for v in rec] == spp
+    if "NB_CAUSTICS_PARTS" in opts:
+        parts = opts["NB_CAUSTICS_PARTS"]
+        actual = [int(s.split("seed=")[1]) for s in diag.splitlines() if s.startswith("caustic-part: ")]
+        assert actual == [int(seed)+1009*k for k in range(parts)]
+        assert diag.count("caustic-eye: studio") == diag.count("nb: eye samples ") == parts
+        rec[0].update(samples_per_part=spp[0], part_seeds=actual, spp=parts*spp[0])
     for r in rec:
         assert (r["scene"], r["device"], r["w"], r["h"]) == (name, "metal", w, w * 9 // 16)
         assert Image.open(r["png"]).size == (w, w * 9 // 16)

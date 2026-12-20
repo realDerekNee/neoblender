@@ -4196,7 +4196,80 @@ pub fn render_pathtrace_gpu_only(
     frame: &EvaluatedFrame,
     opts: &PathTraceOptions,
 ) -> Result<(ImageBuffer, PathTraceStats), String> {
-    try_trace(scene, frame, opts, true).map(|result| apply_still_look(scene, opts, result))
+    #[cfg(target_os = "macos")]
+    if opts.window.is_none()
+        && opts.denoise
+        && neoblender_ir::envvar::var("CAUSTICS_FUSED").as_deref() == Ok("1")
+        && neoblender_ir::envvar::var("CAUSTICS_TRANSPORT").as_deref() == Ok("studio")
+    {
+        if let Ok(raw) = neoblender_ir::envvar::var("CAUSTICS_PARTS") {
+            let parts = raw.parse::<u32>().map_err(|_| "bad CAUSTICS_PARTS")?;
+            if !(2..=4).contains(&parts) || !(128..=3072 / parts).contains(&opts.samples) {
+                return Err("independent studio films require 2-4 parts and a combined budget <=3072".into());
+            }
+            let mut pass = opts.clone();
+            let mut accumulator = FilmMean::default();
+            let mut trace_ms = 0.;
+            let mut denoise_ms = 0.;
+            for k in 0..parts {
+                pass.seed = opts.seed.wrapping_add(u64::from(k) * 1009);
+                eprintln!("caustic-part: {} of {} seed={}", k + 1, parts, pass.seed);
+                let (im, mut st) = try_trace(scene, frame, &pass, true, Some(&mut accumulator))?;
+                if st.device != "metal" || st.denoiser != "oidn-quality-metal" || accumulator.count != k + 1 {
+                    return Err("independent studio parts require successful Metal and OIDN quality".into());
+                }
+                trace_ms += st.trace_ms;
+                denoise_ms += st.denoise_ms;
+                if k + 1 == parts {
+                    st.trace_ms = trace_ms;
+                    st.denoise_ms = denoise_ms;
+                    // No single denoiser exposure describes the combined film.
+                    st.denoise_scale = None;
+                    return Ok(apply_still_look(scene, opts, (im, st)));
+                }
+            }
+        }
+    }
+    try_trace(scene, frame, opts, true, None).map(|result| apply_still_look(scene, opts, result))
+}
+
+/// Equal-weight, independent, denoised scene-linear films. The last
+/// part is replaced with the mean before any display transform. Keep
+/// all state on this call so failed or unrelated frames cannot mix.
+#[derive(Default)]
+struct FilmMean {
+    count: u32,
+    sum: Vec<[f64; 3]>,
+}
+
+impl FilmMean {
+    fn add(&mut self, film: &mut [[f32; 3]]) {
+        if self.count == 0 {
+            self.sum.resize(film.len(), [0.; 3]);
+        }
+        assert_eq!(self.sum.len(), film.len());
+        self.count += 1;
+        let scale = 1. / self.count as f64;
+        for (sum, rgb) in self.sum.iter_mut().zip(film) {
+            for c in 0..3 {
+                sum[c] += f64::from(rgb[c]);
+                rgb[c] = (sum[c] * scale) as f32;
+            }
+        }
+    }
+}
+
+#[test]
+fn independent_linear_film_keeps_highlights() {
+    let mut a = FilmMean::default();
+    let mut x = [[12., 0., 0.5], [2., 1., -0.5]];
+    a.add(&mut x);
+    let mut y = [[0., 2., 0.5], [4., 1., 0.]];
+    a.add(&mut y);
+    assert_eq!(y, [[6., 1., 0.5], [3., 1., -0.25]]);
+    let mut z = [[0., 1., 0.5], [3., 4., 0.5]];
+    a.add(&mut z);
+    assert_eq!(z, [[4., 1., 0.5], [3., 2., 0.]]);
 }
 
 fn apply_still_look(
@@ -4397,7 +4470,7 @@ fn render_pathtrace_traced(
     frame: &EvaluatedFrame,
     opts: &PathTraceOptions,
 ) -> (ImageBuffer, PathTraceStats) {
-    try_trace(scene, frame, opts, false).expect("CPU fallback always enabled")
+    try_trace(scene, frame, opts, false, None).expect("CPU fallback always enabled")
 }
 
 fn try_trace(
@@ -4405,6 +4478,7 @@ fn try_trace(
     frame: &EvaluatedFrame,
     opts: &PathTraceOptions,
     require_gpu: bool,
+    accumulator: Option<&mut FilmMean>,
 ) -> Result<(ImageBuffer, PathTraceStats), String> {
     let t0 = Instant::now();
     let w = opts.width.max(1);
@@ -4634,6 +4708,7 @@ fn try_trace(
         transmissive,
         scene.environment.bloom.as_ref(),
         post.as_ref(),
+        accumulator,
     );
     if used_device == "optix" && st.denoiser == "optix" {
         st.denoiser = cuda_denoiser;
@@ -5760,6 +5835,7 @@ fn finish_render(
     transmissive: bool,
     bloom: Option<&neoblender_ir::BloomSettings>,
     post: Option<&crate::haze::CameraPost>,
+    accumulator: Option<&mut FilmMean>,
 ) -> (ImageBuffer, PathTraceStats) {
     let (mut final_hdr, stats) = finish_hdr(
         Output::Still,
@@ -5781,6 +5857,9 @@ fn finish_render(
     // Bloom spreads light over the whole frame, so it cannot run on a window (region renders refuse it).
     if let Some(bloom) = bloom.filter(|_| win == Window::full(win.film_w, win.film_h)) {
         crate::bloom::apply(&mut final_hdr, w as usize, h as usize, bloom);
+    }
+    if let Some(accumulator) = accumulator {
+        accumulator.add(&mut final_hdr);
     }
     (to_image(opts, w, h, &final_hdr), stats)
 }
