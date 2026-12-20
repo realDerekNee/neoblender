@@ -1,0 +1,9 @@
+{"event": "acquired", "task": "R12-cloister-ordered", "inode": 149359052, "wait": 132.76847658399493, "begin": 1797716575.820268, "pid": 104, "exclusive": true, "shlock": true, "method": "PID hard link + fcntl.flock LOCK_EX, second fd verified", "handoff": {"previous_release_or_receipt": 1797716412.0427318, "ready": 1797716443.0526452, "cooldown": 22.18699073791504}}
+{"task": "R12-cloister-ordered", "event": "released", "at": 1797716902.523082}
+{"event": "acquired", "task": "R12-cloister-ordinary", "inode": 149454956, "wait": 863.1463926250581, "begin": 1797717796.665486, "pid": 104, "exclusive": true, "shlock": true, "method": "PID hard link + fcntl.flock LOCK_EX, second fd verified", "handoff": {"previous_release_or_receipt": 1797716902.523082, "ready": 1797716933.525194, "cooldown": 30.999323844909668}}
+{"task": "R12-cloister-ordinary", "event": "released", "at": 1797718466.388766}
+{"event": "acquired", "task": "R12-cloister-ordinary-F220-239", "inode": 149775492, "wait": 281.5470173750073, "begin": 1797718839.4976451, "pid": 25131, "exclusive": true, "shlock": true, "method": "PID hard link + fcntl.flock LOCK_EX, second fd verified", "handoff": {"previous_release_or_receipt": 1797718466.388766, "ready": 1797718557.952619, "cooldown": 0.0}}
+{"task": "R12-cloister-ordinary-F220-239", "event": "released", "at": 1797718903.043508}
+{"event": "acquired", "task": "R12-cloister-truth-016", "inode": 149849091, "wait": 655.3922633749899, "begin": 1797719589.437282, "pid": 25131, "exclusive": true, "shlock": true, "method": "PID hard link + fcntl.flock LOCK_EX, second fd verified", "handoff": {"previous_release_or_receipt": 1797718903.043508, "ready": 1797718934.050582, "cooldown": 29.753854036331177}}
+{"task": "R12-cloister-truth-016", "event": "released", "at": 1797719612.272564}
+{"task": "R12-cloister-truth-030", "event": "released", "at": 1797722842.902834}
