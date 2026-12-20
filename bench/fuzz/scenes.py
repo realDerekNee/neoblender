@@ -198,3 +198,23 @@ def frames(v, seed, out):
             pattern = c["world"]["pattern"]
             c["world"]["hdri_path"] = str(out / (pattern+".hdr"))
         yield dict(c, seed=seed+10007*i, spp=c["spp"]//count)
+
+
+def volume_case(recipe, *, finite=False):
+    """Opt a dark infinite medium into one bounce, preserving the original sun rig.
+
+    Only add a local emitter in an explicitly labelled follow-up. Its power and
+    extent are defined in metres and converted just like the ordinary lights.
+    """
+    if not recipe["world"].get("fog_density", 0) or any(
+            l["kind"]["type"] != "sun" for l in recipe["lights"]):
+        raise ValueError("expected a sun-only homogeneous world volume")
+    v = copy.deepcopy(recipe)
+    v["volume_bounces"] = 1
+    if finite:
+        unit = v["metres"]
+        lamp = dict(id="local_fog_probe", energy=36./(unit*unit), color=[1., 1., 1.],
+                    kind=dict(type="area", position=[1./unit, -1./unit, 2.5/unit],
+                              target=[0., 0., 0.], size=[1.5/unit, 1.5/unit]))
+        v["lights"].append(lamp)
+    return v

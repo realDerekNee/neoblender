@@ -1465,8 +1465,13 @@ fn init(legacy_sss: bool) -> Result<Gpu, String> {
         } else {
             opts.setMathMode(MTLMathMode::Fast);
         }
+        // Both Metal paths share a separate optional volume continuation.
+        // No change to the default or the existing zero-bounce audit suite.
+        let extra_volume = crate::pathtracer::physics_reference()
+            && neoblender_ir::envvar::var("VOLUME_BOUNCES").as_deref() == Ok("1");
         let src = format!(
-            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n{}{SRC}",
+            "#define NB_EXTRA_VOLUME {}\n#define NB_REF {}\n#define NB_UNCLAMPED {}\n{}{SRC}",
+            u8::from(extra_volume),
             u8::from(crate::pathtracer::physics_reference()),
             u8::from(crate::pathtracer::physics_unclamped()),
             if legacy_sss { "#define NB_LEGACY_SSS 1\n" } else { "" },

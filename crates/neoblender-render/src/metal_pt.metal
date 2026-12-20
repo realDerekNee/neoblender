@@ -15,7 +15,10 @@ constant uint MAX_DIFFUSE = 4;
 constant uint MAX_GLOSSY = 4;
 constant uint MAX_TRANSMISSION = 12;
 constant uint MAX_TRANSPARENT = 8;
-constant uint MAX_VOLUME = 0;
+#ifndef NB_EXTRA_VOLUME
+#define NB_EXTRA_VOLUME 0
+#endif
+constant uint MAX_VOLUME = NB_EXTRA_VOLUME;
 #ifndef NB_REF
 #define NB_REF 0
 #endif
@@ -233,13 +236,11 @@ inline float hg_phase(float cos_theta, float g) {
     return (1.0f - g2) / (4.0f * PI_F * denom * sqrt(denom));
 }
 inline float3 sample_hg(float3 d, float g, float u1, float u2, thread float &pdf) {
-    float cos_theta;
-    if (fabs(g) < 1e-3f) {
-        cos_theta = 1.0f - 2.0f * u1;
-    } else {
-        float sq = (1.0f - g * g) / (1.0f - g + 2.0f * g * u1);
-        cos_theta = clamp((1.0f + g * g - sq * sq) / (2.0f * g), -1.0f, 1.0f);
-    }
+    float z = 2.f * u1 - 1.f;
+    float den = 1.f + g * z;
+    // Expand the usual (1+g*g - ((1-g*g)/(1+g*z))^2)/(2*g).
+    float cos_theta = clamp((2.f*z*(1.f+g*g) + g*(3.f+z*z+g*g*(z*z-1.f))) /
+                            (2.f*den*den), -1.f, 1.f);
     float sin_theta = sqrt(max(1.0f - cos_theta * cos_theta, 0.0f));
     float phi = TAU_F * u2;
     float3 t, b;
@@ -2727,6 +2728,26 @@ inline bool sample_vol_distance(thread const Ctx &c, float3 o, float3 d, float t
     return true;
 }
 
+
+// Extend the existing single-scattering distance estimator with one phase
+// continuation. The directly lit segment has already been estimated, so
+// roulette only branches the indirect path versus the unscattered surface.
+// The caller still applies Beer transmission on the surface branch.
+inline bool continue_volume(thread Sampler &s, float3 tr, float3 scatter_weight, float g,
+                            thread float3 &tp, thread float3 &d, thread float &mis_pdf) {
+    float mass = 1.f - avg3(tr);
+    float q = maxc(tr) == 0.f ? 1.f : clamp(mass, 0.02f, 0.98f);
+    if (q < 1.f && next1(s) >= q) {
+        tp /= (1.f - q);
+        return false;
+    }
+    float u = next1(s);
+    float v = next1(s);
+    tp *= scatter_weight / q;
+    d = sample_hg(d, g, u, v, mis_pdf);
+    return true;
+}
+
 inline void atomic_add_f32(device float *addr, float val) {
     if (val == 0.0f || !isfinite(val)) return;
     device atomic_uint *uaddr = (device atomic_uint *)addr;
@@ -2865,10 +2886,22 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                                 float vis = shadow_tr(accel, c, pv, pv, ls.dir, tmax, 0xffffffffu, MAX_TRANSPARENT-st.n_transp);
                                 if (vis > 0.0f) {
                                     float ph = hg_phase(dot(d, ls.dir), P.fog_anisotropy);
+                                    if (ls.mis && st.n_vol < MAX_VOLUME) ph *= power_heuristic(ls.pdf, ph);
                                     accumulate(c, ls.group, st.L, st.tp * vol_w * tr_med * ls.le * (ph * vis / ls.pdf), int(st.bounce));
                                 }
                             }
                         }
+                    }
+                    if (st.n_vol < MAX_VOLUME && continue_volume(s, fog_transmittance(sigma_t, t_geo),
+                            vol_w, P.fog_anisotropy, st.tp, st.d, st.mis_pdf)) {
+                        st.o = pv;
+                        st.path_len += t_vol;
+                        st.mis_distance = 0.f;
+                        st.min_ray_pdf = min(st.min_ray_pdf, st.mis_pdf);
+                        ++st.n_vol;
+                        st.terminate_next = ++st.bounce > P.max_bounce;
+                        st.camera_ray = false;
+                        return true;
                     }
                 }
             }
@@ -4419,6 +4452,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                                 float3 tr_med = exp(-sigma_t * ls.dist);
                                 if (maxc(tr_med) > 1e-6f) {
                                     float ph = hg_phase(dot(d, ls.dir), P.fog_anisotropy);
+                                    if (ls.mis && n_vol < MAX_VOLUME) ph *= power_heuristic(ls.pdf, ph);
                                     sh_vol.so_tmax = float4(pv, ls.dist * (1.0f - 1e-4f));
                                     sh_vol.d_pid = float4(ls.dir, as_type<float>(pid));
                                     sh_vol.c_bclamp = float4(tp * vol_w * tr_med * ls.le * (ph / ls.pdf), as_type<float>((bounce & 0xffu) | (n_transp << 8)));
@@ -4426,6 +4460,17 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                                     emit_vol_shadow = true;
                                 }
                             }
+                        }
+                        if (n_vol < MAX_VOLUME && continue_volume(s, fog_transmittance(sigma_t, t_geo),
+                                vol_w, P.fog_anisotropy, tp, d, mis_pdf)) {
+                            o = pv;
+                            mis_distance = 0.f;
+                            min_ray_pdf = min(min_ray_pdf, mis_pdf);
+                            ++n_vol;
+                            terminate_next = ++bounce > P.max_bounce;
+                            camera_ray = false;
+                            alive = true;
+                            break;
                         }
                     }
                 }
