@@ -397,6 +397,16 @@ def render():
         control, scarf = rig(sc)
         if len(take) != len(job["sweep"].split(",")):
             raise ValueError("one sample budget per take step")
+    live = None
+    wall = job.get("wall", False)
+    if wall:
+        from playback import render_frame, validate_session
+
+        validate_session(job, r, settings, project_device, configured)
+        if job["backend"] == "neo":
+            from live import Playback
+
+            live = Playback(sc, control, scarf, job, dest)
     for spec in job["sweep"].split(","):
         spp, seed, count = map(int, spec.split(":"))
         times = []
@@ -415,22 +425,28 @@ def render():
             t = time.perf_counter()
             if not rows and not times:
                 prep = (t - start) * 1000
-            if take is not None:
+            if wall:
                 step = take[len(rows)]
-                if count != 1 or not 0 <= step < len(STEPS):
-                    raise ValueError("invalid step")
-                if not job.get("skeletal") and step == len(STEPS) - 1 and not rows:
-                    advance(sc, scarf, step - 1)
-                if job.get("defer_frame") and (
-                    job.get("skeletal") or step < len(STEPS) - 1
-                ):
-                    sc.frame_current = STEPS[step]
-                else:
-                    advance(sc, scarf, step)
-                frame_ms = (time.perf_counter() - t) * 1000
-            if bpy.ops.render.render() != {"FINISHED"}:
-                raise ValueError("incomplete")
-            elapsed = (time.perf_counter() - t) * 1000
+                stamp = render_frame(sc, bpy.ops.render.render, step, STEPS[step], live)
+                elapsed = (stamp["stop"] - stamp["start"]) / 1e6
+                frame_ms = (stamp["evaluated"] - stamp["start"]) / 1e6
+            else:
+                if take is not None:
+                    step = take[len(rows)]
+                    if count != 1 or not 0 <= step < len(STEPS):
+                        raise ValueError("invalid step")
+                    if not job.get("skeletal") and step == len(STEPS) - 1 and not rows:
+                        advance(sc, scarf, step - 1)
+                    if job.get("defer_frame") and (
+                        job.get("skeletal") or step < len(STEPS) - 1
+                    ):
+                        sc.frame_current = STEPS[step]
+                    else:
+                        advance(sc, scarf, step)
+                    frame_ms = (time.perf_counter() - t) * 1000
+                if bpy.ops.render.render() != {"FINISHED"}:
+                    raise ValueError("incomplete")
+                elapsed = (time.perf_counter() - t) * 1000
             if samples is not None:
                 print("STAGES", json.dumps(samples), flush=True)
                 samples = None
@@ -474,6 +490,7 @@ def render():
         rows.append(
             {
                 "ms": times,
+                **({"wall_ns": stamp} if wall else {}),
                 "seed": seed,
                 "spp": spp,
                 "rgb_sha256": hashlib.sha256(scene_rgb).hexdigest(),
@@ -488,6 +505,7 @@ def render():
         "RESULT",
         json.dumps(
             {
+                **({"live": live.close(sc)} if live else {}),
                 "transport": settings,
                 "persistent": r.use_persistent_data,
                 "cpu_threads": [r.threads_mode, r.threads],

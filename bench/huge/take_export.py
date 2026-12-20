@@ -83,6 +83,51 @@ def main():
                 track.collection.objects.link(obj)
         track.camera = camera
         scene = track
+    stream = packets(
+        source,
+        out,
+        scene,
+        control,
+        track_data if SKELETAL else scarf,
+        original=source_scene,
+        members=members,
+        incremental=incremental,
+    )
+    group = next(stream)
+    rows = list(stream)
+    print(
+        "RESULT",
+        json.dumps(
+            {
+                "rows": rows,
+                "assets": group,
+                "controls": incremental,
+                "skeletal": SKELETAL,
+            }
+        ),
+        flush=True,
+    )
+
+
+def packets(
+    source,
+    out,
+    scene,
+    control,
+    track_data,
+    *,
+    original=None,
+    members=None,
+    incremental=False,
+    live=False,
+):
+    """Bind once and evaluate exactly one packet per caller request."""
+    if live and (not SKELETAL or incremental):
+        raise ValueError("live mode needs a full, skeletal take")
+    source_scene = original if original is not None else scene
+    if members is None:
+        members = control.instance_collection.objects
+    scarf = track_data[0] if SKELETAL else track_data
     graph = json.loads((source / "native.json").read_text())
     if graph["frame"] != source_scene.frame_current or (source / "delta.json").exists():
         raise ValueError("requires original snapshot")
@@ -102,10 +147,13 @@ def main():
         placements[int(k)] = np.vstack(
             (instances[k, :12].reshape(4, 3).T, [0, 0, 0, 1])
         )
-    rows = []
+    yield group
     for step, frame in enumerate(STEPS):
         start = time.perf_counter()
-        if SKELETAL:
+        if live:
+            if scene.frame_current != frame:
+                raise ValueError("frame_set must precede packet export")
+        elif SKELETAL:
             advance(scene, track_data, step, full=True)
         elif step == len(STEPS) - 1 and scene != source_scene:
             # The cage has no animation in this clip. Dirty only the mesh,
@@ -205,46 +253,33 @@ def main():
         packet = {"camera": camera, "placements": transforms, "meshes": meshes}
         (out / f"{step}.json").write_text(json.dumps(packet, allow_nan=False))
         elapsed = time.perf_counter() - start
-        rows.append(
-            dict(
-                step=step,
-                frame=frame,
-                pose=pose,
-                evaluation_ms=1000 * (evaluated - start),
-                ms=elapsed * 1000,
-                moved=len(transforms),
-                meshes=meshes,
-                **(
-                    {
-                        "changed": int(
-                            np.sum(
-                                np.any(
-                                    data[: 8 * count].reshape(-1, 8)[:, :3]
-                                    != expected[: 8 * count].reshape(-1, 8)[:, :3],
-                                    axis=1,
-                                )
+        yield dict(
+            step=step,
+            frame=frame,
+            pose=pose,
+            evaluation_ms=1000 * (evaluated - start),
+            ms=elapsed * 1000,
+            moved=len(transforms),
+            meshes=meshes,
+            **(
+                {
+                    "changed": int(
+                        np.sum(
+                            np.any(
+                                data[: 8 * count].reshape(-1, 8)[:, :3]
+                                != expected[: 8 * count].reshape(-1, 8)[:, :3],
+                                axis=1,
                             )
-                        ),
-                        "sha": hashlib.sha256(data).hexdigest(),
-                        **({"radial_delta": radial_delta} if SKELETAL else {}),
-                    }
-                    if meshes
-                    else {}
-                ),
-            )
+                        )
+                    ),
+                    "sha": hashlib.sha256(data).hexdigest(),
+                    **({"radial_delta": radial_delta} if SKELETAL else {}),
+                }
+                if meshes
+                else {}
+            ),
         )
-    print(
-        "RESULT",
-        json.dumps(
-            {
-                "rows": rows,
-                "assets": group,
-                "controls": incremental,
-                "skeletal": SKELETAL,
-            }
-        ),
-        flush=True,
-    )
 
 
-main()
+if __name__ == "__main__":
+    main()
