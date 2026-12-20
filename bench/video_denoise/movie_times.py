@@ -72,7 +72,10 @@ def single_trial(runs, log):
     """An explicitly requested single take needs its own clean, bounded timing record."""
     if len(runs) != 1 or runs[0]['run'] != '1' or runs[0]['chosen_median'] != 'False':
         raise ValueError('expected one trial, without a selected median')
-    run = runs[0]
+    return clean_seconds(runs[0], log)
+
+
+def clean_seconds(run, log):
     seconds = float(run['seconds'])
     if not math.isfinite(seconds) or seconds <= 0:
         raise ValueError('invalid timing trial')
@@ -83,6 +86,46 @@ def single_trial(runs, log):
     wall = float(matches[-1][5])
     if not math.isfinite(wall) or wall + .01 < seconds or wall > 600:
         raise ValueError('inconsistent trial duration')
+    return seconds
+
+
+def isolated_median(runs, log):
+    """Verify all three timed samples, including the two discarded by the median."""
+    seconds = chosen_median(runs)
+    records = {r['record'] for r in runs}
+    if len(records) != 3:
+        raise ValueError('repeated timing record')
+    for row in runs:
+        clean_seconds(row, log)
+
+    # A process can join the queue many times. Associate each wall time
+    # with its own completed lease. Several short movies may share one.
+    leases = {}
+    verified = []
+    for line in log.splitlines():
+        fields = line.split()
+        if len(fields) < 5:
+            continue
+        pid, action = fields[2:4]
+        if action == 'locked':
+            leases[pid] = (fields[4:], [])
+        elif action == 'release' and pid in leases:
+            label, timings = leases.pop(pid)
+            if not timings:
+                continue
+            if fields[4:-2] != label or fields[-2] != 'held':
+                raise ValueError('mismatched lease')
+            held = float(fields[-1])
+            wall = sum(duration for _, duration in timings)
+            if not math.isfinite(held) or held > 600 or held + .01 < wall:
+                raise ValueError('invalid lease duration')
+            verified.extend(name for name, _ in timings)
+        elif action in records and fields[4] == 'wall':
+            if pid not in leases:
+                raise ValueError('trial outside lease')
+            leases[pid][1].append((action, float(fields[5])))
+    if sorted(verified) != sorted(records):
+        raise ValueError('missing or ambiguous timed lease')
     return seconds
 
 
@@ -125,7 +168,12 @@ def compare(out, data, film, name, source, require_isolation=False, single=False
     check_midpoint(out / f'{name}-rgb.mp4', mid, out / f'{name}-after.png')
     with (out / 'runs.csv').open() as file:
         runs = [r for r in csv.DictReader(file) if r['scene'] == name]
-    neo = single_trial(runs, (out / 'log.txt').read_text()) if single else chosen_median(runs)
+    if single:
+        neo = single_trial(runs, (out / 'log.txt').read_text())
+    elif require_isolation:
+        neo = isolated_median(runs, (out / 'log.txt').read_text())
+    else:
+        neo = chosen_median(runs)
     with (out / (name + '.json')).open() as file:
         details = json.load(file)['artifacts'][0]['details']
     if abs(details['ms'] * .001 - neo) > 1e-6 or details['frames'] != count:

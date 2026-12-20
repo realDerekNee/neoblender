@@ -621,3 +621,9 @@ logs for the metadata and save hashes at capture. Hash each PNG as stored.
 For the two P8 streams under DATA/p8 hash each 192 × 128 RGBA slice. Control
 hashes detect later substitutions. Keep the build log and executable hash
 as separate evidence of the revision used to produce the manifest.
+
+When using the median with `movie_times.py --require-isolation`, keep the
+FIFO batch log in the result directory. The three rows in runs.csv must
+name distinct records from the completed leases in log.txt. An overlap,
+invalid wall time or missing release invalidates the comparison even when
+it affects only the fastest or the slowest of the three trials.

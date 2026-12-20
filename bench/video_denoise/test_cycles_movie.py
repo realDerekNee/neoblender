@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 import bounded
 from cycles_movie import has_overlap, load_records, movie, render_chunk
-from movie_times import check_chunks, chosen_median, ratios, same_db, single_trial, traced_spp
+from movie_times import check_chunks, chosen_median, isolated_median, ratios, same_db, single_trial, traced_spp
 
 
 class MovieTimer(unittest.TestCase):
@@ -165,6 +165,23 @@ class MovieTimer(unittest.TestCase):
         for change in [dict(seconds=float('nan')), dict(run='2'), dict(seconds=4.), dict(chosen_median='False')]:
             with self.assertRaises(ValueError):
                 chosen_median([dict(runs[0], **change), *runs[1:]])
+
+    def test_isolation_includes_the_other_two_runs(self):
+        runs = [dict(run=str(i), record=f't{i}', seconds=t, chosen_median=str(i == 1))
+                for i, t in enumerate((2., 3., 1.), 1)]
+        log = '\n'.join('date time 111 ' + line for line in [
+            'locked group a', 't1 wall 2.1 exit 0 overlap []', 't2 wall 3.1 exit 0 overlap []',
+            'release group a held 5.3', 'locked group b', 't3 wall 1.1 exit 0 overlap []',
+            'release group b held 1.3'])
+        self.assertEqual(isolated_median(runs, log), 2.)
+        for bad in [log.replace('3.1 exit 0 overlap []', '3.1 exit 0 overlap [busy]'),
+                    log.replace('3.1', '1.1'), log.replace('5.3', '601'),
+                    log.replace('t3 wall', 't2 wall'), log.replace('release group b', 'release group c'),
+                    log.replace('locked group b', 'waiting group b'), log.rpartition('\n')[0]]:
+            with self.assertRaises(ValueError):
+                isolated_median(runs, bad)
+        with self.assertRaises(ValueError):
+            isolated_median([*runs[:2], dict(runs[2], record='t1')], log)
 
     def test_reject_mixed_or_incomplete_timings(self):
         first = dict(seconds=1., encode_seconds=.3, part='phone-000-001.mp4', device=['GPU'],
