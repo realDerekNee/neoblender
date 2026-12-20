@@ -67,10 +67,15 @@ def score_frames():
     chosen = {(r["scene"],r["w"],r["tag"]):r for r in read(before/"ported.csv")}
     comparisons = read(dest/"port-check.csv")
     assert len(comparisons)==len(inputs)==len({r["tag"] for r in comparisons})
-    pending, rows = set(chosen), []
+    pending, rows, unavailable = set(chosen), [], []
     for r in comparisons:
         name,w,tag = r["scene"],r["w"],r["tag"]
         old = (name,w,tag.replace("-r8scene-","-r7scene-"))
+        if old not in quality:
+            # Keep a complete list of missing reference pairs. Still
+            # publish scores for other frames, never declare a full pass.
+            unavailable.append(old)
+            continue
         q = quality[old]
         pending.discard(old)
         # Even if R8 and R7 match byte for byte, re-evaluate the output
@@ -94,8 +99,12 @@ def score_frames():
                          ref=q["ref"],ref_sha=q["ref_sha"],missed=missed,
                          **{"vs_r7_"+m:v for m,v in drift.items()},**{"vs_cy_"+m:v for m,v in delta.items()}))
     csvfile(dest/"quality-change.csv",rows)
-    assert not pending, pending
-    assert {(r["scene"],r["w"]) for r in rows if r["selected"]}=={(s,str(w)) for s,w,*_ in inputs}
+    seen = {(r["scene"],r["w"]) for r in rows if r["selected"]}
+    required = {(s,str(w)) for s,w,*_ in inputs}
+    if pending or unavailable or seen!=required:
+        print("Unverified input pairs", sorted(required-seen), "unscored films", len(unavailable),
+              "absent selections", sorted(pending))
+        return False
     return not any(r["missed"] for r in rows if r["selected"])
 
 
