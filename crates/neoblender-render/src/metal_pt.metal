@@ -2040,8 +2040,8 @@ inline bool roulette_depth(uint bounce, uint transparent, float mis_distance) {
     return (FC_HAS_VOLUME && FC_HAS_TRANSPARENT && mis_distance > 0.f ? transparent : bounce) > 1u;
 }
 
-inline bool survive_surface(thread float3 &tp, thread Sampler &s) {
-    float prob = min(sqrt(maxc(tp)), 1.0f);
+inline bool survive_surface(thread float3 &tp, thread Sampler &s, float mass) {
+    float prob = mass >= 0.f ? mass : min(sqrt(maxc(tp)), 1.0f);
     if (prob <= 0.f) return false;
     if (prob < 1.f) {
         if (next1(s) >= prob) return false;
@@ -2793,55 +2793,59 @@ __attribute__((noinline)) float3 forward_emitter(thread const Ctx &ctx, float3 o
     return c*(lamp*min(1.f,CLAMP_INDIRECT*mass/max(dot(abs(c),float3(1.f)),1e-30f)));
 }
 
+// Combine the continuation decisions at invisible interfaces. Only the
+// channel proposal sees the compensated throughput until the final draw.
+inline float3 flight_enter(float3 tp,float3 weight,thread float &mass) {
+    if(mass<0.f)return tp;
+    float3 carry=tp/max(mass,1e-30f);
+    mass*=sqrt(saturate(maxc(carry*weight)));
+    return carry;
+}
+
 inline bool nested_flight(thread const Ctx &c,float3 o,float3 d,float end,float2 seg,float2 wall,float3 sigma,
                            float4 u,thread float3 &weight,thread float &t,thread float3 &wo,
-                           float3 tp,float3 prior,thread float &tau){
+                           float3 tp,float3 prior,thread float &tau,thread float &mass){
     constant Params &P=*c.P;
-    float2 liquid=medium_clip(P.liquid_center.xyz,P.liquid_extent.xyz,o,d,end);
-    if(liquid.y<=liquid.x)liquid=float2(wall.y);
-    float3 starts=float3(seg.x,liquid.x,wall.y);
-    float3 ends=float3(wall.x,liquid.y,seg.y);
+    float2 wet=medium_clip(P.liquid_center.xyz,P.liquid_extent.xyz,o,d,seg.y);
     CrossingsG skin={0.f,seg.y,false,0u}, fluid=skin;
     float2 pair=u.xy;
-    float cursor=seg.x;
-    // Strict progress, at most one step per distinct boundary hit.
-    for(uint k=0u; FC_MESH_VOLUME ? (cursor<seg.y) : (k<3u); ++k) {
-        bool wet;
-        float start, len;
-        if(FC_MESH_VOLUME) {
-            if(cursor>=wall.y || wall.x>=seg.y){
-                wet=false; start=cursor; len=seg.y-cursor; cursor=seg.y;
-            }else{
-                if(k==0u) {
-                    skin=crossings(c.env_px+P.grid_offset,o,d,cursor,seg.y);
-                    if(liquid.x<liquid.y && skin.len>0.f)
-                        fluid=crossings(c.env_px+P.liquid_offset,o,d,cursor,seg.y);
-                } else {
-                    advance_boundary(c.env_px+P.grid_offset,o,d,cursor,seg.y,skin);
-                    advance_boundary(c.env_px+P.liquid_offset,o,d,cursor,seg.y,fluid);
-                }
-                start=cursor;
-                cursor=min(seg.y,min(skin.next,fluid.next));
-                wet=fluid.inside;
-                if(skin.inside && !wet)continue;
-                len=cursor-start;
-            }
+    float at=seg.x;
+    bool mesh=FC_MESH_VOLUME && wall.y>wall.x;
+    if(mesh) {
+        skin=crossings(c.env_px+P.grid_offset,o,d,at,seg.y);
+        if(wet.y>wet.x)fluid=crossings(c.env_px+P.liquid_offset,o,d,at,seg.y);
+    }
+    if(at>0.f)flight_enter(tp,weight,mass);
+    // Strict progress, one iteration per distinct boundary hit.
+    while(at<seg.y) {
+        float stop=seg.y;
+        bool shell,liquid;
+        if(mesh) {
+            advance_boundary(c.env_px+P.grid_offset,o,d,at,seg.y,skin);
+            advance_boundary(c.env_px+P.liquid_offset,o,d,at,seg.y,fluid);
+            shell=skin.inside;
+            liquid=fluid.inside;
+            stop=min(seg.y,min(skin.next,fluid.next));
         } else {
-            start=starts[k]; len=ends[k]-start;
-            wet=k==1u;
+            shell=forward_box(wall,at,stop);
+            liquid=forward_box(wet,at,stop);
         }
-        if(len<=0.f)continue;
-        float3 scatter=wet?P.liquid_s.xyz:sigma;
-        float3 ext=wet?scatter+P.liquid_a.xyz:sigma;
+        float3 carry=flight_enter(tp,weight,mass);
+        float start=at, len=stop-start;
+        at=stop;
+        if(shell && !liquid)continue;
+        float3 scatter=liquid?P.liquid_s.xyz:sigma;
+        float3 ext=liquid?scatter+P.liquid_a.xyz:sigma;
         if(FC_HAS_TRANSPARENT && prior.x>=EMPTY_HISTORY) tau+=len*maxc(ext);
         float dist;
-        if(!guide_span(ext,scatter,len,tp*weight,prior,pair,weight,dist)) continue;
+        if(!guide_span(ext,scatter,len,carry*weight,prior,pair,weight,dist))continue;
         t=start+dist;
         float pdf;
-        if(wet)wo=liquid_direction(P,o+d*t,d,u.zw,weight);
+        if(liquid)wo=liquid_direction(P,o+d*t,d,u.zw,weight);
         else wo=sample_hg(d,P.fog_anisotropy,u.z,u.w,pdf);
         return true;
     }
+    if(seg.y<end)flight_enter(tp,weight,mass);
     return false;
 }
 
@@ -2849,15 +2853,14 @@ inline bool nested_flight(thread const Ctx &c,float3 o,float3 d,float end,float2
 // plain fog and smoke retain the uniform channel proposal.
 inline bool volume_flight(thread const Ctx &c, float3 o, float3 d, float end, float3 sigma,
                           float4 u, thread float3 &weight, thread float &t, thread float3 &wo,
-                          float3 tp,float3 prior,thread float &tau) {
+                          float3 tp,float3 prior,thread float &tau,thread float &interval_mass) {
     constant Params &P=*c.P;
     float2 seg = local_fog(P) ? fog_segment(P,o,d,end) : float2(0.f,end);
     weight = float3(1.f);
-    if (seg.y <= seg.x) return false;
+    if (seg.y <= seg.x) { interval_mass=-1.f; return false; }
     if(P.liquid_extent.w>0.f) {
-        float2 wall=medium_clip(P.shell_center.xyz,P.shell_extent.xyz,o,d,end);
-        if(wall.y>wall.x)
-            return nested_flight(c,o,d,end,seg,wall,sigma,u,weight,t,wo,tp,prior,tau);
+        float2 wall=medium_clip(P.shell_center.xyz,P.shell_extent.xyz,o,d,seg.y);
+        return nested_flight(c,o,d,end,seg,wall,sigma,u,weight,t,wo,tp,prior,tau,interval_mass);
     }
     float rate = sigma[min(uint(3.f*u.x),2u)];
     float target = rate > 0.f ? -log(max(1.f-u.y,1e-8f))/rate : INFINITY;
@@ -3136,6 +3139,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 
         float3 sigma_t = FC_HAS_VOLUME ? (P.fog_color_density.xyz * P.fog_color_density.w) : float3(0.0f);
         bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 1e-6f || P.liquid_extent.w > 0.f);
+        float interval_mass=-1.f;
 
         if (!st.camera_ray && st.mis_pdf >= 0.f) {
             for (uint li = 0; li < rect_end(P); li++) {
@@ -3189,8 +3193,10 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             if (!st.terminate_next && st.n_vol < P.volume_bounces && st.bounce < P.max_bounce) {
                 float t; float3 wo;
                 float tau=0.f;
-                if (volume_flight(c,o,d,t_geo,sigma_t,next4(s,c.sobol),tr_geo,t,wo,st.tp,PHYSICAL_FLIGHT,tau)) {
+                if(P.liquid_extent.w>0.f && roulette_depth(st.bounce,st.n_transp,st.mis_distance))interval_mass=1.f;
+                if (volume_flight(c,o,d,t_geo,sigma_t,next4(s,c.sobol),tr_geo,t,wo,st.tp,PHYSICAL_FLIGHT,tau,interval_mass)) {
                     st.tp *= tr_geo;
+                    if(interval_mass>=0.f && !survive_surface(st.tp,s,interval_mass))return false;
                     // Filter subsequent glossy lobes using the physical
                     // phase PDF, independent of the proposal chosen above.
                     st.min_ray_pdf = min(st.min_ray_pdf,hg_phase(dot(d,wo),fog_g(c,o+d*t)));
@@ -3246,7 +3252,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             if (transparency > 0.0f) {
                 float ua = next1(s);
                 if (ua < transparency) {
-                    if (FC_HAS_VOLUME && rr && !survive_surface(st.tp, s)) return false;
+                    if (FC_HAS_VOLUME && rr && !survive_surface(st.tp, s, interval_mass)) return false;
                     st.n_transp += 1;
                     if (st.n_transp > MAX_TRANSPARENT) return false;
                     st.mis_distance += h.t;
@@ -3319,7 +3325,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 
         if (st.terminate_next) return false;
 
-        if (rr && !survive_surface(st.tp, s)) return false;
+        if (rr && !survive_surface(st.tp, s, interval_mass)) return false;
 
         if (cl.n == 0) return false;
 
@@ -4671,6 +4677,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
 
             float3 sigma_t = FC_HAS_VOLUME ? (P.fog_color_density.xyz * P.fog_color_density.w) : float3(0.0f);
             bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 1e-6f || P.liquid_extent.w > 0.f);
+            float interval_mass=-1.f;
 
             if (!camera_ray && mis_pdf >= 0.f) {
                 for (uint li = 0u; li < rect_end(P); li++) {
@@ -4736,11 +4743,13 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                             slab=medium_clip(P.liquid_center.xyz,P.liquid_extent.xyz,P.eye.xyz,d,INFINITY);
                         if(slab.y>slab.x) prior=flight_prior(P,flight_history,pixel_idx);
                     }
-                    bool scattered=volume_flight(c,o,d,t_geo,sigma_t,next4(s,sobol_t),tr_geo,t,wo,tp,prior,tau);
+                    if(P.liquid_extent.w>0.f && roulette_depth(bounce,n_transp,mis_distance))interval_mass=1.f;
+                    bool scattered=volume_flight(c,o,d,t_geo,sigma_t,next4(s,sobol_t),tr_geo,t,wo,tp,prior,tau,interval_mass);
                     // L.w > 0.5 denotes a valid sample. 0.75 marks primary scatter.
                     if(guided && collect_flights(P)) outs[pid].L.w=scattered ? 0.75f : outs[pid].L.w+tau;
                     if (scattered) {
                         tp *= tr_geo;
+                        if(interval_mass>=0.f && !survive_surface(tp,s,interval_mass))break;
                         min_ray_pdf = min(min_ray_pdf,hg_phase(dot(d,wo),fog_g(c,o+d*t)));
                         o = o+d*t; d = wo;
                         n_vol++; bounce++;
@@ -4801,7 +4810,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                 if (transparency > 0.0f) {
                     float ua = next1(s);
                     if (ua < transparency) {
-                        if (FC_HAS_VOLUME && rr && !survive_surface(tp, s)) break;
+                        if (FC_HAS_VOLUME && rr && !survive_surface(tp, s, interval_mass)) break;
                         n_transp += 1u;
                         if (n_transp > MAX_TRANSPARENT) break;
                         mis_distance += wh.x;
@@ -4872,7 +4881,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
 
             if (terminate_next) break;
 
-            if (rr && !survive_surface(tp, s)) break;
+            if (rr && !survive_surface(tp, s, interval_mass)) break;
 
             if (cl.n == 0) break;
 

@@ -3109,8 +3109,8 @@ mod guide_tests {
 
 // A rejected alpha hit is still a surface event for path survival. Delaying
 // this until the next opaque hit changes how often indirect light is clamped.
-fn survive_surface(tp: &mut [f32; 3], s: &mut Sampler) -> bool {
-    let prob = maxc(*tp).sqrt().min(1.);
+fn survive_surface(tp: &mut [f32; 3], s: &mut Sampler, interval_mass: Option<f32>) -> bool {
+    let prob = interval_mass.unwrap_or_else(|| maxc(*tp).sqrt().min(1.));
     if prob <= 0. {
         return false;
     }
@@ -3155,6 +3155,7 @@ fn trace_path<const SPLIT: bool>(
     let mut raster_depth = None;
 
     loop {
+        let mut interval_mass = None;
         let hit = ctx.beauty_hit(o, d, skip, contact_source.take());
         let t_geo = hit.as_ref().map(|h| h.t).unwrap_or(f32::INFINITY);
 
@@ -3270,9 +3271,25 @@ fn trace_path<const SPLIT: bool>(
                 }
             }
             let tr_geo = if !terminate_next && n_vol < ctx.volume_bounces && bounce < ctx.max_bounce {
-                let (weight, scatter) = volume::flight(tp, medium, sigma_t, o, d, t_geo, ctx.fog_anisotropy, s.next4());
+                if volume::roulette_depth(prev_alpha, bounce, n_transp) && medium.is_some_and(|b| b.liquid.is_some()) {
+                    interval_mass = Some(1.);
+                }
+                let (weight, scatter) = volume::flight(
+                    tp,
+                    medium,
+                    sigma_t,
+                    o,
+                    d,
+                    t_geo,
+                    ctx.fog_anisotropy,
+                    s.next4(),
+                    &mut interval_mass,
+                );
                 if let Some((t, wo)) = scatter {
                     tp = mul(tp, weight);
+                    if interval_mass.is_some() && !survive_surface(&mut tp, s, interval_mass) {
+                        break;
+                    }
                     o = add(o, scale(d, t));
                     min_ray_pdf = volume::filter_pdf(medium, o, ctx.fog_anisotropy, d, wo, min_ray_pdf);
                     d = wo;
@@ -3346,7 +3363,7 @@ fn trace_path<const SPLIT: bool>(
         if pass > 0.0 {
             let ua = s.next1();
             if ua < pass {
-                if has_vol && rr && !survive_surface(&mut tp, s) {
+                if has_vol && rr && !survive_surface(&mut tp, s, interval_mass) {
                     break;
                 }
                 prev_alpha = true;
@@ -3549,7 +3566,7 @@ fn trace_path<const SPLIT: bool>(
         }
 
         // Russian roulette (Cycles: after min_bounce = 1)
-        if rr && !survive_surface(&mut tp, s) {
+        if rr && !survive_surface(&mut tp, s, interval_mass) {
             break;
         }
 

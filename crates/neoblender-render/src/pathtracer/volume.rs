@@ -353,51 +353,64 @@ fn flight_span(ext: V, scatter: V, len: f32, tp: V, weight: &mut V, select: f32,
     Some(dt)
 }
 
+/// A volume-only interface is a continuation event even when it has no
+/// BSDF. Combine the conditional roulette probabilities up to the real
+/// surface or scatter. Only one draw is needed there. Use the compensated
+/// throughput to choose channels in subsequent intervals, but leave the
+/// accumulated weight uncompensated until that draw succeeds.
 fn liquid_flight(
     tp: V,
     l: &neoblender_ir::Liquid,
     o: V,
     d: V,
     interval: (f32, f32),
+    end: f32,
     sigma: V,
     g: f32,
     u: [f32; 4],
+    mass: &mut Option<f32>,
 ) -> (V, Option<(f32, V)>) {
+    let (mut at, hi) = interval;
+    let wall = bounds(l.shell_center, l.shell_size, o, d, hi);
+    let wet = bounds(l.center, l.size, o, d, hi);
     let mut weight = [1.; 3];
     let mut draw = u[1];
-    let mut from = interval.0;
-    let mut analytic = spans(l, o, d, interval.1, interval.0, interval.1)
-        .into_iter()
-        .enumerate();
-    loop {
-        let (wet, a, b) = if let Some(mesh) = &l.interfaces {
-            if from >= interval.1 {
-                break;
-            }
-            let wall = mesh.shell.crossings(o, d, from, interval.1);
-            let liquid = mesh.liquid.crossings(o, d, from, interval.1);
-            let start = from;
-            from = wall.next.min(liquid.next).min(interval.1);
-            if wall.inside && !liquid.inside {
-                continue;
-            }
-            (liquid.inside, start, from)
-        } else if let Some((k, (a, b))) = analytic.next() {
-            (k == 1, a, b)
+    let enter = |weight: V, mass: &mut Option<f32>| {
+        if let Some(q) = mass {
+            let carry = scale(tp, 1. / q.max(1e-30));
+            *q *= super::maxc(super::mul(carry, weight)).clamp(0., 1.).sqrt();
+            carry
         } else {
-            break;
-        };
-        if b <= a {
-            continue;
+            tp
         }
-        let (ext, scatter, g) = if wet {
-            (add(l.scatter, l.absorb), l.scatter, l.g)
+    };
+    if at > 0. {
+        enter(weight, mass);
+    }
+    while at < hi {
+        let ((shell, a), (liquid, z)) = if let Some(mesh) = l.interfaces.as_ref().filter(|_| wall.is_some()) {
+            let s = mesh.shell.crossings(o, d, at, hi);
+            let w = mesh.liquid.crossings(o, d, at, hi);
+            ((s.inside, s.next.min(hi)), (w.inside, w.next.min(hi)))
         } else {
-            (sigma, sigma, g)
+            (next_box(wall, at, hi), next_box(wet, at, hi))
         };
-        if let Some(dt) = flight_span(ext, scatter, b - a, tp, &mut weight, u[0], &mut draw) {
-            return (weight, Some((a + dt, direction(d, g, u))));
+        let stop = a.min(z);
+        let carry = enter(weight, mass);
+        if liquid || !shell {
+            let (ext, scatter, anisotropy) = if liquid {
+                (add(l.scatter, l.absorb), l.scatter, l.g)
+            } else {
+                (sigma, sigma, g)
+            };
+            if let Some(dt) = flight_span(ext, scatter, stop - at, carry, &mut weight, u[0], &mut draw) {
+                return (weight, Some((at + dt, direction(d, anisotropy, u))));
+            }
         }
+        at = stop;
+    }
+    if hi < end {
+        enter(weight, mass);
     }
     (weight, None)
 }
@@ -449,7 +462,7 @@ fn infinite_flight_marginalizes_clear_channels() {
         ([0., 1., 0.], [1.5, 0., 1.5]),
         ([0.; 3], [1.; 3]),
     ] {
-        let (weight, scatter) = flight([1.; 3], None, sigma, o, d, inf, 0., [0.1, 0.4, 0.5, 0.2]);
+        let (weight, scatter) = flight([1.; 3], None, sigma, o, d, inf, 0., [0.1, 0.4, 0.5, 0.2], &mut None);
         assert!(scatter.is_none());
         assert_eq!(weight, expected);
     }
@@ -502,16 +515,20 @@ pub(super) fn flight(
     end: f32,
     g: f32,
     u: [f32; 4],
+    mass: &mut Option<f32>,
 ) -> (V, Option<(f32, V)>) {
     let (lo, hi) = match b {
         Some(b) => match segment(b, o, d, end) {
             Some(seg) => seg,
-            None => return ([1.; 3], None),
+            None => {
+                *mass = None;
+                return ([1.; 3], None);
+            }
         },
         None => (0., end),
     };
     if let Some(l) = b.and_then(|b| b.liquid.as_ref()) {
-        return liquid_flight(tp, l, o, d, (lo, hi), sigma, g, u);
+        return liquid_flight(tp, l, o, d, (lo, hi), end, sigma, g, u, mass);
     }
     let rate = sigma[((u[0] * 3.) as usize).min(2)];
     let target = if rate > 0. {
@@ -648,7 +665,7 @@ mod tests {
                         }
                         for j in 0..30 {
                             let u = [0.24, (j as f32 + 0.5) / 30., 0.65, 0.83];
-                            let path = |z| flight([1.; 3], Some(z), sigma, p, d, t, 0.2, u);
+                            let path = |z| flight([1.; 3], Some(z), sigma, p, d, t, 0.2, u, &mut None);
                             let (a, pa) = path(&b);
                             let (e, pe) = path(&m);
                             assert!(super::super::maxc(sub(a, e).map(f32::abs)) < 1e-5);
@@ -799,6 +816,41 @@ mod tests {
     }
 
     #[test]
+    fn rolled_null_interfaces_match_explicit_event_mass() {
+        use neoblender_ir::{Boundary, Interfaces};
+        let b = bottle();
+        let mut mesh = b.clone();
+        let solid = |d| Boundary::new(neoblender_kernel::make_box(d, d, d)).unwrap();
+        mesh.liquid.as_mut().unwrap().interfaces = Some(Box::new(Interfaces::new(solid(1.6), solid(0.8)).unwrap()));
+        // Empty shell, absorbing liquid, empty shell. No scattering or
+        // escape PDF. Each decision uses the throughput BEFORE its span.
+        for mut box_ in [b, mesh] {
+            let l = box_.liquid.as_mut().unwrap();
+            l.scatter = [0.; 3];
+            l.absorb = [0.7; 3];
+            let mut q = Some(1.);
+            let (w, event) = flight(
+                [0.25; 3],
+                Some(&box_),
+                [0.; 3],
+                [-0.6, 0., 0.],
+                [1., 0., 0.],
+                1.2,
+                0.,
+                [0.25; 4],
+                &mut q,
+            );
+            assert!(event.is_none());
+            let tr = (-0.8_f32 * 0.7).exp();
+            let p0 = 0.25_f32.sqrt();
+            let p1 = (0.25 / p0).sqrt();
+            let p2 = (0.25 * tr / (p0 * p1)).sqrt();
+            assert!((q.unwrap() - p0 * p1 * p2).abs() < 1e-5);
+            assert!((w[0] - tr).abs() < 1e-5);
+        }
+    }
+
+    #[test]
     fn tinted_flight_and_lamp_agree_before_and_after_non_linear_cap() {
         // One colored liquid chord with no geometric boundary in its interior.
         // An equal-channel mixture integrates Beer correctly but produces the
@@ -827,7 +879,17 @@ mod tests {
                 0.3,
                 0.7,
             ];
-            let (w, hit) = flight(tp, Some(&b), [0.; 3], [-0.39, 0., 0.], [1., 0., 0.], len, 0., u);
+            let (w, hit) = flight(
+                tp,
+                Some(&b),
+                [0.; 3],
+                [-0.39, 0., 0.],
+                [1., 0., 0.],
+                len,
+                0.,
+                u,
+                &mut None,
+            );
             if hit.is_some() {
                 continue;
             }
@@ -872,7 +934,7 @@ mod tests {
         for i in 0..n {
             for k in 0..3 {
                 let u = [(k as f32 + 0.5) / 3., (i as f32 + 0.5) / n as f32, 0.21, 0.36];
-                let (w, event) = flight([1.; 3], Some(&b), s, o, d, 5., 0., u);
+                let (w, event) = flight([1.; 3], Some(&b), s, o, d, 5., 0., u, &mut None);
                 if let Some((t, _)) = event {
                     let r = (t - 2.).abs();
                     assert!(r <= 0.4 || (0.8..=1.).contains(&r));
@@ -954,7 +1016,7 @@ mod tests {
             for c in 0..3 {
                 for i in 0..n {
                     let u = [(c as f32 + 0.5) / 3., (i as f32 + 0.5) / n as f32, 0.7, 0.33];
-                    let (w, event) = flight([1.; 3], Some(&b), sigma, o, d, f32::INFINITY, 0.42, u);
+                    let (w, event) = flight([1.; 3], Some(&b), sigma, o, d, f32::INFINITY, 0.42, u, &mut None);
                     total = add(total, w);
                     if let Some((t, v)) = event {
                         assert!((2.0..4.0).contains(&t));
@@ -980,7 +1042,7 @@ mod tests {
             let n = 8192;
             for i in 0..n {
                 let u = [0.5, 0.3, (i as f32 + 0.5) / n as f32, 0.33];
-                let (_, event) = flight([1.; 3], None, [0.3; 3], [0.; 3], d, f32::INFINITY, g, u);
+                let (_, event) = flight([1.; 3], None, [0.3; 3], [0.; 3], d, f32::INFINITY, g, u, &mut None);
                 let (_, v) = event.unwrap();
                 moment += dot(v, d);
             }
