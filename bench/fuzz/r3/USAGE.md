@@ -67,3 +67,5 @@ python3 bench/fuzz/postscale3.py .audit/demo .audit/demo-results
 ```
 
 从第三轮存档复核时将 `.audit/demo` 换为 `.audit/rnd3`，对两个测量命令附加 `--check`。筛查和复验各自针对修复前后的失败集裁决。修前复采而修后初筛已过的样本不再用高采样替换。修后新增的初筛失败会单独生成高采样输入。
+
+主筛尚未跑完时，`review3.py` 增加 `--prefix --verify` 并去掉 `--product`，可只复核连续且完整的千景段。输出名称带 `-prefix`，有一个缺失项即截断，不能覆盖全量结果。产品档独立复核可在 `postscale3.py` 命令后增加 `--source .audit/rnd2`，核实抽样顺序和母集。

@@ -7,7 +7,7 @@ import unittest
 from paired import flags, partitions, prepare, settings, SEEDS
 from product import selection
 from resample import high_cases, split_cases
-from review3 import decisions
+from review3 import decisions, closed_prefix
 from scenes import generate, volume_case
 
 
@@ -45,6 +45,17 @@ class RoundThree(unittest.TestCase):
                 list(decisions(low,other))
         with self.assertRaises(ValueError):
             list(decisions({"r42":(scene,r)},high))
+
+    def test_closed_prefix_is_contiguous(self):
+        fail = dict(passed=False, spatial_passed=False, invalid="black", neo=0., cycles=0.)
+        low={f"r{i}":(None,fail) for i in range(10)}
+        high={k:v for k,v in low.items() if k not in ("r2","r7")}
+        dark={"r2":low["r2"]}
+        cases,done,volume=closed_prefix(low,high,dark,block=3)
+        self.assertEqual(list(cases),[f"r{i}" for i in range(6)])
+        self.assertEqual(set(done)|set(volume),set(cases))
+        with self.assertRaises(ValueError):
+            closed_prefix(low,high,dark,block=8)
 
     def test_no_profile_leak(self):
         self.assertEqual(flags("metal", "product", 0, False), {})

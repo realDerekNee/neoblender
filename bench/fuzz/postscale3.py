@@ -7,13 +7,13 @@ import argparse
 from pathlib import Path
 
 from cohort import group
-from product import measure
+from product import measure, selection
 from review3 import decisions, export, load_panel
 from review2 import write
 import scale3
 
 
-def adjudicate(root, out, old, new, check=False):
+def adjudicate(root, out, old, new, check=False, source=None):
     p=root/"product"
     low, version=load_panel(p/"screen",new,profile="product",verify=True)
     before, earlier=load_panel(p/"screen",old,profile="product",verify=check)
@@ -21,7 +21,12 @@ def adjudicate(root, out, old, new, check=False):
     if (earlier!=control or len(low)!=1000 or
             {k:v for k,(v,_) in low.items()}!={k:v for k,(v,_) in before.items()}):
         raise ValueError("incorrect draw or kernel")
+    if source:
+        population,_=load_panel(source/"open","shortgap")
+        if selection(population)!={k:v for k,(v,_) in before.items()}:
+            raise ValueError("draw differs from R2")
     old_rows=list(decisions(before,original))
+    export(out,"product",before,original)
     todo={k:dict(v,spp=1024) for k,(v,r) in low.items() if group(r)!="pass"}
     missing={k:v for k,v in todo.items() if k not in original}
     print("matched high draws",len(todo)-len(missing),"additional",len(missing),flush=True)
@@ -60,8 +65,9 @@ if __name__=="__main__":
     parser=argparse.ArgumentParser()
     parser.add_argument("root",type=Path)
     parser.add_argument("out",type=Path)
+    parser.add_argument("--source",type=Path,help="Validate draw against frozen round two")
     parser.add_argument("--old",default="release5")
     parser.add_argument("--new",default="scaled")
     parser.add_argument("--check",action="store_true")
     a=parser.parse_args()
-    adjudicate(a.root,a.out,a.old,a.new,a.check)
+    adjudicate(a.root,a.out,a.old,a.new,a.check,a.source)

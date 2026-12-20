@@ -11,11 +11,13 @@ from summarize import tags
 from product import selection
 
 
-def load_panel(source, name, *, profile="physics", volume_bounces=0, verify=False):
+def load_panel(source, name, *, profile="physics", volume_bounces=0, verify=False, completed_only=False):
     draws = {}
     versions = set()
     for path in sorted(source.glob("shard-*")):
         here = path if profile == "physics" else path/profile
+        if completed_only and not (here/name/"scores.json").is_file():
+            continue
         meta = read(here/name/"source.json")
         if meta["env"] != flags("metal", profile, volume_bounces, False) or meta["device"] != "metal":
             raise ValueError(f"wrong settings in {path}")
@@ -101,15 +103,35 @@ def export(out, label, low, high, dark=None):
     print(label,groups[0],flush=True)
 
 
-def main(src, root, out, volume, product, verify):
+def closed_prefix(low,high,dark,block=1000):
+    """Consecutive blocks only. Never form a population from fast-to-render scenes."""
+    limit=0
+    for i in range(len(low)):
+        k=f"r{i}"
+        if group(low[k][1])!="pass" and k not in high and k not in dark:
+            break
+        limit=i+1
+    limit-=limit%block
+    if limit<=0:
+        raise ValueError("no closed blocks")
+    return tuple({k:v for k,v in panel.items() if int(k[1:])<limit} for panel in (low,high,dark))
+
+
+def main(src, root, out, volume, product, verify, prefix=False):
     low, version = load_panel(src/"open","shortgap",verify=verify)
     if set(low) != {f"r{i}" for i in range(12000)} or any(v["campaign"]!=20261220 for v,r in low.values()):
         raise ValueError("wrong population")
-    high, check = load_panel(root/"retry","shortgap",verify=verify)
+    high, check = load_panel(root/"retry","shortgap",verify=verify,completed_only=prefix)
     if version != check:
         raise ValueError("different low and high kernels")
     fog, _ = load_panel(root/"fog/sun",volume,verify=verify,volume_bounces=1)
     dark = {k[5:]:v for k,v in fog.items() if k.startswith("open_")}
+    if prefix:
+        if product:
+            raise ValueError("the product draw has a separate random order")
+        print("closed non-dark retries",len(high),"/ 5443")
+        export(out,"physics-prefix",*closed_prefix(low,high,dark))
+        return
     export(out,"physics",low,high,dark)
     if product:
         raw, version = load_panel(root/"product/screen",product,profile="product",verify=verify)
@@ -127,5 +149,6 @@ if __name__ == "__main__":
     p.add_argument("--volume",default="optics")
     p.add_argument("--product")
     p.add_argument("--verify",action="store_true")
+    p.add_argument("--prefix",action="store_true",help="Only complete 1000-case blocks, output labelled prefix")
     a = p.parse_args()
-    main(a.src,a.root,a.out,a.volume,a.product,a.verify)
+    main(a.src,a.root,a.out,a.volume,a.product,a.verify,a.prefix)
