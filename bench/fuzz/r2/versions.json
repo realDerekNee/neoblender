@@ -1,0 +1,47 @@
+{
+ "split": {
+  "commit": "5c33995a34c1d112e906ef76dd06d3f90b1ed4ed",
+  "binary": "6dafe9b2e46a5aa815799f703da8e4e3b544c79600b4a45164aadbfcf75c83e2",
+  "env": {
+   "NB_PHYSICS_REFERENCE": "1",
+   "NB_RENDER_CORE": "1",
+   "NB_WAVEFRONT": "1"
+  },
+  "device": "metal"
+ },
+ "balanced": {
+  "commit": "a3143ca852fed0e24f96bebfa57b727e45175c45",
+  "binary": "7e8e7801926e02fed28a64bc3f922a92077c89b0f894583f53a7289daca4119a",
+  "env": {
+   "NB_PHYSICS_REFERENCE": "1",
+   "NB_RENDER_CORE": "1",
+   "NB_WAVEFRONT": "1"
+  },
+  "device": "metal"
+ },
+ "cycles": "5.2.3 LTS Release Candidate",
+ "seeds": [
+  233,
+  9941
+ ],
+ "layers": {
+  "commit": "993a724e975c6d774bbb7ba2d9025a48127ffee8",
+  "binary": "e3d3f58a53a876eb4d40f0b11c5bc279df76b64a80abfff87fab0ecf1250fc60",
+  "env": {
+   "NB_PHYSICS_REFERENCE": "1",
+   "NB_RENDER_CORE": "1",
+   "NB_WAVEFRONT": "1"
+  },
+  "device": "metal"
+ },
+ "recovered": {
+  "commit": "f148b1ae958902b57ee6b0149234be3b48e4fb42",
+  "binary": "0cd96df715440eadc58a2346f8419fdb41edf0acf077418b69f10690e5832945",
+  "env": {
+   "NB_PHYSICS_REFERENCE": "1",
+   "NB_RENDER_CORE": "1",
+   "NB_WAVEFRONT": "1"
+  },
+  "device": "metal"
+ }
+}

@@ -20,6 +20,14 @@ python3 bench/fuzz/probe.py recovered f148b1a --sss
 python3 bench/fuzz/probe.py balanced a3143ca --sss
 ```
 
+## 最小回归集
+
+[19 个固定配方](regressions.json) 含首轮原图、清漆独立界面、理想玻璃、方向性金属与自动缩减后已修复的案例。最后一个探针必须逐项同时通过能量和空间门槛。未修复的最小场景保留在 [全部七个缩减结果](minimal.json)，其中不满足回归门槛的例子仍计入总报告。
+
+```sh
+python3 bench/fuzz/regress2.py .audit/new-regressions --probes split balanced
+```
+
 ## 从零生成新一批
 
 本组不依赖首轮归档。场景索引从 0 连续到 11,999。每个候选固定为不受定向模板约束的自由组合，保留随机镜头、单位、几何、材质、光源与世界。按场景种子和索引重建所有输入。两版都用带次表面入口的探针。另选种子 7124803 做 512 个独立场景的高采样验证，与主筛、原验证组和难例复测分开统计。
@@ -56,6 +64,7 @@ python3 -u bench/fuzz/closeup.py .audit/rnd2 --probes balanced
 ```sh
 python3 bench/fuzz/review2.py .audit/unpacked-r2 .audit/review-r2
 python3 bench/fuzz/closeup.py .audit/unpacked-r2 --check --probes balanced
+python3 bench/fuzz/regress2.py .audit/unpacked-r2 --replay
 python3 bench/fuzz/breakdown.py .audit/review-r2
 python3 bench/fuzz/figures2.py .audit/unpacked-r2 .audit/review-r2
 python3 bench/physics/accept.py --score --out .audit/review-r2/common
