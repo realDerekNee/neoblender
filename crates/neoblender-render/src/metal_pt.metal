@@ -1493,7 +1493,7 @@ inline float cosine_mixture(uint kind, float loss) {
 }
 
 inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, float3 wi, float3 wo, bool trans) {
-    float4 r = eval_lobe(l, wi, wo, trans);
+    float4 r = eval_lobe(l, wi, wo, trans, c.directional);
 #ifdef NB_NODES
     if (c.smooth_ref.w != 0.f && l.kind == K_DIFFUSE && r.w > 0.f &&
         any(c.smooth_ref.xyz != l.n)) {
@@ -1668,7 +1668,7 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
     float correction = 1.f;
     float3 t, b;
     make_frame(l.n, t, b);
-    float prob = cosine_mixture(l.kind, residual_energy(c.tab, l, max(dot(l.n, wi), 0.f)).x);
+    float prob = c.directional ? 0.f : cosine_mixture(l.kind, residual_energy(c.tab, l, max(dot(l.n, wi), 0.f)).x);
     if (u.y < prob) {
         wo = to_world(sample_cos_hemisphere(u.y / prob, u.z), t, b, l.n);
         label = L_GLOSSY;
