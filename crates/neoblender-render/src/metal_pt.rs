@@ -2095,6 +2095,30 @@ impl CurveSet {
     fn stride(&self) -> usize {
         self.points.len() / self.roots.len()
     }
+    /// Curves Info.Intercept is normalized chord length at each key. The
+    /// radius is a shading attribute and never contributes to this distance.
+    fn intercepts(&self) -> Vec<f32> {
+        let mut result = Vec::with_capacity(self.points.len());
+        for strand in self.points.chunks_exact(self.stride()) {
+            let start = result.len();
+            let mut length = 0.0f32;
+            result.push(length);
+            for pair in strand.windows(2) {
+                let [x, y, z, _] = pair[0];
+                let [a, b, c, _] = pair[1];
+                length += ((x - a) * (x - a) + (y - b) * (y - b) + (z - c) * (z - c)).sqrt();
+                result.push(length);
+            }
+            if length > 0.0 && length.is_finite() {
+                for t in &mut result[start..] {
+                    *t /= length;
+                }
+            } else {
+                result[start..].fill(0.0);
+            }
+        }
+        result
+    }
     fn control_points(&self) -> std::borrow::Cow<'_, [[f32; 4]]> {
         if !self.cubic {
             return self.points.as_slice().into();
@@ -2116,6 +2140,29 @@ impl CurveSet {
             slice_bytes(&self.roots),
         ])
     }
+}
+
+#[test]
+fn still_curve_intercepts() {
+    let set = CurveSet {
+        cubic: true,
+        ribbons: true,
+        material: 0,
+        roughness: [0.4, 0.25],
+        points: vec![
+            [0., 0., 0., 0.1],
+            [0., 3., 4., 0.6],
+            [15., 3., 4., 0.2],
+            [3., 1., 2., 0.1],
+            [3., 1., 2., 0.2],
+            [3., 1., 2., 0.3],
+            [3., 2., 1., 0.3],
+            [3., 0., 1., 0.2],
+            [3., 0., 1., 0.1],
+        ],
+        roots: vec![[0., 0.]; 3],
+    };
+    assert_eq!(set.intercepts(), [0., 0.25, 1., 0., 0., 0., 0., 1., 1.]);
 }
 
 #[test]
@@ -2941,11 +2988,12 @@ fn render_attempt(
             b_tris: buf_with(dev, &tri_g).ok_or("buffer")?,
             b_triv: if let Some(curve) = curves {
                 // The typed triangle array is followed by float4 controls
-                // and float2 root coordinates in the same shared binding.
+                // then float2 root coordinates and one float per key.
                 let bytes = [
                     slice_bytes(&tri_v),
                     slice_bytes(&curve.points),
                     slice_bytes(&curve.roots),
+                    slice_bytes(&curve.intercepts()),
                 ]
                 .concat();
                 buf_with(dev, &bytes).ok_or("curve shading")?

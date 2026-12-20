@@ -33,6 +33,33 @@ def box_frame(matrix, mapping, blend):
     return frame.tolist()
 
 
+def spherical_tangent_uv(points):
+    """Fallback tangent chart on an untextured mesh, in object space.
+
+    The box mapping belongs to the three texture lookups. A tangent-space
+    normal map without an active UV layer uses a separate spherical chart.
+    Keep each longitude near its triangle's first corner at the branch cut.
+    """
+    x, y, z = np.moveaxis(points, -1, 0)
+    radius = np.hypot(x, y)
+    u = np.arctan2(y, x) / (2 * np.pi)
+    u -= np.rint(u - u[:, :1])
+    v = np.arctan2(z, radius) / np.pi + 0.5
+    return np.stack((u, v), axis=-1)
+
+
+def box_tangent_uv(record, local_triangles, normals, has_uv):
+    """Return a replacement chart only when the input UVs cannot be used."""
+    if "box_blend" in record:
+        if has_uv:
+            return None
+        if "normal_tile" in record:
+            return spherical_tangent_uv(local_triangles)
+    transform = np.asarray(record["object_box"], dtype=np.float32)
+    xyz = local_triangles @ transform[:, :3].T + transform[:, 3]
+    return box_uv(xyz, normals.sum(axis=1))
+
+
 def box_weights(normal, blend):
     """Face weights at displacement vertices. Same regions as box_surface."""
     a = np.abs(normal)

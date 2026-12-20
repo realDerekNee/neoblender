@@ -11,6 +11,7 @@ from surface_maps import (
     associated_rgba,
     box_frame,
     box_height,
+    box_tangent_uv,
     box_uv,
     box_weights,
     constant_color,
@@ -26,6 +27,29 @@ from surface_maps import (
 
 
 class SurfaceMaps(unittest.TestCase):
+    def test_box_without_uv_has_a_separate_tangent_chart(self):
+        points = np.array([[[1, 0, 0], [0, 1, 0], [1, 0, 1]]], dtype="f")
+        normals = np.broadcast_to([0, 0, 1], points.shape)
+        record = dict(object_box=np.eye(3, 4), box_blend=0.25, normal_tile=0)
+        uv = box_tangent_uv(record, points, normals, False)
+        np.testing.assert_allclose(uv, [[[0, 0.5], [0.25, 0.5], [0, 0.75]]], atol=1e-6)
+        record["object_box"] = np.eye(3, 4)[[1, 2, 0]] * 5
+        np.testing.assert_array_equal(uv, box_tangent_uv(record, points, normals, False))
+        self.assertIsNone(box_tangent_uv(record, points, normals, True))
+
+    def test_box_longitude_seam_and_poles(self):
+        points = np.array([[[-1, 0.01, 0], [-1, -0.01, 0], [-1, 0, 1]],
+                           [[0, 0, 0], [0, 0, -1], [0, 0, 1]]], dtype="f")
+        normals = np.broadcast_to([0, 0, 1], points.shape)
+        record = dict(object_box=np.eye(3, 4), box_blend=0.25, normal_tile=2)
+        uv = box_tangent_uv(record, points, normals, False)
+        self.assertTrue(np.isfinite(uv).all())
+        self.assertLess(np.ptp(uv[0, :, 0]), 0.004)
+        del record["box_blend"]
+        np.testing.assert_array_equal(
+            box_tangent_uv(record, points, normals, True), box_uv(points, normals.sum(axis=1))
+        )
+
     def test_plane_rejects_view_dependent_coordinates_without_replacing_tiles(self):
         tree = SimpleNamespace(
             nodes=[

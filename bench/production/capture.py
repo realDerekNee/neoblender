@@ -16,7 +16,7 @@ here = Path(__file__).resolve().parent
 sys.path[:0] = [str(here), str(here.parents[1] / "interop/web")]
 import portal
 from surface_maps import (
-    assign_frames, box_frame, box_uv, constant_color, displaced_points, displacement_graph, generated_sheet,
+    assign_frames, box_frame, box_tangent_uv, constant_color, displaced_points, displacement_graph, generated_sheet,
     split_sheets,
 )
 from config import out, r, sc
@@ -309,14 +309,10 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
         # Prefer the dominant face for each triangle. Project before world
         # transform, and keep coordinates unwrapped for interpolation at seams.
         plane = gradient_coords(mat, local) if len(tri) <= 16 else None
-        if plane is None and mat and (box := materials.table[materials.lookup(mat)].get("object_box")):
-            xf = np.asarray(box, dtype=np.float32)
-            xyz = local[corners[selected]] @ xf[:, :3].T + xf[:, 3]
-            normal = normals[selected].sum(axis=1)
-            # When present, preserve mesh UVs as the tangent basis only.
-            # The BOX shader computes image coordinates from the actual hit.
-            if tex is None or "box_blend" not in materials.table[materials.lookup(mat)]:
-                corners3[:, :, 6:] = box_uv(xyz, normal)
+        if plane is None and mat and "object_box" in (record := materials.table[materials.lookup(mat)]):
+            chart = box_tangent_uv(record, local[corners[selected]], normals[selected], tex is not None)
+            if chart is not None:
+                corners3[:, :, 6:] = chart
 
         sheet = None
         if plane is not None:

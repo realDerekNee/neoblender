@@ -444,9 +444,7 @@ inline float next1(thread Sampler &s) {
 // ------------------------------------------------------------------------------------------------
 
 inline uint rotl(uint x, uint k) { return (x << k) | (x >> (32u - k)); }
-inline uint hash_uint3(uint kx, uint ky, uint kz) {
-    uint init = 0xdeadbeefu + (3u << 2) + 13u;
-    uint a = init + kx, b = init + ky, c = init + kz;
+inline uint texture_hash_final(uint a, uint b, uint c) {
     c ^= b; c -= rotl(b, 14);
     a ^= c; a -= rotl(c, 11);
     b ^= a; b -= rotl(a, 25);
@@ -455,6 +453,17 @@ inline uint hash_uint3(uint kx, uint ky, uint kz) {
     b ^= a; b -= rotl(a, 14);
     c ^= b; c -= rotl(b, 24);
     return c;
+}
+inline uint hash_uint3(uint kx, uint ky, uint kz) {
+    uint init = 0xdeadbeefu + (3u << 2) + 13u;
+    return texture_hash_final(init + kx, init + ky, init + kz);
+}
+// Curves Info.Random is a persistent material attribute. In a single
+// evaluated strand set its two keys are the curve index and zero. Use
+// the full inclusive float conversion, independent of path RNG state.
+inline float curve_random(uint strand) {
+    uint init = 0xdeadbeefu + (2u << 2) + 13u;
+    return float(texture_hash_final(init + strand, init, init)) * 0x1p-32f;
 }
 // The 3D F1 lattice uses PCG3D on signed integer cells. Multiply
 // modulo 2^32, but preserve the sign in the middle arithmetic shift.
@@ -3736,7 +3745,10 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             if(dot(tangent,tangent)<.99f || dot(n,n)<.99f) return false;
             backfacing=false;
             root=clamp(uv[strand],.006f,.994f);
-            intercept=(float(seg%(stride-1u))+h.u)/float(stride-1u);
+            // The geometric parameter is local to the segment. Interpolate
+            // the arclength attribute even on a cubic intersection.
+            device const float *arc=reinterpret_cast<device const float *>(uv+P.curves.w/stride);
+            intercept=mix(arc[point],arc[point+1u],h.u);
         }
         // The Light Path switch belongs to the incoming ray. Null events
         // preserve its diffuse bit, MIS distance and all scattering budgets.
@@ -3881,7 +3893,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         }
 
         if (fiber) {
-            float random=1.f + m.color2.y * (2.f*to_unit(hash_u32(seg/(P.curves.x-1u)))-1.f);
+            float random=1.f + m.color2.y * (2.f*curve_random(seg/(P.curves.x-1u))-1.f);
             float radial=clamp(m.color2.x*random,.04f,.95f);
             // Glossy filtering applies to the converted angular widths,
             // not to the pigment or the incoming material roughness.
