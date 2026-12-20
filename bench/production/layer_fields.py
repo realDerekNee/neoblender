@@ -37,8 +37,14 @@ class Surface(Compiler):
         require(node and not node.inputs[1].is_linked, "no isolated surface")
         self.issues.append("corner interpolation of grouped surface inputs")
         desc = self.compile(node.inputs[0].links[0].from_node, mat)
-        fabric = len(self.leaves) == 2 and all(leaf[0] == 0 for leaf in self.leaves)
-        require(("subsurface_weight" in desc or fabric) and self.bindings, "no grouped subsurface or dual Principled")
+        principled = 1 <= len(self.leaves) <= 2 and all(leaf[0] == 0 for leaf in self.leaves)
+        require(("subsurface_weight" in desc or principled) and self.bindings, "no bound Principled surface")
+        if len(self.leaves) == 1 and "subsurface_weight" not in desc:
+            import height_fields
+
+            sources = height_fields.leaves(None, resolve(mat, self.bindings))
+            require(len({name for cat, name, _ in sources if cat == "OBJECT"}) >= 2,
+                    "no multiple object properties")
         for op in self.ops:
             if op[0] == "corner_field":
                 op[1] += (len(self.bindings) - 1) * 16

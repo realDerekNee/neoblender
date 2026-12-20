@@ -12,7 +12,7 @@ root=target/paired-r2
 mkdir "$root"
 python3 bench/layers/run.py "$src" "$root/inspect" --inspect
 python3 bench/layers/paired.py "$src" "$root/pair" --graph "$root/inspect/graph.json" --archive
-bench/layers/lock.sh python3 bench/layers/paired.py "$src" "$root/pair" --graph "$root/inspect/graph.json" --assemble
+python3 bench/layers/paired.py "$src" "$root/pair" --graph "$root/inspect/graph.json" --assemble
 cycles_film() {
     mkdir "$root/$1" || return 1
     job=$(printf '{"out":"%s","height":480,"spp":%s,"seed":%s,"metal":true}' "$root/$1" "$3" "$2")
@@ -26,6 +26,7 @@ cycles_film low-b 83 16
 set -- --high "$root/ref-a" "$root/ref-b" --low "$root/low-a" "$root/low-b" \
     --neo "$root/pair/neo-42" "$root/pair/neo-83"
 python3 bench/layers/quality.py "$root/score" "$@"
+python3 bench/layers/material_scores.py "$root/score/materials.csv" "$@"
 config=/Applications/Blender.app/Contents/Resources/5.2/datafiles/colormanagement/config.ocio
 python3 bench/layers/proof.py "$root/score" "$config" "$@"
 ```
@@ -44,6 +45,10 @@ python3 bench/layers/proof.py "$root/score" "$config" "$@"
 ## 换参考、遮罩和显示变换
 
 对两个固定样本种子，分别取 512 spp 的两张单独参考。记录 Neo 的单帧均方误差减去同种子 Cycles 的均方误差，共四个值。四个都非正才把 `all_four_pass` 置为真。`best_gap_mse` 和 `worst_gap_mse` 保留其极值。两个重复样本无法给出所有随机种子上的保证。
+
+还可以直接计算多大程度的参考误差能改变排名。对同一档的 Neo 图 N 和 Cycles 图 C，记 D = C−N。参考 H 到两结果等距平面的有符号 RMS 距离为 mean(D × ((N + C)/2 − H))/RMS(D)。正数表示 Neo 更近。参考的任何扰动，只要 RMS 小于该距离的绝对值，都不足以翻转该次排名。`margin_a_rel` 和 `margin_b_rel` 按 RMS(H) 归一化，`margin_a_floors` 和 `margin_b_floors` 除以参考双种子噪声估计。估计量没有置信上界，倍数不能作为显著性概率。两结果相同或分母为零时相应值留空。
+
+`materials.csv` 使用 Foreground 两次 Neo 首命中材质一致的像素，剔除不足 16 像素和参考全黑的分组。这个诊断可以把脸部进一步分解成皮肤、眼睛和口腔来检查，容易遗漏边界和未命中的材质。正式成绩仍然使用整图和固定坐标。该工具只读取保留首命中网格号的 NBF3，Sprite Fright 原工程四层都没有请求 Vector。
 
 `masks.csv` 记录平均覆盖、连续误差及二值轮廓。二值轮廓同时保留半覆盖错分率，并用 Alpha 大于 0.01 或有效深度标记大于 0.5 比较交并比。空集对空集留空。薄雾遮罩的峰值可能不到 0.5，仅看半覆盖会把漏掉整层误判成完全一致。
 
@@ -69,6 +74,7 @@ python3 bench/layers/effect_scores.py "$root/moving" "$root/score" \
 ```
 
 `motion.csv` 逐分量检查相同物体索引的像素和向内腐蚀两像素的区域。静止对象的参考向量为零时使用绝对误差。`links.csv` 比较解除链接造成的 RGB 变化，列出两个变化向量的 RMS、余弦相似度与逐像素误差。参考或测试的响应为零时，余弦留空。计算区域和同档设置随表保留。
+
 ## 遮罩小场景
 
 固定相机，透过一张完全透明的挖空面观察八张透明度不同的挖空面。背后另有一张不透明挖空面。两份工程只改变 `min_transparent_bounces`。在卡片中心各取 6 × 6 像素，单列 Alpha 和深度。当第二张卡片透射率为 T 且此时允许终止时，进入下一张不透明挖空面的路径继续概率为 √T。遮罩权重在路径补偿前写入，损失的权重期望为 T(1−√T)。若仍在保底反弹次数以内，期望值为零。这个推导只覆盖此处的中性透明卡片。

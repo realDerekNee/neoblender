@@ -134,6 +134,26 @@ def stability(high):
                    block8_noise_rel=block_noise(8), noise_lt_6pct=scale <= .06)
 
 
+def ranking_distance(high, paired):
+    """Smallest change in reference RMS which can tie two single-image MSEs.
+
+    The shared quadratic term cancels. The signed distance from H to
+    the bisector is positive on the Neo side. This geometric margin is
+    deterministic. Half the reference difference is only a noise estimate.
+    """
+    h = pair(*high).astype(np.float64)
+    norm = rms(h)
+    random = .5*rms(high[0].astype(np.float64)-high[1])
+    out = {}
+    for label, n, c in zip(("a", "b"), paired["Neo"], paired["Cycles"], strict=True):
+        diff = c.astype(np.float64) - n
+        separation = rms(diff)
+        distance = mean(diff*(diff*.5+n-h))/separation if separation else None
+        out["margin_"+label+"_rel"] = distance/norm if distance is not None and norm else None
+        out["margin_"+label+"_floors"] = distance/random if distance is not None and random else None
+    return out
+
+
 def compare_pairs(name, high, paired):
     rows = {engine: error_budget(high, frames) for engine, frames in paired.items()}
     neo, cy = rows["Neo"], rows["Cycles"]
@@ -142,6 +162,7 @@ def compare_pairs(name, high, paired):
     # cannot hide a reversal for one seed behind a pooled score.
     gaps = [mean(np.square(n-h, dtype=np.float64)) - mean(np.square(c-h, dtype=np.float64))
             for n, c in zip(paired["Neo"], paired["Cycles"], strict=True) for h in high]
+    margin = ranking_distance(high, paired)
     for engine, row in rows.items():
         yield dict(region=name, engine=engine, **row,
                    error_pass=neo["individual_nrmse"] <= cy["individual_nrmse"],
@@ -150,7 +171,7 @@ def compare_pairs(name, high, paired):
                    both_seeds_pass=all(neo[k] <= cy[k] for k in ("seed_a_nrmse", "seed_b_nrmse")),
                    noise_pass=neo["single_noise_rel"] <= cy["single_noise_rel"],
                    all_four_pass=max(gaps) <= 0,
-                   worst_gap_mse=max(gaps), best_gap_mse=min(gaps))
+                   worst_gap_mse=max(gaps), best_gap_mse=min(gaps), **margin)
 
 
 def mask_scores(name, key, mask, high, paired):

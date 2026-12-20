@@ -34,6 +34,13 @@ def motion(neo, cycles):
     actual, expected = (im["Hero.Vector"] for im in [neo, cycles])
     ids = [im["Hero.Object Index"][..., 0] for im in [neo, cycles]]
     yield dict(region="all", **metrics(actual, expected))
+    total = np.square(actual-expected, dtype=np.float64).sum()
+    same = ids[0] == ids[1]
+    for label, mask in (("same_index", same), ("different_index", ~same)):
+        if mask.any():
+            share = np.square(actual[mask]-expected[mask], dtype=np.float64).sum()
+            yield dict(region=label, squared_error_share=share/total if total else None,
+                       **metrics(actual[mask], expected[mask]))
     for i, label in enumerate(["rigid", "shape_key", "static"], 1):
         support = (ids[0] == i) & (ids[1] == i)
         if not support.any():
@@ -59,6 +66,36 @@ def light_delta(base, control, name):
                        cosine=mean(x*y)/den if den > 0 else None, **metrics(x, y))
 
 
+def effects_sheet(out, base, receiver, blocker):
+    """Common display ranges for link deltas and four-component motion."""
+    from PIL import Image
+    from proof import layout
+
+    lines, names = [], []
+    def row(label, data, scale, offset=0.):
+        def image(values):
+            values = np.rint(255*values.clip(0, 1)).astype(np.uint8)
+            return Image.fromarray(values).resize((512, 288), Image.Resampling.NEAREST)
+        a, b = data
+        lines.append([image(a*scale+offset), image(b*scale+offset), image(abs(a-b)*scale*4)])
+        names.append(label)
+
+    def delta(control, key):
+        return [x[key][..., :3]-y[key][..., :3] for x, y in zip(control, base, strict=True)]
+    row("Catcher ratio   /   white at 2.0", [v["Hero.Shadow Catcher"][..., :3] for v in base], .5)
+    row("Receiver link removed   /   change in direct diffuse, grey = 0, range ±1.5",
+        delta(receiver, "Hero.Diffuse Direct"), 1/3, .5)
+    row("Blocker link removed   /   change in catcher ratio, grey = 0, range ±1",
+        delta(blocker, "Hero.Shadow Catcher"), .5, .5)
+    for j, label in ((0, "Previous"), (2, "Next")):
+        def vector(frame):
+            v = frame["Hero.Vector"][..., j:j+2]
+            return np.concatenate([v, np.zeros_like(v[..., :1])], axis=-1)
+        row(label+"   /   vector XY in red and green, grey = 0, range ±14 px",
+            [vector(f) for f in base], 1/28, .5)
+    layout(out/"effects.png", lines, ["Neo", "Cycles", "Absolute difference ×4"], names)
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("moving", type=Path)
@@ -73,6 +110,8 @@ if __name__ == "__main__":
     if args.thin:
         csv_file(args.out/"matte.csv", thin_mattes(args.thin))
     if args.receiver and args.blocker:
+        receiver, blocker = films(args.receiver), films(args.blocker)
         csv_file(args.out/"links.csv",
-                 (row for name in ("receiver", "blocker")
-                  for row in light_delta(pair, films(getattr(args, name)), name)))
+                 (row for name, control in (("receiver", receiver), ("blocker", blocker))
+                  for row in light_delta(pair, control, name)))
+        effects_sheet(args.out, pair, receiver, blocker)

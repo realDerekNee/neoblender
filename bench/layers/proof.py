@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from film import read_exr
-from quality import FG, BG, FOG, FINAL, box_average, compare_pairs, csv_file, pair
+from quality import FG, BG, FOG, FINAL, box_average, compare_pairs, csv_file, pair, regions
 
 
 def view(config):
@@ -62,6 +62,10 @@ def diagnostics(out, display, high, low, trials):
         return (read_exr(path/"neo.exr")[FINAL] if native
                 else read_exr(path/"blender.exr")[""])
 
+    # The official frame ends with a horizontal flip. Keep the same
+    # physical rectangles used for linear source-layer diagnostics.
+    crops = [(name, mask[:, ::-1]) for name, key, mask in regions(high)
+             if key in (FG, BG) and mask is not None]
     high = [im[FINAL][..., :3] for im in high]
     runs = {name: [frame(d, name == "Neo")[..., :3] for d in folders]
             for name, folders in (("Cycles", low), ("Neo", trials))}
@@ -69,8 +73,14 @@ def diagnostics(out, display, high, low, trials):
         return [np.asarray(display(a), np.float32) for a in images]
     # Estimate a noise floor after the look by processing the independent
     # high-spp replicas with the same transform as both timed images.
-    csv_file(out/"display.csv", compare_pairs("Filmic codes", codes(high),
-                                             {k: codes(v) for k, v in runs.items()}))
+    ref = codes(high)
+    timed = {k: codes(v) for k, v in runs.items()}
+    csv_file(out/"display.csv", compare_pairs("Filmic codes", ref, timed))
+    localized = []
+    for name, mask in crops:
+        localized.extend(compare_pairs(name, [im[mask] for im in ref],
+                                       {k: [im[mask] for im in v] for k, v in timed.items()}))
+    csv_file(out/"display-regions.csv", localized)
     base = pair(*high)
     frames = [base, pair(*runs["Cycles"]), pair(*runs["Neo"])]
     w, h = base.shape[1], base.shape[0]

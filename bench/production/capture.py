@@ -321,7 +321,8 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
                     raise RuntimeError(f"{key} requires actual geometry: {reason}") from exc
         if (layer_capture and mat and mat.node_tree and materials.audit[key].get("path") == "fallback"
                 and materials.table[key].get("alpha", 1.0) == 1.0
-                and "GROUP" in materials.audit[key].get("nodes", ())):
+                and ("GROUP" in materials.audit[key].get("nodes", ())
+                     or {"UVMAP", "BSDF_PRINCIPLED"} <= set(materials.audit[key].get("nodes", ())))):
             import layer_fields
 
             key = layer_fields.queue(
