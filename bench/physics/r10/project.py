@@ -57,9 +57,10 @@ def instrument(folder):
         for (key,ob) in v["objects"].as_object().unwrap() {
             if ob["node"]=="sss" {
                 let scale=(ob["scale"].as_f64().unwrap()/v["metres"].as_f64().unwrap()) as f32;
-                // The integrated entry accepts material names, the fuzz port accepts IDs.
+                // R9 legacy SSS refracts through the incident VNDF. The integrated API
+                // needs RefractiveWalk explicitly and uses material names, not IDs.
                 scene.materials.get_mut(key).unwrap().name=key.clone();
-                profiles.insert(key.clone(),ScatterProfile::RandomWalk {
+                profiles.insert(key.clone(),ScatterProfile::RefractiveWalk {
                     radius:[scale,scale*0.2,scale*0.1],weight:ob["sss"].as_f64().unwrap() as f32,
                 });
             }

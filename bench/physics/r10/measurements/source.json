@@ -7,11 +7,12 @@
     "85240dbd"
   ],
   "white": "NB_PHYSICS_REFERENCE=1 cargo test --release --offline --locked -p neoblender-render --lib physics_reference_tests -- --ignored",
-  "adapter": "integrated bench-linear, material name for RandomWalk",
+  "adapter": "integrated bench-linear, R9 legacy Principled SSS via RefractiveWalk by material name",
   "hash": {
     "integrated": "b3e52e41ac510254c3243270e7e4ecc557e0e146b63efcdee7bee4a1cacec290",
-    "probe/instrument.rs": "8f5ce0bbfcee51cc3149a87af188fe97633be814c16321ad2ef2566d2f26c1ec",
+    "probe/instrument.rs": "68819a0f1c74f4f4e5d454252a253e5c5c5358ec31ccc2612be272293feed2b8",
     "base/Cargo.lock": "e2f18fb27b0280d6020991dcaba3a60a8f7b818d413ff17a744daa875daac5d0",
-    "base/crates/neoblender-render/src/metal_pt.metal": "649c06defb56333ae8206044a66b39164f5de0fdb8df87bcdd8a68e34f89de86"
+    "base/crates/neoblender-render/src/metal_pt.metal": "649c06defb56333ae8206044a66b39164f5de0fdb8df87bcdd8a68e34f89de86",
+    "pd4b69a442f": "ada82698f9d4a29bf66450945bdaa33e4c69cf7c9eaadc665dcc54d3d73384f9"
   }
 }

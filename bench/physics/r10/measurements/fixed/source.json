@@ -1,0 +1,13 @@
+{
+  "revision": "bbd24847fee92b85d0791dd879c03eaf05bc5686",
+  "parent": "d4b69a442f04b012b2b04eb5f411d219305547f7",
+  "patch_branch": "audit/port-r10-renderer-integrated",
+  "production_sha": "0aeb97778ca282d26a6585b91b9d4a1af6e76e345f71b1ab6b472bf8fc203ac0",
+  "shared_source": "Preprocessed NB_INSTANCED prefix with graph library. Whitespace normalized, instanced-specific kernel unchanged and omitted.",
+  "tests": [
+    "material_nodes::tests",
+    "physics_reference_tests",
+    "cargo check --lib --features huge-scenes",
+    "xcrun metal -fsyntax-only"
+  ]
+}
