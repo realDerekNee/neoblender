@@ -4252,7 +4252,7 @@ inline float studio_layer(float alpha,float eta,float mu,float3 energy,float mea
 // use only the BSDF strategy. All emitters in this specialization subtend
 // nonzero solid angle. The microfacet D, refraction Jacobian and incidence
 // factors cancel in f*cos/pdf. No delta approximation or glossy filtering.
-template<bool want_pdf>
+template<bool want_pdf, bool zero_loss=false>
 inline bool transport_glass(thread const Closure &cl,float3 wi,float4 u,thread float3 &wo,thread float3 &ratio,thread uint &label,thread float &residual,thread float &pdf,
                             device const float4 *row=nullptr, bool sliced=false, bool needs_mis=true) {
     Lobe l=cl.lobes[0];
@@ -4261,7 +4261,7 @@ inline bool transport_glass(thread const Closure &cl,float3 wi,float4 u,thread f
     float3 x,y;
     make_frame(l.n,x,y);
 #if NB_RECIPROCAL
-    float2 loss=sliced?studio_loss(row,ci,l.eta):residual_energy(cl.tab,l,ci);
+    float2 loss=zero_loss?float2(0.f):(sliced?studio_loss(row,ci,l.eta):residual_energy(cl.tab,l,ci));
     float prob=min(loss.x,.9f);
     if(u.y<prob) {
         wo=to_world(sample_cos_hemisphere(u.y/prob,u.z),x,y,l.n);
@@ -4315,6 +4315,9 @@ inline bool transport_glass(thread const Closure &cl,float3 wi,float4 u,thread f
     }
     ratio*=gi/(gi+ggx_lambda(co,alpha*alpha));
 #if NB_RECIPROCAL
+    // Both reciprocal rows and the transmission multiplier's
+    // coefficient are identically zero on this specialization.
+    if(zero_loss)return true;
     if(label==L_TRANSMIT) {
         float ext=l.eta>=1.f?ci:-co;
         float3 gain;
@@ -5470,7 +5473,10 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
         // Even a narrow conductor has a dim tail. Without a light
         // proposal the adaptive pilot can observe only zeros in the
         // reflection and permanently erase that tail.
-        bool nee=!glass || alpha>=0.035f;
+        // Only in studio_eye, FC_HAS_RASTER means that all interfaces
+        // are below the original light-sampling threshold. FC_GRID
+        // additionally certifies zero loss, including back sides.
+        bool nee=!glass || (!FC_HAS_RASTER && alpha>=0.035f);
         // Keep the same random dimension after skipping a light draw.
         if (nee) {
             float4 ul=next4(s,sobol_t);
@@ -5484,7 +5490,7 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
             if(ce>0.f && t2>1.e-12f) {
                 float lp=t2/(ce*l.a.w*l.b.w*float(P.n_lights));
 #if NB_RECIPROCAL
-                float4 e=glass?compensated_lobe(cl,cl.lobes[0],wi,ld,dot(ng,ld)<0.f):studio_reflect(surface,wi,ld,ng);
+                float4 e=glass && !FC_HAS_RASTER?compensated_lobe(cl,cl.lobes[0],wi,ld,dot(ng,ld)<0.f):studio_reflect(surface,wi,ld,ng);
 #else
                 float4 e=glass?eval_lobe(cl.lobes[0],wi,ld,dot(ng,ld)<0.f):studio_reflect(surface,wi,ld,ng);
 #endif
@@ -5527,7 +5533,9 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
             // Without next-event estimation or blur there is no use
             // for a refraction Jacobian. The reflection mixture still
             // evaluates its complete proposal even on these paths.
-            if(!transport_glass<true>(cl,wi,ub,wo,f,label,carry,pdf,row,FC_HAS_TEXTURE && !NB_BLUR,nee || NB_BLUR))break;
+            if(FC_GRID) {
+                if(!transport_glass<true,true>(cl,wi,ub,wo,f,label,carry,pdf,row,true,false))break;
+            }else if(!transport_glass<true>(cl,wi,ub,wo,f,label,carry,pdf,row,FC_HAS_TEXTURE && !NB_BLUR,nee || NB_BLUR))break;
             tp*=f;
         }else{
             // Select one directional proposal independently of the

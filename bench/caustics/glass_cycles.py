@@ -84,6 +84,35 @@ if stage in ("edgemean", "probmean", "probfirst", "problast"):
     img.pixels.foreach_set((values / len(sources)).astype(np.float32))
     img.save_render(png(dest / (stage + ".png")), scene=scene)
     meta.update(**patch, sources=[m["stage"] for m in sources], spp=len(sources) * 8192)
+elif stage.startswith("join"):
+    # Two equal, disjoint groups. Average linear float films first, apply
+    # the scene's view transform once. Never pool an adaptive and a fixed film.
+    sources = [json.loads((dest / (key + ".json")).read_text()) for key in arg.split(",")]
+    assert len({m["seed"] for m in sources}) == len(sources) >= 2 and len(sources) % 2 == 0
+    sums = np.zeros((2, w * h * 4), np.float64)
+    values = np.empty(w * h * 4, np.float32)
+    means = []
+    for j, m in enumerate(sources):
+        assert all(m[k] == meta[k] for k in meta if k != "stage")
+        assert all(m[k] == sources[0][k] for k in ("threshold", "spp", "denoise", "auto_tile"))
+        assert m["count"] == m["spp"] and m["device"] == "metal" and not m["offset"]
+        img = bpy.data.images.load(str(dest / (m["stage"] + ".exr")), check_existing=False)
+        assert tuple(img.size) == (w, h)
+        img.pixels.foreach_get(values)
+        bpy.data.images.remove(img)
+        assert np.isfinite(values).all()
+        means.append(float(values.reshape(-1, 4)[:, :3].mean(dtype=np.float64)))
+        sums[j % 2] += values
+    assert min(means) > 0 and abs(np.asarray(means) / np.median(means) - 1).max() < .01
+    assert not np.array_equal(*sums)
+    sums /= len(sources) // 2
+    img = bpy.data.images.new("split-mean", w, h, alpha=True, float_buffer=True)
+    for suffix, raw in (("A", sums[0]), ("B", sums[1]), ("", sums.mean(axis=0))):
+        img.pixels.foreach_set(raw.astype(np.float32))
+        img.save_render(png(dest / (stage + suffix + ".png")), scene=scene)
+    meta.update(means=means, sources=[m["stage"] for m in sources], seeds=[m["seed"] for m in sources],
+                spp=sum(m["spp"] for m in sources), sum_render_ms=sum(m["ms"] for m in sources),
+                threshold=sources[0]["threshold"], denoise=sources[0]["denoise"])
 elif stage == "combine":
     paths = [Path(x) for x in arg.split(",")]
     n = len(paths)
@@ -136,7 +165,22 @@ else:
         c.use_auto_tile = True
         c.tile_size = int(tile)
         meta["auto_tile"] = c.tile_size
-    if stage.startswith(("edge", "prob")):
+    if stage.startswith("film"):
+        assert "r7" in dest.parts and "product6" in dest.parts and meta["auto_tile"] == 768
+        samples, seed, adaptive = map(int, arg.split("_"))
+        assert 0 < samples <= 2048 and seed > 0 and adaptive in (0, 1)
+        assert name in ("ring", "whisky") and not (adaptive and name != "ring")
+        tiers[stage] = c.samples = samples
+        c.seed = seed
+        if adaptive:
+            c.use_adaptive_sampling = True
+            c.adaptive_threshold = 0.010
+            c.adaptive_min_samples = 0
+            c.use_denoising = True
+            c.denoiser = "OPENIMAGEDENOISE"
+            if hasattr(c, "denoising_use_gpu"):
+                c.denoising_use_gpu = True
+    elif stage.startswith(("edge", "prob")):
         assert w == 1920 and name == "water"
         c.seed = int(stage[4:])
         r.use_border = r.use_crop_to_border = True
@@ -187,14 +231,14 @@ else:
     ms = (time.perf_counter() - start) * 1000
     if "FINISHED" not in result or c.samples != tiers.get(stage, 8192):
         raise RuntimeError("incomplete Cycles reference")
-    if not c.use_adaptive_sampling and ms < (1500 if stage.startswith(("part", "band", "prob")) else 3000):
+    if not c.use_adaptive_sampling and ms < (1500 if stage.startswith(("part", "band", "prob", "film")) else 3000):
         raise RuntimeError("Unexpectedly short reference")
     img = bpy.data.images["Render Result"]
-    if stage.startswith(("part", "edge", "prob")):
+    if stage.startswith(("part", "edge", "prob", "film")):
         r.image_settings.file_format = "OPEN_EXR"
         r.image_settings.color_depth = "32"
         img.save_render(str(dest / (stage + ".exr")), scene=scene)
-    if not stage.startswith("part"):
+    if not stage.startswith(("part", "film")):
         img.save_render(png(dest / (stage + ".png")), scene=scene)
     meta.update(
         device="metal",

@@ -21,7 +21,7 @@ TOL = 1.0
 def trials(path):
     for j in sorted(path.glob("*/results.json")):
         tag = j.parent.name
-        if "-r5port-" not in tag and "-r6" not in tag:
+        if "-r5port-" not in tag and "-r6" not in tag and "-r7" not in tag:
             continue
         (r,) = json.loads(j.read_text())
         p = Path(r["png"])

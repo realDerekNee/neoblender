@@ -93,7 +93,10 @@ def cy(name, w, stage, arg="0"):
     ):
         raise RuntimeError(log)
     (rec,) = [json.loads(s[7:]) for s in lines if s.startswith("RECORD ")]
-    if not stage.startswith("part"):
+    if stage.startswith("film"):
+        if (dest / (stage + ".exr")).stat().st_size < w * w // 2:
+            raise ValueError("Missing or truncated linear reference")
+    elif not stage.startswith("part"):
         img = Image.open(dest / (("ref" if stage == "combine" else stage) + ".png"))
         height = w * 9 // 16
         if stage.startswith(("edge","prob")):
@@ -250,6 +253,12 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
             elif f.startswith("dc"):
                 assert mode == "studio" and 64 <= int(f[2:]) < int(grid)
                 opts["NB_CAUSTICS_DIELECTRIC_CAP"] = int(f[2:])
+            elif f == "thin":
+                assert mode == "studio" and "c" in flags
+                opts["NB_CAUSTICS_SPECIALIZE"] = 1
+            elif f == "plane":
+                assert mode == "studio" and den
+                opts["NB_CAUSTICS_RECEIVER"] = 1
             elif f == "cond":
                 assert mode == "studio" and "g" not in flags and "i" not in flags
                 opts["NB_CAUSTICS_CONDITIONAL"] = 1
@@ -313,6 +322,10 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
         raise RuntimeError(f"missing allocation {log}")
     if ("NB_CAUSTICS_RECON" in opts or "NB_CAUSTICS_SPAN" in opts) and "caustic-reconstruction:" not in diag:
         raise RuntimeError(f"missing photon correction {log}")
+    if "thin" in flags and "caustic-specialized:" not in diag:
+        raise RuntimeError(f"missing material specialization {log}")
+    if "plane" in flags and "caustic-receiver:" not in diag:
+        raise RuntimeError(f"missing receiver {log}")
     if "cond" in flags and "caustic-conditional:" not in diag:
         raise RuntimeError(f"missing conditional survival {log}")
     if "NB_CAUSTICS_PROGRESSIVE" in opts and "caustic-progressive:" not in diag:

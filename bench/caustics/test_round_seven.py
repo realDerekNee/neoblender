@@ -1,0 +1,69 @@
+"""CPU-only R7 checks. Never render or join the real GPU queue."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+import json
+import unittest
+
+from PIL import Image
+
+from glass_seven import check_split, plan, plans, seeds
+from round_seven import interval
+
+
+class TestR7(unittest.TestCase):
+    def test_plan_not_selected_on_observed_difference(self):
+        self.assertNotIn(42,seeds)
+        self.assertEqual(12,len(set(seeds)))
+        self.assertRaises(ValueError,interval,[.1]*11,-.034)
+        self.assertRaises(ValueError,interval,[.1]*11+[float("nan")],-.034)
+        narrow = interval([-.001,.001]*6,-.034)
+        self.assertEqual((narrow["mean_ok"],narrow["single_ok"]),(1,0))
+        deficit = interval([-.08,-.03]*6,-.034)
+        self.assertEqual((deficit["mean_ok"],deficit["single_ok"]),(0,1))
+        tied = interval([-.05,.05]*6,-.034)
+        self.assertEqual((tied["mean_ok"],tied["single_ok"]),(1,1))
+
+    def test_balanced_disjoint_groups(self):
+        seen = {42,117}
+        for k in plans:
+            rows = plan(k)
+            self.assertGreaterEqual(len(rows),4)
+            self.assertEqual(len(rows)%2,0)
+            self.assertEqual(sum(r[1] for r in rows[::2]),sum(r[1] for r in rows[1::2]))
+            self.assertEqual(sum(r[1] for r in rows),4608 if k in ("fixed","ring") else 8192)
+            for _, n, seed, denoise in rows:
+                self.assertLessEqual(n,2048)
+                self.assertNotIn(seed,seen)
+                self.assertEqual(denoise,k=="ring")
+                seen.add(seed)
+
+    def test_no_admission_without_receipts_or_over_40db(self):
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            key = "small"
+            rows = plan(key)
+            meta = dict(scene="whisky",w=640,h=360,version="test",look="None",exposure=0,threshold=0,denoise=False,
+                        seed=0,device="metal",auto_tile=768,offset=0,glossy=0,clamp=0,glossy_bounces=8,
+                        max_bounces=12,diffuse_bounces=4,transmission_bounces=12,ms=2,persistent_warmup=False)
+            join = dict(meta,stage="joinsmall",sources=[r[0] for r in rows],seeds=[r[2] for r in rows],
+                        sum_render_ms=8,spp=8192)
+            receipt = folder/"joinsmall.json"
+            receipt.write_text(json.dumps(join))
+            for suffix,c in [("A",100),("B",101),("",100)]:
+                Image.new("RGB",(640,360),(c,c,c)).save(folder/("joinsmall"+suffix+".png"))
+            self.assertRaises(FileNotFoundError,check_split,folder,key)
+            for name,n,seed,_ in rows:
+                (folder/(name+".json")).write_text(json.dumps(dict(meta,stage=name,seed=seed,count=n,spp=n)))
+            self.assertTrue(check_split(folder,key)["passed"])
+            with patch("glass_seven.db",return_value=40.):
+                self.assertFalse(check_split(folder,key)["passed"])
+            Image.new("RGB",(640,360),(131,131,131)).save(folder/"joinsmallB.png")
+            self.assertFalse(check_split(folder,key)["passed"])
+            join["seeds"][0]=join["seeds"][1]
+            receipt.write_text(json.dumps(join))
+            self.assertRaises(AssertionError,check_split,folder,key)
+
+
+if __name__ == "__main__":
+    unittest.main()

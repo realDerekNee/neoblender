@@ -5681,6 +5681,17 @@ fn finish_hdr(
                     && on == "metal"
                     && neoblender_ir::envvar::var("CAUSTICS_FUSED").as_deref() == Ok("1")
                 {
+                    let mut v = v;
+                    if neoblender_ir::envvar::var("CAUSTICS_RECEIVER").as_deref() == Ok("1")
+                        && neoblender_ir::envvar::var("CAUSTICS_TRANSPORT").as_deref() == Ok("studio")
+                    {
+                        let start = std::time::Instant::now();
+                        if let Err(e) = crate::metal_pt::smooth_plane(w, h, &mut v, &albedo, &normal) {
+                            eprintln!("nb: {e}, preserving original OIDN output");
+                        } else {
+                            eprintln!("caustic-receiver: {:.2} ms", start.elapsed().as_secs_f64() * 1e3);
+                        }
+                    }
                     match neoblender_ir::envvar::var("CAUSTICS_LOCAL_GAIN").as_deref() {
                         Ok("1" | "2") => {
                             let radius = if neoblender_ir::envvar::var("CAUSTICS_LOCAL_GAIN").as_deref() == Ok("1") {
