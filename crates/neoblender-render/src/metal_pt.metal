@@ -3132,7 +3132,8 @@ kernel void ideal_guides(constant Params &P [[buffer(0)]],
                          device const TriV *triv [[buffer(13)]],
                          device const uint *partners [[buffer(14)]],
                          constant LightG *lights [[buffer(15)]],
-                         uint2 gid [[thread_position_in_grid]]) {
+                         uint2 local_px [[thread_position_in_grid]]) {
+    uint2 gid = local_px + uint2(P.pad_g0, P.group_count);
     if (gid.x >= P.width || gid.y >= P.height) return;
     Ctx c;
     c.P = &P; c.tris = tris; c.triv = triv; c.mats = mats; c.objinv = objinv;
@@ -3204,7 +3205,8 @@ kernel void mark_ideal_guides(constant Params &P [[buffer(0)]],
                               primitive_acceleration_structure taccel [[buffer(5)]],
                               device uint *queue [[buffer(6)]],
                               device atomic_uint *count [[buffer(7)]],
-                              uint2 gid [[thread_position_in_grid]]) {
+                              uint2 local_px [[thread_position_in_grid]]) {
+    uint2 gid = local_px + uint2(P.pad_g0, P.group_count);
     bool active = false;
     uint idx = 0u;
     if (gid.x < P.width && gid.y < P.height) {

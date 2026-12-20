@@ -1710,13 +1710,64 @@ fn init() -> Result<Gpu, String> {
     })
 }
 
+// Worst case, every pixel wants all eight specular samples. Bound both
+// marking and tracing, independently of alpha coverage and of film width.
+const GUIDE_PIXELS: u32 = 32_768;
+
+#[derive(Clone, Copy, Debug)]
+struct GuideTile {
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+}
+
+fn guide_tiles(width: u32, height: u32) -> impl Iterator<Item = GuideTile> {
+    let tw = width.clamp(1, GUIDE_PIXELS);
+    let th = GUIDE_PIXELS / tw;
+    (0..height).step_by(th as usize).flat_map(move |y| {
+        (0..width).step_by(tw as usize).map(move |x| GuideTile {
+            x,
+            y,
+            w: tw.min(width - x),
+            h: th.min(height - y),
+        })
+    })
+}
+
+#[test]
+fn guide_tiles_partition_windows_with_a_fixed_ray_cap() {
+    for (w, h) in [
+        (0, 0),
+        (1, 1),
+        (1, 65539),
+        (341, 199),
+        (1280, 720),
+        (3840, 2160),
+        (32769, 3),
+        (8191, 17),
+    ] {
+        let mut seen = vec![false; w as usize * h as usize];
+        for t in guide_tiles(w, h) {
+            assert!(t.w * t.h > 0 && t.w * t.h * 8 <= 262_144 && t.x + t.w <= w && t.y + t.h <= h);
+            for y in t.y..t.y + t.h {
+                for x in t.x..t.x + t.w {
+                    assert!(!std::mem::replace(&mut seen[(y * w + x) as usize], true));
+                }
+            }
+        }
+        assert!(seen.into_iter().all(|x| x));
+    }
+    assert_eq!(guide_tiles(1280, 720).count(), 29);
+}
+
 /// Enqueue the auxiliary pass behind radiance accumulation on the same queue.
 /// The pass updates only guide RGB; alpha (sample count) and depth remain unchanged.
 #[allow(clippy::too_many_arguments)]
 fn enqueue_ideal_guides(
     g: &Gpu,
     mut params: Params,
-    _spp: u32,
+    tile: GuideTile,
     has_transparent: bool,
     has_transmission: bool,
     anim_temporal: bool,
@@ -1734,6 +1785,9 @@ fn enqueue_ideal_guides(
     acc_a: &Buffer,
     acc_n: &Buffer,
 ) -> Result<Retained<ProtocolObject<dyn MTLCommandBuffer>>, String> {
+    // These slots are unused by the auxiliary kernels. Film dimensions
+    // and window offsets must stay unchanged for lens and sample positions.
+    params.pad_g = [tile.x, tile.y];
     params.guide_mode = guide_mode();
     params.sample_count = match params.guide_mode {
         2 => 2,
@@ -1778,6 +1832,12 @@ fn enqueue_ideal_guides(
         .as_ref()
         .map_err(|e| e.clone())?;
     let cb = g.queue.commandBuffer().ok_or("guide command buffer")?;
+    if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+        cb.setLabel(Some(&NSString::from_str(&format!(
+            "ideal guide {}+{} {}x{}",
+            tile.x, tile.y, tile.w, tile.h
+        ))));
+    }
     let enc = cb.computeCommandEncoder().ok_or("guide encoder")?;
     for a in [as_opaque, as_transp] {
         enc.useResource_usage(ProtocolObject::from_ref(a), MTLResourceUsage::Read);
@@ -1785,7 +1845,7 @@ fn enqueue_ideal_guides(
     for vb in vbufs {
         enc.useResource_usage(ProtocolObject::from_ref(&**vb), MTLResourceUsage::Read);
     }
-    let compact_buffers = if compact {
+    if compact {
         let mark = g.mark_guide_psos[has_transparent as usize]
             .get_or_init(|| g.make_spec_pso("mark_ideal_guides", has_transparent, false, true))
             .as_ref()
@@ -1795,7 +1855,7 @@ fn enqueue_ideal_guides(
             .get_or_init(|| g.make_plain_pso("prep_ideal_guides"))
             .as_ref()
             .map_err(|e| e.clone())?;
-        let npx = params.width as usize * params.height as usize;
+        let npx = tile.w as usize * tile.h as usize;
         let (q, ctrl) = {
             let mut gp = g.guide_pool.lock().map_err(|_| "guide pool lock")?;
             if gp.as_ref().map_or(true, |p| p.0 < npx) {
@@ -1840,8 +1900,8 @@ fn enqueue_ideal_guides(
         }
         enc2.dispatchThreads_threadsPerThreadgroup(
             MTLSize {
-                width: params.width as usize,
-                height: params.height as usize,
+                width: tile.w as usize,
+                height: tile.h as usize,
                 depth: 1,
             },
             MTLSize {
@@ -1903,9 +1963,7 @@ fn enqueue_ideal_guides(
         enc2.endEncoding();
         cb.commit();
         return Ok(cb);
-    } else {
-        None
-    };
+    }
     enc.setComputePipelineState(pso);
     unsafe {
         enc.setBytes_length_atIndex(
@@ -1927,38 +1985,18 @@ fn enqueue_ideal_guides(
         enc.setBuffer_offset_atIndex(Some(partners), 0, 14);
         enc.setBuffer_offset_atIndex(Some(lights), 0, 15);
     }
-    if let Some((q, ctrl)) = &compact_buffers {
-        unsafe {
-            enc.setBuffer_offset_atIndex(Some(q), 0, 13);
-            enc.setBuffer_offset_atIndex(Some(ctrl), 0, 14);
-            enc.setBytes_length_atIndex(NonNull::new(&lanes as *const u32 as *mut c_void).unwrap(), 4, 15);
-            enc.setBuffer_offset_atIndex(Some(triv), 0, 16);
-            enc.setBuffer_offset_atIndex(Some(partners), 0, 17);
-            enc.setBuffer_offset_atIndex(Some(lights), 0, 18);
-            enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
-                ctrl,
-                4,
-                MTLSize {
-                    width: 128,
-                    height: 1,
-                    depth: 1,
-                },
-            );
-        }
-    } else {
-        enc.dispatchThreads_threadsPerThreadgroup(
-            MTLSize {
-                width: params.width as usize,
-                height: params.height as usize,
-                depth: 1,
-            },
-            MTLSize {
-                width: 8,
-                height: 8,
-                depth: 1,
-            },
-        );
-    }
+    enc.dispatchThreads_threadsPerThreadgroup(
+        MTLSize {
+            width: tile.w as usize,
+            height: tile.h as usize,
+            depth: 1,
+        },
+        MTLSize {
+            width: 8,
+            height: 8,
+            depth: 1,
+        },
+    );
     enc.endEncoding();
     cb.commit();
     Ok(cb)
@@ -3706,28 +3744,32 @@ fn render_attempt(
         return Ok(None);
     }
     let has_guides = !textured && needs_ideal_guides(&mats) && guide_mode() != 1;
+    let mut guide_commands = 0;
     if has_guides {
-        passes.submitted(enqueue_ideal_guides(
-            g,
-            params,
-            spp,
-            has_transparent,
-            has_transmission,
-            false,
-            b_tris,
-            b_triv,
-            b_partners,
-            b_lights,
-            b_mats,
-            b_objinv,
-            &b_env,
-            b_p2t,
-            as_opaque,
-            as_transp,
-            vbufs,
-            &acc_a,
-            &acc_n,
-        )?)?;
+        for tile in guide_tiles(params.width, params.height) {
+            guide_commands += 1;
+            passes.submitted(enqueue_ideal_guides(
+                g,
+                params,
+                tile,
+                has_transparent,
+                has_transmission,
+                false,
+                b_tris,
+                b_triv,
+                b_partners,
+                b_lights,
+                b_mats,
+                b_objinv,
+                &b_env,
+                b_p2t,
+                as_opaque,
+                as_transp,
+                vbufs,
+                &acc_a,
+                &acc_n,
+            )?)?;
+        }
     }
     let inv = if adaptive_threshold > 0.0 {
         0.0
@@ -3764,10 +3806,15 @@ fn render_attempt(
             .as_ref()
             .map_or(0.0, |cb| gpu_elapsed(std::slice::from_ref(cb), 0.0));
         let gpu_ms = gpu_elapsed(cbs, as_end);
-        if has_guides && cbs.len() >= 2 {
-            let (guide, trace) = cbs.split_last().unwrap();
+        if guide_commands != 0 {
+            let (trace, guides) = cbs.split_at(cbs.len() - guide_commands);
             let prior = trace.last().map_or(as_end, |cb| cb.GPUEndTime());
-            let guide_ms = gpu_elapsed(std::slice::from_ref(guide), prior);
+            let guide_ms = gpu_elapsed(guides, prior);
+            let slowest = guides
+                .iter()
+                .map(|cb| 1000.0 * (cb.GPUEndTime() - cb.GPUStartTime()))
+                .fold(0.0, f64::max);
+            eprintln!("nb: guide commands={guide_commands} pixel_cap={GUIDE_PIXELS} max_ms={slowest:.4}");
             eprintln!("hb: gpu guide    {guide_ms:7.2} ms (auxiliary, included in kernel total)");
         }
         eprintln!("hb: gpu AS build {as_ms:7.2} ms");
@@ -5939,27 +5986,29 @@ impl GpuAnimSession {
             && sample_count == total_spp
             && denoise
         {
-            cbs.push(enqueue_ideal_guides(
-                g,
-                params,
-                total_spp,
-                self.has_transparent,
-                self.has_transmission,
-                need_temporal_aovs,
-                &self.b_tris,
-                &self.b_triv,
-                &self.b_partners,
-                &self.b_lights,
-                &self.b_mats,
-                &self.b_objinv,
-                &self.b_env,
-                &self.b_p2t,
-                as_opaque,
-                as_transp,
-                &self.vbufs,
-                &acc_a,
-                &acc_n,
-            )?);
+            for tile in guide_tiles(params.width, params.height) {
+                cbs.push(enqueue_ideal_guides(
+                    g,
+                    params,
+                    tile,
+                    self.has_transparent,
+                    self.has_transmission,
+                    need_temporal_aovs,
+                    &self.b_tris,
+                    &self.b_triv,
+                    &self.b_partners,
+                    &self.b_lights,
+                    &self.b_mats,
+                    &self.b_objinv,
+                    &self.b_env,
+                    &self.b_p2t,
+                    as_opaque,
+                    as_transp,
+                    &self.vbufs,
+                    &acc_a,
+                    &acc_n,
+                )?);
+            }
         }
         let inv = if anim_adaptive > 0. || history_on {
             0.
