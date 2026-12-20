@@ -27,7 +27,7 @@ def evaluate(folder, binary):
     return scores
 
 
-def main(root, source, probes, controls, original, ports):
+def main(root, source, probes, controls, original, ports, more=()):
     work = []
     for label in ("noise", "retest", "regression", "extra"):
         path = root/"pilot"/label
@@ -48,6 +48,10 @@ def main(root, source, probes, controls, original, ports):
             if not path.exists():
                 import_pair(source/name/"shard-000000", path)
             work.append((path, [probes[-1]], False))
+    for path in more:
+        if not (path/"split"/"scores.json").is_file():
+            raise ValueError(f"unfinished baseline {path}")
+        work.append((path, [probes[-1]], False))
     if ports:
         table = read(portcheck.MANIFEST)
         packs = portcheck.stage(list(table), table, root/"port-pairs", False)
@@ -76,5 +80,6 @@ if __name__ == "__main__":
     p.add_argument("--hold", action="store_true")
     p.add_argument("--ports", action="store_true")
     p.add_argument("--probes", nargs="+", required=True)
+    p.add_argument("--more", type=Path, nargs="+", default=[], help="additional scored shards to replay on the last probe")
     args = p.parse_args()
-    main(args.root, args.source, args.probes, args.common, args.hold, args.ports)
+    main(args.root, args.source, args.probes, args.common, args.hold, args.ports, args.more)

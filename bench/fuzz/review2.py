@@ -11,6 +11,7 @@ from paired import HERE, accept, collect, digest
 from cohort import followup, group, REDUCED
 from fixtures_fuzz import check_regressions
 from fuzz_figures import CAPTIONS, sheet
+import closeup
 import interfaces
 import portcheck
 from reduce import choose, enumerate_cases
@@ -18,7 +19,7 @@ from repeat import read
 import summarize
 from verify import verify_digest
 
-PROBES = ("split", "layers", "recovered", "balanced")
+PROBES = ("split", "layers", "recovered", "balanced", "shortgap")
 
 
 def write(path, rows):
@@ -61,8 +62,9 @@ def checked(folder, probes, versions):
 
 
 def details(label, rows):
-    for k in rows["split"]:
-        out = dict(dataset=label, case=k, node=rows["split"][k]["node"])
+    first = next(iter(rows.values()))
+    for k in first:
+        out = dict(dataset=label, case=k, node=first[k]["node"])
         for b, scores in rows.items():
             r = scores[k]
             out[b+"_status"] = group(r)
@@ -100,19 +102,19 @@ def controls(base, out, versions):
             for node in sorted({d[k]["node"] for k in groups["hard"]}):
                 groups["hard/"+node] = [k for k in groups["hard"] if d[k]["node"] == node]
         if label == "regression":
-            check_regressions(data["balanced"], CAPTIONS)
+            check_regressions(data["shortgap"], CAPTIONS)
         if label == "noise":
             required = ["glass_front", "glass_back", "alloy", "alloy_white"]
-            check_regressions({k:data["balanced"][k] for k in required}, required)
+            check_regressions({k:data["shortgap"][k] for k in required}, required)
         for name, subset in groups.items():
             for b, scores in data.items():
                 result.append(dict(dataset=name, version=b, **matched(scores, subset)))
     write(out/"controls.csv", result)
     write(out/"cases.csv", rows)
     (out/"versions.json").write_text(json.dumps(versions, indent=1))
-    common = base/"common-balanced"
+    common = base/"common-shortgap"
     rec = read(common/"manifest.json")[0]
-    if rec["revision"] != versions["balanced"]["commit"]:
+    if rec["revision"] != versions["shortgap"]["commit"]:
         raise ValueError("wrong revision for common controls")
     dest = out/"common"
     shutil.copytree(common, dest, dirs_exist_ok=True)
@@ -120,8 +122,13 @@ def controls(base, out, versions):
 
 
 def diagnostics(base, out, versions):
+    path = base/"closeup"
+    if read(path/"recipes.json") != closeup.population(base):
+        raise ValueError("changed physical scale inputs")
+    data = checked(path, ["balanced", "shortgap"], versions)
+    write(out/"closeup.csv", list(details("closeup", data)))
     path = base/"followup"
-    data = checked(path, ["split", "balanced"], versions)
+    data = checked(path, ["split", "shortgap"], versions)
     chosen, population = followup(base/"previous")
     if chosen != read(path/"recipes.json") or population != read(path/"population.json"):
         raise ValueError("changed follow-up")
@@ -138,7 +145,7 @@ def diagnostics(base, out, versions):
     write(out/"diagnostics.csv", summary)
     write(out/"followup.csv", list(details("followup", data)))
     path = base/"reduced"
-    data = checked(path, ["split", "balanced"], versions)
+    data = checked(path, ["split", "shortgap"], versions)
     sources = read(base/"pilot"/"retest"/"recipes.json")
     jobs, groups = enumerate_cases({k:sources[k] for k in REDUCED}, 9)
     if jobs != read(path/"recipes.json") or json.loads(json.dumps(groups)) != read(path/"groups.json"):
@@ -152,7 +159,7 @@ def diagnostics(base, out, versions):
 
 def campaign(base, out, name, n):
     args = argparse.Namespace(random=base/name, sss=None, expect=n, out=out/name,
-                              before="split", after="balanced", quick=False, relocated=True)
+                              before="split", after="shortgap", quick=False, relocated=True)
     summarize.main(args)
     return read(out/name/"revisions.json")
 

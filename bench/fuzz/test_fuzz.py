@@ -89,6 +89,20 @@ class GeneratorTests(unittest.TestCase):
         self.assertEqual(group(dict(row, invalid="black", neo=0., cycles=0.)), "black-both")
         self.assertEqual(group(dict(row, invalid="black", neo=1., cycles=0.)), "black-one")
 
+    def test_confirm_losses_and_strong_on_either_side(self):
+        from retest2 import selection
+        ok = dict(passed=True, spatial_passed=True)
+        strong = dict(passed=False, spatial_passed=False, nrmse_pct=23., delta_pct=-3.,
+                      neo_half_error_pct=.5, cycles_half_error_pct=1.)
+        uncertain = dict(strong, cycles_half_error_pct=18.)
+        self.assertEqual(selection(ok, uncertain), "lost")
+        self.assertEqual(selection(ok, strong), "lost")
+        self.assertEqual(selection(strong, ok), "strong")
+        self.assertEqual(selection(uncertain, strong), "strong")
+        self.assertIsNone(selection(uncertain, uncertain))
+        self.assertEqual(selection(ok, dict(strong, invalid="black", neo=0., cycles=1.)), "one-black")
+        self.assertIsNone(selection(uncertain, dict(strong, invalid="black", neo=0., cycles=0.)))
+
     def test_closeup_conserves_scene_dimensions(self):
         from closeup import units
         raw = next(v for v in (generate(i) for i in range(512))

@@ -1,4 +1,4 @@
-"""Confirm strong residuals and every lost pass on the new random population."""
+"""Confirm strong residuals and every lost pass in both random populations."""
 import argparse
 from collections import Counter
 import json
@@ -21,33 +21,43 @@ def selection(a, b):
     return None
 
 
-def subset(base, count):
-    cases, labels, indices = {}, {}, set()
-    for path in sorted((base/"open").glob("shard-*")):
+def draws(base, dataset, count, seed):
+    indices = set()
+    for path in sorted((base/dataset).glob("shard-*")):
         data = read(path/"recipes.json")
-        a, b = (read(path/k/"scores.json") for k in ("split", "balanced"))
+        a, b = (read(path/k/"scores.json") for k in ("split", "shortgap"))
         if data.keys() != a.keys() or data.keys() != b.keys():
             raise ValueError("incomplete screen")
         for name, recipe in data.items():
             i = recipe["index"]
-            if (name != f"r{i}" or i in indices or recipe["family"] != "studio"
-                    or recipe["campaign"] != 20261220 or recipe["spp"] != 64):
+            if (name != f"r{i}" or i in indices or (dataset == "open" and recipe["family"] != "studio")
+                    or recipe["campaign"] != seed or recipe["spp"] != 64):
                 raise ValueError("unexpected input")
             indices.add(i)
-            reason = selection(a[name], b[name])
-            if reason:
-                labels[name] = reason
-                cases[name] = dict(recipe, spp=1024)
+            if recipe["family"] == "studio":
+                yield name, recipe, a[name], b[name]
     if indices != set(range(count)):
         raise ValueError("missing indices")
+
+
+def subset(base, count):
+    cases, labels = {}, {}
+    for label, size, seed in (("previous", 10000, 61743), ("open", count, 20261220)):
+        for name, recipe, a, b in draws(base, label, size, seed):
+            reason = selection(a, b)
+            if reason:
+                key = f"{label}_{name}"
+                labels[key] = dict(dataset=label, reason=reason, index=recipe["index"],
+                                   before64=group(a), after64=group(b))
+                cases[key] = dict(recipe, spp=1024)
     return cases, labels
 
 
 def main(base, report, count, check):
     cases, labels = subset(base, count)
-    print("selected", Counter(labels.values()))
+    print("selected", Counter((v["dataset"], v["reason"]) for v in labels.values()))
     path = base/"confirmed"
-    probes = ["split", "balanced"]
+    probes = ["split", "shortgap"]
     if not check:
         prepare(path, cases)
         (path/"labels.json").write_text(json.dumps(labels))
@@ -56,7 +66,8 @@ def main(base, report, count, check):
         raise ValueError("different retest inputs")
     data = {}
     for b in probes:
-        if read(path/b/"source.json") != read(base/"open"/"shard-000000"/b/"source.json"):
+        if any(read(path/b/"source.json") != read(base/group_name/"shard-000000"/b/"source.json")
+               for group_name in ("open", "previous")):
             raise ValueError("different probe")
         rows = collect(path, cases, b, save=not check, relocated=check)
         if check and rows != read(path/b/"scores.json"):
@@ -64,9 +75,9 @@ def main(base, report, count, check):
         data[b] = rows
         print(b, matched(rows, rows))
     report.mkdir(parents=True, exist_ok=True)
-    write(report/"confirmed.csv", [dict(row, reason=labels[row["case"]])
-                                   for row in details("new", data)])
-    print("confirmed status", Counter((labels[k], group(data["split"][k]), group(data["balanced"][k]))
+    write(report/"confirmed.csv", [dict(row, **labels[row["case"]])
+                                   for row in details("confirmed", data)])
+    print("confirmed status", Counter((labels[k]["dataset"], labels[k]["reason"], group(data["split"][k]), group(data["shortgap"][k]))
                                       for k in cases))
 
 

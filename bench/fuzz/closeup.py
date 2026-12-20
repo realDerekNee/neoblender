@@ -83,7 +83,7 @@ def main(root, probes, check):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("root", type=Path)
-    p.add_argument("--probes", nargs="+", default=["balanced"])
+    p.add_argument("--probes", nargs="+", default=["balanced", "shortgap"])
     p.add_argument("--check", action="store_true")
     args = p.parse_args()
     main(args.root, args.probes, args.check)

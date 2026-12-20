@@ -4,7 +4,7 @@
 
 ## 检出与构建
 
-首轮最终渲染器为 `5c33995`，对应探针 `split`。第二轮对照的冻结版本是 `a3143ca`，对应 `balanced`。两个中间版本用于分离清漆、粗玻璃、理想镜面和金属的影响。以下命令串行使用当前工作树下的临时构建目录，依赖来自本地 Cargo 缓存。
+首轮最终渲染器为 `5c33995`，对应探针 `split`。第二轮冻结版本是 `b4cc224`，对应 `shortgap`。三个中间版本用于分离材质和自相交的影响。以下命令串行使用当前工作树下的临时构建目录，依赖来自本地 Cargo 缓存。
 
 ```sh
 export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
@@ -18,14 +18,15 @@ python3 bench/fuzz/probe.py split 5c33995 --sss
 python3 bench/fuzz/probe.py layers 993a724 --sss
 python3 bench/fuzz/probe.py recovered f148b1a --sss
 python3 bench/fuzz/probe.py balanced a3143ca --sss
+python3 bench/fuzz/probe.py shortgap b4cc224 --sss
 ```
 
 ## 最小回归集
 
-[19 个固定配方](regressions.json) 含首轮原图、清漆独立界面、理想玻璃、方向性金属与自动缩减后已修复的案例。最后一个探针必须逐项同时通过能量和空间门槛。未修复的最小场景保留在 [全部七个缩减结果](minimal.json)，其中不满足回归门槛的例子仍计入总报告。
+[固定回归配方](regressions.json) 含首轮原图、清漆独立界面、理想玻璃、方向性金属、短反弹的米与毫米对照，以及自动缩减后已修复的案例。最后一个探针必须逐项同时通过能量和空间门槛。未修复的最小场景保留在 [全部七个缩减结果](minimal.json)，其中不满足回归门槛的例子仍计入总报告。
 
 ```sh
-python3 bench/fuzz/regress2.py .audit/new-regressions --probes split balanced
+python3 bench/fuzz/regress2.py .audit/new-regressions --probes split shortgap
 ```
 
 ## 从零生成新一批
@@ -33,8 +34,8 @@ python3 bench/fuzz/regress2.py .audit/new-regressions --probes split balanced
 本组不依赖首轮归档。场景索引从 0 连续到 11,999。每个候选固定为不受定向模板约束的自由组合，保留随机镜头、单位、几何、材质、光源与世界。按场景种子和索引重建所有输入。两版都用带次表面入口的探针。另选种子 7124803 做 512 个独立场景的高采样验证，与主筛、原验证组和难例复测分开统计。
 
 ```sh
-python3 -u bench/fuzz/paired.py .audit/rnd2/open --seed 20261220 --studio --sss --count 12000 --batch 3000 --width 16 --spp 64 --probes split balanced
-python3 -u bench/fuzz/paired.py .audit/rnd2/independent --seed 7124803 --studio --sss --count 512 --batch 512 --width 16 --spp 1024 --probes split balanced
+python3 -u bench/fuzz/paired.py .audit/rnd2/open --seed 20261220 --studio --sss --count 12000 --batch 3000 --width 16 --spp 64 --probes split shortgap
+python3 -u bench/fuzz/paired.py .audit/rnd2/independent --seed 7124803 --studio --sss --count 512 --batch 512 --width 16 --spp 1024 --probes split shortgap
 python3 bench/fuzz/review2.py .audit/rnd2 .audit/rnd2/review --only open independent
 ```
 
@@ -46,15 +47,17 @@ python3 bench/fuzz/review2.py .audit/rnd2 .audit/rnd2/review --only open indepen
 git bundle verify bench/fuzz/r2/ports.bundle
 git fetch ./bench/fuzz/r2/ports.bundle 'refs/fuzz-ports/r1/*:refs/fuzz-ports/r1/*'
 python3 bench/fuzz/portcheck.py build
-python3 -u bench/fuzz/calibrate.py .audit/rnd2 --source .audit --probes layers recovered balanced --hold --common .audit/r2 --ports
-python3 -u bench/fuzz/cohort.py replay .audit .audit/rnd2/previous balanced --batch 5
-python3 -u bench/fuzz/cohort.py followup .audit .audit/rnd2/followup balanced --reduced .audit/rnd2/reduced
-python3 -u bench/fuzz/closeup.py .audit/rnd2 --probes balanced
+python3 -u bench/fuzz/calibrate.py .audit/rnd2 --source .audit --probes layers recovered balanced shortgap --hold --common .audit/r2 --ports
+python3 -u bench/fuzz/cohort.py replay .audit .audit/rnd2/previous shortgap --batch 5
+python3 -u bench/fuzz/cohort.py followup .audit .audit/rnd2/followup shortgap --reduced .audit/rnd2/reduced
+python3 -u bench/fuzz/closeup.py .audit/rnd2 --probes balanced shortgap
+python3 -u bench/fuzz/retest2.py .audit/rnd2 .audit/rnd2/review
 ```
 
 - 复用前重新展开原配方，逐项比对旧计划、种子、HDRI 文件名和字节。允许改变绝对目录。导入旧浮点图时优先用只读用途的硬链接，原图不改写。Neo 重新渲染，旧版与新版均用相同 Cycles 参考。
 - 对原可比自由组合中待复采的 2,874 个场景，按名称排序后用随机种子 1907 无放回抽取 384 个，双端均升到每种子 1,024 样本。另给同一群体的全部 92 个双端黑图制作仅关闭世界雾的对照。两项都不替换主统计的原始行。
 - 7 个代表问题的删减只用旧版的失败签名来选场景。每个配方最多 9 个可删特征，在规定操作下穷举，图幅固定 16 × 16，每种子 1,024 样本。判定条件见 [缩减说明](../README.md)。组合两个方向的半差仅用于诊断，绝不放宽验收门槛。
+- 完成两批主筛再运行 `retest2.py`。从两批自由组合中提取任一端单边黑图、旧版通过而新版失败或任一版有强偏差的场景。保留原始索引，前缀区分场景种子，按每种子 1,024 样本重渲染 Cycles 和两个 Neo 版本。复测不会覆盖原始通过率。
 - `closeup.py` 在等价物理尺度下改变表示单位，并复查单种子亮点、狭窄高光和粗玻璃。复查图像不混入原始分母。
 
 ## 只读复算
@@ -63,8 +66,9 @@ python3 -u bench/fuzz/closeup.py .audit/rnd2 --probes balanced
 
 ```sh
 python3 bench/fuzz/review2.py .audit/unpacked-r2 .audit/review-r2
-python3 bench/fuzz/closeup.py .audit/unpacked-r2 --check --probes balanced
+python3 bench/fuzz/closeup.py .audit/unpacked-r2 --check --probes balanced shortgap
 python3 bench/fuzz/regress2.py .audit/unpacked-r2 --replay
+python3 bench/fuzz/retest2.py .audit/unpacked-r2 .audit/review-r2 --check
 python3 bench/fuzz/breakdown.py .audit/review-r2
 python3 bench/fuzz/figures2.py .audit/unpacked-r2 .audit/review-r2
 python3 bench/physics/accept.py --score --out .audit/review-r2/common

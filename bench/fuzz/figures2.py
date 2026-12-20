@@ -9,7 +9,7 @@ from repeat import read
 def figures(base, out):
     out.mkdir(parents=True, exist_ok=True)
     def panel(group, name, names, title):
-        sheet(base/group, out/(name+".png"), "split", "balanced", names, title)
+        sheet(base/group, out/(name+".png"), "split", "shortgap", names, title)
     panel("pilot/noise", "glass", {
         "glass_front":"Rough glass|front light",
         "glass_back":"Rough glass|back light",
@@ -41,6 +41,13 @@ def figures(base, out):
                                      "r9708":"Rough metal|regression",
                                      "r1648":"Mirror metal|glass neighbour"},
           "Conductor   /   directional response")
+    sheet(base/"closeup", out/"units.png", "balanced", "shortgap", {
+        "r4604_millimeters":"Large face|short bounce",
+        "r4604_meters":"Same geometry|metre control",
+        "r6148_millimeters":"Short bounce|second scene",
+        "r8887_millimeters":"Short bounce|third scene",
+        "r2982_millimeters":"Short bounce|fourth scene",
+    }, "Source triangle exclusion   /   matched physical scale")
     if (base/"reduced"/"minimal.json").exists():
         names = {r["best"]:k+"   /   "+r["recipe"]["objects"].get("hero", {}).get("node","other")+
                  "|"+str(r["trials"])+" trials" for k, r in read(base/"reduced"/"minimal.json").items()
