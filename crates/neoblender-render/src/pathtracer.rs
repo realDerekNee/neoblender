@@ -221,6 +221,10 @@ const MAX_GLOSSY: u32 = 8;
 fn glossy_limit() -> u32 {
     if reciprocal_bsdf() { MAX_GLOSSY } else { 4 }
 }
+#[cfg(target_os = "macos")]
+pub(crate) fn opaque_product_budget() -> u32 {
+    MAX_DIFFUSE + glossy_limit()
+}
 const MAX_TRANSMISSION: u32 = 12;
 const MAX_TRANSPARENT: u32 = 8;
 const CLAMP_INDIRECT: f32 = 10.0 * 3.0;
