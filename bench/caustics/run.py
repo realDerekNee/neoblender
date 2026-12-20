@@ -154,6 +154,29 @@ def serial_worker():
             worker.release()
 
 
+def cpu_reference(log, args):
+    """One CPU-only reference or join per shared FIFO ticket, never a timed row."""
+    argv = list(map(str, args))
+    if (argv[0] != blender or str(here/"glass_cycles.py") not in argv
+            or not argv[-2].startswith(("filmringcpu","filmcaskcpu","joinring","joinwhisky"))):
+        raise ValueError("Unexpected reference operation")
+    with serial_worker() as worker:
+        # A single CPU film can occupy 200–245 seconds. Do not share
+        # its lease with the previous film, even after a short draw.
+        worker.release()
+        worker.before(argv)
+        try:
+            with quiet.lease() as owner, log.open("w") as stream:
+                print("CPU reference / FIFO PID",os.getpid(),time.strftime("%FT%T"),file=stream,flush=True)
+                env = dict(os.environ, NB_REFERENCE_PARENT=str(os.getpid()))
+                subprocess.run(argv, stdout=stream, stderr=subprocess.STDOUT,
+                               env=env, check=True, timeout=max(1,290-(time.monotonic()-worker.started)))
+                if not quiet.owns(owner):
+                    raise RuntimeError("Reference lost its FIFO lease")
+        finally:
+            worker.release()
+
+
 def guarded(log, args, **env):
     log.parent.mkdir(parents=True, exist_ok=True)
     args = list(map(str, args))

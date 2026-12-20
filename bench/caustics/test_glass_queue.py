@@ -111,6 +111,36 @@ class TestRounds(unittest.TestCase):
             worker.render(["gpu_bench", "15", "0"])
             self.assertNotIn("NB_BENCH_TIMEOUT_S", os.environ)
 
+    def test_cpu_references_use_one_fifo_ticket_each_even_after_failure(self):
+        events = []
+
+        @contextlib.contextmanager
+        def ticket(cmd):
+            events.append("take")
+            try:
+                yield
+            finally:
+                events.append("release")
+
+        def draw(argv, **kwargs):
+            self.assertEqual(kwargs["env"]["NB_REFERENCE_PARENT"], str(os.getpid()))
+            self.assertLessEqual(kwargs["timeout"], 290)
+            events.append("draw")
+            if argv[-2].startswith("filmring"):
+                raise subprocess.TimeoutExpired(argv, 290)
+
+        with TemporaryDirectory(dir=".") as d, patch.object(run,"work",Path(d)), \
+             patch.object(run.quiet,"gpu_lock",side_effect=ticket), \
+             patch.object(run.quiet,"lease",side_effect=lambda: contextlib.nullcontext(1)), \
+             patch.object(run.quiet,"owns",return_value=True), patch.object(subprocess,"run",side_effect=draw):
+            cmd = [run.blender,run.here/"glass_cycles.py","filmcaskcpu001","128_8101046_0x768"]
+            log = Path(d)/"cpu.log"
+            run.cpu_reference(log,cmd)
+            cmd[-2]="filmringcpu"
+            self.assertRaises(subprocess.TimeoutExpired,run.cpu_reference,log,cmd)
+            self.assertEqual(events,["take","draw","release"]*2)
+            self.assertIsNone(run._worker)
+
     def test_a_second_process_cannot_submit_and_exceptions_free_admission(self):
         code = """import sys, fcntl
 with open(sys.argv[1],"a") as f:

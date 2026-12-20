@@ -1,7 +1,6 @@
 """Extend the 8192 reference from its frozen EXRs. Never request a GPU or retime."""
 import json
 import shutil
-import subprocess
 import sys
 import time
 
@@ -24,8 +23,7 @@ def fill(stage, arg):
             "--","whisky",folder,"1920",stage,arg]
     log = folder/(stage+".cpu.log")
     print("CPU-only",time.strftime("%FT%T"),stage,flush=True)
-    with log.open("w") as f:
-        subprocess.run(list(map(str,args)),stdout=f,stderr=subprocess.STDOUT,check=True,timeout=1000)
+    run.cpu_reference(log,args)
     row, = [json.loads(line[7:]) for line in log.read_text().splitlines() if line.startswith("RECORD ")]
     assert row["stage"]==stage and row["scene"]=="whisky"
     if stage.startswith("film"):

@@ -1,6 +1,5 @@
 """Quality-only completion of the fourth ring draw. Never start a GPU device or claim CPU time."""
 import json
-import subprocess
 import time
 
 import run
@@ -24,8 +23,7 @@ def main():
                 "--","ring",dest,"1920",stage,arg]
         log = dest/(stage+".cpu.log")
         print("CPU-only",time.strftime("%FT%T"),stage,flush=True)
-        with log.open("w") as f:
-            subprocess.run(list(map(str,args)),stdout=f,stderr=subprocess.STDOUT,check=True,timeout=1200)
+        run.cpu_reference(log,args)
         output=log.read_text()
         row,=[json.loads(line[7:]) for line in output.splitlines() if line.startswith("RECORD ")]
         if stage=="filmringcpu":

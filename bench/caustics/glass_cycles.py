@@ -1,6 +1,7 @@
 """Blender subprocess. Render native or HD without a sample-count switch, or combine equal linear EXRs."""
 
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -11,6 +12,8 @@ import numpy as np
 name, dest, width, stage, arg = sys.argv[sys.argv.index("--") + 1 :]
 dest = Path(dest)
 dest.mkdir(parents=True, exist_ok=True)
+if stage.startswith(("filmringcpu","filmcaskcpu")) and os.environ.get("NB_REFERENCE_PARENT")!=str(os.getppid()):
+    raise RuntimeError("Use the shared FIFO reference runner")
 w = int(width)
 h = w * 9 // 16
 scene = bpy.context.scene
