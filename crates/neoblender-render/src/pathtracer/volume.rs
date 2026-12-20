@@ -106,7 +106,13 @@ pub(super) fn refine(dst: &mut [V], raw: &[V], b: &FogBox, spp: u32, width: usiz
                     i - width * usize::from(y > 0),
                     i + width * usize::from(y + 1 < height),
                 ];
-                let support = sides.into_iter().map(|j| super::maxc(raw[j])).fold(0., f32::max);
+                // A clamped coordinate on the film edge is this very
+                // sample. It cannot corroborate its own radiance.
+                let support = sides
+                    .into_iter()
+                    .filter(|&j| j != i)
+                    .map(|j| super::maxc(raw[j]))
+                    .fold(0., f32::max);
                 let excess = ((super::maxc(raw[i]) - support) / (peak + 0.003)).clamp(0., 1.);
                 knee *= 1. - 0.7 * excess;
             }
@@ -768,6 +774,24 @@ mod tests {
         }
         assert!(dst[120][0] < 0.6);
         assert_eq!(dst[37], [0.5; 3]);
+    }
+
+    #[test]
+    fn liquid_isolated_outlier_needs_a_distinct_neighbour_at_film_edges() {
+        // One 12x12 tile, identical local statistics. A lone sample on
+        // an edge or corner must get the same bound as an interior one.
+        let response = |i: usize| {
+            let mut dst = vec![[0.5; 3]; 144];
+            let mut raw = dst.clone();
+            raw[i] = [1000.; 3];
+            refine(&mut dst, &raw, &bottle(), 144, 12, &[]);
+            dst[i][0]
+        };
+        let interior = response(65);
+        assert!(interior < 0.6);
+        for i in [0, 5, 11, 60, 71, 132, 137, 143] {
+            assert_eq!(response(i), interior);
+        }
     }
 
     #[test]

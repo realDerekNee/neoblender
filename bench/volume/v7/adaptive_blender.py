@@ -92,11 +92,16 @@ jobs = json.loads(Path(sys.argv[sys.argv.index("--") + 1]).read_text())
 started = time.monotonic()
 peaks = {}
 for j, row in enumerate(jobs):
-    n, i, cap, *_ = row
-    cost = peaks.get((n, cap), (0.015 if n == "phone" else 0.076) * cap + 2.4)
+    n, i, cap, threshold, *_ = row
+    # Admission only, never a substitute for measured render time.
+    rate = 0.076
+    if n == "phone":
+        rate = 0.005 if threshold >= 0.01 else 0.009 if threshold >= 0.005 else 0.015
+    k = n, cap, threshold
+    cost = peaks.get(k, rate * cap + 2.4)
     if j and time.monotonic() - started + 1.12 * cost > 39:
         break
     if j and shutil.disk_usage(".").free < 8.25 * 2**30:
         break
     span = render(row)
-    peaks[n, cap] = max(span, peaks.get((n, cap), 0))
+    peaks[k] = max(span, peaks.get(k, 0))
