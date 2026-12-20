@@ -1,6 +1,7 @@
 """Confirm strong residuals and every lost pass in both random populations."""
 import argparse
 from collections import Counter
+from copy import deepcopy
 import json
 from pathlib import Path
 
@@ -54,7 +55,7 @@ def subset(base, count):
 
 
 def coat_cases(base):
-    """Only the pairs failing with the hero coat on, but passing with it off."""
+    """On-only failures and an independent lost pass with matched ablations."""
     source = base/"pilot/retest"
     recipes = read(source/"recipes.json")
     scores = read(source/"shortgap/scores.json")
@@ -66,20 +67,37 @@ def coat_cases(base):
             n = 65536 if k in read(base/"closeup/recipes.json") else 16384
             for q in (k, k+"_bare"):
                 cases[q] = dict(recipes[q], spp=n)
+    src = read(base/"independent/shard-000000/recipes.json")["r431"]
+    if src["campaign"] != 7124803 or src["objects"]["hero"]["node"] != "coat":
+        raise ValueError("changed independent draw")
+    cases["ind431"] = dict(src, spp=8192)
+    for tag, key, value in (("bare", "clearcoat", 0.), ("opaque", "alpha", 1.), ("rough", "roughness", .24)):
+        v = deepcopy(cases["ind431"])
+        v["objects"]["hero"]["material"][key] = value
+        cases["ind431_"+tag] = v
+    v = deepcopy(cases["ind431"])
+    v["world"] = {k:x for k,x in v["world"].items() if not k.startswith("fog_")}
+    cases["ind431_clear"] = v
     return cases
 
 
-def main(base, report, count, check, coat=False):
+def main(base, report, count, check, coat=False, facet=False):
     cases, labels = subset(base, count)
     print("selected", Counter((v["dataset"], v["reason"]) for v in labels.values()))
     path = base/"confirmed"
     probes = ["split", "shortgap"]
     extra = coat_cases(base) if coat else {}
     tail = base/"coat-tail"
+    if facet:
+        import flux
+        centre = flux.centre_cases()
     if not check:
         prepare(path, cases)
         (path/"labels.json").write_text(json.dumps(labels))
         with render_batch() as batch:
+            if facet:
+                prepare(base/"facet", centre)
+                run(base/"facet", probes, batch=batch)
             run(path, probes, batch=batch)
             if extra:
                 prepare(tail, extra)
@@ -97,6 +115,11 @@ def main(base, report, count, check, coat=False):
         data[b] = rows
         print(b, matched(rows, rows))
     report.mkdir(parents=True, exist_ok=True)
+    if facet:
+        if not check:
+            for b in probes:
+                collect(base/"facet", centre, b)
+        flux.main(base, report, True, centre=True)
     write(report/"confirmed.csv", [dict(row, **labels[row["case"]])
                                    for row in details("confirmed", data)])
     if extra:
@@ -122,5 +145,6 @@ if __name__ == "__main__":
     p.add_argument("--count", type=int, default=12000)
     p.add_argument("--check", action="store_true")
     p.add_argument("--coat", action="store_true", help="also increase the budget for on-only failures")
+    p.add_argument("--facet", action="store_true", help="also measure one-facet transmission in this lease")
     args = p.parse_args()
-    main(args.root, args.report, args.count, args.check, args.coat)
+    main(args.root, args.report, args.count, args.check, args.coat, args.facet)

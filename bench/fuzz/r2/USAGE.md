@@ -51,14 +51,16 @@ python3 -u bench/fuzz/calibrate.py .audit/rnd2 --source .audit --probes layers r
 python3 -u bench/fuzz/cohort.py replay .audit .audit/rnd2/previous shortgap --batch 5
 python3 -u bench/fuzz/cohort.py followup .audit .audit/rnd2/followup shortgap --reduced .audit/rnd2/reduced
 python3 -u bench/fuzz/closeup.py .audit/rnd2 --probes balanced shortgap
-python3 -u bench/fuzz/retest2.py .audit/rnd2 .audit/rnd2/review --coat
+python3 -u bench/fuzz/retest2.py .audit/rnd2 .audit/rnd2/review --coat --facet
 python3 -u bench/fuzz/glass_paths.py .audit/rnd2 .audit/rnd2/review
+python3 -u bench/fuzz/flux.py .audit/rnd2 .audit/rnd2/review
+python3 -u bench/fuzz/flux.py .audit/rnd2 .audit/rnd2/review --cpu
 ```
 
 - 复用前重新展开原配方，逐项比对旧计划、种子、HDRI 文件名和字节。允许改变绝对目录。导入旧浮点图时优先用只读用途的硬链接，原图不改写。Neo 重新渲染，旧版与新版均用相同 Cycles 参考。
 - 对原可比自由组合中待复采的 2,874 个场景，按名称排序后用随机种子 1907 无放回抽取 384 个，双端均升到每种子 1,024 样本。另给同一群体的全部 92 个双端黑图制作仅关闭世界雾的对照。两项都不替换主统计的原始行。
 - 7 个代表问题的删减只用旧版的失败签名来选场景。每个配方最多 9 个可删特征，在规定操作下穷举，图幅固定 16 × 16，每种子 1,024 样本。判定条件见 [缩减说明](../README.md)。组合两个方向的半差仅用于诊断，绝不放宽验收门槛。
-- 完成两批主筛再运行 `retest2.py`。从两批自由组合中提取任一端单边黑图、旧版通过而新版失败或任一版有强偏差的场景。保留原始索引，前缀区分场景种子，按每种子 1,024 样本重渲染 Cycles 和两个 Neo 版本。复测不会覆盖原始通过率。`--coat` 对开清漆失败、关清漆通过的配对另作高采样复测，已经有 16,384 样本复测的场景加到 65,536，其余加到 16,384。
+- 完成两批主筛再运行 `retest2.py`。从两批自由组合中提取任一端单边黑图、旧版通过而新版失败或任一版有强偏差的场景。保留原始索引，前缀区分场景种子，按每种子 1,024 样本重渲染 Cycles 和两个 Neo 版本。复测不会覆盖原始通过率。`--coat` 对开清漆失败、关清漆通过的配对另作高采样复测，已经有 16,384 样本复测的场景加到 65,536，其余加到 16,384。另将独立验证中退步的清漆场景 431 提高到 8,192，每个对照单独改变清漆、透明度、底层粗糙度或世界雾。
 - `closeup.py` 在等价物理尺度下改变表示单位，并复查单种子亮点、狭窄高光和粗玻璃。复查图像不混入原始分母。
 
 ## 只读复算
@@ -69,11 +71,14 @@ python3 -u bench/fuzz/glass_paths.py .audit/rnd2 .audit/rnd2/review
 python3 bench/fuzz/review2.py .audit/unpacked-r2 .audit/review-r2
 python3 bench/fuzz/closeup.py .audit/unpacked-r2 --check --probes balanced shortgap
 python3 bench/fuzz/regress2.py .audit/unpacked-r2 --replay
-python3 bench/fuzz/retest2.py .audit/unpacked-r2 .audit/review-r2 --check --coat
+python3 bench/fuzz/retest2.py .audit/unpacked-r2 .audit/review-r2 --check --coat --facet
 python3 bench/fuzz/glass_paths.py .audit/unpacked-r2 .audit/review-r2 --check
+python3 bench/fuzz/flux.py .audit/unpacked-r2 .audit/review-r2 --check
+python3 bench/fuzz/flux.py .audit/unpacked-r2 .audit/review-r2 --cpu --check
 python3 bench/fuzz/breakdown.py .audit/review-r2
 python3 bench/fuzz/residuals.py .audit/unpacked-r2 .audit/review-r2
 python3 bench/fuzz/figures2.py .audit/unpacked-r2 .audit/review-r2
+python3 bench/fuzz/flux_plot.py .audit/review-r2
 python3 bench/physics/accept.py --score --out .audit/review-r2/common
 ```
 
@@ -82,3 +87,6 @@ python3 bench/physics/accept.py --score --out .audit/review-r2/common
 在 512 个高采样独立场景里用中间版筛出十个玻璃难例，`glass_paths.py` 保留原场景、仅移除凸体背向相机中心的面、仅将粗糙度改为 0.24，分别渲染。另对粗糙度 0.94 的 18 个平面半球实验只翻转法线，检查从高折射率一侧出发时的反射和透射。开口模型的多次反弹也随拓扑改变，因此删除背面实验只能定位依赖，不能直接充当玻璃模型的定量证明。
 
 `residuals.csv` 含独立组与两批定向复测在高采样下的所有失败，按优先级、NRMSE 排序。0 为单边黑图，1 为旧版通过而新版有强偏差，2 为其余强偏差，3 为需要继续复采，4 为两边全黑。材质和几何列用于后续实验分组，单凭这些标签无法判断根因。不同抽样方式按 `panel` 分列，禁止相加推算通过率。
+
+
+`flux.py` 在折射率 1.5、粗糙度 0.94 的无色玻璃下，用 32 个等投影立体角的余弦节点分别测两侧透射。只反转平面绕序，保持遮罩、白色环境和相机位置不变。每个节点 12×12 像素、2,000 mm 长焦、每种子 1,024 样本。对方向分布另外用 256 × 512 微表面法线的中点求积，分别积出单次散射的 R 和 T，用 T / (R + T) 作为按入射方向独立归一的对照。汇总 `gap_pct` 为 100 × (η² × 出射侧平均透射率 / 入射侧平均透射率 − 1)。此处只检查当前模型和此组参数，不对整个引擎作一般性判断。

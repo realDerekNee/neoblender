@@ -103,6 +103,24 @@ class GeneratorTests(unittest.TestCase):
         self.assertEqual(selection(ok, dict(strong, invalid="black", neo=0., cycles=1.)), "one-black")
         self.assertIsNone(selection(uncertain, dict(strong, invalid="black", neo=0., cycles=0.)))
 
+    def test_flux_quadrature(self):
+        from flux import recipes, integral, IOR, N
+        controls = recipes()
+        self.assertEqual(len(controls), 2*N)
+        for j in range(N):
+            a, b = (controls[f"{s}_{j}"] for s in ("enter", "exit"))
+            faces = a["objects"]["hero"]["faces"]
+            faces[:] = [f[::-1] for f in faces]
+            self.assertEqual(a, b)
+        # With no energy restoration, Smith transmission integrated over the
+        # two projected hemispheres should differ by the squared IOR.
+        avg = []
+        for eta in (IOR, 1./IOR):
+            rows = [integral(((i+.5)/N)**.5, eta, n=96) for i in range(N)]
+            self.assertTrue(all(r > 0 and t > 0 and r+t <= 1.01 for r,t in rows))
+            avg.append(sum(t for _,t in rows)/N)
+        self.assertLess(abs(avg[0]/avg[1] - IOR**2), .025)
+
     def test_glass_counterfactuals_only_change_one_variable(self):
         from glass_paths import variants, SELECTED
         from interfaces import cases

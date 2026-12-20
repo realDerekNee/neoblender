@@ -43,8 +43,15 @@ def figures(base, out):
           "Conductor   /   directional response")
     if (base/"coat-tail"/"shortgap"/"scores.json").exists():
         names = {k: ("Coat off" if k.endswith("_bare") else "Coat on") + "|increased samples"
-                 for k in read(base/"coat-tail"/"recipes.json")}
+                 for k in read(base/"coat-tail"/"recipes.json") if not k.startswith("ind")}
         panel("coat-tail", "coat-tail", names, "Clearcoat   /   the two remaining pairs")
+        panel("coat-tail", "ind431", {
+            "ind431":"Original|more samples",
+            "ind431_bare":"No coat|base intact",
+            "ind431_opaque":"No transparency|alpha 1",
+            "ind431_rough":"Rougher base|roughness 0.24",
+            "ind431_clear":"No fog|HDRI retained",
+        }, "Independent draw 431   /   one change at a time")
     if (base/"boundary"/"shortgap"/"scores.json").exists():
         panel("boundary", "exit", {
             "exit_front_150_94_71":"Inside reflection|IOR 1.5, cosine 0.71",
