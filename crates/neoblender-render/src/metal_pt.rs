@@ -994,6 +994,7 @@ struct WfCommonPsos {
 const MAX_RECT_ENTRIES: u32 = 8;
 #[derive(Clone, Copy, Default)]
 struct ShadeSpec {
+    inline_rays: bool,
     fixed_lobes: bool,
     rect_entries: u32,
     projected: bool,
@@ -1007,6 +1008,7 @@ impl ShadeSpec {
             && lights.len() <= entries as usize
             && lights.iter().all(|l| l.kind == 0);
         Self {
+            inline_rays: false,
             fixed_lobes,
             rect_entries: if eligible { entries } else { 0 },
             projected: eligible && rect == 2,
@@ -1019,7 +1021,8 @@ impl ShadeSpec {
         } else {
             self.rect_entries
         };
-        (self.fixed_lobes as usize) | ((layout as usize) << 1)
+        let key = (self.fixed_lobes as usize) | ((layout as usize) << 1);
+        key + usize::from(self.inline_rays) * (2 + 4 * MAX_RECT_ENTRIES as usize)
     }
 }
 
@@ -1433,6 +1436,13 @@ impl Gpu {
                 MTLDataType::Bool,
                 11,
             );
+            if inline_opaque() != 0 {
+                fc.setConstantValue_type_atIndex(
+                    NonNull::new(&shade.inline_rays as *const bool as *mut c_void).unwrap(),
+                    MTLDataType::Bool,
+                    12,
+                );
+            }
         }
         let func = self
             .lib
@@ -1712,7 +1722,7 @@ fn init() -> Result<Gpu, String> {
             opts.setMathMode(MTLMathMode::Fast);
         }
         let src = format!(
-            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n#define NB_MATERIALS {}\n#define NB_CURVES {}\n{SRC}",
+            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n#define NB_MATERIALS {}\n#define NB_CURVES {}\n#define NB_INLINE_OPAQUE {}\n{SRC}",
             u8::from(crate::pathtracer::physics_reference()),
             u8::from(crate::pathtracer::physics_unclamped()),
             u8::from(crate::pathtracer::reciprocal_bsdf()),
@@ -1721,6 +1731,7 @@ fn init() -> Result<Gpu, String> {
             u8::from(fixed_reference_enabled()),
             u8::from(material_specialization()),
             u8::from(curve_specialization()),
+            inline_opaque(),
         );
         dev.newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
             .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?
@@ -1786,7 +1797,9 @@ fn init() -> Result<Gpu, String> {
         history_update_pso: OnceLock::new(),
         render_refine_psos: std::array::from_fn(|_| OnceLock::new()),
         guide_random,
-        wf_spec: (0..128 * (1 + 2 * MAX_RECT_ENTRIES)).map(|_| OnceLock::new()).collect(),
+        wf_spec: (0..128 * (1 + 2 * MAX_RECT_ENTRIES) * if inline_opaque() == 0 { 1 } else { 2 })
+            .map(|_| OnceLock::new())
+            .collect(),
         tab,
         sobol,
         ftab,
@@ -2314,6 +2327,43 @@ fn material_specialization() -> bool {
             && crate::renderer_core_enabled()
             && neoblender_ir::envvar::var("CORE_MATERIALS").as_deref() == Ok("1")
     })
+}
+
+// Process-wide shader variant. Bit 0 traces the closest hit in shade,
+// bit 1 traces the one visibility ray there. Still choose the generic
+// PSO for any pass with different traversal or queue semantics.
+fn inline_opaque() -> u8 {
+    static MODE: OnceLock<u8> = OnceLock::new();
+    *MODE.get_or_init(|| {
+        if material_specialization() {
+            match neoblender_ir::envvar::var("CORE_INLINE_OPAQUE").as_deref() {
+                Ok("1") => 1,
+                Ok("2") => 2,
+                Ok("3") => 3,
+                _ => 0,
+            }
+        } else {
+            0
+        }
+    })
+}
+
+#[test]
+fn inline_opaque_cache_disjoint() {
+    let stride = 2 + 4 * MAX_RECT_ENTRIES as usize;
+    let mut slots = std::collections::BTreeSet::new();
+    for inline_rays in [false, true] {
+        for fixed_lobes in [false, true] {
+            for k in 0..=2 * MAX_RECT_ENTRIES {
+                let projected = k > MAX_RECT_ENTRIES;
+                let rect_entries = if projected { k - MAX_RECT_ENTRIES } else { k };
+                let spec = ShadeSpec { inline_rays, fixed_lobes, rect_entries, projected };
+                assert_eq!(spec.cache_group() / stride, usize::from(inline_rays));
+                assert!(slots.insert(spec.cache_group()));
+            }
+        }
+    }
+    assert_eq!(slots.len(), 2 * stride);
 }
 
 fn curve_specialization() -> bool {
@@ -3551,7 +3601,7 @@ fn render_attempt(
                 crate::pathtracer::filter_glossy()
             );
         }
-        let shade = ShadeSpec::for_still(
+        let mut shade = ShadeSpec::for_still(
             core && fixed,
             match neoblender_ir::envvar::var("CORE_RECT").as_deref() {
                 Ok("2") if core && di == 0 && !has_transmission && !has_volume => 2,
@@ -3563,6 +3613,22 @@ fn render_attempt(
             &lights,
             params.n_sel,
         );
+        let inline = if flat_end != 0
+            && !sort
+            && !raster
+            && !source_query
+            && !profile_passes
+            && diagnostic.is_none()
+            && sort_opaque_paths(has_transmission, has_transparent, has_volume, di == 0)
+        {
+            inline_opaque()
+        } else {
+            0
+        };
+        shade.inline_rays = inline != 0;
+        if dbg && shade.inline_rays {
+            eprintln!("nb: in-shade opaque mode={inline}");
+        }
         if shade.rect_entries != 0 && neoblender_ir::envvar::var_os("DEBUG").is_some() {
             eprintln!(
                 "nb: fixed local entries {} projected {}",
@@ -3877,24 +3943,26 @@ fn render_attempt(
                 split_pass!(0usize, step);
 
                 // wf_intersect (fast hardware pass) + optional wf_intersect_exact (contact/exact continuation)
-                enc.setComputePipelineState(&wfs.intersect);
-                unsafe {
-                    enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
-                    enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 1);
-                    enc.setBytes_length_atIndex(params_ptr, params_len, 2);
-                    enc.setBuffer_offset_atIndex(Some(&b_p2t), 0, 3);
-                    enc.setBuffer_offset_atIndex(Some(&wf.rays), 0, 4);
-                    enc.setBuffer_offset_atIndex(Some(&wf.hits), 0, 5);
-                    enc.setBuffer_offset_atIndex(Some(q_in), 0, 6);
-                    enc.setBuffer_offset_atIndex(Some(&controls), 0, 7);
-                    enc.setBuffer_offset_atIndex(Some(&b_tris), 0, 8);
-                    enc.setBuffer_offset_atIndex(Some(&b_mats), 0, 9);
-                    enc.setBuffer_offset_atIndex(Some(&b_triv), 0, 10);
-                    enc.setBuffer_offset_atIndex(Some(&wf.q_exact), 0, 11);
-                    enc.setBuffer_offset_atIndex(Some(&b_partners), 0, 12);
-                    enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
-                        &controls, 16, wf_tg,
-                    );
+                if inline & 1 == 0 {
+                    enc.setComputePipelineState(&wfs.intersect);
+                    unsafe {
+                        enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
+                        enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 1);
+                        enc.setBytes_length_atIndex(params_ptr, params_len, 2);
+                        enc.setBuffer_offset_atIndex(Some(&b_p2t), 0, 3);
+                        enc.setBuffer_offset_atIndex(Some(&wf.rays), 0, 4);
+                        enc.setBuffer_offset_atIndex(Some(&wf.hits), 0, 5);
+                        enc.setBuffer_offset_atIndex(Some(q_in), 0, 6);
+                        enc.setBuffer_offset_atIndex(Some(&controls), 0, 7);
+                        enc.setBuffer_offset_atIndex(Some(&b_tris), 0, 8);
+                        enc.setBuffer_offset_atIndex(Some(&b_mats), 0, 9);
+                        enc.setBuffer_offset_atIndex(Some(&b_triv), 0, 10);
+                        enc.setBuffer_offset_atIndex(Some(&wf.q_exact), 0, 11);
+                        enc.setBuffer_offset_atIndex(Some(&b_partners), 0, 12);
+                        enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                            &controls, 16, wf_tg,
+                        );
+                    }
                 }
                 if (has_transmission || has_transparent) && step > 0 {
                     split_pass!(1usize, step);
@@ -3926,6 +3994,10 @@ fn render_attempt(
                 // wf_shade
                 enc.setComputePipelineState(&wfs.shade);
                 unsafe {
+                    if shade.inline_rays {
+                        enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 25);
+                        enc.setBuffer_offset_atIndex(Some(&b_p2t), 0, 26);
+                    }
                     enc.setBytes_length_atIndex(params_ptr, params_len, 0);
                     let bufs: [(&Buffer, usize); 23] = [
                         (&b_tris, 1),
@@ -3963,21 +4035,23 @@ fn render_attempt(
                 split_pass!(2usize, step);
 
                 // wf_shadow (indirect threadgroup count updated atomically by wf_shade)
-                enc.setComputePipelineState(&wfs.shadow);
-                unsafe {
-                    enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
-                    enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 1);
-                    enc.setBytes_length_atIndex(params_ptr, params_len, 2);
-                    enc.setBuffer_offset_atIndex(Some(&b_tris), 0, 3);
-                    enc.setBuffer_offset_atIndex(Some(&b_mats), 0, 4);
-                    enc.setBuffer_offset_atIndex(Some(&b_p2t), 0, 5);
-                    enc.setBuffer_offset_atIndex(Some(&wf.shadows), 0, 6);
-                    enc.setBuffer_offset_atIndex(Some(&wf.outs), 0, 7);
-                    enc.setBuffer_offset_atIndex(Some(&controls), 0, 8);
-                    enc.setBuffer_offset_atIndex(Some(&wf.shadows_p), 0, 9);
-                    enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
-                        &controls, 32, wf_tg,
-                    );
+                if inline & 2 == 0 {
+                    enc.setComputePipelineState(&wfs.shadow);
+                    unsafe {
+                        enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
+                        enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 1);
+                        enc.setBytes_length_atIndex(params_ptr, params_len, 2);
+                        enc.setBuffer_offset_atIndex(Some(&b_tris), 0, 3);
+                        enc.setBuffer_offset_atIndex(Some(&b_mats), 0, 4);
+                        enc.setBuffer_offset_atIndex(Some(&b_p2t), 0, 5);
+                        enc.setBuffer_offset_atIndex(Some(&wf.shadows), 0, 6);
+                        enc.setBuffer_offset_atIndex(Some(&wf.outs), 0, 7);
+                        enc.setBuffer_offset_atIndex(Some(&controls), 0, 8);
+                        enc.setBuffer_offset_atIndex(Some(&wf.shadows_p), 0, 9);
+                        enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                            &controls, 32, wf_tg,
+                        );
+                    }
                 }
                 split_pass!(3usize, step);
             }

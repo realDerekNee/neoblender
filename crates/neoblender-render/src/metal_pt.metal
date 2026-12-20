@@ -18,6 +18,9 @@ constant uint MAX_VOLUME = 0;
 #ifndef NB_REF
 #define NB_REF 0
 #endif
+#ifndef NB_INLINE_OPAQUE
+#define NB_INLINE_OPAQUE 0
+#endif
 #ifndef NB_CURVES
 #define NB_CURVES 0
 #endif
@@ -67,6 +70,9 @@ constant bool FC_FIXED_LOBES [[function_constant(9)]];
 // include environment and mesh, which must be checked before lights[idx].
 constant uint FC_RECT_ENTRIES [[function_constant(10)]];
 constant bool FC_RECT_PROJECTED [[function_constant(11)]];
+#if NB_INLINE_OPAQUE
+constant bool FC_INLINE_RAYS [[function_constant(12)]];
+#endif
 
 struct Params {
     uint width, height, sample_start, sample_count;
@@ -4590,6 +4596,45 @@ kernel void wf_intersect_exact(primitive_acceleration_structure accel [[buffer(0
     }
 }
 
+// Shared by queued and opaque inline visibility. Apply indirect
+// clamping and finite checks in exactly the same order.
+inline void wf_apply_shadow(primitive_acceleration_structure accel, primitive_acceleration_structure taccel,
+                            constant Params &P, device const TriG *tris, device const MatG *mats,
+                            device const uint *prim_to_tri, WfShadow sh, device WfOut *outs,
+                            device atomic_uint *ctrl, float3 sp, uint skip_tri) {
+    Ctx c;
+    c.P = &P;
+    c.tris = tris;
+    c.mats = mats;
+    c.prim_to_tri = prim_to_tri;
+    Accels A;
+    A.opaque = accel;
+    A.transp = taccel;
+    // A shadow ray inherits the transparent bounce count of its parent path.
+    uint counts = as_type<uint>(sh.c_bclamp.w);
+    float vis = shadow_tr(A, c, sp, sh.so_tmax.xyz, sh.d_pid.xyz, sh.so_tmax.w, skip_tri,
+                          MAX_TRANSPARENT - min(counts >> 8, MAX_TRANSPARENT), wf_limits(P, ctrl));
+    if (vis > 0.0f) {
+        uint pid = as_type<uint>(sh.d_pid.w);
+        float3 cc = sh.c_bclamp.xyz * vis;
+        if (isfinite(cc.x) && isfinite(cc.y) && isfinite(cc.z)) {
+            int bclamp = int(counts & 0xffu);
+            if (bclamp > 0) {
+                float s = fabs(cc.x) + fabs(cc.y) + fabs(cc.z);
+                if (!NB_UNCLAMPED && s > CLAMP_INDIRECT) cc *= CLAMP_INDIRECT / s;
+            }
+            if (FC_HAS_VOLUME) {
+                device float *Lp = (device float *)&outs[pid].L;
+                atomic_add_f32(Lp + 0, cc.x);
+                atomic_add_f32(Lp + 1, cc.y);
+                atomic_add_f32(Lp + 2, cc.z);
+            } else {
+                outs[pid].L.xyz += cc;
+            }
+        }
+    }
+}
+
 kernel void wf_shade(constant Params &P [[buffer(0)]],
                      device const TriG *tris [[buffer(1)]],
                      device const TriV *triv [[buffer(2)]],
@@ -4614,6 +4659,10 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                      device uint *q_out [[buffer(22)]],
                      device atomic_uint *ctrl [[buffer(23)]],
                      device float4 *shadows_p [[buffer(24)]],
+#if NB_INLINE_OPAQUE
+                     primitive_acceleration_structure accel [[buffer(25),function_constant(FC_INLINE_RAYS)]],
+                     device const uint *prim_to_tri [[buffer(26),function_constant(FC_INLINE_RAYS)]],
+#endif
                      uint simd_width [[threads_per_simdgroup]],
                      uint tid [[thread_position_in_grid]]) {
     uint n_act = atomic_load_explicit(&ctrl[2], memory_order_relaxed);
@@ -4629,7 +4678,26 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
     if (tid < n_act) {
         pid = q_in[tid];
         WfRay wr = rays[pid];
-        float4 wh = hits[pid];
+        float4 wh;
+#if NB_INLINE_OPAQUE & 1
+        if (FC_INLINE_RAYS) {
+            // Only the one-query opaque path. Source query, exact
+            // contacts and transparent traversal keep wf_intersect.
+            wh = float4(INFINITY, 0.0f, 0.0f, as_type<float>(0xffffffffu));
+            if (P.n_opaque > 0u) {
+                intersector<triangle_data> it;
+                it.assume_geometry_type(geometry_type::triangle);
+                it.force_opacity(forced_opacity::opaque);
+                auto hit = it.intersect(ray(wr.o_skip.xyz, wr.d_len.xyz, 0.0f, INFINITY), accel);
+                if (hit.type == intersection_type::triangle) {
+                    wh = float4(hit.distance, hit.triangle_barycentric_coord, as_type<float>(prim_to_tri[hit.primitive_id]));
+                }
+            }
+        } else
+#endif
+        {
+            wh = hits[pid];
+        }
         WfState ws = states[pid];
 
         uint pixel_idx = ws.meta.x;
@@ -4974,31 +5042,42 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
         }
     }
 
-    // SIMD-group ballot compaction for shadow rays (surface NEE + optional volumetric NEE)
-    uint slane = (emit_shadow ? 1u : 0u) + (FC_HAS_VOLUME && emit_vol_shadow ? 1u : 0u);
-    uint soff = simd_prefix_exclusive_sum(slane);
-    uint stot = simd_sum(slane);
-    uint sbase = 0u;
-    if (simd_is_first() && stot > 0u) {
-        sbase = atomic_fetch_add_explicit(&ctrl[1], stot, memory_order_relaxed);
-        uint stgs = (sbase + stot + WF_TG - 1u) / WF_TG;
-        if (stgs > atomic_load_explicit(&ctrl[8], memory_order_relaxed)) {
-            atomic_fetch_max_explicit(&ctrl[8], stgs, memory_order_relaxed);
+#if NB_INLINE_OPAQUE & 2
+    if (FC_INLINE_RAYS) {
+        // No volume or transparency here. Each lane owns one output
+        // and contributes at most one shadow ray to it.
+        if (emit_shadow) {
+            wf_apply_shadow(accel, accel, P, tris, mats, prim_to_tri, sh, outs, ctrl, float3(0.0f), 0xffffffffu);
         }
-    }
-    sbase = simd_broadcast_first(sbase);
-    uint sidx = sbase + soff;
-    if (emit_shadow) {
-        shadows[sidx] = sh;
-        if (FC_HAS_TRANSPARENT || (FC_SOURCE_QUERY && P.precise_hit)) {
-            shadows_p[sidx] = sh_p;
+    } else
+#endif
+    {
+        // SIMD-group ballot compaction for shadow rays (surface NEE + optional volumetric NEE)
+        uint slane = (emit_shadow ? 1u : 0u) + (FC_HAS_VOLUME && emit_vol_shadow ? 1u : 0u);
+        uint soff = simd_prefix_exclusive_sum(slane);
+        uint stot = simd_sum(slane);
+        uint sbase = 0u;
+        if (simd_is_first() && stot > 0u) {
+            sbase = atomic_fetch_add_explicit(&ctrl[1], stot, memory_order_relaxed);
+            uint stgs = (sbase + stot + WF_TG - 1u) / WF_TG;
+            if (stgs > atomic_load_explicit(&ctrl[8], memory_order_relaxed)) {
+                atomic_fetch_max_explicit(&ctrl[8], stgs, memory_order_relaxed);
+            }
         }
-        sidx += 1u;
-    }
-    if (FC_HAS_VOLUME && emit_vol_shadow) {
-        shadows[sidx] = sh_vol;
-        if (FC_HAS_TRANSPARENT || (FC_SOURCE_QUERY && P.precise_hit)) {
-            shadows_p[sidx] = sh_vol_p;
+        sbase = simd_broadcast_first(sbase);
+        uint sidx = sbase + soff;
+        if (emit_shadow) {
+            shadows[sidx] = sh;
+            if (FC_HAS_TRANSPARENT || (FC_SOURCE_QUERY && P.precise_hit)) {
+                shadows_p[sidx] = sh_p;
+            }
+            sidx += 1u;
+        }
+        if (FC_HAS_VOLUME && emit_vol_shadow) {
+            shadows[sidx] = sh_vol;
+            if (FC_HAS_TRANSPARENT || (FC_SOURCE_QUERY && P.precise_hit)) {
+                shadows_p[sidx] = sh_vol_p;
+            }
         }
     }
 
@@ -5040,39 +5119,9 @@ kernel void wf_shadow(primitive_acceleration_structure accel [[buffer(0)]],
                       uint tid [[thread_position_in_grid]]) {
     if (tid >= atomic_load_explicit(&ctrl[1], memory_order_relaxed)) return;
     WfShadow sh = shadows[tid];
-    Ctx c;
-    c.P = &P;
-    c.tris = tris;
-    c.mats = mats;
-    c.prim_to_tri = prim_to_tri;
-    Accels A;
-    A.opaque = accel;
-    A.transp = taccel;
     float3 sp = FC_HAS_TRANSPARENT ? shadows_p[tid].xyz : float3(0.0f);
     uint skip_tri = (FC_HAS_TRANSPARENT || (FC_SOURCE_QUERY && P.precise_hit)) ? as_type<uint>(shadows_p[tid].w) : 0xffffffffu;
-    // A shadow ray inherits the transparent bounce count of its parent path.
-    uint counts = as_type<uint>(sh.c_bclamp.w);
-    float vis = shadow_tr(A, c, sp, sh.so_tmax.xyz, sh.d_pid.xyz, sh.so_tmax.w, skip_tri,
-                          MAX_TRANSPARENT - min(counts >> 8, MAX_TRANSPARENT), wf_limits(P, ctrl));
-    if (vis > 0.0f) {
-        uint pid = as_type<uint>(sh.d_pid.w);
-        float3 cc = sh.c_bclamp.xyz * vis;
-        if (isfinite(cc.x) && isfinite(cc.y) && isfinite(cc.z)) {
-            int bclamp = int(counts & 0xffu);
-            if (bclamp > 0) {
-                float s = fabs(cc.x) + fabs(cc.y) + fabs(cc.z);
-                if (!NB_UNCLAMPED && s > CLAMP_INDIRECT) cc *= CLAMP_INDIRECT / s;
-            }
-            if (FC_HAS_VOLUME) {
-                device float *Lp = (device float *)&outs[pid].L;
-                atomic_add_f32(Lp + 0, cc.x);
-                atomic_add_f32(Lp + 1, cc.y);
-                atomic_add_f32(Lp + 2, cc.z);
-            } else {
-                outs[pid].L.xyz += cc;
-            }
-        }
-    }
+    wf_apply_shadow(accel, taccel, P, tris, mats, prim_to_tri, sh, outs, ctrl, sp, skip_tri);
 }
 
 // Accumulate the batch samples k0..k1 of pixel idx into the accumulation buffers, exactly as one pass of that
