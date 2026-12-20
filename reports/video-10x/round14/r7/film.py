@@ -7,19 +7,25 @@ import sys
 from build_port import docs, scratch, sha, read
 
 sys.path.insert(0, str(docs.parent))
-import run14 as driver  # noqa: E402
-from run14 import oldrun  # noqa: E402,F401  used by candidate14
-import score14 as score  # noqa: E402
-
 key = "attic"
-driver.r = driver.b.r = scratch
-driver.p = driver.common.p = docs
-# driver.common.r stays in R14: both revisions must respect the same last release.
-driver.b.stock = scratch / "base"
-score.p = score.g.p = docs
-score.r = score.g.r = scratch
-score.g.references = score.references
-score.g.audit = score.audit
+
+# The historical measurement and scoring bundles each have a different module
+# named bench. Import them in separate processes just as the R6 executables do.
+if sys.argv[1:] and sys.argv[1] in ("score", "--verify"):
+    import score14 as score
+
+    score.p = score.g.p = docs
+    score.r = score.g.r = scratch
+    score.g.references = score.references
+    score.g.audit = score.audit
+else:
+    import run14 as driver
+    from run14 import oldrun  # noqa: F401  used by candidate14
+
+    driver.r = driver.b.r = scratch
+    driver.p = driver.common.p = docs
+    # common.r remains in R14 for the shared cooldown across both ports.
+    driver.b.stock = scratch / "base"
 
 
 def check():
@@ -88,6 +94,7 @@ def offline(verify):
 
 
 if __name__ == "__main__":
+    assert set(sys.argv[1:]) <= {"new", "truth", "base"} or set(sys.argv[1:]) <= {"score", "--verify"}
     for task in sys.argv[1:]:
         if task in ("score", "--verify"):
             offline(task == "--verify")
