@@ -1979,7 +1979,7 @@ impl Gpu {
         self.wf_spec[idx]
             .get_or_init(|| {
                 let specialize = |name| {
-                    self.make_spec_pso_features(
+                    self.specialize(
                         name,
                         has_transparent,
                         has_volume,
@@ -2001,7 +2001,7 @@ impl Gpu {
                 Ok(WfSpecPsos {
                     intersect: specialize("wf_intersect")?,
                     intersect_exact: specialize("wf_intersect_exact")?,
-                    shade: self.make_spec_pso_features(
+                    shade: self.specialize(
                         "wf_shade",
                         has_transparent,
                         has_volume,
@@ -2268,7 +2268,7 @@ fn init() -> Result<Gpu, String> {
         history_update_pso: OnceLock::new(),
         render_refine_psos: std::array::from_fn(|_| OnceLock::new()),
         guide_random,
-        wf_spec: (0..(WF_VARIANTS * if inline_opaque()==0 { 1 } else { 2 })).map(|_| OnceLock::new()).collect(),
+        wf_spec: (0..(WF_VARIANTS * 4 * if inline_opaque()==0 { 1 } else { 2 })).map(|_| OnceLock::new()).collect(),
         tab,
         sobol,
         ftab,
@@ -8515,6 +8515,7 @@ impl GpuAnimSession {
                             false,
                             0,
                             mask,
+                            0,
                         )
                     })
                     .as_deref()
