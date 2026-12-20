@@ -1,10 +1,10 @@
 {
   "certified": 1,
-  "tickets_completed": 7,
+  "tickets_completed": 9,
   "scenes_with_ticket": 6,
   "measured_scenes": 2,
-  "wait_s": 8616,
-  "hold_s": 697,
+  "wait_s": 10890,
+  "hold_s": 703,
   "longest_lease_s": 197,
   "full_suite": null,
   "rows": [

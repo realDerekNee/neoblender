@@ -22,6 +22,7 @@ if (d/'batch-junkplain.log').exists():labels['junk']='junkplain'
 labels['classroom']='classroomfull'
 if (d/'batch-monsterfull.log').exists():labels['monster']='monsterfull'
 if (d/'lease-direction.json').exists():labels['phone_dark']='direction'
+if (d/'lease-phonefine.json').exists():labels['phone_dark']='phonefine'
 select=read('verified.json',{})
 errors=read('verification-errors.json',{})
 manual=read('observations.json',{})

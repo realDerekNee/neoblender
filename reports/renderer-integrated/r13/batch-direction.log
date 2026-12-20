@@ -1,0 +1,19 @@
+Sun Dec 20 13:41:48 PST 2026 TAKE direction 12364
+target/int13/gpu_bench: OK
+target/int13/instanced: OK
+target/int13/libnbmesh.dylib: OK
+target/int13/neoblender: OK
+target/int13/production: OK
+target/int13/volume_frames: OK
+target/int13/volume_ir: OK
+crates/neoblender-render/src/metal_pt.metal: OK
+.integrate/directional13/crates/neoblender-render/src/metal_pt.metal: OK
+.integrate/directional13/gpu_bench: OK
+.integrate/study_start13.sh: OK
+.integrate/study_fifo13.sh: OK
+.integrate/study13.py: OK
+FROZEN d4b69a442f04b012b2b04eb5f411d219305547f7 REPORT_HEAD 2b2a51a33a0e09166e273b58518c9debff8c8eeb
+verified idle Studio worker 72020 (602, 51845, 25874, 192424, 45, 10172652666, 1141358487547583, 4)
+verified idle Studio worker 72020 (602, 51845, 25874, 192424, 45, 10172838416, 1141359521508500, 4)
+unverified Blender activity 72020 (602, 51845, 25874, 192424, 45, 10172838416, 1141359521508500, 4) (602, 51845, 25874, 192425, 43, 10173112208, 1141360582774041, 4)
+Sun Dec 20 13:41:52 2026 BUSY no dispatch [('72020', 'Blender')]

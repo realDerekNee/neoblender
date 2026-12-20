@@ -53,7 +53,7 @@ report=f'''# NeoBlender 集成 R13
 
 **同质认证通过 {len(valid)}/10**，{score}。{headline}香水撤回认证。200% 对照可见瓶内碎斑、右边缘和倒影粗糙。未过滤的回归还剩一个失败。四个独立留出场景保持封存。
 
-已领过票的场景共 {stats['scenes_with_ticket']} 项，得到完整两端计时的场景共 {stats['measured_scenes']} 项。首测与补测分开记录。独占时段的准备见[定稿安排](FINAL.md)。本期交付不覆盖定稿留出验收。
+已领过票的场景共 {stats['scenes_with_ticket']} 项，得到完整两端计时的场景共 {stats['measured_scenes']} 项。首测与补测分开记录。R13 到此关闭。两张新票在独占预检中止。按 DK 指令转入 [R14 的 R10 版本](../r14/FINAL.md)，此前的计时不沿用。本期交付不覆盖定稿留出验收。
 
 ## 手机结论
 

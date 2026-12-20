@@ -19,3 +19,7 @@
 [首票](batch-monster.log) · [中止位置](production/monster/neo_8/run.log) · [51 张贴图核验](production/monster/material-maps.json) · [导出后处理](replay/capture_finish13.py)
 
 **首时段尚未领票**　Classroom、体积、焦散和六秒手机片。首个时段因队列和截止时间未进入这四项，不引用其它机器或其它线的时间。手机、音箱、Junk Shop、Monster 则有实际作业，但均缺可发布的完整同质量配对。已结束的 FIFO 记录和原始门槛一并保留。R12 唯一通过的手机本次没有新认证，本时段仅 Spring 仍有认证。香水经 200% 检查撤回。
+
+**第二时段首票 12364**　13:41:48–13:41:52 PST，等待 1040 秒，持锁 4 秒。独占预检记录 Blender 72020 的线程数由 45 变为 43，超过常驻监听进程的静止条件。其父进程为 1，进程参数指向 .worktrees/nb-studio/neoblender_bridge/worker.py。只有进程活动证据，无法认定其执行了 GPU 渲染。未发出任何 GPU 命令，无采集回执，无计时。见[原始日志](batch-direction.log)。未停掉对方进程，未放宽判据。
+
+**第二时段香水票 27766**　14:02:40–14:02:42 PST。等待 1234 秒，拿锁时见到 ffmpeg 41892，在发出任何 GPU 命令前退出。未用此次作业重新认证香水。见[原始日志](batch-glasslook.log)。后续转入 R10，旧版不再重排。

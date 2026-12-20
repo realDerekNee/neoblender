@@ -68,7 +68,7 @@ def one(s,action,rows,seeds):
         neo_bias=max(abs(r['linear']['bias_pct']) for r in group),neo_worst=max(r['linear']['worst_pct'] for r in group),
         cy_bias=cy['linear']['bias_pct'],cy_worst=cy['linear']['worst_pct'],evidence=action+'-trials.csv',seeds=list(seeds))
 def still(s,action,a,*,visual=None):
-    folder=out/'stills'/(s+'-qualify' if action=='optical' else s+'-next' if action=='direction' else s)
+    folder=out/'stills'/(s+'-qualify' if action=='optical' else s+'-next' if action=='direction' else s+'-fine' if action=='phonefine' else s)
     ref=l.reference(s)
     src=l.from_file(out,s)
     common=e.load(ref/'common.npy')
@@ -153,7 +153,7 @@ if __name__=='__main__':
     frozen13.verify()
     passed={}
     excluded={}
-    for action,s in [('phone','phone_dark'),('optical','phone_dark'),('direction','phone_dark'),('perfume','perfume_glass'),('speakerfinal','speaker_light'),
+    for action,s in [('phone','phone_dark'),('optical','phone_dark'),('direction','phone_dark'),('phonefine','phone_dark'),('perfume','perfume_glass'),('speakerfinal','speaker_light'),
                      ('monster','monster'),('monsterfull','monster'),('classroomfull','classroom'),('spring','spring'),('junk','junk'),('junkplain','junk'),('volume','volume'),('water','water')]:
         try:
             a=lease(action)
