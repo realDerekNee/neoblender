@@ -5192,7 +5192,21 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
             }
         }
         bool early=P.sample_start+P.sample_count<P.adaptive_min_spp;
+        bool error_aware=(flags&16u)!=0u;
+        // A split estimate can vanish by chance. Require the
+        // second-moment diagnostic too. No albedo or absolute darkness cut.
+        float lum_n=dot(c,float3(0.2126f,0.7152f,0.0722f));
+        float scatter=max(0.f,n*sum[i].w-lum_n*lum_n);
+        float split=d.x+d.y+d.z;
+        float rgb_sum=c.x+c.y+c.z;
+        float tol=min(P.adaptive_threshold,0.25f);
+        bool precise=lum_n>0.f && scatter<=(n-1.f)*tol*tol*lum_n*lum_n &&
+                     split<=tol*rgb_sum;
         if (early && !(P.guide_mode&0x8000u)) {
+            if (error_aware) {
+                own[i]=(!detail && n>=4.f && precise && err<tol) ? 1u : 0u;
+                return;
+            }
             // A low pilot estimate is not evidence of a dark material.
             // Keep all dim receivers through the pilot regardless of
             // albedo. Only the separate bright surround can retire here.
@@ -5226,6 +5240,14 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
                 stable=lum>0.01f*n && sum[i].w*n<=2.5f*lum*lum &&
                        (d.x+d.y+d.z)<=0.24f*(c.x+c.y+c.z);
             }
+            if (error_aware) {
+                // Preserve the glass outline, mixed footprints and weak
+                // reflected detail. Permit variance-based stops in the
+                // uniform interior even if specular AOV normals diverge.
+                stable = !early && half_sum[i].w == n && (bright || !detail) &&
+                         precise && (second || (bright && n>=12.f)) &&
+                         lum_n>n*0.01f;
+            }
             float limit=second ? 0.004f : (span ? 0.002f : 0.00010f);
             detail = detail || through || maxc(c)>limit*n;
             if (span) {
@@ -5247,6 +5269,11 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
                 own[i]=1u;
                 return;
             }
+        }
+        if (error_aware && !(P.guide_mode&0x8000u) && !second) {
+            // High-signal pixels with unreliable split means retain the
+            // second evaluation even on a smooth opaque surface.
+            detail = detail || (err>tol && !precise);
         }
         own[i]=detail ? 0u : weak;
         return;

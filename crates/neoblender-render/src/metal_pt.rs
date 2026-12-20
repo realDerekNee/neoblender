@@ -816,6 +816,7 @@ struct AdaptiveGpu {
     early_span: bool,
     stable_glass: bool,
     bright_glass: bool,
+    error_aware: bool,
     indices: Option<Buffer>,
     half_sum: Buffer,
     active: Buffer,
@@ -835,6 +836,7 @@ impl AdaptiveGpu {
             early_span: false,
             stable_glass: false,
             bright_glass: false,
+            error_aware: false,
             indices: compact.then(|| private(npx * 4)).transpose()?,
             half_sum: private(npx * 16)?,
             own: private(npx * 4)?,
@@ -856,8 +858,10 @@ impl AdaptiveGpu {
     ) -> Result<(Retained<ProtocolObject<dyn MTLCommandBuffer>>, usize), String> {
         let npx = p.width as usize * p.height as usize;
         unsafe {
-            let flags =
-                u32::from(self.early_span) | (u32::from(self.stable_glass) << 2) | (u32::from(self.bright_glass) << 3);
+            let flags = u32::from(self.early_span)
+                | (u32::from(self.stable_glass) << 2)
+                | (u32::from(self.bright_glass) << 3)
+                | (u32::from(self.error_aware) << 4);
             // Shared storage. The previous adaptive command has completed.
             // Bright glass pixels can retire at the first decision. Keep
             // their projected extent when protecting reflected pixels at
@@ -3075,6 +3079,13 @@ fn render_attempt(
     let compact = compact && !crate::metal_still::TEST_DENSE.get();
     let mut adaptive_gpu = adaptive.map(|_| AdaptiveGpu::new(g, npx, compact)).transpose()?;
     if let Some(mask) = adaptive_gpu.as_mut() {
+        mask.error_aware = refine.is_some()
+            && prefix.is_some_and(|p| p >= 8)
+            && use_wf
+            && neoblender_ir::envvar::var("CORE_ERROR").as_deref() == Ok("1");
+        if dbg && mask.error_aware {
+            eprintln!("nb: adaptive relative error active");
+        }
         if refine.is_some() && has_transmission {
             // Keep these flags local to the adaptive mask. The upper
             // guide bits encode the Sobol offset.
