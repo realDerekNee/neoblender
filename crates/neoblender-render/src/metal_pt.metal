@@ -2630,7 +2630,7 @@ inline uint departure_id(constant Params &P, uint tri, float distance) {
         ? tri | SOURCE_ALPHA_BIT : 0xffffffffu;
 }
 __attribute__((noinline)) HitG other_face(thread const Accels &A, thread const Ctx &c, float3 o, float3 d,
-                                          uint source, float limit, bool opaque_only) {
+                                          uint source, float limit, bool opaque_only, uint hidden=0u) {
     HitG out;
     out.hit = false;
     intersection_params ip;
@@ -2645,8 +2645,10 @@ __attribute__((noinline)) HitG other_face(thread const Accels &A, thread const C
         if (!pass) q.reset(r, A.opaque, ip);
         else q.reset(r, A.transp, ip);
         while (q.next()) {
-            if (q.get_candidate_intersection_type()==intersection_type::triangle &&
-                c.prim_to_tri[base+q.get_candidate_primitive_id()] != source) q.commit_triangle_intersection();
+            if (q.get_candidate_intersection_type()!=intersection_type::triangle) continue;
+            uint tri=c.prim_to_tri[base+q.get_candidate_primitive_id()];
+            if (tri==source || (hidden && (c.mats[c.tris[tri].mat].flags & hidden))) continue;
+            q.commit_triangle_intersection();
         }
         if (q.get_committed_intersection_type()==intersection_type::triangle) {
             out.hit=true;
@@ -2681,11 +2683,17 @@ inline bool possible_pair_uv(TriV tv,float2 uv) {
 // At a coincident exit, traversal tie order must not choose the opaque
 // substrate ahead of the dielectric. Only the beauty ray path uses this
 // ordering helper (guide kernels have separate buffer layouts).
-inline HitG beauty_hit(thread const Accels &A, thread const Ctx &c, float3 o, float3 d, uint skip) {
+inline HitG beauty_hit(thread const Accels &A, thread const Ctx &c, float3 o, float3 d, uint skip, uint hidden=0u) {
     bool check_source = FC_SOURCE_QUERY && c.P->precise_hit && departing(skip);
     HitG h=closest_hit(A,c,o,d,check_source ? 0xffffffffu : skip);
     if (check_source && h.hit && h.tri == (skip & SURFACE_TRI_MASK))
         h=other_face(A,c,o,d,h.tri,INFINITY,false);
+    // A hidden opaque hit can self-intersect forever when retraced from
+    // its surface. Filter candidates on the original segment instead.
+    if (hidden && h.hit && (c.mats[c.tris[h.tri].mat].flags & hidden)) {
+        uint source=skip==0xffffffffu ? skip : (skip & SURFACE_TRI_MASK);
+        h=other_face(A,c,o,d,source,INFINITY,false,hidden);
+    }
     if (FC_HAS_TRANSMISSION && h.hit && c.tris[h.tri].gn.w>1.5f && c.mats[c.tris[h.tri].mat].p1.z<=WEIGHT_CUTOFF && dot(d,c.tris[h.tri].gn.xyz)<0.f) {
         // The ray arriving from inside the dielectric must scatter at its
         // exit first; after it already did so, retain the substrate hit.
@@ -2694,7 +2702,8 @@ inline HitG beauty_hit(thread const Accels &A, thread const Ctx &c, float3 o, fl
             if (!possible_pair_uv(tv,float2(h.u,h.v))) return h;
             float3 p=tv.v0.xyz+h.u*tv.e1.xyz+h.v*tv.e2.xyz;
             HitG partner=paired_boundary(A,c,p,h.tri);
-            if (partner.hit && dot(d,c.tris[partner.tri].gn.xyz)>0.0f) {
+            if (partner.hit && dot(d,c.tris[partner.tri].gn.xyz)>0.0f &&
+                !(hidden && (c.mats[c.tris[partner.tri].mat].flags & hidden))) {
                 partner.t=h.t;return partner;
             }
         }
@@ -3548,20 +3557,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
     float3 o = st.o, d = st.d;
     {
         uint incoming_skip = st.skip_tri;
-        HitG h = beauty_hit(accel, c, o, d, incoming_skip);
-        // Ignore hidden geometry before medium boundaries, alpha and BSDF
-        // evaluation. A visibility mask must not spend transparent bounces,
-        // random dimensions or change distance from the last scatter.
-        if (P.limits.w && h.hit && (c.mats[c.tris[h.tri].mat].flags & (st.visibility << 16))) {
-            float offset = 0.f;
-            for (uint i=0u; i<64u; i++) {
-                offset+=h.t;
-                float3 hit=surface_point(c,o+d*(offset-h.t),d,h.t,h.tri,h.u,h.v);
-                h=beauty_hit(accel,c,hit,d,h.tri);
-                if (!h.hit || !(c.mats[c.tris[h.tri].mat].flags & (st.visibility << 16))) break;
-            }
-            if (h.hit) h.t+=offset;
-        }
+        uint hidden = P.limits.w ? st.visibility << 16 : 0u;
+        HitG h = beauty_hit(accel, c, o, d, incoming_skip, hidden);
         bool fiber=false;
         uint seg=0;
         if (P.curves.x) {

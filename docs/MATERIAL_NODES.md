@@ -12,7 +12,12 @@ The production capture now encodes per-instance ray exclusions as
 `hidden_rays` on a material variant. Bits 0 through 4 stand for camera,
 diffuse, glossy, transmission and shadow. The shadow-only exclusion goes
 through the non-opaque acceleration structure. It does not change surface
-alpha. Analytic light profiles carry the three scattering bits, the Light
+alpha. If a primary or scattered ray first hits a hidden triangle,
+the Metal beauty path filters all excluded candidates on the original
+ray and retains the closest visible triangle with its original distance.
+Recasting from each hidden face could re-hit that face for 64 iterations
+on the opaque fast path. The shadow and curve paths are separate.
+Analytic light profiles carry the three scattering bits, the Light
 Falloff output (0 quadratic, 1 linear, 2 constant) and Smooth. Unless
 explicitly disabled in the job, Smooth applies to direct samples and lamp
 hits. A world visible only to the camera has zero illumination.
