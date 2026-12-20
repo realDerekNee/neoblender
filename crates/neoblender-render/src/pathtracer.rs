@@ -42,11 +42,20 @@ pub(crate) fn physics_reference() -> bool {
     *OPT.get_or_init(|| neoblender_ir::envvar::var("PHYSICS_REFERENCE").as_deref() == Ok("1"))
 }
 
+// The audit mode has a reciprocal closure. A Cycles comparison sometimes
+// needs its directional multiscatter and layer conventions at *the same*
+// unclamped bounce limits. Keep this separate from the integrator switches.
+pub(crate) fn cycles_bsdf() -> bool {
+    static OPT: OnceLock<bool> = OnceLock::new();
+    *OPT.get_or_init(|| physics_reference() && neoblender_ir::envvar::var("CYCLES_BSDF").as_deref() == Ok("1"))
+}
+
 // Transport choices are independent of the glossy bounce cap in product.
 // Keep the old model available for frozen draws and for single-variable controls.
 pub(crate) fn reciprocal_bsdf() -> bool {
     static OPT: OnceLock<bool> = OnceLock::new();
-    *OPT.get_or_init(|| physics_reference() || neoblender_ir::envvar::var("LEGACY_TRANSPORT").as_deref() != Ok("1"))
+    *OPT.get_or_init(|| (physics_reference() || neoblender_ir::envvar::var("LEGACY_TRANSPORT").as_deref() != Ok("1"))
+        && !cycles_bsdf())
 }
 
 pub(crate) fn filter_glossy() -> bool {
@@ -1031,7 +1040,7 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
         }
     }
     let mut mirror_plane = [0.; 4];
-    if reciprocal_bsdf() && neoblender_ir::envvar::var("PHYSICS_CONNECT").as_deref() != Ok("0") {
+    if (physics_reference() || reciprocal_bsdf()) && neoblender_ir::envvar::var("PHYSICS_CONNECT").as_deref() != Ok("0") {
         let mut largest = 0.;
         for tri in tris {
             let m = &mats[tri.mat_idx as usize].m;
@@ -1800,7 +1809,9 @@ fn build_closure(
             eta,
             f0: [f0_from_ior(ior); 3],
             tint_t,
-            weight: tw,
+            weight: if cycles_bsdf() && eta != 1. {
+                mul(tw, crate::microfacet::glass_energy_multiplier(alpha0, mu, eta, tint_t))
+            } else { tw },
             sw: avg(tw) * alb,
             albedo: scale(tw, alb),
             aniso: None,
@@ -1877,7 +1888,7 @@ fn build_closure(
 #[inline]
 fn eval_lobe(l: &Lobe, wi: [f32; 3], wo: [f32; 3], geo_trans: bool) -> ([f32; 3], f32) {
     let n = l.n;
-    if reciprocal_bsdf() && l.kind != LobeKind::Diffuse && l.alpha == 0. {
+    if l.kind != LobeKind::Diffuse && l.alpha == 0. {
         return ([0.; 3], 0.);
     }
     match l.kind {
@@ -1964,7 +1975,7 @@ fn eval_lobe(l: &Lobe, wi: [f32; 3], wo: [f32; 3], geo_trans: bool) -> ([f32; 3]
             let h = scale(hu, 1.0 / hl);
             let chi = dot(h, wi);
             let cho = dot(h, wo);
-            if reciprocal_bsdf() && is_trans && (chi * cho >= 0. || chi * dot(h, n) <= 0.) {
+            if (physics_reference() || reciprocal_bsdf()) && is_trans && (chi * cho >= 0. || chi * dot(h, n) <= 0.) {
                 return ([0.; 3], 0.);
             }
             let (fr, _) = fresnel_dielectric(chi.abs(), eta);
@@ -2023,6 +2034,7 @@ fn layer_reflection(alpha: f32, mu: f32, eta: f32) -> f32 {
 // L is the specular flux blocked on exit (see coat.rs). Apply T(wo)/<T>
 // using the same redistribution and quadrature in both directions.
 fn exit_layer(c: &Closure, kind: LobeKind, wo: [f32; 3]) -> f32 {
+    if !reciprocal_bsdf() { return 1.; }
     if kind == LobeKind::Coat {
         return 1.;
     }
@@ -2100,7 +2112,7 @@ fn glass_gain(l: &Lobe, wi: [f32; 3], wo: [f32; 3]) -> [f32; 3] {
 
 fn compensated_lobe(c: &Closure, l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bool) -> ([f32; 3], f32) {
     let (mut f, mut pdf) = eval_lobe(l, wi, wo, trans);
-    if !reciprocal_bsdf() && l.kind != LobeKind::Glass { return (f, pdf); }
+    if !reciprocal_bsdf() && (l.kind != LobeKind::Glass || cycles_bsdf()) { return (f, pdf); }
     let (di, da) = residual_energy(l, dot(l.n, wi).max(0.));
     // Mixture probability identical to sample_closure. On transmission
     // only the VNDF proposal has support. Its value includes glass_gain.
@@ -2257,7 +2269,7 @@ fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32; 4], guide: Option<(&LightS
         }
     }
     let l = &c.lobes[li];
-    if reciprocal_bsdf() && l.kind == LobeKind::Metal && l.alpha == 0. {
+    if l.kind == LobeKind::Metal && l.alpha == 0. {
         let cosine = dot(wi, l.n).clamp(0., 1.);
         let wo = sub(scale(l.n, 2. * cosine), wi);
         if dot(wo, c.ng) <= 0. { return None; }
@@ -2276,7 +2288,7 @@ fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32; 4], guide: Option<(&LightS
     }
     // Exact smooth boundaries carry probability mass. A finite GGX peak
     // would pair with NEE for a point source even though both are delta.
-    if reciprocal_bsdf() && l.kind != LobeKind::Diffuse && l.alpha == 0. {
+    if l.kind != LobeKind::Diffuse && l.alpha == 0. {
         let ci = dot(wi, l.n).clamp(0., 1.);
         let (fr, ct) = fresnel_dielectric(ci, l.eta);
         let mut wo = sub(scale(l.n, 2. * ci), wi);
@@ -2347,7 +2359,7 @@ fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32; 4], guide: Option<(&LightS
         }
     };
     let (wo, correction) = match guide {
-        Some((ls, p)) if label == Label::Diffuse && reciprocal_bsdf() => mirror_proposal(ls, p, l.n, u, wo)?,
+        Some((ls, p)) if label == Label::Diffuse && (physics_reference() || reciprocal_bsdf()) => mirror_proposal(ls, p, l.n, u, wo)?,
         _ => (wo, 1.),
     };
     // geometric validity
@@ -6787,3 +6799,48 @@ mod terminal_light_tests;
 #[cfg(test)]
 #[path = "physics_many_tests.rs"]
 mod physics_many_tests;
+
+#[test]
+#[ignore = "NB_PHYSICS_REFERENCE=1 NB_CYCLES_BSDF=1 in a fresh process"]
+fn cycles_directional_bsdf() {
+    assert!(cycles_bsdf() && !reciprocal_bsdf() && physics_unclamped());
+    let n = [0., 0., 1.];
+    let material = |transmission, roughness, metallic| MatInfo {
+        m: Material { ior: 1.5, transmission, roughness, metallic, ..Default::default() },
+        emission: [0.; 3], transparency: 0., bump: None, has_proc: false, maps: None,
+    };
+    let make = |mi: &MatInfo, back| {
+        build_closure(mi, [1.; 3], mi.m.roughness, mi.m.metallic, [0.; 3], n, n, n, back, 0., None)
+    };
+    // Integrate the reflection hemisphere only. A white furnace alone hides
+    // the exchange between transmission and reflection on a rough interface.
+    let glass = make(&material(1., 0.94, 0.), true);
+    let mut reflection = 0.;
+    for i in 0..2048 {
+        let mu = (i as f32 + 0.5) / 2048.;
+        let wo = [(1. - mu * mu).sqrt(), 0., mu];
+        reflection += eval_closure(&glass, n, wo).0[0] * TAU / 2048.;
+    }
+    assert!((0.060..0.072).contains(&reflection), "{reflection}");
+    let smooth = make(&material(0., 0., 0.), false);
+    // At normal incidence only the diffuse substrate sees the point source.
+    assert!((eval_closure(&smooth, n, n).0[0] * PI - 0.96).abs() < 0.002);
+    let metal = make(&material(0., 0.94, 1.), false);
+    let wo = [0.8, 0., 0.6];
+    let single = eval_lobe(&metal.lobes[0], n, wo, false);
+    assert_eq!(eval_closure(&metal, n, wo), single);
+}
+
+#[test]
+fn smooth_point_does_not_pick_up_a_continuous_specular_peak() {
+    let n = [0., 0., 1.];
+    for kind in [LobeKind::Metal, LobeKind::Spec, LobeKind::Coat, LobeKind::Glass] {
+        let l = Lobe { kind, n, alpha: 0., eta: 1.5, weight: [1.; 3], sw: 1., ..EMPTY_LOBE };
+        assert_eq!(eval_lobe(&l, n, n, false), ([0.; 3], 0.));
+        let mut c = Closure { lobes: [EMPTY_LOBE; MAX_LOBES], n: 0, ng: n, sw_sum: 0., emission: [0.; 3] };
+        c.push(l);
+        let (wo, _, mass, label) = sample_closure(&c, n, [0.; 4], None).unwrap();
+        assert!(label == Label::Mirror && mass > 0.);
+        assert_eq!(wo, n);
+    }
+}
