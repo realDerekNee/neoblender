@@ -1,0 +1,16 @@
+[
+  {
+    "ref": "038fd21a0189ff942c94a648f21ae14118b7b719",
+    "revision": "038fd21a0189ff942c94a648f21ae14118b7b719",
+    "binary": "probe-0-038fd21a0189",
+    "profiles": [
+      "physics",
+      "product"
+    ],
+    "dark": false,
+    "dark_denoiser": "oidn-quality-metal",
+    "mirror": false,
+    "adapter": "native-r7",
+    "probe_sha256": "b561a943171582e4080234333380e6ab82a52ce3b1f754726ef0a2cc4d45f497"
+  }
+]
