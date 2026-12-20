@@ -111,7 +111,7 @@ for name, v in job['cases'].items():
         bpy.ops.render.render(write_still=True)
     im = bpy.data.images.load(str(dest), check_existing=False)
     a = np.array(im.pixels[:], np.float32).reshape(v['h'],v['w'],4)[::-1,:,:3]
-    if not np.isfinite(a).all() or a.mean()<=0:
+    if not np.isfinite(a).all() or (a.mean()<=0 and not (v.get('expect_black') and np.all(a==0))):
         raise ValueError(name)
     a.astype('<f4').tofile(dest.with_suffix('.f32'))
     manifest[name] = dict(blender=bpy.app.version_string, settings=actual, mean=float(a.mean()))
