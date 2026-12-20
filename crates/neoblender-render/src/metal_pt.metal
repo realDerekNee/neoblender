@@ -1140,7 +1140,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         float layer = NB_RECIPROCAL ? layer_reflection(tab, alpha0, mu, ior)
                              : albedo * em.x * tab_e(tab, alpha0, mu).x;
         Lobe l; l.kind = K_SPEC; l.n = sn; l.alpha = max(alpha0, blur); l.eta = ior;
-        l.tint = (m.flags&524288u) ? coat_n : float3(0);
+        l.tint = (m.flags & (524288u | 128u)) ? coat_n : float3(0);
         l.weight = w * em; l.sw = avg3(w) * layer;
         float escaped = layer;
         if (NB_RECIPROCAL && coat_w > WEIGHT_CUTOFF) {
@@ -3447,7 +3447,7 @@ inline float walk_uniform(thread uint &rng) {
 }
 
 inline bool random_walk(thread const Accels &a, thread const Ctx &c, uint material,
-                        float3 radius, float3 albedo, float3 n, float4 u, float3 dir,
+                        float3 radius, float3 albedo, float3 n, float4 u, thread float3 &dir,
                         thread float3 &p, thread HitG &hit, thread float3 &weight,
                         uint rng, Sampler sequence) {
     float3 color = saturate(albedo);
@@ -4139,17 +4139,26 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 }
                 if (!random_walk(accel,c,tri.mat,m.color2.xyz,base,ng,u,entry,p,h,gain,seed,s)) return false;
                 tri = c.tris[h.tri];
-                n = ng = gn = wi = tri.gn.xyz;
+                // As in Cycles the exiting segment is reversed before
+                // shading. Its original direction is now the incoming Wi.
+                n = ng = gn = tri.gn.xyz;
+                wi = entry;
                 if (refract_entry) {
                     float3 smooth = (1.f-h.u-h.v)*float3(tri.n0.xyz)+h.u*float3(tri.n1.xyz)+h.v*float3(tri.n2.xyz);
                     if (dot(smooth,ng)>1.e-6f) n=normalize(smooth);
                     if ((FC_PATH_FEATURES & 4u) && (m.flags&128u)) {
+                        // The diffuse exit closure has its own bump shadow.
+                        // Test the outgoing light against the exit smooth
+                        // normal, independent of the incident triangle.
+                        diff.eta=0.f;
+                        diff.tint=n;
                         uint slot=uint(m.pa);
                         float4 params=c.objinv[3u*slot+3u];
                         float4 field=cell_f1(xform_point(c,slot,p)*params.x);
                         float3 grad=xform_grad(c,slot,field.yzw*params.x);
                         grad-=n*dot(n,grad);
                         n=safe_normalize(mix(n,safe_normalize(n-params.z*grad),saturate(params.y)));
+                        n=ensure_valid_specular_reflection(ng,wi,n);
                     }
                 }
                 paired = false;
