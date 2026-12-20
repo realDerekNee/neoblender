@@ -55,10 +55,9 @@ def check(reference, neo, target):
         }
     target.write_text(json.dumps(rows, indent=2, ensure_ascii=False))
     print("READBACK", {k: v["count"] for k, v in rows.items()})
-    if any(v["missing"] or v["extra"] for v in rows.values()):
+    if any(not v["same_order"] for v in rows.values()):
         raise ValueError("EXR sockets differ, see " + str(target))
 
 
 if __name__ == "__main__":
     check(*map(Path, sys.argv[sys.argv.index("--") + 1 :]))
-
