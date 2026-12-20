@@ -1,8 +1,10 @@
 """No scene-specific overrides, no credit for invalid or one-way speedups."""
 
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from trace_admission166 import admit
+from trace_admission166 import admit, dump, pm, visible
 
 
 def sample():
@@ -46,6 +48,26 @@ def sample():
 
 
 class Admission(unittest.TestCase):
+    def test_detail_binding(self):
+        with TemporaryDirectory(dir=pm.work) as tmp:
+            d = Path(tmp)
+            self.assertFalse(visible(d))
+            hashes = {}
+            for k in (
+                "cases.csv",
+                "review.csv",
+                "detail-1877.png",
+                "detail-7937.png",
+                "detail-16381.png",
+            ):
+                (d / k).write_text("signed " + k)
+                hashes[k] = pm.digest(d / k)
+            v = {"detail_200pct": True, "observations": "test only", "hashes": hashes}
+            dump(d / "review.json", v)
+            self.assertTrue(visible(d))
+            (d / "detail-1877.png").write_text("changed")
+            self.assertFalse(visible(d))
+
     def test_quarantine(self):
         for src in ("archive160", "rejected"):
             s, rows, arms, checks = sample()

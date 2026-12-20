@@ -183,6 +183,26 @@ def admit(s, rows, arms, draws):
     return out
 
 
+def visible(d):
+    path = d / "review.json"
+    if not path.exists():
+        return False
+    receipt = load(path)
+    expected = [
+        "cases.csv",
+        "review.csv",
+        *[f"detail-{s}.png" for s in (1877, 7937, 16381)],
+    ]
+    return (
+        receipt.get("detail_200pct") is True
+        and bool(receipt.get("observations"))
+        and all(
+            (d / f).is_file() and receipt.get("hashes", {}).get(f) == pm.digest(d / f)
+            for f in expected
+        )
+    )
+
+
 def all_scenes(root):
     rows = []
     files = {}
@@ -208,6 +228,12 @@ def all_scenes(root):
         ["spring", "junk", "phone_dark", "perfume_glass", "classroom", "monster"]
     )
     d = root / "round162"
+    item = next(r for r in rows if r["scene"] == "perfume_glass")
+    item["detail_200pct"] = visible(d)
+    if (d / "review.json").exists():
+        files["162/review.json"] = pm.digest(d / "review.json")
+    if not item["detail_200pct"]:
+        item["ready"] = "False"
     cols = list(dict.fromkeys(k for r in rows for k in r))
     save(
         d / "admission.csv",
@@ -223,6 +249,7 @@ def all_scenes(root):
             "passes": [r["scene"] for r in rows if r["ready"] == "True"],
             "ordered_speed": [r["scene"] for r in rows if r["stable"] == "True"],
             "proof": files,
+            "glass_detail": item["detail_200pct"],
             "excluded": {
                 r["scene"]: r["source"]
                 for r in rows

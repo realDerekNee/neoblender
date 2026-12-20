@@ -222,7 +222,7 @@ def total(root):
     rows = [r for d in blocks for r in read(d / "summary.csv")]
     assert {r["scene"] for r in rows} == set(NAMES)
     allpairs = [r for d in blocks for r in read(d / "pairs.csv")]
-    ready = all(z["ready"] == "True" for z in rows)
+    ready = load(blocks[0] / "decision.json")["default"]
     img, draw, t = canvas(2240, 1516)
     t(44, 58, "四维取样与反射半球裁剪   /   六景交叉复验", 41, FG, True)
     t(
