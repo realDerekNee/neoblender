@@ -36,6 +36,7 @@ use transport::Transport;
 pub(crate) mod coat;
 pub(crate) mod conductor;
 mod glass_flux;
+mod glass_detail;
 
 // Read once per process, just like Metal pipeline specialization. Controls
 // deliberately stay separate so a clamp ablation keeps identical filtering.
@@ -4623,6 +4624,8 @@ fn try_trace(
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut gpu_out = None;
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut glass_class = None;
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut pre_denoised: Option<PreDenoised> = None;
     #[cfg(target_os = "macos")]
     if device != RenderDevice::Cpu {
@@ -4644,6 +4647,7 @@ fn try_trace(
                     ms: g.denoise_ms,
                     scale: g.denoise_scale,
                 });
+                glass_class = g.glass_class;
                 gpu_out = Some((g.color, g.albedo, g.normal));
             }
             Err(e) => {
@@ -4772,6 +4776,7 @@ fn try_trace(
         color,
         albedo,
         normal,
+        glass_class.as_deref(),
         pre_denoised,
         trace_ms,
         used_device,
@@ -5838,6 +5843,7 @@ fn finish_hdr(
     color: std::borrow::Cow<'_, [[f32; 3]]>,
     albedo: std::borrow::Cow<'_, [[f32; 3]]>,
     normal: std::borrow::Cow<'_, [[f32; 3]]>,
+    glass_class: Option<&[u8]>,
     pre_denoised: Option<PreDenoised>,
     trace_ms: f64,
     device: &'static str,
@@ -5980,6 +5986,14 @@ fn finish_hdr(
                         let ms = start.elapsed().as_secs_f64() * 1e3;
                         eprintln!("nb: glass flux {changed} pixels {ms:.4} ms compact={compact}");
                     }
+                    if let Some(class) = glass_class {
+                        let start = Instant::now();
+                        let (direct, reflected) = glass_detail::detail(&color, &normal, class, &mut v, wu);
+                        if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+                            let ms = start.elapsed().as_secs_f64() * 1e3;
+                            eprintln!("nb: glass detail direct={direct} reflected={reflected} {ms:.4} ms");
+                        }
+                    }
                 }
                 out = Some(v);
             }
@@ -6043,6 +6057,7 @@ fn finish_render(
     color: Vec<[f32; 3]>,
     albedo: Vec<[f32; 3]>,
     normal: Vec<[f32; 3]>,
+    glass_class: Option<&[u8]>,
     pre_denoised: Option<PreDenoised>,
     trace_ms: f64,
     device: &'static str,
@@ -6058,6 +6073,7 @@ fn finish_render(
         color.into(),
         albedo.into(),
         normal.into(),
+        glass_class,
         pre_denoised,
         trace_ms,
         device,
@@ -6186,6 +6202,7 @@ pub(crate) fn relight_hdr(
         frame.albedo.as_slice().into(),
         frame.normal.as_slice().into(),
         None,
+        None,
         0.,
         frame.stats.device,
         frame.transmissive,
@@ -6261,6 +6278,7 @@ pub(crate) fn capture_hdr(
         g.color.as_slice().into(),
         g.albedo.as_slice().into(),
         g.normal.as_slice().into(),
+        None,
         pre,
         trace_ms,
         "metal",

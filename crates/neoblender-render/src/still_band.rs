@@ -30,6 +30,7 @@ fn bounds(
     a: &[Rgb],
     n: &[Rgb],
     protect_edges: bool,
+    coherent: bool,
     mut mark: impl FnMut(usize, usize),
 ) -> (usize, usize) {
     let mut lo = w;
@@ -60,7 +61,18 @@ fn bounds(
         // along x in just one or two rows. Only x is packed. Keep strong
         // isolated guide changes, coherent vertical detail and all lighting
         // transitions, independent of material brightness or reflectance.
-        let feature = transitions >= 8 && (!protect_edges || strong || rows >= 4);
+        let mut feature = transitions >= 8 && (!protect_edges || strong || rows >= 4);
+        // With a one-sample pilot a horizontal floor can alternate between
+        // surface and background in a single scanline. It is poor evidence
+        // for a vertical detail interval in an otherwise quiet margin.
+        // Only suppress sparse *guide* transitions. A lit pixel, a long edge
+        // or an invalid value in the footprint still forces native coverage.
+        if coherent && feature && rows < 4 {
+            let end = (x + BLOCK + 2).min(w);
+            feature = c
+                .chunks_exact(w)
+                .any(|row| row[x..end].iter().flatten().any(|&v| !v.is_finite() || v.abs() > 0.012));
+        }
         let mean = sum.map(|p| p / (BLOCK * BLOCK) as f32);
         // A subject can extend out of frame without an outer contrast
         // edge. Do not compress a lit boundary in the wider-stride mode.
@@ -80,7 +92,12 @@ fn bounds(
 }
 
 impl Band {
-    pub(super) fn detect(w: usize, h: usize, step: usize, c: &[Rgb], a: &[Rgb], n: &[Rgb]) -> Option<Self> {
+    #[cfg(test)]
+    fn detect(w: usize, h: usize, step: usize, c: &[Rgb], a: &[Rgb], n: &[Rgb]) -> Option<Self> {
+        Self::select(w, h, step, c, a, n, false)
+    }
+
+    fn select(w: usize, h: usize, step: usize, c: &[Rgb], a: &[Rgb], n: &[Rgb], coherent: bool) -> Option<Self> {
         let count = w.checked_mul(h)?;
         if !matches!(step, 4 | 8 | 16 | 32 | 64)
             || w < 512
@@ -96,7 +113,7 @@ impl Band {
             .enumerate()
             .map(|(i, tile)| {
                 let r = i * w * BLOCK..(i + 1) * w * BLOCK;
-                bounds(w, tile, &a[r.clone()], &n[r], step >= 32, |_, _| {})
+                bounds(w, tile, &a[r.clone()], &n[r], step >= 32, coherent, |_, _| {})
             })
             .reduce(|| (w, 0), |(x, y), (u, v)| (x.min(u), y.max(v)));
         // Ambiguous masks or little possible saving keep the ordinary pass.
@@ -288,7 +305,8 @@ impl Layout {
         n: &[Rgb],
         separate: bool,
     ) -> Option<Self> {
-        let band = Band::detect(w, h, step, c, a, n)?;
+        let coherent = separate && step == 64 && neoblender_ir::envvar::var("CORE_SCANLINES").as_deref() == Ok("1");
+        let band = Band::select(w, h, step, c, a, n, coherent)?;
         let original = Self {
             band,
             gaps: vec![],
@@ -306,7 +324,7 @@ impl Layout {
                 || vec![false; blocks],
                 |mut m, (i, tile)| {
                     let r = i * w * BLOCK..(i + 1) * w * BLOCK;
-                    bounds(w, tile, &a[r.clone()], &n[r], true, |lo, hi| {
+                    bounds(w, tile, &a[r.clone()], &n[r], true, coherent, |lo, hi| {
                         let begin = lo.saturating_sub(ALIGN) / BLOCK;
                         let end = (hi + ALIGN).min(w) / BLOCK;
                         m[begin..end].fill(true);
@@ -760,6 +778,33 @@ mod tests {
             }
         }
         assert!(select(&beauty, &edge).right < w - 814);
+    }
+
+    #[test]
+    fn isolated_scanline_does_not_hide_vertical_or_emissive_detail() {
+        let (w, h) = (1280, 128);
+        let quiet = vec![[0.; 3]; w * h];
+        let mut c = quiet.clone();
+        for row in c.chunks_mut(w) {
+            row[550..730].fill([1.; 3]);
+        }
+        let mut guides = quiet.clone();
+        let width = |rgb: &[Rgb], g: &[Rgb], on| Band::select(w, h, 64, rgb, g, &quiet, on).unwrap().packed_width();
+        let small = width(&c, &guides, false);
+        for x in 152..168 {
+            if x % 4 < 2 {
+                guides[8 * w + x] = [1.; 3];
+            }
+        }
+        assert!(width(&c, &guides, false) > small);
+        assert_eq!(width(&c, &guides, true), small);
+        c[8 * w + 154] = [0.1, 0., 0.];
+        assert!(width(&c, &guides, true) > small);
+        c[8 * w + 154] = [0.; 3];
+        for row in guides.chunks_mut(w) {
+            row[160] = [1.; 3];
+        }
+        assert!(width(&c, &guides, true) > small);
     }
 
     #[test]

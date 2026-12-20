@@ -21,6 +21,15 @@ constant uint MAX_VOLUME = 0;
 #ifndef NB_GLASS_WALK
 #define NB_GLASS_WALK 0
 #endif
+#ifndef NB_GLASS_PACKETS
+#define NB_GLASS_PACKETS 0
+#endif
+#ifndef NB_GLASS_CULL
+#define NB_GLASS_CULL 0
+#endif
+#ifndef NB_GLASS_STRATA
+#define NB_GLASS_STRATA 0
+#endif
 #ifndef NB_INLINE_OPAQUE
 #define NB_INLINE_OPAQUE 0
 #endif
@@ -321,6 +330,22 @@ inline float3 surface_point(thread const Ctx &c, float3 o, float3 d, float t, ui
         return tv.v0.xyz + (u * tv.e1.xyz + v * tv.e2.xyz);
     }
     return o + d * t;
+}
+
+// The opaque build emits one triangle per input, in order. With a split
+// AS it instead compacts a subset: always keep the lookup in that case.
+// This cannot alter any-hit ordering or the exact-boundary fallback.
+#ifndef NB_DIRECT_ID
+#define NB_DIRECT_ID 0
+#endif
+#ifndef NB_EARLY_RR
+#define NB_EARLY_RR 0
+#endif
+inline uint opaque_id(device const uint *order, uint primitive) {
+#if NB_DIRECT_ID
+    if (!FC_HAS_TRANSPARENT) return primitive;
+#endif
+    return order[primitive];
 }
 
 // Ray Tracing Gems ch. 6: robust origin offset along the (ray-side) geometric normal.
@@ -2370,12 +2395,12 @@ __attribute__((noinline)) HitG exact_surface_hit(thread const Accels &A, thread 
             if (h.type == intersection_type::triangle) {
                 out.hit = true; out.t = h.distance; tmax = h.distance;
                 out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
-                out.tri = c.prim_to_tri[h.primitive_id];
+                out.tri = opaque_id(c.prim_to_tri,h.primitive_id);
             }
         } else {
             auto hh = it.intersect(ray(o, d, hw_tmin, tmax), A.opaque);
             if (hh.type == intersection_type::triangle) {
-                uint htri = c.prim_to_tri[hh.primitive_id];
+                uint htri = opaque_id(c.prim_to_tri,hh.primitive_id);
                 if (htri != skip && htri != reject) {
                     out.hit = true; out.t = hh.distance; tmax = hh.distance;
                     out.u = hh.triangle_barycentric_coord.x; out.v = hh.triangle_barycentric_coord.y;
@@ -2389,13 +2414,13 @@ __attribute__((noinline)) HitG exact_surface_hit(thread const Accels &A, thread 
                     while (q.next()) {
                         if (--left == 0u) { q.abort(); return HitG{}; }
                         if (q.get_candidate_intersection_type() == intersection_type::triangle &&
-                           c.prim_to_tri[q.get_candidate_primitive_id()] != skip &&
-                           c.prim_to_tri[q.get_candidate_primitive_id()] != reject) q.commit_triangle_intersection();
+                           opaque_id(c.prim_to_tri,q.get_candidate_primitive_id()) != skip &&
+                           opaque_id(c.prim_to_tri,q.get_candidate_primitive_id()) != reject) q.commit_triangle_intersection();
                     }
                     if (q.get_committed_intersection_type() == intersection_type::triangle) {
                         out.hit = true; out.t = q.get_committed_distance(); tmax = out.t;
                         float2 uv = q.get_committed_triangle_barycentric_coord();
-                        out.u = uv.x; out.v = uv.y; out.tri = c.prim_to_tri[q.get_committed_primitive_id()];
+                        out.u = uv.x; out.v = uv.y; out.tri = opaque_id(c.prim_to_tri,q.get_committed_primitive_id());
                     }
                 }
             }
@@ -2455,7 +2480,7 @@ inline HitG closest_hit_hw(thread const Accels &A, thread const Ctx &c, float3 o
         if (h.type == intersection_type::triangle) {
             out.hit = true; out.t = h.distance; tmax = h.distance;
             out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
-            out.tri = c.prim_to_tri[h.primitive_id];
+            out.tri = opaque_id(c.prim_to_tri,h.primitive_id);
         }
     }
     if (FC_HAS_TRANSPARENT && c.P->has_transparent != 0u) {
@@ -2486,7 +2511,7 @@ inline HitG closest_hit_fast(thread const Accels &A, thread const Ctx &c, float3
         if (h.type == intersection_type::triangle) {
             out.hit = true; out.t = h.distance; tmax = h.distance;
             out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
-            out.tri = c.prim_to_tri[h.primitive_id];
+            out.tri = opaque_id(c.prim_to_tri,h.primitive_id);
         }
     }
     if (FC_HAS_TRANSPARENT && c.P->has_transparent != 0u) {
@@ -2617,7 +2642,7 @@ inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, fl
         it.accept_any_intersection(true);
         auto h=it.intersect(r, A.opaque);
         if (h.type == intersection_type::triangle) {
-            if (!FC_SOURCE_QUERY || !c.P->precise_hit || skip_tri == 0xffffffffu || c.prim_to_tri[h.primitive_id] != skip_tri) return 0.f;
+            if (!FC_SOURCE_QUERY || !c.P->precise_hit || skip_tri == 0xffffffffu || opaque_id(c.prim_to_tri,h.primitive_id) != skip_tri) return 0.f;
             if (other_face(A,c,so,d,skip_tri,tmax,true,left).hit) return 0.f;
             if (!left) { record_limit(limits, 1u); return 0.f; }
         }
@@ -2797,7 +2822,7 @@ inline HitG guide_hit(thread const Accels &A, thread const Ctx &c, float3 o, flo
             if (h.type == intersection_type::triangle) {
                 out.hit = true; out.t = h.distance; tmax = h.distance;
                 out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
-                out.tri = c.prim_to_tri[h.primitive_id];
+                out.tri = opaque_id(c.prim_to_tri,h.primitive_id);
             }
         }
         if (FC_HAS_TRANSPARENT && c.P->has_transparent != 0u) {
@@ -2817,7 +2842,7 @@ inline HitG guide_hit(thread const Accels &A, thread const Ctx &c, float3 o, flo
             if (h.type == intersection_type::triangle) {
                 out.hit = true; out.t = h.distance; tmax = h.distance;
                 out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
-                out.tri = c.prim_to_tri[h.primitive_id];
+                out.tri = opaque_id(c.prim_to_tri,h.primitive_id);
             }
         }
         if (FC_HAS_TRANSPARENT && c.P->has_transparent != 0u) {
@@ -4281,7 +4306,7 @@ kernel void wf_init(device uint *ctrl [[buffer(0)]], uint tid [[thread_position_
 // all previous column lengths is c*(n/16)+min(c,n%16), so the intervals
 // are disjoint and cover the list once. No film or random index changes.
 inline uint wf_active_lane(constant Params &P, uint lane, uint live) {
-#if NB_GLASS_WALK
+#if NB_GLASS_WALK && NB_GLASS_PACKETS
     uint shift = P.transport.packet_shift;
     if (shift == 6u || shift == 8u) {
         uint packet = lane >> shift;
@@ -4480,12 +4505,12 @@ inline HitG wf_candidate(primitive_acceleration_structure accel,
                 float tmin_op = (source_alpha && !partner.hit) ? 0.0f : hw_tmin;
                 auto h = it.intersect(ray(o, d, tmin_op, tmax), accel);
                 if (h.type == intersection_type::triangle) {
-                    uint htri = prim_to_tri[h.primitive_id];
+                    uint htri = opaque_id(prim_to_tri,h.primitive_id);
                     if ((!source_alpha || partner.hit) && (htri == sid || htri == reject)) {
                         if (h.distance < 1e-5f) {
                             h = it.intersect(ray(o, d, h.distance + 5e-7f, tmax), accel);
                             if (h.type == intersection_type::triangle) {
-                                htri = prim_to_tri[h.primitive_id];
+                                htri = opaque_id(prim_to_tri,h.primitive_id);
                                 if (htri == sid || htri == reject) {
                                     need_exact = true;
                                 } else {
@@ -4541,7 +4566,7 @@ inline HitG wf_candidate(primitive_acceleration_structure accel,
             if (h.type == intersection_type::triangle) {
                 out.hit = true; out.t = h.distance; tmax = h.distance;
                 out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
-                out.tri = prim_to_tri[h.primitive_id];
+                out.tri = opaque_id(prim_to_tri,h.primitive_id);
             }
         }
         if (FC_HAS_TRANSPARENT && P.has_transparent != 0u) {
@@ -4824,7 +4849,9 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                      device const uint *prim_to_tri [[buffer(26),function_constant(FC_INLINE_RAYS)]],
 #if NB_GLASS_WALK
                      device const uint *walk_partners [[buffer(27),function_constant(FC_INLINE_RAYS)]],
+#if NB_GLASS_CULL
                      constant float4 &rect_clearance [[buffer(28),function_constant(FC_INLINE_RAYS)]],
+#endif
 #endif
 #endif
                      uint simd_width [[threads_per_simdgroup]],
@@ -4858,7 +4885,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                 it.force_opacity(forced_opacity::opaque);
                 auto hit = it.intersect(ray(wr.o_skip.xyz, wr.d_len.xyz, 0.0f, INFINITY), accel);
                 if (hit.type == intersection_type::triangle) {
-                    wh = float4(hit.distance, hit.triangle_barycentric_coord, as_type<float>(prim_to_tri[hit.primitive_id]));
+                    wh = float4(hit.distance, hit.triangle_barycentric_coord, as_type<float>(opaque_id(prim_to_tri,hit.primitive_id)));
                 }
             }
         } else
@@ -4911,6 +4938,21 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
         // lane can stay local for several bounces before the next compaction.
         // The host permits this only with one AS, no volume, no source query.
         uint segment=0u;
+#if NB_GLASS_STRATA
+        // Successive ideal interfaces partition a single uniform variate.
+        // Re-seed before loss of precision or at a non-delta event.
+        // In the inline variant, a delta has no MIS competitor, and the
+        // two zero slots can carry the conditional CDF across compaction.
+        // Unpack before any use, preserving both ray and sampler layout.
+        float residual=0.f, interval=0.f;
+        uint reflected=0u;
+        if (FC_INLINE_RAYS && (wbits & (1u<<28))) {
+            residual=mis_pdf;
+            interval=mis_distance;
+            mis_pdf=mis_distance=0.f;
+            reflected=(wbits>>29)&3u;
+        }
+#endif
         do {
             if (FC_INLINE_RAYS) {
                 c.prim_to_tri=prim_to_tri;
@@ -4961,7 +5003,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 0.0f);
 
             bool test_emitters = !camera_ray;
-#if NB_GLASS_WALK
+#if NB_GLASS_WALK && NB_GLASS_CULL
             if (FC_INLINE_RAYS) {
                 if (test_emitters && hhit && rect_clearance.w > 0.f) {
                     // The ball excludes every rectangle plane, so two strictly
@@ -5098,6 +5140,26 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                 }
             }
 
+            // Alpha and direct emitter hits are already resolved. A dark
+            // secondary with closed guides has no further contribution if
+            // roulette kills it. Preserve the sampler's original ordering.
+            bool late_rr = bounce > 1u;
+#if NB_EARLY_RR && !NB_GLASS_STRATA
+            if (!FC_HAS_VOLUME && !FC_HAS_RASTER && !camera_ray && !aov_open &&
+                is_zero(m.emis.xyz)) {
+                if (terminate_next) break;
+                if (late_rr) {
+                    float prob=min(sqrt(maxc(tp)),1.f);
+                    if (prob<=0.f) break;
+                    if (prob<1.f) {
+                        if (next1(s)>=prob) break;
+                        tp*=1.f/prob;
+                    }
+                    late_rr=false;
+                }
+            }
+#endif
+
             float3 base = m.base.xyz;
             float rough = m.base.w;
             if (m.proc != 0u) {
@@ -5136,7 +5198,12 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                     aov_tp *= refl + (1.f-refl)*avg3(tint);
                 }
                 if (terminate_next) break;
-                if (bounce > 1u) {
+#if NB_GLASS_STRATA
+                bool stratify = FC_INLINE_RAYS && n_diff == 0u;
+#else
+                constexpr bool stratify = false;
+#endif
+                if (late_rr && !stratify) {
                     float prob = min(sqrt(maxc(tp)),1.f);
                     if (prob <= 0.f) break;
                     if (prob < 1.f) {
@@ -5148,10 +5215,47 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                 float u = next4(s,sobol_t).w;
                 float eta = backfacing ? 1.f / m.p1.y : m.p1.y;
                 pdf = 1.f;
+#if NB_GLASS_STRATA
+                if (stratify) {
+                    float ci=saturate(dot(wi,sn));
+                    float2 fc=fresnel_dielectric(ci,eta);
+                    float3 tr=(1.f-fc.x)*tint;
+                    float pr=fc.x/max(fc.x+avg3(tr),1.e-12f);
+                    if (interval<1.f/1024.f) { residual=min(u,0.99999994f); interval=1.f; }
+                    bool tilt=n_trans>=1u && (NB_GLASS_STRATA==3 ? reflected<2u : n_gloss<2u);
+                    float floor_r=backfacing ? (NB_GLASS_STRATA==4 ? 0.25f : 0.5f) :
+                                      (NB_GLASS_STRATA==2 ? 0.04f : 0.125f);
+                    // Preserve deterministic events including TIR. Throughput
+                    // below uses f divided by the actual proposal mass. The
+                    // auxiliary guide instead needs the likelihood ratio.
+                    float q=(tilt && pr>0.f && pr<1.f) ? max(pr,floor_r) : pr;
+                    bool reflect_ray=residual<q;
+                    pdf=reflect_ray ? q : 1.f-q;
+                    if (!(pdf>0.f)) break;
+                    residual=clamp((residual-(reflect_ray ? 0.f:q))/pdf,0.f,0.99999994f);
+                    interval*=pdf;
+                    aov_tp*=(reflect_ray ? pr:1.f-pr)/pdf;
+                    if (reflect_ray) {
+                        reflected+=uint(pr<1.f);
+                        wo=2.f*ci*sn-wi;
+                        f=float3(fc.x);
+                        label=L_MIRROR;
+                    } else {
+                        wo=safe_normalize(sn*(ci/eta-fc.y)-wi/eta);
+                        f=tr;
+                        label=L_REFRACT;
+                    }
+                    if ((dot(ng,wo)<0.f)!=(label==L_REFRACT)) break;
+                } else
+#endif
                 if (!sample_delta_glass(sn,ng,wi,eta,tint,u,wo,f,pdf,label)) break;
             } else
 #endif
             {
+#if NB_GLASS_STRATA
+                interval=0.f;
+                reflected=0u;
+#endif
                 Aov aov;
                 aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
                 Closure cl = build_closure(!NB_REF && P.transport.directional != 0, !NB_REF && diffuse_ray ? P.transport.caustics : 3u, m, tab, base, rough, n, ng, wi, backfacing, blur, aov_open, aov, m.p1.x, m.emis.xyz, false);
@@ -5186,7 +5290,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
 
                 if (terminate_next) break;
 
-                if (bounce > 1u) {
+                if (late_rr) {
                     float prob = min(sqrt(maxc(tp)), 1.0f);
                     if (prob <= 0.0f) break;
                     if (prob < 1.0f) {
@@ -5285,6 +5389,13 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             uint nz = (s.group & 0x3ffu) | ((guard & 0xffu) << 10) | ((bounce & 0xffu) << 18) | ((n_vol & 0x3fu) << 26);
             uint nw = (n_diff & 0x3fu) | ((n_gloss & 0x3fu) << 6) | ((n_trans & 0x3fu) << 12) | ((n_transp & 0x3fu) << 18)
                     | (diffuse_ray ? (1u << 27) : 0u) | (camera_ray ? (1u << 24) : 0u) | (terminate_next ? (1u << 25) : 0u) | (aov_open ? (1u << 26) : 0u);
+#if NB_GLASS_STRATA
+            if (FC_INLINE_RAYS && interval>=1.f/1024.f && mis_pdf==0.f && mis_distance==0.f) {
+                nw|=(1u<<28)|(min(reflected,2u)<<29);
+                states[pid].tp_mis.w=residual;
+                rays[pid].d_len.w=interval;
+            }
+#endif
             states[pid].meta = uint4(pixel_idx, sample_index, nz, nw);
         }
     }

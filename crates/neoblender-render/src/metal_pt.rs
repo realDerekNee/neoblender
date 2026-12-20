@@ -431,6 +431,8 @@ fn anim_wf_batch(npx: usize, pass1: u32, refine: u32, adaptive_threshold: f32) -
 pub(crate) struct GpuImage {
     /// Per-pixel averages (empty when the Metal denoiser ran and the raw AOVs are not needed).
     pub groups: Vec<Vec<[f32; 3]>>,
+    /// Optional primary hit classification, never part of a public radiance AOV.
+    pub glass_class: Option<Vec<u8>>,
     pub depth: Vec<f32>,
     pub color: Vec<[f32; 3]>,
     pub albedo: Vec<[f32; 3]>,
@@ -1754,7 +1756,9 @@ fn system_default_device() -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
 
 #[allow(clippy::const_is_empty)] // Build script emits an empty sentinel when the Metal CLI is unavailable.
 fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retained<ProtocolObject<dyn MTLLibrary>>> {
-    if crate::pathtracer::physics_reference() || !crate::pathtracer::reciprocal_bsdf()
+    if neoblender_ir::envvar::var("CORE_DIRECT_ID").as_deref() == Ok("1")
+        || neoblender_ir::envvar::var("CORE_EARLY_RR").as_deref() == Ok("1")
+        || crate::pathtracer::physics_reference() || !crate::pathtracer::reciprocal_bsdf()
         || !crate::pathtracer::filter_glossy() || crate::pathtracer::physics_unclamped()
         // R6 product shaders use the generic material layout by default.
         // Specialised uploads must also compile the corresponding variant.
@@ -1795,7 +1799,7 @@ fn init() -> Result<Gpu, String> {
             opts.setMathMode(MTLMathMode::Fast);
         }
         let src = format!(
-            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n#define NB_MATERIALS {}\n#define NB_CURVES {}\n#define NB_INLINE_OPAQUE {}\n#define NB_GLASS_WALK {}\n{SRC}",
+            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n#define NB_MATERIALS {}\n#define NB_CURVES {}\n#define NB_INLINE_OPAQUE {}\n#define NB_GLASS_WALK {}\n#define NB_GLASS_STRATA {}\n#define NB_GLASS_CULL {}\n#define NB_GLASS_PACKETS {}\n#define NB_DIRECT_ID {}\n#define NB_EARLY_RR {}\n{SRC}",
             u8::from(crate::pathtracer::physics_reference()),
             u8::from(crate::pathtracer::physics_unclamped()),
             u8::from(crate::pathtracer::reciprocal_bsdf()),
@@ -1806,6 +1810,11 @@ fn init() -> Result<Gpu, String> {
             u8::from(curve_specialization()),
             inline_mode(),
             glass_walk(),
+            glass_strata(),
+            u8::from(glass_cull()),
+            u8::from(glass_packets() != 0),
+            u8::from(neoblender_ir::envvar::var("CORE_DIRECT_ID").as_deref() == Ok("1")),
+            u8::from(neoblender_ir::envvar::var("CORE_EARLY_RR").as_deref() == Ok("1")),
         );
         dev.newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
             .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?
@@ -2420,6 +2429,41 @@ fn glass_walk() -> usize {
             _ => 0,
         }
     })
+}
+
+// The inactive options must disappear from the shader as well as from
+// the scene setup. Capture them once so encoder bindings agree with init.
+fn glass_cull() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        glass_walk() != 0 && neoblender_ir::envvar::var("CORE_GLASS_CULL").as_deref() == Ok("1")
+    })
+}
+
+fn glass_packets() -> u32 {
+    static BITS: OnceLock<u32> = OnceLock::new();
+    *BITS.get_or_init(|| match neoblender_ir::envvar::var("CORE_GLASS_PACKETS").as_deref() {
+        Ok("row") => 1,
+        Ok("64") => 6,
+        Ok("256") => 8,
+        _ => 0,
+    })
+}
+
+// Only change the unclamped reference estimator in the serial, bounded
+// glass walk. A different path probability would interact with clamping.
+fn glass_strata() -> u8 {
+    // The long stratified walk is retired. Keep both the segment length
+    // and total work per command bounded for the new estimators.
+    if !matches!(glass_walk(), 2 | 4) || !crate::pathtracer::physics_reference() {
+        return 0;
+    }
+    match neoblender_ir::envvar::var("CORE_GLASS_STRATA").as_deref() {
+        Ok("nested") => 2,
+        Ok("pair") => 3,
+        Ok("soft") => 4,
+        _ => 0,
+    }
 }
 
 // Process-wide shader variant. Bit 0 traces the closest hit in shade,
@@ -3136,6 +3180,8 @@ fn render_attempt(
             ids[k].push(i as u32);
         }
         let prim_to_tri: Vec<u32> = ids[0].iter().chain(ids[1].iter()).copied().collect();
+        // This is the layout assumed by the optional opaque_id specialization.
+        debug_assert!(!ids[1].is_empty() || prim_to_tri.iter().copied().eq(0..tris.len() as u32));
         // Validate the corner slots against the most recent full build.
         // Rebuild periodically to bound tree degradation after large edits.
         let source = sc_guard.as_ref().filter(|old| {
@@ -3266,6 +3312,9 @@ fn render_attempt(
     let b_partners = &sc.b_partners;
     let has_transparent = sc.has_transparent;
     let n_opaque = sc.n_opaque;
+    if dbg && neoblender_ir::envvar::var("CORE_DIRECT_ID").as_deref() == Ok("1") {
+        eprintln!("nb: primitive identity eligible={}", !has_transparent);
+    }
     let n_transp = sc.n_transp;
     let has_transmission = sc.has_transmission;
 
@@ -3701,6 +3750,18 @@ fn render_attempt(
         && !profile_passes
         && diagnostic.is_none()
         && neoblender_ir::envvar::var("CORE_GLASS_ERROR").as_deref() == Ok("1");
+    // The default adaptive half-buffer is private. Use shared storage
+    // only on this explicitly requested still, before its first dispatch.
+    let glass_plane = if walk && glass_strata() != 0
+        && neoblender_ir::envvar::var("CORE_GLASS_DETAIL").as_deref() == Ok("1")
+    {
+        let shared = dev.newBufferWithLength_options(npx * 16, MTLResourceOptions::StorageModeShared)
+            .ok_or("glass classes")?;
+        adaptive_gpu.as_mut().ok_or("missing glass pilot")?.half_sum = shared.clone();
+        Some(shared)
+    } else {
+        None
+    };
     if (flat_end > 0 || walk)
         && attempt.recovering()
         && neoblender_ir::envvar::var("CORE_PACE_BUSY").as_deref() == Ok("1")
@@ -3780,7 +3841,7 @@ fn render_attempt(
         // Shadow queries, sampled lights, mesh emitters and MIS are unaffected.
         let mut clearance = [0f32; 4];
         if walk
-            && neoblender_ir::envvar::var("CORE_GLASS_CULL").as_deref() == Ok("1")
+            && glass_cull()
             && !ls.analytic.is_empty()
             && ls.analytic.iter().all(|l| matches!(l.shape, LightShape::Rect { .. }))
         {
@@ -3798,6 +3859,9 @@ fn render_attempt(
         }
         if dbg && walk {
             eprintln!("nb: glass walk steps={} depth={}", glass_walk(), params.max_bounce);
+            if glass_strata() != 0 {
+                eprintln!("nb: glass strata={}", glass_strata());
+            }
         } else if dbg && shade.inline_rays {
             eprintln!("nb: in-shade opaque mode={inline}");
         }
@@ -3921,16 +3985,7 @@ fn render_attempt(
         // Preserve the sampler, path cap, queue length, physical pixel and
         // summation order. Only change the order compact paths reach the
         // hardware. A separate dense launch is still coherent in image space.
-        let packets = if walk {
-            match neoblender_ir::envvar::var("CORE_GLASS_PACKETS").as_deref() {
-                Ok("row") => 1,
-                Ok("64") => 6,
-                Ok("256") => 8,
-                _ => 0,
-            }
-        } else {
-            0
-        };
+        let packets = if walk { glass_packets() } else { 0 };
         if packets != 0 && dbg {
             eprintln!("nb: coherent compact packets shift={packets}");
         }
@@ -3976,7 +4031,9 @@ fn render_attempt(
         if walk && !glass_error {
             return Err("glass walk requires a bounded pilot".into());
         }
-        let path_cap = if walk {
+        let path_cap = if walk && glass_strata() != 0 {
+            path_cap.min(8192)
+        } else if walk {
             // Even the pilot uses the smaller refill limit.
             path_cap.min(crate::metal_still::GLASS_REFILL)
         } else if guarded_glass {
@@ -4338,11 +4395,13 @@ fn render_attempt(
                         enc.setBuffer_offset_atIndex(Some(&b_p2t), 0, 26);
                         if walk {
                             enc.setBuffer_offset_atIndex(Some(b_partners), 0, 27);
-                            enc.setBytes_length_atIndex(
-                                NonNull::from(&clearance).cast(),
-                                std::mem::size_of_val(&clearance),
-                                28,
-                            );
+                            if glass_cull() {
+                                enc.setBytes_length_atIndex(
+                                    NonNull::from(&clearance).cast(),
+                                    std::mem::size_of_val(&clearance),
+                                    28,
+                                );
+                            }
                         }
                     }
                     enc.setBytes_length_atIndex(params_ptr, params_len, 0);
@@ -4903,6 +4962,27 @@ fn render_attempt(
     let need = plan.is_some() || denoised.is_none() || neoblender_ir::envvar::var_os("DUMP_AOV").is_some();
     let out = if need {
         GpuImage {
+            glass_class: glass_plane.as_ref().and_then(|buffer| {
+                if !adaptive_gpu.as_ref().is_some_and(|mask| mask.glass_error) {
+                    return None;
+                }
+                // SAFETY: Both shared float4 buffers cover npx pixels and
+                // are initialized by the full first pass. All writes have
+                // completed. The pool remains locked throughout this copy.
+                let classes = unsafe { std::slice::from_raw_parts(buffer.contents().as_ptr().cast::<[f32; 4]>(), npx) };
+                let counts = unsafe { std::slice::from_raw_parts(acc_a.contents().as_ptr().cast::<[f32; 4]>(), npx) };
+                Some(classes.iter().zip(counts).map(|(h,a)| {
+                    if a[3] < 8. {
+                        0
+                    } else if h[3] == a[3] {
+                        1
+                    } else if h[3] == 0. {
+                        2
+                    } else {
+                        0
+                    }
+                }).collect())
+            }),
             groups: if let Some(buffer) = &groups {
                 // Completed, shared, allocated as group_count tightly packed float4 planes.
                 let values = unsafe {
@@ -4946,6 +5026,7 @@ fn render_attempt(
     } else {
         GpuImage {
             groups: vec![],
+            glass_class: None,
             depth: vec![],
             color: Vec::new(),
             albedo: Vec::new(),
