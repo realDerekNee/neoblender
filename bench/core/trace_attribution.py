@@ -1,19 +1,22 @@
 """Separate sample allocation, queue compaction, lobes and opaque hit sorting."""
 
+import itertools
 import re
 import sys
 from pathlib import Path
 from statistics import median
 
 import metal_batch as mb
+import numpy as np
 import product_metal as pm
 import trace_adaptive as ta
 import trace_match as tm
 from paired_pacing import save
 from physics_r2_report import FG, GOLD, MINT, PANEL, SOFT, canvas
+from PIL import Image
 from product_linear import image, load, tile
 from trace_breakdown import SAFE
-from trace_panels import TITLES, counters
+from trace_panels import TITLES, counters, png
 
 # Same sampling decision intervals for the first four treatments.
 MODES = {
@@ -93,6 +96,38 @@ def info(d):
             )
 
 
+def adjacent(d):
+    # Compare different configurations separately from within-process drift.
+    rows = []
+    for scene in SAFE:
+        for seed in pm.seeds:
+            for name, other in itertools.pairwise(MODES):
+                tags = (f"{name}_{seed}", f"{other}_{seed}")
+                paths = [d / scene / tag for tag in tags]
+                a, b = [
+                    image(path / "linear.f32", 1280, 720).astype(float)
+                    for path in paths
+                ]
+                x, y = [np.asarray(Image.open(png(d, scene, tag)), int) for tag in tags]
+                delta = np.abs(x - y).max(axis=-1)
+                rows.append(
+                    {
+                        "scene": scene,
+                        "seed": seed,
+                        "from": name,
+                        "to": other,
+                        "same_checks": allocation(paths[0])["checks"]
+                        == allocation(paths[1])["checks"],
+                        "nrmse_pct": 100 * np.sqrt(np.sum((a - b) ** 2) / np.sum(a**2)),
+                        "exact_linear": bool(np.array_equal(a, b)),
+                        "changed_pixels": int(np.count_nonzero(delta)),
+                        "max_byte_difference": int(delta.max()),
+                        "over_eight": int(np.count_nonzero(delta > 8)),
+                    }
+                )
+    save(d / "adjacent.csv", rows)
+
+
 def score(root, d):
     sys.path.insert(0, str(tm.timed.AUDIT))
     import accept as a
@@ -100,6 +135,7 @@ def score(root, d):
     assert 0 < load(d / "lease.json")["seconds"] < 600
     info(d)
     counters(d)
+    adjacent(d)
     cy = root / "round70/cycles"
     assert 0 < load(cy.parent / "lease.json")["seconds"] < 600
     plan = ta.config(root)
