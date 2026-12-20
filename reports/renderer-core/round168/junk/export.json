@@ -1,0 +1,24 @@
+{
+  "argv": [
+    "/Applications/Blender.app/Contents/MacOS/Blender",
+    "-b",
+    "--factory-startup",
+    "-Y",
+    "-t",
+    "6",
+    "--python-exit-code",
+    "1",
+    "-P",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-render-core/target/single/bounded-v2/bench/huge/instanced.py",
+    "--",
+    "{\"scene\": \"junk\", \"blend\": \"/Users/dereknee/Documents/flowith/.scene-library/dl/junk-shop/x/junkshop/main.blend\", \"height\": 1080, \"out\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-render-core/target/single/bounded-v2/junk-qsmgrd8w\", \"bulk_mesh\": true, \"edits\": null, \"seal\": false, \"pillow\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-render-core/.core-env/lib/python3.12/site-packages\"}"
+  ],
+  "flags": {
+    "NB_MATERIAL_NODES": "1",
+    "NB_PACK_IMAGES": "1",
+    "NB_LARGE_ATLAS": "1",
+    "NB_CLAMP_INDIRECT": "1",
+    "NB_PHYSICS_REFERENCE": "0",
+    "NB_BENCH_STOP_ON_RESET": "1"
+  }
+}

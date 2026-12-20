@@ -1,0 +1,26 @@
+{
+  "version": "84a1fb1494cf695273b486915d14d8a2294d4406",
+  "parent": "94e74edd1c7e6492fe685490d17fe9a49d5e43c0ec406c3e6f38e2baf1e60ac8",
+  "change": "92543824f94b30898082faf6f40309c4c136b1de916c5882442d734f3bad95b8",
+  "work": 262144,
+  "plain": "d165be3202c32fa2b3079531deb2b9601d89beff",
+  "command": [
+    "cargo",
+    "build",
+    "--offline",
+    "--locked",
+    "--release",
+    "-j2",
+    "--target-dir",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-render-core/target/single/build",
+    "--manifest-path",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-render-core/target/single/bounded-v2/Cargo.toml",
+    "-p",
+    "neoblender-render",
+    "--features",
+    "huge-scenes",
+    "--example",
+    "instanced"
+  ],
+  "exe": "c2159b5b25cc3d921bef5003dd14953bf3f77748a2274a32b700d1b79f31aaff"
+}

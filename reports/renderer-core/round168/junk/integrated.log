@@ -1,0 +1,17 @@
+2026-12-20T14:53:42 lock 76247 instanced NB_PHYSICS_REFERENCE 0
+samples 4 GPU 1334.9 ms
+samples 8 GPU 2671.3 ms
+samples 16 GPU 5362.7 ms
+samples 24 GPU 8044.4 ms
+samples 32 GPU 10725.0 ms
+samples 4 GPU 1346.2 ms
+samples 8 GPU 2689.9 ms
+samples 16 GPU 5370.7 ms
+samples 24 GPU 8048.7 ms
+samples 32 GPU 10740.0 ms
+samples 4 GPU 1332.1 ms
+samples 8 GPU 2675.3 ms
+samples 16 GPU 5355.8 ms
+samples 24 GPU 8044.9 ms
+samples 32 GPU 10725.4 ms
+2026-12-20T14:54:17 end 76247 0

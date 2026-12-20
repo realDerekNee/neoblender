@@ -1,0 +1,48 @@
+{
+  "revision": "84a1fb1494cf695273b486915d14d8a2294d4406",
+  "bounded": {
+    "version": "84a1fb1494cf695273b486915d14d8a2294d4406",
+    "parent": "94e74edd1c7e6492fe685490d17fe9a49d5e43c0ec406c3e6f38e2baf1e60ac8",
+    "change": "92543824f94b30898082faf6f40309c4c136b1de916c5882442d734f3bad95b8",
+    "work": 262144,
+    "plain": "d165be3202c32fa2b3079531deb2b9601d89beff"
+  },
+  "scene": "junk",
+  "source": "/Users/dereknee/Documents/flowith/.scene-library/dl/junk-shop/x/junkshop/main.blend",
+  "sha": "197988106ac3232219cf62d2b26de9541a8326fde960abd0718e043049467afb",
+  "bytes": 403887400,
+  "h": 1080,
+  "spp": 8,
+  "seeds": [
+    69061,
+    5129,
+    26713,
+    26713,
+    5129,
+    69061
+  ],
+  "runs": 3,
+  "env": {
+    "NB_MATERIAL_NODES": "1",
+    "NB_PACK_IMAGES": "1",
+    "NB_LARGE_ATLAS": "1",
+    "NB_CLAMP_INDIRECT": "1",
+    "NB_PHYSICS_REFERENCE": "0",
+    "NB_BENCH_STOP_ON_RESET": "1"
+  },
+  "sampler": "NB_TRIAL_VECTOR_SUPPORT",
+  "scripts": {
+    "instanced.py": "b2085936d89ea0463c46f0e23f9cf41a9a7644e2c17ee7ad59bf7fff9762a143",
+    "composite.py": "7a708fbe1b134877a4493b2b594e8c392b73e951df9aaa421d1e2a79d8f6a787",
+    "project.py": "6ff2f5cb6844146cd9803d395a4e45ae85d08e676a4e16801617222008c7563d",
+    "plain_output13.py": "dbed15c9db05db28a958d9121c82e4fe7146c16ef1c462ad8c549097a9a2b5c4"
+  },
+  "order": [
+    "BA",
+    "AB",
+    "BA",
+    "AB",
+    "BA",
+    "AB"
+  ]
+}

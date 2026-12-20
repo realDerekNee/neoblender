@@ -1,0 +1,2 @@
+2026-12-20 14:48:38  take   nb-render-core         pid 75433  等了 14m42s    bench/core/trace_projects163.py ../../neoblender-renderer/core run junk ticket2 all
+2026-12-20 14:50:15  free   nb-render-core         pid 75433  拿了 1m37s     bench/core/trace_projects163.py ../../neoblender-renderer/core run junk ticket2 all

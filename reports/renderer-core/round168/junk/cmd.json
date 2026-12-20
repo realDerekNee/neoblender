@@ -1,0 +1,19 @@
+{
+  "argv": [
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-render-core/target/single/bounded-v2/instanced",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-render-core/target/single/bounded-v2/junk-qsmgrd8w",
+    "8",
+    "26713",
+    "3",
+    "A"
+  ],
+  "flags": {
+    "NB_MATERIAL_NODES": "1",
+    "NB_PACK_IMAGES": "1",
+    "NB_LARGE_ATLAS": "1",
+    "NB_CLAMP_INDIRECT": "1",
+    "NB_PHYSICS_REFERENCE": "0",
+    "NB_BENCH_STOP_ON_RESET": "1",
+    "NB_TRIAL_VECTOR_SUPPORT": "0"
+  }
+}

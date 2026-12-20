@@ -1,0 +1,4 @@
+renderer-core / FIFO 75433 2026-12-20T14:48:38
+DISCARD Metal command buffer error ed at crates/neoblender-render/examples/instanced.rs:19:107:
+called `Result::unwrap()` on an `Err` value: "huge Metal command failed: Some(NSError { code: 2, localizedDescription: \"Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)\", domain: \"MTLCommandBufferErrorDomain\", userInfo: {\"NSLocalizedDescription\": <__NSCFString: 0x765ec90120>, \"NSUnderlyingError\": <NSError: 0x765ec40db0>}, .. })"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace

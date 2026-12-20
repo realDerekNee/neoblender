@@ -1,0 +1,71 @@
+{
+  "previous_completed_26713A": {
+    "device": "Apple M4 Pro",
+    "width": 2160,
+    "height": 1080,
+    "sample_group": 4,
+    "spp": 8,
+    "seed": 26713,
+    "metal_rt": true,
+    "staged": false,
+    "stages": 1,
+    "scattering": false,
+    "effective_controls": [
+      [
+        4.0,
+        4.0,
+        6.0,
+        12.0
+      ],
+      [
+        8.0,
+        1.0,
+        0.5,
+        1.5
+      ],
+      [
+        0.0,
+        0.0,
+        1.0,
+        1.0
+      ]
+    ],
+    "shadow_vm": false,
+    "query": true,
+    "direct_limit": 262144
+  },
+  "integrated_76247": {
+    "device": "Apple M4 Pro",
+    "width": 2160,
+    "height": 1080,
+    "sample_group": 4,
+    "spp": 32,
+    "seed": 17431,
+    "metal_rt": true,
+    "staged": false,
+    "stages": 1,
+    "scattering": false,
+    "effective_controls": [
+      [
+        4.0,
+        4.0,
+        6.0,
+        12.0
+      ],
+      [
+        8.0,
+        1.0,
+        0.5,
+        1.5
+      ],
+      [
+        0.0,
+        0.0,
+        1.0,
+        1.0
+      ]
+    ],
+    "shadow_vm": false,
+    "query": true
+  }
+}
