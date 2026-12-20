@@ -9,14 +9,34 @@ from paired_pacing import save
 from physics_r2_report import read
 
 
-def build():
+def build(studio=False):
     src = Path("crates/neoblender-render/src").resolve()
     work = Path("target/single")
+    imports = look = ""
+    if studio:
+        src = (work / "source-v105/crates/neoblender-render/src").resolve()
+        # Frozen hero_dark and glass_dark both use this exact post-AgX look.
+        shot = (src.parents[1] / "neoblender-kernel/src/shot.rs").read_text()
+        start = shot.index("const PRODUCT_LOOK:")
+        for preset in ("hero_dark", "glass_dark"):
+            assert (
+                "look: PRODUCT_LOOK"
+                in shot.split(f'name: "{preset}"', 1)[1].split("name:", 1)[0]
+            )
+        imports = (
+            "mod image { pub(crate) use super::ImageBuffer; }\n"
+            + f'#[path="{src}/look.rs"] mod look;\n'
+            + "use neoblender_ir::LookSettings;\n"
+            + shot[start : shot.index("};", start) + 2]
+            + "\n"
+        )
+        look = 'let mut ra = ra; look::apply_look(&mut ra, &PRODUCT_LOOK, std::env::var("NB_OFFLINE_SEED").unwrap().parse().unwrap());'
+
     deps = Path("target/core-v99/release/deps")
     code = (src / "pathtracer.rs").read_text()
     begin = code.index("const AGX_FLOOR_BOUND:")
     end = code.index("#[test]", begin)
-    program = work / "agx_probe.rs"
+    program = work / ("agx_studio.rs" if studio else "agx_probe.rs")
     program.write_text(
         f'#[path="{src}/tonemap.rs"] mod tonemap;\n'
         f'#[path="{src}/cache_dir.rs"] mod cache_dir;\n'
@@ -25,6 +45,7 @@ use tonemap::{display_rgba8,ViewTransform};
 use rayon::prelude::*;
 struct ImageBuffer {width:u32,height:u32,rgba:Vec<u8>}
 """
+        + imports
         + code[begin:end]
         + """
 fn main(){
@@ -43,6 +64,12 @@ fn main(){
             if c.iter().all(|&x|x<=AGX_FLOOR_BOUND){ dark+=1; }
             let std=display_rgba8(c,ViewTransform::AgX,0.);
             diff+=rgba.iter().zip(std.iter()).filter(|(x,y)|x!=y).count();
+        }
+        if let Some(path)=std::env::var_os("NB_OFFLINE_RGBA"){
+            """
+        + look
+        + """
+            std::fs::write(path,&ra.rgba).unwrap();
         }
         println!("{} {}",dark,diff);
     }

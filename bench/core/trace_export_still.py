@@ -77,6 +77,7 @@ def package(root, n):
 
 逐张和双种子均值图的线性误差由 HDR 总和、平方差和参考平方和复算。核对三颗与 Cycles 交叉的九种配对。包里包含标量与原图哈希，未收录整幅浮点图。时间从逐帧回执中重算，检查设备、钳制、光泽、降噪、漂移及触限。第 99 轮另含逐像素暗区线性 RGB 和原始参考，按同一坐标复算后处理偏差。
 
+{("第 105 轮再从线性图统计量复算 18 张手机对 15 张同设置 Cycles 成片的 270 组误差，并核对当轮九次热帧的达标数。交叉检验不改变计时结果。" if n == 105 else "")}
 只做离线验算，无需访问 GPU。profiles.json 只记录实测设置。共享桌面上不要重跑旧故障批次或重复提交玻璃下限 48。
 """,
         )
@@ -90,7 +91,10 @@ def package(root, n):
             "counters.csv",
             "profiles.json",
             "evidence.zip",
-        ] + (["crops.npz", "flux.csv", "commands.csv"] if n == 99 else []):
+        ] + {
+            99: ["crops.npz", "flux.csv", "commands.csv"],
+            105: ["cross.csv", "robust.csv"],
+        }.get(n, []):
             z.write(d / f, d.name + "/" + f)
     print(
         "Cross max NRMSE",

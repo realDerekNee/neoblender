@@ -199,6 +199,74 @@ def verify_glass(d):
         assert len(rows(d, "commands.csv")) == 12
 
 
+def verify_extra_pairs(d, info, rec, evidence):
+    """Recompute all 270 comparisons. Keep historical timings out of the price."""
+    for f in ("cross.csv", "robust.csv"):
+        assert (d / f).read_bytes() == evidence.read(f)
+    pairs = rows(d, "cross.csv")
+    summary = rows(d, "robust.csv")
+    assert len(pairs) == 270 and len(summary) == 6
+    refs = {}
+    sources = {}
+    seen = set()
+    groups = {}
+    for p in pairs:
+        n, m, s = int(p["round"]), p["mode"], int(p["seed"])
+        rid, t = int(p["reference_round"]), int(p["reference_seed"])
+        assert n in (104, 105) and s in SEEDS[n]
+        assert rid in (70, 90, 102, 104, 105) and (rid == 70 or t in SEEDS[rid])
+        label = "phone_dark/" + m
+        source = (n, m, s)
+        v = [
+            float(p[key])
+            for key in ("total", "reference", "squared_error", "reference_power")
+        ]
+        ref = (rid, p["reference_sha"], v[1], v[3])
+        assert refs.setdefault(t, ref) == ref
+        trial = (p["source_sha"], v[0])
+        assert sources.setdefault(source, trial) == trial
+        assert (source, t) not in seen
+        seen.add((source, t))
+        if n == 105:
+            assert rec[label, s]["hash"] == trial[0]
+            close(v[0], info[label][str(s)]["sums"][0])
+            if rid == 105:
+                assert info[label][str(t)]["cycles_sha256"] == ref[1]
+                assert v == info[label]["cross"][f"{s}/{t}"]
+        e, q = errors(v)
+        close(e, p["energy_pct"])
+        close(q, p["nrmse_pct"])
+        passed = abs(e) <= 2 and q <= 6
+        extra = abs(e) <= 1.5 and q <= 5.6
+        assert str(passed) == p["qualified"] and str(extra) == p["margin"]
+        groups.setdefault((n, m), []).append((passed, extra, abs(e), q))
+    assert len(refs) == 15 and len(sources) == 18 and len(groups) == 6
+    assert len({ref[1] for ref in refs.values()}) == 15
+    assert all(
+        sum(r[0] == k for r in refs.values()) == 3 for k in (70, 90, 102, 104, 105)
+    )
+    for row in summary:
+        n, m = int(row["round"]), row["mode"]
+        g = groups.pop((n, m))
+        assert len(g) == 45
+        assert sum(p[0] for p in g) == int(row["qualified_of_45"])
+        assert sum(p[1] for p in g) == int(row["margin_of_45"])
+        close(max(p[2] for p in g), row["max_energy_pct"])
+        close(max(p[3] for p in g), row["max_nrmse_pct"])
+        if n == 105:
+            ms = [
+                json.loads(evidence.read(f"phone_dark/{m}_{s}/actual.json"))["ms"]
+                for s in SEEDS[105]
+            ]
+            times = [t for batch in ms for t in batch]
+            assert len(times) == 9
+            assert sum(t <= 115 for t in times) == int(row["hot_115_of_9"])
+            assert sum(median(ts) <= 115 for ts in ms) == int(row["seed_115_of_3"])
+            close(min(times), row["hot_min_ms"])
+            close(max(times), row["hot_max_ms"])
+    print("270 cross-checks verified. Current hot-frame tails verified.")
+
+
 def replay(d, n):
     if n == 96:
         patches(d)
@@ -223,6 +291,8 @@ def replay(d, n):
         ]:
             assert f.read(name) == (d / name).read_bytes()
         assert 0 < json.loads(f.read("lease.json"))["seconds"] < 600
+        if n == 105:
+            verify_extra_pairs(d, info, rec, f)
         cy = json.loads(f.read("cycles/actual.json"))
         batch = json.loads(f.read("batch.json"))
         assert len(batch["jobs"]) == len(rec)
