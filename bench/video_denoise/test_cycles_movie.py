@@ -1,0 +1,67 @@
+"""CPU-only coverage of the movie timer and its GPU lease limits."""
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import time
+import unittest
+from unittest.mock import patch
+
+import bounded
+from cycles_movie import load_records, render_chunk
+
+
+class MovieTimer(unittest.TestCase):
+    def test_lease_clamps_long_requests(self):
+        start = time.monotonic()
+        b = bounded.Batch(None, lambda *args: None, 3600)
+        self.assertLessEqual(b.left(), 550)
+        self.assertLess(b.limit - start, 600)
+
+    def test_deadline_terminates_child(self):
+        log = []
+        b = bounded.Batch(None, lambda *args: log.append(args), 1.25)
+        with patch.object(bounded, 'owns', return_value=True), patch.object(bounded, 'renderers', return_value=set()):
+            with self.assertRaises(TimeoutError):
+                b.run([sys.executable, '-c', 'import time; time.sleep(20)'], 'timeout')
+        self.assertLess(time.monotonic() - b.start, 10)
+        self.assertEqual(log[-1][0], 'timeout')
+        self.assertLess(log[-1][4], 0)
+
+    def test_incomplete_and_inconsistent_runs(self):
+        with TemporaryDirectory(dir='.') as d:
+            path = Path(d) / 'fast.jsonl'
+            row = dict(frame=0, spp=7, seconds=1., oidn=True, device=['GPU'])
+            path.write_text(json.dumps(row))
+            self.assertEqual(load_records(path, 'fast'), [row])
+            for changes in [dict(frame=2), dict(frame=0), dict(spp=8), dict(oidn=False),
+                            dict(device=[]), dict(seconds=0)]:
+                other = dict(row, frame=1)
+                other.update(changes)
+                path.write_text(json.dumps(row) + '\n' + json.dumps(other))
+                with self.assertRaises(ValueError):
+                    load_records(path, 'fast')
+
+    def test_resume_after_partial_chunk_and_charge_encode_once(self):
+        class FakeBatch:
+            def run(self, command, name, stdout=None, **kwargs):
+                if command[0] == 'blender':
+                    self.frames = command[-2]
+                    for i in [80, 81]:
+                        row = dict(frame=i, spp=96, seconds=3., oidn=True, device=['GPU'], path='temp')
+                        print('CYCLESJSON', json.dumps(row), file=stdout)
+                elif command[0] == 'ffmpeg':
+                    self.length = command[command.index('-frames:v') + 1]
+                return 0, set()
+        runner = FakeBatch()
+        with TemporaryDirectory(dir='.') as d:
+            rows = render_chunk(runner, 'phone', 'test.blend', 80, Path(d), Path(d))
+        self.assertEqual(runner.frames.split(','), list(map(str, range(80, 160))))
+        self.assertEqual(runner.length, '2')
+        self.assertEqual(rows[0]['part'], 'phone-080-081.mp4')
+        self.assertGreater(rows[0]['encode_seconds'], 0.)
+        self.assertEqual(rows[1]['encode_seconds'], 0.)
+
+
+if __name__ == '__main__':
+    unittest.main()

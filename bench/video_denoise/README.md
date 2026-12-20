@@ -173,6 +173,33 @@ magnitude above 80, and SSIM uses Rec.709 luma. Cycles times are measured
 render-to-PNG with persistent data and include first-use overhead. No timing
 extrapolation from a single frame is a measured full-sequence speedup.
 
+## Measured Cycles sequence times
+
+Use the same exported .blend files as the calibration frames. The commands
+below take the shared GPU lock internally. Run from the worktree root.
+Each acquisition is limited to 550 seconds with a 25-second margin before
+starting another frame. The phone is split at 80-frame boundaries, or earlier
+when the margin is reached. Only a completely encoded chunk advances the
+resume cursor. Reuse a directory only with identical settings and inputs.
+
+```bash
+python3 -B "$B/test_cycles_movie.py"
+python3 -B "$B/cycles_movie.py" phone "$F/film.blend" "$O/cycles"
+python3 -B "$B/cycles_movie.py" fast "$D/fast.blend" "$O/cycles"
+python3 -B "$B/cycles_movie.py" detail "$D/detail.blend" "$O/cycles"
+```
+
+Keep the 96/7/88 spp presets fixed throughout each clip. The frame records
+include the device, denoiser, spp, render-to-PNG time and concurrent processes.
+Review overlap records and repeat affected batches in a new directory. Sum all
+frame times, then add the measured lossless RGB H.264 encodes (charged once
+per chunk). Report the render-only comparison too. The separate stream copy
+that joins chunks, Blender process startup and lock waits are excluded.
+Divide by the median NeoBlender movie time, including its own encode.
+Quality correspondence is based on a single frame per clip against each
+renderer's own high-spp image. Report the measured PSNR differences alongside
+the ratio, independently of the per-frame still acceptance tests.
+
 ## Per-frame acceptance
 
 The reference below is a separate, raw 256 spp image for **every** time step,
