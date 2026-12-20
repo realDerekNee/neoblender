@@ -379,6 +379,8 @@ def shader_options(parser):
     parser.add_argument("--fine-bands", action="store_true", help="bound both preview and full dispatches to 16K paths")
     parser.add_argument("--local-edits", action="store_true", help="bulk mesh patches and one reversible BLAS on shared uploads")
     parser.add_argument("--group-bands", action="store_true", help="group bounded grids of one sample into fewer serial commands")
+    parser.add_argument("--parallel-bands", choices=("8x4", "8x8", "16x4", "16x8", "32x4"),
+                        help="allow disjoint Classroom grids in one command to execute concurrently")
     parser.add_argument("--short-pacing", action="store_true", help="shorter idle intervals for small serial renders")
     parser.add_argument("--still-only", action="store_true", help="compile without wavefront or history kernels")
 
@@ -406,6 +408,13 @@ def setup(args):
     os.environ.pop("NB_FIRST_FRAME_PREENCODE", None)
     os.environ.pop("NB_FIRST_FRAME_GROUP_BANDS", None)
     os.environ.pop("NB_FIRST_FRAME_RETAIN_BLAS", None)
+    os.environ.pop("NB_FIRST_FRAME_PARALLEL_BANDS", None)
+    if shape := getattr(args, "parallel_bands", None):
+        if not (args.scene == "classroom" and args.height == 360 and args.spp <= 12
+                and args.fine_bands and args.group_bands and args.stream_mesh
+                and not getattr(args, "uncached_shaders", False)):
+            raise ValueError("concurrent rows require grouped fine 360-line Classroom grids")
+        os.environ["NB_FIRST_FRAME_PARALLEL_BANDS"] = shape
     if getattr(args, "local_edits", False):
         if not args.shared_upload or getattr(args, "mode", None) not in ("live", "warm"):
             raise ValueError("local edits require a resident shared upload")
@@ -502,6 +511,8 @@ def main(*, launched_ns=None):
                still_only=a.still_only, archive=bool(a.shader_cache), pipeline_pack=bool(a.pipeline_pack),
                short_pacing=a.short_pacing, shared_upload=a.shared_upload, early_bvh=a.early_bvh,
                group_bands=a.group_bands, fine_bands=a.fine_bands, bounded_bands=a.bounded_bands)
+    if a.parallel_bands:
+        job["parallel_bands"] = a.parallel_bands
     if a.keep_charts and not a.stream_mesh:
         p.error("retaining CPU chart scenes requires a streamed preview")
     if a.preview_pages:

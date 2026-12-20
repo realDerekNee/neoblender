@@ -4628,7 +4628,33 @@ fn render_attempt(
         } else {
             1
         };
+        // Only disjoint full-width row intervals of a single sample.
+        // The fixed film index is derived from the snapshotted row offset.
+        // Never share an encoder across sample accumulation dependencies.
+        let parallel = if grids > 1 && batch == 1 && w == 640 && h == 360 && budget == 16_384
+            && plan.is_none() && !compact
+        {
+            match std::env::var("NB_FIRST_FRAME_PARALLEL_BANDS").as_deref() {
+                Ok("8x4") => Some((8, 4)),
+                Ok("8x8") => Some((8, 8)),
+                Ok("16x4") => Some((16, 4)),
+                Ok("16x8") => Some((16, 8)),
+                Ok("32x4") => Some((32, 4)),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let (tg_w, tg_h) = parallel.unwrap_or((tg_w, tg_h));
+        if parallel.is_some() && tg_w * tg_h > pso.maxTotalThreadsPerThreadgroup() {
+            return Err("preview workgroup exceeds pipeline limit".into());
+        }
         if timing() {
+            if parallel.is_some() {
+                eprintln!("NB_STAGE concurrent_grids 1");
+                eprintln!("NB_STAGE group_width {tg_w}");
+                eprintln!("NB_STAGE group_height {tg_h}");
+            }
             eprintln!("NB_STAGE grids_per_command {grids}");
         }
         while s0 < stop {
@@ -4655,7 +4681,11 @@ fn render_attempt(
                         end
                     ))));
                 }
-                let enc = cb.computeCommandEncoder().ok_or("compute encoder")?;
+                let enc = if parallel.is_some() {
+                    cb.computeCommandEncoderWithDispatchType(MTLDispatchType::Concurrent)
+                } else {
+                    cb.computeCommandEncoder()
+                }.ok_or("compute encoder")?;
                 if details.is_some() {
                     enc.setLabel(cb.label().as_deref());
                 }

@@ -48,3 +48,24 @@ class ColdLaunch(unittest.TestCase):
             (p / "manifest.json").write_text(json.dumps(manifest))
             with self.assertRaises(ValueError):
                 check_pack(p)
+
+
+class ConcurrentGrids(unittest.TestCase):
+    def test_concurrent_grids_only_for_fine_classroom(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from resident import driver
+        import os
+        flags = dict(mode="fast", bounded_bands=False, scene="classroom", height=360, spp=12, stream_mesh=True,
+                     fine_bands=True, group_bands=True, parallel_bands="8x8",
+                     still_only=True, shader_cache=None, pipeline_pack=None, short_pacing=True)
+        with patch.dict(os.environ, {}):
+            for overrides in (dict(scene="monster"), dict(height=180), dict(spp=13),
+                              dict(uncached_shaders=True), dict(fine_bands=False),
+                              dict(group_bands=False), dict(stream_mesh=False)):
+                with self.assertRaises(ValueError):
+                    driver.setup(SimpleNamespace(**{**flags, **overrides}))
+            driver.setup(SimpleNamespace(**flags))
+            self.assertEqual(os.environ["NB_FIRST_FRAME_PARALLEL_BANDS"], "8x8")
+            driver.setup(SimpleNamespace(**{**flags, "parallel_bands": None}))
+            self.assertNotIn("NB_FIRST_FRAME_PARALLEL_BANDS", os.environ)

@@ -127,7 +127,7 @@ def measure(args, *, launched_ns=None):
                    or args.split_collection
                    or args.early_bvh or args.bulk_mesh or args.shared_upload or args.short_pacing
                    or args.render_graph_only or args.group_bands or args.fine_bands or args.bounded_bands or args.static_mesh or args.stream_mesh
-                   or args.residual or args.preview_pages or args.native_stream or args.defer_full or args.keep_charts):
+                   or args.residual or args.preview_pages or args.native_stream or args.defer_full or args.keep_charts or args.parallel_bands):
         raise ValueError("Cycles uses its own renderer")
     driver.setup(args)
     dest = args.dest.resolve()
@@ -155,6 +155,8 @@ def measure(args, *, launched_ns=None):
         job["render_graph_only"] = args.render_graph_only and not cycles
         job["barrier"] = args.barrier
         if not cycles:
+            if args.parallel_bands:
+                job["parallel_bands"] = args.parallel_bands
             if args.page_route is not None:
                 from chart_stream import validate_route
                 validate_route(args.page_route, args.preview_pages, workers - int(bool(args.world_worker)))
