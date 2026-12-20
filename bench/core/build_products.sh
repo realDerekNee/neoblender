@@ -32,7 +32,7 @@ if [[ $name =~ ^v(7[4-9]|[89][0-9]|1[0-9][0-9])$ ]]; then
     if git cat-file -e "$snapshot:crates/neoblender-render/src/pathtracer/transport.rs" 2>/dev/null; then
         git diff 2665ccf "$snapshot" -- crates/neoblender-ir/src/scene.rs | git apply --directory="$src" -
     fi
-    for file in look.rs envmap.rs microfacet.rs metal_nn.rs metal_nn.metal pathtracer/transport.rs pathtracer/coat.rs pathtracer/conductor.rs pathtracer/glass_flux.rs; do
+    for file in clear_sphere.rs look.rs envmap.rs microfacet.rs metal_nn.rs metal_nn.metal pathtracer/transport.rs pathtracer/coat.rs pathtracer/conductor.rs pathtracer/glass_flux.rs; do
         file=crates/neoblender-render/src/$file
         if git cat-file -e "$snapshot:$file" 2>/dev/null; then
             mkdir -p "$src/$(dirname "$file")"

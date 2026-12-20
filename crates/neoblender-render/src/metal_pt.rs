@@ -24,6 +24,9 @@ use crate::microfacet::tables;
 use crate::pathtracer::{filter_table, Ctx, LightShape};
 use crate::sampler::SOBOL_BYTES;
 
+#[path = "clear_sphere.rs"]
+mod clear_sphere;
+
 const SRC: &str = include_str!("metal_pt.metal");
 const PRECOMPILED_LIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/metal_pt.metallib"));
 /// Paths per command buffer: big enough that path regeneration keeps SIMD lanes busy, small enough that a
@@ -3772,6 +3775,27 @@ fn render_attempt(
             0
         };
         shade.inline_rays = inline != 0;
+        // Recompute from this frame's geometry and emitters, never the AS cache.
+        // This is only a broad phase for BSDF visibility of analytic rectangles.
+        // Shadow queries, sampled lights, mesh emitters and MIS are unaffected.
+        let mut clearance = [0f32; 4];
+        if walk
+            && neoblender_ir::envvar::var("CORE_GLASS_CULL").as_deref() == Ok("1")
+            && !ls.analytic.is_empty()
+            && ls.analytic.iter().all(|l| matches!(l.shape, LightShape::Rect { .. }))
+        {
+            let ball = clear_sphere::Ball::build(
+                tris.iter().filter(|t| mats[t.mat_idx as usize].p1[2] > 1e-5).map(|t| t.aabb()),
+                ls.analytic.iter().map(|l| match l.shape {
+                    LightShape::Rect { c, n, .. } => (c, n),
+                    _ => unreachable!(),
+                }),
+            );
+            clearance = v4(ball.center, ball.radius2);
+            if dbg {
+                eprintln!("nb: rectangle clearance radius={}", ball.radius2.sqrt());
+            }
+        }
         if dbg && walk {
             eprintln!("nb: glass walk steps={} depth={}", glass_walk(), params.max_bounce);
         } else if dbg && shade.inline_rays {
@@ -4314,6 +4338,11 @@ fn render_attempt(
                         enc.setBuffer_offset_atIndex(Some(&b_p2t), 0, 26);
                         if walk {
                             enc.setBuffer_offset_atIndex(Some(b_partners), 0, 27);
+                            enc.setBytes_length_atIndex(
+                                NonNull::from(&clearance).cast(),
+                                std::mem::size_of_val(&clearance),
+                                28,
+                            );
                         }
                     }
                     enc.setBytes_length_atIndex(params_ptr, params_len, 0);

@@ -4814,6 +4814,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                      device const uint *prim_to_tri [[buffer(26),function_constant(FC_INLINE_RAYS)]],
 #if NB_GLASS_WALK
                      device const uint *walk_partners [[buffer(27),function_constant(FC_INLINE_RAYS)]],
+                     constant float4 &rect_clearance [[buffer(28),function_constant(FC_INLINE_RAYS)]],
 #endif
 #endif
                      uint simd_width [[threads_per_simdgroup]],
@@ -4949,7 +4950,20 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             float3 sigma_t = FC_HAS_VOLUME ? (P.fog_color_density.xyz * P.fog_color_density.w) : float3(0.0f);
             bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 0.0f);
 
-            if (!camera_ray) {
+            bool test_emitters = !camera_ray;
+#if NB_GLASS_WALK
+            if (FC_INLINE_RAYS) {
+                if (test_emitters && hhit && rect_clearance.w > 0.f) {
+                    // The ball excludes every rectangle plane, so two strictly
+                    // interior endpoints certify that the whole segment is free.
+                    float3 x = o - rect_clearance.xyz;
+                    float3 y = x + d * t_geo;
+                    if (dot(x,x) < rect_clearance.w && dot(y,y) < rect_clearance.w)
+                        test_emitters = false;
+                }
+            }
+#endif
+            if (test_emitters) {
                 for (uint li = 0u; li < emitter_end(P); li++) {
                     LightG l = lights[li];
                     float t;
