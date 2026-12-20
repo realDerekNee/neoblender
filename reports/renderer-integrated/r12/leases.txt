@@ -12,3 +12,7 @@
 2026-12-20 09:38:30  free   nb-integrated-r4       pid 99223  拿了 1m00s     /bin/zsh .integrate/start12.sh monster-clean
 2026-12-20 09:51:23  take   nb-integrated-r4       pid 14266  等了 12m48s    /bin/zsh .integrate/start12.sh r7-probes
 2026-12-20 09:56:28  free   nb-integrated-r4       pid 14266  拿了 5m05s     /bin/zsh .integrate/start12.sh r7-probes
+2026-12-20 10:12:47  take   nb-integrated-r4       pid 32846  等了 15m59s    /bin/zsh .integrate/start12.sh r7-checks
+2026-12-20 10:17:06  free   nb-integrated-r4       pid 32846  拿了 4m19s     /bin/zsh .integrate/start12.sh r7-checks
+2026-12-20 10:29:08  take   nb-integrated-r4       pid 48402  等了 11m48s    /bin/zsh .integrate/start8-12.sh r8
+2026-12-20 10:31:41  free   nb-integrated-r4       pid 48402  拿了 2m33s     /bin/zsh .integrate/start8-12.sh r8

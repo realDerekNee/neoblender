@@ -37,4 +37,34 @@ def whisky(pid):
                 print(json.dumps(dict(date=time.ctime(),owner=os.environ['INTEGRATED_LOCK_OWNER'],pid=pid,parent=child[0],stage=child[-2],seed=seed,checker=Path(sys.argv[0]).name,sha=sha(script))),file=f)
     return True
 def tests_only(rows):
-    return [(p,n) for p,n in simple(rows) if not (n=='Blender' and whisky(p))]
+    return [(p,n) for p,n in simple(rows) if not (n=="Blender" and (whisky(p) or diagnostic_room(p)) or n=="tilt" and cpu_tilt(p))]
+
+def diagnostic_room(pid):
+    if not pid.isdecimal():return False
+    child=cli(pid)
+    s=work/'.worktrees/nb-render-core/bench/core/trace_room_truth.py'
+    plan=work/'neoblender-renderer/core/round149/cpu/plan.json'
+    if child[1:]!=['/Applications/Blender.app/Contents/MacOS/Blender','-b','--factory-startup','--disable-autoexec','-t','2','--python-exit-code','2','--python',str(s),'--',str(plan)]:return False
+    if cli(child[0])[2:]!=['bench/core/trace_room_truth.py','../../neoblender-renderer/core']:return False
+    if sha(s)!='aa241a054cf6e0c727c9c8a50dbd9879a42ff4af11210a670ec4e4378f2228d1':return False
+    if (pid,'core149') not in seen:
+        seen.add((pid,'core149'))
+        print('quality only, CPU peer',pid,'trace_room_truth',flush=True,file=sys.stderr)
+        if os.environ.get('INTEGRATED_LOCK_OWNER'):
+            with (o/'monitor/quality-peers.jsonl').open('a') as f:
+                print(json.dumps(dict(date=time.ctime(),owner=os.environ['INTEGRATED_LOCK_OWNER'],pid=pid,parent=child[0],stage='core149',checker=Path(sys.argv[0]).name,sha=sha(s))),file=f)
+    return True
+
+def cpu_tilt(pid):
+    if not pid.isdecimal():return False
+    child=cli(pid)
+    exe=work/'.worktrees/nb-render-core/target/single/glass-tilt-r8/tilt'
+    if len(child)!=9 or child[1:3]!=[str(exe),'still'] or child[4:6]!=['256','144'] or child[7]!='1':return False
+    if sha(exe)!='165e713ffcdd3621298870cbe3c4b52e00adbe1d855ff8904c728a7d4fbc5c1c':return False
+    if pid not in seen:
+        seen.add(pid)
+        print('quality only, CPU tilt',pid,flush=True,file=sys.stderr)
+        if os.environ.get('INTEGRATED_LOCK_OWNER'):
+            with (o/'monitor/quality-peers.jsonl').open('a') as f:
+                print(json.dumps(dict(date=time.ctime(),owner=os.environ['INTEGRATED_LOCK_OWNER'],pid=pid,parent=child[0],stage='tilt',checker=Path(sys.argv[0]).name,sha=sha(exe))),file=f)
+    return True

@@ -1,0 +1,10 @@
+    Finished `release` profile [optimized] target(s) in 0.04s
+     Running unittests src/lib.rs (target/release/deps/neoblender_render-7fac2cba8c5e7c73)
+
+running 4 tests
+test metal_pt::caustics::tests::r7_authored_glass_matches_cycles_on_both_sides ... ok
+test pathtracer::transport::tests::r7_defaults_distinguish_omitted_values_and_zero ... ok
+test pathtracer::transport::tests::r7_strict_closure_constants_do_not_escape_into_product ... ok
+test pathtracer::transport::tests::r7_volume_steps_are_independent_of_surface_limits ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 400 filtered out; finished in 0.01s

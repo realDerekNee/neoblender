@@ -1,0 +1,31 @@
+{
+  "scene": "lone-monk",
+  "source": {
+    "source": "lone-monk/lone-monk_cycles_and_exposure-node_demo.blend",
+    "sha256": "eea2bbfb3f9271050f523c8351fca40f2f559ce84b42b0143e949ecdb4594c3b",
+    "size": 33452252
+  },
+  "blender": "5.3.0",
+  "version": "02f0899d78e3",
+  "frame": 4,
+  "cam": true,
+  "author_engine": "CYCLES",
+  "original": [
+    1440,
+    1080,
+    100
+  ],
+  "original_spp": 4096,
+  "original_compositor": true,
+  "objects": 1368,
+  "libraries": 0,
+  "missing_libraries": 0,
+  "missing_external_images": 0,
+  "open_s": 0.14097879198379815,
+  "open_peak_bytes": 611991552,
+  "owner": "32846",
+  "action": "open",
+  "eligible": false,
+  "elapsed_with_launch": 1.5849390029907227,
+  "original_unchanged": true
+}

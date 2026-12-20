@@ -1,0 +1,13 @@
+{"time": "2026-12-20 10:13:02", "holder": "32846", "pid": "40889", "parent": "97649", "age": "03:23", "exe": "Blender", "worktrees": ["nb-caustics"], "files": ["glass_cycles.py", "whisky.blend", "whisky_cpu.py"]}
+{"time": "2026-12-20 10:13:02", "holder": "32846", "pid": "72020", "parent": "1", "age": "13:54:21", "exe": "Blender", "worktrees": ["nb-studio"], "files": ["worker.py"]}
+{"time": "2026-12-20 10:13:04", "holder": "32846", "pid": "44064", "parent": "97649", "age": "00:01", "exe": "Blender", "worktrees": ["nb-caustics"], "files": ["glass_cycles.py", "whisky.blend", "whisky_cpu.py"]}
+{"time": "2026-12-20 10:13:20", "holder": "32846", "pid": "44306", "parent": "44294", "age": "00:01", "exe": "ffmpeg", "worktrees": ["nb-video-denoise"], "files": ["one9.py"]}
+{"time": "2026-12-20 10:14:00", "holder": "32846", "pid": "45111", "parent": "45087", "age": "00:00", "exe": "build-script-build", "worktrees": ["nb-first-frame"], "files": []}
+{"time": "2026-12-20 10:14:00", "holder": "32846", "pid": "45112", "parent": "45087", "age": "00:00", "exe": "build-script-build", "worktrees": ["nb-first-frame"], "files": []}
+{"time": "2026-12-20 10:15:01", "holder": "32846", "pid": "46570", "parent": "1", "age": "00:00", "exe": "neoblender", "worktrees": ["nb-integrated-r4"], "files": []}
+{"time": "2026-12-20 10:15:05", "holder": "32846", "pid": "46648", "parent": "1", "age": "00:00", "exe": "neoblender", "worktrees": ["nb-integrated-r4"], "files": []}
+{"time": "2026-12-20 10:15:07", "holder": "32846", "pid": "46712", "parent": "1", "age": "00:00", "exe": "neoblender", "worktrees": ["nb-integrated-r4"], "files": []}
+{"time": "2026-12-20 10:15:08", "holder": "32846", "pid": "46759", "parent": "46757", "age": "00:00", "exe": "Blender", "worktrees": ["nb-first-frame"], "files": ["drylarge.py", "instanced.py"]}
+{"time": "2026-12-20 10:15:57", "holder": "32846", "pid": "47282", "parent": "47281", "age": "00:01", "exe": "Blender", "worktrees": ["nb-first-frame"], "files": ["drylarge.py", "instanced.py"]}
+{"time": "2026-12-20 10:16:03", "holder": "32846", "pid": "47347", "parent": "47281", "age": "00:00", "exe": "Blender", "worktrees": ["nb-first-frame"], "files": ["drylarge.py", "instanced.py"]}
+{"time": "2026-12-20 10:16:16", "holder": "32846", "pid": "47508", "parent": "97649", "age": "00:00", "exe": "Blender", "worktrees": ["nb-caustics"], "files": ["glass_cycles.py", "whisky.blend", "whisky_cpu.py"]}

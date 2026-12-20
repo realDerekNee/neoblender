@@ -1,0 +1,114 @@
+Sun Dec 20 08:19:26 PST 2026 TAKE speaker_light 40139
+target/intbin12/gpu_bench: OK
+target/intbin12/neoblender: OK
+target/intbin12/production: OK
+target/intbin12/volume_frames: OK
+target/intbin12/volume_ir: OK
+verified idle Studio worker 72020 (602, 33990, 18185, 133517, 44, 7942253958, 1122015594635333, 4)
+verified idle Studio worker 72020 (602, 33990, 18185, 133517, 44, 7942454791, 1122016650248125, 4)
+verified idle Studio worker 72020 (602, 33990, 18185, 133517, 44, 7942616541, 1122017706026541, 4)
+verified idle Studio worker 72020 (602, 33990, 18185, 133517, 44, 7942798125, 1122018762768166, 4)
+verified idle Studio worker 72020 (602, 33990, 18185, 133517, 44, 7942971833, 1122019822915625, 4)
+verified idle Studio worker 72020 (602, 33990, 18185, 133517, 44, 7943128208, 1122020875219125, 4)
+verified idle Studio worker 72020 (602, 33990, 18185, 133517, 44, 7943284541, 1122021913992416, 4)
+verified idle Studio worker 72020 (602, 33990, 18185, 133517, 44, 7943476750, 1122022956806666, 4)
+verified idle Studio worker 72020 (602, 33990, 18185, 133517, 44, 7943651208, 1122024020089750, 4)
+verified idle Studio worker 72020 (602, 33990, 18185, 133517, 44, 7943843208, 1122025078386000, 4)
+Sun Dec 20 08:19:36 2026 539 .integrate/reference12.py speaker_light
+Sun Dec 20 08:19:36 2026 speaker_light raw sample interval 0 1024 accepted 0
+Sun Dec 20 08:20:00 2026 speaker_light raw sample interval 1024 2048 accepted 2
+Sun Dec 20 08:20:23 2026 speaker_light raw sample interval 2048 3072 accepted 4
+exclude raw interval after competing process DISCARD {('56804', 'ffmpeg'), ('56757', 'ffmpeg'), ('56659', 'build-script-build')} None
+verified idle Studio worker 72020 (602, 34011, 18194, 133586, 44, 7950748500, 1122095938316291, 4)
+verified idle Studio worker 72020 (602, 34011, 18194, 133586, 44, 7950801041, 1122096973673333, 4)
+verified idle Studio worker 72020 (602, 34011, 18194, 133586, 44, 7950896166, 1122098013950958, 4)
+verified idle Studio worker 72020 (602, 34011, 18194, 133586, 44, 7950947250, 1122099054893208, 4)
+verified idle Studio worker 72020 (602, 34011, 18194, 133586, 44, 7951003416, 1122100091690416, 4)
+verified idle Studio worker 72020 (602, 34011, 18194, 133586, 44, 7951081083, 1122101131572875, 4)
+verified idle Studio worker 72020 (602, 34011, 18194, 133586, 44, 7951135166, 1122102173869416, 4)
+verified idle Studio worker 72020 (602, 34011, 18194, 133586, 44, 7951195208, 1122103215435833, 4)
+verified idle Studio worker 72020 (602, 34011, 18194, 133586, 44, 7951298000, 1122104256837208, 4)
+verified idle Studio worker 72020 (602, 34011, 18194, 133586, 44, 7951387416, 1122105288825000, 4)
+Sun Dec 20 08:20:57 2026 speaker_light raw sample interval 3072 4096 accepted 4
+exclude raw interval after competing process DISCARD {('57324', 'Blender'), ('57211', 'Blender')} None
+unverified Blender activity 57324 None None
+verified idle Studio worker 72020 (602, 34018, 18197, 133609, 44, 7953643625, 1122129521070875, 4)
+Sun Dec 20 08:21:21 2026 outside active measurement [('57324', 'Blender')]
+unverified Blender activity 57324 None None
+verified idle Studio worker 72020 (602, 34018, 18197, 133609, 44, 7953731250, 1122130568982541, 4)
+Sun Dec 20 08:21:22 2026 outside active measurement [('57324', 'Blender')]
+unverified Blender activity 57324 None None
+verified idle Studio worker 72020 (602, 34018, 18197, 133609, 44, 7953808125, 1122131608334625, 4)
+Sun Dec 20 08:21:23 2026 outside active measurement [('57324', 'Blender')]
+unverified Blender activity 57324 None None
+verified idle Studio worker 72020 (602, 34018, 18197, 133609, 44, 7953866125, 1122132653984166, 4)
+Sun Dec 20 08:21:24 2026 outside active measurement [('57324', 'Blender')]
+unverified Blender activity 57324 None None
+verified idle Studio worker 72020 (602, 34018, 18197, 133609, 44, 7953972916, 1122133695425958, 4)
+Sun Dec 20 08:21:25 2026 outside active measurement [('57324', 'Blender')]
+unverified Blender activity 57324 None None
+verified idle Studio worker 72020 (602, 34018, 18197, 133609, 44, 7954034500, 1122134740833500, 4)
+Sun Dec 20 08:21:26 2026 outside active measurement [('57324', 'Blender')]
+unverified Blender activity 57426 None None
+verified idle Studio worker 72020 (602, 34018, 18197, 133609, 44, 7954093166, 1122135782810166, 4)
+Sun Dec 20 08:21:27 2026 outside active measurement [('57426', 'Blender')]
+unverified Blender activity 57426 None None
+verified idle Studio worker 72020 (602, 34018, 18197, 133609, 44, 7954157125, 1122136820219916, 4)
+Sun Dec 20 08:21:28 2026 outside active measurement [('57426', 'Blender')]
+unverified Blender activity 57426 None None
+verified idle Studio worker 72020 (602, 34018, 18197, 133609, 44, 7954211000, 1122137864808125, 4)
+Sun Dec 20 08:21:29 2026 outside active measurement [('57426', 'Blender')]
+unverified Blender activity 57426 None None
+verified idle Studio worker 72020 (602, 34018, 18197, 133609, 44, 7954260625, 1122138908282000, 4)
+Sun Dec 20 08:21:30 2026 outside active measurement [('57426', 'Blender')]
+unverified Blender activity 57426 None None
+verified idle Studio worker 72020 (602, 34018, 18197, 133609, 44, 7954367666, 1122139953014583, 4)
+Sun Dec 20 08:21:31 2026 outside active measurement [('57426', 'Blender')]
+unverified Blender activity 57426 None None
+verified idle Studio worker 72020 (602, 34018, 18197, 133609, 44, 7954401625, 1122140998407625, 4)
+Sun Dec 20 08:21:32 2026 outside active measurement [('57426', 'Blender')]
+unverified Blender activity 57426 None None
+verified idle Studio worker 72020 (602, 34018, 18197, 133609, 44, 7954455291, 1122142042995083, 4)
+Sun Dec 20 08:21:33 2026 outside active measurement [('57426', 'Blender')]
+verified idle Studio worker 72020 (602, 34018, 18197, 133609, 44, 7954578458, 1122143082429125, 4)
+verified idle Studio worker 72020 (602, 34018, 18197, 133609, 44, 7954740208, 1122144142336041, 4)
+verified idle Studio worker 72020 (602, 34018, 18197, 133609, 44, 7954917750, 1122145197985583, 4)
+verified idle Studio worker 72020 (602, 34018, 18197, 133609, 44, 7955136833, 1122146256020625, 4)
+verified idle Studio worker 72020 (602, 34018, 18197, 133609, 44, 7955301125, 1122147315270083, 4)
+verified idle Studio worker 72020 (602, 34018, 18197, 133609, 44, 7955434041, 1122148354095541, 4)
+verified idle Studio worker 72020 (602, 34018, 18197, 133609, 44, 7955571958, 1122149408979833, 4)
+verified idle Studio worker 72020 (602, 34018, 18197, 133609, 44, 7955754333, 1122150467898750, 4)
+verified idle Studio worker 72020 (602, 34018, 18197, 133609, 44, 7955881500, 1122151507122375, 4)
+verified idle Studio worker 72020 (602, 34018, 18197, 133609, 44, 7956049333, 1122152538960416, 4)
+Sun Dec 20 08:21:44 2026 speaker_light raw sample interval 4096 5120 accepted 4
+exclude raw interval after competing process DISCARD {('57875', 'Blender')} None
+verified idle Studio worker 72020 (602, 34025, 18200, 133632, 44, 7958378666, 1122176408497750, 4)
+verified idle Studio worker 72020 (602, 34025, 18200, 133632, 44, 7958558125, 1122177466859375, 4)
+verified idle Studio worker 72020 (602, 34025, 18200, 133632, 44, 7958727083, 1122178526797083, 4)
+verified idle Studio worker 72020 (602, 34025, 18200, 133632, 44, 7958847625, 1122179583323291, 4)
+verified idle Studio worker 72020 (602, 34025, 18200, 133632, 44, 7958965708, 1122180629316958, 4)
+verified idle Studio worker 72020 (602, 34025, 18200, 133632, 44, 7959149333, 1122181670292166, 4)
+verified idle Studio worker 72020 (602, 34025, 18200, 133632, 44, 7959239958, 1122182728263375, 4)
+verified idle Studio worker 72020 (602, 34025, 18200, 133632, 44, 7959415291, 1122183788257208, 4)
+verified idle Studio worker 72020 (602, 34025, 18200, 133632, 44, 7959601666, 1122184849652583, 4)
+verified idle Studio worker 72020 (602, 34025, 18200, 133632, 44, 7959781250, 1122185908760458, 4)
+Sun Dec 20 08:22:17 2026 speaker_light raw sample interval 5120 6144 accepted 4
+Sun Dec 20 08:22:40 2026 speaker_light raw sample interval 6144 7168 accepted 6
+Sun Dec 20 08:23:03 2026 speaker_light raw sample interval 7168 8192 accepted 8
+Sun Dec 20 08:23:26 2026 speaker_light raw sample interval 8192 9216 accepted 10
+Traceback (most recent call last):
+  File "$WORKSPACE/.worktrees/nb-integrated-r4/.integrate/reference12.py", line 49, in <module>
+    job.check_returncode()
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py", line 502, in check_returncode
+    raise CalledProcessError(self.returncode, self.args, self.stdout,
+subprocess.CalledProcessError: Command '['$WORKSPACE/.worktrees/.nb-venv/bin/python3', PosixPath('$WORKSPACE/.worktrees/nb-integrated-r4/bench/integrated/locked.py'), '--batch-child', '40139', '/Applications/Blender.app/Contents/MacOS/Blender', '-b', '--factory-startup', '-Y', '-t', '4', PosixPath('$WORKSPACE/neoblender-renderer/round1/eq5/blend/speaker_light.blend'), '--python-exit-code', '1', '-P', PosixPath('$WORKSPACE/.worktrees/nb-integrated-r4/.integrate/worker12.py'), '--', '{"integration_audit": true, "out": "$WORKSPACE/neoblender-renderer/integrated/r12/references/speaker_light/common.png", "w": 1280, "h": 720, "spp": 16384, "chunk": 512, "device": "METAL", "work": "$WORKSPACE/neoblender-renderer/integrated/r12/references/speaker_light/part-08192", "source_script": "$WORKSPACE/.worktrees/nb-integrated-r4/bench/cycles_ref_chunked.py", "original_hash": "d4415ee120cdb5fffc2a08149d7cd4a31651d440008ef7f98c3bb6e5fdc3f05d", "start": 8192}']' returned non-zero exit status 76.
+Traceback (most recent call last):
+  File "$WORKSPACE/.worktrees/nb-integrated-r4/.integrate/product12.py", line 24, in <module>
+    if left()<180:raise SystemExit(74)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "$WORKSPACE/.worktrees/nb-integrated-r4/.integrate/product12.py", line 21, in call
+    print(time.ctime(),int(left()),*args)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['$WORKSPACE/.worktrees/.nb-venv/bin/python3', '.integrate/reference12.py', 'speaker_light']' returned non-zero exit status 1.

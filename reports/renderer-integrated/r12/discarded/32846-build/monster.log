@@ -1,0 +1,1480 @@
+UNSCORED VALIDATION OR DIAGNOSTIC ONLY
+quality only, CPU peer 44064 filmcaskcpu018
+verified idle Studio worker 72020 (602, 43127, 22121, 163659, 44, 8809873041, 1128848540843708, 4)
+2026-12-20T10:13:20 lock 32846 production NB_PHYSICS_REFERENCE 0
+hb: metal library 1044.40 ms
+hb: metal-nn init  263.07 ms (shader compile 260.41 ms, 13 pipelines)
+hb: metal init        0.00 ms
+nb: still AS refit generation 0
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload          217.55 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit false)
+nb: commands n=18 p50=12.3242 p99=15.9082 max=16.0731 span=16.0731 ms
+HOPS_FUSED 999 230.8817497 18
+hb: gpu AS build   34.35 ms
+hb: gpu kernel    230.88 ms (18 command buffers, 1 spp each)
+hb: gpu render      577.26 ms
+hb: metal-nn gpu    22.96 ms
+hb: nn readback      0.93 ms
+hb: metal-nn         29.59 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.41 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=0.2129 p99=0.2578 max=0.2834 span=0.2834 ms
+HOPS_FUSED 0 3.7704578 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel      3.77 ms (18 command buffers, 1 spp each)
+hb: gpu render        6.75 ms
+hb: metal-nn gpu    21.44 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.87 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.41 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=0.3140 p99=0.3855 max=0.4480 span=0.4480 ms
+HOPS_FUSED 1 5.8217505 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel      5.82 ms (18 command buffers, 1 spp each)
+hb: gpu render        8.42 ms
+hb: metal-nn gpu    26.04 ms
+hb: nn readback      0.21 ms
+hb: metal-nn         26.45 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.42 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=3.0197 p99=4.0196 max=4.2725 span=4.2725 ms
+HOPS_FUSED 2 55.3461672 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel     55.35 ms (18 command buffers, 1 spp each)
+hb: gpu render       57.97 ms
+hb: metal-nn gpu    20.81 ms
+hb: nn readback      0.21 ms
+hb: metal-nn         21.22 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.58 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=3.1544 p99=4.2150 max=4.3406 span=4.3406 ms
+HOPS_FUSED 3 56.7714167 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel     56.77 ms (18 command buffers, 1 spp each)
+hb: gpu render       59.38 ms
+hb: metal-nn gpu    20.86 ms
+hb: nn readback      0.23 ms
+hb: metal-nn         21.39 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.45 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=3.3610 p99=4.4181 max=4.5126 span=4.5126 ms
+HOPS_FUSED 4 60.7063337 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel     60.71 ms (18 command buffers, 1 spp each)
+hb: gpu render       63.43 ms
+hb: metal-nn gpu    20.83 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.28 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.43 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=7.2165 p99=8.3243 max=8.4780 span=8.4780 ms
+HOPS_FUSED 5 131.0733333 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    131.07 ms (18 command buffers, 1 spp each)
+hb: gpu render      133.50 ms
+hb: metal-nn gpu    21.05 ms
+hb: nn readback      0.21 ms
+hb: metal-nn         21.49 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.41 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=7.6618 p99=8.9903 max=9.1027 span=9.1027 ms
+HOPS_FUSED 6 135.7054166 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    135.71 ms (18 command buffers, 1 spp each)
+hb: gpu render      137.62 ms
+hb: metal-nn gpu    20.86 ms
+hb: nn readback      0.30 ms
+hb: metal-nn         21.39 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.45 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=7.8451 p99=8.7976 max=8.9825 span=8.9825 ms
+HOPS_FUSED 7 138.7403754 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    138.74 ms (18 command buffers, 1 spp each)
+hb: gpu render      140.75 ms
+hb: metal-nn gpu    20.78 ms
+hb: nn readback      0.21 ms
+hb: metal-nn         21.18 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.46 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=10.2719 p99=12.2080 max=12.7317 span=12.7317 ms
+HOPS_FUSED 8 188.2198334 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    188.22 ms (18 command buffers, 1 spp each)
+hb: gpu render      190.58 ms
+hb: metal-nn gpu    20.88 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.32 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.45 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=10.2457 p99=12.1542 max=12.1676 span=12.1676 ms
+HOPS_FUSED 9 188.9145419 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    188.91 ms (18 command buffers, 1 spp each)
+hb: gpu render      191.29 ms
+hb: metal-nn gpu    20.85 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.26 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.48 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=10.5892 p99=12.5785 max=12.8341 span=12.8341 ms
+HOPS_FUSED 10 190.7110834 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    190.71 ms (18 command buffers, 1 spp each)
+hb: gpu render      193.12 ms
+hb: metal-nn gpu    20.91 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.37 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.42 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=11.9461 p99=14.6615 max=14.7372 span=14.7372 ms
+HOPS_FUSED 11 215.3019998 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    215.30 ms (18 command buffers, 1 spp each)
+hb: gpu render      217.35 ms
+hb: metal-nn gpu    20.78 ms
+hb: nn readback      0.21 ms
+hb: metal-nn         21.21 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.45 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=11.7306 p99=14.2253 max=14.3875 span=14.3875 ms
+HOPS_FUSED 12 213.0360424 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    213.04 ms (18 command buffers, 1 spp each)
+hb: gpu render      215.14 ms
+hb: metal-nn gpu    20.80 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.27 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.42 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=11.9948 p99=14.3833 max=14.6140 span=14.6140 ms
+HOPS_FUSED 13 215.4155828 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    215.42 ms (18 command buffers, 1 spp each)
+hb: gpu render      217.18 ms
+hb: metal-nn gpu    20.77 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.22 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.46 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.2905 p99=15.6536 max=15.7565 span=15.7565 ms
+HOPS_FUSED 14 227.5337917 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    227.53 ms (18 command buffers, 1 spp each)
+hb: gpu render      229.51 ms
+hb: metal-nn gpu    20.83 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.28 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.46 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.5575 p99=15.1308 max=16.1423 span=16.1423 ms
+HOPS_FUSED 15 227.2624995 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    227.26 ms (18 command buffers, 1 spp each)
+hb: gpu render      229.45 ms
+hb: metal-nn gpu    20.76 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.19 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.45 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.7570 p99=15.4782 max=15.8176 span=15.8176 ms
+HOPS_FUSED 16 227.3384174 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    227.34 ms (18 command buffers, 1 spp each)
+hb: gpu render      229.48 ms
+hb: metal-nn gpu    20.73 ms
+hb: nn readback      0.28 ms
+hb: metal-nn         21.27 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.43 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.0957 p99=15.7665 max=16.0238 span=16.0238 ms
+HOPS_FUSED 17 229.6288749 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    229.63 ms (18 command buffers, 1 spp each)
+hb: gpu render      231.41 ms
+hb: metal-nn gpu    20.92 ms
+hb: nn readback      0.21 ms
+hb: metal-nn         21.33 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.48 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.6566 p99=15.9842 max=16.1109 span=16.1109 ms
+HOPS_FUSED 18 233.0497494 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    233.05 ms (18 command buffers, 1 spp each)
+hb: gpu render      235.08 ms
+hb: metal-nn gpu    20.82 ms
+hb: nn readback      0.23 ms
+hb: metal-nn         21.28 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.42 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.0560 p99=15.6843 max=15.7013 span=15.7013 ms
+HOPS_FUSED 19 229.1070833 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    229.11 ms (18 command buffers, 1 spp each)
+hb: gpu render      231.28 ms
+hb: metal-nn gpu    20.86 ms
+hb: nn readback      0.23 ms
+hb: metal-nn         21.31 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.45 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.8928 p99=16.3348 max=16.3590 span=16.3590 ms
+HOPS_FUSED 20 234.3443746 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    234.34 ms (18 command buffers, 1 spp each)
+hb: gpu render      236.37 ms
+hb: metal-nn gpu    20.80 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.27 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.48 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.3818 p99=16.0557 max=16.3280 span=16.3280 ms
+HOPS_FUSED 21 232.6723747 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    232.67 ms (18 command buffers, 1 spp each)
+hb: gpu render      234.79 ms
+hb: metal-nn gpu    20.97 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.40 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.47 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.9687 p99=16.2905 max=16.3219 span=16.3219 ms
+HOPS_FUSED 22 233.4560410 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    233.46 ms (18 command buffers, 1 spp each)
+hb: gpu render      235.53 ms
+hb: metal-nn gpu    20.79 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.22 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.51 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.6495 p99=16.1970 max=16.4899 span=16.4899 ms
+HOPS_FUSED 23 233.5890001 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    233.59 ms (18 command buffers, 1 spp each)
+hb: gpu render      235.24 ms
+hb: metal-nn gpu    20.78 ms
+hb: nn readback      0.21 ms
+hb: metal-nn         21.23 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.45 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=13.3890 p99=15.9099 max=17.1980 span=17.1980 ms
+HOPS_FUSED 24 233.8152914 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    233.82 ms (18 command buffers, 1 spp each)
+hb: gpu render      235.78 ms
+hb: metal-nn gpu    20.83 ms
+hb: nn readback      0.23 ms
+hb: metal-nn         21.26 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.49 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.8870 p99=16.5850 max=16.7951 span=16.7951 ms
+HOPS_FUSED 25 234.5685833 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    234.57 ms (18 command buffers, 1 spp each)
+hb: gpu render      236.40 ms
+hb: metal-nn gpu    20.83 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.26 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.47 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.4569 p99=15.7678 max=15.8561 span=15.8561 ms
+HOPS_FUSED 26 231.6142921 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    231.61 ms (18 command buffers, 1 spp each)
+hb: gpu render      233.65 ms
+hb: metal-nn gpu    20.92 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.33 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.45 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=13.0865 p99=16.2480 max=16.6131 span=16.6131 ms
+HOPS_FUSED 27 236.1645007 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    236.16 ms (18 command buffers, 1 spp each)
+hb: gpu render      237.96 ms
+hb: metal-nn gpu    20.79 ms
+hb: nn readback      4.37 ms
+hb: metal-nn         25.41 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.48 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=13.3902 p99=16.7128 max=17.0875 span=17.0875 ms
+HOPS_FUSED 28 236.2262921 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    236.23 ms (18 command buffers, 1 spp each)
+hb: gpu render      238.06 ms
+hb: metal-nn gpu    20.85 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.29 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.42 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.5161 p99=15.7782 max=16.4756 span=16.4756 ms
+HOPS_FUSED 29 232.0129587 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    232.01 ms (18 command buffers, 1 spp each)
+hb: gpu render      234.04 ms
+hb: metal-nn gpu    20.90 ms
+hb: nn readback      0.25 ms
+hb: metal-nn         21.37 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.45 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.9430 p99=16.3644 max=16.4110 span=16.4110 ms
+HOPS_FUSED 30 234.3260408 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    234.33 ms (18 command buffers, 1 spp each)
+hb: gpu render      236.15 ms
+hb: metal-nn gpu    20.79 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.22 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.48 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.2868 p99=16.0036 max=16.2791 span=16.2791 ms
+HOPS_FUSED 31 232.1657925 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    232.17 ms (18 command buffers, 1 spp each)
+hb: gpu render      234.18 ms
+hb: metal-nn gpu    20.84 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.26 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.42 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.5582 p99=16.0556 max=16.1259 span=16.1259 ms
+HOPS_FUSED 32 232.4686658 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    232.47 ms (18 command buffers, 1 spp each)
+hb: gpu render      234.46 ms
+hb: metal-nn gpu    20.79 ms
+hb: nn readback      0.24 ms
+hb: metal-nn         21.25 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.48 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=13.0920 p99=16.3188 max=16.3889 span=16.3889 ms
+HOPS_FUSED 33 234.2157909 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    234.22 ms (18 command buffers, 1 spp each)
+hb: gpu render      236.18 ms
+hb: metal-nn gpu    20.81 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.23 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.47 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.9924 p99=16.2478 max=16.6113 span=16.6113 ms
+HOPS_FUSED 34 234.3036660 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    234.30 ms (18 command buffers, 1 spp each)
+hb: gpu render      236.14 ms
+hb: metal-nn gpu    20.80 ms
+hb: nn readback      0.21 ms
+hb: metal-nn         21.21 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.43 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=13.0349 p99=16.3246 max=16.5216 span=16.5216 ms
+HOPS_FUSED 35 235.5082089 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    235.51 ms (18 command buffers, 1 spp each)
+hb: gpu render      237.35 ms
+hb: metal-nn gpu    20.82 ms
+hb: nn readback      0.21 ms
+hb: metal-nn         21.25 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.45 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.3757 p99=16.0700 max=16.1681 span=16.1681 ms
+HOPS_FUSED 36 232.5902504 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    232.59 ms (18 command buffers, 1 spp each)
+hb: gpu render      234.65 ms
+hb: metal-nn gpu    20.82 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.18 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.48 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.9567 p99=16.6869 max=16.7262 span=16.7262 ms
+HOPS_FUSED 36 235.4947908 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    235.49 ms (18 command buffers, 1 spp each)
+hb: gpu render      237.45 ms
+hb: metal-nn gpu    20.79 ms
+hb: nn readback      0.24 ms
+hb: metal-nn         21.26 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.48 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.9666 p99=16.3533 max=16.6793 span=16.6793 ms
+HOPS_FUSED 35 236.2815819 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    236.28 ms (18 command buffers, 1 spp each)
+hb: gpu render      238.23 ms
+hb: metal-nn gpu    20.82 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.24 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.48 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.3701 p99=16.1314 max=16.1759 span=16.1759 ms
+HOPS_FUSED 34 232.2312503 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    232.23 ms (18 command buffers, 1 spp each)
+hb: gpu render      234.36 ms
+hb: metal-nn gpu    20.92 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.35 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.46 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=13.1078 p99=16.4794 max=16.5312 span=16.5312 ms
+HOPS_FUSED 33 235.2069998 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    235.21 ms (18 command buffers, 1 spp each)
+hb: gpu render      237.25 ms
+hb: metal-nn gpu    20.76 ms
+hb: nn readback      0.25 ms
+hb: metal-nn         21.24 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.50 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.7010 p99=16.2656 max=16.2972 span=16.2972 ms
+HOPS_FUSED 32 233.8094169 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    233.81 ms (18 command buffers, 1 spp each)
+hb: gpu render      236.00 ms
+hb: metal-nn gpu    20.78 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.21 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.48 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=13.3007 p99=16.0701 max=16.1848 span=16.1848 ms
+HOPS_FUSED 31 232.9309594 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    232.93 ms (18 command buffers, 1 spp each)
+hb: gpu render      234.92 ms
+hb: metal-nn gpu    20.94 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.37 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.47 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=13.0115 p99=16.5649 max=16.9926 span=16.9926 ms
+HOPS_FUSED 30 235.7040001 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    235.70 ms (18 command buffers, 1 spp each)
+hb: gpu render      237.59 ms
+hb: metal-nn gpu    20.80 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.25 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.48 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.3680 p99=16.0314 max=16.1306 span=16.1306 ms
+HOPS_FUSED 29 232.1787495 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    232.18 ms (18 command buffers, 1 spp each)
+hb: gpu render      234.08 ms
+hb: metal-nn gpu    20.79 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.22 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.44 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.9031 p99=16.3882 max=16.4772 span=16.4772 ms
+HOPS_FUSED 28 235.2913334 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    235.29 ms (18 command buffers, 1 spp each)
+hb: gpu render      237.18 ms
+hb: metal-nn gpu    20.86 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.28 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.48 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.2869 p99=15.9639 max=16.0489 span=16.0489 ms
+HOPS_FUSED 27 231.2470002 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    231.25 ms (18 command buffers, 1 spp each)
+hb: gpu render      233.37 ms
+hb: metal-nn gpu    20.98 ms
+hb: nn readback      0.21 ms
+hb: metal-nn         21.41 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.44 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.9397 p99=16.4108 max=16.7230 span=16.7230 ms
+HOPS_FUSED 26 234.6520412 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    234.65 ms (18 command buffers, 1 spp each)
+hb: gpu render      236.54 ms
+hb: metal-nn gpu    20.79 ms
+hb: nn readback      0.21 ms
+hb: metal-nn         21.26 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.48 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.4224 p99=15.8901 max=16.1020 span=16.1020 ms
+HOPS_FUSED 25 232.1090002 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    232.11 ms (18 command buffers, 1 spp each)
+hb: gpu render      233.74 ms
+hb: metal-nn gpu    21.06 ms
+hb: nn readback      0.25 ms
+hb: metal-nn         21.52 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.48 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.9585 p99=16.5534 max=16.5834 span=16.5834 ms
+HOPS_FUSED 24 234.0913748 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    234.09 ms (18 command buffers, 1 spp each)
+hb: gpu render      236.15 ms
+hb: metal-nn gpu    20.87 ms
+hb: nn readback      0.26 ms
+hb: metal-nn         21.35 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.48 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.9946 p99=16.4073 max=16.5815 span=16.5815 ms
+HOPS_FUSED 23 234.7354582 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    234.74 ms (18 command buffers, 1 spp each)
+hb: gpu render      236.66 ms
+hb: metal-nn gpu    20.76 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.20 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.48 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.4052 p99=15.7315 max=15.7545 span=15.7545 ms
+HOPS_FUSED 22 231.2580002 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    231.26 ms (18 command buffers, 1 spp each)
+hb: gpu render      233.24 ms
+hb: metal-nn gpu    20.90 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.31 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.44 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=13.0313 p99=16.4436 max=16.5410 span=16.5410 ms
+HOPS_FUSED 21 234.3389171 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    234.34 ms (18 command buffers, 1 spp each)
+hb: gpu render      236.31 ms
+hb: metal-nn gpu    20.83 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.26 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.48 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.3862 p99=15.9222 max=15.9564 span=15.9564 ms
+HOPS_FUSED 20 232.2416671 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    232.24 ms (18 command buffers, 1 spp each)
+hb: gpu render      234.44 ms
+hb: metal-nn gpu    20.96 ms
+hb: nn readback      0.25 ms
+hb: metal-nn         21.42 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.46 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.8390 p99=16.2754 max=16.3696 span=16.3696 ms
+HOPS_FUSED 19 232.8682081 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    232.87 ms (18 command buffers, 1 spp each)
+hb: gpu render      234.93 ms
+hb: metal-nn gpu    20.77 ms
+hb: nn readback      0.21 ms
+hb: metal-nn         21.22 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.42 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.6619 p99=15.7556 max=16.1390 span=16.1390 ms
+HOPS_FUSED 18 229.3107915 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    229.31 ms (18 command buffers, 1 spp each)
+hb: gpu render      231.41 ms
+hb: metal-nn gpu    20.81 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.26 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.42 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=13.3200 p99=15.9046 max=15.9935 span=15.9935 ms
+HOPS_FUSED 17 230.7084999 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    230.71 ms (18 command buffers, 1 spp each)
+hb: gpu render      232.59 ms
+hb: metal-nn gpu    20.79 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.27 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.43 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=11.8767 p99=15.1169 max=15.4433 span=15.4433 ms
+HOPS_FUSED 16 223.8590005 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    223.86 ms (18 command buffers, 1 spp each)
+hb: gpu render      225.97 ms
+hb: metal-nn gpu    20.83 ms
+hb: nn readback      0.24 ms
+hb: metal-nn         21.33 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.42 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.5973 p99=15.1440 max=15.6528 span=15.6528 ms
+HOPS_FUSED 15 225.0381673 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    225.04 ms (18 command buffers, 1 spp each)
+hb: gpu render      227.11 ms
+hb: metal-nn gpu    20.77 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.22 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.46 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.5208 p99=15.0803 max=15.1800 span=15.1800 ms
+HOPS_FUSED 14 223.6612493 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    223.66 ms (18 command buffers, 1 spp each)
+hb: gpu render      225.84 ms
+hb: metal-nn gpu    20.78 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.25 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.48 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=11.9292 p99=14.3439 max=14.7337 span=14.7337 ms
+HOPS_FUSED 13 215.9858332 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    215.99 ms (18 command buffers, 1 spp each)
+hb: gpu render      218.02 ms
+hb: metal-nn gpu    20.83 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.30 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.50 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=11.7268 p99=14.4610 max=14.4737 span=14.4737 ms
+HOPS_FUSED 12 214.5789999 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    214.58 ms (18 command buffers, 1 spp each)
+hb: gpu render      216.75 ms
+hb: metal-nn gpu    20.78 ms
+hb: nn readback      0.21 ms
+hb: metal-nn         21.21 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.43 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=11.8212 p99=14.4135 max=14.5108 span=14.5108 ms
+HOPS_FUSED 11 213.4804174 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    213.48 ms (18 command buffers, 1 spp each)
+hb: gpu render      215.52 ms
+hb: metal-nn gpu    20.79 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.26 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.43 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=11.0741 p99=12.5186 max=12.8301 span=12.8301 ms
+HOPS_FUSED 10 190.0861668 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    190.09 ms (18 command buffers, 1 spp each)
+hb: gpu render      192.15 ms
+hb: metal-nn gpu    20.88 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.34 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.45 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=10.1929 p99=12.6254 max=12.8955 span=12.8955 ms
+HOPS_FUSED 9 187.7836250 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    187.78 ms (18 command buffers, 1 spp each)
+hb: gpu render      189.82 ms
+hb: metal-nn gpu    20.77 ms
+hb: nn readback      0.21 ms
+hb: metal-nn         21.23 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.48 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=10.1963 p99=12.3540 max=12.6275 span=12.6275 ms
+HOPS_FUSED 8 187.9392916 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    187.94 ms (18 command buffers, 1 spp each)
+hb: gpu render      190.41 ms
+hb: metal-nn gpu    20.83 ms
+hb: nn readback      0.21 ms
+hb: metal-nn         21.30 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.43 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=7.7963 p99=8.7001 max=9.3002 span=9.3002 ms
+HOPS_FUSED 7 139.2114996 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    139.21 ms (18 command buffers, 1 spp each)
+hb: gpu render      141.28 ms
+hb: metal-nn gpu    20.74 ms
+hb: nn readback      0.23 ms
+hb: metal-nn         21.23 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.48 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=7.6291 p99=8.5561 max=8.6132 span=8.6132 ms
+HOPS_FUSED 6 134.5968756 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    134.60 ms (18 command buffers, 1 spp each)
+hb: gpu render      137.06 ms
+hb: metal-nn gpu    20.93 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.37 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.48 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=7.4471 p99=8.9447 max=8.9915 span=8.9915 ms
+HOPS_FUSED 5 133.2341675 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    133.23 ms (18 command buffers, 1 spp each)
+hb: gpu render      135.26 ms
+hb: metal-nn gpu    20.97 ms
+hb: nn readback      0.27 ms
+hb: metal-nn         21.47 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.43 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=3.3623 p99=4.4111 max=4.6039 span=4.6039 ms
+HOPS_FUSED 4 60.4547919 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel     60.45 ms (18 command buffers, 1 spp each)
+hb: gpu render       61.88 ms
+hb: metal-nn gpu    20.87 ms
+hb: nn readback      0.24 ms
+hb: metal-nn         21.33 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.49 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=3.1620 p99=4.1647 max=4.2790 span=4.2790 ms
+HOPS_FUSED 3 56.8404163 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel     56.84 ms (18 command buffers, 1 spp each)
+hb: gpu render       60.00 ms
+hb: metal-nn gpu    21.06 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.49 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.46 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=2.9943 p99=4.0134 max=4.0611 span=4.0611 ms
+HOPS_FUSED 2 54.2407082 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel     54.24 ms (18 command buffers, 1 spp each)
+hb: gpu render       56.20 ms
+hb: metal-nn gpu    20.98 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.38 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.48 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=0.2915 p99=0.3045 max=0.3045 span=0.3045 ms
+HOPS_FUSED 1 5.1653748 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel      5.17 ms (18 command buffers, 1 spp each)
+hb: gpu render        8.04 ms
+hb: metal-nn gpu    20.87 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.28 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.43 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=0.2117 p99=0.2252 max=0.2489 span=0.2489 ms
+HOPS_FUSED 0 3.7617921 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel      3.76 ms (18 command buffers, 1 spp each)
+hb: gpu render        7.04 ms
+hb: metal-nn gpu    21.45 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.87 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.42 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=13.5901 p99=16.3553 max=16.5420 span=16.5420 ms
+HOPS_FUSED 36 244.0653746 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    244.07 ms (18 command buffers, 1 spp each)
+hb: gpu render      245.96 ms
+hb: metal-nn gpu    20.77 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.23 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.45 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=3.1572 p99=4.2164 max=4.2679 span=4.2679 ms
+HOPS_FUSED 3 56.4942502 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel     56.49 ms (18 command buffers, 1 spp each)
+hb: gpu render       58.72 ms
+hb: metal-nn gpu    20.93 ms
+hb: nn readback      0.23 ms
+hb: metal-nn         21.36 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.46 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=11.9749 p99=15.2015 max=15.5725 span=15.5725 ms
+HOPS_FUSED 16 224.0726664 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    224.07 ms (18 command buffers, 1 spp each)
+hb: gpu render      226.12 ms
+hb: metal-nn gpu    20.93 ms
+hb: nn readback      0.21 ms
+hb: metal-nn         21.37 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.46 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=13.0680 p99=16.6257 max=16.6859 span=16.6859 ms
+HOPS_FUSED 29 235.7668336 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    235.77 ms (18 command buffers, 1 spp each)
+hb: gpu render      237.85 ms
+hb: metal-nn gpu    20.79 ms
+hb: nn readback      0.21 ms
+hb: metal-nn         21.23 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.42 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.6479 p99=16.1090 max=16.2419 span=16.2419 ms
+HOPS_FUSED 31 232.8112915 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    232.81 ms (18 command buffers, 1 spp each)
+hb: gpu render      234.63 ms
+hb: metal-nn gpu    20.79 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.24 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.45 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=13.0580 p99=15.9902 max=16.0301 span=16.0301 ms
+HOPS_FUSED 19 231.5033744 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    231.50 ms (18 command buffers, 1 spp each)
+hb: gpu render      233.69 ms
+hb: metal-nn gpu    20.84 ms
+hb: nn readback      0.23 ms
+hb: metal-nn         21.30 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.43 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=2.9885 p99=4.0023 max=4.3804 span=4.3804 ms
+HOPS_FUSED 2 54.3890414 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel     54.39 ms (18 command buffers, 1 spp each)
+hb: gpu render       56.63 ms
+hb: metal-nn gpu    20.83 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.24 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.51 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.9695 p99=16.2186 max=16.4644 span=16.4644 ms
+HOPS_FUSED 20 234.3088742 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    234.31 ms (18 command buffers, 1 spp each)
+hb: gpu render      236.62 ms
+hb: metal-nn gpu    20.83 ms
+hb: nn readback      0.21 ms
+hb: metal-nn         21.28 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.43 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.8829 p99=16.4104 max=16.4250 span=16.4250 ms
+HOPS_FUSED 32 235.4615417 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    235.46 ms (18 command buffers, 1 spp each)
+hb: gpu render      237.57 ms
+hb: metal-nn gpu    20.82 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.26 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.42 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.3669 p99=16.0960 max=16.5095 span=16.5095 ms
+HOPS_FUSED 25 233.2875419 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    233.29 ms (18 command buffers, 1 spp each)
+hb: gpu render      235.45 ms
+hb: metal-nn gpu    20.78 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.24 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.43 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.9254 p99=16.1489 max=16.2365 span=16.2365 ms
+HOPS_FUSED 18 232.2637921 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    232.26 ms (18 command buffers, 1 spp each)
+hb: gpu render      234.50 ms
+hb: metal-nn gpu    20.81 ms
+hb: nn readback      0.21 ms
+hb: metal-nn         21.29 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.44 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=0.2862 p99=0.3049 max=0.3062 span=0.3062 ms
+HOPS_FUSED 1 5.0535416 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel      5.05 ms (18 command buffers, 1 spp each)
+hb: gpu render        7.51 ms
+hb: metal-nn gpu    20.81 ms
+hb: nn readback      0.21 ms
+hb: metal-nn         21.63 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.45 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.5242 p99=16.3316 max=16.5986 span=16.5986 ms
+HOPS_FUSED 30 234.2038746 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    234.20 ms (18 command buffers, 1 spp each)
+hb: gpu render      236.42 ms
+hb: metal-nn gpu    20.80 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.25 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.48 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=10.2632 p99=12.2505 max=12.5542 span=12.5542 ms
+HOPS_FUSED 10 189.8652087 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    189.87 ms (18 command buffers, 1 spp each)
+hb: gpu render      191.90 ms
+hb: metal-nn gpu    20.81 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.22 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.46 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=13.0359 p99=16.2458 max=16.2689 span=16.2689 ms
+HOPS_FUSED 21 233.1641668 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    233.16 ms (18 command buffers, 1 spp each)
+hb: gpu render      235.25 ms
+hb: metal-nn gpu    20.80 ms
+hb: nn readback      0.21 ms
+hb: metal-nn         21.26 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.54 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=7.2997 p99=8.3273 max=8.3311 span=8.3311 ms
+HOPS_FUSED 5 130.5007921 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    130.50 ms (18 command buffers, 1 spp each)
+hb: gpu render      132.68 ms
+hb: metal-nn gpu    21.19 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.62 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.48 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.5539 p99=15.6812 max=16.0749 span=16.0749 ms
+HOPS_FUSED 15 227.7777079 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    227.78 ms (18 command buffers, 1 spp each)
+hb: gpu render      230.09 ms
+hb: metal-nn gpu    20.80 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.25 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.46 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=10.1971 p99=12.2984 max=12.3366 span=12.3366 ms
+HOPS_FUSED 8 186.4270007 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    186.43 ms (18 command buffers, 1 spp each)
+hb: gpu render      188.61 ms
+hb: metal-nn gpu    20.78 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.24 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.48 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=7.6214 p99=8.5863 max=9.0174 span=9.0174 ms
+HOPS_FUSED 6 135.4994164 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    135.50 ms (18 command buffers, 1 spp each)
+hb: gpu render      137.52 ms
+hb: metal-nn gpu    20.87 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.30 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.48 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=13.2113 p99=16.4532 max=17.2701 span=17.2701 ms
+HOPS_FUSED 26 234.8488332 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    234.85 ms (18 command buffers, 1 spp each)
+hb: gpu render      236.96 ms
+hb: metal-nn gpu    20.94 ms
+hb: nn readback      0.24 ms
+hb: metal-nn         21.38 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.46 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=7.7188 p99=8.7021 max=8.9459 span=8.9459 ms
+HOPS_FUSED 7 137.3252915 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    137.33 ms (18 command buffers, 1 spp each)
+hb: gpu render      139.47 ms
+hb: metal-nn gpu    20.79 ms
+hb: nn readback      0.23 ms
+hb: metal-nn         21.28 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.53 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.8132 p99=16.4048 max=16.5796 span=16.5796 ms
+HOPS_FUSED 34 234.8443333 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    234.84 ms (18 command buffers, 1 spp each)
+hb: gpu render      236.99 ms
+hb: metal-nn gpu    20.79 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.24 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.48 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=13.0259 p99=15.6665 max=15.8405 span=15.8405 ms
+HOPS_FUSED 27 231.5087921 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    231.51 ms (18 command buffers, 1 spp each)
+hb: gpu render      233.73 ms
+hb: metal-nn gpu    20.97 ms
+hb: nn readback      0.24 ms
+hb: metal-nn         21.40 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.45 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=9.8740 p99=12.3269 max=12.9770 span=12.9770 ms
+HOPS_FUSED 9 186.9020837 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    186.90 ms (18 command buffers, 1 spp each)
+hb: gpu render      189.12 ms
+hb: metal-nn gpu    20.79 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.34 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.41 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.7756 p99=16.2860 max=16.3629 span=16.3629 ms
+HOPS_FUSED 28 235.7392088 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    235.74 ms (18 command buffers, 1 spp each)
+hb: gpu render      237.92 ms
+hb: metal-nn gpu    20.82 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.26 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.48 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=13.0759 p99=15.7954 max=16.0587 span=16.0587 ms
+HOPS_FUSED 24 232.0487087 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    232.05 ms (18 command buffers, 1 spp each)
+hb: gpu render      234.33 ms
+hb: metal-nn gpu    21.08 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.53 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.45 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=13.2055 p99=16.6060 max=16.8955 span=16.8955 ms
+HOPS_FUSED 22 235.9674999 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    235.97 ms (18 command buffers, 1 spp each)
+hb: gpu render      237.97 ms
+hb: metal-nn gpu    20.78 ms
+hb: nn readback      0.21 ms
+hb: metal-nn         21.22 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.45 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=3.3495 p99=4.3171 max=4.3243 span=4.3243 ms
+HOPS_FUSED 4 60.0453333 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel     60.05 ms (18 command buffers, 1 spp each)
+hb: gpu render       62.72 ms
+hb: metal-nn gpu    20.86 ms
+hb: nn readback      0.23 ms
+hb: metal-nn         21.41 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.42 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=11.8339 p99=14.5066 max=14.6025 span=14.6025 ms
+HOPS_FUSED 12 213.7600835 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    213.76 ms (18 command buffers, 1 spp each)
+hb: gpu render      215.90 ms
+hb: metal-nn gpu    20.88 ms
+hb: nn readback      0.21 ms
+hb: metal-nn         21.29 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.46 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.6801 p99=15.8427 max=15.8759 span=15.8759 ms
+HOPS_FUSED 17 231.0550006 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    231.06 ms (18 command buffers, 1 spp each)
+hb: gpu render      233.17 ms
+hb: metal-nn gpu    20.89 ms
+hb: nn readback      0.21 ms
+hb: metal-nn         21.34 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.48 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=11.5893 p99=14.3181 max=14.8230 span=14.8230 ms
+HOPS_FUSED 11 212.4955417 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    212.50 ms (18 command buffers, 1 spp each)
+hb: gpu render      214.76 ms
+hb: metal-nn gpu    20.76 ms
+hb: nn readback      0.24 ms
+hb: metal-nn         21.24 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.45 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=13.1655 p99=16.6077 max=16.6083 span=16.6083 ms
+HOPS_FUSED 35 235.5677506 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    235.57 ms (18 command buffers, 1 spp each)
+hb: gpu render      237.75 ms
+hb: metal-nn gpu    20.80 ms
+hb: nn readback      0.21 ms
+hb: metal-nn         21.25 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.43 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.5170 p99=15.3423 max=15.5405 span=15.5405 ms
+HOPS_FUSED 14 224.7488329 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    224.75 ms (18 command buffers, 1 spp each)
+hb: gpu render      226.98 ms
+hb: metal-nn gpu    20.97 ms
+hb: nn readback      0.21 ms
+hb: metal-nn         21.41 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.42 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=12.4983 p99=16.1262 max=16.2128 span=16.2128 ms
+HOPS_FUSED 33 233.9969582 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    234.00 ms (18 command buffers, 1 spp each)
+hb: gpu render      235.82 ms
+hb: metal-nn gpu    20.80 ms
+hb: nn readback      0.22 ms
+hb: metal-nn         21.23 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.45 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=13.1802 p99=16.3853 max=16.4574 span=16.4574 ms
+HOPS_FUSED 23 232.6443335 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    232.64 ms (18 command buffers, 1 spp each)
+hb: gpu render      234.83 ms
+hb: metal-nn gpu    20.82 ms
+hb: nn readback      0.25 ms
+hb: metal-nn         21.30 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.43 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=0.2052 p99=0.2205 max=0.2213 span=0.2213 ms
+HOPS_FUSED 0 3.6439167 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel      3.64 ms (18 command buffers, 1 spp each)
+hb: gpu render        6.08 ms
+hb: metal-nn gpu    20.76 ms
+hb: nn readback      0.23 ms
+hb: metal-nn         21.67 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.43 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=11.9796 p99=14.4403 max=14.7183 span=14.7183 ms
+HOPS_FUSED 13 215.0005416 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    215.00 ms (18 command buffers, 1 spp each)
+hb: gpu render      217.13 ms
+hb: metal-nn gpu    20.86 ms
+hb: nn readback      0.23 ms
+hb: metal-nn         21.32 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.45 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=18 p50=13.0337 p99=16.2759 max=16.4230 span=16.4230 ms
+HOPS_FUSED 999 235.9441665 18
+hb: gpu AS build    0.00 ms
+hb: gpu kernel    235.94 ms (18 command buffers, 1 spp each)
+hb: gpu render      238.06 ms
+hb: metal-nn gpu    20.81 ms
+hb: nn readback      0.21 ms
+hb: metal-nn         21.24 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+2026-12-20T10:14:34 end 32846 0
+DISCARD {('45293', 'build-script-build'), ('45164', 'build-script-build'), ('44306', 'ffmpeg'), ('45111', 'build-script-build'), ('45292', 'build-script-build')} None
+
+RESULT {"agx_exact":true,"applied_profile":"scene","controls":[0.0,10.0,1.0],"denoise_ms":[29.588292,21.867874999999998,26.453917,21.220625,21.387125,21.284709,21.488457999999998,21.387875,21.182125,21.318583,21.262625,21.367542,21.21125,21.271209,21.215999999999998,21.276540999999998,21.191041000000002,21.272125,21.328209,21.278208,21.305125,21.264959,21.401958,21.218667,21.227125,21.260417,21.25725,21.326207999999998,25.40625,21.286541999999997,21.374375,21.220125,21.25975,21.254541,21.226084,21.206625,21.249750000000002,21.184166,21.2605,21.2365,21.348958,21.235875,21.213124999999998,21.372167,21.251417,21.222959,21.27875,21.40625,21.259125,21.52375,21.350625,21.199333,21.307875,21.25925,21.419166,21.224334000000002,21.261374999999997,21.265124999999998,21.326291,21.224292,21.249750000000002,21.304625,21.214750000000002,21.256500000000003,21.342333,21.231125,21.296374999999998,21.233208,21.368583,21.469375,21.3325,21.485416999999998,21.376333000000002,21.281583,21.87275,21.230458000000002,21.36025,21.367041,21.233333000000002,21.239250000000002,21.294792,21.240665999999997,21.280250000000002,21.264417,21.240583,21.287208,21.628792,21.249917,21.217125,21.263416,21.616375,21.249417,21.235083,21.295291000000002,21.381792,21.277416,21.240334,21.403541,21.343125,21.259166,21.527917000000002,21.218708,21.409375,21.287334,21.342459,21.242875,21.250667,21.413667,21.231333000000003,21.301625,21.668583,21.322417,21.235291999999998],"denoiser":"metal-nn","device":"metal","exposure":0.30000001192092896,"film_height":1080,"film_width":1080,"height":1080,"launch_to_png_ms":2324.685,"load_ms":39.126625,"ms":[2270.2535,38.375042,45.198457999999995,88.599375,90.554167,94.779875,164.572959,168.620625,171.866041,222.695375,222.146166,224.158875,248.11975,246.789625,247.87995800000002,261.248333,261.190166,260.340917,262.400667,265.974959,262.07883300000003,267.226792,265.81475,266.364667,266.087584,266.571375,267.172958,264.597167,272.958209,268.88025,264.997708,266.882792,264.974208,265.151708,266.964333,266.839875,268.055167,265.296667,268.247125,269.003916,265.663625,268.017833,266.786166,265.894209,268.405375,264.8735,267.97900000000004,264.34195900000003,267.302667,265.75275,267.072542,267.447125,264.170958,267.077792,265.30183400000004,265.707792,262.169708,263.37958299999997,256.806042,258.7915,257.381459,250.758833,248.10075,246.672167,225.194292,221.60495799999998,222.20612500000001,173.903291,169.05275,168.685041,93.733708,92.246166,88.291875,39.98375,39.519875000000006,277.963583,89.965875,257.00887500000005,269.06820799999997,266.475625,266.637875,89.063958,268.378708,269.490834,267.51425,266.194167,39.845167000000004,268.361416,223.795333,266.76891600000005,165.746875,261.94333400000005,220.893167,168.708209,269.392958,170.396416,268.604625,264.873167,220.037583,268.816708,265.495084,268.855375,93.800458,246.774291,264.23920899999996,246.39808299999999,268.564459,257.938167,266.628292,265.72229200000004,37.483292,248.962625,270.14912499999997],"path_limits":[18,6,6,18,0,12],"seeds":[42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42,42],"source_controls":[0.0,10.0,1.0],"trace_ms":[794.871958,8.203375000000001,9.873833000000001,59.435417,61.017042000000004,64.93124900000001,135.00125,139.0965,142.252791,192.088751,192.786042,194.639999,218.839667,216.63916600000002,218.67066599999998,231.028459,230.95750099999995,230.984917,232.90254099999999,236.61174999999997,232.745917,237.87024900000003,236.315209,237.052833,236.794583,237.269041,237.928791,235.163459,239.45804099999998,239.584833,235.52499999999998,237.642,235.70429099999996,235.94220899999996,237.699749,237.654125,238.821666,236.145375,238.968334,239.75133300000002,235.879292,238.749292,237.54370800000004,236.44074900000004,239.104916,235.60583299999996,238.69175,234.890041,238.039458,235.25799999999998,237.673625,238.18191700000003,234.763875,237.81483300000002,235.96037500000003,236.43679099999997,232.89783300000005,234.06683300000003,227.441417,228.571541,227.34145900000001,219.54649999999998,218.305333,216.99679200000003,193.638708,191.33504200000002,191.936167,142.75275,138.593834,136.789,63.355542000000014,61.539416,57.70150099999999,9.578709,8.513750000000002,247.44129199999998,60.22712500000001,227.631625,239.36025099999995,236.103417,235.19641700000003,58.122625000000006,238.17941700000003,239.05074899999997,236.924167,235.985667,8.993166000000002,237.92833299999998,193.42716699999997,236.76937499999997,134.277042,231.61712400000002,190.11874999999998,139.050001,238.494583,140.99070900000004,238.56475000000003,235.262126,190.63158300000003,239.404542,235.85624900000005,239.47970800000002,64.237041,217.380624,234.68220799999997,216.287375,239.24212400000002,228.449208,237.30458299999998,236.34329199999996,7.580292,218.612292,239.56112500000003],"transport_depth":[18,6],"width":1080}

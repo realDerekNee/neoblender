@@ -1,0 +1,35 @@
+Sun Dec 20 08:39:51 PST 2026 TAKE water 59640
+target/intbin12/gpu_bench: OK
+target/intbin12/neoblender: OK
+target/intbin12/production: OK
+target/intbin12/volume_frames: OK
+target/intbin12/volume_ir: OK
+verified idle Studio worker 72020 (602, 35208, 18707, 137525, 44, 8090647041, 1123240286123875, 4)
+verified idle Studio worker 72020 (602, 35208, 18707, 137525, 44, 8090760708, 1123241343688208, 4)
+verified idle Studio worker 72020 (602, 35208, 18707, 137525, 44, 8090937208, 1123242391958125, 4)
+verified idle Studio worker 72020 (602, 35208, 18707, 137525, 44, 8091086333, 1123243448032250, 4)
+verified idle Studio worker 72020 (602, 35208, 18707, 137525, 44, 8091305458, 1123244507456458, 4)
+verified idle Studio worker 72020 (602, 35208, 18707, 137525, 44, 8091454875, 1123245563610916, 4)
+verified idle Studio worker 72020 (602, 35208, 18707, 137525, 44, 8091681833, 1123246608876291, 4)
+verified idle Studio worker 72020 (602, 35208, 18707, 137525, 44, 8091813833, 1123247658013833, 4)
+verified idle Studio worker 72020 (602, 35208, 18707, 137525, 44, 8091992041, 1123248717741541, 4)
+verified idle Studio worker 72020 (602, 35208, 18707, 137525, 44, 8092152458, 1123249776352750, 4)
+Sun Dec 20 08:40:01 2026 542 starting .integrate/gates12.py 380
+Sun Dec 20 08:40:01 2026 metal budget 369
+Sun Dec 20 08:40:10 2026 metal 1
+Traceback (most recent call last):
+  File "$WORKSPACE/.worktrees/nb-integrated-r4/.integrate/gates12.py", line 18, in <module>
+    run('metal','.integrate/r7gate12.py','metal')
+  File "$WORKSPACE/.worktrees/nb-integrated-r4/.integrate/gates12.py", line 16, in run
+    ret.check_returncode()
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py", line 502, in check_returncode
+    raise CalledProcessError(self.returncode, self.args, self.stdout,
+subprocess.CalledProcessError: Command '['$WORKSPACE/.worktrees/.nb-venv/bin/python3', '.integrate/r7gate12.py', 'metal']' returned non-zero exit status 1.
+Traceback (most recent call last):
+  File "$WORKSPACE/.worktrees/nb-integrated-r4/.integrate/batch12.py", line 30, in <module>
+    call('.integrate/gates12.py','380',limit=85)
+  File "$WORKSPACE/.worktrees/nb-integrated-r4/.integrate/batch12.py", line 17, in call
+    sp.run([py,*cmd],env=env,check=True)
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['$WORKSPACE/.worktrees/.nb-venv/bin/python3', '.integrate/gates12.py', '380']' returned non-zero exit status 1.

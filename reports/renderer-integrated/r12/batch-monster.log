@@ -24,11 +24,11 @@ unverified Blender activity 72020 (602, 36900, 19433, 143102, 43, 8249502875, 11
 2026-12-20T08:58:41 end 73308 0
 DISCARD {('72020', 'Blender'), ('72020', 'Studio worker changed')} None
 b-integrated-r4/target/production/monster/int12/surface-inputs.exr'
-00:02.423  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/production/monster/int12/surface-inputs.exr'
-00:10.525  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/production/monster/int12/tiles0.tga'
-00:10.574  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/production/monster/int12/tiles1.tga'
-00:10.620  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/production/monster/int12/tiles2.tga'
-00:10.658  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/production/monster/int12/tiles3.tga'
+00:02.423  render           | Saved: '$WORKSPACE/.worktrees/nb-integrated-r4/target/production/monster/int12/surface-inputs.exr'
+00:10.525  render           | Saved: '$WORKSPACE/.worktrees/nb-integrated-r4/target/production/monster/int12/tiles0.tga'
+00:10.574  render           | Saved: '$WORKSPACE/.worktrees/nb-integrated-r4/target/production/monster/int12/tiles1.tga'
+00:10.620  render           | Saved: '$WORKSPACE/.worktrees/nb-integrated-r4/target/production/monster/int12/tiles2.tga'
+00:10.658  render           | Saved: '$WORKSPACE/.worktrees/nb-integrated-r4/target/production/monster/int12/tiles3.tga'
 MESH_EXPORT_SECONDS 0.6168776249978691
 RESULT {"atlas_side": 4, "startup_ms": 770.993, "world_ms": 2.412708941847086, "geometry_ms": 851.7932910472155, "material_ms": 9385.226959129795, "triangles": 1659166, "curves": 0, "lights": 9, "materials": 32, "tiles": 51, "seconds": 10.240473959129304, "launch_ns": 1797785910793226000}
 Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
@@ -37,25 +37,25 @@ Blender quit
 
 
 Traceback (most recent call last):
-  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/real12.py", line 23, in <module>
+  File "$WORKSPACE/.worktrees/nb-integrated-r4/.integrate/real12.py", line 23, in <module>
     if not (b/'capture_scene.json').exists(): shell(['capture']).check_returncode()
                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py", line 502, in check_returncode
     raise CalledProcessError(self.returncode, self.args, self.stdout,
-subprocess.CalledProcessError: Command '['/Users/dereknee/Documents/flowith/.worktrees/.nb-venv/bin/python3', 'bench/integrated/locked.py', 'production', 'capture', 'monster', '--height', '1080', '--round', 'int12']' returned non-zero exit status 76.
+subprocess.CalledProcessError: Command '['$WORKSPACE/.worktrees/.nb-venv/bin/python3', 'bench/integrated/locked.py', 'production', 'capture', 'monster', '--height', '1080', '--round', 'int12']' returned non-zero exit status 76.
 Traceback (most recent call last):
-  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/realbatch12.py", line 42, in <module>
+  File "$WORKSPACE/.worktrees/nb-integrated-r4/.integrate/realbatch12.py", line 42, in <module>
     run('.integrate/real12.py',s,limit=50)
-  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/realbatch12.py", line 32, in run
+  File "$WORKSPACE/.worktrees/nb-integrated-r4/.integrate/realbatch12.py", line 32, in run
     sp.run([py,*args],check=True)
   File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py", line 571, in run
     raise CalledProcessError(retcode, process.args,
-subprocess.CalledProcessError: Command '['/Users/dereknee/Documents/flowith/.worktrees/.nb-venv/bin/python3', '.integrate/real12.py', 'monster']' returned non-zero exit status 1.
+subprocess.CalledProcessError: Command '['$WORKSPACE/.worktrees/.nb-venv/bin/python3', '.integrate/real12.py', 'monster']' returned non-zero exit status 1.
 Traceback (most recent call last):
-  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/batch12.py", line 56, in <module>
+  File "$WORKSPACE/.worktrees/nb-integrated-r4/.integrate/batch12.py", line 56, in <module>
     call('.integrate/realbatch12.py',label,limit=250)
-  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/batch12.py", line 17, in call
+  File "$WORKSPACE/.worktrees/nb-integrated-r4/.integrate/batch12.py", line 17, in call
     sp.run([py,*cmd],env=env,check=True)
   File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py", line 571, in run
     raise CalledProcessError(retcode, process.args,
-subprocess.CalledProcessError: Command '['/Users/dereknee/Documents/flowith/.worktrees/.nb-venv/bin/python3', '.integrate/realbatch12.py', 'monster']' returned non-zero exit status 1.
+subprocess.CalledProcessError: Command '['$WORKSPACE/.worktrees/.nb-venv/bin/python3', '.integrate/realbatch12.py', 'monster']' returned non-zero exit status 1.

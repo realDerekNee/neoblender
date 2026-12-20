@@ -1,0 +1,31 @@
+{
+  "scene": "barcelona-pavilion",
+  "source": {
+    "source": "barcelona-pavilion/x/3d/pavillon_barcelone_v1.2.blend",
+    "sha256": "92162db8cabcd03641c53df95554b604b494ba74a76a099c7e06637e9379120a",
+    "size": 8485449
+  },
+  "blender": "5.3.0",
+  "version": "02f0899d78e3",
+  "frame": 1,
+  "cam": true,
+  "author_engine": "CYCLES",
+  "original": [
+    1280,
+    720,
+    100
+  ],
+  "original_spp": 1000,
+  "original_compositor": true,
+  "objects": 102,
+  "libraries": 0,
+  "missing_libraries": 0,
+  "missing_external_images": 1,
+  "open_s": 0.08586991694755852,
+  "open_peak_bytes": 319799296,
+  "owner": "32846",
+  "action": "open",
+  "eligible": false,
+  "elapsed_with_launch": 1.4961841106414795,
+  "original_unchanged": true
+}

@@ -1,0 +1,11 @@
+UNSCORED VALIDATION OR DIAGNOSTIC ONLY
+quality only, CPU peer 47508 filmcaskcpu019
+verified idle Studio worker 72020 (602, 43197, 22151, 163889, 44, 8828221375, 1129058740798833, 4)
+2026-12-20T10:16:50 lock 32846 Blender NB_PHYSICS_REFERENCE 0
+2026-12-20T10:16:51 end 32846 0
+
+00:00.237  blend            | Read blend: "$WORKSPACE/.scene-library/dl/barcelona-pavilion/x/3d/pavillon_barcelone_v1.2.blend"
+ASSET_OPEN {"scene": "barcelona-pavilion", "source": {"source": "barcelona-pavilion/x/3d/pavillon_barcelone_v1.2.blend", "sha256": "92162db8cabcd03641c53df95554b604b494ba74a76a099c7e06637e9379120a", "size": 8485449}, "blender": "5.3.0", "version": "02f0899d78e3", "frame": 1, "cam": true, "author_engine": "CYCLES", "original": [1280, 720, 100], "original_spp": 1000, "original_compositor": true, "objects": 102, "libraries": 0, "missing_libraries": 0, "missing_external_images": 1, "open_s": 0.08586991694755852, "open_peak_bytes": 319799296, "owner": "32846", "action": "open", "eligible": false}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

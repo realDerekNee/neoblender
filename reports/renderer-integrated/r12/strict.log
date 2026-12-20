@@ -1,4 +1,4 @@
-   Compiling neoblender-render v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/crates/neoblender-render)
+   Compiling neoblender-render v0.1.0 ($WORKSPACE/.worktrees/nb-integrated-r4/crates/neoblender-render)
     Finished `release` profile [optimized] target(s) in 14.47s
      Running unittests src/lib.rs (target/release/deps/neoblender_render-7fac2cba8c5e7c73)
 
@@ -55,4 +55,3 @@ glass r=0.94 eta=2 mu=1 R=0.049395 T=0.949937
 ok
 
 test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 392 filtered out; finished in 0.37s
-

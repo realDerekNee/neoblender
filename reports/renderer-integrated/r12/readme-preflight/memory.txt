@@ -1,0 +1,12 @@
+Sun Dec 20 10:08:49 PST 2026
+hw.memsize: 68719476736
+machdep.cpu.brand_string: Apple M4 Pro
+vm.swapusage: total = 2048.00M  used = 904.19M  free = 1143.81M  (encrypted)
+Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                                  1121581.
+Pages active:                                1142271.
+Pages inactive:                              1413743.
+Pages speculative:                             27439.
+Pages throttled:                                   0.
+Pages wired down:                             321820.
+Pages purgeable:                               16903.

@@ -10,7 +10,7 @@
     "first_trace_ms": 2503.2458330000004,
     "h": 720,
     "mode": "still",
-    "png": "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r12/hops/perfume/perfume_glass_16spp.png",
+    "png": "neoblender-renderer/integrated/r12/hops/perfume/perfume_glass_16spp.png",
     "scene": "perfume_glass",
     "spp": 16,
     "trace_ms": 288.665709,

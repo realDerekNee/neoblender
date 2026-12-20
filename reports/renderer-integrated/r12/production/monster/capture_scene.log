@@ -1,0 +1,12 @@
+00:00.232  blend            | Read blend: "$WORKSPACE/.scene-library/dl/monster-under-the-bed/monster_under_the_bed_sss_demo_by_metin_seven.blend"
+00:02.048  render           | Saved: '$WORKSPACE/.worktrees/nb-integrated-r4/target/production/monster/int12/surface-inputs.exr'
+00:02.913  render           | Saved: '$WORKSPACE/.worktrees/nb-integrated-r4/target/production/monster/int12/surface-inputs.exr'
+00:12.037  render           | Saved: '$WORKSPACE/.worktrees/nb-integrated-r4/target/production/monster/int12/tiles0.tga'
+00:12.128  render           | Saved: '$WORKSPACE/.worktrees/nb-integrated-r4/target/production/monster/int12/tiles1.tga'
+00:12.214  render           | Saved: '$WORKSPACE/.worktrees/nb-integrated-r4/target/production/monster/int12/tiles2.tga'
+00:12.291  render           | Saved: '$WORKSPACE/.worktrees/nb-integrated-r4/target/production/monster/int12/tiles3.tga'
+MESH_EXPORT_SECONDS 0.6541800000704825
+RESULT {"atlas_side": 4, "startup_ms": 788.935, "world_ms": 2.4364590644836426, "geometry_ms": 899.2054578848183, "material_ms": 10945.619458099827, "triangles": 1659166, "curves": 0, "lights": 9, "materials": 32, "tiles": 51, "seconds": 11.848609667038545, "launch_ns": 1797789255087786000}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

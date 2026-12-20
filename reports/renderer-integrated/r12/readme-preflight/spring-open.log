@@ -1,0 +1,15 @@
+UNSCORED VALIDATION OR DIAGNOSTIC ONLY
+quality only, CPU peer 47508 filmcaskcpu019
+verified idle Studio worker 72020 (602, 43225, 22163, 163981, 44, 8829807250, 1129065519445416, 4)
+2026-12-20T10:16:57 lock 32846 Blender NB_PHYSICS_REFERENCE 0
+2026-12-20T10:16:59 end 32846 0
+
+00:00.233  blend            | Read blend: "$WORKSPACE/.scene-library/dl/spring/blender-2-87fa4cd2c41b4fac82ea2780d98c105d.blend"
+00:01.347  anim.driver      | WARNING Invalid driver on Object 'GEO_autumn_body.hair' - modifiers["hide_leg_front.R"].show_viewport[0]
+00:01.347  anim.driver      | WARNING Invalid driver on Object 'GEO_autumn_body.hair' - modifiers["hide_leg_front.L"].show_viewport[0]
+00:01.347  anim.driver      | WARNING Invalid driver on Object 'GEO_autumn_body.hair' - modifiers["hide_leg_back.R"].show_viewport[0]
+00:01.347  anim.driver      | WARNING Invalid driver on Object 'GEO_autumn_body.hair' - modifiers["hide_leg_back.L"].show_viewport[0]
+ASSET_OPEN {"scene": "spring", "source": {"source": "spring/blender-2-87fa4cd2c41b4fac82ea2780d98c105d.blend", "sha256": "90af49d119964920274b889732defc696fb53106912bd172ce6554a43ce87542", "size": 146864990}, "blender": "5.3.0", "version": "02f0899d78e3", "frame": 5, "cam": true, "author_engine": "CYCLES", "original": [1002, 500, 200], "original_spp": 300, "original_compositor": true, "objects": 1046, "libraries": 0, "missing_libraries": 0, "missing_external_images": 0, "open_s": 1.2482749579939991, "open_peak_bytes": 1324122112, "owner": "32846", "action": "open", "eligible": false}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

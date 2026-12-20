@@ -1,0 +1,13 @@
+UNSCORED VALIDATION OR DIAGNOSTIC ONLY
+quality only, CPU peer 47508 filmcaskcpu019
+verified idle Studio worker 72020 (602, 43211, 22157, 163935, 44, 8828990583, 1129061848050916, 4)
+2026-12-20T10:16:53 lock 32846 Blender NB_PHYSICS_REFERENCE 0
+2026-12-20T10:16:54 end 32846 0
+
+00:00.230  blend            | Read blend: "$WORKSPACE/.scene-library/dl/racing-car/x/splash-pokedstudio.blend"
+00:00.255  blend.doversion  | WARNING Region type 4 missing in space type "Info" (id: 7) - removing region
+00:00.263  color_management | WARNING scene look "Agfa Agfacolor Vista 400" not found, setting default "None".
+ASSET_OPEN {"scene": "racing-car", "source": {"source": "racing-car/x/splash-pokedstudio.blend", "sha256": "9dc8c2eaf1def129f37f11cdb4610c5c1a17d08d85d6d1cf0dcc335d392a2adc", "size": 58525268}, "blender": "5.3.0", "version": "02f0899d78e3", "frame": 7, "cam": true, "author_engine": "CYCLES", "original": [4508, 2480, 25], "original_spp": 500, "original_compositor": true, "objects": 306, "libraries": 0, "missing_libraries": 0, "missing_external_images": 0, "open_s": 0.17175129195675254, "open_peak_bytes": 709230592, "owner": "32846", "action": "open", "eligible": false}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

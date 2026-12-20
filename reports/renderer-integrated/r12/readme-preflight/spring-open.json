@@ -1,0 +1,31 @@
+{
+  "scene": "spring",
+  "source": {
+    "source": "spring/blender-2-87fa4cd2c41b4fac82ea2780d98c105d.blend",
+    "sha256": "90af49d119964920274b889732defc696fb53106912bd172ce6554a43ce87542",
+    "size": 146864990
+  },
+  "blender": "5.3.0",
+  "version": "02f0899d78e3",
+  "frame": 5,
+  "cam": true,
+  "author_engine": "CYCLES",
+  "original": [
+    1002,
+    500,
+    200
+  ],
+  "original_spp": 300,
+  "original_compositor": true,
+  "objects": 1046,
+  "libraries": 0,
+  "missing_libraries": 0,
+  "missing_external_images": 0,
+  "open_s": 1.2482749579939991,
+  "open_peak_bytes": 1324122112,
+  "owner": "32846",
+  "action": "open",
+  "eligible": false,
+  "elapsed_with_launch": 2.8463900089263916,
+  "original_unchanged": true
+}

@@ -1,0 +1,101 @@
+bench/core
+....tmp4qd739_u 2 groups, affected []
+tmp4qd739_u 2 groups, affected []
+tmp4qd739_u 2 groups, affected ['img', 'scene_cyclecontrol']
+nbref q01_glass_transmission 1000
+nbref q01_glass_transmission 1000
+nbref q01_glass_transmission 1000
+nbref q01_glass_transmission 1000
+nbref q01_glass_transmission 1000
+................DISCARD low disk space before launch
+clear / flock + PID 52229 2026-12-20T10:22:03
+DISCARD low disk space
+....renderer-core / FIFO 52229 2026-12-20T10:22:03
+nb: Metal retry 1/1, restarting at sample 13
+DISCARD Metal retry nb: Metal retry 1/1, restarting at sample 13
+.......renderer-core / FIFO 52229 2026-12-20T10:22:03
+DISCARD lost lock
+.renderer-core / FIFO 52229 2026-12-20T10:22:03
+...renderer-core / FIFO 52229 2026-12-20T10:22:03
+...renderer-core / FIFO 52229 2026-12-20T10:22:03
+nb: Metal retry 1/1, restarting at sample 13
+DISCARD Metal retry nb: Metal retry 1/1, restarting at sample 13
+.renderer-core / FIFO 52229 2026-12-20T10:22:03
+.renderer-core / FIFO 52229 2026-12-20T10:22:03
+DISCARD child timeout
+..DISCARD collision or lost lock before launch
+DISCARD collision or lost lock before launch
+....DISCARD low memory before launch
+clear / flock + PID 52229 2026-12-20T10:22:03
+DISCARD low memory
+...........
+----------------------------------------------------------------------
+Ran 57 tests in 0.119s
+
+OK
+bench/caustics
+....................................End of single GPU round
+......
+----------------------------------------------------------------------
+Ran 42 tests in 0.201s
+
+OK
+bench/production
+...................................................................................
+----------------------------------------------------------------------
+Ran 83 tests in 0.172s
+
+OK
+/var/folders/m0/tb_fmflx097gbljkw55mf3z40000gn/T/tmpfshbtjuz/pair source RGB pixels differing per seed [6, 6]
+bench/volume/v5
+....
+----------------------------------------------------------------------
+Ran 4 tests in 0.047s
+
+OK
+bench/video_denoise
+.......................................
+----------------------------------------------------------------------
+Ran 39 tests in 1.552s
+
+OK
+reports/video-10x/round3
+....
+----------------------------------------------------------------------
+Ran 4 tests in 0.008s
+
+OK
+reports/video-10x/round10
+....
+----------------------------------------------------------------------
+Ran 4 tests in 0.507s
+
+OK
+reports/video-10x/round12
+.110.0 Yield GPU to other teams before first 31.0
+151.0 Yield GPU to other teams before next 31.0
+....
+----------------------------------------------------------------------
+Ran 5 tests in 0.067s
+
+OK
+reports/video-10x/round13
+....
+----------------------------------------------------------------------
+Ran 4 tests in 0.000s
+
+OK
+bench/integrated
+.................................F.....................
+======================================================================
+FAIL: test_scene_transport_layout_matches_metal (test_integration.Integration.test_scene_transport_layout_matches_metal)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "$WORKSPACE/.worktrees/nb-integrated-r4/bench/integrated/test_integration.py", line 228, in test_scene_transport_layout_matches_metal
+    self.assertIn("pub padding: [u32; 2]", layout)
+AssertionError: 'pub padding: [u32; 2]' not found in '\n    pub diffuse: u32,\n    pub glossy: u32,\n    pub transmission: u32,\n    pub transparent: u32,\n    pub direct: f32,\n    pub indirect: f32,\n    pub inv_blur: f32,\n    pub caustics: u32,\n    pub volume: u32,\n    pub directional: u32,\n    pub flat_lights: u32,\n    // The compact ray generator uses the final word independently of light selection.\n    pub packet_shift: u32,\n'
+
+----------------------------------------------------------------------
+Ran 55 tests in 0.409s
+
+FAILED (failures=1)

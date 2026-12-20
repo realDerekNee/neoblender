@@ -1,0 +1,26 @@
+UNSCORED VALIDATION OR DIAGNOSTIC ONLY
+quality only, CPU peer 57498 filmcaskcpu023
+verified idle Studio worker 72020 (602, 44618, 22762, 168576, 44, 8943802958, 1129912845135583, 4)
+2026-12-20T10:31:04 lock 48402 Blender NB_PHYSICS_REFERENCE 0
+unverified Blender activity 72020 (602, 44623, 22763, 168589, 44, 8944222333, 1129917012364541, 4) (602, 44623, 22763, 168590, 43, 8944271500, 1129917707433375, 4)
+unverified Blender activity 72020 None (602, 44623, 22763, 168590, 43, 8944298750, 1129918418492583, 4)
+unverified Blender activity 72020 None (602, 44623, 22763, 168590, 43, 8944382583, 1129919127769708, 4)
+unverified Blender activity 72020 None (602, 44623, 22763, 168590, 43, 8944416958, 1129919846803916, 4)
+unverified Blender activity 72020 None (602, 44623, 22763, 168590, 43, 8944475416, 1129920558927416, 4)
+unverified Blender activity 72020 None (602, 44623, 22763, 168590, 43, 8944502958, 1129921274278250, 4)
+unverified Blender activity 72020 None (602, 44623, 22763, 168590, 43, 8944576125, 1129921981062416, 4)
+unverified Blender activity 72020 None (602, 44623, 22763, 168590, 43, 8944629583, 1129922688861750, 4)
+unverified Blender activity 72020 None (602, 44625, 22765, 168601, 43, 8944776625, 1129922846599958, 4)
+2026-12-20T10:31:14 end 48402 0
+DISCARD {('72020', 'Blender'), ('72020', 'Studio worker changed')} None
+
+00:00.232  blend            | Read blend: "$WORKSPACE/.scene-library/dl/spring/blender-2-87fa4cd2c41b4fac82ea2780d98c105d.blend"
+00:01.335  anim.driver      | WARNING Invalid driver on Object 'GEO_autumn_body.hair' - modifiers["hide_leg_front.R"].show_viewport[0]
+00:01.335  anim.driver      | WARNING Invalid driver on Object 'GEO_autumn_body.hair' - modifiers["hide_leg_front.L"].show_viewport[0]
+00:01.335  anim.driver      | WARNING Invalid driver on Object 'GEO_autumn_body.hair' - modifiers["hide_leg_back.R"].show_viewport[0]
+00:01.335  anim.driver      | WARNING Invalid driver on Object 'GEO_autumn_body.hair' - modifiers["hide_leg_back.L"].show_viewport[0]
+ASSET_OPEN {"scene": "spring", "source": {"source": "spring/blender-2-87fa4cd2c41b4fac82ea2780d98c105d.blend", "sha256": "90af49d119964920274b889732defc696fb53106912bd172ce6554a43ce87542", "size": 146864990}, "blender": "5.3.0", "version": "02f0899d78e3", "frame": 5, "cam": true, "author_engine": "CYCLES", "original": [1002, 500, 200], "original_spp": 300, "original_compositor": true, "objects": 1046, "libraries": 0, "missing_libraries": 0, "missing_external_images": 0, "open_s": 1.2390464171767235, "open_peak_bytes": 1328300032, "owner": "48402", "action": "cost", "eligible": false, "unresolved": []}
+ASSET_METAL {"scene": "spring", "source": {"source": "spring/blender-2-87fa4cd2c41b4fac82ea2780d98c105d.blend", "sha256": "90af49d119964920274b889732defc696fb53106912bd172ce6554a43ce87542", "size": 146864990}, "blender": "5.3.0", "version": "02f0899d78e3", "frame": 5, "cam": true, "author_engine": "CYCLES", "original": [1002, 500, 200], "original_spp": 300, "original_compositor": true, "objects": 1046, "libraries": 0, "missing_libraries": 0, "missing_external_images": 0, "open_s": 1.2390464171767235, "open_peak_bytes": 1328300032, "owner": "48402", "action": "cost", "eligible": false, "unresolved": [], "devices": ["Apple M4 Pro (GPU - 20 cores)"], "width": 1920, "height": 958, "controls": [0.0, 10.0, 1.0], "limits": [3, 4, 4, 12, 0, 64], "times": [{"seed": 65027, "n": 1, "s": 7.814102166099474, "peak_bytes": 10663002112}]}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

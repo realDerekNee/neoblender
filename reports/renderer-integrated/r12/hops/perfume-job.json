@@ -1,0 +1,41 @@
+{
+  "command": [
+    ".worktrees/nb-integrated-r4/.integrate/hop12/target/release/examples/gpu_bench",
+    "still",
+    "neoblender-renderer/round1/scenes/perfume_glass.nb",
+    "1280",
+    "720",
+    "16",
+    "5",
+    "neoblender-renderer/integrated/r12/hops/perfume"
+  ],
+  "flags": {
+    "NB_PHYSICS_REFERENCE": 0,
+    "NB_WAVEFRONT": 1,
+    "NB_RENDER_CORE": 1,
+    "NB_DENOISER": "quality",
+    "NB_CORE_DIFFUSE": 0,
+    "BENCH_REQUIRE_GPU": 1,
+    "BENCH_DEVICE": "gpu",
+    "DENOISE": 1,
+    "NB_CORE_LOBES": 1,
+    "NB_CORE_FOCUS": 0,
+    "NB_CORE_REFINE": 0,
+    "NB_CORE_SURROUND": 0,
+    "NB_CORE_EARLY_SPAN": 1,
+    "NB_CORE_ROI": 0,
+    "NB_OIDN_PREFILTER": "accurate",
+    "NB_CORE_DIM": 0,
+    "NB_CORE_RECT": 0,
+    "NB_CORE_STABLE": 0,
+    "NB_CORE_DARK": 0,
+    "NB_ADAPTIVE": 0,
+    "SEED": 365,
+    "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "NB_PROFILE_PASSES": 1
+  },
+  "base": "c02cd7cd91e287576bc0feeba20f3a5440dadf75",
+  "sha": "f7a3c9ca8322d05e7b981347f6dbcd56b03c8b73a718cf9f1ebc5a5f36a88fdd",
+  "owner": "14266",
+  "diagnostic_only": true
+}

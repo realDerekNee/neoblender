@@ -30,10 +30,10 @@
    Compiling either v1.19.0
    Compiling itoa v1.0.19
    Compiling bitflags v1.3.2
-   Compiling neoblender-render v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/r7-r12/.audit/src/crates/neoblender-render)
+   Compiling neoblender-render v0.1.0 ($WORKSPACE/.worktrees/nb-integrated-r4/.integrate/r7-r12/.audit/src/crates/neoblender-render)
    Compiling memchr v2.8.3
    Compiling png v0.17.16
-   Compiling neoblender-ir v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/r7-r12/.audit/src/crates/neoblender-ir)
+   Compiling neoblender-ir v0.1.0 ($WORKSPACE/.worktrees/nb-integrated-r4/.integrate/r7-r12/.audit/src/crates/neoblender-ir)
    Compiling rayon v1.12.0
    Compiling jpeg-decoder v0.3.2
    Compiling objc2-metal v0.3.2

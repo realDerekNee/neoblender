@@ -8,4 +8,3 @@ test pathtracer::physics_reference_tests::physics_coat_furnace_smooth_over_rough
 test pathtracer::physics_reference_tests::physics_furnace_sample_measure ... ignored, NB_PHYSICS_REFERENCE=1
 
 test result: ok. 2 passed; 0 failed; 2 ignored; 0 measured; 397 filtered out; finished in 0.03s
-

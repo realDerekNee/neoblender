@@ -1,6 +1,6 @@
 Sun Dec 20 09:17:51 PST 2026
 97649 79087       02:34 /opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python -u bench/caustics/whisky_cpu.py whisky48
-97657 97649       02:34 /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --disable-autoexec /Users/dereknee/Documents/flowith/.worktrees/nb-caustics/target/caustics/whisky.blend -t 4 --python-exit-code 1 --python /Users/dereknee/Documents/flowith/.worktrees/nb-caustics/bench/caustics/glass_cycles.py -- whisky /Users/dereknee/Documents/flowith/neoblender-renderer/caustics/glass/r7/product6/1920/whisky/cycles 1920 filmcaskcpu001 128_8101046_0x768
+97657 97649       02:34 /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --disable-autoexec $WORKSPACE/.worktrees/nb-caustics/target/caustics/whisky.blend -t 4 --python-exit-code 1 --python $WORKSPACE/.worktrees/nb-caustics/bench/caustics/glass_cycles.py -- whisky $WORKSPACE/neoblender-renderer/caustics/glass/r7/product6/1920/whisky/cycles 1920 filmcaskcpu001 128_8101046_0x768
 2026-12-20 09:17:03  take   nb-integrated-r4       pid 86067  等了 18m11s    /bin/zsh .integrate/start12.sh perfume_glass
 99:        cpu_fill = (stage=="joinring" and m["stage"]=="filmringcpu") or (
 100:            stage.startswith("joinwhisky") and name=="whisky" and m["stage"].startswith("filmcaskcpu"))

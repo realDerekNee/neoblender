@@ -15,6 +15,8 @@ def check(f,tag,rev):
     assert not re.search(r'(?m)^DISCARD|GPU Hang|kIOGPU|CPU fallback|unverified Blender|Metal retry|MTLCommandBufferErrorDomain|IOGPUCommandBufferCallbackError',text,re.I),f
     items.append(dict(group=tag,sha=rev,pid=a[0][1],start=a[0][0],end=b[0][0],log=str(f.relative_to(o)),digest=digest(f)))
 head=(o/'revision.txt').read_text().strip()
+assert json.loads((o/'hops/host/monster-job.json').read_text())['base']==head
+check(o/'hops/host/monster.log','monster-host-diagnostic',head)
 for rev in ['r7','r8']:
     base=o/('post-'+rev)
     if not (base/'receipt.json').exists():continue

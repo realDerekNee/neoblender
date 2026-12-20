@@ -1,0 +1,11 @@
+{
+  "match": 0,
+  "still_db": 48.66385376138605,
+  "candidate_db": 43.426233218816854,
+  "still_rms": 1.2729274817973453,
+  "candidate_rms": 2.3133059635063993,
+  "ratio": 1.817311666678814,
+  "ok": false,
+  "head": "c02cd7cd91e287576bc0feeba20f3a5440dadf75",
+  "source": "motion/merged-r12/receipt.json"
+}

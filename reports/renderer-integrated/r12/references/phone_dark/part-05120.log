@@ -1,0 +1,15 @@
+verified idle Studio worker 72020 (602, 32562, 17569, 128796, 44, 7775982208, 1120726524481791, 4)
+2026-12-20T07:57:58 lock 33080 Blender NB_PHYSICS_REFERENCE 0
+unverified Blender activity 38771 None None
+2026-12-20T07:58:13 end 33080 0
+DISCARD {('38771', 'Blender')} None
+
+00:00.217  blend            | Read blend: "$WORKSPACE/neoblender-renderer/round1/eq5/blend/phone_dark.blend"
+00:07.698  render           | Saved: '$WORKSPACE/neoblender-renderer/integrated/r12/references/phone_dark/part-05120/chunk_005120_512.exr.tmp.exr'
+chunk 5120+512 7.4s
+00:14.893  render           | Saved: '$WORKSPACE/neoblender-renderer/integrated/r12/references/phone_dark/part-05120/chunk_005632_512.exr.tmp.exr'
+chunk 5632+512 7.2s
+BLOCKS_OK {"start": 5120, "end": 6144, "seconds": 14.641118082916364, "transport": {"controls": [0.0, 10.0, 1.0], "depth": [12, 4, 4, 12, 0, 8], "source": {"sample_clamp_direct": 0.0, "sample_clamp_indirect": 10.0, "blur_glossy": 1.0, "max_bounces": 12, "glossy_bounces": 4, "diffuse_bounces": 4, "transmission_bounces": 12, "volume_bounces": 0, "transparent_max_bounces": 8}, "device": "GPU", "metal": ["Apple M4 Pro (GPU - 20 cores)"], "seed": 0, "minimum": [0, 0], "caustics": [true, true], "frame": 0, "view": "AgX", "dither": 0.0}}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

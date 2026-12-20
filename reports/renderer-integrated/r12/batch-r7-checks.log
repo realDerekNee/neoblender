@@ -1,0 +1,219 @@
+Sun Dec 20 10:12:47 PST 2026 TAKE r7-checks 32846
+target/intbin12/gpu_bench: OK
+target/intbin12/neoblender: OK
+target/intbin12/production: OK
+target/intbin12/volume_frames: OK
+target/intbin12/volume_ir: OK
+quality only, CPU peer 40889 filmcaskcpu017
+verified idle Studio worker 72020 (602, 43120, 22118, 163634, 44, 8807354125, 1128816481818625, 4)
+verified idle Studio worker 72020 (602, 43120, 22118, 163634, 44, 8807454708, 1128817534772250, 4)
+verified idle Studio worker 72020 (602, 43120, 22118, 163634, 44, 8807527958, 1128818584593375, 4)
+unverified Blender activity 72020 (602, 43120, 22118, 163634, 44, 8807527958, 1128818584593375, 4) (602, 43120, 22118, 163635, 43, 8807611166, 1128819636327291, 4)
+Sun Dec 20 10:12:51 2026 outside active measurement [('72020', 'Blender')]
+verified idle Studio worker 72020 (602, 43120, 22118, 163635, 43, 8807737833, 1128821351051666, 4)
+verified idle Studio worker 72020 (602, 43120, 22118, 163635, 43, 8807785416, 1128822402239500, 4)
+verified idle Studio worker 72020 (602, 43120, 22118, 163635, 43, 8807837416, 1128823454242833, 4)
+verified idle Studio worker 72020 (602, 43120, 22118, 163635, 43, 8807944208, 1128824503933250, 4)
+verified idle Studio worker 72020 (602, 43120, 22118, 163635, 43, 8807996791, 1128825554566750, 4)
+verified idle Studio worker 72020 (602, 43120, 22118, 163635, 43, 8808102666, 1128826604164166, 4)
+verified idle Studio worker 72020 (602, 43120, 22118, 163635, 43, 8808164125, 1128827654586250, 4)
+verified idle Studio worker 72020 (602, 43120, 22118, 163635, 43, 8808221750, 1128828703998916, 4)
+verified idle Studio worker 72020 (602, 43120, 22118, 163635, 43, 8808333250, 1128829753691541, 4)
+verified idle Studio worker 72020 (602, 43120, 22118, 163635, 43, 8808386625, 1128830803973750, 4)
+Sun Dec 20 10:13:02 2026 533 quality/diagnostic only ('.integrate/gates12.py', '480')
+Sun Dec 20 10:13:02 2026 reference budget 464
+Sun Dec 20 10:13:05 2026 reference 1
+Traceback (most recent call last):
+  File "$WORKSPACE/.worktrees/nb-integrated-r4/.integrate/gates12.py", line 37, in <module>
+    run('reference','.integrate/phys12.py','metal')
+  File "$WORKSPACE/.worktrees/nb-integrated-r4/.integrate/gates12.py", line 25, in run
+    ret.check_returncode()
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py", line 502, in check_returncode
+    raise CalledProcessError(self.returncode, self.args, self.stdout,
+subprocess.CalledProcessError: Command '['$WORKSPACE/.worktrees/.nb-venv/bin/python3', '.integrate/phys12.py', 'metal']' returned non-zero exit status 1.
+Sun Dec 20 10:13:05 2026 failed validation ('.integrate/gates12.py', '480') 1
+quality only, CPU peer 44064 filmcaskcpu018
+verified idle Studio worker 72020 (602, 43127, 22121, 163659, 44, 8808946500, 1128834941899708, 4)
+verified idle Studio worker 72020 (602, 43127, 22121, 163659, 44, 8809048208, 1128835992763041, 4)
+verified idle Studio worker 72020 (602, 43127, 22121, 163659, 44, 8809116458, 1128837044409833, 4)
+verified idle Studio worker 72020 (602, 43127, 22121, 163659, 44, 8809173416, 1128838095957333, 4)
+verified idle Studio worker 72020 (602, 43127, 22121, 163659, 44, 8809275083, 1128839146367958, 4)
+verified idle Studio worker 72020 (602, 43127, 22121, 163659, 44, 8809349541, 1128840193863208, 4)
+verified idle Studio worker 72020 (602, 43127, 22121, 163659, 44, 8809399375, 1128841244464541, 4)
+verified idle Studio worker 72020 (602, 43127, 22121, 163659, 44, 8809489875, 1128842284646750, 4)
+verified idle Studio worker 72020 (602, 43127, 22121, 163659, 44, 8809548083, 1128843332440083, 4)
+verified idle Studio worker 72020 (602, 43127, 22121, 163659, 44, 8809596791, 1128844380596208, 4)
+Sun Dec 20 10:13:16 2026 520 quality/diagnostic only ('.integrate/motion12.py',)
+.integrate/motion12/integrated/video-10x-motion: OK
+.integrate/motion12/integrated/video-denoise-motion: OK
+.integrate/motion12/upstream/video-10x-motion: OK
+.integrate/motion12/prior-upstream/video-10x-motion: OK
+.integrate/motion12/prior-integrated/video-10x-motion: OK
+Sun Dec 20 10:13:16 2026 start motion source-r12
+Sun Dec 20 10:13:18 2026 517 quality/diagnostic only ('.integrate/score-motion12.py',)
+denoise-r12 17 0.953423
+merged-r11 0 1.817312
+merged-r12 0 1.817312
+merged-r12-zero 0 1.828241
+source-r11 0 1.817282
+source-r12 0 1.817282
+source-r12-zero 0 1.828483
+Sun Dec 20 10:13:19 2026 516 quality/diagnostic only ('.integrate/runhops12.py', 'hops')
+.integrate/hop12/target/release/examples/gpu_bench: OK
+.integrate/hop12/target/release/examples/production: OK
+untimed probe input from saved scene and fresh capture
+Sun Dec 20 10:13:19 2026 monster trace probe 517
+Traceback (most recent call last):
+  File "$WORKSPACE/.worktrees/nb-integrated-r4/.integrate/runhops12.py", line 117, in <module>
+    if sys.argv[1]=='hops':monster()
+                           ^^^^^^^^^
+  File "$WORKSPACE/.worktrees/nb-integrated-r4/.integrate/runhops12.py", line 85, in monster
+    log,_=run('monster',job,bins/'production',dict(flags,NB_DEBUG=1,NB_HOPS12=','.join(map(str,cuts))))
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "$WORKSPACE/.worktrees/nb-integrated-r4/.integrate/runhops12.py", line 57, in run
+    r=probe(name,[exe,json.dumps(j)],env)
+      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "$WORKSPACE/.worktrees/nb-integrated-r4/.integrate/runhops12.py", line 31, in probe
+    result.check_returncode()
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py", line 502, in check_returncode
+    raise CalledProcessError(self.returncode, self.args, self.stdout,
+subprocess.CalledProcessError: Command '['$WORKSPACE/.worktrees/.nb-venv/bin/python3', PosixPath('$WORKSPACE/.worktrees/nb-integrated-r4/.integrate/nonscore12.py'), 'validate', PosixPath('$WORKSPACE/.worktrees/nb-integrated-r4/.integrate/hop12/target/release/examples/production'), '{"chunks": 1, "height": 1080, "name": "monster", "ref": false, "seed": 42, "part": 0, "parts": 1, "out": "$WORKSPACE/.worktrees/nb-integrated-r4/target/production/monster/int12", "profile": "scene", "smooth_falloff": true, "sun_sampling": "split", "light_sampling": "auto", "tag": "hop_cut", "spp": 2, "runs": 113}']' returned non-zero exit status 76.
+Sun Dec 20 10:14:34 2026 failed validation ('.integrate/runhops12.py', 'hops') 1
+quality only, CPU peer 44064 filmcaskcpu018
+verified idle Studio worker 72020 (602, 43127, 22121, 163659, 44, 8815230458, 1128923306437083, 4)
+verified idle Studio worker 72020 (602, 43127, 22121, 163659, 44, 8815279916, 1128924357033291, 4)
+verified idle Studio worker 72020 (602, 43127, 22121, 163659, 44, 8815342333, 1128925407701125, 4)
+verified idle Studio worker 72020 (602, 43127, 22121, 163659, 44, 8815446041, 1128926457685000, 4)
+verified idle Studio worker 72020 (602, 43127, 22121, 163659, 44, 8815512750, 1128927507409208, 4)
+verified idle Studio worker 72020 (602, 43127, 22121, 163659, 44, 8815622458, 1128928557384958, 4)
+verified idle Studio worker 72020 (602, 43127, 22121, 163659, 44, 8815678333, 1128929607235958, 4)
+verified idle Studio worker 72020 (602, 43127, 22121, 163659, 44, 8815724666, 1128930659055041, 4)
+verified idle Studio worker 72020 (602, 43127, 22121, 163659, 44, 8815832833, 1128931700311750, 4)
+verified idle Studio worker 72020 (602, 43127, 22121, 163659, 44, 8815888333, 1128932748131625, 4)
+Sun Dec 20 10:14:44 2026 431 quality/diagnostic only ('.integrate/qa12.py', '292')
+Sun Dec 20 10:14:44 2026 reference budget 174
+Sun Dec 20 10:14:47 2026 reference 0
+{'matched': 1, 'count': 8, 'subset_neo_s': 4.800879875, 'subset_cycles_s': 1.3989109999965876, 'subset_speedup': 0.2913863784180994, 'linear_gate': None, 'temporal_gate': None, 'full_speedup': None}
+quality only, CPU peer 44064 filmcaskcpu018
+verified idle Studio worker 72020 (602, 43127, 22121, 163659, 44, 8816136750, 1128936888770375, 4)
+Sun Dec 20 10:14:48 2026 verify workspace 170
+Sun Dec 20 10:15:26 2026 workspace 101
+unverified Blender activity 72020 (602, 43127, 22121, 163659, 44, 8816136750, 1128936888770375, 4) (602, 43155, 22133, 163751, 44, 8820345541, 1128975215870333, 4)
+verified idle Studio worker 72020 (602, 43155, 22133, 163751, 44, 8820470291, 1128976830238041, 4)
+verified idle Studio worker 72020 (602, 43155, 22133, 163751, 44, 8820470291, 1128976869367916, 4)
+Sun Dec 20 10:15:28 2026 verify metal-correctness 130
+Sun Dec 20 10:15:48 2026 metal-correctness 0
+verified idle Studio worker 72020 (602, 43155, 22133, 163751, 44, 8821978041, 1128996784674000, 4)
+verified idle Studio worker 72020 (602, 43155, 22133, 163751, 44, 8821978041, 1128996824081791, 4)
+Sun Dec 20 10:15:48 2026 verify switch-0 110
+Sun Dec 20 10:15:51 2026 switch-0 0
+verified idle Studio worker 72020 (602, 43155, 22133, 163751, 44, 8822203000, 1129000214965000, 4)
+verified idle Studio worker 72020 (602, 43155, 22133, 163751, 44, 8822203000, 1129000254960125, 4)
+Sun Dec 20 10:15:51 2026 verify switch-1 107
+Sun Dec 20 10:15:52 2026 switch-1 0
+verified idle Studio worker 72020 (602, 43155, 22133, 163751, 44, 8822247000, 1129000566075750, 4)
+verified idle Studio worker 72020 (602, 43155, 22133, 163751, 44, 8822247000, 1129000604352041, 4)
+Sun Dec 20 10:15:52 2026 verify switch-2 107
+Sun Dec 20 10:15:52 2026 switch-2 0
+verified idle Studio worker 72020 (602, 43155, 22133, 163751, 44, 8822273875, 1129000900060083, 4)
+verified idle Studio worker 72020 (602, 43155, 22133, 163751, 44, 8822273875, 1129000938657458, 4)
+Sun Dec 20 10:15:52 2026 verify window-fusion 106
+Sun Dec 20 10:16:00 2026 window-fusion 101
+unverified Blender activity 47282 None None
+verified idle Studio worker 72020 (602, 43155, 22133, 163751, 44, 8822800916, 1129008388669500, 4)
+unverified Blender activity 47282 None None
+verified idle Studio worker 72020 (602, 43155, 22133, 163751, 44, 8822844083, 1129009339964375, 4)
+unverified Blender activity 47282 None None
+verified idle Studio worker 72020 (602, 43155, 22133, 163751, 44, 8822904916, 1129010306015250, 4)
+unverified Blender activity 47282 None None
+verified idle Studio worker 72020 (602, 43155, 22133, 163751, 44, 8823012958, 1129011269273625, 4)
+unverified Blender activity 47347 None None
+verified idle Studio worker 72020 (602, 43155, 22133, 163751, 44, 8823066958, 1129012228758000, 4)
+unverified Blender activity 47347 None None
+verified idle Studio worker 72020 (602, 43155, 22133, 163751, 44, 8823146083, 1129013188899541, 4)
+unverified Blender activity 47347 None None
+verified idle Studio worker 72020 (602, 43155, 22133, 163751, 44, 8823212583, 1129014168106791, 4)
+unverified Blender activity 47347 None None
+verified idle Studio worker 72020 (602, 43155, 22133, 163751, 44, 8823307708, 1129015133993416, 4)
+unverified Blender activity 47347 None None
+verified idle Studio worker 72020 (602, 43155, 22133, 163751, 44, 8823396000, 1129016094389500, 4)
+unverified Blender activity 47347 None None
+verified idle Studio worker 72020 (602, 43155, 22133, 163751, 44, 8823442666, 1129017055495416, 4)
+unverified Blender activity 47347 None None
+verified idle Studio worker 72020 (602, 43155, 22133, 163751, 44, 8823488000, 1129018015820416, 4)
+verified idle Studio worker 72020 (602, 43155, 22133, 163751, 44, 8823570666, 1129018968399625, 4)
+verified idle Studio worker 72020 (602, 43155, 22133, 163751, 44, 8823570666, 1129019026459958, 4)
+Sun Dec 20 10:16:10 2026 verify window-scene 88
+Sun Dec 20 10:16:13 2026 window-scene 0
+verified idle Studio worker 72020 (602, 43155, 22133, 163751, 44, 8823767458, 1129021796100750, 4)
+verified idle Studio worker 72020 (602, 43155, 22133, 163751, 44, 8823767458, 1129021835903541, 4)
+Sun Dec 20 10:16:13 2026 verify window-strict 85
+Sun Dec 20 10:16:17 2026 window-strict 0
+quality only, CPU peer 47508 filmcaskcpu019
+verified idle Studio worker 72020 (602, 43162, 22136, 163774, 44, 8824368000, 1129025842265000, 4)
+verified idle Studio worker 72020 (602, 43162, 22136, 163774, 44, 8824393791, 1129025883001000, 4)
+Sun Dec 20 10:16:17 2026 verify vol-probe 81
+Sun Dec 20 10:16:20 2026 vol-probe 0
+verified idle Studio worker 72020 (602, 43162, 22136, 163774, 44, 8824656208, 1129029299781833, 4)
+verified idle Studio worker 72020 (602, 43162, 22136, 163774, 44, 8824656208, 1129029339604125, 4)
+Sun Dec 20 10:16:21 2026 verify clear-0 78
+Sun Dec 20 10:16:23 2026 clear-0 0
+verified idle Studio worker 72020 (602, 43162, 22136, 163774, 44, 8824868541, 1129031759037833, 4)
+verified idle Studio worker 72020 (602, 43162, 22136, 163774, 44, 8824868541, 1129031798401541, 4)
+Sun Dec 20 10:16:23 2026 verify clear-1 75
+Sun Dec 20 10:16:25 2026 clear-1 0
+verified idle Studio worker 72020 (602, 43162, 22136, 163774, 44, 8824987291, 1129033384580125, 4)
+verified idle Studio worker 72020 (602, 43162, 22136, 163774, 44, 8825014916, 1129033423370500, 4)
+Sun Dec 20 10:16:25 2026 verify volume-window 74
+Sun Dec 20 10:16:28 2026 volume-window 0
+verified idle Studio worker 72020 (602, 43162, 22136, 163774, 44, 8825281208, 1129036698407875, 4)
+verified idle Studio worker 72020 (602, 43162, 22136, 163774, 44, 8825281208, 1129036737619041, 4)
+Sun Dec 20 10:16:28 2026 verify fog-strict 70
+Sun Dec 20 10:16:31 2026 fog-strict 0
+verified idle Studio worker 72020 (602, 43162, 22136, 163774, 44, 8825425125, 1129039332502958, 4)
+verified idle Studio worker 72020 (602, 43162, 22136, 163774, 44, 8825425125, 1129039371186458, 4)
+Sun Dec 20 10:16:31 2026 verify terminal-strict-0 68
+Sun Dec 20 10:16:31 2026 terminal-strict-0 0
+verified idle Studio worker 72020 (602, 43162, 22136, 163774, 44, 8825451666, 1129039451137500, 4)
+verified idle Studio worker 72020 (602, 43162, 22136, 163774, 44, 8825505958, 1129039489702750, 4)
+Sun Dec 20 10:16:31 2026 verify terminal-strict-1 68
+Sun Dec 20 10:16:31 2026 terminal-strict-1 0
+verified idle Studio worker 72020 (602, 43162, 22136, 163774, 44, 8825505958, 1129039679138916, 4)
+verified idle Studio worker 72020 (602, 43162, 22136, 163774, 44, 8825505958, 1129039717500583, 4)
+Sun Dec 20 10:16:31 2026 verify test_camera_clip 67
+Sun Dec 20 10:16:32 2026 test_camera_clip 0
+verified idle Studio worker 72020 (602, 43169, 22139, 163797, 44, 8825797125, 1129040426224708, 4)
+verified idle Studio worker 72020 (602, 43169, 22139, 163797, 44, 8825842541, 1129040466213958, 4)
+Sun Dec 20 10:16:32 2026 verify test_editable_booleans 67
+Sun Dec 20 10:16:32 2026 test_editable_booleans 0
+verified idle Studio worker 72020 (602, 43176, 22142, 163820, 44, 8826099750, 1129041232032125, 4)
+verified idle Studio worker 72020 (602, 43176, 22142, 163820, 44, 8826099750, 1129041271109958, 4)
+Sun Dec 20 10:16:32 2026 verify python-final 66
+Sun Dec 20 10:16:46 2026 python-final 0
+unverified Blender activity 72020 (602, 43176, 22142, 163820, 44, 8826099750, 1129041271109958, 4) (602, 43197, 22151, 163889, 44, 8827925625, 1129054826101500, 4)
+verified idle Studio worker 72020 (602, 43197, 22151, 163889, 44, 8828011333, 1129056440252375, 4)
+verified idle Studio worker 72020 (602, 43197, 22151, 163889, 44, 8828011333, 1129056480155750, 4)
+Sun Dec 20 10:16:48 2026 verify bvh-timing 51
+Sun Dec 20 10:16:49 2026 bvh-timing 0
+verified idle Studio worker 72020 (602, 43197, 22151, 163889, 44, 8828173583, 1129057959826166, 4)
+Sun Dec 20 10:16:49 2026 306 quality/diagnostic only ('.integrate/readme12.py', '374')
+Sun Dec 20 10:16:49 2026 Cycles feasibility barcelona-pavilion open 132
+asset completion barcelona-pavilion open 0.08586991694755852 []
+Sun Dec 20 10:16:51 2026 Cycles feasibility lone-monk open 130
+asset completion lone-monk open 0.14097879198379815 []
+Sun Dec 20 10:16:52 2026 Cycles feasibility racing-car open 129
+asset completion racing-car open 0.17175129195675254 []
+Sun Dec 20 10:16:54 2026 Cycles feasibility scanlands open 127
+asset completion scanlands open 0.5177967920899391 []
+Sun Dec 20 10:16:56 2026 Cycles feasibility spring open 125
+asset completion spring open 1.2482749579939991 []
+Sun Dec 20 10:16:59 2026 Cycles feasibility junk-shop open 122
+asset completion junk-shop open 0.3080062500666827 []
+Sun Dec 20 10:17:01 2026 Cycles feasibility barcelona-pavilion cost 120
+read only check failed barcelona-pavilion 76  cores)"], "width": 1920, "height": 1080, "controls": [1.0, 1.0, 5.0], "limits": [5, 2, 3, 3, 1, 4], "times": [{"seed": 65027, "n": 16, "s": 2.2100951250176877, "peak_bytes": 1293680640}, {"seed": 66736, "n": 16, "s": 1.5851985421031713, "peak_bytes": 1314177024}]}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit
+
+Sun Dec 20 10:17:06 2026 failed validation ('.integrate/readme12.py', '374') 76
+device failure, close validation ticket $WORKSPACE/neoblender-renderer/integrated/r12/metal-correctness.log

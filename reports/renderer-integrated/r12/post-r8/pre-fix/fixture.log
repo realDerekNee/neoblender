@@ -1,0 +1,24 @@
+.....E......................
+======================================================================
+ERROR: test_product_refuses_wrong_preset (test_accept.Audit.test_product_refuses_wrong_preset)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "$WORKSPACE/.worktrees/nb-integrated-r4/.integrate/r8-r12/bench/physics/test_accept.py", line 44, in test_product_refuses_wrong_preset
+    self.assertEqual(specialize(Path('crates/neoblender-render/src')), 'native-r7')
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "$WORKSPACE/.worktrees/nb-integrated-r4/.integrate/r8-r12/bench/physics/adapter.py", line 4, in specialize
+    shader = (src/'metal_pt.metal').read_text()
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/pathlib.py", line 1027, in read_text
+    with self.open(mode='r', encoding=encoding, errors=errors) as f:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/pathlib.py", line 1013, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'crates/neoblender-render/src/metal_pt.metal'
+
+----------------------------------------------------------------------
+Ran 28 tests in 0.392s
+
+FAILED (errors=1)
+local 12345678 port regression False fixed-budget physics False product False

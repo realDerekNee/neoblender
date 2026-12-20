@@ -225,8 +225,12 @@ class Integration(unittest.TestCase):
         expected = []
         for kind, names in re.findall(r"(uint|float) ([^;]+);", gpu):
             expected.extend((field.strip(), {"uint": "u32", "float": "f32"}[kind]) for field in names.split(","))
-        self.assertIn("pub padding: [u32; 2]", layout)
-        actual = re.findall(r"pub (\w+): (u32|f32),", layout) + [("pad0", "u32"), ("pad1", "u32")]
+        # Both former padding words are live. Pin the offsets as well as comparing layouts.
+        actual = re.findall(r"pub (\w+): (u32|f32),", layout)
+        self.assertEqual(actual[10:], [("flat_lights", "u32"), ("packet_shift", "u32")])
+        self.assertIn("params.transport.packet_shift = if coherent", host)
+        self.assertIn("uint shift = P.transport.packet_shift;", metal)
+        self.assertNotIn("P.transport.pad0", metal)
         self.assertEqual(len(actual), 12)
         self.assertEqual(actual, expected)
 

@@ -1,0 +1,10 @@
+.integrate/build8-12.sh:24: nice(5) failed: operation not permitted
+.integrate/build8-12.sh:26: nice(5) failed: operation not permitted
+     |                                     ^^^
+
+For more information about this error, try `rustc --explain E0608`.
+error: could not compile `neoblender-render` (lib test) due to 1 previous error
+    sp.run(['cargo','build','--release','--offline','-p','neoblender-render','--bin','physics_probe','-j','5'],cwd=out,env=env,check=True)
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['cargo', 'build', '--release', '--offline', '-p', 'neoblender-render', '--bin', 'physics_probe', '-j', '5']' returned non-zero exit status 101.

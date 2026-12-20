@@ -71,6 +71,12 @@ for f in sorted((o/'stills').glob('*/result.json')):
         assert r['denoiser']=='oidn-quality-metal'
 for f in (o/'references').glob('*/receipt.json'):
     t=read(f);assert t['head']==head and len(set(t['offsets']))==16 and len(t['chunks'])==16
+    assert t['args']['spp']==8192 and t['args']['chunk']==512
+    assert t['row']['adaptive']==False and t['row']['denoiser']=='NONE'
+    assert sorted(t['chunks'])==[f'chunk_{j:06d}_512.exr' for j in sorted(t['offsets'])]
+    assert all(a>=0 and b==a+512 and a%1024==0 for a,b in zip(t['offsets'][::2],t['offsets'][1::2]))
+    assert digest(f.parent/'common.png')==t['png']
+    assert digest(f.parent/'common.npy')==t['linear']
     for x,key in enumerate(sorted(t['chunks'])):
         assert t['chunks'][key]==digest(f.parent/'chunks'/key)
     for k in t['offsets'][::2]:

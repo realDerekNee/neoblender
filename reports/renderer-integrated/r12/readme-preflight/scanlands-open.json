@@ -1,0 +1,31 @@
+{
+  "scene": "scanlands",
+  "source": {
+    "source": "scanlands/blender-3.3-splash.blend",
+    "sha256": "22aa5b6cc69ea9689e40dbeba9fe0aa29536cb682401fb6006573fc628e89cb6",
+    "size": 84857521
+  },
+  "blender": "5.3.0",
+  "version": "02f0899d78e3",
+  "frame": 0,
+  "cam": true,
+  "author_engine": "CYCLES",
+  "original": [
+    2350,
+    1000,
+    100
+  ],
+  "original_spp": 300,
+  "original_compositor": true,
+  "objects": 366,
+  "libraries": 0,
+  "missing_libraries": 0,
+  "missing_external_images": 0,
+  "open_s": 0.5177967920899391,
+  "open_peak_bytes": 1000996864,
+  "owner": "32846",
+  "action": "open",
+  "eligible": false,
+  "elapsed_with_launch": 2.0014960765838623,
+  "original_unchanged": true
+}

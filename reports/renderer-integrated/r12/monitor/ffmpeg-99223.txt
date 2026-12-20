@@ -1,3 +1,3 @@
 Sun Dec 20 09:38:11 PST 2026
-13884 13191       00:03 ffmpeg -v error -xerror -threads 2 -i /Users/dereknee/Documents/flowith/.worktrees/neoblender-video-10x/reports/video-10x/round14/r7/attic-64.mp4 -pix_fmt rgb24 -f rawvideo -
-13886 13191       00:02 ffmpeg -v error -xerror -threads 2 -i /Users/dereknee/Documents/flowith/.worktrees/neoblender-video-10x/reports/video-10x/round14/r7/attic.mp4 -pix_fmt rgb24 -f rawvideo -
+13884 13191       00:03 ffmpeg -v error -xerror -threads 2 -i $WORKSPACE/.worktrees/neoblender-video-10x/reports/video-10x/round14/r7/attic-64.mp4 -pix_fmt rgb24 -f rawvideo -
+13886 13191       00:02 ffmpeg -v error -xerror -threads 2 -i $WORKSPACE/.worktrees/neoblender-video-10x/reports/video-10x/round14/r7/attic.mp4 -pix_fmt rgb24 -f rawvideo -

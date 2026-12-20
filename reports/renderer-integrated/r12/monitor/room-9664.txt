@@ -1,6 +1,6 @@
 Sun Dec 20 09:37:04 PST 2026
  9663  9655       04:58 /opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python bench/core/trace_room_truth.py ../../neoblender-renderer/core
- 9664  9663       04:58 /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --disable-autoexec -t 2 --python-exit-code 2 --python /Users/dereknee/Documents/flowith/.worktrees/nb-render-core/bench/core/trace_room_truth.py -- /Users/dereknee/Documents/flowith/neoblender-renderer/core/round149/cpu/plan.json
+ 9664  9663       04:58 /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --disable-autoexec -t 2 --python-exit-code 2 --python $WORKSPACE/.worktrees/nb-render-core/bench/core/trace_room_truth.py -- $WORKSPACE/neoblender-renderer/core/round149/cpu/plan.json
 aa241a054cf6e0c727c9c8a50dbd9879a42ff4af11210a670ec4e4378f2228d1  ../nb-render-core/bench/core/trace_room_truth.py
 1:"""Re-evaluate both original assets at the exact diagnostic resolution. CPU only."""
 22:        c.device = "CPU"

@@ -1,0 +1,14 @@
+Sun Dec 20 10:31:18 PST 2026
+hw.memsize: 68719476736
+vm.swapusage: total = 2048.00M  used = 904.19M  free = 1143.81M  (encrypted)
+Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                                  1428324.
+Pages active:                                1144226.
+Pages inactive:                              1175629.
+Pages speculative:                             10251.
+Pages throttled:                                   0.
+Pages wired down:                             268427.
+Pages purgeable:                               16949.
+"Translation faults":                    22275567074.
+57498 294752       01:41 /Applications/Blender.app/Contents/MacOS/Blender
+72020 316976    14:12:37 /Applications/Blender.app/Contents/MacOS/Blender
