@@ -794,8 +794,10 @@ inline float3 glass_energy_multiplier(device const float *tab, float alpha, floa
 // tint: metal F0 (Schlick base) or glass transmission tint; unused by the other lobes.
 struct Lobe { uint kind; float alpha; float eta; float sw; float3 n; float3 tint; float3 weight; };
 struct Closure {
+#if !NB_REF
     bool directional;
     uint caustics;
+#endif
 #if NB_CURVES
     device const MatG *curve;
 #endif
@@ -806,6 +808,20 @@ struct Closure {
 #endif
 #endif
     Lobe lobes[MAX_LOBES]; uint n; float sw_sum; float3 emission; float3 ng; };
+inline bool use_directional(thread const Closure &c) {
+#if NB_REF
+    return false;
+#else
+    return c.directional;
+#endif
+}
+inline uint allowed_caustics(thread const Closure &c) {
+#if NB_REF
+    return 3u;
+#else
+    return c.caustics;
+#endif
+}
 // Denoiser-guide accumulation (Cycles: diffuse-ish lobes' albedo, specular chains pass through).
 struct Aov { float3 diff_alb; float3 spec_alb; float3 nsum; float sum_w; float nonspec_w; };
 
@@ -933,8 +949,14 @@ inline Closure build_closure(bool directional, uint caustics, device const MatG 
     c.layer_sums = 0.f;
 #endif
 #endif
+#if NB_REF
+    // The host always resolves strict transport independently of .blend
+    // settings. Remove both per-closure fields on this shader variant.
+    directional = false;
+#else
     c.directional = directional;
     c.caustics = caustics;
+#endif
     bool reciprocal = NB_RECIPROCAL && !directional;
     c.n = 0; c.sw_sum = 0.0f; c.emission = float3(0); c.ng = ng;
     if (FC_HAS_TEXTURE && unlit) {c.emission=emission;return c;}
@@ -1196,9 +1218,9 @@ inline float3 metal_direction(device const MatG *curve, float mu) {
 #endif
 
 inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, float3 wi, float3 wo, bool trans) {
-    float4 r = eval_lobe(l, wi, wo, trans, c.directional);
-    if (l.kind == K_GLASS && !(c.caustics & (trans ? 2u : 1u))) return float4(0);
-    if (c.directional) return r;
+    float4 r = eval_lobe(l, wi, wo, trans, use_directional(c));
+    if (l.kind == K_GLASS && !(allowed_caustics(c) & (trans ? 2u : 1u))) return float4(0);
+    if (use_directional(c)) return r;
     float2 loss = residual_energy(c.tab, l, max(dot(l.n, wi), 0.f));
     float p = min(loss.x, 0.9f);
     r.w *= 1.f - p;
@@ -1421,7 +1443,7 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
         return dot(c.ng, wo) > 0.f;
     }
     if (FC_HAS_TRANSMISSION && l.kind == K_GLASS && l.eta == 1.f) {
-        if (!(c.caustics & 2u)) return false;
+        if (!(allowed_caustics(c) & 2u)) return false;
         wo = -wi;
         f = l.weight * l.tint;
         pdf = l.sw / c.sw_sum;
@@ -1441,10 +1463,10 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
             label = L_MIRROR;
             if (dot(c.ng,wo) < 0.f || pdf <= 0.f) return false;
         }
-        if (l.kind == K_GLASS && !(c.caustics & (label == L_REFRACT ? 2u : 1u))) return false;
+        if (l.kind == K_GLASS && !(allowed_caustics(c) & (label == L_REFRACT ? 2u : 1u))) return false;
         f = l.weight * value;
 #if NB_RECIPROCAL
-        if (!c.directional) f *= exit_layer(c,l.kind,wo);
+        if (!use_directional(c)) f *= exit_layer(c,l.kind,wo);
 #endif
         return true;
     }
@@ -1452,7 +1474,7 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
     float3 t, b;
     make_frame(l.n, t, b);
 #if NB_RECIPROCAL
-    float2 loss = c.directional ? float2(0.f) : residual_energy(c.tab, l, max(dot(l.n, wi), 0.f));
+    float2 loss = use_directional(c) ? float2(0.f) : residual_energy(c.tab, l, max(dot(l.n, wi), 0.f));
     float prob = min(loss.x, 0.9f);
     if (u.y < prob) {
         wo = to_world(sample_cos_hemisphere(u.y / prob, u.z), t, b, l.n);
@@ -3305,7 +3327,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 
         Aov aov;
         aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
-        Closure cl = build_closure(P.transport.directional != 0, st.diffuse_ray ? P.transport.caustics : 3u, m, c.tab, base, rough, n, ng, wi, backfacing, blur, st.aov_open, aov, metal, emission, unlit);
+        Closure cl = build_closure(!NB_REF && P.transport.directional != 0, !NB_REF && st.diffuse_ray ? P.transport.caustics : 3u, m, c.tab, base, rough, n, ng, wi, backfacing, blur, st.aov_open, aov, metal, emission, unlit);
 
         if(FC_HAS_RASTER && st.camera_ray && !is_zero(P.raster_lighting.xyz) && !unlit)
             accumulate(c, 0u, st.L, st.tp*P.raster_lighting.xyz*base*(1.f-metal)*(1.f-m.p1.z),int(st.bounce)-1);
@@ -5087,7 +5109,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             {
                 Aov aov;
                 aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
-                Closure cl = build_closure(P.transport.directional != 0, diffuse_ray ? P.transport.caustics : 3u, m, tab, base, rough, n, ng, wi, backfacing, blur, aov_open, aov, m.p1.x, m.emis.xyz, false);
+                Closure cl = build_closure(!NB_REF && P.transport.directional != 0, !NB_REF && diffuse_ray ? P.transport.caustics : 3u, m, tab, base, rough, n, ng, wi, backfacing, blur, aov_open, aov, m.p1.x, m.emis.xyz, false);
 
                 if(FC_HAS_RASTER && camera_ray && !is_zero(P.raster_lighting.xyz))
                     add_clamped(P, L_add,tp*P.raster_lighting.xyz*base*(1.f-m.p1.x)*(1.f-m.p1.z),int(bounce)-1);
