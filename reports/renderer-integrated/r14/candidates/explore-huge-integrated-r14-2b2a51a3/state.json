@@ -1,0 +1,14 @@
+{
+  "branch": "explore/huge-integrated-r14",
+  "tip": "2b2a51a33a0e09166e273b58518c9debff8c8eeb",
+  "local": "ba3f65a0ea52ba98bf2113053f3c673258495bd3",
+  "merge_base": "2b2a51a33a0e09166e273b58518c9debff8c8eeb",
+  "commits": [],
+  "files": [],
+  "code": [],
+  "reports": [],
+  "conflicts": [],
+  "clean": true,
+  "merged": false,
+  "report_blobs": {}
+}

@@ -1,0 +1,13 @@
+verified idle Studio worker 72020 (602, 53042, 26389, 196385, 44, 10501578000, 1144555516777291, 4)
+2026-12-20T14:35:07 lock 61224 Blender NB_PHYSICS_REFERENCE 0
+2026-12-20T14:35:14 end 61224 0
+
+00:00.217  blend            | Read blend: "/Users/dereknee/Documents/flowith/neoblender-renderer/round1/eq5/blend/phone_dark.blend"
+00:02.449  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/stills/phone_dark/cycles/_cycles_bench_discard.png'
+00:04.009  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/stills/phone_dark/cycles/_cycles_bench_discard.png'
+00:05.578  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/stills/phone_dark/cycles/_cycles_bench_discard.png'
+00:07.136  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/stills/phone_dark/cycles/phone_dark_cycles_256spp.png'
+CYCLESJSON {"device": "METAL", "gpus": ["Apple M4 Pro (GPU - 20 cores)"], "blender": "5.3.0", "threshold": 0.05000000074505806, "sample_cap": 256, "use_light_tree": true, "version": "02f0899d78e3", "denoise_gpu": true, "transport": {"controls": [0.0, 10.0, 1.0], "depth": [12, 4, 4, 12, 0, 8], "source": {"sample_clamp_direct": 0.0, "sample_clamp_indirect": 10.0, "blur_glossy": 1.0, "max_bounces": 12, "glossy_bounces": 4, "diffuse_bounces": 4, "transmission_bounces": 12, "volume_bounces": 0, "transparent_max_bounces": 8}, "device": "GPU", "metal": ["Apple M4 Pro (GPU - 20 cores)"], "seed": 0, "minimum": [0, 0], "caustics": [true, true], "frame": 0, "view": "AgX", "dither": 0.0}, "measured_ms": [1517.6099168602377, 1525.2931248396635, 1516.1222501192242], "mode": "still", "scene": "phone_dark", "w": 1280, "h": 720, "spp": 256, "denoiser": "OPENIMAGEDENOISE", "adaptive": true, "first_ms": 2201.4624590519816, "warm_ms": 1517.6099168602377, "png": "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/stills/phone_dark/cycles/phone_dark_cycles_256spp.png"}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

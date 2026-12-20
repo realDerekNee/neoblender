@@ -6,7 +6,7 @@ import frozen13
 from release_policy import require_build
 a.verify()
 label=sys.argv[1]
-if label not in a.FIRST or label in a.BLIND or time.time()>=a.START:
+if label not in a.FIRST+('phone_metal','monster_graph') or label in a.BLIND or time.time()>=a.START:
     raise RuntimeError('unregistered pre-release test')
 assert l.o==a.MARK and l.owner and l.api.LOCK.read_text().strip()==l.owner
 l.budget=460 if label in ('junk','spring','classroom','monster') else 330
@@ -16,7 +16,12 @@ if not l.eligible:raise SystemExit(75)
 if label=='speaker_light' and not (l.o/'references/speaker_light/receipt.json').exists():
     from speaker14 import prepare
     prepare()
-if label in a.RENDERERS:a.product(label)
+if label=='phone_metal':
+    a.product('phone_dark',next_metal=True)
+elif label=='monster_graph':
+    from delivery_large13 import run
+    run(l,'monster',pilot=label)
+elif label in a.RENDERERS:a.product(label)
 else:
     if label not in ('junk','spring','monster','classroom'):raise ValueError(label)
     from delivery_large13 import run

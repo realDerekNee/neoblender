@@ -16,6 +16,6 @@ export CARGO_TARGET_DIR=$PWD/$w/build CARGO_PROFILE_RELEASE_LTO=false CARGO_PROF
 if (( $(date +%s)+35>=INTEGRATED_STOP_AT ));then exit 74;fi
 case "$label" in
   audit|supplement) test -e "$o/post-r10/receipt.json"; "$py" "$w/qa14.py" full;;
-  phone_dark|speaker_light|monster|junk|classroom|perfume_glass|spring) "$py" "$w/pilot14.py" "$label";;
+  phone_dark|phone_metal|speaker_light|monster_graph|monster|junk|classroom|perfume_glass|spring) "$py" "$w/pilot14.py" "$label";;
   *) exit 64;;
 esac

@@ -1,0 +1,24 @@
+verified idle Studio worker 72020 (602, 54029, 26812, 199637, 44, 10630912458, 1145671174858083, 4)
+2026-12-20T14:53:42 lock 76247 instanced NB_PHYSICS_REFERENCE 0
+Ready for build 1125.0 MiB
+Pipeline 1997.6 ms, acceleration structures 447.5 ms
+Ready to trace at 1997.8 ms
+samples 4 GPU 1334.9 ms
+samples 8 GPU 2671.3 ms
+samples 16 GPU 5362.7 ms
+samples 24 GPU 8044.4 ms
+samples 32 GPU 10725.0 ms
+samples 4 GPU 1346.2 ms
+samples 8 GPU 2689.9 ms
+samples 16 GPU 5370.7 ms
+samples 24 GPU 8048.7 ms
+samples 32 GPU 10740.0 ms
+samples 4 GPU 1332.1 ms
+samples 8 GPU 2675.3 ms
+samples 16 GPU 5355.8 ms
+samples 24 GPU 8044.9 ms
+samples 32 GPU 10725.4 ms
+2026-12-20T14:54:17 end 76247 0
+MEMORY_BYTES 10469331312 10849867128
+
+RESULT {"apple9":true,"archive":{"bytes":1127280,"entries":["trace_instanced","resolve_instanced","reconstruct_instanced"],"errors":[],"fallback":false,"ir_ms":501.272916,"key":"00000001000003ff-f864c72efda9e4b1bac3248b2d5dd0ca","matched_preview":false,"status":"empty","total_ms":1846.865,"write_ms":8.919041999999763},"attribute_wait_ms":0.000042,"bootstrap_ms":0.0,"border":null,"bvh_ready_ms":447.531417,"compact":true,"continuations":[],"cycles_directional":true,"device":"Apple M4 Pro","effective_controls":[[4.0,4.0,6.0,12.0],[8.0,1.0,0.5,1.5],[0.0,0.0,1.0,1.0]],"geometry_wait_ms":0.000042,"handoff_ms":[36.125833,31.21025,26.4735],"height":1080,"intervals":[[1145671.5940465,1145671.7712401252],[1145671.775415875,1145671.7869269168],[1145671.7873976668,1145671.7876197917]],"load_ms":1997.75075,"lobe_slots":4,"max_registers":15,"metal":9056387072,"metal_rt":true,"ms":[10899.856167,10753.682667,10739.318625],"pipeline_ready_ms":1997.575042,"prep_ms":215.007792,"query":true,"replay":null,"resolve_ms":[666.7230413295329,665.0899164378643,668.9707497134805],"ribbon":true,"sample_group":4,"scattering":false,"seed":17431,"setup_ms":49.49633300000001,"shadow_variants":1,"shadow_vm":false,"shared_film":false,"shared_filter":true,"specialized_layouts":15,"spp":32,"staged":false,"stages":1,"texture_ms":213.47012500000002,"timestamps":[],"trace_ms":[10724.964416585863,10739.958208519965,10725.36970791407],"width":2160}

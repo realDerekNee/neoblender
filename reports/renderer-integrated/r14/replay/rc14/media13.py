@@ -7,7 +7,7 @@ def row(res,prefix):
 def neo(l,base,scene,src,w,h,spp,seed,flags,runs,caption):
     f=base/f'neo-{seed}'
     opts=dict(NB_DEVICE='gpu',NB_BENCH_LINEAR=1,NB_PHYSICS_REFERENCE=0,NB_SCENE_TRANSPORT=l.flag(caption),
-              NB_RENDER_CORE=1,NB_DENOISER='quality',BENCH_REQUIRE_GPU=1,BENCH_DEVICE='gpu',DENOISE=1,SEED=seed,RAYON_NUM_THREADS=4)
+              NB_RENDER_CORE=1,NB_DENOISER='quality',NB_OIDN_DEVICE='metal',BENCH_REQUIRE_GPU=1,BENCH_DEVICE='gpu',DENOISE=1,SEED=seed,RAYON_NUM_THREADS=4)
     opts.update(flags)
     assert all(x not in opts for x in ('NB_CLAMP_INDIRECT','NB_PHYSICS_UNCLAMPED'))
     q=l.launch(f,[l.binary,'still',src,w,h,spp,runs,f],opts)
@@ -15,6 +15,7 @@ def neo(l,base,scene,src,w,h,spp,seed,flags,runs,caption):
     t,=[json.loads(k) for k in q.stdout.splitlines() if k.startswith('{')]
     hot,=[json.loads(k[10:]) for k in q.stderr.splitlines() if k.startswith('BENCH_HOT ')]
     assert t['device']=='metal' and hot['seed']==seed and t['spp']==hot['cap']==spp and len(hot['ms'])==runs-1 and min(hot['ms'])>0
+    l.require_metal_filter(opts,t)
     assert t['warm_ms']==sorted(hot['ms'])[len(hot['ms'])//2]
     raw=f/f'{src.stem}_{spp}spp.f32'
     l.write(dict(head=l.head,owner=l.owner,scene=scene,clean=l.eligible,row=t,hot=hot,raw=l.digest(raw)),f/'result.json')

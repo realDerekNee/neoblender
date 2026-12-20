@@ -1,0 +1,48 @@
+{
+  "transport_ok": true,
+  "reference_only": true,
+  "input_sha": "5316d3d4398f2e831a0347c65ad0a198efe6e77f04e4b95ad297d215f6dc1d23",
+  "sample_clamp": [
+    0.0,
+    10.0
+  ],
+  "blur": 1.0,
+  "bounces": 18,
+  "lights": 9,
+  "falloff": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+  ],
+  "shape": [
+    1080,
+    1080
+  ],
+  "reach": [
+    2.0,
+    3.0,
+    1.75,
+    1.25,
+    1.25,
+    0.824999988079071,
+    0.5,
+    3.0,
+    6.0
+  ],
+  "known_approximation": [
+    [
+      "Light controlled falloff",
+      "disk as equal-area rectangle"
+    ],
+    [
+      "Light controlled falloff.002",
+      "disk as equal-area rectangle"
+    ]
+  ]
+}

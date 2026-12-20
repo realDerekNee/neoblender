@@ -49,6 +49,9 @@ def launch(folder,cmd,env=None,limit=None,stdin=None):
     clean.update(NB_BENCH_STOP_ON_RESET='1',NEOBLENDER_DAEMON='0',PYTHONUNBUFFERED='1',OPENBLAS_NUM_THREADS='1')
     clean['INTEGRATED_STOP_AT']=str(int(time.time()+min(timeleft()-2,limit or 560)))
     args=list(map(str,cmd))
+    if Path(args[0]).name.startswith(('instanced','production')):
+        from risk14 import project_guard
+        project_guard(binary.parent,args,clean)
     info=dict(command=args,owner=owner,head=head,exclusive_preflight=eligible,flags=env or {},program=digest(cmd[0]))
     write(info,folder/'request.json')
     log('start',folder.name,round(timeleft()),'remaining')
@@ -96,13 +99,19 @@ def cycles():
     assert t['adaptive'] and (name!='phone_dark' or math.isclose(t['threshold'],.05,abs_tol=1e-7))
     assert len(t['measured_ms'])==3 and min(t['measured_ms'])>0 and statistics.median(t['measured_ms'])==t['warm_ms']
     return compare_record(folder,t,'cycles',{},folder/f'{name}_{cycap}spp.f32',Path(t['png']),src,cycap,t['transport']['seed'])
+def require_metal_filter(flags,t):
+    if flags.get('NB_OIDN_DEVICE')!='metal' or t.get('device')!='metal' or t.get('denoiser')!='oidn-quality-metal':
+        raise RuntimeError('excluded non-Metal trace or denoiser '+str(t.get('denoiser')))
+    if t.get('denoise') is not True or t.get('denoise_ms',0)<=0:
+        raise RuntimeError('no completed standard denoise')
+
 def neo(tag,cap,seed,options):
     src=report/'round1/scenes'/f'{name}.nb'
     folder=base/f'{tag}-{cap}-{seed}'
     if name=='speaker_light' and cap==128 and seed in (233,2027):raise ValueError('retired')
     if name=='perfume_glass' and cap==192 and seed==233:raise ValueError('retired')
     flags=dict(NB_DEVICE='gpu',BENCH_REQUIRE_GPU=1,BENCH_DEVICE='gpu',DENOISE=1,NB_BENCH_LINEAR=1,
-               NB_WAVEFRONT=1,NB_RENDER_CORE=1,NB_DENOISER='quality',NB_PHYSICS_REFERENCE=0,
+               NB_WAVEFRONT=1,NB_RENDER_CORE=1,NB_DENOISER='quality',NB_OIDN_DEVICE='metal',NB_PHYSICS_REFERENCE=0,
                NB_CORE_DIFFUSE=0,NB_DEBUG=1,RAYON_NUM_THREADS=5,NB_OIDN_PREFILTER='accurate')
     flags.update(options);flags.update(SEED=seed)
     strict=str(flags['NB_PHYSICS_REFERENCE'])=='1'
@@ -116,7 +125,9 @@ def neo(tag,cap,seed,options):
     hot,=[json.loads(s[10:]) for s in q.stderr.splitlines() if s.startswith('BENCH_HOT ')]
     assert t['device']=='metal' and t['scene']==name and t['spp']==hot['cap']==cap and hot['seed']==seed
     assert len(hot['ms'])==3 and min(hot['ms'])>0 and t['warm_ms']==statistics.median(hot['ms'])
-    if not strict:require_effective(q.stderr,saved)
+    if not strict:
+        require_effective(q.stderr,saved)
+        require_metal_filter(flags,t)
     checks=[list(map(int,m)) for m in re.findall(r'nb: active (\d+)/(\d+) after (\d+)',q.stderr)]
     last=[]
     for count,pixels,step in checks:

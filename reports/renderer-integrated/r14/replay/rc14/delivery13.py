@@ -129,18 +129,24 @@ def bind():
         finally:l.o=DEST
     l.reference=shared
 
-def product(key):
+def product(key,*,next_metal=False):
     l.name=key
     l.saved=l.from_file(l.o,key)
     l.ref_path=l.reference(key)
     l.ref=l.load(l.ref_path/'common.npy')
     l.disp=l.load(l.ref_path/'common.png')
-    l.base=l.o/'stills'/key
+    if next_metal and (l.o!=MARK or key!='phone_dark'):
+        raise ValueError('new Metal pilot is not part of the frozen recipes')
+    l.base=l.o/'stills'/('phone_metal' if next_metal else key)
     l.cycap=RENDERERS[key]
     ctrl=l.cycles()
     # Never load the R8 explicit-core recipe. Use the same safe route in every product.
     opts=dict(NB_RENDER_CORE=0,NB_CORE_TRACE=0,NB_WAVEFRONT=1,NB_ADAPTIVE_MIN=1)
     plan=l.read(MARK/'recipes.json')[key]
+    if next_metal:
+        # Start at the next untested tier. No imports from the interrupted CPU-denoiser process.
+        plan=plan[2:]
+        assert plan[0]==[128,.015]
     for cap,s in plan:
         complete=True
         for seed in (365,2027,7919):
@@ -158,7 +164,9 @@ def run(label):
     verify()
     bind()
     sequence=bool(re.fullmatch(r'filmseq[1-9][0-9]*',label))
-    if label not in FIRST+BLIND and not sequence:raise ValueError(label)
+    if label not in FIRST+BLIND+('filmref',) and not sequence:raise ValueError(label)
+    if label=='filmref' and not (complete_suite() and all(k in receipts() and 'RETURN' in receipts()[k] for k in BLIND)):
+        raise RuntimeError('finish measurements before extra reference capture')
     if label in BLIND and not complete_suite():raise RuntimeError('blind set sealed')
     if sequence and not (exclusive('film') and 8<=film_progress()<181):raise RuntimeError('no unfinished movie')
     if label in ('junk','spring','monster','classroom')+BLIND and shutil.disk_usage(DEST).free<1.2*2**30:raise RuntimeError('insufficient export space')
@@ -177,6 +185,9 @@ def run(label):
     elif label in ('volume','water'):
         import media13
         getattr(media13,label)(l)
+    elif label=='filmref':
+        from delivery_film13 import references
+        references(l,True)
     elif label=='film' or sequence:
         from delivery_film13 import run as film
         film(l,sequence)

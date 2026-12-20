@@ -1,0 +1,29 @@
+Sun Dec 20 14:34:56 PST 2026 TAKE phone_dark 61224
+target/int14/gpu_bench: OK
+target/int14/instanced: OK
+target/int14/libnbmesh.dylib: OK
+target/int14/neoblender: OK
+target/int14/production: OK
+target/int14/volume_frames: OK
+target/int14/volume_ir: OK
+VERIFIED 1458ecdc802da8571b0c753793793767eefe1b62 HEAD ba3f65a0ea52ba98bf2113053f3c673258495bd3
+verified idle Studio worker 72020 (602, 53042, 26389, 196385, 44, 10499922291, 1144546122659750, 4)
+verified idle Studio worker 72020 (602, 53042, 26389, 196385, 44, 10500156666, 1144547174803750, 4)
+verified idle Studio worker 72020 (602, 53042, 26389, 196385, 44, 10500330625, 1144548232245125, 4)
+verified idle Studio worker 72020 (602, 53042, 26389, 196385, 44, 10500478833, 1144549292700166, 4)
+verified idle Studio worker 72020 (602, 53042, 26389, 196385, 44, 10500722083, 1144550352477833, 4)
+verified idle Studio worker 72020 (602, 53042, 26389, 196385, 44, 10500890833, 1144551407780708, 4)
+verified idle Studio worker 72020 (602, 53042, 26389, 196385, 44, 10501057375, 1144552465546958, 4)
+verified idle Studio worker 72020 (602, 53042, 26389, 196385, 44, 10501270375, 1144553525949750, 4)
+verified idle Studio worker 72020 (602, 53042, 26389, 196385, 44, 10501381166, 1144554581584750, 4)
+Sun Dec 20 14:35:06 2026 start cycles 320 remaining
+Sun Dec 20 14:35:14 2026 result cycles 0 256 1517.61 OPENIMAGEDENOISE 4.1148 -0.28
+Sun Dec 20 14:35:14 2026 start auto0.019-128-365 312 remaining
+Sun Dec 20 14:35:21 2026 result auto0.019 365 128 1039.95 oidn-quality 4.0602 -0.19
+Sun Dec 20 14:35:21 2026 start auto0.019-128-2027 305 remaining
+Sun Dec 20 14:35:26 2026 result auto0.019 2027 128 1043.66 oidn-quality 4.1625 -0.243
+Sun Dec 20 14:35:26 2026 start auto0.017-128-365 300 remaining
+Sun Dec 20 14:35:31 2026 result auto0.017 365 128 1047.97 oidn-quality 4.0499 -0.187
+Sun Dec 20 14:35:31 2026 start auto0.017-128-2027 295 remaining
+Sun Dec 20 14:35:36 2026 EXCLUDED auto0.017-128-2027 76 verified idle Studio worker 72020 (602, 53049, 26392, 196408, 44, 10504345291, 1144580744793916, 4)
+2026-12-20T14:35:32 lock 612 e_ms":544.59375,"h":720,"mode":"still","png":"/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/stills/phone_dark/auto0.017-128-2027/phone_dark_128spp.png","scene":"phone_dark","spp":128,"trace_ms":467.415708,"w":1280,"warm_ms":1125.949417}

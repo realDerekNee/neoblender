@@ -1,11 +1,11 @@
 scene,head,ticket,cycles_ms,neo_ms,noise_cycles,noise_neo,ratio,decision,note
-phone_dark,1458ecdc802da8571b0c753793793767eefe1b62,,,,,,,等待结束,
+phone_dark,1458ecdc802da8571b0c753793793767eefe1b62,11874,,,,,,弃票 75,
 perfume_glass,1458ecdc802da8571b0c753793793767eefe1b62,,,,,,,未预跑,
 speaker_light,1458ecdc802da8571b0c753793793767eefe1b62,,,,,,,未预跑,
 classroom,1458ecdc802da8571b0c753793793767eefe1b62,,,,,,,未预跑,
-monster,1458ecdc802da8571b0c753793793767eefe1b62,,,,,,,未预跑,
+monster,1458ecdc802da8571b0c753793793767eefe1b62,23853,,,,,,弃票 75,
 volume,1458ecdc802da8571b0c753793793767eefe1b62,,,,,,,未预跑,
 water,1458ecdc802da8571b0c753793793767eefe1b62,,,,,,,未预跑,
 film,1458ecdc802da8571b0c753793793767eefe1b62,,,,,,,未预跑,
 spring,1458ecdc802da8571b0c753793793767eefe1b62,,,,,,,未预跑,
-junk,1458ecdc802da8571b0c753793793767eefe1b62,,,,,,,未预跑,
+junk,1458ecdc802da8571b0c753793793767eefe1b62,76247,2903.043687576428,10799.236729483397,30.563523833908068,16.763616116139946,0.2688193397641447,预跑通过,junk-trials.csv

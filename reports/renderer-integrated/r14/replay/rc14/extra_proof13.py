@@ -27,45 +27,95 @@ def combined_hash(rows):
 
 
 def large(s,lease,verify,*,untuned=False):
+    from delivery13 import BLIND,DEST
+    from delivery_large13 import extra_caps
+    root=l.o/'huge'/lease['scene']
+    assert untuned==(s in BLIND)
+    caps=extra_caps(l.o==DEST,untuned)
+    allowed={'quality.json',*(f'quality-{cap}.json' for cap in caps)}
+    assert not any(q.name not in allowed for q in root.glob('quality*.json'))
+    rows,seeds=large_tier(s,lease,verify,32,untuned=untuned)
+    if not rows:return rows,seeds
+    for count in caps:
+        if not (root/f'quality-{count}.json').exists():continue
+        tier,group=large_tier(s,lease,verify,count,untuned=untuned)
+        assert group==seeds and tier[0]==rows[0] and len(tier)==2
+        rows.append(tier[1])
+    return rows,seeds
+
+def large_tier(s,lease,verify,spp,*,untuned=False):
+    suffix='' if spp==32 else '-'+str(spp)
+    assert spp==32 or (not untuned and spp == 12)
     from delivery_large13 import source
     from delivery13 import BLIND
     assert (s in BLIND)==untuned
     d=l.o/'huge'/lease['scene']
-    if not (d/'quality.json').exists():return [],()
+    if not (d/('quality'+suffix+'.json')).exists():return [],()
     src,entry=source(l,s)
-    proof=l.read(d/'quality.json')
+    proof=l.read(d/('quality'+suffix+'.json'))
     t=proof['pair']
-    assert t==l.read(d/'timed.json') and t['scene']==s and t['head']==l.head
+    assert t==l.read(d/('timed'+suffix+'.json')) and t['scene']==s and t['head']==l.head
     assert t['owner']==lease['owner'] and t['clean']==lease['exclusive']
-    assert t['source']==entry and t['seed']==17431 and t['cap']==32
+    assert t['source']==entry and t['seed']==17431 and t['cap']==spp
+    mode=t.get('backend','instanced')
+    if (d/'route.json').exists():
+        from project_mode14 import choose
+        signed=l.read(d/'route.json')
+        req,log=verify(d/'route',lease)
+        info,=[json.loads(x[15:]) for x in log.splitlines() if x.startswith('PROJECT_INPUTS ')]
+        assert req['program']==l.digest(l.blender) and str(src) in req['command']
+        assert info==signed['features'] and choose(info)==mode==signed['backend'] and signed['source']==l.digest(src)
+    else:
+        assert l.o.name=='r14' and mode=='instanced' and not untuned and not t.get('backend')
     def data(tag):
-        req,log=verify(d/tag,lease)
-        p=l.read(d/tag/'result.json')
+        folder=d/(tag+suffix if tag in ('trace','post') else tag)
+        req,log=verify(folder,lease)
+        if tag=='trace':
+            assert req['program']==l.digest(l.binary.parent/mode)
+            if mode=='production':assert json.loads(req['command'][-1])['spp']==spp
+            else:
+                assert req['command'][2:]==[str(spp),'17431','3','trial']
+        else:
+            assert req['program']==l.digest(l.blender)
+            if tag=='post':assert json.loads(req['command'][-1])['spp']==spp
+        p=l.read(folder/'result.json')
         assert 'MEMORY_BYTES ' in log and p['peak'][0]<24*2**30 and p['peak'][1]<27*2**30
         assert p['peak'][0]>0
         z,=[json.loads(a[7:]) for a in log.splitlines() if a.startswith('RESULT ')]
         assert z==p['result']
-        if tag!='trace':assert str(src) in req['command'][-1]
+        if tag!='trace':assert str(src) in req['command'][-1] or str(src) in req['command']
         return z
-    cy,n,cap,post,high=map(data,('cycles','trace','capture','post','ref'))
+    cy,n,cap,high=map(data,('cycles','trace','capture','ref'))
     assert high['version']==cy['version']=='02f0899d78e3'
     st=cy['transport']
     assert high['transport']==st and st['backend']=='GPU' and st['rt']=='ON' and len(st['devices'])==1
-    assert 'Apple M4 Pro' in st['devices'][0] and 'Apple M4 Pro' in n['device']
+    assert 'Apple M4 Pro' in st['devices'][0]
+    assert cy['configured']==cy['project_device']==high['configured']
+    if 'backend' in t:assert all(info[k]==st[k] for k in ('compositor','camera','frame'))
     if s in ('monster','classroom'):
         from split14 import cross
         cross(s,st)
     assert not st['use_adaptive_sampling'] and not st['use_denoising']
-    assert n['metal_rt'] and n['cycles_directional'] and n['spp']==t['cap'] and n['seed']==17431
-    assert cy['configured']==cy['project_device']==post['configured']==high['configured']
-    assert all(post[k]==st[k] for k in ('view','look')) and st['res']==[n['width'],n['height']]
-    if not st['compositor']:
-        assert post['compositor'] is False and post['passes']==[0] and post['version']==cy['version']
-        assert all(post[k]==st[k] for k in ('gamma','exposure','camera','frame'))
-    control=l.read(d/'controls.json')
-    assert cap['stats']==control['stats'] and control['frame']==st['frame']
-    np.testing.assert_array_equal(np.asarray(n['effective_controls'],np.float32),np.asarray(control['expected'],np.float32))
-    ms=[a+b+c['ms'] for a,b,c in zip(n['ms'],n['handoff_ms'],post['rows'],strict=True)]
+    if mode=='production':
+        from production14 import check
+        digest,trace,denoise=check(l,d,lease,verify,st,t,suffix,data)
+        ms=n['ms']
+    else:
+        assert mode=='instanced' and 'Apple M4 Pro' in n['device']
+        post=data('post')
+        digest=post['rows'][-1]['sha']
+        trace=median(n['trace_ms'][1:]) if len(n['trace_ms'])==3 else None
+        denoise=None
+        assert n['metal_rt'] and n['cycles_directional'] and n['spp']==t['cap'] and n['seed']==17431
+        assert cy['configured']==cy['project_device']==post['configured']==high['configured']
+        assert all(post[k]==st[k] for k in ('view','look')) and st['res']==[n['width'],n['height']]
+        if not st['compositor']:
+            assert post['compositor'] is False and post['passes']==[0] and post['version']==cy['version']
+            assert all(post[k]==st[k] for k in ('gamma','exposure','camera','frame'))
+        control=l.read(d/'controls.json')
+        assert cap['stats']==control['stats'] and control['frame']==st['frame']
+        np.testing.assert_array_equal(np.asarray(n['effective_controls'],np.float32),np.asarray(control['expected'],np.float32))
+        ms=[a+b+c['ms'] for a,b,c in zip(n['ms'],n['handoff_ms'],post['rows'],strict=True)]
     assert ms==t['ms'] and len(ms)==len(t['cy_ms'])==3 and min(*ms,*t['cy_ms'])>0
     assert len(cy['rows'])==1 and cy['rows'][0]['ms']==t['cy_ms']
     shape=(n['height'],n['width'],3)
@@ -79,13 +129,11 @@ def large(s,lease,verify,*,untuned=False):
     r=cy['rows'][0]
     assert (r['spp'],r['seed'])==(32,17431)
     c=e.score(rgb(d/'cycles/32-17431.rgb',r['rgb_sha256']),ref)
-    digest=post['rows'][-1]['sha']
-    a=e.score(rgb(d/'post/2.rgb',digest),ref)
+    a=e.score(rgb(d/('post'+suffix)/'2.rgb',digest),ref)
     same(c,proof['cycles']);same(a,proof['neo'])
     # Discard the first run for both sides. Both remaining complete frames include post.
     return [result(lease,refhash,r['rgb_sha256'],c,'cycles',17431,32,median(t['cy_ms'][1:])),
-            result(lease,refhash,digest,a,'instances',17431,n['spp'],median(ms[1:]),
-                   median(n['trace_ms'][1:]) if len(n['trace_ms'])==3 else None)],(17431,)
+            result(lease,refhash,digest,a,mode,17431,t['cap'],median(ms[1:]),trace,denoise)],(17431,)
 
 
 def media(s,lease,verify):
@@ -141,6 +189,7 @@ def media(s,lease,verify):
         t=l.read(path/'result.json')
         assert t['owner']==lease['owner'] and t['head']==l.head and t['clean']==lease['exclusive']
         assert t['hot']['seed']==seed and t['row']['device']=='metal'
+        l.require_metal_filter(req['flags'],t['row'])
         assert len(t['hot']['ms'])==2 and min(t['hot']['ms'])>0
         assert max(t['hot']['ms'])==t['row']['warm_ms']
         p,=path.glob('*.f32')

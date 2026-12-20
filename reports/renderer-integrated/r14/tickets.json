@@ -12,10 +12,57 @@
   },
   "phone_dark": {
     "ticket": "phone_dark",
-    "owner": null,
-    "status": null,
-    "wait_s": null,
-    "hold_s": null,
-    "REQUEST": "2026-12-20T14:20:36"
+    "owner": "61224",
+    "status": 76,
+    "wait_s": 860,
+    "hold_s": 40,
+    "REQUEST": "2026-12-20T14:20:36",
+    "TAKE": "2026-12-20T14:34:56",
+    "END": "2026-12-20T14:35:36",
+    "RETURN": "2026-12-20T14:35:37"
+  },
+  "junk": {
+    "ticket": "junk",
+    "owner": "76247",
+    "status": 0,
+    "wait_s": 1040,
+    "hold_s": 126,
+    "REQUEST": "2026-12-20T14:35:45",
+    "TAKE": "2026-12-20T14:53:05",
+    "END": "2026-12-20T14:55:11",
+    "RETURN": "2026-12-20T14:55:11"
+  },
+  "monster": {
+    "ticket": "monster",
+    "owner": "95947",
+    "status": 1,
+    "wait_s": 954,
+    "hold_s": 20,
+    "REQUEST": "2026-12-20T14:55:39",
+    "TAKE": "2026-12-20T15:11:33",
+    "END": "2026-12-20T15:11:53",
+    "RETURN": "2026-12-20T15:11:54"
+  },
+  "phone_metal": {
+    "ticket": "phone_metal",
+    "owner": "11874",
+    "status": 75,
+    "wait_s": 560,
+    "hold_s": 1,
+    "REQUEST": "2026-12-20T15:12:01",
+    "TAKE": "2026-12-20T15:21:21",
+    "END": "2026-12-20T15:21:22",
+    "RETURN": "2026-12-20T15:21:22"
+  },
+  "monster_graph": {
+    "ticket": "monster_graph",
+    "owner": "23853",
+    "status": 75,
+    "wait_s": 759,
+    "hold_s": 1,
+    "REQUEST": "2026-12-20T15:21:43",
+    "TAKE": "2026-12-20T15:34:22",
+    "END": "2026-12-20T15:34:23",
+    "RETURN": "2026-12-20T15:34:25"
   }
 }

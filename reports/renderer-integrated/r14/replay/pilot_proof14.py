@@ -41,25 +41,27 @@ summary=[]
 for key in e.SUITE:
     row=dict(scene=key,head=l.head,ticket=None,cycles_ms=None,neo_ms=None,noise_cycles=None,noise_neo=None,ratio=None,decision='未预跑',note=None)
     summary.append(row)
-    if key not in by:continue
-    q=by[key]
+    label='phone_metal' if key=='phone_dark' and 'phone_metal' in by else key
+    if key=='monster' and 'monster_graph' in by:label='monster_graph'
+    if label not in by:continue
+    q=by[label]
     row.update(ticket=q['owner'],decision='等待结束')
     if q['status'] is None:continue
     if q['status']!=0:
         row['decision']='弃票 '+str(q['status']);continue
-    t=p.lease(key)
+    t=p.lease(label)
     assert t and t['owner']==q['owner'] and t['exclusive'] and t['head']==l.head
     row['decision']='未完成共同参考'
     if key in run.RENDERERS:
-        result=p.still(key,key,t)
+        result=p.still(key,label,t)
         if key=='perfume_glass':
             row['decision']='无 200% 人工通过记录';continue
     elif key in ['monster','classroom','junk','spring']:
         records,seeds=ex.large(key,t,p.verify_job)
         if not records:continue
-        result=p.one(key,key,records,seeds)
+        result=p.one(key,label,records,seeds)
     else:raise ValueError('pilot not registered')
-    trial=z/(key+'-trials.csv')
+    trial=z/(label+'-trials.csv')
     if not trial.exists():continue
     rows=list(csv.DictReader(trial.open()))
     cy,=[r for r in rows if r['tag']=='cycles']

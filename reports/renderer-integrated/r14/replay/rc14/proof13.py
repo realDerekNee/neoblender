@@ -62,13 +62,20 @@ def one(s,action,rows,seeds):
             found.append((ms,tag,cap,group))
     dump(action+'-trials.csv',details)
     if not found:return None
-    ms,tag,cap,group=min(found,key=lambda x:x[0])
+    # Choose by pre-registered sample budget for the native project sweeps.
+    if all(x[1] in ('instanced','production') for x in found):
+        ms,tag,cap,group=min(found,key=lambda x:x[2])
+    else:
+        ms,tag,cap,group=min(found,key=lambda x:x[0])
     return dict(scene=s,tag=tag,cap=cap,owner=cy['owner'],cycles_ms=cy['row']['warm_ms'],neo_ms=ms,head=l.head,
         cy_noise=cy['linear']['noise_pct'],neo_noise=max(r['linear']['noise_pct'] for r in group),
         neo_bias=max(abs(r['linear']['bias_pct']) for r in group),neo_worst=max(r['linear']['worst_pct'] for r in group),
         cy_bias=cy['linear']['bias_pct'],cy_worst=cy['linear']['worst_pct'],evidence=action+'-trials.csv',seeds=list(seeds))
 def still(s,action,a,*,visual=None):
     folder=out/'stills'/(s+'-qualify' if action=='optical' else s+'-next' if action=='direction' else s+'-fine' if action=='phonefine' else s)
+    if action=='phone_metal':
+        assert s=='phone_dark' and out.name=='r14'
+        folder=out/'stills'/action
     ref=l.reference(s)
     src=l.from_file(out,s)
     common=e.load(ref/'common.npy')
@@ -96,6 +103,7 @@ def still(s,action,a,*,visual=None):
                 assert str(r['flags']['NB_PHYSICS_REFERENCE'])=='0' and r['flags'].get('NB_CORE_NET')!='joint'
                 from release_policy import validate_product
                 validate_product(r['flags'],1280,720,cap,r['seed'])
+                l.require_metal_filter(r['flags'],t)
                 assert float(r['flags']['NB_ADAPTIVE'])>0
             hot=t['steps']['ms']
         assert len(hot)==3 and t['warm_ms']==statistics.median(hot) and min(hot)>0

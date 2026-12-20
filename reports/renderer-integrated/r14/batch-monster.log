@@ -1,0 +1,29 @@
+Sun Dec 20 15:11:33 PST 2026 TAKE monster 95947
+target/int14/gpu_bench: OK
+target/int14/instanced: OK
+target/int14/libnbmesh.dylib: OK
+target/int14/neoblender: OK
+target/int14/production: OK
+target/int14/volume_frames: OK
+target/int14/volume_ir: OK
+VERIFIED 1458ecdc802da8571b0c753793793767eefe1b62 HEAD ba3f65a0ea52ba98bf2113053f3c673258495bd3
+verified idle Studio worker 72020 (602, 55352, 27379, 203989, 44, 10773878125, 1146742700560500, 4)
+verified idle Studio worker 72020 (602, 55352, 27379, 203989, 44, 10774058916, 1146743761333166, 4)
+verified idle Studio worker 72020 (602, 55352, 27379, 203989, 44, 10774213666, 1146744812335583, 4)
+verified idle Studio worker 72020 (602, 55352, 27379, 203989, 44, 10774432666, 1146745866813625, 4)
+verified idle Studio worker 72020 (602, 55352, 27379, 203989, 44, 10774582458, 1146746925153166, 4)
+verified idle Studio worker 72020 (602, 55352, 27379, 203989, 44, 10774737250, 1146747966441916, 4)
+verified idle Studio worker 72020 (602, 55352, 27379, 203989, 44, 10774942375, 1146749026781875, 4)
+verified idle Studio worker 72020 (602, 55352, 27379, 203989, 44, 10775051375, 1146750080551291, 4)
+verified idle Studio worker 72020 (602, 55352, 27379, 203989, 44, 10775231041, 1146751118080000, 4)
+Sun Dec 20 15:11:42 2026 AUTOMATIC .blend -> instanced profile=scene
+Sun Dec 20 15:11:42 2026 start cycles 450 remaining
+Sun Dec 20 15:11:51 2026 Cycles [1080, 1080] [2817.8913749288768, 1922.8214169852436, 1925.6742498837411]
+Sun Dec 20 15:11:51 2026 start capture 442 remaining
+Sun Dec 20 15:11:53 2026 EXCLUDED capture 1 verified idle Studio worker 72020 (602, 55359, 27382, 204012, 44, 10776269875, 1146760825781500, 4)
+2026-12-20T15:11:52 lock 959 end"
+MATERIAL light softboxes 13 [7] []
+failed {'degenerate': 0, 'points': 0, 'corners': 18, 'extra': 0, 'strands': 0, 'triangles': 6, 'expanded': 6, 'placements': 0, 'mesh_records': 3}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

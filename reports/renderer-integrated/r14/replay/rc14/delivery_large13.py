@@ -2,6 +2,9 @@
 import sys,json,sysconfig,shutil,statistics,os,subprocess as sp,time,ctypes as ct
 import numpy as np
 from pathlib import Path
+def extra_caps(final,untuned):
+    return (12,) if final and not untuned else ()
+
 def source(l,key):
     if key in ('monster','classroom'):
         saved=l.from_file(l.o,key)
@@ -40,13 +43,14 @@ def guard(l):
     l.api.competitors=watch
 def memory(l):
     return {key:sp.check_output(cmd,text=True).strip() for key,cmd in [('swap',['sysctl','vm.swapusage']),('vm',['vm_stat']),('pressure',['memory_pressure','-Q'])]}
-def run(l,key):
+def run(l,key,*,pilot=None):
     src,entry=source(l,key)
     from release_policy import select_backend
     assert select_backend(src)=='instanced'
-    l.log('AUTOMATIC',src.suffix,'-> instanced', 'profile=scene')
+    l.log('same build',src.suffix,'profile=scene')
     assert l.digest('target/release/libnbmesh.dylib')==l.digest(l.binary.parent/'libnbmesh.dylib')
-    base=l.o/'huge'/key
+    if pilot is not None:assert l.o.name=='r14' and pilot=='monster_graph' and key=='monster'
+    base=l.o/'huge'/(pilot or key)
     base.mkdir(exist_ok=False,parents=True)
     l.write(dict(source=entry,head=l.head,machine=memory(l)),base/'input.json')
     scratch=l.root/'.integrate/rc14'/('delivery-'+key)
@@ -75,8 +79,11 @@ def run(l,key):
         return q
     def draw():
         # Acquire both timings before investing a remaining slot in independent raw streams.
+        from production14 import route, capture
+        mode,info=route(l,src,base)
         q=cy('cycles','32:17431:3')
         st=q['transport']
+        assert all(info[k]==st[k] for k in ('compositor','camera','frame'))
         w,h=st['res']
         shape=(h,w,3)
         l.log('Cycles',st['res'],q['rows'][0]['ms'])
@@ -87,35 +94,47 @@ def run(l,key):
                 assert st[k]==src_settings[k],(k,st[k],src_settings[k])
         cfg=dict(scene=key,blend=str(src),height=h,out=str(scratch))
         l.require_budget(32)
-        cap=blend('capture','instanced',dict(cfg,bulk_mesh=True,edits=None,seal=False,pillow=sysconfig.get_paths()['purelib']))
-        spec=l.read(scratch/'native.json')
-        camera=spec['camera']
-        controls=[[st[k] for k in names] for names in [
-            ('max_bounces','diffuse_bounces','glossy_bounces','transmission_bounces'),
-            ('transparent_max_bounces','volume_bounces','blur_glossy','filter_width'),
-            ('sample_clamp_direct','sample_clamp_indirect','caustics_reflective','caustics_refractive')]]
-        l.write(dict(camera=camera,expected=controls,stats=spec['stats'],frame=spec['frame'],native_sha=l.digest(scratch/'native.json')),base/'controls.json')
-        assert camera[6:9]==controls and spec['frame']==st['frame'] and spec['stats']==cap['stats']
-        for name in ('controls.json','programs.json'):
-            if (scratch/name).exists():shutil.copyfile(scratch/name,base/'capture'/name)
-        spp=32
-        l.require_budget(25)
-        n=job('trace',[l.binary.parent/'instanced',scratch,spp,17431,3,'trial'])
-        assert n['spp']==spp and n['seed']==17431 and 'Apple M4 Pro' in n['device'] and n['metal_rt'] and n['cycles_directional']
-        assert np.array_equal(np.array(n['effective_controls'],np.float32),np.array(controls,np.float32))
-        assert [n['width'],n['height']]==[w,h]
-        for i in range(3):(scratch/f'trial-{i}.film').rename(scratch/f'{i}.film')
-        p=blend('post','composite',dict(cfg,compositor='project',has_compositor=st['compositor'],source=str(scratch),out=str(base/'post'),spp=spp,count=3,width=w,auto_threads=False))
-        assert all(p[k]==st[k] for k in ['view','look']) and p['configured']==q['configured']
-        if not st['compositor']:
-            assert p['version']==q['version'] and p['compositor'] is False and p['passes']==[0]
-            assert all(p[k]==st[k] for k in ('gamma','exposure','camera','frame'))
-        ms=[a+b+z['ms'] for a,b,z in zip(n['ms'],n['handoff_ms'],p['rows'],strict=True)]
-        assert len(ms)==3 and min(ms)>0 and l.digest(base/'post/2.rgb')==p['rows'][2]['sha']
-        cy_ms=q['rows'][0]['ms']
-        l.log('integrated including handoff and compositor',ms)
-        pair=dict(scene=key,cap=spp,seed=17431,owner=l.owner,head=l.head,clean=l.eligible,source=entry,cy_ms=cy_ms,ms=ms,preflight_only=False)
-        l.write(pair,base/'timed.json')
+        if mode=='production':
+            draw_regular=capture(l,key,src,base,scratch,st,job,env)
+        else:
+            cap=blend('capture','instanced',dict(cfg,bulk_mesh=True,edits=None,seal=False,pillow=sysconfig.get_paths()['purelib']))
+            spec=l.read(scratch/'native.json')
+            camera=spec['camera']
+            controls=[[st[k] for k in names] for names in [
+                ('max_bounces','diffuse_bounces','glossy_bounces','transmission_bounces'),
+                ('transparent_max_bounces','volume_bounces','blur_glossy','filter_width'),
+                ('sample_clamp_direct','sample_clamp_indirect','caustics_reflective','caustics_refractive')]]
+            l.write(dict(camera=camera,expected=controls,stats=spec['stats'],frame=spec['frame'],native_sha=l.digest(scratch/'native.json')),base/'controls.json')
+            assert camera[6:9]==controls and spec['frame']==st['frame'] and spec['stats']==cap['stats']
+            for name in ('controls.json','programs.json'):
+                if (scratch/name).exists():shutil.copyfile(scratch/name,base/'capture'/name)
+        def trial(spp):
+            suffix='' if spp==32 else '-'+str(spp)
+            l.require_budget(25)
+            if mode=='production':
+                ms=draw_regular(spp,suffix)
+            else:
+                assert spec['stats']==cap['stats'] and l.digest(scratch/'native.json')==l.read(base/'controls.json')['native_sha']
+                n=job('trace'+suffix,[l.binary.parent/'instanced',scratch,spp,17431,3,'trial'])
+                assert n['spp']==spp and n['seed']==17431 and 'Apple M4 Pro' in n['device'] and n['metal_rt'] and n['cycles_directional']
+                assert np.array_equal(np.array(n['effective_controls'],np.float32),np.array(controls,np.float32))
+                assert [n['width'],n['height']]==[w,h]
+                for i in range(3):
+                    # The camera export stays fixed. Replace only this ticket's private scratch film.
+                    (scratch/f'trial-{i}.film').replace(scratch/f'{i}.film')
+                p=blend('post'+suffix,'composite',dict(cfg,compositor='project',has_compositor=st['compositor'],source=str(scratch),out=str(base/('post'+suffix)),spp=spp,count=3,width=w,auto_threads=False))
+                assert all(p[k]==st[k] for k in ['view','look']) and p['configured']==q['configured']
+                if not st['compositor']:
+                    assert p['version']==q['version'] and p['compositor'] is False and p['passes']==[0]
+                    assert all(p[k]==st[k] for k in ('gamma','exposure','camera','frame'))
+                ms=[a+b+z['ms'] for a,b,z in zip(n['ms'],n['handoff_ms'],p['rows'],strict=True)]
+                assert len(ms)==3 and min(ms)>0 and l.digest(base/('post'+suffix)/'2.rgb')==p['rows'][2]['sha']
+            cy_ms=q['rows'][0]['ms']
+            l.log('integrated including handoff and compositor',ms)
+            pair=dict(backend=mode,scene=key,cap=spp,seed=17431,owner=l.owner,head=l.head,clean=l.eligible,source=entry,cy_ms=cy_ms,ms=ms,preflight_only=(l.o.name!='final'))
+            l.write(pair,base/('timed'+suffix+'.json'))
+            return pair
+        first=trial(32)
         l.require_budget(25)
         raw=cy('ref','256:233:1,256:9941:1')
         assert raw['transport']==st
@@ -126,8 +145,19 @@ def run(l,key):
         a,b=[rgb(base/'ref'/f'256-{seed}.rgb') for seed in (233,9941)]
         assert not np.array_equal(a,b)
         ref=(a+b)/2
-        l.write(dict(pair=pair,split=l.score(a,b),neo=l.score(rgb(base/'post/2.rgb'),ref),
-                     cycles=l.score(rgb(base/'cycles/32-17431.rgb'),ref)),base/'quality.json')
+        def compare(pair):
+            suffix='' if pair['cap']==32 else '-'+str(pair['cap'])
+            l.write(dict(pair=pair,split=l.score(a,b),neo=l.score(rgb(base/('post'+suffix)/'2.rgb'),ref),
+                         cycles=l.score(rgb(base/'cycles/32-17431.rgb'),ref)),base/('quality'+suffix+'.json'))
+        compare(first)
+        # Never change samples by name or after looking at held-out results.
+        from delivery13 import BLIND,DEST
+        for count in extra_caps(l.o==DEST,key in BLIND):
+            # Preserve the mandatory 32 vs 32 observation if a supplementary tier won't fit.
+            if l.timeleft()<85 or shutil.disk_usage(base).free<1300*2**20:
+                l.log('bounded sweep ends before tier',count)
+                break
+            compare(trial(count))
     try:draw()
     finally:
         # Only discard files generated in this new, unique export directory.

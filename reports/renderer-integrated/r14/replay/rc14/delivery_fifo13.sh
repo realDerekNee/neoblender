@@ -40,7 +40,7 @@ elif [[ "${1:-}" = holdout ]]; then
   for label in barcelona-pavilion lone-monk racing-car scanlands;do submit_scene "$label";done
 else
   case "${1:-}" in
-    junk|spring|monster|classroom|phone_dark|perfume_glass|speaker_light|water|volume|film|filmseq[1-4]) submit_scene "$1";;
+    junk|spring|monster|classroom|phone_dark|perfume_glass|speaker_light|water|volume|film|filmref|filmseq[1-4]) submit_scene "$1";;
     *) exit 64;;
   esac
 fi

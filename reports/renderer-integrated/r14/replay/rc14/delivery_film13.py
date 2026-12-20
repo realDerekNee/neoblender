@@ -38,12 +38,14 @@ def run(l,continuation=False):
             assert l.digest(r['movie'])==r['movie_sha']
             first=r['stop']
         assert 8<=first<181
-        cy(first,181)
+        done=cy(first,181)
+        if done['stop']==181 and l.timeleft()>=65:
+            references(l)
         return
     first=cy(0,8)
     assert first['stop']==8
     dest=folder/'temporal.mp4'
-    env=dict(NB_RENDER_CORE=0,NB_PHYSICS_REFERENCE=0,NB_SCENE_TRANSPORT=saved_flag,NB_WAVEFRONT=1,
+    env=dict(NB_RENDER_CORE=0,NB_CORE_TRACE=0,NB_OIDN_DEVICE='metal',NB_PHYSICS_REFERENCE=0,NB_SCENE_TRANSPORT=saved_flag,NB_WAVEFRONT=1,
              NB_VIDEO_DENOISE='temporal',NB_VIDEO_RGB=1)
     cmd=[l.binary.parent/'neoblender','eval',src/'film.nb','--width',1920,'--height',1080,'--samples',64,
          '--mp4-pathtrace','--mp4',dest,'--json']
@@ -58,10 +60,33 @@ def run(l,continuation=False):
     l.log('movie finished',d['ms'])
     c=cy(8,181)
     if c['stop']!=181:return
-    l.require_budget(32)
+    if l.timeleft()>=65:
+        references(l)
+
+def references(l,extra=False):
+    folder=l.o/'film'
+    src=l.o/'v13'
+    pkg=Path('.integrate/rc14/film13')
+    saved=l.from_file(src,'film')
+    assert l.digest(src/'film.blend')==saved['sha256']
+    base=[l.blender,'-b','--factory-startup','-Y',src/'film.blend','--python-exit-code',2,'-P']
+    assert shutil.disk_usage(folder).free>1300*2**20
+    l.require_budget(65)
     frames=list(dict.fromkeys([90,89,91,0,1,180]+list(range(181))))
-    q=l.launch(folder/'ref',[*base,pkg/'cycles.py','--',folder,','.join(map(str,frames)),'r256'],
+    if extra:
+        for manifest in folder.glob('refs*.json'):
+            for entry in l.read(manifest):
+                assert entry['ref_sha']==l.digest(entry['path']) and entry['head']==l.head
+                frames.remove(entry['frame'])
+    if not frames:return
+    target='ref-more' if extra else 'ref'
+    q=l.launch(folder/target,[*base,pkg/'cycles.py','--',folder,','.join(map(str,frames)),'r256'],
                dict(NB_BENCH_DEADLINE=time.monotonic()+l.timeleft()-4))
     rows=[json.loads(k[11:]) for k in q.stdout.splitlines() if k.startswith('CYCLESJSON ')]
-    for row in rows:l.check(row['transport'],saved)
-    l.write(rows,folder/'refs.json')
+    assert rows and [r['frame'] for r in rows]==frames[:len(rows)]
+    for row in rows:
+        l.check(row['transport'],saved)
+        assert row['device']==row['transport']['metal'] and len(row['device'])==1
+        assert row['spp']==256 and row['transport']['frame']==row['frame'] and row['transport']['seed']==587
+        row.update(ref_sha=l.digest(row['path']),head=l.head,owner=l.owner,job=target)
+    l.write(rows,folder/('refs-more.json' if extra else 'refs.json'))

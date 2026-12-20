@@ -28,4 +28,17 @@ def release():
     if not git('show','-s','--format=%s',FROZEN).startswith('FREEZE '):
         raise RuntimeError('no signed-off release build')
     assert (OUT/'freeze.txt').read_text().strip()==FROZEN
+    # Bind release inputs to the version-controlled manifests, including the code of the guards.
+    folder=':reports/renderer-integrated/r14/'
+    for name in ('delivery.sha256','bench.sha256','features.json','saved-controls.json','recipes.json'):
+        assert sp.check_output(['git','show',FROZEN+folder+name],cwd=ROOT)==(OUT/name).read_bytes(),name
+    import json
+    previous=json.loads(git('show',FROZEN+folder+'v13/source.json'))
+    current=json.loads((OUT/'v13/source.json').read_text())
+    assert current==dict(previous,head=FROZEN)
+    prior=git('show',FROZEN+folder+'runtime.sha256').splitlines()
+    live=(OUT/'runtime.sha256').read_text().splitlines()
+    def stable(lines):
+        return [x for x in lines if not x.endswith('/v13/source.json')]
+    assert stable(prior)==stable(live) and len(prior)==len(live)==len(stable(live))+1
 if __name__=='__main__':verify()

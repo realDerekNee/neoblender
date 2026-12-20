@@ -1,0 +1,22 @@
+branch,commit,subject,decision
+explore/renderer-core,34751460d03223e06c413e38c354e8038bb6db44,Split the archived roulette timing by device and host and verify which path ran in the full project,未在集成版逐场证实，不收
+explore/renderer-core,ae6718476e20b1cc5225ebb17bb2756bca5293c8,Reject mismatched glass controls and quarantine aborted queue runs before six-scene admission,未在集成版逐场证实，不收
+explore/renderer-core,e8f8ade38826b6af84bffed795971e27a0707034,Bind the glass detail decision to the actual three 2x review crops and their score table,未在集成版逐场证实，不收
+explore/renderer-core,4c4555dead8c2925e3f05d9e08089db11c4d32d4,Fix native Combined orientation in the full-frame control and keep retired readers quarantined,未在集成版逐场证实，不收
+explore/renderer-core,d528f501e2230011091c2d42c86107d92db3b26f,Require a complete matching reference for glass and expose process-to-process image drift,未在集成版逐场证实，不收
+explore/renderer-core,f01d0f9f469a0fdb1de8cede70facbb505e8c49a,"Publish the phone correction, paired controls and rejected timings with source labels",未在集成版逐场证实，不收
+explore/renderer-core,26f89a14cdd0b2d829daf16d8e1f5b6b26f6f078,"Bind project comparisons to per-launch queue, build, settings and control receipts",未在集成版逐场证实，不收
+explore/renderer-core,2384d132ee20c154a36ddebcf73ba2a224dead7f,Archive the aborted full Junk Shop crossover and separate glass outliers from common-reference claims,未在集成版逐场证实，不收
+explore/renderer-core,81adb7d1c34fc6893beef501087f1fe7f1db561f,Check the rejected original Junk Shop images against both matched 256-sample R14 references,未在集成版逐场证实，不收
+explore/renderer-core,76c0b38a76989807b4a460163a1f210412a902e6,Resolve the archived perfume file differences to five mesh color seeds and freeze the six-scene decision,未在集成版逐场证实，不收
+explore/renderer-core,646782802809beed6e048547c16fd820184205d5,Document the full Junk Shop hang and distinguish the integrated release route,未在集成版逐场证实，不收
+explore/renderer-core,67c6949deeb8ee198ff0e6e22799a3d08cde9d0a,Trace prepared Metal hangs to their exact commands and verify the integrated release path offline,未在集成版逐场证实，不收
+explore/renderer-caustics,09fded38374b19cd9e65095078df0716b6897c3a,Identify the retired R8 phone Metal command and quarantine frozen R9 ratios,未在集成版逐场证实，不收
+explore/renderer-caustics,fd5485ca6d39ab558554ec7217a336f0316950c8,Retire the 3072-sample wavefront water trial and record its exact local build,未在集成版逐场证实，不收
+explore/renderer-caustics,98f6796201530dd84b54b67c8ed8d2f606a7a353,"Record isolated R10 pairing, offline checks and initial exclusion receipts [skip ci]",未在集成版逐场证实，不收
+explore/video-denoise,4b2f8fc706b951f72cd8a3e9c51f4abf857740b1,"Record four-clip quality gates, observation costs and two calibrated Cycles comparisons",未在集成版逐场证实，不收
+explore/volume-light,6eb9b8eea0e22973d2b670cbb8e9b3502e847930,Verify saved Cycles transport and quantify seed uncertainty for the red deficit [skip ci],未在集成版逐场证实，不收
+explore/video-10x,6f2bc1b0b221bf7b3c27dffb3815d1f8339c718d,Complete R8 reference coverage for all sixty targets and checkpoint seven closed FIFO leases [skip ci],未在集成版逐场证实，不收
+explore/video-10x,2998a4face0196ad1af10255c12266f91447bfca,Record the Taipei GPU handoff and audit partial coverage without new renders or media processing [skip ci],未在集成版逐场证实，不收
+explore/video-10x,65f82cefdd37cc5220972fabe438cf8282d3044d,"Publish the full R8 cone candidate, checked path counts and the independent reference comparison [skip ci]",未在集成版逐场证实，不收
+explore/video-10x,6ab9ae575002f555ab3da107ae5846cb7717dc39,Verify the shared R8 frame range and account for every successful sample tier [skip ci],未在集成版逐场证实，不收

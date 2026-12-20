@@ -15,6 +15,60 @@ class Delivery(unittest.TestCase):
         for obj,k,v in [(d,'DEST',self.temp),(r,'d',self.temp),(r.p,'out',self.temp)]:
             ctx=patch.object(obj,k,v);ctx.start();self.addCleanup(ctx.stop)
 
+    def test_refuse_implicit_or_cpu_filter(self):
+        good=dict(device='metal',denoise=True,denoise_ms=14,denoiser='oidn-quality-metal')
+        flags=dict(NB_OIDN_DEVICE='metal')
+        l.require_metal_filter(flags,good)
+        for edits in [dict(device='cpu'),dict(denoiser='oidn-quality'),dict(denoise=False),
+                      dict(denoiser='oidn-full-joint-metal'),dict(denoise_ms=0)]:
+            with self.assertRaises(RuntimeError):l.require_metal_filter(flags,dict(good,**edits))
+        with self.assertRaises(RuntimeError):l.require_metal_filter({},good)
+
+    def test_temporal_adjacency(self):
+        import film_metrics14 as f
+        import numpy as np
+        r=np.zeros((16,16,3),np.uint8)
+        a,p=f.sample(r+120,r)
+        b,q=f.sample(r+155,r+20,p)
+        self.assertIsNone(a['adjacent_mse'])
+        self.assertEqual(b['change_mae'],135)
+        self.assertEqual(f.pack([a,b])['adjacent_rms'],15)
+        c,_=f.sample(r,r+255,(np.full_like(r,255,dtype=np.int16),r.astype('int16')))
+        self.assertEqual(c['adjacent_mse'],510**2)
+        self.assertEqual(c['center_mae'],255)
+        self.assertEqual(c['change_mae'],255)
+        self.assertIsNone(f.pack([a,a])['adjacent_rms'])
+
+    def test_routes_based_on_inputs_only(self):
+        from project_mode14 import choose
+        inputs=dict(world_input=False,light_inputs=[],compositor=False)
+        self.assertEqual(choose(inputs),'instanced')
+        self.assertEqual(choose(dict(inputs,compositor=True)),'instanced')
+        self.assertEqual(choose(dict(inputs,world_input=True)),'production')
+        self.assertEqual(choose(dict(inputs,light_inputs=['LIGHT_FALLOFF'])),'production')
+        with self.assertRaises(ValueError):choose(dict(inputs,world_input=True,compositor=True))
+
+    def test_blind_and_pilot_caps(self):
+        from delivery_large13 import extra_caps
+        self.assertEqual(extra_caps(True,False),(12,))
+        self.assertEqual(extra_caps(False,False),())
+        self.assertEqual(extra_caps(True,True),())
+        self.assertEqual(extra_caps(False,True),())
+
+    def test_no_hang_replays(self):
+        from risk14 import project_guard
+        flags=dict(NB_BENCH_STOP_ON_RESET='1',NB_RENDER_CORE=0,NB_CORE_TRACE=0)
+        args=['target/int14/instanced','scratch',32,17431,3,'trial']
+        project_guard('target/int14',args,flags)
+        for q in [args[:2]+[8,26713,3,'A'],['other/instanced']+args[1:]]:
+            with self.assertRaises(ValueError):project_guard('target/int14',q,flags)
+        with self.assertRaises(ValueError):project_guard('target/int14',args,dict(flags,NB_TRIAL_VECTOR_SUPPORT=0))
+        for h,cap,seed in [(360,128,42),(360,128,4523),(1080,152,17431),(1080,352,17431)]:
+            job=dict(profile='scene',spp=cap,seed=seed,runs=3,height=h)
+            with self.assertRaises(ValueError):project_guard('target/int14',['target/int14/production',json.dumps(job)],flags)
+        job=dict(profile='scene',spp=32,seed=17431,runs=3,height=1080)
+        project_guard('target/int14',['target/int14/production',json.dumps(job)],flags)
+
     def test_dedicated_interval(self):
         for stamp in (d.START-1,d.STOP,d.STOP+20):
             with patch.object(d.time,'time',lambda:stamp), self.assertRaises(RuntimeError):

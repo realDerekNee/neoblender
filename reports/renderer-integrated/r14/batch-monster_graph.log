@@ -1,0 +1,11 @@
+Sun Dec 20 15:34:22 PST 2026 TAKE monster_graph 23853
+target/int14/gpu_bench: OK
+target/int14/instanced: OK
+target/int14/libnbmesh.dylib: OK
+target/int14/neoblender: OK
+target/int14/production: OK
+target/int14/volume_frames: OK
+target/int14/volume_ir: OK
+VERIFIED 1458ecdc802da8571b0c753793793767eefe1b62 HEAD ba3f65a0ea52ba98bf2113053f3c673258495bd3
+verified idle Studio worker 72020 (602, 58835, 28875, 215458, 44, 11007004708, 1148111790870208, 4)
+Sun Dec 20 15:34:23 2026 BUSY no dispatch [('37647', 'ffmpeg')]
