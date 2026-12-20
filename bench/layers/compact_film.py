@@ -9,6 +9,7 @@ import gzip
 import hashlib
 import os
 import stat
+import time
 
 
 def _drain(source, target):
@@ -57,6 +58,7 @@ def compact(folder, render):
                 os.set_blocking(reader.fileno(), True)
                 task = pool.submit(_drain, reader, dest)
                 render()
+                finished = time.perf_counter()
             finally:
                 os.close(sentinel)
             expected = task.result()
@@ -66,6 +68,7 @@ def compact(folder, render):
             if hashlib.file_digest(check, "sha256").digest() != expected:
                 raise IOError("streamed archive verification failed")
         temp.rename(output)
+        return time.perf_counter() - finished
     finally:
         for path in (partial, film):
             if own_fifo(path):

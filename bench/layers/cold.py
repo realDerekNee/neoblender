@@ -28,7 +28,7 @@ def share_inputs(source, dest):
                 "attr*.bin", "node*.rgba", "tiles*.tga", "camera.hdr", "world.hdr", "audit.json")
     for pattern in patterns:
         for path in source.glob(pattern):
-            if path.name == "geometry.bin" and not path.is_symlink() and path.is_fifo():
+            if path.name in ("geometry.bin", "instances.bin") and not path.is_symlink() and path.is_fifo():
                 # The Blender worker creates one private input pipe per member.
                 if (dest / path.name).is_symlink() or not (dest / path.name).is_fifo():
                     raise ValueError("unpaired mesh stream")
@@ -49,7 +49,8 @@ def capture(args, folder, start, binary, peers):
            args.source, "-P", run.PROD / "resident_layers.py", "--",
            json.dumps(dict(out=str(folder), height=args.height, share=not args.isolated,
                            share_holdouts=args.share_holdouts, pipe_geometry=args.compact,
-                           bulk_mesh=args.bulk_mesh, parallel_charts=args.parallel_charts))]
+                           bulk_mesh=args.bulk_mesh, parallel_charts=args.parallel_charts,
+                           direct_mesh=args.direct_mesh))]
     env = dict(os.environ, NB_BENCH_LAUNCH_NS=str(time.time_ns()), NB_PACK_IMAGES="1",
                NB_COMPRESS_GEOMETRY="1", NB_MATERIAL_NODES="1")
     env.pop("PYTHONPATH", None)
@@ -92,12 +93,15 @@ def capture(args, folder, start, binary, peers):
                         receipt = dict(seconds=elapsed, other_render_pids=peers if i == batch[0] else other,
                                        source_sha256=graph["source_sha256"], job=job, batch=batch,
                                        export=stats if i == batch[0] else None,
-                                       project_limits=source_limits, effective_limits=spec["limits"])
+                                       project_limits=source_limits, effective_limits=spec["limits"],
+                                       total_bounces=spec["bounces"], transparent_bounces=spec.get("transparent_bounces"),
+                                       volume_bounces=spec.get("volume_bounces"))
                         print("Captured", name, round(elapsed, 3), flush=True)
                         t = time.perf_counter()
                         stream = args.compact and not any(row["flags"] & 4 for row in spec["layer_blocks"])
+                        archive_tail = 0.
                         if stream:
-                            compact(d, lambda: run.render(d, args.spp, args.seed))
+                            archive_tail = compact(d, lambda: run.render(d, args.spp, args.seed))
                         else:
                             run.render(d, args.spp, args.seed)
                         trace = time.perf_counter() - t
@@ -105,7 +109,7 @@ def capture(args, folder, start, binary, peers):
                             raise RuntimeError("renderer changed during cold frame")
                         records[i] = dict(capture=receipt, trace_seconds=trace, other_render_pids=other,
                                           renderer_sha256=binary, seed=args.seed, spp=args.spp,
-                                          streamed_film=stream)
+                                          streamed_film=stream, archive_tail_seconds=archive_tail)
                         save(d / "time.json", records[i])
                         print("Rendered", name, round(trace, 3), flush=True)
                         # Bound active scratch. Accounting includes any overlap with compression.
@@ -168,6 +172,7 @@ def run_frame(a):
         save(folder / "cold.json", dict(layers=[records[i] for i in ids], assembly_seconds=end-begin,
                                         cold_seconds=wall, compact=a.compact, isolated=a.isolated,
                                         share_holdouts=a.share_holdouts, bulk_mesh=a.bulk_mesh, parallel_charts=a.parallel_charts,
+                                        direct_mesh=a.direct_mesh, output=report["seconds"],
                                         transport="r6-product" if a.r6_product else "project",
                                         other_render_pids=peers, engine="Neo", seed=a.seed, spp=a.spp))
     print("COLD", a.seed, a.spp, wall, flush=True)
@@ -225,6 +230,7 @@ def main():
     p.add_argument("--spp", type=int, default=16)
     p.add_argument("--compact", action="store_true", help="compress finished films concurrently, inside timing")
     p.add_argument("--bulk-mesh", action="store_true", help="use first-frame indexed expansion (up to 6M base triangles)")
+    p.add_argument("--direct-mesh", action="store_true", help="patch bulk mesh in place and pipe placements")
     p.add_argument("--parallel-charts", action="store_true", help="two first-frame CPU material hosts")
     p.add_argument("--r6-product", action="store_true", help="Neo unclamped, no glossy filter, eight glossy events")
     p.add_argument("--isolated", action="store_true", help="evaluate each render layer independently")
@@ -234,6 +240,8 @@ def main():
     a = p.parse_args()
     if a.spp < 1 or a.height < 1 or a.out.exists():
         p.error("use a new output path and positive height and samples")
+    if a.direct_mesh and (a.cycles or not a.compact or not a.bulk_mesh):
+        p.error("--direct-mesh requires a compact native bulk export")
     if a.worker:
         return run_trial(a)
     a.out.parent.mkdir(parents=True, exist_ok=True)

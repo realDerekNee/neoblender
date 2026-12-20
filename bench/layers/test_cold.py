@@ -29,6 +29,34 @@ class ColdFrame(unittest.TestCase):
         self.assertEqual(json.dumps(src), before)
         self.assertEqual(actual, dict(bounces=[5, 8, 12], blur=0., clamp=[0., 0.], width=1.5, ao_distance=5.))
 
+    def test_release_during_fifo_wait_yields_before_cooldown(self):
+        import film_lease
+        from contextlib import contextmanager
+
+        events = []
+        @contextmanager
+        def ticket(*_):
+            events.append("queued")
+            try:
+                yield "job", "label"
+            finally:
+                events.append("withdrawn")
+
+        stamp = (self.root/"target"/"layers.released")
+        def pause(seconds):
+            if seconds:
+                events.append(("slept", seconds))
+        with (patch.object(film_lease, "ROOT", self.root),
+              patch.object(film_lease, "queue_slot", ticket),
+              patch.object(film_lease, "take_slot", return_value=0) as take,
+              patch.object(film_lease, "remaining", side_effect=[0,31,30,0]),
+              patch.object(film_lease.subprocess, "call", return_value=0),
+              patch.object(film_lease.time, "sleep", side_effect=pause)):
+            self.assertEqual(film_lease.main(["job"]), 0)
+        self.assertEqual(take.call_count, 1)
+        self.assertEqual(take.call_args.args[3], stamp)
+        self.assertEqual(events, ["queued","withdrawn",("slept",30),"queued","withdrawn"])
+
     def test_shared_only_unlit_inputs(self):
         for name in ("geometry.bin", "scene.json", "layer.nbf", "emission0.bin", "node7.rgba", "time.json"):
             (self.root / name).write_bytes(b"abc")

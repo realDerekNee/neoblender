@@ -103,31 +103,47 @@ def main(command):
     local.parent.mkdir(parents=True, exist_ok=True)
     stamp = local.with_name("layers.released")
     pid = str(os.getpid())
-    while subprocess.call(["shlock", "-f", local, "-p", pid]):
-        time.sleep(1)
-    try:
+    arrival = time.monotonic()
+    while True:
+        # Independent cold jobs can enter the shared FIFO in submission
+        # order. Never monopolize its head while a local job runs or cools
+        # down: discard that ticket and rejoin at the tail when eligible.
         time.sleep(remaining(stamp))
-        arrival = time.monotonic()
-        with queue_slot(command) as (ticket, label), prepared_pid() as candidate:
-            entered = False
+        with queue_slot(command) as (ticket, label):
+            if not subprocess.call(["shlock", "-f", local, "-p", pid]):
+                try:
+                    if not remaining(stamp):
+                        return take_slot(ticket, label, command, stamp, arrival)
+                finally:
+                    if local.exists() and local.read_text().strip() == pid:
+                        local.unlink()
+        while local.exists():
             try:
-                while True:
-                    with lease(candidate) as owner:
-                        if owner is not None:
-                            entered = True
-                            start = time.monotonic()
-                            ticket.unlink(missing_ok=True)
-                            log_slot(ticket, "take", label, start - arrival)
-                            return run_locked(command)
-                    if LOCK.exists():
-                        wait_for_slot()
-            finally:
-                if entered:
-                    stamp.touch()
-                    log_slot(ticket, "free", label, time.monotonic() - start)
-    finally:
-        if local.exists() and local.read_text().strip() == pid:
-            local.unlink()
+                if not alive(int(local.read_text().strip())):
+                    break
+            except (FileNotFoundError, ValueError):
+                break
+            time.sleep(1)
+
+
+def take_slot(ticket, label, command, stamp, arrival):
+    with prepared_pid() as candidate:
+        entered = False
+        try:
+            while True:
+                with lease(candidate) as owner:
+                    if owner is not None:
+                        entered = True
+                        start = time.monotonic()
+                        ticket.unlink(missing_ok=True)
+                        log_slot(ticket, "take", label, start - arrival)
+                        return run_locked(command)
+                if LOCK.exists():
+                    wait_for_slot()
+        finally:
+            if entered:
+                stamp.touch()
+                log_slot(ticket, "free", label, time.monotonic() - start)
 
 
 if __name__ == "__main__":

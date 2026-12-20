@@ -49,6 +49,7 @@ def main():
         sc.render.resolution_x, sc.render.resolution_y = size
         args = dict(height=options["height"], **view(indices[0]), instances=True, stream=True, exact_instance_info=True,
                     pipe_geometry=options.get("pipe_geometry", False), bulk_mesh=options.get("bulk_mesh", False),
+                    direct_mesh=options.get("direct_mesh", False),
                     siblings=[view(i) for i in indices[1:]])
         extra = []
         if options.get("share_holdouts") and options["share"]:

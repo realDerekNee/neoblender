@@ -31,7 +31,7 @@ def compare(base, candidate):
             continue
         a, b = read(base, i), read(candidate, i)
         x, y = records(a), records(b)
-        extra = {"bulk_profile", "chart_profile"}
+        extra = {"bulk_profile", "chart_profile", "surface_profile"}
         keys = (a.keys() | b.keys()) - extra
         changed = sorted(k for k in keys if k not in a or k not in b or a[k] != b[k])
         signals = {k: b[k] for k in b.keys() - extra}

@@ -3591,6 +3591,7 @@ fn render_attempt(
         }
         _wf_guard_hold = Some(wf_guard);
     } else {
+        let pipeline_start = std::time::Instant::now();
         let pso = g.pso(
             has_transparent,
             has_volume,
@@ -3603,6 +3604,8 @@ fn render_attempt(
             source_query,
             placements.is_some(),
         )?;
+        lap("pipeline", pipeline_start);
+        let dispatch_start = std::time::Instant::now();
         // --- dispatch: a few samples per command buffer keeps each one far below the GPU watchdog ----
         let max_b = if scattering {
             1
@@ -3755,9 +3758,15 @@ fn render_attempt(
                 }
             }
         }
+        if dbg {
+            passes.finish()?;
+            lap("fused trace", dispatch_start);
+        }
     }
     if dbg {
-        passes.finish()?;
+        if use_wf {
+            passes.finish()?;
+        }
         if reference || progress.backed_off {
             eprintln!(
                 "nb: trace idle gaps={} checkpoint={} backoff={}",

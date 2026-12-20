@@ -166,16 +166,47 @@ class GeometryWriter:
             self.worker.shutdown()
             self.output.close()
 
+class DirectMesh:
+    """One bounded, anonymous corner array. Expose only the populated prefix."""
+
+    def __init__(self, triangles=6_000_000):
+        import mmap
+        self.data = mmap.mmap(-1, triangles * 96)
+        self.length = None
+
+    def seal(self):
+        end = self.data.tell()
+        if end % 96 or self.length is not None:
+            raise ValueError("invalid direct mesh")
+        self.length = end
+
+    def edit(self, offset, count):
+        if (offset < 0 or offset % 96 or count <= 0 or offset + count * 96 > self.length):
+            raise ValueError("displacement outside populated mesh")
+        return np.ndarray((count, 3, 8), dtype="<f4", buffer=self.data, offset=offset)
+
+    def copy_to(self, writer):
+        with memoryview(self.data)[:self.length] as data:
+            for i in range(0, len(data), 1 << 20):
+                page = data[i:i+(1 << 20)]
+                if writer.write(page) != len(page):
+                    raise IOError("short geometry write")
+
+    def close(self):
+        self.data.close()
+
+
 class CaptureBuffers:
     """Delay placement writes and avoid a second on-disk mesh during displacement.
 
     Each stream can spill to the current job directory for larger scenes.
     No persistent input cache or cross-frame reuse.
     """
-    def __init__(self, folder, limit=256 << 20):
+    def __init__(self, folder, limit=256 << 20, *, direct=False):
         from tempfile import SpooledTemporaryFile
         self.folder = folder
-        self.mesh = SpooledTemporaryFile(max_size=limit, dir=folder)
+        self.direct = DirectMesh() if direct else None
+        self.mesh = None if direct else SpooledTemporaryFile(max_size=limit, dir=folder)
         self.placements = SpooledTemporaryFile(max_size=limit, dir=folder)
 
     def source(self):
@@ -197,6 +228,26 @@ class CaptureBuffers:
                 if out.tell() != length:
                     raise IOError("short capture transfer")
 
+        if self.direct is not None:
+            if displaced or self.direct.length is None:
+                raise ValueError("incomplete direct mesh")
+            if retain:
+                streams = {"geometry.bin": self.direct}
+                if instances and self.placements.tell():
+                    streams["instances.bin"] = self.placements
+                else:
+                    self.placements.close()
+                return streams
+            # A catcher can read each input twice. Materialize in that case.
+            try:
+                with (self.folder / "geometry.bin").open("xb") as f:
+                    self.direct.copy_to(f)
+                if instances:
+                    copy(self.placements, "instances.bin")
+            finally:
+                self.placements.close()
+                self.direct.close()
+            return
         try:
             if instances:
                 copy(self.placements, "instances.bin")
@@ -216,15 +267,21 @@ def publish_batch(out, indices, payload):
     """Tell the parent the batch is ready. One sequential mesh reader per layer."""
     import json
     import shutil
-    paths = [out / str(i) / "geometry.bin" for i in indices] if payload is not None else []
+    streams = payload if isinstance(payload, dict) else ({"geometry.bin": payload} if payload is not None else {})
+    # Readers open geometry first, then the placements table. Each gets
+    # a separate FIFO, so a later reader cannot steal a previous frame.
+    paths = [(out / str(i) / key, data) for i in indices for key, data in streams.items()]
     try:
-        for path in paths:
+        for path, _ in paths:
             os.mkfifo(path, 0o600)
         print("NB_LAYER_BATCH " + json.dumps(indices), flush=True)
-        for path in paths:
-            payload.seek(0)
+        for path, stream in paths:
             with path.open("wb") as writer:
-                shutil.copyfileobj(payload, writer, 1 << 20)
+                if isinstance(stream, DirectMesh):
+                    stream.copy_to(writer)
+                else:
+                    stream.seek(0)
+                    shutil.copyfileobj(stream, writer, 1 << 20)
     finally:
-        if payload is not None:
-            payload.close()
+        for stream in streams.values():
+            stream.close()

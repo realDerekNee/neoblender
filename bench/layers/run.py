@@ -156,6 +156,13 @@ def render(folder, spp, seed):
     # Scene-specific clamping needs an explicit opt-in with the reciprocal core.
     if any(value > 0 for value in spec.get("limits", {}).get("clamp", ())):
         env["NB_CLAMP_INDIRECT"] = "1"
+    if spec.get("limits", {}).get("blur", 0.) > 0:
+        env["NB_FILTER_GLOSSY"] = "1"
+    (folder / "integrator.json").write_text(json.dumps(dict(
+        switches={k: env.get(k, "0") for k in ("NB_CLAMP_INDIRECT", "NB_FILTER_GLOSSY", "NB_ADAPTIVE")},
+        limits=spec.get("limits"), bounces=spec.get("bounces"),
+        transparent=spec.get("transparent_bounces"), volume=spec.get("volume_bounces"),
+    ), indent=2))
     world = spec.get("environment", {})
     if spec.get("film_transparent") and world.get("hdri_path") and world.get("camera_panorama"):
         # Transparent Combined subtracts all primary misses. Leave the
@@ -210,10 +217,13 @@ def render_one(src, job, spp, seed):
 
 def assemble(folder, graph, layers, all_passes=False):
     images, headers, records = {}, {}, []
+    started = time.perf_counter()
+    layer_seconds = {}
     for row, d in zip([l for l in graph["layers"] if l["enabled"]], layers, strict=True):
         spec = json.loads((d / "scene.json").read_text())
         if row["name"] != spec["view_layer"] or spec["frame"] != graph["frame"]:
             raise ValueError("snapshot does not match layer/frame")
+        layer_start = time.perf_counter()
         values, meta, record = develop(d)
         audit = json.loads((d / "audit.json").read_text())
         record.update(
@@ -232,11 +242,16 @@ def assemble(folder, graph, layers, all_passes=False):
         images.update(values)
         headers.update(meta)
         records.append(record)
+        layer_seconds[row["name"]] = time.perf_counter() - layer_start
+    graph_start = time.perf_counter()
     seen = Counter()
     result = composite(graph, images, seen)
     images["Composite.Combined"] = result
-    write_exr(folder / "neo.exr", images, headers)
+    packed = time.perf_counter()
+    exr = write_exr(folder / "neo.exr", images, headers)
     report = {
+        "seconds": dict(develop_layers=layer_seconds, develop=graph_start - started,
+                        composite=packed - graph_start, **exr),
         "frame": graph["frame"],
         "enabled": records,
         "nodes": histogram(graph["graph"]),

@@ -108,6 +108,59 @@ class FrameStream(unittest.TestCase):
         self.assertFalse(worker.is_alive())
         self.assertTrue(payload.closed)
 
+    def test_direct_patch_preserves_adjacent_corners_and_placement_sequence(self):
+        import threading
+        from unittest.mock import patch
+        from frame_stream import DirectMesh
+
+        buf = CaptureBuffers(self.root)
+        buf.mesh.close()
+        buf.mesh = None
+        buf.direct = DirectMesh(5)
+        raw = np.arange(72, dtype=np.float32).reshape(3, 3, 8)
+        buf.direct.data.write(raw.tobytes())
+        buf.direct.seal()
+        with self.assertRaises(ValueError):
+            buf.direct.edit(1, 1)
+        with self.assertRaises(ValueError):
+            buf.direct.edit(192, 2)
+        buf.direct.edit(96, 1)[:, :, 2] += 3
+        raw[1, :, 2] += 3
+        buf.placements.write(bytes(range(68)))
+        batch = buf.publish(False, True, True)
+        for i in ("1", "2"):
+            (self.root/i).mkdir()
+        ready = threading.Event()
+        with patch("builtins.print", side_effect=lambda *a, **kw: ready.set()):
+            t = threading.Thread(target=publish_batch, args=(self.root, [1, 2], batch), daemon=True)
+            t.start()
+            self.assertTrue(ready.wait(3))
+            for i in ("1", "2"):
+                self.assertEqual((self.root/i/"geometry.bin").read_bytes(), raw.tobytes())
+                self.assertEqual((self.root/i/"instances.bin").read_bytes(), bytes(range(68)))
+            t.join(3)
+        self.assertFalse(t.is_alive())
+        self.assertTrue(buf.direct.data.closed and buf.placements.closed)
+
+    def test_direct_catcher_and_empty_placements(self):
+        from frame_stream import DirectMesh
+
+        for retain in (False, True):
+            buf = CaptureBuffers(self.root)
+            buf.mesh.close()
+            buf.mesh = None
+            buf.direct = DirectMesh(2)
+            buf.direct.data.write(b"z"*96)
+            buf.direct.seal()
+            batch = buf.publish(False, True, retain)
+            if retain:
+                self.assertEqual(list(batch), ["geometry.bin"])
+                batch["geometry.bin"].close()
+            else:
+                self.assertIsNone(batch)
+                self.assertEqual((self.root/"geometry.bin").read_bytes(), b"z"*96)
+            self.assertTrue(buf.direct.data.closed and buf.placements.closed)
+
     def test_pages_only_reuse_unchanged_files(self):
         values = np.array([1, .1, .5, .5], np.float32)
         src = NS(original=NS(as_pointer=lambda: 5), size=(1, 1),

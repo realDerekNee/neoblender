@@ -38,7 +38,7 @@ phases = {}
 mesh_payload = buffers = None
 if job.get("stream") and os.environ.get("NB_COMPRESS_GEOMETRY") == "1":
     from frame_stream import CaptureBuffers
-    buffers = CaptureBuffers(out)
+    buffers = CaptureBuffers(out, direct=job.get("direct_mesh", False) and job.get("bulk_mesh", False))
 phase_start = start
 
 
@@ -258,7 +258,7 @@ def emit(f, mat, arr, matrix, pane=False, overlay_key=None, node_key=None, *, de
     ).free < 512 * 1024 * 1024 + arr.nbytes:
         raise RuntimeError("insufficient space for geometry")
     encoded = np.ascontiguousarray(arr, dtype="<f4")
-    if result.get("geometry_gzip"):
+    if buffers or result.get("geometry_gzip"):
         f.write(memoryview(encoded).cast("B"))
     else:
         encoded.tofile(f)
@@ -277,6 +277,14 @@ def layer_mesh_stream(encoded, shared):
 
     profile = result["bulk_profile"] = dict(triangulate_ms=0., write_ms=0.)
     borrow = bpy.app.version[:2] == (5, 3) and sys.byteorder == "little"
+    if buffers.direct:
+        packed = buffers.direct.data
+        with Batch(packed, profile, borrow) as batch:
+            shared["batch"] = batch
+            yield packed
+        shared.pop("batch")
+        buffers.direct.seal()
+        return
     with mmap.mmap(-1, 6_000_000 * 96) as packed:
         with Batch(packed, profile, borrow) as batch:
             shared["batch"] = batch
@@ -513,14 +521,17 @@ class Capture(bpy.types.RenderEngine):
             shared = {"remaining": 128 << 20}
             path = out / "geometry.bin"
             compressed = os.environ.get("NB_COMPRESS_GEOMETRY") == "1"
-            if compressed:
+            from contextlib import nullcontext
+            if buffers and buffers.direct:
+                stream = nullcontext()
+            elif compressed and job.get("stream"):
                 result["geometry_gzip"] = True
-            if compressed and job.get("stream"):
                 from frame_stream import GeometryWriter
                 stream = GeometryWriter(buffers.mesh)
             else:
+                if compressed:
+                    result["geometry_gzip"] = True
                 stream = gzip.open(path, "wb", compresslevel=1) if compressed else path.open("wb")
-            from contextlib import nullcontext
 
             use_instances = layer_capture and job.get("instances", True)
             if layer_capture:
@@ -660,7 +671,9 @@ if any(portal.emission_of(m) is not None for m in bpy.data.materials):
 sky_cards = portal.find(meshes)
 # Background operators may update the active viewport graph before
 # executing. Keep it empty while rendering the actual scene by name.
-if sc.render.use_simplify and sc.cycles.texture_limit_render != "OFF":
+if (buffers and buffers.direct) or (sc.render.use_simplify and sc.cycles.texture_limit_render != "OFF"):
+    # Surface and displacement fields switch the active scene repeatedly.
+    # Never reactivate the full viewport graph between these helper scenes.
     bpy.context.window.scene = bpy.data.scenes.new("NB staging")
 cards = sky_panels(sky_cards)
 change = portal.apply(sc, sky_cards, meshes)
@@ -701,12 +714,8 @@ if "error" in result or not result["triangles"]:
     raise RuntimeError(result.get("error", "empty capture"))
 if layer_capture:
     layer_capture.finish()
-    if surface_queue:
-        import layer_fields
-
-        layer_fields.finish(out, materials, surface_queue)
-        surface_queue.clear()
-    stage("surface_fields")
+    # first-frame 7a7eb7b: flush final UV pages as soon as the material
+    # order is fixed. Shader-field evaluation cannot allocate UV tiles.
     if charts is not None:
         try:
             charts.submit(materials)
@@ -714,6 +723,13 @@ if layer_capture:
             charts.close()
             notes.append(["UV pages", "serial retry: " + str(exc)])
             charts = None
+    stage("layer_and_uv_submit")
+    if surface_queue:
+        import layer_fields
+
+        result["surface_profile"] = layer_fields.finish(out, materials, surface_queue)
+        surface_queue.clear()
+    stage("surface_fields")
     if emission_queue:
         import emissive_fields
 
@@ -722,12 +738,15 @@ if layer_capture:
     if height_queue:
         import height_fields
 
-        patched = buffers.displaced() if buffers else None
-        height_fields.patch(out, result.get("geometry_gzip"), height_queue,
-                            buffers.source() if buffers else None, patched)
-        if buffers:
-            buffers.mesh.close()
-            buffers.mesh = patched
+        if buffers and buffers.direct:
+            height_fields.patch(out, False, height_queue, inplace=buffers.direct)
+        else:
+            patched = buffers.displaced() if buffers else None
+            height_fields.patch(out, result.get("geometry_gzip"), height_queue,
+                                buffers.source() if buffers else None, patched)
+            if buffers:
+                buffers.mesh.close()
+                buffers.mesh = patched
         result["displacement_fields"] = len(height_queue)
         height_queue.clear()
 stage("displacement")

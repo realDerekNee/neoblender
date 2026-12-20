@@ -65,6 +65,7 @@ pub fn layer(
     use neoblender_render::pathtracer::{EmissionField, LayerInstance, LayerObject, LayerSettings};
     use std::io::{BufReader, Read};
     use std::io::{BufWriter, Write};
+    let start = std::time::Instant::now();
     let mut objects = vec![];
     let blocks = spec["blocks"].as_array().unwrap();
     let data = spec["layer_blocks"].as_array().unwrap();
@@ -155,11 +156,22 @@ pub fn layer(
         }
         let file = fs::File::open(out.join("instances.bin")).unwrap();
         let exact = spec["instance_info"] == true;
-        assert_eq!(file.metadata().unwrap().len(), n * if exact { 68 } else { 52 });
+        let meta = file.metadata().unwrap();
+        if meta.is_file() {
+            assert_eq!(meta.len(), n * if exact { 68 } else { 52 });
+        } else {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::FileTypeExt;
+                assert!(meta.file_type().is_fifo(), "expected a private placement pipe");
+            }
+            #[cfg(not(unix))]
+            panic!("expected a regular placement file");
+        }
         if exact {
             instance_info.reserve(n as usize);
         }
-        let mut reader = BufReader::new(file);
+        let mut reader = BufReader::with_capacity(1 << 20, file);
         instances.reserve(n as usize);
         for _ in 0..n {
             let mut bytes = [0; 52];
@@ -178,8 +190,10 @@ pub fn layer(
                 }));
             }
         }
+        assert_eq!(reader.read(&mut [0]).unwrap(), 0, "trailing placement data");
     }
     let field_count = emissive_fields.len();
+    let render_start = std::time::Instant::now();
     let film = still
         .render_layer(
             opts.samples,
@@ -202,24 +216,47 @@ pub fn layer(
             },
         )
         .unwrap();
+    let write_start = std::time::Instant::now();
     let tmp = out.join("layer.part");
     let mut f = BufWriter::new(fs::File::create(&tmp).unwrap());
     f.write_all(if motion_count > 0 { b"NBF4" } else { b"NBF3" }).unwrap();
     for v in [opts.width, opts.height, opts.samples, film.passes.len() as u32 + 3] {
         f.write_all(&v.to_le_bytes()).unwrap();
     }
+    // A single contiguous write per plane also avoids an 8 KiB FIFO
+    // flush loop. The clock includes any downstream compressor backpressure.
+    let mut planes = Vec::with_capacity(3 + film.passes.len());
     for plane in [&film.raw, &film.denoising_albedo, &film.denoising_normal]
         .into_iter()
         .chain(&film.passes)
     {
         assert_eq!(plane.len(), (opts.width * opts.height) as usize);
+        let at = std::time::Instant::now();
+        assert!(plane.iter().flatten().all(|x| x.is_finite()), "non-finite film");
+        #[cfg(target_endian = "little")]
+        {
+            // SAFETY: a slice of [f32; 3] contains no padding, its bytes
+            // are initialized, and the plane is borrowed until write_all returns.
+            let bytes = unsafe {
+                std::slice::from_raw_parts(plane.as_ptr().cast::<u8>(), std::mem::size_of_val(&plane[..]))
+            };
+            f.write_all(bytes).unwrap();
+        }
+        #[cfg(target_endian = "big")]
         for &value in plane.iter().flatten() {
-            assert!(value.is_finite(), "non-finite film");
             f.write_all(&value.to_le_bytes()).unwrap();
         }
+        planes.push(at.elapsed().as_secs_f64());
     }
     f.flush().unwrap();
     fs::rename(tmp, out.join("layer.nbf")).unwrap();
+    let clocks = serde_json::json!({
+        "layer_inputs": (render_start - start).as_secs_f64(),
+        "render_wall": (write_start - render_start).as_secs_f64(),
+        "film_write": write_start.elapsed().as_secs_f64(),
+        "plane_seconds": planes,
+    });
+    eprintln!("NB_LAYER_SECONDS {clocks}");
     let mut result = serde_json::json!({"device":"metal","view_layer": spec["view_layer"], "samples":opts.samples});
     if field_count != 0 {
         result["emissive_fields"] = serde_json::json!(field_count);

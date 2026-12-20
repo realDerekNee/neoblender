@@ -121,12 +121,17 @@ def finish(out, materials, pending):
     import bpy
     import height_fields
 
+    import time
+    start = time.perf_counter()
+    profile = []
     original = bpy.context.window.scene
     scene = bpy.data.scenes.new("Surface fields")
     cache = {}
     try:
         bpy.context.window.scene = scene
+        setup = time.perf_counter() - start
         for key, mat, snap, desc in pending:
+            began = time.perf_counter()
             audit = materials.audit[key]
             graph = desc["node_graph"]
             try:
@@ -135,6 +140,7 @@ def finish(out, materials, pending):
             except (Unsupported, RuntimeError, TypeError, ValueError, KeyError, IndexError) as e:
                 audit["field_skip"] = str(e)
                 continue
+            evaluated = time.perf_counter()
             planes = pack(desc, values)
             if planes:
                 desc["node_attr"] = materials.attr_count
@@ -149,8 +155,12 @@ def finish(out, materials, pending):
             materials.table[key].update(desc)
             audit.update(path="surface-fields", approximations=graph["limits"],
                          varying=len(planes), inputs=len(feeds))
+            profile.append(dict(material=key, points=len(snap[1]), eval_seconds=evaluated-began,
+                                pack_seconds=time.perf_counter()-evaluated))
     finally:
+        cleanup = time.perf_counter()
         bpy.context.window.scene = original
         bpy.data.scenes.remove(scene)
         for tree in cache.values():
             bpy.data.node_groups.remove(tree)
+    return dict(setup=setup, cleanup=time.perf_counter()-cleanup, fields=profile)

@@ -387,7 +387,7 @@ def evaluate(scene, mat, sample, cache, feeds=None):
         bpy.data.meshes.remove(mesh)
 
 
-def patch(out, compressed, queued, source=None, target=None):
+def patch(out, compressed, queued, source=None, target=None, *, inplace=None):
     """Rewrite just the deferred vertex blocks, preserving original ordering."""
     if not queued:
         return
@@ -398,6 +398,15 @@ def patch(out, compressed, queued, source=None, target=None):
     tmp = path.with_suffix(".displaced")
     try:
         bpy.context.window.scene = scene
+        if inplace is not None:
+            end = 0
+            for offset, mat, snapshot, record in queued:
+                require(offset >= end, "overlapping displacement spans")
+                delta, indices = evaluate(scene, mat, snapshot, cache)
+                tris = inplace.edit(offset, len(indices))
+                record.update(move(tris, indices, delta, mat.displacement_method == "BOTH"))
+                end = offset + 96 * len(indices)
+            return
         with (
             gzip.open(path if source is None else source, "rb") if compressed else path.open("rb") as src,
             gzip.open(tmp if target is None else target, "wb", compresslevel=1) if compressed else tmp.open("wb") as dst,

@@ -273,13 +273,23 @@ def channel_names(name, width):
 
 
 def write_exr(path, passes, headers=None):
-    channels = {}
+    import time
+    start = time.perf_counter()
+    channels, plane_seconds = {}, {}
+    previous = start
     for name, value in passes.items():
         if not np.isfinite(value).all():
             raise ValueError("nonfinite " + name)
         for i, char in enumerate(channel_names(name, value.shape[-1])):
             channels[name + "." + char] = np.ascontiguousarray(value[..., i], np.float32)
+        now = time.perf_counter()
+        plane_seconds[name] = now - previous
+        previous = now
+    # All channels share a single compressed EXR. Report pack time per
+    # pass, and the joint OpenEXR encoder/write call as one wall interval.
     OpenEXR.File(headers or {}, channels).write(str(path))
+    return dict(pack_exr=previous-start, pack_passes=plane_seconds,
+                write_exr=time.perf_counter()-previous)
 
 
 def read_exr(path):
