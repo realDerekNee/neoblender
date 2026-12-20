@@ -23,7 +23,7 @@ pub(super) fn frames(d: &Device, bytes: usize, count: u32, eligible: bool) -> Re
     let stride = bytes.next_multiple_of(page as usize);
     let length = stride
         .checked_mul(count as usize)
-        .filter(|&n| n <= 1 << 30)
+        .filter(|&n| stride <= 1 << 30 && n <= 3 << 30)
         .ok_or("shared film budget")?;
     let mut st = std::mem::MaybeUninit::<libc::stat>::uninit();
     if unsafe { libc::fstat(fd, st.as_mut_ptr()) } != 0 {

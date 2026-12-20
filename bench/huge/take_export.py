@@ -10,7 +10,11 @@ import bpy
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from spring_take import SCARF, STEPS, advance, rig, state
+SKELETAL = "--skeletal" in sys.argv
+if SKELETAL:
+    from spring_clip import SCARF, STEPS, advance, rig, state
+else:
+    from spring_take import SCARF, STEPS, advance, rig, state
 
 
 def array(items, field, width, dtype=np.float32):
@@ -50,13 +54,17 @@ def main():
     source, out = map(Path, sys.argv[-2:])
     scene = bpy.context.scene
     control, scarf = rig(scene)
-    # This clip has exactly two animated transforms. Give Blender a small
-    # dependency graph containing the *same actions*, without an instance
-    # payload. The source mesh/armature graph remains live for the edit.
+    # Evaluate the same actions in a separate dependency graph. In the
+    # skeletal take, include the deforming mesh and its original armature
+    # chain but leave out the rigid payload and the three hair systems.
     # Compare every packet with a full graph export before benchmarking.
     members = control.instance_collection.objects
     source_scene = scene
-    if "--controls" in sys.argv:
+    incremental = "--controls" in sys.argv
+    if SKELETAL:
+        track_data = scarf
+        scarf = track_data[0]
+    if incremental:
         track = bpy.data.scenes.new("Autumn actions")
         camera = scene.camera.copy()
         control = control.copy()
@@ -66,6 +74,13 @@ def main():
         control.instance_collection = None
         track.collection.objects.link(camera)
         track.collection.objects.link(control)
+        if SKELETAL:
+            for obj in (
+                bpy.data.objects["RIG-autumn"],
+                scarf.modifiers[0].object,
+                scarf,
+            ):
+                track.collection.objects.link(obj)
         track.camera = camera
         scene = track
     graph = json.loads((source / "native.json").read_text())
@@ -90,7 +105,9 @@ def main():
     rows = []
     for step, frame in enumerate(STEPS):
         start = time.perf_counter()
-        if step == len(STEPS) - 1 and scene != source_scene:
+        if SKELETAL:
+            advance(scene, track_data, step, full=True)
+        elif step == len(STEPS) - 1 and scene != source_scene:
             # The cage has no animation in this clip. Dirty only the mesh,
             # then verify the result against full evaluation at this frame.
             advance(source_scene, scarf, step)
@@ -129,13 +146,19 @@ def main():
         motion = np.asarray(pose["character"])
         transforms = (
             {k: (motion @ m)[:3].T.ravel().tolist() for k, m in placements.items()}
-            if 0 < step < len(STEPS) - 1
+            if step and (SKELETAL or step < len(STEPS) - 1)
             else {}
         )
         meshes = []
-        if step in (0, len(STEPS) - 1):
+        if SKELETAL or step in (0, len(STEPS) - 1):
             data = patch(
-                scarf.evaluated_get(bpy.context.evaluated_depsgraph_get()), graph, shape
+                scarf.evaluated_get(
+                    dg
+                    if SKELETAL and incremental
+                    else bpy.context.evaluated_depsgraph_get()
+                ),
+                graph,
+                shape,
             )
             if not step:
                 count = 3 * shape["count"]
@@ -160,11 +183,25 @@ def main():
                             int(np.sum(data != expected)),
                         )
                     )
+                previous = expected
             else:
                 if not np.isfinite(data).all() or np.array_equal(data, expected):
                     raise ValueError("missing edit")
                 data.tofile(out / f"{step}-{asset}.bin")
                 meshes.append(asset)
+                if SKELETAL:
+                    # Nonzero change of inter-vertex distances rules out
+                    # a rigid placement of an otherwise unchanged mesh.
+                    def radius(frame, count=count):
+                        p = frame[: 8 * count].reshape(-1, 8)[:, :3].astype("f8")
+                        return np.linalg.norm(p - p.mean(axis=0), axis=1)
+
+                    radial_delta = float(
+                        np.max(np.abs(radius(data) - radius(previous)))
+                    )
+                    if radial_delta < 1.0e-6:
+                        raise ValueError(("no measurable deformation", step))
+                    previous = data
         packet = {"camera": camera, "placements": transforms, "meshes": meshes}
         (out / f"{step}.json").write_text(json.dumps(packet, allow_nan=False))
         elapsed = time.perf_counter() - start
@@ -189,6 +226,7 @@ def main():
                             )
                         ),
                         "sha": hashlib.sha256(data).hexdigest(),
+                        **({"radial_delta": radial_delta} if SKELETAL else {}),
                     }
                     if meshes
                     else {}
@@ -197,7 +235,14 @@ def main():
         )
     print(
         "RESULT",
-        json.dumps({"rows": rows, "assets": group, "controls": scene != source_scene}),
+        json.dumps(
+            {
+                "rows": rows,
+                "assets": group,
+                "controls": incremental,
+                "skeletal": SKELETAL,
+            }
+        ),
         flush=True,
     )
 

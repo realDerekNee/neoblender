@@ -126,10 +126,14 @@ def execute(args, key):
             str(policy),
             *cmd,
         ]
-    # Apply the resident take's memory limit to Blender alone. Static
-    # measurements in this Python process must keep their own defaults.
-    spring_take = key == "spring" and args.backend == "cycles" and job.get("take")
-    if spring_take or (
+    spring = key == "spring" and args.backend == "cycles"
+    if spring:
+        # A default queue has no overrides at all, including inherited ones.
+        child_env = dict(os.environ)
+        for name in ("MAX", "GROW_PERCENT"):
+            child_env.pop("CYCLES_CONCURRENT_STATES_" + name, None)
+        job["queue"] = "fixed" if args.states else "default"
+    if (spring and args.states) or (
         key in ("sprite", "shot") and args.backend in ("cycles", "hybrid")
     ):
         if child_env is None:
@@ -154,6 +158,8 @@ def execute(args, key):
         child_env=child_env,
         watch_compiler=True,
         timeout=1000 if key == "sprite" else 540,
+        spring_cycles=spring,
+        pixels_only=bool(job.get("pixels_only")),
     )
     log = (dest / "run.log").read_text(errors="replace")
     if "Traceback (most recent call last)" in log.split("RESULT ", 1)[0]:

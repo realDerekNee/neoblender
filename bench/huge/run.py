@@ -73,7 +73,13 @@ def guarded(
     timeout=390,
     lease=None,
     pass_fds=(),
+    spring_cycles=False,
+    pixels_only=False,
 ):
+    # Default Cycles can briefly retain two sets of acceleration structures.
+    # Reserve over half of the 64 GiB Studio including external compilers.
+    limit = (28 << 30) if spring_cycles else LIMIT
+    all_limit = (30 if spring_cycles else 27) << 30
     prepare = quiet.prepared_pid() if lease is None else nullcontext()
     with turn(quiet.LOCK, borrowed=lease is not None) as first, prepare as candidate:
         while True:
@@ -116,8 +122,8 @@ def guarded(
                                 if n is None and child.poll() is None:
                                     raise RuntimeError("memory probe unavailable")
                                 peak = max(peak, n or 0)
-                                if peak > LIMIT:
-                                    raise MemoryError("24 GiB guard")
+                                if peak > limit:
+                                    raise MemoryError(f"{limit >> 30} GiB guard")
                                 now = time.monotonic()
                                 if now > nxt:
                                     if watch_compiler:
@@ -128,9 +134,9 @@ def guarded(
                                                 f"{now - started:.3f},{n or 0},{external}",
                                                 file=mem,
                                             )
-                                        if combined > 27 * 2**30:
+                                        if combined > all_limit:
                                             raise MemoryError(
-                                                "27 GiB including Metal compiler"
+                                                f"{all_limit >> 30} GiB including Metal compiler"
                                             )
                                     if now - started > timeout or not quiet.owns(lock):
                                         raise RuntimeError(
@@ -145,11 +151,20 @@ def guarded(
                             if child.poll() is None:
                                 quiet.stop_child(child)
                     contention.update(quiet.competing())
-                    if child.returncode or not quiet.owns(lock) or contention:
+                    if (
+                        child.returncode
+                        or not quiet.owns(lock)
+                        or (contention and not pixels_only)
+                    ):
                         raise RuntimeError(
                             f"discard {child.returncode} {contention}, see {folder}/run.log"
                         )
                     return {
+                        **(
+                            {"untimed": True, "background": sorted(contention)}
+                            if pixels_only
+                            else {}
+                        ),
                         "footprint": peak,
                         "compiler_inclusive_upper": combined
                         if watch_compiler

@@ -12,10 +12,19 @@ import shared_film as film
 
 class SharedFilmTests(unittest.TestCase):
     def test_fail_closed(self):
-        for shape in [(0, 1, 1), (1, 1, 9), (1, 1, 0), (8000, 8000, 1)]:
+        for shape in [
+            (0, 1, 1),
+            (1, 1, 26),
+            (2164, 1440, 25),
+            (1, 1, 0),
+            (8000, 8000, 1),
+        ]:
             with self.assertRaises(ValueError):
                 film.size(*shape)
         self.assertEqual(film.stride(1, 1), mmap.PAGESIZE)
+
+    def test_full_take_budget(self):
+        self.assertEqual(film.size(2164, 1080, 25), 25 * film.stride(2164, 1080))
 
     @unittest.skipUnless(sys.platform == "darwin", "POSIX shm on the Metal host")
     def test_mapped_frames_survive_child_exit(self):

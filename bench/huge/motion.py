@@ -16,7 +16,7 @@ from linear_groups import SEEDS as HIGH
 from run import BLENDER, ROOT, guarded
 
 
-def cycles(tag, steps, spp, seed):
+def cycles(tag, steps, spp, seed, *, states=None, clip=False, defer=False):
     sweep = ",".join(f"{spp}:{seed}:1" for _ in steps)
     args = SimpleNamespace(
         tag=tag,
@@ -29,7 +29,10 @@ def cycles(tag, steps, spp, seed):
         aux_passes=False,
         software_bvh=False,
         optimization=None,
-        states=2097152,
+        states=states,
+        skeletal=clip,
+        defer_frame=defer,
+        pixels_only=clip and seed != SEEDS[0],
         take=steps,
     )
     output = ROOT / "r3" / tag / "spring/cycles"
@@ -50,7 +53,33 @@ def check_space():
         raise RuntimeError("insufficient space for the next proof")
 
 
-def reference(prefix):
+def clip_range(seed, index):
+    if not 1 <= index <= 24 or seed not in (*SEEDS, *HALVES, *HIGH):
+        raise ValueError("unrecognized playback frame or exposure")
+    width = 8 if seed in HIGH else 12
+    first = 1 + (index - 1) // width * width
+    return range(first, first + width)
+
+
+def clip_reference(prefix, seeds):
+    """Give each independent exposure a bounded lease. Never time these."""
+    for seed in seeds:
+        if seed not in (*HIGH, *HALVES, *SEEDS[1:]):
+            raise ValueError("unexpected reference seed")
+        spp = 32 if seed in SEEDS else 128 if seed in HALVES else SAMPLES["spring"]
+        i = 1
+        while i <= 24:
+            steps = clip_range(seed, i)
+            tag = prefix + f"r{seed}f{i}"
+            out = ROOT / "r3" / tag / "spring/cycles"
+            if not (out / "result.json").exists():
+                check_space()
+                print(tag, time.ctime(), flush=True)
+                cycles(tag, list(steps), spp, seed, states=None, clip=True)
+            i = steps.stop
+
+
+def reference(prefix, states=None):
     for spp, seeds in [(32, SEEDS[1:]), (128, HALVES), (SAMPLES["spring"], HIGH)]:
         for seed in seeds:
             # Release the lock between long exposures. Result hashes and
@@ -62,10 +91,10 @@ def reference(prefix):
                 if (out / "result.json").exists():
                     continue
                 print(tag, time.ctime(), flush=True)
-                cycles(tag, [j], spp, seed)
+                cycles(tag, [j], spp, seed, states=states)
 
 
-def export(prefix, source, controls=False):
+def export(prefix, source, controls=False, *, clip=False):
     out = ROOT / "takes" / prefix
     out.mkdir(parents=True, exist_ok=False)
     src = (ROOT / "r4" / source / "spring").resolve()
@@ -92,6 +121,8 @@ def export(prefix, source, controls=False):
         str(src),
         str(out.resolve()),
     ]
+    if clip:
+        command.insert(-2, "--skeletal")
     if controls:
         command.insert(-2, "--controls")
     stats = guarded(command, out, watch_compiler=True)
@@ -114,7 +145,7 @@ def replay(prefix, take, spp, seed):
         source=packet["source"],
         keys=["spring"],
         spp=spp,
-        repeat=5,
+        repeat=len(packet["rows"]),
         seed=seed,
         replay=False,
         compositor="project",
@@ -155,6 +186,15 @@ if __name__ == "__main__":
         "action", choices=["pilot", "timed", "reference", "export", "native"]
     )
     p.add_argument("--controls", action="store_true")
+    p.add_argument(
+        "--skeletal", action="store_true", help="24 consecutive poses and a warmup"
+    )
+    p.add_argument(
+        "--states",
+        type=int,
+        choices=[1048576, 2097152, 4194304],
+        help="explicit queue for diagnostic comparisons only",
+    )
     p.add_argument("--take")
     p.add_argument("--source", default="mesh12")
     p.add_argument("--spp", type=int, default=12)
@@ -171,10 +211,18 @@ if __name__ == "__main__":
             p.error("provide an exported take")
         replay(args.prefix, args.take, args.spp, args.seed)
     elif args.action == "export":
-        export(args.prefix, args.source, args.controls)
+        export(args.prefix, args.source, args.controls, clip=args.skeletal)
     elif args.action == "reference":
-        reference(args.prefix)
+        if args.skeletal:
+            clip_reference(args.prefix, (*SEEDS[1:], *HALVES, *HIGH))
+        else:
+            reference(args.prefix, states=args.states)
     else:
         cycles(
-            args.prefix, list(range(5)), 1 if args.action == "pilot" else 32, SEEDS[0]
+            args.prefix,
+            list(range(25 if args.skeletal else 5)),
+            1 if args.action == "pilot" else 32,
+            SEEDS[0],
+            states=args.states,
+            clip=args.skeletal,
         )

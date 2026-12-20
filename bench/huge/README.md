@@ -1151,3 +1151,41 @@ set, including controls, index files and every geometry and texture
 stream. A material count or a matching project digest alone is insufficient.
 The two-level kernel has its own direct lighting and medium integrator.
 Run its scene checks in addition to the standard audit probes.
+
+### Consecutive Spring poses
+
+The skeletal benchmark authors keys in memory at 24 fps. Frame 5 is a
+warmup. Frames 6 through 29 use the source `RIG-autumn` control chain,
+`scarf_rig`, vertex weights and modifiers. The camera and the Autumn
+collection move as well. Hair follows the rigid placement. This is a
+fixed-topology test without a particle simulation or topology changes.
+
+Run from the repository root with the same Python and background Blender
+as the other huge benchmarks. Use fresh alphanumeric tags. First capture
+the original project into the tag used for `--source`. Then run:
+
+```sh
+python bench/huge/motion.py full13 export --source mesh13 --skeletal
+python bench/huge/motion.py take13 export --source mesh13 --skeletal --controls
+python bench/huge/motion.py playback13 timed --skeletal
+python bench/huge/motion.py playback13 reference --skeletal
+python bench/huge/motion.py native13 native --take take13 --spp 12
+for seed in 69061 91387 233 9941; do
+  case "$seed" in 233|9941) samples=128 ;; *) samples=12 ;; esac
+  python bench/huge/motion.py "native13r$seed" native --take take13 --spp "$samples" --seed "$seed"
+done
+python bench/huge/motion_score.py native13 playback13 take13 full13 12 motion13.json
+```
+
+The score requires a continuous Cycles run without queue overrides and
+with persistent data. Only diagnostic runs should specify `--states`.
+The child clears inherited Cycles queue limits. Work that collects only
+reference pixels holds the same lease and records any overlapping
+processes. The scorer rejects its timings. Reference batches retain their
+exact frame, seed, input digest and transport. Each scored pose has three
+timed-tier images per engine, two independent 128-sample controls per
+engine and four independent 384-sample Cycles references. Every mesh
+packet must match a second export from the full graph. The estimator
+checks the original linear, display and three-seed noise gates per frame.
+The extra scarf window uses the previous fixed coordinates. No renderer
+sees a reference film or a preceding frame's radiance.

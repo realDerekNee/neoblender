@@ -42,7 +42,36 @@ class QueueTests(unittest.TestCase):
             patch.object(official, "guarded", side_effect=child),
             self.assertRaisesRegex(InterruptedError, "captured"),
         ):
-            motion.cycles("qguard", [0, 1, 2, 3, 4], 32, 17431)
+            motion.cycles("qguard", [0, 1, 2, 3, 4], 32, 17431, states=2097152)
+
+    def test_default_has_no_inherited_state_overrides(self):
+        src = self.root / "input.blend"
+        src.write_bytes(b"fixture")
+        fields = {
+            "CYCLES_CONCURRENT_STATES_MAX": "2097152",
+            "CYCLES_CONCURRENT_STATES_GROW_PERCENT": "0",
+        }
+
+        def child(cmd, *_args, child_env, **kwargs):
+            job = json.loads(cmd[-1])
+            self.assertEqual(job["queue"], "default")
+            self.assertNotIn("max_states", job)
+            self.assertNotIn("growth_percent", job)
+            self.assertTrue(kwargs["spring_cycles"])
+            for k, v in fields.items():
+                self.assertEqual(os.environ[k], v)
+                self.assertNotIn(k, child_env)
+            raise InterruptedError("captured")
+
+        with (
+            patch.dict(os.environ, fields),
+            patch.object(official, "ROOT", self.root),
+            patch.object(official, "asset", return_value=src),
+            patch.object(official, "scripts_allowed", return_value=False),
+            patch.object(official, "guarded", side_effect=child),
+            self.assertRaisesRegex(InterruptedError, "captured"),
+        ):
+            motion.cycles("default", [0, 1], 32, 17431)
 
     def test_queue_parameters_are_checked_as_a_pair(self):
         from motion_score import queue_limits

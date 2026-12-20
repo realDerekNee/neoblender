@@ -21,21 +21,42 @@ from split_gate import assess
 def verify_take(take, baseline):
     reference = read(baseline)
     packet = read(take)
+    skeletal = packet.get("skeletal", False)
+    frames = list(range(5, 30)) if skeletal else [5, 6, 7, 8, 8]
     if (
-        reference["controls"]
+        skeletal != reference.get("skeletal", False)
+        or reference["controls"]
         or not packet["controls"]
-        or [r["frame"] for r in packet["rows"]] != [5, 6, 7, 8, 8]
+        or [r["frame"] for r in packet["rows"]] != frames
     ):
         raise ValueError("need evaluated controls and a full graph comparison")
     proof = {}
     for i, (first, second) in enumerate(
         zip(reference["rows"], packet["rows"], strict=True)
     ):
-        if first["pose"] != second["pose"] or first["meshes"] != second["meshes"]:
+        if (
+            first["frame"] != second["frame"]
+            or first["pose"] != second["pose"]
+            or first["meshes"] != second["meshes"]
+        ):
             raise ValueError(("pose or geometry changed", i))
+        if (
+            skeletal
+            and i
+            and (
+                len(first["pose"].get("deform", {})) != 3
+                or first["pose"]["deform"] == reference["rows"][i - 1]["pose"]["deform"]
+                or first["moved"] != 18
+                or len(first["meshes"]) != 1
+                or first["changed"] <= 0
+                or first.get("radial_delta", 0) <= 1.0e-6
+                or first["radial_delta"] != second["radial_delta"]
+            )
+        ):
+            raise ValueError(("missing skeletal deformation", i))
         for key in ("camera", "character"):
             if i and (first["pose"][key] == reference["rows"][i - 1]["pose"][key]) != (
-                i == 4
+                not skeletal and i == 4
             ):
                 raise ValueError(("wrong keyframe", i, key))
         for f in [f"{i}.json"] + [f"{i}-{s}.bin" for s in first["meshes"]]:
@@ -43,6 +64,22 @@ def verify_take(take, baseline):
             if data != (baseline / f).read_bytes():
                 raise ValueError(("inconsistent export", f))
             proof[f] = hashlib.sha256(data).hexdigest()
+            if (
+                skeletal
+                and f.endswith(".bin")
+                and not (
+                    proof[f] == first["sha"] == second["sha"]
+                    and first["changed"] == second["changed"]
+                )
+            ):
+                raise ValueError(("unverified geometry", f))
+    if skeletal:
+        if (
+            reference["rows"][0]["meshes"]
+            or len({r["sha"] for r in packet["rows"][1:]}) != 24
+        ):
+            raise ValueError("reused mesh")
+        return proof
     if (
         reference["rows"][-1].get("changed", 0) <= 0
         or reference["rows"][-1].get("changed") != packet["rows"][-1].get("changed")
@@ -55,9 +92,15 @@ def verify_take(take, baseline):
 
 def checked(path):
     row = read(path)
+    job = row.get("job", {})
+    spring = (
+        job.get("scene") == "spring"
+        and job.get("backend") == "cycles"
+        and "queue" in job
+    )
     if (
-        not 0 < row["footprint"] <= LIMIT
-        or not 0 < row["compiler_inclusive_upper"] <= 27 << 30
+        not 0 < row["footprint"] <= ((28 << 30) if spring else LIMIT)
+        or not 0 < row["compiler_inclusive_upper"] <= (30 if spring else 27) << 30
     ):
         raise ValueError("memory limit")
     records = [
@@ -115,12 +158,22 @@ def run(native, cycles, take, full, spp):
         or capture_log["assets"] != baseline_log["assets"]
         or current["lock"] != capture_log["lock"]
         or current["lock"] != snapshot["lock"]
+        or current.get("untimed")
         or cfg["use_denoising"]
         or cfg["use_adaptive_sampling"]
         or cfg["res"] != [graph["width"], graph["height"]]
     ):
         raise ValueError("unmatched source or transport")
-    if current["job"]["take"] != [0, 1, 2, 3, 4] or len(current["rows"]) != 5:
+    skeletal = capture_log.get("skeletal", False)
+    total = len(steps)
+    if skeletal and (
+        not current["job"].get("skeletal")
+        or not current.get("persistent")
+        or current["job"].get("queue") != "default"
+        or out["cycles_queue"] is not None
+    ):
+        raise ValueError("clip must use the unrestricted persistent Cycles session")
+    if current["job"]["take"] != list(range(total)) or len(current["rows"]) != total:
         raise ValueError("a continuous Cycles session is required")
     for key in ["camera", "character"]:
         if any(
@@ -132,14 +185,20 @@ def run(native, cycles, take, full, spp):
     shape = (h, w, 3)
 
     def control(i, seed, budget):
+        first = i
+        if skeletal:
+            from motion import clip_range
+
+            first = clip_range(seed, i).start
         folder = (
             cbase
             if seed == SEEDS[0]
-            else ROOT / "r3" / (cycles + f"r{seed}f{i}") / "spring/cycles"
+            else ROOT / "r3" / (cycles + f"r{seed}f{first}") / "spring/cycles"
         )
         c = checked(folder)
         if (
             c["lock"] != current["lock"]
+            or c["job"].get("skeletal", False) != skeletal
             or queue_limits(c["job"]) != out["cycles_queue"]
             or c["transport"] != cfg
             or c["job"]["sha256"] != PINNED["spring"]
@@ -187,7 +246,7 @@ def run(native, cycles, take, full, spp):
             == len(a["handoff_ms"])
             == len(b["rows"])
             == len(a["frame_updates"])
-            == 5
+            == total
             and np.array_equal(
                 np.array(a["effective_controls"], "f4"),
                 np.array(graph["camera"][6:9], "f4"),
@@ -211,7 +270,7 @@ def run(native, cycles, take, full, spp):
         "metal": a["metal"],
         "initial_as_ms": a["bvh_ms"],
     }
-    for i in range(1, 5):
+    for i in range(1, total):
         j = steps[i]
 
         def capture(seed, i=i):
@@ -243,8 +302,23 @@ def run(native, cycles, take, full, spp):
             return float(100 * np.sqrt(np.sum((linear(pair) - ref) ** 2) / signal))
 
         rows = []
+        scarf = []
+        roi = np.s_[664:756, 1420:1572]
         for seed in SEEDS:
             n, c = capture(seed)
+            scarf.append(
+                {
+                    "seed": seed,
+                    **{
+                        key: 100
+                        * float(
+                            np.linalg.norm(linear(pair)[roi] - ref[roi])
+                            / np.linalg.norm(ref[roi])
+                        )
+                        for key, pair in (("neo", n), ("cycles", c))
+                    },
+                }
+            )
             baseline = scores("spring", display(c), common)
             test = display(n)
             rows.append(
@@ -284,6 +358,7 @@ def run(native, cycles, take, full, spp):
             "high": proofs,
             "reference_spp": SAMPLES["spring"] * len(HIGH),
             "noise": rows,
+            "scarf": scarf,
             "gate": gate,
             "pass_5x": bool(gate["full_and_display"] and speed >= 5),
         }

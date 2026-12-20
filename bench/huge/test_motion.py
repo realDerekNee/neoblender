@@ -1,5 +1,6 @@
 """The control-only exporter must reproduce the full dependency graph."""
 
+import hashlib
 import json
 import tempfile
 import unittest
@@ -32,6 +33,54 @@ class TakeTests(unittest.TestCase):
             (folder / "result.json").write_text(
                 json.dumps({"controls": folder == self.fast, "rows": rows})
             )
+
+    def test_skeletal_playback_rejects_rigid_or_reused_updates(self):
+        for folder in (self.fast, self.full):
+            rows = []
+            for step in range(25):
+                deformation = {k: step for k in "abc"}
+                row = {
+                    "frame": 5 + step,
+                    "pose": {"camera": step, "character": step, "deform": deformation},
+                    "moved": 18 if step else 0,
+                    "meshes": [1] if step else [],
+                }
+                if step:
+                    data = bytes([step])
+                    (folder / f"{step}-1.bin").write_bytes(data)
+                    row.update(
+                        sha=hashlib.sha256(data).hexdigest(),
+                        changed=8,
+                        radial_delta=0.1,
+                    )
+                rows.append(row)
+                (folder / f"{step}.json").write_text(json.dumps(row))
+            (folder / "result.json").write_text(
+                json.dumps(
+                    {"rows": rows, "skeletal": True, "controls": folder == self.fast}
+                )
+            )
+        self.assertEqual(len(verify_take(self.fast, self.full)), 49)
+        for folder in (self.fast, self.full):
+            (folder / "15-1.bin").write_bytes(bytes([14]))
+        with self.assertRaisesRegex(ValueError, "unverified geometry"):
+            verify_take(self.fast, self.full)
+        for folder in (self.fast, self.full):
+            (folder / "15-1.bin").write_bytes(bytes([15]))
+            path = folder / "result.json"
+            packet = json.loads(path.read_text())
+            packet["rows"][12]["radial_delta"] = 0
+            path.write_text(json.dumps(packet))
+        with self.assertRaisesRegex(ValueError, "missing skeletal"):
+            verify_take(self.fast, self.full)
+
+    def test_each_independent_reference_matches_exactly_one_shard(self):
+        from motion import HALVES, HIGH, SEEDS, clip_range
+
+        for seed in (*SEEDS[1:], *HALVES, *HIGH):
+            shards = {clip_range(seed, i) for i in range(1, 25)}
+            for i in range(1, 25):
+                self.assertEqual([s for s in shards if i in s], [clip_range(seed, i)])
 
     def test_pose_packet_and_mesh_must_match(self):
         self.assertEqual(len(verify_take(self.fast, self.full)), 6)

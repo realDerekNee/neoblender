@@ -17,7 +17,7 @@ def stride(width, height):
 
 def size(width, height, count):
     total = stride(width, height) * count
-    if not 1 <= count <= 8 or total > 1 << 30:
+    if not 1 <= count <= 25 or total > 3 << 30 or stride(width, height) > 1 << 30:
         raise ValueError("shared film exceeds budget")
     return total
 

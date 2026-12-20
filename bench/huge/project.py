@@ -281,7 +281,7 @@ def render():
     r.resolution_percentage = 100
     # 5.3 can crash when freeing a persistent Metal session after the fog
     # layers of Sprite Fright. Both jobs release this session at frame end.
-    r.use_persistent_data = job["scene"] != "sprite"
+    r.use_persistent_data = job["scene"] != "sprite" and job.get("persistent", True)
     r.threads_mode = "FIXED"
     r.threads = 6
     r.dither_intensity = 0
@@ -361,7 +361,10 @@ def render():
     take = job.get("take")
     if take is not None:
         sys.path.insert(0, str(root / "bench/huge"))
-        from spring_take import STEPS, advance, rig, state
+        if job.get("skeletal"):
+            from spring_clip import STEPS, advance, rig, state
+        else:
+            from spring_take import STEPS, advance, rig, state
 
         if job["scene"] != "spring" or r.use_motion_blur:
             raise ValueError("requires the Spring shot without shutter integration")
@@ -371,10 +374,14 @@ def render():
     for spec in job["sweep"].split(","):
         spp, seed, count = map(int, spec.split(":"))
         times = []
-        c.samples = spp
-        c.seed = seed
-        sc.update_tag()
-        bpy.context.view_layer.update()
+        if not (job.get("skeletal") or job.get("keep_settings")) or (
+            c.samples,
+            c.seed,
+        ) != (spp, seed):
+            c.samples = spp
+            c.seed = seed
+            sc.update_tag()
+            bpy.context.view_layer.update()
         for _ in range(count):
             t = time.perf_counter()
             if not rows and not times:
@@ -383,9 +390,14 @@ def render():
                 step = take[len(rows)]
                 if count != 1 or not 0 <= step < len(STEPS):
                     raise ValueError("invalid step")
-                if step == len(STEPS) - 1 and not rows:
+                if not job.get("skeletal") and step == len(STEPS) - 1 and not rows:
                     advance(sc, scarf, step - 1)
-                advance(sc, scarf, step)
+                if job.get("defer_frame") and (
+                    job.get("skeletal") or step < len(STEPS) - 1
+                ):
+                    sc.frame_current = STEPS[step]
+                else:
+                    advance(sc, scarf, step)
                 frame_ms = (time.perf_counter() - t) * 1000
             if bpy.ops.render.render() != {"FINISHED"}:
                 raise ValueError("incomplete")
@@ -445,6 +457,7 @@ def render():
         json.dumps(
             {
                 "transport": settings,
+                "persistent": r.use_persistent_data,
                 "configured": configured,
                 "project_device": project_device,
                 "project": describe(),

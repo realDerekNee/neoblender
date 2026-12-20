@@ -406,7 +406,8 @@ pub fn precompile(dir: &Path, spp: u32) -> Result<Value> {
 
 pub fn render(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result<Value> {
     if !(1..=4096).contains(&spp)
-        || !(1..=8).contains(&runs)
+        || !(1..=25).contains(&runs)
+        || (runs > 8 && std::env::var_os("NB_FILM_FD").is_none())
         || tag.is_empty()
         || !tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
     {
