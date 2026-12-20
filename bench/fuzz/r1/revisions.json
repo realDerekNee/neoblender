@@ -1,0 +1,27 @@
+{
+ "before": {
+  "commit": "90dd5dd1cb329dc25ccb1713502bbf6e622c8960",
+  "binary": "a933722eb7f0541f13f729c388f5b9c21b299457c40986500ccc90a3cafb48ac",
+  "env": {
+   "NB_PHYSICS_REFERENCE": "1",
+   "NB_RENDER_CORE": "1",
+   "NB_WAVEFRONT": "1"
+  },
+  "device": "metal"
+ },
+ "split": {
+  "commit": "5c33995a34c1d112e906ef76dd06d3f90b1ed4ed",
+  "binary": "6dafe9b2e46a5aa815799f703da8e4e3b544c79600b4a45164aadbfcf75c83e2",
+  "env": {
+   "NB_PHYSICS_REFERENCE": "1",
+   "NB_RENDER_CORE": "1",
+   "NB_WAVEFRONT": "1"
+  },
+  "device": "metal"
+ },
+ "cycles": "5.2.3 LTS Release Candidate",
+ "seeds": [
+  233,
+  9941
+ ]
+}

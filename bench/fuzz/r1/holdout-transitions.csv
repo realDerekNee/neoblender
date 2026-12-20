@@ -1,0 +1,15 @@
+before,after,n
+black,black,2
+energy,energy,2
+energy,pass,48
+energy,spatial,3
+energy,spatial-low-SNR,2
+pass,pass,99
+pass,spatial-low-SNR,1
+spatial,pass,3
+spatial,spatial,1
+spatial-low-SNR,pass,3
+spatial-low-SNR,spatial-low-SNR,8
+unsupported,energy,1
+unsupported,pass,16
+unsupported,spatial-low-SNR,3
