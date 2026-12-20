@@ -1049,37 +1049,38 @@ inline float2 residual_energy(device const float *tab, thread const Lobe &l, flo
 // See pathtracer.rs. The specular substrate shares min(Ti, To) through
 // its coat. Diffuse exit normalization integrates the joint transmission.
 inline float exit_layer(thread const Closure &c, uint kind, float3 wo) {
-    if (kind == K_COAT) return 1.f;
+    // push_lobe omits zero weights and preserves the order in build_closure.
+    // Coat is first when present. Only diffuse sees a specular cover, and
+    // that cover is immediately before the final diffuse lobe.
+    if (kind == K_COAT || c.n < 2u) return 1.f;
+    bool coated = c.lobes[0].kind == K_COAT;
+    bool spec = kind == K_DIFFUSE && c.lobes[c.n - 2u].kind == K_SPEC;
+    if (!coated && !spec) return 1.f;
     float exit = 1.f, coat_w = 0.f, coat_alpha = 0.f, spec_alpha = 0.f, spec_eta = 1.f;
-    bool spec = false;
     float returned_mean = 0.f;
-    for (uint i = 0; i < c.n; ++i) {
-        uint slot = i;
-        Lobe cover = c.lobes[slot];
-        if (cover.sw <= 0.f) continue;
-        if (cover.kind == K_COAT) {
-            coat_w = cover.weight.x;
-            coat_alpha = cover.alpha;
-            exit -= coat_w * layer_reflection(c.tab, coat_alpha, abs(dot(wo, cover.n)), cover.eta);
-            if (kind == K_SPEC) {
-                float entry = 1.f - cover.sw;
-                return entry > 0.f ? min(exit, entry) / entry : 0.f;
-            }
-        } else if (cover.kind == K_SPEC && kind == K_DIFFUSE) {
-            spec = true;
-            spec_alpha = cover.alpha;
-            spec_eta = cover.eta;
-            float mu = abs(dot(wo, cover.n));
-            float escaped = layer_reflection(c.tab, spec_alpha, mu, spec_eta);
-            if (coat_w > 0.f) {
-                float2 blocked = coat_loss(c.tab, spec_alpha, mu, spec_eta, coat_alpha);
-                if (exit > 0.f) escaped = max(0.f, escaped - coat_w * blocked.x / exit);
-                returned_mean = coat_w * blocked.y;
-            }
-            exit *= 1.f - escaped;
+    if (coated) {
+        thread const Lobe &cover = c.lobes[0];
+        coat_w = cover.weight.x;
+        coat_alpha = cover.alpha;
+        exit -= coat_w * layer_reflection(c.tab, coat_alpha, abs(dot(wo, cover.n)), cover.eta);
+        if (kind == K_SPEC) {
+            float entry = 1.f - cover.sw;
+            return entry > 0.f ? min(exit, entry) / entry : 0.f;
         }
     }
-    if (coat_w == 0.f && !spec) return 1.f;
+    if (spec) {
+        thread const Lobe &cover = c.lobes[c.n - 2u];
+        spec_alpha = cover.alpha;
+        spec_eta = cover.eta;
+        float mu = abs(dot(wo, cover.n));
+        float escaped = layer_reflection(c.tab, spec_alpha, mu, spec_eta);
+        if (coat_w > 0.f) {
+            float2 blocked = coat_loss(c.tab, spec_alpha, mu, spec_eta, coat_alpha);
+            if (exit > 0.f) escaped = max(0.f, escaped - coat_w * blocked.x / exit);
+            returned_mean = coat_w * blocked.y;
+        }
+        exit *= 1.f - escaped;
+    }
     // A missing or modified layer keeps the original per-hit integral.
     // Specular transmission must use the same coat as the prepass.
     float2 sums = c.layer_sums;
@@ -1139,6 +1140,7 @@ inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, fl
 
 inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo) {
     bool geo_trans = dot(c.ng, wo) < 0.0f;
+    if (!FC_HAS_TRANSMISSION && geo_trans) return float4(0.f);
     float3 f = float3(0);
     float pdf = 0.0f;
 #if NB_RECIPROCAL
