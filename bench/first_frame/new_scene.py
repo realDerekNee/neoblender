@@ -1,0 +1,145 @@
+"""First request on idle Blender hosts, with no .blend or renderer state loaded.
+
+Run under the shared queue. One invocation measures one first open. Inputs
+and the Metal process are created after the clock starts. Worker preparation
+is reported separately. The scratch directory cannot contain a generation.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import tempfile
+import time
+
+from pool import Hosts, Job
+from resident import driver, request
+
+
+def stage(hosts, keys, src):
+    # Stop inside each fresh host immediately after open_mainfile. In particular
+    # the world worker cannot start rendering while the other hosts are loading.
+    for key in keys:
+        proc = hosts.processes[key]
+        proc.stdin.write(json.dumps(dict(open_only=True, src=str(src))) + "\n")
+        proc.stdin.flush()
+    for key in keys:
+        for line in hosts.processes[key].stdout:
+            if line.strip() == "NB_ARMED":
+                break
+        else:
+            raise RuntimeError("could not prepare idle host for first render")
+
+
+def read_open(log, start, barrier=False, request_ns=None):
+    records = [json.loads(x[8:]) for x in log.read_text().splitlines() if x.startswith("NB_OPEN ")]
+    if len(records) != 1:
+        raise ValueError("need exactly one open in each host")
+    m = records[0]
+    earliest = request_ns if barrier else start
+    if (m["sequence"] != 1 or m["start"] != start or bool(m.get("staged")) != barrier
+            or not earliest <= m["opening"] <= m["opened"] or (barrier and m["opened"] > start)):
+        raise ValueError("host reused or file outside the requested timing interval")
+    return m
+
+
+def digest(folder):
+    # Validation runs after both images have been written.
+    result = {}
+    for pattern in ("*.bin", "world.hdr", "tiles*.tga", "mip*.tga", "*.png"):
+        for path in sorted(folder.glob(pattern)):
+            h = hashlib.sha256()
+            with path.open("rb") as f:
+                for buf in iter(lambda: f.read(1 << 20), b""):
+                    h.update(buf)
+            result[path.name] = h.hexdigest()
+    return result
+
+
+def measure(args):
+    cycles = args.engine == "cycles"
+    if not cycles and (not args.still_only or not args.pipeline_pack or args.shader_cache):
+        raise ValueError("supply a read-only pipeline pack and --still-only")
+    if cycles and (args.shader_cache or args.pipeline_pack or args.still_only):
+        raise ValueError("Cycles uses its own renderer")
+    driver.setup(args)
+    dest = args.dest.resolve()
+    dest.mkdir(parents=True, exist_ok=False)
+    tag = "cycles" if cycles else "first"
+    with tempfile.TemporaryDirectory(dir=dest) as tmp, Hosts() as hosts:
+        begin = time.time_ns()
+        workers = 2 if cycles else args.chart_workers
+        keys, launched = hosts.prepare(args.scene, 4 if workers == 3 else 5, cycles=cycles, workers=workers)
+        ready = time.time_ns()
+        assert launched
+        start = request_ns = time.time_ns()
+        src, folder, job = request(Path(tmp), dict(name=args.scene, height=360, seed=42, tag=tag,
+                                   spp=4 if cycles else args.spp, early_materials=not cycles))
+        folder.mkdir()
+        job.update(blender_pool=True, engine=args.engine, host_start=False, cache_hit=False,
+                   scene_resident=False, still_only=args.still_only, pipeline_pack=not cycles,
+                   archive=False, short_pacing=args.short_pacing, shared_upload=args.shared_upload)
+        job["bulk_mesh"] = args.bulk_mesh and not cycles
+        job["render_graph_only"] = args.render_graph_only and not cycles
+        job["barrier"] = args.barrier
+        if not cycles:
+            job["chart_workers"] = workers
+        if args.barrier:
+            stage(hosts, keys, src)
+            start = time.time_ns()
+        logs = []
+        if cycles:
+            log = folder / "cycles.log"
+            with Job(hosts.processes[keys[0]], src, start, job, False) as host, log.open("w") as f:
+                for line in host.stdout:
+                    f.write(line)
+            result, _ = driver.inspect_log(log, host.returncode)
+            logs.append(log)
+            if not result["device"] or not result["denoise"] or result["seeds"] != [42]:
+                raise ValueError("unexpected Cycles path")
+        else:
+            captured, result = hosts.capture(src, folder, job, start, args.mip)
+            if (job["host_start"] or result["first_stages"].get("bundle_hit") != 1
+                    or result["first_stages"].get("bundle_miss") or result["device"] != "metal"):
+                raise ValueError("expected a first render with a shipped binary")
+            logs = [folder / "capture.log"] + [folder / f"first-charts{i}.log" for i in range(job["chart_workers"])]
+            driver.record(folder / "first-capture.json", captured, job)
+        opened = [read_open(p, start, args.barrier, request_ns) for p in logs]
+        if len({x["pid"] for x in opened}) != len(keys):
+            raise ValueError("missing host")
+        stamp = opened[0]
+        if args.barrier:
+            result["first_command_ms"] = result["file_to_png_ms"]
+            result["file_to_png_ms"] += (start-request_ns)/1e6
+            if result.get("refinement"):
+                result["refinement"]["file_to_full_ms"] += (start-request_ns)/1e6
+        result["request_ns"] = request_ns
+        result.update(hosts=opened, prepared_ns=ready, startup_ms=(ready-begin)/1e6,
+                      file_open_ms=(stamp["opened"]-stamp["opening"])/1e6,
+                      after_open_ms=result["file_to_png_ms"]-(stamp["opened"]-request_ns)/1e6,
+                      sha256=digest(folder))
+        driver.record(folder / (tag+".json"), result, job)
+        for file in folder.iterdir():
+            if file.suffix in (".log", ".png", ".json"):
+                shutil.copyfile(file, dest/file.name)
+        print("MEASURED", args.scene, args.engine, *(round(result[k], 2) for k in
+              ("startup_ms", "file_open_ms", "after_open_ms", "file_to_png_ms")), flush=True)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("scene", choices=("classroom", "monster"))
+    p.add_argument("engine", choices=("neo", "cycles"))
+    p.add_argument("dest", type=Path)
+    p.add_argument("--spp", type=int, default=9)
+    p.add_argument("--mip", type=int, choices=driver.MIP_SIZES, default=192)
+    p.add_argument("--chart-workers", type=int, choices=(1, 2, 3), default=2)
+    p.add_argument("--bulk-mesh", action="store_true")
+    p.add_argument("--render-graph-only", action="store_true")
+    p.add_argument("--barrier", action="store_true", help="pause all hosts after file open until first render")
+    driver.shader_options(p)
+    measure(p.parse_args())
+
+
+if __name__ == "__main__":
+    main()

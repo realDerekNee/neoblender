@@ -40,6 +40,30 @@ def manifest(materials, page):
 MAX_EARLY_PAGES = 8
 
 
+def portals_without_viewport(meshes):
+    """Only unanimated, unparented sky cards can use their local basis directly."""
+    import bpy
+    import portal
+    materials = {m.as_pointer() for m in bpy.data.materials if portal.emission_of(m)}
+    if not materials:
+        return None, False
+    cards = [o for o in meshes if any(s.material and s.material.as_pointer() in materials
+                                      for s in o.material_slots)]
+    if all(not (o.parent or o.constraints or o.animation_data or o.rigid_body or o.modifiers
+                or o.data.shape_keys or o.data.animation_data) for o in cards):
+        return portal.find(cards, static_basis=True), True
+    bpy.context.view_layer.update()
+    return portal.find(cards), False
+
+
+def stage_empty():
+    # Background operators can otherwise evaluate the user's entire viewport
+    # graph in addition to the requested render graph, even for unlit bakes.
+    import bpy
+    if bpy.context.window is not None:
+        bpy.context.window.scene = bpy.data.scenes.new("NB staging")
+
+
 def source_objects(scene):
     for item in scene.objects:
         if item.hide_render:
@@ -177,11 +201,18 @@ def worker():
     if slot == count - 1:
         begin = time.perf_counter()
         meshes = [obj for obj in sc.objects if obj.type == "MESH"]
-        if any(portal.emission_of(m) is not None for m in bpy.data.materials):
-            bpy.context.view_layer.update()
-        portal.apply(sc, portal.find(meshes), meshes)
+        if job.get("render_graph_only"):
+            cards, _ = portals_without_viewport(meshes)
+            stage_empty()
+        else:
+            if any(portal.emission_of(m) is not None for m in bpy.data.materials):
+                bpy.context.view_layer.update()
+            cards = portal.find(meshes)
+        portal.apply(sc, cards, meshes)
         environment = world(sc.world)
         world_worker_ms = 1000 * (time.perf_counter() - begin)
+    elif job.get("render_graph_only"):
+        stage_empty()
     by_name = {m.name_full: m for m in bpy.data.materials}
     if len(by_name) != len(bpy.data.materials):
         raise ValueError("ambiguous linked material")
@@ -190,12 +221,13 @@ def worker():
     first = None
     tiles = 0
     low = job.get("mip_size", 0)
+    timings = []
     predicted = {}
     attempted = reused = 0
 
     def stats():
         return dict(tiles=tiles, tile_render_ms=render_ms, material_ms=bake_ms,
-                    early_pages=attempted, reused_pages=reused,
+                    early_pages=attempted, reused_pages=reused, page_times=timings,
                     environment=environment, world_worker_ms=world_worker_ms,
                     first_chart_ms=first, charts_done_ms=(time.time_ns()-start)/1e6)
 
@@ -216,7 +248,10 @@ def worker():
                      prefix=prefix) != 4:
             raise ValueError("incompatible chart layout")
         render_ms += mats.render_ms
-        bake_ms += (time.perf_counter() - before) * 1000
+        duration = (time.perf_counter() - before) * 1000
+        bake_ms += duration
+        timings.append(dict(page=data["page"], prefix=prefix, worker=slot, duration_ms=duration,
+                            finished_ms=(time.time_ns()-start)/1e6))
 
     i = 0
     for line in sys.stdin:
@@ -229,6 +264,7 @@ def worker():
                 publish_prediction(out, hint, None)
             predicted.clear()
             print("MIP " + json.dumps(stats()), flush=True)
+            timings.clear()
             low = i = tiles = 0
             attempted = reused = 0
             first = None

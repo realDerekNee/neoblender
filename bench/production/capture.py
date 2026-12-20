@@ -257,7 +257,63 @@ def emit(f, mat, arr, matrix, pane=False, overlay_key=None, *, deferred=0, cast_
         measured("write_ms", arr.astype("<f4", copy=False).tofile, f)
 
 
+def corner_color(attributes, mat, mesh, corners, selected, rand):
+    variant = None
+    if attributes is not None and mat and mesh.color_attributes:
+        overlay = measured("translate_ms", materials.corner_overlay, mat)
+        if overlay:
+            name, amount, socket, cuts, gamma = overlay
+            color_layer = mesh.color_attributes.get(name)
+            if color_layer and color_layer.domain in ("POINT", "CORNER"):
+                rgb = data(color_layer.data, "color", 4)[:, :3]
+                if color_layer.domain == "POINT":
+                    rgb = rgb[corners]
+                if np.max(np.ptp(rgb, axis=1)) < 1.0e-5:
+                    variant = measured("translate_ms", materials.overlay_variant, mat, socket, cuts, rand)
+                    # Overlay(x,g)-x = (2g-1) * min(x,1-x), linear in g.
+                    g = rgb[selected, 0]
+                    if gamma != 1.0:
+                        # Interpolate gamma-corrected corner values. Exact
+                        # for constant colors, approximate on gradients.
+                        g = np.power(np.maximum(g, 0), gamma)
+                        materials.audit[variant]["corner_gamma"] = gamma
+                    shift = (2 * g - 1) * amount
+                    shift.astype("<f4", copy=False).tofile(attributes)
+                    result["corner_overlay"] = True
+    return variant
+
+
+def indexed_geometry(f, o, matrix, mesh, batch, attributes, rand):
+    record = batch.get(mesh)
+    if record is None:
+        return
+    xyz, corners, _, _, parts = record
+    matrix = np.array(matrix, np.float32)
+    rot = matrix[:3, :3]
+    det = np.linalg.det(rot)
+    if abs(det) < 1.e-18:
+        notes.append([o.name, "singular transform"])
+        return
+    inv = np.linalg.inv(rot)
+    pane = (not o.visible_shadow and not o.visible_diffuse and not o.visible_transmission
+            and o.visible_camera and o.visible_glossy)
+    for slot, loops in parts:
+        mat = o.material_slots[slot].material if slot < len(o.material_slots) else None
+        plane = gradient_coords(mat, xyz) if len(mesh.loop_triangles) <= 16 else None
+        tex = None
+        if plane is not None:
+            materials.planes[mat.name_full] = plane
+            lo, hi = plane
+            tex = (xyz[corners, :2] - lo[:2]) / (hi - lo)[:2]
+        ordered = loops[:, ::-1] if det < 0 else loops
+        variant = corner_color(attributes, mat, mesh, corners, ordered, rand)
+        emit(f, mat, None, matrix, pane, variant, deferred=len(loops), cast_shadow=o.visible_shadow)
+        batch.submit(record, loops, matrix, inv, det < 0, tex)
+
+
 def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
+    if shared is not None and "batch" in shared:
+        return indexed_geometry(f, o, m, mesh, shared["batch"], attributes, rand)
     t = time.perf_counter()
     mesh.calc_loop_triangles()
     profile["triangulate_ms"] += (time.perf_counter() - t) * 1000
@@ -321,28 +377,7 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
             and o.visible_camera
             and o.visible_glossy
         )
-        variant = None
-        if attributes is not None and mat and mesh.color_attributes:
-            overlay = measured("translate_ms", materials.corner_overlay, mat)
-            if overlay:
-                name, amount, socket, cuts, gamma = overlay
-                color_layer = mesh.color_attributes.get(name)
-                if color_layer and color_layer.domain in ("POINT", "CORNER"):
-                    rgb = data(color_layer.data, "color", 4)[:, :3]
-                    if color_layer.domain == "POINT":
-                        rgb = rgb[corners]
-                    if np.max(np.ptp(rgb, axis=1)) < 1.0e-5:
-                        variant = measured("translate_ms", materials.overlay_variant, mat, socket, cuts, rand)
-                        # Overlay(x,g)-x = (2g-1) * min(x,1-x), linear in g.
-                        g = rgb[selected, 0]
-                        if gamma != 1.0:
-                            # Interpolate gamma-corrected corner values. Exact
-                            # for constant colors, approximate on gradients.
-                            g = np.power(np.maximum(g, 0), gamma)
-                            materials.audit[variant]["corner_gamma"] = gamma
-                        shift = (2 * g - 1) * amount
-                        shift.astype("<f4", copy=False).tofile(attributes)
-                        result["corner_overlay"] = True
+        variant = corner_color(attributes, mat, mesh, corners, selected, rand)
         emit(f, mat, corners3, matrix, pane, variant, cast_shadow=o.visible_shadow)
 
 
@@ -392,13 +427,20 @@ class Capture(bpy.types.RenderEngine):
             self_clock = time.perf_counter()
             assert dg.mode == "RENDER"
             camera(dg.scene_eval.camera)
-            if pages is not None and pages.needs_instances:
+            if pages is not None and pages.needs_instances and not job.get("render_graph_only"):
                 measured("plan_ms", pages.hint, evaluated_objects(dg))
             shared = {"remaining": 128 << 20}
             with contextlib.ExitStack() as files:
-                f = files.enter_context((out / "geometry.bin").open("wb"))
+                f = files.enter_context((out / "geometry.bin").open("w+b" if job.get("bulk_mesh") else "wb"))
                 attributes = files.enter_context((out / "overlay.bin").open("wb"))
-                if job.get("parallel_geometry"):
+                if job.get("bulk_mesh"):
+                    sys.path.insert(0, str(here.parent / "first_frame"))
+                    from bulk_mesh import Batch
+                    # Only borrow from the validated Blender RNA layout. Other
+                    # versions can still batch owned arrays from foreach_get.
+                    borrow = bpy.app.version[:2] == (5, 3) and sys.byteorder == "little"
+                    shared["batch"] = files.enter_context(Batch(f, profile, borrow))
+                elif job.get("parallel_geometry"):
                     sys.path.insert(0, str(here.parent / "first_frame"))
                     from parallel_geometry import ParallelGeometry
                     shared["writer"] = files.enter_context(ParallelGeometry(f, profile))
@@ -445,7 +487,7 @@ class Capture(bpy.types.RenderEngine):
             result["error"] = traceback.format_exc()
 
 
-def sky_panels(info):
+def sky_panels(info, static_basis=False):
     """Exact rectangular sky emitters with transparent fronts and a dark world."""
     if not info:
         return
@@ -476,9 +518,10 @@ def sky_panels(info):
                 or color(source(mix.inputs[1]).inputs[0]) != [1.0, 1.0, 1.0]
             ):
                 return
-            a, b, c, d = [obj.matrix_world @ obj.data.vertices[i].co for i in face.vertices]
+            matrix = obj.matrix_basis if static_basis else obj.matrix_world
+            a, b, c, d = [matrix @ obj.data.vertices[i].co for i in face.vertices]
             u, v = b - a, d - a
-            normal = (obj.matrix_world.inverted().transposed().to_3x3() @ face.normal).normalized()
+            normal = (matrix.inverted().transposed().to_3x3() @ face.normal).normalized()
             if (
                 (c - b - v).length > 1.0e-4
                 or min(u.length, v.length) < 1.0e-5
@@ -511,14 +554,27 @@ if not job.get("live"):
     # With lazy file loading, matrix_world may still be identity. Resolve the
     # sky-card plane before using it to mirror a world or capture its extents.
     # Avoid evaluating a second, viewport-only graph for scenes without cards.
-    if any(portal.emission_of(m) is not None for m in bpy.data.materials):
-        bpy.context.view_layer.update()
-    sky_cards = portal.find(meshes)
+    static_basis = False
+    if job.get("render_graph_only"):
+        from chart_stream import portals_without_viewport, stage_empty
+        sky_cards, static_basis = portals_without_viewport(meshes)
+        profile["static_basis"] = static_basis
+    else:
+        if any(portal.emission_of(m) is not None for m in bpy.data.materials):
+            bpy.context.view_layer.update()
+        sky_cards = portal.find(meshes)
     # Background operators may update the active viewport graph before
     # executing. Keep it empty while rendering the actual scene by name.
-    if sc.render.use_simplify and sc.cycles.texture_limit_render != "OFF":
+    cards = sky_panels(sky_cards, static_basis)
+    if static_basis and sky_cards and not cards:
+        bpy.context.view_layer.update()
+        sky_cards = portal.find(meshes)
+        cards = sky_panels(sky_cards)
+        profile["static_basis"] = False
+    if job.get("render_graph_only"):
+        stage_empty()
+    elif sc.render.use_simplify and sc.cycles.texture_limit_render != "OFF":
         bpy.context.window.scene = bpy.data.scenes.new("NB staging")
-    cards = sky_panels(sky_cards)
     change = portal.apply(sc, sky_cards, meshes)
     if change:
         notes.append(change)

@@ -100,10 +100,14 @@ class Hosts(ExitStack):
                 proc.kill()
                 proc.wait()
 
-    def prepare(self, scene, threads):
+    def prepare(self, scene, threads, *, cycles=False, workers=2):
         # Command-line thread budgets must match the one-shot captures:
         # serial subdivision for classroom, six graph threads for Monster.
-        keys = [("geometry", 1 if scene == "classroom" else 6), (0, threads), (1, threads)]
+        if workers not in (1, 2, 3) or not 1 <= threads * workers <= 12:
+            raise ValueError("invalid chart worker count or thread budget")
+        keys = [("geometry", 1 if scene == "classroom" else 6)] + [(i, threads) for i in range(workers)]
+        if cycles:
+            keys = [("cycles", 5)]
         pending = []
         for key in keys:
             if key not in self.processes:
@@ -124,10 +128,12 @@ class Hosts(ExitStack):
 
     def capture(self, src, folder, job, start, mip, renderer=None):
         """Capture into a new or already waiting Metal process."""
-        if mip not in (48, 96, 192):
+        if mip not in driver.MIP_SIZES:
             raise ValueError("unsupported chart size")
-        keys, startup = self.prepare(job["name"], 5)
-        job.update(mip_size=mip, chart_workers=2, bake_threads=5, stream_charts=True,
+        workers = job.get("chart_workers", 2)
+        threads = 4 if workers == 3 else 5
+        keys, startup = self.prepare(job["name"], threads, workers=workers)
+        job.update(mip_size=mip, chart_workers=workers, bake_threads=threads, stream_charts=True,
                    eager_shaders=True, parallel_geometry=True, blender_pool=True,
                    host_start=startup, host_ready_ms=(time.time_ns()-start)/1e6, cache_hit=False)
 

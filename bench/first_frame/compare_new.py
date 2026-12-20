@@ -1,0 +1,107 @@
+"""Score a 3x paired first-open or press-render trial from saved outputs."""
+import argparse
+import hashlib
+import json
+import math
+from pathlib import Path
+from statistics import median
+
+from gate import evaluate
+from verify import difference, pixels
+
+
+def load(path):
+    return json.loads(path.read_text())
+
+
+def check_hosts(row, engine, barrier):
+    stamp = row["request_ns"]
+    hosts = row["hosts"]
+    if (row["engine"] != engine or not row["blender_pool"] or row["host_start"]
+            or row["cache_hit"] or row["scene_resident"] or row["archive"]
+            or row.get("variant") or row.get("resident") or row["barrier"] != barrier
+            or row["seeds"] != [42] or row["edits"] or row["runs"] != 1 or row["height"] != 360):
+        raise ValueError("unexpected scene reuse or render settings")
+    if (len(hosts) != (1 if engine == "cycles" else 1+row["chart_workers"])
+            or len({h["pid"] for h in hosts}) != len(hosts)
+            or stamp < row["prepared_ns"] or not row["startup_ms"] > 0):
+        raise ValueError("invalid host preparation")
+    start = hosts[0]["start"]
+    for host in hosts:
+        if (host["sequence"] != 1 or host["staged"] != barrier or host["start"] != start
+                or not stamp <= host["opening"] <= host["opened"]
+                or (host["opened"] > start if barrier else start != stamp)):
+            raise ValueError("expected one independent first request per host")
+    total = row["file_to_png_ms"]
+    render = row["first_command_ms"] if barrier else total
+    if (not 0 < render <= total < math.inf
+            or abs(total-render-(start-stamp)/1e6) > 0.001):
+        raise ValueError("incorrect timing origin")
+    if engine == "cycles":
+        if row["spp"] != 4 or not row["denoise"] or row["button_ns"] < start or row["pipeline_pack"]:
+            raise ValueError("unexpected Cycles budget or timer")
+        if (abs(render-(row["saved_ns"]-start)/1e6) > 0.001
+                or abs(row["button_to_png_ms"]-(row["saved_ns"]-row["button_ns"])/1e6) > 0.001):
+            raise ValueError("Cycles first render not measured through PNG")
+    else:
+        stages = row["first_stages"]
+        if (not row["pipeline_pack"] or not row["direct"] or not row["still_only"] or not row["refinement"]
+                or stages.get("bundle_hit") != 1 or any(stages.get(k) for k in
+                   ("bundle_miss", "archive_hit", "archive_miss")) or not row["stream_charts"]
+                or abs(render-row["launch_to_png_ms"]) > 0.001
+                or not total < row["refinement"]["file_to_full_ms"]):
+            raise ValueError("need verified pack, streamed charts and an actual refinement")
+    return render
+
+
+def compare(neo, cycles, barrier):
+    if len(neo) != 3 or len(cycles) != 3:
+        raise ValueError("need three opens from each renderer")
+    stamps = set()
+    settings = None
+    reference = {}
+    result = dict(barrier=barrier, neo=[], cycles=[], quality=[])
+    for engine, group in [("cycles", cycles), ("neo", neo)]:
+        tag = "cycles" if engine == "cycles" else "first"
+        for folder in group:
+            row = load(folder / (tag+".json"))
+            elapsed = check_hosts(row, engine, barrier)
+            if row["request_ns"] in stamps:
+                raise ValueError("repeated measurement")
+            stamps.add(row["request_ns"])
+            for image in ([tag] if engine == "cycles" else [tag, "first-full"]):
+                file = folder / (image+".png")
+                if hashlib.sha256(file.read_bytes()).hexdigest() != row["sha256"][file.name]:
+                    raise ValueError("unexpected PNG digest")
+                if engine == "neo":
+                    data = pixels(file)
+                    if image in reference and difference(reference[image], data)[0]:
+                        raise ValueError("nonrepeatable pixels across fresh opens")
+                    reference[image] = data
+            if engine == "neo":
+                capture = load(folder / "first-capture.json")
+                if capture["launch_ns"] != row["hosts"][0]["start"] or not capture["triangles"]:
+                    raise ValueError("missing fresh geometry")
+                config = [row[k] for k in ("name","spp","mip_size","chart_workers","bulk_mesh",
+                          "render_graph_only","shared_upload","short_pacing","denoiser")]
+                config += [row["sha256"][x] for x in ("geometry.bin","overlay.bin")]
+                if settings is not None and config != settings:
+                    raise ValueError("mixed settings or input geometry")
+                settings = config
+                gate = evaluate(cycles[0], folder, ["first"], cycles[1:])
+                if not all(x["qualifies"] for x in gate["measured"].values()):
+                    raise ValueError("preview or refinement missed a paired quality threshold")
+                result["quality"].append(gate)
+            result[engine].append(elapsed)
+        result[engine+"_median_ms"] = median(result[engine])
+    result["target"] = result["neo_median_ms"] < 500.
+    return result
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--neo", nargs=3, type=Path, required=True)
+    p.add_argument("--cycles", nargs=3, type=Path, required=True)
+    p.add_argument("--barrier", action="store_true")
+    a = p.parse_args()
+    print(json.dumps(compare(a.neo, a.cycles, a.barrier), indent=2, allow_nan=False))

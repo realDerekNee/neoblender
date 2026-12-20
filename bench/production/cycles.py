@@ -103,6 +103,8 @@ for i in range(job["runs"] * chunks):
     if job["ref"]:
         sc.update_tag()
     seeds.append(c.seed)
+    if i == 0 and job.get("blender_pool"):
+        button_ns = time.time_ns()
     start = time.perf_counter()
     if bpy.ops.render.render() != {"FINISHED"}:
         raise RuntimeError("Cycles did not finish")
@@ -132,7 +134,8 @@ for i in range(job["runs"] * chunks):
         time.sleep(max(0.5, times[-1] / 1000))
     if not job["ref"] and i == 0:
         bpy.data.images["Render Result"].save_render(str(out / (job["tag"] + ".png")), scene=sc)
-        file_to_png_ms = (time.time_ns() - int(os.environ["NB_BENCH_LAUNCH_NS"])) / 1e6
+        saved_ns = time.time_ns()
+        file_to_png_ms = (saved_ns - int(os.environ["NB_BENCH_LAUNCH_NS"])) / 1e6
     if not job["ref"] and job["height"] > 540:
         time.sleep(max(0.35, times[-1] / 1000))
     if chunks > 1:
@@ -191,6 +194,8 @@ print(
             width=r.resolution_x,
             denoise=c.use_denoising,
             file_to_png_ms=None if job["ref"] else file_to_png_ms,
+            **(dict(button_to_png_ms=(saved_ns-button_ns)/1e6, button_ns=button_ns,
+                    saved_ns=saved_ns) if job.get("blender_pool") and not job["ref"] else {}),
         )
     )
 )

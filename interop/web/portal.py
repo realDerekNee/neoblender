@@ -56,7 +56,7 @@ def emission_of(mat):
     return None
 
 
-def find(meshes):
+def find(meshes, *, static_basis=False):
     """Sky portals among the meshes, before any material is swapped for a baked one:
     {"emission": node, "normal": Vector, "faces": [(object, slot indices, every face is portal)]}, or None."""
     found, best = [], (0.0, None, None)
@@ -69,9 +69,10 @@ def find(meshes):
         if not polys:
             continue
         found.append((o, idx, len(polys) == len(me.polygons)))
-        nm = o.matrix_world.inverted().transposed().to_3x3()
+        matrix = o.matrix_basis if static_basis else o.matrix_world
+        nm = matrix.inverted().transposed().to_3x3()
         for p in polys:
-            a = p.area * abs(o.matrix_world.to_3x3().determinant()) ** (2 / 3)
+            a = p.area * abs(matrix.to_3x3().determinant()) ** (2 / 3)
             if a > best[0]:
                 best = (a, (nm @ p.normal).normalized(), emission_of(o.material_slots[p.material_index].material))
     if not found or best[1] is None:

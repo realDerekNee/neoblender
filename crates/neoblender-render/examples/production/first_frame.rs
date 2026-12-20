@@ -148,7 +148,7 @@ fn register_page(
     index: usize,
     only: Option<usize>,
 ) -> std::collections::BTreeSet<String> {
-    assert!(matches!(size, 48 | 96 | 192 | 384));
+    assert!(matches!(size, 48 | 96 | 128 | 144 | 160 | 192 | 384));
     let w = side * size;
     let tga = fs::read(out.join(format!("{prefix}{index}.tga"))).unwrap();
     assert_eq!((tga[1], tga[2], tga[16], tga[17] & 0x10), (0, 2, 24, 0));

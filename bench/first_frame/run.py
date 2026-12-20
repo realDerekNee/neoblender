@@ -15,6 +15,7 @@ from PIL import Image
 
 import cache
 
+MIP_SIZES = (48, 96, 128, 144, 160, 192)
 BINARY = "target/release/examples/production"
 PROD = Path("bench/production")
 sys.path.insert(0, str(PROD.resolve()))
@@ -205,7 +206,8 @@ class ChartWorkers:
                     first_chart_ms=min(first, default=None),
                     early_pages=sum(r.get("early_pages", 0) for r in rows),
                     reused_pages=sum(r.get("reused_pages", 0) for r in rows),
-                    worker_bake_ms=[r["material_ms"] for r in rows])
+                    worker_bake_ms=[r["material_ms"] for r in rows],
+                    page_times=[t for r in rows for t in r.get("page_times", [])])
 
 
 def predict_glass(src):
@@ -229,7 +231,7 @@ def pipeline(src, folder, job, start, open_job=None, open_renderer=None):
     payload = dict(job, direct=True, await_capture=True)
     env = dict(os.environ, NB_BENCH_LAUNCH_NS=str(start))
     charts = full_charts = None
-    hint_ms = None
+    hint_ms = geometry_ready_ms = None
     progressive = bool(job.get("mip_size"))
     with ExitStack() as stack, metal_log.open("w") as f, capture_log.open("w") as cap:
         baker = ChartWorkers(stack, folder, job, src, env, open_job) if job.get("stream_charts") else None
@@ -253,6 +255,7 @@ def pipeline(src, folder, job, start, open_job=None, open_renderer=None):
                             worker.stdin.write(line[8:])
                             worker.stdin.flush()
                         if line.strip() == "GEOMETRY_READY":
+                            geometry_ready_ms = (time.time_ns()-start)/1e6
                             worker.stdin.write("geometry\n")
                             worker.stdin.flush()
                         if line.startswith("RESULT "):
@@ -287,7 +290,7 @@ def pipeline(src, folder, job, start, open_job=None, open_renderer=None):
         capture["refinement"] = full_charts
         trace = metal_log.read_text().split("PREVIEW ", 1)
         row.update(preview=preview, first_stages=metric_totals(trace[0]), refinement_stages=metric_totals(trace[1]))
-    capture.update(capture_ms=ready, shader_hint_ms=hint_ms, split_ms=0.)
+    capture.update(capture_ms=ready, shader_hint_ms=hint_ms, geometry_ready_ms=geometry_ready_ms, split_ms=0.)
     row.update(stages=metrics, direct=True, file_to_png_ms=row["launch_to_png_ms"])
     return capture, row
 
@@ -302,6 +305,7 @@ def record(path, row, job):
 def shader_options(parser):
     parser.add_argument("--shader-cache", type=Path, help="local Metal binary archive directory")
     parser.add_argument("--pipeline-pack", type=Path, help="read-only Metal binaries produced by pack.py")
+    parser.add_argument("--shared-upload", action="store_true", help="pack directly into new shared Metal buffers")
     parser.add_argument("--short-pacing", action="store_true", help="shorter idle intervals for small serial renders")
     parser.add_argument("--still-only", action="store_true", help="compile without wavefront or history kernels")
 
@@ -314,6 +318,9 @@ def setup(args):
                       NB_RENDER_CORE="1", NB_BENCH_STOP_ON_RESET="1", NB_ADAPTIVE="0",
                       NB_FIRST_FRAME_TIMING="1", NB_CORE_PACED="1", NB_CORE_BANDS="first-frame" if getattr(args, "height", 360) > 180 else "small",
                       NB_FIRST_FRAME_SINGLE_AS="1", NB_FIRST_FRAME_SHORT="1")
+    os.environ.pop("NB_FIRST_FRAME_SHARED_UPLOAD",None)
+    if getattr(args, "shared_upload", False):
+        os.environ["NB_FIRST_FRAME_SHARED_UPLOAD"] = "1"
     if args.still_only:
         os.environ["NB_FIRST_FRAME_STILL"] = "1"
     if args.short_pacing:
@@ -343,10 +350,12 @@ def main():
     p.add_argument("--repeat", type=int, choices=range(1, 11), default=1)
     p.add_argument("--bake-threads", type=int, choices=range(1, 13), default=8)
     p.add_argument("--interactive", action="store_true")
-    p.add_argument("--mip-size", type=int, choices=(48, 96, 192))
+    p.add_argument("--mip-size", type=int, choices=MIP_SIZES)
     p.add_argument("--parallel-geometry", action="store_true")
+    p.add_argument("--bulk-mesh", action="store_true")
+    p.add_argument("--render-graph-only", action="store_true")
     p.add_argument("--stream-charts", action="store_true")
-    p.add_argument("--chart-workers", type=int, choices=(1, 2), default=1)
+    p.add_argument("--chart-workers", type=int, choices=(1, 2, 3), default=1)
     p.add_argument("--eager-shaders", action="store_true")
     p.add_argument("--early-materials", action="store_true", help="start the first charts before geometry is ready")
     p.add_argument("--uncached-shaders", action="store_true")
@@ -379,7 +388,7 @@ def main():
     job = dict(out=str(folder), name=a.scene, height=a.height, spp=a.spp, seed=a.seed, first_frame=True, smooth_falloff=True,
                runs=1, ref=False, chunks=1, parts=1, part=0, tag=tag, edits=edits[:a.through],
                still_only=a.still_only, archive=bool(a.shader_cache), pipeline_pack=bool(a.pipeline_pack),
-               short_pacing=a.short_pacing)
+               short_pacing=a.short_pacing, shared_upload=a.shared_upload)
     if a.eager_shaders:
         if not a.stream_charts:
             p.error("--eager-shaders requires --stream-charts")
@@ -392,10 +401,15 @@ def main():
         if not a.mip_size:
             p.error("--early-materials requires --mip-size")
         job["early_materials"] = True
-    if a.parallel_geometry:
+    if a.render_graph_only:
+        if not a.stream_charts:
+            p.error("--render-graph-only requires --stream-charts")
+        job["render_graph_only"] = True
+    if a.parallel_geometry or a.bulk_mesh:
         if a.mode not in ("capture", "fast"):
             p.error("parallel geometry requires a fresh capture or fast")
         job["parallel_geometry"] = True
+        job["bulk_mesh"] = a.bulk_mesh
     total = time.time_ns()
     if a.uncached_shaders:
         os.environ.update(NB_FIRST_FRAME_VARIANT=str(total), NB_NN_SALT=str(total))
