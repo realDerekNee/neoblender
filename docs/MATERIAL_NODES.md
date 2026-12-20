@@ -6,6 +6,30 @@ renderer used by the `production` example. The public Scene material, CPU,
 CUDA and native temporal animation paths retain their existing behavior.
 Round 4 adds a frame-sequence path through this same production reader.
 
+## Round 6 snapshot changes
+
+The Metal graph interpreter accepts opcodes 40 and 41 for 3D Euclidean
+Smooth F1 (distance, color and position, single octave) and 3D Hetero
+Terrain noise. The scalar Ambient Occlusion socket is independent of
+the input tint. Only the Color output multiplies the tint. Re-export
+graphs that previously fell back when either texture was encountered.
+The graph version and the public material layout are unchanged.
+
+The first near-clipped lens ray now identifies a surrounding volume by
+the closest volume boundary, including boundaries behind opaque hits.
+Shadow segments accumulate signed medium crossings clamped to the
+light distance, including finite lights inside the shell. This handles
+one consistently wound closed homogeneous volume and single scattering.
+Overlapping interiors and heterogeneous volumes still need a medium stack.
+The shared sun sampler normalizes the solid-angle cone to preserve the
+irradiance on a plane facing the sun. Keep the normalization in the
+shared light construction when merging the lamp hit and sampling paths.
+
+Use `bench/material_nodes/fixtures6.py` with Blender in background mode,
+passing `-- ref DIR` and then `-- capture DIR` in separate processes.
+The tests include a black AO tint, interior cameras, a finite lamp,
+wide and narrow solar discs and the new procedural outputs.
+
 ## Round 5 snapshot changes
 
 The production capture now encodes per-instance ray exclusions as

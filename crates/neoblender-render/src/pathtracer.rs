@@ -579,7 +579,7 @@ pub(crate) enum LightShape {
 
 pub(crate) struct AnalyticLight {
     pub(crate) shape: LightShape,
-    /// Radiance (rect / sphere) or irradiance (sun)
+    /// Radiance (rect / sphere) or radiance times solid angle (sun).
     pub(crate) le: [f32; 3],
     /// Seen by glossy lobes (Blender ray visibility `visible_glossy`). Off: the light reaches only diffuse
     /// lobes, through next-event estimation, and neither shows up in mirrors nor leaves highlights.
@@ -830,13 +830,18 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
             LightKind::Sun { direction, angle_deg } => {
                 let d = normalize([-(direction[0] as f32), -(direction[1] as f32), -(direction[2] as f32)]);
                 let half = ((angle_deg as f32).clamp(0.0, 180.0) * 0.5).to_radians();
+                // Blender specifies irradiance on a plane normal to the sun.
+                // Uniform solid-angle samples have mean cosine (1 + cos(theta))/2.
+                // The ratio remains finite at zero angle. Store it once for
+                // both surface and medium evaluations on all backends.
+                let cos_half = half.cos().max(0.);
                 analytic.push(AnalyticLight {
                     shape: LightShape::Sun {
                         d,
-                        cos_half: half.cos(),
+                        cos_half,
                         frame: make_frame(d),
                     },
-                    le: scale(col, p),
+                    le: scale(col, p * (2. / (1. + cos_half))),
                     glossy: true,
                 });
                 powers.push(p * lum(col).max(1e-6) * disk);
@@ -1297,7 +1302,7 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
             } else {
                 *d
             };
-            // irradiance = strength  ->  L / pdf = strength
+            // le already includes the reciprocal density over the sun cone.
             Some(LightSample {
                 dir,
                 dist: f32::INFINITY,
@@ -6179,6 +6184,32 @@ fn anim_ctx<'a>(scene: &Scene, inc: &crate::bvh::IncrementalSceneTris, h: u32) -
 #[cfg(test)]
 mod core_di_tests {
     use super::*;
+    #[test]
+    fn sun_preserves_normal_irradiance_over_a_uniform_cone() {
+        for angle_deg in [0., 2., 90., 163.83095, 180.] {
+            let mut scene = Scene::new();
+            scene.lights.push(neoblender_ir::Light {
+                id: "sun".into(),
+                energy: 3.,
+                color: [1., 0.5, 0.25],
+                kind: LightKind::Sun {
+                    direction: [0., 0., -1.],
+                    angle_deg,
+                },
+            });
+            let env = cached_env_map(&scene.environment);
+            let lights = build_lights(&scene, &[], 4., &[], &env);
+            let sun = &lights.analytic[0];
+            let LightShape::Sun { cos_half, .. } = sun.shape else {
+                panic!("expected sun")
+            };
+            let mean_cos = (1. + cos_half) * 0.5;
+            for (v, target) in sun.le.into_iter().zip([3., 1.5, 0.75]) {
+                assert!((v * mean_cos - target).abs() < 1e-6);
+            }
+        }
+    }
+
     #[test]
     fn core_discrete_light_support_and_integral() {
         let mut scene = Scene::new();

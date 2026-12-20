@@ -516,27 +516,27 @@ class Compiler:
             if t == "TEX_CHECKER":
                 return self.emit("checker", [uv, scale, get(1), get(2)], color)
             if t == "TEX_NOISE":
-                require(n.noise_dimensions == "3D" and n.noise_type == "FBM", "non-3D fBM")
-                return self.emit(
-                    "noise",
-                    [uv, scale, get("Detail"), get("Roughness"), get("Lacunarity"), get("Distortion")],
-                    color + 2 * int(not n.normalize),
-                )
+                require(n.noise_dimensions == "3D", "non-3D noise")
+                require(n.noise_type in ("FBM", "HETERO_TERRAIN"), "unsupported noise type")
+                args = [uv, scale, get("Detail"), get("Roughness"), get("Lacunarity"), get("Distortion")]
+                if n.noise_type == "HETERO_TERRAIN":
+                    return self.emit("hetero_terrain", [*args, get("Offset")], color)
+                return self.emit("noise", args, color + 2 * int(not n.normalize))
             if t == "TEX_VORONOI":
                 require(
                     n.voronoi_dimensions == "3D"
-                    and n.feature in ("F1", "F2")
+                    and n.feature in ("F1", "F2", "SMOOTH_F1")
                     and n.distance == "EUCLIDEAN"
                     and not n.inputs["Detail"].is_linked
                     and not n.inputs["Detail"].default_value
                     and not n.normalize,
                     "unsupported Voronoi feature",
                 )
-                return self.emit(
-                    "voronoi",
-                    [uv, scale, get("Randomness")],
-                    enum(out.name, "Distance Color Position") + 4 * int(n.feature == "F2"),
-                )
+                channel = enum(out.name, "Distance Color Position")
+                args = [uv, scale, get("Randomness")]
+                if n.feature == "SMOOTH_F1":
+                    return self.emit("voronoi_smooth", [*args, get("Smoothness")], channel)
+                return self.emit("voronoi", args, channel + 4 * int(n.feature == "F2"))
             if t == "TEX_WAVE":
                 direction = (
                     enum(n.bands_direction, "X Y Z DIAGONAL")

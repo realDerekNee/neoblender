@@ -2721,6 +2721,31 @@ inline float shadow_max(float3 v){return maxc(v);}
 #define ShadowWeight float
 #define shadow_max(v) v
 #endif
+#ifdef NB_NODES
+// Volume-only query from the actual lens sample after near clipping. For a
+// consistently wound closed shell the nearest boundary is an exit exactly
+// when the origin is inside. Do not stop at opaque foreground geometry.
+// The node integrator currently tracks one homogeneous medium at a time.
+inline uint initial_node_medium(thread const Accels &A, thread const Ctx &c, float3 o, float3 d) {
+    intersection_params ip;
+    ip.assume_geometry_type(geometry_type::triangle);
+    ip.force_opacity(forced_opacity::non_opaque);
+    intersection_query<triangle_data> q;
+    q.reset(ray(o, d, 0.f, INFINITY), A.transp, ip);
+    while (q.next()) {
+        if (q.get_candidate_intersection_type()!=intersection_type::triangle) continue;
+        uint tri=c.prim_to_tri[c.P->n_opaque+q.get_candidate_primitive_id()];
+        uint flags=c.mats[c.tris[tri].mat].flags;
+        if ((flags & 16384u) && !(flags & (1u << 16))) q.commit_triangle_intersection();
+    }
+    if (q.get_committed_intersection_type()==intersection_type::triangle) {
+        uint tri=c.prim_to_tri[c.P->n_opaque+q.get_committed_primitive_id()];
+        if (dot(d,c.tris[tri].gn.xyz)>0.f) return uint(c.mats[c.tris[tri].mat].pscale);
+    }
+    return 0xffffffffu;
+}
+#endif
+
 inline ShadowWeight shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, float3 so, float3 d, float tmax, uint skip_tri, uint max_crossings) {
     if (finite_sky(c) && sky_distance(c,p,d,4u)<tmax) return 0.f;
     if (c.P->curves.x) {
@@ -2744,7 +2769,15 @@ inline ShadowWeight shadow_tr(thread const Accels &A, thread const Ctx &c, float
     }
     if (!FC_HAS_TRANSPARENT || c.P->has_transparent == 0u) return 1.0f;
     float eps = 1e-6f;
-    ray rt(p - d * eps, d, 0.0f, isfinite(tmax) ? tmax + eps : INFINITY);
+    float end_t = isfinite(tmax) ? tmax + eps : INFINITY;
+    float query_t = end_t;
+#ifdef NB_NODES
+    // Trace medium exits beyond a finite emitter. Clamping the signed
+    // crossing distances to tmax integrates only the segment to the light,
+    // even if the light and shading point are both inside the same shell.
+    if (c.P->env_solid_color.w!=0.f) query_t=INFINITY;
+#endif
+    ray rt(p - d * eps, d, 0.0f, query_t);
     intersection_params ip;
     ip.assume_geometry_type(geometry_type::triangle);
     ip.accept_any_intersection(true);
@@ -2761,18 +2794,17 @@ inline ShadowWeight shadow_tr(thread const Accels &A, thread const Ctx &c, float
             if (tri == skip_tri) continue;
             float2 uv=q.get_candidate_triangle_barycentric_coord();
             if ((c.mats[c.tris[tri].mat].flags & (16u << 16)) != 0u) continue;
-            ShadowWeight pass = texture_alpha(c,tri,uv.x,uv.y);
 #ifdef NB_NODES
             if(FC_HAS_TEXTURE && (c.mats[c.tris[tri].mat].flags&16384u)){
-                // Intersection queries need not be sorted. Exit distances add
-                // and entry distances subtract for an exterior light endpoint.
-                TriV face=c.triv[tri];
-                float3 point=face.v0.xyz+face.e1.xyz*uv.x+face.e2.xyz*uv.y;
-                float t=max(0.f,dot(point-p,d));
+                float t=clamp(q.get_candidate_triangle_distance()-eps,0.f,tmax);
                 NodeMedium med=node_medium(c.objinv+uint(c.mats[c.tris[tri].mat].pscale));
                 optical_depth+=med.extinction*(dot(d,c.tris[tri].gn.xyz)>0.f?t:-t);
                 continue;
             }
+            if (query_t!=end_t && q.get_candidate_triangle_distance()>end_t) continue;
+#endif
+            ShadowWeight pass = texture_alpha(c,tri,uv.x,uv.y);
+#ifdef NB_NODES
             if(FC_HAS_TEXTURE && (c.mats[c.tris[tri].mat].flags&8192u))
                 pass=node_radiance_or_pass(c,tri,uv.x,uv.y,-d,true,NodeRay{2u}).xyz;
 #endif
@@ -3588,6 +3620,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         }
 
 #ifdef NB_NODES
+        if(st.guard==1u && P.env_solid_color.w!=0.f && FC_HAS_TRANSPARENT && P.has_transparent)
+            st.medium=initial_node_medium(accel,c,o,d);
         if(st.medium!=0xffffffffu && isfinite(t_geo)){
             NodeMedium med=node_medium(c.objinv+st.medium,st.camera_ray);
             float3 sigma=med.extinction,tr=exp(-sigma*t_geo);

@@ -264,6 +264,8 @@ impl Program {
                 Some("occlusion") => (37, 3),
                 Some("gabor") => (38, 5),
                 Some("ies") => (39, 2),
+                Some("voronoi_smooth") => (40, 4),
+                Some("hetero_terrain") => (41, 7),
                 _ => return Err("unknown node operation".into()),
             };
             let packed = op[0] == "image8";

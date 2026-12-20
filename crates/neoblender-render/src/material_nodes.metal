@@ -279,6 +279,40 @@ inline float3 node_cells(float3 p, float scale, float randomness, uint mode) {
         return (cell + node_cell_jitter(cell) * randomness) * node_div(1.f, scale);
     return float3(mode & 4u ? b : a);
 }
+// A smoothed nearest feature may reach two cells away. Use the same
+// x-fastest order as Cycles because the pairwise smooth minimum is not
+// associative. Color and position use a smaller correction than distance.
+inline float3 node_smooth_cells(float3 p, float scale, float randomness, float smoothness, uint mode) {
+    float radius = 0.5f * saturate(smoothness);
+    if (radius == 0.f) return node_cells(p, scale, saturate(randomness), mode);
+    float3 cell = floor(p * scale), local = p * scale - cell;
+    float best = 0.f;
+    float3 value = 0.f;
+    for (int i = 0; i < 125; ++i) {
+        float3 offset = float3(i % 5 - 2, i / 5 % 5 - 2, i / 25 - 2);
+        float3 color = node_cell_jitter(cell + offset);
+        float3 feature = offset + color * saturate(randomness);
+        float distance = length(feature - local);
+        float blend = i == 0 ? 1.f : smoothstep(-radius, radius, best - distance);
+        float bias = radius * blend * (1.f - blend);
+        best = mix(best, distance, blend) - bias;
+        value = mix(value, mode == 1u ? color : feature, blend) - bias / (1.f + 3.f * radius);
+    }
+    if (mode == 0u) return float3(best);
+    return mode == 1u ? value : (value + cell) * node_div(1.f, scale);
+}
+// Each octave modulates the accumulated terrain height, including the
+// fractional last octave. The offset affects the base and all increments.
+inline float node_terrain(float3 p, float detail, float rough, float lac, float offset) {
+    float height = snoise_3d(p) + offset;
+    float amplitude = 1.f;
+    for (int i = 0; float(i) < detail; ++i) {
+        p *= lac;
+        amplitude *= rough;
+        height += height * amplitude * (snoise_3d(p) + offset) * min(1.f, detail - float(i));
+    }
+    return height;
+}
 inline float node_gradient(float3 v, uint mode) {
     float x = saturate(v.x);
     switch (mode) {
@@ -661,12 +695,22 @@ __attribute__((always_inline)) inline void node_op(device const float4 *g,thread
             val = mode ? mix(d, c, f) : float3(f);
             break;
         }
+        case 41:
         case 18: {
             float3 p = a * b.x;
             float lac = r[k.x].x, dist = r[k.y].x, detail = clamp(c.x, 0.f, 15.f), rough = max(d.x, 0.f);
             if (dist != 0.f)
                 p += dist * float3(snoise_3d(p + node_offset(0)), snoise_3d(p + node_offset(1)),
                                    snoise_3d(p + node_offset(2)));
+            if (code == 41u) {
+                float offset = r[k.z].x;
+                val = float3(node_terrain(p, detail, rough, lac, offset));
+                if (mode & 1u) {
+                    val.y = node_terrain(p + node_offset(3), detail, rough, lac, offset);
+                    val.z = node_terrain(p + node_offset(4), detail, rough, lac, offset);
+                }
+                break;
+            }
             if (mode & 2u) {
                 float3 sum = 0.f;
                 float amp = 1.f;
@@ -690,6 +734,9 @@ __attribute__((always_inline)) inline void node_op(device const float4 *g,thread
             }
             break;
         }
+        case 40:
+            val = node_smooth_cells(a, b.x, c.x, d.x, mode);
+            break;
         case 19:
             val = node_cells(a, b.x, c.x, mode);
             break;
@@ -805,7 +852,12 @@ __attribute__((always_inline)) inline void node_op(device const float4 *g,thread
             val=float3(y);
             break;
         }
-        case 37: val=(mode&2u)?(is_zero(q.ray.probe.xyz)?b:q.ray.probe.xyz):c*q.ray.probe.w;break;
+        case 37:
+            // Only the Color socket multiplies ambient visibility by the
+            // input tint. The scalar AO output is independent of Color.
+            if (mode&2u) val=is_zero(q.ray.probe.xyz)?b:q.ray.probe.xyz;
+            else val=((mode&1u)?float3(1.f):c)*q.ray.probe.w;
+            break;
         case 38: val=float3(node_gabor(a*b.x,c.x,d.x,r[k.x].xyz,mode));break;
         case 26:
             r[i] = float4(max(a * b.x, 0.f), saturate(c.x));
