@@ -1538,7 +1538,7 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
                 dist,
                 le,
                 pdf: pdf * psel,
-                mis: *r > 0.0 && spot.is_none() && l.glossy,
+                mis: *r > 0.0 && spot.is_none(),
                 skip_tri: u32::MAX,
                 hidden: l.hidden,
             })
@@ -1559,7 +1559,7 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
                 dist: f32::INFINITY,
                 le,
                 pdf: pdf * psel,
-                mis: *cos_half < 1.0 && l.glossy,
+                mis: *cos_half < 1.0,
                 skip_tri: u32::MAX,
                 hidden: l.hidden,
             })
