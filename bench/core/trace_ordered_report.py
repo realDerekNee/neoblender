@@ -81,7 +81,11 @@ def compare(root):
                         top = 149 + row * 449
                         if name == "original":
                             base = view(
-                                build(False, (w, 360)),
+                                build(
+                                    False,
+                                    (w, 360),
+                                    exposure=load(LOCAL / k / "scene.json")["exposure"],
+                                ),
                                 paths[158, "early"].with_suffix(".linear"),
                                 w,
                             )

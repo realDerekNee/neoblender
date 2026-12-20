@@ -98,7 +98,12 @@ def evaluate(root, rounds):
                     )
                 cache[key] = q, pairs
             q, pairs = cache[key]
-            record = {"round": n, **{f: r[f] for f in ("scene", "seed", "mode", "sha")}}
+            record = {
+                "round": n,
+                **{f: r[f] for f in ("scene", "seed", "mode", "sha")},
+                "applicable": r["applicable"],
+                "display_valid": r["display_changed"] in ("", "0"),
+            }
             for t, (v, e) in pairs.items():
                 details.append(
                     record
@@ -119,6 +124,7 @@ def evaluate(root, rounds):
                             image(raw)[WINDOW].astype(float),
                         )[0]
                     }
+                    q["local"] = q["local"] and abs(q["self"]) <= 2
             output.append(record | q)
     return output, details
 

@@ -246,9 +246,12 @@ def overview(root, n, rows):
         SOFT,
     )
     for idx, (k, title) in enumerate(NAMES.items()):
-        z = next(r for r in rows if r["mode"] == "base" and r["scene"] == k)
+        z = next((r for r in rows if r["mode"] == "base" and r["scene"] == k), None)
         x = 27 + 800 * (idx % 2)
         y = 117 + 383 * (idx // 2)
+        if z is None or z["display_changed"] not in ("", 0):
+            label(x + 10, y + 12, title + "   /   缺少有效对照", 21, SOFT, True)
+            continue
         path = Path(z["path"])
         if k in PRODUCTS:
             exe = build(True)
@@ -256,8 +259,9 @@ def overview(root, n, rows):
                 0
             ].convert("RGB")
         else:
-            w = load(LOCAL / k / "scene.json")["width"]
-            film = view(build(False, (w, 360)), path, w)
+            spec = load(path.parent / "scene.json")
+            w = spec["width"]
+            film = view(build(False, (w, 360), exposure=spec["exposure"]), path, w)
         width, height = film.size
         film.thumbnail((766, 311), Image.Resampling.LANCZOS)
         pic.paste(film, (x + (765 - film.width) // 2, y + 43))
