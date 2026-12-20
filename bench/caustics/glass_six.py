@@ -17,6 +17,7 @@ import run
 # do not enable this exception, even if a file has the same name.
 CPU_DIAGNOSTICS = {
     "trace_raw_cycles.py": "fcc462772bbf48ddf800557b9cce0a28a2f11eb4382982321288f3987d325cd4",
+    "cpu_low": "7022e5bb73b005e144ba61002bed5ef725b8f12de1c991315c7bb0ad2e8bb3ef",
     "raw_neo": "30871687022afea71dfbc404f2fc7d527903c34fb52cfb783099ec2015bf8364",
     "cpu_film": "b90f26010130b0eece6d0922cdafa812f1db0ab65a7de99c6209404fd00de90e",
     "cpu_schedule": "cc3fe9140a254d5ea8a999017841d9cfa7689836b09abe364c39d7fde7ab296d",
@@ -45,7 +46,7 @@ def diagnostic(pid, name):
                 script = dirs[0] / script
             return (script.is_absolute() and script.name == "trace_raw_cycles.py"
                     and hashlib.sha256(script.read_bytes()).hexdigest() == CPU_DIAGNOSTICS[script.name])
-        if name not in {"cpu_schedule", "cpu_film", "raw_neo"}:
+        if name not in {"cpu_schedule", "cpu_film", "raw_neo", "cpu_low"}:
             return False
         path = Path(subprocess.check_output(
             ["ps", "-p", str(int(pid)), "-o", "comm="], text=True,
@@ -122,7 +123,19 @@ def main(specs):
     with run.serial_worker(), idle_filter():
         for spec in specs:
             print("begin", time.strftime("%FT%T"), spec, flush=True)
-            glass.task(spec)
+            if spec == "audit6":
+                from physics_r6 import render
+                with run.serial_worker() as worker:
+                    render(worker)
+            elif spec.startswith("p6."):
+                original = glass.base
+                try:
+                    glass.base = original / "r6/product6"
+                    glass.task(spec[3:])
+                finally:
+                    glass.base = original
+            else:
+                glass.task(spec)
     print("done", time.strftime("%FT%T"), flush=True)
 
 

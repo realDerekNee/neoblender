@@ -144,6 +144,13 @@ pub(super) fn studio_curves(mats: &[MatG]) -> Vec<[f32; 4]> {
                     *c = color * avg / (1. - color * (1. - avg)).max(1e-6);
                 }
             }
+            if !glass && side == 0 {
+                // Same cosine-weighted midpoint quadrature as exit_layer.
+                let reflect = (0..16)
+                    .map(|j| crate::pathtracer::layer_reflection(alpha, ((j as f32 + 0.5) / 16.).sqrt(), ior))
+                    .sum::<f32>();
+                row[3] = 1. - reflect / 16.;
+            }
             rows.push(row);
         }
     }

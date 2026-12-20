@@ -2032,7 +2032,7 @@ fn multi_tint(f: f32, e_avg: f32) -> f32 {
     f * f * e_avg / (1. - f * (1. - e_avg)).max(1e-6)
 }
 
-fn layer_reflection(alpha: f32, mu: f32, eta: f32) -> f32 {
+pub(crate) fn layer_reflection(alpha: f32, mu: f32, eta: f32) -> f32 {
     // A delta mirror escapes with its exact Fresnel mass. The first
     // roughness row of the GGX table still represents a finite lobe.
     if alpha == 0. {

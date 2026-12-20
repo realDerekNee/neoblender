@@ -95,8 +95,8 @@ def widths(im, y0=0):
     return {(r["x"], r["side"]): r for r in rows}
 
 
-def edges(qs):
-    folder = base / "1920/water/cycles"
+def edges(qs, dest=root, folder=None):
+    folder = folder or base / "1920/water/cycles"
     refs = {"fixed": widths(load(out / next(q["ref"] for q in qs if q["scene"] == "water" and q["w"] == 1920)))}
     frames = {q["tag"]: (out / q["png"], 0) for q in qs if q["scene"] == "water" and q["w"] == 1920}
     for path in sorted(folder.glob("edge*.json")):
@@ -129,8 +129,8 @@ def edges(qs):
                                 positive=int((d>0).sum()), upper=np.median(d[::2]), lower=np.median(d[1::2]),
                                 worst=abs(d).max(), rms=np.sqrt(np.mean(d*d)),
                                 all142=sum(r["passed"] for r in details[-142:])))
-    csvfile(root / "flanks.csv", details)
-    csvfile(root / "edge.csv", summary)
+    csvfile(dest / "flanks.csv", details)
+    csvfile(dest / "edge.csv", summary)
 
 
 if __name__ == "__main__":

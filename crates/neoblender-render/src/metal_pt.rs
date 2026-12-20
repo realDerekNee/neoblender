@@ -3033,7 +3033,9 @@ fn render_attempt(
             static EYE: OnceLock<Result<Pso, String>> = OnceLock::new();
             eprintln!("caustic-eye: fused");
             Some(
-                EYE.get_or_init(|| g.make_plain_pso("caustic_eye"))
+                // R6's reciprocal residual calls eval_lobe, which uses
+                // FC_HAS_TRANSMISSION even in the compact camera walk.
+                EYE.get_or_init(|| g.make_spec_pso("caustic_eye", false, false, true))
                     .as_ref()
                     .map_err(Clone::clone)?,
             )
@@ -3314,7 +3316,7 @@ fn render_attempt(
                         b_p2t,
                         b_lights,
                         &g.sobol,
-                        curves.as_ref().unwrap_or(&g.tab),
+                        &g.tab,
                         if studio { &g.ftab } else { &wf.rays },
                         if studio { mask } else { &wf.states },
                         &wf.outs,
@@ -3326,6 +3328,7 @@ fn render_attempt(
                     }
                     if studio {
                         enc.setBuffer_offset_atIndex(Some(&acc_a), 0, 13);
+                        enc.setBuffer_offset_atIndex(Some(curves.as_ref().unwrap_or(&g.tab)), 0, 14);
                     }
                 }
                 enc.dispatchThreads_threadsPerThreadgroup(

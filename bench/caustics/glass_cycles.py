@@ -22,6 +22,13 @@ r.use_persistent_data = True
 r.dither_intensity = 0
 r.engine = "CYCLES"
 c = scene.cycles
+if "product6" in dest.parts:
+    c.glossy_bounces = 8
+    c.max_bounces = c.transmission_bounces = 12
+    c.diffuse_bounces = 4
+    c.sample_clamp_direct = 0
+    c.blur_glossy = 0
+    c.sample_clamp_indirect = 0
 if name == "water":
     c.blur_glossy = 0
     c.sample_clamp_indirect = 0
@@ -32,6 +39,10 @@ meta = {
     "h": h,
     "stage": stage,
     "version": bpy.app.version_string,
+    "glossy_bounces": c.glossy_bounces,
+    "max_bounces": c.max_bounces,
+    "diffuse_bounces": c.diffuse_bounces,
+    "transmission_bounces": c.transmission_bounces,
     "clamp": c.sample_clamp_indirect,
     "glossy": c.blur_glossy,
     "exposure": scene.view_settings.exposure,
