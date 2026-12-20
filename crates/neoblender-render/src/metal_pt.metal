@@ -1383,7 +1383,8 @@ inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo) {
     return float4(f, c.sw_sum > 0.0f ? pdf / c.sw_sum : 0.0f);
 }
 
-inline Lobe pick_lobe(thread const Closure &c, float target) {
+inline Lobe pick_lobe(thread const Closure &c, float target, thread float &lower) {
+    lower = 0.f;
     if (FC_FIXED_LOBES) {
         // A rounded target can equal sw_sum. Fall back to the last
         // non-empty lobe, just as in the packed array.
@@ -1411,6 +1412,7 @@ inline Lobe pick_lobe(thread const Closure &c, float target) {
     float acc = 0.0f;
     uint li = c.n - 1;
     for (uint i = 0; i < c.n; i++) {
+        lower = acc;
         acc += c.lobes[i].sw;
         if (target < acc) { li = i; break; }
     }
@@ -1420,7 +1422,8 @@ inline Lobe pick_lobe(thread const Closure &c, float target) {
 inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float3 wi, float4 u, float3 p, float4 guide, thread float3 &wo, thread float3 &f, thread float &pdf, thread uint &label) {
     if (c.n == 0 || c.sw_sum <= 0.0f) return false;
     float target = u.x * c.sw_sum;
-    Lobe l = pick_lobe(c, target);
+    float lower;
+    Lobe l = pick_lobe(c, target, lower);
     if (NB_REF && l.kind == K_METAL && l.alpha == 0.f) {
         float cosine = saturate(dot(wi, l.n));
         wo = 2.f * cosine * l.n - wi;
@@ -1454,16 +1457,9 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
             f = e.xyz;
             return pdf > 0.f && !is_zero(f);
         }
-        if(l.eta>1.f&&c.n>1u&&l.sw>0.f){
-            // Draw a fiber mode conditioned on the selected closure.
-            float begin=0.f;
-            for(uint slot=0;slot<c.n;slot++){
-                float end=begin+c.lobes[slot].sw;
-                if(target<end||slot+1u==c.n)break;
-                begin=end;
-            }
-            u.x=saturate((target-begin)/l.sw);
-        }
+        // Condition Chiang's mode selector on the chosen mixture interval.
+        if (l.eta>1.f && c.n>1u && l.sw>0.f)
+            u.x=saturate((target-lower)/l.sw);
         wo=l.eta<=1.f ? legacy_hair_sample(l,wi,u.yz,label) : fiber_sample(l,wi,u,label);
 #ifdef NB_NODES
     } else if(l.kind==K_TOON){
@@ -6127,7 +6123,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                     LightG l = lights[li];
                     float t;
                     AnalyticHit hit;
-                    if (FC_RECT_ENTRIES == 0u && l.kind != 0u) {
+                    if (l.kind != 0u) {
                         if (!round_light_hit(l, o, d, o - d * mis_distance, t_geo, hit)) continue;
                     } else if (rect_intersect(o, d, l.a.xyz, l.b.xyz, l.c.xyz, l.a.w, l.b.w, l.d.xyz, t) && t < t_geo) {
                         float3 dummy;
