@@ -257,7 +257,7 @@ def emit(f, mat, arr, matrix, pane=False, overlay_key=None, *, deferred=0, cast_
         measured("write_ms", arr.astype("<f4", copy=False).tofile, f)
 
 
-def corner_color(attributes, mat, mesh, corners, selected, rand):
+def corner_color(attributes, mat, mesh, corners, selected, rand, cache=None):
     variant = None
     if attributes is not None and mat and mesh.color_attributes:
         overlay = measured("translate_ms", materials.corner_overlay, mat)
@@ -265,13 +265,20 @@ def corner_color(attributes, mat, mesh, corners, selected, rand):
             name, amount, socket, cuts, gamma = overlay
             color_layer = mesh.color_attributes.get(name)
             if color_layer and color_layer.domain in ("POINT", "CORNER"):
-                rgb = data(color_layer.data, "color", 4)[:, :3]
-                if color_layer.domain == "POINT":
-                    rgb = rgb[corners]
-                if np.max(np.ptp(rgb, axis=1)) < 1.0e-5:
+                key = mesh.as_pointer(), name
+                if cache is not None and key in cache:
+                    gray = cache[key]
+                else:
+                    rgb = data(color_layer.data, "color", 4)[:, :3]
+                    if color_layer.domain == "POINT":
+                        rgb = rgb[corners]
+                    gray = rgb[:, 0].copy() if np.max(np.ptp(rgb, axis=1)) < 1.0e-5 else None
+                    if cache is not None:
+                        cache[key] = gray
+                if gray is not None:
                     variant = measured("translate_ms", materials.overlay_variant, mat, socket, cuts, rand)
                     # Overlay(x,g)-x = (2g-1) * min(x,1-x), linear in g.
-                    g = rgb[selected, 0]
+                    g = gray[selected]
                     if gamma != 1.0:
                         # Interpolate gamma-corrected corner values. Exact
                         # for constant colors, approximate on gradients.
@@ -306,7 +313,7 @@ def indexed_geometry(f, o, matrix, mesh, batch, attributes, rand):
             lo, hi = plane
             tex = (xyz[corners, :2] - lo[:2]) / (hi - lo)[:2]
         ordered = loops[:, ::-1] if det < 0 else loops
-        variant = corner_color(attributes, mat, mesh, corners, ordered, rand)
+        variant = corner_color(attributes, mat, mesh, corners, ordered, rand, batch.gray)
         emit(f, mat, None, matrix, pane, variant, deferred=len(loops), cast_shadow=o.visible_shadow)
         batch.submit(record, loops, matrix, inv, det < 0, tex)
 
@@ -418,6 +425,62 @@ def curves(o, m):
     notes.append([o.name, len(points), f"{shape.lower()} linear curves", count * (steps - 1)])
 
 
+# A graph with an independent chart pool can publish its immutable files
+# while Blender still owns the evaluated meshes. The caller waits for a
+# successful render and process exit before accepting the measurement.
+early_handoff = job.get("bulk_mesh") and job.get("pipeline") and pages is not None
+
+
+def publish_capture():
+    if not result["triangles"]:
+        raise RuntimeError("empty capture")
+    if job.get("pipeline"):
+        # The chart bake appends specular map indices but never renumbers
+        # material slots or moves triangles. Hand off immutable corner data.
+        early = dict(blocks=blocks, materials=materials.table, camera=result["camera"])
+        (out / "blocks.json").write_text(json.dumps(early))
+        print("GEOMETRY_READY", flush=True)
+    before_tiles = time.perf_counter()
+    world_ms = 1000 * (before_geometry - start)
+    if pages is not None:
+        pages.flush(final=True)
+        atlas_side = 4
+    else:
+        atlas_side = materials.bake(source_scene=sc, threads=job.get("bake_threads", 3))
+        profile["tile_render_ms"] = materials.render_ms
+    after_tiles = time.perf_counter()
+    (out / "dependencies.json").write_text(json.dumps(dependencies))
+    result["tiles"] = len(materials.tiles)
+    if job.get("first_frame"):
+        result["owners"] = owners
+        result["chart_domains"] = sorted(set(materials.planes) | materials.hair_grid)
+        result["tile_sources"] = [[m.name_full, n, i, k] for m, n, i, k in materials.tiles]
+    (out / "scene.json").write_text(json.dumps(result, indent=2))
+    (out / "audit.json").write_text(json.dumps(materials.audit, indent=2))
+    print(
+        "RESULT "
+        + json.dumps(
+            dict(
+                stages=profile,
+                atlas_side=atlas_side,
+                startup_ms=load_ms,
+                world_ms=world_ms,
+                geometry_ms=1000 * (before_tiles - before_geometry),
+                material_ms=None if pages is not None else 1000 * (after_tiles - before_tiles),
+                triangles=result["triangles"],
+                curves=result["curves"],
+                lights=len(lights),
+                materials=len(materials.table),
+                tiles=result["tiles"],
+                seconds=time.perf_counter() - start,
+                launch_ns=int(os.environ["NB_BENCH_LAUNCH_NS"]),
+            )
+        ),
+        flush=True,
+    )
+
+
+
 class Capture(bpy.types.RenderEngine):
     bl_idname = "NB_PRODUCTION"
     bl_label = "NeoBlender production"
@@ -425,6 +488,8 @@ class Capture(bpy.types.RenderEngine):
     def render(self, dg):
         try:
             self_clock = time.perf_counter()
+            if early_handoff:
+                profile["graph_eval_ms"] = 1000 * (self_clock - before_geometry)
             assert dg.mode == "RENDER"
             camera(dg.scene_eval.camera)
             if pages is not None and pages.needs_instances and not job.get("render_graph_only"):
@@ -480,7 +545,11 @@ class Capture(bpy.types.RenderEngine):
                         notes.append([o.name, "unsupported " + o.type])
                     if job.get("first_frame") and len(blocks) > first:
                         owners.append([o.name_full, first, len(blocks), bool(i.is_instance)])
+                if early_handoff:
+                    profile["graph_walk_ms"] = 1000 * (time.perf_counter()-self_clock)
             profile["mesh_ms"] = (time.perf_counter() - self_clock) * 1000
+            if early_handoff:
+                publish_capture()
             print("MESH_EXPORT_SECONDS", time.perf_counter() - self_clock)
             self.end_result(self.begin_result(0, 0, 1, 1))
         except Exception:
@@ -601,47 +670,8 @@ if not job.get("live"):
     bpy.ops.render.render(scene=sc.name)
     if "error" in result or not result["triangles"]:
         raise RuntimeError(result.get("error", "empty capture"))
-    if job.get("pipeline"):
-        # The chart bake appends specular map indices but never renumbers
-        # material slots or moves triangles. Hand off immutable corner data.
-        early = dict(blocks=blocks, materials=materials.table, camera=result["camera"])
-        (out / "blocks.json").write_text(json.dumps(early))
-        print("GEOMETRY_READY", flush=True)
-    before_tiles = time.perf_counter()
-    world_ms = 1000 * (before_geometry - start)
-    if pages is not None:
-        pages.flush(final=True)
-        atlas_side = 4
+    if not early_handoff:
+        publish_capture()
     else:
-        atlas_side = materials.bake(source_scene=sc, threads=job.get("bake_threads", 3))
-        profile["tile_render_ms"] = materials.render_ms
-    after_tiles = time.perf_counter()
-    (out / "dependencies.json").write_text(json.dumps(dependencies))
-    result["tiles"] = len(materials.tiles)
-    if job.get("first_frame"):
-        result["owners"] = owners
-        result["chart_domains"] = sorted(set(materials.planes) | materials.hair_grid)
-        result["tile_sources"] = [[m.name_full, n, i, k] for m, n, i, k in materials.tiles]
-    (out / "scene.json").write_text(json.dumps(result, indent=2))
-    (out / "audit.json").write_text(json.dumps(materials.audit, indent=2))
-    print(
-        "RESULT "
-        + json.dumps(
-            dict(
-                stages=profile,
-                atlas_side=atlas_side,
-                startup_ms=load_ms,
-                world_ms=world_ms,
-                geometry_ms=1000 * (before_tiles - before_geometry),
-                material_ms=None if pages is not None else 1000 * (after_tiles - before_tiles),
-                triangles=result["triangles"],
-                curves=result["curves"],
-                lights=len(lights),
-                materials=len(materials.table),
-                tiles=result["tiles"],
-                seconds=time.perf_counter() - start,
-                launch_ns=int(os.environ["NB_BENCH_LAUNCH_NS"]),
-            )
-        ),
-        flush=True,
-    )
+        launch = int(os.environ["NB_BENCH_LAUNCH_NS"])
+        print("GRAPH_FINISHED", (time.time_ns()-launch)/1.e6, flush=True)

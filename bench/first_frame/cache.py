@@ -27,7 +27,11 @@ def inputs(src, binary):
              here / "parallel_geometry.py", here / "pool.py", here / "blender_host.py",
              here.parents[1] / "interop/web/portal.py"]
     files += [production / f for f in ("capture.py", "materials.py", "config.py")]
-    return [stamp(p) for p in files]
+    # A native converter change must invalidate even a disk hit. Its
+    # presence is optional on the portable foreach_get path.
+    files.extend((here / "bulk_mesh.py", here / "bulk_mesh.c"))
+    lib = here.parents[1] / "target/release/libnbmesh.dylib"
+    return [stamp(p) for p in files] + [stamp(lib, missing_ok=True)]
 
 
 def contents(folder, side, count):

@@ -67,6 +67,7 @@ class Batch:
         self.stream = stream
         self.jobs = []
         self.cache = {}
+        self.gray = {}
         self.borrow = borrow
         self.stats = profile
         profile.update(bulk_meshes=0, bulk_instances=0, bulk_triangles=0,
@@ -178,4 +179,5 @@ class Batch:
             self.stats["write_ms"] += elapsed
         finally:
             self.cache.clear()
+            self.gray.clear()
             self.jobs.clear()

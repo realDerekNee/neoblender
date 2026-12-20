@@ -122,6 +122,9 @@ class NativeMesh(unittest.TestCase):
                     for sign in (-1., 1.):
                         m = np.eye(4, dtype=np.float32)
                         m[0, 0], m[1, 1], m[2, 2] = sign*2, 0.5, 1.5
+                        m[:3, :3] += rng.uniform(-0.125, 0.125, size=(3, 3)).astype(np.float32)
+                        # Include the final partial SIMD tile for both arrays.
+                        ids[-1], ix[-1, 0] = len(xyz)-1, len(ids)-1
                         m[:3, 3] = [3, 1, -2]
                         ref.append(corners(record, m).tobytes())
                         batch.submit(record, ix, m, np.linalg.inv(m[:3, :3]), sign < 0)

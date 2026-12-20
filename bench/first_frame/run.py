@@ -285,6 +285,12 @@ def pipeline(src, folder, job, start, open_job=None, open_renderer=None):
                 else:
                     worker.stdin.close()
     capture, _ = inspect_log(capture_log, proc.returncode)
+    if job.get("bulk_mesh") and baker:
+        finished = [float(line.split()[1]) for line in capture_log.read_text().splitlines()
+                    if line.startswith("GRAPH_FINISHED ")]
+        if len(finished) != 1 or not finished[0] > 0:
+            raise ValueError("incomplete Blender render graph after geometry handoff")
+        capture["graph_finished_ms"] = finished[0]
     row, metrics = inspect_log(metal_log, worker.returncode)
     if charts is not None:
         capture["plan_ms"] = capture["stages"].get("plan_ms", 0.)
