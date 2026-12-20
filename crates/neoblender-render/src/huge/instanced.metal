@@ -331,7 +331,12 @@ inline float light_importance(constant LampData &l,float3 p){
     float factor=kind==1u?.25f:max(.03f,dot(-d,l.z.xyz)*rsqrt(max(r2,1.e-12f)));
     return factor*maxc(l.power.xyz)/max(1.e-10f,r2+.25f*area);
 }
-struct SampledLamp{float3 dir,le;float dist,pdf,total;uint mask;bool shadow;};
+// With restricted visibility only part of the BSDF mixture can illuminate
+// the point. Use the flat lamp distribution for the *balance heuristic*
+// in both directions. The draw still uses spatial importance and its
+// reciprocal in le. Mixing those two probabilities would bias the result.
+inline bool restricted_lamp(uint mask){return (mask&14u)!=14u;}
+struct SampledLamp{float3 dir,le;float dist,misPdf,total;uint mask;bool shadow;};
 __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBuffers &b,uint count,float3 p,float3 u){
     SampledLamp v={};
     float total=0;
@@ -352,7 +357,7 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
             float2 xy=polar(u.yz)*tan(l.y.w*.5f);
             v.dir=normalize(-l.z.xyz+l.x.xyz*xy.x+l.y.xyz*xy.y);v.dist=INFINITY;
             float r=tan(l.y.w*.5f),c=max(0.f,dot(-v.dir,l.z.xyz));
-            v.pdf=r>0.f?a/(total*PI_F*r*r*c*c*c):INFINITY;
+            v.misPdf=r>0.f?a/(total*PI_F*r*r*c*c*c):INFINITY;
         }else{
             float3 delta=l.center.xyz-p;
             float3 x=l.x.xyz,y=l.y.xyz;
@@ -363,7 +368,7 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
                 delta+=x*xy.x+y*xy.y;
                 float jac=distance*powr(max(1.e-12f,dot(delta,delta)),-1.5f);
                 v.le*=.25f*INV_PI_F*jac;
-                v.pdf=l.x.w>0.f?a/(total*PI_F*l.x.w*l.x.w*jac):INFINITY;
+                v.misPdf=l.x.w>0.f?a/(total*PI_F*l.x.w*l.x.w*jac):INFINITY;
             }else{
                 float2 xy=kind==4u?polar(u.yz)*.5f:u.yz-.5f;
                 delta+=x*(xy.x*l.x.w)+y*(xy.y*l.y.w);
@@ -371,16 +376,17 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
                 float jac=max(0.f,dot(-delta,l.z.xyz))*inv*inv*inv;
                 float area=l.x.w*l.y.w*(kind==4u?.25f*PI_F:1.f);
                 v.le*=INV_PI_F*jac;
-                v.pdf=a/max(1.e-20f,total*jac*area);
+                v.misPdf=a/max(1.e-20f,total*jac*area);
             }
             v.dist=length(delta);v.dir=delta/max(1.e-9f,v.dist);
         }
+        if(restricted_lamp(v.mask))v.misPdf*=total/(a*float(count));
         break;
     }
     return v;
 }
 
-// Use the identical selection probability and solid-angle measure for
+// Use the identical heuristic density and solid-angle measure for
 // analytic lamp hits and light samples. A sum includes overlapping softboxes.
 inline float pair_balance(float pdf,float other){
     float t=other/max(1.e-20f,pdf);
@@ -424,7 +430,8 @@ inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,floa
             }
             jac=cosine/(t*t);
         }
-        float other=light_importance(l,p)/(total*area*jac);
+        float other=restricted_lamp(uint(l.power.w))?1.f/(float(count)*area*jac):
+                    light_importance(l,p)/(total*area*jac);
         float weight=pdf==0.f?1.f:pair_balance(pdf,other);
         radiance+=l.power.xyz*(scale*INV_PI_F*weight/area);
     }
@@ -724,7 +731,11 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         // must never spawn a new scattering event beyond the bounce budget.
         bool terminal=info.depth.x>uint(cam[6].x)||any(info.depth.yzw>uint3(cam[6].yzw));
         bool camera=mask==1u;
+        // A hit after a BSDF draw belongs to the previous lighting event.
+        // The first such hit is still direct light. A newly sampled lamp at
+        // this vertex instead uses the current bounce, including in queues.
         float limit=NB_UNCLAMPED?0.f:(info.depth.x?cam[8].y:cam[8].x);
+        float hitLimit=NB_UNCLAMPED?0.f:(info.depth.x>1u?cam[8].y:cam[8].x);
         ProjectHit h={};
 #if NB_WAVE
         if(stage && step==first){
@@ -767,11 +778,11 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         if(!camera&&previousTotal>0.f){
             float offset=max(0.f,dot(r.origin-previousP,r.direction));
             float end=h.type==intersection_type::none?INFINITY:offset+h.distance;
-            L+=clipped(tp*lamp_hits(b,batch.lights,previousTotal,previousP,r.direction,offset,end,mask,previousPdf),limit);
+            L+=clipped(tp*lamp_hits(b,batch.lights,previousTotal,previousP,r.direction,offset,end,mask,previousPdf),hitLimit);
         }
         if(h.type==intersection_type::none){
             if(cam[5].w>0.f&&camera)alpha=1.f-avg3(tp);
-            else L+=clipped(tp*cam[5].xyz,limit);
+            else L+=clipped(tp*cam[5].xyz,hitLimit);
             break;
         }
         auto mesh=shape(b,h);
@@ -780,7 +791,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         if(batch.pad0==8u&&h.type==intersection_type::curve)break;
         if(batch.pad0==9u&&mesh.stride==0u&&uint(programs[mesh.program+11].x)>90u)break;
 #endif
-        if(any(glow!=0.f))L+=tp*glow*h.distance;
+        if(any(glow!=0.f))L+=clipped(tp*glow*h.distance,hitLimit);
         // The material can still transmit, bound a volume or emit.
         if(terminal && !(mesh.flags & (1u|2u|64u)))break;
         auto q=project_point(b,h,r,info,window);
@@ -870,7 +881,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                 ao=tp*visible;
             }
         }
-        L+=clipped(tp*cl.emission,limit);
+        L+=clipped(tp*cl.emission,hitLimit);
         if(terminal||cl.sw_sum<=0.f)break;
         if(scatter.w>0.f&&maxc(scatter.xyz)>1.e-6f&&info.depth.y==0u){
             for(uint j=0;j<cl.n;j++){
@@ -897,7 +908,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         if(maxc(lamp.le)>0.f){
             float4 eval=visible_bsdf(cl,wi,lamp.dir,lamp.mask);
             float3 bsdf=eval.xyz;
-            bsdf*=pair_balance(lamp.pdf,eval.w);
+            bsdf*=pair_balance(lamp.misPdf,eval.w);
             if(maxc(bsdf)>0.f){
 #if NB_DEFER
                 if(lamp.shadow){

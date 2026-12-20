@@ -628,23 +628,23 @@ mkdir -p "$out"
 for scene in spring junk; do
     n=20
     if [ "$scene" = junk ]; then n=24; fi
-    for run in day07 day17; do
+    for run in fin07 fin17; do
         "$P" bench/huge/cold.py "$run" "$scene" "$n"
     done
-    "$P" bench/huge/native.py paired v7 "$scene" --source root7 --spp "$n" --seed 17431 --repeat 4
-    "$P" bench/huge/native.py compose gv7 "$scene" --source v7 --compositor gpu
+    "$P" bench/huge/native.py paired w7 "$scene" --source root7 --spp "$n" --seed 17431 --repeat 4
+    "$P" bench/huge/native.py compose gw7 "$scene" --source w7 --compositor gpu
     for seed in 69061 91387 233 9941; do
         samples=$n
         if [ "$seed" -lt 10000 ]; then samples=128; fi
-        "$P" bench/huge/native.py paired "v7r$seed" "$scene" --source root7 --spp "$samples" --seed "$seed"
+        "$P" bench/huge/native.py paired "w7r$seed" "$scene" --source root7 --spp "$samples" --seed "$seed"
     done
-    "$P" bench/huge/cold_score.py "$scene" v7 "$out/cold-$scene.json" day07 day17
-    "$P" bench/huge/split_gate.py "$scene" root7 v7 v7r "$n" "$out/$scene.json"
+    "$P" bench/huge/cold_score.py "$scene" w7 "$out/cold-$scene.json" fin07 fin17
+    "$P" bench/huge/split_gate.py "$scene" root7 w7 w7r "$n" "$out/$scene.json"
 done
 "$P" bench/huge/native.py capture sealed7 spring junk --seal
 "$P" bench/huge/native.py reopen reuse7 spring junk --source sealed7
-"$P" bench/huge/transport.py native v7 stream5 spring-skin junk-skin junk-smoke
-"$P" bench/huge/transport_score.py v7 pairs6 "$out/transport.json"
+"$P" bench/huge/transport.py native w7 stream5 spring-skin junk-skin junk-smoke
+"$P" bench/huge/transport_score.py w7 pairs6 "$out/transport.json"
 ```
 
 For a different native budget use a fresh tag for the three timed seeds
@@ -697,9 +697,30 @@ for scene in spring junk; do
     if [ "$scene" = junk ]; then n=896; fi
     i=0
     for seed in 11371 35267 71429 93563; do
-        "$P" bench/huge/native.py paired "full7$i" "$scene" --source root7 --spp "$n" --seed "$seed"
+        "$P" bench/huge/native.py paired "end7$i" "$scene" --source root7 --spp "$n" --seed "$seed"
         i=$((i+1))
     done
-    "$P" bench/huge/linear_groups.py "$scene" root7 full7 r6 "$out/high-$scene.json"
+    "$P" bench/huge/linear_groups.py "$scene" root7 end7 r6 "$out/high-$scene.json"
 done
 ```
+
+### Lighting and scattering controls
+
+A BSDF ray hitting a lamp on its first segment is a direct contribution.
+Use the previous bounce for background, emission and path hits. Keep
+the current bounce for explicit lighting, including deferred shadows.
+The film clamp uses mean absolute RGB and a zero control disables it.
+The background and emitter depth convention matches
+[Cycles film accumulation](https://raw.githubusercontent.com/blender/blender/02f0899d78e3/intern/cycles/kernel/film/light_passes.h).
+
+A light with restricted diffuse, glossy or transmission visibility sees
+a subset of the closure mixture. For those lights the power heuristic
+uses the flat emitter-selection probability on both the lamp and BSDF
+paths. Keep the actual importance probability in the estimator. Replacing
+it by the heuristic probability would change the expected light energy.
+Full-visibility lights continue to use the importance density on both sides.
+
+Use the fixed camera and identical seeds for each on/off pair. Compare
+the signed gain, cross-residual and per-image error together. A gain
+near one cannot exclude spatial errors or differences in unrelated
+materials. Check high-sample crops of backlit hair after changing MIS.
