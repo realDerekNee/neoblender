@@ -216,6 +216,9 @@ Use `--require-isolation` for published ratios. This rejects recorded Cycles
 overlaps, including concurrent encodes. Exclude NeoBlender overlaps before
 writing the three trials to `runs.csv`. On macOS, `--sheet` also draws the
 calibration frames and measured full-movie times in `movie-times.png`.
+Run `python3 -B "$B/cycles_review.py" "$O"` to compare all three pairs in
+`cycles-review.mp4`. This CPU-only preview repeats source frames at quarter
+speed with a native-resolution crop. All metrics use the lossless masters.
 
 ## Per-frame acceptance
 
