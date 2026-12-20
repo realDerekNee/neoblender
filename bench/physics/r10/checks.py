@@ -53,7 +53,7 @@ def gates(name=PROBE,output=OUT,collect=False):
     output.mkdir(exist_ok=True,parents=True)
     (output/"probe.json").write_text(json.dumps(rec,indent=2)+"\n")
     for p in (dest/name).glob("*.csv"):
-        shutil.copyfile(p,output/p.name)
+        (output/p.name).write_bytes(p.read_bytes().replace(b"\r\n",b"\n"))
 
 
 def scan(name=PROBE,output=OUT,collect=False):
