@@ -2485,6 +2485,15 @@ constant uint EXACT_SURFACE_BIT = 0x80000000u;
 constant uint SOURCE_ALPHA_BIT = 0x40000000u;
 constant uint SURFACE_TRI_MASK = 0x3fffffffu;
 
+// Match the CPU triangle partition in metal_pt.rs. Exact departures
+// reject the source only in its own acceleration structure. A surface
+// can be opaque to the camera and still live in the alpha structure
+// because of a transparent graph branch or a disabled shadow.
+inline uint exact_surface_skip(uint tri, float transparency, uint flags) {
+    bool in_alpha = transparency > 0.f || (flags & (2u | 8192u | (16u << 16))) != 0u;
+    return tri | EXACT_SURFACE_BIT | (in_alpha ? SOURCE_ALPHA_BIT : 0u);
+}
+
 // A paired event consists of two different objects' opposing, coincident
 // geometric faces, one transmissive and one substrate. The error bound
 // recognizes floating-point representations of the *same* plane; it is
@@ -3270,7 +3279,7 @@ inline void specular_guide(thread const Accels &A, thread const Ctx &c,
                     bool near_hit = m.p1.z > WEIGHT_CUTOFF && (tri.gn.w > 1.5f ||
                         (tri.gn.w > 0.5f && (c.triv[h.tri].v0.w == 0.0f || possible_pair_uv(c.triv[h.tri], float2(h.u, h.v)))));
                     bool use_exact = (near_hit || paired) && h.tri < SURFACE_TRI_MASK;
-                    uint exact_skip = h.tri | EXACT_SURFACE_BIT | ((m.p2.y > 0.0f || (m.flags & 2u)) ? SOURCE_ALPHA_BIT : 0u);
+                    uint exact_skip = exact_surface_skip(h.tri, m.p2.y, m.flags);
                     float3 next_tp = tp * cl.spec_alb;
                     if (cl.ideal_sw.z > 0.0f) {
                         float2 fc = fresnel_dielectric(ci, cl.eta);
@@ -4392,7 +4401,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             min(1.0f - h.u - h.v, min(h.u, h.v)) > 2e-7f) {
             TriV tv = c.triv[h.tri];
             st.o = tv.v0.xyz + h.u * tv.e1.xyz + h.v * tv.e2.xyz;
-            st.skip_tri = h.tri | EXACT_SURFACE_BIT | ((m.p2.y > 0.0f || (m.flags & 2u)) ? SOURCE_ALPHA_BIT : 0u);
+            st.skip_tri = exact_surface_skip(h.tri, m.p2.y, m.flags);
         } else {
             st.o = offset_ray(p, dot(ng, wo) >= 0.0f ? ng : -ng);
             st.skip_tri = departure_id(P, h.tri, h.t);
@@ -5985,7 +5994,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                 min(1.0f - wh.y - wh.z, min(wh.y, wh.z)) > 2e-7f) {
                 TriV tv = c.triv[htri];
                 o = tv.v0.xyz + wh.y * tv.e1.xyz + wh.z * tv.e2.xyz;
-                next_skip = htri | EXACT_SURFACE_BIT | ((m.p2.y > 0.0f || (m.flags & 2u)) ? SOURCE_ALPHA_BIT : 0u);
+                next_skip = exact_surface_skip(htri, m.p2.y, m.flags);
             } else {
                 o = offset_ray(p, dot(ng, wo) >= 0.0f ? ng : -ng);
                 next_skip = departure_id(P, htri, wh.x);

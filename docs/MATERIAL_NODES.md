@@ -72,6 +72,14 @@ passing `-- ref DIR` and then `-- capture DIR` in separate processes.
 The tests include a black AO tint, interior cameras, a finite lamp,
 wide and narrow solar discs and the new procedural outputs.
 
+Use the same source partition for exact glass departures and for host
+acceleration builds. A shadow-excluded object or a graph with a transparent
+branch belongs to the alpha structure even at a fully opaque camera hit.
+Otherwise the zero-distance source can be accepted a second time in the
+other structure. This change only identifies the departing primitive and
+does not change visibility policy. GlassHiddenShadow and GlassPathShadow
+in fixtures6.py exercise the two ways to route the same glass sphere.
+
 The legacy reflection fiber path now uses the incident azimuth projected
 perpendicular to the fiber as the receiver for the existing projected
 light selection. Its positive tail and the same receiver in reverse MIS

@@ -13,6 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from scenes import capture, references, setup
 
 CASES = (
+    "GlassHiddenShadow",
+    "GlassPathShadow",
     "UnassignedColor",
     "UnassignedAlpha",
     "OpaqueGray",
@@ -31,6 +33,27 @@ CASES = (
 
 
 def fixture(name):
+    if name in ("GlassHiddenShadow", "GlassPathShadow"):
+        # The same transmissive boundary is placed in the alpha acceleration
+        # structure by two distinct host-side decisions. It must reject its
+        # own triangle on departure in both cases.
+        sc = setup("Glass")
+        ball = bpy.context.object
+        ball.active_material.name = name
+        if name == "GlassHiddenShadow":
+            ball.visible_shadow = False
+        else:
+            graph = ball.active_material.node_tree
+            output = next(n for n in graph.nodes if n.type == "OUTPUT_MATERIAL")
+            glass = output.inputs["Surface"].links[0].from_socket
+            switch = graph.nodes.new("ShaderNodeMixShader")
+            path = graph.nodes.new("ShaderNodeLightPath")
+            transparent = graph.nodes.new("ShaderNodeBsdfTransparent")
+            graph.links.new(path.outputs["Is Shadow Ray"], switch.inputs[0])
+            graph.links.new(glass, switch.inputs[1])
+            graph.links.new(transparent.outputs[0], switch.inputs[2])
+            graph.links.new(switch.outputs[0], output.inputs["Surface"])
+        return sc
     sc = setup("Simple")
     ball = bpy.context.object
     ball.active_material.name = name
