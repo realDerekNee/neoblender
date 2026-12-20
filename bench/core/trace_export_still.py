@@ -38,6 +38,10 @@ def package(root, n):
         133,
         134,
         135,
+        137,
+        138,
+        139,
+        140,
     )
     d = root / f"round{n}"
     extract(d, n)
@@ -79,7 +83,7 @@ def package(root, n):
             and all(abs(e) <= 2 and q <= 6 for e, q in check)
         )
         extra = {}
-        if n in (122, 128, 132):
+        if n in (122, 128, 132, 140):
             crop = rows(d, "cross.csv")
             assert len(crop) == 3
             extra["dark_worst_pct"] = max(
@@ -95,7 +99,7 @@ def package(root, n):
                 "scene_sha256": shot,
                 "mode": row["mode"],
                 "role": "one_shot_glass_record_only"
-                if n in (99, 109, 122, 128, 132)
+                if n in (99, 109, 122, 128, 132, 140)
                 else "primary",
                 "spp": int(row["spp"]),
                 "width": 1280,
@@ -110,17 +114,21 @@ def package(root, n):
                 "cross_within": sum(abs(e) <= 2 and q <= 6 for e, q in check),
                 "cross_linear_worst_pct": max(q for e, q in check),
                 "cross_energy_worst_pct": max(abs(e) for e, q in check),
-                "price_qualified": approved,
+                "price_qualified": approved and "cycles_baseline" not in manifest,
+                "quality_passed": approved,
+                "cycles_same_lease": "cycles_baseline" not in manifest,
                 **extra,
                 "ms": float(row["ms"]),
                 "cycles_ms": float(row["cy_ms"]),
                 "cycles_speed": float(row["speed"])
-                if row["speed"] and approved
+                if row["speed"] and approved and "cycles_baseline" not in manifest
                 else None,
             }
         )
     assert len(entries) == 1
     profile = {"revision": manifest["snapshot"], "opt_in": True, "selected": entries}
+    if "cycles_baseline" in manifest:
+        profile["cycles_baseline"] = manifest["cycles_baseline"]
     (d / "profiles.json").write_text(json.dumps(profile, indent=2) + "\n")
     with ZipFile(d / "replay.zip", "w", ZIP_DEFLATED, compresslevel=5) as z:
         z.write(Path(__file__).with_name("trace_portable.py"), "trace_portable.py")
@@ -168,6 +176,14 @@ def package(root, n):
                 "regions.csv",
             ],
             132: [
+                "cross.csv",
+                "crops.npz",
+                "flux.csv",
+                "commands.csv",
+                "price.csv",
+                "regions.csv",
+            ],
+            140: [
                 "cross.csv",
                 "crops.npz",
                 "flux.csv",

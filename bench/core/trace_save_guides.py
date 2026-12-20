@@ -12,10 +12,10 @@ from product_linear import load
 from trace_breakdown import HITS
 
 
-def supplement(root):
+def supplement(root, n=132):
     mb.locked()
     original = root / "round128"
-    replay = root / "round132" / "diagnostics"
+    replay = root / f"round{n}" / "diagnostics"
     replay.mkdir()
     exe = pm.work / "v141/gpu_bench"
     rows = []
@@ -97,7 +97,11 @@ def attach(root):
 
     from physics_r2_report import read
 
-    d = root / "round132/diagnostics"
+    (d,) = [
+        root / f"round{n}/diagnostics"
+        for n in [132, 140]
+        if (root / f"round{n}/diagnostics/identity.csv").exists()
+    ]
     rows = read(d / "identity.csv")
     assert len(rows) == 9
     for r in rows:

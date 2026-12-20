@@ -10,7 +10,9 @@ import trace_stable as stable
 from product_linear import load
 
 GROUP = (
-    (133, 134, 135)
+    (137, 138, 139)
+    if gate.R8
+    else (133, 134, 135)
     if gate.R7 and "--packets" in sys.argv
     else (129, 130, 131)
     if gate.R7 and "--strict-constants" in sys.argv
@@ -24,7 +26,7 @@ GROUP = (
 
 # The optimized R7 build runs both products under the same probe set.
 # One request and one deadline for the full batch, including both Cycles jobs.
-EXTRA = {129: (128,), 133: (132,)}.get(GROUP[0], ())
+EXTRA = {129: (128,), 133: (132,), 137: (140,)}.get(GROUP[0], ())
 PANELS = GROUP + EXTRA
 
 
@@ -94,10 +96,10 @@ def main(root, action):
     for n in PANELS:
         print("panel", n, flush=True)
         stable.main(root, "worker", n)
-    if GROUP[0] == 133:
+    if GROUP[0] in (133, 137):
         from trace_save_guides import supplement
 
-        supplement(root)
+        supplement(root, 140 if GROUP[0] == 137 else 132)
 
 
 if __name__ == "__main__":

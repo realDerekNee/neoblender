@@ -79,6 +79,7 @@ def digest(path):
 
 
 def compare(root, first=123):
+    label = "R8" if first == 137 else "R7"
     runs = ["refPrior", "ref80e085"]
     paired = []
     clocks = []
@@ -165,7 +166,7 @@ def compare(root, first=123):
             )
     print("paired medians", np.median([r["delta_ms"] for r in paired]))
     panel, draw, txt = canvas(1696, 838)
-    txt(40, 52, "手机    /    R7 前后的 27 帧", 38, FG, True)
+    txt(40, 52, f"手机    /    {label} 前后的 27 帧", 38, FG, True)
     txt(1656, 52, "每颗预热 1 帧，计 3 帧    ·    整帧毫秒", 24, SOFT, anchor="rm")
     vals = [x[k] for x in clocks for k in ["before_ms", "after_ms"]]
     low = int(min(vals + [90]) / 5) * 5
@@ -176,7 +177,7 @@ def compare(root, first=123):
         txt(108, yy(v), f"{v}", 19, SOFT, anchor="rm")
     draw.line((126, yy(100.7), 1654, yy(100.7)), fill=GOLD, width=2)
     txt(42, 127, "●   接入前", 23, SOFT)
-    txt(244, 127, "●   R7", 23, MINT)
+    txt(244, 127, f"●   {label}", 23, MINT)
     txt(1654, 127, "固定时限   100.7 ms", 23, GOLD, anchor="rm")
     for i, v in enumerate(clocks):
         x = 149 + i * 55 + (i // 3) * 6
@@ -195,7 +196,7 @@ def compare(root, first=123):
     txt(
         42,
         779,
-        f"R7 逐帧达标   {sum(r['within'] for r in clocks)} / 27     ·     九颗种子交叉画质   {sum(v['passed'] for v in results)} / 81     ·     接入前后线性输出逐字节一致   {sum(r['before_sha'] == r['after_sha'] for r in paired)} / 9",
+        f"{label} 逐帧达标   {sum(r['within'] for r in clocks)} / 27     ·     九颗种子交叉画质   {sum(v['passed'] for v in results)} / 81     ·     接入前后线性输出逐字节一致   {sum(r['before_sha'] == r['after_sha'] for r in paired)} / 9",
         24,
         FG,
     )
@@ -208,4 +209,5 @@ if __name__ == "__main__":
         "compare": compare,
         "strict": lambda root: compare(root, 129),
         "packet": lambda root: compare(root, 133),
+        "r8": lambda root: compare(root, 137),
     }[sys.argv[2]](Path(sys.argv[1]))

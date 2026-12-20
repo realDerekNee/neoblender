@@ -1,4 +1,4 @@
-"""Run unmodified physics audit R5/R6 probes under a single FIFO lease, never time them."""
+"""Run unmodified physics audit R5–R8 probes under a single FIFO lease, never time them."""
 
 import hashlib
 import json
@@ -9,14 +9,18 @@ from pathlib import Path
 
 import metal_batch as mb
 
-R7 = "--r7" in sys.argv
+R8 = "--r8" in sys.argv
+R7 = "--r7" in sys.argv or R8
 R6 = "--r6" in sys.argv or R7
 TOOLS = "tools-r7" if R7 else "tools-r6" if R6 else "tools-r5"
-FOLDER = "physics-r7" if R7 else "physics-r6" if R6 else "physics-r5"
-SWITCH = ["--r7"] if R7 else ["--r6"] if R6 else []
+FOLDER = (
+    "physics-r8" if R8 else "physics-r7" if R7 else "physics-r6" if R6 else "physics-r5"
+)
+SWITCH = ["--r8"] if R8 else ["--r7"] if R7 else ["--r6"] if R6 else []
 TOOL = Path(".audit", TOOLS, "bench/physics").resolve()
 ROOT = Path.cwd().resolve()
-AUDIT = "6f0fa397" if R7 else "8f882a93" if R6 else "6a955c57"
+# R8 kept the same top-level adapter. Verify every byte against the R8 tree.
+AUDIT = "7dedd70a" if R8 else "6f0fa397" if R7 else "8f882a93" if R6 else "6a955c57"
 CYCLES = "physics-r2/c64f907f1cf2"
 
 

@@ -152,7 +152,7 @@ def calculate(root, n):
             root,
             n,
             main,
-            {122: "refMask", 128: "refT48", 132: "refControl"}[n],
+            {122: "refMask", 128: "refT48", 132: "refControl", 140: "refControl"}[n],
         )
 
 

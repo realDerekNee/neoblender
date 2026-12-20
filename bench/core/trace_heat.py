@@ -18,7 +18,17 @@ from trace_stable import config
 
 
 def archive(root, d, snap):
-    actual = root / ("physics-r7" if int(d.name[5:]) >= 122 else "physics-r6") / snap
+    actual = (
+        root
+        / (
+            "physics-r8"
+            if int(d.name[5:]) >= 137
+            else "physics-r7"
+            if int(d.name[5:]) >= 122
+            else "physics-r6"
+        )
+        / snap
+    )
     src = actual / f"probe-0-{snap}"
     tables = read(src / "summary.csv")
     assert {r["profile"] for r in tables} == {"physics", "product"}

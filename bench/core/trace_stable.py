@@ -16,8 +16,40 @@ from trace_breakdown import SAFE, dump, execute
 from trace_dispatch import check
 from trace_verify_dispatch import TRIM
 
+# A device recovery in Cycles halted R133. R8 is an engine-to-engine
+# regression run only. Do not render that Cycles workload again.
+PINNED = {137: 129, 138: 130, 139: 131, 140: 128}
 
-# Every batch is priced only against the Cycles frames from its own lease.
+
+def baseline(root, n):
+    if n not in PINNED:
+        return {}
+    k = PINNED[n]
+    original = root / f"round{k}"
+    d = original / "cycles"
+    spec = reference(root, n)
+    ta.tc.verify(d, spec)
+    assert load(original / "batch.json")["snapshot"] == "5a346b4ad019"
+    assert 0 < load(original / "lease.json")["seconds"] < 270
+    assert (d / "cycles128.py").read_text() == pm.blender_script()
+    files = [
+        "plan.json",
+        "cycles128.py",
+        "actual.json",
+        "blender.log",
+        *[name + ".f32" for name in spec["cases"]],
+    ]
+    return {
+        "cycles_baseline": {
+            "round": k,
+            "same_lease": False,
+            "role": "historical_only",
+            "lease": load(original / "lease.json"),
+            "sha256": {name: pm.digest(d / name) for name in files},
+        }
+    }
+
+
 def config(root, n):
     if n == 107:
         rev = "f8233c8fb0bc"
@@ -148,6 +180,19 @@ def config(root, n):
             ("refWalk14", {**walk, "NB_CORE_GLASS_WALK": "14"}),
         ]
         return "308546bf6402", ids, arm, modes, "refWalk7", False
+    if n in (137, 138, 139):
+        _, ids, arm, modes, primary, _ = config(root, n - 8)
+        return "0676c9fb2db9", ids, arm, modes, primary, n == 137
+    if n == 140:
+        _, ids, arm, prior, _, _ = config(root, 128)
+        base = dict(prior)["refT32"]
+        cull = {**base, "NB_CORE_GLASS_CULL": "1"}
+        modes = [
+            ("refCull", cull),
+            ("refControl", base),
+            ("refCull64", {**cull, "NB_CORE_GLASS_PACKETS": "64"}),
+        ]
+        return "0676c9fb2db9", ids, arm, modes, "refCull", False
     if n == 132:
         _, ids, arm, prior, _, _ = config(root, 128)
         base = dict(prior)["refT32"]
@@ -236,6 +281,8 @@ def reference(root, n):
 
 
 def binary_number(n):
+    if n in (137, 138, 139, 140):
+        return 137
     if n in (132, 133, 134, 135):
         return 142
     if n in (128, 129, 130, 131):
@@ -249,6 +296,7 @@ def binary_number(n):
 
 def plan(root, n):
     snap, seeds, arm, modes, primary, audit = config(root, n)
+    prior = pm.work / ("v142/gpu_bench" if n >= 137 else "v122/gpu_bench")
     version = pm.work / f"v{binary_number(n)}"
     exe = version / "gpu_bench"
     tests = version / "metal_budget_tests"
@@ -256,7 +304,7 @@ def plan(root, n):
     for i, s in enumerate(seeds):
         shift = (
             (n + i + int(n >= 133)) % 2
-            if n in (123, 124, 125, 129, 130, 131, 133, 134, 135)
+            if n in (123, 124, 125, 129, 130, 131, 133, 134, 135, 137, 138, 139)
             else i * len(modes) // 3
         )
         for label, flags in modes[shift:] + modes[:shift]:
@@ -267,23 +315,22 @@ def plan(root, n):
                     "spp": limit(arm, label),
                     "seed": s,
                     "mode": f"{label}_{s}",
-                    "program": str(
-                        pm.work / "v122/gpu_bench" if label == "refPrior" else exe
-                    ),
+                    "program": str(prior if label == "refPrior" else exe),
                 }
             )
     assert len({j["mode"] for j in jobs}) == len(jobs) == 3 * len(modes)
     return {
+        **baseline(root, n),
         "snapshot": snap,
         "sha": pm.digest(exe),
         **(
             {
                 "before": {
-                    "snapshot": "17650be14e2b",
-                    "sha": pm.digest(pm.work / "v122/gpu_bench"),
+                    "snapshot": "4e54f9b011f0" if n >= 137 else "17650be14e2b",
+                    "sha": pm.digest(prior),
                 }
             }
-            if n in (123, 124, 125, 129, 130, 131, 133, 134, 135)
+            if n in (123, 124, 125, 129, 130, 131, 133, 134, 135, 137, 138, 139)
             else {}
         ),
         "tests": pm.digest(tests),
@@ -328,6 +375,11 @@ def validate(j, log):
         walk = j["settings"].get("NB_CORE_GLASS_WALK")
         if walk:
             assert log.count(f"nb: glass walk steps={walk} depth=12") == 4
+            radii = re.findall(r"nb: rectangle clearance radius=([.\d]+)", log)
+            if j["settings"].get("NB_CORE_GLASS_CULL") == "1":
+                assert len(radii) == 4 and min(map(float, radii)) > 0
+            else:
+                assert not radii
             packets = j["settings"].get("NB_CORE_GLASS_PACKETS")
             if packets:
                 shift = {"64": 6, "256": 8}[packets]
@@ -389,8 +441,13 @@ def main(root, action, n):
             dump(d / "selection.json", rank_phone(root))
             assert batch["sha"] == load(root / "round112/batch.json")["sha"]
         c.mkdir()
-        dump(c / "plan.json", spec)
-        (c / "cycles128.py").write_text(pm.blender_script())
+        if n in PINNED:
+            old = root / f"round{PINNED[n]}" / "cycles"
+            for name in batch["cycles_baseline"]["sha256"]:
+                shutil.copyfile(old / name, c / name)
+        else:
+            dump(c / "plan.json", spec)
+            (c / "cycles128.py").write_text(pm.blender_script())
         dump(d / "batch.json", batch)
         if action == "prepare":
             return
@@ -421,21 +478,25 @@ def main(root, action, n):
             d / "masks.log",
         )
         assert f"test result: ok. {len(probes)} passed; 0 failed;" in r
-    mb.run_child(
-        [
-            mb.BLENDER,
-            "--background",
-            "--factory-startup",
-            "--python-exit-code",
-            "2",
-            "--python",
-            str(c / "cycles128.py"),
-            "--",
-            str(c / "plan.json"),
-        ],
-        os.environ,
-        c / "blender.log",
-    )
+    if n in PINNED:
+        for name, digest in batch["cycles_baseline"]["sha256"].items():
+            assert pm.digest(c / name) == digest
+    else:
+        mb.run_child(
+            [
+                mb.BLENDER,
+                "--background",
+                "--factory-startup",
+                "--python-exit-code",
+                "2",
+                "--python",
+                str(c / "cycles128.py"),
+                "--",
+                str(c / "plan.json"),
+            ],
+            os.environ,
+            c / "blender.log",
+        )
     ta.tc.verify(c, spec)
     for j in batch["jobs"]:
         mb.locked()
