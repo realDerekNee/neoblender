@@ -972,6 +972,7 @@ struct WfCommonPsos {
     prep_step: Pso,
     resolve: Pso,
     resolve_refine: Pso,
+    flight: OnceLock<Result<[Pso; 2], String>>,
 }
 
 struct WfSpecPsos {
@@ -1360,6 +1361,7 @@ impl Gpu {
                     prep_step: self.make_plain_pso("wf_prep_step")?,
                     resolve: self.make_plain_pso("wf_resolve")?,
                     resolve_refine: self.make_plain_pso("wf_resolve_refine")?,
+                    flight: OnceLock::new(),
                 })
             })
             .as_ref()
@@ -1565,12 +1567,13 @@ fn init() -> Result<Gpu, String> {
             opts.setMathMode(MTLMathMode::Fast);
         }
         let src = format!(
-            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n#define NB_GLOSSY_LIMIT {}u\n{SRC}",
+            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n#define NB_GLOSSY_LIMIT {}u\n#define NB_FLIGHT_PILOT {}u\n{SRC}",
             u8::from(crate::pathtracer::physics_reference()),
             u8::from(crate::pathtracer::physics_unclamped()),
             u8::from(crate::pathtracer::reciprocal_bsdf()),
             u8::from(crate::pathtracer::filter_glossy()),
             crate::pathtracer::glossy_limit(),
+            crate::pathtracer::volume_pilot_samples(),
         );
         dev.newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
             .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?
@@ -2890,10 +2893,25 @@ fn render_attempt(
             && spp >= 16
         {
             params.guide_mode |= 0x200;
+            // Two accumulators per pixel. In capped mode cache the prior
+            // separately and share scratch with the separable pilot filter.
+            let slots = if crate::pathtracer::physics_unclamped() {
+                2 * npx + need_paths
+            } else {
+                3 * npx + need_paths.max(2 * npx)
+            };
             Some(
-                dev.newBufferWithLength_options((2 * npx + need_paths) * 16, MTLResourceOptions::StorageModePrivate)
+                dev.newBufferWithLength_options(slots * 16, MTLResourceOptions::StorageModePrivate)
                     .ok_or("volume guide allocation failed")?,
             )
+        } else {
+            None
+        };
+        let pilot = crate::pathtracer::volume_pilot_samples();
+        let update_flight = if !crate::pathtracer::physics_unclamped() && flight_history.is_some() {
+            Some(wfc.flight.get_or_init(|| Ok([
+                g.make_plain_pso("wf_flight_rows")?, g.make_plain_pso("wf_flight_columns")?,
+            ])).as_ref().map_err(|e| e.clone())?)
         } else {
             None
         };
@@ -2974,7 +2992,13 @@ fn render_attempt(
             } else {
                 batch
             };
-            params.sample_count = samples.min(next_stop(s0) - s0);
+            // A region may fit many film samples into one batch. Do not
+            // skip the refresh that would run at this sample in a still.
+            let mut until = next_stop(s0);
+            if update_flight.is_some() && s0 < 128 {
+                until = until.min((s0 + 1).next_power_of_two().max(pilot));
+            }
+            params.sample_count = samples.min(until - s0);
             debug_assert!(params.sample_count > 0 && lanes * params.sample_count as usize <= need_paths);
             let mask =
                 adaptive_gpu
@@ -3234,6 +3258,21 @@ fn render_attempt(
                     depth: 1,
                 },
             );
+            if (pilot..=128).contains(&s0) && s0.is_power_of_two() && s0 < spp {
+                if let Some(passes) = update_flight {
+                    for pass in passes {
+                        enc.setComputePipelineState(pass);
+                        unsafe {
+                            enc.setBytes_length_atIndex(params_ptr, params_len, 0);
+                            enc.setBuffer_offset_atIndex(flight_history.as_deref(), 0, 1);
+                        }
+                        enc.dispatchThreads_threadsPerThreadgroup(
+                            MTLSize { width: w as usize, height: h as usize, depth: 1 },
+                            MTLSize { width: 8, height: 8, depth: 1 },
+                        );
+                    }
+                }
+            }
             enc.endEncoding();
             cb.commit();
             passes.submitted(cb)?;

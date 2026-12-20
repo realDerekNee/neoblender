@@ -2861,6 +2861,10 @@ inline float3 liquid_direction(constant Params &P,float3 pos,float3 d,float2 u,t
 // pixel, followed by scratch for the volume direct term of each live path.
 // Only read statistics from fully resolved batches of the current frame.
 constant uint FLIGHT_GUIDE = 0x200u;
+#ifndef NB_FLIGHT_PILOT
+#define NB_FLIGHT_PILOT 16u
+#endif
+constant uint FLIGHT_ROWS = NB_UNCLAMPED ? 2u : 3u;
 // Negative priors are control states, never probabilities.
 constant float PHYSICAL_FLIGHT = -2.f;
 constant float EMPTY_HISTORY = -1.f;
@@ -2881,6 +2885,44 @@ inline float3 flight_prior(constant Params &p, device const float4 *history, uin
     if (maxc(t.xyz)<=1e-12f) return EMPTY_HISTORY;
     float loss=t.w>0.f ? 1.f-exp(-s.w/t.w) : 1.f;
     return clamp(s.xyz/max(t.xyz,1e-12f),0.f,1.f)/max(loss,1e-6f);
+}
+
+// A camera segment before the glass can scatter even if a later
+// refracted segment misses the liquid. In capped mode its sampling PDF
+// affects the post-clamp expectation. Filter the two energy estimates,
+// but keep the optical depth of the centre pixel. Read only complete
+// pilot passes, never the film or the current sample. The horizontal
+// pass reuses the direct-light scratch after resolve has consumed it.
+inline void flight_filter(device const float4 *src, uint index, int x, int width, uint stride,
+                          thread float3 &s, thread float3 &t) {
+    for(int i=-5;i<=5;++i) {
+        if(x+i<0 || x+i>=width) continue;
+        float w=exp(-float(i*i)/4.5f);
+        uint off=2u*uint(int(index)+i*int(stride));
+        s+=src[off].xyz*w;
+        t+=src[off+1].xyz*w;
+    }
+}
+kernel void wf_flight_rows(constant Params &P [[buffer(0)]],device float4 *h [[buffer(1)]],
+                           uint2 xy [[thread_position_in_grid]]) {
+    if(xy.x>=P.width || xy.y>=P.height) return;
+    uint i=xy.y*P.width+xy.x, n=P.width*P.height;
+    float3 s=0.f,t=0.f;
+    flight_filter(h,i,int(xy.x),int(P.width),1u,s,t);
+    h[3u*n+2u*i]=float4(s,0.f);
+    h[3u*n+2u*i+1u]=float4(t,0.f);
+}
+kernel void wf_flight_columns(constant Params &P [[buffer(0)]],device float4 *h [[buffer(1)]],
+                              uint2 xy [[thread_position_in_grid]]) {
+    if(xy.x>=P.width || xy.y>=P.height) return;
+    uint i=xy.y*P.width+xy.x, n=P.width*P.height;
+    float3 s=0.f,t=0.f;
+    flight_filter(h+3u*n,i,int(xy.y),int(P.height),P.width,s,t);
+    float count=h[2u*i+1u].w;
+    float loss=count>0.f ? 1.f-exp(-h[2u*i].w/count) : 1.f;
+    float3 prior=maxc(t)<=1e-12f ? float3(EMPTY_HISTORY)
+        : clamp(s/max(t,1e-12f),0.f,1.f)/max(loss,1e-6f);
+    h[2u*n+i]=float4(prior,0.f);
 }
 
 // Match the conditional mixture used by the terminal emitter. Use the
@@ -4861,7 +4903,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
         s.group = z & 0x3ffu;
         uint guard = (z >> 10) & 0xffu;
         if(FC_HAS_TRANSPARENT && collect_flights(P) && guard==0u)
-            flight_history[2u*P.width*P.height+pid]=0.f;
+            flight_history[FLIGHT_ROWS*P.width*P.height+pid]=0.f;
         uint bounce = (z >> 18) & 0xffu;
         uint n_vol = (z >> 26) & 0x3fu;
 
@@ -4960,15 +5002,18 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                     bool guided=FC_HAS_TRANSPARENT && bounce==0u && (P.guide_mode&FLIGHT_GUIDE);
                     float3 prior=PHYSICAL_FLIGHT; float tau=0.f;
                     if(guided) {
-                        // Only guide a segment touching the shell, and only if
-                        // this camera line can also reach the liquid bounds.
-                        // A transparent front face can end the segment early.
-                        // This broad phase affects sampling only. Mesh crossings
-                        // still decide all distances and participating media.
-                        float2 slab=medium_clip(P.shell_center.xyz,P.shell_extent.xyz,o,d,t_geo);
-                        if(slab.y>slab.x)
-                            slab=medium_clip(P.liquid_center.xyz,P.liquid_extent.xyz,P.eye.xyz,d,INFINITY);
-                        if(slab.y>slab.x) prior=flight_prior(P,flight_history,pixel_idx);
+                        // Fog before the glass contributes to the camera-ray
+                        // mixture even if refraction or the silhouette takes
+                        // the path outside the liquid's bounding box.
+                        if(!NB_UNCLAMPED) {
+                            prior=P.sample_start<NB_FLIGHT_PILOT ? float3(EMPTY_HISTORY)
+                                : flight_history[2u*P.width*P.height+pixel_idx].xyz;
+                        } else {
+                            float2 slab=medium_clip(P.shell_center.xyz,P.shell_extent.xyz,o,d,t_geo);
+                            if(slab.y>slab.x)
+                                slab=medium_clip(P.liquid_center.xyz,P.liquid_extent.xyz,P.eye.xyz,d,INFINITY);
+                            if(slab.y>slab.x) prior=flight_prior(P,flight_history,pixel_idx);
+                        }
                     }
                     if(P.liquid_extent.w>0.f && roulette_depth(bounce,n_transp,mis_distance))interval_mass=1.f;
                     bool scattered=volume_flight(c,o,d,t_geo,sigma_t,next4(s,sobol_t),tr_geo,t,wo,tp,prior,tau,interval_mass);
@@ -5281,7 +5326,7 @@ kernel void wf_shadow(primitive_acceleration_structure accel [[buffer(0)]],
                 // Only one primary volume shadow can be emitted per step.
                 // Its light is scattered even on a transmitted continuation.
                 if(FC_HAS_TRANSPARENT && (counts&0x80000000u))
-                    flight_history[2u*P.width*P.height+pid].xyz+=cc;
+                    flight_history[FLIGHT_ROWS*P.width*P.height+pid].xyz+=cc;
                 device float *Lp = (device float *)&outs[pid].L;
                 atomic_add_f32(Lp + 0, cc.x);
                 atomic_add_f32(Lp + 1, cc.y);
@@ -5310,7 +5355,7 @@ inline void wf_resolve_range(constant Params &P, device const WfOut *outs, devic
             float3 c = o.L.xyz;
             if(collect_flights(P)){
                 bool transmitted=o.L.w>=1.f;
-                float3 scattered=transmitted?acc_h[2u*npx+k*npx+lane_idx].xyz:c;
+                float3 scattered=transmitted?acc_h[FLIGHT_ROWS*npx+k*npx+lane_idx].xyz:c;
                 guide+=float4(scattered,max(o.L.w-1.f,0.f));
                 energy+=float4(c,transmitted?1.f:0.f);
             }
