@@ -9,11 +9,26 @@ from unittest.mock import patch
 
 import numpy as np
 from compare_controls import PROFILES, spikes, validate
-from run import light_proposal, require_panoramas, sampling_environment
+from run import light_proposal, require_panoramas, sampling_environment, scene_transport
 from score import check_transport
 
 
 class MatchedTests(unittest.TestCase):
+    def test_clamp_and_blur_follow_scene_and_profile_only_for_this_launch(self):
+        c, g = "NB_CLAMP_INDIRECT", "NB_FILTER_GLOSSY"
+        with patch.dict(os.environ, {c: "0"}, clear=True):
+            for profile, expected in [
+                ("scene", "11"),
+                ("physical", "00"),
+                ("no-indirect", "01"),
+                ("no-glossy", "10"),
+            ]:
+                with scene_transport(dict(clamp=[5, 10], blur=1), profile):
+                    self.assertEqual(os.environ[c] + os.environ[g], expected)
+            with scene_transport(dict(clamp=[5, 0], blur=0), "scene"):
+                self.assertEqual(os.environ[c] + os.environ[g], "00")
+            self.assertEqual(dict(os.environ), {c: "0"})
+
     def test_non_tree_portals_require_selective_visibility(self):
         scene = {
             "use_light_tree": False,

@@ -71,6 +71,28 @@ def require_scene_transport(env):
             raise ValueError(f"unset the audit override {name} before measuring a production profile")
 
 
+@contextlib.contextmanager
+def scene_transport(limits, profile):
+    """Set R6 toggles per subprocess. Numeric thresholds still come from the capture."""
+    if limits is None:
+        yield
+        return
+    switches = {
+        "NB_CLAMP_INDIRECT": limits["clamp"][1] > 0 and profile not in ("physical", "no-indirect"),
+        "NB_FILTER_GLOSSY": limits["blur"] > 0 and profile not in ("physical", "no-glossy"),
+    }
+    previous = {k: os.environ.get(k) for k in switches}
+    try:
+        os.environ.update({k: str(int(v)) for k, v in switches.items()})
+        yield
+    finally:
+        for k, v in previous.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("mode", choices=("cycles", "capture", "neo"))
@@ -199,8 +221,11 @@ def main():
         src = Path("target/scenes", SCENES[name] + ".blend").resolve(strict=True)
         base = ROOT / name / args.round
         base.mkdir(parents=True, exist_ok=True)
+        limits = None
         if args.mode == "neo":
-            proposal = light_proposal(require_panoramas(base), os.getenv("NB_STILL_GLOBAL_LIGHTS"))
+            captured = require_panoramas(base)
+            proposal = light_proposal(captured, os.getenv("NB_STILL_GLOBAL_LIGHTS"))
+            limits = captured["limits"]
         passes = ["scene"] if args.mode == "capture" else args.passes.split(",")
         for band, part in ((b, k) for b in passes for k in range(args.parts)):
             ref = band.endswith("r")
@@ -331,6 +356,7 @@ def main():
                     log.open("w") as f,
                     contextlib.redirect_stdout(f),
                     sampling_environment(job.get("light_sampling")),
+                    scene_transport(limits, args.profile),
                 ):
                     code = quiet.main(cmd)
                 if code != 75:
