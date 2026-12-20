@@ -277,6 +277,14 @@ sum of observation, low-resolution guide and local repair camera paths divided
 by output width, height and frame count. It excludes reused history, secondary
 bounces and the nominal sample setting.
 
+By default even an idle Blender process counts as overlap. If a persistent
+macOS bridge is present, `VIDEO_IDLE_BRIDGE_LOG=/absolute/path/bridge.jsonl`
+enables a logged exception for an idle socket listener. No PID is allowlisted.
+Each sample checks the exact worker entry point, sole listening socket,
+sleep state, zero CPU percentage and cumulative CPU time. Connected workers,
+other Blender jobs and failed inspections still count as overlap. Archive
+the log with the benchmark. Leave this variable unset for process exclusion.
+
 After collecting `runs.csv` (scene, run, seconds, chosen_median), the selected
 JSON/MP4 pairs and review images, run
 `python3 -B "$B/movie_times.py" "$O" "$D" "$F"`. This verifies the stream
