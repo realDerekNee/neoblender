@@ -1,0 +1,10 @@
+frame,renderer,peaks,match,two_halves,repeated,path
+6,reference,36,36,33,24,target/vol2/hero/v5-perfume-06/reference-2048.png
+6,oidn-2048,3,1,33,1,target/vol8/glint-crops/6-2048-25.png
+6,native,30,16,33,13,target/vol8/pilot/study/perfume/005.png
+31,reference,56,56,23,21,target/vol2/hero/v5-perfume-31/reference-2048.png
+31,oidn-2048,0,0,23,0,target/vol8/glint-crops/31-2048-25.png
+31,native,39,28,23,8,target/vol8/pilot/study/perfume/030.png
+36,reference,46,46,18,18,target/vol2/hero/perfume/reference-2048.png
+36,oidn-2048,0,0,18,0,target/vol8/glint-crops/36-2048-25.png
+36,native,41,23,18,10,target/vol8/pilot/study/perfume/035.png
