@@ -128,6 +128,44 @@ def queue_limits(job):
     return {k: job[k] for k in keys}
 
 
+def camera_budget(rec, count):
+    """Record source ray counts before lens-filter reconstruction."""
+    minimum = rec["args"].get("min_spp")
+    if minimum != rec.get("minimum_spp"):
+        raise ValueError("missing or inconsistent coverage policy")
+    ceiling = rec["spp"]
+    samples = rec.get("camera_samples")
+    if samples is None and minimum is None:  # Historical uniform render.
+        return None
+    if minimum is not None and not (
+        0 < minimum < ceiling
+        and minimum % 4 == ceiling % 4 == 0
+        and rec["sample_group"] == 4
+        and rec["shared_filter"]
+        and rec["border"] is None
+    ):
+        raise ValueError("unsupported camera sample budget")
+    floor = minimum or ceiling
+    area = rec["width"] * rec["height"]
+    if (
+        not samples
+        or len(samples) != count
+        or any(
+            not isinstance(n, int)
+            or not area * floor <= n <= area * ceiling
+            or (minimum is not None and (n - area * floor) % (ceiling - floor))
+            for n in samples
+        )
+    ):
+        raise ValueError("invalid camera sample totals")
+    return {
+        "min": floor,
+        "max": ceiling,
+        "paths": samples,
+        "mean": [n / area for n in samples],
+    }
+
+
 def require_timed_session(reference, other):
     """Compare complete runs. Do not splice fast frames or borrow their pixels."""
     job = other["job"]
@@ -265,6 +303,7 @@ def run(native, cycles, take, full, spp, timed=None):
         return name, row["rgb_sha256"]
 
     pairs = {}
+    out["budgets"] = {}
     for seed in (*SEEDS, *HALVES):
         name = native if seed == SEEDS[0] else native + "r" + str(seed)
         path = ROOT / "r4" / name / "spring"
@@ -308,6 +347,12 @@ def run(native, cycles, take, full, spp, timed=None):
                 or b["rows"][i]["frame"] != step["frame"]
             ):
                 raise ValueError("wrong updates")
+        budget = camera_budget(a, total)
+        if seed in HALVES and a.get("minimum_spp") is not None:
+            raise ValueError("controls must use all 128 samples")
+        if seed in SEEDS[1:] and budget != out["budgets"][SEEDS[0]]:
+            raise ValueError("sample allocation must be independent of the seed")
+        out["budgets"][seed] = budget
         pairs[seed] = a, b, post
     a, b, _ = pairs[SEEDS[0]]
     out["transport"] = cfg

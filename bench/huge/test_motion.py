@@ -216,3 +216,28 @@ class SessionTests(unittest.TestCase):
             target[key] = value
             with self.subTest(key=key), self.assertRaises(ValueError):
                 require_timed_session(ref, candidate)
+
+    def test_coverage_paths_require_whole_cells_and_exact_counts(self):
+        from motion_score import camera_budget
+
+        frame = {
+            "args": {"min_spp": 8},
+            "minimum_spp": 8,
+            "spp": 16,
+            "width": 4,
+            "height": 2,
+            "sample_group": 4,
+            "shared_filter": True,
+            "border": None,
+            "camera_samples": [64, 88, 128],
+        }
+        self.assertEqual(camera_budget(frame, 3)["mean"], [8, 11, 16])
+        for changes in (
+            {"camera_samples": [64, 85, 128]},
+            {"camera_samples": [64, 88, 136]},
+            {"camera_samples": None},
+            {"minimum_spp": None},
+            {"sample_group": 2},
+        ):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                camera_budget({**frame, **changes}, 3)

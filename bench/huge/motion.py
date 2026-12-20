@@ -140,7 +140,7 @@ def export(prefix, source, controls=False, *, clip=False):
     print([row["ms"] for row in data["rows"]], flush=True)
 
 
-def replay(prefix, take, spp, seed):
+def replay(prefix, take, spp, seed, *, auto_threads=False, min_spp=None):
     packet = json.loads((ROOT / "takes" / take / "result.json").read_text())
     params = SimpleNamespace(
         action="paired",
@@ -148,6 +148,8 @@ def replay(prefix, take, spp, seed):
         source=packet["source"],
         keys=["spring"],
         spp=spp,
+        min_spp=min_spp,
+        auto_threads=auto_threads,
         repeat=len(packet["rows"]),
         seed=seed,
         replay=False,
@@ -201,11 +203,14 @@ if __name__ == "__main__":
     p.add_argument("--take")
     p.add_argument("--source", default="mesh12")
     p.add_argument("--spp", type=int, default=12)
+    p.add_argument(
+        "--min-spp", type=int, help="optional minimum camera samples per source cell"
+    )
     p.add_argument("--seed", type=int, default=SEEDS[0])
     p.add_argument(
         "--auto-threads",
         action="store_true",
-        help="use Blender CPU defaults in timed Cycles playback",
+        help="use Blender CPU defaults in Cycles or native compositing",
     )
     p.add_argument(
         "--defer-frame",
@@ -222,7 +227,14 @@ if __name__ == "__main__":
     if args.action == "native":
         if not args.take:
             p.error("provide an exported take")
-        replay(args.prefix, args.take, args.spp, args.seed)
+        replay(
+            args.prefix,
+            args.take,
+            args.spp,
+            args.seed,
+            auto_threads=args.auto_threads,
+            min_spp=args.min_spp,
+        )
     elif args.action == "export":
         export(args.prefix, args.source, args.controls, clip=args.skeletal)
     elif args.action == "reference":

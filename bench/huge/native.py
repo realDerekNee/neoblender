@@ -109,6 +109,7 @@ def run(args, key, lease=None, *, film_fd=None):
     # them in project comparisons regardless of the general product preset.
     env.setdefault("NB_CLAMP_INDIRECT", "1")
     env.pop("NB_INSTANCED_PROFILE", None)
+    env.pop("NB_INSTANCED_MIN_SPP", None)
     env.pop("NB_FILM_FD", None)
     env.pop("NB_FRAME_UPDATES", None)
     take = getattr(args, "take", None)
@@ -134,6 +135,8 @@ def run(args, key, lease=None, *, film_fd=None):
     if args.action == "trace":
         if film_fd is not None:
             env["NB_FILM_FD"] = str(film_fd)
+        if getattr(args, "min_spp", None) is not None:
+            env["NB_INSTANCED_MIN_SPP"] = str(args.min_spp)
         if args.replay:
             env["NB_INSTANCED_PROFILE"] = "1"
         snapshot = (BASE / args.source / key).resolve()
@@ -249,6 +252,11 @@ if __name__ == "__main__":
     )
     ap.add_argument("--bulk-mesh", action="store_true")
     ap.add_argument("--spp", type=int, default=32)
+    ap.add_argument(
+        "--min-spp",
+        type=int,
+        help="enable full-frame coverage sampling with this floor and --spp as the ceiling",
+    )
     ap.add_argument(
         "--auto-threads",
         action="store_true",

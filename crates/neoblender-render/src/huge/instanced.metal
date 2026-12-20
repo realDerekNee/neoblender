@@ -696,6 +696,13 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
                 float wy=y<0?w.w:(y>0?w.z:1.f-w.z-w.w);
                 float weight=wx*wy;
                 Frame path=paths[a];
+#ifdef NB_COVERAGE_FLOOR
+                // Normalize each source cell before splatting. A neighboring
+                // dense cell must not supply twice its share of the filter.
+                if(path.emit.w<=0.f)continue;
+                weight*=float(batch.spp)/path.emit.w;
+                path.emit.w=1.f;
+#endif
                 sum.rgb+=weight*path.rgb;
                 sum.emit+=weight*path.emit;
                 sum.ao.xyz+=weight*path.ao.xyz;
@@ -862,6 +869,52 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
     xy.y/=NB_GROUP;
     uint index=xy.y*batch.w+xy.x;
     uint sid=batch.sample+lane;
+#ifdef NB_COVERAGE_FLOOR
+    // The host verifies a single SIMD group per tile, four lanes per cell.
+    // A pinhole visibility vote is independent of pixel jitter, sample seed
+    // and radiance. No bootstrap samples or previous-frame colors are used.
+    uint slot0=index+lane*batch.w*batch.h;
+    uint budget=batch.spp;
+    if(!batch.sample){
+        bool dense=false;
+        if(lane==0u){
+            float2 center=(float2(xy)+.5f)/float2(batch.w,batch.h);
+            center.y=1.f-center.y;
+            float2 screen=mix(cam[4].xy,cam[4].zw,center);
+            float3 aim=normalize(cam[1].xyz+screen.x*cam[2].xyz+screen.y*cam[3].xyz);
+            float scale=1.f/max(1.e-6f,dot(aim,cam[1].xyz));
+            ray guide(cam[0].xyz,aim,cam[0].w*scale,cam[3].w*scale);
+            for(uint j=0;j<=uint(cam[7].x);++j){
+                ProjectHit hit=intersect_scene(as,b,guide,1u);
+                if(hit.type==intersection_type::none)break;
+                uint flags=shape(b,hit).flags;
+                if((flags&2u)==0u){
+                    bool strand=hit.type==intersection_type::curve;
+                    bool cutout=(flags&1u)!=0u;
+                    dense=strand!=cutout;
+                    break;
+                }
+                // Skip volume boundaries for classification only. The actual
+                // camera rays below still integrate every boundary.
+                guide.min_distance=as_type<float>(as_type<uint>(hit.distance)+1u);
+            }
+        }
+        if(!simd_any(dense))budget=NB_COVERAGE_FLOOR;
+    }else{
+        budget=uint(abs(film[slot0].emit.w));
+    }
+    if(sid>=budget){
+        // The resolver sees zero queued lights. Reconstruction ignores the
+        // negative marker, which also preserves the budget for the next pass.
+        Frame empty={};
+        empty.emit.w=-float(budget);
+        film[slot0]=empty;
+        weights[slot0]=half4(0);
+        return;
+    }
+#else
+    uint budget=batch.spp;
+#endif
 #ifdef NB_REPLAY
     b.variant=batch.pad0;
     b.counts=counts+index;
@@ -1186,7 +1239,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             // complete sample budget (including non-powers of two).
             if(camera && !layered){
                 uint shift=hash_u32(pixel^0xdacaf7b3u);
-                lu.x=fract(to_unit(shift)+float(sid)/float(batch.spp));
+                lu.x=fract(to_unit(shift)+float(sid)/float(budget));
             }
             lamp=draw_lamp(b,batch.lights,p,lu.xyz,previousSpatialMis,receiver);
         }
@@ -1285,6 +1338,9 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
     }
     if(all(isfinite(L)))sum.rgb+=float4(L,alpha);
     sum.emit+=float4(emission,1);
+#ifdef NB_COVERAGE_FLOOR
+    sum.emit.w=float(budget);
+#endif
     sum.ao+=float4(ao,1);
 #if NB_DEFER
     sum.ao.w=float(queued);

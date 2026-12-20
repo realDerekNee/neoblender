@@ -2,6 +2,64 @@
 //! cell. A path contributes to each pixel under its actual Blackman-Harris
 //! footprint. No radiance, history, depth or neighbouring pixel estimates
 //! enter the proposal.
+/// A complete SIMD group covers eight neighboring source cells, with four
+/// independent samples per cell. Partial batches must use the uniform path.
+pub(super) fn floor(spp: u32) -> Result<Option<u32>, String> {
+    match std::env::var("NB_INSTANCED_MIN_SPP") {
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Ok(s) => match s.parse::<u32>() {
+            Ok(n) if n > 0 && n < spp && n % 4 == 0 && spp % 4 == 0 => Ok(Some(n)),
+            _ => Err("expected 0 < minimum < spp, both multiples of four".into()),
+        },
+        _ => Err("invalid NB_INSTANCED_MIN_SPP".into()),
+    }
+}
+
+pub(super) fn directives(profile: bool, border: bool, floor: Option<u32>) -> Result<String, String> {
+    let mut s = format!("#define NB_BORDER {}\n", u8::from(border));
+    if let Some(low) = floor {
+        if profile || border {
+            return Err("coverage sampling requires a full frame".into());
+        }
+        s.push_str(&format!("#define NB_COVERAGE_FLOOR {low}u\n"));
+    }
+    Ok(s)
+}
+
+/// Read the first lane of each source cell after the last completed batch.
+/// Its temporary Emit.w holds the signed budget, independent of the filtered
+/// output. Do not modify any of the reconstructed film channels.
+pub(super) fn count(src: &[u8], low: u32, high: u32) -> Result<u64, String> {
+    use rayon::prelude::*;
+    if src.is_empty() || src.len() % 48 != 0 {
+        return Err("invalid source film".into());
+    }
+    src.par_chunks(48 * 16384)
+        .map(|chunk| {
+            let mut total = 0u64;
+            for cell in chunk.chunks_exact(48) {
+                let stored = f32::from_le_bytes(cell[28..32].try_into().unwrap());
+                if stored != high as f32 && stored != -(low as f32) {
+                    return Err("invalid final camera budget".to_string());
+                }
+                total += stored.abs() as u64;
+            }
+            Ok(total)
+        })
+        .try_reduce(|| 0, |a, b| Ok(a + b))
+}
+
+#[test]
+fn film_counts_use_the_source_budget_and_detect_incomplete_passes() {
+    let mut cells = [0u8; 48 * 2];
+    cells[28..32].copy_from_slice(&16f32.to_le_bytes());
+    cells[76..80].copy_from_slice(&(-8f32).to_le_bytes());
+    assert_eq!(count(&cells, 8, 16).unwrap(), 24);
+    cells[76..80].copy_from_slice(&8f32.to_le_bytes());
+    assert!(count(&cells, 8, 16).is_err());
+    assert!(count(&cells[..47], 8, 16).is_err());
+}
+
 const N: usize = 4096;
 const QUANTILES: usize = 2048;
 

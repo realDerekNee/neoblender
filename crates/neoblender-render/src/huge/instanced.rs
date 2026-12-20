@@ -385,13 +385,18 @@ pub fn precompile(dir: &Path, spp: u32) -> Result<Value> {
         if !dev.supportsRaytracing() {
             return Err("Metal ray tracing required".into());
         }
+        let floor = footprint::floor(spp)?;
+        let directives = footprint::directives(false, false, floor)?;
         let generator = pipeline::Generator {
             layer_offset: crate::metal_pt::shading_tables().len(),
             spp,
             profile: false,
-            debug: "#define NB_BORDER 0\n",
+            debug: &directives,
         };
         let plan = generator.plan_snapshot(dir)?;
+        if floor.is_some() && !(plan.deferred && plan.reconstruct && plan.group == 4) {
+            return Err("coverage sampling needs a deferred four-lane film".into());
+        }
         let (_, mut stats) = archive::compile(&dev, &plan.source, &plan.entries)?;
         if stats["fallback"] != false
             || stats["bytes"].as_u64().unwrap_or_default() == 0
@@ -470,11 +475,13 @@ fn render_inner<'scope>(
             .map_err(|e| e.to_string())
     };
     let preview = if early && dir.join("programs.json").is_file() {
+        let floor = footprint::floor(spp)?;
+        let directives = footprint::directives(false, false, floor)?;
         let generator = pipeline::Generator {
             layer_offset,
             spp,
             profile: false,
-            debug: "#define NB_BORDER 0\n",
+            debug: &directives,
         };
         let prediction = generator.predict(dir);
         let worker = match prediction {
@@ -525,7 +532,8 @@ fn render_inner<'scope>(
     {
         return Err("invalid diagnostic window".into());
     }
-    let debug = format!("{debug}#define NB_BORDER {}\n", u8::from(spec.border.is_some()));
+    let floor = footprint::floor(spp)?;
+    let debug = debug + &footprint::directives(profile, spec.border.is_some(), floor)?;
     let c = &spec.stats;
     if spec.basis != "catmull_rom"
         || w == 0
@@ -637,6 +645,9 @@ fn render_inner<'scope>(
         debug: &debug,
     };
     let plan = generator.build(inputs, max_regs, &features, &shadows, &layouts);
+    if floor.is_some() && !(plan.deferred && plan.reconstruct && plan.group == 4) {
+        return Err("coverage sampling needs a deferred four-lane film".into());
+    }
     let predicted = preview.as_ref().is_some_and(|(code, _)| plan.same_code(code));
     let pipeline::Plan {
         group,
@@ -945,6 +956,9 @@ fn render_inner<'scope>(
     cache["matched_preview"] = json!(predicted);
     let mut pipe = |name: &str| pipes.remove(name).ok_or_else(|| format!("missing pipeline {name}"));
     let pso = pipe("trace_instanced")?;
+    if floor.is_some() && pso.threadExecutionWidth() != 32 {
+        return Err("coverage voting requires one SIMD group per 8x4 threadgroup".into());
+    }
     eprintln!("Pipeline {pipeline_ms:.1} ms, acceleration structures {bvh_done:.1} ms");
     let continuations = if wave {
         let paths = || {
@@ -1029,6 +1043,7 @@ fn render_inner<'scope>(
     eprintln!("Ready to trace at {ready:.1} ms");
     let mut times = vec![];
     let mut gpu = vec![];
+    let mut camera_samples = vec![];
     let mut stream_counts = vec![];
     let mut handoff = vec![];
     let mut probes = vec![];
@@ -1321,6 +1336,14 @@ fn render_inner<'scope>(
         gpu.push(busy);
         shadows_ms.push(shadow);
         let write_start = Instant::now();
+        let samples = if let Some(low) = floor {
+            // Metal completed the source writes and resolve before CPU readback.
+            let src = unsafe { std::slice::from_raw_parts(film.contents().as_ptr().cast::<u8>(), output_size) };
+            footprint::count(src, low, spp)?
+        } else {
+            u64::from(w*h) * u64::from(spp)
+        };
+        camera_samples.push(samples);
         let final_film = reconstruction
             .as_ref()
             .map_or(&film, |(_, b, _)| shared_output.unwrap_or(b));
@@ -1359,6 +1382,8 @@ fn render_inner<'scope>(
     if updates.is_some() {
         report["frame_updates"] = Value::Array(frame_updates);
     }
+    report["camera_samples"] = json!(camera_samples);
+    report["minimum_spp"] = json!(floor);
     report["cycles_directional"] = json!(!reference);
     report["shared_film"] = json!(mapped.is_some());
     Ok(report)
