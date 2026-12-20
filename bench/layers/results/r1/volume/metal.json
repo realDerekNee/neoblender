@@ -1,0 +1,8 @@
+[
+  {
+    "device": "metal",
+    "emissive_fields": 1,
+    "samples": 128,
+    "view_layer": "Fog"
+  }
+]

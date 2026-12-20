@@ -1,0 +1,26 @@
+[
+  {
+    "device": "metal",
+    "emissive_fields": 2,
+    "samples": 4,
+    "view_layer": "Background"
+  },
+  {
+    "device": "metal",
+    "emissive_fields": 2,
+    "samples": 4,
+    "view_layer": "Foreground"
+  },
+  {
+    "device": "metal",
+    "emissive_fields": 2,
+    "samples": 4,
+    "view_layer": "Fog_foreground"
+  },
+  {
+    "device": "metal",
+    "emissive_fields": 3,
+    "samples": 4,
+    "view_layer": "Fog_background"
+  }
+]

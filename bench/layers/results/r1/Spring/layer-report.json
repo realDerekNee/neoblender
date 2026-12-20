@@ -9,12 +9,12 @@
       "expanded_triangles": 9721265236,
       "extra_instances": 465726,
       "layer": "View Layer",
-      "max_abs_residual": 9.5367431640625e-07,
+      "max_abs_residual": 1.9073486328125e-06,
       "max_abs_remodulated": 0.5303208827972412,
       "crypto_overflow": 0.0,
       "material_paths": {
-        "fallback": 19,
-        "nodes": 36
+        "nodes": 37,
+        "fallback": 18
       },
       "approximated": 22,
       "notes": [
@@ -92,6 +92,8 @@
         ]
       ],
       "baked_tiles": 25,
+      "emission_fields": [],
+      "displacement_fields": 0,
       "channels": [
         "View Layer.Combined",
         "View Layer.Depth"

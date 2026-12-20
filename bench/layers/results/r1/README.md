@@ -10,7 +10,7 @@
 | [effects](effects/scores.csv) | 1 | 35/35 | 7.815% | 9.281% | 0.000% | 36 |
 | [instances](instances/scores.csv) | 1 | 34/34 | 1.938% | 5.091% | 0.000% | 35 |
 | [volume](volume/scores.csv) | 1 | 4/4 | 2.685% | 4.394% | 0.000% | 5 |
-| [Spring](Spring/scores.csv) | 1 | 2/2 | 108.549% | 205.595% | 0.569% | 5 |
+| [Spring](Spring/scores.csv) | 1 | 2/2 | 41.469% | 78.544% | 0.569% | 5 |
 | [Sprite-Fright](Sprite-Fright/scores.csv) | 4 | 14/14 | 98.714% | 99.188% | 0.809% | 20 |
 
 [汇总 CSV](summary.csv) 的 NRMSE 是小数，上表转为百分数。通道组按原生 / Cycles 计数，排除最终 Composite。插口是 Blender 合成器从 EXR 实际读出的可连接输出数，包含从 Combined 拆出的 Alpha，以及工程启用合成时的 Composite 插口。
@@ -47,9 +47,11 @@
 
 ### Spring · 第 5 帧
 
-这份启动图仅有一个启用层 `View Layer`，请求 Combined 和 Depth。原始项目分辨率为 1002 × 500、比例 200%。初次预览里背景的 Window 坐标没有取到相机画幅，远景变白，成片 RGBA NRMSE 为 108.55%。旧版评分独立保存在 [initial.csv](Spring/initial.csv)。修订版增加相机投影、带纹理的自发光体积盒，统一薄片和半透明 BSDF 的透射记账。
+这份启动图仅有一个启用层 `View Layer`，请求 Combined 和 Depth。原始项目分辨率为 1002 × 500、比例 200%。初次预览里背景的 Window 坐标没有取到相机画幅，远景变白，成片 RGBA NRMSE 为 108.55%。旧版评分独立保存在 [initial.csv](Spring/initial.csv)。修订版增加相机投影，统一薄片和半透明 BSDF 的透射记账。
 
-初版处理 2,281,462 个基础三角形和 465,726 个额外实例，展开计 9,721,265,236 个三角形。25 个未照明材质输入贴片。重叠深度 NRMSE 为 19.37%，仅合成 RGBA 为 0.569%。Blender 回读 5 个插口。修订版仍在共享 GPU 队列，本表暂列初版。
+修订版的 sky 材质成功编译，实际取得相机 Window 坐标，远景不再变白。整图 RGBA NRMSE 降到 41.47%，RGB NRMSE 为 78.54%，同输入合成 RGBA NRMSE 为 0.569%。平均线性 RGB 为 0.2463，Blender 为 0.2402。误差最大的 1% 像素贡献 RGB 平方误差的 77.16%，人物和狗的局部过亮仍可见。
+
+处理 2,281,462 个基础三角形和 465,726 个额外实例，展开计 9,721,265,236 个三角形。材质审计有 37 条节点程序、18 条回退和 25 个未照明输入贴片。fog_glare 由材质体积节点执行，本工程未触发独立的凸盒积分路径。重合前景深度 NRMSE 为 19.37%。内部通道直接相加的最大绝对残差为 0.00000191，解调后再乘回颜色的最大绝对残差仍有 0.53032，需继续定位。Blender 回读的 5 个插口全部一致。
 
 ### Sprite Fright · 第 155 帧
 
