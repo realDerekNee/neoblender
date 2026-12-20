@@ -1804,7 +1804,8 @@ fn init() -> Result<Gpu, String> {
         return Err(format!("{} has no ray-tracing support", dev.name()));
     }
     let path_log = std::env::var_os("NB_STILL_PATHS").map(std::path::PathBuf::from);
-    let lib = if let Some(lib) = path_log.is_none().then(|| load_precompiled_library(&dev)).flatten() {
+    let stage = std::env::var("NB_STILL_STAGE_PROBE").ok();
+    let lib = if let Some(lib) = (path_log.is_none() && stage.is_none()).then(|| load_precompiled_library(&dev)).flatten() {
         lib
     } else {
         let opts = MTLCompileOptions::new();
@@ -1823,6 +1824,18 @@ fn init() -> Result<Gpu, String> {
         );
         if path_log.is_some() {
             src.insert_str(0, "#define NB_PATH_LOG 1\n");
+        }
+        // Nested cost probes apply only to prepared stills. The normal
+        // compiled program contains no diagnostic branches or counters.
+        if let Some(stage) = stage {
+            let flags = match stage.as_str() {
+                "hit" => "#define NB_STAGE_HIT 1\n",
+                "primary" => "#define NB_STAGE_PRIMARY 1\n#define NB_STAGE_NO_SHADOW 1\n",
+                "paths" => "#define NB_STAGE_NO_SHADOW 1\n",
+                _ => return Err("unknown NB_STILL_STAGE_PROBE".into()),
+            };
+            eprintln!("nb: diagnostic stage={stage}");
+            src.insert_str(0, flags);
         }
         let compile_time = std::time::Instant::now();
         let lib = dev

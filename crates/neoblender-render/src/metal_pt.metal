@@ -1513,7 +1513,8 @@ inline bool sample_delta_glass(thread const Closure &c, float3 wi, float u,
     return mass > 0.f && ((label == L_TRANSMIT) == (dot(c.ng, wo) < 0.f));
 }
 
-inline Lobe pick_lobe(thread const Closure &c, float target) {
+inline Lobe pick_lobe(thread const Closure &c, float target, thread uint &li) {
+    li = 0u;
     if (FC_FIXED_LOBES) {
         // A rounded target can equal sw_sum. Fall back to the last
         // non-empty lobe, just as in the packed array.
@@ -1544,12 +1545,13 @@ inline Lobe pick_lobe(thread const Closure &c, float target) {
         l = c.lobes[0];
         acc += l.sw;
         if (c.n > 1u && !(target < acc)) {
-            l = c.lobes[1];
+            li = 1u;
+            l = c.lobes[li];
             acc += l.sw;
-            if (!NO_METAL && c.n > 2u && !(target < acc)) l = c.lobes[2];
+            if (!NO_METAL && c.n > 2u && !(target < acc)) { li = 2u; l = c.lobes[li]; }
         }
     } else {
-        uint li = c.n - 1;
+        li = c.n - 1;
         for (uint i = 0; i < c.n; i++) {
             acc += c.lobes[i].sw;
             if (target < acc) { li = i; break; }
@@ -1562,7 +1564,9 @@ inline Lobe pick_lobe(thread const Closure &c, float target) {
 inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float3 wi, float4 u, float3 p, float4 guide, thread float3 &wo, thread float3 &f, thread float &pdf, thread uint &label) {
     if (c.n == 0 || c.sw_sum <= 0.0f) return false;
     float target = u.x * c.sw_sum;
-    Lobe l = pick_lobe(c, target);
+    uint li;
+    Lobe l = pick_lobe(c, target, li);
+    if (FC_FIXED_LOBES) li = l.kind;
     if (NB_REF && l.kind == K_METAL && l.alpha == 0.f) {
         float cosine = saturate(dot(wi, l.n));
         wo = 2.f * cosine * l.n - wi;
@@ -2936,6 +2940,9 @@ inline float4 facing_response(thread const Ctx &c,device const MatG &m,float mu)
 
 inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, float3 so, float3 d, float tmax, uint skip_tri, uint max_crossings,
                        device atomic_uint *limits) {
+#ifdef NB_STAGE_NO_SHADOW
+    if (c.P->limits.w) return 1.f;
+#endif
     uint left = QUERY_LIMIT;
     if (finite_sky(c) && sky_distance(c,p,d,4u)<tmax) return 0.f;
     if ((FC_PATH_FEATURES & 2u) && c.P->curves.x) {
@@ -4413,6 +4420,12 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 fiber=true; seg=cr.primitive_id;
             }
         }
+#ifdef NB_STAGE_HIT
+        if (P.limits.w) {
+            st.L = h.hit ? float3(h.u, h.v, saturate(h.t)) : float3(0.f);
+            return false;
+        }
+#endif
         st.skip_tri = 0xffffffffu;
         // Fast GI keeps translucent continuation, lamps and background.
         // Transmission and the first glossy reflection do not use a bounce.
@@ -5800,6 +5813,9 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
             device atomic_uint *limits = byte_offset
                 ? reinterpret_cast<device atomic_uint *>(acc_c + byte_offset/16u) : nullptr;
             while (path_step(A, c, st, s, limits, incident)) {
+#ifdef NB_STAGE_PRIMARY
+                if (P.limits.w) break;
+#endif
                 if (guiding && st.bounce==1u && st.n_diff==1u) {
                     outgoing=st.d;
                     direct=st.L;
@@ -9118,7 +9134,7 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
         float2 offset=float2(filter_offset(ftab,P,a.x),filter_offset(ftab,P,a.y));
         float3 d=film_beam(P,(float2(px)+.5f+offset)/(.5f*film_size(P)));
         PathState st;
-        path_init(st,P.eye.xyz,d);
+        path_init(st,P,P.eye.xyz,d,d);
         while(path_step(A,c,st,s)){}
         uint obs=block.y*(P.film_w/16u)+block.x;
         uint j=12u*P.film_w*P.film_h+2u*(304u*obs+k);
@@ -9167,7 +9183,7 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
             float2 delta=float2(filter_offset(ftab,P,uc.x),filter_offset(ftab,P,uc.y));
             float3 dir=film_beam(P,(float2(native)+.5f+delta)/(.5f*film_size(P)));
             PathState st;
-            path_init(st,eye,dir);
+            path_init(st,P,eye,dir,dir);
             while(path_step(A,c,st,s)){}
             surface+=st.L;alb+=st.albedo;nrm+=st.normal;
         }
@@ -9285,7 +9301,7 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
             s.group=1u;
         }
         PathState st;
-        path_init(st,eye,d);
+        path_init(st,P,eye,d,d);
         bool split=false, classified=false;
         float3 primary=0.f;
         float transmitted=0.f;
