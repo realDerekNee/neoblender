@@ -37,12 +37,17 @@ def descendants(n):
             stack.extend(source(i) for i in a.inputs if i.is_linked and i.enabled)
 
 
-def tiled_uv_scale(tree):
-    """Factor out one uniform UV repeat shared by the whole displacement material."""
-    nodes = set()
-    for output in tree.nodes:
-        if output.type == "OUTPUT_MATERIAL" and output.is_active_output:
-            nodes.update(descendants(output))
+def tiled_uv_scale(tree, socket=None):
+    """Factor out one uniform UV repeat shared by the material or one input."""
+    from height_fields import linked
+
+    if socket:
+        nodes = set(descendants(source(socket)))
+    else:
+        nodes = set()
+        for output in tree.nodes:
+            if output.type == "OUTPUT_MATERIAL" and output.is_active_output:
+                nodes.update(descendants(output))
     maps = [n for n in nodes if n.type == "MAPPING"]
     images = [n for n in nodes if n.type == "TEX_IMAGE"]
     if len(maps) != 1 or not images:
@@ -63,15 +68,24 @@ def tiled_uv_scale(tree):
             for n in nodes
         )
         or any(
-            link.to_node != mapping
+            link.to_node != mapping and (socket is None or link.to_node in nodes)
             for n in nodes
             if n.type == "TEX_COORD"
             for o in n.outputs
             for link in o.links
         )
-        or any(link.to_node not in images for link in mapping.outputs[0].links)
         or any(
-            source(n.inputs["Vector"]) != mapping or n.extension != "REPEAT" or n.projection != "FLAT"
+            link.to_node not in images
+            and link.to_node.type != "REROUTE"
+            and (socket is None or link.to_node in nodes)
+            for n in nodes
+            if n.type in {"MAPPING", "REROUTE"}
+            for link in n.outputs[0].links
+        )
+        or any(
+            linked(n.inputs["Vector"], "MAPPING", "Vector") != mapping
+            or n.extension != "REPEAT"
+            or n.projection != "FLAT"
             for n in images
         )
     ):
@@ -526,6 +540,8 @@ class Materials:
         return self.instance_tiles[key, chart]
 
     def lookup(self, mat):
+        from height_fields import plan
+
         if not mat:
             self.table.setdefault("default", dict(base_color=[0.8] * 3, roughness=0.5))
             self.audit.setdefault("default", dict(nodes=[], approximations=["empty material slot"]))
@@ -697,8 +713,8 @@ class Materials:
                 issues.append("object F1 with primary footprint bump")
             elif n.inputs["Coat Roughness"].is_linked:
                 issues.append("linked coat roughness omitted")
-            # A flat chart cannot reconstruct the displaced tangent frame.
-            # Grazing sheen and linked specular maps amplify this error.
+            # Unresolved displacement can amplify grazing sheen and linked
+            # specular errors. Keep these layers when both fields are available.
             normal_input = source(n.inputs.get("Normal"))
             displaced_tangent = (
                 normal_input
@@ -708,6 +724,13 @@ class Materials:
                     for a in mat.node_tree.nodes
                 )
             )
+            if displaced_tangent:
+                repeat = tiled_uv_scale(mat.node_tree)
+                if plan(mat, repeat):
+                    rec["displacement_bump"] = True
+                    if repeat:
+                        rec["uv_repeat"] = repeat
+                    displaced_tangent = False
             spec = n.inputs.get("Specular IOR Level")
             if spec and spec.is_linked:
                 inputs = list(descendants(source(spec)))
@@ -721,6 +744,7 @@ class Materials:
                         in {
                             "TEX_IMAGE",
                             "INVERT",
+                            "REROUTE",
                             "UVMAP",
                             "MAPPING",
                             "TEX_COORD",
@@ -926,8 +950,22 @@ class Materials:
                 rec["displacement_bump"] = True
                 if repeat := tiled_uv_scale(mat.node_tree):
                     rec["uv_repeat"] = repeat
-            else:
+            elif not rec.get("displacement_bump"):
                 issues.append("displacement omitted")
+        elif normal and normal.type == "BUMP" and "normal_tile" in rec:
+            repeat = tiled_uv_scale(mat.node_tree)
+            if repeat and plan(mat, repeat):
+                rec["uv_repeat"] = repeat
+            elif not repeat:
+                # Roughness and microrelief may have different texture
+                # densities. Do not multiply the UVs of the whole mesh.
+                repeat = tiled_uv_scale(mat.node_tree, normal.inputs["Height"])
+                if repeat and plan(mat, repeat):
+                    rec["normal_repeat"] = repeat
+                    if "roughness_tile" in rec:
+                        r = tiled_uv_scale(mat.node_tree, n.inputs["Roughness"])
+                        if r:
+                            rec["roughness_repeat"] = r
         for a in nodes:
             if a.type == "LAYER_WEIGHT" and ("layer_fresnel" in rec or "facing_table" in rec or pair):
                 continue
@@ -960,14 +998,20 @@ class Materials:
         return key
 
     def bake(self, source_scene, size=384):
-        from height_fields import plan, stage
+        from height_fields import plan, stage, stage_product
 
+        limit = source_scene.cycles.texture_limit_render if source_scene.render.use_simplify else "OFF"
+        limit = int(limit) if limit.isdecimal() else None
         for key, rec in self.table.items():
-            if rec.get("displacement_bump") and "shadow_source" not in rec:
+            if (
+                "normal_tile" in rec
+                and (rec.get("displacement_bump") or self.tiles[rec["normal_tile"]][3] == "Bump")
+                and "shadow_source" not in rec
+            ):
                 mat = self.tiles[rec["normal_tile"]][0]
-                fields = plan(mat, rec.get("uv_repeat"))
+                fields = plan(mat, rec.get("uv_repeat") or rec.get("normal_repeat"))
                 if fields:
-                    rec["height_field"] = stage(out, rec["normal_tile"], fields)
+                    rec["height_field"] = stage(out, rec["normal_tile"], fields, limit)
                     issues = self.audit[key]["approximations"]
                     issues[:] = [
                         s
@@ -975,7 +1019,13 @@ class Materials:
                         if s
                         not in ("bump via UV plane", "combined shader bump and displacement via UV plane")
                     ]
-                    issues.append("image bump and displacement with compact ray differential")
+                    if fields[0][3] == 3:
+                        issues.append("triangle tangent map with separate displacement normal")
+                    else:
+                        issues.append(
+                            "image bump and displacement with compact ray differential"
+                            if fields[3] else "image bump with compact ray differential"
+                        )
         # Append extra scalar inputs last to keep existing atlas slots stable.
         for key, tile in self.specular_tiles:
             self.table[key]["specular_tile"] = len(self.tiles)
@@ -995,6 +1045,32 @@ class Materials:
                 if field == "Bump":
                     rec["slope_tile"] = len(self.tiles)
                     self.tiles.append((mat, node, socket, "Slope"))
+        # A multiply of a native sRGB image by a grayscale data texture
+        # cannot be collapsed before filtering. Keep each texture grid.
+        # Reserve ordinary map slots so snapshot validation covers both.
+        for rec in self.table.values():
+            base = rec.get("base_tile")
+            if (
+                base is None
+                or "height_field" not in rec
+                or rec.get("uv_repeat")
+                or rec.get("overlay")
+                or rec.get("shadow_source")
+                or sum(item.get("base_tile") == base for item in self.table.values()) != 1
+            ):
+                continue
+            mat, node, index, field = self.tiles[base]
+            if field != "Color" or rec.get("emission_tile") == base:
+                continue
+            socket = mat.node_tree.nodes[node].inputs[index]
+            if socket.name != "Base Color" or socket.node.type != "BSDF_PRINCIPLED":
+                continue
+            mask = len(self.tiles)
+            factor = stage_product(out, base, mask, socket, limit)
+            if factor is not None:
+                rec.update(encoded_base=True, multiplier_tile=mask, multiplier_strength=factor)
+                self.tiles[base] = (mat, node, index, "Native")
+                self.tiles.append(self.tiles[base])
         for rec in self.table.values():
             if parent := rec.pop("shadow_source", None):
                 if "height_field" in self.table[parent]:
@@ -1033,12 +1109,16 @@ class Materials:
             sc.camera.location = (side / 2, side / 2, 2.0)
             mats = []
             for i, (mat, name, index, field) in enumerate(batch):
+                if field == "Native":
+                    continue
                 m = mat.copy()
                 mats.append(m)
                 nt = m.node_tree
                 if field == "Slope":
                     field = "Bump"
-                elif self.table[mat.name_full].get("uv_repeat"):
+                elif self.table[mat.name_full].get("uv_repeat") or (
+                    field == "Roughness" and self.table[mat.name_full].get("roughness_repeat")
+                ):
                     # One tile per repeat preserves texel density. Geometry carries the scale.
                     for mapping in nt.nodes:
                         if mapping.type == "MAPPING":

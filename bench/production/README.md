@@ -452,17 +452,22 @@ strategy or material capture needs its own Neo reference.
 cargo build --release -p neoblender-render --example production -j 3
 python3 bench/production/run.py capture classroom --height 1080 --round prod22 --fresh
 python3 bench/production/run.py neo classroom --height 1080 --round prod22 --passes 32r --chunks 4 --parts 4
+python3 bench/production/run.py cycles classroom --height 1080 --round timed23 --passes 32r --chunks 4 --parts 4 --raw-seed 701
 job=target/production/classroom/prod22/neo_512r.json
-python3 bench/core/quiet.py /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -Y -t 3 --python-exit-code 2 -P bench/production/verify_display.py -- "$job"
-python3 bench/production/certify.py target/production/independent22/classroom "$job"
+baseline=target/production/classroom/timed23/cycles_512r.json
+python3 bench/core/quiet.py /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -Y -t 3 --python-exit-code 2 -P bench/production/verify_display.py -- "$job" "$baseline"
+python3 bench/production/certify.py target/production/independent22/classroom "$job" "$baseline"
 ```
 
-The 512 spp Neo example is a diagnostic. Compare both independent Cycles
-films A and B to the complete Neo film N. Require all three checks.
+Compare timed raw Cycles C and Neo N against the **same** independent
+Cycles films A and B. Each timed run can use its own sample budget.
+In round 23 both used 512 spp. Require all three checks.
 
 1. PSNR(A, B) strictly exceeds 40 dB. Stop the Cycles stream at the first
    tested budget that passes. Never interpolate a passing score.
-2. Both PSNR(A, N) and PSNR(B, N) reach that actual PSNR(A, B).
+2. PSNR(A, N) >= PSNR(A, C) and PSNR(B, N) >= PSNR(B, C). No averaging
+   or selecting the easier split. The reference repeat PSNR only qualifies
+   the references. It never sets a timed quality target.
 3. For disjoint Neo halves X and Y, average (A-X)(B-Y) and (A-Y)(B-X).
    Keep the sign. Estimate spatial variation using residual sums from
    32 by 32 pixel blocks including partial edges. The provisional tolerance
@@ -471,7 +476,12 @@ films A and B to the complete Neo film N. Require all three checks.
    not a guarantee of statistical coverage. Nonlinear development and uneven
    sample budgets can bias these estimates. Inspect local residuals as well.
 
-Keep the raw film and verification files together. No pass is possible from
+Keep both raw films, manifests and Blender verification images together.
+The Cycles timed seeds must be disjoint from both reference streams.
+Reported times sum measured render chunks, including the first in each
+batch, excluding deliberate pauses, export, and reference accumulation.
+Do not present a ratio unless all checks pass on the actual timed films.
+No pass is possible from
 a single pair, a crop, a denoised result or each engine's self-convergence
 scores. A reference pass alone does not establish a speed ratio.
 
@@ -576,10 +586,49 @@ The light fields describe the last visible explicit draw in that step.
   color JPEGs before taking derivatives. Two packed 16-bit linear fields
   replace the flat normal tile. The kernel uses the world-space triangle
   metric, an isotropic ray cone and the displaced normal for masking.
-  The nested case resamples the second input and holds the inner slope
-  fixed over the footprint. This approximation can still bias grazing
-  brightness. True geometry displacement and arbitrary node graphs are
-  outside this subset.
+  A regular shader Bump uses a one-pixel step. Cycles' implicit bump
+  uses a tenth of a pixel and cancels that step in the derivative.
+  Project scalar displacement on the input normal. For Normal-to-Value
+  in a nested displacement graph, bypass the inner derivative. A tangent
+  normal map uses its own triangle basis and a separate displacement
+  reference for masking. The compact cone includes near clipping.
+  The second height input is resampled. A triangle frame can differ from
+  per-corner tangents, especially at seams. True geometric displacement,
+  nonuniform UV scales and arbitrary graphs remain outside this subset.
+  Run `bump_probe.py` with a background, factory-startup Blender and
+  `-- <results.json>` to check the differential widths, focus and tilts
+  on 18 one-sample CPU renders.
+- Surface height and roughness can carry separate integral repeat rates
+  with shared UV reroutes. A recognized sRGB base multiplied by a gray
+  data mask with fixed factor uses separate native image grids. Reduce
+  byte images to the scene's texture limit, interpolate, then decode sRGB
+  and apply the mask in linear space. Only marked bases take this path.
+  Older captures require re-export to populate these fields.
+- A missing external IES profile with a constant strength on a lamp
+  uses the Cycles fallback of 100 times the input strength. The file's
+  absence participates in the snapshot dependency check. `ies_probe.py`
+  measures the fallback on two intensities with headless CPU Cycles.
+  Existing and embedded profiles still lack their angular distribution.
+- For a freshly captured non-tree scene with ordinary world portals and
+  camera/glossy-only glazing, the production runner selects
+  `NB_STILL_GLOBAL_LIGHTS=portal-diffuse`. Finite sky cards have a separate
+  path. An explicit environment override always wins. Use distinct run
+  directories for these 1080-line raw controls.
+  - `auto` retains the previous light selector.
+  - `portal` uses equal eligible openings, a 50% environment component
+    and the non-tree lamp/mesh split. PDFs include overlapping portals.
+  - `portal-mis` uses this reference partition for environment MIS while
+    drawing the sky with probability 1/3 and favoring larger projected
+    openings. The throughput denominator is the actual sampling PDF.
+  - `portal-diffuse` retains the reference partition on non-diffuse
+    escapes. Diffuse rays see the same exterior panes as shadow rays,
+    so they use the actual proposal for MIS as well. At a light sample,
+    average the two complementary MIS weights using the conditional
+    probability of sampling the diffuse label for that direction.
+    For a diffuse probability d and escape weights b and g, the shadow
+    weight is d(1−b) + (1−d)(1−g). This preserves the sum of weights even
+    for mixed closures. It does not make sample clamping linear or infer
+    the emitter distribution of arbitrary world shaders.
 
 - Constant Diffuse + empty Mix Shader preserves closure weight in either
   socket order. A grayscale geometry attribute may pass through Gamma

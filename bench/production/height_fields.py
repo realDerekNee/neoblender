@@ -1,15 +1,31 @@
-"""Lower a supported Bump + scalar Displacement graph to linear texture fields.
+"""Lower supported image Bump and scalar Displacement graphs to linear fields.
 
 Only data from the material images enters the snapshot. The mesh metric and
 ray differential belong to the renderer. Unknown graphs keep the chart path.
 """
 
 import math
+from typing import NamedTuple
 
 import numpy as np
 
 
+def through_reroutes(socket):
+    """Follow only unambiguous pass-through links, including shared UV wires."""
+    seen = set()
+    while socket and socket.is_linked and len(socket.links) == 1:
+        node = socket.links[0].from_node
+        if node.type != "REROUTE":
+            break
+        if node in seen or node.mute:
+            return None
+        seen.add(node)
+        socket = node.inputs[0]
+    return socket
+
+
 def linked(socket, kind, output=None):
+    socket = through_reroutes(socket)
     if not socket or not socket.is_linked or len(socket.links) != 1:
         return None
     link = socket.links[0]
@@ -51,6 +67,106 @@ def blue(socket, repeat):
         return image(n.inputs[0], repeat)
 
 
+class Product(NamedTuple):
+    image: object
+    factor: float
+
+
+def product_inputs(socket, repeat):
+    mix = linked(socket, "MIX", "Result")
+    if not mix or mix.data_type != "RGBA" or mix.blend_type != "MULTIPLY":
+        return
+    enabled = [s for s in mix.inputs if s.enabled]
+    if len(enabled) != 3:
+        return
+    factor, a, b = enabled
+    if factor.is_linked or not 0 <= factor.default_value <= 1:
+        return
+    x, y = image(a, repeat), image(b, repeat)
+    if x and y:
+        return x, Product(y, factor.default_value)
+
+
+def image_bytes(image, limit):
+    """Cycles reduces byte images before filtering and sRGB conversion.
+
+    Mip levels average pairs on each axis in file orientation. Blender
+    exposes bottom-up rows, so flip only AFTER dropping an odd last row.
+    """
+    width, height = image.size
+    rgba = np.empty((height, width, 4), np.float32)
+    image.pixels.foreach_get(rgba.ravel())
+    rgb = np.rint(rgba[:, :, :3].clip(0, 1) * 255).astype(np.uint8)
+    while limit and max(rgb.shape[:2]) > limit:
+        h, w = rgb.shape[:2]
+        if min(h, w) < 2:
+            return None
+        blocks = rgb[: h & ~1, : w & ~1].reshape(h // 2, 2, w // 2, 2, 3)
+        rgb = ((blocks.sum(axis=(1, 3), dtype=np.uint16) + 2) // 4).astype(np.uint8)
+    return rgb[::-1]
+
+
+def stage_product(out, base, mask, socket, limit):
+    """Keep the two images separate through lookup. Support default UVs only."""
+    pair = product_inputs(socket, None)
+    if pair is None:
+        return
+    a, b = pair
+    if (
+        a.colorspace_settings.name != "sRGB"
+        or b.image.colorspace_settings.name != "Non-Color"
+    ):
+        return
+    layer = image_bytes(b.image, limit)
+    if layer is None or not np.all(layer == layer[:, :, :1]):
+        return
+    rgb = image_bytes(a, limit)
+    if rgb is None:
+        return
+    np.save(out / f"native{base}.npy", rgb, allow_pickle=False)
+    np.save(out / f"native{mask}.npy", layer, allow_pickle=False)
+    return b.factor
+
+
+def tangent_plan(normal, scale, repeat):
+    """Tangent-space Normal Map and independently wired bump-only displacement."""
+    if (
+        not scale
+        or scale.operation != "MULTIPLY"
+        or scale.use_clamp
+        or scale.inputs[0].is_linked
+        or normal.space != "TANGENT"
+        or normal.uv_map
+        or getattr(normal, "invert_green", False)
+        or normal.inputs["Strength"].is_linked
+    ):
+        return
+    strength = normal.inputs["Strength"].default_value
+    gain = scale.inputs[0].default_value
+    rgb = image(normal.inputs["Color"], repeat)
+    disp = blue(scale.inputs[1], repeat)
+    channel = 2
+    if not disp:
+        invert = linked(scale.inputs[1], "INVERT", "Color")
+        if not invert or invert.inputs[0].is_linked:
+            return
+        # The additive constant cancels when differencing heights.
+        gain *= 1 - 2 * invert.inputs[0].default_value
+        disp = image(invert.inputs[1], repeat)
+        channel = None
+    if (
+        not rgb
+        or not disp
+        or rgb.colorspace_settings.name != "Non-Color"
+        or tuple(rgb.size) != tuple(disp.size)
+        or not math.isfinite(gain)
+        or not math.isfinite(strength)
+        or strength < 0
+    ):
+        return
+    return [strength, 1.0, gain, 3], rgb, channel, disp
+
+
 def plan(mat, repeat):
     if mat.displacement_method != "BUMP" or not mat.cycles.use_bump_map_correction:
         return
@@ -59,13 +175,19 @@ def plan(mat, repeat):
         return
     bsdf = linked(output.inputs["Surface"], "BSDF_PRINCIPLED")
     scale = linked(output.inputs["Displacement"], "MATH", "Value")
-    if not bsdf or not scale or scale.operation != "MULTIPLY" or scale.use_clamp:
+    if not bsdf:
         return
+    normal = linked(bsdf.inputs["Normal"], "NORMAL_MAP", "Normal")
+    if normal:
+        return tangent_plan(normal, scale, repeat)
     bump = linked(bsdf.inputs["Normal"], "BUMP", "Normal")
     if (
         not bump
         or getattr(bump, "use_object_space", False)
-        or any(bump.inputs[k].is_linked for k in ["Strength", "Distance", "Filter Width", "Normal"])
+        or any(
+            bump.inputs[k].is_linked
+            for k in ["Strength", "Distance", "Filter Width", "Normal"]
+        )
         or bump.inputs["Filter Width"].default_value != 1
     ):
         return
@@ -74,6 +196,16 @@ def plan(mat, repeat):
     h = bump.inputs["Height"]
     primary = image(h, repeat)
     secondary = None
+    if not output.inputs["Displacement"].is_linked:
+        if not primary and (pair := product_inputs(h, repeat)):
+            primary, secondary = pair
+        if primary and math.isfinite(strength) and math.isfinite(distance):
+            # One height channel. The second field has zero gain, so
+            # masking uses the smooth mesh normal on the original surface.
+            return [strength, distance, 0.0, 2], primary, secondary, None
+        return
+    if not scale or scale.operation != "MULTIPLY" or scale.use_clamp:
+        return
     disp = blue(scale.inputs[1], repeat)
     if not disp:
         return
@@ -98,7 +230,9 @@ def plan(mat, repeat):
         mode = 1
     else:
         return
-    if tuple(primary.size) != tuple(disp.size) or not all(map(math.isfinite, (strength, distance, gain))):
+    if tuple(primary.size) != tuple(disp.size) or not all(
+        map(math.isfinite, (strength, distance, gain))
+    ):
         return
     return [strength, distance, gain, mode], primary, secondary, disp
 
@@ -113,7 +247,55 @@ def pixels(im, channel=None):
     if im.colorspace_settings.name == "sRGB":
         v = np.where(v <= 0.04045, v / 12.92, ((v + 0.055) / 1.055) ** 2.4)
     # Rec.709 luminance for Color -> Value. Non-color data stays linear.
-    return v.copy() if channel is not None else v @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+    return (
+        v.copy()
+        if channel is not None
+        else v @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+    )
+
+
+def shrink(a, limit):
+    """Honor integral mip reductions from the render texture limit in linear space."""
+    if limit:
+        while max(a.shape[:2]) > limit and not (a.shape[0] % 2 or a.shape[1] % 2):
+            a = (a[::2, ::2] + a[1::2, ::2] + a[::2, 1::2] + a[1::2, 1::2]) * 0.25
+    return a
+
+
+def pack_tangent(rgb, height):
+    """RGB remains data. Compand only the fourth channel for dark sRGB height sources."""
+    if rgb.shape != height.shape + (3,) or height.ndim != 2 or not height.size:
+        raise ValueError("incompatible tangent and displacement images")
+    if not np.isfinite(rgb).all() or not np.isfinite(height).all():
+        raise ValueError("non-finite tangent or displacement")
+    rgba = np.empty(height.shape + (4,), np.uint8)
+    rgba[:, :, :3] = np.rint(rgb.clip(0, 1) * 255)
+    h = height.clip(0, 1)
+    encoded = np.where(h <= 0.0031308, h * 12.92, 1.055 * h ** (1 / 2.4) - 0.055)
+    rgba[:, :, 3] = np.rint(encoded * 255)
+    return rgba
+
+
+def product_pixels(primary, product, limit):
+    """Mix in linear RGB before converting the resulting color to height."""
+    x = shrink(pixels(primary, slice(None)), limit)
+    y = shrink(pixels(product.image, slice(None)), limit)
+    h, w = max(x.shape[0], y.shape[0]), max(x.shape[1], y.shape[1])
+
+    def resample(a):
+        if a.shape == (h, w, 3):
+            return a
+        # Bilinear texels at common pixel centers, with REPEAT at seams.
+        sx = (np.arange(w) + 0.5) * a.shape[1] / w - 0.5
+        sy = (np.arange(h) + 0.5) * a.shape[0] / h - 0.5
+        ix, iy = np.floor(sx).astype(int), np.floor(sy).astype(int)
+        fx = (sx - ix).astype("f")[None, :, None]
+        fy = (sy - iy).astype("f")[:, None, None]
+        row = a[:, ix] * (1 - fx) + a[:, (ix + 1) % a.shape[1]] * fx
+        return row[iy] * (1 - fy) + row[(iy + 1) % a.shape[0]] * fy
+
+    rgb = resample(x) * (1.0 + product.factor * (resample(y) - 1.0))
+    return rgb @ np.array([0.2126, 0.7152, 0.0722], np.float32)
 
 
 def pack(a, b):
@@ -125,13 +307,26 @@ def pack(a, b):
     return np.rint(xy.clip(0, 1) * 65535).astype(">u2").view(np.uint8)
 
 
-def stage(out, index, inputs):
+def stage(out, index, inputs, limit=None):
     params, primary, secondary, disp = inputs
-    a = pixels(primary)
-    b = pixels(disp, 2)
+    if params[3] == 3:
+        h = shrink(pixels(disp, secondary), limit)
+        rgb = shrink(pixels(primary, slice(None)), limit)
+        np.save(out / f"field{index}.npy", pack_tangent(rgb, h), allow_pickle=False)
+        return params
+    if isinstance(secondary, Product):
+        a = product_pixels(primary, secondary, limit)
+        secondary = None
+    else:
+        a = pixels(primary)
+        if not disp:
+            a = shrink(a, limit)
+    b = pixels(disp, 2) if disp else np.zeros_like(a)
     if secondary:
         # Mixed height sockets may have different image resolutions.
-        np.save(out / f"field{index}-blue.npy", pixels(secondary, 2), allow_pickle=False)
+        np.save(
+            out / f"field{index}-blue.npy", pixels(secondary, 2), allow_pickle=False
+        )
     np.save(out / f"field{index}.npy", pack(a, b), allow_pickle=False)
     return params
 
@@ -139,7 +334,22 @@ def stage(out, index, inputs):
 def finish(out, table):
     from PIL import Image
 
-    slots = {m["normal_tile"]: m["height_field"] for m in table.values() if "height_field" in m}
+    for base, mask in {
+        (m["base_tile"], m["multiplier_tile"])
+        for m in table.values()
+        if "multiplier_tile" in m
+    }:
+        for i in (base, mask):
+            path = out / f"native{i}.npy"
+            Image.fromarray(np.load(path, allow_pickle=False)).save(
+                out / f"map{i}.png", compress_level=1
+            )
+            path.unlink()
+    slots = {
+        m["normal_tile"]: m["height_field"]
+        for m in table.values()
+        if "height_field" in m
+    }
     for i, params in slots.items():
         path = out / f"field{i}.npy"
         data = np.load(path, allow_pickle=False)

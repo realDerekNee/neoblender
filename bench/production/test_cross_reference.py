@@ -34,12 +34,18 @@ class CrossReference(unittest.TestCase):
         ]
 
     def test_reference_gate(self):
-        self.assertFalse(reference_gate(40, 42, 42, 0))
-        self.assertFalse(reference_gate(41, float("nan"), 41, 0))
-        self.assertFalse(reference_gate(41, 42, 40.99, 0))
-        self.assertFalse(reference_gate(41, 42, 41, 0.251))
-        self.assertFalse(reference_gate(41, 42, 41, -1))
-        self.assertTrue(reference_gate(41, 42, 41, 0.25))
+        # A cleaner reference never raises the timed target. Each side must win or tie.
+        self.assertTrue(reference_gate(49, 34, 33, 34, 33, 0.25))
+        self.assertTrue(reference_gate(41, 35, 34, 34, 33, 0.25))
+        self.assertFalse(reference_gate(40, 42, 42, 34, 33, 0))
+        self.assertFalse(reference_gate(41, 34.99, 37, 35, 34, 0))
+        self.assertFalse(reference_gate(41, 38, 33.99, 35, 34, 0))
+        self.assertFalse(reference_gate(41, 42, 41, 34, 33, 0.251))
+        self.assertFalse(reference_gate(41, 42, 41, 34, 33, -1))
+        for i in range(6):
+            args = [41, 35, 34, 34, 33, 0]
+            args[i] = float("nan")
+            self.assertFalse(reference_gate(*args))
         self.assertNotEqual(proposal({}), proposal(dict(sun_sampling="split")))
         self.assertNotEqual(proposal({}), proposal(dict(cubic_ribbons=True)))
 

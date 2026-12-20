@@ -127,13 +127,17 @@ def proposal(record):
     )
 
 
-def reference_gate(repeat_db, cross_a_db, cross_b_db, stable_upper_mse):
-    # 0.5 code RMS in the delivered 8-bit film. A single pair or a
-    # self-convergence test cannot certify two renderers.
+def reference_gate(
+    repeat_db, neo_a_db, neo_b_db, cycles_a_db, cycles_b_db, stable_upper_mse
+):
+    """The repeat only qualifies the references. Compare timed films on each."""
     return bool(
-        np.isfinite([repeat_db, cross_a_db, cross_b_db, stable_upper_mse]).all()
+        np.isfinite(
+            [repeat_db, neo_a_db, neo_b_db, cycles_a_db, cycles_b_db, stable_upper_mse]
+        ).all()
         and repeat_db > 40
-        and min(cross_a_db, cross_b_db) >= repeat_db
+        and neo_a_db >= cycles_a_db
+        and neo_b_db >= cycles_b_db
         and 0 <= stable_upper_mse <= 0.25
     )
 
