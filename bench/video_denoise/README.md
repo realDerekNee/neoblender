@@ -496,8 +496,14 @@ decoded frame counts, midpoints and renderer metadata. It does not relax
 the quality gates. Use `--samples detail 29` to check a measured alternative
 level against every checkpoint. The two midpoint PSNRs must round to
 the same hundredth of a dB and differ by less than 0.005 dB before the
-report can print a ratio. The phone also requires `--baseline timing.csv`
-and must pass the original speed limit. No interpolation between levels.
+report can print a ratio. For the phone, the legacy release columns
+`full_ratio` and `render_only_ratio` also require `--baseline timing.csv`
+and passing the original speed limit. No interpolation between levels.
+The separate `common_reference_ratio` column measures the cost of
+matching midpoint PSNR. It requires `--reference-root` for both engines,
+three isolated NeoBlender timings and a complete isolated Cycles movie.
+It is independent of the original deadline. Continue using `verify.py`
+with the original limits to determine whether to change the default.
 These checks only establish midpoint agreement against the same Cycles
 reference. Use `--reference-root DIR` for a complete set of unfiltered
 Cycles images in `DIR/SCENE/r2048/NNN.png` (090 for phone, 012 for fast
@@ -707,6 +713,9 @@ Metal command buffers in submission order, clipping overlaps just like
 the script checks coverage, nonempty queues and agreement with the GPU
 total to 0.0001 ms. Tier meanings depend on scene motion and pass type.
 Join on `frame` with `SCENE-paths.csv` and keep keys and repairs separate.
+Run `python observation_cost.py DIRECTORY` to validate all four streams
+and write `stage-cost.csv` and `observation-cost.csv`. A low-resolution
+guide contributes to the full trace total but is outside the key clock.
 
 The temporal session precomputes direction-independent integrals for
 reciprocal material layers once. `NB_VIDEO_LAYER_CACHE=0` forces the

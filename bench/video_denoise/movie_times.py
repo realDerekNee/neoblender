@@ -153,6 +153,14 @@ def ratios(quality_passed, overlap, seconds, render, encode, nb_db, cy_db):
     return render / seconds, (render + encode) / seconds
 
 
+def common_reference_ratio(quality, overlap, seconds, render, encode, nb_db, cy_db, *,
+                           isolated_triple, reference_root):
+    """Price equal midpoint PSNR independently of the original delivery deadline."""
+    if not isolated_triple or reference_root is None:
+        return None
+    return ratios(quality, overlap, seconds, render, encode, nb_db, cy_db)[1]
+
+
 def reference_grade(ref):
     manifest = ref.with_suffix('.json')
     if not manifest.exists():
@@ -204,13 +212,16 @@ def compare(out, data, film, name, source, require_isolation=False, single=False
     passed = check(name, count, None, out)['passed']
     allowed = passed and (name != 'phone' or (phone_limit is not None and 0 < neo <= phone_limit))
     trace_ratio, ratio = ratios(allowed, overlap, neo, render, encode, nb_db, cy_db)
+    matched = common_reference_ratio(passed, overlap, neo, render, encode, nb_db, cy_db,
+                                     isolated_triple=require_isolation and not single,
+                                     reference_root=reference_root)
     return dict(scene=name, frames=count, fps=fps, calibration_frame=mid, cycles_spp=spp, cycles_threshold=threshold,
                 nb_traced_spp=traced_spp(details), quality_passed=passed, db_matched=same_db(nb_db, cy_db),
                 nb_mid_db=nb_db, cycles_mid_db=cy_db, mid_delta_db=round(nb_db-cy_db, 4),
                 studio_grade=json.dumps(grade), reference_sha256=hashlib.sha256(ref.read_bytes()).hexdigest(),
                 reference_spp=2048 if reference_root is not None or name == 'phone' else 512, **scores,
                 nb_seconds=neo, cycles_render_png_seconds=render, cycles_encode_seconds=encode,
-                cycles_seconds=total, render_only_ratio=trace_ratio, full_ratio=ratio,
+                cycles_seconds=total, common_reference_ratio=matched, render_only_ratio=trace_ratio, full_ratio=ratio,
                 chunks=sum(row['encode_seconds'] > 0 for row in rows), overlap=json.dumps(overlap))
 
 
@@ -295,7 +306,8 @@ if __name__ == '__main__':
                       threshold=thresholds.get(name))
         row['records'] = os.path.relpath(source / (name + '.jsonl'), args.results)
         print(name, 'NeoBlender', row['nb_seconds'], 'Cycles', row['cycles_seconds'],
-              'ratio', row['full_ratio'], 'overlap', row['overlap'])
+              'ratio', row['full_ratio'], 'common_reference_ratio', row['common_reference_ratio'],
+              'overlap', row['overlap'])
         data.append(row)
     with (args.results / 'movie-times.csv').open('w', newline='') as file:
         writer = csv.DictWriter(file, fieldnames=list(data[0]))

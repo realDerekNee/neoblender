@@ -3,7 +3,7 @@ from pathlib import Path
 import unittest
 import numpy as np
 
-from movie_times import ratios
+from movie_times import common_reference_ratio, ratios
 from quality import cycles_reference, shared_scores
 
 
@@ -19,6 +19,16 @@ class SharedReference(unittest.TestCase):
         self.assertEqual(scores['cycles_bias_r'], 0.)
         self.assertAlmostEqual(scores['cycles_db'] - scores['nb_db'], 10*np.log10(4))
         self.assertEqual(ratios(True, [], 1, 3, .1, scores['nb_db'], scores['cycles_db']), (None, None))
+
+    def test_cost_ratio_requires_shared_set_and_clean_complete_triple(self):
+        def ratio(passed=True, overlap=(), db=38.241, isolated=True, root=Path('ref')):
+            return common_reference_ratio(passed, overlap, 6, 11, 1, 38.24, db,
+                                          isolated_triple=isolated, reference_root=root)
+
+        self.assertEqual(ratio(), 2)
+        for invalid in (ratio(passed=False), ratio(overlap=[('1', 'Blender')]),
+                        ratio(db=38.2459), ratio(root=None), ratio(isolated=False)):
+            self.assertIsNone(invalid)
 
     def test_no_cross_engine_fallback_or_broadcast(self):
         work, film, new = map(Path, ['scratch', 'film', 'refs'])
