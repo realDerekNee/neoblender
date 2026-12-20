@@ -1,0 +1,10 @@
+{
+  "file": "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r8/references/perfume_glass",
+  "receipt": "ba8ce580535fd9fd33b13ac4a7e7b7e23b7fa00e163fafa4408dd5c85228bf8a",
+  "eq6": "388f3c5e5aff92042b4767544b26eda1c1fb138140c2d59ac332233c8768e126",
+  "eq5": "d86ac79332ed7d5e20140cff4f6c65759f38652d07866ca91618e980af4a794c",
+  "reference": "cdfb8b4d2b763e3cbc501678c23217d4cd996da43d2aaacdb2f8792a44e177c4",
+  "chunks": 16,
+  "eligible": false,
+  "reason": "different blend hashes, diagnostic only"
+}

@@ -15,12 +15,17 @@ def run(root, op, end_wall):
     if op == "run":
         assert not t.exists()
         t.mkdir()
-        mb.quiet.MAX_JOB_SECONDS = 266
+        mb.quiet.MAX_JOB_SECONDS = 505
         mb.batch(t, str(root), "worker", str(end_wall))
     elif op == "worker":
         mb.locked()
-        left = min(240.0, end_wall - time.time() - 5)
-        product_only(root, t, time.monotonic() + left)
+        left = min(485.0, end_wall - time.time() - 5)
+        deadline = time.monotonic() + left
+        product_only(root, t, deadline)
+        if (d / "strict-plan.json").is_file() and deadline - time.monotonic() >= 74:
+            from trace_reference168 import fill
+
+            fill(root, t, deadline)
         mb.locked()
         dump(t / "done.json", {"reserved": left, "cutoff": end_wall})
 

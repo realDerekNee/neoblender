@@ -1,0 +1,9 @@
+Ready for build 1125.4 MiB
+Pipeline 138.8 ms, acceleration structures 437.1 ms
+Ready to trace at 652.1 ms
+samples 4 GPU 1366.2 ms
+samples 8 GPU 2754.5 ms
+
+thread 'main' (45956227) panicked at crates/neoblender-render/examples/instanced.rs:19:107:
+called `Result::unwrap()` on an `Err` value: "huge Metal command failed: Some(NSError { code: 2, localizedDescription: \"Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)\", domain: \"MTLCommandBufferErrorDomain\", userInfo: {\"NSLocalizedDescription\": <__NSCFString: 0x765ec90120>, \"NSUnderlyingError\": <NSError: 0x765ec40db0>}, .. })"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace

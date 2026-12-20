@@ -1,0 +1,28 @@
+{
+  "default": false,
+  "passes": [],
+  "ordered_speed": [],
+  "proof": {
+    "162/summary.csv": "1d1ce5f5bde083c0de1547da04fc2abda955582d266c7340623d45c9d015c0f6",
+    "162/quality.csv": "64e67bf96edf50f2fc390abdb5cb7e3abed2ecd96f3d01c44c84d1d0bfee3881",
+    "162/cases.csv": "b86945d93b4260ea4da3cdce1ac29c9f1e102ebb67e666e16379f1c98a5fdaf4",
+    "162/pairs.csv": "5f01f4323a8955fd4e342a711db6491fe7aad92ea283cb7a165ccd757f0ee91e",
+    "163/summary.csv": "f58015bde963ea46c23823d1fea0e0765a627eb222d943987207a8f09e31f780",
+    "163/quality.csv": "2ae34aa2ee72addf350e07d9556409d924a8fcb2eff293a0321e130583424940",
+    "163/cases.csv": "d488f9e1d9381198b83f1e1e9f763597ed9065a6d9ad721d460876e156be4269",
+    "163/pairs.csv": "94701250f3ae4ffbd8be1151bc3665407d7007820d40399f3f461cb0db4adaf0",
+    "164/summary.csv": "afe0e94cf6ebb27289eae0d54ff625d3bcf430f61ff008a553d2182c94fc7abf",
+    "164/quality.csv": "b1a8033a1bb4e6dadca684f4cfa577890b05d9a52c9fc5fc10b23a6a16b6185e",
+    "164/cases.csv": "f361cc94dec5cfe12f776dd10b003ce666c074e4ad13eeb3f0e8e0768c33c60f",
+    "164/pairs.csv": "01bc767c6c4e2f34bd4966c49ea2d0ae4eadf602ae95d76b439e218150d62123",
+    "162/review.json": "8b66589d20e95bf34798921e925bbfd464e9568cca8e125748d578fe7cf46a57"
+  },
+  "glass_detail": false,
+  "excluded": {
+    "phone_dark": "rejected",
+    "perfume_glass": "rejected",
+    "monster": "archive160",
+    "classroom": "archive160",
+    "junk": "rejected"
+  }
+}

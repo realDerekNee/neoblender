@@ -1,0 +1,11 @@
+{
+  "detail_200pct": false,
+  "observations": "\u4e09\u9897\u7684 A\u3001B \u74f6\u5185\u77e9\u5f62\u8fde\u7eed\uff0c\u53f3\u4fa7\u5012\u5f71\u7ad6\u4eae\u7ebf\u6ca1\u6709\u65ad\u884c\u3002\u5185\u5e95\u4e0a\u3001\u4e0b\u4e24\u6761\u7a84\u5e26\u4ecd\u53ef\u89c1\u5c11\u91cf\u9488\u5b54\u72b6\u6697\u70b9\u3002\u4e24\u5f20 Cycles 128 \u4e0d\u80fd\u4f5c\u4e3a\u9ad8\u6837\u672c\u5168\u56fe\uff0c\u4fdd\u7559\u4e0d\u901a\u8fc7\u6807\u5fd7\u3002",
+  "hashes": {
+    "cases.csv": "b86945d93b4260ea4da3cdce1ac29c9f1e102ebb67e666e16379f1c98a5fdaf4",
+    "review.csv": "6fd87bbbb1eba158c1a1494db075212fcb9f861957a90cfc5b08dde9817e6fc3",
+    "detail-1877.png": "3fa655815caf65a3c8f7d56433e06c6160bb8643f4b31bc01721ae08a11ea1f5",
+    "detail-7937.png": "49a5701033c765e9d7e00207dc353d21dd5bbc579c055a6c127fafcbabcafc88",
+    "detail-16381.png": "7462c9cecaa41a030b9f8b75ba818c44c7703aa17f45f4a3ea9b3c2f38fc841d"
+  }
+}

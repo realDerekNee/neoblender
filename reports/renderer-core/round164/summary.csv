@@ -1,0 +1,2 @@
+scene,pairs,a,b,paired_ms,percent,order_ab,order_ba,paired_trace,wins,same,peak_diff,changed_on_repeat,passes,tested,stable,source,ready
+junk,3,2937.9318324724118,2941.3104375875223,-2.2479575359643604,-0.07651496577006922,-0.20622419452337448,0.7479515922406754,2.03381249999984,2,0,2.565693006082125e-07,0,,0,False,rejected,False

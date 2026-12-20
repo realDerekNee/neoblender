@@ -1,0 +1,12 @@
+{
+  "holder": 75433,
+  "seconds": 97.235034084,
+  "end_ns": 1797807015623077000,
+  "clock": "1145366780426041 1145464015460125 1797807015623077000 75433",
+  "eligible": false,
+  "code": 76,
+  "completed_pairs": 3,
+  "error": "kIOGPUCommandBufferCallbackErrorHang",
+  "failed": "26713A-reverse/trace",
+  "status": "Quarantined in full. No continuation of this configuration. No glass operation started."
+}
