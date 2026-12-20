@@ -251,6 +251,6 @@
   "notes_not_printed": [
     "Huge scenes 5–6×: R1 on an M5 Max, synthetic static single-bounce diffuse scenes (bench/huge/README.md:84-93 on explore/huge-scenes); physics audit R3 says no new multiple certified (physics-audit/r3/BRANCHES.md:51). Not on this Mac, not gated: no multiple printed.",
     "Volume, perfume (integrated), real Blender scenes (Classroom/Monster final quality): not past equal quality yet; integrated r11 Monster 0.291×, perfume 0.384×; r12 phone_dark fixed384 4.80 s vs Cycles 1.40 s.",
-    "Junk Shop 5.349× (0.390 s vs 2.085 s) and Spring 5.048× (1.606 s vs 8.108 s): huge-scenes R12/R8 on Mac Studio M5 Max, Neo 8/12 spp vs Cycles 32, quality passed (huge-scenes-r12-REPORT.md lines 9-10, verified 12-20). Final: only if the integrated build re-measures them."
+    "Junk Shop 5.349× (0.390 s vs 2.085 s) and Spring 5.048× (1.606 s vs 8.108 s): huge-scenes R12/R8 on Mac Studio M5 Max, Neo 8/12 spp vs Cycles 32, quality passed (huge-scenes r12 REPORT.md lines 11-12, verified 12-20). Final: only if the integrated build re-measures them."
   ]
 }
