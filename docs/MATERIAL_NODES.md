@@ -13,6 +13,9 @@ Smooth F1 (distance, color and position, single octave) and 3D Hetero
 Terrain noise. The scalar Ambient Occlusion socket is independent of
 the input tint. Only the Color output multiplies the tint. Re-export
 graphs that previously fell back when either texture was encountered.
+An unassigned Image Texture contributes opaque magenta, including
+alpha one, and appears in the audit. The remaining texture network
+stays live. Actual tiled files and animated sequences still fall back.
 The graph version and the public material layout are unchanged.
 
 The first near-clipped lens ray now identifies a surrounding volume by

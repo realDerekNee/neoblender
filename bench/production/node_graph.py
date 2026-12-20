@@ -209,7 +209,13 @@ class Compiler:
 
     def image(self, n, uv, alpha):
         im = n.image
-        require(im and im.source in ("FILE", "GENERATED"), "missing image or animated/UDIM texture")
+        # Cycles renders an unassigned Image Texture as opaque magenta.
+        # Preserve the other branches in a partially populated tile group.
+        if im is None:
+            if "unassigned Image Texture" not in self.issues:
+                self.issues.append("unassigned Image Texture")
+            return self.one if alpha else self.literal((1.0, 0.0, 1.0, 1.0))
+        require(im.source in ("FILE", "GENERATED"), "animated/UDIM texture")
         # Legacy packed files can have an empty color-space name until the
         # image buffer is read. Query dimensions before inspecting metadata.
         w, h = im.size

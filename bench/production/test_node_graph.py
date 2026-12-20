@@ -72,6 +72,15 @@ class TestNodeGraph(unittest.TestCase):
         with self.assertRaises(Unsupported):
             self.graph.output(result, 0)
 
+    def test_unassigned_image_is_opaque_magenta_without_atlas_storage(self):
+        node = SimpleNamespace(image=None)
+        rgb = self.graph.image(node, self.graph.zero, 0)
+        alpha = self.graph.image(node, self.graph.zero, 1)
+        self.assertEqual(tuple(self.graph.ops[rgb][3][0]), (1, 0, 1, 1))
+        self.assertEqual(alpha, self.graph.one)
+        self.assertEqual(self.graph.issues, ["unassigned Image Texture"])
+        self.assertFalse(self.graph.images)
+
     def test_packed_image_resolves_metadata_lazily(self):
         class PackedImage:
             source = "FILE"

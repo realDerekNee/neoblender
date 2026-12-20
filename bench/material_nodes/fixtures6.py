@@ -13,6 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from scenes import capture, references, setup
 
 CASES = (
+    "UnassignedColor",
+    "UnassignedAlpha",
     "AOFactor",
     "InsideAbsorption",
     "InsideScatter",
@@ -31,7 +33,10 @@ def fixture(name):
     ball = bpy.context.object
     ball.active_material.name = name
     graph = ball.active_material.node_tree
-    if name == "AOFactor":
+    if name.startswith("Unassigned"):
+        tex = graph.nodes.new("ShaderNodeTexImage")
+        graph.links.new(tex.outputs[name[10:]], graph.nodes.get("Principled BSDF").inputs["Base Color"])
+    elif name == "AOFactor":
         ao = graph.nodes.new("ShaderNodeAmbientOcclusion")
         ao.inputs["Color"].default_value = (0, 0, 0, 1)
         ao.inputs["Distance"].default_value = 0.07
