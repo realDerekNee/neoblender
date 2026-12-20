@@ -2307,6 +2307,7 @@ fn still_curve_shape_cache_key() {
 }
 
 const SHADOW_RAMP: u32 = 1 << 28;
+const HARD_NORMAL_BOUNDARY: u32 = 1 << 29;
 
 #[derive(Default)]
 pub(crate) struct StillBuffers {
@@ -2322,6 +2323,7 @@ pub(crate) struct StillBuffers {
     pub(crate) ao_factor: Option<f32>,
     pub(crate) camera_glossy: Vec<usize>,
     no_shadow: Vec<usize>,
+    hard_normal_boundaries: Vec<usize>,
     pub(crate) lamp_flags: Vec<(bool, bool, Option<u32>)>,
     pub(crate) glossy: Vec<usize>,
     pub(crate) shadow_ramps: Vec<(usize, Vec<f32>)>,
@@ -2361,6 +2363,10 @@ impl StillBuffers {
         curves.cubic = true;
         self.geometry = None;
         Ok(())
+    }
+    pub(crate) fn set_hard_normal_boundaries(&mut self, materials: Vec<usize>) {
+        self.hard_normal_boundaries = materials;
+        self.geometry = None;
     }
     pub(crate) fn clear_shadow_ramps(&mut self) {
         self.shadow_ramps.clear();
@@ -2719,6 +2725,9 @@ fn render_attempt(
             m.flags |= 1 << 27;
             m.pa = objinv.len() as f32;
             objinv.extend_from_slice(&state.strand_colors);
+        }
+        for &index in &state.hard_normal_boundaries {
+            mats[index].flags |= HARD_NORMAL_BOUNDARY;
         }
     }
     let ls = &ctx.lights;

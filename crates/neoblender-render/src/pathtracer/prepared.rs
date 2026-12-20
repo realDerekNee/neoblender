@@ -591,6 +591,20 @@ impl<'a> PreparedMetalStill<'a> {
         Ok(self)
     }
 
+    /// Disable diffuse bump smoothing for the named tangent-space maps.
+    /// The unperturbed surface still bounds reflection on both settings.
+    pub fn with_hard_normal_boundaries(mut self, names: &std::collections::BTreeSet<String>) -> Self {
+        self.buffers.set_hard_normal_boundaries(
+            self.ctx
+                .mats
+                .iter()
+                .enumerate()
+                .filter_map(|(i, mi)| names.contains(&mi.m.name).then_some(i))
+                .collect(),
+        );
+        self
+    }
+
     /// For subpixel displacement the averaged normal can approach zero.
     /// Treat the first moment of an isotropic chart as a cone inclination.
     /// Keep ordinary coherent maps, including seams and macro normals, intact.

@@ -286,9 +286,13 @@ fn main() {
     let mut levels = std::collections::BTreeMap::new();
     let mut fresnel = std::collections::BTreeMap::new();
     let mut fields = std::collections::BTreeMap::new();
+    let mut hard_normal_boundaries = std::collections::BTreeSet::new();
     let mut shadow_ramps = std::collections::BTreeMap::new();
     let mut noise = std::collections::BTreeMap::new();
     for (name, mat) in spec["materials"].as_object().unwrap() {
+        if mat["use_bump_map_correction"] == false {
+            hard_normal_boundaries.insert(name.clone());
+        }
         if let Some(curve) = mat.get("shadow_ramp") {
             shadow_ramps.insert(name.clone(), serde_json::from_value(curve.clone()).unwrap());
         }
@@ -550,6 +554,7 @@ fn main() {
                 .with_glossy(&glossy)
                 .with_beckmann(&beckmann)
                 .without_shadows(&no_shadow)
+                .with_hard_normal_boundaries(&hard_normal_boundaries)
                 .with_filtered_bump(&filtered)
                 .with_height_fields(&heights)
                 .unwrap()
