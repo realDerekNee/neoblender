@@ -7,6 +7,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from statistics import median
 
 import numpy as np
 from PIL import Image
@@ -23,7 +24,7 @@ def score_pair(candidate, anchors, gates):
                 qualifies=all(passes_gate(q, g) for q, g in zip(values, gates)))
 
 
-def evaluate(cycles, neo, tags):
+def evaluate(cycles, neo, tags, repeats=()):
     baseline = read(cycles / "cycles.json")
     if (baseline["spp"] != 4 or not baseline["denoise"] or not baseline["device"]
             or not baseline["file_to_png_ms"] or baseline["ref"]):
@@ -44,8 +45,20 @@ def evaluate(cycles, neo, tags):
         anchors.append(Image.open(cycles / (name + ".png")).convert("RGB"))
     if np.array_equal(*map(np.asarray, anchors)):
         raise ValueError("identical reference files")
-    image = Image.open(cycles / "cycles.png").convert("RGB")
-    gates = [quality(image, ref) for ref in anchors]
+    timings, thresholds = [], []
+    sources = set()
+    for folder in (cycles, *repeats):
+        row = read(folder / "cycles.json")
+        if (folder.resolve() in sources or not matches(row) or not 0 < row["file_to_png_ms"] < float("inf")
+                or any(row[k] != baseline[k] for k in
+                       ("frame", "device", "seeds", "spp", "blender", "denoise", "ref"))):
+            raise ValueError("duplicate or incompatible Cycles baseline")
+        sources.add(folder.resolve())
+        timings.append(row["file_to_png_ms"])
+        image = Image.open(folder / "cycles.png").convert("RGB")
+        thresholds.append([quality(image, ref) for ref in anchors])
+    # One noisy baseline must not lower any of the six requirements.
+    gates = np.max(thresholds, axis=0)
     measured = {}
     for tag in tags:
         row = read(neo / (tag + ".json"))
@@ -64,7 +77,7 @@ def evaluate(cycles, neo, tags):
             measured[name] = dict(q, resolution=384 if final else row.get("mip_size", 384),
                                   cold=cold, spp=row["spp"], elapsed_ms=elapsed,
                                   meets_target=bool(cold and q["qualifies"] and 0 < elapsed < 500))
-    return dict(columns=["RGB PSNR", "SSIM", "detail PSNR"], cycles_ms=baseline["file_to_png_ms"],
+    return dict(columns=["RGB PSNR", "SSIM", "detail PSNR"], cycles_ms=median(timings), cycles_runs_ms=timings,
                 gates=[g.tolist() for g in gates], measured=measured)
 
 
@@ -73,8 +86,10 @@ def main():
     p.add_argument("cycles", type=Path)
     p.add_argument("neo", type=Path)
     p.add_argument("tags", nargs="+")
+    p.add_argument("--repeat-baseline", action="append", type=Path, default=[],
+                   help="additional matching Cycles folder for the strictest per-metric thresholds")
     args = p.parse_args()
-    print(json.dumps(evaluate(args.cycles, args.neo, args.tags), indent=2, allow_nan=False))
+    print(json.dumps(evaluate(args.cycles, args.neo, args.tags, args.repeat_baseline), indent=2, allow_nan=False))
 
 
 if __name__ == "__main__":

@@ -310,3 +310,29 @@ preview and the full chart pass. For a disk hit or a resident redraw there
 is one PNG and the timing includes the final manifest check. Only accept
 a completed request with a stable source. The first PNG of a failed
 refinement does not qualify for timings.
+
+For the strictest quality gate, pass an extra `--repeat-baseline <folder>`
+for each additional Cycles run. All must have the same camera frame,
+Blender version, device, exposure, size, sample budget and seed. Each of
+the six thresholds is the maximum measured score and the reported Cycles
+time is the median. For example, with three measured runs:
+
+```sh
+python3 bench/first_frame/gate.py path/to/cycles path/to/results cold1 combo0 combo1 combo3 --repeat-baseline path/to/rep2 --repeat-baseline path/to/rep3
+```
+
+To verify the streaming handoff, collect a cold progressive frame, a
+`--stream-misses` request on an empty scene directory and three redraws in
+that session. Use the original seed, another seed and the original seed
+again. Keep dimensions, exposure, sample count and mip size fixed. Copy
+their uniquely tagged PNG and JSON files to the same results folder. An
+optional separate warm process can provide the other seed's control image.
+
+```sh
+python3 bench/first_frame/verify_resident.py path/to/results cold1 combo0 combo1 combo2 combo3 --alternate seed99
+```
+
+The classroom light operation now moves the blackboard fixture. Moving the
+exterior fill light along Y changed zero display pixels in the 180-line
+test after restoring the source light flags. Any edit that changes no
+pixels is excluded from the benchmark even if it matches the full export.

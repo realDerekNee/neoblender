@@ -220,5 +220,34 @@ class QualityTest(unittest.TestCase):
             score_pair(im, anchors[:1], [gate])
 
 
+    def test_gate_uses_the_best_of_each_metric_and_median_latency(self):
+        from gate import evaluate
+        from PIL import Image
+        with tempfile.TemporaryDirectory(dir="target") as tmp:
+            base = Path(tmp)
+            other = base / "other"
+            other.mkdir()
+            common = dict(name="scene", device=["GPU"], frame=1, width=8, height=8,
+                          exposure=0., blender="test", denoise=True, spp=4, seeds=[42], ref=False)
+            for folder, val, ms in ((base, 40, 200), (other, 120, 300)):
+                (folder / "cycles.json").write_text(json.dumps(dict(common, file_to_png_ms=ms)))
+                Image.new("RGB", (8, 8), (val,)*3).save(folder / "cycles.png")
+            for name, val in (("refA", 41), ("refB", 121)):
+                row = dict(common, denoise=False, spp=512, ref=True, seeds=[val])
+                (base / (name+".json")).write_text(json.dumps(row))
+                Image.new("RGB", (8, 8), (val,)*3).save(base / (name+".png"))
+            one = evaluate(base, base, [])
+            both = evaluate(base, base, [], [other])
+            self.assertEqual(both["cycles_ms"], 250)
+            self.assertEqual(both["gates"][0], one["gates"][0])
+            self.assertGreater(both["gates"][1][0], one["gates"][1][0])
+            with self.assertRaises(ValueError):
+                evaluate(base, base, [], [base])
+            common.update(seeds=[77], file_to_png_ms=300)
+            (other / "cycles.json").write_text(json.dumps(common))
+            with self.assertRaises(ValueError):
+                evaluate(base, base, [], [other])
+
+
 if __name__ == "__main__":
     unittest.main()

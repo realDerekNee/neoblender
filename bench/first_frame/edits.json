@@ -1,7 +1,7 @@
 {
   "classroom": [
     {"kind":"material","name":"plaster","node":"Diffuse BSDF","input":"Color","value":[0.28,0.51,0.8,1]},
-    {"kind":"light","name":"exterior_fillLight","axis":1,"value":0.6},
+    {"kind":"light","name":"blackBoard_light","axis":1,"value":1.35},
     {"kind":"camera","name":"NB alternate","setup":{"lens":29,"offset_x":0.08}},
     {"kind":"object","name":"blackBoard","axis":2,"value":1.12}
   ],
