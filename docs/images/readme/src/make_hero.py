@@ -25,7 +25,7 @@ ACCENT = (163, 230, 53)
 SUBJECT_X = 760
 
 COPY = {
-    "en": dict(l1="Cycles-quality renders,", l2a="", num="{g}×", l2b=" faster.",
+    "en": dict(l1="Cycles quality.", l2a="", num="{g}×", l2b=" faster.",
                sub="Every scene in the suite, one build, same Mac.",
                tag="The path tracer built for AI agents"),
     "zh": dict(l1="Cycles 画质，", l2a="快 ", num="{g}", l2b=" 倍。",
@@ -88,8 +88,9 @@ def place_frame(frame):
     fw, fh = int(frame.width * scale), H
     fr = frame.resize((fw, fh), Image.LANCZOS)
     canvas = Image.new("RGB", (W, H), BG)
-    # the film's subject spans ~x 0.14-0.90 of the frame on black: start it at SUBJECT_X
-    ox = SUBJECT_X - int(0.14 * fw)
+    # across the whole v13 film the leftmost lit pixel is at x 0.0875 of the frame (measured over every
+    # 6th frame); the subject never comes further left than SUBJECT_X, clear of the text column
+    ox = SUBJECT_X - int(0.0875 * fw)
     canvas.paste(fr, (ox, 0))
     return canvas
 
