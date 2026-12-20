@@ -2937,8 +2937,8 @@ fn render_attempt(
     if let Some(c) = curves {
         params.curves = [c.stride() as u32, c.material, tris.len() as u32, c.points.len() as u32];
     }
-    // RGB is the optional solid environment. Bit 2 of env_solid selects the periodizing
-    // filter transform for paths through homogeneous node media.
+    // Bit 2 is shared by the medium boundary queries and the periodizing
+    // filter. The fourth color component belongs to environment rotation.
     if still.as_ref().is_some_and(|s| s.nodes.iter().any(|(_, p)| p.medium)) {
         params.env_solid |= 4;
     }

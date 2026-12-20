@@ -51,6 +51,10 @@ Shadow segments accumulate signed medium crossings clamped to the
 light distance, including finite lights inside the shell. This handles
 one consistently wound closed homogeneous volume and single scattering.
 Overlapping interiors and heterogeneous volumes still need a medium stack.
+When integrating the R5 physics port, keep the camera, shadow and filter
+checks on bit 2 of env_solid. The old field env_solid_color.w now holds
+environment rotation. The InsideAbsorption fixture reproduces a bright
+unattenuated render if a zero rotation is mistaken for an empty medium.
 The shared sun sampler normalizes the solid-angle cone to preserve the
 irradiance on a plane facing the sun. Keep the normalization in the
 shared light construction when merging the lamp hit and sampling paths.

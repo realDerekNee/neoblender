@@ -1674,6 +1674,9 @@ inline float3 env_texel(thread const Ctx &c, int i, int j) {
     int jj = (c.P->env_solid & 3u) == 2u ? ((j % h) + h) % h : clamp(j, 0, h - 1);
     return c.env_px[jj * w + ii].xyz;
 }
+// Bit 2 is set by the host for graph media. env_solid_color.w is
+// exclusively the horizontal rotation of the environment, in turns.
+inline bool has_node_medium(constant Params &p) { return (p.env_solid & 4u) != 0u; }
 inline float3 env_texture(thread const Ctx &c, float3 d) {
     float2 uv = dir_to_uv(d);
     uv.x -= c.P->env_solid_color.w;
@@ -2879,7 +2882,7 @@ inline ShadowWeight shadow_tr(thread const Accels &A, thread const Ctx &c, float
     // Trace medium exits beyond a finite emitter. Clamping the signed
     // crossing distances to tmax integrates only the segment to the light,
     // even if the light and shading point are both inside the same shell.
-    if (c.P->env_solid_color.w!=0.f) query_t=INFINITY;
+    if (has_node_medium(*c.P)) query_t=INFINITY;
 #endif
     ray rt(p - d * eps, d, 0.0f, query_t);
     intersection_params ip;
@@ -3747,7 +3750,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         }
 
 #ifdef NB_NODES
-        if(st.guard==1u && P.env_solid_color.w!=0.f && FC_HAS_TRANSPARENT && P.has_transparent)
+        if(st.guard==1u && has_node_medium(P) && FC_HAS_TRANSPARENT && P.has_transparent)
             st.medium=initial_node_medium(accel,c,o,d);
         if(st.medium!=0xffffffffu && isfinite(t_geo)){
             NodeMedium med=node_medium(c.objinv+st.medium,st.camera_ray);
@@ -5105,14 +5108,14 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
             // uses a generator with good spacing across dyadic prefixes.
             uint generator = 12664745u;
 #ifdef NB_NODES
-            if((P.env_solid & 4u)!=0u) generator=18892307u;
+            if(has_node_medium(P)) generator=18892307u;
 #endif
             uint2 jitter=offset+reverse_bits(si)*uint2(1u,generator);
             uc.xy=float2(jitter>>8)*(1.f/16777216.f);
 #ifdef NB_NODES
             // A tent transform keeps both marginals uniform and joins the
             // filter endpoints for continuous optical depth integrals.
-            if((P.env_solid & 4u)!=0u)uc.xy=abs(2.f*uc.xy-1.f);
+            if(has_node_medium(P))uc.xy=abs(2.f*uc.xy-1.f);
 #endif
             float fx = float(px) + 0.5f + filter_offset(ftab, P, uc.x) * (P.limits.w ? P.controls.w : 1.f);
             float fy = float(py) + 0.5f + filter_offset(ftab, P, uc.y) * (P.limits.w ? P.controls.w : 1.f);
