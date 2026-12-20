@@ -98,7 +98,10 @@ fn physics_coat_preserves_substrate_interface() {
         let spec = lobes.iter().find(|l| l.kind == LobeKind::Spec).unwrap();
         let diffuse = lobes.iter().find(|l| l.kind == LobeKind::Diffuse).unwrap();
         let t = |mu| 1. - clearcoat * layer_reflection(coat.alpha, mu, coat.eta);
-        let d = |mu| t(mu) * (1. - layer_reflection(spec.alpha, mu, spec.eta));
+        let d = |mu| {
+            let blocked = super::coat::loss(spec.alpha, mu, spec.eta, coat.alpha).0;
+            t(mu) * (1. - layer_reflection(spec.alpha, mu, spec.eta)) + clearcoat * blocked
+        };
         assert!((spec.weight[0] - t(wi[2])).abs() < 2e-6);
         assert!((diffuse.weight[0] - d(wi[2])).abs() < 2e-6);
         let mean = (0..16).map(|i| d(((i as f32 + 0.5) / 16.).sqrt())).sum::<f32>() / 16.;
@@ -108,6 +111,36 @@ fn physics_coat_preserves_substrate_interface() {
             assert!((spec_w - t(wi[2]).min(t(mu))).abs() < 2e-6);
             assert!((exit_layer(&c, LobeKind::Diffuse, wo) * mean - d(mu)).abs() < 2e-6);
         }
+    }
+}
+
+#[test]
+#[ignore = "NB_PHYSICS_REFERENCE=1"]
+fn physics_coat_furnace_smooth_over_rough() {
+    assert!(physics_reference());
+    // Grazing incidence on a smooth coat over a rough substrate traps
+    // a measurable share of the substrate's wide-angle reflection.
+    let m = Material {
+        base_color: [1.; 3],
+        ior: 2.,
+        roughness: 0.3,
+        clearcoat: 1.,
+        clearcoat_roughness: 0.,
+        ..Default::default()
+    };
+    for mu in [0.19, 0.3, 0.7] {
+        let wi = direction(mu, 0.);
+        let c = closure(&m, wi);
+        const N: u32 = 32768;
+        let mut sum = 0.;
+        for i in 1..=N {
+            let u = [2, 3, 5, 7].map(|b| radical_inverse(i, b));
+            if let Some((_, value, pdf, _)) = sample_closure(&c, wi, u, None) {
+                sum += f64::from(avg(value) / pdf);
+            }
+        }
+        let mean = sum / f64::from(N);
+        assert!((mean - 1.).abs() <= 0.01, "mu={mu} normalized furnace={mean}");
     }
 }
 
@@ -278,4 +311,28 @@ fn physics_delta_glass_has_mass_and_no_continuous_density() {
     internal.lobes[0].eta = 1. / 1.5;
     let (wo, _, pdf, kind) = sample_closure(&internal, direction(0.1, 0.), [0.99;4], None).unwrap();
     assert!(kind==Label::Mirror && wo[2]>0. && pdf==1.);
+}
+
+#[test]
+#[ignore = "NB_PHYSICS_REFERENCE=1"]
+fn physics_delta_coat_removes_only_its_reflected_mass() {
+    assert!(physics_reference());
+    let m = Material {
+        base_color: [1.; 3],
+        roughness: 0.,
+        clearcoat: 1.,
+        clearcoat_roughness: 0.,
+        ior: 2.,
+        ..Default::default()
+    };
+    for mu in [0.001, 0.03, 0.7, 1.] {
+        let wi = direction(mu, 0.);
+        let c = closure(&m, wi);
+        let coat = fresnel_dielectric(mu, COAT_IOR).0;
+        let spec = fresnel_dielectric(mu, m.ior).0;
+        assert_eq!(c.n, 3);
+        assert!((c.lobes[0].sw - coat).abs() < 2e-6);
+        assert!((c.lobes[1].sw - (1. - coat) * spec).abs() < 2e-6);
+        assert!((c.lobes[2].weight[0] - (1. - coat) * (1. - spec)).abs() < 2e-6);
+    }
 }

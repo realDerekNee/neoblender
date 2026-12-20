@@ -797,12 +797,32 @@ inline float3 multi_tint(float3 color, float avg_loss) {
 }
 
 inline float layer_reflection(device const float *tab, float alpha, float mu, float eta) {
+    if (alpha == 0.f) return fresnel_dielectric(mu, eta).x;
     float2 ee = tab_e(tab, alpha, mu);
     float s = tab_s_ior(tab, alpha, mu, max(eta, 1.f / eta));
     float single = mix(f0_from_ior(eta), 1.f, s);
     float f = fresnel_dielectric_fss(eta);
     float multi = multi_tint(float3(f), 1.f - ee.y).x;
     return saturate(mix(multi, single, ee.x));
+}
+
+// Directional and mean flux blocked between dielectric interfaces.
+// See pathtracer/coat.rs. The reference-only table follows the product
+// and glass reflection tables. Its first dimension is coat roughness.
+inline float2 coat_loss(device const float *tab, float alpha, float mu, float eta, float coat_alpha) {
+    if (eta < 1.f) return float2(0.f);
+    uint slice = TAB_RES * TAB_RES * TAB_RES;
+    device const float *data = tab + TAB_RES + 5u * TAB_RES * TAB_RES + 5u * slice;
+    uint c0, c1, r0, r1, y0, y1, z0, z1;
+    float tc, tr, ty, tz;
+    lerp_idx(sqrt(coat_alpha), c0, c1, tc);
+    lerp_idx(sqrt(alpha), r0, r1, tr);
+    lerp_idx(sqrt(mu), y0, y1, ty);
+    lerp_idx(sqrt((eta - 1.f) / (eta + 1.f)), z0, z1, tz);
+    float a = table_lerp3(data + c0 * slice, r0, r1, y0, y1, z0, z1, tr, ty, tz);
+    float b = table_lerp3(data + c1 * slice, r0, r1, y0, y1, z0, z1, tr, ty, tz);
+    float mean = table_lerp3(data + TAB_RES * slice, c0, c1, r0, r1, z0, z1, tc, tr, tz);
+    return float2(mix(a, b, tc), mean);
 }
 
 inline Closure build_closure(device const MatG &m, device const float *tab, float3 base, float rough_in, float3 n, float3 ng,
@@ -836,6 +856,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         float a = coat_w * albedo;
         w = max(w - a * w, float3(0));
     }
+    float coat_entry = w.x;
     if (!is_zero(emission)) c.emission = emission * w;
 
     float3 sn = ensure_valid_specular_reflection(ng, wi, n);
@@ -881,8 +902,14 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
                              : albedo * em.x * tab_e(tab, alpha0, mu).x;
         Lobe l; l.kind = K_SPEC; l.n = sn; l.alpha = max(alpha0, blur); l.eta = ior; l.tint = float3(1);
         l.weight = w * em; l.sw = avg3(w) * layer;
-        push_lobe(c, l, w * layer, alpha0, want_aov, aov);
-        w = max(w * (1.0f - layer), float3(0));
+        float escaped = layer;
+        if (NB_REF && coat_w > WEIGHT_CUTOFF) {
+            float cr = saturate(m.p2.x);
+            float blocked = coat_loss(tab, alpha0, mu, ior, cr * cr).x;
+            escaped = max(0.f, layer - coat_w * blocked / coat_entry);
+        }
+        push_lobe(c, l, w * escaped, alpha0, want_aov, aov);
+        w = max(w * (1.0f - escaped), float3(0));
     }
 
     float3 dw = max(base, float3(0)) * w;
@@ -973,6 +1000,7 @@ inline float exit_layer(thread const Closure &c, uint kind, float3 wo) {
     if (kind == K_COAT) return 1.f;
     float exit = 1.f, coat_w = 0.f, coat_alpha = 0.f, spec_alpha = 0.f, spec_eta = 1.f;
     bool spec = false;
+    float returned_mean = 0.f;
     for (uint i = 0; i < (FC_FIXED_LOBES ? 2u : c.n); ++i) {
         uint slot = FC_FIXED_LOBES ? (i == 0u ? K_COAT : K_SPEC) : i;
         Lobe cover = c.lobes[slot];
@@ -989,7 +1017,14 @@ inline float exit_layer(thread const Closure &c, uint kind, float3 wo) {
             spec = true;
             spec_alpha = cover.alpha;
             spec_eta = cover.eta;
-            exit *= 1.f - layer_reflection(c.tab, spec_alpha, abs(dot(wo, cover.n)), spec_eta);
+            float mu = abs(dot(wo, cover.n));
+            float escaped = layer_reflection(c.tab, spec_alpha, mu, spec_eta);
+            if (coat_w > 0.f) {
+                float2 blocked = coat_loss(c.tab, spec_alpha, mu, spec_eta, coat_alpha);
+                if (exit > 0.f) escaped = max(0.f, escaped - coat_w * blocked.x / exit);
+                returned_mean = coat_w * blocked.y;
+            }
+            exit *= 1.f - escaped;
         }
     }
     if (coat_w == 0.f && !spec) return 1.f;
@@ -1000,7 +1035,7 @@ inline float exit_layer(thread const Closure &c, uint kind, float3 wo) {
         coat_sum += r;
         if (spec) spec_sum += (1.f - coat_w * r) * layer_reflection(c.tab, spec_alpha, mu, spec_eta);
     }
-    float mean = 1.f - coat_w * (coat_sum / 16.f) - spec_sum / 16.f;
+    float mean = 1.f - coat_w * (coat_sum / 16.f) - spec_sum / 16.f + returned_mean;
     return max(0.f, exit) / max(mean, 1e-6f);
 }
 

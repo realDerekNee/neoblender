@@ -133,7 +133,7 @@ pub fn ggx_lambda_aniso(w: [f32; 3], ax: f32, ay: f32) -> f32 {
     0.5 * ((1.0 + t).sqrt() - 1.0)
 }
 
-const RES: usize = 16;
+pub(crate) const RES: usize = 16;
 const N_SAMPLES: u32 = 256;
 
 pub struct Tables {
@@ -150,7 +150,7 @@ pub struct Tables {
     pub(crate) glass_e_inv_avg: Vec<f32>, // RES x RES   [rough][z]
 }
 
-fn radical_inverse2(mut i: u32) -> f32 {
+pub(crate) fn radical_inverse2(mut i: u32) -> f32 {
     i = i.reverse_bits();
     (i >> 8) as f32 * (1.0 / 16_777_216.0)
 }
@@ -388,7 +388,7 @@ pub fn tables() -> &'static Tables {
 }
 
 #[inline]
-fn lerp_idx(x: f32) -> (usize, usize, f32) {
+pub(crate) fn lerp_idx(x: f32) -> (usize, usize, f32) {
     let x = x.clamp(0.0, 1.0) * (RES - 1) as f32;
     let i0 = (x as usize).min(RES - 1);
     let i1 = (i0 + 1).min(RES - 1);
@@ -441,7 +441,7 @@ impl Tables {
     }
 }
 
-fn sample_glass_table(alpha: f32, mu: f32, eta: f32, tbl: &[f32], tbl_avg: &[f32]) -> (f32, f32) {
+pub(crate) fn sample_glass_table(alpha: f32, mu: f32, eta: f32, tbl: &[f32], tbl_avg: &[f32]) -> (f32, f32) {
     let (r0, r1, tr) = lerp_idx(alpha.max(0.0).sqrt());
     let (y0, y1, ty) = lerp_idx(mu.max(0.0).sqrt());
     let (z0, z1, tz) = lerp_idx(((eta - 1.0) / (eta + 1.0)).abs().sqrt());

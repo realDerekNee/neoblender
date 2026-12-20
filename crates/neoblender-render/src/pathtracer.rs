@@ -32,6 +32,8 @@ use rayon::prelude::*;
 use std::f32::consts::{FRAC_1_PI, PI, TAU};
 use std::sync::OnceLock;
 
+pub(crate) mod coat;
+
 // Read once per process, just like Metal pipeline specialization. Controls
 // deliberately stay separate so a clamp ablation keeps identical filtering.
 pub(crate) fn physics_reference() -> bool {
@@ -1581,6 +1583,7 @@ fn build_closure(
         ];
     }
 
+    let coat_entry = w[0];
     // Emission (attenuated by coat)
     if !is_zero(emission) {
         c.emission = mul(emission, w);
@@ -1679,6 +1682,15 @@ fn build_closure(
         } else {
             albedo * em[0] * t.e(alpha0, mu).0
         };
+        // Specular sampling uses the unoccluded proposal. Its albedo
+        // and the remaining diffuse budget use the escaping fraction.
+        let escaped = if physics_reference() && coat_w > WEIGHT_CUTOFF {
+            let cr = m.clearcoat_roughness.clamp(0., 1.);
+            let blocked = coat::loss(alpha0, mu, ior, cr * cr).0;
+            (layer - coat_w * blocked / coat_entry.max(1e-8)).max(0.)
+        } else {
+            layer
+        };
         c.push(Lobe {
             kind: LobeKind::Spec,
             n: sn,
@@ -1689,13 +1701,13 @@ fn build_closure(
             tint_t: [1.0; 3],
             weight: mul(w, em),
             sw: avg(w) * layer,
-            albedo: scale(w, layer),
+            albedo: scale(w, escaped),
             aniso,
         });
         w = [
-            (w[0] * (1.0 - layer)).max(0.0),
-            (w[1] * (1.0 - layer)).max(0.0),
-            (w[2] * (1.0 - layer)).max(0.0),
+            (w[0] * (1.0 - escaped)).max(0.0),
+            (w[1] * (1.0 - escaped)).max(0.0),
+            (w[2] * (1.0 - escaped)).max(0.0),
         ];
     }
 
@@ -1847,6 +1859,11 @@ fn multi_tint(f: f32, e_avg: f32) -> f32 {
 }
 
 fn layer_reflection(alpha: f32, mu: f32, eta: f32) -> f32 {
+    // A delta mirror escapes with its exact Fresnel mass. The first
+    // roughness row of the GGX table still represents a finite lobe.
+    if alpha == 0. {
+        return fresnel_dielectric(mu, eta).0;
+    }
     let (e, ea) = tables().e(alpha, mu);
     let s = tables().s_ior(alpha, mu, eta.max(1. / eta));
     let single = lerp(f0_from_ior(eta), 1., s);
@@ -1860,8 +1877,9 @@ fn layer_reflection(alpha: f32, mu: f32, eta: f32) -> f32 {
 // already in the lobe weight. Do not normalize a narrow specular peak
 // using a cosine-hemisphere mean, which over-attenuates grazing mirrors.
 //
-// Diffuse receives T = (1 - c * Rcoat) * (1 - Rspec) on entry. On exit
-// apply T(wo)/<T>, averaging the product, not two independent means.
+// Diffuse receives T = (1 - c * Rcoat) * (1 - Rspec) + c * L on entry.
+// L is the specular flux blocked on exit (see coat.rs). Apply T(wo)/<T>
+// using the same redistribution and quadrature in both directions.
 fn exit_layer(c: &Closure, kind: LobeKind, wo: [f32; 3]) -> f32 {
     if kind == LobeKind::Coat {
         return 1.;
@@ -1882,8 +1900,18 @@ fn exit_layer(c: &Closure, kind: LobeKind, wo: [f32; 3]) -> f32 {
     } else {
         None
     };
+    let mut returned_mean = 0.;
     if let Some(l) = spec {
-        exit *= 1. - layer_reflection(l.alpha, dot(wo, l.n).abs(), l.eta);
+        let mu = dot(wo, l.n).abs();
+        let mut escaped = layer_reflection(l.alpha, mu, l.eta);
+        if let Some(upper) = coat {
+            let (blocked, mean) = coat::loss(l.alpha, mu, l.eta, upper.alpha);
+            if exit > 0. {
+                escaped = (escaped - upper.weight[0] * blocked / exit).max(0.);
+            }
+            returned_mean = upper.weight[0] * mean;
+        }
+        exit *= 1. - escaped;
     }
     if coat.is_none() && spec.is_none() {
         return 1.;
@@ -1900,7 +1928,7 @@ fn exit_layer(c: &Closure, kind: LobeKind, wo: [f32; 3]) -> f32 {
             spec_sum += (1. - coat.map_or(0., |c| c.weight[0]) * r) * layer_reflection(l.alpha, mu, l.eta);
         }
     }
-    let mean = 1. - coat.map_or(0., |c| c.weight[0]) * (coat_sum / 16.) - spec_sum / 16.;
+    let mean = 1. - coat.map_or(0., |c| c.weight[0]) * (coat_sum / 16.) - spec_sum / 16. + returned_mean;
     exit.max(0.) / mean.max(1e-6)
 }
 
