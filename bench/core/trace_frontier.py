@@ -185,6 +185,10 @@ def assess(root, n):
     ids = seed_set(79) if n == 90 else pm.seeds
     cy = d / "cycles" if n == 90 else root / "round70/cycles"
     spec = reference(root, 79) if n == 90 else ta.config(root)
+    if n == 99:
+        import trace_refill
+
+        ids, cy, spec = trace_refill.SEEDS, d / "cycles", trace_refill.reference(root)
     records = ta.tc.verify(cy, spec)
     assert (
         0
@@ -193,7 +197,11 @@ def assess(root, n):
         and 0 < load(cy.parent / "lease.json")["seconds"] < 600
     )
     batch = load(d / "batch.json")
-    if n == 83:
+    if n == 99:
+        from trace_refill import plan
+    elif n == 101:
+        from trace_planes import plan
+    elif n == 83:
         from trace_products import plan
     elif n == 93:
         from trace_guarded import plan
@@ -293,7 +301,8 @@ def assess(root, n):
             )
     save(d / "seed.csv", seeds)
     save(d / "speed.csv", rows)
-    plot(root, n, rows)
+    if n < 98:
+        plot(root, n, rows)
     return rows
 
 
