@@ -1,6 +1,7 @@
 """Blender RENDER dependencies to native two-level Metal buffers. No chart bake."""
 
 import json
+from contextlib import nullcontext
 import sys
 import time
 import traceback
@@ -10,8 +11,18 @@ import bpy
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "production"))
-start = time.perf_counter()
 req = json.loads(sys.argv[-1])
+workers = req.get("workers", 0)
+if workers:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from material_pool import WorkerAtlas, wait
+
+    if req.get("base") or not 1 <= workers <= 3:
+        raise ValueError("workers only support fresh captures")
+    wait([Path(req["out"]) / f"worker-{n}" / "ready" for n in range(workers)])
+start = time.perf_counter()
+if workers:
+    (Path(req["out"]) / "begin").touch(exist_ok=False)
 if (
     bpy.ops.wm.open_mainfile(filepath=req["blend"], load_ui=False, use_scripts=False)
     != {"FINISHED"}
@@ -39,11 +50,19 @@ from export_cache import (
     placement_edits,
     vector_block,
 )
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "first_frame"))
+from bulk_mesh import Batch
+from render_tangent import mikk_on_render_triangles, submit
 from strand_cache import StrandWriter, checked_paths, checked_roots, copy_paths
 
 base = Path(req["base"]) if req.get("base") else None
-atlas = AtlasWriter(out, bpy.app.build_hash.decode(), base)
-parts = {}
+version = bpy.app.build_hash.decode()
+atlas = (
+    WorkerAtlas(out, version, workers) if workers else AtlasWriter(out, version, base)
+)
+parts = {"triangulate_ms": 0.0, "write_ms": 0.0, "tangents_ms": 0.0}
+batch = None
 
 
 def timed(fn):
@@ -292,48 +311,30 @@ def channel(mesh, kind, name, corners, ix):
     return np.zeros((len(ix), 4), np.float32)
 
 
-def mikk_on_render_triangles(p, vertex_ids, normals, tex):
-    """Mikk on Blender's own evaluated loop triangles for ngons.
-    Only the tangent input is expanded. The exported geometry stays untouched.
-    """
-    temp = bpy.data.meshes.new("NB evaluated tangent inputs")
-    try:
-        n = len(vertex_ids)
-        temp.vertices.add(len(p))
-        temp.vertices.foreach_set("co", p.ravel())
-        temp.loops.add(n)
-        temp.loops.foreach_set(
-            "vertex_index", vertex_ids.astype(np.int32, copy=False).ravel()
-        )
-        temp.polygons.add(n // 3)
-        temp.polygons.foreach_set("loop_start", np.arange(0, n, 3, dtype=np.int32))
-        temp.polygons.foreach_set("use_smooth", np.ones(n // 3, dtype=bool))
-        temp.update(calc_edges=True)
-        layer = temp.uv_layers.new(name="render map", do_init=False)
-        layer.data.foreach_set("uv", tex.ravel())
-        temp.normals_split_custom_set(normals)
-        temp.calc_tangents(uvmap=layer.name)
-        return np.column_stack(
-            (data(temp.loops, "tangent", 3), data(temp.loops, "bitangent_sign"))
-        )
-    finally:
-        bpy.data.meshes.remove(temp)
-
-
 @timed
 def mesh_object(o, mesh):
-    tris = mesh.loop_triangles
-    if not tris:
-        return []
-    p = data(mesh.vertices, "co", 3)
-    cn = data(mesh.loops, "vertex_index", 1, np.int32).ravel()
-    normals = data(mesh.corner_normals, "vector", 3)
-    tid = data(tris, "loops", 3, np.int32)
-    mids = data(tris, "material_index", 1, np.int32).ravel()
+    if batch:
+        record = batch.get(mesh)
+        if record is None:
+            return []
+        p, cn, normals, active_uv, slots = record
+    else:
+        tris = mesh.loop_triangles
+        if not tris:
+            return []
+        p = data(mesh.vertices, "co", 3)
+        cn = data(mesh.loops, "vertex_index", 1, np.int32).ravel()
+        normals = data(mesh.corner_normals, "vector", 3)
+        tid = data(tris, "loops", 3, np.int32)
+        mids = data(tris, "material_index", 1, np.int32).ravel()
+        slots = [(int(slot), tid[mids == slot]) for slot in np.unique(mids)]
+    # Axis reductions on a strided view avoid the general 3-way ufunc loop.
+    lo = np.array([row.min() for row in p.T])
+    hi = np.array([row.max() for row in p.T])
     ids = []
-    for slot in np.unique(mids):
-        mat = o.material_slots[int(slot)].material
-        m = bind(mat, p.min(0), p.max(0), o)
+    for slot, loops in slots:
+        mat = o.material_slots[slot].material
+        m = bind(mat, lo, hi, o)
         graph = m["node_graph"]
         if (
             graph.get("original_coordinates")
@@ -344,7 +345,7 @@ def mesh_object(o, mesh):
             )
         ):
             raise ValueError("unevaluated true displacement " + mat.name)
-        idx = tid[mids == slot].ravel()
+        idx = loops.ravel()
         n = len(idx)
         uv = (
             mesh.uv_layers.get(graph["uv_name"])
@@ -353,7 +354,12 @@ def mesh_object(o, mesh):
                 (l for l in mesh.uv_layers if l.active_render), mesh.uv_layers.active
             )
         )
-        tex = data(uv.data, "uv", 2)[idx] if uv else np.zeros((n, 2), np.float32)
+        if batch:
+            tex = active_uv
+            if graph["uv_name"]:
+                tex = batch.array(uv.data, "uv", 2) if uv else None
+        else:
+            tex = data(uv.data, "uv", 2)[idx] if uv else np.zeros((n, 2), np.float32)
         attr = graph["attribute"]
         if attr == "__POINTINESS__":
             v = pointiness(
@@ -366,6 +372,7 @@ def mesh_object(o, mesh):
         elif attr:
             values = channel(mesh, "attr", attr, cn, idx)
         elif "MikkTSpace" in graph["needs"] and uv:
+            then = time.perf_counter()
             try:
                 mesh.calc_tangents(uvmap=uv.name)
                 values = np.column_stack(
@@ -377,9 +384,18 @@ def mesh_object(o, mesh):
                 m["node_instance"][10][3] = 1.0
             except RuntimeError as error:
                 print("TANGENT", mesh.name, str(error), flush=True)
-                values = mikk_on_render_triangles(p, cn[idx], normals[idx], tex)
+                args = p, cn[idx], normals[idx], tex[idx] if batch else tex
+                if workers:
+                    index = len(materials) - 1
+                    lane = parts.get("tangent_fallbacks", 0) % workers
+                    submit(out / f"worker-{lane}", index, *args)
+                    m["node_attr"] = index
+                    values = None
+                else:
+                    values = mikk_on_render_triangles(*args)
                 m["node_instance"][10][3] = 1.0
                 parts["tangent_fallbacks"] = parts.get("tangent_fallbacks", 0) + 1
+            parts["tangents_ms"] += 1000 * (time.perf_counter() - then)
         else:
             values = None
         if values is not None:
@@ -393,9 +409,12 @@ def mesh_object(o, mesh):
             rgba[:, 3] = 1
             rgba[:, : v.shape[1]] = v
             rgba.tofile(extra)
-        np.column_stack([p[cn[idx]], normals[idx], tex]).astype(
-            "<f4", copy=False
-        ).tofile(geom)
+        if batch:
+            batch.submit(record, loops, None, None, False, tex, local=True)
+        else:
+            np.column_stack([p[cn[idx]], normals[idx], tex]).astype(
+                "<f4", copy=False
+            ).tofile(geom)
         ids.append(len(assets))
         assets.append(
             {
@@ -556,10 +575,12 @@ def paths(o, ps, emitter_start):
 def place(ids, matrix, o, rnd):
     if not ids:
         return
-    cols = np.asarray(matrix, dtype=np.float32)[:3, :].T.flatten()
+    # Own the matrix before the depsgraph iterator advances. Pack a whole
+    # block of transforms in column-major order in flush().
+    cols = np.array(matrix, dtype=np.float32, copy=True)[:3]
     mask = visibility(o)
     for i in ids:
-        records.append((*cols, i, mask, rnd, 0))
+        records.append((cols, (i, mask, rnd, 0)))
         if not assets[i]["stride"]:
             stats["expanded"] += assets[i]["count"]
     if len(records) > 16384:
@@ -568,7 +589,11 @@ def place(ids, matrix, o, rnd):
 
 def flush():
     if records:
-        np.asarray(records, dtype="<f4").tofile(transforms)
+        matrices, metadata = zip(*records)
+        block = np.empty((len(records), 16), dtype="<f4")
+        block[:, :12].reshape(-1, 4, 3)[:] = np.asarray(matrices).transpose(0, 2, 1)
+        block[:, 12:] = metadata
+        block.tofile(transforms)
         stats["placements"] += len(records)
         records.clear()
 
@@ -682,38 +707,46 @@ class Export(bpy.types.RenderEngine):
                 self.end_result(self.begin_result(0, 0, 1, 1))
                 complete = True
                 return
-            for i in dg.object_instances:
-                o = i.object
-                if i.show_particles:
-                    emitter_start = stats["strands"]
-                    for ps in o.particle_systems:
-                        paths(o, ps, emitter_start)
-                if not i.show_self:
-                    continue
-                if o.type == "LIGHT":
-                    lamp(o, i.matrix_world)
-                elif o.type in ("CURVE", "FONT", "SURFACE"):
-                    # Blender 5.3 enumerates evaluated mesh components separately
-                    # from legacy curve containers. Converting those containers a
-                    # second time also emits phantom particle copies. Cycles
-                    # synchronizes mesh components, not each container.to_mesh().
-                    stats["legacy_containers"] = stats.get("legacy_containers", 0) + 1
-                    continue
-                elif o.type == "MESH":
-                    stats["mesh_records"] = stats.get("mesh_records", 0) + 1
-                    key = (o.original.as_pointer(), o.data.as_pointer())
-                    if key not in seen:
-                        seen[key] = mesh_object(o, o.data)
-                    place(
-                        seen[key],
-                        i.matrix_world,
-                        o,
-                        (i.random_id & 0xFFFFFFFF) / 4294967296.0,
-                    )
-                elif o.type in ("VOLUME", "POINTCLOUD", "CURVES", "META"):
-                    raise ValueError(o.type)
-            flush()
-            strands.finish()
+            global batch, published_at, published_atlas
+            packer = Batch(geom, parts) if req.get("bulk_mesh") else nullcontext()
+            # Batch drains all native jobs and drops the borrowed RNA views
+            # before the graph callback returns, including on failure.
+            with packer as batch:
+                for i in dg.object_instances:
+                    o = i.object
+                    if i.show_particles:
+                        emitter_start = stats["strands"]
+                        for ps in o.particle_systems:
+                            paths(o, ps, emitter_start)
+                    if not i.show_self:
+                        continue
+                    if o.type == "LIGHT":
+                        lamp(o, i.matrix_world)
+                    elif o.type in ("CURVE", "FONT", "SURFACE"):
+                        # Blender 5.3 enumerates evaluated mesh components separately
+                        # from legacy curve containers. Converting those containers a
+                        # second time also emits phantom particle copies. Cycles
+                        # synchronizes mesh components, not each container.to_mesh().
+                        stats["legacy_containers"] = (
+                            stats.get("legacy_containers", 0) + 1
+                        )
+                        continue
+                    elif o.type == "MESH":
+                        stats["mesh_records"] = stats.get("mesh_records", 0) + 1
+                        key = (o.original.as_pointer(), o.data.as_pointer())
+                        if key not in seen:
+                            seen[key] = mesh_object(o, o.data)
+                        place(
+                            seen[key],
+                            i.matrix_world,
+                            o,
+                            (i.random_id & 0xFFFFFFFF) / 4294967296.0,
+                        )
+                    elif o.type in ("VOLUME", "POINTCLOUD", "CURVES", "META"):
+                        raise ValueError(o.type)
+                flush()
+                strands.finish()
+            batch = None
             scene = {
                 "basis": "catmull_rom",
                 "assets": assets,
@@ -729,6 +762,14 @@ class Export(bpy.types.RenderEngine):
             }
             (out / "controls.json").write_text(json.dumps(controls, allow_nan=False))
             (out / "native.json").write_text(json.dumps(scene, allow_nan=False))
+            if req.get("early"):
+                # No borrowed views or queued writes remain. As in first-frame,
+                # overlap the host's render graph shutdown with Metal startup.
+                for stream in (geom, extra, points, roots, intercept, transforms):
+                    stream.flush()
+                published_atlas = atlas.finish()
+                published_at = time.perf_counter()
+                (out / "ready").touch(exist_ok=False)
             self.end_result(self.begin_result(0, 0, 1, 1))
             complete = True
         except Exception:  # noqa: BLE001 - bpy swallows callback errors. Check completion below.
@@ -737,6 +778,7 @@ class Export(bpy.types.RenderEngine):
 
 
 complete = False
+published_atlas = published_at = None
 records = []
 sc.render.use_compositing = False
 sc.render.film_transparent = alpha
@@ -747,7 +789,7 @@ if incremental:
     bpy.ops.render.render()
 else:
     with (
-        (out / "corners.bin").open("xb") as geom,
+        (out / "corners.bin").open("x+b") as geom,
         (out / "channels.bin").open("xb") as extra,
         (out / "points.bin").open("xb") as points,
         (out / "roots.bin").open("xb") as roots,
@@ -766,7 +808,10 @@ print(
     json.dumps(
         {
             "stats": stats,
-            "atlas": atlas.finish(),
+            "atlas": published_atlas if published_atlas is not None else atlas.finish(),
+            "published_ms": 1000 * (published_at - start)
+            if published_at is not None
+            else None,
             "parts": parts,
             "seconds": time.perf_counter() - start,
             "open_ms": 1000 * (opened - start),

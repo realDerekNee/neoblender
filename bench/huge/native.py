@@ -77,6 +77,7 @@ def run(args, key, lease=None):
     if args.action in ("capture", "update"):
         job["edits"] = getattr(args, "edits", None)
         job["seal"] = sealing
+        job["bulk_mesh"] = getattr(args, "bulk_mesh", False)
         job["pillow"] = sysconfig.get_paths()["purelib"]
         if args.action == "update" or args.source != "capture":
             base = (BASE / args.source / key).resolve()
@@ -190,6 +191,7 @@ if __name__ == "__main__":
         default="project",
         help="use the original compositor, or opt into a separate GPU/FULL measurement",
     )
+    ap.add_argument("--bulk-mesh", action="store_true")
     ap.add_argument("--spp", type=int, default=32)
     ap.add_argument("--seed", type=int, default=17431)
     ap.add_argument("--repeat", type=int, default=1)

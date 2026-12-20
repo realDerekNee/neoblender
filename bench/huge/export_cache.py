@@ -1,6 +1,8 @@
 """Immutable streams for evaluated Blender projects. No dependency on bpy for tests."""
 
+import ctypes as ct
 import hashlib
+import sys
 import io
 import json
 import os
@@ -11,6 +13,30 @@ from itertools import chain
 from pathlib import Path
 
 import numpy as np
+
+
+def _platform_digest():
+    if sys.platform == "darwin":
+        try:
+            digest = ct.CDLL(None).CC_SHA256
+        except AttributeError:
+            return None
+        digest.argtypes = (ct.c_char_p, ct.c_uint32, ct.c_void_p)
+        digest.restype = ct.c_void_p
+        return digest
+    return None
+
+
+_sha256 = _platform_digest()
+
+
+def image_digest(data):
+    """Use the system implementation even under Blender's bundled Python."""
+    if _sha256 and isinstance(data, bytes) and len(data) < 2**32:
+        result = ct.create_string_buffer(32)
+        if _sha256(data, len(data), result):
+            return result.raw.hex()
+    return hashlib.sha256(data).hexdigest()
 
 
 def vector_block(vectors, *shape):
@@ -116,14 +142,17 @@ class AtlasWriter:
             self.headers[k] = (layout or (*im.size, im.is_float), layout is not None)
         return self.headers[k][0]
 
-    def store(self, im, space, w, h, packed, count, index):
+    def store(self, im, space, w, h, packed, count, index, *, payload=None):
         # A changed file, changed decoding, edited pixels or generated input
         # always takes the RNA path. Never key a texture by name or mtime.
         key = None
         png = self.headers[im.as_pointer()][1]
         if im.source == "FILE" and not im.is_dirty and len(im.packed_files) == 1:
-            data = im.packed_file.data
-            digest = hashlib.sha256(data).hexdigest()
+            if payload is None:
+                data = im.packed_file.data
+                digest = image_digest(data)
+            else:
+                data, digest = payload
             key = json.dumps(
                 [
                     self.version,

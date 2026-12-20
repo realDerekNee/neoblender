@@ -25,9 +25,15 @@ def producer(blender):
             "instanced.py",
             "export_cache.py",
             "strand_cache.py",
+            "material_pool.py",
+            "render_tangent.py",
             "snapshot_cache.py",
         )
     ]
+    first = folder.parent / "first_frame"
+    sources.extend(
+        first / name for name in ("bulk_mesh.py", "bulk_mesh.c", "material_ids.py")
+    )
     sources.extend(sorted((folder.parent / "production").glob("*.py")))
     # Include the executable as well as the exporter sources. No stale
     # assumption about the meaning of the application's version string.

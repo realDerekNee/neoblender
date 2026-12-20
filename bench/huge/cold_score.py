@@ -52,8 +52,14 @@ def validate(record, scene, snapshot, timed, post):
         or record["first_ms"] != comp["first_ms"]
     ):
         raise ValueError("resource or clock mismatch")
+    export = 1000 * record["capture"]["seconds"]
+    if setup.get("early"):
+        ready = record["capture"]["published_ms"]
+        if not 0 < ready <= export:
+            raise ValueError("early handoff outside export window")
+        export = ready
     times = {
-        "export_ms": 1000 * record["capture"]["seconds"],
+        "export_ms": export,
         "load_ms": render["load_ms"],
         "trace_ms": render["ms"][0],
         "handoff_ms": render["handoff_ms"][0],

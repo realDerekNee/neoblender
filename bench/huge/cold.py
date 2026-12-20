@@ -24,7 +24,11 @@ from run import (
 )
 
 
-def measure(tag, scene, spp, seed, lock):
+def measure(
+    tag, scene, spp, seed, lock, *, bulk_mesh=False, workers=0, compositor="project"
+):
+    if not 0 <= workers <= 3 or compositor not in ("project", "gpu"):
+        raise ValueError("invalid first-open options")
     blend = asset(scene).resolve()
     with blend.open("rb") as f:
         sha = hashlib.file_digest(f, "sha256").hexdigest()
@@ -44,6 +48,10 @@ def measure(tag, scene, spp, seed, lock):
         "pillow": sysconfig.get_paths()["purelib"],
         "spp": spp,
         "count": 1,
+        "bulk_mesh": bulk_mesh,
+        "early": bulk_mesh,
+        "workers": workers,
+        "compositor": compositor,
     }
     env = dict(
         os.environ,
@@ -96,6 +104,27 @@ def measure(tag, scene, spp, seed, lock):
             time.sleep(0.005)
 
         try:
+            agents = [
+                launch(
+                    f"worker-{lane}.log",
+                    [
+                        BLENDER,
+                        "-b",
+                        "--factory-startup",
+                        "-Y",
+                        "-t",
+                        "3",
+                        "--python-exit-code",
+                        "1",
+                        "-P",
+                        "bench/huge/material_pool.py",
+                        "--",
+                        str(lane),
+                        json.dumps(job),
+                    ],
+                )
+                for lane in range(workers)
+            ]
             app = launch(
                 "blender.log",
                 [
@@ -114,6 +143,8 @@ def measure(tag, scene, spp, seed, lock):
                 ],
             )
             while not (out / "ready").exists():
+                if any(p.poll() not in (None, 0) for p in agents):
+                    raise RuntimeError("material worker failed")
                 if app.poll() is not None:
                     raise RuntimeError("capture failed")
                 watch()
@@ -127,6 +158,10 @@ def measure(tag, scene, spp, seed, lock):
             (out / "cold-0.film").rename(out / "0.film")
             while app.poll() is None:
                 watch()
+            while any(p.poll() is None for p in agents):
+                watch()
+            if any(p.returncode for p in agents):
+                raise RuntimeError("material worker failed after decoding")
             busy.update(quiet.competing())
             if app.returncode or busy or not quiet.owns(lock):
                 raise RuntimeError(f"discard {app.returncode} {busy}")
@@ -151,7 +186,8 @@ def measure(tag, scene, spp, seed, lock):
         None,
     ):
         raise ValueError("unexpected trace")
-    if post["configured"] != post["project_device"] or post["requested"] != "project":
+    expected = ["GPU", "FULL"] if compositor == "gpu" else post["project_device"]
+    if post["configured"] != expected or post["requested"] != compositor:
         raise ValueError("compositor changed")
     if not 0 < peak <= LIMIT or not 0 < combined <= 27 << 30:
         raise ValueError("missing memory measurements")
@@ -178,6 +214,9 @@ if __name__ == "__main__":
     ap.add_argument("scene", choices=["spring", "junk"])
     ap.add_argument("spp", type=int)
     ap.add_argument("--seed", type=int, default=17431)
+    ap.add_argument("--workers", type=int, choices=range(4), default=0)
+    ap.add_argument("--bulk-mesh", action="store_true")
+    ap.add_argument("--compositor", choices=("project", "gpu"), default="project")
     args = ap.parse_args()
     if not re.fullmatch("[a-zA-Z0-9-]+", args.tag) or not 1 <= args.spp <= 4096:
         ap.error("invalid tag or samples")
