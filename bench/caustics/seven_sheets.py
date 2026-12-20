@@ -234,13 +234,55 @@ def speeds(selected):
     im.save(root/"speed.png")
 
 
+def revision_chart(before, after):
+    if not after:
+        return
+    def frames(rows):
+        return {r["scene"]:r for r in rows if r["w"]=="1920" and r["control"].startswith("tier")}
+    older, newer = frames(before), frames(after)
+    im,d=sheet(1550,968)
+    text(d,(55,32),"透射与焦散    /    1080p 同画质首帧",37,ink,True)
+    text(d,(56,105),"单帧 Cycles 自适应耗时 ÷ Neo 首帧耗时    ·    相同对照与固定参考    ·    数值越大越快",23,muted)
+    colors=("#97a5ba",blue,teal)
+    for i,(caption,x) in enumerate([("R6",256),("本轮移植前",443),("物理 R7 移植后",725)]):
+        d.rounded_rectangle((x,177,x+38,195),radius=4,fill=colors[i])
+        text(d,(x+49,169),caption,21,colors[i],True)
+    def pos(v):
+        return 259 + round(1110*float(v)/12.)
+    for tick in range(0,13,2):
+        x=pos(tick)
+        line=gold if tick==10 else grid
+        d.line((x,254,x,838),fill=line,width=2)
+        text(d,(x-10,218),str(tick)+"×",20,gold if tick==10 else muted)
+    for i,n in enumerate(order):
+        y=275+141*i
+        text(d,(56,y+34),label[n],23,ink,True)
+        old=older.get(n,{})
+        new=newer.get(n,{})
+        values=[old.get("baseline_x") if n!="whisky" else None,old.get("x"),new.get("x")]
+        for j,(v,col) in enumerate(zip(values,colors)):
+            top=y+j*36
+            if not v:
+                msg="上轮缺整帧参考" if j==0 and n=="whisky" else "无通过记录"
+                text(d,(277,top-3),msg,19,muted)
+                continue
+            x=pos(v)
+            d.rounded_rectangle((259,top,x,top+24),radius=4,fill=col)
+            text(d,(x+15,top-3),f"{float(v):.2f}×",21,col,True)
+    d.line((54,860,1495,860),fill=grid,width=2)
+    text(d,(56,886),"水杯移植前按 12 个种子复验，移植后要求五项和 18 条边同时通过。钻戒分组 4608 单列。",22,muted)
+    im.save(root/"revisions.png")
+
+
 if __name__=="__main__":
     water()
     queue()
     picks=summary()
     for row in picks:
         montage(row)
-    for row in summary(ported=True):
+    current = summary(ported=True)
+    for row in current:
         montage(row,ported=True)
+    revision_chart(picks,current)
     old_ring()
     speeds(picks)

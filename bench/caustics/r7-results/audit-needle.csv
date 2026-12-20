@@ -1,0 +1,13 @@
+run,branch,check,value,limit,unit,passed,note
+physics,physics_probe,nonfinite,0.0,0,channels,True,
+physics,physics_probe,negative,0.0,0,channels,True,
+physics,physics_probe,isolated,0.0,0,pixels,True,
+physics,physics_probe,tinyvirtual_17431,0.029041434992982396,5,%,True,
+physics,physics_probe,tinyvirtual_69061,-0.007903999789360405,5,%,True,
+physics,physics_probe,tinyvirtual_91387,0.06682700653919404,5,%,True,
+product,physics_probe,nonfinite,0.0,0,channels,True,
+product,physics_probe,negative,0.0,0,channels,True,
+product,physics_probe,isolated,0.0,0,pixels,True,
+product,physics_probe,tinyvirtual_17431,0.029041434992982396,5,%,True,
+product,physics_probe,tinyvirtual_69061,-0.007903999789360405,5,%,True,
+product,physics_probe,tinyvirtual_91387,0.06682700653919404,5,%,True,
