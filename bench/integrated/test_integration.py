@@ -193,7 +193,8 @@ class Integration(unittest.TestCase):
         self.assertEqual(metal.count("if ((m.flags & ~3u) == 0u &&"), 2)
         self.assertEqual(metal.count("if (l.kind > K_GLASS) return"), 2)
         self.assertEqual(metal.count("if (!sharp_caustics(P) && FC_HAS_VOLUME"), 2)
-        self.assertIn("if (NB_UNCLAMPED) return c * lamp;", metal)
+        self.assertIn("if (NB_UNCLAMPED || ctx.P->transport.indirect <= 0.f) return c * lamp;", metal)
+        self.assertIn("ctx.P->transport.indirect*mass/max(dot(abs(c),float3(1.f))", metal)
         self.assertIn("NonNull::from(&mask).cast(), MTLDataType::UInt, 14", host)
 
     def test_params_replay_is_appended(self):
@@ -212,7 +213,22 @@ class Integration(unittest.TestCase):
         ]
         offsets = [params.index(key) for key in order]
         self.assertEqual(offsets, sorted(offsets))
-        self.assertIn("size_of::<Params>() == 640", host)
+        self.assertIn("size_of::<Params>() == 688", host)
+
+    def test_scene_transport_layout_matches_metal(self):
+        # Six scalar words, then a 48-byte transport, then the previous light fields.
+        self.assertRegex(host, r"max_bounce: u32,\s+transport: crate::pathtracer::transport::Transport,\s+n_lights: u32,")
+        self.assertRegex(metal, r"uint seed, max_bounce;\s+Transport transport;\s+uint n_lights, n_mesh;")
+        rust = (src / "pathtracer" / "transport.rs").read_text()
+        layout = rust.split("struct Transport {", 1)[1].split("}", 1)[0]
+        gpu = metal.split("struct Transport {", 1)[1].split("};", 1)[0]
+        expected = []
+        for kind, names in re.findall(r"(uint|float) ([^;]+);", gpu):
+            expected.extend((field.strip(), {"uint": "u32", "float": "f32"}[kind]) for field in names.split(","))
+        self.assertIn("pub padding: [u32; 2]", layout)
+        actual = re.findall(r"pub (\w+): (u32|f32),", layout) + [("pad0", "u32"), ("pad1", "u32")]
+        self.assertEqual(len(actual), 12)
+        self.assertEqual(actual, expected)
 
 
 class Totals(unittest.TestCase):

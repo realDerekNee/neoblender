@@ -766,18 +766,24 @@ mod tests {
         assert_eq!(a[86], [0.03; 3]);
     }
 
-    // Derive the expected preset from the requested flags, independently
-    // of the production clamp switch. Run both branches in separate test
-    // processes because transport settings are cached for the process.
+    // The analytic helper supplies a 30-unit RGB sum limit. R7 no longer
+    // enables this through the old opt-in CLAMP_INDIRECT/LEGACY_TRANSPORT flags.
     fn expected_forward(open: f32, capped: f32) -> f32 {
         let flag = |k| neoblender_ir::envvar::var(k).as_deref() == Ok("1");
-        if flag("PHYSICS_REFERENCE") || flag("PHYSICS_UNCLAMPED")
-            || !(flag("LEGACY_TRANSPORT") || flag("CLAMP_INDIRECT"))
-        {
+        if flag("PHYSICS_REFERENCE") || flag("PHYSICS_UNCLAMPED") {
             open
         } else {
             capped
         }
+    }
+
+    #[test]
+    fn forward_zero_limit_preserves_the_open_contribution() {
+        let b = slab();
+        let rgb = forward_emitter_with_limit(
+            0., &b, [0.; 3], [1., 0., 0.], 0.5, [0.25; 3], [20.; 3], [1.; 3], false,
+        );
+        assert_eq!(rgb, [10.; 3]);
     }
 
     #[test]

@@ -76,7 +76,8 @@ fn consume_forward_rays() {
             let mut c = v(13);
             if bounce > 1 && volume::roulette_depth(vals[20] > 0., bounce, vals[21] as u32) {
                 let sample = vals[23] == 0. && vals[22] < env.volume_bounces as f32 && bounce < 12;
-                c = volume::forward_emitter(
+                c = volume::forward_emitter_with_limit(
+                    transport.indirect,
                     b,
                     v(0),
                     v(3),

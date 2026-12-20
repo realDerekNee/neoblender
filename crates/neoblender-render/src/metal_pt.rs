@@ -9672,6 +9672,9 @@ fn core_metal_focus_guards() {
                 height: 1,
                 guide_mode: 0x800 | 0x1000 | 0x4000,
                 adaptive_threshold: 0.05,
+                // The geometry-only volume pilot is separate from Studio's dark
+                // receiver rule. Set the same mode bit as the production rim pass.
+                replay_stride_minus_one: 2,
                 adaptive_min_spp: 64,
                 sample_count: 16,
                 ..Default::default()
