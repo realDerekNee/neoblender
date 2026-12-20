@@ -55,14 +55,33 @@ class Integration(unittest.TestCase):
 
     def test_production_energy_proposal_matches_timed_job(self):
         from energy import replay_flags
-        normal = replay_flags(dict(light_sampling="auto", sun_sampling="split"))
-        portal = replay_flags(dict(light_sampling="portal-diffuse", sun_sampling="mis"))
+        normal = replay_flags(dict(light_sampling="auto", sun_sampling="split", controls=[0, 0, 0]))
+        portal = replay_flags(dict(light_sampling="portal-diffuse", sun_sampling="mis", controls=[5.5, 3, 1.2]))
+        self.assertEqual((normal["NB_CLAMP_INDIRECT"], normal["NB_FILTER_GLOSSY"]), (0, 0))
+        self.assertEqual((portal["NB_CLAMP_INDIRECT"], portal["NB_FILTER_GLOSSY"]), (1, 1))
         self.assertNotIn("NB_STILL_GLOBAL_LIGHTS", normal)
         self.assertNotIn("NB_STILL_SUN", normal)
         self.assertEqual(portal["NB_STILL_GLOBAL_LIGHTS"], "portal-diffuse")
         self.assertEqual(portal["NB_STILL_SUN"], "mis")
         with self.assertRaises(KeyError):
             replay_flags({})
+
+    def test_small_command_bands_are_preserved_on_replay(self):
+        from energy import replay_flags
+        base = dict(light_sampling="auto", sun_sampling="split", controls=[5.5, 3, 1.2])
+        self.assertNotIn("NB_CORE_BANDS", replay_flags(base))
+        self.assertNotIn("NB_CORE_PACED", replay_flags(base))
+        self.assertEqual(replay_flags(dict(base, paced=True))["NB_CORE_PACED"], 1)
+        self.assertEqual(replay_flags(dict(base, band_policy="small"))["NB_CORE_BANDS"], "small")
+
+    def test_product_defaults_use_standard_denoising(self):
+        from stills import FLAGS, CORE, WATER
+        options = {**FLAGS, **CORE}
+        self.assertEqual(options["NB_DENOISER"], "quality")
+        self.assertEqual(options["NB_OIDN_PREFILTER"], "accurate")
+        for key in ("NB_CORE_AUX", "NB_CORE_GLASS_AUX", "NB_CORE_NET", "NB_CORE_LOW_AUX"):
+            self.assertNotIn(key, options)
+        self.assertEqual(WATER["NB_CORE_AUX"], "selective")
 
     def test_joint_denoiser_keeps_sample_and_energy_profile(self):
         from summary import production_budget
@@ -71,7 +90,7 @@ class Integration(unittest.TestCase):
         for tag in ("cycles_32", "neo_32_unknown", "neo_0", "neo_joint"):
             with self.assertRaises(ValueError):
                 production_budget(tag)
-        args = dict(light_sampling="auto", sun_sampling="split", joint=True)
+        args = dict(light_sampling="auto", sun_sampling="split", joint=True, controls=[0, 10, 1])
         with self.assertRaises(ValueError):
             replay_flags(dict(args, denoiser="oidn-quality-metal"))
         flags = replay_flags(dict(args, denoiser="oidn-full-joint-metal"))
@@ -108,6 +127,36 @@ class Integration(unittest.TestCase):
             target.write_text(text)
             rev.write_text("other")
             self.assertFalse(r6_checks(base))
+
+    def test_r7_cannot_retroactively_cover_r11_or_use_r6_next_round(self):
+        from tempfile import TemporaryDirectory
+        from summary import native_checks
+        with TemporaryDirectory(dir=src.parents[2]) as temp:
+            root = Path(temp) / "r12"
+            report = root / "post-r7"
+            report.mkdir(parents=True)
+            (root / "revision.txt").write_text("abc")
+            self.assertIsNone(native_checks(root))
+            for label in ("metal-product", "metal-physics"):
+                branch = report / label / "integrated12"
+                branch.mkdir(parents=True)
+                (branch / "revision.txt").write_text("abc")
+                for suite, n in (("common", 45), ("needle", 6)):
+                    keys = ["roughglass", "metal", "grazing", "coat"] if suite == "common" else []
+                    keys += [str(i) for i in range(len(keys), n)]
+                    (report / f"{label}-{suite}.csv").write_text("run,branch,check,passed\n" + "".join(
+                        f"{label},integrated12,{key},True\n" for key in keys))
+            receipt = report / "receipt.json"
+            receipt.write_text('{"head":"abc","adapter":"native-r6"}')
+            self.assertFalse(native_checks(root))
+            receipt.write_text('{"head":"abc","adapter":"native-r7"}')
+            self.assertTrue(native_checks(root))
+            common = report / "metal-physics-common.csv"
+            common.write_text(common.read_text().replace("roughglass", "missing"))
+            self.assertFalse(native_checks(root))
+            common.write_text(common.read_text().replace("missing", "roughglass"))
+            other = root.rename(root.with_name("r11"))
+            self.assertIsNone(native_checks(other))
 
     def test_specialization_ids(self):
         pairs = re.findall(r"constant (?:bool|uint) (FC_\w+) \[\[function_constant\((\d+)\)\]\]", metal)

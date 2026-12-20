@@ -205,22 +205,27 @@ def energy_passes(x):
         return False
 
 
-def r6_checks(base):
-    """Require both native R6 Metal profiles, including the small-light suite."""
-    report = base / "post-r6"
-    if not (base / "saved-controls.json").is_file() and not report.exists():
+def native_checks(base):
+    """Use the native profiles of the timed revision. R11's R7 runs are diagnostic."""
+    number = int(base.name[1:]) if base.name.startswith("r") and base.name[1:].isdigit() else 0
+    release = "r7" if number >= 12 else "r6"
+    report = base / f"post-{release}"
+    if number < 11 and not (base / "saved-controls.json").is_file() and not report.exists():
         return True  # legacy score archives
     receipt = read(report / "receipt.json")
     if not receipt or not (base / "revision.txt").is_file():
         return None
     head = (base / "revision.txt").read_text().strip()
-    if not head or receipt.get("head") != head or receipt.get("adapter") != "native-r6":
+    if not head or receipt.get("head") != head or receipt.get("adapter") != f"native-{release}":
         return False
     for profile in ("metal-product", "metal-physics"):
         for suite, size in (("common", 45), ("needle", 6)):
             checks = read_csv(report / f"{profile}-{suite}.csv")
             if len(checks) != size or len({r.get("check") for r in checks}) != size:
                 return None
+            if release == "r7" and suite == "common":
+                if not {"roughglass", "metal", "grazing", "coat"} <= {r.get("check") for r in checks}:
+                    return False
             branches = {r.get("branch") for r in checks}
             if len(branches) != 1 or not all(
                 r.get("run") == profile and r.get("passed") == "True" and r.get("check") for r in checks
@@ -237,8 +242,12 @@ def r6_checks(base):
     return True
 
 
+# Existing replayers call this function by its original name.
+r6_checks = native_checks
+
+
 def reference_checks(base, rows):
-    audit = r6_checks(base)
+    audit = native_checks(base)
     if audit is not True:
         return audit
     probes = read_csv(base / "physics/metal-reference.csv")
@@ -282,13 +291,76 @@ def reference_checks(base, rows):
     return True
 
 
+def split_reference_checks(base, row):
+    """R11+ uses both held-out displays, the local 512 spp film and disjoint aggregates."""
+    name = row["scene"]
+    if name not in ("classroom", "monster"):
+        return None
+    # Historical archives and unit test fixtures have no second pair.
+    if not base.name.startswith("r") or not base.name[1:].isdigit() or int(base.name[1:]) < 11:
+        return True
+    if not row.get("recipe"):
+        return None
+    path = base / "independent" / name
+    try:
+        witness = read(path / "check.json")
+        streams = read(path / "streams.json")
+        display = read(path / "ocio.json")
+        if not witness or not streams or not display:
+            return None
+        if witness["source"] != name or not witness["reference_only"] or streams["profile"] != "scene":
+            return False
+        if witness["locals_head"] != (base / "revision.txt").read_text().strip():
+            return False
+        for evidence in (streams, witness):
+            db = float(evidence["cross_db"])
+            if not math.isfinite(db) or db <= 40:
+                return False
+        if len(display) != 3 or any(not (0 <= x["max"] <= 1 and 0 <= x["mae"] < 0.01) for x in display):
+            return False
+        a, b = streams["seeds"]
+        local = witness["local_seeds"]
+        extra = witness["seeds"]
+        if (len(local) != 16 or witness["local_spp"] != 512 or streams["local_each"] != 256
+                or streams["spp_each"] != streams["auxiliary_each"] + 256
+                or streams["auxiliary_each"] != witness["spp_per_side"]):
+            return False
+        if any(type(i) is not int or i < 0 for i in a + b + local + extra):
+            return False
+        if (len(a) != len(b) or len(a) * 32 != streams["spp_each"]
+                or len(set(a + b)) != len(a + b) or len(set(local + extra)) != len(local + extra)
+                or sorted(local + extra) != sorted(a + b) or 42 in a + b):
+            return False
+        if len(set(streams["groups_sha256"])) != 2:
+            return False
+        for file, prefixes in (("scores.csv", ("A", "B", "local")), ("combined.csv", ("A", "B"))):
+            results = read_csv(path / file)
+            by = {r["trial"]: r for r in results}
+            if len(by) != len(results):
+                return False
+            if "cycles_32" not in by or row["recipe"] not in by:
+                return None
+            for prefix in prefixes:
+                for field in ("psnr", "ssim", "detail"):
+                    key = prefix + "_" + field
+                    n = float(by[row["recipe"]][key])
+                    c = float(by["cycles_32"][key])
+                    if not math.isfinite(n) or not math.isfinite(c) or n < c:
+                        return False
+        return True
+    except (ValueError, OSError, KeyError, TypeError, OverflowError):
+        return False
+
+
 def certify(base, rows, stable):
     """Keep the two times for diagnostics, but publish only certified comparisons."""
     for row in rows:
-        row["display_pair_ok"] = row["qualified"]
+        row["split_reference_ok"] = split_reference_checks(base, row)
+        split = row["scene"] not in ("classroom", "monster") or row["split_reference_ok"] is True
+        row["display_pair_ok"] = row["qualified"] and split
         row["linear_ok"] = reference_checks(base, [row])
         row["temporal_ok"] = stable if row["scene"] == "film" else None
-        if row["linear_ok"] is not True or (row["scene"] == "film" and stable is not True):
+        if not split or row["linear_ok"] is not True or (row["scene"] == "film" and stable is not True):
             row.update(qualified=False, speedup=None, gap_to_10x_s=None)
 
 

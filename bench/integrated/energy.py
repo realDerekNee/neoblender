@@ -143,6 +143,14 @@ def replay_flags(job):
     # The production runner injects the portal proposal for the timed shot.
     # trial() removes inherited NB_ variables before starting the linear probe.
     flags = {"NB_RENDER_CORE": 1, "NB_ADAPTIVE": 0, "RAYON_NUM_THREADS": 5}
+    # The R6 toggles default to off. Use the same per-scene settings as
+    # the timed process. The capture supplies the actual numeric limits.
+    _, indirect, blur = job["controls"]
+    flags.update(NB_CLAMP_INDIRECT=int(indirect > 0), NB_FILTER_GLOSSY=int(blur > 0))
+    if job.get("band_policy") == "small":
+        flags["NB_CORE_BANDS"] = "small"
+    if job.get("paced") is True:
+        flags["NB_CORE_PACED"] = 1
     if job.get("joint"):
         if job["denoiser"] != "oidn-full-joint-metal":
             raise ValueError("joint profile did not execute on Metal")

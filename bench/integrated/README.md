@@ -16,9 +16,9 @@ for group in water water-cy capture motion volume volref; do
     /bin/zsh bench/integrated/batch.sh "$r" "$group" || exit 1
 done
 for s in classroom monster; do
-    "$py" bench/integrated/locked.py production cycles "$s" --profile audit --round "int${r#r}" --height 1080 --passes 32 --runs 3
-    "$py" bench/integrated/locked.py production neo "$s" --profile audit --round "int${r#r}" --height 1080 --passes 32,64,128 --runs 3
-    "$py" bench/integrated/locked.py production cycles "$s" --profile audit --round "int${r#r}" --height 1080 --passes 32r --chunks 4 --parts 4
+    "$py" bench/integrated/locked.py production cycles "$s" --profile scene --round "int${r#r}" --height 1080 --passes 32 --runs 3
+    "$py" bench/integrated/locked.py production neo "$s" --profile scene --round "int${r#r}" --height 1080 --passes 32,64,128 --runs 3
+    "$py" bench/integrated/locked.py production cycles "$s" --profile scene --round "int${r#r}" --height 1080 --passes 32r --chunks 4 --parts 4
     "$py" bench/integrated/locked.py /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -Y -t 3 --python-exit-code 2 -P bench/production/verify_display.py -- "target/production/$s/int${r#r}/cycles_512r.json"
 done
 for case in product water production; do
@@ -72,8 +72,16 @@ Raw production sums and the volume mean must still be present for linear-rest. T
 
 For the full movie, stability.py ROUND native checks 181 frames relative to the video team's existing independent raw 256 samples (seed 587). Their timing logs are excluded. This is a supplementary diagnostic. For a positive result use stability.py ROUND cycles under the workspace FIFO with the full independent r256 sequence and decoded Cycles and integrated deliveries. The 17-frame synthetic motion test follows physics R1. It cannot certify any full film on its own.
 
-## Physical mode from round 2 onward
+## Current measurement policy
+
+From round 9, use each saved scene with `--profile scene` on both engines, including every reference part and linear replay. Check effective clamp, glossy filter, six path limits and source file hashes. Round 11 uses standard OIDN, full product guides and the accurate prefilter. Keep joint filtering out of certification until it reproduces detail. Mirror any short Metal bands and explicit serial pacing on the linear pass. A failed command invalidates the trial. Skip the documented GPU Hang configurations.
+
+Score the two independent production reference streams separately. Each pair must exceed 40 dB and each side must match or exceed the measured Cycles 32-sample scores. Keep the common 512-sample reference and its signed split error as separate checks. The procedure and replay inputs are in `reports/renderer-integrated/r11/independent`.
+
+The R11 timed freeze uses `post-r6`. Its later `post-r7` comparisons are untimed. Starting with R12, use an R7-integrated renderer for all eight workloads and supply matching `post-r7` Metal receipts for both product and strict profiles. The common suite must include the four furnace measurements. Never carry timings across these revisions.
+
+## Historical physical modes
 
 Freeze the engine revision and the executables before entering the queue. For measurements based on 44316d5 the integration harness selects NB_PHYSICS_REFERENCE=1 for all measured native paths and linear replays. The R1 harness at 1f2714b remains the reproduction point for the original defaults. Never compare a timed run using one mode with an audit of another. Run the CPU checks with `physical.py r2 build cpu cpu-sharp cpu-reference`, and the Metal and motion checks via the physics batch. The two additional modes diagnose differences. Only the measured configuration can qualify. The production captures and reference files in target must match the current scene and camera. The reducer requires energy replays at the selected budgets for all seven stills, the 45 distinct Metal probes and the real film stability test. Signed per-scene RGB deviations and isolated pixels are published alongside the original gates. The R3 audit amendment requires absolute linear mean error ≤ 2% and worst-channel error ≤ 3% for every selected still and seed. Nonfinite values, duplicate trials and missing replays block certification. A failed film stability check suppresses the film ratio and total. A subset ratio can appear only for a proper subset of the workload. Use the frozen audit binary only for readback.
 
-Starting with round 4, use the explicit production profile `audit` on both timed engines, the 512 spp Cycles reference and all production energy replays. It sets both clamps and glossy filtering to zero and matches the glossy bounce limit to the total bounce limit. The original `physical` profile retains the source direct clamp and rejects environment overrides. Results and references from those profiles cannot be mixed. The audit score checks the actual controls and both depths in every record.
+Rounds 4 through 8 used the explicit production profile `audit` on both timed engines, the 512 spp Cycles reference and all production energy replays. It sets both clamps and glossy filtering to zero and matches the glossy bounce limit to the total bounce limit. The original `physical` profile retains the source direct clamp and rejects environment overrides. Results and references from those profiles cannot be mixed. The audit score checks the actual controls and both depths in every record.

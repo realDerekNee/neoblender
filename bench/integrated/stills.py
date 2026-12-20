@@ -22,7 +22,6 @@ FLAGS = {
     "NB_RENDER_CORE": 1,
     "NB_DENOISER": "quality",
     "NB_CORE_DIFFUSE": 0,
-    "NB_CORE_AUX": "selective",
     "BENCH_REQUIRE_GPU": 1,
     "BENCH_DEVICE": "gpu",
     "DENOISE": 1,
@@ -34,7 +33,8 @@ CORE = {
     "NB_CORE_SURROUND": 8,
     "NB_CORE_EARLY_SPAN": 1,
     "NB_CORE_ROI": 16,
-    "NB_CORE_GLASS_AUX": "albedo",
+    # R11 stills use both full guides with the standard OIDN prefilter.
+    "NB_OIDN_PREFILTER": "accurate",
     "NB_CORE_DIM": 0,
     "NB_CORE_RECT": 0,
     "NB_CORE_STABLE": 0,
@@ -42,6 +42,7 @@ CORE = {
     "NB_ADAPTIVE": 0.01,
 }
 WATER = {
+    "NB_CORE_AUX": "selective",
     "NB_CAUSTICS_SHARP": 0,
     "NB_CAUSTICS_ADAPT": 2,
     "NB_CAUSTICS_ADJOINT": 1,
