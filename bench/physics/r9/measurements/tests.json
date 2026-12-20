@@ -1,0 +1,103 @@
+{
+  "pb1ff966b73": {
+    "binary": "2cc41aebb6466ecd72ad890fa5907e9ede747abddd30f459441d96ffe15ddfcd",
+    "revision": "b1ff966b73d0b47ed43966928be39abc9fda28c0",
+    "summary": [
+      {
+        "profile": "physics",
+        "common": "45",
+        "spatial": "7",
+        "compared": "9",
+        "stress": "6",
+        "clean": "True",
+        "energy_passed": "True",
+        "image_passed": "False",
+        "passed": "False"
+      },
+      {
+        "profile": "product",
+        "common": "45",
+        "spatial": "7",
+        "compared": "9",
+        "stress": "6",
+        "clean": "True",
+        "energy_passed": "True",
+        "image_passed": "False",
+        "passed": "False"
+      }
+    ],
+    "physics_identical": 52,
+    "product_identical": 52,
+    "control_identical": 52
+  },
+  "p168d461f76": {
+    "binary": "0a7412f8681de453d4e44a2104f3380b4f8af8189e8e3d71ea0baa5363da37c2",
+    "revision": "168d461f763ec3f07a3099200c69286143af9f49",
+    "summary": [
+      {
+        "profile": "physics",
+        "common": "45",
+        "spatial": "7",
+        "compared": "9",
+        "stress": "6",
+        "clean": "True",
+        "energy_passed": "True",
+        "image_passed": "False",
+        "passed": "False"
+      },
+      {
+        "profile": "product",
+        "common": "45",
+        "spatial": "7",
+        "compared": "9",
+        "stress": "6",
+        "clean": "True",
+        "energy_passed": "True",
+        "image_passed": "False",
+        "passed": "False"
+      }
+    ],
+    "physics_identical": 52,
+    "product_identical": 52,
+    "control_identical": 52
+  },
+  "input_pairs": 284,
+  "rounding": [
+    {
+      "frame": "r10265_0_9941",
+      "values": 1,
+      "max_abs": 1.862645149230957e-09
+    }
+  ],
+  "scan_identical": 283,
+  "sweep": 104,
+  "scan_source_sha": "4846cffa53da92883dbbb580d06e55d5cd26469f62ccf1ce3f4a94965a138840",
+  "wave_port": "b2de03632385db98410ee6c32498b44a1a9befc2",
+  "white9": [
+    "test pathtracer::physics_reference_tests::physics_delta_glass_has_mass_and_no_continuous_density ... ok",
+    "test pathtracer::physics_reference_tests::physics_delta_coat_removes_only_its_reflected_mass ... ok",
+    "test pathtracer::physics_reference_tests::physics_coat_preserves_substrate_interface ... ok",
+    "test pathtracer::physics_reference_tests::physics_rough_glass_splits_recovered_power ... ok",
+    "test pathtracer::physics_reference_tests::physics_reflection_sweep ... ok",
+    "test pathtracer::physics_reference_tests::physics_coat_furnace_smooth_over_rough ... ok",
+    "test pathtracer::physics_reference_tests::physics_conductor_spectral_balance ... ok",
+    "test pathtracer::physics_reference_tests::physics_furnace_sample_measure ... ok",
+    "test pathtracer::physics_reference_tests::physics_two_sided_rough_glass_power ... ok",
+    "test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 203 filtered out; finished in 0.15s"
+  ],
+  "wave-tests": [
+    "test material_nodes::tests::atlas_layout_preserves_large_offsets_without_padding_small_scenes ... ok",
+    "test material_nodes::tests::query_inputs_stay_live_for_the_geometry_pass ... ok",
+    "test material_nodes::tests::bump_shadow_correction_defaults_on_and_round_trips_off ... ok",
+    "test material_nodes::tests::version_two_requires_two_extra_socket_references ... ok",
+    "test material_nodes::tests::rejects_forward_refs_and_bad_sizes ... ok",
+    "test material_nodes::tests::reject_non_uniform_or_mixed_medium ... ok",
+    "test material_nodes::tests::beckmann_mode_only_on_supported_closures ... ok",
+    "test material_nodes::tests::reuse_dead_temporaries_without_aliasing_late_operands ... ok",
+    "test material_nodes::tests::occlusion_sample_bits_are_bounded_and_separate_from_bevel ... ok",
+    "test material_nodes::tests::generated_code_is_structural_and_never_embeds_payloads ... ok",
+    "test material_nodes::tests::packed_image_rows_are_bounded_and_keep_byte_patterns ... ok",
+    "test material_nodes::tests::validates_payloads_and_image_dimensions ... ok",
+    "test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 200 filtered out; finished in 0.00s"
+  ]
+}

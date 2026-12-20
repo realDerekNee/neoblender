@@ -32,7 +32,7 @@ for i in range(1,13):
         phase = ops[wave[2][-1]]
         return spec,phase,len(ops)
     a,b=parse(before),parse(d)
-    assert a[0] == b[0] and a[1][3] == b[1][3] and b[1][1] == 1 and b[2] == 14
+    assert a[0] == b[0] and a[1][3] == b[1][3] and b[1][1] == int(i == 1) and b[2] == 14
 replay.replay(src,dest/"compiled","1")
 rows=json.loads((dest/"compiled/comparison.json").read_text())
 for row in rows:
@@ -44,4 +44,9 @@ for row in rows:
 (dest/"identity.json").write_text(json.dumps(rows,indent=2)+"\n")
 assert len(rows)==12 and all(row["passed"] and row["max_abs_r8"]<=1e-5 for row in rows)
 os.environ.pop("NB_COMPILE_NODES",None)
-run(checkout,executable,src,dest/"wave.csv",10)
+# Interleave both versions inside one FIFO lease. Each block has
+# two starts per order for each mode, including all process launches.
+for i,label in enumerate(("r8","r9","r9","r8","r9","r8","r8","r9")):
+    before = label=="r8"
+    run(checkout, (r8/"verified").resolve() if before else executable,
+        r8/"lastinput/frames" if before else src,dest/f"{i}-{label}.csv",2)
