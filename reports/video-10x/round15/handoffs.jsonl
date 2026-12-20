@@ -18,3 +18,5 @@
 {"task": "R14-R15-cloister-64-F000", "event": "released", "at": 1797807185.499613}
 {"event": "acquired", "task": "R14-R15-cloister-F000", "inode": 153475918, "wait": 892.9516576670576, "begin": 1797808109.448315, "pid": 50048, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797807185.499613, "ready": 1797807216.5035021, "cooldown": 30.999480962753296}}
 {"task": "R14-R15-cloister-F000", "event": "released", "at": 1797808293.1500978}
+{"event": "acquired", "task": "R14-R15-cloister-64-F040", "inode": 153505272, "wait": 558.6641178331338, "begin": 1797808882.813358, "pid": 25068, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797808293.1500978, "ready": 1797808324.152912, "cooldown": 30.999464988708496}}
+{"task": "R14-R15-cloister-64-F040", "event": "released", "at": 1797809056.886692}

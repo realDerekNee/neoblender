@@ -26,6 +26,7 @@ for verdict in "$d"/*-verdict.csv; do
   python3 "$d/receipts.py" "$scene" --verify
 done
 python3 "$d/reference_sheet.py" cone --verify
+python3 "$d/reference_movie.py" cone --verify
 ```
 
 [配对片段](matched.py)只使用双方已经连续编码并交回的完整 20 帧组。逐组比对回执的 SHA-256，按原始顺序解码，和同一 R8 的参考逐帧比较。时间残差只对两张参考均在范围内的相邻帧计算，包含跨组的 F059→060。边缘取两帧参考亮度梯度超过 12 的并集。局部框沿用计划，所有选框仅供离线检查。慢放每帧显示四次，核对时间戳、放大区误差与静态对照图的源像素。片段长度以 `paired/*-review.json` 为准。它不计算整片倍率或通过结论。
