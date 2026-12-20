@@ -61,7 +61,9 @@ def render(worker):
         lines = p.capture(worker,path/"run.log",[BIN/NAME,path/"inputs.json",path,"metal"],
                           **p.read(path/"settings.json"))
         rows = [json.loads(r) for r in lines if r.startswith("{")]
-        assert len(rows) == len(p.read(path/"inputs.json")["cases"])
+        expected = set(p.read(path/"inputs.json")["cases"])
+        assert len(rows) == len(expected) + 24 and sum("brdf" in r for r in rows) == 24
+        assert {r["name"] for r in rows if "name" in r} == expected
         assert all(r.get("device","metal")=="metal" for r in rows)
         (path/"data.jsonl").write_text("".join(json.dumps(r)+"\n" for r in rows))
     for mode in ("physics","product","control"):

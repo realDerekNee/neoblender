@@ -96,3 +96,7 @@
 ## 22:03:09 进入测量 · R6 水杯各向异性光子图
 
 2026-12-19 PST，队列 PID 35124。1920 × 1080，`cascade.d.n1440.s4.k131072.l.j.an40-r6split-512-5-42-1`，Metal，OIDN。trace command 200，wf spp 421..424，522673 lanes，`kIOGPUCommandBufferCallbackErrorInnocentVictim`。预检器遇到 retry 消息即停，退出 76。整帧作废，停止各向异性实图试验，未复现或归因。日志位于 `glass/1920/water/cascade.d.n1440.s4.k131072.l.j.an40-r6split-512-5-42-1/render.log`。
+
+## 23:19:46 进入测量 · R6 钻戒 Cycles 自适应对照
+
+2026-12-19 PST，队列 PID 77099。Blender 5.3.0 Metal，1920 × 1080，种子 42，阈值 0.010，上限 4608 spp，tile 256，OIDN，R6 产品档。命令缓冲状态 5，`kIOGPUCommandBufferCallbackErrorInnocentVictim`，退出 1。整帧无效，停用该配置，不重跑、不归因。日志位于 `glass/r6/product6/1920/ring/cycles/tier4608.tile256.log`。另取原序列的 1536 上限作新的独立对照，不替代 4608 档结论。

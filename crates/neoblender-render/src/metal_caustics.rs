@@ -100,13 +100,15 @@ pub(super) fn interior_ball(tris: &[PackedTri], mats: &[MatG], lights: &[LightG]
 /// A strip of the existing multidimensional GGX tables at each material's
 /// fixed roughness and IOR. The 16 sqrt(mu) knots are identical to TAB_RES.
 /// Interpolate E before its nonlinear energy correction. Never interpolate
-/// a precomputed final BSDF. The last two entries hold the angle-independent
-/// multiple-scatter coefficients for both sides or both opaque lobes.
+/// a precomputed final BSDF. The two entries following the first strip
+/// hold the angle-independent multiple-scatter coefficients. A second
+/// strip stores the reciprocal table itself at fixed material parameters,
+/// including both directions of the glass interface.
 const KNOTS: usize = 16;
 pub(super) fn studio_curves(mats: &[MatG]) -> Vec<[f32; 4]> {
     use crate::microfacet::{fresnel_dielectric_fss, tables};
     let t = tables();
-    let mut rows = Vec::with_capacity((KNOTS + 2) * mats.len());
+    let mut rows = Vec::with_capacity((2 * KNOTS + 2) * mats.len());
     for m in mats {
         let alpha = m.base[3] * m.base[3];
         let ior = m.p1[1];
@@ -152,6 +154,29 @@ pub(super) fn studio_curves(mats: &[MatG]) -> Vec<[f32; 4]> {
                 row[3] = 1. - reflect / 16.;
             }
             rows.push(row);
+        }
+        let tint = std::array::from_fn(|k| m.base[k].clamp(0., 1.));
+        for i in 0..KNOTS {
+            let mu = (i as f32 / (KNOTS - 1) as f32).powi(2);
+            if glass {
+                let loss = |eta| {
+                    if alpha <= 1e-4 || eta == 1. {
+                        (0., 0.)
+                    } else {
+                        crate::microfacet::glass_reflection_loss(alpha, mu, eta)
+                    }
+                };
+                let a = loss(ior);
+                let b = loss(1. / ior);
+                rows.push([a.0, b.0, a.1, b.1]);
+            } else {
+                let gain = if m.p1[0] > 0. && alpha > 1e-4 {
+                    crate::pathtracer::conductor::gain(alpha, mu, tint)
+                } else {
+                    [1.; 3]
+                };
+                rows.push([gain[0], gain[1], gain[2], (1. - t.e(alpha, mu).1).max(0.)]);
+            }
         }
     }
     rows
@@ -605,7 +630,7 @@ mod tests {
                     m.base = [0.91, 0.18, 0.02, rough];
                     m.p1 = [0., ior, if glass { 1. } else { 0. }, 0.];
                     let rows = studio_curves(&[m]);
-                    assert_eq!(rows.len(), KNOTS + 2);
+                    assert_eq!(rows.len(), 2 * KNOTS + 2);
                     let a = rough * rough;
                     for i in 0..=512 {
                         let mu = i as f32 / 512.;
@@ -637,6 +662,47 @@ mod tests {
             }
         }
         eprintln!("GGX interpolation max error {peak:e}");
+        assert!(peak < 2e-5);
+    }
+
+    #[test]
+    fn reciprocal_strips_match_the_full_tables_for_both_directions() {
+        let mut peak = 0f32;
+        for rough in [0.007, 0.018, 0.115, 0.31, 0.7, 1.] {
+            for ior in [1.31, 1.51, 2.417] {
+                let mut m = fixture().2[0];
+                let tint = [0.91, 0.18, 0.02];
+                m.base = [tint[0], tint[1], tint[2], rough];
+                m.p1 = [0., ior, 1., 0.];
+                let mut metal = m;
+                metal.p1 = [1., ior, 0., 0.];
+                let rows = studio_curves(&[m, metal]);
+                let a = rough * rough;
+                for i in 0..=512 {
+                    let mu = i as f32 / 512.;
+                    let y = mu.sqrt() * (KNOTS - 1) as f32;
+                    let l = y as usize;
+                    let h = (l + 1).min(KNOTS - 1);
+                    let at = |mat: usize, k: usize| {
+                        let j = mat * (2 * KNOTS + 2) + KNOTS + 2;
+                        rows[j + l][k] + (y - l as f32) * (rows[j + h][k] - rows[j + l][k])
+                    };
+                    for (side, eta) in [ior, 1. / ior].into_iter().enumerate() {
+                        let (loss, avg) = if a <= 1e-4 {
+                            (0., 0.)
+                        } else {
+                            crate::microfacet::glass_reflection_loss(a, mu, eta)
+                        };
+                        peak = peak.max((loss - at(0, side)).abs()).max((avg - at(0, side + 2)).abs());
+                    }
+                    let gains = if a > 1e-4 { crate::pathtracer::conductor::gain(a, mu, tint) } else { [1.; 3] };
+                    for (k, g) in gains.iter().enumerate() {
+                        peak = peak.max((at(1, k) - g).abs() / g.max(1.));
+                    }
+                }
+            }
+        }
+        eprintln!("reciprocal material interpolation max error {peak:e}");
         assert!(peak < 2e-5);
     }
 

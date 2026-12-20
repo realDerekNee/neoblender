@@ -95,6 +95,56 @@ def widths(im, y0=0):
     return {(r["x"], r["side"]): r for r in rows}
 
 
+def focus_widths(im):
+    assert im.shape == (270, 90, 3)
+    raw = np.pad(im, ((0,0),(1215,0),(0,0)))
+    rows, _ = profile_samples((raw @ Y)[None], ["frame"], False, 3, first_row=810)
+    values = {(r["x"],r["side"]): r for r in rows}
+    assert set(values)=={(x,s) for x in range(1249,1274,3) for s in ("upper","lower")}
+    return values
+
+
+def focus(frames, folder, dest):
+    if not (folder / "probmean.json").exists():
+        return
+    mean = json.loads((folder / "probmean.json").read_text())
+    seeds = mean["sources"]
+    assert len(set(seeds)) == len(seeds) == 16
+    assert set(seeds).isdisjoint({"prob117","prob8107","prob31415","prob42613"})
+    for tag, group in [("probfirst",seeds[:8]),("problast",seeds[8:])]:
+        assert json.loads((folder / (tag+".json")).read_text())["sources"]==group
+    samples = {}
+    for tag in seeds+["probfirst","problast","probmean"]:
+        meta=json.loads((folder / (tag+".json")).read_text())
+        assert (meta["x0"],meta["x1"],meta["y0"],meta["y1"])==(1215,1305,810,1080)
+        assert (meta["clamp"],meta["glossy"],meta["glossy_bounces"],meta["max_bounces"])==(0,0,8,12)
+        samples[tag]=focus_widths(load(folder/(tag+".png")))
+    for tag,(im,start) in frames.items():
+        a = load(im) if isinstance(im,Path) else im
+        samples[tag]=focus_widths(a[810-start:,1215:1305])
+    details, summary = [], []
+    for tag,measured in samples.items():
+        signed=[]
+        for k, row in measured.items():
+            ref=samples["probmean"][k]
+            span=lambda f:samples[f][k]["edge10_90"]
+            gap=span(tag)-span("probmean")
+            signed.append(gap)
+            details.append(dict(tag=tag,x=k[0],side=k[1],delta=gap,passed=int(abs(gap)<=TOL),
+                                width=span(tag),ref_width=span("probmean"),
+                                first8=span("probfirst"),last8=span("problast"),
+                                seed_sd=np.std([span(f) for f in seeds],ddof=1),
+                                half=row["half_pos"]-ref["half_pos"],peak=row["peak"]/ref["peak"],
+                                slope=row["max_slope"]/ref["max_slope"]))
+        a=np.array(signed)
+        assert a.size==18 and np.isfinite(a).all()
+        summary.append(dict(tag=tag,within=(abs(a)<=TOL).sum(),wide=(a>TOL).sum(),narrow=(a< -TOL).sum(),
+                            upper=np.median(a[::2]),lower=np.median(a[1::2]),worst=abs(a).max(),
+                            rms=np.sqrt(np.mean(a*a))))
+    csvfile(dest/"focus.csv",details)
+    csvfile(dest/"focus-summary.csv",summary)
+
+
 def edges(qs, dest=root, folder=None):
     folder = folder or base / "1920/water/cycles"
     refs = {"fixed": widths(load(out / next(q["ref"] for q in qs if q["scene"] == "water" and q["w"] == 1920)))}
@@ -131,6 +181,7 @@ def edges(qs, dest=root, folder=None):
                                 all142=sum(r["passed"] for r in details[-142:])))
     csvfile(dest / "flanks.csv", details)
     csvfile(dest / "edge.csv", summary)
+    focus(frames, folder, dest)
 
 
 if __name__ == "__main__":
