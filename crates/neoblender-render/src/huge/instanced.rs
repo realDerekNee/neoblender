@@ -986,12 +986,18 @@ fn render_inner<'scope>(
     } else {
         None
     };
+    // Live playback reuses a single film. A request releases the previous
+    // film and permits reading the newly evaluated frame packet.
+    let live = std::env::var("NB_INSTANCED_LIVE").as_deref() == Ok("1");
     let mapped = shared::frames(
         d,
         output_size,
-        runs,
+        if live { 1 } else { runs },
         reconstruct && spec.border.is_none() && !profile && !staged,
     )?;
+    if live && (mapped.is_none() || updates.is_none()) {
+        return Err("live playback requires a shared film and frame updates".into());
+    }
     let reconstruction = if reconstruct {
         let weights = d
             .newBufferWithLength_options((w * h * group) as usize * 8, MTLResourceOptions::StorageModePrivate)
@@ -1057,6 +1063,13 @@ fn render_inner<'scope>(
     let mut timestamps = Vec::new();
     let mut frame_updates = Vec::new();
     for i in 0..runs {
+        if live {
+            let mut request = String::new();
+            std::io::stdin().read_line(&mut request).map_err(|e| e.to_string())?;
+            if request != format!("{i}\n") {
+                return Err(format!("expected live frame {i}"));
+            }
+        }
         let begin = Instant::now();
         // Every command from frame i-1 has completed, including resolve and
         // handoff. Only change shared storage inside this quiescent interval.
@@ -1086,7 +1099,7 @@ fn render_inner<'scope>(
             }
             frame_updates.push(json!({"ms":begin.elapsed().as_secs_f64()*1e3,"intervals":build,"moved":frame.moved(),"meshes":frame.meshes}));
         }
-        let shared_output = mapped.as_ref().map(|f| &f[i as usize]);
+        let shared_output = mapped.as_ref().map(|f| &f[if live { 0 } else { i as usize }]);
         let mut busy = 0.;
         let mut shadow = 0.;
         for pass in 0..if profile { 20 } else { spp / group } {
@@ -1355,6 +1368,10 @@ fn render_inner<'scope>(
                 .map_err(|e| e.to_string())?;
         }
         handoff.push(write_start.elapsed().as_secs_f64() * 1e3);
+        if live {
+            let mut out = std::io::stdout().lock();
+            writeln!(out, "FILM {i}").and_then(|_| out.flush()).map_err(|e| e.to_string())?;
+        }
     }
     let diagnostic = if let Some((bank, _, _)) = replay {
         let mut available = vec![];
@@ -1379,6 +1396,9 @@ fn render_inner<'scope>(
         Value::Null
     };
     let mut report = json!({"geometry_wait_ms":geometry_wait_ms,"bootstrap_ms":bootstrap_ms,"setup_ms":setup_ms,"timestamps":timestamps,"archive":cache,"staged":staged,"attribute_wait_ms":wait_ms,"texture_ms":texture_ms,"shared_filter":reconstruct,"effective_controls":effective,"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs});
+    if live {
+        report["live"] = json!(true);
+    }
     if updates.is_some() {
         report["frame_updates"] = Value::Array(frame_updates);
     }
