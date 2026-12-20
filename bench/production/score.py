@@ -128,17 +128,32 @@ def proposal(record):
 
 
 def reference_gate(
-    repeat_db, neo_a_db, neo_b_db, cycles_a_db, cycles_b_db, stable_upper_mse
+    repeat_db,
+    neo_a_db,
+    neo_b_db,
+    cycles_a_db,
+    cycles_b_db,
+    stable_upper_mse,
+    *,
+    cycles_stable_mse=0.0,
 ):
     """The repeat only qualifies the references. Compare timed films on each."""
     return bool(
         np.isfinite(
-            [repeat_db, neo_a_db, neo_b_db, cycles_a_db, cycles_b_db, stable_upper_mse]
+            [
+                repeat_db,
+                neo_a_db,
+                neo_b_db,
+                cycles_a_db,
+                cycles_b_db,
+                stable_upper_mse,
+                cycles_stable_mse,
+            ]
         ).all()
         and repeat_db > 40
         and neo_a_db >= cycles_a_db
         and neo_b_db >= cycles_b_db
-        and 0 <= stable_upper_mse <= 0.25
+        and 0 <= stable_upper_mse <= max(0.25, cycles_stable_mse)
     )
 
 

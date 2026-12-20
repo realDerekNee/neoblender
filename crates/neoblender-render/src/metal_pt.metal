@@ -115,6 +115,7 @@ struct Params {
     uint4 curves; // points per strand (0 disables), material, triangle count, point count
     float4 fast_gi; // AO bounces, AO distance, emitter selection mode, filter bank
     uint packed_refine, replay_stride_minus_one, replay_offset, flight_guide;
+    uint4 transparency; // source transparent limit, present (zero is meaningful), reserved
 };
 
 // Frame pixel of buffer pixel `p`, and the frame size the camera spans (see Params).
@@ -236,17 +237,93 @@ inline float3 tangent_normal(TriV g,float2 du,float2 dv,float3 n,float3 local) {
     float bl=length(bumped);
     return bl>1e-12f ? bumped/bl : n;
 }
+// Interpolate in the same face regions as the Image Texture node. The
+// blend is evaluated per hit, so a bevel can cross two seams in one face.
+inline float3 box_weights(float3 n, float blend) {
+    float3 a=abs(n);
+    a/=max(dot(a,float3(1)),1.e-18f);
+    float t=.5f*(1.f+blend);
+    if (a.x>t*(a.x+max(a.y,a.z))) return float3(1,0,0);
+    if (a.y>t*(a.y+max(a.x,a.z))) return float3(0,1,0);
+    if (a.z>t*(a.z+max(a.x,a.y))) return float3(0,0,1);
+    if (blend<=0.f) return float3(1,0,0);
+    if (a.z<(1.f-t)*(a.y+a.x)) {
+        float x=saturate((a.x/(a.x+a.y)+t-1.f)/blend);
+        return float3(x,1.f-x,0);
+    }
+    if (a.x<(1.f-t)*(a.y+a.z)) {
+        float y=saturate((a.y/(a.y+a.z)+t-1.f)/blend);
+        return float3(0,y,1.f-y);
+    }
+    if (a.y<(1.f-t)*(a.z+a.x)) {
+        float x=saturate((a.x/(a.x+a.z)+t-1.f)/blend);
+        return float3(x,0,1.f-x);
+    }
+    return max(((2.f-t)*a+(t-1.f))/blend,float3(0));
+}
+inline float3 decode_byte_color(float3 b) {
+    return select(pow((b+.055f)/1.055f,float3(2.4f)),b/12.92f,b<=.04045f);
+}
+inline void box_surface(thread const Ctx &c,uint tri,float3 p,bool backfacing,
+                        thread float3 &base,thread float &rough,thread float3 &n) {
+    uint mid=c.tris[tri].mat;
+    TexMatG tm=c.texmats[mid];
+    device const float4 *rows=c.objinv+uint(c.mats[mid].pscale);
+    float4 pos=float4(p,1.f);
+    float3 q=float3(dot(rows[0],pos),dot(rows[1],pos),dot(rows[2],pos));
+    float3 dir=backfacing ? -n : n;
+    float3 facing=float3(dot(rows[3].xyz,dir),dot(rows[4].xyz,dir),dot(rows[5].xyz,dir));
+    float3 weights=box_weights(facing,rows[3].w);
+    float3 rgb=0.f, normal=0.f;
+    float r=0.f;
+    for (uint face=0;face<3;face++) {
+        float w=weights[face];
+        if(w<=0.f)continue;
+        float2 uv=face==0 ? q.yz : (face==1 ? q.xz : q.yx);
+        if(face==0 ? facing.x<0.f : facing[face]>0.f) uv.x=1.f-uv.x;
+        float3 b=sample_image(c,tm.ids0.x,uv).xyz;
+        // Each face is a separate texture lookup, with its own transfer.
+        if(c.mats[mid].flags&1048576u)b=decode_byte_color(b);
+        rgb+=w*b;
+        r+=w*sample_image(c,tm.ids0.y,uv).y;
+        normal+=w*sample_image(c,tm.ids1.y,uv).xyz;
+    }
+    base*=rgb;
+    rough*=r;
+    if(tm.ids1.y!=0xffffffffu) {
+        TexTriG t=c.uvs[tri];
+        float3 local=normal*2.f-1.f;
+        local.xy*=tm.factors.xy;
+        n=tangent_normal(c.triv[tri],t.b.xy-t.a.xy,t.c.xy-t.a.xy,n,local);
+    }
+}
 inline void sample_surface(thread const Ctx &c,uint tri,float u,float v,thread float3 &base,thread float &rough,thread float &metal,thread float3 &emission,thread float3 &n,thread bool &unlit){
     TexMatG tm=c.texmats[c.tris[tri].mat];
     if(!(tm.ids1.w&1u))return;
     float4 b=sample_map(c,tm.ids0.x,tri,u,v);
+    // Only Blender cutouts with a connected Alpha socket store associated
+    // RGB. Undo association after filtering and before byte-space decode.
+    if ((c.mats[c.tris[tri].mat].flags&67108864u) && b.w>0.f && b.w<1.f)
+        b.xyz /= b.w;
     // Cycles filters byte image textures in their stored space. Opt in
     // only for source bytes, leaving decoded atlas and glTF maps alone.
     if(c.mats[c.tris[tri].mat].flags&1048576u)
-        b.xyz=select(pow((b.xyz+.055f)/1.055f,float3(2.4f)),b.xyz/12.92f,b.xyz<=.04045f);
+        b.xyz=decode_byte_color(b.xyz);
     unlit=(tm.ids1.w&4u)!=0u;
+    float r=sample_map(c,tm.ids0.y,tri,u,v).y;
+    if(c.mats[c.tris[tri].mat].flags&8388608u) {
+        // The first image also supplies roughness. Filter each on its
+        // original grid, then mix in linear space before applying curves.
+        device const float4 *lut=c.objinv+uint(c.mats[c.tris[tri].mat].pa);
+        float d=decode_byte_color(float3(r)).x;
+        float x=256.f*saturate(dot(lut[0].xyz,float3(d,b.x,1.f)));
+        float y=256.f*saturate(d);
+        uint i=min(uint(x),255u),j=min(uint(y),255u);
+        b.xyz=float3(mix(lut[i+1u].x,lut[i+2u].x,x-float(i)));
+        r=mix(lut[j+1u].y,lut[j+2u].y,y-float(j));
+    }
     base*=b.xyz*mix(1.f,sample_map(c,tm.ids1.z,tri,u,v).x,clamp(tm.factors.z,0.f,1.f));
-    rough*=sample_map(c,tm.ids0.y,tri,u,v).y;metal*=sample_map(c,tm.ids0.z,tri,u,v).z;
+    rough*=r;metal*=sample_map(c,tm.ids0.z,tri,u,v).z;
     emission*=unlit?b.xyz:sample_map(c,tm.ids0.w,tri,u,v).xyz;
     if(tm.ids1.y!=0xffffffffu && !(c.mats[c.tris[tri].mat].flags&(64u|524288u))){
         ImageDescG m=c.images[tm.ids1.y];TexTriG t=c.uvs[tri];TriV g=c.triv[tri];
@@ -1104,8 +1181,11 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
     float3 cb = clamp(base, 0.0f, 1.0f);
 
     if (m.flags & 4096u) {
-        float3 reflectance = m.color2.xyz*m.color2.w;
-        Lobe l = Lobe{K_METAL, max(alpha0,blur), -1.f, avg3(reflectance),sn,m.color2.xyz,float3(m.color2.w)};
+        float3 tint = (m.flags&33554432u) ? cb : m.color2.xyz;
+        float3 reflectance = tint*m.color2.w;
+        float3 axis = (m.flags&4194304u) ? ensure_valid_specular_reflection(ng,wi,coat_n) : sn;
+        float model = (m.flags&32768u) ? -2.f : -1.f;
+        Lobe l = Lobe{K_METAL, max(alpha0,blur), model, avg3(reflectance),axis,tint,float3(m.color2.w)};
         push_lobe(c,l,reflectance,alpha0,want_aov,aov);
         w *= 1.f-m.color2.w;
         ior_in=1.f;
@@ -4478,6 +4558,21 @@ inline float3 perturb_height(float3 n,float3 x,float3 y,float2 dh,float distance
     float3 unit=safe_normalize(n-slope*(distance/det));
     return safe_normalize(mix(n,unit,strength));
 }
+inline float noise_height(device const float4 *data,float3 p) {
+    float4 v=float4(p,1.f);
+    float3 co=float3(dot(data[0],v),dot(data[1],v),dot(data[2],v));
+    float4 f=data[3];
+    return tex_noise_fac(co,f.x,f.y,f.z,f.w);
+}
+inline float3 noise_normal(device const float4 *data,float3 p,float3 n,float3 ng,float width) {
+    if(width<=1.e-8f)return n;
+    float3 axis=cross(float3(1),ng);
+    if(dot(axis,axis)<1.e-12f)axis=cross(float3(-1,1,1),ng);
+    float3 x=safe_normalize(axis)*width, y=cross(ng,x);
+    float h=noise_height(data,p);
+    float2 dh=float2(noise_height(data,p+x),noise_height(data,p+y))-h;
+    return perturb_height(n,x,y,dh,data[4].y,data[4].x);
+}
 inline float3 height_normal(thread const Ctx &c,uint tri,float u,float v,float3 n,float3 ng,
                             float footprint,float4 params,bool backfacing,thread float3 &reference) {
     TriV g=c.triv[tri];
@@ -4564,6 +4659,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
     PATH_ROW(2,float4(st.tp,st.mis_pdf));
     PATH_ROW(3,float4(st.L,st.mis_distance));
     constant Params &P = *c.P;
+    uint transparent_limit=P.transparency.y ? P.transparency.x : MAX_TRANSPARENT;
+    uint remaining=transparent_limit-min(transparent_limit,st.n_transp);
     float3 o = st.o, d = st.d;
     {
         uint incoming_skip = st.skip_tri;
@@ -4656,7 +4753,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                         float3 tr_med = fog_tr(c,sigma_t,pv,ls.dir,ls.dist);
                         if (maxc(tr_med) > 1e-6f) {
                             float tmax = ls.dist * (1.0f - 1e-4f);
-                            float vis = ls.unshadowed ? 1.f : shadow_tr(accel, c, pv, pv, ls.dir, tmax, 0xffffffffu, MAX_TRANSPARENT-st.n_transp, limits);
+                            float vis = ls.unshadowed ? 1.f : shadow_tr(accel, c, pv, pv, ls.dir, tmax, 0xffffffffu, remaining, limits);
                             if (vis > 0.0f) {
                                 float ph = hg_phase(dot(d,ls.dir),phase_g);
                                 accumulate(c, ls.group, st.L, st.tp * vol_w * tr_med * ls.le * (ph * vis / ls.pdf), int(st.bounce));
@@ -4785,8 +4882,12 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 if (ua < transparency) {
                     if (FC_HAS_VOLUME && rr && !survive_surface(st.tp, s, interval_mass)) return false;
                     if (bypass) st.tp*=m.color2.x;
-                    st.n_transp += 1;
-                    if (st.n_transp > MAX_TRANSPARENT) return false;
+                    // A surface invisible to the current ray is not a shader
+                    // event. Count only real transparent bounces in new snapshots.
+                    if (!skip_pane || !P.transparency.y) {
+                        if (remaining == 0u) return false;
+                        st.n_transp += 1;
+                    }
                     st.mis_distance += h.t;
                     if (FC_HAS_TRANSMISSION && tri.gn.w>1.5f) {
                         TriV tv=c.triv[h.tri];
@@ -4825,7 +4926,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             float2 uv1=(root+float2(a%4u,a/4u))/float2(4,2);
             float2 uv2=(root+float2(b%4u,b/4u))/float2(4,2);
             base*=mix(sample_image(c,id,uv1).xyz,sample_image(c,id,uv2).xyz,fract(length_index));
-        } else if(FC_HAS_TEXTURE)sample_surface(c,h.tri,h.u,h.v,base,rough,metal,emission,n,unlit);
+        } else if(FC_HAS_TEXTURE && (m.flags&2097152u))box_surface(c,h.tri,p,backfacing,base,rough,n);
+        else if(FC_HAS_TEXTURE)sample_surface(c,h.tri,h.u,h.v,base,rough,metal,emission,n,unlit);
         if (FC_HAS_TEXTURE && (m.flags&1024u)) {
             TexTriG corners=c.uvs[h.tri];
             float shift=(1.f-h.u-h.v)*corners.a.z+h.u*corners.b.z+h.v*corners.c.z;
@@ -4843,7 +4945,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         }
         // The coat normal socket is independent of Principled Normal. A
         // procedural bump on the base alone leaves the coat smooth.
-        float3 coat_n = n;
+        float3 coat_n = (m.flags&4194304u) ? smooth_n : n;
         if (m.flags & 16384u) surface_ior=layer_ior(surface_ior,dot(wi,n),m.pscale,m.pa);
         if ((FC_PATH_FEATURES & 4u) && (m.flags & 128u)) {
             uint slot=uint(m.pa);
@@ -4858,6 +4960,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             n=safe_normalize(mix(n,bumped,saturate(params.y)));
         }
         if (backfacing) n = -n;
+        if (m.flags & 16777216u)
+            n=noise_normal(c.objinv+uint(m.pscale),p,n,ng,st.footprint);
         if (FC_HAS_TEXTURE && (m.flags & 524288u)) {
             float3 reference=n;
             n=height_normal(c,h.tri,h.u,h.v,n,ng,st.footprint,c.objinv[uint(m.pscale)],backfacing,reference);
@@ -5081,7 +5185,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                         float tmax = isfinite(ls.dist) ? ls.dist * (1.0f - 1e-4f) : INFINITY;
                         float3 tr_med = has_vol ? fog_tr(c,sigma_t,p,ls.dir,ls.dist) : float3(1.0f);
                         if (maxc(tr_med) > 1e-6f) {
-                            float vis = ls.unshadowed ? 1.f : shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri, MAX_TRANSPARENT-st.n_transp, limits);
+                            float vis = ls.unshadowed ? 1.f : shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri, remaining, limits);
                             if (vis > 0.0f) {
                                 float w=1.f;
                                 if (ls.mis && !direct_only) {
@@ -5128,7 +5232,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 float w = label == L_STRAIGHT ? 1.f : still_mis(P,pdf,q,false);
                 float3 so = offset_ray(p,dot(ng,wo)>=0.f ? ng : -ng);
                 if (fiber) so=fiber_origin(center,tangent,radius,wo);
-                float vis = (l.has_spot&2u) ? 1.f : shadow_tr(accel,c,p,so,wo,INFINITY,h.tri,MAX_TRANSPARENT-st.n_transp, limits);
+                float vis = (l.has_spot&2u) ? 1.f : shadow_tr(accel,c,p,so,wo,INFINITY,h.tri,remaining, limits);
                 float3 value = st.tp * l.le.xyz * (l.d.x * w * vis);
                 accumulate(c,0u,st.L,value,int(st.bounce));
                 PATH_ROW(14,float4(value,-float(sun)));

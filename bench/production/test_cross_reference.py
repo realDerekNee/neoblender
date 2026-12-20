@@ -41,6 +41,9 @@ class CrossReference(unittest.TestCase):
         self.assertFalse(reference_gate(41, 34.99, 37, 35, 34, 0))
         self.assertFalse(reference_gate(41, 38, 33.99, 35, 34, 0))
         self.assertFalse(reference_gate(41, 42, 41, 34, 33, 0.251))
+        self.assertTrue(reference_gate(41, 42, 41, 34, 33, 1, cycles_stable_mse=1))
+        self.assertFalse(reference_gate(41, 42, 41, 34, 33, 1.01, cycles_stable_mse=1))
+        self.assertFalse(reference_gate(41, 42, 41, 34, 33, 0, cycles_stable_mse=float("nan")))
         self.assertFalse(reference_gate(41, 42, 41, 34, 33, -1))
         for i in range(6):
             args = [41, 35, 34, 34, 33, 0]

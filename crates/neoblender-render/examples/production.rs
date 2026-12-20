@@ -53,8 +53,13 @@ fn load(out: &Path, spec: &Value) -> Scene {
         let mut mat: Material = serde_json::from_value(value).unwrap();
         mat.name = id.clone();
         let maps = MaterialMaps {
+            transparent: desc["alpha_gloss"] == true,
             base_color: tile(out, &desc["base_tile"]).map(|mut map| {
                 map.srgb = desc["encoded_base"] != true;
+                if let Some(repeat) = desc["base_repeat"].as_u64() {
+                    map.transform[0] = repeat as f32;
+                    map.transform[4] = repeat as f32;
+                }
                 map
             }),
             // The AO slot has exactly the scalar multiplier needed here:
@@ -66,6 +71,9 @@ fn load(out: &Path, spec: &Value) -> Scene {
             ao_strength: desc["multiplier_strength"].as_f64().unwrap_or(1.) as f32,
             emissive: tile(out, &desc["emission_tile"]),
             roughness: tile(out, &desc["roughness_tile"]).map(|mut map| {
+                if desc["data_roughness"] == true {
+                    map.srgb = false;
+                }
                 if let Some(repeat) = desc["roughness_repeat"].as_u64() {
                     map.transform[0] = repeat as f32;
                     map.transform[4] = repeat as f32;
@@ -74,7 +82,7 @@ fn load(out: &Path, spec: &Value) -> Scene {
             }),
             metallic: tile(out, &desc["metallic_tile"]),
             normal: tile(out, &desc["normal_tile"]).map(|mut map| {
-                if desc["height_field"].is_array() {
+                if desc["height_field"].is_array() || desc["data_normal"] == true {
                     map.srgb = false;
                     if let Some(repeat) = desc["normal_repeat"].as_u64() {
                         map.transform[0] = repeat as f32;
@@ -242,6 +250,9 @@ fn main() {
     let mut glass = std::collections::BTreeMap::new();
     let mut pairs = std::collections::BTreeMap::new();
     let mut gloss_mix = std::collections::BTreeMap::new();
+    let mut smooth_gloss = std::collections::BTreeSet::new();
+    let mut tinted_gloss = std::collections::BTreeSet::new();
+    let mut alpha_gloss = std::collections::BTreeSet::new();
     let mut translucent = std::collections::BTreeMap::new();
     let mut overlay = std::collections::BTreeSet::new();
     let mut scattering = std::collections::BTreeMap::new();
@@ -250,6 +261,7 @@ fn main() {
     let mut levels = std::collections::BTreeMap::new();
     let mut fresnel = std::collections::BTreeMap::new();
     let mut fields = std::collections::BTreeMap::new();
+    let mut noise = std::collections::BTreeMap::new();
     for (name, mat) in spec["materials"].as_object().unwrap() {
         if let Some(curve) = mat.get("facing_table") {
             facing.insert(name.clone(), serde_json::from_value(curve.clone()).unwrap());
@@ -260,8 +272,17 @@ fn main() {
         if let Some(mix) = mat.get("dielectric_pair") {
             pairs.insert(name.clone(), serde_json::from_value(mix.clone()).unwrap());
         }
+        if mat["alpha_gloss"] == true {
+            alpha_gloss.insert(name.clone());
+        }
         if let Some(mix) = mat.get("fixed_gloss") {
             gloss_mix.insert(name.clone(), serde_json::from_value(mix.clone()).unwrap());
+            if mat["tinted_gloss"] == true {
+                tinted_gloss.insert(name.clone());
+            }
+            if mat["smooth_gloss"] == true {
+                smooth_gloss.insert(name.clone());
+            }
         }
         if let Some(mix) = mat.get("incoming_translucent") {
             translucent.insert(name.clone(), serde_json::from_value(mix.clone()).unwrap());
@@ -280,6 +301,11 @@ fn main() {
         }
         if let Some(v) = mat.get("layer_fresnel") {
             fresnel.insert(name.clone(), serde_json::from_value(v.clone()).unwrap());
+        }
+        if let Some(v) = mat.get("noise_bump") {
+            let [a, b, c]: [[f32; 4]; 3] = serde_json::from_value(mat["world_to_local"].clone()).unwrap();
+            let [params, bump]: [[f32; 4]; 2] = serde_json::from_value(v.clone()).unwrap();
+            noise.insert(name.clone(), [a, b, c, params, bump]);
         }
         if let Some(v) = mat.get("voronoi") {
             let [params, roughness, layer]: [[f32; 4]; 3] = serde_json::from_value(v.clone()).unwrap();
@@ -349,6 +375,20 @@ fn main() {
         .iter()
         .filter(|(_, d)| d["no_shadow"] == true)
         .map(|(k, _)| k.clone())
+        .collect();
+    let two_scales = spec["materials"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(_, d)| d["two_scales"].is_array())
+        .map(|(name, m)| (name.clone(), serde_json::from_value(m["two_scales"].clone()).unwrap()))
+        .collect();
+    let box_frames = spec["materials"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(_, d)| d["box_frame"].is_array())
+        .map(|(name, m)| (name.clone(), serde_json::from_value(m["box_frame"].clone()).unwrap()))
         .collect();
     let encoded_bases = spec["materials"]
         .as_object()
@@ -469,6 +509,8 @@ fn main() {
                 .unwrap()
                 .with_dielectric_pairs(&pairs)
                 .unwrap()
+                .with_box_frames(&box_frames)
+                .unwrap()
                 .with_glossy(&glossy)
                 .with_beckmann(&beckmann)
                 .without_shadows(&no_shadow)
@@ -476,6 +518,10 @@ fn main() {
                 .with_height_fields(&heights)
                 .unwrap()
                 .with_encoded_bases(&encoded_bases)
+                .unwrap()
+                .with_two_scale_maps(&two_scales)
+                .unwrap()
+                .with_noise_bumps(&noise)
                 .unwrap()
                 .with_sheen_slopes(&slopes)
                 .unwrap()
@@ -487,6 +533,8 @@ fn main() {
                 .unwrap()
                 .with_fixed_gloss(&gloss_mix)
                 .unwrap()
+                .with_smooth_gloss(&smooth_gloss)
+                .with_textured_gloss(&tinted_gloss, &alpha_gloss)
                 .with_surface_inputs(&translucent, &overlay)
                 .unwrap()
                 .with_fabric(&layers, &levels)
@@ -511,6 +559,11 @@ fn main() {
                     configured
                         .with_limits(settings, &pane_names)
                         .unwrap()
+                        .with_transparent_bounces(
+                            spec["limits"]["transparent_bounces"]
+                                .as_u64()
+                                .map(|v| u32::try_from(v).expect("invalid transparent bounce limit")),
+                        )
                         .with_windows(&windows, camera_hdr.as_ref().and_then(|p| p.to_str()))
                         .unwrap()
                         .with_sky_cards(if windows.is_empty() { &[] } else { &visibility })

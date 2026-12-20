@@ -77,6 +77,7 @@ class Snapshot:
             "capture.py",
             "materials.py",
             "height_fields.py",
+            "surface_maps.py",
             "config.py",
             "run.py",
             "snapshot.py",

@@ -468,13 +468,22 @@ In round 23 both used 512 spp. Require all three checks.
 2. PSNR(A, N) >= PSNR(A, C) and PSNR(B, N) >= PSNR(B, C). No averaging
    or selecting the easier split. The reference repeat PSNR only qualifies
    the references. It never sets a timed quality target.
-3. For disjoint Neo halves X and Y, average (A-X)(B-Y) and (A-Y)(B-X).
-   Keep the sign. Estimate spatial variation using residual sums from
-   32 by 32 pixel blocks including partial edges. The provisional tolerance
-   for the square root of |mean| + 1.96 block standard errors is 0.5 display
-   code values. This is a conservative diagnostic under spatial dependence,
-   not a guarantee of statistical coverage. Nonlinear development and uneven
-   sample budgets can bias these estimates. Inspect local residuals as well.
+3. Read the saved Cycles prefixes U, V at C's sample budget (512 spp)
+   from the corresponding streams A, B. Use only mean((A-U)(B-V)).
+   Swapping U and V would introduce shared noise. Neither prefix is
+   the timed Cycles run. Take the larger of 0.5 display codes and the
+   square root of this mean (clamped to zero) as the scene's RMS limit.
+   Pass a second full Neo run with `--neo-repeat PATH_TO_JOB_JSON`
+   (same build, capture, settings and budget, disjoint seeds). Average
+   (A-N)(B-N2) and (A-N2)(B-N). Compare the square root of the nonnegative
+   part of the mean with the limit. Only N counts for timing and PSNR.
+   Keep the signed estimate and the diagnostic bound sqrt(|mean| + 1.96 SE)
+   from 32 by 32 pixel blocks including partial edges. These blocks also
+   contain spatial variation in the errors. No IID coverage is assumed.
+   Without a full repeat, the round 23 split-film screen uses that bound
+   on the two disjoint halves of N. Check a borderline result with a full
+   repeat since nonlinear development can change the mean of a half film.
+   Keep split-film trends separate from full-repeat estimates.
 
 Keep both raw films, manifests and Blender verification images together.
 The Cycles timed seeds must be disjoint from both reference streams.
@@ -572,7 +581,7 @@ in old traces is converted to inverse steradians for comparison. The
 legacy light value remains integrated. The new light value is radiance.
 The light fields describe the last visible explicit draw in that step.
 
-### Supported graph subsets, updated in round 22
+### Supported graph subsets, updated in round 24
 
 - Per-light Cycles bounce limits apply after real scattering events.
   A diffuse-ray transparency switch preserves the previous scattering
@@ -639,8 +648,32 @@ The light fields describe the last visible explicit draw in that step.
   use its PDF. Constant mixed gloss and anisotropy still have limitations.
 - A static pair of compatible Principled dielectrics may combine a textured
   base with a Fresnel-driven second layer and either sheen or clearcoat.
-  The supported shared BOX mapping selects the dominant object-space face
-  of each triangle. It omits projection blends at seams.
+  Recognized BOX images now sample all contributing faces at the actual
+  hit. The object-space normal determines the blend. Instances reuse
+  image tiles and keep their own transforms. A normal map still uses
+  triangle tangents, so mirrored seams and per-corner tangents can differ.
+- A single-material mesh can use the scalar geometric part of BOTH
+  displacement with a static grayscale BOX input. Move each evaluated
+  vertex once along its original normal before expanding corners. This
+  keeps the same tessellation and smooth normals. Residual shader bump
+  on that displacement and adaptive subdivision are still missing.
+- In supported static UV graphs, store height and roughness as data.
+  Interpolate two repeated neutral images at their respective scales
+  before combining them and applying color and roughness transfer tables.
+  A separately supported cutout uses associated alpha for filtering.
+  Only fold a vertex color when all uses prove that it is constant.
+- Regenerate snapshots to capture the source transparent bounce limit.
+  A surface hidden from the current ray can be skipped without consuming
+  a shader transparency event. Old scenes keep their previous defaults.
+- On a small planar mesh with an object gradient and procedural bump,
+  the two broad faces after Solidify can have different noise values.
+  For suitable static graphs, keep the original texture space and each
+  evaluated layer's actual local Z. Bake unlit color, scalar height and
+  roughness separately per layer, retaining signed height differences.
+  Verify the original XY positions in every evaluated layer before
+  splitting a range. The edge faces keep the original material. Curved
+  sheets, general deformations and time-dependent fields are outside
+  this mapping.
 - Facing ramps use 257 linear samples in the incoming cosine. A recognized
   glass group with achromatic shadow tint includes its diffuse/shadow
   bypass and curve-driven GGX reflection. Capture collapses a complete
@@ -655,3 +688,21 @@ The light fields describe the last visible explicit draw in that step.
   control points. The acceleration structure, intersection radius, center
   and tangent use the same basis. Set NB_PRODUCTION_SPLINE=0 for the linear
   control. The general prepared API still defaults to linear strands.
+
+### Known multi-panel regression
+
+The four R5 ports apply in order. The Metal dispatch compatibility changes
+in the fourth commit are required for this branch. Run the final revision
+through the physics audit with the native probe. Check the 45 common,
+six needle, nine mean and nine spatial results separately. The optional
+16,384-sample portal diagnostic leaves the original 512-sample entries
+intact. Run `physics_many` to check the selection probabilities, rectangle
+density and complementary MIS weights. Test the terminal fog emitter with
+independent processes so transport flags cannot leak between presets.
+
+For f02, use the audit branch's `panel_replay.py` with the signed-off
+draw hash, the original inputs and three seeds. Check both product and
+unclamped results, including the per-seed excess NRMSE ceiling of 0.005.
+Score new local Cycles captures separately with the same frozen job plan.
+Report this as a known regression only. An independent holdout and the
+production quality gates are still needed for a speed claim.

@@ -334,6 +334,13 @@ def stage(out, index, inputs, limit=None):
 def finish(out, table):
     from PIL import Image
 
+    for i in {idx for rec in table.values() for idx in rec.get("native_tiles", [])}:
+        path = out / f"native{i}.npy"
+        Image.fromarray(np.load(path, allow_pickle=False)).save(
+            out / f"map{i}.png", compress_level=1
+        )
+        path.unlink()
+
     for base, mask in {
         (m["base_tile"], m["multiplier_tile"])
         for m in table.values()
