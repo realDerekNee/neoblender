@@ -1,0 +1,5 @@
+scene,setting,screen_x,test_seeds,passed,mismatches,median_ms,matched_x,psnr,ssim,edge,subject,receiver,worst_width
+whisky,studio.t.l.j.z.c.cross.thin.cond.a6.h.chain-r9d-320-12,8.077104,101 353 587,3,,4162.424,8.052575,0.7876,0.0024899,0.59291,1.27342,0.11334,
+perfume_glass,studio.t.p.l.j.y.c.a2.cross.cond.thin.h.packet-r9d-768-8,7.382496,101 353 587,3,,2388.428,7.740808,0.13615,0.0010351,0.14935,0.27359,0.28892,
+ring,studio.t.l.j.x.c.thin.a2.plane.cross.packet.chain.h-r9d-1408-9,7.268962,101 353 587,1,101 psnr subject | 353 psnr subject,2838.684,,-0.03451,1.3e-05,0.0578,-0.01728,0.2101,
+water,cascade.d.n1440.s6.k131072.l.j.cic-r9d-640-6,10.314144,101 353 587,1,101 width | 587 subject,5098.228,,0.34136,0.0008904,0.20695,-0.01611,0.28534,1.018654

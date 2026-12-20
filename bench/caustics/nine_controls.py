@@ -87,4 +87,4 @@ def panel(version,rows):
 
 
 if __name__=="__main__":
-    report(sys.argv[1],int(sys.argv[2]),tuple(sys.argv[3:]) or ("default","core"))
+    report(sys.argv[1],int(sys.argv[2]),tuple(sys.argv[3:]) or ("default",))

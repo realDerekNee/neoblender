@@ -27,6 +27,8 @@ cases = {
 
 
 def measure(name,build,mode,repeat):
+    if (name,build,mode)==("phone","r8scene","core"):
+        raise ValueError("Retired R8 explicit-core phone control, see GLASS-HANG.md")
     src,spp = cases[name]
     exe = run.work/build/"nine_defaults"
     assert exe.is_file() and src.exists() and mode in ("default","core")
@@ -60,7 +62,7 @@ def measure(name,build,mode,repeat):
     print("first/warm",round(row["ms"][0],2),round(np.mean(row["ms"][1:]),2),flush=True)
 
 
-def batch(build,repeats,held=False,modes=("default","core")):
+def batch(build,repeats,held=False,modes=("default",)):
     assert build.startswith("r9") and build.isalnum()
     print("worker",os.getpid(),time.strftime("%FT%T"),flush=True)
     clean = {k:v for k,v in os.environ.items() if not k.startswith(("NB_","HB_","BENCH_"))}
@@ -69,6 +71,9 @@ def batch(build,repeats,held=False,modes=("default","core")):
         for rep in range(repeats):
             for i,name in enumerate(cases):
                 for mode in modes:
+                    if (name,mode)==("phone","core"):
+                        print("retired explicit-core phone pair",flush=True)
+                        continue
                     j=("default","core").index(mode)
                     seq=["r8scene",build]
                     if (rep+i+j)%2: seq.reverse()
@@ -87,7 +92,7 @@ def batch(build,repeats,held=False,modes=("default","core")):
     print("done",time.strftime("%FT%T"),flush=True)
 
 
-def check(build,repeats,modes=("default","core")):
+def check(build,repeats,modes=("default",)):
     rows=[]
     for name in cases:
         for mode in modes:

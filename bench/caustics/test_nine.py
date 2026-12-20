@@ -12,6 +12,12 @@ class TestNine(unittest.TestCase):
         self.meta=dict(first_ms=1800.,gpu_walk_ms=1200.,ns_per_sample=10.,mean_spp=100.,
                        sha256="program",overlap=0)
 
+    def test_retired_core_phone_cannot_be_requeued_as_another_repeat(self):
+        from nine_defaults import measure
+        for repeat in (0,1):
+            with self.assertRaisesRegex(ValueError,"Retired"):
+                measure("phone","r8scene","core",repeat)
+
     def test_selection_cannot_see_holdout_scores(self):
         from nine_confirm import select, seeds
         def row(name, ms, seed, miss=""):
