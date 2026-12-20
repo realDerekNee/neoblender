@@ -7,7 +7,6 @@ import time
 from pathlib import Path
 
 import bpy
-
 from film_planes import unpack
 from shared_film import reader
 from take_export import packets
