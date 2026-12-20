@@ -249,15 +249,16 @@ extrapolation from a single frame is a measured full-sequence speedup.
 Use the same exported .blend files as the calibration frames. The commands
 below take the shared GPU lock internally. Run from the worktree root.
 Each acquisition is limited to 550 seconds with a 25-second margin before
-starting another frame. The phone is split at 80-frame boundaries, or earlier
-when the margin is reached. Only a completely encoded chunk advances the
-resume cursor. Reuse a directory only with identical settings and inputs.
+starting another frame. With `--isolated`, each group contains at most ten
+frames. Discard any group with a detected concurrent renderer or encoder and
+retry from its first frame. Release the ticket if the other job is still active.
+Only a clean, completely encoded group advances the resume cursor. Reuse a directory only with identical settings and inputs.
 
 ```bash
 python3 -B "$B/test_cycles_movie.py"
-python3 -B "$B/cycles_movie.py" phone "$F/film.blend" "$O/cycles"
-python3 -B "$B/cycles_movie.py" fast "$D/fast.blend" "$O/cycles"
-python3 -B "$B/cycles_movie.py" detail "$D/detail.blend" "$O/cycles"
+python3 -B "$B/cycles_movie.py" phone "$F/film.blend" "$O/cycles" --isolated
+python3 -B "$B/cycles_movie.py" fast "$D/fast.blend" "$O/cycles" --isolated
+python3 -B "$B/cycles_movie.py" detail "$D/detail.blend" "$O/cycles" --isolated
 ```
 
 Keep the 96/7/88 spp presets fixed throughout each clip. The frame records
@@ -269,7 +270,12 @@ that joins chunks, Blender process startup and lock waits are excluded.
 Divide by the median NeoBlender movie time, including its own encode.
 Quality correspondence is based on a single frame per clip against each
 renderer's own high-spp image. Report the measured PSNR differences alongside
-the ratio, independently of the per-frame still acceptance tests.
+the times. Recompute the per-frame quality gates from the lossless sequence
+reports before publishing ratios. Leave both ratio columns blank for clips
+that fail a gate or have recorded overlap. The `nb_traced_spp` column is the
+sum of observation, low-resolution guide and local repair camera paths divided
+by output width, height and frame count. It excludes reused history, secondary
+bounces and the nominal sample setting.
 
 After collecting `runs.csv` (scene, run, seconds, chosen_median), the selected
 JSON/MP4 pairs and review images, run

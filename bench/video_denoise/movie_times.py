@@ -9,6 +9,7 @@ from statistics import median
 import subprocess
 
 from cycles_movie import PROFILES, load_records
+from verify import check
 
 
 def stream(path, count, fps):
@@ -66,6 +67,22 @@ def chosen_median(runs):
     return chosen[0]
 
 
+def traced_spp(details):
+    """Count new camera paths on the actual output grid, including low-res guides."""
+    counts = [details['temporal_' + stage + '_paths'] for stage in ('observation', 'guide', 'repair')]
+    shape = [details[k] for k in ('width', 'height', 'frames')]
+    if (any(type(n) is not int or n < 0 for n in counts) or counts[0] == 0 or
+            any(type(n) is not int or n <= 0 for n in shape)):
+        raise ValueError('missing or invalid path counters')
+    return sum(counts) / math.prod(shape)
+
+
+def ratios(quality_passed, overlap, seconds, render, encode):
+    if not quality_passed or overlap:
+        return None, None
+    return render / seconds, (render + encode) / seconds
+
+
 def compare(out, data, film, name, source, require_isolation=False):
     from quality import measure, read
 
@@ -93,11 +110,16 @@ def compare(out, data, film, name, source, require_isolation=False):
     nb_db, nb_edge, nb_ssim = measure(read(out / f'{name}-after.png'), read(ref))
     cy_db, cy_edge, cy_ssim = measure(read(source / f'{name}-mid.png'), read(cref))
     overlap = sorted({tuple(p) for r in rows for p in r['render_overlap'] + r['encode_overlap']})
+    # Recheck the current frame evidence, including the independent 512 spp
+    # sweep, rather than trusting a stale summary or a single calibration image.
+    passed = check(name, count, None, out)['passed']
+    trace_ratio, ratio = ratios(passed, overlap, neo, render, encode)
     return dict(scene=name, frames=count, fps=fps, calibration_frame=mid, cycles_spp=spp,
+                nb_traced_spp=traced_spp(details), quality_passed=passed,
                 nb_mid_db=nb_db, cycles_mid_db=cy_db, mid_delta_db=round(nb_db-cy_db, 4),
                 nb_edge_db=nb_edge, cycles_edge_db=cy_edge, nb_ssim_y=nb_ssim, cycles_ssim_y=cy_ssim,
                 nb_seconds=neo, cycles_render_png_seconds=render, cycles_encode_seconds=encode,
-                cycles_seconds=total, render_only_ratio=render/neo, full_ratio=total/neo,
+                cycles_seconds=total, render_only_ratio=trace_ratio, full_ratio=ratio,
                 chunks=sum(row['encode_seconds'] > 0 for row in rows), overlap=json.dumps(overlap))
 
 
@@ -118,10 +140,12 @@ def comparison_sheet(out, data):
         top = 172 + 360*j
         label(draw, 48, top+27, name, 30)
         label(draw, 48, top+80, f"{row['frames']} 帧    /    F{row['calibration_frame']:03}", 22, DIM)
-        label(draw, 48, top+167, f"{row['full_ratio']:.2f}×", 57, NEW)
-        label(draw, 48, top+238, 'Cycles 耗时 ÷ 本轮耗时', 21, DIM)
-        if row['overlap'] != '[]':
-            label(draw, 48, top+284, '本段有并发，仅供参考', 21, OLD)
+        if row['full_ratio'] is None:
+            reason = '画质未通过' if not row['quality_passed'] else '存在并发'
+            label(draw, 48, top+167, reason, 34, OLD)
+        else:
+            label(draw, 48, top+167, f"{row['full_ratio']:.2f}×", 57, NEW)
+        label(draw, 48, top+238, f"实追 {row['nb_traced_spp']:.2f} 条 / 像素", 22, DIM)
         sources = [(out / f'{scene}-after.png', 'NeoBlender', 'nb', NEW),
                    ((out / row['records']).parent / f'{scene}-mid.png',
                     f"Cycles {row['cycles_spp']} spp", 'cycles', OLD)]
@@ -134,7 +158,7 @@ def comparison_sheet(out, data):
             label(draw, left+747, top+308, f'{seconds:.2f} 秒     /     {db:.3f} dB', 24, TEXT, 'rm')
     message = '三次隔离计时取中位数。Cycles 按分段逐帧累加，包含写 PNG 和编码，不计排队、启动和拼接。'
     if any(row['overlap'] != '[]' for row in data):
-        message += '    有并发进程，倍数仅供参考。'
+        message += '    检测到并发的镜头不列倍数。'
     label(draw, 48, 1285, message, 22, DIM)
     board.save(out / 'movie-times.png')
 

@@ -9,8 +9,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 import bounded
-from cycles_movie import load_records, render_chunk
-from movie_times import check_chunks, chosen_median
+from cycles_movie import has_overlap, load_records, movie, render_chunk
+from movie_times import check_chunks, chosen_median, ratios, traced_spp
 
 
 class MovieTimer(unittest.TestCase):
@@ -82,6 +82,19 @@ class MovieTimer(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     load_records(path, 'fast')
 
+    def test_effective_spp_counts_fresh_paths_including_partial_frames(self):
+        details = dict(width=3, height=4, frames=2, requested_spp=256,
+                       temporal_observation_paths=60, temporal_guide_paths=4, temporal_repair_paths=14)
+        self.assertEqual(traced_spp(details), 3.25)
+        for invalid in (dict(frames=0), dict(temporal_repair_paths=-1), dict(temporal_guide_paths=None)):
+            with self.assertRaises(ValueError):
+                traced_spp(dict(details, **invalid))
+
+    def test_publish_ratios_only_with_isolation_and_parity(self):
+        self.assertEqual(ratios(True, [], 2., 5., 1.), (2.5, 3.))
+        self.assertEqual(ratios(False, [], 2., 5., 1.), (None, None))
+        self.assertEqual(ratios(True, [('1', 'ffmpeg')], 2., 5., 1.), (None, None))
+
     def test_timing_selection(self):
         runs = [dict(run=str(i), seconds=t, chosen_median=str(i == 1))
                 for i, t in enumerate((2., 3., 1.), 1)]
@@ -100,6 +113,22 @@ class MovieTimer(unittest.TestCase):
                        dict(encode_overlap=['test'])]:
             with self.assertRaises(ValueError):
                 check_chunks('phone', [first, dict(last, **change)], True)
+
+    def test_isolated_run_retries_same_frames_and_yields_to_active_renderer(self):
+        bad = [dict(frame=0, part='phone-000-000.mp4', render_overlap=[['7', 'ffmpeg']], encode_overlap=[])]
+        self.assertTrue(has_overlap(bad))
+        clean = [dict(bad[0], render_overlap=[])]
+        self.assertFalse(has_overlap(clean))
+        with TemporaryDirectory(dir='.') as d, patch('cycles_movie.lease') as lease, \
+                patch('cycles_movie.time.sleep'), patch('cycles_movie.renderers') as active, \
+                patch('cycles_movie.render_chunk', side_effect=[bad, clean, RuntimeError('end')]) as render:
+            lease.return_value.__enter__.return_value.left.return_value = 100
+            active.side_effect = [set(), {('7', 'ffmpeg')}, set(), set()]
+            with self.assertRaisesRegex(RuntimeError, 'end'):
+                movie('phone', Path('film.blend'), Path(d), isolated=True)
+            self.assertEqual(lease.call_count, 2)
+            self.assertEqual([call.args[3] for call in render.call_args_list], [0, 0, 1])
+            self.assertEqual(json.loads((Path(d) / 'phone.jsonl').read_text()), clean[0])
 
     def test_resume_after_partial_chunk_and_charge_encode_once(self):
         class FakeBatch:

@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import time
 
-from bounded import lease
+from bounded import lease, renderers
 
 # spp, inclusive frame count, fps, calibration frame
 PROFILES = {'phone': (96, 181, 30, 90), 'fast': (7, 25, 24, 12), 'detail': (88, 25, 24, 12)}
@@ -29,15 +29,20 @@ def load_records(path, name):
     return rows
 
 
-def render_chunk(batch, name, blend, start, output, temp):
+def render_chunk(batch, name, blend, start, output, temp, chunk_frames=80, isolated=False):
     spp, count, fps, mid = PROFILES[name]
-    frames = range(start, min(count, start + 80))
+    if not 1 <= chunk_frames <= 80:
+        raise ValueError('invalid chunk size')
+    frames = range(start, min(count, start + chunk_frames))
     logfile = output / f'{name}-{start:03}.log'
+    before = renderers() if isolated else set()
     with logfile.open('w') as log:
         code, overlap = batch.run(
             ['blender', '-b', blend, '--python-exit-code', '1', '-P', BLENDER_SCRIPT,
              '--', temp, ','.join(map(str, frames)), str(spp)],
             name + str(start), stdout=log, stderr=subprocess.STDOUT)
+    if isolated:
+        overlap.update(before | renderers())
     rows = [json.loads(line.partition('CYCLESJSON ')[2])
             for line in logfile.read_text(errors='replace').splitlines()
             if 'CYCLESJSON ' in line]
@@ -50,6 +55,8 @@ def render_chunk(batch, name, blend, start, output, temp):
     if start <= mid < start + len(rows):
         shutil.copyfile(images / f'{mid:03}.png', output / f'{name}-mid.png')
     part = f'{name}-{start:03}-{start + len(rows) - 1:03}.mp4'
+    # The encoder may finish before the first subprocess monitor tick.
+    before = renderers() if isolated else set()
     begin = time.monotonic()
     code, encoding_overlap = batch.run(
         ['ffmpeg', '-v', 'error', '-nostdin', '-y', '-framerate', str(fps),
@@ -57,6 +64,8 @@ def render_chunk(batch, name, blend, start, output, temp):
          '-c:v', 'libx264rgb', '-pix_fmt', 'rgb24', '-preset', 'ultrafast', '-crf', '0',
          '-movflags', '+faststart', output / part], part)
     elapsed = time.monotonic() - begin
+    if isolated:
+        encoding_overlap.update(before | renderers())
     if code:
         raise RuntimeError(f'encoder failed for {part}')
     for i, row in enumerate(rows):
@@ -66,24 +75,44 @@ def render_chunk(batch, name, blend, start, output, temp):
     return rows
 
 
-def movie(name, blend, output):
+def has_overlap(rows):
+    return any(r['render_overlap'] or r['encode_overlap'] for r in rows)
+
+
+def movie(name, blend, output, isolated=False):
     _, count, _, _ = PROFILES[name]
     output.mkdir(parents=True, exist_ok=True)
     target = Path('target')
     target.mkdir(exist_ok=True)
     record = output / (name + '.jsonl')
     rows = load_records(record, name)
+    if isolated and has_overlap(rows):
+        raise ValueError('use a clean output directory for isolated timings')
     master = output / f'{name}-rgb.mp4'
     if master.exists() and len(rows) != count:
         raise ValueError('master exists without its frame records')
     while not master.exists():
         with lease(output / 'lock.txt', 'cycles-' + name) as batch:
-            if len(rows) < count:
+            # Checkpoint small groups on a shared machine. An overlapping
+            # group never contributes to the timing or the joined movie.
+            while len(rows) < count and batch.left() > 42:
+                if isolated and renderers():
+                    batch.log('other renderer present, release before timing')
+                    break
                 with tempfile.TemporaryDirectory(prefix='.cycles-', dir=target) as temp:
-                    rows.extend(render_chunk(batch, name, blend, len(rows), output, Path(temp)))
+                    chunk = render_chunk(batch, name, blend, len(rows), output, Path(temp),
+                                         10 if isolated else 80, isolated)
+                if isolated and has_overlap(chunk):
+                    batch.log('discard overlapping chunk', chunk[0]['part'])
+                    # Retry the same range only if the other renderer has
+                    # already finished. Otherwise give up the ticket above.
+                    continue
+                rows.extend(chunk)
                 pending = record.with_suffix('.tmp')
                 pending.write_text(''.join(json.dumps(r) + '\n' for r in rows))
                 pending.replace(record)
+                if not isolated:
+                    break
             if len(rows) == count and batch.left() > 5:
                 parts = list(dict.fromkeys(r['part'] for r in rows))
                 listing = output / f'{name}-parts.txt'
@@ -109,5 +138,7 @@ if __name__ == '__main__':
     parser.add_argument('scene', choices=PROFILES)
     parser.add_argument('blend', type=Path)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--isolated', action='store_true',
+                        help='discard overlapping groups and yield the GPU while another renderer is present')
     args = parser.parse_args()
-    movie(args.scene, args.blend.resolve(strict=True), args.output)
+    movie(args.scene, args.blend.resolve(strict=True), args.output, args.isolated)
