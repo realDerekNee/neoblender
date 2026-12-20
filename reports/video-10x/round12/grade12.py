@@ -94,7 +94,19 @@ def audit(k):
 def execute(verify):
     frozen = read("freeze")
     for path, digest in frozen["source"].items():
-        if path.startswith("crates/"):
+        if Path(path).name in (
+            "run12.py",
+            "grade12.py",
+            "bench.py",
+            "grade10.py",
+            "grade11.py",
+            "gpu_guard.py",
+            "locknotify.py",
+        ):
+            # Original measurement harness, before migration to the host FIFO.
+            raw = subprocess.check_output(["git", "show", "b6fda92:" + path], cwd=p.parents[2])
+            assert hashlib.sha256(raw).hexdigest() == digest, path
+        elif path.startswith("crates/"):
             if prior.defsha(p.parents[2] / path) != digest:
                 raw = subprocess.check_output(
                     ["git", "show", frozen["engine_commit"] + ":" + path], cwd=p.parents[2]

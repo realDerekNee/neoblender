@@ -2,10 +2,7 @@
 
 import signal
 from contextlib import contextmanager
-from unittest.mock import patch
-from common12 import gpu_guard, master, r
-from event12 import event_master
-from fifo12 import helper, queued
+from common12 import master
 
 
 def deadline(signum, frame):
@@ -14,10 +11,7 @@ def deadline(signum, frame):
 
 @contextmanager
 def measure(name):
-    backend = event_master if (r / "link12.dylib").exists() else gpu_guard.master
-    if helper.exists():
-        backend = queued
-    with patch.object(gpu_guard, "master", backend), master(name) as (fd, meter):
+    with master(name) as (fd, meter):
         old = signal.signal(signal.SIGALRM, deadline)
         meter["deadline_s"] = 540
         signal.setitimer(signal.ITIMER_REAL, 540)

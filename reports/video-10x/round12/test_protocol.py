@@ -11,32 +11,40 @@ import run12 as trial
 
 
 class TrialChecks(unittest.TestCase):
-    def test_one_event_waiter_respects_an_existing_peer(self):
-        import threading
-        import event12
+    def test_fifo_ticket_per_measurement_and_release_on_failure(self):
+        import sys
+        import os
+        import types
 
-        if not (event12.r / "link12.dylib").exists():
-            self.skipTest("optional native wait helper not built")
+        events = []
+
+        @contextlib.contextmanager
+        def queue(label):
+            events.append(("start", label))
+            try:
+                yield
+            finally:
+                events.append(("end", label))
+
         with (
             tempfile.TemporaryDirectory(dir=trial.r) as work,
-            patch.object(event12.b, "lock_path", Path(work) / "dummy"),
+            patch.object(trial.b, "lock_path", Path(work) / "dummy"),
+            patch.dict(sys.modules, {"gpu_lock": types.SimpleNamespace(gpu_lock=queue)}),
+            contextlib.redirect_stdout(io.StringIO()),
         ):
-            path = event12.b.lock_path
-            path.write_text("another-owner")
-
-            def peer():
-                self.assertEqual(path.read_text(), "another-owner")
-                path.unlink()
-
-            release = threading.Timer(0.08, peer)
-            release.start()
-            try:
-                with event12.event_master("dummy") as (fd, meter):
-                    self.assertEqual(path.stat().st_ino, meter["inode"])
-                    self.assertTrue(meter["exclusive"])
-            finally:
-                release.join()
-            self.assertFalse(path.exists())
+            path = trial.b.lock_path
+            path.write_text(str(os.getpid()))
+            with self.assertRaises(ValueError):
+                with trial.b.exclusive("first"):
+                    raise ValueError()
+            with trial.b.exclusive("second") as (fd, entry):
+                self.assertEqual(path.stat().st_ino, entry["inode"])
+                self.assertTrue(entry["exclusive"])
+            # Our code may only read the file. The external helper is its owner.
+            self.assertEqual(path.read_text(), str(os.getpid()))
+            self.assertEqual(
+                events, [("start", "first"), ("end", "first"), ("start", "second"), ("end", "second")]
+            )
 
     def test_unannounced_single_dispatch_is_detected(self):
         self.assertFalse(trial.configuration(dict(finished=2, config=[[4, 5], [1, 5]]), 4))
