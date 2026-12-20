@@ -57,6 +57,10 @@ def cy(name, w, stage, arg="0"):
         ("water", 1920, "part0", 0),
         ("perfume_glass", 1280, "tier6144", 0),
     }
+    if stage in ("filmring03", "filmringr03", "filmringcpu") or stage.startswith(("filmringlo", "filmringquarter")):
+        raise ValueError("Retired ring draw, use the R7 draw manifest")
+    if stage.startswith("filmwhisky") and int(stage[len("filmwhisky"):]) >= 22:
+        raise ValueError("Retired whisky 256 / 768. Use the R7 draw manifest")
     if (name, w, stage, tile) in stop:
         raise ValueError(f"Retired Metal setting {name} {w} {stage} {tile}")
     suffix = ".tiles.log" if tile == 768 else f".tile{tile}.log" if tile else ".log"
@@ -215,6 +219,9 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
         "NB_DENOISER": "quality",
         "NB_ADAPTIVE": float(threshold) / 1000,
     }
+    if version == "r7scene":
+        from r7_scene import replay_settings
+        opts["NB_BENCH_CYCLES"] = replay_settings(name)
     if name == "water":
         opts["NB_CAUSTICS_SHARP"] = 1
     if not den and w == 640 and "_" not in grid:
@@ -254,6 +261,11 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
             elif f.startswith("dc"):
                 assert mode == "studio" and 64 <= int(f[2:]) < int(grid)
                 opts["NB_CAUSTICS_DIELECTRIC_CAP"] = int(f[2:])
+            elif f in ("avg2", "avg3", "avg4"):
+                parts = int(f[-1])
+                assert mode == "studio" and den and runs == "1" and "_" not in grid
+                assert 128 <= int(grid) <= 1536
+                opts["NB_CAUSTICS_PARTS"] = parts
             elif f == "thin":
                 assert mode == "studio" and "c" in flags
                 opts["NB_CAUSTICS_SPECIALIZE"] = 1
@@ -303,6 +315,10 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
     )
     rec = [json.loads(line) for line in lines]
     diag = run.trial_diagnostics(log)
+    if "NB_BENCH_CYCLES" in opts:
+        seen = [json.loads(line.split("bench-cycles: ",1)[1]) for line in diag.splitlines() if "bench-cycles: " in line]
+        if seen != [json.loads(opts["NB_BENCH_CYCLES"])]:
+            raise RuntimeError(f"mismatched scene transport {log}")
     if mode in ("studio", "cascade", "single"):
         marker = "caustic-eye: " + ("studio" if mode == "studio" else "fused")
         if diag.count(marker) < len(spp) * int(runs):
@@ -346,6 +362,12 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
     if any(k in diag for k in ("Metal retry", "InnocentVictim", "GPU Hang", "DISCARD")):
         raise RuntimeError(log)
     assert [v["spp"] for v in rec] == spp
+    if "NB_CAUSTICS_PARTS" in opts:
+        parts = opts["NB_CAUSTICS_PARTS"]
+        actual = [int(s.split("seed=")[1]) for s in diag.splitlines() if s.startswith("caustic-part: ")]
+        assert actual == [int(seed)+1009*k for k in range(parts)]
+        assert diag.count("caustic-eye: studio") == diag.count("nb: eye samples ") == parts
+        rec[0].update(samples_per_part=spp[0], part_seeds=actual, spp=parts*spp[0])
     for r in rec:
         assert (r["scene"], r["device"], r["w"], r["h"]) == (name, "metal", w, w * 9 // 16)
         assert Image.open(r["png"]).size == (w, w * 9 // 16)

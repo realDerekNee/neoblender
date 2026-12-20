@@ -29,26 +29,55 @@ class TestR7(unittest.TestCase):
         for k in plans:
             rows = plan(k)
             self.assertGreaterEqual(len(rows),4)
-            self.assertEqual(len(rows)%2,0)
-            self.assertEqual(sum(r[1] for r in rows[::2]),sum(r[1] for r in rows[1::2]))
+            caps = [0,0]
+            for _,spp,_,_ in rows:
+                caps[int(caps[0]>caps[1])] += spp
+            self.assertEqual(caps[0],caps[1])
+            self.assertNotIn("filmring03",[row[0] for row in rows])
+            self.assertNotIn("filmringr03",[row[0] for row in rows])
+            self.assertNotIn("filmringlo0",[row[0] for row in rows])
             stem = k.rstrip("0123456789")
             if k != stem:
                 self.assertEqual(rows[:len(plan(stem))],plan(stem))
                 self.assertEqual(len(set(r[2] for r in rows)),len(rows))
                 continue
-            total = 4608 if k in ("fixed","ring") else 3072 if k=="band" else 8192
+            total = 4608 if k in ("paired","ring") else 3072 if k=="band" else 8192
             self.assertEqual(sum(r[1] for r in rows),total)
             for _, n, seed, denoise in rows:
                 self.assertLessEqual(n,2048)
                 self.assertNotIn(seed,seen)
-                self.assertEqual(denoise,k in ("ring","band"))
+                self.assertEqual(denoise,k in ("ring","band","paired"))
                 seen.add(seed)
+
+    def test_whisky_retains_completed_draws_then_uses_fresh_balanced_pairs(self):
+        from glass import cy
+        from glass_seven import tile_for
+        completed = [(f"filmwhisky{i:02}",256,300007+i*1009,False) for i in range(22)]
+        for key in ("whisky","whisky48","whisky64","whisky80"):
+            rows = plan(key)
+            self.assertEqual(rows[:22],completed)
+            self.assertTrue(all(p[1] in (128,384) and tile_for(p[0])==512 for p in rows[22:]))
+            self.assertEqual(sum(r[1] for r in rows),plans[key][3]*256)
+        with TemporaryDirectory() as tmp, patch("glass.base",Path(tmp)), patch("run.guarded") as render:
+            self.assertRaises(ValueError,cy,"whisky",1920,"filmwhisky22","256_322205_0x768")
+            render.assert_not_called()
+
+    def test_partial_and_paired_are_disjoint(self):
+        from glass import cy
+        from glass_seven import split
+        self.assertEqual([p[1] for p in plan("paired")], [1536,1536,768,768])
+        self.assertEqual(plan("ring")[-1][0],"filmringcpu")
+        with TemporaryDirectory() as tmp, patch("glass.base",Path(tmp)), patch("run.guarded") as render:
+            for stage in ["filmring03","filmringr03","filmringlo1","filmringquarter0","filmringquarter3","filmringcpu"]:
+                self.assertRaises(ValueError,cy,"ring",1920,stage)
+            self.assertRaisesRegex(RuntimeError,"Disabled",split,"ring",None)
+            render.assert_not_called()
 
     def test_first_qualified_mean(self):
         d = {"small":{"passed":True},"whisky":{"passed":False}}
         self.assertIsNone(checked_reference(d,"whisky"))
-        d.update(whisky16={"passed":True},whisky12={"passed":True})
-        self.assertEqual(checked_reference(d,"whisky"),"whisky12")
+        d.update(whisky64={"passed":True},whisky48={"passed":True})
+        self.assertEqual(checked_reference(d,"whisky"),"whisky48")
 
     def test_no_admission_without_receipts_or_over_40db(self):
         with TemporaryDirectory() as tmp:

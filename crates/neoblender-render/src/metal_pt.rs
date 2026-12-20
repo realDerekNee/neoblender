@@ -4647,7 +4647,16 @@ fn render_attempt(
     );
     // Keep the product scheduler and the fused eye kernel on the same
     // eligibility path, including unsupported materials and cameras.
+    // The specialized programs precompute unblurred material curves and
+    // the photon map has no representation for per-event clamping. Keep
+    // authored caustic exclusions and filters on the general wavefront.
+    let authored = params.transport.directional != 0;
+    let sharp_transport = !authored || (params.transport.caustics == 3
+        && params.transport.inv_blur == 0.
+        && params.transport.direct == 0.
+        && params.transport.indirect == 0.);
     let studio_scene = core
+        && sharp_transport
         && use_wf
         && has_transmission
         && !has_volume
@@ -5074,6 +5083,7 @@ fn render_attempt(
     };
     if use_wf {
         let transport_eligible = core
+            && sharp_transport
             && use_wf
             && !train
             && params.guide_mode & 0x20 == 0
@@ -5093,6 +5103,7 @@ fn render_attempt(
         // Mirror-only specialization of the fused walk. It has its own
         // PSO and never shares a photon table or a guide with the glass paths.
         let plane = if core
+            && sharp_transport
             && ctx.sharp_caustics
             && ctx.delta_glass
             && !has_transmission
@@ -5115,12 +5126,13 @@ fn render_attempt(
         let studio = mirror || (transport_eligible && studio_scene);
         let directions = !mirror && studio && neoblender_ir::envvar::var("CAUSTICS_DIRECTIONS").as_deref() == Ok("1");
         let curves = if studio
+            && params.transport.inv_blur == 0.
             && !mirror
             && mats.len() <= 4096
             && neoblender_ir::envvar::var("CAUSTICS_CURVES").as_deref() == Ok("1")
         {
             eprintln!("caustic-curves: {} materials", mats.len());
-            Some(buf_with(dev, &caustics::studio_curves(&mats)).ok_or("studio curves")?)
+            Some(buf_with(dev, &caustics::studio_curves(&mats, authored)).ok_or("studio curves")?)
         } else {
             None
         };
@@ -5193,7 +5205,7 @@ fn render_attempt(
             // code only. A different class must never reuse a cached PSO.
             let class = if curves.is_some()
                 && crate::pathtracer::reciprocal_bsdf()
-                && !crate::pathtracer::filter_glossy()
+                && params.transport.inv_blur == 0.
                 && neoblender_ir::envvar::var("CAUSTICS_SPECIALIZE").as_deref() == Ok("1")
             {
                 caustics::studio_class(&mats).min(if ctx.delta_glass { 3 } else { 2 })
@@ -5203,7 +5215,9 @@ fn render_attempt(
             if class != 0 {
                 eprintln!("caustic-specialized: class={class}");
             }
-            static STUDIO: [OnceLock<Result<Pso, String>>; 11] = [const { OnceLock::new() }; 11];
+            // No volumes in studio. Its volume function constant selects
+            // R7's directional model, so the cache must also distinguish it.
+            static STUDIO: [OnceLock<Result<Pso, String>>; 22] = [const { OnceLock::new() }; 22];
             if !mirror && neoblender_ir::envvar::var("CAUSTICS_STRATIFY").as_deref() == Ok("1") {
                 params.guide_mode |= 0x20;
                 if neoblender_ir::envvar::var("CAUSTICS_PAIR").as_deref() == Ok("1") {
@@ -5218,7 +5232,7 @@ fn render_attempt(
                 params.aperture
             );
             Some(
-                STUDIO[if mirror {
+                STUDIO[11 * usize::from(authored) + if mirror {
                     10
                 } else {
                     usize::from(directions) + 2 * (usize::from(curves.is_some()) + class)
@@ -5227,7 +5241,7 @@ fn render_attempt(
                     g.make_spec_pso_features(
                         "studio_eye",
                         class == 3,
-                        false,
+                        authored,
                         !mirror,
                         curves.is_some(),
                         class >= 1,

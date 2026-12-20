@@ -16,23 +16,56 @@ plans = {
     "stone": ("ring", 640, 2048, 4, False, 600011),
     "cup": ("water", 640, 2048, 4, False, 700013),
     "band": ("ring", 640, 768, 4, True, 800017),
-    "whisky": ("whisky", 1920, 1024, 8, False, 300007),
+    "whisky": ("whisky", 1920, 256, 32, False, 300007),
     "ring": ("ring", 1920, 1152, 4, True, 400009),
-    "fixed": ("ring", 1920, 1152, 4, False, 500009),
+    # Two fresh GPU-only sides. Each gets 1536+768, disjoint
+    # from the quality-only ring control and all retired jobs.
+    "paired": ("ring", 1920, 1152, 4, True, 5100017),
 }
 # If the first disjoint halves are too noisy, extend the very same
 # sequence by full groups. No adaptive choice of which draws to drop.
-for base, extra in {"small": (8,12,16), "whisky": (12,16,20,24,32)}.items():
+for base, extra in {"small": (8,12,16), "whisky": (48,64,80,96,128)}.items():
     name, width, n, _, adaptive, first = plans[base]
     for total in extra:
         plans[base+str(total)] = name, width, n, total, adaptive, first
 seeds = (101, 211, 353, 467, 587, 709, 827, 953, 1061, 1181, 1297, 1423)
 
 
+# Each entry replaces a retired draw with one or more independent
+# smaller draws. Keep exactly the same budget on that side of the split.
+replacements = {
+    "filmring03": [("filmringcpu", 4400021, 768)],
+}
+
+
+def tile_for(stage):
+    if stage.startswith("filmpeat"):
+        return 512
+    return next((tile for group in replacements.values() for name, _, tile in group if name==stage),768)
+
+
 def plan(key):
     name, w, n, count, adaptive, first = plans[key]
     stem = key.rstrip("0123456789")
-    return [(f"film{stem}{j:02}", n, first + 1009*j, adaptive) for j in range(count)]
+    draws = []
+    # Retain the completed 22 x 256 receipts. Stop the whole failed
+    # size/tile combination, including its unsubmitted suffix. Add
+    # independent equal pairs; each checkpoint is an exact prefix.
+    for j in range(22 if stem=="whisky" else count):
+        stage, seed = f"film{stem}{j:02}", first+1009*j
+        if key == "paired":
+            draws.append((stage,1536 if j < 2 else 768,seed,adaptive))
+        elif stage in replacements:
+            group = replacements[stage]
+            assert n % len(group) == 0
+            draws.extend((name,n//len(group),s,adaptive) for name,s,_ in group)
+        else:
+            draws.append((stage,n,seed,adaptive))
+    if stem=="whisky":
+        extra = [384]*6 + [128]*2 + ([384]*10 + [128]*2)*((count-32)//16)
+        draws.extend((f"filmpeat{k:02}",cap,6200003+1009*k,False) for k,cap in enumerate(extra))
+        assert sum(row[1] for row in draws) == n*count
+    return draws
 
 
 def check_split(folder, key):
@@ -44,26 +77,43 @@ def check_split(folder, key):
     join = "join" + key
     meta = json.loads((folder / (join + ".json")).read_text())
     assert count % 2 == 0 and meta["spp"] == n * count and meta["stage"] == join
-    assert len(set(meta["seeds"])) == len(meta["seeds"]) == count
+    draws = plan(key)
+    assert len(set(meta["seeds"])) == len(meta["seeds"]) == len(draws)
+    sides = [0,0]
+    for _,spp,_,_ in draws:
+        sides[int(sides[0]>sides[1])] += spp
+    assert sides[0] == sides[1] == n*count//2
+    assert meta.get("side_caps",sides)==sides
     assert meta["sources"] == [p[0] for p in plan(key)]
-    total = 0
+    total, cpu_ms, cpu_groups = 0, 0, 0
     for j, (stage, spp, seed, denoise) in enumerate(plan(key)):
         m = json.loads((folder / (stage + ".json")).read_text())
-        check_settings(m, name, width)
+        if stage == "filmringcpu":
+            assert key == "ring" and m["device"] == "cpu" and not m["gpus"]
+            assert m["cpu_only"] and m["threads"] == 6 and not m["timing_eligible"]
+            assert (m["scene"], m["w"], m["h"]) == ("ring", 1920, 1080)
+            assert all(m[k] == meta[k] for k in ("clamp", "glossy", "glossy_bounces",
+                       "max_bounces", "diffuse_bounces", "transmission_bounces"))
+            cpu_ms += m["ms"]
+            cpu_groups += 1
+        else:
+            check_settings(m, name, width)
         assert all(m[k] == meta[k] for k in ("version","scene","w","h","look","exposure","threshold","denoise"))
-        assert (m["stage"], m["auto_tile"], m["seed"]) == (stage, 768, seed)
+        assert (m["stage"], m["auto_tile"], m["seed"]) == (stage, tile_for(stage), seed)
         assert (m["offset"], m["spp"], m["count"], m["denoise"]) == (0, spp, spp, denoise)
         assert m["ms"] > 0 and not m["persistent_warmup"] and meta["seeds"][j] == seed
         assert abs(m["threshold"] - .010 * adaptive) < 1.e-6
         total += m["ms"]
+    assert cpu_groups == int(key == "ring")
     assert abs(meta["sum_render_ms"] - total) < .001
     paths = [folder / (join + suffix + ".png") for suffix in ("A", "B", "")]
     a,b,full = map(load, paths)
     assert a.shape == b.shape == full.shape == (width*9//16, width, 3)
     assert not np.array_equal(a,b) and np.isfinite(full).all()
     psnr = db((a-b)**2)
-    return dict(scene=name,w=width,key=key,parts=count,cap_each=n,adaptive=int(adaptive),
+    return dict(scene=name,w=width,key=key,parts=len(draws),cap_each=" ".join(str(r[1]) for r in draws),adaptive=int(adaptive),
                 samples_or_cap=n*count,ab_db=psnr,passed=int(psnr > 40),sum_render_ms=round(total,3),
+                gpu_ms=round(total-cpu_ms,3), cpu_ms=round(cpu_ms,3), cpu_groups=cpu_groups,
                 seeds=" ".join(map(str,meta["seeds"])),sha_a=sha(paths[0]),sha_b=sha(paths[1]),sha_out=sha(paths[2]))
 
 
@@ -84,17 +134,24 @@ def checked_reference(splits, base):
     return min(candidates,key=lambda k:plans[k][3],default=None)
 
 
-def split(key, measured):
+def split(key, measured, initial=None):
     name, w, _, _, adaptive, _ = plans[key]
     folder = glass.base / str(w) / name / "cycles"
+    if key == "ring":
+        if not (folder / "joinring.json").exists():
+            raise RuntimeError("Disabled after device errors. Use ring_cpu.py for quality only")
+        return check_split(folder, key)
     films = plan(key)
     run.guarded = measured if adaptive else guarded_entry(untimed)
-    for stage, n, seed, denoise in films:
-        glass.cy(name, w, stage, f"{n}_{seed}_{int(denoise)}x768")
+    for stage, n, seed, denoise in films[:initial]:
+        glass.cy(name, w, stage, f"{n}_{seed}_{int(denoise)}x{tile_for(stage)}")
+    if initial is not None:
+        return
     run.guarded = guarded_entry(untimed)
     glass.cy(name, w, "join"+key, ",".join(q[0] for q in films))
     result = check_split(folder, key)
     print(key, "A/B", result["ab_db"], "passed", result["passed"], flush=True)
+    return result
 
 
 def disabled(log):
@@ -125,7 +182,22 @@ def main(specs):
             for spec in specs:
                 print("begin", time.strftime("%FT%T"), spec, flush=True)
                 try:
-                    if spec.startswith("split:"):
+                    if spec == "audit7":
+                        import physics_r6
+                        physics_r6.use_r7()
+                        physics_r6.render(worker)
+                    elif spec.startswith("first:"):
+                        _, key, n = spec.split(":")
+                        assert not plans[key][4] and 0 < int(n) <= len(plan(key))
+                        split(key, guarded_entry(measured), int(n))
+                    elif spec.startswith("extend:"):
+                        keys = spec.split(":")[1:]
+                        assert len({k.rstrip("0123456789") for k in keys})==1
+                        for key in keys:
+                            result = split(key, guarded_entry(measured))
+                            if result["passed"]:
+                                break
+                    elif spec.startswith("split:"):
                         split(spec.split(":")[1], guarded_entry(measured))
                     else:
                         run.guarded = guarded_entry(untimed if spec.startswith("full:") else measured)

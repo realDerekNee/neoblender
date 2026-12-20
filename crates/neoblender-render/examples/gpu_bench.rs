@@ -39,6 +39,14 @@ fn main() {
     let src = std::fs::read_to_string(path).unwrap();
     let mut session = neoblender_dsl::SceneSession::new();
     session.eval_script(&src, true).unwrap();
+    // The benchmark DSL carries geometry. Attach the original .blend
+    // integrator settings separately, including explicit zero limits.
+    if let Ok(raw) = std::env::var("NB_BENCH_CYCLES") {
+        let cycles: neoblender_ir::CyclesSettings = serde_json::from_str(&raw)
+            .expect("expected Cycles settings JSON");
+        session.scene.cycles = Some(cycles);
+        eprintln!("bench-cycles: {}", serde_json::to_string(&cycles).unwrap());
+    }
     let eval_ms = t_eval.elapsed().as_secs_f64() * 1e3;
     let scene = &session.scene;
     neoblender_render::prepare_persistent();

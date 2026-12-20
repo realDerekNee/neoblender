@@ -124,7 +124,7 @@ pub(super) fn interior_ball(tris: &[PackedTri], mats: &[MatG], lights: &[LightG]
 /// strip stores the reciprocal table itself at fixed material parameters,
 /// including both directions of the glass interface.
 const KNOTS: usize = 16;
-pub(super) fn studio_curves(mats: &[MatG]) -> Vec<[f32; 4]> {
+pub(super) fn studio_curves(mats: &[MatG], directional: bool) -> Vec<[f32; 4]> {
     use crate::microfacet::{fresnel_dielectric_fss, tables};
     let t = tables();
     let mut rows = Vec::with_capacity((2 * KNOTS + 2) * mats.len());
@@ -155,7 +155,7 @@ pub(super) fn studio_curves(mats: &[MatG]) -> Vec<[f32; 4]> {
                 let base = m.base[k].clamp(0., 1.);
                 let color = if glass {
                     let tint = base.sqrt();
-                    tint + (1. - tint) * f
+                    if directional { tint } else { tint + (1. - tint) * f }
                 } else if side == 0 {
                     base + (1. - base) / 21.
                 } else {
@@ -649,7 +649,7 @@ mod tests {
         b.p1[2] = 0.;
         assert_eq!(studio_class(&[b]), 0);
         assert_eq!(studio_class(&[a, b]), 2);
-        let table = studio_curves(&[a]);
+        let table = studio_curves(&[a], false);
         assert!(table[KNOTS..KNOTS + 2].iter().all(|k| k[..3] == [0.; 3]));
         assert!(table[KNOTS + 2..].iter().all(|k| *k == [0.; 4]));
         b.p1[2] = 1.;
@@ -673,7 +673,7 @@ mod tests {
                     let mut m = fixture().2[0];
                     m.base = [0.91, 0.18, 0.02, rough];
                     m.p1 = [0., ior, if glass { 1. } else { 0. }, 0.];
-                    let rows = studio_curves(&[m]);
+                    let rows = studio_curves(&[m], false);
                     assert_eq!(rows.len(), 2 * KNOTS + 2);
                     let a = rough * rough;
                     for i in 0..=512 {
@@ -710,6 +710,37 @@ mod tests {
     }
 
     #[test]
+    fn r7_authored_glass_matches_cycles_on_both_sides() {
+        let mut peak = 0f32;
+        for rough in [0., 0.007, 0.012, 0.018, 0.115, 0.13, 0.78, 0.94] {
+            for ior in [1.17, 1.333, 1.51, 2.417] {
+                let mut m = fixture().2[0];
+                m.p1 = [0., ior, 1., 0.];
+                m.base = [0.91, 0.18, 0.02, rough];
+                let tint = std::array::from_fn(|k| m.base[k].sqrt());
+                let rows = studio_curves(&[m], true);
+                for (side, eta) in [ior, 1. / ior].into_iter().enumerate() {
+                    for j in 0..=512 {
+                        let mu = j as f32 / 512.;
+                        let x = mu.sqrt() * (KNOTS - 1) as f32;
+                        let a = x as usize;
+                        let b = (a + 1).min(KNOTS - 1);
+                        let e = rows[a][side] + (x - a as f32) * (rows[b][side] - rows[a][side]);
+                        let oracle = crate::microfacet::cycles_glass_multiplier(rough * rough, mu, eta, tint);
+                        for (k, target) in oracle.into_iter().enumerate() {
+                            let gain = 1. + rows[KNOTS + side][k] * ((1. - e) / e);
+                            assert!(gain.is_finite() && target.is_finite());
+                            peak = peak.max((gain - target).abs() / target.max(1.));
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!("R7 Cycles glass interpolation max relative error {peak:e}");
+        assert!(peak < 2e-5);
+    }
+
+    #[test]
     fn reciprocal_strips_match_the_full_tables_for_both_directions() {
         let mut peak = 0f32;
         for rough in [0.007, 0.018, 0.115, 0.31, 0.7, 1.] {
@@ -720,7 +751,7 @@ mod tests {
                 m.p1 = [0., ior, 1., 0.];
                 let mut metal = m;
                 metal.p1 = [1., ior, 0., 0.];
-                let rows = studio_curves(&[m, metal]);
+                let rows = studio_curves(&[m, metal], false);
                 let a = rough * rough;
                 for i in 0..=512 {
                     let mu = i as f32 / 512.;
