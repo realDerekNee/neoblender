@@ -4,7 +4,7 @@ Every batch still renders its own 2-sample baseline and outputs its real EXR.
 """
 
 from pathlib import Path
-import sys, runpy, time, json, shutil
+import sys, runpy, time, json, shutil, os
 import bpy
 
 src, dst, w, n, i, total = sys.argv[sys.argv.index("--") + 1 :]
@@ -13,7 +13,8 @@ i, total = int(i), int(total)
 original = sys.argv[:]
 for j in range(i, min(total, i + 4)):
     # On a shared disk do not start another full-float frame near capacity.
-    if shutil.disk_usage(dst).free < 12 * (1 << 30):
+    reserve = max(8, int(os.getenv("NB_VOLUME_RESERVE_GIB", "12")))
+    if shutil.disk_usage(dst).free < reserve * (1 << 30):
         if j > i:
             break
         raise RuntimeError("Shared disk low, resume from the last completed seed")

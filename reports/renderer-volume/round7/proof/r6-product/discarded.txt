@@ -1,0 +1,11 @@
+clear / flock + PID 19854 2026-12-19T22:28:11
+DISCARD child timeout  0.04 ms
+hb: metal init        0.00 ms
+nb: reused Metal AS, updated shading
+nb: Metal core=true source_query=true refittable=true lights=9 selection=0
+hb: upload            0.24 ms
+hb: metal wf    shade_tg 1024 tris 16768 (transparent 824, trans true, vol true, steps 22, batch 1, adapt 0.050, cache_hit true)
+hb: adaptive after  144 spp:  42.0% of pixels still active
+nb: active 871700/2073600 after 144
+hb: adaptive after  640 spp:  42.0% of pixels still active
+nb: active 870805/2073600 after 640

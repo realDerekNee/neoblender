@@ -808,10 +808,7 @@ fn rect_sample(
 fn physics_rect_tiny_emitter_area_pdf() {
     // Even on axis the spherical excess can be below a float ulp.
     // Also exercise an oblique strip where the area Jacobian varies.
-    for (size, origin) in [
-        ([0.001, 0.001], [0., 0., 0.]),
-        ([1.2, 0.001], [1., 0.5, 0.]),
-    ] {
+    for (size, origin) in [([0.001, 0.001], [0., 0., 0.]), ([1.2, 0.001], [1., 0.5, 0.])] {
         let mut scene = Scene::new();
         scene.environment.preset = neoblender_ir::EnvPreset::Solid;
         scene.lights.push(neoblender_ir::Light {
@@ -1287,7 +1284,13 @@ fn panel_distribution(ls: &LightSet, p: [f32; 3], target: usize, draw: Option<f3
     let end = (start + PANEL_BLOCK).min(ls.sel_pdf.len());
     let base = ls.sel_cdf[start];
     let limit = ls.sel_cdf[end];
-    if !ls.analytic.iter().skip(start).take(end - start).any(|l| matches!(l.shape, LightShape::Rect { .. })) {
+    if !ls
+        .analytic
+        .iter()
+        .skip(start)
+        .take(end - start)
+        .any(|l| matches!(l.shape, LightShape::Rect { .. }))
+    {
         return (target, ls.sel_pdf[target]);
     }
     let mut sums = [0.; PANEL_BLOCK];
@@ -1306,7 +1309,11 @@ fn panel_distribution(ls: &LightSet, p: [f32; 3], target: usize, draw: Option<f3
     let mut lo = base;
     for i in start..end {
         let t = sums[i - start] * scale + (i - start + 1) as f32 * floor;
-        let hi = if i + 1 == end { limit } else { (base + (limit - base) * t).min(limit) };
+        let hi = if i + 1 == end {
+            limit
+        } else {
+            (base + (limit - base) * t).min(limit)
+        };
         if draw.map_or(i == target, |u| u < hi) {
             return (i, hi - lo);
         }
@@ -1447,13 +1454,7 @@ fn disk_pdf(r: f32, d2: f32, cos: f32) -> f32 {
 /// Keep the source of the BSDF ray for MIS and disk orientation even after
 /// passing through alpha. Intersect from the current ray origin to avoid
 /// counting a light in front of a transparent layer twice.
-fn round_light_hit(
-    l: &AnalyticLight,
-    o: [f32; 3],
-    d: [f32; 3],
-    source: [f32; 3],
-    limit: f32,
-) -> Option<AnalyticHit> {
+fn round_light_hit(l: &AnalyticLight, o: [f32; 3], d: [f32; 3], source: [f32; 3], limit: f32) -> Option<AnalyticHit> {
     match l.shape {
         LightShape::Point { p, r, spot: None } if r > 0.0 => {
             let axis = normalize(sub(p, source));
@@ -3016,6 +3017,8 @@ mod infinity_test;
 #[cfg(test)]
 mod replay_test;
 mod volume;
+#[cfg(test)]
+mod volume_probe;
 
 /// Evaluate equiangular sampling PDF on `[0, t_geo]` for a light centered at `lp`.
 #[inline]
@@ -3892,8 +3895,7 @@ fn trace_path<const SPLIT: bool>(
                     if !ctx.sharp_caustics && bounce > 1 && volume::roulette_depth(prev_alpha, bounce, n_transp)
                     {
                         if let Some(b) = medium {
-                            let sample =
-                                !terminate_next && n_vol < ctx.volume_bounces && bounce < ctx.max_bounce;
+                            let sample = !terminate_next && n_vol < ctx.volume_bounces && bounce < ctx.max_bounce;
                             c_lt = volume::forward_emitter(b, o, d, t, tp, c_lt, sigma_t, sample);
                         }
                     }
@@ -4729,6 +4731,8 @@ fn try_trace(
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut gpu_out = None;
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut volume_focus = None;
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut pre_denoised: Option<PreDenoised> = None;
     #[cfg(target_os = "macos")]
     if device != RenderDevice::Cpu {
@@ -4770,6 +4774,7 @@ fn try_trace(
                     ms: g.denoise_ms,
                     scale: g.denoise_scale,
                 });
+                volume_focus = g.volume_focus;
                 gpu_out = Some((g.color, g.albedo, g.normal));
             }
             Err(e) => {
@@ -4903,6 +4908,7 @@ fn try_trace(
         used_device,
         transmissive,
         scene.environment.fog_box.as_ref(),
+        volume_focus,
         scene.environment.bloom.as_ref(),
         post.as_ref(),
     );
@@ -6208,6 +6214,7 @@ fn finish_render(
     device: &'static str,
     transmissive: bool,
     fog: Option<&neoblender_ir::FogBox>,
+    volume_focus: Option<(u32, Vec<u16>)>,
     bloom: Option<&neoblender_ir::BloomSettings>,
     post: Option<&crate::haze::CameraPost>,
 ) -> (ImageBuffer, PathTraceStats) {
@@ -6229,13 +6236,17 @@ fn finish_render(
         fog.filter(|_| crate::renderer_core_enabled() && stats.denoiser.starts_with("oidn-quality") && spp >= 64)
     {
         let start = Instant::now();
-        let base = neoblender_ir::envvar::var("CORE_FOCUS")
-            .ok()
-            .and_then(|v| v.parse::<u32>().ok())
-            .filter(|x| (4..=96).contains(x) && x % 4 == 0)
-            .unwrap_or(spp)
-            .min(spp);
-        volume::refine(&mut final_hdr, &color, medium, base, w as usize);
+        let (base, counts) = volume_focus.unwrap_or((spp, Vec::new()));
+        #[cfg(test)]
+        if let (Ok(path), Ok(_)) = (std::env::var("NB_DUMP_AOV"), std::env::var("NB_VOLUME_PROBE")) {
+            let bytes: Vec<_> = final_hdr
+                .iter()
+                .flat_map(|p| p.map(f32::to_le_bytes))
+                .flatten()
+                .collect();
+            std::fs::write(format!("{path}.clean"), bytes).unwrap();
+        }
+        volume::refine(&mut final_hdr, &color, medium, base, w as usize, &counts);
         stats.denoise_ms += start.elapsed().as_secs_f64() * 1000.;
     }
     if let Some(post) = post {

@@ -8504,7 +8504,9 @@ inline void wf_resolve_range(constant Params &P, device const WfOut *outs, devic
         if(first) {acc_h[p]=guide; acc_h[p+1u]=energy;}
         else {acc_h[p]+=guide; acc_h[p+1u]+=energy;}
     }
-    if(P.guide_mode&0x800u){
+    // A guided liquid pilot reserves this binding for per-pixel flight
+    // history. Do not overwrite it with the ordinary half-buffer sum.
+    if((P.guide_mode&0x800u) && !(P.guide_mode&FLIGHT_GUIDE)){
         if(first) acc_h[idx]=float4(class_a,primary_class);
         else if(n_done>0.f) acc_h[idx]+=float4(class_a,primary_class);
     }
@@ -8734,6 +8736,65 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
         own[i] = !protect && stable ? (confident?2u:1u) : 0u;
         return;
     }
+    if ((P.guide_mode & 0x4000u) && (P.liquid_extent.w > 0.f || (P.replay_stride_minus_one & 2u))) {
+        if (P.liquid_extent.w > 0.f) {
+            // Save both decisions from the same pilot. A second pass
+            // uses the saved tier, never the newly accumulated brightness.
+            if (P.adaptive_min_spp && P.sample_start>=P.adaptive_min_spp) {
+                own[i]=active[i]==2u ? 1u : 0u;
+                return;
+            }
+            // Detect sparse caustics and the transition between stable
+            // transmission and high-variance grazing paths separately.
+            // ESS = (sum Y)^2/sum(Y^2). After 3x3 dilation the smallest
+            // offset is still two pixels: an individual radiance sample
+            // cannot directly set its own final denominator.
+            int2 p=int2(i % P.width, i / P.width);
+            bool glint=false;
+            // Without an indirect cap one exceptional path can promote
+            // hundreds of unrelated neighbours. Require two different
+            // off-centre pixels and at least one non-degenerate moment.
+            // Neither test clips radiance nor reads the target pixel.
+            uint bright=0, stable=0, noisy=0;
+            bool supported=false;
+            for (int y=-9; y<=9 && !glint; y+=3)
+                for (int x=-9; x<=9; x+=3) {
+                    int2 q=p+int2(x,y);
+                    if ((!x && !y) || any(q<0) || q.x>=int(P.width) || q.y>=int(P.height)) continue;
+                    float4 v=sum[uint(q.y)*P.width+uint(q.x)];
+                    float Y=dot(v.xyz,float3(0.2126f,0.7152f,0.0722f));
+                    if (maxc(v.xyz)>1.2f*n && Y*Y<5.f*v.w) {
+                        ++bright;
+                        supported = supported || Y*Y>=1.5f*v.w;
+                        glint = !NB_UNCLAMPED || (bright>=2u && supported);
+                        if (glint) break;
+                    }
+                    if(abs(x)<=6 && abs(y)<=6 && v.w>0.f) {
+                        stable+=uint(Y*Y>0.28f*n*v.w);
+                        noisy+=uint(Y*Y<0.07f*n*v.w);
+                    }
+                }
+            own[i]=glint ? 0u : (stable>=3u && noisy>=8u ? 2u : 1u);
+            return;
+        }
+        if (P.adaptive_min_spp && P.sample_start>=P.adaptive_min_spp) {
+            // Second check on focused homogeneous fog only. A glint can be
+            // subpixel: sample dim pixels next to a bright reflection too.
+            // Never let a sample select its own final denominator.
+            int2 p=int2(i % P.width,i / P.width);
+            bool rim=false;
+            for (int y=-2; y<=2 && !rim; ++y)
+                for (int x=-2; x<=2; ++x) {
+                    int2 q=p+int2(x,y);
+                    if ((!x && !y) || any(q<0) || q.x>=int(P.width) || q.y>=int(P.height)) continue;
+                    uint j=uint(q.y)*P.width+uint(q.x);
+                    if (maxc(sum[j].xyz)>3.f*max(aov[j].w,1.f)) { rim=true; break; }
+                }
+            own[i]=rim ? 0u : 1u;
+            return;
+        }
+        // Classify the pilot once on the GPU. Retain the full budget on
+    }
     if (P.guide_mode & 0x4000u) {
         // Classify the active pixels on the GPU. Retain the full budget on
         // guide discontinuities. Dilate afterwards with the ordinary mask.
@@ -8858,6 +8919,8 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
         own[i]=detail ? 0u : weak;
         return;
     }
+    float3 d=abs(c-2.f*half_sum[i].xyz);
+    float err=(d.x+d.y+d.z)/n/(1e-4f+sqrt(max((c.x+c.y+c.z)/n,0.f)));
     float threshold=P.adaptive_threshold;
     if ((P.guide_mode & 0x2000u) && n >= 128.f && half_sum[i].w == n) {
         // Reject mixed-material footprints, very dark receivers and large
@@ -8873,6 +8936,23 @@ kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *
     bool valid=gid.x<P.width && gid.y<P.height;bool stay=false;
     if(valid){
         uint i=gid.y*P.width+gid.x;
+        if ((P.guide_mode & 0x4000u) && (P.liquid_extent.w > 0.f || (P.replay_stride_minus_one & 2u))) {
+        bool final_rim=(P.guide_mode & 0x4000u) && P.adaptive_min_spp && P.sample_start>=P.adaptive_min_spp;
+        // 0 = long, 1 = done, 2 = intermediate. Full refinement
+        // wins over the intermediate tier in a mixed neighbourhood.
+        bool full=own[i]==0u;
+        bool extra=own[i]==2u;
+        if(!final_rim) {
+            for(int y=max(0,int(gid.y)-1);y<=min(int(P.height)-1,int(gid.y)+1);++y)
+                for(int x=max(0,int(gid.x)-1);x<=min(int(P.width)-1,int(gid.x)+1);++x) {
+                    uint state=own[uint(y)*P.width+uint(x)];
+                    full=full || state==0u;
+                    extra=extra || state==2u;
+                }
+        }
+        stay=active[i]!=0u && (full || extra);
+        active[i]=stay ? (full ? 1u : 2u) : 0u;
+        } else {
         bool conv=true;
         bool protect=false;
         if ((P.guide_mode&0xc000u)==0xc000u && P.adaptive_min_spp>0u &&
@@ -8893,6 +8973,7 @@ kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *
                 conv=conv && mark!=0u && !(protect && mark==2u);
             }
         stay=active[i]!=0u && !conv && !((P.guide_mode&0x400u) && own[i]==2u);active[i]=stay?1u:0u;
+        }
     }
     uint cnt=simd_sum(stay?1u:0u);
     uint base=0;

@@ -29,6 +29,15 @@ sc = bpy.context.scene
 sc.render.engine = "CYCLES"
 c = sc.cycles
 c.device = "GPU"
+# The R6 product baseline lives in its own namespace. Never append one
+# preset to another preset's partial linear average.
+r6 = os.getenv("NB_VOLUME_PROFILE") == "r6"
+assert r6 == Path(dst).name.startswith("v7-port6-")
+if r6:
+    c.sample_clamp_indirect = 0
+    c.blur_glossy = 0
+    c.glossy_bounces = 8
+    assert (c.sample_clamp_indirect, c.blur_glossy, c.glossy_bounces) == (0, 0, 8)
 c.use_adaptive_sampling = False
 c.use_denoising = False
 assert c.volume_bounces == data["environment"].get("volume_bounces", 0)
@@ -81,6 +90,8 @@ stats = dict(
     view=sc.view_settings.view_transform,
     bounces=c.volume_bounces,
 )
+if r6:
+    stats.update(indirect=c.sample_clamp_indirect, blur=c.blur_glossy, glossy=c.glossy_bounces)
 if done == total or done in (1, total // 2):
     # The background render result cannot be trusted for readback. Read the actual
     # uncompressed EXR for every lease and combine scene-linear samples before AgX.

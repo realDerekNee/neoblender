@@ -9,7 +9,7 @@ type V = [f32; 3];
 /// Preserve fine transport detail lost by the denoiser. The weight follows
 /// the standard error of a sample mean and is bounded in deep shadows.
 /// No random grain, external image or neighbourhood transfer.
-pub(super) fn refine(dst: &mut [V], raw: &[V], b: &FogBox, spp: u32, width: usize) {
+pub(super) fn refine(dst: &mut [V], raw: &[V], b: &FogBox, spp: u32, width: usize, counts: &[u16]) {
     use rayon::prelude::*;
     if width == 0 || dst.is_empty() || raw.len() != dst.len() {
         return;
@@ -24,6 +24,7 @@ pub(super) fn refine(dst: &mut [V], raw: &[V], b: &FogBox, spp: u32, width: usiz
     let base = (spp as f32 / 2048.).sqrt().min(0.5);
     let plume = !b.voxels.is_empty();
     let liquid = b.liquid.is_some();
+    let open_liquid = liquid && !counts.is_empty() && super::physics_unclamped();
     let gains: Vec<_> = (0..nx * ny)
         .into_par_iter()
         .map(|i| {
@@ -106,13 +107,40 @@ pub(super) fn refine(dst: &mut [V], raw: &[V], b: &FogBox, spp: u32, width: usiz
                     i - width * usize::from(y > 0),
                     i + width * usize::from(y + 1 < height),
                 ];
-                let support = sides.into_iter().map(|j| super::maxc(raw[j])).fold(0., f32::max);
+                // A clamped coordinate on the film edge is this very
+                // sample. It cannot corroborate its own radiance.
+                let support = sides
+                    .into_iter()
+                    .filter(|&j| j != i)
+                    .map(|j| super::maxc(raw[j]))
+                    .fold(0., f32::max);
                 let excess = ((super::maxc(raw[i]) - support) / (peak + 0.003)).clamp(0., 1.);
                 knee *= 1. - 0.7 * excess;
             }
             let limit = knee * (peak + 0.003);
             let mag = super::maxc(delta.map(f32::abs)) * gain;
             let weight = gain * limit / (limit * limit + mag * mag).sqrt();
+            // A pilot only identifies where to integrate longer. On a
+            // resampled interface the pixel mean carries the sparkle. Keep
+            // its actual value, including dark gaps along a specular line.
+            let n = counts.get(y * width + x).copied().map_or(spp, u32::from);
+            // Extra samples alone are not evidence for a raw residual.
+            // In the uncapped preset, reject a lone positive impulse even
+            // on a promoted pixel. Two pixels of support may be separated
+            // by a dark interstice. Only the confidence uses neighbours.
+            let isolated = open_liquid && n > spp && super::maxc(delta) > peak + 0.003 && {
+                let bright = super::maxc(raw[y * width + x]);
+                !((y.saturating_sub(2))..=(y + 2).min(height - 1)).any(|j| {
+                    (x.saturating_sub(2)..=(x + 2).min(width - 1)).any(|k| {
+                        (j != y || k != x) && super::maxc(raw[j * width + k]) >= 0.35 * bright
+                    })
+                })
+            };
+            let weight = if liquid && n > spp && !isolated {
+                weight.max((n as f32 / 2048.).sqrt().min(1.))
+            } else {
+                weight
+            };
             *smooth = add(*smooth, scale(delta, weight));
         }
     });
@@ -563,11 +591,6 @@ fn direction(d: V, g: f32, u: [f32; 4]) -> V {
 mod tests {
     use super::*;
 
-    // The product now runs open. Exercise the same event math under
-    // NB_CLAMP_INDIRECT=1 in a separate process (the policy is cached).
-    fn terminal_expected(open: f32, capped: f32) -> f32 {
-        if super::super::physics_unclamped() { open } else { capped }
-    }
     #[test]
     fn alpha_pass_uses_incoming_depth_for_roulette() {
         assert!(!roulette_depth(false, 1, 4));
@@ -608,14 +631,28 @@ mod tests {
     fn linear_refinement_has_no_synthetic_detail_and_limits_outliers() {
         let mut a = vec![[0.03; 3]; 17 * 13];
         let mut raw = a.clone();
-        refine(&mut a, &raw, &slab(), 96, 17);
+        refine(&mut a, &raw, &slab(), 96, 17, &[]);
         assert_eq!(a, raw);
         raw[220] = [1000.; 3];
         raw[87] = [0.032; 3];
-        refine(&mut a, &raw, &slab(), 96, 17);
+        refine(&mut a, &raw, &slab(), 96, 17, &[]);
         assert!(a[220][0] < 0.05 && a[220][0] > 0.03);
         assert!(a[87][0] > 0.03 && a[87][0] < 0.032);
         assert_eq!(a[86], [0.03; 3]);
+    }
+
+    // Derive the expected preset from the requested flags, independently
+    // of the production clamp switch. Run both branches in separate test
+    // processes because transport settings are cached for the process.
+    fn expected_forward(open: f32, capped: f32) -> f32 {
+        let flag = |k| neoblender_ir::envvar::var(k).as_deref() == Ok("1");
+        if flag("PHYSICS_REFERENCE") || flag("PHYSICS_UNCLAMPED")
+            || !(flag("LEGACY_TRANSPORT") || flag("CLAMP_INDIRECT"))
+        {
+            open
+        } else {
+            capped
+        }
     }
 
     #[test]
@@ -623,7 +660,7 @@ mod tests {
         let b = slab();
         let hit = |t, c| forward_emitter(&b, [0.; 3], [1., 0., 0.], t, [0.25; 3], [c; 3], [1.; 3], false);
         assert_eq!(hit(0.5, 1.), [0.5; 3]);
-        assert_eq!(hit(0.5, 20.), [terminal_expected(10., 5.); 3]);
+        assert_eq!(hit(0.5, 20.), [expected_forward(10., 5.); 3]);
         assert_eq!(hit(2., 1.), [1.; 3]);
     }
 
@@ -680,15 +717,15 @@ mod tests {
         assert_eq!(path(0.85, 0.1, 1.), 0.5);
         // Into fog or liquid. First compensate roulette at the null surface,
         // then apply the terminal probability after clamping.
-        assert!((path(0.6, 0.3, 9.) - terminal_expected(9., 5.) * 0.5_f32.sqrt()).abs() < 1e-5);
+        assert!((path(0.6, 0.3, 9.) - expected_forward(9., 5.) * 0.5_f32.sqrt()).abs() < 1e-5);
         assert!((path(-0.6, 0.3, 1.) - 0.5_f32.sqrt()).abs() < 1e-5);
         // After crossing back to air, a dim hit stays dim and unscaled.
         assert_eq!(path(0.6, 0.5, 1.), 1.);
-        assert!((path(0.6, 0.5, 20.) - terminal_expected(20., 5. * 0.5_f32.sqrt())).abs() < 1e-5);
+        assert!((path(0.6, 0.5, 20.) - expected_forward(20., 5. * 0.5_f32.sqrt())).abs() < 1e-5);
         let mut homogeneous = slab();
         homogeneous.center = [2., 0., 0.];
         let cross = forward_emitter(&homogeneous, [0.; 3], ray, 4., [0.25; 3], [20.; 3], [0.001; 3], false);
-        assert!((cross[0] - terminal_expected(20., 5. * 0.5_f32.sqrt())).abs() < 1e-5);
+        assert!((cross[0] - expected_forward(20., 5. * 0.5_f32.sqrt())).abs() < 1e-5);
     }
 
     #[test]
@@ -721,7 +758,7 @@ mod tests {
         assert_eq!(path(3., 1.), [1.; 3]);
         for t in [2.4, 3.] {
             let open = if t < 2.5 { 30. * tp.sqrt() } else { 30. };
-            assert!((path(t, 30.)[0] - terminal_expected(open, 10. * prob * tp.sqrt())).abs() < 1e-5);
+            assert!((path(t, 30.)[0] - expected_forward(open, 10. * prob * tp.sqrt())).abs() < 1e-5);
         }
     }
 
@@ -729,8 +766,59 @@ mod tests {
     fn forward_clamp_uses_escape_mass_only_when_flight_is_sampled() {
         let b = bottle();
         let light = |sample| forward_emitter(&b, [0.6, 0., 0.], [1., 0., 0.], 0.3, [1.; 3], [80.; 3], [2.; 3], sample);
-        assert!((light(true)[0] - terminal_expected(80., 10. * (-0.2_f32).exp())).abs() < 1e-5);
-        assert_eq!(light(false), [terminal_expected(80., 10.); 3]);
+        assert!((light(true)[0] - expected_forward(80., 10. * (-0.2_f32).exp())).abs() < 1e-5);
+        assert_eq!(light(false), [expected_forward(80., 10.); 3]);
+    }
+
+    #[test]
+    fn liquid_focus_uses_own_samples_including_dark_interstices() {
+        let mut dst = vec![[0.5; 3]; 144];
+        let mut raw = dst.clone();
+        let mut counts = vec![144; 144];
+        for (i, value) in [(38, 2.), (39, 0.05), (40, 2.)] {
+            raw[i] = [value; 3];
+            counts[i] = 2048;
+        }
+        raw[120] = [1000.; 3];
+        refine(&mut dst, &raw, &bottle(), 144, 12, &counts);
+        for j in 38..=40 {
+            assert!((dst[j][0] - raw[j][0]).abs() < 1e-6);
+        }
+        assert!(dst[120][0] < 0.6);
+        assert_eq!(dst[37], [0.5; 3]);
+    }
+
+    #[test]
+    fn uncapped_sampling_count_is_not_evidence_of_a_real_glint() {
+        let mut dst = vec![[0.5; 3]; 144];
+        let mut raw = dst.clone();
+        raw[65] = [1000.; 3];
+        let mut counts = vec![144; 144];
+        counts[65] = 1792;
+        refine(&mut dst, &raw, &bottle(), 144, 12, &counts);
+        if super::super::physics_unclamped() {
+            assert!(dst[65][0] < 0.6);
+        } else {
+            assert!(dst[65][0] > 900.);
+        }
+    }
+
+    #[test]
+    fn liquid_isolated_outlier_needs_a_distinct_neighbour_at_film_edges() {
+        // One 12x12 tile, identical local statistics. A lone sample on
+        // an edge or corner must get the same bound as an interior one.
+        let response = |i: usize| {
+            let mut dst = vec![[0.5; 3]; 144];
+            let mut raw = dst.clone();
+            raw[i] = [1000.; 3];
+            refine(&mut dst, &raw, &bottle(), 144, 12, &[]);
+            dst[i][0]
+        };
+        let interior = response(65);
+        assert!(interior < 0.6);
+        for i in [0, 5, 11, 60, 71, 132, 137, 143] {
+            assert_eq!(response(i), interior);
+        }
     }
 
     #[test]
@@ -740,7 +828,7 @@ mod tests {
             let mut raw = dst.clone();
             raw[40] = [0.6; 3];
             raw[40 + offset] = [0.6; 3];
-            refine(&mut dst, &raw, &bottle(), 176, 12);
+            refine(&mut dst, &raw, &bottle(), 176, 12, &[]);
             assert_eq!(dst[39], [0.5; 3]);
             dst[40][0] - 0.5
         };
@@ -760,7 +848,7 @@ mod tests {
             for r in raw.iter_mut().step_by(2) {
                 *r = [1.1 * level; 3];
             }
-            refine(&mut dst, &raw, &bottle(), 208, 12);
+            refine(&mut dst, &raw, &bottle(), 208, 12, &[]);
             assert_eq!(dst[1], [level; 3]);
             (dst[0][0] - level) / level
         };
