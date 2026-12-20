@@ -15,6 +15,15 @@ from movie_times import check_chunks, chosen_median, ratios, traced_spp
 
 
 class MovieTimer(unittest.TestCase):
+    def test_waiting_between_tickets_is_outside_the_cpu_observation_window(self):
+        with TemporaryDirectory(dir='.') as d, patch.object(bounded, 'queue'), \
+                patch.object(bounded._monitor, 'last', {}) as samples:
+            with bounded.lease(Path(d) / 'log', 'first'):
+                samples['12'] = (100., 3.45, 100., 3.45)
+            self.assertIn('12', samples)
+            with bounded.lease(Path(d) / 'log', 'second'):
+                self.assertEqual(samples, {})
+
     def test_listener_check_is_opt_in_and_preserves_encoder_detection(self):
         processes = '1 0 /path/Blender\n2 0 /opt/bin/ffmpeg\n3 9 /own/Blender\n4 3 /own/ffmpeg'
         with patch.dict(os.environ, {}, clear=True), patch('subprocess.check_output', return_value=processes), \

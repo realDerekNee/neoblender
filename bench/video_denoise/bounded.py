@@ -109,6 +109,9 @@ def lease(record, name, seconds=550):
 
     log('waiting', name)
     with queue(name):
+        # The bridge may have done real work while we were in the queue.
+        # Start a fresh observation window only after this FIFO admission.
+        _monitor.last.clear()
         batch = Batch(log, seconds)
         log('locked', name)
         try:
