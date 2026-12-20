@@ -3471,7 +3471,7 @@ struct PathState {
     uint bounce, n_diff, n_gloss, n_trans, n_transp, n_vol, guard, skip_tri;
     uint first_lobe, receiver_mask;
     float matte_survival;
-    bool camera_ray, terminate_next, aov_open, glossy_ray, catcher, film_data_written;
+    bool camera_ray, terminate_next, aov_open, glossy_ray, catcher, film_data_written, diffuse_ray;
 };
 
 inline void path_init(thread PathState &st, float3 o, float3 d) {
