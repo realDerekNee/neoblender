@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import numpy as np
-from node_graph import Compiler, Unsupported, corner_uv, island_roots, strand_offsets
+from node_graph import Compiler, Unsupported, corner_uv, generated_bounds, island_roots, strand_offsets
 
 
 class TestNodeGraph(unittest.TestCase):
@@ -15,6 +15,27 @@ class TestNodeGraph(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.out = Path(tmp.name)
         self.graph = Compiler(self.out, {})
+
+    def test_generated_plane_uses_pre_displacement_height(self):
+        plane = np.array([[-1., -1., 0.], [1., 1., 0.], [-1., 1., 0.]])
+        displaced = plane.copy()
+        displaced[:, 2] = [-.1, .1, .03]
+        src = SimpleNamespace(vertices=plane, use_auto_texspace=True, texco_mesh=None, shape_keys=None)
+        sub = SimpleNamespace(type="SUBSURF", show_render=True)
+        move = SimpleNamespace(type="DISPLACE", show_render=True, direction="NORMAL", space="LOCAL")
+        obj = SimpleNamespace(type="MESH", modifiers=[sub, move], original=SimpleNamespace(data=src))
+        def bounds():
+            return generated_bounds(obj, displaced, lambda v, attr, dim: v)
+        np.testing.assert_allclose(bounds(), [plane.min(0), plane.max(0)])
+        for move.direction in ("RGB_TO_XYZ", "X"):
+            np.testing.assert_allclose(bounds(), [displaced.min(0), displaced.max(0)])
+        move.direction = "Z"
+        np.testing.assert_allclose(bounds(), [plane.min(0), plane.max(0)])
+        src.vertices = displaced
+        np.testing.assert_allclose(bounds(), [displaced.min(0), displaced.max(0)])
+        src.vertices = plane
+        obj.modifiers.append(SimpleNamespace(type="NODES", show_render=True))
+        np.testing.assert_allclose(bounds(), [displaced.min(0), displaced.max(0)])
 
     def test_pointiness_can_share_rgb_without_aliasing_attribute_factor(self):
         geo = SimpleNamespace(mute=False, type="NEW_GEOMETRY")

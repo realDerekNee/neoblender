@@ -1063,6 +1063,33 @@ def corner_uv(layer, count, data):
     return None
 
 
+def generated_bounds(obj, local, data):
+    """Recover the undeformed texture space of a displaced planar mesh."""
+    bounds = local.min(axis=0), local.max(axis=0)
+    if obj.type != "MESH":
+        return bounds
+    mods = [m for m in obj.modifiers if m.show_render]
+    if not mods or mods[-1].type != "DISPLACE" or any(m.type != "SUBSURF" for m in mods[:-1]):
+        return bounds
+    src = obj.original.data
+    if not src.use_auto_texspace or src.texco_mesh or src.shape_keys or not len(src.vertices):
+        return bounds
+    coords = data(src.vertices, "co", 3)
+    low, high = coords.min(axis=0), coords.max(axis=0)
+    flat = np.flatnonzero(low == high)
+    if len(flat) != 1:
+        return bounds
+    mod = mods[-1]
+    if mod.direction != "NORMAL" and not (
+        mod.direction == "XYZ"[flat[0]] and mod.space == "LOCAL"
+    ):
+        return bounds
+    # Subdivision stays in the source plane. A displacement perpendicular
+    # to it leaves both in-plane coordinates unchanged. A zero span encodes
+    # 0.5 in node_coordinate, even at the displaced vertices.
+    return low, high
+
+
 def bind_instance(materials, key, o, mat, matrix, local, mesh, selected, corners, rand, out, data):
     """Bind object inputs after node compilation, preserving material sharing when possible."""
     desc = materials.table[key]
@@ -1084,7 +1111,10 @@ def bind_instance(materials, key, o, mat, matrix, local, mesh, selected, corners
 
     # An unconnected tangent uses generated coordinates.
     inv = np.linalg.inv(matrix)[:3]
-    lo, hi = local.min(axis=0), local.max(axis=0)
+    if "Generated" in graph["needs"]:
+        lo, hi = generated_bounds(o, local, data)
+    else:
+        lo, hi = local.min(axis=0), local.max(axis=0)
     scale = np.divide(1.0, hi - lo, out=np.zeros(3), where=hi != lo)
     rows = [
         *inv.tolist(),

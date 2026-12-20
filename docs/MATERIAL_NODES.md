@@ -31,6 +31,14 @@ Upgrade the exporter and reader together. Earlier image and image8
 records remain readable. Re-export to reclaim space on atlas overflows.
 No resolutions or precision change. The default atlas stays at 1 GiB.
 
+For a planar mesh with automatic texture space, optional subdivision
+and one final Displace modifier along the plane normal, Generated now
+keeps the undeformed texture bounds. This preserves the constant 0.5
+coordinate on the original flat axis. Vertex positions and normals
+still come from the evaluated render mesh. Re-export affected scenes.
+This rule does not reconstruct arbitrary deformation, shape keys, a
+custom texture space or a Geometry Nodes stack.
+
 Geometric queries retain the low four flags. For Ambient Occlusion the
 high bits now store samples minus one (1–128 samples). Old snapshots use
 one probe. Visibility is averaged before the graph evaluates a ramp or
