@@ -50,8 +50,8 @@ def cases():
 
 if __name__ == "__main__":
     os.environ["GLASS_REPLAY_CURRENT"] = "1"
-    for spec in cases():
-        if sys.argv[1:] == ["--list"]:
+    if sys.argv[1:] == ["--list"]:
+        for spec in cases():
             print(spec)
-        else:
-            glass.task(spec)
+    else:
+        glass.batch(cases())

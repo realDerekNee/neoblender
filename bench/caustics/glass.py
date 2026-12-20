@@ -341,19 +341,15 @@ def task(spec):
     elif stage == "tests":
         run.main("tests", [name])
     elif stage == "windowed":
-        # One diagnostic film, disjoint kept pixels. As for fixed-reference
-        # borders, the child monitor re-enters our own official queue ticket.
+        # Split the round between strips when the next strip would exceed the budget.
         assert w == 1920 and name in ("whisky", "water")
-        with run.quiet.gpu_lock(cmd=f"nb-caustics {name} 1080p quality strips"):
-            for i in range(8):
-                cy(name, w, f"strip{i}", "0.010")
+        for i in range(8):
+            cy(name, w, f"strip{i}", "0.010")
         strip_join(base / str(w) / name / "cycles")
     elif stage == "borders":
         # One untimed fixed film. Each child writes one disjoint camera region.
-        # The official helper supports same-process nesting by the child monitor.
-        with run.quiet.gpu_lock(cmd=f"nb-caustics {name} {w} fixed reference"):
-            for i in range(8):
-                cy(name, w, f"band{i}")
+        for i in range(8):
+            cy(name, w, f"band{i}")
         cy(name, w, "stitch")
     elif stage == "hd":
         for i in range(8):
@@ -363,6 +359,11 @@ def task(spec):
         cy(name, w, stage, *opts)
 
 
+def batch(specs):
+    with run.serial_worker():
+        for spec in specs:
+            task(spec)
+
+
 if __name__ == "__main__":
-    for spec in sys.argv[1:]:
-        task(spec)
+    batch(sys.argv[1:])
