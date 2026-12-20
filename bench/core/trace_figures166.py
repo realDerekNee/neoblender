@@ -28,7 +28,15 @@ def strict(d):
         else min(data, key=lambda r: float(r["noise"]))
     )
     tags = list(
-        dict.fromkeys(["cycles", "cap80e085", best["tag"], "cap128e020", "cap80e055"])
+        dict.fromkeys(
+            [
+                "cycles",
+                "cap80e085",
+                best["tag"],
+                "cap128e020",
+                "cap128e055" if d.name == "round167" else "cap80e055",
+            ]
+        )
     )[:4]
     out, draw, t = canvas(2180, 1640)
     t(36, 49, "严格档   /   手机新种子复验", 39, FG, True)
