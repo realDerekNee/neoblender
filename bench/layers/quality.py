@@ -205,6 +205,26 @@ def csv_file(path, rows):
         writer.writerows(rows)
 
 
+def summarize_passes(rows):
+    """Match each test seed and reference seed before averaging any diagnostics."""
+    table = {}
+    for r in rows:
+        key = (r["seed"], r["ref_seed"])
+        metric = "mismatch" if r["status"] == "bit comparison" else "mae"
+        pair = table.setdefault((r["pass_name"], metric), {}).setdefault(key, {})
+        if r["engine"] in pair:
+            raise ValueError("duplicate pass measurement")
+        pair[r["engine"]] = float(r[metric]) if r.get(metric) not in (None, "") else None
+    for (name, metric), measurements in table.items():
+        paired = [row for row in measurements.values()
+                  if all(row.get(e) is not None for e in ("Cycles", "Neo"))]
+        result = dict(pass_name=name, metric=metric, pairs=len(paired),
+                      wins_or_ties=sum(row["Neo"] <= row["Cycles"] for row in paired))
+        for engine in ("Cycles", "Neo"):
+            result[engine] = mean([row[engine] for row in paired]) if paired else None
+        yield result
+
+
 def reference(paths):
     settings = [json.loads((d/"reference.json").read_text()) for d in paths]
     fixed = ("frame", "blender", "size", "layers", "denoise", "adaptive", "compositor", "metal_devices")
@@ -343,6 +363,7 @@ def score(out, refs, trials=None, legacy_source=None):
                     passes.append(dict(engine=label, seed=settings[idx+2]["seed"],
                                        ref_seed=settings[hi]["seed"], **row))
     csv_file(out/"passes.csv", passes)
+    csv_file(out/"pass-pairs.csv", summarize_passes(passes))
     results, blocks, masks = [], [], []
     for name, key, mask in regions(high):
         def cut(group):

@@ -50,6 +50,8 @@ python3 bench/layers/proof.py "$root/score" "$config" "$@"
 
 `materials.csv` 使用 Foreground 两次 Neo 首命中材质一致的像素，剔除不足 16 像素和参考全黑的分组。这个诊断可以把脸部进一步分解成皮肤、眼睛和口腔来检查，容易遗漏边界和未命中的材质。正式成绩仍然使用整图和固定坐标。该工具只读取保留首命中网格号的 NBF3，Sprite Fright 原工程四层都没有请求 Vector。
 
+`pass-pairs.csv` 将 `passes.csv` 按通道、测试种子和参考种子配对。ID 用按位错配率，其他诊断用 MAE。只有双方都有值的组合计入 pairs，完整对照为 4 组。wins_or_ties 是 Neo 不高于同档 Cycles 的次数，均值列按组合等权。此表不改变正式整图分数。
+
 `masks.csv` 记录平均覆盖、连续误差及二值轮廓。二值轮廓同时保留半覆盖错分率，并用 Alpha 大于 0.01 或有效深度标记大于 0.5 比较交并比。空集对空集留空。薄雾遮罩的峰值可能不到 0.5，仅看半覆盖会把漏掉整层误判成完全一致。
 
 `proof.py` 生成的 `display.csv` 以每张图独立经过 Filmic、sRGB 和 8 位量化后的 RGB 编码值计误差。此处参考为两张编码图的均值，`ref_mean_noise_rms` 和 `individual_rmse` 的量纲均为 0–255 的编码级。对照图中的高样本参考则先在线性空间平均再显示。`bias.png` 用 8 × 8 方块观察线性亮度差，橙色偏亮，蓝色偏暗。左下角给出两份高样本差值的一半。`opacity.png` 对照原始 Alpha 和有效深度区域。

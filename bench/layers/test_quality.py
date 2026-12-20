@@ -15,7 +15,7 @@ from film import develop, vectors
 from material_scores import material_ids
 from motion import prepare
 from paired import archive
-from quality import check_source, compare_pairs, error_budget, mask_scores, pair, ranking_distance, regions
+from quality import check_source, compare_pairs, error_budget, mask_scores, pair, ranking_distance, regions, summarize_passes
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "production"))
 from layer_capture import LayerCapture, receivers
@@ -24,6 +24,19 @@ from layer_fields import pack
 
 
 class Calibration(unittest.TestCase):
+    def test_pass_diagnostics_pair_by_both_seeds(self):
+        def event(engine, test, ref, value):
+            return dict(pass_name="ID", engine=engine, seed=test, ref_seed=ref,
+                        status="bit comparison", mismatch=value)
+        rows = [event("Neo", 1, 3, .1), event("Neo", 2, 3, .4), event("Neo", 2, 4, 0),
+                event("Cycles", 2, 3, .3), event("Cycles", 1, 3, .2)]
+        a, = summarize_passes(rows)
+        self.assertEqual(a["pairs"], 2)
+        self.assertEqual(a["wins_or_ties"], 1)
+        self.assertEqual(a["Neo"], .25)
+        with self.assertRaises(ValueError):
+            list(summarize_passes(rows + rows))
+
     def test_averaged_motion_is_not_depth_or_divided_by_spp(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
