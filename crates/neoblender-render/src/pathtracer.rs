@@ -6795,3 +6795,7 @@ pub(crate) mod video_temporal;
 #[cfg(test)]
 #[path = "physics_reference_tests.rs"]
 mod physics_reference_tests;
+
+#[cfg(test)]
+#[path = "terminal_light_tests.rs"]
+mod terminal_light_tests;
