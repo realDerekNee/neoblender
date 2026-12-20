@@ -92,7 +92,7 @@ struct Params {
     uint sample_group, packed_refine, replay_stride_minus_one, replay_offset;
     float4 glass_guide;
 };
-static_assert(sizeof(Params) == 384, "Rust/Metal Params layout mismatch");
+static_assert(sizeof(Params) == 432, "Rust/Metal Params layout mismatch");
 
 // Frame pixel of buffer pixel `p`, and the frame size the camera spans (see Params).
 inline uint2 film_px(constant Params &P, uint2 p) { return p + uint2(P.win_x, P.win_y); }
@@ -2655,7 +2655,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 if (has_vol) {
                     clt *= fog_transmittance(sigma_t, hit.dist);
                 }
-                add_clamped(st.L, clt, int(st.bounce) - 1);
+                add_clamped(P, st.L, clt, int(st.bounce) - 1);
                 if (st.aov_open) {
                     st.albedo = st.aov_tp * min(hit.le, float3(4.0f));
                     st.aov_open = false;
@@ -2681,7 +2681,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                                 if (vis > 0.0f) {
                                     float ph = hg_phase(dot(d, ls.dir), P.fog_anisotropy);
                                     if (ls.mis && st.n_vol < P.transport.volume) ph *= power_heuristic(ls.pdf, ph);
-                                    add_clamped(st.L, st.tp * vol_w * tr_med * ls.le * (ph * vis / ls.pdf), int(st.bounce));
+                                    add_clamped(P, st.L, st.tp * vol_w * tr_med * ls.le * (ph * vis / ls.pdf), int(st.bounce));
                                 }
                             }
                         }
@@ -2714,7 +2714,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             if (!st.camera_ray && st.mis_pdf > 0.0f && P.env_entry >= 0) {
                 w = power_heuristic(st.mis_pdf, env_pdf(c, d) * light_sel_pdf(c, o - d * st.mis_distance, uint(P.env_entry)));
             }
-            add_clamped(st.L, st.tp * le * w, int(st.bounce) - 1);
+            add_clamped(P, st.L, st.tp * le * w, int(st.bounce) - 1);
             if (st.aov_open) st.albedo = st.aov_tp * min(le, float3(4.0f));
             return false;
         }
@@ -2789,7 +2789,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         Closure cl = build_closure(P.transport.directional != 0, st.diffuse_ray ? P.transport.caustics : 3u, m, c.tab, base, rough, n, ng, wi, backfacing, blur, st.aov_open, aov, metal, emission, unlit);
 
         if(FC_HAS_RASTER && st.camera_ray && !is_zero(P.raster_lighting.xyz) && !unlit)
-            add_clamped(st.L,st.tp*P.raster_lighting.xyz*base*(1.f-metal)*(1.f-m.p1.z),int(st.bounce)-1);
+            add_clamped(P, st.L,st.tp*P.raster_lighting.xyz*base*(1.f-metal)*(1.f-m.p1.z),int(st.bounce)-1);
         if (!is_zero(cl.emission) && (!FC_HAS_RASTER || (uint(P.raster_lighting.w)&1u)==0u || st.camera_ray)) {
             float w = 1.0f;
             if (!st.camera_ray && st.mis_pdf > 0.0f && P.mesh_entry >= 0) {
@@ -2803,7 +2803,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     w = power_heuristic(st.mis_pdf, lp);
                 }
             }
-            add_clamped(st.L, st.tp * cl.emission * w, int(st.bounce) - 1);
+            add_clamped(P, st.L, st.tp * cl.emission * w, int(st.bounce) - 1);
         }
 
         if (st.aov_open) {
@@ -2847,7 +2847,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                         float vis = shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri, P.transport.transparent-st.n_transp);
                         if (vis > 0.0f) {
                             float w = ls.mis && !direct_only ? power_heuristic(ls.pdf, fe.w) : 1.0f;
-                            add_clamped(st.L, st.tp * tr_med * fe.xyz * ls.le * (vis * w / ls.pdf), int(st.bounce));
+                            add_clamped(P, st.L, st.tp * tr_med * fe.xyz * ls.le * (vis * w / ls.pdf), int(st.bounce));
                         }
                     }
                 }
