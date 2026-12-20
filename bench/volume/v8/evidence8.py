@@ -59,7 +59,7 @@ def write(out, tag):
                 trials.append(vals)
     table(proof / "windows.csv", trials)
     branches.home = base / "cpu-passes"
-    branches.compare(["parts", "spatial", "cad4", "cad16", "cad32"])
+    branches.compare(["parts", "spatial", "cad4", "cad16", "cad32", tag])
     shutil.copyfile(branches.home / "parts.csv", proof / "paths-cpu.csv")
     branches.home = base / "passes"
     branches.compare(["parts", "parts-legacy"])

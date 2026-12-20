@@ -55,7 +55,8 @@ def run(src, n, detail):
         if (spp, minimum) == tiers[n][-1] and n != "perfume" or (spp, minimum) == (1792, 144):
             tag = src
         prepare(src, tag)
-        size = 4 if n == "phone" else 6 if n == "stage" else 2
+        # Under 128 spp six frames fit comfortably within a short lease.
+        size = 4 if n == "phone" else 6 if n == "stage" or spp <= 128 else 3
         while True:
             seen, bad = check(n, tag)
             todo = [i for i in order if i not in seen]

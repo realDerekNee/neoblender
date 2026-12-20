@@ -1,6 +1,6 @@
 # 第八轮复验
 
-在 explore/volume-light 上运行，工作目录为仓库根目录。沿用前轮 Mac Studio 的 Blender 5.3、缓存和目录布局。盲测只在封包时读完整的新参考。下列命令分别执行，不要把整段 shell 包进同一把 GPU 锁。
+在 explore/volume-light 上运行，工作目录为仓库根目录。沿用前轮 Mac Studio 的 Blender 5.3、缓存和目录布局。盲测只在封包时读完整的新参考。下列命令分别执行，不要把整段 shell 包进同一把 GPU 锁。先准备下文所述的 matched 和 pilot 两个构建。matched 也要先跑 window8.py，供重复实验复用。
 
 ```sh
 v=bench/volume
@@ -17,7 +17,8 @@ mkdir -p "$b"
 "$py" "$a"/validate8.py pilot "$b"/out/proof
 "$py" "$a"/session8.py test pilot normal metal
 "$py" "$a"/window8.py pilot
-"$py" "$a"/confirm8.py pilot
+"$py" "$a"/confirm8.py pilot matched
+"$py" "$a"/repeat8.py "$b"/out/proof
 "$py" "$a"/pipeline8.py pilot 1792 144 42
 "$py" "$a"/session8.py native pilot perfume,1792,144,2,31,36,6 crescent,1792,144,1,36
 "$py" "$a"/crops8.py pilot "$b"/out
@@ -57,6 +58,7 @@ done
 "$py" "$a"/glass8.py "$b"/out pilot
 "$py" "$a"/packet8.py freeze pilot '{"phone":[4096,80],"stage":[112,0],"perfume":[1792,144]}'
 "$py" "$a"/take8.py pilot
+"$py" "$a"/evidence8.py "$b"/out pilot
 "$py" "$a"/summarize8.py "$b"/out/proof
 "$py" "$a"/session8.py blindref
 "$py" "$a"/packet8.py render pilot

@@ -5,6 +5,7 @@ from quality8 import fields, readings, assess
 from references import frames
 from evidence import table, load
 from collections import defaultdict
+from statistics import median
 from pathlib import Path
 import json, sys, csv, shutil
 
@@ -102,6 +103,8 @@ def run(out):
             for neo in candidates("neo"):
                 a, b = [groups[n, x["engine"], x["setting"]] for x in (cy, neo)]
                 meet = [i for i in frames if all(a[i][k] >= b[i][k] for k in fields)]
+                warm = [i for i in frames if not a[i]["first"] and not b[i]["first"]]
+                speed = [a[i]["time_s"] / b[i]["time_s"] for i in frames]
                 rows.append(
                     dict(
                         scene=n,
@@ -113,6 +116,18 @@ def run(out):
                         numeric_ratio=cy["time_s"] / neo["time_s"],
                         through_png_ratio=cy["through_png_s"] / neo["through_png_s"],
                         cycles_above_neo_all_metrics=len(meet),
+                        neo_above_cycles_all_metrics=sum(
+                            all(b[i][k] >= a[i][k] for k in fields) for i in frames
+                        ),
+                        both_warm=len(warm),
+                        warm_only_ratio=(
+                            sum(a[i]["time_s"] for i in warm) / sum(b[i]["time_s"] for i in warm)
+                            if warm
+                            else ""
+                        ),
+                        min_frame_ratio=min(speed),
+                        median_frame_ratio=median(speed),
+                        max_frame_ratio=max(speed),
                         cycle_batches=cy["starts"],
                         neo_batches=neo["starts"],
                         blind_approved=False,
