@@ -189,6 +189,10 @@ class Hosts(ExitStack):
             return Job(self.processes[key], src, start, data, slot is not None)
 
         def open_renderer(payload):
+            if job.get("install_on_start"):
+                renderer.stdin.write(json.dumps(dict(payload, request_ns=start)) + "\n")
+                renderer.stdin.flush()
+                return renderer
             return MetalJob(renderer, payload, start)
 
         if count := job.get("subdivision_host"):
@@ -201,7 +205,7 @@ class Hosts(ExitStack):
                     events = driver.Events(host, stack.enter_context(log.open("w")))
                     stack.callback(events.finish, host)
                     lanes.append((log, host))
-                capture, result = driver.pipeline(src, folder, job, start, open_job)
+                capture, result = driver.pipeline(src, folder, job, start, open_job, open_renderer if renderer else None)
             stats = [driver.inspect_log(log, host.returncode)[0] for log, host in lanes]
             extra = {k: sum(s[k] for s in stats) for k in ("subdivision_meshes", "subdivision_bytes")}
             if not extra["subdivision_meshes"] or extra["subdivision_meshes"] != capture["stages"]["subdivision_meshes"]:
@@ -216,7 +220,7 @@ class Hosts(ExitStack):
         with Job(self.processes[keys[-1]], src, start, job, False, collection_worker=True) as host, log.open("w") as f:
             events = driver.Events(host, f)
             try:
-                capture, result = driver.pipeline(src, folder, job, start, open_job)
+                capture, result = driver.pipeline(src, folder, job, start, open_job, open_renderer if renderer else None)
             finally:
                 events.finish(host)
         if primary is not None and signature != identity(original):

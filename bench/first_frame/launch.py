@@ -59,9 +59,9 @@ def launch_args(scene, tier, output, tag, pack, *, keep=False, defer=False):
         # Never use R8's grouped Monster forced-build combination.
         args += ["--bounded-bands", "--residual"]
     if tier == "hosts":
-        args += ["--camera-only-bakes", "--overlap-geometry", "--mip", "160"]
+        args += ["--install-on-start", "--camera-only-bakes", "--overlap-geometry", "--mip", "160"]
         if classroom:
-            args += ["--worker-plan", "--subdivision-host", "2", "--isolate-subdivision",
+            args += ["--parallel-bands", "8x8", "--worker-plan", "--subdivision-host", "2", "--isolate-subdivision",
                      "--page-route", "0,1,2,2,1,0,2"]
         else:
             args += ["--group-bands", "--material-workers", "--share-source", "--split-collection", "BAT",
@@ -120,7 +120,7 @@ def main():
                 raise ValueError("wrong Cycles process or cache path")
         else:
             stages = result["first_stages"]
-            if (installed != bool(result["pipeline_pack"]) or installed != (stages.get("bundle_hit") == 1)
+            if (installed != bool(result["pipeline_pack"]) or installed != (stages.get("bundle_hit") == (2 if a.tier == "hosts" else 1))
                     or stages.get("bundle_miss") or result.get("cache_hit") or result["device"] != "metal"):
                 raise ValueError("unexpected Metal or cache path")
             if not installed and result["variant"] != ENTRY_NS:

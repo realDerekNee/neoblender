@@ -144,13 +144,31 @@ fn main() {
     if job["resident"] == true {
         return first_frame::resident();
     }
-    if job["bake_pipelines"] == true {
+    if job["bake_pipelines"] == true || job["install_on_start"] == true {
+        if job["install_on_start"] == true {
+            assert!(std::env::var_os("NB_FIRST_FRAME_BUNDLE").is_some());
+            neoblender_render::prepare_persistent();
+        }
         // Package the two opaque-AS, textured specializations without a
         // .blend, a scene export, or a warm-up image. Each consumer still
         // derives its flags from the scene it actually receives.
         for glass in [false, true] {
             neoblender_render::pathtracer::PreparedMetalStill::prewarm_tiled(false, glass, false)
                 .expect("building the first-frame pipeline");
+        }
+        if job["install_on_start"] == true {
+            // The parent does not wait for device readiness before giving
+            // Blender the .blend. Any overrun stays on the critical path.
+            milestone(&job, "pack_loaded");
+            let mut line = String::new();
+            if std::io::stdin().read_line(&mut line).unwrap() == 0 {
+                return;
+            }
+            let request: Value = serde_json::from_str(&line).unwrap();
+            assert!(request["install_on_start"] == true && request["request_ns"].is_u64());
+            assert!(request["direct"] == true && request["await_capture"] == true);
+            assert!(request["runs"] == 1 && request["keep_open"].is_null());
+            run_job(request);
         }
         return;
     }

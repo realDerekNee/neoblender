@@ -78,8 +78,16 @@ def check_hosts(row, engine, barrier, *, height=360):
             raise ValueError("Cycles first render not measured through PNG")
     else:
         stages = row["first_stages"]
+        startup = row.get("install_on_start", False)
+        if startup:
+            launch_ns = row["device_launch_ns"]
+            load_ms = stages["t_pack_loaded"]
+            if (row["device_pid"] in {h["pid"] for h in hosts}
+                    or abs((row["prepared_ns"]-launch_ns)/1e6-row["startup_ms"]) > .001
+                    or not 0 < load_ms <= (start-launch_ns)/1e6 + stages["t_geometry"]):
+                raise ValueError("inconsistent device initialization clock")
         if (not row["pipeline_pack"] or not row["direct"] or not row["still_only"] or not row["refinement"]
-                or stages.get("bundle_hit") != 1 or any(stages.get(k) for k in
+                or stages.get("bundle_hit") != (2 if startup else 1) or any(stages.get(k) for k in
                    ("bundle_miss", "archive_hit", "archive_miss")) or not row["stream_charts"]
                 or abs(render-row["launch_to_png_ms"]) > 0.001
                 or not total < row["refinement"]["file_to_full_ms"]):
@@ -133,6 +141,21 @@ def check_settings(scene, baseline):
         raise ValueError("scene path settings differ from the Cycles render")
 
 
+def verify_grid_schedule(row):
+    for pass_name in ("first_stages", "refinement_stages"):
+        timing = row[pass_name]
+        concurrent = timing.get("concurrent_grids")
+        if row.get("parallel_bands"):
+            shape = [int(v) for v in row["parallel_bands"].split("x")]
+            if (row["name"] != "classroom" or row["height"] != 360 or not row.get("fine_bands")
+                    or not row["group_bands"] or concurrent != 1 or timing["grids_per_command"] != 8
+                    or shape != [timing["group_width"], timing["group_height"]]
+                    or timing["command_count"] != 2*row["spp"]):
+                raise ValueError("unexpected parallel row schedule")
+        elif concurrent:
+            raise ValueError("unexpected concurrent dispatch")
+
+
 def compare(neo, cycles, barrier, *, height=360):
     if len(neo) != 3 or len(cycles) != 3:
         raise ValueError("need three opens from each renderer")
@@ -167,6 +190,8 @@ def compare(neo, cycles, barrier, *, height=360):
                           "render_graph_only","shared_upload","short_pacing","denoiser")]
                 config += [row["sha256"][x] for x in ("geometry.bin","overlay.bin")]
                 config += [row.get("world_worker", 0), row["bake_threads"], row.get("early_bvh", False)]
+                config += [row.get(k) for k in ("keep_charts", "parallel_bands", "isolate_subdivision", "install_on_start")]
+                verify_grid_schedule(row)
                 config += [row.get(k, False) for k in ("fine_bands", "material_workers", "camera_only_bakes")]
                 config += [row.get(k, False) for k in
                            ("overlap_geometry", "stream_mesh", "static_mesh", "bounded_bands", "residual", "defer_full")]
@@ -208,6 +233,8 @@ def compare(neo, cycles, barrier, *, height=360):
     result["height"] = height
     result["target_ms"] = 800. if settings[0] == "monster" else 500.
     result["target"] = height == 360 and result["neo_median_ms"] < result["target_ms"]
+    result["under_target"] = sum(height == 360 and t < result["target_ms"] for t in result["neo"])
+    result["all_under_target"] = result["under_target"] == 3
     return result
 
 

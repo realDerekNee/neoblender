@@ -1,14 +1,16 @@
 """First request on idle Blender hosts, with no .blend or renderer state loaded.
 
 Run under the shared queue. One invocation measures one first open. Inputs
-and the Metal process are created after the clock starts. Worker preparation
-is reported separately. The scratch directory cannot contain a generation.
+always arrive after the clock starts. Optionally the empty renderer loads a
+shipped pack alongside Blender. The host never waits for a Metal ready signal.
+The scratch directory cannot contain a generation.
 """
 import argparse
 import hashlib
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import time
 
@@ -122,7 +124,7 @@ def measure(args, *, launched_ns=None):
     cycles = args.engine == "cycles"
     if not cycles and (not args.still_only or not args.pipeline_pack or args.shader_cache):
         raise ValueError("supply a read-only pipeline pack and --still-only")
-    if cycles and (args.shader_cache or args.pipeline_pack or args.still_only or args.world_worker
+    if cycles and (args.install_on_start or args.shader_cache or args.pipeline_pack or args.still_only or args.world_worker
                    or args.material_workers or args.camera_only_bakes or args.overlap_geometry or args.share_source or args.parallel_open or args.scene_only or args.subdivision_host or args.isolate_subdivision or args.worker_plan or args.page_route is not None
                    or args.split_collection
                    or args.early_bvh or args.bulk_mesh or args.shared_upload or args.short_pacing
@@ -135,6 +137,15 @@ def measure(args, *, launched_ns=None):
     tag = "cycles" if cycles else "first"
     with tempfile.TemporaryDirectory(dir=dest) as tmp, Hosts() as hosts:
         begin = time.time_ns()
+        renderer = None
+        if args.install_on_start:
+            # A fresh, single-use renderer. Both variants load without any
+            # hint, scene ID, previous frame, texture or camera information.
+            payload = json.dumps(dict(install_on_start=True, request_ns=begin))
+            renderer = hosts.enter_context(subprocess.Popen(
+                [driver.BINARY, payload], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True))
+            hosts.callback(Hosts.stop, renderer)
         workers = 2 if cycles else args.chart_workers
         keys, launched = hosts.prepare(args.scene, chart_threads(workers, args.world_worker), cycles=cycles,
                                        workers=workers, world=args.world_worker, split=bool(args.split_collection),
@@ -154,6 +165,8 @@ def measure(args, *, launched_ns=None):
         job["bulk_mesh"] = args.bulk_mesh and not cycles
         job["render_graph_only"] = args.render_graph_only and not cycles
         job["barrier"] = args.barrier
+        if renderer is not None:
+            job.update(install_on_start=True, device_launch_ns=begin, device_pid=renderer.pid)
         if not cycles:
             if args.parallel_bands:
                 job["parallel_bands"] = args.parallel_bands
@@ -236,8 +249,8 @@ def measure(args, *, launched_ns=None):
             if not result["device"] or not result["denoise"] or result["seeds"] != [42]:
                 raise ValueError("unexpected Cycles path")
         else:
-            captured, result = hosts.capture(src, folder, job, start, args.mip)
-            if (job["host_start"] or result["first_stages"].get("bundle_hit") != 1
+            captured, result = hosts.capture(src, folder, job, start, args.mip, renderer=renderer)
+            if (job["host_start"] or result["first_stages"].get("bundle_hit") != (2 if renderer else 1)
                     or result["first_stages"].get("bundle_miss") or result["device"] != "metal"):
                 raise ValueError("expected a first render with a shipped binary")
             logs = [folder / "capture.log"] + [folder / f"first-charts{i}.log" for i in range(job["chart_workers"])]
@@ -301,6 +314,7 @@ def main(*, launched_ns=None):
     p.add_argument("--split-collection", help="evaluate a static mesh collection in an independent reader")
     p.add_argument("--camera-only-bakes", action="store_true", help="omit light sampling tables in unlit charts")
     p.add_argument("--render-graph-only", action="store_true")
+    p.add_argument("--install-on-start", action="store_true", help="load both still pipelines beside startup, before any file is known")
     p.add_argument("--barrier", action="store_true", help="pause all hosts after file open until first render")
     driver.shader_options(p)
     measure(p.parse_args(), launched_ns=launched_ns)
