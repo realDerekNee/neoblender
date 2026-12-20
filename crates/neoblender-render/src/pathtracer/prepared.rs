@@ -370,10 +370,10 @@ impl<'a> PreparedMetalStill<'a> {
     }
 
     /// Per enabled light, Cycles Light Falloff power (0, 1 or 2) and
-    /// hidden ray bits (2 diffuse, 4 glossy, 8 transmission).
+    /// flags (hide 2 diffuse, 4 glossy, 8 transmission, 32 disable shadow rays).
     pub fn with_light_shaders(mut self, shaders: &[(u32, u32)]) -> Result<Self, String> {
         if shaders.len() != self.buffers.falloff.len()
-            || shaders.iter().any(|&(power, hidden)| power > 2 || hidden & !14 != 0)
+            || shaders.iter().any(|&(power, hidden)| power > 2 || hidden & !(14 | 32) != 0)
         {
             return Err("invalid light shader parameters".into());
         }
@@ -462,6 +462,17 @@ impl<'a> PreparedMetalStill<'a> {
             .filter_map(|(i, m)| names.contains(&m.m.name).then_some(i))
             .collect();
         self
+    }
+
+    /// Far plane depth along the optical axis. Legacy snapshots omit it.
+    pub fn with_clip_end(mut self, far: Option<f32>) -> Result<Self, String> {
+        if let Some(depth) = far {
+            if !depth.is_finite() || depth <= self.buffers.film[2] {
+                return Err("far clip plane must be finite and beyond the near plane".into());
+            }
+            self.buffers.clip_end = depth;
+        }
+        Ok(self)
     }
 
     /// Set the reconstruction profile independently of the filter width.
@@ -705,6 +716,21 @@ mod tests {
         };
         let mut front = PreparedMetalStill::new(&scene, &ev, &opts, [0.; 2], 0., &[]).unwrap();
         let mut back = PreparedMetalStill::new(&scene, &ev, &opts, [0.; 2], 2., &[]).unwrap();
+        for invalid in [0., 1., 2., f32::INFINITY, f32::NAN] {
+            assert!(PreparedMetalStill::new(&scene, &ev, &opts, [0.; 2], 2., &[])
+                .unwrap()
+                .with_clip_end(Some(invalid))
+                .is_err());
+        }
+        // The near plane skips red. The far plane excludes green even
+        // after advancing the origin to the near plane.
+        let mut between = PreparedMetalStill::new(&scene, &ev, &opts, [0.; 2], 2., &[])
+            .unwrap()
+            .with_clip_end(Some(2.5))
+            .unwrap();
+        let empty = between.render(2, opts.seed, false).unwrap().0;
+        assert!(empty.rgba.chunks_exact(4).all(|v| v[0] < 5 && v[1] < 5));
+        back = back.with_clip_end(Some(3.01)).unwrap();
         let regular = crate::render_pathtrace_gpu_only(&scene, &ev, &opts).unwrap().0;
         let red = front.render(2, opts.seed, false).unwrap().0;
         assert_eq!(red.rgba, regular.rgba);

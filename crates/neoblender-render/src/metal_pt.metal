@@ -2093,6 +2093,11 @@ inline float3 clip_primary(constant Params &P, float3 o, float3 d) {
 }
 struct LightSample { float3 dir; float dist; float3 le; float pdf; bool mis; uint group; uint hidden; };
 
+// Analytic lamp setting only. Mesh ray visibility uses the low five bits.
+inline bool casts_shadow(thread const LightSample &light) {
+    return (light.hidden & 32u) == 0u;
+}
+
 constant uint MAX_LOCAL_LIGHTS = 16u;
 constant float LIGHT_MIX_FLOOR = 0.02f;
 
@@ -3876,6 +3881,12 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             }
         }
         st.skip_tri = 0xffffffffu;
+        // Test depth in camera space, including lens offset, near clipping
+        // and any preceding transparent hits. A clipped volume exit is a
+        // miss, not an artificial boundary on the camera's far plane.
+        if (st.camera_ray && P.fwd.w > 0.f && h.hit &&
+            dot(o - P.eye.xyz + h.t*d, P.fwd.xyz) > P.fwd.w)
+            h.hit = false;
         // Fast GI keeps translucent continuation, lamps and background.
         // Transmission and the first glossy reflection do not use a bounce.
         if (P.fast_gi.x>0.f && st.n_diff+st.n_gloss-uint(st.n_gloss>0u)>=uint(P.fast_gi.x)) {
@@ -3919,7 +3930,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     bool ok=all?sample_emitter(c,pv,u,i,1.f,ls):sample_light(c,pv,u,ls,0.f,s,false,GuideLobe{float3(0),1.f,0.f});
                     if(ok && ls.pdf>0.f && maxc(ls.le)>0.f){
                         float maxT=isfinite(ls.dist)?ls.dist*(1.f-1.e-4f):INFINITY;
-                        float3 vis=shadow_tr(accel,c,pv,pv,ls.dir,maxT,0xffffffffu,MAX_TRANSPARENT);
+                        float3 vis=casts_shadow(ls)
+                            ? shadow_tr(accel,c,pv,pv,ls.dir,maxT,0xffffffffu,MAX_TRANSPARENT) : float3(1.f);
                         contrib+=w*vis*ls.le*(hg_phase(dot(d,ls.dir),med.anisotropy)/ls.pdf);
                     }
                 }
@@ -3984,7 +3996,9 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                             float3 tr_med = exp(-sigma_t * ls.dist);
                             if (maxc(tr_med) > 1e-6f) {
                                 float tmax = ls.dist * (1.0f - 1e-4f);
-                                ShadowWeight vis = shadow_tr(accel, c, pv, pv, ls.dir, tmax, 0xffffffffu, MAX_TRANSPARENT-st.n_transp);
+                                ShadowWeight vis = casts_shadow(ls)
+                                    ? shadow_tr(accel, c, pv, pv, ls.dir, tmax, 0xffffffffu, MAX_TRANSPARENT-st.n_transp)
+                                    : ShadowWeight(1.f);
                                 if (shadow_max(vis) > 0.0f) {
                                     float ph = hg_phase(dot(d, ls.dir), P.fog_anisotropy);
                                     accumulate(c, ls.group, st.L, st.tp * vol_w * tr_med * ls.le * (ph * vis / ls.pdf), int(st.bounce));
@@ -4435,8 +4449,9 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             if(mass>0.f){
                 float3 so=offset_ray(p,dot(ng,winner.dir)>=0.f?ng:-ng);
                 if (fiber) so=fiber_origin(center,tangent,radius,winner.dir);
-                ShadowWeight vis=shadow_tr(accel,c,p,so,winner.dir,winner.dist*(1.f-1.e-4f),
-                                           h.tri,MAX_TRANSPARENT-st.n_transp);
+                ShadowWeight vis=casts_shadow(winner)
+                    ? shadow_tr(accel,c,p,so,winner.dir,winner.dist*(1.f-1.e-4f),h.tri,MAX_TRANSPARENT-st.n_transp)
+                    : ShadowWeight(1.f);
                 accumulate(c,winner.group,st.L,st.tp*contribution*(mass*vis),int(st.bounce));
             }
         }else
@@ -4476,7 +4491,9 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                         float tmax = isfinite(ls.dist) ? ls.dist * (1.0f - 1e-4f) : INFINITY;
                         float3 tr_med = has_vol ? fog_transmittance(sigma_t, ls.dist) : float3(1.0f);
                         if (maxc(tr_med) > 1e-6f) {
-                            ShadowWeight vis = shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri, MAX_TRANSPARENT-st.n_transp);
+                            ShadowWeight vis = casts_shadow(ls)
+                                ? shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri, MAX_TRANSPARENT-st.n_transp)
+                                : ShadowWeight(1.f);
                             if (shadow_max(vis) > 0.0f) {
 #ifdef NB_NODES
                                 float mis_pdf=ls.pdf*(pair_area?2.f:1.f);

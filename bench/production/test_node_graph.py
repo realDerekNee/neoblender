@@ -16,6 +16,17 @@ class TestNodeGraph(unittest.TestCase):
         self.out = Path(tmp.name)
         self.graph = Compiler(self.out, {})
 
+    def test_bump_resolves_zero_xyz_from_group_vector_without_losing_linked_normals(self):
+        c = self.graph
+        group_zero = c.literal((0, 0, 0))
+        self.assertNotEqual(group_zero, c.zero)
+        self.assertEqual(c.bump_base(group_zero), c.coord("Normal"))
+        self.assertEqual(c.bump_base(c.zero), c.coord("Normal"))
+        self.assertEqual(c.bump_base(c.literal((0, 0, 0, 0.5))), c.coord("Normal"))
+        self.assertEqual(c.bump_base(group_zero, 1), c.coord("Normal", 1))
+        for src in [c.literal((0, 0, 1)), c.literal((-1, 0, 0)), c.coord("TrueNormal")]:
+            self.assertEqual(c.bump_base(src), src)
+
     def test_generated_plane_uses_pre_displacement_height(self):
         plane = np.array([[-1., -1., 0.], [1., 1., 0.], [-1., 1., 0.]])
         displaced = plane.copy()

@@ -88,6 +88,7 @@ def camera(o):
     xs = [p.x / -p.z for p in view]
     ys = [p.y / -p.z for p in view]
     result["near"] = c.clip_start
+    result["far"] = c.clip_end
     result["shift"] = [(max(xs) + min(xs)) / 2, (max(ys) + min(ys)) / 2]
     result["camera"] = dict(
         id=o.name,
@@ -182,6 +183,7 @@ def lamp(o, m):
             smooth=smooth,
             falloff_smooth=falloff_smooth,
             falloff_power=falloff_power,
+            cast_shadow=bool(l.use_shadow),
             # The shared Spot IR has no radius. Carry it alongside the other
             # production-only inputs for normalized spot lights.
             spot_radius=l.shadow_soft_size if l.type == "SPOT" and getattr(l, "normalize", True) else 0.0,
@@ -511,7 +513,7 @@ cards = sky_panels(sky_cards)
 change = portal.apply(sc, sky_cards, meshes)
 if change:
     notes.append(change)
-result["environment"] = world(sc.world)
+result["environment"] = world(sc.world, notes)
 if result["environment"].get("camera_panorama_omitted"):
     notes.append("two directional world maps, using the lighting map for the backdrop")
 if change and cards:

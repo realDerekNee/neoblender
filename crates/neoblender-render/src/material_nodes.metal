@@ -650,7 +650,10 @@ __attribute__((always_inline)) inline void node_op(device const float4 *g,thread
             float amount = r[k.y].x * ((mode & 1u) ? -1.f : 1.f);
             if (mode & 2u)
                 amount *= length(float3(dot(g[8].xyz, q.n), dot(g[9].xyz, q.n), dot(g[10].xyz, q.n)));
-            val = safe_normalize(mix(d, safe_normalize(d - amount * grad), saturate(r[k.x].x)));
+            // Runtime zero vectors and older snapshots use the same
+            // implicit input as a disconnected BSDF normal socket.
+            float3 base = is_zero(d) ? q.n : safe_normalize(d);
+            val = safe_normalize(mix(base, safe_normalize(base - amount * grad), saturate(r[k.x].x)));
             break;
         }
         case 14: {

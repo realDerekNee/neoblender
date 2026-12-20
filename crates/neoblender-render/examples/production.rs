@@ -38,6 +38,11 @@ fn load(out: &Path, spec: &Value) -> Scene {
     scene.environment.preset = EnvPreset::Solid;
     scene.environment.bg_color = serde_json::from_value(env["bg_color"].clone()).unwrap();
     scene.environment.strength = env["strength"].as_f64().unwrap() as f32;
+    if let Some(volume) = env["volume_scatter"].as_object() {
+        scene.environment.fog_density = volume["density"].as_f64().unwrap() as f32;
+        scene.environment.fog_color = serde_json::from_value(volume["color"].clone()).unwrap();
+        scene.environment.fog_anisotropy = volume["anisotropy"].as_f64().unwrap() as f32;
+    }
     scene.environment.hdri_path = env["hdri_path"]
         .as_str()
         .map(|_| out.join("world.hdr").to_str().unwrap().into());
@@ -246,7 +251,9 @@ fn render_job(job: Value) {
         .map(|(v, _)| {
             let value = |key: &str| v.get(key).map_or(0u32, |n| serde_json::from_value(n.clone()).unwrap());
             let radius = v.get("spot_radius").map_or(0., |n| n.as_f64().expect("numeric spot radius"));
-            ((value("falloff_power"), value("hidden_rays")), radius as f32)
+            // This flag is distinct from per-lobe visibility. Old snapshots cast shadows.
+            let flags = value("hidden_rays") | if v["cast_shadow"] == false { 32 } else { 0 };
+            ((value("falloff_power"), flags), radius as f32)
         })
         .unzip();
     let shift = serde_json::from_value(spec["shift"].clone()).unwrap();
@@ -410,6 +417,8 @@ fn render_job(job: Value) {
                     spec["near"].as_f64().unwrap_or(0.) as f32,
                     &profiles,
                 )
+                .unwrap()
+                .with_clip_end(spec["far"].as_f64().map(|z| z as f32))
                 .unwrap()
                 .with_pixel_filter(match spec["limits"]["source_filter"].as_str() {
                     Some("GAUSSIAN") => neoblender_render::pathtracer::StillFilter::Gaussian,

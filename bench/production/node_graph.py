@@ -202,6 +202,15 @@ class Compiler:
             return self.emit("scalar", [i], int(out.type == "RGBA"))
         return i
 
+    def bump_base(self, normal, shift=0):
+        # An unconnected group Vector becomes (0,0,0,1). The fourth
+        # component is padding, so comparing it with the scalar zero ID
+        # loses the implicit smooth normal at a group boundary.
+        op, _, _, rows = self.ops[normal]
+        if op == "constant" and not any(rows[0][:3]):
+            return self.coord("Normal", shift)
+        return normal
+
     def coord(self, name, shift=0):
         self.needs.add(name)
         names = "Generated Object UV Position Normal TrueNormal Incoming Backfacing Tangent Reflection Location Color Alpha Index Material Random ObjectNormal ParticleRandom ParticleIndex"
@@ -527,7 +536,7 @@ class Compiler:
         if t == "BUMP":
             require(not shift, "nested bump")
             a = [self.input(n.inputs["Height"], axis) for axis in range(3)]
-            return self.emit("bump", [*a, normal(), get("Strength"), get("Distance")], int(n.invert))
+            return self.emit("bump", [*a, self.bump_base(normal()), get("Strength"), get("Distance")], int(n.invert))
         if t.startswith("TEX_"):
             uv = (
                 get("Vector")
@@ -914,7 +923,7 @@ class Compiler:
             for kind, _, args in self.leaves:
                 if kind in (6, 7):
                     continue
-                normal = args[2] if args[2] != self.zero else self.coord("Normal")
+                normal = self.bump_base(args[2])
                 args[2] = self.emit(
                     "bump",
                     [*heights, normal, self.one, scale],

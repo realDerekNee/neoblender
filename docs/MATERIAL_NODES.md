@@ -6,6 +6,48 @@ renderer used by the `production` example. The public Scene material, CPU,
 CUDA and native temporal animation paths retain their existing behavior.
 Round 4 adds a frame-sequence path through this same production reader.
 
+## Round 7 snapshot and shading changes
+
+Recapture stills and evaluated animation frames to include the new fields.
+The snapshot signature includes the World volume reader. The R6 product
+defaults and the two-seed linear RGB gate remain unchanged.
+
+- A perspective camera exports `far` alongside `near`. The prepared Metal
+  path tests camera-space depth at each primary intersection, including
+  transparent continuations and volume boundaries. A clipped exit is a
+  background miss. The test leaves the shadow, glossy and scattered ray
+  ranges intact. Old snapshots omit the far plane.
+- Each analytic lamp profile exports `cast_shadow`, defaulting to true
+  when absent. The prepared lamp flags use bit 32 to suppress shadow
+  queries during direct lighting, including illumination inside a volume.
+  The existing per-lobe visibility mask remains separate. In Tree Creature,
+  changing the far plane moves the diagonal cut across the volume shell.
+  Enabling shadows on fakeGroundBounce also darkens the lit side.
+- A constant Henyey–Greenstein Volume Scatter connected to the active
+  Cycles World output exports `environment.volume_scatter` with color,
+  density and anisotropy. The panorama is evaluated on a temporary copy
+  with the volume disconnected. These coefficients feed the existing
+  homogeneous world fog path. Linked coefficients, other phases and mixed
+  volume closures produce capture notes. The current world path samples
+  direct illumination from finite emitters and does not cover arbitrary
+  multiple scattering or overlapping media.
+- A zero vector entering Bump through a group uses the interpolated
+  normal. Three-component zero literals are padded to (0, 0, 0, 1)
+  in the snapshot and previously escaped a scalar-zero ID test. The
+  exporter compares XYZ, and Metal also handles dynamic zeros and old
+  snapshots. Barbershop ceiling and wall materials exercise this path.
+  The material's Blender displacement mode still controls geometry.
+- Run `python3 -m unittest discover -s bench/production` for export
+  regressions. The ignored prepared Metal texture test exercises both
+  clip planes and invalid far distances. Run it under the shared GPU
+  lease with `NB_CLAMP_INDIRECT=1` for its separate clamp assertion.
+- `bench/material_nodes/fixtures7.py` accepts `-- ref DIR` or
+  `-- capture DIR` inside Blender. Its four 64 spp diagnostic controls
+  cover a zero group normal with output displacement in BUMP mode,
+  a far-clipped volume with a shadowless sun, World scatter around a
+  diffuse sphere and a clamped Add Shader lamp inside two glass shells.
+  They are separate from the 89 existing acceptance tests.
+
 ## Physics audit R6 on the material branch
 
 The five port commits through 10f2e8e were applied in order after

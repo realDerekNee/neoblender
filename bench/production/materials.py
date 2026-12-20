@@ -5,6 +5,7 @@ No camera-space shading, irradiance, shadow or beauty pass enters this conversio
 import math
 import os
 import node_graph
+import world_volume
 from packed_world import packed_world_hdr
 import time
 
@@ -856,7 +857,32 @@ def destroy(sc):
     bpy.data.scenes.remove(sc)
 
 
-def world(w):
+def world(w, notes=None):
+    try:
+        volume = world_volume.scatter(w.node_tree) if w else None
+    except ValueError as error:
+        if notes is not None:
+            notes.append(str(error))
+        volume = None
+    if volume is None:
+        return surface_world(w)
+
+    # A panoramic surface lookup must not trace the world medium. Otherwise
+    # attenuation is baked into the lighting map and applied again per ray.
+    surface = w.copy()
+    try:
+        tree = surface.node_tree
+        end = world_volume.output(tree)
+        tree.links.remove(end.inputs["Volume"].links[0])
+        env = surface_world(surface) if end.inputs["Surface"].is_linked else dict(bg_color=[0.0] * 3, strength=1.0)
+    finally:
+        bpy.data.worlds.remove(surface)
+    if volume["density"] and any(volume["color"]):
+        env["volume_scatter"] = volume
+    return env
+
+
+def surface_world(w):
     # A camera-only world is a backdrop, including when the shader is just
     # a white Background. It must not enter either branch of light MIS.
     vis = getattr(w, "cycles_visibility", None)

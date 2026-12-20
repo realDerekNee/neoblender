@@ -70,6 +70,7 @@ class Snapshot:
             "capture.py",
             "materials.py",
             "packed_world.py",
+            "world_volume.py",
             "node_graph.py",
             "displacement.py",
             "config.py",
