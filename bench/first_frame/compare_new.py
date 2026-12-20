@@ -70,6 +70,24 @@ def check_hosts(row, engine, barrier):
     return render
 
 
+def check_geometry(row, capture, elapsed):
+    stages = row["first_stages"]
+    if row.get("split_collection"):
+        aux = capture["collection"]
+        if (aux["bulk_instances"] != row["hosts"][-1]["mesh_count"]
+                or aux["bulk_triangles"] + capture["stages"]["bulk_triangles"] != capture["triangles"]
+                or not 0 < aux["ready_ms"] <= capture["geometry_ready_ms"]):
+            raise ValueError("missing or late auxiliary geometry")
+    if row.get("overlap_geometry") and not (
+            row.get("bulk_mesh") and row.get("early_bvh") and stages.get("prepack_hit") == 1
+            and capture["geometry_ready_ms"] <= stages["t_geometry"] <= stages["t_corners"]
+            <= stages["t_submitted"] <= stages["t_wait"] <= stages["t_atlas"]
+            <= stages["t_render"] < elapsed):
+        raise ValueError("geometry was not staged before the atlas barrier")
+    if row.get("early_bvh") and stages.get("early_hit") != 1:
+        raise ValueError("expected a verified opaque acceleration structure")
+
+
 def compare(neo, cycles, barrier):
     if len(neo) != 3 or len(cycles) != 3:
         raise ValueError("need three opens from each renderer")
@@ -96,7 +114,6 @@ def compare(neo, cycles, barrier):
                     reference[image] = data
             if engine == "neo":
                 capture = load(folder / "first-capture.json")
-                stages = row["first_stages"]
                 if capture["launch_ns"] != row["hosts"][0]["start"] or not capture["triangles"]:
                     raise ValueError("missing fresh geometry")
                 config = [row[k] for k in ("name","spp","mip_size","chart_workers","bulk_mesh",
@@ -107,20 +124,7 @@ def compare(neo, cycles, barrier):
                 config.append(row.get("overlap_geometry", False))
                 config.append(bool(row.get("shared_input")))
                 config.append(row.get("split_collection"))
-                if row.get("split_collection"):
-                    aux = capture["collection"]
-                    if (aux["bulk_instances"] != row["hosts"][-1]["mesh_count"]
-                            or aux["bulk_triangles"] + capture["stages"]["bulk_triangles"] != capture["triangles"]
-                            or not 0 < aux["ready_ms"] <= capture["geometry_ready_ms"]):
-                        raise ValueError("missing or late auxiliary geometry")
-                if row.get("overlap_geometry") and not (
-                        row.get("bulk_mesh") and row.get("early_bvh") and stages.get("prepack_hit") == 1
-                        and capture["geometry_ready_ms"] <= stages["t_geometry"] <= stages["t_corners"]
-                        <= stages["t_submitted"] <= stages["t_wait"] <= stages["t_atlas"]
-                        <= stages["t_render"] < render):
-                    raise ValueError("geometry was not staged before the atlas barrier")
-                if row.get("early_bvh") and row["first_stages"].get("early_hit") != 1:
-                    raise ValueError("expected a verified opaque acceleration structure")
+                check_geometry(row, capture, elapsed)
                 if settings is not None and config != settings:
                     raise ValueError("mixed settings or input geometry")
                 settings = config

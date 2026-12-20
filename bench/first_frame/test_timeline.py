@@ -10,12 +10,30 @@ import zlib
 
 from chart_stream import instance_guess, publish_prediction
 from collection_mesh import insert
+from compare_new import check_geometry
 from new_scene import geometry_digest
 from shared_blend import expand_once
 from timeline import ledger
 
 
 class FirstPng(unittest.TestCase):
+    def test_geometry_submission_must_precede_the_measured_png(self):
+        stages = dict(t_geometry=7, t_corners=8, t_submitted=9, t_wait=10, t_atlas=11, t_render=12,
+                      prepack_hit=1, early_hit=1)
+        row = dict(split_collection="part", hosts=[dict(mesh_count=3)], overlap_geometry=True,
+                   bulk_mesh=True, early_bvh=True, first_stages=stages)
+        part = dict(bulk_triangles=24, bulk_instances=3, ready_ms=6)
+        capture = dict(geometry_ready_ms=7, collection=part, stages=dict(bulk_triangles=45), triangles=69)
+        check_geometry(row, capture, 13)
+        with self.assertRaises(ValueError):
+            check_geometry(row, capture, 12)
+        for change in (dict(ready_ms=8), dict(bulk_triangles=25), dict(bulk_instances=2)):
+            with self.assertRaises(ValueError):
+                check_geometry(row, dict(capture, collection=dict(part, **change)), 13)
+        for change in (dict(prepack_hit=0), dict(t_submitted=11), dict(t_geometry=6), dict(early_hit=0)):
+            with self.assertRaises(ValueError):
+                check_geometry(dict(row, first_stages=dict(stages, **change)), capture, 13)
+
     def test_instance_hint_cannot_override_actual_bin_order(self):
         self.assertEqual(sorted(instance_guess(i) for i in range(1, 8)), [i/8 for i in range(1, 8)])
         with TemporaryDirectory() as tmp:
