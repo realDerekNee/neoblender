@@ -9,7 +9,8 @@ from evidence import load, table
 from coverage import cost, ours, fields
 import ladder
 
-tag = "port6"
+tag = os.getenv("NB_VOLUME_BUILD", "port6")
+assert tag in ("port6", "supported")
 bundle = base / tag
 
 
@@ -25,7 +26,7 @@ def validate():
         "PHYSICS_UNCLAMPED",
     ):
         assert not os.getenv("NB_" + flag)
-    assert ladder.product and ladder.directory == bundle / "ladder"
+    assert ladder.product and ladder.directory == base / "port6/ladder"
 
 
 def check(r):

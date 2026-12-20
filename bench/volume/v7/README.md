@@ -62,12 +62,23 @@ python "$s/matrix_r6.py" f47e883
 python "$s/export_r6.py" "$out/proof/audit-r6"
 python "$s/build.py" port6
 python "$s/roll.py" freeze port6 phone,4096,80 stage,112,0 perfume,1792,144
-python "$s/trial.py" port6 take perfume,1792,144,3,31,36,6 phone,4096,80,3,31,36,6 stage,112,0,3,31,36,6
+# 产品档改动后香水三帧合跑超过本线时限。不要重放该批。
+python "$s/build.py" supported
+python "$s/roll.py" freeze supported phone,4096,80 stage,112,0 perfume,1792,144
+python "$s/trial.py" supported take perfume,1792,144,1,31
 NB_VOLUME_PROFILE=r6 python "$s/product.py" probe perfume,31,128,100 phone,31,1536,100 stage,31,128,100
 NB_VOLUME_PROFILE=r6 python "$s/product.py" ref phone,31 stage,31 perfume,31
-NB_VOLUME_PROFILE=r6 python "$s/product.py" report "$out/proof/r6-product"
+NB_VOLUME_PROFILE=r6 NB_VOLUME_BUILD=supported python "$s/product.py" report "$out/proof/r6-product"
 ```
 
 审查脚本固定 8f882a9，物理档可复用设置、输入、脚本和内容都核对过的 Cycles 端。产品和控制会重新生成。每个原生档都从对应提交重新编译出的探针执行。简版 `--physics-only` 只给物理 45 项、小灯 6 项和配对检查，额外的空间误差看 summary.csv。
 
 测试修订版单独构建。在 b4bb5e9 的源码上执行 `python "$s/build.py" presets`，用 `cmp "$u/port6/volume_frames" "$u/presets/volume_frames"` 校验，再用 `python "$s/regression.py" presets normal metal capped` 分开跑。四个纯数值测试的过滤串为 `pathtracer::volume::tests::forward_`。依次用默认、NB_CLAMP_INDIRECT=1、NB_LEGACY_TRANSPORT=1、NB_PHYSICS_REFERENCE=1、NB_PHYSICS_UNCLAMPED=1 在不同进程执行。
+
+## 移植后的复核
+
+supported 在产品光路不变的条件下，为未钳制的亮点增加相邻样本证据。单独记录 supported 的新预算和运行数据，切勿使用超时进程写出的 PNG 计时。每个香水批次仅一张。practical-200 右列是自适应加 OIDN 的出图，只能检查可见差异。
+
+- `product_common.py "$out/proof/audit-r6"` 提取已验证的产品通用项和小灯，配对的 Cornell 未到齐时只列 41 项。
+- `peaks.py "$out/proof"` 对移植前的开发帧做局部峰值一对一匹配。`window_display.py "$out/proof/diagnosis"` 用 Blender 自带的 Python 将 glass/windows 中同一组固定样本的两类线性结果分别平均后做 AgX 变换。
+- `transfer.py "$out"` 从已完成的 supported 账本抽取开发帧，展示默认光路改变和降低误触发后的共同效果。
