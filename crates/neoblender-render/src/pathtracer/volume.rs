@@ -9,7 +9,7 @@ type V = [f32; 3];
 /// Preserve fine transport detail lost by the denoiser. The weight follows
 /// the standard error of a sample mean and is bounded in deep shadows.
 /// No random grain, external image or neighbourhood transfer.
-pub(super) fn refine(dst: &mut [V], raw: &[V], b: &FogBox, spp: u32, width: usize) {
+pub(super) fn refine(dst: &mut [V], raw: &[V], b: &FogBox, spp: u32, width: usize, counts: &[u16]) {
     use rayon::prelude::*;
     if width == 0 || dst.is_empty() || raw.len() != dst.len() {
         return;
@@ -113,6 +113,15 @@ pub(super) fn refine(dst: &mut [V], raw: &[V], b: &FogBox, spp: u32, width: usiz
             let limit = knee * (peak + 0.003);
             let mag = super::maxc(delta.map(f32::abs)) * gain;
             let weight = gain * limit / (limit * limit + mag * mag).sqrt();
+            // A pilot only identifies where to integrate longer. On a
+            // resampled interface the pixel mean carries the sparkle. Keep
+            // its actual value, including dark gaps along a specular line.
+            let n = counts.get(y * width + x).copied().map_or(spp, u32::from);
+            let weight = if liquid && n > spp {
+                weight.max((n as f32 / 2048.).sqrt().min(1.))
+            } else {
+                weight
+            };
             *smooth = add(*smooth, scale(delta, weight));
         }
     });
@@ -619,11 +628,11 @@ mod tests {
     fn linear_refinement_has_no_synthetic_detail_and_limits_outliers() {
         let mut a = vec![[0.03; 3]; 17 * 13];
         let mut raw = a.clone();
-        refine(&mut a, &raw, &slab(), 96, 17);
+        refine(&mut a, &raw, &slab(), 96, 17, &[]);
         assert_eq!(a, raw);
         raw[220] = [1000.; 3];
         raw[87] = [0.032; 3];
-        refine(&mut a, &raw, &slab(), 96, 17);
+        refine(&mut a, &raw, &slab(), 96, 17, &[]);
         assert!(a[220][0] < 0.05 && a[220][0] > 0.03);
         assert!(a[87][0] > 0.03 && a[87][0] < 0.032);
         assert_eq!(a[86], [0.03; 3]);
@@ -744,13 +753,31 @@ mod tests {
     }
 
     #[test]
+    fn liquid_focus_uses_own_samples_including_dark_interstices() {
+        let mut dst = vec![[0.5; 3]; 144];
+        let mut raw = dst.clone();
+        let mut counts = vec![144; 144];
+        for (i, value) in [(38, 2.), (39, 0.05), (40, 2.)] {
+            raw[i] = [value; 3];
+            counts[i] = 2048;
+        }
+        raw[120] = [1000.; 3];
+        refine(&mut dst, &raw, &bottle(), 144, 12, &counts);
+        for j in 38..=40 {
+            assert!((dst[j][0] - raw[j][0]).abs() < 1e-6);
+        }
+        assert!(dst[120][0] < 0.6);
+        assert_eq!(dst[37], [0.5; 3]);
+    }
+
+    #[test]
     fn liquid_residual_keeps_lines_but_shrinks_unrelated_samples() {
         let response = |offset: usize| {
             let mut dst = vec![[0.5; 3]; 144];
             let mut raw = dst.clone();
             raw[40] = [0.6; 3];
             raw[40 + offset] = [0.6; 3];
-            refine(&mut dst, &raw, &bottle(), 176, 12);
+            refine(&mut dst, &raw, &bottle(), 176, 12, &[]);
             assert_eq!(dst[39], [0.5; 3]);
             dst[40][0] - 0.5
         };
@@ -770,7 +797,7 @@ mod tests {
             for r in raw.iter_mut().step_by(2) {
                 *r = [1.1 * level; 3];
             }
-            refine(&mut dst, &raw, &bottle(), 208, 12);
+            refine(&mut dst, &raw, &bottle(), 208, 12, &[]);
             assert_eq!(dst[1], [level; 3]);
             (dst[0][0] - level) / level
         };

@@ -378,6 +378,9 @@ fn anim_wf_batch(npx: usize, pass1: u32, refine: u32, adaptive_threshold: f32) -
 }
 
 pub(crate) struct GpuImage {
+    /// Completed one-check volume film. Counts use the actual pilot
+    /// schedule, never an estimate from the requested sample ceiling.
+    pub volume_focus: Option<(u32, Vec<u16>)>,
     /// Per-pixel averages (empty when the Metal denoiser ran and the raw AOVs are not needed).
     pub groups: Vec<Vec<[f32; 3]>>,
     pub depth: Vec<f32>,
@@ -2606,7 +2609,7 @@ fn render_attempt(
         };
 
     let mut _wf_guard_hold = None;
-    // Optional one-check adaptive schedule, only for single, complete stills.
+    // Optional focused adaptive schedule, only for single, complete stills.
     // Do not override convergence minimums or combine the two experiments.
     // On single-scatter homogeneous fog the camera transmittance is
     // analytic. Use the existing geometry pilot only on explicit request.
@@ -2618,13 +2621,20 @@ fn render_attempt(
             .fog_box
             .as_ref()
             .is_some_and(|b| b.smoke_scale == 0. && b.liquid.is_none());
+    let liquid_pilot = use_wf
+        && has_transmission
+        && ctx
+            .fog_box
+            .as_ref()
+            .is_some_and(|b| b.liquid.is_some() && b.voxels.is_empty())
+        && (512..=4096).contains(&spp);
     let prefix = if core
         && !textured
         && plan.is_none()
-        && (!has_volume || fog_pilot)
+        && (!has_volume || fog_pilot || liquid_pilot)
         && !raster
         && (!has_transmission || use_wf)
-        && !has_transparent
+        && (!has_transparent || liquid_pilot)
         && npx == film_npx
         && spp >= 64
         && neoblender_ir::envvar::var_os("ADAPTIVE_MIN").is_none()
@@ -2633,7 +2643,10 @@ fn render_attempt(
         neoblender_ir::envvar::var("CORE_FOCUS")
             .ok()
             .and_then(|v| v.parse::<u32>().ok())
-            .filter(|x| (4..=96).contains(x) && x % 4 == 0 && *x < spp)
+            .filter(|x| {
+                let range = if liquid_pilot { 128..=256 } else { 4..=96 };
+                range.contains(x) && x % 4 == 0 && *x < spp
+            })
     } else {
         None
     };
@@ -2647,16 +2660,27 @@ fn render_attempt(
     params.adaptive_min_spp = adaptive.map_or(0, |a| a.first_check());
     #[cfg(test)]
     let prefix = crate::metal_still::TEST_PREFIX.get().or(prefix);
+    // Geometry edges need more paths than a smooth receiver. A very
+    // narrow specular reflection needs a third budget, not the same
+    // ceiling on every silhouette. Keep the original fixed-spp path.
+    let rim = prefix.is_some() && (fog_pilot || liquid_pilot) && spp >= 1024;
+    const EDGE_SAMPLES: u32 = 640;
     let next_stop = |start: u32| match prefix {
         Some(n) if start < n => n,
+        Some(_) if rim && start < EDGE_SAMPLES => EDGE_SAMPLES,
         Some(_) => spp,
         None => adaptive.map_or(spp, |a| a.next_stop(start, spp)),
     };
-    let check_now =
-        |done: u32| done < spp && prefix.map_or_else(|| adaptive.is_some_and(|a| a.is_check(done)), |n| n == done);
+    let check_now = |done: u32| {
+        done < spp
+            && prefix.map_or_else(
+                || adaptive.is_some_and(|a| a.is_check(done)),
+                |n| n == done || (rim && done == EDGE_SAMPLES),
+            )
+    };
     if let Some(n) = prefix {
         params.guide_mode |= 0x4000;
-        if has_transmission {
+        if has_transmission && !liquid_pilot {
             params.guide_mode |= 0x8000;
         }
         params.adaptive_min_spp = n;
@@ -2749,7 +2773,9 @@ fn render_attempt(
             && params.medium.liquid[1][3] > 0.
             && progress.stride == 0
             && s0 == 0
-            && adaptive_gpu.is_none()
+            // The liquid pilot never uses half-buffer error. History
+            // collection must finish before the first compact dispatch.
+            && (adaptive_gpu.is_none() || (liquid_pilot && prefix.is_some_and(|n| n >= 128)))
             && params.volume_bounces > 0
             && spp >= 16
         {
@@ -2823,7 +2849,16 @@ fn render_attempt(
                     // A sparse set of surviving rays may concentrate on
                     // refractive edges. Limit work per encoder as well as
                     // queue capacity. Never change the reduction group.
-                    packed_samples.min(film_batch * 4)
+                    // A small tail can combine more *groups* while still
+                    // staying inside the existing four-group path allowance
+                    // for a full 128k edge pass. No extra allocation,
+                    // no change to sample order, or to the dense pass.
+                    let groups = if (rim || liquid_pilot) && prefix.is_some() {
+                        (524288 / live.max(1) / film_batch as usize).clamp(4, 32) as u32
+                    } else {
+                        4
+                    };
+                    packed_samples.min(film_batch * groups)
                 } else {
                     packed_samples
                 }
@@ -3069,9 +3104,9 @@ fn render_attempt(
                 enc.setBuffer_offset_atIndex(Some(&acc_n), 0, 4);
                 enc.setBuffer_offset_atIndex(
                     Some(
-                        adaptive_gpu
+                        flight_history
                             .as_ref()
-                            .map_or_else(|| flight_history.as_ref().unwrap_or(&acc_c), |a| &a.half_sum),
+                            .unwrap_or_else(|| adaptive_gpu.as_ref().map_or(&acc_c, |a| &a.half_sum)),
                     ),
                     0,
                     5,
@@ -3413,6 +3448,18 @@ fn render_attempt(
         lap("metal-nn", tp);
     }
     let tp = std::time::Instant::now();
+    #[cfg(test)]
+    if let (Ok(path), Ok(_)) = (std::env::var("NB_DUMP_AOV"), std::env::var("NB_VOLUME_PROBE")) {
+        // Same completed float4 buffer used below for normalizing the film.
+        let values = unsafe { std::slice::from_raw_parts(acc_a.contents().as_ptr().cast::<[f32; 4]>(), npx) };
+        let bytes: Vec<_> = values.iter().flat_map(|p| (p[3] as u16).to_le_bytes()).collect();
+        std::fs::write(format!("{path}.samples"), bytes).unwrap();
+        if std::env::var_os("NB_PROBE_VARIANCE").is_some() {
+            let v = unsafe { std::slice::from_raw_parts(acc_c.contents().as_ptr().cast::<[f32; 4]>(), npx) };
+            let bytes: Vec<_> = v.iter().flat_map(|p| p[3].to_le_bytes()).collect();
+            std::fs::write(format!("{path}.moment"), bytes).unwrap();
+        }
+    }
     let read = |b: &Buffer| -> Vec<[f32; 3]> {
         let s = unsafe { std::slice::from_raw_parts(b.contents().as_ptr() as *const [f32; 4], npx) };
         if adaptive_threshold > 0.0 {
@@ -3432,6 +3479,12 @@ fn render_attempt(
     let need = plan.is_some() || denoised.is_none() || neoblender_ir::envvar::var_os("DUMP_AOV").is_some();
     let out = if need {
         GpuImage {
+            volume_focus: prefix.filter(|_| has_volume).map(|base| {
+                // The GPU has finished. The same float4 is read below for
+                // normalization. Keep the count only for focused volumes.
+                let values = unsafe { std::slice::from_raw_parts(acc_a.contents().as_ptr().cast::<[f32; 4]>(), npx) };
+                (base, values.iter().map(|a| a[3] as u16).collect())
+            }),
             groups: if let Some(buffer) = &groups {
                 // Completed, shared, allocated as group_count tightly packed float4 planes.
                 let values = unsafe {
@@ -3474,6 +3527,7 @@ fn render_attempt(
         }
     } else {
         GpuImage {
+            volume_focus: None,
             groups: vec![],
             depth: vec![],
             color: Vec::new(),
@@ -4525,8 +4579,8 @@ impl GpuAnimSession {
             (None, None) => return Err("empty AS".into()),
         };
 
-        let has_volume = self.medium.liquid[1][3] > 0.
-            || (self.fog_density > 0.0 && self.fog_color.iter().any(|&v| v > 0.0));
+        let has_volume =
+            self.medium.liquid[1][3] > 0. || (self.fog_density > 0.0 && self.fog_color.iter().any(|&v| v > 0.0));
         let anim_adaptive = if sample_start == 0 && sample_count == total_spp && finalize && denoise && cam1.is_none() {
             neoblender_ir::envvar::var("ANIM_ADAPTIVE")
                 .ok()
@@ -5828,6 +5882,94 @@ fn core_metal_focus_guards() {
         assert_eq!(check(true, 0, 0., 0.), 2);
         assert_eq!(check(false, 6, 1., 0.), 7);
         assert_eq!(check(false, 6, 0., 1.), 7);
+    });
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires an idle Metal ray-tracing GPU"]
+fn core_metal_focus_liquid_neighbors() {
+    objc2::rc::autoreleasepool(|_| {
+        let g = gpu().unwrap();
+        let check = |center: usize, rare: bool, rim: bool| {
+            let n = if rim { 640f32 } else { 144f32 };
+            let mut params = Params {
+                width: 17,
+                height: 1,
+                guide_mode: 0x800 | 0x1000 | 0x4000,
+                adaptive_threshold: 0.05,
+                sample_count: n as u32,
+                ..Default::default()
+            };
+            if rim {
+                params.sample_start = 560;
+                params.sample_count = 80;
+                params.adaptive_min_spp = 80;
+            } else {
+                params.medium.liquid[1][3] = 1.;
+            }
+            let mut mask = AdaptiveGpu::new(g, 17, true).unwrap();
+            mask.half_sum = buf_with(&g.dev, &[[0f32; 4]; 17]).unwrap();
+            let mut sums = [[0f32; 4]; 17];
+            let total = if rim && rare { 4. * n } else { 3. * n };
+            sums[center] = [
+                total,
+                total,
+                total,
+                if rare { total * total } else { total * total / n },
+            ];
+            let color = buf_with(&g.dev, &sums).unwrap();
+            let normals = buf_with(&g.dev, &[[0f32; 4]; 17]).unwrap();
+            let albedo = buf_with(&g.dev, &[[0f32, 0., 0., n]; 17]).unwrap();
+            let (_, count) =
+                crate::metal_still::run(true, 0, |a| mask.check(g, &params, &color, &albedo, &normals, a)).unwrap();
+            // A lone sample may schedule neighboring pixels but cannot
+            // choose its own denominator, even at a film boundary.
+            let active = unsafe { std::slice::from_raw_parts(mask.active.contents().as_ptr().cast::<u32>(), 17) };
+            assert_eq!(active[center], 0);
+            assert_eq!(active.iter().filter(|&&v| v != 0).count(), count as usize);
+            count
+        };
+        assert_eq!(check(8, false, false), 0);
+        assert_eq!(check(8, true, false), 14);
+        assert_eq!(check(0, true, false), 9);
+        // On the second check only the two pixels on either side remain
+        // active. The center alone cannot prolong its own sampling.
+        assert_eq!(check(8, false, true), 0);
+        assert_eq!(check(8, true, true), 4);
+        assert_eq!(check(0, true, true), 2);
+        // An isolated cluster of noisy paths beside a stable interface:
+        // the pilot schedules only the intermediate tier. Even a new
+        // bright path in that tier cannot change its predetermined stop.
+        let mut params = Params {
+            width: 17,
+            height: 17,
+            guide_mode: 0x800 | 0x1000 | 0x4000,
+            adaptive_threshold: 0.05,
+            sample_count: 144,
+            adaptive_min_spp: 144,
+            ..Default::default()
+        };
+        params.medium.liquid[1][3] = 1.;
+        let mask = AdaptiveGpu::new(g, 289, true).unwrap();
+        let mut c = [[36f32, 36., 36., 9.]; 289];
+        for y in (2..=14).step_by(3) {
+            for x in (2..=5).step_by(3) {
+                c[y * 17 + x][3] = 36. * 36.;
+            }
+        }
+        let a = buf_with(&g.dev, &[[0f32, 0., 0., 144.]; 289]).unwrap();
+        let color = buf_with(&g.dev, &c).unwrap();
+        let (_, first) = crate::metal_still::run(true, 0, |r| mask.check(g, &params, &color, &a, &a, r)).unwrap();
+        assert!(first > 0 && first < 289);
+        let active = unsafe { std::slice::from_raw_parts(mask.active.contents().as_ptr().cast::<u32>(), 289) };
+        assert_eq!(active[8 * 17 + 8], 2);
+        params.sample_start = 632;
+        params.sample_count = 8;
+        c[8 * 17 + 5] = [900., 900., 900., 810000.];
+        let color = buf_with(&g.dev, &c).unwrap();
+        let (_, last) = crate::metal_still::run(true, 0, |r| mask.check(g, &params, &color, &a, &a, r)).unwrap();
+        assert_eq!(last, 0);
     });
 }
 
