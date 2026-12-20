@@ -2,11 +2,11 @@
 
 import ctypes as ct
 import hashlib
-import sys
 import io
 import json
 import os
 import struct
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from itertools import chain
@@ -112,7 +112,14 @@ def decode_png(data, space, mode, dest):
         raw.tofile(f)
 
 
+def write_array(dest, raw):
+    with dest.open("xb") as f:
+        raw.tofile(f)
+
+
 class AtlasWriter:
+    async_raw = False
+
     def __init__(self, path, version, base=None):
         self.path = Path(path)
         self.version = version
@@ -206,8 +213,16 @@ class AtlasWriter:
                 values[3::4] = 1
             raw = values
         t2 = time.perf_counter()
-        with dest.open("xb") as f:
-            raw.tofile(f)
+        # RNA has already copied the pixels into a private array. The
+        # writer owns that storage, never the image or a Blender pointer.
+        if self.async_raw and raw.nbytes <= 128 << 20:
+            if self.pool is None:
+                self.pool = ThreadPoolExecutor(max_workers=2)
+            while len(self.tasks) >= 2:
+                self.tasks.pop(0).result()
+            self.tasks.append(self.pool.submit(write_array, dest, raw))
+        else:
+            write_array(dest, raw)
         self.read += t1 - t
         self.pack += t2 - t1
         self.write += time.perf_counter() - t2

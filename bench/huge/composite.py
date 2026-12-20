@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -90,6 +91,13 @@ class Film(bpy.types.RenderEngine):
 
 bpy.utils.register_class(Film)
 r.engine = Film.bl_idname
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from constant_mask import prepare
+
+constant = {}
+if requested == "project" and os.getenv("NB_STATIC_MASK", "1") == "1":
+    constant = prepare(bpy, sc, tree, out)
+
 rows = []
 for i in range(job["count"]):
     t = time.perf_counter()
@@ -160,6 +168,7 @@ print(
     json.dumps(
         {
             "rows": rows,
+            "constant": constant,
             **({"first_ms": (done - single) * 1000} if single is not None else {}),
             "project_device": project_device,
             "configured": configured,

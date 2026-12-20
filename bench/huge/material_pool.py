@@ -133,19 +133,21 @@ def worker(job, lane):
     from render_tangent import serve
 
     tangents = serve(tmp, root)
-    result = dict(
-        tangents=tangents,
-        loaded_ms=1000 * (loaded - t),
-        materials=count,
-        open_ms=1000 * (opened - t),
-        atlas=stats,
-        elapsed_ms=1000 * (time.perf_counter() - t),
-    )
+    result = {
+        "tangents": tangents,
+        "loaded_ms": 1000 * (loaded - t),
+        "materials": count,
+        "open_ms": 1000 * (opened - t),
+        "atlas": stats,
+        "elapsed_ms": 1000 * (time.perf_counter() - t),
+    }
     (tmp / "summary").write_text(json.dumps(result))
     os.rename(tmp / "summary", tmp / "done")
 
 
 class WorkerAtlas(AtlasWriter):
+    async_raw = True
+
     def __init__(self, dest, version, lanes):
         super().__init__(dest, version)
         self.lanes = lanes
