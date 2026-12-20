@@ -2496,7 +2496,7 @@ fn render_attempt(
 
     lap("upload", tp);
     let tp = std::time::Instant::now();
-    let glass_guide = if crate::pathtracer::reciprocal_bsdf()
+    let glass_guide = if (crate::pathtracer::physics_reference() || crate::pathtracer::reciprocal_bsdf())
             && ls.mirror_plane[..3].iter().any(|&x| x != 0.) {
             // A negative signed height distinguishes a plane from a glass cone.
             if ls.mirror_plane[3] > 0. { ls.mirror_plane.map(|x| -x) } else { ls.mirror_plane }
