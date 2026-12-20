@@ -6,14 +6,26 @@ SEEDS = (233, 9941)
 PAIRS = ('cornell', 'area', 'clamp1', 'clamp100', 'roughglass', 'direct', 'bounce', 'port2', 'port60')
 PROFILES = {
     'physics': dict(sample_clamp_indirect=0, blur_glossy=0, glossy_bounces=12),
-    'product': dict(sample_clamp_indirect=10, blur_glossy=1, glossy_bounces=4),
-    'control': dict(sample_clamp_indirect=0, blur_glossy=1, glossy_bounces=4),
+    # Independent unclamped control retains the same depth and BSDF as product.
+    'product': dict(sample_clamp_indirect=0, blur_glossy=0, glossy_bounces=8),
+    'control': dict(sample_clamp_indirect=0, blur_glossy=0, glossy_bounces=8),
+    'clamped': dict(sample_clamp_indirect=10, blur_glossy=0, glossy_bounces=8),
+    'legacy': dict(sample_clamp_indirect=10, blur_glossy=1, glossy_bounces=4),
+    'legacy-control': dict(sample_clamp_indirect=0, blur_glossy=1, glossy_bounces=4),
 }
 BASE = dict(max_bounces=12, diffuse_bounces=4, transmission_bounces=12,
             transparent_max_bounces=8, volume_bounces=0, sample_clamp_direct=0,
             pixel_filter_type='BLACKMAN_HARRIS', filter_width=1.5, use_denoising=False,
             use_adaptive_sampling=False, caustics_reflective=True, caustics_refractive=True)
-FLAGS = dict(physics='PHYSICS_REFERENCE=1', product='', control='PHYSICS_UNCLAMPED=1')
+FLAGS = dict(physics='PHYSICS_REFERENCE=1', product='', control='PHYSICS_UNCLAMPED=1',
+             clamped='CLAMP_INDIRECT=1', legacy='LEGACY_TRANSPORT=1')
+FLAGS['legacy-control'] = 'LEGACY_TRANSPORT=1 PHYSICS_UNCLAMPED=1'
+
+
+def validate_transport(adapter, profiles):
+    if 'product' in profiles and adapter != 'native-r6':
+        raise ValueError('Product requires the R6 native defaults. Replay frozen R5 draws at 6a955c5.')
+
 
 # Frozen R1 sharp+delta port60 average at 2d02f92 (512 spp x three).
 # Empirical cross-check, independent of the version being judged.

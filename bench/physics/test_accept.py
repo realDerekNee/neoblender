@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 from accept import dark_mode, tile_error, clipped, check_run, isolated, work
 from adapter import specialize
-from profiles import plan, cases
+from profiles import plan, cases, validate_transport, FLAGS
 
 class Audit(unittest.TestCase):
     def test_pilot_backend_is_locked(self):
@@ -21,13 +21,27 @@ class Audit(unittest.TestCase):
         self.assertEqual(p['cases'], q['cases'])
         self.assertEqual(c['cases'], q['cases'])
         self.assertEqual(len(c['cases']), 18)
-        self.assertEqual({k for k in c['cycles'] if c['cycles'][k]!=q['cycles'][k]},
+        self.assertEqual(c['cycles'], q['cycles'])
+        self.assertEqual(FLAGS['product'], '')
+        self.assertEqual(FLAGS['control'], 'PHYSICS_UNCLAMPED=1')
+        forced = plan('clamped')['cycles']
+        self.assertEqual({k for k in forced if forced[k] != q['cycles'][k]},
                          {'sample_clamp_indirect'})
         self.assertEqual(p['cycles']['sample_clamp_indirect'], 0)
         self.assertEqual(p['cycles']['blur_glossy'], 0)
         self.assertEqual(p['cycles']['glossy_bounces'],12)
-        self.assertEqual(q['cycles']['sample_clamp_indirect'], 10)
-        self.assertEqual(q['cycles']['blur_glossy'], 1)
+        self.assertEqual(forced['sample_clamp_indirect'], 10)
+        self.assertEqual(q['cycles']['sample_clamp_indirect'], 0)
+        self.assertEqual(q['cycles']['blur_glossy'], 0)
+        self.assertEqual(q['cycles']['glossy_bounces'], 8)
+        self.assertEqual(plan('legacy')['cycles']['glossy_bounces'], 4)
+
+    def test_product_refuses_wrong_preset(self):
+        validate_transport('native', ['physics'])
+        validate_transport('native-r6', ['physics', 'product'])
+        with self.assertRaisesRegex(ValueError, 'R6'):
+            validate_transport('native', ['product'])
+        self.assertEqual(specialize(Path('crates/neoblender-render/src')), 'native-r6')
 
     def test_convergence_and_resolution_controls(self):
         from convergence import high

@@ -205,6 +205,8 @@ def measure(d, receipt, blender, smoke_probes):
                 adapter = build(binary,revision=sha,timed=True)
                 rec = dict(binary=binary,revision=sha,adapter=adapter,
                            probe_sha256=hashlib.sha256((work/binary).read_bytes()).hexdigest())
+            from profiles import validate_transport
+            validate_transport(rec['adapter'], [p['profile']])
             records[ref] = rec
     put(d/'builds.json',records)
     for f in (pack['frames'] if p['tier']=='full' else ['all']):

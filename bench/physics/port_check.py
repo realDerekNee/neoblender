@@ -13,7 +13,7 @@ def rows(path):
 
 
 def check(root, rec, high=None):
-    if rec['adapter']!='native' or set(rec['profiles'])!={'physics','product'}:
+    if rec['adapter']!='native-r6' or set(rec['profiles'])!={'physics','product'}:
         raise ValueError('Need a native two-preset port, including the unclamped control.')
     report(root,rec)
     path = root/rec['binary']
@@ -22,10 +22,13 @@ def check(root, rec, high=None):
     cycles = {r['case']:r for r in rows(path/'cycles.csv') if r['profile']=='product'}
     physics = summary['physics']
     passed = (physics['energy_passed']=='True' and
+              all(int(summary[m]['common']) == 45 and int(summary[m]['stress']) == 6
+                  and summary[m]['energy_passed'] == 'True' for m in ('physics','product')) and
               all(product[k]['passed']=='True' for k in
                   ('matched','millimeters1','millimeters2','clearChannel','negative','nonfinite'))
               and all(r['passed']=='True' for r in cycles.values())
-              and float(cycles['clamp100']['neo_clip_pct'])>0)
+              and abs(float(cycles['clamp100']['neo_clip_pct'])) < 1e-6
+              and abs(float(cycles['clamp100']['cycles_clip_pct'])) < 1e-6)
     if rec['dark']:
         passed = passed and physics['pilot_passed']=='True'
     if high:

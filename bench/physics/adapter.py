@@ -4,10 +4,29 @@ def specialize(src):
     shader = (src/'metal_pt.metal').read_text()
     rust = (src/'metal_pt.rs').read_text()
     cpu = (src/'pathtracer.rs').read_text()
-    required = ['MAX_DIFFUSE = 4;', 'MAX_GLOSSY = 4;', 'MAX_TRANSMISSION = 12;',
+    required = ['MAX_DIFFUSE = 4;', 'MAX_TRANSMISSION = 12;',
                 'MAX_TRANSPARENT = 8;', 'CLAMP_INDIRECT = 30.0f;', 'FILTER_GLOSSY = 1.0f;']
     if not all(x in shader for x in required) or 'FILTER_WIDTH: f32 = 3.0;' not in cpu:
         raise ValueError('Check the new renderer limits/filter before comparing to Cycles')
+    if 'fn filter_glossy()' in cpu and 'LEGACY_TRANSPORT' in cpu:
+        for token in ('MAX_GLOSSY = NB_RECIPROCAL ? 8u : 4u;', '#define NB_RECIPROCAL 1','#define NB_BLUR 0','#define NB_UNCLAMPED 1'):
+            if token not in shader:
+                raise ValueError('R6 precompiled defaults differ from the transport preset')
+        if not (shader.count('!NB_UNCLAMPED && s > CLAMP_INDIRECT') == 2
+                and shader.count('NB_BLUR && blur_pdf') +
+                    shader.count('(NB_BLUR || (!NB_REF && P.limits.w)) && blur_pdf') +
+                    shader.count('(NB_BLUR || (!NB_REF && P.limits.w)) && !sharp_caustics(P) && blur_pdf') +
+                    shader.count('NB_BLUR && !sharp_caustics(P) && blur_pdf') == 2
+                and shader.count('n_gloss > MAX_GLOSSY') +
+                    shader.count('n_gloss > (P.limits.w ? P.limits.y : MAX_GLOSSY)') ==
+                    shader.count('!NB_REF && st.n_gloss') +
+                    shader.count('!NB_REF && n_gloss') == 2
+                and all(x in rust for x in ('physics_reference()', 'physics_unclamped()',
+                       'reciprocal_bsdf()', 'filter_glossy()', 'reflection_tables()'))):
+            raise ValueError('Incomplete R6 transport mapping')
+        return 'native-r6'
+    if "MAX_GLOSSY = 4;" not in shader:
+        raise ValueError("Unknown historical glossy cap")
     if 'fn physics_reference()' in cpu:
         if not (shader.count('!NB_UNCLAMPED && s > CLAMP_INDIRECT') == 2
                 and shader.count('!NB_REF && blur_pdf') +

@@ -6,7 +6,7 @@ START = Path.cwd()
 from build import build as compile_probe, here, work
 from fixtures import build
 from profiles import (SEEDS, PAIRS, FLAGS, PORT60, PILOT, cases, paired_cases,
-                      plan, needle_cases, dark_cases)
+                      plan, needle_cases, dark_cases, validate_transport)
 from run import run
 from score import load, save, metrics, meanerr, nrmse, np, median_filter, point_sum
 from scipy.ndimage import convolve
@@ -118,6 +118,7 @@ def dark_mode(rec, label):
 
 
 def report(root, rec):
+    validate_transport(rec['adapter'], rec['profiles'])
     name = rec['binary']
     dest = root/name
     profiles = rec['profiles']
@@ -282,6 +283,7 @@ def main():
             print(r['ref'],r['revision'],flush=True)
             binary = r['binary']
             r['adapter'] = compile_probe(binary,revision=r['revision'],source_repo=repo)
+            validate_transport(r['adapter'], profiles)
             r['probe_sha256'] = hashlib.sha256((work/binary).read_bytes()).hexdigest()
             manifest.write_text(json.dumps(records,indent=2))
             execute(binary,dest/binary,modes,r['dark'],r['mirror'])

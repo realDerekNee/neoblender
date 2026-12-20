@@ -37,7 +37,7 @@ def suite():
     return {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
             for p in (ROOT/name for name in (
                 'blind.py','blind_score.py','holdout.py','build.py','adapter.py','closure.rs',
-                'fixtures.py','profiles.py','run.py','probe.rs','timing.rs','paired_cycles.py','lock.sh'))}
+                'fixtures.py','profiles.py','run.py','probe.rs','timing.rs','paired_cycles.py','lock.sh','gpu_fifo.py'))}
 
 
 def put(path, data):
