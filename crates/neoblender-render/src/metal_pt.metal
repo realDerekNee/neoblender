@@ -12,7 +12,6 @@ using namespace raytracing;
 #define INV_PI_F 0.31830988618379067154f
 
 constant uint MAX_DIFFUSE = 4;
-constant uint MAX_GLOSSY = 4;
 constant uint MAX_TRANSMISSION = 12;
 constant uint MAX_TRANSPARENT = 8;
 #ifndef NB_EXTRA_VOLUME
@@ -27,10 +26,17 @@ constant uint MAX_VOLUME = NB_EXTRA_VOLUME;
 #endif
 // Layer and multiscatter evaluation, including its sampling density, must
 // change together. NB_REF still controls delta lobes and path settings.
-#define NB_RECIPROCAL (NB_REF && !NB_CYCLES_BSDF)
+// The host sets NB_RECIPROCAL independently from the depth budget.
 #ifndef NB_UNCLAMPED
-#define NB_UNCLAMPED 0
+#define NB_UNCLAMPED 1
 #endif
+#ifndef NB_RECIPROCAL
+#define NB_RECIPROCAL 1
+#endif
+#ifndef NB_BLUR
+#define NB_BLUR 0
+#endif
+constant uint MAX_GLOSSY = NB_RECIPROCAL ? 8u : 4u;
 constant float CLAMP_INDIRECT = 30.0f;
 constant float FILTER_GLOSSY = 1.0f;
 constant float COAT_IOR = 1.5f;
@@ -767,7 +773,7 @@ inline float3 glass_energy_multiplier(device const float *tab, float alpha, floa
 // tint: metal F0 (Schlick base) or glass transmission tint; unused by the other lobes.
 struct Lobe { uint kind; float alpha; float eta; float sw; float3 n; float3 tint; float3 weight; };
 struct Closure {
-#if NB_REF
+#if NB_RECIPROCAL
     device const float *tab;
 #endif
     Lobe lobes[MAX_LOBES]; uint n; float sw_sum; float3 emission; float3 ng; };
@@ -836,7 +842,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
                              float3 wi, bool backfacing, float blur, bool want_aov, thread Aov &aov, float metal, float3 emission, bool unlit) {
     Closure c;
     if (FC_FIXED_LOBES) c = Closure{};
-#if NB_REF
+#if NB_RECIPROCAL
     c.tab = tab;
 #endif
     c.n = 0; c.sw_sum = 0.0f; c.emission = float3(0); c.ng = ng;
@@ -974,7 +980,7 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
     // the single-scatter transmission has no support (pathtracer.rs).
     float3 h = hu / hl;
     float chi = dot(h, wi), cho = dot(h, wo);
-    if (NB_REF && is_trans && (chi * cho >= 0.f || chi * dot(h, n) <= 0.f)) return float4(0);
+    if ((NB_RECIPROCAL || NB_REF) && is_trans && (chi * cho >= 0.f || chi * dot(h, n) <= 0.f)) return float4(0);
     float fr = fresnel_dielectric(fabs(chi), eta).x;
     float3 refl = float3(fr);
     float3 tr = l.tint * (1.0f - fr);
@@ -990,7 +996,7 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
     return float4(l.weight * (is_trans ? tr : refl) * g, pdf);
 }
 
-#if NB_REF
+#if NB_RECIPROCAL
 inline float2 residual_energy(device const float *tab, thread const Lobe &l, float mu) {
     if (l.kind == K_DIFFUSE || l.alpha <= 1.e-4f || (l.kind == K_GLASS && l.eta == 1.f)) return float2(0);
     if (l.kind == K_GLASS) {
@@ -1227,7 +1233,7 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
         // u.w was unused for diffuse, independent of the lobe choice.
         // Mirror-folded area sample. See mirror_proposal in pathtracer.rs.
         // No shortcuts around intersection, shadows, or the mirror boundary.
-        if (NB_REF && dot(guide.xyz, guide.xyz) > 0.5f) {
+        if (NB_RECIPROCAL && guide.w <= 0.f && dot(guide.xyz, guide.xyz) > 0.5f) {
             float3 m = guide.xyz;
             float3 origin = p + 2.f * (guide.w - dot(m, p)) * m;
             for (uint i = 0; i < ctx.P->n_lights; ++i) {
@@ -3042,7 +3048,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if (backfacing) n = -n;
 
         float blur_pdf = FILTER_GLOSSY * st.min_ray_pdf;
-        float blur = !NB_REF && blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
+        float blur = NB_BLUR && blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
 
         Aov aov;
         aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
@@ -4616,7 +4622,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             if (backfacing) n = -n;
 
             float blur_pdf = FILTER_GLOSSY * min_ray_pdf;
-            float blur = !NB_REF && blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
+            float blur = NB_BLUR && blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
 
             Aov aov;
             aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;

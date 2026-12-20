@@ -7,8 +7,8 @@
 //!   refraction) -> dielectric specular (layer albedo) -> Lambert diffuse; alpha as transparent pass-through
 //! * Next-event estimation with power-heuristic MIS: area lights (spherical-rectangle sampling, hittable by
 //!   non-camera rays), point/spot/sun, emissive triangles, importance-sampled world map
-//! * Cycles light-path rules: bounces 12 / diffuse 4 / glossy 4 / transmission 12 / transparent 8, indirect
-//!   sample clamp 10, filter-glossy 1.0, Russian roulette after the first bounce
+//! * Product path limits: 12 / diffuse 4 / glossy 8 / transmission 12 / transparent 8.
+//!   Reciprocal scattering, sharp interfaces, no implicit HDR clamp. LEGACY_TRANSPORT restores R5.
 //! * Object-space procedural textures + bump identical to the node graphs the bridge writes
 //! * Denoising with OIDN's RT network: as Metal compute kernels (`metal_nn`, default for GPU previews) or
 //!   Intel OIDN itself (`oidn`), A-Trous fallback (`HB_DENOISER`); AgX Base display transform
@@ -50,13 +50,24 @@ pub(crate) fn cycles_bsdf() -> bool {
     *OPT.get_or_init(|| physics_reference() && neoblender_ir::envvar::var("CYCLES_BSDF").as_deref() == Ok("1"))
 }
 
-fn reciprocal_bsdf() -> bool {
-    physics_reference() && !cycles_bsdf()
+// Transport choices are independent of the glossy bounce cap in product.
+// Keep the old model available for frozen draws and for single-variable controls.
+pub(crate) fn reciprocal_bsdf() -> bool {
+    static OPT: OnceLock<bool> = OnceLock::new();
+    *OPT.get_or_init(|| (physics_reference() || neoblender_ir::envvar::var("LEGACY_TRANSPORT").as_deref() != Ok("1")) && !cycles_bsdf())
+}
+
+pub(crate) fn filter_glossy() -> bool {
+    static OPT: OnceLock<bool> = OnceLock::new();
+    *OPT.get_or_init(|| !physics_reference() && (!reciprocal_bsdf()
+        || neoblender_ir::envvar::var("FILTER_GLOSSY").as_deref() == Ok("1")))
 }
 
 pub(crate) fn physics_unclamped() -> bool {
     static OPT: OnceLock<bool> = OnceLock::new();
-    *OPT.get_or_init(|| physics_reference() || neoblender_ir::envvar::var("PHYSICS_UNCLAMPED").as_deref() == Ok("1"))
+    *OPT.get_or_init(|| physics_reference()
+        || neoblender_ir::envvar::var("PHYSICS_UNCLAMPED").as_deref() == Ok("1")
+        || (reciprocal_bsdf() && neoblender_ir::envvar::var("CLAMP_INDIRECT").as_deref() != Ok("1")))
 }
 
 #[derive(Debug, Clone)]
@@ -205,7 +216,10 @@ pub struct PathTraceStats {
 
 // Cycles defaults (Blender 5.x)
 const MAX_DIFFUSE: u32 = 4;
-const MAX_GLOSSY: u32 = 4;
+const MAX_GLOSSY: u32 = 8;
+fn glossy_limit() -> u32 {
+    if reciprocal_bsdf() { MAX_GLOSSY } else { 4 }
+}
 const MAX_TRANSMISSION: u32 = 12;
 const MAX_TRANSPARENT: u32 = 8;
 const CLAMP_INDIRECT: f32 = 10.0 * 3.0;
@@ -979,7 +993,7 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
         }
     }
     let mut mirror_plane = [0.; 4];
-    if physics_reference() && neoblender_ir::envvar::var("PHYSICS_CONNECT").as_deref() != Ok("0") {
+    if reciprocal_bsdf() && neoblender_ir::envvar::var("PHYSICS_CONNECT").as_deref() != Ok("0") {
         let mut largest = 0.;
         for tri in tris {
             let m = &mats[tri.mat_idx as usize].m;
@@ -1894,7 +1908,7 @@ fn eval_lobe(l: &Lobe, wi: [f32; 3], wo: [f32; 3], geo_trans: bool) -> ([f32; 3]
             let h = scale(hu, 1.0 / hl);
             let chi = dot(h, wi);
             let cho = dot(h, wo);
-            if physics_reference() && is_trans && (chi * cho >= 0. || chi * dot(h, n) <= 0.) {
+            if (physics_reference() || reciprocal_bsdf()) && is_trans && (chi * cho >= 0. || chi * dot(h, n) <= 0.) {
                 return ([0.; 3], 0.);
             }
             let (fr, _) = fresnel_dielectric(chi.abs(), eta);
@@ -2316,7 +2330,7 @@ fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32; 4], guide: Option<(&LightS
         }
     };
     let (wo, correction) = match guide {
-        Some((ls, p)) if label == Label::Diffuse && physics_reference() => mirror_proposal(ls, p, l.n, u, wo)?,
+        Some((ls, p)) if label == Label::Diffuse && reciprocal_bsdf() => mirror_proposal(ls, p, l.n, u, wo)?,
         _ => (wo, 1.),
     };
     // geometric validity
@@ -3677,7 +3691,7 @@ fn trace_path<const SPLIT: bool>(
 
         // Filter glossy
         let blur_pdf = FILTER_GLOSSY * min_ray_pdf;
-        let blur = if !physics_reference() && blur_pdf < 1.0 {
+        let blur = if filter_glossy() && blur_pdf < 1.0 {
             (1.0 - blur_pdf).sqrt() * 0.5
         } else {
             0.0
@@ -3884,7 +3898,7 @@ fn trace_path<const SPLIT: bool>(
                 n_gloss += 1;
                 // Internal reflection in rough glass needs the full path
                 // budget. Keep the four-bounce product cap unchanged.
-                if !physics_reference() && n_gloss > MAX_GLOSSY {
+                if !physics_reference() && n_gloss > glossy_limit() {
                     terminate_next = true;
                 }
             }
