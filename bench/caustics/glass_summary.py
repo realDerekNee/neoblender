@@ -94,13 +94,15 @@ def collect():
             assert old["tag"] == prior["tag"] and old["neo_ms"] == prior["first_ms"]
             original = next((r for r in frames if r["role"] == "original"), {})
             caps = [r["cap"] for r in frames if r["role"] == "cycles"]
-            for policy in ("old-tier", "protect", "matched", "sharp"):
-                if (hd and policy == "old-tier") or (policy == "sharp" and (n != "water" or not hd)):
+            for policy in ("old-tier", "same-tier", "protect", "matched", "sharp"):
+                if (hd and policy in ("old-tier", "same-tier")) or (
+                    policy == "sharp" and (n != "water" or not hd)
+                ):
                     continue
                 allowed = scope(
                     frames, good, edges, protect=policy in ("old-tier", "protect"), sharp=policy == "sharp"
                 )
-                target = None if policy != "old-tier" else int(old["highest_passed_cap"])
+                target = None if policy not in ("old-tier", "same-tier") else int(old["highest_passed_cap"])
                 hit = select(checks, allowed, target)
                 attempt = next(
                     (r for r in checks if hit and r["tag"] == hit["tag"] and r["cycles_cap"] == "8192"), {}

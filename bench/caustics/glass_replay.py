@@ -30,6 +30,9 @@ def cases():
             if not hd:
                 yield f"adaptive42:{key}:0.010"
             for limit in (1536, 3072) if hd else (1536, 3072, 6144):
+                if hd and name == "whisky" and limit == 1536:
+                    yield f"tier768:{key}:0.010x256"
+                    continue
                 if (name == "perfume_glass" and limit == 6144) or (name == "ring" and hd and limit == 3072):
                     # Discarded Cycles Metal frame. Keep the failed setting off the replay list.
                     continue

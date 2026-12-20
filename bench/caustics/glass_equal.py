@@ -65,6 +65,8 @@ def inputs(name, w):
         assert all(v[k] == meta[k] for k in ("scene", "h", "glossy", "clamp", "look", "exposure", "version"))
         assert v["offset"] == 0 and not v["persistent_warmup"]
         tile = 768 if hd and name in ("ring", "whisky", "water") else None
+        if hd and name == "whisky" and limit == 768:
+            tile = 256
         if hd and name == "whisky" and limit == 8192:
             raise ValueError("No successful whole-frame Cycles adaptive 8192 for whisky")
         if hd and name == "water" and limit == 8192:

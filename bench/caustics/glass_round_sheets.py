@@ -17,7 +17,8 @@ dim = "#546982"
 
 
 def speed(rows):
-    old = [r for r in rows if r["policy"] == "old-tier"]
+    old = [r for r in rows if r["policy"] == "same-tier"]
+    strict = {r["scene"]: r for r in rows if r["policy"] == "old-tier"}
     assert len(old) == 4
     limit = max(10, 2 * math.ceil(max(float(r["ratio"]) for r in old) / 2))
     image, draw = sheet(1650, 930)
@@ -32,7 +33,9 @@ def speed(rows):
     for x, c, val in ((1156, blue, "上一轮"), (1353, teal, "本轮")):
         draw.rounded_rectangle((x, 56, x + 38, 68), 6, fill=c)
         text(draw, (x + 54, 45), val, 22, c, True)
-    xstart, end = 427, 1431
+    xstart, end = 427, 1250
+    text(draw, (1411, 157), "五项均无回退", 20, ink, True)
+    draw.line((1365, 150, 1365, 790), fill=line, width=2)
 
     def loc(a):
         return xstart + round((end - xstart) * a / limit)
@@ -55,14 +58,17 @@ def speed(rows):
             x = loc(a)
             v = y + 10 + 47 * j
             draw.rounded_rectangle((xstart, v, x, v + 24), 6, fill=c)
+            draw.rectangle((x + 10, v - 4, x + 108, v + 31), fill="#101722")
             text(draw, (x + 18, v - 6), f"{a:.2f}×", 25, c, True)
+        vstrict = float(strict[n]["ratio"])
+        text(draw, (1423, y + 28), f"{vstrict:.2f}×", 28, ink, True)
         if i < 3:
             draw.line((51, y + 120, 1594, y + 120), fill=line)
     draw.line((51, 813, 1594, 813), fill=line, width=2)
     text(
         draw,
         (53, 837),
-        "两轮均通过相同的整图 PSNR、SSIM、边缘、主体和反射或焦散区检查。本轮图中各项也不低于上一轮。",
+        "两轮均通过相同的 Cycles 五项门槛。右列另要求五项分数都不低于上一轮 Neo，未改善时沿用旧版。",
         20,
         ink,
     )
@@ -217,7 +223,7 @@ def main():
     for r in rows:
         if not r["ratio"]:
             continue
-        if r["policy"] == "old-tier" or (r["policy"] == "matched" and r["w"] == "1920"):
+        if r["policy"] == "same-tier" or (r["policy"] == "matched" and r["w"] == "1920"):
             comparison(r, frames)
         if r["policy"] == "sharp":
             edge_chart(r, frames)
