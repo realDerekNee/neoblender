@@ -560,7 +560,9 @@ class Capture(bpy.types.RenderEngine):
                     rows = static_mesh.import_rows(out, int(os.environ["NB_BENCH_LAUNCH_NS"]), static_objects, profile)
                     result["static_blocks"] = []
 
-                if job.get("stream_mesh"):
+                if job.get("stream_mesh") and not split_plan:
+                    shared["batch"].single_pass(out)
+                elif job.get("stream_mesh"):
                     shared["batch"].front(out, dg, split_plan, rows, int(os.environ["NB_BENCH_LAUNCH_NS"]))
 
                 def splice():

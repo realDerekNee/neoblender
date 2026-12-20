@@ -1,4 +1,4 @@
-"""Publish a position-only stream before exporting shading corners.
+"""Publish a position-only stream before shading corners are complete.
 
 One graph owns all RNA. Workers only touch immutable numerical spans, writing
 disjoint byte ranges with pwrite. A join precedes each publication and also
@@ -27,11 +27,12 @@ def put(fd, data, offset):
 
 
 def expand(lib, fd, jobs, positions):
+    begin = time.perf_counter()
     first = jobs[0][0].first
     spans = (Span * len(jobs))(*(job[0] for job in jobs))
     n = 0
     for span, job in zip(spans, jobs):
-        if len(job) == 5:
+        if not positions and len(job) == 5:
             # The full matrix shape matters for BLAS rounding, even if the
             # native SIMD loop only needs a few rows. Compute on this worker.
             Batch.normal_tail(span, job[1][2], job[4])
@@ -42,22 +43,33 @@ def expand(lib, fd, jobs, positions):
     status = lib.nb_mesh_stream(spans, len(spans), out.ctypes.data, n, positions)
     if status:
         raise ValueError(f"invalid streamed mesh ({status})")
+    packed = time.perf_counter()
     put(fd, out, first * fields * 4)
+    return (packed-begin)*1000, (time.perf_counter()-packed)*1000
 
 
 def extract(path, offset, count, fd, first):
+    packed = written = 0.
     with path.open("rb") as f:
         f.seek(offset)
         while count:
+            begin = time.perf_counter()
             n = min(32768, count)
             buf = f.read(n*96)
             points = np.frombuffer(buf, "<f4").reshape(n, 3, 8)[:, :, :3]
-            put(fd, np.ascontiguousarray(points), first*36)
+            buf = np.ascontiguousarray(points)
+            ready = time.perf_counter()
+            put(fd, buf, first*36)
+            packed += (ready-begin)*1000
+            written += (time.perf_counter()-ready)*1000
             count -= n
             first += n
+    return packed, written
 
 
 class Stream(Batch):
+    MAX_PENDING_TRIANGLES = 750_000
+
     def __init__(self, stream, profile, borrow):
         super().__init__(stream, profile, borrow)
         self.lib.nb_mesh_stream.argtypes = [ct.POINTER(Span), ct.c_size_t, ct.c_void_p, ct.c_size_t, ct.c_int]
@@ -68,20 +80,81 @@ class Stream(Batch):
         self.positions = False
         self.held = []
         self.prepared = deque()
+        self.pending = deque()
+        self.backlog = 0
+        self.ahead = []
+        self.raw = None
+
+    def single_pass(self, folder):
+        """One graph walk when no split host changes the physical file layout."""
+        self.raw = (folder / "positions.raw").open("wb")
+        self.positions = True
+        self.fd = self.raw.fileno()
+        self.started = time.perf_counter()
+
+    def publish_positions(self):
+        self.join()
+        if os.fstat(self.fd).st_size != self.stream.tell()//96*36:
+            raise ValueError("truncated position stream")
+        self.stats.update(position_ms=(time.perf_counter()-self.started)*1000, single_pass=True)
+        print("POSITIONS_READY", flush=True)
+        # Release deferred shading batches in draw order. Each worker writes
+        # its own range while Metal consumes the now immutable positions.
+        self.positions = False
+        self.fd = self.stream.fileno()
+        self.futures.extend(self.ahead)
+        self.ahead.clear()
+        for batch in self.pending:
+            self.enqueue(batch, self.fd, False)
+        self.pending.clear()
+
+    def enqueue(self, jobs, fd, positions):
+        # A single large draw should keep several workers busy. Slice only
+        # the ordered triangle index array. Mesh and attribute bases stay put.
+        if len(jobs) != 1 or jobs[0][0].triangles <= 65536:
+            self.futures.append(self.pool.submit(expand, self.lib, fd, jobs, positions))
+            return
+        job = jobs[0]
+        base = Span.from_buffer_copy(job[0])
+        if not positions and len(job) == 5:
+            Batch.normal_tail(base, job[1][2], job[4])
+        for start in range(0, base.triangles, 32768):
+            part = Span.from_buffer_copy(base)
+            part.first += start
+            part.tri += start * 12
+            part.triangles = min(32768, base.triangles - start)
+            # These references keep all pointer owners alive through the join.
+            batch = [(part, *job[1:4])]
+            self.futures.append(self.pool.submit(expand, self.lib, fd, batch, positions))
 
     def flush(self):
         if self.jobs:
-            self.futures.append(self.pool.submit(expand, self.lib, self.fd, self.jobs, self.positions))
+            self.enqueue(self.jobs, self.fd, self.positions)
+            if self.raw is not None:
+                self.pending.append(self.jobs)
+                # Stream completed object batches during RNA traversal. Keep
+                # a bounded tail to avoid starving positions on the same pool.
+                self.backlog += sum(job[0].triangles for job in self.jobs)
+                while self.backlog > self.MAX_PENDING_TRIANGLES:
+                    batch = self.pending.popleft()
+                    self.backlog -= sum(job[0].triangles for job in batch)
+                    self.ahead.append(self.pool.submit(expand, self.lib, self.stream.fileno(), batch, False))
             self.jobs = []
 
     def join(self):
         self.flush()
-        for task in self.futures:
-            task.result()
-        self.stats["position_tasks" if self.positions else "corner_tasks"] = len(self.futures)
+        times = [task.result() for task in self.futures]
+        prefix = "position" if self.positions else "corner"
+        self.stats[prefix + "_tasks"] = len(times)
+        for i, name in enumerate(("pack", "write")):
+            values = [item[i] for item in times]
+            self.stats[f"{prefix}_{name}_sum_ms"] = sum(values)
+            self.stats[f"{prefix}_{name}_max_ms"] = max(values, default=0.)
         self.futures.clear()
 
     def submit(self, record, loops, matrix, inverse, reverse, uv=None):
+        if self.jobs and len(loops) > 65536:
+            self.flush()
         if self.jobs:
             prev = self.jobs[-1][0]
             if prev.first + prev.triangles != self.stream.tell()//96:
@@ -103,7 +176,11 @@ class Stream(Batch):
             self.stats["reused_spans"] += 1
         else:
             super().submit(record, loops, matrix, inverse, reverse, uv, positions=self.positions)
-            if self.positions:
+            if self.raw is not None:
+                desc = self.jobs[-1][0]
+                desc.inverse[:] = inverse.ravel().tolist()
+                self.jobs[-1] = (*self.jobs[-1], inverse)
+            elif self.positions:
                 self.prepared.append((*self.jobs[-1], matrix.tobytes()))
         desc = self.jobs[-1][0]
         if len(self.jobs) >= 32 or desc.first + desc.triangles - self.jobs[0][0].first >= 16384:
@@ -197,6 +274,8 @@ class Stream(Batch):
     def __exit__(self, kind, value, tb):
         try:
             if kind is None:
+                if self.raw is not None:
+                    self.publish_positions()
                 begin = time.perf_counter()
                 self.join()
                 self.stream.flush()
@@ -206,6 +285,10 @@ class Stream(Batch):
                 self.stats["write_ms"] += self.stats["bulk_expand_ms"]
         finally:
             self.pool.shutdown(wait=True)
+            if self.raw is not None:
+                self.raw.close()
+            self.pending.clear()
+            self.ahead.clear()
             self.cache.clear()
             self.jobs.clear()
             self.gray.clear()

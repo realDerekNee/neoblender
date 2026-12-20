@@ -210,14 +210,20 @@ fn run_job(mut job: Value) {
                 }
             }
             let root = Path::new(job["out"].as_str().unwrap());
+            let mut position_scale = None;
             let positions = if job["stream_mesh"] == true {
+                use rayon::prelude::*;
                 assert_eq!(ready.trim(), "positions");
                 assert_eq!(job["overlap_geometry"], true);
                 milestone(&job, "positions");
-                let token = PreparedMetalStill::stage_positions(
-                    &first_frame::positions(&root.join("positions.raw")),
-                ).unwrap();
+                let points = first_frame::positions(&root.join("positions.raw"));
+                let token = PreparedMetalStill::stage_positions(&points).unwrap();
                 milestone(&job, "as_started");
+                // Reconstructed endpoints are exactly the inputs to PackedTri::aabb.
+                // Check the shader prediction on the narrow stream during the build.
+                position_scale = Some(points.par_iter().with_min_len(8192)
+                    .any(|p| p.iter().flatten().any(|v| v.abs() >= 16.)));
+                drop(points);
                 ready.clear();
                 if std::io::stdin().read_line(&mut ready).unwrap() == 0 {
                     return;
@@ -254,9 +260,11 @@ fn run_job(mut job: Value) {
                 root, &minimal, preview["blocks"].as_array().unwrap(), 0, false, range, &parts,
             );
             let large = eye.iter().any(|x| x.abs() >= 16.)
-                || geometry.0.iter().any(|t| {
-                    let (lo, hi) = t.aabb();
-                    lo.into_iter().chain(hi).any(|v| v.abs() >= 16.)
+                || position_scale.unwrap_or_else(|| {
+                    geometry.0.iter().any(|t| {
+                        let (lo, hi) = t.aabb();
+                        lo.into_iter().chain(hi).any(|v| v.abs() >= 16.)
+                    })
                 });
             eprintln!("NB_STAGE corners {:.6}", begin.elapsed().as_secs_f64() * 1000.);
             milestone(&job, "corners");
