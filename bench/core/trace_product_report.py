@@ -145,6 +145,16 @@ def assess(root, n):
                     flags.get("NB_CORE_TRACE") == "1"
                 )
                 assert log.count("steps 14, batch 1, adapt 0.250") == 4
+                assert log.count("materials=true") == (
+                    4 if flags.get("NB_CORE_MATERIALS") == "1" else 0
+                )
+                assert log.count("nb: adaptive relative error active") == (
+                    4 if flags.get("NB_CORE_ERROR") == "1" else 0
+                )
+                resolve = flags.get("NB_GLASS_RESOLVE") == "1" and scene == SAFE[1]
+                assert log.count("nb: glass resolve ") == (4 if resolve else 0)
+                if flags.get("NB_CORE_NET"):
+                    assert log.count("prefilter albedo=false normal=false") == 4
                 assert record["device"] == "metal" and not any(record["limits"])
                 assert (record["w"], record["h"], record["spp"], record["seed"]) == (
                     1280,
@@ -167,6 +177,22 @@ def assess(root, n):
                     "seed": seed,
                     **measure(dest, record),
                     "denoiser": record["denoiser"],
+                    "glass_resolve": resolve,
+                    "gradient_ratio": np.sqrt(
+                        sum(np.square(np.diff(rgb, axis=t)).sum() for t in [0, 1])
+                        / sum(
+                            np.square(np.diff(right[k], axis=t)).sum() for t in [0, 1]
+                        )
+                    ),
+                    "gradient_error": np.sqrt(
+                        sum(
+                            np.square(np.diff(rgb - right[k], axis=t)).sum()
+                            for t in [0, 1]
+                        )
+                        / sum(
+                            np.square(np.diff(right[k], axis=t)).sum() for t in [0, 1]
+                        )
+                    ),
                     "raw_pct": a.nrmse(rgb, right[k]),
                     "bias_pct": a.meanerr(rgb, right[k]),
                     "drift": record["drift"],
@@ -205,6 +231,7 @@ def assess(root, n):
                 "max_guide_ms": max(s["max_guide_ms"] for s in stats),
                 **q,
                 "same_filter": strict,
+                "glass_resolve": mid["glass_resolve"],
                 "speedup": cycles / mid["ms"] if ok and strict else "",
                 "alternative_ratio": cycles / mid["ms"] if ok and not strict else "",
             }

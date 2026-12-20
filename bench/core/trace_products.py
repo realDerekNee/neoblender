@@ -22,11 +22,18 @@ FILTERS = {
     "native": {**MAT, "NB_DENOISER": "metal-nn"},
     "pilot": {**EARLY, "NB_CORE_NET": "fast"},
 }
+ERROR = {**EARLY, "NB_CORE_ERROR": "1"}
+RESTORE = {
+    "old": {**OLD, "NB_GLASS_RESOLVE": "1"},
+    "fast": {**FAST, "NB_GLASS_RESOLVE": "1"},
+    "mat": {**MAT, "NB_GLASS_RESOLVE": "1"},
+    "pilot": {**ERROR, "NB_GLASS_RESOLVE": "1", "NB_CORE_NET": "fast"},
+}
 PAIR = {"old": OLD, "fast": FAST}
 
 
 def settings(n):
-    return {74: (74, PAIR), 75: (75, PAIR), 76: (76, FILTERS)}[n]
+    return {74: (74, PAIR), 75: (75, PAIR), 76: (76, FILTERS), 77: (77, RESTORE)}[n]
 
 
 def plan(n):
