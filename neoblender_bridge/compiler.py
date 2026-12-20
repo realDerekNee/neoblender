@@ -762,6 +762,32 @@ def _attach_procedural_nodes(
             links.new(noise_fac, bump.inputs["Height"])
             links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
 
+    elif proc_type == "grain":
+        # Cells of 1/scale with a random value each (Cycles White Noise on the snapped coordinate): the base colour
+        # times 1 + amount * (2 r - 1). Same statistics as NeoBlender's grain; the per-cell values differ.
+        scale = float(proc.get("scale", 4000.0))
+        amount = float(proc.get("amount", 0.05))
+        coord = nodes.new("ShaderNodeTexCoord")
+        mul = nodes.new("ShaderNodeVectorMath")
+        mul.operation = "SCALE"
+        mul.inputs["Scale"].default_value = scale
+        links.new(coord.outputs["Object"], mul.inputs[0])
+        snap = nodes.new("ShaderNodeVectorMath")
+        snap.operation = "FLOOR"
+        links.new(mul.outputs["Vector"], snap.inputs[0])
+        white = nodes.new("ShaderNodeTexWhiteNoise")
+        white.noise_dimensions = "3D"
+        links.new(snap.outputs["Vector"], white.inputs["Vector"])
+        fac = nodes.new("ShaderNodeMapRange")
+        fac.inputs["To Min"].default_value = 1.0 - amount
+        fac.inputs["To Max"].default_value = 1.0 + amount
+        links.new(_socket(white.outputs, "Value"), fac.inputs["Value"])
+        tint = nodes.new("ShaderNodeVectorMath")
+        tint.operation = "SCALE"
+        tint.inputs[0].default_value = tuple(base_color[:3])
+        links.new(fac.outputs["Result"], tint.inputs["Scale"])
+        links.new(tint.outputs["Vector"], bsdf.inputs["Base Color"])
+
     elif proc_type == "checker":
         scale = float(proc.get("scale", 2.0))
         color2 = proc.get("color2", [0.25, 0.25, 0.25])

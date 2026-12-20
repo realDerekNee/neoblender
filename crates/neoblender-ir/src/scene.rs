@@ -69,6 +69,12 @@ pub enum ProceduralTex {
         scale: f32,
         strength: f32,
     },
+    /// Fine grain (frosted glass, bead-blasted metal): the surface is cut into cells of 1/scale and each cell's
+    /// colour is the base times 1 + amount * (2 r - 1), r random per cell, so the mean colour stays the base. No bump.
+    Grain {
+        scale: f32,
+        amount: f32,
+    },
 }
 
 impl Default for ProceduralTex {

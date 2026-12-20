@@ -340,6 +340,11 @@ impl SceneSession {
                     scale: sc * 8.0,
                     strength: 0.15,
                 },
+                // Frosted glass / bead-blasted grain: cells of 1/scale, colour +-amount around the base.
+                "grain" | "frost" => ProceduralTex::Grain {
+                    scale: sc,
+                    amount: a.f64_or(99, "amount", 0.05)?.clamp(0.0, 0.5) as f32,
+                },
                 _ => ProceduralTex::None,
             };
             customized = true;
@@ -350,7 +355,8 @@ impl SceneSession {
                 | ProceduralTex::Checker { scale, .. }
                 | ProceduralTex::WoodGrain { scale, .. }
                 | ProceduralTex::Marble { scale, .. }
-                | ProceduralTex::BrushedMetal { scale, .. } => {
+                | ProceduralTex::BrushedMetal { scale, .. }
+                | ProceduralTex::Grain { scale, .. } => {
                     *scale = sc;
                     customized = true;
                 }

@@ -513,6 +513,8 @@ fn mat_g(mi: &crate::pathtracer::MatInfo) -> MatG {
         } => (3, scale, ring_scale, color2),
         ProceduralTex::Marble { scale, color2 } => (4, scale, 0.0, color2),
         ProceduralTex::BrushedMetal { scale, strength } => (5, scale, strength, [0.0; 3]),
+        // No CUDA kernel for it yet: the base colour only.
+        ProceduralTex::Grain { .. } => (0, 0.0, 0.0, [0.0; 3]),
     };
     let (bs, bd) = mi.bump.unwrap_or((0.0, 0.0));
     MatG {
