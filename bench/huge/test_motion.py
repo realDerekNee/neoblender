@@ -154,3 +154,65 @@ class MediumTests(unittest.TestCase):
             inputs[3] = 2
             with self.assertRaises(ValueError):
                 variant(spec, {"probe": "medium", "roi": [0, 0, 50, 50]}, mode)
+
+
+class SessionTests(unittest.TestCase):
+    def test_timed_session_cannot_change_poses_or_use_untimed_references(self):
+        from copy import deepcopy
+
+        from motion_score import SEEDS, require_timed_session
+
+        ref = {
+            "lock": "fifo",
+            "transport": {},
+            "configured": "CPU",
+            "project_device": "CPU",
+            "persistent": True,
+            "job": {
+                "debug": False,
+                "sha256": "project",
+                "backend": "cycles",
+                "queue": "default",
+                "skeletal": True,
+                "compositor": "project",
+                "take": [0, 1],
+            },
+            "rows": [
+                {
+                    "step": i,
+                    "seed": SEEDS[0],
+                    "spp": 32,
+                    "ms": [1.0],
+                    "pose": {"deform": [i]},
+                }
+                for i in [0, 1]
+            ],
+        }
+        timed = deepcopy(ref)
+        timed["job"].update(queue="fixed", max_states=2097152, growth_percent=0)
+        require_timed_session(ref, timed)
+        for where, key, value in [
+            ("", "persistent", False),
+            ("", "untimed", True),
+            ("", "lock", "other"),
+            ("job", "queue", "default"),
+            ("job", "pixels_only", True),
+            ("job", "take", [1, 0]),
+            ("job", "skeletal", False),
+            ("job", "debug", True),
+            ("job", "sha256", "different"),
+            ("row", "ms", [float("nan")]),
+            ("row", "spp", 16),
+            ("row", "pose", {"deform": [0]}),
+        ]:
+            candidate = deepcopy(timed)
+            target = (
+                candidate["rows"][1]
+                if where == "row"
+                else candidate[where]
+                if where
+                else candidate
+            )
+            target[key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                require_timed_session(ref, candidate)

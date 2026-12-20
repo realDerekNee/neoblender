@@ -128,7 +128,40 @@ def queue_limits(job):
     return {k: job[k] for k in keys}
 
 
-def run(native, cycles, take, full, spp):
+def require_timed_session(reference, other):
+    """Compare complete runs. Do not splice fast frames or borrow their pixels."""
+    job = other["job"]
+    labels = ("lock", "transport", "configured", "project_device")
+    if (
+        any(other[k] != reference[k] for k in labels)
+        or other["configured"] != other["project_device"]
+        or not other.get("persistent")
+        or other.get("untimed")
+        or job.get("pixels_only")
+        or job.get("debug")
+        or job.get("software_bvh")
+        or job.get("compositor") != "project"
+        or job.get("backend") != "cycles"
+        or job.get("queue") != ("fixed" if queue_limits(job) else "default")
+        or job["sha256"] != reference["job"]["sha256"]
+        or job.get("skeletal", False) != reference["job"].get("skeletal", False)
+        or job["take"] != list(range(len(reference["rows"])))
+        or len(other["rows"]) != len(reference["rows"])
+    ):
+        raise ValueError("different timed session")
+    for i, (a, b) in enumerate(zip(reference["rows"], other["rows"], strict=True)):
+        if (
+            a["pose"] != b["pose"]
+            or b["step"] != i
+            or (b["seed"], b["spp"]) != (SEEDS[0], 32)
+            or len(b["ms"]) != 1
+            or not np.isfinite(b["ms"][0])
+            or b["ms"][0] <= 0
+        ):
+            raise ValueError("invalid timed frame")
+
+
+def run(native, cycles, take, full, spp, timed=None):
     base = ROOT / "takes"
     capture_log = checked(base / take)
     baseline_log = checked(base / full)
@@ -181,10 +214,24 @@ def run(native, cycles, take, full, spp):
             for r, p in zip(current["rows"], steps, strict=True)
         ):
             raise ValueError("unmatched animation")
+    competitor = current
+    if timed:
+        timed_path = ROOT / "r3" / timed / "spring/cycles"
+        competitor = checked(timed_path)
+        require_timed_session(current, competitor)
+        out["reference_queue"] = out["cycles_queue"]
+        out["cycles_queue"] = queue_limits(competitor["job"])
+    out["timed_session"] = timed or cycles
+    out["control_session"] = cycles
     w, h = cfg["res"]
     shape = (h, w, 3)
 
     def control(i, seed, budget):
+        if timed and seed == SEEDS[0]:
+            row = competitor["rows"][i]
+            if row["pose"] != steps[i]["pose"] or row["spp"] != budget:
+                raise ValueError("timed pose or samples changed")
+            return timed_path / f"{i}-{budget}-{seed}", row["rgb_sha256"]
         first = i
         if skeletal:
             from motion import clip_range
@@ -265,7 +312,7 @@ def run(native, cycles, take, full, spp):
     a, b, _ = pairs[SEEDS[0]]
     out["transport"] = cfg
     out["resources"] = {
-        "cycles": current["footprint"],
+        "cycles": competitor["footprint"],
         "neo": max(a["footprint"], b["footprint"], read(base / take)["footprint"]),
         "metal": a["metal"],
         "initial_as_ms": a["bvh_ms"],
@@ -335,7 +382,7 @@ def run(native, cycles, take, full, spp):
             estimate, linear_check, rows, all(r["common"] and r["own"] for r in rows)
         )
         neo = j["ms"] + a["ms"][i] + a["handoff_ms"][i] + b["rows"][i]["ms"]
-        seconds = current["rows"][i]["ms"][0]
+        seconds = competitor["rows"][i]["ms"][0]
         speed = seconds / neo
         t = {
             "export": j["ms"],
@@ -346,7 +393,7 @@ def run(native, cycles, take, full, spp):
             "post": b["rows"][i]["ms"],
             "neo": neo,
             "cycles": seconds,
-            "cycles_evaluation": current["rows"][i]["frame_ms"],
+            "cycles_evaluation": competitor["rows"][i]["frame_ms"],
             "speed": speed,
         }
         entry = {
@@ -373,6 +420,10 @@ if __name__ == "__main__":
         p.add_argument(arg)
     p.add_argument("spp", type=int)
     p.add_argument("out", type=Path)
+    p.add_argument(
+        "--timed",
+        help="separate full persistent Cycles session for the timed seed and its quality and noise checks",
+    )
     args = p.parse_args()
-    result = run(args.native, args.cycles, args.take, args.full, args.spp)
+    result = run(args.native, args.cycles, args.take, args.full, args.spp, args.timed)
     args.out.write_text(json.dumps(result, indent=2, allow_nan=False))
