@@ -49,6 +49,19 @@ class TestR7(unittest.TestCase):
                 self.assertEqual(denoise,k in ("ring","band","paired"))
                 seen.add(seed)
 
+    def test_whisky_retains_completed_draws_then_uses_fresh_balanced_pairs(self):
+        from glass import cy
+        from glass_seven import tile_for
+        completed = [(f"filmwhisky{i:02}",256,300007+i*1009,False) for i in range(22)]
+        for key in ("whisky","whisky48","whisky64","whisky80"):
+            rows = plan(key)
+            self.assertEqual(rows[:22],completed)
+            self.assertTrue(all(p[1] in (128,384) and tile_for(p[0])==512 for p in rows[22:]))
+            self.assertEqual(sum(r[1] for r in rows),plans[key][3]*256)
+        with TemporaryDirectory() as tmp, patch("glass.base",Path(tmp)), patch("run.guarded") as render:
+            self.assertRaises(ValueError,cy,"whisky",1920,"filmwhisky22","256_322205_0x768")
+            render.assert_not_called()
+
     def test_partial_and_paired_are_disjoint(self):
         from glass import cy
         from glass_seven import split

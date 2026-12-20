@@ -39,6 +39,8 @@ replacements = {
 
 
 def tile_for(stage):
+    if stage.startswith("filmpeat"):
+        return 512
     return next((tile for group in replacements.values() for name, _, tile in group if name==stage),768)
 
 
@@ -46,7 +48,10 @@ def plan(key):
     name, w, n, count, adaptive, first = plans[key]
     stem = key.rstrip("0123456789")
     draws = []
-    for j in range(count):
+    # Retain the completed 22 x 256 receipts. Stop the whole failed
+    # size/tile combination, including its unsubmitted suffix. Add
+    # independent equal pairs; each checkpoint is an exact prefix.
+    for j in range(22 if stem=="whisky" else count):
         stage, seed = f"film{stem}{j:02}", first+1009*j
         if key == "paired":
             draws.append((stage,1536 if j < 2 else 768,seed,adaptive))
@@ -56,6 +61,10 @@ def plan(key):
             draws.extend((name,n//len(group),s,adaptive) for name,s,_ in group)
         else:
             draws.append((stage,n,seed,adaptive))
+    if stem=="whisky":
+        extra = [384]*6 + [128]*2 + ([384]*10 + [128]*2)*((count-32)//16)
+        draws.extend((f"filmpeat{k:02}",cap,6200003+1009*k,False) for k,cap in enumerate(extra))
+        assert sum(row[1] for row in draws) == n*count
     return draws
 
 

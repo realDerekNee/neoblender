@@ -20,3 +20,4 @@ nb:perfume:1920:studio.t.p.l.j.y.c.a2.cross.cond.thin.h:r7scene:720:6:42:1
 nb:whisky:1920:studio.t.l.j.z.c.cross.thin.cond:r7scene:640:9:42:1
 nb:whisky:1920:studio.t.l.j.z.c.cross.thin.cond:r7scene:896:8:42:1
 split:paired
+extend:whisky:whisky48:whisky64:whisky80
