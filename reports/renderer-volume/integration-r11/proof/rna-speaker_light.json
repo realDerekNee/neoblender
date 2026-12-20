@@ -1,0 +1,38 @@
+{
+  "speaker_light": {
+    "cycles": {
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "blur_glossy": 1.0,
+      "max_bounces": 12,
+      "diffuse_bounces": 4,
+      "glossy_bounces": 4,
+      "transmission_bounces": 12,
+      "volume_bounces": 0,
+      "transparent_max_bounces": 8,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "use_light_tree": true
+    },
+    "extra": {
+      "samples": 4096,
+      "min_light_bounces": 0,
+      "min_transparent_bounces": 0,
+      "use_adaptive_sampling": true,
+      "adaptive_min_samples": 0,
+      "adaptive_threshold": 0.009999999776482582,
+      "use_denoising": true,
+      "seed": 0
+    },
+    "sha256": "f8212269e7a2cbfde3e47ec3b4f6da9655b19e4072395dcf93d0b680f3b7431d",
+    "engine": "BLENDER_EEVEE",
+    "frame": 0,
+    "res": [
+      1920,
+      1080,
+      100
+    ],
+    "blender": "5.3.0",
+    "view": "AgX"
+  }
+}

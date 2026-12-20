@@ -1,0 +1,69 @@
+{
+  "source": "802b7017bbf352bd7f1a49ede15d3f0be48a0df999b4c88f5306990184288b3e",
+  "png": "d5494b773883c77622078ec664602dbc78dd7c509c84b8500b42bf18f67b9194",
+  "linear": "895fbeeeb1374ad6e0d50102de47350b7060a3dcc25cb1a722d12097c8c06693",
+  "row": {
+    "transport": {
+      "controls": [
+        0.0,
+        10.0,
+        1.0
+      ],
+      "depth": [
+        12,
+        4,
+        4,
+        12,
+        0,
+        8
+      ],
+      "source": {
+        "sample_clamp_direct": 0.0,
+        "sample_clamp_indirect": 10.0,
+        "blur_glossy": 1.0,
+        "max_bounces": 12,
+        "glossy_bounces": 4,
+        "diffuse_bounces": 4,
+        "transmission_bounces": 12,
+        "volume_bounces": 0,
+        "transparent_max_bounces": 8
+      },
+      "device": "GPU",
+      "metal": [
+        "Apple M5 Max (GPU - 40 cores)"
+      ],
+      "seed": 0,
+      "minimum": [
+        0,
+        0
+      ],
+      "caustics": [
+        true,
+        true
+      ],
+      "frame": 0,
+      "view": "AgX",
+      "dither": 0.0
+    },
+    "chunk_means": [
+      0.33221137523651123,
+      0.3321889042854309,
+      0.33222517371177673,
+      0.3322415053844452,
+      0.3322315216064453,
+      0.33221495151519775,
+      0.33220338821411133,
+      0.33218446373939514
+    ],
+    "mean": 0.3322126873645343,
+    "device": "METAL",
+    "blender": "5.3.0",
+    "mode": "still",
+    "w": 640,
+    "h": 360,
+    "spp": 2048,
+    "chunks": 8,
+    "denoiser": "NONE",
+    "adaptive": false
+  }
+}
