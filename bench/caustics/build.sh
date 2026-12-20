@@ -29,7 +29,7 @@ if [[ ! -x "$work/base/gpu_bench" ]]; then
 fi
 # Label an isolated still build without touching any archived comparator.
 if [[ -n "${GLASS_BUILD:-}" ]]; then
-    [[ "$GLASS_BUILD" =~ ^r4[a-zA-Z0-9_]+$ ]]
+    [[ "$GLASS_BUILD" =~ ^r[45][a-zA-Z0-9_]+$ ]]
     mkdir "$work/$GLASS_BUILD"
     overlay
     cp "$render/examples/gpu_bench.rs" "$src/$render/examples/"
