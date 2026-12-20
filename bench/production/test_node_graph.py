@@ -24,6 +24,14 @@ class TestNodeGraph(unittest.TestCase):
         self.assertEqual(self.graph.needs, {"UV"})
         self.assertEqual(self.graph.literal([1, 1, 1, 1]), self.graph.one)
 
+    def test_hard_register_limit(self):
+        for i in range(2, 64):
+            self.graph.literal(i)
+        self.assertEqual(len(self.graph.ops), 64)
+        self.assertEqual(self.graph.literal(42), 42)
+        with self.assertRaises(Unsupported):
+            self.graph.literal(64)
+
     def test_one_dimensional_white_noise_has_only_w(self):
         self.graph.instanced = True
         n = SimpleNamespace(
@@ -81,14 +89,6 @@ class TestNodeGraph(unittest.TestCase):
         hair.model = "HUANG"
         with self.assertRaises(Unsupported):
             self.graph.shader(hair, self.graph.one)
-
-    def test_hard_register_limit(self):
-        for i in range(2, 64):
-            self.graph.literal(i)
-        self.assertEqual(len(self.graph.ops), 64)
-        self.assertEqual(self.graph.literal(42), 42)
-        with self.assertRaises(Unsupported):
-            self.graph.literal(64)
 
     @patch.dict("os.environ", NB_PACK_IMAGES="0")
     def test_byte_image_shared_across_programs(self):
