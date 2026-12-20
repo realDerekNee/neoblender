@@ -1538,6 +1538,17 @@ inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo, uint s
     return float4(f, c.sw_sum > 0.0f ? pdf / c.sw_sum : 0.0f);
 }
 
+// At a smooth glass exit, roulette can discard a dark path just before
+// it reaches the emitter. Carry its original weight through this interface.
+// Changing roulette before a nonlinear clamp would alter the mean, so
+// keep the source policy on clamped paths, including prepared stills.
+inline bool defer_glass_rr(constant Params &params, thread const Closure &cl, bool back, uint transmitted) {
+    float limit = params.limits.w ? params.controls.y : params.transport.indirect;
+    return FC_HAS_TRANSMISSION && back && transmitted > 0u && cl.n == 1u &&
+           cl.lobes[0].kind == K_GLASS && cl.lobes[0].alpha == 0.f &&
+           (NB_UNCLAMPED || limit == 0.f);
+}
+
 inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float3 wi, float4 u, float3 p, float4 guide, thread float3 &wo, thread float3 &f, thread float &pdf, thread uint &label) {
     if (c.n == 0 || c.sw_sum <= 0.0f) return false;
     float target = u.x * c.sw_sum;
@@ -4388,7 +4399,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 
         if (st.terminate_next) return false;
 
-        if (st.bounce > ((P.limits.w && (P.guide_mode&8u)) ? 0 : 1) && !(P.limits.w && (P.guide_mode&32u))) {
+        if (st.bounce > ((P.limits.w && (P.guide_mode&8u)) ? 0 : 1) && !(P.limits.w && (P.guide_mode&32u)) &&
+            !defer_glass_rr(P,cl,backfacing,st.n_trans)) {
             float prob = min(sqrt(maxc(st.tp)), 1.0f);
             if (prob <= 0.0f) return false;
             if (prob < 1.0f) {
@@ -6038,7 +6050,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
 
             if (terminate_next) break;
 
-            if (bounce > 1u) {
+            if (bounce > 1u && !defer_glass_rr(P,cl,backfacing,n_trans)) {
                 float prob = min(sqrt(maxc(tp)), 1.0f);
                 if (prob <= 0.0f) break;
                 if (prob < 1.0f) {
