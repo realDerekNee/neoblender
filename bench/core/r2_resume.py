@@ -69,10 +69,10 @@ def main():
         return 0
     env = {k: v for k, v in os.environ.items() if not k.startswith(("NB_", "HB_"))}
     env["NB_BENCH_LOCK"] = str(quiet.LOCK)
-    with (work / "accept.lock").open("a") as lock, quiet.prepared_pid() as pid:
+    with (work / "accept.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         cmd = [sys.executable, str(Path(__file__).resolve()), str(root), "--worker"]
-        code = quiet.run_guarded(cmd, env, False, True, 570, pid)
+        code = quiet.run_guarded(cmd, env, False, True, quiet.MAX_JOB_SECONDS)
         if code:
             return code
     for script in ("accept.py", "boundary.py"):

@@ -41,14 +41,11 @@ def batch(dest, *worker_args):
     receipt = dest / "lease.json"
     if receipt.exists():
         raise FileExistsError(receipt)
-    with quiet.prepared_pid() as pid:
-        code = quiet.run_guarded(worker, env, False, True, quiet.MAX_JOB_SECONDS, pid)
+    code = quiet.run_guarded(worker, env, False, True, quiet.MAX_JOB_SECONDS)
     if code:
         raise SystemExit(code)
     # Read the owner's completed entry. Its monotonic clock excludes queueing.
-    trail = quiet.LOCK.with_name(
-        ".renderer-core-" + quiet.LOCK.name.lstrip(".") + ".turn"
-    )
+    trail = quiet.turn_log()
     last = next(
         r.split()
         for r in reversed(trail.read_text().splitlines())

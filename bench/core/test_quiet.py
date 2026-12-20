@@ -1,129 +1,118 @@
-"""Lock preflight tests. Never query or launch a real renderer."""
+"""Test the queue adapter without touching the Mac GPU queue."""
 
-import fcntl
 import os
+import sys
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import quiet
 
 
 class LeaseTest(unittest.TestCase):
-    def test_waiter_prepares_off_lock_and_can_retry_after_handoff(self):
-        with (
-            tempfile.TemporaryDirectory(dir=".") as tmp,
-            patch.object(quiet, "LOCK", Path(tmp) / "test.lock"),
-            patch.object(quiet.time, "monotonic_ns", return_value=1_000_000_000) as clock,
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=".")
+        self.addCleanup(tmp.cleanup)
+        self.events = []
+        for guard in (
+            patch.object(quiet, "LOCK", Path(tmp.name) / "test.lock"),
+            patch.object(quiet, "shared_queue", self.queue),
+            patch.object(quiet.subprocess, "check_output", side_effect=AssertionError),
         ):
-            with quiet.prepared_pid() as candidate:
-                self.assertFalse(quiet.LOCK.exists())
-                with quiet.lease() as existing:
-                    with quiet.lease(candidate) as second:
-                        self.assertIsNone(second)
-                    self.assertTrue(quiet.owns(existing))
-                self.assertFalse(quiet.LOCK.exists())
-                clock.return_value = 30_999_999_999
-                with quiet.lease(candidate) as early:
-                    self.assertIsNone(early)
-                    self.assertFalse(quiet.LOCK.exists())
-                clock.return_value = 31_000_000_000
-                with quiet.lease(candidate) as acquired:
-                    self.assertTrue(quiet.owns(acquired))
-                self.assertFalse(quiet.LOCK.exists())
-            self.assertFalse(Path(candidate.name).exists())
+            guard.start()
+            self.addCleanup(guard.stop)
 
-    def test_aborted_jobs_cool_down_and_foreign_work_can_run_during_the_pause(self):
+    @contextmanager
+    def queue(self):
+        self.events.append("enter")
+        quiet.LOCK.write_text(str(os.getpid()))
+        try:
+            yield
+        finally:
+            self.events.append("exit")
+
+    def test_new_entry_only_after_previous_exit_and_cooldown(self):
         with (
-            tempfile.TemporaryDirectory(dir=".") as tmp,
-            patch.object(quiet, "LOCK", Path(tmp) / "test.lock"),
-            patch.object(quiet.time, "monotonic_ns", return_value=1_000_000_000) as clock,
+            patch.object(
+                quiet.time,
+                "monotonic_ns",
+                side_effect=[10, 20, 5_000_000_020, 31_000_000_000, 32_000_000_000],
+            ),
+            patch.object(quiet.time, "sleep", side_effect=self.events.append),
         ):
-            with self.assertRaises(InterruptedError), quiet.lease() as held:
-                self.assertTrue(quiet.owns(held))
-                clock.return_value = 26_000_000_000
-                raise InterruptedError()
-            self.assertFalse(quiet.LOCK.exists())
-            with quiet._publish() as foreign:
-                self.assertTrue(quiet.owns(foreign))
-                with quiet.lease() as early:
-                    self.assertIsNone(early)
-            clock.return_value = 55_999_999_999
-            with patch.object(quiet, "_publish", side_effect=AssertionError), quiet.lease() as early:
-                self.assertIsNone(early)
-            clock.return_value += 1
-            with quiet.lease() as next_job:
-                self.assertTrue(quiet.owns(next_job))
+            with quiet.gpu_turn():
+                self.events.append("first")
+            with quiet.gpu_turn():
+                self.events.append("second")
+        self.assertEqual(
+            self.events, ["enter", "first", "exit", 25.0, "enter", "second", "exit"]
+        )
+        last = quiet.turn_log().read_text().splitlines()[-1].split()
+        self.assertEqual(last[:2], ["31000000000", "32000000000"])
+        self.assertEqual(last[3], str(os.getpid()))
 
-    def test_new_process_respects_same_release(self):
-        import subprocess
-        import sys
-        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.object(quiet, "LOCK", Path(tmp).resolve() / "test.lock"):
-            with quiet.lease() as holder:
-                self.assertTrue(quiet.owns(holder))
-            subprocess.run(
-                [sys.executable, "-c", "import quiet\nwith quiet.lease() as h: assert h is None and not quiet.LOCK.exists()"],
-                cwd=Path(__file__).resolve().parent,
-                env=dict(os.environ, NB_BENCH_LOCK=str(quiet.LOCK)),
-                check=True,
+    def test_stale_local_receipt_waits_outside_queue(self):
+        quiet.turn_log().write_text("active\n")
+        with (
+            patch.object(quiet.time, "sleep", side_effect=self.events.append),
+            quiet.gpu_turn(),
+        ):
+            self.assertEqual(self.events, [30.0, "enter"])
+
+    def test_cancelled_queue_has_no_lease_or_fallback(self):
+        with (
+            patch.object(quiet, "shared_queue", side_effect=KeyboardInterrupt) as queue,
+            patch.object(quiet.subprocess, "Popen") as launch,
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            quiet.main(["gpu_bench"])
+        queue.assert_called_once()
+        launch.assert_not_called()
+        self.assertEqual(quiet.turn_log().read_bytes(), b"")
+
+    def test_exception_releases_and_records_cooldown(self):
+        with self.assertRaises(InterruptedError), quiet.gpu_turn():
+            raise InterruptedError
+        self.assertEqual(self.events, ["enter", "exit"])
+        self.assertTrue(quiet.turn_log().read_text().endswith(f" {os.getpid()}\n"))
+
+    def test_foreign_pid_invalidates_timing_without_removing_file(self):
+        def change_owner(**kwargs):
+            quiet.LOCK.write_text("12345678")
+            return ("invalid timing", "")
+
+        with patch.object(quiet.subprocess, "Popen") as launch:
+            launch.return_value.__enter__.return_value.communicate.side_effect = (
+                change_owner
             )
+            self.assertEqual(quiet.main(["gpu_bench"]), 75)
+        self.assertEqual(quiet.LOCK.read_text(), "12345678")
+        self.assertEqual(self.events, ["enter", "exit"])
 
-    def test_flock_and_shlock_interop(self):
-        with (
-            tempfile.TemporaryDirectory(dir=".") as tmp,
-            patch.object(quiet, "LOCK", Path(tmp) / "test.lock"),
-        ):
-            with quiet.lease() as holder:
-                self.assertTrue(quiet.owns(holder))
-                with quiet.LOCK.open("rb") as other, self.assertRaises(BlockingIOError):
-                    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                with quiet.lease() as second:
-                    self.assertIsNone(second)
-                check = quiet.subprocess.run(
-                    ["shlock", "-p", str(os.getpid()), "-f", quiet.LOCK], check=False
-                )
-                self.assertNotEqual(check.returncode, 0)
-            self.assertFalse(quiet.LOCK.exists())
-
-    def test_do_not_unlink_replacement(self):
-        with (
-            tempfile.TemporaryDirectory(dir=".") as tmp,
-            patch.object(quiet, "LOCK", Path(tmp) / "test.lock"),
-        ):
-            with quiet.lease() as holder:
-                quiet.LOCK.rename(Path(tmp) / "old")
-                quiet.LOCK.write_text(str(os.getpid()))
-                self.assertFalse(quiet.owns(holder))
-            self.assertTrue(quiet.LOCK.exists())
-
-    def test_leave_foreign_pid_alone(self):
-        with (
-            tempfile.TemporaryDirectory(dir=".") as tmp,
-            patch.object(quiet, "LOCK", Path(tmp) / "test.lock"),
-        ):
-            quiet.LOCK.write_text(str(os.getpid()))
-            with quiet.lease() as holder:
-                self.assertIsNone(holder)
-            self.assertEqual(quiet.LOCK.read_text(), str(os.getpid()))
-
-
-class GuardTest(unittest.TestCase):
-    def test_lock_handoff_requires_exit(self):
-        with patch.object(quiet.os, "getpgid", side_effect=[ProcessLookupError(), 11, PermissionError()]):
-            self.assertTrue(quiet.departed([("42", "Blender")]))
-            self.assertFalse(quiet.departed([("43", "Blender")]))
-            self.assertFalse(quiet.departed([("44", "Blender")]))
+    def test_real_child(self):
+        self.assertEqual(
+            quiet.run_guarded(
+                [sys.executable, "-c", "pass"], os.environ, False, True, 30
+            ),
+            0,
+        )
+        self.assertEqual(self.events, ["enter", "exit"])
 
     def test_recovery_is_not_a_benchmark(self):
         diagnostics = "nb: Metal retry 1/1, restarting at sample 0"
         self.assertEqual(quiet.discard_reason(diagnostics), "Metal retry")
         self.assertIsNone(quiet.discard_reason(diagnostics, test_binary=True))
-        self.assertEqual(quiet.discard_reason("GPU path tracer unavailable", True), "GPU fallback")
+        self.assertEqual(
+            quiet.discard_reason("GPU path tracer unavailable", True), "GPU fallback"
+        )
 
     def test_unsmoothed_fallback_is_not_a_valid_timing(self):
         self.assertEqual(
-            quiet.discard_reason("nb: residual filter failed, preserving original OIDN output"),
+            quiet.discard_reason(
+                "nb: residual filter failed, preserving original OIDN output"
+            ),
             "residual filter fallback",
         )
 
@@ -136,18 +125,15 @@ class GuardTest(unittest.TestCase):
             self.assertEqual(quiet.discard_reason(error), "Metal command buffer error")
 
     def test_strict_reset_is_not_requeued(self):
-        from contextlib import nullcontext
-        from unittest.mock import MagicMock
-
         with (
             patch.dict(quiet.os.environ, {"NB_BENCH_STOP_ON_RESET": "1"}),
-            patch.object(quiet.subprocess, "check_output", side_effect=AssertionError),
-            patch.object(quiet, "lease", return_value=nullcontext(object())),
-            patch.object(quiet, "owns", return_value=True),
             patch.object(quiet.subprocess, "Popen") as launch,
         ):
             job = MagicMock()
-            job.communicate.return_value = ("", "nb: Metal retry 1/1, restarting at sample 13")
+            job.communicate.return_value = (
+                "",
+                "nb: Metal retry 1/1, restarting at sample 13",
+            )
             launch.return_value.__enter__.return_value = job
             self.assertEqual(quiet.main(["gpu_bench"]), 76)
             launch.assert_called_once()
@@ -156,37 +142,81 @@ class GuardTest(unittest.TestCase):
         from unittest.mock import Mock
 
         child = Mock()
-        child.communicate.side_effect = [quiet.subprocess.TimeoutExpired("gpu_bench", 2), ("", "stopped")]
+        child.communicate.side_effect = [
+            quiet.subprocess.TimeoutExpired("gpu_bench", 2),
+            ("", "stopped"),
+        ]
         self.assertEqual(quiet.stop_child(child), ("", "stopped"))
         child.terminate.assert_called_once()
         child.kill.assert_called_once()
 
-    def test_only_the_lock_matters_and_the_lease_is_bounded(self):
-        import sys
-        from unittest.mock import MagicMock
-
+    def test_timeout_capped_at_570s_inside_queue(self):
         with (
-            tempfile.TemporaryDirectory(dir=".") as tmp,
-            patch.object(quiet, "LOCK", Path(tmp) / "test.lock"),
-            patch.object(quiet.subprocess, "check_output", side_effect=AssertionError),
-            quiet.prepared_pid() as pid,
-        ):
-            self.assertEqual(quiet.run_guarded([sys.executable, "-c", "pass"], os.environ, False, True, 30, pid), 0)
-            self.assertFalse(quiet.LOCK.exists())
-        with (
-            tempfile.TemporaryDirectory(dir=".") as tmp,
-            patch.object(quiet, "LOCK", Path(tmp) / "test.lock"),
             patch.object(quiet.time, "monotonic", side_effect=[100, 671]),
             patch.object(quiet.subprocess, "Popen") as launch,
-            patch.object(quiet,"stop_child", return_value=("", "")) as stop,
-            quiet.prepared_pid() as pid,
+            patch.object(quiet, "stop_child", return_value=("", "")) as stop,
         ):
             job = MagicMock()
-            job.communicate.side_effect = quiet.subprocess.TimeoutExpired("gpu_bench", 1)
+            job.communicate.side_effect = quiet.subprocess.TimeoutExpired(
+                "gpu_bench", 1
+            )
             launch.return_value.__enter__.return_value = job
-            self.assertEqual(quiet.run_guarded(["gpu_bench"],{},False,True,3600,pid),124)
+            self.assertEqual(
+                quiet.run_guarded(["gpu_bench"], {}, False, True, 3600), 124
+            )
             stop.assert_called_once_with(job, group=True)
-            self.assertFalse(quiet.LOCK.exists())
+        self.assertEqual(self.events, ["enter", "exit"])
+
+    def test_interrupted_job_is_stopped_before_release(self):
+        with (
+            patch.object(quiet.subprocess, "Popen") as launch,
+            patch.object(
+                quiet,
+                "stop_child",
+                side_effect=lambda *a, **k: self.events.append("stop"),
+            ),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            launch.return_value.__enter__.return_value.communicate.side_effect = (
+                KeyboardInterrupt
+            )
+            quiet.main(["gpu_bench"])
+        self.assertEqual(self.events, ["enter", "stop", "exit"])
+
+
+class TeamHelperTest(unittest.TestCase):
+    def test_missing_queue_fails_closed(self):
+        with (
+            tempfile.TemporaryDirectory(dir=".") as tmp,
+            patch.object(quiet, "TOOLS", Path(tmp)),
+            self.assertRaises(FileNotFoundError),
+        ):
+            quiet.shared_queue()
+
+    def test_adapter_delegates_once(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            tools = Path(tmp)
+            script = tools / "gpu_lock.py"
+            script.touch()
+            helper = MagicMock(
+                __file__=str(script),
+                LOCK=str(quiet.LOCK),
+                QDIR=str(quiet.ROOT / ".gpu-queue"),
+            )
+            before = sys.path[:]
+            with (
+                patch.dict(sys.modules, {"gpu_lock": helper}),
+                patch.object(quiet, "TOOLS", tools),
+            ):
+                with quiet.shared_queue():
+                    helper.gpu_lock.return_value.__enter__.assert_called_once()
+                helper.gpu_lock.return_value.__exit__.assert_called_once()
+                helper.gpu_lock.assert_called_once_with()
+                helper.QDIR = str(tools)
+                with self.assertRaises(RuntimeError):
+                    quiet.shared_queue()
+                helper.gpu_lock.assert_called_once()
+            self.assertEqual(sys.path, before)
 
 
 if __name__ == "__main__":

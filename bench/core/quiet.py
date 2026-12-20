@@ -1,19 +1,18 @@
-"""Mac-only benchmark guard. Run from this worktree or set NB_BENCH_LOCK."""
+"""Mac-only benchmark guard. The workspace FIFO owns the GPU lock."""
 
-import errno
 import fcntl
 import json
 import os
-import select
 import signal
 import subprocess
 import sys
-import tempfile
 import time
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from pathlib import Path
 
-LOCK = Path(os.getenv("NB_BENCH_LOCK", "../../.gpu-bench.lock")).resolve()
+ROOT = Path(__file__).resolve().parents[4]
+TOOLS = ROOT / "neoblender-renderer" / "tools"
+LOCK = ROOT / ".gpu-bench.lock"
 COOLDOWN_NS = 30_000_000_000
 # Leave time for stopping a child and releasing the public GPU lock.
 MAX_JOB_SECONDS = 570
@@ -31,167 +30,69 @@ ALLOWED = {
 }
 
 
-def wait_for_slot():
-    # A render job can hand the lock to the next job within milliseconds.
-    # Follow unlink/rename on the current inode rather than polling shlock
-    # continuously. A timeout permits shlock's stale-owner recovery.
-    if hasattr(select, "kqueue"):
-        try:
-            with LOCK.open("rb") as current, closing(select.kqueue()) as queue:
-                event = select.kevent(
-                    current.fileno(),
-                    filter=select.KQ_FILTER_VNODE,
-                    flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
-                    fflags=select.KQ_NOTE_DELETE | select.KQ_NOTE_RENAME | select.KQ_NOTE_LINK,
-                )
-                queue.control([event], 0, 0)
-                if os.path.samestat(os.fstat(current.fileno()), LOCK.stat()):
-                    return bool(queue.control(None, 1, 1.0))
-                return True
-        except FileNotFoundError:
-            # A different core batch may still be in cooldown.
-            time.sleep(0.25)
-            return
-        except OSError:
-            pass
-    time.sleep(1.5)
-
-
-def departed(busy):
-    # Only check the PID in an unlocked, possibly stale shlock file.
-    for pid, _ in busy:
-        try:
-            os.getpgid(int(pid))
-        except ProcessLookupError:
-            continue
-        except (OSError, ValueError, OverflowError):
-            return False
-        return False
-    return True
-
-
-def owns(file):
+def shared_queue():
+    """Always use the team helper. Never fall back to a private lock."""
+    if not (TOOLS / "gpu_lock.py").is_file():
+        raise FileNotFoundError(TOOLS / "gpu_lock.py")
+    sys.path.insert(0, str(TOOLS))
     try:
-        return os.path.samestat(os.fstat(file.fileno()), LOCK.stat()) and LOCK.read_text().strip() == str(
-            os.getpid()
-        )
-    except FileNotFoundError:
-        return False
+        import gpu_lock as fifo
+    finally:
+        sys.path.pop(0)
+    if (
+        Path(fifo.__file__).resolve() != (TOOLS / "gpu_lock.py").resolve()
+        or Path(fifo.LOCK).resolve() != LOCK
+        or Path(fifo.QDIR).resolve() != ROOT / ".gpu-queue"
+    ):
+        raise RuntimeError("unexpected GPU queue configuration")
+    return fifo.gpu_lock()
+
+
+def turn_log():
+    return LOCK.with_name(".renderer-core-" + LOCK.name.lstrip(".") + ".turn")
 
 
 @contextmanager
-def prepared_pid():
-    """Prepare a private locked inode. The shared name is untouched until lease()."""
-    pid = str(os.getpid())
-    # Publishing only after locking prevents a second process from ever
-    # seeing an empty PID file. Never open an existing lock for writing.
-    local = Path("target") if Path("target").is_dir() else Path(".")
-    with tempfile.NamedTemporaryFile(prefix=".bench-", dir=local) as file:
-        file.write((pid + "\n").encode())
-        file.flush()
-        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        yield file
-
-
-@contextmanager
-def lease(file=None, *, wait=False):
-    """Reserve the renderer-core turn, then acquire the actual shared GPU lease.
-
-    All drivers, including independent subprocesses of the physics audit,
-    share the same sidecar. No other line needs to read or lock it.
-    """
-    path = LOCK.with_name(".renderer-core-" + LOCK.name.lstrip(".") + ".turn")
-    with path.open("a+b") as turn:
-        try:
-            fcntl.flock(turn, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            yield None
-            return
+def gpu_turn():
+    """Serialize only our own cooldown and receipts. One FIFO entry per batch."""
+    with turn_log().open("a+b") as turn:
+        fcntl.flock(turn, fcntl.LOCK_EX)
         turn.seek(0)
         previous = turn.readlines()
-        now = time.monotonic_ns()
         if previous:
             last = previous[-1].split()
-            # An interrupted writer or machine restart cannot certify that
-            # the previous owner has already waited 30 seconds.
-            if len(last) != 4 or not all(x.isdigit() for x in last) or int(last[1]) > now:
-                turn.write(f"\n0 {now} {time.time_ns()} 0\n".encode())
-                yield None
-                return
-            if now - int(last[1]) < COOLDOWN_NS:
-                yield None
-                return
+            now = time.monotonic_ns()
+            # A restart or interrupted job requires one full cooldown.
+            elapsed = (
+                now - int(last[1])
+                if len(last) == 4 and all(x.isdigit() for x in last)
+                else 0
+            )
+            remaining = COOLDOWN_NS - max(0, elapsed)
+            if remaining > 0:
+                time.sleep(remaining / 1e9)
         acquired = None
         try:
-            # Once eligible, wait on the public name with a single local
-            # waiter. Never hold the public lock during this wait. Some
-            # shlock-compatible owners keep a private hardlink alive.
-            while True:
-                with _publish(file) as held:
-                    if held is not None:
-                        acquired = time.monotonic_ns()
-                        turn.write(b"active\n")
-                        turn.flush()
-                    if held is not None or not wait:
-                        yield held
-                        return
-                wait_for_slot()
-        finally:
-            # _publish has already removed our public PID. Record every
-            # release, including an aborted preflight or discarded render.
-            if acquired is not None:
-                turn.write(f"{acquired} {time.monotonic_ns()} {time.time_ns()} {os.getpid()}\n".encode())
+            with shared_queue():
+                acquired = time.monotonic_ns()
+                turn.write(b"active\n")
                 turn.flush()
-
-
-@contextmanager
-def _publish(file=None):
-    """Publish the locked PID atomically. A waiter can reuse its private file between attempts."""
-    if file is None:
-        with prepared_pid() as candidate, _publish(candidate) as holder:
-            yield holder
-        return
-    pid = str(os.getpid())
-    try:
-        os.link(file.name, LOCK)
-    except OSError as err:
-        if err.errno not in (errno.EEXIST, errno.EXDEV):
-            raise
-        # Across filesystems and for stale PID files use native shlock.
-        # Respect an advisory-only holder as well.
-        if LOCK.exists():
-            try:
-                with LOCK.open("rb") as owner:
-                    fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    value = owner.read().strip()
-                    if not value.isdigit() or not departed([(value, "")]):
-                        yield None
-                        return
-            except (BlockingIOError, FileNotFoundError):
-                yield None
-                return
-        if subprocess.run(["shlock", "-f", LOCK, "-p", pid], check=False).returncode:
-            yield None
-            return
-        with LOCK.open("rb") as new:
-            fcntl.flock(new, fcntl.LOCK_EX)
-            try:
-                yield new if owns(new) else None
-            finally:
-                if owns(new):
-                    LOCK.unlink()
-        return
-    try:
-        yield file
-    finally:
-        if owns(file):
-            LOCK.unlink()
+                yield
+        finally:
+            if acquired is not None:
+                turn.write(
+                    f"{acquired} {time.monotonic_ns()} {time.time_ns()} {os.getpid()}\n".encode()
+                )
+                turn.flush()
 
 
 def discard_reason(stderr, test_binary=False):
     # A reset can discard another process's work. Do not accept timings
     # from a victim just because the renderer returned a successful exit.
-    if "IOGPUCommandBufferCallbackError" in stderr or "MTLCommandBufferErrorDomain" in stderr:
+    if (
+        "IOGPUCommandBufferCallbackError" in stderr
+        or "MTLCommandBufferErrorDomain" in stderr
+    ):
         return "Metal command buffer error"
     if "GPU path tracer unavailable" in stderr:
         return "GPU fallback"
@@ -280,51 +181,49 @@ def main(args):
         }:
             raise ValueError(key)
         env[key] = value
-    if Path(args[0]).name not in ALLOWED and not Path(args[0]).name.startswith("neoblender_render-"):
+    if Path(args[0]).name not in ALLOWED and not Path(args[0]).name.startswith(
+        "neoblender_render-"
+    ):
         raise ValueError("expected a benchmark binary")
     test_binary = Path(args[0]).name.startswith("neoblender_render-")
     # Safety investigations must not repeat an incident to get a valid time.
     # 76 is intentionally distinct from 75 (retry an uncontended job).
     stop_on_reset = env.get("NB_BENCH_STOP_ON_RESET") == "1"
     deadline_s = max(1, int(env.get("NB_BENCH_TIMEOUT_S", "300")))
-    with prepared_pid() as candidate:
-        return run_guarded(args, env, test_binary, stop_on_reset, deadline_s, candidate)
+    return run_guarded(args, env, test_binary, stop_on_reset, deadline_s)
 
 
-@contextmanager
-def wait_for_lease(candidate=None):
-    # The shared lock is the arbiter. Active processes from other lines
-    # (including encoders and resident servers) are not a reason to block.
-    while True:
-        with lease(candidate, wait=True) as holder:
-            if holder is not None and owns(holder):
-                yield holder
-                return
-        wait_for_slot()
-
-
-def run_guarded(args, env, test_binary, stop_on_reset, deadline_s, candidate):
-    with wait_for_lease(candidate) as holder:
+def run_guarded(args, env, test_binary, stop_on_reset, deadline_s):
+    with gpu_turn():
+        # Read-only identity at batch boundaries, never poll the lock.
+        identity = LOCK.stat()
         deadline = time.monotonic() + min(MAX_JOB_SECONDS, max(1, deadline_s))
         print(
-            "clear / flock + PID",
+            "renderer-core / FIFO",
             os.getpid(),
             time.strftime("%FT%T"),
             file=sys.stderr,
             flush=True,
         )
         with subprocess.Popen(
-            args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True
+            args,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
         ) as job:
             while True:
                 try:
                     data, diagnostics = job.communicate(timeout=0.45)
                     break
+                except (KeyboardInterrupt, SystemExit):
+                    stop_child(job, group=True)
+                    raise
                 except subprocess.TimeoutExpired as exc:
                     reason = discard_reason(
                         (exc.stderr or b"").decode(errors="replace"), test_binary
                     )
-                    lost = not owns(holder)
                     expired = time.monotonic() >= deadline
                     # A recovery run verifies the product path. Let it
                     # finish, but never publish the timing.
@@ -337,16 +236,18 @@ def run_guarded(args, env, test_binary, stop_on_reset, deadline_s, candidate):
                             file=sys.stderr,
                         )
                         return 76
-                    if reason == "GPU fallback" or lost or expired:
+                    if reason == "GPU fallback" or expired:
                         _, diagnostics = stop_child(job, group=True)
                         print(
                             "DISCARD",
-                            reason or ("lock changed" if lost else "child timeout"),
+                            reason or "child timeout",
                             diagnostics[-500:],
                             file=sys.stderr,
                         )
                         return 124 if expired else 75
-            reason = discard_reason(diagnostics, test_binary) or discard_reason(data, test_binary)
+            reason = discard_reason(diagnostics, test_binary) or discard_reason(
+                data, test_binary
+            )
             if reason:
                 if reason == "Metal retry" and job.returncode == 0:
                     for line in data.splitlines():
@@ -364,13 +265,23 @@ def run_guarded(args, env, test_binary, stop_on_reset, deadline_s, candidate):
                     for line in diagnostics.splitlines():
                         if any(
                             key in line
-                            for key in ("Metal retry", "Metal encoder status", "Metal failure")
+                            for key in (
+                                "Metal retry",
+                                "Metal encoder status",
+                                "Metal failure",
+                            )
                         ):
                             print(line[:1024], file=sys.stderr)
                 print("DISCARD", reason, diagnostics[-500:], file=sys.stderr)
                 return 76 if stop_on_reset else 75
             sys.stderr.write(diagnostics)
-            if not owns(holder):
+            try:
+                valid = os.path.samestat(
+                    identity, LOCK.stat()
+                ) and LOCK.read_text().strip() == str(os.getpid())
+            except FileNotFoundError:
+                valid = False
+            if not valid:
                 print("DISCARD lost lock", file=sys.stderr)
                 return 75
             sys.stdout.write(data)

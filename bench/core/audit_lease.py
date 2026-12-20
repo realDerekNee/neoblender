@@ -16,9 +16,6 @@ else:
     assert exe == Path("/Applications/Blender.app/Contents/MacOS/Blender").resolve()
     assert "--background" in cmd and "--factory-startup" in cmd
 assert quiet.LOCK == (Path(__file__).resolve().parents[4] / ".gpu-bench.lock")
-for _ in range(12):
-    with quiet.prepared_pid() as pid_file:
-        status = quiet.run_guarded(cmd, os.environ.copy(), False, True, 570, pid_file)
-    if status != 75:
-        raise SystemExit(status)
-raise SystemExit("R2 still contended after 12 attempts")
+raise SystemExit(
+    quiet.run_guarded(cmd, os.environ.copy(), False, True, quiet.MAX_JOB_SECONDS)
+)
