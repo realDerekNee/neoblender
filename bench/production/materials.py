@@ -890,6 +890,17 @@ class Materials:
 
 
 def release_chart(sc, mats):
+    # These short-lived, full atlas scenes own all their planes, camera,
+    # and copied shader trees. No linked materials or texture IDs enter
+    # the batch. Leave live-edit, hair and retained-chart jobs untouched.
+    if job.get("stack_preview") and job.get("camera_only_bakes") and not job.get("keep_charts"):
+        objects = list(sc.objects)
+        if (len(objects) == len(mats) + 1 and sc.camera in objects
+                and all(o == sc.camera or o.type == "MESH" for o in objects)
+                and all(o.data.users == 1 and not o.library and not o.data.library for o in objects)
+                and all(m.users <= 1 and not m.library for m in mats)):
+            bpy.data.batch_remove(ids=(sc, *objects, *(o.data for o in objects), *mats))
+            return
     destroy(sc)
     for m in mats:
         bpy.data.materials.remove(m)
@@ -911,6 +922,12 @@ def blank(name):
     sc.render.engine = "CYCLES"
     sc.cycles.device = "CPU"
     sc.cycles.samples = 1
+    if name == "parameter" and job.get("stack_preview") and job.get("camera_only_bakes"):
+        # The atlas uses unlit camera-emission quads, no shader lights.
+        sc.cycles.use_light_tree = False
+        sc.render.use_compositing = False
+        sc.render.use_sequencer = False
+        sc.cycles.max_bounces = 0
     sc.cycles.use_adaptive_sampling = sc.cycles.use_denoising = False
     sc.cycles.pixel_filter_type = "BOX"
     sc.render.threads_mode = "FIXED"
