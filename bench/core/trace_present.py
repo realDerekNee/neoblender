@@ -137,7 +137,8 @@ def timing(d, modes):
     def x(val):
         return 370 + 1000 * (val - lo) / (hi - lo)
 
-    for k in range(lo, hi + 1, 5):
+    step = 5 * max(1, (hi - lo + 79) // 80)
+    for k in range(lo, hi + 1, step):
         draw.line((x(k), 114, x(k), end), fill=PANEL, width=2)
         txt(x(k) + 12, 99, str(k), 18, SOFT, anchor="rm")
     for j, m in enumerate(modes):
