@@ -14,7 +14,7 @@ class SubdivisionTests(unittest.TestCase):
         vertices = np.eye(3, dtype="f")
         ids = np.arange(3, dtype="i")
         self.blob = b"".join(a.tobytes() for a in [vertices, ids, vertices, ids, np.ones((3, 4), "f")])
-        self.row = dict(name="round", start=42, offset=0, end=len(self.blob), arrays=[3, 3, 3, None],
+        self.row = dict(lane=0, name="round", start=42, offset=0, end=len(self.blob), arrays=[3, 3, 3, None],
                         parts=[[0, 1]], slots=["paint"], colors={"gray": ["CORNER", 3]})
         self.obj = SimpleNamespace(name_full="round", material_slots=[
             SimpleNamespace(material=SimpleNamespace(name_full="paint"))])
@@ -22,7 +22,7 @@ class SubdivisionTests(unittest.TestCase):
     def test_reads_once_and_binds_colors_and_slots(self):
         with TemporaryDirectory() as d:
             p = Path(d)
-            (p / "subdiv.raw").write_bytes(self.blob)
+            (p / "subdiv0.raw").write_bytes(self.blob)
             (p / "subdiv-1.ready").write_text(json.dumps(self.row))
             stats = {}
             reader = Reader(p, 42, stats)
@@ -41,11 +41,23 @@ class SubdivisionTests(unittest.TestCase):
     def test_rejects_wrong_request_order_and_short_buffer(self):
         with TemporaryDirectory() as d:
             p = Path(d)
-            (p / "subdiv.raw").write_bytes(self.blob[:-1])
-            for args in [dict(start=0), dict(offset=8), dict(name="square"), dict(end=1 << 31), {}]:
+            (p / "subdiv0.raw").write_bytes(self.blob[:-1])
+            for args in [dict(lane=1), dict(start=0), dict(offset=8), dict(name="square"), dict(end=1 << 31), {}]:
                 (p / "subdiv-1.ready").write_text(json.dumps({**self.row, **args}))
                 with self.assertRaises(ValueError):
                     Reader(p, 42, {}).get(self.obj)
+
+    def test_two_lanes_validate_offsets_independently(self):
+        with TemporaryDirectory() as d:
+            p = Path(d)
+            (p/"subdiv0.raw").write_bytes(2*self.blob)
+            (p/"subdiv1.raw").write_bytes(self.blob)
+            reader = Reader(p, 42, {}, count=2)
+            for index, (lane, n) in enumerate([(0, 0), (0, 1), (1, 0)], 1):
+                self.obj.name_full = str(index)
+                row = dict(self.row, name=str(index), lane=lane, offset=n*len(self.blob), end=(n+1)*len(self.blob))
+                (p/f"subdiv-{index}.ready").write_text(json.dumps(row))
+                self.assertEqual(reader.get(self.obj).as_pointer(), -index)
 
     def test_corrupt_attribute_lengths(self):
         for changes in [dict(arrays=[3, 3, 2, None]), dict(colors={}), dict(parts=[]),

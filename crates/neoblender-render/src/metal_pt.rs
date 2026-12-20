@@ -4621,7 +4621,9 @@ fn render_attempt(
             && adaptive.is_none() && prefix.is_none() && details.is_none()
             && std::env::var_os("NB_FIRST_FRAME_GROUP_BANDS").is_some()
         {
-            4
+            // 360 rows at 640 wide make fifteen 24-row grids. Three
+            // submissions cover the sample with no tiny tail command.
+            if preencode && w == 640 && h == 360 { 5 } else { 4 }
         } else {
             1
         };

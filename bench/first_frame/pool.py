@@ -19,7 +19,7 @@ def chart_threads(workers, world):
         if workers < 2 or not 1 <= world <= 12-(workers-1):
             raise ValueError("need threads for both UV pages and the world")
         return (12-world)//(workers-1)
-    return 4 if workers == 3 else 5
+    return 3 if workers == 4 else 4 if workers == 3 else 5
 
 
 class Job:
@@ -115,14 +115,14 @@ class Hosts(ExitStack):
         budget = [threads]*workers
         if world and workers >= 2:
             budget[-1] = world
-        if workers not in (1, 2, 3) or min(budget) < 1 or sum(budget) > 12 or (world and workers < 2):
+        if workers not in (1, 2, 3, 4) or min(budget) < 1 or sum(budget) > 12 or (world and workers < 2):
             raise ValueError("invalid chart worker count or thread budget")
         keys = [("geometry", 1 if scene == "classroom" else 6)] + list(enumerate(budget))
         if subdivision:
             if split or cycles or scene != "classroom":
                 raise ValueError("subdivision host requires a single classroom graph")
             keys[0] = ("geometry", 4)
-            keys.append(("subdiv", 1))
+            keys.extend((f"subdiv{i}", 1) for i in range(subdivision))
         if split:
             # A different scheduling order can perturb Skin + Subsurf by
             # one float. Keep those meshes together on the serial host.
@@ -191,19 +191,22 @@ class Hosts(ExitStack):
         def open_renderer(payload):
             return MetalJob(renderer, payload, start)
 
-        if job.get("subdivision_host"):
-            aux = dict(job, subdivision_worker=True, early_materials=False, pipeline=True)
-            log = folder / "subdivision.log"
-            with Job(self.processes[keys[-1]], src, start, aux, False) as host, log.open("w") as f:
-                events = driver.Events(host, f)
-                try:
-                    capture, result = driver.pipeline(src, folder, job, start, open_job)
-                finally:
-                    events.finish(host)
-            extra, _ = driver.inspect_log(log, host.returncode)
+        if count := job.get("subdivision_host"):
+            lanes = []
+            with ExitStack() as stack:
+                for i, key in enumerate(keys[-count:]):
+                    aux = dict(job, subdivision_worker=True, lane=i, early_materials=False, pipeline=True)
+                    log = folder / f"subdivision{i}.log"
+                    host = stack.enter_context(Job(self.processes[key], src, start, aux, False))
+                    events = driver.Events(host, stack.enter_context(log.open("w")))
+                    stack.callback(events.finish, host)
+                    lanes.append((log, host))
+                capture, result = driver.pipeline(src, folder, job, start, open_job)
+            stats = [driver.inspect_log(log, host.returncode)[0] for log, host in lanes]
+            extra = {k: sum(s[k] for s in stats) for k in ("subdivision_meshes", "subdivision_bytes")}
             if not extra["subdivision_meshes"] or extra["subdivision_meshes"] != capture["stages"]["subdivision_meshes"]:
                 raise ValueError("different subdivision draw sets")
-            capture["subdivision"] = extra
+            capture["subdivision"] = dict(extra, workers=stats, ready_ms=max(s["ready_ms"] for s in stats))
             return capture, result
         if not split:
             return driver.pipeline(src, folder, job, start, open_job, open_renderer if renderer else None)

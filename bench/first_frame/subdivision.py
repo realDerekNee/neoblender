@@ -23,12 +23,18 @@ def slots(obj):
     return [s.material.name_full if s.material else None for s in obj.material_slots]
 
 
-def export(dg, out, started, profile):
+def lane_for(index, count):
+    if count not in (1, 2) or index < 1:
+        raise ValueError("invalid subdivision lane")
+    return ((index - 1) // 2) % count
+
+
+def export(dg, out, started, profile, lane, count):
     import bpy
     from bulk_mesh import Batch
     seen = {}
     before = time.perf_counter()
-    path = out / "subdiv.raw"
+    path = out / f"subdiv{lane}.raw"
     with path.open("xb", buffering=0) as f, Batch(f, profile, bpy.app.version[:2] == (5, 3)
                                                  and sys.byteorder == "little") as batch:
         def store(a):
@@ -44,11 +50,15 @@ def export(dg, out, started, profile):
             obj = inst.object
             if not selected(inst, obj):
                 continue
-            name, mesh = obj.name_full, obj.data
+            name = obj.name_full
             if name in seen:
-                if seen[name] != mesh.as_pointer():
+                if seen[name] is not None and seen[name] != obj.data.as_pointer():
                     raise ValueError("one subdivision ID resolved to multiple meshes")
                 continue
+            if lane_for(len(seen)+1, count) != lane:
+                seen[name] = None
+                continue
+            mesh = obj.data
             seen[name] = mesh.as_pointer()
             if len(seen) > 4096:
                 raise ValueError("subdivision mesh budget exceeded")
@@ -66,12 +76,12 @@ def export(dg, out, started, profile):
                     colors[layer.name] = [layer.domain, store(data.reshape(-1, 4))]
             if f.tell() > 512 << 20:
                 raise ValueError("subdivision stream too large")
-            row = dict(start=started, offset=offset, end=f.tell(), name=name, slots=slots(obj),
+            row = dict(lane=lane, start=started, offset=offset, end=f.tell(), name=name, slots=slots(obj),
                        arrays=arrays, parts=parts, colors=colors)
-            tmp = out / "subdiv.tmp"
+            tmp = out / f"subdiv{lane}.tmp"
             tmp.write_text(json.dumps(row))
             os.replace(tmp, out / f"subdiv-{len(seen)}.ready")
-    profile.update(subdivision_meshes=len(seen), subdivision_bytes=path.stat().st_size,
+    profile.update(subdivision_meshes=sum(v is not None for v in seen.values()), subdivision_bytes=path.stat().st_size,
                    subdivision_ms=1000*(time.perf_counter()-before),
                    ready_ms=(time.time_ns()-started)/1e6)
     return profile
@@ -113,12 +123,12 @@ def unpack(meta, buf, index):
 
 
 class Reader:
-    def __init__(self, out, started, stats):
+    def __init__(self, out, started, stats, count=1):
         self.out = out
         self.started = started
         self.stats = stats
         self.used = {}
-        self.end = 0
+        self.end = [0]*count
         stats.update(subdivision_wait_ms=0., subdivision_draws=0, subdivision_meshes=0)
 
     def get(self, obj):
@@ -133,15 +143,17 @@ class Reader:
                 time.sleep(.00025)
             self.stats["subdivision_wait_ms"] += 1000*(time.perf_counter()-begin)
             meta = json.loads(file.read_text())
-            if (meta["name"] != name or meta["start"] != self.started or
-                    meta["offset"] != self.end or not self.end < meta["end"] <= 512 << 20):
+            lane = lane_for(index, len(self.end))
+            offset = self.end[lane]
+            if (meta["lane"] != lane or meta["name"] != name or meta["start"] != self.started or
+                    meta["offset"] != offset or not offset < meta["end"] <= 512 << 20):
                 raise ValueError("subdivision request or draw order changed")
-            with (self.out / "subdiv.raw").open("rb") as stream:
-                stream.seek(self.end)
-                buf = stream.read(meta["end"]-self.end)
-                if len(buf) != meta["end"]-self.end:
+            with (self.out / f"subdiv{lane}.raw").open("rb") as stream:
+                stream.seek(offset)
+                buf = stream.read(meta["end"]-offset)
+                if len(buf) != meta["end"]-offset:
                     raise ValueError("short subdivision read")
-            self.end = meta["end"]
+            self.end[lane] = meta["end"]
             self.used[name] = unpack(meta, buf, index)
             self.stats["subdivision_meshes"] = index
         record = self.used[name]

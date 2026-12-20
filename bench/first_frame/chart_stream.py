@@ -201,6 +201,17 @@ class Pages:
             self.pages.append(data)
 
 
+def validate_route(route, widths, count):
+    if (not widths or len(route) != len(widths) or not 0 < count <= 4
+            or any(type(i) is not int or not 0 <= i < count for i in route)):
+        raise ValueError("one valid worker per preview page required")
+
+
+def owner(page, count, route):
+    # A speculative plan can be longer than the evaluated tile list.
+    return route[page] if page < len(route) else page % count
+
+
 def read_plan(out, started):
     path = out / "plan.ready"
     before = time.perf_counter()
@@ -228,6 +239,10 @@ def worker():
     # panorama can use the full chart pool while geometry is evaluated.
     workers, slot = job["chart_workers"], job["chart_slot"]
     count = workers - int(bool(job.get("world_worker")))
+    route = job.get("page_route", [])
+    if route:
+        validate_route(route, job.get("preview_pages"), count)
+    assigned = [p for p, worker in enumerate(route) if worker == slot]
     world_worker_ms, environment = 0., None
     # Let the first page start during the panorama on the other worker.
     if job.get("material_workers"):
@@ -318,7 +333,7 @@ def worker():
         for page, data in enumerate(read_plan(out, start)["pages"]):
             if data["page"] != page:
                 raise ValueError("out-of-order preview plan")
-            if page % count == slot and all(row[0] in by_name for row in data["rows"]):
+            if owner(page, count, route) == slot and all(row[0] in by_name for row in data["rows"]):
                 attempted += 1
                 bake(data, "predicted")
                 predicted[page] = data
@@ -342,14 +357,16 @@ def worker():
         if data.pop("hint", False):
             p = data["page"]
             if (not job.get("early_materials") or not low or i or not 0 <= p < MAX_EARLY_PAGES
-                    or p % count != slot or p in predicted or not 1 <= len(data["rows"]) <= PAGE):
+                    or owner(p, count, route) != slot or p in predicted or not 1 <= len(data["rows"]) <= PAGE):
                 raise ValueError("unexpected chart hint")
             if all(row[0] in by_name for row in data["rows"]):
                 attempted += 1
                 bake(data, "predicted")
                 predicted[p] = data
             continue
-        page = i * count + slot
+        if route and i >= len(assigned):
+            raise ValueError("page outside stream plan")
+        page = assigned[i] if route else i * count + slot
         if slot >= count or data["page"] != page or tiles != PAGE * i or not 1 <= len(data["rows"]) <= PAGE:
             raise ValueError("out-of-order or short interior page")
         if publish_prediction(out, predicted.pop(page, None), data):

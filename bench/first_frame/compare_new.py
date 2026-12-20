@@ -27,8 +27,8 @@ def check_hosts(row, engine, barrier, *, height=360):
     if split and (engine != "neo" or row.get("name") != "monster" or not row.get("material_workers")
                   or not row.get("overlap_geometry")):
         raise ValueError("unexpected mesh worker configuration")
-    adjunct = bool(row.get("subdivision_host"))
-    if adjunct and (engine != "neo" or split or row.get("name") != "classroom" or not row.get("native_stream")):
+    adjunct = int(row.get("subdivision_host", 0))
+    if adjunct and (adjunct not in (1, 2) or engine != "neo" or split or row.get("name") != "classroom" or not row.get("native_stream")):
         raise ValueError("unexpected subdivision worker")
     if (len(hosts) != (1 if engine == "cycles" else 1+row["chart_workers"]+int(split)+int(adjunct))
             or len({h["pid"] for h in hosts}) != len(hosts)
@@ -36,6 +36,9 @@ def check_hosts(row, engine, barrier, *, height=360):
         raise ValueError("invalid host preparation")
     start = hosts[0]["start"]
     concurrent = row.get("parallel_open", False)
+    if row.get("scene_only") and (not split or barrier or not row.get("shared_input")
+                                  or not row.get("static_mesh") or concurrent):
+        raise ValueError("appended scenes require a new self-contained input")
     if concurrent and (not split or barrier or not row.get("shared_input") or not row.get("stream_mesh")):
         raise ValueError("parallel opening requires a new split file request")
     if row.get("shared_input"):
@@ -167,11 +170,19 @@ def compare(neo, cycles, barrier, *, height=360):
                 config += [row.get(k, False) for k in ("fine_bands", "material_workers", "camera_only_bakes")]
                 config += [row.get(k, False) for k in
                            ("overlap_geometry", "stream_mesh", "static_mesh", "bounded_bands", "residual", "defer_full")]
-                config.extend([bool(row.get(k)) for k in ("shared_input", "parallel_open", "group_bands", "native_stream", "scene_only",
-                                                               "subdivision_host", "worker_plan")])
+                config.extend([bool(row.get(k)) for k in ("shared_input", "parallel_open", "group_bands", "native_stream",
+                                                           "scene_only", "worker_plan")])
                 config.append("blocks" in row.get("shared_input", {}))
                 config.append(row.get("split_collection"))
                 config.append(row.get("preview_pages"))
+                config.append(row.get("subdivision_host"))
+                config.append(row.get("page_route"))
+                if row.get("page_route"):
+                    route = row["page_route"]
+                    for group in [capture, capture["refinement"]]:
+                        actual = {p["page"]: p["worker"] for p in group["page_times"]}
+                        if actual != dict(enumerate(route)):
+                            raise ValueError("unexpected page routing")
                 if row.get("preview_pages"):
                     widths = row["preview_pages"]
                     actual = {p["page"]: p["size"] for p in capture["page_times"]}

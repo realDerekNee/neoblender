@@ -123,7 +123,7 @@ def measure(args):
     if not cycles and (not args.still_only or not args.pipeline_pack or args.shader_cache):
         raise ValueError("supply a read-only pipeline pack and --still-only")
     if cycles and (args.shader_cache or args.pipeline_pack or args.still_only or args.world_worker
-                   or args.material_workers or args.camera_only_bakes or args.overlap_geometry or args.share_source or args.parallel_open or args.scene_only or args.subdivision_host or args.worker_plan
+                   or args.material_workers or args.camera_only_bakes or args.overlap_geometry or args.share_source or args.parallel_open or args.scene_only or args.subdivision_host or args.worker_plan or args.page_route is not None
                    or args.split_collection
                    or args.early_bvh or args.bulk_mesh or args.shared_upload or args.short_pacing
                    or args.render_graph_only or args.group_bands or args.fine_bands or args.bounded_bands or args.static_mesh or args.stream_mesh
@@ -153,6 +153,10 @@ def measure(args):
         job["render_graph_only"] = args.render_graph_only and not cycles
         job["barrier"] = args.barrier
         if not cycles:
+            if args.page_route is not None:
+                from chart_stream import validate_route
+                validate_route(args.page_route, args.preview_pages, workers - int(bool(args.world_worker)))
+                job["page_route"] = args.page_route
             job["chart_workers"] = workers
             job["world_worker"] = args.world_worker
             job["material_workers"] = args.material_workers
@@ -184,7 +188,7 @@ def measure(args):
             if args.subdivision_host:
                 if args.scene != "classroom" or not args.native_stream or not args.render_graph_only:
                     raise ValueError("parallel subdivision requires the unsplit native classroom stream")
-                job["subdivision_host"] = True
+                job["subdivision_host"] = args.subdivision_host
             if args.scene_only:
                 if not (args.share_source and args.split_collection and args.static_mesh) or args.parallel_open:
                     raise ValueError("scene-only loading needs a single shared split input")
@@ -230,7 +234,7 @@ def measure(args):
                 raise ValueError("expected a first render with a shipped binary")
             logs = [folder / "capture.log"] + [folder / f"first-charts{i}.log" for i in range(job["chart_workers"])]
             if args.subdivision_host:
-                logs.append(folder / "subdivision.log")
+                logs.extend(folder / f"subdivision{i}.log" for i in range(args.subdivision_host))
             if args.split_collection:
                 logs.append(folder / "collection.log")
             driver.record(folder / "first-capture.json", captured, job)
@@ -266,7 +270,9 @@ def main():
                    help="use 180 only for the separate native edit-resolution diagnostic")
     p.add_argument("--spp", type=int, default=9)
     p.add_argument("--mip", type=int, choices=driver.MIP_SIZES, default=192)
-    p.add_argument("--chart-workers", type=int, choices=(1, 2, 3), default=2)
+    p.add_argument("--page-route", type=lambda s: [int(v) for v in s.split(",")],
+                   help="optional worker index for each predicted and final texture page")
+    p.add_argument("--chart-workers", type=int, choices=(1, 2, 3, 4), default=2)
     p.add_argument("--world-worker", type=int, default=0, choices=range(1, 12),
                    help="reserve the last worker for panorama generation, with this many threads")
     p.add_argument("--bulk-mesh", action="store_true")
@@ -274,7 +280,7 @@ def main():
                    help="upload positions and submit the opaque BVH before the preview chart barrier")
     p.add_argument("--material-workers", action="store_true", help="UV workers read local materials only")
     p.add_argument("--worker-plan", action="store_true", help="predict UV pages on the first chart host")
-    p.add_argument("--subdivision-host", action="store_true", help="isolate render subdivision on a serial graph")
+    p.add_argument("--subdivision-host", type=int, nargs="?", choices=[1, 2], default=0, const=1, help="isolate render subdivision on a serial graph")
     p.add_argument("--scene-only", action="store_true", help="read one local scene on the empty main host")
     p.add_argument("--parallel-open", action="store_true", help="open the original on the main host during auxiliary expansion")
     p.add_argument("--share-source", action="store_true", help="expand a self-contained gzip .blend once per request")

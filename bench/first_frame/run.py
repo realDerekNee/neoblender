@@ -132,6 +132,7 @@ class ChartWorkers:
 
     def __init__(self, stack, folder, job, src, env, open_job=None):
         self.workers = []
+        self.route = job.get("page_route", [])
         self.next_page = 0
         self.next_hint = 0
         self.widths = job.get("preview_pages", [])
@@ -157,11 +158,15 @@ class ChartWorkers:
                 stack.callback(self.events[-1].finish, proc)
             self.workers.append((proc, log))
 
+    def owner(self, page):
+        from chart_stream import owner
+        return owner(page, self.page_workers, getattr(self, "route", ()))
+
     def hint(self, line):
         data = json.loads(line)
         if not self.events or not data.get("hint") or data["page"] != self.next_hint or self.next_page:
             raise ValueError("late or out-of-order chart hint")
-        proc, _ = self.workers[self.next_hint % self.page_workers]
+        proc, _ = self.workers[self.owner(self.next_hint)]
         self.next_hint += 1
         proc.stdin.write(line)
         proc.stdin.flush()
@@ -171,7 +176,7 @@ class ChartWorkers:
             raise ValueError("missing or duplicate chart page")
         if self.events:
             self.pages.append(line)
-        proc, _ = self.workers[self.next_page % self.page_workers]
+        proc, _ = self.workers[self.owner(self.next_page)]
         self.next_page += 1
         proc.stdin.write(line)
         proc.stdin.flush()
@@ -189,14 +194,14 @@ class ChartWorkers:
             return
         self.upgrading = True
         for page, line in enumerate(self.pages):
-            proc = self.workers[page % self.page_workers][0]
+            proc = self.workers[self.owner(page)][0]
             proc.stdin.write(line)
             proc.stdin.flush()
 
     def refine(self, renderer, expected):
         self.start_full()
         for page in range(len(self.pages)):
-            got = self.events[page % self.page_workers].receive("PAGE")
+            got = self.events[self.owner(page)].receive("PAGE")
             if got != page:
                 raise ValueError("out-of-order texture upgrade")
             renderer.stdin.write(f"{page}\n")

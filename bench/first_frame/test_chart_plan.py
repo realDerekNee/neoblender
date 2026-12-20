@@ -15,6 +15,22 @@ class TestPrediction(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     read_plan(p, 101)
 
+    def test_explicit_route_keeps_page_numbers(self):
+        from chart_stream import validate_route, owner
+        from pool import chart_threads
+        from bench.first_frame.run import ChartWorkers
+        group = ChartWorkers.__new__(ChartWorkers)
+        group.route = [0, 1, 2, 2, 0, 3, 1]
+        group.page_workers = 4
+        widths = [96]*4+[160]*3
+        self.assertEqual(chart_threads(4, 0), 3)
+        validate_route(group.route, widths, 4)
+        self.assertEqual([group.owner(i) for i in range(7)], group.route)
+        self.assertEqual(owner(7, 4, group.route), 3)
+        for route in ([], [4]*7, [1]*8, [0, 1, 2, -1, 0, 0, 0]):
+            with self.assertRaises(ValueError):
+                validate_route(route, widths, 4)
+
     def test_success_needs_matching_evaluated_inputs(self):
         with TemporaryDirectory() as tmp:
             p = Path(tmp)

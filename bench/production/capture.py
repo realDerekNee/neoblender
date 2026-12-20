@@ -551,7 +551,7 @@ class Capture(bpy.types.RenderEngine):
             assert dg.mode == "RENDER"
             if job.get("subdivision_worker"):
                 from subdivision import export
-                export(dg, out, int(os.environ["NB_BENCH_LAUNCH_NS"]), profile)
+                export(dg, out, int(os.environ["NB_BENCH_LAUNCH_NS"]), profile, job["lane"], job["subdivision_host"])
                 self.end_result(self.begin_result(0, 0, 1, 1))
                 return
             camera(dg.scene_eval.camera)
@@ -595,7 +595,7 @@ class Capture(bpy.types.RenderEngine):
                 other = None
                 if job.get("subdivision_host"):
                     import subdivision
-                    other = subdivision.Reader(out, int(os.environ["NB_BENCH_LAUNCH_NS"]), profile)
+                    other = subdivision.Reader(out, int(os.environ["NB_BENCH_LAUNCH_NS"]), profile, job["subdivision_host"])
                     begin = time.perf_counter()
                     for inst in dg.object_instances:
                         obj = inst.object
