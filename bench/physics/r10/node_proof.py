@@ -33,7 +33,8 @@ def record(name,commit,tests):
     folder.mkdir(parents=True,exist_ok=True)
     native=source(rev,"metal_pt.metal")
     code,size,metal=measure(WORK/name,native)
-    _,length,probe=measure(AUDIT/"pc865bccadd",native)
+    probe_name="p9256147e26" if rev.startswith("9256147e") else "pc865bccadd"
+    _,length,probe=measure(AUDIT/probe_name,native)
     assert (length,probe)==(size,metal)
     graph=source(rev,"huge/base.metal").replace(b"// NB_NODE_LIBRARY",source(rev,"material_nodes.metal"))
     test=WORK/"graph.metal"
@@ -46,7 +47,9 @@ def record(name,commit,tests):
         a,b=expanded(REV,ref),expanded(rev,ref)
         assert a==b
         shared.append(dict(NB_REF=ref,original=a,patch=b))
-    for label,count in [("nodes",11),("fixed-white",9)]:
+    controls=[("nodes",11),("fixed-white",9)]
+    if name=="v5": controls.append(("routing",1))
+    for label,count in controls:
         rows=(WORK/(tests+"-"+label+".log")).read_text().splitlines()
         clean=[r for r in rows if r.startswith("test ")]
         assert any(r.startswith(f"test result: ok. {count} passed; 0 failed") for r in clean)
@@ -54,7 +57,7 @@ def record(name,commit,tests):
     assert "Finished" in (WORK/(tests+"-huge.log")).read_text()
     if (folder/"nodes.csv").exists(): assert {r["binary"] for r in read(folder/"nodes.csv")}=={code}
     dump(folder/"source.json",dict(revision=rev,production_sha=code,metallib_sha256=metal,metallib_bytes=size,
-        same_embedded_as="pc865bccadd",prepared_graph_sha=sha(test),syntax_ref=[0,1],instanced_prefix=shared,
+        same_embedded_as=probe_name,prepared_graph_sha=sha(test),syntax_ref=[0,1],instanced_prefix=shared,
         tests=["material_nodes::tests","physics_reference_tests","cargo check --lib --features huge-scenes"]))
     print(name,rev,code,metal)
 

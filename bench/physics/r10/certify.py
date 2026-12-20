@@ -17,10 +17,11 @@ def screening(folder,key):
     return data
 
 
-def frozen(new):
+def frozen(new,separated=False):
     summary={}
     dirs={"R9":(OLD,ARCH/"corrected/batches"),"stock":(OUT,WORK/"batches")}
     if new: dirs["patch"]=(OUT/"directional",WORK/"directional")
+    if separated: dirs["separated"]=(OUT/"separated",WORK/"separated")
     for key in ("r5","r6"):
         cur=summary[key]={}
         old=before=None
@@ -45,8 +46,8 @@ def frozen(new):
                 lost=[k[0] for k in data if old[k]["status"]=="pass" and data[k]["status"]!="pass"],
                 gained=[k[0] for k in data if data[k]["status"]=="pass" and old[k]["status"]!="pass"])
             print(key,label,cur[label])
-        if new:
-            a,b=[index(p/(key+"-extra-seeds.csv"),("case","engine","seed")) for p in (OUT,OUT/"directional")]
+        for folder in ([OUT/"directional",OUT/"separated"] if separated else [OUT/"directional"] if new else []):
+            a,b=[index(p/(key+"-extra-seeds.csv"),("case","engine","seed")) for p in (OUT,folder)]
             assert a.keys()==b.keys()
             assert all(a[k]["digest"]==b[k]["digest"] for k in a if k[1]=="cycles")
             # A second launch of the same R9 Metal executable can vary in low
@@ -54,10 +55,10 @@ def frozen(new):
             keys=[k for k in a if k[1]=="r9"]
             maxima={f:max(abs(float(a[k][f])-float(b[k][f])) for k in keys)
                     for f in ("mean","control_mean","peak")}
-            cur["extra_replay"]=dict(cycles_hash_matches=len(keys),r9_pairs=len(keys),
+            cur[folder.name+"_extra_replay"]=dict(cycles_hash_matches=len(keys),r9_pairs=len(keys),
                 r9_hash_misses=sum(a[k]["digest"]!=b[k]["digest"] for k in keys),r9_max_abs=maxima)
             assert all(v < 1.e-8 for v in maxima.values())
-            e,f=[index(p/(key+"-extra.csv"),("case","engine")) for p in (OUT,OUT/"directional")]
+            e,f=[index(p/(key+"-extra.csv"),("case","engine")) for p in (OUT,folder)]
             assert all(e[k]["passed"]==f[k]["passed"] for k in e if k[1]=="r9")
             assert len(set(k[2] for k in a))==16
     return summary
@@ -83,7 +84,6 @@ def history():
     profiles={"r5":"product","r6":"product6"}
     rows=[]
     for key,profile in profiles.items():
-        stock=index(OUT/(key+".csv"))
         for r in read(OUT/(key+"-vs-r9.csv")):
             if r["move"] not in ("lost","gained"): continue
             name=r["case"]
@@ -101,7 +101,7 @@ def history():
 if __name__=="__main__":
     import sys
     run="final" in sys.argv
-    data=frozen(run)
+    data=frozen(run,"--volume" in sys.argv)
     if run:
         history()
         data["nodes"]=nodes(OUT/sys.argv[2])

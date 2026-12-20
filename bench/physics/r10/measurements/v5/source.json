@@ -1,0 +1,29 @@
+{
+  "revision": "9256147e26e8bb8ac96339cf61a170d17d83a148",
+  "production_sha": "20c851b6fb785222c0e4e7e2d11d1ca8bd0ce76e478460f64e712a28785ad75c",
+  "metallib_sha256": "a21102665bc5db57bb7040207957fb9771983ef1f3616769da3813564f2b770d",
+  "metallib_bytes": 1536520,
+  "same_embedded_as": "p9256147e26",
+  "prepared_graph_sha": "0960b3a6f7710fa544374fee9ec292cfb1a6db4af3340a0a052db5dc09835163",
+  "syntax_ref": [
+    0,
+    1
+  ],
+  "instanced_prefix": [
+    {
+      "NB_REF": 0,
+      "original": "0413d8db17cfb8bfa259e5fbb054b21ca3ab48d096fd6af2644f4719a6ebc71c",
+      "patch": "0413d8db17cfb8bfa259e5fbb054b21ca3ab48d096fd6af2644f4719a6ebc71c"
+    },
+    {
+      "NB_REF": 1,
+      "original": "73e1595c91979fba2b5390eed50d189979e2721eb7b2321aac509f4282efd470",
+      "patch": "73e1595c91979fba2b5390eed50d189979e2721eb7b2321aac509f4282efd470"
+    }
+  ],
+  "tests": [
+    "material_nodes::tests",
+    "physics_reference_tests",
+    "cargo check --lib --features huge-scenes"
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "integrated": "343a96af84afeec01f01b10ee7b7737d46ac44ff",
+  "tested": "d4b69a442f04b012b2b04eb5f411d219305547f7",
+  "port": "9256147e26e8bb8ac96339cf61a170d17d83a148",
+  "files": {
+    "directional": [
+      "crates/neoblender-render/src/metal_pt.metal"
+    ],
+    "nodes": [
+      "crates/neoblender-render/examples/production.rs",
+      "crates/neoblender-render/src/huge/base.metal",
+      "crates/neoblender-render/src/lib.rs",
+      "crates/neoblender-render/src/material_nodes.metal",
+      "crates/neoblender-render/src/material_nodes.rs",
+      "crates/neoblender-render/src/metal_pt.rs",
+      "crates/neoblender-render/src/pathtracer/prepared.rs"
+    ],
+    "volume": [
+      "crates/neoblender-render/src/metal_pt.metal",
+      "crates/neoblender-render/src/metal_pt.rs"
+    ]
+  },
+  "sha256": {
+    "r10-directional.patch": "c81342edf0d9339dc17d561effb9eaf6af35c9cb6fa536b41f1ea8540e81c2ae",
+    "r10-nodes.patch": "a89c46a4737afb55ed8b0abf81b59d332be266fd1d6da67a2e2b4995d367558a",
+    "r10-volume.patch": "96c41eba932eb6841982b8297cdcc8b8851d14c7e39d51579d29801eb96a15fa"
+  },
+  "trees": {
+    "directional+nodes+volume": "8c3bae168e26d03c4e93182226979f96911a69d5",
+    "directional+volume+nodes": "8c3bae168e26d03c4e93182226979f96911a69d5",
+    "nodes+directional+volume": "8c3bae168e26d03c4e93182226979f96911a69d5",
+    "nodes+volume+directional": "8c3bae168e26d03c4e93182226979f96911a69d5",
+    "volume+directional+nodes": "8c3bae168e26d03c4e93182226979f96911a69d5",
+    "volume+nodes+directional": "8c3bae168e26d03c4e93182226979f96911a69d5"
+  }
+}
