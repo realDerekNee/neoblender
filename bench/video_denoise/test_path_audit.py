@@ -18,6 +18,17 @@ class SampleLog(unittest.TestCase):
         self.assertEqual([len(f) for f in frames], [18]*3)
         self.assertEqual(cells[1], [0, 2, 0, 1, 0, 1, 0, 0, 0, 3, 0, 0])
 
+    def test_compact_observation_accounts_for_the_guide_once(self):
+        key = self.key.replace('prefix=3', 'prefix=0')
+        meta = dict(self.meta, temporal_observation_paths=17)
+        plans = path_audit.parse([key, self.repair])
+        frames, cells = path_audit.reconcile(plans, meta)
+        self.assertEqual([row[1] for row in frames], ['key', 'repair', 'hold'])
+        self.assertEqual([row[-2] for row in frames], [21, 1, 0])
+        self.assertEqual(sum(sum(cell[8:]) for cell in cells), 18)
+        with self.assertRaises(ValueError):
+            path_audit.reconcile(plans, self.meta)
+
     def test_duplicate_and_bad_counts(self):
         for lines in ([self.key]*2, [self.key[:-3]], [self.key.replace('counts=[1', 'counts=[2')],
                       [self.key.replace('1, 1, 0, 0', '1, 2, 0, 0').replace('0, 1, 0, 0', '0, 2, 0, 0')]):

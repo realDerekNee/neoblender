@@ -25,7 +25,7 @@ def parse(lines):
             raise ValueError('malformed sample plan')
         i, w, h, side, prefix, guide = map(int, match.groups()[:6])
         limits, counts, tiles = map(json.loads, match.groups()[6:])
-        if i in plans or min(w, h, side) < 1 or (not prefix and guide):
+        if i in plans or min(w, h, side) < 1:
             raise ValueError(f'invalid or duplicate plan F{i}')
         cols = (w + side - 1) // side
         if len(tiles) != cols * ((h + side - 1) // side):
@@ -63,14 +63,18 @@ def reconcile(plans, meta):
         fw, fh, prefix, guide, limits, counts, grid = plans[i]
         if (fw, fh) != (w, h):
             raise ValueError(f'dimension mismatch F{i}')
-        kind = 'key' if prefix else 'repair'
+        # A fixed camera may refresh only accepted queues. Its paired
+        # illumination guide still makes this a full observation, even
+        # with no unconditional paths. Repairs never render a guide.
+        observation = bool(prefix or guide)
+        kind = 'key' if observation else 'repair'
         cells.extend(grid)
         suffixes = [count * (end - prefix) for count, end in zip(counts, limits)]
         base = prefix * w * h
         paths = base + sum(suffixes)
-        total['keys' if prefix else 'interiors'] += 1
-        total['focus_pixels' if prefix else 'repaired_pixels'] += sum(counts)
-        total['observation_paths' if prefix else 'repair_paths'] += paths
+        total['keys' if observation else 'interiors'] += 1
+        total['focus_pixels' if observation else 'repaired_pixels'] += sum(counts)
+        total['observation_paths' if observation else 'repair_paths'] += paths
         total['guide_paths'] += guide
         frames.append([i, kind, base, guide, *limits, *counts, *suffixes, paths+guide, (paths+guide)/(w*h)])
     for key, value in total.items():

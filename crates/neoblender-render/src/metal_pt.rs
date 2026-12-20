@@ -4611,17 +4611,20 @@ impl GpuAnimSession {
                 live => live,
             }
         });
-        // A compact-only repair has no prefix. Adaptive observations first trace
-        // the whole image, then continue the Sobol sequence on selected pixels.
+        // Interior repairs have no prefix. Observations can start with a
+        // full image then continue the Sobol sequence on selected pixels.
         let prefix = repair.as_ref().map_or(0, |r| r.plan.prefix);
+        // An observation with a raw history gather can dispatch just
+        // the changed pixels and still produce a full denoiser input.
+        let observation = prefix > 0 || repair.as_ref().is_some_and(|r| r.gather.is_some());
         if repair.is_some() {
             if self.texture_data.is_some()
                 || lanes == 0
                 || lanes > npx
                 || sample_start != 0
                 || prefix >= sample_count
-                || (prefix > 0) != finalize
-                || (prefix == 0 && denoise)
+                || observation != finalize
+                || (!observation && denoise)
                 || defer
                 || !separate_filter && need_temporal_aovs
             {
@@ -4771,7 +4774,7 @@ impl GpuAnimSession {
                 } else {
                     // Importance-sample the pixel filter only at silhouette
                     // repairs. Smooth radiance probes need uniform paths.
-                    params.guide_mode = if prefix == 0 && step.offset == 0 {
+                    params.guide_mode = if !observation && step.offset == 0 {
                         0x1400
                     } else {
                         0x1000
@@ -5072,7 +5075,7 @@ impl GpuAnimSession {
             }
         }
 
-        if prefix > 0 {
+        if observation {
             params.guide_mode = 0;
             params.pad_g[0] = 0;
         }
@@ -5615,7 +5618,7 @@ impl GpuAnimSession {
         }
         if self.texture_data.is_none()
             && self.has_ideal_guide
-            && prefix == 0
+            && !observation
             && guide_mode() != 1
             && sample_start == 0
             && sample_count == total_spp
@@ -5643,7 +5646,7 @@ impl GpuAnimSession {
                 &acc_n,
             )?);
         }
-        let inv = if prefix > 0 || anim_adaptive > 0. || history_on {
+        let inv = if observation || anim_adaptive > 0. || history_on {
             0.
         } else {
             1.0 / total_spp.max(1) as f32

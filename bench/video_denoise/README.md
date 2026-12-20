@@ -510,23 +510,30 @@ substantial number of camera paths for accuracy and is not a speed preset.
 
 * Slow camera moves with static geometry keep the existing classification.
   The observation spacing is then capped at six frames. At a request of
-  64 spp, observation queues target 222/215/117/36 paths. Rejected
-  samples and glints, sparse probes, bevels and high-risk receivers get
-  454/160/155/388 paths respectively. On bright flat receivers the
-  two one-sided illumination slopes and the location in the interval
-  determine whether to trace all pixels or interleave measurements.
-  The fit excludes untraced destinations and follows matching surfaces.
+  64 spp, observation queues target 222/215/117/27 paths. Disocclusions,
+  sparse lighting probes, bevels and high-risk receivers get
+  454/160/155/388 paths respectively. Bright rounded shoulders share
+  the last queue with nearby receivers. Other glints retain 454 paths.
+  Use the two one-sided slopes and the phase of the view interval to
+  choose between interleaved and dense measurements. Fit a local
+  linear model on the tangent, using only traced samples of the same
+  object. Confidence falls with one-sided coverage. On dark diffuse
+  receivers, a bounded filter uses forecast contrast to reduce highlight
+  bleed. Check shadow bias against the independent high-sample windows.
   Near an endpoint, dilated foreground motion must agree with the
   visible hit after a round trip. With simple lens settings the display
   stage also buffers a centered window of three distinct images to
   suppress changes at sharp edges. Identical holds retain their length.
-* For a stationary camera with object motion at 1080p, use 153/153/101/24
+* For a stationary camera with object motion at 1080p, use 153/108/101/24
   paths for moving silhouettes, moving interiors, curves or changing
-  grazing reflections, and other changing receivers. This includes a
-  shared two-path prefix. Each 6 × 6 block has a 25-path lighting guide.
-  Require stable primaries and paired guide agreement with both the
-  previous frame and the last refresh. On a match, reuse the stored sums
-  and replace the correlated prefix. Never add duplicate samples.
+  grazing reflections, and other changing receivers. Each 6 × 6 block
+  has a 25-path lighting guide. Check the full 3 × 3 primary footprint,
+  peak and coherent changes in the paired guides, and drift from the
+  last refresh. A stable pixel can reuse its raw sums. Initialization,
+  uncovered backgrounds and empty queues retain a one-path prefix.
+  With complete coverage, launch just the changed pixels. The gather
+  restores the skipped lanes from history before normalization and
+  denoising. A guide with zero prefix still counts as an observation.
   The five-frame filter still validates and reprojects history.
 * Dense camera moves, moving cameras with object motion and the small
   motion test retain their original path selection. No movie IDs, reference
