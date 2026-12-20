@@ -250,7 +250,7 @@ def run():
     )
     lines.extend(
         [
-            "[全部质量分数](quality.csv) · [逐档判定](matches.csv) · [入选明细](summary.csv) · [计时原表](profile.csv) · [原分辨率水杯 11 项](gate.csv) · [亮带分组](edge.csv)"
+            "[全部质量分数](quality.csv) · [逐档判定](matches.csv) · [入选明细](summary.csv) · [计时原表](profile.csv) · [原分辨率水杯 11 项](gate.csv) · [亮带分组](edge.csv) · [逐条边宽](flanks.csv)"
             + (" · [相机分段](windowed.csv)" if window else "")
         ]
     )

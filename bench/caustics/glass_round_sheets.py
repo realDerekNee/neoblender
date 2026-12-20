@@ -58,8 +58,14 @@ def speed(rows):
             x = loc(a)
             v = y + 10 + 47 * j
             draw.rounded_rectangle((xstart, v, x, v + 24), 6, fill=c)
-            draw.rectangle((x + 10, v - 4, x + 108, v + 31), fill="#101722")
-            text(draw, (x + 18, v - 6), f"{a:.2f}×", 25, c, True)
+            # Long bars have their value inside the bar so that the
+            # vertical target never crosses the label of a near miss.
+            if abs(x - loc(10)) < 115 or x > end - 32:
+                draw.rounded_rectangle((x - 112, v - 5, x + 1, v + 29), 5, fill=c)
+                text(draw, (x - 104, v - 6), f"{a:.2f}×", 24, "#101722", True)
+            else:
+                draw.rectangle((x + 6, v - 5, x + 113, v + 32), fill="#101722")
+                text(draw, (x + 15, v - 6), f"{a:.2f}×", 25, c, True)
         vstrict = float(strict[n]["ratio"])
         text(draw, (1423, y + 28), f"{vstrict:.2f}×", 28, ink, True)
         if i < 3:

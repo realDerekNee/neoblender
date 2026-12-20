@@ -133,7 +133,7 @@ def collect():
                     cap=best.get("cycles_cap", ""),
                     qualified_ms=best.get("fastest_eligible_ms", ""),
                     new_ms=best.get("neo_ms", ""),
-                    ratio=best.get("ratio_if_qualified", ""),
+                    ratio=round(float(best["fastest_eligible_ms"]) / float(best["neo_ms"]), 7) if hit else "",
                     new_psnr=best.get("neo_psnr", ""),
                     cy_psnr=best.get("cycles_psnr", ""),
                     misses8192=attempt.get("misses", "unmeasured"),

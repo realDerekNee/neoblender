@@ -150,7 +150,7 @@ def row_for(name, w, entry, reference, ref_file, ref_sha, cache):
     }
 
 
-def hd_edge(reference, frames):
+def hd_edge(reference, frames, flanks):
     template = load(base / "edge/B.png") @ Y
     y = reference @ Y
     details = []
@@ -160,6 +160,26 @@ def hd_edge(reference, frames):
         rows, _ = profile_samples(pair, ["ref", "trial"], False, 3)
         ratios, height = contrast_projection(pair, template)
         assert height == 80 and len(rows) == 284
+        samples = {(r["frame"], r["x"], r["side"]): r for r in rows}
+        for (name, x, side), trial in samples.items():
+            if name != "trial":
+                continue
+            ref = samples["ref", x, side]
+            flanks.append(
+                {
+                    "tag": f["tag"],
+                    "seed": f["seed"],
+                    "x": x,
+                    "side": side,
+                    "right9": int(x >= 1249),
+                    "ref_width": ref["edge10_90"],
+                    "trial_width": trial["edge10_90"],
+                    "delta_width": trial["edge10_90"] - ref["edge10_90"],
+                    "delta_half": trial["half_pos"] - ref["half_pos"],
+                    "peak_ratio": trial["peak"] / ref["peak"],
+                    "slope_ratio": trial["max_slope"] / ref["max_slope"],
+                }
+            )
         for group, x0, x1 in (("all", 1063, 1273), ("right9", 1249, 1273), ("other62", 1063, 1246)):
             subset = [r for r in rows if x0 <= r["x"] <= x1]
             for item in summarize(subset):
@@ -197,6 +217,7 @@ def run():
     trials = []
     checks = []
     edges = []
+    flanks = []
     windows = []
     cache = {key(row): row for row in read(root / "quality.csv")}
     for hd in (False, True):
@@ -265,7 +286,7 @@ def run():
             results = list(comparison_rows(group))
             checks.extend(results)
             if n == "water" and hd:
-                edges = hd_edge(target, group)
+                edges = hd_edge(target, group, flanks)
             for f in group:
                 if f["role"] == "cycles" or ("-r4" in f["tag"] and f["role"] != "original"):
                     best = highest_passed(results, f["tag"])
@@ -281,6 +302,7 @@ def run():
     csvfile(root / "profile.csv", profiles)
     csvfile(root / "matches.csv", checks)
     csvfile(root / "edge.csv", edges)
+    csvfile(root / "flanks.csv", flanks)
     csvfile(root / "windowed.csv", windows)
 
 
