@@ -1004,13 +1004,74 @@ fn needs_source_query(xyz: [f32; 3]) -> bool {
     xyz.into_iter().any(|v| v.abs() >= 16.)
 }
 
+// A refit can keep the shared corners from the original Metal build, even
+// when the descriptor has no index buffer. Equal triangle counts alone
+// cannot guarantee that two former copies of a vertex still coincide.
+// Record the equivalence classes in actual AS order, per opacity class.
+struct RefitTopology {
+    first: [Vec<u32>; 2],
+}
+
+impl RefitTopology {
+    fn build(verts: &[Vec<f32>; 2]) -> Option<Self> {
+        let mut first = [Vec::new(), Vec::new()];
+        for (class, xyz) in first.iter_mut().zip(verts) {
+            let mut unique = std::collections::HashMap::new();
+            class.reserve_exact(xyz.len() / 3);
+            for (i, v) in xyz.chunks_exact(3).enumerate() {
+                let key = [v[0], v[1], v[2]].map(|x| if x == 0. { 0 } else { x.to_bits() });
+                class.push(*unique.entry(key).or_insert(u32::try_from(i).ok()?));
+            }
+        }
+        Some(Self { first })
+    }
+
+    fn permits(&self, verts: &[Vec<f32>; 2]) -> bool {
+        self.first.iter().zip(verts).all(|(class, xyz)| {
+            class.len() * 3 == xyz.len()
+                && class.iter().zip(xyz.chunks_exact(3)).all(|(&i, v)| {
+                    let start = 3 * i as usize;
+                    v == &xyz[start..start + 3]
+                })
+        })
+    }
+}
+
+#[test]
+fn metal_refit_preserves_shared_corners() {
+    let a = [-50., -50., 0.];
+    let b = [50., -50., 0.];
+    let c = [50., 50., 0.];
+    let d = [-50., 50., 0.];
+    let original = [a, c, b, a, d, c].concat();
+    let cyclic = [c, b, a, d, c, a].concat();
+    for k in 0..2 {
+        let mut xyz = [Vec::new(), Vec::new()];
+        xyz[k] = original.clone();
+        xyz[k][2] = -0.;
+        let topology = RefitTopology::build(&xyz).unwrap();
+        assert!(topology.permits(&xyz));
+        for v in xyz[k].chunks_exact_mut(3) {
+            v[0] += 1.;
+        }
+        assert!(topology.permits(&xyz)); // rigid motion
+        xyz[k][9] += 1.;
+        assert!(!topology.permits(&xyz)); // split a shared corner
+        xyz[k] = cyclic.clone();
+        assert!(!topology.permits(&xyz)); // same two faces, different corner slots
+        xyz[k] = original.clone();
+        xyz.swap(0, 1);
+        assert!(!topology.permits(&xyz)); // opacity class changed
+    }
+}
+
 struct SceneGpuCache {
     isolated: bool,
     contacts: Option<ContactCache>,
     large_geometry: bool,
     key: u128,
     // None if the original build was not refittable.
-    refits: Option<u8>,
+    refits: Option<(u8, Arc<RefitTopology>)>,
     accels: Vec<Retained<ProtocolObject<dyn MTLAccelerationStructure>>>,
     vbufs: Vec<Buffer>,
     b_tris: Buffer,
@@ -1243,7 +1304,9 @@ fn resize_still(
     }
     sc.n_opaque = tris.len() as u32;
     sc.accels = vec![accel];
-    sc.refits = Some(0);
+    // SAFETY: the completed resize uploaded nine floats per opaque primitive.
+    let coords = unsafe { std::slice::from_raw_parts(sc.vbufs[0].contents().as_ptr().cast::<f32>(), tris.len()*9) };
+    sc.refits = RefitTopology::build(&[coords.to_vec(), Vec::new()]).map(|t| (0, Arc::new(t)));
     sc.large_geometry = needs_source_query([edit.scale; 3]);
     Ok(Some(cb))
 }
@@ -1261,7 +1324,7 @@ fn patch_still(
     scale: f32,
     attempt: &Attempt,
 ) -> Result<bool, String> {
-    let Some(count) = sc.refits.filter(|&n| n < 8) else {
+    let Some((count, topology)) = sc.refits.as_ref().filter(|(n,_)| *n < 8).cloned() else {
         return Ok(false);
     };
     let opaque = sc.n_opaque as usize;
@@ -1283,6 +1346,16 @@ fn patch_still(
         return Ok(false);
     }
     let p2t = unsafe { std::slice::from_raw_parts(sc.b_p2t.contents().as_ptr().cast::<u32>(), tris.len()) };
+    // Check the proposed AS order before mutating shared geometry buffers.
+    let mut positions = [Vec::with_capacity(9*opaque), Vec::with_capacity(9*sc.n_transp)];
+    for (j, &id) in p2t.iter().enumerate() {
+        let t = &tris[id as usize];
+        let side = usize::from(j >= opaque);
+        if classes[t.mat_idx as usize] as usize & 1 != side { return Ok(false); }
+        let (_, _, xyz) = pack_triangle(t, 0., [0.; 3]);
+        positions[side].extend(xyz.into_iter().flatten());
+    }
+    if !topology.permits(&positions) { return Ok(false); }
     let geom = sc.b_tris.contents().as_ptr().cast::<TriG>();
     let edge = sc.b_triv.contents().as_ptr().cast::<TriV>();
     let vertex: Vec<_> = sc
@@ -1359,7 +1432,7 @@ fn patch_still(
     ae.endEncoding();
     cb.commit();
     attempt.wait(&cb, "still dirty refit", 1)?;
-    sc.refits = Some(count + 1);
+    sc.refits = Some((count + 1, topology));
     if timing() {
         eprintln!("NB_STAGE refit {:.6}", gpu_elapsed(std::slice::from_ref(&cb), 0.));
         eprintln!(
@@ -3319,19 +3392,34 @@ fn render_attempt(
             )
         };
         drop(packing);
-        // Non-indexed, xyz, one geometry per opacity class. A source AS can
-        // be refitted iff both descriptors keep the same primitive counts.
+        // Validate the corner slots against the most recent full build.
         // Rebuild periodically to bound tree degradation after large edits.
+        // Direct uploads skip verts. Validate their actual opaque AS slots too.
+        let uploaded;
+        let corners = if let Some(ref buffers) = direct {
+            // SAFETY: initial::upload wrote exactly nine f32 coordinates per triangle.
+            let p = buffers.vertices.contents().as_ptr().cast::<f32>();
+            uploaded = [unsafe { std::slice::from_raw_parts(p, tris.len()*9) }.to_vec(), Vec::new()];
+            &uploaded
+        } else {
+            &verts
+        };
         let source = sc_guard.as_ref().filter(|old| {
             curves.is_none()
                 && core
-                && old.refits.is_some_and(|count| count < 8)
+                && old.refits.as_ref().is_some_and(|(n, t)| *n < 8 && t.permits(corners))
                 && old.n_opaque as usize == counts[0]
                 && old.n_transp == counts[1]
         });
-        let refits = (core && curves.is_none()).then(|| source.and_then(|old| old.refits).map_or(0, |n| n + 1));
+        let refits = if let Some((n, t)) = source.and_then(|s| s.refits.as_ref()) {
+            Some((n + 1, Arc::clone(t)))
+        } else if core && curves.is_none() {
+            RefitTopology::build(corners).map(|t| (0, Arc::new(t)))
+        } else {
+            None
+        };
         if dbg && core {
-            eprintln!("nb: still AS refit generation {}", refits.unwrap_or(0));
+            eprintln!("nb: still AS refit generation {}", refits.as_ref().map_or(0, |p| p.0));
         }
         let mut accels: Vec<Retained<ProtocolObject<dyn MTLAccelerationStructure>>> = Vec::new();
         let mut vbufs: Vec<Buffer> = Vec::new();
