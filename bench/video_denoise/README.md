@@ -474,3 +474,25 @@ anchors and gt-256-phone. Each independent partition allocates all signed
 squared errors, including local improvements. The sum must reproduce the
 original gate. Screen boxes are fixed in film space, so their names do
 not imply exact object segmentation.
+
+### Resuming a timed comparison
+
+Keep all Cycles JSONL records, key images and completed movies in the same
+checkpoint directory. The renderer sample counts and frame rates still
+come from `cycles_movie.PROFILES`. With three trials per clip, the original
+median selection and validation remain the default. If only one isolated
+trial is available for each clip, label it explicitly. Use the ticket
+holder's log in `$OUT/log.txt` and a `runs.csv` with columns `scene`, `run`
+(1), `record` (exact job name in the log), `seconds`, `chosen_median` (False).
+
+```sh
+python3 bench/video_denoise/movie_times.py "$OUT" "$DATA" "$FILM" \
+  --cycles-root "$CHECKPOINTS" --single-trial --require-isolation --sheet
+```
+
+The single-trial mode rejects missing logs, overlap, abnormal termination,
+and implausible durations. It also validates all Cycles segment timings,
+decoded frame counts, midpoints and renderer metadata. It does not relax
+the quality gates. Ratios describe elapsed times at the designated Cycles
+calibration levels. The fixed midpoint is a check on calibration, not a
+test of physical equivalence between renderers.
