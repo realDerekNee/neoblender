@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 import numpy as np
-from certify import error_stats, timed_job
+from certify import check_repeat, error_stats, timed_job
 from reference_ladder import validate_streams
 from run import require_scene_transport
 
@@ -47,6 +47,51 @@ class IndependentFilms(unittest.TestCase):
         x[:, -1] += 20
         y[:, -1] += 20
         self.assertFalse(error_stats(a, b, 0.5 * (x + y), x, y, self.timed)["stable_pass"])
+
+    def test_own_cycles_floor_uses_matched_streams_and_budget(self):
+        a, b, x, y = self.films
+        full = (x + y) * 0.5
+        # The wrong cross pairing adds a large negative covariance term.
+        u, v = a + 1, b + 1
+        stats = error_stats(a, b, full + 0.8, x, y, self.timed, prefixes=(u, v), repeat=x + 0.8)
+        self.assertEqual(stats["stable_limit_rms"], 1)
+        self.assertTrue(stats["passes"])
+        self.assertGreater(stats["stable_rms"], 0.5)
+        small = error_stats(
+            a,
+            b,
+            full + 0.8,
+            x,
+            y,
+            self.timed,
+            prefixes=(a + 0.1, b + 0.1),
+            repeat=x + 0.8,
+        )
+        self.assertEqual(small["stable_limit_rms"], 0.5)
+        self.assertFalse(small["passes"])
+        high = error_stats(a, b, full + 1.2, x, y, self.timed, prefixes=(u, v), repeat=y + 1.2)
+        self.assertFalse(high["stable_pass"])
+        for pair, other in [
+            ((a, v), y + 0.8),
+            ((u, v), full),
+            ((v, v), y + 0.8),
+            (None, y),
+        ]:
+            with self.assertRaises(ValueError):
+                error_stats(a, b, full, x, y, self.timed, prefixes=pair, repeat=other)
+
+    def test_repeat_uses_same_config_and_disjoint_seeds(self):
+        job = {"name": "x", "spp": 16, "light_sampling": "auto", "seeds": [32, 33]}
+        other = dict(job, seeds=[40, 41])
+        check_repeat(job, other)
+        for change in [
+            {"name": "y"},
+            {"spp": 32},
+            {"light_sampling": "off"},
+            {"seeds": [33, 34]},
+        ]:
+            with self.assertRaises(ValueError):
+                check_repeat(job, dict(other, **change))
 
     def test_timed_quality_below_repeat_and_independent_of_reference_budget(self):
         a, b, x, y = self.films

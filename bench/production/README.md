@@ -468,13 +468,22 @@ In round 23 both used 512 spp. Require all three checks.
 2. PSNR(A, N) >= PSNR(A, C) and PSNR(B, N) >= PSNR(B, C). No averaging
    or selecting the easier split. The reference repeat PSNR only qualifies
    the references. It never sets a timed quality target.
-3. For disjoint Neo halves X and Y, average (A-X)(B-Y) and (A-Y)(B-X).
-   Keep the sign. Estimate spatial variation using residual sums from
-   32 by 32 pixel blocks including partial edges. The provisional tolerance
-   for the square root of |mean| + 1.96 block standard errors is 0.5 display
-   code values. This is a conservative diagnostic under spatial dependence,
-   not a guarantee of statistical coverage. Nonlinear development and uneven
-   sample budgets can bias these estimates. Inspect local residuals as well.
+3. Read the saved Cycles prefixes U, V at C's sample budget (512 spp)
+   from the corresponding streams A, B. Use only mean((A-U)(B-V)).
+   Swapping U and V would introduce shared noise. Neither prefix is
+   the timed Cycles run. Take the larger of 0.5 display codes and the
+   square root of this mean (clamped to zero) as the scene's RMS limit.
+   Pass a second full Neo run with `--neo-repeat PATH_TO_JOB_JSON`
+   (same build, capture, settings and budget, disjoint seeds). Average
+   (A-N)(B-N2) and (A-N2)(B-N). Compare the square root of the nonnegative
+   part of the mean with the limit. Only N counts for timing and PSNR.
+   Keep the signed estimate and the diagnostic bound sqrt(|mean| + 1.96 SE)
+   from 32 by 32 pixel blocks including partial edges. These blocks also
+   contain spatial variation in the errors. No IID coverage is assumed.
+   Without a full repeat, the round 23 split-film screen uses that bound
+   on the two disjoint halves of N. Check a borderline result with a full
+   repeat since nonlinear development can change the mean of a half film.
+   Keep split-film trends separate from full-repeat estimates.
 
 Keep both raw films, manifests and Blender verification images together.
 The Cycles timed seeds must be disjoint from both reference streams.
