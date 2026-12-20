@@ -1,2 +1,4 @@
 {"event": "acquired", "task": "R14-R7-audit", "inode": 152798901, "wait": 1353.4435899998061, "begin": 1797781366.532765, "pid": 12383, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797779821.759475, "ready": 1797780013.095308, "cooldown": 0.0}}
 {"task": "R14-R7-audit", "event": "released", "at": 1797781376.1988149}
+{"event": "acquired", "task": "R14-R7-attic-F000", "inode": 152832673, "wait": 666.4583858328406, "begin": 1797782073.662878, "pid": 13700, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797781376.1988149, "ready": 1797781407.206839, "cooldown": 30.999511003494263}}
+{"task": "R14-R7-attic-F000", "event": "released", "at": 1797782156.5939589}
