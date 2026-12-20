@@ -1009,6 +1009,42 @@ impl ShadeSpec {
 }
 
 #[test]
+fn opaque_sort_covers_each_live_id_once_with_separate_reservations() {
+    for bits in 0..16 {
+        assert_eq!(
+            sort_opaque_paths(bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 == 0),
+            bits == 0
+        );
+    }
+    // Model two independent atomics with opposite SIMD group retirement
+    // orders, zero-count groups, skew, and a tail shorter than the SIMD width.
+    for n in [0usize, 1, 31, 32, 33, 63, 64, 65, 129, 1023] {
+        for threshold in [0, 1, 37, 50, 99, 100] {
+            let hit = |id: usize| (id * 61 + 7) % 100 < threshold;
+            let mut q = vec![usize::MAX; n];
+            for bin in 0..2 {
+                let mut head = 0;
+                let groups = n.div_ceil(32);
+                for group in 0..groups {
+                    let start = if bin == 0 { group } else { groups - 1 - group } * 32;
+                    for id in start..(start + 32).min(n) {
+                        if hit(id) == (bin == 0) {
+                            let i = if bin == 0 { head } else { n - 1 - head };
+                            assert_eq!(q[i], usize::MAX);
+                            q[i] = id;
+                            head += 1;
+                        }
+                    }
+                }
+            }
+            assert!(q.windows(2).all(|pair| hit(pair[0]) || !hit(pair[1])));
+            q.sort_unstable();
+            assert!(q.into_iter().eq(0..n));
+        }
+    }
+}
+
+#[test]
 fn small_area_light_specializations_keep_distinct_cache_slots() {
     let rect = LightG::default();
     let point = LightG { kind: 1, ..rect };
@@ -2110,12 +2146,28 @@ pub fn device_name() -> Option<String> {
     gpu().ok().map(|g| g.name.clone())
 }
 
+// Opt-in product preset. No sampler or denoiser changes. Compilation and
+// scene uploads share a single decision, even in a long-lived host.
+fn trace_preset() -> bool {
+    static PRESET: OnceLock<bool> = OnceLock::new();
+    *PRESET.get_or_init(|| {
+        crate::renderer_core_enabled() && neoblender_ir::envvar::var("CORE_TRACE").as_deref() == Ok("1")
+    })
+}
+
+fn sort_opaque_paths(transmission: bool, transparent: bool, volume: bool, ordinary_lights: bool) -> bool {
+    // q_exact is free only for opaque geometry. The grid light sampler
+    // can exchange samples between lanes and must keep the original order.
+    !transmission && !transparent && !volume && ordinary_lights
+}
+
 // Pipeline specialization and material uploads must agree for this process.
 // The default path keeps the R2 reference evaluation intact.
 fn layer_mean_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
-        crate::pathtracer::physics_reference() && neoblender_ir::envvar::var("CORE_LAYER_MEAN").as_deref() == Ok("1")
+        crate::pathtracer::physics_reference()
+            && neoblender_ir::envvar::var("CORE_LAYER_MEAN").map_or_else(|_| trace_preset(), |x| x == "1")
     })
 }
 
@@ -2123,7 +2175,9 @@ fn layer_mean_enabled() -> bool {
 // the physical library. Respect the original layout in all other modes.
 fn fixed_reference_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| layer_mean_enabled() && neoblender_ir::envvar::var("CORE_LOBES").as_deref() == Ok("2"))
+    *ENABLED.get_or_init(|| {
+        layer_mean_enabled() && neoblender_ir::envvar::var("CORE_LOBES").map_or_else(|_| trace_preset(), |x| x == "2")
+    })
 }
 
 fn still_materials(g: &Gpu, mats: &[MatG]) -> Result<Buffer, String> {
@@ -2840,6 +2894,7 @@ fn render_attempt(
         None
     };
     let reference = core && spp >= 1024 && adaptive.is_none() && plan.is_none();
+    let preset = core && trace_preset();
     let use_wf = plan.is_none()
         && !textured
         && match neoblender_ir::envvar::var("WAVEFRONT").ok().as_deref() {
@@ -2849,7 +2904,7 @@ fn render_attempt(
                 has_transmission
                     || has_transparent
                     || attempt.split_reference(
-                        reference && !has_volume && !raster && !nn,
+                        (reference || preset) && !has_volume && !raster && !nn,
                         film_npx,
                         dev.recommendedMaxWorkingSetSize() as usize,
                     )
@@ -3026,11 +3081,25 @@ fn render_attempt(
     };
     if use_wf {
         let wfc = g.wf_common()?;
+        let fixed = fixed_reference_enabled()
+            || neoblender_ir::envvar::var("CORE_LOBES")
+                .map_or_else(|_| preset && !crate::pathtracer::physics_reference(), |x| x == "1");
+        let sort = core
+            && sort_opaque_paths(has_transmission, has_transparent, has_volume, di == 0)
+            && neoblender_ir::envvar::var("CORE_SORT").map_or_else(|_| preset, |x| x == "hits");
+        if sort {
+            params.guide_mode |= 0x200; // SORT_OPAQUE
+        }
+        if dbg {
+            eprintln!("nb: trace preset={preset} fixed={fixed} sort_hits={sort}");
+        }
         let shade = ShadeSpec::for_still(
-            core && (fixed_reference_enabled() || neoblender_ir::envvar::var("CORE_LOBES").as_deref() == Ok("1")),
+            core && fixed,
             match neoblender_ir::envvar::var("CORE_RECT").as_deref() {
                 Ok("2") if core && di == 0 && !has_transmission && !has_volume => 2,
                 Ok("1" | "2") if core && di == 0 => 1,
+                // Constant loop bounds, same light proposals and PDFs.
+                Err(_) if preset && di == 0 && !has_transmission && !has_volume => 1,
                 _ => 0,
             },
             &lights,
@@ -3348,7 +3417,7 @@ fn render_attempt(
                         (&wf.states, 18),
                         (&wf.outs, 19),
                         (&wf.shadows, 20),
-                        (q_in, 21),
+                        (if sort { &wf.q_exact } else { q_in }, 21),
                         (q_out, 22),
                         (&controls, 23),
                         (&wf.shadows_p, 24),

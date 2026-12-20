@@ -1846,6 +1846,7 @@ struct HitG { bool hit; float t; float u; float v; uint tri; };
 constant uint QUERY_LIMIT = 4096u;
 constant uint BOUNCE_LIMIT = 64u;
 constant uint COUNT_LIMITS = 0x400u;
+constant uint SORT_OPAQUE = 0x200u;
 inline void record_limit(device atomic_uint *counts, uint index) {
     if (counts && atomic_fetch_add_explicit(counts + index, 1u, memory_order_relaxed) == 0xffffffffu)
         atomic_store_explicit(counts + 3u, 1u, memory_order_relaxed);
@@ -3935,6 +3936,7 @@ kernel void wf_prep_step(device uint *ctrl [[buffer(0)]], uint tid [[thread_posi
         ctrl[0] = 0u;
         ctrl[1] = 0u;
         ctrl[12] = 0u;
+        ctrl[14] = ctrl[15] = 0u; // hit and miss reservations, one pair per bounce
         uint tgs = (n_act + WF_TG - 1u) / WF_TG;
         ctrl[4] = tgs;
         ctrl[5] = tgs > 0u ? 1u : 0u;
@@ -3979,6 +3981,7 @@ kernel void wf_intersect(primitive_acceleration_structure accel [[buffer(0)]],
                          uint tid [[thread_position_in_grid]]) {
     uint n_act = atomic_load_explicit(&ctrl[2], memory_order_relaxed);
     bool need_exact = false;
+    bool found = false;
     uint left = QUERY_LIMIT;
     uint pid = 0u;
     if (tid < n_act) {
@@ -4144,6 +4147,26 @@ kernel void wf_intersect(primitive_acceleration_structure accel [[buffer(0)]],
         } else if (!need_exact) {
             hits[pid] = out.hit ? float4(out.t, out.u, out.v, as_type<float>(out.tri))
                                 : float4(INFINITY, 0.0f, 0.0f, as_type<float>(0xffffffffu));
+        }
+        found = out.hit;
+    }
+    // Only opaque scenes have an unused exact queue. Group shade work
+    // by writing IDs from opposite ends, leaving paths, Sobol indices and
+    // sample reduction in film order. The two counts sum to n_act, so the
+    // reserved ranges partition [0,n_act) even for partial SIMD groups.
+    if (!FC_HAS_TRANSMISSION && !FC_HAS_TRANSPARENT && (P.guide_mode & SORT_OPAQUE)) {
+        for (uint bin = 0u; bin < 2u; ++bin) {
+            bool take = tid < n_act && found == (bin == 0u);
+            uint rank = simd_prefix_exclusive_sum(uint(take));
+            uint count = simd_sum(uint(take));
+            uint head = 0u;
+            if (simd_is_first() && count)
+                head = atomic_fetch_add_explicit(&ctrl[14 + bin], count, memory_order_relaxed);
+            head = simd_broadcast_first(head);
+            if (take) {
+                uint i = head + rank;
+                q_exact[bin == 0u ? i : n_act - 1u - i] = pid;
+            }
         }
     }
     if (FC_HAS_TRANSMISSION || FC_HAS_TRANSPARENT) {
