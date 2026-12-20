@@ -5275,6 +5275,14 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
         own[i]=err<P.adaptive_threshold ? 2u:0u;
         return;
     }
+    // A rare transmitted emitter can be absent in both halves of a
+    // short pilot. Decide from first-surface class, never its radiance.
+    // The host clears bit 6 at the floor. Normal dilation includes edges.
+    if ((P.guide_mode&0xc000u)==0x8000u && half_sum[i].w>0.f &&
+        (atomic_load_explicit(&limits[3],memory_order_relaxed)&64u)) {
+        own[i]=0u;
+        return;
+    }
     if (P.guide_mode & 0x4000u) {
         // Classify the active pixels on the GPU. Retain the full budget on
         // guide discontinuities. Dilate afterwards with the ordinary mask.

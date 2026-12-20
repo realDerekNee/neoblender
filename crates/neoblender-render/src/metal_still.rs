@@ -68,6 +68,32 @@ fn tile_budget_neighbors_do_not_override_ordinary_minima_or_glass() {
     assert_eq!(early_stop(Some(4), 4), Some(8));
 }
 
+/// The span keeps the receiver through sample eight. Longer floors apply
+/// only to actual primary glass hits, independent of brightness or variance.
+/// The regular scheduler still enforces a smaller caller-supplied cap.
+pub(super) fn glass_floor(first: Option<u32>, glass: bool, value: Option<&str>) -> u32 {
+    match (first, glass, value) {
+        (Some(4), true, Some("8")) => 8,
+        (Some(4), true, Some("48")) => 48,
+        (Some(4), true, Some("96")) => 96,
+        _ => 0,
+    }
+}
+
+#[test]
+fn tile_budget_glass_floor_is_explicit_and_never_overrides_regular_schedules() {
+    for input in [None, Some(""), Some("0"), Some("4"), Some("32"), Some("128")] {
+        assert_eq!(glass_floor(Some(4), true, input), 0);
+    }
+    for (value, expected) in [("8", 8), ("48", 48), ("96", 96)] {
+        assert_eq!(glass_floor(Some(4), true, Some(value)), expected);
+        assert_eq!(glass_floor(Some(4), false, Some(value)), 0);
+        for first in [None, Some(1), Some(8), Some(16)] {
+            assert_eq!(glass_floor(first, true, Some(value)), 0);
+        }
+    }
+}
+
 pub(super) fn early_stop(first: Option<u32>, start: u32) -> Option<u32> {
     first.and_then(|n| {
         if start < n {

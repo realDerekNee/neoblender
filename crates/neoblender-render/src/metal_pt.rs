@@ -813,6 +813,7 @@ impl Drop for AnimAcc {
 
 struct AdaptiveGpu {
     neighbor: bool,
+    glass_floor: u32,
     early_span: bool,
     stable_glass: bool,
     bright_glass: bool,
@@ -834,6 +835,7 @@ impl AdaptiveGpu {
         };
         Ok(Self {
             neighbor: false,
+            glass_floor: 0,
             early_span: false,
             stable_glass: false,
             bright_glass: false,
@@ -863,7 +865,8 @@ impl AdaptiveGpu {
                 | (u32::from(self.stable_glass) << 2)
                 | (u32::from(self.bright_glass) << 3)
                 | (u32::from(self.error_aware) << 4)
-                | (u32::from(self.neighbor && p.sample_start + p.sample_count == 1) << 5);
+                | (u32::from(self.neighbor && p.sample_start + p.sample_count == 1) << 5)
+                | (u32::from(self.glass_floor > 8 && p.sample_start + p.sample_count < self.glass_floor) << 6);
             // Shared storage. The previous adaptive command has completed.
             // Bright glass pixels can retire at the first decision. Keep
             // their projected extent when protecting reflected pixels at
@@ -3292,10 +3295,18 @@ fn render_attempt(
     // An independent four-sample check can otherwise retire rare paths
     // behind the bottle and on its receiver. Use the primary glass span
     // only for the first check. Never change a requested minimum of eight.
-    if first == Some(4) && has_transmission && neoblender_ir::envvar::var("CORE_GLASS_MIN").as_deref() == Ok("8") {
+    let glass_floor = crate::metal_still::glass_floor(
+        first,
+        has_transmission,
+        neoblender_ir::envvar::var("CORE_GLASS_MIN").ok().as_deref(),
+    );
+    if glass_floor != 0 {
         params.guide_mode |= 0x8000; // class without the short-pilot bit
         if dbg {
             eprintln!("nb: glass span protected through 8 samples");
+            if glass_floor > 8 {
+                eprintln!("nb: primary glass protected through {} samples", glass_floor.min(spp));
+            }
         }
     }
     params.guide_mode |= 0x400; // COUNT_LIMITS, stills only
@@ -3329,6 +3340,7 @@ fn render_attempt(
     let mut adaptive_gpu = adaptive.map(|_| AdaptiveGpu::new(g, npx, compact)).transpose()?;
     if let Some(mask) = adaptive_gpu.as_mut() {
         mask.neighbor = neighbor;
+        mask.glass_floor = glass_floor;
         if dbg && neighbor {
             eprintln!("nb: neighbor allocation before split checks");
         }
@@ -7129,7 +7141,7 @@ mod moving_glass_tests {
 fn core_metal_budget_masks() {
     objc2::rc::autoreleasepool(|_| {
         let g = gpu().unwrap();
-        let test = |w: usize, h: usize, samples: u32, bright: bool, hits: &[usize]| {
+        let check = |w: usize, h: usize, samples: u32, bright: bool, hits: &[usize], floor: u32| {
             let n = w * h;
             let pilot = samples == 1;
             let params = Params {
@@ -7143,6 +7155,7 @@ fn core_metal_budget_masks() {
             };
             let mut mask = AdaptiveGpu::new(g, n, true).unwrap();
             mask.neighbor = pilot;
+            mask.glass_floor = floor;
             let mut tagged = vec![[0f32; 4]; n];
             for &i in hits {
                 tagged[i][3] = 1.;
@@ -7158,6 +7171,7 @@ fn core_metal_budget_masks() {
                 crate::metal_still::run(true, 0, |a| mask.check(g, &params, &color, &aux, &aux, a)).unwrap();
             count
         };
+        let test = |w, h, samples, bright, hits: &[usize]| check(w, h, samples, bright, hits, 0);
         // A single bright centre changes its two rings only. No second
         // dilation and no invocation can access outside the film.
         assert_eq!(test(17, 17, 1, false, &[]), 17 * 17 - 11 * 11);
@@ -7168,5 +7182,16 @@ fn core_metal_budget_masks() {
         assert_eq!(test(97, 1, 4, false, &[0]), 9);
         assert_eq!(test(97, 1, 4, false, &[]), 97);
         assert_eq!(test(97, 1, 8, false, &[25, 61]), 0);
+        // After the eight-sample span only actual hits and their 3x3
+        // neighbourhood remain. Keep a black pixel even if both halves
+        // are zero. Masks cannot reactivate pixels once retired.
+        for floor in [48, 96] {
+            for samples in [8, 16, 32, 48, 64, 80, 96] {
+                let keep = usize::from(samples < floor);
+                assert_eq!(check(97, 1, samples, false, &[0, 61], floor), 5 * keep);
+                assert_eq!(check(13, 9, samples, false, &[58], floor), 9 * keep);
+                assert_eq!(check(13, 9, samples, false, &[], floor), 0);
+            }
+        }
     });
 }
