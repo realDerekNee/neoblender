@@ -1,0 +1,78 @@
+{
+  "columns": [
+    "NeoBlender",
+    "Cycles 通过档"
+  ],
+  "layout": [
+    {
+      "scene": "phone",
+      "frame": 16,
+      "windows": [
+        [
+          776,
+          168,
+          384,
+          256
+        ],
+        [
+          938,
+          468,
+          256,
+          256
+        ]
+      ],
+      "first": 1,
+      "hashes": [
+        "37069e269b49b985229673a7a857ef493c5da3b71dc7169694ed267870beb592",
+        "4688e3a5cc8e75b28545ddb64560cd0f5f3d3bde854b6c8cb492b1caa24f6256"
+      ]
+    },
+    {
+      "scene": "perfume",
+      "frame": 16,
+      "windows": [
+        [
+          872,
+          744,
+          384,
+          256
+        ],
+        [
+          714,
+          624,
+          256,
+          256
+        ]
+      ],
+      "first": 1,
+      "hashes": [
+        "28255ff282c9d3e69ff1e6ccf074cc335a414b5956cce3acb73380629ce8ad8d",
+        "1e63d5112447ab19c19b4d3ad5d17b0ba799fc3a3194495c5006689acf09024d"
+      ]
+    },
+    {
+      "scene": "stage",
+      "frame": 60,
+      "windows": [
+        [
+          8,
+          584,
+          384,
+          256
+        ],
+        [
+          790,
+          308,
+          256,
+          256
+        ]
+      ],
+      "first": 0,
+      "hashes": [
+        "34f178033481b768edef6ef5136636421adb229555885982b0686abaedce4295",
+        "6f20931432a8a48f6ab1dab4094d9632136dc0c906e4c25d092c2fdbd002ddab"
+      ]
+    }
+  ],
+  "plate": "bc5ab68a7c2b0049956ac71613ce664c99a2c85e629dee61cccb3f661a564b6f"
+}

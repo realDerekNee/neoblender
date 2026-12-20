@@ -1,0 +1,8 @@
+{'scene': 'phone', 'tag': 'rim24', 'minimum': '24', 'max_spp': '4096', 'tested': 13, 'full_count': 13, 'frozen_count': 13, 'worst_count': 13, 'lost': '', 'split_and_peaks': True, 'eligible': True, 'seconds': 26.948500251000002, 'cy_seconds': 71.06407545995899, 'ratio': 2.6370326659392465}
+{'scene': 'perfume', 'tag': 'select', 'minimum': '80', 'max_spp': '1792', 'tested': 13, 'full_count': 13, 'frozen_count': 13, 'worst_count': 10, 'lost': '1 6 11 16 21 26 31 46 51 56 60', 'split_and_peaks': True, 'eligible': False, 'seconds': 66.886045585, 'cy_seconds': 182.1305574150756, 'ratio': ''}
+{'scene': 'stage', 'tag': 'veil', 'minimum': '24', 'max_spp': '80', 'tested': 13, 'full_count': 13, 'frozen_count': 13, 'worst_count': 13, 'lost': '', 'split_and_peaks': True, 'eligible': True, 'seconds': 14.214046247, 'cy_seconds': 58.03158529079519, 'ratio': 4.082692871710845}
+cross -1.1845461094783905
+unclamped -0.1272239212338655
+OK
+Verified 117 file hashes, 39 frame pairs, 1705 matched windows per frame, and all blind pixels.
+Full-frame only: {'phone': 13, 'perfume': 13, 'stage': 13}
