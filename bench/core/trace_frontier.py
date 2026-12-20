@@ -133,9 +133,12 @@ def stages(dest, j, batch, spec):
         assert "nb: primary glass protected through" not in log
     assert log.count("nb: neighbor allocation before split checks") == 4 * neighbor
     assert log.count("nb: glass span protected through 8 samples") == 4 * protect
+    exterior = flags.get("NB_CORE_GLASS_MARGIN") == "1"
+    assert log.count("nb: exterior glass pilot with padded span") == 4 * exterior
     if neighbor or protect:
         assert all(
-            [k for _, k in changes[:3]] == ([1, 4, 8] if neighbor else [4, 8, 16])
+            [k for _, k in changes[:3]]
+            == ([1, 4, 8] if neighbor or exterior else [4, 8, 16])
             for changes, _ in schedules
         )
     hdr = flags.get("NB_CORE_GUIDE_HDR") == "1"

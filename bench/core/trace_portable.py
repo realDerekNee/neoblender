@@ -38,6 +38,7 @@ SEEDS = {
     123: (13147, 33857, 52813),
     124: (3041, 18427, 44119),
     125: (16319, 37447, 57163),
+    128: (1877, 7937, 16381),
 }
 MODES = {
     90: 7,
@@ -61,6 +62,7 @@ MODES = {
     123: 2,
     124: 2,
     125: 2,
+    128: 3,
 }
 
 SHAPE = (720, 1280, 3)
@@ -322,7 +324,7 @@ def replay(d, n):
         return
     assert n in MODES
     seeds = SEEDS[n]
-    if n in (99, 109, 122):
+    if n in (99, 109, 122, 128):
         verify_glass(d, n)
     info = json.loads((d / "moments.json").read_bytes())
     rec = {(key(r), int(r["seed"])): r for r in rows(d, "seed.csv")}

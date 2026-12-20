@@ -31,7 +31,7 @@ def inspect(root, n, mode="refMask"):
     cmds = []
     result = []
     if not cpu:
-        exe = probe()
+        exe = probe(compact=n >= 128)
     for i, s in enumerate(SEEDS):
         orig = image(root / f"round99/{SC}/ref48_{s}/linear.f32", 1280, 720)[WINDOW]
         if cpu:

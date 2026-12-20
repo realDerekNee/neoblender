@@ -30,6 +30,7 @@ def package(root, n):
         123,
         124,
         125,
+        128,
     )
     d = root / f"round{n}"
     extract(d, n)
@@ -65,13 +66,29 @@ def package(root, n):
         assert all(v == opts[0] for v in opts)
         env, shot = opts[0]
         check = [errors(v) for v in moments[key(row)]["cross"].values()]
+        approved = (
+            row["qualified"] == "True"
+            and len(check) == 9
+            and all(abs(e) <= 2 and q <= 6 for e, q in check)
+        )
+        extra = {}
+        if n in (122, 128):
+            crop = rows(d, "cross.csv")
+            assert len(crop) == 3
+            extra["dark_worst_pct"] = max(
+                abs(float(u[f"vs_{s}"])) for u in crop for s in [8311, 15493, 23887]
+            )
+            extra["post_raw_worst_pct"] = max(
+                abs(float(u["post_raw_pct"])) for u in crop
+            )
+            approved &= extra["dark_worst_pct"] <= 2
         entries.append(
             {
                 "scene": row["scene"],
                 "scene_sha256": shot,
                 "mode": row["mode"],
                 "role": "one_shot_glass_record_only"
-                if n in (99, 109, 122)
+                if n in (99, 109, 122, 128)
                 else "primary",
                 "spp": int(row["spp"]),
                 "width": 1280,
@@ -86,10 +103,13 @@ def package(root, n):
                 "cross_within": sum(abs(e) <= 2 and q <= 6 for e, q in check),
                 "cross_linear_worst_pct": max(q for e, q in check),
                 "cross_energy_worst_pct": max(abs(e) for e, q in check),
-                "price_qualified": row["qualified"] == "True",
+                "price_qualified": approved,
+                **extra,
                 "ms": float(row["ms"]),
                 "cycles_ms": float(row["cy_ms"]),
-                "cycles_speed": float(row["speed"]) if row["speed"] else None,
+                "cycles_speed": float(row["speed"])
+                if row["speed"] and approved
+                else None,
             }
         )
     assert len(entries) == 1
@@ -124,7 +144,22 @@ def package(root, n):
             99: ["crops.npz", "flux.csv", "commands.csv"],
             105: ["cross.csv", "robust.csv"],
             109: ["cross.csv", "crops.npz", "flux.csv", "commands.csv"],
-            122: ["cross.csv", "crops.npz", "flux.csv", "commands.csv"],
+            122: [
+                "cross.csv",
+                "crops.npz",
+                "flux.csv",
+                "commands.csv",
+                "price.csv",
+                "regions.csv",
+            ],
+            128: [
+                "cross.csv",
+                "crops.npz",
+                "flux.csv",
+                "commands.csv",
+                "price.csv",
+                "regions.csv",
+            ],
         }.get(n, []):
             z.write(d / f, d.name + "/" + f)
         if n == 113:

@@ -23,7 +23,7 @@ def refs(root):
     ).astype(float)
 
 
-def probe():
+def probe(compact=False):
     base = Path("crates/neoblender-render/src").resolve()
     original = (base / "pathtracer.rs").read_text()
     start = original.index("fn glass_resolve(")
@@ -57,6 +57,12 @@ fn main(){
 }
 """
     )
+    if compact:
+        changed = source.with_name("offline_flux_compact.rs")
+        changed.write_text(
+            source.read_text().replace("glass_flux::correct(", "glass_flux::compact(")
+        )
+        source = changed
     exe = source.with_suffix("")
     subprocess.run(["rustc", "--edition=2021", "-O", source, "-o", exe], check=True)
     return exe
