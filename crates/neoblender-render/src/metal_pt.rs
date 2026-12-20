@@ -1843,6 +1843,11 @@ fn init() -> Result<Gpu, String> {
     debug_assert_eq!(tab.len(), 3 * 16 * 16 * 16 + 3 * 16 * 16 + 16);
     const SHEEN: [i32; 3072] = include!("sheen_ltc.in");
     tab.extend(SHEEN.iter().map(|x| *x as f32 * 1e-5));
+    if crate::pathtracer::physics_reference() {
+        tab.extend_from_slice(crate::microfacet::reflection_tables());
+        tab.extend_from_slice(crate::pathtracer::coat::data());
+        tab.extend_from_slice(crate::pathtracer::conductor::data());
+    }
     let sobol: Vec<u32> = SOBOL_BYTES.iter().flatten().flatten().copied().collect();
     let tab = buf_with(&dev, &tab).ok_or("buffer")?;
     let sobol = buf_with(&dev, &sobol).ok_or("buffer")?;
