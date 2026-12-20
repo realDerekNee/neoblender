@@ -552,10 +552,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 // into the texels instead of exporting the pre-strength cache.
                 let map = neoblender_render::envmap::EnvMap::from_environment(&scene.environment);
                 let (w, h) = (map.width.max(64), map.height.max(32));
+                let source_pixels = map.world_pixels();
                 let pixels = (0..h)
                     .flat_map(|y| (0..w).map(move |x| (x, y)))
                     .map(|(x, y)| {
-                        map.pixels[(y * map.height / h) * map.width + x * map.width / w].map(|v| v * map.strength)
+                        source_pixels[(y * map.height / h) * map.width + x * map.width / w].map(|v| v * map.strength)
                     })
                     .collect::<Vec<_>>();
                 neoblender_render::envmap::write_hdr(&out.join("environment.hdr"), w, h, &pixels)?;
