@@ -686,3 +686,15 @@ cargo test --target-dir target/core-s96 --release -p neoblender-render --lib --n
 ```
 
 区域复算会重现第 90 轮四块既有裁片的均值和误差，并额外写出各渲染器内部三种种子配对的差异。该项用两张图的平均平方能量作为分母，单独列示，不从验收误差中扣除。所有区域只供诊断，不参与内核采样分配。
+
+### 只用仓库中的报告复算
+
+不装渲染器或第三方包也可以用 Python 3.10+ 在仓库根目录复算第 90 与 96 轮的每个价格点。仅检查仓库里的时间和误差统计，不调用设备。
+
+```sh
+python3 bench/core/trace_portable.py reports/renderer-core/round90 reports/renderer-core/round96
+```
+
+`moments.json` 每组按实拍种子列出四项线性累积量，依次为整图 Neo RGB 总和、Cycles RGB 总和、两图差的平方和、Cycles 的平方和。另有 `pair`，先逐像素平均前两颗种子，再累加同样四项。脚本用它们复算能量、NRMSE 与通过状态，再从两边每次的实际耗时复算倍数。第 96 轮还从 `patches.zip` 直接重算暗区，条目为 69 行、59 列、RGB 交错、小端 float32，按原始画面顺序存放。
+
+全幅累积量无法还原像素。要从原片重建这些文件，在原始数据目录完成上面的完整复验后执行 `"$PY" bench/core/trace_portable.py --extract "$OUT/round90" "$OUT/round96"`。这一步需要 NumPy 和原始浮点图。
