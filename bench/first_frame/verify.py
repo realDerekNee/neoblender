@@ -21,7 +21,7 @@ def difference(a, b):
     return int(diff.max()), int(np.any(diff != 0, axis=-1).sum()), diff
 
 
-def compare(root, refs, dest, scene, original=None):
+def compare(root, refs, dest, scene, original=None, *, quiet=False):
     original = original or root
     base = json.loads((original / "neo.json").read_text())
     live = json.loads((root / "live.json").read_text())
@@ -77,6 +77,8 @@ def compare(root, refs, dest, scene, original=None):
             delta = np.maximum(diff[:, :, :3], diff[:, :, 3:])
             Image.fromarray(delta).save(dest / f"{scene}-{kind}-{i}-diff.png")
     (dest / f"{scene}.json").write_text(json.dumps(results, indent=2))
+    if quiet:
+        return results
     for op in kinds:
         rows = [r for r in results if r["edit"]["kind"] == op]
         print(scene, op, "median", round(median(r["edit_to_png_ms"] for r in rows), 2),

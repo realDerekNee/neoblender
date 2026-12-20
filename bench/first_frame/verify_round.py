@@ -85,7 +85,7 @@ def check_edits(folder, full, scene):
             for suite, n in (("basic", 4), ("structural", 2)):
                 relative = Path(tier, suite, scene)
                 rows = compare_edits(folder / relative, full / relative / "refs",
-                                     Path(tmp), scene, full / tier / "full" / scene)
+                                     Path(tmp), scene, full / tier / "full" / scene, quiet=True)
                 if len(rows) != 2*n*repeats or any(not r["changed_by_edit"] or r["different"] for r in rows):
                     raise ValueError("missing edit, no change or nonzero RGBA error")
                 times = [r["edit_to_png_ms"] for r in rows]
