@@ -124,7 +124,7 @@ constant uint FC_FOG_MODE [[function_constant(18)]];
 struct Transport {
     uint diffuse, glossy, transmission, transparent;
     float direct, indirect, inv_blur;
-    uint caustics, volume, directional, flat_lights, pad1;
+    uint caustics, volume, directional, flat_lights, packet_shift;
 };
 struct Params {
     uint width, height, sample_start, sample_count;
@@ -6581,7 +6581,7 @@ kernel void wf_init(device uint *ctrl [[buffer(0)]], uint tid [[thread_position_
 // are disjoint and cover the list once. No film or random index changes.
 inline uint wf_active_lane(constant Params &P, uint lane, uint live) {
 #if NB_GLASS_WALK
-    uint shift = P.transport.pad0;
+    uint shift = P.transport.packet_shift;
     if (shift == 6u || shift == 8u) {
         uint packet = lane >> shift;
         uint n = live >> shift;

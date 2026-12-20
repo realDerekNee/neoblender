@@ -16,7 +16,8 @@ pub(crate) struct Transport {
     pub volume: u32,
     pub directional: u32,
     pub flat_lights: u32,
-    pub padding: u32,
+    // The compact ray generator uses the final word independently of light selection.
+    pub packet_shift: u32,
 }
 
 impl Transport {
@@ -70,7 +71,7 @@ impl Transport {
             caustics: u32::from(c.caustics_reflective) | (u32::from(c.caustics_refractive) << 1),
             directional: u32::from(!reference && source.is_some()),
             flat_lights: u32::from(!reference && !c.use_light_tree),
-            padding: 0,
+            packet_shift: 0,
         }
     }
 
@@ -125,6 +126,21 @@ mod tests {
                     assert_eq!((product.directional, product.caustics), expected);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn r8_packet_shift_is_independent_of_light_selection() {
+        assert_eq!(std::mem::size_of::<Transport>(), 48);
+        assert_eq!(std::mem::offset_of!(Transport, flat_lights), 40);
+        assert_eq!(std::mem::offset_of!(Transport, packet_shift), 44);
+        for enabled in [false, true] {
+            let scene = CyclesSettings { use_light_tree: enabled, ..Default::default() };
+            let mut t = Transport::new(Some(scene), false, false);
+            assert_eq!(t.packet_shift, 0);
+            t.packet_shift = 3;
+            assert_eq!(t.flat_lights, u32::from(!enabled));
+            assert_eq!(t.packet_shift, 3);
         }
     }
 
