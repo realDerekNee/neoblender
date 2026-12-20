@@ -186,7 +186,12 @@ fn next_box(hit: Option<(f32, f32)>, at: f32, hi: f32) -> (bool, f32) {
 /// Replay the terminal segment only. Null volume boundaries preserve the
 /// incoming flags. This is a Cycles compatibility estimator for its capped
 /// indirect lighting, not an extra absorption coefficient.
+#[cfg(test)]
 pub(super) fn forward_emitter(b: &FogBox, o: V, d: V, end: f32, tp: V, c: V, sigma: V, sample: bool) -> V {
+    forward_emitter_with_limit(30., b, o, d, end, tp, c, sigma, sample)
+}
+
+pub(super) fn forward_emitter_with_limit(limit: f32, b: &FogBox, o: V, d: V, end: f32, tp: V, c: V, sigma: V, sample: bool) -> V {
     let Some((lo, hi)) = segment(b, o, d, end) else {
         return c;
     };
@@ -238,11 +243,11 @@ pub(super) fn forward_emitter(b: &FogBox, o: V, d: V, end: f32, tp: V, c: V, sig
     }
     // Keep terminal survival in the open control and reference profiles.
     // Like the outer accumulator, neither profile caps indirect energy.
-    if super::physics_unclamped() {
+    if limit <= 0. || super::physics_unclamped() {
         return scale(c, lamp);
     }
     let sum = c.iter().map(|v| v.abs()).sum::<f32>();
-    scale(c, lamp * (super::CLAMP_INDIRECT * state.mass / sum.max(1e-30)).min(1.))
+    scale(c, lamp * (limit * state.mass / sum.max(1e-30)).min(1.))
 }
 
 pub(super) fn segment(b: &FogBox, o: V, d: V, end: f32) -> Option<(f32, f32)> {
