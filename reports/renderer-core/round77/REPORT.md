@@ -43,3 +43,5 @@
 [速度与资格](speed.csv) · [逐帧、梯度、哈希](seed.csv) · [通道能量](flux.csv) · [截断和漂移](counters.csv) · [日志和回执](evidence.zip)
 
 [整帧预算图](budget.png) · [预算明细与逐颗过线数](budget.csv) · [后续独立批次中止记录](../round76/REPORT.md)
+
+[独立种子与误差热图](overview.png) · [对原路径的倍数和追踪降幅](overview.csv)
