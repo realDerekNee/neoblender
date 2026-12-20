@@ -1,0 +1,25 @@
+{
+  "denoise": "9eb95d7ad0eb3ad218481bf29f73a3fcd05b1265",
+  "loader": "c590207372011e3e43a69b6896300a56b588eb95",
+  "exe": "623e4cbbc2b3c12fc287cf55d019a67e0502e181baddfbf65df20e7da5b8c538",
+  "files": {
+    "crates/neoblender-render/src/metal_pt.rs": "72decfa6232393bc891a306159349063f831a15bc6a8c441784c41f9b843dcd2",
+    "crates/neoblender-render/src/metal_temporal.rs": "dd17e5ec1386436ae96bf0ba4df4b2425590896061bc51f4ce96ce77be62ce68",
+    "crates/neoblender-render/src/video_temporal.rs": "9dcf7bd07e02f36c629021cda51a955b35ab448b3eb14cf85daacfe0107b9d19",
+    "crates/neoblender-render/src/metal_temporal.metal": "5a32beb6a06b7a73aecbc77ce7eb8fa91745dc3da872fce5f4259b0a8625bf71",
+    "crates/neoblender-render/src/metal_pt.metal": "67dd5c08ee8ebcb02ee08270f4d6b214bd2b6613e599641478c97ec730d84563",
+    "crates/neoblender-cli/examples/film.rs": "3b7b315687868ef79a5319b029013541b36a6e89dbf8ca5aea3fde658a64c078"
+  },
+  "linear": true,
+  "integration": {
+    "build14.py": "8ef82b60111ffe641bcc5b4b57d8b95749fe69597d0cd5f8db55eae2997555de",
+    "classify.metal": "4bb413d4d12c7d9c0a49143552cb80c22ed19033bd48f283e4fa1023b50208ad",
+    "resolve.metal": "0d9f02ad09957c7f99f08888f6658c1138a9456b1cb949eb69dee1aa90019bad",
+    "prefix.metal": "2c66c664fab9cc9c6bf3dc243dbd677b41aca08ed150e98b17803b95f8eda747",
+    "pre14.py": "9e559e30c6fc8fc769678c1929847b0d940fbef0222ea977b099c9ba9a0f0d77",
+    "candidate14.py": "dd033014ecda9fe94fa806e909d713740f5dd2326b51da29fa50c619fe73c091",
+    "run14.py": "494759883a5014f5f40952aaa6251ba4339af2204d2a44b109c658861ac7d6ed",
+    "build_denoise.py": "69fcc3505903a729704c44e67af745d9c92c9f572b0b044e59413dfdbf95353a",
+    "meter.rs": "b27f90f9259deebf8c7a00718e8767cd7ac4cc0343b55d4b47faacd8ed282f2e"
+  }
+}

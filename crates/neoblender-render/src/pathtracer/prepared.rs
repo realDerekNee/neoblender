@@ -824,6 +824,7 @@ impl<'a> PreparedMetalStill<'a> {
             "metal",
             transmissive,
             self.scene.environment.fog_box.as_ref(),
+            g.volume_focus,
             self.scene.environment.bloom.as_ref(),
             None,
         );

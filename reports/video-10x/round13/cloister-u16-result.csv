@@ -1,0 +1,2 @@
+scene,route,base,base_wall,wall,speed,both,paths,counts_ok,avg_spp,path_ratio,render,wait,retries,continuous,main,extra,gate,accepted,ten_x,worst
+cloister,u16,724.5085220336914,733.2689030170441,170.7405987866223,4.243328928107622,4.294637058954115,7962624000,True,16.0,4.0,165.4325114991516,645.4433047918137,0,True,False,False,False,False,False,140

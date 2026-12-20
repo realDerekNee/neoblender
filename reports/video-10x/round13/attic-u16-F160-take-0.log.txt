@@ -1,0 +1,9 @@
+6 parts, 6 materials, 0 warnings []
+gpu_done observed 1920 1080 2073600 33177600 0 16=2073600
+gpu_done observed 1920 1080 2073600 33177600 0 16=2073600
+gpu_done observed 1920 1080 2073600 33177600 0 16=2073600
+gpu_done observed 1920 1080 2073600 33177600 0 16=2073600
+
+thread 'main' (41020380) panicked at crates/neoblender-cli/examples/film.rs:216:87:
+called `Result::unwrap()` on an `Err` value: "Metal animation trace failed: Impacting Interactivity (0000000e:kIOGPUCommandBufferCallbackErrorImpactingInteractivity)"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
