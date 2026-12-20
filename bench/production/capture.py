@@ -509,6 +509,8 @@ change = portal.apply(sc, sky_cards, meshes)
 if change:
     notes.append(change)
 result["environment"] = world(sc.world)
+if result["environment"].get("camera_panorama_omitted"):
+    notes.append("two directional world maps, using the lighting map for the backdrop")
 if change and cards:
     result["portals"], result["sky_visibility"] = cards
     notes[-1] = "backface sky emission on finite quads, reflected sky stored as directional radiance"

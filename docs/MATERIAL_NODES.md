@@ -73,7 +73,11 @@ camera predicate occurs in the active root tree, capture stores the
 original backdrop in camera.hdr, then replaces the predicate by zero
 on a private World copy for the lighting panorama. The copy is removed
 even if baking fails. In particular a textured Background reached
-through Mix Shader now retains both its lighting and its camera flag.
+through Mix Shader now retains the scattering lighting. When lighting
+uses a directional texture, the exporter checks every decoded camera
+texel and stores a uniform backdrop as camera_color. The prepared
+reader only has one directional slot. Two nonuniform maps still share
+the lighting map and set camera_panorama_omitted in the snapshot.
 This also handles a switch on the color or strength of Background.
 Other light path tests and switches internal to nested node groups
 still require per-ray world evaluation. The renderer format is unchanged.

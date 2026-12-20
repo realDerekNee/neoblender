@@ -874,6 +874,7 @@ def world(w):
     env = lighting_world(w)
     if vis and not vis.camera:
         env.pop("camera_panorama", None)
+        env.pop("camera_panorama_omitted", None)
         env["camera_color"] = [0.0] * 3
     return env
 
@@ -912,10 +913,35 @@ def lighting_world(w):
         for output in list(camera_switches(active(tree, "OUTPUT_WORLD"))):
             replace_output(tree, output, zero)
         env = world_radiance(lights, bg)
-        env["camera_panorama"] = True
+        if "hdri_path" not in env:
+            env["camera_panorama"] = True
+        else:
+            # The prepared renderer shares one directional texture between
+            # the background and the environment. A uniform backdrop can
+            # use the independent camera color with no loss of precision.
+            backdrop = uniform_panorama(out / "camera.hdr")
+            if backdrop is not None:
+                env["camera_color"] = backdrop
+            else:
+                env["camera_panorama_omitted"] = True
         return env
     finally:
         bpy.data.worlds.remove(lights)
+
+
+def uniform_panorama(path):
+    import numpy as np
+
+    image = bpy.data.images.load(str(path), check_existing=False)
+    try:
+        pixels = np.empty(len(image.pixels), dtype=np.float32)
+        image.pixels.foreach_get(pixels)
+        rgb = pixels.reshape(-1, 4)[:, :3]
+        if len(rgb) and np.all(rgb == rgb[0]):
+            return rgb[0].tolist()
+        return None
+    finally:
+        bpy.data.images.remove(image)
 
 
 def world_radiance(w, bg):

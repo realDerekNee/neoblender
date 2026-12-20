@@ -3,6 +3,7 @@
 Invoke in a factory-startup Blender process, with -- ref|capture OUT [CASE ...].
 """
 
+import json
 import sys
 from pathlib import Path
 
@@ -153,5 +154,9 @@ if __name__ == "__main__":
             references(sc, out, 64, 128)
         elif mode == "capture":
             capture(out, 128)
+            if name in ("WorldMix", "WorldColor"):
+                env = json.loads((out / "scene.json").read_text())["environment"]
+                assert env["camera_color"] == [0.0, 0.0, 0.0]
+                assert "camera_panorama" not in env and Path(env["hdri_path"]).is_file()
         else:
             raise ValueError(mode)
