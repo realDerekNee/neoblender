@@ -109,7 +109,9 @@ def run():
                 [
                     label[r["scene"]],
                     *(value(r, "vs_old_" + k, "+.7f" if k == "ssim" else "+.4f") for k in criteria),
-                    (strict["cap"] + " / " + multiple(strict)) if strict.get("ratio") else "—",
+                    f"[{strict['cap']} / {multiple(strict)}]({r['scene']}-{r['w']}-protected.png)"
+                    if strict.get("ratio")
+                    else "—",
                 ]
             )
         md_table(
@@ -175,6 +177,49 @@ def run():
                         f"  - 另测[最高通过档]({r['scene']}-{r['w']}-highest.png) · 上限 {top['cap']}，{secs(top, 'qualified_ms')} s / {secs(top, 'new_ms')} s，{multiple(top)}，`{top['tag']}`。"
                     )
         lines.append("")
+    lines.extend(
+        [
+            "## 更换采样种子",
+            "",
+            "保留同一构建、相机、分辨率、采样上限、阈值和 Cycles 对照。除种子 42 外各帧仅验证画质。显示本轮对门槛的差值，单位为 dB，SSIM 除外。水杯附加项列出原分辨率 11 项通过数，或 1080p 右端 / 全段亮带宽度差（px）。",
+            "",
+        ]
+    )
+    gates = {g["tag"]: g for g in read(root / "gate.csv")}
+    widths = {(e["tag"], e["group"]): e for e in edges if e["side"] == "both"}
+    detail = []
+    for a in summary:
+        if not a["ratio"] or a["policy"] not in ("same-tier", "matched", "verified"):
+            continue
+        if a["scene"] == "water" and a["policy"] != "verified":
+            continue
+        if a["scene"] != "water" and a["policy"] != "matched":
+            continue
+        tag = a["tag"]
+        if not tag.endswith("-42-1"):
+            continue
+        variants = [f for f in group(a, points) if f["tag"] == tag[:-5] + f"-{f['seed']}-1"]
+        if len(variants) < 2:
+            continue
+        for f in sorted(variants, key=lambda f: int(f["seed"])):
+            d = next(t for t in group(f, m) if t["tag"] == f["tag"] and t["cycles_cap"] == a["cap"])
+            status = "—"
+            if f["scene"] == "water":
+                if f["w"] == "640":
+                    status = gates[f["tag"]]["passed"] + "/11"
+                else:
+                    status = " / ".join(
+                        value(widths[f["tag"], g], "median_delta_width", "+.3f") for g in ("right9", "all")
+                    )
+            detail.append(
+                [
+                    f"{label[f['scene']]} {f['w']} · ≤ {a['cap']}",
+                    f"[{f['seed']}](../../{f['png']})",
+                    *(value(d, "delta_" + k, "+.7f" if k == "ssim" else "+.4f") for k in criteria),
+                    status,
+                ]
+            )
+    md_table(lines, ["场景与上限", "种子", "全图", "SSIM", "强边缘", "主体", "次区域", "水杯附加项"], detail)
     lines.extend(
         [
             "## 计时分解",

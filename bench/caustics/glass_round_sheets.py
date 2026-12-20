@@ -110,7 +110,8 @@ def comparison(row, frames, extra=""):
     h = w * 9 // 16
     rr = frame_row(row, frames)
     canvas, draw = sheet(1944, 1038)
-    text(draw, (31, 18), f"{label[n]}    /    {w} × {h}", 31, bold=True)
+    suffix = "    /    对上一轮五项无回退" if extra == "-protected" else ""
+    text(draw, (31, 18), f"{label[n]}    /    {w} × {h}{suffix}", 31, bold=True)
     text(
         draw,
         (31, 75),
@@ -243,6 +244,8 @@ def main():
     frames = read(root / "quality.csv")
     speed(rows)
     for r in rows:
+        if r["ratio"] and ((r["w"] == "1920" and r["policy"] == "protect") or r["policy"] == "old-tier"):
+            comparison(r, frames, "-protected")
         if r["policy"] == "matched" and r["w"] != "1920" and r["ratio"]:
             fixed = next(v for v in rows if v["scene"] == r["scene"] and v["policy"] == "same-tier")
             if r["cap"] != fixed["cap"]:
