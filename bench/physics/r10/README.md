@@ -60,3 +60,30 @@ python3 bench/physics/gpu_fifo.py python3 -u "$b/residual.py"
 - `isolate.py` 比较固定种子的光源、材质、内核和浮点模式。运行它还需要把没有预编译 Metal 工具链时构建的原版探针存为 `.audit/pd4b69a442f.jit`。这项 JIT 对照不参与任何正式成绩。
 - `residual.py` 的 11 组试验只改变历史遗留景 r3921 的指定变量，记录控制图到产品图的平均降幅和配对标准误。它与 `recheck.py` 的补种结果均不计入千景成绩。
 - `export_port.py <target> <port> <output-dir>` 从两个提交导出分立补丁，并用独立的临时 Git 索引验证两种应用顺序。目录中不写任何渲染资产。
+
+## 最终组合
+
+体积选择与几何精度分离的版本为 `9256147e`。在完成上面方向性补丁的复验后，使用相同的编译参数、相同的种子和输入继续执行下列命令。不要混用旧版签名的分片。清理过临时目录后，需先重新生成对应的 R9 及 R10 初筛分片，才能核对逐景参考指纹。
+
+```sh
+python3 "$b/candidate.py" --volume build
+for stage in r5 r6 gates extra; do
+  python3 bench/physics/gpu_fifo.py python3 -u "$b/candidate.py" --volume "$stage" || exit 1
+done
+python3 "$b/candidate.py" --volume report
+python3 "$b/proposals.py" build distance
+python3 bench/physics/gpu_fifo.py python3 -u "$b/proposals.py" run distance
+python3 bench/physics/gpu_fifo.py python3 -u "$b/alpha.py"
+python3 "$b/effect.py"
+python3 "$b/export_port.py" 343a96af 9256147e "$t/handoff"
+```
+
+构建 `9256147e` 的普通 `production` 示例并复制到 `$t/v5`。在独立 Cargo 目录执行节点单测、白炉、`geometry_precision_does_not_select_a_volume_estimator` 和 `cargo check --lib --features huge-scenes`，四份日志分别存成 `$t/test5-{nodes,fixed-white,routing,huge}.log`。在同一工作树上运行以下核对。
+
+```sh
+python3 bench/physics/gpu_fifo.py python3 -u "$b/checks.py" nodes "$t/v5" "$b/measurements/v5"
+python3 "$b/node_proof.py" v5 9256147e test5
+python3 "$b/certify.py" final v5 --volume
+```
+
+`proposals.py` 的 `distance` 版本仅作归因。它强制使用原来的距离优先采样。交付的版本保留核心渲染器的光源优先策略，并把非核心路径中由场景坐标大小触发的精确求交单独编码。该版本没有切换任何默认功能开关。
