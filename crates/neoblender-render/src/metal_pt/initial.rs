@@ -188,7 +188,7 @@ impl Build {
         Self::submit(vertices, points.len())
     }
 
-    fn submit(vertices: Buffer, n: usize) -> Result<Self, String> {
+    pub(super) fn submit(vertices: Buffer, n: usize) -> Result<Self, String> {
         let gpu = gpu()?;
         let dev = &*gpu.dev;
         let geo = MTLAccelerationStructureTriangleGeometryDescriptor::descriptor();

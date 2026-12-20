@@ -126,7 +126,7 @@ def measure(args):
                    or args.material_workers or args.camera_only_bakes or args.overlap_geometry or args.share_source
                    or args.split_collection
                    or args.early_bvh or args.bulk_mesh or args.shared_upload or args.short_pacing
-                   or args.render_graph_only or args.fine_bands or args.bounded_bands or args.static_mesh or args.stream_mesh
+                   or args.render_graph_only or args.group_bands or args.fine_bands or args.bounded_bands or args.static_mesh or args.stream_mesh
                    or args.residual or args.defer_full):
         raise ValueError("Cycles uses its own renderer")
     driver.setup(args)
@@ -147,7 +147,7 @@ def measure(args):
         job.update(blender_pool=True, engine=args.engine, host_start=False, cache_hit=False,
                    scene_resident=False, still_only=args.still_only, pipeline_pack=not cycles,
                    archive=False, short_pacing=args.short_pacing, shared_upload=args.shared_upload,
-                   early_bvh=args.early_bvh, fine_bands=args.fine_bands, bounded_bands=args.bounded_bands)
+                   early_bvh=args.early_bvh, group_bands=args.group_bands, fine_bands=args.fine_bands, bounded_bands=args.bounded_bands)
         job["bulk_mesh"] = args.bulk_mesh and not cycles
         job["render_graph_only"] = args.render_graph_only and not cycles
         job["barrier"] = args.barrier

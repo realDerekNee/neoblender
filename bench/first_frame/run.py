@@ -350,6 +350,7 @@ def shader_options(parser):
     parser.add_argument("--stream-mesh", action="store_true", help="build from positions while exporting corners")
     parser.add_argument("--bounded-bands", action="store_true", help="serial 12K path budget, no pre-encoding")
     parser.add_argument("--fine-bands", action="store_true", help="bound both preview and full dispatches to 16K paths")
+    parser.add_argument("--group-bands", action="store_true", help="encode up to four small grids per serial command")
     parser.add_argument("--short-pacing", action="store_true", help="shorter idle intervals for small serial renders")
     parser.add_argument("--still-only", action="store_true", help="compile without wavefront or history kernels")
 
@@ -365,6 +366,11 @@ def setup(args):
     os.environ.pop("NB_FIRST_FRAME_SHARED_UPLOAD", None)
     os.environ.pop("NB_FIRST_FRAME_PREBUILD", None)
     os.environ.pop("NB_FIRST_FRAME_PREENCODE", None)
+    os.environ.pop("NB_FIRST_FRAME_GROUP_BANDS", None)
+    if getattr(args, "group_bands", False):
+        if not (args.short_pacing and (args.bounded_bands or args.fine_bands)):
+            raise ValueError("grouped bands require short pacing and a bounded or fine grid")
+        os.environ["NB_FIRST_FRAME_GROUP_BANDS"] = "1"
     if getattr(args, "bounded_bands", False):
         if getattr(args, "fine_bands", False):
             raise ValueError("choose one band budget")

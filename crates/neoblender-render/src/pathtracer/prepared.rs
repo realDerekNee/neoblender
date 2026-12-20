@@ -983,6 +983,7 @@ impl<'a> PreparedMetalStill<'a> {
         }
         let old_radius = Bounds::scene(&self.leaves).radius();
         let inserted = updated.len();
+        self.buffers.begin_resize(tris.len(), start, end - start, &updated)?;
         tris.splice(start..end, updated);
         self.leaves.truncate(start / LEAF);
         let tail = &tris[self.leaves.len() * LEAF..];

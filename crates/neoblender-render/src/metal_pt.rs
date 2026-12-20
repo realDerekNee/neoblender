@@ -1227,9 +1227,16 @@ fn resize_still(
     mats: &[MatG],
     classes: &[u8],
     edit: BlockResize,
+    flight: Option<initial::Build>,
     attempt: &Attempt,
     compute_key: impl FnOnce(),
 ) -> Result<Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>, String> {
+    let decline = || {
+        if let Some(build) = &flight {
+            build.wait(attempt)?;
+        }
+        Ok(None)
+    };
     if sc.has_transparent
         || sc.refits.is_none()
         || sc.vbufs.len() != 1
@@ -1239,7 +1246,7 @@ fn resize_still(
             && tris.iter().any(|t| classes[t.mat_idx as usize] & 1 != 0))
         || edit.total != tris.len()
     {
-        return Ok(None);
+        return decline();
     }
     let changed = &tris[edit.start..edit.start + edit.inserted];
     let glass = |mat: u32| mats[mat as usize].p1[2] > 1e-5;
@@ -1250,7 +1257,7 @@ fn resize_still(
             || sc.contacts.as_ref().is_none_or(|c| c.scale != edit.scale)
             || !crate::contact_pair::isolated_dielectrics(tris, glass))
     {
-        return Ok(None);
+        return decline();
     }
     let dev = &*g.dev;
     let packing = Stage::start("splice_upload");
@@ -1263,32 +1270,12 @@ fn resize_still(
         edges.push(b);
         xyz.push(c);
     }
-    edit.splice(dev, &mut sc.vbufs[0], &xyz)?;
-    let geo = MTLAccelerationStructureTriangleGeometryDescriptor::descriptor();
-    geo.setVertexBuffer(Some(&sc.vbufs[0]));
-    geo.setVertexStride(12);
-    geo.setTriangleCount(tris.len());
-    geo.setOpaque(true);
-    geo.setAllowDuplicateIntersectionFunctionInvocation(false);
-    let desc = MTLPrimitiveAccelerationStructureDescriptor::descriptor();
-    desc.setUsage(MTLAccelerationStructureUsage::Refit);
-    let gd: Retained<MTLAccelerationStructureGeometryDescriptor> = Retained::into_super(geo);
-    desc.setGeometryDescriptors(Some(&NSArray::from_retained_slice(&[gd])));
-    let sizes = dev.accelerationStructureSizesWithDescriptor(&desc);
-    let accel = dev
-        .newAccelerationStructureWithSize(sizes.accelerationStructureSize)
-        .ok_or("AS resize")?;
-    let scratch = dev
-        .newBufferWithLength_options(
-            sizes.buildScratchBufferSize.max(16),
-            MTLResourceOptions::StorageModePrivate,
-        )
-        .ok_or("AS scratch")?;
-    let cb = g.queue.commandBuffer().ok_or("AS command buffer")?;
-    let ae = cb.accelerationStructureCommandEncoder().ok_or("AS encoder")?;
-    ae.buildAccelerationStructure_descriptor_scratchBuffer_scratchBufferOffset(&accel, &desc, &scratch, 0);
-    ae.endEncoding();
-    cb.commit();
+    let build = if let Some(build) = flight {
+        build
+    } else {
+        edit.splice(dev, &mut sc.vbufs[0], &xyz)?;
+        initial::Build::submit(sc.vbufs[0].clone(), tris.len())?
+    };
     let upload = (|| -> Result<(), String> {
         edit.splice(dev, &mut sc.b_tris, &geom)?;
         edit.splice(dev, &mut sc.b_triv, &edges)?;
@@ -1307,19 +1294,18 @@ fn resize_still(
     // Compute the same full key while the GPU builds from its own vertex
     // buffer. No GPU reader depends on the CPU's canonical triangle slice.
     compute_key();
-    attempt.wait(&cb, "AS resize", 1)?;
+    build.wait(attempt)?;
     upload?;
     if timing() {
-        eprintln!("NB_STAGE build {:.6}", gpu_elapsed(std::slice::from_ref(&cb), 0.));
         eprintln!("NB_STAGE repacked_triangles {}", changed.len());
     }
     sc.n_opaque = tris.len() as u32;
-    sc.accels = vec![accel];
+    sc.accels = vec![build.accel.clone()];
     // The new opaque AS and identity lookup are complete. The shared AS
     // vertex buffer already contains the reference for the next local edit.
     sc.refits = Some((0, Arc::new(RefitTopology::OpaqueDirect)));
     sc.large_geometry = needs_source_query([edit.scale; 3]);
-    Ok(Some(cb))
+    Ok(Some(build.command()))
 }
 
 /// All prior readers have finished before the scene is returned to the
@@ -1357,6 +1343,7 @@ fn patch_still(
         return Ok(false);
     }
     let p2t = unsafe { std::slice::from_raw_parts(sc.b_p2t.contents().as_ptr().cast::<u32>(), tris.len()) };
+    let mut split = false;
     // Check the proposed AS order before mutating shared geometry buffers.
     if matches!(&*topology, RefitTopology::OpaqueDirect) {
         let _stage = Stage::start("corner_validation");
@@ -1378,9 +1365,10 @@ fn patch_still(
         let edits = ranges.iter().cloned().flatten().flat_map(|i| {
             triangle_points(&tris[i]).into_iter().enumerate().map(move |(k, p)| (3 * i + k, p))
         });
-        if !refit::permits(previous, edits) {
-            return Ok(false);
-        }
+        // A split forbids a refit, not an in-place upload. The predecessor
+        // key, identity primitive order, material classes and contact guards
+        // above still prove every other slot is unchanged.
+        split = !refit::permits(previous, edits);
     } else {
         let mut positions = [Vec::with_capacity(9 * opaque), Vec::with_capacity(9 * sc.n_transp)];
         for (j, &id) in p2t.iter().enumerate() {
@@ -1431,6 +1419,17 @@ fn patch_still(
     }
     sc.large_geometry = needs_source_query([scale; 3]);
     drop(packing);
+    if split {
+        let build = initial::Build::submit(sc.vbufs[0].clone(), opaque)?;
+        build.wait(attempt)?;
+        sc.accels = vec![build.accel];
+        sc.refits = Some((0, topology));
+        if timing() {
+            eprintln!("NB_STAGE split_rebuild 1");
+            eprintln!("NB_STAGE repacked_triangles {}", ranges.iter().map(|r| r.len()).sum::<usize>());
+        }
+        return Ok(true);
+    }
     let cb = g.queue.commandBuffer().ok_or("command buffer")?;
     let ae = cb.accelerationStructureCommandEncoder().ok_or("AS encoder")?;
     for (slot, accel) in sc.accels.iter().enumerate() {
@@ -2704,6 +2703,8 @@ pub(crate) struct StillBuffers {
     geometry: Option<u128>,
     previous: Option<u128>,
     resize: Option<(u128, BlockResize)>,
+    // Exclusive lease on the old scene while Metal reads the new positions.
+    resize_flight: Option<(SceneGpuCache, initial::Build)>,
     blocks: Vec<u128>,
     scale: f32,
     changed: Vec<std::ops::Range<usize>>,
@@ -2835,6 +2836,44 @@ impl StillBuffers {
                 rows.len(),
             );
         }
+    }
+
+    // Submit the BLAS before the CPU moves the triangle, UV and light
+    // tails. Remove the predecessor from the cache before changing it.
+    // A second edit invalidates the ticket, never the in-flight resources.
+    pub(crate) fn begin_resize(
+        &mut self,
+        count: usize,
+        start: usize,
+        removed: usize,
+        update: &[crate::bvh::PackedTri],
+    ) -> Result<(), String> {
+        let Some(key) = self.geometry else { return Ok(()) };
+        if self.spare == 0 || self.resize_flight.is_some()
+            || std::env::var_os("NB_FIRST_FRAME_SHARED_UPLOAD").is_none()
+            || neoblender_ir::envvar::var("CORE_PACED").as_deref() != Ok("1")
+        {
+            return Ok(());
+        }
+        let g = gpu()?;
+        let mut resident = g.scene_cache.lock().map_err(|_| "scene cache lock")?;
+        if !resident.as_ref().is_some_and(|sc| {
+            sc.key == key && sc.isolated && sc.n_opaque as usize == count
+                && !sc.has_transparent && sc.vbufs.len() == 1
+                && matches!(sc.refits.as_ref(), Some((_, t)) if matches!(**t, RefitTopology::OpaqueDirect))
+        }) {
+            return Ok(());
+        }
+        let _stage = Stage::start("resize_submit");
+        let mut sc = resident.take().unwrap();
+        drop(resident);
+        let total = count - removed + update.len();
+        let edit = BlockResize { start, removed, inserted: update.len(), total, scale: 0. };
+        let xyz: Vec<_> = update.iter().map(triangle_points).collect();
+        edit.splice(&g.dev, &mut sc.vbufs[0], &xyz)?;
+        let flight = initial::Build::submit(sc.vbufs[0].clone(), total)?;
+        self.resize_flight = Some((sc, flight));
+        Ok(())
     }
 
     // A different primitive count invalidates the single Metal BLAS and
@@ -3332,6 +3371,7 @@ fn render_attempt(
     let spare = still.as_ref().map_or(0, |state| state.spare);
     let resize = still.as_deref_mut().and_then(|state| state.resize.take());
     let defer_key = core && resize.is_some() && still.as_ref().is_some_and(|s| s.curves.is_none());
+    let resize_flight = still.as_deref_mut().and_then(|s| s.resize_flight.take());
     let mut compute_key = || {
         let _timer = Stage::start("geometry_key");
         match still.as_deref_mut() {
@@ -3345,15 +3385,27 @@ fn render_attempt(
     let mut sc_guard = resident.take();
     let mut cache_hit = false;
     let mut as_build_cb = None;
+    let mut flight = None;
+    if let Some((sc, build)) = resize_flight {
+        if defer_key && resize.is_some_and(|(k, _)| k == sc.key) {
+            sc_guard = Some(sc);
+            flight = Some(build);
+        } else {
+            // Another edit invalidated the speculative scene. Never expose
+            // its modified vertex buffer under the predecessor key.
+            build.wait(attempt)?;
+        }
+    }
     if let (Some(sc), Some((previous, edit))) = (sc_guard.as_mut(), resize) {
-        // A different primitive count forces a new AS. Only the predecessor
-        // can be patched. Any refusal falls through to ordinary validation.
         if defer_key && previous == sc.key && edit.removed != edit.inserted {
-            as_build_cb = resize_still(g, sc, tris, &mats, &classes, edit, attempt, || {
+            let speculative = flight.is_some();
+            as_build_cb = resize_still(g, sc, tris, &mats, &classes, edit, flight, attempt, || {
                 scene_key = Some(compute_key());
             })?;
             if as_build_cb.is_some() {
                 sc.key = scene_key.expect("successful resize computed its key");
+            } else if speculative {
+                sc_guard = None;
             }
         }
     }
@@ -4481,6 +4533,22 @@ fn render_attempt(
             && prefix.is_none()
             && details.is_none()
             && std::env::var_os("NB_FIRST_FRAME_PREENCODE").is_some();
+        // Adjacent disjoint grids share bindings and one completion fence.
+        // Never merge samples or enlarge an individual thread grid. The
+        // serial check and display pacing apply after each command.
+        let grids = if short && core && prepared_still
+            && matches!(budget, 12_288 | 16_384)
+            && film_npx <= 640 * 360 && spp <= 12
+            && adaptive.is_none() && prefix.is_none() && details.is_none()
+            && std::env::var_os("NB_FIRST_FRAME_GROUP_BANDS").is_some()
+        {
+            4
+        } else {
+            1
+        };
+        if timing() {
+            eprintln!("NB_STAGE grids_per_command {grids}");
+        }
         while s0 < stop {
             params.sample_start = s0;
             params.sample_count = batch.min(next_stop(s0) - s0);
@@ -4495,15 +4563,14 @@ fn render_attempt(
             params.pad_g[0] = if packed { live as u32 } else { 0 };
             let dispatch_rows = if packed { (live as u32).div_ceil(w) } else { h };
             let band = attempt.band_rows(w, dispatch_rows, params.sample_count, budget);
-            for first in (0..dispatch_rows).step_by(band as usize) {
-                let rows = band.min(dispatch_rows - first);
-                params.sample_group = first;
+            for first in (0..dispatch_rows).step_by(band as usize * grids) {
+                let end = first.saturating_add(band.saturating_mul(grids as u32)).min(dispatch_rows);
                 let cb = trace_command()?;
                 if core {
                     cb.setLabel(Some(&NSString::from_str(&format!(
                         "fused spp {}..{s0} rows {first}..{}",
                         params.sample_start,
-                        first + rows
+                        end
                     ))));
                 }
                 let enc = cb.computeCommandEncoder().ok_or("compute encoder")?;
@@ -4514,11 +4581,6 @@ fn render_attempt(
                 unsafe {
                     enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
                     enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 19);
-                    enc.setBytes_length_atIndex(
-                        NonNull::new(&params as *const Params as *mut c_void).unwrap(),
-                        std::mem::size_of::<Params>(),
-                        1,
-                    );
                     let bufs: [(&Buffer, usize); 19] = [
                         (&b_tris, 2),
                         (&b_triv, 3),
@@ -4564,18 +4626,30 @@ fn render_attempt(
                 for vb in vbufs {
                     enc.useResource_usage(ProtocolObject::from_ref(&**vb), MTLResourceUsage::Read);
                 }
-                enc.dispatchThreads_threadsPerThreadgroup(
-                    MTLSize {
-                        width: w as usize,
-                        height: rows as usize,
-                        depth: 1,
-                    },
-                    MTLSize {
-                        width: tg_w,
-                        height: tg_h,
-                        depth: 1,
-                    },
-                );
+                for row in (first..end).step_by(band as usize) {
+                    params.sample_group = row;
+                    let rows = band.min(end - row);
+                    // setBytes snapshots the per-grid offset at encode time.
+                    unsafe {
+                        enc.setBytes_length_atIndex(
+                            NonNull::new(&params as *const Params as *mut c_void).unwrap(),
+                            std::mem::size_of::<Params>(),
+                            1,
+                        );
+                    }
+                    enc.dispatchThreads_threadsPerThreadgroup(
+                        MTLSize {
+                            width: w as usize,
+                            height: rows as usize,
+                            depth: 1,
+                        },
+                        MTLSize {
+                            width: tg_w,
+                            height: tg_h,
+                            depth: 1,
+                        },
+                    );
+                }
                 enc.endEncoding();
                 if preencode {
                     passes.commit_serial(cb)?;
