@@ -2887,11 +2887,11 @@ inline HitG closest_hit_fast(thread const Accels &A, thread const Ctx &c, float3
 inline bool departing(uint skip) {
     return (skip & ~SURFACE_TRI_MASK) == SOURCE_ALPHA_BIT;
 }
-inline uint departure_id(constant Params &P, uint tri, float distance) {
+inline uint departure_id(constant Params &P, uint tri) {
     // A short ray can land on a large triangle. Its span controls the
     // hardware intersection error, independently of the incoming distance.
     // Reject only the specific planar primitive the path just left.
-    return FC_SOURCE_QUERY && (NB_REF ? P.precise_hit != 0u : long_segment(P, distance)) && tri < SURFACE_TRI_MASK
+    return FC_SOURCE_QUERY && P.precise_hit != 0u && tri < SURFACE_TRI_MASK
         ? tri | SOURCE_ALPHA_BIT : 0xffffffffu;
 }
 __attribute__((noinline)) HitG other_face(thread const Accels &A, thread const Ctx &c, float3 o, float3 d,
@@ -4586,7 +4586,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             st.skip_tri = exact_surface_skip(h.tri, m.p2.y, m.flags);
         } else {
             st.o = offset_ray(p, dot(ng, wo) >= 0.0f ? ng : -ng);
-            st.skip_tri = departure_id(P, h.tri, h.t);
+            st.skip_tri = departure_id(P, h.tri);
         }
         st.d = wo;
     }
@@ -6193,7 +6193,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                 next_skip = exact_surface_skip(htri, m.p2.y, m.flags);
             } else {
                 o = offset_ray(p, dot(ng, wo) >= 0.0f ? ng : -ng);
-                next_skip = departure_id(P, htri, wh.x);
+                next_skip = departure_id(P, htri);
             }
             d = wo;
             alive = true;
