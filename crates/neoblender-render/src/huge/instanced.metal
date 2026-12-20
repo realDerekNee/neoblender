@@ -567,6 +567,18 @@ inline float4 visible_bsdf(thread const Closure &cl,float3 wi,float3 wo,uint mas
     return result;
 }
 
+inline float diffusion_return(float3 tint){
+    float3 a=saturate(tint);
+    // Use a single hue-neutral return probability for projected diffusion.
+    // Estimate the effective albedo on both legs, with reflected spectrum a
+    // at entry and a*sqrt(a) after one pass. Convert the mean two-pass
+    // albedo to a one-leg factor. Neutral tints reduce to substrate_return.
+    float3 arriving=a*sqrt(a);
+    float before=dot(a,a)/max(1.e-7f,a.x+a.y+a.z);
+    float after=dot(arriving,a)/max(1.e-7f,arriving.x+arriving.y+arriving.z);
+    return sqrt(.5f*(before+after));
+}
+
 // Christensen-Burley profile projected from the incoming point. Balance the
 // three projection directions and reservoir-sample all exits on this instance.
 inline float3 radial_response(float3 d,float r){
@@ -913,6 +925,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
     float3 tp=1,L=0,emission=0,ao=0;
     float alpha=1.f,min_pdf=1.e12f;
     float rouletteScale=1.f;
+    bool layered=false;
     NodeRay info={};info.flags=1u;
     uint mask=1u;
     bool previousSpatialMis=false;
@@ -1095,6 +1108,10 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         if(terminal||cl.sw_sum<=0.f)break;
         // Direct light at the entry is independent of choosing a continuation.
         // Its BSDF PDF includes the probability of staying on the surface.
+        // Keep the Sobol light dimension and the full short continuation
+        // for layered surfaces. A direct diffuse exit moves for every
+        // sample. CDF strata assume a common receiver across the pixel.
+        if(NB_DEFER && camera && !mesh.stride && (cl.n>1u || scatter.w>0.f))layered=true;
         float surface_prob=1.f;
         SampledLamp lamp={};
         bool lit_entry=false;
@@ -1131,11 +1148,11 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                 if(sample_disk.w<prob){
                     if(!scatter_disk(as,b,h.instance_id,p,ng,n,q.back,tp,scatter.xyz,seed,sample_disk.xyz)){tp=0.f;break;}
                     tp*=l.weight*(amount/max(1.e-7f,prob));
-                    // Apply the same reciprocal exit model to the disk
-                    // event and to a diffuse hit without spatial diffusion.
+                    // The projected exit shares the surface Fresnel response.
+                    // Its return albedo accounts for both legs in the medium.
                     for(uint k=0;k<cl.n;k++){
                         if(cl.lobes[k].kind==K_SPEC)
-                            cl.bssrdf_exit=float3(cl.lobes[k].alpha,cl.lobes[k].eta,substrate_return(l.tint));
+                            cl.bssrdf_exit=float3(cl.lobes[k].alpha,cl.lobes[k].eta,diffusion_return(l.tint));
                     }
                     cl.n=1;cl.sw_sum=1.f;cl.ng=ng;wi=ng;
                     cl.smooth_ref=float4(0); // New normal after a subsurface exit.
@@ -1154,7 +1171,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             receiver=ribbon?0u:encode_receiver(n);
             previousSpatialMis=ribbon;
 #if NB_DEFER
-            if(camera && cl.n==1u && cl.lobes[0].kind==K_DIFFUSE)receiver|=2u<<24u;
+            if(camera && cl.bssrdf_exit.y==0.f && cl.n==1u && cl.lobes[0].kind==K_DIFFUSE)receiver|=2u<<24u;
             if(camera && cl.n==1u && cl.lobes[0].kind==K_SPEC)receiver|=4u<<24u;
 #endif
 #ifdef NB_MASKED_LIGHT_PDF
@@ -1166,7 +1183,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             float4 lu=next4(stream,net);
             // Randomly shifted, evenly spaced light CDF strata for the
             // complete sample budget (including non-powers of two).
-            if(camera){
+            if(camera && !layered){
                 uint shift=hash_u32(pixel^0xdacaf7b3u);
                 lu.x=fract(to_unit(shift)+float(sid)/float(batch.spp));
             }
@@ -1243,7 +1260,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         // both throughput and clip thresholds makes the estimator
         // E[clip(x/p,L/p)] on survivors equal to clip(x,L) overall.
 #if NB_DEFER
-        if(info.depth.x>=3u && info.depth.x<=4u && cam[6].x<=3.f){
+        if(!layered && info.depth.x>=3u && info.depth.x<=4u && cam[6].x<=3.f){
             float chance=clamp(maxc(tp)/rouletteScale,.25f,1.f);
             if(to_unit(hash_u32(seed^info.depth.x*0xa511e9b3u))>=chance)break;
             tp/=chance;

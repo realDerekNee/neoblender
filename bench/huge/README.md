@@ -1065,3 +1065,56 @@ The reciprocal diffuse return factor under an uncoated dielectric is an
 approximation shared by ordinary and projected diffusion exits. Check skin
 with scattering both enabled and disabled, reporting the absolute color
 error separately from the relative error of the much weaker difference.
+
+## R12 · Moving the camera and character, then editing the mesh
+
+Run in a fresh output namespace. The pinned Spring project has a single
+pose in this range. `spring_take.py` creates camera keys and a rigid
+character action in memory. The motion preserves the original deformers,
+particle children and materials. The fifth render changes the scarf control
+mesh at the same camera and character pose as the fourth. Neither project
+on disk is saved.
+
+```sh
+P=.venv-bpy/bin/python
+B=bench/huge
+"$P" "$B/native.py" capture mesh12 spring --bulk-mesh
+"$P" "$B/channel_score.py" mesh12 inspect12 channels.json
+"$P" "$B/motion.py" action12 export --controls --source mesh12
+"$P" "$B/motion.py" actionFull12 export --source mesh12
+"$P" "$B/motion.py" play12 timed
+"$P" "$B/motion.py" play12 reference
+"$P" "$B/motion.py" anim12 native --take action12 --spp 12 --seed 17431
+for seed in 69061 91387 233 9941; do
+    case "$seed" in
+        233|9941) spp=128 ;;
+        *) spp=12 ;;
+    esac
+    "$P" "$B/motion.py" "anim12r$seed" native --take action12 --spp "$spp" --seed "$seed"
+done
+"$P" "$B/motion_score.py" anim12 play12 action12 actionFull12 12 motion.json
+```
+
+The timed take uses one continuous session per stage and a warm initial
+frame. The score adds the recorded Blender update and delta export to
+resident tracing (including acceleration updates), readback and the original
+CPU compositor. Cycles measures frame evaluation and rendering together.
+Neither path times benchmark image encoding. This is a serial frame cost
+for the action under test, not a viewport refresh rate. The controlled graph
+is valid only if every packet agrees byte for byte with full evaluation.
+Unrelated dependency changes, topology changes and deforming hair require
+a different export path.
+
+Each motion step has separate 32-sample and 128-sample Cycles renders plus
+four independent 384-sample linear references. Only step 0 is a warmup.
+`motion_score.py` checks all three measured noise cohorts and both display
+reference sets per step. Keep unsuccessful rows. Report animation and
+post-edit times separately, including any dropped or contaminated runs.
+
+The project channel check captures evaluated corners using a second Blender
+render engine and checks missing inputs, same-name color storage and the
+active UV against Cycles. For the independent Junk Shop transport controls,
+pass `--components` to the medium probe on both engines. Both component
+renders have black absorption color and the same varying extinction.
+Subtracting the black-albedo render from the grey one isolates returned light.
+A negative signed cross product is unresolved.

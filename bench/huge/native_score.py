@@ -84,6 +84,33 @@ def require_project_compositor(post):
         raise ValueError("official score requires the original CPU compositor")
 
 
+def require_transport(camera, settings):
+    for i, keys in enumerate(
+        [
+            [
+                "max_bounces",
+                "diffuse_bounces",
+                "glossy_bounces",
+                "transmission_bounces",
+            ],
+            [
+                "transparent_max_bounces",
+                "volume_bounces",
+                "blur_glossy",
+                "filter_width",
+            ],
+            [
+                "sample_clamp_direct",
+                "sample_clamp_indirect",
+                "caustics_reflective",
+                "caustics_refractive",
+            ],
+        ]
+    ):
+        if camera[6 + i] != [settings[k] for k in keys]:
+            raise ValueError("changed transport controls")
+
+
 def compare(key, src, tag, composite, cycles_prefix="", *, native_spp=32):
     if cycles_prefix and not (cycles_prefix.isascii() and cycles_prefix.isalnum()):
         raise ValueError("invalid Cycles capture prefix")
@@ -93,10 +120,9 @@ def compare(key, src, tag, composite, cycles_prefix="", *, native_spp=32):
         BASE / (cycles_prefix + "probe") / key / "cycles", key, "cycles", True
     )
     for record in (c, measured):
-        if (
-            record["job"].get("compositor", "project") != "project"
-            or record.get("configured") != record.get("project_device")
-        ):
+        if record["job"].get("compositor", "project") != "project" or record.get(
+            "configured"
+        ) != record.get("project_device"):
             raise ValueError("non-project Cycles compositor in formal timing")
     if c["transport"] != measured["transport"]:
         raise ValueError("different Cycles probe")
@@ -135,30 +161,7 @@ def compare(key, src, tag, composite, cycles_prefix="", *, native_spp=32):
         np.asarray(camera[6:9], dtype=np.float32),
     ):
         raise ValueError("effective path controls differ from project")
-    for i, keys in enumerate(
-        [
-            [
-                "max_bounces",
-                "diffuse_bounces",
-                "glossy_bounces",
-                "transmission_bounces",
-            ],
-            [
-                "transparent_max_bounces",
-                "volume_bounces",
-                "blur_glossy",
-                "filter_width",
-            ],
-            [
-                "sample_clamp_direct",
-                "sample_clamp_indirect",
-                "caustics_reflective",
-                "caustics_refractive",
-            ],
-        ]
-    ):
-        if camera[6 + i] != [settings[k] for k in keys]:
-            raise ValueError("changed transport controls")
+    require_transport(camera, settings)
     stats = e["stats"]
     curves = sum(a["count"] * (a["stride"] - 3) for a in info["assets"] if a["stride"])
     g = [stats["triangles"], curves]

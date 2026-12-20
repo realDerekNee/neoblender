@@ -10,6 +10,7 @@ from audit import HALVES, SEEDS
 from linear_groups import SAMPLES, checked_rgb
 from linear_groups import SEEDS as HIGH
 from native_gate import split_control
+from native_score import require_project_compositor, require_transport
 from official import PINNED
 from project_score import bias, match, scores
 from run import LIMIT, ROOT
@@ -42,7 +43,12 @@ def verify_take(take, baseline):
             if data != (baseline / f).read_bytes():
                 raise ValueError(("inconsistent export", f))
             proof[f] = hashlib.sha256(data).hexdigest()
-    if reference["rows"][-1].get("changed", 0) <= 0:
+    if (
+        reference["rows"][-1].get("changed", 0) <= 0
+        or reference["rows"][-1].get("changed") != packet["rows"][-1].get("changed")
+        or len(packet["rows"][-1]["meshes"]) != 1
+        or any(x["meshes"] for x in packet["rows"][:-1])
+    ):
         raise ValueError("missing mesh change")
     return proof
 
@@ -66,10 +72,13 @@ def checked(path):
 
 def run(native, cycles, take, full, spp):
     base = ROOT / "takes"
-    steps = read(base / take)["rows"]
+    capture_log = checked(base / take)
+    baseline_log = checked(base / full)
+    steps = capture_log["rows"]
     out = {
         "packets": verify_take(base / take, base / full),
         "steps": steps,
+        "full_export": [row["ms"] for row in baseline_log["rows"]],
         "spp": spp,
         "frames": [],
     }
@@ -80,6 +89,21 @@ def run(native, cycles, take, full, spp):
         raise ValueError("export source mismatch")
     graph = json.loads((ROOT / "r4" / source / "spring/native.json").read_text())
     cfg = current["transport"]
+    snapshot = checked(ROOT / "r4" / source / "spring")
+    require_transport(graph["camera"], cfg)
+    if (
+        snapshot["sha256"] != PINNED["spring"]
+        or snapshot["stats"] != graph["stats"]
+        or snapshot["args"]["action"] != "capture"
+        or snapshot["args"].get("edits")
+        or capture_log["assets"] != baseline_log["assets"]
+        or current["lock"] != capture_log["lock"]
+        or current["lock"] != snapshot["lock"]
+        or cfg["use_denoising"]
+        or cfg["use_adaptive_sampling"]
+        or cfg["res"] != [graph["width"], graph["height"]]
+    ):
+        raise ValueError("unmatched source or transport")
     if current["job"]["take"] != [0, 1, 2, 3, 4] or len(current["rows"]) != 5:
         raise ValueError("a continuous Cycles session is required")
     for key in ["camera", "character"]:
@@ -99,7 +123,8 @@ def run(native, cycles, take, full, spp):
         )
         c = checked(folder)
         if (
-            c["transport"] != cfg
+            c["lock"] != current["lock"]
+            or c["transport"] != cfg
             or c["job"]["sha256"] != PINNED["spring"]
             or c["configured"] != current["project_device"]
             or c["job"]["debug"]
@@ -122,8 +147,14 @@ def run(native, cycles, take, full, spp):
         path = ROOT / "r4" / name / "spring"
         post = ROOT / "r4" / ("c" + name) / "spring"
         a, b = checked(path), checked(post)
+        require_project_compositor(b)
         if not (
-            a["args"]["source"] == source
+            a["lock"] == b["lock"] == current["lock"]
+            and a["args"]["tag"] == name
+            and b["args"]["tag"] == "c" + name
+            and all(b[field] == cfg[field] for field in ("view", "look"))
+            and b["args"]["take"] == take
+            and a["args"]["source"] == source
             and b["args"]["source"] == name
             and a["args"]["take"] == take
             and a["shared_film"]
@@ -224,6 +255,7 @@ def run(native, cycles, take, full, spp):
             "post": b["rows"][i]["ms"],
             "neo": neo,
             "cycles": seconds,
+            "cycles_evaluation": current["rows"][i]["frame_ms"],
             "speed": speed,
         }
         entry = {

@@ -43,6 +43,23 @@ class TakeTests(unittest.TestCase):
                     verify_take(self.fast, self.full)
                 target.write_bytes((self.full / file).read_bytes())
 
+    def test_geometry_deltas_are_required_at_the_edit_only(self):
+        fast = self.fast / "result.json"
+        packet = json.loads(fast.read_text())
+        packet["rows"][-1]["changed"] = 0
+        fast.write_text(json.dumps(packet))
+        with self.assertRaisesRegex(ValueError, "missing mesh"):
+            verify_take(self.fast, self.full)
+        packet["rows"][-1]["changed"] = 22
+        packet["rows"][2]["meshes"] = [9]
+        for folder, is_fast in [(self.fast, True), (self.full, False)]:
+            (folder / "2-9.bin").write_bytes(b"wrong-frame")
+            (folder / "result.json").write_text(
+                json.dumps(dict(packet, controls=is_fast))
+            )
+        with self.assertRaisesRegex(ValueError, "missing mesh"):
+            verify_take(self.fast, self.full)
+
     def test_repeated_still_is_not_animation(self):
         for folder in (self.fast, self.full):
             path = folder / "result.json"
