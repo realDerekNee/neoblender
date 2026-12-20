@@ -168,7 +168,10 @@ class Hosts(ExitStack):
 
             original = src
             signature = identity(original)
-            primary = self.enter_context(Job(self.processes[keys[0]], original, start, job, False))
+            # The primary starts before driver.pipeline sets its normal
+            # streaming contract. Include that flag in the first packet.
+            primary = self.enter_context(Job(self.processes[keys[0]], original, start,
+                                             dict(job, pipeline=True), False))
             src = folder.parent / original.name
             job["shared_input"] = expand_once(original, src, start)
 

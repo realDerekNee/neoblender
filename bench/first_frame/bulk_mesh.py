@@ -6,6 +6,7 @@ A changed RNA layout falls back to foreach_get on that array. No pointer
 or view is kept in a cache outside the render graph.
 """
 import ctypes as ct
+from functools import lru_cache
 import mmap
 from pathlib import Path
 import time
@@ -20,6 +21,7 @@ class Span(ct.Structure):
                  ("point_tail", ct.c_float * 9), ("normal_tail", ct.c_float * 9)]
 
 
+@lru_cache(maxsize=1)
 def library():
     path = Path(__file__).resolve().parents[2] / "target/release/libnbmesh.dylib"
     if not path.is_file():

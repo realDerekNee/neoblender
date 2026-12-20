@@ -34,6 +34,11 @@ def serve():
     # Load code only. Both engines receive the very first file path after READY.
     sys.path.insert(0, str(here))
     import mesh_stream
+    import bulk_mesh
+    # The native library contains code only. No file or data block has
+    # been requested yet. Non-bulk users can run without the helper.
+    if (here.parents[1] / "target/release/libnbmesh.dylib").is_file():
+        bulk_mesh.library()
     sys.path[:] = base
     print("NB_HOST_READY", flush=True)
     number = 0
