@@ -37,7 +37,13 @@ def measure(
     staged=False,
     precompile=False,
     parallel_post=False,
+    seal=False,
+    reuse_from=None,
 ):
+    if (seal or reuse_from) and not staged:
+        raise ValueError("evaluated streams require staged export")
+    if reuse_from and (seal or workers or not re.fullmatch("[a-zA-Z0-9-]+", reuse_from)):
+        raise ValueError("invalid restart source or worker options")
     if not 0 <= workers <= 3 or compositor not in ("project", "gpu"):
         raise ValueError("invalid first-open options")
     if parallel_post and (not staged or compositor != "project"):
@@ -72,6 +78,10 @@ def measure(
         "staged": staged,
         "precompile": precompile,
         "parallel_post": parallel_post,
+        "seal": seal,
+        "reuse_from": str((ROOT / "cold" / reuse_from / scene).resolve())
+        if reuse_from
+        else None,
         "workers": workers,
         "compositor": compositor,
     }
@@ -271,6 +281,10 @@ def measure(
     with exe.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != signature:
             raise ValueError("executable changed during capture")
+    if seal:
+        import restart
+
+        record["seal_ms"] = restart.seal(out, job, sha, BLENDER, capture["external"])
     (out / "signature").write_text(signature)
     (out / "result.json").write_text(json.dumps(record, indent=2, allow_nan=False))
     return record
@@ -296,6 +310,8 @@ if __name__ == "__main__":
         help="open the project CPU compositor concurrently in a fresh Blender host",
     )
     ap.add_argument("--compositor", choices=("project", "gpu"), default="project")
+    ap.add_argument("--seal", action="store_true", help="hash inputs after the first frame")
+    ap.add_argument("--reuse-from", help="tag of an immutable sealed export")
     args = ap.parse_args()
     if not re.fullmatch("[a-zA-Z0-9-]+", args.tag) or not 1 <= args.spp <= 4096:
         ap.error("invalid tag or samples")

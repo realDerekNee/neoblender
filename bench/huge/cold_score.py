@@ -12,8 +12,14 @@ from run import LIMIT, ROOT, build_time
 from score import read
 
 
-def validate(record, scene, snapshot, timed, post):
+def validate(record, scene, snapshot, timed, post, *, restart=False):
     """Reject stale sources, altered controls and incomplete first-frame runs."""
+    if restart:
+        from restart import require_restart
+
+        require_restart(record)
+    elif record["capture"].get("restored") or record["capture"]["atlas"]["hits"]:
+        raise ValueError("a reused export is not an empty first frame")
     setup = record["job"]
     render = record["render"]
     comp = record["post"]
@@ -29,7 +35,6 @@ def validate(record, scene, snapshot, timed, post):
         or timed["key"] != scene
         or len({r["sha256"] for r in (record, snapshot, timed, post)}) != 1
         or record["capture"]["stats"] != snapshot["stats"]
-        or record["capture"]["atlas"]["hits"] != 0
         or setup["spp"] != timed["spp"]
         or setup["count"] != 1
         or len(comp["rows"]) != 1
@@ -115,14 +120,14 @@ def pixels(folder, entry):
     return linear, png
 
 
-def compare(scene, tag, timed_tag):
+def compare(scene, tag, timed_tag, *, restart=False):
     path = ROOT / "cold" / tag / scene
     trace = read(ROOT / "r4" / timed_tag / scene)
     source = read(ROOT / "r4" / trace["args"]["source"] / scene)
     dest = ROOT / "r4" / ("c" + timed_tag) / scene
     post = read(dest)
     record = read(path)
-    times = validate(record, scene, source, trace, post)
+    times = validate(record, scene, source, trace, post, restart=restart)
     x, a = pixels(path, record["post"])
     y, b = pixels(dest, post)
     return {

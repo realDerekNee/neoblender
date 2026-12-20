@@ -6,14 +6,30 @@ The toolchain fingerprint, source digest and external dependency list must
 come from that export. Reopen verifies *all* stream bytes in parallel.
 """
 
+import ctypes as ct
 import hashlib
+import mmap
 import os
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 
 def digest(path):
+    # Some Blender builds ship the software-only hashlib. Map one file per
+    # worker and use the same SHA-256 with the system implementation. The
+    # one-shot CommonCrypto interface has a 32-bit length.
     with path.open("rb") as f:
+        length = os.fstat(f.fileno()).st_size
+        if sys.platform == "darwin" and 0 < length < 2**32:
+            from export_cache import _sha256
+
+            if _sha256:
+                result = ct.create_string_buffer(32)
+                with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_COPY) as mapped:
+                    ptr = ct.addressof(ct.c_char.from_buffer(mapped))
+                    if _sha256(ct.cast(ptr, ct.c_char_p), length, result):
+                        return result.raw.hex()
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
@@ -28,6 +44,9 @@ def producer(blender):
             "material_pool.py",
             "render_tangent.py",
             "snapshot_cache.py",
+            "restart.py",
+            "program_hint.py",
+            "cold_blender.py",
         )
     ]
     first = folder.parent / "first_frame"

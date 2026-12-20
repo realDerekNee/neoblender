@@ -9,7 +9,13 @@ from statistics import median
 from run import LIMIT, ROOT
 
 
-def family(row):
+def family(row, *, restored=False):
+    if restored:
+        from restart import require_restart
+
+        require_restart(row)
+    elif row["capture"].get("restored") or row["capture"]["atlas"]["hits"]:
+        raise ValueError("expected a fresh scene export")
     render = row["render"]
     ar = render["archive"]
     names = ar["entries"]
@@ -27,7 +33,6 @@ def family(row):
         or not 0 < row["compiler_inclusive_upper"] <= 27 << 30
         or render.get("timestamps")
         or render["replay"] is not None
-        or row["capture"]["atlas"]["hits"]
         or not row["job"]["staged"]
         or row["post"]["requested"] != "project"
         or row["post"]["configured"] != row["post"]["project_device"]
@@ -47,8 +52,8 @@ def family(row):
     )
 
 
-def compare(first, restart):
-    if family(first) != family(restart):
+def compare(first, restart, *, restored=False):
+    if family(first) != family(restart, restored=restored):
         raise ValueError("different pipeline family or project")
     times = []
     for row, status in zip([first, restart], ["empty", "hit"], strict=True):

@@ -898,7 +898,29 @@ bpy.utils.register_class(Export)
 sc.render.engine = Export.bl_idname
 set_controls()
 before_evaluation = False
-if req.get("precompile") and req.get("staged") and not incremental:
+restored = None
+if req.get("reuse_from"):
+    from restart import restore
+
+    restored = restore(
+        req,
+        out,
+        bpy.app.binary_path,
+        bpy.utils.blend_paths(absolute=True, packed=False),
+        sc.frame_current,
+        (sc.render.resolution_x, sc.render.resolution_y),
+    )
+if restored:
+    # The first clock and begin fence precede opening the project. Only
+    # publish after all dependencies and all streams have been checked.
+    warnings = restored["notes"]
+    stats = restored["stats"]
+    published_atlas = {"hits": restored["textures"], "written": 0}
+    layout_at = manifest_at = geometry_at = published_at = time.perf_counter()
+    for fence in ("graph", "manifest", "layout", "ready"):
+        (out / fence).touch(exist_ok=False)
+    complete = True
+elif req.get("precompile") and req.get("staged") and not incremental:
     from program_hint import publish
 
     try:
@@ -917,9 +939,9 @@ if req.get("precompile") and req.get("staged") and not incremental:
     else:
         before_evaluation = True
         (out / "graph").touch(exist_ok=False)
-if incremental:
+if not restored and incremental:
     bpy.ops.render.render()
-else:
+elif not restored:
     with (
         (out / "corners.bin").open("x+b") as geom,
         (out / "channels.bin").open("xb") as extra,
@@ -942,6 +964,7 @@ print(
             "stats": stats,
             "atlas": published_atlas if published_atlas is not None else atlas.finish(),
             "before_evaluation": before_evaluation,
+            "restored": restored,
             "started_at": start,
             "manifest_ms": 1000 * (manifest_at - start)
             if manifest_at is not None
