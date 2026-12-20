@@ -1470,10 +1470,11 @@ fn init(legacy_sss: bool) -> Result<Gpu, String> {
         let extra_volume = crate::pathtracer::physics_reference()
             && neoblender_ir::envvar::var("VOLUME_BOUNCES").as_deref() == Ok("1");
         let src = format!(
-            "#define NB_EXTRA_VOLUME {}\n#define NB_REF {}\n#define NB_UNCLAMPED {}\n{}{SRC}",
+            "#define NB_EXTRA_VOLUME {}\n#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_CYCLES_BSDF {}\n{}{SRC}",
             u8::from(extra_volume),
             u8::from(crate::pathtracer::physics_reference()),
             u8::from(crate::pathtracer::physics_unclamped()),
+            u8::from(crate::pathtracer::cycles_bsdf()),
             if legacy_sss { "#define NB_LEGACY_SSS 1\n" } else { "" },
         );
         dev.newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))

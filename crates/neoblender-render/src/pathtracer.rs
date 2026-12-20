@@ -42,6 +42,18 @@ pub(crate) fn physics_reference() -> bool {
     *OPT.get_or_init(|| neoblender_ir::envvar::var("PHYSICS_REFERENCE").as_deref() == Ok("1"))
 }
 
+// The audit mode has a reciprocal closure. A Cycles comparison sometimes
+// needs its directional multiscatter and layer conventions at *the same*
+// unclamped bounce limits. Keep this separate from the integrator switches.
+pub(crate) fn cycles_bsdf() -> bool {
+    static OPT: OnceLock<bool> = OnceLock::new();
+    *OPT.get_or_init(|| physics_reference() && neoblender_ir::envvar::var("CYCLES_BSDF").as_deref() == Ok("1"))
+}
+
+fn reciprocal_bsdf() -> bool {
+    physics_reference() && !cycles_bsdf()
+}
+
 pub(crate) fn physics_unclamped() -> bool {
     static OPT: OnceLock<bool> = OnceLock::new();
     *OPT.get_or_init(|| physics_reference() || neoblender_ir::envvar::var("PHYSICS_UNCLAMPED").as_deref() == Ok("1"))
@@ -1549,19 +1561,19 @@ fn build_closure(
     };
 
     // Coat
-    let coat_w = if physics_reference() { m.clearcoat.clamp(0., 1.) } else { m.clearcoat.max(0.) };
+    let coat_w = if reciprocal_bsdf() { m.clearcoat.clamp(0., 1.) } else { m.clearcoat.max(0.) };
     if coat_w > WEIGHT_CUTOFF {
         let cn = ensure_valid_specular_reflection(ng, wi, n);
         let cr = m.clearcoat_roughness.clamp(0.0, 1.0);
         let ca = cr * cr;
         let mu = dot(wi, cn).max(0.0);
         let f0 = f0_from_ior(COAT_IOR);
-        let albedo = if physics_reference() {
+        let albedo = if reciprocal_bsdf() {
             layer_reflection(ca, mu, COAT_IOR)
         } else {
             lerp(f0, 1.0, t.s_ior(ca, mu, COAT_IOR))
         };
-        let em = if physics_reference() { [1.; 3] } else { energy_multiplier(ca, mu, [fresnel_dielectric_fss(COAT_IOR); 3]) };
+        let em = if reciprocal_bsdf() { [1.; 3] } else { energy_multiplier(ca, mu, [fresnel_dielectric_fss(COAT_IOR); 3]) };
         let cw = scale(w, coat_w);
         c.push(Lobe {
             kind: LobeKind::Coat,
@@ -1606,7 +1618,7 @@ fn build_closure(
             lerp(clamped_base[1], 1.0, 1.0 / 21.0),
             lerp(clamped_base[2], 1.0, 1.0 / 21.0),
         ];
-        let em = if physics_reference() { [1.; 3] } else { energy_multiplier(alpha0, mu, fss) };
+        let em = if reciprocal_bsdf() { [1.; 3] } else { energy_multiplier(alpha0, mu, fss) };
         let mw = scale(w, metallic);
         let s = (1.0 - mu).powi(5);
         let alb = [
@@ -1644,7 +1656,7 @@ fn build_closure(
             tint_t = mul(tint_t, m.nominal_transmittance());
         }
         let eta = if backfacing { 1.0 / ior } else { ior };
-        let em = if physics_reference() || eta == 1.0 {
+        let em = if reciprocal_bsdf() || eta == 1.0 {
             [1.; 3]
         } else {
             glass_energy_multiplier(alpha0, mu, eta, tint_t)
@@ -1674,18 +1686,18 @@ fn build_closure(
         let f0 = f0_from_ior(ior);
         let s = t.s_ior(alpha0, mu, ior.max(1.0 / ior));
         let albedo = lerp(f0, 1.0, s);
-        let em = if physics_reference() { [1.; 3] } else { energy_multiplier(alpha0, mu, [fresnel_dielectric_fss(ior); 3]) };
+        let em = if reciprocal_bsdf() { [1.; 3] } else { energy_multiplier(alpha0, mu, [fresnel_dielectric_fss(ior); 3]) };
         // Cycles (Multiscatter GGX) folds the multi-bounce Fresnel darkening em / energy_scale = em * E into the
         // specular closure's weight, so its sample weight, albedo and the layer taken off the base carry it too
         // (closure_layer_albedo); the bare single-scatter estimate over-darkened rough bases (roughness 1: -2.4%).
-        let layer = if physics_reference() {
+        let layer = if reciprocal_bsdf() {
             layer_reflection(alpha0, mu, ior)
         } else {
             albedo * em[0] * t.e(alpha0, mu).0
         };
         // Specular sampling uses the unoccluded proposal. Its albedo
         // and the remaining diffuse budget use the escaping fraction.
-        let escaped = if physics_reference() && coat_w > WEIGHT_CUTOFF {
+        let escaped = if reciprocal_bsdf() && coat_w > WEIGHT_CUTOFF {
             let cr = m.clearcoat_roughness.clamp(0., 1.);
             let blocked = coat::loss(alpha0, mu, ior, cr * cr).0;
             (layer - coat_w * blocked / coat_entry.max(1e-8)).max(0.)
@@ -1882,7 +1894,7 @@ fn layer_reflection(alpha: f32, mu: f32, eta: f32) -> f32 {
 // L is the specular flux blocked on exit (see coat.rs). Apply T(wo)/<T>
 // using the same redistribution and quadrature in both directions.
 fn exit_layer(c: &Closure, kind: LobeKind, wo: [f32; 3]) -> f32 {
-    if kind == LobeKind::Coat {
+    if !reciprocal_bsdf() || kind == LobeKind::Coat {
         return 1.;
     }
     // The packed order starts with coat when present.
@@ -1956,7 +1968,7 @@ fn glass_gain(l: &Lobe, wi: [f32; 3], wo: [f32; 3]) -> [f32; 3] {
 
 fn compensated_lobe(c: &Closure, l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bool) -> ([f32; 3], f32) {
     let (mut f, mut pdf) = eval_lobe(l, wi, wo, trans);
-    if !physics_reference() { return (f, pdf); }
+    if !reciprocal_bsdf() { return (f, pdf); }
     let (di, da) = residual_energy(l, dot(l.n, wi).max(0.));
     let p = di.min(0.9);
     pdf *= 1. - p;
@@ -2020,6 +2032,37 @@ enum Label {
     StraightThrough,
     Refract,
     Mirror,
+}
+
+#[test]
+#[ignore = "NB_PHYSICS_REFERENCE=1 NB_CYCLES_BSDF=1 in a fresh process"]
+fn cycles_directional_bsdf() {
+    assert!(cycles_bsdf() && !reciprocal_bsdf() && physics_unclamped());
+    let n = [0., 0., 1.];
+    let material = |transmission, roughness, metallic| MatInfo {
+        m: Material { ior: 1.5, transmission, roughness, metallic, ..Default::default() },
+        emission: [0.; 3], transparency: 0., bump: None, has_proc: false, maps: None,
+    };
+    let make = |mi: &MatInfo, back| {
+        build_closure(mi, [1.; 3], mi.m.roughness, mi.m.metallic, [0.; 3], n, n, n, back, 0., None)
+    };
+    // Integrate the reflection hemisphere only. A white furnace alone hides
+    // the exchange between transmission and reflection on a rough interface.
+    let glass = make(&material(1., 0.94, 0.), true);
+    let mut reflection = 0.;
+    for i in 0..2048 {
+        let mu = (i as f32 + 0.5) / 2048.;
+        let wo = [(1. - mu * mu).sqrt(), 0., mu];
+        reflection += eval_closure(&glass, n, wo).0[0] * TAU / 2048.;
+    }
+    assert!((0.060..0.072).contains(&reflection), "{reflection}");
+    let smooth = make(&material(0., 0., 0.), false);
+    // At normal incidence only the diffuse substrate sees the point source.
+    assert!((eval_closure(&smooth, n, n).0[0] * PI - 0.96).abs() < 0.002);
+    let metal = make(&material(0., 0.94, 1.), false);
+    let wo = [0.8, 0., 0.6];
+    let single = eval_lobe(&metal.lobes[0], n, wo, false);
+    assert_eq!(eval_closure(&metal, n, wo), single);
 }
 
 #[test]
@@ -2157,7 +2200,7 @@ fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32; 4], guide: Option<(&LightS
         None => make_frame(l.n),
     };
     let mut u = u;
-    let (loss, _) = if physics_reference() {
+    let (loss, _) = if reciprocal_bsdf() {
         residual_energy(l, dot(l.n, wi).max(0.))
     } else { (0., 0.) };
     let prob = loss.min(0.9);
