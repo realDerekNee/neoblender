@@ -53,13 +53,48 @@ fn index(v: &Value, max: usize) -> Result<usize, String> {
         .map(|x| x as usize)
         .ok_or_else(|| format!("invalid graph index {v} (bound {max})"))
 }
-fn refs(v: &Value, count: usize, limit: usize, rows: &mut [Row]) -> Result<(), String> {
+// SSA IDs in the snapshot are not Metal register offsets. A linear scan
+// can reuse storage after the last use. Queries reread their inputs after
+// evaluation, so they have the same lifetime as BSDF parameters.
+fn registers(ops: &[Value], leaves: &[Value]) -> Result<Vec<u8>, String> {
+    let n = ops.len();
+    if n <= 64 {
+        return Ok((0..n as u8).collect());
+    }
+    let mut last: Vec<usize> = (0..n).collect();
+    last[0] = n; // Unspecified operands read slot zero.
+    for (i, op) in ops.iter().enumerate() {
+        let end = if op[0] == "occlusion" { n } else { i };
+        for arg in list(&op[2])? {
+            let id = index(arg, i)?;
+            last[id] = last[id].max(end);
+        }
+    }
+    for leaf in leaves {
+        for arg in list(&leaf[2])? {
+            last[index(arg, n)?] = n;
+        }
+    }
+    let mut available = [0; 64];
+    let mut slots = Vec::with_capacity(n);
+    for (i, end) in last.into_iter().enumerate() {
+        let slot = available
+            .iter()
+            .position(|&start| start <= i)
+            .ok_or("over 64 live registers")?;
+        available[slot] = end + 1;
+        slots.push(slot as u8);
+    }
+    Ok(slots)
+}
+
+fn refs(v: &Value, count: usize, slots: &[u8], rows: &mut [Row]) -> Result<(), String> {
     let args = list(v)?;
     if args.len() != count {
         return Err(format!("expected {count} operands, got {}", args.len()));
     }
     for (value, slot) in args.iter().zip(rows.iter_mut().flatten()) {
-        *slot = index(value, limit)? as f32;
+        *slot = slots[index(value, slots.len())?] as f32;
     }
     Ok(())
 }
@@ -170,11 +205,12 @@ impl Program {
         let ops = list(&graph["ops"])?;
         let leaves = list(&graph["leaves"])?;
         if (graph["version"] != 1 && graph["version"] != 2)
-            || !(1..=64).contains(&ops.len())
+            || !(1..=512).contains(&ops.len())
             || !(1..=8).contains(&leaves.len())
         {
             return Err("invalid node program size or version".into());
         }
+        let slots = registers(ops, leaves)?;
         let instance: [Row; 11] = serde_json::from_value(desc["node_instance"].clone()).map_err(|e| e.to_string())?;
         let mut rows = instance.to_vec();
         // An unused inverse-transpose padding component. Older snapshots
@@ -248,8 +284,8 @@ impl Program {
                 return Err("invalid node payload".into());
             }
             let mut inputs = [[0.; 4]; 3];
-            refs(&op[2], n, i, &mut inputs)?;
-            rows.push([code as f32, mode as f32, payload as f32, 0.]);
+            refs(&op[2], n, &slots[..i], &mut inputs)?;
+            rows.push([code as f32, mode as f32, payload as f32, slots[i] as f32]);
             rows.extend(inputs);
             if code == 15 {
                 let image = &op[3][0];
@@ -283,7 +319,7 @@ impl Program {
             refs(
                 &leaf[2],
                 if graph["version"] == 2 { 28 } else { 26 },
-                ops.len(),
+                &slots,
                 &mut inputs,
             )?;
             rows.extend(inputs);
@@ -346,6 +382,43 @@ mod tests {
             assert!(atlas_layout(2, [n].into_iter(), 0).is_err());
             assert!(atlas_layout(2, [12].into_iter(), n.saturating_mul(16)).is_err());
         }
+    }
+
+    #[test]
+    fn reuse_dead_temporaries_without_aliasing_late_operands() {
+        let mut ops = vec![json!(["constant", 0, [], [[0, 0, 0, 0]]])];
+        for i in 1..130 {
+            ops.push(json!(["scalar", 0, [i - 1], []]));
+        }
+        let mut leaf = vec![0; 28];
+        leaf[3] = 129;
+        let desc = json!({"node_instance":vec![[0.;4];11],"node_graph":{"version":2,
+            "ops":ops,"leaves":[[0,0,leaf]]}});
+        let p = Program::read(Path::new("."), &desc, &mut Atlas::default()).unwrap();
+        assert!(p.specialize(true).is_none());
+        let mut prev = 0.;
+        for i in 1..130 {
+            let off = 17 + (i - 1) * 4;
+            assert_eq!(p.rows[off + 1][0], prev);
+            let dst = p.rows[off][3];
+            assert!(dst > 0. && dst <= 2. && dst != prev);
+            prev = dst;
+        }
+        assert_eq!(p.rows[17 + 129 * 4 + 1][3], prev);
+        ops[68][2] = json!([68]);
+        assert!(registers(&ops, &[]).is_err());
+    }
+
+    #[test]
+    fn query_inputs_stay_live_for_the_geometry_pass() {
+        let mut ops = vec![json!(["constant", 0, [], [[0, 0, 0, 0]]]); 64];
+        ops.push(json!(["occlusion", 0, [61, 62, 63], []]));
+        let args: Vec<_> = (1..=60).collect();
+        let leaves = vec![json!([0, 0, args])];
+        assert!(registers(&ops, &leaves).is_err());
+        ops.push(json!(["constant", 0, [], [[0, 0, 0, 0]]]));
+        let slots = registers(&ops, &[]).unwrap();
+        assert!(!slots[61..=63].contains(&slots[65]));
     }
 
     #[test]
@@ -495,7 +568,12 @@ mod tests {
             d["node_graph"]["ops"][1] = bad;
             assert!(load(&d).is_err());
         }
-        d["node_graph"]["ops"] = json!(vec![json!(["constant", 0, [], [[0, 0, 0, 0]]]); 65]);
-        assert!(load(&d).is_err());
+        // The program cap is independent of register pressure. These
+        // literals have disjoint lifetimes, apart from the pinned zero.
+        let literal = json!(["constant", 0, [], [[0, 0, 0, 0]]]);
+        for n in [64, 65, 512, 513] {
+            d["node_graph"]["ops"] = json!(vec![literal.clone(); n]);
+            assert_eq!(load(&d).is_ok(), n <= 512, "program length {n}");
+        }
     }
 }

@@ -76,6 +76,24 @@ its type agrees with the output. Shader bypass and ambiguous conversions
 remain explicit fallbacks. With compressed geometry the JSON snapshot now
 omits indentation. Numeric precision, paths and fields are unchanged.
 
+### Long graphs and corner channels
+
+Surface programs keep their v2 instruction IDs in the snapshot. Programs
+longer than 64 operations need the new reader and interpreter together.
+The exporter checks up to 512 operations against 64 live float4 registers.
+The reader validates references and assigns a destination register in the
+fourth component of each instruction header. A temporary is reusable after
+its last consumer. Slot zero, BSDF parameters and all operands read by the
+deferred AO or Bevel query remain live to the end. Small programs retain
+identity numbering, including every specialized program.
+
+Pointiness can share a named corner attribute when no output reads its
+alpha channel. The exporter places Pointiness in W and records
+`pointiness_in_alpha` on the graph. Color, vector and factor sockets keep
+the original XYZ. Two distinct named attributes, an alpha conflict and a
+second UV map still require a fallback. The mesh estimate still welds
+exactly coincident vertices.
+
 ### Compiled sockets and paired validation
 
 With `NB_COMPILE_NODES=1`, fixed-socket graphs allocate one register
@@ -118,7 +136,7 @@ do not consume these programs.
 
 * The exporter follows shader and value sockets through nested groups using
   the instance stack. A graph may have eight shader group levels, eight
-  shader leaves and 64 values. Arithmetic folding and common subexpression
+  shader leaves and 64 simultaneously live values. Arithmetic folding and common subexpression
   elimination happen before the constant Principled check. A
   `compiled-fixed` audit entry contains ordinary scalar material fields.
   A changing parameter is reevaluated when Blender evaluates the next frame.
@@ -390,7 +408,7 @@ socket combination, operator, projection, Blender release or mesh.
 
 ## Limits and costs
 
-* 64 registers, eight shader leaves, eight scattering lobes, one active
+* 512 operations, 64 live registers, eight shader leaves, eight scattering lobes, one active
   UV layer and one named point or corner attribute per material. Up to
   4096² pixels per image and less than 1 GiB of RGBA32F images per scene.
   UDIM, image sequences, simultaneous UV layers, non-RGB ramps,

@@ -16,6 +16,32 @@ class TestNodeGraph(unittest.TestCase):
         self.out = Path(tmp.name)
         self.graph = Compiler(self.out, {})
 
+    def test_pointiness_can_share_rgb_without_aliasing_attribute_factor(self):
+        geo = SimpleNamespace(mute=False, type="NEW_GEOMETRY")
+        attr = SimpleNamespace(
+            mute=False, type="ATTRIBUTE", attribute_type="GEOMETRY", attribute_name="dirt"
+        )
+        for order in (False, True):
+            c = Compiler(self.out, {})
+            sockets = [SimpleNamespace(node=geo, name="Pointiness"), SimpleNamespace(node=attr, name="Fac")]
+            indices = {o.name: c.output(o, 0) for o in (sockets[::-1] if order else sockets)}
+            self.assertTrue(c.lower_pointiness())
+            self.assertEqual(c.attribute, "dirt")
+            self.assertEqual(c.ops[indices["Pointiness"]][:2], ["attribute", 3])
+            self.assertEqual(c.ops[indices["Fac"]][:2], ["attribute", 2])
+
+    def test_pointiness_keeps_its_own_stream_or_rejects_an_occupied_alpha(self):
+        self.graph.emit("pointiness")
+        self.assertFalse(self.graph.lower_pointiness())
+        self.assertEqual(self.graph.attribute, "__POINTINESS__")
+        self.assertEqual(self.graph.ops[-1][:2], ["attribute", 2])
+        c = Compiler(self.out, {})
+        c.attribute = "Col"
+        c.emit("attribute", mode=3)
+        c.emit("pointiness")
+        with self.assertRaisesRegex(Unsupported, "no spare attribute channel"):
+            c.lower_pointiness()
+
     def test_muted_mix_uses_the_internal_link_for_the_requested_output(self):
         node = SimpleNamespace(mute=True)
         result = SimpleNamespace(node=node, type="RGBA")
@@ -106,13 +132,23 @@ class TestNodeGraph(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "curve offsets"):
             strand_offsets(hair, read)
 
-    def test_hard_register_limit(self):
+    def test_operation_limit_is_separate_from_the_live_register_limit(self):
+        for i in range(2, 512):
+            self.graph.literal(i)
+        self.assertEqual(self.graph.literal(42), 42)
+        self.graph.check_pressure()
+        with self.assertRaisesRegex(Unsupported, "512 node operations"):
+            self.graph.literal(512)
+
+    def test_leaf_and_query_inputs_stay_live_until_after_the_last_op(self):
         for i in range(2, 64):
             self.graph.literal(i)
-        self.assertEqual(len(self.graph.ops), 64)
-        self.assertEqual(self.graph.literal(42), 42)
-        with self.assertRaises(Unsupported):
-            self.graph.literal(64)
+        self.graph.emit("occlusion", [61, 62, 63])
+        self.graph.leaves = [[0, 0, list(range(i, i + 20))] for i in (1, 21, 41)]
+        with self.assertRaisesRegex(Unsupported, "64 live registers"):
+            self.graph.check_pressure()
+        self.graph.leaves.pop()
+        self.graph.check_pressure()
 
     @patch.dict("os.environ", NB_PACK_IMAGES="0")
     def test_byte_image_shared_across_programs(self):

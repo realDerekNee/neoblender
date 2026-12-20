@@ -179,7 +179,7 @@ class Compiler:
         key = (op, mode, tuple(args), tuple(map(tuple, rows)))
         if key in self.emitted:
             return self.emitted[key]
-        require(len(self.ops) < 64, "over 64 registers")
+        require(len(self.ops) < 512, "over 512 node operations")
         self.emitted[key] = len(self.ops)
         self.ops.append([op, mode, list(args), list(rows)])
         return len(self.ops) - 1
@@ -409,10 +409,10 @@ class Compiler:
                 self.attribute = "__ISLAND__"
                 return self.emit("attribute", mode=5)
             if out.name == "Pointiness":
-                require(self.attribute in (None, "__POINTINESS__"), "multiple attributes")
-                self.attribute = "__POINTINESS__"
+                # Keep it distinct from a named Fac until all uses of the
+                # attribute alpha channel are known, including nested groups.
                 self.issues.append("pointiness welds exactly coincident vertices")
-                return self.emit("attribute", mode=2)
+                return self.emit("pointiness")
             return self.coord(out.name.replace(" ", ""), shift)
         if t == "OBJECT_INFO":
             if out.name == "Random":
@@ -760,6 +760,44 @@ class Compiler:
             clearcoat_roughness=a[9][0],
         )
 
+    def check_pressure(self):
+        """Mirror the reader's live register limit before exporting a long program."""
+        count = len(self.ops)
+        if count <= 64:
+            return
+        last = list(range(count))
+        # Unspecified operands read the zero register. Query operands are
+        # consumed again after node_eval, just like the closure parameters.
+        last[0] = count
+        for i, (op, _, args, _) in enumerate(self.ops):
+            for reg in args:
+                last[reg] = max(last[reg], count if op == "occlusion" else i)
+        for _, _, args in self.leaves:
+            for reg in args:
+                last[reg] = count
+        changes = [0] * (count + 2)
+        for i, end in enumerate(last):
+            changes[i] += 1
+            changes[end + 1] -= 1
+        require(max(np.cumsum(changes)) <= 64, "over 64 live registers")
+
+    def lower_pointiness(self):
+        """Use a spare corner channel only when it has no other reader."""
+        probe = next((op for op in self.ops if op[0] == "pointiness"), None)
+        if probe is None:
+            return False
+        packed = self.attribute is not None
+        if packed:
+            require(
+                self.attribute not in ("__ISLAND__", "__POINTINESS__")
+                and not any(op[0] == "attribute" and op[1] == 3 for op in self.ops),
+                "no spare attribute channel for pointiness",
+            )
+        else:
+            self.attribute = "__POINTINESS__"
+        probe[:2] = ["attribute", 3 if packed else 2]
+        return packed
+
     def compile(self, n, mat):
         output = next(
             (
@@ -833,6 +871,8 @@ class Compiler:
                     [*heights, normal, self.one, scale],
                     2 if disp.space == "OBJECT" else 0,
                 )
+        self.check_pressure()
+        packed_pointiness = self.lower_pointiness()
         # Cycles generates ORCO on the undisplaced surface. Evaluating it
         # from the displaced hit position makes textures slide on animation.
         original_coordinates = bool(disp and mat.displacement_method != "BUMP" and "Generated" in self.needs)
@@ -859,6 +899,8 @@ class Compiler:
             needs=sorted(self.needs),
             limits=list(self.issues),
         )
+        if packed_pointiness:
+            self.meta["node_graph"]["pointiness_in_alpha"] = True
         if not getattr(getattr(mat, "cycles", None), "use_bump_map_correction", True):
             self.meta["node_graph"]["bump_map_correction"] = False
         return self.meta
@@ -1071,6 +1113,9 @@ def bind_instance(materials, key, o, mat, matrix, local, mesh, selected, corners
         else:
             values = np.zeros((*selected.shape, 4), np.float32)
             materials.audit[key]["approximations"].append("missing or unsupported attribute " + attr)
+    if graph.get("pointiness_in_alpha"):
+        q = pointiness(local, data(mesh.vertices, "normal", 3), data(mesh.edges, "vertices", 2, np.int32))
+        values[:, :, 3] = q[corners[selected]]
     if attr or tangent or original:
         desc["node_attr"] = materials.attr_count
         materials.attr_count += 1
