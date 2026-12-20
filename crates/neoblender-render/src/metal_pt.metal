@@ -81,7 +81,7 @@ constant bool FC_INLINE_RAYS [[function_constant(12)]];
 struct Transport {
     uint diffuse, glossy, transmission, transparent;
     float direct, indirect, inv_blur;
-    uint caustics, volume, directional, flat_lights, pad1;
+    uint caustics, volume, directional, flat_lights, packet_shift;
 };
 struct Params {
     uint width, height, sample_start, sample_count;
@@ -1887,7 +1887,7 @@ inline float light_sel_pdf(thread const Ctx &c, float3 p, uint target) {
     uint n = FC_RECT_ENTRIES != 0u ? FC_RECT_ENTRIES : c.P->n_sel;
     if (n == 0u) return 0.0f;
     // Flat light distribution uses the same CDF and masses on both MIS paths.
-    if (!FC_GRID && c.P->transport.flat_lights) {
+    if (!NB_REF && !FC_GRID && c.P->transport.flat_lights) {
         return c.sel_pdf[target];
     }
     if (n > MAX_LOCAL_LIGHTS) {
@@ -1913,7 +1913,7 @@ inline bool select_light(thread const Ctx &c, float3 p, float u, thread uint &ou
     uint n = FC_RECT_ENTRIES != 0u ? FC_RECT_ENTRIES : c.P->n_sel;
     if (n == 0u) return false;
     // Flat light distribution uses the same CDF and masses on both MIS paths.
-    if (!FC_GRID && c.P->transport.flat_lights) {
+    if (!NB_REF && !FC_GRID && c.P->transport.flat_lights) {
         out_idx = find_cdf(c.sel_cdf, n, u);
         out_psel = c.sel_pdf[out_idx];
         return out_psel > 0.f;
@@ -4282,7 +4282,7 @@ kernel void wf_init(device uint *ctrl [[buffer(0)]], uint tid [[thread_position_
 // are disjoint and cover the list once. No film or random index changes.
 inline uint wf_active_lane(constant Params &P, uint lane, uint live) {
 #if NB_GLASS_WALK
-    uint shift = P.transport.pad0;
+    uint shift = P.transport.packet_shift;
     if (shift == 6u || shift == 8u) {
         uint packet = lane >> shift;
         uint n = live >> shift;

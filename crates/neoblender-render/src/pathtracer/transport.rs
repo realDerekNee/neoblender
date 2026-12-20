@@ -16,7 +16,8 @@ pub(crate) struct Transport {
     pub volume: u32,
     pub directional: u32,
     pub flat_lights: u32,
-    pub padding: u32,
+    /// log2(lanes per glass packet), zero for ordinary launches.
+    pub packet_shift: u32,
 }
 
 impl Transport {
@@ -52,7 +53,7 @@ impl Transport {
             caustics: u32::from(c.caustics_reflective) | (u32::from(c.caustics_refractive) << 1),
             directional: u32::from(!reference && source.is_some()),
             flat_lights: u32::from(!reference && !c.use_light_tree),
-            padding: 0,
+            packet_shift: 0,
         }
     }
 
@@ -105,6 +106,30 @@ mod tests {
                     let product = Transport::new(source, false, unclamped);
                     let expected = if source.is_some() { (1, mask) } else { (0, 3) };
                     assert_eq!((product.directional, product.caustics), expected);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn r8_packet_layout_keeps_scene_light_selection_independent() {
+        use std::mem::{offset_of, size_of};
+        assert_eq!(size_of::<Transport>(), 48);
+        assert_eq!(offset_of!(Transport, flat_lights), 40);
+        assert_eq!(offset_of!(Transport, packet_shift), 44);
+        let shader = include_str!("../metal_pt.metal");
+        assert!(shader.contains("directional, flat_lights, packet_shift;"));
+        assert!(shader.contains("shift = P.transport.packet_shift;"));
+        let selector = "!NB_REF && !FC_GRID && c.P->transport.flat_lights";
+        assert_eq!(shader.matches(selector).count(), 2); // draw and MIS evaluation
+        for use_light_tree in [true, false] {
+            let c = CyclesSettings { use_light_tree, ..Default::default() };
+            for strict in [true, false] {
+                let input = Transport::new(Some(c), strict, false);
+                assert_eq!(input.packet_shift, 0);
+                for packet_shift in [0, 6, 8] {
+                    let p = Transport { packet_shift, ..input };
+                    assert_eq!(p.flat_lights, u32::from(!strict && !use_light_tree));
                 }
             }
         }

@@ -4015,7 +4015,7 @@ fn render_attempt(
             let total_rows = lanes.div_ceil(w as usize);
             params.pad_g[0] = if packed { live as u32 } else { 0 };
             let coherent = packed && packets != 0;
-            params.transport.padding[0] = if coherent { packets } else { 0 };
+            params.transport.packet_shift = if coherent { packets } else { 0 };
             // Freeze the depth across a pass, even if the previous
             // strip made the serial scheduler change its row budget.
             if next_row == 0 {
