@@ -238,3 +238,28 @@ class PairedTimers(unittest.TestCase):
                     check_hosts(dict(row, hosts=[main, dict(uv, **change)]), "neo", barrier)
             with self.assertRaises(ValueError):
                 check_hosts(dict(row, material_workers=False), "neo", barrier)
+
+    def test_shared_source_and_auxiliary_mesh_cannot_move_before_their_clocks(self):
+        from compare_new import check_hosts
+        for barrier in (False, True):
+            row = self.metadata(barrier)
+            main, = row["hosts"]
+            first = main["start"] + 200000
+            uv = dict(main, pid=9, opening=first, opened=first+10, staged=False, material_count=3)
+            part = dict(uv, pid=10, material_count=0, mesh_count=9)
+            expansion = dict(begin_ms=.01, inflate_ms=.05, ready_ms=.08)
+            row.update(engine="neo", name="monster", hosts=[main, uv, part],
+                       split_collection="BAT", material_workers=True, chart_workers=1,
+                       overlap_geometry=True, direct=True, pipeline_pack=True, still_only=True,
+                       stream_charts=True, first_stages=dict(bundle_hit=1), shared_input=expansion,
+                       launch_to_png_ms=10. if barrier else 13., refinement=dict(file_to_full_ms=22.))
+            self.assertEqual(check_hosts(row, "neo", barrier), 10 if barrier else 13)
+            for change in (dict(begin_ms=-.01), dict(ready_ms=.11), dict(inflate_ms=.1)):
+                with self.assertRaises(ValueError):
+                    check_hosts(dict(row, shared_input=dict(expansion, **change)), "neo", barrier)
+            for change in (dict(staged=True), dict(pid=9), dict(mesh_count=0),
+                           dict(material_count=3), dict(opening=main["start"]-1)):
+                with self.assertRaises(ValueError):
+                    check_hosts(dict(row, hosts=[main, uv, dict(part, **change)]), "neo", barrier)
+            with self.assertRaises(ValueError):
+                check_hosts(dict(row, overlap_geometry=False), "neo", barrier)
