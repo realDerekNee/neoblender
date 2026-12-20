@@ -921,6 +921,9 @@ impl Drop for AnimAcc {
 
 struct AdaptiveGpu {
     neighbor: bool,
+    flat_end: u32,
+    glass_floor: u32,
+    interior: bool,
     early_span: bool,
     stable_glass: bool,
     bright_glass: bool,
@@ -942,6 +945,9 @@ impl AdaptiveGpu {
         };
         Ok(Self {
             neighbor: false,
+            flat_end: 0,
+            glass_floor: 0,
+            interior: false,
             early_span: false,
             stable_glass: false,
             bright_glass: false,
@@ -965,13 +971,32 @@ impl AdaptiveGpu {
         normals: &Buffer,
         attempt: &Attempt,
     ) -> Result<(Retained<ProtocolObject<dyn MTLCommandBuffer>>, usize), String> {
+        let cb = g.queue.commandBuffer().ok_or("adaptive command buffer")?;
+        self.encode_check(&cb, p, c, a, normals)?;
+        cb.commit();
+        attempt.wait(&cb, "adaptive", (p.sample_start + p.sample_count) as usize)?;
+        let n = self.active_count(p)?;
+        Ok((cb, n))
+    }
+
+    fn encode_check(
+        &self,
+        cb: &ProtocolObject<dyn MTLCommandBuffer>,
+        p: &Params,
+        c: &Buffer,
+        a: &Buffer,
+        normals: &Buffer,
+    ) -> Result<(), String> {
         let npx = p.width as usize * p.height as usize;
         unsafe {
             let flags = u32::from(self.early_span)
                 | (u32::from(self.stable_glass) << 2)
                 | (u32::from(self.bright_glass) << 3)
                 | (u32::from(self.error_aware) << 4)
-                | (u32::from(self.neighbor && p.sample_start + p.sample_count == 1) << 5);
+                | (u32::from(self.neighbor && p.sample_start + p.sample_count == 1) << 5)
+                | (u32::from(self.glass_floor > 8 && p.sample_start + p.sample_count < self.glass_floor) << 6)
+                | (u32::from(self.interior && p.sample_start + p.sample_count == 48) << 7)
+                | (self.flat_end << 8);
             // Shared storage. The previous adaptive command has completed.
             // Bright glass pixels can retire at the first decision. Keep
             // their projected extent when protecting reflected pixels at
@@ -984,7 +1009,6 @@ impl AdaptiveGpu {
             };
             counts.write([0, left, right, flags]);
         }
-        let cb = g.queue.commandBuffer().ok_or("adaptive command buffer")?;
         let enc = cb.computeCommandEncoder().ok_or("adaptive encoder")?;
         let bind = |enc: &ProtocolObject<dyn MTLComputeCommandEncoder>| unsafe {
             enc.setBytes_length_atIndex(
@@ -1045,8 +1069,12 @@ impl AdaptiveGpu {
             },
         );
         enc.endEncoding();
-        cb.commit();
-        attempt.wait(&cb, "adaptive", (p.sample_start + p.sample_count) as usize)?;
+        Ok(())
+    }
+
+    // The caller must have waited for the command containing both encoders.
+    fn active_count(&self, p: &Params) -> Result<usize, String> {
+        let npx = p.width as usize * p.height as usize;
         let n = unsafe { (self.count.contents().as_ptr() as *const u32).read() };
         if neoblender_ir::envvar::var_os("DEBUG").is_some() {
             eprintln!(
@@ -1058,7 +1086,7 @@ impl AdaptiveGpu {
         if n as usize > npx {
             return Err("invalid adaptive pixel count".into());
         }
-        Ok((cb, n as usize))
+        Ok(n as usize)
     }
 }
 
@@ -1093,6 +1121,7 @@ struct WfCommonPsos {
 const MAX_RECT_ENTRIES: u32 = 8;
 #[derive(Clone, Copy, Default)]
 struct ShadeSpec {
+    inline_rays: bool,
     fixed_lobes: bool,
     rect_entries: u32,
     projected: bool,
@@ -1107,6 +1136,7 @@ impl ShadeSpec {
             && lights.len() <= entries as usize
             && lights.iter().all(|l| l.kind == 0);
         Self {
+            inline_rays: false,
             fixed_lobes,
             rect_entries: if eligible { entries } else { 0 },
             projected: eligible && rect == 2,
@@ -1122,7 +1152,8 @@ impl ShadeSpec {
         } else {
             self.rect_entries
         };
-        (self.fixed_lobes as usize) | ((layout as usize) << 1)
+        let key = (self.fixed_lobes as usize) | ((layout as usize) << 1);
+        key + usize::from(self.inline_rays) * (2 + 4 * MAX_RECT_ENTRIES as usize + 2 * FIXED_LIGHTS)
     }
 }
 
@@ -1609,6 +1640,13 @@ impl Gpu {
             );
             fc.setConstantValue_type_atIndex(NonNull::from(&mask).cast(), MTLDataType::UInt, 14);
             fc.setConstantValue_type_atIndex(NonNull::from(&shade.animation_lights).cast(), MTLDataType::UInt, 16);
+            if inline_opaque() != 0 {
+                fc.setConstantValue_type_atIndex(
+                    NonNull::new(&shade.inline_rays as *const bool as *mut c_void).unwrap(),
+                    MTLDataType::Bool,
+                    17,
+                );
+            }
         }
         let func = self
             .lib
@@ -1911,7 +1949,7 @@ fn init() -> Result<Gpu, String> {
             opts.setMathMode(MTLMathMode::Fast);
         }
         let mut src = format!(
-            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n#define NB_MATERIALS {}\n#define NB_CURVES {}\n{SRC}",
+            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n#define NB_MATERIALS {}\n#define NB_CURVES {}\n#define NB_INLINE_OPAQUE {}\n{SRC}",
             u8::from(crate::pathtracer::physics_reference()),
             u8::from(crate::pathtracer::physics_unclamped()),
             u8::from(crate::pathtracer::reciprocal_bsdf()),
@@ -1920,6 +1958,7 @@ fn init() -> Result<Gpu, String> {
             u8::from(fixed_reference_enabled()),
             u8::from(material_specialization()),
             u8::from(curve_specialization()),
+            inline_opaque(),
         );
         if let Some(profile) = crate::pathtracer::source() {
             src.insert_str(0, &profile.definitions());
@@ -2017,7 +2056,7 @@ fn init() -> Result<Gpu, String> {
         history_update_pso: OnceLock::new(),
         render_refine_psos: std::array::from_fn(|_| OnceLock::new()),
         guide_random,
-        wf_spec: (0..WF_VARIANTS).map(|_| OnceLock::new()).collect(),
+        wf_spec: (0..(WF_VARIANTS * if inline_opaque()==0 { 1 } else { 2 })).map(|_| OnceLock::new()).collect(),
         tab,
         sobol,
         ftab,
@@ -2547,6 +2586,43 @@ fn material_specialization() -> bool {
     })
 }
 
+// Process-wide shader variant. Bit 0 traces the closest hit in shade,
+// bit 1 traces the one visibility ray there. Still choose the generic
+// PSO for any pass with different traversal or queue semantics.
+fn inline_opaque() -> u8 {
+    static MODE: OnceLock<u8> = OnceLock::new();
+    *MODE.get_or_init(|| {
+        if material_specialization() {
+            match neoblender_ir::envvar::var("CORE_INLINE_OPAQUE").as_deref() {
+                Ok("1") => 1,
+                Ok("2") => 2,
+                Ok("3") => 3,
+                _ => 0,
+            }
+        } else {
+            0
+        }
+    })
+}
+
+#[test]
+fn inline_opaque_cache_disjoint() {
+    let stride = 2 + 4 * MAX_RECT_ENTRIES as usize + 2 * FIXED_LIGHTS;
+    let mut slots = std::collections::BTreeSet::new();
+    for inline_rays in [false, true] {
+        for fixed_lobes in [false, true] {
+            for k in 0..=2 * MAX_RECT_ENTRIES {
+                let projected = k > MAX_RECT_ENTRIES;
+                let rect_entries = if projected { k - MAX_RECT_ENTRIES } else { k };
+                let spec = ShadeSpec { inline_rays, fixed_lobes, rect_entries, projected, animation_lights: 0 };
+                assert_eq!(spec.cache_group() / stride, usize::from(inline_rays));
+                assert!(slots.insert(spec.cache_group()));
+            }
+        }
+    }
+    assert_eq!(slots.len(), 2 * (stride - 2 * FIXED_LIGHTS));
+}
+
 fn curve_specialization() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
@@ -2562,7 +2638,12 @@ fn curve_specialization() -> bool {
 // record offset, zero for all other producers (including animation).
 const CURVE_LEN: usize = crate::microfacet::RES;
 
+#[cfg(test)]
 fn coated_records(mats: &[MatG]) -> Option<Vec<MatG>> {
+    direction_records(mats, false)
+}
+
+fn direction_records(mats: &[MatG], conductors: bool) -> Option<Vec<MatG>> {
     if mats.is_empty() || mats.len() > 256 {
         return None;
     }
@@ -2570,6 +2651,37 @@ fn coated_records(mats: &[MatG]) -> Option<Vec<MatG>> {
     for (i, m) in mats.iter().enumerate() {
         let [metal, ior, trans, coat] = m.p1;
         let (r, cr) = (m.base[3], m.p2[0]);
+        // Collapse the two invariant axes of the trilinear reciprocal
+        // conductor gain. Leave mapped, mixed, and layered metals alone.
+        if conductors
+            && m.flags == 0
+            && m.proc_ == 0
+            && metal == 1.
+            && trans == 0.
+            && coat == 0.
+            && (0.01..=1.).contains(&r)
+            && m.base[..3].iter().all(|x| (0.0..=1.).contains(x))
+        {
+            let data = out.get_or_insert_with(|| mats.to_vec());
+            data[i].pa = (data.len()-i) as f32;
+            data[i].flags = 1 << 31;
+            let sample = |k: usize| {
+                let x = (k.min(CURVE_LEN - 1) as f32) / (CURVE_LEN - 1) as f32;
+                let [a, b, c] = crate::pathtracer::conductor::gain(r * r, x * x, [m.base[0], m.base[1], m.base[2]]);
+                [a, b, c, 0.]
+            };
+            let mut left = sample(0);
+            for t in 1..=CURVE_LEN {
+                let right = sample(t);
+                data.push(MatG {
+                    base: left,
+                    p1: right,
+                    ..*m
+                });
+                left = right;
+            }
+            continue;
+        }
         if m.flags != 0
             || m.proc_ != 0
             || metal != 0.
@@ -2655,9 +2767,54 @@ fn cached_coat_intervals_match_direct_lookup_including_both_endpoints() {
     }
 }
 
+#[test]
+fn cached_conductor_uses_the_same_knots_and_direction_on_both_legs() {
+    let mut m = MatG {
+        base: [0.616, 0.582, 0.544, 0.26],
+        p1: [1., 1.5, 0., 0.],
+        p2: [0.; 4],
+        emis: [0.; 4],
+        color2: [0.; 4],
+        proc_: 0,
+        pscale: 0.,
+        pa: 0.,
+        flags: 0,
+    };
+    assert!(direction_records(&[m], false).is_none());
+    for r in [0.011, 0.26, 0.71, 1.] {
+        m.base[3] = r;
+        let src = [
+            m,
+            MatG { proc_: 1, ..m },
+            MatG {
+                p1: [1., 1.5, 0., 1.],
+                ..m
+            },
+            MatG { flags: 2, ..m },
+            m,
+        ];
+        let data = direction_records(&src, true).unwrap();
+        assert_eq!(data.len(), src.len() + 2 * CURVE_LEN);
+        assert_eq!((data[1].flags, data[2].flags, data[3].flags), (0, 0, 2));
+        for i in [0, 4] {
+            let offset = data[i].pa as usize;
+            for t in 0..=1024 {
+                let mu = t as f32 / 1024.;
+                let x = mu.sqrt() * (CURVE_LEN - 1) as f32;
+                let d = &data[i + offset + x as usize];
+                let direct = crate::pathtracer::conductor::gain(r * r, mu, [m.base[0], m.base[1], m.base[2]]);
+                for (j, expected) in direct.into_iter().enumerate() {
+                    let got = d.base[j] + x.fract() * (d.p1[j] - d.base[j]);
+                    assert!((expected - got).abs() < 3e-6, "{r} {mu} {expected} {got}");
+                }
+            }
+        }
+    }
+}
+
 fn still_materials(g: &Gpu, mats: &[MatG]) -> Result<Buffer, String> {
     let extended = if curve_specialization() {
-        coated_records(mats)
+        direction_records(mats, material_specialization())
     } else {
         None
     };
@@ -4236,6 +4393,17 @@ fn render_attempt(
     };
     let first = early.map(|(n, _)| n);
     let neighbor = neighbor && first == Some(4);
+    let flat_end = if neighbor {
+        match neoblender_ir::envvar::var("CORE_PLANE_STOP").as_deref() {
+            Ok("4") => 4,
+            Ok("8") => 8,
+            _ => 0,
+        }
+    } else {
+        0
+    };
+    let opaque_batch =
+        flat_end != 0 && attempt.recovering() && neoblender_ir::envvar::var("CORE_OPAQUE_BATCH").as_deref() == Ok("1");
     let adaptive = adaptive.or_else(|| early.map(|(_, a)| a)).or_else(|| {
         if !caustic {
             prefix?;
@@ -4392,6 +4560,24 @@ fn render_attempt(
         // SAFETY: exclusive pool lease, tail allocated and checked above.
         unsafe { std::ptr::write_bytes(controls.contents().as_ptr().cast::<u8>().add(offset), 0, 16) };
     }
+    // An independent four-sample check can otherwise retire rare paths
+    // behind the bottle and on its receiver. Use the primary glass span
+    // only for the first check. Never change a requested minimum of eight.
+    let glass_floor = crate::metal_still::glass_floor(
+        first,
+        has_transmission,
+        neoblender_ir::envvar::var("CORE_GLASS_MIN").ok().as_deref(),
+    );
+    if glass_floor != 0 {
+        params.guide_mode |= 0x8000; // class without the short-pilot bit
+        if dbg {
+            eprintln!("nb: glass span protected through 8 samples");
+            if glass_floor > 8 {
+                eprintln!("nb: primary glass protected through {} samples", glass_floor.min(spp));
+            }
+        }
+    }
+    // Counters use the dedicated word, never set the caustic bit on ordinary films.
     let hdr_guide = core && use_wf && has_transmission && crate::pathtracer::integrated_hdr_requested();
     if hdr_guide {
         params.replay_stride_minus_one |= 1; // HDR guide bit on the wavefront still path only.
@@ -4421,6 +4607,16 @@ fn render_attempt(
     let mut adaptive_gpu = adaptive.map(|_| AdaptiveGpu::new(g, npx, compact)).transpose()?;
     if let Some(mask) = adaptive_gpu.as_mut() {
         mask.neighbor = neighbor;
+        mask.flat_end = flat_end;
+        if dbg && flat_end > 0 {
+            eprintln!("nb: plane samples={flat_end} sparse_batch={opaque_batch}");
+        }
+        mask.glass_floor = glass_floor;
+        mask.interior =
+            glass_floor == 48 && hdr_guide && neoblender_ir::envvar::var("CORE_GLASS_INTERIOR").as_deref() == Ok("1");
+        if dbg && mask.interior {
+            eprintln!("nb: fixed 48 for sparse glass interiors");
+        }
         if dbg && neighbor {
             eprintln!("nb: neighbor allocation before split checks");
         }
@@ -4482,6 +4678,12 @@ fn render_attempt(
     };
     progress.backed_off |= attempt.recovering();
     let mut passes = Passes::new(attempt, dbg || profile_passes, reference, progress.backed_off);
+    if flat_end > 0 && attempt.recovering() && neoblender_ir::envvar::var("CORE_PACE_BUSY").as_deref() == Ok("1") {
+        passes.count_serial_gpu_time();
+        if dbg {
+            eprintln!("nb: serial active time, 5 ms burst, 10 ms wall guard");
+        }
+    }
     if details.is_some() {
         passes.isolate();
     }
@@ -4712,7 +4914,7 @@ fn render_attempt(
                 crate::pathtracer::filter_glossy()
             );
         }
-        let shade = ShadeSpec::for_still(
+        let mut shade = ShadeSpec::for_still(
             // Caustic proposal and delta helpers address packed slot zero.
             core && !ctx.delta_glass
                 && !train
@@ -4730,6 +4932,22 @@ fn render_attempt(
             &lights,
             params.n_sel,
         );
+        let inline = if flat_end != 0
+            && !sort
+            && !raster
+            && !source_query
+            && !profile_passes
+            && diagnostic.is_none()
+            && sort_opaque_paths(has_transmission, has_transparent, has_volume, di == 0)
+        {
+            inline_opaque()
+        } else {
+            0
+        };
+        shade.inline_rays = inline != 0;
+        if dbg && shade.inline_rays {
+            eprintln!("nb: in-shade opaque mode={inline}");
+        }
         if shade.rect_entries != 0 && neoblender_ir::envvar::var_os("DEBUG").is_some() {
             eprintln!(
                 "nb: fixed local entries {} projected {}",
@@ -4907,14 +5125,39 @@ fn render_attempt(
         } else {
             0
         };
+        // A short, already-serial opaque pass can run the error check
+        // behind its final resolve. Do not raise its path or time limits.
+        let join = serial_tiles
+            && flat_end > 0
+            && !has_transmission
+            && !profile_passes
+            && diagnostic.is_none()
+            && neoblender_ir::envvar::var("CORE_JOIN_CHECK").as_deref() == Ok("1");
+        let mut joined = 0;
+        let guarded_glass = serial_tiles && glass_floor >= 48;
+        let path_cap = if guarded_glass {
+            crate::metal_still::glass_tile_cap(path_cap, s0)
+        } else {
+            path_cap
+        };
+        let stop_ms = if guarded_glass {
+            crate::metal_still::GLASS_STOP_MS
+        } else {
+            crate::metal_still::TRACE_STOP_MS
+        };
+        let mut glass_refill = (0usize, 0usize, 0f64);
         let mut budget = path_cap;
         let mut tile_policy = crate::metal_still::TileBudget::new(
             path_cap,
-            core && serial_tiles && neoblender_ir::envvar::var("CORE_TILE_ADAPT").as_deref() == Ok("1"),
+            !guarded_glass
+                && core
+                && serial_tiles
+                && neoblender_ir::envvar::var("CORE_TILE_ADAPT").as_deref() == Ok("1"),
         );
         let mut floor = budget;
         let mut increases = 0_u32;
         let mut next_row = 0;
+        let mut pass_cap = 0;
         let mut tile_count = 0usize;
         let mut max_paths = 0usize;
         let mut max_ms = 0f64;
@@ -4927,6 +5170,11 @@ fn render_attempt(
             let lanes = if packed { live } else { npx };
             let total_rows = lanes.div_ceil(w as usize);
             params.pad_g[0] = if packed { live as u32 } else { 0 };
+            // Freeze the depth across a pass, even if the previous
+            // strip made the serial scheduler change its row budget.
+            if next_row == 0 {
+                pass_cap = budget.min(need_paths);
+            }
             let samples = if packed {
                 let packed_samples = attempt.packed_batch(need_paths, live, spp, film_batch);
                 if has_volume {
@@ -4943,6 +5191,8 @@ fn render_attempt(
                         4
                     };
                     packed_samples.min(film_batch * groups)
+                } else if opaque_batch {
+                    crate::metal_still::opaque_batch(packed_samples, live, pass_cap, film_batch, spp)
                 } else {
                     packed_samples
                 }
@@ -4966,7 +5216,14 @@ fn render_attempt(
             // Each command owns a disjoint strip of the current queue.
             // Convergence and checkpoints can only observe a complete pass.
             let depth = params.sample_count as usize;
-            let rows = crate::metal_still::trace_rows(w as usize, total_rows - next_row, depth, budget)?;
+            if guarded_glass {
+                budget = crate::metal_still::glass_tile_cap(budget, s0);
+            }
+            let rows = if join && packed {
+                crate::metal_still::compact_rows(w as usize, lanes - next_row * w as usize, depth, budget)?
+            } else {
+                crate::metal_still::trace_rows(w as usize, total_rows - next_row, depth, budget)?
+            };
             params.replay_offset = next_row as u32;
             let first_row = next_row;
             next_row += rows;
@@ -5167,24 +5424,26 @@ fn render_attempt(
                 split_pass!(0usize, step);
 
                 // wf_intersect (fast hardware pass) + optional wf_intersect_exact (contact/exact continuation)
-                enc.setComputePipelineState(&wfs.intersect);
-                unsafe {
-                    enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
-                    enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 1);
-                    enc.setBytes_length_atIndex(params_ptr, params_len, 2);
-                    enc.setBuffer_offset_atIndex(Some(&b_p2t), 0, 3);
-                    enc.setBuffer_offset_atIndex(Some(&wf.rays), 0, 4);
-                    enc.setBuffer_offset_atIndex(Some(&wf.hits), 0, 5);
-                    enc.setBuffer_offset_atIndex(Some(q_in), 0, 6);
-                    enc.setBuffer_offset_atIndex(Some(&ctrl), 0, 7);
-                    enc.setBuffer_offset_atIndex(Some(&b_tris), 0, 8);
-                    enc.setBuffer_offset_atIndex(Some(&b_mats), 0, 9);
-                    enc.setBuffer_offset_atIndex(Some(&b_triv), 0, 10);
-                    enc.setBuffer_offset_atIndex(Some(&wf.q_exact), 0, 11);
-                    enc.setBuffer_offset_atIndex(Some(&b_partners), 0, 12);
-                    enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
-                        &ctrl, 16, wf_tg,
-                    );
+                if inline & 1 == 0 {
+                    enc.setComputePipelineState(&wfs.intersect);
+                    unsafe {
+                        enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
+                        enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 1);
+                        enc.setBytes_length_atIndex(params_ptr, params_len, 2);
+                        enc.setBuffer_offset_atIndex(Some(&b_p2t), 0, 3);
+                        enc.setBuffer_offset_atIndex(Some(&wf.rays), 0, 4);
+                        enc.setBuffer_offset_atIndex(Some(&wf.hits), 0, 5);
+                        enc.setBuffer_offset_atIndex(Some(q_in), 0, 6);
+                        enc.setBuffer_offset_atIndex(Some(&ctrl), 0, 7);
+                        enc.setBuffer_offset_atIndex(Some(&b_tris), 0, 8);
+                        enc.setBuffer_offset_atIndex(Some(&b_mats), 0, 9);
+                        enc.setBuffer_offset_atIndex(Some(&b_triv), 0, 10);
+                        enc.setBuffer_offset_atIndex(Some(&wf.q_exact), 0, 11);
+                        enc.setBuffer_offset_atIndex(Some(&b_partners), 0, 12);
+                        enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                            &ctrl, 16, wf_tg,
+                        );
+                    }
                 }
                 if (has_transmission || has_transparent) && step > 0 {
                     split_pass!(1usize, step);
@@ -5216,6 +5475,10 @@ fn render_attempt(
                 // wf_shade
                 enc.setComputePipelineState(&wfs.shade);
                 unsafe {
+                    if shade.inline_rays {
+                        enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 25);
+                        enc.setBuffer_offset_atIndex(Some(&b_p2t), 0, 26);
+                    }
                     enc.setBytes_length_atIndex(params_ptr, params_len, 0);
                     let bufs: [(&Buffer, usize); 24] = [
                         (&b_tris, 1),
@@ -5254,22 +5517,24 @@ fn render_attempt(
                 split_pass!(2usize, step);
 
                 // wf_shadow (indirect threadgroup count updated atomically by wf_shade)
-                enc.setComputePipelineState(&wfs.shadow);
-                unsafe {
-                    enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
-                    enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 1);
-                    enc.setBytes_length_atIndex(params_ptr, params_len, 2);
-                    enc.setBuffer_offset_atIndex(Some(&b_tris), 0, 3);
-                    enc.setBuffer_offset_atIndex(Some(&b_mats), 0, 4);
-                    enc.setBuffer_offset_atIndex(Some(&b_p2t), 0, 5);
-                    enc.setBuffer_offset_atIndex(Some(&wf.shadows), 0, 6);
-                    enc.setBuffer_offset_atIndex(Some(&wf.outs), 0, 7);
-                    enc.setBuffer_offset_atIndex(Some(&ctrl), 0, 8);
-                    enc.setBuffer_offset_atIndex(Some(&wf.shadows_p), 0, 9);
-                    enc.setBuffer_offset_atIndex(Some(flight_history.as_ref().unwrap_or(&acc_c)), 0, 10);
-                    enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
-                        &ctrl, 32, wf_tg,
-                    );
+                if inline & 2 == 0 {
+                    enc.setComputePipelineState(&wfs.shadow);
+                    unsafe {
+                        enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
+                        enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 1);
+                        enc.setBytes_length_atIndex(params_ptr, params_len, 2);
+                        enc.setBuffer_offset_atIndex(Some(&b_tris), 0, 3);
+                        enc.setBuffer_offset_atIndex(Some(&b_mats), 0, 4);
+                        enc.setBuffer_offset_atIndex(Some(&b_p2t), 0, 5);
+                        enc.setBuffer_offset_atIndex(Some(&wf.shadows), 0, 6);
+                        enc.setBuffer_offset_atIndex(Some(&wf.outs), 0, 7);
+                        enc.setBuffer_offset_atIndex(Some(&ctrl), 0, 8);
+                        enc.setBuffer_offset_atIndex(Some(&wf.shadows_p), 0, 9);
+                        enc.setBuffer_offset_atIndex(Some(flight_history.as_ref().unwrap_or(&acc_c)), 0, 10);
+                        enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                            &ctrl, 32, wf_tg,
+                        );
+                    }
                 }
                 split_pass!(3usize, step);
             }
@@ -5316,6 +5581,16 @@ fn render_attempt(
                 },
             );
             enc.endEncoding();
+            let append_check = join && next_row == total_rows && adaptive.is_some() && check_now(pass_end);
+            if append_check {
+                // Previous checks have completed. The resolve above uses
+                // the old active list. The two new encoders read only
+                // after that resolve, then publish the next list.
+                let mut p = params;
+                p.replay_offset = 0;
+                adaptive_gpu.as_ref().unwrap().encode_check(&cb, &p, &acc_c, &acc_a, &acc_n)?;
+                joined += 1;
+            }
             let timed = serial_tiles.then(|| cb.clone());
             cb.commit();
             passes.submitted(cb)?;
@@ -5331,12 +5606,23 @@ fn render_attempt(
                 tile_count += 1;
                 max_paths = max_paths.max(paths);
                 max_ms = max_ms.max(elapsed);
-                if !elapsed.is_finite() || elapsed < 0. || elapsed > crate::metal_still::TRACE_STOP_MS {
+                if guarded_glass && s0 >= 4 {
+                    glass_refill.0 += 1;
+                    glass_refill.1 = glass_refill.1.max(paths);
+                    glass_refill.2 = glass_refill.2.max(elapsed);
+                }
+                if !elapsed.is_finite() || elapsed < 0. || elapsed > stop_ms {
                     return Err(format!(
                         "Metal trace tile {tile_count} out of budget {elapsed:.4} ms for {paths} paths"
                     ));
                 }
-                let updated = tile_policy.after(budget, w as usize * depth, paths, elapsed);
+                let updated = if guarded_glass && elapsed > 4. {
+                    // Keep room for the deepest legal packed row on the
+                    // next pass, without growing a budget after a stall.
+                    (budget / 2).max(w as usize * 8).min(budget)
+                } else {
+                    tile_policy.after(budget, w as usize * depth, paths, elapsed)
+                };
                 floor = floor.min(updated);
                 increases += u32::from(updated > budget);
                 budget = updated;
@@ -5349,17 +5635,19 @@ fn render_attempt(
             s0 = pass_end;
             if let Some(a) = adaptive.filter(|_| check_now(s0)) {
                 debug_assert!(a.threshold > 0.);
-                let (cb, active_count) = adaptive_gpu
-                    .as_ref()
-                    .unwrap()
-                    .check(g, &params, &acc_c, &acc_a, &acc_n, attempt)?;
-                if dbg && eye.is_some() {
-                    eye_checks.push(passes.commands.len());
-                }
-                passes.submitted(cb)?;
-                if profile_passes {
-                    pass_labels.push(0usize);
-                }
+                let gpu = adaptive_gpu.as_ref().unwrap();
+                let active_count = if append_check {
+                    // Serial Passes::submitted has waited for this command.
+                    gpu.active_count(&params)?
+                } else {
+                    let (cb, n) = gpu.check(g, &params, &acc_c, &acc_a, &acc_n, attempt)?;
+                    if dbg && eye.is_some() { eye_checks.push(passes.commands.len()); }
+                    passes.submitted(cb)?;
+                    if profile_passes {
+                        pass_labels.push(0usize);
+                    }
+                    n
+                };
                 if dbg {
                     eprintln!("nb: active {active_count}/{npx} after {s0}");
                 }
@@ -5373,6 +5661,13 @@ fn render_attempt(
             eprintln!("nb: eye samples {shaded_paths}");
         }
         if serial_tiles && dbg {
+            if join {
+                eprintln!("nb: adaptive checks appended={joined}");
+            }
+            if guarded_glass {
+                let (n, peak, ms) = glass_refill;
+                eprintln!("nb: glass refill tiles={n} max_paths={peak} max_ms={ms:.4} stop_ms={stop_ms}");
+            }
             eprintln!("nb: trace tiles={tile_count} path_cap={path_cap} final_cap={budget} max_paths={max_paths} max_ms={max_ms:.4} floor={floor} increases={increases}");
         }
         _wf_guard_hold = Some(wf_guard);
@@ -5728,6 +6023,20 @@ fn render_attempt(
         let s = unsafe { std::slice::from_raw_parts(b.contents().as_ptr() as *const [f32; 4], npx) };
         if adaptive_threshold > 0.0 {
             let sa = unsafe { std::slice::from_raw_parts(acc_a.contents().as_ptr() as *const [f32; 4], npx) };
+            if flat_end > 0 && s.len() >= 262144 {
+                // Each input is an immutable completed float4 plane. The
+                // output is densely packed for OIDN, in original pixel order.
+                use rayon::prelude::*;
+                return s
+                    .par_iter()
+                    .zip(sa.par_iter())
+                    .with_min_len(32768)
+                    .map(|(p, a)| {
+                        let k = 1.0 / a[3].max(1.0);
+                        [p[0] * k, p[1] * k, p[2] * k]
+                    })
+                    .collect();
+            }
             s.iter()
                 .zip(sa.iter())
                 .map(|(p, a)| {
@@ -9583,3 +9892,124 @@ pub(crate) mod temporal;
 #[cfg(test)]
 #[path = "pathtracer/flight_test.rs"]
 mod flight_test;
+#[cfg(test)]
+#[test]
+#[ignore = "run under the shared Metal queue"]
+fn core_metal_budget_masks() {
+    objc2::rc::autoreleasepool(|_| {
+        let g = gpu().unwrap();
+        let check = |w: usize, h: usize, samples: u32, bright: bool, hits: &[usize], floor: u32| {
+            let n = w * h;
+            let pilot = samples == 1;
+            let params = Params {
+                width: w as u32,
+                height: h as u32,
+                guide_mode: 0x1800 | if pilot { 0 } else { 0x8000 },
+                adaptive_threshold: 0.25,
+                sample_count: samples,
+                adaptive_min_spp: 16,
+                ..Default::default()
+            };
+            let mut mask = AdaptiveGpu::new(g, n, true).unwrap();
+            mask.neighbor = pilot;
+            mask.glass_floor = floor;
+            let mut tagged = vec![[0f32; 4]; n];
+            for &i in hits {
+                tagged[i][3] = 1.;
+            }
+            mask.half_sum = buf_with(&g.dev, &tagged).unwrap();
+            let mut rgb = vec![[0f32; 4]; n];
+            if bright {
+                rgb[n / 2][0] = 50.;
+            }
+            let color = buf_with(&g.dev, &rgb).unwrap();
+            let aux = buf_with(&g.dev, &vec![[0., 0., 0., samples as f32]; n]).unwrap();
+            let (_, count) =
+                crate::metal_still::run(true, 0, |a| mask.check(g, &params, &color, &aux, &aux, a)).unwrap();
+            count
+        };
+        let test = |w, h, samples, bright, hits: &[usize]| check(w, h, samples, bright, hits, 0);
+        // A single bright centre changes its two rings only. No second
+        // dilation and no invocation can access outside the film.
+        assert_eq!(test(17, 17, 1, false, &[]), 17 * 17 - 11 * 11);
+        assert_eq!(test(17, 17, 1, true, &[]), 17 * 17 - 11 * 11 + 16);
+        assert_eq!(test(5, 2, 1, false, &[]), 10);
+        // Mark a planar interior from the 16 surrounding probes.
+        // A very bright centre changes its neighbours' decisions but
+        // does not change its own tag. On pass two only the tag is read.
+        for floor in [4, 8] {
+            let w = 11usize;
+            let n = w * w;
+            let mut mask = AdaptiveGpu::new(g, n, true).unwrap();
+            mask.neighbor = true;
+            mask.flat_end = floor;
+            let mut colors = vec![[0f32; 4]; n];
+            for (i, v) in colors.iter_mut().enumerate() {
+                v[0] = (i % 3) as f32 * 0.2;
+            }
+            colors[n / 2][0] = 50.;
+            let c = buf_with(&g.dev, &colors).unwrap();
+            mask.half_sum = buf_with(&g.dev, &vec![[0f32; 4]; n]).unwrap();
+            for step in [1, 4, 8] {
+                let params = Params {
+                    width: w as u32,
+                    height: w as u32,
+                    guide_mode: 0x1800,
+                    adaptive_threshold: 0.4,
+                    sample_start: step - 1,
+                    sample_count: 1,
+                    ..Default::default()
+                };
+                let aux = buf_with(&g.dev, &vec![[0f32, 0., 0., step as f32]; n]).unwrap();
+                crate::metal_still::run(true, 0, |a| mask.check(g, &params, &c, &aux, &aux, a)).unwrap();
+                let tag = unsafe { mask.active.contents().as_ptr().cast::<u32>().add(n / 2).read() };
+                assert_eq!(tag, if step < floor { 2 } else { 0 });
+            }
+        }
+        // A bright centre alone must not promote itself to the second
+        // prefix in a sparse glass interior. A mixed primary hit must.
+        let w = 9;
+        let n = w * w;
+        let mut mask = AdaptiveGpu::new(g, n, true).unwrap();
+        mask.glass_floor = 48;
+        mask.interior = true;
+        let params = Params {
+            width: w as u32,
+            height: w as u32,
+            guide_mode: 0x9880,
+            adaptive_threshold: 0.1,
+            sample_start: 40,
+            sample_count: 8,
+            ..Default::default()
+        };
+        let mut rgb = vec![[0f32; 4]; n];
+        rgb[n / 2][0] = 200.;
+        let color = buf_with(&g.dev, &rgb).unwrap();
+        let aux = buf_with(&g.dev, &vec![[0f32, 0., 0., 48.]; n]).unwrap();
+        let mut counts = vec![[0f32, 0., 0., 48.]; n];
+        for primary in [48., 47.] {
+            counts[n / 2][3] = primary;
+            mask.half_sum = buf_with(&g.dev, &counts).unwrap();
+            mask.active = buf_with(&g.dev, &vec![1u32; n]).unwrap();
+            crate::metal_still::run(true, 0, |a| mask.check(g, &params, &color, &aux, &aux, a)).unwrap();
+            let centre = unsafe { mask.active.contents().as_ptr().cast::<u32>().add(n / 2).read() };
+            assert_eq!(centre, u32::from(primary < 48.));
+        }
+        // Projected interval [25,61] plus eight pixels on either side.
+        assert_eq!(test(97, 1, 4, false, &[25, 61]), 53);
+        assert_eq!(test(97, 1, 4, false, &[0]), 9);
+        assert_eq!(test(97, 1, 4, false, &[]), 97);
+        assert_eq!(test(97, 1, 8, false, &[25, 61]), 0);
+        // After the eight-sample span only actual hits and their 3x3
+        // neighbourhood remain. Keep a black pixel even if both halves
+        // are zero. Masks cannot reactivate pixels once retired.
+        for floor in [48, 96] {
+            for samples in [8, 16, 32, 48, 64, 80, 96] {
+                let keep = usize::from(samples < floor);
+                assert_eq!(check(97, 1, samples, false, &[0, 61], floor), 5 * keep);
+                assert_eq!(check(13, 9, samples, false, &[58], floor), 9 * keep);
+                assert_eq!(check(13, 9, samples, false, &[], floor), 0);
+            }
+        }
+    });
+}

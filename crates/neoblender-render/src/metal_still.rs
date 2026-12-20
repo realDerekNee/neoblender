@@ -152,6 +152,57 @@ fn tile_budget_neighbors_do_not_override_ordinary_minima_or_glass() {
     assert_eq!(early_stop(Some(4), 4), Some(8));
 }
 
+/// The span keeps the receiver through sample eight. Longer floors apply
+/// only to actual primary glass hits, independent of brightness or variance.
+/// The regular scheduler still enforces a smaller caller-supplied cap.
+pub(super) fn glass_floor(first: Option<u32>, glass: bool, value: Option<&str>) -> u32 {
+    match (first, glass, value) {
+        (Some(4), true, Some("8")) => 8,
+        (Some(4), true, Some("48")) => 48,
+        (Some(4), true, Some("96")) => 96,
+        _ => 0,
+    }
+}
+
+#[test]
+fn tile_budget_glass_floor_is_explicit_and_never_overrides_regular_schedules() {
+    for input in [None, Some(""), Some("0"), Some("4"), Some("32"), Some("128")] {
+        assert_eq!(glass_floor(Some(4), true, input), 0);
+    }
+    for (value, expected) in [("8", 8), ("48", 48), ("96", 96)] {
+        assert_eq!(glass_floor(Some(4), true, Some(value)), expected);
+        assert_eq!(glass_floor(Some(4), false, Some(value)), 0);
+        for first in [None, Some(1), Some(8), Some(16)] {
+            assert_eq!(glass_floor(first, true, Some(value)), 0);
+        }
+    }
+}
+
+// On a compact opaque queue, 16 consecutive samples can still fit
+// within one serial command. Only combine whole film reduction groups.
+// A subsequent budget change will only affect row partitioning.
+pub(super) fn opaque_batch(normal: u32, live: usize, limit: usize, group: u32, spp: u32) -> u32 {
+    if group == 1 && (1..=limit.min(TRACE_PATHS) / 16).contains(&live) && spp >= 16 {
+        16
+    } else {
+        normal
+    }
+}
+
+#[test]
+fn tile_budget_opaque_tail_never_exceeds_a_single_strip() {
+    for cap in [0, 32768, 49152, 131072, 262144] {
+        for live in [1, 2048, 8192, 16384, 16385, 921600] {
+            for group in [1, 2, 8] {
+                let depth = opaque_batch(8, live, cap, group, 128);
+                assert!(depth == 8 || (depth == 16 && live * 16 <= cap && group == 1));
+            }
+        }
+    }
+    assert_eq!(opaque_batch(8, 12000, 262144, 1, 128), 16);
+    assert_eq!(opaque_batch(8, 12, 262144, 1, 8), 8);
+}
+
 pub(super) fn early_stop(first: Option<u32>, start: u32) -> Option<u32> {
     first.and_then(|n| {
         if start < n {
@@ -194,6 +245,74 @@ fn tile_budget_early_checks_never_cross_an_explicit_cap() {
 /// The last tile may cover a partial row of a compacted queue.
 pub(super) const TRACE_PATHS: usize = 262_144;
 pub(super) const TRACE_STOP_MS: f64 = 20.0;
+
+// A floor on sparse transmission keeps the most expensive part of the
+// queue active. Bound *all* passes including the tail after the floor.
+// The cap counts expanded paths, not active pixels or allocation capacity.
+pub(super) const GLASS_STOP_MS: f64 = 12.;
+pub(super) const GLASS_FRONT: usize = 32_768;
+pub(super) const GLASS_REFILL: usize = 16_384;
+
+pub(super) fn glass_tile_cap(current: usize, start: u32) -> usize {
+    current.min(if start < 4 { GLASS_FRONT } else { GLASS_REFILL })
+}
+
+#[test]
+fn tile_budget_glass_strips_never_expand_or_skip_the_packed_tail() {
+    for width in [17, 511, 1280, 1920] {
+        for mut lanes in [1usize, 257, 89_001, 921_600] {
+            for depth in [1, 2, 4, 8] {
+                for s in [0, 4, 32, 48, 88] {
+                    let cap = glass_tile_cap(TRACE_PATHS, s);
+                    assert!(cap <= if s >= 4 { 16384 } else { 32768 });
+                    let mut done = 0;
+                    let begin = lanes;
+                    while lanes > 0 {
+                        let rows = trace_rows(width, lanes.div_ceil(width), depth, cap).unwrap();
+                        let actual = (rows * width).min(lanes);
+                        assert!(actual > 0 && actual * depth <= cap);
+                        lanes -= actual;
+                        done += actual;
+                    }
+                    assert_eq!(begin, done);
+                    lanes = begin;
+                }
+            }
+        }
+    }
+    assert_eq!(glass_tile_cap(12_000, 64), 12_000);
+    assert!(trace_rows(4096, 3, 8, GLASS_REFILL).is_err());
+}
+
+// The last row of a compact queue is usually partial. Both raygen
+// and resolve mask those lanes. Keep the whole tail in one command only
+// when every *real* path fits, otherwise use the usual strip policy.
+pub(super) fn compact_rows(width: usize, live: usize, depth: usize, budget: usize) -> Result<usize, String> {
+    let remaining = live.div_ceil(width);
+    if live <= budget / depth {
+        Ok(remaining)
+    } else {
+        trace_rows(width, remaining, depth, budget)
+    }
+}
+
+#[test]
+fn tile_budget_partial_rows_use_only_real_paths() {
+    for w in [17, 512, 1280, 3840] {
+        for depth in [1, 3, 4, 8, 16] {
+            for cap in [32768, 98304, 262144] {
+                for live in [1, w + 1, cap / depth - 1, cap / depth, cap / depth + 1, 921600] {
+                    let Ok(rows) = compact_rows(w, live, depth, cap) else {
+                        assert!(w * depth > cap && live * depth > cap);
+                        continue;
+                    };
+                    assert!(rows > 0 && (rows * w).min(live) * depth <= cap);
+                    assert_eq!(rows == live.div_ceil(w), live * depth <= cap);
+                }
+            }
+        }
+    }
+}
 
 pub(super) fn trace_rows(width: usize, remaining: usize, samples: usize, budget: usize) -> Result<usize, String> {
     if budget == 0 {
@@ -583,12 +702,37 @@ impl Pacing {
     }
 }
 
+// Never count time spent preparing another command as time executing
+// on the GPU. Limit the host interval too. Bad timestamps fail closed.
+fn count_busy(busy: Duration, elapsed: Duration, seconds: f64) -> Option<Duration> {
+    if !seconds.is_finite() || seconds <= 0. || seconds > 1. {
+        return None;
+    }
+    if elapsed >= Duration::from_millis(10) {
+        return Some(elapsed);
+    }
+    Some(busy + Duration::from_secs_f64(seconds))
+}
+
+#[test]
+fn tile_budget_busy_time_needs_completed_commands_and_a_wall_limit() {
+    let ms = Duration::from_millis;
+    let pace = Pacing::new(true, true).unwrap();
+    for value in [0., -1., f64::NAN, f64::INFINITY] {
+        assert!(count_busy(ms(0), ms(6), value).is_none());
+    }
+    assert_eq!(pace.pause(count_busy(ms(3), ms(7), 0.001).unwrap()), None);
+    assert_eq!(pace.pause(count_busy(ms(4), ms(7), 0.001).unwrap()), Some(ms(3)));
+    assert_eq!(pace.pause(count_busy(ms(1), ms(10), 0.0001).unwrap()), Some(ms(3)));
+}
+
 pub(super) struct Passes<'a> {
     attempt: &'a Attempt,
     keep: bool,
     pacing: Option<Pacing>,
     limit: usize,
     last_yield: Instant,
+    gpu_burst: Option<Duration>,
     pub yields: usize,
     checked: usize,
     total: usize,
@@ -604,6 +748,7 @@ impl<'a> Passes<'a> {
             pacing,
             limit: pacing.map_or(3, |p| p.inflight),
             last_yield: Instant::now(),
+            gpu_burst: None,
             yields: 0,
             checked: 0,
             total: 0,
@@ -624,11 +769,29 @@ impl<'a> Passes<'a> {
         (self.attempt.core || self.attempt.serial) && pending >= self.limit
     }
 
+    pub(super) fn count_serial_gpu_time(&mut self) {
+        if self.attempt.serial && self.limit == 1 {
+            self.gpu_burst = Some(Duration::ZERO);
+        }
+    }
+
     pub fn submitted(&mut self, cb: Command) -> Result<(), String> {
+        let timer = self.gpu_burst.map(|_| cb.clone());
         self.commands.push(cb);
         if self.must_drain(self.commands.len() - self.checked) {
             self.finish()?;
-            if let Some(gap) = self.pacing.and_then(|p| p.pause(self.last_yield.elapsed())) {
+            if let Some(cb) = timer {
+                self.gpu_burst = count_busy(
+                    self.gpu_burst.unwrap(),
+                    self.last_yield.elapsed(),
+                    cb.GPUEndTime() - cb.GPUStartTime(),
+                );
+            }
+            if let Some(gap) = self
+                .pacing
+                .and_then(|p| p.pause(self.gpu_burst.unwrap_or_else(|| self.last_yield.elapsed())))
+            {
+                self.gpu_burst = self.gpu_burst.map(|_| Duration::ZERO);
                 std::thread::sleep(gap);
                 self.last_yield = Instant::now();
                 self.yields += 1;

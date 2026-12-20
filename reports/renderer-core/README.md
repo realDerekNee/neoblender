@@ -1,5 +1,7 @@
 # NeoBlender 渲染内核原型
 
+**第 83–97 轮**　[R6 单帧汇总](round94/REPORT.md) · [手机与香水并排图](round94/confirm.png) · [香水暗区](round96/REPORT.md) · [三张 8192 spp 局部参考](round97/REPORT.md) · [离线复算](round94/replay.zip)。同光泽上限 12，手机整帧 6.32×。香水 1.87× 只过整帧判据，暗区有颗粒。修改玻璃采样后的批次受设备恢复影响，全部计时撤销。R6 物理 45/45、小灯 6/6、空间 7/9。
+
 **第 74–82 轮**　[成片实测与限制](round77/SUMMARY.md) · [同画质对照](round77/overview.png) · [物理复验](round75/REPORT.md) · [采样试验](round81/samples.png)。手机、香水对同设置 Cycles 分别为 1.42×、1.30×，对修复后的原路径为 1.40×、1.58×。香水最差一颗为 5.9981%。后续单独批次遇到设备恢复，已停止共享 GPU 试验。
 
 **第 66–73 轮**　[单帧追踪结果与限制](round73/SUMMARY.md) · [成片并排图](round70/compare.png) · [队列和着色耗时](round72/compare.png) · [10 倍预算](round73/budget.png)。手机和香水同采样量波前追踪各省约 31.5%，均未通过完整物理验收。第 73 轮在香水镜面辅助图命令收到 Metal Hang，整批计时作废。音箱仅做一次小图验证。

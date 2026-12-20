@@ -613,3 +613,91 @@ bash bench/core/build_products.sh "$OUT" f78b0521 v78
 "$PY" bench/core/trace_residual.py "$OUT" all
 "$PY" bench/core/trace_verify.py "$OUT"
 ```
+
+## 第 83–94 轮的复验
+
+第 83–86 轮采用移植前的物理模型，仅供追踪改动。第 87 轮是物理审查 R6 原生复验。第 88、93 轮用于选参数。第 89 轮原路径遇到设备恢复，整批计时作废，入口已禁用，只保留离线检查。第 90 轮预留给最后一次独立复测，必须在 93 之后执行。第 91、92 轮只有两个 CPU 线程的诊断。第 94 轮汇总。
+
+所有 GPU 工作均由 Python 入口在父进程内调用工作区 `gpu_lock`，不要再套一层锁。每条 run 各取一次 FIFO 轮次，按完成记录留出本线 30 秒间隔。脚本拒绝覆盖已计时的目录。使用全新证据目录并沿用相同结构的第 10、56、70 轮输入、Studio 文件和物理参考。复核已生成的目录时仅执行 score 或离线制表，不能再次 run。涉及原始 32 位浮点图的完整复算需要本地目录。报告压缩包保留日志、配置和哈希。
+
+- 从 `explore/physics-audit` 的 `8f882a93` 导出未经修改的 `bench/physics` 到 `.audit/tools-r6` 下的同名路径。运行 `trace_gate.py "$OUT" build d1ab6d80 --r6`，接着运行 `trace_gate.py "$OUT" run d1ab6d80 --r6`。第 87 轮图表使用 `physics_r2_report.py "$OUT/physics-r6/d1ab6d8007d5" "$OUT/round87"`。这是正确性验证，参考图来自同设置的 CPU Cycles。
+- `build_products.sh` 使用冻结的 Studio 相机、灯光和 .nb 输入，将指定提交的追踪、材质和降噪代码放进独立的构建目录。运行 `bash bench/core/build_products.sh "$OUT" 655f7473 v88` 与 `bash bench/core/build_products.sh "$OUT" 0454b88a v94`。从内核提交 0454b88a 运行 `cargo test --release -p neoblender-render --lib --no-run`，把生成的 lib 测试程序保存为 `target/single/v94/metal_budget_tests`，测试由下面的验证入口在队列内执行。
+- 两张产品图沿用第 70 轮的实际 Cycles Metal 设置，检查每颗种子的设置和输入摘要。热帧为四张去掉预热后取中位数，在三颗种子之间再取中位数。Cycles 沿用先渲染写出未压缩 EXR 再单测写出相减的口径，Neo 统计从场景求值到线性成片，包含读回、降噪和串行间隔。三种子均要对自己的实际 Cycles 图通过，以每张原始线性 RGB 评估，不以展示图或插值代替。
+- 依次运行下列命令。工作目录为本分支根目录，`PY` 指向已有 Python 环境。各程序的完整参数存于 `batch.json` 和逐任务 `plan.json`。
+
+```sh
+"$PY" bench/core/trace_costs.py "$OUT" run 88
+"$PY" bench/core/trace_frontier.py "$OUT" 88
+"$PY" bench/core/trace_hdr_report.py "$OUT"
+# 仅限保留第 89 轮故障记录的目录
+"$PY" bench/core/trace_discard.py "$OUT"
+"$PY" bench/core/trace_gate.py "$OUT" build 0454b88a --r6
+"$PY" bench/core/trace_guarded.py "$OUT" run 93 --r6
+"$PY" bench/core/trace_frontier.py "$OUT" 93
+"$PY" bench/core/trace_holdout.py "$OUT"
+"$PY" bench/core/trace_tune.py "$OUT" run 90
+"$PY" bench/core/trace_frontier.py "$OUT" 90
+for n in 88 90 93; do
+    "$PY" bench/core/trace_budget_report.py "$OUT" "$n"
+    "$PY" bench/core/trace_receipts.py "$OUT" "$n"
+done
+"$PY" bench/core/trace_frozen.py "$OUT" 93
+"$PY" bench/core/trace_frozen.py "$OUT" 90
+"$PY" bench/core/trace_closeup.py "$OUT" 88
+"$PY" bench/core/trace_closeup.py "$OUT"
+"$PY" bench/core/trace_confirm.py "$OUT"
+"$PY" bench/core/trace_target.py "$OUT"
+```
+
+`NB_CORE_CHECK_EARLY=1` 配合显式的 `NB_ADAPTIVE_MIN=4` 或 `8` 增加检查点。分区降噪可显式设置 `NB_CORE_ROI=32` 或 `64`。64 档收紧保护边缘，仍需两边保留足够上下文。所有这些配置仅在启用新内核时使用。只有完整、不含透射的静帧可以再显式用 `NB_CORE_NEIGHBOR=1 NB_ADAPTIVE_MIN=1` 在首样本后通过邻点试查。该选项可能欠采样孤立的亚像素细节。透射场景可另用 `NB_CORE_GUIDE_HDR=1` 由真实光路提供辅助图。当首检为 4 时，`NB_CORE_GLASS_MIN=8` 为相机命中透射材质的水平投影范围及左右余量保留八个样本。只有对第 90 轮新种子也通过的主方案才会导出到 `profiles.json`。
+
+
+第 94 轮另做两线程 CPU 复核，取独立子目录中的 v94 副本加入首表面与玻璃分类。三颗种子和 512 spp CPU Cycles 裁片均沿用第 84 轮。128 上限原始图沿用第 84 轮 Cycles 自适应原始图，Neo 重算前将首次检查设为 16。命令如下，前两条只可用于新的原始图目录。
+
+```sh
+"$PY" bench/core/trace_raw_check.py "$OUT" render
+"$PY" bench/core/trace_raw_adapt.py "$OUT" 94
+"$PY" bench/core/trace_raw_check.py "$OUT" score
+```
+
+## 第 95–96 轮的玻璃暗区验证
+
+从第 90 轮画面选定暗区后，先用第 84、94 轮未滤波裁片、90 轮成片及 95 轮两线程 CPU 输出定位停采偏差。其后在 `8fcfb771` 冻结 [Metal 计划](../../reports/renderer-core/round96/PLAN.md)，保留新的 1877、7937、16381 三颗种子。第 96 轮以 `ref48` 为主选，不因成绩更换角色。只延长首表面玻璃路径的开关在默认设置下关闭。显式设 `NB_RENDER_CORE=1 NB_CORE_CHECK_EARLY=1 NB_ADAPTIVE_MIN=4 NB_CORE_GLASS_MIN=48` 后，水平投影带先保留到 8。此后首次相交记录过透射材质的像素和一圈邻居保留到 48。96 为额外对照，两个下限都受请求采样上限约束。
+
+**第 96 轮遇到设备恢复，整批计时撤销，GPU 入口已禁用。** 7fd4ca87 的 R6 原生验收、两项 Metal 掩码测试与三颗 Cycles 参考都在此之前完整写出。第七个 Neo 任务缺少完成回执，连同已写出的浮点图一并排除。只复查前六个完整任务的图像，不计算任何倍数，不输出使用配置。
+
+以下命令只读既有渲染结果。需要第 90、94、95、96 轮的原始图和对应的本地编译产物。第 95 轮的两线程实验程序为 `trace_sparse_cpu.py`。第 96 轮的物理数据按原脚本的 `--score` 模式读取，由于两项空间误差超标，预期退出码为 1。该命令不能替代速度测试的成功回执。
+
+```sh
+"$PY" bench/core/trace_sparse_report.py "$OUT" 95
+"$PY" bench/core/trace_sparse_report.py "$OUT" 96
+"$PY" bench/core/trace_sparse_regions.py "$OUT"
+"$PY" .audit/tools-r6/bench/physics/accept.py --out "$OUT/physics-r6/7fd4ca87ea36" --score
+```
+
+区域复算会重现第 90 轮四块既有裁片的均值和误差。第 96 轮另列 Cycles 三种种子配对的差异，采用两张图的平均平方能量作为分母，不从验收误差中扣除。所有区域只供诊断，不参与内核采样分配。
+
+### 只用仓库中的报告复算
+
+不装渲染器或第三方包也可以用 Python 3.10+ 在仓库根目录复算第 90 轮的七项计时、第 96 轮的作废状态与六对浮点裁片。全程不调用 GPU。
+
+```sh
+python3 bench/core/trace_portable.py reports/renderer-core/round90 reports/renderer-core/round96
+```
+
+`moments.json` 每组按实拍种子列出四项线性累积量，依次为整图 Neo RGB 总和、Cycles RGB 总和、两图差的平方和、Cycles 的平方和。另有 `pair`，先逐像素平均前两颗种子，再累加同样四项。脚本用它们复算能量、NRMSE 与通过状态，再从两边每次的实际耗时复算倍数。第 96 轮还从 `patches.zip` 直接重算暗区，条目为 69 行、59 列、RGB 交错、小端 float32，按原始画面顺序存放。
+
+第 90 轮的全幅累积量无法还原像素。要从原片重建这些文件，在原始数据目录完成上面的完整复验后执行 `"$PY" bench/core/trace_portable.py --extract "$OUT/round90"`。这一步需要 NumPy 和原始浮点图。
+
+## 第 97 轮独立暗区原图
+
+全程 CPU，Blender 固定两个线程。每颗 8192 spp，关闭降噪与自适应。保留原相机的像素坐标，只计算绝对坐标 [619, 678) × [393, 462) 的窗口。使用同一组多层线性 EXR 分解第一次反射和透射的能量，不改原速度判据。
+
+```sh
+# 仅在新目录中渲染。已有原始文件时跳过。
+/Applications/Blender.app/Contents/MacOS/Blender --background --factory-startup --disable-autoexec --threads 2 --python-exit-code 2 --python bench/core/trace_raw_cycles.py -- "$OUT" --amber
+# 以下只读已完成的第 84、94、95、96 和 97 轮输入。
+"$PY" bench/core/trace_amber_reference.py "$OUT"
+```
+
+[第 97 轮报告](../../reports/renderer-core/round97/REPORT.md)的压缩包保留三张未滤波 EXR。第 96 轮图像只读取 `patches.zip` 中的完整回执裁片，后续调试应保持该批速度作废。

@@ -23,6 +23,9 @@ constant uint MAX_TRANSPARENT = 8;
 #ifndef NB_REF
 #define NB_REF 0
 #endif
+#ifndef NB_INLINE_OPAQUE
+#define NB_INLINE_OPAQUE 0
+#endif
 #ifndef NB_CURVES
 #define NB_CURVES 0
 #endif
@@ -92,6 +95,9 @@ constant bool SIMPLE_SURFACES = (FEATURES & 1u) != 0u;
 constant bool NO_METAL = (FEATURES & 2u) != 0u;
 constant bool ONLY_RECT = (FEATURES & 4u) != 0u;
 constant bool ONLY_SUN = (FEATURES & 8u) != 0u;
+#if NB_INLINE_OPAQUE
+constant bool FC_INLINE_RAYS [[function_constant(17)]];
+#endif
 
 struct Params {
     uint width, height, sample_start, sample_count;
@@ -1122,7 +1128,8 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
     c.curve = nullptr;
     float4 entry_row=0.f;
     uint offset = (m.flags == 0x80000000u) ? uint(m.pa) : 0u;
-    if (FC_FIXED_LOBES && !FC_HAS_TEXTURE && offset && rough_in == m.base.w && blur == 0.f)
+    if (FC_FIXED_LOBES && !FC_HAS_TEXTURE && offset && rough_in == m.base.w && blur == 0.f &&
+        (m.p1.x == 0.f || (metal == 1.f && all(base == m.base.xyz))))
         c.curve = (&m) + offset;
 #endif
 #if NB_RECIPROCAL
@@ -1222,6 +1229,10 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         }
         l.weight = mw * em; l.sw = avg3(mw) * avg3(alb);
         push_lobe(c, l, mw * alb, alpha0, want_aov, aov);
+#if NB_CURVES && NB_MATERIALS
+        // No remaining substrate, even if the conductor is covered.
+        if (FC_FIXED_LOBES && metallic == 1.f) return c;
+#endif
         w *= (1.0f - metallic);
     }
 
@@ -1564,6 +1575,14 @@ inline float3 conductor_gain(device const float *tab, thread const Lobe &l, floa
     return gain;
 }
 
+#if NB_CURVES && NB_MATERIALS
+inline float3 metal_direction(device const MatG *curve, float mu) {
+    float x=sqrt(saturate(mu))*float(TAB_RES-1);
+    uint i=min(uint(x),TAB_RES-1);
+    return mix(curve[i].base.xyz,curve[i].p1.xyz,x-float(i));
+}
+#endif
+
 inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, float3 wi, float3 wo, bool trans) {
     float4 r = eval_lobe(l, wi, wo, trans);
     if (l.kind > K_GLASS) return r;
@@ -1574,6 +1593,11 @@ inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, fl
     if (l.kind == K_METAL) {
         if (!trans && mu > 0.f && l.alpha > 1.e-4f) {
             r.w += p * mu * INV_PI_F;
+#if NB_CURVES && NB_MATERIALS
+            if (c.curve) {
+                r.xyz *= metal_direction(c.curve,dot(l.n,wi)) * metal_direction(c.curve,mu);
+            } else
+#endif
             r.xyz *= conductor_gain(c.tab,l,dot(l.n,wi)) * conductor_gain(c.tab,l,mu);
         }
     } else if (trans && l.kind == K_GLASS && l.eta != 1.f) {
@@ -6934,6 +6958,45 @@ kernel void caustic_emit(constant Params &P [[buffer(0)]], device uint *m [[buff
     }
 }
 
+// Shared by queued and opaque inline visibility. Apply indirect
+// clamping and finite checks in exactly the same order.
+inline void wf_apply_shadow(primitive_acceleration_structure accel, primitive_acceleration_structure taccel,
+                            constant Params &P, device const TriG *tris, device const MatG *mats,
+                            device const uint *prim_to_tri, WfShadow sh, device WfOut *outs,
+                            device atomic_uint *ctrl, float3 sp, uint skip_tri) {
+    Ctx c;
+    c.P = &P;
+    c.tris = tris;
+    c.mats = mats;
+    c.prim_to_tri = prim_to_tri;
+    Accels A;
+    A.opaque = accel;
+    A.transp = taccel;
+    // A shadow ray inherits the transparent bounce count of its parent path.
+    uint counts = as_type<uint>(sh.c_bclamp.w);
+    float vis = shadow_tr(A, c, sp, sh.so_tmax.xyz, sh.d_pid.xyz, sh.so_tmax.w, skip_tri,
+                          MAX_TRANSPARENT - min(counts >> 8, MAX_TRANSPARENT), wf_limits(P, ctrl));
+    if (vis > 0.0f) {
+        uint pid = as_type<uint>(sh.d_pid.w);
+        float3 cc = sh.c_bclamp.xyz * vis;
+        if (isfinite(cc.x) && isfinite(cc.y) && isfinite(cc.z)) {
+            int bclamp = int(counts & 0xffu);
+            if (bclamp > 0 && !sharp_caustics(P)) {
+                float s = fabs(cc.x) + fabs(cc.y) + fabs(cc.z);
+                if (!NB_UNCLAMPED && s > CLAMP_INDIRECT) cc *= CLAMP_INDIRECT / s;
+            }
+            if (FC_HAS_VOLUME) {
+                device float *Lp = (device float *)&outs[pid].L;
+                atomic_add_f32(Lp + 0, cc.x);
+                atomic_add_f32(Lp + 1, cc.y);
+                atomic_add_f32(Lp + 2, cc.z);
+            } else {
+                outs[pid].L.xyz += cc;
+            }
+        }
+    }
+}
+
 // Separable kernel density estimate in world or sensor coordinates. Never
 // filter the camera image, material or direct shadow. All weights sum to one.
 kernel void caustic_filter(constant Params &P [[buffer(0)]],device uint *m [[buffer(1)]],
@@ -8026,6 +8089,10 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                      device uint *q_out [[buffer(22)]],
                      device atomic_uint *ctrl [[buffer(23)]],
                      device float4 *shadows_p [[buffer(24)]],
+#if NB_INLINE_OPAQUE
+                     primitive_acceleration_structure accel [[buffer(25),function_constant(FC_INLINE_RAYS)]],
+                     device const uint *prim_to_tri [[buffer(26),function_constant(FC_INLINE_RAYS)]],
+#endif
                      uint simd_width [[threads_per_simdgroup]],
                      uint tid [[thread_position_in_grid]]) {
     uint n_act = atomic_load_explicit(&ctrl[2], memory_order_relaxed);
@@ -8041,7 +8108,26 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
     if (tid < n_act) {
         pid = q_in[tid];
         WfRay wr = rays[pid];
-        float4 wh = hits[pid];
+        float4 wh;
+#if NB_INLINE_OPAQUE & 1
+        if (FC_INLINE_RAYS) {
+            // Only the one-query opaque path. Source query, exact
+            // contacts and transparent traversal keep wf_intersect.
+            wh = float4(INFINITY, 0.0f, 0.0f, as_type<float>(0xffffffffu));
+            if (P.n_opaque > 0u) {
+                intersector<triangle_data> it;
+                it.assume_geometry_type(geometry_type::triangle);
+                it.force_opacity(forced_opacity::opaque);
+                auto hit = it.intersect(ray(wr.o_skip.xyz, wr.d_len.xyz, 0.0f, INFINITY), accel);
+                if (hit.type == intersection_type::triangle) {
+                    wh = float4(hit.distance, hit.triangle_barycentric_coord, as_type<float>(prim_to_tri[hit.primitive_id]));
+                }
+            }
+        } else
+#endif
+        {
+            wh = hits[pid];
+        }
         WfState ws = states[pid];
 
         uint pixel_idx = ws.meta.x;
@@ -8476,31 +8562,42 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
         }
     }
 
-    // SIMD-group ballot compaction for shadow rays (surface NEE + optional volumetric NEE)
-    uint slane = (emit_shadow ? 1u : 0u) + (FC_HAS_VOLUME && emit_vol_shadow ? 1u : 0u);
-    uint soff = simd_prefix_exclusive_sum(slane);
-    uint stot = simd_sum(slane);
-    uint sbase = 0u;
-    if (simd_is_first() && stot > 0u) {
-        sbase = atomic_fetch_add_explicit(&ctrl[1], stot, memory_order_relaxed);
-        uint stgs = (sbase + stot + WF_TG - 1u) / WF_TG;
-        if (stgs > atomic_load_explicit(&ctrl[8], memory_order_relaxed)) {
-            atomic_fetch_max_explicit(&ctrl[8], stgs, memory_order_relaxed);
+#if NB_INLINE_OPAQUE & 2
+    if (FC_INLINE_RAYS) {
+        // No volume or transparency here. Each lane owns one output
+        // and contributes at most one shadow ray to it.
+        if (emit_shadow) {
+            wf_apply_shadow(accel, accel, P, tris, mats, prim_to_tri, sh, outs, ctrl, float3(0.0f), 0xffffffffu);
         }
-    }
-    sbase = simd_broadcast_first(sbase);
-    uint sidx = sbase + soff;
-    if (emit_shadow) {
-        shadows[sidx] = sh;
-        if (FC_HAS_TRANSPARENT || (FC_SOURCE_QUERY && P.precise_hit)) {
-            shadows_p[sidx] = sh_p;
+    } else
+#endif
+    {
+        // SIMD-group ballot compaction for shadow rays (surface NEE + optional volumetric NEE)
+        uint slane = (emit_shadow ? 1u : 0u) + (FC_HAS_VOLUME && emit_vol_shadow ? 1u : 0u);
+        uint soff = simd_prefix_exclusive_sum(slane);
+        uint stot = simd_sum(slane);
+        uint sbase = 0u;
+        if (simd_is_first() && stot > 0u) {
+            sbase = atomic_fetch_add_explicit(&ctrl[1], stot, memory_order_relaxed);
+            uint stgs = (sbase + stot + WF_TG - 1u) / WF_TG;
+            if (stgs > atomic_load_explicit(&ctrl[8], memory_order_relaxed)) {
+                atomic_fetch_max_explicit(&ctrl[8], stgs, memory_order_relaxed);
+            }
         }
-        sidx += 1u;
-    }
-    if (FC_HAS_VOLUME && emit_vol_shadow) {
-        shadows[sidx] = sh_vol;
-        if (FC_HAS_TRANSPARENT || (FC_SOURCE_QUERY && P.precise_hit)) {
-            shadows_p[sidx] = sh_vol_p;
+        sbase = simd_broadcast_first(sbase);
+        uint sidx = sbase + soff;
+        if (emit_shadow) {
+            shadows[sidx] = sh;
+            if (FC_HAS_TRANSPARENT || (FC_SOURCE_QUERY && P.precise_hit)) {
+                shadows_p[sidx] = sh_p;
+            }
+            sidx += 1u;
+        }
+        if (FC_HAS_VOLUME && emit_vol_shadow) {
+            shadows[sidx] = sh_vol;
+            if (FC_HAS_TRANSPARENT || (FC_SOURCE_QUERY && P.precise_hit)) {
+                shadows_p[sidx] = sh_vol_p;
+            }
         }
     }
 
@@ -8543,16 +8640,10 @@ kernel void wf_shadow(primitive_acceleration_structure accel [[buffer(0)]],
                       uint tid [[thread_position_in_grid]]) {
     if (tid >= atomic_load_explicit(&ctrl[1], memory_order_relaxed)) return;
     WfShadow sh = shadows[tid];
-    Ctx c;
-    c.P = &P;
-    c.tris = tris;
-    c.mats = mats;
-    c.prim_to_tri = prim_to_tri;
-    Accels A;
-    A.opaque = accel;
-    A.transp = taccel;
     float3 sp = FC_HAS_TRANSPARENT ? shadows_p[tid].xyz : float3(0.0f);
     uint skip_tri = (FC_HAS_TRANSPARENT || (FC_SOURCE_QUERY && P.precise_hit)) ? as_type<uint>(shadows_p[tid].w) : 0xffffffffu;
+    Ctx c; c.P=&P; c.tris=tris; c.mats=mats; c.prim_to_tri=prim_to_tri;
+    Accels A; A.opaque=accel; A.transp=taccel;
     // A shadow ray inherits the transparent bounce count of its parent path.
     uint counts = as_type<uint>(sh.c_bclamp.w);
     float vis = shadow_tr(A, c, sp, sh.so_tmax.xyz, sh.d_pid.xyz, sh.so_tmax.w, skip_tri,
@@ -8768,11 +8859,13 @@ kernel void wf_resolve_refine(constant Params &P [[buffer(0)]],
 // requested opaque pilot, use the other 16 pixels at radii 1 and 3
 // instead. Never test the radiance of the pixel being allocated. Sharp
 // changes in normals, albedo or light and the film edges retain work.
-inline bool still_neighbors_flat(uint i, uint w, uint h,
+inline uint still_neighbors_flat(uint i, uint w, uint h, bool planes,
                                  device const float4 *sum, device const float4 *aov,
                                  device const float4 *normals) {
     uint x=i%w, y=i/w;
-    if(x<3u || y<3u || x+3u>=w || y+3u>=h) return false;
+    if(x<3u || y<3u || x+3u>=w || y+3u>=h) return 0u;
+    float sum_peak=0.f, peak=0.f;
+    bool quiet=true;
     float3 n=normals[i-1u].xyz, a=aov[i-1u].xyz, c=sum[i-1u].xyz;
     for(int r=1; r<=3; r+=2) {
         for(int dy=-r; dy<=r; dy+=r) {
@@ -8781,12 +8874,19 @@ inline bool still_neighbors_flat(uint i, uint w, uint h,
                 uint j=uint(int(y)+dy)*w+uint(int(x)+dx);
                 float3 u=aov[j].xyz, v=sum[j].xyz;
                 if(!all(abs(n-normals[j].xyz)<=0.045f) ||
-                   !all(abs(a-u)<=0.02f+0.03f*max(abs(a),abs(u))) ||
-                   !all(abs(c-v)<=0.001f+0.05f*max(abs(c),abs(v)))) return false;
+                   !all(abs(a-u)<=0.02f+0.03f*max(abs(a),abs(u)))) return 0u;
+                quiet=quiet && all(abs(c-v)<=0.001f+0.05f*max(abs(c),abs(v)));
+                if(!planes && !quiet) return 0u;
+                float brightness=maxc(v);
+                sum_peak+=brightness;
+                peak=max(peak,brightness);
             }
         }
     }
-    return true;
+    if(quiet || (planes && peak<0.027f && sum_peak<16.f*0.0045f)) return 1u;
+    // Tag a bounded, uniform receiver once. Do not revisit the centre
+    // sample's brightness when enforcing its prefix at four or eight.
+    return planes && peak<4.f && sum_peak<16.f ? 2u:0u;
 }
 
 // Cycles shared adaptive criterion: half-buffer error and 3x3 neighbour check.
@@ -8798,12 +8898,54 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
     if(i>=P.width*P.height)return;
     if(!active[i]){own[i]=1u;return;}
     if(P.sample_start+P.sample_count==1u && (atomic_load_explicit(&limits[3],memory_order_relaxed)&32u)) {
-        own[i]=still_neighbors_flat(i,P.width,P.height,sum,aov,normals) ? 1u:0u;
+        bool planes=(atomic_load_explicit(&limits[3],memory_order_relaxed)>>8)!=0u;
+        own[i]=still_neighbors_flat(i,P.width,P.height,planes,sum,aov,normals);
         return;
     }
     float n=max(aov[i].w,1.f);
     float3 c=sum[i].xyz,d=abs(c-2.f*half_sum[i].xyz);
     float err=(d.x+d.y+d.z)/n/(1e-4f+sqrt(max((c.x+c.y+c.z)/n,0.f)));
+    if ((P.guide_mode&0xc400u)==0x8000u && P.sample_start+P.sample_count==4u) {
+        // All lanes participate on the first check, including the entire
+        // receiver. Dilation uses these bounds only after an encoder fence.
+        bool through=half_sum[i].w>0.f;
+        uint x=i%P.width;
+        uint l=simd_max(through ? P.width-x : 0u);
+        uint r=simd_max(through ? x+1u : 0u);
+        if(simd_is_first() && r) {
+            atomic_fetch_max_explicit(&limits[1],l,memory_order_relaxed);
+            atomic_fetch_max_explicit(&limits[2],r,memory_order_relaxed);
+        }
+        own[i]=err<P.adaptive_threshold ? 2u:0u;
+        return;
+    }
+    // A rare transmitted emitter can be absent in both halves of a
+    // short pilot. Decide from first-surface class, never its radiance.
+    // The host clears bit 6 at the floor. Normal dilation includes edges.
+    if ((P.guide_mode&0xc400u)==0x8000u && half_sum[i].w>0.f &&
+        (atomic_load_explicit(&limits[3],memory_order_relaxed)&64u)) {
+        own[i]=0u;
+        return;
+    }
+    // Stop a sparse, fully transmissive interior on an identical
+    // prefix whether this pixel has seen a rare emitter or not. Test
+    // its primary class and the eight *other* paths' guides/radiance.
+    // Mixed silhouettes retain the original half-buffer error test.
+    if (P.sample_start+P.sample_count==48u && (P.guide_mode&0xc480u)==0x8080u &&
+        (atomic_load_explicit(&limits[3],memory_order_relaxed)&128u) &&
+        n==48.f && half_sum[i].w==n) {
+        uint x=i%P.width, y=i/P.width;
+        if(x>0u && x+1u<P.width && y>0u && y+1u<P.height) {
+            bool interior=true;
+            for(int dy=-1;dy<=1;++dy) for(int dx=-1;dx<=1;++dx) {
+                if(dx==0 && dy==0) continue;
+                uint j=uint(int(y)+dy)*P.width+uint(int(x)+dx);
+                interior=interior && half_sum[j].w==n &&
+                    all(abs(normals[j].xyz)<0.01f*n) && maxc(sum[j].xyz)<n;
+            }
+            if(interior) { own[i]=3u; return; }
+        }
+    }
     if (P.guide_mode & 0x400u) {
         // Noisy dark reflections and specular chains on matte receivers
         // can have the *same* class-A/B sums. Use both the second moment
@@ -9035,7 +9177,9 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
         own[i]=detail ? 0u : weak;
         return;
     }
-    float threshold=P.adaptive_threshold;
+    // Active tag 2 belongs only to the opaque plane allocator. Its
+    // split test can still retain an adjacent edge via ordinary dilation.
+    float threshold=active[i]==2u ? 0.70f : P.adaptive_threshold;
     if ((P.guide_mode & 0x2000u) && n >= 128.f && half_sum[i].w == n) {
         // Reject mixed-material footprints, very dark receivers and large
         // relative second moments. Neighbour dilation still follows.
@@ -9069,9 +9213,10 @@ kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *
         } else {
         bool conv=true;
         bool protect=false;
-        if ((P.guide_mode&0xc000u)==0xc000u && P.adaptive_min_spp>0u &&
+        bool glass_min=(P.guide_mode&0xc000u)==0x8000u && P.sample_start+P.sample_count==4u;
+        if (glass_min || ((P.guide_mode&0xc000u)==0xc000u && P.adaptive_min_spp>0u &&
             (P.sample_start+P.sample_count>P.adaptive_min_spp ||
-             (atomic_load_explicit(&count[3],memory_order_relaxed)&1u)!=0u)) {
+             (atomic_load_explicit(&count[3],memory_order_relaxed)&1u)!=0u))) {
             uint l=P.width-atomic_load_explicit(&count[1],memory_order_relaxed);
             uint r=atomic_load_explicit(&count[2],memory_order_relaxed);
             uint pad=max(8u,P.width/40u);
@@ -9079,14 +9224,22 @@ kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *
         }
         // The pilot already tested two rings. Dilating again would leak the
         // centre pixel back into its own stop decision via a neighbour.
-        if(P.sample_start+P.sample_count==1u && (atomic_load_explicit(&count[3],memory_order_relaxed)&32u)) {
-            conv=own[i]!=0u;
+        uint options=atomic_load_explicit(&count[3],memory_order_relaxed);
+        bool pilot=P.sample_start+P.sample_count==1u && (options&32u);
+        if(active[i]==2u && (options>>8)!=0u && P.sample_start+P.sample_count>=(options>>8)) {
+            conv=true;
+        } else if(P.sample_start+P.sample_count==48u && (P.guide_mode&0xc080u)==0x8080u &&
+           own[i]==3u && (atomic_load_explicit(&count[3],memory_order_relaxed)&128u)) {
+            conv=true;
+        } else if(pilot) {
+            conv=own[i]==1u;
         } else for(int y=max(0,int(gid.y)-1);y<=min(int(P.height)-1,int(gid.y)+1);++y)
             for(int x=max(0,int(gid.x)-1);x<=min(int(P.width)-1,int(gid.x)+1);++x) {
                 uint mark=own[uint(y)*P.width+uint(x)];
                 conv=conv && mark!=0u && !(protect && mark==2u);
             }
-        stay=active[i]!=0u && !conv && !((P.guide_mode&0x400u) && own[i]==2u);active[i]=stay?1u:0u;
+        stay=active[i]!=0u && !conv && !((P.guide_mode&0x400u) && own[i]==2u);
+        active[i]=stay ? (pilot && own[i]==2u ? 2u:active[i]) : 0u;
         }
     }
     uint cnt=simd_sum(stay?1u:0u);

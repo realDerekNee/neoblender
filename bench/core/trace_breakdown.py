@@ -49,7 +49,16 @@ def execute(
     eq6 = d.name in ("round69", "round71", "round73") and scene in SAFE
     product = (
         d.name
-        in {"round88", "round89", "round90", "round91", "round92", "round93", "round94"}
+        in {
+            "round88",
+            "round89",
+            "round90",
+            "round91",
+            "round92",
+            "round93",
+            "round94",
+            "round96",
+        }
         and scene in SAFE
         and not mode.startswith("ref")
     )

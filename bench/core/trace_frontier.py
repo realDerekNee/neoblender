@@ -10,7 +10,7 @@ import product_metal as pm
 import trace_adaptive as ta
 import trace_match as tm
 from paired_pacing import save
-from physics_r2_report import FG, GOLD, MINT, SOFT, canvas
+from physics_r2_report import FG, GOLD, MINT, SOFT, canvas, read
 from product_linear import image, load, tile
 from trace_breakdown import HITS, SAFE
 from trace_panels import TITLES, counters
@@ -44,6 +44,10 @@ def stages(dest, j, batch, spec):
     assert 0 < min(rec["ms"]) <= median(rec["ms"]) == rec["warm_ms"]
     log = (dest / "gpu.log").read_text()
     assert "Metal retry" not in log and log.count("backoff=true") == 4
+    if dest.parents[1].name == "round103":
+        from trace_dispatch import check
+
+        check(j, log)
     assert re.findall(HITS, log) == [("0", "0", "0")] * 4
     if int(dest.parents[1].name.removeprefix("round")) >= 88:
         ref = j["mode"].startswith("ref")
@@ -55,7 +59,7 @@ def stages(dest, j, batch, spec):
             == 4
         )
         core = flags["NB_RENDER_CORE"] == "1"
-        assert core == (not j["mode"].startswith("old"))
+        assert core == (not j["mode"].startswith(("old", "refOld")))
         assert log.count("materials=true" if core else "materials=false") == 4
         assert log.count("nb: glass resolve ") == (
             4
@@ -110,6 +114,25 @@ def stages(dest, j, batch, spec):
                 assert (region[2], region[3]) == ("true", "false")
         else:
             widths.append(1280)
+    neighbor = flags.get("NB_CORE_NEIGHBOR") == "1"
+    floor = int(flags.get("NB_CORE_GLASS_MIN", 0))
+    protect = floor in (8, 48, 96)
+    if floor > 8:
+        assert (
+            log.count(
+                f"nb: primary glass protected through {min(floor, j['spp'])} samples"
+            )
+            == 4
+        )
+    else:
+        assert "nb: primary glass protected through" not in log
+    assert log.count("nb: neighbor allocation before split checks") == 4 * neighbor
+    assert log.count("nb: glass span protected through 8 samples") == 4 * protect
+    if neighbor or protect:
+        assert all(
+            [k for _, k in changes[:3]] == ([1, 4, 8] if neighbor else [4, 8, 16])
+            for changes, _ in schedules
+        )
     hdr = flags.get("NB_CORE_GUIDE_HDR") == "1"
     assert log.count("nb: integrated HDR path guides") == (4 if hdr else 0)
     assert len(guides) == (4 if j["scene"] == SAFE[1] and not hdr else 0)
@@ -152,6 +175,8 @@ def stages(dest, j, batch, spec):
 
 
 def assess(root, n):
+    if n == 96:
+        raise ValueError("Discarded batch. Use trace_sparse_report.py offline.")
     audit = (
         Path(".audit/tools-r6/bench/physics").resolve() if n >= 88 else tm.timed.AUDIT
     )
@@ -164,19 +189,52 @@ def assess(root, n):
     ids = seed_set(79) if n == 90 else pm.seeds
     cy = d / "cycles" if n == 90 else root / "round70/cycles"
     spec = reference(root, 79) if n == 90 else ta.config(root)
+    if n == 99:
+        import trace_refill
+
+        ids, cy, spec = trace_refill.SEEDS, d / "cycles", trace_refill.reference(root)
+    elif n == 102:
+        import trace_independent
+
+        ids, cy, spec = (
+            trace_independent.SEEDS,
+            d / "cycles",
+            trace_independent.reference(root),
+        )
     records = ta.tc.verify(cy, spec)
     assert (
-        0 < load(d / "lease.json")["seconds"] < (400 if n >= 89 else 300)
+        0
+        < load(d / "lease.json")["seconds"]
+        < (400 if n == 90 else 310 if n == 93 else 300)
         and 0 < load(cy.parent / "lease.json")["seconds"] < 600
     )
     batch = load(d / "batch.json")
-    if n == 83:
+    if n == 99:
+        from trace_refill import plan
+    elif n == 102:
+        from trace_independent import plan
+    elif n == 101:
+        from trace_planes import plan
+    elif n == 103:
+        from trace_dispatch import plan
+    elif n == 83:
         from trace_products import plan
-    elif n in (89, 90):
-        from trace_tune import plan
+    elif n == 93:
+        from trace_guarded import plan
+    elif n == 90:
+        import trace_holdout
+    elif n == 89:
+        raise ValueError("Discarded batch. Use trace_discard.py offline.")
     else:
         from trace_costs import plan
-    assert batch == plan(n)
+    assert batch == (
+        trace_holdout.plan(root) if n == 90 else plan(root if n in (102, 103) else n)
+    )
+    if n == 90:
+        assert (d / "cycles/cycles128.py").read_text() == pm.blender_script()
+        assert read(d / "selection.csv") == [
+            {k: str(v) for k, v in r.items()} for r in batch["selection"]
+        ]
     counters(d)
     rows = []
     seeds = []
@@ -261,7 +319,8 @@ def assess(root, n):
             )
     save(d / "seed.csv", seeds)
     save(d / "speed.csv", rows)
-    plot(root, n, rows)
+    if n < 98:
+        plot(root, n, rows)
     return rows
 
 
@@ -271,10 +330,24 @@ def plot(root, n, rows):
     cy = d / "cycles" if n == 90 else root / "round70/cycles"
     panels = list(dict.fromkeys(x["scene"] for x in rows))
     board, _, txt = canvas(1664, 156 + len(panels) * 464)
-    txt(38, 46, f"第 {n} 轮    /    固定 Cycles，按通过的实测点选档", 37, FG, True)
+    title = (
+        "未参与选档的三颗种子，按预先选定的主方案复测"
+        if n == 90
+        else "固定 Cycles，按通过的实测点选档"
+    )
+    txt(38, 46, f"第 {n} 轮    /    " + title, 37, FG, True)
     txt(1628, 46, f"检验种子 {show}    ·    1280 × 720", 24, MINT, False, "rm")
     for i, scene in enumerate(panels):
         r = [x for x in rows if x["scene"] == scene]
+        if n == 90:
+            selection = read(d / "selection.csv")
+            names = {
+                t["mode"]
+                for t in selection
+                if t["scene"] == scene and t["role"] == "primary"
+            }
+            r = [t for t in r if t["mode"] in names]
+            assert len(r) == 2
         fastest = min(
             r,
             key=lambda x: (
@@ -331,7 +404,9 @@ def plot(root, n, rows):
             txt(
                 x,
                 y,
-                f"Neo    /    {mode}    ·    {row['spp']} spp    ·    {title}",
+                f"Neo   /   {mode}  ·  {title}"
+                if n >= 88
+                else f"Neo    /    {mode}    ·    {row['spp']} spp    ·    {title}",
                 23,
                 FG,
                 True,
