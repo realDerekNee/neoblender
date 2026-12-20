@@ -24,7 +24,7 @@ def inputs(src, binary):
     here = Path(__file__).resolve().parent
     production = here.parent / "production"
     files = [src, Path(binary), here / "cache.py", here / "edit.py", here / "run.py", here / "chart_stream.py",
-             here / "parallel_geometry.py",
+             here / "parallel_geometry.py", here / "pool.py", here / "blender_host.py",
              here.parents[1] / "interop/web/portal.py"]
     files += [production / f for f in ("capture.py", "materials.py", "config.py")]
     return [stamp(p) for p in files]
@@ -63,13 +63,19 @@ def publish(folder, source, started, row):
     return True
 
 
-def restore(folder, source, height):
+def generation(folder, source, height):
+    """Validated metadata also identifies the exact resident GPU generation."""
     try:
         data = json.loads((folder / "inputs.json").read_text())
         if (data["source"] == source and height == data["height"] and data["side"] in (4, 6)
                 and 0 <= data["count"] <= 16384 and data["deps"] == dependencies(folder)
                 and data["assets"] == contents(folder, data["side"], data["count"])):
-            return data["side"]
+            return data
     except (OSError, ValueError, KeyError, TypeError):
         pass
     return None
+
+
+def restore(folder, source, height):
+    data = generation(folder, source, height)
+    return data["side"] if data else None

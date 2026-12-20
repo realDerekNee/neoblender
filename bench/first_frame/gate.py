@@ -52,7 +52,8 @@ def evaluate(cycles, neo, tags):
         if (not matches(row) or not row["agx_exact"] or row["seeds"] != baseline["seeds"]
                 or row["device"] != "metal" or row.get("edits") or row.get("ref")):
             raise ValueError("different scene, seed or device")
-        cold = bool(row.get("pipeline") and row.get("variant") and not row.get("cache_hit"))
+        cold = bool(row.get("pipeline") and row.get("variant")
+                    and not any(row.get(k) for k in ("cache_hit", "archive", "resident", "blender_pool")))
         for final in range(1 + bool(row.get("refinement"))):
             name = tag + ("-full" if final else "")
             stats = row["refinement"] if final else row

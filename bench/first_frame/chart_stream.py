@@ -96,6 +96,8 @@ def worker():
 
     i = 0
     for line in sys.stdin:
+        if job.get("blender_pool") and line.strip() == "END":
+            break
         if line.strip() == "PREVIEW":
             if not low:
                 raise ValueError("unexpected end of preview")

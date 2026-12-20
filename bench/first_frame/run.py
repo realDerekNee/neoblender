@@ -1,6 +1,6 @@
 """Run from the worktree root under the shared gpu-lock.sh lease."""
 import argparse
-from contextlib import ExitStack
+from contextlib import ExitStack, suppress
 import json
 import os
 import queue
@@ -65,8 +65,9 @@ def blender(src, script, job):
         threads = 10
     elif script == "capture" and job.get("parallel_geometry") and job["name"] == "monster":
         threads = 6
+    marker = "import os,time;os.environ['NB_FILE_OPEN_NS']=str(time.time_ns())"
     return [BLENDER, "-b", "--factory-startup", "-Y", "--disable-depsgraph-on-file-load",
-            "-t", str(threads), str(src), "--python-exit-code", "2", "-P", str(file), "--",
+            "-t", str(threads), "--python-exit-code", "2", "--python-expr", marker, str(src), "-P", str(file), "--",
             json.dumps(job)]
 
 
@@ -100,6 +101,23 @@ class Events:
         self.thread = threading.Thread(target=drain, daemon=True)
         self.thread.start()
 
+    def finish(self, proc):
+        # A failed renderer can leave the chart readers waiting for their
+        # next page. Close stdin first. Popen.__exit__ alone closes stdout
+        # first and can deadlock against the reader thread.
+        with suppress(BrokenPipeError):
+            proc.stdin.close()
+        try:
+            proc.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        self.thread.join()
+
     def receive(self, event):
         line = self.inbox.get(timeout=120)
         if line is None or not line.startswith(event + " "):
@@ -110,7 +128,7 @@ class Events:
 class ChartWorkers:
     """Independent CPU workers. Original page numbers determine filenames."""
 
-    def __init__(self, stack, folder, job, src, env):
+    def __init__(self, stack, folder, job, src, env, open_job=None):
         self.workers = []
         self.next_page = 0
         self.events = []
@@ -119,12 +137,14 @@ class ChartWorkers:
         for slot in range(job["chart_workers"]):
             log = folder / (job["tag"] + f"-charts{slot}.log")
             output = stack.enter_context(log.open("w"))
-            proc = stack.enter_context(subprocess.Popen(
-                blender(src, "chart_stream", dict(job, chart_slot=slot)),
+            chart = dict(job, chart_slot=slot)
+            proc = stack.enter_context(open_job(chart) if open_job else subprocess.Popen(
+                blender(src, "chart_stream", chart),
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE if progressive else output,
                 stderr=subprocess.STDOUT, text=True, env=env))
             if progressive:
                 self.events.append(Events(proc, output))
+                stack.callback(self.events[-1].finish, proc)
             self.workers.append((proc, log))
 
     def submit(self, line):
@@ -187,7 +207,7 @@ def predict_glass(src):
     return b"ShaderNodeBsdfGlass" in block or b"ShaderNodeBsdfRefraction" in block
 
 
-def pipeline(src, folder, job, start):
+def pipeline(src, folder, job, start, open_job=None):
     """Start Metal alongside Blender, hand off as soon as scene.json and the last atlas are closed."""
     capture_log = folder / "capture.log"
     metal_log = folder / (job["tag"] + ".log")
@@ -200,14 +220,15 @@ def pipeline(src, folder, job, start):
     hint_ms = None
     progressive = bool(job.get("mip_size"))
     with ExitStack() as stack, metal_log.open("w") as f, capture_log.open("w") as cap:
-        baker = ChartWorkers(stack, folder, job, src, env) if job.get("stream_charts") else None
+        baker = ChartWorkers(stack, folder, job, src, env, open_job) if job.get("stream_charts") else None
         with subprocess.Popen([BINARY, json.dumps(payload)], stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE if progressive else f,
                               stderr=subprocess.STDOUT, env=env, text=True) as worker:
             events = Events(worker, f) if progressive else None
             try:
-                with subprocess.Popen(blender(src, "capture", job), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                      env=env, text=True) as proc:
+                capture = open_job(job) if open_job else subprocess.Popen(
+                    blender(src, "capture", job), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, text=True)
+                with capture as proc:
                     for line in proc.stdout:
                         cap.write(line)
                         if baker and line.startswith("CHART "):
@@ -236,9 +257,10 @@ def pipeline(src, folder, job, start):
                                 print("PREVIEW", json.dumps(preview), flush=True)
                                 full_charts = baker.refine(worker, result["tiles"])
             finally:
-                worker.stdin.close()
                 if events:
-                    events.thread.join()
+                    events.finish(worker)
+                else:
+                    worker.stdin.close()
     capture, _ = inspect_log(capture_log, proc.returncode)
     row, metrics = inspect_log(metal_log, worker.returncode)
     if charts is not None:
@@ -261,6 +283,22 @@ def record(path, row, job):
                  if k in result}, flush=True)
 
 
+def shader_options(parser):
+    parser.add_argument("--shader-cache", type=Path, help="local Metal binary archive directory")
+    parser.add_argument("--still-only", action="store_true", help="compile without wavefront or history kernels")
+
+
+def setup(args):
+    os.environ.update(RAYON_NUM_THREADS="5", OMP_NUM_THREADS="3", OPENBLAS_NUM_THREADS="1",
+                      NB_RENDER_CORE="1", NB_BENCH_STOP_ON_RESET="1", NB_ADAPTIVE="0",
+                      NB_FIRST_FRAME_TIMING="1", NB_CORE_PACED="1", NB_CORE_BANDS="small",
+                      NB_FIRST_FRAME_SINGLE_AS="1", NB_FIRST_FRAME_SHORT="1")
+    if args.still_only:
+        os.environ["NB_FIRST_FRAME_STILL"] = "1"
+    if args.shader_cache:
+        os.environ["NB_FIRST_FRAME_ARCHIVE"] = str(args.shader_cache.resolve())
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("scene", choices=["classroom", "monster"])
@@ -281,7 +319,10 @@ def main():
     p.add_argument("--chart-workers", type=int, choices=(1, 2), default=1)
     p.add_argument("--eager-shaders", action="store_true")
     p.add_argument("--uncached-shaders", action="store_true")
+    shader_options(p)
     a = p.parse_args()
+    if a.uncached_shaders and a.shader_cache:
+        p.error("archive reuse is incompatible with --uncached-shaders")
     max_samples = 128 if a.height <= 360 and a.mode == "direct" else 32
     if not 1 <= a.spp <= max_samples or not 8 <= a.height <= 1080 or a.seed < 0:
         p.error(f"expected 1–{max_samples} spp, 8–1080 high and a nonnegative seed")
@@ -298,16 +339,15 @@ def main():
     src = Path("target/scenes", SCENES[a.scene] + ".blend").resolve(strict=True)
     folder = a.folder.resolve()
     folder.mkdir(parents=True, exist_ok=True)
-    os.environ.update(RAYON_NUM_THREADS="5", OMP_NUM_THREADS="3", OPENBLAS_NUM_THREADS="1",
-                      NB_RENDER_CORE="1", NB_BENCH_STOP_ON_RESET="1", NB_ADAPTIVE="0",
-                      NB_FIRST_FRAME_TIMING="1")
+    setup(a)
     suite = "structural.json" if a.structural else "edits.json"
     edits = json.loads(Path(__file__).with_name(suite).read_text())[a.scene]
     if a.through > len(edits):
         p.error("edit index past the end of this sequence")
     tag = a.tag or ("neo" if a.mode == "cold" else a.mode)
-    job = dict(out=str(folder), name=a.scene, height=a.height, spp=a.spp, seed=a.seed, first_frame=True,
-               runs=1, ref=False, chunks=1, parts=1, part=0, tag=tag, edits=edits[:a.through])
+    job = dict(out=str(folder), name=a.scene, height=a.height, spp=a.spp, seed=a.seed, first_frame=True, smooth_falloff=True,
+               runs=1, ref=False, chunks=1, parts=1, part=0, tag=tag, edits=edits[:a.through],
+               still_only=a.still_only, archive=bool(a.shader_cache))
     if a.eager_shaders:
         if not a.stream_charts:
             p.error("--eager-shaders requires --stream-charts")

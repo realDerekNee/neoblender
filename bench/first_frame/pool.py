@@ -1,0 +1,149 @@
+"""Keep Blender hot across *uncached* .blend reads, no previous scene reuse."""
+import argparse
+from contextlib import ExitStack
+import json
+from pathlib import Path
+import subprocess
+import sys
+import threading
+import time
+
+import cache
+from resident import driver, request
+
+HOST = Path(__file__).resolve().with_name("blender_host.py")
+
+
+class Job:
+    """One framed exchange. Drain output and close input before reuse."""
+
+    def __init__(self, proc, src, started, job, charts):
+        self.proc = proc
+        self.stdin = self if charts else None
+        self.stdout = self.output()
+        self.returncode = None
+        self.done = threading.Event()
+        self.closed = False
+        proc.stdin.write(json.dumps(dict(job=job, charts=charts, src=str(src), started=started)) + "\n")
+        proc.stdin.flush()
+
+    def output(self):
+        try:
+            for line in self.proc.stdout:
+                if line.strip() == "NB_HOST_DONE":
+                    self.returncode = 0
+                    return
+                yield line
+        finally:
+            if self.returncode is None:
+                self.returncode = self.proc.poll() or 1
+            self.done.set()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *error):
+        if self.returncode != 0:
+            self.terminate()
+
+    def close(self):
+        if not self.closed:
+            self.closed = True
+            self.write("END\n")
+            self.flush()
+
+    def wait(self, timeout=30):
+        if not self.done.wait(timeout):
+            raise subprocess.TimeoutExpired("Blender request", timeout)
+        return self.returncode
+
+    def write(self, line):
+        return self.proc.stdin.write(line)
+
+    def flush(self):
+        self.proc.stdin.flush()
+
+    def terminate(self):
+        self.proc.terminate()
+
+    def kill(self):
+        self.proc.kill()
+
+
+class Hosts(ExitStack):
+    def __init__(self):
+        super().__init__()
+        self.processes = {}
+
+    @staticmethod
+    def stop(proc):
+        if proc.poll() is None:
+            proc.stdin.close()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+
+    def prepare(self, scene, threads):
+        # Command-line thread budgets must match the one-shot captures:
+        # serial subdivision for classroom, six graph threads for Monster.
+        keys = [("geometry", 1 if scene == "classroom" else 6), (0, threads), (1, threads)]
+        pending = []
+        for key in keys:
+            if key not in self.processes:
+                cmd = [driver.BLENDER, "-b", "--factory-startup", "-Y", "--disable-depsgraph-on-file-load",
+                       "-t", str(key[1]), "--python-exit-code", "2", "-P", HOST]
+                proc = self.enter_context(subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                                          stderr=subprocess.STDOUT, text=True))
+                self.callback(self.stop, proc)
+                self.processes[key] = proc
+                pending.append(proc)
+        for proc in pending:
+            for line in proc.stdout:
+                if line.strip() == "NB_HOST_READY":
+                    break
+            else:
+                raise RuntimeError("Blender host failed during startup")
+        return keys, bool(pending)
+
+    def render(self, root, row):
+        start = time.time_ns()
+        src, folder, job = request(root, row)
+        folder.mkdir(parents=True, exist_ok=True)
+        mip = row.get("mip_size", 192)
+        if mip not in (48, 96, 192):
+            raise ValueError("unsupported chart size")
+        source = cache.inputs(src, driver.BLENDER)
+        keys, startup = self.prepare(job["name"], 5)
+        job.update(mip_size=mip, chart_workers=2, bake_threads=5, stream_charts=True,
+                   eager_shaders=True, parallel_geometry=True, blender_pool=True,
+                   host_start=startup, host_ready_ms=(time.time_ns()-start)/1e6, cache_hit=False)
+
+        def open_job(data):
+            slot = data.get("chart_slot")
+            key = keys[0 if slot is None else slot+1]
+            return Job(self.processes[key], src, start, data, slot is not None)
+
+        captured, result = driver.pipeline(src, folder, job, start, open_job)
+        if source != cache.inputs(src, driver.BLENDER):
+            raise RuntimeError("source modified during capture")
+        captured["cached"] = cache.publish(folder, source, start, dict(captured, height=job["height"]))
+        for tag, record in (("capture", captured), (job["tag"] + "-capture", captured), (job["tag"], result)):
+            driver.record(folder / (tag + ".json"), record, dict(job, tag=tag))
+        print("RESULT", json.dumps(dict(job, **result), allow_nan=False), flush=True)
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("root", type=Path)
+    driver.shader_options(p)
+    args = p.parse_args()
+    driver.setup(args)
+    with Hosts() as hosts:
+        for line in sys.stdin:
+            hosts.render(args.root, json.loads(line))
+
+
+if __name__ == "__main__":
+    main()

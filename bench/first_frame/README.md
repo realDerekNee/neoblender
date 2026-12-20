@@ -214,3 +214,78 @@ python3 bench/first_frame/gate.py "$anchors" "$fast" cold0 sweep8 sweep16 sweep3
   pass all tags to gate.py. To verify edits at 12 spp, add `--spp 12` to
   the original cold, live and both full export commands. Use a new output
   directory per sample budget to retain all frames.
+
+### Round 3 · reusable Blender and Metal sessions
+
+Every command which renders or measures a scene needs the shared GPU lease.
+Split batches at eight minutes and wait at least 30 seconds after release.
+On this Mac, three 640×360 classroom runs produced a Metal command failure.
+Do not stress-test or automatically repeat a failed job. Use the short
+180-line trials below on this machine. The first-frame runner now opts
+into paced submission with one sample per command, small row bands and
+no retry on a command failure. These are work limits, **not** a driver fix.
+
+Run from the worktree root with the release build and the benchmark
+Python environment. Use one owner per output root. The examples below are
+individual commands to run under the lease. Use a fresh directory if you
+want to preserve previous measurements.
+
+```sh
+p=target/first-frame
+python3 bench/first_frame/run.py classroom fast "$p/classroom" --tag fresh --height 180 --spp 8 --parallel-geometry --stream-charts --chart-workers 2 --bake-threads 5 --eager-shaders --mip-size 192 --still-only --uncached-shaders
+python3 bench/first_frame/run.py classroom warm "$p/classroom" --tag populate --height 180 --spp 8 --still-only --shader-cache "$p/metal"
+python3 bench/first_frame/run.py classroom warm "$p/classroom" --tag reopen --height 180 --spp 8 --still-only --shader-cache "$p/metal"
+```
+
+* `--still-only` excludes animation history and wavefront kernels from the
+  source library. Use with prepared, fused stills only. It leaves the
+  integrator and sample sequence intact.
+* `--shader-cache` enables an explicit Metal binary archive for each
+  specialized render pipeline. The path depends on the source and library
+  bytes, math options, device and all nine function constants. Metal's
+  fail-on-archive-miss option verifies the specialization. The first miss
+  includes building the archive. Missing, rejected or unwritable archives
+  fall back to compilation. `archive_hit` and `archive_miss` in `stages`
+  are counts. `archive_write` is included in `pipeline` time. The source
+  library and denoiser still use their own system caches. A unique cold
+  variant cannot use this archive.
+* `fast` always starts Blender and regenerates the inputs. `warm` starts
+  a new renderer and checks the evaluated scene on disk before reuse.
+  The controlled cold measurement uses `fast --uncached-shaders`, with
+  all scene preparation and PNG output included. This does not purge
+  shared macOS caches. The command-line marker separates startup before
+  the file argument, file open to script entry, and script initialization.
+* `pool.py` keeps Blender processes initialized but opens a new Main database
+  and captures the entire source for every input line. It reuses neither
+  an evaluated scene nor a PNG. The two chart workers can serve both
+  demos. Graph workers are keyed by Blender's thread count. An initial
+  `host_start` includes loading the required workers. The timed request
+  starts before preparation. Each capture starts its own Metal process.
+* `resident.py` owns a Metal process on stdin/stdout. An empty input cache
+  invokes Blender to populate it. A scene switch releases the previous
+  prepared scene, keeping the device and PSOs. On a repeated open the
+  service checks the entire generation before and after rendering. It
+  can then reuse geometry, the BVH and textures. The first request
+  includes starting the renderer. All requests trace from sample zero
+  including when only the seed changes. EOF closes the process.
+
+```sh
+printf '%s\n' '{"name":"classroom","tag":"import1","height":180,"spp":8}' '{"name":"classroom","tag":"import2","height":180,"spp":8}' | python3 bench/first_frame/pool.py "$p" --still-only --shader-cache "$p/metal"
+printf '%s\n' '{"name":"classroom","tag":"open1","height":180,"spp":8}' '{"name":"classroom","tag":"draw2","height":180,"spp":8,"seed":99}' '{"name":"monster","tag":"switch","height":180,"spp":12}' | python3 bench/first_frame/resident.py "$p" --still-only --shader-cache "$p/metal"
+```
+
+The lamp, object, chart and BSDF controls were adapted from
+`explore/production-scenes` through `3a92765`. The first-frame jobs enable
+the file's quadratic falloff smoothing. A static Diffuse/Glossy mixture
+uses the captured tint and weight. Mixed Beckmann is still approximated
+by GGX. Isotropic standalone Beckmann uses its own distribution. Gamma
+is applied to monochrome point or corner attributes before interpolation.
+When no alpha surface exists, a shadow exclusion can share the primary
+BVH. A shadow ray hitting such a face must still check for blockers behind
+it. Genuine alpha and curve scenes retain their original restrictions.
+
+For native-resolution references use `reference.py --height 180` with
+each of `--tag cycles`, `--tag refA` and `--tag refB`. Run `gate.py` as
+in round 2. Run `disagreement.py path/to/cycles candidate.png ...` for
+per-cell cross-products and signed RGB biases. These values help locate
+errors and never enter rendering or the acceptance test.
