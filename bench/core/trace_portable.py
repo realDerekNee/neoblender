@@ -1,4 +1,4 @@
-"""Replay the R90 price gates and R96 image diagnostics from exported evidence with plain Python 3.10+.
+"""Replay paired still timing gates and glass diagnostics from exported evidence with plain Python 3.10+.
 
 The report archives contain scalar image sums, not whole frames. Use --extract only
 in the original raw data directory after the native audit. This extra check does
@@ -15,7 +15,15 @@ from pathlib import Path
 from statistics import median
 from zipfile import ZipFile
 
-SEEDS = {90: (1013, 2027, 4051), 96: (1877, 7937, 16381)}
+SEEDS = {
+    90: (1013, 2027, 4051),
+    96: (1877, 7937, 16381),
+    99: (1877, 7937, 16381),
+    102: (1571, 5657, 13859),
+    104: (7127, 11939, 29017),
+}
+MODES = {90: 7, 99: 1, 102: 2, 104: 3}
+
 SHAPE = (720, 1280, 3)
 
 
@@ -35,7 +43,7 @@ def sums(x, y):
 def extract(d, n):
     import numpy as np
 
-    assert n == 90
+    assert n in MODES
     seeds = SEEDS[n]
     known = {(key(r), int(r["seed"])): r["hash"] for r in rows(d, "seed.csv")}
     info = {}
@@ -59,6 +67,12 @@ def extract(d, n):
             a.append(x)
             b.append(y)
         sm["pair"] = sums((a[0] + a[1]) / 2, (b[0] + b[1]) / 2)
+        if n >= 99:
+            sm["cross"] = {
+                f"{i}/{j}": sums(x, y)
+                for i, x in zip(seeds, a, strict=True)
+                for j, y in zip(seeds, b, strict=True)
+            }
         info[name] = sm
     (d / "moments.json").write_text(json.dumps(info, indent=2, allow_nan=False) + "\n")
 
@@ -137,23 +151,72 @@ def patches(d):
             close(100 * count / 4071, row["near_black_pct"])
 
 
+def verify_glass(d):
+    """Read this specific NumPy archive without importing numpy or loading pickles."""
+
+    def avg(name):
+        data = f.read(name + ".npy")
+        assert data[:8] == b"\x93NUMPY\x01\x00"
+        header = data[10 : 10 + int.from_bytes(data[8:10], "little")]
+        assert b"(69, 59, 3)" in header
+        fmt = "<f" if b"'<f4'" in header else "<d"
+        assert fmt == "<f" or b"'<f8'" in header
+        body = data[10 + len(header) :]
+        assert len(body) == 4071 * 3 * struct.calcsize(fmt)
+        return math.fsum(v for (v,) in struct.iter_unpack(fmt, body)) / (4071 * 3)
+
+    with ZipFile(d / "crops.npz") as f, ZipFile(d / "evidence.zip") as log:
+        assert f.testzip() is None
+        assert log.read("flux.csv") == (d / "flux.csv").read_bytes()
+        target = {s: avg("cycles_" + str(s)) for s in (8311, 15493, 23887)}
+        reference = sum(target.values()) / len(target)
+        for s in SEEDS[99]:
+            raw = avg(f"metal_{s}_raw")
+            for row in rows(d, "flux.csv"):
+                if int(row["seed"]) != s:
+                    continue
+                level = avg(f"stage_{s}_" + row["stage"])
+                close(level, row["mean"])
+                close(100 * (level / raw - 1), row["raw_pct"])
+                close(100 * (level / reference - 1), row["target_pct"])
+                for k, v in target.items():
+                    close(100 * (level / v - 1), row[f"ref{k}"])
+            out = avg(f"metal_{s}_f32")
+            close(out, avg(f"stage_{s}_out"))
+            assert abs(out / raw - 1) <= 0.02
+            print(
+                s,
+                "glass vs raw",
+                round(100 * (out / raw - 1), 3),
+                "% vs reference",
+                round(100 * (out / reference - 1), 3),
+                "%",
+            )
+        for row in rows(d, "commands.csv"):
+            assert float(row["max_ms"]) <= 12 and int(row["largest"]) <= 16384
+        assert log.read("commands.csv") == (d / "commands.csv").read_bytes()
+        assert len(rows(d, "commands.csv")) == 12
+
+
 def replay(d, n):
     if n == 96:
         patches(d)
         print("96 discarded. Six completed patch pairs checked. No timing.")
         return
-    assert n == 90
+    assert n in MODES
     seeds = SEEDS[n]
+    if n == 99:
+        verify_glass(d)
     info = json.loads((d / "moments.json").read_bytes())
     rec = {(key(r), int(r["seed"])): r for r in rows(d, "seed.csv")}
     table = rows(d, "speed.csv")
-    assert len(info) == len(table) == 7 and len(rec) == 3 * len(table)
+    assert len(info) == len(table) == MODES[n] and len(rec) == 3 * len(table)
     with ZipFile(d / "evidence.zip") as f:
         assert not f.testzip()
         for name in [
             "seed.csv",
             "speed.csv",
-            "verified.csv",
+            "verified.csv" if n == 90 else "pacing.csv",
             "PLAN.md",
             "counters.csv",
         ]:
@@ -230,6 +293,18 @@ def replay(d, n):
             close(median(left), row["ms"])
             close(median(right), row["cy_ms"])
             assert str(ok) == row["qualified"] and bool(row["speed"]) == ok
+            if n >= 99:
+                within = 0
+                for i in seeds:
+                    for j in seeds:
+                        v = accum["cross"][f"{i}/{j}"]
+                        close(v[0], accum[str(i)]["sums"][0])
+                        close(v[1], accum[str(j)]["sums"][1])
+                        if i == j:
+                            assert v == accum[str(i)]["sums"]
+                        e, r = errors(v)
+                        within += int(abs(e) <= 2 and r <= 6)
+                print(label, "cross", within, "/9")
             if ok:
                 close(median(right) / median(left), row["speed"])
             print(
@@ -243,7 +318,7 @@ def replay(d, n):
 
 if __name__ == "__main__":
     if not sys.argv[1:] or sys.argv[1:] == ["--extract"]:
-        raise SystemExit("usage: trace_portable.py [--extract] round90 [round96]")
+        raise SystemExit("usage: trace_portable.py [--extract] roundNN [roundNN ...]")
     if not __debug__:
         raise RuntimeError("Run without -O")
     for folder in sys.argv[1:]:
