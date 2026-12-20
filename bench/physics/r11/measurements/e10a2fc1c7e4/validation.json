@@ -1,0 +1,147 @@
+{
+  "commit": "e10a2fc1c7e414528039c2b38694094d1803ddac",
+  "gates": {
+    "white": 9,
+    "physics": {
+      "common_failed": [],
+      "stress_failed": [],
+      "mean_failed": [],
+      "spatial_failed": [
+        "port2",
+        "port60"
+      ]
+    },
+    "product": {
+      "common_failed": [],
+      "stress_failed": [],
+      "mean_failed": [],
+      "spatial_failed": [
+        "port2",
+        "port60"
+      ]
+    }
+  },
+  "r5": {
+    "screen": {
+      "n": 1000,
+      "usable": 987,
+      "passed": 640,
+      "near_noise": 347,
+      "strong": 0,
+      "black_both": 13,
+      "black_one": 0,
+      "rate_pct": 64.84295845997974
+    },
+    "final": {
+      "n": 1000,
+      "usable": 987,
+      "passed": 977,
+      "near_noise": 9,
+      "strong": 1,
+      "black_both": 13,
+      "black_one": 0,
+      "rate_pct": 98.98682877406281
+    },
+    "retries": 360,
+    "screen_Cycles_matches_R9": 1000,
+    "R9": {
+      "commit": "9536ff2de708c64cb764219a4c589afef4f9a85a",
+      "same_budget_Cycles": 991,
+      "same_budget_and_neo_hash": 13,
+      "lost": [
+        "r11072",
+        "r2524"
+      ],
+      "gained": [],
+      "black_changed": [],
+      "severity": []
+    },
+    "R10_stock": {
+      "commit": "d4b69a442f04b012b2b04eb5f411d219305547f7",
+      "same_budget_Cycles": 1000,
+      "same_budget_and_neo_hash": 960,
+      "lost": [],
+      "gained": [],
+      "black_changed": [],
+      "severity": []
+    },
+    "R10_repaired": {
+      "commit": "9256147e26e8bb8ac96339cf61a170d17d83a148",
+      "same_budget_Cycles": 991,
+      "same_budget_and_neo_hash": 326,
+      "lost": [
+        "r11072",
+        "r2524"
+      ],
+      "gained": [],
+      "black_changed": [],
+      "severity": []
+    }
+  },
+  "r6": {
+    "screen": {
+      "n": 1000,
+      "usable": 987,
+      "passed": 552,
+      "near_noise": 433,
+      "strong": 2,
+      "black_both": 13,
+      "black_one": 0,
+      "rate_pct": 55.92705167173252
+    },
+    "final": {
+      "n": 1000,
+      "usable": 987,
+      "passed": 924,
+      "near_noise": 63,
+      "strong": 0,
+      "black_both": 13,
+      "black_one": 0,
+      "rate_pct": 93.61702127659575
+    },
+    "retries": 448,
+    "screen_Cycles_matches_R9": 1000,
+    "R9": {
+      "commit": "9536ff2de708c64cb764219a4c589afef4f9a85a",
+      "same_budget_Cycles": 991,
+      "same_budget_and_neo_hash": 13,
+      "lost": [
+        "r11072",
+        "r2524",
+        "r4324",
+        "r290",
+        "r10265",
+        "r11386"
+      ],
+      "gained": [
+        "r3578"
+      ],
+      "black_changed": [],
+      "severity": []
+    },
+    "R10_stock": {
+      "commit": "d4b69a442f04b012b2b04eb5f411d219305547f7",
+      "same_budget_Cycles": 1000,
+      "same_budget_and_neo_hash": 954,
+      "lost": [],
+      "gained": [],
+      "black_changed": [],
+      "severity": []
+    },
+    "R10_repaired": {
+      "commit": "9256147e26e8bb8ac96339cf61a170d17d83a148",
+      "same_budget_Cycles": 991,
+      "same_budget_and_neo_hash": 326,
+      "lost": [
+        "r11072",
+        "r2524",
+        "r290",
+        "r10265",
+        "r11386"
+      ],
+      "gained": [],
+      "black_changed": [],
+      "severity": []
+    }
+  }
+}

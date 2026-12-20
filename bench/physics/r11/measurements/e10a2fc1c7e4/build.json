@@ -1,0 +1,23 @@
+{
+  "commit": "e10a2fc1c7e414528039c2b38694094d1803ddac",
+  "subject": "Verify 21 paired Studio trials and withhold both adaptive changes [skip ci]",
+  "objects": {
+    "crates": "32d186e64249dfaed21c2ea2cfadd9b6d37647fb",
+    "Cargo.toml": "7d8e0a53ae97d9e38bfd1fb6771c7c4b2de50412",
+    "Cargo.lock": "a6aa9343de3f4d974cd9017f1310cefe2f22b057",
+    "bench/core/dial.nb": "f4b160bfe1fec80e732bfd73fad1cfb743be05a6",
+    "bench/core/panels.nb": "1fddc26c2783faf3664132dcec61c856258e154c",
+    "bench/core/precision.nb": "48903ea47644e8ab3d506914731d2a1c2cb1ea70",
+    "bench/core/precision_m.nb": "001cc28735533e6162e4d8a7b05f0f534cddb88a",
+    "bench/scenes/q02_caustics.nb": "f27652ee79e40665fd682a08285c8596f78835f4"
+  },
+  "metallib_sha256": "5df1ae394a5b36eff397a59a0150b83c727989e0800bb8b72882eff4a651b59e",
+  "metallib_bytes": 1536408,
+  "adapter": "68819a0f1c74f4f4e5d454252a253e5c5c5358ec31ccc2612be272293feed2b8",
+  "binaries": {
+    "pe10a2fc1c7.sha": "9d562ee918d5a22d9e71c8b7c98641bbd85609a7c22614831146c85f6cd8054b",
+    "pe10a2fc1c7": "5a9b3621bdc48575355b33c5eba6546e415412ec2fbdf456d6065460284792d7",
+    "libtests": "1dca9528b95d0d66b1dd85e0889fd6b63752f74097293262002c404402273ef1"
+  },
+  "working_bytes": 941023232
+}
