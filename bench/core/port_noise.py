@@ -50,7 +50,24 @@ def main():
         depth.write(d / "cycles/plan.json", plan)
         depth.write(d / "build.json", timed.load(root / "round60/build.json"))
         mb.batch(d, str(root), "worker")
-    elif cmd == "worker":
+    elif cmd == "joint":
+        import reject_shading as reject
+
+        nxt = root / "round63"
+        assert (
+            not (d / "lease.json").exists() and not (d / "cycles/blender.log").exists()
+        )
+        assert timed.load(d / "cycles/plan.json") == job(root)
+        nxt.mkdir()
+        (nxt / "inputs.json").write_bytes((root / "round59/inputs.json").read_bytes())
+        depth.write(nxt / "config.json", reject.config(nxt))
+        mb.batch(d, str(root), "joint-worker")
+        assert timed.load(d / "completed.json") == ["ports", "shading"]
+        depth.write(
+            nxt / "lease.json",
+            {**timed.load(d / "lease.json"), "shared_with": "round62"},
+        )
+    elif cmd in ("worker", "joint-worker"):
         mb.locked()
         plan = d / "cycles/plan.json"
         assert timed.load(plan) == job(root)
@@ -63,6 +80,12 @@ def main():
                 timed.load(root / "round60" / name / "settings.json"),
             )
         mb.locked()
+        if cmd == "joint-worker":
+            import reject_shading as reject
+
+            depth.write(d / "completed.json", ["ports"])
+            reject.worker(root / "round63")
+            depth.write(d / "completed.json", ["ports", "shading"])
     elif cmd == "score":
         score(root, d)
     else:
