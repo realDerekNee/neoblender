@@ -25,6 +25,8 @@ def check(folder, version):
 
     assert {key(r) for r in timing} == {(n, i) for n in names for i in frames}
     assert len({r["native_sha"] for r in timing}) == len({r["reference_sha"] for r in timing}) == 39
+    a0 = read(folder, "first-half")
+    assert len(a0) == 39
     for t in timing:
         batches = [r for r in raw if key(r) == key(t)]
         assert len(batches) == 8
@@ -51,6 +53,12 @@ def check(folder, version):
         assert t["screen_10"] == str(both and float(t["speed_half"]) >= 10)
         (q,) = [r for r in quality if key(r) == key(t)]
         assert q["version"] == version
+        (a_row,) = [r for r in a0 if key(r) == key(t)]
+        assert a_row["native_sha"] == t["native_sha"] and a_row["first"] == t["first"]
+        for field in ("native_s", "cycles_a_s"):
+            assert isclose(float(a_row[field]), float(t[field]))
+        (target_a,) = [r for r in tests if r["target"] == "A"]
+        assert all(a_row[k] == target_a[k] for k in fields)
     for n in names:
         (d,) = [r for r in summary if r["scene"] == n]
         rows = [r for r in timing if r["scene"] == n]
@@ -62,6 +70,10 @@ def check(folder, version):
         for k, c in [("2048", "cycles2048_s"), ("_half", "faster_half_s")]:
             assert isclose(float(d["speed" + k]), float(d[c]) / float(d["native_s"]))
             assert isclose(float(d["min" + k]), min(float(r["speed" + k]) for r in rows))
+        full = [r for r in quality if r["scene"] == n]
+        assert isclose(max(abs(float(r["worst"])) for r in full), float(d["peak"]))
+        for k in (*fields, "mae", "outliers", "over10", "p99_tile"):
+            assert isclose(sum(float(r[k]) for r in full) / 13, float(d[k]))
         for k in fields:
             assert isclose(
                 float(d["min_margin_" + k]),
@@ -91,7 +103,21 @@ def verify(out):
     )
     baseline = read(out, "prior-batches")
     assert len(baseline) == 130
+    assert len({(r["scene"], r["frame"], r["i"]) for r in baseline}) == 130
     assert all(row in after for row in baseline)
+    groups = read(out, "process")
+    for n in names:
+        selected = [g for g in groups if g["scene"] == n]
+        assert [int(f) for g in selected for f in g["frames"].split()] == list(frames)
+        for g in selected:
+            t = [r for r in cur if r["scene"] == n and r["frame"] in g["frames"].split()]
+            assert [r["first"] for r in t] == ["True"] + ["False"] * (len(t) - 1)
+            assert isclose(sum(float(r["native_s"]) for r in t), float(g["render_s"]))
+            assert 0 < float(g["render_s"]) <= float(g["through_png_s"]) <= float(g["seconds"])
+        ratio = sum(float(r["faster_half_s"]) for r in cur if r["scene"] == n) / sum(
+            float(g["seconds"]) for g in selected
+        )
+        print(n, "timing ratio with process costs", round(ratio, 3))
     print("Original 130 records retained. Added", len(after) - len(baseline), "independent batches.")
 
 
