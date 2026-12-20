@@ -925,3 +925,22 @@ for multi-lobe hits and indirect bounces, where visibility masks and
 project clamping affect the result. To test this change, compare both
 the original and SSS-disabled scene at identical seeds. Inspect the
 nose as well as the brow and validate the timed frames separately.
+
+### Passing the native film to Blender
+
+Each native frame is an interleaved, linear float32 buffer with three
+RGBA passes. The producer validates and closes the complete file before
+publishing it. Keep the file immutable until composition finishes. The
+reader checks its exact size before mapping and validates all passes,
+including unused ones. It splits disjoint row ranges between four CPU
+workers, normalizes the samples, flips the vertical axis and populates
+contiguous arrays for the passes used by the project. The workers touch
+only NumPy memory. The main thread performs every Blender API call.
+
+Record the total of read, normalization, node update and compositing.
+The read phase opens the mapping. Faulting in its pages is charged to
+normalization. A later replay of a large intermediate may be much
+slower than reading the frame just written by the renderer. When
+comparing implementations, retain the source and verify SHA-256 for
+each of the four composited float RGB outputs. Keep delayed replays
+separate from the same-session CPU comparison.

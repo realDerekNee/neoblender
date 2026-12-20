@@ -93,6 +93,7 @@ bpy.utils.register_class(Film)
 r.engine = Film.bl_idname
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from constant_mask import prepare
+from film_planes import open_film, unpack
 
 constant = {}
 if requested == "project" and os.getenv("NB_STATIC_MASK", "1") == "1":
@@ -109,17 +110,14 @@ for i in range(job["count"]):
                 raise TimeoutError("no film")
             time.sleep(0.002)
         t = time.perf_counter()
-    pixels = np.fromfile(Path(job["source"]) / f"{i}.film", "<f4").reshape(h, w, 3, 4)
-    loaded = time.perf_counter()
-    pixels /= job["spp"]
-    if not np.isfinite(pixels).all() or pixels[:, :, 0, :3].max() <= 0:
-        raise ValueError("invalid native passes")
+    with open_film(Path(job["source"]) / f"{i}.film", w, h) as source:
+        loaded = time.perf_counter()
+        planes = unpack(source, w, h, job["spp"], images)
     normalized = time.perf_counter()
     for j, node in images.items():
-        node.image.pixels.foreach_set(
-            np.ascontiguousarray(pixels[::-1, :, j, :]).ravel()
-        )
+        node.image.pixels.foreach_set(planes[j].ravel())
         node.image.update()
+    del planes
     tree.update_tag()
     sc.update_tag()
     ready = time.perf_counter()
