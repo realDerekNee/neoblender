@@ -1918,7 +1918,8 @@ fn system_default_device() -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
 }
 
 // The built-in library, preview archives and unchanged MSL source must
-// agree on all transport switches. Unclamped is the product default in R6.
+// agree on compile-time switches. R7 carries the actual clamp, blur,
+// bounce limits and directionality in Params for each individual scene.
 fn product_transport() -> bool {
     use crate::pathtracer as pt;
     product_switches(
@@ -1930,15 +1931,33 @@ fn product_transport() -> bool {
 }
 
 fn product_switches(reference: bool, reciprocal: bool, blur: bool, unclamped: bool) -> bool {
-    !reference && reciprocal && !blur && unclamped
+    !reference && reciprocal && blur && !unclamped
 }
 
 #[test]
 fn preview_only_accepts_the_shipped_transport() {
+    // Gate the archive with the actual MSL defaults, including overrides
+    // that select a different library even with the same scene.
+    let defaults = [
+        ("NB_REF", false),
+        ("NB_RECIPROCAL", true),
+        ("NB_BLUR", true),
+        ("NB_UNCLAMPED", false),
+    ];
+    for (name, value) in defaults {
+        let expected = format!("#define {name} {}", u8::from(value));
+        assert!(SRC.lines().any(|line| line == expected), "{expected}");
+    }
+    if ["PHYSICS_REFERENCE", "LEGACY_TRANSPORT", "PHYSICS_UNCLAMPED"]
+        .iter()
+        .all(|key| neoblender_ir::envvar::var_os(key).is_none())
+    {
+        assert!(product_transport());
+    }
     for mask in 0..16 {
         assert_eq!(
             product_switches(mask & 1 != 0, mask & 2 != 0, mask & 4 != 0, mask & 8 != 0),
-            mask == 0b1010
+            mask == 0b0110
         );
     }
 }
