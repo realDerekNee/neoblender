@@ -69,3 +69,17 @@ python3 bench/fuzz/postscale3.py .audit/demo .audit/demo-results
 从第三轮存档复核时将 `.audit/demo` 换为 `.audit/rnd3`，对两个测量命令附加 `--check`。筛查和复验各自针对修复前后的失败集裁决。修前复采而修后初筛已过的样本不再用高采样替换。修后新增的初筛失败会单独生成高采样输入。
 
 主筛尚未跑完时，`review3.py` 增加 `--prefix --verify` 并去掉 `--product`，可只复核连续且完整的千景段。输出名称带 `-prefix`，有一个缺失项即截断，不能覆盖全量结果。产品档独立复核可在 `postscale3.py` 命令后增加 `--source .audit/rnd2`，核实抽样顺序和母集。
+
+## 随机场景中的材质对照
+
+在首批连续 4,000 景的复判结果中固定全部 69 个明显偏差。以同一物理预算、同一份可执行文件分别启用互易和方向性材质，并逐帧比较重新跑出的 Cycles 与原复判的线性 RGB。此处按原失败选样，结果不能并入总体通过率。
+
+```sh
+for ext in '' .sha .sss
+do
+  ln ".audit/scaled$ext" ".audit/directional$ext"
+done
+python3 bench/fuzz/transfer3.py .audit/rnd3 .audit/results3
+```
+
+以上命令用于有完整复判数据、尚无 `transfer/` 的目录。已有存档时只需执行最后一行并附加 `--check`，无需构建程序或重新链接。输出为 `transfer.csv`。其中 `original` 是第二轮基线，后两列判定来自相同的第三轮构建，仅材质开关不同。

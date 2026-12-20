@@ -6,7 +6,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 
 def files(base):
-    for name in ("retry","fog","product","early","ports","asprobe","confirm","scale"):
+    for name in ("retry","fog","product","early","ports","asprobe","confirm","scale","transfer"):
         root = base/name
         if not root.is_dir():
             raise ValueError(f"missing {root}")
@@ -19,7 +19,8 @@ def files(base):
             if item.suffix in (".json",".jsonl",".f32",".hdr",".sha") or item.name == "run.log":
                 yield item
     for file in ("test-guard.log","cpu-after.log","compile6.log","parallel.log",
-                 "product.log","ports.log","fog.log","early.log","diagfix.log","scale.log"):
+                 "product.log","ports.log","fog.log","early.log","diagfix.log","scale.log",
+                 "after-scale.log","transfer.log","r5-tests.log","test-scaled.log"):
         yield base/file
 
 
@@ -47,7 +48,7 @@ def archive(base, dest):
     partial.rename(dest)
     with dest.open("rb") as f:
         total=hashlib.file_digest(f,"sha256").hexdigest()
-    dest.with_suffix(".sha256").write_text(f"{total}  {dest.name}\n")
+    dest.with_name(dest.name+".sha256").write_text(f"{total}  {dest.name}\n")
     print(len(leaves),"verified entries,",sum(k.endswith(".f32") for k in leaves),"RGB files",total)
 
 
