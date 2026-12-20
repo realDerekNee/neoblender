@@ -12,6 +12,33 @@ from unittest.mock import patch
 import quiet
 
 
+class MemoryTest(unittest.TestCase):
+    def test_query_only_and_fail_closed(self):
+        msg = "The system has 68719476736 bytes.\nSystem-wide memory free percentage: 61%\n"
+        with patch.object(quiet.subprocess, "check_output", side_effect=[msg, "", OSError()]) as read:
+            self.assertEqual(quiet.available_percent(), 61)
+            self.assertEqual(quiet.available_percent(), 0)
+            self.assertEqual(quiet.available_percent(), 0)
+            read.assert_called_with(["/usr/bin/memory_pressure", "-Q"], timeout=2, text=True)
+
+    def test_reserve_is_checked_at_launch_and_monitored_while_active(self):
+        with (
+            patch.object(quiet, "owns", return_value=True),
+            patch.object(quiet, "competing", return_value=[]),
+            patch.object(quiet, "available_percent", side_effect=[54, 55, 49]),
+            patch.object(quiet.subprocess, "Popen") as launch,
+            patch.object(quiet.time, "monotonic", side_effect=[0, 0, 2, 2]),
+            patch.object(quiet, "stop_child") as stop,
+        ):
+            args = (["gpu_bench"], {"NB_MIN_FREE_PERCENT": "50"}, False, True, 55, object(), {})
+            self.assertEqual(quiet.run_locked(*args), 77)
+            launch.assert_not_called()
+            job = launch.return_value.__enter__.return_value
+            job.communicate.side_effect = quiet.subprocess.TimeoutExpired("gpu_bench", 1)
+            self.assertEqual(quiet.run_locked(*args), 77)
+            stop.assert_called_once_with(job)
+
+
 class LeaseTest(unittest.TestCase):
     def test_turn_rechecks_competitors_and_ownership_before_every_launch(self):
         with (
