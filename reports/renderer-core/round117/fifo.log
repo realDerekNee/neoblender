@@ -1,0 +1,2 @@
+2026-12-20 05:50:39  take   nb-render-core         pid 45273  等了 16m27s    bench/core/trace_islands.py ../../neoblender-renderer/core run --r6 --slots
+2026-12-20 05:51:09  free   nb-render-core         pid 45273  拿了 30s       bench/core/trace_islands.py ../../neoblender-renderer/core run --r6 --slots
