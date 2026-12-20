@@ -3390,7 +3390,8 @@ mod guide_tests {
             for si in 0..8192 {
                 let mut sample = Sampler::new(0, 0, 0x2dc842a9, si);
                 let mut split = GlassSplitSample::default();
-                sum += trace_path::<false>(&ctx, [0., 0., 0.5], [0., 0., -1.], &mut sample, &mut split).l[0] as f64;
+                sum +=
+                    trace_path::<false>(&ctx, [0., 0., 0.5], [0., 0., -1.], &mut sample, &mut split, false).l[0] as f64;
             }
             sum / 8192.
         };
@@ -3506,12 +3507,44 @@ mod guide_tests {
     }
 }
 
+// Keep the emitter and specular throughput coupled to the path for the
+// denoising guide. This never changes radiance, BSDF sampling or visibility.
+// An explicit guide mode wins. Only select this for transmissive stills.
+pub(crate) fn integrated_hdr_requested() -> bool {
+    neoblender_ir::envvar::var("CORE_GUIDE_HDR").as_deref() == Ok("1")
+        && neoblender_ir::envvar::var_os("GUIDE_MODE").is_none()
+}
+
+fn cpu_hdr_guide(ctx: &Ctx) -> bool {
+    crate::renderer_core_enabled() && integrated_hdr_requested() && ctx.mats.iter().any(|m| m.m.transmission > 1e-5)
+}
+
+#[inline]
+fn path_guide(tp: [f32; 3], value: [f32; 3], hdr: bool) -> [f32; 3] {
+    if hdr {
+        // Match the finite range of the wavefront queue's half3 payload.
+        mul(tp, value).map(|v| v.min(65_504.0))
+    } else {
+        mul(tp, value.map(|v| v.min(4.0)))
+    }
+}
+
+#[test]
+fn hdr_guide_keeps_throughput_before_half_conversion() {
+    let value = [32., 3., 1e8];
+    let tp = [0.25, 0.5, 0.75];
+    assert_eq!(path_guide(tp, value, false), [1., 1.5, 3.]);
+    assert_eq!(path_guide(tp, value, true), [8., 1.5, 65_504.]);
+    assert_eq!(path_guide(tp, [0.; 3], true), [0.; 3]);
+}
+
 fn trace_path<const SPLIT: bool>(
     ctx: &Ctx,
     mut o: [f32; 3],
     mut d: [f32; 3],
     s: &mut Sampler,
     split: &mut GlassSplitSample,
+    hdr: bool,
 ) -> PathOut {
     let mut out = PathOut {
         l: [0.0; 3],
@@ -3583,7 +3616,7 @@ fn trace_path<const SPLIT: bool>(
                     }
                     add_path_contribution::<SPLIT>(&mut out, split.branch, split, c_lt, bounce as i32 - 1);
                     if aov_open {
-                        out.albedo = mul(aov_tp, le.map(|v| v.min(4.0)));
+                        out.albedo = path_guide(aov_tp, le, hdr);
                         aov_open = false;
                     }
                 }
@@ -3657,7 +3690,7 @@ fn trace_path<const SPLIT: bool>(
             };
             add_path_contribution::<SPLIT>(&mut out, split.branch, split, scale(mul(tp, le), w), bounce as i32 - 1);
             if aov_open {
-                out.albedo = mul(aov_tp, [le[0].min(4.0), le[1].min(4.0), le[2].min(4.0)]);
+                out.albedo = path_guide(aov_tp, le, hdr);
             }
             break;
         };
@@ -3864,8 +3897,7 @@ fn trace_path<const SPLIT: bool>(
                 sum_w += l.sw;
             }
             if sum_w == 0.0 || nonspec_w * 4.0 > sum_w || maxc(cl.emission) > 0.0 {
-                let alb = add(diff_alb, cl.emission).map(|v| v.min(4.0));
-                out.albedo = mul(aov_tp, alb);
+                out.albedo = path_guide(aov_tp, add(diff_alb, cl.emission), hdr);
                 out.normal = normalize(if dot(nsum, nsum) > 0.0 { nsum } else { n });
                 aov_open = false;
             } else {
@@ -4652,7 +4684,7 @@ impl Progressive {
                 for si in sample_base..sample_base.saturating_add(spp) {
                     let (mut s, o, d) = c.ray(px, py as usize, seed, si);
                     let mut split = GlassSplitSample::default();
-                    let p = trace_path::<false>(&self.ctx, o, d, &mut s, &mut split);
+                    let p = trace_path::<false>(&self.ctx, o, d, &mut s, &mut split, false);
                     if p.l.iter().all(|v| v.is_finite()) {
                         sc = add(sc, p.l);
                     }
@@ -4771,6 +4803,8 @@ fn render_cpu_adaptive(
     has_ideal_guide: bool,
     a: crate::adaptive::Adaptive,
 ) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
+    let hdr = cpu_hdr_guide(ctx);
+    let has_ideal_guide = has_ideal_guide && !hdr;
     #[derive(Clone, Copy, Default)]
     struct Px {
         c: [f32; 3],
@@ -4796,7 +4830,7 @@ fn render_cpu_adaptive(
                     }
                     for si in done..stop {
                         let (mut s, o, d) = cam.ray(x0 + x, y0 + py, seed, si);
-                        let r = trace_path::<false>(ctx, o, d, &mut s, &mut GlassSplitSample::default());
+                        let r = trace_path::<false>(ctx, o, d, &mut s, &mut GlassSplitSample::default(), hdr);
                         p.c = add(p.c, r.l);
                         if crate::adaptive::is_class_a(si) {
                             p.half = add(p.half, r.l);
@@ -4947,7 +4981,8 @@ fn render_cpu_impl<const SPLIT: bool>(
             .collect::<Vec<_>>()
     });
     let inv_spp = 1.0 / spp as f32;
-    let has_ideal_guide = ctx.mats.iter().any(wants_ideal_guide);
+    let hdr = cpu_hdr_guide(ctx);
+    let has_ideal_guide = !hdr && ctx.mats.iter().any(wants_ideal_guide);
     let cam = CpuCam {
         w: win.film_w,
         h: win.film_h,
@@ -4979,7 +5014,7 @@ fn render_cpu_impl<const SPLIT: bool>(
                 for si in 0..spp {
                     let (mut s, o, d) = cam.ray(x0 + px, y0 + py, seed, si);
                     let mut path_split = GlassSplitSample::default();
-                    let r = trace_path::<SPLIT>(ctx, o, d, &mut s, &mut path_split);
+                    let r = trace_path::<SPLIT>(ctx, o, d, &mut s, &mut path_split, hdr);
                     sc = add(sc, r.l);
                     sa = add(sa, r.albedo);
                     sn = add(sn, r.normal);

@@ -3175,6 +3175,13 @@ fn render_attempt(
         params.adaptive_min_spp = n;
     }
     params.guide_mode |= 0x400; // COUNT_LIMITS, stills only
+    let hdr_guide = core && use_wf && has_transmission && crate::pathtracer::integrated_hdr_requested();
+    if hdr_guide {
+        params.guide_mode |= 0x80; // HDR_PATH_GUIDE, low byte reserved for still AOV selection
+        if dbg {
+            eprintln!("nb: integrated HDR path guides");
+        }
+    }
     let (controls, offset) = if use_wf {
         // The first 20 words are indirect dispatch state, reset at each
         // wf_init. Keep four trailing words for the entire segment.
@@ -3958,7 +3965,7 @@ fn render_attempt(
         *resident = sc_guard;
         return Ok(None);
     }
-    let has_guides = !textured && needs_ideal_guides(&mats) && guide_mode() != 1;
+    let has_guides = !hdr_guide && !textured && needs_ideal_guides(&mats) && guide_mode() != 1;
     let mut guide_commands = 0;
     if has_guides {
         for tile in guide_tiles(params.width, params.height) {

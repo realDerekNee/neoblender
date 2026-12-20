@@ -2144,6 +2144,16 @@ struct HitG { bool hit; float t; float u; float v; uint tri; };
 constant uint QUERY_LIMIT = 4096u;
 constant uint BOUNCE_LIMIT = 64u;
 constant uint COUNT_LIMITS = 0x400u;
+constant uint HDR_PATH_GUIDE = 0x80u;
+
+// Only the auxiliary input is range-limited for storage. Keep the path
+// throughput before converting to half, including transmitted emitters.
+inline half4 wf_path_guide(constant Params &P, float3 tp, float3 value) {
+    float3 guide = (P.guide_mode & HDR_PATH_GUIDE)
+        ? min(tp * value, float3(65504.f))
+        : tp * min(value, float3(4.f));
+    return half4(half3(guide), 0.0h);
+}
 constant uint SORT_OPAQUE = 0x200u;
 inline void record_limit(device atomic_uint *counts, uint index) {
     if (counts && atomic_fetch_add_explicit(counts + index, 1u, memory_order_relaxed) == 0xffffffffu)
@@ -4665,7 +4675,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                     }
                     add_clamped(L_add, clt, int(bounce) - 1);
                     if (aov_open) {
-                        outs[pid].alb = half4(half3(aov_tp * min(hit.le, float3(4.0f))), 0.0h);
+                        outs[pid].alb = wf_path_guide(P, aov_tp, hit.le);
                         aov_open = false;
                     }
                 }
@@ -4708,7 +4718,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                 }
                 add_clamped(L_add, tp * le * w, int(bounce) - 1);
                 if (aov_open) {
-                    outs[pid].alb = half4(half3(aov_tp * min(le, float3(4.0f))), 0.0h);
+                    outs[pid].alb = wf_path_guide(P, aov_tp, le);
                 }
                 break;
             }
@@ -4834,7 +4844,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
 
                 if (aov_open) {
                     if (aov.sum_w == 0.0f || aov.nonspec_w * 4.0f > aov.sum_w || maxc(cl.emission) > 0.0f) {
-                        outs[pid].alb = half4(half3(aov_tp * min(aov.diff_alb + cl.emission, float3(4.0f))), 0.0h);
+                        outs[pid].alb = wf_path_guide(P, aov_tp, aov.diff_alb + cl.emission);
                         outs[pid].nrm.xyz = half3(safe_normalize(dot(aov.nsum, aov.nsum) > 0.0f ? aov.nsum : n));
                         aov_open = false;
                     } else {
