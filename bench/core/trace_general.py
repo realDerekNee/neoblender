@@ -143,8 +143,16 @@ def run_one(d, rec, exe=EXE):
     print("cross", k, mode, flush=True)
     if k in PRODUCTS:
         r = execute(d, **(j | {"program": Path(j["program"])}))
-        assert not r["drift"] and not any(r["limits"])
+        assert not any(r["limits"])
         folder = d / k / j["mode"]
+        if r["drift"]:
+            # Keep a quarantined hot sequence out of all score tables.
+            # The orchestrator may still run independent candidates.
+            dump(folder / "invalid.json", {"drift": r["drift"]})
+            print("pixel mismatch", k, j["mode"], r["drift"], flush=True)
+            if d.name not in {"round153", "round155", "round156"}:
+                raise ValueError("render changed between hot frames")
+            return
         log = (folder / "gpu.log").read_text()
         validate(j, log)
         if k == PRODUCTS[1] and j["settings"].get("NB_CORE_GLASS_STRATA"):

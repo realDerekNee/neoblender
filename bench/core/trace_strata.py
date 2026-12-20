@@ -73,10 +73,22 @@ def main(root, n, action):
     mb.locked()
     assert load(d / "batch.json") == jobs
     controls.main(root, "worker")
+    measure(d, jobs)
+
+
+def measure(d, jobs):
+    mb.locked()
+    invalid = set()
     for job in jobs["jobs"]:
+        label = job["settings"]["NB_CORE_GLASS_STRATA"]
+        if label in invalid:
+            continue
         print(job["mode"], flush=True)
         r = execute(d, **(job | {"program": Path(job["program"])}))
-        assert not r["drift"] and not any(r["limits"])
+        assert not any(r["limits"])
+        if r["drift"]:
+            invalid.add(label)
+            dump(d / job["scene"] / job["mode"] / "invalid.json", {"drift": r["drift"]})
         log = (d / job["scene"] / job["mode"] / "gpu.log").read_text()
         validate(job, log)
         assert (

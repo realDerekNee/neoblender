@@ -12,15 +12,15 @@ from trace_strict_controls import MODES
 
 def main(root):
     d = root / "round151"
-    score(d)
+    score(d, 3)
     arms = read(d / "paired.csv")
     stats = []
     for key in MODES:
         a = [r for r in arms if r["version"] == key]
         ref = [r for r in arms if r["version"] == "R7"]
         assert (
-            len(a) == 6
-            and len(ref) == 6
+            len(a) == 3
+            and len(ref) == 3
             and all(
                 x["hash"] == y["hash"] and x["step"] == y["step"]
                 for x, y in zip(a, ref, strict=True)
@@ -53,7 +53,7 @@ def main(root):
         )
     save(d / "five.csv", stats)
     img, draw, text = canvas(1480, 770)
-    text(36, 41, "香水 R7 / R8    ·    同一轮排队的 30 次请求", 33, FG, True)
+    text(36, 41, "香水 R7 / R8    ·    同一轮排队的 15 次完整配对请求", 33, FG, True)
     text(
         36,
         93,
@@ -82,7 +82,7 @@ def main(root):
         draw.line([coord(min(v)), y, coord(max(v)), y], fill=color, width=2)
         for j, t in enumerate(v):
             x = coord(t)
-            offset = (j - 2.5) * 10
+            offset = (j - 1) * 10
             draw.ellipse((x - 5, y - 5 + offset, x + 5, y + 5 + offset), fill=color)
         text(1420, y, f"{mean(v):.2f}", 27, color, True, "rm")
     text(

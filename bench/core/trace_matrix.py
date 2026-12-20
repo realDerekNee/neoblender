@@ -45,7 +45,7 @@ def read_case(d, r, hot):
     studio = k in PRODUCTS
     name = j["mode"] if studio else j["tag"]
     folder = d / k / name
-    if not (folder / "actual.json").exists():
+    if not (folder / "actual.json").exists() or (folder / "invalid.json").exists():
         return None
     a = load(folder / "actual.json")
     log = (folder / "gpu.log").read_text()

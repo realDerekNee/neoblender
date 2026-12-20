@@ -8,6 +8,7 @@ import metal_batch as mb
 import product_metal as pm
 import trace_cells as c
 import trace_general as g
+import trace_strata as glass
 from product_linear import load
 from trace_breakdown import dump
 
@@ -110,10 +111,17 @@ def main(root, action):
     if action == "check":
         return
     if action in ("run", "continue"):
-        assert (root / "round152/lease.json").exists()
+        perfume = root / "round152"
+        assert glass.plan(root, 152) == load(perfume / "batch.json")
+        if action == "run":
+            assert not (perfume / glass.SCENE).exists()
+        else:
+            assert (perfume / "lease.json").exists()
         receipt = root / "round153" / ("first" if action == "run" else "second")
         mb.quiet.MAX_JOB_SECONDS = 525
         mb.batch(receipt, str(root), "worker", str(receipt))
+        if action == "run":
+            dump(perfume / "lease.json", load(receipt / "lease.json"))
         for n in ORDER:
             d = root / f"round{n}"
             receipts = [
@@ -128,10 +136,32 @@ def main(root, action):
     mb.locked()
     begin = time.monotonic()
     directory = Path(sys.argv[3])
+    if directory.name == "first":
+        perfume = root / "round152"
+        data = glass.plan(root, 152)
+        assert data == load(perfume / "batch.json")
+        glass.measure(perfume, data)
+    invalid = {
+        p.parent.name[3:].split("_")[0]
+        for p in (root / "round152").glob("*/*/invalid.json")
+    }
+    quarantined = set()
     for i, (d, n, rec) in enumerate(records):
         j = rec["job"]
+        if (
+            rec["scene"] == g.PRODUCTS[1]
+            and j.get("settings", {}).get("NB_CORE_GLASS_STRATA") in invalid
+        ):
+            print("quarantined", j["mode"], flush=True)
+            continue
         key = j["mode"] if rec["scene"] in g.PRODUCTS else j["tag"]
         p = d / rec["scene"] / key
+        keyset = (rec["scene"], tuple(sorted(j.get("settings", {}).items())))
+        if (p / "invalid.json").exists():
+            quarantined.add(keyset)
+        if keyset in quarantined:
+            print("quarantined", key, flush=True)
+            continue
         if (p / "checked.json").exists():
             assert (p / "actual.json").exists()
             continue
@@ -141,6 +171,9 @@ def main(root, action):
             return
         print(f"{n} {i + 1}/{len(records)} {key}", flush=True)
         g.run_one(d, rec, c.EXE if n == 155 else g.EXE)
+        if (p / "invalid.json").exists():
+            quarantined.add(keyset)
+            continue
         if rec["variant"] == "cells":
             assert "packed GGX tables offset=" in (p / "gpu.log").read_text()
         dump(

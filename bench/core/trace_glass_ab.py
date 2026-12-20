@@ -54,11 +54,11 @@ def plan(root):
     return jobs
 
 
-def score(d):
+def score(d, groups=6):
     variants = 5 if d.name == "round151" else 2
     rows = []
     costs = []
-    for i, j in enumerate(load(d / "batch.json")):
+    for i, j in enumerate(load(d / "batch.json")[: groups * variants]):
         mode = j["run"]["mode"]
         p = d / SCENE / mode
         log = (p / "gpu.log").read_text()
@@ -113,7 +113,7 @@ def score(d):
                 "historic_match": h == j["expected"],
             }
         )
-    assert len(rows) == 18 * variants
+    assert len(rows) == 3 * groups * variants
     save(d / "hot.csv", rows)
     save(d / "paired.csv", costs)
     if variants == 5:

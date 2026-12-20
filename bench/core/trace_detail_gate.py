@@ -140,7 +140,7 @@ def scores(root, n):
     for mode, p in jobs:
         label, seed = mode.rsplit("_", 1)
         loc = p / SCENE / mode
-        if not (loc / "actual.json").exists():
+        if not (loc / "actual.json").exists() or (loc / "invalid.json").exists():
             continue
         r, c, b = measure(
             ims,
