@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import run
+from glass_proof import leases
 
 
 class TestRounds(unittest.TestCase):
@@ -68,6 +69,17 @@ class TestRounds(unittest.TestCase):
                 ],
             )
             self.assertIsNone(run._worker)
+
+    def test_shared_log_only_counts_completed_matching_serial_rounds(self):
+        start = "2026-12-19 18:46:10  take  nb-caustics  pid 51  等了 1m02s  nb-caustics serial batch 1"
+        end = "2026-12-19 18:50:15  free  nb-caustics  pid 51  拿了 4m05s  nb-caustics serial batch 1"
+        seq = [start.replace("nb-caustics", "elsewhere"), start.replace("serial batch", "old"), start, end]
+        (record,) = list(leases(seq, "2026-12-19"))
+        self.assertEqual(record["elapsed_sec_rounded"], 245)
+        self.assertEqual(record["fifo_wait"], "1m02s")
+        for bad in [[start, start], [start], [end], [start, end.replace("pid 51", "pid 52")]]:
+            with self.assertRaises(ValueError):
+                list(leases(bad, "2026-12-19"))
 
     def test_watchdog_caps_the_round_and_leaves_shorter_timeouts_intact(self):
         clock = [0]
