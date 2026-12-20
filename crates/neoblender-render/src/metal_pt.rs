@@ -1720,6 +1720,8 @@ fn light_g(l: &crate::pathtracer::AnalyticLight) -> LightG {
             }
         }
         LightShape::Sun { d, cos_half, frame } => {
+            // Same selection weight as CPU light_local_weight.
+            g.le[3] = (lum * (0.5 * (1. + cos_half))).max(1e-8);
             g.kind = 2;
             g.a = v4(d, cos_half);
             g.b = v4(frame.0, 0.0);
@@ -2005,10 +2007,10 @@ pub(crate) fn render(
         env_w: env.width as u32,
         env_h: env.height as u32,
         env_strength: env.strength,
-        env_total: env.total,
-        env_solid: env.solid.is_some() as u32,
+        env_total: env.sampling_integral(),
+        env_solid: env.device_kind(),
         n_sel: ls.sel_pdf.len() as u32,
-        env_solid_color: v4(env.solid.unwrap_or([0.0; 3]), 0.0),
+        env_solid_color: v4(env.solid.unwrap_or([0.0; 3]), env.rotation_turns),
         camera_bg: v4(
             ctx.camera_background.unwrap_or([0.; 3]),
             ctx.camera_background.is_some() as u32 as f32,
@@ -2036,7 +2038,7 @@ pub(crate) fn render(
         ..Default::default()
     };
 
-    let has_volume = ctx.fog_density > 0.0 && ctx.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6;
+    let has_volume = ctx.fog_density > 0.0 && ctx.fog_color.iter().any(|&v| v > 0.0);
     let adaptive_threshold = adaptive.map_or(0., |a| a.threshold);
     params.adaptive_threshold = adaptive_threshold;
     params.adaptive_min_spp = adaptive.map_or(0, |a| a.first_check());
@@ -3164,6 +3166,7 @@ pub(crate) struct GpuAnimSession {
     n_mesh: u32,
     env_entry: i32,
     mesh_entry: i32,
+    env_hdri: bool,
     env_w: u32,
     env_h: u32,
     env_strength: f32,
@@ -3634,12 +3637,13 @@ impl GpuAnimSession {
             n_mesh: meshl.len() as u32,
             env_entry: ls.env_entry.map_or(-1, |e| e as i32),
             mesh_entry: ls.mesh_entry.map_or(-1, |e| e as i32),
+            env_hdri: env.device_kind() == 2,
             env_w: env.width as u32,
             env_h: env.height as u32,
             env_strength: env.strength,
-            env_total: env.total,
+            env_total: env.sampling_integral(),
             env_solid: env.solid.is_some() as u32,
-            env_solid_color: v4(env.solid.unwrap_or([0.0; 3]), 0.0),
+            env_solid_color: v4(env.solid.unwrap_or([0.0; 3]), env.rotation_turns),
             camera_bg: v4(
                 ctx.camera_background.unwrap_or([0.; 3]),
                 ctx.camera_background.is_some() as u32 as f32,
@@ -3957,7 +3961,7 @@ impl GpuAnimSession {
             env_h: self.env_h,
             env_strength: self.env_strength,
             env_total: self.env_total,
-            env_solid: self.env_solid,
+            env_solid: if self.env_hdri { 2 } else { self.env_solid },
             n_sel: self.n_sel,
             env_solid_color: self.env_solid_color,
             camera_bg: self.camera_bg,
@@ -4032,7 +4036,7 @@ impl GpuAnimSession {
         let npx = (w as usize) * (h as usize);
         let zero_copy = gpu_post.is_some() && finalize && sample_start == 0 && sample_count == total_spp;
         let defer = (defer || zero_copy) && finalize && sample_start == 0 && sample_count == total_spp;
-        let has_volume = self.fog_density > 0.0 && self.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6;
+        let has_volume = self.fog_density > 0.0 && self.fog_color.iter().any(|&v| v > 0.0);
         let use_wf = self.texture_data.is_none()
             && match neoblender_ir::envvar::var("WAVEFRONT").ok().as_deref() {
                 Some("0") => false,
