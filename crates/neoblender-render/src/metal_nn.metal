@@ -303,3 +303,118 @@ kernel void conv_out_32(device half* src [[buffer(0)]], device half* wts [[buffe
                         constant InParams& ip [[buffer(6)]], uint2 tg [[threadgroup_position_in_grid]]) {
   conv_out_impl<32, NN_TM, NN_NSG>(src, wts, bias, out, scale, p, ip, tg);
 }
+
+// Sparse, bright paths can survive the UNet as separated white specks on
+// a thin reflection. Use only the current trace. The standard error gives
+// us a set of unreliable observations, independent of the predicted edges.
+static float glint_luma(float3 c) {
+  return dot(c, float3(0.2126f, 0.7152f, 0.0722f));
+}
+static float glint_support(float4 sums, float inv, float center) {
+  float y = glint_luma(sums.xyz) * inv;
+  float err = sqrt(max(0.f, (sums.w * inv - y * y) * inv / (1.f - inv)));
+  return smoothstep(0.48f, 0.70f, err / max(y, 1e-7f))
+       * smoothstep(0.50f, 1.15f, err / center);
+}
+
+static float glint_match(float3 c, float3 chroma, float z, float z0) {
+  float dz = abs(z - z0) / max(z0, 1e-6f);
+  float dc = distance(c / max(glint_luma(c), 1e-7f), chroma);
+  return (1.f - smoothstep(0.002f, 0.008f, dz)) * (1.f - smoothstep(0.16f, 0.38f, dc));
+}
+
+kernel void smooth_glints(device const packed_float3* prediction [[buffer(0)]],
+                          device const float4* sums [[buffer(1)]],
+                          device const float4* normals [[buffer(2)]],
+                          device packed_float3* result [[buffer(3)]],
+                          constant InParams& p [[buffer(4)]],
+                          uint2 tid [[thread_position_in_grid]]) {
+  int2 xy = int2(tid);
+  if (xy.x >= p.w || xy.y >= p.h) return;
+  int i = xy.y * p.w + xy.x;
+  float3 c = prediction[i];
+  result[i] = packed_float3(c);
+  float y = glint_luma(c);
+  float z = normals[i].w;
+  // Preserve colored details, sky and pixels with insufficient signal.
+  if (y <= 1e-7f || z <= 0.f || max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b)) >= 0.4f * y) return;
+  float3 chroma = c / y;
+  int2 lo = max(-xy, int2(-13));
+  int2 hi = min(int2(p.w - 1, p.h - 1) - xy, int2(13));
+  float support = 0.f;
+  for (int dy = max(-3, lo.y); dy <= min(3, hi.y); ++dy)
+    for (int dx = max(-3, lo.x); dx <= min(3, hi.x); ++dx)
+      support = max(support, glint_support(sums[i + dy * p.w + dx], p.inv, y));
+  if (support < 0.05f) return;
+
+  // Ordinary dark ridges can have high relative error, too. Demand a
+  // rare contribution comparable to the brightest nearby prediction.
+  // Use local contrast so the test is independent of scene exposure.
+  float peak = y, spike = 0.f;
+  for (int dy = max(-5, lo.y); dy <= min(5, hi.y); ++dy) {
+    for (int dx = max(-5, lo.x); dx <= min(5, hi.x); ++dx) {
+      int j = i + dy * p.w + dx;
+      float3 v = prediction[j];
+      peak = max(peak, glint_luma(v));
+      float err = sqrt(max(0.f, sums[j].w)) * p.inv;
+      spike = max(spike, err * glint_support(sums[j], p.inv, y));
+    }
+  }
+  float contrast = smoothstep(0.62f, 1.12f, spike / peak);
+  if (contrast <= 0.f) return;
+
+  // Weighted covariance of noisy observations. Require spatial extent
+  // and a dominant direction, so an isolated point or ordinary noise
+  // cannot seed a line. Do not interpolate across depth or chroma breaks.
+  float n = 0.f;
+  float2 m = 0.f;
+  float3 q = 0.f;
+  for (int dy = lo.y; dy <= hi.y; ++dy) {
+    for (int dx = lo.x; dx <= hi.x; ++dx) {
+      int j = i + dy * p.w + dx;
+      float w = glint_support(sums[j], p.inv, y);
+      if (w <= 0.f) continue;
+      float3 v = prediction[j];
+      float err = sqrt(max(0.f, sums[j].w)) * p.inv;
+      w *= smoothstep(0.34f, 0.73f, err / peak);
+      w *= smoothstep(0.48f, 1.1f, err / max(glint_luma(v), 1e-7f));
+      w *= glint_match(v, chroma, normals[j].w, z);
+      float2 d = float2(dx, dy);
+      n += w;
+      m += w * d;
+      q += w * d.xxy * d.xyy;
+    }
+  }
+  if (n <= 1.75f) return;
+  m /= n;
+  q = q / n - m.xxy * m.xyy;
+  float2 axis = float2(q.x - q.z, 2.f * q.y);
+  float gap = length(axis);
+  float major = 0.5f * (q.x + q.z + gap);
+  if (major <= 4.f || gap <= 0.50f * major) return;
+  float angle = 0.5f * atan2(axis.y, axis.x);
+  float2 across = float2(-sin(angle), cos(angle));
+  float confidence = contrast * smoothstep(1.75f, 3.4f, n) * smoothstep(4.f, 13.f, major)
+                   * smoothstep(0.50f, 0.82f, gap / major)
+                   * (1.f - smoothstep(1.8f, 3.25f, abs(dot(m, across))));
+  if (confidence <= 0.f) return;
+
+  // Longitudinal average with a subpixel transverse width. The input
+  // and output are distinct linear HDR buffers, before any post history.
+  float3 total = 0.f;
+  float weight = 0.f;
+  for (int dy = lo.y; dy <= hi.y; ++dy) {
+    for (int dx = lo.x; dx <= hi.x; ++dx) {
+      float2 d = float2(dx, dy);
+      float cross = dot(across, d);
+      if (abs(cross) > 2.5f) continue;
+      int j = i + dy * p.w + dx;
+      float3 v = prediction[j];
+      float w = glint_match(v, chroma, normals[j].w, z);
+      w *= exp(-0.5f * (cross * cross / (0.67f * 0.67f) + dot(d, d) / (7.28f * 7.28f)));
+      total += w * v;
+      weight += w;
+    }
+  }
+  if (weight > 4.f) result[i] = packed_float3(mix(c, total / weight, confidence * smoothstep(4.f, 12.f, weight)));
+}

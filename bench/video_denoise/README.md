@@ -33,6 +33,23 @@ Run `python3 bench/video_denoise/sample_check.py BIN OUT` inside a
 shared queue lease to exercise both the one-slot and forced fused paths,
 an implicit preview and an explicit opt-in to budget reduction.
 
+## Narrow specular reflections
+
+For complete uniform animation passes at 32 spp or above, the resident
+Metal NN path uses the measured second moment of path luminance. After
+the network, a spatial pass fits the direction of clustered high-variance
+samples and averages along the reflection in linear HDR. It rejects
+isolated peaks, isotropic noise, saturated colors and depth breaks.
+The pass runs before display history and video encoding. Still output,
+raw history, adaptive runs and sparse temporal repairs do not use it.
+
+For the Studio film22 regression, render F136–148 at 1920×1080 with
+`NB_DENOISER=metal-nn` and 256 spp and an independent F144 still with
+128 spp. Run `python3 bench/video_denoise/glints.py old.mp4 new.mp4 still.png out`.
+Check the RMS and count of positive residuals above 24 code values on
+each tracked 5×61 strip. Compare mean brightness and the lens contours
+too. Removing the reflection would artificially lower the RMS.
+
 ## Opt-in video filters
 
 The existing movie path remains the default. With zero shutter and path tracing,

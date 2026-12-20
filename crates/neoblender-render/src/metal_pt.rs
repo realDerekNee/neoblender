@@ -3203,6 +3203,7 @@ fn render_attempt(
             stride: 4,
             inv,
             scale: nn_scale,
+            smooth_glints: false,
         };
         crate::metal_nn::submit(w as usize, h as usize, &inputs)
             .map_err(|e| crate::metal_nn::warn_once(&e))
@@ -5495,6 +5496,16 @@ impl GpuAnimSession {
         } else {
             1.0 / total_spp.max(1) as f32
         };
+        // Only complete, independent animation traces have unbiased second
+        // moments and a common path count here. History and sparse repair
+        // carry different statistics and use their own reconstruction.
+        let smooth_glints = inv > 0.
+            && total_spp >= 32
+            && finalize
+            && sample_start == 0
+            && sample_count == total_spp
+            && repair.is_none()
+            && !separate_filter;
         if let (true, Some((post, cam_post, temporal_post, index))) = (zero_copy, gpu_post.take()) {
             // Diagnostics are opt-in and frame-selective. Unselected frames keep the
             // ordinary one-plane allocation even in a diagnostic run.
@@ -5552,6 +5563,7 @@ impl GpuAnimSession {
                     stride: 4,
                     inv,
                     scale: None,
+                    smooth_glints,
                 };
                 let nn =
                     crate::metal_nn::submit_animation_post(w as usize, h as usize, &inputs, dependency, |cb, out| {
@@ -5647,6 +5659,7 @@ impl GpuAnimSession {
                     stride: 4,
                     inv,
                     scale: None,
+                    smooth_glints,
                 };
                 match crate::metal_nn::submit_animation(w as usize, h as usize, &inputs, dependency) {
                     Ok(nn) => pending.nn = Some(nn),
@@ -5685,6 +5698,7 @@ impl GpuAnimSession {
                 stride: 4,
                 inv,
                 scale: None,
+                smooth_glints,
             };
             let pending = crate::metal_nn::submit(w as usize, h as usize, &inputs)?;
             let (v, gpu_ms, read_ms, _) = pending.wait_profiled(trace_end)?;
