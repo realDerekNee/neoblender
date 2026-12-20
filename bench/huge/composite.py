@@ -11,7 +11,14 @@ import numpy as np
 
 start = time.perf_counter()
 job = json.loads(sys.argv[-1])
-if (
+single = globals().get("capture_start")
+if single is not None and not (
+    Path(bpy.data.filepath).resolve() == Path(job["blend"]).resolve()
+    and job["count"] == 1
+    and not bpy.app.autoexec_fail
+):
+    raise RuntimeError("mismatched first-frame session")
+if single is None and (
     bpy.ops.wm.open_mainfile(
         filepath=job.get("blend", bpy.data.filepath), load_ui=False, use_scripts=False
     )
@@ -88,6 +95,12 @@ for i in range(job["count"]):
     t = time.perf_counter()
     if i == 0:
         prep_ms = 1000 * (t - start)
+    if single is not None:
+        while not (out / "0.film").exists():
+            if time.perf_counter() - single > 180:
+                raise TimeoutError("no film")
+            time.sleep(0.002)
+        t = time.perf_counter()
     pixels = np.fromfile(Path(job["source"]) / f"{i}.film", "<f4").reshape(h, w, 3, 4)
     loaded = time.perf_counter()
     pixels /= job["spp"]
@@ -147,6 +160,7 @@ print(
     json.dumps(
         {
             "rows": rows,
+            **({"first_ms": (done - single) * 1000} if single is not None else {}),
             "project_device": project_device,
             "configured": configured,
             "requested": requested,

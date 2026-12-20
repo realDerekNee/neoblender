@@ -167,3 +167,102 @@ class StrandWriter:
 
     def __exit__(self, *exc):
         self.pool.shutdown(wait=True, cancel_futures=True)
+
+
+def quad_roots(source, weights, *, byte_color=False):
+    """Four face corners in Blender order, using float32 multiply then add."""
+    if source.shape[1] != 4 or weights.shape != source.shape[:2]:
+        raise ValueError("expected four emitter corners")
+    a = source[:, 0] * weights[:, :1]
+    for j in range(1, 4):
+        a += source[:, j] * weights[:, j : j + 1]
+    if byte_color:
+        # The legacy emitter interpolates MCol bytes, truncating before
+        # returning normalized RGB. Do not interpolate linear colors here.
+        return np.trunc(a) / np.float32(255)
+    return a
+
+
+def checked_roots(ps, modifier, mesh, first, count, uv, mode, build):
+    """Only used for already validated interpolated child caches on quads."""
+    if (
+        sys.platform != "darwin"
+        or build != BUILD
+        or not first
+        or not 64 <= count <= 2_000_000
+        or len(mode) > 1
+        or not mesh.uv_layers
+        or len(mesh.loops) > 2_000_000
+        or len(mesh.loops) != 4 * len(mesh.polygons)
+        or ps.settings.child_type != "INTERPOLATED"
+        or len(ps.child_particles) != count
+    ):
+        return None
+    color = None
+    if mode:
+        kind, name = mode[0]
+        if kind == "uv":
+            uv = mesh.uv_layers.find(name)
+            if uv < 0:
+                return None
+        else:
+            color = mesh.vertex_colors.find(name)
+            if color < 0:
+                return None
+    sizes = np.empty(len(mesh.polygons), np.int32)
+    mesh.polygons.foreach_get("loop_total", sizes)
+    if not np.all(sizes == 4):
+        return None
+    children = ps.child_particles
+    ptr = children[0].as_pointer()
+    if not ptr or children[count - 1].as_pointer() != ptr + 64 * (count - 1):
+        return None
+    # ChildParticle (build above), sizeof 64. num at 0 and fuv at 40.
+    cells = np.ctypeslib.as_array((ctypes.c_int32 * (16 * count)).from_address(ptr))
+    cells = cells.reshape(-1, 16)
+    faces = cells[:, 0].copy()
+    if faces.min() < 0 or faces.max() >= len(sizes):
+        return None
+    weights = cells[:, 10:14].copy().view(np.float32)
+    if not np.isfinite(weights).all() or np.any(abs(weights.sum(1) - 1) > 1.0e-4):
+        return None
+
+    def get(layer, field, dim, byte_color=False):
+        v = np.empty((len(mesh.loops), dim), np.float32)
+        layer.foreach_get(field, v.ravel())
+        if byte_color:
+            v = np.rint(v[:, :3] * 255)
+        v = v.reshape(len(sizes), 4, -1)
+        out = np.empty((count, v.shape[-1]), np.float32)
+        for j in range(0, count, 32768):
+            sel = slice(j, j + 32768)
+            out[sel] = quad_roots(v[faces[sel]], weights[sel], byte_color=byte_color)
+        return out
+
+    tex = get(mesh.uv_layers[uv].data, "uv", 2)
+    rgb = (
+        get(mesh.vertex_colors[color].data, "color", 4, True)
+        if color is not None
+        else None
+    )
+    # Blender's legacy tessface converter can rotate a quad containing
+    # vertex zero when normalizing the fourth corner sentinel. Ask RNA
+    # for all affected children, including the uncommon color layer case.
+    indices = np.empty(len(mesh.loops), np.int32)
+    mesh.loops.foreach_get("vertex_index", indices)
+    rotated = np.any(indices.reshape(-1, 4) == 0, axis=1)
+    parent = ps.particles[0]
+    for i in np.flatnonzero(rotated[faces]):
+        args = {"particle": parent, "particle_no": first + int(i)}
+        tex[i] = ps.uv_on_emitter(modifier, uv_no=uv, **args)
+        if rgb is not None:
+            rgb[i] = ps.mcol_on_emitter(modifier, vcol_no=color, **args)
+    for i in np.linspace(0, count - 1, 33, dtype=int):
+        args = {"particle": parent, "particle_no": first + int(i)}
+        if not np.array_equal(tex[i], ps.uv_on_emitter(modifier, uv_no=uv, **args)):
+            return None
+        if rgb is not None and not np.array_equal(
+            rgb[i], ps.mcol_on_emitter(modifier, vcol_no=color, **args)
+        ):
+            return None
+    return tex, rgb

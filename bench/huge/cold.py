@@ -1,0 +1,187 @@
+"""Measure load through first project-composited frame, with one Blender session."""
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sysconfig
+import time
+from contextlib import ExitStack
+from pathlib import Path
+
+from official import asset, scripts_allowed
+from run import (
+    BLENDER,
+    LIMIT,
+    ROOT,
+    build_time,
+    compiler_bytes,
+    footprint,
+    gpu_lease,
+    quiet,
+)
+
+
+def measure(tag, scene, spp, seed, lock):
+    blend = asset(scene).resolve()
+    with blend.open("rb") as f:
+        sha = hashlib.file_digest(f, "sha256").hexdigest()
+    if scripts_allowed(scene, blend, sha):
+        raise ValueError("only pinned demos without scripts")
+    out = (ROOT / "cold" / tag / scene).resolve()
+    out.mkdir(parents=True)
+    exe = (
+        Path(os.environ.get("CARGO_TARGET_DIR", "target"))
+        / "release/examples/instanced"
+    )
+    job = {
+        "scene": scene,
+        "blend": str(blend),
+        "height": 1080,
+        "out": str(out),
+        "pillow": sysconfig.get_paths()["purelib"],
+        "spp": spp,
+        "count": 1,
+    }
+    env = dict(
+        os.environ,
+        NB_MATERIAL_NODES="1",
+        NB_PACK_IMAGES="1",
+        NB_LARGE_ATLAS="1",
+        RAYON_NUM_THREADS="6",
+    )
+    env.pop("NB_INSTANCED_PROFILE", None)
+    children = []
+    peak = combined = 0
+    busy = set()
+    start = time.monotonic()
+    next_check = start
+
+    with ExitStack() as stack:
+
+        def launch(name, args):
+            log = stack.enter_context((out / name).open("x"))
+            proc = stack.enter_context(
+                subprocess.Popen(args, env=env, stdout=log, stderr=subprocess.STDOUT)
+            )
+            children.append(proc)
+            return proc
+
+        def watch():
+            nonlocal peak, combined, next_check
+            live = [p for p in children if p.poll() is None]
+            now = time.monotonic()
+            total = 0
+            for p in live:
+                value = footprint(p.pid)
+                if value is None and p.poll() is None:
+                    raise RuntimeError("lost memory measurement")
+                total += value or 0
+            peak = max(peak, total)
+            if peak > LIMIT or now - start > 180:
+                raise RuntimeError("first-frame memory or time budget")
+            if now >= next_check:
+                combined = max(combined, total + compiler_bytes())
+                if combined > 27 << 30 or not quiet.owns(lock):
+                    raise RuntimeError("compiler budget or lost lease")
+                own = {p.pid for p in live}
+                busy.update(
+                    (pid, name)
+                    for pid, name in quiet.competing()
+                    if int(pid) not in own
+                )
+                next_check = now + 0.25
+            time.sleep(0.005)
+
+        try:
+            app = launch(
+                "blender.log",
+                [
+                    BLENDER,
+                    "-b",
+                    "--factory-startup",
+                    "-Y",
+                    "-t",
+                    "6",
+                    "--python-exit-code",
+                    "1",
+                    "-P",
+                    "bench/huge/cold_blender.py",
+                    "--",
+                    json.dumps(job),
+                ],
+            )
+            while not (out / "ready").exists():
+                if app.poll() is not None:
+                    raise RuntimeError("capture failed")
+                watch()
+            trace = launch(
+                "metal.log", [str(exe), str(out), str(spp), str(seed), "1", "cold"]
+            )
+            while trace.poll() is None:
+                watch()
+            if trace.returncode or app.poll() is not None:
+                raise RuntimeError("renderer failed or compositor exited early")
+            (out / "cold-0.film").rename(out / "0.film")
+            while app.poll() is None:
+                watch()
+            busy.update(quiet.competing())
+            if app.returncode or busy or not quiet.owns(lock):
+                raise RuntimeError(f"discard {app.returncode} {busy}")
+        finally:
+            for p in reversed(children):
+                if p.poll() is None:
+                    quiet.stop_child(p)
+
+    def results(name):
+        return [
+            json.loads(line[7:])
+            for line in (out / name).read_text().splitlines()
+            if line.startswith("RESULT ")
+        ]
+
+    capture, post = results("blender.log")
+    (render,) = results("metal.log")
+    if (render["seed"], render["spp"], render["border"], render["replay"]) != (
+        seed,
+        spp,
+        None,
+        None,
+    ):
+        raise ValueError("unexpected trace")
+    if post["configured"] != post["project_device"] or post["requested"] != "project":
+        raise ValueError("compositor changed")
+    if not 0 < peak <= LIMIT or not 0 < combined <= 27 << 30:
+        raise ValueError("missing memory measurements")
+    record = {
+        "job": job,
+        "sha256": sha,
+        "capture": capture,
+        "render": render,
+        "post": post,
+        "first_ms": post["first_ms"],
+        "footprint": peak,
+        "compiler_inclusive_upper": combined,
+        "lock": str(quiet.LOCK),
+        "pid": os.getpid(),
+        **build_time(render["intervals"]),
+    }
+    (out / "result.json").write_text(json.dumps(record, indent=2, allow_nan=False))
+    return record
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("tag")
+    ap.add_argument("scene", choices=["spring", "junk"])
+    ap.add_argument("spp", type=int)
+    ap.add_argument("--seed", type=int, default=17431)
+    args = ap.parse_args()
+    if not re.fullmatch("[a-zA-Z0-9-]+", args.tag) or not 1 <= args.spp <= 4096:
+        ap.error("invalid tag or samples")
+    with gpu_lease() as lease:
+        print(args.scene, "locked", os.getpid(), time.ctime(), flush=True)
+        result = measure(**vars(args), lock=lease)
+    print(result["first_ms"], result["footprint"], result["compiler_inclusive_upper"])

@@ -125,7 +125,15 @@ __attribute__((always_inline)) inline NodePoint project_point(thread const Scene
         float4 root=b.roots[2u*(mesh.channel+strand)];
         q.uv=root.xy;
         q.strandColor=mesh.rootUV?float4(root.xy,0,1):b.roots[2u*(mesh.channel+strand)+1u];
-        q.strand=float4(mix(b.arcs[k],b.arcs[k+1],t),root.z,max(0.f,2.f*point.w),to_unit(hash_u32(uint(root.w))));
+        // Hair Info Random uses the two-word Jenkins hash of (ordinal, 0).
+        // Subtract four from all lanes to reuse the three-word initializer.
+        // Old exports use a nonnegative per-system particle index.
+        float variation;
+        if(root.w<0.f){
+            uint ordinal=uint(-root.w)-1u;
+            variation=float(hash_uint3(ordinal-4u,0u-4u,0u-4u))/4294967295.f;
+        }else variation=to_unit(hash_u32(uint(root.w)));
+        q.strand=float4(mix(b.arcs[k],b.arcs[k+1],t),root.z,max(0.f,2.f*point.w),variation);
         return q;
     }
     float3x3 model=float3x3(float3(inst.x),float3(inst.y),float3(inst.z));

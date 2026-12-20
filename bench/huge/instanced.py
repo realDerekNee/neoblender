@@ -20,6 +20,11 @@ if (
     raise RuntimeError("project load failed")
 opened = time.perf_counter()
 alpha = bpy.context.scene.render.film_transparent
+# The export-only configuration sets its own view. Preserve the actual
+# project transform for a same-session first-frame composition.
+view = bpy.context.scene.view_settings
+project_view = (view.view_transform, view.look, view.gamma, view.use_curve_mapping)
+project_post = bpy.context.scene.render.use_compositing
 from config import out, sc
 from materials import active, color, source
 from node_graph import Compiler, pointiness
@@ -34,7 +39,7 @@ from export_cache import (
     placement_edits,
     vector_block,
 )
-from strand_cache import StrandWriter, checked_paths, copy_paths
+from strand_cache import StrandWriter, checked_paths, checked_roots, copy_paths
 
 base = Path(req["base"]) if req.get("base") else None
 atlas = AtlasWriter(out, bpy.app.build_hash.decode(), base)
@@ -409,7 +414,7 @@ def mesh_object(o, mesh):
 
 
 @timed
-def paths(o, ps):
+def paths(o, ps, emitter_start):
     s = ps.settings
     md = next(
         (
@@ -443,7 +448,11 @@ def paths(o, ps):
     # original endpoints, taper and source emitter coordinates for each strand.
     co = ps.co_hair
     pages = checked_paths(ps, o, first, n, step, bpy.app.build_hash)
+    cached = None
     if pages is not None:
+        cached = checked_roots(ps, md, mesh, first, n, uv, mode, bpy.app.build_hash)
+        if cached is not None:
+            parts["bulk_roots"] = parts.get("bulk_roots", 0) + n
         parts["bulk_keys"] = parts.get("bulk_keys", 0) + n * step
     print("BULK", s.name, pages is not None, flush=True)
     steps = range(step)
@@ -481,12 +490,22 @@ def paths(o, ps):
         )
         root = np.zeros((ni, 8), np.float32)
 
+        # Cycles numbers curves across the visible systems of one object.
+        # Negative one-based IDs distinguish the new ordering from legacy
+        # snapshots, which stored the RNA particle number (including parents).
+        ordinal = stats["strands"] - emitter_start + begin - first
+        root[:, 3] = -np.arange(ordinal + 1, ordinal + ni + 1, dtype=np.float32)
+        if cached is not None:
+            sel = slice(begin - first, begin - first + ni)
+            root[:, :2] = cached[0][sel]
+            if cached[1] is not None:
+                root[:, 4:7] = cached[1][sel]
+                root[:, 7] = 1
         loaded_uv = None
-        if mesh.uv_layers:
+        if cached is None and mesh.uv_layers:
             root[:, :2] = emitter_uv(ids, uv)
             loaded_uv = uv
-        root[:, 3] = np.arange(begin, begin + ni)
-        if mode:
+        if cached is None and mode:
             for kind, name in mode:
                 if kind == "uv":
                     layer = mesh.uv_layers.find(name)
@@ -506,15 +525,14 @@ def paths(o, ps):
                             ni,
                             3,
                         )
-                        # Legacy emitter MCol RNA returns normalized sRGB bytes.
-                        # Attribute sockets consume scene-linear vertex colours.
-                        rgb = root[:, 4:7]
-                        rgb[:] = np.where(
-                            rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4
-                        )
                         root[:, 7] = 1
                     elif begin == first:
                         warnings.append([o.name, "missing strand color", name])
+        if root[0, 7]:
+            rgb = root[:, 4:7]
+            rgb[:] = np.where(
+                rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4
+            )
         strands.append(coords, root, profile)
         total += ni
     if total:
@@ -667,8 +685,9 @@ class Export(bpy.types.RenderEngine):
             for i in dg.object_instances:
                 o = i.object
                 if i.show_particles:
+                    emitter_start = stats["strands"]
                     for ps in o.particle_systems:
-                        paths(o, ps)
+                        paths(o, ps, emitter_start)
                 if not i.show_self:
                     continue
                 if o.type == "LIGHT":

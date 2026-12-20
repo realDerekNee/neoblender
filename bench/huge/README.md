@@ -593,3 +593,87 @@ Keep the original volume settings in the primary measurements above.
 Compare both the original and varying-density responses to the main
 run. The smoke effect must remain measurable with the zero budget.
 Treat visible differences within the sampling noise as unresolved.
+
+## R7 · Separate residual and measured noise
+
+Use the two independent 128 spp halves from R6 for both engines. The
+bias test uses the cross-inner-product of the two residuals in scene-linear
+RGB divided by the cross-inner-product of the two Cycles images. Keep the
+signed statistic, including negative values. A nonpositive value means
+the experiment cannot resolve the residual. Keep the 6% RMS threshold,
+2% mean energy, 3% per-channel and 6% block guards. The old mean-film
+NRMSE remains in the report.
+
+For noise, compare every actual timed frame to the *same* independent
+Cycles reference, the mean of the four extra seeds above. Score each
+seed separately in linear RGB. This distance includes both residual bias
+and reference noise. It must be no larger than the corresponding Cycles
+32 spp distance for each seed. Keep the original display tests against
+both half references and the separate review of local transport. Never
+extrapolate Cycles time from another sample count. An image-level pass
+does not establish equivalent scattering or a cold-start win.
+
+With the R6 Cycles measurements, project permissions and assets in place,
+use fresh tags for each rerun. Each paired call holds the shared GPU lease
+from tracing to post-processing. Only the project CPU compositor counts
+for the speed claim.
+
+```sh
+P=.venv-bpy/bin/python
+out=target/huge/r7
+mkdir -p "$out"
+"$P" bench/huge/native.py capture fast7 spring junk
+for scene in spring junk; do
+    n=32
+    if [ "$scene" = junk ]; then n=24; fi
+    "$P" bench/huge/native.py paired final7 "$scene" --source fast7 --spp "$n" --seed 17431 --repeat 4
+    "$P" bench/huge/native.py compose gfinal7 "$scene" --source final7 --compositor gpu
+    for seed in 69061 91387 233 9941; do
+        samples=$n
+        if [ "$seed" -lt 10000 ]; then samples=128; fi
+        "$P" bench/huge/native.py paired "final7r$seed" "$scene" --source fast7 --spp "$samples" --seed "$seed"
+    done
+    "$P" bench/huge/split_gate.py "$scene" fast7 final7 final7r "$n" "$out/$scene.json"
+done
+"$P" bench/huge/native.py capture sealed7 spring junk --seal
+"$P" bench/huge/native.py reopen reuse7 spring junk --source sealed7
+"$P" bench/huge/transport.py native final7 stream5 spring-skin junk-skin junk-smoke
+"$P" bench/huge/transport_score.py final7 pairs6 "$out/transport.json"
+```
+
+For a different native budget use a fresh tag for the three timed seeds
+and retain the same 128 spp control prefix for the same renderer and
+snapshot. Keep the new timings separate. Reuse the pinned R6 export
+for isolated material interventions to keep the geometry constant.
+
+The bulk child-path reader targets the pinned macOS build. It verifies
+the evaluated particle layout and representative coordinates against RNA
+before copying blocks on the Blender thread. Three workers pack owned
+arrays in emitter order. Other builds use the standard RNA reader.
+Snapshot reuse is opt-in for these pinned demos. Reopening validates
+the source, exporter, Blender binary, dependencies and all captured
+streams. A miss requires a new capture. Count preparation and verification
+separately and never substitute the cache hit for a first encounter.
+
+For the updated hair export use a fresh snapshot and rerun the five
+seeds, including the two 128 spp controls. The two-word hash input
+is the zero-based curve ordinal within the emitter and zero. The
+ordinal spans its particle systems. The new root stream uses a
+negative one-based index to keep historical captures readable. On
+the pinned build the quad interpolation path also checks emitter UV
+and legacy MCol against RNA. Quads containing vertex zero use RNA
+directly because legacy tessellation can rotate their corners.
+
+`cold.py` measures a fresh directory in a single Blender session. It
+captures from the original project, retains its compositor and color
+configuration, passes the evaluated buffers to a new Metal process,
+and waits for the completed film before compositing. There is no
+snapshot lookup. The wall timer starts with project loading and
+stops when Blender finishes composition. The supervising process
+checks both children together under one GPU lease. Measure the first
+pipeline compilation separately from repeated fresh opens.
+
+```sh
+"$P" bench/huge/cold.py first7 spring 20
+"$P" bench/huge/cold.py first7 junk 24
+```
