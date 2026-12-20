@@ -39,3 +39,24 @@ python3 bench/physics/gpu_fifo.py python3 -u "$b/recheck.py"
 ```
 
 `$t/patched` 从独立移植分支按相同选项构建 `production`。只比较同一源版本及构建产物的整套分片。更换编译环境后先为新产物建立单独的目录和 SHA 清单。不要混用已发布的摘要。
+
+## 归因和候选复验
+
+先把 `audit/port-r10-renderer-integrated` 拉到本地。以下命令在同一个独立目录、沿用上方环境变量执行。两套对拍从生成器重建，运行中只保留当前批次的线性帧。第一次探针编译需要有可用的 Metal 工具链。验证原生预编译库时不要使用只能在运行时编译的构建环境。
+
+```sh
+python3 "$b/candidate.py" build
+python3 "$b/history.py" build
+python3 bench/physics/gpu_fifo.py python3 -u "$b/history.py"
+for stage in r5 r6 gates extra; do
+  python3 bench/physics/gpu_fifo.py python3 -u "$b/candidate.py" "$stage" || exit 1
+done
+python3 "$b/candidate.py" report
+python3 bench/physics/gpu_fifo.py python3 -u "$b/residual.py"
+```
+
+- `candidate.py` 使用 `c865bcca`。它相对 `bbd24847` 只改常规 Metal 材质的出射衰减，补丁内容取自集成线 `343a96af` 的 `reports/renderer-integrated/r13/directional/directional.patch`。生成器不传图程序和线段，普通路径不会启动节点解释器。
+- `history.py` 使用同一份输入适配和线性采集接口。中间点 `3f07873c`、`12ad3ac0` 调用时缺少一个实参，只补入 `c02cd7cd` 的最后一个 None 实参。此处没有走需要该参数的预备渲染路径。`9d302e63` 与 `2198307c` 单独编译时存在主机和 Metal 字段冲突，因此取修正后可编译的 `85240dbd`。结果只归到有实测的区间。`8cc86471+exit` 是在最早移植版上仅添加定向早退的对照构建。
+- `isolate.py` 比较固定种子的光源、材质、内核和浮点模式。运行它还需要把没有预编译 Metal 工具链时构建的原版探针存为 `.audit/pd4b69a442f.jit`。这项 JIT 对照不参与任何正式成绩。
+- `residual.py` 的 11 组试验只改变历史遗留景 r3921 的指定变量，记录控制图到产品图的平均降幅和配对标准误。它与 `recheck.py` 的补种结果均不计入千景成绩。
+- `export_port.py <target> <port> <output-dir>` 从两个提交导出分立补丁，并用独立的临时 Git 索引验证两种应用顺序。目录中不写任何渲染资产。
