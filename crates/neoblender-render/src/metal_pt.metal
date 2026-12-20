@@ -19,6 +19,9 @@ constant uint MAX_VOLUME = 0;
 #ifndef NB_REF
 #define NB_REF 0
 #endif
+#ifndef NB_MATERIALS
+#define NB_MATERIALS 0
+#endif
 #ifndef NB_FIXED_REF
 #define NB_FIXED_REF 0
 #endif
@@ -1201,6 +1204,15 @@ inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo) {
 #if NB_REF
 #if NB_FIXED_REF
     if (FC_FIXED_LOBES) {
+#if NB_MATERIALS
+        // Closed, opaque lobes have no support across the geometric surface.
+        if (geo_trans && (!FC_HAS_TRANSMISSION || c.lobes[K_GLASS].sw == 0.f)) return float4(0.f);
+        // The single conductor has no exit layer, no categorical mixture.
+        if (c.n == 1u && c.lobes[K_METAL].sw > 0.f) {
+            add_fixed_ref<K_METAL>(c,wi,wo,geo_trans,1.f,f,pdf);
+            return float4(f,pdf/c.sw_sum);
+        }
+#endif
         float3 factors = fixed_exit_factors(c, wo);
         // Match the original packed order, including CDF endpoints.
         add_fixed_ref<K_COAT>(c, wi, wo, geo_trans, 1.f, f, pdf);
@@ -1267,6 +1279,30 @@ inline Lobe pick_lobe(thread const Closure &c, float target) {
     return c.lobes[li];
 }
 
+#if NB_REF
+// Shared discrete split. No finite-solid-angle BSDF and therefore no NEE.
+// Keep the original Sobol dimension and TIR behaviour on both layouts.
+inline bool sample_delta_glass(float3 sn, float3 ng, float3 wi, float eta, float3 tint, float u,
+                               thread float3 &wo, thread float3 &value, thread float &pdf, thread uint &label) {
+    float ci = saturate(dot(wi,sn));
+    float2 fc = fresnel_dielectric(ci,eta);
+    float3 tr = (1.f - fc.x) * tint;
+    float pr = fc.x / max(fc.x + avg3(tr), 1.e-12f);
+    if (u < pr) {
+        wo = 2.f * ci * sn - wi;
+        value = float3(fc.x);
+        pdf *= pr;
+        label = L_MIRROR;
+    } else {
+        wo = safe_normalize(sn * (ci / eta - fc.y) - wi / eta);
+        value = tr;
+        pdf *= 1.f - pr;
+        label = L_REFRACT;
+    }
+    return (dot(ng,wo) < 0.f) == (label == L_REFRACT) && pdf > 0.f;
+}
+#endif
+
 inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float3 wi, float4 u, float3 p, float4 guide, thread float3 &wo, thread float3 &f, thread float &pdf, thread uint &label) {
     if (c.n == 0 || c.sw_sum <= 0.0f) return false;
     float target = u.x * c.sw_sum;
@@ -1288,25 +1324,17 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
     }
 #if NB_REF
     if (l.kind != K_DIFFUSE && l.alpha == 0.f) {
-        float ci = saturate(dot(wi,l.n));
-        float2 fc = fresnel_dielectric(ci,l.eta);
-        wo = 2.f * ci * l.n - wi;
-        float3 value = float3(fc.x);
+        float3 value;
         pdf = l.sw / c.sw_sum;
-        label = L_MIRROR;
         if (l.kind == K_GLASS) {
-            float3 tr = (1.f - fc.x) * l.tint;
-            float pr = fc.x / max(fc.x + avg3(tr), 1.e-12f);
-            if (u.w < pr) {
-                pdf *= pr;
-            } else {
-                wo = safe_normalize(l.n * (ci / l.eta - fc.y) - wi / l.eta);
-                value = tr;
-                pdf *= 1.f - pr;
-                label = L_REFRACT;
-            }
+            if (!sample_delta_glass(l.n,c.ng,wi,l.eta,l.tint,u.w,wo,value,pdf,label)) return false;
+        } else {
+            float ci = saturate(dot(wi,l.n));
+            wo = 2.f * ci * l.n - wi;
+            value = float3(fresnel_dielectric(ci,l.eta).x);
+            label = L_MIRROR;
+            if (dot(c.ng,wo) < 0.f || pdf <= 0.f) return false;
         }
-        if ((dot(c.ng,wo) < 0.f) != (label == L_REFRACT) || pdf <= 0.f) return false;
         f = l.weight * value * exit_layer(c,l.kind,wo);
         return true;
     }
@@ -4689,81 +4717,113 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             float blur_pdf = FILTER_GLOSSY * min_ray_pdf;
             float blur = !NB_REF && blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
 
-            Aov aov;
-            aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
-            Closure cl = build_closure(m, tab, base, rough, n, ng, wi, backfacing, blur, aov_open, aov, m.p1.x, m.emis.xyz, false);
-
-            if(FC_HAS_RASTER && camera_ray && !is_zero(P.raster_lighting.xyz))
-                add_clamped(L_add,tp*P.raster_lighting.xyz*base*(1.f-m.p1.x)*(1.f-m.p1.z),int(bounce)-1);
-            if (!is_zero(cl.emission) && (!FC_HAS_RASTER || (uint(P.raster_lighting.w)&1u)==0u || camera_ray)) {
-                float w = 1.0f;
-                if (!camera_ray && mis_pdf > 0.0f && P.mesh_entry >= 0) {
-                    uint mli = tri_to_mesh[htri];
-                    if (mli != 0xffffffffu) {
-                        MeshL ml = meshl[mli];
-                        float pm = ml.pm;
-                        float cos_l = max(fabs(dot(gn, d)), 1e-6f);
-                        float dist = wh.x + mis_distance;
-                        float lp = light_sel_pdf(c, o - d * mis_distance, uint(P.mesh_entry)) * pm / ml.area * dist * dist / cos_l;
-                        w = power_heuristic(mis_pdf, lp);
+            float3 wo, f; float pdf; uint label;
+#if NB_MATERIALS
+            // No texture, emission, coat, admixture or transparent scattering.
+            // Keep the original handling for matched IOR and black absorbers.
+            bool delta_glass = FC_FIXED_LOBES && FC_HAS_TRANSMISSION && !FC_GRID && !FC_HAS_RASTER &&
+                rough == 0.f && m.p1.z == 1.f && m.p1.x == 0.f && m.p1.w == 0.f &&
+                m.p1.y > 1.f && is_zero(m.emis.xyz) && min(base.x,min(base.y,base.z)) > 0.f;
+            if (delta_glass) {
+                float3 sn = ensure_valid_specular_reflection(ng, wi, n);
+                float3 tint = sqrt(saturate(base));
+                if (aov_open) {
+                    float mu = max(dot(wi,sn),0.f);
+                    float refl = mix(f0_from_ior(m.p1.y),1.f,tab_s_ior(tab,0.f,mu,m.p1.y));
+                    aov_tp *= refl + (1.f-refl)*avg3(tint);
+                }
+                if (terminate_next) break;
+                if (bounce > 1u) {
+                    float prob = min(sqrt(maxc(tp)),1.f);
+                    if (prob <= 0.f) break;
+                    if (prob < 1.f) {
+                        if (next1(s) >= prob) break;
+                        tp *= 1.f/prob;
                     }
                 }
-                add_clamped(L_add, tp * cl.emission * w, int(bounce) - 1);
-            }
+                s.group += 1u; // skip next4 for the unused light sample
+                float u = next4(s,sobol_t).w;
+                float eta = backfacing ? 1.f / m.p1.y : m.p1.y;
+                pdf = 1.f;
+                if (!sample_delta_glass(sn,ng,wi,eta,tint,u,wo,f,pdf,label)) break;
+            } else
+#endif
+            {
+                Aov aov;
+                aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
+                Closure cl = build_closure(m, tab, base, rough, n, ng, wi, backfacing, blur, aov_open, aov, m.p1.x, m.emis.xyz, false);
 
-            if (aov_open) {
-                if (aov.sum_w == 0.0f || aov.nonspec_w * 4.0f > aov.sum_w || maxc(cl.emission) > 0.0f) {
-                    outs[pid].alb = half4(half3(aov_tp * min(aov.diff_alb + cl.emission, float3(4.0f))), 0.0h);
-                    outs[pid].nrm.xyz = half3(safe_normalize(dot(aov.nsum, aov.nsum) > 0.0f ? aov.nsum : n));
-                    aov_open = false;
-                } else {
-                    aov_tp *= aov.spec_alb;
+                if(FC_HAS_RASTER && camera_ray && !is_zero(P.raster_lighting.xyz))
+                    add_clamped(L_add,tp*P.raster_lighting.xyz*base*(1.f-m.p1.x)*(1.f-m.p1.z),int(bounce)-1);
+                if (!is_zero(cl.emission) && (!FC_HAS_RASTER || (uint(P.raster_lighting.w)&1u)==0u || camera_ray)) {
+                    float w = 1.0f;
+                    if (!camera_ray && mis_pdf > 0.0f && P.mesh_entry >= 0) {
+                        uint mli = tri_to_mesh[htri];
+                        if (mli != 0xffffffffu) {
+                            MeshL ml = meshl[mli];
+                            float pm = ml.pm;
+                            float cos_l = max(fabs(dot(gn, d)), 1e-6f);
+                            float dist = wh.x + mis_distance;
+                            float lp = light_sel_pdf(c, o - d * mis_distance, uint(P.mesh_entry)) * pm / ml.area * dist * dist / cos_l;
+                            w = power_heuristic(mis_pdf, lp);
+                        }
+                    }
+                    add_clamped(L_add, tp * cl.emission * w, int(bounce) - 1);
                 }
-            }
 
-            if (terminate_next) break;
-
-            if (bounce > 1u) {
-                float prob = min(sqrt(maxc(tp)), 1.0f);
-                if (prob <= 0.0f) break;
-                if (prob < 1.0f) {
-                    if (next1(s) >= prob) break;
-                    tp *= 1.0f / prob;
+                if (aov_open) {
+                    if (aov.sum_w == 0.0f || aov.nonspec_w * 4.0f > aov.sum_w || maxc(cl.emission) > 0.0f) {
+                        outs[pid].alb = half4(half3(aov_tp * min(aov.diff_alb + cl.emission, float3(4.0f))), 0.0h);
+                        outs[pid].nrm.xyz = half3(safe_normalize(dot(aov.nsum, aov.nsum) > 0.0f ? aov.nsum : n));
+                        aov_open = false;
+                    } else {
+                        aov_tp *= aov.spec_alb;
+                    }
                 }
-            }
 
-            if (cl.n == 0) break;
+                if (terminate_next) break;
 
-            bool direct_only=FC_HAS_RASTER && (uint(P.raster_lighting.w)&2u) && rough>0.075f && m.p1.z<=WEIGHT_CUTOFF;
-            float4 u_light = next4(s, sobol_t);
-            float4 u_bsdf = next4(s, sobol_t);
+                if (bounce > 1u) {
+                    float prob = min(sqrt(maxc(tp)), 1.0f);
+                    if (prob <= 0.0f) break;
+                    if (prob < 1.0f) {
+                        if (next1(s) >= prob) break;
+                        tp *= 1.0f / prob;
+                    }
+                }
 
-            LightSample ls;
-            if (sample_light(c, p, u_light, ls, n, s,camera_ray,GuideLobe{wi,rough,m.p1.x})) {
-                if (ls.pdf > 0.0f && !is_zero(ls.le)) {
-                    float4 fe = eval_closure(cl, wi, ls.dir);
-                    if (!is_zero(fe.xyz)) {
-                        float3 tr_med = has_vol ? fog_transmittance(sigma_t, ls.dist) : float3(1.0f);
-                        if (maxc(tr_med) > 1e-6f) {
-                            float w = ls.mis && !direct_only ? power_heuristic(ls.pdf, fe.w) : 1.0f;
-                            float3 contrib = tp * tr_med * fe.xyz * ls.le * (w / ls.pdf);
-                            if (maxc(contrib) > 1e-6f) {
-                                float3 so = offset_ray(p, dot(ng, ls.dir) >= 0.0f ? ng : -ng);
-                                float tmax = isfinite(ls.dist) ? ls.dist * (1.0f - 1e-4f) : INFINITY;
-                                sh.so_tmax = float4(so, tmax);
-                                sh.d_pid = float4(ls.dir, as_type<float>(pid));
-                                sh.c_bclamp = float4(contrib, as_type<float>((bounce & 0xffu) | (n_transp << 8)));
-                                sh_p = float4(p, as_type<float>(htri));
-                                emit_shadow = true;
+                if (cl.n == 0) break;
+
+                bool direct_only=FC_HAS_RASTER && (uint(P.raster_lighting.w)&2u) && rough>0.075f && m.p1.z<=WEIGHT_CUTOFF;
+                float4 u_light = next4(s, sobol_t);
+                float4 u_bsdf = next4(s, sobol_t);
+
+                LightSample ls;
+                if (sample_light(c, p, u_light, ls, n, s,camera_ray,GuideLobe{wi,rough,m.p1.x})) {
+                    if (ls.pdf > 0.0f && !is_zero(ls.le)) {
+                        float4 fe = eval_closure(cl, wi, ls.dir);
+                        if (!is_zero(fe.xyz)) {
+                            float3 tr_med = has_vol ? fog_transmittance(sigma_t, ls.dist) : float3(1.0f);
+                            if (maxc(tr_med) > 1e-6f) {
+                                float w = ls.mis && !direct_only ? power_heuristic(ls.pdf, fe.w) : 1.0f;
+                                float3 contrib = tp * tr_med * fe.xyz * ls.le * (w / ls.pdf);
+                                if (maxc(contrib) > 1e-6f) {
+                                    float3 so = offset_ray(p, dot(ng, ls.dir) >= 0.0f ? ng : -ng);
+                                    float tmax = isfinite(ls.dist) ? ls.dist * (1.0f - 1e-4f) : INFINITY;
+                                    sh.so_tmax = float4(so, tmax);
+                                    sh.d_pid = float4(ls.dir, as_type<float>(pid));
+                                    sh.c_bclamp = float4(contrib, as_type<float>((bounce & 0xffu) | (n_transp << 8)));
+                                    sh_p = float4(p, as_type<float>(htri));
+                                    emit_shadow = true;
+                                }
                             }
                         }
                     }
                 }
-            }
 
-            if (direct_only)break;
-            float3 wo, f; float pdf; uint label;
-            if (!sample_closure(c, cl, wi, u_bsdf, p, P.glass_guide, wo, f, pdf, label)) break;
+                if (direct_only)break;
+                if (!sample_closure(c, cl, wi, u_bsdf, p, P.glass_guide, wo, f, pdf, label)) break;
+            }
             tp *= f * (1.0f / pdf);
             if (maxc(tp) <= 0.0f || !isfinite(tp.x)) break;
             bounce += 1u;

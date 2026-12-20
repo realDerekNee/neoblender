@@ -1632,11 +1632,12 @@ fn init() -> Result<Gpu, String> {
             opts.setMathMode(MTLMathMode::Fast);
         }
         let src = format!(
-            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n{SRC}",
+            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n#define NB_MATERIALS {}\n{SRC}",
             u8::from(crate::pathtracer::physics_reference()),
             u8::from(crate::pathtracer::physics_unclamped()),
             u8::from(layer_mean_enabled()),
             u8::from(fixed_reference_enabled()),
+            u8::from(material_specialization()),
         );
         dev.newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
             .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?
@@ -2220,6 +2221,15 @@ fn fixed_reference_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
         layer_mean_enabled() && neoblender_ir::envvar::var("CORE_LOBES").map_or_else(|_| trace_preset(), |x| x == "2")
+    })
+}
+
+fn material_specialization() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        fixed_reference_enabled()
+            && crate::renderer_core_enabled()
+            && neoblender_ir::envvar::var("CORE_MATERIALS").as_deref() == Ok("1")
     })
 }
 
@@ -3141,7 +3151,10 @@ fn render_attempt(
             params.guide_mode |= 0x200; // SORT_OPAQUE
         }
         if dbg {
-            eprintln!("nb: trace preset={preset} fixed={fixed} sort_hits={sort}");
+            eprintln!(
+                "nb: trace preset={preset} fixed={fixed} sort_hits={sort} materials={}",
+                material_specialization()
+            );
         }
         let shade = ShadeSpec::for_still(
             core && fixed,
