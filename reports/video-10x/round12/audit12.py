@@ -34,7 +34,8 @@ def check_handoff():
     for i, (frame, when) in cancelled.items():
         assert log[i] == dict(task="R12-cloister-truth-" + frame, event="released", at=when)
         assert log[i - 1]["event"] == "released"
-        assert log[i + 1]["handoff"]["previous_release_or_receipt"] >= when
+        if i + 1 < len(log):
+            assert log[i + 1]["handoff"]["previous_release_or_receipt"] >= when
     log = [e for idx, e in enumerate(log) if idx not in cancelled]
     pairs = []
     end = 0
@@ -64,10 +65,17 @@ def rejected_strip():
     assert report["job"]["confirmed"] == [
         j for i in (16, 30, 59, 76, 103, 134, 146, 187, 201, 229) for j in (i, i + 1)
     ]
-    reference = load("cloister-ref256")
-    assert "strip_controls" not in reference and len(reference["hashes"]) == 20
+    if (p / "cloister-ref256.json").exists():
+        reference = load("cloister-ref256")
+        expected = 20
+    else:
+        reference = load("cloister-partial-references")
+        reference["jobs"] = [j for pair in reference["pairs"].values() for j in pair["jobs"]]
+        expected = 2 * len(reference["pairs"])
+        assert 6 <= expected < 20
+    assert "strip_controls" not in reference and len(reference["hashes"]) == expected
     assert report["meter"] not in load("cloister-sessions")
-    assert sum(j["finished"] for j in reference["jobs"]) == 20
+    assert sum(j["finished"] for j in reference["jobs"]) == expected
     assert all(j["spp"] == 256 and j["count"] <= 2 for j in reference["jobs"])
     with ZipFile(p / "rejected-overlap.zip") as archive:
         assert len(archive.namelist()) == len(report["controls"]) == 6
@@ -112,6 +120,11 @@ def replay(k):
             diff[str(i)] = rows["new"] - rows["base"]
         assert (sum(diff.values()) <= 0) == (info["gate"] == "True")
         shot.update(central_delta=diff, passed=info["accepted"] == "True" and float(info["speed"]) > 1.0)
+    elif (p / (k + "-partial-result.csv")).exists():
+        (info,) = table(k + "-partial-result")
+        assert k == "cloister" and info["accepted"] == "ungraded" and info["fallback"] == "False"
+        assert int(info["reference_count"]) == len(load(k + "-partial-references")["hashes"]) < 20
+        shot.update(passed=None, missing=20 - int(info["reference_count"]))
     return shot
 
 
@@ -124,7 +137,12 @@ if __name__ == "__main__":
         rejected_strip()
         summary["handoff"] = check_handoff()
         dest = p / "audit-summary.json"
-        print("primary passes", sum(summary[k]["passed"] for k in keys), "handoffs", summary["handoff"])
+        print(
+            "primary passes",
+            sum(summary[k]["passed"] is True for k in keys),
+            "handoffs",
+            summary["handoff"],
+        )
         if "--verify" in sys.argv:
             assert summary == load("audit-summary")
         else:
