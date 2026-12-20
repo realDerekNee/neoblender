@@ -66,6 +66,22 @@ class LeaseTest(unittest.TestCase):
             child.assert_not_called()
         self.assertEqual(self.events, ["enter", "exit"])
 
+    def test_cancelled_render_is_reaped_before_shared_release(self):
+        with patch.object(quiet.subprocess, "Popen") as mock_child:
+            child = mock_child.return_value.__enter__.return_value
+            child.poll.return_value = None
+            child.terminate.side_effect = lambda: self.events.append("terminate")
+
+            def finish(timeout):
+                self.events.append("reaped")
+                return "", ""
+
+            child.communicate.side_effect = finish
+            with self.assertRaises(KeyboardInterrupt), quiet.lease(), quiet.render_job(["gpu_bench"], {}):
+                raise KeyboardInterrupt
+            self.assertEqual(self.events, ["enter", "terminate", "reaped", "exit"])
+            child.kill.assert_not_called()
+
     def test_interrupt_returns_ownership_to_shared_helper(self):
         with self.assertRaises(KeyboardInterrupt), quiet.lease():
             raise KeyboardInterrupt

@@ -130,6 +130,18 @@ def stop_child(job):
         return job.communicate()
 
 
+@contextmanager
+def render_job(args, env):
+    # Popen.__exit__ may return early on Ctrl-C. Reap only our own child
+    # before yielding the GPU to the next FIFO entrant.
+    with subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as job:
+        try:
+            yield job
+        finally:
+            if job.poll() is None:
+                stop_child(job)
+
+
 def main(args):
     env = os.environ.copy()
     while "=" in args[0]:
@@ -191,9 +203,7 @@ def main(args):
             file=sys.stderr,
             flush=True,
         )
-        with subprocess.Popen(
-            args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
-        ) as job:
+        with render_job(args, env) as job:
             collisions = []
             deadline = time.monotonic() + deadline_s
             while True:
