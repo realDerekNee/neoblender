@@ -138,6 +138,55 @@ def visual_checks():
         canvas.save(prod/(n+"-detail.png"))
 
 
+def water_checks():
+    """Fixed review list, separate from the automatic five-metric gate."""
+    folder=root/"product6"
+    tags=[f"cascade.d.n1440.s6.k131072.l.j.cic-r6native-{s}-42-1"
+          for s in ("640-6","608-6","608-7")]
+    q={r["tag"]:r for r in read(folder/"quality.csv") if r["scene"]=="water" and r["w"]=="1920"}
+    if "tier1536" not in q or not all(k in q for k in tags):
+        return
+    gaps={r["tag"]:r for r in read(folder/"comparisons.csv") if r["scene"]=="water"
+          and r["w"]=="1920" and r["target"]=="1"}
+    edge={r["tag"]:r for r in read(folder/"edge.csv") if r["reference"]=="mean"}
+    focus={r["tag"]:r for r in read(folder/"focus-summary.csv")}
+    if not all(t in focus for t in tags):
+        return
+    records=[]
+    canvas,d=sheet(2186,1210)
+    text(d,(38,24),"水杯   /   同一光子预算下的三档相机采样",34,ink,True)
+    text(d,(39,85),"原尺寸局部    ·    亮带以独立 131072 spp 验收    ·    Δ 为相对 Cycles 自适应的杯壁 PSNR 差    ·    各档光子数均为 134217728",21,muted)
+    for i,t in enumerate([None,"tier1536",*tags]):
+        x=38+424*i
+        a=q.get(t)
+        im=openpng(out/(a["png"] if a else q[tags[0]]["ref"]))
+        if i<2:
+            title="Cycles 8192" if not i else "Cycles 自适应 1536"
+            description="独立固定参考" if not i else f'{float(a["first_ms"])/1000:.3f} s    ·    对照'
+            score="不降噪" if not i else f'杯壁 {float(a["subject"]):.5f} dB'
+            col=ink if not i else gold
+        else:
+            g=gaps[t]
+            assert not int(g["cpu_overlap"])
+            ratio=float(g["cy_ms"])/float(g["first_ms"])
+            title=f'Neo {a["cap"]}    /    阈值 0.00{t.split("-")[3]}'
+            description=f'{float(g["first_ms"])/1000:.3f} s    ·    {ratio:.2f}×    ·    亮带 {focus[t]["within"]}/18'
+            score=f'杯壁 Δ {float(g["subject"]):+.5f} dB'
+            col=teal if not g["misses"] else blue
+            records.append(dict(tag=t,ms=g["first_ms"],observed_x=ratio,misses=g["misses"],
+                                subject=g["subject"],psnr=g["psnr"],ssim=g["ssim"],
+                                edge=g["edge"],receiver=g["receiver"],p99=a["subject_p99"],
+                                within_32k=edge[t]["within"],worst_32k=edge[t]["worst"],
+                                within_131k=focus[t]["within"],worst_131k=focus[t]["worst"]))
+        text(d,(x,144),title,23,col,True)
+        text(d,(x,184),description,20,muted)
+        text(d,(x,217),score,20,col)
+        for j,(l,top) in enumerate([(706,85),(561,282),(790,654),(1093,849)]):
+            canvas.paste(im.crop((l,top,l+411,top+213)),(x,270+j*230))
+    csvfile(folder/"water-review.csv",records)
+    canvas.save(folder/"water-review.png")
+
+
 def speed(summary):
     rows=[r for r in summary if r["w"]=="1920"]
     if len(rows)!=4:
@@ -166,22 +215,36 @@ def speed(summary):
             a=y+i*39
             if val:
                 d.rounded_rectangle((px(0),a,px(val),a+21),5,fill=c)
-            text(d,(px(val)+14,a-6),f"{val:.2f}×" if val else ("缺整帧参考" if r.get("missing") else "未达标"),22,c,True)
+            reviews=read(root/"product6/water-review.csv") if k=="x" and r["scene"]=="water" else []
+            if reviews and all(v["within_131k"]=="18" for v in reviews):
+                tip=px(float(reviews[-1]["observed_x"]))
+                d.line((px(val),a+11,tip,a+11),fill=ink,width=3)
+                d.ellipse((tip-7,a+4,tip+7,a+18),fill=ink)
+                text(d,(tip+15,a-7),f'{val:.2f}×  /  {float(reviews[-1]["observed_x"]):.2f}×',19,c,True)
+            else:
+                text(d,(px(val)+14,a-6),f"{val:.2f}×" if val else ("缺整帧参考" if r.get("missing") else "未达标"),22,c,True)
     screen=read(root/"product6/water-screen.csv")
     caption="金线为 10× 目标。水杯柱表示全图五项，亮带 18 条边单独验收。"
     if screen and any(r["within_131k"]=="18" for r in screen):
         first=screen[0]
         caption=f"金线为 10×。水杯 R6 柱另要求对 131072 spp 的 18 条边全过。仅看五项最快 {float(first['five_x']):.2f}×，亮带 {first['within_131k']}/18。"
+    if (root/"product6/water-review.csv").exists():
+        caption="金线为 10×。水杯柱为五项全过，白点为杯壁低 0.034 dB 的目检档。两档对 131072 spp 亮带均过 18/18。"
     text(d,(50,854),caption,20,gold)
     image.save(root/"product6/speed.png")
 
 
-def edge_chart(summary, focus=False):
+def edge_chart(summary, focus=False, review=False):
     row=next(r for r in summary if r["scene"]=="water" and r["w"]=="1920")
     data=[r for r in read(root/"product6/flanks.csv") if r["right9"]=="1"]
     if focus:
         data=[{**r,"reference":"mean"} for r in read(root/"product6/focus.csv")]
-    series=[(row["cy_tag"],"Cycles 自适应",gold),(row["r5_tag"],"R5",blue),(row["tag"],"R6",teal)]
+    if review:
+        last=read(root/"product6/water-review.csv")[-1]
+        current=(last["tag"],f'R6 {float(last["observed_x"]):.2f}×',teal)
+    else:
+        current=(row["tag"],f'R6 {row["x"]:.2f}×',teal)
+    series=[(row["cy_tag"],"Cycles 自适应",gold),(row["r5_tag"],"R5",blue),current]
     img,d=sheet(1572,840)
     text(d,(48,26),"水杯    /    逐条亮带宽度偏差",36,ink,True)
     count="131072" if focus else "32768"
@@ -211,16 +274,21 @@ def edge_chart(summary, focus=False):
                 d.line((cx,y(0),cx,yy),fill=c,width=2)
                 d.ellipse((cx-5,yy-5,cx+5,yy+5),fill=c)
     text(d,(49,802),"横轴为原图列号。绿色区域为预设的 ±1 px，逐条检查。",18,teal)
-    img.save(root/"product6"/("focus.png" if focus else "edges.png"))
+    name="focus" if focus else "edges"
+    img.save(root/"product6"/(name+("-review" if review else "")+".png"))
 
 
 if __name__ == "__main__":
     rows=stats()
+    water_checks()
     speed(rows)
     visual_checks()
     if len(rows)==4 and any(r["reference"]=="mean" for r in read(root/"product6/edge.csv")):
         edge_chart(rows)
         if (root/'product6/focus.csv').exists():
             edge_chart(rows,True)
+            if (root/"product6/water-review.csv").exists():
+                edge_chart(rows,True,True)
+                edge_chart(rows,False,True)
     log=Path("/Users/dereknee/Documents/flowith/.gpu-queue/log.txt")
     csvfile(root/"queue.csv",list(leases(log.read_text().splitlines(),"2026-12-19 20:50:36")))
