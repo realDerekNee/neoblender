@@ -97,6 +97,23 @@ def config(root, n):
             picked,
             False,
         )
+    if n in (114, 115, 116):
+        _, _, arm, variants, _, _ = config(root, 112)
+        original = dict(variants)["ref64e095"]
+        islands = {**original, "NB_CORE_ISLANDS": "1"}
+        modes = [
+            ("ref80e085", {**islands, "NB_ADAPTIVE": "0.085"}),
+            ("ref64e080", {**islands, "NB_ADAPTIVE": "0.08"}),
+            ("ref96e085", {**islands, "NB_ADAPTIVE": "0.085"}),
+        ]
+        if n == 114:
+            modes.extend([("ref64e095", original), ("ref64split", islands)])
+        elif n == 115:
+            modes.append(("refTrim", dict(config(root, 107)[3])["refTrim"]))
+        else:
+            modes.append(("refGuard", dict(variants)["refGuard"]))
+        ids = {114: (13147, 33857, 52813), 115: TRIM, 116: (16319, 37447, 57163)}[n]
+        return "7a2761071fde", ids, arm, modes, "ref80e085", n == 114
     raise ValueError(n)
 
 
@@ -134,9 +151,9 @@ def rank_phone(root):
 
 
 def limit(arm, label):
-    if label == "refShort":
+    if label in ("refShort", "ref64split"):
         return 64
-    m = re.fullmatch(r"ref(48|64|80)e[0-9]+", label)
+    m = re.fullmatch(r"ref(48|64|80|96)e[0-9]+", label)
     return int(m[1]) if m else arm["spp"]
 
 
@@ -149,9 +166,13 @@ def reference(root, n):
     return spec
 
 
+def binary_number(n):
+    return {113: 112, 115: 114, 116: 114}.get(n, n)
+
+
 def plan(root, n):
     snap, seeds, arm, modes, primary, audit = config(root, n)
-    version = pm.work / f"v{112 if n == 113 else n}"
+    version = pm.work / f"v{binary_number(n)}"
     exe = version / "gpu_bench"
     tests = version / "metal_budget_tests"
     jobs = []
@@ -182,6 +203,10 @@ def plan(root, n):
 def validate(j, log):
     if j["scene"] == SAFE[0]:
         check(j, log)
+        if j["settings"].get("NB_CORE_ISLANDS") == "1":
+            assert log.count("nb: oidn region Layout") == 4
+            widths = re.findall(r"network (\d+)x720 prefilter", log)
+            assert len(widths) == 4 and len(set(widths)) == 1
         opts = j["settings"]
         assert log.count("shared opaque bindings") == 4 * int(
             opts.get("NB_CORE_BOUND", 0)
@@ -227,8 +252,8 @@ def main(root, action, n):
     batch = plan(root, n)
     native = root / "physics-r6" / batch["snapshot"]
     spec = reference(root, n)
-    unit = pm.work / f"v{112 if n == 113 else n}/metal_budget_tests"
-    if action == "run":
+    unit = pm.work / f"v{binary_number(n)}/metal_budget_tests"
+    if action in ("run", "prepare"):
         d.mkdir(parents=True, exist_ok=True)
         assert not any((d / f).exists() for f in ("batch.json", "lease.json", "cycles"))
         if batch["audit"]:
@@ -244,6 +269,8 @@ def main(root, action, n):
         dump(c / "plan.json", spec)
         (c / "cycles128.py").write_text(pm.blender_script())
         dump(d / "batch.json", batch)
+        if action == "prepare":
+            return
         mb.quiet.MAX_JOB_SECONDS = 270
         mb.batch(d, str(root), "worker", str(n), "--r6")
         if batch["audit"]:

@@ -9,10 +9,15 @@ from trace_portable import SEEDS, errors, extract, key, replay, rows
 
 
 def package(root, n):
-    assert n in (99, 102, 104, 105, 107, 109, 112, 113)
+    assert n in (99, 102, 104, 105, 107, 109, 112, 113, 114, 115, 116)
     d = root / f"round{n}"
     extract(d, n)
-    replay(d, n)
+    if n == 113:
+        from trace_confirm_six import verify
+
+        verify(root)
+    else:
+        replay(d, n)
     manifest = json.loads((d / "batch.json").read_bytes())
     moments = json.loads((d / "moments.json").read_bytes())
     primary = manifest.get("primary", "ref48")
@@ -78,6 +83,7 @@ def package(root, n):
 逐张和双种子均值图的线性误差由 HDR 总和、平方差和参考平方和复算。核对三颗与 Cycles 交叉的九种配对。包里包含标量与原图哈希，未收录整幅浮点图。时间从逐帧回执中重算，检查设备、钳制、光泽、降噪、漂移及触限。第 99、109 轮另含逐像素暗区线性 RGB 和原始参考，按同一坐标复算后处理偏差。
 
 {("第 105 轮再从线性图统计量复算 18 张手机对 15 张同设置 Cycles 成片的 270 组误差，并核对当轮九次热帧的达标数。交叉检验不改变计时结果。" if n == 105 else "")}
+{("另运行 `python3 trace_confirm_six.py` 复核第 112 轮选档、两批回执、18 帧及 6×18 组交叉误差。包中第 70、90、102、104 轮的 Cycles 回执仅用于核验场景和画质设置，历史时间不计价。标量复算不包含原始整幅浮点图。" if n == 113 else "")}
 只做离线验算，无需访问 GPU。profiles.json 只记录实测设置。共享桌面上不要重跑旧故障批次或重复提交玻璃下限 48。
 """,
         )
@@ -97,6 +103,20 @@ def package(root, n):
             109: ["cross.csv", "crops.npz", "flux.csv", "commands.csv"],
         }.get(n, []):
             z.write(d / f, d.name + "/" + f)
+        if n == 113:
+            z.write(
+                Path(__file__).with_name("trace_confirm_six.py"), "trace_confirm_six.py"
+            )
+            with ZipFile(root / "round112" / "replay.zip") as previous:
+                for name in previous.namelist():
+                    if name.startswith("round112/") and ".." not in Path(name).parts:
+                        z.writestr(name, previous.read(name))
+            for f in ("selection.json", "six.csv", "historic.csv", "common_plate.csv"):
+                z.write(d / f, d.name + "/" + f)
+            for number in (70, 90, 102, 104, 112, 113):
+                for f in ("plan.json", "actual.json"):
+                    relative = Path(f"round{number}/cycles") / f
+                    z.write(root / relative, str(relative))
     print(
         "Cross max NRMSE",
         entries[0]["cross_linear_worst_pct"],

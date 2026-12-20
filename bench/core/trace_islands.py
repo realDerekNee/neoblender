@@ -1,0 +1,68 @@
+"""One FIFO turn for a fixed three-panel holdout. Never look at results between panels."""
+
+import shutil
+import sys
+from pathlib import Path
+
+import metal_batch as mb
+import trace_gate as gate
+import trace_stable as stable
+from product_linear import load
+
+GROUP = (114, 115, 116)
+
+
+def verify(root):
+    signatures = set()
+    seeds = set()
+    for n in GROUP:
+        d = root / f"round{n}"
+        batch = load(d / "batch.json")
+        assert batch == stable.plan(root, n) and (d / "PLAN.md").is_file()
+        assert batch["audit"] == (n == 114)
+        selected = [
+            j for j in batch["jobs"] if j["mode"].startswith(batch["primary"] + "_")
+        ]
+        assert len(selected) == 3
+        for j in selected:
+            assert j["seed"] not in seeds
+            seeds.add(j["seed"])
+            signatures.add(
+                (
+                    batch["sha"],
+                    batch["snapshot"],
+                    j["w"],
+                    j["scene"],
+                    j["spp"],
+                    tuple(sorted(j["settings"].items())),
+                )
+            )
+    assert len(signatures) == 1 and len(seeds) == 9
+
+
+def main(root, action):
+    assert gate.R6
+    first = root / "round114"
+    if action == "run":
+        for n in GROUP:
+            stable.main(root, "prepare", n)
+        verify(root)
+        mb.quiet.MAX_JOB_SECONDS = 270
+        mb.batch(first, str(root), "worker", "--r6")
+        rev = load(first / "batch.json")["snapshot"]
+        # A single shared receipt, never add these durations together.
+        for folder in (root / "round115", root / "round116", root / "physics-r6" / rev):
+            assert not (folder / "lease.json").exists()
+            shutil.copyfile(first / "lease.json", folder / "lease.json")
+        gate.main(root, "score", rev)
+        return
+    assert action == "worker"
+    mb.locked()
+    verify(root)
+    for n in GROUP:
+        print("panel", n, flush=True)
+        stable.main(root, "worker", n)
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]).resolve(), sys.argv[2])
