@@ -284,7 +284,7 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
                 opts["NB_CAUSTICS_EACH"]=1
             elif f in ("packet","chain"):
                 assert version.startswith("r9") and mode=="studio" and "t" in flags
-                opts["NB_CAUSTICS_"+f.upper()]=1
+                opts["NB_CAUSTICS_VNDF_CHAIN" if f=="chain" else "NB_CAUSTICS_PACKET"]=1
             elif f == "thin":
                 assert mode == "studio" and "c" in flags
                 opts["NB_CAUSTICS_SPECIALIZE"] = 1

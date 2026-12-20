@@ -12,6 +12,15 @@ class TestNine(unittest.TestCase):
         self.meta=dict(first_ms=1800.,gpu_walk_ms=1200.,ns_per_sample=10.,mean_spp=100.,
                        sha256="program",overlap=0)
 
+    def test_selection_cannot_see_holdout_scores(self):
+        from nine_confirm import select, seeds
+        def row(name, ms, seed, miss=""):
+            return dict(scene="whisky",tag=f"{name}-r9c-320-10-{seed}-1",first_ms=ms,x=5,miss=miss)
+        rows=[row("baseline",6000,42),row("trial",4000,42),row("fail",3000,42,"subject"),
+              row("baseline",1000,101),row("trial",9000,101,"receiver")]
+        self.assertEqual(select(rows,"r9c",1),["whisky:trial:r9c:320:10:"+str(s) for s in seeds])
+        self.assertEqual(select(rows,"r9c",2),["whisky:baseline:r9c:320:10:"+str(s) for s in seeds])
+
     def test_every_metric_is_required_before_rounding(self):
         for k in criteria:
             row=point(self.control,{**self.frame,k:1.-1e-9},self.meta,18,.9)

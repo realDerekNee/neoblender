@@ -60,7 +60,7 @@ def measure(name,build,mode,repeat):
     print("first/warm",round(row["ms"][0],2),round(np.mean(row["ms"][1:]),2),flush=True)
 
 
-def batch(build,repeats,held=False):
+def batch(build,repeats,held=False,modes=("default","core")):
     assert build.startswith("r9") and build.isalnum()
     print("worker",os.getpid(),time.strftime("%FT%T"),flush=True)
     clean = {k:v for k,v in os.environ.items() if not k.startswith(("NB_","HB_","BENCH_"))}
@@ -68,7 +68,8 @@ def batch(build,repeats,held=False):
     with patch.dict(os.environ,clean,clear=True),run.serial_worker() as worker,limits:
         for rep in range(repeats):
             for i,name in enumerate(cases):
-                for j,mode in enumerate(("default","core")):
+                for mode in modes:
+                    j=("default","core").index(mode)
                     seq=["r8scene",build]
                     if (rep+i+j)%2: seq.reverse()
                     for b in seq:
@@ -86,10 +87,10 @@ def batch(build,repeats,held=False):
     print("done",time.strftime("%FT%T"),flush=True)
 
 
-def check(build,repeats):
+def check(build,repeats,modes=("default","core")):
     rows=[]
     for name in cases:
-        for mode in ("default","core"):
+        for mode in modes:
             for i in range(repeats):
                 files=[controls/name/mode/f"{i}-{b}"/"results.json" for b in ("r8scene",build)]
                 if not all(p.is_file() for p in files):
@@ -108,7 +109,7 @@ def check(build,repeats):
     csvfile(ROOT/"controls.csv",rows)
     for r in rows:
         print(r["scene"],r["mode"],r["rep"],r["first_pct"],r["warm_pct"],r["diff_pixels"])
-    if len(rows)!=8*repeats:
+    if len(rows)!=len(cases)*len(modes)*repeats:
         raise RuntimeError("Incomplete controls")
 
 

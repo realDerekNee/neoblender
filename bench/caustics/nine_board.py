@@ -33,7 +33,8 @@ def summary(picks, dest):
         c=control[n]
         assert b["x"] and c["ref_sha"]==b["ref_sha"]
         config,seeds=picks[n]
-        chosen=[r for r in trials if r["scene"]==n and group(r["tag"])==config]
+        assert seeds in ([42],[101,353,587])
+        chosen=[r for r in trials if r["scene"]==n and group(r["tag"])==config and int(r["seed"]) in seeds]
         assert sorted(int(r["seed"]) for r in chosen)==sorted(seeds),config
         for v in chosen:
             assert v["x"] and not v["miss"] and v["ref_sha"]==c["ref_sha"],v["tag"]

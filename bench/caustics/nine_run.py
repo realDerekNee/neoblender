@@ -16,12 +16,28 @@ def main(specs):
     glass.base = ROOT/"product6"
     run.guarded = guarded_entry(run.guarded)
     with run.serial_worker() as worker, glass_six.idle_filter():
-        for spec in specs:
+        # A single-round manifest can be resumed on a later ticket. No
+        # background fan-out, even when a holdout stage expands to 12 films.
+        pending=list(specs)
+        if pending[:1]==["once"]:
+            pending.pop(0)
+            worker.single_round=True
+        while pending:
+            spec=pending.pop(0)
+            if spec.startswith("confirm:"):
+                from nine_confirm import confirm
+                _,build,rank=spec.split(":")
+                if worker.started is not None and time.monotonic()-worker.started>245:
+                    worker.release()
+                    if worker.single_round:
+                        return
+                pending[:0]=confirm(build,int(rank))
+                continue
             print("begin",spec,time.strftime("%FT%T"),flush=True)
-            if spec.startswith("controls:"):
+            if spec.startswith(("controls:","default:","core:")):
                 from nine_defaults import batch
-                _,build,n=spec.split(":")
-                batch(build,int(n),held=True)
+                mode,build,n=spec.split(":")
+                batch(build,int(n),held=True,modes=("default","core") if mode=="controls" else (mode,))
                 continue
             name,method,build,cap,threshold,seed=spec.split(":")
             assert name in NAMES and (build=="r8scene" or build.startswith("r9"))
@@ -30,8 +46,12 @@ def main(specs):
             try:
                 glass.neo(name,1920,method,build,cap,threshold,seed,"1")
             except RuntimeError as exc:
-                worker.release()
                 print("dropped",str(exc),flush=True)
+                # A supported renderer can legitimately decline a request.
+                # Keep its unscored log and continue on to the other cases.
+                if str(exc).startswith(("specialization missing ","missing ")):
+                    continue
+                worker.release()
                 raise
     print("done",time.strftime("%FT%T"),flush=True)
 

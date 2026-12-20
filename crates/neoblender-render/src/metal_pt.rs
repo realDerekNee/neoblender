@@ -3062,7 +3062,7 @@ fn render_attempt(
             let packet = !mirror && params.pad_g[1] & 32768 != 0
                 && neoblender_ir::envvar::var("CAUSTICS_PACKET").as_deref() == Ok("1");
             let chain = !mirror && class != 3 && params.pad_g[1] & 16 == 0
-                && neoblender_ir::envvar::var("CAUSTICS_CHAIN").as_deref() == Ok("1");
+                && neoblender_ir::envvar::var("CAUSTICS_VNDF_CHAIN").as_deref() == Ok("1");
             // One area sample for each emitter. In this kernel no
             // surface-source queries run, so feature 8 is available.
             // Don't change the distribution before a nonlinear clamp.
