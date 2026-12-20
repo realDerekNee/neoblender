@@ -35,7 +35,10 @@
 
 ```sh
 GLASS_BUILD=r4local bash bench/caustics/build.sh
-env NB_DEBUG=1 ../.nb-venv/bin/python3 bench/caustics/glass.py nb:whisky:640:studio.t.l.o:r4local:3072:10:42:1
+# 多组配置传给同一个进程，按参数次序跑，达到轮次预算自动放锁并重新排队。
+env NB_DEBUG=1 ../.nb-venv/bin/python3 bench/caustics/glass.py \
+  nb:perfume_glass:1280:studio.t.p.l.j.y.c.ord8:r4local:3072:3:42:1 \
+  nb:whisky:640:studio.t.l.j.z.c.ord8:r4local:3072:10:42:1
 ../.nb-venv/bin/python3 bench/caustics/glass_round.py
 ../.nb-venv/bin/python3 bench/caustics/glass_round_sheets.py
 ../.nb-venv/bin/python3 bench/caustics/glass_round_tables.py
