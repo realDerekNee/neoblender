@@ -18,7 +18,8 @@ def draw(tag, out):
 
     def render(filename, title, panels):
         labels = ["NeoBlender   /   第六轮", "NeoBlender   /   第七轮", "Cycles   /   2048 spp"]
-        if not all((native / n / f"{i-1:03d}.png").exists() for n, i, *_ in panels):
+        panels = [r for r in panels if (native / r[0] / f"{r[1]-1:03d}.png").is_file()]
+        if not panels:
             return
         rows = []
         w, h = 236, 122

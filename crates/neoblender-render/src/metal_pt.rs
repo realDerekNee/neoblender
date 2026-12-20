@@ -5931,8 +5931,19 @@ fn core_metal_focus_liquid_neighbors() {
             count
         };
         assert_eq!(check(8, false, false), 0);
-        assert_eq!(check(8, true, false), 14);
-        assert_eq!(check(0, true, false), 9);
+        // Dilation only sees in-film stencil centers. At x=8 in a
+        // 17-pixel row the +/-9 centers are both outside. At x=0
+        // the +9 center is inside, and its entire footprint survives.
+        let expected = |x: i32| {
+            (0i32..17)
+                .filter(|&i| (0..17).any(|p: i32| (i - p).abs() <= 1 && matches!((p - x).abs(), 3 | 6 | 9)))
+                .count()
+        };
+        assert_eq!(expected(8), 12);
+        assert_eq!(expected(0), 9);
+        for i in [0, 1, 6, 7, 8, 9, 10, 15, 16] {
+            assert_eq!(check(i, true, false), expected(i as i32));
+        }
         // On the second check only the two pixels on either side remain
         // active. The center alone cannot prolong its own sampling.
         assert_eq!(check(8, false, true), 0);
