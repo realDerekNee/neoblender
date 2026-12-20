@@ -1,0 +1,2 @@
+test,history_radius,motion,compensated,rejected,borrowed,unused,mask_fraction,still_moving_rms,still_background_rms,still_moving_fraction,candidate_moving_rms,candidate_background_rms,candidate_moving_fraction,moving_ratio,background_ratio
+R11-archive,16,True,True,402083,94314,0,0.09434763590494792,3.123110766160089,0.8792199828960842,0.5679347882952921,5.986227458108446,1.475031683408228,0.6317878895885312,1.9167515680106988,1.6776594164177037

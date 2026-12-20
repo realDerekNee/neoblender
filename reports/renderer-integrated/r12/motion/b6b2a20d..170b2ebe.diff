@@ -1,0 +1,58 @@
+diff --git a/crates/neoblender-render/src/metal_post/transport.metal b/crates/neoblender-render/src/metal_post/transport.metal
+index 41b7f607..a94cee2b 100644
+--- a/crates/neoblender-render/src/metal_post/transport.metal
++++ b/crates/neoblender-render/src/metal_post/transport.metal
+@@ -479 +479 @@ kernel void output_film(constant Batch &p [[buffer(0)]],device const packed_floa
+-    float3 color=agx(lut,p.post,hdr);
++    float3 color=display_rgb(lut,p.post,hdr);
+diff --git a/crates/neoblender-render/src/metal_post/transport.rs b/crates/neoblender-render/src/metal_post/transport.rs
+index 8b48fcce..a2e386d8 100644
+--- a/crates/neoblender-render/src/metal_post/transport.rs
++++ b/crates/neoblender-render/src/metal_post/transport.rs
+@@ -456,0 +457,14 @@ pub fn render(
++) -> Result<(), String> {
++    render_with_display(scene, frames, size, samples, spec, [1., 0., 0., 0.], writer, stats)
++}
++
++#[allow(clippy::too_many_arguments)]
++pub(crate) fn render_with_display(
++    scene: &Scene,
++    frames: &[EvaluatedFrame],
++    size: [u32; 2],
++    samples: u32,
++    spec: &str,
++    transform: [f32; 4],
++    writer: &mut impl Write,
++    stats: &mut AnimRenderStats,
+@@ -470 +484,6 @@ pub fn render(
+-    if env.fog_density > 0. || env.raster_fog.is_some() || env.bloom.is_some() || env.look.is_some() {
++    if env.fog_box.is_some()
++        || env.fog_density > 0.
++        || env.raster_fog.is_some()
++        || env.bloom.is_some()
++        || env.look.is_some()
++    {
+@@ -729,0 +749 @@ pub fn render(
++                display: transform,
+@@ -830,0 +851 @@ pub fn render(
++                    smooth_glints: false,
+diff --git a/crates/neoblender-render/src/metal_pt/transport.rs b/crates/neoblender-render/src/metal_pt/transport.rs
+index 5a3669f8..35718f29 100644
+--- a/crates/neoblender-render/src/metal_pt/transport.rs
++++ b/crates/neoblender-render/src/metal_pt/transport.rs
+@@ -89,0 +90,7 @@ impl Trace {
++            false,
++            false,
++            true,
++            ShadeSpec::default(),
++            false,
++            false,
++            0,
+@@ -99,0 +107,7 @@ impl Trace {
++                false,
++                false,
++                true,
++                ShadeSpec::default(),
++                false,
++                false,
++                0,

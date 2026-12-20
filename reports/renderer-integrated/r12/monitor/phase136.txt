@@ -1,0 +1,6 @@
+15:from trace_sparse_cpu import WINDOW
+20:def compile_test():
+23:    src = driver.with_name("phase136.rs")
+76:    exe = compile_test()
+89:        raw = films[0][WINDOW].astype(float)
+3:**42 组网格参数仅 2 组同时过两项均值检查，移动网格起点后没有一组全部通过。** 本轮只做 CPU 离线重建，不新增速度倍数。12/6 在原对齐下有较多余量，14/7 的斑驳略小。两者继续作为实验。没有把看起来更平滑、均值超线的结果切成默认。

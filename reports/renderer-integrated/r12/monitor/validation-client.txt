@@ -1,0 +1,1 @@
+6 non-timed probes allowed, 9 timed commands forbidden

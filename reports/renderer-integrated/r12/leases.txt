@@ -1,0 +1,10 @@
+2026-12-20 07:56:15  take   nb-integrated-r4       pid 33080  等了 4m45s     /bin/zsh .integrate/start12.sh phone_dark
+2026-12-20 08:00:51  free   nb-integrated-r4       pid 33080  拿了 4m35s     /bin/zsh .integrate/start12.sh phone_dark
+2026-12-20 08:19:26  take   nb-integrated-r4       pid 40139  等了 18m31s    /bin/zsh .integrate/start12.sh speaker_light
+2026-12-20 08:23:49  free   nb-integrated-r4       pid 40139  拿了 4m23s     /bin/zsh .integrate/start12.sh speaker_light
+2026-12-20 08:39:51  take   nb-integrated-r4       pid 59640  等了 15m50s    /bin/zsh .integrate/start12.sh water
+2026-12-20 08:40:10  free   nb-integrated-r4       pid 59640  拿了 18s       /bin/zsh .integrate/start12.sh water
+2026-12-20 08:58:18  take   nb-integrated-r4       pid 73308  等了 17m31s    /bin/zsh .integrate/start12.sh monster
+2026-12-20 08:58:41  free   nb-integrated-r4       pid 73308  拿了 23s       /bin/zsh .integrate/start12.sh monster
+2026-12-20 09:17:03  take   nb-integrated-r4       pid 86067  等了 18m11s    /bin/zsh .integrate/start12.sh perfume_glass
+2026-12-20 09:18:03  free   nb-integrated-r4       pid 86067  拿了 1m00s     /bin/zsh .integrate/start12.sh perfume_glass
