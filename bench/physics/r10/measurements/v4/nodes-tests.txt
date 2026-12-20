@@ -1,0 +1,12 @@
+test material_nodes::tests::atlas_layout_preserves_large_offsets_without_padding_small_scenes ... ok
+test material_nodes::tests::bump_shadow_correction_defaults_on_and_round_trips_off ... ok
+test material_nodes::tests::rejects_forward_refs_and_bad_sizes ... ok
+test material_nodes::tests::hair_graph_requires_the_instanced_geometry_and_checked_attributes ... ok
+test material_nodes::tests::version_two_requires_two_extra_socket_references ... ok
+test material_nodes::tests::reject_non_uniform_or_mixed_medium ... ok
+test material_nodes::tests::occlusion_sample_bits_are_bounded_and_separate_from_bevel ... ok
+test material_nodes::tests::generated_code_is_structural_and_never_embeds_payloads ... ok
+test material_nodes::tests::validates_payloads_and_image_dimensions ... ok
+test material_nodes::tests::staged_attributes_match_eager_program_and_reject_short_and_nan_spans ... ok
+test material_nodes::tests::packed_image_rows_are_bounded_and_keep_byte_patterns ... ok
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 404 filtered out; finished in 0.00s
