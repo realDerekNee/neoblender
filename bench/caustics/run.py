@@ -41,6 +41,7 @@ class GpuRounds:
         self.started = None
         self.high = {}
         self.number = 0
+        self.single_round = False
         self.idle_tick = False
 
     def release(self):
@@ -80,6 +81,9 @@ class GpuRounds:
         if self.started is not None and time.monotonic() - self.started + needed > 280:
             self.release()
         if self.started is None:
+            if self.number and self.single_round:
+                print("End of single GPU round", flush=True)
+                raise SystemExit(0)
             self.number += 1
             self.lease.enter_context(quiet.gpu_lock(cmd=f"nb-caustics serial batch {self.number}"))
             self.started = time.monotonic()  # FIFO wait is outside the budget.

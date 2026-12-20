@@ -100,6 +100,44 @@ def montage(row, q):
     canvas.save(root/"product6"/(n+".png"))
 
 
+def visual_checks():
+    """Native crops for the faster and more conservative settings, before rounding scores."""
+    prod=root/"product6"
+    selected=read(prod/"summary.csv")
+    q=read(prod/"quality.csv")
+    checks=[
+        ("ring","钻戒    /    切面、暗部与戒圈",[(780,68),(565,901),(805,747)],
+         ["studio.t.l.j.x.c.a2-r6slice-1792-9-42-1","studio.t.l.j.x.c-r6slice-2048-7-42-1"]),
+        ("water","水杯    /    杯壁、接触区与亮带",[(559,332),(955,712),(1110,865)],
+         ["cascade.d.n1440.s6.k81920.l.j.cic-r6native-608-5-42-1",
+          "cascade.d.n1440.s6.k131072.l.j.cic-r6native-768-5-42-1"]),
+        ("perfume_glass","暗场香水    /    瓶肩、瓶身与倒影",[(770,312),(771,531),(775,881)],
+         ["studio.t.p.l.j.y.c.a2.cross.cond-r6slice-512-6-42-1",
+          "studio.t.p.l.j.y.c.a2.cross.cond-r6slice-736-5-42-1"]),
+    ]
+    for n,title,regions_,tags in checks:
+        src={r["tag"]:r for r in q if r["w"]=="1920" and r["scene"]==n}
+        if not all(t in src for t in tags) or "tier1536" not in src:
+            continue
+        film=next((r for r in selected if r["w"]=="1920" and r["scene"]==n),None)
+        if film and film["tag"] not in tags:
+            tags.append(film["tag"])
+        canvas,d=sheet(76+423*(len(tags)+2),835)
+        text(d,(37,25),title,33,ink,True)
+        text(d,(39,84),"同位置原尺寸，未做差值增强。Neo 标注采样上限和实测首帧秒数。",21,muted)
+        for i,key in enumerate([None,"tier1536",*tags]):
+            x=38+i*423
+            row=src.get(key)
+            name="Cycles 固定 8192" if i==0 else "Cycles 自适应 1536" if i==1 else (
+                f'Neo {row["cap"]}    ·    {float(row["first_ms"])/1000:.3f} s')
+            col=ink if i==0 else gold if i==1 else teal if film and key==film["tag"] else blue
+            text(d,(x,140),name,23,col,True)
+            full=openpng(out/(row["png"] if row else src[tags[0]]["ref"]))
+            for j,(l,t) in enumerate(regions_):
+                canvas.paste(full.crop((l,t,l+409,t+178)),(x,190+j*201))
+        canvas.save(prod/(n+"-detail.png"))
+
+
 def speed(summary):
     rows=[r for r in summary if r["w"]=="1920"]
     if len(rows)!=4:
@@ -129,7 +167,12 @@ def speed(summary):
             if val:
                 d.rounded_rectangle((px(0),a,px(val),a+21),5,fill=c)
             text(d,(px(val)+14,a-6),f"{val:.2f}×" if val else ("缺整帧参考" if r.get("missing") else "未达标"),22,c,True)
-    text(d,(50,854),"金线为 10× 目标。水杯柱表示全图五项，亮带 18 条边单独验收。",20,gold)
+    screen=read(root/"product6/water-screen.csv")
+    caption="金线为 10× 目标。水杯柱表示全图五项，亮带 18 条边单独验收。"
+    if screen and any(r["within_131k"]=="18" for r in screen):
+        first=screen[0]
+        caption=f"金线为 10×。水杯 R6 柱另要求对 131072 spp 的 18 条边全过。仅看五项最快 {float(first['five_x']):.2f}×，亮带 {first['within_131k']}/18。"
+    text(d,(50,854),caption,20,gold)
     image.save(root/"product6/speed.png")
 
 
@@ -174,6 +217,7 @@ def edge_chart(summary, focus=False):
 if __name__ == "__main__":
     rows=stats()
     speed(rows)
+    visual_checks()
     if len(rows)==4 and any(r["reference"]=="mean" for r in read(root/"product6/edge.csv")):
         edge_chart(rows)
         if (root/'product6/focus.csv').exists():

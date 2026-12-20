@@ -37,6 +37,7 @@ def cy(name, w, stage, arg="0"):
     blend = (run.studio / "blend" if name == "perfume_glass" else run.work) / (name + ".blend")
     tile = int(arg.split("x")[1]) if stage != "combine" and "x" in arg else 0
     stop = {
+        ("whisky", 640, "full", 0),
         ("whisky", 1920, "strip3", 0),
         ("whisky", 1920, "band2", 0),
         ("water", 1920, "tier3072", 768),

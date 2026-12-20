@@ -118,6 +118,12 @@ def focus(frames, folder, dest):
         meta=json.loads((folder / (tag+".json")).read_text())
         assert (meta["x0"],meta["x1"],meta["y0"],meta["y1"])==(1215,1305,810,1080)
         assert (meta["clamp"],meta["glossy"],meta["glossy_bounces"],meta["max_bounces"])==(0,0,8,12)
+        assert (meta["scene"],meta["w"],meta["h"],meta["diffuse_bounces"],meta["transmission_bounces"])==("water",1920,1080,4,12)
+        if tag in seeds:
+            assert tag=="prob"+str(100003+1009*seeds.index(tag))=="prob"+str(meta["seed"])
+            assert (meta["device"],meta["count"],meta["offset"],meta["threshold"],meta["denoise"])==("metal",8192,0,0,False)
+        else:
+            assert meta["spp"]==8192*len(meta["sources"])
         samples[tag]=focus_widths(load(folder/(tag+".png")))
     for tag,(im,start) in frames.items():
         a = load(im) if isinstance(im,Path) else im

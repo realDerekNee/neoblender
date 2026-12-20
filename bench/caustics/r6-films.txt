@@ -46,8 +46,6 @@ p6.nb:ring:1920:studio.t.l.j.x.c.a2:r6slice:1536:10:42:1
 p6.nb:ring:1920:studio.t.l.j.x.c.a2:r6slice:1792:9:42:1
 p6.nb:whisky:1920:studio.t.l.j.z.c.cross:r6slice:512:10:42:1
 p6.nb:whisky:1920:studio.t.l.j.z.c.cross.cond:r6slice:768:10:42:1
-p6.full:whisky:640
-p6.tier3072:whisky:640:0.010
 p6.full:perfume:640
 p6.tier1536:perfume:640:0.010
 p6.full:ring:640

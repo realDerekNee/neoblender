@@ -61,7 +61,7 @@ class RoundSix(unittest.TestCase):
 
     def test_retired_cycles_cases_cannot_reach_the_queue(self):
         with TemporaryDirectory(dir=".") as d, patch.object(glass, "base", Path(d)), patch.object(run,"guarded") as launch:
-            for args in [("whisky",1920,"band2"), ("ring",1920,"tier4608","0.010x256")]:
+            for args in [("whisky",1920,"band2"), ("whisky",640,"full"), ("ring",1920,"tier4608","0.010x256")]:
                 with self.assertRaisesRegex(ValueError, "Retired Metal"):
                     glass.cy(*args)
             launch.assert_not_called()
@@ -70,6 +70,20 @@ class RoundSix(unittest.TestCase):
         for args in [[run.blender, "tier1536", "0.010"], ["gpu_bench", "full", "0"]]:
             with self.assertRaises(AssertionError):
                 untimed_film(Path("unused"), args, NB_BENCH_TIMEOUT_S=1000)
+
+    def test_final_round_does_not_enter_fifo_twice(self):
+        @contextlib.contextmanager
+        def ticket(cmd):
+            yield
+
+        with patch.object(run.quiet, "gpu_lock", ticket):
+            worker=run.GpuRounds()
+            worker.single_round=True
+            worker.before(["gpu_bench"])
+            worker.release()
+            with self.assertRaises(SystemExit):
+                worker.before(["gpu_bench"])
+            self.assertEqual(worker.number,1)
 
     def test_sleep_tick_retries_under_original_deadline(self):
         now = [0]

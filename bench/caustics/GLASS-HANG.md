@@ -104,3 +104,7 @@
 ## 01:48:48 进入测量 · R6 威士忌 Cycles 固定参考
 
 2026-12-20 PST，队列 PID 20887。Blender 5.3.0 Metal，1920 × 1080，种子 117，固定 8192 spp，无降噪，传感器 band2，图像纵坐标 [675, 810)。命令缓冲状态 5，`kIOGPUCommandBufferCallbackErrorInnocentVictim`，退出 1。停止全组参考，不重跑，不归因。完整成片与同画质倍数留空。此前的 band0 和 band1 仅可作局部诊断。日志位于 `glass/r6/product6/1920/whisky/cycles/band2.log`。
+
+## 02:28:08 进入测量 · 640 威士忌固定参考
+
+2026-12-20 PST，队列 PID 96329。Blender 5.3.0 Metal，640 × 360，种子 117，固定 8192 spp，无降噪，完整相机。命令缓冲状态 5，`kIOGPUCommandBufferCallbackErrorInnocentVictim`，退出 1。停用该配置，不重跑，不归因。日志位于 `glass/r6/product6/640/whisky/cycles/full.log`。
