@@ -81,7 +81,7 @@ result = dict(
     cycles={k: getattr(sc.cycles, k) for k in (
         "max_bounces", "diffuse_bounces", "glossy_bounces", "transmission_bounces",
         "transparent_max_bounces", "volume_bounces", "sample_clamp_direct",
-        "sample_clamp_indirect", "blur_glossy", "caustics_reflective", "caustics_refractive",
+        "sample_clamp_indirect", "blur_glossy", "caustics_reflective", "caustics_refractive", "use_light_tree",
     )},
     bounces=sc.cycles.max_bounces,
     limits=dict(
