@@ -112,6 +112,10 @@ def cycles(job, dest):
 def variant(spec, job, mode):
     x, y, w, h = job["roi"]
     spec["border"] = [x, y, w, h]
+    if job.get("direct_only"):
+        if job["probe"] != "medium":
+            raise ValueError("volume control requires a medium probe")
+        spec["camera"][7][1] = 0
     seen = set()
     if mode == "original":
         return
@@ -187,6 +191,11 @@ if __name__ == "__main__":
     p.add_argument("source")
     p.add_argument("cases", nargs="+", choices=BORDERS.keys())
     p.add_argument("--spp", type=int, default=1024)
+    p.add_argument(
+        "--direct-only",
+        action="store_true",
+        help="set the volume bounce budget to zero for the smoke control",
+    )
     args = p.parse_args()
     if (
         not all(re.fullmatch("[a-zA-Z0-9-]+", x) for x in [args.tag, args.source])
@@ -195,6 +204,10 @@ if __name__ == "__main__":
         p.error("check tags or sample count")
     for name in args.cases:
         src, spec, job = description(name, args.source, args.spp)
+        if args.direct_only:
+            if job["probe"] != "medium":
+                p.error("--direct-only is a smoke control")
+            job["direct_only"] = True
         dest = ROOT / "borders" / args.tag / name / args.engine
         if args.engine == "cycles":
             cycles(job, dest)

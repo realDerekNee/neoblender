@@ -75,7 +75,10 @@ def load_pair(case, native, cycles):
         if engine == "cycles":
             runs = doc["runs"]
             if set(runs) != set(job["modes"]) or any(
-                r["device"] != "GPU" or r["rt"] != "ON" or r["frame"] != job["frame"]
+                r["device"] != "GPU"
+                or r["rt"] != "ON"
+                or r["frame"] != job["frame"]
+                or (job.get("direct_only") and r["volume"] != 0)
                 for r in runs.values()
             ):
                 raise ValueError("unexpected Cycles settings")
@@ -137,6 +140,7 @@ if __name__ == "__main__":
     p.add_argument("native")
     p.add_argument("cycles")
     p.add_argument("out", type=Path)
+    p.add_argument("--cases", nargs="+", choices=BORDERS.keys(), default=list(BORDERS))
     args = p.parse_args()
-    scores = {case: score(case, args.native, args.cycles) for case in BORDERS}
+    scores = {case: score(case, args.native, args.cycles) for case in args.cases}
     args.out.write_text(json.dumps(scores, indent=2, allow_nan=False))

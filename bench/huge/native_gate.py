@@ -70,7 +70,7 @@ def sweep(key, snapshot, first, prefix, cycles_prefix=""):
         for m in graph["materials"]
         for leaf in m["node_graph"]["leaves"]
     ):
-        result["transport_review"].append("single scatter in varying media")
+        result["transport_review"].append("heterogeneous extinction and volume scattering")
     if any(
         leaf[0] == 0 and leaf[2][26] != 0
         for m in graph["materials"]

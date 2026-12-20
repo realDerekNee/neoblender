@@ -47,6 +47,22 @@ class TransportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             response(ref, (bg, bg))
 
+    def test_direct_control_keeps_original_medium(self):
+        spec = {
+            "camera": [[0, 0, 0, 0] for _ in range(8)],
+            "materials": [{"density": 3}],
+        }
+        spec["camera"][7] = [8, 1, 0.5, 1.5]
+        job = {"probe": "medium", "roi": [0, 0, 8, 8]}
+        variant(spec, job, "original")
+        self.assertEqual(spec["camera"][7][1], 1)
+        job["direct_only"] = True
+        variant(spec, job, "original")
+        self.assertEqual(spec["camera"][7], [8, 0, 0.5, 1.5])
+        self.assertEqual(spec["materials"], [{"density": 3}])
+        with self.assertRaises(ValueError):
+            variant(spec, {**job, "probe": "sss"}, "original")
+
     def test_varying_density_uses_original_fac(self):
         ops = [
             ["constant", 0, [], [[0] * 4]],

@@ -570,3 +570,26 @@ unadjusted difference, half-split noise and signed cross-products.
 If independent halves cannot resolve a positive signal or squared
 residual, report it as unresolved. The isolated tests cannot certify
 all materials, all pixels or arbitrary volume nesting.
+
+### Separating direct and indirect volume lighting
+
+A zero volume-bounce budget still admits direct illumination. At a
+sampled collision evaluate the analytic lights, then choose between
+the uncollided beam and a phase-sampled continuation. Weight each
+branch by the reciprocal of its selection probability. Explicit
+lights already sampled at this collision must not contribute again
+on the continuation segment. Only the phase branch spends a volume
+bounce. Keep that counter when the path enters another material bin.
+
+Use this additional two-engine intervention to detect a lost bounce.
+Keep the original volume settings in the primary measurements above.
+
+```sh
+"$P" bench/huge/transport.py cycles direct6 stream5 junk-smoke --direct-only
+"$P" bench/huge/transport.py native direct6 stream5 junk-smoke --direct-only
+"$P" bench/huge/transport_score.py direct6 direct6 "$out/direct.json" --cases junk-smoke
+```
+
+Compare both the original and varying-density responses to the main
+run. The smoke effect must remain measurable with the zero budget.
+Treat visible differences within the sampling noise as unresolved.

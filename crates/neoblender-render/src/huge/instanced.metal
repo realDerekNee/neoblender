@@ -567,7 +567,7 @@ struct Continuation {
     packed_float3 previous; float pdf;
     packed_float3 glow; float total;
     packed_float3 emission; uint group;
-    packed_float3 ao; uint queued;
+    packed_float3 ao; uint scatters;
     float2 window; uint mask,step;
     uint flags,transparent,medium,instance;
     uint4 depth;
@@ -686,7 +686,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
     Ctx ctx;ctx.tab=tables;
     float3 glow=0,previousP=0;
     float previousTotal=0,previousPdf=0;
-    uint medium=0xffffffffu;
+    uint medium=0xffffffffu,scatters=0u;
 #if NB_WAVE
     if(stage){
         Continuation task=prev[tid];
@@ -696,9 +696,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         glow=task.glow;previousTotal=task.total;emission=task.emission;stream.group=task.group;
         ao=task.ao;window=task.window;mask=task.mask;first=task.step;
         info.flags=task.flags;info.transparent=task.transparent;medium=task.medium;info.depth=task.depth;
-#if NB_DEFER
-        queued=task.queued;
-#endif
+        scatters=task.scatters;
     }
 #endif
     float4 regs[NB_PROJECT_REGS];
@@ -739,13 +737,9 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         uint dest=0;
         if(simd_is_first())dest=atomic_fetch_add_explicit(active+stage+1,lanes,memory_order_relaxed);
         dest=simd_broadcast_first(dest)+offset;
-        uint pending_count=0;
-#if NB_DEFER
-        pending_count=queued;
-#endif
         next[dest]=Continuation{packed_float3(r.origin),index+lane*(batch.w*batch.h),packed_float3(r.direction),seed,
             packed_float3(tp),min_pdf,packed_float3(L),alpha,packed_float3(previousP),previousPdf,
-            packed_float3(glow),previousTotal,packed_float3(emission),stream.group,packed_float3(ao),pending_count,
+            packed_float3(glow),previousTotal,packed_float3(emission),stream.group,packed_float3(ao),scatters,
             window,mask,step,info.flags,info.transparent,medium,h.instance_id,info.depth,h.primitive_id,h.distance,h.type==intersection_type::curve?float2(h.curve_parameter,0):h.triangle_barycentric_coord};
         uint rank=atomic_fetch_add_explicit(active+16u+(stage+1u)*64u+bin,1u,memory_order_relaxed);
         rank_and_bin[dest]=(rank<<6u)|bin;
@@ -775,7 +769,10 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         q.allowCaustics=mask==2u?cam[8].zw:float2(1);
 #if NB_SCATTERING
         if(medium!=0xffffffffu){
-            float target=!terminal&&cam[7].y>0.f?-log(max(1.e-8f,1.f-random_f(seed))):INFINITY;
+            // As for surfaces, the limit counts indirect bounces. The last
+            // allowed segment can still receive directly sampled lighting.
+            uint volume_limit=uint(cam[7].y);
+            float target=!terminal&&scatters<=volume_limit?-log(max(1.e-8f,1.f-random_f(seed))):INFINITY;
             auto span=medium_span(b,medium,r.origin,r.direction,h.distance,target);
             if(maxc(span.weight)>0.f){
                 float3 p=r.origin+span.t*r.direction;
@@ -788,6 +785,27 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                     float3 vis=lamp.shadow?transmit_scene(as,b,shadow,window,medium):float3(1);
                     L+=clipped(tp*span.weight*lamp.le*vis*phase,limit);
                 }
+                // The sampled collision also receives indirect illumination.
+                // Choose one continuation without dropping the uncollided beam.
+                // The direct estimate above covers analytic lamps entirely.
+                float w=avg3(span.weight);
+                float prob=scatters<volume_limit?clamp(w/(w+avg3(span.T)),.05f,.95f):0.f;
+                if(prob>0.f && random_f(seed)<prob){
+                    // HG is both phase and sampling PDF. Only the branch
+                    // probability remains in the continuation throughput.
+                    float2 u=next4(stream,net).xy;
+                    float pdf;
+                    float3 wo=sample_hg(r.direction,span.g,u.x,u.y,pdf);
+                    tp*=span.weight/prob;
+                    previousTotal=0.f;previousPdf=0.f;
+                    ++info.depth.x;
+                    info.flags=128u; // Is Volume Scatter Ray
+                    mask=32u;        // visible_volume_scatter
+                    ++scatters;
+                    r=ray(p,wo,0.f,INFINITY);
+                    continue;
+                }
+                tp/=1.f-prob;
             }
             tp*=span.T;
         }

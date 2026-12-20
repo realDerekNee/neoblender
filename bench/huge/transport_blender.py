@@ -31,6 +31,9 @@ c.device = "GPU"
 c.use_denoising = c.use_adaptive_sampling = c.use_animated_seed = False
 c.time_limit = 0
 c.samples = job["spp"]
+if job.get("direct_only"):
+    assert job["probe"] == "medium"
+    c.volume_bounces = 0
 r = s.render
 w, h = job["size"]
 assert (
