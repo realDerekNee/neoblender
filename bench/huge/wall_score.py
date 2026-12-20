@@ -27,6 +27,13 @@ def exposures(dest, doc, high_prefix, *, keep=False):
     shape = h, w, 3
     out = []
     discard = []
+    regions = {
+        "full": (0, 0, 2164, 1080),
+        "autumn": (1080, 469, 990, 358),
+        "scarf": (1420, 664, 152, 92),
+        "face": (816, 208, 160, 192),
+    }
+    previous = None
     for i, row in enumerate(doc["rows"]):
         stem = dest / f"{i}-{row['spp']}-{row['seed']}"
         image = stem.with_suffix(".rgb")
@@ -41,18 +48,30 @@ def exposures(dest, doc, high_prefix, *, keep=False):
             ref += checked_rgb(base.with_suffix(".rgb"), sha, shape) / len(HIGH)
             hashes.append(sha)
 
-        def error(index, film=film, ref=ref):
-            return float(
-                100
-                * np.linalg.norm(film[index] - ref[index])
-                / np.linalg.norm(ref[index])
-            )
-
+        residual = film - ref
+        windows = {}
+        for name, (x, y, width, height) in regions.items():
+            region = np.s_[y : y + height, x : x + width]
+            current = {
+                "relative": float(
+                    100 * np.linalg.norm(residual[region]) / np.linalg.norm(ref[region])
+                )
+            }
+            if previous is not None:
+                prior, prior_ref = previous
+                current["temporal"] = float(
+                    100
+                    * np.linalg.norm(residual[region] - prior[region])
+                    / np.linalg.norm(ref[region] - prior_ref[region])
+                )
+            windows[name] = current
+        previous = residual, ref
         out.append(
             {
                 "step": i,
-                "relative": error(...),
-                "scarf": error(np.s_[664:756, 1420:1572]),
+                "relative": windows["full"]["relative"],
+                "windows": windows,
+                "scarf": windows["scarf"]["relative"],
                 "sha": row["rgb_sha256"],
                 "high": hashes,
             }
@@ -109,7 +128,7 @@ def score(shots, controls, cycles_prefix="roll13"):
             or c["job"]["seed"] != seed
             or not read(base / "batch.json")["ok"]
             or n["live"]["renderer"].get("minimum_spp") != 8
-            or n["live"]["renderer"]["spp"] != 16
+            or n["live"]["renderer"]["spp"] != 24
         ):
             raise ValueError("invalid pair")
         if trials:

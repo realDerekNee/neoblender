@@ -262,7 +262,7 @@ if __name__ == "__main__":
                 k,
                 args.count,
                 args.seed,
-                16,
+                24,
                 8,
                 lock,
             )
