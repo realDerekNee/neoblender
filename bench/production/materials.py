@@ -832,6 +832,15 @@ class Materials:
                     encode.inputs[1].default_value = (0.5, 0.5, 0.5)
                     encode.inputs[2].default_value = (0.5, 0.5, 0.5)
                     src = encode.outputs[0]
+                if field in ("Roughness", "Metallic") and sock.type == "VALUE" and src.type == "RGBA":
+                    # The emission proxy has a color input. Keep the original
+                    # RGB to float link so Cycles evaluates its luminance
+                    # before we replicate that scalar into every atlas channel.
+                    scalar = nt.nodes.new("ShaderNodeMath")
+                    scalar.operation = "ADD"
+                    scalar.inputs[1].default_value = 0.0
+                    nt.links.new(src, scalar.inputs[0])
+                    src = scalar.outputs[0]
                 emit = nt.nodes.new("ShaderNodeEmission")
                 nt.links.new(src, emit.inputs[0])
                 target = nt.nodes.new("ShaderNodeOutputMaterial")
