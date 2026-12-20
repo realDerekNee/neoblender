@@ -415,9 +415,10 @@ impl<'a> PreparedMetalStill<'a> {
         Ok(self)
     }
 
-    /// Interpret the normal texture as two packed, linear height fields.
+    /// Interpret the normal texture as height data or a normal/height pair.
     /// Parameters are strength, signed distance, displacement scale and mode
-    /// (1 = Bump Normal multiplied by an image, 2 = scalar image offset).
+    /// (1 = Bump Normal multiplied by an image, 2 = scalar image offset,
+    /// 3 = linear tangent-space XYZ with a companded displacement channel).
     pub fn with_height_fields(
         mut self,
         heights: &std::collections::BTreeMap<String, [f32; 4]>,
@@ -429,11 +430,28 @@ impl<'a> PreparedMetalStill<'a> {
                     || mi.maps.as_ref().and_then(|m| m.normal.as_ref()).is_none()
                     || !params.iter().all(|v| v.is_finite())
                     || params[0] < 0.
-                    || !matches!(params[3], 1.0 | 2.0)
+                    || !matches!(params[3], 1.0 | 2.0 | 3.0)
                 {
                     return Err(format!("invalid height field for {}", mi.m.name));
                 }
                 self.buffers.heights.push((index, params));
+            }
+        }
+        Ok(self)
+    }
+
+    /// For Blender's original byte images, interpolate the encoded color
+    /// and apply the sRGB transfer function once, before the linear mix.
+    /// The input buffer must therefore be bound as raw data.
+    pub fn with_encoded_bases(mut self, names: &std::collections::BTreeSet<String>) -> Result<Self, String> {
+        self.buffers.encoded_bases.clear();
+        for (index, mi) in self.ctx.mats.iter().enumerate() {
+            if names.contains(&mi.m.name) {
+                let base = mi.maps.as_ref().and_then(|m| m.base.as_ref());
+                if mi.has_proc || !base.is_some_and(|m| !m.spec.srgb) {
+                    return Err(format!("missing raw encoded base for {}", mi.m.name));
+                }
+                self.buffers.encoded_bases.push(index);
             }
         }
         Ok(self)
@@ -820,6 +838,34 @@ mod tests {
         assert!(cloth.with_fabric(&layers, &Default::default()).is_err());
         let green = back.render(2, opts.seed, false).unwrap().0;
         assert!(green.rgba[1] > 100 && green.rgba[0] < 5);
+        // Pin all lookups at the midpoint between black and white, even
+        // for a mesh with auto-generated texture coordinates.
+        // Standard display maps the linear average to ~188, while filtering
+        // bytes first must return the midpoint (~128). Check both paths.
+        let mut textile = scene.clone();
+        textile.meshes.get_mut("red").unwrap().uvs = vec![[0.5, 0.5]; 3];
+        let surface = textile.materials.get_mut("red").unwrap();
+        surface.base_color = [1.; 3];
+        let maps = surface.maps.as_mut().unwrap();
+        let mut image = maps.emissive.take().unwrap();
+        image.path = "mem:prepared-byte-ramp".into();
+        image.transform = [0., 0., 0., 0., 0., 0., 0.5, 0.5, 1.];
+        crate::register_image(&image.path, 2, 1, vec![0, 0, 0, 255, 255, 255, 255, 255]).unwrap();
+        maps.base_color = Some(image);
+        maps.unlit = true;
+        let names = std::collections::BTreeSet::from(["red".to_string()]);
+        let mut linear = PreparedMetalStill::new(&textile, &ev, &opts, [0.; 2], 0., &[]).unwrap();
+        let reference = linear.render(2, opts.seed, false).unwrap().0;
+        assert!((185..=190).contains(&reference.rgba[0]), "{:?}", &reference.rgba[..4]);
+        assert!(linear.with_encoded_bases(&names).is_err());
+        let maps = textile.materials.get_mut("red").unwrap().maps.as_mut().unwrap();
+        maps.base_color.as_mut().unwrap().srgb = false;
+        let mut encoded = PreparedMetalStill::new(&textile, &ev, &opts, [0.; 2], 0., &[])
+            .unwrap()
+            .with_encoded_bases(&names)
+            .unwrap();
+        let filtered = encoded.render(2, opts.seed, false).unwrap().0;
+        assert!((125..=130).contains(&filtered.rgba[0]), "{:?}", &filtered.rgba[..4]);
         // This emitter sums to 1 in RGB. The custom direct clamp bounds
         // that sum to 3 * .01, while the unmodified renderer remains red.
         let limits = StillLimits {

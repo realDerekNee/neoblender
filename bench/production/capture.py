@@ -38,6 +38,7 @@ result = dict(
     height=r.resolution_y,
     frame=sc.frame_current,
     exposure=sc.view_settings.exposure,
+    use_light_tree=sc.cycles.use_light_tree,
     bounces=sc.cycles.max_bounces,
     limits=dict(
         bounces=[sc.cycles.diffuse_bounces, sc.cycles.glossy_bounces, sc.cycles.transmission_bounces],
@@ -99,6 +100,15 @@ def camera(o):
     )
 
 
+def missing_external_ies(node, light):
+    if node.type != "TEX_IES" or node.mode != "EXTERNAL" or node.mute:
+        return False
+    if node.inputs["Strength"].is_linked or not node.filepath:
+        return False
+    path = bpy.path.abspath(node.filepath, library=light.library)
+    return not Path(path).is_file()
+
+
 def lamp(o, m):
     l = o.data
     if l.type == "AREA" and l.cycles.is_portal:
@@ -127,7 +137,12 @@ def lamp(o, m):
             power *= em.inputs[1].default_value
         elif v.type in ("LIGHT_FALLOFF", "TEX_IES"):
             power *= v.inputs["Strength"].default_value
-            if (
+            if missing_external_ies(v, l):
+                # Cycles kernel/util/ies.h, kernel_ies_interp: the sentinel
+                # for an unavailable photometric profile returns a constant.
+                power *= 100.0
+                notes.append([o.name, "missing external IES, Cycles constant fallback"])
+            elif (
                 v.type == "LIGHT_FALLOFF"
                 and em.inputs[1].links[0].from_socket.name == "Quadratic"
                 and not v.inputs["Smooth"].is_linked

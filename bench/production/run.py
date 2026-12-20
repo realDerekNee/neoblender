@@ -26,11 +26,42 @@ BLENDER = "/Applications/Blender.app/Contents/MacOS/Blender"
 
 def require_panoramas(folder):
     """A missing probe panorama otherwise renders successfully using a fallback sky."""
-    env = json.loads((folder / "scene.json").read_text())["environment"]
+    scene = json.loads((folder / "scene.json").read_text())
+    env = scene["environment"]
     for field, name in (("hdri_path", "world.hdr"), ("camera_panorama", "camera.hdr")):
         path = folder / name
         if env.get(field) and (not path.is_file() or not path.stat().st_size):
             raise ValueError(f"missing captured panorama {path}")
+    return scene
+
+
+def light_proposal(scene, override=None):
+    """A ray-selective pane exposes different integrands to the two MIS techniques."""
+    if override is not None:
+        return override
+    if (
+        scene.get("use_light_tree") is False
+        and scene.get("portals")
+        and not scene.get("sky_visibility")
+        and any(m.get("camera_glossy") for m in scene["materials"].values())
+    ):
+        return "portal-diffuse"
+    return "auto"
+
+
+@contextlib.contextmanager
+def sampling_environment(proposal):
+    # The launcher runs scenes serially. The next scene must see the
+    # original environment even after a failed or discarded lease.
+    key = "NB_STILL_GLOBAL_LIGHTS"
+    if proposal != "portal-diffuse" or key in os.environ:
+        yield
+        return
+    os.environ[key] = proposal
+    try:
+        yield
+    finally:
+        os.environ.pop(key, None)
 
 
 def require_scene_transport(env):
@@ -169,7 +200,7 @@ def main():
         base = ROOT / name / args.round
         base.mkdir(parents=True, exist_ok=True)
         if args.mode == "neo":
-            require_panoramas(base)
+            proposal = light_proposal(require_panoramas(base), os.getenv("NB_STILL_GLOBAL_LIGHTS"))
         passes = ["scene"] if args.mode == "capture" else args.passes.split(",")
         for band, part in ((b, k) for b in passes for k in range(args.parts)):
             ref = band.endswith("r")
@@ -213,7 +244,7 @@ def main():
                 job["sun_sampling"] = os.environ.get("NB_STILL_SUN", "split")
                 if job["sun_sampling"] not in ("off", "mis", "split"):
                     p.error("NB_STILL_SUN must be off, mis or split")
-                job["light_sampling"] = os.environ.get("NB_STILL_GLOBAL_LIGHTS", "auto")
+                job["light_sampling"] = proposal
             if args.probe:
                 if args.mode == "cycles":
                     job["pattern"] = args.pattern
@@ -296,7 +327,11 @@ def main():
                 ]
             print(name, band, flush=True)
             for _attempt in range(4):
-                with log.open("w") as f, contextlib.redirect_stdout(f):
+                with (
+                    log.open("w") as f,
+                    contextlib.redirect_stdout(f),
+                    sampling_environment(job.get("light_sampling")),
+                ):
                     code = quiet.main(cmd)
                 if code != 75:
                     break

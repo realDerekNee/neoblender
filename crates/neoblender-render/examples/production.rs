@@ -53,13 +53,33 @@ fn load(out: &Path, spec: &Value) -> Scene {
         let mut mat: Material = serde_json::from_value(value).unwrap();
         mat.name = id.clone();
         let maps = MaterialMaps {
-            base_color: tile(out, &desc["base_tile"]),
+            base_color: tile(out, &desc["base_tile"]).map(|mut map| {
+                map.srgb = desc["encoded_base"] != true;
+                map
+            }),
+            // The AO slot has exactly the scalar multiplier needed here:
+            // base * mix(1, gray, factor). Never substitute colored layers.
+            ao: tile(out, &desc["multiplier_tile"]).map(|mut map| {
+                map.srgb = false;
+                map
+            }),
+            ao_strength: desc["multiplier_strength"].as_f64().unwrap_or(1.) as f32,
             emissive: tile(out, &desc["emission_tile"]),
-            roughness: tile(out, &desc["roughness_tile"]),
+            roughness: tile(out, &desc["roughness_tile"]).map(|mut map| {
+                if let Some(repeat) = desc["roughness_repeat"].as_u64() {
+                    map.transform[0] = repeat as f32;
+                    map.transform[4] = repeat as f32;
+                }
+                map
+            }),
             metallic: tile(out, &desc["metallic_tile"]),
             normal: tile(out, &desc["normal_tile"]).map(|mut map| {
                 if desc["height_field"].is_array() {
                     map.srgb = false;
+                    if let Some(repeat) = desc["normal_repeat"].as_u64() {
+                        map.transform[0] = repeat as f32;
+                        map.transform[4] = repeat as f32;
+                    }
                 }
                 map
             }),
@@ -320,6 +340,13 @@ fn main() {
         .filter(|(_, d)| d["no_shadow"] == true)
         .map(|(k, _)| k.clone())
         .collect();
+    let encoded_bases = spec["materials"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(_, d)| d["encoded_base"] == true)
+        .map(|(k, _)| k.clone())
+        .collect();
     let pane_names = spec["materials"]
         .as_object()
         .unwrap()
@@ -437,6 +464,8 @@ fn main() {
                 .without_shadows(&no_shadow)
                 .with_filtered_bump(&filtered)
                 .with_height_fields(&heights)
+                .unwrap()
+                .with_encoded_bases(&encoded_bases)
                 .unwrap()
                 .with_sheen_slopes(&slopes)
                 .unwrap()

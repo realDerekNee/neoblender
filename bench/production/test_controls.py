@@ -1,17 +1,52 @@
 """Reject mismatched bias settings and unpaired measurements before comparing energy."""
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 from compare_controls import PROFILES, spikes, validate
-from run import require_panoramas
+from run import light_proposal, require_panoramas, sampling_environment
 from score import check_transport
 
 
 class MatchedTests(unittest.TestCase):
+    def test_non_tree_portals_require_selective_visibility(self):
+        scene = {
+            "use_light_tree": False,
+            "portals": [1],
+            "materials": {"a": {"camera_glossy": True}},
+        }
+        self.assertEqual(light_proposal(scene), "portal-diffuse")
+        self.assertEqual(light_proposal(scene, "uniform"), "uniform")
+        self.assertEqual(light_proposal(scene, "auto"), "auto")
+        for change in [
+            {"use_light_tree": True},
+            {"use_light_tree": None},
+            {"portals": []},
+            {"sky_visibility": [7]},
+            {"materials": {"b": {}}},
+        ]:
+            self.assertEqual(light_proposal(scene | change), "auto")
+
+    def test_sampling_override_does_not_leak_to_next_scene(self):
+        key = "NB_STILL_GLOBAL_LIGHTS"
+        with patch.dict(os.environ, {}, clear=True):
+            with (
+                self.assertRaisesRegex(ValueError, "discard"),
+                sampling_environment("portal-diffuse"),
+            ):
+                self.assertEqual(os.getenv(key), "portal-diffuse")
+                raise ValueError("discard")
+            self.assertIsNone(os.getenv(key))
+            os.environ[key] = "uniform"
+            with sampling_environment("uniform"):
+                self.assertEqual(os.environ[key], "uniform")
+            self.assertEqual(os.environ[key], "uniform")
+
     def setUp(self):
         self.jobs = {}
         for engine in ("cycles", "neo"):

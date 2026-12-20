@@ -2158,6 +2158,7 @@ pub(crate) struct StillBuffers {
     pub(crate) spec_levels: std::collections::BTreeMap<usize, crate::textures::LoadedMap>,
     pub(crate) filtered: Vec<(usize, f32)>,
     pub(crate) heights: Vec<(usize, [f32; 4])>,
+    pub(crate) encoded_bases: Vec<usize>,
     pub(crate) fresnel: Vec<(usize, [f32; 2])>,
     pub(crate) voronoi: Vec<(usize, [[f32; 4]; 6])>,
     pub(crate) card_visibility: Vec<u32>,
@@ -2439,7 +2440,11 @@ fn render_attempt(
         }
         for (index, table, pane) in &state.ramps {
             let m = &mut mats[*index];
-            if m.flags & !(2 | 8192) != 0
+            // A color ramp indexes pa and reads the pre-bump normal. A
+            // height field indexes pscale and only affects the later BSDF.
+            // Keep the stricter contract for the glass ray-switch variant.
+            let allowed = 2 | 8192 | if pane.is_none() { 524288 } else { 0 };
+            if m.flags & !allowed != 0
                 || objinv.len() >= 1 << 24
                 || state.curves.as_ref().is_some_and(|c| c.material as usize == *index)
             {
@@ -2456,6 +2461,9 @@ fn render_attempt(
             } else {
                 m.flags |= 262144;
             }
+        }
+        for &index in &state.encoded_bases {
+            mats[index].flags |= 1048576;
         }
     }
     let ls = &ctx.lights;
@@ -2610,9 +2618,18 @@ fn render_attempt(
         && !meshl.is_empty()
         && lights.len() > source_count
         && lights[source_count..].iter().all(|l| l.has_spot & 1 != 0);
+    // In a scene with ray-dependent window visibility, the direct-light
+    // shadow ray and BSDF escape path need not see identical radiance.
+    // Match the source's non-tree proposal on ordinary portals only.
+    let portal_mode = matches!(sampling.as_deref(), Ok("portal" | "portal-mis" | "portal-diffuse"))
+        && still.as_ref().is_some_and(|s| s.limits.is_some())
+        && di == 0
+        && ls.env_entry.is_some()
+        && lights.len() > source_count
+        && lights[source_count..].iter().all(|l| l.has_spot == 0);
     let mut card_prob = 0.;
     let area_alias;
-    let alias = if card_mode {
+    let alias = if card_mode || (portal_mode && sampling.as_deref() == Ok("portal") && !meshl.is_empty()) {
         let areas: Vec<_> = meshl.iter().map(|m| m.area).collect();
         let total: f32 = areas.iter().sum();
         let cards: f32 = lights[source_count..].iter().map(|l| l.a[3] * l.b[3]).sum();
@@ -3080,6 +3097,9 @@ fn render_attempt(
             Ok("mesh") => 5.,
             Ok("paired") => 6.,
             Ok("guided") => 7.,
+            Ok("portal-diffuse") if portal_mode => 11.,
+            Ok("portal-mis") if portal_mode => 10.,
+            _ if portal_mode => 9.,
             _ if card_mode => {
                 params.light_irrad[0] = card_prob;
                 8.
