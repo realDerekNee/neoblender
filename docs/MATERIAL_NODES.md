@@ -16,7 +16,11 @@ graphs that previously fell back when either texture was encountered.
 An unassigned Image Texture contributes opaque magenta, including
 alpha one, and appears in the audit. The remaining texture network
 stays live. Actual tiled files and animated sequences still fall back.
-The graph version and the public material layout are unchanged.
+Capture permits up to 8192² pixels per image with each dimension
+bounded by 65536 and the existing per-scene atlas budget. Texture
+indices use integer arithmetic. Byte conversion uses bounded temporary
+chunks and keeps the original image dimensions. The graph version and
+the public material layout are unchanged.
 
 The first near-clipped lens ray now identifies a surrounding volume by
 the closest volume boundary, including boundaries behind opaque hits.
@@ -474,7 +478,7 @@ socket combination, operator, projection, Blender release or mesh.
 
 * 512 operations, 64 live registers, eight shader leaves, eight scattering lobes, one active
   UV layer and one named point or corner attribute per material. Up to
-  4096² pixels per image and less than 1 GiB of RGBA32F images per scene.
+  8192² pixels per image and less than 1 GiB of RGBA32F images per scene.
   UDIM, image sequences, simultaneous UV layers, non-RGB ramps,
   Burley and mixed volumetric subsurface closures fall outside
   this subset. An exported fallback can still look plausible.

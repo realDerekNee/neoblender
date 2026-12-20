@@ -221,7 +221,10 @@ class Compiler:
         w, h = im.size
         space = im.colorspace_settings.name
         require(space in ("sRGB", "Non-Color", "Linear Rec.709", "Raw"), "image space " + space)
-        require(0 < w * h <= 4096**2, "invalid image size")
+        # The VM stores width and height separately and computes the texel
+        # index with integers. A 4097 x 4097 image is legal. Keep the atlas
+        # limit below and bound Blender's temporary RGBA float allocation.
+        require(0 < w <= 65536 and 0 < h <= 65536 and w * h <= 8192**2, "invalid image size")
         packed = not im.is_float and os.environ.get("NB_PACK_IMAGES", "0") == "1"
         pixels = w * h
         count = (pixels + 3) // 4 if packed else pixels
@@ -250,7 +253,9 @@ class Compiler:
                 # Byte sources already live on the 1/255 lattice. Preserve
                 # resolution, filtering order and straight-alpha semantics.
                 raw = np.zeros((count * 4, 4), np.uint8)
-                raw[:pixels] = np.rint(rgba.clip(0, 1) * 255)
+                for start in range(0, pixels, 1 << 18):
+                    stop = min(start + (1 << 18), pixels)
+                    raw[start:stop] = np.rint(rgba[start:stop].clip(0, 1) * 255)
             else:
                 raw = rgba.astype("<f4", copy=False)
             raw.tofile(self.out / f"node{index}.rgba")

@@ -81,6 +81,26 @@ class TestNodeGraph(unittest.TestCase):
         self.assertEqual(self.graph.issues, ["unassigned Image Texture"])
         self.assertFalse(self.graph.images)
 
+    @patch.dict("os.environ", NB_PACK_IMAGES="1")
+    def test_non_power_of_two_image_uses_integer_texel_indices(self):
+        im = SimpleNamespace(
+            source="FILE", size=(4097, 4097), as_pointer=lambda: 12,
+            colorspace_settings=SimpleNamespace(name="sRGB"), is_float=False,
+            alpha_mode="STRAIGHT",
+        )
+        node = SimpleNamespace(
+            image=im, extension="REPEAT", interpolation="Linear", projection="FLAT",
+            projection_blend=0, outputs={"Alpha": SimpleNamespace(is_linked=False)},
+        )
+        # Simulate a previously loaded image without allocating its pixel buffer.
+        self.graph.images[(12, True)] = 3, ((4097**2 + 1023) // 1024) * 256
+        reg = self.graph.image(node, self.graph.zero, 0)
+        self.assertEqual(self.graph.ops[reg][3][0], [3, 4097, 4097, 0])
+        for size in [(0, 1), (1, 65537), (8193, 8192)]:
+            im.size = size
+            with self.assertRaises(Unsupported):
+                self.graph.image(node, self.graph.zero, 0)
+
     def test_packed_image_resolves_metadata_lazily(self):
         class PackedImage:
             source = "FILE"
