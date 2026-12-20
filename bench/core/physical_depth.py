@@ -6,11 +6,15 @@ scripts, frames and parent-lease mode. Extra timings are separate jobs.
 
 import fcntl
 import hashlib
+import io
 import json
 import os
 import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
+import zipfile
 from pathlib import Path
 from statistics import median
 
@@ -107,10 +111,96 @@ def prepare(root, d, raw, rev):
     write(cpu / "settings.json", dict(BASE, NB_DEVICE="cpu"))
 
 
+def archive(raw, d):
+    if len(list(raw.rglob("*.f32"))) != 258:
+        raise ValueError("Incomplete official R2 observations")
+    dest = d / "evidence.zip"
+    temp = d / "evidence.zip.tmp"
+    with zipfile.ZipFile(temp, "w", zipfile.ZIP_DEFLATED, compresslevel=5) as z:
+        for group, folder in [("audit", raw), ("paired", d)]:
+            for f in sorted(folder.rglob("*")):
+                if f.is_file() and f.suffix in {
+                    ".py",
+                    ".json",
+                    ".jsonl",
+                    ".log",
+                    ".txt",
+                    ".csv",
+                    ".f32",
+                }:
+                    z.write(f, group + "/" + str(f.relative_to(folder)))
+    with zipfile.ZipFile(temp) as z:
+        if z.testzip() is not None:
+            raise ValueError("Corrupt R2 observations")
+    temp.replace(dest)
+
+
+def verify(d):
+    """Offline rescore from archived float buffers, without using precomputed tables."""
+    audit = "44e679e53ec85a1d907f5fd3e2ce08570ee2adff"
+    tools = subprocess.check_output(["git", "archive", audit, "bench/physics"])
+    (REPO / "target").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="check-r2-", dir=REPO / "target") as tmp:
+        root = Path(tmp)
+        # Keep the pinned Python scorer separate from the evidence. No script
+        # in the submitted archive is executed, even the paired Cycles driver.
+        with tarfile.open(fileobj=io.BytesIO(tools)) as source:
+            source.extractall(root / "tools", filter="data")
+        native.tool = timed.AUDIT = root / "tools/bench/physics"
+        sys.path.insert(0, str(native.tool))
+        raw, paired = root / "audit", root / "paired"
+        with zipfile.ZipFile(d / "evidence.zip") as z:
+            for entry in z.infolist():
+                f = Path(entry.filename)
+                if (
+                    not f.parts
+                    or f.is_absolute()
+                    or ".." in f.parts
+                    or f.parts[0] not in {"audit", "paired"}
+                ):
+                    raise ValueError(entry.filename)
+                if (
+                    f.suffix in {".json", ".jsonl", ".txt", ".f32"}
+                    or entry.filename == "paired/paired_metal.py"
+                ):
+                    z.extract(entry, root)
+        if len(list(raw.rglob("*.f32"))) != 258:
+            raise ValueError("Incomplete official R2 observations")
+        try:
+            score(root, raw, paired)
+        finally:
+            os.chdir(REPO)  # The audit changes working directory on import.
+        tables = sorted(paired.glob("*.csv"))
+        for f in [
+            *d.glob("*.csv"),
+            d / "summary.png",
+            d / "compare.png",
+            d / "lease.json",
+        ]:
+            if f.read_bytes() != (paired / f.name).read_bytes():
+                raise ValueError(f"Reproduced output differs from {f.name}")
+        with zipfile.ZipFile(d / "evidence.zip") as z:
+            if {
+                name
+                for name in z.namelist()
+                if Path(name).parent == Path("paired") and name.endswith(".csv")
+            } != {"paired/" + f.name for f in tables}:
+                raise ValueError("Incomplete score tables")
+            for table in tables:
+                if z.read("paired/" + table.name) != table.read_bytes():
+                    raise ValueError(f"Archived table differs from {table.name}")
+        print(
+            f"Verified {len(tables)} tables and both charts from {len(list(root.rglob('*.f32')))} float buffers"
+        )
+
+
 def main():
     root = Path(sys.argv[1]).resolve()
     assert sys.argv[3:] in ([], ["60"])
     d = root / ("round60" if BUNDLE else "round58")
+    if sys.argv[2] == "verify":
+        verify(d)
+        return
     rev = subprocess.check_output(["git", "rev-parse", FIX], text=True).strip()
     raw = root / "physics-r2" / rev[:12]
     sys.path.insert(0, str(native.tool))
@@ -132,6 +222,7 @@ def main():
         worker(raw, d)
     elif mode == "score":
         score(root, raw, d)
+        archive(raw, d)
     else:
         raise ValueError(mode)
 
@@ -204,7 +295,7 @@ def score(root, raw, d):
         (d / (script + ".log")).write_text(result.stdout + result.stderr)
         if result.returncode not in (0, 1) or "Traceback" in result.stderr:
             raise RuntimeError(result.stderr[-800:])
-    timed.score(root, d, source=raw, revision=FIX)
+    timed.score(root, d, source=raw, revision=FIX, save_pair=False)
     import accept as a
 
     (probe,) = timed.load(raw / "manifest.json")

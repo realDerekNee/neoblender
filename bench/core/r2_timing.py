@@ -96,7 +96,7 @@ def prepare(root, dest):
             mb.batch(dest / which, str(root), "worker", which)
 
 
-def score(root, dest, *, source=None, revision=REV):
+def score(root, dest, *, source=None, revision=REV, save_pair=True):
     import zipfile
 
     import numpy as np
@@ -282,6 +282,8 @@ def score(root, dest, *, source=None, revision=REV):
     )
     panel.save(dest / "compare.png")
     a.save(dest / "speed.csv", rows)
+    if not save_pair:
+        return
     with zipfile.ZipFile(dest / "evidence.zip", "w", zipfile.ZIP_DEFLATED) as z:
         for d in [neo, cycles]:
             for f in sorted(d.iterdir()):
