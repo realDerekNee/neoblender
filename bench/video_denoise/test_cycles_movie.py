@@ -13,16 +13,27 @@ from movie_times import check_chunks, chosen_median
 
 
 class MovieTimer(unittest.TestCase):
+    def test_one_shared_queue_entry_per_batch_including_exception(self):
+        with TemporaryDirectory(dir='.') as d, patch.object(bounded, 'queue') as shared:
+            with self.assertRaisesRegex(RuntimeError, 'stop'):
+                with bounded.lease(Path(d) / 'log', 'first'):
+                    raise RuntimeError('stop')
+            with bounded.lease(Path(d) / 'log', 'second'):
+                pass
+            self.assertEqual([call.args for call in shared.call_args_list], [('first',), ('second',)])
+            self.assertEqual(shared.return_value.__enter__.call_count, 2)
+            self.assertEqual(shared.return_value.__exit__.call_count, 2)
+
     def test_lease_clamps_long_requests(self):
         start = time.monotonic()
-        b = bounded.Batch(None, lambda *args: None, 3600)
+        b = bounded.Batch(lambda *args: None, 3600)
         self.assertLessEqual(b.left(), 550)
         self.assertLess(b.limit - start, 600)
 
     def test_deadline_terminates_child(self):
         log = []
-        b = bounded.Batch(None, lambda *args: log.append(args), 1.25)
-        with patch.object(bounded, 'owns', return_value=True), patch.object(bounded, 'renderers', return_value=set()):
+        b = bounded.Batch(lambda *args: log.append(args), 1.25)
+        with patch.object(bounded, 'renderers', return_value=set()):
             with self.assertRaises(TimeoutError):
                 b.run([sys.executable, '-c', 'import time; time.sleep(20)'], 'timeout')
         self.assertLess(time.monotonic() - b.start, 10)

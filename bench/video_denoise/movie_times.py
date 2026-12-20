@@ -86,12 +86,49 @@ def compare(out, data, film, name, source, require_isolation=False):
                 chunks=sum(row['encode_seconds'] > 0 for row in rows), overlap=json.dumps(overlap))
 
 
+def comparison_sheet(out, data):
+    """Use the fixed sample counts from the actual timed movies, even if a different level is closer."""
+    from PIL import Image, ImageDraw
+    from compare import BG, DIM, NEW, OLD, TEXT, label
+
+    shots = {'phone': ('多色手机', 704, 342), 'fast': ('红球过栏杆', 638, 514),
+             'detail': ('拉丝金属盘', 850, 218)}
+    board = Image.new('RGB', (1920, 1332), BG)
+    draw = ImageDraw.Draw(board)
+    label(draw, 48, 58, '整段渲染耗时    /    Cycles 指定画质档', 40)
+    label(draw, 48, 117, '1080p  ·  Metal  ·  含无损编码。下图取自计时成片，按原尺寸裁切。分数只比较标定帧相对各自高采样参考的误差。', 24, DIM)
+    for j, row in enumerate(data):
+        scene = row['scene']
+        name, x, y = shots[scene]
+        top = 172 + 360*j
+        label(draw, 48, top+27, name, 30)
+        label(draw, 48, top+80, f"{row['frames']} 帧    /    F{row['calibration_frame']:03}", 22, DIM)
+        label(draw, 48, top+167, f"{row['full_ratio']:.2f}×", 57, NEW)
+        label(draw, 48, top+238, 'Cycles 耗时 ÷ 本轮耗时', 21, DIM)
+        sources = [(out / f'{scene}-after.png', 'NeoBlender', 'nb', NEW),
+                   ((out / row['records']).parent / f'{scene}-mid.png',
+                    f"Cycles {row['cycles_spp']} spp", 'cycles', OLD)]
+        for k, (path, title, prefix, color) in enumerate(sources):
+            left = 355+k*772
+            with Image.open(path) as image:
+                board.paste(image.convert('RGB').crop((x, y, x+747, y+278)), (left, top))
+            seconds, db = row[prefix+'_seconds'], row[prefix+'_mid_db']
+            label(draw, left, top+308, title, 24, color)
+            label(draw, left+747, top+308, f'{seconds:.2f} 秒     /     {db:.3f} dB', 24, TEXT, 'rm')
+    message = '三次隔离计时取中位数。Cycles 按分段逐帧累加，包含写 PNG 和编码，不计排队、启动和拼接。'
+    if any(row['overlap'] != '[]' for row in data):
+        message += '    有并发进程，倍数仅供参考。'
+    label(draw, 48, 1285, message, 22, DIM)
+    board.save(out / 'movie-times.png')
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('results', type=Path)
     parser.add_argument('scratch', type=Path)
     parser.add_argument('film', type=Path)
     parser.add_argument('--repeat', nargs='*', choices=PROFILES, default=[])
+    parser.add_argument('--sheet', action='store_true', help='save the calibration contact sheet on macOS')
     parser.add_argument('--require-isolation', action='store_true',
                         help='reject a Cycles segment that overlapped another renderer')
     args = parser.parse_args()
@@ -109,3 +146,6 @@ if __name__ == '__main__':
         writer = csv.DictWriter(file, fieldnames=list(data[0]))
         writer.writeheader()
         writer.writerows(data)
+
+    if args.sheet:
+        comparison_sheet(args.results, data)

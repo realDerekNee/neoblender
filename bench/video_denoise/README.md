@@ -92,9 +92,14 @@ on the standard 2+8 budget.
 
 Run from the worktree root on the Mac mini. Install FFmpeg with libx264rgb,
 Blender 5.3, and Python with NumPy, Pillow, SciPy and scikit-image. Use a clean
-scratch directory per run. `locked.py` acquires the shared flock/PID lease in
-`bench/core/quiet.py` and rejects timing overlap (exit 75). The default lock path
-is relative to this worktree. Set `NB_BENCH_LOCK` explicitly for another layout.
+scratch directory per run. Each `locked.py` command and each movie chunk
+takes one ticket via the Mac mini workspace provider
+`/Users/dereknee/Documents/flowith/neoblender-renderer/tools/gpu_lock.py`.
+Use `gpu-lock.sh --status` in that directory to inspect the queue. The queue
+owns acquisition and release. Do not wrap a queue-aware program in another
+lock command. A child reaching its 550-second budget is stopped, and
+`locked.py` rejects timing overlap (exit 75). Keep CPU-only analysis outside
+the queue.
 
 The original phone uses the Studio branch's lineup DSL, AgX Punchy and exposure.
 `studio.py` builds a private git archive under target using Studio e23eb0c and
@@ -103,7 +108,7 @@ CLI from f55be81 using the same Studio overlay for the new shots, or pass an
 already built CLI in OLD. The archived phone movie is always the phone baseline.
 
 ```bash
-export NB_BENCH_LOCK="$PWD/../../.gpu-bench.lock" NEOBLENDER_DAEMON=0
+export NEOBLENDER_DAEMON=0
 export NEOBLENDER_BLENDER_MODE=oneshot NB_RENDER_CORE=1 NB_WAVEFRONT=1
 export CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 F="$PWD/../../neoblender-renderer/round1/film"
@@ -136,7 +141,7 @@ for s in fast detail; do
     locked blender -b "$D/$s.blend" --python-exit-code 1 -P "$B/cycles.py" -- \
       "$D/cy-$s" 12 48,52,56,80,84,88 >>"$D/cy-$s.log" 2>&1
   fi
-  locked python3 "$B/compare.py" "$s" "$D/$s-old.mp4" "$D/$s.mp4" "$D/$s-still" "$O"
+  python3 "$B/compare.py" "$s" "$D/$s-old.mp4" "$D/$s.mp4" "$D/$s-still" "$O"
 done
 for seg in 80:100 0:39 40:79 101:140 141:180; do
   locked env NB_DENOISER=quality RESIDENT=1 "$BIN/examples/video_frames" "$F/film.nb" \
@@ -146,7 +151,7 @@ locked "$BIN/examples/video_frames" "$F/film.nb" 1920 1080 64 80 100 5 42 "$D/st
 locked env DENOISE=0 "$BIN/examples/video_frames" "$F/film.nb" 1920 1080 512 15 165 30 587 "$D/phone-ref" agx-punchy 0.6
 locked blender -b "$F/film.blend" --python-exit-code 1 -P "$B/cycles.py" -- \
   "$D/cy-phone" 90 48,64,96,128,36,40,44 >"$D/cy-phone.log" 2>&1
-locked python3 "$B/compare.py" phone "$F/neoblender_lineup_1080p.mp4" "$D/phone.mp4" "$D/anchors" "$O" "$D"
+python3 "$B/compare.py" phone "$F/neoblender_lineup_1080p.mp4" "$D/phone.mp4" "$D/anchors" "$O" "$D"
 python3 "$B/quality.py" "$D" "$F" "$O"
 # Default video path with an exact camera stop, no temporal opt-in.
 movie default "$BIN/neoblender" "${F}2/film4.nb" film4
@@ -208,7 +213,8 @@ To use a complete clean repeat in `$O/cycles/repeat`, append `--repeat detail`
 or list the other repeated scene names. The original measurements remain intact.
 Use `--require-isolation` for published ratios. This rejects recorded Cycles
 overlaps, including concurrent encodes. Exclude NeoBlender overlaps before
-writing the three trials to `runs.csv`.
+writing the three trials to `runs.csv`. On macOS, `--sheet` also draws the
+calibration frames and measured full-movie times in `movie-times.png`.
 
 ## Per-frame acceptance
 
@@ -262,15 +268,15 @@ for s in phone fast detail; do
   still="$D/$s-still"
   if [[ $s == phone ]]; then before="$PREVIOUS/phone-rgb.mp4"; still="$D/anchors"; fi
   cp "$D/$s.json" "$R/"
-  locked python3 "$B/review.py" "$s" "$before" "$D/$s.mp4" "$still" "$R" "$D"
-  locked python3 "$B/parity.py" "$s" "$D/$s.mp4" "$still" "$D/gt-256-$s" "$R" || test "$?" = 1
+  python3 "$B/review.py" "$s" "$before" "$D/$s.mp4" "$still" "$R" "$D"
+  python3 "$B/parity.py" "$s" "$D/$s.mp4" "$still" "$D/gt-256-$s" "$R" || test "$?" = 1
   test -s "$R/$s-parity.csv" || exit 2
 done
-locked python3 "$B/trail.py" "$D/fast-old.mp4" "$D/fast.mp4" "$D/fast-still" "$D/gt-256-fast" "$R"
+python3 "$B/trail.py" "$D/fast-old.mp4" "$D/fast.mp4" "$D/fast-still" "$D/gt-256-fast" "$R"
 cargo build --release -p neoblender-render --example video_motion
 locked env -u NB_RENDER_CORE -u NB_WAVEFRONT NB_VIDEO_DENOISE=temporal NB_VIDEO_RGB=1 \
   target/release/examples/video_motion "$D/p8"
-locked ffmpeg -v error -y -i "$D/p8/candidate.mp4" -pix_fmt rgba -f rawvideo "$D/p8/candidate.rgba"
+ffmpeg -v error -y -i "$D/p8/candidate.mp4" -pix_fmt rgba -f rawvideo "$D/p8/candidate.rgba"
 cp "$D/p8/p8.json" "$R/"
 python3 "$B/p8.py" "$D/p8" "$D/p8" "$R"
 python3 "$B/test_verify.py"
@@ -282,7 +288,7 @@ python3 "$B/verify.py" "$PREVIOUS/timing.csv" "$R"
 To make the optional P8 comparison video, unpack only
 `.audit/motion/video-denoise/*.rgba` from the R1 physics audit evidence ZIP.
 Pass that folder, the new P8 folder and the report folder to
-`locked python3 "$B/p8_review.py" "$AUDIT" "$D/p8" "$R"`. The comparison
+`python3 "$B/p8_review.py" "$AUDIT" "$D/p8" "$R"`. The comparison
 requires matching reference and control RGB bytes.
 
 ## Comparing two runs
@@ -296,7 +302,7 @@ still minus video error. The script checks frame order, still metrics and
 the number of masked pixels. Use the same source frames and references
 for both runs. The release decision stays in `verify.py`.
 
-Use `locked python3 "$B/loss_maps.py" "$PREVIOUS_ROUND" "$R" "$D"`
+Use `python3 "$B/loss_maps.py" "$PREVIOUS_ROUND" "$R" "$D"`
 for maps of the signed local MSE difference on the 512 spp phone sweep
 and selected fast frames. These diagnostics measure the same decoded RGB
 values as the per-frame comparisons. The maps use fixed colour limits
@@ -327,8 +333,8 @@ To run a full check with the definitions from Reproduction:
   done
   locked env DENOISE=0 "$BIN/examples/video_frames" "$F/film.nb" \
     1920 1080 512 105 109 1 587 "$D/band" agx-punchy 0.6
-  locked python3 "$B/score_sweep.py" "$D/phone.mp4" "$D/still" "$D/band" "$R"
-  locked python3 "$B/parity.py" phone "$D/phone.mp4" "$D/still" "$D/ref" "$R"
+  python3 "$B/score_sweep.py" "$D/phone.mp4" "$D/still" "$D/band" "$R"
+  python3 "$B/parity.py" phone "$D/phone.mp4" "$D/still" "$D/ref" "$R"
 )
 ```
 
