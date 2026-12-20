@@ -17,7 +17,7 @@ def cases():
         for alpha in [1.,.5,0.]:
             v=deepcopy(orig)
             v["objects"][subject]["material"]["alpha"]=alpha
-            yield k+"_alpha"+str(alpha),v
+            yield k+"_alpha"+str(int(100*alpha)),v
         v=deepcopy(orig)
         del v["objects"]["side"]
         yield k+"_noSide",v
@@ -54,5 +54,7 @@ def run(sample):
 
 if __name__=="__main__":
     sample=dict(cases())
-    if "check" in sys.argv: print(len(sample))
+    if "check" in sys.argv:
+        assert all(k.isascii() and k.isidentifier() for k in sample)
+        print(len(sample))
     else: run(sample)
