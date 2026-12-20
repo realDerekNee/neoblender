@@ -4232,6 +4232,31 @@ kernel void caustic_filter(constant Params &P [[buffer(0)]],device uint *m [[buf
                            uint i [[thread_position_in_grid]]) {
     uint w=m[27],h=m[28],n=w*h;
     device float4 *planes=reinterpret_cast<device float4 *>(m+32);
+    if(P.sample_start==3u) {
+        // Exchange equal and opposite flux along each valid pair. A dark
+        // neighbour can give up at most 1/8 of its own channel per pair.
+        // No clipping of the final field and no extrapolation at the border.
+        uint cell=i%n;
+        uint x=cell%w,y=cell/w,d=P.adaptive_min_spp;
+        float3 a=planes[i].xyz;
+        float3 exchange=0.f;
+        for(uint axis=0u;axis<4u;axis++) {
+            uint pos=axis<2u?x:y;
+            uint count=axis<2u?w:h;
+            uint jump=axis<2u?d:d*w;
+            bool left=(axis&1u)!=0u;
+            if(left?pos<d:pos+d>=count)continue;
+            float3 b=planes[left?i-jump:i+jump].xyz;
+            float3 limit=min(a,b)*0.125f;
+            exchange+=clamp((a-b)*P.adaptive_threshold,-limit,limit);
+        }
+        planes[i+n*m[20]]=float4(a+exchange,0.f);
+        return;
+    }
+    if(P.sample_start==4u) {
+        planes[i]=planes[i+n*m[20]];
+        return;
+    }
     if(P.sample_start==2u) {
         float4 sum=planes[i+(m[20]-1u)*n];
         for(int k=int(m[20])-2;k>=0;k--) {

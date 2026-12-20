@@ -317,6 +317,26 @@ fn plan_mode(mode: u32, p: &Params, tris: &[PackedTri], mats: &[MatG], lights: &
     })
 }
 
+/// Match the second moment of the truncated Gaussian, one cell bin
+/// and a bilinear lookup, in grid units. An antisymmetric pair flux
+/// cancels this moment on smooth fields, without touching the camera film.
+fn reconstruction(sigma: f32, percent: u32) -> Option<(u32, f32)> {
+    if !(1..=200).contains(&percent) || !(0.3..=4.).contains(&sigma) {
+        return None;
+    }
+    let r = (sigma * 3.).ceil() as i32;
+    let (mut mass, mut moment) = (0., 0.);
+    for i in -r..=r {
+        let x2 = (i * i) as f32;
+        let w = (-0.5 * x2 / (sigma * sigma)).exp();
+        mass += w;
+        moment += w * x2;
+    }
+    let variance = moment / mass + 1. / 12. + 1. / 6.;
+    let stride = (2.5 * variance.sqrt()).ceil() as u32;
+    Some((stride, variance * percent as f32 / (200. * (stride * stride) as f32)))
+}
+
 impl Map {
     pub(super) fn flag(&self) -> u32 {
         match self.header[29] {
@@ -384,6 +404,14 @@ impl Map {
             height: 1,
             depth: 1,
         };
+        let correction = if self.header[29] == CASCADE {
+            reconstruction(self.sigma, setting("CAUSTICS_RECON", 0))
+        } else {
+            None
+        };
+        if let Some((stride, weight)) = correction {
+            eprintln!("caustic-reconstruction: stride={stride} weight={weight}");
+        }
         let mut gpu_ms = 0.;
         // Bound work per submission. Avoid retaining the main trace queue on prepass failure.
         const CHUNK: u32 = 262144;
@@ -431,8 +459,22 @@ impl Map {
                 );
             } else {
                 enc.setComputePipelineState(filter);
-                for pass in 0..if layers > 1 { 3 } else { 2 } {
+                // Use only dead separable-filter scratch. Correct individual
+                // depth bins before the suffix sum so every budget stays nested.
+                let passes: &[u32] = if correction.is_some() {
+                    &[0, 1, 3, 4, 2]
+                } else if layers > 1 {
+                    &[0, 1, 2]
+                } else {
+                    &[0, 1]
+                };
+                for &pass in passes {
                     p.sample_start = pass;
+                    if pass == 3 {
+                        let (stride, weight) = correction.unwrap();
+                        p.adaptive_min_spp = stride;
+                        p.adaptive_threshold = weight;
+                    }
                     send(&p);
                     enc.dispatchThreads_threadsPerThreadgroup(
                         line(if pass == 2 { cells } else { cells * layers }),
@@ -507,6 +549,40 @@ mod tests {
         }
         eprintln!("GGX interpolation max error {peak:e}");
         assert!(peak < 2e-5);
+    }
+
+    #[test]
+    fn photon_reconstruction_is_conservative_and_nonnegative() {
+        assert_eq!(reconstruction(1., 0), None);
+        assert_eq!(reconstruction(1., 201), None);
+        for sigma in [0.3, 0.4, 1., 1.6, 2.5, 4.] {
+            for percent in [1, 100, 150, 200] {
+                let (stride, weight) = reconstruction(sigma, percent).unwrap();
+                assert!((1..=11).contains(&stride) && weight > 0.);
+                let grid: Vec<f32> = (0..31 * 31)
+                    .map(|i| if i % 17 == 0 { 0. } else { ((i * 2137) % 971) as f32 })
+                    .collect();
+                let mut sum = 0f64;
+                for (i, &a) in grid.iter().enumerate() {
+                    let mut delta = 0.0f32;
+                    let d = stride as i32;
+                    for (dx, dy) in [(d, 0), (-d, 0), (0, d), (0, -d)] {
+                        let x = (i % 31) as i32 + dx;
+                        let y = (i / 31) as i32 + dy;
+                        if !(0..31).contains(&x) || !(0..31).contains(&y) {
+                            continue;
+                        }
+                        let b = grid[(y * 31 + x) as usize];
+                        let limit = 0.125 * a.min(b);
+                        delta += (weight * (a - b)).clamp(-limit, limit);
+                    }
+                    let v = a + delta;
+                    assert!(v >= 0.5 * a);
+                    sum += f64::from(v) - f64::from(a);
+                }
+                assert!(sum.abs() < 0.01, "flux drift {sum}");
+            }
+        }
     }
 
     fn fixture() -> (Params, [PackedTri; 3], [MatG; 2], LightG) {
