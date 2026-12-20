@@ -26,6 +26,8 @@ def panel(row, frame, sources):
     result = Image.new('RGB', (W, H), BG)
     d = ImageDraw.Draw(result)
     label(d, 24, 43, title, 31)
+    if row['overlap'] != '[]':
+        label(d, W//2, 43, 'Cycles 计时有并发，耗时仅供参考', 22, OLD, 'mm')
     label(d, W-24, 43, f"指定画质档    /    1/4 速    /    F{frame:03}  ·  {count-1:03}", 24, DIM, 'rm')
     d.line((20, 83, W-20, 83), '#304256', 2)
     d.line((20, 83, 20+int((W-40)*(frame+1)/count), 83), NEW, 2)

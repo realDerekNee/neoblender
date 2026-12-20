@@ -60,7 +60,7 @@ kernel void primary_depth(constant Inputs &p [[buffer(0)]],device Surface *depth
             uint k=uint(uv.y)*dim.x+uint(uv.x);
             float3 light=guide[k],old=oldGuide[k];
             float3 delta=(light-old)/(light+old+.018f);
-            if(dot(delta,delta)>0.003f)v.normal.w=3.h;
+            if(dot(delta,delta)>0.0032f)v.normal.w=3.h;
             else if(abs(dot(float3(v.normal.xyz),ray_for(p,xy)))<.43f)v.normal.w=4.h;
         }
     }
@@ -73,6 +73,13 @@ inline float4 cubic(float t){
 inline uint index_clamped(int2 xy,uint2 size) {
     uint2 uv=uint2(clamp(xy,int2(0),int2(size)-1));
     return uv.y*size.x+uv.x;
+}
+// Stagger the horizontal position on bright fields. Both the anchor
+// allocation and the later repair must pick exactly the same sensor site.
+inline bool probe_site(uint2 xy, bool bright){
+    const uint pitch=PROBE_PITCH;
+    uint step=bright?2u:0u;
+    return xy.y%pitch==pitch/2u && xy.x%pitch==(pitch/2u+step*(xy.y/pitch))%pitch;
 }
 // Give extra paths to coverage changes and curved surfaces. On a moving
 // set every visible part of the moving object needs fresh illumination.
@@ -106,6 +113,10 @@ kernel void find_detail(constant Inputs &p [[buffer(0)]], device const Surface *
             if(!complex)tier=1;
         } else if(complex) {
             if(!reveal && !(boundary && a.normal.w==2.h))tier=2;
+        } else if(reveal && a.obj!=0xffffffffu && a.normal.w!=2.h){
+            // The raw history has been reset. Seed the exposed receiver
+            // with a fresh bundle even when its primary normal is flat.
+            tier=2;
         } else if(!reveal && a.normal.w==3.h) {
             tier=3;
         } else if(a.normal.w!=2.h) {
@@ -121,16 +132,24 @@ kernel void find_detail(constant Inputs &p [[buffer(0)]], device const Surface *
     // indirect variance than its zero normal gradient suggests.
     if((flags&2u)!=0 && !focus) {
         for(int k=0;k<4;k++){
-            int2 offset=(k<2?int2(1,0):int2(0,1))*(k%2?32:-32);
+            int2 offset=(k<2?int2(1,0):int2(0,1))*(k%2?28:-28);
             Surface b=depth[index_clamped(int2(xy)+offset,p.size.xy)];
             focus |= a.obj!=b.obj && abs(b.z-a.z)>.018f*a.z;
         }
     }
-    if(focus) {
-        uint tier=(p.size.z==0u&&!complex&&(flags&2u)!=0u)?1u:0u;
-        uint k=atomic_fetch_add_explicit(count+tier,1u,memory_order_relaxed);
-        indices[k+p.size.x*p.size.y*tier]=idx;
+    // Keep a matching prefix at the film-space sites used to estimate
+    // changes on smooth receivers. Misses and black absorbers have only
+    // the background prefix unless the footprint crosses a contour.
+    uint tier=0u;
+    if(p.size.z==0u && !complex && a.obj!=0xffffffffu && (flags&8u)==0u){
+        bool bright=(flags&2u)!=0u;
+        bool site=probe_site(xy,bright);
+        tier=(focus || (bright && site)) ? 1u : (bright ? 2u : 3u);
+    }else if(!focus){
+        return;
     }
+    uint k=atomic_fetch_add_explicit(count+tier,1u,memory_order_relaxed);
+    indices[k+p.size.x*p.size.y*tier]=idx;
 }
 // Windowed sinc for small repeating geometry. Do not clamp each tap to
 // the four closest samples: that would remove subpixel maxima.
@@ -292,19 +311,47 @@ kernel void resolve_frame(constant Inputs &p [[buffer(0)]], device const Surface
     float change=length((a.rgb-b.rgb)/(a.rgb+b.rgb+.12f));
     float gain=(rejected || p.weights.w>0 || min(a.w,b.w)<.97f) ? 0.f : smoothstep(.12f,.28f,change);
     if(bright && !rejected && p.weights.w==0.f && min(a.w,b.w)>.97f)
-        gain=max(gain,smoothstep(0.148f,0.3f,max(peak*0.37f,change*1.57f)));
+        gain=max(gain,smoothstep(0.085f,0.172125f,max(peak*0.54f,change*1.57f)));
     bool glint=gain>0.f && change>.46f && length(a.rgb-b.rgb)>.18f && depth[idx].z<1.e9f &&
         length(float3(depth[idx].normal.xyz-depth[index_clamped(int2(xy)+int2(1,1),size)].normal.xyz))>.035f;
     // A reflected emitter sweeps across a smooth lens independently of
     // its primary hit. The normal gradient can be almost zero here.
     bool mirror=gain>0.f && depth[idx].normal.w>0.h && change>.60f && length(a.rgb-b.rgb)>.20f;
     glint |= mirror;
-    if(p.weights.w==0.f) forecast[idx]=rejected?float4(z,0.f,0.f,-2.f):float4(c,mirror?-1.25f:(glint?-gain:gain));
-    const uint pitch=5u;
-    uint step=bright?2u:0u;
-    bool probe=xy.y%pitch==pitch/2u && xy.x%pitch==(pitch/2u+step*(xy.y/pitch))%pitch;
-    if (rejected || glint || (gain>0.f && probe)) {
-        uint tier=(rejected||glint)?0u:1u;
+    // Skip the bottom of the confidence ramp. Gate the stored
+    // prediction as well as the queue, so no gather reads a missing probe.
+    if(!glint && gain<0.065f)gain=0.f;
+    // The fourth component stores confidence or a negative marker.
+    // A glint uses [-1,0), a mirror -1.25 and a disocclusion -2.
+    // A traced bevel is -3, a predicted bevel without a path is -4.
+    // Probe the curved side of a depth step. A narrow bevel has a
+    // specular lobe well outside the one pixel disocclusion footprint.
+    bool flank=false;
+    if(p.weights.w==0.f && !rejected && !glint && !bright && depth[idx].z<1.e9f){
+        Surface h=depth[idx];
+        float slope=0;
+        for(int k=0;k<4;k++){
+            int2 dr=(k<2?int2(1,0):int2(0,1))*(k%2?-1:1);
+            Surface v=depth[index_clamped(int2(xy)+dr*5,size)];
+            float3 dv=float3(depth[index_clamped(int2(xy)+dr,size)].normal.xyz-h.normal.xyz);
+            slope=max(slope,dot(dv,dv));
+            flank |= v.z>h.z*(1.f+0.024f) && v.obj!=h.obj;
+        }
+        flank &= (slope>0.0009f && change>0.018f) || change>0.06f;
+    }
+    // Subsample along either coordinate tangent.
+    // Skipped bevels supply predictions only, never measurements.
+    float fade=smoothstep(.008f,0.064f,min(t,1.f-t));
+    flank &= fade>0.f;
+    bool sampleFlank=flank && ((xy.x+xy.y)%2u==0u);
+    if(p.weights.w==0.f){
+        if(flank) forecast[idx]=float4(c,sampleFlank?-3.f:-4.f);
+        else if(rejected) forecast[idx]=float4(z,0.f,0.f,-2.f);
+        else forecast[idx]=float4(c,mirror?-1.25f:(glint?-gain:gain));
+    }
+    bool probe=probe_site(xy,bright);
+    if (rejected || glint || sampleFlank || (!flank && gain>0.f && probe)) {
+        uint tier=flank?2u:((rejected||glint)?0u:1u);
         uint k=atomic_fetch_add_explicit(count+tier,1u,memory_order_relaxed);
         indices[k+p.size.x*p.size.y*tier]=idx;
     }
@@ -476,7 +523,7 @@ kernel void motion_filter(constant Inputs &p [[buffer(0)]],
         blend=.94f*smoothstep(2.f,8.f,nearest)*(1.f-smoothstep(.12f,.47f,length(change)));
         // The raw path history already contributes to the full-resolution
         // estimate. Limit the lower-resolution guide to broad reflections.
-        if(stationary)blend*=.48f*(a.normal.w==3.h?.34f:(a.normal.w==4.h?.27f:.02f));
+        if(stationary)blend*=0.48f*(a.normal.w==3.h?.34f:(a.normal.w==4.h?.27f:.02f));
         sum.rgb=mix(sum.rgb,smooth*sum.w,blend);
         light_reuse=light.w>1.001f&&blend>.001f;
     }
@@ -497,6 +544,43 @@ kernel void motion_filter(constant Inputs &p [[buffer(0)]],
         }
         float3 res=mix(base,local.xyz/max(local.w,.01f),.71f*smoothstep(4.f,10.f,local.w));
         sum.xyz=res*res*sum.w;
+    }
+    if(stationary && a.obj!=0xffffffffu) {
+        // Stabilise the camera-space irradiance field, with the sampling
+        // footprint flattened along the larger principal normal gradient.
+        float3 n=float3(a.normal.xyz);
+        float2 grad=0;
+        for(int k=0;k<4;k++){
+            Surface h=depth[index_clamped(int2(xy)+(k<2?int2(1,0):int2(0,1))*(k%2?-1:1),size)];
+            float3 dn=float3(h.normal.xyz)-n;
+            grad[k/2]=max(grad[k/2],h.obj!=a.obj?1.f:dot(dn,dn));
+        }
+        float3 center=sum.rgb/sum.w;
+        bool moving=a.normal.w==1.h;
+        bool linear=max(grad.x,grad.y)>.00013f;
+        float4 neighborhood=0;
+        float3 base=sqrt(max(0.f,c));
+        for(int j=-2;j<=2;j++)for(int i=-2;i<=2;i++){
+            int2 off;
+            int w=j*5+i;
+            if(linear)off=grad.x>grad.y?int2(0,w):int2(w,0);
+            else off=int2(i,j)*(moving?1:4);
+            uint at=index_clamped(int2(xy)+off,size);
+            Surface b=depth[at];
+            float3 dn=n-float3(b.normal.xyz);
+            float dd=dot(dn,dn);
+            if(a.obj!=b.obj || abs(a.z-b.z)>.04f*a.z || dd>.003f)continue;
+            float3 v=sqrt(max(0.f,float3(now[at])));
+            float3 diff=(v-base)/(v+base+.085f);
+            float weight=exp2(-(linear?.023f*float(w*w):.19f*float(j*j+i*i))-36.0f*dot(diff,diff)-800.f*dd);
+            neighborhood+=weight*float4(v,1.f);
+        }
+        float3 mean=neighborhood.rgb/max(1.f,neighborhood.w);
+        float gain=moving?0.51f:(linear?0.92f:0.91f);
+        gain*=smoothstep(3.f,linear?7.f:13.f,neighborhood.w);
+        float3 delta=mean*mean-c;
+        float3 filtered=mix(max(0.f,center+delta),mean*mean,0.5f);
+        sum.rgb=mix(center,filtered,gain)*sum.w;
     }
     if(protected_pixel){
         sum=float4(c,1.f);
@@ -551,11 +635,45 @@ inline float4 estimate(device const packed_float3 *source, float2 centre,uint2 s
 kernel void light_residual(constant Inputs &p [[buffer(0)]], device const Surface *depth [[buffer(1)]],
     device const float4 *forecast [[buffer(2)]],device const packed_float3 *values [[buffer(3)]],
     device packed_float3 *result [[buffer(4)]], device const packed_float3 *left [[buffer(5)]],
-    device const packed_float3 *right [[buffer(6)]], uint2 xy [[thread_position_in_grid]]) {
+    device const packed_float3 *right [[buffer(6)]],
+    device const packed_float3 *lraw [[buffer(7)]],device const packed_float3 *rraw [[buffer(8)]],
+    device const Surface *ls [[buffer(9)]],device const Surface *rs [[buffer(10)]],
+    uint2 xy [[thread_position_in_grid]]) {
     uint2 size=p.size.xy;
     uint idx=xy.y*size.x+xy.x;
     float4 f=forecast[idx];
     if(f.w==0.f) {result[idx]=values[idx];return;}
+    if(f.w< -2.5f){
+        float3 pred=f.rgb;
+        Surface a=depth[idx];
+        float2 gr=0.f;
+        for(int k=0;k<4;k++){
+            int2 dr=(k<2?int2(1,0):int2(0,1))*(k%2?-1:1);
+            Surface b=depth[index_clamped(int2(xy)+dr,size)];
+            float3 n=float3(a.normal.xyz-b.normal.xyz);
+            gr[k/2]=max(gr[k/2],a.obj!=b.obj?1.f:dot(n,n));
+        }
+        int2 dir=gr.x>gr.y?int2(0,1):int2(1,0);
+        float4 avg=0.f;
+        for(int k=-6;k<=6;k++){
+            uint j=index_clamped(int2(xy)+k*dir,size);
+            float4 h=forecast[j];
+            if(h.w!=-3.f || a.obj!=depth[j].obj)continue;
+            float3 err=(h.rgb-pred)/(h.rgb+pred+.03f);
+            float3 dn=float3(a.normal.xyz-depth[j].normal.xyz);
+            float3 l=values[j];
+            float wt=exp2(-.065f*float(k*k)-32.f*dot(err,err)-110.f*dot(dn,dn));
+            float3 q=l*mix(float3(1.f),clamp((pred*pred+.005f)/(h.rgb*h.rgb+.005f),.45f,2.2f),0.45f);
+            avg+=wt*float4(q,1.f);
+        }
+        float3 color=sqrt(max(0.f,avg.xyz/max(avg.w,.001f)));
+        float support=smoothstep(.48f,2.05f,avg.w);
+        float fade=smoothstep(.008f,0.064f,min(p.weights.x,1.f-p.weights.x));
+        float blend=fade*smoothstep(.16f,.64f,avg.w);
+        float3 value=mix(pred,color,blend*0.92f*(.43f+.57f*support));
+        result[idx]=value*value;
+        return;
+    }
     if(f.w< -1.5f){
         float3 c=values[idx];
         float taps[9];
@@ -572,7 +690,7 @@ kernel void light_residual(constant Inputs &p [[buffer(0)]], device const Surfac
             float4 patch=0;
             for(int y=-5;y<=5;y++){
                 uint j=index_clamped(int2(xy)+int2(0,y),size);
-                if(depth[j].obj!=depth[idx].obj||forecast[j].w> -1.5f)continue;
+                if(depth[j].obj!=depth[idx].obj||forecast[j].w!=-2.f)continue;
                 float3 v=values[j];
                 float3 d=(v-c*c)/(v+c*c+.05f);
                 patch+=float4(v,1.f)*exp2(-.07f*float(y*y)-.7f*dot(d,d));
@@ -619,7 +737,7 @@ kernel void light_residual(constant Inputs &p [[buffer(0)]], device const Surfac
     float2 sr=0.f, square=0.f;
     float xy_sum=0.f, weights=0.f;
     bool bright=s.normal.w<0.h;
-    const int pitch=5;
+    const int pitch=PROBE_PITCH;
     int step=bright?2:0;
     int width=bright?2:3;
     int height=bright?7:3;
@@ -637,11 +755,32 @@ kernel void light_residual(constant Inputs &p [[buffer(0)]], device const Surfac
         float3 df=(f.rgb-g.rgb)/(f.rgb+g.rgb+.1f);
         float2 r=float2(pt)-float2(xy);
         float w=exp2(-dot(r,r)*.014f-24.f*dot(df,df)-900.f*dot(dn,dn));
-        if(bright)w=exp2(-r.x*r.x*0.03f-r.y*r.y*0.0016f-24.0f*dot(df,df)-900.f*dot(dn,dn));
-        float3 v=sqrt(max(float3(values[j]),0.f));
+        if(bright)w=exp2(-r.x*r.x*0.053f-r.y*r.y*0.0008f-24.0f*dot(df,df)-900.f*dot(dn,dn));
+        float3 value=max(0.f,float3(values[j]));
+        // Subtract the correlated part of the integration noise, in
+        // linear light. Paths share the film coordinate, not the projected
+        // location. Reject unmatched surfaces and cap the correction near
+        // occlusions. Resident-only denoisers supply no raw observation.
+        if(bright && p.size.z!=0u){
+            uint at=(uint(pt.y)/PROBE_PITCH)*size.x+uint(pt.x);
+            float3 lhs=left[j],rhs=right[j];
+            float3 errA=float3(lraw[at])-lhs,errB=float3(rraw[at])-rhs;
+            float3 blend=g.rgb*g.rgb;
+            float t=p.weights.x;
+            float a=ls[j].obj==s.obj && abs(ls[j].z-s.z)<.13f*s.z ? 1.f-t:0.f;
+            float b=rs[j].obj==s.obj && abs(rs[j].z-s.z)<.13f*s.z ? t:0.f;
+            float3 mean=mix(lhs,rhs,t);
+            float3 scale=clamp((blend+.015f)/(mean+.015f),.5f,1.5f);
+            errA*=scale;
+            errB*=scale;
+            float3 residual=a*errA+b*errB;
+            float3 limit=.44f*(blend+.012f);
+            value=max(0.f,value-0.88f*clamp(residual,-limit,limit));
+        }
+        float3 v=sqrt(value);
         v=clamp(v,g.rgb*.5f-.015f,g.rgb*1.5f+.015f);
         if(bright){
-            v+=(f.rgb-g.rgb)*0.7f;
+            v+=(f.rgb-g.rgb)*0.85f;
             float w2=sqrt(w);
             broad+=w2*v;
             bw+=w2;
@@ -663,9 +802,9 @@ kernel void light_residual(constant Inputs &p [[buffer(0)]], device const Surfac
     if(bright) {
         float3 detail=estimate-broad/max(.001f,bw);
         estimate+=clamp(detail,-.075f,.075f)*0.25f*smoothstep(3.f,9.f,coverage);
-        strength=f.w*smoothstep(.72f,3.6f,coverage);
+        strength=f.w*smoothstep(.33f,2.1f,coverage)*1.04f;
     }
-    float3 c=mix(f.rgb,max(0.f,estimate),strength);
+    float3 c=max(0.f,mix(f.rgb,max(0.f,estimate),strength));
     result[idx]=c*c;
 }
 
@@ -696,12 +835,22 @@ kernel void gather_radiance(constant uint4 &dims [[buffer(0)]],constant uint &re
         // Only compensate changes on smooth, sparsely sampled receivers.
         // Common guide paths cancel much of the Monte Carlo noise in this
         // ratio. Near black, stabilize the denominator and bound the gain.
-        bool receiver=a.w<12.f && depth[idx].normal.w!=2.h;
+        bool receiver=a.w<=21.f && depth[idx].normal.w!=2.h;
         float change=dot(delta,delta);
         float confidence=receiver ? 1.f-smoothstep(0.0012f,0.016f,change)
                                   : 1.f-smoothstep(.003f,.018f,change);
-        float factor=confidence*min(1.f,64.f/max(1.f,ha[idx].w));
-        float3 ratio=receiver ? 1.f+0.85f*clamp((l-q)/(q+.009f),-.5f,1.f) : float3(1.f);
+        // During slow, sustained lighting changes each individual step can
+        // clear the disocclusion test while the accumulated estimate drifts.
+        // Reduce the effective history length as the step grows.
+        float active=smoothstep(.000012f,0.001f,change);
+        float cap=receiver ? mix(64.0f,30.0f,active) : 64.f;
+        float factor=confidence*min(1.f,cap/max(1.f,ha[idx].w));
+        // The next reveal may change by less than a pixel. Do not copy
+        // any stale radiance from footprints immediately beside a mover.
+        if(receiver && (depth[idx].normal.w==3.h || depth[idx].normal.w==5.h)) {
+            factor*=1.f-.62f*smoothstep(.0005f,.005f,change);
+        }
+        float3 ratio=receiver ? 1.f+1.07f*clamp((l-q)/(q+.009f),-.5f,1.f) : float3(1.f);
         float lum=dot(ratio,float3(.2126f,.7152f,.0722f));
         c+=factor*hc[idx]*float4(ratio,lum*lum);
         a+=factor*ha[idx];

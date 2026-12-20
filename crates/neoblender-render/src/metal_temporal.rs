@@ -31,7 +31,21 @@ struct Inputs {
     size: [u32; 4],
     weights: [f32; 4],
 }
+// Keep the same row spacing in the classifier, prediction and reconstruction.
+// Each row can have a different horizontal offset depending on the material.
+const PROBE_PITCH: usize = 5;
+
+fn probe_rows<T: Copy>(pixels: &[T], width: usize) -> Vec<T> {
+    let rows = pixels.chunks_exact(width).skip(PROBE_PITCH / 2).step_by(PROBE_PITCH);
+    let mut result = Vec::with_capacity(rows.len() * width);
+    for row in rows {
+        result.extend_from_slice(row);
+    }
+    result
+}
+
 pub(crate) struct Key {
+    raw_rows: Option<Buffer>,
     view: View,
     color: Buffer,
     depth: Buffer,
@@ -91,9 +105,13 @@ impl Resolve {
         let n = w as usize * h as usize;
         let opts = MTLCompileOptions::new();
         opts.setMathMode(MTLMathMode::Safe);
+        let source = format!(
+            "#define PROBE_PITCH {PROBE_PITCH}\n{}",
+            include_str!("metal_temporal.metal")
+        );
         let lib = g
             .dev
-            .newLibraryWithSource_options_error(&NSString::from_str(include_str!("metal_temporal.metal")), Some(&opts))
+            .newLibraryWithSource_options_error(&NSString::from_str(&source), Some(&opts))
             .map_err(|e| e.localizedDescription().to_string())?;
         let pipeline = |name: &str| -> Result<Pso, String> {
             let f = lib
@@ -236,7 +254,18 @@ impl Resolve {
             // Never let a skipped pass supply an older set of sums.
             self.previous_guide = smooth.as_ref().filter(|_| accumulate).map(|v| v.0.clone());
         }
+        // The external key filter receives a copy of the raw, per-pixel
+        // normalized HDR image. Save only sensor rows used by light probes
+        // before denoising it. A resident filter returns filtered colors and
+        // must not supply an invented raw residual.
+        let raw_rows = if custom && budget.stratum == Stratum::Static && self.h as usize > PROBE_PITCH / 2 {
+            let rows = probe_rows(&f.hdr_color, self.w as usize);
+            Some(buf_with(&s.g.dev, &rows).ok_or("temporal probe rows")?)
+        } else {
+            None
+        };
         let key = Key {
+            raw_rows,
             view: cam.into(),
             smooth,
             color: alloc(s.g, self.w as usize * self.h as usize * 12)?,
@@ -388,7 +417,9 @@ impl Resolve {
         if neighbors.weights[3] > 0. || live == 0 {
             return Ok((image, live));
         }
-        let p = self.params(cam, Some(neighbors));
+        let mut p = self.params(cam, Some(neighbors));
+        let paired = neighbors.left.raw_rows.as_ref().zip(neighbors.right.raw_rows.as_ref());
+        p.size[2] = u32::from(paired.is_some());
         let cb = session.g.queue.commandBuffer().ok_or("residual command")?;
         let enc = cb.computeCommandEncoder().ok_or("residual encoder")?;
         enc.setComputePipelineState(&self.lighting);
@@ -402,6 +433,10 @@ impl Resolve {
             &self.corrected,
             &neighbors.left.color,
             &neighbors.right.color,
+            paired.map_or(&neighbors.left.color, |pair| pair.0),
+            paired.map_or(&neighbors.right.color, |pair| pair.1),
+            &neighbors.left.depth,
+            &neighbors.right.depth,
         ]
         .into_iter()
         .enumerate()
@@ -672,16 +707,18 @@ impl Budget {
     fn limits(self) -> [u32; TIERS] {
         let scale = |n: u32, base: u32| (self.detail * n).div_ceil(base).clamp(self.prefix, self.detail);
         match self.stratum {
-            Stratum::Static => [self.detail, scale(164, 168), self.detail, self.detail],
-            Stratum::Moving if self.accumulates() => [self.detail, scale(38, 64), scale(17, 64), scale(5, 64)],
+            // Contours, probe sites / nearby receivers, bright fields, other fields.
+            Stratum::Static => [self.detail, scale(128, 168), scale(42, 168), scale(17, 168)],
+            Stratum::Moving if self.accumulates() => [self.detail, scale(40, 64), scale(16, 64), scale(6, 64)],
             _ => [self.detail; TIERS],
         }
     }
 }
 
 fn repair_limits(samples: u32) -> [u32; TIERS] {
-    let probes = (samples * 136).div_ceil(168);
-    [samples, probes, probes, probes]
+    let probes = (samples * 128).div_ceil(168);
+    let bevels = (samples * 80).div_ceil(168);
+    [samples, probes, bevels, probes]
 }
 
 impl Key {
@@ -719,9 +756,9 @@ mod temporal_queue_tests {
             divisor: 6,
         };
         assert!(b.accumulates());
-        assert_eq!(b.limits(), [64, 38, 17, 5]);
+        assert_eq!(b.limits(), [64, 40, 16, 6]);
         let start = Budget { prefix: 8, ..b };
-        assert_eq!(start.limits(), [64, 38, 17, 8]);
+        assert_eq!(start.limits(), [64, 40, 16, 8]);
         for other in [
             Budget { divisor: 2, ..b },
             Budget {
@@ -731,6 +768,48 @@ mod temporal_queue_tests {
         ] {
             assert!(!other.accumulates());
             assert_eq!(other.limits(), [64; TIERS]);
+        }
+    }
+
+    #[test]
+    fn probe_row_addresses_match_the_shader_for_partial_tiles() {
+        for w in [1, 4, 5, 9, 67] {
+            for h in 1..=3 * PROBE_PITCH {
+                let pixels: Vec<_> = (0..w * h).collect();
+                let rows = probe_rows(&pixels, w);
+                for y in (PROBE_PITCH / 2..h).step_by(PROBE_PITCH) {
+                    for x in 0..w {
+                        assert_eq!(rows[y / PROBE_PITCH * w + x], y * w + x);
+                    }
+                }
+                assert_eq!(rows.len(), (h + PROBE_PITCH / 2) / PROBE_PITCH * w);
+            }
+        }
+    }
+
+    #[test]
+    fn lighting_paths_match_at_probes_and_scale_with_the_request() {
+        for spp in 1u32..=2048 {
+            let key = Budget {
+                prefix: (spp * 2).div_ceil(64u32),
+                detail: (spp * 168).div_ceil(64).min(2048),
+                stratum: Stratum::Static,
+                coarse: 0,
+                divisor: 1,
+            };
+            let limits = key.limits();
+            let repair = repair_limits((spp * 168).div_ceil(64).min(2048));
+            assert!(limits[0] >= limits[1] && limits[1] >= limits[2] && limits[2] >= limits[3]);
+            assert!(limits[3] >= key.prefix);
+            assert!(repair.iter().all(|&n| n > 0 && n <= repair[0]));
+            // A one-path rounding difference is possible for fractional budgets.
+            if spp <= 768 {
+                assert!(limits[1].abs_diff(repair[1]) <= 1);
+            }
+            if spp == 64 {
+                assert_eq!(limits, [168, 128, 42, 17]);
+                assert_eq!(limits[1], repair[1]);
+            }
         }
     }
 

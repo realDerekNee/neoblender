@@ -24,14 +24,18 @@ colour never enters the raw path sums.
   normal and count together. The 3×3 footprint must retain object IDs and
   depth. Moving objects always start fresh. Use a shared sample sequence for
   the guide, independent sequences at full resolution, and reduce history
-  weight as the illumination changes. For sparse, smooth receivers, bound the change in the historical RGB
-  estimate by the ratio of the two guides. At most 64 effective paths come from
-  earlier sums. Clear this state on any skipped accumulation pass.
-  At a 64 spp request and 1080p the guide gets 22 spp at 1/6 resolution.
-  Start the first frame at 8 spp and later observations at 1 spp. Trace
-  moving silhouettes, revealed contours and detected planar shadow edges to
-  64 spp, moving interiors to 38, static curved detail to 17 and changing
-  reflections to at least 5. A moving camera disables same-pixel accumulation.
+  weight as the illumination changes. Bound the correction of historical
+  RGB by the ratio of the two guides and shorten the exposure to old light
+  on changing receivers. Clear this state on any skipped accumulation pass.
+  Filter along the local tangent of curved surfaces using only neighbours
+  on the same object with compatible normal, radiance and depth.
+  At a 64 spp request and 1080p the stationary camera guide gets 20 spp
+  at 1/6 resolution. Start the first frame at 12 spp and later observations
+  at 1 spp. Trace moving silhouettes, revealed contours and detected
+  planar shadow edges to 64 spp, moving interiors to 40, static curved
+  detail to 16 and changing reflections to at least 6.
+  Newly exposed flat receivers get at least 16 paths after a history reset.
+  A moving camera disables same-pixel accumulation.
   At or below 1/16 of 1080p, keep the half-resolution guide and tight history
   rejection. P8 uses 48/256 spp and a 30 spp guide.
 * On a static set, camera travel places observations at most
@@ -43,9 +47,19 @@ colour never enters the raw path sums.
   the residual locally. At boundaries, match retraced edges along the
   contour. A single occluded view can trigger more paths on a bright
   receiver. For faster travel, use a wider mask and Lanczos reconstruction.
-  At 1080p and a request of 64 spp, start with 16 paths, extend contour
-  pixels to 168 and bright planar detail to 164. Repairs get 168 paths
-  at edges and glints, 136 at lighting probes. For this sparse-observation
+  At 1080p and 64 requested spp, slow-camera observations use a
+  2-path prefix, extend regular receivers to 17 and bright surfaces
+  to 42, with 168 paths at contours and 128 at bright probe sites.
+  A miss or a black absorber can keep the short prefix outside a contour.
+  The observation and correction share film coordinates and sample
+  sequences. For external denoisers, save raw normalized radiance on
+  every fifth row. At compatible probe sites, subtract the estimated
+  common noise in linear light before fitting a local illumination plane.
+  Resident filters have no raw sample rows and skip this subtraction.
+  Intermediate repairs use 168 paths at occlusions and glints, 128 for
+  lighting probes and 80 on selected curved edges. Reconstruct missing
+  edge positions along the local tangent. Untraced positions contribute
+  no measurements. For this sparse-observation
   route, at 64 spp or more and with transmission, renderer-core uses the
   balanced albedo and normal prefilter ahead of the quality OIDN colour
   network. Explicit filter, device and guide options retain priority.

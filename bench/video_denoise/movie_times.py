@@ -120,6 +120,8 @@ def comparison_sheet(out, data):
         label(draw, 48, top+80, f"{row['frames']} 帧    /    F{row['calibration_frame']:03}", 22, DIM)
         label(draw, 48, top+167, f"{row['full_ratio']:.2f}×", 57, NEW)
         label(draw, 48, top+238, 'Cycles 耗时 ÷ 本轮耗时', 21, DIM)
+        if row['overlap'] != '[]':
+            label(draw, 48, top+284, '本段有并发，仅供参考', 21, OLD)
         sources = [(out / f'{scene}-after.png', 'NeoBlender', 'nb', NEW),
                    ((out / row['records']).parent / f'{scene}-mid.png',
                     f"Cycles {row['cycles_spp']} spp", 'cycles', OLD)]
