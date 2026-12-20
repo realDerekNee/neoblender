@@ -91,9 +91,19 @@ def execute(
         expected = "none"
     elif flags.get("NB_DENOISER") == "metal-nn":
         expected = "metal-nn"
+    elif flags.get("NB_CORE_AUX") == "albedo":
+        expected = "oidn-packed-albedo-metal"
     elif "NB_CORE_NET" in flags:
         assert flags["NB_CORE_AUX"] == "packed"
         expected = "oidn-packed-" + flags["NB_CORE_NET"] + "-metal"
+    if (
+        flags.get("NB_CORE_LOW_AUX") == "1"
+        and flags.get("NB_CORE_AUX") == "albedo"
+        and "nb: oidn region" not in data
+    ):
+        expected = (
+            "oidn-quality-metal"  # no eligible band, record the actual full-frame plan
+        )
     assert r["denoiser"] == expected, (expected, r["denoiser"])
     limits = [[int(n) for n in row] for row in re.findall(HITS, data)]
     assert len(limits) == runs, data[-650:]

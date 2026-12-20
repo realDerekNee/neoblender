@@ -57,6 +57,17 @@ BUDGET = {
 PAIR = {"old": OLD, "fast": FAST}
 
 
+CHECK16 = {
+    **RESTORE["mat"],
+    "NB_ADAPTIVE_MIN": "8",
+    "NB_CORE_OIDN_BATCH": "1",
+    "NB_CORE_ROI": "16",
+}
+TILED = {
+    "one16": {**CHECK16, "NB_CORE_AUX": "albedo"},
+    "dual16": {**CHECK16, "NB_CORE_AUX": "packed"},
+    "tiled": RESTORE["mat"],
+}
 FRESH = (1013, 2027, 4051)
 REPEAT = {key: RESTORE[key] for key in ("old", "mat")}
 REPEAT.update({key: BUDGET[key] for key in ("dual", "full")})
@@ -86,6 +97,7 @@ def settings(n):
         77: (77, RESTORE),
         78: (78, BUDGET),
         79: (78, REPEAT),
+        83: (83, TILED),
     }[n]
 
 
@@ -116,7 +128,15 @@ def plan(n):
     for i, s in enumerate(seed_set(n)):
         for j, scene in enumerate(SAFE):
             for mode in list(modes)[:: (-1 if (i + j) % 2 else 1)]:
-                add(scene, f"{mode}_{s}", modes[mode], seed=s)
+                flags = modes[mode]
+                if n == 83:
+                    flags = {
+                        **flags,
+                        "NB_CORE_TRACE_PATHS": "262144"
+                        if scene == SAFE[0]
+                        else "131072",
+                    }
+                add(scene, f"{mode}_{s}", flags, seed=s)
     return {"sha": pm.digest(program), "jobs": jobs}
 
 
@@ -131,6 +151,8 @@ def main(root, op, n):
             dump(c / "plan.json", reference(root, n))
             (c / "cycles128.py").write_text(pm.blender_script())
         dump(d / "batch.json", plan(n))
+        if n == 83:
+            mb.quiet.MAX_JOB_SECONDS = 275
         mb.batch(d, str(root), "worker", str(n))
     elif op == "worker":
         mb.locked()
