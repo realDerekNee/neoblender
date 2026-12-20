@@ -242,6 +242,22 @@ def native(out, record, index, data):
     record.setdefault("native_tiles", []).append(index)
 
 
+def quadratic_emitter(plane, scale, location, size):
+    """Cycles TEXTURE mapping on a local XY plane, sampled at texel centers."""
+    lo, hi = (np.asarray(v, dtype=np.float64) for v in plane)
+    scale = np.asarray(scale, dtype=np.float64)
+    offset = lo - np.asarray(location, dtype=np.float64)
+    if hi[2] != lo[2] or min(hi[:2] - lo[:2]) <= 0 or not np.all(np.isfinite([lo, hi, scale, offset])):
+        return None
+    if np.any(scale == 0):
+        return None
+    u = (np.arange(size) + 0.5) / size
+    x = (offset[0] + u * (hi[0] - lo[0])) / scale[0]
+    y = (offset[1] + u[::-1] * (hi[1] - lo[1])) / scale[1]
+    r = np.sqrt(x[None, :] ** 2 + y[:, None] ** 2 + (offset[2] / scale[2]) ** 2)
+    return np.repeat(srgb(np.maximum(0.999999 - r, 0) ** 2)[:, :, None], 3, axis=2)
+
+
 def constant_color(prior, values):
     """Intersect the evidence from every mesh using this color attribute."""
     if prior is None or values is None or not len(values):
@@ -457,9 +473,24 @@ def stage_cutout(out, rec, tiles, limit):
     return True
 
 
+def color_gain(socket):
+    """Fold only a uniform value scale. Apply it after texture filtering in linear RGB."""
+    node = linked(socket, "HUE_SAT", "Color")
+    if not node:
+        return None
+    for key, expected in [("Hue", 0.5), ("Saturation", 1.0), ("Fac", 1.0)]:
+        s = node.inputs[key]
+        if s.is_linked or s.default_value != expected:
+            return None
+    value = node.inputs["Value"]
+    if value.is_linked or not 0 <= value.default_value <= 10:
+        return None
+    return value.default_value, node.inputs["Color"]
+
+
 def stage_pair(out, rec, tiles, limit):
     """Source texels for a common object BOX / repeated UV Principled layer."""
-    if not rec.get("dielectric_pair") or rec.get("shadow_source"):
+    if not (rec.get("dielectric_pair") or rec.get("principled_pair")) or rec.get("shadow_source"):
         return
     if "object_box" in rec:
         projection = "BOX"
@@ -471,6 +502,7 @@ def stage_pair(out, rec, tiles, limit):
     for slot, space in (
         ("base_tile", "sRGB"),
         ("roughness_tile", "Non-Color"),
+        ("metallic_tile", "Non-Color"),
         ("normal_tile", "Non-Color"),
     ):
         if slot not in rec:
@@ -478,8 +510,11 @@ def stage_pair(out, rec, tiles, limit):
         i = rec[slot]
         mat, node, index, field = tiles[i]
         socket = mat.node_tree.nodes[node].inputs[index]
-        if field not in ("Color", "Roughness", "Normal"):
+        if field not in ("Color", "Roughness", "Metallic", "Normal"):
             continue
+        gain = 1.0
+        if field == "Color" and (scaled := color_gain(socket)):
+            gain, socket = scaled
         flip = field == "Normal" and inverted_y(socket)
         curve = field == "Color" and linked(socket, "CURVE_RGB", "Color")
         if curve:
@@ -534,17 +569,20 @@ def stage_pair(out, rec, tiles, limit):
             elif im.is_float:
                 raw = srgb(raw.astype("f") / 255)
             rec["encoded_base"] = not im.is_float
+            if gain != 1.0:
+                rec["base_color"] = [v * gain for v in rec["base_color"]]
         elif field == "Normal":
             if flip:
                 raw[:, :, 1] = 255 - raw[:, :, 1]
             rec["data_normal"] = True
         else:
-            # The renderer reads roughness from G.
+            # The renderer reads roughness from G and metalness from B.
+            channel = 1 if field == "Roughness" else 2
             if not np.all(raw == raw[:, :, :1]):
-                raw[:, :, 1] = np.rint(
+                raw[:, :, channel] = np.rint(
                     raw @ np.array([0.2126, 0.7152, 0.0722], "f")
                 ).astype(np.uint8)
-            rec["data_roughness"] = True
+            rec["data_" + field.lower()] = True
         native(out, rec, i, raw)
         tiles[i] = (mat, node, index, "Native")
 

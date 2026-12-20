@@ -18,6 +18,22 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
+def fast_gi(scene):
+    """Only REPLACE shortens paths. ADD is not a replacement bounce limit."""
+    cycles = scene.cycles
+    enabled = scene.render.use_simplify and cycles.use_fast_gi
+    method = cycles.fast_gi_method if enabled else "OFF"
+    world = getattr(scene.world, "light_settings", None)
+    # The evaluated world shader, including camera-only overrides, remains
+    # the background. world.color alone is not its emitted radiance.
+    return dict(
+        fast_gi_method=method,
+        ao_bounces=cycles.ao_bounces_render if method == "REPLACE" else 0,
+        ao_distance=getattr(world, "distance", 0.0),
+        ao_factor=getattr(world, "ao_factor", 1.0),
+    )
+
+
 def duplicate_interface(seen, key, material, block):
     """Avoid ping-pong at an exactly repeated, identically oriented glass boundary.
 

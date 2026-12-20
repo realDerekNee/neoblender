@@ -4,12 +4,33 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
-from snapshot import Snapshot, duplicate_interface
+from snapshot import Snapshot, duplicate_interface, fast_gi
 
 
 class TestSnapshot(unittest.TestCase):
+    def test_fast_gi_uses_render_bounces_and_world_settings(self):
+        cycles = SimpleNamespace(
+            use_fast_gi=True, fast_gi_method="REPLACE", ao_bounces_render=2, ao_bounces=0
+        )
+        world = SimpleNamespace(light_settings=SimpleNamespace(distance=10, ao_factor=0.6))
+        scene = SimpleNamespace(cycles=cycles, world=world, render=SimpleNamespace(use_simplify=True))
+        self.assertEqual(
+            fast_gi(scene), dict(fast_gi_method="REPLACE", ao_bounces=2, ao_distance=10, ao_factor=0.6)
+        )
+        cycles.fast_gi_method = "ADD"
+        self.assertEqual(fast_gi(scene)["ao_bounces"], 0)
+        cycles.fast_gi_method = "REPLACE"
+        scene.render.use_simplify = False
+        self.assertEqual(fast_gi(scene)["fast_gi_method"], "OFF")
+        scene.render.use_simplify = True
+        cycles.use_fast_gi = False
+        scene.world = None
+        self.assertEqual(fast_gi(scene)["ao_bounces"], 0)
+        self.assertEqual(fast_gi(scene)["ao_factor"], 1)
+
     def test_only_exact_duplicate_interfaces(self):
         block = np.arange(24, dtype="<f4").reshape(1, 3, 8)
         seen = set()

@@ -210,6 +210,10 @@ pub(crate) struct LoadedMap {
     pub(crate) image: Arc<Image>,
 }
 impl LoadedMap {
+    pub(crate) fn at_hit(&self, t: &PackedTri, u: f32, v: f32) -> [f32; 4] {
+        self.sample(uv(t, u, v, self.spec.uv_set))
+    }
+
     /// First moment of a tangent-space normal chart before normalization.
     /// For unresolved, isotropic bump only. Length encodes cancellation.
     pub(crate) fn normal_moment(&self) -> [f32; 3] {
@@ -331,7 +335,7 @@ fn norm(a: [f32; 3]) -> [f32; 3] {
     }
 }
 fn sample(map: &Option<LoadedMap>, t: &PackedTri, u: f32, v: f32) -> [f32; 4] {
-    map.as_ref().map_or([1.; 4], |m| m.sample(uv(t, u, v, m.spec.uv_set)))
+    map.as_ref().map_or([1.; 4], |m| m.at_hit(t, u, v))
 }
 fn tri_uvs(t: &PackedTri, set: u32) -> [[f32; 2]; 3] {
     if set == 1 {

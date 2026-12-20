@@ -190,8 +190,8 @@ def layer_fresnel(n):
                 return [blend, gain]
 
 
-def dielectric_pair(root):
-    """Static mix of a textured dielectric and a plain Fresnel-driven coating."""
+def principled_pair(root):
+    """Static mix of a textured material and a Fresnel-driven Principled shader."""
     if root.type != "MIX_SHADER" or root.inputs[0].is_linked:
         return
     a, b = (source(i) for i in list(root.inputs)[1:3])
@@ -199,15 +199,19 @@ def dielectric_pair(root):
         return
     if any(
         n.distribution != "MULTI_GGX"
-        or any(value(n, k, None) != 0 for k in ("Metallic", "Transmission Weight", "Subsurface Weight"))
+        or any(value(n, k, None) != 0 for k in ("Transmission Weight", "Subsurface Weight"))
         or value(n, "Alpha", None) != 1
         or n.inputs["Emission Color"].is_linked
         or any(color(n.inputs["Emission Color"]))
         for n in (a, b)
     ):
         return
+    metal = value(b, "Metallic", None)
     if (
-        value(a, "Sheen Weight", None) != 0
+        metal is None
+        or not 0 <= metal <= 1
+        or (not metal and value(a, "Metallic", None) != 0)
+        or value(a, "Sheen Weight", None) != 0
         or (value(b, "Sheen Weight", 0) and value(b, "Coat Weight", 0))
         or value(a, "Coat Weight", None) != 0
         or value(a, "Specular IOR Level", None) != 0.5
@@ -230,6 +234,7 @@ def dielectric_pair(root):
             *color(b.inputs["Sheen Tint"]),
             value(b, "Sheen Weight", 0),
             value(b, "Sheen Roughness", 0.5),
+            metal,
         ]
 
 
@@ -465,6 +470,7 @@ class Materials:
         self.instance_tiles = {}
         self.audit = {}
         self.planes = {}
+        self.emitter_planes = {}
         self.generated_planes = {}
         self.hair_grid = set()
 
@@ -591,9 +597,12 @@ class Materials:
                     rec["incoming_translucent"] = translucent
         # An empty Mix Shader input is a zero closure, not white paint
         # and not transmission. Keep the socket order even with a texture.
-        pair = dielectric_pair(n)
+        pair = principled_pair(n)
         if pair:
-            rec["dielectric_pair"] = pair
+            if pair[-1]:
+                rec["principled_pair"] = pair
+            else:
+                rec["dielectric_pair"] = pair[:-1]
             n = source(n.inputs[1])
             if mapping := object_box(nodes):
                 rec["object_box"] = mapping
@@ -911,6 +920,23 @@ class Materials:
                     strength = np.maximum(1.0 - np.linalg.norm(local / scale, axis=-1), 0.0) ** 2
                     rec.update(emission_strength=float(strength.mean() * factor.inputs[1].default_value))
                     issues.append("quadratic emission area mean")
+                    coords = source(mapping.inputs[0])
+                    if (
+                        coords and coords.type == "TEX_COORD" and not coords.object
+                        and mapping.inputs[0].links[0].from_socket.name == "Object"
+                        and not any(s.is_linked for s in list(mapping.inputs)[1:])
+                        and not any(mapping.inputs["Rotation"].default_value)
+                        and not any(q.mute for q in (coords, mapping, gradient, factor))
+                        and not factor.use_clamp and factor.inputs[1].default_value > 0
+                        and not gradient.texture_mapping.use_min and not gradient.texture_mapping.use_max
+                        and not any(gradient.texture_mapping.translation)
+                        and not any(gradient.texture_mapping.rotation)
+                        and all(x == 1 for x in gradient.texture_mapping.scale)
+                    ):
+                        self.emitter_planes[key] = (
+                            mat.original, self.planes[key], scale, tuple(mapping.inputs["Location"].default_value),
+                            float(factor.inputs[1].default_value),
+                        )
                 else:
                     issues.append("spatial emission")
             return key
@@ -922,11 +948,18 @@ class Materials:
                 random_roughness=value(n, "Random Roughness", 0),
                 offset=value(n, "Offset", 0),
             )
-            issues.append("Chiang fibers, root UV charts, strand hash")
+            issues.append("Chiang fibers, strand hash")
             if value(n, "Offset", 0) != 0 or n.model != "CHIANG" or n.parametrization != "COLOR":
                 issues.append("converted to zero-offset Chiang direct color")
             if key in self.hair_grid:
-                issues.append("root UV with quantized intercept")
+                from strand_colors import strand_colors
+
+                palette = strand_colors(n.inputs["Color"]) if n.parametrization == "COLOR" else None
+                if palette:
+                    rec["strand_colors"] = palette
+                    issues.append("interpolated RGB ramps at strand roots and arc length")
+                else:
+                    issues.append("root UV with quantized intercept")
         elif n.type not in ("GROUP", "BSDF_DIFFUSE"):
             issues.append("unsupported closure " + n.type)
         s = n.inputs.get("Base Color") or n.inputs.get("Color")
@@ -935,6 +968,7 @@ class Materials:
             if (
                 s.is_linked
                 and "facing_table" not in rec
+                and "strand_colors" not in rec
                 and "base_tile" not in rec
                 and source(s).type not in ("RGB", "BLACKBODY")
             ):
@@ -1005,7 +1039,9 @@ class Materials:
             ):
                 continue
             if key in self.hair_grid and (
-                a.type == "HAIR_INFO" or a.type == "ATTRIBUTE" and a.attribute_name == "surface_uv_coordinate"
+                a.type == "HAIR_INFO"
+                or a.type == "ATTRIBUTE" and a.attribute_name == "surface_uv_coordinate"
+                or a.type == "TEX_NOISE" and "strand_colors" in rec
             ):
                 continue
             if a.type in (
@@ -1027,6 +1063,22 @@ class Materials:
                 )
         self.audit[key]["approximations"] = sorted(set(issues))
         return key
+
+    def stage_emitters(self, limit):
+        from surface_maps import native, quadratic_emitter
+
+        # A shared material needs the same local domain on every instance.
+        # The light sampler and BSDF hits both read the emission texture.
+        for key, (mat, plane, scale, origin, peak) in self.emitter_planes.items():
+            pixels = quadratic_emitter(plane, scale, origin, min(512, limit or 512))
+            if pixels is None:
+                continue
+            rec = self.table[key]
+            idx = len(self.tiles)
+            native(out, rec, idx, pixels)
+            self.tiles.append((mat, "", 0, "Native"))
+            rec.update(emission_tile=idx, emission_strength=peak)
+            self.audit[key]["approximations"].remove("quadratic emission area mean")
 
     def bake(self, source_scene, size=384):
         from height_fields import plan, stage, stage_product
@@ -1064,8 +1116,8 @@ class Materials:
             ):
                 mat = self.tiles[rec["normal_tile"]][0]
                 fields = plan(mat, rec.get("uv_repeat") or rec.get("normal_repeat"))
-                if fields:
-                    rec["height_field"] = stage(out, rec["normal_tile"], fields, limit)
+                if fields and (params := stage(out, rec["normal_tile"], fields, limit)) is not None:
+                    rec["height_field"] = params
                     issues = self.audit[key]["approximations"]
                     issues[:] = [
                         s
@@ -1127,6 +1179,7 @@ class Materials:
                 rec.update(encoded_base=True, multiplier_tile=mask, multiplier_strength=factor)
                 self.tiles[base] = (mat, node, index, "Native")
                 self.tiles.append(self.tiles[base])
+        self.stage_emitters(limit)
         for rec in self.table.values():
             if parent := rec.pop("shadow_source", None):
                 for field in ("encoded_base", "data_roughness", "data_normal", "base_repeat", "two_scales"):
@@ -1213,6 +1266,7 @@ class Materials:
                 if (
                     field == "Color"
                     and "dielectric_pair" not in self.table[mat.name_full]
+                    and "principled_pair" not in self.table[mat.name_full]
                     and root
                     and root.type == "MIX_SHADER"
                     and not root.inputs[0].is_linked

@@ -29,7 +29,7 @@ from materials import (
     source,
     world,
 )
-from snapshot import duplicate_interface
+from snapshot import duplicate_interface, fast_gi
 
 start = time.perf_counter()
 dependencies = sorted(set(bpy.utils.blend_paths(absolute=True, packed=False)))
@@ -53,12 +53,7 @@ result = dict(
         blur=sc.cycles.blur_glossy,
         width=sc.cycles.filter_width,
         source_filter=sc.cycles.pixel_filter_type,
-        ao_bounces=(
-            sc.cycles.ao_bounces_render
-            if sc.render.use_simplify and sc.cycles.use_fast_gi and sc.cycles.fast_gi_method == "REPLACE"
-            else 0
-        ),
-        ao_distance=getattr(getattr(sc.world, "light_settings", None), "distance", 0.0),
+        **fast_gi(sc),
     ),
     lights=lights,
     profiles=profiles,
@@ -374,6 +369,10 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
                         result["corner_overlay"] = True
         start = len(blocks)
         emit(f, mat, corners3, matrix, pane, variant, o.visible_shadow)
+        if mat and mat.name_full in materials.emitter_planes:
+            captured = materials.emitter_planes[mat.name_full][1]
+            if plane is None or not np.array_equal(captured, plane):
+                del materials.emitter_planes[mat.name_full]
         if sheet is not None and len(blocks) == start + 1 and start not in box_frames:
             key = mat.name_full
             if blocks[-1] == [key, len(selected)] and "roughness_tile" in materials.table[key]:

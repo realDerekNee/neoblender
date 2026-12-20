@@ -151,7 +151,9 @@ struct Params {
     uint4 curves; // points per strand (0 disables), material, triangle count, point count
     float4 fast_gi; // AO bounces, AO distance, emitter selection mode, filter bank
     uint packed_refine, replay_stride_minus_one, replay_offset, flight_guide;
-    uint4 transparency; // source transparent limit, present (zero is meaningful), reserved
+    uint2 transparency; // source transparent limit, present (zero is meaningful)
+    float ao_factor;
+    uint ao_pad;
 };
 
 // Frame pixel of buffer pixel `p`, and the frame size the camera spans (see Params).
@@ -302,7 +304,7 @@ inline float3 decode_byte_color(float3 b) {
     return select(pow((b+.055f)/1.055f,float3(2.4f)),b/12.92f,b<=.04045f);
 }
 inline void box_surface(thread const Ctx &c,uint tri,float3 p,bool backfacing,
-                        thread float3 &base,thread float &rough,thread float3 &n) {
+                        thread float3 &base,thread float &rough,thread float &metal,thread float3 &n) {
     uint mid=c.tris[tri].mat;
     TexMatG tm=c.texmats[mid];
     device const float4 *rows=c.objinv+uint(c.mats[mid].pscale);
@@ -312,7 +314,7 @@ inline void box_surface(thread const Ctx &c,uint tri,float3 p,bool backfacing,
     float3 facing=float3(dot(rows[3].xyz,dir),dot(rows[4].xyz,dir),dot(rows[5].xyz,dir));
     float3 weights=box_weights(facing,rows[3].w);
     float3 rgb=0.f, normal=0.f;
-    float r=0.f;
+    float r=0.f, metalness=0.f;
     for (uint face=0;face<3;face++) {
         float w=weights[face];
         if(w<=0.f)continue;
@@ -323,10 +325,12 @@ inline void box_surface(thread const Ctx &c,uint tri,float3 p,bool backfacing,
         if(c.mats[mid].flags&1048576u)b=decode_byte_color(b);
         rgb+=w*b;
         r+=w*sample_image(c,tm.ids0.y,uv).y;
+        if (tm.ids0.z!=0xffffffffu) metalness+=w*sample_image(c,tm.ids0.z,uv).z;
         normal+=w*sample_image(c,tm.ids1.y,uv).xyz;
     }
     base*=rgb;
     rough*=r;
+    if (tm.ids0.z!=0xffffffffu) metal*=metalness;
     if(tm.ids1.y!=0xffffffffu) {
         TexTriG t=c.uvs[tri];
         float3 local=normal*2.f-1.f;
@@ -1027,7 +1031,10 @@ inline uint label_ray(uint label) {
 }
 
 // tint: metal F0 (Schlick base) or glass transmission tint; unused by the other lobes.
-struct Lobe { uint kind; float alpha; float eta; float sw; float3 n; float3 tint; float3 weight; };
+// Filter Glossy broadens the sampled distribution after material setup.
+// Its artificial width must not feed the directional energy tables or
+// the exit attenuation of an overlying layer. Retain both widths.
+struct Lobe { uint kind; float alpha; float eta; float sw; float3 n; float3 tint; float3 weight; float intrinsic; };
 struct Closure {
 #if NB_CURVES
     device const MatG *curve;
@@ -1044,6 +1051,7 @@ struct Aov { float3 diff_alb; float3 spec_alb; float3 nsum; float sum_w; float n
 
 inline void push_lobe(thread Closure &c, Lobe l, float3 albedo, float guide_alpha, bool want_aov, thread Aov &aov) {
     if (c.n < MAX_LOBES && l.sw > 0.0f) {
+        l.intrinsic = guide_alpha;
         if (FC_FIXED_LOBES) c.lobes[l.kind] = l;
         // Plain opaque surfaces have at most metallic, specular and diffuse
         // lobes in that order. Statically address each instead of storing an
@@ -1323,7 +1331,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
             NB_RECIPROCAL ? layer_reflection(tab, alpha0, mu, ior)
                              : albedo * em.x * tab_e(tab, alpha0, mu).x;
         Lobe l; l.kind = K_SPEC; l.n = sn; l.alpha = max(alpha0, blur); l.eta = ior;
-        l.tint = (m.flags&524288u) ? coat_n : float3(0);
+        l.tint = (m.flags & (524288u | 128u)) ? coat_n : float3(0);
 #if NB_RECIPROCAL && NB_LAYER_MEAN
         // Brushed or mapped roughness can vary across the same material.
         float static_r = saturate(m.base.w);
@@ -1562,12 +1570,12 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
 #if NB_RECIPROCAL
 inline float2 residual_energy(device const float *tab, thread const Lobe &l, float mu) {
     if (l.kind > K_GLASS) return float2(0.f);
-    if (l.kind == K_DIFFUSE || l.kind > K_GLASS || l.alpha <= 1.e-4f || (l.kind == K_GLASS && l.eta == 1.f)) return float2(0);
+    if (l.kind == K_DIFFUSE || l.kind > K_GLASS || l.intrinsic <= 1.e-4f || (l.kind == K_GLASS && l.eta == 1.f)) return float2(0);
     if (l.kind == K_GLASS) {
         uint offset = 3 * TAB_RES * TAB_RES + TAB_RES + 3 * TAB_RES * TAB_RES * TAB_RES + 3072u; // sheen LTC precedes reflection data
-        return lookup_glass(tab, l.alpha, mu, l.eta, offset);
+        return lookup_glass(tab, l.intrinsic, mu, l.eta, offset);
     }
-    float2 ee = tab_e(tab, l.alpha, mu);
+    float2 ee = tab_e(tab, l.intrinsic, mu);
     return max(1.f - ee, float2(0));
 }
 
@@ -1584,7 +1592,7 @@ inline float exit_layer(thread const Closure &c, uint kind, float3 wo) {
         if (cover.sw <= 0.f) continue;
         if (cover.kind == K_COAT) {
             coat_w = cover.weight.x;
-            coat_alpha = cover.alpha;
+            coat_alpha = cover.intrinsic;
             exit -= coat_w * layer_reflection(c.tab, coat_alpha, abs(dot(wo, cover.n)), cover.eta);
             if (kind == K_SPEC) {
                 float entry = 1.f - cover.sw;
@@ -1592,7 +1600,7 @@ inline float exit_layer(thread const Closure &c, uint kind, float3 wo) {
             }
         } else if (cover.kind == K_SPEC && kind == K_DIFFUSE) {
             spec = true;
-            spec_alpha = cover.alpha;
+            spec_alpha = cover.intrinsic;
             spec_eta = cover.eta;
             float mu = abs(dot(wo, cover.n));
             float escaped = layer_reflection(c.tab, spec_alpha, mu, spec_eta);
@@ -1622,7 +1630,7 @@ inline float3 conductor_gain(device const float *tab, thread const Lobe &l, floa
     device const float *values = tab + TAB_RES + 5u * TAB_RES * TAB_RES + (6u + TAB_RES) * slice + 3072u; // sheen LTC precedes reflection data
     uint r0, r1, y0, y1;
     float tr, ty;
-    lerp_idx(sqrt(l.alpha), r0, r1, tr);
+    lerp_idx(sqrt(l.intrinsic), r0, r1, tr);
     lerp_idx(sqrt(max(mu, 0.f)), y0, y1, ty);
     float3 gain;
     for (int k=0; k<3; ++k) {
@@ -1649,7 +1657,7 @@ inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, fl
     r.w *= 1.f - p;
     float mu = trans ? -dot(l.n, wo) : dot(l.n, wo);
     if (l.kind == K_METAL) {
-        if (!trans && mu > 0.f && l.alpha > 1.e-4f) {
+        if (!trans && mu > 0.f && l.intrinsic > 1.e-4f) {
             r.w += p * mu * INV_PI_F;
 #if NB_CURVES && NB_MATERIALS
             if (c.curve) {
@@ -1660,7 +1668,7 @@ inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, fl
         }
     } else if (trans && l.kind == K_GLASS && l.eta != 1.f) {
         float ext = l.eta >= 1.f ? dot(l.n, wi) : -dot(l.n, wo);
-        r.xyz *= glass_energy_multiplier(c.tab, l.alpha, max(ext, 0.f), max(l.eta, 1.f / l.eta), l.tint);
+        r.xyz *= glass_energy_multiplier(c.tab, l.intrinsic, max(ext, 0.f), max(l.eta, 1.f / l.eta), l.tint);
     } else if (!trans && mu > 0.f && loss.x > 0.f) {
         r.w += p * mu * INV_PI_F;
         float out = residual_energy(c.tab, l, mu).x;
@@ -2157,7 +2165,7 @@ inline bool env_sample(thread const Ctx &c, float u1, float u2, thread float3 &d
 // Lights
 // ------------------------------------------------------------------------------------------------
 
-inline float rect_sample(float3 p, float3 cc, float3 axu, float lu, float3 axv, float lv, bool has_rand, float r1, float r2, thread float3 &out) {
+inline float rect_sample(float3 p, float3 cc, float3 axu, float lu, float3 axv, float lv, bool has_rand, float r1, float r2, thread float3 &out, bool solid_only=false) {
     float3 corner = cc - axu * (lu * 0.5f) - axv * (lv * 0.5f);
     float3 x = axu, y = axv;
     float3 z = cross(x, y);
@@ -2185,6 +2193,10 @@ inline float rect_sample(float3 p, float3 cc, float3 axu, float lu, float3 axv, 
     // hit the caller passes the intersection in out, so both paths use
     // the same area-to-solid-angle Jacobian at that point.
     if (!(s > 1e-3f)) {
+        // A portal query has no incoming hit point in out. Return the
+        // same fallback signal in both directions. window_sample draws
+        // by area and window_pdf uses the actual intersection distance.
+        if (solid_only) return 0.f;
         if (has_rand) out = cc + x * (lu * (r1 - 0.5f)) + y * (lv * (r2 - 0.5f));
         float3 to = out - p;
         float d2 = dot(to, to);
@@ -2292,7 +2304,7 @@ inline float portal_weight(LightG l,float3 p,bool equal) {
 // For sky panoramas use a spherical rectangle. Keep area sampling for
 // near-degenerate solid angles, including in the reverse MIS density.
 inline float window_solid(LightG l,float3 p,bool draw,float2 u,thread float3 &q) {
-    float pdf=rect_sample(p,l.a.xyz,l.b.xyz,l.a.w,l.c.xyz,l.b.w,draw,u.x,u.y,q);
+    float pdf=rect_sample(p,l.a.xyz,l.b.xyz,l.a.w,l.c.xyz,l.b.w,draw,u.x,u.y,q,true);
     return pdf>0.f && pdf<1000.f ? pdf : 0.f;
 }
 inline float window_pdf(thread const Ctx &c,float3 p,float3 d,bool source_weights=false) {
@@ -3284,6 +3296,63 @@ inline float4 facing_response(thread const Ctx &c,device const MatG &m,float mu)
     return mix(table[i],table[i+1u],s-float(i));
 }
 
+// Ribbon hits are points on the ray-facing strip. Launch secondary rays at
+// the hit and reject near hits using the *candidate's* local diameter. An
+// origin shifted to a source cylinder misses fine occlusion between strands.
+inline bool curve_hit(thread const Accels &A, thread const Ctx &c, float3 o, float3 d,
+                      float tmax, thread HitG &h, thread uint &segment) {
+    intersector<curve_data> it;
+    it.assume_geometry_type(geometry_type::curve);
+    it.force_opacity(forced_opacity::opaque);
+    uint stride = c.P->curves.x;
+    float2 kind = c.mats[c.P->curves.y].color2.zw; // ribbon, cubic
+    device const float4 *cp = reinterpret_cast<device const float4 *>(c.triv + c.P->curves.z);
+    float start = 0.f;
+    while (start < tmax) {
+        auto hit = it.intersect(ray(o + start*d, d, 0.f, tmax-start), A.transp);
+        if (hit.type != intersection_type::curve) return false;
+        uint seg = hit.primitive_id;
+        float u = hit.curve_parameter, t = hit.distance + start;
+        bool accept = kind.x == 0.f || kind.y == 0.f || (u > 0.f && u < 1.f);
+        if (kind.x > 0.f && accept) {
+            uint i = seg + seg / (stride - 1u);
+            float a = cp[i].w, b = cp[i+1u].w;
+            float r = mix(a, b, u);
+            if (kind.y > 0.f) {
+                uint local = seg % (stride - 1u);
+                float prev = cp[i - uint(local > 0u)].w;
+                float next = cp[i + 1u + uint(local + 2u < stride)].w;
+                float c1 = .5f*(b-prev), c2 = prev-2.5f*a+2.f*b-.5f*next;
+                float c3 = 1.5f*(a-b)+.5f*(next-prev);
+                r = a + u*(c1 + u*(c2 + u*c3));
+            }
+            accept = t * length(d) > 2.f*r;
+        }
+        if (accept) {
+            h = HitG{true, t, u, 0.f, 0u};
+            segment = seg;
+            return true;
+        }
+        if (!(t >= start)) return false;
+        // Advancing tmin alone can return the same rounded intersection
+        // on a Metal strip. Move forward along the ray and preserve its
+        // original upper bound and distance for the next candidate.
+        float3 origin = o + start*d;
+        start = max(t + 2.e-7f, nextafter(t, INFINITY));
+        if (all(origin == o + start*d)) {
+            // A world-space ulp can exceed the near-hit epsilon far from
+            // the origin. Advance one representable step on the major axis.
+            float3 a = abs(d);
+            uint k = a.x > a.y ? 0u : 1u;
+            if (a.z > a[k]) k = 2u;
+            if (!(a[k] > 0.f)) return false;
+            float next = nextafter(origin[k], copysign(INFINITY, d[k]));
+            start += abs(next - origin[k]) / a[k];
+        }
+    }
+    return false;
+}
+
 inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, float3 so, float3 d, float tmax, uint skip_tri, uint max_crossings,
                        device atomic_uint *limits) {
 #ifdef NB_STAGE_NO_SHADOW
@@ -3292,11 +3361,9 @@ inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, fl
     uint left = QUERY_LIMIT;
     if (finite_sky(c) && sky_distance(c,p,d,4u)<tmax) return 0.f;
     if ((FC_PATH_FEATURES & 2u) && c.P->curves.x) {
-        intersector<curve_data> it;
-        it.assume_geometry_type(geometry_type::curve);
-        it.force_opacity(forced_opacity::opaque);
-        it.accept_any_intersection(true);
-        if(it.intersect(ray(so,d,0.f,tmax),A.transp).type==intersection_type::curve) return 0.f;
+        HitG curve;
+        uint seg;
+        if (curve_hit(A, c, so, d, tmax, curve, seg)) return 0.f;
     }
     if (c.P->n_opaque > 0u) {
         ray r(so, d, 0.0f, tmax);
@@ -4543,7 +4610,7 @@ inline float walk_uniform(thread uint &rng) {
 }
 
 inline bool random_walk(thread const Accels &a, thread const Ctx &c, uint material,
-                        float3 radius, float3 albedo, float3 n, float4 u, float3 dir,
+                        float3 radius, float3 albedo, float3 n, float4 u, thread float3 &dir,
                         thread float3 &p, thread HitG &hit, thread float3 &weight,
                         uint rng, Sampler sequence, device atomic_uint *limits) {
     float3 color = saturate(albedo);
@@ -4669,11 +4736,26 @@ inline bool random_walk(thread const Accels &a, thread const Ctx &c, uint materi
     return false;
 }
 
-// The BSDF already accounts for travel across the fiber. Continue on
+// For round primitives, the BSDF accounts for travel across the fiber. Continue on
 // the outgoing side of its circular cross section, also for shadow rays.
 inline float3 fiber_origin(float3 center,float3 axis,float radius,float3 dir) {
     float3 radial=safe_normalize(dir-axis*dot(axis,dir));
     return center+radial*(radius*1.002f+1.e-7f);
+}
+
+inline float3 soft_light(float3 a, float3 b) {
+    return a * (a + 2.f * b * (1.f - a));
+}
+
+inline float3 strand_color(device const float4 *rows, uint strand, float h) {
+    float4 lo = rows[0], hi = rows[1];
+    float x = saturate(h) * 256.f;
+    uint i = min(255u, uint(x));
+    float3 tint = mix(rows[2u+i].xyz, rows[3u+i].xyz, x - float(i));
+    device const float4 *root = rows + 259u + 2u*strand;
+    float3 mask = soft_light(mix(tint, root[0].xyz, lo.w), root[1].xyz);
+    float3 base = mix(lo.xyz, hi.xyz, saturate(h));
+    return mix(base, soft_light(base, mask), hi.w);
 }
 
 inline float layer_ior(float ior,float mu,float blend,float gain) {
@@ -4855,16 +4937,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         bool fiber=false;
         uint seg=0;
         if ((FC_PATH_FEATURES & 2u) && P.curves.x) {
-            intersector<curve_data> it;
-            it.assume_geometry_type(geometry_type::curve);
-            it.force_opacity(forced_opacity::opaque);
-            auto cr=it.intersect(ray(o,d,0.f,h.hit?h.t:INFINITY),accel.transp);
-            if(cr.type==intersection_type::curve) {
-                // All subsequent triangle-only accesses are masked or use
-                // the first valid triangle as a temporary register value.
-                h=HitG{true,cr.distance,cr.curve_parameter,0.f,0u};
-                fiber=true; seg=cr.primitive_id;
-            }
+            // The hair branch uses a valid dummy triangle slot for masked reads.
+            fiber = curve_hit(accel, c, o, d, h.hit ? h.t : INFINITY, h, seg);
         }
 #ifdef NB_STAGE_HIT
         if (P.limits.w) {
@@ -4873,17 +4947,26 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         }
 #endif
         st.skip_tri = 0xffffffffu;
-        // Fast GI keeps translucent continuation, lamps and background.
-        // Transmission and the first glossy reflection do not use a bounce.
-        if (P.fast_gi.x>0.f && st.n_diff+st.n_gloss-uint(st.n_gloss>0u)>=uint(P.fast_gi.x)) {
+        // Cycles path_state_ao_bounce excludes transmission and the first
+        // glossy reflection. The terminal segment may still see emission,
+        // alpha transparency or the world. Its tmax applies to lamps too.
+        uint ao_depth = st.bounce - st.n_trans - uint(st.n_gloss > 0u);
+        bool ao_ray = P.fast_gi.x > 0.f && ao_depth >= uint(P.fast_gi.x);
+        // Cycles advances tmin at a transparent hit without changing the
+        // ray origin. Here a skipped pane moves o, so it must consume the
+        // distance already traveled since the last scattering event.
+        float ray_end = ao_ray && P.fast_gi.y > 0.f
+                      ? max(0.f, P.fast_gi.y - st.mis_distance) : INFINITY;
+        if (ao_ray) {
             st.terminate_next=true;
-            if(h.hit && P.fast_gi.y>0.f && h.t>P.fast_gi.y) h.hit=false;
+            if(h.hit && h.t>ray_end) h.hit=false;
         }
-        float t_geo = h.hit ? h.t : INFINITY;
+        float t_geo = h.hit ? h.t : ray_end;
         bool cards=finite_sky(c);
+        bool card_hit=false;
         if(cards) {
             float t=sky_distance(c,o,d,st.camera_ray ? 2u : 1u);
-            if (t<t_geo) { t_geo=t; h.hit=false; }
+            if (t<t_geo) { t_geo=t; h.hit=false; card_hit=true; }
         }
 
         float3 sigma_t = FC_HAS_VOLUME ? (P.fog_color_density.xyz * P.fog_color_density.w) : float3(0.0f);
@@ -4975,7 +5058,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 
         if (!h.hit) {
             float3 le = st.camera_ray && P.camera_bg.w > 0.0f ? P.camera_bg.xyz : env_eval(c, d);
-            if (cards && !isfinite(t_geo)) le=float3(0);
+            if (cards && !card_hit) le=float3(0);
+            if (ao_ray && !card_hit) le *= P.ao_factor;
             if (st.camera_ray && (P.env_solid&3u)==3u) le=env_texture(c,d);
             if (FC_HAS_TEXTURE && st.camera_ray && c.texscene->bg.x!=0xffffffffu) {
                 float k=max(dot(d,P.fwd.xyz),1e-6f);
@@ -4985,7 +5069,10 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             if (st.mis_pdf < 0.f && P.env_entry >= 0) w = 0.f;
             if (!st.camera_ray && st.mis_pdf > 0.0f && P.env_entry >= 0) {
                 float3 last=o-d*st.mis_distance;
-                bool source=P.fast_gi.z==10.f || (P.fast_gi.z==11.f && !st.diffuse_ray);
+                // An AO-limited escape can see sky behind an opaque wall
+                // that still blocks a full-length direct-light shadow ray.
+                // Use the source partition for both techniques on this edge.
+                bool source=P.fast_gi.z==10.f || (P.fast_gi.z==11.f && (!st.diffuse_ray || ao_ray));
                 float density=source ? portal_mis_density(c,last,d)
                     : window_pdf(c,last,d)*light_sel_pdf(c,last,uint(P.env_entry),st.mis_n);
                 w = still_mis(P,st.mis_pdf,density,false);
@@ -5119,14 +5206,16 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             }
         }
         float metal=m.p1.x;float3 emission=m.emis.xyz;bool unlit=false;
-        if (fiber && FC_HAS_TEXTURE) {
+        if (fiber && (m.flags & (1u << 27))) {
+            base *= strand_color(c.objinv + uint(m.pa), seg / (P.curves.x - 1u), intercept);
+        } else if (fiber && FC_HAS_TEXTURE) {
             uint id=c.texmats[P.curves.y].ids0.x;
             float length_index=clamp(intercept*8.f-.5f,0.f,7.f);
             uint a=uint(length_index), b=min(a+1u,7u);
             float2 uv1=(root+float2(a%4u,a/4u))/float2(4,2);
             float2 uv2=(root+float2(b%4u,b/4u))/float2(4,2);
             base*=mix(sample_image(c,id,uv1).xyz,sample_image(c,id,uv2).xyz,fract(length_index));
-        } else if(FC_HAS_TEXTURE && (m.flags&2097152u))box_surface(c,h.tri,p,backfacing,base,rough,n);
+        } else if(FC_HAS_TEXTURE && (m.flags&2097152u))box_surface(c,h.tri,p,backfacing,base,rough,metal,n);
         else if(FC_HAS_TEXTURE)sample_surface(c,h.tri,h.u,h.v,base,rough,metal,emission,n,unlit);
         if (FC_HAS_TEXTURE && (m.flags&1024u)) {
             TexTriG corners=c.uvs[h.tri];
@@ -5195,6 +5284,12 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             sheen_n = n*m.pscale + (t*cos(angle)+b*sin(angle))*sqrt(max(0.f,1.f-m.pscale*m.pscale));
         }
         float pair_mix = (m.flags & 65536u) ? m.color2.w : 0.f;
+        // A metallic Mix Shader can have seven lobes. Sample one *whole*
+        // closure before NEE and continuation so the same conditional PDF
+        // is used on both paths. Selection probability cancels mix weight.
+        // In particular the second coat must never cover the first metal.
+        if (pair_mix>0.f && c.objinv[uint(m.pa)].w>0.f)
+            pair_mix = next1(s)<pair_mix ? 1.f : 0.f;
         float reflection = bypass ? 1.f : (pane ? angle.w : 0.f);
         Closure cl = build_closure(m, c.tab, base, rough, coat_roughness, surface_ior, n, ng, wi, backfacing, blur, st.aov_open, aov, metal, emission, unlit, sheen_n, backfacing ? -coat_n : coat_n,1.f-pair_mix-reflection);
         if (reflection>0.f) {
@@ -5210,7 +5305,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             float4 params=c.objinv[uint(m.pa)];
             float ior2=layer_ior(m.p1.y,dot(wi,smooth_n),params.x,params.y);
             float3 sn2=backfacing ? -smooth_n : smooth_n;
-            Closure second=build_closure(m,c.tab,m.color2.xyz,m.p2.z,m.p2.x,ior2,sn2,ng,wi,backfacing,blur,st.aov_open,aov,0.f,float3(0),false,sn2,sn2,pair_mix,true,c.objinv[uint(m.pa)+1u],params.z);
+            Closure second=build_closure(m,c.tab,m.color2.xyz,m.p2.z,m.p2.x,ior2,sn2,ng,wi,backfacing,blur,st.aov_open,aov,params.w,float3(0),false,sn2,sn2,pair_mix,true,c.objinv[uint(m.pa)+1u],params.z);
             for(uint j=0;j<second.n && cl.n<MAX_LOBES;++j) {
                 cl.lobes[cl.n++]=second.lobes[j];
                 cl.sw_sum+=second.lobes[j].sw;
@@ -5297,17 +5392,26 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 }
                 if (!random_walk(accel,c,tri.mat,m.color2.xyz,base,ng,u,entry,p,h,gain,seed,s,limits)) return false;
                 tri = c.tris[h.tri];
-                n = ng = gn = wi = tri.gn.xyz;
+                // As in Cycles the exiting segment is reversed before
+                // shading. Its original direction is now the incoming Wi.
+                n = ng = gn = tri.gn.xyz;
+                wi = entry;
                 if (refract_entry) {
                     float3 smooth = (1.f-h.u-h.v)*float3(tri.n0.xyz)+h.u*float3(tri.n1.xyz)+h.v*float3(tri.n2.xyz);
                     if (dot(smooth,ng)>1.e-6f) n=normalize(smooth);
                     if ((FC_PATH_FEATURES & 4u) && (m.flags&128u)) {
+                        // The diffuse exit closure has its own bump shadow.
+                        // Test the outgoing light against the exit smooth
+                        // normal, independent of the incident triangle.
+                        diff.eta=0.f;
+                        diff.tint=n;
                         uint slot=uint(m.pa);
                         float4 params=c.objinv[3u*slot+3u];
                         float4 field=cell_f1(xform_point(c,slot,p)*params.x);
                         float3 grad=xform_grad(c,slot,field.yzw*params.x);
                         grad-=n*dot(n,grad);
                         n=safe_normalize(mix(n,safe_normalize(n-params.z*grad),saturate(params.y)));
+                        n=ensure_valid_specular_reflection(ng,wi,n);
                     }
                 }
                 paired = false;
@@ -5381,12 +5485,15 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             if (valid && (dedicated || !split_sun || ls.emitter+1u != sun) && lamp_visible_at(c,ls.emitter,st.bounce)) {
                 if (ls.pdf > 0.0f && !is_zero(ls.le)) {
                     bool background=P.fast_gi.z>=10.f && int(ls.emitter)==P.env_entry;
+                    // A diffuse sample spends exactly one AO bounce. Predict
+                    // its terminal state before choosing a continuation lobe.
+                    bool diffuse_ao=P.fast_gi.x>0.f && ao_depth+1u>=uint(P.fast_gi.x);
                     float diffuse=0.f;
                     float4 fe = eval_closure(cl, wi, ls.dir,0xffffffffu,
-                                             background && P.fast_gi.z==11.f ? &diffuse : nullptr, ls.hidden);
+                                             background && P.fast_gi.z==11.f && !diffuse_ao ? &diffuse : nullptr, ls.hidden);
                     if (!is_zero(fe.xyz)) {
                         float3 so = offset_ray(p, dot(ng, ls.dir) >= 0.0f ? ng : -ng);
-                        if (fiber) so=fiber_origin(center,tangent,radius,ls.dir);
+                        if (fiber) so = m.color2.z > 0.f ? p : fiber_origin(center,tangent,radius,ls.dir);
                         float tmax = isfinite(ls.dist) ? ls.dist * (1.0f - 1e-4f) : INFINITY;
                         float3 tr_med = has_vol ? fog_tr(c,sigma_t,p,ls.dir,ls.dist) : float3(1.0f);
                         if (maxc(tr_med) > 1e-6f) {
@@ -5395,10 +5502,9 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                                 float w=1.f;
                                 if (ls.mis && !direct_only) {
                                     w=still_mis(P,ls.pdf,fe.w,true);
-                                    // Diffuse and shadow rays see the same external panes.
-                                    // Reweight this part with the actual proposal. The
-                                    // complement must keep the source partition on both
-                                    // paths. Average weights, never the PDFs inside them.
+                                    // Only nonterminal diffuse rays share the full
+                                    // shadow visibility. The proposal in the estimator
+                                    // denominator remains the actual draw density.
                                     if (background && diffuse<1.f)
                                         w=mix(still_mis(P,portal_mis_density(c,p,ls.dir),fe.w,true),w,diffuse);
                                 }
@@ -5436,7 +5542,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 float q = (split_sun ? 1.f : light_sel_pdf(c,p,sun-1u,n)) * l.d.x;
                 float w = label == L_STRAIGHT ? 1.f : still_mis(P,pdf,q,false);
                 float3 so = offset_ray(p,dot(ng,wo)>=0.f ? ng : -ng);
-                if (fiber) so=fiber_origin(center,tangent,radius,wo);
+                if (fiber) so = m.color2.z > 0.f ? p : fiber_origin(center,tangent,radius,wo);
                 float vis = (l.has_spot&2u) ? 1.f : shadow_tr(accel,c,p,so,wo,INFINITY,h.tri,remaining, limits);
                 float3 value = st.tp * l.le.xyz * (l.d.x * w * vis);
                 accumulate(c,0u,st.L,value,int(st.bounce));
@@ -5466,7 +5572,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         // At edges keep the existing numerical offset to avoid hitting a
         // neighboring triangle of the same surface due to rounding.
         if (fiber) {
-            st.o=fiber_origin(center,tangent,radius,wo);
+            st.o = m.color2.z > 0.f ? p : fiber_origin(center,tangent,radius,wo);
             st.skip_tri=0xffffffffu;
         } else if (FC_HAS_TRANSMISSION && ((m.p1.z > WEIGHT_CUTOFF && tri.gn.w>0.5f) || paired) && h.tri < SURFACE_TRI_MASK &&
             min(1.0f - h.u - h.v, min(h.u, h.v)) > 2e-7f) {

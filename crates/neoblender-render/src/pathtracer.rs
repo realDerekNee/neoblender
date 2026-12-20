@@ -751,6 +751,7 @@ pub(crate) struct LightSet {
     pub(crate) mirror_plane: [f32; 4],
     pub(crate) analytic: Vec<AnalyticLight>,
     pub(crate) mesh: Vec<MeshLight>,
+    emitter_maps: std::collections::HashMap<u32, crate::textures::LoadedMap>,
     pub(crate) mesh_alias: Vec<AliasEntry>,
     /// tri index -> mesh light index
     pub(crate) tri_to_mesh: Vec<u32>,
@@ -963,6 +964,36 @@ fn scene_radius_from_tris(tris: &[PackedTri]) -> f32 {
 }
 
 fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo], env: &EnvMap) -> LightSet {
+    build_light_table(scene, tris, radius, mats, env, false)
+}
+
+// For power selection only. Both MIS estimators use the actual texture at
+// the sampled barycentrics, and the same nonzero triangle probability.
+fn textured_power(map: &crate::textures::LoadedMap, tri: &PackedTri, le: [f32; 3], side: usize) -> f32 {
+    let mut sum = 0.;
+    for i in 0..side {
+        for j in 0..side {
+            let mut a = (i as f32 + 0.5) / side as f32;
+            let mut b = (j as f32 + 0.5) / side as f32;
+            if a + b > 1. {
+                a = 1. - a;
+                b = 1. - b;
+            }
+            let [r, g, b, _] = map.at_hit(tri, a, b);
+            sum += lum(mul(le, [r, g, b]));
+        }
+    }
+    (sum / (side * side) as f32).max(0.001 * lum(le))
+}
+
+fn build_light_table(
+    scene: &Scene,
+    tris: &[PackedTri],
+    radius: f32,
+    mats: &[MatInfo],
+    env: &EnvMap,
+    sample_emission_maps: bool,
+) -> LightSet {
     let mut analytic = Vec::new();
     let mut powers: Vec<f32> = Vec::new();
     let disk = PI * radius * radius;
@@ -1068,10 +1099,20 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
         .is_some_and(|r| r.emission_visible_only);
     let mut mesh = Vec::new();
     let mut tri_to_mesh = vec![u32::MAX; tris.len()];
+    let mut emitter_maps = std::collections::HashMap::new();
     for (i, tri) in tris.iter().enumerate() {
         let m = &mats[tri.mat_idx as usize];
-        if raster_emission || is_zero(m.emission) || m.maps.as_ref().is_some_and(LoadedMaps::spatial_emission) {
+        if raster_emission || is_zero(m.emission) {
             continue;
+        }
+        if let Some(maps) = m.maps.as_ref().filter(|m| m.spatial_emission()) {
+            // Cutouts need the same stochastic coverage at light samples and
+            // surface hits. Keep their existing BSDF-only estimator.
+            if !sample_emission_maps || maps.unlit || maps.has_alpha() || m.transparency != 0. {
+                continue;
+            }
+            let Some(map) = &maps.emission else { continue };
+            emitter_maps.entry(tri.mat_idx).or_insert_with(|| map.clone());
         }
         // A BSDF hit stochastically passes through the emitter. Direct light
         // sampling skips its triangle during the shadow test, so integrate the
@@ -1100,7 +1141,12 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
     let mut mb_min = [f32::INFINITY; 3];
     let mut mb_max = [f32::NEG_INFINITY; 3];
     for ml in &mesh {
-        let wt = ml.area * lum(ml.le).max(1e-8);
+        let tri = &tris[ml.tri as usize];
+        let power = emitter_maps.get(&tri.mat_idx).map_or_else(
+            || lum(ml.le),
+            |map| textured_power(map, tri, ml.le, if mesh.len() <= 128 { 16 } else { 2 }),
+        );
+        let wt = ml.area * power.max(1e-8);
         mesh_weights.push(wt);
         acc += wt;
         let t = &tris[ml.tri as usize];
@@ -1194,6 +1240,7 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
         mirror_plane,
         analytic,
         mesh,
+        emitter_maps,
         mesh_alias,
         tri_to_mesh,
         sel_cdf,
@@ -1584,10 +1631,14 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
             return None;
         }
         let pdf = psel * pm / ml.area * d2 / cos_l;
+        let le = ls.emitter_maps.get(&tri.mat_idx).map_or(ml.le, |map| {
+            let [r, g, b, _] = map.at_hit(tri, a, b);
+            mul(ml.le, [r, g, b])
+        });
         return Some(LightSample {
             dir,
             dist,
-            le: ml.le,
+            le,
             pdf,
             mis: true,
             skip_tri: ml.tri,
@@ -3565,6 +3616,69 @@ mod guide_tests {
     }
 
     #[test]
+    fn mesh_emitter_map_matches_hits_and_preserves_pdf_support() {
+        let mut scene = Scene::new();
+        scene.environment.preset = neoblender_ir::EnvPreset::Solid;
+        scene.environment.strength = 0.;
+        let env = cached_env_map(&scene.environment);
+        let tri = PackedTri {
+            v0: [0., 0., 1.],
+            e1: [1., 0., 0.],
+            e2: [0., 1., 0.],
+            n0: [0., 0., 1.],
+            n1: [0., 0., 1.],
+            n2: [0., 0., 1.],
+            geo_n: [0., 0., 1.],
+            uv0: [0., 0.],
+            uv1: [1., 0.],
+            uv2: [0., 1.],
+            extra_uv: [[0.; 2]; 3],
+            mat_idx: 0,
+            obj_idx: 0,
+        };
+        let mut maps = LoadedMaps::load(&neoblender_ir::MaterialMaps::default());
+        maps.emission = Some(crate::textures::LoadedMap {
+            spec: neoblender_ir::ImageMap {
+                path: String::new(),
+                transform: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
+                wrap_s: 1001,
+                wrap_t: 1001,
+                flip_y: false,
+                srgb: false,
+                channel: 0,
+                uv_set: 0,
+                nearest: true,
+            },
+            image: std::sync::Arc::new(crate::textures::Image {
+                width: 2,
+                height: 1,
+                rgba: vec![0, 0, 0, 255, 255, 0, 255, 255],
+            }),
+        });
+        let mut mats = [MatInfo {
+            m: Material::default(),
+            emission: [8., 4., 2.],
+            transparency: 0.,
+            maps: Some(maps),
+            bump: None,
+            has_proc: false,
+        }];
+        let lights = build_light_table(&scene, &[tri], 2., &mats, &env, true);
+        assert_eq!(lights.mesh.len(), 1);
+        assert_eq!(lights.mesh[0].pm, 1.);
+        for (u, expected) in [(0.25, [0.; 3]), (0.75, [8., 0., 2.])] {
+            let sample = sample_light(&lights, &env, &[tri], [0.; 3], [0.5, u, 0.125, 0.5]).unwrap();
+            let hit = mats[0].surface(&tri, u, 0.125, [0.; 3], 0., tri.geo_n);
+            assert_eq!(sample.le, expected);
+            assert_eq!(sample.le, hit.emission);
+            assert!((sample.pdf - 2. * sample.dist.powi(2) / sample.dir[2]).abs() < 1e-5);
+        }
+        assert!(build_lights(&scene, &[tri], 2., &mats, &env).mesh.is_empty());
+        mats[0].maps.as_mut().unwrap().alpha_test = 0.5;
+        assert!(build_light_table(&scene, &[tri], 2., &mats, &env, true).mesh.is_empty());
+    }
+
+    #[test]
     fn shadow_inherits_transparent_bounce_budget() {
         let make_tri = |z| PackedTri {
             v0: [-1., -1., z],
@@ -4604,6 +4718,7 @@ fn prepare_still(
     frame: &EvaluatedFrame,
     opts: &PathTraceOptions,
     want_cpu_bvh: bool,
+    sample_emission_maps: bool,
     lap: impl Fn(&str, Instant),
 ) -> (Ctx<'static>, crate::haze::CameraRays, f32, f32) {
     let (w, h) = (opts.width.max(1), opts.height.max(1));
@@ -4651,7 +4766,7 @@ fn prepare_still(
     lap("mats+env", tp);
     let tp = Instant::now();
     let active_tris = cpu_bvh.get().map_or(&tris[..], |b| &b.tris[..]);
-    let lights = build_lights(scene, active_tris, scene_radius, &mats, &env);
+    let lights = build_light_table(scene, active_tris, scene_radius, &mats, &env, sample_emission_maps);
     let _ = tables();
     lap("lights+tables", tp);
 
@@ -4783,6 +4898,7 @@ fn try_trace(
         frame,
         opts,
         device == RenderDevice::Cpu || !gpu_backend_available(),
+        device == RenderDevice::Cpu,
         lap,
     );
     let crate::haze::CameraRays {
@@ -6531,7 +6647,7 @@ pub(crate) fn capture_hdr(
     if opts.device.resolve() == RenderDevice::Cpu || scene.materials.values().any(|m| m.thickness.is_some()) {
         return Err("LightMix requires a Metal-compatible scene and device".into());
     }
-    let (ctx, cam, aperture, focus) = prepare_still(scene, frame, opts, false, |_, _| {});
+    let (ctx, cam, aperture, focus) = prepare_still(scene, frame, opts, false, false, |_, _| {});
     let (width, height) = (opts.width.max(1), opts.height.max(1));
     if crate::haze::wanted(scene, &cam, width, height) {
         return Err("LightMix cannot separate camera-space haze or sun-disc post effects".into());

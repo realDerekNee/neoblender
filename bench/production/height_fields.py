@@ -72,6 +72,47 @@ class Product(NamedTuple):
     factor: float
 
 
+class ModulatedBlue(NamedTuple):
+    image: object
+    factor: float
+
+
+def blue_modulation(socket, displacement, repeat):
+    """Bump uses the displacement channel multiplied by a linear grayscale ramp."""
+    mix = linked(socket, "MIX", "Result")
+    if not mix or mix.data_type != "RGBA" or mix.blend_type != "MULTIPLY":
+        return
+    inputs = [s for s in mix.inputs if s.enabled]
+    if len(inputs) != 3:
+        return
+    factor, a, b = inputs
+    if factor.is_linked or not 0 <= factor.default_value <= 1:
+        return
+    sep = linked(displacement, "SEPARATE_COLOR", "Blue")
+    if not sep or linked(a, "SEPARATE_COLOR", "Blue") != sep:
+        return
+    ramp = linked(b, "VALTORGB", "Color")
+    if not ramp:
+        return
+    curve = ramp.color_ramp
+    if (
+        curve.interpolation != "LINEAR"
+        or curve.color_mode != "RGB"
+        or [(e.position, tuple(e.color)[:3]) for e in curve.elements]
+        != [(0, (0, 0, 0)), (1, (1, 1, 1))]
+    ):
+        return
+    mask = image(ramp.inputs[0], repeat)
+    if not mask or mask.colorspace_settings.name != "Non-Color":
+        return
+    # The two fields share one UV chart. Reject independent mapping nodes.
+    base_uv = linked(sep.inputs[0], "TEX_IMAGE").inputs["Vector"]
+    mask_uv = linked(ramp.inputs[0], "TEX_IMAGE").inputs["Vector"]
+    if linked(base_uv, "MAPPING") != linked(mask_uv, "MAPPING"):
+        return
+    return ModulatedBlue(mask, factor.default_value)
+
+
 def product_inputs(socket, repeat):
     mix = linked(socket, "MIX", "Result")
     if not mix or mix.data_type != "RGBA" or mix.blend_type != "MULTIPLY":
@@ -209,7 +250,12 @@ def plan(mat, repeat):
     disp = blue(scale.inputs[1], repeat)
     if not disp:
         return
-    if primary and not scale.inputs[0].is_linked:
+    if not scale.inputs[0].is_linked:
+        if not primary:
+            secondary = blue_modulation(h, scale.inputs[1], repeat)
+            if not secondary:
+                return
+            primary = disp
         gain = scale.inputs[0].default_value
         mode = 2
     elif linked(scale.inputs[0], "BUMP", "Normal") == bump:
@@ -276,25 +322,25 @@ def pack_tangent(rgb, height):
     return rgba
 
 
+def resample(a, h, w):
+    """Bilinear lookup at the target texel centers with REPEAT at seams."""
+    if a.shape[:2] == (h, w):
+        return a
+    sx = (np.arange(w) + 0.5) * a.shape[1] / w - 0.5
+    sy = (np.arange(h) + 0.5) * a.shape[0] / h - 0.5
+    ix, iy = np.floor(sx).astype(int), np.floor(sy).astype(int)
+    fx = (sx - ix).astype("f")[None, :, None]
+    fy = (sy - iy).astype("f")[:, None, None]
+    row = a[:, ix] * (1 - fx) + a[:, (ix + 1) % a.shape[1]] * fx
+    return row[iy] * (1 - fy) + row[(iy + 1) % a.shape[0]] * fy
+
+
 def product_pixels(primary, product, limit):
     """Mix in linear RGB before converting the resulting color to height."""
     x = shrink(pixels(primary, slice(None)), limit)
     y = shrink(pixels(product.image, slice(None)), limit)
     h, w = max(x.shape[0], y.shape[0]), max(x.shape[1], y.shape[1])
-
-    def resample(a):
-        if a.shape == (h, w, 3):
-            return a
-        # Bilinear texels at common pixel centers, with REPEAT at seams.
-        sx = (np.arange(w) + 0.5) * a.shape[1] / w - 0.5
-        sy = (np.arange(h) + 0.5) * a.shape[0] / h - 0.5
-        ix, iy = np.floor(sx).astype(int), np.floor(sy).astype(int)
-        fx = (sx - ix).astype("f")[None, :, None]
-        fy = (sy - iy).astype("f")[:, None, None]
-        row = a[:, ix] * (1 - fx) + a[:, (ix + 1) % a.shape[1]] * fx
-        return row[iy] * (1 - fy) + row[(iy + 1) % a.shape[0]] * fy
-
-    rgb = resample(x) * (1.0 + product.factor * (resample(y) - 1.0))
+    rgb = resample(x, h, w) * (1.0 + product.factor * (resample(y, h, w) - 1.0))
     return rgb @ np.array([0.2126, 0.7152, 0.0722], np.float32)
 
 
@@ -309,6 +355,26 @@ def pack(a, b):
 
 def stage(out, index, inputs, limit=None):
     params, primary, secondary, disp = inputs
+    if isinstance(secondary, ModulatedBlue):
+        # Preserve both height derivatives on the original displacement
+        # grid. The Bump strength and displacement gain stay independent.
+        src = image_bytes(disp, limit)
+        data = image_bytes(secondary.image, limit)
+        if src is None or data is None:
+            # A render mip would erase the narrow axis. Keep the chart path.
+            return None
+        blue_bytes = src[:, :, 2].astype("f") / 255
+        if disp.colorspace_settings.name == "sRGB":
+            b = np.where(
+                blue_bytes <= 0.04045, blue_bytes / 12.92, ((blue_bytes + 0.055) / 1.055) ** 2.4
+            )
+        else:
+            b = blue_bytes
+        mask = (data.astype("f") / 255) @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+        mask = resample(mask[:, :, None], *b.shape)[:, :, 0]
+        a = b * (1.0 + secondary.factor * (mask - 1.0))
+        np.save(out / f"field{index}.npy", pack(a, b), allow_pickle=False)
+        return params
     if params[3] == 3:
         h = shrink(pixels(disp, secondary), limit)
         rgb = shrink(pixels(primary, slice(None)), limit)
