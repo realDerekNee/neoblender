@@ -5,6 +5,32 @@ use serde_json::Value;
 use std::{fs, path::Path};
 type Row = [f32; 4];
 
+/// Float program bases and relative image offsets must round-trip through
+/// binary32. Keep small programs packed. Above 2^24 rows align all starts
+/// (including the image atlas) to 16 float4s, exact through 2^28 rows.
+pub(crate) fn atlas_layout(
+    prefix: usize,
+    programs: impl Iterator<Item = usize> + Clone,
+    images: usize,
+) -> Result<(usize, usize), String> {
+    let overflow = "node offset overflow";
+    let sizes = std::iter::once(prefix).chain(programs);
+    let total = |align: usize| {
+        sizes
+            .clone()
+            .try_fold(0usize, |offset, rows| {
+                offset.checked_add(rows.checked_next_multiple_of(align)?)
+            })
+            .ok_or(overflow)
+    };
+    let alignment = if total(1)? >= 1 << 24 { 16 } else { 1 };
+    let start = total(alignment)?;
+    if start >= (1 << 24) * alignment || start.checked_add(images).ok_or(overflow)? > u32::MAX as usize {
+        return Err(overflow.into());
+    }
+    Ok((alignment, start))
+}
+
 #[derive(Default)]
 pub(crate) struct Atlas {
     pub rows: Vec<Row>,
@@ -20,6 +46,7 @@ struct Streams {
     spans: Vec<(std::path::PathBuf, usize, usize, bool)>,
 }
 
+#[cfg(any(test, feature = "huge-scenes"))]
 impl Atlas {
     pub(crate) fn streaming() -> Self {
         Self {
@@ -146,14 +173,17 @@ impl Program {
     // Only structural integers validated by read() may enter this text.
     // Literal values, image offsets and instance attributes remain buffer
     // reads. The same source can therefore serve different animation frames.
+    #[cfg(test)]
     pub(crate) fn specialize(&self, single_light: bool) -> Option<String> {
         self.emit_graph(single_light, false)
     }
 
+    #[cfg(feature = "huge-scenes")]
     pub(crate) fn specialize_compact(&self) -> Option<String> {
         self.emit_graph(false, true)
     }
 
+    #[cfg(any(test, feature = "huge-scenes"))]
     fn emit_graph(&self, single_light: bool, compact: bool) -> Option<String> {
         use std::fmt::Write;
         let count = self.rows[11][0] as usize;
@@ -211,12 +241,14 @@ impl Program {
         Self::read_impl(root, desc, atlas, false, None)
     }
 
+    #[cfg(any(test, feature = "huge-scenes"))]
     pub(crate) fn read_instanced(root: &Path, desc: &Value, atlas: &mut Atlas) -> Result<Self, String> {
         Self::read_impl(root, desc, atlas, true, None)
     }
 
     // Geometry determines the length of the final, per-corner block.
     // Plan its offset now. The caller must fill it after the publication barrier.
+    #[cfg(any(test, feature = "huge-scenes"))]
     pub(crate) fn layout_instanced(
         root: &Path,
         desc: &Value,
@@ -302,6 +334,12 @@ impl Program {
                     }
                     mode | (usize::from(packed) << 7)
                 }
+            } else if code == 37 && !instanced {
+                let query = index(&op[1], 128 << 4)?;
+                if query & 2 != 0 && query != 2 {
+                    return Err("invalid bevel flags".into());
+                }
+                query
             } else {
                 index(&op[1], 256)?
             };
@@ -430,6 +468,47 @@ impl Program {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn atlas_layout_preserves_large_offsets_without_padding_small_scenes() {
+        let rows = [8_910_329, 8_246_569, 113];
+        let (align, start) = atlas_layout(11, rows.into_iter(), 1 << 20).unwrap();
+        assert_eq!(align, 16);
+        let mut base = 11usize;
+        for len in rows {
+            base = base.next_multiple_of(align);
+            assert_eq!(base, (base as f32) as usize);
+            assert_eq!(start - base, ((start - base) as f32) as usize);
+            base += len;
+        }
+        assert_eq!(base.next_multiple_of(align), start);
+        assert_eq!(atlas_layout(9, [17, 3].into_iter(), 0).unwrap(), (1, 29));
+        for n in [1 << 28, usize::MAX] {
+            assert!(atlas_layout(2, [n].into_iter(), 0).is_err());
+            assert!(atlas_layout(2, [12].into_iter(), n.saturating_mul(16)).is_err());
+        }
+    }
+
+    #[test]
+    fn occlusion_sample_bits_are_bounded_and_separate_from_bevel() {
+        for (mode, valid) in [
+            (0, true),
+            (2, true),
+            (245, true),
+            (2045, true),
+            (2048, false),
+            (18, false),
+        ] {
+            let d = json!({"node_instance":vec![[0.;4];11],"node_graph":{"version":2,
+                "ops":[["constant",0,[],[[1,1,1,1]]],["occlusion",mode,[0,0,0],[]]],
+                "leaves":[[0,0,vec![0;28]]]}});
+            let result = Program::read(Path::new("."), &d, &mut Atlas::default());
+            assert_eq!(result.is_ok(), valid, "query mode {mode}");
+            if let Ok(program) = result {
+                assert_eq!(program.rows[17][1], mode as f32);
+            }
+        }
+    }
+
     #[test]
     fn hair_graph_requires_the_instanced_geometry_and_checked_attributes() {
         let mut d = json!({"node_instance":vec![[0.;4];11],"channels":[["uv","UVMap"]],

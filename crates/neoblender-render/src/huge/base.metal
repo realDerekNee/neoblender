@@ -97,6 +97,14 @@ struct Params {
     // frame's pass size); 0 = the whole pass at once.
     uint sample_group, pad_g0, group_count, precise_hit;
     float4 glass_guide;
+#ifdef NB_PREPARED_GRAPH
+    // The production host's Params includes the volume block before limits.
+    // Keep the separate instanced renderer's layout unchanged.
+    float4 fog_center, fog_extent; // w = smoke frequency, phase respectively
+    uint volume_bounces, grid_offset, grid_steps, liquid_offset;
+    float4 liquid_center, liquid_extent, shell_center, shell_extent;
+    float4 liquid_s, liquid_a, liquid_guide;
+#endif
     uint4 limits;     // diffuse, glossy, transmission, use overrides (fused stills only)
     float4 controls;  // RGB sum clamp direct / indirect, glossy blur, filter width ratio
     uint4 curves; // points per strand (0 disables), material, triangle count, point count
@@ -3829,7 +3837,7 @@ inline float3 fiber_origin(float3 center,float3 axis,float radius,float3 dir) {
 
 #ifdef NB_NODES
 inline float4 node_queries(thread const Accels &a,thread const Ctx &c,thread Sampler &s,HitG h,
-                           float3 p,float3 wi,float3 n,float3 gn,device const MatG &mat) {
+                           float3 p,float3 wi,float3 n,float3 gn,device const MatG &mat,float min_pdf) {
     device const float4 *g=c.objinv+uint(mat.pscale);
     device const float4 *op=g+12;
     float4 reg[64];
@@ -3838,28 +3846,41 @@ inline float4 node_queries(thread const Accels &a,thread const Ctx &c,thread Sam
     for(uint i=0;i<uint(g[11].x);i++,op+=4+uint(op->z)){
         if(op->x!=37.f)continue;
         float radius=reg[uint(op[1].x)].x;
-        if(radius<=0.f)return float4(n,1);
         uint mode=uint(op->y);
         float3 sn=node_unit(reg[uint(op[1].y)].xyz);
         if(is_zero(sn))sn=n;
         if(mode&4u)sn=-sn;
         float3 t,b;make_frame(sn,t,b);
-        float2 u=next4(s,c.sobol).xy;
         if(mode&2u){
+            // Bevel branches have their own RNG dimensions in Cycles.
+            // Leave the main light and BSDF draws untouched.
+            float3 original=q.n;
+            if(radius<=0.f || min_pdf<8.f)return float4(sn,1.f);
+            Sampler probe=s;
+            probe.pixel_seed=hash_combine(s.pixel_seed,0x4245564cu);
+            // Cycles projects onto two axes based on (1,1,1) cross
+            // Ng. Their directions matter at sharp edges with finite
+            // sample counts since the weighted normal is normalized.
+            float3 basis=(q.ng.x==q.ng.y && q.ng.x==q.ng.z)?float3(-1,1,1):float3(1);
+            t=node_unit(cross(basis,q.ng));
+            b=cross(q.ng,t);
             // Sample a normalized cubic radial kernel on three orthogonal
             // disks. Reweight the projected surface densities with power MIS.
             uint samples=uint(clamp(reg[uint(op[1].z)].x,1.f,128.f));
             float3 sum=0.f;
             for(uint j=0;j<samples;j++){
-                float2 xi=j==0?u:next4(s,c.sobol).xy;
-                xi.x=(float(j)+xi.x)/float(samples);
-                float3 view=sn,side=t,up=b;
+                // The branch index extends the sample sequence. Keep
+                // both disk coordinates on the same Sobol dimensions.
+                probe.group=s.group;
+                probe.sample_index=s.sample_index*samples+j;
+                float2 xi=next4(probe,c.sobol).xy;
+                float3 view=q.ng,side=t,up=b;
                 float phase=2.f*xi.x;
                 if(xi.x>=.5f){
                     bool first=xi.x<.75f;
                     view=first?t:b;
-                    side=first?b:sn;
-                    up=first?sn:t;
+                    side=first?q.ng:t;
+                    up=first?b:q.ng;
                     phase=fract(xi.x*4.f);
                 }
                 float lo=0.f,hi=1.f;
@@ -3870,26 +3891,60 @@ inline float4 node_queries(thread const Accels &a,thread const Ctx &c,thread Sam
                 }
                 float r=.5f*(lo+hi),extent=radius*sqrt(max(1.f-r*r,0.f));
                 float3 origin=p+view*extent+radius*r*(side*cos(TAU_F*phase)+up*sin(TAU_F*phase));
-                HitG other=closest_hit(a,c,origin,-view,0xffffffffu);
-                if(!other.hit || other.t>2.f*extent)continue;
-                TriG tri=c.tris[other.tri];
-                if(tri.obj!=c.tris[h.tri].obj)continue;
-                float3 normal=tri.gn.xyz;
-                float3 pdf=abs(float3(.5f*dot(normal,sn),.25f*dot(normal,t),.25f*dot(normal,b)));
-                float proj=xi.x<.5f?pdf.x:xi.x<.75f?pdf.y:pdf.z;
-                float x=saturate(1.f-length(origin-other.t*view-p)/radius)/(1.f-r);
-                float w=x*x*x*proj/max(1.e-8f,dot(pdf,pdf));
-                float3 shade=float3(tri.n0.xyz)*(1.f-other.u-other.v)+float3(tri.n1.xyz)*other.u+float3(tri.n2.xyz)*other.v;
-                sum+=w*(is_zero(shade)?normal:node_unit(shade));
+                // A local disk can cut through several faces of this object.
+                // Reject unrelated candidates without shortening the segment.
+                // Sum all local hits. This is the full sum targeted by the
+                // weighted random subset in Cycles when its hit list fills.
+                intersection_params flags;
+                flags.assume_geometry_type(geometry_type::triangle);
+                flags.force_opacity(forced_opacity::non_opaque);
+                for(uint part=0;part<2;part++){
+                    if(part==0 && c.P->n_opaque==0u)continue;
+                    if(part==1 && (!c.P->has_transparent || c.P->curves.x))continue;
+                    intersection_query<triangle_data> query;
+                    ray segment(origin,-view,0.f,2.f*extent);
+                    if(part)query.reset(segment,a.transp,flags);
+                    else query.reset(segment,a.opaque,flags);
+                    while(query.next()){
+                        if(query.get_candidate_intersection_type()!=intersection_type::triangle)continue;
+                        uint id=c.prim_to_tri[(part?c.P->n_opaque:0u)+query.get_candidate_primitive_id()];
+                        TriG tri=c.tris[id];
+                        if(tri.obj!=c.tris[h.tri].obj)continue;
+                        float2 uv=query.get_candidate_triangle_barycentric_coord();
+                        TriV face=c.triv[id];
+                        float3 delta=(face.v0.xyz-p)+face.e1.xyz*uv.x+face.e2.xyz*uv.y;
+                        float3 normal=tri.gn.xyz;
+                        float3 pdf=abs(float3(.5f*dot(normal,q.ng),.25f*dot(normal,t),.25f*dot(normal,b)));
+                        float proj=xi.x<.5f?pdf.x:xi.x<.75f?pdf.y:pdf.z;
+                        float x=saturate(1.f-length(delta)/radius)/(1.f-r);
+                        float w=x*x*x*proj/max(1.e-8f,dot(pdf,pdf));
+                        float3 shade=float3(tri.n0.xyz)*(1.f-uv.x-uv.y)+float3(tri.n1.xyz)*uv.x+float3(tri.n2.xyz)*uv.y;
+                        sum+=w*(is_zero(shade)?normal:node_unit(shade));
+                    }
+                }
             }
-            if(dot(gn,c.tris[h.tri].gn.xyz)<0.f)sum=-sum;
-            return float4(is_zero(sum)?sn:node_unit(sum),1);
+            if(q.back)sum=-sum;
+            float3 beveled=is_zero(sum)?original:node_unit(sum);
+            return float4(node_unit(sn+(beveled-original)),1);
         }
-        float3 dir=to_world(sample_cos_hemisphere(u.x,u.y),t,b,sn);
-        HitG other=beauty_hit(a,c,offset_ray(p,dot(dir,gn)>0.f?gn:-gn),dir,h.tri);
-        bool occluded=other.hit && other.t<radius;
-        if(occluded && (mode&8u))occluded=c.tris[other.tri].obj==c.tris[h.tri].obj;
-        return float4(sn,occluded?0.f:1.f);
+        if(radius<=0.f)return float4(n,1.f);
+        // AO feeds nonlinear ramps. Average the visibility samples before
+        // evaluating those sockets, independently of the continuation RNG.
+        uint samples=(mode>>4)+1u;
+        Sampler probe=s;
+        probe.pixel_seed=hash_combine(s.pixel_seed,0x414f5241u);
+        uint visible=0u;
+        for(uint j=0;j<samples;j++){
+            probe.group=s.group;
+            probe.sample_index=s.sample_index*samples+j;
+            float2 u=next4(probe,c.sobol).xy;
+            float3 dir=to_world(sample_cos_hemisphere(u.x,u.y),t,b,sn);
+            HitG other=beauty_hit(a,c,offset_ray(p,dot(dir,gn)>0.f?gn:-gn),dir,h.tri);
+            bool occluded=other.hit && other.t<radius;
+            if(occluded && (mode&8u))occluded=c.tris[other.tri].obj==c.tris[h.tri].obj;
+            if(!occluded)visible++;
+        }
+        return float4(sn,float(visible)/float(samples));
     }
     return float4(n,1);
 }
@@ -3986,7 +4041,13 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         // survival compensation. A null interface has a separate counter.
         bool medium_rr = has_vol && !NB_REF && !NB_UNCLAMPED && P.limits.w &&
                          P.transport.directional && P.controls.y>0.f;
+#ifdef NB_PREPARED_GRAPH
+        // The production ABI uses this word for packet shifts. The default
+        // minimum light and transparent roulette depths are both zero.
+        uint rr = 0x10001u;
+#else
         uint rr = P.transport.roulette_limits;
+#endif
         bool roulette = st.mis_distance>0.f ? st.n_transp>(rr>>16) : st.bounce>(rr&65535u);
         float survival = medium_rr && roulette ? min(1.f,sqrt(maxc(st.tp)/st.branch_mass)) : 1.f;
         if (survival<1.f && (survival<=0.f || next1(s)>=survival)) return false;
@@ -4140,7 +4201,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         rayInfo.flags=st.camera_ray?1u:(st.node_label==L_TRANSMIT?64u:32u)|(st.node_label==L_DIFFUSE?4u:8u);
         rayInfo.depth=uint4(st.bounce,st.n_diff,st.n_gloss,st.n_trans);
         rayInfo.transparent=st.n_transp;
-        if(!fiber && (m.flags&32768u))rayInfo.probe=node_queries(accel,c,s,h,p,wi,n,gn,m);
+        if(!fiber && (m.flags&32768u))rayInfo.probe=node_queries(accel,c,s,h,p,wi,n,gn,m,st.min_ray_pdf);
 #endif
         float split_prob=1.f, null_prob=0.f;
         float3 null_throughput=0.f;

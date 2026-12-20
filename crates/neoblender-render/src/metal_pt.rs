@@ -1625,6 +1625,8 @@ struct Gpu {
     /// Lazy fused pipelines keyed by all function constants, including prepared path features.
     psos: Box<[OnceLock<Result<Pso, String>>]>,
     uniform_psos: [OnceLock<Result<Pso, String>>; 16],
+    node_lib: OnceLock<Result<Retained<ProtocolObject<dyn MTLLibrary>>, String>>,
+    node_psos: OnceLock<Box<[OnceLock<Result<Pso, String>>]>>,
     /// Wavefront unspecialized helper pipelines.
     wf_common: OnceLock<Result<WfCommonPsos, String>>,
     opaque_bound: OnceLock<Result<BoundPsos, String>>,
@@ -1683,6 +1685,44 @@ impl Gpu {
             false,
             0,
         )
+    }
+
+    // Use the checked graph interpreter already shared with the instanced
+    // backend. Compile only for explicit DAGs and the legacy hair closure.
+    fn node_pso(&self, flags: [bool; 9]) -> Result<&ProtocolObject<dyn MTLComputePipelineState>, String> {
+        let lib = self.node_lib.get_or_init(|| {
+            let opts = MTLCompileOptions::new();
+            opts.setMathMode(if neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some() {
+                MTLMathMode::Safe
+            } else {
+                MTLMathMode::Fast
+            });
+            let src = format!(
+                "#define NB_NODES 1\n#define NB_PREPARED_GRAPH 1\n#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n{}",
+                u8::from(crate::pathtracer::physics_reference()),
+                u8::from(crate::pathtracer::physics_unclamped()),
+                u8::from(crate::pathtracer::reciprocal_bsdf()),
+                u8::from(crate::pathtracer::filter_glossy()),
+                include_str!("huge/base.metal").replace("// NB_NODE_LIBRARY", include_str!("material_nodes.metal"))
+            );
+            self.dev.newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
+                .map_err(|e| format!("Metal graph compile: {}", e.localizedDescription()))
+        }).as_ref().map_err(Clone::clone)?;
+        let key = flags.iter().enumerate().fold(0usize, |k, (i, &b)| k | ((b as usize) << i));
+        let psos = self.node_psos.get_or_init(|| (0..512).map(|_| OnceLock::new()).collect());
+        psos[key].get_or_init(|| {
+            let fc = MTLFunctionConstantValues::new();
+            unsafe {
+                for (i, value) in flags.iter().chain([false].iter()).enumerate() {
+                    fc.setConstantValue_type_atIndex(NonNull::from(value).cast(), MTLDataType::Bool, i);
+                }
+                fc.setConstantValue_type_atIndex(NonNull::from(&0u32).cast(), MTLDataType::UInt, 10);
+            }
+            let f = lib.newFunctionWithName_constantValues_error(&NSString::from_str("render"), &fc)
+                .map_err(|e| format!("Metal graph specialization: {}", e.localizedDescription()))?;
+            self.dev.newComputePipelineStateWithFunction_error(&f)
+                .map_err(|e| format!("Metal graph pipeline: {}", e.localizedDescription()))
+        }).as_deref().map_err(Clone::clone)
     }
     fn make_spec_pso_features(
         &self,
@@ -2279,6 +2319,8 @@ fn init() -> Result<Gpu, String> {
         // Three prepared-only shader features. Allocate lazy slots off the stack.
         psos: (0..(1024 * 8)).map(|_| OnceLock::new()).collect(),
         uniform_psos: std::array::from_fn(|_| OnceLock::new()),
+        node_lib: OnceLock::new(),
+        node_psos: OnceLock::new(),
         wf_common: OnceLock::new(),
         opaque_bound: OnceLock::new(),
         guide_psos: [OnceLock::new(), OnceLock::new()],
@@ -3466,6 +3508,9 @@ pub(crate) struct StillBuffers {
     pub(crate) transparent_bounces: Option<u32>,
     pub(crate) ao_factor: Option<f32>,
     pub(crate) camera_glossy: Vec<usize>,
+    pub(crate) legacy_hair: Option<(bool, f32)>,
+    pub(crate) node_images: crate::material_nodes::Atlas,
+    pub(crate) nodes: Vec<(usize, crate::material_nodes::Program)>,
     no_shadow: Vec<usize>,
     pub(crate) lamp_flags: Vec<(bool, bool, Option<u32>)>,
     pub(crate) glossy: Vec<usize>,
@@ -3743,6 +3788,7 @@ fn render_attempt(
             }
         }
     }
+    let nodes = still.as_ref().is_some_and(|s| !s.nodes.is_empty() || s.legacy_hair.is_some());
     let mut strand_colors_start = 0u32;
     let mut objinv: Vec<[f32; 4]> = ctx.obj_inv.iter().flat_map(|m| m.iter().copied()).collect();
     // Append two records after the existing transforms. They participate in
@@ -3854,6 +3900,47 @@ fn render_attempt(
             strand_colors_start = objinv.len() as u32 + 1;
             objinv.extend_from_slice(&state.strand_colors);
         }
+    }
+    if let Some(state) = still.as_ref().filter(|_| nodes) {
+        // The node-aware fused shader has its own high material flag bits.
+        // Never reinterpret integrated-only programs or packed visibility.
+        if let Some(curve) = &state.curves {
+            if curve.cubic || !state.strand_colors.is_empty() {
+                return Err("node strands require linear curves without ramp tables".into());
+            }
+            let m = &mut mats[curve.material as usize];
+            m.flags &= !CURVE_PARAMETERS;
+            if let Some((transmit, offset)) = state.legacy_hair {
+                m.color2[3] = if transmit { -1. } else { 1. };
+                m.pscale = offset;
+            }
+        }
+        if ctx.fog_box.is_some()
+            || !state.no_shadow.is_empty()
+            || mats.iter().any(|m| m.flags & !0xfff != 0)
+        {
+            return Err("incompatible production features in a node scene".into());
+        }
+        let (align, atlas_start) = crate::material_nodes::atlas_layout(
+            objinv.len(),
+            state.nodes.iter().map(|(_, p)| p.rows.len()),
+            state.node_images.rows.len(),
+        )?;
+        objinv.reserve_exact(atlas_start + state.node_images.rows.len() - objinv.len());
+        for (index, program) in &state.nodes {
+            objinv.resize(objinv.len().next_multiple_of(align), [0.; 4]);
+            let m = &mut mats[*index];
+            m.flags |= 4096
+                | (u32::from(program.transparent) << 13)
+                | (u32::from(program.medium) << 14)
+                | (u32::from(program.queries) << 15);
+            m.pscale = objinv.len() as f32;
+            let start = objinv.len();
+            objinv.extend_from_slice(&program.rows);
+            objinv[start + 7][2] = (atlas_start - start) as f32;
+        }
+        objinv.resize(atlas_start, [0.; 4]);
+        objinv.extend_from_slice(&state.node_images.rows);
     }
     let ls = &ctx.lights;
     let mut lights: Vec<LightG> = ls.analytic.iter().map(light_g).collect();
@@ -3986,7 +4073,7 @@ fn render_attempt(
             ) | (u8::from(m.p1[2] > 1e-5) << 1)
         })
         .collect();
-    let core = attempt.core;
+    let core = attempt.core && !nodes;
     let scene_key = match still.as_deref_mut() {
         Some(state) if core || state.curves.is_some() => *state.geometry.get_or_insert_with(|| {
             let key = geometry_key(tris, &classes, core);
@@ -4559,7 +4646,13 @@ fn render_attempt(
     let has_volume = ctx.fog_box.as_ref().is_some_and(|b| b.liquid.is_some())
         || (ctx.fog_density > 0.0 && ctx.fog_color.iter().any(|&v| v > 0.0));
 
-    let textured = still.as_ref().is_some_and(|s| !s.spec_levels.is_empty())
+    if still.as_ref().is_some_and(|s| s.nodes.iter().any(|(_, p)| p.medium)) {
+        params.env_solid |= 4;
+    }
+    // Graph inputs use UV and texture buffers even with an empty image atlas.
+    // This also selects the fused dispatch, never the ordinary wavefront PSO.
+    let textured = nodes
+        || still.as_ref().is_some_and(|s| !s.spec_levels.is_empty())
         || ctx.mats.iter().any(|m| m.maps.is_some())
         || ctx.camera_background_map.is_some()
         || ctx.raster_fog.is_some();
@@ -6303,19 +6396,33 @@ fn render_attempt(
         }
         _wf_guard_hold = Some(wf_guard);
     } else {
-        let pso = g.pso(
-            has_transparent,
-            has_volume,
-            has_transmission,
-            textured,
-            raster,
-            adaptive.is_some(),
-            plan.is_some(),
-            di != 0,
-            source_query,
-            params.medium.liquid_offset != 0,
-            path_features,
-        )?;
+        let pso = if nodes {
+            g.node_pso([
+                has_transparent,
+                has_volume,
+                has_transmission,
+                textured,
+                raster,
+                adaptive.is_some(),
+                plan.is_some(),
+                di != 0,
+                source_query,
+            ])?
+        } else {
+            g.pso(
+                has_transparent,
+                has_volume,
+                has_transmission,
+                textured,
+                raster,
+                adaptive.is_some(),
+                plan.is_some(),
+                di != 0,
+                source_query,
+                params.medium.liquid_offset != 0,
+                path_features,
+            )?
+        };
         // --- dispatch: a few samples per command buffer keeps each one far below the GPU watchdog ----
         let max_b = if scattering {
             1

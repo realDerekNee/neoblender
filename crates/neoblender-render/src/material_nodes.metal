@@ -840,7 +840,15 @@ __attribute__((always_inline)) inline void node_op(device const float4 *g,thread
             val=float3(y);
             break;
         }
+#ifdef NB_PREPARED_GRAPH
+        case 37:
+            // AO's scalar socket has no tint. Bevel returns the sampled normal.
+            if (mode&2u) val=is_zero(q.ray.probe.xyz)?b:q.ray.probe.xyz;
+            else val=((mode&1u)?float3(1.f):c)*q.ray.probe.w;
+            break;
+#else
         case 37: val=(mode&2u)?(is_zero(q.ray.probe.xyz)?b:q.ray.probe.xyz):c*q.ray.probe.w;break;
+#endif
 #ifdef NB_INSTANCED
         case 40: val=mode==4u?q.n:float3(mode==5u?q.strand.w:mode==0u?float(q.channelStride==0u):q.strand[mode-1u]); break;
         case 41: val=float3(q.window,0);break;
@@ -1133,10 +1141,17 @@ inline Closure node_surface(uint caustics, thread const Ctx &ctx, uint tri, floa
                 w *= max(0.f, 1.f - maxc(max(NODE_RGB(15), 0.f)) * ltc.z * NODE_F(13));
             }
         }
+        // Only the reciprocal evaluation adds the multiple-scatter residual.
+        // Authored directional layers take their incident gain here instead.
+#ifdef NB_PREPARED_GRAPH
+#define NB_RECIPROCAL_LAYER (NB_RECIPROCAL && !cl.directional)
+#else
+#define NB_RECIPROCAL_LAYER NB_RECIPROCAL
+#endif
         // With reciprocal transport, compensated_lobe already supplies
         // the energy recovery. Applying the old incident-only gain here
         // would count multiple scattering a second time.
-        float coat = NB_RECIPROCAL ? saturate(NODE_F(8)) : max(NODE_F(8), 0.f);
+        float coat = NB_RECIPROCAL_LAYER ? saturate(NODE_F(8)) : max(NODE_F(8), 0.f);
 #ifdef NB_INSTANCED
         bool reflective=q.allowCaustics.x>0.f, refractive=q.allowCaustics.y>0.f;
 #else
@@ -1144,8 +1159,8 @@ inline Closure node_surface(uint caustics, thread const Ctx &ctx, uint tri, floa
 #endif
         if (reflective && coat > WEIGHT_CUTOFF) {
             float cr = saturate(NODE_F(9)), ca = cr * cr, ce = max(1.f, NODE_F(10)), mu = saturate(dot(cn, wi));
-            float albedo = NB_RECIPROCAL ? layer_reflection(tab,max(blur,ca),mu,ce) : mix(f0_from_ior(ce), 1.f, tab_s_ior(tab, ca, mu, ce));
-            float3 em = NB_RECIPROCAL ? float3(1) : energy_multiplier(tab, ca, mu, float3(fresnel_dielectric_fss(ce)));
+            float albedo = NB_RECIPROCAL_LAYER ? layer_reflection(tab,max(blur,ca),mu,ce) : mix(f0_from_ior(ce), 1.f, tab_s_ior(tab, ca, mu, ce));
+            float3 em = NB_RECIPROCAL_LAYER ? float3(1) : energy_multiplier(tab, ca, mu, float3(fresnel_dielectric_fss(ce)));
             node_push(cl, aov, want, K_COAT, cn, w * coat * em, w * coat * albedo, max(blur, ca), ce, 1.f, 0.f, 0.f,
                       1.f);
             float path = rsqrt(max(1.e-8f, 1.f - (1.f - mu * mu) / (ce * ce)));
@@ -1174,7 +1189,7 @@ inline Closure node_surface(uint caustics, thread const Ctx &ctx, uint tri, floa
         float metal = kind == 2u ? 1.f : saturate(NODE_F(5));
         if (metal > WEIGHT_CUTOFF) {
             float3 fss = kind == 2u ? cb : mix(cb, float3(1), 1.f / 21.f);
-            float3 em = multi && !NB_REF && !NB_RECIPROCAL ? energy_multiplier(tab, alpha, mu, fss) : float3(1);
+            float3 em = multi && !NB_REF && !NB_RECIPROCAL_LAYER ? energy_multiplier(tab, alpha, mu, fss) : float3(1);
             float3 alb = kind == 2u ? cb : mix(cb, float3(1), pow(1.f - mu, 5.f));
             if(reflective) node_push(cl, aov, want, K_METAL, sn, w * metal * em, w * metal * alb, ax, kind == 2u ? -1.f : 1.f, cb,
                       axis, film, spec);
@@ -1222,8 +1237,8 @@ inline Closure node_surface(uint caustics, thread const Ctx &ctx, uint tri, floa
             float s = tab_s_ior(tab, alpha, mu, max(eta, 1.f / eta));
             float3 alb = film.x > .1f ? node_film(mu, eta, film) : mix(f0 * spec, float3(1), s);
             float3 em =
-                multi && !NB_REF && !NB_RECIPROCAL ? energy_multiplier(tab, alpha, mu, float3(fresnel_dielectric_fss(eta)) * spec) : float3(1);
-            float3 layer = NB_RECIPROCAL && film.x<=.1f ? float3(layer_reflection(tab,ax,mu,eta)) * spec : alb * em * tab_e(tab, alpha, mu).x;
+                multi && !NB_REF && !NB_RECIPROCAL_LAYER ? energy_multiplier(tab, alpha, mu, float3(fresnel_dielectric_fss(eta)) * spec) : float3(1);
+            float3 layer = NB_RECIPROCAL_LAYER && film.x<=.1f ? float3(layer_reflection(tab,ax,mu,eta)) * spec : alb * em * tab_e(tab, alpha, mu).x;
             float3 proposal = layer;
 #ifdef NB_INSTANCED
             // Do not infer the cover from the remaining lobe count after
@@ -1241,7 +1256,7 @@ inline Closure node_surface(uint caustics, thread const Ctx &ctx, uint tri, floa
 #ifdef NB_MASKED_LIGHT_PDF
             // Cycles uses the Schlick estimate times its GGX darkening
             // for closure selection. The reciprocal layer stays unchanged.
-            if (NB_RECIPROCAL && film.x <= .1f) {
+            if (NB_RECIPROCAL_LAYER && film.x <= .1f) {
                 float3 fss = float3(fresnel_dielectric_fss(eta)) * spec;
                 float3 gain = multi ? energy_multiplier(tab, alpha, mu, fss) : float3(1.f);
                 proposal = alb * tab_e(tab, alpha, mu).x * gain;
@@ -1250,6 +1265,7 @@ inline Closure node_surface(uint caustics, thread const Ctx &ctx, uint tri, floa
             node_push(cl, aov, want, K_SPEC, sn, w * em, w * proposal, ax, eta, 1.f, axis, film, spec);
             w *= max(1.f - maxc(layer), 0.f);
         }
+#undef NB_RECIPROCAL_LAYER
         float3 dw = w * base;
         if (thin && volume.w > 0.f) {
             float3 tw = dw * volume.w * saturate(.5f + .5f * medium.y);

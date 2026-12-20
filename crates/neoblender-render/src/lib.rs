@@ -56,7 +56,7 @@ pub mod outline;
 pub mod pathtracer;
 #[cfg(all(feature = "huge-scenes", target_os = "macos"))]
 pub mod huge;
-#[cfg(all(feature = "huge-scenes", target_os = "macos"))]
+#[cfg(target_os = "macos")]
 mod material_nodes;
 pub mod procedural;
 pub mod region;
