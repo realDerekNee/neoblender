@@ -993,7 +993,7 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
         }
     }
     let mut mirror_plane = [0.; 4];
-    if reciprocal_bsdf() && neoblender_ir::envvar::var("PHYSICS_CONNECT").as_deref() != Ok("0") {
+    if (physics_reference() || reciprocal_bsdf()) && neoblender_ir::envvar::var("PHYSICS_CONNECT").as_deref() != Ok("0") {
         let mut largest = 0.;
         for tri in tris {
             let m = &mats[tri.mat_idx as usize].m;
@@ -2330,7 +2330,7 @@ fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32; 4], guide: Option<(&LightS
         }
     };
     let (wo, correction) = match guide {
-        Some((ls, p)) if label == Label::Diffuse && reciprocal_bsdf() => mirror_proposal(ls, p, l.n, u, wo)?,
+        Some((ls, p)) if label == Label::Diffuse && (physics_reference() || reciprocal_bsdf()) => mirror_proposal(ls, p, l.n, u, wo)?,
         _ => (wo, 1.),
     };
     // geometric validity
