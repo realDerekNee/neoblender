@@ -1,0 +1,125 @@
+--- a/crates/neoblender-render/src/metal_pt.metal
++++ b/crates/neoblender-render/src/metal_pt.metal
+@@ -4971,6 +4971,10 @@
+     atomic_fetch_max_explicit(hist + 132u, st.n_vol, memory_order_relaxed);
+     atomic_fetch_max_explicit(hist + 133u, st.n_transp, memory_order_relaxed);
+ #endif
++    // Prepared Monster only. 3*i is the prefix before query i.
++    uint cut = P.transport.pad1;
++    uint first = 3u * (st.guard - 1u);
++    if (cut <= first) return false;
+     uint transparent_limit=P.transparency.y ? P.transparency.x : P.transport.transparent;
+     uint remaining=transparent_limit-min(transparent_limit,st.n_transp);
+     float3 o = st.o, d = st.d;
+@@ -4984,6 +4988,10 @@
+         if ((FC_PATH_FEATURES & 2u) && P.curves.x) {
+             // The hair branch uses a valid dummy triangle slot for masked reads.
+             fiber = curve_hit(accel, c, o, d, h.hit ? h.t : INFINITY, h, seg);
++        }
++        if (cut == first + 1u) {
++            st.L += h.hit ? float3(h.u, h.v, saturate(h.t)) : float3(0.f);
++            return false;
+         }
+ #ifdef NB_STAGE_HIT
+         if (P.limits.w) {
+@@ -5066,7 +5074,7 @@
+                         float3 tr_med = fog_tr(c,sigma_t,pv,ls.dir,ls.dist);
+                         if (maxc(tr_med) > 1e-6f) {
+                             float tmax = ls.dist * (1.0f - 1e-4f);
+-                            float vis = ls.unshadowed ? 1.f : shadow_tr(accel, c, pv, pv, ls.dir, tmax, 0xffffffffu, remaining, limits);
++                            float vis = ls.unshadowed ? 1.f : cut == first + 2u ? 1.f : shadow_tr(accel, c, pv, pv, ls.dir, tmax, 0xffffffffu, remaining, limits);
+                             if (vis > 0.0f) {
+                                 float ph = hg_phase(dot(d,ls.dir),phase_g);
+                                 accumulate(c, ls.group, st.L, st.tp * vol_w * tr_med * ls.le * (ph * vis / ls.pdf), int(st.bounce));
+@@ -5565,7 +5573,7 @@
+                         float tmax = isfinite(ls.dist) ? ls.dist * (1.0f - 1e-4f) : INFINITY;
+                         float3 tr_med = has_vol ? fog_tr(c,sigma_t,p,ls.dir,ls.dist) : float3(1.0f);
+                         if (maxc(tr_med) > 1e-6f) {
+-                            float vis = ls.unshadowed ? 1.f : shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri, remaining, limits);
++                            float vis = ls.unshadowed ? 1.f : cut == first + 2u ? 1.f : shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri, remaining, limits);
+                             if (vis > 0.0f) {
+                                 float w=1.f;
+                                 if (ls.mis && !direct_only) {
+@@ -5611,7 +5619,7 @@
+                 float w = label == L_STRAIGHT ? 1.f : still_mis(P,pdf,q,false);
+                 float3 so = offset_ray(p,dot(ng,wo)>=0.f ? ng : -ng);
+                 if (fiber) so = m.color2.z > 0.f ? p : fiber_origin(center,tangent,radius,wo);
+-                float vis = (l.has_spot&2u) ? 1.f : shadow_tr(accel,c,p,so,wo,INFINITY,h.tri,remaining, limits);
++                float vis = (l.has_spot&2u) ? 1.f : cut == first + 2u ? 1.f : shadow_tr(accel,c,p,so,wo,INFINITY,h.tri,remaining, limits);
+                 float3 value = st.tp * l.le.xyz * (l.d.x * w * vis);
+                 accumulate(c,0u,st.L,value,int(st.bounce));
+                 PATH_ROW(14,float4(value,-float(sun)));
+--- a/crates/neoblender-render/src/metal_pt.rs
++++ b/crates/neoblender-render/src/metal_pt.rs
+@@ -5085,6 +5085,14 @@
+         passes.isolate();
+     }
+     let mut pass_labels = Vec::new();
++    static CALL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++    let step_cut = if let Ok(list) = std::env::var("NB_HOPS12") {
++        assert!(!use_wf && limits.is_some() && !has_volume);
++        let seq = CALL.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
++        list.split(',').nth(seq).expect("unexpected render call").parse::<u32>().unwrap()
++    } else { 999u32 };
++    params.transport.padding[1] = step_cut;
++
+     // Retain indices only for the debug counters. Never split the eye
+     // dispatches or add additional synchronization for profiling.
+     let mut eye_checks = Vec::new();
+@@ -5808,7 +5816,7 @@
+                             cb.commit();
+                             passes.submitted(cb)?;
+                             if profile_passes {
+-                                pass_labels.push($label);
++                                pass_labels.push(($label, $step));
+                             }
+                             cb = new_command()?;
+                         }
+@@ -6202,7 +6210,7 @@
+                 wait_ms += (t.elapsed().saturating_sub(passes.idle - idle)).as_secs_f64() * 1000.;
+             }
+             if profile_passes {
+-                pass_labels.push(0usize);
++                pass_labels.push((0usize, 0usize));
+             }
+             if let Some(command) = timed {
+                 // Serial mode has already drained this command. Metal
+@@ -6251,7 +6259,7 @@
+                     if dbg && eye.is_some() { eye_checks.push(passes.commands.len()); }
+                     passes.submitted(cb)?;
+                     if profile_passes {
+-                        pass_labels.push(0usize);
++                        pass_labels.push((0usize, 0usize));
+                     }
+                     n
+                 };
+@@ -6588,6 +6596,11 @@
+         progress.check_counts(acc_ref, npx, spp);
+     }
+     let cbs = &passes.commands;
++    if std::env::var_os("NB_HOPS12").is_some() {
++        let end = as_build_cb.as_ref().map_or(0.0, |cb| cb.GPUEndTime());
++        let trace = &cbs[..cbs.len() - guide_commands];
++        eprintln!("HOPS_FUSED {} {:.7} {}", step_cut, gpu_elapsed(trace, end), trace.len());
++    }
+     let pending = if nn {
+         // Same scaling as the CPU readback below (`sum * (1 / spp)` or per-pixel `1 / acc_a.w` when adaptive).
+         let inputs = crate::metal_nn::Inputs {
+@@ -6642,10 +6655,15 @@
+     if profile_passes {
+         let mut prev_end = as_build_cb.as_ref().map_or(0.0, |cb| cb.GPUEndTime());
+         let mut ms = [0.0f64; 5];
+-        for (cb, label) in cbs.iter().zip(pass_labels) {
+-            ms[label] += gpu_elapsed(std::slice::from_ref(cb), prev_end);
++        let mut hops = [[0f64; 5]; 64];
++        assert_eq!(pass_labels.len() + guide_commands, cbs.len());
++        for (cb, (label, step)) in cbs.iter().zip(pass_labels) {
++            let elapsed = gpu_elapsed(std::slice::from_ref(cb), prev_end);
++            ms[label] += elapsed;
++            hops[step][label] += elapsed;
+             prev_end = prev_end.max(cb.GPUEndTime());
+         }
++        eprintln!("HOPS_WF {:?}",hops);
+         eprintln!("hb: gpu WF isolated passes (diagnostic, {} CBs): queue/raygen/resolve={:.2}ms traversal={:.2}ms (fast={:.2}ms exact={:.2}ms) shading={:.2}ms shadow traversal={:.2}ms", cbs.len(), ms[0], ms[1] + ms[4], ms[1], ms[4], ms[2], ms[3]);
+     }
+     if let Some(root) = &g.path_log {

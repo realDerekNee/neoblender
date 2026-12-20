@@ -1,0 +1,4 @@
+{"time": "2026-12-20 09:51:33", "holder": "14266", "pid": "26139", "parent": "97649", "age": "01:44", "exe": "Blender", "worktrees": ["nb-caustics"], "files": ["glass_cycles.py", "whisky.blend", "whisky_cpu.py"]}
+{"time": "2026-12-20 09:51:33", "holder": "14266", "pid": "72020", "parent": "1", "age": "13:32:52", "exe": "Blender", "worktrees": ["nb-studio"], "files": ["worker.py"]}
+{"time": "2026-12-20 09:53:03", "holder": "14266", "pid": "29373", "parent": "97649", "age": "00:00", "exe": "Blender", "worktrees": ["nb-caustics"], "files": ["glass_cycles.py", "whisky.blend", "whisky_cpu.py"]}
+{"time": "2026-12-20 09:56:15", "holder": "14266", "pid": "32337", "parent": "97649", "age": "00:01", "exe": "Blender", "worktrees": ["nb-caustics"], "files": ["glass_cycles.py", "whisky.blend", "whisky_cpu.py"]}

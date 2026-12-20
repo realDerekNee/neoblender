@@ -1,0 +1,6 @@
+0916b59356a41fce6c7fce14ab329a9307397cfb Evaluate real Spring armature deltas and verify unrestricted Cycles playback
+R12 exclusion c02cd7cd91e287576bc0feeba20f3a5440dadf75
+8e5dc4df5d5a25a19d654493222c12736c0660e4
+83
+seven plus huge
+147

@@ -8,3 +8,7 @@
 2026-12-20 08:58:41  free   nb-integrated-r4       pid 73308  拿了 23s       /bin/zsh .integrate/start12.sh monster
 2026-12-20 09:17:03  take   nb-integrated-r4       pid 86067  等了 18m11s    /bin/zsh .integrate/start12.sh perfume_glass
 2026-12-20 09:18:03  free   nb-integrated-r4       pid 86067  拿了 1m00s     /bin/zsh .integrate/start12.sh perfume_glass
+2026-12-20 09:37:29  take   nb-integrated-r4       pid 99223  等了 19m18s    /bin/zsh .integrate/start12.sh monster-clean
+2026-12-20 09:38:30  free   nb-integrated-r4       pid 99223  拿了 1m00s     /bin/zsh .integrate/start12.sh monster-clean
+2026-12-20 09:51:23  take   nb-integrated-r4       pid 14266  等了 12m48s    /bin/zsh .integrate/start12.sh r7-probes
+2026-12-20 09:56:28  free   nb-integrated-r4       pid 14266  拿了 5m05s     /bin/zsh .integrate/start12.sh r7-probes

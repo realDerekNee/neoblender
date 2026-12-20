@@ -1,0 +1,11 @@
+{
+  "reference": "bccace0ea1f77918e1604310e5035f85fb4f897455021ca3b06cfa91d72af62f",
+  "still": "3604e1775ed09ab0085efcde2398b164a982eb118dff5aa98a5911680eba4d16",
+  "candidate": "b64e72bd57dc5d504b7f916e54f228f775a0d125412c11913f32115df9fa2d32",
+  "head": "322ad543c1f378d28a48aa72048bfae987f2d576",
+  "binary": "b22c052b4345faa4c83eb981afc54f667320f7665d5c81399e3136052cd67f60",
+  "radius": 0,
+  "engine": "video-10x",
+  "scene": "6c3100722fdd654b2ba853f5780cd6b066f6581f956df152a86d70111aeef84a",
+  "holder": "14266"
+}

@@ -36,3 +36,15 @@
 09:17:03 至 09:18:03，等待 18 分 12 秒后取得锁。整个开始窗口都看到锁外 Blender 97657，不能按独占口径计时。进程属于**焦散线**，父进程 97649 为 `whisky_cpu.py whisky48`，子进程渲染 `whisky.blend` 的 `filmcaskcpu001`。这次有[进程、队列与脚本证据](monitor/r12-caustics-97657.txt)和[完工回执](monitor/whisky-cpu001.json)。回执明确为 CPU、4 线程、GPU 列表为空、禁止计时。不能把它归为 GPU 偷跑。没有给第一次香水预检派发任何计时任务，也没有联系或中断其他线。
 
 已知 CPU 参考连续运行时，只有白炉、物理和小灯、运动判因、测试、无计时参考和诊断探针可以在 FIFO 锁内继续。逐次检查外部命令与父进程、场景、脚本 SHA-256、线程数、种子及 CPU 专用模式，记录于 monitor/quality-peers.jsonl。正式采样保持原始独占预检、进程监视和作废规则。带有 UNSCORED 标记的 GPU 分段诊断绝不能用作场景倍数。共享队列和其他线未改动。
+
+## Monster 99223 号锁
+
+09:37:29 至 09:38:30。除焦散线外，锁外还有速度内核线的 [Blender 9664](monitor/room-9664.txt)。执行 `trace_room_truth.py`，设定 2 线程 Cycles CPU，关闭 GPU 降噪。同时[视频加速线的 FFmpeg](monitor/ffmpeg-99223.txt)正在解码阁楼影片用于对拍，最后一次出现于 09:38:23。剩余不足连续 9 秒，预检退出，未启动测量和诊断。此时 CPU 任务和 FFmpeg 只证明系统有并发负载，不证明其他线绕过了 GPU 队列。
+
+## 物理与逐跳诊断 14266 号锁
+
+首次产品物理检查启动前发现程序 tilt，返回 75，没有派发。保留[预检记录](discarded/14266-pre/metal-product/integrated12/run.log)。R12 单线视频首次诊断随后监测到同名进程，整组[单独隔离](discarded/motion-14266-source-r12/log.txt)，未使用该次像素。核对[速度内核的编译脚本和程序散列](monitor/tilt.txt)后，确认这个诊断程序在渲染入口强制使用 CPU，并禁用降噪。只在非计时验证入口核验精确程序路径、命令、分辨率和二进制散列。正式计时保持原始的独占要求。已知的其他 CPU 同时作业记录在[分票核验表](monitor/quality-peers.csv)中。
+
+14266 号锁内，R7 产品和物理档的 45 项与 6 项检查都完成。R1 独立复核子进程切换到审查目录后找不到 locked 模块，[导入报错](discarded/14266-import/metal-reference/candidate/run.log)发生在派发之前。改用脚本自身路径定位模块，并在相同工作目录验证导入和拒绝正式计时的规则。没有替换 R1 参考数据。
+
+Monster 第一次诊断对 113 个截断点提交了实际追踪。融合内核默认在完成时释放命令缓冲区，自定义 GPU 计数器读到 113 个零，均不能使用。[原始记录](hops/host/monster.log)同时有独立的主机追踪时钟，已在 [host 子目录](hops/host/totals.csv)按原样保留。后续诊断开启内核现有的 NB_DEBUG 保留命令缓冲区，本轮冻结的正式计时程序、源代码和设置不变。

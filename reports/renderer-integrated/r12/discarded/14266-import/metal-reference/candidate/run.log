@@ -1,0 +1,4 @@
+Traceback (most recent call last):
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/nonscore12.py", line 5, in <module>
+    import locked as api
+ModuleNotFoundError: No module named 'locked'
