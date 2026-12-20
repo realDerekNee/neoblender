@@ -1,0 +1,49 @@
+{
+  "23e49f4a": {
+    "commit": "23e49f4ad1a3979659edbcd2fae964c1e2506771",
+    "sha": "43c4339255d347ab65da7bc7dc1192fe4298ba69e8071d59d5ba75e45e1932a3",
+    "shader": "b92e2e18a992e573f45e339873fcb34f694b7a2e418c1111dde1e12d76c1fb37"
+  },
+  "d6a37f00": {
+    "commit": "d6a37f00213b34be60bdf539cb16ec54c2399dce",
+    "sha": "2f74e9f42e4a4767f2c225e27506f76eeb3428a110796ce06268758c8a3e07b7",
+    "shader": "90f89723a28b14c9a7a6c3dbe022b996969d3aaeb02b05b432d36d9560a0a8c0"
+  },
+  "3f07873c": {
+    "commit": "3f07873c3b2bf852d6aeab5fb6bf62973c28e8cd",
+    "host_compile_fix": "c02cd7cd:prepared:last-None",
+    "sha": "540a3584c2edca5f1a66a1c518a17fc423f749ac938f4d012bb33b0649767aff",
+    "shader": "cca0ebbfd962468f79b4a59f7eb317a3aaf8bf9247a12e3744eb07d41f3edcbc"
+  },
+  "12ad3ac0": {
+    "commit": "12ad3ac08900d2a7fd48a6d81ae12631e2e7cf4e",
+    "host_compile_fix": "c02cd7cd:prepared:last-None",
+    "sha": "47c0b34e1d1134693a8876ac72bf2d68b5034facc4d28d7bfc86e52b5df1acd5",
+    "shader": "cca0ebbfd962468f79b4a59f7eb317a3aaf8bf9247a12e3744eb07d41f3edcbc"
+  },
+  "c02cd7cd": {
+    "commit": "c02cd7cd91e287576bc0feeba20f3a5440dadf75",
+    "host_compile_fix": null,
+    "sha": "5808dc665aba5c39f21bb90340cff4dae3870cefabfd7bbe95d8d2a6da1671d1",
+    "shader": "2c4a5ab8fb6f53b21f7180d0cfaee10b1379676fa1792ad56ec75dba0f6fd6cb"
+  },
+  "85240dbd": {
+    "commit": "85240dbdb2020fb69420b334603490e255a714c1",
+    "host_compile_fix": null,
+    "sha": "5a9b3621bdc48575355b33c5eba6546e415412ec2fbdf456d6065460284792d7",
+    "shader": "649c06defb56333ae8206044a66b39164f5de0fdb8df87bcdd8a68e34f89de86"
+  },
+  "8cc86471": {
+    "commit": "8cc864714ae3e286204a086747366cec07eef963",
+    "host_compile_fix": null,
+    "sha": "174c99b610445850953687cf32816467b29ba475233a6382fea092c09cb903f3",
+    "shader": "b92e2e18a992e573f45e339873fcb34f694b7a2e418c1111dde1e12d76c1fb37"
+  },
+  "8cc86471+exit": {
+    "commit": "8cc864714ae3e286204a086747366cec07eef963",
+    "diagnostic": true,
+    "host_compile_fix": null,
+    "sha": "3f8830d9f4d5c13c2325c4b35d727cf6aeb475d558ca2e2df4992e871c012d04",
+    "shader": "6a75fc1be9fe1a4a955ba7d10ad43e9be9a1b879396c486742497caaabb45edf"
+  }
+}
