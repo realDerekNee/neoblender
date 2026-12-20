@@ -16,7 +16,17 @@ fn run_probe<T: Copy>(code: &str, cases: &[T], [width, height, depth]: [usize; 3
             .dev
             .newLibraryWithSource_options_error(&NSString::from_str(&source), Some(&options))
             .unwrap();
-        let func = lib.newFunctionWithName(&NSString::from_str("probe")).unwrap();
+        // Global feature masks in SRC now depend on a function constant.
+        // Select the generic shutter path explicitly even for helper kernels.
+        let fc = MTLFunctionConstantValues::new();
+        let mask = 0u32;
+        // SAFETY: Metal copies the one UInt immediately. Index 14 is FC_SHUTTER.
+        unsafe {
+            fc.setConstantValue_type_atIndex(NonNull::from(&mask).cast(), MTLDataType::UInt, 14);
+        }
+        let func = lib
+            .newFunctionWithName_constantValues_error(&NSString::from_str("probe"), &fc)
+            .unwrap();
         let pipeline = g.dev.newComputePipelineStateWithFunction_error(&func).unwrap();
         let input = buf_with(&g.dev, cases).unwrap();
         let dst = g
