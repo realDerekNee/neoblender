@@ -144,7 +144,7 @@ def breakdown(d):
             )
     save(d / "speed.csv", data)
     board, draw, text = canvas(1840, 1100)
-    text(42, 55, "光线追踪时间花在哪里", 43, FG, True)
+    text(42, 55, "主追踪的四项开销", 43, FG, True)
     text(1790, 54, "Metal  ·  4 spp 分段计时  ·  无降噪", 24, SOFT, False, "rm")
     for i, label in enumerate(["求交", "着色", "阴影", "队列与归并"]):
         x = 575 + 205 * i
@@ -206,7 +206,7 @@ def breakdown(d):
     text(
         45,
         1075,
-        "每条柱归一到该帧分段总时间，段内单位为毫秒。主动拆命令会增加开销，正常追踪时间另列。",
+        "占比按主追踪四项相加，段内单位为毫秒。香水另有镜面辅助图，基线 11.65 ms。分段提交会增加开销，不能外推成片耗时。",
         19,
         SOFT,
     )
