@@ -172,6 +172,9 @@ def prepare(root):
 
 
 def build(root):
+    from trace_timed_film import confirm, refresh
+
+    refresh(DST)
     mb.locked()
     spec = prepare(root)
     d = root / "round165"
@@ -195,6 +198,7 @@ def build(root):
     ]
     with (d / "build.log").open("w") as f:
         subprocess.run(cmd, env=cpu.ENV, stdout=f, stderr=subprocess.STDOUT, check=True)
+    confirm(d / "build.log", DST)
     shutil.copy2(cpu.TARGET / "release/examples/gpu_bench", EXE)
     dump(d / "build.json", spec | {"command": cmd, "exe": pm.digest(EXE)})
     mb.locked()

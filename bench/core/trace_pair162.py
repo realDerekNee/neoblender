@@ -153,6 +153,8 @@ def main(root, action, ticket):
     if not p["build"]:
         capture.build(root, 160)
     assert pm.digest(EXE) == load(d / "timed-build.json")["executable"]
+    capture.confirm(d / "timed-build.log", pm.work / "timed-160")
+    assert pm.digest(EXE) != pm.digest(pm.work / "timed-156/timed_bench")
     if not (d / "common.json").exists():
         reconstruct(root, d, glass.SCENE)
     for k in g.pr.SCENES:
@@ -190,7 +192,11 @@ def main(root, action, ticket):
     mb.locked()
     dump(a / "done.json", {"seconds": time.monotonic() - start})
     # Only after the entire crossover and well inside the same FIFO ticket.
-    if time.monotonic() - start < 400 and (root / "round165/batch.json").exists():
+    if (
+        time.monotonic() - start < 400
+        and (root / "round165/batch.json").exists()
+        and not (root / "round165/build.log").exists()
+    ):
         from trace_cause165 import compute
 
         compute(root, a, start + 520)

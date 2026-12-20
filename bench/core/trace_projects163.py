@@ -328,6 +328,10 @@ def arm(d, t, work, p, cfg, scene, s, i, a, until):
 def native(root, d, t, p, until):
     if not (root / "round162/full-build.json").exists():
         build(root)
+    from trace_timed_film import confirm
+
+    confirm(root / "round162/full-build.log", HERE)
+    assert b"NB_TRIAL_VECTOR_SUPPORT" in EXE.read_bytes()
     dump(t / "build.json", verify(root))
     with tempfile.TemporaryDirectory(prefix=p["scene"] + "-", dir=HERE) as temp:
         work = Path(temp)
@@ -417,6 +421,14 @@ def main(root, action, k, name, what):
         return
     # A single queue entry can include a second, independent short measurement.
     # Never start it before all pairs and the archive of the main job are sealed.
+    if (
+        (root / "round162/ticket1/rejected.json").is_file()
+        and not (root / "round162/timed-build.json").exists()
+        and end - time.monotonic() > 110
+    ):
+        from trace_timed_film import build as build_timed
+
+        build_timed(root, 160)
     extra = root / "round165"
     product = root / "round166"
     if (

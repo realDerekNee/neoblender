@@ -159,6 +159,9 @@ fn vector_support() -> bool {
 
 
 def build(root):
+    from trace_timed_film import confirm, refresh
+
+    refresh(HERE)
     mb.locked()
     p = prepare(root)
     d = root / "round162"
@@ -185,6 +188,7 @@ def build(root):
         subprocess.run(
             cmd, env=cpu.ENV, stdout=out, stderr=subprocess.STDOUT, check=True
         )
+    confirm(log, HERE)
     shutil.copy2(cpu.TARGET / "release/examples/instanced", EXE)
     dump(d / "full-build.json", p | {"exe": pm.digest(EXE), "command": cmd})
     mb.locked()

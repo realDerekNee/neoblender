@@ -110,10 +110,26 @@ def prep(root, version):
     return d, dst, dig.hexdigest()
 
 
+def refresh(dst):
+    # Cargo shares release/example fingerprints between isolated copies of this
+    # workspace. Identical relative paths + old mtimes can reuse the wrong copy.
+    for p in (dst / "crates/neoblender-render").rglob("*.rs"):
+        p.touch()
+
+
+def confirm(log, dst):
+    line = "Compiling neoblender-render "
+    assert any(
+        line in s and str(dst / "crates/neoblender-render") in s
+        for s in log.read_text().splitlines()
+    ), "cargo did not compile the measured source"
+
+
 def build(root, version):
     mb.locked()
     d, dst, sha = prep(root, version)
     exe = dst / "timed_bench"
+    refresh(dst)
     with (d / "timed-build.log").open("w") as log:
         subprocess.run(
             [
@@ -137,7 +153,12 @@ def build(root, version):
             stderr=subprocess.STDOUT,
             check=True,
         )
-    shutil.copy2(cpu.TARGET / "release/examples/gpu_bench", exe)
+    confirm(d / "timed-build.log", dst)
+    built = cpu.TARGET / "release/examples/gpu_bench"
+    if version == 160:
+        assert b"bounce sobol4=" in built.read_bytes()
+        assert pm.digest(built) != pm.digest(pm.work / "timed-156/timed_bench")
+    shutil.copy2(built, exe)
     dump(d / "timed-build.json", {"executable": pm.digest(exe), "source": sha})
     return exe
 

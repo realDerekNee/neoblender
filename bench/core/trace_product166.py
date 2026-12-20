@@ -125,7 +125,7 @@ def observed(d, p):
     sys.path.insert(0, str(BENCH / "integrated"))
     import studio_idle
 
-    script = d.resolve().parents[3] / ".worktrees/nb-studio/neoblender_bridge/worker.py"
+    script = d.resolve().parents[2] / ".worktrees/nb-studio/neoblender_bridge/worker.py"
     studio_idle.PREFIX = (
         f"{mb.BLENDER} --background --factory-startup --python {script} -- --socket "
     )
