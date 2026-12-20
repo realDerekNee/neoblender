@@ -4727,6 +4727,17 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
         float mu=max(dot(ns,wi),0.f);
         float eta=glass && back?1.f/m.p1.y:m.p1.y;
         float3 cb=clamp(m.base.xyz,0.f,1.f);
+        // This untextured kernel can use a material-indexed 1D LUT in
+        // the table slot. The other kernels keep their regular 3D tables.
+        device const float4 *row=reinterpret_cast<device const float4 *>(tab);
+        float3 energy=1.f;
+        if(FC_HAS_TEXTURE) {
+            row+=t.mat*(TAB_RES+2u);
+            uint lo,hi;
+            float f;
+            lerp_idx(sqrt(mu),lo,hi,f);
+            energy=mix(row[lo].xyz,row[hi].xyz,f);
+        }
         Closure cl;
         StudioSurface surface;
         if(glass) {
@@ -4734,10 +4745,13 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
             Lobe l;
             l.kind=K_GLASS;l.eta=eta;l.alpha=alpha;l.n=ns;
             l.tint=sqrt(cb);
-            l.weight=glass_energy_multiplier(tab,a0,mu,eta,l.tint);
+            if(FC_HAS_TEXTURE) {
+                float e=back?energy.y:energy.x;
+                l.weight=1.f+row[TAB_RES+uint(back)].xyz*((1.f-e)/e);
+            } else l.weight=glass_energy_multiplier(tab,a0,mu,eta,l.tint);
             cl.lobes[0]=l;
             if(aov_open){
-                float fr=mix(f0_from_ior(m.p1.y),1.f,tab_s_ior(tab,a0,mu,m.p1.y));
+                float fr=mix(f0_from_ior(m.p1.y),1.f,FC_HAS_TEXTURE?energy.z:tab_s_ior(tab,a0,mu,m.p1.y));
                 alb*=fr+(1.f-fr)*avg3(l.tint);
                 if(a0>GUIDE_ROUGHNESS*GUIDE_ROUGHNESS){
                     result.alb.xyz=half3(alb);
@@ -4751,15 +4765,19 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
             float3 ma=0.f;
             if(m.p1.x>0.f) {
                 ma=m.p1.x*mix(cb,float3(1.f),pow(1.f-mu,5.f));
-                surface.metal=m.p1.x*energy_multiplier(tab,a0,mu,mix(cb,float3(1.f),1.f/21.f));
+                float3 em=FC_HAS_TEXTURE?1.f+row[TAB_RES].xyz*((1.f-energy.x)/energy.x):
+                    energy_multiplier(tab,a0,mu,mix(cb,float3(1.f),1.f/21.f));
+                surface.metal=m.p1.x*em;
             }
             float sw=0.f,dw=0.f;
             if(!metal){
                 float f0=f0_from_ior(eta);
-                float fr=mix(f0,1.f,tab_s_ior(tab,a0,mu,max(eta,1.f/eta)));
+                float fr=mix(f0,1.f,FC_HAS_TEXTURE?energy.z:tab_s_ior(tab,a0,mu,max(eta,1.f/eta)));
                 float remain=1.f-m.p1.x;
-                surface.spec=remain*energy_multiplier(tab,a0,mu,float3(fresnel_dielectric_fss(eta)));
-                sw=fr*surface.spec.x*tab_e(tab,a0,mu).x;
+                float3 es=FC_HAS_TEXTURE?1.f+row[TAB_RES+1u].xyz*((1.f-energy.x)/energy.x):
+                    energy_multiplier(tab,a0,mu,float3(fresnel_dielectric_fss(eta)));
+                surface.spec=remain*es;
+                sw=fr*surface.spec.x*(FC_HAS_TEXTURE?energy.x:tab_e(tab,a0,mu).x);
                 surface.diffuse=cb*max(0.f,remain-sw);
                 dw=avg3(surface.diffuse);
             }

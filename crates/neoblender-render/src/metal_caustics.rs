@@ -53,6 +53,59 @@ pub(super) fn studio_supported(p: &Params, mats: &[MatG], lights: &[LightG], spp
         })
 }
 
+/// A strip of the existing multidimensional GGX tables at each material's
+/// fixed roughness and IOR. The 16 sqrt(mu) knots are identical to TAB_RES.
+/// Interpolate E before its nonlinear energy correction. Never interpolate
+/// a precomputed final BSDF. The last two entries hold the angle-independent
+/// multiple-scatter coefficients for both sides or both opaque lobes.
+const KNOTS: usize = 16;
+pub(super) fn studio_curves(mats: &[MatG]) -> Vec<[f32; 4]> {
+    use crate::microfacet::{fresnel_dielectric_fss, tables};
+    let t = tables();
+    let mut rows = Vec::with_capacity((KNOTS + 2) * mats.len());
+    for m in mats {
+        let alpha = m.base[3] * m.base[3];
+        let ior = m.p1[1];
+        let glass = m.p1[2] > 0.;
+        for i in 0..KNOTS {
+            let mu = (i as f32 / (KNOTS - 1) as f32).powi(2);
+            let e = if glass {
+                t.glass_e(alpha, mu, ior).0
+            } else {
+                t.e(alpha, mu).0
+            };
+            let back = if glass { t.glass_e(alpha, mu, 1. / ior).0 } else { e };
+            rows.push([e, back, t.s_ior(alpha, mu, ior), 0.]);
+        }
+        for side in 0..2 {
+            let eta = if glass && side == 1 { 1. / ior } else { ior };
+            let avg = if glass {
+                t.glass_e(alpha, 1., eta).1
+            } else {
+                t.e(alpha, 1.).1
+            };
+            let f = fresnel_dielectric_fss(eta);
+            let mut row = [0.; 4];
+            for (k, c) in row[..3].iter_mut().enumerate() {
+                let base = m.base[k].clamp(0., 1.);
+                let color = if glass {
+                    let tint = base.sqrt();
+                    tint + (1. - tint) * f
+                } else if side == 0 {
+                    base + (1. - base) / 21.
+                } else {
+                    f
+                };
+                if !glass || alpha > 1e-4 {
+                    *c = color * avg / (1. - color * (1. - avg)).max(1e-6);
+                }
+            }
+            rows.push(row);
+        }
+    }
+    rows
+}
+
 /// A single specular plane has an exact reflected-light construction.
 /// Restrict the other vertices to Lambertian receivers. Reject warped
 /// surfaces and shading normals which would bend the reflected segment.
@@ -409,6 +462,52 @@ impl Map {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn studio_curve_keeps_ggx_energy_on_both_sides() {
+        use crate::microfacet::{energy_multiplier, fresnel_dielectric_fss, glass_energy_multiplier, tables};
+        let mut peak = 0.0f32;
+        for rough in [0., 0.007, 0.018, 0.023, 0.12, 0.23, 0.7, 1.] {
+            for ior in [1.01, 1.333, 1.51, 2.417] {
+                for glass in [false, true] {
+                    let mut m = fixture().2[0];
+                    m.base = [0.91, 0.18, 0.02, rough];
+                    m.p1 = [0., ior, if glass { 1. } else { 0. }, 0.];
+                    let rows = studio_curves(&[m]);
+                    assert_eq!(rows.len(), KNOTS + 2);
+                    let a = rough * rough;
+                    for i in 0..=512 {
+                        let mu = i as f32 / 512.;
+                        let y = mu.sqrt() * (KNOTS - 1) as f32;
+                        let l = y as usize;
+                        let h = (l + 1).min(KNOTS - 1);
+                        let at = |k: usize| rows[l][k] + (y - l as f32) * (rows[h][k] - rows[l][k]);
+                        peak = peak.max((at(2) - tables().s_ior(a, mu, ior)).abs());
+                        for side in 0..2 {
+                            let e = at(side);
+                            let reference = if glass {
+                                let eta = if side == 0 { ior } else { 1. / ior };
+                                glass_energy_multiplier(a, mu, eta, std::array::from_fn(|k| m.base[k].sqrt()))
+                            } else {
+                                let color = if side == 0 {
+                                    std::array::from_fn(|k| m.base[k] + (1. - m.base[k]) / 21.)
+                                } else {
+                                    [fresnel_dielectric_fss(ior); 3]
+                                };
+                                energy_multiplier(a, mu, color)
+                            };
+                            for (k, value) in reference.iter().enumerate() {
+                                let v = 1. + rows[KNOTS + side][k] * ((1. - e) / e);
+                                peak = peak.max((v - value).abs() / value.max(1.));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!("GGX interpolation max error {peak:e}");
+        assert!(peak < 2e-5);
+    }
 
     fn fixture() -> (Params, [PackedTri; 3], [MatG; 2], LightG) {
         let p = Params {

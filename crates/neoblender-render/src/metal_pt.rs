@@ -2747,6 +2747,16 @@ fn render_attempt(
         let mirror = plane.is_some();
         let studio = mirror || (transport_eligible && studio_scene);
         let directions = !mirror && studio && neoblender_ir::envvar::var("CAUSTICS_DIRECTIONS").as_deref() == Ok("1");
+        let curves = if studio
+            && !mirror
+            && mats.len() <= 4096
+            && neoblender_ir::envvar::var("CAUSTICS_CURVES").as_deref() == Ok("1")
+        {
+            eprintln!("caustic-curves: {} materials", mats.len());
+            Some(buf_with(dev, &caustics::studio_curves(&mats)).ok_or("studio curves")?)
+        } else {
+            None
+        };
         let eye_clock = std::time::Instant::now();
         let eye = if studio {
             if let Some(nh) = plane {
@@ -2755,7 +2765,7 @@ fn render_attempt(
             if !mirror && neoblender_ir::envvar::var("CAUSTICS_FINE").as_deref() == Ok("1") {
                 params.guide_mode |= 1;
             }
-            static STUDIO: [OnceLock<Result<Pso, String>>; 3] = [const { OnceLock::new() }; 3];
+            static STUDIO: [OnceLock<Result<Pso, String>>; 5] = [const { OnceLock::new() }; 5];
             if !mirror && neoblender_ir::envvar::var("CAUSTICS_STRATIFY").as_deref() == Ok("1") {
                 params.guide_mode |= 0x20;
             }
@@ -2766,24 +2776,28 @@ fn render_attempt(
                 params.aperture
             );
             Some(
-                STUDIO[if mirror { 2 } else { usize::from(directions) }]
-                    .get_or_init(|| {
-                        g.make_spec_pso_features(
-                            "studio_eye",
-                            false,
-                            false,
-                            !mirror,
-                            false,
-                            false,
-                            false,
-                            false,
-                            false,
-                            true,
-                            directions,
-                        )
-                    })
-                    .as_ref()
-                    .map_err(Clone::clone)?,
+                STUDIO[if mirror {
+                    4
+                } else {
+                    usize::from(directions) + 2 * usize::from(curves.is_some())
+                }]
+                .get_or_init(|| {
+                    g.make_spec_pso_features(
+                        "studio_eye",
+                        false,
+                        false,
+                        !mirror,
+                        curves.is_some(),
+                        false,
+                        false,
+                        false,
+                        false,
+                        true,
+                        directions,
+                    )
+                })
+                .as_ref()
+                .map_err(Clone::clone)?,
             )
         } else if !needs_source_query(cam.eye)
             && !profile_passes
@@ -3074,7 +3088,7 @@ fn render_attempt(
                         b_p2t,
                         b_lights,
                         &g.sobol,
-                        &g.tab,
+                        curves.as_ref().unwrap_or(&g.tab),
                         if studio { &g.ftab } else { &wf.rays },
                         if studio { mask } else { &wf.states },
                         &wf.outs,
