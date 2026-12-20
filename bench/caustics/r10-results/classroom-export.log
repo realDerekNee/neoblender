@@ -1,0 +1,39 @@
+Traceback (most recent call last):
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/bench/huge/instanced.py", line 830, in render
+    seen[key] = mesh_object(o, o.data)
+                ~~~~~~~~~~~^^^^^^^^^^^
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/bench/huge/instanced.py", line 77, in measured
+    result = fn(*args)
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/bench/huge/instanced.py", line 382, in mesh_object
+    m = bind(mat, lo, hi, o)
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/bench/huge/instanced.py", line 268, in bind
+    m = program(mat).copy()
+        ~~~~~~~^^^^^
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/bench/huge/instanced.py", line 77, in measured
+    result = fn(*args)
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/bench/huge/instanced.py", line 244, in program
+    s = c.compile(target(mat), mat)
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/bench/huge/bridge/node_graph.py", line 903, in compile
+    self.shader_link(output.inputs[0] if output.inputs[0].is_linked else output.inputs[1], self.one, 0)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/bench/huge/bridge/node_graph.py", line 659, in shader_link
+    return self.shader(n, weight, depth)
+           ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/bench/huge/bridge/node_graph.py", line 681, in shader
+    self.shader_link(socket, w, depth + 1)
+    ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/bench/huge/bridge/node_graph.py", line 659, in shader_link
+    return self.shader(n, weight, depth)
+           ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/bench/huge/bridge/node_graph.py", line 750, in shader
+    require(
+    ~~~~~~~^
+        n.distribution in ("GGX", "MULTI_GGX") or (kind == 4 and not used("Roughness")),
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        "non-GGX microfacet",
+        ^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/bench/huge/bridge/node_graph.py", line 19, in require
+    raise Unsupported(message)
+node_graph.Unsupported: non-GGX microfacet

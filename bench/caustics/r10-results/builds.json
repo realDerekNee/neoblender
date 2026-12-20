@@ -1,0 +1,160 @@
+{
+  "b14": {
+    "base": "1458ecdc802da8571b0c753793793767eefe1b62",
+    "patch": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "features": {
+      "neoblender_render": [
+        "bench-linear",
+        "huge-scenes"
+      ],
+      "instanced": [
+        "bench-linear",
+        "huge-scenes"
+      ],
+      "neoblender": [],
+      "volume_ir": [
+        "bench-linear",
+        "huge-scenes"
+      ],
+      "volume_frames": [
+        "bench-linear",
+        "huge-scenes"
+      ],
+      "gpu_bench": [
+        "bench-linear",
+        "huge-scenes"
+      ],
+      "production": [
+        "bench-linear",
+        "huge-scenes"
+      ]
+    },
+    "artifacts": {
+      "gpu_bench": "d014041810705f565b2c85262efb8270044542c398c6beb29b5d4b93dcfd9764",
+      "instanced": "061a98dc55c063d9edaf8801def1aa6afbd8822db9dbb83ccf4c6781b82d1f43",
+      "libnbmesh.dylib": "e7eb9b7e890f5e4ea4d44efb446b7f3c0c251f139ce56c03117dfc634c2f71a7",
+      "production": "b7be48438a9a1e047eb14e2c959669a8094fae5310e6ce9c4eeaa96b461c3d32",
+      "volume_frames": "2e43a51747fa36995502a6aa9b7014f746b753a6d5be6e145b499d72f5c7cbbd",
+      "volume_ir": "761d306b23ebd24c5729cb1394db2b6aa3e307f001b39b7d859573f3aea11842"
+    }
+  },
+  "g14a": {
+    "base": "1458ecdc802da8571b0c753793793767eefe1b62",
+    "patch": "ba0530aedbccdcfe25367af38f30a0fc95242028e22a63b6d1c7463c4f81da7e",
+    "features": {
+      "neoblender_render": [
+        "bench-linear",
+        "huge-scenes"
+      ],
+      "instanced": [
+        "bench-linear",
+        "huge-scenes"
+      ],
+      "neoblender": [],
+      "volume_ir": [
+        "bench-linear",
+        "huge-scenes"
+      ],
+      "volume_frames": [
+        "bench-linear",
+        "huge-scenes"
+      ],
+      "gpu_bench": [
+        "bench-linear",
+        "huge-scenes"
+      ],
+      "production": [
+        "bench-linear",
+        "huge-scenes"
+      ]
+    },
+    "artifacts": {
+      "gpu_bench": "55944195ae8d9f602395a0cc59dda8ce292af4f993897eee850135171e1a3904",
+      "instanced": "5bdd1b34034cba43beddf5165e0b2958a89dd25a438395fffd1b5ad598d7ef0f",
+      "libnbmesh.dylib": "e7eb9b7e890f5e4ea4d44efb446b7f3c0c251f139ce56c03117dfc634c2f71a7",
+      "production": "54dd32706ee2820ca92920a6f7eaa8e03a09b9bb98334ba7e5c338ce13a78461",
+      "volume_frames": "63bad24bba8f594536470f1448986af08bc6f6bdb17de1ba3386bdeb37631a35",
+      "volume_ir": "761d306b23ebd24c5729cb1394db2b6aa3e307f001b39b7d859573f3aea11842"
+    }
+  },
+  "g14b": {
+    "base": "1458ecdc802da8571b0c753793793767eefe1b62",
+    "patch": "f91251485d8af9856d6aeba573f1caeda64128c258fe0065547218bfb0391cf7",
+    "features": {
+      "neoblender_render": [
+        "bench-linear",
+        "huge-scenes"
+      ],
+      "instanced": [
+        "bench-linear",
+        "huge-scenes"
+      ],
+      "neoblender": [],
+      "volume_frames": [
+        "bench-linear",
+        "huge-scenes"
+      ],
+      "volume_ir": [
+        "bench-linear",
+        "huge-scenes"
+      ],
+      "gpu_bench": [
+        "bench-linear",
+        "huge-scenes"
+      ],
+      "production": [
+        "bench-linear",
+        "huge-scenes"
+      ]
+    },
+    "artifacts": {
+      "gpu_bench": "44415c1c0d47708acaa1174d9cfd6c7a49daa5975281645e3f0c92617b9b0528",
+      "instanced": "79d76961fc2a8ba8a7a4655a925d2c19993e3612129a46864053f12becb6002c",
+      "libnbmesh.dylib": "e7eb9b7e890f5e4ea4d44efb446b7f3c0c251f139ce56c03117dfc634c2f71a7",
+      "production": "e0fd747ddf577f263b63349206f3e24b3aeaa630b9848a36b5a75493295eeb34",
+      "volume_frames": "043bf889f668138e9cc18ccf8f079303e8ea20a8be42bcf9e01ea9fe76ba0c9d",
+      "volume_ir": "761d306b23ebd24c5729cb1394db2b6aa3e307f001b39b7d859573f3aea11842"
+    }
+  },
+  "g14c": {
+    "base": "1458ecdc802da8571b0c753793793767eefe1b62",
+    "patch": "a5c6f61629516cebbe012d547f827b6cb49b33508887f6a4e3b00b6dd32e88ac",
+    "features": {
+      "neoblender_render": [
+        "bench-linear",
+        "huge-scenes"
+      ],
+      "neoblender": [],
+      "volume_frames": [
+        "bench-linear",
+        "huge-scenes"
+      ],
+      "instanced": [
+        "bench-linear",
+        "huge-scenes"
+      ],
+      "volume_ir": [
+        "bench-linear",
+        "huge-scenes"
+      ],
+      "gpu_bench": [
+        "bench-linear",
+        "huge-scenes"
+      ],
+      "production": [
+        "bench-linear",
+        "huge-scenes"
+      ]
+    },
+    "artifacts": {
+      "gpu_bench": "4e3d3c9fda97850ddbbbe0eba51f79ea2ad0c368d92985c288de26f5e5a27fc1",
+      "instanced": "bdac6e936f1962263e4b7f2815cad0fc61ee369552d0a588d36e4f3fbac10079",
+      "libnbmesh.dylib": "e7eb9b7e890f5e4ea4d44efb446b7f3c0c251f139ce56c03117dfc634c2f71a7",
+      "production": "34c34eacf2f2f6849bd40accb4496c854544f31a0d2d14eb9b32d9fca9d3b2cd",
+      "volume_frames": "548fbd63d2b6425dca9f58d6a7537ee2b652dfe7bc57b59c19d206d39885d7c8",
+      "volume_ir": "761d306b23ebd24c5729cb1394db2b6aa3e307f001b39b7d859573f3aea11842"
+    },
+    "local_only": "354af564d998ec2891bfbc244b85b2cf4131d35d",
+    "parent": "ba3f65a0ea52ba98bf2113053f3c673258495bd3"
+  }
+}

@@ -1,0 +1,15 @@
+running 4 tests
+test huge::instanced::features::tests::classify_emitting_groups_without_treating_black_as_light ... ok
+test huge::instanced::features::tests::reserve_all_dynamic_lobes_even_for_dark_materials ... ok
+test huge::instanced::features::tests::transmitted_closures_select_survival_without_a_scene_preset ... ok
+test huge::instanced::features::tests::unproved_socket_or_advanced_closure_uses_full_shader ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 444 filtered out; finished in 0.00s
+test_joint_weight_is_applied_after_clamping (__main__.Survival.test_joint_weight_is_applied_after_clamping) ... ok
+test_mask_at_resume_does_not_alias_step_or_mis (__main__.Survival.test_mask_at_resume_does_not_alias_step_or_mis) ... ok
+test_observer_uses_material_not_name (__main__.Survival.test_observer_uses_material_not_name) ... ok
+
+----------------------------------------------------------------------
+Ran 3 tests in 0.004s
+
+OK
