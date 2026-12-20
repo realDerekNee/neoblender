@@ -70,6 +70,8 @@ struct Spec {
     border: Option<[u32; 4]>,
     camera: [[f32; 4]; 10],
     lamps: Vec<[[f32; 4]; 6]>,
+    #[serde(default)]
+    light_tree: bool,
     materials: Vec<Value>,
     assets: Vec<Shape>,
     stats: Counts,
@@ -563,6 +565,7 @@ fn render_inner<'scope>(
         depth,
         radius,
         round,
+        separate_channels: !spec.light_tree && spec.lamps.iter().any(|l| matches!(l[4][3] as u32 & 6, 2 | 4)),
     };
     let plan = generator.build(inputs, registers, &features, &shadows, &layouts);
     let predicted = preview.as_ref().is_some_and(|(code, _)| plan.same_code(code));
@@ -1333,6 +1336,7 @@ mod tests {
             border: None,
             camera: [[0.; 4]; 10],
             lamps: vec![],
+            light_tree: false,
             materials: vec![m.clone()],
             assets: vec![],
             stats: Counts {

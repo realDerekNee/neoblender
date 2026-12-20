@@ -6,6 +6,7 @@ use serde_json::Value;
 #[derive(Default, Debug)]
 pub(super) struct Features {
     pub(super) extended: bool,
+    pub(super) emitter: bool,
     pub(super) lobes: usize,
 }
 
@@ -28,6 +29,13 @@ impl Features {
             let sockets = &leaf[2];
             let enabled = |i: usize| literal(&sockets[i]) != Some(0.);
             let kind = leaf[0].as_u64().unwrap();
+            // This is a proposal hint. A linked color may be black at some
+            // samples, but that must never cull a light or change its power.
+            if matches!(kind, 0 | 7) && enabled(0) && enabled(24) {
+                let rgb = &ops[sockets[if kind == 7 { 1 } else { 23 }].as_u64().unwrap() as usize];
+                self.emitter |=
+                    rgb[0] != "constant" || (0..3).any(|axis| rgb[3][0][axis].as_f64().is_some_and(|v| v > 0.));
+            }
             match kind {
                 1 | 5 | 14 => {
                     bound += 1;
@@ -88,6 +96,25 @@ mod tests {
         json!({"node_graph":{"version":2,"ops":[["constant",0,[],[[0,0,0,0]]],
             ["coord",0,[],[]],["constant",0,[],[[5,5,5,5]]],["combine",0,[2,0,0],[]]],
             "leaves":[[0,1,sockets],[14,1,vec![0;28]],[14,0,vec![0;28]]]}})
+    }
+
+    #[test]
+    fn classify_emitting_groups_without_treating_black_as_light() {
+        let mut m = program();
+        let sockets = &mut m["node_graph"]["leaves"][0][2];
+        sockets[0] = json!(2);
+        sockets[24] = json!(2);
+        let mut f = Features::default();
+        f.observe(&m);
+        assert!(!f.emitter);
+        m["node_graph"]["leaves"][0][2][23] = json!(1);
+        f.observe(&m);
+        assert!(f.emitter);
+        let mut f = Features::default();
+        m["node_graph"]["leaves"][0][0] = json!(7);
+        m["node_graph"]["leaves"][0][2][1] = json!(2);
+        f.observe(&m);
+        assert!(f.emitter);
     }
 
     #[test]

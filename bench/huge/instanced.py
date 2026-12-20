@@ -734,8 +734,11 @@ def publish_programs(dg, cam):
     # and nodes, while actual bindings still come from the geometry pass.
     seen_meshes = set()
     round_curves = False
+    separate_channels = False
     for instance in dg.object_instances:
         o = instance.object
+        if instance.show_self and o.type == "LIGHT":
+            separate_channels |= bool(o.visible_diffuse) != bool(o.visible_glossy)
         if instance.show_particles:
             for ps in o.particle_systems:
                 src = path_source(o, ps)
@@ -760,6 +763,7 @@ def publish_programs(dg, cam):
             "w": sc.render.resolution_x,
             "h": sc.render.resolution_y,
             "round": round_curves,
+            "separate_channels": separate_channels and not sc.cycles.use_light_tree,
         },
         "programs": list(programs.values()),
     }
@@ -835,6 +839,7 @@ class Export(bpy.types.RenderEngine):
                     "assets": assets,
                     "materials": materials,
                     "lamps": lamps,
+                    "light_tree": bool(sc.cycles.use_light_tree),
                     "stats": stats,
                     "camera": cam,
                     "notes": warnings,

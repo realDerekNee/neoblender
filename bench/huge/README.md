@@ -900,3 +900,17 @@ errors quantify sensitivity to the seed set. A negative squared signal
 or residual is unresolved. The effect-relative and image-relative
 denominators are reported separately. These diagnostics do not replace
 the timed display, bias or noise gates.
+
+When the light tree is disabled and a lamp differentiates glossy and
+diffuse hits, the continuation label affects lamp visibility. For these
+projects, sample the dielectric reflection from visible normals and use
+the same mixture PDF at direct evaluation. Its sampling weight uses the
+GGX Fresnel estimate with darkening. The reciprocal BSDF and its multiple
+scattering energy remain unchanged. The non-tree heuristic for restricted
+surface lamps allots half the reference density to analytical lamps when
+the graph has a potential mesh emitter. The actual directional proposal
+still divides contributions by the true probability. This heuristic is
+not a mesh-light sampler. It does not reproduce arbitrary Cycles light
+trees, visibility links or user overrides to mesh-emission sampling.
+New snapshots carry the light-tree setting, older snapshots assume it
+was disabled. Verify it against the original project before comparing.

@@ -9,6 +9,8 @@ pub(super) struct Inputs {
     pub depth: f32,
     pub radius: f32,
     pub round: bool,
+    #[serde(default)]
+    pub separate_channels: bool,
 }
 
 #[derive(Deserialize)]
@@ -55,6 +57,7 @@ impl Generator<'_> {
             depth,
             radius,
             round,
+            separate_channels,
         } = inputs;
         let Generator {
             layer_offset,
@@ -96,6 +99,15 @@ impl Generator<'_> {
         let reference = crate::pathtracer::physics_reference();
         let unclamped = crate::pathtracer::physics_unclamped();
         let debug = format!("{debug}#define NB_LAYER_BASE {layer_offset}u\n");
+        // Only projects that classify diffuse and glossy rays separately
+        // need a closure-specific proposal. For the non-tree distribution
+        // Cycles splits the reference PDF between mesh and analytic lights.
+        let debug = if separate_channels {
+            let scale = if features.emitter { "0.5f" } else { "1.f" };
+            format!("{debug}#define NB_MASKED_LIGHT_PDF {scale}\n")
+        } else {
+            debug
+        };
         let source = format!(
         "{debug}#define NB_PROJECT_REGS {registers}\n#define NB_INSTANCED 1\n#define NB_NODES 1\n#define NB_REF {}\n#define NB_UNCLAMPED {}\n{}",
         u8::from(reference),
@@ -179,7 +191,7 @@ mod tests {
 
     #[test]
     fn preview_requires_both_source_and_pipeline_family() {
-        let build = |strands, registers| {
+        let build = |strands, registers, separate_channels, emitter| {
             let generator = Generator {
                 layer_offset: 0,
                 spp: 9,
@@ -193,9 +205,13 @@ mod tests {
                     depth: 4.,
                     radius: 1.5,
                     round: strands,
+                    separate_channels,
                 },
                 registers,
-                &features::Features::default(),
+                &features::Features {
+                    emitter,
+                    ..Default::default()
+                },
                 &Shadows {
                     scattering: true,
                     ..Default::default()
@@ -203,12 +219,17 @@ mod tests {
                 &Layouts::default(),
             )
         };
-        let hint = build(true, 30);
+        let hint = build(true, 30, false, false);
         let mut signature = (hint.source, hint.entries);
-        assert!(build(true, 30).same_code(&signature));
-        assert!(!build(true, 31).same_code(&signature));
-        assert!(!build(false, 30).same_code(&signature));
+        assert!(build(true, 30, false, false).same_code(&signature));
+        assert!(!build(true, 31, false, false).same_code(&signature));
+        assert!(!build(false, 30, false, false).same_code(&signature));
+        // A change in emitter class matters for a split-visibility project only.
+        assert!(build(true, 30, false, true).same_code(&signature));
+        assert!(!build(true, 30, true, false).same_code(&signature));
+        let split = build(true, 30, true, false);
+        assert!(!build(true, 30, true, true).same_code(&(split.source, split.entries)));
         signature.1.pop();
-        assert!(!build(true, 30).same_code(&signature));
+        assert!(!build(true, 30, false, false).same_code(&signature));
     }
 }

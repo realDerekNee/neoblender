@@ -1453,6 +1453,17 @@ inline float3 conductor_gain(device const float *tab, thread const Lobe &l, floa
     return gain;
 }
 
+// With separate glossy and diffuse lamp visibility, the sampled closure
+// also sets the visibility label. Sample the dielectric with the visible
+// normal PDF, including in the mixture PDF evaluated for direct lights.
+// Keep all reciprocal multi-scatter energy in f, independent of the PDF.
+inline float cosine_mixture(uint kind, float loss) {
+#ifdef NB_MASKED_LIGHT_PDF
+    if (kind == K_SPEC) return 0.f;
+#endif
+    return min(loss, 0.9f);
+}
+
 inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, float3 wi, float3 wo, bool trans) {
     float4 r = eval_lobe(l, wi, wo, trans);
 #ifdef NB_NODES
@@ -1464,7 +1475,7 @@ inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, fl
     }
 #endif
     float2 loss = residual_energy(c.tab, l, max(dot(l.n, wi), 0.f));
-    float p = min(loss.x, 0.9f);
+    float p = cosine_mixture(l.kind, loss.x);
     r.w *= 1.f - p;
     float mu = trans ? -dot(l.n, wo) : dot(l.n, wo);
     if (NB_RECIPROCAL && l.kind == K_METAL) {
@@ -1625,7 +1636,7 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
     float correction = 1.f;
     float3 t, b;
     make_frame(l.n, t, b);
-    float prob = min(residual_energy(c.tab, l, max(dot(l.n, wi), 0.f)).x, 0.9f);
+    float prob = cosine_mixture(l.kind, residual_energy(c.tab, l, max(dot(l.n, wi), 0.f)).x);
     if (u.y < prob) {
         wo = to_world(sample_cos_hemisphere(u.y / prob, u.z), t, b, l.n);
         label = L_GLOSSY;

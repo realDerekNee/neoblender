@@ -355,6 +355,13 @@ inline float light_importance(constant LampData &l,float3 p,uint receiver){
 // in both directions. Preserve the uniform heuristic for restricted
 // surface lamps, with the true selection probability still in le.
 inline bool restricted_lamp(uint mask){return (mask&14u)!=14u;}
+inline float restricted_probability(uint count){
+#ifdef NB_MASKED_LIGHT_PDF
+    return NB_MASKED_LIGHT_PDF/float(count);
+#else
+    return 1.f/float(count);
+#endif
+}
 struct SampledLamp{float3 dir,le;float dist,misPdf,total;uint mask;bool shadow;};
 __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBuffers &b,uint count,float3 p,float3 u,bool fiber=false,uint receiver=0u){
     SampledLamp v={};
@@ -399,7 +406,7 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
             }
             v.dist=length(delta);v.dir=delta/max(1.e-9f,v.dist);
         }
-        if(!fiber&&restricted_lamp(v.mask))v.misPdf*=total/(a*float(count));
+        if(!fiber&&restricted_lamp(v.mask))v.misPdf*=restricted_probability(count)*total/a;
         break;
     }
     return v;
@@ -449,7 +456,7 @@ inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,floa
             }
             jac=cosine/(t*t);
         }
-        float other=!fiber&&restricted_lamp(uint(l.power.w))?1.f/(float(count)*area*jac):
+        float other=!fiber&&restricted_lamp(uint(l.power.w))?restricted_probability(count)/(area*jac):
                     light_importance(l,p,receiver)/(total*area*jac);
         float weight=pdf==0.f?1.f:pair_balance(pdf,other);
         radiance+=l.power.xyz*(scale*INV_PI_F*weight/area);

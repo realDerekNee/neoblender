@@ -1209,7 +1209,17 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
             float3 em =
                 multi && !NB_REF && !NB_RECIPROCAL ? energy_multiplier(tab, alpha, mu, float3(fresnel_dielectric_fss(eta)) * spec) : float3(1);
             float3 layer = NB_RECIPROCAL && film.x<=.1f ? float3(layer_reflection(tab,ax,mu,eta)) * spec : alb * em * tab_e(tab, alpha, mu).x;
-            node_push(cl, aov, want, K_SPEC, sn, w * em, w * layer, ax, eta, 1.f, axis, film, spec);
+            float3 proposal = layer;
+#ifdef NB_MASKED_LIGHT_PDF
+            // Cycles uses the Schlick estimate times its GGX darkening
+            // for closure selection. The reciprocal layer stays unchanged.
+            if (NB_RECIPROCAL && film.x <= .1f) {
+                float3 fss = float3(fresnel_dielectric_fss(eta)) * spec;
+                float3 gain = multi ? energy_multiplier(tab, alpha, mu, fss) : float3(1.f);
+                proposal = alb * tab_e(tab, alpha, mu).x * gain;
+            }
+#endif
+            node_push(cl, aov, want, K_SPEC, sn, w * em, w * proposal, ax, eta, 1.f, axis, film, spec);
             w *= max(1.f - maxc(layer), 0.f);
         }
         float3 dw = w * base;
