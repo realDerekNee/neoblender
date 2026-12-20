@@ -242,6 +242,22 @@ def native(out, record, index, data):
     record.setdefault("native_tiles", []).append(index)
 
 
+def quadratic_emitter(plane, scale, location, size):
+    """Cycles TEXTURE mapping on a local XY plane, sampled at texel centers."""
+    lo, hi = (np.asarray(v, dtype=np.float64) for v in plane)
+    scale = np.asarray(scale, dtype=np.float64)
+    offset = lo - np.asarray(location, dtype=np.float64)
+    if hi[2] != lo[2] or min(hi[:2] - lo[:2]) <= 0 or not np.all(np.isfinite([lo, hi, scale, offset])):
+        return None
+    if np.any(scale == 0):
+        return None
+    u = (np.arange(size) + 0.5) / size
+    x = (offset[0] + u * (hi[0] - lo[0])) / scale[0]
+    y = (offset[1] + u[::-1] * (hi[1] - lo[1])) / scale[1]
+    r = np.sqrt(x[None, :] ** 2 + y[:, None] ** 2 + (offset[2] / scale[2]) ** 2)
+    return np.repeat(srgb(np.maximum(0.999999 - r, 0) ** 2)[:, :, None], 3, axis=2)
+
+
 def constant_color(prior, values):
     """Intersect the evidence from every mesh using this color attribute."""
     if prior is None or values is None or not len(values):

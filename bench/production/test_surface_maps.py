@@ -20,6 +20,7 @@ from surface_maps import (
     generated_sheet,
     native,
     plane_coords,
+    quadratic_emitter,
     split_sheets,
     srgb,
     stage_plane,
@@ -29,6 +30,18 @@ from surface_maps import (
 
 
 class SurfaceMaps(unittest.TestCase):
+    def test_quadratic_emitter_is_not_an_area_mean(self):
+        p = ([-1, -1, 0], [1, 1, 0])
+        z = quadratic_emitter(p, [2, 2, 1], [0, 0, 0], 5)
+        np.testing.assert_array_equal(z[2, 2], [255] * 3)
+        np.testing.assert_array_equal(z[2, 0], [srgb(0.6**2)] * 3)
+        np.testing.assert_array_equal(z, z[::-1, ::-1])
+        shifted = quadratic_emitter(p, [1, 1, 1], [0, 0.8, 0], 5)
+        np.testing.assert_array_equal(shifted[0, 2], [255] * 3)
+        np.testing.assert_array_equal(shifted[-1, 2], [0] * 3)
+        self.assertIsNone(quadratic_emitter(p, [1, 0, 1], [0, 0, 0], 5))
+        self.assertIsNone(quadratic_emitter((p[0], [1, 1, 0.2]), [1] * 3, [0] * 3, 5))
+
     def test_color_gain_only_folds_a_constant_linear_hsv_value(self):
         inputs = {
             k: SimpleNamespace(default_value=v, is_linked=False)

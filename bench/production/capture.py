@@ -368,6 +368,10 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
                         result["corner_overlay"] = True
         start = len(blocks)
         emit(f, mat, corners3, matrix, pane, variant, o.visible_shadow)
+        if mat and mat.name_full in materials.emitter_planes:
+            captured = materials.emitter_planes[mat.name_full][1]
+            if plane is None or not np.array_equal(captured, plane):
+                del materials.emitter_planes[mat.name_full]
         if sheet is not None and len(blocks) == start + 1 and start not in box_frames:
             key = mat.name_full
             if blocks[-1] == [key, len(selected)] and "roughness_tile" in materials.table[key]:

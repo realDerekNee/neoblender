@@ -470,6 +470,7 @@ class Materials:
         self.instance_tiles = {}
         self.audit = {}
         self.planes = {}
+        self.emitter_planes = {}
         self.generated_planes = {}
         self.hair_grid = set()
 
@@ -919,6 +920,23 @@ class Materials:
                     strength = np.maximum(1.0 - np.linalg.norm(local / scale, axis=-1), 0.0) ** 2
                     rec.update(emission_strength=float(strength.mean() * factor.inputs[1].default_value))
                     issues.append("quadratic emission area mean")
+                    coords = source(mapping.inputs[0])
+                    if (
+                        coords and coords.type == "TEX_COORD" and not coords.object
+                        and mapping.inputs[0].links[0].from_socket.name == "Object"
+                        and not any(s.is_linked for s in list(mapping.inputs)[1:])
+                        and not any(mapping.inputs["Rotation"].default_value)
+                        and not any(q.mute for q in (coords, mapping, gradient, factor))
+                        and not factor.use_clamp and factor.inputs[1].default_value > 0
+                        and not gradient.texture_mapping.use_min and not gradient.texture_mapping.use_max
+                        and not any(gradient.texture_mapping.translation)
+                        and not any(gradient.texture_mapping.rotation)
+                        and all(x == 1 for x in gradient.texture_mapping.scale)
+                    ):
+                        self.emitter_planes[key] = (
+                            mat.original, self.planes[key], scale, tuple(mapping.inputs["Location"].default_value),
+                            float(factor.inputs[1].default_value),
+                        )
                 else:
                     issues.append("spatial emission")
             return key
@@ -1046,6 +1064,22 @@ class Materials:
         self.audit[key]["approximations"] = sorted(set(issues))
         return key
 
+    def stage_emitters(self, limit):
+        from surface_maps import native, quadratic_emitter
+
+        # A shared material needs the same local domain on every instance.
+        # The light sampler and BSDF hits both read the emission texture.
+        for key, (mat, plane, scale, origin, peak) in self.emitter_planes.items():
+            pixels = quadratic_emitter(plane, scale, origin, min(512, limit or 512))
+            if pixels is None:
+                continue
+            rec = self.table[key]
+            idx = len(self.tiles)
+            native(out, rec, idx, pixels)
+            self.tiles.append((mat, "", 0, "Native"))
+            rec.update(emission_tile=idx, emission_strength=peak)
+            self.audit[key]["approximations"].remove("quadratic emission area mean")
+
     def bake(self, source_scene, size=384):
         from height_fields import plan, stage, stage_product
         from surface_maps import stage_bump, stage_cutout, stage_pair, stage_plane, stage_two_scales
@@ -1145,6 +1179,7 @@ class Materials:
                 rec.update(encoded_base=True, multiplier_tile=mask, multiplier_strength=factor)
                 self.tiles[base] = (mat, node, index, "Native")
                 self.tiles.append(self.tiles[base])
+        self.stage_emitters(limit)
         for rec in self.table.values():
             if parent := rec.pop("shadow_source", None):
                 for field in ("encoded_base", "data_roughness", "data_normal", "base_repeat", "two_scales"):
