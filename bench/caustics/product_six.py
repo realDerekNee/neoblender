@@ -2,6 +2,8 @@
 import json
 import math
 from statistics import median
+
+import numpy as np
 from glass_score import fixed_film
 from round_six import (root, trials, limits as legacy_limits, criteria, edges, row_for, key, read, load, sha,
                        csvfile, qualified_ms)
@@ -42,6 +44,39 @@ def product_ref(cy, scene, width):
     return film
 
 
+def bottom_only(scene, w, path, cy, ps):
+    """Independent crop only. Do not add a row to comparisons or use for selection."""
+    media = list(trials(path))
+    ps.extend(m for _,m in media)
+    if (scene,w) != ("whisky",1920) or not (cy/"tier512.json").exists():
+        return
+    regions = []
+    for i in (1,0):
+        j = cy/f"band{i}.json"
+        if not j.exists():
+            return
+        r = json.loads(j.read_text())
+        check_settings(r,scene,w)
+        assert (r["seed"],r["count"],r["offset"],r["threshold"],r["denoise"]) == (117,8192,0,0,False)
+        assert (r["y0"],r["y1"]) == (945-i*135,1080-i*135)
+        regions.append(load(j.with_suffix(".png")))
+    ref = np.concatenate(regions,axis=0)
+    assert ref.shape == (270,w,3)
+    c = json.loads((cy/"tier512.json").read_text())
+    check_settings(c,scene,w)
+    assert c["seed"] == 42 and c["spp"] == c["count"] == 512 and c["denoise"]
+    assert abs(c["threshold"]-.01)<1e-6 and not c["persistent_warmup"]
+    entries = [("cycles",cy/"tier512.png",42,512,c["ms"],"tier512")]+[entry for entry,_ in media]
+    rows = []
+    for role, png, seed, cap, ms, tag in entries:
+        patch = load(png)[810:]
+        assert patch.shape == ref.shape
+        rows.append(dict(scene=scene,w=w,role=role,tag=tag,y0=810,y1=1080,seed=seed,cap=cap,
+                         ms=ms,patch_psnr=-10*math.log10(float(np.mean((ref-patch)**2))),
+                         partial=1,png=str(png.relative_to(prod)),sha256=sha(png)))
+    csvfile(prod/"whisky-crop.csv",rows)
+
+
 def compare():
     old = read(prod / "quality.csv")
     cache = {key(r): r for r in old}
@@ -53,6 +88,7 @@ def compare():
         cy = path / "cycles"
         fixed = product_ref(cy,scene,w)
         if not fixed or not path.is_dir():
+            bottom_only(scene,w,path,cy,ps)
             continue
         ref, ref_sha = load(fixed), sha(fixed)
         def score(entry):

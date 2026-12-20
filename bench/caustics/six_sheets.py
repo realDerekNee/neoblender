@@ -32,7 +32,41 @@ def stats():
                    r5_tag=prior["tag"],tag=r["tag"],x=float(r["x"] or 0),new_ms=float(r["ms"]))
         montage(row,films)
         result.append(row)
+    crops = read(product/"whisky-crop.csv")
+    if crops and not any(row["scene"]=="whisky" for row in result):
+        old = next(row for row in read(root/"summary.csv") if row["w"]=="1920" and row["scene"]=="whisky")
+        result.append(dict(w="1920",scene="whisky",cy_cap="512",r4_x=old["r4_x"],r5_x=old["r5_x"],
+                           x=0,missing=True))
+        whisky_sheet(product,crops)
     return result
+
+
+def whisky_sheet(folder, crops):
+    img,d=sheet(1990,1082)
+    text(d,(38,26),"威士忌    /    1920 × 1080",35,ink,True)
+    text(d,(38,85),"上排为完整帧。下排只比较有独立 8192 参考的底部 270 行，局部数字不用于全图验收。",22,muted)
+    text(d,(1546,36),"缺整帧参考    ·    不计倍数",25,red,True)
+    def order(r):
+        return 0 if r["role"]=="cycles" else 1 if "r6native" in r["tag"] else 3 if ".cond-" in r["tag"] else 2
+    columns=sorted(crops,key=order)[:4]
+    width=1900//len(columns)
+    span=min(600,width-18)
+    for i,row in enumerate(columns):
+        x=38+i*width
+        full=openpng(folder/row["png"])
+        name=["Cycles 自适应","Neo 移植首帧","Neo 材质查表","Neo 条件期望"][order(row)]
+        col=gold if not i else teal
+        text(d,(x,140),name+"   ·   "+row["cap"],24,col,True)
+        text(d,(x,180),f'{float(row["ms"])/1000:.3f} s   ·   杯底 {float(row["patch_psnr"]):.2f} dB',20,muted)
+        img.paste(full.resize((span,span*9//16),Image.Resampling.LANCZOS),(x,222))
+        text(d,(x,580),"杯底反射   ·   原尺寸",19,col)
+        img.paste(full.crop((960-span//2,834,960+(span+1)//2,1032)),(x,619))
+    text(d,(38,845),"Cycles 固定 8192 局部参考   ·   原尺寸",20,ink,True)
+    for i in range(2):
+        im=openpng(folder/f"1920/whisky/cycles/band{1-i}.png")
+        top,bot=max(24,i*135),min(222,(i+1)*135)
+        img.paste(im.crop((0,top-i*135,1920,bot-i*135)),(36,875+top-24))
+    img.save(folder/"whisky.png")
 
 
 def montage(row, q):
@@ -94,18 +128,21 @@ def speed(summary):
             a=y+i*39
             if val:
                 d.rounded_rectangle((px(0),a,px(val),a+21),5,fill=c)
-            text(d,(px(val)+14,a-6),f"{val:.2f}×" if val else "未达标",22,c,True)
+            text(d,(px(val)+14,a-6),f"{val:.2f}×" if val else ("缺整帧参考" if r.get("missing") else "未达标"),22,c,True)
     text(d,(50,854),"金线为 10× 目标。水杯柱表示全图五项，亮带 18 条边单独验收。",20,gold)
     image.save(root/"product6/speed.png")
 
 
-def edge_chart(summary):
+def edge_chart(summary, focus=False):
     row=next(r for r in summary if r["scene"]=="water" and r["w"]=="1920")
     data=[r for r in read(root/"product6/flanks.csv") if r["right9"]=="1"]
+    if focus:
+        data=[{**r,"reference":"mean"} for r in read(root/"product6/focus.csv")]
     series=[(row["cy_tag"],"Cycles 自适应",gold),(row["r5_tag"],"R5",blue),(row["tag"],"R6",teal)]
     img,d=sheet(1572,840)
     text(d,(48,26),"水杯    /    逐条亮带宽度偏差",36,ink,True)
-    text(d,(50,95),"10% 到 90% 的宽度    ·    相对多种子线性平均后的 Cycles    ·    正值偏宽，负值偏窄    ·    单位为像素",21,muted)
+    count="131072" if focus else "32768"
+    text(d,(50,95),f"10% 到 90% 的宽度    ·    相对 Cycles {count} spp 线性平均    ·    正值偏宽，负值偏窄    ·    单位为像素",21,muted)
     for j,(_,name,c) in enumerate(series):
         text(d,(965+j*184,43),name,22,c,True)
     shifts = [float(r["delta"]) for r in data if r["reference"]=="mean" and r["tag"] in {p[0] for p in series}]
@@ -131,7 +168,7 @@ def edge_chart(summary):
                 d.line((cx,y(0),cx,yy),fill=c,width=2)
                 d.ellipse((cx-5,yy-5,cx+5,yy+5),fill=c)
     text(d,(49,802),"横轴为原图列号。绿色区域为预设的 ±1 px，逐条检查。",18,teal)
-    img.save(root/"product6/edges.png")
+    img.save(root/"product6"/("focus.png" if focus else "edges.png"))
 
 
 if __name__ == "__main__":
@@ -139,5 +176,7 @@ if __name__ == "__main__":
     speed(rows)
     if len(rows)==4 and any(r["reference"]=="mean" for r in read(root/"product6/edge.csv")):
         edge_chart(rows)
+        if (root/'product6/focus.csv').exists():
+            edge_chart(rows,True)
     log=Path("/Users/dereknee/Documents/flowith/.gpu-queue/log.txt")
     csvfile(root/"queue.csv",list(leases(log.read_text().splitlines(),"2026-12-19 20:50:36")))

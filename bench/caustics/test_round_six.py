@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import numpy as np
 import run
+import glass
 from glass_six import idle_filter, scheduler_tick, untimed_film
 from product_six import product_ref
 from round_six import criteria, focus_widths, passing, qualified_ms, widths
@@ -57,6 +58,13 @@ class RoundSix(unittest.TestCase):
                 meta.write_text(json.dumps({**r, key: bad}))
                 with self.assertRaises(AssertionError):
                     product_ref(cy, "whisky", 640)
+
+    def test_retired_cycles_cases_cannot_reach_the_queue(self):
+        with TemporaryDirectory(dir=".") as d, patch.object(glass, "base", Path(d)), patch.object(run,"guarded") as launch:
+            for args in [("whisky",1920,"band2"), ("ring",1920,"tier4608","0.010x256")]:
+                with self.assertRaisesRegex(ValueError, "Retired Metal"):
+                    glass.cy(*args)
+            launch.assert_not_called()
 
     def test_untimed_capture_never_handles_an_adaptive_or_neo_job(self):
         for args in [[run.blender, "tier1536", "0.010"], ["gpu_bench", "full", "0"]]:
