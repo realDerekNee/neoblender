@@ -1025,9 +1025,11 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
     float4 reg[64];
     device const float4 *leaf = node_eval(g, q, reg);
     Closure cl;
+    cl.tab = ctx.tab;
     cl.n = 0;
     cl.sw_sum = 0.f;
     cl.ng = q.ng;
+    cl.smooth_ref = float4(q.n, g[8].w < 0.f ? -1.f : 1.f);
     cl.emission = 0.f;
     device const float *tab = ctx.tab;
     for (uint i = 0; i < uint(g[11].y); i++, leaf += 8) {
@@ -1110,7 +1112,12 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
             }
         }
         float coat = max(NODE_F(8), 0.f);
-        if (coat > WEIGHT_CUTOFF) {
+#ifdef NB_INSTANCED
+        bool reflective=q.allowCaustics.x>0.f, refractive=q.allowCaustics.y>0.f;
+#else
+        bool reflective=true, refractive=true;
+#endif
+        if (reflective && coat > WEIGHT_CUTOFF) {
             float cr = saturate(NODE_F(9)), ca = cr * cr, ce = max(1.f, NODE_F(10)), mu = saturate(dot(cn, wi));
             float albedo = mix(f0_from_ior(ce), 1.f, tab_s_ior(tab, ca, mu, ce));
             float3 em = energy_multiplier(tab, ca, mu, float3(fresnel_dielectric_fss(ce)));
@@ -1142,9 +1149,9 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
         float metal = kind == 2u ? 1.f : saturate(NODE_F(5));
         if (metal > WEIGHT_CUTOFF) {
             float3 fss = kind == 2u ? cb : mix(cb, float3(1), 1.f / 21.f);
-            float3 em = multi ? energy_multiplier(tab, alpha, mu, fss) : float3(1);
+            float3 em = multi && !NB_REF ? energy_multiplier(tab, alpha, mu, fss) : float3(1);
             float3 alb = kind == 2u ? cb : mix(cb, float3(1), pow(1.f - mu, 5.f));
-            node_push(cl, aov, want, K_METAL, sn, w * metal * em, w * metal * alb, ax, kind == 2u ? -1.f : 1.f, cb,
+            if(reflective) node_push(cl, aov, want, K_METAL, sn, w * metal * em, w * metal * alb, ax, kind == 2u ? -1.f : 1.f, cb,
                       axis, film, spec);
             w *= 1.f - metal;
         }
@@ -1171,13 +1178,10 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
             float eta = q.back ? 1.f / ior : ior;
             float3 tr = kind == 0u ? sqrt(cb) : float3(1);
             float3 tw = w * trans * (kind == 0u ? float3(1) : base);
-            float3 em = multi ? glass_energy_multiplier(tab, alpha, mu, eta, tr) : float3(1);
-            if (kind == 0u && multi && alpha > 1.e-4f) {
-                float2 energy = tab_glass_e(tab, alpha, mu, eta);
-                float3 mult = tr * energy.y / max(1.f - tr * (1.f - energy.y), 1.e-6f);
-                em = 1.f + mult * ((1.f - energy.x) / energy.x);
-            }
-            node_push(cl, aov, want, K_GLASS, sn, tw * em, tw, ax, eta, tr, axis, film, kind == 4u ? float3(-1) : spec);
+            // Preserve single-scatter and refraction-only nodes. Multi-GGX glass
+            // uses the same loss term in sampling and evaluation on both profiles.
+            Lobe glass={K_GLASS,ax,eta,avg3(tw),sn,tr,tw,axis,film,kind==4u?float3(-1):spec,multi&&kind!=4u,alpha};
+            if(reflective||refractive) push_lobe(cl,glass,tw,ax,want,aov);
             w *= 1.f - trans;
         }
         if (maxc(w) <= 0.f)
@@ -1187,11 +1191,11 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
         float eta = (1.f + root) / (1.f - root);
         if (ior < 1.f)
             eta = 1.f / eta;
-        if (eta != 1.f || film.x > .1f) {
+        if (reflective && (eta != 1.f || film.x > .1f)) {
             float s = tab_s_ior(tab, alpha, mu, max(eta, 1.f / eta));
             float3 alb = film.x > .1f ? node_film(mu, eta, film) : mix(f0 * spec, float3(1), s);
             float3 em =
-                multi ? energy_multiplier(tab, alpha, mu, float3(fresnel_dielectric_fss(eta)) * spec) : float3(1);
+                multi && !NB_REF ? energy_multiplier(tab, alpha, mu, float3(fresnel_dielectric_fss(eta)) * spec) : float3(1);
             float3 layer = alb * em * tab_e(tab, alpha, mu).x;
             node_push(cl, aov, want, K_SPEC, sn, w * em, w * layer, ax, eta, 1.f, axis, film, spec);
             w *= max(1.f - maxc(layer), 0.f);
