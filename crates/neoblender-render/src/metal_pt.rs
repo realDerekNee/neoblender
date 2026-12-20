@@ -7234,11 +7234,11 @@ fn core_metal_budget_masks() {
             sample_count: 8,
             ..Default::default()
         };
-        let mut rgb = vec![[0.; 4]; n];
+        let mut rgb = vec![[0f32; 4]; n];
         rgb[n / 2][0] = 200.;
         let color = buf_with(&g.dev, &rgb).unwrap();
-        let aux = buf_with(&g.dev, &vec![[0., 0., 0., 48.]; n]).unwrap();
-        let mut counts = vec![[0., 0., 0., 48.]; n];
+        let aux = buf_with(&g.dev, &vec![[0f32, 0., 0., 48.]; n]).unwrap();
+        let mut counts = vec![[0f32, 0., 0., 48.]; n];
         for primary in [48., 47.] {
             counts[n / 2][3] = primary;
             mask.half_sum = buf_with(&g.dev, &counts).unwrap();
