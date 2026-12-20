@@ -12,3 +12,5 @@
 白炉 9/9，物理和产品档各 45/45、6/6，公共场景均值 9/9，固定预算空间 7/9，未过 port2、port60。
 
 [编译证据](measurements/5af3ee1b04b2/build.json) · [摘要和逐景变动](measurements/5af3ee1b04b2/validation.json) · [门槛](measurements/5af3ee1b04b2/summary.csv) · [版本对应](measurements/lineage.json)
+
+又在渲染输入完全相同的 `1458ecdc` 独立构建 production，实跑白炉 9/9、两档各 45/45 和 6/6、粗糙度 104/104、实际节点入口 89/89。历史另 26 景能量 26/26，加空间门槛 21/26，未过 r8446、r257、r4324、r8136、r10265。[专项核对](measurements/1458ecdc802d/gates.json) · [节点明细](measurements/1458ecdc802d/nodes.csv) · [粗糙度和旧 26 景](measurements/1458ecdc802d/scan.csv)

@@ -1,0 +1,24 @@
+{
+  "commit": "1458ecdc802da8571b0c753793793767eefe1b62",
+  "subject": "Use shared release feature checks and infer active compositor passes from the project [skip ci]",
+  "objects": {
+    "crates": "8c3bae168e26d03c4e93182226979f96911a69d5",
+    "Cargo.toml": "7d8e0a53ae97d9e38bfd1fb6771c7c4b2de50412",
+    "Cargo.lock": "a6aa9343de3f4d974cd9017f1310cefe2f22b057",
+    "bench/core/dial.nb": "f4b160bfe1fec80e732bfd73fad1cfb743be05a6",
+    "bench/core/panels.nb": "1fddc26c2783faf3664132dcec61c856258e154c",
+    "bench/core/precision.nb": "48903ea47644e8ab3d506914731d2a1c2cb1ea70",
+    "bench/core/precision_m.nb": "001cc28735533e6162e4d8a7b05f0f534cddb88a",
+    "bench/scenes/q02_caustics.nb": "f27652ee79e40665fd682a08285c8596f78835f4"
+  },
+  "metallib_sha256": "a21102665bc5db57bb7040207957fb9771983ef1f3616769da3813564f2b770d",
+  "metallib_bytes": 1536520,
+  "adapter": "68819a0f1c74f4f4e5d454252a253e5c5c5358ec31ccc2612be272293feed2b8",
+  "binaries": {
+    "p1458ecdc80": "0526e07c7504a3dd0ebda9d7f24f150f1fafaf2bd4fc5c1e0c6f44c4955deeb2",
+    "p1458ecdc80.sha": "a0075e7383024f32d58674119cc07a239a6de274a2ea50a068c290ecb62ba0ed",
+    "libtests": "7e12f748f8596b2065ad051e8aff1b320e13b18339526a08dfbf5b3e846c5d50",
+    "production": "20c851b6fb785222c0e4e7e2d11d1ca8bd0ce76e478460f64e712a28785ad75c"
+  },
+  "working_bytes": 1097670656
+}

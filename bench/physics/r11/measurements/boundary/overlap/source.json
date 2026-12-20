@@ -1,0 +1,14 @@
+{
+  "integration": "1458ecdc802da8571b0c753793793767eefe1b62",
+  "partial_port": "eca6269736317f8fca738a2e87587519c88c8732",
+  "diagnostic_only": true,
+  "boundary_bit": 29,
+  "probe": "dd48527132cb8eee5d043fd8dadd14740d87ff5e0455e86905163f23fd2d658a",
+  "metallib": "20b7004bbd72aa2b289ad4da420d637d880836362482d63df1dc343768f625f3",
+  "sources": {
+    "src/metal_pt.metal": "c454154cb85ca35cfe1c316b9cb0a55c34538626ea21ed4b935e9488a115a07a",
+    "src/pathtracer/prepared.rs": "3407bdb74bc33de846218ceb5aa7aa6b7703ae25cd89caad1f058579f08d9638",
+    "src/metal_pt.rs": "8a96f46988831d182d02ace4ac7930be0697c90e6e9259c5f470b9f508537ad0",
+    "examples/production.rs": "589e7fe7173d8f908f1feb69d16ddcc13537f8f53b640bd038ea994466ea6a45"
+  }
+}

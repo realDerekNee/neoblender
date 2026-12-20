@@ -1,0 +1,41 @@
+{
+  "white": 9,
+  "physics": {
+    "common_failed": [],
+    "stress_failed": [],
+    "mean_failed": [],
+    "spatial_failed": [
+      "port2",
+      "port60"
+    ]
+  },
+  "product": {
+    "common_failed": [],
+    "stress_failed": [],
+    "mean_failed": [],
+    "spatial_failed": [
+      "port2",
+      "port60"
+    ]
+  },
+  "legacy26": {
+    "passed": 21,
+    "energy_failed": [],
+    "failed": [
+      "r8446",
+      "r257",
+      "r4324",
+      "r8136",
+      "r10265"
+    ]
+  },
+  "roughness104": {
+    "passed": 104,
+    "energy_failed": [],
+    "failed": []
+  },
+  "nodes89": {
+    "failed": [],
+    "identical_to_R9": 11
+  }
+}
