@@ -66,7 +66,7 @@ kernel void primary_depth(constant Inputs &p [[buffer(0)]],device Surface *depth
             float incidence=abs(dot(float3(v.normal.xyz),ray_for(p,xy)));
             bool grazing=incidence<.48f;
 #if TEMPORAL_QUALITY
-            if(contrast>0.175f && grazing)v.normal.w=5.h;
+            if(contrast>0.135f && grazing)v.normal.w=5.h;
 #else
             if(contrast>0.03f && grazing)v.normal.w=5.h;
 #endif
@@ -154,7 +154,7 @@ kernel void find_detail(constant Inputs &p [[buffer(0)]], device const Surface *
             // planes where a weak reflection can move for many frames.
             float error=max(0.34f*peak,dot(trend,trend));
             bool reliable=error<0.000107f && dot(drift,drift)<0.00034f;
-            if(complex && !boundary && a.normal.w!=2.h && error<0.0021f && dot(drift,drift)<0.00126f)
+            if(complex && !boundary && a.normal.w!=2.h && error<0.0014f && dot(drift,drift)<0.00084f)
                 reliable=true;
             if(!complex && a.normal.w==0.h && error<0.0004f && dot(drift,drift)<0.00027f)
                 reliable=true;

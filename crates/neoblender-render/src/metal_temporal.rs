@@ -748,7 +748,7 @@ pub(super) fn batches(
                 let end = p.limits[slot];
                 // Compact suffixes can fill the existing pool. Limit the
                 // working set on larger images and never split one sample.
-                let target = capacity.min(2 * 1024 * 1024);
+                let target = capacity.min(1024 * 1024);
                 let step = (target / live).max(1).min(end as usize) as u32;
                 (p.prefix..end).step_by(step as usize).map(move |start| Batch {
                     start,
@@ -822,7 +822,7 @@ impl Budget {
             Stratum::Moving if self.quality && self.locked_camera() => {
                 // Keep every refreshed tier distinguishable from the check prefix.
                 let fresh = |n| scale(n, 64).max((self.prefix + 1).min(self.detail));
-                [self.detail, fresh(37), fresh(46), fresh(11)]
+                [self.detail, fresh(36), fresh(45), fresh(11)]
             }
             Stratum::Static => [self.detail, scale(128, 168), scale(42, 168), scale(17, 168)],
             Stratum::Moving if self.locked_camera() => [self.detail, scale(44, 64), scale(17, 64), scale(6, 64)],
@@ -890,7 +890,7 @@ mod temporal_queue_tests {
             stratum: Stratum::Moving,
             quality: true,
         };
-        assert_eq!(b.limits(), [153, 89, 110, 27]);
+        assert_eq!(b.limits(), [153, 87, 108, 27]);
         assert_eq!(Budget { quality: false, ..b }.limits(), [153, 106, 41, 15]);
     }
 
@@ -966,6 +966,21 @@ mod temporal_queue_tests {
             });
             assert_eq!(runs, failure);
             assert_eq!(result.unwrap_err(), "command failed");
+        }
+    }
+
+    #[test]
+    fn large_sparse_batches_keep_one_complete_sample_per_lane() {
+        for live in [128_000, 512_000, 1_300_000] {
+            let pixels = 1920 * 1080;
+            let p = Plan::new(pixels, 0, [14; TIERS], [live, 0, 0, 0]).unwrap();
+            let mut total = 0;
+            for step in batches(Some(&p), pixels, 14, 1, 1, pixels) {
+                assert_eq!(step.start, total);
+                assert!(step.live * step.samples as usize <= (1024 * 1024).max(step.live));
+                total += step.samples;
+            }
+            assert_eq!(total, 14);
         }
     }
 

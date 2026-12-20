@@ -532,7 +532,7 @@ substantial number of camera paths for accuracy and is not a speed preset.
   visible hit after a round trip. With simple lens settings the display
   stage also buffers a centered window of three distinct images to
   suppress changes at sharp edges. Identical holds retain their length.
-* For a stationary camera with object motion at 1080p, use 153/89/110/27
+* For a stationary camera with object motion at 1080p, use 153/87/108/27
   paths for moving silhouettes, moving interiors, curves or changing
   grazing reflections, and other changing receivers. The first observation
   also uses the moving interior budget on front-facing flat surfaces, so
@@ -631,3 +631,10 @@ FIFO batch log in the result directory. The three rows in runs.csv must
 name distinct records from the completed leases in log.txt. An overlap,
 invalid wall time or missing release invalidates the comparison even when
 it affects only the fastest or the slowest of the three trials.
+
+For raw controls only, the `video_frames` example accepts
+`NB_REFERENCE_ROWS=270` together with `DENOISE=0`. Leave `RESIDENT`
+unset. The camera and the seed use full-frame coordinates for every band.
+Avoid this setting with filters that mix adjacent pixels across a band
+boundary. Check a full-frame render against one produced in bands before
+continuing. Report any measured rounding differences.
