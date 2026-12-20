@@ -52,7 +52,6 @@ constant bool FC_SOURCE_QUERY [[function_constant(8)]];
 constant bool FC_FIXED_LOBES [[function_constant(9)]];
 // Nonzero only when every analytic light is rectangular. Local entries
 // include environment and mesh, which must be checked before lights[idx].
-constant uint FC_RECT_ENTRIES [[function_constant(10)]];
 #endif
 
 #ifdef NB_NO_SURFACE_MAPS
@@ -1852,7 +1851,7 @@ inline float disk_pdf(float r, float d2, float cs) {
 
 inline float falloff_factor(LightG l, float dist2);
 inline bool round_light_hit(LightG l, float3 o, float3 d, float3 source, float limit, thread AnalyticHit &hit) {
-    if (l.kind == 1u && l.a.w > 0.0f && l.has_spot == 0u) {
+    if (l.kind == 1u && l.a.w > 0.0f && (l.has_spot & 1u) == 0u) {
         // Through alpha the emitter still faces the original scattering point.
         float3 axis = safe_normalize(l.a.xyz - source);
         float cs = dot(d, axis);
@@ -2419,7 +2418,7 @@ inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, fl
             le *= att;
         }
         float pdf = r > 0.0f ? disk_pdf(r, d2, fabs(dot(lightn, -dir))) : d2;
-        out.dir = dir; out.dist = dist; out.le = le; out.pdf = pdf * psel; out.mis = r > 0.0f && l.has_spot == 0u;
+        out.dir = dir; out.dist = dist; out.le = le; out.pdf = pdf * psel; out.mis = r > 0.0f && (l.has_spot & 1u) == 0u;
         return true;
     }
     // sun
@@ -5627,7 +5626,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                     LightG l = lights[li];
                     float t;
                     AnalyticHit hit;
-                    if (FC_RECT_ENTRIES == 0u && l.kind != 0u) {
+                    if (l.kind != 0u) {
                         if (!round_light_hit(l, o, d, o - d * mis_distance, t_geo, hit)) continue;
                     } else if (rect_intersect(o, d, l.a.xyz, l.b.xyz, l.c.xyz, l.a.w, l.b.w, l.d.xyz, t) && t < t_geo) {
                         float3 dummy;
