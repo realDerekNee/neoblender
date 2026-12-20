@@ -39,6 +39,7 @@ def producer(blender):
         folder / name
         for name in (
             "instanced.py",
+            "atlas_surface.py",
             "export_cache.py",
             "strand_cache.py",
             "material_pool.py",

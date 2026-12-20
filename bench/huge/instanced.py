@@ -48,6 +48,7 @@ from node_graph import Compiler, pointiness
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 if req.get("pillow"):
     sys.path.append(req["pillow"])
+from atlas_surface import Surface
 from export_cache import (
     AtlasWriter,
     link_snapshot,
@@ -78,28 +79,6 @@ def timed(fn):
         return result
 
     return measured
-
-
-class Surface(Compiler):
-    instanced = True
-
-    def image_layout(self, im):
-        return atlas.layout(im)
-
-    def image(self, n, uv, alpha):
-        im = n.image
-        if im and incremental:
-            index, padded, packed = previous["images"][im.name_full]
-            images[im.as_pointer(), packed] = (index, padded)
-        result = super().image(n, uv, alpha)
-        if im:
-            packed = not self.image_layout(im)[2]
-            index, padded = images[im.as_pointer(), packed]
-            controls["images"][im.name_full] = (index, padded, packed)
-        return result
-
-    def store_image(self, *args):
-        atlas.store(*args)
 
 
 def data(items, field, n=1, dtype=np.float32):
@@ -255,7 +234,13 @@ def visibility(o):
 def program(mat):
     key = mat.name_full
     if key not in programs:
-        c = Surface(out, images)
+        c = Surface(
+            out,
+            images,
+            atlas,
+            controls["images"],
+            previous["images"] if incremental else None,
+        )
         s = c.compile(target(mat), mat)
         controls["materials"][key] = [
             [n.name, j, v.name, v.default_value]

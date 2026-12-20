@@ -243,6 +243,21 @@ class Compiler:
             raw = rgba.astype("<f4", copy=False)
         raw.tofile(self.out / f"node{index}.rgba")
 
+    def image_slot(self, im, space, w, h, packed, count, padded):
+        key = im.as_pointer(), packed
+        if key not in self.images:
+            capacity = 6 if self.instanced else 2 if os.environ.get("NB_LARGE_ATLAS") == "1" else 1
+            require(
+                sum(length for _, length in self.images.values()) + padded < capacity * (1 << 26),
+                f"image atlas exceeds {capacity} GiB",
+            )
+            if shutil.disk_usage(self.out).free < count * 16 + 450 * 1024 * 1024:
+                raise RuntimeError("insufficient space for material atlas")
+            index = len(self.images)
+            self.store_image(im, space, w, h, packed, count, index)
+            self.images[key] = index, padded
+        return self.images[key]
+
     def image(self, n, uv, alpha):
         im = n.image
         if self.instanced and not im:
@@ -267,18 +282,7 @@ class Compiler:
         pixels = w * h
         count = (pixels + 3) // 4 if packed else pixels
         padded = ((count + 255) // 256) * 256
-        key = im.as_pointer(), packed
-        if key not in self.images:
-            capacity = 6 if self.instanced else 2 if os.environ.get("NB_LARGE_ATLAS") == "1" else 1
-            require(
-                sum(length for _, length in self.images.values()) + padded < capacity * (1 << 26),
-                f"image atlas exceeds {capacity} GiB",
-            )
-            if shutil.disk_usage(self.out).free < count * 16 + 450 * 1024 * 1024:
-                raise RuntimeError("insufficient space for material atlas")
-            index = len(self.images)
-            self.store_image(im, space, w, h, packed, count, index)
-            self.images[key] = index, padded
+        index, _ = self.image_slot(im, space, w, h, packed, count, padded)
         flags = enum(n.extension, "REPEAT EXTEND MIRROR CLIP")
         flags += (
             256
@@ -294,7 +298,7 @@ class Compiler:
         )
         flags += 64 * int(space == "sRGB" and not floating)
         return self.emit(
-            "image8" if packed else "image", [uv], flags, [[self.images[key][0], w, h, n.projection_blend]]
+            "image8" if packed else "image", [uv], flags, [[index, w, h, n.projection_blend]]
         )
 
     def output(self, out, shift):
@@ -657,6 +661,16 @@ class Compiler:
     def shader(self, n, weight, depth=0):
         require(n and not n.mute and depth < 16, "empty, muted or recursive shader")
         t = n.type
+        if self.instanced and t == "EEVEE_SPECULAR":
+            # Cycles keeps coverage but produces no BSDF for this input.
+            # A black opaque leaf preserves any adjacent Add/Mix branches.
+            require(len(self.leaves) < 8 and self.lobes < 8, "excess diffuse lobes")
+            args = [self.zero] * 28
+            args[0] = weight
+            args[4] = args[7] = self.one
+            self.leaves.append([1, 0, args])
+            self.lobes += 1
+            return
         if t in ("ADD_SHADER", "MIX_SHADER"):
             weights = [weight, weight]
             if t == "MIX_SHADER":

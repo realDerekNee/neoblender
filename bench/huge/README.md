@@ -1134,3 +1134,20 @@ The R7 Blender product path selects directional shading, the project's
 caustic mask and the inverse glossy filter threshold. A strict trace
 retains reciprocal shading. Check the recorded cycles_directional field
 and the complete effective_controls array when comparing runs.
+
+### Physics audit R8 and two-level captures
+
+Use fresh capture names and the original project for both scenes after
+this update. The exporter reads Cycles emission sampling metadata. An
+unsampled emitter still contributes its material graph at a hit. The
+two-level exporter resolves unavailable file textures to constants before
+allocating atlas indices. A changed texture binding during incremental
+editing requires a fresh capture. An Eevee Specular branch has black,
+opaque coverage in Cycles, including when joined with an emitter.
+
+Verify a fresh capture with `snapshot_cache.inventory` before reusing
+a renderer measurement with another exporter build. Compare the entire
+set, including controls, index files and every geometry and texture
+stream. A material count or a matching project digest alone is insufficient.
+The two-level kernel has its own direct lighting and medium integrator.
+Run its scene checks in addition to the standard audit probes.
