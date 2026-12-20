@@ -1,0 +1,24 @@
+scene,stream,log,first,action,frame,attempt_sample,failed_process_s,discarded_readbacks,reason
+attic,base,020/stock-020-0.log,20,restart_frame,36,5,,,nb: retrying Metal shutter from sample zero at sample 5 (Metal animation render failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang))
+attic,base,120/stock-120-0.log,120,restart_frame,122,34,,,"nb: retrying Metal shutter from sample zero at sample 34 (shutter replay mismatch at (63, 55))"
+attic,base,120/stock-120-0.log,120,restart_frame,139,22,,,nb: retrying Metal shutter from sample zero at sample 22 (Metal animation render failed: Impacting Interactivity (0000000e:kIOGPUCommandBufferCallbackErrorImpactingInteractivity))
+attic,base,160/stock-160-0.log,160,restart_frame,173,11,,,"nb: retrying Metal shutter from sample zero at sample 11 (shutter replay mismatch at (63, 55))"
+attic,base,180/stock-180-0.log,180,restart_frame,198,56,,,"nb: retrying Metal shutter from sample zero at sample 56 (shutter replay mismatch at (63, 55))"
+attic,base,180/stock-180-0.log,180,restart_frame,199,15,,,"nb: retrying Metal shutter from sample zero at sample 15 (shutter replay mismatch at (63, 55))"
+attic,base,200/stock-200-0.log,200,restart_frame,217,16,,,nb: retrying Metal shutter from sample zero at sample 16 (Metal animation render failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang))
+attic,new,120/take-0.log,120,restart_group,,,5.560273999813944,293223368,"thread 'main' (42121040) panicked at crates/neoblender-cli/examples/film.rs:216:87: called `Result::unwrap()` on an `Err` value: ""Metal animation trace failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)"""
+cone,base,000/stock-000-0.log,0,restart_frame,17,56,,,"nb: retrying Metal shutter from sample zero at sample 56 (shutter replay mismatch at (63, 55))"
+cone,base,020/stock-020-0.log,20,restart_frame,23,4,,,nb: retrying Metal shutter from sample zero at sample 4 (Metal animation render failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang))
+cone,base,040/stock-040-0.log,40,restart_frame,58,2,,,"nb: retrying Metal shutter from sample zero at sample 2 (shutter replay mismatch at (63, 55))"
+cone,base,100/stock-100-0.log,100,restart_frame,103,0,,,nb: retrying Metal shutter from sample zero at sample 0 (Metal animation render failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang))
+cone,base,140/stock-140-0.log,140,restart_frame,151,26,,,"nb: retrying Metal shutter from sample zero at sample 26 (shutter replay mismatch at (63, 55))"
+cone,base,200/stock-200-0.log,200,restart_frame,205,60,,,"nb: retrying Metal shutter from sample zero at sample 60 (shutter replay mismatch at (63, 55))"
+cloister,base,000/stock-000-0.log,0,restart_frame,2,38,,,nb: retrying Metal shutter from sample zero at sample 38 (Metal animation render failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang))
+cloister,base,000/stock-000-0.log,0,restart_frame,14,4,,,nb: retrying Metal shutter from sample zero at sample 4 (Metal animation render failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang))
+cloister,base,000/stock-000-0.log,0,process_exit,14,,112.28970008296892,,"nb: retrying Metal shutter from sample zero at sample 38 (Metal animation render failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)) nb: retrying Metal shutter from sample zero at sample 4 (Metal animation render failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)) nb: Metal shutter failed (Metal animation render failed: Ignored (for causing prior/excessive GPU errors) (00000004:kIOGPUCommandBufferCallbackErrorSubmissionsIgnored)), switching to individual frames thread 'main' (43143617) panicked at crates/neoblender-cli/examples/film.rs:335:17:"
+cloister,base,040/stock-040-0.log,40,restart_frame,48,0,,,nb: retrying Metal shutter from sample zero at sample 0 (Metal animation render failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang))
+cloister,base,040/stock-040-0.log,40,restart_frame,58,61,,,"nb: retrying Metal shutter from sample zero at sample 61 (shutter replay mismatch at (63, 55))"
+cloister,base,100/stock-100-0.log,100,restart_frame,101,30,,,"nb: retrying Metal shutter from sample zero at sample 30 (shutter replay mismatch at (63, 55))"
+cloister,base,100/stock-100-0.log,100,restart_frame,110,48,,,"nb: retrying Metal shutter from sample zero at sample 48 (shutter replay mismatch at (63, 55))"
+cloister,base,160/stock-160-0.log,160,restart_frame,160,53,,,nb: retrying Metal shutter from sample zero at sample 53 (Metal animation render failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang))
+cloister,base,180/stock-180-0.log,180,restart_frame,186,19,,,"nb: retrying Metal shutter from sample zero at sample 19 (shutter replay mismatch at (63, 55))"
