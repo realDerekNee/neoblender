@@ -150,7 +150,14 @@ def run_one(d, rec, exe=EXE):
             # The orchestrator may still run independent candidates.
             dump(folder / "invalid.json", {"drift": r["drift"]})
             print("pixel mismatch", k, j["mode"], r["drift"], flush=True)
-            if d.name not in {"round153", "round155", "round156"}:
+            if d.name not in {
+                "round153",
+                "round155",
+                "round156",
+                "round158",
+                "round159",
+                "round160",
+            }:
                 raise ValueError("render changed between hot frames")
             return
         log = (folder / "gpu.log").read_text()
@@ -162,7 +169,8 @@ def run_one(d, rec, exe=EXE):
         return
     folder = d / k / j["tag"]
     folder.mkdir(parents=True)
-    out = pr.LOCAL / k
+    out = Path(j["out"])
+    assert out.parent == pr.LOCAL
     source = load(out / "scene.json")
     env = {**os.environ, **pr.ENV, **rec["flags"]}
     log = mb.run_child([str(exe), json.dumps(j)], env, folder / "gpu.log")

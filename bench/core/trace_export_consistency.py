@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import product_metal as pm
+import trace_volume_proxy as proxy
 from paired_pacing import save
 from physics_r2_report import FG, GOLD, MINT, canvas
 from PIL import Image
@@ -29,7 +30,7 @@ def compare(root, rounds):
                 key = (w, r["exposure"])
                 if key not in exes:
                     exes[key] = build(False, (w, 360), exposure=r["exposure"])
-                p = LOCAL / k / name
+                p = LOCAL / (proxy.NAME if name.startswith(proxy.PREFIX) else k) / name
                 linear = p.with_suffix(".linear")
                 assert pm.digest(linear) == r["linear"]
                 display = view(exes[key], linear, w)

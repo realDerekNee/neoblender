@@ -7,6 +7,7 @@ from statistics import median
 
 import numpy as np
 import product_metal as pm
+import trace_volume_proxy as proxy
 from paired_pacing import save
 from physics_r2_report import FG, MINT, SOFT, canvas, read
 from PIL import Image
@@ -48,6 +49,8 @@ def read_case(d, r, hot):
     j = r["job"]
     studio = k in PRODUCTS
     name = j["mode"] if studio else j["tag"]
+    if k == proxy.SCENE and (d.parent / "round153/surface.json").exists():
+        name = proxy.PREFIX + name
     folder = d / k / name
     if not (folder / "actual.json").exists() or (folder / "invalid.json").exists():
         return None
@@ -60,7 +63,11 @@ def read_case(d, r, hot):
         times = list(zip(a["ms"], a["trace"], a["den"], strict=True))
         assert not a["drift"] and not any(a["limits"])
     else:
-        path = LOCAL / k / f"{name}.linear"
+        path = (
+            LOCAL
+            / (proxy.NAME if name.startswith(proxy.PREFIX) else k)
+            / f"{name}.linear"
+        )
         raw = path.with_suffix(".raw")
         expected = a["linear"]
         if a["raw"] is None:
@@ -140,6 +147,8 @@ def score(root, n, partial=False):
         item = read_case(d, rec, hot)
         if item:
             source = rec["job"].get("tag")
+            if source and rec["scene"] == proxy.SCENE:
+                source = Path(item["path"]).stem
             item["display_changed"] = repeats.get((rec["scene"], source), "")
             rows.append(item)
         elif not partial:

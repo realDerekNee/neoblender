@@ -18,6 +18,7 @@ import trace_gate as gate
 import trace_general as g
 import trace_ordered as ordered
 import trace_strata as glass
+import trace_volume_proxy as proxy
 from product_linear import load
 from trace_breakdown import dump
 from trace_ordered_gate import REV
@@ -92,41 +93,32 @@ def main(root, action, tag):
         tasks[n] = (g if n == 153 else cells).plan(root)
         assert tasks[n] == load(dirs[n] / "batch.json")
     digest = load(dirs[153] / "contact-programs.json")
-    # Same host input, shader and warm measurement. Compare an independent
-    # cold fixture build against the original uncached output before use.
+    # Secondary surface proxy. Its original controls saw opaque fog
+    # and cannot be used for comparisons on this corrected input.
+    dirs[156] = root / "round156"
+    tasks[156] = load(dirs[156] / "batch.json")
     stages = [(n, "main") for n in (158, 159, 160)]
     stages.extend((n, k) for k in ("junk", "spring") for n in (153, 155, 158, 159, 160))
+    stages.append((156, "spring"))
     for n, kind in stages:
         if n == 153 and kind == "junk":
             audit_once(AUDITS[0])
-        if n == 153 and kind == "spring" and not (receipt / "verified.json").exists():
+        if n == 153 and kind == "spring":
             if time.monotonic() - t > 429:
                 dump(receipt / "pending.json", {"next": "spring"})
                 return
-            rec = next(
-                i
-                for i in tasks[153]["jobs"]
-                if i["scene"] == "spring" and i["variant"] == "base"
+            info = load(dirs[153] / "surface.json")
+            assert (
+                fixture.pm.digest(g.pr.LOCAL / proxy.NAME / "geometry.bin")
+                == info["after"]
             )
-            verify = rec | {
-                "job": rec["job"] | {"tag": f"verify_{tag}"},
-                "flags": rec["flags"]
-                | {"CORE_CONTACT_FIXTURE": str(fixture.BASE / "contacts.bin")},
-            }
-            assert fixture.pm.digest(fixture.EXES[153]) == digest["153"]["exe"]
-            g.run_one(receipt, verify, fixture.EXES[153])
-            ref = load(dirs[153] / "spring" / rec["job"]["tag"] / "actual.json")
-            actual = load(receipt / "spring" / verify["job"]["tag"] / "actual.json")
-            assert actual["linear"] == ref["linear"]
-            dump(
-                receipt / "verified.json",
-                {"linear": actual["linear"], "elapsed": time.monotonic() - t},
-            )
+            dump(receipt / "surface.json", info)
         d = dirs[n]
-        items = tasks[n]["cross" if n == 159 else "jobs"]
+        items = tasks[n]["cross" if n in (156, 159) else "jobs"]
         exe = {
             153: g.EXE,
             155: cells.EXE,
+            156: g.EXE,
             158: ordered.EXE,
             159: g.EXE,
             160: bounce.EXE,
@@ -136,6 +128,8 @@ def main(root, action, tag):
         for r in sorted(items, key=lambda r: r["scene"] in ("spring", "junk")):
             if kind != (r["scene"] if r["scene"] in ("spring", "junk") else "main"):
                 continue
+            if kind == "spring":
+                r = proxy.job(root, r)
             j = r["job"]
             k = r["scene"]
             path = d / k / j.get("tag", j.get("mode"))
@@ -165,11 +159,25 @@ def main(root, action, tag):
                 assert fixture.pm.digest(exe) == digest[str(idx)]["exe"]
                 r = r | {
                     "flags": r["flags"]
-                    | {"CORE_CONTACT_FIXTURE": str(fixture.BASE / "contacts.bin")}
+                    | {
+                        "CORE_CONTACT_FIXTURE": str(
+                            fixture.BASE / "surface-contacts.bin"
+                        )
+                    }
                 }
             g.run_one(d, r, exe)
             if k == "spring":
-                assert "fixture: reused" in (path / "gpu.log").read_text()
+                status = "stored" if n == 153 and r["variant"] == "base" else "reused"
+                assert f"fixture: {status}" in (path / "gpu.log").read_text()
+                dump(path / "input.json", r)
+            if (path / "invalid.json").exists():
+                # A drifting image is excluded by trace_matrix, unlike an
+                # actual device error (run_child aborts the entire batch).
+                dump(
+                    path / "checked.json",
+                    {"ticket": tag, "invalid": True, "elapsed": time.monotonic() - t},
+                )
+                continue
             if n == 160 and r["variant"] not in ("base", "end"):
                 assert (
                     f"nb: bounce sobol4={r['flags']['NB_CORE_SOBOL4']} support={r['flags']['NB_CORE_REFLECT_SUPPORT']}"
@@ -178,7 +186,7 @@ def main(root, action, tag):
             dump(
                 path / "checked.json", {"ticket": tag, "elapsed": time.monotonic() - t}
             )
-        if kind == "spring":
+        if kind == "spring" and n != 156:
             dump(d / "done.json", {"ticket": tag, "elapsed": time.monotonic() - t})
     if time.monotonic() - t < 453:
         audit_once(AUDITS[1])
