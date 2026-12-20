@@ -1621,7 +1621,10 @@ inline float2 residual_energy(device const float *tab, thread const Lobe &l, flo
 // See pathtracer.rs. The specular substrate shares min(Ti, To) through
 // its coat. Diffuse exit normalization integrates the joint transmission.
 inline float exit_layer(thread const Closure &c, uint kind, float3 wo) {
-    if (kind == K_COAT) return 1.f;
+    // Directional closures already apply their entrance attenuation in build_closure.
+    // Match the CPU compensated_lobe and the sampled-direction path. Only the
+    // reciprocal model needs a second, normalized exit attenuation.
+    if (use_directional(c) || kind == K_COAT) return 1.f;
     float exit = 1.f, coat_w = 0.f, coat_alpha = 0.f, spec_alpha = 0.f, spec_eta = 1.f;
     bool spec = false;
     float returned_mean = 0.f;
