@@ -3849,7 +3849,10 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             float w = 1.0f;
             if (!st.camera_ray && st.mis_pdf > 0.0f && P.env_entry >= 0) {
                 float3 last=o-d*st.mis_distance;
-                bool source=P.fast_gi.z==10.f || (P.fast_gi.z==11.f && !st.diffuse_ray);
+                // An AO-limited escape can see sky behind an opaque wall
+                // that still blocks a full-length direct-light shadow ray.
+                // Use the source partition for both techniques on this edge.
+                bool source=P.fast_gi.z==10.f || (P.fast_gi.z==11.f && (!st.diffuse_ray || ao_ray));
                 float density=source ? portal_mis_density(c,last,d)
                     : window_pdf(c,last,d)*light_sel_pdf(c,last,uint(P.env_entry),st.mis_n);
                 w = still_mis(P,st.mis_pdf,density,false);
@@ -4236,9 +4239,12 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             if (valid && (dedicated || !split_sun || ls.emitter+1u != sun) && lamp_visible_at(c,ls.emitter,st.bounce)) {
                 if (ls.pdf > 0.0f && !is_zero(ls.le)) {
                     bool background=P.fast_gi.z>=10.f && int(ls.emitter)==P.env_entry;
+                    // A diffuse sample spends exactly one AO bounce. Predict
+                    // its terminal state before choosing a continuation lobe.
+                    bool diffuse_ao=P.fast_gi.x>0.f && ao_depth+1u>=uint(P.fast_gi.x);
                     float diffuse=0.f;
                     float4 fe = eval_closure(cl, wi, ls.dir,0xffffffffu,
-                                             background && P.fast_gi.z==11.f ? &diffuse : nullptr);
+                                             background && P.fast_gi.z==11.f && !diffuse_ao ? &diffuse : nullptr);
                     if (!is_zero(fe.xyz)) {
                         float3 so = offset_ray(p, dot(ng, ls.dir) >= 0.0f ? ng : -ng);
                         if (fiber) so=fiber_origin(center,tangent,radius,ls.dir);
@@ -4250,10 +4256,9 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                                 float w=1.f;
                                 if (ls.mis && !direct_only) {
                                     w=still_mis(P,ls.pdf,fe.w,true);
-                                    // Diffuse and shadow rays see the same external panes.
-                                    // Reweight this part with the actual proposal. The
-                                    // complement must keep the source partition on both
-                                    // paths. Average weights, never the PDFs inside them.
+                                    // Only nonterminal diffuse rays share the full
+                                    // shadow visibility. The proposal in the estimator
+                                    // denominator remains the actual draw density.
                                     if (background && diffuse<1.f)
                                         w=mix(still_mis(P,portal_mis_density(c,p,ls.dir),fe.w,true),w,diffuse);
                                 }
