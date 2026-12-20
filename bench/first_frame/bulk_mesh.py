@@ -64,7 +64,8 @@ def borrowed(collection, field, width, dtype):
 
 
 class Batch:
-    def __init__(self, stream, profile, borrow=True):
+    def __init__(self, stream, profile, borrow=True, *, patch=False):
+        self.patch = patch
         self.lib = library()
         self.stream = stream
         self.jobs = []
@@ -189,11 +190,25 @@ class Batch:
             self.stream.flush()
             self.stream.truncate(size)
             spans = (Span * len(self.jobs))(*(job[0] for job in self.jobs))
-            with mmap.mmap(self.stream.fileno(), size, access=mmap.ACCESS_WRITE) as out:
-                ptr = ct.addressof(ct.c_char.from_buffer(out))
-                status = self.lib.nb_mesh_batch(spans, len(spans), ptr, size//96)
-                if status:
-                    raise ValueError(f"invalid mesh data, batch rejected ({status})")
+            if self.patch and size <= 65536 * 96:
+                # Avoid dirty mmap teardown and libdispatch startup on a
+                # one-object patch. Only dense intervals can use this path.
+                buf = np.empty(size, np.uint8)
+                expand = self.lib.nb_mesh_stream
+                expand.argtypes = [ct.POINTER(Span), ct.c_size_t, ct.c_void_p, ct.c_size_t, ct.c_int]
+                expand.restype = ct.c_int
+                status = expand(spans, len(spans), buf.ctypes.data, size//96, 0)
+                if not status:
+                    self.stream.seek(0)
+                    if self.stream.write(buf) != size:
+                        raise OSError("incomplete mesh update")
+                    self.stream.flush()
+            else:
+                with mmap.mmap(self.stream.fileno(), size, access=mmap.ACCESS_WRITE) as out:
+                    ptr = ct.addressof(ct.c_char.from_buffer(out))
+                    status = self.lib.nb_mesh_batch(spans, len(spans), ptr, size//96)
+            if status:
+                raise ValueError(f"invalid mesh data, batch rejected ({status})")
             elapsed = (time.perf_counter()-start)*1000
             self.stats["bulk_expand_ms"] = elapsed
             self.stats["write_ms"] += elapsed

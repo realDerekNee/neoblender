@@ -615,13 +615,28 @@ class Capture(bpy.types.RenderEngine):
 
                 if early_handoff:
                     profile["walk_start_ms"] = 1000 * (time.perf_counter()-self_clock)
+                details = job.get("native_stream")
+                if details:
+                    walk_cost = {}
+                    tick = time.perf_counter()
+
+                    def section(label):
+                        nonlocal tick
+                        now = time.perf_counter()
+                        walk_cost[label] = walk_cost.get(label, 0.) + (now-tick)*1000
+                        tick = now
+
                 for i in dg.object_instances:
+                    if details:
+                        section("iterator_ms")
                     if not i.show_self:
                         continue
                     o, m = i.object, i.matrix_world
                     if split_plan:
                         splice()
                     first = len(blocks)
+                    if details:
+                        section("access_ms")
                     if o.type == "LIGHT":
                         lamp(o, m)
                     elif o.type == "CURVES":
@@ -655,8 +670,15 @@ class Capture(bpy.types.RenderEngine):
                                 o.to_mesh_clear()
                     elif o.type in ("VOLUME", "POINTCLOUD"):
                         notes.append([o.name, "unsupported " + o.type])
+                    if details:
+                        section(o.type.lower()+"_draw_ms")
                     if job.get("first_frame") and len(blocks) > first:
                         owners.append([o.name_full, first, len(blocks), bool(i.is_instance)])
+                    if details:
+                        section("owners_ms")
+                if details:
+                    section("iterator_ms")
+                    profile.update(walk_cost)
                 if split_plan:
                     splice()
                     if [o[0] for o in owners] != split_plan[2] or any(o[3] for o in owners):

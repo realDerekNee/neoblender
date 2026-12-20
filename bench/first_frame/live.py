@@ -87,7 +87,7 @@ def patch(bridge, spec, change, stages):
             borrow = bpy.app.version[:2] == (5, 3) and sys.byteorder == "little"
             # Fresh pointers after the edit. Never retain Blender-owned
             # storage across a topology operation or camera switch.
-            with Batch(stream, stats, borrow) as batch:
+            with Batch(stream, stats, borrow, patch=True) as batch:
                 bridge.geometry(stream, obj, obj.matrix_basis, obj.data, {"batch": batch})
             stages.update(read_ms=stats["bulk_read_ms"], expand_ms=stats["bulk_expand_ms"])
         else:

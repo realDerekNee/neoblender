@@ -91,6 +91,21 @@ class TestStream(unittest.TestCase):
                 batch.native_lanes()
                 batch.submit(record, bad, np.eye(4, dtype=np.float32), record[0], False)
 
+    def test_dense_patch_and_traditional_batch_have_identical_bytes(self):
+        with TemporaryDirectory() as temp:
+            folder = Path(temp)
+            rng = np.random.default_rng(77)
+            for n in (2, 9628, 65536, 65537):
+                indices = np.arange(n*3, dtype=np.int32)
+                loops = indices.reshape(-1, 3)
+                points = rng.random((len(indices), 3), np.float32)
+                record = points, indices, points, None, [(0, loops)]
+                for patch in (False, True):
+                    stats = {"write_ms": 0.}
+                    with (folder/str(patch)).open("w+b") as f, Batch(f, stats, False, patch=patch) as batch:
+                        batch.submit(record, loops, np.eye(4, dtype=np.float32), np.eye(3, dtype=np.float32), True)
+                self.assertTrue((folder/"True").read_bytes() == (folder/"False").read_bytes())
+
     def test_one_large_draw_can_cross_multiple_worker_boundaries(self):
         with TemporaryDirectory() as temp:
             folder = Path(temp)
