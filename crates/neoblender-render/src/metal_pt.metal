@@ -3564,6 +3564,8 @@ __attribute__((noinline)) float3 forward_emitter(thread const Ctx &ctx, float3 o
         c*=tr;
         lamp=forward_step(tp,mass,tr,1.f,maxc(sigma)>0.f,flight,seg.y<end);
     }
+    // The shared accumulator and both forward-hit kernels use one preset.
+    if (NB_UNCLAMPED) return c * lamp;
     return c*(lamp*min(1.f,CLAMP_INDIRECT*mass/max(dot(abs(c),float3(1.f)),1e-30f)));
 }
 
@@ -4157,7 +4159,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     float lp = pdf_sa * light_sel_pdf(c, mis_o, li,st.mis_n);
                     float w = st.mis_pdf > 0.0f ? still_mis(P,st.mis_pdf,lp,false) : 1.0f;
                     float3 clt = st.tp * rect_radiance(l, t) * w;
-                    if (!NB_UNCLAMPED && !sharp_caustics(P) && FC_HAS_VOLUME && local_fog(P) && st.bounce > 1u &&
+                    if (!sharp_caustics(P) && FC_HAS_VOLUME && local_fog(P) && st.bounce > 1u &&
                         roulette_depth(st.bounce, st.n_transp, st.mis_distance)) {
                         bool flight=!st.terminate_next && st.n_vol<P.volume_bounces && st.bounce<P.max_bounce;
                         clt = forward_emitter(c,o,d,t,st.tp,clt,sigma_t,flight);
@@ -7015,7 +7017,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                         float lp = pdf_sa * light_sel_pdf(c, mis_o, li);
                         float w = mis_pdf > 0.0f ? power_heuristic(mis_pdf, lp) : 1.0f;
                         float3 clt = tp * rect_radiance(l, t) * w;
-                        if (!NB_UNCLAMPED && !sharp_caustics(P) && FC_HAS_VOLUME && local_fog(P) && bounce > 1u &&
+                        if (!sharp_caustics(P) && FC_HAS_VOLUME && local_fog(P) && bounce > 1u &&
                             roulette_depth(bounce, n_transp, mis_distance)) {
                             bool flight=!terminate_next && n_vol<P.volume_bounces && bounce<P.max_bounce;
                             clt = forward_emitter(c,o,d,t,tp,clt,sigma_t,flight);

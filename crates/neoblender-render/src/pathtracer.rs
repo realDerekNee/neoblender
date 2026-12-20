@@ -3342,8 +3342,7 @@ fn trace_path<const SPLIT: bool>(
                             }
                             #[cfg(test)]
                             let before = c_lt;
-                            if !physics_unclamped()
-                                && !ctx.sharp_caustics
+                            if !ctx.sharp_caustics
                                 && bounce > 1
                                 && volume::roulette_depth(prev_alpha, bounce, n_transp)
                             {

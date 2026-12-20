@@ -36,7 +36,8 @@ class Integration(unittest.TestCase):
         self.assertIn("if ((m.flags & ~3u) != 0u) return;", metal)
         self.assertEqual(metal.count("if ((m.flags & ~3u) == 0u &&"), 2)
         self.assertEqual(metal.count("if (l.kind > K_GLASS) return"), 2)
-        self.assertEqual(metal.count("if (!NB_UNCLAMPED && !sharp_caustics(P) && FC_HAS_VOLUME"), 2)
+        self.assertEqual(metal.count("if (!sharp_caustics(P) && FC_HAS_VOLUME"), 2)
+        self.assertIn("if (NB_UNCLAMPED) return c * lamp;", metal)
         self.assertIn("NonNull::from(&mask).cast(), MTLDataType::UInt, 14", host)
 
     def test_params_replay_is_appended(self):

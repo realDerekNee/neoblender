@@ -6,7 +6,7 @@ from lease import run, root, examples
 from products import shot
 
 
-def render(folder, items, spp, focus=False, minimum=96):
+def render(folder, items, spp, focus=False, minimum=96, *, dispatch=run):
     # Cost per frame is deliberately measured inside the native program, including
     # scene synthesis, AS upload, trace, denoising and display, before disk I/O.
     snapshots = []
@@ -20,7 +20,7 @@ def render(folder, items, spp, focus=False, minimum=96):
     log = folder / "log.txt"
     offset = log.stat().st_size if log.exists() else 0
     settings = dict(NB_ADAPTIVE="0.01", NB_CORE_FOCUS=str(minimum), NB_CORE_PACK="1", NB_DEBUG="1") if focus else {}
-    output = run([examples / "volume_frames", 1920, spp, *snapshots], log, **settings)
+    output = dispatch([examples / "volume_frames", 1920, spp, *snapshots], log, **settings)
     rows = []
     for s in output.splitlines():
         if not s.startswith(str(folder)):
