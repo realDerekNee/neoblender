@@ -15,7 +15,9 @@ def product(d, p, k, fresh):
         prefix = d / "ticket4"
         base = Path(load(prefix / "shared.json")["owner"])
         assert load(prefix / k / "complete.json")["pairs"] == 6
-        assert base.parent == d.parent / "round164" and (base / "done.json").exists()
+        assert (
+            base.parent == d.parent / "round164" or base == d / "product_only"
+        ) and (base / "done.json").exists()
         stamp = load(base / "lease.json")
         flag = "measured"
     else:

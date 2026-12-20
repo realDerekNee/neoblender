@@ -359,7 +359,9 @@ def check_passthrough(root, t, p, until):
     with tempfile.TemporaryDirectory(dir=HERE) as tmp:
         dest = Path(tmp)
         frame = np.zeros((h, w, 3, 4), dtype="<f4")
-        frame[:, :, 0, :3] = x[::-1]
+        # The native film and saved RGB are both top-down. unpack() and
+        # Blender readback each invert rows exactly once.
+        frame[:, :, 0, :3] = x
         frame[:, :, 0, 3] = np.linspace(0.25, 1.25, w, dtype="<f4")
         frame.tofile(dest / "0.film")
         del frame
