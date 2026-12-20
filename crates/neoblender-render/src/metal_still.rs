@@ -633,6 +633,9 @@ pub(super) struct Passes<'a> {
     last_yield: Instant,
     gpu_burst: Option<Duration>,
     pub yields: usize,
+    pub idle: Duration,
+    encode_during_gap: bool,
+    resume: Option<Instant>,
     checked: usize,
     total: usize,
     pub commands: Vec<Command>,
@@ -649,6 +652,9 @@ impl<'a> Passes<'a> {
             last_yield: Instant::now(),
             gpu_burst: None,
             yields: 0,
+            idle: Duration::ZERO,
+            encode_during_gap: false,
+            resume: None,
             checked: 0,
             total: 0,
             commands: Vec::new(),
@@ -674,6 +680,25 @@ impl<'a> Passes<'a> {
         }
     }
 
+    // Only the serial wavefront path with its adaptive check appended
+    // has a single commit site. The just-finished command must have
+    // completed before we reuse any encoding resources or shared buffers.
+    pub(super) fn overlap_encoding(&mut self) {
+        self.encode_during_gap = self.gpu_burst.is_some() && self.limit == 1;
+    }
+
+    pub(super) fn before_commit(&mut self) {
+        if let Some(end) = self.resume.take() {
+            let start = Instant::now();
+            let remaining = end.saturating_duration_since(start);
+            if !remaining.is_zero() {
+                std::thread::sleep(remaining);
+            }
+            self.last_yield = Instant::now();
+            self.idle += self.last_yield - start;
+        }
+    }
+
     pub fn submitted(&mut self, cb: Command) -> Result<(), String> {
         let timer = self.gpu_burst.map(|_| cb.clone());
         self.commands.push(cb);
@@ -691,8 +716,10 @@ impl<'a> Passes<'a> {
                 .and_then(|p| p.pause(self.gpu_burst.unwrap_or_else(|| self.last_yield.elapsed())))
             {
                 self.gpu_burst = self.gpu_burst.map(|_| Duration::ZERO);
-                std::thread::sleep(gap);
-                self.last_yield = Instant::now();
+                self.resume = Some(Instant::now() + gap);
+                if !self.encode_during_gap {
+                    self.before_commit();
+                }
                 self.yields += 1;
             }
         }
@@ -736,6 +763,7 @@ impl<'a> Passes<'a> {
 
 impl Drop for Passes<'_> {
     fn drop(&mut self) {
+        self.before_commit();
         // Also runs on early returns inside encoding, before the leases on
         // the mutable accumulators are released.
         for cb in &self.commands[self.checked..] {

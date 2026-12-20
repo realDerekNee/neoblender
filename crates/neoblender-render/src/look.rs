@@ -254,9 +254,71 @@ pub fn apply_look_in_frame(img: &mut ImageBuffer, look: &LookSettings, seed: u64
     });
 }
 
+// This restricted lens stage has no neighbour reads. Match the full
+// conversion, including the u8 rounding and existing alpha, without
+// building two extra full-resolution RGB arrays.
+pub(crate) fn vignette_only(img: &mut ImageBuffer, look: &LookSettings, frame: [u32; 4]) -> bool {
+    if look.chromatic != 0.
+        || look.halation != 0.
+        || look.grain != 0.
+        || !look.vignette.is_finite()
+        || look.vignette <= 0.
+        || img.width < 2
+        || img.height < 2
+    {
+        return false;
+    }
+    let fw = frame[2].max(img.width) as f32;
+    let fh = frame[3].max(img.height) as f32;
+    let cx = (fw - 1.) * 0.5 - frame[0] as f32;
+    let cy = (fh - 1.) * 0.5 - frame[1] as f32;
+    let hd = 0.5 * (fw * fw + fh * fh).sqrt();
+    let vig = look.vignette.min(1.);
+    let lut: [f32; 256] = std::array::from_fn(|v| srgb_to_linear(v as f32 / 255.0));
+    img.rgba
+        .par_chunks_mut(img.width as usize * 4)
+        .enumerate()
+        .for_each(|(y, row)| {
+            let dy = (y as f32 - cy) / hd;
+            for (x, p) in row.chunks_exact_mut(4).enumerate() {
+                if p[0] | p[1] | p[2] == 0 {
+                    continue;
+                }
+                let dx = (x as f32 - cx) / hd;
+                let v = vignette_factor((dx * dx + dy * dy).sqrt(), vig);
+                for channel in &mut p[..3] {
+                    let d = linear_to_srgb(lut[*channel as usize] * v);
+                    *channel = (d.clamp(0., 1.) * 255. + 0.5) as u8;
+                }
+            }
+        });
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn single_vignette_matches_all_codes_and_odd_windows() {
+        for (w, h, frame) in [(257, 51, [0, 0, 257, 51]), (73, 113, [17, 59, 320, 244])] {
+            let mut img = ImageBuffer::new(w, h, [0, 0, 0, 0]);
+            for (i, p) in img.rgba.chunks_exact_mut(4).enumerate() {
+                p.copy_from_slice(&[i as u8, (i * 17) as u8, (i * 37) as u8, (i / 256) as u8]);
+            }
+            for v in [0.1, 0.5, 1.0] {
+                let mut a = ImageBuffer::new(w, h, [0; 4]);
+                a.rgba.clone_from(&img.rgba);
+                let mut b = ImageBuffer::new(w, h, [0; 4]);
+                b.rgba.clone_from(&img.rgba);
+                let setting = look(v, 0., 0., 0.);
+                apply_look_in_frame(&mut a, &setting, 41, frame);
+                assert!(vignette_only(&mut b, &setting, frame));
+                assert!(a.rgba == b.rgba);
+            }
+            assert!(!vignette_only(&mut img, &look(0.1, 0., 0., 0.1), frame));
+        }
+    }
 
     fn flat(w: u32, h: u32, v: u8) -> ImageBuffer {
         ImageBuffer::new(w, h, [v, v, v, 255])

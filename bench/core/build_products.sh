@@ -27,7 +27,7 @@ for file in metal_pt.metal metal_pt.rs metal_still.rs lightmix.rs; do
 done
 if [[ $name =~ ^v(7[4-9]|[89][0-9]|1[0-9][0-9])$ ]]; then
     # Preserve the Studio shot and camera definitions from round 68.
-    for file in envmap.rs microfacet.rs metal_nn.rs metal_nn.metal pathtracer/coat.rs pathtracer/conductor.rs pathtracer/glass_flux.rs; do
+    for file in look.rs envmap.rs microfacet.rs metal_nn.rs metal_nn.metal pathtracer/coat.rs pathtracer/conductor.rs pathtracer/glass_flux.rs; do
         file=crates/neoblender-render/src/$file
         if git cat-file -e "$snapshot:$file" 2>/dev/null; then
             mkdir -p "$src/$(dirname "$file")"

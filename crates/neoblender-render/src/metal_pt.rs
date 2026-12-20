@@ -814,6 +814,7 @@ impl Drop for AnimAcc {
 struct AdaptiveGpu {
     neighbor: bool,
     flat_end: u32,
+    plane_edge: u32,
     glass_floor: u32,
     interior: bool,
     early_span: bool,
@@ -838,6 +839,7 @@ impl AdaptiveGpu {
         Ok(Self {
             neighbor: false,
             flat_end: 0,
+            plane_edge: 0,
             glass_floor: 0,
             interior: false,
             early_span: false,
@@ -888,7 +890,8 @@ impl AdaptiveGpu {
                 | (u32::from(self.neighbor && p.sample_start + p.sample_count == 1) << 5)
                 | (u32::from(self.glass_floor > 8 && p.sample_start + p.sample_count < self.glass_floor) << 6)
                 | (u32::from(self.interior && p.sample_start + p.sample_count == 48) << 7)
-                | (self.flat_end << 8);
+                | (self.flat_end << 8)
+                | (self.plane_edge << 16);
             // Shared storage. The previous adaptive command has completed.
             // Bright glass pixels can retire at the first decision. Keep
             // their projected extent when protecting reflected pixels at
@@ -1165,6 +1168,14 @@ fn projected_rectangles_preserve_support_and_mis_energy() {
     }
 }
 
+// Same compute functions as the ordinary opaque path. All four
+// stages use wf_shade's binding layout throughout a bounce loop.
+struct BoundPsos {
+    prepare: Pso,
+    hit: Pso,
+    visibility: Pso,
+}
+
 struct WfSpecPsos {
     intersect: Pso,
     intersect_exact: Pso,
@@ -1324,6 +1335,7 @@ struct Gpu {
     psos: [OnceLock<Result<Pso, String>>; 512],
     /// Wavefront unspecialized helper pipelines.
     wf_common: OnceLock<Result<WfCommonPsos, String>>,
+    opaque_bound: OnceLock<Result<BoundPsos, String>>,
     /// Auxiliary coherent ideal-specular guide pass, with/without alpha transparency.
     guide_psos: [OnceLock<Result<Pso, String>>; 2],
     compact_guide_psos: [OnceLock<Result<Pso, String>>; 2],
@@ -1551,6 +1563,36 @@ impl Gpu {
                 )
             })
             .as_deref()
+            .map_err(|e| e.clone())
+    }
+
+    // This cache has one key: no transmission, transparency, volume,
+    // raster, grids, sorting, source rejection, or in-shader traversal.
+    fn opaque_bindings(&self) -> Result<&BoundPsos, String> {
+        self.opaque_bound
+            .get_or_init(|| {
+                let spec = |entry| {
+                    self.make_spec_pso_features(
+                        entry,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        ShadeSpec::default(),
+                    )
+                };
+                Ok(BoundPsos {
+                    prepare: self.make_plain_pso("wf_prep_step_bound")?,
+                    hit: spec("wf_intersect_bound")?,
+                    visibility: spec("wf_shadow_bound")?,
+                })
+            })
+            .as_ref()
             .map_err(|e| e.clone())
     }
 
@@ -1806,6 +1848,7 @@ fn init() -> Result<Gpu, String> {
         lib,
         psos: std::array::from_fn(|_| OnceLock::new()),
         wf_common: OnceLock::new(),
+        opaque_bound: OnceLock::new(),
         guide_psos: [OnceLock::new(), OnceLock::new()],
         compact_guide_psos: [OnceLock::new(), OnceLock::new()],
         mark_guide_psos: [OnceLock::new(), OnceLock::new()],
@@ -2376,7 +2419,12 @@ fn inline_opaque_cache_disjoint() {
             for k in 0..=2 * MAX_RECT_ENTRIES {
                 let projected = k > MAX_RECT_ENTRIES;
                 let rect_entries = if projected { k - MAX_RECT_ENTRIES } else { k };
-                let spec = ShadeSpec { inline_rays, fixed_lobes, rect_entries, projected };
+                let spec = ShadeSpec {
+                    inline_rays,
+                    fixed_lobes,
+                    rect_entries,
+                    projected,
+                };
                 assert_eq!(spec.cache_group() / stride, usize::from(inline_rays));
                 assert!(slots.insert(spec.cache_group()));
             }
@@ -3507,6 +3555,18 @@ fn render_attempt(
     if let Some(mask) = adaptive_gpu.as_mut() {
         mask.neighbor = neighbor;
         mask.flat_end = flat_end;
+        if flat_end != 0 && !has_transmission {
+            mask.plane_edge = match neoblender_ir::envvar::var("CORE_PLANE_EDGE").as_deref() {
+                Ok("1") => 1, // eight-pixel ring
+                Ok("2") => 2, // two rings, redistribute dim surfaces
+                Ok("3") => 3, // one ring, redistribute dim surfaces
+                Ok("4") => 4, // two rings, retain original dim threshold
+                _ => 0,
+            };
+            if dbg && mask.plane_edge != 0 {
+                eprintln!("nb: plane edge mode={}", mask.plane_edge);
+            }
+        }
         if dbg && flat_end > 0 {
             eprintln!("nb: plane samples={flat_end} sparse_batch={opaque_batch}");
         }
@@ -3748,6 +3808,26 @@ fn render_attempt(
             && !profile_passes
             && diagnostic.is_none()
             && neoblender_ir::envvar::var("CORE_JOIN_CHECK").as_deref() == Ok("1");
+        let overlap = join && neoblender_ir::envvar::var("CORE_OVERLAP").as_deref() == Ok("1");
+        if overlap {
+            passes.overlap_encoding();
+        }
+        let clock = serial_tiles && dbg && neoblender_ir::envvar::var("CORE_CLOCK").as_deref() == Ok("1");
+        let bound = (join
+            && !sort
+            && !source_query
+            && inline == 0
+            && !raster
+            && sort_opaque_paths(has_transmission, has_transparent, has_volume, di == 0)
+            && neoblender_ir::envvar::var("CORE_BOUND").as_deref() == Ok("1"))
+        .then(|| g.opaque_bindings())
+        .transpose()?;
+        if bound.is_some() && dbg {
+            eprintln!("nb: shared opaque bindings");
+        }
+        let mut encode_ms = 0.;
+        let mut commit_ms = 0.;
+        let mut wait_ms = 0.;
         let mut joined = 0;
         let guarded_glass = serial_tiles && glass_floor >= 48;
         let path_cap = if guarded_glass {
@@ -3821,6 +3901,7 @@ fn render_attempt(
             let first_row = next_row;
             next_row += rows;
             let pass_end = s0 + params.sample_count;
+            let begin_encoding = clock.then(std::time::Instant::now);
             let new_command = || -> Result<_, String> {
                 let cb = trace_command()?;
                 if core {
@@ -3948,6 +4029,49 @@ fn render_attempt(
                 height: 1,
                 depth: 1,
             };
+            let bind_shading = |enc: &ProtocolObject<dyn MTLComputeCommandEncoder>, q_in: &Buffer, q_out: &Buffer| unsafe {
+                let bufs: [(&Buffer, usize); 23] = [
+                    (&b_tris, 1),
+                    (&b_triv, 2),
+                    (&b_mats, 3),
+                    (&b_objinv, 4),
+                    (&b_lights, 5),
+                    (&b_sel_cdf, 6),
+                    (&b_sel_pdf, 7),
+                    (&b_meshl, 8),
+                    (&b_mesh_alias, 9),
+                    (&b_t2m, 10),
+                    (&b_env, 11),
+                    (&b_env_alias, 12),
+                    (&g.tab, 14),
+                    (&g.sobol, 15),
+                    (&wf.rays, 16),
+                    (&wf.hits, 17),
+                    (&wf.states, 18),
+                    (&wf.outs, 19),
+                    (&wf.shadows, 20),
+                    (if sort { &wf.q_exact } else { q_in }, 21),
+                    (q_out, 22),
+                    (&controls, 23),
+                    (&wf.shadows_p, 24),
+                ];
+                for (b, i) in bufs {
+                    enc.setBuffer_offset_atIndex(Some(b), 0, i);
+                }
+            };
+            if bound.is_some() {
+                // setBytes copies these parameters. No storage or queue is
+                // reused by a different command until Passes has drained it.
+                unsafe {
+                    enc.setBytes_length_atIndex(params_ptr, params_len, 0);
+                    bind_shading(&enc, &wf.q_a, &wf.q_b);
+                    enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 25);
+                    enc.setBuffer_offset_atIndex(Some(&b_p2t), 0, 26);
+                    enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 27);
+                    enc.setBuffer_offset_atIndex(Some(&wf.q_exact), 0, 28);
+                    enc.setBuffer_offset_atIndex(Some(&b_partners), 0, 29);
+                }
+            }
             for step in 0..max_steps {
                 let (q_in, q_out) = if step % 2 == 0 {
                     (&wf.q_a, &wf.q_b)
@@ -3955,6 +4079,30 @@ fn render_attempt(
                     (&wf.q_b, &wf.q_a)
                 };
 
+                if let Some(k) = bound {
+                    // Keep separate traversal and visibility pipelines. Metal
+                    // serial dispatch ordering is the same as below.
+                    let one = MTLSize {
+                        width: 1,
+                        height: 1,
+                        depth: 1,
+                    };
+                    enc.setComputePipelineState(&k.prepare);
+                    enc.dispatchThreads_threadsPerThreadgroup(one, one);
+                    unsafe {
+                        if step != 0 {
+                            enc.setBuffer_offset_atIndex(Some(q_in), 0, 21);
+                            enc.setBuffer_offset_atIndex(Some(q_out), 0, 22);
+                        }
+                        for (pso, offset) in [(&k.hit, 16), (&wfs.shade, 16), (&k.visibility, 32)] {
+                            enc.setComputePipelineState(pso);
+                            enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                                &controls, offset, wf_tg,
+                            );
+                        }
+                    }
+                    continue;
+                }
                 enc.setComputePipelineState(&wfc.prep_step);
                 unsafe {
                     enc.setBuffer_offset_atIndex(Some(&controls), 0, 0);
@@ -4031,34 +4179,7 @@ fn render_attempt(
                         enc.setBuffer_offset_atIndex(Some(&b_p2t), 0, 26);
                     }
                     enc.setBytes_length_atIndex(params_ptr, params_len, 0);
-                    let bufs: [(&Buffer, usize); 23] = [
-                        (&b_tris, 1),
-                        (&b_triv, 2),
-                        (&b_mats, 3),
-                        (&b_objinv, 4),
-                        (&b_lights, 5),
-                        (&b_sel_cdf, 6),
-                        (&b_sel_pdf, 7),
-                        (&b_meshl, 8),
-                        (&b_mesh_alias, 9),
-                        (&b_t2m, 10),
-                        (&b_env, 11),
-                        (&b_env_alias, 12),
-                        (&g.tab, 14),
-                        (&g.sobol, 15),
-                        (&wf.rays, 16),
-                        (&wf.hits, 17),
-                        (&wf.states, 18),
-                        (&wf.outs, 19),
-                        (&wf.shadows, 20),
-                        (if sort { &wf.q_exact } else { q_in }, 21),
-                        (q_out, 22),
-                        (&controls, 23),
-                        (&wf.shadows_p, 24),
-                    ];
-                    for (b, i) in bufs {
-                        enc.setBuffer_offset_atIndex(Some(b), 0, i);
-                    }
+                    bind_shading(&enc, q_in, q_out);
                     enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
                         &controls, 16, wf_tg,
                     );
@@ -4129,12 +4250,28 @@ fn render_attempt(
                 // after that resolve, then publish the next list.
                 let mut p = params;
                 p.pad_g[1] = 0;
-                adaptive_gpu.as_ref().unwrap().encode_check(&cb, &p, &acc_c, &acc_a, &acc_n)?;
+                adaptive_gpu
+                    .as_ref()
+                    .unwrap()
+                    .encode_check(&cb, &p, &acc_c, &acc_a, &acc_n)?;
                 joined += 1;
             }
             let timed = serial_tiles.then(|| cb.clone());
+            if let Some(t) = begin_encoding {
+                encode_ms += t.elapsed().as_secs_f64() * 1000.;
+            }
+            passes.before_commit();
+            let begin_commit = clock.then(std::time::Instant::now);
             cb.commit();
+            if let Some(t) = begin_commit {
+                commit_ms += t.elapsed().as_secs_f64() * 1000.;
+            }
+            let begin_wait = clock.then(std::time::Instant::now);
+            let idle = passes.idle;
             passes.submitted(cb)?;
+            if let Some(t) = begin_wait {
+                wait_ms += (t.elapsed().saturating_sub(passes.idle - idle)).as_secs_f64() * 1000.;
+            }
             if profile_passes {
                 pass_labels.push(0usize);
             }
@@ -4196,6 +4333,12 @@ fn render_attempt(
                     break;
                 }
             }
+        }
+        // No idle credit crosses the trace boundary or reaches the next frame.
+        passes.before_commit();
+        if clock {
+            let idle_ms = passes.idle.as_secs_f64() * 1000.;
+            eprintln!("nb: submit overlap={overlap} encode={encode_ms:.5} commit={commit_ms:.5} wait={wait_ms:.5} idle={idle_ms:.5}");
         }
         if serial_tiles && dbg {
             if join {
@@ -6889,6 +7032,46 @@ impl GpuAnimSession {
 #[cfg(test)]
 #[test]
 #[ignore = "requires an idle Metal ray-tracing GPU"]
+fn core_metal_plane_proximity() {
+    objc2::rc::autoreleasepool(|_| {
+        let g = gpu().unwrap();
+        const W: usize = 35;
+        const C: usize = W * W / 2;
+        let probe = |mode, offset: usize, centre| {
+            let mut gpu = AdaptiveGpu::new(g, W * W, true).unwrap();
+            gpu.flat_end = 4;
+            gpu.plane_edge = mode;
+            gpu.neighbor = true;
+            let mut radiance = vec![[0.2f32; 4]; W * W];
+            radiance[C][0] = centre;
+            radiance[C - 1][0] = 0.5;
+            let color = buf_with(&g.dev, &radiance).unwrap();
+            let albedo = buf_with(&g.dev, &vec![[0.2f32, 0.2, 0.2, 1.]; W * W]).unwrap();
+            let mut normals = vec![[0f32, 0., 1., 0.]; W * W];
+            normals[C + offset] = [1., 0., 0., 0.];
+            let normals = buf_with(&g.dev, &normals).unwrap();
+            let p = Params {
+                width: W as u32,
+                height: W as u32,
+                guide_mode: 0x1800,
+                adaptive_threshold: 0.45,
+                sample_count: 1,
+                ..Default::default()
+            };
+            crate::metal_still::run(true, 0, |a| gpu.check(g, &p, &color, &albedo, &normals, a)).unwrap();
+            // check() completed the GPU pass writing this shared mask.
+            unsafe { gpu.active.contents().as_ptr().cast::<u32>().add(C).read() }
+        };
+        assert_eq!(probe(0, 8, 0.), 2);
+        assert_eq!(probe(1, 8, 0.), 1);
+        assert_eq!(probe(1, 8, 2.), 1);
+        assert_eq!(probe(1, 10, 0.), 2);
+    });
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires a queued Metal ray-tracing GPU"]
 fn core_metal_focus_guards() {
     objc2::rc::autoreleasepool(|_| {
         let g = gpu().unwrap();
