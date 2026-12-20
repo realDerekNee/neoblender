@@ -6,7 +6,7 @@ import numpy as np
 from glass_edge import Y, profile_samples
 from glass_round import out, read, root
 from glass_score import regions
-from glass_summary import collect
+from glass_summary import collect, featured
 from PIL import Image
 from score import load
 from sheets import area, gold, ink, label, muted, openpng, sheet, teal, text
@@ -220,11 +220,10 @@ def main():
     rows = collect()
     frames = read(root / "quality.csv")
     speed(rows)
-    for r in rows:
+    for r in featured(rows):
         if not r["ratio"]:
             continue
-        if r["policy"] == "same-tier" or (r["policy"] == "matched" and r["w"] == "1920"):
-            comparison(r, frames)
+        comparison(r, frames)
         if r["policy"] == "sharp":
             edge_chart(r, frames)
 

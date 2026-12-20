@@ -1,6 +1,7 @@
 """Machine-derived audit tables for the glass round. All labels map back to individual source frames."""
 
 from glass_round import criteria, read, root
+from glass_summary import featured
 from sheets import label
 
 
@@ -52,11 +53,7 @@ def run():
         (False, "原分辨率，固定上一轮 Cycles 门槛"),
         (True, "1920 × 1080，最高已通过的整帧 Cycles 档"),
     ]:
-        selected = [
-            p
-            for p in summary
-            if (p["w"] == "1920") == hd and p["policy"] == ("matched" if hd else "same-tier")
-        ]
+        selected = [p for p in featured(summary) if (p["w"] == "1920") == hd]
         assert len(selected) == 4
         lines.extend([f"## {title}", ""])
         table = []

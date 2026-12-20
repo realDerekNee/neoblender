@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 
 from glass import strip_join
 from glass_round import criteria, profile
-from glass_summary import scope, select
+from glass_summary import featured, scope, select
 from PIL import Image
 
 
@@ -51,6 +51,14 @@ class TestStrictSelection(unittest.TestCase):
         self.assertEqual(scope(pts, set(), edges, protect=False), {"p", "b", "d"})
         self.assertEqual(scope(pts, set(), edges, protect=False, sharp=True), {"d"})
         self.assertEqual(scope([dict(r, w="640") for r in pts], {"b", "d"}, edges), {"d"})
+
+    def test_hd_water_headline_never_substitutes_a_softer_frame(self):
+        other = {"scene": "whisky", "w": "1920", "policy": "matched", "ratio": "4.1"}
+        soft = dict(other, scene="water", ratio="12")
+        sharp = dict(soft, policy="sharp", ratio="4")
+        self.assertEqual(list(featured([soft, sharp, other])), [sharp, other])
+        sharp["ratio"] = ""
+        self.assertEqual(next(featured([soft, sharp]))["ratio"], "")
 
     def test_diagnostic_strips_keep_original_columns_and_require_all_receipts(self):
         with TemporaryDirectory(dir=".") as d:

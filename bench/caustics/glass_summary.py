@@ -75,6 +75,17 @@ def scope(frames, good, edges, protect=True, sharp=False):
     return {r["tag"] for r in frames if ok(r)}
 
 
+def featured(rows):
+    """Select the same headline in the four-way table and the paired crops."""
+    for r in rows:
+        if r["w"] != "1920":
+            if r["policy"] == "same-tier":
+                yield r
+        elif r["policy"] == ("sharp" if r["scene"] == "water" else "matched"):
+            # Do not substitute a faster, still-too-wide caustic.
+            yield r
+
+
 def collect():
     raw = read(root / "quality.csv")
     matches = read(root / "matches.csv")
