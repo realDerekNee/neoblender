@@ -103,6 +103,52 @@ def verify_port(folder, trials):
     print("R7/R8:", len(pairs), "pairs, identical", sum(r["same"] == "True" for r in pairs))
 
 
+def check_bottle(folder):
+    """Recompute each paired change before pooling variance across independent engines."""
+    from statistics import fmean, variance
+
+    shots = {int(r["frame"]): r for r in read(folder / "matched.csv") if r["scene"] == "perfume"}
+    body = read(folder / "body-components.csv")
+    assert len(body) == len(shots) == 13 and {int(r["frame"]) for r in body} == set(shots)
+    for row in body:
+        for side in ("", "cy_"):
+            total = float(shots[int(row["frame"])][side + "body"])
+            dc2 = fmean(float(row[side + c]) ** 2 for c in "RGB")
+            assert math.isclose(dc2, float(row[side + "dc"]) ** 2)
+            assert math.isclose(total, float(row[side + "rmse"]))
+            assert math.isclose(total**2, dc2 + float(row[side + "spatial"]) ** 2)
+    measurements = defaultdict(dict)
+    seeds = {n: {1237 + j * 3343 for j in range(12)} for n in [80, 512]}
+    seeds[2048] = {4741 + j * 739 for j in range(6)}
+    parts = ("volume+diffuse", "glossy", "transmission", "all")
+    for r in read(folder / "bottle-seeds.csv"):
+        n, seed = int(r["spp"]), int(r["seed"])
+        assert r["engine"] == ("cycles" if n == 2048 else "line")
+        assert seed in seeds[n] and r["part"] in parts and r["channel"] in set("RGB")
+        values = measurements[n, r["part"], r["channel"]]
+        assert seed not in values and r["sha_capped"] != r["sha_free"]
+        assert math.isclose(float(r["uncapped"]) - float(r["capped"]), float(r["change"]), abs_tol=1e-15)
+        values[seed] = r
+    summary = read(folder / "bottle-clamp.csv")
+    assert len(summary) == 24
+    assert {(int(r["spp"]), r["part"], r["channel"]) for r in summary} == {
+        (n, p, c) for n in [80, 512] for p in parts for c in "RGB"
+    }
+    for row in summary:
+        for key in ("capped", "uncapped", "change"):
+            errors = []
+            for n, side in [(int(row["spp"]), "neo"), (2048, "cy")]:
+                group = measurements[n, row["part"], row["channel"]]
+                assert set(group) == seeds[n]
+                data = [float(r[key]) for r in group.values()]
+                assert math.isclose(fmean(data), float(row[key + "_" + side]), abs_tol=1e-15)
+                errors.append(variance(data) / len(data))
+            gap = float(row[key + "_neo"]) - float(row[key + "_cy"])
+            assert math.isclose(gap, float(row[key + "_gap"]), abs_tol=1e-15)
+            assert math.isclose(math.sqrt(sum(errors)), float(row[key + "_se"]), abs_tol=1e-15)
+    print("Bottle: 13 MSE decompositions and 24 paired estimates verified")
+
+
 def check(folder, images=False):
     c = read(folder / "cycles.csv")
     assert len(c) == 39
@@ -175,4 +221,5 @@ def check(folder, images=False):
 
 if __name__ == "__main__":
     assert __debug__
+    check_bottle(Path(sys.argv[1]))
     check(Path(sys.argv[1]), "--images" in sys.argv)

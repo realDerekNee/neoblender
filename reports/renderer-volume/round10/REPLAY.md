@@ -18,7 +18,7 @@ python3 check_pixels.py
 python3 bench/volume/v10/verify10.py reports/renderer-volume/round10/proof
 ```
 
-这个程序复核 13 帧整组的版本一致性、计时分项、两半参考下限和峰位、R8 的两套 45 项与小灯、成对钳制数据及匿名图指纹。它用账本计算，不能代替上面的原图检查。
+这个程序复核 13 帧整组的版本一致性、计时分项、两半参考下限和峰位、R8 的两套 45 项与小灯、成对钳制数据、瓶身分解与配对标准误及匿名图指纹。它用账本计算，不能代替上面的原图检查。
 
 ## 在 Studio 上重新渲染
 
@@ -73,6 +73,8 @@ run_volume_r10 "$w/check10.py" clear normal metal
 run_volume_r10 "$w/probe10.py" base glass,perfume,1536,80,56,31,1,36
 "$py" "$w/raw10.py"
 run_volume_r10 "$w/body10.py" line cycles
+run_volume_r10 "$w/paired10.py" cpu cycles
+"$py" "$w/paired10.py" score
 "$py" "$w/paths10.py"
 run_volume_r10 "$w/shaft10.py"
 run_volume_r10 "$w/guide10.py" clear 16
@@ -88,6 +90,9 @@ mkdir -p "$out/proof"
 cp -R reports/renderer-volume/round10/proof/r8 reports/renderer-volume/round10/proof/clamp "$out/proof/"
 "$py" "$w/export10.py" "$out" base=02d49d0 line=34d49cb fan=6d90016 clear=752014b -- r8port mist thick select rim24 veil
 "$py" "$w/compare10.py" "$out"
+"$py" "$w/bias10.py" "$out"
+cp "$z/escape/means.csv" "$out/proof/bottle-clamp.csv"
+cp "$z/escape/paired.csv" "$out/proof/bottle-seeds.csv"
 "$py" "$w/verify10.py" "$out/proof" --images
 "$py" "$w/check_pixels.py" "$out"
 ```

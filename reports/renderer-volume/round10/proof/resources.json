@@ -1,0 +1,41 @@
+{
+  "reclaimed_bytes": 5365844789,
+  "batches": [
+    {
+      "batch": "reclaim-build",
+      "count": 864,
+      "bytes": 557681348,
+      "sha256": "2b4310bb4277e89c7b6d0a85a84a9ee2b5e22af652d7aa1f0851a2631a41b87d"
+    },
+    {
+      "batch": "reclaim-early",
+      "count": 65,
+      "bytes": 1957478544,
+      "sha256": "403a9423185546647662c345eed0b3c9ab2b7bf40d9ba0dbf931931d879359de"
+    },
+    {
+      "batch": "reclaim-extra",
+      "count": 14,
+      "bytes": 53056912,
+      "sha256": "7b178f9920750c8ea9fad01c3e8def8834a4330eb2514cfab0a36624e37ff1f3"
+    },
+    {
+      "batch": "reclaim-old",
+      "count": 25,
+      "bytes": 1778996000,
+      "sha256": "3ea74c91cdb5e9397f9294e2a11f680968aa6d89ca8135ebdc1eed190630e0f5"
+    },
+    {
+      "batch": "reclaim-probe",
+      "count": 1539,
+      "bytes": 847502785,
+      "sha256": "9cba5e4b70b4ca6d84208f8b69e7d0fac378d642ed9ce5c3f9dd5f145642d7fd"
+    },
+    {
+      "batch": "reclaim-raw",
+      "count": 376,
+      "bytes": 171129200,
+      "sha256": "de499e8480461b3c6290f34c0e096f57f0f5522f99a729ba76075973867815da"
+    }
+  ]
+}
