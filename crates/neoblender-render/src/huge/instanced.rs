@@ -201,6 +201,8 @@ struct Shadows {
     bodies: Vec<String>,
     fallback: bool,
     scattering: bool,
+    // Bit i corresponds to shadow program i, including the reserved zero slot.
+    ray_dependent: u32,
 }
 impl Shadows {
     fn add(&mut self, m: &Value, program: &mut Program) -> u32 {
@@ -218,11 +220,14 @@ impl Shadows {
         if !program.transparent || opaque_for_shadow(m) {
             return 4;
         }
-        if let Some(body) = Self::slice(m, &program.rows) {
+        if let Some((body, ray_dependent)) = Self::slice(m, &program.rows) {
             let id = self.bodies.iter().position(|x| x == &body).unwrap_or(self.bodies.len());
             if id < 24 {
                 if id == self.bodies.len() {
                     self.bodies.push(body);
+                }
+                if ray_dependent {
+                    self.ray_dependent |= 1 << (id + 1);
                 }
                 program.rows[7][3] = (id + 1) as f32;
                 return 16;
@@ -232,7 +237,7 @@ impl Shadows {
         0
     }
 
-    fn slice(m: &Value, rows: &[[f32; 4]]) -> Option<String> {
+    fn slice(m: &Value, rows: &[[f32; 4]]) -> Option<(String, bool)> {
         use std::fmt::Write;
         let graph = &m["node_graph"];
         let ops = graph["ops"].as_array()?;
@@ -263,6 +268,12 @@ impl Shadows {
                 }
             }
         }
+        // Flags 2 (shadow) and 36 (diffuse reflection) differ in bits 1,
+        // 2 and 5. Ignore unrelated camera tests and dead graph branches.
+        let ray_dependent = ops
+            .iter()
+            .zip(&live)
+            .any(|(op, used)| *used && op[0] == "path" && matches!(op[1].as_u64(), Some(1 | 2 | 5)));
         let n = live.iter().filter(|v| **v).count();
         if n == 0 || n > 32 {
             return None;
@@ -289,7 +300,7 @@ impl Shadows {
             writeln!(out, "t+=r[{}].x*max(r[{}].xyz,0.f);", slots[w], slots[color]).ok()?;
         }
         out.push_str("return max(t,0.f);");
-        Some(out)
+        Some((out, ray_dependent))
     }
     fn source(&self) -> String {
         let mut out = format!(
@@ -297,6 +308,9 @@ impl Shadows {
             u8::from(self.fallback),
             u8::from(self.scattering)
         );
+        if self.ray_dependent != 0 {
+            out.push_str(&format!("#define NB_RAY_SHADOWS {}u\n", self.ray_dependent));
+        }
         out.push_str(
             "inline float3 shadow_graph(device const float4 *g,thread const NodePoint &q){switch(uint(g[7].w)){\n",
         );
@@ -1335,6 +1349,28 @@ mod tests {
         let mut p = Program::read_instanced(Path::new("."), &m, &mut Atlas::default()).unwrap();
         assert_eq!(shaders.add(&m, &mut p), 0);
         assert!(shaders.fallback);
+    }
+
+    #[test]
+    fn shadow_specialization_tracks_only_relevant_visibility_tests() {
+        for (mode, live, paired) in [
+            (1, false, false),
+            (1, true, true),
+            (2, true, true),
+            (5, true, true),
+            (3, true, false),
+        ] {
+            let mut m = material(6);
+            m["node_graph"]["ops"][2][1] = json!(mode);
+            if live {
+                m["node_graph"]["leaves"][0][2][0] = json!(3);
+            }
+            let mut p = Program::read_instanced(Path::new("."), &m, &mut Atlas::default()).unwrap();
+            let mut shaders = Shadows::default();
+            assert_eq!(shaders.add(&m, &mut p), 16);
+            assert_eq!(shaders.ray_dependent, if paired { 2 } else { 0 });
+            assert_eq!(shaders.source().contains("NB_RAY_SHADOWS 2u"), paired);
+        }
     }
 
     #[test]

@@ -183,6 +183,11 @@ inline float4 transparency(device const float4 *g,device const float4 *leaf,thre
     return float4(max(trans,0.f),other);
 }
 // SHADOW_GRAPH
+#if NB_QUERY && NB_DEFER && defined(NB_MASKED_LIGHT_PDF) && defined(NB_RAY_SHADOWS)
+#define NB_PAIR_VISIBILITY 1
+#else
+#define NB_PAIR_VISIBILITY 0
+#endif
 inline float3 extinction(device const float4 *l,thread const float4 *reg){
     float density=max(0.f,reg[uint(l[1].w)].x);
     float3 color=max(0.f,reg[uint(l[1].y)].xyz);
@@ -235,7 +240,7 @@ __attribute__((always_inline)) inline MediumSpan medium_span(thread const SceneB
     result.T=exp(-depth);
     return result;
 }
-__attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuffers &b,ray r,float2 window,uint medium){
+__attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuffers &b,ray r,float2 window,uint medium,float2 weights=float2(1.f,0.f)){
 #ifdef NB_REPLAY
     if(b.variant==6u)return 1.f;
 #endif
@@ -248,6 +253,9 @@ __attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuf
     ip.force_opacity(forced_opacity::non_opaque);
     it.reset(r,as,16u,ip);
     float3 vis=1;
+#if NB_PAIR_VISIBILITY
+    float3 diffuse=1;
+#endif
     uint crossed=0u;
     while(it.next()){
         ProjectHit h={};
@@ -269,10 +277,31 @@ __attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuf
         if(mesh.flags&8u)continue;
         NodeRay info={};info.flags=2u;
         auto q=project_point(b,h,r,info,window);
-        vis*=shadow_graph(b.programs+mesh.program,q);
+        device const float4 *g=b.programs+mesh.program;
+        float3 tr=shadow_graph(g,q);
+        vis*=tr;
+#if NB_PAIR_VISIBILITY
+        // Both products use the same intersections. Only evaluate a second
+        // opacity when a live Light Path socket can distinguish the two rays.
+        if(weights.y!=0.f && (NB_RAY_SHADOWS & (1u<<uint(g[7].w)))){
+            q.ray.flags=36u;
+            q.ray.depth.xy=uint2(1);
+            tr=shadow_graph(g,q);
+        }
+        diffuse*=tr;
+        if(max(maxc(vis),maxc(diffuse))<1.e-6f)return 0.f;
+#else
         if(maxc(vis)<1.e-6f)return 0.f;
+#endif
     }
+#if NB_PAIR_VISIBILITY
+    // The continuation already integrates (1-w)*D. To recover the non-tree
+    // target r*S + (1-r)*D, add w*S + (r-w)*(S-D) on the light draw.
+    // This leaves equal visibility unchanged, even with many transparent hits.
+    return weights.x*vis + weights.y*(vis-diffuse);
+#else
     return vis;
+#endif
 #else
     // A shadow spawned inside a scattering region must traverse the remaining
     // distance in that region even when its very first crossing is an exit.
@@ -363,7 +392,7 @@ inline float restricted_probability(uint count){
     return 1.f/float(count);
 #endif
 }
-struct SampledLamp{float3 dir,le;float dist,misPdf,total;uint mask;bool shadow;};
+struct SampledLamp{float3 dir,le;float dist,misPdf,total,referencePdf;uint mask;bool shadow;};
 __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBuffers &b,uint count,float3 p,float3 u,bool spatialMis=false,uint receiver=0u){
     SampledLamp v={};
     float total=0;
@@ -408,6 +437,12 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
             v.dist=length(delta);v.dir=delta/max(1.e-9f,v.dist);
         }
         if(!spatialMis&&restricted_lamp(v.mask))v.misPdf*=restricted_probability(count)*total/a;
+#if NB_PAIR_VISIBILITY
+        // A competing continuous diffuse draw can hit a finite softbox.
+        // Keep the actual spatial selection probability in le and misPdf.
+        if(spatialMis&&receiver&&restricted_lamp(v.mask)&&(v.mask&2u)&&isfinite(v.misPdf))
+            v.referencePdf=v.misPdf*restricted_probability(count)*total/a;
+#endif
         break;
     }
     return v;
@@ -621,7 +656,7 @@ struct PendingLight {
     packed_float3 power;
     uint more;
     float2 window;
-    float2 pad;
+    float2 weights;
 };
 kernel void resolve_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buffer(1)]],
         constant float4 *cam [[buffer(2)]],constant LampData *lamps [[buffer(3)]],
@@ -642,7 +677,7 @@ kernel void resolve_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[b
     for(uint j=0;j<uint(sum.ao.w);j++){
         PendingLight ticket=pending[slot+j*NB_GROUP*pixels];
         ray r(float3(ticket.origin),float3(ticket.direction),0.f,ticket.distance);
-        float3 vis=transmit_scene(as,b,r,ticket.window,0xffffffffu);
+        float3 vis=transmit_scene(as,b,r,ticket.window,0xffffffffu,ticket.weights);
         sum.rgb.xyz+=clipped(float3(ticket.power)*vis,ticket.limit);
     }
     film[slot]=sum;
@@ -660,7 +695,7 @@ kernel void resolve_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[b
         for(uint j=0;j<uint(extra.ao.w);j++){
             PendingLight ticket=pending[index+(j*NB_GROUP+lane)*pixels];
             ray r(float3(ticket.origin),float3(ticket.direction),0.f,ticket.distance);
-            float3 vis=transmit_scene(as,b,r,ticket.window,0xffffffffu);
+            float3 vis=transmit_scene(as,b,r,ticket.window,0xffffffffu,ticket.weights);
             sum.rgb.xyz+=clipped(float3(ticket.power)*vis,ticket.limit);
         }
     }
@@ -1079,13 +1114,25 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         if(maxc(lamp.le)>0.f){
             float4 eval=visible_bsdf(cl,wi,lamp.dir,lamp.mask);
             float3 bsdf=eval.xyz;
-            bsdf*=pair_balance(lamp.misPdf,eval.w);
+            float w=pair_balance(lamp.misPdf,eval.w);
+#if NB_DEFER
+            float2 weights=float2(1.f,0.f);
+#if NB_PAIR_VISIBILITY
+            if(lamp.shadow && lamp.referencePdf>0.f && cl.n==1u && cl.lobes[0].kind==K_DIFFUSE){
+                // Store both weights before multiplication. This avoids
+                // dividing a potentially tiny MIS weight out of the ticket.
+                weights=float2(w,pair_balance(lamp.referencePdf,eval.w)-w);
+                w=1.f;
+            }
+#endif
+#endif
+            bsdf*=w;
             if(maxc(bsdf)>0.f){
 #if NB_DEFER
                 if(lamp.shadow){
                     uint slot=index+((queued++)*NB_GROUP+lane)*(batch.w*batch.h);
                     pending[slot]=PendingLight{packed_float3(surface_offset(p,ng,lamp.dir)),lamp.dist*.99995f,
-                        packed_float3(lamp.dir),limit,packed_float3(tp*bsdf*lamp.le),0u,window,float2(0)};
+                        packed_float3(lamp.dir),limit,packed_float3(tp*bsdf*lamp.le),0u,window,weights};
                 }else L+=clipped(tp*bsdf*lamp.le,limit);
 #else
                 float3 vis=visibility(as,b,p,ng,lamp,window);
