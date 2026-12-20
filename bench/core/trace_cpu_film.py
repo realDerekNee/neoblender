@@ -122,10 +122,14 @@ def render(root, dest):
 MODES = ("full", "packed", "balanced_guides", "high", "balanced", "fast", "fast_guides")
 
 
-def prepare():
+GUIDES = ("albedo", "clean_probe", "local", "soft")
+
+
+def prepare(*, instrument=None):
     # Build from the frozen code, not a live checkout. Limit CPU OIDN to two
     # threads and refuse all other device kinds even if environment parsing changes.
     rel = Path("crates/neoblender-render/src")
+    shutil.copyfile(SRC / rel / "still_band.rs", BUILD / rel / "still_band.rs")
     oidn = (SRC / rel / "oidn.rs").read_text()
     for marker, addition in [
         (
@@ -147,6 +151,9 @@ def prepare():
     (BUILD / rel / "oidn.rs").write_text(
         oidn + "\n" + Path(__file__).with_name("trace_cpu_filters.rs").read_text()
     )
+    shutil.copyfile(
+        Path(__file__).with_name("joint_guides.rs"), BUILD / rel / "joint_guides.rs"
+    )
     path = (SRC / rel / "pathtracer.rs").read_text()
     assert path.count("fn glass_resolve(") == 1
     (BUILD / rel / "pathtracer.rs").write_text(
@@ -156,26 +163,39 @@ def prepare():
 fn main() {
     let mut args = std::env::args().skip(1);
     let path = args.next().unwrap();
+    let dest = args.next().unwrap();
+    let local: bool = args.next().unwrap().parse().unwrap();
     let glass: bool = args.next().unwrap().parse().unwrap();
     assert!(args.next().is_none());
-    neoblender_render::oidn::cpu_filters78(std::path::Path::new(&path),glass);
+    neoblender_render::oidn::cpu_filters78(std::path::Path::new(&path),std::path::Path::new(&dest),glass,local);
 }
 """)
+    if instrument is not None:
+        instrument(BUILD / rel)
     return build("cpu_filters")
 
 
-def filter_all(dest):
+def filter_all(dest, *, alt=None, seeds=pm.seeds):
     exe = prepare()
     for scene in SAFE:
-        for seed in pm.seeds:
+        for seed in seeds:
             name = f"{scene}_{seed}"
             folder = dest / name
+            out = alt / name if alt else folder
+            if alt:
+                out.mkdir(exist_ok=False, parents=True)
             film = json.loads((folder / "film.json").read_text())
             assert (
                 film["device"] == "cpu" and pm.digest(folder / "raw.aov") == film["aov"]
             )
             proc = subprocess.run(
-                [exe, folder, str(scene == SAFE[1]).lower()],
+                [
+                    exe,
+                    folder,
+                    out,
+                    str(bool(alt)).lower(),
+                    str(scene == SAFE[1]).lower(),
+                ],
                 env=ENV,
                 stdout=subprocess.PIPE,
                 text=True,
@@ -185,7 +205,7 @@ def filter_all(dest):
             records = []
             for line in proc.stdout.splitlines():
                 label, width, q, ms = line.split(",")
-                path = folder / (label + ".f32")
+                path = out / (label + ".f32")
                 assert (
                     int(width) <= 1280
                     and path.stat().st_size == 12 * 1280 * 720
@@ -200,9 +220,9 @@ def filter_all(dest):
                         "sha256": pm.digest(path),
                     }
                 )
-            assert tuple(r["mode"] for r in records) == MODES
+            assert tuple(r["mode"] for r in records) == (GUIDES if alt else MODES)
             dump(
-                folder / "filters.json",
+                out / "filters.json",
                 {"binary": pm.digest(exe), "input": film["aov"], "records": records},
             )
             print(name, "ok", [r["width"] for r in records], flush=True)
@@ -215,6 +235,12 @@ if __name__ == "__main__":
         render(root, d)
     elif sys.argv[2] == "filter":
         filter_all(d)
+    elif sys.argv[2] in ("first", "third"):
+        filter_all(
+            d,
+            alt=root / "round80/cpu",
+            seeds=pm.seeds[:2] if sys.argv[2] == "first" else pm.seeds[2:],
+        )
     elif sys.argv[2] == "prepare":
         prepare()
     else:

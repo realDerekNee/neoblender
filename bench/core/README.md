@@ -573,3 +573,34 @@ git archive 6a955c57 bench/physics | tar -x -C .audit/tools-r5
 "$PY" bench/core/trace_gate.py "$OUT" run 71ef8339
 "$PY" bench/core/trace_gate.py "$OUT" score 71ef8339
 ```
+
+### 第 76–81 轮的验收与 CPU 离线排查
+
+时间顺序为 74、75、统一物理复验、77、76。第 76 轮已作废。读现有证据时，`trace_ledger.py` 需要完整的持锁收据及截断计数。`trace_abort76.py` 只处理原失败批次的计划、GPU 日志和队列摘录，输出空白速度列。不要在共享桌面重放故障。第 79 轮的原计划仍为三颗未使用的种子，`cross` 仅对照第 77 轮和第 70 轮存档。
+
+```sh
+PY=.core-env/bin/python
+OUT=../../neoblender-renderer/core
+"$PY" bench/core/trace_abort76.py "$OUT"
+"$PY" bench/core/trace_ledger.py "$OUT"
+"$PY" bench/core/trace_cover.py "$OUT"
+"$PY" bench/core/trace_offline.py "$OUT" cross
+```
+
+第 78、80、81 轮使用 `f78b0521` 的 Studio 快照作为 CPU 对照。需要前几轮归档的参考图和场景。以下命令用于全新的内核工作树与新输出副本。准备脚本仅编译快照。CPU 渲染会复制到独立的 `target/single/cpu-filter-78`，去掉常驻进程的 GPU 预热、断言 CPU 设备并限制 Rayon、OIDN 线程数。原始数据和滤波器分别校验，缺帧时不计分。每次只运行一个脚本，这些命令共享同一份可丢弃的构建副本。
+
+```sh
+bash bench/core/build_products.sh "$OUT" f78b0521 v78
+"$PY" bench/core/trace_cpu_film.py "$OUT" trace
+"$PY" bench/core/trace_cpu_film.py "$OUT" filter
+"$PY" bench/core/trace_offline.py "$OUT" cpu
+"$PY" bench/core/trace_cpu_film.py "$OUT" first
+"$PY" bench/core/trace_cpu_film.py "$OUT" third
+"$PY" bench/core/trace_offline.py "$OUT" local
+"$PY" bench/core/trace_schedule.py "$OUT"
+"$PY" bench/core/trace_schedule_report.py "$OUT"
+```
+
+第 81 轮使用普通自适应规则。阈值为 0.05 时，`NB_ADAPTIVE_MIN=0`、`16`、`8` 的首次实际检查点依次为 48、32、16。额外的侧边 8 样本试验只在探针副本中执行。计数直方图必须覆盖全部 921600 个像素，且不能出现检查点之外的停止。报告中的 CPU 路径耗时并不验证 GPU 加速。
+
+`00b3b9c1` 增加了单独的 Metal 静帧选择 `NB_CORE_AUX=albedo NB_CORE_ROI=16`。仅在新内核、OIDN 高质量、整幅、采样上限至少 128、同时有两张辅助输入、满足分区条件时使用。对反照率使用均衡预滤，法线直送，颜色仍用高质量。命中时输出 `oidn-packed-albedo-metal`，完整回退保持原始双预滤。显式指定 OIDN 设备、预滤或使用裁窗时不会自动启用。此设置仅在相同底片上做过 CPU 离线验证。保留默认档，避免把替代的预滤设置混进第 77 轮同设置成绩。

@@ -12,11 +12,15 @@ from paired_pacing import save
 from physics_r2_report import FG, GOLD, MINT, PANEL, SOFT, canvas, read
 from product_linear import image, load, tile
 from trace_breakdown import SAFE
-from trace_cpu_film import MODES
+from trace_cpu_film import GUIDES, MODES
 from trace_edges import ROI, grad
 from trace_panels import TITLES
 
 LABELS = {
+    "albedo": "仅反照率预滤",
+    "clean_probe": "跳过预滤探针",
+    "local": "联合边缘滤波",
+    "soft": "宽松边缘滤波",
     "cycles": "Cycles 存档",
     "full": "全幅高档双预滤",
     "packed": "分区高档双预滤",
@@ -32,15 +36,26 @@ def rgb(path):
     return image(path, 1280, 720).astype(float)
 
 
-def cpu78(root, a):
-    d = root / "round78"
+def cpu78(root, a, local=False):
+    inputs = root / "round78"
+    d = root / "round80" if local else inputs
+    modes = GUIDES if local else MODES
     cy = root / "round68/cycles"
     spec = tc.config(root)
     tc.verify(cy, spec)
     assert not spec["cycles"]["use_adaptive_sampling"]
-    assert load(d / "cpu/plan.json")["engine"] == "cpu"
+    assert load(inputs / "cpu/plan.json")["engine"] == "cpu"
     panel, _, txt = canvas(1872, 1270)
-    txt(35, 52, "固定底片    /    分区与预滤", 39, FG, True)
+    txt(
+        35,
+        52,
+        "固定底片    /    哪个辅助图需要预滤"
+        if local
+        else "固定底片    /    分区与预滤",
+        39,
+        FG,
+        True,
+    )
     txt(
         1835,
         52,
@@ -59,7 +74,9 @@ def cpu78(root, a):
     )
     results, stats = [], []
     bins = set()
-    show = ("cycles", "full", "packed", "high", "fast")
+    show = (
+        ("cycles", *GUIDES) if local else ("cycles", "full", "packed", "high", "fast")
+    )
     for j, m in enumerate(show):
         txt(36 + 365 * j, 180, LABELS[m], 25, FG, True)
     for idx, sc in enumerate(SAFE):
@@ -68,15 +85,16 @@ def cpu78(root, a):
         refs = {k: rgb(cy / (k + ".f32")) for k in keys}
         jobs = []
         for k, p in zip(keys, dirs, strict=True):
-            meta = load(p / "film.json")
+            src = inputs / "cpu" / k
+            meta = load(src / "film.json")
             assert (
                 meta["device"] == "cpu" and meta["input"] == spec["cases"][k]["sha256"]
             )
             rec = load(p / "filters.json")
-            assert pm.digest(p / "raw.aov") == rec["input"] == meta["aov"]
+            assert pm.digest(src / "raw.aov") == rec["input"] == meta["aov"]
             bins.add(rec["binary"])
             jobs.append({r["mode"]: r for r in rec["records"]})
-            assert tuple(jobs[-1]) == MODES
+            assert tuple(jobs[-1]) == modes
         y = 213 + 495 * idx
 
         def add(m, frame, caption, color, y=y, idx=idx):
@@ -90,7 +108,7 @@ def cpu78(root, a):
             txt(x, y + 457, caption, 21, color)
 
         add("cycles", refs[keys[-1]], TITLES[sc] + "    /    参考", SOFT)
-        for mode in MODES:
+        for mode in modes:
             vals = []
             pics = {}
             for seed, p, k, j in zip(pm.seeds, dirs, keys, jobs, strict=True):
@@ -108,7 +126,7 @@ def cpu78(root, a):
                     "energy_pct": b,
                     "nrmse_pct": e,
                     "pass": abs(b) <= 2 and e <= 6,
-                    "vs_full_pct": a.nrmse(out, rgb(p / "full.f32")),
+                    "vs_full_pct": a.nrmse(out, rgb(inputs / "cpu" / k / "full.f32")),
                     "gradient_ratio": grad(out) / grad(target),
                     "ref_sha256": pm.digest(cy / (k + ".f32")),
                 }
@@ -248,6 +266,8 @@ if __name__ == "__main__":
 
     if sys.argv[2] == "cpu":
         cpu78(root, a)
+    elif sys.argv[2] == "local":
+        cpu78(root, a, True)
     elif sys.argv[2] == "cross":
         cross79(root, a)
     else:

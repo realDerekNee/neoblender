@@ -1,6 +1,9 @@
 // Appended to the disposable CPU-only copy of oidn.rs by trace_cpu_film.py.
 // Never call denoise_scaled, the Metal assist policy or prepare_persistent here.
-pub fn cpu_filters78(folder: &std::path::Path, transmissive: bool) {
+#[path = "joint_guides.rs"]
+mod joint_guides;
+
+pub fn cpu_filters78(folder: &std::path::Path, dest: &std::path::Path, transmissive: bool, local: bool) {
     use std::io::Write;
     assert_eq!(std::env::var("NB_OIDN_DEVICE").unwrap(), "cpu");
     let mut d = device().expect("CPU OIDN").lock().unwrap();
@@ -18,7 +21,7 @@ pub fn cpu_filters78(folder: &std::path::Path, transmissive: bool) {
     assert!(all.iter().flatten().all(|x| x.is_finite()));
     // A complete round on identical input warms the plan. Time only the second
     // pass, including detection, packing, reconstruction and the transmission pass.
-    for (label, crop, q, g) in [
+    let controls = [
         ("full", false, 6, Guides::Prefilter),
         ("packed", true, 6, Guides::Prefilter),
         ("balanced_guides", true, 6, Guides::BalancedPrefilter),
@@ -26,7 +29,15 @@ pub fn cpu_filters78(folder: &std::path::Path, transmissive: bool) {
         ("balanced", true, 5, Guides::Noisy),
         ("fast", true, 4, Guides::Noisy),
         ("fast_guides", true, 4, Guides::Prefilter),
-    ] {
+    ];
+    let candidates = [
+        ("albedo", true, 6, Guides::BalancedAlbedo),
+        ("clean_probe", true, 6, Guides::Clean),
+        ("local", true, 6, Guides::Clean),
+        ("soft", true, 6, Guides::Clean),
+    ];
+    let arms = if local { &candidates[..] } else { &controls[..] };
+    for &(label, crop, q, g) in arms {
         for warm in [true, false] {
             let start = std::time::Instant::now();
             let (rgb, width) = if crop {
@@ -36,17 +47,13 @@ pub fn cpu_filters78(folder: &std::path::Path, transmissive: bool) {
                 let scale = crate::denoiser::oidn_autoexposure(w, h, c);
                 assert!(d.api.oidnSetFilterFloat.is_some() && (1e-6..=1e6).contains(&scale));
                 let key = (pw, h, q, g, true, true, Some(1.0_f32.to_bits()));
-                let packed = unsafe {
-                    run(
-                        &mut d,
-                        false,
-                        key,
-                        &band.pack(c, scale),
-                        Some(&band.pack(a, 1.)),
-                        Some(&band.pack(n, 1.)),
-                    )
+                let mut aa = band.pack(a, 1.);
+                let mut nn = band.pack(n, 1.);
+                if label == "local" || label == "soft" {
+                    joint_guides::smooth(pw, &mut aa, &mut nn, if label == "local" { 16. } else { 4. });
                 }
-                .expect("packed CPU filter");
+                let packed = unsafe { run(&mut d, false, key, &band.pack(c, scale), Some(&aa), Some(&nn)) }
+                    .expect("packed CPU filter");
                 (band.expand(&packed, scale), pw)
             } else {
                 let key = (w, h, q, g, true, true, None);
@@ -63,8 +70,7 @@ pub fn cpu_filters78(folder: &std::path::Path, transmissive: bool) {
             let ms = start.elapsed().as_secs_f64() * 1e3;
             assert!(result.len() == w * h && result.iter().flatten().all(|x| x.is_finite()));
             if !warm {
-                let mut f =
-                    std::io::BufWriter::new(std::fs::File::create(folder.join(format!("{label}.f32"))).unwrap());
+                let mut f = std::io::BufWriter::new(std::fs::File::create(dest.join(format!("{label}.f32"))).unwrap());
                 for x in result.iter().flatten() {
                     f.write_all(&x.to_le_bytes()).unwrap();
                 }
