@@ -1753,7 +1753,8 @@ fn system_default_device() -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
 
 #[allow(clippy::const_is_empty)] // Build script emits an empty sentinel when the Metal CLI is unavailable.
 fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retained<ProtocolObject<dyn MTLLibrary>>> {
-    if crate::pathtracer::physics_unclamped()
+    if crate::pathtracer::physics_reference() || !crate::pathtracer::reciprocal_bsdf()
+        || crate::pathtracer::filter_glossy() || !crate::pathtracer::physics_unclamped()
         || PRECOMPILED_LIB.is_empty()
         || neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some()
     {
@@ -1814,10 +1815,14 @@ fn init() -> Result<Gpu, String> {
         };
         // Keep the default source and still-only entry point byte-for-byte.
         let audit;
-        let source = if crate::pathtracer::physics_unclamped() {
+        let source = if crate::pathtracer::physics_reference() || !crate::pathtracer::reciprocal_bsdf()
+        || crate::pathtracer::filter_glossy() || !crate::pathtracer::physics_unclamped() {
             audit = format!(
-                "#define NB_REF {}\n#define NB_UNCLAMPED 1\n{source}",
+                "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n{source}",
                 u8::from(crate::pathtracer::physics_reference()),
+                u8::from(crate::pathtracer::physics_unclamped()),
+            u8::from(crate::pathtracer::reciprocal_bsdf()),
+            u8::from(crate::pathtracer::filter_glossy()),
             );
             audit.as_str()
         } else {
@@ -1850,7 +1855,7 @@ fn init() -> Result<Gpu, String> {
     debug_assert_eq!(tab.len(), 3 * 16 * 16 * 16 + 3 * 16 * 16 + 16);
     const SHEEN: [i32; 3072] = include!("sheen_ltc.in");
     tab.extend(SHEEN.iter().map(|x| *x as f32 * 1e-5));
-    if crate::pathtracer::physics_reference() {
+    if crate::pathtracer::reciprocal_bsdf() {
         tab.extend_from_slice(crate::microfacet::reflection_tables());
         tab.extend_from_slice(crate::pathtracer::coat::data());
         tab.extend_from_slice(crate::pathtracer::conductor::data());
@@ -3579,9 +3584,13 @@ fn render_attempt(
     drop(scene_buffers);
     let bindings = Stage::start("bindings");
     let tp = std::time::Instant::now();
-    let glass_guide = if crate::pathtracer::physics_reference() {
-        ls.mirror_plane
-    } else if core && has_transmission && neoblender_ir::envvar::var("CORE_GI").as_deref() == Ok("glass") {
+    let glass_guide = if crate::pathtracer::reciprocal_bsdf()
+            && ls.mirror_plane[..3].iter().any(|&x| x != 0.) {
+            // A negative signed height distinguishes a plane from a glass cone.
+            if ls.mirror_plane[3] > 0. { ls.mirror_plane.map(|x| -x) } else { ls.mirror_plane }
+        } else if crate::pathtracer::physics_reference() {
+            [0.; 4]
+        } else if core && has_transmission && neoblender_ir::envvar::var("CORE_GI").as_deref() == Ok("glass") {
         glass_proposal(tris, &mats)
     } else {
         [0.; 4]
