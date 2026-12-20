@@ -55,6 +55,13 @@ if "threshold" in args:
 info = {"device": prefs.compute_device_type, "gpus": [d.name for d in gpus], "blender": bpy.app.version_string}
 
 
+
+audit = args.get("integration_audit", False)
+if audit:
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "integrated"))
+    from product_controls import configure, receipt
+    transport = configure(scene, prefs)
+
 def render(path=None):
     path = path or os.path.join(args["out"], "_cycles_bench_discard.png")
     scene.render.filepath = path
@@ -83,6 +90,10 @@ if args["mode"] == "still":
                 first = ms
             else:
                 times.append(ms)
+        if audit:
+            if transport != receipt(scene, prefs):
+                raise ValueError("transport changed while timing")
+            info.update(transport=transport, measured_ms=times.copy())
         times.sort()
         warm = times[len(times) // 2] if times else first
         print("CYCLESJSON " + json.dumps(dict(info, mode="still", scene=stem, w=args["w"], h=args["h"], spp=spp,

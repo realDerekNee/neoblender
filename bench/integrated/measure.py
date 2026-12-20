@@ -6,7 +6,7 @@ import statistics as stats
 import sys
 
 from locked import REPORT, ROOT
-from stills import BASE, SCENES, digest
+from stills import SCENES, digest, reference
 
 
 def save(name, data):
@@ -62,11 +62,15 @@ def product():
             for t in rows_of(REPORT / "core/round13/classic.csv")
             if t["scene"] == s and t["setting"] == "nb_auto" and int(t["spp"]) == 128
         )
-        refpath = BASE / f"ref/{s}_cycles_8192spp.png"
+        if not any((folder / "stills").glob(s + "-*/result.json")):
+            continue
+        refpath = reference(folder / "stills", s)
         ref = Ref(refpath)
         print(s, {k: target[k] for k in ("psnr", "ssim", "edge_db")})
         for path in sorted((folder / "stills").glob(s + "-*/result.json")):
             r = result(path, refpath)
+            if path.parent.name == s + "-cycles":
+                reference(folder / "stills", s, r)
             m = ref.measure(r["png"])
             ok = gate(m, target)
             print(path.parent.name, r["warm_ms"], m, ok, flush=True)

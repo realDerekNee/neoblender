@@ -38,9 +38,18 @@ scene.cycles.use_denoising = False
 scene.cycles.use_adaptive_sampling = False
 if "frame" in args:
     scene.frame_set(int(args["frame"]))
+
+audit = args.get("integration_audit", False)
+if audit:
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "integrated"))
+    from product_controls import configure, receipt
+    transport = configure(scene, prefs)
+
 total, chunk = int(args["spp"]), int(args["chunk"])
 work = args["work"]
 os.makedirs(work, exist_ok=True)
+if audit and os.listdir(work):
+    raise RuntimeError("audit reference needs fresh chunks")
 t_render = 0.0
 paths = []
 for i, off in enumerate(range(0, total, chunk)):
@@ -69,6 +78,10 @@ for i, off in enumerate(range(0, total, chunk)):
     t = time.perf_counter()
     bpy.ops.render.render(write_still=True)
     t_render += time.perf_counter() - t
+    if audit and (receipt(scene, prefs) != transport or not scene.cycles.use_sample_subset
+                  or scene.cycles.sample_offset != off or scene.cycles.sample_subset_length != n
+                  or scene.cycles.samples != total):
+        raise ValueError("changed transport or sample range")
     os.replace(path + ".tmp.exr", path)
     print(f"chunk {off}+{n} {time.perf_counter() - t:.1f}s", flush=True)
 
@@ -87,17 +100,25 @@ if len(paths) >= 4:
     med = float(np.median(means))
     bad = [p for (p, n), m in zip(paths, means) if n == chunk and abs(m - med) > 0.002 * abs(med) + 1e-4]
     if bad:
-        for p in bad:
-            os.remove(p)
+        if not audit:
+            for p in bad:
+                os.remove(p)
         raise RuntimeError(f"rejected {len(bad)} inconsistent chunk(s): {[os.path.basename(p) for p in bad]}")
 acc /= total
+extra = {}
+if audit:
+    rgb = acc.reshape(args["h"], args["w"], 4)[::-1, :, :3].astype("<f4")
+    if not np.isfinite(rgb).all() or len(set(means)) != len(paths):
+        raise ValueError("non-finite or duplicate reference samples")
+    np.save(os.path.splitext(args["out"])[0] + ".npy", rgb)
+    extra.update(transport=transport, chunk_means=means, mean=float(rgb.mean(dtype=np.float64)))
 out = bpy.data.images.new("nb_ref_avg", args["w"], args["h"], alpha=True, float_buffer=True)
 out.pixels.foreach_set(acc.astype(np.float32))
 scene.render.image_settings.file_format = "PNG"
 scene.render.image_settings.color_depth = "8"
 scene.render.image_settings.compression = 0
 out.save_render(args["out"], scene=scene)
-print("CYCLESJSON " + json.dumps({"device": dev, "blender": bpy.app.version_string, "mode": "still", "w": args["w"],
+print("CYCLESJSON " + json.dumps({**extra, "device": dev, "blender": bpy.app.version_string, "mode": "still", "w": args["w"],
                                   "h": args["h"], "spp": total, "chunks": len(paths), "denoiser": "NONE",
                                   "adaptive": False, "first_ms": t_render * 1e3, "warm_ms": t_render * 1e3,
                                   "png": args["out"]}), flush=True)

@@ -12,7 +12,7 @@ from locked import REPORT, ROOT, locked
 from physical import WORK, binary
 from PIL import Image
 from scipy.ndimage import convolve, median_filter
-from stills import digest
+from stills import digest, reference
 
 PROBES = WORK / "target/release/examples"
 BASE = ROOT / "target/energy"
@@ -84,7 +84,13 @@ def stills(only=None):
         cmd[0] = PROBES / "gpu_bench"
         cmd[-2:] = ["1", BASE]
         assert digest(r["png"]) == item["png_sha256"]
-        ref = np.load(BASE / f"{name}.npy")
+        if name == "water":
+            ref = np.load(BASE / f"{name}.npy")
+        else:
+            png = reference(dest / "stills", name)
+            if digest(png) != item["ref_sha256"]:
+                raise ValueError(f"reference drift for {name}")
+            ref = np.load(png.with_suffix(".npy"))
         trial(name, p.parent.name, cmd, item["flags"], [r["png"], BASE / Path(r["png"]).name], ref)
 
 

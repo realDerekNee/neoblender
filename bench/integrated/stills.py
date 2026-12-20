@@ -57,6 +57,52 @@ def digest(file):
     return hashlib.sha256(Path(file).read_bytes()).hexdigest()
 
 
+def reference(dest, name, timed=None):
+    """Verify both outputs of one raw integration render, including at scoring time."""
+    from product_controls import check
+
+    folder = dest.parent / "references" / name
+    meta = json.loads((folder / "receipt.json").read_text())
+    png = folder / "common.png"
+    r = meta["row"]
+    if (meta["head"] != (dest.parent / "revision.txt").read_text().strip()
+            or meta["source"] != digest(BASE / f"blend/{name}.blend")
+            or digest(png) != meta["png"] or digest(png.with_suffix(".npy")) != meta["linear"]
+            or r["spp"] != 8192 or r["adaptive"] or r["denoiser"] != "NONE"
+            or (r["w"], r["h"]) != (1280, 720) or r["device"] != "METAL"
+            or r["chunks"] != 8 or len(set(r["chunk_means"])) != 8):
+        raise ValueError(f"stale or invalid reference {name}")
+    controls = check(r["transport"])
+    if timed is not None and (controls != timed["transport"] or timed["blender"] != r["blender"]
+                              or timed["gpus"] != controls["metal"]):
+        raise ValueError(f"control/reference mismatch for {name}")
+    return png
+
+
+def prepare_reference(dest, name):
+    folder = dest.parent / "references" / name
+    if (folder / "receipt.json").exists():
+        return reference(dest, name)
+    folder.mkdir(exist_ok=False, parents=True)
+    png = folder / "common.png"
+    src = BASE / f"blend/{name}.blend"
+    args = dict(integration_audit=True, out=str(png), w=1280, h=720, spp=8192, chunk=1024,
+                device="METAL", work=str(folder / "chunks"))
+    print(time.strftime("%T"), "new audit reference", name, flush=True)
+    job = locked([BLENDER, "-b", "--factory-startup", "-Y", src, "--python-exit-code", "1",
+                  "-P", "bench/cycles_ref_chunked.py", "--", json.dumps(args)],
+                 capture_output=True, text=True)
+    (folder / "reference.log").write_text(job.stderr + "\n" + job.stdout)
+    job.check_returncode()
+    row, = [json.loads(x.removeprefix("CYCLESJSON ")) for x in job.stdout.splitlines()
+            if x.startswith("CYCLESJSON ")]
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    meta = dict(head=head, source=digest(src), png=digest(png), linear=digest(png.with_suffix(".npy")),
+                args=args, row=row, chunks={p.name: digest(p) for p in sorted((folder / "chunks").glob("*.exr"))})
+    (folder / "receipt.json").write_text(json.dumps(meta, indent=2))
+    return reference(dest, name)
+
+
 def run(folder, cmd, flags, prefix, scene, input_file, ref_file):
     folder.mkdir(exist_ok=True, parents=True)
     result = folder / "result.json"
@@ -99,6 +145,7 @@ def run(folder, cmd, flags, prefix, scene, input_file, ref_file):
             assert "caustic-eye: fused" in job.stderr
     elif scene != "water":
         assert r["gpus"] and r["scene"] == scene
+        reference(folder.parent, scene, r)
     print(scene, r["spp"], round(r["warm_ms"], 2), flush=True)
     result.write_text(json.dumps(dict(meta, row=r, png_sha256=digest(r["png"])), indent=2))
     time.sleep(1.5)
@@ -113,7 +160,7 @@ def neo(dest, name, seed, tag="core", cap=160, extra=None):
     w, h = (640, 360) if water else (1280, 720)
     src = ROOT / "bench/caustics/water.nb" if water else REPORT / f"round1/scenes/{name}.nb"
     folder = dest / f"{name}-{tag}-{seed}"
-    ref = REPORT / "caustics/reference/water/ref.png" if water else BASE / f"ref/{name}_cycles_8192spp.png"
+    ref = REPORT / "caustics/reference/water/ref.png" if water else reference(dest, name)
     flags = dict(FLAGS, **(WATER if water else CORE), SEED=seed)
     flags.update(extra or {})
     run(
@@ -133,6 +180,7 @@ def cycles(dest, name):
     cy = {
         "out": str(folder),
         "stem": name,
+        "integration_audit": True,
         "w": 1280,
         "h": 720,
         "denoiser": "OPENIMAGEDENOISE",
@@ -164,12 +212,13 @@ def cycles(dest, name):
         "CYCLESJSON ",
         name,
         src,
-        BASE / f"ref/{name}_cycles_8192spp.png",
+        reference(dest, name),
     )
 
 
 def product(dest, name):
     """One product per FIFO ticket. Use the same flags on its linear replay."""
+    prepare_reference(dest, name)
     cycles(dest, name)
     if name == "speaker_light":
         for seed in SEEDS:
