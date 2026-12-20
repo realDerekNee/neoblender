@@ -190,7 +190,8 @@ def compare(neo, cycles, barrier, *, height=360):
                           "render_graph_only","shared_upload","short_pacing","denoiser")]
                 config += [row["sha256"][x] for x in ("geometry.bin","overlay.bin")]
                 config += [row.get("world_worker", 0), row["bake_threads"], row.get("early_bvh", False)]
-                config += [row.get(k) for k in ("keep_charts", "parallel_bands", "isolate_subdivision", "install_on_start")]
+                config += [row.get(k) for k in ("keep_charts", "stack_preview", "background_refine", "parallel_bands",
+                                                       "isolate_subdivision", "install_on_start")]
                 verify_grid_schedule(row)
                 config += [row.get(k, False) for k in ("fine_bands", "material_workers", "camera_only_bakes")]
                 config += [row.get(k, False) for k in

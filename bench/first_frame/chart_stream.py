@@ -377,13 +377,40 @@ def worker():
             tmp.write_text(encoded)
             os.replace(tmp, out / "plan.ready")
             plan_ms = 1000*(time.perf_counter()-before)
+        planned = []
         for page, data in enumerate(read_plan(out, start)["pages"]):
             if data["page"] != page:
                 raise ValueError("out-of-order preview plan")
             if owner(page, count, route) == slot and all(row[0] in by_name for row in data["rows"]):
                 attempted += 1
-                bake(data, "predicted")
-                predicted[page] = data
+                if job.get("stack_preview") and page < len(job["preview_pages"]):
+                    planned.append(data)
+                else:
+                    bake(data, "predicted")
+                    predicted[page] = data
+        if planned:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            from preview_sheet import stack, bake_stack
+            widths = job["preview_pages"]
+            for batch in stack(planned, widths):
+                head = batch[0]
+                if len(batch) == 1 and len(head["rows"]) > 12:
+                    bake(head, "predicted")
+                else:
+                    begin = time.perf_counter()
+                    if first is None:
+                        first = (time.time_ns()-start)/1e6
+                    pitch = widths[head["page"]]
+                    render_ms += bake_stack(sc, out, batch, by_name, pitch, job["bake_threads"])
+                    duration = (time.perf_counter()-begin)*1000
+                    done = (time.time_ns()-start)/1e6
+                    bake_ms += duration
+                    for n, item in enumerate(batch):
+                        timings.append(dict(page=item["page"], size=pitch, retained=False,
+                                       prefix="predicted", worker=slot, duration_ms=duration if n == 0 else 0.,
+                                       sheet=head["page"], finished_ms=done))
+                for item in batch:
+                    predicted[item["page"]] = item
     for line in sys.stdin:
         if job.get("blender_pool") and line.strip() == "END":
             break
@@ -395,6 +422,13 @@ def worker():
             predicted.clear()
             print("MIP " + json.dumps(stats()), flush=True)
             timings.clear()
+            # new_scene workers are single-use. Do not lower the priority
+            # of a persistent host that will later serve another preview.
+            if job.get("background_refine") and job.get("worker_plan"):
+                try:
+                    os.nice(10)
+                except (AttributeError, OSError):
+                    pass
             low = i = tiles = 0
             attempted = reused = 0
             first = None

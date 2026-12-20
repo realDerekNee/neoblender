@@ -25,6 +25,16 @@ class ColdLaunch(unittest.TestCase):
                 self.assertNotIn("--fine-bands", forced)
                 self.assertEqual(forced[forced.index("--spp")+1], "11")
 
+    def test_only_disposable_classroom_hosts_lower_refine_priority(self):
+        args = launch_args("classroom", "hosts", "dest", "first", "/pack")
+        self.assertIn("--background-refine", args)
+        self.assertIn("--stack-preview", args)
+        self.assertEqual(args[args.index("--chart-workers")+1], "4")
+        self.assertEqual(args[args.index("--parallel-bands")+1], "16x8")
+        self.assertNotIn("--background-refine", launch_args("classroom", "hosts", "dest", "first", "/pack", defer=True))
+        for name, tier in [("monster", "hosts"), ("classroom", "shipped"), ("classroom", "compile")]:
+            self.assertNotIn("--background-refine", launch_args(name, tier, "dest", "one", "/pack"))
+
     def test_cycles_no_neo_options(self):
         base = ["classroom", "cycles", "dest", "--tag", "cycles", "--spp", "4", "--height", "360"]
         for tier in ("cycles", "cycles-stock"):

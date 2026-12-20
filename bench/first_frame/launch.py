@@ -42,7 +42,7 @@ def launch_args(scene, tier, output, tag, pack, *, keep=False, defer=False):
     args = [scene, "neo" if tier == "hosts" else "fast", str(output),
             "--spp", "12" if classroom else "11", "--height", "360", "--still-only", "--short-pacing",
             "--bulk-mesh", "--render-graph-only", "--stream-mesh", "--early-bvh", "--shared-upload",
-            "--chart-workers", "3"]
+            "--chart-workers", "4" if classroom and tier == "hosts" else "3"]
     if tier == "compile":
         args += ["--uncached-shaders"]
     else:
@@ -61,8 +61,10 @@ def launch_args(scene, tier, output, tag, pack, *, keep=False, defer=False):
     if tier == "hosts":
         args += ["--install-on-start", "--camera-only-bakes", "--overlap-geometry", "--mip", "160"]
         if classroom:
-            args += ["--parallel-bands", "8x8", "--worker-plan", "--subdivision-host", "2", "--isolate-subdivision",
-                     "--page-route", "0,1,2,2,1,0,2"]
+            args += ["--parallel-bands", "16x8", "--stack-preview", "--worker-plan", "--subdivision-host", "2", "--isolate-subdivision",
+                     "--page-route", "0,1,2,2,0,3,1"]
+            if not defer:
+                args.append("--background-refine")
         else:
             args += ["--group-bands", "--material-workers", "--share-source", "--split-collection", "BAT",
                      "--static-mesh", "--scene-only"]

@@ -692,7 +692,7 @@ class Materials:
                 if "specular_tile" in self.table[parent]:
                     rec["specular_tile"] = self.table[parent]["specular_tile"]
 
-    def bake(self, source_scene, size=384, *, threads=3, first_page=0, prefix="tiles", crop=None, retain=None):
+    def bake(self, source_scene, size=384, *, threads=3, first_page=0, prefix="tiles", crop=None, retain=None, stack=False):
         self.render_ms = 0.
         self.append_specular()
         # Small batches limit texture residency even for 4K libraries.
@@ -712,7 +712,10 @@ class Materials:
         if retain is not None and (integrate or crop is not None or not 1 <= len(self.tiles) <= 16):
             raise ValueError("only complete CPU pages may survive to refinement")
         side = 6 if integrate and use_metal else 4
-        batch_size = side * side
+        if stack and (integrate or retain is not None or crop is not None or not 1 <= len(self.tiles) <= 32):
+            raise ValueError("only CPU sheets are supported")
+        rows = (len(self.tiles)+3)//4 if stack else side
+        batch_size = side * rows
         for start in range(0, len(self.tiles), batch_size):
             batch = self.tiles[start : start + batch_size]
             sc = blank("parameter")
@@ -722,10 +725,10 @@ class Materials:
                 if use_metal:
                     sc.cycles.device = "GPU"
             sc.render.resolution_x = size * side
-            sc.render.resolution_y = size * side
+            sc.render.resolution_y = size * rows
             sc.camera.data.type = "ORTHO"
-            sc.camera.data.ortho_scale = float(side)
-            sc.camera.location = (side / 2, side / 2, 2.0)
+            sc.camera.data.ortho_scale = float(max(side, rows))
+            sc.camera.location = (side / 2, rows / 2, 2.0)
             mats = []
             for i, (mat, name, index, field) in enumerate(batch):
                 m = mat.copy()

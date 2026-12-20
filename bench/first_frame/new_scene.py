@@ -131,6 +131,11 @@ def measure(args, *, launched_ns=None):
                    or args.render_graph_only or args.group_bands or args.fine_bands or args.bounded_bands or args.static_mesh or args.stream_mesh
                    or args.residual or args.preview_pages or args.native_stream or args.defer_full or args.keep_charts or args.parallel_bands):
         raise ValueError("Cycles uses its own renderer")
+    if args.stack_preview and (cycles or not args.worker_plan or not args.stream_mesh
+                               or not args.preview_pages or args.keep_charts):
+        raise ValueError("stacking requires a planned CPU preview with explicit page sizes")
+    if args.background_refine and (cycles or not args.worker_plan or not args.stream_mesh or args.defer_full):
+        raise ValueError("background refinement needs immediate streamed worker upgrades")
     driver.setup(args)
     dest = args.dest.resolve()
     dest.mkdir(parents=True, exist_ok=False)
@@ -202,6 +207,10 @@ def measure(args, *, launched_ns=None):
                 if args.scene != "classroom" or not args.native_stream or not args.render_graph_only:
                     raise ValueError("worker planning requires full classroom readers")
                 job["worker_plan"] = True
+                if args.stack_preview:
+                    job["stack_preview"] = True
+                if args.background_refine:
+                    job["background_refine"] = True
             if args.isolate_subdivision:
                 if not args.subdivision_host:
                     raise ValueError("isolated subdivision needs serial mesh workers")
@@ -249,7 +258,17 @@ def measure(args, *, launched_ns=None):
             if not result["device"] or not result["denoise"] or result["seeds"] != [42]:
                 raise ValueError("unexpected Cycles path")
         else:
-            captured, result = hosts.capture(src, folder, job, start, args.mip, renderer=renderer)
+            try:
+                captured, result = hosts.capture(src, folder, job, start, args.mip, renderer=renderer)
+            except Exception:
+                # A worker may exit before PREVIEW. Preserve its output before
+                # TemporaryDirectory releases the scratch scene. Never replay.
+                for log_path in folder.glob("*.log"):
+                    try:
+                        shutil.copyfile(log_path, dest / log_path.name)
+                    except OSError:
+                        pass
+                raise
             if (job["host_start"] or result["first_stages"].get("bundle_hit") != (2 if renderer else 1)
                     or result["first_stages"].get("bundle_miss") or result["device"] != "metal"):
                 raise ValueError("expected a first render with a shipped binary")
@@ -315,6 +334,10 @@ def main(*, launched_ns=None):
     p.add_argument("--camera-only-bakes", action="store_true", help="omit light sampling tables in unlit charts")
     p.add_argument("--render-graph-only", action="store_true")
     p.add_argument("--install-on-start", action="store_true", help="load both still pipelines beside startup, before any file is known")
+    p.add_argument("--stack-preview", action="store_true",
+                   help="bake compatible predicted pages in one CPU render")
+    p.add_argument("--background-refine", action="store_true",
+                   help="lower the priority of these single-use CPU hosts after preview delivery")
     p.add_argument("--barrier", action="store_true", help="pause all hosts after file open until first render")
     driver.shader_options(p)
     measure(p.parse_args(), launched_ns=launched_ns)
