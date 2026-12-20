@@ -115,3 +115,21 @@ python3 bench/volume/v9/verify9.py reports/renderer-volume/round9/proof
 "$py" "$t"/verify9.py "$q"/snapshot/proof --available
 "$py" "$t"/port_check9.py "$q"/snapshot/proof/r7-trial.json
 ```
+
+## 共享盘紧张时的续跑
+
+本轮大批次按旧版的 6.5 GiB 起跑检查暂停。05:38 起只续跑第九轮已确定的整帧成图和三处瓶身小窗。每批至多三张 Neo 图或一张 Cycles 图。短批次的起跑空间按实际输出另计，普通任务保留 2.25 GiB 再加 256 MiB，临时多层 EXR 再多 128 MiB。除启动前检查，还每 0.45 秒检查剩余空间，低于 2.25 GiB 终止本次子进程并丢弃计时。原来的内存、锁、设备异常、冲突和超时检查保持开启。停止文件只能在核实原因后由操作者处理。已有原始记录不变，每次只补缺的帧。请勿同时运行两套续跑器。
+
+```sh
+mkdir -p "$q"/out/proof
+run_volume_batch "$t"/bounded9.py wisp "$q"/out
+"$py" "$t"/proof9.py "$q"/out wisp
+"$py" "$t"/verify9.py "$q"/out/proof
+```
+
+本机另将早先工作目录中的中间二进制、Cargo 编译缓存和旧诊断文件无损收纳。包含上面的 84 项在内，共 361 项按 zstd 逐字节还原，完整内容和路径按报告 proof/old-artifacts.log、old-binaries.log、old-diagnostics.log 所列的 SHA-256 核验。已交付图像、场景工程、逐批参考浮点缓存和留出组均保留。当前轮复算不需要恢复这些旧路径。如果要重跑更早轮次，在磁盘空间充足时可用下列命令。expand 保留压缩文件，拒绝覆盖不同内容的现有文件。第八轮的 .v8z 使用其自己的 restore8.py。
+
+```sh
+"$py" "$t"/cache9.py reports/renderer-volume/round9/proof verify
+"$py" "$t"/cache9.py reports/renderer-volume/round9/proof expand
+```

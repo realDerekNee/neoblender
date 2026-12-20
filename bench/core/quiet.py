@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 import select
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -298,6 +299,12 @@ def run_locked(args, env, test_binary, stop_on_reset, deadline_s, holder, counte
     if not owns(holder) or competing(counters=counters):
         print("DISCARD collision or lost lock before launch", file=sys.stderr)
         return 75
+    # Optional continuous guard for short image batches. The caller must
+    # also reserve headroom above this floor before taking a lease.
+    disk_floor = int(env.get("NB_BENCH_MIN_DISK_MIB", "0")) * 2**20
+    if disk_floor and shutil.disk_usage(".").free < disk_floor:
+        print("DISCARD low disk space before launch", file=sys.stderr)
+        return 77
     reserve = int(env.get("NB_MIN_FREE_PERCENT", "0"))
     if reserve and available_percent() < reserve + 5:
         print("DISCARD low memory before launch", file=sys.stderr)
@@ -344,6 +351,10 @@ def run_locked(args, env, test_binary, stop_on_reset, deadline_s, holder, counte
                         file=sys.stderr,
                     )
                     return 76
+                if disk_floor and shutil.disk_usage(".").free < disk_floor:
+                    stop_child(job)
+                    print("DISCARD low disk space", file=sys.stderr)
+                    return 77
                 if reason == "GPU fallback" or collisions or expired:
                     _, diagnostics = stop_child(job)
                     print(
