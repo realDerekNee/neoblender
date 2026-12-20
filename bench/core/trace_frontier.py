@@ -10,7 +10,7 @@ import product_metal as pm
 import trace_adaptive as ta
 import trace_match as tm
 from paired_pacing import save
-from physics_r2_report import FG, GOLD, MINT, SOFT, canvas
+from physics_r2_report import FG, GOLD, MINT, SOFT, canvas, read
 from product_linear import image, load, tile
 from trace_breakdown import HITS, SAFE
 from trace_panels import TITLES, counters
@@ -110,6 +110,15 @@ def stages(dest, j, batch, spec):
                 assert (region[2], region[3]) == ("true", "false")
         else:
             widths.append(1280)
+    neighbor = flags.get("NB_CORE_NEIGHBOR") == "1"
+    protect = flags.get("NB_CORE_GLASS_MIN") == "8"
+    assert log.count("nb: neighbor allocation before split checks") == 4 * neighbor
+    assert log.count("nb: glass span protected through 8 samples") == 4 * protect
+    if neighbor or protect:
+        assert all(
+            [k for _, k in changes[:3]] == ([1, 4, 8] if neighbor else [4, 8, 16])
+            for changes, _ in schedules
+        )
     hdr = flags.get("NB_CORE_GUIDE_HDR") == "1"
     assert log.count("nb: integrated HDR path guides") == (4 if hdr else 0)
     assert len(guides) == (4 if j["scene"] == SAFE[1] and not hdr else 0)
@@ -172,11 +181,20 @@ def assess(root, n):
     batch = load(d / "batch.json")
     if n == 83:
         from trace_products import plan
-    elif n in (89, 90):
+    elif n == 93:
+        from trace_guarded import plan
+    elif n == 90:
+        import trace_holdout
+    elif n == 89:
         from trace_tune import plan
     else:
         from trace_costs import plan
-    assert batch == plan(n)
+    assert batch == (trace_holdout.plan(root) if n == 90 else plan(n))
+    if n == 90:
+        assert (d / "cycles/cycles128.py").read_text() == pm.blender_script()
+        assert read(d / "selection.csv") == [
+            {k: str(v) for k, v in r.items()} for r in batch["selection"]
+        ]
     counters(d)
     rows = []
     seeds = []
@@ -271,10 +289,24 @@ def plot(root, n, rows):
     cy = d / "cycles" if n == 90 else root / "round70/cycles"
     panels = list(dict.fromkeys(x["scene"] for x in rows))
     board, _, txt = canvas(1664, 156 + len(panels) * 464)
-    txt(38, 46, f"第 {n} 轮    /    固定 Cycles，按通过的实测点选档", 37, FG, True)
+    title = (
+        "未参与选档的三颗种子，按预先选定的主方案复测"
+        if n == 90
+        else "固定 Cycles，按通过的实测点选档"
+    )
+    txt(38, 46, f"第 {n} 轮    /    " + title, 37, FG, True)
     txt(1628, 46, f"检验种子 {show}    ·    1280 × 720", 24, MINT, False, "rm")
     for i, scene in enumerate(panels):
         r = [x for x in rows if x["scene"] == scene]
+        if n == 90:
+            selection = read(d / "selection.csv")
+            names = {
+                t["mode"]
+                for t in selection
+                if t["scene"] == scene and t["role"] == "primary"
+            }
+            r = [t for t in r if t["mode"] in names]
+            assert len(r) == 2
         fastest = min(
             r,
             key=lambda x: (
