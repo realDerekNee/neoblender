@@ -1,0 +1,13 @@
+verified idle Studio worker 72020 (602, 47956, 24203, 179607, 44, 9486320083, 1134999885732291, 4)
+2026-12-20T11:55:51 lock 91869 Blender NB_PHYSICS_REFERENCE 0
+2026-12-20T11:56:14 end 91869 0
+
+00:00.227  blend            | Read blend: "/Users/dereknee/Documents/flowith/neoblender-renderer/round1/eq5/blend/speaker_light.blend"
+00:11.336  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r13/references/speaker_light/part-10240/chunk_010240_512.exr.tmp.exr'
+chunk 10240+512 11.1s
+00:22.112  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r13/references/speaker_light/part-10240/chunk_010752_512.exr.tmp.exr'
+chunk 10752+512 10.8s
+BLOCKS_OK {"start": 10240, "end": 11264, "seconds": 21.84960849978961, "transport": {"controls": [0.0, 10.0, 1.0], "depth": [12, 4, 4, 12, 0, 8], "source": {"sample_clamp_direct": 0.0, "sample_clamp_indirect": 10.0, "blur_glossy": 1.0, "max_bounces": 12, "glossy_bounces": 4, "diffuse_bounces": 4, "transmission_bounces": 12, "volume_bounces": 0, "transparent_max_bounces": 8}, "device": "GPU", "metal": ["Apple M4 Pro (GPU - 20 cores)"], "seed": 0, "minimum": [0, 0], "caustics": [true, true], "frame": 0, "view": "AgX", "dither": 0.0}}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

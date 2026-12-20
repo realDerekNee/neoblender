@@ -1,0 +1,28 @@
+{
+  "command": [
+    "/Applications/Blender.app/Contents/MacOS/Blender",
+    "-b",
+    "--factory-startup",
+    "-Y",
+    "-t",
+    "6",
+    "--python-exit-code",
+    "1",
+    "-P",
+    "bench/huge/instanced.py",
+    "--",
+    "{\"scene\": \"spring\", \"blend\": \"/Users/dereknee/Documents/flowith/.scene-library/dl/spring/blender-2-87fa4cd2c41b4fac82ea2780d98c105d.blend\", \"height\": 1080, \"out\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/huge13-spring\", \"bulk_mesh\": true, \"edits\": null, \"seal\": false, \"pillow\": \"/Users/dereknee/Documents/flowith/.worktrees/.nb-venv/lib/python3.12/site-packages\"}"
+  ],
+  "owner": "25248",
+  "head": "d4b69a442f04b012b2b04eb5f411d219305547f7",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_MATERIAL_NODES": 1,
+    "NB_PACK_IMAGES": 1,
+    "NB_LARGE_ATLAS": 1,
+    "NB_CLAMP_INDIRECT": 1,
+    "NB_PHYSICS_REFERENCE": 0,
+    "INTEGRATED_FOOTPRINT": "1"
+  },
+  "program": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+}

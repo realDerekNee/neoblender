@@ -41,7 +41,7 @@ for p in sorted(d.rglob('*')):
     if any(p.match(pat) for pat in ignore) or p.suffix=='.png' and key.parts[0]!='perfume':
         records.append((str(key),p.stat().st_size))
         continue
-    if p.name in ignore_names or p.suffix not in {'.log','.csv','.md','.json','.jsonl','.py','.sh','.sha256','.png','.txt'}:continue
+    if p.name in ignore_names or p.suffix not in {'.log','.csv','.md','.json','.jsonl','.py','.sh','.sha256','.png','.txt','.patch'}:continue
     if p.stat().st_size>2*1024*1024:
         raw[str(key)]=hashlib.sha256(p.read_bytes()).hexdigest()
         continue

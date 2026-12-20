@@ -1,0 +1,25 @@
+{
+  "command": [
+    "/Applications/Blender.app/Contents/MacOS/Blender",
+    "-b",
+    "--factory-startup",
+    "-Y",
+    "-t",
+    "4",
+    "/Users/dereknee/Documents/flowith/neoblender-renderer/round1/eq5/blend/speaker_light.blend",
+    "--python-exit-code",
+    "1",
+    "-P",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/worker12.py",
+    "--",
+    "{\"integration_audit\": true, \"out\": \"/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r13/references/speaker_light/common.png\", \"w\": 1280, \"h\": 720, \"spp\": 8192, \"chunk\": 512, \"device\": \"METAL\", \"work\": \"/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r13/references/speaker_light/chunks\", \"source_script\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/cycles_ref_chunked.py\", \"original_hash\": \"d4415ee120cdb5fffc2a08149d7cd4a31651d440008ef7f98c3bb6e5fdc3f05d\", \"accepted\": [0, 512, 1024, 1536, 5120, 5632, 6144, 6656, 7168, 7680, 9216, 9728, 10240, 10752, 11264, 11776]}"
+  ],
+  "owner": "91869",
+  "head": "d4b69a442f04b012b2b04eb5f411d219305547f7",
+  "exclusive_preflight": true,
+  "flags": {
+    "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+    "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+  },
+  "program": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+}

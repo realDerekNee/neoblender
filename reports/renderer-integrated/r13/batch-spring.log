@@ -1,0 +1,25 @@
+Sun Dec 20 12:43:14 PST 2026 TAKE spring 25248
+target/int13/gpu_bench: OK
+target/int13/instanced: OK
+target/int13/libnbmesh.dylib: OK
+target/int13/neoblender: OK
+target/int13/production: OK
+target/int13/volume_frames: OK
+target/int13/volume_ir: OK
+FROZEN d4b69a442f04b012b2b04eb5f411d219305547f7 REPORT_HEAD 84a1fb1494cf695273b486915d14d8a2294d4406
+verified idle Studio worker 72020 (602, 50168, 25153, 186909, 44, 9806253625, 1137844071222500, 4)
+verified idle Studio worker 72020 (602, 50168, 25153, 186909, 44, 9806444750, 1137845119222625, 4)
+verified idle Studio worker 72020 (602, 50168, 25153, 186909, 44, 9806596916, 1137846175977208, 4)
+verified idle Studio worker 72020 (602, 50168, 25153, 186909, 44, 9806718041, 1137847234835875, 4)
+verified idle Studio worker 72020 (602, 50168, 25153, 186909, 44, 9806882541, 1137848279675458, 4)
+verified idle Studio worker 72020 (602, 50168, 25153, 186909, 44, 9807021750, 1137849312685291, 4)
+verified idle Studio worker 72020 (602, 50168, 25153, 186909, 44, 9807072083, 1137850358949916, 4)
+verified idle Studio worker 72020 (602, 50168, 25153, 186909, 44, 9807246500, 1137851412383000, 4)
+verified idle Studio worker 72020 (602, 50168, 25153, 186909, 44, 9807410166, 1137852468263375, 4)
+Sun Dec 20 12:43:24 2026 start cycles 415 remaining
+Sun Dec 20 12:44:09 2026 Cycles [2164, 1080] [15154.016333865002, 13045.387624995783, 13167.21083316952]
+Sun Dec 20 12:44:09 2026 start capture 371 remaining
+Sun Dec 20 12:44:17 2026 start trace 362 remaining
+Sun Dec 20 12:44:32 2026 start post 348 remaining
+Sun Dec 20 12:44:38 2026 integrated including handoff and compositor [3749.3175009315805, 3707.0016670860136, 3633.161250991666]
+Sun Dec 20 12:44:38 2026 start ref 341 remaining

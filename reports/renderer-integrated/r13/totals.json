@@ -1,9 +1,10 @@
 {
-  "certified": 1,
-  "tickets_completed": 2,
-  "measured_scenes": 1,
-  "wait_s": 2384,
-  "hold_s": 307,
+  "certified": 2,
+  "tickets_completed": 5,
+  "scenes_with_ticket": 4,
+  "measured_scenes": 2,
+  "wait_s": 6949,
+  "hold_s": 597,
   "longest_lease_s": 197,
   "full_suite": null,
   "rows": [
@@ -17,7 +18,7 @@
       "certified": false,
       "temporal": null,
       "ticket": "optical",
-      "owner": null,
+      "owner": "10705",
       "reference_spp": "8192",
       "neo_setting": null,
       "cycles_ms": null,
@@ -27,8 +28,8 @@
       "neo_abs_bias_pct": null,
       "neo_worst_rgb_pct": null,
       "ratio": null,
-      "result": "待排",
-      "evidence": ""
+      "result": "第二颗种子未过，下一档受外部进程打断",
+      "evidence": "optical-trials.csv"
     },
     {
       "scene": "perfume_glass",
@@ -63,7 +64,7 @@
       "certified": false,
       "temporal": null,
       "ticket": "speaker",
-      "owner": null,
+      "owner": "91869",
       "reference_spp": "8192",
       "neo_setting": null,
       "cycles_ms": null,
@@ -73,7 +74,7 @@
       "neo_abs_bias_pct": null,
       "neo_worst_rgb_pct": null,
       "ratio": null,
-      "result": "排队中",
+      "result": "参考块 5120 低 0.720%，未进入计时",
       "evidence": ""
     },
     {
@@ -198,21 +199,21 @@
       "head": "d4b69a442f04b012b2b04eb5f411d219305547f7",
       "blender": "5.3.0 02f0899d78e3",
       "physical": true,
-      "certified": false,
+      "certified": true,
       "temporal": null,
       "ticket": "spring",
-      "owner": null,
+      "owner": "25248",
       "reference_spp": "2 × 128",
-      "neo_setting": null,
-      "cycles_ms": null,
-      "neo_ms": null,
-      "cycles_noise_pct": null,
-      "neo_noise_pct": null,
-      "neo_abs_bias_pct": null,
-      "neo_worst_rgb_pct": null,
-      "ratio": null,
-      "result": "待排",
-      "evidence": ""
+      "neo_setting": "12",
+      "cycles_ms": 13106.299229082651,
+      "neo_ms": 3670.08145903884,
+      "cycles_noise_pct": 22.065370085501936,
+      "neo_noise_pct": 17.645102707651024,
+      "neo_abs_bias_pct": 0.12236060107017797,
+      "neo_worst_rgb_pct": 0.141535410689692,
+      "ratio": 3.57111943572911,
+      "result": "通过，单帧，有毛发驱动警告",
+      "evidence": "spring-trials.csv"
     },
     {
       "scene": "junk",
@@ -234,7 +235,7 @@
       "neo_abs_bias_pct": null,
       "neo_worst_rgb_pct": null,
       "ratio": null,
-      "result": "待排",
+      "result": "排队中",
       "evidence": ""
     }
   ]

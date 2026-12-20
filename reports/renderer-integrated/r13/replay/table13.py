@@ -15,7 +15,7 @@ def read(file,default=None):
     return l.read(p) if p.is_file() else default
 names=dict(zip(e.SUITE,['手机','香水','音箱','Classroom','Monster','体积','焦散','六秒手机片','Spring','Junk Shop'],strict=True))
 labels={k:k for k in e.SUITE}
-labels.update(phone_dark='optical',perfume_glass='perfume',speaker_light='speaker')
+labels.update(phone_dark='optical',perfume_glass='perfume',speaker_light='speakerfinal' if (d/'batch-speakerfinal.log').exists() else 'speaker')
 ref={'phone_dark':'8192','perfume_glass':'8192','speaker_light':'8192','monster':'512','classroom':'512',
      'spring':'2 × 128','junk':'2 × 128','water':'4 × 2048','volume':'8 × 256','film':'256 / 帧'}
 select=read('verified.json',{})
@@ -69,7 +69,7 @@ for s in e.SUITE:
     if ticket.get('take'):stage='执行中'
     if complete:stage='无有效配对'
     trial=[];sample=None; ms=neo=cy_noise=neo_noise=bias=worst=rate=None; evidence=''
-    if complete and clean and ctrl and a not in errors:
+    if complete and clean and ctrl and a not in errors and ticket.get('status')==0:
         ms=float(ctrl['ms']);cy_noise=float(ctrl['noise_pct'])
         if ok:
             assert b['head']==l.head and b['owner']==ticket['owner'] and b['cycles_ms']==ms
@@ -92,6 +92,7 @@ for s in e.SUITE:
             sample=trial[0]['cap']
             if trial[0]['tag'].startswith('auto'):sample+=' / '+trial[0]['tag'][4:]
         evidence=linefile.name
+    if complete and linefile.is_file():evidence=linefile.name
     if a in errors:stage='复核未过'
     if complete and not clean:stage='无独占或未取得有效回执'
     if info:stage=('通过，' if ok else '')+info
@@ -113,7 +114,8 @@ dump('summary.csv',rows)
 dump('components.csv',components)
 summary=e.summarize(rows)
 counts=dict(certified=sum(int(x['certified']) for x in rows),tickets_completed=len(holds),
-            measured_scenes=sum(int(bool(jobs.get(a,{}).get('end'))) for a in labels.values()),
+            scenes_with_ticket=sum(int(bool(jobs.get(a,{}).get('end'))) for a in labels.values()),
+            measured_scenes=sum(1 for r in rows if r['cycles_ms'] and r['neo_ms']),
             wait_s=wait,hold_s=hold,longest_lease_s=max(holds),full_suite=summary)
 l.write(dict(**counts,rows=rows),d/'totals.json')
 table=['| 场景 | Neo 上限或样本 / 阈值 | Cycles 秒 | Neo 秒 | Cycles 噪声 % | Neo 噪声 % | Neo 整图偏差绝对值 % | 最差通道 % | 倍数 | 判定 |',

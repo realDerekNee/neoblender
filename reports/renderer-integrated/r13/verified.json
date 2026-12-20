@@ -19,5 +19,24 @@
       2027,
       7919
     ]
+  },
+  "spring": {
+    "scene": "spring",
+    "tag": "instances",
+    "cap": 12,
+    "owner": "25248",
+    "cycles_ms": 13106.299229082651,
+    "neo_ms": 3670.08145903884,
+    "head": "d4b69a442f04b012b2b04eb5f411d219305547f7",
+    "cy_noise": 22.065370085501936,
+    "neo_noise": 17.645102707651024,
+    "neo_bias": 0.12236060107017797,
+    "neo_worst": 0.141535410689692,
+    "cy_bias": 0.0944460104016801,
+    "cy_worst": 0.12060842589288924,
+    "evidence": "spring-trials.csv",
+    "seeds": [
+      17431
+    ]
   }
 }

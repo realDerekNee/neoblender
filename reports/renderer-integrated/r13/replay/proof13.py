@@ -139,7 +139,7 @@ if __name__=='__main__':
     frozen13.verify()
     passed={}
     excluded={}
-    for action,s in [('phone','phone_dark'),('optical','phone_dark'),('perfume','perfume_glass'),('speaker','speaker_light'),
+    for action,s in [('phone','phone_dark'),('optical','phone_dark'),('perfume','perfume_glass'),('speakerfinal','speaker_light'),
                      ('monster','monster'),('classroom','classroom'),('spring','spring'),('junk','junk'),('volume','volume'),('water','water')]:
         try:
             a=lease(action)

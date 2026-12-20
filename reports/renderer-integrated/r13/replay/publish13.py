@@ -45,7 +45,7 @@ phone=next(r for r in rows if r['scene']=='phone_dark')
 delta=''
 if phone['certified']:
     delta=f"""这次手机通过三颗种子的最低实测档为 {phone['neo_setting']}，相对同票 Cycles 为 {phone['ratio']:.3f}×。对照 R12 的 0.29× 时，必须同时看到 R12 固定 384 且按多项显示指标验收。本轮使用自适应和统一线性噪声门，不能把两轮的倍数之比当成纯内核提速。"""
-else:delta='手机首张票有外部 CPU 作业，所有耗时只用于排查。未把 R12 的 0.29× 或内核线的 10.60× 移入成绩。'
+else:delta='独立细测中，Cycles 1514.33 ms，噪声 4.1152%。Neo 128 上限、阈值 0.023 时，365 和 2027 两颗种子各用 580.86 和 568.69 ms，噪声分别为 4.0803% 和 4.1555%。第二颗未过。0.021 档被两个外部 neoblender 进程打断，整票不出分，不重排。没有证据确认它们属于哪条线。首张 CPU 并行诊断票也不出分。R12 的 0.29× 和内核线的 10.60× 均未移入成绩。'
 score='、'.join(r['name']+f" {r['ratio']:.3f}×" for r in valid) or '尚无'
 report=f'''# NeoBlender 集成 R13
 
@@ -58,6 +58,8 @@ report=f'''# NeoBlender 集成 R13
 手机耗时差距主要来自**采样量和验收条件**。R125 写的 80 是上限，三颗种子实采 3.454–3.478。把追踪耗时除以实际满屏样本，R125 为 16.91–18.03 ms，R12 为 11.94 ms。不能据 80 与 384 推断集成版单样本慢十倍。R12 确实遗漏了 NB_CORE_TRACE 且关闭自适应，R13 已在测量入口接回调度和邻域分配，保留标准降噪及每份场景保存的路径上限。R8 在 R12 测量后才接入。
 
 {delta}
+
+第二次同步后的对拍确认，**同设置的严格档追踪仍慢 2.31 倍**，差距集中在着色。另在产品档发现方向性材质重复出射补偿，已隔离修补并构建。候选只通过 CPU 分支对照，Metal 画质和耗时未验证，仍默认关闭。[断点、修补和证据](directional/README.md)
 
 [完整诊断和档位](PHONE.md) · [内核线两轮原图复算](core-recheck.csv) · [外部作业记录](monitor/quality-peers.jsonl)
 
@@ -86,7 +88,7 @@ report=f'''# NeoBlender 集成 R13
 
 - 测量版 {l.head}，仅集成分支。八条线 161 条候选逐笔登记，独立预演 41 处文件冲突。只选择性移植可关闭的实例后端及计时读回。尚未完成每个候选的十场前后对照，未整体合入或默认启用。保留 R3 六条移植和 R5–R8 修复。见[冲突清单](CONFLICTS.md)、[原线成绩](COMPARISON.md)、[提交追溯](port-check.csv)。
 - 工作区 699 项通过，1 项失败，51 项默认忽略均有单独成功记录。默认 GPU 与 CPU 窗口仍为 36.8 dB，要求大于 38。切槽及全动画通过。CPU、Metal 的产品与严格档均为 45/45 和 6/6。见[测试明细](TESTS.md)。
-- 从 10:37 PST 开始，已结束 {stats['tickets_completed']} 张票，含停用的诊断票。已获票累计等待 {pretty(stats['wait_s'])}，实际持锁 {pretty(stats['hold_s'])}，最长一次 {pretty(stats['longest_lease_s'])}。累计不含仍在队列中的等待。见[每票时刻](tickets.csv)和[原始日志](queue.log)。
+- 从 12 月 20 日 10:37 PST 开始，已结束 {stats['tickets_completed']} 张票，含诊断与参考票。已获票累计等待 {pretty(stats['wait_s'])}，实际持锁 {pretty(stats['hold_s'])}，最长一次 {pretty(stats['longest_lease_s'])}。累计不含仍在队列中的等待。见[每票时刻](tickets.csv)和[原始日志](queue.log)。
 - 第一张手机票 62575 在预检发现焦散线 whisky_cpu.py 的 CPU 作业，父进程 97649。仅保留同票诊断数据，没有证据表明该作业使用 GPU。后续手机试验搜索独立的低上限设置。任何争用、设备错误、回退或中断均不得复用为成绩。
 
 [验收方法](METHOD.md) · [完整性和总分状态](totals.json) · [后续任务](NEXT.md)

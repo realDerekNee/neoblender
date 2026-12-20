@@ -1,0 +1,1 @@
+{'0': {'checked': 20480, 'reciprocal_identical': 10240, 'directional_neutral': 10240, 'old_non_neutral': 3658, 'directional_lookup_calls_before': 71168, 'directional_lookup_calls_after': 0}, '1': {'checked': 20480, 'reciprocal_identical': 20480, 'directional_neutral': 0, 'old_non_neutral': 0, 'directional_lookup_calls_before': 0, 'directional_lookup_calls_after': 0}}

@@ -1,0 +1,169 @@
+{
+  "head": "d4b69a442f04b012b2b04eb5f411d219305547f7",
+  "owner": "10705",
+  "clean": true,
+  "tag": "auto0.023",
+  "seed": 365,
+  "cap": 128,
+  "scene": "phone_dark",
+  "input": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+  "reference": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+  "raw": "396915d13315d704bb51dd163d68a44f9c5cd9193ea4ecf4fe176d2345ffedbc",
+  "display": "632a96eef7eda6ecbfab108465bfe090504994a43b62eaf2a53ef90139cc3cc3",
+  "linear": {
+    "noise_pct": 4.080316324129247,
+    "nrmse_pct": 4.0873337494873745,
+    "bias_pct": -0.9634038501908894,
+    "rgb_pct": [
+      -0.06938391161857145,
+      -1.0270168317479882,
+      -1.647736688375336
+    ],
+    "worst_pct": 1.647736688375336,
+    "negative": 0,
+    "psnr": 39.1836181425947
+  },
+  "image": {
+    "noise_pct": 1.9352348651165456,
+    "nrmse_pct": 1.9564732333309551,
+    "bias_pct": -0.529456672180488,
+    "rgb_pct": [
+      -0.08331189510707493,
+      -0.6313548872467108,
+      -0.8107424213362859
+    ],
+    "worst_pct": 0.8107424213362859,
+    "negative": 0,
+    "psnr": 47.8242489194069
+  },
+  "flags": {
+    "NB_DEVICE": "gpu",
+    "BENCH_REQUIRE_GPU": 1,
+    "BENCH_DEVICE": "gpu",
+    "DENOISE": 1,
+    "NB_BENCH_LINEAR": 1,
+    "NB_WAVEFRONT": "1",
+    "NB_RENDER_CORE": "1",
+    "NB_DENOISER": "quality",
+    "NB_PHYSICS_REFERENCE": 0,
+    "NB_CORE_DIFFUSE": "0",
+    "NB_DEBUG": 1,
+    "RAYON_NUM_THREADS": "5",
+    "NB_OIDN_PREFILTER": "accurate",
+    "NB_CORE_PACED": "1",
+    "NB_ADAPTIVE": 0.023,
+    "NB_CORE_TRACE": "1",
+    "NB_CORE_SORT": "0",
+    "NB_CORE_MATERIALS": "1",
+    "NB_ADAPTIVE_MIN": "1",
+    "NB_CORE_ROI": "64",
+    "NB_CORE_CHECK_EARLY": "1",
+    "NB_CORE_TILE_ADAPT": "1",
+    "NB_CORE_TRACE_PATHS": "262144",
+    "NB_CORE_NEIGHBOR": "1",
+    "NB_CORE_PLANE_STOP": "4",
+    "NB_CORE_OPAQUE_BATCH": "1",
+    "NB_CORE_PACE_BUSY": "1",
+    "NB_CORE_JOIN_CHECK": "1",
+    "NB_CORE_AGX_FLOOR": "1",
+    "NB_CORE_OVERLAP": "1",
+    "NB_CORE_BOUND": "1",
+    "NB_CORE_VIGNETTE": "1",
+    "NB_CORE_PLANE_EDGE": "5",
+    "NB_CORE_DEADLINE": "1",
+    "NB_CORE_TANGENT": "1",
+    "NB_CORE_ISLANDS": "1",
+    "SEED": 365,
+    "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+  },
+  "row": {
+    "denoise": true,
+    "denoise_ms": 209.16575,
+    "denoiser": "oidn-quality-metal",
+    "device": "metal",
+    "eval_ms": 5.6744580000000004,
+    "first_denoise_ms": 448.475958,
+    "first_ms": 921.897167,
+    "first_trace_ms": 467.27745799999997,
+    "h": 720,
+    "mode": "still",
+    "png": "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r13/stills/phone_dark-qualify/auto0.023-128-365/phone_dark_128spp.png",
+    "scene": "phone_dark",
+    "spp": 128,
+    "trace_ms": 360.624,
+    "w": 1280,
+    "warm_ms": 580.8617499999999,
+    "steps": {
+      "cap": 128,
+      "denoise": [
+        209.16575,
+        207.953458,
+        210.44854099999998
+      ],
+      "ms": [
+        580.8617499999999,
+        574.89275,
+        593.686625
+      ],
+      "seed": 365,
+      "trace": [
+        360.624,
+        359.94124999999997,
+        371.939667
+      ]
+    },
+    "active": [
+      [
+        1,
+        243927,
+        921600
+      ],
+      [
+        4,
+        48564,
+        921600
+      ],
+      [
+        8,
+        48144,
+        921600
+      ],
+      [
+        16,
+        47834,
+        921600
+      ],
+      [
+        32,
+        46913,
+        921600
+      ],
+      [
+        48,
+        45061,
+        921600
+      ],
+      [
+        64,
+        42564,
+        921600
+      ],
+      [
+        80,
+        39708,
+        921600
+      ],
+      [
+        96,
+        37120,
+        921600
+      ],
+      [
+        112,
+        34633,
+        921600
+      ]
+    ],
+    "avg_spp": 7.523998480902778
+  }
+}
