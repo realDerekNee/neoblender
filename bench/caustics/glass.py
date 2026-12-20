@@ -145,6 +145,8 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
                 opts["NB_CAUSTICS_DIRECTIONS"] = 1
             elif f == "p":
                 opts["NB_CAUSTICS_FINE"] = 1
+            elif f == "l":
+                opts["NB_CAUSTICS_LEAN"] = 1
             elif f == "u":
                 pass
             else:
@@ -170,6 +172,8 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
         marker = "caustic-eye: " + ("studio" if mode == "studio" else "fused")
         if diag.count(marker) < len(spp) * int(runs):
             raise RuntimeError(f"specialization missing {log}")
+    if "l" in flags and "caustic-lean:" not in diag:
+        raise RuntimeError(f"missing lean dispatch {log}")
     if "g" in flags and "caustic-map mode=8" not in diag:
         raise RuntimeError(log)
     if mode == "cascade" and "caustic-map mode=7" not in diag:

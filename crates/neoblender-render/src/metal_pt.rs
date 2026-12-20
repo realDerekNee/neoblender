@@ -2803,16 +2803,34 @@ fn render_attempt(
             lap("eye pipeline", eye_clock);
         }
         let wf_clock = std::time::Instant::now();
-        let wfc = g.wf_common()?;
-        let wfs = g.wf_spec(
-            has_transparent,
-            has_volume,
-            has_transmission,
-            raster,
-            di != 0,
-            source_query,
-            transport.is_some(),
-        )?;
+        // A fused eye never dispatches the separate intersection, material
+        // or shadow passes. A studio eye generates rays as well. Only the
+        // reduction is shared in that case, with exactly the same PSO.
+        let lean = eye.is_some() && !mirror && neoblender_ir::envvar::var("CAUSTICS_LEAN").as_deref() == Ok("1");
+        let direct = lean && studio;
+        let wfc = if direct { None } else { Some(g.wf_common()?) };
+        let resolve = if let Some(common) = wfc {
+            &common.resolve
+        } else {
+            static RESOLVE: OnceLock<Result<Pso, String>> = OnceLock::new();
+            RESOLVE
+                .get_or_init(|| g.make_plain_pso("wf_resolve"))
+                .as_ref()
+                .map_err(Clone::clone)?
+        };
+        let wfs = if lean {
+            None
+        } else {
+            Some(g.wf_spec(
+                has_transparent,
+                has_volume,
+                has_transmission,
+                raster,
+                di != 0,
+                source_query,
+                transport.is_some(),
+            )?)
+        };
         if dbg && eye.is_some() {
             lap("wf pipelines", wf_clock);
         }
@@ -2828,19 +2846,28 @@ fn render_attempt(
         let need_shadows = if has_volume { need_paths * 2 } else { need_paths };
         let mut wf_guard = g.wf_pool.lock().map_err(|_| "wf pool lock")?;
         let need_alloc = wf_guard.as_ref().map_or(true, |p| {
-            p.cap_paths < need_paths || p.shadows.length() < need_shadows * 48
+            if direct {
+                p.outs.length() < need_paths * 32
+            } else {
+                p.cap_paths < need_paths || p.shadows.length() < need_shadows * 48
+            }
         });
         if need_alloc {
             let mk = |bytes: usize| {
                 dev.newBufferWithLength_options(bytes.max(16), MTLResourceOptions::StorageModePrivate)
                     .ok_or("wf buffer")
             };
+            // A reduced pool advertises zero wavefront capacity, so
+            // ordinary still and movie paths cannot reuse its empty queues.
+            let outs = mk(need_paths * 32)?;
+            let need_paths = if direct { 0 } else { need_paths };
+            let need_shadows = if direct { 0 } else { need_shadows };
             *wf_guard = Some(WfPool {
                 cap_paths: need_paths,
                 rays: mk(need_paths * 32)?,
                 hits: mk(need_paths * 16)?,
                 states: mk(need_paths * 48)?,
-                outs: mk(need_paths * 32)?,
+                outs,
                 shadows: mk(need_shadows * 48)?,
                 shadows_p: mk(need_shadows * 16)?,
                 q_a: mk(need_paths * 4)?,
@@ -2857,10 +2884,13 @@ fn render_attempt(
         } else {
             (ctx.max_bounce.min(8) + 2) as usize
         };
+        if lean {
+            eprintln!("caustic-lean: direct={direct} output_bytes={}", wf.outs.length());
+        }
         if dbg {
             eprintln!(
                 "hb: metal wf    shade_tg {} tris {} (transparent {}, trans {}, vol {}, steps {}, batch {}, adapt {:.3}, cache_hit {})",
-                wfs.shade.maxTotalThreadsPerThreadgroup(),
+                eye.unwrap_or_else(|| &wfs.unwrap().shade).maxTotalThreadsPerThreadgroup(),
                 tris.len(),
                 n_transp,
                 has_transmission,
@@ -2976,6 +3006,7 @@ fn render_attempt(
             // The studio walk generates its own camera ray. Its only
             // persistent per-path record is the ordinary WfOut.
             if !studio {
+                let wfc = wfc.unwrap();
                 // 1. wf_init
                 enc.setComputePipelineState(&wfc.init);
                 unsafe {
@@ -3067,6 +3098,7 @@ fn render_attempt(
                 );
             }
             for step in 0..if eye.is_some() { 0 } else { max_steps } {
+                let (wfc, wfs) = (wfc.unwrap(), wfs.unwrap());
                 let (q_in, q_out) = if step % 2 == 0 {
                     (&wf.q_a, &wf.q_b)
                 } else {
@@ -3196,7 +3228,7 @@ fn render_attempt(
             }
 
             // 4. wf_resolve
-            enc.setComputePipelineState(&wfc.resolve);
+            enc.setComputePipelineState(resolve);
             unsafe {
                 enc.setBytes_length_atIndex(params_ptr, params_len, 0);
                 enc.setBuffer_offset_atIndex(Some(&wf.outs), 0, 1);
