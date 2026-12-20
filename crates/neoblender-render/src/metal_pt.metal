@@ -2989,6 +2989,8 @@ struct PathState {
     float mis_pdf, min_ray_pdf, path_len, mis_distance, prim_depth, raster_depth;
     uint bounce, n_diff, n_gloss, n_trans, n_transp, n_vol, guard, skip_tri;
     uint first_lobe, receiver_mask;
+    float matte_survival;
+    uint volume_crossings;
     bool camera_ray, terminate_next, aov_open, glossy_ray, catcher;
 };
 
@@ -3001,6 +3003,8 @@ inline void path_init(thread PathState &st, float3 o, float3 d) {
 #endif
     st.receiver=0.f;
     st.catcher=false;
+    st.matte_survival=0.f;
+    st.volume_crossings=0u;
     st.first_lobe=L_DIFFUSE;
     st.receiver_mask=0u;
     st.o = o; st.d = d;
@@ -3442,7 +3446,8 @@ inline float emission_lookup(device const float4 *values, uint n, float2 uv) {
                mix(values[j/4u][j%4u],values[(j+1u)/4u][(j+1u)%4u],f.x),f.y);
 }
 
-inline float3 integrate_emission(thread const Ctx &c, uint table, float3 o, float3 d, float end, bool camera) {
+inline float3 integrate_emission(thread const Ctx &c, uint table, float3 o, float3 d, float end,
+                                 bool camera, thread uint &crossings) {
     float3 result=0.f;
     uint count=uint(c.film_rows[table].x);
     device const float4 *record=c.film_rows+table+1u;
@@ -3460,6 +3465,7 @@ inline float3 integrate_emission(thread const Ctx &c, uint table, float3 o, floa
                 else lo=max(lo,-b/a);
             }
             if (hi>lo && isfinite(hi)) {
+                if (camera) crossings+=uint(lo>0.f)+uint(hi<end);
                 float strength=1.f;
                 if(side) {
                     float2 start=float2(dot(record[7],float4(o,1.f)),dot(record[8],float4(o,1.f)));
@@ -3534,7 +3540,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if(layer_film(c)) {
             uint fields=uint(c.film_rows[0].w)>>4;
             if(fields) {
-                float3 emitted=integrate_emission(c,fields,o,d,t_geo,st.camera_ray);
+                float3 emitted=integrate_emission(c,fields,o,d,t_geo,st.camera_ray,st.volume_crossings);
                 if(!is_zero(emitted)) {
                     float3 add=accumulate(c,1u,st.L,st.tp*emitted,int(st.bounce)-1);
                     path_add(c,st,add,1u);
@@ -3784,12 +3790,35 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             // A partially transparent holdout has a data surface even when
             // no reflected light belongs to this layer. Decide eligibility
             // before the random choice of an opaque or transparent branch.
-            if(first && (!masked || transparency>0.f) &&
-               1.f-transparency >= (fiber ? .5f : c.film_rows[3u+3u*tri.obj].z)) {
+            if(first && (masked ? transparency>0.f :
+               1.f-transparency >= (fiber ? .5f : c.film_rows[3u+3u*tri.obj].z))) {
                 film_depth(c,identity,metadata,p,tri.obj,h);
             }
+            if(masked) {
+                // Preserve only the transparent closure. Integrate the
+                // null branch deterministically, including fractional
+                // coverage through overlapping cutouts.
 #ifdef NB_NODES
-            if (FC_HAS_TEXTURE && (m.flags&8192u) && !skip_pane) {
+                float3 through=saturate(pass);
+#else
+                float3 through=float3(transparency);
+#endif
+                // The matte is written before path-continuation compensation.
+                // Accumulate the expectation of the lost matte weight only,
+                // keeping RGB transport unbiased. Volume boundaries count
+                // as null events even when traversed by the analytic integral.
+                uint minimum=uint(c.film_rows[3u+3u*tri.obj].w);
+                if(minimum && st.matte_survival>0.f && st.n_transp+st.volume_crossings>minimum) {
+                    float q=sqrt(saturate(maxc(st.tp)/st.matte_survival));
+                    plane(c,15).x+=avg3(st.tp*(1.f-through))*(1.f-q);
+                    st.matte_survival*=q;
+                } else st.matte_survival=1.f;
+                st.tp*=through;
+                if(maxc(st.tp)<=0.f) return false;
+                transparency=1.f;
+            }
+#ifdef NB_NODES
+            if (!masked && FC_HAS_TEXTURE && (m.flags&8192u) && !skip_pane) {
                 // Composite the first two partially covered camera surfaces explicitly.
                 // The scattering branch is already weighted in node_surface.
                 if(!masked && !fiber && !placement && st.camera_ray && st.n_transp<min(2u,transparency_limit(c)) && transparency>0.f && transparency<1.f){
@@ -3810,7 +3839,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 float ua = next1(s);
 #endif
 #ifdef NB_NODES
-                if((m.flags&8192u) && !skip_pane)
+                if(!masked && (m.flags&8192u) && !skip_pane)
                     st.tp*=ua<transparency?pass/transparency:float3(1.f/max(1.f-transparency,1.e-7f));
 #endif
                 if (ua < transparency) {

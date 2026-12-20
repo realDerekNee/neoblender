@@ -14,6 +14,22 @@ def films(folder):
     return [read_exr(folder / f) for f in ("neo.exr", "reference/cycles.exr")]
 
 
+def thin_mattes(root):
+    """Measure central pixels of each card, excluding its antialiased edge."""
+    for minimum in (0, 1):
+        native, ref = films(root / f"matte-{minimum}")
+        for i, opacity in enumerate((0., .125, .25, .49, .51, .75, .99, 1.)):
+            cut = np.s_[9:15, 12*i+3:12*i+9]
+            alpha = [frame["ViewLayer.Combined"][cut][..., 3] for frame in (native, ref)]
+            z = [frame["ViewLayer.Depth"][cut][..., 0] for frame in (native, ref)]
+            t = 1. - opacity
+            yield dict(min_transparent_bounces=minimum, opacity=opacity,
+                       expected_roulette_residual=t*(1-t**.5) if minimum == 0 else 0.,
+                       alpha=mean(alpha[0]), reference_alpha=mean(alpha[1]),
+                       alpha_mae=mean(abs(alpha[0]-alpha[1])),
+                       depth=mean(z[0]), reference_depth=mean(z[1]))
+
+
 def motion(neo, cycles):
     actual, expected = (im["Hero.Vector"] for im in [neo, cycles])
     ids = [im["Hero.Object Index"][..., 0] for im in [neo, cycles]]
@@ -49,10 +65,13 @@ if __name__ == "__main__":
     p.add_argument("out", type=Path)
     p.add_argument("--receiver", type=Path)
     p.add_argument("--blocker", type=Path)
+    p.add_argument("--thin", type=Path)
     args = p.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     pair = films(args.moving)
     csv_file(args.out/"motion.csv", motion(*pair))
+    if args.thin:
+        csv_file(args.out/"matte.csv", thin_mattes(args.thin))
     if args.receiver and args.blocker:
         csv_file(args.out/"links.csv",
                  (row for name in ("receiver", "blocker")

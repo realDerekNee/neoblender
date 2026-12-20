@@ -1,5 +1,7 @@
 """Offline regression tests for paired scoring, animated films and light-link masks."""
 import gzip
+import hashlib
+import json
 import sys
 import tempfile
 import unittest
@@ -10,7 +12,7 @@ import numpy as np
 
 from film import vectors
 from paired import archive
-from quality import compare_pairs, error_budget, mask_scores, pair, regions
+from quality import check_source, compare_pairs, error_budget, mask_scores, pair, regions
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "production"))
 from layer_capture import LayerCapture, receivers
@@ -19,6 +21,25 @@ from layer_fields import pack
 
 
 class Calibration(unittest.TestCase):
+    def test_legacy_cycles_logs_bound_to_native_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            path = folder/"original.blend"
+            path.write_bytes(b"blend")
+            (folder/"cycles.log").write_text(f'00:00 blend | Read blend: "{path.resolve()}"\n')
+            old = dict(frame=12)
+            new = dict(old, source_sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+            (folder/"graph.json").write_text(json.dumps(new))
+            self.assertEqual(check_source(old, [folder], [folder], path), new)
+            self.assertEqual(check_source(new, [folder], [folder], None), new)
+            with self.assertRaises(ValueError):
+                check_source(old, [folder], [folder], None)
+            path.write_bytes(b"changed")
+            with self.assertRaises(ValueError):
+                check_source(old, [folder], [folder], path)
+            with self.assertRaises(ValueError):
+                check_source(dict(new, frame=13), [folder], [folder], None)
+
     def test_thin_matte_does_not_disappear_below_half_opacity(self):
         def frame(a):
             return {"Layer.Combined": np.array([[[0., 0., 0., a]]]),

@@ -23,6 +23,8 @@ pub struct LayerSettings {
     pub crypto_depth: usize,
     pub transparent: bool,
     pub transparent_bounces: Option<u32>,
+    /// Camera null events before roulette, in scene units.
+    pub min_transparent_bounces: Option<u32>,
     /// Alpha cutoff used by first-sample depth, index and vector passes.
     pub pass_alpha_threshold: Option<f32>,
     pub ao_distance: f32,
@@ -77,7 +79,7 @@ impl crate::lightmix::GroupPlan {
         if !(0.0..=1.0).contains(&threshold) {
             return Err("invalid film alpha cutoff".into());
         }
-        if budget > 1024 {
+        if budget > 1024 || settings.min_transparent_bounces.unwrap_or(0) > 1024 {
             return Err("transparent bounce budget out of range".into());
         }
         let mut rows = vec![[
@@ -107,7 +109,7 @@ impl crate::lightmix::GroupPlan {
                 (o.excluded_shadows & 65535) as f32,
                 (o.excluded_shadows >> 16) as f32,
                 threshold,
-                0.,
+                settings.min_transparent_bounces.map_or(0., |v| (v + 1) as f32),
             ]);
         }
         if !settings.emissive_fields.is_empty() {
@@ -283,6 +285,7 @@ mod tests {
             transparent: true,
             ao_distance: 2.,
             volume_bounces: 12,
+            min_transparent_bounces: Some(2),
             ..Default::default()
         };
         let p = crate::lightmix::GroupPlan::film(&[o], &[0, 32], &settings).unwrap();
@@ -290,7 +293,7 @@ mod tests {
         assert_eq!(p.film_rows[0], [9., 2., 0., 8.]);
         assert_eq!(p.film_rows[1][3], 5.);
         assert_eq!(p.film_rows[2], [1., 32768., 0., 0.]);
-        assert_eq!(p.film_rows[3], [2., 16384., 0.5, 0.]);
+        assert_eq!(p.film_rows[3], [2., 16384., 0.5, 3.]);
         assert!(crate::lightmix::GroupPlan::film(&[o], &[33], &settings).is_err());
         assert!(
             crate::lightmix::GroupPlan::film(

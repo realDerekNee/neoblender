@@ -136,6 +136,7 @@ def main():
                 if (record["seed"], record["spp"], record["capture"]["source_sha256"]) != (
                         seed, a.spp, graph["source_sha256"]):
                     raise RuntimeError("unmatched run")
+            (folder / "graph.json").write_text(json.dumps(graph, indent=2))
             start = time.perf_counter()
             report = run.assemble(folder, graph, layers)
             if any(r["spp"] != a.spp for r in report["enabled"]):

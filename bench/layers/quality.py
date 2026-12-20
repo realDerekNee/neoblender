@@ -6,6 +6,7 @@ Run only after native EXR output, in a process separate from capture.
 """
 import argparse
 import csv
+import hashlib
 import json
 from collections import Counter
 from pathlib import Path
@@ -139,7 +140,7 @@ def compare_pairs(name, high, paired):
     # The common reference energy cancels in the difference of squared
     # errors. Keep individual trials against both references, so a swap
     # cannot hide a reversal for one seed behind a pooled score.
-    gaps = [mean((n-c).astype(np.float64) * (n.astype(np.float64)+c-2.*h))
+    gaps = [mean(np.square(n-h, dtype=np.float64)) - mean(np.square(c-h, dtype=np.float64))
             for n, c in zip(paired["Neo"], paired["Cycles"], strict=True) for h in high]
     for engine, row in rows.items():
         yield dict(region=name, engine=engine, **row,
@@ -220,25 +221,50 @@ def times(settings, trials):
             raise ValueError("timing directory has wrong seed")
         t = json.loads((folder.parent / f"{prefix}-timings.json").read_text())[seed]
         capture = trace = 0.
+        if len(t["layers"]) != len(meta["layers"]) or not t["assembly_seconds"] > 0:
+            raise ValueError("missing timed layers or assembly")
+        graph = json.loads((folder/"graph.json").read_text())
+        ids = [i for i, row in enumerate(graph["layers"]) if row["enabled"]]
+        if len(ids) != len(t["layers"]):
+            raise ValueError("capture and timing inventories differ")
         for i, layer in enumerate(t["layers"]):
             job = layer["capture"]
             if (job["job"]["view_layer"] != meta["layers"][i]
-                    or layer["seed"] != meta["seed"] or layer["spp"] != meta["samples"]):
+                    or layer["seed"] != meta["seed"] or layer["spp"] != meta["samples"]
+                    or layer != json.loads((folder/str(ids[i])/"time.json").read_text())
+                    or not (job["seconds"] > 0 and layer["trace_seconds"] > 0)):
                 raise ValueError("unmatched assembled timing")
             capture += job["seconds"]
             trace += layer["trace_seconds"]
             yield dict(engine="Neo", layer=meta["layers"][i], seed=int(seed), spp=meta["samples"],
                        capture_seconds=job["seconds"], trace_save_seconds=layer["trace_seconds"],
                        capture_peers=len(job["other_render_pids"]), trace_peers=len(layer["other_render_pids"]))
-        if len(t["layers"]) != len(meta["layers"]):
-            raise ValueError("missing timed layers")
         yield dict(engine="Neo", seed=int(seed), spp=meta["samples"], capture_seconds=capture,
                    trace_save_seconds=trace, assemble_seconds=t["assembly_seconds"],
                    cold_seconds=capture+trace+t["assembly_seconds"],
                    replay_seconds=trace+t["assembly_seconds"])
 
 
-def score(out, refs, trials=None):
+def check_source(graph, refs, trials, legacy_source):
+    """Early Blender logs predate writing the source digest to graph.json."""
+    verified = dict(graph)
+    if "source_sha256" not in verified:
+        if not legacy_source:
+            raise ValueError("old Cycles snapshots need --legacy-source and original logs")
+        path = legacy_source.resolve(strict=True)
+        for d in refs:
+            log = (d/"cycles.log").read_text(errors="replace").splitlines()
+            blends = [s.split("Read blend: ", 1)[-1] for s in log if "Read blend: " in s]
+            if blends != [f'"{path}"']:
+                raise ValueError("original Blender log names another scene")
+        with path.open("rb") as f:
+            verified["source_sha256"] = hashlib.file_digest(f, "sha256").hexdigest()
+    if any(json.loads((d/"graph.json").read_text()) != verified for d in trials):
+        raise ValueError("native and Cycles manifests differ")
+    return verified
+
+
+def score(out, refs, trials=None, legacy_source=None):
     out.mkdir(parents=True, exist_ok=True)
     settings, images, graph = reference(refs)
     high = images[:2]
@@ -257,6 +283,7 @@ def score(out, refs, trials=None):
     csv_file(out/"nodes.csv", node_scores)
     if not trials:
         return
+    graph = check_source(graph, refs, trials, legacy_source)
     if len(images) != 4 or settings[2]["samples"] != settings[3]["samples"]:
         raise ValueError("two matched low-spp baselines required")
     if settings[2]["samples"] >= settings[0]["samples"]:
@@ -320,7 +347,8 @@ if __name__ == "__main__":
     p.add_argument("--high", nargs=2, type=Path, required=True)
     p.add_argument("--low", nargs=2, type=Path)
     p.add_argument("--neo", nargs=2, type=Path)
+    p.add_argument("--legacy-source", type=Path, help="verify older unsigned manifests with the blend and logs")
     a = p.parse_args()
     if bool(a.low) != bool(a.neo):
         p.error("provide both --low and --neo for timed comparisons")
-    score(a.out, a.high + (a.low or []), a.neo)
+    score(a.out, a.high + (a.low or []), a.neo, a.legacy_source)

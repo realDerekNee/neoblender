@@ -69,3 +69,18 @@ python3 bench/layers/effect_scores.py "$root/moving" "$root/score" \
 ```
 
 `motion.csv` 逐分量检查相同物体索引的像素和向内腐蚀两像素的区域。静止对象的参考向量为零时使用绝对误差。`links.csv` 比较解除链接造成的 RGB 变化，列出两个变化向量的 RMS、余弦相似度与逐像素误差。参考或测试的响应为零时，余弦留空。计算区域和同档设置随表保留。
+## 遮罩小场景
+
+固定相机，透过一张完全透明的挖空面观察八张透明度不同的挖空面。背后另有一张不透明挖空面。两份工程只改变 `min_transparent_bounces`。在卡片中心各取 6 × 6 像素，单列 Alpha 和深度。当第二张卡片透射率为 T 且此时允许终止时，进入下一张不透明挖空面的路径继续概率为 √T。遮罩权重在路径补偿前写入，损失的权重期望为 T(1−√T)。若仍在保底反弹次数以内，期望值为零。这个推导只覆盖此处的中性透明卡片。
+
+```sh
+"$BLENDER" -b --factory-startup -Y --python-exit-code 2 -P bench/layers/matte.py -- "$root/thin"
+for j in 0 1; do
+    bench/layers/lock.sh python3 bench/layers/run.py "$root/thin/matte-$j.blend" \
+        "$root/thin/matte-$j" --height 24 --spp 256 --seed 42 --reference
+done
+python3 bench/layers/effect_scores.py "$root/moving" "$root/score" \
+    --receiver "$root/receiver" --blocker "$root/blocker" --thin "$root/thin"
+```
+
+新的 Blender 对照在图层清单内记录主文件 SHA-256。对缺少该字段的早期双种子实验，`quality.py` 要求用 `--legacy-source` 指定原文件，逐一核对四份原始日志的加载路径，再校验文件摘要和两份原生清单。每次计时记录也必须与相应单层的记录完全一致。原始图像和日志始终保留。

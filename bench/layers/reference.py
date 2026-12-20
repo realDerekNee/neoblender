@@ -1,5 +1,6 @@
 """Independent Blender reference. Keep the compositor and all enabled render layers."""
 
+import hashlib
 import json
 import sys
 import time
@@ -24,7 +25,10 @@ def run():
     job = json.loads(sys.argv[sys.argv.index("--") + 1])
     out = Path(job["out"]).resolve()
     sc = bpy.context.scene
-    (out / "graph.json").write_text(json.dumps(manifest(sc), indent=2))
+    graph = manifest(sc)
+    with Path(bpy.data.filepath).open("rb") as f:
+        graph["source_sha256"] = hashlib.file_digest(f, "sha256").hexdigest()
+    (out / "graph.json").write_text(json.dumps(graph, indent=2))
     disable_writers(sc.compositing_node_group)
     r = sc.render
     r.engine = "CYCLES"
