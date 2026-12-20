@@ -122,7 +122,7 @@ impl Generator<'_> {
             debug
         };
         let source = format!(
-        "{debug}#define NB_PROJECT_REGS {registers}\n#define NB_INSTANCED 1\n#define NB_NODES 1\n#define NB_REF {}\n#define NB_UNCLAMPED {}\n{}",
+        "{debug}#define NB_PROJECT_REGS {registers}\n#define NB_INSTANCED 1\n#define NB_NODES 1\n#define NB_REF {}\n#define NB_RECIPROCAL NB_REF\n#define NB_UNCLAMPED {}\n{}",
         u8::from(reference),
         u8::from(unclamped),
         include_str!("../../metal_pt.metal")

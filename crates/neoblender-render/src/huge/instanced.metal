@@ -1090,8 +1090,9 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         float3 wi=q.wi,base=0,profile=0;
         float rough=0,ior=1;
         Aov guides={};float4 scatter=0;
-        float blur=!NB_REF&&cam[7].z>0.f?.5f*sqrt(max(0.f,1.f-cam[7].z*min_pdf)):0.f;
-        Closure cl=node_surface(ctx,q,g,leaf,regs,wi,blur,false,guides,base,rough,ior,n,scatter,profile,info);
+        float blur=!NB_REF&&cam[7].z>0.f?.5f*sqrt(max(0.f,1.f-min_pdf/cam[7].z)):0.f;
+        uint caustics=uint(q.allowCaustics.x>0.f)|(uint(q.allowCaustics.y>0.f)<<1u);
+        Closure cl=node_surface(caustics,ctx,q,g,leaf,regs,wi,blur,false,guides,base,rough,ior,n,scatter,profile,info);
         if(camera){
             emission=tp*cl.emission;
             if(cam[5].w>0.f){

@@ -1358,6 +1358,7 @@ fn render_inner<'scope>(
     if updates.is_some() {
         report["frame_updates"] = Value::Array(frame_updates);
     }
+    report["cycles_directional"] = json!(!reference);
     report["shared_film"] = json!(mapped.is_some());
     Ok(report)
 }

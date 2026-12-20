@@ -1039,7 +1039,13 @@ inline Closure node_surface(uint caustics, thread const Ctx &ctx, uint tri, floa
     #endif
     Closure cl;
     cl.tab = ctx.tab;
+#ifdef NB_INSTANCED
+    // All instanced node graphs are exported from Blender. Ctx::P is
+    // absent here. The strict reference keeps its reciprocal closure.
+    cl.directional = !NB_REF;
+#else
     cl.directional = ctx.P->transport.directional != 0;
+#endif
     cl.caustics = caustics;
     cl.n = 0;
     cl.sw_sum = 0.f;
