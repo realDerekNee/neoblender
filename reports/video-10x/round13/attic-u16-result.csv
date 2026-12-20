@@ -1,0 +1,2 @@
+scene,route,base,base_wall,wall,speed,both,paths,counts_ok,avg_spp,path_ratio,render,wait,retries,continuous,main,extra,gate,accepted,ten_x,worst
+attic,u16,314.9985712498892,314.9985712498892,98.64513962040655,3.193249788707542,3.193249788707542,7962624000,True,16.0,4.0,93.92690345644951,690.0054227090441,1,True,False,False,False,False,False,220
