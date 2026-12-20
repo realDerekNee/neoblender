@@ -27,6 +27,20 @@ class SampleLog(unittest.TestCase):
             with self.assertRaises(ValueError):
                 path_audit.observation_times(invalid, frames, self.meta)
 
+    def test_stage_clocks_match_live_queues_and_key_total(self):
+        frames, _ = path_audit.reconcile(path_audit.parse([self.key, self.repair]), self.meta)
+        times = [(0, True, 20, 20/3, 10, 1.5)]
+        key = 'NB_VIDEO_STAGES frame=0 buffers=[2, 1, 2, 0, 0] ms=[2, 5, 2, 0, 0, 1]'
+        repair = 'NB_VIDEO_STAGES frame=1 buffers=[0, 0, 0, 1, 0] ms=[0, 0, 0, 3, 0, 0]'
+        rows = path_audit.stage_times([repair, key], frames, times)
+        self.assertEqual([(r[1], r[-1]) for r in rows], [('key', 10), ('repair', 3)])
+        self.assertEqual(path_audit.stage_times([], frames, times), [])
+        for invalid in [[key], [repair], [key, key, repair], [key, repair, repair.replace('=1', '=2')],
+                        [key.replace('5, 2', '5, 3'), repair], [key.replace('5, 2', 'NaN, 2'), repair],
+                        [key, repair.replace('0, 1, 0', '1, 0, 0')], [key, repair.replace('3, 0', '3, 2')]]:
+            with self.assertRaises(ValueError):
+                path_audit.stage_times(invalid, frames, times)
+
     def test_compact_observation_accounts_for_the_guide_once(self):
         key = self.key.replace('prefix=3', 'prefix=0')
         meta = dict(self.meta, temporal_observation_paths=17)

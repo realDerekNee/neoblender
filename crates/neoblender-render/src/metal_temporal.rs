@@ -330,6 +330,7 @@ impl Resolve {
             None
         };
         let pass = (samples > budget.prefix).then_some(Repair {
+            frame,
             indices: &self.indices,
             plan,
             image: None,
@@ -497,6 +498,7 @@ impl Resolve {
                 focus: 1.,
             };
             let repair = Repair {
+                frame,
                 indices: &self.indices,
                 plan,
                 image: Some(image),
@@ -780,6 +782,43 @@ pub(super) struct Batch {
     pub(super) offset: usize,
 }
 
+// Batches are submitted prefix first, then consecutive suffixes by
+// tier. Count the buffers instead of adding timestamps or extra waits
+// inside the trace. The gather (when present) is a separate final buffer.
+#[derive(Default)]
+pub(super) struct TraceBreakdown {
+    counts: [usize; TIERS + 1],
+}
+
+impl TraceBreakdown {
+    pub(super) fn record(&mut self, batch: &Batch, pixels: usize) {
+        let group = if batch.live == 0 {
+            0
+        } else {
+            1 + batch.offset / (pixels * std::mem::size_of::<u32>())
+        };
+        self.counts[group] += 1;
+    }
+
+    pub(super) fn report(&self, pass: &Repair<'_>, cbs: &TraceCommands, mut prior: f64) {
+        let mut ms = [0.; TIERS + 2];
+        let mut index = 0;
+        for (slot, cb_count) in self.counts.iter().enumerate() {
+            for cb in &cbs[index..index + cb_count] {
+                let end = cb.GPUEndTime();
+                ms[slot] += ((end - cb.GPUStartTime().max(prior)) * 1e3).max(0.);
+                prior = prior.max(end);
+            }
+            index += cb_count;
+        }
+        ms[TIERS + 1] = gpu_elapsed(&cbs[index..], prior);
+        eprintln!(
+            "NB_VIDEO_STAGES frame={} buffers={:?} ms={ms:?}",
+            pass.frame, self.counts,
+        );
+    }
+}
+
 // A normal full image has one range. A temporal observation has a
 // possibly empty prefix and disjoint continuations. A repair has no prefix.
 pub(super) fn batches(
@@ -821,6 +860,7 @@ pub(super) fn batches(
 }
 
 pub(crate) struct Repair<'a> {
+    frame: usize,
     pub(super) gather: Option<Gather<'a>>,
     pub(super) indices: &'a Buffer,
     pub(super) plan: Plan,
@@ -921,6 +961,17 @@ impl Key {
 #[cfg(test)]
 mod temporal_queue_tests {
     use super::*;
+
+    #[test]
+    fn observation_cost_distinguishes_prefix_and_sparse_tiers() {
+        let pixels = 48;
+        let plan = Plan::new(pixels, 2, [9, 9, 8, 6], [0, 3, 0, 2]).unwrap();
+        let mut timing = TraceBreakdown::default();
+        for step in batches(Some(&plan), pixels, 9, 1, 1, 6) {
+            timing.record(&step, pixels);
+        }
+        assert_eq!(timing.counts, [2, 0, 4, 0, 2]);
+    }
 
     #[test]
     fn range_checks_reject_excess_counts_and_inverted_budgets() {

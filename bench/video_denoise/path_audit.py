@@ -139,6 +139,46 @@ def observation_times(lines, frames, meta):
             for i, (plan, ms) in sorted(measurements.items())]
 
 
+def stage_times(lines, frames, observations):
+    """Match completed GPU command buffers to disjoint camera path queues.
+
+    A prefix-only observation has no sparse plan. The guide is traced in
+    its own call, and reprojection without repairs has no timed commands.
+    """
+    stages = {}
+    for line in lines:
+        if not line.startswith('NB_VIDEO_STAGES '):
+            continue
+        m = re.fullmatch(r'NB_VIDEO_STAGES frame=(\d+) buffers=(\[.*?\]) ms=(\[.*\])', line.rstrip())
+        if not m:
+            raise ValueError('malformed stage time')
+        index, counts, ms = int(m[1]), json.loads(m[2]), json.loads(m[3])
+        if (index in stages or len(counts) != 5 or len(ms) != 6 or
+                any(type(n) is not int or n < 0 for n in counts) or
+                any(type(n) not in (int, float) or not math.isfinite(n) or n < 0 for n in ms)):
+            raise ValueError(f'invalid stage time F{index}')
+        stages[index] = counts, ms
+    if not stages:
+        return []  # Older logs have only the aggregate counter.
+    planned = {i: ms for i, plan, _, _, ms, _ in observations if plan}
+    required = planned.keys() | {f[0] for f in frames if f[1] == 'repair' and f[-2]}
+    if required != stages.keys():
+        raise ValueError('stage time coverage')
+    rows = []
+    for f in frames:
+        i = f[0]
+        if i not in stages:
+            continue
+        counts, ms = stages[i]
+        paths = [f[2], *f[12:16]]
+        if any(bool(n) != bool(p) or (not n and t) for n, p, t in zip(counts, paths, ms)):
+            raise ValueError(f'stage path mismatch F{i}')
+        if i in planned and abs(sum(ms) - planned[i]) > 1e-4:
+            raise ValueError(f'stage GPU sum mismatch F{i}')
+        rows.append([i, f[1], *counts, *ms, sum(ms)])
+    return rows
+
+
 def write(scene, log, movie, output):
     details = json.loads(movie.read_text())['artifacts'][0]['details']
     with log.open() as f:
@@ -146,6 +186,15 @@ def write(scene, log, movie, output):
     output.mkdir(exist_ok=True, parents=True)
     with log.open() as f:
         timings = observation_times(f, frames, details)
+    with log.open() as f:
+        stages = stage_times(f, frames, timings)
+    if stages:
+        groups = ['prefix', 'tier0', 'tier1', 'tier2', 'tier3']
+        with (output / f'{scene}-stages.csv').open('w', newline='') as f:
+            writer = csv.writer(f)
+            writer.writerow(['frame', 'kind', *[g + '_buffers' for g in groups],
+                             *[g + '_ms' for g in groups], 'tail_ms', 'gpu_ms'])
+            writer.writerows(stages)
     if timings:
         with (output / f'{scene}-observations.csv').open('w', newline='') as f:
             writer = csv.writer(f)

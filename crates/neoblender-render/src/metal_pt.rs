@@ -4638,6 +4638,9 @@ impl GpuAnimSession {
             params.adaptive_threshold = 0.;
         }
         let mut cbs = TraceCommands::default();
+        let mut breakdown = (repair.is_some()
+            && neoblender_ir::envvar::var("VIDEO_SAMPLE_LOG").as_deref() == Ok("1"))
+        .then(temporal::TraceBreakdown::default);
         let moving = !self.moving_glass.swept.is_empty();
         let eligible = self.allow_sample_reuse
             && need_temporal_aovs
@@ -4772,6 +4775,9 @@ impl GpuAnimSession {
             // Never allocate extra space or expose stale lanes from a different image.
             let available = need_paths.max(wf.cap_paths.min(npx));
             for step in temporal::batches(plan, npx, pass1_spp, batch, full_batch, available) {
+                if let Some(cost) = &mut breakdown {
+                    cost.record(&step, npx);
+                }
                 params.sample_start = sample_start + step.start;
                 params.sample_count = step.samples;
                 let rows = if step.live == 0 {
@@ -5094,6 +5100,9 @@ impl GpuAnimSession {
         if !finalize {
             // Let the GPU pipeline the next sub-step refit + trace on the same queue; wait before mutating shared buffers.
             wait_anim_trace(&cbs, &self.pending_as)?;
+            if let (Some(cost), Some(pass)) = (&breakdown, &repair) {
+                cost.report(pass, &cbs, self.pending_as.as_ref().map_or(0., |(cb, _)| cb.GPUEndTime()));
+            }
             self.profile_trace(&cbs);
             if let Some(pass) = repair {
                 pass.finish(&acc_c);
@@ -5855,6 +5864,9 @@ impl GpuAnimSession {
             cbs.push(gather.encode(g, acc_ref)?);
         }
         wait_anim_trace(&cbs, &self.pending_as)?;
+        if let (Some(cost), Some(pass)) = (&breakdown, &repair) {
+            cost.report(pass, &cbs, self.pending_as.as_ref().map_or(0., |(cb, _)| cb.GPUEndTime()));
+        }
         let trace_end = cbs.iter().map(|cb| cb.GPUEndTime()).fold(0.0, f64::max);
         self.profile_trace(&cbs);
         let denoised_opt = if denoise && !separate_filter && w >= 4 && h >= 4 {

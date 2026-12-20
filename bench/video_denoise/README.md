@@ -699,6 +699,15 @@ For host costs, divide `timing.trace_call_ms` by the full-screen equivalent
 of observation **plus guide** paths. Never divide by requested spp or
 charge the interior repairs to the observations.
 
+When a compact plan is present, the log also lists `NB_VIDEO_STAGES`.
+The `SCENE-stages.csv` columns cover the uniform prefix, tiers 0 through 3,
+then any trailing commands such as the temporal gather. They use completed
+Metal command buffers in submission order, clipping overlaps just like
+`trace_gpu_ms`. They add no synchronization points. For each planned key
+the script checks coverage, nonempty queues and agreement with the GPU
+total to 0.0001 ms. Tier meanings depend on scene motion and pass type.
+Join on `frame` with `SCENE-paths.csv` and keep keys and repairs separate.
+
 The temporal session precomputes direction-independent integrals for
 reciprocal material layers once. `NB_VIDEO_LAYER_CACHE=0` forces the
 per-hit evaluation for a diagnostic run. Directional Cycles materials
