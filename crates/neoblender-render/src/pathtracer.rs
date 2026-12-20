@@ -5222,8 +5222,23 @@ pub(crate) enum OidnDevice {
 }
 
 // Only opt-in, high-quality Metal stills select these guide policies.
-// Let explicit controls and low sample counts keep the existing plan.
-fn still_guide_policy(transmission: bool, spp: u32, mode: Option<&str>, explicit: bool, full: bool) -> OidnDevice {
+// Respect explicit OIDN overrides. Low-sample packing requires a second opt-in,
+// and only applies to full-frame, high-quality stills with a viable band.
+fn still_guide_policy(
+    transmission: bool,
+    spp: u32,
+    mode: Option<&str>,
+    explicit: bool,
+    full: bool,
+    low: bool,
+) -> OidnDevice {
+    if low && !explicit && full && spp >= 4 {
+        match mode {
+            Some("albedo") => return OidnDevice::PreferMetalAlbedo,
+            Some("packed") => return OidnDevice::PreferMetalPacked,
+            _ => {}
+        }
+    }
     if explicit || spp < 64 {
         return OidnDevice::PreferMetal;
     }
@@ -5234,6 +5249,27 @@ fn still_guide_policy(transmission: bool, spp: u32, mode: Option<&str>, explicit
         (Some("selective"), false) if full => OidnDevice::PreferMetalPlane,
         (Some("selective"), true) if full && spp >= 128 => OidnDevice::PreferMetalBalancedGuides,
         _ => OidnDevice::PreferMetal,
+    }
+}
+
+#[test]
+fn still_guides_lower_budget_keeps_explicit_overrides_and_window_fallbacks() {
+    use OidnDevice::*;
+    for glass in [false, true] {
+        for samples in [1, 3, 4, 16, 32, 64, 96, 128] {
+            for (mode, expected) in [("albedo", PreferMetalAlbedo), ("packed", PreferMetalPacked)] {
+                let select = |explicit, full| still_guide_policy(glass, samples, Some(mode), explicit, full, true);
+                assert_eq!(select(true, true), PreferMetal);
+                assert_eq!(select(false, false), PreferMetal);
+                assert_eq!(select(false, true), if samples < 4 { PreferMetal } else { expected });
+            }
+            for mode in [None, Some("selective"), Some("clean"), Some("unknown")] {
+                assert_eq!(
+                    still_guide_policy(glass, samples, mode, false, true, true),
+                    still_guide_policy(glass, samples, mode, false, true, false)
+                );
+            }
+        }
     }
 }
 
@@ -5252,8 +5288,8 @@ fn still_guides_require_opt_in_and_respect_explicit_controls() {
                 Some("unknown"),
             ] {
                 for full in [true, false] {
-                    assert_eq!(still_guide_policy(glass, n, mode, true, full), PreferMetal);
-                    let policy = still_guide_policy(glass, n, mode, false, full);
+                    assert_eq!(still_guide_policy(glass, n, mode, true, full, false), PreferMetal);
+                    let policy = still_guide_policy(glass, n, mode, false, full, false);
                     let eligible = mode == Some("selective") && n >= 64 && full;
                     assert_eq!(
                         policy == PreferMetalCleanGuides,
@@ -5564,6 +5600,7 @@ fn finish_hdr(
                     neoblender_ir::envvar::var_os("OIDN_PREFILTER").is_some()
                         || neoblender_ir::envvar::var_os("OIDN_DEVICE").is_some(),
                     win.w == win.film_w && win.h == win.film_h,
+                    neoblender_ir::envvar::var("CORE_LOW_AUX").as_deref() == Ok("1"),
                 )
             } else if device != "metal" || spp <= GPU_DENOISE_MAX_SPP {
                 OidnDevice::Assist
