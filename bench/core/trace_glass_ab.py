@@ -55,6 +55,7 @@ def plan(root):
 
 
 def score(d):
+    variants = 5 if d.name == "round151" else 2
     rows = []
     costs = []
     for i, j in enumerate(load(d / "batch.json")):
@@ -68,7 +69,7 @@ def score(d):
         h = pm.digest(p / "linear.f32")
         row = {
             "step": j["step"],
-            "slot": i % 2,
+            "slot": i % variants,
             "version": j["version"],
             "seed": r["seed"],
         }
@@ -112,9 +113,21 @@ def score(d):
                 "historic_match": h == j["expected"],
             }
         )
-    assert len(rows) == 36
+    assert len(rows) == 18 * variants
     save(d / "hot.csv", rows)
     save(d / "paired.csv", costs)
+    if variants == 5:
+        assert all(k["historic_match"] for k in costs)
+        for key in dict.fromkeys(k["version"] for k in costs):
+            group = [k for k in costs if k["version"] == key]
+            print(
+                key,
+                *[
+                    round(sum(q[f] for q in group) / len(group), 2)
+                    for f in ("ms", "trace", "gpu", "idle", "encode", "commit", "den")
+                ],
+            )
+        return
     for i in range(6):
         a, b = sorted(costs[i * 2 : i * 2 + 2], key=lambda x: x["version"])
         print(

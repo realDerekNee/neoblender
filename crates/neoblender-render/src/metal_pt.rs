@@ -1756,7 +1756,8 @@ fn system_default_device() -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
 
 #[allow(clippy::const_is_empty)] // Build script emits an empty sentinel when the Metal CLI is unavailable.
 fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retained<ProtocolObject<dyn MTLLibrary>>> {
-    if neoblender_ir::envvar::var("CORE_DIRECT_ID").as_deref() == Ok("1")
+    if neoblender_ir::envvar::var("CORE_BSDF_CELLS").as_deref() == Ok("1")
+        || neoblender_ir::envvar::var("CORE_DIRECT_ID").as_deref() == Ok("1")
         || neoblender_ir::envvar::var("CORE_EARLY_RR").as_deref() == Ok("1")
         || crate::pathtracer::physics_reference() || !crate::pathtracer::reciprocal_bsdf()
         || !crate::pathtracer::filter_glossy() || crate::pathtracer::physics_unclamped()
@@ -1783,44 +1784,74 @@ fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retai
     dev.newLibraryWithURL_error(&url).ok()
 }
 
+// Optional layout for the common GGX energy and dielectric lookups.
+// Keep all original tables and offsets intact. Each aligned float4
+// contains the four neighbours of a (mu, eta) cell, including replicated
+// upper boundaries. There is no half conversion or new interpolation.
+fn append_bsdf_cells(tab: &mut Vec<f32>, tables: &crate::microfacet::Tables) -> usize {
+    const N: usize = crate::microfacet::RES;
+    let offset = tab.len().next_multiple_of(4);
+    tab.resize(offset, 0.);
+    tab.reserve(4 * (N * N + N * N * N));
+    for r in 0..N {
+        for y in 0..N {
+            let i = r * N;
+            tab.extend_from_slice(&[
+                tables.e[i + y],
+                tables.e[i + (y + 1).min(N - 1)],
+                tables.e_avg[r],
+                0.,
+            ]);
+        }
+    }
+    for r in 0..N {
+        for y in 0..N {
+            let a = (r * N + y) * N;
+            let b = (r * N + (y + 1).min(N - 1)) * N;
+            for z in 0..N {
+                let z1 = (z + 1).min(N - 1);
+                let s = &tables.s_ior;
+                tab.extend_from_slice(&[s[a + z], s[a + z1], s[b + z], s[b + z1]]);
+            }
+        }
+    }
+    offset
+}
+
+#[test]
+fn bsdf_cells_cover_all_neighbours_including_grazing_endpoints() {
+    let t = tables();
+    const N: usize = crate::microfacet::RES;
+    let mut data = vec![1., 3., 4.];
+    let offset = append_bsdf_cells(&mut data, t);
+    assert_eq!(offset, 4);
+    assert_eq!(&data[..offset], &[1., 3., 4., 0.]);
+    let cells = &data[offset..];
+    assert_eq!(cells.len(), 4 * N * N * (N + 1));
+    for r in 0..N {
+        for y in 0..N {
+            let row = r * N + y;
+            let v = &cells[4 * row..];
+            assert_eq!(v[2], t.e_avg[r]);
+            for dy in 0..=1 {
+                let k = r * N + (y + dy).min(N - 1);
+                assert_eq!(v[dy], t.e[k]);
+                for z in 0..N {
+                    for dz in 0..=1 {
+                        let lane = 4 * (N * N + row * N + z) + dy * 2 + dz;
+                        assert_eq!(cells[lane], t.s_ior[k * N + (z + dz).min(N - 1)]);
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn init() -> Result<Gpu, String> {
     let dev = system_default_device().ok_or("no Metal device")?;
     if !dev.supportsRaytracing() {
         return Err(format!("{} has no ray-tracing support", dev.name()));
     }
-    let lib = if let Some(lib) = load_precompiled_library(&dev) {
-        lib
-    } else {
-        let opts = MTLCompileOptions::new();
-        // Fast math gives ~1.6-2x GPU throughput with >60 dB parity vs CPU; HB_METAL_SAFE_MATH=1 restores strict mode.
-        if neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some() {
-            opts.setMathMode(MTLMathMode::Safe);
-        } else {
-            opts.setMathMode(MTLMathMode::Fast);
-        }
-        let src = format!(
-            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n#define NB_MATERIALS {}\n#define NB_CURVES {}\n#define NB_INLINE_OPAQUE {}\n#define NB_GLASS_WALK {}\n#define NB_GLASS_STRATA {}\n#define NB_GLASS_CULL {}\n#define NB_GLASS_PACKETS {}\n#define NB_DIRECT_ID {}\n#define NB_EARLY_RR {}\n{SRC}",
-            u8::from(crate::pathtracer::physics_reference()),
-            u8::from(crate::pathtracer::physics_unclamped()),
-            u8::from(crate::pathtracer::reciprocal_bsdf()),
-            u8::from(crate::pathtracer::filter_glossy()),
-            u8::from(layer_mean_enabled()),
-            u8::from(fixed_reference_enabled()),
-            u8::from(material_specialization()),
-            u8::from(curve_specialization()),
-            inline_mode(),
-            glass_walk(),
-            glass_strata(),
-            u8::from(glass_cull()),
-            u8::from(glass_packets() != 0),
-            u8::from(neoblender_ir::envvar::var("CORE_DIRECT_ID").as_deref() == Ok("1")),
-            u8::from(neoblender_ir::envvar::var("CORE_EARLY_RR").as_deref() == Ok("1")),
-        );
-        dev.newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
-            .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?
-    };
-    let queue = dev.newCommandQueue().ok_or("no command queue")?;
-
     let t = tables();
     let mut tab: Vec<f32> = Vec::with_capacity(
         t.e.len()
@@ -1843,7 +1874,48 @@ fn init() -> Result<Gpu, String> {
         tab.extend_from_slice(crate::pathtracer::coat::data());
         tab.extend_from_slice(crate::pathtracer::conductor::data());
     }
+    let cells = if neoblender_ir::envvar::var("CORE_BSDF_CELLS").as_deref() == Ok("1") {
+        append_bsdf_cells(&mut tab, t)
+    } else {
+        0
+    };
+    let lib = if let Some(lib) = load_precompiled_library(&dev) {
+        lib
+    } else {
+        let opts = MTLCompileOptions::new();
+        // Fast math gives ~1.6-2x GPU throughput with >60 dB parity vs CPU; HB_METAL_SAFE_MATH=1 restores strict mode.
+        if neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some() {
+            opts.setMathMode(MTLMathMode::Safe);
+        } else {
+            opts.setMathMode(MTLMathMode::Fast);
+        }
+        let src = format!(
+            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n#define NB_MATERIALS {}\n#define NB_CURVES {}\n#define NB_INLINE_OPAQUE {}\n#define NB_GLASS_WALK {}\n#define NB_GLASS_STRATA {}\n#define NB_GLASS_CULL {}\n#define NB_GLASS_PACKETS {}\n#define NB_DIRECT_ID {}\n#define NB_EARLY_RR {}\n#define NB_BSDF_CELLS {cells}\n{SRC}",
+            u8::from(crate::pathtracer::physics_reference()),
+            u8::from(crate::pathtracer::physics_unclamped()),
+            u8::from(crate::pathtracer::reciprocal_bsdf()),
+            u8::from(crate::pathtracer::filter_glossy()),
+            u8::from(layer_mean_enabled()),
+            u8::from(fixed_reference_enabled()),
+            u8::from(material_specialization()),
+            u8::from(curve_specialization()),
+            inline_mode(),
+            glass_walk(),
+            glass_strata(),
+            u8::from(glass_cull()),
+            u8::from(glass_packets() != 0),
+            u8::from(neoblender_ir::envvar::var("CORE_DIRECT_ID").as_deref() == Ok("1")),
+            u8::from(neoblender_ir::envvar::var("CORE_EARLY_RR").as_deref() == Ok("1")),
+        );
+        dev.newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
+            .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?
+    };
+    let queue = dev.newCommandQueue().ok_or("no command queue")?;
+
     let sobol: Vec<u32> = SOBOL_BYTES.iter().flatten().flatten().copied().collect();
+    if cells != 0 && neoblender_ir::envvar::var_os("DEBUG").is_some() {
+        eprintln!("nb: packed GGX tables offset={cells}");
+    }
     let tab = buf_with(&dev, &tab).ok_or("buffer")?;
     let sobol = buf_with(&dev, &sobol).ok_or("buffer")?;
     // The deliberately coherent auxiliary guide samples do not depend on px,
@@ -2462,6 +2534,7 @@ fn glass_strata() -> u8 {
         Ok("nested") => 2,
         Ok("pair") => 3,
         Ok("soft") => 4,
+        Ok("split") => 5,
         _ => 0,
     }
 }

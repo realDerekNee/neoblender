@@ -335,6 +335,9 @@ inline float3 surface_point(thread const Ctx &c, float3 o, float3 d, float t, ui
 // The opaque build emits one triangle per input, in order. With a split
 // AS it instead compacts a subset: always keep the lookup in that case.
 // This cannot alter any-hit ordering or the exact-boundary fallback.
+#ifndef NB_BSDF_CELLS
+#define NB_BSDF_CELLS 0
+#endif
 #ifndef NB_DIRECT_ID
 #define NB_DIRECT_ID 0
 #endif
@@ -728,12 +731,21 @@ inline float2 tab_e(device const float *tab, float alpha, float mu) {
     uint r0, r1, y0, y1; float tr, ty;
     lerp_idx(sqrt(max(alpha, 0.0f)), r0, r1, tr);
     lerp_idx(sqrt(max(mu, 0.0f)), y0, y1, ty);
+#if NB_BSDF_CELLS
+    device const float4 *cells = reinterpret_cast<device const float4 *>(tab + NB_BSDF_CELLS);
+    float4 v = cells[r0 * TAB_RES + y0];
+    float4 w = cells[r1 * TAB_RES + y0];
+    float a = v.x * (1.0f - ty) + v.y * ty;
+    float b = w.x * (1.0f - ty) + w.y * ty;
+    return float2(a * (1.0f - tr) + b * tr, v.z * (1.0f - tr) + w.z * tr);
+#else
     float a = tab[r0 * TAB_RES + y0] * (1.0f - ty) + tab[r0 * TAB_RES + y1] * ty;
     float b = tab[r1 * TAB_RES + y0] * (1.0f - ty) + tab[r1 * TAB_RES + y1] * ty;
     float e = a * (1.0f - tr) + b * tr;
     device const float *ea = tab + TAB_RES * TAB_RES;
     float eav = ea[r0] * (1.0f - tr) + ea[r1] * tr;
     return float2(e, eav);
+#endif
 }
 inline float table_lerp3(device const float *s, uint r0, uint r1, uint y0, uint y1, uint z0, uint z1,
                          float tr, float ty, float tz) {
@@ -751,7 +763,17 @@ inline float tab_s_ior(device const float *tab, float alpha, float mu, float ior
     lerp_idx(sqrt(max(alpha, 0.0f)), r0, r1, tr);
     lerp_idx(sqrt(max(mu, 0.0f)), y0, y1, ty);
     lerp_idx(sqrt(fabs((ior - 1.0f) / (ior + 1.0f))), z0, z1, tz);
+#if NB_BSDF_CELLS
+    device const float4 *cells = reinterpret_cast<device const float4 *>(tab + NB_BSDF_CELLS) + TAB_RES * TAB_RES;
+    uint i = y0 * TAB_RES + z0;
+    float4 a = cells[r0 * TAB_RES * TAB_RES + i];
+    float4 b = cells[r1 * TAB_RES * TAB_RES + i];
+    float near = mix(mix(a.x, a.y, tz), mix(a.z, a.w, tz), ty);
+    float far = mix(mix(b.x, b.y, tz), mix(b.z, b.w, tz), ty);
+    return mix(near, far, tr);
+#else
     return table_lerp3(s, r0, r1, y0, y1, z0, z1, tr, ty, tz);
+#endif
 }
 inline float3 energy_multiplier(device const float *tab, float alpha, float mu, float3 fss) {
     float2 ee = tab_e(tab, alpha, mu);
@@ -5222,7 +5244,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                     float3 tr=(1.f-fc.x)*tint;
                     float pr=fc.x/max(fc.x+avg3(tr),1.e-12f);
                     if (interval<1.f/1024.f) { residual=min(u,0.99999994f); interval=1.f; }
-                    bool tilt=n_trans>=1u && (NB_GLASS_STRATA==3 ? reflected<2u : n_gloss<2u);
+                    bool tilt=NB_GLASS_STRATA!=5 && n_trans>=1u && (NB_GLASS_STRATA==3 ? reflected<2u : n_gloss<2u);
                     float floor_r=backfacing ? (NB_GLASS_STRATA==4 ? 0.25f : 0.5f) :
                                       (NB_GLASS_STRATA==2 ? 0.04f : 0.125f);
                     // Preserve deterministic events including TIR. Throughput

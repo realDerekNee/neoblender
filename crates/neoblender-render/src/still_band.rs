@@ -21,6 +21,30 @@ fn contrast(a: Rgb, b: Rgb, threshold: f32, relative: f32) -> bool {
     (0..3).any(|k| (a[k] - b[k]).abs() > threshold + a[k].abs().max(b[k].abs()) * relative)
 }
 
+// Use the same radiance threshold as a lit block, but at the footprint
+// scale. Guard isolated high-energy samples even without local support.
+// A weak horizontal pilot transition does not open a whole vertical band.
+fn guide_support(w: usize, c: &[Rgb], start: usize, end: usize) -> bool {
+    for (y, row) in c.chunks_exact(w).enumerate() {
+        for x in start..end {
+            if row[x].iter().any(|&v| !v.is_finite() || v.abs() >= 0.060) {
+                return true;
+            }
+            if x == start || y == 0 {
+                continue;
+            }
+            let up = (y - 1) * w + x;
+            if (0..3).any(|k| {
+                let avg = (row[x][k] + row[x - 1][k] + c[up][k] + c[up - 1][k]) * 0.25;
+                avg.abs() > 0.015 + avg.abs() * 0.22
+            }) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 // Count sharp guide transitions per column. Also protect illumination
 // edges on flat receivers, comparing block means to suppress Monte Carlo
 // noise. Both tests are based on the current, unfiltered frame only.
@@ -30,7 +54,7 @@ fn bounds(
     a: &[Rgb],
     n: &[Rgb],
     protect_edges: bool,
-    coherent: bool,
+    scan: u8,
     mut mark: impl FnMut(usize, usize),
 ) -> (usize, usize) {
     let mut lo = w;
@@ -67,11 +91,13 @@ fn bounds(
         // for a vertical detail interval in an otherwise quiet margin.
         // Only suppress sparse *guide* transitions. A lit pixel, a long edge
         // or an invalid value in the footprint still forces native coverage.
-        if coherent && feature && rows < 4 {
+        if scan != 0 && feature && rows < 4 {
             let end = (x + BLOCK + 2).min(w);
-            feature = c
-                .chunks_exact(w)
-                .any(|row| row[x..end].iter().flatten().any(|&v| !v.is_finite() || v.abs() > 0.012));
+            feature = if scan == 1 {
+                c.chunks_exact(w).any(|row| row[x..end].iter().flatten().any(|&v| !v.is_finite() || v.abs() > 0.012))
+            } else {
+                guide_support(w, c, x, end)
+            };
         }
         let mean = sum.map(|p| p / (BLOCK * BLOCK) as f32);
         // A subject can extend out of frame without an outer contrast
@@ -94,10 +120,10 @@ fn bounds(
 impl Band {
     #[cfg(test)]
     fn detect(w: usize, h: usize, step: usize, c: &[Rgb], a: &[Rgb], n: &[Rgb]) -> Option<Self> {
-        Self::select(w, h, step, c, a, n, false)
+        Self::select(w, h, step, c, a, n, 0)
     }
 
-    fn select(w: usize, h: usize, step: usize, c: &[Rgb], a: &[Rgb], n: &[Rgb], coherent: bool) -> Option<Self> {
+    fn select(w: usize, h: usize, step: usize, c: &[Rgb], a: &[Rgb], n: &[Rgb], scan: u8) -> Option<Self> {
         let count = w.checked_mul(h)?;
         if !matches!(step, 4 | 8 | 16 | 32 | 64)
             || w < 512
@@ -113,7 +139,7 @@ impl Band {
             .enumerate()
             .map(|(i, tile)| {
                 let r = i * w * BLOCK..(i + 1) * w * BLOCK;
-                bounds(w, tile, &a[r.clone()], &n[r], step >= 32, coherent, |_, _| {})
+                bounds(w, tile, &a[r.clone()], &n[r], step >= 32, scan, |_, _| {})
             })
             .reduce(|| (w, 0), |(x, y), (u, v)| (x.min(u), y.max(v)));
         // Ambiguous masks or little possible saving keep the ordinary pass.
@@ -305,8 +331,16 @@ impl Layout {
         n: &[Rgb],
         separate: bool,
     ) -> Option<Self> {
-        let coherent = separate && step == 64 && neoblender_ir::envvar::var("CORE_SCANLINES").as_deref() == Ok("1");
-        let band = Band::select(w, h, step, c, a, n, coherent)?;
+        let scan = if separate && step == 64 {
+            match neoblender_ir::envvar::var("CORE_SCANLINES").as_deref() {
+                Ok("1") => 1,
+                Ok("2") => 2,
+                _ => 0,
+            }
+        } else {
+            0
+        };
+        let band = Band::select(w, h, step, c, a, n, scan)?;
         let original = Self {
             band,
             gaps: vec![],
@@ -324,7 +358,7 @@ impl Layout {
                 || vec![false; blocks],
                 |mut m, (i, tile)| {
                     let r = i * w * BLOCK..(i + 1) * w * BLOCK;
-                    bounds(w, tile, &a[r.clone()], &n[r], true, coherent, |lo, hi| {
+                    bounds(w, tile, &a[r.clone()], &n[r], true, scan, |lo, hi| {
                         let begin = lo.saturating_sub(ALIGN) / BLOCK;
                         let end = (hi + ALIGN).min(w) / BLOCK;
                         m[begin..end].fill(true);
@@ -790,21 +824,39 @@ mod tests {
         }
         let mut guides = quiet.clone();
         let width = |rgb: &[Rgb], g: &[Rgb], on| Band::select(w, h, 64, rgb, g, &quiet, on).unwrap().packed_width();
-        let small = width(&c, &guides, false);
+        let small = width(&c, &guides, 0);
         for x in 152..168 {
             if x % 4 < 2 {
                 guides[8 * w + x] = [1.; 3];
             }
         }
-        assert!(width(&c, &guides, false) > small);
-        assert_eq!(width(&c, &guides, true), small);
+        assert!(width(&c, &guides, 0) > small);
+        assert_eq!(width(&c, &guides, 1), small);
+        c[8 * w + 154] = [0.017, 0., 0.];
+        assert_eq!(width(&c, &guides, 2), small);
+        assert!(width(&c, &guides, 1) > small);
         c[8 * w + 154] = [0.1, 0., 0.];
-        assert!(width(&c, &guides, true) > small);
+        assert!(width(&c, &guides, 2) > small);
+        assert!(width(&c, &guides, 1) > small);
         c[8 * w + 154] = [0.; 3];
         for row in guides.chunks_mut(w) {
             row[160] = [1.; 3];
         }
-        assert!(width(&c, &guides, true) > small);
+        assert!(width(&c, &guides, 1) > small);
+        assert!(width(&c, &guides, 2) > small);
+    }
+
+    #[test]
+    fn guide_support_rejects_risk_on_any_channel() {
+        let mut v = vec![[0.007; 3]; 12 * 8];
+        assert!(!guide_support(12, &v, 0, 10));
+        for i in [20, 21, 32, 33] {
+            v[i][2] = 0.023;
+        }
+        assert!(guide_support(12, &v, 0, 10));
+        v.fill([0.;3]);
+        v[9][1] = f32::NAN;
+        assert!(guide_support(12, &v, 0, 10));
     }
 
     #[test]
