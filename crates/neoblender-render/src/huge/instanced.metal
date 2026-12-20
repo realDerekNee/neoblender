@@ -274,6 +274,8 @@ __attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuf
         b.counts[0].y++;
 #endif
         auto hit=intersect_scene(as,b,r,16u);
+        // An opaque blocker makes the preceding medium integral irrelevant.
+        if(hit.type!=intersection_type::none && (shape(b,hit).flags&4u))return 0.f;
 #if NB_SCATTERING
         if(medium!=0xffffffffu){
             float distance=(hit.type==intersection_type::none?min(1.e4f,r.max_distance):hit.distance)-at;
@@ -294,9 +296,13 @@ __attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuf
 #if NB_SHADOW_VM || NB_SCATTERING
         else{
             float4 values[NB_PROJECT_REGS];
-            auto leaf=node_eval(g,q,values);
+            // Extinction is evaluated inside the segment. No surface
+            // closure or additional noise evaluation at a volume boundary.
             if(mesh.flags&2u)medium=q.back?0xffffffffu:hit.instance_id;
-            else vis*=transparency(g,leaf,values).xyz;
+            else {
+                auto leaf=node_eval(g,q,values);
+                vis*=transparency(g,leaf,values).xyz;
+            }
         }
 #endif
         if(maxc(vis)<1.e-6f)return 0.f;
@@ -847,7 +853,9 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                 float2 v=next4(stream,net).xy;
                 float3 dir=to_world(sample_cos_hemisphere(v.x,v.y),x,y,n);
                 float3 visible=transmit_scene(as,b,ray(surface_offset(p,ng,dir),dir,0.f,cam[9].x),window,0xffffffffu);
-                ao=visible;
+                // AO is a camera pass. Its incoming path already contains
+                // volume attenuation and continuation sampling weights.
+                ao=tp*visible;
             }
         }
         L+=clipped(tp*cl.emission,limit);

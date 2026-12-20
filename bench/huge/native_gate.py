@@ -51,8 +51,12 @@ def accept(series, linear, equivalent_transport):
     }
 
 
-def sweep(key, snapshot, first, prefix, cycles_prefix=""):
-    result = compare(key, snapshot, first, "c" + first, cycles_prefix)
+def sweep(
+    key, snapshot, first, prefix, cycles_prefix="", *, native_spp=32, controls=None
+):
+    result = compare(
+        key, snapshot, first, "c" + first, cycles_prefix, native_spp=native_spp
+    )
     if result["geometry"] != result["cycles_geometry"]:
         raise ValueError("primitive count mismatch")
     settings = result["settings"]
@@ -70,7 +74,9 @@ def sweep(key, snapshot, first, prefix, cycles_prefix=""):
         for m in graph["materials"]
         for leaf in m["node_graph"]["leaves"]
     ):
-        result["transport_review"].append("heterogeneous extinction and volume scattering")
+        result["transport_review"].append(
+            "heterogeneous extinction and volume scattering"
+        )
     if any(
         leaf[0] == 0 and leaf[2][26] != 0
         for m in graph["materials"]
@@ -81,6 +87,8 @@ def sweep(key, snapshot, first, prefix, cycles_prefix=""):
 
     def get_pair(seed, spp):
         tag = first if seed == SEEDS[0] else prefix + str(seed)
+        if seed in HALVES and controls is not None:
+            tag = controls + str(seed)
         post = base / ("c" + tag) / key
         n, p = read(base / tag / key), read(post)
         require_project_compositor(p)
@@ -133,7 +141,8 @@ def sweep(key, snapshot, first, prefix, cycles_prefix=""):
                 rec["compiler_inclusive_upper"] for rec in (source, n, p)
             ),
         }
-        return cdir / f"{spp}-{seed}", post / "0"
+        cycles_spp = 128 if seed in HALVES else 32
+        return cdir / f"{cycles_spp}-{seed}", post / "0"
 
     def linear(path):
         raw = (
@@ -160,7 +169,7 @@ def sweep(key, snapshot, first, prefix, cycles_prefix=""):
     common, own = [[image(pair[i]) for pair in halves] for i in range(2)]
     trials = []
     for seed in SEEDS:
-        cp, npth = get_pair(seed, 32)
+        cp, npth = get_pair(seed, native_spp)
         x, y = image(cp), image(npth)
         baseline = scores(key, x, common)
         a = scores(key, y, common)

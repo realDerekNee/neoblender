@@ -32,7 +32,12 @@ def trace_costs(export, trace, post):
     ]
     if len(ms) < 2 or not all(t > 0 and math.isfinite(t) for t in ms):
         raise ValueError("need both first and repeat frames")
-    first = 1000 * export["seconds"] + trace["load_ms"] + post["prep_ms"] + ms[0]
+    first = (
+        1000 * (export["seconds"] + export.get("seal_seconds", 0))
+        + trace["load_ms"]
+        + post["prep_ms"]
+        + ms[0]
+    )
     return {
         "open_ms": export["open_ms"],
         "export_ms": export["seconds"] * 1000,
@@ -79,7 +84,7 @@ def require_project_compositor(post):
         raise ValueError("official score requires the original CPU compositor")
 
 
-def compare(key, src, tag, composite, cycles_prefix=""):
+def compare(key, src, tag, composite, cycles_prefix="", *, native_spp=32):
     if cycles_prefix and not (cycles_prefix.isascii() and cycles_prefix.isalnum()):
         raise ValueError("invalid Cycles capture prefix")
     base = BASE / (cycles_prefix + "main") / key / "cycles"
@@ -146,7 +151,7 @@ def compare(key, src, tag, composite, cycles_prefix=""):
     stats = e["stats"]
     curves = sum(a["count"] * (a["stride"] - 3) for a in info["assets"] if a["stride"])
     g = [stats["triangles"], curves]
-    if n["spp"] != 32 or n["seed"] != SEEDS[0]:
+    if n["spp"] != native_spp or n["seed"] != SEEDS[0]:
         raise ValueError("unmatched trial")
     neo = trace_costs(e, n, p)
     for i, row in enumerate(p["rows"]):

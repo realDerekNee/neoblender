@@ -34,6 +34,7 @@ from export_cache import (
     placement_edits,
     vector_block,
 )
+from strand_cache import StrandWriter, checked_paths, copy_paths
 
 base = Path(req["base"]) if req.get("base") else None
 atlas = AtlasWriter(out, bpy.app.build_hash.decode(), base)
@@ -441,7 +442,19 @@ def paths(o, ps):
     # The render depsgraph provides child paths in world coordinates. Keep
     # original endpoints, taper and source emitter coordinates for each strand.
     co = ps.co_hair
+    pages = checked_paths(ps, o, first, n, step, bpy.app.build_hash)
+    if pages is not None:
+        parts["bulk_keys"] = parts.get("bulk_keys", 0) + n * step
+    print("BULK", s.name, pages is not None, flush=True)
     steps = range(step)
+    profile = (
+        s.radius_scale,
+        s.tip_radius,
+        s.root_radius,
+        s.shape,
+        sum(abs(v) for v in o.matrix_world.to_scale()) / 3.0,
+        s.use_close_tip,
+    )
 
     def emitter_uv(ids, layer):
         return vector_block(
@@ -456,49 +469,22 @@ def paths(o, ps):
     for begin in range(first, first + n, max(64, 262144 // step)):
         ni = min(first + n - begin, max(64, 262144 // step))
         ids = range(begin, begin + ni)
-        coords = vector_block(
-            (co(object=o, particle_no=i, step=j) for i in ids for j in steps),
-            ni,
-            step,
-            3,
-        )
-        length = np.zeros((ni, step), np.float32)
-        length[:, 1:] = np.linalg.norm(np.diff(coords, axis=1), axis=2).cumsum(axis=1)
-        # RNA returns (0,0,0) past child path ends. Retain the cached
-        # knots, extend the last position, and never draw a line to world zero.
-        real = np.any(coords != 0.0, axis=2)
-        ends = np.max(np.where(real, np.arange(step), 0), axis=1)
-        if np.any(ends < step - 1):
-            coords = np.take_along_axis(
-                coords, np.minimum(np.arange(step), ends[:, None])[:, :, None], 1
-            )
-            length[:, 1:] = np.linalg.norm(np.diff(coords, axis=1), axis=2).cumsum(
-                axis=1
-            )
-        good = length[:, -1] > 1.0e-8
-        stats["degenerate"] += int((~good).sum())
-        norm = length / np.maximum(length[:, -1:], 1.0e-12)
-        exponent = 1.0 + s.shape if s.shape < 0 else 1.0 / max(1.0 - s.shape, 1.0e-6)
-        radius = (
-            0.5
-            * s.radius_scale
-            * (
-                s.tip_radius
-                + (s.root_radius - s.tip_radius) * np.maximum(1.0 - norm, 0) ** exponent
+        coords = (
+            copy_paths(pages, begin - first, ni, step)
+            if pages is not None
+            else vector_block(
+                (co(object=o, particle_no=i, step=j) for i in ids for j in steps),
+                ni,
+                step,
+                3,
             )
         )
-        radius *= sum(abs(v) for v in o.matrix_world.to_scale()) / 3.0
-        if s.use_close_tip:
-            radius[norm >= 1.0] = 0
-        if first == begin:
-            print("SCALE", s.name, list(o.matrix_world.to_scale()), flush=True)
         root = np.zeros((ni, 8), np.float32)
 
         loaded_uv = None
         if mesh.uv_layers:
             root[:, :2] = emitter_uv(ids, uv)
             loaded_uv = uv
-        root[:, 2] = length[:, -1]
         root[:, 3] = np.arange(begin, begin + ni)
         if mode:
             for kind, name in mode:
@@ -529,17 +515,7 @@ def paths(o, ps):
                         root[:, 7] = 1
                     elif begin == first:
                         warnings.append([o.name, "missing strand color", name])
-        # Preserve the original strand indices, including empty cache paths.
-        # Give zero-length paths zero projected width.
-        radius[~good] = 0.0
-        root.tofile(roots)
-        knots = np.concatenate([coords, radius[:, :, None]], axis=-1).astype(
-            "<f4", copy=False
-        )
-        np.pad(knots, ((0, 0), (1, 1), (0, 0)), mode="edge").tofile(points)
-        np.pad(norm, ((0, 0), (1, 1)), mode="edge").astype("<f4", copy=False).tofile(
-            intercept
-        )
+        strands.append(coords, root, profile)
         total += ni
     if total:
         index = len(assets)
@@ -718,6 +694,7 @@ class Export(bpy.types.RenderEngine):
                 elif o.type in ("VOLUME", "POINTCLOUD", "CURVES", "META"):
                     raise ValueError(o.type)
             flush()
+            strands.finish()
             scene = {
                 "basis": "catmull_rom",
                 "assets": assets,
@@ -757,6 +734,7 @@ else:
         (out / "roots.bin").open("xb") as roots,
         (out / "arcs.bin").open("xb") as intercept,
         (out / "instances.bin").open("xb") as transforms,
+        StrandWriter(roots, points, intercept, stats) as strands,
     ):
         bpy.ops.render.render()
 if (
@@ -774,6 +752,9 @@ print(
             "seconds": time.perf_counter() - start,
             "open_ms": 1000 * (opened - start),
             "notes": warnings,
+            "external": sorted(set(bpy.utils.blend_paths(absolute=True, packed=False)))
+            if req.get("seal")
+            else None,
         }
     ),
     flush=True,

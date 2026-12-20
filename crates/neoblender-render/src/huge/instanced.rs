@@ -7,6 +7,55 @@ use std::io::Write;
 
 mod features;
 
+// Small wavefront programs often share a layout but not texture IDs or
+// constants. Reuse the checked node emitter. Bound code size on both axes,
+// and keep the interpreter for every graph if the complete set does not fit.
+#[derive(Default)]
+struct Layouts {
+    bodies: Vec<String>,
+    ops: usize,
+    fallback: bool,
+}
+
+impl Layouts {
+    fn observe(&mut self, p: &mut Program) {
+        if self.fallback {
+            return;
+        }
+        let Some(body) = p.specialize(false) else {
+            self.fallback = true;
+            return;
+        };
+        let id = self.bodies.iter().position(|x| *x == body).unwrap_or(self.bodies.len());
+        if id == self.bodies.len() {
+            self.ops += p.rows[11][0] as usize;
+            if id >= 16 || self.ops > 320 {
+                self.fallback = true;
+                return;
+            }
+            self.bodies.push(body);
+        }
+        // xyz is the original inverse row. w was padding, unrelated to
+        // the independent shadow opcode in row 7 and tangent flag in 10.
+        p.rows[8][3] = (id + 1) as f32;
+    }
+    fn source(&self) -> String {
+        if self.fallback || self.bodies.is_empty() {
+            return String::new();
+        }
+        let mut code = String::from("#define NB_UNROLLED 1\nswitch(uint(g[8].w)){\n");
+        for (i, body) in self.bodies.iter().enumerate() {
+            code.push_str(&format!(
+                "case {}u:{{{}}}\n",
+                i + 1,
+                body.replace("#define NB_UNROLLED 1", "")
+            ));
+        }
+        code.push_str("default:return g;}\n");
+        code
+    }
+}
+
 #[derive(Deserialize)]
 struct Spec {
     basis: String,
@@ -393,6 +442,7 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
     let mut code = Vec::new();
     let mut offsets = Vec::new();
     let mut max_regs = 0;
+    let mut layouts = Layouts::default();
     let mut shadows = Shadows::default();
     let mut features = features::Features::default();
     for m in &spec.materials {
@@ -418,6 +468,7 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
                 ),
             program.rows[11][3] as u32,
         ));
+        layouts.observe(&mut program);
         code.extend(program.rows);
         code.resize(code.len().next_multiple_of(256), [0.; 4]);
         if code.len() >= 1 << 26 {
@@ -465,6 +516,12 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
                 &include_str!("instanced.metal").replace("// SHADOW_GRAPH", &shadows.source())
             )
     );
+    let specialize = wave && !layouts.fallback;
+    let source = if specialize {
+        source.replace("// NB_COMPILED_GRAPH", &layouts.source())
+    } else {
+        source
+    };
     let lib = d
         .newLibraryWithSource_options_error(&NSString::from_str(&source), None)
         .map_err(|e| e.localizedDescription().to_string())?;
@@ -991,7 +1048,7 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
         Value::Null
     };
     Ok(
-        json!({"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs}),
+        json!({"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs}),
     )
 }
 
@@ -1024,6 +1081,27 @@ mod tests {
             "node_graph":{"version":2,
                "ops":[["constant",0,[],[[0,0,0,0]]],["constant",0,[],[[1,1,1,1]]],["path",1,[],[]],["weight",1,[1,2],[]]],
                "leaves":[[kind,0,inputs]]}})
+    }
+
+    #[test]
+    fn variant_uses_structure_and_falls_back_as_a_unit() {
+        let mut m = material(6);
+        let mut programs = Layouts::default();
+        for v in [0.2, 0.7] {
+            m["node_graph"]["ops"][1][3][0] = json!([v, v, v, 1]);
+            let mut p = Program::read_instanced(Path::new("."), &m, &mut Atlas::default()).unwrap();
+            p.rows[7][3] = 19.;
+            programs.observe(&mut p);
+            assert_eq!(p.rows[8][3], 1.);
+            assert_eq!(p.rows[7][3], 19.);
+        }
+        assert_eq!(programs.bodies.len(), 1);
+        assert_eq!(programs.source().matches("NB_UNROLLED").count(), 1);
+        assert!(!programs.source().contains("0.7"));
+        let mut p = Program::read_instanced(Path::new("."), &m, &mut Atlas::default()).unwrap();
+        p.rows[11][0] = 41.;
+        programs.observe(&mut p);
+        assert!(programs.source().is_empty());
     }
 
     #[test]

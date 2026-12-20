@@ -11,8 +11,10 @@ import json
 import os
 import re
 import sysconfig
+import time
 from pathlib import Path
 
+import snapshot_cache
 from official import asset, scripts_allowed
 from run import BLENDER, ROOT, build_time, gpu_lease, guarded
 
@@ -28,6 +30,11 @@ def run(args, key, lease=None):
             run(trace, key, frame_lock)
             run(post, key, frame_lock)
         return
+    sealing = getattr(args, "seal", False)
+    if args.action == "reopen" and lease is None:
+        with gpu_lease() as lock:
+            return run(args, key, lock)
+    start = time.perf_counter()
     source = asset(key).resolve()
     with source.open("rb") as f:
         digest = hashlib.file_digest(f, "sha256").hexdigest()
@@ -35,6 +42,26 @@ def run(args, key, lease=None):
         raise ValueError("requires a sandboxed rig")
     scratch = (BASE / args.tag / key).resolve()
     scratch.mkdir(parents=True, exist_ok=False)
+    if args.action == "reopen":
+        base = BASE / args.source / key
+        previous = json.loads((base / "result.json").read_text())
+        if previous["key"] != key or not snapshot_cache.reopen(
+            base, scratch, previous, digest, snapshot_cache.producer(BLENDER)
+        ):
+            raise ValueError("snapshot changed or unsealed, use a new full capture")
+        result = {
+            "key": key,
+            "sha256": digest,
+            "args": vars(args),
+            "hit": True,
+            "seconds": time.perf_counter() - start,
+            "stats": previous["stats"],
+            "lock": previous["lock"],
+            "streams": len(previous["sealed"]["streams"]),
+        }
+        (scratch / "result.json").write_text(json.dumps(result, indent=2))
+        print("REOPEN", result, flush=True)
+        return
     cmd = [
         BLENDER,
         "-b",
@@ -49,6 +76,7 @@ def run(args, key, lease=None):
     job = {"scene": key, "blend": str(source), "height": 1080, "out": str(scratch)}
     if args.action in ("capture", "update"):
         job["edits"] = getattr(args, "edits", None)
+        job["seal"] = sealing
         job["pillow"] = sysconfig.get_paths()["purelib"]
         if args.action == "update" or args.source != "capture":
             base = (BASE / args.source / key).resolve()
@@ -109,6 +137,12 @@ def run(args, key, lease=None):
         if len(rows) != 1:
             raise RuntimeError("no valid result")
         info = dict(**rows[0], **stats, sha256=digest, args=vars(args), key=key)
+        if sealing:
+            before = time.perf_counter()
+            info["sealed"] = snapshot_cache.seal(
+                scratch, digest, snapshot_cache.producer(BLENDER), info["external"]
+            )
+            info["seal_seconds"] = time.perf_counter() - before
         if args.action == "trace":
             info.update(build_time(info["intervals"]))
             for i in range(args.repeat):
@@ -121,7 +155,8 @@ def run(args, key, lease=None):
             {
                 k: v
                 for k, v in info.items()
-                if k not in ("intervals", "notes", "args", "replay")
+                if k
+                not in ("intervals", "notes", "args", "replay", "sealed", "external")
             },
             flush=True,
         )
@@ -134,11 +169,16 @@ def run(args, key, lease=None):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument(
-        "action", choices=["capture", "trace", "compose", "update", "paired"]
+        "action", choices=["capture", "trace", "compose", "update", "paired", "reopen"]
     )
     ap.add_argument("tag")
     ap.add_argument("keys", nargs="+", choices=("spring", "junk"))
     ap.add_argument("--source", default="capture")
+    ap.add_argument(
+        "--seal",
+        action="store_true",
+        help="also prepare and time a verified snapshot for later reopening",
+    )
     ap.add_argument(
         "--edits",
         type=json.loads,
@@ -157,6 +197,10 @@ if __name__ == "__main__":
     args = ap.parse_args()
     if not all(re.fullmatch("[a-zA-Z0-9-]+", x) for x in (args.tag, args.source)):
         ap.error("invalid tag")
+    if args.seal and (
+        args.action != "capture" or args.source != "capture" or args.edits
+    ):
+        ap.error("--seal requires an unedited full capture")
     if args.compositor != "project" and args.action not in ("paired", "compose"):
         ap.error("--compositor requires paired or compose")
     if args.replay and (args.action != "trace" or args.spp != 1 or args.repeat != 1):
