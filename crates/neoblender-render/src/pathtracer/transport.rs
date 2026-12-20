@@ -1,0 +1,94 @@
+//! Per-scene transport, also the exact layout at the start of Metal Params.
+//! Only diagnostic overrides are process-wide. Never cache the scene's RNA.
+use neoblender_ir::{CyclesSettings, Scene};
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Transport {
+    pub diffuse: u32,
+    pub glossy: u32,
+    pub transmission: u32,
+    pub transparent: u32,
+    pub direct: f32,
+    pub indirect: f32,
+    pub inv_blur: f32,
+    pub caustics: u32,
+    pub volume: u32,
+    pub directional: u32,
+    pub padding: [u32; 2],
+}
+
+impl Transport {
+    pub fn resolve(scene: &Scene) -> Self {
+        Self::new(scene.cycles, super::physics_reference(), super::physics_unclamped())
+    }
+
+    pub fn depth(scene: &Scene, requested: u32) -> u32 {
+        if super::physics_reference() {
+            requested.max(1)
+        } else {
+            scene.cycles.map_or(requested, |c| c.max_bounces)
+        }
+    }
+
+    fn new(source: Option<CyclesSettings>, reference: bool, unclamped: bool) -> Self {
+        let c = if reference {
+            CyclesSettings { glossy_bounces: 12, blur_glossy: 0., ..Default::default() }
+        } else {
+            source.unwrap_or_default()
+        };
+        // Cycles compares the sum of absolute RGB values, not luminance.
+        let scale = if reference || unclamped { 0. } else { 3. };
+        Self {
+            diffuse: c.diffuse_bounces,
+            glossy: c.glossy_bounces,
+            transmission: c.transmission_bounces,
+            transparent: c.transparent_max_bounces,
+            volume: c.volume_bounces,
+            direct: c.sample_clamp_direct.max(0.) * scale,
+            indirect: c.sample_clamp_indirect.max(0.) * scale,
+            inv_blur: if c.blur_glossy > 0. { c.blur_glossy.recip() } else { 0. },
+            caustics: u32::from(c.caustics_reflective) | (u32::from(c.caustics_refractive) << 1),
+            directional: u32::from(!reference && source.is_some()),
+            padding: [0; 2],
+        }
+    }
+
+    pub fn clamp(self, rgb: [f32; 3], bounce: i32) -> [f32; 3] {
+        let limit = if bounce > 0 { self.indirect } else { self.direct };
+        let sum = rgb[0].abs() + rgb[1].abs() + rgb[2].abs();
+        if limit > 0. && sum > limit { super::scale(rgb, limit / sum) } else { rgb }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn steps(self, total: u32, alpha: bool, transmission: bool, reference: bool) -> usize {
+        let depth = if alpha || transmission || reference {
+            total
+        } else {
+            total.min(self.diffuse.saturating_add(self.glossy))
+        };
+        let extra = if alpha { self.transparent } else { 0 };
+        depth.saturating_add(extra).saturating_add(2).min(64) as usize
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn r7_defaults_distinguish_omitted_values_and_zero() {
+        let partial: CyclesSettings = serde_json::from_str(
+            r#"{"glossy_bounces":0,"sample_clamp_direct":0.25,"blur_glossy":2.0,"caustics_refractive":false}"#,
+        ).unwrap();
+        let a = Transport::new(Some(partial), false, false);
+        assert_eq!((a.glossy, a.indirect, a.caustics, a.inv_blur), (0, 30., 1, 0.5));
+        assert_eq!(a.clamp([2., -1., 0.], -1), [0.5, -0.25, 0.]);
+        assert_eq!(a.clamp([20., 40., 0.], 1), [10., 20., 0.]);
+        let b = Transport::new(None, false, false);
+        assert_eq!((b.glossy, b.inv_blur, b.caustics), (4, 1., 3));
+        assert_eq!(b.clamp([100.; 3], 0), [100.; 3]);
+        assert_eq!(Transport::new(Some(partial), true, false), Transport::new(None, true, true));
+        assert_eq!(std::mem::size_of::<Transport>(), 48);
+    }
+}

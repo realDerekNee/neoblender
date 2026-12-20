@@ -963,6 +963,9 @@ impl BooleanStack {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Scene {
+    /// Evaluated settings for a Cycles-authored scene.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cycles: Option<CyclesSettings>,
     pub units: Units,
     pub meshes: BTreeMap<String, TriMesh>,
     pub materials: BTreeMap<String, Material>,
@@ -1052,5 +1055,41 @@ impl Scene {
             .first()
             .cloned()
             .unwrap_or_else(Camera::auto_framed_default)
+    }
+}
+
+/// Cycles integrator RNA properties, in UI units. Missing keys inherit
+/// Blender's defaults. An explicit zero is meaningful for every limit.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CyclesSettings {
+    pub max_bounces: u32,
+    pub diffuse_bounces: u32,
+    pub glossy_bounces: u32,
+    pub transmission_bounces: u32,
+    pub transparent_max_bounces: u32,
+    pub volume_bounces: u32,
+    pub sample_clamp_direct: f32,
+    pub sample_clamp_indirect: f32,
+    pub blur_glossy: f32,
+    pub caustics_reflective: bool,
+    pub caustics_refractive: bool,
+}
+
+impl Default for CyclesSettings {
+    fn default() -> Self {
+        Self {
+            max_bounces: 12,
+            diffuse_bounces: 4,
+            glossy_bounces: 4,
+            transmission_bounces: 12,
+            transparent_max_bounces: 8,
+            volume_bounces: 0,
+            sample_clamp_direct: 0.,
+            sample_clamp_indirect: 10.,
+            blur_glossy: 1.,
+            caustics_reflective: true,
+            caustics_refractive: true,
+        }
     }
 }
