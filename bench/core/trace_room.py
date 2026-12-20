@@ -20,10 +20,40 @@ from trace_room_prepare import BLEND, BRIDGE, EXE, REV, SNAP
 SEEDS = (16319, 37447, 57163)
 
 
+def pin_seed(body):
+    needle = "    actual={k:getattr(s.cycles,k) for k in settings}"
+    assert body.count(needle) == 1
+    return body.replace(
+        needle,
+        """    ad=s.animation_data
+    if ad:
+        curves=list(ad.drivers)
+        if ad.action:
+            for layer in ad.action.layers:
+                for strip in layer.strips:
+                    for bag in strip.channelbags:
+                        curves.extend(bag.fcurves)
+        for curve in curves:
+            if curve.data_path=='cycles.seed':
+                print('Muting cycles.seed animation in memory',flush=True)
+                curve.mute=True
+    s.frame_set(s.frame_start)
+    s.cycles.seed=v['seed']
+    s.frame_set(s.frame_start)
+    def verify_seed():
+        evaluated=s.evaluated_get(bpy.context.evaluated_depsgraph_get())
+        assert not evaluated.cycles.use_animated_seed and evaluated.cycles.seed==v['seed'], (evaluated.cycles.seed,v['seed'])
+        return evaluated.cycles.seed
+    verify_seed()
+"""
+        + needle,
+    )
+
+
 def cycles():
     # The demo ships with its own compositor. Compare the raw scene-linear
     # Combined pass on both sides, not exposure or compositor effects.
-    return pm.blender_script().replace(
+    return pin_seed(pm.blender_script()).replace(
         "    s.render.use_border=False",
         """    s.render.use_border=False
     s.render.use_sequencer=s.render.use_compositing=s.render.film_transparent=False

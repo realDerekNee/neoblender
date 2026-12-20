@@ -1,0 +1,19 @@
+scene,term,mean,share_pct
+crop,Diffuse Direct,34.17188373698116,97.33625005464171
+crop,Diffuse Indirect,0.935164103802399,2.6637503437168335
+crop,Glossy Direct,0.0,0.0
+crop,Glossy Indirect,0.0,0.0
+crop,Transmission Direct,0.0,0.0
+crop,Transmission Indirect,0.0,0.0
+crop,Emission,0.0,0.0
+crop,Environment,0.0,0.0
+crop,total,35.10704770093163,100.0
+unlit,Diffuse Direct,0.28322321101419434,30.222812061592595
+unlit,Diffuse Indirect,0.6538941221878175,69.77718772516859
+unlit,Glossy Direct,0.0,0.0
+unlit,Glossy Indirect,0.0,0.0
+unlit,Transmission Direct,0.0,0.0
+unlit,Transmission Indirect,0.0,0.0
+unlit,Emission,0.0,0.0
+unlit,Environment,0.0,0.0
+unlit,total,0.9371173352003097,100.0
