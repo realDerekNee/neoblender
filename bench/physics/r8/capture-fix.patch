@@ -1,0 +1,225 @@
+diff --git a/bench/production/capture.py b/bench/production/capture.py
+index c77ae3b9a7118b5405adbbc07596b7f6baa0f84d..fb559065e6990e4148fe04e6743483dcf4fbb54c 100644
+--- a/bench/production/capture.py
++++ b/bench/production/capture.py
+@@ -397,6 +397,36 @@ def curves(o, m):
+     notes.append([o.name, len(points), f"{shape.lower()} linear curves", count * (steps - 1)])
+
+
++def particle_ribbons(f, inst):
++    # Native curve sets require an opaque scene. Legacy particle paths may
++    # coexist with glass. Tessellate camera-facing ribbons on each frame.
++    from legacy_ribbons import paths
++
++    o = inst.object
++    matrix = np.array(inst.matrix_world, np.float32)
++    hidden = sum(
++        1 << bit
++        for bit, ray in enumerate(("camera", "diffuse", "glossy", "transmission", "shadow"))
++        if not getattr(o, "visible_" + ray)
++    )
++    for mat, tris in paths(o, result["camera"]["position"], 14_000_000 - result["triangles"]):
++        if not tris.size:
++            continue
++        key = materials.lookup(mat)
++        graph = materials.table[key].get("node_graph")
++        if graph:
++            if graph.get("attribute") or graph.get("original_coordinates") or "MikkTSpace" in graph["needs"]:
++                raise ValueError("legacy ribbon requires mesh corner data")
++            inv = np.linalg.inv(matrix)
++            local = tris[:, :, :3].reshape(-1, 3) @ inv[:3, :3].T + inv[:3, 3]
++            key = bind_instance(
++                materials, key, o, mat, matrix, local, o.data, None, None,
++                (inst.random_id & 0xFFFFFFFF) / 4294967295.0, out, data
++            )
++        emit(f, mat, tris, matrix, hidden, node_key=key)
++        notes.append([o.name, key, "legacy PATH camera ribbons", len(tris)])
++
++
+ class Capture(bpy.types.RenderEngine):
+     bl_idname = "NB_PRODUCTION"
+     bl_label = "NeoBlender production"
+@@ -449,6 +479,11 @@ class Capture(bpy.types.RenderEngine):
+                                 o.to_mesh_clear()
+                     elif o.type in ("VOLUME", "POINTCLOUD"):
+                         notes.append([o.name, "unsupported " + o.type])
++                # Hidden emitters still contribute their evaluated hair.
++                if sc.cycles_curves.shape == "RIBBONS":
++                    for inst in dg.object_instances:
++                        if inst.show_particles and not inst.is_instance and inst.object.particle_systems:
++                            particle_ribbons(f, inst)
+             print("MESH_EXPORT_SECONDS", time.perf_counter() - self_clock)
+             self.end_result(self.begin_result(0, 0, 1, 1))
+         except Exception:
+diff --git a/bench/production/legacy_ribbons.py b/bench/production/legacy_ribbons.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..0b8f851a0d22c92d0dc9ee7833dd369819425f88
+--- /dev/null
++++ b/bench/production/legacy_ribbons.py
+@@ -0,0 +1,77 @@
++"""Triangle fallback for evaluated legacy hair in mixed transmission scenes."""
++import numpy as np
++
++
++def ribbons(points, camera, root, tip, shape, close):
++    # co_hair pads trimmed child paths with zero vectors. Never connect a
++    # cut tip to (0,0,0). Keep a real root at the origin.
++    live = np.any(points != 0, axis=2)
++    # A strand may pass through the origin before its last knot.
++    live = np.logical_or.accumulate(live[:, ::-1], axis=1)[:, ::-1]
++    delta = np.diff(points, axis=1)
++    length = np.linalg.norm(delta, axis=2) * live[:, 1:]
++    arc = np.column_stack((np.zeros(len(points), np.float32), length.cumsum(axis=1)))
++    t = arc / np.maximum(arc[:, -1:], 1e-20)
++    exponent = 1 + shape if shape < 0 else 1 / max(1 - shape, 1e-6)
++    radii = tip + (root - tip) * np.power(1 - t, exponent)
++    if close:
++        radii[t >= 1] = 0
++    tangents = np.zeros_like(points)
++    delta *= live[:, 1:, None]
++    tangents[:, :-1] += delta
++    tangents[:, 1:] += delta
++
++    def unit(a):
++        return a / np.maximum(np.linalg.norm(a, axis=-1, keepdims=True), 1e-20)
++
++    side = unit(np.cross(tangents, camera - points))
++    normal = unit(np.cross(side, tangents))
++    vertices = np.zeros((*t.shape, 2, 8), np.float32)
++    vertices[:, :, :, :3] = points[:, :, None] + (side * radii[:, :, None])[:, :, None] * np.array(
++        [-1, 1], np.float32
++    )[:, None]
++    vertices[:, :, :, 3:6] = normal[:, :, None]
++    vertices[:, :, :, 6] = (0, 1)
++    vertices[:, :, :, 7] = t[:, :, None]
++    # Avoid degenerate triangles at closed tips.
++    i, j = np.where(length > 1e-10)
++    a = vertices[i, j]
++    b = vertices[i, j + 1]
++    triangles = np.concatenate((
++        np.stack((a[:, 0], a[:, 1], b[:, 0]), axis=1)[radii[i, j] > 0],
++        np.stack((b[:, 0], a[:, 1], b[:, 1]), axis=1)[radii[i, j + 1] > 0],
++    ))
++    return triangles
++
++
++def paths(obj, camera, remaining):
++    for mod in obj.modifiers:
++        if mod.type != "PARTICLE_SYSTEM" or not mod.show_render:
++            continue
++        ps = mod.particle_system
++        s = ps.settings
++        if s.type != "HAIR" or s.render_type != "PATH":
++            continue
++        parents, children = len(ps.particles), len(ps.child_particles)
++        start, count = (parents, children) if children else (0, parents)
++        steps = (1 << s.render_step) + 1
++        if not count:
++            continue
++        if 2 * count * (steps - 1) > remaining or steps > 65536:
++            raise ValueError("legacy hair exceeds shared triangle budget")
++        if not 1 <= s.material <= len(obj.material_slots):
++            continue
++        mat = obj.material_slots[s.material - 1].material
++        if not mat:
++            continue
++        # Blender returns world coordinates, but hair radii are object-space
++        # diameters before the emitter transform.
++        scale = 0.5 * s.radius_scale * abs(obj.matrix_world.to_3x3().determinant()) ** (1 / 3)
++        batch = max(1, 65536 // steps)
++        for first in range(start, start + count, batch):
++            positions = np.array([
++                [ps.co_hair(object=obj, particle_no=i, step=j) for j in range(steps)]
++                for i in range(first, min(start + count, first + batch))
++            ], np.float32)
++            yield mat, ribbons(positions, np.asarray(camera, np.float32),
++                               s.root_radius * scale, s.tip_radius * scale, s.shape, s.use_close_tip)
+diff --git a/bench/production/node_graph.py b/bench/production/node_graph.py
+index 09af74560597efda58c3ede673580dabdd7ccfcb..5b3dab7f8bd2c4e93e4198c0895b6699e110d072 100644
+--- a/bench/production/node_graph.py
++++ b/bench/production/node_graph.py
+@@ -228,6 +228,13 @@ class Compiler:
+         # Legacy packed files can have an empty color-space name until the
+         # image buffer is read. Query dimensions before inspecting metadata.
+         w, h = im.size
++        if im.source == "FILE" and w == h == 0 and not im.has_data:
++            # An unresolved image is a constant in Cycles. Do not discard the
++            # surrounding normal map, glass or other Add Shader branches.
++            issue = f"missing Image Texture {im.name}"
++            if issue not in self.issues:
++                self.issues.append(issue)
++            return self.one if alpha else self.literal((1.0, 0.0, 1.0, 1.0))
+         space = im.colorspace_settings.name
+         require(space in ("sRGB", "Non-Color", "Linear Rec.709", "Raw"), "image space " + space)
+         # The VM stores width and height separately and computes the texel
+diff --git a/bench/production/test_legacy_ribbons.py b/bench/production/test_legacy_ribbons.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..cd328dfd2184b4a3d0ed54af14758a6716909b45
+--- /dev/null
++++ b/bench/production/test_legacy_ribbons.py
+@@ -0,0 +1,41 @@
++"""Regression checks for evaluated PATH ribbons without a Blender dependency."""
++from types import SimpleNamespace as NS
++import unittest
++import numpy as np
++from legacy_ribbons import paths, ribbons
++
++
++class TestRibbons(unittest.TestCase):
++    def test_trim_and_close(self):
++        coords = np.array([[[2, 0, 0], [2, 0, 1], [2, 0, 2], [0, 0, 0]]], np.float32)
++        tris = ribbons(coords, [2, 3, 0], .2, .1, 0, True)
++        self.assertEqual(tris.shape, (3, 3, 8))
++        self.assertTrue(np.isfinite(tris).all())
++        np.testing.assert_allclose(tris[:, :, 0].min(), 1.8)
++        np.testing.assert_allclose(tris[:, :, 0].max(), 2.2)
++        np.testing.assert_allclose(tris[:, :, 3:6], np.broadcast_to([0, 1, 0], (3, 3, 3)))
++        self.assertEqual(np.sum(tris[:, :, 2] == 2), 1)
++        self.assertTrue(np.all(tris[:, :, 0] > 1.7))
++
++    def test_strand_through_origin(self):
++        coords = np.array([[[0, 0, -1], [0, 0, 0], [0, 0, 1]]], np.float32)
++        tris = ribbons(coords, [0, 2, 0], .1, .1, 0, False)
++        self.assertEqual(len(tris), 4)
++        self.assertFalse(ribbons(coords * 0, [0, 2, 0], .1, .1, 0, False).size)
++
++    def test_children_only_transform_and_budget(self):
++        s = NS(type="HAIR", render_type="PATH", material=1, render_step=1, radius_scale=.1,
++               shape=0, root_radius=1, tip_radius=0, use_close_tip=True)
++        ps = NS(settings=s, particles=[0, 1], child_particles=[0],
++                co_hair=lambda object, particle_no, step: (particle_no, 0, step))
++        mod = NS(type="PARTICLE_SYSTEM", show_render=True, particle_system=ps)
++        obj = NS(modifiers=[mod], material_slots=[NS(material="test")],
++                 matrix_world=NS(to_3x3=lambda: NS(determinant=lambda: 8)))
++        with self.assertRaisesRegex(ValueError, "budget"):
++            list(paths(obj, [2, 4, 0], 3))
++        (material, tris), = paths(obj, [2, 4, 0], 4)
++        self.assertEqual(material, "test")
++        self.assertAlmostEqual(float(tris[:, :, 0].min()), 1.9, places=6)
++        self.assertAlmostEqual(float(tris[:, :, 0].max()), 2.1, places=6)
++        mod.show_render = False
++        self.assertEqual(list(paths(obj, [2, 4, 0], 4)), [])
+diff --git a/bench/production/test_node_graph.py b/bench/production/test_node_graph.py
+index 5d3dcbd9a3b4ae52643eae2b4a360f5eb15f5571..1ae6636e2201ab275bef999fcb3562d98ab425d7 100644
+--- a/bench/production/test_node_graph.py
++++ b/bench/production/test_node_graph.py
+@@ -16,6 +16,19 @@ class TestNodeGraph(unittest.TestCase):
+         self.out = Path(tmp.name)
+         self.graph = Compiler(self.out, {})
+
++    def test_missing_external_image_keeps_color_and_alpha_in_the_graph(self):
++        n = SimpleNamespace(image=SimpleNamespace(source="FILE", size=(0, 0), has_data=False,
++                                                  name="external.jpg"))
++        c = self.graph
++        self.assertEqual(c.image(n, c.zero, False), c.literal((1, 0, 1, 1)))
++        self.assertEqual(c.image(n, c.zero, True), c.one)
++        self.assertEqual(c.issues, ["missing Image Texture external.jpg"])
++        self.assertFalse(c.images)
++        n.image.source = "GENERATED"
++        n.image.colorspace_settings = SimpleNamespace(name="Raw")
++        with self.assertRaises(Unsupported):
++            c.image(n, c.zero, False)
++
+     def test_bump_resolves_zero_xyz_from_group_vector_without_losing_linked_normals(self):
+         c = self.graph
+         group_zero = c.literal((0, 0, 0))

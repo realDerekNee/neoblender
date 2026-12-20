@@ -56,3 +56,9 @@ gate.py 的参数依次为材质节点工作树、测量目录、输出 CSV 和�
 R8b 是 0cd6e9b0 加载原件的两种最小反弹数。1024 spp 时两张的能量偏差分别为 −0.11%、+0.23%，但最差分区为 7.19% 和 7.79%。左侧 (0,2) 红色中 561 个 glass_diamond.001 首次命中像素贡献了 −6.08 个百分点。右下 (3,3) 蓝色中，刷毛 Material.011 在首次命中图中有 27 个像素，在原导出几何中缺失。
 
 cycles.py 的 magenta 变体只将外部文件丢失的玻璃法线贴图替换成常量洋红色。nobristle 仅隐藏刷毛物体。local_control.py 接收测量目录和结果 CSV 路径。前者两张全图平均绝对差均低于 3.5e-8，后者在右下蓝色上两张分别多 4.27% 和 7.73%。auto_control.py 记录弱光代理对照。post_probe.py 只给测量副本加探针，time_scene.py 在同一 FIFO 租约里执行 R7/R8/R8/R7 全景计时。
+
+## 捕获修复
+
+capture-fix.patch 从材质节点 0cd6e9b0 到 db9cb7bc。缺失外部图像按 Cycles 的洋红色和不透明 alpha 编译，保留审计提示和图中其余分支。原文件恢复后重新捕获即可读入图片。旧粒子系统以渲染依赖图的 show_particles 为准，允许发射面隐藏。使用子路径、真实裁剪长度和沿弧长变化的半径，在同场有透明面的情况下输出逐帧面向相机的线带三角形。原生 CURVES 导出保持不变。该近似不等价于沿每条间接射线转动的解析曲线，也没有加入旧粒子实例或复杂根部 UV 的支持。原件增加 116,908 个三角形，玻璃材质保留 Glass 和 Glossy 两个叶节点。
+
+单测可在相应节点工作树下运行。创建 target 目录后，执行 PYTHONPATH=bench/production python3 -m unittest bench/production/test_legacy_ribbons.py bench/production/test_node_graph.py。共 22 项，包括零坐标、剪短的子路径、隐藏的修改器、导出上限和缺失文件。场景变体只用于证明原因，正式对拍均回到未经改动的原件。
