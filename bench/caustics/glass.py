@@ -217,6 +217,9 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
         "NB_DENOISER": "quality",
         "NB_ADAPTIVE": float(threshold) / 1000,
     }
+    if version == "r7scene":
+        from r7_scene import replay_settings
+        opts["NB_BENCH_CYCLES"] = replay_settings(name)
     if name == "water":
         opts["NB_CAUSTICS_SHARP"] = 1
     if not den and w == 640 and "_" not in grid:
@@ -310,6 +313,10 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
     )
     rec = [json.loads(line) for line in lines]
     diag = run.trial_diagnostics(log)
+    if "NB_BENCH_CYCLES" in opts:
+        seen = [json.loads(line.split("bench-cycles: ",1)[1]) for line in diag.splitlines() if "bench-cycles: " in line]
+        if seen != [json.loads(opts["NB_BENCH_CYCLES"])]:
+            raise RuntimeError(f"mismatched scene transport {log}")
     if mode in ("studio", "cascade", "single"):
         marker = "caustic-eye: " + ("studio" if mode == "studio" else "fused")
         if diag.count(marker) < len(spp) * int(runs):

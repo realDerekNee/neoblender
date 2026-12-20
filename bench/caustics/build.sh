@@ -18,6 +18,11 @@ overlay() {
     else
         git archive "$1" "$render/src" | tar -x -C "$src"
     fi
+    if [[ -f "$src/$render/src/pathtracer/transport.rs" && $# == 0 ]]; then
+        # Keep Studio's full scene IR and add only R7's optional transport.
+        git diff 6f04cc8f f9fafb16 -- crates/neoblender-ir/src/scene.rs > "$work/transport.patch"
+        git apply --directory="$src" "$work/transport.patch"
+    fi
     git show "17f802c:$render/src/tonemap.rs" > "$src/$render/src/tonemap.rs"
     git diff 2665ccf "$@" -- "$render/src/pathtracer.rs" > "$work/path.patch"
     git show "17f802c:$render/src/pathtracer.rs" > "$src/$render/src/pathtracer.rs"
