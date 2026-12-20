@@ -72,15 +72,66 @@ def instrument(src):
     )
 
 
+def neighbor(src, strict=False):
+    # This probe is confined to the CPU-only snapshot. Neighbours vote
+    # about a pixel without using that pixel's own Monte Carlo radiance.
+    instrument(src)
+    p = src / "pathtracer.rs"
+    swap(
+        p,
+        "let stop = a.next_stop(done, spp);",
+        """let trial=std::env::var("NB_ADAPTIVE_MIN").unwrap().parse::<u32>().unwrap();
+        let stop=if done==0 {trial} else {a.next_stop(done, spp)};""",
+    )
+    swap(
+        p,
+        "done = stop;\n        if done < spp && a.is_check(done) {",
+        """done=stop;
+        if done==trial {
+            let s=done as f32;
+            let match3=|v:[f32;3],u:[f32;3],eps:f32,rel:f32| {
+                (0..3).all(|k| (v[k]-u[k]).abs()<=s*eps+rel*v[k].abs().max(u[k].abs()))
+            };
+            active.par_iter_mut().enumerate().for_each(|(i,b)| {
+                let (x,y)=(i%wu,i/wu);
+                if x<3 || x+3>=wu || y<3 || y+3>=hu {return;}
+                let p=px[i-1];
+                for r in [1,3] {
+                    for dy in [-r,0,r] {
+                        for dx in [-r,0,r] {
+                            if dx==0 && dy==0 {continue;}
+                            let j=i.wrapping_add_signed(dy*wu as isize+dx);
+                            let q=px[j];
+                            if !match3(p.n,q.n,0.045,0.) || !match3(p.a,q.a,0.02,0.03)
+                                || !match3(p.c,q.c,0.008,0.08) {return;}
+                        }
+                    }
+                }
+                *b=false;
+            });
+            eprintln!("neighbor left {}",active.iter().filter(|b|**b).count());
+            continue;
+        }
+        if done < spp && a.is_check(done) {""",
+    )
+
+    if strict:
+        swap(p, "match3(p.c,q.c,0.008,0.08)", "match3(p.c,q.c,0.001,0.05)")
+
+
 def run(root, version=86):
-    assert version in (86, 88, 89)
+    assert version in (86, 88, 89, 91, 92)
     d = root / f"round{version}"
     d.mkdir(parents=True, exist_ok=True)
     film.BUILD = pm.work / f"cpu-early{version}"
     film.SRC = pm.work / f"source-v{min(version, 88)}"
     if not film.BUILD.exists():
         shutil.copytree(film.SRC, film.BUILD)
-    filt = film.prepare(instrument=instrument)
+    filt = film.prepare(
+        instrument=(lambda src: neighbor(src, version == 92))
+        if version in (91, 92)
+        else instrument
+    )
     tracer = film.build("cpu_low")
     rows = []
     for seed in pm.seeds[:2]:
@@ -123,6 +174,12 @@ def run(root, version=86):
                         (8, 112, "0.1"),
                     ]
                 )
+            if version in (91, 92):
+                grid = (
+                    [(1, 80, "0.09"), (2, 80, "0.09"), (1, 96, "0.09"), (2, 96, "0.09")]
+                    if sc == SAFE[0]
+                    else []
+                )
             for first, spp, threshold in grid:
                 with tempfile.TemporaryDirectory(dir=pm.work) as tmp:
                     td = Path(tmp)
@@ -160,7 +217,7 @@ def run(root, version=86):
                         if first < spp
                         else spp
                     )
-                    for step in [32] if version == 89 else [16, 32]:
+                    for step in [32] if version in (89, 91, 92) else [16, 32]:
                         proc = subprocess.run(
                             [filt, tmp, tmp, "true", str(sc == SAFE[1]).lower()],
                             env={**film.ENV, "TRIAL_STEP": str(step)},

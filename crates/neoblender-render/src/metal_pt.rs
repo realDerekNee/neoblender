@@ -812,6 +812,7 @@ impl Drop for AnimAcc {
 }
 
 struct AdaptiveGpu {
+    neighbor: bool,
     early_span: bool,
     stable_glass: bool,
     bright_glass: bool,
@@ -832,6 +833,7 @@ impl AdaptiveGpu {
                 .ok_or("adaptive buffer")
         };
         Ok(Self {
+            neighbor: false,
             early_span: false,
             stable_glass: false,
             bright_glass: false,
@@ -860,7 +862,8 @@ impl AdaptiveGpu {
             let flags = u32::from(self.early_span)
                 | (u32::from(self.stable_glass) << 2)
                 | (u32::from(self.bright_glass) << 3)
-                | (u32::from(self.error_aware) << 4);
+                | (u32::from(self.error_aware) << 4)
+                | (u32::from(self.neighbor && p.sample_start + p.sample_count == 1) << 5);
             // Shared storage. The previous adaptive command has completed.
             // Bright glass pixels can retire at the first decision. Keep
             // their projected extent when protecting reflected pixels at
@@ -3195,6 +3198,12 @@ fn render_attempt(
     } else {
         None
     };
+    let minimum = neoblender_ir::envvar::var("ADAPTIVE_MIN").ok();
+    let neighbor = crate::metal_still::neighbor_requested(
+        minimum.as_deref(),
+        neoblender_ir::envvar::var("CORE_NEIGHBOR").as_deref() == Ok("1"),
+        has_transmission,
+    );
     let early = if core
         && use_wf
         && !raster
@@ -3207,12 +3216,13 @@ fn render_attempt(
         crate::metal_still::early_check(
             spp,
             neoblender_ir::envvar::var("ADAPTIVE").as_deref().ok(),
-            neoblender_ir::envvar::var("ADAPTIVE_MIN").as_deref().ok(),
+            if neighbor { Some("4") } else { minimum.as_deref() },
         )
     } else {
         None
     };
     let first = early.map(|(n, _)| n);
+    let neighbor = neighbor && first == Some(4);
     let adaptive = adaptive.or_else(|| early.map(|(_, a)| a)).or_else(|| {
         prefix?;
         crate::metal_still::short_pilot(spp, neoblender_ir::envvar::var("ADAPTIVE").as_deref().ok())
@@ -3256,6 +3266,7 @@ fn render_attempt(
     let next_stop = |start: u32| match prefix {
         Some(n) if start < n => surround.filter(|&k| start < k).unwrap_or(n),
         Some(_) => refine.filter(|&n| start < n).unwrap_or(spp),
+        None if neighbor && start == 0 => 1,
         None => crate::metal_still::early_stop(first, start)
             .unwrap_or_else(|| adaptive.map_or(spp, |a| a.next_stop(start, spp)))
             .min(spp),
@@ -3264,7 +3275,8 @@ fn render_attempt(
         done < spp
             && prefix.map_or_else(
                 || {
-                    first.is_some_and(|n| done >= n && matches!(done, 4 | 8))
+                    (neighbor && done == 1)
+                        || first.is_some_and(|n| done >= n && matches!(done, 4 | 8))
                         || adaptive.is_some_and(|a| a.is_check(done))
                 },
                 |n| n == done || Some(done) == refine || Some(done) == surround,
@@ -3307,6 +3319,10 @@ fn render_attempt(
     let compact = compact && !crate::metal_still::TEST_DENSE.get();
     let mut adaptive_gpu = adaptive.map(|_| AdaptiveGpu::new(g, npx, compact)).transpose()?;
     if let Some(mask) = adaptive_gpu.as_mut() {
+        mask.neighbor = neighbor;
+        if dbg && neighbor {
+            eprintln!("nb: neighbor allocation before split checks");
+        }
         mask.error_aware = refine.is_some()
             && prefix.is_some_and(|p| p >= 8)
             && use_wf

@@ -5221,6 +5221,31 @@ kernel void wf_resolve_refine(constant Params &P [[buffer(0)]],
     }
 }
 
+// The first Sobol prefix has no class-A sample. For an explicitly
+// requested opaque pilot, use the other 16 pixels at radii 1 and 3
+// instead. Never test the radiance of the pixel being allocated. Sharp
+// changes in normals, albedo or light and the film edges retain work.
+inline bool still_neighbors_flat(uint i, uint w, uint h,
+                                 device const float4 *sum, device const float4 *aov,
+                                 device const float4 *normals) {
+    uint x=i%w, y=i/w;
+    if(x<3u || y<3u || x+3u>=w || y+3u>=h) return false;
+    float3 n=normals[i-1u].xyz, a=aov[i-1u].xyz, c=sum[i-1u].xyz;
+    for(int r=1; r<=3; r+=2) {
+        for(int dy=-r; dy<=r; dy+=r) {
+            for(int dx=-r; dx<=r; dx+=r) {
+                if(dx==0 && dy==0) continue;
+                uint j=uint(int(y)+dy)*w+uint(int(x)+dx);
+                float3 u=aov[j].xyz, v=sum[j].xyz;
+                if(!all(abs(n-normals[j].xyz)<=0.045f) ||
+                   !all(abs(a-u)<=0.02f+0.03f*max(abs(a),abs(u))) ||
+                   !all(abs(c-v)<=0.001f+0.05f*max(abs(c),abs(v)))) return false;
+            }
+        }
+    }
+    return true;
+}
+
 // Cycles shared adaptive criterion: half-buffer error and 3x3 neighbour check.
 // Host dispatches only at Adaptive::next_stop; stopped pixels never resume.
 kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4 *sum [[buffer(1)]],
@@ -5229,6 +5254,10 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
     device atomic_uint *limits [[buffer(7)]], uint i [[thread_position_in_grid]]) {
     if(i>=P.width*P.height)return;
     if(!active[i]){own[i]=1u;return;}
+    if(P.sample_start+P.sample_count==1u && (atomic_load_explicit(&limits[3],memory_order_relaxed)&32u)) {
+        own[i]=still_neighbors_flat(i,P.width,P.height,sum,aov,normals) ? 1u:0u;
+        return;
+    }
     float n=max(aov[i].w,1.f);
     float3 c=sum[i].xyz,d=abs(c-2.f*half_sum[i].xyz);
     float err=(d.x+d.y+d.z)/n/(1e-4f+sqrt(max((c.x+c.y+c.z)/n,0.f)));
@@ -5381,7 +5410,11 @@ kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *
             uint pad=max(8u,P.width/40u);
             protect=r==0u || (gid.x+pad>=l && gid.x<r+pad);
         }
-        for(int y=max(0,int(gid.y)-1);y<=min(int(P.height)-1,int(gid.y)+1);++y)
+        // The pilot already tested two rings. Dilating again would leak the
+        // centre pixel back into its own stop decision via a neighbour.
+        if(P.sample_start+P.sample_count==1u && (atomic_load_explicit(&count[3],memory_order_relaxed)&32u)) {
+            conv=own[i]!=0u;
+        } else for(int y=max(0,int(gid.y)-1);y<=min(int(P.height)-1,int(gid.y)+1);++y)
             for(int x=max(0,int(gid.x)-1);x<=min(int(P.width)-1,int(gid.x)+1);++x) {
                 uint mark=own[uint(y)*P.width+uint(x)];
                 conv=conv && mark!=0u && !(protect && mark==2u);

@@ -47,6 +47,27 @@ pub(super) fn early_check(
     Some((first, crate::adaptive::Adaptive::new(spp.max(17), threshold, first)?))
 }
 
+/// A one-sample *allocation* decision is not a half-buffer error test.
+/// The first valid class-A split remains four. The user must explicitly
+/// request one and the neighbour policy. Ineligible films use regular checks.
+pub(super) fn neighbor_requested(min: Option<&str>, opt_in: bool, transmissive: bool) -> bool {
+    opt_in && !transmissive && min == Some("1")
+}
+
+#[test]
+fn tile_budget_neighbors_do_not_override_ordinary_minima_or_glass() {
+    for min in [None, Some("0"), Some("1"), Some("2"), Some("4"), Some("8")] {
+        for enabled in [false, true] {
+            for glass in [false, true] {
+                let requested = neighbor_requested(min, enabled, glass);
+                assert_eq!(requested, enabled && !glass && min == Some("1"));
+            }
+        }
+    }
+    assert_eq!(early_stop(Some(4), 1), Some(4));
+    assert_eq!(early_stop(Some(4), 4), Some(8));
+}
+
 pub(super) fn early_stop(first: Option<u32>, start: u32) -> Option<u32> {
     first.and_then(|n| {
         if start < n {
