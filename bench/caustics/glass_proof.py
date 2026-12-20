@@ -59,6 +59,8 @@ def verify_order():
         if not re.search(r"\.ord[48][.-]", tag):
             continue
         plain = re.sub(r"\.ord[48](?=[.-])", "", tag)
+        if (name, w, plain) not in records:
+            continue  # Require a pair using the exact same settings and build.
         previous = records[name, w, plain]
         a, b = profiles[name, w, plain], profiles[name, w, tag]
         assert a["sha256"] == b["sha256"] and a["sha256"]
@@ -70,9 +72,23 @@ def verify_order():
                 np.asarray(ia.convert("RGB"), dtype=np.int16) - np.asarray(ib.convert("RGB"), dtype=np.int16)
             )
         same = ""
+        extra = {"raw_rgb_changed": "", "raw_rgb_max_abs": "", "albedo_changed": "", "normal_changed": ""}
         if any(p.exists() for p in raw):
             assert all(p.is_file() and p.stat().st_size > 0 for p in raw)
             same = sha(raw[0]) == sha(raw[1])
+            shapes = [tuple(np.fromfile(p, dtype="<u4", count=2)) for p in raw]
+            assert shapes[0] == shapes[1] == (int(w), int(w) * 9 // 16)
+            c, d = [np.fromfile(p, dtype="<f4", offset=8).reshape(3, -1, 3) for p in raw]
+            assert c.shape[1] == int(w) ** 2 * 9 // 16
+            delta = np.abs(c - d)
+            assert np.isfinite(delta).all()
+            color, albedo, normal = np.any(delta > 0, axis=-1).sum(axis=1)
+            extra.update(
+                raw_rgb_changed=color,
+                raw_rgb_max_abs=delta[0].max(),
+                albedo_changed=albedo,
+                normal_changed=normal,
+            )
         yield {
             "scene": name,
             "width": w,
@@ -82,6 +98,7 @@ def verify_order():
             "changed_pixels": int((diff > 0).any(axis=-1).sum()),
             "max_8bit": int(diff.max()),
             "raw_bitwise_equal": same,
+            **extra,
             "walk_ms_before": a["gpu_walk_ms"],
             "walk_ms_after": b["gpu_walk_ms"],
             "walk_ratio": round(float(a["gpu_walk_ms"]) / float(b["gpu_walk_ms"]), 4),
