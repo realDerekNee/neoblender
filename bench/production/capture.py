@@ -397,6 +397,36 @@ def curves(o, m):
     notes.append([o.name, len(points), f"{shape.lower()} linear curves", count * (steps - 1)])
 
 
+def particle_ribbons(f, inst):
+    # Native curve sets require an opaque scene. Legacy particle paths may
+    # coexist with glass. Tessellate camera-facing ribbons on each frame.
+    from legacy_ribbons import paths
+
+    o = inst.object
+    matrix = np.array(inst.matrix_world, np.float32)
+    hidden = sum(
+        1 << bit
+        for bit, ray in enumerate(("camera", "diffuse", "glossy", "transmission", "shadow"))
+        if not getattr(o, "visible_" + ray)
+    )
+    for mat, tris in paths(o, result["camera"]["position"], 14_000_000 - result["triangles"]):
+        if not tris.size:
+            continue
+        key = materials.lookup(mat)
+        graph = materials.table[key].get("node_graph")
+        if graph:
+            if graph.get("attribute") or graph.get("original_coordinates") or "MikkTSpace" in graph["needs"]:
+                raise ValueError("legacy ribbon requires mesh corner data")
+            inv = np.linalg.inv(matrix)
+            local = tris[:, :, :3].reshape(-1, 3) @ inv[:3, :3].T + inv[:3, 3]
+            key = bind_instance(
+                materials, key, o, mat, matrix, local, o.data, None, None,
+                (inst.random_id & 0xFFFFFFFF) / 4294967295.0, out, data
+            )
+        emit(f, mat, tris, matrix, hidden, node_key=key)
+        notes.append([o.name, key, "legacy PATH camera ribbons", len(tris)])
+
+
 class Capture(bpy.types.RenderEngine):
     bl_idname = "NB_PRODUCTION"
     bl_label = "NeoBlender production"
@@ -449,6 +479,11 @@ class Capture(bpy.types.RenderEngine):
                                 o.to_mesh_clear()
                     elif o.type in ("VOLUME", "POINTCLOUD"):
                         notes.append([o.name, "unsupported " + o.type])
+                # Hidden emitters still contribute their evaluated hair.
+                if sc.cycles_curves.shape == "RIBBONS":
+                    for inst in dg.object_instances:
+                        if inst.show_particles and not inst.is_instance and inst.object.particle_systems:
+                            particle_ribbons(f, inst)
             print("MESH_EXPORT_SECONDS", time.perf_counter() - self_clock)
             self.end_result(self.begin_result(0, 0, 1, 1))
         except Exception:

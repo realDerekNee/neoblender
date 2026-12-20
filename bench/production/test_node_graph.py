@@ -16,6 +16,19 @@ class TestNodeGraph(unittest.TestCase):
         self.out = Path(tmp.name)
         self.graph = Compiler(self.out, {})
 
+    def test_missing_external_image_keeps_color_and_alpha_in_the_graph(self):
+        n = SimpleNamespace(image=SimpleNamespace(source="FILE", size=(0, 0), has_data=False,
+                                                  name="external.jpg"))
+        c = self.graph
+        self.assertEqual(c.image(n, c.zero, False), c.literal((1, 0, 1, 1)))
+        self.assertEqual(c.image(n, c.zero, True), c.one)
+        self.assertEqual(c.issues, ["missing Image Texture external.jpg"])
+        self.assertFalse(c.images)
+        n.image.source = "GENERATED"
+        n.image.colorspace_settings = SimpleNamespace(name="Raw")
+        with self.assertRaises(Unsupported):
+            c.image(n, c.zero, False)
+
     def test_bump_resolves_zero_xyz_from_group_vector_without_losing_linked_normals(self):
         c = self.graph
         group_zero = c.literal((0, 0, 0))

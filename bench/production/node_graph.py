@@ -228,6 +228,13 @@ class Compiler:
         # Legacy packed files can have an empty color-space name until the
         # image buffer is read. Query dimensions before inspecting metadata.
         w, h = im.size
+        if im.source == "FILE" and w == h == 0 and not im.has_data:
+            # An unresolved image is a constant in Cycles. Do not discard the
+            # surrounding normal map, glass or other Add Shader branches.
+            issue = f"missing Image Texture {im.name}"
+            if issue not in self.issues:
+                self.issues.append(issue)
+            return self.one if alpha else self.literal((1.0, 0.0, 1.0, 1.0))
         space = im.colorspace_settings.name
         require(space in ("sRGB", "Non-Color", "Linear Rec.709", "Raw"), "image space " + space)
         # The VM stores width and height separately and computes the texel
