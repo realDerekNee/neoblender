@@ -54,7 +54,9 @@ def launch_args(scene, tier, output, tag, pack, *, keep=False, defer=False):
     if defer:
         args += ["--defer-full"]
     if classroom:
-        args += ["--native-stream", "--fine-bands", "--group-bands",
+        # Hosted Classroom stays on serial 12K grids. No concurrent
+        # encoders or pre-encoding on the default first-open path.
+        args += ["--native-stream", "--bounded-bands" if tier == "hosts" else "--fine-bands", "--group-bands",
                  "--preview-pages", "96,96,96,96,144,160,160"]
     else:
         # Single bounded grid per command on the fresh-compile path.
@@ -63,7 +65,7 @@ def launch_args(scene, tier, output, tag, pack, *, keep=False, defer=False):
     if tier == "hosts":
         args += ["--install-on-start", "--camera-only-bakes", "--overlap-geometry", "--mip", "160"]
         if classroom:
-            args += ["--parallel-bands", "16x8", "--stack-preview", "--worker-plan", "--subdivision-host", "2", "--isolate-subdivision",
+            args += ["--stack-preview", "--worker-plan", "--subdivision-host", "2", "--isolate-subdivision",
                      "--page-route", "0,1,2,2,0,3,1"]
             if not defer:
                 args.append("--background-refine")

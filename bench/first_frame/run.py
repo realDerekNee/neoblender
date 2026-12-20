@@ -386,6 +386,10 @@ def shader_options(parser):
 
 
 def check_schedule(args):
+    # Do not resubmit the Classroom concurrent schedule after the display
+    # driver reported ErrorHang. Other scheduling choices remain explicit.
+    if getattr(args, "parallel_bands", None) == "16x8" and getattr(args, "scene", None) == "classroom":
+        raise ValueError("disabled Classroom 16x8 concurrent grids after ErrorHang")
     # This exact forced-compile route stopped at the first Metal trace in
     # R8. Do not retry automatically or silently change its benchmark tier.
     if (getattr(args, "uncached_shaders", False) and args.mode == "fast"

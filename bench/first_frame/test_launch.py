@@ -33,7 +33,9 @@ class ColdLaunch(unittest.TestCase):
         self.assertIn("--background-refine", args)
         self.assertIn("--stack-preview", args)
         self.assertEqual(args[args.index("--chart-workers")+1], "4")
-        self.assertEqual(args[args.index("--parallel-bands")+1], "16x8")
+        self.assertNotIn("--parallel-bands", args)
+        self.assertNotIn("--fine-bands", args)
+        self.assertIn("--bounded-bands", args)
         self.assertNotIn("--background-refine", launch_args("classroom", "hosts", "dest", "first", "/pack", defer=True))
         for name, tier in [("monster", "hosts"), ("classroom", "shipped"), ("classroom", "compile")]:
             self.assertNotIn("--background-refine", launch_args(name, tier, "dest", "one", "/pack"))
@@ -78,6 +80,8 @@ class ConcurrentGrids(unittest.TestCase):
                               dict(group_bands=False), dict(stream_mesh=False)):
                 with self.assertRaises(ValueError):
                     driver.setup(SimpleNamespace(**{**flags, **overrides}))
+            with self.assertRaisesRegex(ValueError, "ErrorHang"):
+                driver.setup(SimpleNamespace(**{**flags, "parallel_bands": "16x8"}))
             driver.setup(SimpleNamespace(**flags))
             self.assertEqual(os.environ["NB_FIRST_FRAME_PARALLEL_BANDS"], "8x8")
             driver.setup(SimpleNamespace(**{**flags, "parallel_bands": None}))
