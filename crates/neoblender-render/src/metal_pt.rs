@@ -402,6 +402,24 @@ fn wavefront_steps(max_bounce: u32, alpha: bool, transmission: bool, physics: bo
 }
 
 #[test]
+fn ray_iteration_budgets_cover_all_candidate_loops() {
+    assert!(SRC.contains("constant uint BOUNCE_LIMIT = 64u;"));
+    assert!(SRC.contains("constant uint QUERY_LIMIT = 4096u;"));
+    assert_eq!(wavefront_steps(u32::MAX, true, true, true), 64);
+    let mut lines = SRC.lines();
+    let mut covered = 0;
+    while let Some(line) = lines.next() {
+        if line.contains(".next()") {
+            assert!(lines.next().unwrap().contains("if (--left == 0u) { q.abort();"));
+            covered += 1;
+        }
+    }
+    assert_eq!(covered, 6);
+    assert!(SRC.contains("if (alive && guard >= BOUNCE_LIMIT)"));
+    assert!(SRC.contains("if (st.guard >= BOUNCE_LIMIT)"));
+}
+
+#[test]
 fn wavefront_allows_the_last_physical_specular_hit() {
     for depth in 1..=48 {
         for physics in [false, true] {
@@ -1089,6 +1107,42 @@ impl ShadeSpec {
             self.rect_entries
         };
         (self.fixed_lobes as usize) | ((layout as usize) << 1)
+    }
+}
+
+#[test]
+fn opaque_sort_covers_each_live_id_once_with_separate_reservations() {
+    for bits in 0..16 {
+        assert_eq!(
+            sort_opaque_paths(bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 == 0),
+            bits == 0
+        );
+    }
+    // Model two independent atomics with opposite SIMD group retirement
+    // orders, zero-count groups, skew, and a tail shorter than the SIMD width.
+    for n in [0usize, 1, 31, 32, 33, 63, 64, 65, 129, 1023] {
+        for threshold in [0, 1, 37, 50, 99, 100] {
+            let hit = |id: usize| (id * 61 + 7) % 100 < threshold;
+            let mut q = vec![usize::MAX; n];
+            for bin in 0..2 {
+                let mut head = 0;
+                let groups = n.div_ceil(32);
+                for group in 0..groups {
+                    let start = if bin == 0 { group } else { groups - 1 - group } * 32;
+                    for id in start..(start + 32).min(n) {
+                        if hit(id) == (bin == 0) {
+                            let i = if bin == 0 { head } else { n - 1 - head };
+                            assert_eq!(q[i], usize::MAX);
+                            q[i] = id;
+                            head += 1;
+                        }
+                    }
+                }
+            }
+            assert!(q.windows(2).all(|pair| hit(pair[0]) || !hit(pair[1])));
+            q.sort_unstable();
+            assert!(q.into_iter().eq(0..n));
+        }
     }
 }
 
@@ -2283,12 +2337,28 @@ pub fn device_name() -> Option<String> {
     gpu().ok().map(|g| g.name.clone())
 }
 
+// Opt-in product preset. No sampler or denoiser changes. Compilation and
+// scene uploads share a single decision, even in a long-lived host.
+fn trace_preset() -> bool {
+    static PRESET: OnceLock<bool> = OnceLock::new();
+    *PRESET.get_or_init(|| {
+        crate::renderer_core_enabled() && neoblender_ir::envvar::var("CORE_TRACE").as_deref() == Ok("1")
+    })
+}
+
+fn sort_opaque_paths(transmission: bool, transparent: bool, volume: bool, ordinary_lights: bool) -> bool {
+    // q_exact is free only for opaque geometry. The grid light sampler
+    // can exchange samples between lanes and must keep the original order.
+    !transmission && !transparent && !volume && ordinary_lights
+}
+
 // Pipeline specialization and material uploads must agree for this process.
 // The default path keeps the R2 reference evaluation intact.
 fn layer_mean_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
-        crate::pathtracer::physics_reference() && neoblender_ir::envvar::var("CORE_LAYER_MEAN").as_deref() == Ok("1")
+        crate::pathtracer::physics_reference()
+            && neoblender_ir::envvar::var("CORE_LAYER_MEAN").map_or_else(|_| trace_preset(), |x| x == "1")
     })
 }
 
@@ -2296,7 +2366,9 @@ fn layer_mean_enabled() -> bool {
 // the physical library. Respect the original layout in all other modes.
 fn fixed_reference_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| layer_mean_enabled() && neoblender_ir::envvar::var("CORE_LOBES").as_deref() == Ok("2"))
+    *ENABLED.get_or_init(|| {
+        layer_mean_enabled() && neoblender_ir::envvar::var("CORE_LOBES").map_or_else(|_| trace_preset(), |x| x == "2")
+    })
 }
 
 fn still_materials(g: &Gpu, mats: &[MatG]) -> Result<Buffer, String> {
@@ -2439,6 +2511,7 @@ fn gpu_elapsed(cbs: &[Retained<ProtocolObject<dyn MTLCommandBuffer>>], mut prior
 /// private to this invocation, so an intervening render may use the pool.
 #[derive(Default)]
 struct ReferenceProgress {
+    limits: [u64; 3],
     backed_off: bool,
     start: u32,
     stride: u32,
@@ -2446,6 +2519,29 @@ struct ReferenceProgress {
 }
 
 impl ReferenceProgress {
+    // Called only after all work on the segment completed. A failed attempt
+    // contributes nothing, just as its partial accumulation is discarded.
+    fn collect_limits(&mut self, buf: &Buffer, byte_offset: usize) -> Result<(), String> {
+        debug_assert!(buf.length() >= byte_offset + 16);
+        // SAFETY: both allocations use StorageModeShared, the offset is a
+        // multiple of 16 and the exclusive pool lease still covers readback.
+        let words = unsafe {
+            buf.contents()
+                .as_ptr()
+                .cast::<u8>()
+                .add(byte_offset)
+                .cast::<[u32; 4]>()
+                .read()
+        };
+        if words[3] != 0 {
+            return Err("Metal ray limit counter overflow".into());
+        }
+        for (sum, count) in self.limits.iter_mut().zip(words) {
+            *sum += u64::from(count);
+        }
+        Ok(())
+    }
+
     fn new(enabled: bool, npx: usize) -> Self {
         let mut p = Self::default();
         #[cfg(test)]
@@ -2697,6 +2793,10 @@ pub(crate) fn render(
             })
         })?;
         if let Some(frame) = frame {
+            let [traversal, shadow, bounce] = progress.limits;
+            if progress.limits != [0; 3] || neoblender_ir::envvar::var_os("DEBUG").is_some() {
+                eprintln!("nb: ray limits traversal={traversal} shadow={shadow} bounce={bounce}");
+            }
             return Ok(frame);
         }
         debug_assert!(progress.start > start && progress.start < spp);
@@ -3410,12 +3510,12 @@ fn render_attempt(
     } else {
         0
     };
-    let color_bytes = (npx * if guide { 32 } else { 16 }).max(16) + path_bytes;
+    let bytes = (npx * 16).max(16);
+    let color_bytes = (npx * if guide { 32 } else { 16 }).max(16) + path_bytes + 16;
     let need_alloc = acc_guard
         .as_ref()
         .map_or(true, |p| p.cap_px < npx || p.acc_c.length() < color_bytes);
     if need_alloc {
-        let bytes = (npx * 16).max(16);
         let mk = || {
             dev.newBufferWithLength_options(bytes, MTLResourceOptions::StorageModeShared)
                 .ok_or("acc buffer")
@@ -3609,6 +3709,7 @@ fn render_attempt(
         None
     };
     let reference = core && spp >= 1024 && adaptive.is_none() && plan.is_none();
+    let preset = core && trace_preset();
     let use_wf = plan.is_none()
         && limits.is_none()
         && !scattering
@@ -3620,7 +3721,7 @@ fn render_attempt(
                 has_transmission
                     || has_transparent
                     || attempt.split_reference(
-                        reference && !has_volume && !raster && !nn,
+                        (reference || preset) && !has_volume && !raster && !nn,
                         film_npx,
                         dev.recommendedMaxWorkingSetSize() as usize,
                     )
@@ -3794,6 +3895,16 @@ fn render_attempt(
         && neoblender_ir::envvar::var("CAUSTICS_GUIDE").as_deref() == Ok("1");
     if core && ctx.delta_glass && ctx.stratify_glass && use_wf && !has_transparent && !train {
         params.guide_mode |= 0x20;
+    }
+
+    // Keep still flags out of guide_mode (glass, adaptive and Sobol bits).
+    // Fused counters follow *all* planes, including the optional audit data.
+    let mut controls = acc_c.clone();
+    let mut offset = color_bytes - 16;
+    if !use_wf {
+        params.packed_refine = u32::try_from(offset).map_err(|_| "still counter offset")?;
+        // SAFETY: exclusive pool lease, tail allocated and checked above.
+        unsafe { std::ptr::write_bytes(controls.contents().as_ptr().cast::<u8>().add(offset), 0, 16) };
     }
     let profile_passes = use_wf && neoblender_ir::envvar::var_os("PROFILE_PASSES").is_some();
     // The wavefront queue stores pixel indices. The fused kernel can
@@ -3977,17 +4088,31 @@ fn render_attempt(
             None
         };
         let wfc = g.wf_common()?;
+        let fixed = fixed_reference_enabled()
+            || neoblender_ir::envvar::var("CORE_LOBES")
+                .map_or_else(|_| preset && !crate::pathtracer::physics_reference(), |x| x == "1");
+        let sort = core
+            && sort_opaque_paths(has_transmission, has_transparent, has_volume, di == 0)
+            && neoblender_ir::envvar::var("CORE_SORT").map_or_else(|_| preset, |x| x == "hits");
+        if sort {
+            params.packed_refine |= 2; // SORT_OPAQUE
+        }
+        if dbg {
+            eprintln!("nb: trace preset={preset} fixed={fixed} sort_hits={sort}");
+        }
         let shade = ShadeSpec::for_still(
             // Caustic proposal and delta helpers address packed slot zero.
             core && !ctx.delta_glass
                 && !train
                 && !studio
                 && transport.is_none()
-                && (fixed_reference_enabled() || neoblender_ir::envvar::var("CORE_LOBES").as_deref() == Ok("1"))
+                && fixed
                 && ordinary_lobes(&mats),
             match neoblender_ir::envvar::var("CORE_RECT").as_deref() {
                 Ok("2") if core && di == 0 && !has_transmission && !has_volume => 2,
                 Ok("1" | "2") if core && di == 0 => 1,
+                // Constant loop bounds, same light proposals and PDFs.
+                Err(_) if preset && di == 0 && !has_transmission && !has_volume => 1,
                 _ => 0,
             },
             &lights,
@@ -4113,7 +4238,7 @@ fn render_attempt(
             }
             if flags == 2 {
                 eprintln!("caustic-single: BSDF only");
-                wf.ctrl.clone()
+                buf_with(dev, &[0u32; 24]).ok_or("still controls")?
             } else {
                 if neoblender_ir::envvar::var("CAUSTICS_SINGLE").as_deref() == Ok("1") {
                     params.guide_mode |= 2;
@@ -4122,10 +4247,17 @@ fn render_attempt(
             }
         } else if train {
             params.guide_mode |= 0x80;
-            buf_with(dev, &vec![0u32; guide_words]).ok_or("caustic guide allocation")?
+            buf_with(dev, &vec![0u32; guide_words + 4]).ok_or("caustic guide allocation")?
         } else {
-            wf.ctrl.clone()
+            buf_with(dev, &[0u32; 24]).ok_or("still controls")?
         };
+        // Caustic map headers already use words 20..24. All still control
+        // allocations provide a dedicated shared tail outside those tables.
+        controls = ctrl.clone();
+        offset = ctrl.length() - 16;
+        params.packed_refine |= u32::try_from(offset).map_err(|_| "wavefront counter offset")?;
+        // SAFETY: this shared tail is outside caustic and dispatch state.
+        unsafe { std::ptr::write_bytes(controls.contents().as_ptr().cast::<u8>().add(offset), 0, 16) };
         let mut live = npx;
         while s0 < stop {
             params.sample_start = s0;
@@ -4411,7 +4543,7 @@ fn render_attempt(
                         (&wf.states, 18),
                         (&wf.outs, 19),
                         (&wf.shadows, 20),
-                        (q_in, 21),
+                        (if sort { &wf.q_exact } else { q_in }, 21),
                         (q_out, 22),
                         (&ctrl, 23),
                         (&wf.shadows_p, 24),
@@ -4702,6 +4834,7 @@ fn render_attempt(
     }
     if progress.stride != 0 && s0 < spp {
         passes.finish()?;
+        progress.collect_limits(&controls, offset)?;
         progress.save(acc_ref, npx, s0);
         *resident = sc_guard;
         return Ok(None);
@@ -4737,6 +4870,7 @@ fn render_attempt(
     };
     // Reject a failed trace before downstream work acquires the shared NN plan.
     passes.finish()?;
+    progress.collect_limits(&controls, offset)?;
     #[cfg(test)]
     if progress.stride != 0 {
         progress.check_counts(acc_ref, npx, spp);

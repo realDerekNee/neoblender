@@ -58,9 +58,16 @@ def main():
             not (d / "lease.json").exists() and not (d / "cycles/blender.log").exists()
         )
         assert timed.load(d / "cycles/plan.json") == job(root)
-        nxt.mkdir()
-        (nxt / "inputs.json").write_bytes((root / "round59/inputs.json").read_bytes())
-        depth.write(nxt / "config.json", reject.config(nxt))
+        inputs = (root / "round59/inputs.json").read_bytes()
+        if nxt.exists():
+            # Resume a cancelled queue entry only before the first render.
+            assert {f.name for f in nxt.iterdir()} == {"inputs.json", "config.json"}
+            assert (nxt / "inputs.json").read_bytes() == inputs
+            assert timed.load(nxt / "config.json") == reject.config(nxt)
+        else:
+            nxt.mkdir()
+            (nxt / "inputs.json").write_bytes(inputs)
+            depth.write(nxt / "config.json", reject.config(nxt))
         mb.batch(d, str(root), "joint-worker")
         assert timed.load(d / "completed.json") == ["ports", "shading"]
         depth.write(

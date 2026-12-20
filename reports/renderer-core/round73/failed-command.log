@@ -1,0 +1,14 @@
+hb: bvh               1.32 ms
+hb: mats+env          0.02 ms
+hb: lights+tables     0.06 ms
+hb: metal init       24.61 ms
+nb: still AS refit generation 0
+hb: metal-nn init    2.40 ms (shader compile 0.39 ms, 12 pipelines)
+nb: Metal core=true source_query=false refittable=true lights=5 selection=0
+hb: upload            5.65 ms
+nb: trace preset=false fixed=false sort_hits=false
+hb: metal wf    shade_tg 1024 tris 9162 (transparent 0, trans true, vol false, steps 14, batch 1, adapt 0.000, cache_hit false)
+nb: trace idle gaps=192 checkpoint=0 backoff=true
+nb: commands n=192 p50=7.3007 p99=7.6199 max=7.7479 span=7.7479 ms
+nb: Metal failure trace command 193, host seconds kernel [1076594.965617,1076594.965971] gpu [1076594.966278,1076594.972266]
+GPU benchmark failed before CPU fallback (Metal trace command 193 failed (2): Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang))

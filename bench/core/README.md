@@ -52,7 +52,7 @@ fn preview(
 
 ## 本机复现
 
-在工作树根目录运行。使用干净的 `11d87b0` 源码另行构建基线，将这里的 `crates/neoblender-render/examples/sweep_full.rs` 复制到基线源码的相同目录，作为独立的外部调用方编译。将原版 `neoblender`、`gpu_bench` 和此 `sweep_full` 放进 `target/core-baseline/`。Mac 需要可用的 Metal 光追设备和系统的 shlock。队列现在将持有 flock 的同一文件以完整 PID 原子发布，兼容遵守这两种协议的任务。锁路径默认相对本工作树根目录为 `../../.gpu-bench.lock`。其它放置方式需设置 `NB_BENCH_LOCK`，确保所有人共享同一条路径。只根据公共锁排队。任务异常、重试或失锁时，计时作废。用 `python3 bench/core/test_quiet.py` 验证。
+在工作树根目录运行。使用干净的 `11d87b0` 源码另行构建基线，将这里的 `crates/neoblender-render/examples/sweep_full.rs` 复制到基线源码的相同目录，作为独立的外部调用方编译。将原版 `neoblender`、`gpu_bench` 和此 `sweep_full` 放进 `target/core-baseline/`。Mac 需要可用的 Metal 光追设备及同一工作区的 `../../neoblender-renderer/tools/gpu_lock.py`。每批都由该工具排进公共队列，缺少工具或队列配置错误时停止。任务异常、重试或失锁时，计时作废。用 `python3 bench/core/test_quiet.py` 验证。
 
 ```sh
 cargo build --release -p neoblender-render --examples
@@ -188,7 +188,7 @@ python3 bench/core/diffuse.py "$out" score
 
 ## 统一物理验收和计时
 
-**Mac mini 排队**　所有内核测量和质量探针共用 `quiet.lease`。每次释放公共 GPU 锁后，整条内核线至少让出 30 秒。预检中止、弃样和另起进程也计入。冷却期间不占用公共锁。与公共锁同目录的 `.renderer-core-gpu-bench.lock.turn` 仅供内核线使用，记录单调时钟的取得和释放纳秒、释放时的系统时间纳秒及 PID。单次最多运行 570 秒，超时终止本次进程组，留 30 秒清理和放锁。只检查锁的所有权，无需等待其他进程退出。测试使用临时目录里的独立锁。
+**Mac mini 排队**　所有内核测量和质量探针通过 `quiet.gpu_turn()` 调用工作区提供的 `gpu_lock()`。一批只入队一次。单批运行上限为 570 秒，超时终止该批进程组，预留 30 秒清理和释放。下一批在上次释放至少 30 秒后重新排到队尾。排队和冷却都不计入持锁时长。仅内核线共用的 `.renderer-core-gpu-bench.lock.turn` 保存单调时钟的取得和释放纳秒、释放时的系统时间纳秒及 PID，供跨进程冷却和计时收据使用。中止的批次也计入冷却。持锁、排队和释放均由共享工具管理。用 `../../neoblender-renderer/tools/gpu-lock.sh --status` 查看队列，`../../.gpu-queue/log.txt` 记录每次交接。单元测试使用临时目录和模拟队列，不占 GPU。
 
 先运行物理审查线 `44e679e` 的统一脚本。物理档在启动新进程前设置 `NB_PHYSICS_REFERENCE=1`，关闭间接钳制和光泽过滤，光泽反弹上限随总深度变为 12，启用互易材质和镜面灯端采样。默认产品档维持钳制 10、过滤 1 和光泽反弹 4。`NB_PHYSICS_UNCLAMPED=1` 只关钳制，供配对计量。物理档的灯端提议可用 `NB_PHYSICS_CONNECT=0` 单独关闭。
 
@@ -336,7 +336,7 @@ do
 done
 ```
 
-- 每次测量都核对锁的所有权。使用 `quiet.py` 兼容 flock 与 shlock。遇到 GPU 重试、驱动重置或锁变化，该次计时作废。只对刚产生的本机结果运行 `mac_fault_windows.py`。它读取当前系统日志保留期内的 GPU 错误和恢复时间，以最后一次拿锁至原始回执落盘为保守区间，输出 `recoveries.csv`。外部复制或时间改变后的回执不适用。没有记录不能证明设备绝对空闲。
+- 每次测量都核对锁的所有权。通过工作区的共享队列统一管理。遇到 GPU 重试、驱动重置或锁变化，该次计时作废。只对刚产生的本机结果运行 `mac_fault_windows.py`。它读取当前系统日志保留期内的 GPU 错误和恢复时间，以最后一次拿锁至原始回执落盘为保守区间，输出 `recoveries.csv`。外部复制或时间改变后的回执不适用。没有记录不能证明设备绝对空闲。
 - `NB_CORE_LOBES=1` 仅改变可选后端的静帧波前材质分量布局。不要与依赖原紧排数组的焦散实验同开。v26 只在临时目录测试提前终止、法线复用和小光源表，未纳入渲染器。
 - `NB_CORE_ROI=4|8|16` 为静帧高质量 Metal OIDN 选择外侧横向降采样。4 和 8 是固定步幅，16 是对齐后自动选择步幅的上限。全图采样、曝光计算、主区域分辨率和输出画幅保持不变。小图、分区、无法安全压缩或网络失败时走全幅处理。
 - `NB_CORE_REFINE` 是首轮与总采样上限之间的第二个可选判断点。只有波前静帧、已启动 `NB_CORE_FOCUS` 时才有作用。透射范围和其附近暗倒影保持高样本数。`NB_CORE_EARLY_SPAN=1` 在有第二次判断的透射场景提前使用该投影范围。`NB_CORE_SURROUND=2|4|8` 在旧版本仅对纯不透明场景的均匀区域提前停止。当前版本仅保留亮部判断。基于样本的停止规则可能带来偏差，关闭自适应可保留固定采样。
@@ -395,7 +395,7 @@ NB_BENCH_CONTROLS=round26 python3 bench/core/product_archive.py "$out" 33 37 38 
 
 ### 审查复测
 
-保留工作区里 `neoblender-renderer/physics-audit/r1/evidence.zip` 和 Git 对象 `23e3a59`。以下脚本只在临时源码归档中截取显示变换前的浮点成片。按原样载入审查线输入，不运行归档内的任何脚本。每组单独检查进程并持锁，不做性能比较。需要 Python 3.12 及以上。
+保留工作区里 `neoblender-renderer/physics-audit/r1/evidence.zip` 和 Git 对象 `23e3a59`。以下脚本只在临时源码归档中截取显示变换前的浮点成片。按原样载入审查线输入，不运行归档内的任何脚本。每组单独入队并持锁，不做性能比较。需要 Python 3.12 及以上。
 
 ```sh
 out=../../neoblender-renderer/core
@@ -522,3 +522,17 @@ bash bench/core/build_products.sh "$out" 6e36b9f v57
 ```
 
 重用第 56、57 轮已计时的两组 Cycles 原图。输入文件、参数和浮点图摘要必须一致。另有分组计时回执恢复命令 `metal_groups.py "$out" target/原目录 receipts 原分组列表`，只在整批 `lease.json` 和 `completed.json` 均已保存时分发已完成分组的回执。若已有回执不一致即报错，不重做 GPU 工作。
+
+## 第 66–73 轮的静帧追踪与复核
+
+在渲染进程启动前设置 `NB_RENDER_CORE=1 NB_CORE_TRACE=1`。这是可选实验，不更改原有默认路径或文件格式。
+
+- 在符合条件的波前路径使用固定材质槽位。物理档预计算常量层的反射均值，粗糙度随命中变化时回到逐次计算。纯矩形灯且数量符合限制时固定循环长度，保留原选灯分布和概率密度。
+- 无透射、无透明、无体积且使用普通选灯时，借用闲置的补查队列，命中索引从头部写入，未命中索引从尾部写入。不复制路径状态。用 `NB_CORE_SORT=0` 单独关闭分组。自动路径选择也可能从融合切到波前。做公平对照时同时保留原路径默认配置，并另测双方 `NB_WAVEFRONT=1` 的结果。
+- `NB_DEBUG=1` 打印每帧的 `nb: ray limits traversal=… shadow=… bounce=…`。计数非零时即使没开调试也打印。静帧的融合和波前路径共享 4096 个显式候选、64 步弹射的上限，分别针对每条求交或阴影光线、每条路径。触顶保留已有辐射值，截断的阴影按遮挡处理。单次硬件求交或一次 `next()` 在驱动里的执行不受该上限控制。
+- `NB_PROFILE_PASSES=1` 分开提交求交、着色、阴影、队列等阶段，供短时拆分。正式帧的追踪时间取常规命令提交，包含主动间隔。两组数字不能混算。跑 GPU 只通过团队的共享队列。音箱仅保留一次小图回执，请勿在共享机器上重新执行第 66 轮。
+- 下面的离线核验只用标准库和仓库中的计时记录。它核对计数、持锁时长、同种子的时间差、显示门槛和线性资格，不启动渲染器。第 73 轮已停止整批计时，只能通过 `trace_interrupted.py` 复算现存图像，失败帧的计数未知。原始图像评分仍需本机的线性帧和参考文件。输出目录应为空，避免覆盖已有结果。
+
+```sh
+python3 bench/core/trace_review.py reports/renderer-core target/trace-review
+```

@@ -1,0 +1,2 @@
+2026-12-19 17:09:15  take   nb-render-core         pid 40479  等了 14m30s    bench/core/port_noise.py ../../neoblender-renderer/core joint
+2026-12-19 17:09:29  free   nb-render-core         pid 40479  拿了 14s       bench/core/port_noise.py ../../neoblender-renderer/core joint

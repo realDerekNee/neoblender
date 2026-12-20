@@ -1,0 +1,12 @@
+{
+  "status": "discarded",
+  "exit": 76,
+  "seconds": 68.199152583,
+  "holder": 37087,
+  "end_ns": 1797738147167170000,
+  "failed_case": "perfume_glass/base_233",
+  "completed_groups": 8,
+  "planned_groups": 32,
+  "failed_limits": null,
+  "speedup": null
+}

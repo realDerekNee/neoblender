@@ -313,7 +313,7 @@ impl Map {
         let words = HEADER + cells * if directions { 4 } else { 8 * layers };
         let ctrl = g
             .dev
-            .newBufferWithLength_options(words * 4, MTLResourceOptions::StorageModeShared)
+            .newBufferWithLength_options(words * 4 + 16, MTLResourceOptions::StorageModeShared)
             .ok_or("caustic allocation")?;
         // The raw bins are updated atomically. Vertical-filter scratch is
         // fully overwritten before use. Newton seed bins use the second half.

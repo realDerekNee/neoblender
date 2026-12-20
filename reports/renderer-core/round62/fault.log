@@ -1,0 +1,165 @@
+/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/paired_metal.py:39: DeprecationWarning: 'World.use_nodes' is expected to be removed in Blender 6.0
+  s.world.use_nodes = True
+/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/paired_metal.py:57: DeprecationWarning: 'Material.use_nodes' is expected to be removed in Blender 6.0
+  mat.use_nodes = True
+00:00.606  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_10007.exr'
+00:00.650  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_10007.exr'
+00:00.693  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_10007.exr'
+00:00.735  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_10007.exr'
+00:01.103  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_10007.exr'
+00:01.158  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_10007.exr'
+00:01.215  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_10007.exr'
+00:01.272  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_10007.exr'
+00:01.638  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_11004.exr'
+00:01.682  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_11004.exr'
+00:01.726  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_11004.exr'
+00:01.769  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_11004.exr'
+00:02.147  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_11004.exr'
+00:02.203  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_11004.exr'
+00:02.258  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_11004.exr'
+00:02.314  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_11004.exr'
+00:02.662  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_12001.exr'
+00:02.703  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_12001.exr'
+00:02.744  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_12001.exr'
+00:02.785  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_12001.exr'
+00:03.150  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_12001.exr'
+00:03.206  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_12001.exr'
+00:03.257  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_12001.exr'
+00:03.308  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_12001.exr'
+00:03.656  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_12998.exr'
+00:03.704  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_12998.exr'
+00:03.747  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_12998.exr'
+00:03.789  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_12998.exr'
+00:04.156  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_12998.exr'
+00:04.214  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_12998.exr'
+00:04.268  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_12998.exr'
+00:04.321  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_12998.exr'
+00:04.663  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_13995.exr'
+00:04.710  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_13995.exr'
+00:04.752  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_13995.exr'
+00:04.794  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_13995.exr'
+00:05.168  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_13995.exr'
+00:05.229  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_13995.exr'
+00:05.285  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_13995.exr'
+00:05.341  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_13995.exr'
+00:05.695  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_14992.exr'
+00:05.735  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_14992.exr'
+00:05.773  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_14992.exr'
+00:05.812  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_14992.exr'
+00:06.171  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_14992.exr'
+00:06.224  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_14992.exr'
+00:06.277  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_14992.exr'
+00:06.329  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_14992.exr'
+00:06.687  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_15989.exr'
+00:06.728  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_15989.exr'
+00:06.769  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_15989.exr'
+00:06.808  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_15989.exr'
+00:07.168  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_15989.exr'
+00:07.223  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_15989.exr'
+00:07.277  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_15989.exr'
+00:07.333  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_15989.exr'
+00:07.679  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_16986.exr'
+00:07.721  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_16986.exr'
+00:07.762  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_16986.exr'
+00:07.804  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_16986.exr'
+00:08.159  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_16986.exr'
+00:08.215  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_16986.exr'
+00:08.266  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_16986.exr'
+00:08.318  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_16986.exr'
+00:08.661  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_17983.exr'
+00:08.706  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_17983.exr'
+00:08.750  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_17983.exr'
+00:08.790  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_17983.exr'
+00:09.138  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_17983.exr'
+00:09.200  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_17983.exr'
+00:09.256  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_17983.exr'
+00:09.310  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_17983.exr'
+00:09.643  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_18980.exr'
+00:09.690  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_18980.exr'
+00:09.733  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_18980.exr'
+00:09.775  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_18980.exr'
+00:10.129  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_18980.exr'
+00:10.184  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_18980.exr'
+00:10.240  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_18980.exr'
+00:10.296  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_18980.exr'
+00:10.636  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_19977.exr'
+00:10.676  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_19977.exr'
+00:10.717  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_19977.exr'
+00:10.756  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_19977.exr'
+00:11.129  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_19977.exr'
+00:11.184  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_19977.exr'
+00:11.241  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_19977.exr'
+00:11.298  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_19977.exr'
+00:11.638  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_20974.exr'
+00:11.680  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_20974.exr'
+00:11.720  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_20974.exr'
+00:11.760  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_20974.exr'
+00:12.110  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_20974.exr'
+00:12.170  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_20974.exr'
+00:12.228  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_20974.exr'
+00:12.283  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_20974.exr'
+00:12.621  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_21971.exr'
+00:12.663  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_21971.exr'
+00:12.704  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_21971.exr'
+00:12.747  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_21971.exr'
+00:13.097  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_21971.exr'
+00:13.151  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_21971.exr'
+00:13.205  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_21971.exr'
+00:13.260  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port60_21971.exr'
+00:13.605  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/cycles/port2_22968.exr'
+00:14.151  cycles           | ERROR Command buffer not completed. status = 5. (PSO_GENERIC.integrator_queued_paths_array):
+                            | Error Domain=MTLCommandBufferErrorDomain Code=1 "Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)" UserInfo={NSLocalizedDescription=Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim), NSUnderlyingError=0x78131064c0 {Error Domain=IOGPUCommandQueueErrorDomain Code=5 "(null)"}}
+                            |
+00:14.151  cycles           | ERROR Refer to the Cycles GPU rendering documentation for possible solutions:
+                            | https://docs.blender.org/manual/en/latest/render/cycles/gpu_rendering.html
+                            |
+00:14.151  cycles           | ERROR Command buffer not completed. status = 5. (PSO_SPECIALIZED_INTERSECT.integrator_intersect_closest):
+                            | Error Domain=MTLCommandBufferErrorDomain Code=1 "Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)" UserInfo={NSLocalizedDescription=Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim), NSUnderlyingError=0x78131064c0 {Error Domain=IOGPUCommandQueueErrorDomain Code=5 "(null)"}}
+                            |
+Traceback (most recent call last):
+  File "/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/paired_metal.py", line 99, in <module>
+    result = bpy.ops.render.render(write_still=True)
+RuntimeError: Error: Command buffer not completed. status = 5. (PSO_GENERIC.integrator_queued_paths_array):
+Error Domain=MTLCommandBufferErrorDomain Code=1 "Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)" UserInfo={NSLocalizedDescription=Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim), NSUnderlyingError=0x78131064c0 {Error Domain=IOGPUCommandQueueErrorDomain Code=5 "(null)"}}
+
+Error: Command buffer not completed. status = 5. (PSO_GENERIC.integrator_queued_paths_array):
+Error Domain=MTLCommandBufferErrorDomain Code=1 "Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)" UserInfo={NSLocalizedDescription=Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim), NSUnderlyingError=0x78131064c0 {Error Domain=IOGPUCommandQueueErrorDomain Code=5 "(null)"}}
+
+
+PAIR port2_10007 0.0032162126153707504
+PAIR port60_10007 0.10058968514204025
+PAIR port2_11004 0.0032416721805930138
+PAIR port60_11004 0.10012083500623703
+PAIR port2_12001 0.003275946481153369
+PAIR port60_12001 0.10071339458227158
+PAIR port2_12998 0.003208785317838192
+PAIR port60_12998 0.10065038502216339
+PAIR port2_13995 0.0032331286929547787
+PAIR port60_13995 0.10038475692272186
+PAIR port2_14992 0.0032621114514768124
+PAIR port60_14992 0.10074403136968613
+PAIR port2_15989 0.0032529837917536497
+PAIR port60_15989 0.100272536277771
+PAIR port2_16986 0.0032663617748767138
+PAIR port60_16986 0.10059241205453873
+PAIR port2_17983 0.0032449867576360703
+PAIR port60_17983 0.10074298828840256
+PAIR port2_18980 0.0032740081660449505
+PAIR port60_18980 0.10098116844892502
+PAIR port2_19977 0.0032666176557540894
+PAIR port60_19977 0.10068795830011368
+PAIR port2_20974 0.003300311276689172
+PAIR port60_20974 0.1004442349076271
+PAIR port2_21971 0.0032947349827736616
+PAIR port60_21971 0.10056617110967636
+Error: Command buffer not completed. status = 5. (PSO_GENERIC.integrator_queued_paths_array):
+Error Domain=MTLCommandBufferErrorDomain Code=1 "Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)" UserInfo={NSLocalizedDescription=Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim), NSUnderlyingError=0x78131064c0 {Error Domain=IOGPUCommandQueueErrorDomain Code=5 "(null)"}}
+
+Error: Command buffer not completed. status = 5. (PSO_GENERIC.integrator_queued_paths_array):
+Error Domain=MTLCommandBufferErrorDomain Code=1 "Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)" UserInfo={NSLocalizedDescription=Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim), NSUnderlyingError=0x78131064c0 {Error Domain=IOGPUCommandQueueErrorDomain Code=5 "(null)"}}
+
+
+Error: script failed, file: '/Users/dereknee/Documents/flowith/neoblender-renderer/core/round62/paired_metal.py', exiting.
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

@@ -18,7 +18,7 @@ if not blend.exists():
         os.environ, NEOBLENDER_DAEMON="0", NEOBLENDER_BLENDER_SOCKET=str(Path("target/core.sock").resolve())
     )
     nb = "target/core-baseline/neoblender"
-    with quiet.wait_for_lease():
+    with quiet.gpu_turn():
         try:
             subprocess.run(
                 [nb, "eval", "target/lanterns.nb", "--blend", blend, "-W", "640", "-H", "360"],
