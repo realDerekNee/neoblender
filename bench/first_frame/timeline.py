@@ -29,7 +29,7 @@ def ledger(row, capture):
         dispatch_other=s["dispatch_wall"]-s["trace_gpu"]-s["pace_sleep"],
         denoise_gpu=s["nn_gpu"], readback=s["nn_read"],
         denoise_submit_wait=s["nn_wall"]-s["nn_gpu"]-s["nn_read"],
-        film=s["film"], look=s["look"],
+        film=s["film"], look=s["look"], residual_filter=s.get("residual_filter", 0.),
         png_encode=s["png_encode"], png_write=s["png_write"],
     )
     if "scene_buffers" in s and "bindings" in s:

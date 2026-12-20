@@ -642,6 +642,7 @@ fn run_job(mut job: Value) {
             }));
         }
         if i == 0 && chunks == 1 && !probe {
+            first_frame::residual(&mut im, &job);
             milestone(&job, "encode");
             let encode = Instant::now();
             let bytes = im.encode_png();

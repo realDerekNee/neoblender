@@ -15,7 +15,7 @@ from PIL import Image
 
 import cache
 
-MIP_SIZES = (48, 96, 128, 144, 160, 192)
+MIP_SIZES = (48, 96, 128, 144, 160, 192, 224, 256)
 BINARY = "target/release/examples/production"
 PROD = Path("bench/production")
 sys.path.insert(0, str(PROD.resolve()))
@@ -290,7 +290,7 @@ def pipeline(src, folder, job, start, open_job=None, open_renderer=None):
                             worker.stdin.write(f"{side}\n")
                             worker.stdin.flush()
                             if events:
-                                if job.get("stream_mesh"):
+                                if job.get("stream_mesh") and not job.get("defer_full"):
                                     # Full charts have distinct paths. Do not block
                                     # the first PNG on either their I/O or upload.
                                     baker.start_full()
@@ -337,6 +337,8 @@ def shader_options(parser):
     parser.add_argument("--pipeline-pack", type=Path, help="read-only Metal binaries produced by pack.py")
     parser.add_argument("--shared-upload", action="store_true", help="pack directly into new shared Metal buffers")
     parser.add_argument("--early-bvh", action="store_true", help="overlap the first opaque AS with shading setup")
+    parser.add_argument("--residual", action="store_true", help="edge-aware residual filter after the Metal UNet")
+    parser.add_argument("--defer-full", action="store_true", help="start full charts after the first PNG")
     parser.add_argument("--stream-mesh", action="store_true", help="build from positions while exporting corners")
     parser.add_argument("--bounded-bands", action="store_true", help="serial 12K path budget, no pre-encoding")
     parser.add_argument("--fine-bands", action="store_true", help="bound both preview and full dispatches to 16K paths")
@@ -443,10 +445,12 @@ def main():
                still_only=a.still_only, archive=bool(a.shader_cache), pipeline_pack=bool(a.pipeline_pack),
                short_pacing=a.short_pacing, shared_upload=a.shared_upload, early_bvh=a.early_bvh,
                fine_bands=a.fine_bands, bounded_bands=a.bounded_bands)
+    if (a.residual or a.defer_full) and not a.stream_mesh:
+        p.error("residual and deferred full charts require streamed geometry")
     if a.stream_mesh:
         if not (a.mode == "fast" and a.bulk_mesh and a.early_bvh and a.stream_charts and a.mip_size):
             p.error("streamed meshes require fresh bulk geometry, early BVH and progressive charts")
-        job.update(stream_mesh=True, overlap_geometry=True)
+        job.update(stream_mesh=True, overlap_geometry=True, residual=a.residual, defer_full=a.defer_full)
     if a.eager_shaders:
         if not a.stream_charts:
             p.error("--eager-shaders requires --stream-charts")

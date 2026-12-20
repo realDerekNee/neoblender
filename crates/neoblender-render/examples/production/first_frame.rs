@@ -232,7 +232,7 @@ fn register_page(
     index: usize,
     only: Option<usize>,
 ) -> std::collections::BTreeSet<String> {
-    assert!(matches!(size, 48 | 96 | 128 | 144 | 160 | 192 | 384));
+    assert!(matches!(size, 48 | 96 | 128 | 144 | 160 | 192 | 224 | 256 | 384));
     let w = side * size;
     let tga = fs::read(out.join(format!("{prefix}{index}.tga"))).unwrap();
     assert_eq!((tga[1], tga[2], tga[16], tga[17] & 0x10), (0, 2, 24, 0));
@@ -273,6 +273,61 @@ pub fn launch_ns(job: &Value) -> Option<u128> {
         .or_else(|| std::env::var("NB_BENCH_LAUNCH_NS").ok().map(|v| v.parse().unwrap()))
 }
 
+/// Optional residual denoising of a *display* still. A 5x5 bilateral
+/// filter attenuates low-contrast noise without crossing alpha edges.
+/// Never fed back to the integrator, the material atlas or live buffers.
+pub fn residual(image: &mut neoblender_render::ImageBuffer, job: &Value) {
+    if job["residual"] != true {
+        return;
+    }
+    assert!(job["mip_size"].is_number() && job["ref"] == false && job["direct"] == true);
+    let timer = Instant::now();
+    let (w, h) = (image.width as usize, image.height as usize);
+    if w < 3 || h < 3 {
+        return;
+    }
+    let mirror = |i: isize, n: usize| {
+        let idx = i.unsigned_abs();
+        if idx >= n { 2 * (n - 1) - idx } else { idx }
+    };
+    let spatial: [f32; 9] = std::array::from_fn(|i| (-(i as f32) / (2. * 1.24 * 1.24)).exp());
+    // Mean squared RGB distance. Beyond 5 sigma the omitted contribution
+    // would be smaller than 1/32 of a code value even at maximum contrast.
+    let range: [f32; 2701] = std::array::from_fn(|i| (-(i as f32) / (2. * 3. * 6. * 6.)).exp());
+    let input = image.rgba.clone();
+    image.rgba.par_chunks_mut(w * 4).enumerate().for_each(|(y, row)| {
+        for (x, out) in row.chunks_exact_mut(4).enumerate() {
+            if out[3] != 255 {
+                continue;
+            }
+            let mut total = [0f32; 3];
+            let mut sum = 0.;
+            for j in -2isize..=2 {
+                let base = mirror(y as isize + j, h) * w;
+                for i in -2isize..=2 {
+                    let k = (base + mirror(x as isize + i, w)) * 4;
+                    if input[k + 3] != out[3] {
+                        continue;
+                    }
+                    let d2 = |c: usize| (input[k + c] as i32 - out[c] as i32).pow(2);
+                    let dist = (d2(0) + d2(1) + d2(2)) as usize;
+                    if let Some(weight) = range.get(dist) {
+                        let weight = weight * spatial[(i*i+j*j) as usize];
+                        sum += weight;
+                        for c in 0..3 {
+                            total[c] += weight * input[k + c] as f32;
+                        }
+                    }
+                }
+            }
+            for c in 0..3 {
+                out[c] = (total[c] / sum).round() as u8;
+            }
+        }
+    });
+    eprintln!("NB_STAGE residual_filter {:.6}", timer.elapsed().as_secs_f64() * 1000.);
+}
+
 pub fn refine(
     still: &mut PreparedMetalStill<'_>,
     out: &Path,
@@ -299,7 +354,8 @@ pub fn refine(
         still.refresh_charts(&paths, filtered).unwrap();
         pages.push(begin.elapsed().as_secs_f64() * 1000.);
     }
-    let (image, st) = still.render(opts.samples, opts.seed, opts.denoise).unwrap();
+    let (mut image, st) = still.render(opts.samples, opts.seed, opts.denoise).unwrap();
+    residual(&mut image, job);
     image
         .save_png(&out.join(format!("{}-full.png", job["tag"].as_str().unwrap())))
         .unwrap();
@@ -470,6 +526,21 @@ pub fn redraw(still: &mut PreparedMetalStill<'_>, out: &Path, opts: &PathTraceOp
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn residual_filter_preserves_edges_and_alpha_and_reduces_an_isolated_deviation() {
+        let mut image = neoblender_render::ImageBuffer::new(7, 5, [32, 32, 32, 255]);
+        image.rgba[0..4].copy_from_slice(&[29, 30, 31, 204]);
+        image.rgba[4..7].fill(255);
+        image.rgba[64..67].fill(37);
+        let old = image.rgba.clone();
+        residual(&mut image, &json!({}));
+        assert_eq!(image.rgba, old);
+        residual(&mut image, &json!({"residual":true,"direct":true,"ref":false,"mip_size":160}));
+        assert_eq!(&image.rgba[..8], &old[..8]);
+        assert!((32..37).contains(&image.rgba[64]));
+        assert!(image.rgba.chunks_exact(4).skip(1).all(|p| p[3] == 255));
+    }
 
     #[test]
     fn position_stream_rounds_as_edges_and_compacts_across_chunk_boundaries() {
