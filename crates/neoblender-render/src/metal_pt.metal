@@ -739,14 +739,14 @@ inline float2 tab_glass_e(device const float *tab, float alpha, float mu, float 
     uint offset = TAB_RES * TAB_RES + TAB_RES + TAB_RES * TAB_RES * TAB_RES;
     return clamp(lookup_glass(tab, alpha, mu, eta, offset), 1.e-3f, 1.f);
 }
-inline float3 glass_energy_multiplier(device const float *tab, float alpha, float mu, float eta, float3 tint_t) {
+inline float3 glass_energy_multiplier(device const float *tab, float alpha, float mu, float eta, float3 tint_t, bool directional = false) {
     if (alpha <= 1e-4f) return float3(1.0f);
     float2 ee = tab_glass_e(tab, alpha, mu, eta);
     float missing = (1.0f - ee.x) / ee.x;
     float fss = fresnel_dielectric_fss(eta);
     float3 out;
     for (int k = 0; k < 3; k++) {
-        float c = tint_t[k] + (1.0f - tint_t[k]) * fss;
+        float c = directional ? tint_t[k] : tint_t[k] + (1.0f - tint_t[k]) * fss;
         float fms = c * ee.y / max(1.0f - c * (1.0f - ee.y), 1e-6f);
         out[k] = 1.0f + fms * missing;
     }
@@ -901,7 +901,7 @@ inline Closure build_closure(bool directional, uint caustics, device const MatG 
         float3 tw = w * trans;
         float3 tint_t = sqrt(cb);
         float eta = backfacing ? 1.0f / ior : ior;
-        float3 em = reciprocal || eta == 1.f ? float3(1.f) : glass_energy_multiplier(tab, alpha0, mu, eta, tint_t);
+        float3 em = reciprocal || eta == 1.f ? float3(1.f) : glass_energy_multiplier(tab, alpha0, mu, eta, tint_t, directional);
         float refl = mix(f0_from_ior(ior), 1.0f, tab_s_ior(tab, alpha0, mu, max(ior, 1.0f / ior)));
         float alb = refl + (1.0f - refl) * avg3(tint_t);
         Lobe l; l.kind = K_GLASS; l.n = sn; l.alpha = max(alpha0, blur); l.eta = eta; l.tint = tint_t;
@@ -941,7 +941,7 @@ inline Closure build_closure(bool directional, uint caustics, device const MatG 
 }
 
 // returns f*cos in xyz, pdf in w
-inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_trans) {
+inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_trans, bool directional = false) {
     if (l.kind != K_DIFFUSE && l.alpha == 0.f) return float4(0);
     float3 n = l.n;
     if (l.kind == K_DIFFUSE) {
@@ -986,7 +986,7 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
     // the single-scatter transmission has no support (pathtracer.rs).
     float3 h = hu / hl;
     float chi = dot(h, wi), cho = dot(h, wo);
-    if ((NB_REF || NB_RECIPROCAL) && is_trans && (chi * cho >= 0.f || chi * dot(h, n) <= 0.f)) return float4(0);
+    if (!directional && (NB_REF || NB_RECIPROCAL) && is_trans && (chi * cho >= 0.f || chi * dot(h, n) <= 0.f)) return float4(0);
     float fr = fresnel_dielectric(fabs(chi), eta).x;
     float3 refl = float3(fr);
     float3 tr = l.tint * (1.0f - fr);
@@ -1076,7 +1076,7 @@ inline float3 conductor_gain(device const float *tab, thread const Lobe &l, floa
 }
 
 inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, float3 wi, float3 wo, bool trans) {
-    float4 r = eval_lobe(l, wi, wo, trans);
+    float4 r = eval_lobe(l, wi, wo, trans, c.directional);
     if (l.kind == K_GLASS && !(c.caustics & (trans ? 2u : 1u))) return float4(0);
     if (c.directional) return r;
     float2 loss = residual_energy(c.tab, l, max(dot(l.n, wi), 0.f));

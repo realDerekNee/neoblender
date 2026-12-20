@@ -1811,6 +1811,8 @@ fn build_closure_for_ray(
         let eta = if backfacing { 1.0 / ior } else { ior };
         let em = if reciprocal || eta == 1.0 {
             [1.; 3]
+        } else if directional {
+            crate::microfacet::cycles_glass_multiplier(alpha0, mu, eta, tint_t)
         } else {
             glass_energy_multiplier(alpha0, mu, eta, tint_t)
         };
@@ -1913,7 +1915,11 @@ fn build_closure_for_ray(
 
 /// f * cos(theta_o) and pdf of one lobe. `wi` = towards viewer, `wo` = towards light.
 #[inline]
-fn eval_lobe(l: &Lobe, wi: [f32; 3], wo: [f32; 3], geo_trans: bool) -> ([f32; 3], f32) {
+#[cfg(test)]
+fn eval_lobe(l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bool) -> ([f32; 3], f32) {
+    eval_lobe_for_ray(false, l, wi, wo, trans)
+}
+fn eval_lobe_for_ray(directional: bool, l: &Lobe, wi: [f32; 3], wo: [f32; 3], geo_trans: bool) -> ([f32; 3], f32) {
     let n = l.n;
     if l.kind != LobeKind::Diffuse && l.alpha == 0. {
         return ([0.; 3], 0.);
@@ -2002,7 +2008,7 @@ fn eval_lobe(l: &Lobe, wi: [f32; 3], wo: [f32; 3], geo_trans: bool) -> ([f32; 3]
             let h = scale(hu, 1.0 / hl);
             let chi = dot(h, wi);
             let cho = dot(h, wo);
-            if (physics_reference() || reciprocal_bsdf()) && is_trans && (chi * cho >= 0. || chi * dot(h, n) <= 0.) {
+            if !directional && (physics_reference() || reciprocal_bsdf()) && is_trans && (chi * cho >= 0. || chi * dot(h, n) <= 0.) {
                 return ([0.; 3], 0.);
             }
             let (fr, _) = fresnel_dielectric(chi.abs(), eta);
@@ -2138,7 +2144,7 @@ fn compensated_lobe(c: &Closure, l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bo
     if l.kind == LobeKind::Glass && c.caustics & (if trans { 2 } else { 1 }) == 0 {
         return ([0.; 3], 0.);
     }
-    let (mut f, mut pdf) = eval_lobe(l, wi, wo, trans);
+    let (mut f, mut pdf) = eval_lobe_for_ray(c.directional, l, wi, wo, trans);
     if c.directional { return (f, pdf); }
     if !reciprocal_bsdf() { return (f, pdf); }
     let (di, da) = residual_energy(l, dot(l.n, wi).max(0.));
@@ -3770,7 +3776,7 @@ fn trace_path<const SPLIT: bool>(
                 n_transp += 1;
             }
             skip = h.tri;
-            if bounce >= ctx.max_bounce || n_transp > ctx.transport.transparent {
+            if n_transp > ctx.transport.transparent {
                 break;
             }
             continue;
