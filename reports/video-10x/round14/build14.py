@@ -103,6 +103,25 @@ if __name__ == "__main__":
         import pre14
 
         pre14.add(core, p, edit, replace)
+    if "--spatial" in sys.argv:
+        path = core / "metal_temporal.rs"
+        text = edit(path.read_text(), "    visibility: Pso,", "    spatial: Pso,\n    visibility: Pso,")
+        text = edit(
+            text,
+            '            visibility: pipeline("primary_depth")?,',
+            '            spatial: pipeline("spatial_irrad")?,\n            visibility: pipeline("primary_depth")?,',
+        )
+        path.write_text(text + "\n" + (p / "wavelet.rs").read_text())
+        path = core / "metal_temporal.metal"
+        path.write_text(path.read_text() + "\n" + (p / "wavelet.metal").read_text())
+        path = core / "video_temporal.rs"
+        path.write_text(
+            edit(
+                path.read_text(),
+                "    key.upload(&hdr);",
+                "    key.upload(&hdr);\n    resolve.spatial(gpu,&key)?;",
+            )
+        )
     sp.run(
         [
             "cargo",
@@ -143,6 +162,7 @@ if __name__ == "__main__":
             + [upstream.src / "crates/neoblender-cli/examples/film.rs"]
         },
         linear="--linear" in sys.argv,
+        spatial="--spatial" in sys.argv,
         integration={
             x.name: sha(x)
             for x in (
@@ -151,6 +171,8 @@ if __name__ == "__main__":
                 p / "resolve.metal",
                 p / "prefix.metal",
                 p / "pre14.py",
+                p / "wavelet.metal",
+                p / "wavelet.rs",
                 p / "candidate14.py",
                 p / "run14.py",
                 upstream.p / "build_denoise.py",
