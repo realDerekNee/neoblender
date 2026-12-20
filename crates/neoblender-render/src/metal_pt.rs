@@ -702,6 +702,24 @@ struct LightG {
     le: [f32; 4],
 }
 
+// The extra half of the diffuse proposal only pays off when its target
+// can actually be hit. When clamping is enabled, doubling the throughput
+// of the remaining cosine samples can also change the clipped integral.
+fn allow_mirror_connection(clamp: [f32; 2], lights: &[LightG]) -> bool {
+    clamp == [0.; 2] && lights.iter().any(|l| l.kind == 0 && l.has_spot & 4 == 0)
+}
+
+#[test]
+fn still_mirror_proposal_requires_reachable_unclipped_emission() {
+    let area = LightG::default();
+    let invisible = LightG { has_spot: 4, ..area };
+    let point = LightG { kind: 1, ..area };
+    assert!(!allow_mirror_connection([0.; 2], &[invisible, point]));
+    assert!(!allow_mirror_connection([5., 0.], &[area]));
+    assert!(!allow_mirror_connection([0., 10.], &[area]));
+    assert!(allow_mirror_connection([0.; 2], &[point, invisible, area]));
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct MeshL {
@@ -3200,13 +3218,16 @@ fn render_attempt(
     }
     lap("upload", tp);
     let tp = std::time::Instant::now();
+    let limits = still.as_ref().and_then(|s| s.limits);
     let glass_guide = if (crate::pathtracer::physics_reference() || crate::pathtracer::reciprocal_bsdf())
-            && ls.mirror_plane[..3].iter().any(|&x| x != 0.) {
-            // A negative signed height distinguishes a plane from a glass cone.
-            if ls.mirror_plane[3] > 0. { ls.mirror_plane.map(|x| -x) } else { ls.mirror_plane }
-        } else if crate::pathtracer::physics_reference() {
-            [0.; 4]
-        } else if core && has_transmission && neoblender_ir::envvar::var("CORE_GI").as_deref() == Ok("glass") {
+        && ls.mirror_plane[..3].iter().any(|&x| x != 0.)
+        && allow_mirror_connection(limits.map_or([0.; 2], |v| v.clamp), &lights[..source_count])
+    {
+        // A negative signed height distinguishes a plane from a glass cone.
+        if ls.mirror_plane[3] > 0. { ls.mirror_plane.map(|x| -x) } else { ls.mirror_plane }
+    } else if crate::pathtracer::physics_reference() {
+        [0.; 4]
+    } else if core && has_transmission && neoblender_ir::envvar::var("CORE_GI").as_deref() == Ok("glass") {
         glass_proposal(tris, &mats)
     } else {
         [0.; 4]
@@ -3281,7 +3302,6 @@ fn render_attempt(
     if let Some(c) = curves {
         params.curves = [c.stride() as u32, c.material, tris.len() as u32, c.points.len() as u32];
     }
-    let limits = still.as_ref().and_then(|s| s.limits);
     // With no LightMix layers this word is free in prepared stills.
     if let Some(index) = sun {
         params.pad_g[1] = index as u32 + 1;

@@ -1587,7 +1587,9 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
             float3 origin = p + 2.f * (guide.w - dot(m, p)) * m;
             for (uint i = 0; i < ctx.P->n_lights; ++i) {
                 LightG light = ctx.lights[i];
-                if (light.kind != 0u) continue;
+                // Match the forward lamp hit mask. NEE-only rectangles
+                // cannot be reached by a diffuse -> mirror continuation.
+                if (light.kind != 0u || (light.has_spot & 4u)) continue;
                 float3 v = light.a.xyz - origin, normal = light.d.xyz;
                 float3 a = light.b.xyz, b = light.c.xyz;
                 float lu = light.a.w, lv = light.b.w, height = dot(v, normal);
