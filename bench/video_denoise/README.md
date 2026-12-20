@@ -434,3 +434,43 @@ To run a full check with the definitions from Reproduction:
 
 A negative margin still fails. The 45 audit checks and the 181-frame
 movie measure different things. Keep the reports separate.
+
+### Measuring a strip reflection before accepting directional cleanup
+
+Keep the original camera and film coordinates. For film22, use the center
+columns already recorded in `glints.py` for F142 through F146. Collect
+20 by 72 native windows from the unfiltered linear output at each center
+(left = x - 10, top = y - 36). Independently scramble the two 65536 spp
+runs (seeds 8060429 and 588341). For the off control, zero only the
+emission of the sweep light and trace 4096 spp with seed 5171. Check a
+window against a full-frame render with identical samples before using
+the rest of the windows. Average in linear space before display conversion.
+
+The analysis consumes `native-strips.npz` containing float RGB arrays
+`a`, `b`, `off`, each indexed [frame, lens, row, column, channel].
+The archived data and CSVs live together in round6/lens. To regenerate
+the measurements from those arrays, run
+
+```sh
+python3 bench/video_denoise/lens_truth.py "$OUT/lens"
+python3 bench/video_denoise/test_lens_truth.py
+```
+
+The diagnostic compares the center three pixels against the switch-off
+control **and** the two flanks three pixels away. Broad light alone cannot
+establish a narrow line. Check the row-by-row contrast and the motion of
+the local centroid. Near rings or crossing highlights, inspect the pixels
+directly. No measurement is fed back to the renderer.
+
+To assign failures in a scored phone movie to regions, run
+
+```sh
+python3 bench/video_denoise/region_loss.py "$PREVIOUS" "$DATA" "$OUT"
+```
+
+This requires NumPy, SciPy, Pillow and FFmpeg. The first folder supplies
+phone-rgb.mp4 and phone-parity.csv. The second supplies the matching
+anchors and gt-256-phone. Each independent partition allocates all signed
+squared errors, including local improvements. The sum must reproduce the
+original gate. Screen boxes are fixed in film space, so their names do
+not imply exact object segmentation.
