@@ -67,7 +67,13 @@ def measure(dest, record):
 
 def qualify(a, spec, sc, left, right, stats, profile="physics"):
     ids = tuple(s["seed"] for s in stats)
-    assert ids in (seed_set(75), seed_set(79), (1877, 7937, 16381), (1571, 5657, 13859))
+    assert ids in (
+        seed_set(75),
+        seed_set(79),
+        (1877, 7937, 16381),
+        (1571, 5657, 13859),
+        (7127, 11939, 29017),
+    )
     third = stats[-1]
     if ids == pm.seeds:
         assert tuple(a.SEEDS) == ids[:2]

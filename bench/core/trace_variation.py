@@ -68,7 +68,7 @@ def diagnostic(root, n):
                 )
                 < 1e-6
             )
-        if n == 103:
+        if n in (103, 104):
             control = [v for v in raw if v["mode"] == "refSplit"]
             for i, r in enumerate(rows):
                 s = r["seed"]
@@ -86,7 +86,7 @@ def diagnostic(root, n):
                 # Independent runs may differ at the OIDN output. The
                 # strict same-input test is in trace_agx_check.py.
                 against_join = ""
-                if mode == "refView":
+                if n == 103 and mode == "refView":
                     joined = d / "phone_dark" / f"refJoin_{s}" / file
                     against_join = np.count_nonzero(
                         np.asarray(Image.open(png)) != np.asarray(Image.open(joined))
