@@ -5,6 +5,7 @@ No camera-space shading, irradiance, shadow or beauty pass enters this conversio
 import math
 import os
 import node_graph
+from packed_world import packed_world_hdr
 import time
 
 import bpy
@@ -951,6 +952,11 @@ def world_radiance(w, bg):
         and (not bg.inputs[0].is_linked or source(bg.inputs[0]).type in ("RGB", "BLACKBODY"))
     ):
         return dict(bg_color=color(bg.inputs[0]), strength=bg.inputs[1].default_value)
+    # Avoid a second lossy RGBE encoding of an unmodified environment.
+    data = packed_world_hdr(bg)
+    if data is not None:
+        (out / "world.hdr").write_bytes(data)
+        return dict(hdri_path=str(out / "world.hdr"), strength=1.0, bg_color=[0.0] * 3)
     # A small analytic sun can occupy only a handful of texels. Integrate
     # its edge in direction space before building the sampling distribution.
     sun = any(node.type == "TEX_SKY" and getattr(node, "sun_disc", False) for node in descendants(bg))

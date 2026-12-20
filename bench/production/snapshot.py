@@ -69,6 +69,7 @@ class Snapshot:
         for f in (
             "capture.py",
             "materials.py",
+            "packed_world.py",
             "node_graph.py",
             "displacement.py",
             "config.py",

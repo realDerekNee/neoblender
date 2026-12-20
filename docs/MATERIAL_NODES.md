@@ -39,6 +39,16 @@ still come from the evaluated render mesh. Re-export affected scenes.
 This rule does not reconstruct arbitrary deformation, shape keys, a
 custom texture space or a Geometry Nodes stack.
 
+Unedited packed Radiance environments up to 1024×512 can now go
+straight to world.hdr. The shortcut requires a 2:1 equirectangular
+image in Linear Rec.709, linear filtering, unit strength and the
+default direction or an identity Generated mapping. This avoids
+resampling and a second RGBE encoding. The camera background is still
+evaluated separately when a Light Path camera switch is present.
+Other projections, transforms, filters, color spaces and modified
+images use the existing world bake. Re-export to update the HDR.
+The new packed_world.py helper is part of the snapshot cache key.
+
 Geometric queries retain the low four flags. For Ambient Occlusion the
 high bits now store samples minus one (1–128 samples). Old snapshots use
 one probe. Visibility is averaged before the graph evaluates a ramp or
