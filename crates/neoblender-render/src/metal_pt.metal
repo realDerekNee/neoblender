@@ -4265,6 +4265,27 @@ kernel void wf_init(device uint *ctrl [[buffer(0)]], uint tid [[thread_position_
     }
 }
 
+// Transpose the full packets of a compact work list. Keep each packet
+// coherent and leave any partial packet exactly in place. Column c in
+// this ragged matrix has floor(n/16) + (c < n%16) packets. The sum of
+// all previous column lengths is c*(n/16)+min(c,n%16), so the intervals
+// are disjoint and cover the list once. No film or random index changes.
+inline uint wf_active_lane(constant Params &P, uint lane, uint live) {
+#if NB_GLASS_WALK
+    uint shift = P.transport.pad0;
+    if (shift == 6u || shift == 8u) {
+        uint packet = lane >> shift;
+        uint n = live >> shift;
+        if (packet < n) {
+            uint col = packet & 15u;
+            uint perm = col * (n >> 4) + min(col, n & 15u) + (packet >> 4);
+            return (perm << shift) + (lane & ((1u << shift) - 1u));
+        }
+    }
+#endif
+    return lane;
+}
+
 kernel void wf_raygen(constant Params &P [[buffer(0)]],
                       constant uint *sobol_t [[buffer(1)]],
                       device const float *ftab [[buffer(2)]],
@@ -4289,7 +4310,7 @@ kernel void wf_raygen(constant Params &P [[buffer(0)]],
     bool valid = gid.x < P.width && lane_idx < npx && gid.z < P.sample_count;
     uint pid = 0u;
     if (valid) {
-        uint pixel_idx = live ? active[lane_idx] : lane_idx;
+        uint pixel_idx = live ? active[wf_active_lane(P,lane_idx,live)] : lane_idx;
         pid = gid.z * npx + lane_idx;
         if ((P.guide_mode & 0x100u) && P.sample_start + gid.z < uint(acc_a[pixel_idx].w)) {
             valid=false;outs[pid].L=float4(0);
@@ -5410,7 +5431,7 @@ kernel void wf_resolve(constant Params &P [[buffer(0)]],
     uint lane_idx = gid.y * P.width + gid.x;
     uint npx = live ? live : P.width * P.height;
     if (lane_idx >= npx) return;
-    uint idx = live ? indices[lane_idx] : lane_idx;
+    uint idx = live ? indices[wf_active_lane(P,lane_idx,live)] : lane_idx;
     // Region renders trace several of the full frame's passes at once; their samples are still added in the full
     // frame's groups (sample_group), so every pixel's sums are bit-identical to the full render's.
     uint group = P.sample_group != 0u ? P.sample_group : P.sample_count;

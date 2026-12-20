@@ -3894,6 +3894,22 @@ fn render_attempt(
         if bound.is_some() && dbg {
             eprintln!("nb: shared opaque bindings");
         }
+        // Preserve the sampler, path cap, queue length, physical pixel and
+        // summation order. Only change the order compact paths reach the
+        // hardware. A separate dense launch is still coherent in image space.
+        let packets = if walk {
+            match neoblender_ir::envvar::var("CORE_GLASS_PACKETS").as_deref() {
+                Ok("row") => 1,
+                Ok("64") => 6,
+                Ok("256") => 8,
+                _ => 0,
+            }
+        } else {
+            0
+        };
+        if packets != 0 && dbg {
+            eprintln!("nb: coherent compact packets shift={packets}");
+        }
         let mut encode_ms = 0.;
         let mut commit_ms = 0.;
         let mut wait_ms = 0.;
@@ -3974,6 +3990,8 @@ fn render_attempt(
             let lanes = if packed { live } else { npx };
             let total_rows = lanes.div_ceil(w as usize);
             params.pad_g[0] = if packed { live as u32 } else { 0 };
+            let coherent = packed && packets != 0;
+            params.transport.padding[0] = if coherent { packets } else { 0 };
             // Freeze the depth across a pass, even if the previous
             // strip made the serial scheduler change its row budget.
             if next_row == 0 {
@@ -4112,7 +4130,8 @@ fn render_attempt(
                 height: 8,
                 depth: 1,
             };
-            if rows % 8 != 0 && next_row < total_rows {
+            let strip = MTLSize { width: 64, height: 1, depth: 1 };
+            if coherent || (rows % 8 != 0 && next_row < total_rows) {
                 // A wide row can force a sub-group-height tile. Never
                 // generate padded rays belonging to the following tile.
                 enc.dispatchThreads_threadsPerThreadgroup(
@@ -4121,7 +4140,7 @@ fn render_attempt(
                         height: rows,
                         depth,
                     },
-                    tg8,
+                    if coherent { strip } else { tg8 },
                 );
             } else {
                 enc.dispatchThreadgroups_threadsPerThreadgroup(
@@ -4355,11 +4374,7 @@ fn render_attempt(
                     height: rows,
                     depth: 1,
                 },
-                MTLSize {
-                    width: 8,
-                    height: 8,
-                    depth: 1,
-                },
+                if coherent { strip } else { tg8 },
             );
             enc.endEncoding();
             let append_check = join && next_row == total_rows && adaptive.is_some() && check_now(pass_end);

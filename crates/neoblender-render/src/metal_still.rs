@@ -187,6 +187,32 @@ pub(super) fn walk_batch(normal: u32, width: usize, budget: usize) -> u32 {
 }
 
 #[test]
+fn tile_budget_walk_packets_cover_partial_tails_without_aliasing() {
+    // Mirror wf_active_lane at the boundaries of the ragged transpose.
+    for shift in [6, 8] {
+        for count in [0_usize, 1, 14, 15, 16, 17, 31, 127, 185, 1466, 3807] {
+            for tail in [0, 1, (1 << shift) - 1] {
+                let live = (count << shift) + tail;
+                let mut seen = vec![false; live];
+                for i in 0..live {
+                    let g = i >> shift;
+                    let c = g & 15;
+                    let mapped = if g < count {
+                        let dest = c * (count >> 4) + c.min(count & 15) + (g >> 4);
+                        (dest << shift) + (i & ((1 << shift) - 1))
+                    } else {
+                        i
+                    };
+                    assert_eq!(mapped & 63, i & 63);
+                    assert!(!std::mem::replace(&mut seen[mapped], true));
+                }
+                assert!(seen.iter().all(|x| *x));
+            }
+        }
+    }
+}
+
+#[test]
 fn tile_budget_walk_preserves_all_samples_and_commands() {
     assert_eq!(walk_batch(8, 1280, GLASS_REFILL), 4);
     for width in [16, 511, 1280, 1920, 3840] {
