@@ -9,6 +9,7 @@
 //! material has alpha transparency (non-opaque, so shadow rays can see them as candidates and multiply
 //! their pass-through fraction, like `Bvh4::transmittance`).
 
+mod initial;
 mod preview;
 
 use std::ffi::c_void;
@@ -3181,42 +3182,72 @@ fn render_attempt(
         let packing = Stage::start("pack");
         let mut isolated = false;
         let (flags, partners) = contact_buffers(tris, &mats, false, &mut isolated).expect("initial contact buffers");
-        let tri_g: Vec<TriG> = tris
-            .iter()
-            .zip(&flags)
-            .map(|(t, flag)| TriG {
-                gn: v4(t.geo_n, flag.0),
-                n0: h4(t.n0),
-                n1: h4(t.n1),
-                n2: h4(t.n2),
-                mat: t.mat_idx,
-                obj: t.obj_idx,
-            })
-            .collect();
-        let tri_v: Vec<TriV> = tris
-            .iter()
-            .zip(&flags)
-            .map(|(t, flag)| TriV {
-                v0: v4(t.v0, flag.1[0]),
-                e1: v4(t.e1, flag.1[1]),
-                e2: v4(t.e2, flag.1[2]),
-            })
-            .collect();
-        let mut large_geometry = false;
-        let mut verts: [Vec<f32>; 2] = [Vec::new(), Vec::new()];
-        let mut ids: [Vec<u32>; 2] = [Vec::new(), Vec::new()];
-        for (i, t) in tris.iter().enumerate() {
-            let k = usize::from(classes[t.mat_idx as usize] & 1);
-            let v1 = [t.v0[0] + t.e1[0], t.v0[1] + t.e1[1], t.v0[2] + t.e1[2]];
-            let v2 = [t.v0[0] + t.e2[0], t.v0[1] + t.e2[1], t.v0[2] + t.e2[2]];
-            large_geometry =
-                large_geometry || needs_source_query(t.v0) || needs_source_query(v1) || needs_source_query(v2);
-            verts[k].extend_from_slice(&t.v0);
-            verts[k].extend_from_slice(&v1);
-            verts[k].extend_from_slice(&v2);
-            ids[k].push(i as u32);
-        }
-        let prim_to_tri: Vec<u32> = ids[0].iter().chain(ids[1].iter()).copied().collect();
+        let direct = if core
+            && still.is_some()
+            && curves.is_none()
+            && !tris.is_empty()
+            && std::env::var_os("NB_FIRST_FRAME_SHARED_UPLOAD").is_some()
+            && tris.iter().all(|t| classes[t.mat_idx as usize] & 1 == 0)
+        {
+            initial::upload(dev, tris, &flags, spare)
+        } else {
+            None
+        };
+        let (large_geometry, counts, verts, tri_g, tri_v, prim_to_tri) = if let Some(ref buffers) = direct {
+            (
+                buffers.large,
+                [tris.len(), 0],
+                [Vec::new(), Vec::new()],
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            )
+        } else {
+            let tri_g: Vec<TriG> = tris
+                .iter()
+                .zip(&flags)
+                .map(|(t, flag)| TriG {
+                    gn: v4(t.geo_n, flag.0),
+                    n0: h4(t.n0),
+                    n1: h4(t.n1),
+                    n2: h4(t.n2),
+                    mat: t.mat_idx,
+                    obj: t.obj_idx,
+                })
+                .collect();
+            let tri_v: Vec<TriV> = tris
+                .iter()
+                .zip(&flags)
+                .map(|(t, flag)| TriV {
+                    v0: v4(t.v0, flag.1[0]),
+                    e1: v4(t.e1, flag.1[1]),
+                    e2: v4(t.e2, flag.1[2]),
+                })
+                .collect();
+            let mut large_geometry = false;
+            let mut verts: [Vec<f32>; 2] = [Vec::new(), Vec::new()];
+            let mut ids: [Vec<u32>; 2] = [Vec::new(), Vec::new()];
+            for (i, t) in tris.iter().enumerate() {
+                let k = usize::from(classes[t.mat_idx as usize] & 1);
+                let v1 = [t.v0[0] + t.e1[0], t.v0[1] + t.e1[1], t.v0[2] + t.e1[2]];
+                let v2 = [t.v0[0] + t.e2[0], t.v0[1] + t.e2[1], t.v0[2] + t.e2[2]];
+                large_geometry =
+                    large_geometry || needs_source_query(t.v0) || needs_source_query(v1) || needs_source_query(v2);
+                verts[k].extend_from_slice(&t.v0);
+                verts[k].extend_from_slice(&v1);
+                verts[k].extend_from_slice(&v2);
+                ids[k].push(i as u32);
+            }
+            let prim_to_tri: Vec<u32> = ids[0].iter().chain(ids[1].iter()).copied().collect();
+            (
+                large_geometry,
+                [ids[0].len(), ids[1].len()],
+                verts,
+                tri_g,
+                tri_v,
+                prim_to_tri,
+            )
+        };
         drop(packing);
         // Non-indexed, xyz, one geometry per opacity class. A source AS can
         // be refitted iff both descriptors keep the same primitive counts.
@@ -3225,8 +3256,8 @@ fn render_attempt(
             curves.is_none()
                 && core
                 && old.refits.is_some_and(|count| count < 8)
-                && old.n_opaque as usize == ids[0].len()
-                && old.n_transp == ids[1].len()
+                && old.n_opaque as usize == counts[0]
+                && old.n_transp == counts[1]
         });
         let refits = (core && curves.is_none()).then(|| source.and_then(|old| old.refits).map_or(0, |n| n + 1));
         if dbg && core {
@@ -3239,14 +3270,18 @@ fn render_attempt(
             let ae = cb.accelerationStructureCommandEncoder().ok_or("AS encoder")?;
             let mut scratch_bufs = Vec::new();
             for k in 0..2 {
-                if ids[k].is_empty() {
+                if counts[k] == 0 {
                     continue;
                 }
-                let vb = editable_buffer(dev, &verts[k], spare * 9).ok_or("buffer")?;
+                let vb = if let Some(ref buffers) = direct {
+                    buffers.vertices.clone()
+                } else {
+                    editable_buffer(dev, &verts[k], spare * 9).ok_or("buffer")?
+                };
                 let geo = MTLAccelerationStructureTriangleGeometryDescriptor::descriptor();
                 geo.setVertexBuffer(Some(&vb));
                 geo.setVertexStride(12);
-                geo.setTriangleCount(ids[k].len());
+                geo.setTriangleCount(counts[k]);
                 // Transparent triangles stay non-opaque so shadow queries see each one as a candidate.
                 geo.setOpaque(k == 0);
                 geo.setAllowDuplicateIntersectionFunctionInvocation(false);
@@ -3292,7 +3327,7 @@ fn render_attempt(
                 vbufs.push(vb);
             }
             if let Some(curve) = curves {
-                if ids[0].is_empty() || !ids[1].is_empty() {
+                if counts[0] == 0 || counts[1] != 0 {
                     return Err("invalid fiber AS layout".into());
                 }
                 let stride = curve.stride();
@@ -3354,7 +3389,7 @@ fn render_attempt(
             }
             as_build_cb = Some(cb);
         }
-        let has_transparent = !ids[1].is_empty();
+        let has_transparent = counts[1] != 0;
         let has_transmission = mats.iter().any(|m| m.p1[2] > 1e-5);
         sc_guard = Some(SceneGpuCache {
             isolated,
@@ -3364,8 +3399,14 @@ fn render_attempt(
             refits,
             accels,
             vbufs,
-            b_tris: editable_buffer(dev, &tri_g, spare).ok_or("buffer")?,
-            b_triv: if let Some(curve) = curves {
+            b_tris: if let Some(ref buffers) = direct {
+                buffers.geometry.clone()
+            } else {
+                editable_buffer(dev, &tri_g, spare).ok_or("buffer")?
+            },
+            b_triv: if let Some(ref buffers) = direct {
+                buffers.edges.clone()
+            } else if let Some(curve) = curves {
                 // The typed triangle array is followed by float4 controls
                 // and float2 root coordinates in the same shared binding.
                 let bytes = [
@@ -3379,11 +3420,15 @@ fn render_attempt(
                 editable_buffer(dev, &tri_v, spare).ok_or("buffer")?
             },
             shading: upload_shading()?,
-            b_p2t: buf_with(dev, &prim_to_tri).ok_or("buffer")?,
+            b_p2t: if let Some(buffers) = direct {
+                buffers.indices
+            } else {
+                buf_with(dev, &prim_to_tri).ok_or("buffer")?
+            },
             b_partners: buf_with(dev, &partners).ok_or("buffer")?,
             has_transparent,
-            n_opaque: ids[0].len() as u32,
-            n_transp: ids[1].len(),
+            n_opaque: counts[0] as u32,
+            n_transp: counts[1],
             has_transmission,
         });
     }
