@@ -36,3 +36,5 @@
 - 另测 18 张实际计时的 Cycles Metal 图，表内倍数全部取自 Metal。优化档额外回放 52 张物理图，50 张逐位相同，其余两张最大绝对差 2.38 × 10⁻⁷。计时的 18 张优化图与官方 Neo 图逐位相同。用实测康奈尔盒重新验收各色通道和分区，45 项共同检查与 6 项小灯全部通过。[回放](optimized-replay.csv) · [51 项](optimized-checks.csv) · [反射深度](corridor.csv)
 - 空间误差上限 6%，均值偏差一般不超过 2%，镜面反射与玻璃接收面放宽到 5%。同时要求钳制损失差不超过 1 个百分点，官方与实测两组都过线。玻璃两项保留测量值，不计同画质速度。
 - [全部原始记录](evidence.zip)含 457 张浮点图。已从中独立重算，18 张 CSV 和 2 张并排图逐字节一致。仓库根目录执行 `python3 bench/core/physical_depth.py reports/renderer-core verify 60` 可离线复核。需要本地有 `44e679e` 对象和同版 Python、NumPy、SciPy、Pillow 及 macOS 中文字体，不调用 GPU。
+
+在仓库根目录运行 `python3 bench/core/test_r2_reports.py`，仅用 Python 标准库即可核对本轮与第 61 轮的时间表。它从证据包重新读取线性像素、逐次调用记录和日志，独立验证 6% 空间门槛、能量偏差、未合格项空白以及产品图取中位数的方式。完整物理检查仍由原始审查脚本执行。

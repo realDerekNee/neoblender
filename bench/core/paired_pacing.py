@@ -65,6 +65,32 @@ def save(file, data):
         w.writerows(data)
 
 
+def verify_execution(log, mode):
+    """Validate the actual path taken in every frame against the requested mode."""
+    fixed = mode.startswith("fixed_")
+    core = mode not in ("old", "fixed_old")
+    # Adaptive::new maps the user-facing threshold to 5x for the device.
+    expected = "0.000" if fixed else "0.250"
+    assert re.findall(r"nb: Metal core=(true|false)", log) == [str(core).lower()] * 4
+    assert (
+        re.findall(r"steps (\d+), batch (\d+), adapt ([\d.]+),", log)
+        == [("14", "1", expected)] * 4
+    )
+    if mode == "packed":
+        assert log.count("oidn region Band") == 4
+        assert log.count("oidn[metal]: queued 3 filters") == 4
+        packed = re.findall(
+            r"network (\d+)x432 prefilter albedo=(\w+) normal=(\w+)", log
+        )
+        assert len(packed) == 4 and all(
+            0 < int(w) < pm.w and i == j == "true" for w, i, j in packed
+        )
+    elif mode != "pilot":
+        assert "oidn region Band" not in log
+    assert "region denoise failed" not in log and "Metal retry" not in log
+    assert log.count("backoff=true") == 4
+
+
 def score(root, d):
     assert (
         load(d / "settings.json") == plan(root)
@@ -110,8 +136,7 @@ def score(root, d):
                 widths = re.findall(
                     r"network (\d+)x432 prefilter albedo=(\w+) normal=(\w+)", log
                 )
-                if name == "packed":
-                    assert all(i == j == "true" for _, i, j in widths)
+                verify_execution(log, name)
                 assert (
                     len(rec["ms"]) == 3
                     and min(rec["ms"]) > 0
