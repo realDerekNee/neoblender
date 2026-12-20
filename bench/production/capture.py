@@ -302,16 +302,26 @@ def indexed_geometry(f, o, matrix, mesh, batch, attributes, rand):
     if record is None:
         return
     xyz, corners, _, _, parts = record
+    timed = getattr(batch, "native", None)
+    if timed:
+        t = time.perf_counter()
     matrix = np.array(matrix, np.float32)
-    rot = matrix[:3, :3]
-    det = np.linalg.det(rot)
+    if timed:
+        det, inv = batch.transform(matrix)
+        profile["transform_ms"] += 1000*(time.perf_counter()-t)
+    else:
+        rot = matrix[:3, :3]
+        det = np.linalg.det(rot)
     if abs(det) < 1.e-18:
         notes.append([o.name, "singular transform"])
         return
-    inv = np.linalg.inv(rot)
+    if not timed:
+        inv = np.linalg.inv(rot)
     pane = (not o.visible_shadow and not o.visible_diffuse and not o.visible_transmission
             and o.visible_camera and o.visible_glossy)
     for slot, loops in parts:
+        if timed:
+            t = time.perf_counter()
         mat = o.material_slots[slot].material if slot < len(o.material_slots) else None
         plane = gradient_coords(mat, xyz) if len(mesh.loop_triangles) <= 16 else None
         tex = None
@@ -322,7 +332,12 @@ def indexed_geometry(f, o, matrix, mesh, batch, attributes, rand):
         ordered = loops[:, ::-1] if det < 0 else loops
         variant = corner_color(attributes, mat, mesh, corners, ordered, rand, batch.gray)
         emit(f, mat, None, matrix, pane, variant, deferred=len(loops), cast_shadow=o.visible_shadow)
+        if timed:
+            profile["draw_material_ms"] += 1000*(time.perf_counter()-t)
+            t = time.perf_counter()
         batch.submit(record, loops, matrix, inv, det < 0, tex)
+        if timed:
+            profile["submit_ms"] += 1000*(time.perf_counter()-t)
 
 
 def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
@@ -562,6 +577,8 @@ class Capture(bpy.types.RenderEngine):
 
                 if job.get("stream_mesh") and not split_plan:
                     shared["batch"].single_pass(out)
+                    if job.get("native_stream"):
+                        shared["batch"].native_lanes()
                 elif job.get("stream_mesh"):
                     shared["batch"].front(out, dg, split_plan, rows, int(os.environ["NB_BENCH_LAUNCH_NS"]))
 

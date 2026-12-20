@@ -27,20 +27,69 @@ class TestStream(unittest.TestCase):
                 m[1, 3] = i
                 items.append((record, record[-1][0][1], m, np.linalg.inv(m[:3, :3]), bool(i%2),
                               rng.random((n, 2), np.float32) if i%3 else None))
-            for cls, name in [(Stream, "stream"), (Batch, "ordinary")]:
+            for cls, name in [(Stream, "stream"), (Stream, "native"), (Batch, "ordinary")]:
                 with (folder/name).open("w+b") as f, cls(f, {"write_ms": 0.}, False) as batch:
                     if cls is Stream:
                         batch.MAX_PENDING_TRIANGLES = 110
                         batch.single_pass(folder)
+                        if name == "native":
+                            batch.native_lanes()
                     for item in items:
                         batch.submit(*item)
-                    if cls is Stream:
+                    if name == "stream":
                         self.assertTrue(batch.ahead)
                         self.assertTrue(batch.pending)
             raw = (folder/"ordinary").read_bytes()
             self.assertTrue((folder/"stream").read_bytes() == raw)
+            self.assertTrue((folder/"native").read_bytes() == raw)
             points = np.frombuffer(raw, np.float32).reshape(-1, 8)[:, :3]
             self.assertEqual(points.tobytes(), (folder/"positions.raw").read_bytes())
+
+    def test_native_draw_instances_and_cancellation(self):
+        # Repeated pointers with a new translation and winding on each draw.
+        record = (np.eye(3, dtype=np.float32), np.arange(3, dtype=np.int32),
+                  np.eye(3, dtype=np.float32), None, [])
+        loop = np.arange(3, dtype=np.int32).reshape(1, 3)
+        with TemporaryDirectory() as temp:
+            folder = Path(temp)
+            for cancel in (False, True):
+                with (folder/"attr").open("w+b") as f:
+                    def emit():
+                        with Stream(f, {"write_ms": 0.}, False) as batch:
+                            batch.single_pass(folder)
+                            batch.native_lanes()
+                            for i in range(96):
+                                m = np.eye(4, dtype=np.float32)
+                                m[0, 3] = i
+                                _, inv = batch.transform(m)
+                                batch.submit(record, loop, m, inv, i % 2 == 1)
+                            self.assertEqual(len(batch.templates), 1)
+                            self.assertEqual(len(batch.transforms), 1)
+                            if cancel:
+                                raise ValueError("cancel graph")
+                    if cancel:
+                        with self.assertRaisesRegex(ValueError, "cancel graph"):
+                            emit()
+                    else:
+                        emit()
+                    # Cancellation also drains all *submitted* draws.
+                    out = np.fromfile(folder/"attr", "f").reshape(-1, 3, 8)
+                    self.assertEqual(len(out), 96)
+                    for i, values in enumerate(out):
+                        xyz = record[0] if i % 2 == 0 else record[0][::-1]
+                        np.testing.assert_array_equal(values[:, :3], xyz + [i, 0, 0])
+                    self.assertEqual(out[:, :, :3].tobytes(), (folder/"positions.raw").read_bytes())
+
+    def test_native_invalid_indices_fail_closed(self):
+        record = (np.eye(3, dtype=np.float32), np.arange(3, dtype=np.int32),
+                  np.eye(3, dtype=np.float32), None, [])
+        bad = np.array([[0, 1, 3]], np.int32)
+        with TemporaryDirectory() as temp, self.assertRaisesRegex(ValueError, "native stream failed"):
+            folder = Path(temp)
+            with (folder/"attr").open("w+b") as f, Stream(f, {"write_ms": 0.}, False) as batch:
+                batch.single_pass(folder)
+                batch.native_lanes()
+                batch.submit(record, bad, np.eye(4, dtype=np.float32), record[0], False)
 
     def test_one_large_draw_can_cross_multiple_worker_boundaries(self):
         with TemporaryDirectory() as temp:
@@ -52,15 +101,18 @@ class TestStream(unittest.TestCase):
             xyz, normals, uv = (rng.random((len(corners), c), np.float32) for c in (3, 3, 2))
             record = xyz, corners, normals, uv, [(0, loops)]
             matrix = np.eye(4, dtype=np.float32)
-            for cls, name in [(Stream, "stream"), (Batch, "ordinary")]:
+            for cls, name in [(Stream, "stream"), (Stream, "native"), (Batch, "ordinary")]:
                 stats = {"write_ms": 0.}
                 with (folder/name).open("w+b") as f, cls(f, stats, False) as batch:
                     if cls is Stream:
                         batch.single_pass(folder)
+                        if name == "native":
+                            batch.native_lanes()
                     batch.submit(record, loops, matrix, matrix[:3, :3].copy(), True)
                 if cls is Stream:
                     self.assertEqual((stats["position_tasks"], stats["corner_tasks"]), (3, 3))
             raw = (folder/"ordinary").read_bytes()
             self.assertTrue((folder/"stream").read_bytes() == raw)
+            self.assertTrue((folder/"native").read_bytes() == raw)
             points = np.frombuffer(raw, np.float32).reshape(-1, 8)[:, :3]
             self.assertTrue(points.tobytes() == (folder/"positions.raw").read_bytes())

@@ -113,3 +113,98 @@ int nb_mesh_stream(const Mesh *meshes, size_t n, float *out, size_t count, int p
     }
     return 0;
 }
+
+// Stream small, immutable batches without a Python callback per worker.
+// The owner retains all input arrays and both file descriptors until join.
+// A serial queue per lane bounds allocation and compute to four workers.
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+typedef struct {
+    dispatch_queue_t lanes[4];
+    dispatch_group_t stages[2];
+    unsigned next;
+    _Atomic int error;
+    // Pack and write nanoseconds, followed by work item count.
+    _Atomic uint64_t times[2][3];
+} StreamQueue;
+
+StreamQueue *nb_stream_create(void) {
+    StreamQueue *q=calloc(1,sizeof(*q));
+    if (!q) return NULL;
+    for (int i=0;i<4;i++) {
+        q->lanes[i]=dispatch_queue_create("nb.mesh", DISPATCH_QUEUE_SERIAL);
+        dispatch_set_target_queue(q->lanes[i],dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0));
+    }
+    for (int s=0;s<2;s++) q->stages[s]=dispatch_group_create();
+    return q;
+}
+
+static int write_batch(StreamQueue *q, int stage, int fd, const Mesh *meshes, size_t n,
+                       size_t first, size_t count) {
+    const size_t stride=stage ? 96 : 36;
+    size_t bytes=count*stride;
+    off_t at=(off_t)(first*stride);
+    uint64_t start=clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    float *out=malloc(bytes);
+    if (!out) return -5;
+    int rc=nb_mesh_stream(meshes,n,out,count,!stage);
+    uint64_t packed=clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    for (size_t done=0; !rc && done<bytes;) {
+        ssize_t len=pwrite(fd,(char *)out+done,bytes-done,at+done);
+        if (len<0 && errno==EINTR) continue;
+        if (len<=0) { rc=-6; break; }
+        done+=(size_t)len;
+    }
+    free(out);
+    atomic_fetch_add(&q->times[stage][0],packed-start);
+    atomic_fetch_add(&q->times[stage][1],clock_gettime_nsec_np(CLOCK_UPTIME_RAW)-packed);
+    atomic_fetch_add(&q->times[stage][2],1);
+    return rc;
+}
+
+int nb_stream_submit(StreamQueue *q, const Mesh *span, size_t n, int xyz, int attr) {
+    if (!q || n<1 || n>64 || !span || xyz<0 || attr<0 || xyz==attr) return -1;
+    size_t first=span[0].first, end=first;
+    for (size_t i=0;i<n;i++) {
+        if (span[i].first!=end || !span[i].triangles) return -1;
+        end+=span[i].triangles;
+        if (end>6000000 || end-first>131072) return -1;
+    }
+    Mesh *items=malloc(n*sizeof(Mesh));
+    if (!items) return -5;
+    memcpy(items,span,n*sizeof(Mesh));
+    for (size_t i=0;i<n;i++) items[i].first-=(uint32_t)first;
+    dispatch_queue_t lane=q->lanes[q->next++%4];
+    // Serial ordering on the same lane keeps items live through both jobs.
+    dispatch_group_async(q->stages[0],lane,^{
+        int rc=write_batch(q,0,xyz,items,n,first,end-first);
+        if (rc) atomic_store(&q->error,rc);
+    });
+    dispatch_group_async(q->stages[1],lane,^{
+        int rc=write_batch(q,1,attr,items,n,first,end-first);
+        if (rc) atomic_store(&q->error,rc);
+        free(items);
+    });
+    return 0;
+}
+
+int nb_stream_join(StreamQueue *q, int stage, uint64_t *times) {
+    if (!q || stage<0 || stage>1 || !times) return -1;
+    dispatch_group_wait(q->stages[stage],DISPATCH_TIME_FOREVER);
+    for (int i=0;i<3;i++) times[i]=atomic_load(&q->times[stage][i]);
+    return atomic_load(&q->error);
+}
+
+void nb_stream_destroy(StreamQueue *q) {
+    if (!q) return;
+    for (int i=0;i<2;i++) {
+        dispatch_group_wait(q->stages[i],DISPATCH_TIME_FOREVER);
+        dispatch_release(q->stages[i]);
+    }
+    for (int i=0;i<4;i++) dispatch_release(q->lanes[i]);
+    free(q);
+}

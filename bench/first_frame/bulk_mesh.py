@@ -128,19 +128,31 @@ class Batch:
         if uv is not None:
             tex = uv
         n = len(corner)
-        for a, shape, dt in ((xyz, (len(xyz), 3), np.float32), (corner, (n,), np.int32),
-                             (normals, (n, 3), np.float32), (tex, (n, 2), np.float32),
-                             (loops, (len(loops), 3), np.int32)):
-            if a is None:
-                continue
-            if a.shape != shape or a.dtype != dt or not a.flags.c_contiguous or not a.flags.aligned:
-                raise ValueError("invalid indexed mesh span")
         base = self.stream.tell()
         if base % 96 or base//96 + len(loops) > 6_000_000:
             raise ValueError("invalid output range")
-        desc = Span(xyz.ctypes.data, corner.ctypes.data, normals.ctypes.data,
-                    tex.ctypes.data if tex is not None else None, loops.ctypes.data,
-                    len(xyz), n, len(loops), base//96, int(reverse))
+        # Native streaming retains every descriptor owner until the join.
+        # Reuse only graph-local, immutable inputs. Custom UVs are per draw.
+        cache = getattr(self, "templates", None) if uv is None else None
+        key = id(record), id(loops)
+        template = cache.get(key) if cache is not None else None
+        if template is not None:
+            desc = Span.from_buffer_copy(template)
+            desc.first = base//96
+            desc.reverse = int(reverse)
+        else:
+            for a, shape, dt in ((xyz, (len(xyz), 3), np.float32), (corner, (n,), np.int32),
+                                 (normals, (n, 3), np.float32), (tex, (n, 2), np.float32),
+                                 (loops, (len(loops), 3), np.int32)):
+                if a is None:
+                    continue
+                if a.shape != shape or a.dtype != dt or not a.flags.c_contiguous or not a.flags.aligned:
+                    raise ValueError("invalid indexed mesh span")
+            desc = Span(xyz.ctypes.data, corner.ctypes.data, normals.ctypes.data,
+                        tex.ctypes.data if tex is not None else None, loops.ctypes.data,
+                        len(xyz), n, len(loops), base//96, int(reverse))
+            if cache is not None:
+                cache[key] = Span.from_buffer_copy(desc)
         desc.world[:] = matrix[:3].ravel().tolist()
         if not positions:
             desc.inverse[:] = inverse.ravel().tolist()

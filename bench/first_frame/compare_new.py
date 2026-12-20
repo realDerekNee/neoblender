@@ -155,7 +155,7 @@ def compare(neo, cycles, barrier, *, height=360):
                 config += [row.get(k, False) for k in ("fine_bands", "material_workers", "camera_only_bakes")]
                 config += [row.get(k, False) for k in
                            ("overlap_geometry", "stream_mesh", "static_mesh", "bounded_bands", "residual", "defer_full")]
-                config.extend([bool(row.get(k)) for k in ("shared_input", "parallel_open", "group_bands")])
+                config.extend([bool(row.get(k)) for k in ("shared_input", "parallel_open", "group_bands", "native_stream")])
                 config.append("blocks" in row.get("shared_input", {}))
                 config.append(row.get("split_collection"))
                 check_geometry(row, capture, elapsed)

@@ -347,6 +347,7 @@ def shader_options(parser):
     parser.add_argument("--early-bvh", action="store_true", help="overlap the first opaque AS with shading setup")
     parser.add_argument("--residual", action="store_true", help="edge-aware residual filter after the Metal UNet")
     parser.add_argument("--defer-full", action="store_true", help="start full charts after the first PNG")
+    parser.add_argument("--native-stream", action="store_true", help="run both mesh planes on four native queues")
     parser.add_argument("--stream-mesh", action="store_true", help="build from positions while exporting corners")
     parser.add_argument("--bounded-bands", action="store_true", help="serial 12K path budget, no pre-encoding")
     parser.add_argument("--fine-bands", action="store_true", help="bound both preview and full dispatches to 16K paths")
@@ -458,13 +459,15 @@ def main():
                runs=1, ref=False, chunks=1, parts=1, part=0, tag=tag, edits=edits[:a.through],
                still_only=a.still_only, archive=bool(a.shader_cache), pipeline_pack=bool(a.pipeline_pack),
                short_pacing=a.short_pacing, shared_upload=a.shared_upload, early_bvh=a.early_bvh,
-               fine_bands=a.fine_bands, bounded_bands=a.bounded_bands)
+               group_bands=a.group_bands, fine_bands=a.fine_bands, bounded_bands=a.bounded_bands)
+    if a.native_stream and not a.stream_mesh:
+        p.error("native lanes require --stream-mesh")
     if (a.residual or a.defer_full) and not a.stream_mesh:
         p.error("residual and deferred full charts require streamed geometry")
     if a.stream_mesh:
         if not (a.mode == "fast" and a.bulk_mesh and a.early_bvh and a.stream_charts and a.mip_size):
             p.error("streamed meshes require fresh bulk geometry, early BVH and progressive charts")
-        job.update(stream_mesh=True, overlap_geometry=True, residual=a.residual, defer_full=a.defer_full)
+        job.update(stream_mesh=True, native_stream=a.native_stream, overlap_geometry=True, residual=a.residual, defer_full=a.defer_full)
     if a.eager_shaders:
         if not a.stream_charts:
             p.error("--eager-shaders requires --stream-charts")

@@ -127,7 +127,7 @@ def measure(args):
                    or args.split_collection
                    or args.early_bvh or args.bulk_mesh or args.shared_upload or args.short_pacing
                    or args.render_graph_only or args.group_bands or args.fine_bands or args.bounded_bands or args.static_mesh or args.stream_mesh
-                   or args.residual or args.defer_full):
+                   or args.residual or args.native_stream or args.defer_full):
         raise ValueError("Cycles uses its own renderer")
     driver.setup(args)
     dest = args.dest.resolve()
@@ -160,7 +160,9 @@ def measure(args):
                 raise ValueError("streaming requires --overlap-geometry")
             if (args.residual or args.defer_full) and not args.stream_mesh:
                 raise ValueError("residual and deferred full charts require streamed geometry")
-            job.update(stream_mesh=args.stream_mesh, residual=args.residual, defer_full=args.defer_full)
+            if args.native_stream and (not args.stream_mesh or args.split_collection):
+                raise ValueError("native streaming requires a single unsplit stream")
+            job.update(stream_mesh=args.stream_mesh, native_stream=args.native_stream, residual=args.residual, defer_full=args.defer_full)
             job["overlap_geometry"] = args.overlap_geometry
             if args.static_mesh:
                 if not args.split_collection:

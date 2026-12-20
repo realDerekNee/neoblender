@@ -84,6 +84,77 @@ class Stream(Batch):
         self.backlog = 0
         self.ahead = []
         self.raw = None
+        self.native = None
+
+    def native_lanes(self):
+        """Four libdispatch lanes, joined before leaving the render graph."""
+        lib = self.lib
+        lib.nb_stream_create.argtypes = []
+        lib.nb_stream_create.restype = ct.c_void_p
+        lib.nb_stream_submit.argtypes = [ct.c_void_p, ct.POINTER(Span), ct.c_size_t, ct.c_int, ct.c_int]
+        lib.nb_stream_submit.restype = ct.c_int
+        lib.nb_stream_join.argtypes = [ct.c_void_p, ct.c_int, ct.POINTER(ct.c_uint64)]
+        lib.nb_stream_join.restype = ct.c_int
+        lib.nb_stream_destroy.argtypes = [ct.c_void_p]
+        lib.nb_stream_destroy.restype = None
+        self.native = lib.nb_stream_create()
+        if not self.native:
+            raise MemoryError("mesh worker queue")
+        self.transforms = {}
+        self.templates = {}
+        self.tails = {}
+        self.stats.update(transform_ms=0., submit_ms=0., draw_material_ms=0., native_stream=True)
+
+    def transform(self, matrix):
+        rot = matrix[:3, :3]
+        key = rot.tobytes()
+        item = self.transforms.get(key)
+        if item is None:
+            det = np.linalg.det(rot)
+            item = det, None if abs(det) < 1.e-18 else np.linalg.inv(rot)
+            self.transforms[key] = item
+        return item
+
+    def enqueue_native(self, jobs):
+        # A borrowed pointer and any custom UV arrays must outlive *both*
+        # stages, including an exception halfway through submitting a job.
+        self.held.append(jobs)
+        for desc, record, _, _, inv in jobs:
+            if desc.corners % 4:
+                key = (id(record), inv.tobytes())
+                tail = self.tails.get(key)
+                if tail is None:
+                    Batch.normal_tail(desc, record[2], inv)
+                    self.tails[key] = desc.normal_tail[:]
+                else:
+                    desc.normal_tail[:] = tail
+        spans = (Span * len(jobs))(*(job[0] for job in jobs))
+        if len(jobs) == 1 and spans[0].triangles > 65536:
+            base = Span.from_buffer_copy(spans[0])
+            for start in range(0, base.triangles, 32768):
+                spans[0].first = base.first + start
+                spans[0].tri = base.tri + start * 12
+                spans[0].triangles = min(32768, base.triangles - start)
+                self.send(spans)
+        else:
+            self.send(spans)
+
+    def send(self, spans):
+        code = self.lib.nb_stream_submit(self.native, spans, len(spans), self.fd, self.stream.fileno())
+        if code:
+            raise ValueError(f"invalid native stream submission ({code})")
+
+    def drain(self, stage):
+        start = time.perf_counter()
+        data = (ct.c_uint64 * 3)()
+        code = self.lib.nb_stream_join(self.native, stage, data)
+        if code:
+            raise ValueError(f"native stream failed ({code})")
+        key = ("position", "corner")[stage]
+        self.stats[key + "_join_ms"] = (time.perf_counter()-start)*1000
+        self.stats[key + "_pack_sum_ms"] = data[0]/1.e6
+        self.stats[key + "_write_sum_ms"] = data[1]/1.e6
+        self.stats[key + "_tasks"] = data[2]
 
     def single_pass(self, folder):
         """One graph walk when no split host changes the physical file layout."""
@@ -129,6 +200,10 @@ class Stream(Batch):
 
     def flush(self):
         if self.jobs:
+            if self.native:
+                self.enqueue_native(self.jobs)
+                self.jobs = []
+                return
             self.enqueue(self.jobs, self.fd, self.positions)
             if self.raw is not None:
                 self.pending.append(self.jobs)
@@ -143,6 +218,10 @@ class Stream(Batch):
 
     def join(self):
         self.flush()
+        if self.native:
+            self.drain(int(not self.positions))
+            self.stats["rotations"] = len(self.transforms)
+            return
         times = [task.result() for task in self.futures]
         prefix = "position" if self.positions else "corner"
         self.stats[prefix + "_tasks"] = len(times)
@@ -284,6 +363,12 @@ class Stream(Batch):
                 self.stats["bulk_expand_ms"] = (time.perf_counter()-begin)*1000
                 self.stats["write_ms"] += self.stats["bulk_expand_ms"]
         finally:
+            if self.native:
+                self.lib.nb_stream_destroy(self.native)
+                self.native = None
+                self.transforms.clear()
+                self.templates.clear()
+                self.tails.clear()
             self.pool.shutdown(wait=True)
             if self.raw is not None:
                 self.raw.close()
