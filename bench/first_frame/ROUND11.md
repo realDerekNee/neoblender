@@ -60,3 +60,34 @@ guides and raw transport untouched, and use view EV separately for display.
 The portable patch covers the integrated linear export and excludes sampling,
 texture and scheduling changes. An audit checkout without the production
 adapter can validate the patch on an isolated integrated snapshot.
+
+## Scalar texture conversion on the production adapter
+
+A direct RGB connection to a roughness or metallic input must use Blender's
+color-to-value conversion. The emission sheet accepts a color. Replacing a
+float socket with that color socket dropped the conversion and made the result
+depend on which atlas channel each consumer reads. ae4b13f9 keeps the implicit
+float conversion in the graph. A separated channel, grayscale scalar or base
+color keeps its original meaning.
+
+For the integrated adapter at ba3f65a0, the two independent changes can be
+applied together on an unmodified checkout. Fetch the branch as above. Skip
+the first entry if the isolated film patch is already present.
+
+```sh
+(
+  set -e
+  git show e8c77394:bench/first_frame/ports/integrated-film.patch
+  git diff acf0ff2e ae4b13f9 -- bench/production/materials.py
+) | git apply --index
+```
+
+Run the following CPU probe from the target checkout. Set FIRST_FRAME to
+a checkout of this branch. Factory startup ensures a clean scene. It checks
+both packed scalar lanes, an explicit separated channel and a color control
+on the actual Cycles atlas. Temporary scenes and images are disposable.
+
+```sh
+/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -Y -t 2 \
+  --python-exit-code 2 -P "$FIRST_FRAME/bench/first_frame/ports/scalar_check.py"
+```
