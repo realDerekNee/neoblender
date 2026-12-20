@@ -17,6 +17,8 @@ pub struct AreaProfile {
     pub no_shadow: bool,
     /// Exclude this rectangle from BSDF hits, sampling it only via NEE.
     pub no_mis: bool,
+    /// Inclusive Cycles light depth. None keeps legacy snapshots unlimited.
+    pub max_bounces: Option<u32>,
 }
 
 /// Optional scattering models on an evaluated mesh. Names must
@@ -126,7 +128,9 @@ impl<'a> PreparedMetalStill<'a> {
                     *v = normalize(cross(neg(n), *u));
                 }
             }
-            buffers.lamp_flags.push((profile.no_shadow, profile.no_mis));
+            buffers
+                .lamp_flags
+                .push((profile.no_shadow, profile.no_mis, profile.max_bounces));
             buffers.falloff.push([
                 if profile.smootherstep {
                     -profile.reach
@@ -407,6 +411,30 @@ impl<'a> PreparedMetalStill<'a> {
                 return Err("invalid or conflicting Voronoi field".into());
             }
             self.buffers.voronoi.push((index, rows));
+        }
+        Ok(self)
+    }
+
+    /// Interpret the normal texture as two packed, linear height fields.
+    /// Parameters are strength, signed distance, displacement scale and mode
+    /// (1 = Bump Normal multiplied by an image, 2 = scalar image offset).
+    pub fn with_height_fields(
+        mut self,
+        heights: &std::collections::BTreeMap<String, [f32; 4]>,
+    ) -> Result<Self, String> {
+        self.buffers.heights.clear();
+        for (index, mi) in self.ctx.mats.iter().enumerate() {
+            if let Some(&params) = heights.get(&mi.m.name) {
+                if mi.has_proc
+                    || mi.maps.as_ref().and_then(|m| m.normal.as_ref()).is_none()
+                    || !params.iter().all(|v| v.is_finite())
+                    || params[0] < 0.
+                    || !matches!(params[3], 1.0 | 2.0)
+                {
+                    return Err(format!("invalid height field for {}", mi.m.name));
+                }
+                self.buffers.heights.push((index, params));
+            }
         }
         Ok(self)
     }
@@ -772,6 +800,12 @@ mod tests {
             .unwrap()
             .with_layer_fresnel(&invalid)
             .is_err());
+        // A missing normal texture may never turn into a device texture lookup.
+        let no_field = std::collections::BTreeMap::from([("red".into(), [0.2, 1., 0.05, 2.])]);
+        assert!(PreparedMetalStill::new(&scene, &ev, &opts, [0.; 2], 0., &[])
+            .unwrap()
+            .with_height_fields(&no_field)
+            .is_err());
         assert!(red.rgba[0] > 100 && red.rgba[1] < 5);
         // A top layer attenuates emission even with zero environment.
         // With zero weight, the original textured frame must be recovered.
@@ -904,6 +938,32 @@ mod tests {
         assert!(setup(false)
             .with_fixed_gloss(&std::collections::BTreeMap::from([("green".into(), [1., 1., 1., 1.2])]))
             .is_err());
+        // The same point lamp can illuminate the green receiver only if
+        // its depth limit includes the transmission through the front pane.
+        let mut through = fixture.clone();
+        let glass = through.materials.get_mut("red").unwrap();
+        glass.transmission = 1.;
+        glass.roughness = 0.;
+        glass.base_color = [1.; 3];
+        glass.ior = 1.;
+        let lamp = |max_bounces| {
+            let profile = AreaProfile {
+                max_bounces,
+                no_shadow: true,
+                ..Default::default()
+            };
+            PreparedMetalStill::new(&through, &ev, &opts, [0.; 2], 0., &[profile])
+                .unwrap()
+                .with_limits(limits, &Default::default())
+                .unwrap()
+                .render(2, opts.seed, false)
+                .unwrap()
+                .0
+                .rgba[center + 1]
+        };
+        assert!(lamp(Some(0)) < 5);
+        assert!(lamp(Some(1)) > 30);
+        assert_eq!(lamp(None), lamp(Some(1)));
         let mut other = scene.clone();
         other.objects.remove("red");
         let _ = crate::render_pathtrace_gpu_only(&other, &ev, &opts).unwrap();

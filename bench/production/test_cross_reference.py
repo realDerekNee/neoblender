@@ -34,9 +34,12 @@ class CrossReference(unittest.TestCase):
         ]
 
     def test_reference_gate(self):
-        self.assertFalse(reference_gate(35.0))
-        self.assertFalse(reference_gate(float("nan")))
-        self.assertTrue(reference_gate(35.01))
+        self.assertFalse(reference_gate(40, 42, 42, 0))
+        self.assertFalse(reference_gate(41, float("nan"), 41, 0))
+        self.assertFalse(reference_gate(41, 42, 40.99, 0))
+        self.assertFalse(reference_gate(41, 42, 41, 0.251))
+        self.assertFalse(reference_gate(41, 42, 41, -1))
+        self.assertTrue(reference_gate(41, 42, 41, 0.25))
         self.assertNotEqual(proposal({}), proposal(dict(sun_sampling="split")))
         self.assertNotEqual(proposal({}), proposal(dict(cubic_ribbons=True)))
 
@@ -91,7 +94,7 @@ class CrossReference(unittest.TestCase):
                     Image.new("RGB", (8, 1080), (value,) * 3).save(p.with_suffix(name + ".png"))
             row = compare(root, root)
             self.assertAlmostEqual(row["raw_db"], db(20**2))
-            self.assertFalse(row["pass_35"])
+            self.assertEqual(row["reference_status"], "diagnostic")
             Image.new("RGB", (8, 1080), (72,) * 3).save(root / "neo_512r.blender.png")
             with self.assertRaisesRegex(ValueError, "development"):
                 compare(root, root)

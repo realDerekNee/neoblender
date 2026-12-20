@@ -25,12 +25,14 @@ from materials import (
     source,
     world,
 )
+from snapshot import duplicate_interface
 
 start = time.perf_counter()
 dependencies = sorted(set(bpy.utils.blend_paths(absolute=True, packed=False)))
 load_ms = (time.time_ns() - int(os.environ["NB_BENCH_LAUNCH_NS"])) / 1.0e6
 materials = Materials()
 blocks, lights, profiles, notes = [], [], [], []
+interfaces = set()
 result = dict(
     width=r.resolution_x,
     height=r.resolution_y,
@@ -175,6 +177,7 @@ def lamp(o, m):
             falloff_smooth=falloff_smooth,
             cast_shadow=l.use_shadow,
             mis=l.cycles.use_multiple_importance_sampling,
+            max_bounces=l.cycles.max_bounces,
         )
     )
     lights.append(dict(id=str(len(lights)) + o.name, kind=k, energy=power, color=rgb))
@@ -186,9 +189,6 @@ def emit(f, mat, arr, matrix, pane=False, overlay_key=None, cast_shadow=True):
     if not np.isfinite(arr).all():
         raise ValueError("non-finite geometry")
     n = arr.size // 24
-    result["triangles"] += n
-    if result["triangles"] > 6000000:
-        raise RuntimeError("shared machine triangle budget exceeded")
     key = overlay_key or materials.lookup(mat)
     if repeat := materials.table[key].get("uv_repeat"):
         arr = arr.copy()
@@ -215,8 +215,15 @@ def emit(f, mat, arr, matrix, pane=False, overlay_key=None, cast_shadow=True):
             materials.table[variant] = dict(materials.table[key], no_shadow=True, shadow_source=key)
             materials.audit[variant] = dict(materials.audit[key])
         key = variant
+    arr = np.ascontiguousarray(arr, dtype="<f4")
+    if not overlay_key and duplicate_interface(interfaces, key, materials.table[key], arr):
+        notes.append([key, "duplicate dielectric interface", n])
+        return
+    result["triangles"] += n
+    if result["triangles"] > 6000000:
+        raise RuntimeError("shared machine triangle budget exceeded")
     blocks.append([key, n, True] if overlay_key else [key, n])
-    arr.astype("<f4", copy=False).tofile(f)
+    arr.tofile(f)
 
 
 def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):

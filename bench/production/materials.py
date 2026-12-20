@@ -658,11 +658,13 @@ class Materials:
                     ior=value(n, "Glass_IOR", value(n, "IOR", 1.45)),
                 )
                 if v := ray_glass(n):
-                    # The additional branch improved a 32 spp linear probe,
-                    # but darkened glass in two full 512 spp comparisons.
-                    # Preserve the candidate for isolated replays only.
-                    self.audit[key]["experimental_glass"] = dict(ray_glass=v[0], facing_table=v[1])
-                issues.append("glass ray switches and absorption omitted")
+                    # Preserve the ray switch on this exact group topology.
+                    # capture.emit filters repeated identical interfaces before
+                    # the transparent path can apply the same tint repeatedly.
+                    rec.update(ray_glass=v[0], facing_table=v[1])
+                    issues.append("sampled Facing reflection curve, volumetric absorption omitted")
+                else:
+                    issues.append("glass ray switches and absorption omitted")
         if n.type == "BSDF_PRINCIPLED":
             if ramp := facing_ramp(n):
                 rec["facing_table"] = ramp
@@ -958,6 +960,22 @@ class Materials:
         return key
 
     def bake(self, source_scene, size=384):
+        from height_fields import plan, stage
+
+        for key, rec in self.table.items():
+            if rec.get("displacement_bump") and "shadow_source" not in rec:
+                mat = self.tiles[rec["normal_tile"]][0]
+                fields = plan(mat, rec.get("uv_repeat"))
+                if fields:
+                    rec["height_field"] = stage(out, rec["normal_tile"], fields)
+                    issues = self.audit[key]["approximations"]
+                    issues[:] = [
+                        s
+                        for s in issues
+                        if s
+                        not in ("bump via UV plane", "combined shader bump and displacement via UV plane")
+                    ]
+                    issues.append("image bump and displacement with compact ray differential")
         # Append extra scalar inputs last to keep existing atlas slots stable.
         for key, tile in self.specular_tiles:
             self.table[key]["specular_tile"] = len(self.tiles)
@@ -970,6 +988,7 @@ class Materials:
                 rec.get("sheen")
                 and rec.get("uv_repeat")
                 and rec.get("displacement_bump")
+                and "height_field" not in rec
                 and "shadow_source" not in rec
             ):
                 mat, node, socket, field = self.tiles[rec["normal_tile"]]
@@ -978,6 +997,8 @@ class Materials:
                     self.tiles.append((mat, node, socket, "Slope"))
         for rec in self.table.values():
             if parent := rec.pop("shadow_source", None):
+                if "height_field" in self.table[parent]:
+                    rec["height_field"] = self.table[parent]["height_field"]
                 if "slope_tile" in self.table[parent]:
                     rec["slope_tile"] = self.table[parent]["slope_tile"]
                 if "specular_tile" in self.table[parent]:

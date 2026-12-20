@@ -30,6 +30,19 @@ class LeaseTest(unittest.TestCase):
             launch.assert_not_called()
             self.assertEqual(quiet.LOCK.read_text(), "99999")
 
+    def test_nice_only_wraps_validated_workers(self):
+        with patch.object(quiet, "run_guarded", return_value=0) as worker:
+            for invalid in [-1, 20, True, 1.5]:
+                with self.assertRaises(ValueError):
+                    quiet.main(["Blender"], worker_nice=invalid)
+            with self.assertRaises(ValueError):
+                quiet.main(["nice", "Blender"], worker_nice=12)
+            worker.assert_not_called()
+            quiet.main(["Blender", "-b"], worker_nice=12)
+            self.assertEqual(worker.call_args.args[0], ["/usr/bin/nice", "-n", "12", "Blender", "-b"])
+            quiet.main(["Blender", "-b"])
+            self.assertEqual(worker.call_args.args[0], ["Blender", "-b"])
+
     def test_waiter_prepares_off_lock_and_can_retry_after_handoff(self):
         with (
             tempfile.TemporaryDirectory(dir=".") as tmp,

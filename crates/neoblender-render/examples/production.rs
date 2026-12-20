@@ -57,7 +57,12 @@ fn load(out: &Path, spec: &Value) -> Scene {
             emissive: tile(out, &desc["emission_tile"]),
             roughness: tile(out, &desc["roughness_tile"]),
             metallic: tile(out, &desc["metallic_tile"]),
-            normal: tile(out, &desc["normal_tile"]),
+            normal: tile(out, &desc["normal_tile"]).map(|mut map| {
+                if desc["height_field"].is_array() {
+                    map.srgb = false;
+                }
+                map
+            }),
             normal_scale: [desc["normal_strength"].as_f64().unwrap_or(1.) as f32; 2],
             ..Default::default()
         };
@@ -192,6 +197,7 @@ fn main() {
             smootherstep: v["smooth"] == true,
             no_shadow: v["cast_shadow"] == false,
             no_mis: v["mis"] == false,
+            max_bounces: v["max_bounces"].as_u64().map(|n| u32::try_from(n).unwrap()),
             // Only populated for a constant Smooth input on the Quadratic socket.
             falloff_smooth: if job["smooth_falloff"] != false {
                 v["falloff_smooth"].as_f64().unwrap_or_default() as f32
@@ -277,11 +283,20 @@ fn main() {
             );
         }
     }
+    let heights = spec["materials"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(_, m)| m["height_field"].is_array())
+        .map(|(name, m)| (name.clone(), serde_json::from_value(m["height_field"].clone()).unwrap()))
+        .collect();
     let filtered = spec["materials"]
         .as_object()
         .unwrap()
         .iter()
-        .filter(|(_, m)| m["displacement_bump"] == true && std::env::var_os("NB_RAW_BUMP").is_none())
+        .filter(|(_, m)| {
+            m["displacement_bump"] == true && m["height_field"].is_null() && std::env::var_os("NB_RAW_BUMP").is_none()
+        })
         .map(|(k, _)| k.clone())
         .collect();
     let glossy = spec["materials"]
@@ -421,6 +436,8 @@ fn main() {
                 .with_beckmann(&beckmann)
                 .without_shadows(&no_shadow)
                 .with_filtered_bump(&filtered)
+                .with_height_fields(&heights)
+                .unwrap()
                 .with_sheen_slopes(&slopes)
                 .unwrap()
                 .with_layer_fresnel(&fresnel)

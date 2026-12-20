@@ -33,6 +33,13 @@ def require_panoramas(folder):
             raise ValueError(f"missing captured panorama {path}")
 
 
+def require_scene_transport(env):
+    """An audit binary may override even explicitly supplied scene settings."""
+    for name in ("PHYSICS_REFERENCE", "PHYSICS_UNCLAMPED"):
+        if env.get("NB_" + name, env.get("HB_" + name)) == "1":
+            raise ValueError(f"unset the audit override {name} before measuring a production profile")
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("mode", choices=("cycles", "capture", "neo"))
@@ -90,6 +97,8 @@ def main():
         "--adaptive", type=float, help="Neo candidate only, first convergence test after 16 samples"
     )
     args = p.parse_args()
+    if args.mode == "neo":
+        require_scene_transport(os.environ)
     if args.adaptive is not None and (
         args.mode != "neo"
         or args.probe
@@ -327,6 +336,9 @@ def main():
 
                 with ThreadPoolExecutor(max_workers=3) as pool:
                     list(pool.map(split, range((count + side * side - 1) // (side * side))))
+                from height_fields import finish
+
+                finish(base, json.loads((base / "scene.json").read_text())["materials"])
                 start = rows[0].pop("launch_ns")
                 cached_ok = snapshot.save(base, rows[0])
                 rows[0].update(

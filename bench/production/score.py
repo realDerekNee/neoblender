@@ -127,8 +127,15 @@ def proposal(record):
     )
 
 
-def reference_gate(db):
-    return bool(np.isfinite(db) and db > 35)
+def reference_gate(repeat_db, cross_a_db, cross_b_db, stable_upper_mse):
+    # 0.5 code RMS in the delivered 8-bit film. A single pair or a
+    # self-convergence test cannot certify two renderers.
+    return bool(
+        np.isfinite([repeat_db, cross_a_db, cross_b_db, stable_upper_mse]).all()
+        and repeat_db > 40
+        and min(cross_a_db, cross_b_db) >= repeat_db
+        and 0 <= stable_upper_mse <= 0.25
+    )
 
 
 def check_transport(record, expected=None):
@@ -189,7 +196,6 @@ def score(tag, ref, dest, split_check=False, scenes=None):
                 raise ValueError(f"repeated reference in {folder}")
         refs = {e: Image.open(d / f"{e}_{ref}r.png") for e, d in homes.items()}
         cross = quality(refs["neo"], refs["cycles"])
-        reference_pass = ref == 512 and refs["neo"].height == 1080 and reference_gate(cross[0])
         scores = {}
         estimates = {}
         residuals = {}
@@ -257,7 +263,7 @@ def score(tag, ref, dest, split_check=False, scenes=None):
                     meets_self_threshold=ok,
                     sun_sampling=data.get("sun_sampling", ""),
                     cubic_ribbons=data.get("cubic_ribbons", ""),
-                    ref_pair_above_35=reference_pass,
+                    reference_status="self_only",
                     ref_pair_psnr=cross[0],
                     ref_pair_ssim=cross[1],
                     times=data["ms"],
@@ -284,10 +290,7 @@ def score(tag, ref, dest, split_check=False, scenes=None):
         delta = Image.fromarray(np.minimum(255, np.abs(a - b) * 3).astype("uint8"))
         chosen.append((delta, "两引擎参考图 RGB 绝对差 ×3"))
         caption = f"{title}    ·    参考图 SSIM {cross[1]:.4f}"
-        if not reference_pass:
-            caption += f"      原图 {cross[0]:.2f} dB，未通过 1080 行 512 样本验收"
-        elif "neo" in best and "cycles" in best:
-            caption += f"      自身收敛耗时比  {best['cycles'][1] / best['neo'][1]:.2f}×"
+        caption += f"      原图 {cross[0]:.2f} dB，仅检查自身收敛"
         comparisons.append((caption, chosen))
         cols = []
         for e in ["neo", "cycles"]:

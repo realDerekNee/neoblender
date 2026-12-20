@@ -2607,7 +2607,7 @@ pub(crate) struct StillBuffers {
     pub(crate) limits: Option<crate::pathtracer::StillLimits>,
     pub(crate) camera_glossy: Vec<usize>,
     no_shadow: Vec<usize>,
-    pub(crate) lamp_flags: Vec<(bool, bool)>,
+    pub(crate) lamp_flags: Vec<(bool, bool, Option<u32>)>,
     pub(crate) glossy: Vec<usize>,
     pub(crate) ramps: Vec<(usize, Vec<[f32; 4]>, Option<[f32; 2]>)>,
     pub(crate) pairs: Vec<(usize, [f32; 14])>,
@@ -2615,6 +2615,7 @@ pub(crate) struct StillBuffers {
     pub(crate) sheen: Vec<(usize, [f32; 5])>,
     pub(crate) spec_levels: std::collections::BTreeMap<usize, crate::textures::LoadedMap>,
     pub(crate) filtered: Vec<(usize, f32)>,
+    pub(crate) heights: Vec<(usize, [f32; 4])>,
     pub(crate) fresnel: Vec<(usize, [f32; 2])>,
     pub(crate) voronoi: Vec<(usize, [[f32; 4]; 6])>,
     pub(crate) card_visibility: Vec<u32>,
@@ -2867,6 +2868,15 @@ fn render_attempt(
             mats[index].pa = slot as f32;
             objinv.extend(rows);
         }
+        for &(index, params) in &state.heights {
+            let m = &mut mats[index];
+            if m.flags & (1 | 64 | 128 | 16384) != 0 || objinv.len() >= 1 << 24 {
+                return Err("height field conflicts with material input".into());
+            }
+            m.flags |= 524288;
+            m.pscale = objinv.len() as f32;
+            objinv.push(params);
+        }
         for &(index, [r, g, b, factor, blend, gain, rough, coat, coat_rough, sr, sg, sb, sw, rs]) in &state.pairs {
             let m = &mut mats[index];
             if m.flags & (1 | 64 | 256 | 512 | 1024 | 4096 | 16384) != 0
@@ -2913,8 +2923,11 @@ fn render_attempt(
     let mut lights: Vec<LightG> = ls.analytic.iter().map(light_g).collect();
     if let Some(state) = &still {
         // Keep bit zero for the spot cone. The card mask is stored separately.
-        for (light, &(no_shadow, no_mis)) in lights.iter_mut().zip(&state.lamp_flags) {
-            light.has_spot |= (u32::from(no_shadow) << 1) | (u32::from(no_mis) << 2);
+        for (light, &(no_shadow, no_mis, limit)) in lights.iter_mut().zip(&state.lamp_flags) {
+            // Bits 3..31 store the first excluded depth. Zero denotes no limit.
+            // The path guard itself stops at 64, so larger limits never bind.
+            let stop = limit.filter(|&n| n < 64).map_or(0, |n| n + 1);
+            light.has_spot |= (u32::from(no_shadow) << 1) | (u32::from(no_mis) << 2) | (stop << 3);
         }
         for (light, &[reach, smooth]) in lights.iter_mut().zip(&state.falloff) {
             light.falloff_smooth = smooth;

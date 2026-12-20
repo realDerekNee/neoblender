@@ -275,7 +275,7 @@ def stop_child(job, *, group=False):
         return job.communicate(timeout=3)
 
 
-def main(args):
+def main(args, *, worker_nice=0):
     env = os.environ.copy()
     while "=" in args[0]:
         key, value = args.pop(0).split("=", 1)
@@ -334,6 +334,10 @@ def main(args):
     if Path(args[0]).name not in ALLOWED and not Path(args[0]).name.startswith("neoblender_render-"):
         raise ValueError("expected a benchmark binary")
     test_binary = Path(args[0]).name.startswith("neoblender_render-")
+    if worker_nice:
+        if type(worker_nice) is not int or not 1 <= worker_nice <= 19:
+            raise ValueError("only lower the priority of a validated worker")
+        args = ["/usr/bin/nice", "-n", str(worker_nice), *args]
     # Safety investigations must not repeat an incident to get a valid time.
     # 76 is intentionally distinct from 75 (retry an uncontended job).
     stop_on_reset = env.get("NB_BENCH_STOP_ON_RESET") == "1"
