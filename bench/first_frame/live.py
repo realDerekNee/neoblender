@@ -11,10 +11,12 @@ import edit
 from materials import Materials, active, blank
 
 
-def patch(bridge, spec, change):
+def patch(bridge, spec, change, stages):
     kind = change["kind"]
     sc, out = bridge.sc, bridge.out
+    before = time.perf_counter_ns()
     obj = edit.apply(sc, change)
+    stages["apply_ms"] = (time.perf_counter_ns()-before)/1e6
     if kind == "node":
         # A rewire on the final BSDF color input cannot affect other sockets.
         # Keep its original subpixel sampling pattern and page coordinate.
@@ -77,8 +79,20 @@ def patch(bridge, spec, change):
         raise ValueError("instances, shape keys and corner overlays require recapture")
     bridge.blocks.clear()
     bridge.result["triangles"] = 0
-    with (out / "patch.bin").open("wb") as stream:
-        bridge.geometry(stream, obj, obj.matrix_basis, obj.data)
+    before = time.perf_counter_ns()
+    with (out / "patch.bin").open("w+b") as stream:
+        if bridge.job.get("local_edits"):
+            from bulk_mesh import Batch
+            stats = dict(write_ms=0., triangulate_ms=0.)
+            borrow = bpy.app.version[:2] == (5, 3) and sys.byteorder == "little"
+            # Fresh pointers after the edit. Never retain Blender-owned
+            # storage across a topology operation or camera switch.
+            with Batch(stream, stats, borrow) as batch:
+                bridge.geometry(stream, obj, obj.matrix_basis, obj.data, {"batch": batch})
+            stages.update(read_ms=stats["bulk_read_ms"], expand_ms=stats["bulk_expand_ms"])
+        else:
+            bridge.geometry(stream, obj, obj.matrix_basis, obj.data)
+    stages["mesh_patch_ms"] = (time.perf_counter_ns()-before)/1e6
     if kind == "topology":
         before = spec["blocks"][first:end]
         if (len(before) != 1 or len(bridge.blocks) != 1 or len(bridge.blocks[0]) != 2
@@ -123,6 +137,9 @@ def run(bridge, job):
     spec = json.loads((folder / "scene.json").read_text())
     # Blender may have skipped viewport evaluation on open. Resolve the
     # active camera once, outside edit timing.
+    if job.get("local_edits"):
+        from bulk_mesh import library
+        library()
     edit.stage_cameras(bridge.sc, job["sequence"])
     bpy.context.view_layer.update()
     cmd = ["target/release/examples/production", json.dumps(dict(job, direct=True, live=True))]
@@ -151,7 +168,8 @@ def run(bridge, job):
             for item in commands(bridge.sc, job):
                 t = time.perf_counter_ns()
                 change = json.loads(item) if isinstance(item, str) else item
-                payload = patch(bridge, spec, change)
+                stages = {}
+                payload = patch(bridge, spec, change, stages)
                 sent = time.perf_counter_ns()
                 child.stdin.write(json.dumps(payload, allow_nan=False) + "\n")
                 child.stdin.flush()
@@ -160,7 +178,7 @@ def run(bridge, job):
                 if not line.startswith("FRAME "):
                     raise RuntimeError("renderer rejected patch")
                 row = json.loads(line[6:])
-                row.update(edit=change, blender_ms=(sent-t)/1e6, edit_to_png_ms=elapsed)
+                row.update(edit=change, host_stages=stages, blender_ms=(sent-t)/1e6, edit_to_png_ms=elapsed)
                 frames.append(row)
                 print("EDIT " + json.dumps(row), flush=True)
         finally:

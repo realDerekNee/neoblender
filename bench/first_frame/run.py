@@ -366,6 +366,7 @@ def shader_options(parser):
     parser.add_argument("--stream-mesh", action="store_true", help="build from positions while exporting corners")
     parser.add_argument("--bounded-bands", action="store_true", help="serial 12K path budget, no pre-encoding")
     parser.add_argument("--fine-bands", action="store_true", help="bound both preview and full dispatches to 16K paths")
+    parser.add_argument("--local-edits", action="store_true", help="bulk mesh patches and one reversible BLAS on shared uploads")
     parser.add_argument("--group-bands", action="store_true", help="encode up to four small grids per serial command")
     parser.add_argument("--short-pacing", action="store_true", help="shorter idle intervals for small serial renders")
     parser.add_argument("--still-only", action="store_true", help="compile without wavefront or history kernels")
@@ -383,6 +384,11 @@ def setup(args):
     os.environ.pop("NB_FIRST_FRAME_PREBUILD", None)
     os.environ.pop("NB_FIRST_FRAME_PREENCODE", None)
     os.environ.pop("NB_FIRST_FRAME_GROUP_BANDS", None)
+    os.environ.pop("NB_FIRST_FRAME_RETAIN_BLAS", None)
+    if getattr(args, "local_edits", False):
+        if not args.shared_upload or args.mode not in ("live", "warm"):
+            raise ValueError("local edits require a resident shared upload")
+        os.environ["NB_FIRST_FRAME_RETAIN_BLAS"] = "1"
     if getattr(args, "group_bands", False):
         if not (args.short_pacing and (args.bounded_bands or args.fine_bands)):
             raise ValueError("grouped bands require short pacing and a bounded or fine grid")
@@ -554,7 +560,7 @@ def main():
         if a.mode in ("live", "direct", "warm"):
             job.update(direct=True, atlas=side)
         if a.mode == "live":
-            job.update(live=True, interactive=a.interactive, sequence=edits, repeat=a.repeat)
+            job.update(live=True, local_edits=a.local_edits, interactive=a.interactive, sequence=edits, repeat=a.repeat)
             cmd = blender(src, "capture", job)
         else:
             cmd = [BINARY, json.dumps(job)]

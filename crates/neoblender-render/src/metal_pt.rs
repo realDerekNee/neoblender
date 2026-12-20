@@ -1073,7 +1073,31 @@ fn metal_refit_preserves_shared_corners() {
     }
 }
 
+// Only the immediately preceding opaque build may be restored. The
+// suffix is invariant across an inverse splice, and every position in
+// the changed interval must compare bit for bit, including signed zero.
+struct PriorBlas {
+    edit: BlockResize,
+    old: Vec<[[f32; 3]; 3]>,
+    accel: Retained<ProtocolObject<dyn MTLAccelerationStructure>>,
+}
+
+enum ResizeWork {
+    Build(initial::Build),
+    Restore(Retained<ProtocolObject<dyn MTLAccelerationStructure>>),
+}
+
+impl ResizeWork {
+    fn wait(&self, attempt: &Attempt) -> Result<(), String> {
+        match self {
+            Self::Build(b) => b.wait(attempt),
+            Self::Restore(_) => Ok(()),
+        }
+    }
+}
+
 struct SceneGpuCache {
+    prior: Option<PriorBlas>,
     isolated: bool,
     contacts: Option<ContactCache>,
     large_geometry: bool,
@@ -1170,6 +1194,15 @@ struct BlockResize {
 }
 
 impl BlockResize {
+    fn reverses(self, prior: Self, old: &[[[f32; 3]; 3]], new: &[[[f32; 3]; 3]]) -> bool {
+        self.start == prior.start
+            && self.removed == prior.inserted
+            && self.inserted == prior.removed
+            && self.total == prior.previous_len()
+            && new.len() == self.inserted
+            && slice_bytes(old) == slice_bytes(new)
+    }
+
     fn previous_len(self) -> usize {
         self.total - self.inserted + self.removed
     }
@@ -1217,6 +1250,26 @@ impl BlockResize {
     }
 }
 
+#[test]
+fn inverse_splice_checks_every_position_bit_and_both_boundaries() {
+    let old = BlockResize { start: 5, removed: 2, inserted: 9, total: 30, scale: 1. };
+    let back = BlockResize { start: 5, removed: 9, inserted: 2, total: 23, scale: 1. };
+    let xyz = [[[0.; 3]; 3]; 2];
+    let mut changed = xyz;
+    changed[1][2][2] = -0.;
+    assert!(back.reverses(old, &xyz, &xyz));
+    assert!(!back.reverses(old, &xyz, &changed));
+    assert!(!back.reverses(old, &xyz, &xyz[..1]));
+    for other in [
+        BlockResize { start: 4, ..back },
+        BlockResize { removed: 8, ..back },
+        BlockResize { inserted: 3, ..back },
+        BlockResize { total: 24, ..back },
+    ] {
+        assert!(!other.reverses(old, &xyz, &xyz));
+    }
+}
+
 /// Metal requires a new AS for a different primitive count. Start it as
 /// soon as positions are ready and move only the suffix of each remaining
 /// shared plane while the AS builds. The caller owns the scene exclusively.
@@ -1227,10 +1280,10 @@ fn resize_still(
     mats: &[MatG],
     classes: &[u8],
     edit: BlockResize,
-    flight: Option<initial::Build>,
+    flight: Option<ResizeWork>,
     attempt: &Attempt,
     compute_key: impl FnOnce(),
-) -> Result<Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>, String> {
+) -> Result<Option<ResizeWork>, String> {
     let decline = || {
         if let Some(build) = &flight {
             build.wait(attempt)?;
@@ -1273,8 +1326,9 @@ fn resize_still(
     let build = if let Some(build) = flight {
         build
     } else {
+        sc.prior = None;
         edit.splice(dev, &mut sc.vbufs[0], &xyz)?;
-        initial::Build::submit(sc.vbufs[0].clone(), tris.len())?
+        ResizeWork::Build(initial::Build::submit(sc.vbufs[0].clone(), tris.len())?)
     };
     let upload = (|| -> Result<(), String> {
         edit.splice(dev, &mut sc.b_tris, &geom)?;
@@ -1300,12 +1354,11 @@ fn resize_still(
         eprintln!("NB_STAGE repacked_triangles {}", changed.len());
     }
     sc.n_opaque = tris.len() as u32;
-    sc.accels = vec![build.accel.clone()];
     // The new opaque AS and identity lookup are complete. The shared AS
     // vertex buffer already contains the reference for the next local edit.
     sc.refits = Some((0, Arc::new(RefitTopology::OpaqueDirect)));
     sc.large_geometry = needs_source_query([edit.scale; 3]);
-    Ok(Some(build.command()))
+    Ok(Some(build))
 }
 
 /// All prior readers have finished before the scene is returned to the
@@ -1391,6 +1444,7 @@ fn patch_still(
         .map(|b| b.contents().as_ptr().cast::<[[f32; 3]; 3]>())
         .collect();
     let mut touched = [false; 2];
+    sc.prior = None;
     let packing = Stage::start("patch_upload");
 
     for i in ranges.iter().cloned().flatten() {
@@ -2724,7 +2778,7 @@ pub(crate) struct StillBuffers {
     previous: Option<u128>,
     resize: Option<(u128, BlockResize)>,
     // Exclusive lease on the old scene while Metal reads the new positions.
-    resize_flight: Option<(SceneGpuCache, initial::Build)>,
+    resize_flight: Option<(SceneGpuCache, ResizeWork)>,
     blocks: Vec<u128>,
     scale: f32,
     changed: Vec<std::ops::Range<usize>>,
@@ -2863,11 +2917,12 @@ impl StillBuffers {
     // A second edit invalidates the ticket, never the in-flight resources.
     pub(crate) fn begin_resize(
         &mut self,
-        count: usize,
+        tris: &[crate::bvh::PackedTri],
         start: usize,
         removed: usize,
         update: &[crate::bvh::PackedTri],
     ) -> Result<(), String> {
+        let count = tris.len();
         let Some(key) = self.geometry else { return Ok(()) };
         if self.spare == 0 || self.resize_flight.is_some()
             || std::env::var_os("NB_FIRST_FRAME_SHARED_UPLOAD").is_none()
@@ -2890,8 +2945,24 @@ impl StillBuffers {
         let total = count - removed + update.len();
         let edit = BlockResize { start, removed, inserted: update.len(), total, scale: 0. };
         let xyz: Vec<_> = update.iter().map(triangle_points).collect();
+        let retain = std::env::var_os("NB_FIRST_FRAME_RETAIN_BLAS").is_some()
+            && removed.max(update.len()) <= 65536
+            && total * 36 <= sc.vbufs[0].length()
+            && matches!(sc.refits, Some((0, _)));
+        let prior = sc.prior.take();
+        if retain {
+            sc.prior = Some(PriorBlas {
+                edit,
+                old: tris[start..start + removed].iter().map(triangle_points).collect(),
+                accel: sc.accels[0].clone(),
+            });
+        }
         edit.splice(&g.dev, &mut sc.vbufs[0], &xyz)?;
-        let flight = initial::Build::submit(sc.vbufs[0].clone(), total)?;
+        let flight = if let Some(last) = prior.filter(|p| retain && edit.reverses(p.edit, &p.old, &xyz)) {
+            ResizeWork::Restore(last.accel)
+        } else {
+            ResizeWork::Build(initial::Build::submit(sc.vbufs[0].clone(), total)?)
+        };
         self.resize_flight = Some((sc, flight));
         Ok(())
     }
@@ -3392,10 +3463,24 @@ fn render_attempt(
     if let (Some(sc), Some((previous, edit))) = (sc_guard.as_mut(), resize) {
         if defer_key && previous == sc.key && edit.removed != edit.inserted {
             let speculative = flight.is_some();
-            as_build_cb = resize_still(g, sc, tris, &mats, &classes, edit, flight, attempt, || {
+            let work = resize_still(g, sc, tris, &mats, &classes, edit, flight, attempt, || {
                 scene_key = Some(compute_key());
             })?;
-            if as_build_cb.is_some() {
+            if let Some(work) = work {
+                let accel = match work {
+                    ResizeWork::Build(build) => {
+                        let accel = build.accel.clone();
+                        as_build_cb = Some(build.command());
+                        accel
+                    }
+                    ResizeWork::Restore(accel) => {
+                        if timing() {
+                            eprintln!("NB_STAGE restored_blas 1");
+                        }
+                        accel
+                    }
+                };
+                sc.accels = vec![accel];
                 sc.key = scene_key.expect("successful resize computed its key");
             } else if speculative {
                 sc_guard = None;
@@ -3706,6 +3791,7 @@ fn render_attempt(
         let has_transparent = counts[1] != 0;
         let has_transmission = mats.iter().any(|m| m.p1[2] > 1e-5);
         sc_guard = Some(SceneGpuCache {
+            prior: None,
             isolated,
             contacts: prepared_contacts.or_else(|| {
                 (still.is_some() && has_transmission && curves.is_none()).then(|| ContactCache::new(tris, &mats))
