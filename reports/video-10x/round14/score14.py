@@ -122,7 +122,7 @@ def audit(k):
 
 
 def ledger(verify):
-    logs = []
+    logs = [read("physics/lease")]
     for k in keys:
         for suffix in ("-ref256", "-64", ""):
             logs.extend(read(k + suffix)["locks"])
