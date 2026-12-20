@@ -42,3 +42,19 @@ done
 ```
 
 默认均为 CPU。只有在持有工作区 GPU 排队锁时，才可在该测试中设 `NB_FOG_TEST_METAL=1`。功率从 7 变为 700，无雾和有雾的亮度比在物理档以及产品关钳制档都应在 100 ± 0.15。产品默认钳制档在此反例中应低于 20。此项检验末段光源是否遵循预设，不能据此推断任意场景的钳制比例。
+
+## 已公开的 f02 回放
+
+在审查分支根目录使用 `panel_replay.py`，可单独验任意已提交的移植版。设置 `R5` 为本轮报告目录，`GPU_QUEUE_PY` 指向工作区已经部署的共享 FIFO 工具 `gpu_lock.py`。该工具要支持 `run --` 并由锁所有者直接启动子进程。只把渲染一步放进共享队列。未持有工作区锁的父进程会被拒绝。每次新测指定新的 `OUT`。在另一台机器上只可复算已有结果，跨机器数据不要计为本轮同设备对照。
+
+```sh
+P=bench/physics/panel_replay.py
+DRAW=$(cat "$R5/draw.sha")
+OUT=.audit/panel-core-01
+git fetch origin refs/heads/audit/port-r5-renderer-core
+python3 "$P" prepare "$R5/formal" "$DRAW" "$OUT" --revision FETCH_HEAD
+python3 "$GPU_QUEUE_PY" run -- python3 "$P" render "$R5/formal" "$DRAW" "$OUT"
+python3 "$P" score "$R5/formal" "$DRAW" "$OUT"
+```
+
+`prepare` 记录源提交和二进制摘要。`render` 分产品和仅关钳制两次采集，不计时。`score` 通过临时视图复用原始 Cycles、原封版脚本的输入和设备检查，不改冻结目录。逐种子检查两端全部静帧指标，`replay.json` 中的 `excess`、`clipped`、`energy` 是小数，乘 100 分别得到百分点、百分比、百分比。退出 1 时请查看对应的 `failed`。已知题不计倍数。再次复算会核对保存的结果与原始帧。
