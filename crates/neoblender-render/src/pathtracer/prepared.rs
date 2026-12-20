@@ -643,6 +643,17 @@ impl<'a> PreparedMetalStill<'a> {
         self
     }
 
+    /// Mark elliptic area emitters in enabled-light order. The axes in
+    /// the input profile are diameters scaled by
+    /// sqrt(pi/4). Missing metadata keeps old rectangles unchanged.
+    pub fn with_area_ellipses(mut self, flags: &[bool]) -> Result<Self, String> {
+        if !flags.is_empty() && flags.len() != self.ctx.lights.analytic.len() {
+            return Err("area shape flags do not match enabled lights".into());
+        }
+        self.buffers.area_ellipses = flags.to_vec();
+        Ok(self)
+    }
+
     /// For subpixel displacement the averaged normal can approach zero.
     /// Treat the first moment of an isotropic chart as a cone inclination.
     /// Keep ordinary coherent maps, including seams and macro normals, intact.

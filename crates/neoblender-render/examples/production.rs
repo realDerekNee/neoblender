@@ -290,6 +290,13 @@ fn main() {
 
     neoblender_render::prepare_persistent();
     use neoblender_render::pathtracer::{AreaProfile, PreparedMetalStill};
+    let area_ellipses: Vec<_> = scene
+        .lights
+        .iter()
+        .zip(spec["profiles"].as_array().unwrap())
+        .filter(|(light, _)| light.energy > 0.)
+        .map(|(_, profile)| profile["ellipse"] == true)
+        .collect();
     let profiles: Vec<_> = spec["profiles"]
         .as_array()
         .unwrap()
@@ -580,6 +587,8 @@ fn main() {
                     spec["near"].as_f64().unwrap_or(0.) as f32,
                     &profiles,
                 )
+                .unwrap()
+                .with_area_ellipses(&area_ellipses)
                 .unwrap()
                 .with_pixel_filter(match spec["limits"]["source_filter"].as_str() {
                     Some("GAUSSIAN") => neoblender_render::pathtracer::StillFilter::Gaussian,

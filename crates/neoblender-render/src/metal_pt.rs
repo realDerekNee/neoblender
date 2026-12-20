@@ -3545,6 +3545,7 @@ pub(crate) struct StillBuffers {
     pub(crate) nodes: Vec<(usize, crate::material_nodes::Program)>,
     no_shadow: Vec<usize>,
     hard_normal_boundaries: Vec<usize>,
+    pub(crate) area_ellipses: Vec<bool>,
     pub(crate) lamp_flags: Vec<(bool, bool, Option<u32>)>,
     pub(crate) glossy: Vec<usize>,
     pub(crate) ramps: Vec<(usize, Vec<[f32; 4]>, Option<[f32; 2]>)>,
@@ -3993,9 +3994,16 @@ fn render_attempt(
     let ls = &ctx.lights;
     let mut lights: Vec<LightG> = ls.analytic.iter().map(light_g).collect();
     if let Some(state) = &still {
+        // The top bit is only meaningful for finite area lights. Preserve
+        // equal-area widths for light selection, including legacy profiles.
+        for (light, &ellipse) in lights.iter_mut().zip(&state.area_ellipses) {
+            if ellipse && light.kind == 0 {
+                light.has_spot |= 1 << 31;
+            }
+        }
         // Keep bit zero for the spot cone. The card mask is stored separately.
         for (light, &(no_shadow, no_mis, limit)) in lights.iter_mut().zip(&state.lamp_flags) {
-            // Bits 3..31 store the first excluded depth. Zero denotes no limit.
+            // Bits 3..30 store the first excluded depth. Zero denotes no limit.
             // The path guard itself stops at 64, so larger limits never bind.
             let stop = limit.filter(|&n| n < 64).map_or(0, |n| n + 1);
             light.has_spot |= (u32::from(no_shadow) << 1) | (u32::from(no_mis) << 2) | (stop << 3);

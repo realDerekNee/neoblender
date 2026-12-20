@@ -2310,6 +2310,35 @@ inline bool rect_intersect(float3 o, float3 d, float3 cc, float3 u, float3 v, fl
     return fabs(dot(q, u)) <= lu * 0.5f && fabs(dot(q, v)) <= lv * 0.5f;
 }
 
+// Area profiles store equal-area widths so flux, falloff, and the light
+// selection table keep their meaning. The actual ellipse has semiaxes
+// (width, height) / sqrt(pi). Use its projected density on both MIS paths.
+constant uint AREA_ELLIPSE = 1u << 31;
+inline bool area_ellipse(LightG l) {
+    return (l.has_spot & AREA_ELLIPSE) != 0u;
+}
+inline float ellipse_density(LightG l, float3 origin, float3 q) {
+    float projected=dot(origin-l.a.xyz,l.d.xyz);
+    float dist=length(q-origin);
+    float denom=l.a.w*l.b.w*projected;
+    return denom>0.f ? dist*dist*dist/denom : 0.f;
+}
+inline bool area_intersect(LightG l, float3 o, float3 d, thread float &t) {
+    if (!area_ellipse(l))
+        return rect_intersect(o,d,l.a.xyz,l.b.xyz,l.c.xyz,l.a.w,l.b.w,l.d.xyz,t);
+    float dn=dot(d,l.d.xyz);
+    if (dn>=0.f || l.a.w<=0.f || l.b.w<=0.f) return false;
+    t=dot(l.a.xyz-o,l.d.xyz)/dn;
+    if (!(t>0.f)) return false;
+    float3 q=o+d*t-l.a.xyz;
+    float2 xy=float2(dot(q,l.b.xyz)/l.a.w,dot(q,l.c.xyz)/l.b.w);
+    return dot(xy,xy)<=INV_PI_F;
+}
+inline float area_density(LightG l, float3 p, float3 q) {
+    if (area_ellipse(l)) return ellipse_density(l,p,q);
+    return rect_sample(p,l.a.xyz,l.b.xyz,l.a.w,l.c.xyz,l.b.w,false,0.f,0.f,q);
+}
+
 // Same MIS domain as the CPU. pdf excludes discrete light selection.
 struct AnalyticHit { float dist; float3 le; float pdf; };
 
@@ -2806,7 +2835,7 @@ inline uint grid_light(thread const Ctx &c,float3 p,float3 normal,float u,uint s
 // without redistributing its probability to the remaining emitters.
 inline bool lamp_visible_at(thread const Ctx &c,uint idx,uint bounce) {
     if (idx>=c.P->n_lights) return true;
-    uint stop=c.lights[idx].has_spot>>3u;
+    uint stop=(c.lights[idx].has_spot & ~AREA_ELLIPSE)>>3u;
     return !stop || bounce<stop;
 }
 
@@ -2876,7 +2905,14 @@ inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, fl
         float lu = l.a.w, lv = l.b.w;
         if (dot(p - cc, ln) <= 0.0f) return false;
         float3 q;
-        float pdf = rect_sample(p, cc, au, lu, av, lv, true, u.y, u.z, q);
+        float pdf;
+        if (area_ellipse(l)) {
+            float2 xy=sample_disk(u.y,u.z)*sqrt(INV_PI_F);
+            q=cc+au*(lu*xy.x)+av*(lv*xy.y);
+            pdf=ellipse_density(l,p,q);
+        } else {
+            pdf=rect_sample(p,cc,au,lu,av,lv,true,u.y,u.z,q);
+        }
         if (pdf <= 0.0f) return false;
         float3 to = q - p;
         float dist = length(to);
@@ -3786,7 +3822,7 @@ inline void specular_guide(thread const Accels &A, thread const Ctx &c,
                 LightG l = c.lights[li];
                 if (l.kind == 0u) {
                     float t;
-                    if (!rect_intersect(o, d, l.a.xyz, l.b.xyz, l.c.xyz, l.a.w, l.b.w, l.d.xyz, t) || t >= t_lt) continue;
+                    if (!area_intersect(l,o,d,t) || t >= t_lt) continue;
                     hit = AnalyticHit{t, l.le.xyz, 0.0f};
                 } else if (!round_light_hit(l, o, d, o, t_lt, hit)) continue;
                 t_lt = hit.dist;
@@ -4870,23 +4906,20 @@ inline float layer_ior(float ior,float mu,float blend,float gain) {
     return (1.f+root)/(1.f-root);
 }
 
-// Use per-pixel secants across Voronoi cell boundaries. The analytic
-// gradient is discontinuous there. Retain it for indirect rays.
-inline float3 cell_gradient(thread const Ctx &c,uint slot,float3 p,float3 n,float3 d,float scale,float4 field,bool camera) {
-    if (camera) {
-        float depth=dot(p-c.P->eye.xyz,c.P->fwd.xyz);
-        float step=depth*(2.f*c.P->half_w/film_size(*c.P).x);
-        float dn=dot(d,n);
-        if (abs(dn)>1.e-4f && step>1.e-7f) {
-            float3 u=c.P->right.xyz,v=c.P->up.xyz;
-            float3 x=(u-d*(dot(n,u)/dn))*step, y=(v-d*(dot(n,v)/dn))*step;
-            float3 rx=cross(y,n),ry=cross(n,x);
-            float det=dot(x,rx);
-            if(abs(det)>1.e-15f) {
-                float hx=cell_f1(xform_point(c,slot,p+x)*scale).x-field.x;
-                float hy=cell_f1(xform_point(c,slot,p+y)*scale).x-field.x;
-                return (hx*rx+hy*ry)/det;
-            }
+// Object-space bump offsets are taken in the compact differential frame
+// at the hit. Camera right/up and projected screen-space rays cross
+// different cell boundaries, especially at grazing angles.
+inline float3 cell_gradient(thread const Ctx &c,uint slot,float3 p,float3 n,float3 ng,float scale,float4 field,float step) {
+    if (step>1.e-8f) {
+        float3 axis=cross(float3(1),ng);
+        if (dot(axis,axis)<1.e-12f) axis=cross(float3(-1,1,1),ng);
+        float3 x=safe_normalize(axis)*step, y=cross(ng,x);
+        float3 rx=cross(y,n),ry=cross(n,x);
+        float det=dot(x,rx);
+        if (abs(det)>1.e-16f) {
+            float hx=cell_f1(xform_point(c,slot,p+x)*scale).x-field.x;
+            float hy=cell_f1(xform_point(c,slot,p+y)*scale).x-field.x;
+            return (hx*rx+hy*ry)/det;
         }
     }
     float3 grad=xform_grad(c,slot,field.yzw*scale);
@@ -5088,11 +5121,11 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 if (l.kind != 0u) {
                     if (l.kind == 2u && !FC_LIGHTMIX && P.limits.w && li + 1u == P.group_count) continue;
                     if (!round_light_hit(l, o, d, o - d * st.mis_distance, t_geo, hit)) continue;
-                } else if (rect_intersect(o, d, l.a.xyz, l.b.xyz, l.c.xyz, l.a.w, l.b.w, l.d.xyz, t) && t < t_geo) {
+                } else if (area_intersect(l,o,d,t) && t < t_geo) {
                     float3 dummy;
                     float3 mis_o = o - d * st.mis_distance;
                     dummy = o + d * t;
-                    float pdf_sa = rect_sample(mis_o, l.a.xyz, l.b.xyz, l.a.w, l.c.xyz, l.b.w, false, 0.0f, 0.0f, dummy);
+                    float pdf_sa = area_density(l,mis_o,dummy);
                     hit = AnalyticHit{t, rect_radiance(l, t), pdf_sa};
                 } else continue;
                 float lp = hit.pdf * hit_selection(c,st.bounce,li,light_sel_pdf(c, (o - d * st.mis_distance), li,st.mis_n));
@@ -5376,7 +5409,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             rough=f.x*curves.x+curves.y;
             coat_roughness=f.x*curves.z+curves.w;
             if(gain>0.f) surface_ior=layer_ior(surface_ior,dot(wi,n),params.w,gain);
-            float3 grad=cell_gradient(c,slot,p,n,d,params.x,f,st.camera_ray);
+            float3 grad=cell_gradient(c,slot,p,n,ng,params.x,f,st.footprint);
             float3 bumped=safe_normalize(n-params.z*grad);
             n=safe_normalize(mix(n,bumped,saturate(params.y)));
         }
@@ -8841,11 +8874,11 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                     AnalyticHit hit;
                     if (FC_RECT_ENTRIES == 0u && l.kind != 0u) {
                         if (!round_light_hit(l, o, d, o - d * mis_distance, t_geo, hit)) continue;
-                    } else if (rect_intersect(o, d, l.a.xyz, l.b.xyz, l.c.xyz, l.a.w, l.b.w, l.d.xyz, t) && t < t_geo) {
+                    } else if (area_intersect(l,o,d,t) && t < t_geo) {
                         float3 dummy;
                         float3 mis_o = o - d * mis_distance;
                         dummy = o + d * t;
-                        float pdf_sa = rect_sample(mis_o, l.a.xyz, l.b.xyz, l.a.w, l.c.xyz, l.b.w, false, 0.0f, 0.0f, dummy);
+                        float pdf_sa = area_density(l,mis_o,dummy);
                         hit = AnalyticHit{t, rect_radiance(l, t), pdf_sa};
                     } else continue;
                     float lp = hit.pdf * light_sel_pdf(c, (o - d * mis_distance), li);
