@@ -436,7 +436,11 @@ inline float4 visible_bsdf(thread const Closure &cl,float3 wi,float3 wo,uint mas
     float4 result=0;
     for(uint i=0;i<cl.n;i++){
         auto l=cl.lobes[i];
-        uint channel=trans?8u:(l.kind==K_DIFFUSE?2u:4u);
+        // Legacy hair has distinct reflection and transmission closures.
+        // A round curve's geometric normal points along the incoming ray.
+        // It does not classify the lamp visibility of the selected closure.
+        bool hair=l.kind==K_FIBER&&l.eta<=1.f;
+        uint channel=hair?(l.eta<0.f?8u:4u):(trans?8u:(l.kind==K_DIFFUSE?2u:4u));
         float4 val=compensated_lobe(cl,l,wi,wo,trans);
         if(channel&mask)result.xyz+=val.xyz;
         result.w+=val.w*l.sw;

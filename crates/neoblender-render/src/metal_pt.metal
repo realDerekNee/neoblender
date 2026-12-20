@@ -1109,7 +1109,18 @@ inline float3 fiber_sample(thread const Lobe &l,float3 wi,float4 u, thread uint 
 inline float2 legacy_hair_bounds(thread const Lobe &l,float theta) {
     return atan((float2(-.25f,.25f)*PI_F + (.5f*theta-l.tint.x))/l.alpha);
 }
+#ifdef NB_INSTANCED
+// axis.xyz holds the unperturbed strand normal. l.n is the tangent.
+// Use the same support test for direct lighting and the other lobes in MIS.
+inline bool legacy_hair_support(thread const Lobe &l,float3 wi,float3 wo) {
+    if ((l.eta < 0.f) != (dot(l.axis.xyz, wo) < 0.f)) return false;
+    return l.eta < 0.f || dot(wi - l.n * dot(wi, l.n), wo) >= 0.f;
+}
+#endif
 inline float4 legacy_hair_eval(thread const Lobe &l,float3 wi,float3 wo,bool sampled=false) {
+#ifdef NB_INSTANCED
+    if (!sampled && !legacy_hair_support(l, wi, wo)) return 0.f;
+#endif
     float a=clamp(dot(l.n,wi),-1.f,1.f),b=clamp(dot(l.n,wo),-1.f,1.f);
     float ci=sqrt(max(0.f,1.f-b*b));
     if(ci<.001f)return 0.f;
@@ -1117,7 +1128,10 @@ inline float4 legacy_hair_eval(thread const Lobe &l,float3 wi,float3 wo,bool sam
     float phi=acos(cosPhi),width=abs(l.eta);
     float azimuth;
     if(l.eta>0.f){
-        if((!sampled && cosPhi<0.f) || phi>=PI_F*width)return 0.f;
+#ifndef NB_INSTANCED
+        if (!sampled && cosPhi < 0.f) return 0.f;
+#endif
+        if (phi >= PI_F * width) return 0.f;
         azimuth=.25f*cos(.5f*phi/width)/width;
     }else{
         float p=PI_F-phi;
@@ -1628,6 +1642,16 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
     bool gtrans = dot(c.ng, wo) < 0.0f;
     if (l.kind != K_FIBER && (label == L_TRANSMIT) != gtrans) return false;
     float4 e = eval_closure(c, wi, wo);
+#ifdef NB_INSTANCED
+    // The chosen lobe samples its entire azimuthal distribution. If the
+    // evaluation above excluded that draw, restore only its contribution
+    // and its share of the mixture PDF. Other lobes keep their own support.
+    if (l.kind == K_FIBER && l.eta <= 1.f && !legacy_hair_support(l, wi, wo)) {
+        float4 draw = legacy_hair_eval(l, wi, wo, true);
+        e.xyz += draw.xyz;
+        e.w += draw.w * l.sw / c.sw_sum;
+    }
+#endif
     if (!(e.w > 0.0f) || is_zero(e.xyz)) return false;
     f = e.xyz*correction;
     pdf = e.w;

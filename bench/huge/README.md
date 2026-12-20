@@ -596,7 +596,9 @@ Treat visible differences within the sampling noise as unresolved.
 
 ## R7 · Separate residual and measured noise
 
-Use the two independent 128 spp halves from R6 for both engines. The
+Use the two independent 128 spp controls from the R6 protocol.
+Reuse the frozen Cycles images and regenerate both native controls
+for the current binary and snapshot. The
 bias test uses the cross-inner-product of the two residuals in scene-linear
 RGB divided by the cross-inner-product of the two Cycles images. Keep the
 signed statistic, including negative values. A nonpositive value means
@@ -622,23 +624,27 @@ for the speed claim.
 P=.venv-bpy/bin/python
 out=target/huge/r7
 mkdir -p "$out"
-"$P" bench/huge/native.py capture fast7 spring junk
+"$P" bench/huge/native.py capture root7 spring junk
 for scene in spring junk; do
-    n=32
+    n=20
     if [ "$scene" = junk ]; then n=24; fi
-    "$P" bench/huge/native.py paired final7 "$scene" --source fast7 --spp "$n" --seed 17431 --repeat 4
-    "$P" bench/huge/native.py compose gfinal7 "$scene" --source final7 --compositor gpu
+    for run in day07 day17; do
+        "$P" bench/huge/cold.py "$run" "$scene" "$n"
+    done
+    "$P" bench/huge/native.py paired v7 "$scene" --source root7 --spp "$n" --seed 17431 --repeat 4
+    "$P" bench/huge/native.py compose gv7 "$scene" --source v7 --compositor gpu
     for seed in 69061 91387 233 9941; do
         samples=$n
         if [ "$seed" -lt 10000 ]; then samples=128; fi
-        "$P" bench/huge/native.py paired "final7r$seed" "$scene" --source fast7 --spp "$samples" --seed "$seed"
+        "$P" bench/huge/native.py paired "v7r$seed" "$scene" --source root7 --spp "$samples" --seed "$seed"
     done
-    "$P" bench/huge/split_gate.py "$scene" fast7 final7 final7r "$n" "$out/$scene.json"
+    "$P" bench/huge/cold_score.py "$scene" v7 "$out/cold-$scene.json" day07 day17
+    "$P" bench/huge/split_gate.py "$scene" root7 v7 v7r "$n" "$out/$scene.json"
 done
 "$P" bench/huge/native.py capture sealed7 spring junk --seal
 "$P" bench/huge/native.py reopen reuse7 spring junk --source sealed7
-"$P" bench/huge/transport.py native final7 stream5 spring-skin junk-skin junk-smoke
-"$P" bench/huge/transport_score.py final7 pairs6 "$out/transport.json"
+"$P" bench/huge/transport.py native v7 stream5 spring-skin junk-skin junk-smoke
+"$P" bench/huge/transport_score.py v7 pairs6 "$out/transport.json"
 ```
 
 For a different native budget use a fresh tag for the three timed seeds
@@ -673,7 +679,27 @@ stops when Blender finishes composition. The supervising process
 checks both children together under one GPU lease. Measure the first
 pipeline compilation separately from repeated fresh opens.
 
+The main pipeline is compiled on one scoped worker while the render
+thread transfers geometry and builds the acceleration structures.
+`pipeline_ready_ms` and `bvh_ready_ms` are both measured from the start
+of load and may overlap. Use `load_ms` once. The cold score records the
+time outside the export, load, first trace, handoff and compositor.
+Compare fresh and steady films at the same seed, including the linear
+image distance and the maximum display code difference. Keep any
+difference visible in the report.
+
+For the high-sample local comparison regenerate the four native
+references at the resolution of the original measured camera.
+
 ```sh
-"$P" bench/huge/cold.py first7 spring 20
-"$P" bench/huge/cold.py first7 junk 24
+for scene in spring junk; do
+    n=384
+    if [ "$scene" = junk ]; then n=896; fi
+    i=0
+    for seed in 11371 35267 71429 93563; do
+        "$P" bench/huge/native.py paired "full7$i" "$scene" --source root7 --spp "$n" --seed "$seed"
+        i=$((i+1))
+    done
+    "$P" bench/huge/linear_groups.py "$scene" root7 full7 r6 "$out/high-$scene.json"
+done
 ```

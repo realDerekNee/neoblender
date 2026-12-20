@@ -1088,7 +1088,7 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
             float3 reflectance=w*base;
             float azimuth=clamp(NODE_F(4),.001f,1.f)*(multi?-1.f:1.f);
             node_push(cl,aov,want,K_FIBER,axis,reflectance,reflectance,clamp(rough,.001f,1.f),azimuth,
-                      float3(offset,0,0),0.f,0.f,1.f);
+                      float3(offset,0,0),float4(q.n,1.f),0.f,1.f);
             continue;
         }
 #endif

@@ -329,9 +329,16 @@ pub fn render(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result<V
     {
         return Err("invalid render request".into());
     }
-    autoreleasepool(|_| render_inner(dir, spp, seed, runs, tag))
+    std::thread::scope(|scope| autoreleasepool(|_| render_inner(scope, dir, spp, seed, runs, tag)))
 }
-fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result<Value> {
+fn render_inner<'scope>(
+    scope: &'scope std::thread::Scope<'scope, '_>,
+    dir: &Path,
+    spp: u32,
+    seed: u32,
+    runs: u32,
+    tag: &str,
+) -> Result<Value> {
     let start = Instant::now();
     let mut spec: Spec = serde_json::from_reader(BufReader::new(
         File::open(dir.join("native.json")).map_err(|e| e.to_string())?,
@@ -399,45 +406,6 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
     if !(1..=384).contains(&registers) {
         return Err("register count".into());
     }
-    let stream = |name, count, stride| read_stream(d, dir, name, count, stride);
-    let corners = stream("corners.bin", c.corners, 32)?;
-    let points = stream("points.bin", c.points, 16)?;
-    let roots = stream("roots.bin", c.strands, 32)?;
-    let arcs = stream("arcs.bin", c.points, 4)?;
-    let channels = stream("channels.bin", c.extra, 16)?;
-    let mut placements = stream("instances.bin", c.placements, 64)?;
-    let mut descriptors = Vec::new();
-    let data = region(&mut placements, 0, c.placements, 64)?;
-    for (idx, xyz) in locations {
-        let base = idx * 64 + 36;
-        for (out, value) in data[base..base + 12].chunks_exact_mut(4).zip(xyz) {
-            out.copy_from_slice(&value.to_le_bytes());
-        }
-    }
-    for item in data.chunks_exact(64) {
-        let f = |i: usize| f32::from_le_bytes(item[i * 4..i * 4 + 4].try_into().unwrap());
-        let v = |i| [f(i), f(i + 1), f(i + 2)];
-        if !(0.0..spec.assets.len() as f32).contains(&f(12)) || f(12).fract() != 0. || !(0.0..64.).contains(&f(13)) {
-            return Err("bad instanced geometry index".into());
-        }
-        let mut inst = instance(f(12) as u32, v(9), [v(0), v(3), v(6)]);
-        inst.mask = f(13) as u32;
-        descriptors.push(inst);
-    }
-    if profile {
-        let mut uses = vec![0; spec.assets.len()];
-        for i in &descriptors {
-            uses[i.accelerationStructureIndex as usize] += 1;
-        }
-        for i in &mut descriptors {
-            let k = i.accelerationStructureIndex as usize;
-            if spec.assets[k].stride == 0 && i.mask & 1 != 0 {
-                i.mask |= if uses[k] == 1 { 192 } else { 64 };
-            }
-        }
-    }
-    let instances = buf_with(d, &descriptors).ok_or("instances")?;
-    drop(descriptors);
     let mut atlas = Atlas::default();
     let mut code = Vec::new();
     let mut offsets = Vec::new();
@@ -522,16 +490,66 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
     } else {
         source
     };
-    let lib = d
-        .newLibraryWithSource_options_error(&NSString::from_str(&source), None)
-        .map_err(|e| e.localizedDescription().to_string())?;
-    let kernel = lib
-        .newFunctionWithName(&NSString::from_str("trace_instanced"))
-        .ok_or("entry")?;
-    let pso = d
-        .newComputePipelineStateWithFunction_error(&kernel)
-        .map_err(|e| e.localizedDescription().to_string())?;
-    eprintln!("Pipeline {} ms", start.elapsed().as_millis());
+    // Material layouts determine the shader. Neither mesh upload nor acceleration
+    // structure construction needs it. Joining a scoped worker also fences error
+    // paths so no compiler can outlive the frame's resource guard.
+    let device = dev.clone();
+    let compile = std::thread::Builder::new()
+        .name("scene-pipeline".into())
+        .spawn_scoped(scope, move || {
+            autoreleasepool(|_| {
+                let lib = device
+                    .newLibraryWithSource_options_error(&NSString::from_str(&source), None)
+                    .map_err(|e| e.localizedDescription().to_string())?;
+                let kernel = lib
+                    .newFunctionWithName(&NSString::from_str("trace_instanced"))
+                    .ok_or("entry")?;
+                let pso = device
+                    .newComputePipelineStateWithFunction_error(&kernel)
+                    .map_err(|e| e.localizedDescription().to_string())?;
+                Ok::<_, String>((lib, pso, start.elapsed().as_secs_f64() * 1e3))
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    let stream = |name, count, stride| read_stream(d, dir, name, count, stride);
+    let corners = stream("corners.bin", c.corners, 32)?;
+    let points = stream("points.bin", c.points, 16)?;
+    let roots = stream("roots.bin", c.strands, 32)?;
+    let arcs = stream("arcs.bin", c.points, 4)?;
+    let channels = stream("channels.bin", c.extra, 16)?;
+    let mut placements = stream("instances.bin", c.placements, 64)?;
+    let mut descriptors = Vec::new();
+    let data = region(&mut placements, 0, c.placements, 64)?;
+    for (idx, xyz) in locations {
+        let base = idx * 64 + 36;
+        for (out, value) in data[base..base + 12].chunks_exact_mut(4).zip(xyz) {
+            out.copy_from_slice(&value.to_le_bytes());
+        }
+    }
+    for item in data.chunks_exact(64) {
+        let f = |i: usize| f32::from_le_bytes(item[i * 4..i * 4 + 4].try_into().unwrap());
+        let v = |i| [f(i), f(i + 1), f(i + 2)];
+        if !(0.0..spec.assets.len() as f32).contains(&f(12)) || f(12).fract() != 0. || !(0.0..64.).contains(&f(13)) {
+            return Err("bad instanced geometry index".into());
+        }
+        let mut inst = instance(f(12) as u32, v(9), [v(0), v(3), v(6)]);
+        inst.mask = f(13) as u32;
+        descriptors.push(inst);
+    }
+    if profile {
+        let mut uses = vec![0; spec.assets.len()];
+        for i in &descriptors {
+            uses[i.accelerationStructureIndex as usize] += 1;
+        }
+        for i in &mut descriptors {
+            let k = i.accelerationStructureIndex as usize;
+            if spec.assets[k].stride == 0 && i.mask & 1 != 0 {
+                i.mask |= if uses[k] == 1 { 192 } else { 64 };
+            }
+        }
+    }
+    let instances = buf_with(d, &descriptors).ok_or("instances")?;
+    drop(descriptors);
     let bytes = (code.len() + atlas.rows.len()) * 16;
     let mut program_buffer = d
         .newBufferWithLength_options(bytes.max(16), MTLResourceOptions::StorageModeShared)
@@ -623,89 +641,6 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
         .newBufferWithLength_options(output_size * group as usize, MTLResourceOptions::StorageModeShared)
         .ok_or("film")?;
     let stages = if wave { depth as usize + 1 } else { 1 };
-    let continuations = if wave {
-        let paths = || {
-            d.newBufferWithLength_options((w * h * group) as usize * 192, MTLResourceOptions::StorageModePrivate)
-                .ok_or("continuation")
-        };
-        let counters = d
-            .newBufferWithLength_options(4096, MTLResourceOptions::StorageModeShared)
-            .ok_or("counts")?;
-        let rank = || {
-            d.newBufferWithLength_options((w * h * group) as usize * 4, MTLResourceOptions::StorageModePrivate)
-                .ok_or("ranks")
-        };
-        let f = lib
-            .newFunctionWithName(&NSString::from_str("order_paths"))
-            .ok_or("order")?;
-        let p = d
-            .newComputePipelineStateWithFunction_error(&f)
-            .map_err(|e| e.localizedDescription().to_string())?;
-        let f = lib
-            .newFunctionWithName(&NSString::from_str("dispatch_paths"))
-            .ok_or("path scan")?;
-        let scan = d
-            .newComputePipelineStateWithFunction_error(&f)
-            .map_err(|e| e.localizedDescription().to_string())?;
-        let args = d
-            .newBufferWithLength_options(16, MTLResourceOptions::StorageModePrivate)
-            .ok_or("indirect size")?;
-        Some((counters, [paths()?, paths()?], rank()?, rank()?, p, scan, args))
-    } else {
-        None
-    };
-    let fold = if wave && group > 1 {
-        let f = lib
-            .newFunctionWithName(&NSString::from_str("fold_samples"))
-            .ok_or("film reduction")?;
-        Some(
-            d.newComputePipelineStateWithFunction_error(&f)
-                .map_err(|e| e.localizedDescription().to_string())?,
-        )
-    } else {
-        None
-    };
-    let resolve = if deferred {
-        let b = d
-            .newBufferWithLength_options(pending_size * group as usize, MTLResourceOptions::StorageModePrivate)
-            .ok_or("shadow queue")?;
-        let f = lib
-            .newFunctionWithName(&NSString::from_str("resolve_instanced"))
-            .ok_or("resolve entry")?;
-        let pipe = d
-            .newComputePipelineStateWithFunction_error(&f)
-            .map_err(|e| e.localizedDescription().to_string())?;
-        Some((b, pipe))
-    } else {
-        None
-    };
-    let replay = if profile {
-        if output_size > 140 << 20 {
-            return Err("ray replay budget".into());
-        }
-        let alloc = |n| {
-            d.newBufferWithLength_options(n, MTLResourceOptions::StorageModeShared)
-                .ok_or("replay buffer")
-        };
-        let bank = alloc(STEPS * output_size)?;
-        // Zero masks terminate the per-pixel histories.
-        unsafe {
-            bank.contents()
-                .as_ptr()
-                .cast::<u8>()
-                .write_bytes(0, STEPS * output_size);
-        }
-        let result = alloc(output_size / 3)?;
-        let f = lib
-            .newFunctionWithName(&NSString::from_str("replay_instanced"))
-            .ok_or("replay")?;
-        let pipe = d
-            .newComputePipelineStateWithFunction_error(&f)
-            .map_err(|e| e.localizedDescription().to_string())?;
-        Some((bank, result, pipe))
-    } else {
-        None
-    };
     let mut peak = d.currentAllocatedSize();
     eprintln!("Ready for build {:.1} MiB", peak as f64 / 1048576.);
     let prep = start.elapsed().as_secs_f64() * 1e3;
@@ -810,8 +745,95 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
     ae.endEncoding();
     peak = peak.max(d.currentAllocatedSize());
     intervals.push(complete(&cb)?);
+    let bvh_done = start.elapsed().as_secs_f64() * 1e3;
+    let (lib, pso, pipeline_ms) = compile.join().map_err(|_| "Metal pipeline worker panicked")??;
+    eprintln!("Pipeline {pipeline_ms:.1} ms, acceleration structures {bvh_done:.1} ms");
+    let continuations = if wave {
+        let paths = || {
+            d.newBufferWithLength_options((w * h * group) as usize * 192, MTLResourceOptions::StorageModePrivate)
+                .ok_or("continuation")
+        };
+        let counters = d
+            .newBufferWithLength_options(4096, MTLResourceOptions::StorageModeShared)
+            .ok_or("counts")?;
+        let rank = || {
+            d.newBufferWithLength_options((w * h * group) as usize * 4, MTLResourceOptions::StorageModePrivate)
+                .ok_or("ranks")
+        };
+        let f = lib
+            .newFunctionWithName(&NSString::from_str("order_paths"))
+            .ok_or("order")?;
+        let p = d
+            .newComputePipelineStateWithFunction_error(&f)
+            .map_err(|e| e.localizedDescription().to_string())?;
+        let f = lib
+            .newFunctionWithName(&NSString::from_str("dispatch_paths"))
+            .ok_or("path scan")?;
+        let scan = d
+            .newComputePipelineStateWithFunction_error(&f)
+            .map_err(|e| e.localizedDescription().to_string())?;
+        let args = d
+            .newBufferWithLength_options(16, MTLResourceOptions::StorageModePrivate)
+            .ok_or("indirect size")?;
+        Some((counters, [paths()?, paths()?], rank()?, rank()?, p, scan, args))
+    } else {
+        None
+    };
+    let fold = if wave && group > 1 {
+        let f = lib
+            .newFunctionWithName(&NSString::from_str("fold_samples"))
+            .ok_or("film reduction")?;
+        Some(
+            d.newComputePipelineStateWithFunction_error(&f)
+                .map_err(|e| e.localizedDescription().to_string())?,
+        )
+    } else {
+        None
+    };
+    let resolve = if deferred {
+        let b = d
+            .newBufferWithLength_options(pending_size * group as usize, MTLResourceOptions::StorageModePrivate)
+            .ok_or("shadow queue")?;
+        let f = lib
+            .newFunctionWithName(&NSString::from_str("resolve_instanced"))
+            .ok_or("resolve entry")?;
+        let pipe = d
+            .newComputePipelineStateWithFunction_error(&f)
+            .map_err(|e| e.localizedDescription().to_string())?;
+        Some((b, pipe))
+    } else {
+        None
+    };
+    let replay = if profile {
+        if output_size > 140 << 20 {
+            return Err("ray replay budget".into());
+        }
+        let alloc = |n| {
+            d.newBufferWithLength_options(n, MTLResourceOptions::StorageModeShared)
+                .ok_or("replay buffer")
+        };
+        let bank = alloc(STEPS * output_size)?;
+        // Zero masks terminate the per-pixel histories.
+        unsafe {
+            bank.contents()
+                .as_ptr()
+                .cast::<u8>()
+                .write_bytes(0, STEPS * output_size);
+        }
+        let result = alloc(output_size / 3)?;
+        let f = lib
+            .newFunctionWithName(&NSString::from_str("replay_instanced"))
+            .ok_or("replay")?;
+        let pipe = d
+            .newComputePipelineStateWithFunction_error(&f)
+            .map_err(|e| e.localizedDescription().to_string())?;
+        Some((bank, result, pipe))
+    } else {
+        None
+    };
+    peak = peak.max(d.currentAllocatedSize());
     let ready = start.elapsed().as_secs_f64() * 1e3;
-    eprintln!("BVH complete at {ready:.1} ms");
+    eprintln!("Ready to trace at {ready:.1} ms");
     let mut times = vec![];
     let mut gpu = vec![];
     let mut stream_counts = vec![];
@@ -1048,7 +1070,7 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
         Value::Null
     };
     Ok(
-        json!({"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs}),
+        json!({"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs}),
     )
 }
 
