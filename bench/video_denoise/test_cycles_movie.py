@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 import bounded
 from cycles_movie import has_overlap, load_records, movie, render_chunk
-from movie_times import check_chunks, chosen_median, ratios, single_trial, traced_spp
+from movie_times import check_chunks, chosen_median, ratios, same_db, single_trial, traced_spp
 
 
 class MovieTimer(unittest.TestCase):
@@ -147,10 +147,16 @@ class MovieTimer(unittest.TestCase):
             with self.assertRaises(ValueError):
                 single_trial(bad, log)
 
+    def test_no_ratio_without_actual_match(self):
+        for pair in [(37.26, 38.29), (32.2351, 32.2449), (32.2349, 32.2351),
+                     (float('inf'), float('inf')), (float('nan'), 32.)]:
+            self.assertFalse(same_db(*pair))
+            self.assertEqual(ratios(True, [], 2., 5., 1., *pair), (None, None))
+
     def test_publish_ratios_only_with_isolation_and_parity(self):
-        self.assertEqual(ratios(True, [], 2., 5., 1.), (2.5, 3.))
-        self.assertEqual(ratios(False, [], 2., 5., 1.), (None, None))
-        self.assertEqual(ratios(True, [('1', 'ffmpeg')], 2., 5., 1.), (None, None))
+        self.assertEqual(ratios(True, [], 2., 5., 1., 32.24252, 32.23947), (2.5, 3.))
+        self.assertEqual(ratios(False, [], 2., 5., 1., 32.24252, 32.23947), (None, None))
+        self.assertEqual(ratios(True, [('1', 'ffmpeg')], 2., 5., 1., 32.24252, 32.23947), (None, None))
 
     def test_timing_selection(self):
         runs = [dict(run=str(i), seconds=t, chosen_median=str(i == 1))

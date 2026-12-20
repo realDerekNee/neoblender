@@ -96,17 +96,26 @@ def traced_spp(details):
     return sum(counts) / math.prod(shape)
 
 
-def ratios(quality_passed, overlap, seconds, render, encode):
-    if not quality_passed or overlap:
+def same_db(a, b):
+    """Require the same displayed hundredth and less than half a unit of rounding error."""
+    return (math.isfinite(a) and math.isfinite(b) and abs(a - b) < .005
+            and format(a, '.2f') == format(b, '.2f'))
+
+
+def ratios(quality_passed, overlap, seconds, render, encode, nb_db, cy_db):
+    if not quality_passed or overlap or not same_db(nb_db, cy_db):
         return None, None
     return render / seconds, (render + encode) / seconds
 
 
-def compare(out, data, film, name, source, require_isolation=False, single=False):
+def compare(out, data, film, name, source, require_isolation=False, single=False,
+            *, samples=None, phone_limit=None):
     from quality import measure, read
 
     spp, count, fps, mid = PROFILES[name]
-    rows = load_records(source / (name + '.jsonl'), name)
+    if samples is not None:
+        spp = samples
+    rows = load_records(source / (name + '.jsonl'), name, spp)
     if len(rows) != count:
         raise ValueError(f'{name} has {len(rows)} Cycles frames, expected {count}')
     check_chunks(name, rows, require_isolation or single)
@@ -124,17 +133,27 @@ def compare(out, data, film, name, source, require_isolation=False, single=False
     render = sum(r['seconds'] for r in rows)
     encode = sum(r['encode_seconds'] for r in rows)
     total = render + encode
-    ref = film / 'q/nbref_f90.png' if name == 'phone' else data / f'{name}-ref' / f'{mid:03}.png'
+    ref = data / f'{name}-ref' / f'{mid:03}.png'
+    if name == 'phone' and not ref.is_file():
+        ref = film / 'q/nbref_f90.png'
     cref = film / 'q/cycref_f90.png' if name == 'phone' else data / f'cy-{name}/r512' / f'{mid:03}.png'
-    nb_db, nb_edge, nb_ssim = measure(read(out / f'{name}-after.png'), read(ref))
-    cy_db, cy_edge, cy_ssim = measure(read(source / f'{name}-mid.png'), read(cref))
+    def evaluate(path, control):
+        import numpy as np
+        image, target = read(path), read(control)
+        _, edge, ssim = measure(image, target)
+        mse = np.mean((image-target)**2, dtype=np.float64)
+        return (10*math.log10(65025/mse) if mse else math.inf), edge, ssim
+
+    nb_db, nb_edge, nb_ssim = evaluate(out / f'{name}-after.png', ref)
+    cy_db, cy_edge, cy_ssim = evaluate(source / f'{name}-mid.png', cref)
     overlap = sorted({tuple(p) for r in rows for p in r['render_overlap'] + r['encode_overlap']})
     # Recheck the current frame evidence, including the independent 512 spp
     # sweep, rather than trusting a stale summary or a single calibration image.
     passed = check(name, count, None, out)['passed']
-    trace_ratio, ratio = ratios(passed, overlap, neo, render, encode)
+    allowed = passed and (name != 'phone' or (phone_limit is not None and 0 < neo <= phone_limit))
+    trace_ratio, ratio = ratios(allowed, overlap, neo, render, encode, nb_db, cy_db)
     return dict(scene=name, frames=count, fps=fps, calibration_frame=mid, cycles_spp=spp,
-                nb_traced_spp=traced_spp(details), quality_passed=passed,
+                nb_traced_spp=traced_spp(details), quality_passed=passed, db_matched=same_db(nb_db, cy_db),
                 nb_mid_db=nb_db, cycles_mid_db=cy_db, mid_delta_db=round(nb_db-cy_db, 4),
                 nb_edge_db=nb_edge, cycles_edge_db=cy_edge, nb_ssim_y=nb_ssim, cycles_ssim_y=cy_ssim,
                 nb_seconds=neo, cycles_render_png_seconds=render, cycles_encode_seconds=encode,
@@ -160,7 +179,8 @@ def comparison_sheet(out, data, single=False):
         label(draw, 48, top+27, name, 30)
         label(draw, 48, top+80, f"{row['frames']} 帧    /    F{row['calibration_frame']:03}", 22, DIM)
         if row['full_ratio'] is None:
-            reason = '画质未通过' if not row['quality_passed'] else '存在并发'
+            reason = ('画质未通过' if not row['quality_passed'] else '标定分数不同'
+                      if not row['db_matched'] else '存在并发' if json.loads(row['overlap']) else '手机未过速度门槛')
             label(draw, 48, top+167, reason, 34, OLD)
         else:
             label(draw, 48, top+167, f"{row['full_ratio']:.2f}×", 57, NEW)
@@ -195,13 +215,25 @@ if __name__ == '__main__':
     parser.add_argument('--single-trial', action='store_true',
                         help='require one isolated take and its clean record in log.txt instead of three trials')
     parser.add_argument('--cycles-root', type=Path, help='resume from an existing checkpoint directory')
+    parser.add_argument('--samples', action='append', nargs=2, default=[], metavar=('SCENE', 'SPP'),
+                        help='measured Cycles level for this movie, checked against every frame')
+    parser.add_argument('--baseline', type=Path, help='original timing.csv, required for a phone ratio')
     args = parser.parse_args()
+    profiles = {name: int(spp) for name, spp in args.samples}
+    if set(profiles).difference(PROFILES):
+        parser.error('unknown scene')
+    phone_limit = None
+    if args.baseline:
+        with args.baseline.open() as log:
+            phone_limit, = (float(r['clip_s']) for r in csv.DictReader(log)
+                            if r['scene'] == 'phone' and r['stage'] == 'before')
     data = []
     for name in PROFILES:
         source = args.cycles_root or args.results / 'cycles'
         if name in args.repeat:
             source /= 'repeat'
-        row = compare(args.results, args.scratch, args.film, name, source, args.require_isolation, args.single_trial)
+        row = compare(args.results, args.scratch, args.film, name, source, args.require_isolation, args.single_trial,
+                      samples=profiles.get(name), phone_limit=phone_limit)
         row['records'] = os.path.relpath(source / (name + '.jsonl'), args.results)
         print(name, 'NeoBlender', row['nb_seconds'], 'Cycles', row['cycles_seconds'],
               'ratio', row['full_ratio'], 'overlap', row['overlap'])
