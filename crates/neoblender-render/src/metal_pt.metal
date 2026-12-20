@@ -2116,7 +2116,10 @@ inline bool departing(uint skip) {
     return (skip & ~SURFACE_TRI_MASK) == SOURCE_ALPHA_BIT;
 }
 inline uint departure_id(constant Params &P, uint tri, float distance) {
-    return FC_SOURCE_QUERY && long_segment(P, distance) && tri < SURFACE_TRI_MASK
+    // A short ray can land on a large triangle. Its span controls the
+    // hardware intersection error, independently of the incoming distance.
+    // Reject only the specific planar primitive the path just left.
+    return FC_SOURCE_QUERY && (NB_REF ? P.precise_hit != 0u : long_segment(P, distance)) && tri < SURFACE_TRI_MASK
         ? tri | SOURCE_ALPHA_BIT : 0xffffffffu;
 }
 __attribute__((noinline)) HitG other_face(thread const Accels &A, thread const Ctx &c, float3 o, float3 d,
