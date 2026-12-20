@@ -1,6 +1,7 @@
 """Extract the evaluated RENDER depsgraph in Blender, without executing embedded Python."""
 
 import gzip
+from contextlib import contextmanager
 import json
 import math
 import os
@@ -220,12 +221,14 @@ def lamp(o, m):
     lights.append(dict(id=str(len(lights)) + o.name, kind=k, energy=power, color=rgb))
 
 
-def emit(f, mat, arr, matrix, pane=False, overlay_key=None, node_key=None):
-    if not arr.size:
-        return
-    if not np.isfinite(arr).all():
-        raise ValueError("non-finite geometry")
-    n = arr.size // 24
+def emit(f, mat, arr, matrix, pane=False, overlay_key=None, node_key=None, *, deferred=0):
+    n = deferred
+    if not deferred:
+        if not arr.size:
+            return
+        if not np.isfinite(arr).all():
+            raise ValueError("non-finite geometry")
+        n = arr.size // 24
     result["triangles"] += n
     if result["triangles"] > 14_000_000:
         raise RuntimeError("shared machine triangle budget exceeded")
@@ -246,6 +249,8 @@ def emit(f, mat, arr, matrix, pane=False, overlay_key=None, node_key=None):
             materials.audit[variant] = dict(materials.audit[key])
         key = variant
     blocks.append([key, n, True] if overlay_key else [key, n])
+    if deferred:
+        return
     # Compressed resident batches write into a bounded memory stream.
     # There is no pending raw triangle array write to reserve on disk.
     if not buffers and (len(blocks) % 16 == 1 or arr.nbytes > 2**20) and shutil.disk_usage(
@@ -259,6 +264,62 @@ def emit(f, mat, arr, matrix, pane=False, overlay_key=None, node_key=None):
         encoded.tofile(f)
 
 
+@contextmanager
+def layer_mesh_stream(encoded, shared):
+    # Keep first-frame's batch alive only within the RENDER graph. Its
+    # output ranges can be interleaved with explicit displaced triangles.
+    if not (buffers and job.get("bulk_mesh")):
+        yield encoded
+        return
+    import mmap
+    sys.path.insert(0, str(here.parent / "first_frame"))
+    from bulk_mesh import Batch
+
+    profile = result["bulk_profile"] = dict(triangulate_ms=0., write_ms=0.)
+    borrow = bpy.app.version[:2] == (5, 3) and sys.byteorder == "little"
+    with mmap.mmap(-1, 6_000_000 * 96) as packed:
+        with Batch(packed, profile, borrow) as batch:
+            shared["batch"] = batch
+            yield packed
+        shared.pop("batch")
+        with memoryview(packed)[:packed.tell()] as data:
+            encoded.write(data)
+
+
+def corner_color(attributes, mat, mesh, corners, selected, rand, cache=None):
+    variant = None
+    if attributes is not None and mat and mesh.color_attributes:
+        overlay = materials.corner_overlay(mat)
+        if overlay:
+            name, amount, socket, cuts, *tail = overlay
+            gamma = tail[0] if tail else 1.
+            color_layer = mesh.color_attributes.get(name)
+            if color_layer and color_layer.domain in ("POINT", "CORNER"):
+                key = mesh.as_pointer(), name
+                if cache is not None and key in cache:
+                    gray = cache[key]
+                else:
+                    rgb = data(color_layer.data, "color", 4)[:, :3]
+                    if color_layer.domain == "POINT":
+                        rgb = rgb[corners]
+                    gray = rgb[:, 0].copy() if np.max(np.ptp(rgb, axis=1)) < 1.0e-5 else None
+                    if cache is not None:
+                        cache[key] = gray
+                if gray is not None:
+                    variant = materials.overlay_variant(mat, socket, cuts, rand)
+                    # Overlay(x,g)-x = (2g-1) * min(x,1-x), linear in g.
+                    g = gray[selected]
+                    if gamma != 1.0:
+                        # Interpolate gamma-corrected corner values. Exact
+                        # for constant colors, approximate on gradients.
+                        g = np.power(np.maximum(g, 0), gamma)
+                        materials.audit[variant]["corner_gamma"] = gamma
+                    shift = (2 * g - 1) * amount
+                    shift.astype("<f4", copy=False).tofile(attributes)
+                    result["corner_overlay"] = True
+    return variant
+
+
 def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
     tri = mesh.loop_triangles
     if not len(tri):
@@ -268,42 +329,55 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
     if abs(np.linalg.det(rot)) < 1.0e-18:
         notes.append([o.name, "singular transform"])
         return
-    # Copy Blender-owned arrays only once for repeated mesh instances.
-    # Restrict pointer keys to stable, evaluated MESH data within this graph.
-    key = mesh.as_pointer() if shared is not None else None
-    record = shared.get(key) if shared is not None else None
-    if record is None:
-        local = data(mesh.vertices, "co", 3)
-        corners = data(mesh.loops, "vertex_index", 1, np.int32).ravel()
-        normals = data(mesh.corner_normals, "vector", 3)
-        uv = next((a for a in mesh.uv_layers if a.active_render), mesh.uv_layers.active)
-        tex = data(uv.data, "uv", 2) if uv else None
-        ix = data(tri, "loops", 3, np.int32)
-        ids = data(tri, "material_index", 1, np.int32).ravel()
-        slots = np.unique(ids)
-        record = local, corners, normals, tex, ix, ids, slots
-        if shared is not None and len(tri) >= 1024:
-            size = sum(a.nbytes for a in record if a is not None)
-            if size <= shared["remaining"]:
-                shared[key] = record
-                shared["remaining"] -= size
-    local, corners, normals, tex, ix, ids, slots = record
-    pos = local @ rot.T + matrix[:3, 3]
-    v = np.empty((len(corners), 8), np.float32)
-    v[:, :3] = np.take(pos, corners, axis=0)
-    v[:, 3:6] = unit(normals @ np.linalg.inv(rot))
-    v[:, 6:] = tex if tex is not None else 0.0
-    if np.linalg.det(rot) < 0:
-        ix = ix[:, ::-1]
-    for slot in slots:
+    batch = shared.get("batch") if shared is not None else None
+    if batch:
+        indexed = batch.get(mesh)
+        if indexed is None:
+            return
+        local, corners, normals, tex, parts = indexed
+    else:
+        # Copy Blender-owned arrays only once for repeated mesh instances.
+        # Restrict pointer keys to stable, evaluated MESH data within this graph.
+        key = mesh.as_pointer() if shared is not None else None
+        record = shared.get(key) if shared is not None else None
+        if record is None:
+            local = data(mesh.vertices, "co", 3)
+            corners = data(mesh.loops, "vertex_index", 1, np.int32).ravel()
+            normals = data(mesh.corner_normals, "vector", 3)
+            uv = next((a for a in mesh.uv_layers if a.active_render), mesh.uv_layers.active)
+            tex = data(uv.data, "uv", 2) if uv else None
+            ix = data(tri, "loops", 3, np.int32)
+            ids = data(tri, "material_index", 1, np.int32).ravel()
+            slots = np.unique(ids)
+            record = local, corners, normals, tex, ix, ids, slots
+            if shared is not None and len(tri) >= 1024:
+                size = sum(a.nbytes for a in record if a is not None)
+                if size <= shared["remaining"]:
+                    shared[key] = record
+                    shared["remaining"] -= size
+        local, corners, normals, tex, ix, ids, slots = record
+        parts = [(int(slot), ix if len(slots) == 1 else ix[ids == slot]) for slot in slots]
+    inv = np.linalg.inv(rot)
+    reverse = np.linalg.det(rot) < 0
+    v = None
+    for slot, loops in parts:
         mat = o.material_slots[int(slot)].material if slot < len(o.material_slots) else None
         if layer_capture:
             mat = layer_capture.layer.material_override or mat
             layer_capture.block(o, mat, matrix)
-        selected = ix if len(slots) == 1 else ix[ids == slot]
+        selected = loops[:, ::-1] if reverse else loops
         if layer_capture and layer_capture.transforms:
             layer_capture.deformation(o, local, corners, selected, out)
-        corners3 = np.take(v, selected, axis=0)
+        deferred = batch is not None and getattr(mat, "displacement_method", "BUMP") == "BUMP"
+        custom_uv = None
+        if not deferred:
+            if v is None:
+                pos = local @ rot.T + matrix[:3, 3]
+                v = np.empty((len(corners), 8), np.float32)
+                v[:, :3] = np.take(pos, corners, axis=0)
+                v[:, 3:6] = unit(normals @ inv)
+                v[:, 6:] = tex if tex is not None else 0.0
+            corners3 = np.take(v, selected, axis=0)
         plane = gradient_coords(mat, local) if len(tri) <= 16 else None
         if plane is not None:
             materials.planes[mat.name_full] = plane
@@ -319,7 +393,7 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
 
             materials.audit[key]["side_checked"] = True
             layer_cutouts.recover(materials, key, mat, active(mat.node_tree, "OUTPUT_MATERIAL"), out)
-        if os.environ.get("NB_MATERIAL_NODES", "1") != "0":
+        if not deferred and os.environ.get("NB_MATERIAL_NODES", "1") != "0":
             try:
                 change = displacement.apply(
                     mat, local, selected, corners, normals, matrix, corners3, mesh, data
@@ -356,16 +430,20 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
             if name:
                 layer = mesh.uv_layers.get(name)
                 if layer:
-                    corners3[:, :, 6:] = data(layer.data, "uv", 2)[selected]
+                    custom_uv = data(layer.data, "uv", 2)
                 else:
-                    corners3[:, :, 6:] = 0
+                    custom_uv = np.zeros((len(corners), 2), np.float32)
                     materials.audit[key]["approximations"].append("missing named UV " + name)
             key = bind_instance(
                 materials, key, o, mat, matrix, local, mesh, selected, corners, rand, out, data
             )
         if plane is not None and "node_graph" not in materials.table[key]:
             lo, hi = plane
-            corners3[:, :, 6:] = (local[corners[selected], :2] - lo[:2]) / (hi - lo)[:2]
+            custom_uv = (local[corners, :2] - lo[:2]) / (hi - lo)[:2]
+        if custom_uv is not None:
+            custom_uv = np.ascontiguousarray(custom_uv, np.float32)
+            if not deferred:
+                corners3[:, :, 6:] = custom_uv[selected]
         pane = (
             not o.visible_shadow
             and not o.visible_diffuse
@@ -374,25 +452,13 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
             and (o.visible_glossy or layer_capture is not None)
         )
         variant = None
-        if (
-            attributes is not None
-            and mat
-            and mesh.color_attributes
-            and "node_graph" not in materials.table[key]
-        ):
-            overlay = materials.corner_overlay(mat)
-            if overlay:
-                name, amount, socket, cuts = overlay
-                color_layer = mesh.color_attributes.get(name)
-                if color_layer and color_layer.domain == "CORNER":
-                    rgb = data(color_layer.data, "color", 4)[:, :3]
-                    if np.max(np.ptp(rgb, axis=1)) < 1.0e-5:
-                        variant = materials.overlay_variant(mat, socket, cuts, rand)
-                        # Overlay(x,g)-x = (2g-1) * min(x,1-x), linear in g.
-                        shift = (2 * rgb[selected, 0] - 1) * amount
-                        shift.astype("<f4", copy=False).tofile(attributes)
-                        result["corner_overlay"] = True
-        emit(f, mat, corners3, matrix, pane, variant, key)
+        if "node_graph" not in materials.table[key]:
+            variant = corner_color(attributes, mat, mesh, corners, selected, rand, batch.gray if batch else None)
+        if deferred:
+            emit(f, mat, None, matrix, pane, variant, key, deferred=len(loops))
+            batch.submit(indexed, loops, matrix, inv, reverse, custom_uv)
+        else:
+            emit(f, mat, corners3, matrix, pane, variant, key)
 
 
 def curves(o, m):
@@ -462,7 +528,8 @@ class Capture(bpy.types.RenderEngine):
 
                 strands = Strands()
             with (
-                stream as f,
+                stream as encoded,
+                layer_mesh_stream(encoded, shared) as f,
                 (out / "overlay.bin").open("wb") as attributes,
                 (nullcontext(buffers.placements) if buffers and use_instances else
                  (out / "instances.bin").open("wb") if use_instances else nullcontext()) as placements,
@@ -597,6 +664,9 @@ if sc.render.use_simplify and sc.cycles.texture_limit_render != "OFF":
     bpy.context.window.scene = bpy.data.scenes.new("NB staging")
 cards = sky_panels(sky_cards)
 change = portal.apply(sc, sky_cards, meshes)
+charts = globals().get("frame_charts")
+if charts is not None:
+    charts.start(bpy, sc, sky_cards, out, job["height"])
 if change:
     notes.append(change)
 world_cache = globals().get("frame_world")
@@ -637,6 +707,13 @@ if layer_capture:
         layer_fields.finish(out, materials, surface_queue)
         surface_queue.clear()
     stage("surface_fields")
+    if charts is not None:
+        try:
+            charts.submit(materials)
+        except (KeyError, OSError, TypeError, ValueError) as exc:
+            charts.close()
+            notes.append(["UV pages", "serial retry: " + str(exc)])
+            charts = None
     if emission_queue:
         import emissive_fields
 
@@ -655,7 +732,14 @@ if layer_capture:
         height_queue.clear()
 stage("displacement")
 before_tiles = time.perf_counter()
-atlas_side = materials.bake(source_scene=sc)
+ready = False
+if charts is not None:
+    try:
+        ready = charts.finish(materials, result)
+    except (OSError, RuntimeError, ValueError) as exc:
+        charts.close()
+        notes.append(["UV pages", "serial retry: " + str(exc)])
+atlas_side = 4 if ready else materials.bake(source_scene=sc)
 after_tiles = time.perf_counter()
 stage("texture_atlas")
 (out / "dependencies.json").write_text(json.dumps(dependencies))

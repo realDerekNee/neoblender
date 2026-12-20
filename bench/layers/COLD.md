@@ -14,17 +14,18 @@ Sprite Fright 的 Blender 3.0 示例使用帧 155、960 × 480，原始启用层
 export BLENDER=/Applications/Blender.app/Contents/MacOS/Blender
 export NB_BENCH_LOCK=/Users/dereknee/Documents/flowith-space/.gpu-bench.lock
 cargo build --release -j2 -p neoblender-render --example production
+sh bench/first_frame/build_mesh.sh
 src=../render-layers-cache/sprite30/Blender-3.0.blend
 r=target/cold
 old=target/r2
 for seed in 42 83
 do
-    python3 bench/layers/cold.py "$src" "$r/neo-$seed" --seed "$seed" --height 480 --spp 16 --compact --share-holdouts || exit 1
+    python3 bench/layers/cold.py "$src" "$r/neo-$seed" --seed "$seed" --height 480 --spp 16 --compact --share-holdouts --bulk-mesh --parallel-charts || exit 1
 done
 python3 bench/layers/cold_times.py "$r/cold-times.csv" "$r/neo-42" "$r/neo-83"
 ```
 
-如需把两个引擎的计时尽量排在相近机器负载下，在启动上述冷帧前准备同级文件 `$r/neo-42.pair.json`，种子 83 同理。文件必须只包含以秒为单位的固定开销和每样本开销两个字段。示例如下。
+如需把两个引擎的计时尽量排在相近机器负载下，在启动上述冷帧前准备同级文件 `$r/neo-42.pair.json`，种子 83 同理。文件必须包含以秒为单位的固定开销和每样本开销。可以指定布尔值 `bulk_mesh` 和 `parallel_charts` 覆盖导出开关。示例如下。
 
 ```json
 {"estimated_setup": 242.0, "estimated_per_spp": 0.6925875030241935}
@@ -45,6 +46,19 @@ python3 bench/layers/cold.py "$src" "$r/cycles-83" --cycles --seed 83 --spp "${S
 ```
 
 同时间判定采用预设容差。两个种子都须满足 `abs(Cycles 冷帧秒数 / Neo 冷帧秒数 − 1) ≤ 0.05`。有多个候选时只按时长选最接近的一次，保留其他实测时间。若整帧时间超出容差，仍记录误差，`equal_time_pass` 保持为假。无插值出图、按噪声换算样本或截去准备时间。
+
+## 首帧线接入
+
+从 `explore/first-frame@5258a25b` 取对应源码。保留原版 `build_mesh.sh`、`bulk_mesh.c`、`blender_host.py` 和 `chart_stream.py`。原 `bulk_mesh.py` 的 Batch 增加匿名 mmap 输出选项。测试选取原 `test_new_scene.py` 的材质 ID、数组边界、异常索引与实例变换检查。导出器与源分支的冷帧定义不同，这里仍从新进程开始计时，辅助进程的启动、打开场景和关闭均计入。
+
+* `--bulk-mesh` 使用原生批处理器展开求值后的网格，保留顶点、角点、材质槽与变换的顺序。在原实现验证过的 5.3 小端布局才允许直接借用 RNA。5.2 按数组用 `foreach_get` 复制。临时转网格、显式位移走原路径。这个模块限定 600 万个基底三角形，更大的工程去掉该开关。重复实例由当前线的 TLAS 沿用变换表，批处理只展开基底与独立网格。
+* `--parallel-charts` 用两个独立的首帧 UV worker，按原清单烘焙无光照材质输入。主进程负责环境。静态无外链的首帧可仅加载本地材质。链接库、非首帧、动画或天空卡片改用完整工程，避免同名错配。场景纹理限制不兼容时用串行模式。若清单变化或 worker 失败，记录原因后回到串行路径。检查 `scene.json` 的 `bulk_profile` 和 `chart_profile`，后者包含 `mode`、页数及每个进程的 CPU 处理时间。并行子任务不得再次加进总时长。
+* 比对时保留两次启动的实际开关。若两个种子用了不同导出路径，需核对材质和几何清单，分开报告计时。跨设置的残差内积仅作诊断。
+
+```sh
+python3 -m unittest discover -s bench/first_frame -p test_layer_port.py
+env -u PYTHONPATH "$BLENDER" -b --factory-startup -Y -t 2 --python-exit-code 2 -P bench/layers/check_layer_charts.py -- target/check-layer-charts
+```
 
 ## 对照
 

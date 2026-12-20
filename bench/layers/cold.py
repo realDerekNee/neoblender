@@ -42,7 +42,8 @@ def capture(args, folder, start, binary, peers):
     cmd = [run.BLENDER, "-b", "--factory-startup", "-Y", "-t", "4", "--python-exit-code", "2",
            args.source, "-P", run.PROD / "resident_layers.py", "--",
            json.dumps(dict(out=str(folder), height=args.height, share=not args.isolated,
-                           share_holdouts=args.share_holdouts, pipe_geometry=args.compact))]
+                           share_holdouts=args.share_holdouts, pipe_geometry=args.compact,
+                           bulk_mesh=args.bulk_mesh, parallel_charts=args.parallel_charts))]
     env = dict(os.environ, NB_BENCH_LAUNCH_NS=str(time.time_ns()), NB_PACK_IMAGES="1",
                NB_COMPRESS_GEOMETRY="1", NB_MATERIAL_NODES="1")
     env.pop("PYTHONPATH", None)
@@ -155,7 +156,7 @@ def run_frame(a):
         wall = end - start
         save(folder / "cold.json", dict(layers=[records[i] for i in ids], assembly_seconds=end-begin,
                                         cold_seconds=wall, compact=a.compact, isolated=a.isolated,
-                                        share_holdouts=a.share_holdouts,
+                                        share_holdouts=a.share_holdouts, bulk_mesh=a.bulk_mesh, parallel_charts=a.parallel_charts,
                                         other_render_pids=peers, engine="Neo", seed=a.seed, spp=a.spp))
     print("COLD", a.seed, a.spp, wall, flush=True)
     return wall
@@ -179,6 +180,11 @@ def run_trial(a):
     if a.out.name != f"neo-{a.seed}" or a.spp != 16:
         raise ValueError("paired timing requires an explicitly named Neo 16 spp trial")
     plan = json.loads(plan_path.read_text())
+    for feature in ("bulk_mesh", "parallel_charts"):
+        if feature in plan:
+            if type(plan[feature]) is not bool:
+                raise ValueError(f"{feature} in pair plan must be a boolean")
+            setattr(a, feature, plan.pop(feature))
     plan_samples(plan, 1)
     baseline = a.out.with_name(f"cycles-{a.seed}")
     if baseline.exists():
@@ -206,6 +212,8 @@ def main():
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--spp", type=int, default=16)
     p.add_argument("--compact", action="store_true", help="compress finished films concurrently, inside timing")
+    p.add_argument("--bulk-mesh", action="store_true", help="use first-frame indexed expansion (up to 6M base triangles)")
+    p.add_argument("--parallel-charts", action="store_true", help="two first-frame CPU material hosts")
     p.add_argument("--isolated", action="store_true", help="evaluate each render layer independently")
     p.add_argument("--share-holdouts", action="store_true", help="try same-frame holdout subset export")
     p.add_argument("--all-passes", action="store_true")
