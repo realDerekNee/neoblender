@@ -8,14 +8,16 @@ pub(super) fn still_only() -> bool {
 }
 
 fn path(device: &ProtocolObject<dyn MTLDevice>, flags: [bool; 9]) -> Option<PathBuf> {
+    // Reference and unclamped sources must never populate the product archive.
+    if crate::pathtracer::physics_unclamped() {
+        return None;
+    }
     let root = PathBuf::from(std::env::var_os("NB_FIRST_FRAME_ARCHIVE")?);
     if !root.is_absolute() {
         return None;
     }
     let modes = [
         still_only() as u8,
-        crate::pathtracer::physics_reference() as u8,
-        crate::pathtracer::physics_unclamped() as u8,
         neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some() as u8,
     ];
     let key = fnv1a_128(&[SRC.as_bytes(), PRECOMPILED_LIB, &modes, &flags.map(u8::from)]);
