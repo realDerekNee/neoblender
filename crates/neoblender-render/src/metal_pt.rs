@@ -2470,7 +2470,8 @@ fn render_attempt(
         });
     }
     let sc = sc_guard.as_ref().unwrap();
-    let source_query = core && (sc.large_geometry || needs_source_query(cam.eye));
+    // Precision depends on scene scale, independent of the scheduler.
+    let source_query = sc.large_geometry || needs_source_query(cam.eye);
     if dbg {
         eprintln!(
             "nb: Metal core={core} source_query={source_query} refittable={} lights={} selection={di}",
@@ -2536,7 +2537,7 @@ fn render_attempt(
         [0.; 4]
     };
     let mut params = Params {
-        precise_hit: u32::from(core),
+        precise_hit: u32::from(core || source_query),
         guide_mode: (u32::from(ctx.sharp_caustics) << 9) | (u32::from(ctx.delta_glass) << 6),
         glass_guide,
         width: w,
