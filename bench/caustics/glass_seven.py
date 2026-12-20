@@ -16,13 +16,13 @@ plans = {
     "stone": ("ring", 640, 2048, 4, False, 600011),
     "cup": ("water", 640, 2048, 4, False, 700013),
     "band": ("ring", 640, 768, 4, True, 800017),
-    "whisky": ("whisky", 1920, 1024, 8, False, 300007),
+    "whisky": ("whisky", 1920, 256, 32, False, 300007),
     "ring": ("ring", 1920, 1152, 4, True, 400009),
     "fixed": ("ring", 1920, 1152, 4, False, 500009),
 }
 # If the first disjoint halves are too noisy, extend the very same
 # sequence by full groups. No adaptive choice of which draws to drop.
-for base, extra in {"small": (8,12,16), "whisky": (12,16,20,24,32)}.items():
+for base, extra in {"small": (8,12,16), "whisky": (48,64,80,96,128)}.items():
     name, width, n, _, adaptive, first = plans[base]
     for total in extra:
         plans[base+str(total)] = name, width, n, total, adaptive, first
@@ -32,7 +32,7 @@ seeds = (101, 211, 353, 467, 587, 709, 827, 953, 1061, 1181, 1297, 1423)
 # Each entry replaces a retired draw with one or more independent
 # smaller draws. Keep exactly the same budget on that side of the split.
 replacements = {
-    "filmring03": [("filmringlo0", 2400011, 512), ("filmringlo1", 2401020, 512)],
+    "filmring03": [(f"filmringquarter{i}", 3400073 + 1009*i, 768) for i in range(4)],
 }
 
 
@@ -110,13 +110,15 @@ def checked_reference(splits, base):
     return min(candidates,key=lambda k:plans[k][3],default=None)
 
 
-def split(key, measured):
+def split(key, measured, initial=None):
     name, w, _, _, adaptive, _ = plans[key]
     folder = glass.base / str(w) / name / "cycles"
     films = plan(key)
     run.guarded = measured if adaptive else guarded_entry(untimed)
-    for stage, n, seed, denoise in films:
+    for stage, n, seed, denoise in films[:initial]:
         glass.cy(name, w, stage, f"{n}_{seed}_{int(denoise)}x{tile_for(stage)}")
+    if initial is not None:
+        return
     run.guarded = guarded_entry(untimed)
     glass.cy(name, w, "join"+key, ",".join(q[0] for q in films))
     result = check_split(folder, key)
@@ -152,7 +154,11 @@ def main(specs):
             for spec in specs:
                 print("begin", time.strftime("%FT%T"), spec, flush=True)
                 try:
-                    if spec.startswith("extend:"):
+                    if spec.startswith("first:"):
+                        _, key, n = spec.split(":")
+                        assert not plans[key][4] and 0 < int(n) <= len(plan(key))
+                        split(key, guarded_entry(measured), int(n))
+                    elif spec.startswith("extend:"):
                         keys = spec.split(":")[1:]
                         assert len({k.rstrip("0123456789") for k in keys})==1
                         for key in keys:

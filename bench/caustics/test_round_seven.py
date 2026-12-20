@@ -35,6 +35,7 @@ class TestR7(unittest.TestCase):
             self.assertEqual(caps[0],caps[1])
             self.assertNotIn("filmring03",[row[0] for row in rows])
             self.assertNotIn("filmringr03",[row[0] for row in rows])
+            self.assertNotIn("filmringlo0",[row[0] for row in rows])
             stem = k.rstrip("0123456789")
             if k != stem:
                 self.assertEqual(rows[:len(plan(stem))],plan(stem))
@@ -51,8 +52,8 @@ class TestR7(unittest.TestCase):
     def test_first_qualified_mean(self):
         d = {"small":{"passed":True},"whisky":{"passed":False}}
         self.assertIsNone(checked_reference(d,"whisky"))
-        d.update(whisky16={"passed":True},whisky12={"passed":True})
-        self.assertEqual(checked_reference(d,"whisky"),"whisky12")
+        d.update(whisky64={"passed":True},whisky48={"passed":True})
+        self.assertEqual(checked_reference(d,"whisky"),"whisky48")
 
     def test_no_admission_without_receipts_or_over_40db(self):
         with TemporaryDirectory() as tmp:

@@ -60,7 +60,8 @@ class GpuRounds:
                     n = int(str(args[-1]).split("_")[0])
                     kind = f"split-{scene}-{args[-3]}-{n}"
                     estimate = (35 if str(args[-3]) == "640" else
-                                58 if scene == "ring" else 55 if n <= 512 else 103)
+                                (25 if n<=576 else 58) if scene=="ring" else
+                                32 if n<=256 else 55 if n<=512 else 103)
                 elif stage.startswith("join"):
                     kind, estimate = "linear-merge", 20
                 elif stage.startswith("band"):
