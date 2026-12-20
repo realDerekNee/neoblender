@@ -72,6 +72,7 @@ def ledger():
         read(p / (tag + ".json"))["lock"] for tag in ("cloister-ref256", "cone-replay", "equivalence")
     ]
     budgets = []
+    traces = []
     for name in sorted(p.glob("*-result.csv")):
         tag = name.stem.removesuffix("-result")
         if tag == "cloister":
@@ -84,7 +85,39 @@ def ledger():
         a = tag.endswith(("-a", "-stack"))
 
         def total(field):
-            return sum(j["result"].get(field, 0) for j in jobs)
+            if field == "history":
+                return sum(j["result"].get(field, 0) for j in jobs)
+            return sum(j["verified"]["done"][field] for j in jobs) if not a else 0
+
+        for job in jobs:
+            for stage, x in enumerate(job.get("counters", [])):
+                traces.append(
+                    dict(
+                        clip=tag,
+                        gop=job["first"],
+                        stage=stage,
+                        kind=x["kind"],
+                        pixels=x["checked"],
+                        gpu_total=x["done"],
+                        wrong=x["wrong"],
+                        histogram=" ".join(
+                            k + "=" + str(n) for k, n in sorted(x["hist"].items(), key=lambda v: int(v[0]))
+                        ),
+                    )
+                )
+            for stage, (paths, used, protected, fresh) in enumerate(job.get("local", [])):
+                traces.append(
+                    dict(
+                        clip=tag,
+                        gop=job["first"],
+                        stage=stage,
+                        kind="prefix",
+                        pixels=1920 * 1080,
+                        gpu_total=paths,
+                        wrong=0,
+                        histogram=f"{fresh}={used} 64={1920 * 1080 - used}",
+                    )
+                )
 
         budgets.append(
             dict(
@@ -97,6 +130,8 @@ def ledger():
                 path_spp=info["avg_spp"],
                 reduction=info["path_ratio"],
                 pt_paths=info["paths"],
+                agreed=info["counts_ok"],
+                primary_hits_extra=px if tag.endswith("-stack") or not a else 0,
                 observation=total("observed") if not a else info["paths"],
                 guide=total("guide"),
                 repair=total("repairs"),
@@ -109,6 +144,8 @@ def ledger():
             )
         )
         assert budgets[-1]["pt_paths"] == sum(budgets[-1][x] for x in ("observation", "guide", "repair"))
+    if traces:
+        save(p / "actual-paths.csv", traces)
     if budgets:
         save(p / "budgets.csv", budgets)
     entries.sort(key=lambda x: x["begin"])

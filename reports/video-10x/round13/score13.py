@@ -3,6 +3,7 @@
 import sys
 from pathlib import Path
 import json
+import counts13
 
 p = Path(__file__).resolve().parent
 t = p.parent / "round12"
@@ -81,14 +82,16 @@ def audit(name):
     )
     assert sum(j["seconds"] for j in c["jobs"]) < c["wall"]
     pixels = 1920 * 1080 * 240
-    if c["route"].startswith("b"):
-        assert c["exe"] == read(p / "denoise-build.json")["exe"] and c["request"] in [16, 8]
-        assert all(
-            j["result"]["keys"] > 0
-            and j["result"]["observed"] > 0
-            and j["paths"] == sum(j["result"][x] for x in ("observed", "guide", "repairs"))
-            for j in jobs
-        )
+    counts_ok = True
+    if c["route"].startswith(("b", "u")):
+        cfg = "denoise" if c["route"].startswith("b") else "flat"
+        assert c["exe"] == read(p / (cfg + "-build.json"))["exe"] and c["request"] in [16, 8]
+        for j in jobs:
+            check = counts13.check(j["counters"], j["result"])
+            assert j["verified"] == check and j["paths"] == check["total"]
+            counts_ok = counts_ok and check["matched"]
+            if cfg == "flat":
+                counts_ok = counts_ok and check["total"] == 1920 * 1080 * 20 * c["request"]
     else:
         cert = read(p / "equivalence.json")
         exe = cert["exe"]
@@ -119,12 +122,14 @@ def audit(name):
         speed=old["base"] / c["wall"],
         both=a["wall"] / c["wall"],
         paths=paths,
+        counts_ok=counts_ok,
         avg_spp=paths / pixels,
         path_ratio=pixels * 64 / paths,
         render=sum(j["seconds"] for j in c["jobs"]),
         wait=sum(m["wait"] for m in c["locks"]),
         retries=sum(len(j["retries"]) + int(not j["finished"]) for j in c["jobs"]),
-        continuous=not c["checks"]["veto"]
+        continuous=counts_ok
+        and not c["checks"]["veto"]
         and not c["repeats"]
         and len(set(x["sha"] for x in tests)) == 240,
     )
@@ -137,7 +142,9 @@ def main():
     names = [x for x in sys.argv[1:] if x != "--verify"]
     if not names:
         names = ["cloister"] + [
-            f.stem for f in sorted(p.glob("*.json")) if f.stem.split("-")[-1] in ("a", "b8", "b16", "stack")
+            f.stem
+            for f in sorted(p.glob("*.json"))
+            if f.stem.split("-")[-1] in ("a", "b8", "b16", "stack", "u16", "u8")
         ]
     for key in names:
         g.score(key, "--verify" in sys.argv)

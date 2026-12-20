@@ -3,6 +3,7 @@
 from job13 import b, measure, p, t, r, v, run12
 from time import perf_counter as clock
 import sys
+import counts13
 
 
 def scene(k):
@@ -13,6 +14,10 @@ def scene(k):
 
 def args_for(k, route):
     b.r = r
+    if route in ("u16", "u8"):
+        exe = r / "flat"
+        assert b.digest(exe) == b.read(p / "flat-build.json")["exe"]
+        return exe, int(route[1:]), "temporal", {}
     if route in ("b16", "b8"):
         exe = r / "temporal"
         assert b.digest(exe) == b.read(p / "denoise-build.json")["exe"]
@@ -59,7 +64,11 @@ def render(fd, folder, d, first, args, rows):
             if mode == "temporal":
                 a = row["result"]
                 assert a["keys"] > 0 and a["observed"] > 0
-                row["paths"] = sum(a[k] for k in ["observed", "guide", "repairs"])
+                row["counters"] = counts13.parse(lines)
+                row["verified"] = counts13.check(row["counters"], a)
+                row["paths"] = row["verified"]["total"]
+                if not row["verified"]["matched"]:
+                    print("GPU counts differ", row["verified"], flush=True)
             else:
                 assert [int(x.split()[1]) for x in lines if x.startswith("frame ") and " at " in x] == list(
                     range(first, first + 20)

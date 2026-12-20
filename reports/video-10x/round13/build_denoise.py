@@ -1,4 +1,4 @@
-"""Build the upstream temporal path in isolation. Only add a raw writer and the common scene loader."""
+"""Build the upstream temporal path in isolation. Add the common loader, an RGBA writer and post-fence counter reads."""
 
 from pathlib import Path
 import json
@@ -16,7 +16,7 @@ exe = r / "temporal"
 
 
 def build():
-    src.mkdir(parents=True)
+    src.mkdir(parents=True, exist_ok=True)
     with sp.Popen(
         [
             "git",
@@ -36,6 +36,30 @@ def build():
     ) as files:
         sp.run(["tar", "-x", "-C", src], stdin=files.stdout, check=True)
     assert files.returncode == 0
+    # These hooks read n_done directly. Both observations and compact repairs
+    # have completed by the time their respective hook runs. Reject a path that
+    # already mixed historical weights before this read.
+    core = src / "crates/neoblender-render/src"
+    pt = core / "metal_pt.rs"
+    code = pt.read_text()
+    for anchor, hook in [
+        (
+            "            if let Some(pass) = repair {\n                pass.finish(&acc_c);",
+            "            temporal::completed_paths(&acc_a,w,h,repair.as_ref(),false,total_spp)?;",
+        ),
+        (
+            "        let denoised_opt = if denoise && !separate_filter && w >= 4 && h >= 4 {",
+            """        if history_on || repair.as_ref().is_some_and(|x|x.gather.is_some()) {
+            return Err("would count mixed history".into());
+        }
+        temporal::completed_paths(&acc_a,w,h,repair.as_ref(),true,total_spp)?;""",
+        ),
+    ]:
+        assert code.count(anchor) == 1
+        code = code.replace(anchor, hook + "\n" + anchor)
+    pt.write_text(code)
+    with (core / "metal_temporal.rs").open("a") as f:
+        f.write("\n" + (p / "meter.rs").read_text())
     # Same scene, frame indices, camera interpolation as BOTH R12 arms.
     file = "crates/neoblender-cli/examples/film.rs"
     film = sp.check_output(["git", "show", loader + ":" + file], cwd=root, text=True)
