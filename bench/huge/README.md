@@ -970,3 +970,30 @@ slower than reading the frame just written by the renderer. When
 comparing implementations, retain the source and verify SHA-256 for
 each of the four composited float RGB outputs. Keep delayed replays
 separate from the same-session CPU comparison.
+
+## R10 · Cold pipelines and transport checks
+
+Use fresh paths for the application archive and all output tags. For
+Spring, use `--bulk-mesh --staged --precompile` with no texture workers.
+Original material slots can be incomplete. In that case the exporter
+publishes an evaluated preview while geometry is still being written.
+For Junk Shop add `--workers 2 --parallel-post`. Record each pair with
+its real Cycles time. Keep the first run even if Metal library creation
+is more expensive. Do not remove system caches on the shared machine.
+
+In the specialized wavefront variant the compiler emits a separate
+switch for the optical-depth loop. It covers all volume programs at
+their original layout indices, including indices shared with surface
+programs. Only unspecialized transparent surfaces need a full graph in
+the shadow branch. Medium boundaries and the full surface evaluator are
+unchanged. The scene manifest and evaluated snapshot must agree on this
+second switch as well as on the main evaluator. General or over-budget
+programs still use the interpreter.
+
+In the deferred visibility variant Light Path can distinguish a shadow
+from a diffuse reflection through a transparent material. Check both the
+mean red response and the independent-seed SSS on/off difference at the
+eye, nose and brow. The renderer evaluates the two transmittance products
+on one set of shadow intersections for eligible masked diffuse lights.
+A change of spatial MIS weight must leave the reference mixture invariant.
+Never apply a correction once per hit or to a graph with matching opacity.

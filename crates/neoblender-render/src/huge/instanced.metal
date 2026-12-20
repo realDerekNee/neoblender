@@ -197,6 +197,15 @@ inline float3 extinction(device const float4 *l,thread const float4 *reg){
     float3 absorption=max(0.f,1.f-color)*(1.f-sqrt(saturate(reg[uint(l[2].y)].xyz)));
     return density*(color+absorption);
 }
+#if NB_SCATTERING
+__attribute__((always_inline)) inline device const float4 *medium_eval(
+        device const float4 *g,thread const NodePoint &q,thread float4 *r){
+#ifdef NB_UNROLLED
+    // NB_MEDIUM_GRAPH
+#else
+    return node_eval(g,q,r);
+#endif
+}
 struct MediumSpan{
     float3 T,weight;
     float t,g;
@@ -223,7 +232,7 @@ __attribute__((always_inline)) inline MediumSpan medium_span(thread const SceneB
         NodePoint q={};
         q.p=origin+dir*((float(i)+.5f)*step);
         q.localPosition=inv*(q.p-float3(place.offset));
-        auto leaf=node_eval(g,q,regs);
+        auto leaf=medium_eval(g,q,regs);
         float3 loss=extinction(leaf,regs);
         float sigma=maxc(loss);
         if(target<proposal+sigma*step && target>=proposal && sigma>0.f){
@@ -240,6 +249,7 @@ __attribute__((always_inline)) inline MediumSpan medium_span(thread const SceneB
     result.T=exp(-depth);
     return result;
 }
+#endif
 __attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuffers &b,ray r,float2 window,uint medium,float2 weights=float2(1.f,0.f)){
 #ifdef NB_REPLAY
     if(b.variant==6u)return 1.f;
@@ -332,14 +342,17 @@ __attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuf
         if(mesh.flags&16u)vis*=shadow_graph(g,q);
 #if NB_SHADOW_VM || NB_SCATTERING
         else{
-            float4 values[NB_PROJECT_REGS];
             // Extinction is evaluated inside the segment. No surface
             // closure or additional noise evaluation at a volume boundary.
             if(mesh.flags&2u)medium=q.back?0xffffffffu:hit.instance_id;
+#if NB_SHADOW_VM
+            // Only an unspecialized transparent surface needs the full VM.
             else {
+                float4 values[NB_PROJECT_REGS];
                 auto leaf=node_eval(g,q,values);
                 vis*=transparency(g,leaf,values).xyz;
             }
+#endif
         }
 #endif
         if(maxc(vis)<1.e-6f)return 0.f;

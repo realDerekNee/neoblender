@@ -18,6 +18,9 @@ mod pipeline;
 struct Layouts {
     bodies: Vec<String>,
     ops: usize,
+    // Bit i records a valid medium program with layout i. A layout can
+    // first occur on a surface and be reused later by a volume.
+    media: u32,
     fallback: bool,
 }
 
@@ -39,6 +42,9 @@ impl Layouts {
             }
             self.bodies.push(body);
         }
+        if p.medium {
+            self.media |= 1 << id;
+        }
         // xyz is the original inverse row. w was padding, unrelated to
         // the independent shadow opcode in row 7 and tangent flag in 10.
         p.rows[8][3] = (id + 1) as f32;
@@ -47,8 +53,23 @@ impl Layouts {
         if self.fallback || self.bodies.is_empty() {
             return String::new();
         }
-        let mut code = String::from("#define NB_UNROLLED 1\nswitch(uint(g[8].w)){\n");
+        format!("#define NB_UNROLLED 1\n{}", self.graph(u32::MAX))
+    }
+    // Emitted inside the optical depth loop. Do not inline all of the
+    // surface shaders in every path and shadow step. Share the original
+    // slot numbering, leaf offsets, register operands and runtime data.
+    fn medium_source(&self) -> String {
+        if self.fallback || self.media == 0 {
+            return "return node_eval(g,q,r);".into();
+        }
+        self.graph(self.media)
+    }
+    fn graph(&self, mask: u32) -> String {
+        let mut code = String::from("switch(uint(g[8].w)){\n");
         for (i, body) in self.bodies.iter().enumerate() {
+            if mask & (1 << i) == 0 {
+                continue;
+            }
             code.push_str(&format!(
                 "case {}u:{{{}}}\n",
                 i + 1,
@@ -1328,6 +1349,33 @@ mod tests {
         p.rows[11][0] = 41.;
         programs.observe(&mut p);
         assert!(programs.source().is_empty());
+    }
+
+    #[test]
+    fn medium_dispatch_keeps_sparse_ids_and_shared_layouts() {
+        let m = material(6);
+        let mut p = Program::read_instanced(Path::new("."), &m, &mut Atlas::default()).unwrap();
+        let mut layouts = Layouts::default();
+        layouts.observe(&mut p);
+        assert_eq!(layouts.media, 0);
+        assert!(layouts.medium_source().contains("node_eval"));
+        // Simulate a second layout before the identical medium ops.
+        p.rows[11][0] = 3.;
+        layouts.observe(&mut p);
+        p.medium = true;
+        layouts.observe(&mut p);
+        assert_eq!(p.rows[8][3], 2.);
+        assert_eq!(layouts.media, 2);
+        let src = layouts.medium_source();
+        assert!(!src.contains("case 1u:"));
+        assert!(src.contains("case 2u:"));
+        assert_eq!(layouts.source().matches("case ").count(), 2);
+        p.rows[11][0] = 4.;
+        layouts.observe(&mut p);
+        assert_eq!(layouts.medium_source().matches("case ").count(), 2);
+        p.rows[11][0] = 41.;
+        layouts.observe(&mut p);
+        assert!(layouts.medium_source().contains("node_eval"));
     }
 
     #[test]

@@ -134,7 +134,9 @@ impl Generator<'_> {
     );
         let specialize = wave && !layouts.fallback;
         let source = if specialize {
-            source.replace("// NB_COMPILED_GRAPH", &layouts.source())
+            source
+                .replace("// NB_COMPILED_GRAPH", &layouts.source())
+                .replace("// NB_MEDIUM_GRAPH", &layouts.medium_source())
         } else {
             source
         };
