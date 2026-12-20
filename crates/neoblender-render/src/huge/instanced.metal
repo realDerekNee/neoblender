@@ -321,14 +321,33 @@ __attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuf
     return 0.f;
 #endif
 }
-inline float light_importance(constant LampData &l,float3 p){
+// Directional NEE. Quantize before selection and carry exactly the same
+// proposal through the continuation. Zero selects the original isotropic
+// proposal for media and fibers. Keep support on the back hemisphere.
+inline uint encode_receiver(float3 n){
+    uint3 a=uint3(round(clamp(n,-1.f,1.f)*127.f+128.f));
+    return a.x|(a.y<<8)|(a.z<<16);
+}
+inline float3 receiver_dir(uint k){
+    return (float3(uint3(k,k>>8,k>>16)&255u)-128.f)*(1.f/127.f);
+}
+inline float light_importance(constant LampData &l,float3 p,uint receiver){
     uint kind=uint(l.center.w);
-    if(kind==2u)return maxc(l.power.xyz);
+    if(kind==2u)return maxc(l.power.xyz)*(receiver?max(.08f,-dot(receiver_dir(receiver),l.z.xyz)):1.f);
     float3 d=l.center.xyz-p;
     float r2=dot(d,d);
     if((kind==0u||kind==4u)&&dot(d,l.z.xyz)>0.f)return 0.f;
     float area=kind==1u?l.x.w*l.x.w:l.x.w*l.y.w;
     float factor=kind==1u?.25f:max(.03f,dot(-d,l.z.xyz)*rsqrt(max(r2,1.e-12f)));
+    if(receiver){
+        float inv=rsqrt(max(1.e-10f,r2));
+        float c=dot(receiver_dir(receiver),d)*inv;
+        // Integrate a linear ramp across the apparent half-width.
+        float span=min(1.f,.35f*sqrt(area)*inv);
+        float t=max(0.f,c+span);
+        float w=c>=span?c:t*t/max(1.e-7f,4.f*span);
+        factor*=max(.045f,w);
+    }
     return factor*maxc(l.power.xyz)/max(1.e-10f,r2+.25f*area);
 }
 // A ribbon can expose a reflection and a transmission lobe even on
@@ -337,16 +356,16 @@ inline float light_importance(constant LampData &l,float3 p){
 // surface lamps, with the true selection probability still in le.
 inline bool restricted_lamp(uint mask){return (mask&14u)!=14u;}
 struct SampledLamp{float3 dir,le;float dist,misPdf,total;uint mask;bool shadow;};
-__attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBuffers &b,uint count,float3 p,float3 u,bool fiber=false){
+__attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBuffers &b,uint count,float3 p,float3 u,bool fiber=false,uint receiver=0u){
     SampledLamp v={};
     float total=0;
-    for(uint i=0;i<count;i++) total+=light_importance(b.lights[i],p);
+    for(uint i=0;i<count;i++) total+=light_importance(b.lights[i],p,receiver);
     v.total=total;
     if(total<=0.f)return v;
     float f=total*u.x;
     for(uint i=0;i<count;i++){
         constant LampData &l=b.lights[i];
-        float a=light_importance(l,p);
+        float a=light_importance(l,p,receiver);
         if(a<=0.f)continue;
         f-=a;
         if(f>0.f)continue;
@@ -398,7 +417,7 @@ inline float lamp_hit_pdf(uint label,float pdf){
     return label==L_STRAIGHT||label==L_REFRACT||label==L_MIRROR ? 0.f : pdf;
 }
 inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,float3 p,float3 dir,
-                         float start,float end,uint mask,float pdf,bool fiber){
+                         float start,float end,uint mask,float pdf,bool fiber,uint receiver){
     float3 radiance=0;
     if(total<=0.f)return radiance;
     for(uint i=0;i<count;i++){
@@ -431,7 +450,7 @@ inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,floa
             jac=cosine/(t*t);
         }
         float other=!fiber&&restricted_lamp(uint(l.power.w))?1.f/(float(count)*area*jac):
-                    light_importance(l,p)/(total*area*jac);
+                    light_importance(l,p,receiver)/(total*area*jac);
         float weight=pdf==0.f?1.f:pair_balance(pdf,other);
         radiance+=l.power.xyz*(scale*INV_PI_F*weight/area);
     }
@@ -463,21 +482,21 @@ inline float3 radial_response(float3 d,float r){
 }
 __attribute__((noinline)) bool scatter_disk(SceneAS as,thread const SceneBuffers &b,uint owner,
         thread float3 &p,thread float3 &ng,thread float3 &surface_n,bool back,
-        thread float3 &tp,float3 radius,thread uint &seed){
+        thread float3 &tp,float3 radius,thread uint &seed,float3 proposal){
     // Project the disk in the geometric frame. The exit uses its own
     // interpolated smooth normal and the entry's front/back orientation.
     float3 n=ng;
     float3 d=max(radius*(.25f*INV_PI_F),1.e-7f);
     float3 x,y;make_frame(n,x,y);
     float3 dir=n,u=x,v=y;
-    float axis=random_f(seed);
+    float axis=proposal.x;
     uint k=0;
     if(axis>=.75f){dir=y;v=n;k=2;}
     else if(axis>=.5f){dir=x;u=n;k=1;}
-    float s=3.f*random_f(seed),scale=d[min(2u,uint(s))],t=2.f*(1.f-fract(s)*.996379009f);
+    float s=3.f*proposal.y,scale=d[min(2u,uint(s))],t=2.f*(1.f-fract(s)*.996379009f);
     float a=powr(t+sqrt(t*t+1.f),1.f/3.f);
     float r=-3.f*log(a-1.f/a)*scale,z=sqrt(max(0.f,256.f*scale*scale-r*r));
-    float phi=TAU_F*random_f(seed);
+    float phi=TAU_F*proposal.z;
     ray test(p+dir*z+r*(u*cos(phi)+v*sin(phi)),-dir,0.f,2.f*z);
     float pdf=avg3(radial_response(d,r)),sum=0;
     if(pdf<=0.f)return false;
@@ -804,6 +823,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
     NodeRay info={};info.flags=1u;
     uint mask=1u;
     bool previousFiber=false;
+    uint receiver=0u;
     Ctx ctx;ctx.tab=tables;
     float3 glow=0,previousP=0;
     float previousTotal=0,previousPdf=0;
@@ -817,7 +837,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         glow=task.glow;previousTotal=task.total;emission=task.emission;stream.group=task.group;
         ao=task.ao;window=task.window;mask=task.mask&63u;first=task.step;
         previousFiber=(task.mask&64u)!=0u;
-        info.flags=task.flags;info.transparent=task.transparent;medium=task.medium;info.depth=task.depth;
+        info.flags=task.flags&255u;receiver=task.flags>>8u;info.transparent=task.transparent;medium=task.medium;info.depth=task.depth;
         scatters=task.scatters;
     }
 #endif
@@ -866,7 +886,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         next[dest]=Continuation{packed_float3(r.origin),index+lane*(batch.w*batch.h),packed_float3(r.direction),seed,
             packed_float3(tp),min_pdf,packed_float3(L),alpha,packed_float3(previousP),previousPdf,
             packed_float3(glow),previousTotal,packed_float3(emission),stream.group,packed_float3(ao),scatters,
-            window,mask|(uint(previousFiber)<<6u),step,info.flags,info.transparent,medium,h.instance_id,info.depth,h.primitive_id,h.distance,h.type==intersection_type::curve?float2(h.curve_parameter,0):h.triangle_barycentric_coord};
+            window,mask|(uint(previousFiber)<<6u),step,info.flags|(receiver<<8u),info.transparent,medium,h.instance_id,info.depth,h.primitive_id,h.distance,h.type==intersection_type::curve?float2(h.curve_parameter,0):h.triangle_barycentric_coord};
         uint rank=atomic_fetch_add_explicit(active+16u+(stage+1u)*64u+bin,1u,memory_order_relaxed);
         rank_and_bin[dest]=(rank<<6u)|bin;
         return;
@@ -875,7 +895,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         if(!camera&&previousTotal>0.f){
             float offset=max(0.f,dot(r.origin-previousP,r.direction));
             float end=h.type==intersection_type::none?INFINITY:offset+h.distance;
-            L+=clipped(tp*lamp_hits(b,batch.lights,previousTotal,previousP,r.direction,offset,end,mask,previousPdf,previousFiber),hitLimit);
+            L+=clipped(tp*lamp_hits(b,batch.lights,previousTotal,previousP,r.direction,offset,end,mask,previousPdf,previousFiber,receiver),hitLimit);
         }
         if(h.type==intersection_type::none){
             if(cam[5].w>0.f&&camera)alpha=1.f-avg3(tp);
@@ -980,6 +1000,11 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         }
         L+=clipped(tp*cl.emission,hitLimit);
         if(terminal||cl.sw_sum<=0.f)break;
+        // Direct light at the entry is independent of choosing a continuation.
+        // Its BSDF PDF includes the probability of staying on the surface.
+        float surface_prob=1.f;
+        SampledLamp lamp={};
+        bool lit_entry=false;
         if(scatter.w>0.f&&maxc(scatter.xyz)>1.e-6f&&info.depth.y==0u){
             for(uint j=0;j<cl.n;j++){
                 Lobe l=cl.lobes[j];
@@ -990,8 +1015,22 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                 // both branches still divides by the actual probability.
                 float channels=dot(select(float3(0.f),float3(1.f),scatter.xyz>1.e-6f),float3(1.f));
                 float prob=channels*amount*l.sw/(cl.sw_sum+(channels-1.f)*amount*l.sw);
-                if(random_f(seed)<prob){
-                    if(!scatter_disk(as,b,h.instance_id,p,ng,n,q.back,tp,scatter.xyz,seed)){tp=0.f;break;}
+                cl.sw_sum-=l.sw*amount;
+                cl.lobes[j].weight*=1.f-amount;
+                cl.lobes[j].sw*=1.f-amount;
+                if(cl.sw_sum>1.e-7f){
+                    receiver=encode_receiver(n);
+                    SampledLamp light=draw_lamp(b,batch.lights,p,next4(stream,net).xyz,false,receiver);
+                    lamp.total=light.total;
+                    if(maxc(light.le)>0.f){
+                        float4 eval=visible_bsdf(cl,wi,light.dir,light.mask);
+                        float3 direct=tp*eval.xyz*light.le*pair_balance(light.misPdf,eval.w*(1.f-prob));
+                        if(maxc(direct)>0.f)L+=clipped(direct*visibility(as,b,p,ng,light,window),limit);
+                    }
+                }
+                float4 sample_disk=next4(stream,net);
+                if(sample_disk.w<prob){
+                    if(!scatter_disk(as,b,h.instance_id,p,ng,n,q.back,tp,scatter.xyz,seed,sample_disk.xyz)){tp=0.f;break;}
                     tp*=l.weight*(amount/max(1.e-7f,prob));
                     // Apply the same reciprocal exit model to the disk
                     // event and to a diffuse hit without spatial diffusion.
@@ -1003,8 +1042,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                     cl.smooth_ref=float4(0); // New normal after a subsurface exit.
                     cl.lobes[0]=Lobe{K_DIFFUSE,1.f,0.f,1.f,n,float3(1),float3(1)};
                 }else{
-                    cl.sw_sum-=l.sw*amount;
-                    cl.lobes[j].weight*=1.f-amount;cl.lobes[j].sw*=1.f-amount;
+                    surface_prob=1.f-prob;lit_entry=true;
                     tp/=max(1.f-prob,1.e-8f);
                 }
                 break;
@@ -1012,7 +1050,10 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         }
         if(maxc(tp)<=0.f||cl.sw_sum<=0.f)break;
         previousFiber=h.type==intersection_type::curve;
-        SampledLamp lamp=draw_lamp(b,batch.lights,p,next4(stream,net).xyz,previousFiber);
+        if(!lit_entry){
+            receiver=previousFiber?0u:encode_receiver(n);
+            lamp=draw_lamp(b,batch.lights,p,next4(stream,net).xyz,previousFiber,receiver);
+        }
         if(maxc(lamp.le)>0.f){
             float4 eval=visible_bsdf(cl,wi,lamp.dir,lamp.mask);
             float3 bsdf=eval.xyz;
@@ -1033,7 +1074,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         float3 wo,f;uint label;float pdf;
         float4 u=next4(stream,net);
         if(!sample_closure(ctx,cl,wi,u,p,float4(0),wo,f,pdf,label))break;
-        previousPdf=lamp_hit_pdf(label,pdf);previousP=p;previousTotal=lamp.total;
+        previousPdf=lamp_hit_pdf(label,pdf*surface_prob);previousP=p;previousTotal=lamp.total;
         tp*=f/pdf;
         if(!all(isfinite(tp))||maxc(tp)<=0.f)break;
         if(previousPdf>0.f)min_pdf=min(previousPdf,min_pdf);
