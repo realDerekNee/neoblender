@@ -69,12 +69,39 @@ def lease():
             print("released", time.ctime(), flush=True)
 
 
-def prepare(out, recipes):
+def settings(profile, volume_bounces):
+    if volume_bounces not in (0, 1):
+        raise ValueError("only one additional volume bounce is supported")
+    return {**BASE, **PROFILES[profile], "volume_bounces": volume_bounces}
+
+
+def flags(device, profile, volume_bounces, cycles_bsdf):
+    result = {}
+    if profile == "physics":
+        result.update(NB_PHYSICS_REFERENCE="1")
+        if device == "metal":
+            result.update(NB_RENDER_CORE="1", NB_WAVEFRONT="1")
+        if cycles_bsdf:
+            result["NB_CYCLES_BSDF"] = "1"
+    elif profile == "control":
+        result.update(NB_PHYSICS_UNCLAMPED="1")
+    elif profile != "product":
+        raise ValueError(profile)
+    if volume_bounces:
+        if device != "metal" or volume_bounces != 1 or profile != "physics":
+            raise ValueError("volume extension requires the Metal reference path")
+        result["NB_VOLUME_BOUNCES"] = "1"
+    return result
+
+
+def prepare(out, recipes, *, profile="physics", volume_bounces=0, cycles_bsdf=False):
     out = out.resolve()
     out.mkdir(parents=True, exist_ok=False)
     (out/"recipes.json").write_text(json.dumps(recipes))
     cases = {}
     for name, v in recipes.items():
+        if v.get("volume_bounces", 0) != volume_bounces:
+            raise ValueError("volume setting mismatch")
         if not name.isidentifier() or not name.isascii():
             raise ValueError(name)
         if 'pattern' in v["world"]:
@@ -84,7 +111,7 @@ def prepare(out, recipes):
             for seed, c in zip(SEEDS, taps, strict=True):
                 key = f'{name}_{c["seed"]-seed}'
                 cases[f"{key}_{seed}"] = dict(c, frame_id=key)
-    job = dict(profile="physics", cycles=PROFILE, cases=cases, reciprocity={})
+    job = dict(profile=profile, cycles=settings(profile, volume_bounces), cases=cases, reciprocity={})
     (out/"plan.json").write_text(json.dumps(job))
     return job
 
@@ -98,14 +125,28 @@ def render_batch():
         with lease():
             for job in jobs:
                 job()
+        for job in jobs:
+            if hasattr(job, "join_films"):
+                job.join_films()
 
 
-def run(out, binaries, *, device="metal", cycles=True, batch=None):
+def partitions(plan, count):
+    """Keep the two seeds for a frame together, including each shutter stratum."""
+    outputs = [dict(plan, cases={}) for _ in range(count)]
+    assignment = {}
+    for name, case in plan["cases"].items():
+        slot = assignment.setdefault(case["frame_id"], len(assignment) % count)
+        outputs[slot]["cases"][name] = case
+    return [p for p in outputs if p["cases"]]
+
+
+def run(out, binaries, *, device="metal", cycles=True, batch=None, workers=1,
+        profile="physics", volume_bounces=0, cycles_bsdf=False):
     out = out.resolve()
     env = {k:v for k,v in os.environ.items() if not k.startswith(("NB_", "HB_"))}
-    env.update(RAYON_NUM_THREADS="5", NB_PHYSICS_REFERENCE="1")
-    if device == "metal":
-        env.update(NB_RENDER_CORE="1", NB_WAVEFRONT="1")
+    env.update(RAYON_NUM_THREADS="5", **flags(device, profile, volume_bounces, cycles_bsdf))
+    if json.loads((out/"plan.json").read_text())["cycles"] != settings(profile, volume_bounces):
+        raise ValueError("profile mismatch")
     cmd = [BLENDER, "-b", "--factory-startup", "--python-exit-code", "2", "-P",
            str(HERE/"reference.py"), "--", str(out/"plan.json")]
     sss = any(o.get("node") == "sss" for v in json.loads((out/"recipes.json").read_text()).values()
@@ -125,6 +166,19 @@ def run(out, binaries, *, device="metal", cycles=True, batch=None):
         dest.mkdir()
         (dest/"source.json").write_text(json.dumps(dict(commit=(AUDIT/(b+".sha")).read_text().strip(),
             binary=digest(AUDIT/b), env={k:v for k,v in env.items() if k.startswith("NB_")}, device=device)))
+    if not 1 <= workers <= 4:
+        raise ValueError("invalid worker count")
+    tasks = []
+    if cycles and workers > 1:
+        plan = json.loads((out/"plan.json").read_text())
+        for i, part in enumerate(partitions(plan, workers)):
+            folder = out/f"cycles-{i}"
+            folder.mkdir()
+            (folder/"plan.json").write_text(json.dumps(part))
+            tasks.append((folder, part))
+    elif cycles:
+        tasks.append((out, None))
+
     def execute():
         with contextlib.ExitStack() as stack:
             def stream(path):
@@ -133,19 +187,43 @@ def run(out, binaries, *, device="metal", cycles=True, batch=None):
                 raise ValueError("probe changed in queue")
             if digest(HERE/"reference.py") != (out/"reference.sha").read_text():
                 raise ValueError("reference changed in queue")
-            proc = sp.Popen(cmd, stdout=stream(out/"cycles.log"), stderr=sp.STDOUT, env=env) if cycles else None
+            procs = []
             try:
+                for folder, _ in tasks:
+                    invocation = cmd[:-1] + [str(folder/"plan.json")]
+                    procs.append(sp.Popen(invocation, stdout=stream(folder/"cycles.log"),
+                                          stderr=sp.STDOUT, env=env))
                 for b in binaries:
                     dest = out/b
                     sp.run([str(AUDIT/b), str(out/"plan.json"), str(dest), device],
                            stdout=stream(dest/"data.jsonl"), stderr=stream(dest/"run.log"),
                            env=env, check=True, timeout=600)
-                if proc and proc.wait(timeout=600):
-                    raise RuntimeError(f"Cycles failed: {out}/cycles.log")
+                for proc, (folder, _) in zip(procs, tasks, strict=True):
+                    if proc.wait(timeout=600):
+                        raise RuntimeError(f"Cycles failed: {folder}/cycles.log")
             finally:
-                if proc and proc.poll() is None:
-                    proc.terminate()
-                    proc.wait()
+                for proc in procs:
+                    if proc.poll() is None:
+                        proc.terminate()
+                        proc.wait()
+
+    def join_films():
+        actual = {}
+        for folder, part in tasks:
+            if json.loads((folder/"plan.json").read_text()) != part:
+                raise ValueError("changed worker inputs")
+            meta = json.loads((folder/"actual.json").read_text())
+            if meta.keys() != part["cases"].keys() or actual.keys() & meta.keys():
+                raise ValueError("incomplete Cycles shard")
+            actual.update(meta)
+            for k in meta:
+                (folder/(k+".f32")).rename(out/(k+".f32"))
+        if actual.keys() != plan["cases"].keys():
+            raise ValueError("dropped frames")
+        (out/"actual.json").write_text(json.dumps(actual))
+
+    if cycles and workers > 1:
+        execute.join_films = join_films
 
     if batch is None:
         with render_batch() as jobs:
@@ -154,7 +232,8 @@ def run(out, binaries, *, device="metal", cycles=True, batch=None):
         batch.append(execute)
 
 
-def collect(out, recipes, b, *, save=True, relocated=False):
+def collect(out, recipes, b, *, save=True, relocated=False, profile="physics", volume_bounces=0,
+            cycles_bsdf=False, control=None, capture=None):
     out = out.resolve()
     job = json.loads((out/"plan.json").read_text())
     actual = json.loads((out/"actual.json").read_text())
@@ -166,11 +245,17 @@ def collect(out, recipes, b, *, save=True, relocated=False):
     rows = [json.loads(r) for r in (dest/"data.jsonl").read_text().splitlines()]
     records = {r["name"]:r for r in rows}
     cases = job["cases"]
-    if (job["cycles"] != PROFILE or len(rows) != len(cases) or set(records) != set(cases)
+    expected = settings(profile, volume_bounces)
+    if profile != "physics" or volume_bounces or cycles_bsdf:
+        if source["env"] != flags(source["device"], profile, volume_bounces, cycles_bsdf):
+            raise ValueError("kernel flags mismatch")
+    if (job["profile"] != profile or job["cycles"] != expected or len(rows) != len(cases) or set(records) != set(cases)
             or set(actual) != set(cases)):
         raise ValueError("incomplete pair")
     result = {}
     for name, v in recipes.items():
+        if v.get("volume_bounces", 0) != volume_bounces:
+            raise ValueError("volume setting mismatch")
         pattern = v["world"].get("pattern")
         if pattern and (out/(pattern+".hdr")).read_bytes() != hdr(pattern):
             raise ValueError("HDR changed")
@@ -191,7 +276,7 @@ def collect(out, recipes, b, *, save=True, relocated=False):
                 if (dict(c, frame_id=key) != cases[k] or
                         (r["spp"], r["seed"], r["device"], r["denoiser"]) !=
                         (c["spp"], c["seed"], source["device"], "none") or
-                        a["settings"] != dict(PROFILE, samples=c["spp"], seed=c["seed"]) or
+                        a["settings"] != dict(expected, samples=c["spp"], seed=c["seed"]) or
                         a["device"] != "CPU" or not a["blender"].startswith("5.")):
                     raise ValueError(f"settings mismatch {k}")
                 if pattern and a.get("map_resolution") != v.get("map_resolution"):
@@ -201,14 +286,19 @@ def collect(out, recipes, b, *, save=True, relocated=False):
             for film, images in zip(films, sums):
                 film[f"{name}_{seed}"] = np.mean(images, axis=0)
         x, y = films
-        # R2 has no clamping in physics. Black images lack a denominator,
-        # so do not call the clipping-ratio gate on these invalid pairs.
+        if capture is not None:
+            capture[name] = films
+        if profile == "product" and control is None:
+            raise ValueError("product needs paired unclamped films")
+        ao, bo = control[name] if control is not None else films
+        # A black image lacks a denominator, including the unclamped pair.
         means = [accept.mean_img(film, name) for film in films]
-        if any(im.mean() <= 0 for im in means):
+        if any(im.mean() <= 0 for im in means) or (control is not None and any(
+                accept.mean_img(x, name).mean() <= 0 for x in (ao, bo))):
             score = dict(case=name, passed=False, spatial_passed=False, invalid="black",
                          neo=means[0].mean(), cycles=means[1].mean())
         else:
-            score = accept.compare_pair("physics", name, {f"{name}_{SEEDS[0]}":v}, x, y, x, y)
+            score = accept.compare_pair(profile, name, {f"{name}_{SEEDS[0]}":v}, x, y, ao, bo)
         score.update(index=v["index"], family=v["family"], units=v["units"],
                      node=v["objects"].get("hero", {}).get("node", "-"),
                      lamps=[l["kind"]["type"] for l in v["lights"]],
