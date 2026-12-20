@@ -5703,6 +5703,26 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
             detail=detail || dot(dn,dn)>0.0004f || dot(da,da)>0.0009f
                 || abs(normals[j].w/other - z)>0.04f*max(abs(z),1e-6f);
         }
+        // A polished face can sit between edges while its normal, depth
+        // and base colour stay constant. For focused homogeneous fog,
+        // detect rare reflections on the completed receiver pass. Only
+        // read neighbours two pixels away: subsequent 3x3 dilation can
+        // never let this pixel's radiance choose its own denominator.
+        if (FC_HAS_VOLUME && P.grid_steps==0u && !detail && n>=64.f) {
+            int2 p=int2(x,y);
+            for(uint k=0u;k<4u;++k) {
+                int2 axis=k<2u ? int2(2,0) : int2(0,2);
+                int2 q=p+((k&1u)!=0u ? axis : -axis);
+                if(any(q<0) || q.x>=int(P.width) || q.y>=int(P.height)) continue;
+                uint j=uint(q.y)*P.width+uint(q.x);
+                float samples=aov[j].w;
+                if(samples<n)continue;
+                float4 v=sum[j];
+                float Y=dot(v.xyz,float3(0.2126f,0.7152f,0.0722f));
+                float sse=max(0.f,v.w-Y*Y/samples);
+                if(sse>0.8f*(Y+0.001f*samples)){detail=true; break;}
+            }
+        }
         if(P.grid_steps>0u && !detail) {
             // A bright shaft in free space has no normal discontinuity.
             // Collect evidence outside the 3x3 dilation footprint.

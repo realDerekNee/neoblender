@@ -1,0 +1,155 @@
+"""Offline check of per-frame eligibility, arithmetic, R8 matrix, blind layout and input hashes."""
+
+import csv, sys, math, json, hashlib
+from pathlib import Path
+from collections import defaultdict
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "v9"))
+from verify9 import frames, passed
+
+
+def read(path):
+    with path.open() as f:
+        return list(csv.DictReader(f))
+
+
+def sha(p):
+    return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+
+
+def failures(r):
+    n, i = r["scene"], int(r["frame"])
+    deficits = [] if int(r["sse"]) <= int(r["cy_sse"]) else ["full"]
+    keys = ["frozen", "worst"]
+    if n == "perfume":
+        keys += ["body", "grain"]
+    if n == "stage" and i == 60:
+        keys += ["strip", "bias", "soft", "left"]
+    for k in keys:
+        v = float(r[k])
+        w = float(r["cy_" + k])
+        assert math.isfinite(v) and math.isfinite(w)
+        if abs(v) > abs(w):
+            deficits.append(k)
+    return deficits
+
+
+def status(rows, cy):
+    n = rows[0]["scene"]
+    assert len(set((r["build"], r["tag"], r["max_spp"], r["minimum"]) for r in rows)) == 1
+    lost = []
+    for r in rows:
+        i = int(r["frame"])
+        assert r["scene"] == n and i in frames
+        assert r["sha256"] == r["file_sha"] and r["ref"] == r["target_sha"]
+        assert len(set([r["sha256"], r["ref"], r["cycles"]])) == 3
+        assert r["cycles"] == cy[i]["sha256"] == cy[i]["file_sha"]
+        assert r["ref"] == cy[i]["reference"] == cy[i]["target_sha"]
+        assert float(r["cy_seconds"]) == float(cy[i]["seconds"]) > 0 and float(r["seconds"]) > 0
+        assert math.isclose(
+            float(r["seconds"]), math.fsum(float(r[k]) for k in ["setup", "trace", "oidn", "other"])
+        )
+        assert all(
+            math.isclose(float(r[p + "full"]) ** 2 * 1920 * 1080 * 3, int(r[p + "sse"]), rel_tol=1e-12)
+            for p in ("", "cy_")
+        )
+        assert abs(float(r["worst"])) >= abs(float(r["frozen"])) and int(r["tiles_pass"]) <= int(r["tiles"])
+        bad = failures(r)
+        assert r["deficits"].split() == bad
+        if bad:
+            lost.append(i)
+    assert len(rows) == len(set(int(r["frame"]) for r in rows))
+    old = passed((n, rows[0]["tag"]), {int(r["frame"]): r for r in rows})
+    eligible = not lost and old
+    t = math.fsum(float(r["seconds"]) for r in rows)
+    control = math.fsum(float(r["cy_seconds"]) for r in rows)
+    return dict(
+        scene=n,
+        tag=rows[0]["tag"],
+        minimum=rows[0]["minimum"],
+        max_spp=rows[0]["max_spp"],
+        tested=len(rows),
+        full_count=sum(int(r["sse"]) <= int(r["cy_sse"]) for r in rows),
+        frozen_count=sum(float(r["frozen"]) <= float(r["cy_frozen"]) for r in rows),
+        worst_count=sum(float(r["worst"]) <= float(r["cy_worst"]) for r in rows),
+        lost=" ".join(map(str, sorted(lost))),
+        split_and_peaks=old,
+        eligible=eligible,
+        seconds=t,
+        cy_seconds=control,
+        ratio=control / t if eligible else "",
+    )
+
+
+def check(folder, images=False):
+    c = read(folder / "cycles.csv")
+    assert len(c) == 39
+    shots = ("phone", "perfume", "stage")
+    cy = {}
+    for n in shots:
+        g = {int(v["frame"]): v for v in c if v["scene"] == n}
+        assert passed((n, "cycles"), g)
+        cy[n] = g
+    data = read(folder / "trials.csv")
+    groups = defaultdict(list)
+    for row in data:
+        groups[row["scene"], row["tag"]].append(row)
+    recorded = read(folder / "tiers.csv")
+    assert len(recorded) == len(groups)
+    for r in recorded:
+        result = status(groups[r["scene"], r["tag"]], cy[r["scene"]])
+        for k, v in result.items():
+            assert str(v) == r[k] or isinstance(v, float) and math.isclose(v, float(r[k])), (k, v, r[k])
+    best = read(folder / "matched.csv")
+    assert len(best) == 39
+    for n in shots:
+        rows = [r for r in best if r["scene"] == n]
+        assert len(rows) == 13
+        for r in rows:
+            assert r in groups[n, r["tag"]]
+            if images:
+                assert sha(r["path"]) == r["sha256"]
+        summary = status(rows, cy[n])
+        ok = [r for r in recorded if r["scene"] == n and r["eligible"] == "True"]
+        if ok:
+            assert summary["tag"] == min(ok, key=lambda r: float(r["seconds"]))["tag"]
+        print(summary)
+    for name, size in [("checks", 45), ("needle", 6)]:
+        raw = read(folder / "r8" / (name + ".csv"))
+        assert len(raw) == size * 2
+        for label in ("product", "physics"):
+            ok = [r for r in raw if r["run"] == label and r["passed"] == "True"]
+            assert len(ok) == size == len(set(r["check"] for r in ok))
+    raw = read(folder / "clamp/paired.csv")
+    assert len(raw) == 32
+    for mode in ["cross", "unclamped"]:
+        samples = [r for r in raw if r["condition"] == mode]
+        assert len(set(r["seed"] for r in samples)) == 16
+        assert all(
+            r["continuation_hash"] == r["audit_hash"]
+            and float(r["volume_minus_R7"]) == float(r["audit_minus_R7"]) == 0
+            for r in samples
+        )
+        print(
+            mode,
+            100
+            * (
+                math.fsum(float(r["volume"]) for r in samples) / math.fsum(float(r["audit"]) for r in samples)
+                - 1
+            ),
+        )
+    blind = json.loads((folder / "blind.json").read_text())
+    assert sha(folder.parent / "blind-200.png") == blind["plate"]
+    assert len(blind["layout"]) == 3
+    for n, r in zip(shots, blind["layout"]):
+        weak = min(
+            (x for x in best if x["scene"] == n), key=lambda x: (float(x["margin_detail"]), int(x["frame"]))
+        )
+        assert r["scene"] == n and r["frame"] == int(weak["frame"]) and r["first"] in (0, 1)
+        assert r["hashes"] == [weak["sha256"], weak["cycles"]]
+    print("OK")
+
+
+if __name__ == "__main__":
+    assert __debug__
+    check(Path(sys.argv[1]), "--images" in sys.argv)
