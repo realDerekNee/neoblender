@@ -753,6 +753,7 @@ inline float3 glass_energy_multiplier(device const float *tab, float alpha, floa
 #define L_TRANSMIT 2u
 #define L_STRAIGHT 3u
 #define L_MIRROR 4u
+#define L_REFRACT 5u
 #define MAX_LOBES 5
 #define GUIDE_ROUGHNESS 0.075f
 
@@ -895,7 +896,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
 
 // returns f*cos in xyz, pdf in w
 inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_trans) {
-    if (NB_REF && l.kind == K_METAL && l.alpha == 0.f) return float4(0);
+    if (NB_REF && l.kind != K_DIFFUSE && l.alpha == 0.f) return float4(0);
     float3 n = l.n;
     if (l.kind == K_DIFFUSE) {
         if (geo_trans) return float4(0);
@@ -1117,6 +1118,31 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
         label = L_STRAIGHT;
         return true;
     }
+#if NB_REF
+    if (l.kind != K_DIFFUSE && l.alpha == 0.f) {
+        float ci = saturate(dot(wi,l.n));
+        float2 fc = fresnel_dielectric(ci,l.eta);
+        wo = 2.f * ci * l.n - wi;
+        float3 value = float3(fc.x);
+        pdf = l.sw / c.sw_sum;
+        label = L_MIRROR;
+        if (l.kind == K_GLASS) {
+            float3 tr = (1.f - fc.x) * l.tint;
+            float pr = fc.x / max(fc.x + avg3(tr), 1.e-12f);
+            if (u.w < pr) {
+                pdf *= pr;
+            } else {
+                wo = safe_normalize(l.n * (ci / l.eta - fc.y) - wi / l.eta);
+                value = tr;
+                pdf *= 1.f - pr;
+                label = L_REFRACT;
+            }
+        }
+        if ((dot(c.ng,wo) < 0.f) != (label == L_REFRACT) || pdf <= 0.f) return false;
+        f = l.weight * value * exit_layer(c,l.kind,wo);
+        return true;
+    }
+#endif
     float correction = 1.f;
     float3 t, b;
     make_frame(l.n, t, b);
@@ -2989,9 +3015,9 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if (label == L_DIFFUSE) { st.n_diff += 1; if (st.n_diff > MAX_DIFFUSE) st.terminate_next = true; }
         else if (label == L_GLOSSY || label == L_MIRROR) { st.n_gloss += 1; if (!NB_REF && st.n_gloss > MAX_GLOSSY) st.terminate_next = true; }
         else { st.n_trans += 1; if (st.n_trans > MAX_TRANSMISSION) st.terminate_next = true; }
-        st.mis_pdf = (label == L_STRAIGHT || label == L_MIRROR) ? 0.f : pdf;
+        st.mis_pdf = (label == L_STRAIGHT || label == L_REFRACT || label == L_MIRROR) ? 0.f : pdf;
         st.mis_distance = 0.0f;
-        if (label != L_STRAIGHT && label != L_MIRROR) st.min_ray_pdf = min(st.min_ray_pdf, pdf);
+        if (label != L_STRAIGHT && label != L_REFRACT && label != L_MIRROR) st.min_ray_pdf = min(st.min_ray_pdf, pdf);
         st.camera_ray = false;
         // At edges keep the existing numerical offset to avoid hitting a
         // neighboring triangle of the same surface due to rounding.
@@ -4509,9 +4535,9 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             if (label == L_DIFFUSE) { n_diff += 1u; if (n_diff > MAX_DIFFUSE) terminate_next = true; }
             else if (label == L_GLOSSY || label == L_MIRROR) { n_gloss += 1u; if (!NB_REF && n_gloss > MAX_GLOSSY) terminate_next = true; }
             else { n_trans += 1u; if (n_trans > MAX_TRANSMISSION) terminate_next = true; }
-            mis_pdf = (label == L_STRAIGHT || label == L_MIRROR) ? 0.f : pdf;
+            mis_pdf = (label == L_STRAIGHT || label == L_REFRACT || label == L_MIRROR) ? 0.f : pdf;
             mis_distance = 0.0f;
-            if (label != L_STRAIGHT && label != L_MIRROR) min_ray_pdf = min(min_ray_pdf, pdf);
+            if (label != L_STRAIGHT && label != L_REFRACT && label != L_MIRROR) min_ray_pdf = min(min_ray_pdf, pdf);
             camera_ray = false;
             // Use the same exact interior-face/self-exclusion rule as path_step.
             // For near (flag == 1) triangles, cull hits outside the conservative

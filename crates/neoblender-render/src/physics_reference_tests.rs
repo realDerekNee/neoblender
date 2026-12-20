@@ -257,3 +257,25 @@ fn physics_two_sided_rough_glass_power() {
     }
     assert!(worst < 0.01, "maximum furnace error: {worst}");
 }
+
+#[test]
+#[ignore = "NB_PHYSICS_REFERENCE=1"]
+fn physics_delta_glass_has_mass_and_no_continuous_density() {
+    assert!(physics_reference());
+    let mat = Material { base_color: [1.; 3], transmission: 1., roughness: 0., ior: 1.5, ..Default::default() };
+    let wi = direction(0.8, 0.);
+    let c = closure(&mat, wi);
+    let (fr, ct) = fresnel_dielectric(wi[2], 1.5);
+    for (p, label, z, mass) in [(0.,Label::Mirror,0.8,fr), (0.9,Label::Refract,-ct,1.-fr)] {
+        let (wo, f, pdf, kind) = sample_closure(&c, wi, [0.,0.3,0.7,p], None).unwrap();
+        assert!(kind == label);
+        assert!((pdf-mass).abs() < 1e-6);
+        assert!((wo[2]-z).abs() < 1e-6);
+        assert!((avg(f)/pdf - 1.).abs() < 1e-6);
+        assert_eq!(eval_closure(&c, wi, wo), ([0.;3], 0.));
+    }
+    let mut internal = c;
+    internal.lobes[0].eta = 1. / 1.5;
+    let (wo, _, pdf, kind) = sample_closure(&internal, direction(0.1, 0.), [0.99;4], None).unwrap();
+    assert!(kind==Label::Mirror && wo[2]>0. && pdf==1.);
+}

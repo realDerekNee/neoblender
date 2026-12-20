@@ -1723,7 +1723,7 @@ fn build_closure(
 #[inline]
 fn eval_lobe(l: &Lobe, wi: [f32; 3], wo: [f32; 3], geo_trans: bool) -> ([f32; 3], f32) {
     let n = l.n;
-    if physics_reference() && l.kind == LobeKind::Metal && l.alpha == 0. {
+    if physics_reference() && l.kind != LobeKind::Diffuse && l.alpha == 0. {
         return ([0.; 3], 0.);
     }
     match l.kind {
@@ -1982,6 +1982,7 @@ enum Label {
     Glossy,
     Transmit,
     StraightThrough,
+    Refract,
     Mirror,
 }
 
@@ -2089,6 +2090,31 @@ fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32; 4], guide: Option<(&LightS
             l.sw / c.sw_sum,
             Label::StraightThrough,
         ));
+    }
+    // Exact smooth boundaries carry probability mass. A finite GGX peak
+    // would pair with NEE for a point source even though both are delta.
+    if physics_reference() && l.kind != LobeKind::Diffuse && l.alpha == 0. {
+        let ci = dot(wi, l.n).clamp(0., 1.);
+        let (fr, ct) = fresnel_dielectric(ci, l.eta);
+        let mut wo = sub(scale(l.n, 2. * ci), wi);
+        let mut value = [fr; 3];
+        let mut mass = l.sw / c.sw_sum;
+        let mut label = Label::Mirror;
+        if l.kind == LobeKind::Glass {
+            let tr = scale(l.tint_t, 1. - fr);
+            let pr = fr / (fr + avg(tr)).max(1e-12);
+            if u[3] < pr {
+                mass *= pr;
+            } else {
+                wo = normalize(sub(scale(l.n, ci / l.eta - ct), scale(wi, 1. / l.eta)));
+                value = tr;
+                mass *= 1. - pr;
+                label = Label::Refract;
+            }
+        }
+        if (dot(c.ng, wo) < 0.) != (label == Label::Refract) || mass <= 0. { return None; }
+        let f = scale(mul(l.weight, value), exit_layer(c, l.kind, wo));
+        return Some((wo, f, mass, label));
     }
     let (t, b) = match l.aniso {
         Some((tan, _, _)) => tangent_frame(l.n, tan),
@@ -3684,7 +3710,7 @@ fn trace_path<const SPLIT: bool>(
             split.branch = split.branch.at_hit(
                 camera_ray,
                 mi.m.transmission > WEIGHT_CUTOFF,
-                matches!(label, Label::Transmit | Label::StraightThrough),
+                matches!(label, Label::Transmit | Label::Refract | Label::StraightThrough),
             );
         }
         tp = mul(tp, scale(f, 1.0 / pdf));
@@ -3710,14 +3736,14 @@ fn trace_path<const SPLIT: bool>(
                     terminate_next = true;
                 }
             }
-            Label::Transmit | Label::StraightThrough => {
+            Label::Transmit | Label::Refract | Label::StraightThrough => {
                 n_trans += 1;
                 if n_trans > MAX_TRANSMISSION {
                     terminate_next = true;
                 }
             }
         }
-        if matches!(label, Label::StraightThrough | Label::Mirror) {
+        if matches!(label, Label::Refract | Label::StraightThrough | Label::Mirror) {
             mis_pdf = 0.;
         } else {
             mis_pdf = pdf;
