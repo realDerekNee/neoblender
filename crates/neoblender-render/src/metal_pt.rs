@@ -642,6 +642,7 @@ fn texture_buffers(
     ctx: &crate::pathtracer::Ctx,
     levels: Option<&std::collections::BTreeMap<usize, crate::textures::LoadedMap>>,
     spare: usize,
+    staged_uv: Option<Buffer>,
 ) -> Result<TextureBuffers, String> {
     use crate::textures::LoadedMap;
     let mut pixels = Vec::<u32>::new();
@@ -732,7 +733,14 @@ fn texture_buffers(
         scene.fog = [fog.near, fog.far, fog.density, 1.];
         scene.fog_color = v4(fog.color, 0.);
     }
-    let uv = if spare == 0 && ctx.tris.len() >= 65536 && std::env::var_os("NB_FIRST_FRAME_SHARED_UPLOAD").is_some() {
+    let uv = if let Some(buffer) = staged_uv {
+        debug_assert_eq!(spare, 0);
+        debug_assert!(buffer.length() >= ctx.tris.len() * std::mem::size_of::<TexTriG>());
+        if timing() {
+            eprintln!("NB_STAGE staged_uv 1");
+        }
+        Some(buffer)
+    } else if spare == 0 && ctx.tris.len() >= 65536 && std::env::var_os("NB_FIRST_FRAME_SHARED_UPLOAD").is_some() {
         initial::uv(dev, &ctx.tris)
     } else {
         None
@@ -3512,6 +3520,7 @@ fn render_attempt(
         state.previous.take().map(|old| (old, ranges, state.scale))
     });
     let prepared_upload = still.as_deref_mut().and_then(|b| b.pending_upload.take());
+    let mut staged_uv = None;
     let curves = still.as_ref().and_then(|b| b.curves.as_ref());
     if let (Some(sc), Some((previous, ranges, scale))) = (sc_guard.as_mut(), dirty) {
         if core
@@ -3574,6 +3583,7 @@ fn render_attempt(
             if timing() {
                 eprintln!("NB_STAGE prepack_hit 1");
             }
+            staged_uv = upload.uv;
             prepared_contacts = upload.contacts;
             Some(upload.direct)
         } else if core
@@ -4059,11 +4069,17 @@ fn render_attempt(
     } else if let Some(state) = still {
         if state.textures.is_none() {
             let _time = Stage::start("texture_init");
-            state.textures = Some(texture_buffers(dev, ctx, Some(&state.spec_levels), state.spare)?);
+            state.textures = Some(texture_buffers(
+                dev,
+                ctx,
+                Some(&state.spec_levels),
+                state.spare,
+                staged_uv,
+            )?);
         }
         state.textures.as_ref()
     } else {
-        transient = texture_buffers(dev, ctx, None, 0)?;
+        transient = texture_buffers(dev, ctx, None, 0, None)?;
         Some(&transient)
     };
     let raster = params.raster_lighting.iter().any(|x| *x != 0.);
@@ -5790,7 +5806,7 @@ impl GpuAnimSession {
                 || ctx.camera_background_map.is_some()
                 || ctx.raster_fog.is_some()
             {
-                Some(texture_buffers(dev, ctx, None, 0)?)
+                Some(texture_buffers(dev, ctx, None, 0, None)?)
             } else {
                 None
             },

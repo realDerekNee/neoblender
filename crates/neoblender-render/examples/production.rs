@@ -174,6 +174,16 @@ fn main() {
             neoblender_render::pathtracer::PreparedMetalStill::prewarm_tiled(false, glass, false)
                 .expect("building the first-frame pipeline");
         }
+        if job["bake_pipelines"] == true && job["extended"] == true {
+            // Cover large-coordinate traversal and alpha without opening a
+            // scene. The runtime still chooses variants from its actual data.
+            for (alpha, large) in [(false, true), (true, false), (true, true)] {
+                for glass in [false, true] {
+                    neoblender_render::pathtracer::PreparedMetalStill::prewarm_tiled(alpha, glass, large)
+                        .expect("building extended first-frame pipelines");
+                }
+            }
+        }
         if job["install_on_start"] == true {
             // The parent does not wait for device readiness before giving
             // Blender the .blend. Any overrun stays on the critical path.

@@ -8,14 +8,16 @@ The scratch directory cannot contain a generation.
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import time
 
+from pack import valid_bundle_hits
 from pool import Hosts, Job, chart_threads
-from resident import driver, request
+from resident import SCENE_FILES, driver, request
 
 
 def stage(hosts, keys, src):
@@ -131,12 +133,28 @@ def measure(args, *, launched_ns=None):
                    or args.render_graph_only or args.group_bands or args.fine_bands or args.bounded_bands or args.static_mesh or args.stream_mesh
                    or args.residual or args.preview_pages or args.native_stream or args.defer_full or args.keep_charts or args.parallel_bands):
         raise ValueError("Cycles uses its own renderer")
+    if args.native_source and (cycles or args.parallel_open or args.barrier):
+        raise ValueError("native input requires an unarmed first-open request")
     if args.stack_preview and (cycles or not args.worker_plan or not args.stream_mesh
                                or not args.preview_pages or args.keep_charts):
         raise ValueError("stacking requires a planned CPU preview with explicit page sizes")
     if args.background_refine and (cycles or not args.worker_plan or not args.stream_mesh or args.defer_full):
         raise ValueError("background refinement needs immediate streamed worker upgrades")
+    if args.scene in ("spring", "junk-shop") and not cycles:
+        raise ValueError("use instanced_preview.py for captures over the flat triangle budget")
     driver.setup(args)
+    extended = False
+    if args.pipeline_pack:
+        manifest = args.pipeline_pack / "manifest.json"
+        if manifest.is_file() and json.loads(manifest.read_text()).get("extended") is True:
+            from launch import check_pack
+            check_pack(args.pipeline_pack)
+            extended = True
+    os.environ.pop("NB_FIRST_FRAME_STAGE_ATTRIBUTES", None)
+    if args.stage_attributes:
+        if cycles or not args.stream_mesh or not args.shared_upload:
+            raise ValueError("early UV upload requires a shared native Metal stream")
+        os.environ["NB_FIRST_FRAME_STAGE_ATTRIBUTES"] = "1"
     dest = args.dest.resolve()
     dest.mkdir(parents=True, exist_ok=False)
     tag = "cycles" if cycles else "first"
@@ -161,7 +179,7 @@ def measure(args, *, launched_ns=None):
         assert launched
         start = request_ns = time.time_ns()
         src, folder, job = request(Path(tmp), dict(name=args.scene, height=args.height, seed=42, tag=tag,
-                                   spp=4 if cycles else args.spp, early_materials=not cycles))
+                                   spp=4 if cycles else args.spp, early_materials=not cycles), first_open=True)
         folder.mkdir()
         job.update(blender_pool=True, engine=args.engine, host_start=False, cache_hit=False,
                    scene_resident=False, still_only=args.still_only, pipeline_pack=not cycles,
@@ -173,6 +191,10 @@ def measure(args, *, launched_ns=None):
         if renderer is not None:
             job.update(install_on_start=True, device_launch_ns=begin, device_pid=renderer.pid)
         if not cycles:
+            if extended:
+                job["extended_pack"] = True
+            if args.stage_attributes:
+                job["stage_attributes"] = True
             if args.parallel_bands:
                 job["parallel_bands"] = args.parallel_bands
             if args.page_route is not None:
@@ -226,10 +248,20 @@ def measure(args, *, launched_ns=None):
                 job["scene_only"] = not args.barrier
             if args.parallel_open and not (args.share_source and args.split_collection):
                 raise ValueError("parallel open requires shared input and split workers")
+            if args.native_source and not args.share_source:
+                from shared_blend import expand_zstd, large_zstd
+                if large_zstd(src):
+                    if args.material_workers or args.subdivision_host:
+                        raise ValueError("relocated images require full readers")
+                    expanded = Path(tmp) / src.name
+                    job["native_source"] = True
+                    job["image_source"] = str(src)
+                    job["zstd_input"] = expand_zstd(src, expanded, request_ns)
+                    src = expanded
             if args.share_source:
                 if not args.material_workers or args.scene != "monster":
                     raise ValueError("shared gzip input requires local Monster material workers")
-                from shared_blend import expand_once
+                from shared_blend import expand_native, expand_once
                 expanded = Path(tmp) / src.name
                 if args.parallel_open and not args.barrier:
                     # The primary reads the original file while the auxiliary
@@ -237,7 +269,10 @@ def measure(args, *, launched_ns=None):
                     # the original R7 path synchronously before the barrier.
                     job["parallel_open"] = True
                 else:
-                    job["shared_input"] = expand_once(src, expanded, request_ns)
+                    if args.native_source:
+                        job["native_source"] = True
+                    expand = expand_native if args.native_source else expand_once
+                    job["shared_input"] = expand(src, expanded, request_ns)
                     src = expanded
             if args.overlap_geometry and not (args.bulk_mesh and args.early_bvh):
                 raise ValueError("geometry overlap requires --bulk-mesh and --early-bvh")
@@ -269,8 +304,8 @@ def measure(args, *, launched_ns=None):
                     except OSError:
                         pass
                 raise
-            if (job["host_start"] or result["first_stages"].get("bundle_hit") != (2 if renderer else 1)
-                    or result["first_stages"].get("bundle_miss") or result["device"] != "metal"):
+            if (job["host_start"] or result["device"] != "metal"
+                    or not valid_bundle_hits(result["first_stages"], bool(renderer), extended)):
                 raise ValueError("expected a first render with a shipped binary")
             logs = [folder / "capture.log"] + [folder / f"first-charts{i}.log" for i in range(job["chart_workers"])]
             if args.subdivision_host:
@@ -307,7 +342,7 @@ def measure(args, *, launched_ns=None):
 
 def main(*, launched_ns=None):
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("scene", choices=("classroom", "monster"))
+    p.add_argument("scene", choices=SCENE_FILES)
     p.add_argument("engine", choices=("neo", "cycles"))
     p.add_argument("dest", type=Path)
     p.add_argument("--height", type=int, choices=(180, 360), default=360,
@@ -320,6 +355,8 @@ def main(*, launched_ns=None):
     p.add_argument("--world-worker", type=int, default=0, choices=range(1, 12),
                    help="reserve the last worker for panorama generation, with this many threads")
     p.add_argument("--bulk-mesh", action="store_true")
+    p.add_argument("--stage-attributes", action="store_true",
+                   help="pack immutable UVs while waiting for charts and parallelize scene bounds")
     p.add_argument("--overlap-geometry", action="store_true",
                    help="upload positions and submit the opaque BVH before the preview chart barrier")
     p.add_argument("--material-workers", action="store_true", help="UV workers read local materials only")
@@ -329,6 +366,7 @@ def main(*, launched_ns=None):
     p.add_argument("--scene-only", action="store_true", help="read one local scene on the empty main host")
     p.add_argument("--parallel-open", action="store_true", help="open the original on the main host during auxiliary expansion")
     p.add_argument("--share-source", action="store_true", help="expand a self-contained gzip .blend once per request")
+    p.add_argument("--native-source", action="store_true", help="share bounded native expansion for gzip or large Zstandard projects")
     p.add_argument("--static-mesh", action="store_true", help="read independent geometry on the mesh host")
     p.add_argument("--split-collection", help="evaluate a static mesh collection in an independent reader")
     p.add_argument("--camera-only-bakes", action="store_true", help="omit light sampling tables in unlit charts")

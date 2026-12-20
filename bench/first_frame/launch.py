@@ -22,7 +22,7 @@ import tempfile
 def check_pack(folder):
     manifest = json.loads((folder / "manifest.json").read_text())
     files = manifest["files"]
-    if (manifest.get("still_only") is not True or len(files) != 2 or
+    if (manifest.get("still_only") is not True or len(files) != (8 if manifest.get('extended') is True else 2) or
             manifest["arch"] != platform.machine() or manifest["os"] != platform.mac_ver()[0]):
         raise ValueError("rebuild the still pack on a matching system")
     for name, data in files.items():

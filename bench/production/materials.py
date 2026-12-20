@@ -157,6 +157,27 @@ def color(sock):
     return [1.0, 1.0, 1.0]
 
 
+def constant_mix_color(sock):
+    """Fold a Mix Color only when every contributing input is constant."""
+    mix = source(sock)
+    if (not mix or mix.type != "MIX" or mix.data_type != "RGBA"
+            or mix.blend_type != "MIX" or mix.mute):
+        return None
+    inputs = [i for i in mix.inputs if i.enabled]
+    if len(inputs) != 3 or inputs[0].is_linked or inputs[0].type != "VALUE":
+        return None
+    factor, a, b = inputs
+    t = float(factor.default_value)
+    if mix.clamp_factor:
+        t = min(max(t, 0.), 1.)
+    # The unused socket may be an image, e.g. a switch between emission
+    # maps and a uniform lamp color. Never evaluate it at a fake UV.
+    if (t != 1. and a.is_linked) or (t != 0. and b.is_linked):
+        return None
+    rgb = [(1. - t) * x + t * y for x, y in zip(a.default_value[:3], b.default_value[:3])]
+    return [min(max(v, 0.), 1.) for v in rgb] if mix.clamp_result else rgb
+
+
 def gradient_coords(mat, xyz):
     """Use the actual local domain for a planar Texture Coordinate -> Mapping -> Gradient."""
     if not mat or not mat.node_tree or not len(xyz):
@@ -526,11 +547,12 @@ class Materials:
                 else:
                     issues.append("sheen omitted")
             emission = n.inputs["Emission Color"]
+            constant = constant_mix_color(emission) if emission.is_linked else None
             if value(n, "Emission Strength", 0) > 0 and (
-                not emission.is_linked or source(emission).type in ("RGB", "BLACKBODY")
+                constant is not None or not emission.is_linked or source(emission).type in ("RGB", "BLACKBODY")
             ):
                 rec.update(
-                    emission=color(n.inputs["Emission Color"]),
+                    emission=constant if constant is not None else color(emission),
                     emission_strength=value(n, "Emission Strength", 0)
                     * (1 - translucent[3] if translucent else 1),
                 )

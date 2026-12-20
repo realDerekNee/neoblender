@@ -16,6 +16,7 @@ pub(super) struct Direct {
 pub(super) struct Prepared {
     pub(super) classes: Vec<u8>,
     pub(super) direct: Direct,
+    pub(super) uv: Option<Buffer>,
     pub(super) blocks: Vec<u128>,
     pub(super) contacts: Option<ContactCache>,
 }
@@ -29,7 +30,7 @@ impl Prepared {
         // Hashes, dielectric proof and immutable shading planes need
         // only the input slice. Keep all Metal handles on the owner thread.
         // A failed proof discards the optimistic no-pair flags.
-        let (direct, contacts, blocks, isolated) = std::thread::scope(|scope| {
+        let (direct, coords, contacts, blocks, isolated) = std::thread::scope(|scope| {
             let hashes = scope.spawn(|| {
                 slice_bytes(tris)
                     .par_chunks(KEY_CHUNK)
@@ -41,8 +42,16 @@ impl Prepared {
             let direct = gpu()
                 .ok()
                 .and_then(|g| upload(&g.dev, tris, Flags::Isolated(&glass), 0));
+            // UV corners depend on neither the atlas pixels nor the material
+            // palette. They belong to this immutable triangle stream only.
+            let coords = if direct.is_some() && std::env::var_os("NB_FIRST_FRAME_STAGE_ATTRIBUTES").is_some() {
+                gpu().ok().and_then(|g| uv(&g.dev, tris))
+            } else {
+                None
+            };
             (
                 direct,
+                coords,
                 task.map(|t| t.join().unwrap()),
                 hashes.join().unwrap(),
                 proof.is_none_or(|t| t.join().unwrap()),
@@ -54,6 +63,7 @@ impl Prepared {
         Some(Self {
             classes: glass.into_iter().map(|b| (b as u8) << 1).collect(),
             direct: direct?,
+            uv: coords,
             blocks,
             contacts,
         })

@@ -7,6 +7,7 @@ from pathlib import Path
 from statistics import median
 
 from gate import evaluate
+from pack import valid_bundle_hits
 from verify import difference, pixels
 
 
@@ -35,6 +36,12 @@ def check_hosts(row, engine, barrier, *, height=360):
             or stamp < row["prepared_ns"] or not row["startup_ms"] > 0):
         raise ValueError("invalid host preparation")
     start = hosts[0]["start"]
+    if source := row.get("zstd_input"):
+        if (barrier or not row.get("native_source") or not row.get("image_source")
+                or row.get("shared_input") or row.get("material_workers") or not 1 <= source["blocks"] <= 8192
+                or not 12 <= source["bytes"] <= 512 << 20 or not 0 <= source["begin_ms"] < source["ready_ms"]
+                <= (min(h["opening"] for h in hosts)-stamp)/1e6):
+            raise ValueError("Zstandard preparation must be inside the same first-open interval")
     concurrent = row.get("parallel_open", False)
     if row.get("scene_only") and (not split or barrier or not row.get("shared_input")
                                   or not row.get("static_mesh") or concurrent):
@@ -87,8 +94,8 @@ def check_hosts(row, engine, barrier, *, height=360):
                     or not 0 < load_ms <= (start-launch_ns)/1e6 + stages["t_geometry"]):
                 raise ValueError("inconsistent device initialization clock")
         if (not row["pipeline_pack"] or not row["direct"] or not row["still_only"] or not row["refinement"]
-                or stages.get("bundle_hit") != (2 if startup else 1) or any(stages.get(k) for k in
-                   ("bundle_miss", "archive_hit", "archive_miss")) or not row["stream_charts"]
+                or not valid_bundle_hits(stages, startup, row.get("extended_pack") is True)
+                or not row["stream_charts"]
                 or abs(render-row["launch_to_png_ms"]) > 0.001
                 or not total < row["refinement"]["file_to_full_ms"]):
             raise ValueError("need verified pack, streamed charts and an actual refinement")
@@ -196,7 +203,7 @@ def compare(neo, cycles, barrier, *, height=360):
                 config += [row.get(k) for k in ("keep_charts", "stack_preview", "background_refine", "parallel_bands",
                                                        "isolate_subdivision", "install_on_start")]
                 verify_grid_schedule(row)
-                config += [row.get(k, False) for k in ("fine_bands", "material_workers", "camera_only_bakes")]
+                config += [row.get(k, False) for k in ("fine_bands", "material_workers", "camera_only_bakes", "stage_attributes", "extended_pack", "native_source")]
                 config += [row.get(k, False) for k in
                            ("overlap_geometry", "stream_mesh", "static_mesh", "bounded_bands", "residual", "defer_full")]
                 config.extend([bool(row.get(k)) for k in ("shared_input", "parallel_open", "group_bands", "native_stream",

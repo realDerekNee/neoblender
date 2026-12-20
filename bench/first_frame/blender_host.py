@@ -11,6 +11,22 @@ import sys
 import time
 
 
+def rebase_images(bpy, original):
+    """A temporary copy must resolve exactly the original image paths."""
+    if bpy.data.libraries:
+        raise ValueError("linked projects need their original Blender path")
+    root = Path(original).parent
+    for image in bpy.data.images:
+        if image.packed_file or not image.filepath.startswith("//"):
+            continue
+        if image.source != "FILE" or image.has_data:
+            raise ValueError("external image already loaded or not a file")
+        # filepath_raw avoids loading image pixels while fixing the base.
+        image.filepath_raw = str(root / image.filepath[2:])
+    if any(p.startswith("//") for p in bpy.utils.blend_paths(absolute=False, packed=False)):
+        raise ValueError("cannot relocate non-image Blender dependencies")
+
+
 def load_materials(bpy, path):
     """A fresh UV host needs only local materials and their dependencies."""
     with bpy.data.libraries.load(path, link=False) as (source, target):
@@ -109,6 +125,8 @@ def serve():
                 job["scene_source"] = str(Path(packet["src"]).resolve())
             elif bpy.ops.wm.open_mainfile(filepath=packet["src"], load_ui=False, use_scripts=False) != {"FINISHED"}:
                 raise RuntimeError("failed to open Blender source")
+            if original := packet.get("job", {}).get("image_source"):
+                rebase_images(bpy, original)
             opened = time.time_ns()
             if packet.get("open_only"):
                 if number:

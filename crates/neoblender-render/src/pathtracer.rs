@@ -815,23 +815,101 @@ fn look_at_axes(pos: [f32; 3], target: [f32; 3]) -> ([f32; 3], [f32; 3], [f32; 3
 }
 
 fn scene_radius_from_tris(tris: &[PackedTri]) -> f32 {
+    radius_from_chunks(tris, false)
+}
+
+fn radius_from_chunks(tris: &[PackedTri], parallel: bool) -> f32 {
     if tris.is_empty() {
         return 5.0;
     }
-    let mut bmin = [f32::INFINITY; 3];
-    let mut bmax = [f32::NEG_INFINITY; 3];
-    for t in tris {
-        let (mn, mx) = t.aabb();
+    type Bounds = ([f32; 3], [f32; 3]);
+    let empty = || ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+    let extend = |(mut lo, mut hi): Bounds, (mn, mx): Bounds| {
         for k in 0..3 {
-            if mn[k] < bmin[k] {
-                bmin[k] = mn[k];
+            if mn[k] < lo[k] {
+                lo[k] = mn[k];
             }
-            if mx[k] > bmax[k] {
-                bmax[k] = mx[k];
+            if mx[k] > hi[k] {
+                hi[k] = mx[k];
             }
         }
-    }
+        (lo, hi)
+    };
+    // Union only extrema. Compute the final length once in the original
+    // order so energy assigned to distant lights is bit-identical.
+    let block = |part: &[PackedTri]| part.iter().map(|t| t.aabb()).fold(empty(), extend);
+    let (bmin, bmax) = if parallel && tris.len() >= 65536 {
+        tris.par_chunks(16384).map(block).reduce(empty, extend)
+    } else {
+        block(tris)
+    };
     0.5 * len(sub(bmax, bmin)).max(1.0)
+}
+
+#[test]
+fn staged_bounds_match_the_serial_light_radius() {
+    let tri = PackedTri {
+        v0: [0.; 3],
+        e1: [1., -2., 3.],
+        e2: [-1., 2., -3.],
+        n0: [0.; 3],
+        n1: [0.; 3],
+        n2: [0.; 3],
+        geo_n: [0.; 3],
+        uv0: [0.; 2],
+        uv1: [0.; 2],
+        uv2: [0.; 2],
+        extra_uv: [[0.; 2]; 3],
+        mat_idx: 0,
+        obj_idx: 0,
+    };
+    let mut mesh = vec![tri; 65539];
+    mesh[16383].v0[0] = -138.75;
+    mesh[32768].v0[1] = 314.156;
+    mesh[65538].v0[2] = -8192.;
+    for n in [0, 1, 65535, 65536, 65539] {
+        let a = radius_from_chunks(&mesh[..n], true);
+        let b = scene_radius_from_tris(&mesh[..n]);
+        assert_eq!(a.to_bits(), b.to_bits());
+    }
+    mesh[0].e2 = [0., 0., 30.];
+    mesh[0].mat_idx = 1;
+    mesh[1].e2 = [f32::NAN; 3];
+    mesh[16383].e2 = [0., 0., 3.];
+    mesh[32768].e2 = [0., 0., 3.];
+    mesh[65538].e2 = [0., 0., 4.];
+    for parallel in [false, true] {
+        assert_eq!(mirror_candidate(&mesh, &[false, false], parallel), None);
+        assert_eq!(mirror_candidate(&mesh[..3], &[true, false], parallel), None);
+        assert_eq!(mirror_candidate(&mesh[..65538], &[true, false], parallel), Some(16383));
+        assert_eq!(mirror_candidate(&mesh, &[true, false], parallel), Some(65538));
+    }
+}
+
+// Only perfect metals can supply a plane to the mirror connection guide.
+// The serial scan replaces its candidate on strict increase, so an equal
+// area in another chunk must never replace an earlier triangle.
+fn mirror_candidate(tris: &[PackedTri], mirrors: &[bool], parallel: bool) -> Option<usize> {
+    if !mirrors.iter().any(|&active| active) {
+        return None;
+    }
+    let measure = |(i, tri): (usize, &PackedTri)| {
+        if !mirrors[tri.mat_idx as usize] {
+            return None;
+        }
+        let a = cross(tri.e1, tri.e2);
+        let area2 = dot(a, a);
+        (area2 > 0.).then_some((area2, i))
+    };
+    let prefer = |a: (f32, usize), b: (f32, usize)| {
+        if b.0 > a.0 || (b.0 == a.0 && b.1 < a.1) { b } else { a }
+    };
+    let best = if parallel {
+        tris.par_iter().with_min_len(16384).enumerate().filter_map(measure).reduce_with(prefer)
+    } else {
+        tris.iter().enumerate().filter_map(measure).reduce(prefer)
+    };
+    best.map(|(_, i)| i)
 }
 
 fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo], env: &EnvMap) -> LightSet {
@@ -1049,18 +1127,12 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
     }
     let mut mirror_plane = [0.; 4];
     if (physics_reference() || reciprocal_bsdf()) && neoblender_ir::envvar::var("PHYSICS_CONNECT").as_deref() != Ok("0") {
-        let mut largest = 0.;
-        for tri in tris {
-            let m = &mats[tri.mat_idx as usize].m;
-            if m.metallic >= 1. && m.roughness == 0. {
-                let a = cross(tri.e1, tri.e2);
-                let area2 = dot(a, a);
-                if area2 > largest {
-                    largest = area2;
-                    let n = normalize(a);
-                    mirror_plane = [n[0], n[1], n[2], dot(n, tri.v0)];
-                }
-            }
+        let mirrors: Vec<_> = mats.iter().map(|mi| mi.m.metallic >= 1. && mi.m.roughness == 0.).collect();
+        let parallel = tris.len() >= 65536 && std::env::var_os("NB_FIRST_FRAME_STAGE_ATTRIBUTES").is_some();
+        if let Some(index) = mirror_candidate(tris, &mirrors, parallel) {
+            let tri = &tris[index];
+            let n = normalize(cross(tri.e1, tri.e2));
+            mirror_plane = [n[0], n[1], n[2], dot(n, tri.v0)];
         }
     }
     LightSet {
@@ -4355,6 +4427,7 @@ fn prepare_still_input(
         (Vec::new(), lock, materials, obj_ids, radius)
     } else {
         // On the GPU (Metal / OptiX), skip the CPU SAH BVH completely (GPU builds its own hardware AS).
+        let parallel_bounds = packed.is_some() && std::env::var_os("NB_FIRST_FRAME_STAGE_ATTRIBUTES").is_some();
         let (tris, materials, obj_ids) = match packed {
             None => flatten_scene_tris(scene, frame),
             Some((tris, obj_ids)) => {
@@ -4363,7 +4436,7 @@ fn prepare_still_input(
                 (tris, materials, obj_ids)
             }
         };
-        let radius = scene_radius_from_tris(&tris);
+        let radius = radius_from_chunks(&tris, parallel_bounds);
         (tris, OnceLock::new(), materials, obj_ids, radius)
     };
     lap("bvh", tp);

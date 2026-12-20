@@ -19,9 +19,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from bench.first_frame import run as driver
 
 
-def request(root, row):
+# Keep the service allowlist separate from production's benchmark manifest.
+# Resolve symlinks before opening so Blender keeps the original // asset root.
+SCENE_FILES = ("classroom", "monster", "spring", "junk-shop", "bistro", "sponza")
+
+
+def request(root, row, *, first_open=False):
     name = row["name"]
-    if name not in ("classroom", "monster"):
+    if name not in (SCENE_FILES if first_open else ("classroom", "monster")):
         raise ValueError("unknown scene")
     height, spp, seed = (row.get(k, v) for k, v in (("height", 360), ("spp", 4), ("seed", 42)))
     if (any(type(x) is not int for x in (height, spp, seed))
@@ -32,7 +37,7 @@ def request(root, row):
             or tag in ("audit", "blocks", "capture", "inputs", "dependencies", "scene")):
         raise ValueError("invalid tag")
     folder = (root / name).resolve()
-    src = Path("target/scenes", driver.SCENES[name] + ".blend").resolve(strict=True)
+    src = Path("target/scenes", driver.SCENES.get(name, name) + ".blend").resolve(strict=True)
     job = dict(out=str(folder), name=name, height=height, spp=spp, seed=seed, first_frame=True, smooth_falloff=True,
                runs=1, ref=False, chunks=1, parts=1, part=0, tag=tag, edits=[])
     if row.get("early_materials") is True:
