@@ -331,7 +331,9 @@ def plot(root, n, rows):
             txt(
                 x,
                 y,
-                f"Neo    /    {mode}    ·    {row['spp']} spp    ·    {title}",
+                f"Neo   /   {mode}  ·  {title}"
+                if n >= 88
+                else f"Neo    /    {mode}    ·    {row['spp']} spp    ·    {title}",
                 23,
                 FG,
                 True,
