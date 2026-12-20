@@ -1,4 +1,4 @@
-"""Development diagnostics only. Choose R5 truth and base as soon as available."""
+"""Development diagnostics only. Choose R6 truth and base as soon as available."""
 
 import sys
 from io import BytesIO
@@ -39,7 +39,7 @@ def ground(k, i):
     name = f"{i:03}.png"
     path = r / (k + "-ref256") / name
     if path.is_file():
-        return "r5", np.asarray(Image.open(path).convert("RGB"))
+        return "r6", np.asarray(Image.open(path).convert("RGB"))
     folder = u if k == "cloister" else t
     with ZipFile(folder / f"{k}-truth-{g.ids.index(i) // 5}.zip") as blob:
         return "archive", np.asarray(Image.open(BytesIO(blob.read(name))).convert("RGB"))
@@ -63,7 +63,7 @@ def trial(name, k, strict):
                 continue
             source, tgt = ground(k, i)
             if strict:
-                assert source == "r5" and base.parent == p
+                assert source == "r6" and base.parent == p
             a = unpack(base, i)
             b = unpack(file, i - anchor)
             yt = g.assess6.luma(tgt.astype("f"))
@@ -119,5 +119,5 @@ def trial(name, k, strict):
 
 if __name__ == "__main__":
     for name in (a for a in sys.argv[1:] if not a.startswith("--")):
-        results = [row for k in keys for row in trial(name, k, "--r5" in sys.argv)]
-        g.save((p if "--r5" in sys.argv else r) / (name + "-dev.csv"), results)
+        results = [row for k in keys for row in trial(name, k, "--r6" in sys.argv)]
+        g.save((p if "--r6" in sys.argv else r) / (name + "-dev.csv"), results)

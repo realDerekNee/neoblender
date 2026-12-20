@@ -1,4 +1,4 @@
-"""Rebuild only in a private archive. Both inputs already include the R5 physics port."""
+"""Rebuild only in a private archive. Both inputs already include the R6 physics port."""
 
 from pathlib import Path
 import sys
@@ -13,8 +13,8 @@ import build_denoise as upstream  # noqa: E402
 r = p.parents[2] / ".experiment/r14"
 upstream.r = r
 upstream.src = r / "src"
-upstream.denoise = "9eb95d7ad0eb3ad218481bf29f73a3fcd05b1265"
-upstream.loader = "c590207372011e3e43a69b6896300a56b588eb95"
+upstream.denoise = "25d523ee90e33dec19ea20c047896ebe4d0030c2"
+upstream.loader = "ac289c15c148aaeda46cf32fe8d2882dce9c17bd"
 core = upstream.src / "crates/neoblender-render/src"
 
 

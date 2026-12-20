@@ -1,4 +1,4 @@
-"""Frozen R5 baseline, independent pairs and complete candidate deliveries."""
+"""Frozen R6 baseline, independent pairs and complete candidate deliveries."""
 
 from pathlib import Path
 from contextlib import contextmanager
