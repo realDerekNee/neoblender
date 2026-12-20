@@ -1402,7 +1402,7 @@ inline float3 conductor_gain(device const float *tab, thread const Lobe &l, floa
 }
 
 inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, float3 wi, float3 wo, bool trans) {
-    float4 r = eval_lobe(l, wi, wo, trans);
+    float4 r = eval_lobe(l, wi, wo, trans, c.directional);
 #ifdef NB_NODES
     if (c.smooth_ref.w != 0.f && l.kind == K_DIFFUSE && r.w > 0.f &&
         any(c.smooth_ref.xyz != l.n)) {
