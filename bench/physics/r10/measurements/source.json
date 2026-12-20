@@ -13,6 +13,8 @@
     "probe/instrument.rs": "68819a0f1c74f4f4e5d454252a253e5c5c5358ec31ccc2612be272293feed2b8",
     "base/Cargo.lock": "e2f18fb27b0280d6020991dcaba3a60a8f7b818d413ff17a744daa875daac5d0",
     "base/crates/neoblender-render/src/metal_pt.metal": "649c06defb56333ae8206044a66b39164f5de0fdb8df87bcdd8a68e34f89de86",
-    "pd4b69a442f": "ada82698f9d4a29bf66450945bdaa33e4c69cf7c9eaadc665dcc54d3d73384f9"
-  }
+    "pd4b69a442f": "5a9b3621bdc48575355b33c5eba6546e415412ec2fbdf456d6065460284792d7"
+  },
+  "metallib_sha256": "5df1ae394a5b36eff397a59a0150b83c727989e0800bb8b72882eff4a651b59e",
+  "metallib_bytes": 1536408
 }
