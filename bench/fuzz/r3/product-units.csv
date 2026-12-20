@@ -1,0 +1,7 @@
+unit,n,screen_before,screen_after,screen_gains,screen_losses,final_before,final_after,final_gains,final_losses
+all,1000,397,639,242,0,591,974,384,1
+meters,216,142,142,0,0,212,212,0,0
+feet,200,139,139,0,0,197,197,0,0
+inches,206,113,122,9,0,177,194,18,1
+centimeters,189,3,123,120,0,5,185,180,0
+millimeters,189,0,113,113,0,0,186,186,0
