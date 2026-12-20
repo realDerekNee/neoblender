@@ -1662,6 +1662,12 @@ inline float2 dir_to_uv(float3 d) {
     float v = 1.0f - atan2(length(d.xy), d.z) / PI_F;
     return float2(u - floor(u), v);
 }
+inline float3 uv_to_dir(float u, float v) {
+    float phi = (0.5f - u) * TAU_F;
+    float theta = (1.0f - v) * PI_F;
+    float st = sin(theta);
+    return float3(st * cos(phi), st * sin(phi), cos(theta));
+}
 inline bool env_black(thread const Ctx &c) { return c.P->env_strength <= 0.0f || c.P->env_total <= 0.0f; }
 inline float3 env_texel(thread const Ctx &c, int i, int j) {
     int w = int(c.P->env_w), h = int(c.P->env_h);
@@ -1844,7 +1850,7 @@ inline float disk_pdf(float r, float d2, float cs) {
     return d2 / (PI_F * r * r * max(cs, 1e-6f));
 }
 
-inline float quadratic_factor(LightG l, float dist2);
+inline float falloff_factor(LightG l, float dist2);
 inline bool round_light_hit(LightG l, float3 o, float3 d, float3 source, float limit, thread AnalyticHit &hit) {
     if (l.kind == 1u && l.a.w > 0.0f && l.has_spot == 0u) {
         // Through alpha the emitter still faces the original scattering point.
@@ -1856,7 +1862,7 @@ inline bool round_light_hit(LightG l, float3 o, float3 d, float3 source, float l
         float3 delta = d * dist - to;
         if (dist <= 0.0f || dist >= limit || dot(delta, delta) > l.a.w * l.a.w) return false;
         float3 full = (o + dist * d) - source;
-        hit = AnalyticHit{dist, l.le.xyz * quadratic_factor(l, dot(full, full)), disk_pdf(l.a.w, dot(full, full), cs)};
+        hit = AnalyticHit{dist, l.le.xyz * falloff_factor(l, dot(full, full)), disk_pdf(l.a.w, dot(full, full), cs)};
         return true;
     }
     if (l.kind == 2u && !isfinite(limit) && l.a.w < 1.0f && dot(d, l.a.xyz) >= l.a.w) {
