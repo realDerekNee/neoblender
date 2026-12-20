@@ -637,7 +637,10 @@ bash bench/core/build_products.sh "$OUT" f78b0521 v78
 "$PY" bench/core/trace_holdout.py "$OUT"
 "$PY" bench/core/trace_tune.py "$OUT" run 90
 "$PY" bench/core/trace_frontier.py "$OUT" 90
-for n in 88 90 93; do "$PY" bench/core/trace_budget_report.py "$OUT" "$n"; done
+for n in 88 90 93; do
+    "$PY" bench/core/trace_budget_report.py "$OUT" "$n"
+    "$PY" bench/core/trace_receipts.py "$OUT" "$n"
+done
 "$PY" bench/core/trace_confirm.py "$OUT"
 ```
 
