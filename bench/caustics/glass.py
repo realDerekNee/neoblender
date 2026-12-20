@@ -63,6 +63,8 @@ def cy(name, w, stage, arg="0"):
         raise ValueError("Retired ring 4608 paired control")
     if stage.startswith("filmwhisky") and int(stage[len("filmwhisky"):]) >= 22:
         raise ValueError("Retired whisky 256 / 768. Use the R7 draw manifest")
+    if stage.startswith("filmpeat") and int(stage[len("filmpeat"):]) >= 8:
+        raise ValueError("Retired whisky 384 / 512. Use the R7 draw manifest")
     if (name, w, stage, tile) in stop:
         raise ValueError(f"Retired Metal setting {name} {w} {stage} {tile}")
     suffix = ".tiles.log" if tile == 768 else f".tile{tile}.log" if tile else ".log"

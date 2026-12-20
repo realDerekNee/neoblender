@@ -39,6 +39,8 @@ replacements = {
 
 
 def tile_for(stage):
+    if stage.startswith("filmbarrel"):
+        return 384
     if stage.startswith("filmpeat"):
         return 512
     return next((tile for group in replacements.values() for name, _, tile in group if name==stage),768)
@@ -62,8 +64,12 @@ def plan(key):
         else:
             draws.append((stage,n,seed,adaptive))
     if stem=="whisky":
-        extra = [384]*6 + [128]*2 + ([384]*10 + [128]*2)*((count-32)//16)
+        extra = [384]*6 + [128]*2
         draws.extend((f"filmpeat{k:02}",cap,6200003+1009*k,False) for k,cap in enumerate(extra))
+        # The first 8192 are complete. Never resubmit the failed
+        # 384/512 extension. Each 4096 increment is 16 disjoint pairs.
+        draws.extend((f"filmbarrel{k:03}",128,7100019+1009*k,False)
+                     for k in range(2*(count-32)))
         assert sum(row[1] for row in draws) == n*count
     return draws
 
