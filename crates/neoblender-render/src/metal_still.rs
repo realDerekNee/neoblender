@@ -29,6 +29,47 @@ pub(super) fn short_pilot(spp: u32, ui: Option<&str>) -> Option<crate::adaptive:
     crate::adaptive::Adaptive::new(spp, threshold, 4)
 }
 
+/// A serial still never puts more than this many pixel-samples in one
+/// wavefront command. Keep the ordinary 8x8 layout whenever possible.
+/// The last tile may cover a partial row of a compacted queue.
+pub(super) const TRACE_PATHS: usize = 262_144;
+pub(super) const TRACE_STOP_MS: f64 = 20.0;
+
+pub(super) fn trace_rows(width: usize, remaining: usize, samples: usize, budget: usize) -> Result<usize, String> {
+    if budget == 0 {
+        return Ok(remaining);
+    }
+    let rows = budget / samples / width;
+    if rows == 0 {
+        return Err("one trace row exceeds serial command budget".to_owned());
+    }
+    Ok(remaining.min(if rows < 8 { rows } else { rows / 8 * 8 }))
+}
+
+#[test]
+fn trace_rows_cover_dense_and_compacted_sample_ranges_once() {
+    for w in [1usize, 101, 1280, 1919, 3840, 16384] {
+        for n in [1, w + 1, w * 720 - 1, w * 720] {
+            for depth in [1usize, 2, 3, 8] {
+                let mut y = 0;
+                let mut done = 0;
+                while y * w < n {
+                    let remaining = n.div_ceil(w) - y;
+                    let rows = trace_rows(w, remaining, depth, TRACE_PATHS).unwrap();
+                    assert!(rows > 0 && rows * w * depth <= TRACE_PATHS);
+                    assert_eq!(done, y * w * depth);
+                    done += (n - y * w).min(rows * w) * depth;
+                    y += rows;
+                }
+                assert_eq!(done, n * depth);
+            }
+        }
+    }
+    assert_eq!(trace_rows(1280, 720, 1, TRACE_PATHS).unwrap(), 200);
+    assert_eq!(trace_rows(1280, 720, 8, 0).unwrap(), 720);
+    assert!(trace_rows(32769, 8, 8, TRACE_PATHS).is_err());
+}
+
 pub(super) struct Attempt {
     pub core: bool,
     serial: bool,

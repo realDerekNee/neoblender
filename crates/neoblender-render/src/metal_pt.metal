@@ -4160,6 +4160,10 @@ kernel void wf_raygen(constant Params &P [[buffer(0)]],
                       device const float4 *acc_a [[buffer(9)]],
                       device const uint *active [[buffer(10)]],
                       uint3 gid [[thread_position_in_grid]]) {
+    // This pipeline never accumulates light groups. Reuse the group-count
+    // slot as a row offset in both wavefront entry points. Never offset
+    // the physical pixel twice when dispatching over compact indices.
+    gid.y += P.group_count;
     // After a convergence check, the dense queue is a permutation of
     // surviving pixels. Keep sampler and accumulation coordinates physical.
     uint live = (P.guide_mode & 0x1000u) ? P.pad_g0 : 0u;
@@ -5082,6 +5086,7 @@ kernel void wf_resolve(constant Params &P [[buffer(0)]],
                        device float4 *acc_h [[buffer(5)]],
                        device const uint *indices [[buffer(6)]],
                        uint2 gid [[thread_position_in_grid]]) {
+    gid.y += P.group_count; // Same logical row as wf_raygen.
     if (gid.x >= P.width || gid.y >= P.height) return;
     uint live = (P.guide_mode & 0x1000u) ? P.pad_g0 : 0u;
     uint lane_idx = gid.y * P.width + gid.x;

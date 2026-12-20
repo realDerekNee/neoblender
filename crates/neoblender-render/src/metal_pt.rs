@@ -3378,6 +3378,22 @@ fn render_attempt(
             );
         }
         let mut live = npx;
+        let serial_tiles =
+            attempt.recovering() && (core || neoblender_ir::envvar::var_os("CORE_TRACE_PATHS").is_some());
+        let path_cap = if serial_tiles {
+            neoblender_ir::envvar::var("CORE_TRACE_PATHS")
+                .ok()
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(crate::metal_still::TRACE_PATHS)
+                .clamp(32_768, crate::metal_still::TRACE_PATHS)
+        } else {
+            0
+        };
+        let mut budget = path_cap;
+        let mut next_row = 0;
+        let mut tile_count = 0usize;
+        let mut max_paths = 0usize;
+        let mut max_ms = 0f64;
         while s0 < stop {
             params.sample_start = s0;
             // Keep the original film's reduction order and never cross a
@@ -3385,7 +3401,7 @@ fn render_attempt(
             // Spatial coherence matters more than compaction for a nearly full frame.
             let packed = compact && live <= npx * 3 / 4;
             let lanes = if packed { live } else { npx };
-            let rows = lanes.div_ceil(w as usize);
+            let total_rows = lanes.div_ceil(w as usize);
             params.pad_g[0] = if packed { live as u32 } else { 0 };
             let samples = if packed {
                 attempt.packed_batch(need_paths, live, spp, film_batch)
@@ -3398,12 +3414,19 @@ fn render_attempt(
                 adaptive_gpu
                     .as_ref()
                     .map_or(&acc_a, |a| if packed { a.indices.as_ref().unwrap() } else { &a.active });
-            s0 += params.sample_count;
+            // Each command owns a disjoint strip of the current queue.
+            // Convergence and checkpoints can only observe a complete pass.
+            let depth = params.sample_count as usize;
+            let rows = crate::metal_still::trace_rows(w as usize, total_rows - next_row, depth, budget)?;
+            params.pad_g[1] = next_row as u32;
+            let first_row = next_row;
+            next_row += rows;
+            let pass_end = s0 + params.sample_count;
             let new_command = || -> Result<_, String> {
                 let cb = trace_command()?;
                 if core {
                     cb.setLabel(Some(&NSString::from_str(&format!(
-                        "wf spp {}..{s0} lanes {lanes}",
+                        "wf spp {}..{pass_end} lanes {lanes} rows {first_row}+{rows}",
                         params.sample_start
                     ))));
                 }
@@ -3434,7 +3457,7 @@ fn render_attempt(
                         if isolate_stages || stage_encoders {
                             let stage = ["queues", "intersect", "shade", "shadow", "exact"][$label];
                             let label = NSString::from_str(&format!(
-                                "wf spp {}..{s0} lanes {lanes} step {} {stage}",
+                                "wf spp {}..{pass_end} lanes {lanes} rows {first_row}+{rows} step {} {stage}",
                                 params.sample_start, $step
                             ));
                             if isolate_stages {
@@ -3493,18 +3516,32 @@ fn render_attempt(
             }
             let gx = (w as usize).div_ceil(8);
             let gy = rows.div_ceil(8);
-            enc.dispatchThreadgroups_threadsPerThreadgroup(
-                MTLSize {
-                    width: gx,
-                    height: gy,
-                    depth: params.sample_count as usize,
-                },
-                MTLSize {
-                    width: 8,
-                    height: 8,
-                    depth: 1,
-                },
-            );
+            let tg8 = MTLSize {
+                width: 8,
+                height: 8,
+                depth: 1,
+            };
+            if rows % 8 != 0 && next_row < total_rows {
+                // A wide row can force a sub-group-height tile. Never
+                // generate padded rays belonging to the following tile.
+                enc.dispatchThreads_threadsPerThreadgroup(
+                    MTLSize {
+                        width: w as usize,
+                        height: rows,
+                        depth,
+                    },
+                    tg8,
+                );
+            } else {
+                enc.dispatchThreadgroups_threadsPerThreadgroup(
+                    MTLSize {
+                        width: gx,
+                        height: gy,
+                        depth,
+                    },
+                    tg8,
+                );
+            }
 
             // 3. Wavefront bounce loop (indirect dispatch, zero CPU sync)
             let wf_tg = MTLSize {
@@ -3646,7 +3683,10 @@ fn render_attempt(
 
             // 4. wf_resolve
             if isolate_stages || stage_encoders {
-                let label = NSString::from_str(&format!("wf spp {}..{s0} lanes {lanes} resolve", params.sample_start));
+                let label = NSString::from_str(&format!(
+                    "wf spp {}..{pass_end} lanes {lanes} rows {first_row}+{rows} resolve",
+                    params.sample_start
+                ));
                 if isolate_stages {
                     cb.setLabel(Some(&label));
                 }
@@ -3675,11 +3715,36 @@ fn render_attempt(
                 },
             );
             enc.endEncoding();
+            let timed = serial_tiles.then(|| cb.clone());
             cb.commit();
             passes.submitted(cb)?;
             if profile_passes {
                 pass_labels.push(0usize);
             }
+            if let Some(command) = timed {
+                // Serial mode has already drained this command. Metal
+                // cannot cancel submitted work. Stop on a duration breach
+                // and reduce the following dispatches after a slower tile.
+                let elapsed = (command.GPUEndTime() - command.GPUStartTime()) * 1000.;
+                let paths = (lanes - first_row * w as usize).min(rows * w as usize) * depth;
+                tile_count += 1;
+                max_paths = max_paths.max(paths);
+                max_ms = max_ms.max(elapsed);
+                if !elapsed.is_finite() || elapsed < 0. || elapsed > crate::metal_still::TRACE_STOP_MS {
+                    return Err(format!(
+                        "Metal trace tile {tile_count} out of budget {elapsed:.4} ms for {paths} paths"
+                    ));
+                }
+                if elapsed > 6. {
+                    budget = (budget / 2).max(32_768).max(w as usize * depth);
+                }
+            }
+            if next_row < total_rows {
+                continue;
+            }
+            next_row = 0;
+            params.pad_g[1] = 0;
+            s0 = pass_end;
             if let Some(a) = adaptive.filter(|_| check_now(s0)) {
                 debug_assert!(a.threshold > 0.);
                 let (cb, active_count) = adaptive_gpu
@@ -3698,6 +3763,9 @@ fn render_attempt(
                     break;
                 }
             }
+        }
+        if serial_tiles && dbg {
+            eprintln!("nb: trace tiles={tile_count} path_cap={path_cap} final_cap={budget} max_paths={max_paths} max_ms={max_ms:.4}");
         }
         _wf_guard_hold = Some(wf_guard);
     } else {
