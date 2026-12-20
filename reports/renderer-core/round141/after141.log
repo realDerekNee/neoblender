@@ -1,0 +1,9 @@
+   Compiling neoblender-render v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-render-core/crates/neoblender-render)
+    Finished `release` profile [optimized] target(s) in 32.67s
+     Running unittests src/lib.rs (target/core-v99/release/deps/neoblender_render-345bb2a68619d623)
+
+running 2 tests
+test pathtracer::directional_sampling_tests::r8_directional_delta_substrate_does_not_apply_reciprocal_coat_twice ... ok
+test pathtracer::directional_sampling_tests::r8_directional_metal_draws_from_the_pdf_used_in_mis ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 253 filtered out; finished in 0.00s

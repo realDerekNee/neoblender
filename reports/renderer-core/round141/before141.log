@@ -1,0 +1,31 @@
+   Compiling neoblender-render v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-render-core/crates/neoblender-render)
+    Finished `release` profile [optimized] target(s) in 32.55s
+     Running unittests src/lib.rs (target/core-v99/release/deps/neoblender_render-345bb2a68619d623)
+
+running 2 tests
+test pathtracer::directional_sampling_tests::r8_directional_metal_draws_from_the_pdf_used_in_mis ... FAILED
+test pathtracer::directional_sampling_tests::r8_directional_delta_substrate_does_not_apply_reciprocal_coat_twice ... FAILED
+
+failures:
+
+---- pathtracer::directional_sampling_tests::r8_directional_metal_draws_from_the_pdf_used_in_mis stdout ----
+
+thread 'pathtracer::directional_sampling_tests::r8_directional_metal_draws_from_the_pdf_used_in_mis' (44056392) panicked at crates/neoblender-render/src/pathtracer.rs:2367:13:
+[-0.93564487, -0.2938659, 0.19547772] vs [0.60249007, 0.011358017, 0.79804575]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- pathtracer::directional_sampling_tests::r8_directional_delta_substrate_does_not_apply_reciprocal_coat_twice stdout ----
+
+thread 'pathtracer::directional_sampling_tests::r8_directional_delta_substrate_does_not_apply_reciprocal_coat_twice' (44056391) panicked at crates/neoblender-render/src/pathtracer.rs:2393:9:
+assertion `left == right` failed
+  left: [0.20283307, 0.20283307, 0.20283307]
+ right: [0.20561916, 0.20561916, 0.20561916]
+
+
+failures:
+    pathtracer::directional_sampling_tests::r8_directional_delta_substrate_does_not_apply_reciprocal_coat_twice
+    pathtracer::directional_sampling_tests::r8_directional_metal_draws_from_the_pdf_used_in_mis
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 253 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p neoblender-render --lib`
