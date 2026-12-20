@@ -1,0 +1,5 @@
+version,settings,first,retried,n,usable,passed,near_noise,strong,black_both,black_one,rate_pct,full_pct,strong_rough_glass,strong_dark,strong_fine,lost_vs_history,won_vs_history
+R8,r5,639,361,1000,987,951,13,23,13,0,96.35258358662614,95.1,22,23,11,28,5
+R9,r5,643,357,1000,987,979,8,0,13,0,99.18946301925025,97.9,0,0,24,0,5
+R8,r6,551,449,1000,987,904,63,20,13,0,91.59067882472138,90.4,20,20,11,11,14
+R9,r6,555,445,1000,987,929,58,0,13,0,94.12360688956434,92.9,0,0,23,1,29

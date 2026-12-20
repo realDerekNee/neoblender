@@ -1,0 +1,5 @@
+settings,stage,r8,r9,paired,same_cycles_and_control,same_metal_and_control,gained,lost
+r5,screen,1000,1000,1000,1000,601,4,0
+r5,retry,361,357,357,357,164,28,0
+r6,screen,1000,1000,1000,1000,657,5,1
+r6,retry,449,445,444,444,225,25,0
