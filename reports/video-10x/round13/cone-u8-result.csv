@@ -1,0 +1,2 @@
+scene,route,base,base_wall,wall,speed,both,paths,counts_ok,avg_spp,path_ratio,render,wait,retries,continuous,main,extra,gate,accepted,ten_x,worst
+cone,u8,373.7202682089992,373.7202682089992,63.26528892759234,5.907192941720779,5.907192941720779,3981312000,True,8.0,8.0,59.947264584712684,1020.7085499579553,1,True,True,True,True,True,False,160

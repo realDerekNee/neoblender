@@ -2,18 +2,45 @@
 
 from collections import Counter
 from statistics import mean
-from score13 import p, q, read
+import sys
+import counts13
+from score13 import p, q, r, read
 from ledger13 import save
 
 
 def tables():
     rows = []
     sampling = []
+    failed_attempts = []
     n = 1920 * 1080
     for budget in q.table(p / "budgets.csv"):
         name = budget["clip"]
         src = read(p / (name + ".json"))
         jobs = [j for j in src["jobs"] if j["finished"]]
+        for j in src["jobs"]:
+            if j["finished"] or src["route"] in ("a", "stack"):
+                continue
+            log = p / f"{name}-F{j['first']:03d}-{j['file']}.txt"
+            if "--verify" not in sys.argv and not log.exists():
+                raw = r / name / f"{j['first']:03d}" / j["file"]
+                log.write_bytes(raw.read_bytes())
+            lines = log.read_text().splitlines()
+            assert j["code"] != 0 and all(any(s in x for x in lines) for s in j["errors"])
+            discarded = counts13.parse(lines)
+            cost = sum(row["done"] for row in discarded)
+            for row in discarded:
+                assert sum(int(ns) * count for ns, count in row["hist"].items()) == row["done"]
+            failed_attempts.append(
+                dict(
+                    clip=name,
+                    first=j["first"],
+                    log=log.name,
+                    seconds=j["seconds"],
+                    completed_passes=len(discarded),
+                    known_discarded=cost,
+                )
+            )
+
         (check,) = q.table(p / (name + "-result.csv"))
         raw = q.table(p / (name + "-quality.csv"))
         samples = {(x["group"], x["method"]): x for x in raw}
@@ -103,6 +130,8 @@ def tables():
         print(name, round(out["actual_spp"], 3), round(out["ratio"], 3), out["failed"] or "passed")
     save(p / "summary.csv", rows)
     save(p / "distribution.csv", sampling)
+    if failed_attempts:
+        save(p / "discarded.csv", failed_attempts)
 
 
 if __name__ == "__main__":
