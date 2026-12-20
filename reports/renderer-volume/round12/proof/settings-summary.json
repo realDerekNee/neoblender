@@ -1,0 +1,52 @@
+{
+  "blender": "5.3.0",
+  "film": [
+    "CYCLES",
+    1920,
+    1080,
+    100,
+    "AgX"
+  ],
+  "sha256": "9ca6dcec012690765aa36eaf5bc55879825cfd278a55ab162fa64f538fb4d279",
+  "sampling": {
+    "adaptive_min_samples": 0,
+    "adaptive_threshold": 0.009999999776482582,
+    "filter_width": 1.5,
+    "light_sampling_threshold": 0.009999999776482582,
+    "min_light_bounces": 0,
+    "min_transparent_bounces": 0,
+    "pixel_filter_type": "BLACKMAN_HARRIS",
+    "samples": 256,
+    "sampling_pattern": "AUTOMATIC",
+    "seed": 0,
+    "use_adaptive_sampling": false,
+    "use_animated_seed": false,
+    "use_denoising": false
+  },
+  "cycles": {
+    "max_bounces": 12,
+    "diffuse_bounces": 4,
+    "glossy_bounces": 4,
+    "transmission_bounces": 12,
+    "transparent_max_bounces": 8,
+    "volume_bounces": 2,
+    "sample_clamp_direct": 0.0,
+    "sample_clamp_indirect": 10.0,
+    "blur_glossy": 1.0,
+    "caustics_reflective": true,
+    "caustics_refractive": true,
+    "use_light_tree": true
+  },
+  "matching_objects": 119,
+  "matching_materials": 11,
+  "matching_F36_after_removing_two_proposal_fields": true,
+  "fields_overridden_in_reference": [
+    "engine",
+    "samples",
+    "use_adaptive_sampling",
+    "use_denoising",
+    "seed"
+  ],
+  "seed_max_rgb_delta": 3.9970274360839886e-05,
+  "max_absolute_residual": 9.842971538942535e-07
+}

@@ -1,0 +1,181 @@
+"""Blender background only. Read the saved edition and its original R10 counterpart.
+No save, camera replacement or material conversion on the saved edition.
+"""
+
+import sys, os, json, hashlib
+from pathlib import Path
+import bpy, numpy as np, OpenImageIO as oiio
+
+sys.path.insert(0, str(Path.cwd()))
+from neoblender_bridge.cycles_settings import read_cycles
+from neoblender_bridge.compiler import compile_scene
+
+plan = json.loads(Path(sys.argv[sys.argv.index("--") + 1]).read_text())
+blend = Path("target/vol2/editable/perfume.blend").resolve()
+expected = json.loads(Path("target/vol10/rna/perfume.json").read_text())["cycles"]
+
+
+def key(x):
+    try:
+        return [key(v) for v in x] if not isinstance(x, str) else x
+    except TypeError:
+        return x
+
+
+def optical(s):
+    obs = {
+        "cycles": read_cycles(s),
+        "sampling": {
+            k: getattr(s.cycles, k)
+            for k in (
+                "samples",
+                "seed",
+                "use_animated_seed",
+                "use_adaptive_sampling",
+                "adaptive_min_samples",
+                "adaptive_threshold",
+                "use_denoising",
+                "min_light_bounces",
+                "min_transparent_bounces",
+                "pixel_filter_type",
+                "filter_width",
+                "sampling_pattern",
+                "light_sampling_threshold",
+            )
+            if hasattr(s.cycles, k)
+        },
+        "film": [
+            s.render.engine,
+            s.render.resolution_x,
+            s.render.resolution_y,
+            s.render.resolution_percentage,
+            s.view_settings.view_transform,
+        ],
+        "materials": {},
+        "objects": {},
+    }
+    for o in s.objects:
+        d = o.data
+        if o.type not in ("LIGHT", "CAMERA", "MESH"):
+            continue
+        item = {"matrix": key(o.matrix_world), "hidden": o.hide_render}
+        if o.type == "LIGHT":
+            item.update(
+                {
+                    k: key(getattr(d, k))
+                    for k in (
+                        "type",
+                        "energy",
+                        "color",
+                        "shadow_soft_size",
+                        "spot_size",
+                        "spot_blend",
+                        "size",
+                        "size_y",
+                        "shape",
+                        "normalize",
+                        "diffuse_factor",
+                        "specular_factor",
+                        "volume_factor",
+                    )
+                    if hasattr(d, k)
+                }
+            )
+        elif o.type == "CAMERA":
+            item.update(lens=d.lens, sensor_width=d.sensor_width, dof=d.dof.use_dof)
+        else:
+            item["bounds"] = key(o.bound_box)
+            item["mats"] = [mat.name for mat in d.materials if mat]
+            for mat in d.materials:
+                if mat and mat.node_tree:
+                    obs["materials"][mat.name] = [
+                        [
+                            n.type,
+                            [
+                                [v.name, key(v.default_value)]
+                                for v in n.inputs
+                                if hasattr(v, "default_value") and not v.is_linked
+                            ],
+                        ]
+                        for n in mat.node_tree.nodes
+                    ]
+        obs["objects"][o.name] = item
+    assert obs["cycles"] == expected, obs["cycles"]
+    return obs
+
+
+if plan.get("inspect"):
+    src = Path("target/vol2/hero/perfume")
+    os.environ["NB_VOLUME_CACHE"] = str((src / "vdb").resolve())
+    compile_scene(json.loads((src / "scene.json").read_text()))
+    for lamp in bpy.data.lights:
+        if lamp.type == "SPOT":
+            lamp.shadow_soft_size = 0
+    checks = {
+        "legacy": optical(bpy.context.scene),
+        "sha256": hashlib.sha256(blend.read_bytes()).hexdigest(),
+        "blender": bpy.app.version_string,
+    }
+assert "FINISHED" in bpy.ops.wm.open_mainfile(filepath=str(blend), load_ui=False, use_scripts=False)
+sc = bpy.context.scene
+if plan.get("inspect"):
+    for i in (16, 36):
+        sc.frame_set(i)
+        checks[str(i)] = optical(sc)
+    Path(plan["inspect"]).write_text(json.dumps(checks, sort_keys=True, indent=1, default=str) + "\n")
+prefs = bpy.context.preferences.addons["cycles"].preferences
+prefs.compute_device_type = "METAL"
+prefs.get_devices()
+for dev in prefs.devices:
+    dev.use = dev.type == "METAL"
+assert any(dev.use for dev in prefs.devices)
+if hasattr(prefs, "metalrt"):
+    prefs.metalrt = "ON"
+for frame, x, y, w, h, spp, seed, target in plan["jobs"]:
+    sc.frame_set(frame)
+    assert read_cycles(sc) == expected
+    c = sc.cycles
+    c.device = "GPU"
+    c.use_adaptive_sampling = False
+    c.use_denoising = False
+    c.seed = seed
+    c.samples = spp
+    r = sc.render
+    r.engine = "CYCLES"
+    r.resolution_x = 1920
+    r.resolution_y = 1080
+    r.resolution_percentage = 100
+    r.use_persistent_data = True
+    r.dither_intensity = 0
+    r.use_border = True
+    r.use_crop_to_border = True
+    r.border_min_x = (x + 0.25) / 1920
+    r.border_max_x = (x + w + 0.25) / 1920
+    r.border_min_y = 1 - (y + h - 0.25) / 1080
+    r.border_max_y = 1 - (y - 0.25) / 1080
+    vl = sc.view_layers[0]
+    for kind in ("glossy", "transmission", "diffuse", "volume"):
+        for part in ("direct", "indirect", "color"):
+            prop = f"use_pass_{kind}_{part}"
+            for a in [vl, vl.cycles]:
+                if hasattr(a, prop):
+                    setattr(a, prop, True)
+    fmt = r.image_settings
+    fmt.media_type = "MULTI_LAYER_IMAGE"
+    fmt.file_format = "OPEN_EXR_MULTILAYER"
+    fmt.color_depth = "32"
+    fmt.exr_codec = "NONE"
+    path = Path(target).with_suffix(".exr")
+    r.filepath = str(path)
+    assert "FINISHED" in bpy.ops.render.render(write_still=True)
+    inp = oiio.ImageInput.open(str(path))
+    chunks, names = [], []
+    while inp.seek_subimage(len(chunks), 0):
+        names.extend(inp.spec().channelnames)
+        chunks.append(inp.read_image(len(chunks), 0, 0, inp.spec().nchannels, oiio.FLOAT))
+    data = np.concatenate(chunks, axis=2)
+    inp.close()
+    assert data.shape[:2] == (h, w) and np.isfinite(data).all(), data.shape
+    np.savez(target, data=data, names=names)
+    path.unlink()
+    print("FILM", target, spp, seed, flush=True)
