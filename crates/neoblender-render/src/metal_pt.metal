@@ -50,6 +50,9 @@ constant bool FC_GRID [[function_constant(7)]];
 // Keep intersection_query out of ordinary small-scene specializations.
 constant bool FC_SOURCE_QUERY [[function_constant(8)]];
 constant bool FC_MESH_VOLUME [[function_constant(9)]];
+// 0 = general. Bounded single scattering uses 1 for uniform density,
+// 2 for trilinear buffer reads or 3 for the hardware 3D sampler.
+constant uint FC_FOG_MODE [[function_constant(10)]];
 
 struct Params {
     uint width, height, sample_start, sample_count;
@@ -102,6 +105,7 @@ struct TexMatG { uint4 ids0, ids1; float4 factors; };
 struct TexTriG { float4 a,b,c; };
 struct TexSceneG { uint4 bg; float4 fog,fog_color; };
 struct Ctx {
+    texture3d<float> density;
     constant Params *P;
     device const TriG *tris;
     device const TriV *triv;
@@ -2774,23 +2778,27 @@ inline uint fog_steps(constant Params &P,float len){
     if(P.grid_steps==0u)return 16u;
     return uint(clamp(ceil(len*(float(P.grid_steps)*0.25f)),4.f,float(P.grid_steps)));
 }
-inline float grid_row(device const float *field,uint i,float f){
-    return mix(field[i],field[i+1u],f);
+inline float grid_layer(uchar4 layer, float2 f) {
+    float4 v=float4(layer)/255.f;
+    return mix(mix(v.x,v.y,f.x),mix(v.z,v.w,f.x),f.y);
 }
 inline float fog_field(thread const Ctx &c, float3 p) {
     constant Params &P=*c.P;
-    if(P.grid_steps>0u){
+    if(FC_FOG_MODE==1u) return 1.f;
+    if(FC_FOG_MODE==3u){
+        constexpr sampler tex(coord::normalized, address::clamp_to_edge, filter::linear);
+        float3 uvw=((p-P.fog_center.xyz)/P.fog_extent.xyz+1.f)*0.5f;
+        return c.density.sample(tex,uvw,level(0.f)).r;
+    }
+    if(FC_FOG_MODE>=2u || P.grid_steps>0u){
         // neoblender_ir::FOG_GRID. X is contiguous. Address a cell at its center.
         const uint3 n=uint3(160,104,96);
         float3 q=clamp(((p-P.fog_center.xyz)/P.fog_extent.xyz+1.f)*0.5f*float3(n)-0.5f,float3(0.f),float3(n-1u));
         uint3 i=min(uint3(q),n-2u);
         float3 f=q-float3(i);
-        device const float *buf=(device const float *)(c.env_px+P.grid_offset);
-        uint k=i.x+n.x*(i.y+n.y*i.z);
-        float a=mix(grid_row(buf,k,f.x),grid_row(buf,k+n.x,f.x),f.y);
-        k+=n.x*n.y;
-        float b=mix(grid_row(buf,k,f.x),grid_row(buf,k+n.x,f.x),f.y);
-        return mix(a,b,f.z);
+        device const uchar4 *buf=(device const uchar4 *)(c.env_px+P.grid_offset);
+        uint k=2u*(i.x+n.x*(i.y+n.y*i.z));
+        return mix(grid_layer(buf[k],f.xy),grid_layer(buf[k+1u],f.xy),f.z);
     }
     if (P.fog_center.w <= 0.f) return 1.f;
     float3 offset = p-P.fog_center.xyz;
@@ -2812,11 +2820,11 @@ inline float3 fog_transmittance(float3 sigma, float distance) {
 
 inline float3 fog_tr(thread const Ctx &c, float3 sigma, float3 o, float3 d, float end) {
     constant Params &P=*c.P;
-    if (!local_fog(P)) return fog_transmittance(sigma,end);
+    if (FC_FOG_MODE==0u && !local_fog(P)) return fog_transmittance(sigma,end);
     float2 seg = fog_segment(P,o,d,end);
     float depth = seg.y-seg.x;
     if (depth <= 0.f) return float3(1.f);
-    if(P.liquid_extent.w>0.f){
+    if(FC_FOG_MODE==0u && P.liquid_extent.w>0.f){
         float wall=span_length(medium_clip(P.shell_center.xyz,P.shell_extent.xyz,o,d,end));
         if(wall<=0.f)return exp(-sigma*depth);
         if(FC_MESH_VOLUME){
@@ -2827,7 +2835,7 @@ inline float3 fog_tr(thread const Ctx &c, float3 sigma, float3 o, float3 d, floa
         if(FC_MESH_VOLUME && wet>0.f) wet=crossings(c.env_px+P.liquid_offset,o,d,seg.x,seg.y).len;
         return exp(-sigma*max(0.f,depth-wall)-(P.liquid_s.xyz+P.liquid_a.xyz)*wet);
     }
-    if (P.fog_center.w > 0.f) {
+    if (FC_FOG_MODE>=2u || (FC_FOG_MODE==0u && P.fog_center.w > 0.f)) {
         float sum = 0.f;
         uint n=fog_steps(P,depth); float dt=depth/float(n);
         #pragma clang loop unroll(disable)
@@ -2864,11 +2872,17 @@ constant uint FLIGHT_GUIDE = 0x200u;
 #ifndef NB_FLIGHT_PILOT
 #define NB_FLIGHT_PILOT 16u
 #endif
+#ifndef NB_MESH_FLIGHT_PILOT
+#define NB_MESH_FLIGHT_PILOT 64u
+#endif
 constant uint FLIGHT_ROWS = NB_UNCLAMPED ? 2u : 3u;
 // Negative priors are control states, never probabilities.
 constant float PHYSICAL_FLIGHT = -2.f;
 constant float EMPTY_HISTORY = -1.f;
-inline bool collect_flights(constant Params &p) { return (p.guide_mode&FLIGHT_GUIDE) && p.sample_start<128u; }
+inline bool collect_flights(constant Params &p) {
+    uint stop = (p.guide_mode & 0x4000u) ? min(128u, p.adaptive_min_spp) : 128u;
+    return (p.guide_mode&FLIGHT_GUIDE) && p.sample_start<stop;
+}
 inline float3 flight_prior(constant Params &p, device const float4 *history, uint idx) {
     if (p.sample_start<4u) return EMPTY_HISTORY;
     int x=int(idx%p.width), y=int(idx/p.width);
@@ -3009,7 +3023,7 @@ __attribute__((noinline)) float3 forward_emitter(thread const Ctx &ctx, float3 o
     if(seg.y<=seg.x)return c;
     float mass=1.f, lamp=1.f;
     if(seg.x>0.f) forward_step(tp,mass,1.f,0.f,false,false,true);
-    if(P.liquid_extent.w>0.f) {
+    if(FC_FOG_MODE==0u && P.liquid_extent.w>0.f) {
         // Reuse each physical interval for Beer attenuation and
         // survival. Do not intersect the medium a second time.
         float3 tr_path=1.f;
@@ -3277,9 +3291,10 @@ inline bool volume_nee(thread const Ctx &c, float3 o, float3 d, float t_geo,
     // for a narrow spot continue to stratify its entire clipped interval.
     // Area shape coordinates still use independent y,z. Keep all other
     // sample groups aligned, including fallback and mesh-light selection.
-    if (paired && (P.grid_steps>0u || P.liquid_extent.w>0.f))
+    if (paired && (FC_FOG_MODE!=0u || P.grid_steps>0u || P.liquid_extent.w>0.f))
         u1=min(0.99999994f,u.x*float(P.n_sel)-float(idx));
-    float2 seg = local_fog(P) ? fog_segment(P,o,d,t_geo) : float2(0.f,t_geo);
+    bool bounded=FC_FOG_MODE!=0u || local_fog(P);
+    float2 seg = bounded ? fog_segment(P,o,d,t_geo) : float2(0.f,t_geo);
     if (seg.y <= seg.x) return false;
     float t = 0.f, inv_pdf = 0.f;
     if (paired && c.lights[idx].has_spot != 0u && c.lights[idx].a.w == 0.f) {
@@ -3311,7 +3326,7 @@ inline bool volume_nee(thread const Ctx &c, float3 o, float3 d, float t_geo,
     // FC_GRID controls selection among 17+ lights. The density field
     // of a participating medium is independently present in small rigs.
     if (paired && c.lights[idx].kind == 0u &&
-        (!local_fog(P) || P.grid_steps > 0u || (P.liquid_extent.w>0.f && u0<0.5f))) {
+        (FC_FOG_MODE>=2u || (FC_FOG_MODE==0u && (!bounded || P.grid_steps>0u || (P.liquid_extent.w>0.f && u0<0.5f))))) {
         LightG l = c.lights[idx];
         float3 q = l.a.xyz - o;
         if (P.grid_steps > 0u && !near_panel_distance(l,q,d,seg,u1,t,inv_pdf)) return false;
@@ -3334,14 +3349,15 @@ inline bool volume_nee(thread const Ctx &c, float3 o, float3 d, float t_geo,
             }
         }
     }
-    if (inv_pdf <= 0.f && local_fog(P)) {
+    if (inv_pdf <= 0.f && bounded) {
         t = mix(seg.x,seg.y,u1);
         inv_pdf = seg.y-seg.x;
     }
     if (inv_pdf > 0.f) {
         float3 sigma = P.fog_color_density.xyz * P.fog_color_density.w;
         float3 pos=o+d*t;
-        float3 source=sigma*(local_fog(P)?fog_field(c,pos):1.f);
+        float3 source=sigma*(bounded?fog_field(c,pos):1.f);
+        if(FC_FOG_MODE>=2u && is_zero(source)) return false;
         if(FC_MESH_VOLUME && P.liquid_extent.w>0.f){
             // Sweep from the sampled point back towards the camera. Its
             // starting winding identifies the medium and its interval sum
@@ -3361,7 +3377,7 @@ inline bool volume_nee(thread const Ctx &c, float3 o, float3 d, float t_geo,
             }
             weight=source*exp(-optical)*inv_pdf;
         } else {
-            if(P.liquid_extent.w>0.f && contains_medium(c,pos,false)){
+            if(FC_FOG_MODE==0u && P.liquid_extent.w>0.f && contains_medium(c,pos,false)){
                 if(!contains_medium(c,pos,true))return false;
                 source=P.liquid_s.xyz;
                 phase_g=P.liquid_center.w;
@@ -4875,6 +4891,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                      device uint *q_out [[buffer(22)]],
                      device atomic_uint *ctrl [[buffer(23)]],
                      device float4 *shadows_p [[buffer(24)]],
+                     texture3d<float> density [[texture(0)]],
                      uint simd_width [[threads_per_simdgroup]],
                      uint tid [[thread_position_in_grid]]) {
     uint n_act = atomic_load_explicit(&ctrl[2], memory_order_relaxed);
@@ -4927,6 +4944,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
         uint next_skip = 0xffffffffu;
 
         Ctx c;
+        c.density = density;
         c.simd_width = simd_width;
         c.P = &P; c.tris = tris; c.triv = triv; c.mats = mats; c.objinv = objinv; c.lights = lights;
         c.sel_cdf = sel_cdf; c.sel_pdf = sel_pdf; c.meshl = meshl; c.mesh_alias = mesh_alias; c.tri_to_mesh = tri_to_mesh;
@@ -4963,7 +4981,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                     float3 clt = tp * hit.le * w;
                     if (FC_HAS_VOLUME && local_fog(P) && bounce > 1u &&
                         roulette_depth(bounce, n_transp, mis_distance)) {
-                        bool flight=!terminate_next && n_vol<P.volume_bounces && bounce<P.max_bounce;
+                        bool flight=FC_FOG_MODE==0u && !terminate_next && n_vol<P.volume_bounces && bounce<P.max_bounce;
                         clt = forward_emitter(c,o,d,hit.dist,tp,clt,sigma_t,flight);
                     } else if (has_vol) {
                         clt *= fog_tr(c,sigma_t,o,d,hit.dist);
@@ -4997,7 +5015,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                     }
                 }
                 float3 tr_geo;
-                if (!terminate_next && n_vol < P.volume_bounces && bounce < P.max_bounce) {
+                if (FC_FOG_MODE==0u && !terminate_next && n_vol < P.volume_bounces && bounce < P.max_bounce) {
                     float t; float3 wo;
                     bool guided=FC_HAS_TRANSPARENT && bounce==0u && (P.guide_mode&FLIGHT_GUIDE);
                     float3 prior=PHYSICAL_FLIGHT; float tau=0.f;
@@ -5006,7 +5024,9 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                         // mixture even if refraction or the silhouette takes
                         // the path outside the liquid's bounding box.
                         if(!NB_UNCLAMPED) {
-                            prior=P.sample_start<NB_FLIGHT_PILOT ? float3(EMPTY_HISTORY)
+                            uint pilot=FC_MESH_VOLUME ? NB_MESH_FLIGHT_PILOT : NB_FLIGHT_PILOT;
+                            if(P.guide_mode & 0x4000u) pilot=min(pilot,P.adaptive_min_spp);
+                            prior=P.sample_start<pilot ? float3(EMPTY_HISTORY)
                                 : flight_history[2u*P.width*P.height+pixel_idx].xyz;
                         } else {
                             float2 slab=medium_clip(P.shell_center.xyz,P.shell_extent.xyz,o,d,t_geo);
@@ -5031,6 +5051,11 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                         camera_ray = false; aov_open = false;
                         alive = true; break;
                     }
+                } else if (FC_FOG_MODE!=0u && !hhit &&
+                           (camera_ray && P.camera_bg.w>0.f ? is_zero(P.camera_bg.xyz) : P.env_strength==0.f)) {
+                    // Direct volume lighting and finite emitters are already
+                    // evaluated. There is no remaining radiance to attenuate.
+                    tr_geo = 1.f;
                 } else {
                     tr_geo = fog_tr(c,sigma_t,o,d,t_geo);
                 }
@@ -5544,19 +5569,46 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
             int2 p=int2(i % P.width, i / P.width);
             bool glint=false;
             uint stable=0, noisy=0;
-            for (int y=-9; y<=9 && !glint; y+=3)
-                for (int x=-9; x<=9; x+=3) {
+            for (int y=-6; y<=6 && !glint; y+=3)
+                for (int x=-6; x<=6; x+=3) {
                     int2 q=p+int2(x,y);
                     if ((!x && !y) || any(q<0) || q.x>=int(P.width) || q.y>=int(P.height)) continue;
                     float4 v=sum[uint(q.y)*P.width+uint(q.x)];
                     float Y=dot(v.xyz,float3(0.2126f,0.7152f,0.0722f));
-                    if (maxc(v.xyz)>1.2f*n && Y*Y<5.f*v.w) { glint=true; break; }
-                    if(abs(x)<=6 && abs(y)<=6 && v.w>0.f) {
+                    // Keep a minimum absolute energy for an isolated
+                    // event. Reducing the pilot must not amplify every
+                    // one-off path into a specular neighbourhood.
+                    if (maxc(v.xyz)>max(256.f,1.2f*n) && Y*Y<5.f*v.w) { glint=true; break; }
+                    if(v.w>0.f) {
                         stable+=uint(Y*Y>0.28f*n*v.w);
                         noisy+=uint(Y*Y<0.07f*n*v.w);
                     }
                 }
+            // Very rare specular paths can be separated by a dark
+            // interval several pixels wide. Only a high-energy event
+            // can schedule this wider search footprint. Moderate
+            // fluctuations in a smooth medium stay in the near tier.
+            for(int y=-18; y<=18 && !glint; y+=3)
+                for(int x=-18; x<=18; x+=3) {
+                    if(max(abs(x),abs(y))<=6) continue;
+                    int2 q=p+int2(x,y);
+                    if(any(q<0) || q.x>=int(P.width) || q.y>=int(P.height)) continue;
+                    float4 v=sum[uint(q.y)*P.width+uint(q.x)];
+                    if(maxc(v.xyz)<=max(768.f,4.f*n)) continue;
+                    float Y=dot(v.xyz,float3(0.2126f,0.7152f,0.0722f));
+                    if(Y*Y<5.f*v.w){glint=true; break;}
+                }
             own[i]=glint ? 0u : (stable>=3u && noisy>=8u ? 2u : 1u);
+            return;
+        }
+        if (n<float(P.adaptive_min_spp)) {
+            // Early, geometry-only pass. Keep even a single hit and its
+            // immediate neighbours, regardless of the measured radiance.
+            // The miss sentinel half(65000) is positive. Check
+            // the normal and any strictly closer primary depth.
+            float4 surface=normals[i];
+            bool hit=any(surface.xyz!=0.f) || surface.w<float(half(65000.f))*n;
+            own[i]=hit ? 0u : 1u;
             return;
         }
         if (P.adaptive_min_spp && P.sample_start>=P.adaptive_min_spp) {
@@ -5570,7 +5622,14 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
                     int2 q=p+int2(x,y);
                     if ((!x && !y) || any(q<0) || q.x>=int(P.width) || q.y>=int(P.height)) continue;
                     uint j=uint(q.y)*P.width+uint(q.x);
-                    if (maxc(sum[j].xyz)>3.f*max(aov[j].w,1.f)) { rim=true; break; }
+                    float4 v=sum[j];
+                    float samples=max(aov[j].w,1.f);
+                    float ysum=dot(v.xyz,float3(0.2126f,0.7152f,0.0722f));
+                    // A subpixel glint may have a moderate average even
+                    // when a few paths carry nearly all of its energy.
+                    // Only use variance from the completed edge tier.
+                    bool sparse=samples>=n && ysum>0.035f*samples && ysum*ysum<0.02f*samples*v.w;
+                    if (maxc(v.xyz)>3.f*samples || sparse) { rim=true; break; }
                 }
             own[i]=rim ? 0u : 1u;
             return;
@@ -5585,10 +5644,24 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
         for (uint k=0u;k<4u;++k){
             uint j= k==0u ? (x>1?i-2u:i) : k==1u ? (x+2u<P.width?i+2u:i) :
                k==2u ? (y>1?i-2u*P.width:i) : (y+2u<P.height?i+2u*P.width:i);
-            float3 dn=normals[j].xyz/n - normal;
-            float3 da=aov[j].xyz/n - a;
+            float other=max(aov[j].w,1.f);
+            float3 dn=normals[j].xyz/other - normal;
+            float3 da=aov[j].xyz/other - a;
             detail=detail || dot(dn,dn)>0.0004f || dot(da,da)>0.0009f
-                || abs(normals[j].w/n - z)>0.04f*max(abs(z),1e-6f);
+                || abs(normals[j].w/other - z)>0.04f*max(abs(z),1e-6f);
+        }
+        if(P.grid_steps>0u && !detail) {
+            // A bright shaft in free space has no normal discontinuity.
+            // Collect evidence outside the 3x3 dilation footprint.
+            float3 light=0.f;
+            uint count=0;
+            for(int j=-3;j<=3;j+=3) for(int k=-3;k<=3;k+=3) {
+                int2 q=int2(x,y)+int2(k,j);
+                if ((!j && !k) || any(q<0) || q.x>=int(P.width) || q.y>=int(P.height)) continue;
+                light+=sum[uint(q.y)*P.width+uint(q.x)].xyz;
+                count++;
+            }
+            detail=maxc(light)>float(count)*n*1.1f;
         }
         if (P.guide_mode & 0x8000u)
             detail = detail || half_sum[i].w>0.f || maxc(c)>0.00010f*n;

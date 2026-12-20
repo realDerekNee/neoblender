@@ -93,6 +93,13 @@ pub(super) fn refine(dst: &mut [V], raw: &[V], b: &FogBox, spp: u32, width: usiz
                 let amount = if plume { 0.29 } else { 0.26 };
                 gain *= 1. - amount * power / (power + 0.16);
             }
+            let n = counts.get(y * width + x).copied().map_or(spp, u32::from);
+            // Free-space samples need not set the reconstruction strength
+            // of the receiver. Respect its actual sample count, up to the
+            // original dense receiver budget.
+            if !plume && !liquid && spp > 0 && spp <= 32 && n > spp {
+                gain *= (n.min(96) as f32 / spp as f32).sqrt();
+            }
             let delta = sub(raw[y * width + x], *smooth);
             // A lone positive sample beside a thin highlight is unreliable.
             // Keep the original limit on a supported line or edge. Neighbours
@@ -122,7 +129,6 @@ pub(super) fn refine(dst: &mut [V], raw: &[V], b: &FogBox, spp: u32, width: usiz
             // A pilot only identifies where to integrate longer. On a
             // resampled interface the pixel mean carries the sparkle. Keep
             // its actual value, including dark gaps along a specular line.
-            let n = counts.get(y * width + x).copied().map_or(spp, u32::from);
             let weight = if liquid && n > spp {
                 weight.max((n as f32 / 2048.).sqrt().min(1.))
             } else {
@@ -332,13 +338,16 @@ fn flight_channels(tp: V, tr: V, albedo: V) -> V {
 
 /// Give rare bright reflected paths a chance to appear before estimating
 /// the scatter fraction. Keep the pilot independent of packet size.
-pub(crate) fn pilot_samples() -> u32 {
+pub(crate) fn pilot_samples(mesh: bool) -> u32 {
     #[cfg(test)]
     if let Some(v) = std::env::var("NB_GUIDE_STEP").ok().and_then(|x| x.parse::<u32>().ok()) {
         assert!(v.is_power_of_two() && (4..=128).contains(&v));
         return v;
     }
-    16
+    // Early estimates near curved interfaces are dominated by a few
+    // high-weight reflection paths. Do not feed that variance back into
+    // subsequent escape probabilities before a complete 64-sample block.
+    if mesh { 64 } else { 16 }
 }
 
 /// Statistics used only for sampling the next primary volume flight.

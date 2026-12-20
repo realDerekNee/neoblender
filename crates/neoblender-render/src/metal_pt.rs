@@ -716,9 +716,74 @@ struct Medium {
     liquid_offset: u32,
     liquid: [[f32; 4]; 7],
 }
+impl Params {
+    /// Only local, non-nested single scattering has a static distance model.
+    /// Procedural fields and all other transport use the general implementation.
+    fn single_fog_mode(&self) -> u32 {
+        if self.volume_bounces != 0 || self.fog_box[1][0] <= 0. || self.medium.liquid[1][3] > 0. {
+            0
+        } else if self.medium.steps != 0 && self.fog_box[0][3] > 0. {
+            2
+        } else if self.medium.steps == 0 && self.fog_box[0][3] == 0. {
+            1
+        } else {
+            0
+        }
+    }
+}
+
+#[test]
+fn single_scatter_specialization_excludes_other_transport() {
+    let mut p = Params::default();
+    assert_eq!(p.single_fog_mode(), 0);
+    p.fog_box[1][0] = 1.;
+    assert_eq!(p.single_fog_mode(), 1);
+    p.fog_box[0][3] = 1.;
+    assert_eq!(p.single_fog_mode(), 0);
+    p.medium.steps = 40;
+    assert_eq!(p.single_fog_mode(), 2);
+    p.volume_bounces = 1;
+    assert_eq!(p.single_fog_mode(), 0);
+    p.volume_bounces = 0;
+    p.medium.liquid[1][3] = 1.;
+    assert_eq!(p.single_fog_mode(), 0);
+}
+
 fn interfaces<'a>(ctx: &'a Ctx<'_>) -> Option<&'a neoblender_ir::Interfaces> {
     ctx.fog_box.as_ref()?.liquid.as_ref()?.interfaces.as_deref()
 }
+// A 3D texture reuses the grid's native unorm bytes. Hardware trilinear
+// filtering keeps the number of quadrature points and their positions.
+fn density_texture(dev: &ProtocolObject<dyn MTLDevice>, data: &[u8]) -> Option<Retained<ProtocolObject<dyn MTLTexture>>> {
+    let [width, height, depth] = neoblender_ir::FOG_GRID;
+    assert_eq!(data.len(), width * height * depth);
+    let desc = MTLTextureDescriptor::new();
+    desc.setTextureType(MTLTextureType::Type3D);
+    desc.setPixelFormat(MTLPixelFormat::R8Unorm);
+    // Fixed dimensions [160, 104, 96] fit a 3D texture on every
+    // supported device. The complete, nonempty payload is checked above.
+    unsafe {
+        desc.setWidth(width);
+        desc.setHeight(height);
+        desc.setDepth(depth);
+    }
+    desc.setStorageMode(MTLStorageMode::Shared);
+    desc.setUsage(MTLTextureUsage::ShaderRead);
+    let image = dev.newTextureWithDescriptor(&desc)?;
+    let region = MTLRegion {
+        origin: MTLOrigin { x: 0, y: 0, z: 0 },
+        size: MTLSize { width, height, depth },
+    };
+    // The tightly packed X-major slice is exactly one byte per sample.
+    // replaceRegion copies all bytes before returning.
+    unsafe {
+        image.replaceRegion_mipmapLevel_slice_withBytes_bytesPerRow_bytesPerImage(
+            region, 0, 0, NonNull::from(&data[0]).cast(), width, width * height,
+        );
+    }
+    Some(image)
+}
+
 fn grid_data<'a>(ctx: &'a Ctx<'_>) -> Option<&'a [u8]> {
     let b = ctx.fog_box.as_ref()?;
     (b.voxels.len() == neoblender_ir::FOG_GRID.iter().product::<usize>()).then_some(b.voxels.as_slice())
@@ -748,6 +813,55 @@ fn medium(ctx: &Ctx) -> Medium {
     }
     m
 }
+// Put all eight U8 corners of one trilinear lookup in adjacent bytes.
+// The float4 environment tail is raw storage, never used arithmetically.
+// X is even so two cells fill each vector. Unused outer cells are zero.
+fn pack_density(grid: &[u8], data: &mut Vec<[f32; 4]>) {
+    const D: [usize; 3] = neoblender_ir::FOG_GRID;
+    let [w, h, d] = D;
+    assert_eq!(w % 2, 0);
+    assert_eq!(grid.len(), w * h * d);
+    let base = data.len();
+    data.resize(base + grid.len() / 2, [0.; 4]);
+    for z in 0..d - 1 {
+        for y in 0..h - 1 {
+            let row = (z * h + y) * w;
+            for x in 0..w - 1 {
+                let at = row + x;
+                let cell = &mut data[base + at / 2];
+                for layer in 0..2 {
+                    let i = at + layer * w * h;
+                    cell[2 * (x % 2) + layer] =
+                        f32::from_ne_bytes([grid[i], grid[i + 1], grid[i + w], grid[i + w + 1]]);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn density_cells_keep_all_corner_bytes_in_xyz_order() {
+    let [w, h, d] = neoblender_ir::FOG_GRID;
+    let a: Vec<u8> = (0..w * h * d)
+        .map(|i| (i + 43 * (i / w) + 17 * (i / (w * h))) as u8)
+        .collect();
+    let mut storage = vec![[2.; 4]; 3];
+    pack_density(&a, &mut storage);
+    assert_eq!(storage[2], [2.; 4]);
+    for z in [0, 33, d - 2] {
+        for y in [0, 1, h - 2] {
+            for x in 0..w - 1 {
+                let i = (z * h + y) * w + x;
+                for k in 0..8 {
+                    let j = i + k % 2 + (k / 2 % 2) * w + (k / 4) * w * h;
+                    let bytes = storage[3 + i / 2][2 * (x % 2) + k / 4].to_ne_bytes();
+                    assert_eq!(bytes[k % 4], a[j]);
+                }
+            }
+        }
+    }
+}
+
 // Keep the environment binding layout unchanged. Append densely packed cells
 // after the last lat-long pixel; a changing field must never use the sky cache.
 fn environment_data(ctx: &Ctx) -> Vec<[f32; 4]> {
@@ -756,10 +870,7 @@ fn environment_data(ctx: &Ctx) -> Vec<[f32; 4]> {
         data.extend_from_slice(mesh.shell.rows());
         data.extend_from_slice(mesh.liquid.rows());
     } else if let Some(grid) = grid_data(ctx) {
-        data.extend(
-            grid.chunks_exact(4)
-                .map(|p| std::array::from_fn(|j| p[j] as f32 / 255.)),
-        );
+        pack_density(grid, &mut data);
     }
     data
 }
@@ -1146,7 +1257,7 @@ struct Gpu {
     render_refine_psos: [OnceLock<Result<Pso, String>>; 32],
     guide_random: Buffer,
     /// Wavefront specialized `(intersect, shade, shadow)` pipelines.
-    wf_spec: [OnceLock<Result<WfSpecPsos, String>>; 128],
+    wf_spec: [OnceLock<Result<WfSpecPsos, String>>; 512],
     /// Static lookup tables (identical for every render).
     tab: Buffer,
     sobol: Buffer,
@@ -1184,6 +1295,7 @@ impl Gpu {
             false,
             true,
             false,
+            0,
         )
     }
     fn make_spec_pso_features(
@@ -1199,6 +1311,7 @@ impl Gpu {
         grid: bool,
         source_query: bool,
         mesh_volume: bool,
+        fog_mode: u32,
     ) -> Result<Pso, String> {
         let fc = MTLFunctionConstantValues::new();
         let ht = has_transparent;
@@ -1254,6 +1367,11 @@ impl Gpu {
                 NonNull::new(&mesh_volume as *const bool as *mut c_void).unwrap(),
                 MTLDataType::Bool,
                 9,
+            );
+            fc.setConstantValue_type_atIndex(
+                NonNull::from(&fog_mode).cast(),
+                MTLDataType::UInt,
+                10,
             );
         }
         let func = self
@@ -1312,6 +1430,7 @@ impl Gpu {
                     grid,
                     source_query,
                     mesh_volume,
+                    0,
                 )
             })
             .as_deref()
@@ -1345,6 +1464,7 @@ impl Gpu {
                     false,
                     true,
                     mesh_volume,
+                    0,
                 )
             })
             .as_deref()
@@ -1377,6 +1497,7 @@ impl Gpu {
         grid: bool,
         source_query: bool,
         mesh_volume: bool,
+        fog_mode: u32,
     ) -> Result<&WfSpecPsos, String> {
         let idx = (has_transparent as usize)
             | ((has_volume as usize) << 1)
@@ -1384,7 +1505,8 @@ impl Gpu {
             | ((raster as usize) << 3)
             | ((grid as usize) << 4)
             | ((source_query as usize) << 5)
-            | ((mesh_volume as usize) << 6);
+            | ((mesh_volume as usize) << 6)
+            | ((fog_mode as usize) << 7);
         self.wf_spec[idx]
             .get_or_init(|| {
                 let specialize = |name| {
@@ -1400,6 +1522,7 @@ impl Gpu {
                         false,
                         source_query,
                         mesh_volume,
+                        fog_mode,
                     )
                 };
                 Ok(WfSpecPsos {
@@ -1417,6 +1540,7 @@ impl Gpu {
                         grid,
                         source_query,
                         mesh_volume,
+                        fog_mode,
                     )?,
                     shadow: specialize("wf_shadow")?,
                 })
@@ -1567,13 +1691,14 @@ fn init() -> Result<Gpu, String> {
             opts.setMathMode(MTLMathMode::Fast);
         }
         let src = format!(
-            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n#define NB_GLOSSY_LIMIT {}u\n#define NB_FLIGHT_PILOT {}u\n{SRC}",
+            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n#define NB_GLOSSY_LIMIT {}u\n#define NB_FLIGHT_PILOT {}u\n#define NB_MESH_FLIGHT_PILOT {}u\n{SRC}",
             u8::from(crate::pathtracer::physics_reference()),
             u8::from(crate::pathtracer::physics_unclamped()),
             u8::from(crate::pathtracer::reciprocal_bsdf()),
             u8::from(crate::pathtracer::filter_glossy()),
             crate::pathtracer::glossy_limit(),
-            crate::pathtracer::volume_pilot_samples(),
+            crate::pathtracer::volume_pilot_samples(false),
+            crate::pathtracer::volume_pilot_samples(true),
         );
         dev.newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
             .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?
@@ -2724,16 +2849,16 @@ fn render_attempt(
     let mut _wf_guard_hold = None;
     // Optional focused adaptive schedule, only for single, complete stills.
     // Do not override convergence minimums or combine the two experiments.
-    // On single-scatter homogeneous fog the camera transmittance is
-    // analytic. Use the existing geometry pilot only on explicit request.
-    // A changing density field or transmitted light needs a different test.
+    // Single-scatter grids can opt into two budgets. Their density
+    // influences the lighting test independently of the surface guides.
     let fog_pilot = use_wf
         && !has_transmission
         && ctx.volume_bounces == 0
         && ctx
             .fog_box
             .as_ref()
-            .is_some_and(|b| b.smoke_scale == 0. && b.liquid.is_none());
+            .is_some_and(|b| b.liquid.is_none()
+                && (b.smoke_scale == 0. || (params.single_fog_mode() == 2 && spp <= 256)));
     let liquid_pilot = use_wf
         && has_transmission
         && ctx
@@ -2748,7 +2873,9 @@ fn render_attempt(
         && !raster
         && (!has_transmission || use_wf)
         && (!has_transparent || liquid_pilot)
-        && npx == film_npx
+        // A padded diagnostic window can exercise the same classifier
+        // in the test binary. Release builds always require a complete still.
+        && (npx == film_npx || (cfg!(test) && std::env::var_os("NB_VOLUME_PROBE").is_some()))
         && spp >= 64
         && neoblender_ir::envvar::var_os("ADAPTIVE_MIN").is_none()
         && neoblender_ir::envvar::var("CORE_DIFFUSE").as_deref() != Ok("1")
@@ -2757,7 +2884,7 @@ fn render_attempt(
             .ok()
             .and_then(|v| v.parse::<u32>().ok())
             .filter(|x| {
-                let range = if liquid_pilot { 128..=256 } else { 4..=96 };
+                let range = if liquid_pilot { 64..=256 } else { 4..=96 };
                 range.contains(x) && x % 4 == 0 && *x < spp
             })
     } else {
@@ -2777,10 +2904,20 @@ fn render_attempt(
     // narrow specular reflection needs a third budget, not the same
     // ceiling on every silhouette. Keep the original fixed-spp path.
     let rim = prefix.is_some() && (fog_pilot || liquid_pilot) && spp >= 1024;
-    const EDGE_SAMPLES: u32 = 640;
+    // On bounded, homogeneous single scattering the free-space beam
+    // converges before the receiver. Use the pilot to identify the latter,
+    // dilate by a pixel, then run the edge and glint checks as before.
+    let receiver = if rim && fog_pilot && prefix.is_some_and(|n| n <= 32) {
+        64
+    } else {
+        0
+    };
+    // Broad transitions cost less than the specular peaks within them.
+    let edge_samples = if liquid_pilot { 320 } else { 896 };
     let next_stop = |start: u32| match prefix {
         Some(n) if start < n => n,
-        Some(_) if rim && start < EDGE_SAMPLES => EDGE_SAMPLES,
+        Some(_) if start < receiver => receiver,
+        Some(_) if rim && start < edge_samples => edge_samples,
         Some(_) => spp,
         None => adaptive.map_or(spp, |a| a.next_stop(start, spp)),
     };
@@ -2788,7 +2925,7 @@ fn render_attempt(
         done < spp
             && prefix.map_or_else(
                 || adaptive.is_some_and(|a| a.is_check(done)),
-                |n| n == done || (rim && done == EDGE_SAMPLES),
+                |n| n == done || done == receiver || (rim && done == edge_samples),
             )
     };
     if let Some(n) = prefix {
@@ -2796,7 +2933,7 @@ fn render_attempt(
         if has_transmission && !liquid_pilot {
             params.guide_mode |= 0x8000;
         }
-        params.adaptive_min_spp = n;
+        params.adaptive_min_spp = n.max(receiver);
     }
     let profile_passes = use_wf && neoblender_ir::envvar::var_os("PROFILE_PASSES").is_some();
     // The wavefront queue stores pixel indices. The fused kernel can
@@ -2861,6 +2998,11 @@ fn render_attempt(
     };
     if use_wf {
         let wfc = g.wf_common()?;
+        let field = if params.single_fog_mode() == 2 && !crate::pathtracer::physics_reference() {
+            grid_data(ctx).and_then(|d| density_texture(dev, d))
+        } else {
+            None
+        };
         let wfs = g.wf_spec(
             has_transparent,
             has_volume,
@@ -2869,6 +3011,7 @@ fn render_attempt(
             di != 0,
             source_query,
             params.medium.liquid_offset != 0,
+            if field.is_some() { 3 } else { params.single_fog_mode() },
         )?;
         let wf_cap = attempt.wavefront_capacity(dev.recommendedMaxWorkingSetSize() as usize);
         // A window fits several of the full frame's passes into one; wf_resolve still adds them pass by pass.
@@ -2888,7 +3031,7 @@ fn render_attempt(
             && s0 == 0
             // The liquid pilot never uses half-buffer error. History
             // collection must finish before the first compact dispatch.
-            && (adaptive_gpu.is_none() || (liquid_pilot && prefix.is_some_and(|n| n >= 128)))
+            && (adaptive_gpu.is_none() || (liquid_pilot && prefix.is_some()))
             && params.volume_bounces > 0
             && spp >= 16
         {
@@ -2907,7 +3050,9 @@ fn render_attempt(
         } else {
             None
         };
-        let pilot = crate::pathtracer::volume_pilot_samples();
+        // History scratch is indexed by the dense film, never by a packed lane.
+        let history_stop = prefix.unwrap_or(128).min(128);
+        let pilot = crate::pathtracer::volume_pilot_samples(params.medium.liquid_offset != 0).min(history_stop);
         let update_flight = if !crate::pathtracer::physics_unclamped() && flight_history.is_some() {
             Some(wfc.flight.get_or_init(|| Ok([
                 g.make_plain_pso("wf_flight_rows")?, g.make_plain_pso("wf_flight_columns")?,
@@ -2995,7 +3140,7 @@ fn render_attempt(
             // A region may fit many film samples into one batch. Do not
             // skip the refresh that would run at this sample in a still.
             let mut until = next_stop(s0);
-            if update_flight.is_some() && s0 < 128 {
+            if update_flight.is_some() && s0 < history_stop {
                 until = until.min((s0 + 1).next_power_of_two().max(pilot));
             }
             params.sample_count = samples.min(until - s0);
@@ -3169,6 +3314,9 @@ fn render_attempt(
                 // wf_shade
                 enc.setComputePipelineState(&wfs.shade);
                 unsafe {
+                    if let Some(tex) = &field {
+                        enc.setTexture_atIndex(Some(tex), 0);
+                    }
                     enc.setBytes_length_atIndex(params_ptr, params_len, 0);
                     let bufs: [(&Buffer, usize); 24] = [
                         (&b_tris, 1),
@@ -3258,7 +3406,10 @@ fn render_attempt(
                     depth: 1,
                 },
             );
-            if (pilot..=128).contains(&s0) && s0.is_power_of_two() && s0 < spp {
+            if (pilot..=history_stop).contains(&s0)
+                && (s0.is_power_of_two() || s0 == history_stop)
+                && s0 < spp
+            {
                 if let Some(passes) = update_flight {
                     for pass in passes {
                         enc.setComputePipelineState(pass);
@@ -4906,6 +5057,7 @@ impl GpuAnimSession {
                 false,
                 params.precise_hit != 0,
                 params.medium.liquid_offset != 0,
+                params.single_fog_mode(),
             )?;
             let need_paths = npx * (batch as usize);
             let mut wf_guard = g.wf_pool.lock().map_err(|_| "wf pool lock")?;
@@ -5519,6 +5671,7 @@ impl GpuAnimSession {
                     false,
                     params.precise_hit != 0,
                     params.medium.liquid_offset != 0,
+                    params.single_fog_mode(),
                 )?;
                 let wf = _wf_guard_hold.as_ref().unwrap().as_ref().unwrap();
                 let max_steps = wavefront_steps(
@@ -6028,6 +6181,29 @@ fn core_metal_focus_guards() {
         assert_eq!(check(true, 0, 0., 0.), 2);
         assert_eq!(check(false, 6, 1., 0.), 7);
         assert_eq!(check(false, 6, 0., 1.), 7);
+        // A miss stores 65000 rounded to half, not zero. One real
+        // receiver, including a hit without a usable normal, keeps the
+        // pixel and both immediate neighbours in the ray queue.
+        for (depth, normal, expected) in [(64992., 0., 0), (4., 0., 3), (64992., 1., 3)] {
+            let params = Params {
+                width: 13,
+                height: 1,
+                guide_mode: 0x800 | 0x1000 | 0x4000,
+                adaptive_threshold: 0.05,
+                adaptive_min_spp: 64,
+                sample_count: 16,
+                ..Default::default()
+            };
+            let mask = AdaptiveGpu::new(g, 13, true).unwrap();
+            let mut guides = [[0f32, 0., 0., 64992. * 16.]; 13];
+            guides[6] = [normal, 0., 0., depth * 16.];
+            let normals = buf_with(&g.dev, &guides).unwrap();
+            let color = buf_with(&g.dev, &[[0f32; 4]; 13]).unwrap();
+            let albedo = buf_with(&g.dev, &[[0f32, 0., 0., 16.]; 13]).unwrap();
+            let (_, count) =
+                crate::metal_still::run(true, 0, |a| mask.check(g, &params, &color, &albedo, &normals, a)).unwrap();
+            assert_eq!(count, expected);
+        }
     });
 }
 
@@ -6037,7 +6213,7 @@ fn core_metal_focus_guards() {
 fn core_metal_focus_liquid_neighbors() {
     objc2::rc::autoreleasepool(|_| {
         let g = gpu().unwrap();
-        let check = |center: usize, rare: bool, rim: bool| {
+        let check = |center: usize, rare: bool, rim: bool, strong: bool| {
             let n = if rim { 640f32 } else { 144f32 };
             let mut params = Params {
                 width: 17,
@@ -6057,7 +6233,7 @@ fn core_metal_focus_liquid_neighbors() {
             let mut mask = AdaptiveGpu::new(g, 17, true).unwrap();
             mask.half_sum = buf_with(&g.dev, &[[0f32; 4]; 17]).unwrap();
             let mut sums = [[0f32; 4]; 17];
-            let total = if rim && rare { 4. * n } else { 3. * n };
+            let total = if strong { 800. } else if rim && rare { 4. * n } else { 3. * n };
             sums[center] = [
                 total,
                 total,
@@ -6076,25 +6252,30 @@ fn core_metal_focus_liquid_neighbors() {
             assert_eq!(active.iter().filter(|&&v| v != 0).count(), count as usize);
             count
         };
-        assert_eq!(check(8, false, false), 0);
-        // Dilation only sees in-film stencil centers. At x=8 in a
-        // 17-pixel row the +/-9 centers are both outside. At x=0
-        // the +9 center is inside, and its entire footprint survives.
+        assert_eq!(check(8, false, false, false), 0);
+        // Two rings, each dilated by one pixel. Do not reinstate
+        // the old nine-pixel fringe or clamp it onto the film edge.
         let expected = |x: i32| {
             (0i32..17)
-                .filter(|&i| (0..17).any(|p: i32| (i - p).abs() <= 1 && matches!((p - x).abs(), 3 | 6 | 9)))
+                .filter(|&i| (0..17).any(|p: i32| (i - p).abs() <= 1 && matches!((p - x).abs(), 3 | 6)))
                 .count()
         };
         assert_eq!(expected(8), 12);
-        assert_eq!(expected(0), 9);
+        assert_eq!(expected(0), 6);
         for i in [0, 1, 6, 7, 8, 9, 10, 15, 16] {
-            assert_eq!(check(i, true, false), expected(i as i32));
+            assert_eq!(check(i, true, false, false), expected(i as i32));
         }
+        // A rare, energetic event reaches the far tier. A bright
+        // constant emitter cannot trigger it. The source itself is
+        // excluded even at the edge by the same non-clamped stencil.
+        assert_eq!(check(0, true, false, true), 15);
+        assert_eq!(check(0, false, false, true), 0);
+        assert_eq!(check(8, true, false, true), 12);
         // On the second check only the two pixels on either side remain
         // active. The center alone cannot prolong its own sampling.
-        assert_eq!(check(8, false, true), 0);
-        assert_eq!(check(8, true, true), 4);
-        assert_eq!(check(0, true, true), 2);
+        assert_eq!(check(8, false, true, false), 0);
+        assert_eq!(check(8, true, true, false), 4);
+        assert_eq!(check(0, true, true, false), 2);
         // An isolated cluster of noisy paths beside a stable interface:
         // the pilot schedules only the intermediate tier. Even a new
         // bright path in that tier cannot change its predetermined stop.
@@ -6121,7 +6302,7 @@ fn core_metal_focus_liquid_neighbors() {
         assert!(first > 0 && first < 289);
         let active = unsafe { std::slice::from_raw_parts(mask.active.contents().as_ptr().cast::<u32>(), 289) };
         assert_eq!(active[8 * 17 + 8], 2);
-        params.sample_start = 632;
+        params.sample_start = 312;
         params.sample_count = 8;
         c[8 * 17 + 5] = [900., 900., 900., 810000.];
         let color = buf_with(&g.dev, &c).unwrap();
