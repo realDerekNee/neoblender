@@ -99,6 +99,10 @@ if __name__ == "__main__":
     name = sys.argv[1]
     assert name.isalnum() and name not in ("base", "original")
     instrument()
+    if "--linear" in sys.argv:
+        import pre14
+
+        pre14.add(core, p, edit, replace)
     sp.run(
         [
             "cargo",
@@ -138,12 +142,15 @@ if __name__ == "__main__":
             ]
             + [upstream.src / "crates/neoblender-cli/examples/film.rs"]
         },
+        linear="--linear" in sys.argv,
         integration={
             x.name: sha(x)
             for x in (
                 p / "build14.py",
                 p / "classify.metal",
                 p / "resolve.metal",
+                p / "prefix.metal",
+                p / "pre14.py",
                 p / "candidate14.py",
                 p / "run14.py",
                 upstream.p / "build_denoise.py",
