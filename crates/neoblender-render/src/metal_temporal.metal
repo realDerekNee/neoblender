@@ -890,7 +890,13 @@ kernel void light_residual(constant Inputs &p [[buffer(0)]], device const Surfac
     // sparse target retains the visibility-tested prediction.
     bool shoulder=f.w<0.f && f.w>=-1.f;
     bool sparse=f.w>0.f && f.w<=1.f;
-    if((shoulder || sparse) && depth[idx].normal.w<0.h){
+    // The shadow fit suppresses outliers but can flatten a well-lit
+    // specular edge. Fade into the contour and sparse-probe estimates
+    // as the projected radiance rises.
+    float shadow=(shoulder || sparse) && depth[idx].normal.w<0.h
+        ? 1.f-smoothstep(0.200f,0.420f,dot(f.rgb,f.rgb)/3.f) : 0.f;
+    float3 penumbra=0.f;
+    if(shadow>0.f){
         Surface home=depth[idx];
         float2 slope=0.f;
         for(int k=0;k<4;k++){
@@ -931,8 +937,8 @@ kernel void light_residual(constant Inputs &p [[buffer(0)]], device const Surfac
         float delta=abs(a-b)/(a+b+.025f);
         float retain=.45f*(1.f-smoothstep(.015f,.11f,delta));
         float3 color=mix(f.rgb,sqrt(fit),phase*(sparse?trust:.82f+.18f*trust)*(1.f-retain));
-        result[idx]=trim_penumbra(depth,forecast,size,xy,color*color);
-        return;
+        penumbra=trim_penumbra(depth,forecast,size,xy,color*color);
+        if(shadow>=1.f){result[idx]=penumbra;return;}
     }
     if(f.w>=4.f){
         Surface home=depth[idx];
@@ -1049,7 +1055,6 @@ kernel void light_residual(constant Inputs &p [[buffer(0)]], device const Surfac
         result[idx]=c*c;
         return;
     }
-#if !TEMPORAL_QUALITY
     if(f.w<0.f && depth[idx].normal.w<0.h){
         // The highlight on a rounded corner can cross a whole normal
         // lobe between anchors. At the glint use current paths along
@@ -1070,18 +1075,34 @@ kernel void light_residual(constant Inputs &p [[buffer(0)]], device const Surfac
             if(pred.w>=0.f || pred.w< -1.f || depth[k].obj!=a.obj) continue;
             float3 delta=(pred.rgb-f.rgb)/(pred.rgb+f.rgb+.02f);
             float3 dn=float3(depth[k].normal.xyz-a.normal.xyz);
+#if TEMPORAL_QUALITY
+            float w=exp2(-0.021f*float(i*i)-0.75f*float(j*j)-7.f*dot(delta,delta)-78.f*dot(dn,dn));
+#else
             float w=exp2(-0.021f*float(i*i)-0.75f*float(j*j)-64.f*dot(delta,delta)-245.f*dot(dn,dn));
+#endif
+#if TEMPORAL_QUALITY
+            float3 fresh=min(float3(values[k]),(pred.rgb*3.2f+.15f)*(pred.rgb*3.2f+.15f));
+#else
             float3 fresh=min(float3(values[k]),(pred.rgb*1.85f+.01f)*(pred.rgb*1.85f+.01f));
+#endif
             pool+=w*float4(fresh,1.f);
         }
         float3 fresh=sqrt(max(0.f,pool.rgb/max(1.f,pool.w)));
+#if TEMPORAL_QUALITY
+        float confidence=mix(0.81f,1.f,smoothstep(.8f,3.f,pool.w));
+        float strength=0.99f*smoothstep(0.f,0.066f,min(p.weights.x,1.f-p.weights.x));
+#else
         float confidence=smoothstep(.8f,5.f,pool.w);
         float strength=0.95f*smoothstep(0.f,0.12f,min(p.weights.x,1.f-p.weights.x));
+#endif
         float3 c=mix(f.rgb,fresh,strength*confidence);
+#if TEMPORAL_QUALITY
+        result[idx]=mix(c*c,penumbra,shadow);
+#else
         result[idx]=c*c;
+#endif
         return;
     }
-#endif
     if(f.w<0.f){
         // A curved, glossy surface can contain a strip of high-variance
         // samples. Filter current radiance within an agreement region in
@@ -1178,7 +1199,11 @@ kernel void light_residual(constant Inputs &p [[buffer(0)]], device const Surfac
         strength=f.w*smoothstep(.33f,2.1f,coverage)*1.04f;
     }
     float3 c=max(0.f,mix(f.rgb,max(0.f,estimate),strength));
+#if TEMPORAL_QUALITY
+    result[idx]=mix(c*c,penumbra,shadow);
+#else
     result[idx]=c*c;
+#endif
 }
 
 // Only the unfiltered radiance, albedo and normal sums are retained.
