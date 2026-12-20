@@ -33,6 +33,7 @@ case "$name" in
         git diff 2665ccf "$snapshot" -- crates/neoblender-render/src/pathtracer.rs crates/neoblender-render/src/oidn.rs \
             | git apply --directory="$src" -
         if [[ $name == v54 || $name == v55 || $name == v56 || $name == v57 || $name == v6[6-9] || $name == v7[0-5] ]]; then python3 bench/core/product_capture.py "$src"; fi
+        if [[ $name == v67 ]]; then python3 bench/core/trace_probe.py "$src"; fi
         if [[ $name == v66 ]]; then python3 bench/core/limit_probe.py "$src"; fi
         if [[ $name == v18 ]]; then python3 bench/core/filter_probe.py "$src"; python3 bench/core/flat_probe.py "$src"; fi
         if [[ $name == v26 ]]; then python3 bench/core/shade_probe.py "$src"; fi
