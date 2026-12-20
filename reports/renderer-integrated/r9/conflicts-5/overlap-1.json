@@ -1,0 +1,44 @@
+{
+  "crates/neoblender-render/src/metal_pt.metal": [
+    {
+      "id": 0,
+      "line": 8689,
+      "ours": 52,
+      "theirs": 49
+    },
+    {
+      "id": 1,
+      "line": 8932,
+      "ours": 20,
+      "theirs": 15
+    }
+  ],
+  "crates/neoblender-render/src/metal_pt.rs": [
+    {
+      "id": 0,
+      "line": 4065,
+      "ours": 1,
+      "theirs": 1
+    },
+    {
+      "id": 1,
+      "line": 4192,
+      "ours": 142,
+      "theirs": 22
+    },
+    {
+      "id": 2,
+      "line": 7095,
+      "ours": 4,
+      "theirs": 68
+    },
+    {
+      "id": 3,
+      "line": 8816,
+      "ours": 261,
+      "theirs": 93
+    }
+  ],
+  "crates/neoblender-render/src/pathtracer.rs": [],
+  "crates/neoblender-render/src/pathtracer/volume.rs": []
+}

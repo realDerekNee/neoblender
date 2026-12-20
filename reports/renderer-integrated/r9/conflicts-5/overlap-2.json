@@ -1,0 +1,30 @@
+{
+  "crates/neoblender-render/src/metal_pt.metal": [],
+  "crates/neoblender-render/src/metal_pt.rs": [],
+  "crates/neoblender-render/src/pathtracer/volume.rs": [
+    {
+      "id": 0,
+      "line": 668,
+      "ours": 1,
+      "theirs": 1
+    },
+    {
+      "id": 1,
+      "line": 729,
+      "ours": 9,
+      "theirs": 9
+    },
+    {
+      "id": 2,
+      "line": 782,
+      "ours": 1,
+      "theirs": 1
+    },
+    {
+      "id": 3,
+      "line": 794,
+      "ours": 2,
+      "theirs": 2
+    }
+  ]
+}

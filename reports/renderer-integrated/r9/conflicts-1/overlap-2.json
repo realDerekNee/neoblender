@@ -1,0 +1,148 @@
+{
+  "crates/neoblender-render/src/metal_pt.metal": [
+    {
+      "id": 0,
+      "line": 863,
+      "ours": 1,
+      "theirs": 4
+    },
+    {
+      "id": 1,
+      "line": 1003,
+      "ours": 5,
+      "theirs": 25
+    },
+    {
+      "id": 2,
+      "line": 1069,
+      "ours": 1,
+      "theirs": 7
+    },
+    {
+      "id": 3,
+      "line": 1158,
+      "ours": 1,
+      "theirs": 5
+    },
+    {
+      "id": 4,
+      "line": 1507,
+      "ours": 1,
+      "theirs": 49
+    },
+    {
+      "id": 5,
+      "line": 1590,
+      "ours": 7,
+      "theirs": 17
+    },
+    {
+      "id": 6,
+      "line": 1799,
+      "ours": 6,
+      "theirs": 3
+    },
+    {
+      "id": 7,
+      "line": 1821,
+      "ours": 5,
+      "theirs": 1
+    },
+    {
+      "id": 8,
+      "line": 2814,
+      "ours": 3,
+      "theirs": 12
+    },
+    {
+      "id": 9,
+      "line": 8004,
+      "ours": 21,
+      "theirs": 53
+    },
+    {
+      "id": 10,
+      "line": 8094,
+      "ours": 1,
+      "theirs": 8
+    },
+    {
+      "id": 11,
+      "line": 8109,
+      "ours": 24,
+      "theirs": 22
+    },
+    {
+      "id": 12,
+      "line": 8163,
+      "ours": 47,
+      "theirs": 2
+    }
+  ],
+  "crates/neoblender-render/src/metal_pt.rs": [
+    {
+      "id": 0,
+      "line": 1883,
+      "ours": 2,
+      "theirs": 2
+    },
+    {
+      "id": 1,
+      "line": 4065,
+      "ours": 49,
+      "theirs": 20
+    },
+    {
+      "id": 2,
+      "line": 4208,
+      "ours": 10,
+      "theirs": 7
+    },
+    {
+      "id": 3,
+      "line": 4240,
+      "ours": 31,
+      "theirs": 17
+    },
+    {
+      "id": 4,
+      "line": 4883,
+      "ours": 21,
+      "theirs": 61
+    },
+    {
+      "id": 5,
+      "line": 5271,
+      "ours": 2,
+      "theirs": 2
+    }
+  ],
+  "crates/neoblender-render/src/metal_still.rs": [
+    {
+      "id": 0,
+      "line": 32,
+      "ours": 81,
+      "theirs": 136
+    },
+    {
+      "id": 1,
+      "line": 256,
+      "ours": 7,
+      "theirs": 21
+    }
+  ],
+  "crates/neoblender-render/src/pathtracer.rs": [
+    {
+      "id": 0,
+      "line": 3690,
+      "ours": 14,
+      "theirs": 29
+    },
+    {
+      "id": 1,
+      "line": 5960,
+      "ours": 28,
+      "theirs": 9
+    }
+  ]
+}

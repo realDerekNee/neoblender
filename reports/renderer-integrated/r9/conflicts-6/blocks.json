@@ -1,0 +1,244 @@
+{
+  "crates/neoblender-render/src/metal_pt.metal": [
+    {
+      "id": 0,
+      "line": 117,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "846c9a202f",
+      "theirs_id": "cfb1f3fe44"
+    },
+    {
+      "id": 1,
+      "line": 1580,
+      "ours": 1,
+      "theirs": 2,
+      "ours_id": "b53bfade25",
+      "theirs_id": "eb125a182d"
+    },
+    {
+      "id": 2,
+      "line": 1989,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "5fc626c363",
+      "theirs_id": "ac68c58e29"
+    },
+    {
+      "id": 3,
+      "line": 2013,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "35b8c660da",
+      "theirs_id": "d9a2e64104"
+    },
+    {
+      "id": 4,
+      "line": 2027,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "a1042d35bd",
+      "theirs_id": "11ce7ca9ec"
+    },
+    {
+      "id": 5,
+      "line": 4725,
+      "ours": 8,
+      "theirs": 7,
+      "ours_id": "e10bd8f72e",
+      "theirs_id": "8c32f9f722"
+    },
+    {
+      "id": 6,
+      "line": 4758,
+      "ours": 8,
+      "theirs": 4,
+      "ours_id": "6b586dd352",
+      "theirs_id": "d8fb80cab8"
+    },
+    {
+      "id": 7,
+      "line": 4787,
+      "ours": 10,
+      "theirs": 14,
+      "ours_id": "044665fda0",
+      "theirs_id": "295753b672"
+    },
+    {
+      "id": 8,
+      "line": 5242,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "9af985625e",
+      "theirs_id": "d54bcae3dc"
+    },
+    {
+      "id": 9,
+      "line": 5293,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "9ab2689cf0",
+      "theirs_id": "4e3f3873b8"
+    },
+    {
+      "id": 10,
+      "line": 8156,
+      "ours": 26,
+      "theirs": 8,
+      "ours_id": "04fc788410",
+      "theirs_id": "f017ebc618"
+    },
+    {
+      "id": 11,
+      "line": 8204,
+      "ours": 16,
+      "theirs": 6,
+      "ours_id": "0de2e328cf",
+      "theirs_id": "38ebcd0b9e"
+    }
+  ],
+  "crates/neoblender-render/src/metal_pt.rs": [
+    {
+      "id": 0,
+      "line": 529,
+      "ours": 4,
+      "theirs": 2,
+      "ours_id": "128384ff05",
+      "theirs_id": "58ebf2b161"
+    },
+    {
+      "id": 1,
+      "line": 795,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "33b1ced304",
+      "theirs_id": "03b138255a"
+    },
+    {
+      "id": 2,
+      "line": 4075,
+      "ours": 3,
+      "theirs": 1,
+      "ours_id": "e070b599e7",
+      "theirs_id": "6732f8e026"
+    },
+    {
+      "id": 3,
+      "line": 7143,
+      "ours": 4,
+      "theirs": 67,
+      "ours_id": "96e79e3ee6",
+      "theirs_id": "6d3dc9c32f"
+    },
+    {
+      "id": 4,
+      "line": 7277,
+      "ours": 81,
+      "theirs": 1,
+      "ours_id": "d215647389",
+      "theirs_id": "f0c91fecda"
+    }
+  ],
+  "crates/neoblender-render/src/pathtracer.rs": [
+    {
+      "id": 0,
+      "line": 811,
+      "ours": 1,
+      "theirs": 4,
+      "ours_id": "c79b8fdeb2",
+      "theirs_id": "fa318d0953"
+    },
+    {
+      "id": 1,
+      "line": 1013,
+      "ours": 2,
+      "theirs": 1,
+      "ours_id": "107451497c",
+      "theirs_id": "7c87624b61"
+    },
+    {
+      "id": 2,
+      "line": 1056,
+      "ours": 1,
+      "theirs": 0,
+      "ours_id": "a810c77f5a",
+      "theirs_id": "e3b0c44298"
+    },
+    {
+      "id": 3,
+      "line": 1301,
+      "ours": 7,
+      "theirs": 1,
+      "ours_id": "529552d837",
+      "theirs_id": "7a5607640b"
+    },
+    {
+      "id": 4,
+      "line": 1330,
+      "ours": 5,
+      "theirs": 1,
+      "ours_id": "c8d6dcb354",
+      "theirs_id": "98ed35c09a"
+    },
+    {
+      "id": 5,
+      "line": 1701,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "6b1ed9c033",
+      "theirs_id": "ffe821b8d6"
+    },
+    {
+      "id": 6,
+      "line": 1726,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "917a6d7d2e",
+      "theirs_id": "5256197380"
+    },
+    {
+      "id": 7,
+      "line": 3946,
+      "ours": 5,
+      "theirs": 5,
+      "ours_id": "aca3b47341",
+      "theirs_id": "7b5bc1a057"
+    },
+    {
+      "id": 8,
+      "line": 3986,
+      "ours": 45,
+      "theirs": 8,
+      "ours_id": "9d1712cd3f",
+      "theirs_id": "209b07c436"
+    },
+    {
+      "id": 9,
+      "line": 7919,
+      "ours": 81,
+      "theirs": 0,
+      "ours_id": "aba508af2b",
+      "theirs_id": "e3b0c44298"
+    }
+  ],
+  "crates/neoblender-render/src/physics_reference_tests.rs": [
+    {
+      "id": 0,
+      "line": 222,
+      "ours": 157,
+      "theirs": 0,
+      "ours_id": "331e7f62f2",
+      "theirs_id": "e3b0c44298"
+    }
+  ],
+  "crates/neoblender-render/src/terminal_light_tests.rs": [
+    {
+      "id": 0,
+      "line": 13,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "656a32e288",
+      "theirs_id": "6c3992452f"
+    }
+  ]
+}

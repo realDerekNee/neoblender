@@ -1,0 +1,15 @@
+{
+  "paths": [
+    "crates/neoblender-render/src/metal_pt.metal",
+    "crates/neoblender-render/src/metal_pt.rs",
+    "crates/neoblender-render/src/pathtracer.rs",
+    "crates/neoblender-render/src/physics_reference_tests.rs",
+    "crates/neoblender-render/src/terminal_light_tests.rs"
+  ],
+  "ranges": [
+    [
+      "558a28de^",
+      "558a28de"
+    ]
+  ]
+}

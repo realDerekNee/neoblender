@@ -1,0 +1,10 @@
+{
+  "takes": 6,
+  "releases": 6,
+  "wait_s": 6762,
+  "held_s": 357,
+  "max_hold_s": 214,
+  "median_wait_s": 1196.0,
+  "cancelled_wait_s": 1440,
+  "total_wait_s": 8202
+}

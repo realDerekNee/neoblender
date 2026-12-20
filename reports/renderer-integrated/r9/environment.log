@@ -1,0 +1,10 @@
+Frozen 4e38711eb94b5d98d9f438d6b7cb63ea6ecd1958
+arm64
+ProductName:		macOS
+ProductVersion:		27.0.1
+BuildVersion:		26A434
+Python 3.12.11
+cargo 1.96.0 (30a34c682 2026-05-25) (Homebrew)
+rustc 1.96.0 (ac68faa20 2026-05-25) (Homebrew)
+git version 2.54.0 (Apple Git-157)
+Apple M4 Pro

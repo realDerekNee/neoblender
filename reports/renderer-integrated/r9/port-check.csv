@@ -1,0 +1,28 @@
+entry,sha,ancestor,subject
+ff2dbc7,ff2dbc7b75c0ad70fa2dc2efef291191f809996e,yes,Scale thin lens radius and focus floor to scene units for stills and animation
+92781ca,92781ca2e3a749a878ddc979193c10218282e464,yes,Preserve unattenuated RGB channels at infinite fog distance on CPU and Metal
+bb17d29,bb17d29c1e399541616deee9451b02e68321488f,yes,Sample equal-index glass as discrete straight transmission on CPU and Metal
+08c7a7e,08c7a7ef270827f007bc580d1f3ca02d6c5968c7,yes,"Merge three physics-audit fixes through bb17d29, preserving bounded scattering and caustic MIS [skip ci]"
+6d1550b,6d1550b62b9998d79cf6695691749281190fd49f,yes,Apply physics audit R3 energy gates to every selected still replay [skip ci]
+ec7f60d,ec7f60d67ba720a707c121035dd7dcb5bf1574a4,yes,Check every raw reference part and reconcile linear channel evidence [skip ci]
+39c5ffe,39c5ffe9befb5fdbf7dad6d48ba04ca4b0fc4393,yes,Port the ten isolated fuzz-vs-Cycles fixes and their regression cases (renderer-integrated)
+87176b1,87176b1d8659163a0c8c23de6e3496074c92054f,yes,Test the terminal fog emitter in open and clamped transport (renderer-integrated)
+5a0c259,5a0c259e1e20f3cb9ef054caa1396f0e71e1631e,yes,Condition many-panel selection on projected RGB flux with matched reverse MIS (renderer-integrated)
+beb634d7,beb634d7100bd95054cd23916d172277953102fa,yes,Port fuzz 11 through 16 with reciprocal interfaces and matched lookup tables for renderer-integrated
+34e58f45,34e58f45ca764d14d0d1e4344e83639cb5968b5c,yes,"Use reciprocal, unclamped product transport with eight glossy events for renderer-integrated"
+8a1ba0f1,8a1ba0f1c51e7903c4121e98c15984587e2cf8de,yes,Port fuzz bba31bc shared-corner refit validation for renderer-integrated
+75e3c159,75e3c15951e49f747f01ecbb591bbb969d9137d1,yes,Port fuzz directional glass and zero-width lobe tests for renderer-integrated (c25331c and 5de952b)
+e6377f99,e6377f992d5135b57a06764be524db2398433f64,yes,"Keep Metal still, animation and refinement dispatches alive through the last allowed hit"
+audit/port-render-studio,6d720445190de447f4c90ba09484346e468d339e,yes,Port physics fixes and opt-in reference transport to render-studio
+audit/port-renderer-caustics,06f948c929a639dc7bfd1353ce55e93e9973f917,yes,Port physics fixes and opt-in reference transport to renderer-caustics
+audit/port-video-denoise,503b0ca554fd6921fcde7961bfde206f06b7a866,yes,Port physics fixes and opt-in reference transport to video-denoise
+audit/port-volume-light,16d2567b81c68dbb3e3c7e4a0b73a639a34b1188,yes,Port physics fixes and opt-in reference transport to volume-light
+audit/port-production-scenes,21975e086c7c74dfcf248a61bc9ef32b645fa7ea,yes,Port physics fixes and opt-in reference transport to production-scenes
+audit/port-video-10x,e3da8d9b932906d55e048279720fdcd35ac01e1c,yes,Port physics fixes and opt-in reference transport to video-10x
+explore/renderer-core,53fb9c25f0072ab824d4f0713a52e907567996c7,yes,Record the two CPU neighbor allocation controls and reject the wider screen before pricing
+render-studio,3b833dcdd5941a9d834a7667e8a43cb30ebe14a3,yes,Round lights keep MIS when hidden from glossy rays: the hit loop filters by ray type now
+explore/renderer-caustics,51aa20b0c7b5afb1f3ba837fc84c49a8cabf0c16,yes,Carry reciprocal transport through the fused dielectric and photon paths and isolate product benchmarks
+explore/video-denoise,24e8e8075de0620284668eec99599233048c2976,yes,Validate lens reflections against independent linear samples and attribute phone losses
+explore/volume-light,460fd7cff14fc674ffce0d70f3cad9fd09f3814a,yes,Distinguish residual bottle noise from the completed R6 timing
+explore/production-scenes,abf7c4dab5d3de502046ac0feb7c2c1f812fe143,yes,Preserve distinct generated depths on solidified planar materials and document R5 replay
+explore/video-10x,b0ba6def43515502590018ac137b3496aea7eaf4,yes,Replace all brass reference pairs with native R6 exposures [skip ci]

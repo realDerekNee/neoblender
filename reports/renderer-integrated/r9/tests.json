@@ -1,0 +1,18 @@
+{
+  "workspace": {
+    "passed": 645,
+    "failed": 0,
+    "ignored": 48
+  },
+  "ignored": {
+    "PASS": 18,
+    "FAIL": 1,
+    "PENDING": 29
+  },
+  "switch": [
+    1,
+    1,
+    1
+  ],
+  "python": null
+}

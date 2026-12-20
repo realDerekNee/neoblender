@@ -1,0 +1,7 @@
+   Compiling neoblender-render v0.1.0 ($WORKSPACE/.worktrees/nb-integrated-r4/.integrate/r6/.audit/src/crates/neoblender-render)
+   Compiling neoblender-ir v0.1.0 ($WORKSPACE/.worktrees/nb-integrated-r4/.integrate/r6/.audit/src/crates/neoblender-ir)
+    Finished `release` profile [optimized] target(s) in 12.64s
+cpu-product common 45 / 45 []
+cpu-product needle 6 / 6 []
+cpu-physics common 45 / 45 []
+cpu-physics needle 6 / 6 []

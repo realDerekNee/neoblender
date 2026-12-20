@@ -1,0 +1,70 @@
+{
+  "chunks": 1,
+  "height": 1080,
+  "name": "classroom",
+  "spp": 32,
+  "ref": false,
+  "runs": 3,
+  "seed": 42,
+  "part": 0,
+  "parts": 1,
+  "out": ".worktrees/nb-integrated-r4/target/production/classroom/int9",
+  "profile": "scene",
+  "smooth_falloff": true,
+  "sun_sampling": "split",
+  "light_sampling": "auto",
+  "tag": "cost_paths",
+  "agx_exact": true,
+  "applied_profile": "scene",
+  "controls": [
+    5.5,
+    3.0,
+    1.2000000476837158
+  ],
+  "denoise_ms": [
+    634.310417,
+    462.024583,
+    461.940917
+  ],
+  "denoiser": "oidn-quality-metal",
+  "device": "metal",
+  "exposure": 0.0,
+  "film_height": 1080,
+  "film_width": 1920,
+  "launch_to_png_ms": 8593.744,
+  "load_ms": 38.7605,
+  "ms": [
+    8534.759791999999,
+    5036.3105829999995,
+    5021.0419999999995
+  ],
+  "path_limits": [
+    8,
+    3,
+    2,
+    6,
+    1,
+    8
+  ],
+  "seeds": [
+    42,
+    42,
+    42
+  ],
+  "source_controls": [
+    5.5,
+    3.0,
+    1.2000000476837158
+  ],
+  "trace_ms": [
+    7348.764708,
+    4557.680208,
+    4544.6720000000005
+  ],
+  "transport_depth": [
+    8,
+    3
+  ],
+  "width": 1920,
+  "png_sha256": "c339d70fc104a8d7f3199614b393c2cc7c18ca10b5d783c479ca45fa8c8dfff2"
+}

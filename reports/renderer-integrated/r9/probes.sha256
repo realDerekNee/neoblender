@@ -1,0 +1,7 @@
+a0be2b2fd606981c160463568a803101bc1c70f0b535b257a22eab684a144d61  .integrate/r9/.audit/candidate
+683bdcc7423734777a56326c7cf20a3270b09a34077f31ae1fcfd0be9d96bf60  .integrate/r9/.audit/video-denoise-motion
+987cd94f6a299199b66aacecd43a071ceeca771b01a2c45c37c811eb4c7d1c66  .integrate/r9/.audit/video-10x-motion
+db942879033d3337a03abec476c6a1e9e13c7d566ee9728af80acbcba51a3e3c  .integrate/r9/.audit/target/release/examples/gpu_bench
+be6a4ba834cf2490d90afbd2567327daceb3f950f32df44eb6e778aa16f0ec5a  .integrate/r9/.audit/target/release/examples/production
+cf93a319424b548015876a20a632b37ada181b5ebe3fc3b91e3183cc3d34e397  .integrate/r9/.audit/target/release/examples/volume_frames
+a0be2b2fd606981c160463568a803101bc1c70f0b535b257a22eab684a144d61  .integrate/r6/.audit/integrated9
