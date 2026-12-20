@@ -7,3 +7,11 @@
 {"event": "acquired", "task": "R12-cloister-truth-016", "inode": 149849091, "wait": 655.3922633749899, "begin": 1797719589.437282, "pid": 25131, "exclusive": true, "shlock": true, "method": "PID hard link + fcntl.flock LOCK_EX, second fd verified", "handoff": {"previous_release_or_receipt": 1797718903.043508, "ready": 1797718934.050582, "cooldown": 29.753854036331177}}
 {"task": "R12-cloister-truth-016", "event": "released", "at": 1797719612.272564}
 {"task": "R12-cloister-truth-030", "event": "released", "at": 1797722842.902834}
+{"event": "acquired", "task": "R12-cloister-truth-030", "inode": 150612562, "wait": 78.0213552089408, "begin": 1797722951.9305658, "pid": 224, "exclusive": true, "shlock": true, "method": "one kqueue waiter, PID hard link + fcntl.flock LOCK_EX, second fd verified", "handoff": {"previous_release_or_receipt": 1797722842.902834, "ready": 1797722873.909774, "cooldown": 23.16814684867859}}
+{"task": "R12-cloister-truth-030", "event": "released", "at": 1797722975.0014348}
+{"event": "acquired", "task": "R12-cloister-truth-059", "inode": 150641620, "wait": 1524.6151903329883, "begin": 1797724530.615297, "pid": 224, "exclusive": true, "shlock": true, "method": "one kqueue waiter, PID hard link + fcntl.flock LOCK_EX, second fd verified", "handoff": {"previous_release_or_receipt": 1797722975.0014348, "ready": 1797723006.0100648, "cooldown": 30.99683976173401}}
+{"task": "R12-cloister-truth-059", "event": "released", "at": 1797724554.1408021}
+{"task": "R12-cloister-truth-076", "event": "released", "at": 1797726061.4126139}
+{"event": "acquired", "task": "R12-cloister-reference-sequence", "inode": 151307913, "wait": 1426.4722053331789, "begin": 1797727518.88247, "pid": 31386, "exclusive": true, "shlock": true, "method": "one kqueue waiter, PID hard link + fcntl.flock LOCK_EX, second fd verified", "handoff": {"previous_release_or_receipt": 1797726061.4126139, "ready": 1797726092.420486, "cooldown": 27.39900279045105}}
+{"task": "R12-cloister-reference-sequence", "event": "released", "at": 1797727753.204906}
+{"task": "R12-cloister-truth-076", "event": "released", "at": 1797727805.0158532}

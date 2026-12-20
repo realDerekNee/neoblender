@@ -24,12 +24,18 @@ def table(name):
 
 def check_handoff():
     log = [json.loads(line) for line in (p / "handoffs.jsonl").read_text().splitlines()]
-    # The old locker records its finalizer even when SIGINT cancels a
-    # pending request. Keep this exact unmatched line visible in the ledger.
-    cancelled = {"task": "R12-cloister-truth-030", "event": "released", "at": 1797722842.902834}
-    assert log[8] == cancelled and log[7]["event"] == "released"
-    assert log[9]["handoff"]["previous_release_or_receipt"] >= cancelled["at"]
-    log = log[:8] + log[9:]
+    # A cleanup marker is written even when a request is cancelled *before*
+    # acquisition. These three waits are separately archived with their stacks.
+    cancelled = {
+        8: ("030", 1797722842.902834),
+        13: ("076", 1797726061.4126139),
+        16: ("076", 1797727805.0158532),
+    }
+    for i, (frame, when) in cancelled.items():
+        assert log[i] == dict(task="R12-cloister-truth-" + frame, event="released", at=when)
+        assert log[i - 1]["event"] == "released"
+        assert log[i + 1]["handoff"]["previous_release_or_receipt"] >= when
+    log = [e for idx, e in enumerate(log) if idx not in cancelled]
     pairs = []
     end = 0
     for i, (a, z) in enumerate(zip(log[::2], log[1::2], strict=True)):
@@ -50,6 +56,24 @@ def check_handoff():
         min_cooldown_s=min(x["gap"] for x in pairs),
         total_wait_s=sum(x["wait"] for x in pairs),
     )
+
+
+def rejected_strip():
+    report = load("reference-strip")
+    assert not report["matched"]
+    assert report["job"]["confirmed"] == [
+        j for i in (16, 30, 59, 76, 103, 134, 146, 187, 201, 229) for j in (i, i + 1)
+    ]
+    reference = load("cloister-ref256")
+    assert "strip_controls" not in reference and len(reference["hashes"]) == 20
+    assert report["meter"] not in load("cloister-sessions")
+    assert sum(j["finished"] for j in reference["jobs"]) == 20
+    assert all(j["spp"] == 256 and j["count"] <= 2 for j in reference["jobs"])
+    with ZipFile(p / "rejected-overlap.zip") as archive:
+        assert len(archive.namelist()) == len(report["controls"]) == 6
+        for name, (old, alternate) in report["controls"].items():
+            assert old == reference["hashes"][name] and old != alternate
+            assert hashlib.sha256(archive.read(name)).hexdigest() == alternate
 
 
 def replay(k):
@@ -97,6 +121,7 @@ if __name__ == "__main__":
         print({k: s["measured_seconds"] for k, s in summary.items()})
     else:
         assert all("passed" in s for s in summary.values())
+        rejected_strip()
         summary["handoff"] = check_handoff()
         dest = p / "audit-summary.json"
         print("primary passes", sum(summary[k]["passed"] for k in keys), "handoffs", summary["handoff"])

@@ -1,4 +1,4 @@
-"""The R12 grader with additional receipt checks for the 13-session recovery."""
+"""The R12 grader with additional receipt checks for the interrupted control and its reference stream."""
 
 import sys
 import hashlib
