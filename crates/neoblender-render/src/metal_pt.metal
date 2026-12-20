@@ -3901,8 +3901,17 @@ inline float3 height_normal(thread const Ctx &c,uint tri,float u,float v,float3 
     float2 b=surface_heights(c,id,uv+dx);
     float2 d=surface_heights(c,id,uv+dy);
     float2 heights=float2(b.x,d.x)-a.x;
+    // A nested RGB mix can read Blue from the original sRGB base.
+    // Filter the bytes on their own grid, then decode, then mix heights.
+    if (params.w==5.f) {
+        uint color=c.texmats[c.tris[tri].mat].ids0.x;
+        float center=decode_byte_color(sample_image(c,color,uv).xyz).b;
+        float2 other=float2(decode_byte_color(sample_image(c,color,uv+dx).xyz).b,
+                            decode_byte_color(sample_image(c,color,uv+dy).xyz).b);
+        heights=.5f*(heights+(other-center));
+    }
     float3 displaced=n;
-    if(params.w==1.f) {
+    if(params.w==1.f || params.w==5.f) {
         // Nested Bump is bypassed while Cycles builds the displacement
         // derivative. Its Normal-to-Value conversion sees the input normal.
         gain*=avg3(n);

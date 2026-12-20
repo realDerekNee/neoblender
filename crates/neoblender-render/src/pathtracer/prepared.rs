@@ -515,7 +515,8 @@ impl<'a> PreparedMetalStill<'a> {
                     || mi.maps.as_ref().and_then(|m| m.normal.as_ref()).is_none()
                     || !params.iter().all(|v| v.is_finite())
                     || params[0] < 0.
-                    || !matches!(params[3], 1.0 | 2.0 | 3.0 | 4.0)
+                    || !matches!(params[3], 1.0 | 2.0 | 3.0 | 4.0 | 5.0)
+                    || (params[3] == 5. && !mi.maps.as_ref().is_some_and(|m| m.base.is_some()))
                     || (params[3] == 4.
                         && (params[2] <= 0.
                             || !mi.maps.as_ref().is_some_and(|m| {

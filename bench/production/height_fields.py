@@ -353,7 +353,7 @@ def pack(a, b):
     return np.rint(xy.clip(0, 1) * 65535).astype(">u2").view(np.uint8)
 
 
-def stage(out, index, inputs, limit=None):
+def stage(out, index, inputs, limit=None, *, pending_blue=None):
     params, primary, secondary, disp = inputs
     if isinstance(secondary, ModulatedBlue):
         # Preserve both height derivatives on the original displacement
@@ -388,13 +388,32 @@ def stage(out, index, inputs, limit=None):
         if not disp:
             a = shrink(a, limit)
     b = pixels(disp, 2) if disp else np.zeros_like(a)
-    if secondary:
+    if secondary and params[3] == 1 and pending_blue is not None:
+        # The base color pass may retain this exact image as encoded bytes.
+        # Delay both decoding and resampling until we know the final layout.
+        pending_blue[index] = secondary
+    elif secondary:
         # Mixed height sockets may have different image resolutions.
         np.save(
             out / f"field{index}-blue.npy", pixels(secondary, 2), allow_pickle=False
         )
     np.save(out / f"field{index}.npy", pack(a, b), allow_pickle=False)
     return params
+
+
+def resolve_blue(out, rec, image, base_image):
+    """Reuse the unmodulated sRGB base only when both lookups have identical UVs."""
+    params = rec["height_field"]
+    if (
+        params[3] == 1
+        and base_image is not None
+        and base_image == image
+        and rec.get("encoded_base")
+        and not any(rec.get(k) for k in ("base_repeat", "normal_repeat", "uv_repeat"))
+    ):
+        params[3] = 5
+    else:
+        np.save(out / f"field{rec['normal_tile']}-blue.npy", pixels(image, 2), allow_pickle=False)
 
 
 def finish(out, table):
