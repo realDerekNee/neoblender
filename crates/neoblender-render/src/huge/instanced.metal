@@ -709,6 +709,18 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
             }
         }
     }
+#ifdef NB_COVERAGE_FLOOR
+    // The source budgets above account for sampling density, but jitter
+    // and clipped footprints change the total filter mass at a receiver.
+    // Emit.w accumulates the same weights as RGB, with unit input.
+    if(batch.sample+NB_GROUP==batch.spp && sum.emit.w>0.f){
+        float scale=float(batch.spp)/sum.emit.w;
+        sum.rgb*=scale;
+        sum.emit.xyz*=scale;
+        sum.emit.w=float(batch.spp);
+        sum.ao.xyz*=scale;
+    }
+#endif
     sum.ao.w=float(batch.sample+NB_GROUP);
     accum[i]=sum;
 }
