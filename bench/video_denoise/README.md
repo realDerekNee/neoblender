@@ -512,7 +512,7 @@ substantial number of camera paths for accuracy and is not a speed preset.
   The observation spacing is then capped at six frames. At a request of
   64 spp, observation queues target 222/215/117/27 paths. Disocclusions,
   sparse lighting probes, bevels and high-risk receivers get
-  350/145/140/310 paths respectively. Bright rounded shoulders share
+  350/160/155/310 paths respectively. Bright rounded shoulders share
   the last queue with nearby receivers. Other glints retain 350 paths.
   Use the two one-sided slopes and the phase of the view interval to
   choose between interleaved and dense measurements. On dim receivers

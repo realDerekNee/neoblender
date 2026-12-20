@@ -844,8 +844,8 @@ fn repair_limits(samples: u32, quality: bool) -> [u32; TIERS] {
         // Disocclusions, sparse lighting measurements, bevels, dense penumbrae.
         return [
             samples,
-            (samples * 145).div_ceil(350),
-            (samples * 140).div_ceil(350),
+            (samples * 160).div_ceil(350),
+            (samples * 155).div_ceil(350),
             (samples * 310).div_ceil(350),
         ];
     }
@@ -981,7 +981,7 @@ mod temporal_queue_tests {
     fn serial_dolly_preserves_path_totals_with_smaller_submissions() {
         let pixels = 1920 * 1080;
         for prefix in [0, 2] {
-            let mut p = Plan::new(pixels, prefix, [350, 145, 140, 310], [20345, 67200, 154237, 27000]).unwrap();
+            let mut p = Plan::new(pixels, prefix, [350, 160, 155, 310], [20345, 67200, 154237, 27000]).unwrap();
             p.serial = true;
             let mut traced = 0;
             for batch in batches(Some(&p), pixels, 350, 4, 1, 2 * pixels) {
@@ -1009,7 +1009,7 @@ mod temporal_queue_tests {
 
     #[test]
     fn dense_repairs_are_disjoint_and_bounded() {
-        assert_eq!(repair_limits(350, true), [350, 145, 140, 310]);
+        assert_eq!(repair_limits(350, true), [350, 160, 155, 310]);
         assert_eq!(repair_limits(168, false), [168, 128, 96, 128]);
         for samples in 1..=2048 {
             let limits = repair_limits(samples, true);
