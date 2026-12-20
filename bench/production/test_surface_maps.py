@@ -14,6 +14,7 @@ from surface_maps import (
     box_tangent_uv,
     box_uv,
     box_weights,
+    color_gain,
     constant_color,
     displaced_points,
     generated_sheet,
@@ -28,6 +29,23 @@ from surface_maps import (
 
 
 class SurfaceMaps(unittest.TestCase):
+    def test_color_gain_only_folds_a_constant_linear_hsv_value(self):
+        inputs = {
+            k: SimpleNamespace(default_value=v, is_linked=False)
+            for k, v in [("Hue", 0.5), ("Saturation", 1.0), ("Fac", 1.0), ("Value", 4.0)]
+        }
+        inputs["Color"] = object()
+        node = SimpleNamespace(type="HUE_SAT", inputs=inputs, mute=False)
+        link = SimpleNamespace(from_node=node, from_socket=SimpleNamespace(name="Color"))
+        socket = SimpleNamespace(is_linked=True, links=[link])
+        self.assertEqual(color_gain(socket), (4, inputs["Color"]))
+        for key in ("Hue", "Saturation", "Fac", "Value"):
+            inputs[key].is_linked = True
+            self.assertIsNone(color_gain(socket))
+            inputs[key].is_linked = False
+        inputs["Hue"].default_value = 0.6
+        self.assertIsNone(color_gain(socket))
+
     def test_texture_mode_scales_inverse_uv_without_translating(self):
         def socket(*value):
             return SimpleNamespace(default_value=value, is_linked=False)

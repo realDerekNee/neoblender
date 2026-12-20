@@ -2319,7 +2319,7 @@ pub(crate) struct StillBuffers {
     pub(crate) lamp_flags: Vec<(bool, bool, Option<u32>)>,
     pub(crate) glossy: Vec<usize>,
     pub(crate) ramps: Vec<(usize, Vec<[f32; 4]>, Option<[f32; 2]>)>,
-    pub(crate) pairs: Vec<(usize, [f32; 14])>,
+    pub(crate) pairs: Vec<(usize, [f32; 15])>,
     pub(crate) beckmann: Vec<usize>,
     pub(crate) sheen: Vec<(usize, [f32; 5])>,
     pub(crate) spec_levels: std::collections::BTreeMap<usize, crate::textures::LoadedMap>,
@@ -2608,7 +2608,9 @@ fn render_attempt(
             m.pscale = objinv.len() as f32;
             objinv.push(params);
         }
-        for &(index, [r, g, b, factor, blend, gain, rough, coat, coat_rough, sr, sg, sb, sw, rs]) in &state.pairs {
+        for &(index, [r, g, b, factor, blend, gain, rough, coat, coat_rough, sr, sg, sb, sw, rs, metal]) in
+            &state.pairs
+        {
             let m = &mut mats[index];
             if m.flags & (1 | 64 | 256 | 512 | 1024 | 4096 | 16384) != 0
                 || state.scatter.iter().any(|(i, _)| *i == index)
@@ -2623,7 +2625,7 @@ fn render_attempt(
                 return Err("dielectric table offset too large".into());
             }
             m.pa = objinv.len() as f32;
-            objinv.push([blend, gain, rs, 0.]);
+            objinv.push([blend, gain, rs, metal]);
             objinv.push([sr, sg, sb, sw]);
             m.p2[2] = rough;
             m.p2[3] = coat;

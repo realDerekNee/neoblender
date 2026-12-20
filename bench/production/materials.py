@@ -190,8 +190,8 @@ def layer_fresnel(n):
                 return [blend, gain]
 
 
-def dielectric_pair(root):
-    """Static mix of a textured dielectric and a plain Fresnel-driven coating."""
+def principled_pair(root):
+    """Static mix of a textured material and a Fresnel-driven Principled shader."""
     if root.type != "MIX_SHADER" or root.inputs[0].is_linked:
         return
     a, b = (source(i) for i in list(root.inputs)[1:3])
@@ -199,15 +199,19 @@ def dielectric_pair(root):
         return
     if any(
         n.distribution != "MULTI_GGX"
-        or any(value(n, k, None) != 0 for k in ("Metallic", "Transmission Weight", "Subsurface Weight"))
+        or any(value(n, k, None) != 0 for k in ("Transmission Weight", "Subsurface Weight"))
         or value(n, "Alpha", None) != 1
         or n.inputs["Emission Color"].is_linked
         or any(color(n.inputs["Emission Color"]))
         for n in (a, b)
     ):
         return
+    metal = value(b, "Metallic", None)
     if (
-        value(a, "Sheen Weight", None) != 0
+        metal is None
+        or not 0 <= metal <= 1
+        or (not metal and value(a, "Metallic", None) != 0)
+        or value(a, "Sheen Weight", None) != 0
         or (value(b, "Sheen Weight", 0) and value(b, "Coat Weight", 0))
         or value(a, "Coat Weight", None) != 0
         or value(a, "Specular IOR Level", None) != 0.5
@@ -230,6 +234,7 @@ def dielectric_pair(root):
             *color(b.inputs["Sheen Tint"]),
             value(b, "Sheen Weight", 0),
             value(b, "Sheen Roughness", 0.5),
+            metal,
         ]
 
 
@@ -591,9 +596,12 @@ class Materials:
                     rec["incoming_translucent"] = translucent
         # An empty Mix Shader input is a zero closure, not white paint
         # and not transmission. Keep the socket order even with a texture.
-        pair = dielectric_pair(n)
+        pair = principled_pair(n)
         if pair:
-            rec["dielectric_pair"] = pair
+            if pair[-1]:
+                rec["principled_pair"] = pair
+            else:
+                rec["dielectric_pair"] = pair[:-1]
             n = source(n.inputs[1])
             if mapping := object_box(nodes):
                 rec["object_box"] = mapping
@@ -1213,6 +1221,7 @@ class Materials:
                 if (
                     field == "Color"
                     and "dielectric_pair" not in self.table[mat.name_full]
+                    and "principled_pair" not in self.table[mat.name_full]
                     and root
                     and root.type == "MIX_SHADER"
                     and not root.inputs[0].is_linked

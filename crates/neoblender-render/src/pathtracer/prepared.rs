@@ -580,21 +580,40 @@ impl<'a> PreparedMetalStill<'a> {
 
     /// Constant Mix Shader with a second Fresnel-modulated dielectric.
     pub fn with_dielectric_pairs(
-        mut self,
+        self,
         pairs: &std::collections::BTreeMap<String, [f32; 14]>,
+    ) -> Result<Self, String> {
+        let values = pairs
+            .iter()
+            .map(|(name, input)| {
+                let mut v = [0.; 15];
+                v[..14].copy_from_slice(input);
+                (name.clone(), v)
+            })
+            .collect();
+        self.with_principled_pairs(&values)
+    }
+
+    /// A textured substrate mixed with a second Principled shader. Entry 14
+    /// is the second shader's constant metallic weight. Zero selects the
+    /// existing dielectric-only pair, with the same five-lobe budget.
+    pub fn with_principled_pairs(
+        mut self,
+        pairs: &std::collections::BTreeMap<String, [f32; 15]>,
     ) -> Result<Self, String> {
         self.buffers.pairs.clear();
         for (i, m) in self.ctx.mats.iter().enumerate() {
             if let Some(&v) = pairs.get(&m.m.name) {
                 if m.has_proc
                     || m.m.transmission > 0.
-                    || m.m.metallic > 0.
+                    || (m.m.metallic > 0. && v[14] == 0.)
                     || m.m.clearcoat > 0.
                     || v.iter().any(|&x| !x.is_finite() || x < 0.)
                     || (v[7] > 0. && v[12] > 0.)
+                    || v[14] > 1.
                     || [v[3], v[4], v[6], v[7], v[8], v[12], v[13]].iter().any(|&x| x > 1.)
                 {
-                    return Err("invalid dielectric mix".into());
+                    return Err("invalid Principled mix".into());
                 }
                 self.buffers.pairs.push((i, v));
             }
@@ -602,7 +621,7 @@ impl<'a> PreparedMetalStill<'a> {
         Ok(self)
     }
 
-    /// Object-space BOX coordinates for texture layers on a dielectric pair.
+    /// Object-space BOX coordinates for texture layers on a Principled pair.
     /// Rows 0..3 transform world points, 3..6 transform world normals.
     /// The normal transform excludes the texture's Mapping node.
     pub fn with_box_frames(

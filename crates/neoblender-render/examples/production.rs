@@ -80,7 +80,12 @@ fn load(out: &Path, spec: &Value) -> Scene {
                 }
                 map
             }),
-            metallic: tile(out, &desc["metallic_tile"]),
+            metallic: tile(out, &desc["metallic_tile"]).map(|mut map| {
+                if desc["data_metallic"] == true {
+                    map.srgb = false;
+                }
+                map
+            }),
             normal: tile(out, &desc["normal_tile"]).map(|mut map| {
                 if desc["height_field"].is_array() || desc["data_normal"] == true {
                     map.srgb = false;
@@ -272,6 +277,11 @@ fn main() {
             glass.insert(name.clone(), serde_json::from_value(params.clone()).unwrap());
         }
         if let Some(mix) = mat.get("dielectric_pair") {
+            let dielectric: [f32; 14] = serde_json::from_value(mix.clone()).unwrap();
+            let mut params = [0.; 15];
+            params[..14].copy_from_slice(&dielectric);
+            pairs.insert(name.clone(), params);
+        } else if let Some(mix) = mat.get("principled_pair") {
             pairs.insert(name.clone(), serde_json::from_value(mix.clone()).unwrap());
         }
         if mat["alpha_gloss"] == true {
@@ -509,7 +519,7 @@ fn main() {
                 })
                 .with_facing_ramps(&facing, &glass)
                 .unwrap()
-                .with_dielectric_pairs(&pairs)
+                .with_principled_pairs(&pairs)
                 .unwrap()
                 .with_box_frames(&box_frames)
                 .unwrap()

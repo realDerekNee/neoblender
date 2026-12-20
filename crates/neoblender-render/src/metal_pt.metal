@@ -230,7 +230,7 @@ inline float3 decode_byte_color(float3 b) {
     return select(pow((b+.055f)/1.055f,float3(2.4f)),b/12.92f,b<=.04045f);
 }
 inline void box_surface(thread const Ctx &c,uint tri,float3 p,bool backfacing,
-                        thread float3 &base,thread float &rough,thread float3 &n) {
+                        thread float3 &base,thread float &rough,thread float &metal,thread float3 &n) {
     uint mid=c.tris[tri].mat;
     TexMatG tm=c.texmats[mid];
     device const float4 *rows=c.objinv+uint(c.mats[mid].pscale);
@@ -240,7 +240,7 @@ inline void box_surface(thread const Ctx &c,uint tri,float3 p,bool backfacing,
     float3 facing=float3(dot(rows[3].xyz,dir),dot(rows[4].xyz,dir),dot(rows[5].xyz,dir));
     float3 weights=box_weights(facing,rows[3].w);
     float3 rgb=0.f, normal=0.f;
-    float r=0.f;
+    float r=0.f, metalness=0.f;
     for (uint face=0;face<3;face++) {
         float w=weights[face];
         if(w<=0.f)continue;
@@ -251,10 +251,12 @@ inline void box_surface(thread const Ctx &c,uint tri,float3 p,bool backfacing,
         if(c.mats[mid].flags&1048576u)b=decode_byte_color(b);
         rgb+=w*b;
         r+=w*sample_image(c,tm.ids0.y,uv).y;
+        if (tm.ids0.z!=0xffffffffu) metalness+=w*sample_image(c,tm.ids0.z,uv).z;
         normal+=w*sample_image(c,tm.ids1.y,uv).xyz;
     }
     base*=rgb;
     rough*=r;
+    if (tm.ids0.z!=0xffffffffu) metal*=metalness;
     if(tm.ids1.y!=0xffffffffu) {
         TexTriG t=c.uvs[tri];
         float3 local=normal*2.f-1.f;
@@ -3957,7 +3959,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             float2 uv1=(root+float2(a%4u,a/4u))/float2(4,2);
             float2 uv2=(root+float2(b%4u,b/4u))/float2(4,2);
             base*=mix(sample_image(c,id,uv1).xyz,sample_image(c,id,uv2).xyz,fract(length_index));
-        } else if(FC_HAS_TEXTURE && (m.flags&2097152u))box_surface(c,h.tri,p,backfacing,base,rough,n);
+        } else if(FC_HAS_TEXTURE && (m.flags&2097152u))box_surface(c,h.tri,p,backfacing,base,rough,metal,n);
         else if(FC_HAS_TEXTURE)sample_surface(c,h.tri,h.u,h.v,base,rough,metal,emission,n,unlit);
         if (FC_HAS_TEXTURE && (m.flags&1024u)) {
             TexTriG corners=c.uvs[h.tri];
@@ -4019,6 +4021,12 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             sheen_n = n*m.pscale + (t*cos(angle)+b*sin(angle))*sqrt(max(0.f,1.f-m.pscale*m.pscale));
         }
         float pair_mix = (m.flags & 65536u) ? m.color2.w : 0.f;
+        // A metallic Mix Shader can have seven lobes. Sample one *whole*
+        // closure before NEE and continuation so the same conditional PDF
+        // is used on both paths. Selection probability cancels mix weight.
+        // In particular the second coat must never cover the first metal.
+        if (pair_mix>0.f && c.objinv[uint(m.pa)].w>0.f)
+            pair_mix = next1(s)<pair_mix ? 1.f : 0.f;
         float reflection = bypass ? 1.f : (pane ? angle.w : 0.f);
         Closure cl = build_closure(m, c.tab, base, rough, coat_roughness, surface_ior, n, ng, wi, backfacing, blur, st.aov_open, aov, metal, emission, unlit, sheen_n, backfacing ? -coat_n : coat_n,1.f-pair_mix-reflection);
         if (reflection>0.f) {
@@ -4034,7 +4042,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             float4 params=c.objinv[uint(m.pa)];
             float ior2=layer_ior(m.p1.y,dot(wi,smooth_n),params.x,params.y);
             float3 sn2=backfacing ? -smooth_n : smooth_n;
-            Closure second=build_closure(m,c.tab,m.color2.xyz,m.p2.z,m.p2.x,ior2,sn2,ng,wi,backfacing,blur,st.aov_open,aov,0.f,float3(0),false,sn2,sn2,pair_mix,true,c.objinv[uint(m.pa)+1u],params.z);
+            Closure second=build_closure(m,c.tab,m.color2.xyz,m.p2.z,m.p2.x,ior2,sn2,ng,wi,backfacing,blur,st.aov_open,aov,params.w,float3(0),false,sn2,sn2,pair_mix,true,c.objinv[uint(m.pa)+1u],params.z);
             for(uint j=0;j<second.n && cl.n<MAX_LOBES;++j) {
                 cl.lobes[cl.n++]=second.lobes[j];
                 cl.sw_sum+=second.lobes[j].sw;
