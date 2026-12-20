@@ -1,10 +1,27 @@
 """Read the renderer's interleaved linear film into Blender-ready RGBA buffers."""
 
+import ctypes as ct
 import mmap
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
+
+
+def _accelerated():
+    path = Path(__file__).resolve().parents[2] / "target/release/libnbplanes.dylib"
+    if not path.is_file():
+        return None
+    library = ct.CDLL(str(path))
+    fn = library.nb_unpack_film
+    fn.argtypes = [ct.c_void_p, ct.c_size_t, ct.c_size_t, ct.c_float] + [
+        ct.c_void_p
+    ] * 3
+    fn.restype = ct.c_int
+    return fn
+
+
+_native = _accelerated()
 
 
 def open_film(path, width, height):
@@ -21,6 +38,18 @@ def unpack(source, width, height, samples, channels):
     raw = np.ndarray((height, width, 3, 4), dtype="<f4", buffer=source)
     planes = {i: np.empty((height, width, 4), np.float32) for i in channels}
     scale = np.float32(samples)
+    if (
+        _native
+        and raw.ctypes.data % 16 == 0
+        and all(a.ctypes.data % 16 == 0 for a in planes.values())
+    ):
+        pointers = [planes[i].ctypes.data if i in planes else None for i in range(3)]
+        status = _native(raw.ctypes.data, width, height, scale, *pointers)
+        if status < 0:
+            raise ValueError("nonfinite native passes")
+        if not status:
+            raise ValueError("empty native passes")
+        return planes
 
     def chunk(part):
         y0, y1 = part

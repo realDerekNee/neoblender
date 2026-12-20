@@ -3,7 +3,9 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+import film_planes
 import numpy as np
 from film_planes import open_film, unpack
 
@@ -35,6 +37,30 @@ class FilmPlanesTest(unittest.TestCase):
                     np.testing.assert_array_equal(
                         planes[j].view("u4"), raw[::-1, :, j].view("u4")
                     )
+
+    @unittest.skipUnless(
+        film_planes._native, "build with sh bench/huge/build_planes.sh"
+    )
+    def test_native_and_portable_paths_share_hdr_and_error_handling(self):
+        raw = (
+            np.random.default_rng(1903).uniform(-20, 800, (77, 191, 3, 4)).astype("<f4")
+        )
+        raw[0, 1, 1] = [0, -0.0, 1234, -100]
+        for n in (8, 12):
+            fast = unpack(raw, 191, 77, n, [2, 1, 0])
+            with patch.object(film_planes, "_native", None):
+                portable = unpack(raw, 191, 77, n, [0, 1, 2])
+            for idx in fast:
+                np.testing.assert_array_equal(
+                    fast[idx].view("u4"), portable[idx].view("u4")
+                )
+        raw[-1, -1, 1, 3] = -np.inf
+        for loader in (film_planes._native, None):
+            with (
+                patch.object(film_planes, "_native", loader),
+                self.assertRaises(ValueError),
+            ):
+                unpack(raw, 191, 77, 12, [0])
 
     def test_empty_bad_spp_nonfinite_and_wrong_size(self):
         raw = np.zeros((8, 2, 3, 4), "<f4")
