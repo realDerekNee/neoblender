@@ -85,7 +85,7 @@ def execute(stage):
             **options,
         )
         if "NB_CAUSTICS_TRANSPORT" in options:
-            log = (root / stage / scene / "render.log").read_text().split("clear / flock + PID")[-1]
+            log = run.trial_diagnostics(root / stage / scene / "render.log")
             if options.get("NB_CAUSTICS_FUSED") and "caustic-eye: fused" not in log:
                 raise RuntimeError("specialized eye path not active")
             if ("caustic-single:" if mode == "single" else "caustic-map mode=") not in log:

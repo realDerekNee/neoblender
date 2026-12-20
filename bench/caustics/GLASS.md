@@ -15,7 +15,6 @@
 在独立输出树中操作。下列命令用当前提交复跑候选设置，用 `fdc556b` 关渲染核心复跑原路径。保留 st2、st7 和 st9 作为测量目录名，依次对应水杯加密、高清水杯和产品合并核。st9 之后移除了未启用的平面实验分支。ship 表示提交 250c89c 的复核，构建差异见 builds.csv。新记录同时写入实际二进制及摘要。首次构造参考需要同级 round1/eq5，准备步骤见 [README](README.md)。原始实验的早期 st1、st3 至 st5 用于逐项对照，不能拿最终程序顶替旧版计时。
 
 ```sh
-export NB_BENCH_LOCK="$PWD/../../.gpu-bench.lock"
 export CAUSTICS_OUT="$PWD/../../neoblender-renderer/caustics-glass-replay"
 PY=../.nb-venv/bin/python3
 bash bench/caustics/build.sh

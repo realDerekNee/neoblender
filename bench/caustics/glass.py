@@ -55,7 +55,7 @@ def cy(name, w, stage, arg="0"):
         ],
         NB_BENCH_TIMEOUT_S=1000,
     )
-    diag = log.read_text().split("clear / flock + PID")[-1] + "\n".join(lines)
+    diag = run.trial_diagnostics(log) + "\n".join(lines)
     if any(
         v in diag
         for v in (
@@ -165,7 +165,7 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
         **opts,
     )
     rec = [json.loads(line) for line in lines]
-    diag = log.read_text().split("clear / flock + PID")[-1]
+    diag = run.trial_diagnostics(log)
     if mode in ("studio", "cascade", "single"):
         marker = "caustic-eye: " + ("studio" if mode == "studio" else "fused")
         if diag.count(marker) < len(spp) * int(runs):
@@ -228,6 +228,13 @@ def task(spec):
             )
     elif stage == "tests":
         run.main("tests", [name])
+    elif stage == "borders":
+        # One untimed fixed film. Each child writes one disjoint camera region.
+        # The official helper supports same-process nesting by the child monitor.
+        with run.quiet.gpu_lock(cmd=f"nb-caustics {name} {w} fixed reference"):
+            for i in range(8):
+                cy(name, w, f"band{i}")
+        cy(name, w, "stitch")
     elif stage == "hd":
         for i in range(8):
             cy(name, w, f"part{i}", str(1024 * i))

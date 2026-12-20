@@ -6,7 +6,6 @@ import json
 import os
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import quiet
@@ -19,24 +18,18 @@ if not blend.exists():
         os.environ, NEOBLENDER_DAEMON="0", NEOBLENDER_BLENDER_SOCKET=str(Path("target/core.sock").resolve())
     )
     nb = "target/core-baseline/neoblender"
-    while (
-        quiet.competing()
-        or subprocess.run(["shlock", "-f", quiet.LOCK, "-p", str(os.getpid())], check=False).returncode
-    ):
-        time.sleep(1.3)
-    try:
-        subprocess.run(
-            [nb, "eval", "target/lanterns.nb", "--blend", blend, "-W", "640", "-H", "360"],
-            env=env,
-            check=True,
-            stdout=subprocess.DEVNULL,
-        )
-    finally:
+    with quiet.lease() as holder:
+        if quiet.competing() or not quiet.owns(holder):
+            raise RuntimeError("GPU export preflight failed")
         try:
-            subprocess.run([nb, "blender", "shutdown"], env=env, check=True)
+            subprocess.run(
+                [nb, "eval", "target/lanterns.nb", "--blend", blend, "-W", "640", "-H", "360"],
+                env=env,
+                check=True,
+                stdout=subprocess.DEVNULL,
+            )
         finally:
-            if quiet.LOCK.read_text().strip() == str(os.getpid()):
-                quiet.LOCK.unlink()
+            subprocess.run([nb, "blender", "shutdown"], env=env, check=True)
 for name, spp in [("warm", [1, 2, 4, 8, 16, 32, 64]), ("ref", [2048])]:
     dest = out / (name + ".jsonl")
     if dest.exists():

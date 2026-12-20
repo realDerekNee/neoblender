@@ -16,7 +16,6 @@
 从工作树根目录运行，依赖 Bash、Rust、离线 Cargo 缓存、Blender 和已装 NumPy、SciPy、Pillow 的 Python。脚本需要访问 Metal 与 ps。输出默认为 `../../neoblender-renderer/caustics`。只在复跑时使用另一个同级空目录，避免影响已有记录。需保留同级 `round1/eq5` 下原版的 `blend/perfume_glass.blend`、`ref_chunks/perfume_glass`、`ref`、`results.json` 以及其中引用的原始图。构建仅向本工作树 target 写入，原版与实验版共用冻结的 Studio DSL 和色彩变换。
 
 ```sh
-export NB_BENCH_LOCK="$PWD/../../.gpu-bench.lock"
 export CAUSTICS_OUT="$PWD/../../neoblender-renderer/caustics-replay"
 PY=../.nb-venv/bin/python3
 bash bench/caustics/build.sh
@@ -54,7 +53,7 @@ cargo test --offline --release -p neoblender-render --lib --no-run
 "$PY" bench/caustics/sheets.py
 ```
 
-`run.py` 通过 `bench/core/quiet.py` 在同一 inode 上持有 flock 与 PID 锁，在获得锁后、渲染中和退出后检查竞争。争用丢弃重跑，遇到 Metal 重置、CPU 回退或超时不采信。不要手工再套一层锁。只计有 Metal 设备记录和完成 JSON 的热运行。钻戒全帧和第四条 40 行的 8192 spp 波前测试均曾发生 GPU Hang，均已作废。当前 check 用同机 CPU 对预定小窗计算 8192 spp，核对坐标、设备和采样数。这些图只验证局部收敛，绝不用于速度换算。准备新场景时，各自保存一份本地 .blend，使用 8192 样本序列中的四个互不重叠的 2048 样本子区间，无降噪、无自适应。在线性光下合并 32 位 EXR，再统一转 AgX。香水沿用 8 × 1024 原存档，并核验参考图逐像素一致。`ref` 可用于补缺分段。
+`run.py` 通过 `bench/core/quiet.py` 使用工作区的 `gpu_lock()`，在获得锁后、渲染中和退出后检查竞争。争用丢弃重跑，遇到 Metal 重置、CPU 回退或超时不采信。不要手工再套一层锁。只计有 Metal 设备记录和完成 JSON 的热运行。钻戒全帧和第四条 40 行的 8192 spp 波前测试均曾发生 GPU Hang，均已作废。当前 check 用同机 CPU 对预定小窗计算 8192 spp，核对坐标、设备和采样数。这些图只验证局部收敛，绝不用于速度换算。准备新场景时，各自保存一份本地 .blend，使用 8192 样本序列中的四个互不重叠的 2048 样本子区间，无降噪、无自适应。在线性光下合并 32 位 EXR，再统一转 AgX。香水沿用 8 × 1024 原存档，并核验参考图逐像素一致。`ref` 可用于补缺分段。
 
 ## 各轮与计分
 
@@ -72,3 +71,13 @@ cargo test --offline --release -p neoblender-render --lib --no-run
 - `NB_CAUSTICS_SHARP=1` 关掉光泽滤波和间接钳制，只有在参考方也同样设置时才可比较。
 - `NB_RENDER_CORE=1 NB_WAVEFRONT=1 NB_CAUSTICS_ADAPT=1 NB_ADAPTIVE=0.02` 将方差、两个子集合的色差和实际玻璃命中用于判停。无显式最小样本数、无其它采样策略、无体积和贴图的透射静帧可用，64–1023 spp。首交或经镜面到达玻璃的路径至少留到 128 spp，暗玻璃留到 256 spp，锐利模式至少留到 64 spp，均受请求上限约束。
 - `NB_CAUSTICS_GUIDE=1` 在 SHARP 的纯漫反射首交点用 32 个样本学习透过玻璃到达面光源的方向。每个 16 × 16 图块统计余弦采样参数空间的 32 × 32 分布，保留至少 45% 的原提议概率。冻结后用独立扰动采样并按混合密度校正。只在当前帧生效。与 CORE_GI=glass 不能叠用。
+
+## Mac mini 的共享 GPU 队列
+
+本机的每个 GPU 任务通过 `/Users/dereknee/Documents/flowith/neoblender-renderer/tools/gpu_lock.py` 中的 `gpu_lock()` 进入工作区队列。导出、测试、Cycles 和 Neo 共用同一入口。持有者在渲染前、中、后只读核对自己的 PID 和锁文件身份。释放和取消由公用模块处理。一个独立计时任务为一轮，下一轮重新排队。水杯分区属于同一张不计时的参考图，渲染完成或中途失败即退出该轮，不跨场景复用。
+
+```sh
+/Users/dereknee/Documents/flowith/neoblender-renderer/tools/gpu-lock.sh --status
+```
+
+队列日志在 `/Users/dereknee/Documents/flowith/.gpu-queue/log.txt`。超过十分钟的轮次会在日志中标记。历史计时日志保留当时使用的旧锁标记。

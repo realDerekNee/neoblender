@@ -1,10 +1,10 @@
 """Lock preflight tests. Never query or launch a real renderer."""
 
-import fcntl
 import json
 import os
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -13,43 +13,63 @@ import quiet
 
 
 class LeaseTest(unittest.TestCase):
-    def test_flock_and_shlock_interop(self):
-        with (
-            tempfile.TemporaryDirectory(dir=".") as tmp,
-            patch.object(quiet, "LOCK", Path(tmp) / "test.lock"),
-        ):
+    """Use a private file as the queue's read-only receipt. Never touch the live queue."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(dir=".")
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "receipt"
+        self.path.write_text(str(os.getpid()))
+        self.events = []
+
+        @contextmanager
+        def shared():
+            self.events.append("enter")
+            try:
+                yield
+            finally:
+                self.events.append("exit")
+
+        for value in (patch.object(quiet, "LOCK", self.path), patch.object(quiet, "gpu_lock", shared)):
+            value.start()
+            self.addCleanup(value.stop)
+
+    def test_each_job_joins_and_leaves_once(self):
+        for _ in range(2):
             with quiet.lease() as holder:
                 self.assertTrue(quiet.owns(holder))
-                with quiet.LOCK.open("rb") as other, self.assertRaises(BlockingIOError):
-                    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                with quiet.lease() as second:
-                    self.assertIsNone(second)
-                check = quiet.subprocess.run(
-                    ["shlock", "-p", str(os.getpid()), "-f", quiet.LOCK], check=False
-                )
-                self.assertNotEqual(check.returncode, 0)
-            self.assertFalse(quiet.LOCK.exists())
+                self.assertFalse(holder.writable())
+        self.assertEqual(self.events, ["enter", "exit", "enter", "exit"])
+        self.assertTrue(self.path.is_file())
 
-    def test_do_not_unlink_replacement(self):
-        with (
-            tempfile.TemporaryDirectory(dir=".") as tmp,
-            patch.object(quiet, "LOCK", Path(tmp) / "test.lock"),
-        ):
-            with quiet.lease() as holder:
-                quiet.LOCK.rename(Path(tmp) / "old")
-                quiet.LOCK.write_text(str(os.getpid()))
-                self.assertFalse(quiet.owns(holder))
-            self.assertTrue(quiet.LOCK.exists())
+    def test_replacement_is_only_observed(self):
+        with quiet.lease() as holder:
+            self.path.rename(self.path.with_suffix(".previous"))
+            self.path.write_text("99999999")
+            self.assertFalse(quiet.owns(holder))
+        self.assertEqual(self.path.read_text(), "99999999")
+        self.assertEqual(self.events, ["enter", "exit"])
 
-    def test_leave_foreign_pid_alone(self):
+    def test_wrong_pid_aborts_without_touching_the_file(self):
+        self.path.write_text("99999999")
+        with self.assertRaises(RuntimeError), quiet.lease():
+            self.fail("mismatched PID")
+        self.assertEqual(self.events, ["enter", "exit"])
+        self.assertEqual(self.path.read_text(), "99999999")
+
+    def test_preflight_collision_leaves_queue_without_launching(self):
         with (
-            tempfile.TemporaryDirectory(dir=".") as tmp,
-            patch.object(quiet, "LOCK", Path(tmp) / "test.lock"),
+            patch.object(quiet, "competing", return_value=[("1", "Blender")]),
+            patch.object(quiet.subprocess, "Popen") as child,
         ):
-            quiet.LOCK.write_text(str(os.getpid()))
-            with quiet.lease() as holder:
-                self.assertIsNone(holder)
-            self.assertEqual(quiet.LOCK.read_text(), str(os.getpid()))
+            self.assertEqual(quiet.main(["gpu_bench"]), 75)
+            child.assert_not_called()
+        self.assertEqual(self.events, ["enter", "exit"])
+
+    def test_interrupt_returns_ownership_to_shared_helper(self):
+        with self.assertRaises(KeyboardInterrupt), quiet.lease():
+            raise KeyboardInterrupt
+        self.assertEqual(self.events, ["enter", "exit"])
 
 
 class GuardTest(unittest.TestCase):
@@ -71,12 +91,6 @@ class GuardTest(unittest.TestCase):
             return self.procs
         self.assertEqual(args, [self.exe, "daemon", "status", "--json"])
         return json.dumps({"daemon": self.status})
-
-    def test_lock_handoff_requires_exit(self):
-        with patch.object(quiet.os, "getpgid", side_effect=[ProcessLookupError(), 11, PermissionError()]):
-            self.assertTrue(quiet.departed([("42", "Blender")]))
-            self.assertFalse(quiet.departed([("43", "Blender")]))
-            self.assertFalse(quiet.departed([("44", "Blender")]))
 
     def test_recovery_is_not_a_benchmark(self):
         diagnostics = "nb: Metal retry 1/1, restarting at sample 0"

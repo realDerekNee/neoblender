@@ -1,4 +1,4 @@
-"""Local Mac benchmark runner. Each render holds its own monitored flock + shlock."""
+"""Local Mac benchmark runner. Each render uses the workspace GPU queue."""
 
 import contextlib
 import io
@@ -27,6 +27,11 @@ def size(name):
     return (1280, 720) if name == scenes[0] else (640, 360)
 
 
+def trial_diagnostics(log):
+    """Read only the latest attempt, including archived pre-queue captures."""
+    return log.read_text().rsplit("clear / flock + PID", 1)[-1].rsplit("clear / GPU queue + PID", 1)[-1]
+
+
 def guarded(log, args, **env):
     log.parent.mkdir(parents=True, exist_ok=True)
     args = list(map(str, args))
@@ -47,7 +52,7 @@ def guarded(log, args, **env):
     os.environ.update({k: str(v) for k, v in env.items()})
     try:
         with log.open("a") as err, contextlib.redirect_stderr(err):
-            for _ in range(4):
+            for _ in range(1 if log.stem.startswith("band") else 4):
                 buf = io.StringIO()
                 with contextlib.redirect_stdout(buf):
                     code = quiet.main(args.copy())
@@ -122,31 +127,29 @@ def export(name):
     assert name in new
     # One-shot Blender child, no shared bridge or daemon. Export is untimed.
     env = dict(os.environ, NEOBLENDER_DAEMON="0", NEOBLENDER_BLENDER_MODE="oneshot", TMPDIR=str(work))
-    while True:
-        with quiet.lease() as holder:
-            if holder and not quiet.competing() and quiet.owns(holder):
-                print("export", name, flush=True)
-                with (work / f"{name}.log").open("w") as log:
-                    subprocess.run(
-                        [
-                            Path("target/release/neoblender").resolve(),
-                            "eval",
-                            here / (name + ".nb"),
-                            "--blend",
-                            work / (name + ".blend"),
-                            "-W",
-                            "640",
-                            "-H",
-                            "360",
-                        ],
-                        stdout=log,
-                        stderr=log,
-                        env=env,
-                        check=True,
-                        timeout=60,
-                    )
-                return
-        quiet.wait_for_slot()
+    with quiet.lease() as holder:
+        if quiet.competing() or not quiet.owns(holder):
+            raise RuntimeError("GPU export preflight failed")
+        print("export", name, flush=True)
+        with (work / f"{name}.log").open("w") as log:
+            subprocess.run(
+                [
+                    Path("target/release/neoblender").resolve(),
+                    "eval",
+                    here / (name + ".nb"),
+                    "--blend",
+                    work / (name + ".blend"),
+                    "-W",
+                    "640",
+                    "-H",
+                    "360",
+                ],
+                stdout=log,
+                stderr=log,
+                env=env,
+                check=True,
+                timeout=60,
+            )
 
 
 def cycles(name, tag, stage, parts):

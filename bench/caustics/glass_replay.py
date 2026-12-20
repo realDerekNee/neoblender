@@ -21,11 +21,7 @@ def cases():
                 yield f"full:{key}"
             if hd and name == "water":
                 yield "band0:water:640"
-                for i in range(8):
-                    yield f"band{i}:{key}"
-                yield f"stitch:{key}"
-            if hd and name == "whisky":
-                yield f"full:{key}:0x768"
+                yield f"borders:{key}"
             yield f"adaptive:{key}:0.010" + ("x768" if tiled else "")
             if not hd:
                 yield f"adaptive42:{key}:0.010"

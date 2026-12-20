@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from run import out, work
+from run import out, trial_diagnostics, work
 from scipy.ndimage import gaussian_filter, uniform_filter
 from score import Metrics, boxes, csvfile, db, load, roi
 from transport import root
@@ -65,7 +65,7 @@ def rows():
         else:
             samples = json.loads(path.read_text())
         log = path.with_suffix(".log") if path.stem != "results" else path.with_name("render.log")
-        diagnostics = log.read_text().split("clear / flock + PID")[-1]
+        diagnostics = trial_diagnostics(log)
         assert not any(
             msg in diagnostics for msg in ("GPU Hang Error", "InnocentVictim", "Metal retry", "DISCARD")
         )
