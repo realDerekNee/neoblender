@@ -44,6 +44,10 @@ def stages(dest, j, batch, spec):
     assert 0 < min(rec["ms"]) <= median(rec["ms"]) == rec["warm_ms"]
     log = (dest / "gpu.log").read_text()
     assert "Metal retry" not in log and log.count("backoff=true") == 4
+    if dest.parents[1].name == "round103":
+        from trace_dispatch import check
+
+        check(j, log)
     assert re.findall(HITS, log) == [("0", "0", "0")] * 4
     if int(dest.parents[1].name.removeprefix("round")) >= 88:
         ref = j["mode"].startswith("ref")
@@ -211,6 +215,8 @@ def assess(root, n):
         from trace_independent import plan
     elif n == 101:
         from trace_planes import plan
+    elif n == 103:
+        from trace_dispatch import plan
     elif n == 83:
         from trace_products import plan
     elif n == 93:
@@ -222,7 +228,7 @@ def assess(root, n):
     else:
         from trace_costs import plan
     assert batch == (
-        trace_holdout.plan(root) if n == 90 else plan(root if n == 102 else n)
+        trace_holdout.plan(root) if n == 90 else plan(root if n in (102, 103) else n)
     )
     if n == 90:
         assert (d / "cycles/cycles128.py").read_text() == pm.blender_script()

@@ -76,7 +76,7 @@ def measure(d, row, seeds, records):
 
 
 def report(root, n):
-    assert n in (88, 90, 93, 99, 101, 102)
+    assert n in (88, 90, 93, 99, 101, 102, 103)
     d = root / f"round{n}"
     cycle = d / "cycles" if n in (90, 99, 102) else root / "round70/cycles"
     assert 0 < load(d / "lease.json")["seconds"] < 600

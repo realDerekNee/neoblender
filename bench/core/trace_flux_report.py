@@ -24,9 +24,12 @@ def report(root, version):
         trace = []
         for s in SEEDS:
             job = d / SC / f"ref48_{s}"
-            raw, n, net, final = [
+            # Signed geometric normals have no positive-mean constraint.
+            n = np.fromfile(job / "linear.normal", "<f4").reshape(720, 1280, 3)
+            assert np.isfinite(n).all()
+            raw, net, final = [
                 image(job / f"linear.{ext}", 1280, 720)
-                for ext in ("raw", "normal", "oidn", "f32")
+                for ext in ("raw", "oidn", "f32")
             ]
             cy = image(d / f"cycles/{SC}_{s}.f32", 1280, 720)
             rows += measure(exe, d, s, 48, raw, n, net, final, cy, target, True)
