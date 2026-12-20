@@ -1,9 +1,14 @@
 """Cold first-frame receipts, eligibility and isolated GPU pass counters."""
 
+import json
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
+from glass import strip_join
 from glass_round import criteria, profile
 from glass_summary import scope, select
+from PIL import Image
 
 
 def result(tag, ms, cap=3072, role="registered", misses=""):
@@ -46,6 +51,44 @@ class TestStrictSelection(unittest.TestCase):
         self.assertEqual(scope(pts, set(), edges, protect=False), {"p", "b", "d"})
         self.assertEqual(scope(pts, set(), edges, protect=False, sharp=True), {"d"})
         self.assertEqual(scope([dict(r, w="640") for r in pts], {"b", "d"}, edges), {"d"})
+
+    def test_diagnostic_strips_keep_original_columns_and_require_all_receipts(self):
+        with TemporaryDirectory(dir=".") as d:
+            dest = Path(d) / "water" / "cycles"
+            dest.mkdir(parents=True)
+            for i in range(8):
+                x0 = max(0, 240 * i - 30)
+                x1 = min(1920, 240 * (i + 1) + 30)
+                pic = Image.new("RGB", (x1 - x0, 1080), "red")
+                pic.paste((0, i * 30, 0), (240 * i - x0, 0, 240 * (i + 1) - x0, 1080))
+                pic.save(dest / f"strip{i}.png")
+                rec = {
+                    "x0": x0,
+                    "x1": x1,
+                    "stage": f"strip{i}",
+                    "seed": 42,
+                    "scene": "water",
+                    "w": 1920,
+                    "h": 1080,
+                    "device": "metal",
+                    "spp": 8192,
+                    "count": 8192,
+                    "offset": 0,
+                    "denoise": True,
+                    "threshold": 0.01,
+                    "ms": 42,
+                }
+                strip_join(dest)
+                self.assertFalse((dest / "windowed.json").is_file())
+                (dest / f"strip{i}.json").write_text(json.dumps(rec))
+            strip_join(dest)
+            with Image.open(dest / "windowed.png") as combined:
+                self.assertEqual(combined.size, (1920, 1080))
+                for x in range(1920):
+                    self.assertEqual(combined.getpixel((x, 0)), (0, 30 * (x // 240), 0))
+            info = json.loads((dest / "windowed.json").read_text())
+            self.assertTrue(info["diagnostic"])
+            self.assertNotIn("ms", info)
 
     def test_exclude_auxiliary_guides_and_keep_first_denoise(self):
         m = {
