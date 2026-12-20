@@ -82,5 +82,21 @@
     "recipe": "bench/physics/fuzz/20-delta.json",
     "portable": "38840b084b291362e608db581ed2f06b049f23a1",
     "portable_base": "6486acfcd678f16d4cf24077cbf47accfba13c9e"
+  },
+  "21-scale": {
+    "base": "db2bf516f332612676564638cc3240bdb95827ae",
+    "commit": "ca6e3897aac6e4f1120ffb2ce374229d5ac77118",
+    "title": "Use barycentric long hits and exclude the departing primitive on large-coordinate product paths",
+    "cases": [
+      "floor_meters",
+      "floor_inches",
+      "floor_centimeters",
+      "floor_millimeters",
+      "r1785"
+    ],
+    "tests": [],
+    "recipe": "bench/physics/fuzz/21-scale.json",
+    "portable": "477ddaff723f1ff806608f13983ce2727a1b030f",
+    "portable_base": "38840b084b291362e608db581ed2f06b049f23a1"
   }
 }

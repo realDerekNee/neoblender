@@ -36,6 +36,7 @@ git diff --exit-code b4cc224 9d257ba -- crates
 | 18-volume | `18176fd` | `e9576f4` | `1036b35` | `a712112` | 给 Metal 两条物理路径增加可选的第一次介质散射后的延续。用 [sun、local、zero](regressions/volume.json) 隔离光源和反弹数。每批只放相同体积深度的场景。 |
 | 19-directional | `c25331c` | `18176fd` | `6486acf` | `1036b35` | CPU 和 Metal 同时支持 Cycles 方向性多散射和分层。用 [内部正视反射、透射、r2048、r9708](regressions/directional.json) 和 [smooth_point](regressions/smooth.json)。对方向性方案保留独立开关。 |
 | 20-delta | `5de952b` | `1780776` | `38840b0` | `6486acf` | 产品路径把零有效粗糙度的镜面事件从连续直接光估计中排除，保留离散采样。用 [smooth_point、smooth_world、smooth_principled](regressions/smooth.json) 区分点灯和环境。 |
+| 21-scale | `ca6e3897` | `db2bf516` | `477ddaf` | `38840b0` | 将大坐标命中点重建、源三角形排除扩至默认产品路径。用 [点灯照单三角形及 r1785](regressions/product-scale.json) 验证米、英寸、厘米与毫米。 |
 
 ### 已验证结果
 
@@ -43,17 +44,19 @@ git diff --exit-code b4cc224 9d257ba -- crates
 - 18 在 [21 个同灯对照](fog.csv) 中两侧都测到新增散射。只有太阳的无限均匀雾仍双黑。
 - 19 内部正视反射均值从 0.49355 降至 0.06567，Cycles 0.06601。20 产品档光滑点灯偏差从 +580.09% 降至 −0.00037%。见 [同设置重测](confirmation.csv)。
 
+- 21 产品档毫米单面偏差从 −44.06% 降至 +0.007%，r1785 从 −44.03% 降至 −0.10%。它扩展了 16 的适用路径。两者相邻，若单独移植，核查 `departure_id` 的签名和两个调用点。用 `NB_RENDER_CORE` 未设置的独立进程复验。
+
 ### 移植边界
 
 - 17 可单独取。两帧须在同一渲染进程内按键名顺序执行。若逐帧重启，每次都是首次构建。Rust 测试名为 `metal_refit_preserves_shared_corners`。独立动画缓存有自己的更新逻辑，本项只改静帧缓存。
 - 18 需要 `NB_PHYSICS_REFERENCE=1 NB_VOLUME_BOUNCES=1`，Cycles 也设为 1。默认仍为 0。当前只支持额外一次体积反弹。它与 R5 的雾中发光物钳位测试相互独立。
 - 19 在 `NB_PHYSICS_REFERENCE=1 NB_CYCLES_BSDF=1` 下生效，保留参考档的路径预算。物理互易性测试须另起进程并移除第二个变量。移植时保留两种口径，不能把方向性补偿的过关数记成 P6 过关数。若单取 19，注意 `metal_pt.rs` 相邻的体积开关和 `metal_pt.metal` 的函数常量。
 - 20 不需要额外开关。产品档和不钳位对照应分别启动进程。19 和 20 均包含 Rust 单测。表中 18 的测试入口在对拍生成器中。
-- 原提交和带场景版二选一。包内提交只携带渲染代码、内嵌测试和各自的 `bench/physics/fuzz/<编号-名称>.json`。引用仓库的 `bench/fuzz` 脚本可按 [重放说明](USAGE.md) 执行。已核对按包内顺序落地后的整个 `crates` 树与 `bba31bc` 一致。未替其他分支执行移植。
+- 原提交和带场景版二选一。包内提交只携带渲染代码、内嵌测试和各自的 `bench/physics/fuzz/<编号-名称>.json`。引用仓库的 `bench/fuzz` 脚本可按 [重放说明](USAGE.md) 执行。已核对按包内顺序落地后的整个 `crates` 树与 `ca6e3897` 一致。未替其他分支执行移植。
 
 ```sh
 git fetch origin audit/port-r5-fuzz-vs-cycles
 git bundle verify bench/fuzz/r3/r3-series.bundle
 git bundle unbundle bench/fuzz/r3/r3-series.bundle
-git diff --exit-code bba31bc 38840b0 -- crates
+git diff --exit-code ca6e3897 477ddaf -- crates
 ```

@@ -6,7 +6,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 
 def files(base):
-    for name in ("retry","fog","product","early","ports","asprobe","confirm"):
+    for name in ("retry","fog","product","early","ports","asprobe","confirm","scale"):
         root = base/name
         if not root.is_dir():
             raise ValueError(f"missing {root}")
@@ -19,7 +19,7 @@ def files(base):
             if item.suffix in (".json",".jsonl",".f32",".hdr",".sha") or item.name == "run.log":
                 yield item
     for file in ("test-guard.log","cpu-after.log","compile6.log","parallel.log",
-                 "product.log","ports.log","fog.log","early.log","diagfix.log"):
+                 "product.log","ports.log","fog.log","early.log","diagfix.log","scale.log"):
         yield base/file
 
 

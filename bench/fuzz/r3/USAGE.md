@@ -52,6 +52,18 @@ python3 bench/fuzz/test_fuzz.py
 
 ## 隔离诊断
 
-[诊断构建包](diagnostics.bundle) 保留三个只用于验证的提交，移植时取 [PORTS.md](PORTS.md) 列出的提交即可。用 `git bundle verify` 和 `git bundle unbundle` 读入对象，再通过 `probe.py` 指定提交。 `d085794` 是只改方向性材质的消融，基于 `9b18914`。 `1f850f5` 是基于 `c25331c` 的加速结构开关探针，改动见 [探针差异](refit.trace.patch)。 `aaa926d` 与 `bba31bc` 的渲染代码一致。
+[诊断构建包](diagnostics.bundle) 保留四个只用于验证的提交，移植时取 [PORTS.md](PORTS.md) 列出的提交即可。用 `git bundle verify` 和 `git bundle unbundle` 读入对象，再通过 `probe.py` 指定提交。 `d085794` 是只改方向性材质的消融，基于 `9b18914`。 `1f850f5` 是基于 `c25331c` 的加速结构开关探针，改动见 [探针差异](refit.trace.patch)。 `aaa926d` 与 `bba31bc` 的渲染代码一致。
 
 [加速结构对照表](acceleration.csv) 的八种配置各启一次进程。使用存档中的 `asprobe/plan.json` 作为同一个输入，清除外部 NB/HB 渲染变量，按表的 FUZZ_AS 和三个 NB 列设置。诊断程序参数依次为输入文件、空输出目录和 `metal`。测量仍须用统一锁。被动复算可执行 `python3 bench/fuzz/support3.py .audit/rnd3 .audit/rnd2 .audit/results3 --only acceleration`。跟踪变量只存在于探针，正式渲染器没有这些开关。
+
+## 产品档单位修复
+
+`scaled` 由隔离构建 `9d0b868` 生成，渲染代码与 `ca6e3897` 完全相同。原产品档采样数据保存在 `product` 下。单位修复使用同一批次的 Cycles 和无钳位参考。若使用新的测量目录，先运行上面的 `product.py`，确保其结果保存到 `.audit/demo/product`。
+
+```sh
+python3 bench/fuzz/probe.py scaled ca6e3897 --sss
+python3 bench/fuzz/scale3.py .audit/demo release5 scaled --out .audit/demo-results
+python3 bench/fuzz/postscale3.py .audit/demo .audit/demo-results
+```
+
+从第三轮存档复核时将 `.audit/demo` 换为 `.audit/rnd3`，对两个测量命令附加 `--check`。筛查和复验各自针对修复前后的失败集裁决。修前复采而修后初筛已过的样本不再用高采样替换。修后新增的初筛失败会单独生成高采样输入。

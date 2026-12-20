@@ -76,6 +76,16 @@ def materials(root,out,before,after,match):
              out/"interface.png")
 
 
+def product_scale(root,out):
+    sheet(root/"scale/product",out/"scale.png","release5","scaled",{
+        "floor_meters":"One triangle|Metres",
+        "floor_inches":"One triangle|Inches",
+        "floor_centimeters":"One triangle|Centimetres",
+        "floor_millimeters":"One triangle|Millimetres",
+        "r1785":"Original scene|Millimetres",
+    },"One physical scene in four coordinate systems",product=True)
+
+
 def fog(root,out):
     folders = [root/group/"shard-000000" for group in ("sun","zero","local")]
     recipes = [read(d/"recipes.json") for d in folders]
@@ -117,3 +127,4 @@ if __name__=="__main__":
     materials(a.root/"confirm",a.out,"shortgap",a.after,"match")
     ports(a.root/"ports",a.out)
     fog(a.root/"fog",a.out)
+    product_scale(a.root,a.out)
