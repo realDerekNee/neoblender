@@ -32,12 +32,7 @@ fn tile(out: &Path, v: &Value) -> Option<ImageMap> {
     })
 }
 
-fn load(out: &Path, spec: &Value, direct: bool) -> Scene {
-    let mut scene = Scene::default();
-    let cam: Camera = serde_json::from_value(spec["camera"].clone()).unwrap();
-    scene.cameras = vec![cam];
-    scene.lights = serde_json::from_value(spec["lights"].clone()).unwrap();
-    let env = &spec["environment"];
+fn apply_world(out: &Path, scene: &mut Scene, env: &Value) {
     scene.environment.preset = EnvPreset::Solid;
     scene.environment.bg_color = serde_json::from_value(env["bg_color"].clone()).unwrap();
     scene.environment.strength = env["strength"].as_f64().unwrap() as f32;
@@ -47,6 +42,15 @@ fn load(out: &Path, spec: &Value, direct: bool) -> Scene {
     if env["camera_color"].is_array() && std::env::var_os("NB_NO_CAMERA_BG").is_none() {
         scene.environment.camera_background = Some(serde_json::from_value(env["camera_color"].clone()).unwrap());
     }
+}
+
+fn load(out: &Path, spec: &Value, direct: bool) -> Scene {
+    let mut scene = Scene::default();
+    let cam: Camera = serde_json::from_value(spec["camera"].clone()).unwrap();
+    scene.cameras = vec![cam];
+    scene.lights = serde_json::from_value(spec["lights"].clone()).unwrap();
+    let env = &spec["environment"];
+    apply_world(out, &mut scene, env);
     for (id, desc) in spec["materials"].as_object().unwrap() {
         let mut value = serde_json::to_value(Material::default()).unwrap();
         value.as_object_mut().unwrap().extend(desc.as_object().unwrap().clone());
@@ -216,6 +220,20 @@ fn run_job(mut job: Value) {
                 assert_eq!(ready.trim(), "positions");
                 assert_eq!(job["overlap_geometry"], true);
                 milestone(&job, "positions");
+                // Start the world map and its GPU alias table before the
+                // corner stream arrives. Dispatch still verifies the full
+                // environment, including the final HDR file identity.
+                let path = root.join("world.ready");
+                let world = path.is_file().then(|| {
+                    let mut scene = Scene::default();
+                    apply_world(root, &mut scene, &read_json(&path));
+                    std::thread::spawn(move || {
+                        let start = Instant::now();
+                        let result = PreparedMetalStill::prewarm_world(&scene.environment);
+                        eprintln!("NB_STAGE world_prepare {:.6}", start.elapsed().as_secs_f64() * 1000.);
+                        result
+                    })
+                });
                 let points = first_frame::positions(&root.join("positions.raw"));
                 let token = PreparedMetalStill::stage_positions(&points).unwrap();
                 milestone(&job, "as_started");
@@ -227,6 +245,11 @@ fn run_job(mut job: Value) {
                 ready.clear();
                 if std::io::stdin().read_line(&mut ready).unwrap() == 0 {
                     return;
+                }
+                if let Some(task) = world {
+                    let start = Instant::now();
+                    task.join().unwrap().unwrap();
+                    eprintln!("NB_STAGE world_wait {:.6}", start.elapsed().as_secs_f64() * 1000.);
                 }
                 Some(token)
             } else {

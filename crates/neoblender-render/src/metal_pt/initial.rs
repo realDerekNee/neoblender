@@ -26,27 +26,31 @@ impl Prepared {
         let _time = Stage::start("prepack_wall");
         let has_glass = glass.iter().any(|v| *v);
         let dielectric = |i: u32| glass[i as usize];
-        let (isolated, blocks) = rayon::join(
-            || !has_glass || crate::contact_pair::isolated_dielectrics(tris, dielectric),
-            || {
+        // Hashes, dielectric proof and immutable shading planes need
+        // only the input slice. Keep all Metal handles on the owner thread.
+        // A failed proof discards the optimistic no-pair flags.
+        let (direct, contacts, blocks, isolated) = std::thread::scope(|scope| {
+            let hashes = scope.spawn(|| {
                 slice_bytes(tris)
                     .par_chunks(KEY_CHUNK)
                     .map(|v| fnv1a_128(&[v]))
                     .collect()
-            },
-        );
-        if !isolated {
-            return None;
-        }
-        // Metal objects stay on the owner thread. The sibling job only
-        // reads the immutable triangle slice and the material mask.
-        let (direct, contacts) = std::thread::scope(|scope| {
+            });
+            let proof = has_glass.then(|| scope.spawn(|| crate::contact_pair::isolated_dielectrics(tris, dielectric)));
             let task = has_glass.then(|| scope.spawn(|| ContactCache::from_palette(tris, dielectric)));
             let direct = gpu()
                 .ok()
                 .and_then(|g| upload(&g.dev, tris, Flags::Isolated(&glass), 0));
-            (direct, task.map(|t| t.join().unwrap()))
+            (
+                direct,
+                task.map(|t| t.join().unwrap()),
+                hashes.join().unwrap(),
+                proof.is_none_or(|t| t.join().unwrap()),
+            )
         });
+        if !isolated {
+            return None;
+        }
         Some(Self {
             classes: glass.into_iter().map(|b| (b as u8) << 1).collect(),
             direct: direct?,

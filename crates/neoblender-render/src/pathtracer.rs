@@ -945,33 +945,40 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
         .raster_lighting
         .as_ref()
         .is_some_and(|r| r.emission_visible_only);
-    let mut mesh = Vec::new();
-    let mut tri_to_mesh = vec![u32::MAX; tris.len()];
-    for (i, tri) in tris.iter().enumerate() {
-        let m = &mats[tri.mat_idx as usize];
+    // Test spatial emission and alpha once per material. Preserve exact
+    // primitive order for the mesh-light distribution and its floating sums.
+    let emission: Vec<_> = mats.iter().map(|m| {
         if raster_emission || is_zero(m.emission) || m.maps.as_ref().is_some_and(LoadedMaps::spatial_emission) {
-            continue;
-        }
-        // A BSDF hit stochastically passes through the emitter. Direct light
-        // sampling skips its triangle during the shadow test, so integrate the
-        // same constant coverage here. Keep the hit emission unscaled. A
-        // texture or alpha test cannot be reduced to one coverage per triangle.
-        let le = if m.maps.as_ref().is_some_and(LoadedMaps::has_alpha) {
+            [0.; 3]
+        } else if m.maps.as_ref().is_some_and(LoadedMaps::has_alpha) {
             m.emission
         } else {
+            // Direct sampling skips this emitter during the shadow test.
+            // Integrate constant coverage, leaving BSDF hit emission alone.
             scale(m.emission, 1.0 - m.transparency)
-        };
-        let area = 0.5 * len(cross(tri.e1, tri.e2));
-        if is_zero(le) || area <= 0.0 {
-            continue;
         }
-        tri_to_mesh[i] = mesh.len() as u32;
-        mesh.push(MeshLight {
-            tri: i as u32,
-            area,
-            pm: 0.0,
-            le,
-        });
+    }).collect();
+    let emitter = |(i, tri): (usize, &PackedTri)| {
+        let le = emission[tri.mat_idx as usize];
+        if is_zero(le) {
+            return None;
+        }
+        let area = 0.5 * len(cross(tri.e1, tri.e2));
+        if area <= 0.0 {
+            return None;
+        }
+        Some(MeshLight { tri: i as u32, area, pm: 0., le })
+    };
+    let mut mesh: Vec<_> = if emission.iter().all(|&v| is_zero(v)) {
+        Vec::new()
+    } else if tris.len() >= 65536 {
+        tris.par_iter().with_min_len(16384).enumerate().filter_map(emitter).collect()
+    } else {
+        tris.iter().enumerate().filter_map(emitter).collect()
+    };
+    let mut tri_to_mesh = vec![u32::MAX; tris.len()];
+    for (i, light) in mesh.iter().enumerate() {
+        tri_to_mesh[light.tri as usize] = i as u32;
     }
     let mut mesh_weights = Vec::with_capacity(mesh.len());
     let mut acc = 0.0f32;

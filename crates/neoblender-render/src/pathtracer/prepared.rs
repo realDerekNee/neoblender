@@ -196,6 +196,13 @@ impl<'a> PreparedMetalStill<'a> {
         Self::from_input(scene, frame, opts, shift, clip_start, profiles, None)
     }
 
+    /// Stage a complete world hint. The normal environment cache matches
+    /// the final descriptor and file stamp again before drawing.
+    pub fn prewarm_world(env: &neoblender_ir::Environment) -> Result<(), String> {
+        let _ = tables();
+        crate::metal_pt::prewarm_world(&cached_env_map(env))
+    }
+
     /// Precompile a likely textured preview specialization during UV chart
     /// evaluation. A mismatch only causes a cache miss at actual dispatch.
     pub fn prewarm_tiled(alpha: bool, glass: bool, large: bool) -> Result<(), String> {

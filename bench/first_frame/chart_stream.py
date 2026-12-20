@@ -233,6 +233,11 @@ def worker():
             cards = portal.find(meshes)
         portal.apply(sc, cards, meshes)
         environment = world(sc.world)
+        if job.get("stream_mesh"):
+            # The HDR writer has closed. Only this worker publishes a hint.
+            stage = out / "world.tmp"
+            stage.write_text(json.dumps(environment, allow_nan=False))
+            os.replace(stage, out / "world.ready")
         world_worker_ms = 1000 * (time.perf_counter() - begin)
     elif job.get("render_graph_only"):
         stage_empty()

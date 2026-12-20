@@ -2342,6 +2342,26 @@ fn needs_ideal_guides(mats: &[MatG]) -> bool {
         .any(|m| m.base[3] <= 0.075 && (m.p1[0] > 0.5 || m.p1[2] > 0.5))
 }
 
+fn world_buffers(g: &Gpu, env: &Arc<crate::envmap::EnvMap>) -> Result<(Buffer, Buffer), String> {
+    let mut cache = g.env_cache.lock().map_err(|_| "env cache lock")?;
+    if let Some(c) = cache.as_ref().filter(|c| Arc::ptr_eq(&c.env, env)) {
+        return Ok((c.env_px.clone(), c.env_alias.clone()));
+    }
+    let env_px: Vec<[f32; 4]> = env.pixels.iter().map(|p| v4(*p, 0.0)).collect();
+    let b_env = buf_with(&g.dev, &env_px).ok_or("environment buffer")?;
+    let b_env_alias = buf_with(&g.dev, &env.alias).ok_or("environment alias buffer")?;
+    *cache = Some(EnvGpuCache {
+        env: Arc::clone(env),
+        env_px: b_env.clone(),
+        env_alias: b_env_alias.clone(),
+    });
+    Ok((b_env, b_env_alias))
+}
+
+pub(crate) fn prewarm_world(env: &Arc<crate::envmap::EnvMap>) -> Result<(), String> {
+    world_buffers(gpu()?, env).map(|_| ())
+}
+
 /// A hint only. The real dispatch independently derives all feature bits.
 pub(crate) fn prewarm_tiled(alpha: bool, glass: bool, large: bool) -> Result<(), String> {
     gpu()?.pso(alpha, false, glass, true, false, false, false, false, large)?;
@@ -3244,34 +3264,7 @@ fn render_attempt(
         .collect();
     let env = &ctx.env;
 
-    let (b_env, b_env_alias) = {
-        let mut cache = g.env_cache.lock().map_err(|_| "env cache lock")?;
-        if let Some(c) = cache.as_ref() {
-            if Arc::ptr_eq(&c.env, env) {
-                (c.env_px.clone(), c.env_alias.clone())
-            } else {
-                let env_px: Vec<[f32; 4]> = env.pixels.iter().map(|p| v4(*p, 0.0)).collect();
-                let b_env = buf_with(dev, &env_px).ok_or("buffer")?;
-                let b_env_alias = buf_with(dev, &env.alias).ok_or("buffer")?;
-                *cache = Some(EnvGpuCache {
-                    env: Arc::clone(env),
-                    env_px: b_env.clone(),
-                    env_alias: b_env_alias.clone(),
-                });
-                (b_env, b_env_alias)
-            }
-        } else {
-            let env_px: Vec<[f32; 4]> = env.pixels.iter().map(|p| v4(*p, 0.0)).collect();
-            let b_env = buf_with(dev, &env_px).ok_or("buffer")?;
-            let b_env_alias = buf_with(dev, &env.alias).ok_or("buffer")?;
-            *cache = Some(EnvGpuCache {
-                env: Arc::clone(env),
-                env_px: b_env.clone(),
-                env_alias: b_env_alias.clone(),
-            });
-            (b_env, b_env_alias)
-        }
-    };
+    let (b_env, b_env_alias) = world_buffers(g, env)?;
 
     // A shadow exclusion alone does not make an object transparent.
     // Fused stills may keep such surfaces in the primary AS. If a real

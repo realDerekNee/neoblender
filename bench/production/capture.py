@@ -779,6 +779,8 @@ if not job.get("live"):
                 or any(g.animation_data for g in bpy.data.node_groups)):
             raise ValueError("use full chart hosts for linked, animated or scene-dependent inputs")
         result["environment"] = world(sc.world)
+        if job.get("stream_mesh"):
+            (out / "world.ready").write_text(json.dumps(result["environment"], allow_nan=False))
     else:
         result["environment"] = {} if pages is not None else world(sc.world)
     if change and cards:
