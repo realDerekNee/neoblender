@@ -688,7 +688,7 @@ struct MeshL {
 }
 
 const _: () = assert!(std::mem::size_of::<Params>() == 432);
-const _: () = assert!(std::mem::offset_of!(Params, glass_guide) == 368);
+const _: () = assert!(std::mem::offset_of!(Params, glass_guide) == 416);
 const _: () = assert!(std::mem::size_of::<TriG>() == 48);
 const _: () = assert!(std::mem::size_of::<MatG>() == 96);
 const _: () = assert!(std::mem::size_of::<LightG>() == 96);
