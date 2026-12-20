@@ -4,10 +4,17 @@ from fixtures import build, lamp
 
 SEEDS = (233, 9941)
 PAIRS = ('cornell', 'area', 'clamp1', 'clamp100', 'roughglass', 'direct', 'bounce', 'port2', 'port60')
-PROFILES = {
+R5_PROFILES = {
     'physics': dict(sample_clamp_indirect=0, blur_glossy=0, glossy_bounces=12),
     'product': dict(sample_clamp_indirect=10, blur_glossy=1, glossy_bounces=4),
     'control': dict(sample_clamp_indirect=0, blur_glossy=1, glossy_bounces=4),
+}
+# Both runs now have identical Cycles settings. The control still explicitly
+# requests an unclamped Neo process, independently of the product default.
+PROFILES = {
+    'physics': R5_PROFILES['physics'],
+    'product': dict(sample_clamp_indirect=0, blur_glossy=0, glossy_bounces=8),
+    'control': dict(sample_clamp_indirect=0, blur_glossy=0, glossy_bounces=8),
 }
 BASE = dict(max_bounces=12, diffuse_bounces=4, transmission_bounces=12,
             transparent_max_bounces=8, volume_bounces=0, sample_clamp_direct=0,
@@ -44,8 +51,9 @@ def needle_cases():
     return {'tiny'+k+'_'+str(seed):dict(cases[k], lights=[lamp(1,0,2,.04,math.pi*.64)], seed=seed, spp=128)
             for k in ('direct','bounce') for seed in (17431,69061,91387)}
 
-def plan(profile):
-    return dict(profile=profile, cycles={**BASE, **PROFILES[profile]}, cases=paired_cases())
+def plan(profile, *, legacy=False):
+    profiles = R5_PROFILES if legacy else PROFILES
+    return dict(profile=profile, cycles={**BASE, **profiles[profile]}, cases=paired_cases())
 
 
 def cases():

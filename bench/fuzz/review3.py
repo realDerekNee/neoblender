@@ -28,13 +28,15 @@ def load_panel(source, name, *, profile="physics", volume_bounces=0, verify=Fals
             raise ValueError(f"duplicate or missing draw in {path}")
         if verify:
             off = None
-            if profile == "product":
+            if profile in ("product","product6"):
                 off = {}
-                ctrl = path/"control"
+                control = "control6" if profile == "product6" else "control"
+                ctrl = path/control
                 src = read(ctrl/name/"source.json")
-                if src["binary"] != meta["binary"] or read(ctrl/"recipes.json") != recipes:
+                if (src != dict(meta, env=flags("metal",control,0,False))
+                        or read(ctrl/"recipes.json") != recipes):
                     raise ValueError("unpaired control")
-                before = collect(ctrl, recipes, name, profile="control", capture=off, save=False, relocated=True)
+                before = collect(ctrl, recipes, name, profile=control, capture=off, save=False, relocated=True)
                 if before != read(ctrl/name/"scores.json"):
                     raise ValueError(f"control drift in {path}")
             replay = collect(here, recipes, name, profile=profile, control=off, volume_bounces=volume_bounces,

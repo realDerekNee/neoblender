@@ -141,7 +141,7 @@ def report(root, rec):
         b, bo = {}, {}
         for key, images in [(profile,b),(off,bo)]:
             ref = root/'cycles'/key
-            job = plan(key)
+            job = plan(key, legacy=rec.get("adapter") != "native-r6")
             if json.loads((ref/'plan.json').read_text()) != json.loads(json.dumps(job)):
                 raise ValueError(f'Cycles input mismatch for {key}')
             actual = json.loads((ref/'actual.json').read_text())
@@ -260,10 +260,14 @@ def main():
     for i,ref in enumerate(targets):
         sha = sp.check_output(['git','-C',str(repo),'rev-parse','--verify','--end-of-options',
                                ref+'^{commit}'],text=True).strip()
-        records.append(dict(ref=ref,revision=sha,binary=f'probe-{i}-{sha[:12]}',profiles=profiles,
+        cpu = sp.check_output(["git","-C",str(repo),"show",sha+":crates/neoblender-render/src/pathtracer.rs"])
+        records.append(dict(ref=ref,revision=sha,r6=b"fn glossy_limit()" in cpu,binary=f'probe-{i}-{sha[:12]}',profiles=profiles,
                             dark=args.dark and (not args.all or ref.endswith('/renderer-core')),
                             dark_denoiser=args.dark_denoiser or DARK_MODES[0],
                             mirror=args.mirror and (not args.all or ref.endswith('/renderer-caustics'))))
+    if "product" in profiles and len({r["r6"] for r in records}) != 1:
+        ap.error("Run targets with different product defaults in separate output folders")
+    legacy = not records[0]["r6"]
     manifest.write_text(json.dumps(records,indent=2))
     # Never share an extraction directory between builds. Guard the shared
     # target and binary until the last probe process has read it.
@@ -272,16 +276,18 @@ def main():
         for p in modes:
             if args.cycles_from:
                 src = (START/args.cycles_from).resolve()/'cycles'/p
-                if json.loads((src/'plan.json').read_text()) != json.loads(json.dumps(plan(p))):
+                if json.loads((src/'plan.json').read_text()) != json.loads(json.dumps(plan(p,legacy=legacy))):
                     raise ValueError(f'Cannot reuse incompatible Cycles inputs for {p}')
                 shutil.copytree(src,dest/'cycles'/p)
             else:
-                cycles(p,dest/'cycles'/p,args.blender)
+                cycles(p,dest/'cycles'/p,args.blender,plan(p,legacy=legacy))
         results = []
         for r in records:
             print(r['ref'],r['revision'],flush=True)
             binary = r['binary']
             r['adapter'] = compile_probe(binary,revision=r['revision'],source_repo=repo)
+            if (r["adapter"]=="native-r6") != r["r6"]:
+                raise ValueError("target transport and Cycles settings disagree")
             r['probe_sha256'] = hashlib.sha256((work/binary).read_bytes()).hexdigest()
             manifest.write_text(json.dumps(records,indent=2))
             execute(binary,dest/binary,modes,r['dark'],r['mirror'])

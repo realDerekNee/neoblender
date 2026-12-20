@@ -5,7 +5,7 @@ from pathlib import Path
 import random
 
 from cohort import group
-from paired import AUDIT, collect, digest, prepare, render_batch, run
+from paired import AUDIT, collect, digest, prepare, r6_probe, render_batch, run
 from repeat import read
 from resample import screen
 
@@ -18,8 +18,9 @@ def selection(rows, n=1000, seed=73911):
 
 
 def measure(root, recipes, probe, check=False):
+    product, control = ("product6", "control6") if r6_probe(probe) else ("product", "control")
     with render_batch() as batch:
-        for profile in ("product", "control"):
+        for profile in (product, control):
             dest = root/profile
             if not dest.exists() and not check:
                 prepare(dest, recipes, profile=profile)
@@ -28,9 +29,9 @@ def measure(root, recipes, probe, check=False):
                     read(dest/probe/"source.json")["binary"] != digest(AUDIT/probe)):
                 raise ValueError("changed pair")
     off = {}
-    for profile in ("control", "product"):
+    for profile in (control, product):
         dest = root/profile
-        options = dict(capture=off) if profile == "control" else dict(control=off)
+        options = dict(capture=off) if profile == control else dict(control=off)
         scores = collect(dest, recipes, probe, save=not check, profile=profile, **options)
         if check and scores != read(dest/probe/"scores.json"):
             raise ValueError("failed product replay")
@@ -41,6 +42,7 @@ def measure(root, recipes, probe, check=False):
 def campaign(src, out, probe, check=False, count=1000, batch=500, high=True):
     cases = selection(screen(src, "shortgap"), count)
     low, final = {}, {}
+    print("profile", "R6" if r6_probe(probe) else "R5", flush=True)
     for stage in (["screen", "retry"] if high else ["screen"]):
         if stage == "retry":
             cases = {k: dict(v, spp=1024) for k,v in cases.items() if group(low[k]) != "pass"}
@@ -60,6 +62,7 @@ if __name__ == "__main__":
     p.add_argument("out", type=Path)
     p.add_argument("probe")
     p.add_argument("--check", action="store_true")
+    p.add_argument("--batch", type=int, default=500)
     p.add_argument("--screen-only", action="store_true")
     a = p.parse_args()
-    campaign(a.src, a.out, a.probe, check=a.check, high=not a.screen_only)
+    campaign(a.src, a.out, a.probe, check=a.check, high=not a.screen_only, batch=a.batch)

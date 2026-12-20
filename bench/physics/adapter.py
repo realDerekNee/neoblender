@@ -4,6 +4,26 @@ def specialize(src):
     shader = (src/'metal_pt.metal').read_text()
     rust = (src/'metal_pt.rs').read_text()
     cpu = (src/'pathtracer.rs').read_text()
+    if 'fn glossy_limit()' in cpu or 'MAX_GLOSSY = NB_RECIPROCAL' in shader:
+        # R6 ships its product settings in both precompiled and runtime Metal.
+        # Only recognize a full port. Never rewrite these sources to match a test.
+        constants = ('MAX_DIFFUSE = 4;', 'MAX_TRANSMISSION = 12;', 'MAX_TRANSPARENT = 8;',
+                     'MAX_GLOSSY = NB_RECIPROCAL ? 8u : 4u;', '#define NB_UNCLAMPED 1',
+                     '#define NB_RECIPROCAL 1', '#define NB_BLUR 0')
+        wiring = ('physics_unclamped', 'reciprocal_bsdf', 'filter_glossy')
+        native = ('FILTER_WIDTH: f32 = 3.0;', 'MAX_GLOSSY: u32 = 8;',
+                  'if reciprocal_bsdf() { MAX_GLOSSY } else { 4 }',
+                  'var("LEGACY_TRANSPORT").as_deref() != Ok("1")',
+                  'var("CLAMP_INDIRECT").as_deref() != Ok("1")',
+                  'var("FILTER_GLOSSY").as_deref() == Ok("1")')
+        if not (all(k in shader for k in constants) and all(k in cpu for k in native)
+                and all('u8::from(crate::pathtracer::'+k+'())' in rust for k in wiring)
+                and shader.count('!NB_UNCLAMPED && s > CLAMP_INDIRECT') == 2
+                and shader.count('NB_BLUR && blur_pdf < 1.0f') == 2
+                and shader.count('!NB_REF && st.n_gloss > MAX_GLOSSY') == 1
+                and shader.count('!NB_REF && n_gloss > MAX_GLOSSY') == 1):
+            raise ValueError('Incomplete R6 transport profile')
+        return 'native-r6'
     required = ['MAX_DIFFUSE = 4;', 'MAX_GLOSSY = 4;', 'MAX_TRANSMISSION = 12;',
                 'MAX_TRANSPARENT = 8;', 'CLAMP_INDIRECT = 30.0f;', 'FILTER_GLOSSY = 1.0f;']
     if not all(x in shader for x in required) or 'FILTER_WIDTH: f32 = 3.0;' not in cpu:

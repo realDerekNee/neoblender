@@ -16,7 +16,7 @@ ROOT = HERE.parents[1]
 AUDIT = ROOT / ".audit"
 sys.path.insert(0, str(HERE.parent / "physics"))
 import accept
-from profiles import SEEDS, BASE, PROFILES
+from profiles import SEEDS, BASE, PROFILES, R5_PROFILES
 from scenes import frames, generate, hdr, FAMILIES
 import numpy as np
 
@@ -72,7 +72,17 @@ def lease():
 def settings(profile, volume_bounces):
     if volume_bounces not in (0, 1):
         raise ValueError("only one additional volume bounce is supported")
-    return {**BASE, **PROFILES[profile], "volume_bounces": volume_bounces}
+    # Old plans, including their frame metadata and scores, are immutable.
+    # Version both new names to prevent accidental reuse of a historical film.
+    if profile in ("product6", "control6"):
+        rules = PROFILES[profile[:-1]]
+    else:
+        rules = R5_PROFILES[profile]
+    return {**BASE, **rules, "volume_bounces": volume_bounces}
+
+
+def r6_probe(probe):
+    return b"LEGACY_TRANSPORT" in (AUDIT/probe).read_bytes()
 
 
 def flags(device, profile, volume_bounces, cycles_bsdf):
@@ -85,9 +95,9 @@ def flags(device, profile, volume_bounces, cycles_bsdf):
             result.update(NB_RENDER_CORE="1", NB_WAVEFRONT="1")
         if cycles_bsdf:
             result["NB_CYCLES_BSDF"] = "1"
-    elif profile == "control":
+    elif profile in ("control", "control6"):
         result.update(NB_PHYSICS_UNCLAMPED="1")
-    elif profile != "product":
+    elif profile not in ("product", "product6"):
         raise ValueError(profile)
     if volume_bounces:
         if device != "metal" or volume_bounces != 1 or profile != "physics":
@@ -156,6 +166,8 @@ def run(out, binaries, *, device="metal", cycles=True, batch=None, workers=1,
     for b in binaries:
         if not b.isidentifier() or not b.isascii():
             raise ValueError(b)
+        if profile != "physics" and profile.endswith("6") != r6_probe(b):
+            raise ValueError(f"product transport mismatch: {b} cannot run {profile}")
         # Earlier probes silently ignore these switches. Never count them
         # as running the requested extension in a new campaign.
         for opt, enabled in (("VOLUME_BOUNCES",volume_bounces), ("CYCLES_BSDF",cycles_bsdf)):
@@ -295,7 +307,7 @@ def collect(out, recipes, b, *, save=True, relocated=False, profile="physics", v
         x, y = films
         if capture is not None:
             capture[name] = films
-        if profile == "product" and control is None:
+        if profile in ("product", "product6") and control is None:
             raise ValueError("product needs paired unclamped films")
         ao, bo = control[name] if control is not None else films
         # A black image lacks a denominator, including the unclamped pair.
