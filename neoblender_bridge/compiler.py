@@ -124,7 +124,7 @@ def configure_cycles_device(scene: bpy.types.Scene, prefer_gpu: bool = True) -> 
     return device_label
 
 
-def configure_render_look(scene: bpy.types.Scene) -> None:
+def configure_render_look(scene: bpy.types.Scene, cycles=None, preserve=False) -> None:
     """Pin the settings NeoBlender's path tracer mirrors (Blender 5.x defaults, set explicitly so a
     .blend renders the same regardless of the user's startup file)."""
     settings = {
@@ -142,6 +142,12 @@ def configure_render_look(scene: bpy.types.Scene) -> None:
         "pixel_filter_type": "BLACKMAN_HARRIS",
         "filter_width": 1.5,
     }
+    # Preserve evaluated RNA (including animated values) on external bases.
+    # Only an explicit property in the incoming IR overrides an authored one.
+    if preserve:
+        settings = {k: cycles[k] for k in settings if cycles and k in cycles}
+    elif cycles:
+        settings.update({k: cycles[k] for k in settings if k in cycles})
     cyc = getattr(scene, "cycles", None)
     if cyc is not None:
         for k, v in settings.items():
@@ -1957,7 +1963,7 @@ def compile_scene(
     _lap("depsgraph")
     # 11. Auto-configure Cycles GPU + OIDN denoiser, pin light paths and colour management
     configure_cycles_device(scene, prefer_gpu=True)
-    configure_render_look(scene)
+    configure_render_look(scene, scene_dict.get("cycles"), preserve=bool(external_blends))
     # The scene's pinned integrator settings (render_settings), the same values NeoBlender renders with.
     pinned = scene_dict.get("render_settings") or {}
     if getattr(scene, "cycles", None) is not None:
