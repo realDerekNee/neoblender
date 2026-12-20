@@ -71,3 +71,5 @@ wait_for_render "$PY" bench/physics/gpu_fifo.py "$PY" -u "$B/outliers.py"
 ```
 
 统计写入 `target/r9/corrected/outliers`。这一轮的替换种子与干预实验均不更新任何通过率，也不保留额外帧。
+
+`outliers.py` 会先写数据，再严格断言摘要匹配。本次 16 组中有 2 组 Metal 联合摘要未逐位复现，因而最后的断言未通过。保留原始失败并将五份测量 CSV 放入 `measurements` 后，运行 `outlier_review.py` 可独立核对亮度均值、种子、前缀和灯光辐亮度。不要以均值相近替换原始摘要结果。
