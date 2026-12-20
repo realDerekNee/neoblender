@@ -5018,6 +5018,8 @@ fn metal_nn_scaled(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Output {
     Still,
+    // Sparse temporal observations share the still colour network.
+    TemporalKey,
     Capture,
     Interactive,
     Quality,
@@ -5319,17 +5321,37 @@ fn finish_hdr(
             // OIDN on Metal saves ~50 ms per 640x480 frame, but measured on Apple M6 it also slows the next
             // GPU trace (up to 1.5x, GPU clock governor), so it only pays off for preview sample counts. A
             // fixed per-request rule (not a timing threshold, which flip-flops between devices).
-            let policy = if output != Output::Still && device == "metal" {
+            let policy = if !matches!(output, Output::Still | Output::TemporalKey) && device == "metal" {
                 OidnDevice::Edit
             } else if device == "metal" && choice == Denoiser::OidnQuality && crate::renderer_core_enabled() {
-                still_guide_policy(
-                    transmissive,
-                    spp,
-                    neoblender_ir::envvar::var("CORE_AUX").as_deref().ok(),
-                    neoblender_ir::envvar::var_os("OIDN_PREFILTER").is_some()
-                        || neoblender_ir::envvar::var_os("OIDN_DEVICE").is_some(),
-                    win.w == win.film_w && win.h == win.film_h,
-                )
+                // The temporal queue has already sampled the primary
+                // contours at high density. Only change the guide policy
+                // for that path. Explicit still/denoiser controls win.
+                if output == Output::TemporalKey
+                    && transmissive
+                    && spp >= 64
+                    && [
+                        "DENOISER",
+                        "OIDN_PREFILTER",
+                        "OIDN_QUALITY",
+                        "OIDN_DEVICE",
+                        "CORE_AUX",
+                        "DUMP_AOV",
+                    ]
+                    .iter()
+                    .all(|key| neoblender_ir::envvar::var_os(key).is_none())
+                {
+                    OidnDevice::PreferMetalBalancedGuides
+                } else {
+                    still_guide_policy(
+                        transmissive,
+                        spp,
+                        neoblender_ir::envvar::var("CORE_AUX").as_deref().ok(),
+                        neoblender_ir::envvar::var_os("OIDN_PREFILTER").is_some()
+                            || neoblender_ir::envvar::var_os("OIDN_DEVICE").is_some(),
+                        win.w == win.film_w && win.h == win.film_h,
+                    )
+                }
             } else if device != "metal" || spp <= GPU_DENOISE_MAX_SPP {
                 OidnDevice::Assist
             } else {
@@ -5623,14 +5645,19 @@ pub struct AnimRenderStats {
     pub temporal_history_pixels: usize,
     /// Minimum across reconstructed or motion-filtered frames. Excludes holds.
     pub temporal_min_history_pixels: usize,
-    /// Prefix everywhere, total at focus pixels, and the optional guide.
+    /// Primary path allocations, including all queue tiers and first-frame
+    /// initialization. The optional lower resolution guide is counted separately.
+    pub temporal_observation_paths: u64,
+    pub temporal_guide_paths: u64,
+    pub temporal_repair_paths: u64,
+    /// Normal prefix, maximum total at focus pixels, and the optional guide.
     pub temporal_base_spp: u32,
     pub temporal_detail_spp: u32,
     pub temporal_guide_spp: u32,
     pub temporal_guide_divisor: u32,
     pub temporal_interiors: usize,
     pub temporal_repaired_pixels: usize,
-    /// Actual path count per sparse pixel, zero for a normal video.
+    /// Maximum paths per sparse repair pixel, zero for a normal video.
     pub temporal_repair_spp: u32,
     /// Synchronous HDR filter wall time outside the fused GPU path.
     pub filter_host_ms: f64,

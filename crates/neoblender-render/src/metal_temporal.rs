@@ -55,10 +55,18 @@ impl GpuAnimSession {
 }
 
 pub(crate) struct Resolve {
+    pub(crate) observation_paths: u64,
+    pub(crate) guide_paths: u64,
+    pub(crate) repair_paths: u64,
     w: u32,
     h: u32,
     flags: Buffer,
     previous: Option<Buffer>,
+    previous_guide: Option<Buffer>,
+    // Only a stationary camera can reuse path/AOV sums at the same
+    // screen coordinates. Keep the sums separate from filtered output.
+    sums: Option<[Buffer; 3]>,
+    gather: Pso,
     visibility: Pso,
     reconstruct: Pso,
     classify: Pso,
@@ -96,10 +104,16 @@ impl Resolve {
                 .map_err(|e| e.localizedDescription().to_string())
         };
         Ok(Self {
+            observation_paths: 0,
+            guide_paths: 0,
+            repair_paths: 0,
             w,
             h,
             flags: buf_with(&g.dev, flags).ok_or("temporal object flags")?,
             previous: None,
+            previous_guide: None,
+            sums: None,
+            gather: pipeline("gather_radiance")?,
             visibility: pipeline("primary_depth")?,
             reconstruct: pipeline("resolve_frame")?,
             classify: pipeline("find_detail")?,
@@ -109,8 +123,8 @@ impl Resolve {
             corrected: alloc(g, n * 12)?,
             work: alloc(g, n * 16)?,
             result: alloc(g, n * 12)?,
-            count: alloc(g, 4)?,
-            indices: alloc(g, n * 4)?,
+            count: alloc(g, TIERS * 4)?,
+            indices: alloc(g, n * TIERS * 4)?,
         })
     }
 
@@ -119,6 +133,13 @@ impl Resolve {
         (live <= self.w as usize * self.h as usize)
             .then_some(live)
             .ok_or_else(|| "invalid temporal queue count".into())
+    }
+
+    fn plan(&self, prefix: u32, limits: [u32; TIERS]) -> Result<Plan, String> {
+        // The classification command has finished. The shared counters
+        // cannot be reused until the trace releases its borrow of Resolve.
+        let counts = unsafe { self.count.contents().as_ptr().cast::<[u32; TIERS]>().read() };
+        Plan::new(self.w as usize * self.h as usize, prefix, limits, counts)
     }
 
     pub(crate) fn observation(
@@ -130,6 +151,7 @@ impl Resolve {
         inverse: &[[[f32; 4]; 3]],
         budget: Budget,
         seed: u32,
+        guide_seed: u32,
         custom: bool,
     ) -> Result<(Key, usize, AnimFrameGpu), String> {
         let d = alloc(s.g, self.w as usize * self.h as usize * 16)?;
@@ -138,6 +160,7 @@ impl Resolve {
         let smooth = if budget.coarse > 0 {
             let width = (self.w / budget.divisor).max(4);
             let height = (self.h / budget.divisor).max(4);
+            self.guide_paths += u64::from(width) * u64::from(height) * u64::from(budget.coarse);
             let small = s
                 .trace_substep(
                     camera,
@@ -146,7 +169,7 @@ impl Resolve {
                     0,
                     budget.coarse,
                     budget.coarse,
-                    seed ^ 0x71fa3f24,
+                    guide_seed,
                     true,
                     false,
                     None,
@@ -167,17 +190,39 @@ impl Resolve {
         } else {
             None
         };
-        self.run(s, cam, &d, None, Some(budget.stratum), smooth.as_ref())?;
-        if matches!(budget.stratum, Stratum::Moving | Stratum::MovingAndEdges) {
-            self.previous = Some(d.clone());
-        }
-        let live = self.count()?;
+        let stationary = budget.accumulates();
+        self.run(s, cam, &d, None, Some((budget.stratum, stationary)), smooth.as_ref())?;
+        let plan = self.plan(budget.prefix, budget.limits())?;
+        self.observation_paths += plan.paths(self.w as usize * self.h as usize);
+        let live = plan.live();
         let samples = if live == 0 { budget.prefix } else { budget.detail };
+        let accumulate = stationary && live > 0 && samples > budget.prefix;
+        if accumulate && self.sums.is_none() {
+            let bytes = self.w as usize * self.h as usize * 16;
+            self.sums = Some([alloc(s.g, bytes)?, alloc(s.g, bytes)?, alloc(s.g, bytes)?]);
+        }
+        let gather = if accumulate {
+            let (guide, w, h) = smooth.as_ref().ok_or("missing temporal illumination guide")?;
+            let previous = self.previous.as_ref().zip(self.previous_guide.as_ref());
+            Some(Gather {
+                pipeline: &self.gather,
+                sums: self.sums.as_ref().unwrap(),
+                depth: &d,
+                previous: previous.map_or(&d, |x| x.0),
+                flags: &self.flags,
+                guide,
+                prior: previous.map_or(guide, |x| x.1),
+                size: [self.w, self.h, *w, *h],
+                reset: previous.is_none(),
+            })
+        } else {
+            None
+        };
         let pass = (live > 0 && samples > budget.prefix).then_some(Repair {
             indices: &self.indices,
-            live,
+            plan,
             image: None,
-            prefix: budget.prefix,
+            gather,
         });
         // With inv=0 the resident network normalises each pixel by its own
         // path count. Only explicit external denoisers read back the guides.
@@ -202,6 +247,11 @@ impl Resolve {
             .map_err(|e| e.to_string())?
             .ok_or("no temporal observation")?
             .finish()?;
+        if smooth.is_some() {
+            self.previous = Some(d.clone());
+            // Never let a skipped pass supply an older set of sums.
+            self.previous_guide = smooth.as_ref().filter(|_| accumulate).map(|v| v.0.clone());
+        }
         let key = Key {
             view: cam.into(),
             smooth,
@@ -305,7 +355,16 @@ impl Resolve {
         // Only one thread can own this pass. Both GPU commands complete
         // before CPU access; the image borrow expires before the next pass.
         self.run(session, cam, &self.work, Some(neighbors), None, None)?;
-        let live = self.count()?;
+        let plan = self.plan(
+            0,
+            if neighbors.weights[3] > 0. {
+                [samples; TIERS]
+            } else {
+                repair_limits(samples)
+            },
+        )?;
+        self.repair_paths += plan.paths(n);
+        let live = plan.live();
         let image = unsafe { std::slice::from_raw_parts_mut(self.result.contents().as_ptr().cast::<[f32; 3]>(), n) };
         if live > 0 {
             let camera = Camera {
@@ -320,9 +379,9 @@ impl Resolve {
             };
             let repair = Repair {
                 indices: &self.indices,
-                live,
+                plan,
                 image: Some(image),
-                prefix: 0,
+                gather: None,
             };
             session
                 .trace_substep(
@@ -410,11 +469,11 @@ impl Resolve {
         cam: CameraFrame,
         depth: &Buffer,
         pair: Option<Neighbors<'_>>,
-        classify: Option<Stratum>,
+        classify: Option<(Stratum, bool)>,
         guide: Option<&(Buffer, u32, u32)>,
     ) -> Result<(), String> {
         let slot = s.group_slot[0].ok_or("temporal depth requires opaque geometry")?;
-        unsafe { self.count.contents().as_ptr().cast::<u32>().write(0) };
+        unsafe { self.count.contents().as_ptr().cast::<u32>().write_bytes(0, TIERS) };
         let mut p = self.params(cam, pair);
         // Observation and reconstruction use separate passes. A guide is only
         // bound while finding high-variance pixels in the current observation.
@@ -422,7 +481,10 @@ impl Resolve {
             p.weights[0] = *w as f32;
             p.weights[1] = *h as f32;
         }
-        p.size[2] = classify.map_or(0, |b| b as u32);
+        p.size[2] = classify.map_or(0, |(b, _)| b as u32);
+        if let Some((_, stationary)) = classify {
+            p.weights[2] = u32::from(stationary) as f32;
+        }
         p.size[3] = u32::from(classify.is_some() && self.previous.is_some());
         let cb = s.g.queue.commandBuffer().ok_or("temporal command")?;
         let enc = cb.computeCommandEncoder().ok_or("temporal encoder")?;
@@ -445,6 +507,11 @@ impl Resolve {
             enc.setBuffer_offset_atIndex(Some(&s.b_tris), 0, 4);
             enc.setBuffer_offset_atIndex(Some(guide.map_or(&s.b_tris, |g| &g.0)), 0, 6);
             enc.setBuffer_offset_atIndex(Some(&self.flags), 0, 5);
+            let prior = self
+                .previous_guide
+                .as_ref()
+                .unwrap_or_else(|| guide.map_or(&s.b_tris, |g| &g.0));
+            enc.setBuffer_offset_atIndex(Some(prior), 0, 7);
         }
         enc.dispatchThreads_threadsPerThreadgroup(grid, group);
         if classify.is_some() {
@@ -489,24 +556,105 @@ impl Resolve {
     }
 }
 
-// The queue contains at most one index per output pixel. The wavefront
-// kernels already support compact launches with physical pixel coordinates.
-pub(crate) struct Repair<'a> {
-    pub(super) indices: &'a Buffer,
-    pub(super) live: usize,
+// The shader writes at most one entry per pixel. Independent ranges let
+// each group finish its Sobol suffix without launching inactive paths.
+// Use full u32 indices at every resolution, including UHD and larger.
+const TIERS: usize = 4;
+
+#[derive(Debug)]
+pub(super) struct Plan {
     pub(super) prefix: u32,
+    limits: [u32; TIERS],
+    counts: [u32; TIERS],
+}
+
+impl Plan {
+    fn new(pixels: usize, prefix: u32, limits: [u32; TIERS], counts: [u32; TIERS]) -> Result<Self, String> {
+        let plan = Self { prefix, limits, counts };
+        if plan.live() > pixels || limits.iter().any(|&n| n == 0 || n < prefix || n > limits[0]) {
+            return Err("invalid temporal queue ranges".into());
+        }
+        Ok(plan)
+    }
+
+    fn paths(&self, pixels: usize) -> u64 {
+        let suffix: u64 = self
+            .limits
+            .iter()
+            .zip(self.counts)
+            .map(|(&end, count)| u64::from(end - self.prefix) * u64::from(count))
+            .sum();
+        self.prefix as u64 * pixels as u64 + suffix
+    }
+
+    pub(super) fn live(&self) -> usize {
+        self.counts.iter().map(|&n| n as usize).sum()
+    }
+}
+
+pub(super) struct Batch {
+    pub(super) start: u32,
+    pub(super) samples: u32,
+    pub(super) live: usize,
+    pub(super) offset: usize,
+}
+
+// A normal full image has one range. A temporal observation has a
+// uniform prefix and disjoint continuations. A repair has no prefix.
+pub(super) fn batches(
+    plan: Option<&Plan>,
+    pixels: usize,
+    samples: u32,
+    batch: u32,
+    full: u32,
+    capacity: usize,
+) -> impl Iterator<Item = Batch> + '_ {
+    let (end, step) = plan.map_or((samples, batch), |p| (p.prefix, full));
+    let prefix = (0..end).step_by(step as usize).map(move |start| Batch {
+        start,
+        samples: step.min(end - start),
+        live: 0,
+        offset: 0,
+    });
+    let compact = plan.into_iter().flat_map(move |p| {
+        p.counts
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| **n > 0)
+            .flat_map(move |(slot, &count)| {
+                let live = count as usize;
+                let end = p.limits[slot];
+                let step = anim_wf_batch(live, end, 0, 0.).min((capacity / live).min(u32::MAX as usize) as u32);
+                (p.prefix..end).step_by(step as usize).map(move |start| Batch {
+                    start,
+                    samples: step.min(end - start),
+                    live,
+                    offset: slot * pixels * 4,
+                })
+            })
+    });
+    prefix.chain(compact)
+}
+
+pub(crate) struct Repair<'a> {
+    pub(super) gather: Option<Gather<'a>>,
+    pub(super) indices: &'a Buffer,
+    pub(super) plan: Plan,
     image: Option<&'a mut [[f32; 3]]>,
 }
 impl Repair<'_> {
-    pub(super) fn finish(self, acc: &Buffer, samples: u32) {
+    pub(super) fn finish(self, acc: &Buffer) {
         let image = self.image.expect("repair requires a target");
-        // The trace fence is complete; the caller still owns the pool lock.
-        let ids = unsafe { std::slice::from_raw_parts(self.indices.contents().as_ptr().cast::<u32>(), self.live) };
+        // The trace fence is complete and the caller owns the pool lock.
+        let ids = self.indices.contents().as_ptr().cast::<u32>();
         let colors = unsafe { std::slice::from_raw_parts(acc.contents().as_ptr().cast::<[f32; 4]>(), image.len()) };
-        let scale = 1. / samples as f32;
-        for &i in ids {
-            let c = colors[i as usize];
-            image[i as usize] = [c[0] * scale, c[1] * scale, c[2] * scale];
+        for (slot, &count) in self.plan.counts.iter().enumerate() {
+            let indices = unsafe { std::slice::from_raw_parts(ids.add(slot * image.len()), count as usize) };
+            let scale = 1. / self.plan.limits[slot] as f32;
+            for &i in indices {
+                let c = colors[i as usize];
+                image[i as usize] = [c[0] * scale, c[1] * scale, c[2] * scale];
+            }
         }
     }
 }
@@ -529,6 +677,31 @@ pub(crate) struct Budget {
     pub coarse: u32,
     pub divisor: u32,
 }
+
+// Fractions apply to the total paths at a physical pixel, including
+// the prefix. Fine motion guides retain their full sample floor.
+impl Budget {
+    // Only a locked-off camera supplies valid same-pixel history.
+    // Small, dense guides retain their independent per-time observations.
+    pub(crate) fn accumulates(self) -> bool {
+        self.stratum == Stratum::Moving && self.divisor > 3
+    }
+
+    fn limits(self) -> [u32; TIERS] {
+        let scale = |n: u32, base: u32| (self.detail * n).div_ceil(base).clamp(self.prefix, self.detail);
+        match self.stratum {
+            Stratum::Static => [self.detail, scale(164, 168), self.detail, self.detail],
+            Stratum::Moving if self.accumulates() => [self.detail, scale(38, 64), scale(17, 64), scale(5, 64)],
+            _ => [self.detail; TIERS],
+        }
+    }
+}
+
+fn repair_limits(samples: u32) -> [u32; TIERS] {
+    let probes = (samples * 136).div_ceil(168);
+    [samples, probes, probes, probes]
+}
+
 impl Key {
     pub(crate) fn upload(&mut self, image: &[[f32; 3]]) {
         assert_eq!(self.color.length(), std::mem::size_of_val(image));
@@ -539,5 +712,153 @@ impl Key {
     }
     pub(crate) fn image(&self) -> &[[f32; 3]] {
         unsafe { std::slice::from_raw_parts(self.color.contents().as_ptr().cast(), self.color.length() / 12) }
+    }
+}
+
+#[cfg(test)]
+mod temporal_queue_tests {
+    use super::*;
+
+    #[test]
+    fn range_checks_reject_excess_counts_and_inverted_budgets() {
+        assert!(Plan::new(20, 2, [64; TIERS], [12, 9, 0, 0]).is_err());
+        assert!(Plan::new(20, 2, [64, 12, 1, 2], [1; TIERS]).is_err());
+        assert!(Plan::new(20, 2, [64, 65, 16, 8], [1; TIERS]).is_err());
+        assert!(Plan::new(20, 0, [64, 0, 16, 8], [0; TIERS]).is_err());
+    }
+
+    #[test]
+    fn only_stationary_coarse_observations_share_radiance() {
+        let b = Budget {
+            prefix: 1,
+            detail: 64,
+            stratum: Stratum::Moving,
+            coarse: 22,
+            divisor: 6,
+        };
+        assert!(b.accumulates());
+        assert_eq!(b.limits(), [64, 38, 17, 5]);
+        let start = Budget { prefix: 8, ..b };
+        assert_eq!(start.limits(), [64, 38, 17, 8]);
+        for other in [
+            Budget { divisor: 2, ..b },
+            Budget {
+                stratum: Stratum::MovingAndEdges,
+                ..b
+            },
+        ] {
+            assert!(!other.accumulates());
+            assert_eq!(other.limits(), [64; TIERS]);
+        }
+    }
+
+    #[test]
+    fn ordered_prefix_and_disjoint_suffixes_fit_the_pool() {
+        let plan = Plan::new(50, 2, [64, 32, 16, 12], [3, 0, 19, 1]).unwrap();
+        let mut consumed = [0; TIERS];
+        let mut primary = 0;
+        for b in batches(Some(&plan), 50, 64, 3, 2, 100) {
+            assert!(b.samples > 0);
+            if b.live == 0 {
+                assert_eq!(b.start, primary);
+                primary += b.samples;
+                consumed.fill(primary);
+            } else {
+                let slot = b.offset / (4 * 50);
+                assert_eq!(b.live, plan.counts[slot] as usize);
+                assert!(b.live * b.samples as usize <= 100);
+                assert_eq!(b.start, consumed[slot]);
+                consumed[slot] += b.samples;
+            }
+        }
+        assert_eq!(consumed, [64, 2, 16, 12]);
+        assert_eq!(plan.paths(50), 2 * 50 + 3 * 62 + 19 * 14 + 10);
+    }
+
+    #[test]
+    fn probes_can_be_the_only_repair() {
+        let plan = Plan::new(10, 0, [152, 76, 76, 76], [0, 6, 0, 0]).unwrap();
+        let steps = batches(Some(&plan), 10, 152, 5, 1, 30);
+        let mut paths = 0;
+        for b in steps {
+            assert_eq!((b.start, b.live, b.offset), (paths, 6, 40));
+            paths += b.samples;
+        }
+        assert_eq!(paths, 76);
+        assert_eq!(plan.paths(10), 6 * 76);
+        assert!(Plan::new(10, 0, [64; TIERS], [4, 6, 1, 0]).is_err());
+        assert!(Plan::new(10, 5, [64, 4, 8, 8], [0, 1, 0, 0]).is_err());
+    }
+
+    #[test]
+    fn normal_wavefront_batching_is_unchanged() {
+        let rows: Vec<_> = batches(None, 10, 13, 5, 1, 50)
+            .map(|b| (b.start, b.samples, b.live))
+            .collect();
+        assert_eq!(rows, [(0, 5, 0), (5, 5, 0), (10, 3, 0)]);
+    }
+}
+
+pub(super) struct Gather<'a> {
+    pipeline: &'a Pso,
+    sums: &'a [Buffer; 3],
+    depth: &'a Buffer,
+    previous: &'a Buffer,
+    flags: &'a Buffer,
+    guide: &'a Buffer,
+    prior: &'a Buffer,
+    size: [u32; 4],
+    reset: bool,
+}
+
+impl Gather<'_> {
+    pub(super) fn encode(
+        &self,
+        g: &Gpu,
+        acc: &AccPool,
+    ) -> Result<Retained<ProtocolObject<dyn MTLCommandBuffer>>, String> {
+        let cb = g.queue.commandBuffer().ok_or("temporal sums")?;
+        let enc = cb.computeCommandEncoder().ok_or("temporal sums encoder")?;
+        enc.setComputePipelineState(self.pipeline);
+        let reset = u32::from(self.reset);
+        unsafe {
+            enc.setBytes_length_atIndex(NonNull::from(&self.size).cast(), 16, 0);
+            enc.setBytes_length_atIndex(NonNull::from(&reset).cast(), 4, 1);
+        }
+        for (i, b) in [
+            &acc.acc_c,
+            &acc.acc_a,
+            &acc.acc_n,
+            &self.sums[0],
+            &self.sums[1],
+            &self.sums[2],
+            self.depth,
+            self.previous,
+            self.flags,
+            self.guide,
+            self.prior,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            unsafe {
+                enc.setBuffer_offset_atIndex(Some(b), 0, 2 + i);
+            }
+        }
+        enc.dispatchThreads_threadsPerThreadgroup(
+            MTLSize {
+                width: self.size[0] as usize,
+                height: self.size[1] as usize,
+                depth: 1,
+            },
+            MTLSize {
+                width: 16,
+                height: 8,
+                depth: 1,
+            },
+        );
+        enc.endEncoding();
+        cb.commit();
+        Ok(cb)
     }
 }

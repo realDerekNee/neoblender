@@ -6,39 +6,50 @@ same seed and display transform as an independent image. This is the expensive
 parity control. `NB_VIDEO_DENOISE=temporal` enables an offline pass on Metal for
 at least 8 spp when both temporal processing and denoising are enabled.
 
-The offline pass never feeds reconstructed colour into later observations.
 Every observation computes unjittered primary ID, normal and depth, traces a
-small full-image Sobol prefix and continues only selected pixels in the
-wavefront queue. Normalization uses the actual path count. The observation
-uses the still filter policy for the requested quality, including explicit
-filter overrides. This is an adaptive budget, not uniform 64 spp.
+full-image Sobol prefix and continues selected pixels in up to four disjoint
+queues. Each pixel starts its own suffix exactly at the end of the prefix.
+Normalization uses the actual count. The colour network follows the still
+choice, including explicit filter overrides. Reconstructed and denoised
+colour never enters the raw path sums.
 
-* For rigid motion, cuts and a fixed camera with changing illumination, the
-  window holds two prior observations, the current time, and two later ones.
-  A primary hit is transformed to object space and then to each neighbour.
+* For rigid motion, cuts and fixed-camera relighting the window holds up to
+  two prior observations, the current time and two later observations. A
+  primary hit is transformed to object space and then to each neighbour.
   Reject a bilinear footprint on ID, visibility or depth disagreement, and
   weight accepted samples by radiance similarity. The first and last frames
-  use only available neighbours. With a stationary view, stagger extra rays
-  on static contours every third frame. Before tracing the full-resolution
-  image, sample a current-time lighting guide. Use the five-point local
-  contrast to detect steep penumbrae on otherwise continuous surfaces.
-  Moving primaries, their silhouette pixels and flagged shadow edges on
-  planes receive the requested samples (up to 2048). At 1080p and a request
-  of 64 spp the prefix is 1 and the lighting guide is 23 spp at 1/7 size.
-  Lower pixel counts can afford a higher floor. At or below 1/16 of 1080p
-  use half resolution for the guide, additional edge samples and tighter
-  history rejection. P8 uses 48/256 spp and a 30 spp guide. The additional
-  samples affect both quality and speed. They are included in all timings.
+  use only available neighbours. A lighting guide identifies steep penumbrae
+  from five-point contrast even on geometrically smooth receivers.
+* With a locked camera and coarse guide, reuse unfiltered radiance, albedo,
+  normal and count together. The 3×3 footprint must retain object IDs and
+  depth. Moving objects always start fresh. Use a shared sample sequence for
+  the guide, independent sequences at full resolution, and reduce history
+  weight as the illumination changes. For sparse, smooth receivers, bound the change in the historical RGB
+  estimate by the ratio of the two guides. At most 64 effective paths come from
+  earlier sums. Clear this state on any skipped accumulation pass.
+  At a 64 spp request and 1080p the guide gets 22 spp at 1/6 resolution.
+  Start the first frame at 8 spp and later observations at 1 spp. Trace
+  moving silhouettes, revealed contours and detected planar shadow edges to
+  64 spp, moving interiors to 38, static curved detail to 17 and changing
+  reflections to at least 5. A moving camera disables same-pixel accumulation.
+  At or below 1/16 of 1080p, keep the half-resolution guide and tight history
+  rejection. P8 uses 48/256 spp and a 30 spp guide.
 * On a static set, camera travel places observations at most
-  `NB_VIDEO_SPAN` frames apart (1–32). Intermediate frames use primary
-  visibility, reprojection, monotone cubic light interpolation, and sparse
-  tracing of occlusions and edges. For slow travel, probe reflected light on
-  a five-pixel grid and correct only within a compatible surface. Match the
-  local contour of a retraced edge to reduce path noise. For faster travel,
-  use a wider detail mask and Lanczos reconstruction on fine geometry.
-  Test occlusion at a bright receiver even if only one view is invalid.
-  Re-measure changing mirror highlights using the current time, clamping
-  them to the radiance range covered by the two bracketing observations.
+  `NB_VIDEO_SPAN` frames apart (1–32). Reproject using the true camera.
+  For slow travel, use elapsed time and normalized emitter displacement
+  for monotone cubic illumination interpolation. Use camera displacement
+  if the emitters are stationary. Check both adjacent slopes for missed
+  glints. Trace current-time radiance probes on the same surface and fit
+  the residual locally. At boundaries, match retraced edges along the
+  contour. A single occluded view can trigger more paths on a bright
+  receiver. For faster travel, use a wider mask and Lanczos reconstruction.
+  At 1080p and a request of 64 spp, start with 16 paths, extend contour
+  pixels to 168 and bright planar detail to 164. Repairs get 168 paths
+  at edges and glints, 136 at lighting probes. For this sparse-observation
+  route, at 64 spp or more and with transmission, renderer-core uses the
+  balanced albedo and normal prefilter ahead of the quality OIDN colour
+  network. Explicit filter, device and guide options retain priority.
+  Timing includes all extra paths and guide denoising.
 
 Depth of field, skeletal deformation, unsupported materials, textures and
 volumes still use the independent path. The CLI exposes `temporal_keys`
@@ -49,11 +60,15 @@ counts pixels using neighbouring views conservatively. Static sets exclude
 the entire repair queue and held frames. Moving views require an accepted
 neighbour with non-negligible weight. `temporal_focus_pixels` counts selected
 observation pixels and `temporal_repaired_pixels` counts intermediate repairs
-and illumination probes. Path counts are in `temporal_base_spp`,
-`temporal_detail_spp` (total on selected pixels), `temporal_guide_spp`
-(at dimensions divided by `temporal_guide_divisor`), and
-`temporal_repair_spp`. Check both `cpu_frames` and `single_frame_gpu_frames`
-to detect fallback.
+and illumination probes. The normal prefix and maximum total per selected
+pixel are `temporal_base_spp` and `temporal_detail_spp`. The guide uses
+`temporal_guide_spp` at dimensions divided by `temporal_guide_divisor`.
+`temporal_repair_spp` is a maximum. Use the allocated path counts
+`temporal_observation_paths`, `temporal_guide_paths` and
+`temporal_repair_paths` to recover the average primary paths per output
+pixel, including first-frame initialization. Counts exclude visibility
+queries and reused history. Check both `cpu_frames` and
+`single_frame_gpu_frames` to detect fallback.
 
 Both opt-in modes write lossless 8-bit H.264 RGB masters. Use `NB_VIDEO_RGB=0`
 for the conventional delivery codec or `NB_VIDEO_RGB=1` on the existing renderer
@@ -114,9 +129,12 @@ for s in fast detail; do
   locked env DENOISE=0 "$BIN/examples/video_frames" "$O/$s.nb" 1920 1080 512 12 12 1 587 "$D/$s-ref"
   locked blender -b "$D/$s.blend" --python-exit-code 1 -P "$B/cycles.py" -- \
     "$D/cy-$s" 12 4,16,32,64,96,r512 >"$D/cy-$s.log" 2>&1
-  if [[ "$s" == detail ]]; then
+  if [[ "$s" == fast ]]; then
     locked blender -b "$D/$s.blend" --python-exit-code 1 -P "$B/cycles.py" -- \
-      "$D/cy-$s" 12 48,52,56 >>"$D/cy-$s.log" 2>&1
+      "$D/cy-$s" 12 5,6,7,8,9,10,11,12,14 >>"$D/cy-$s.log" 2>&1
+  else
+    locked blender -b "$D/$s.blend" --python-exit-code 1 -P "$B/cycles.py" -- \
+      "$D/cy-$s" 12 48,52,56,80,84,88 >>"$D/cy-$s.log" 2>&1
   fi
   locked python3 "$B/compare.py" "$s" "$D/$s-old.mp4" "$D/$s.mp4" "$D/$s-still" "$O"
 done
@@ -240,3 +258,42 @@ when all three clips share that baseline. After scoring both runs, use
 still minus video error. The script checks frame order, still metrics and
 the number of masked pixels. Use the same source frames and references
 for both runs. The release decision stays in `verify.py`.
+
+Use `locked python3 "$B/loss_maps.py" "$PREVIOUS_ROUND" "$R" "$D"`
+for maps of the signed local MSE difference on the 512 spp phone sweep
+and selected fast frames. These diagnostics measure the same decoded RGB
+values as the per-frame comparisons. The maps use fixed colour limits
+so the two runs can be compared directly.
+
+## Physics reference control
+
+The audit port exposes `NB_PHYSICS_REFERENCE=1` as a separate transport mode.
+Use new processes, a different output directory and matched references.
+For this extra phone check, use independent stills throughout. The standard
+product run above retains its existing resident control and timing ceiling.
+To run a full check with the definitions from Reproduction:
+
+```bash
+(
+  export NB_PHYSICS_REFERENCE=1 NB_VIDEO_RGB=1
+  unset NB_PHYSICS_UNCLAMPED NB_DENOISER DENOISE RESIDENT
+  D="$D/physics"
+  R="$D/results"
+  mkdir -p "$R"
+  movie temporal "$BIN/neoblender" "$F/film.nb" phone
+  cp "$D/phone.json" "$R/"
+  for seg in 80:120 40:79 121:150 0:39 151:180; do
+    locked env NB_DENOISER=quality "$BIN/examples/video_frames" "$F/film.nb" \
+      1920 1080 64 "${seg%:*}" "${seg#*:}" 1 42 "$D/still" agx-punchy 0.6
+    locked env DENOISE=0 "$BIN/examples/video_frames" "$F/film.nb" \
+      1920 1080 256 "${seg%:*}" "${seg#*:}" 1 587 "$D/ref" agx-punchy 0.6
+  done
+  locked env DENOISE=0 "$BIN/examples/video_frames" "$F/film.nb" \
+    1920 1080 512 105 109 1 587 "$D/band" agx-punchy 0.6
+  locked python3 "$B/score_sweep.py" "$D/phone.mp4" "$D/still" "$D/band" "$R"
+  locked python3 "$B/parity.py" phone "$D/phone.mp4" "$D/still" "$D/ref" "$R"
+)
+```
+
+A negative margin still fails. The 45 audit checks and the 181-frame
+movie measure different things. Keep the reports separate.

@@ -37,8 +37,8 @@ def measure(a, ref):
 def sheet(out, shots):
     image = Image.new('RGB', (1920, 1250), BG)
     d = ImageDraw.Draw(image)
-    label(d, 34, 53, 'NEOBLENDER     /     修前、修后与同画质 Cycles 对照', 38)
-    label(d, 34, 112, '各自对高采样参考图计算全帧 PSNR。右列选分数最接近修后的实测档。图中为原尺寸像素裁切。', 24, DIM)
+    label(d, 34, 53, 'NEOBLENDER     /     成片与接近画质的 Cycles 档位对照', 38)
+    label(d, 34, 112, '各自对高采样参考图计算全帧 PSNR。右列选分数最接近中列的实测档。图中为原尺寸像素裁切。', 24, DIM)
     for row, (title, xy, pics) in enumerate(shots):
         y = 165+row*360
         label(d, 34, y, title, 23)
@@ -88,7 +88,7 @@ def main(work, film, out, review=False, previous=False):
             choices.append((f'Cycles   {n} spp',path,scores[0]))
         closest = min(choices,key=lambda p:abs(p[2]-imgs[-1][2]))
         before = '上轮成片' if previous else ('上轮时序' if phone and review else '修前')
-        shots.append((title,xy,[(before, *imgs[0][1:]),('修后', *imgs[1][1:]),closest]))
+        shots.append((title,xy,[(before, *imgs[0][1:]),('本轮成片' if previous else '修后', *imgs[1][1:]),closest]))
         print(scene, 'still', still[2], 'after',imgs[-1][2], 'closest',closest[0],closest[2])
         print('Reference to reference',measure(ref,cref))
     # Only compare.py creates the sparse movie samples. Never pick up
