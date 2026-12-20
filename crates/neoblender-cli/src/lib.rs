@@ -1213,6 +1213,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             temporal_stability: !no_temporal,
         };
         let eval_fn = |f: f64| evaluate_frame(&session.scene, f);
+        // Path-traced frames use the same view transform and exposure as a still of the scene (a shot's grade).
         let st = neoblender_render::video::render_video_mp4_with_sampling(
             &session.scene,
             frames,

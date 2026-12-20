@@ -267,6 +267,7 @@ For delivery, pass `--require-expect` to native CLI `eval` or `require_expect: t
 - Units (as Cycles): area `energy` is watts from one face, irradiance on its axis `E = P/(π d²)` while small against `d` (`irradiance=` / `key=` use the exact rectangle formula); point/spot `E = P/(4π d²)`; sun `energy` is W/m². Area lights are invisible to camera rays (seen only in reflections).
 - Ray visibility (Cycles' Object > Visibility): `ray_visibility("strip", "glossy")` = only reflections see it (a sweep line that lights nothing, casts no shadow); `ray_visibility("fill", glossy=false)` lights without a highlight; types `camera diffuse glossy transmission shadow`, objects and lights; exported to `.blend`.
 - Pin the integrator for a film: `render_settings(clamp_indirect=30, filter_glossy=1)` (NeoBlender and the `.blend` use the same values).
+- One line-up copy differs: `restyle("back__shot1", coat_roughness=0.03, color=#2a2b2e)` (any `material()` keyword; applied after the shot makes its copies `part__shotN`).
 - Lens and film look on path-traced stills and MP4: `look()` (restrained) or `look("cinema", vignette=0.35, chromatic=0.3, halation=0.5, grain=0.3)` (each 0..1; `look("none")` off); applied to the finished picture; not in studio previews, `--cycles` or `.blend`.
 - `cam("hero", frame="all", angle=(38, 25), fill=0.72, lens=50, dof_fstop=2.8)` · exact placement: `cam("hero", pos=(4,-4,2), target=(0,0,0.5), lens=35)` (`target=` also takes an object: its box center); with no `cam(...)` at all the scene is shot as `cam("main", frame="all")`
 

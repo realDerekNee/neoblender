@@ -315,6 +315,8 @@ pub struct SceneSession {
     /// are in `scene.lights` from the call on and get their pose and power at the end of every `eval_script`, from
     /// the finished scene (so later objects, cameras and auto-framing count, and later turns move them along).
     managed_lights: Vec<ManagedLight>,
+    /// restyle(id, ...) calls, applied after the shots (their copies exist only then): (id, material keywords).
+    restyles: Vec<(String, HashMap<String, Value>)>,
     /// Line of the statement being evaluated, for errors raised when managed lights resolve after the script.
     line: usize,
     /// Sun lights placed by place and time (`light_sun(lat=, lon=, date=, time=)`), by id: their colour and energy
@@ -410,6 +412,7 @@ impl SceneSession {
             expectations: Vec::new(),
             warnings: Vec::new(),
             managed_lights: Vec::new(),
+            restyles: Vec::new(),
             line: 0,
             geo_suns: BTreeMap::new(),
             sky_sun: None,
@@ -555,6 +558,7 @@ impl SceneSession {
         self.expectations.clear();
         self.warnings.clear();
         self.managed_lights.clear();
+        self.restyles.clear();
         self.geo_suns.clear();
         self.sky_sun = None;
         self.sky_line = 0;
@@ -699,6 +703,7 @@ impl SceneSession {
         // Lights placed by role / effect first, so expectations see (and are verified on) the finished scene.
         if let Err(e) = self
             .resolve_managed_lights()
+            .and_then(|()| self.apply_restyles())
             .and_then(|()| self.settle_sun_and_sky())
             .and_then(|()| self.settle_expectations(declared_before))
             .and_then(|()| check(self))
@@ -783,6 +788,23 @@ impl SceneSession {
     /// Poses (and with `irradiance=` / `key=`, powers) every managed light from the finished scene: subject boxes and
     /// the camera at the timeline's start frame. Their lights already sit in `scene.lights` (placeholders from the
     /// call); each is the last light with its id.
+    /// Applies the script's restyle(id, ...) calls on the finished scene (after the shots made their copies).
+    fn apply_restyles(&mut self) -> Result<(), String> {
+        for (id, kw) in self.restyles.clone() {
+            let Some(mat) = self.scene.objects.get(&id).map(|o| o.material_id.clone()) else {
+                return Err(format!(
+                    "restyle(\"{id}\"): no object with that id (a shot's copies are named part__shot1, part__shot2, ...)"
+                ));
+            };
+            let args = EvalArgs { pos: vec![Value::String(mat)], kw };
+            let new_mat = self.material_binding(&args, false)?;
+            if let Some(o) = self.scene.objects.get_mut(&id) {
+                o.material_id = new_mat;
+            }
+        }
+        Ok(())
+    }
+
     fn resolve_managed_lights(&mut self) -> Result<(), String> {
         if self.managed_lights.is_empty() {
             return Ok(());
@@ -3436,6 +3458,16 @@ impl SceneSession {
                 }
                 Ok(Value::Unit)
             }
+            "restyle" => {
+                // restyle("back__shot1", coat_roughness=0.035): this object only gets a copy of its material with these
+                // material() keywords, applied after the shots, so a line-up copy can differ from the others.
+                let id = a.str_or(0, "id", "")?;
+                if a.kw.is_empty() {
+                    return Err(format!("restyle(\"{id}\"): give material keywords, e.g. coat_roughness=0.03"));
+                }
+                self.restyles.push((id, a.kw.clone()));
+                Ok(Value::Unit)
+            }
             "render_settings" => {
                 // render_settings(clamp_indirect=30, filter_glossy=1): pin the integrator for this scene (and its .blend).
                 for (k, v) in &a.kw {
@@ -3516,6 +3548,7 @@ impl SceneSession {
                     "hide",
                     "ray_visibility",
                     "render_settings",
+                    "restyle",
                     "delete",
                     "expect",
                 ];
