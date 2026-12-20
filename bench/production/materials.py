@@ -692,7 +692,7 @@ class Materials:
                 if "specular_tile" in self.table[parent]:
                     rec["specular_tile"] = self.table[parent]["specular_tile"]
 
-    def bake(self, source_scene, size=384, *, threads=3, first_page=0, prefix="tiles", crop=None):
+    def bake(self, source_scene, size=384, *, threads=3, first_page=0, prefix="tiles", crop=None, retain=None):
         self.render_ms = 0.
         self.append_specular()
         # Small batches limit texture residency even for 4K libraries.
@@ -709,6 +709,8 @@ class Materials:
             use_metal = any(d.use for d in prefs.devices)
         # Bound residency to 36 unlit inputs per dispatch. Keep small CPU-only
         # captures at the original layout.
+        if retain is not None and (integrate or crop is not None or not 1 <= len(self.tiles) <= 16):
+            raise ValueError("only complete CPU pages may survive to refinement")
         side = 6 if integrate and use_metal else 4
         batch_size = side * side
         for start in range(0, len(self.tiles), batch_size):
@@ -827,6 +829,10 @@ class Materials:
                 sc.render.use_border = sc.render.use_crop_to_border = True
                 sc.render.border_min_x, sc.render.border_max_x = x / side, (x + 1) / side
                 sc.render.border_min_y, sc.render.border_max_y = y / side, (y + 1) / side
+            if retain is not None:
+                # A subsequent upgrade may change the film size, never the
+                # atlas order or shader inputs. No rendered pixels are reused.
+                sc.render.use_persistent_data = True
             sc.render.filepath = str(out / f"{prefix}{first_page + start // batch_size}.tga")
             before = time.perf_counter()
             bpy.ops.render.render(scene=sc.name, write_still=True)
@@ -835,10 +841,26 @@ class Materials:
             if sc.cycles.device == "GPU":
                 # Limit sustained occupancy on the shared display.
                 time.sleep(min(elapsed, 0.25))
-            destroy(sc)
-            for m in mats:
-                bpy.data.materials.remove(m)
+            if retain is None:
+                release_chart(sc, mats)
+            else:
+                retain.append((sc, mats))
         return side
+
+
+def release_chart(sc, mats):
+    destroy(sc)
+    for m in mats:
+        bpy.data.materials.remove(m)
+
+
+def upgrade_chart(sc, path, size=384):
+    if sc.cycles.device != "CPU" or not sc.render.use_persistent_data:
+        raise ValueError("only the original CPU chart can be upgraded")
+    sc.render.resolution_x = sc.render.resolution_y = size * 4
+    sc.render.filepath = str(path)
+    if bpy.ops.render.render(scene=sc.name, write_still=True) != {"FINISHED"}:
+        raise RuntimeError("chart upgrade failed")
 
 
 def blank(name):

@@ -370,6 +370,7 @@ def shader_options(parser):
     parser.add_argument("--shared-upload", action="store_true", help="pack directly into new shared Metal buffers")
     parser.add_argument("--early-bvh", action="store_true", help="overlap the first opaque AS with shading setup")
     parser.add_argument("--residual", action="store_true", help="edge-aware residual filter after the Metal UNet")
+    parser.add_argument("--keep-charts", action="store_true", help="reuse scratch shader scenes for full charts")
     parser.add_argument("--defer-full", action="store_true", help="start full charts after the first PNG")
     parser.add_argument("--preview-pages", type=preview_pages, help="comma-separated tile widths by page, overrides the preview mip")
     parser.add_argument("--native-stream", action="store_true", help="run both mesh planes on four native queues")
@@ -501,6 +502,8 @@ def main():
                still_only=a.still_only, archive=bool(a.shader_cache), pipeline_pack=bool(a.pipeline_pack),
                short_pacing=a.short_pacing, shared_upload=a.shared_upload, early_bvh=a.early_bvh,
                group_bands=a.group_bands, fine_bands=a.fine_bands, bounded_bands=a.bounded_bands)
+    if a.keep_charts and not a.stream_mesh:
+        p.error("retaining CPU chart scenes requires a streamed preview")
     if a.preview_pages:
         if not a.stream_mesh:
             p.error("preview pages require a streamed render")
@@ -510,6 +513,7 @@ def main():
     if (a.residual or a.defer_full) and not a.stream_mesh:
         p.error("residual and deferred full charts require streamed geometry")
     if a.stream_mesh:
+        job["keep_charts"] = a.keep_charts
         if not (a.mode == "fast" and a.bulk_mesh and a.early_bvh and a.stream_charts and a.mip_size):
             p.error("streamed meshes require fresh bulk geometry, early BVH and progressive charts")
         job.update(stream_mesh=True, native_stream=a.native_stream, overlap_geometry=True, residual=a.residual, defer_full=a.defer_full)

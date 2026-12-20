@@ -45,3 +45,32 @@ class TestPrediction(unittest.TestCase):
             src.write_bytes(b"new")
             self.assertTrue(publish_prediction(p, item, guess))
             self.assertEqual((p/"mip0.tga").read_bytes(), b"new")
+
+
+class RetainedCharts(unittest.TestCase):
+    def test_keep_is_per_page_exact_and_single_use(self):
+        from chart_stream import ChartCache
+        freed = []
+        cache = ChartCache(lambda *args: freed.append(args))
+        data = dict(page=2, rows=[["oak", "node", 0, "Color"]], bump=[])
+        cache.put(data, ("first", 1))
+        self.assertIsNone(cache.take(dict(data, page=0)))
+        self.assertIsNone(cache.take(dict(data, bump=["oak"])))
+        self.assertEqual(freed, [("first", 1)])
+        cache.put(data, ("second", 2))
+        self.assertEqual(cache.take(dict(data)), ("second", 2))
+        self.assertIsNone(cache.take(data))
+        cache.clear()
+        self.assertEqual(len(freed), 1)
+
+    def test_replaced_predictions_and_bounded_residency(self):
+        from chart_stream import ChartCache
+        freed = []
+        cache = ChartCache(lambda *args: freed.append(args))
+        cache.put(dict(page=0), ("predicted", 0))
+        for page in range(6):
+            cache.put(dict(page=page), ("confirmed", page))
+        self.assertEqual(len(cache.held), 4)
+        self.assertIn(("predicted", 0), freed)
+        cache.clear()
+        self.assertEqual(set(freed), {("predicted", 0)} | {("confirmed", p) for p in range(6)})

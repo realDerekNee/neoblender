@@ -123,11 +123,11 @@ def measure(args):
     if not cycles and (not args.still_only or not args.pipeline_pack or args.shader_cache):
         raise ValueError("supply a read-only pipeline pack and --still-only")
     if cycles and (args.shader_cache or args.pipeline_pack or args.still_only or args.world_worker
-                   or args.material_workers or args.camera_only_bakes or args.overlap_geometry or args.share_source or args.parallel_open or args.scene_only or args.subdivision_host or args.worker_plan or args.page_route is not None
+                   or args.material_workers or args.camera_only_bakes or args.overlap_geometry or args.share_source or args.parallel_open or args.scene_only or args.subdivision_host or args.isolate_subdivision or args.worker_plan or args.page_route is not None
                    or args.split_collection
                    or args.early_bvh or args.bulk_mesh or args.shared_upload or args.short_pacing
                    or args.render_graph_only or args.group_bands or args.fine_bands or args.bounded_bands or args.static_mesh or args.stream_mesh
-                   or args.residual or args.preview_pages or args.native_stream or args.defer_full):
+                   or args.residual or args.preview_pages or args.native_stream or args.defer_full or args.keep_charts):
         raise ValueError("Cycles uses its own renderer")
     driver.setup(args)
     dest = args.dest.resolve()
@@ -163,7 +163,7 @@ def measure(args):
             job["camera_only_bakes"] = args.camera_only_bakes
             if args.stream_mesh and not args.overlap_geometry:
                 raise ValueError("streaming requires --overlap-geometry")
-            if (args.residual or args.defer_full) and not args.stream_mesh:
+            if (args.residual or args.defer_full or args.keep_charts) and not args.stream_mesh:
                 raise ValueError("residual and deferred full charts require streamed geometry")
             if args.preview_pages:
                 if not args.stream_mesh:
@@ -171,7 +171,7 @@ def measure(args):
                 job["preview_pages"] = args.preview_pages
             if args.native_stream and (not args.stream_mesh or args.split_collection):
                 raise ValueError("native streaming requires a single unsplit stream")
-            job.update(stream_mesh=args.stream_mesh, native_stream=args.native_stream, residual=args.residual, defer_full=args.defer_full)
+            job.update(stream_mesh=args.stream_mesh, keep_charts=args.keep_charts, native_stream=args.native_stream, residual=args.residual, defer_full=args.defer_full)
             job["overlap_geometry"] = args.overlap_geometry
             if args.static_mesh:
                 if not args.split_collection:
@@ -185,6 +185,10 @@ def measure(args):
                 if args.scene != "classroom" or not args.native_stream or not args.render_graph_only:
                     raise ValueError("worker planning requires full classroom readers")
                 job["worker_plan"] = True
+            if args.isolate_subdivision:
+                if not args.subdivision_host:
+                    raise ValueError("isolated subdivision needs serial mesh workers")
+                job["isolate_subdivision"] = True
             if args.subdivision_host:
                 if args.scene != "classroom" or not args.native_stream or not args.render_graph_only:
                     raise ValueError("parallel subdivision requires the unsplit native classroom stream")
@@ -281,6 +285,7 @@ def main():
     p.add_argument("--material-workers", action="store_true", help="UV workers read local materials only")
     p.add_argument("--worker-plan", action="store_true", help="predict UV pages on the first chart host")
     p.add_argument("--subdivision-host", type=int, nargs="?", choices=[1, 2], default=0, const=1, help="isolate render subdivision on a serial graph")
+    p.add_argument("--isolate-subdivision", action="store_true", help="only evaluate the assigned meshes on each auxiliary graph")
     p.add_argument("--scene-only", action="store_true", help="read one local scene on the empty main host")
     p.add_argument("--parallel-open", action="store_true", help="open the original on the main host during auxiliary expansion")
     p.add_argument("--share-source", action="store_true", help="expand a self-contained gzip .blend once per request")

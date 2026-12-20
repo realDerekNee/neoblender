@@ -225,11 +225,42 @@ def read_plan(out, started):
     return plan
 
 
+class ChartCache:
+    """Per-request, per-worker. Never share materials across inputs or jobs."""
+
+    def __init__(self, release):
+        self.held = {}
+        self.release = release
+
+    def take(self, data):
+        item = self.held.pop(data["page"], None)
+        if item:
+            actual, scene = item
+            if actual == data:
+                return scene
+            self.release(*scene)
+        return None
+
+    def put(self, data, scene):
+        previous = self.take(data)
+        if previous:
+            self.release(*previous)
+        if len(self.held) >= 4:
+            self.release(*scene)
+        else:
+            self.held[data["page"]] = data, scene
+
+    def clear(self):
+        while self.held:
+            _, scene = self.held.popitem()[1]
+            self.release(*scene)
+
+
 def worker():
     import bpy
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "production"))
     from config import job, sc, out
-    from materials import Materials, world
+    from materials import Materials, release_chart, upgrade_chart, world
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "interop/web"))
     import portal
 
@@ -279,6 +310,8 @@ def worker():
     low = job.get("mip_size", 0)
     timings = []
     predicted = {}
+    cache = ChartCache(release_chart)
+    retired = []
     attempted = reused = 0
     plan_ms = 0.
 
@@ -304,13 +337,27 @@ def worker():
         widths = job.get("preview_pages", [])
         # Speculation can predict more pages than the graph finally emits.
         size = widths[data["page"]] if low and data["page"] < len(widths) else low or 384
-        if mats.bake(sc, size=size, threads=job["bake_threads"], first_page=data["page"],
-                     prefix=prefix) != 4:
-            raise ValueError("incompatible chart layout")
-        render_ms += mats.render_ms
+        previous = cache.take(data) if not low else None
+        if previous:
+            t = time.perf_counter()
+            try:
+                upgrade_chart(previous[0], out / f"tiles{data['page']}.tga")
+                render_ms += 1000 * (time.perf_counter()-t)
+            finally:
+                # Release after publishing the complete file below.
+                retired.append(previous)
+        else:
+            keep = [] if low and job.get("keep_charts") else None
+            if mats.bake(sc, size=size, threads=job["bake_threads"], first_page=data["page"],
+                         prefix=prefix, retain=keep) != 4:
+                raise ValueError("incompatible chart layout")
+            if keep:
+                cache.put(data, keep[0])
+            render_ms += mats.render_ms
         duration = (time.perf_counter() - before) * 1000
         bake_ms += duration
-        timings.append(dict(page=data["page"], size=size, prefix=prefix, worker=slot, duration_ms=duration,
+        timings.append(dict(page=data["page"], size=size, retained=bool(previous),
+                            prefix=prefix, worker=slot, duration_ms=duration,
                             finished_ms=(time.time_ns()-start)/1e6))
 
     i = 0
@@ -377,6 +424,9 @@ def worker():
         i += 1
         if job.get("mip_size") and not low:
             print("PAGE " + str(page), flush=True)
+    cache.clear()
+    for scratch in retired:
+        release_chart(*scratch)
     print("RESULT " + json.dumps(stats()), flush=True)
 
 

@@ -29,7 +29,57 @@ def lane_for(index, count):
     return ((index - 1) // 2) % count
 
 
-def export(dg, out, started, profile, lane, count):
+def isolated_scene(scene, lane, count):
+    """A serial auxiliary graph containing only ordinary local modifiers.
+
+    It never produces transforms or instances. Draws, object matrices and
+    slot bindings still originate in the fully evaluated main graph.
+    """
+    import bpy
+    from chart_stream import source_objects
+    if scene.render.use_simplify or scene.render.use_motion_blur:
+        raise ValueError("subdivision needs the original render graph")
+    objects = {}
+    for obj, _ in source_objects(scene):
+        if obj.type != "MESH" or not any(m.type == "SUBSURF" for m in obj.modifiers):
+            continue
+        if (obj.is_instancer or obj.data.shape_keys or obj.data.animation_data
+                or any(m.type not in {"SUBSURF", "SOLIDIFY"} for m in obj.modifiers)
+                or obj.animation_data and (obj.animation_data.drivers or obj.animation_data.nla_tracks)):
+            raise ValueError("subdivision depends on other scene state")
+        if objects.setdefault(obj.name_full, obj) != obj:
+            raise ValueError("ambiguous subdivision object")
+    if not 1 <= len(objects) <= 4096:
+        raise ValueError("unsupported subdivision count")
+    aux = bpy.data.scenes.new("NB subdivision")
+    aux.frame_current = scene.frame_current
+    aux.frame_subframe = scene.frame_subframe
+    camera = bpy.data.objects.new("NB view", bpy.data.cameras.new("NB view"))
+    aux.collection.objects.link(camera)
+    aux.camera = camera
+    for index, obj in enumerate(objects.values(), 1):
+        if lane_for(index, count) == lane:
+            aux.collection.objects.link(obj)
+    return aux, list(objects.values())
+
+
+def _draws(dg, ordered, lane, count):
+    if ordered is None:
+        for inst in dg.object_instances:
+            if inst.show_self and selected(inst, inst.object):
+                yield inst.object
+    else:
+        for index, original in enumerate(ordered, 1):
+            if lane_for(index, count) == lane:
+                obj = original.evaluated_get(dg)
+                if not obj.is_evaluated or obj.original != original:
+                    raise ValueError("subdivision object missing from auxiliary graph")
+                yield obj
+            else:
+                yield original
+
+
+def export(dg, out, started, profile, lane, count, ordered=None):
     import bpy
     from bulk_mesh import Batch
     seen = {}
@@ -44,12 +94,7 @@ def export(dg, out, started, profile, lane, count):
                 raise OSError("incomplete subdivision record")
             return a.shape[0]
 
-        for inst in dg.object_instances:
-            if not inst.show_self:
-                continue
-            obj = inst.object
-            if not selected(inst, obj):
-                continue
+        for obj in _draws(dg, ordered, lane, count):
             name = obj.name_full
             if name in seen:
                 if seen[name] is not None and seen[name] != obj.data.as_pointer():

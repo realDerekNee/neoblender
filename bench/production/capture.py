@@ -551,7 +551,7 @@ class Capture(bpy.types.RenderEngine):
             assert dg.mode == "RENDER"
             if job.get("subdivision_worker"):
                 from subdivision import export
-                export(dg, out, int(os.environ["NB_BENCH_LAUNCH_NS"]), profile, job["lane"], job["subdivision_host"])
+                export(dg, out, int(os.environ["NB_BENCH_LAUNCH_NS"]), profile, job["lane"], job["subdivision_host"], aux_order)
                 self.end_result(self.begin_result(0, 0, 1, 1))
                 return
             camera(dg.scene_eval.camera)
@@ -850,6 +850,14 @@ if not job.get("live"):
         if job.get("static_mesh"):
             import static_mesh
             static_objects = static_mesh.detach(sc, split_plan[0])
+    aux_order = None
+    if job.get("subdivision_worker") and job.get("isolate_subdivision"):
+        from subdivision import isolated_scene
+        sc, aux_order = isolated_scene(sc, job["lane"], job["subdivision_host"])
+        r = sc.render
+        r.threads_mode = "FIXED"
+        r.threads = 1
+        r.resolution_x = r.resolution_y = 16
     bpy.utils.register_class(Capture)
     r.engine = Capture.bl_idname
     before_geometry = time.perf_counter()
