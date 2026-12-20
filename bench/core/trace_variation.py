@@ -79,7 +79,12 @@ def diagnostic(root, n):
                 err = x[i] - ref
                 file = f"phone_dark_{r['spp']}spp.png"
                 png = d / "phone_dark" / f"{mode}_{s}" / file
-                baseline = d / "phone_dark" / f"refSplit_{s}" / file
+                baseline = (
+                    d
+                    / "phone_dark"
+                    / f"refSplit_{s}"
+                    / f"phone_dark_{base['spp']}spp.png"
+                )
                 differences = np.count_nonzero(
                     np.asarray(Image.open(png)) != np.asarray(Image.open(baseline))
                 )

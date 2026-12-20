@@ -14,17 +14,22 @@ from product_linear import load
 from trace_breakdown import dump, execute
 
 SEEDS = (7127, 11939, 29017)
+TRIM = (3041, 18427, 44119)
 
 
-def reference(root):
+def reference(root, n=104):
+    seeds = TRIM if n == 105 else SEEDS
     sc = previous.SC
     spec = ta.config(root)
     case = spec["cases"][f"{sc}_{pm.seeds[0]}"]
-    spec["cases"] = {f"{sc}_{s}": {**case, "seed": s} for s in SEEDS}
+    spec["cases"] = {f"{sc}_{s}": {**case, "seed": s} for s in seeds}
     return spec
 
 
-def plan(root):
+def plan(root, n=104):
+    if n == 105:
+        return trim_plan(root)
+    assert n == 104
     d = root / "round103"
     assert 0 < load(d / "lease.json")["seconds"] < 270
     training = load(d / "batch.json")
@@ -77,14 +82,45 @@ def plan(root):
     }
 
 
+def trim_plan(root):
+    """A single threshold picked from the earlier CPU experiment, never tune on new seeds."""
+    source = root / "round104"
+    assert 0 < load(source / "lease.json")["seconds"] < 225
+    prior = load(source / "batch.json")
+    assert prior == plan(root, 104) and prior["primary"] == "refView"
+    assert not set(TRIM).intersection(
+        (*SEEDS, *previous.SEEDS, *pm.seeds, *previous.FRESH, *previous.PERFUME)
+    )
+    (current,) = [x for x in read(source / "speed.csv") if x["mode"] == "refView"]
+    assert current["qualified"] == "True" and float(current["worst_pct"]) <= 5.6
+    assert float(current["ms"]) > 115 or float(current["speed"]) < 10
+    opt, base = [
+        next(j for j in prior["jobs"] if j["mode"].startswith(tag + "_"))
+        for tag in ("refView", "refBase96")
+    ]
+    assert opt["spp"] == 128 and opt["settings"]["NB_ADAPTIVE"] == "0.08"
+    primary = {**opt, "settings": {**opt["settings"], "NB_ADAPTIVE": "0.09"}}
+    arms = [("refTrim", primary), ("refView", opt), ("refBase96", base)]
+    jobs = []
+    for i, s in enumerate(TRIM):
+        for mode, job in arms[i:] + arms[:i]:
+            jobs.append({**job, "seed": s, "mode": f"{mode}_{s}"})
+    return {
+        **prior,
+        "jobs": jobs,
+        "primary": "refTrim",
+        "source": pm.digest(source / "speed.csv"),
+    }
+
+
 def main(root, op, n):
-    assert n == 104
-    d = root / "round104"
+    assert n in (104, 105)
+    d = root / f"round{n}"
     c = d / "cycles"
-    spec = reference(root)
+    spec = reference(root, n)
     if op == "run":
         assert not (d / "batch.json").exists() and not (d / "lease.json").exists()
-        batch = plan(root)
+        batch = plan(root, n)
         c.mkdir(parents=True)
         dump(c / "plan.json", spec)
         (c / "cycles128.py").write_text(pm.blender_script())
@@ -94,7 +130,7 @@ def main(root, op, n):
     elif op == "worker":
         mb.locked()
         batch = load(d / "batch.json")
-        assert batch == plan(root)
+        assert batch == plan(root, n)
         assert (
             load(c / "plan.json") == spec
             and (c / "cycles128.py").read_text() == pm.blender_script()

@@ -73,6 +73,7 @@ def qualify(a, spec, sc, left, right, stats, profile="physics"):
         (1877, 7937, 16381),
         (1571, 5657, 13859),
         (7127, 11939, 29017),
+        (3041, 18427, 44119),
     )
     third = stats[-1]
     if ids == pm.seeds:
