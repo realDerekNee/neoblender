@@ -4,7 +4,7 @@ from collections import Counter
 from pathlib import Path
 
 from cohort import group
-from resample import retry
+from paired import collect, render_batch, run, prepare
 from repeat import read
 from scenes import volume_case
 
@@ -29,14 +29,27 @@ def panels(root):
 
 def test(root, out, probe, check=False):
     groups = panels(root)
-    for label,cases in groups.items():
-        print(label, Counter(k.split("_")[0] for k in cases), flush=True)
-        retry(out/label, cases, probe, 300, check=check, volume_bounces=1)
     # Matched light-on, no-bounce control verifies nonzero continuation
     # independently of the amount of illumination supplied by the area light.
     keys = list(groups["local"])[::13]
     controls = {k:dict(groups["local"][k],volume_bounces=0) for k in keys}
-    retry(out/"zero",controls,probe,300,check=check)
+    groups["zero"] = controls
+    with render_batch() as jobs:
+        for label,cases in groups.items():
+            print(label, Counter(k.split("_")[0] for k in cases), flush=True)
+            dest = out/label/"shard-000000"
+            bounces = int(label != "zero")
+            if not check and not dest.exists():
+                prepare(dest, cases, volume_bounces=bounces)
+                run(dest, [probe], volume_bounces=bounces, batch=jobs, workers=3)
+            if read(dest/"recipes.json") != cases:
+                raise ValueError("volume inputs changed")
+    for label,cases in groups.items():
+        dest = out/label/"shard-000000"
+        scores = collect(dest,cases,probe,volume_bounces=int(label!="zero"),save=not check,relocated=check)
+        if check and read(dest/probe/"scores.json") != scores:
+            raise ValueError(f"score drift {label}")
+        print(label,Counter(map(group,scores.values())))
 
 
 if __name__ == "__main__":

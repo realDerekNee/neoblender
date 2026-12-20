@@ -19,7 +19,7 @@ def job(spp=16384):
     return p
 
 
-def render(dest, probes):
+def render(dest, probes, *, companion=None):
     dest = dest.resolve()
     dest.mkdir(parents=True)
     inputs = dest/"plan.json"
@@ -37,6 +37,8 @@ def render(dest, probes):
         with lease():
             ref = sp.Popen(cmd, stdout=stream(dest/"cycles.log"),stderr=sp.STDOUT,env=env)
             try:
+                if companion is not None:
+                    companion()
                 for b in probes:
                     out = dest/b
                     meta = read(out/"source.json")

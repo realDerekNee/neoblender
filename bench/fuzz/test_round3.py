@@ -6,7 +6,7 @@ import unittest
 
 from paired import flags, partitions, prepare, settings, SEEDS
 from product import selection
-from resample import high_cases
+from resample import high_cases, split_cases
 from review3 import decisions
 from scenes import generate, volume_case
 
@@ -24,6 +24,13 @@ class RoundThree(unittest.TestCase):
         rows = {i: (dict(index=i, spp=64), row) for i,row in enumerate(cases)}
         self.assertEqual(high_cases(rows), {i:dict(index=i,spp=1024) for i in (2,3,4)})
         self.assertTrue(all(v["spp"]==64 for v,_ in rows.values()))
+
+    def test_dark_retry(self):
+        a = generate(0,20261220,"studio")
+        dark = dict(passed=False, spatial_passed=False, invalid="black", neo=0., cycles=0.)
+        hi, fog = split_cases({"r0": (a, dark), "r1": (dict(a,world={}),dark)})
+        self.assertEqual(fog["r0"],dict(a,spp=1024,volume_bounces=1))
+        self.assertEqual(hi,{"r1":dict(a,spp=1024,world={})})
 
     def test_no_cherry_picking(self):
         r = dict(passed=True, spatial_passed=True)

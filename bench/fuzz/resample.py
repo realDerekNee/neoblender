@@ -32,6 +32,19 @@ def high_cases(rows):
     return {k: dict(v, spp=1024) for k,(v,r) in rows.items() if group(r) not in ("pass", "black-both")}
 
 
+def split_cases(rows):
+    """Replay even unclassifiable dark pairs, changing depth only on sun-only fog."""
+    from scenes import volume_case
+    high, dark = high_cases(rows), {}
+    for k, (v, r) in rows.items():
+        if group(r) == "black-both":
+            if v["world"].get("fog_density", 0) and all(l["kind"]["type"] == "sun" for l in v["lights"]):
+                dark[k] = dict(volume_case(v), spp=1024)
+            else:
+                high[k] = dict(v, spp=1024)
+    return high, dark
+
+
 def retry(out, cases, probe, batch, *, check=False, workers=3, **kwargs):
     results = {}
     names = list(cases)
@@ -55,6 +68,18 @@ def retry(out, cases, probe, batch, *, check=False, workers=3, **kwargs):
     return results
 
 
+def follow_up(src, out, probe, batch, check=False, workers=3):
+    """Only the original failures get a second opportunity, at exactly 1024 spp."""
+    from review3 import export
+    rows = screen(src, probe)
+    results = []
+    for label, recipes, bounces in zip(("retry", "fog/sun"), split_cases(rows), (0, 1), strict=True):
+        final = retry(out/label, recipes, probe, batch, check=check, workers=workers, volume_bounces=bounces)
+        results.append({k:(v, final[k]) for k,v in recipes.items()})
+    if not check:
+        export(out, "physics", rows, *results)
+
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("src", type=Path)
@@ -63,6 +88,4 @@ if __name__ == "__main__":
     p.add_argument("--batch", type=int, default=520)
     p.add_argument("--check", action="store_true")
     a = p.parse_args()
-    rows = screen(a.src, a.probe)
-    print("screen", Counter(group(r) for v,r in rows.values()), flush=True)
-    retry(a.out, high_cases(rows), a.probe, a.batch, check=a.check)
+    follow_up(a.src, a.out, a.probe, a.batch, check=a.check)

@@ -336,6 +336,10 @@ def campaign(args):
             print(out, b, len(scores), "energy", sum(r["passed"] for r in scores.values()),
                   "spatial", sum(r["spatial_passed"] for r in scores.values()), flush=True)
         (out/"done").write_text(json.dumps(vars_for_replay(args)))
+    if not args.screen_only and (args.width, args.spp) == (16, 64):
+        from resample import follow_up
+        for b in args.probes:
+            follow_up(args.out, args.out/"adjudicated"/b, b, args.batch)
 
 
 def vars_for_replay(args):
@@ -357,5 +361,7 @@ if __name__ == "__main__":
     draw.add_argument("--studio", action="store_true", help="Only unconstrained material / light combinations")
     parser.add_argument("--minimal", action="store_true")
     parser.add_argument("--sss", action="store_true")
+    parser.add_argument("--screen-only", action="store_true",
+                        help="Skip automatic 1024-spp follow-up of failed 16x16, 64-spp screens")
     parser.add_argument("--probes", nargs="+", default=["before"])
     campaign(parser.parse_args())
