@@ -9,7 +9,7 @@ import sys
 from paired import AUDIT, HERE, lease, accept
 
 
-def check(out, cycles_from, binary):
+def stage(out, cycles_from, binary, batch):
     rec = dict(binary=binary, revision=(AUDIT/(binary+".sha")).read_text().strip(),
                profiles=["physics"], dark=False, mirror=False)
     out.mkdir(parents=True)
@@ -18,9 +18,19 @@ def check(out, cycles_from, binary):
         raise ValueError("Cycles plan differs")
     shutil.copytree(reference, out/"cycles/physics")
     (out/"manifest.json").write_text(json.dumps([rec]))
-    with lease():
+    def execute():
         subprocess.run([sys.executable, str(HERE/"common.py"), str(out), str(cycles_from),
                         binary, "--child"], check=True)
+    batch.append(execute)
+    return rec
+
+
+def check(out, cycles_from, binary):
+    jobs = []
+    rec = stage(out, cycles_from, binary, jobs)
+    with lease():
+        for job in jobs:
+            job()
     return accept.report(out, rec)
 
 

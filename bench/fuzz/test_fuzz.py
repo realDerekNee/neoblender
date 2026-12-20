@@ -61,6 +61,34 @@ class GeneratorTests(unittest.TestCase):
         for key in ("position", "target"):
             np.testing.assert_allclose(np.mean([x["camera"][key] for x in taps],axis=0),v["camera"][key])
 
+    def test_motion_reduction_and_immutable_lens(self):
+        v = dict(generate(1), travel=.3, spp=64)
+        v["camera"].update(dof_fstop=1.4, dof_focus_dist=1.)
+        off = simplify(v, [("camera", "motion")])
+        self.assertEqual(len(list(frames(off, SEEDS[0], AUDIT))), 1)
+        self.assertEqual(off["camera"], v["camera"])
+        self.assertNotIn("travel", off)
+        off = simplify(v, [("camera", "dof")])
+        self.assertEqual(len(list(frames(off, SEEDS[0], AUDIT))), 4)
+        self.assertNotIn("dof_fstop", off["camera"])
+        self.assertIn("dof_fstop", v["camera"])
+
+    def test_round_two_interface_population(self):
+        from interfaces import cases
+        d = cases()
+        self.assertEqual(len(d), 44)
+        self.assertEqual(len([k for k in d if k.startswith("front")]), 18)
+        self.assertEqual(d, cases())
+        self.assertEqual(d["smooth_glass"]["objects"]["hero"]["material"]["roughness"], 0.)
+        self.assertEqual(d["coat_100_24"]["objects"]["hero"]["material"]["clearcoat"], 1.)
+        from cohort import group
+        row = dict(passed=False, spatial_passed=False, delta_pct=3., nrmse_pct=7.,
+                   neo_half_error_pct=1., cycles_half_error_pct=5.)
+        self.assertEqual(group(row), "resample")
+        self.assertEqual(group(dict(row, nrmse_pct=12.)), "strong")
+        self.assertEqual(group(dict(row, invalid="black", neo=0., cycles=0.)), "black-both")
+        self.assertEqual(group(dict(row, invalid="black", neo=1., cycles=0.)), "black-one")
+
     def test_nonmonotone_reduction(self):
         v = generate(5)
         pre = copy.deepcopy(v)

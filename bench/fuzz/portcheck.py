@@ -54,6 +54,10 @@ def build(key,table):
     with tarfile.open(fileobj=io.BytesIO(git("archive",sha,"crates","Cargo.toml","Cargo.lock","bench/core","bench/scenes/q02_caustics.nb"))) as t:
         t.extractall(path,filter="data")
     src=path/CODE/"src"
+    # git archive preserves commit mtimes. Force this render crate to
+    # rebuild even when Cargo shares dependency artifacts between ports.
+    for file in [src/"lib.rs",src.parent/"build.rs"]:
+        file.touch()
     if specialize(src)!="native":
         raise ValueError("port needs a native profile")
     env=dict(os.environ,CARGO_PROFILE_RELEASE_LTO="false",CARGO_PROFILE_RELEASE_CODEGEN_UNITS="16",
@@ -79,6 +83,7 @@ def build(key,table):
     target.write_text(s[:pos]+capture+s[pos:]+"\n"+(TESTS/"closure.rs").read_text())
     (src/"bin").mkdir(exist_ok=True)
     (src/"bin"/"port_probe.rs").write_bytes((TESTS/"probe.rs").read_bytes())
+    (src/"lib.rs").touch()
     manifest=src.parent/"Cargo.toml"
     manifest.write_text(manifest.read_text().replace("[dependencies]","[dependencies]\nserde.workspace = true"))
     cargo("build","--bin","port_probe")

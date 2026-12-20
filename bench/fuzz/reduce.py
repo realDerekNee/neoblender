@@ -44,8 +44,13 @@ def simplify(original, deletions):
             for key in keys:
                 v["world"].pop(key, None)
         elif op == "camera":
-            for key in (("dof_fstop", "dof_focus_dist") if k == "dof" else ("travel",)):
-                del v["camera"][key]
+            if k == "motion":
+                # Camera travel belongs to the whole shutter recipe. A single
+                # frame, unlike the input recipe, has its camera shifted.
+                del v["travel"]
+            else:
+                for key in ("dof_fstop", "dof_focus_dist"):
+                    del v["camera"][key]
         elif k in v["objects"]:
             obj = v["objects"][k]
             if op == "alpha":
