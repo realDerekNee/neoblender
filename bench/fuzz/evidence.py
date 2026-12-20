@@ -70,6 +70,17 @@ def main(root, out, after):
     for name,group,title in (("lighting",list(CAPTIONS)[:6],"Light transport"),
                              ("world",list(CAPTIONS)[6:],"Materials, optics and the environment")):
         sheet(controls,out/(name+".png"),"before",after,{k:CAPTIONS[k] for k in group},title)
+    if after=="split" and (root/"retest/split/scores.json").exists():
+        from retest import export
+        export(root/"retest",out/"retest.csv")
+        sheet(root/"retest",out/"retest.png","before",after,{
+            "r7993":"Coat on|original scene",
+            "r7993_bare":"Coat off|same substrate",
+            "r9768":"Coat on|original scene",
+            "r9768_bare":"Coat off|same substrate",
+            "r7503":"Transmission|high variance",
+            "h58":"Holdout|shallow focus",
+        },"Follow-up   /   equal settings at 16× the samples")
     material_sheets(high,out,after)
     sheet(root/"hold/shard-000000",out/"holdout.png","before",after,{
         "r86":"Rough metal|tiny emitters",
