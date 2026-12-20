@@ -144,7 +144,7 @@ impl Resolve {
             corrected: alloc(g, n * 12)?,
             work: alloc(g, n * 16)?,
             result: alloc(g, n * 12)?,
-            count: alloc(g, TIERS * 4)?,
+            count: alloc(g, (TIERS + 1) * 4)?,
             indices: alloc(g, n * TIERS * 4)?,
         })
     }
@@ -241,7 +241,17 @@ impl Resolve {
         };
         let stationary = budget.locked_camera();
         self.run(s, cam, &d, None, Some((budget.stratum, stationary)), smooth.as_ref())?;
-        let plan = self.plan(budget.prefix, budget.limits())?;
+        let mut plan = self.plan(budget.prefix, budget.limits())?;
+        // The fifth counter marks uncovered lanes. A zero-prefix pass
+        // writes every output from either a fresh queue or a validated
+        // history slot. Initialization and open backgrounds keep a prefix.
+        if stationary && budget.quality && budget.detail > budget.prefix {
+            // The classification command is complete and the counters
+            // belong exclusively to this Resolve until the trace returns.
+            let needs_prefix = unsafe { self.count.contents().as_ptr().cast::<u32>().add(TIERS).read() } != 0;
+            let initialized = self.previous_guide.is_some() && self.previous.is_some() && self.sums.is_some();
+            plan.compact_observation(initialized, needs_prefix);
+        }
         self.report_plan(frame, &plan, self.guide_paths - prior_paths)?;
         self.observation_paths += plan.paths(self.w as usize * self.h as usize);
         let live = plan.live();
@@ -270,7 +280,8 @@ impl Resolve {
                 prior: previous.map_or(guide, |x| x.1),
                 size: [self.w, self.h, *w, *h],
                 reset: previous.is_none(),
-                prefix: budget.prefix,
+                prefix: plan.prefix,
+                refresh: &self.forecast,
             })
         } else {
             None
@@ -423,15 +434,16 @@ impl Resolve {
         let n = self.w as usize * self.h as usize;
         // Only one thread can own this pass. Both GPU commands complete
         // before CPU access; the image borrow expires before the next pass.
-        self.run(session, cam, &self.work, Some(neighbors), None, None)?;
-        let plan = self.plan(
-            0,
-            if neighbors.weights[3] > 0. {
-                [samples; TIERS]
-            } else {
-                repair_limits(samples, self.quality)
-            },
-        )?;
+        let dense = neighbors.weights[3] > 0.;
+        let limits = if dense {
+            [samples; TIERS]
+        } else {
+            repair_limits(samples, self.quality)
+        };
+        let plan = confirm_visibility(n, frame, self.quality && !dense, || {
+            self.run(session, cam, &self.work, Some(neighbors), None, None)?;
+            self.plan(0, limits)
+        })?;
         self.report_plan(frame, &plan, 0)?;
         self.repair_paths += plan.paths(n);
         let live = plan.live();
@@ -549,7 +561,7 @@ impl Resolve {
         guide: Option<&(Buffer, u32, u32)>,
     ) -> Result<(), String> {
         let slot = s.group_slot[0].ok_or("temporal depth requires opaque geometry")?;
-        unsafe { self.count.contents().as_ptr().cast::<u32>().write_bytes(0, TIERS) };
+        unsafe { self.count.contents().as_ptr().cast::<u32>().write_bytes(0, TIERS + 1) };
         let mut p = self.params(cam, pair);
         // Observation and reconstruction use separate passes. A guide is only
         // bound while finding high-variance pixels in the current observation.
@@ -665,6 +677,29 @@ pub(super) struct Plan {
     counts: [u32; TIERS],
 }
 
+// A complete loss of reprojection on a slow camera move is unusual.
+// Confirm it once, before tracing any paths or publishing counters.
+// The second pass recomputes depth and both endpoint projections. It
+// owns all the buffers used by the subsequent repair. A genuine full
+// rejection remains a full rejection. Never retry a command failure.
+fn confirm_visibility(
+    pixels: usize,
+    frame: usize,
+    enabled: bool,
+    mut classify: impl FnMut() -> Result<Plan, String>,
+) -> Result<Plan, String> {
+    let first = classify()?;
+    if !enabled || first.counts[0] as usize != pixels {
+        return Ok(first);
+    }
+    let confirmed = classify()?;
+    eprintln!(
+        "NB_VIDEO_VISIBILITY frame={frame} first={:?} confirmed={:?}",
+        first.counts, confirmed.counts
+    );
+    Ok(confirmed)
+}
+
 impl Plan {
     fn new(pixels: usize, prefix: u32, limits: [u32; TIERS], counts: [u32; TIERS]) -> Result<Self, String> {
         let plan = Self { prefix, limits, counts };
@@ -672,6 +707,14 @@ impl Plan {
             return Err("invalid temporal queue ranges".into());
         }
         Ok(plan)
+    }
+
+    fn compact_observation(&mut self, initialized: bool, needs_prefix: bool) {
+        // A zero-work suffix still requires a full gather. Leave it on
+        // the prefix path so the wavefront pool has a nonempty launch.
+        if initialized && !needs_prefix && self.live() != 0 {
+            self.prefix = 0;
+        }
     }
 
     fn paths(&self, pixels: usize) -> u64 {
@@ -697,7 +740,7 @@ pub(super) struct Batch {
 }
 
 // A normal full image has one range. A temporal observation has a
-// uniform prefix and disjoint continuations. A repair has no prefix.
+// possibly empty prefix and disjoint continuations. A repair has no prefix.
 pub(super) fn batches(
     plan: Option<&Plan>,
     pixels: usize,
@@ -792,12 +835,12 @@ impl Budget {
         let scale = |n: u32, base: u32| (self.detail * n).div_ceil(base).clamp(self.prefix, self.detail);
         match self.stratum {
             // Contours, probe sites / nearby receivers, bright fields, other fields.
-            Stratum::Static if self.quality => [self.detail, scale(162, 168), scale(88, 168), scale(27, 168)],
-            // Moving silhouettes and interiors, curves, then grazing receivers.
+            Stratum::Static if self.quality => [self.detail, scale(162, 168), scale(88, 168), scale(20, 168)],
+            // Silhouettes, interiors and initial flat history, curves, then flat refreshes.
             Stratum::Moving if self.quality && self.locked_camera() => {
                 // Keep every refreshed tier distinguishable from the check prefix.
                 let fresh = |n| scale(n, 64).max((self.prefix + 1).min(self.detail));
-                [self.detail, self.detail, fresh(42), fresh(10)]
+                [self.detail, fresh(37), fresh(46), fresh(11)]
             }
             Stratum::Static => [self.detail, scale(128, 168), scale(42, 168), scale(17, 168)],
             Stratum::Moving if self.locked_camera() => [self.detail, scale(44, 64), scale(17, 64), scale(6, 64)],
@@ -856,6 +899,20 @@ mod temporal_queue_tests {
     }
 
     #[test]
+    fn first_flat_measurement_has_an_interior_budget() {
+        let b = Budget {
+            prefix: 1,
+            detail: 153,
+            coarse: 25,
+            divisor: 6,
+            stratum: Stratum::Moving,
+            quality: true,
+        };
+        assert_eq!(b.limits(), [153, 89, 110, 27]);
+        assert_eq!(Budget { quality: false, ..b }.limits(), [153, 106, 41, 15]);
+    }
+
+    #[test]
     fn refreshed_observation_never_aliases_the_history_check() {
         for detail in 2..=2048 {
             let b = Budget {
@@ -876,6 +933,58 @@ mod temporal_queue_tests {
         count_tiles(&mut bins, 65, 66, 3, &[0, 64, 65, 65 * 64, 65 * 66 - 1]).unwrap();
         assert_eq!(bins.map(|row| row[3]), [2, 1, 1, 1]);
         assert!(count_tiles(&mut bins, 65, 66, 2, &[65 * 66]).is_err());
+    }
+
+    #[test]
+    fn compact_observations_require_complete_history_and_active_work() {
+        for ready in [false, true] {
+            for miss in [false, true] {
+                for active in [0, 2] {
+                    let mut p = Plan::new(12, 1, [32, 20, 12, 6], [0, 0, 0, active]).unwrap();
+                    p.compact_observation(ready, miss);
+                    let compact = ready && !miss && active != 0;
+                    assert_eq!(p.prefix == 0, compact);
+                    let steps: Vec<_> = batches(Some(&p), 12, 32, 1, 1, 8).collect();
+                    assert_eq!(steps.iter().all(|step| step.live > 0), compact);
+                    assert_eq!(p.paths(12), if compact { 12 } else { 12 + u64::from(active) * 5 });
+                    if compact {
+                        assert_eq!(steps[0].start, 0);
+                        assert_eq!(steps.iter().map(|s| s.samples).sum::<u32>(), 6);
+                        assert!(steps.iter().all(|s| s.live == 2 && s.offset == 3 * 12 * 4));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn confirm_only_a_successful_complete_rejection_once() {
+        let plan = |n| Plan::new(12, 0, [16, 8, 8, 12], [n, 0, 0, 0]);
+        for (enabled, initial, next, calls) in
+            [(false, 12, 4, 1), (true, 11, 4, 1), (true, 12, 4, 2), (true, 12, 12, 2)]
+        {
+            let mut runs = 0;
+            let result = confirm_visibility(12, 0, enabled, || {
+                runs += 1;
+                plan(if runs == 1 { initial } else { next })
+            })
+            .unwrap();
+            assert_eq!(runs, calls);
+            assert_eq!(result.counts[0], if runs == 1 { initial } else { next });
+        }
+        for failure in [1, 2] {
+            let mut runs = 0;
+            let result = confirm_visibility(12, 0, true, || {
+                runs += 1;
+                if runs == failure {
+                    Err("command failed".into())
+                } else {
+                    plan(12)
+                }
+            });
+            assert_eq!(runs, failure);
+            assert_eq!(result.unwrap_err(), "command failed");
+        }
     }
 
     #[test]
@@ -1039,6 +1148,7 @@ mod temporal_queue_tests {
 }
 
 pub(super) struct Gather<'a> {
+    refresh: &'a Buffer,
     pipeline: &'a Pso,
     sums: &'a [Buffer; 3],
     depth: &'a Buffer,
@@ -1077,6 +1187,7 @@ impl Gather<'_> {
             self.flags,
             self.guide,
             self.prior,
+            self.refresh,
         ]
         .into_iter()
         .enumerate()

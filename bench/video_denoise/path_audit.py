@@ -15,9 +15,22 @@ LINE = re.compile(r'NB_VIDEO_PLAN frame=(\d+) width=(\d+) height=(\d+) tile=(\d+
                   r'prefix=(\d+) guide=(\d+) limits=(\[.*?\]) counts=(\[.*?\]) tiles=(\[.*\])')
 
 
+VISIBILITY = re.compile(r'NB_VIDEO_VISIBILITY frame=(\d+) first=(\[.*?\]) confirmed=(\[.*?\])')
+
+
 def parse(lines):
     plans = {}
+    confirmations = {}
     for line in lines:
+        if line.startswith('NB_VIDEO_VISIBILITY '):
+            match = VISIBILITY.fullmatch(line.rstrip())
+            if not match:
+                raise ValueError('malformed visibility check')
+            i = int(match[1])
+            if i in confirmations or i in plans:
+                raise ValueError(f'duplicate or late visibility check F{i}')
+            confirmations[i] = (json.loads(match[2]), json.loads(match[3]))
+            continue
         if not line.startswith('NB_VIDEO_PLAN '):
             continue
         match = LINE.fullmatch(line.rstrip())
@@ -25,7 +38,7 @@ def parse(lines):
             raise ValueError('malformed sample plan')
         i, w, h, side, prefix, guide = map(int, match.groups()[:6])
         limits, counts, tiles = map(json.loads, match.groups()[6:])
-        if i in plans or min(w, h, side) < 1 or (not prefix and guide):
+        if i in plans or min(w, h, side) < 1:
             raise ValueError(f'invalid or duplicate plan F{i}')
         cols = (w + side - 1) // side
         if len(tiles) != cols * ((h + side - 1) // side):
@@ -45,6 +58,13 @@ def parse(lines):
             if sum(values):
                 grid.append([i, x, y, area, *values, *(v * c for v, c in zip(values, costs))])
         plans[i] = (w, h, prefix, guide, limits, counts, grid)
+    for i, (first, confirmed) in confirmations.items():
+        if i not in plans:
+            raise ValueError(f'missing confirmed plan F{i}')
+        w, h, prefix, guide, _, counts, _ = plans[i]
+        if (prefix or guide or first != [w*h, 0, 0, 0] or confirmed != counts
+                or any(type(v) is not int for v in first + confirmed)):
+            raise ValueError(f'visibility counts disagree with repair F{i}')
     return plans
 
 
@@ -63,16 +83,28 @@ def reconcile(plans, meta):
         fw, fh, prefix, guide, limits, counts, grid = plans[i]
         if (fw, fh) != (w, h):
             raise ValueError(f'dimension mismatch F{i}')
-        kind = 'key' if prefix else 'repair'
+        # A fixed camera may refresh only accepted queues. Its paired
+        # illumination guide still makes this a full observation, even
+        # with no unconditional paths. Repairs never render a guide.
+        observation = bool(prefix or guide)
+        kind = 'key' if observation else 'repair'
         cells.extend(grid)
         suffixes = [count * (end - prefix) for count, end in zip(counts, limits)]
         base = prefix * w * h
         paths = base + sum(suffixes)
-        total['keys' if prefix else 'interiors'] += 1
-        total['focus_pixels' if prefix else 'repaired_pixels'] += sum(counts)
-        total['observation_paths' if prefix else 'repair_paths'] += paths
+        total['keys' if observation else 'interiors'] += 1
+        total['focus_pixels' if observation else 'repaired_pixels'] += sum(counts)
+        total['observation_paths' if observation else 'repair_paths'] += paths
         total['guide_paths'] += guide
         frames.append([i, kind, base, guide, *limits, *counts, *suffixes, paths+guide, (paths+guide)/(w*h)])
+    # For a static scene every non-repaired interior pixel comes from
+    # reprojection. Motion observations filter history independently.
+    if total['interiors'] and not meta.get('temporal_motion_frames'):
+        history = [w*h - sum(row[8:12]) for row in frames if row[1] == 'repair']
+        for key, value in [('temporal_history_pixels', sum(history)),
+                           ('temporal_min_history_pixels', min(history))]:
+            if key in meta and meta[key] != value:
+                raise ValueError(f'movie counters disagree with {key} ({value})')
     for key, value in total.items():
         # Older motion-only harnesses omit this counter when there is no repair pass.
         if key == 'repaired_pixels' and not total['interiors'] and 'temporal_repaired_pixels' not in meta:

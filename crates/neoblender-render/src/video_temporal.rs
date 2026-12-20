@@ -305,7 +305,7 @@ fn budgets(samples: u32, stratum: Stratum, pixels: u64, quality: bool) -> (Budge
     let quality = quality && (stratum == Stratum::Static || (stratum == Stratum::Moving && density < 16));
     let (base, focus, guide, divisor, repair) = match stratum {
         Stratum::Static if quality => (2, 222, 0, 1, 454),
-        Stratum::Moving if quality => (2, 153, 25, 6, 0),
+        Stratum::Moving if quality => (1, 153, 25, 6, 0),
         Stratum::Static => (2, 168, 0, 1, 168),
         Stratum::Fine => (10, 116, 0, 1, 192),
         Stratum::Moving | Stratum::MovingAndEdges if density >= 16 => (density, 256, 30, 2, 0),

@@ -510,23 +510,36 @@ substantial number of camera paths for accuracy and is not a speed preset.
 
 * Slow camera moves with static geometry keep the existing classification.
   The observation spacing is then capped at six frames. At a request of
-  64 spp, observation queues target 222/215/117/36 paths. Rejected
-  samples and glints, sparse probes, bevels and high-risk receivers get
-  454/160/155/388 paths respectively. On bright flat receivers the
-  two one-sided illumination slopes and the location in the interval
-  determine whether to trace all pixels or interleave measurements.
-  The fit excludes untraced destinations and follows matching surfaces.
+  64 spp, observation queues target 222/215/117/27 paths. Disocclusions,
+  sparse lighting probes, bevels and high-risk receivers get
+  454/160/155/388 paths respectively. Bright rounded shoulders share
+  the last queue with nearby receivers. Other glints retain 454 paths.
+  Use the two one-sided slopes and the phase of the view interval to
+  choose between interleaved and dense measurements. Fit a local
+  linear model on the tangent, using only traced samples of the same
+  object. Confidence falls with one-sided coverage. On dark diffuse
+  receivers, a bounded filter uses forecast contrast to reduce highlight
+  bleed. Check shadow bias against the independent high-sample windows.
+  If a slow-view repair assigns the entire image to its highest tier,
+  confirm that classification once before tracing. A command error
+  propagates immediately. A second complete rejection still records
+  zero history. With sample logging enabled, path_audit.py checks the
+  NB_VIDEO_VISIBILITY line against the final repair counts, charges
+  those paths once, and reconciles minimum and total history coverage.
   Near an endpoint, dilated foreground motion must agree with the
   visible hit after a round trip. With simple lens settings the display
   stage also buffers a centered window of three distinct images to
   suppress changes at sharp edges. Identical holds retain their length.
-* For a stationary camera with object motion at 1080p, use 153/153/101/24
+* For a stationary camera with object motion at 1080p, use 153/108/101/24
   paths for moving silhouettes, moving interiors, curves or changing
-  grazing reflections, and other changing receivers. This includes a
-  shared two-path prefix. Each 6 × 6 block has a 25-path lighting guide.
-  Require stable primaries and paired guide agreement with both the
-  previous frame and the last refresh. On a match, reuse the stored sums
-  and replace the correlated prefix. Never add duplicate samples.
+  grazing reflections, and other changing receivers. Each 6 × 6 block
+  has a 25-path lighting guide. Check the full 3 × 3 primary footprint,
+  peak and coherent changes in the paired guides, and drift from the
+  last refresh. A stable pixel can reuse its raw sums. Initialization,
+  uncovered backgrounds and empty queues retain a one-path prefix.
+  With complete coverage, launch just the changed pixels. The gather
+  restores the skipped lanes from history before normalization and
+  denoising. A guide with zero prefix still counts as an observation.
   The five-frame filter still validates and reprojects history.
 * Dense camera moves, moving cameras with object motion and the small
   motion test retain their original path selection. No movie IDs, reference
@@ -572,3 +585,45 @@ python3 bench/video_denoise/edge_recheck.py "$OLD_MOVIES" "$OUT" "$DATA"
 The edge check decodes the current lossless movie. It scores the union
 of old and new failing transitions and checks the final two exposures
 for exact equality. Run the ordinary parity and sweep gates first.
+
+### Local shoulder check on the phone movie
+
+Run `python3 bench/video_denoise/shoulder.py PREVIOUS CURRENT DATA TRUTH DEST`.
+PREVIOUS and CURRENT contain the lossless 181-frame phone masters. DATA
+contains the unchanged full-frame stills and 256 spp references. TRUTH
+holds independently rendered, unfiltered 120 × 420 native windows at
+(1000, 340), using the full 1920 × 1080 projection. Use `roi117_8192.png`,
+`roi116_4096.png` and `roi118_4096.png`. A 256 spp control (seed 587) must
+match the corresponding full-frame crop within rare one-code rounding
+differences. Additional `roiNNN_4096.png` windows are included in the CSV.
+
+The affected column was located on the previous movie. Average RGB across
+rows 550–579 at x=1063, then compare its depression relative to the two
+adjacent columns with the depression in the high-sample image. Also report
+the worst discrepancy over x=1055–1071, and RGB PSNR over x=1030–1099 for
+the full height of the window. No ground truth, absolute shot coordinates
+or frame numbers enter the renderer. Use the regular parity and motion
+checks for acceptance across the complete sequence.
+
+### Keep both sides on the same transport model
+
+Before running parity on a new renderer revision, check the frozen controls
+against the full Git revision used to build the still renderer.
+
+```sh
+python3 bench/video_denoise/references.py "$DATA" "$OUT/controls.csv" "$REF_REVISION"
+```
+
+The manifest records scene, spp, frame, seed, denoiser, revision, path and
+sha256 for 248 independent 64 spp stills, 248 raw 256 spp images, the three
+512 spp calibration images and the five 512 spp sweep images. Use render
+logs for the metadata and save hashes at capture. Hash each PNG as stored.
+For the two P8 streams under DATA/p8 hash each 192 × 128 RGBA slice. Control
+hashes detect later substitutions. Keep the build log and executable hash
+as separate evidence of the revision used to produce the manifest.
+
+When using the median with `movie_times.py --require-isolation`, keep the
+FIFO batch log in the result directory. The three rows in runs.csv must
+name distinct records from the completed leases in log.txt. An overlap,
+invalid wall time or missing release invalidates the comparison even when
+it affects only the fastest or the slowest of the three trials.
