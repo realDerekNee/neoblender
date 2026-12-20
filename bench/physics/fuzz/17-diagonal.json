@@ -1,0 +1,468 @@
+{
+ "a0_build": {
+  "objects": {
+   "hero": {
+    "vertices": [
+     [
+      -50.0,
+      -50.0,
+      0.0
+     ],
+     [
+      50.0,
+      -50.0,
+      0.0
+     ],
+     [
+      50.0,
+      50.0,
+      0.0
+     ],
+     [
+      -50.0,
+      50.0,
+      0.0
+     ]
+    ],
+    "faces": [
+     [
+      0,
+      2,
+      1
+     ],
+     [
+      0,
+      3,
+      2
+     ]
+    ],
+    "material": {
+     "base_color": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "metallic": 0.0,
+     "ior": 1.0,
+     "roughness": 0.5,
+     "transmission": 0.0,
+     "alpha": 1.0,
+     "clearcoat": 0.0
+    },
+    "node": "diffuse"
+   }
+  },
+  "lights": [],
+  "world": {
+   "preset": "solid",
+   "strength": 1,
+   "bg_color": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  "camera": {
+   "position": [
+    1.3919410907075054,
+    0.0,
+    1.4361406616345072
+   ],
+   "target": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "lens_mm": 2000.0,
+   "sensor_width_mm": 36,
+   "up": [
+    0,
+    1,
+    0
+   ]
+  },
+  "units": "meters",
+  "w": 12,
+  "h": 12,
+  "spp": 32,
+  "seed": 17431,
+  "denoise": false,
+  "index": -1,
+  "family": "glass_back",
+  "metres": 1.0
+ },
+ "a1_rotate": {
+  "objects": {
+   "hero": {
+    "vertices": [
+     [
+      -50.0,
+      -50.0,
+      0.0
+     ],
+     [
+      50.0,
+      -50.0,
+      0.0
+     ],
+     [
+      50.0,
+      50.0,
+      0.0
+     ],
+     [
+      -50.0,
+      50.0,
+      0.0
+     ]
+    ],
+    "faces": [
+     [
+      2,
+      1,
+      0
+     ],
+     [
+      3,
+      2,
+      0
+     ]
+    ],
+    "material": {
+     "base_color": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "metallic": 0.0,
+     "ior": 1.0,
+     "roughness": 0.5,
+     "transmission": 0.0,
+     "alpha": 1.0,
+     "clearcoat": 0.0
+    },
+    "node": "diffuse"
+   }
+  },
+  "lights": [],
+  "world": {
+   "preset": "solid",
+   "strength": 1,
+   "bg_color": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  "camera": {
+   "position": [
+    1.3919410907075054,
+    0.0,
+    1.4361406616345072
+   ],
+   "target": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "lens_mm": 2000.0,
+   "sensor_width_mm": 36,
+   "up": [
+    0,
+    1,
+    0
+   ]
+  },
+  "units": "meters",
+  "w": 12,
+  "h": 12,
+  "spp": 32,
+  "seed": 17431,
+  "denoise": false,
+  "index": -1,
+  "family": "glass_back",
+  "metres": 1.0
+ },
+ "b0_build": {
+  "objects": {
+   "hero": {
+    "vertices": [
+     [
+      -50.0,
+      -50.0,
+      0.0
+     ],
+     [
+      50.0,
+      -50.0,
+      0.0
+     ],
+     [
+      50.0,
+      50.0,
+      0.0
+     ],
+     [
+      -50.0,
+      50.0,
+      0.0
+     ]
+    ],
+    "faces": [
+     [
+      0,
+      2,
+      1
+     ],
+     [
+      0,
+      3,
+      2
+     ]
+    ],
+    "material": {
+     "base_color": [
+      1.0,
+      1.0,
+      1.0
+     ],
+     "metallic": 0,
+     "roughness": 0.94,
+     "transmission": 1.0,
+     "ior": 1.5,
+     "alpha": 1.0,
+     "clearcoat": 0.0
+    },
+    "node": "glass"
+   },
+   "black": {
+    "vertices": [
+     [
+      -1000.0,
+      -1000.0,
+      3.0
+     ],
+     [
+      1000.0,
+      -1000.0,
+      3.0
+     ],
+     [
+      1000.0,
+      1000.0,
+      3.0
+     ],
+     [
+      -1000.0,
+      1000.0,
+      3.0
+     ]
+    ],
+    "faces": [
+     [
+      0,
+      1,
+      2
+     ],
+     [
+      0,
+      2,
+      3
+     ]
+    ],
+    "material": {
+     "base_color": [
+      0,
+      0,
+      0
+     ],
+     "metallic": 0,
+     "roughness": 0.5,
+     "transmission": 0,
+     "ior": 1.0,
+     "alpha": 1.0,
+     "clearcoat": 0.0
+    }
+   }
+  },
+  "lights": [],
+  "world": {
+   "preset": "solid",
+   "strength": 1,
+   "bg_color": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  "camera": {
+   "position": [
+    1.3919410907075054,
+    0.0,
+    1.4361406616345072
+   ],
+   "target": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "lens_mm": 2000.0,
+   "sensor_width_mm": 36,
+   "up": [
+    0,
+    1,
+    0
+   ]
+  },
+  "units": "meters",
+  "w": 12,
+  "h": 12,
+  "spp": 1024,
+  "seed": 17431,
+  "denoise": false,
+  "index": -1,
+  "family": "glass_back",
+  "metres": 1.0
+ },
+ "b1_rotate": {
+  "objects": {
+   "hero": {
+    "vertices": [
+     [
+      -50.0,
+      -50.0,
+      0.0
+     ],
+     [
+      50.0,
+      -50.0,
+      0.0
+     ],
+     [
+      50.0,
+      50.0,
+      0.0
+     ],
+     [
+      -50.0,
+      50.0,
+      0.0
+     ]
+    ],
+    "faces": [
+     [
+      2,
+      1,
+      0
+     ],
+     [
+      3,
+      2,
+      0
+     ]
+    ],
+    "material": {
+     "base_color": [
+      1.0,
+      1.0,
+      1.0
+     ],
+     "metallic": 0,
+     "roughness": 0.94,
+     "transmission": 1.0,
+     "ior": 1.5,
+     "alpha": 1.0,
+     "clearcoat": 0.0
+    },
+    "node": "glass"
+   },
+   "black": {
+    "vertices": [
+     [
+      -1000.0,
+      -1000.0,
+      3.0
+     ],
+     [
+      1000.0,
+      -1000.0,
+      3.0
+     ],
+     [
+      1000.0,
+      1000.0,
+      3.0
+     ],
+     [
+      -1000.0,
+      1000.0,
+      3.0
+     ]
+    ],
+    "faces": [
+     [
+      0,
+      1,
+      2
+     ],
+     [
+      0,
+      2,
+      3
+     ]
+    ],
+    "material": {
+     "base_color": [
+      0,
+      0,
+      0
+     ],
+     "metallic": 0,
+     "roughness": 0.5,
+     "transmission": 0,
+     "ior": 1.0,
+     "alpha": 1.0,
+     "clearcoat": 0.0
+    }
+   }
+  },
+  "lights": [],
+  "world": {
+   "preset": "solid",
+   "strength": 1,
+   "bg_color": [
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  "camera": {
+   "position": [
+    1.3919410907075054,
+    0.0,
+    1.4361406616345072
+   ],
+   "target": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "lens_mm": 2000.0,
+   "sensor_width_mm": 36,
+   "up": [
+    0,
+    1,
+    0
+   ]
+  },
+  "units": "meters",
+  "w": 12,
+  "h": 12,
+  "spp": 1024,
+  "seed": 17431,
+  "denoise": false,
+  "index": -1,
+  "family": "glass_back",
+  "metres": 1.0
+ }
+}
