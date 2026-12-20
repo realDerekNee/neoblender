@@ -7,9 +7,11 @@ from pathlib import Path
 import metal_batch as mb
 import product_metal as pm
 import trace_adaptive as ta
+from physics_r2_report import read
 from product_linear import load
 from trace_breakdown import SAFE, dump, execute
-from trace_products import TILED, reference, seed_set
+from trace_holdout import plan as holdout_plan
+from trace_products import TILED, reference
 
 
 def options(scene):
@@ -70,10 +72,11 @@ def variants(n, scene):
 
 
 def plan(n):
-    assert n in (89, 90)
+    """Reconstruct the discarded batch for offline diagnostics only."""
+    assert n == 89
     exe = pm.work / "v88/gpu_bench"
     jobs = []
-    for pos, seed in enumerate(pm.seeds if n == 89 else seed_set(79)):
+    for pos, seed in enumerate(pm.seeds):
         for scene in SAFE[:: (-1) ** pos]:
             for label, spp, opts in variants(n, scene)[:: (-1) ** pos]:
                 flags = {
@@ -100,43 +103,48 @@ def plan(n):
 
 
 def main(root, op, n):
+    if n != 90:
+        raise ValueError(
+            "R89 disabled after device recovery. Use trace_discard.py offline."
+        )
     d = root / f"round{n}"
     c = d / "cycles"
+    batch = holdout_plan(root)
+    assert read(d / "selection.csv") == [
+        {k: str(v) for k, v in r.items()} for r in batch["selection"]
+    ]
     if op == "run":
         d.mkdir(parents=True, exist_ok=True)
         assert not (d / "batch.json").exists() and not (d / "lease.json").exists()
-        batch = plan(n)
-        if n == 90:
-            c.mkdir()
-            dump(c / "plan.json", reference(root, 79))
-            (c / "cycles128.py").write_text(pm.blender_script())
+        c.mkdir()
+        dump(c / "plan.json", reference(root, 79))
+        (c / "cycles128.py").write_text(pm.blender_script())
         dump(d / "batch.json", batch)
         mb.quiet.MAX_JOB_SECONDS = 385
         mb.batch(d, str(root), "worker", str(n))
     elif op == "worker":
         mb.locked()
         jobs = load(d / "batch.json")
-        assert jobs == plan(n)
-        if n == 90:
-            spec = reference(root, 79)
-            assert load(c / "plan.json") == spec
-            assert (c / "cycles128.py").read_text() == pm.blender_script()
-            mb.run_child(
-                [
-                    mb.BLENDER,
-                    "--background",
-                    "--factory-startup",
-                    "--python-exit-code",
-                    "2",
-                    "--python",
-                    str(c / "cycles128.py"),
-                    "--",
-                    str(c / "plan.json"),
-                ],
-                os.environ,
-                c / "blender.log",
-            )
-            ta.tc.verify(c, spec)
+        assert jobs == batch
+        spec = reference(root, 79)
+        assert load(c / "plan.json") == spec
+        assert (c / "cycles128.py").read_text() == pm.blender_script()
+        mb.run_child(
+            [
+                mb.BLENDER,
+                "--background",
+                "--factory-startup",
+                "--python-exit-code",
+                "2",
+                "--python",
+                str(c / "cycles128.py"),
+                "--",
+                str(c / "plan.json"),
+            ],
+            os.environ,
+            c / "blender.log",
+        )
+        ta.tc.verify(c, spec)
         for j in jobs["jobs"]:
             r = execute(d, **{**j, "program": Path(j["program"])})
             assert r["device"] == "metal" and r["drift"] == 0

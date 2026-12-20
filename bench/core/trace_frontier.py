@@ -55,7 +55,7 @@ def stages(dest, j, batch, spec):
             == 4
         )
         core = flags["NB_RENDER_CORE"] == "1"
-        assert core == (not j["mode"].startswith("old"))
+        assert core == (not j["mode"].startswith(("old", "refOld")))
         assert log.count("materials=true" if core else "materials=false") == 4
         assert log.count("nb: glass resolve ") == (
             4
@@ -175,7 +175,9 @@ def assess(root, n):
     spec = reference(root, 79) if n == 90 else ta.config(root)
     records = ta.tc.verify(cy, spec)
     assert (
-        0 < load(d / "lease.json")["seconds"] < (400 if n >= 89 else 300)
+        0
+        < load(d / "lease.json")["seconds"]
+        < (400 if n == 90 else 310 if n == 93 else 300)
         and 0 < load(cy.parent / "lease.json")["seconds"] < 600
     )
     batch = load(d / "batch.json")
@@ -186,7 +188,7 @@ def assess(root, n):
     elif n == 90:
         import trace_holdout
     elif n == 89:
-        from trace_tune import plan
+        raise ValueError("Discarded batch. Use trace_discard.py offline.")
     else:
         from trace_costs import plan
     assert batch == (trace_holdout.plan(root) if n == 90 else plan(n))

@@ -91,6 +91,9 @@ def plan(n):
                     }
                 )
     assert len({(j["scene"], j["mode"]) for j in jobs}) == len(jobs)
+    assert all(
+        j["settings"].get("NB_RENDER_CORE", "1") == "1" and j["spp"] <= 96 for j in jobs
+    )
     return {
         "sha": pm.digest(EXE),
         "tests": pm.digest(UNIT),
@@ -113,7 +116,7 @@ def main(root, op, n):
             and not (native / info["binary"]).exists()
         )
         dump(d / "batch.json", plan(n))
-        mb.quiet.MAX_JOB_SECONDS = 365
+        mb.quiet.MAX_JOB_SECONDS = 300
         mb.batch(d, str(root), "worker", str(n), "--r6")
         # The acceptance probes belong to this same validation batch. Keep
         # the exact shared receipt, never attribute the whole cost to them.

@@ -92,7 +92,7 @@ def report(root, n):
         first = records[0]["first_check"]
         flag = (
             "原路径"
-            if mode.startswith("old")
+            if mode.startswith(("old", "refOld"))
             else "联合"
             if a.get("NB_CORE_NET") == "joint"
             else "反照率"

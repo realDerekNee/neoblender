@@ -613,3 +613,32 @@ bash bench/core/build_products.sh "$OUT" f78b0521 v78
 "$PY" bench/core/trace_residual.py "$OUT" all
 "$PY" bench/core/trace_verify.py "$OUT"
 ```
+
+## 第 83–94 轮的复验
+
+第 83–86 轮采用移植前的物理模型，仅供追踪改动。第 87 轮是物理审查 R6 原生复验。第 88、93 轮用于选参数。第 89 轮原路径遇到设备恢复，整批计时作废，入口已禁用，只保留离线检查。第 90 轮预留给最后一次独立复测，必须在 93 之后执行。第 91、92 轮只有两个 CPU 线程的诊断。第 94 轮汇总。
+
+所有 GPU 工作均由 Python 入口在父进程内调用工作区 `gpu_lock`，不要再套一层锁。每条 run 各取一次 FIFO 轮次，按完成记录留出本线 30 秒间隔。脚本拒绝覆盖已计时的目录。使用全新证据目录并沿用相同结构的第 10、56、70 轮输入、Studio 文件和物理参考。复核已生成的目录时仅执行 score 或离线制表，不能再次 run。涉及原始 32 位浮点图的完整复算需要本地目录。报告压缩包保留日志、配置和哈希。
+
+- 从 `explore/physics-audit` 的 `8f882a93` 导出未经修改的 `bench/physics` 到 `.audit/tools-r6` 下的同名路径。运行 `trace_gate.py "$OUT" build d1ab6d80 --r6`，接着运行 `trace_gate.py "$OUT" run d1ab6d80 --r6`。第 87 轮图表使用 `physics_r2_report.py "$OUT/physics-r6/d1ab6d8007d5" "$OUT/round87"`。这是正确性验证，参考图来自同设置的 CPU Cycles。
+- `build_products.sh` 使用冻结的 Studio 相机、灯光和 .nb 输入，将指定提交的追踪、材质和降噪代码放进独立的构建目录。运行 `bash bench/core/build_products.sh "$OUT" 655f7473 v88` 与 `bash bench/core/build_products.sh "$OUT" 0454b88a v94`。从内核提交 0454b88a 运行 `cargo test --release -p neoblender-render --lib --no-run`，把生成的 lib 测试程序保存为 `target/single/v94/metal_budget_tests`，测试由下面的验证入口在队列内执行。
+- 两张产品图沿用第 70 轮的实际 Cycles Metal 设置，检查每颗种子的设置和输入摘要。热帧为四张去掉预热后取中位数，在三颗种子之间再取中位数。Cycles 沿用先渲染写出未压缩 EXR 再单测写出相减的口径，Neo 统计从场景求值到线性成片，包含读回、降噪和串行间隔。三种子均要对自己的实际 Cycles 图通过，以每张原始线性 RGB 评估，不以展示图或插值代替。
+- 依次运行下列命令。工作目录为本分支根目录，`PY` 指向已有 Python 环境。各程序的完整参数存于 `batch.json` 和逐任务 `plan.json`。
+
+```sh
+"$PY" bench/core/trace_costs.py "$OUT" run 88
+"$PY" bench/core/trace_frontier.py "$OUT" 88
+"$PY" bench/core/trace_hdr_report.py "$OUT"
+# 仅限保留第 89 轮故障记录的目录
+"$PY" bench/core/trace_discard.py "$OUT"
+"$PY" bench/core/trace_gate.py "$OUT" build 0454b88a --r6
+"$PY" bench/core/trace_guarded.py "$OUT" run 93 --r6
+"$PY" bench/core/trace_frontier.py "$OUT" 93
+"$PY" bench/core/trace_holdout.py "$OUT"
+"$PY" bench/core/trace_tune.py "$OUT" run 90
+"$PY" bench/core/trace_frontier.py "$OUT" 90
+for n in 88 90 93; do "$PY" bench/core/trace_budget_report.py "$OUT" "$n"; done
+"$PY" bench/core/trace_confirm.py "$OUT"
+```
+
+`NB_CORE_CHECK_EARLY=1` 配合显式的 `NB_ADAPTIVE_MIN=4` 或 `8` 增加检查点。分区降噪可显式设置 `NB_CORE_ROI=32` 或 `64`。64 档收紧保护边缘，仍需两边保留足够上下文。所有这些配置仅在启用新内核时使用。只有完整、不含透射的静帧可以再显式用 `NB_CORE_NEIGHBOR=1 NB_ADAPTIVE_MIN=1` 在首样本后通过邻点试查。该选项可能欠采样孤立的亚像素细节。透射场景可另用 `NB_CORE_GUIDE_HDR=1` 由真实光路提供辅助图。当首检为 4 时，`NB_CORE_GLASS_MIN=8` 为相机命中透射材质的水平投影范围及左右余量保留八个样本。只有对第 90 轮新种子也通过的主方案才会导出到 `profiles.json`。

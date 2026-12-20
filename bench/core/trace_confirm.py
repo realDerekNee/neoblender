@@ -4,6 +4,7 @@ import json
 import sys
 from pathlib import Path
 
+import numpy as np
 from paired_pacing import save
 from physics_r2_report import FG, GOLD, MINT, SOFT, canvas, read
 from product_linear import image, load, tile
@@ -41,8 +42,8 @@ def report(root):
     results = []
     for i, sc in enumerate(SAFE):
         y = 177 + 522 * i
-        choices = [r for r in menu if r["scene"] == sc and r["role"] != "reserve"]
-        assert len(choices) == 3
+        choices = [r for r in menu if r["scene"] == sc and r["role"] == "primary"]
+        assert sorted(int(q["glossy"]) for q in choices) == [8, 12]
 
         def select(choice, sc=sc):
             (r,) = [
@@ -51,8 +52,7 @@ def report(root):
             assert r["qualified"] == str(bool(r["speed"]))
             return r
 
-        (old,) = [select(q) for q in choices if q["role"] == "original"]
-        cyms = float(old["cy_ms"])
+        cyms = float(select(choices[0])["cy_ms"])
         txt(40, y, f"{TITLES[sc]}   /   Cycles   ·   光泽 12", 26, FG, True)
         cy = image(d / "cycles" / f"{sc}_4051.f32", 1280, 720)
         poster.paste(tile(cy, 480, 270), (40, y + 35))
@@ -60,14 +60,11 @@ def report(root):
         txt(40, y + 394, "上限 128 spp   ·   自适应 0.05", 22, SOFT)
         txt(40, y + 434, "高质量颜色网络   ·   准确预滤", 22, SOFT)
         txt(40, y + 474, f"10 倍预算    {cyms / 10:.2f} ms", 22, GOLD)
-        for j, q in enumerate(
-            sorted(choices, key=lambda a: (a["role"] != "original", int(a["glossy"])))
-        ):
+        for j, q in enumerate(sorted(choices, key=lambda a: int(a["glossy"]))):
             r = select(q)
             x = 544 + 504 * j
             assert float(r["cy_ms"]) == cyms
             label = [
-                "原路径   ·   产品 8",
                 "新内核   ·   产品 8",
                 "新内核   ·   同深度 12",
             ][j]
@@ -114,7 +111,15 @@ def report(root):
             assert len(matching) == 3 and all(
                 item["settings"] == matching[0]["settings"] for item in matching
             )
-            if j > 0 and r["speed"]:
+            if j == 1:
+                z = 1552
+                txt(z, y, "同深度 12 与 Cycles 的绝对差 × 5", 25, FG, True)
+                poster.paste(tile(np.abs(cy - a) * 5, 480, 270), (z, y + 35))
+                txt(z, y + 345, "线性差值放大后统一映射", 25, FG, True)
+                txt(z, y + 394, "误差按原始线性图计算", 22, SOFT)
+                txt(z, y + 434, "第 89 轮设备恢复，全批计时撤销", 22, SOFT)
+                txt(z, y + 474, "不列原路径倍数", 22, SOFT)
+            if r["speed"]:
                 flags = {
                     "NB_DEVICE": "gpu",
                     "NB_WAVEFRONT": "1",
@@ -157,9 +162,6 @@ def report(root):
                     "worst_pct": r["worst_pct"],
                     "worst_bias_pct": r["worst_bias_pct"],
                     "vs_cycles": r["speed"],
-                    "vs_product_original": float(old["ms"]) / float(r["ms"])
-                    if j == 1 and old["speed"] and r["speed"]
-                    else "",
                     "lowest_seed_ms": min(float(v["ms"]) for v in films),
                     "highest_seed_ms": max(float(v["ms"]) for v in films),
                 }
