@@ -14,6 +14,8 @@ fn path(device: &ProtocolObject<dyn MTLDevice>, flags: [bool; 9]) -> Option<Path
     }
     let modes = [
         still_only() as u8,
+        crate::pathtracer::physics_reference() as u8,
+        crate::pathtracer::physics_unclamped() as u8,
         neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some() as u8,
     ];
     let key = fnv1a_128(&[SRC.as_bytes(), PRECOMPILED_LIB, &modes, &flags.map(u8::from)]);

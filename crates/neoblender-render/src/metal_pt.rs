@@ -1745,7 +1745,10 @@ fn system_default_device() -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
 
 #[allow(clippy::const_is_empty)] // Build script emits an empty sentinel when the Metal CLI is unavailable.
 fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retained<ProtocolObject<dyn MTLLibrary>>> {
-    if PRECOMPILED_LIB.is_empty() || neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some() {
+    if crate::pathtracer::physics_unclamped()
+        || PRECOMPILED_LIB.is_empty()
+        || neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some()
+    {
         return None;
     }
     let home = std::env::var("HOME").ok()?;
@@ -1794,14 +1797,17 @@ fn init() -> Result<Gpu, String> {
             .as_ref()
             .map(|entry| SRC.replacen("kernel void render(", &format!("kernel void {entry}("), 1));
         let source = source.as_deref().unwrap_or(SRC);
-        let still;
-        let source = if preview::still_only() {
-            still = format!("#define NB_FIRST_FRAME_STILL 1\n{source}");
-            &still
-        } else {
-            source
-        };
-        dev.newLibraryWithSource_options_error(&NSString::from_str(source), Some(&opts))
+        let src = format!(
+            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n{}{source}",
+            u8::from(crate::pathtracer::physics_reference()),
+            u8::from(crate::pathtracer::physics_unclamped()),
+            if preview::still_only() {
+                "#define NB_FIRST_FRAME_STILL 1\n"
+            } else {
+                ""
+            },
+        );
+        dev.newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
             .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?
     };
     drop(library_time);
@@ -3439,7 +3445,9 @@ fn render_attempt(
 
     lap("upload", tp);
     let tp = std::time::Instant::now();
-    let glass_guide = if core && has_transmission && neoblender_ir::envvar::var("CORE_GI").as_deref() == Ok("glass") {
+    let glass_guide = if crate::pathtracer::physics_reference() {
+        ls.mirror_plane
+    } else if core && has_transmission && neoblender_ir::envvar::var("CORE_GI").as_deref() == Ok("glass") {
         glass_proposal(tris, &mats)
     } else {
         [0.; 4]
@@ -4110,6 +4118,8 @@ fn render_attempt(
         let mut live = npx;
         let budget = match neoblender_ir::envvar::var("CORE_BANDS").as_deref() {
             Ok("0") => 0,
+            // Bound the work in one preview command on the shared GPU.
+            Ok("first-frame") => 32_768,
             Ok("small") => 131_072,
             _ if progress.backed_off || scattering => 131_072,
             _ => 393_216,

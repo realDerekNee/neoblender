@@ -292,7 +292,7 @@ def shader_options(parser):
 def setup(args):
     os.environ.update(RAYON_NUM_THREADS="5", OMP_NUM_THREADS="3", OPENBLAS_NUM_THREADS="1",
                       NB_RENDER_CORE="1", NB_BENCH_STOP_ON_RESET="1", NB_ADAPTIVE="0",
-                      NB_FIRST_FRAME_TIMING="1", NB_CORE_PACED="1", NB_CORE_BANDS="small",
+                      NB_FIRST_FRAME_TIMING="1", NB_CORE_PACED="1", NB_CORE_BANDS="first-frame" if getattr(args, "height", 360) > 180 else "small",
                       NB_FIRST_FRAME_SINGLE_AS="1", NB_FIRST_FRAME_SHORT="1")
     if args.still_only:
         os.environ["NB_FIRST_FRAME_STILL"] = "1"
