@@ -214,6 +214,33 @@ fn tile_budget_walk_preserves_all_samples_and_commands() {
     }
 }
 
+// Fused texture paths do not have the wavefront's per-ray storage.
+// Preserve full-width rows but split both the vertical and sample axes
+// to bound every serial launch, including very wide or tiny films.
+pub(super) fn texture_samples(width: u32, normal: u32) -> Result<u32, String> {
+    if width == 0 || width as usize > GLASS_REFILL || normal == 0 {
+        return Err("texture row outside serial path budget".to_owned());
+    }
+    let aligned = GLASS_REFILL / (8 * width as usize);
+    Ok(normal.min(aligned.clamp(1, 2) as u32))
+}
+
+#[test]
+fn tile_budget_texture_full_queue_and_compaction() {
+    for w in [1, 127, 320, 640, 1280, 2048, 4096, 16384] {
+        for depth in [1, 2, 7, 8] {
+            let samples = texture_samples(w as u32, depth).unwrap() as usize;
+            for h in [1, 2, 19, 1017] {
+                let rows = trace_rows(w, h, samples, GLASS_REFILL).unwrap();
+                assert!(rows > 0 && w * rows * samples <= GLASS_REFILL);
+                assert!(samples <= depth as usize);
+            }
+        }
+    }
+    assert!(texture_samples(16385, 2).is_err());
+    assert!(texture_samples(0, 2).is_err());
+}
+
 pub(super) fn glass_tile_cap(current: usize, start: u32) -> usize {
     current.min(if start < 4 { GLASS_FRONT } else { GLASS_REFILL })
 }

@@ -373,7 +373,10 @@ fn adaptive_glass_budget(spp: u32) -> Option<(u32, u32)> {
 #[cfg(test)]
 fn wavefront_steps(max_bounce: u32, alpha: bool, transmission: bool, physics: bool) -> usize {
     let transport = crate::pathtracer::transport::Transport {
-        diffuse: 4, glossy: 4, transparent: 8, ..Default::default()
+        diffuse: 4,
+        glossy: 4,
+        transparent: 8,
+        ..Default::default()
     };
     transport.steps(max_bounce, alpha, transmission, physics)
 }
@@ -3571,8 +3574,15 @@ fn render_attempt(
     // The wavefront queue stores pixel indices. The fused kernel can
     // also consume those indices after the single pilot check. Both use
     // the original film coordinate for random numbers and accumulation.
+    let texture_bands = core
+        && attempt.recovering()
+        && textured
+        && !has_volume
+        && plan.is_none()
+        && !use_wf
+        && neoblender_ir::envvar::var("CORE_BANDS").as_deref() == Ok("bounded");
     let compact = core
-        && (use_wf || prefix.is_some())
+        && (use_wf || prefix.is_some() || texture_bands)
         && !has_volume
         && adaptive.is_some()
         && neoblender_ir::envvar::var("CORE_PACK").as_deref() != Ok("0");
@@ -4467,7 +4477,12 @@ fn render_attempt(
         )?;
         // --- dispatch: a few samples per command buffer keeps each one far below the GPU watchdog ----
         let max_b = attempt.batch(attempt.paths(PATHS_PER_DISPATCH), film_npx, spp);
-        batch = max_b;
+        batch = if texture_bands {
+            crate::metal_still::texture_samples(w, max_b)?
+        } else {
+            max_b
+        };
+        let mut bounds = (0usize, 0usize, 0f64);
         let tew = pso.threadExecutionWidth().max(1);
         if dbg {
             eprintln!(
@@ -4504,7 +4519,16 @@ fn render_attempt(
             }
             params.pad_g[0] = if packed { live as u32 } else { 0 };
             let dispatch_rows = if packed { (live as u32).div_ceil(w) } else { h };
-            let band = attempt.band_rows(w, dispatch_rows, params.sample_count, budget);
+            let band = if texture_bands {
+                crate::metal_still::trace_rows(
+                    w as usize,
+                    dispatch_rows as usize,
+                    params.sample_count as usize,
+                    crate::metal_still::GLASS_REFILL,
+                )? as u32
+            } else {
+                attempt.band_rows(w, dispatch_rows, params.sample_count, budget)
+            };
             for first in (0..dispatch_rows).step_by(band as usize) {
                 let rows = band.min(dispatch_rows - first);
                 params.sample_group = first;
@@ -4587,8 +4611,21 @@ fn render_attempt(
                     },
                 );
                 enc.endEncoding();
+                let timed = texture_bands.then(|| cb.clone());
                 cb.commit();
                 passes.submitted(cb)?;
+                if let Some(command) = timed {
+                    let elapsed = 1000. * (command.GPUEndTime() - command.GPUStartTime());
+                    let paths = w as usize * rows as usize * params.sample_count as usize;
+                    if !elapsed.is_finite() || elapsed <= 0. || elapsed > crate::metal_still::GLASS_STOP_MS {
+                        return Err(format!(
+                            "texture command out of budget {elapsed:.4} ms for {paths} paths"
+                        ));
+                    }
+                    bounds.0 += 1;
+                    bounds.1 = bounds.1.max(paths);
+                    bounds.2 = bounds.2.max(elapsed);
+                }
             }
             params.sample_group = 0;
             params.pad_g[0] = 0;
@@ -4606,6 +4643,10 @@ fn render_attempt(
                     break;
                 }
             }
+        }
+        if texture_bands && dbg {
+            let (n, paths, ms) = bounds;
+            eprintln!("nb: texture bands={n} max_paths={paths} max_ms={ms:.4} compact={compact}");
         }
     }
     if dbg {
