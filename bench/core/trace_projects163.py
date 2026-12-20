@@ -518,6 +518,10 @@ def main(root, action, k, name, what):
     dump(t / "done.json", {"remaining": end - time.monotonic()})
     if (t / "pending.json").exists() or not (d / "common.json").exists():
         return
+    if k == "junk":
+        from trace_pair162 import remainder
+
+        remainder(root, t, end)
 
 
 if __name__ == "__main__":

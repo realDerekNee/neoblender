@@ -145,7 +145,7 @@ def four(root):
             *[read_film(f, ref.shape) for f in (cys[0], a["file"], b["file"])],
         ):
             imgs.append(display(x, int(a["seed"]), k in (SCENE, glass.SCENE)))
-        layers.append((label, a, b, imgs))
+        layers.append((label, a, b, imgs, cys[0].stem.split("_")[-1]))
         if k == glass.SCENE:
             plate, _, t = canvas(2080, 916)
             t(28, 48, "香水    /    同一颗种子的内底矩形与反射亮线", 34, FG, True)
@@ -183,7 +183,7 @@ def four(root):
         ["共同高样本参考", "Cycles 128", "A  对照", "B  四维与半球"]
     ):
         t(36 + i * 529, 108, context, 24, MINT, True)
-    for j, (label, a, b, images) in enumerate(layers):
+    for j, (label, a, b, images, control) in enumerate(layers):
         y = 147 + j * 343
         for i, x in enumerate(images):
             left = 36 + i * 529
@@ -191,9 +191,9 @@ def four(root):
             fig.paste(scaled, (left + (508 - scaled.width) // 2, y))
             line = [
                 label + "    /    " + ("8192" if j < 2 else "512 降采样"),
-                ("Metal" if j < 2 else "CPU") + "    /    " + str(a["seed"]),
-                f"{float(a['ms']):.2f} ms",
-                f"{float(b['ms']):.2f} ms",
+                ("Metal" if j < 2 else "CPU") + "    /    " + control,
+                f"{a['seed']}    /    {float(a['ms']):.2f} ms",
+                f"{b['seed']}    /    {float(b['ms']):.2f} ms",
             ][i]
             t(left, y + 310, line, 22, SOFT)
     fig.save(d / "paired.png")

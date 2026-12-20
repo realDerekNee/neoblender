@@ -51,7 +51,10 @@ def cases(root, d, p):
             f = folder(d, j)
             ck = load(f / "checked.json")
             assert ck["order"] == ordinal
-            lease = load(d / ck["lease"] / "lease.json")
+            own = d / ck["lease"]
+            if (own / "shared.json").is_file():
+                own = Path(load(own / "shared.json")["owner"])
+            lease = load(own / "lease.json")
             r = load(f / "actual.json")
             t = j["job"]
             if k in g.PRODUCTS:

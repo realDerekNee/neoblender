@@ -1,0 +1,7 @@
+seed,arm,raw_unique,post_unique,in_process_raw_changes,in_process_post_changes,repeat_raw_equal,repeat_post_equal,nonzero_pixels,pixels_over_1e_4,abs_max,rgb_x,rgb_y,nrmse_pct
+26713,A,1,1,0,0,True,True,0,0,0.0,,,0.0
+26713,B,2,2,0,0,False,False,19,3,0.0010455847,1423,959,0.00016666782379014743
+5129,A,1,1,0,0,True,True,0,0,0.0,,,0.0
+5129,B,2,2,1,1,True,True,0,0,0.0,,,0.0
+69061,A,1,1,0,0,True,True,0,0,0.0,,,0.0
+69061,B,1,1,0,0,True,True,0,0,0.0,,,0.0

@@ -133,7 +133,23 @@ def folder(d, r):
     return d / r["scene"] / j.get("tag", j.get("label"))
 
 
-def main(root, action, ticket):
+def remainder(root, t, deadline):
+    d = root / "round162"
+    if (
+        (d / "ticket3/pending.json").is_file()
+        and not (d / "ticket4").exists()
+        and deadline - time.monotonic() > 126
+    ):
+        p = plan(root)
+        assert load(d / "batch.json") == p
+        path = d / "ticket4"
+        path.mkdir()
+        dump(path / "plan.json", p)
+        dump(path / "shared.json", {"owner": str(t)})
+        main(root, "worker", "ticket4", deadline)
+
+
+def main(root, action, ticket, deadline=None):
     d = root / "round162"
     a = d / ticket
     p = plan(root)
@@ -171,10 +187,11 @@ def main(root, action, ticket):
         if all((folder(d, r) / "checked.json").is_file() for r in block):
             continue
         assert all(not folder(d, r).exists() for r in block)
-        # Never admit an interrupted half-pair. Four studio blocks are
-        # cheap enough to complete before the two heavy scenes.
+        # Start only whole pairs. Never reuse an interrupted arm.
         cutoff = 460 if block[0]["scene"] in g.PRODUCTS else 411
-        if time.monotonic() - start > cutoff:
+        if time.monotonic() - start > cutoff or (
+            deadline and deadline - time.monotonic() < 115
+        ):
             dump(a / "pending.json", {"block": i})
             return
         for r in block:
