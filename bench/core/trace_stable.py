@@ -81,7 +81,7 @@ def config(root, n):
                 ("ref80e095", "0.095"),
             ]
         )
-        return "846f3ffd54c4", seeds, arm, modes, "ref64e095", True
+        return "03bad1efa022", seeds, arm, modes, "ref64e095", True
     raise ValueError(n)
 
 
