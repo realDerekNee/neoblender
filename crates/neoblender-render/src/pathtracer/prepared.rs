@@ -166,7 +166,7 @@ impl<'a> PreparedMetalStill<'a> {
         if !(profiles.is_empty() || profiles.len() == scene.lights.len()) || !shift.iter().all(|v| v.is_finite()) {
             return Err("invalid light profile count or lens shift".into());
         }
-        let (mut ctx, cam, aperture, focus) = prepare_still(scene, frame, opts, false, |_, _| {});
+        let (mut ctx, cam, aperture, focus) = prepare_still(scene, frame, opts, false, true, |_, _| {});
         if crate::haze::wanted(scene, &cam, opts.width, opts.height) {
             return Err("camera-space haze or sun disc needs the ordinary renderer".into());
         }
