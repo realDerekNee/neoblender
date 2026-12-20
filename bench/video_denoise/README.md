@@ -750,3 +750,10 @@ every Cycles movie frame directly from linear HDR. The render time
 includes the EXR handoff, display conversion and PNG write. Use a fresh
 directory for each profile and pass `--reference-root "$REFS"` for
 scoring. Never set this variable on a red ball or metal disc job.
+
+To inspect the common-reference calibration visually, run
+`python shared_sheet.py RESULTS REFERENCE_ROOT` after `movie_times.py`.
+The sheet takes the native crops from the decoded, verified movies and
+checks the reference digest again. The score labels cover the full image.
+The same midpoint can have different edge errors or different signed
+channel errors even when it passes the PSNR check.
