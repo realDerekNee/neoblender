@@ -1,4 +1,4 @@
-"""Measure load through first project-composited frame, with one Blender session."""
+"""Measure project load through the first frame including all Blender hosts."""
 
 import argparse
 import hashlib
@@ -36,9 +36,12 @@ def measure(
     compositor="project",
     staged=False,
     precompile=False,
+    parallel_post=False,
 ):
     if not 0 <= workers <= 3 or compositor not in ("project", "gpu"):
         raise ValueError("invalid first-open options")
+    if parallel_post and (not staged or compositor != "project"):
+        raise ValueError("parallel post requires staged project composition")
     if precompile and not staged:
         raise ValueError("program discovery needs staged export")
     if staged and not bulk_mesh:
@@ -68,6 +71,7 @@ def measure(
         "early": bulk_mesh,
         "staged": staged,
         "precompile": precompile,
+        "parallel_post": parallel_post,
         "workers": workers,
         "compositor": compositor,
     }
@@ -174,24 +178,49 @@ def measure(
             trace = launch(
                 "metal.log", [str(exe), str(out), str(spp), str(seed), "1", "cold"]
             )
+            # Charge host startup and the second project open to the first frame.
+            # The new host can evaluate only the fixed graph before Metal publishes
+            # all frame buffers. Every process remains in the same memory guard.
+            compositor_host = app
+            if parallel_post:
+                compositor_host = launch(
+                    "post.log",
+                    [
+                        BLENDER,
+                        "-b",
+                        "--factory-startup",
+                        "-Y",
+                        "-t",
+                        "6",
+                        "--python-exit-code",
+                        "1",
+                        "-P",
+                        "bench/huge/composite.py",
+                        "--",
+                        json.dumps(job),
+                    ],
+                )
             while trace.poll() is None:
-                if app.poll() is not None or any(
-                    p.poll() not in (None, 0) for p in agents
+                if (
+                    compositor_host.poll() is not None
+                    or app.poll() not in (None, 0)
+                    or any(p.poll() not in (None, 0) for p in agents)
                 ):
                     raise RuntimeError("capture failed before first frame")
                 watch()
-            if trace.returncode or app.poll() is not None:
+            if trace.returncode or compositor_host.poll() is not None:
                 raise RuntimeError("renderer failed or compositor exited early")
             (out / "cold-0.film").rename(out / "0.film")
-            while app.poll() is None:
+            while app.poll() is None or compositor_host.poll() is None:
                 watch()
             while any(p.poll() is None for p in agents):
                 watch()
             if any(p.returncode for p in agents):
                 raise RuntimeError("material worker failed after decoding")
             busy.update(quiet.competing())
-            if app.returncode or busy or not quiet.owns(lock):
-                raise RuntimeError(f"discard {app.returncode} {busy}")
+            status = app.returncode or compositor_host.returncode
+            if status or busy or not quiet.owns(lock):
+                raise RuntimeError(f"discard {status} {busy}")
         finally:
             for p in reversed(children):
                 if p.poll() is None:
@@ -204,7 +233,13 @@ def measure(
             if line.startswith("RESULT ")
         ]
 
-    capture, post = results("blender.log")
+    if parallel_post:
+        (capture,) = results("blender.log")
+        (post,) = results("post.log")
+        if post["capture_start"] != capture["started_at"]:
+            raise RuntimeError("mismatched first-frame clocks")
+    else:
+        capture, post = results("blender.log")
     (render,) = results("metal.log")
     if render.get("staged", False) != staged:
         raise ValueError("wrong layout handshake")
@@ -253,7 +288,12 @@ if __name__ == "__main__":
     ap.add_argument(
         "--precompile",
         action="store_true",
-        help="publish evaluated programs before walking full geometry",
+        help="predict the Metal program before evaluation, verify on export",
+    )
+    ap.add_argument(
+        "--parallel-post",
+        action="store_true",
+        help="open the project CPU compositor concurrently in a fresh Blender host",
     )
     ap.add_argument("--compositor", choices=("project", "gpu"), default="project")
     args = ap.parse_args()

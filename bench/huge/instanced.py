@@ -21,6 +21,11 @@ if workers:
         raise ValueError("workers only support fresh captures")
     wait([Path(req["out"]) / f"worker-{n}" / "ready" for n in range(workers)])
 start = time.perf_counter()
+if req.get("parallel_post"):
+    # The parent starts the compositor only after the following begin fence.
+    # perf_counter uses a shared monotonic timebase across macOS processes.
+    with (Path(req["out"]) / "first-clock").open("x") as clock:
+        clock.write(repr(start))
 if workers or req.get("staged"):
     (Path(req["out"]) / "begin").touch(exist_ok=False)
 if (
@@ -793,7 +798,7 @@ class Export(bpy.types.RenderEngine):
                 layout_at, \
                 geometry_at, \
                 manifest_at
-            if req.get("precompile"):
+            if req.get("precompile") and layout_at is None:
                 layout_at = publish_programs(dg, cam)
                 (out / "graph").touch(exist_ok=False)
             packer = Batch(geom, parts) if req.get("bulk_mesh") else nullcontext()
@@ -892,6 +897,26 @@ sc.render.film_transparent = alpha
 bpy.utils.register_class(Export)
 sc.render.engine = Export.bl_idname
 set_controls()
+before_evaluation = False
+if req.get("precompile") and req.get("staged") and not incremental:
+    from program_hint import publish
+
+    try:
+        layout_at = publish(sc, Compiler, target, out)
+    except (
+        AttributeError,
+        IndexError,
+        KeyError,
+        RuntimeError,
+        TypeError,
+        ValueError,
+    ) as exc:
+        # Modifiers, generated images and linked datablocks may need the
+        # evaluated scene. In that case keep the original discovery pass.
+        print("PREVIEW deferred to render graph", exc, flush=True)
+    else:
+        before_evaluation = True
+        (out / "graph").touch(exist_ok=False)
 if incremental:
     bpy.ops.render.render()
 else:
@@ -916,6 +941,8 @@ print(
         {
             "stats": stats,
             "atlas": published_atlas if published_atlas is not None else atlas.finish(),
+            "before_evaluation": before_evaluation,
+            "started_at": start,
             "manifest_ms": 1000 * (manifest_at - start)
             if manifest_at is not None
             else None,

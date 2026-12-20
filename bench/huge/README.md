@@ -850,12 +850,38 @@ another archive.
 With `--staged`, the capture starts the renderer at project open, publishes
 the graph before the batch of mesh writes completes, and releases the
 geometry separately. The last fence protects texture and tangent reads.
-`--precompile` adds an earlier discovery pass through evaluated material
-programs. This is useful when decoding large scenes with material workers.
+`--precompile` predicts layouts using the original mesh slots, hair systems,
+light classes and packed image headers before the render graph is evaluated.
+Unsupported input defers discovery to the evaluated graph. No texture reads
+from the renderer, geometry or shader bindings depend on the prediction.
 A speculative pipeline is used only if the final shader source and entry
 list both match exactly. All startup work and waits are charged to the
 same first-frame clock. The elapsed time reported for compiling overlaps
 part of the export and BVH build.
+
+For large fixed CPU graphs, `--parallel-post` starts a separate factory Blender
+after the first open clock starts. It reads the same pinned file with scripts
+disabled and runs constant subgraphs concurrently. The host waits for atomic
+publication of the independent Metal film before evaluating dynamic inputs.
+It shares the same GPU lease and memory budget. Its startup, file open, graph
+preparation and final composite are all inside the first-frame interval.
+
+Prebuild common full-frame pipeline families from complete exports under
+`target/huge/r4` with the same executable as rendering. Use separate tags.
+The command reports one log per manifest in `target/huge/precompile`. It
+does not run Blender, render pixels or read geometric streams. Re-run it
+with a fresh tag to check strict Metal archive hits. Never point an empty
+archive benchmark at a prepared directory.
+
+```sh
+export NB_CLAMP_INDIRECT=1
+export NB_INSTANCED_ARCHIVES="$PWD/target/huge/prepared"
+"$P" bench/huge/precompile.py warm1 mesh8:junk:9 mesh8:spring:16
+"$P" bench/huge/precompile.py warm2 mesh8:junk:9 mesh8:spring:16
+"$P" bench/huge/cold.py prepared1 junk 9 --bulk-mesh --staged --precompile --workers 2 --parallel-post
+NB_INSTANCED_ARCHIVES="$PWD/target/huge/unseen1" \
+    "$P" bench/huge/cold.py clean1 junk 9 --bulk-mesh --staged --precompile --workers 2 --parallel-post
+```
 
 Use a new directory and new output tags for each cohort. The following
 example assumes the R8 toolchain, assets and bulk mesh library above.

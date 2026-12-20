@@ -40,6 +40,15 @@ elif requested != "project":
 configured = [r.compositor_device, r.compositor_precision]
 if requested == "gpu" and configured != ["GPU", "FULL"]:
     raise ValueError("requested full precision GPU unavailable")
+parallel = job.get("parallel_post", False)
+if parallel:
+    if single is not None or job["count"] != 1 or not job.get("staged"):
+        raise ValueError("invalid parallel first frame")
+    single = float((out / "first-clock").read_text())
+    if not 0 < single <= start or (out / "0.film").exists():
+        raise RuntimeError("invalid parallel handoff")
+    job["source"] = job["out"]
+    job["width"] = round(job["height"] * r.resolution_x / r.resolution_y)
 w, h = job["width"], job["height"]
 if w != round(h * r.resolution_x / r.resolution_y) or not r.use_compositing:
     raise ValueError("camera framing")
@@ -168,6 +177,11 @@ print(
             "rows": rows,
             "constant": constant,
             **({"first_ms": (done - single) * 1000} if single is not None else {}),
+            **(
+                {"capture_start": single, "post_start": start, "post_done": done}
+                if parallel
+                else {}
+            ),
             "project_device": project_device,
             "configured": configured,
             "requested": requested,

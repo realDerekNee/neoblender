@@ -13,6 +13,19 @@ pub(super) struct Inputs {
     pub separate_channels: bool,
 }
 
+impl Inputs {
+    pub fn from_scene(spec: &Spec, w: u32, h: u32) -> Self {
+        Self {
+            w,
+            h,
+            depth: spec.camera[6][0],
+            radius: spec.camera[7][3],
+            round: spec.stats.strands > 0,
+            separate_channels: !spec.light_tree && spec.lamps.iter().any(|l| matches!(l[4][3] as u32 & 6, 2 | 4)),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct Hint {
     inputs: Inputs,
@@ -160,6 +173,31 @@ impl Generator<'_> {
     pub fn predict(&self, dir: &Path) -> Result<Plan> {
         let file = File::open(dir.join("programs.json")).map_err(|e| e.to_string())?;
         let hint: Hint = serde_json::from_reader(BufReader::new(file)).map_err(|e| e.to_string())?;
+        self.plan_programs(dir, hint)
+    }
+
+    /// Read only the program manifest of a completed full-frame export. No
+    /// per-pixel data, geometry, BVH or texture slabs are loaded.
+    pub fn plan_snapshot(&self, dir: &Path) -> Result<Plan> {
+        if dir.join("delta.json").try_exists().map_err(|e| e.to_string())? {
+            return Err("precompile a complete snapshot, not a delta".into());
+        }
+        let file = File::open(dir.join("native.json")).map_err(|e| e.to_string())?;
+        let spec: Spec = serde_json::from_reader(BufReader::new(file)).map_err(|e| e.to_string())?;
+        if spec.border.is_some() {
+            return Err("precompile requires a full-frame snapshot".into());
+        }
+        let inputs = Inputs::from_scene(&spec, spec.width, spec.height);
+        self.plan_programs(
+            dir,
+            Hint {
+                inputs,
+                programs: spec.materials,
+            },
+        )
+    }
+
+    fn plan_programs(&self, dir: &Path, hint: Hint) -> Result<Plan> {
         if !(1..=32768).contains(&hint.programs.len())
             || !(1..=10_000_000).contains(&(u64::from(hint.inputs.w) * u64::from(hint.inputs.h)))
         {
@@ -188,6 +226,40 @@ impl Generator<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_plans_never_reach_the_compiler() {
+        let generator = Generator {
+            layer_offset: 0,
+            spp: 16,
+            profile: false,
+            debug: "",
+        };
+        let inputs = |w| Inputs {
+            w,
+            h: 1080,
+            depth: 4.,
+            radius: 1.5,
+            round: false,
+            separate_channels: false,
+        };
+        for (width, materials) in [(0, 1), (2160, 0), (u32::MAX, 1)] {
+            let hint = Hint {
+                inputs: inputs(width),
+                programs: vec![json!({}); materials],
+            };
+            assert!(matches!(generator.plan_programs(Path::new("."),hint),
+                             Err(ref msg) if msg == "invalid compilation hint"));
+        }
+        // A precompile request must not use diagnostic state or launch Metal
+        // unless its arguments are valid.
+        for spp in [0, 4097] {
+            assert_eq!(
+                precompile(Path::new("."), spp).unwrap_err(),
+                "invalid precompile request"
+            );
+        }
+    }
 
     #[test]
     fn preview_requires_both_source_and_pipeline_family() {

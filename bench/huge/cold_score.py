@@ -1,4 +1,4 @@
-"""Check the same-project one-process compositor against a measured steady tier."""
+"""Check first-frame project composition against a measured steady tier."""
 
 import argparse
 import hashlib
@@ -55,6 +55,18 @@ def validate(record, scene, snapshot, timed, post):
         or record["first_ms"] != comp["first_ms"]
     ):
         raise ValueError("resource or clock mismatch")
+    if setup.get("parallel_post"):
+        start, launch, end = (
+            comp[k] for k in ("capture_start", "post_start", "post_done")
+        )
+        if (
+            not setup.get("staged")
+            or start != record["capture"]["started_at"]
+            or not 0 < start <= launch < end
+            or (end - start) * 1000 != record["first_ms"]
+            or (end - launch) * 1000 < comp["prep_ms"] + comp["rows"][0]["ms"]
+        ):
+            raise ValueError("inconsistent parallel clocks")
     export = 1000 * record["capture"]["seconds"]
     if setup.get("early"):
         ready = record["capture"]["published_ms"]

@@ -328,6 +328,38 @@ fn sample_group(pixels: u32, spp: u32, visibility: Option<usize>, wave: bool) ->
     1
 }
 
+/// Populate the on-disk pipeline archive for an existing project manifest.
+/// This is optional and separate from the first-render timer. No image or
+/// acceleration structure can be created through this entry point.
+pub fn precompile(dir: &Path, spp: u32) -> Result<Value> {
+    if !(1..=4096).contains(&spp) || std::env::var_os("NB_INSTANCED_PROFILE").is_some() {
+        return Err("invalid precompile request".into());
+    }
+    autoreleasepool(|_| {
+        let start = Instant::now();
+        let dev = system_default_device().ok_or("Metal required")?;
+        if !dev.supportsRaytracing() {
+            return Err("Metal ray tracing required".into());
+        }
+        let generator = pipeline::Generator {
+            layer_offset: crate::metal_pt::shading_tables().len(),
+            spp,
+            profile: false,
+            debug: "#define NB_BORDER 0\n",
+        };
+        let plan = generator.plan_snapshot(dir)?;
+        let (_, mut stats) = archive::compile(&dev, &plan.source, &plan.entries)?;
+        if stats["fallback"] != false
+            || stats["bytes"].as_u64().unwrap_or_default() == 0
+            || stats["errors"] != json!([])
+        {
+            return Err(format!("could not verify archive: {stats}"));
+        }
+        stats["precompile_ms"] = json!(start.elapsed().as_secs_f64() * 1000.);
+        Ok(stats)
+    })
+}
+
 pub fn render(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result<Value> {
     if !(1..=4096).contains(&spp)
         || !(1..=8).contains(&runs)
@@ -550,22 +582,13 @@ fn render_inner<'scope>(
         effective[2][0..2].fill(0.);
     }
 
-    let depth = spec.camera[6][0];
-    let radius = spec.camera[7][3];
-    let round = spec.stats.strands > 0;
+    let inputs = pipeline::Inputs::from_scene(&spec, w, h);
+    let (depth, radius, round) = (inputs.depth, inputs.radius, inputs.round);
     let generator = pipeline::Generator {
         layer_offset,
         spp,
         profile,
         debug: &debug,
-    };
-    let inputs = pipeline::Inputs {
-        w,
-        h,
-        depth,
-        radius,
-        round,
-        separate_channels: !spec.light_tree && spec.lamps.iter().any(|l| matches!(l[4][3] as u32 & 6, 2 | 4)),
     };
     let plan = generator.build(inputs, registers, &features, &shadows, &layouts);
     let predicted = preview.as_ref().is_some_and(|(code, _)| plan.same_code(code));

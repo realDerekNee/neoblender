@@ -1,4 +1,4 @@
-"""Run an unedited capture and composite in one background Blender process."""
+"""Run capture, then composite unless a concurrent Blender host owns the film."""
 
 import json
 import runpy
@@ -13,18 +13,19 @@ if not state["complete"] or not state["project_post"]:
 out = Path(job["out"])
 if not job.get("early"):
     (out / "ready").touch(exist_ok=False)
-scene = state["sc"]
-scene.render.use_compositing = True
-view = scene.view_settings
-view.view_transform, view.look, view.gamma, view.use_curve_mapping = state[
-    "project_view"
-]
-job.update(
-    source=job["out"],
-    width=scene.render.resolution_x,
-    compositor=job.get("compositor", "project"),
-)
-sys.argv[-1] = json.dumps(job)
-runpy.run_path(
-    str(folder / "composite.py"), init_globals={"capture_start": state["start"]}
-)
+if not job.get("parallel_post"):
+    scene = state["sc"]
+    scene.render.use_compositing = True
+    view = scene.view_settings
+    view.view_transform, view.look, view.gamma, view.use_curve_mapping = state[
+        "project_view"
+    ]
+    job.update(
+        source=job["out"],
+        width=scene.render.resolution_x,
+        compositor=job.get("compositor", "project"),
+    )
+    sys.argv[-1] = json.dumps(job)
+    runpy.run_path(
+        str(folder / "composite.py"), init_globals={"capture_start": state["start"]}
+    )

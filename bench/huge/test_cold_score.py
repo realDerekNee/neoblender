@@ -102,6 +102,25 @@ class FirstFrame(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.assess()
 
+    def test_parallel_launch_is_charged_from_the_same_clock(self):
+        self.record["job"].update(staged=True, early=True, parallel_post=True)
+        self.record["render"]["staged"] = True
+        self.record["capture"].update(started_at=2.0, published_ms=1600, layout_ms=900)
+        post = self.record["post"]
+        post.update(capture_start=2.0, post_start=2.7, post_done=6.0, prep_ms=1234)
+        self.assertEqual(self.assess()["other_ms"], 1550)
+        for field, value in [
+            ("capture_start", 1.0),
+            ("post_start", 1.9),
+            ("post_done", 5.5),
+            ("prep_ms", 3400),
+        ]:
+            original = post[field]
+            post[field] = value
+            with self.assertRaisesRegex(ValueError, "parallel clocks"):
+                self.assess()
+            post[field] = original
+
     def test_reject_different_effective_controls(self):
         self.record["render"]["effective_controls"] = [[0, 0, 1, 1]]
         self.timed["effective_controls"] = [[0, 10, 1, 1]]
