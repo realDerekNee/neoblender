@@ -75,8 +75,10 @@ def panel(version,rows):
         r,=[r for r in rows if r["scene"]==n and r["mode"]=="default"]
         text(d,(x,y),names[n],29,ink,True)
         text(d,(x+190,y+5),f'{r["w"]} × {r["h"]}     {r["spp"]} spp     {r["diff_pixels"]:,} 个像素不同',21,teal)
+        rep=max((r for r in read(ROOT/"controls.csv") if r["mode"]=="default" and r["scene"]==n),
+                key=lambda r:int(r["diff_pixels"]))["rep"]
         for k,b in enumerate(("r8scene",version)):
-            f=openpng(controls/n/"default"/f"0-{b}"/"frame.png")
+            f=openpng(controls/n/"default"/f"{rep}-{b}"/"frame.png")
             f.thumbnail((369,320),Image.Resampling.LANCZOS)
             xx=x+386*k
             text(d,(xx,y+68),"R8" if not k else "R9",23,muted,True)

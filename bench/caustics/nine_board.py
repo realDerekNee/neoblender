@@ -144,3 +144,41 @@ def main():
 
 if __name__=="__main__":
     main()
+
+def width_sheet(setting):
+    selected=[r for r in read(ROOT/"water-edges.csv") if r["setting"]==setting and r["seed"]!="42"]
+    if len(selected)!=54:
+        raise ValueError("All three complete water profiles required")
+    im,d=sheet(1620,1086)
+    text(d,(55,34),"水杯焦散     /     亮带边缘宽度偏差",40,ink,True)
+    text(d,(55,110),"10%–90% 亮度过渡宽度    ·    Neo 减去 Cycles 局部 131,072 spp    ·    单位为像素",24,muted)
+    palette={"101":teal,"353":gold,"587":blue}
+    for i,(key,col) in enumerate(palette.items()):
+        x=60+i*240
+        d.ellipse((x,191,x+18,209),fill=col)
+        text(d,(x+31,182),"种子 "+key,22,col,True)
+    text(d,(980,181),"负值偏窄，正值偏宽     /     容差 ±1 px",22,muted)
+    columns=sorted(set(int(v["x"]) for v in selected))
+    for panel,side in enumerate(("upper","lower")):
+        top=257+panel*370
+        text(d,(60,top-4),"上侧" if panel==0 else "下侧",26,ink,True)
+        for j,v in enumerate((1,.5,0,-.5,-1)):
+            y=top+25+61*j
+            col=red if abs(v)==1 else muted if v==0 else "#354458"
+            d.line((222,y,1540,y),col,2 if v==0 else 1)
+            text(d,(144,y-16),f"{v:+.1f}" if v else " 0.0",21,muted)
+        for i,v in enumerate(columns):
+            x=286+i*148
+            text(d,(x-26,top+285),str(v),20,muted)
+            for k,(seed,col) in enumerate(palette.items()):
+                row,=[a for a in selected if int(a["x"])==v and a["side"]==side and a["seed"]==seed]
+                delta=float(row["delta_px"])
+                xx=x+22*(k-1)
+                y=top+147-round(delta*122)
+                d.ellipse((xx-8,y-8,xx+8,y+8),fill=col)
+    text(d,(58,1007),"横坐标为图像列号",22,muted)
+    peak=max(abs(float(r["delta_px"])) for r in selected)
+    total=sum(int(r["ok"]) for r in selected)
+    text(d,(845,1004),f"{total}/54 通过      最差绝对偏差 {peak:.4f} px",26,teal,True)
+    im.save(ROOT/"widths.png")
+    return [sum(abs(float(r[col]))<=1 for r in selected) for col in ("delta_half_a","delta_half_b")]

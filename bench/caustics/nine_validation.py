@@ -10,7 +10,8 @@ from nine_score import ROOT, criteria, read, csvfile, load, out, prod, TOL, focu
 def ledger():
     groups=defaultdict(dict)
     edges=[]
-    fixed=focus_widths(load(prod/"1920/water/cycles/probmean.png"))
+    refs={key:focus_widths(load(prod/f"1920/water/cycles/prob{key}.png")) for key in ("first","last","mean")}
+    fixed=refs["mean"]
     for row in read(ROOT/"compare.csv"):
         n=row["scene"]
         seed=int(row["seed"])
@@ -23,6 +24,8 @@ def ledger():
                 edges.append(dict(setting=group(row["tag"]),seed=seed,x=key[0],side=key[1],
                     reference_px=round(ref["edge10_90"],6),neo_px=round(sample["edge10_90"],6),
                     delta_px=round(diff,6),ok=int(abs(diff)<=TOL),
+                    delta_half_a=round(sample["edge10_90"]-refs["first"][key]["edge10_90"],6),
+                    delta_half_b=round(sample["edge10_90"]-refs["last"][key]["edge10_90"],6),
                     peak_delta=round(sample["peak"]-ref["peak"],6)))
         key=(n,group(row["tag"]))
         assert seed not in groups[key]
