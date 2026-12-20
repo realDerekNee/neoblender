@@ -8,7 +8,7 @@ from build import stamp
 from run9 import base, base8
 from gate9 import order
 from review9 import gather, dump, load
-import locations9, plates9, shift9, paired9
+import locations9, plates9, shift9, paired9, spots9
 
 
 def csvdata(file):
@@ -128,10 +128,10 @@ def sanity(proof, selected):
                 )
         assert abs(float(z["ratio"]) - float(z["cycles_s"]) / float(z["neo_s"])) < 1.0e-7
     dump(proof / "accepted.csv", verified)
-    assert len(verified) == 78
+    assert len(verified) == 26 * len(selected)
 
 
-def run(out, release):
+def run(out, release, available=False):
     proof = out / "proof"
     proof.mkdir(parents=True, exist_ok=True)
     gather(proof, release)
@@ -139,15 +139,30 @@ def run(out, release):
     paired9.paired()
     measured_runs(proof, release)
     selected = {r["scene"]: r for r in csvdata(proof / "ratios.csv")}
-    assert set(selected) == {"phone", "stage", "perfume"}
+    if not available:
+        assert set(selected) == {"phone", "stage", "perfume"}
     sanity(proof, selected)
+    if available:
+        print("Snapshot only. Full comparisons available for", sorted(selected))
+        return
     nb, cy = [selected["perfume"][k] for k in ("neo", "cycles")]
     locations9.inspect(proof, nb, cy)
     shift9.align_residuals(proof, nb, cy)
     phone, stage = [selected[n]["neo"] for n in ("phone", "stage")]
     phone_cap, stage_cap = [int(selected[n]["cycles"].split("-")[1]) for n in ("phone", "stage")]
     plates9.run(out, nb, cy, phone, stage, phone_cap, stage_cap)
+    spots9.chart(out / "positions.png", nb, cy)
+    frames = out / "frames"
+    frames.mkdir(exist_ok=True)
+    for n, i in [("perfume", 31), ("phone", 16), ("stage", 60)]:
+        for r in csvdata(proof / "accepted.csv"):
+            if r["scene"] == n and int(r["frame"]) == i:
+                dest = frames / f"{n}-{i}-{r['engine']}.png"
+                shutil.copyfile(r["path"], dest)
+                assert sha(dest) == r["sha256"]
+        shutil.copyfile(plates9.hero(n, i), frames / f"{n}-{i}-2048.png")
 
 
 if __name__ == "__main__":
-    run(Path(sys.argv[1]), sys.argv[2])
+    assert __debug__ and sys.argv[3:] in ([], ["--available"])
+    run(Path(sys.argv[1]), sys.argv[2], bool(sys.argv[3:]))

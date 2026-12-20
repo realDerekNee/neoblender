@@ -80,6 +80,7 @@ run_volume_batch "$t"/run9.py native wisp glass96 perfume 1792 96 4
 run_volume_batch "$t"/sweep9.py wisp 80 1280 1536 1792 2048
 run_volume_batch "$t"/run9.py native wisp glass80 perfume 1792 80 5
 run_volume_batch "$t"/run9.py native wisp glass1280 perfume 1280 80 4 56 11 60 51
+run_volume_batch "$t"/run9.py native wisp glass1280 perfume 1280 80 5
 run_volume_batch "$t"/capture9.py soft2048 80 100 31 6 36
 run_volume_batch "$t"/capture9.py soft2048 80 100
 ```
@@ -87,6 +88,30 @@ run_volume_batch "$t"/capture9.py soft2048 80 100
 ```sh
 "$py" "$t"/test_gate9.py
 "$py" "$t"/proof9.py "$q"/out wisp
+run_volume_batch "$t"/sampling9.py wisp "$q"/out
+"$py" "$t"/verify9.py "$q"/out/proof
 ```
 
 proof9 按构建指纹筛选内核版本。只有完整的 13 帧且满足共同验收的档位才可参与速度表。中间实验版保留在分档表，不参与最终排名。每个镜头分别对双方的通过档按总时间排序。原生 OIDN 在三个指定窗口任一失分就不能用于香水分母或分子。匿名包不参与调参，本轮的对照图不属于匿名盲看。
+
+sampling9 将竖边和瓶身的带留白小窗单独导出为采样示意图，不把它们当作计时或验收图。最高档在 1280、1536、1792、2048 样本的竖边小窗里应当有相同的位置。报告中的 1080p 原图副本只在交付目录保存，仓库内的 200% 对照和分数保留图片对应的 SHA-256。
+
+已经拿到报告时，以下命令仅用 Python 标准库复核整图、细闪门槛、构建筛选、获选计时和独立种子的汇总。重新从渲染像素计算所有指标仍需上述原始数据。
+
+```sh
+python3 bench/volume/v9/verify9.py reports/renderer-volume/round9/proof
+```
+
+共享盘空间波动时，本轮把本分支第二轮的 38 份旧诊断 NPY 和第三至五轮的 22 份旧诊断 AOV 也按第八轮格式无损收纳，合计释放 1148479792 字节。没有改动原始图像、场景或留出集。每项转换已做 SHA-256 和逐字节回读，可按第八轮 REPLAY.md 中的 restore8.py 恢复。当前轮脚本无需展开旧 AOV。
+
+另有 84 份可重建的旧 Cargo 缓存已逐字节核对并以 zstd 收纳，位于 target/r3、target/vol5/upstream/.audit/target、target/vol7/upstream-r6/.audit/target 下，后缀 .rlib.zst 或 .rmeta.zst，仅涉及这些旧缓存。完整映射与原始 SHA-256 见报告 proof/old-artifacts.log，路径相对于 target。需要旧文件时可对单个文件执行 zstd -d。当前构建不依赖它们。
+
+## 不完整的计时断点
+
+只有在一支片的双方都跑完且通过时才会写该片的倍数。尚未齐全时可在新目录用以下命令汇出当前进度，它会标出未完成场景。去掉 --available 时会严格要求三支片 78 行全部齐备。port_check9 只检查 R7 预发布光路差异的三方文本兼容性和已保存的 RNA 字段，不会替换内核。它需要本地存在对应的审查分支提交。
+
+```sh
+"$py" "$t"/proof9.py "$q"/snapshot wisp --available
+"$py" "$t"/verify9.py "$q"/snapshot/proof --available
+"$py" "$t"/port_check9.py "$q"/snapshot/proof/r7-trial.json
+```
