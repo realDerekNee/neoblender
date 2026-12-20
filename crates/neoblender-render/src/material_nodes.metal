@@ -890,7 +890,12 @@ device const float4 *node_eval(device const float4 *g, thread const NodePoint &q
     device const float4 *op = g + 12;
     for (uint i = 0; i < uint(g[11].x); i++) {
         uint len=uint(op[0].z);
-        node_op(g,q,r,i,uint(op[0].x),uint(op[0].y),len,uint4(op[1]),uint4(op[2]),uint2(op[3].xy),op+4);
+#ifdef NB_INSTANCED
+        uint slot=uint(op[0].w);
+#else
+        uint slot=i;
+#endif
+        node_op(g,q,r,slot,uint(op[0].x),uint(op[0].y),len,uint4(op[1]),uint4(op[2]),uint2(op[3].xy),op+4);
         op+=4+len;
     }
     return op;

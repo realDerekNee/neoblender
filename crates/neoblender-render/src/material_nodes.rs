@@ -147,9 +147,17 @@ impl Program {
     // Literal values, image offsets and instance attributes remain buffer
     // reads. The same source can therefore serve different animation frames.
     pub(crate) fn specialize(&self, single_light: bool) -> Option<String> {
+        self.emit_graph(single_light, false)
+    }
+
+    pub(crate) fn specialize_compact(&self) -> Option<String> {
+        self.emit_graph(false, true)
+    }
+
+    fn emit_graph(&self, single_light: bool, compact: bool) -> Option<String> {
         use std::fmt::Write;
         let count = self.rows[11][0] as usize;
-        if count > 40 {
+        if count > if compact { 44 } else { 40 } {
             return None;
         }
         // The unrolled evaluator is independent of the lighting estimator.
@@ -162,7 +170,8 @@ impl Program {
         let mut literals = Vec::with_capacity(count);
         let mut ray_input = false;
         for i in 0..count {
-            let [code, mode, len, _] = self.rows[offset].map(|x| x as usize);
+            let [code, mode, len, slot] = self.rows[offset].map(|x| x as usize);
+            let i = if compact { slot } else { i };
             ray_input |= (35..=37).contains(&code);
             let rows = offset + 4;
             literals.push((code == 0).then(|| self.rows[rows]));

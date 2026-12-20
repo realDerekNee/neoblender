@@ -10,10 +10,10 @@ mod features;
 mod footprint;
 mod moments;
 mod pipeline;
+mod registers;
 
-// Small wavefront programs often share a layout but not texture IDs or
-// constants. Reuse the checked node emitter. Bound code size on both axes,
-// and keep the interpreter for every graph if the complete set does not fit.
+// Specialize small layouts, not texture IDs or constants. If any program
+// needs the VM, zero selects the interpreted branch of the same kernel.
 #[derive(Default)]
 struct Layouts {
     bodies: Vec<String>,
@@ -26,20 +26,19 @@ struct Layouts {
 
 impl Layouts {
     fn observe(&mut self, p: &mut Program) {
-        if self.fallback {
-            return;
-        }
-        let Some(body) = p.specialize(false) else {
+        p.rows[8][3] = 0.;
+        let Some(body) = p.specialize_compact() else {
             self.fallback = true;
             return;
         };
         let id = self.bodies.iter().position(|x| *x == body).unwrap_or(self.bodies.len());
         if id == self.bodies.len() {
-            self.ops += p.rows[11][0] as usize;
-            if id >= 16 || self.ops > 320 {
+            let cost = p.rows[11][0] as usize;
+            if id >= 32 || self.ops + cost > 896 {
                 self.fallback = true;
                 return;
             }
+            self.ops += cost;
             self.bodies.push(body);
         }
         if p.medium {
@@ -50,10 +49,14 @@ impl Layouts {
         p.rows[8][3] = (id + 1) as f32;
     }
     fn source(&self) -> String {
-        if self.fallback || self.bodies.is_empty() {
+        if self.bodies.is_empty() {
             return String::new();
         }
-        format!("#define NB_UNROLLED 1\n{}", self.graph(u32::MAX))
+        if self.fallback {
+            self.graph(u32::MAX)
+        } else {
+            format!("#define NB_UNROLLED 1\n{}", self.graph(u32::MAX))
+        }
     }
     // Emitted inside the optical depth loop. Do not inline all of the
     // surface shaders in every path and shadow step. Share the original
@@ -76,7 +79,11 @@ impl Layouts {
                 body.replace("#define NB_UNROLLED 1", "")
             ));
         }
-        code.push_str("default:return g;}\n");
+        code.push_str(if self.fallback {
+            "default:break;}\n"
+        } else {
+            "default:return g;}\n"
+        });
         code
     }
 }
@@ -570,7 +577,6 @@ fn render_inner<'scope>(
         .map_err(|e| format!("{}: {e}", m["name"]))?;
         features.observe(m);
         let n = code.len();
-        max_regs = max_regs.max(program.rows[11][0] as u32);
         if program.queries {
             return Err("AO/bevel node query on instanced geometry not supported".into());
         }
@@ -589,6 +595,8 @@ fn render_inner<'scope>(
                 ),
             program.rows[11][3] as u32,
         ));
+        // Shadow slicing above relies on the original DAG numbering.
+        max_regs = max_regs.max(registers::compact(&mut program));
         layouts.observe(&mut program);
         code.extend(program.rows);
         if pending {
@@ -625,7 +633,7 @@ fn render_inner<'scope>(
         profile,
         debug: &debug,
     };
-    let plan = generator.build(inputs, registers, &features, &shadows, &layouts);
+    let plan = generator.build(inputs, max_regs, &features, &shadows, &layouts);
     let predicted = preview.as_ref().is_some_and(|(code, _)| plan.same_code(code));
     let pipeline::Plan {
         group,
@@ -1331,7 +1339,7 @@ mod tests {
     }
 
     #[test]
-    fn variant_uses_structure_and_falls_back_as_a_unit() {
+    fn variant_keeps_short_layouts_and_interprets_long_ones() {
         let mut m = material(6);
         let mut programs = Layouts::default();
         for v in [0.2, 0.7] {
@@ -1346,9 +1354,12 @@ mod tests {
         assert_eq!(programs.source().matches("NB_UNROLLED").count(), 1);
         assert!(!programs.source().contains("0.7"));
         let mut p = Program::read_instanced(Path::new("."), &m, &mut Atlas::default()).unwrap();
-        p.rows[11][0] = 41.;
+        p.rows[11][0] = 45.;
         programs.observe(&mut p);
-        assert!(programs.source().is_empty());
+        assert_eq!(p.rows[8][3], 0.);
+        assert!(programs.source().contains("case 1u:"));
+        assert!(programs.source().contains("default:break;"));
+        assert!(!programs.source().contains("NB_UNROLLED"));
     }
 
     #[test]
@@ -1373,7 +1384,7 @@ mod tests {
         p.rows[11][0] = 4.;
         layouts.observe(&mut p);
         assert_eq!(layouts.medium_source().matches("case ").count(), 2);
-        p.rows[11][0] = 41.;
+        p.rows[11][0] = 45.;
         layouts.observe(&mut p);
         assert!(layouts.medium_source().contains("node_eval"));
     }

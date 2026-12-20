@@ -132,7 +132,7 @@ impl Generator<'_> {
                 &include_str!("../instanced.metal").replace("// SHADOW_GRAPH", &shadows.source())
             )
     );
-        let specialize = wave && !layouts.fallback;
+        let specialize = (wave && !layouts.fallback) || (deferred && !layouts.bodies.is_empty());
         let source = if specialize {
             source
                 .replace("// NB_COMPILED_GRAPH", &layouts.source())
@@ -216,9 +216,9 @@ impl Generator<'_> {
             m["node_instance"] = json!(vec![[0.; 4]; 11]);
             m["node_attr"] = json!(0);
             let mut p = Program::layout_instanced(dir, &m, &mut atlas, 3)?;
-            registers = registers.max(p.rows[11][0] as usize);
             features.observe(&m);
             shadows.add(&m, &mut p);
+            registers = registers.max(registers::compact(&mut p));
             layouts.observe(&mut p);
         }
         Ok(self.build(hint.inputs, registers, &features, &shadows, &layouts))
