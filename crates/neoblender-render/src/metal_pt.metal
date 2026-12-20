@@ -12,7 +12,6 @@ using namespace raytracing;
 #define INV_PI_F 0.31830988618379067154f
 
 constant uint MAX_DIFFUSE = 4;
-constant uint MAX_GLOSSY = 4;
 constant uint MAX_TRANSMISSION = 12;
 constant uint MAX_TRANSPARENT = 8;
 constant uint MAX_VOLUME = 0;
@@ -20,8 +19,15 @@ constant uint MAX_VOLUME = 0;
 #define NB_REF 0
 #endif
 #ifndef NB_UNCLAMPED
-#define NB_UNCLAMPED 0
+#define NB_UNCLAMPED 1
 #endif
+#ifndef NB_RECIPROCAL
+#define NB_RECIPROCAL 1
+#endif
+#ifndef NB_BLUR
+#define NB_BLUR 0
+#endif
+constant uint MAX_GLOSSY = NB_RECIPROCAL ? 8u : 4u;
 constant float CLAMP_INDIRECT = 30.0f;
 constant float FILTER_GLOSSY = 1.0f;
 constant float COAT_IOR = 1.5f;
@@ -939,16 +945,16 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
             w *= 1.f - energy;
         }
     }
-    float coat_w = NB_REF ? saturate(coat_in) : max(coat_in, 0.0f);
+    float coat_w = NB_RECIPROCAL ? saturate(coat_in) : max(coat_in, 0.0f);
     if (coat_w > WEIGHT_CUTOFF) {
         float3 cn = ensure_valid_specular_reflection(ng, wi, n);
         float cr = clamp(coat_roughness, 0.0f, 1.0f);
         float ca = cr * cr;
         float mu = max(dot(wi, cn), 0.0f);
         float f0 = f0_from_ior(COAT_IOR);
-        float albedo = NB_REF ? layer_reflection(tab, ca, mu, COAT_IOR)
+        float albedo = NB_RECIPROCAL ? layer_reflection(tab, ca, mu, COAT_IOR)
                               : mix(f0, 1.0f, tab_s_ior(tab, ca, mu, COAT_IOR));
-        float3 em = NB_REF ? float3(1.f) : energy_multiplier(tab, ca, mu, float3(fresnel_dielectric_fss(COAT_IOR)));
+        float3 em = NB_RECIPROCAL ? float3(1.f) : energy_multiplier(tab, ca, mu, float3(fresnel_dielectric_fss(COAT_IOR)));
         float3 cw = w * coat_w;
         Lobe l; l.kind = K_COAT; l.n = cn; l.alpha = max(ca, blur); l.eta = COAT_IOR; l.tint = float3(1);
         l.weight = cw * em; l.sw = avg3(cw) * albedo;
@@ -973,7 +979,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
     float metallic = clamp(metallic_in, 0.0f, 1.0f);
     if (metallic > WEIGHT_CUTOFF) {
         float3 fss = mix(cb, float3(1.0f), 1.0f / 21.0f);
-        float3 em = NB_REF ? float3(1.f) : energy_multiplier(tab, alpha0, mu, fss);
+        float3 em = NB_RECIPROCAL ? float3(1.f) : energy_multiplier(tab, alpha0, mu, fss);
         float3 mw = w * metallic;
         float s = pow(1.0f - mu, 5.0f);
         float3 alb = mix(cb, float3(1.0f), s);
@@ -1008,14 +1014,14 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         float f0 = f0_from_ior(ior);
         float s = tab_s_ior(tab, alpha0, mu, max(ior, 1.0f / ior));
         float albedo = mix(f0, 1.0f, s);
-        float3 em = NB_REF ? float3(1.f) : energy_multiplier(tab, alpha0, mu, float3(fresnel_dielectric_fss(ior)));
+        float3 em = NB_RECIPROCAL ? float3(1.f) : energy_multiplier(tab, alpha0, mu, float3(fresnel_dielectric_fss(ior)));
         // Multiscatter darkening em * E rides on the layer, as Cycles' closure_layer_albedo (pathtracer.rs).
-        float layer = NB_REF ? layer_reflection(tab, alpha0, mu, ior)
+        float layer = NB_RECIPROCAL ? layer_reflection(tab, alpha0, mu, ior)
                              : albedo * em.x * tab_e(tab, alpha0, mu).x;
         Lobe l; l.kind = K_SPEC; l.n = sn; l.alpha = max(alpha0, blur); l.eta = ior; l.tint = float3(1);
         l.weight = w * em; l.sw = avg3(w) * layer;
         float escaped = layer;
-        if (NB_REF && coat_w > WEIGHT_CUTOFF) {
+        if (NB_RECIPROCAL && coat_w > WEIGHT_CUTOFF) {
             float cr = saturate(m.p2.x);
             float blocked = coat_loss(tab, alpha0, mu, ior, cr * cr).x;
             escaped = max(0.f, layer - coat_w * blocked / coat_entry);
@@ -1161,7 +1167,7 @@ inline float3 legacy_hair_sample(thread const Lobe &l,float3 wi,float2 uv,thread
 
 // returns f*cos in xyz, pdf in w
 inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_trans) {
-    if (NB_REF && l.kind != K_DIFFUSE && l.kind <= K_GLASS && l.alpha == 0.f) return float4(0);
+    if (NB_RECIPROCAL && l.kind != K_DIFFUSE && l.kind <= K_GLASS && l.alpha == 0.f) return float4(0);
     float3 n = l.n;
     if (l.kind == K_FIBER) {
         if (l.eta > 1.f) return fiber_eval(l,wi,wo);
@@ -1282,7 +1288,7 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
     // the single-scatter transmission has no support (pathtracer.rs).
     float3 h = hu / hl;
     float chi = dot(h, wi), cho = dot(h, wo);
-    if (NB_REF && is_trans && (chi * cho >= 0.f || chi * dot(h, n) <= 0.f)) return float4(0);
+    if (NB_RECIPROCAL && is_trans && (chi * cho >= 0.f || chi * dot(h, n) <= 0.f)) return float4(0);
     float fr = fresnel_dielectric(fabs(chi), eta).x;
     float3 refl = float3(fr);
     float3 tr = l.tint * (1.0f - fr);
@@ -1325,7 +1331,7 @@ inline float node_bump_visibility(float4 frame, float3 n, float3 wo) {
 #endif
 
 inline float2 residual_energy(device const float *tab, thread const Lobe &l, float mu) {
-    if (!NB_REF && (!FC_HAS_TRANSMISSION || l.kind != K_GLASS)) return float2(0);
+    if (!NB_RECIPROCAL && (!FC_HAS_TRANSMISSION || l.kind != K_GLASS)) return float2(0);
 #ifdef NB_NODES
     if (l.kind == K_GLASS && !l.multiple) return float2(0);
 #endif
@@ -1415,7 +1421,7 @@ inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, fl
     float p = min(loss.x, 0.9f);
     r.w *= 1.f - p;
     float mu = trans ? -dot(l.n, wo) : dot(l.n, wo);
-    if (NB_REF && l.kind == K_METAL) {
+    if (NB_RECIPROCAL && l.kind == K_METAL) {
         if (!trans && mu > 0.f && l.alpha > 1.e-4f) {
             r.w += p * mu * INV_PI_F;
             r.xyz *= conductor_gain(c.tab,l,dot(l.n,wi)) * conductor_gain(c.tab,l,mu);
@@ -1436,7 +1442,7 @@ inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, fl
         if (l.kind == K_GLASS) color = mix(l.tint, float3(1.f), fresnel);
         r.xyz += l.weight * multi_tint(color, loss.y) * factor;
     }
-    if (NB_REF) r.xyz *= exit_layer(c, l.kind, wo);
+    if (NB_RECIPROCAL) r.xyz *= exit_layer(c, l.kind, wo);
     return r;
 }
 
@@ -1463,7 +1469,7 @@ inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo, uint h
     bool geo_trans = dot(c.ng, wo) < 0.0f;
     float3 f = float3(0);
     float pdf = 0.0f;
-#if NB_REF
+#if NB_RECIPROCAL
     for (uint i = 0; i < (FC_FIXED_LOBES ? MAX_LOBES : c.n); ++i) {
         if (c.lobes[i].sw <= 0.f) continue;
         float4 r = compensated_lobe(c, c.lobes[i], wi, wo, geo_trans);
@@ -1529,7 +1535,7 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
     if (c.n == 0 || c.sw_sum <= 0.0f) return false;
     float target = u.x * c.sw_sum;
     Lobe l = pick_lobe(c, target);
-    if (NB_REF && l.kind == K_METAL && l.alpha == 0.f) {
+    if (NB_RECIPROCAL && l.kind == K_METAL && l.alpha == 0.f) {
         float cosine = saturate(dot(wi, l.n));
         wo = 2.f * cosine * l.n - wi;
         f = l.weight * mix(l.tint, float3(1.f), pow(1.f - cosine, 5.f));
@@ -1544,7 +1550,7 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
         label = L_STRAIGHT;
         return true;
     }
-#if NB_REF
+#if NB_RECIPROCAL
     if (l.kind != K_DIFFUSE && l.kind <= K_GLASS && l.alpha == 0.f) {
         float ci = saturate(dot(wi,l.n));
         float2 fc = fresnel_dielectric(ci,l.eta);
@@ -1636,7 +1642,7 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
         // u.w was unused for diffuse, independent of the lobe choice.
         // Mirror-folded area sample. See mirror_proposal in pathtracer.rs.
         // No shortcuts around intersection, shadows, or the mirror boundary.
-        if (NB_REF && dot(guide.xyz, guide.xyz) > 0.5f) {
+        if (NB_RECIPROCAL && guide.w <= 0.f && all(guide == ctx.P->glass_guide) && dot(guide.xyz, guide.xyz) > 0.5f) {
             float3 m = guide.xyz;
             float3 origin = p + 2.f * (guide.w - dot(m, p)) * m;
             for (uint i = 0; i < ctx.P->n_lights; ++i) {
@@ -1663,7 +1669,7 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
                 break;
             }
         }
-        if (!NB_REF && guide.w<0.f && dot(l.n,guide.xyz)>0.f) {
+        else if (!NB_REF && guide.w<0.f && dot(l.n,guide.xyz)>0.f) {
             // Tilt the projected disk using the tangential part of the
             // incident moment. With x along the tilt, p = cos/pi * (1+k*x).
             // Invert the linear density along each disk chord. This
@@ -4123,7 +4129,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if (m.flags & 64u) rough=min(1.f,pow(pow(rough,4.f)+1.f-m.pscale*m.pscale,.25f));
 
         float blur_pdf = (P.limits.w ? P.controls.z : FILTER_GLOSSY) * st.min_ray_pdf;
-        float blur = !NB_REF && blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
+        float blur = (NB_BLUR || (!NB_REF && P.limits.w)) && blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
 
         Aov aov;
         aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
@@ -5921,7 +5927,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             if (backfacing) n = -n;
 
             float blur_pdf = FILTER_GLOSSY * min_ray_pdf;
-            float blur = !NB_REF && blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
+            float blur = NB_BLUR && blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
 
             Aov aov;
             aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
