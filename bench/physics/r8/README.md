@@ -1,5 +1,9 @@
 # R8 · d110 光路拆分
 
+[完整中文报告](measurements/REPORT.md) · [13 条线移植命令](measurements/CURRENT.md) · [逐线验证](measurements/BRANCHES.md) · [离线补丁包](measurements/audit-r8-ports.zip)
+
+下文按诊断顺序保留中间实验。目录下的阶段补丁用于复现，交接使用 measurements/CURRENT.md 的逐线范围。
+
 使用 R7 material-nodes 端口 b3aecae3 的原始捕获和未降噪 AOV。Blender 5.3.0，mr_elephant.blend，SHA-256 为 bb98fd4ebcf7c45ad04ffcad01c799654e285db97575bee5b63f79b87178321f。Fast Viewport 层，HERO，相机 228×128，Cycles CPU 42/83 与 Neo Metal 117 各 64 spp。对照用相同场景文件，包括源文件缺失的外链图片。所有数值为线性 RGB 算术均值。
 
 * cycles.py 在 Blender 后台读取原件，参数为输出目录、变体、样本数和种子列表。readexr.cc 用 OpenEXR 拆分多层文件。

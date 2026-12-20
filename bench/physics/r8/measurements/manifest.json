@@ -1,0 +1,220 @@
+[
+  {
+    "line": "first-frame",
+    "branch": "explore/first-frame",
+    "base": "9c7077b9db2b22622769000790ed660338a2c497",
+    "port": "88fec635263b594772080860f72f4f6976812c4e",
+    "commits": [
+      "88fec635263b594772080860f72f4f6976812c4e"
+    ],
+    "tip": "ccc9d0f5b42e530d569f4f50008d484308122200",
+    "taken": "R7",
+    "simulation_start": "ccc9d0f5b42e530d569f4f50008d484308122200",
+    "tree": "b4d1734cb1a50fdd34388eadb2a9597a27354eda",
+    "dry_merge": "True",
+    "same_source": "False",
+    "patch_sha256": "c380471ea31c98d6851a93ce483aa4673dc0318321e4c0f0bcae97fdf303d306"
+  },
+  {
+    "line": "fuzz-vs-cycles",
+    "branch": "explore/fuzz-vs-cycles",
+    "base": "5a7d72fdf97ca7474930198c0b35036ce6315f9a",
+    "port": "168d461f763ec3f07a3099200c69286143af9f49",
+    "commits": [
+      "168d461f763ec3f07a3099200c69286143af9f49"
+    ],
+    "tip": "0885ca349a3224c2c5d3f4dfaea904830e2f3f23",
+    "taken": "R6",
+    "simulation_start": "cff4419124921ce891d9c7e47665a5426b81e8ae",
+    "tree": "52736e6c475d51839fa826b7ad231e8d5ccf01ee",
+    "dry_merge": "True",
+    "same_source": "True",
+    "patch_sha256": "c75d070c76018fbec4b1b7f0e1f360599f46fe879d701e9f585a58d4003d8997"
+  },
+  {
+    "line": "huge-scenes",
+    "branch": "explore/huge-scenes",
+    "base": "c5fe8fe89e543538f197c01f80cc4f51430f005e",
+    "port": "ba960cb31f7e0398aca3f31bfc15d3088574d04e",
+    "commits": [
+      "4200b5ceacf6a6a1c7aeb5b202793c989f11714b",
+      "b9ccdcdbaaf49a0fa52e081857cd03970ac41cc2",
+      "ba960cb31f7e0398aca3f31bfc15d3088574d04e"
+    ],
+    "tip": "f2adb3ca525ed7030cd489fedbc0e5d1a82c5eb8",
+    "taken": "R7",
+    "simulation_start": "f2adb3ca525ed7030cd489fedbc0e5d1a82c5eb8",
+    "tree": "1dc9cf16dd3b84e91cf0ad09167993aef3313a18",
+    "dry_merge": "True",
+    "same_source": "False",
+    "patch_sha256": "73fb03577ce5ab30a520985f1ddb9a7dcc3cce054535afe13e143ff8bb1eab55"
+  },
+  {
+    "line": "material-nodes",
+    "branch": "explore/material-nodes",
+    "base": "b3aecae3dd7c12f3ae4645d3072bab255453856e",
+    "port": "db9cb7bcfe1063790c8118ee230c7f18be32481a",
+    "commits": [
+      "ba015b1d199c552d12913594145a688cc7d7b20b",
+      "70b88e536c79341468544cb73f97d0e6f6e83438",
+      "0cd6e9b0621ff0e292e57ecca71f73d0c83b6743",
+      "db9cb7bcfe1063790c8118ee230c7f18be32481a"
+    ],
+    "tip": "5a70da066ce0bdfb9999f2eeb18c16060efa3365",
+    "taken": "R6",
+    "simulation_start": "46ff39965b8e36b4ce1dd1e067db0057beb94ded",
+    "tree": "0cd10361e17539772e832fd5b4e8b5b46e31d593",
+    "dry_merge": "True",
+    "same_source": "True",
+    "patch_sha256": "0a51b7b162e4b12e92783a83f4c6a0cf2579fc58935ebd0d50b8dbbb871dabc5"
+  },
+  {
+    "line": "production-scenes",
+    "branch": "explore/production-scenes",
+    "base": "495278f68b777eda1f9a9986b6f1fe901e35a2fb",
+    "port": "7dd43e8fd46bdb38f8ba0e4330a7f9ac99307327",
+    "commits": [
+      "af793d343f6e506dec5c45a498c17968a80710d7",
+      "7dd43e8fd46bdb38f8ba0e4330a7f9ac99307327"
+    ],
+    "tip": "2973d5ce548e379eb26b9a5503e0310f0fe0f6a8",
+    "taken": "R7",
+    "simulation_start": "2973d5ce548e379eb26b9a5503e0310f0fe0f6a8",
+    "tree": "a982d4dbffa2110b82cd6856208db1981a2b7f2c",
+    "dry_merge": "True",
+    "same_source": "False",
+    "patch_sha256": "2493b5441acfd2916d417b8ed76d367451c82bd8dd01fe0eba892a610a97030a"
+  },
+  {
+    "line": "render-layers",
+    "branch": "explore/render-layers",
+    "base": "f39979a64881b7078ba1a6dc8aed0f0547f4bf25",
+    "port": "8b9091365f5a2f1ea4a2de2c68ea8bcba0e7b05c",
+    "commits": [
+      "826deaf851d63cd997d63766887d7f3fd67218db",
+      "0d97d90cce139c78aaa0259c0f3d405447d5fcc9",
+      "07ca123fc24c4c4c56707d629eff4d03bd58c4cf",
+      "8b9091365f5a2f1ea4a2de2c68ea8bcba0e7b05c"
+    ],
+    "tip": "96a0ee9fb3f2b143f1b798fcb461b72bb5449f38",
+    "taken": "R6",
+    "simulation_start": "864983f9bb3ba5888da60ef60e1965e834d149f0",
+    "tree": "0ffef22252a31e8db24305155fa835ac9f4c78bf",
+    "dry_merge": "True",
+    "same_source": "True",
+    "patch_sha256": "435302ae89192b1436d9aa9e02be57003061279fd668d991364e300d35b5d0ec"
+  },
+  {
+    "line": "render-studio",
+    "branch": "render-studio",
+    "base": "4b49e59de4bde1e95af76d035a24e4f0c7b5d3b4",
+    "port": "7d6a2b977e56fedac4cd92d682453384096b3af8",
+    "commits": [
+      "7d6a2b977e56fedac4cd92d682453384096b3af8"
+    ],
+    "tip": "85323c71ebc74109f239918d480ac43b7a62b3bf",
+    "taken": "R6",
+    "simulation_start": "865203f18b46cc1ccd0e8df51693970469a12626",
+    "tree": "e44edff588a91a56ae75dd635040a9abdcc29ce8",
+    "dry_merge": "True",
+    "same_source": "True",
+    "patch_sha256": "6a6a3642fb769465836e01d94ddcca365be6343c75ac66532f152edc0efe4875"
+  },
+  {
+    "line": "renderer-caustics",
+    "branch": "explore/renderer-caustics",
+    "base": "55c6e5207049cdc24a8d187eda9a931feba1002b",
+    "port": "6e2e0cd343b7cf5406bcbecca6be59e06ecf6f53",
+    "commits": [
+      "6e2e0cd343b7cf5406bcbecca6be59e06ecf6f53"
+    ],
+    "tip": "42a87d5805d4a725c6e2c28a1dd8619502a4e01a",
+    "taken": "R7",
+    "simulation_start": "42a87d5805d4a725c6e2c28a1dd8619502a4e01a",
+    "tree": "e56b651fe0e4d972903214a8307735456517eaa0",
+    "dry_merge": "True",
+    "same_source": "False",
+    "patch_sha256": "dcd1af6a406076ff486891eef7ea277e9528d83918fd4039fc1d81bcd3d2ecf9"
+  },
+  {
+    "line": "renderer-core",
+    "branch": "explore/renderer-core",
+    "base": "e05f45af8504576f3d835034e1ea571271a93c22",
+    "port": "47c2aa2a22f7b53b1ae40918400bf93472e373bf",
+    "commits": [
+      "47c2aa2a22f7b53b1ae40918400bf93472e373bf"
+    ],
+    "tip": "c26333a63dacf7857bfa282fca5a354cf2713f6f",
+    "taken": "R7",
+    "simulation_start": "c26333a63dacf7857bfa282fca5a354cf2713f6f",
+    "tree": "a9cca96d0d03e7bf112e96dbe41a40af20cafac2",
+    "dry_merge": "True",
+    "same_source": "False",
+    "patch_sha256": "8447277d1054fc1c80c5a1932236b817df917ef2cd00e340d0aef17305a8e59d"
+  },
+  {
+    "line": "renderer-integrated",
+    "branch": "explore/renderer-integrated",
+    "base": "f778c8fd385ad6d684da1f477bdaa2dfe244ed91",
+    "port": "e9035d84ac7a1d050ab25ff3e984203481642a89",
+    "commits": [
+      "c381634e2cee524ad8b793df15e7e2e1cd6bdc3e",
+      "e9035d84ac7a1d050ab25ff3e984203481642a89"
+    ],
+    "tip": "c02cd7cd91e287576bc0feeba20f3a5440dadf75",
+    "taken": "R7",
+    "simulation_start": "c02cd7cd91e287576bc0feeba20f3a5440dadf75",
+    "tree": "657a919b82fdef96aec3b737cfff342c15876775",
+    "dry_merge": "True",
+    "same_source": "False",
+    "patch_sha256": "870252518a302c65d8e65093c1eb0879497c205c081c6c8ba742d9681b088490"
+  },
+  {
+    "line": "video-10x",
+    "branch": "explore/video-10x",
+    "base": "eb94c6427c93b32f3978256e2a4288c9faa00600",
+    "port": "3750c3a3f9e7ad1bbbdb281badb7b1535b3eece9",
+    "commits": [
+      "3750c3a3f9e7ad1bbbdb281badb7b1535b3eece9"
+    ],
+    "tip": "a3c54a96a69618ccc8f4fe8b2d14c980271bde81",
+    "taken": "R7",
+    "simulation_start": "a3c54a96a69618ccc8f4fe8b2d14c980271bde81",
+    "tree": "5b1be3495b47edf59b10bbd12d7de8457e189bb2",
+    "dry_merge": "True",
+    "same_source": "True",
+    "patch_sha256": "89e92d7c9c14313ffd7fa18ac23ff99f74d0dc9f05818825be31bc6b3820b309"
+  },
+  {
+    "line": "video-denoise",
+    "branch": "explore/video-denoise",
+    "base": "6262c5a7bac65c1314c810a4f2dc93e613fdb9fd",
+    "port": "0c14d021ff8ebe5a72cbf5e5450d8652d583f331",
+    "commits": [
+      "0c14d021ff8ebe5a72cbf5e5450d8652d583f331"
+    ],
+    "tip": "8aff6dce66b222fc2ffb2ea09067d7e7d9e7f893",
+    "taken": "R7",
+    "simulation_start": "8aff6dce66b222fc2ffb2ea09067d7e7d9e7f893",
+    "tree": "82b89bdecd2a305b33db016e462c2e1e0b1e7acf",
+    "dry_merge": "True",
+    "same_source": "False",
+    "patch_sha256": "fd45317576c1aa6214be1a5ee6e38e552db17abde00eb42859f4d8d4ee1ecc74"
+  },
+  {
+    "line": "volume-light",
+    "branch": "explore/volume-light",
+    "base": "b4037b9d2f4c12fcdd697ac989af8469a3e10e41",
+    "port": "997879c1a1ce9a3beb0f82724d4da0475b8e3a31",
+    "commits": [
+      "997879c1a1ce9a3beb0f82724d4da0475b8e3a31"
+    ],
+    "tip": "6fb27944f0c7ac7f70b840c2e2c71fd73c7a9166",
+    "taken": "R7",
+    "simulation_start": "6fb27944f0c7ac7f70b840c2e2c71fd73c7a9166",
+    "tree": "b5acf97a9f84312f2567075796b52a9178b8dc0a",
+    "dry_merge": "True",
+    "same_source": "False",
+    "patch_sha256": "9106da5763058c467bb84589638d9ebc547250ad4916e5cf15b82bab42ae8664"
+  }
+]

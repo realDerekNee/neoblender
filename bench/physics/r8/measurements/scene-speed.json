@@ -1,0 +1,150 @@
+{
+  "raw": [
+    {
+      "tag": "r7",
+      "sha256": "65d06e8e2f29a00a82c16da5615406bcf572d88418ec2af490e1f0aeb6cba9b8",
+      "agx_exact": true,
+      "denoise_ms": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "denoiser": "none",
+      "device": "metal",
+      "exposure": 0.0,
+      "launch_to_png_ms": null,
+      "load_ms": 278.040917,
+      "ms": [
+        6068.48475,
+        1002.426375,
+        988.65575
+      ],
+      "seeds": [
+        117,
+        158,
+        199
+      ],
+      "trace_ms": [
+        5258.229542,
+        1001.535375,
+        987.76275
+      ],
+      "width": 228
+    },
+    {
+      "tag": "r8",
+      "sha256": "46379becb3925a8c97ac7af8ea341b835329f3b5ebf27c64eb6117e27b03d1bf",
+      "agx_exact": true,
+      "denoise_ms": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "denoiser": "none",
+      "device": "metal",
+      "exposure": 0.0,
+      "launch_to_png_ms": null,
+      "load_ms": 258.688667,
+      "ms": [
+        6276.9508749999995,
+        813.0895,
+        803.9730000000001
+      ],
+      "seeds": [
+        117,
+        158,
+        199
+      ],
+      "trace_ms": [
+        5535.193375000001,
+        812.3417499999999,
+        803.238458
+      ],
+      "width": 228
+    },
+    {
+      "tag": "r8",
+      "sha256": "46379becb3925a8c97ac7af8ea341b835329f3b5ebf27c64eb6117e27b03d1bf",
+      "agx_exact": true,
+      "denoise_ms": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "denoiser": "none",
+      "device": "metal",
+      "exposure": 0.0,
+      "launch_to_png_ms": null,
+      "load_ms": 239.091208,
+      "ms": [
+        5265.464208,
+        813.321958,
+        809.240042
+      ],
+      "seeds": [
+        117,
+        158,
+        199
+      ],
+      "trace_ms": [
+        4521.091708,
+        812.6000829999999,
+        808.524292
+      ],
+      "width": 228
+    },
+    {
+      "tag": "r7",
+      "sha256": "65d06e8e2f29a00a82c16da5615406bcf572d88418ec2af490e1f0aeb6cba9b8",
+      "agx_exact": true,
+      "denoise_ms": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "denoiser": "none",
+      "device": "metal",
+      "exposure": 0.0,
+      "launch_to_png_ms": null,
+      "load_ms": 226.630292,
+      "ms": [
+        5997.382874999999,
+        989.1348330000001,
+        982.775792
+      ],
+      "seeds": [
+        117,
+        158,
+        199
+      ],
+      "trace_ms": [
+        5261.3116660000005,
+        988.41075,
+        982.0664999999999
+      ],
+      "width": 228
+    }
+  ],
+  "medians": {
+    "warm_trace_ms": {
+      "r7": 988.0867499999999,
+      "r8": 810.4330209999999,
+      "time_ratio": 0.8202043201166295
+    },
+    "first_trace_ms": {
+      "r7": 5259.770604,
+      "r8": 5028.1425415,
+      "time_ratio": 0.9559623261280921
+    },
+    "warm_ms": {
+      "r7": 988.8952915,
+      "r8": 811.164771,
+      "time_ratio": 0.8202736710067549
+    },
+    "first_ms": {
+      "r7": 6032.9338124999995,
+      "r8": 5771.2075415,
+      "time_ratio": 0.9566170823128023
+    }
+  }
+}
