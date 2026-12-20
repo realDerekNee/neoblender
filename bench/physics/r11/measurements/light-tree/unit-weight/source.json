@@ -1,0 +1,11 @@
+{
+  "integrated": "5af3ee1b04b21e3bf04e7808090040399c672eba",
+  "intervention": "ENV_LOCAL_WEIGHT_SCALE 2.0 -> 1.0",
+  "origin": "910539b5530a7f588899be5ada8280891ade7208",
+  "native": "0526e07c7504a3dd0ebda9d7f24f150f1fafaf2bd4fc5c1e0c6f44c4955deeb2",
+  "trial": "4c01bd45ff5c199f56c5cf38f1fa9c3b151321b5a7c56e91b087545771d98189",
+  "metallib": "a21102665bc5db57bb7040207957fb9771983ef1f3616769da3813564f2b770d",
+  "instrumented_host": "34bdc47f741c7164054aacd4109800e8d25fee81e83d0b3ece41e6461676c6dc",
+  "adapter": "68819a0f1c74f4f4e5d454252a253e5c5c5358ec31ccc2612be272293feed2b8",
+  "diagnostic_only": true
+}

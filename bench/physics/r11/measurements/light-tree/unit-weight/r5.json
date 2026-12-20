@@ -1,0 +1,138 @@
+{
+  "key": "r5",
+  "n": 189,
+  "retry": 149,
+  "source": {
+    "integrated": "5af3ee1b04b21e3bf04e7808090040399c672eba",
+    "intervention": "ENV_LOCAL_WEIGHT_SCALE 2.0 -> 1.0",
+    "origin": "910539b5530a7f588899be5ada8280891ade7208",
+    "native": "0526e07c7504a3dd0ebda9d7f24f150f1fafaf2bd4fc5c1e0c6f44c4955deeb2",
+    "trial": "4c01bd45ff5c199f56c5cf38f1fa9c3b151321b5a7c56e91b087545771d98189",
+    "metallib": "a21102665bc5db57bb7040207957fb9771983ef1f3616769da3813564f2b770d",
+    "instrumented_host": "34bdc47f741c7164054aacd4109800e8d25fee81e83d0b3ece41e6461676c6dc",
+    "adapter": "68819a0f1c74f4f4e5d454252a253e5c5c5358ec31ccc2612be272293feed2b8",
+    "diagnostic_only": true
+  },
+  "identical_cycles_screen": 189,
+  "same_budget_cycles": 184,
+  "native": {
+    "pass": 185,
+    "resample": 4
+  },
+  "trial": {
+    "pass": 183,
+    "resample": 6
+  },
+  "lost": [
+    "r4324",
+    "r8719",
+    "r6228"
+  ],
+  "gained": [
+    "r3921"
+  ],
+  "receipts": [
+    {
+      "stage": "retry",
+      "settings": [
+        {
+          "max_bounces": 12,
+          "diffuse_bounces": 4,
+          "transmission_bounces": 12,
+          "transparent_max_bounces": 8,
+          "volume_bounces": 0,
+          "sample_clamp_direct": 0,
+          "pixel_filter_type": "BLACKMAN_HARRIS",
+          "filter_width": 1.5,
+          "use_denoising": false,
+          "use_adaptive_sampling": false,
+          "caustics_reflective": true,
+          "caustics_refractive": true,
+          "sample_clamp_indirect": 10,
+          "blur_glossy": 1,
+          "glossy_bounces": 4
+        },
+        {
+          "max_bounces": 12,
+          "diffuse_bounces": 4,
+          "transmission_bounces": 12,
+          "transparent_max_bounces": 8,
+          "volume_bounces": 0,
+          "sample_clamp_direct": 0,
+          "pixel_filter_type": "BLACKMAN_HARRIS",
+          "filter_width": 1.5,
+          "use_denoising": false,
+          "use_adaptive_sampling": false,
+          "caustics_reflective": true,
+          "caustics_refractive": true,
+          "sample_clamp_indirect": 0,
+          "blur_glossy": 1,
+          "glossy_bounces": 4
+        }
+      ],
+      "blender": "5.3.0",
+      "seconds": 38.34296916704625,
+      "temp_bytes": 11028893
+    },
+    {
+      "stage": "screen",
+      "settings": [
+        {
+          "max_bounces": 12,
+          "diffuse_bounces": 4,
+          "transmission_bounces": 12,
+          "transparent_max_bounces": 8,
+          "volume_bounces": 0,
+          "sample_clamp_direct": 0,
+          "pixel_filter_type": "BLACKMAN_HARRIS",
+          "filter_width": 1.5,
+          "use_denoising": false,
+          "use_adaptive_sampling": false,
+          "caustics_reflective": true,
+          "caustics_refractive": true,
+          "sample_clamp_indirect": 10,
+          "blur_glossy": 1,
+          "glossy_bounces": 4
+        },
+        {
+          "max_bounces": 12,
+          "diffuse_bounces": 4,
+          "transmission_bounces": 12,
+          "transparent_max_bounces": 8,
+          "volume_bounces": 0,
+          "sample_clamp_direct": 0,
+          "pixel_filter_type": "BLACKMAN_HARRIS",
+          "filter_width": 1.5,
+          "use_denoising": false,
+          "use_adaptive_sampling": false,
+          "caustics_reflective": true,
+          "caustics_refractive": true,
+          "sample_clamp_indirect": 0,
+          "blur_glossy": 1,
+          "glossy_bounces": 4
+        }
+      ],
+      "blender": "5.3.0",
+      "seconds": 8.973926292033866,
+      "temp_bytes": 14064903
+    }
+  ],
+  "signature": {
+    "scale_one": "4c01bd45ff5c199f56c5cf38f1fa9c3b151321b5a7c56e91b087545771d98189",
+    "campaign.py": "abf5e153fe5e7f14ea30cacb6cda2dcd270908aac8311bd1d324d70caad1b04d",
+    "prepare.py": "174a336f9436ba4124653ed888b232c83194a14acbb3c7d7d7d8ee118e809eb0",
+    "instrument.rs": "68819a0f1c74f4f4e5d454252a253e5c5c5358ec31ccc2612be272293feed2b8",
+    "scenes.py": "073a05444b82c5e82763d29381d235a4b2299ea6bde9f2a2b6e12689bca2fb26",
+    "reference.py": "15fe870e676cf1e416d47a14ac5bc4c78ea43df1c34fab01610a74be57221782",
+    "paired.py": "b53a76924b6d23f5662a0c266e88c664d8bbaad9cb83b693331f8b8302ecf0d4",
+    "accept.py": "c6b61c0212fba3f6d3c9f419159770fb70a484712101a4d7109b8154ed6a3664",
+    "generator": "0885ca349a3224c2c5d3f4dfaea904830e2f3f23",
+    "renderer": "5af3ee1b04b21e3bf04e7808090040399c672eba",
+    "seeds": [
+      233,
+      9941
+    ],
+    "audit_driver": "eefbc3720e0110ece6b2696c366066f1907d33142ff0b05e2731f0f919cfdc00",
+    "builder": "7d6de8e4b0e7321bef54442da9ce9ffca0971dff577061c1db537fbdac565e4e"
+  }
+}

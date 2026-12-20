@@ -42,6 +42,9 @@ bash "$J/lease.sh" tree "$J/tree_measure.py"
 bash "$J/lease.sh" neighbors "$J/tree_neighbors.py"
 clang++ -std=c++17 -O2 "$J/read_groups.cc" $(pkg-config --cflags --libs OpenEXR) -o "$U/read_groups"
 bash "$J/lease.sh" groups "$J/cycles_groups.py"
+"$PY" "$J/scale_trial.py" build
+bash "$J/lease.sh" old-r5 "$J/scale_trial.py" r5
+bash "$J/lease.sh" old-r6 "$J/scale_trial.py" r6
 "$PY" "$J/drive.py" build 1458ecdc full
 bash "$J/lease.sh" original "$J/normal.py" 1458ecdc
 "$PY" "$J/boundary_counterfactual.py" build

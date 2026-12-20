@@ -1,22 +1,40 @@
 {
   "explore/volume-integrated-r11": {
-    "tip": "49cee2aecb01b2eb86822659e0efa3f375e7fcd8",
+    "tip": "23bb481a5585ff58751460546feb7c0dacb9a6b5",
     "measured": "e10a2fc1c7e414528039c2b38694094d1803ddac",
     "base": "895895fee5191e88d6af7fd9be67a061c668112a",
     "render_inputs_match_base": true,
     "render_inputs_match_measured": true,
     "intervening_files": [
       "reports/renderer-volume/integration-r11/REPORT.md",
+      "reports/renderer-volume/integration-r11/blind-regions.csv",
+      "reports/renderer-volume/integration-r11/blind_plates.py",
       "reports/renderer-volume/integration-r11/detail.csv",
       "reports/renderer-volume/integration-r11/detail.py",
+      "reports/renderer-volume/integration-r11/frames.csv",
+      "reports/renderer-volume/integration-r11/glints.csv",
+      "reports/renderer-volume/integration-r11/glints.py",
       "reports/renderer-volume/integration-r11/plates.py",
+      "reports/renderer-volume/integration-r11/proof/blind-windows.csv",
+      "reports/renderer-volume/integration-r11/proof/diagnosis.md",
+      "reports/renderer-volume/integration-r11/proof/leases.jsonl",
       "reports/renderer-volume/integration-r11/proof/linear-large.csv",
-      "reports/renderer-volume/integration-r11/variation.csv"
+      "reports/renderer-volume/integration-r11/proof/perfume_glass-native-reference.json",
+      "reports/renderer-volume/integration-r11/proof/phone_dark-native-reference.json",
+      "reports/renderer-volume/integration-r11/proof/reference-segments.csv",
+      "reports/renderer-volume/integration-r11/proof/renders.json",
+      "reports/renderer-volume/integration-r11/proof/slots.log",
+      "reports/renderer-volume/integration-r11/proof/speaker_light-native-reference.json",
+      "reports/renderer-volume/integration-r11/proof/water-native-reference.json",
+      "reports/renderer-volume/integration-r11/regions.py",
+      "reports/renderer-volume/integration-r11/variation.csv",
+      "reports/renderer-volume/integration-r11/verify.py"
     ],
     "branch_commits": [
       "f14ff22e9541a7440da8f89776400e8fd28d67f2 Record the integrated base, isolated shader candidates and physical regressions [skip ci]",
       "e10a2fc1c7e414528039c2b38694094d1803ddac Verify 21 paired Studio trials and withhold both adaptive changes [skip ci]",
-      "49cee2aecb01b2eb86822659e0efa3f375e7fcd8 Document the rejection on frozen regions and check same-seed variability [skip ci]"
+      "49cee2aecb01b2eb86822659e0efa3f375e7fcd8 Document the rejection on frozen regions and check same-seed variability [skip ci]",
+      "23bb481a5585ff58751460546feb7c0dacb9a6b5 Complete native 1080p checks and quantify the original blind-review windows [skip ci]"
     ],
     "branch_build_and_bench_changes": []
   },
