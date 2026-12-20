@@ -3349,7 +3349,7 @@ inline bool roulette_depth(uint bounce, uint transparent, float mis_distance) {
 }
 
 inline bool survive_surface(thread float3 &tp, thread Sampler &s, float mass) {
-    float prob = mass >= 0.f ? mass : min(sqrt(maxc(tp)), 1.0f);
+    float prob = mass >= 0.f ? mass : min(sqrt(maxc(fabs(tp))), 1.0f);
     if (prob <= 0.f) return false;
     if (prob < 1.f) {
         if (next1(s) >= prob) return false;
@@ -4808,6 +4808,21 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
     PATH_ROW(2,float4(st.tp,st.mis_pdf));
     PATH_ROW(3,float4(st.L,st.mis_distance));
     constant Params &P = *c.P;
+#ifdef NB_STAGE_HIST
+    // Count main-ray queries before intersection. guard includes null
+    // crossings, bounce does not. Never instrument normal timed kernels.
+    device atomic_uint *hist = limits + 4;
+    uint hop = min(st.guard - 1u, 31u);
+    atomic_fetch_add_explicit(hist + hop, 1u, memory_order_relaxed);
+    atomic_fetch_add_explicit(hist + 32u + min(st.bounce,31u), 1u, memory_order_relaxed);
+    if (st.terminate_next) atomic_fetch_add_explicit(hist + 64u + hop, 1u, memory_order_relaxed);
+    atomic_fetch_max_explicit(hist + 128u, st.bounce, memory_order_relaxed);
+    atomic_fetch_max_explicit(hist + 129u, st.n_gloss, memory_order_relaxed);
+    atomic_fetch_max_explicit(hist + 130u, st.n_diff, memory_order_relaxed);
+    atomic_fetch_max_explicit(hist + 131u, st.n_trans, memory_order_relaxed);
+    atomic_fetch_max_explicit(hist + 132u, st.n_vol, memory_order_relaxed);
+    atomic_fetch_max_explicit(hist + 133u, st.n_transp, memory_order_relaxed);
+#endif
     uint transparent_limit=P.transparency.y ? P.transparency.x : MAX_TRANSPARENT;
     uint remaining=transparent_limit-min(transparent_limit,st.n_transp);
     float3 o = st.o, d = st.d;
@@ -5017,7 +5032,11 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             device const float *arc=reinterpret_cast<device const float *>(uv+P.curves.w/stride);
             intercept=mix(arc[point],arc[point+1u],h.u);
         }
-        bool rr = roulette_depth(st.bounce, st.n_transp, st.mis_distance);
+        // A null hit preserves the last MIS vertex. Cycles tests the
+        // incoming ray's transparent depth, independently of surface depth.
+        uint rr_depth = (FC_HAS_TRANSPARENT && st.mis_distance > 0.f) ? st.n_transp : st.bounce;
+        bool rr = P.limits.w ? (rr_depth > ((P.guide_mode&8u) ? 0u : 1u) && !(P.guide_mode&32u))
+                             : roulette_depth(st.bounce, st.n_transp, st.mis_distance);
         // The Light Path switch belongs to the incoming ray. Null events
         // preserve its diffuse bit, MIS distance and all scattering budgets.
         bool pane = (m.flags&131072u)!=0u;
@@ -5032,7 +5051,12 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             if (transparency > 0.0f) {
                 float ua = next1(s);
                 if (ua < transparency) {
-                    if (FC_HAS_VOLUME && rr && !survive_surface(st.tp, s, interval_mass)) return false;
+                    if ((FC_HAS_VOLUME || P.limits.w) && rr && !survive_surface(st.tp, s, interval_mass)) {
+#ifdef NB_STAGE_HIST
+                        atomic_fetch_add_explicit(hist + 96u + hop, 1u, memory_order_relaxed);
+#endif
+                        return false;
+                    }
                     if (bypass) st.tp*=m.color2.x;
                     // A surface invisible to the current ray is not a shader
                     // event. Count only real transparent bounces in new snapshots.
@@ -5297,7 +5321,12 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 
         if (st.terminate_next) return false;
 
-        if ((P.limits.w ? (st.bounce > ((P.guide_mode&8u) ? 0 : 1) && !(P.guide_mode&32u)) : rr) && !survive_surface(st.tp, s, interval_mass)) return false;
+        if (rr && !survive_surface(st.tp, s, interval_mass)) {
+#ifdef NB_STAGE_HIST
+            atomic_fetch_add_explicit(hist + 96u + hop, 1u, memory_order_relaxed);
+#endif
+            return false;
+        }
 
         if (cl.n == 0) return false;
         PATH_ROW(8,float4(st.tp,cl.sw_sum));

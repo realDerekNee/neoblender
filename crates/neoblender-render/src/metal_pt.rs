@@ -2005,6 +2005,7 @@ fn init() -> Result<Gpu, String> {
         // compiled program contains no diagnostic branches or counters.
         if let Some(stage) = stage {
             let flags = match stage.as_str() {
+                "histogram" => "#define NB_STAGE_HIST 1\n",
                 "hit" => "#define NB_STAGE_HIT 1\n",
                 "primary" => "#define NB_STAGE_PRIMARY 1\n#define NB_STAGE_NO_SHADOW 1\n",
                 "paths" => "#define NB_STAGE_NO_SHADOW 1\n",
@@ -4128,7 +4129,12 @@ fn render_attempt(
         0
     };
     let bytes = (npx * 16).max(16);
-    let color_bytes = (npx * if guide { 32 } else { 16 }).max(16) + path_bytes + 16;
+    // Isolate the diagnostic allocation from the ordinary limit counters
+    // and the image planes. Max 32 columns, 4 series and 6 lobe maxima.
+    const HIST_WORDS: usize = 4 * 32 + 8;
+    let histogram = std::env::var("NB_STILL_STAGE_PROBE").as_deref() == Ok("histogram");
+    let tail_bytes = 16 + if histogram { HIST_WORDS * 4 } else { 0 };
+    let color_bytes = (npx * if guide { 32 } else { 16 }).max(16) + path_bytes + tail_bytes;
     let need_alloc = acc_guard
         .as_ref()
         .map_or(true, |p| p.cap_px < npx || p.acc_c.length() < color_bytes);
@@ -4635,11 +4641,14 @@ fn render_attempt(
     // Keep still flags out of guide_mode (glass, adaptive and Sobol bits).
     // Fused counters follow *all* planes, including the optional audit data.
     let mut controls = acc_c.clone();
-    let mut offset = color_bytes - 16;
+    if histogram && (use_wf || limits.is_none() || u64::from(spp) * npx as u64 * 32 > u64::from(u32::MAX)) {
+        return Err("histogram requires a bounded fused prepared still".into());
+    }
+    let mut offset = color_bytes - tail_bytes;
     if !use_wf {
         params.packed_refine = u32::try_from(offset).map_err(|_| "still counter offset")?;
         // SAFETY: exclusive pool lease, tail allocated and checked above.
-        unsafe { std::ptr::write_bytes(controls.contents().as_ptr().cast::<u8>().add(offset), 0, 16) };
+        unsafe { std::ptr::write_bytes(controls.contents().as_ptr().cast::<u8>().add(offset), 0, tail_bytes) };
     }
     // An independent four-sample check can otherwise retire rare paths
     // behind the bottle and on its receiver. Use the primary glass span
@@ -5104,7 +5113,7 @@ fn render_attempt(
         };
         let pilot = crate::pathtracer::volume_pilot_samples();
         let update_flight = if !crate::pathtracer::physics_unclamped() && flight_history.is_some() {
-            Some(wfc.flight.get_or_init(|| Ok([
+            Some(wfc.ok_or("flight guide requires wavefront pipelines")?.flight.get_or_init(|| Ok([
                 g.make_plain_pso("wf_flight_rows")?, g.make_plain_pso("wf_flight_columns")?,
             ])).as_ref().map_err(|e| e.clone())?)
         } else {
@@ -6020,6 +6029,14 @@ fn render_attempt(
     // Reject a failed trace before downstream work acquires the shared NN plan.
     passes.finish()?;
     progress.collect_limits(&controls, offset)?;
+    if histogram {
+        // SAFETY: all encoders completed. The exclusive shared tail after
+        // the 16-byte fault counters was allocated and zeroed above.
+        let counts = unsafe {
+            controls.contents().as_ptr().cast::<u8>().add(offset + 16).cast::<[u32; HIST_WORDS]>().read()
+        };
+        eprintln!("NB_BOUNCE_HIST {counts:?}");
+    }
     #[cfg(test)]
     if progress.stride != 0 {
         progress.check_counts(acc_ref, npx, spp);

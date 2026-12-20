@@ -7363,7 +7363,11 @@ impl AnimSequenceRenderer {
         #[cfg(target_os = "macos")]
         let defer = self.secondary.is_some() && shutter_subframes.is_empty() && next_frame_for_cam_blur.is_none();
         #[cfg(target_os = "macos")]
-        let rotate = defer && self.alternate_slots && frame_index > 0 && !self.metal_failed;
+        let rotate = defer
+            && self.alternate_slots
+            && frame_index > 0
+            && !self.metal_failed
+            && !self.inc.resident_rigid_pose(scene, frame);
         #[cfg(target_os = "macos")]
         if rotate {
             // Primary always denotes the most recently submitted slot. Staying
