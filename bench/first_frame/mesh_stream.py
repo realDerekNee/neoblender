@@ -93,6 +93,10 @@ class Stream(Batch):
         lib.nb_stream_create.restype = ct.c_void_p
         lib.nb_stream_submit.argtypes = [ct.c_void_p, ct.POINTER(Span), ct.c_size_t, ct.c_int, ct.c_int]
         lib.nb_stream_submit.restype = ct.c_int
+        lib.nb_stream_ready.argtypes = [ct.c_void_p]
+        lib.nb_stream_ready.restype = ct.c_int
+        self.prefixes = deque()
+        self.published = self.tickets = 0
         lib.nb_stream_join.argtypes = [ct.c_void_p, ct.c_int, ct.POINTER(ct.c_uint64)]
         lib.nb_stream_join.restype = ct.c_int
         lib.nb_stream_destroy.argtypes = [ct.c_void_p]
@@ -143,6 +147,19 @@ class Stream(Batch):
         code = self.lib.nb_stream_submit(self.native, spans, len(spans), self.fd, self.stream.fileno())
         if code:
             raise ValueError(f"invalid native stream submission ({code})")
+
+        self.tickets += 1
+        end = spans[-1].first + spans[-1].triangles
+        self.prefixes.append((self.tickets, end))
+        ready = self.lib.nb_stream_ready(self.native)
+        if ready < 0:
+            raise ValueError(f"native stream failed ({ready})")
+        while self.prefixes and self.prefixes[0][0] <= ready:
+            _, end = self.prefixes.popleft()
+            if end - self.published >= 98304:
+                self.published = end
+                self.stats["prefix_triangles"] = end
+                print("MESH_PREFIX", end, flush=True)
 
     def drain(self, stage):
         start = time.perf_counter()

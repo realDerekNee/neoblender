@@ -127,6 +127,8 @@ typedef struct {
     dispatch_queue_t lanes[4];
     dispatch_group_t stages[2];
     unsigned next;
+    // Each serial lane advances only after both files have been written.
+    _Atomic unsigned completed[4];
     _Atomic int error;
     // Pack and write nanoseconds, followed by work item count.
     _Atomic uint64_t times[2][3];
@@ -178,7 +180,8 @@ int nb_stream_submit(StreamQueue *q, const Mesh *span, size_t n, int xyz, int at
     if (!items) return -5;
     memcpy(items,span,n*sizeof(Mesh));
     for (size_t i=0;i<n;i++) items[i].first-=(uint32_t)first;
-    dispatch_queue_t lane=q->lanes[q->next++%4];
+    unsigned ticket = ++q->next, slot = (ticket - 1) % 4;
+    dispatch_queue_t lane=q->lanes[slot];
     // Serial ordering on the same lane keeps items live through both jobs.
     dispatch_group_async(q->stages[0],lane,^{
         int rc=write_batch(q,0,xyz,items,n,first,end-first);
@@ -188,8 +191,22 @@ int nb_stream_submit(StreamQueue *q, const Mesh *span, size_t n, int xyz, int at
         int rc=write_batch(q,1,attr,items,n,first,end-first);
         if (rc) atomic_store(&q->error,rc);
         free(items);
+        atomic_store(&q->completed[slot],ticket);
     });
     return 0;
+}
+
+// The smallest completed ticket across round-robin lanes is a conservative
+// watermark. The caller must never infer a completed prefix from file length.
+int nb_stream_ready(StreamQueue *q) {
+    if (!q) return -1;
+    unsigned ready=q->next;
+    for (int i=0;i<4;i++) {
+        unsigned ticket=atomic_load(&q->completed[i]);
+        if (ticket<ready) ready=ticket;
+    }
+    int rc=atomic_load(&q->error);
+    return rc ? rc : (int)ready;
 }
 
 int nb_stream_join(StreamQueue *q, int stage, uint64_t *times) {

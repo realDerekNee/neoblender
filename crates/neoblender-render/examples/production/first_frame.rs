@@ -15,14 +15,23 @@ fn cross(e1: [f32; 3], e2: [f32; 3]) -> [f32; 3] {
 /// Reproduce triangle() rejection and triangle_points() rounding, including
 /// the sign of zero. File order is also the AS primitive order.
 pub fn positions(path: &Path) -> Vec<[[f32; 3]; 3]> {
+    position_range(path, 0, None)
+}
+
+pub fn position_range(path: &Path, start: usize, end: Option<usize>) -> Vec<[[f32; 3]; 3]> {
     use std::os::unix::fs::FileExt;
     let file = fs::File::open(path).unwrap();
     let bytes = file.metadata().unwrap().len();
-    assert!(bytes > 0 && bytes <= 6_000_000 * 36 && bytes % 36 == 0);
+    // Later pwrite calls may still be extending the suffix. Only the
+    // final publication requires an integral length for the entire file.
+    assert!(bytes > 0 && bytes <= 6_000_000 * 36 && (end.is_some() || bytes % 36 == 0));
     const CHUNK: usize = 16384;
-    let mut points = vec![[[0f32; 3]; 3]; bytes as usize / 36];
+    let total = bytes as usize / 36;
+    let stop = end.unwrap_or(total);
+    assert!(start <= stop && stop <= total);
+    let mut points = vec![[[0f32; 3]; 3]; stop - start];
     let counts: Vec<_> = points.par_chunks_mut(CHUNK).enumerate().map(|(i, dst)| {
-        let offset = (i * CHUNK * 36) as u64;
+        let offset = ((start + i * CHUNK) * 36) as u64;
         // SAFETY: tightly packed f32 triples, all bit patterns valid. The
         // read exclusively borrows this disjoint chunk until it returns.
         let raw = unsafe { std::slice::from_raw_parts_mut(dst.as_mut_ptr().cast::<u8>(), dst.len() * 36) };
@@ -97,6 +106,103 @@ fn triangle(b: &[u8], overlay: &[u8], mat_idx: u32, obj_idx: u32) -> Option<Pack
             [0, 1, 2].map(|i| [word(overlay, i), 0.])
         },
     })
+}
+
+/// Decode closed ranges while the graph still owns later draws. The temporary
+/// object index stores the absolute source face (including rejected faces).
+/// Only finish() can bind the final material order, overlay and object slots.
+#[derive(Default)]
+pub struct Prefix {
+    count: usize,
+    decoded: Vec<PackedTri>,
+    points: Vec<[[f32; 3]; 3]>,
+}
+
+impl Prefix {
+    fn append(&mut self, path: &Path, end: usize) {
+        use std::os::unix::fs::FileExt;
+        let file = fs::File::open(path).unwrap();
+        assert!(self.count <= end && end <= 6_000_000);
+        assert!(file.metadata().unwrap().len() >= end as u64 * 96);
+        if self.count == end {
+            return;
+        }
+        let mut buf = vec![0; 8192 * 96];
+        for first in (self.count..end).step_by(8192) {
+            let len = (end - first).min(8192) * 96;
+            file.read_exact_at(&mut buf[..len], (first * 96) as u64).unwrap();
+            self.decoded.extend(buf[..len].chunks_exact(96).enumerate().filter_map(|(i, b)| {
+                triangle(b, &[], 0, (first + i) as u32)
+            }));
+        }
+        self.count = end;
+    }
+
+    pub fn advance(&mut self, root: &Path, end: usize) {
+        let begin = Instant::now();
+        assert!(self.count < end && end <= 6_000_000);
+        if self.count == 0 {
+            // Reserve virtual address space only. Avoid moving an entire
+            // multi-megabyte decoded stream when a late batch crosses a power of two.
+            self.decoded.reserve(2_097_152);
+            self.points.reserve(2_097_152);
+        }
+        let start = self.count;
+        let ((), points) = rayon::join(
+            || self.append(&root.join("geometry.bin"), end),
+            || position_range(&root.join("positions.raw"), start, Some(end)),
+        );
+        self.points.extend(points);
+        eprintln!("NB_STAGE prefix_decode {:.6}", begin.elapsed().as_secs_f64() * 1000.);
+    }
+
+    pub fn split_positions(&mut self) -> (Vec<[[f32; 3]; 3]>, usize) {
+        (std::mem::take(&mut self.points), self.count)
+    }
+
+    pub fn finish(mut self, root: &Path, scene: &Scene, blocks: &[Value]) -> (Vec<PackedTri>, usize) {
+        let mut slots = Vec::new();
+        let mut end = 0;
+        let mut offset = 0;
+        for block in blocks {
+            let name = block[0].as_str().unwrap();
+            let m = scene.materials.keys().position(|k| k == name).unwrap() + 1;
+            let mut n = block[1].as_u64().unwrap() as usize;
+            assert!(n <= 6_000_000 - end);
+            while n > 0 {
+                let size = n.min(65536);
+                let overlay = (block[2] == true).then_some(offset);
+                slots.push((end, end + size, m as u32, overlay));
+                if overlay.is_some() {
+                    offset += 12 * size;
+                }
+                n -= size;
+                end += size;
+            }
+        }
+        let file = root.join("geometry.bin");
+        assert_eq!(fs::metadata(&file).unwrap().len(), (end * 96) as u64);
+        self.append(&file, end);
+        let attrs = fs::read(root.join("overlay.bin")).unwrap();
+        assert_eq!(offset, attrs.len());
+        self.decoded.par_chunks_mut(8192).for_each(|chunk| {
+            let mut index = slots.partition_point(|s| s.1 <= chunk[0].obj_idx as usize);
+            for tri in chunk {
+                let source = tri.obj_idx as usize;
+                while slots[index].1 <= source {
+                    index += 1;
+                }
+                let (start, _, mat, overlay) = slots[index];
+                tri.mat_idx = mat;
+                tri.obj_idx = index as u32;
+                if let Some(base) = overlay {
+                    let j = base + (source - start) * 12;
+                    tri.extra_uv = [0, 1, 2].map(|i| [word(&attrs[j..], i), 0.]);
+                }
+            }
+        });
+        (self.decoded, slots.len())
+    }
 }
 
 pub fn read(out: &Path, scene: &Scene, blocks: &[Value], first: usize, patch: bool) -> (Vec<PackedTri>, usize) {
@@ -659,9 +765,33 @@ mod tests {
                 attrs[12 * i..12 * i + 4].copy_from_slice(&(i as f32).to_le_bytes());
             }
         }
+        // Non-dense, disjoint streamed batches. Cut through a material
+        // block, a rejected face and a 65536 boundary. Overlay is bound late.
+        fs::write(root.join("geometry.bin"), &raw).unwrap();
+        fs::write(root.join("overlay.bin"), &attrs).unwrap();
+        let points: Vec<_> = raw.chunks_exact(96)
+            .flat_map(|t| t.chunks_exact(32).flat_map(|v| v[..12].iter().copied()))
+            .collect();
+        fs::write(root.join("positions.raw"), points).unwrap();
         fs::write(root.join("patch.bin"), raw).unwrap();
         fs::write(root.join("patch-overlay.bin"), attrs).unwrap();
         let blocks = [json!(["b", 65537, true]), json!(["a", 1]), json!(["a", 1])];
+        let expected = read(&root, &scene, &blocks, 0, false);
+        for cuts in [&[1, 8192, 65536][..], &[65539][..]] {
+            let mut prefix = Prefix::default();
+            for &end in cuts {
+                prefix.advance(&root, end);
+            }
+            let (mut points, count) = prefix.split_positions();
+            points.extend(position_range(&root.join("positions.raw"), count, None));
+            assert_eq!(points, positions(&root.join("positions.raw")));
+            let result = prefix.finish(&root, &scene, &blocks);
+            assert_eq!(format!("{result:?}"), format!("{expected:?}"));
+        }
+        assert!(std::panic::catch_unwind(|| Prefix::default().advance(&root, 65540)).is_err());
+        for file in ["positions.raw", "geometry.bin", "overlay.bin"] {
+            fs::remove_file(root.join(file)).unwrap();
+        }
         let (tris, end) = read(&root, &scene, &blocks, 8, true);
         fs::remove_file(root.join("patch.bin")).unwrap();
         fs::remove_file(root.join("patch-overlay.bin")).unwrap();

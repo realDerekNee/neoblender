@@ -278,6 +278,11 @@ def pipeline(src, folder, job, start, open_job=None, open_renderer=None):
                             hint_ms = (time.time_ns() - start) / 1e6
                             worker.stdin.write(line[8:])
                             worker.stdin.flush()
+                        if line.startswith("MESH_PREFIX "):
+                            if not job.get("native_stream"):
+                                raise ValueError("unexpected partial mesh")
+                            worker.stdin.write(f"prefix {int(line[12:])}\n")
+                            worker.stdin.flush()
                         if line.strip() == "POSITIONS_READY":
                             worker.stdin.write("positions\n")
                             worker.stdin.flush()

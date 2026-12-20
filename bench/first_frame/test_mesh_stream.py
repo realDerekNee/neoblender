@@ -80,6 +80,29 @@ class TestStream(unittest.TestCase):
                         np.testing.assert_array_equal(values[:, :3], xyz + [i, 0, 0])
                     self.assertEqual(out[:, :, :3].tobytes(), (folder/"positions.raw").read_bytes())
 
+    def test_native_prefix_exposes_only_completed_ranges(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        record = (np.eye(3, dtype=np.float32), np.arange(3, dtype=np.int32),
+                  np.eye(3, dtype=np.float32), None, [])
+        loops = np.tile(np.array([[0, 1, 2]], np.int32), (16384, 1))
+        stats = {"write_ms": 0.}
+        with TemporaryDirectory() as tmp, redirect_stdout(StringIO()) as output:
+            folder = Path(tmp)
+            with (folder/"attr").open("w+b") as f, Stream(f, stats, False) as batch:
+                batch.single_pass(folder)
+                batch.native_lanes()
+                for i in range(12):
+                    batch.submit(record, loops, np.eye(4, dtype=np.float32), record[0], False)
+                batch.drain(1)
+                batch.submit(record, loops, np.eye(4, dtype=np.float32), record[0], False)
+                n = stats["prefix_triangles"]
+                self.assertTrue(98304 <= n <= 12 * 16384)
+                self.assertIn(f"MESH_PREFIX {n}\n", output.getvalue())
+                points = np.fromfile(folder/"attr", "f", n * 24).reshape(n, 3, 8)[:, :, :3]
+                self.assertEqual(points.tobytes(), (folder/"positions.raw").read_bytes()[:n * 36])
+            self.assertTrue((folder/"attr").stat().st_size == 13 * 16384 * 96)
+
     def test_native_invalid_indices_fail_closed(self):
         record = (np.eye(3, dtype=np.float32), np.arange(3, dtype=np.int32),
                   np.eye(3, dtype=np.float32), None, [])

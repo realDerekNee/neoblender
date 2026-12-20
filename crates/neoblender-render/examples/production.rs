@@ -214,6 +214,20 @@ fn run_job(mut job: Value) {
                 }
             }
             let root = Path::new(job["out"].as_str().unwrap());
+            let mut prefix = first_frame::Prefix::default();
+            while let Some(n) = ready.trim().strip_prefix("prefix ") {
+                assert!(job["native_stream"] == true && job["stream_mesh"] == true);
+                assert!(!job["split_collection"].is_string());
+                prefix.advance(root, n.parse().unwrap());
+                ready.clear();
+                if std::io::stdin().read_line(&mut ready).unwrap() == 0 {
+                    return;
+                }
+            }
+            let (mut cached, count) = prefix.split_positions();
+            if count > 0 {
+                eprintln!("NB_STAGE prefix_triangles {count}");
+            }
             let read_corners = || {
                 milestone(&job, "geometry");
                 let begin = Instant::now();
@@ -231,9 +245,13 @@ fn run_job(mut job: Value) {
                 let parts: Vec<[usize; 3]> = preview.get("static_blocks")
                     .map(|v| serde_json::from_value(v.clone()).unwrap()).unwrap_or_default();
                 assert_eq!(!parts.is_empty(), job["static_mesh"] == true);
-                let geometry = first_frame::read_parts(
-                    root, &minimal, preview["blocks"].as_array().unwrap(), 0, false, range, &parts,
-                );
+                let blocks = preview["blocks"].as_array().unwrap();
+                let geometry = if count != 0 {
+                    assert!(parts.is_empty() && range.is_none());
+                    prefix.finish(root, &minimal, blocks)
+                } else {
+                    first_frame::read_parts(root, &minimal, blocks, 0, false, range, &parts)
+                };
                 eprintln!("NB_STAGE corners {:.6}", begin.elapsed().as_secs_f64() * 1000.);
                 milestone(&job, "corners_read");
                 (preview, geometry)
@@ -270,7 +288,13 @@ fn run_job(mut job: Value) {
                             result
                         })
                     });
-                    let points = first_frame::positions(&root.join("positions.raw"));
+                    let path = root.join("positions.raw");
+                    let points = if count == 0 {
+                        first_frame::positions(&path)
+                    } else {
+                        cached.extend(first_frame::position_range(&path, count, None));
+                        cached
+                    };
                     let token = PreparedMetalStill::stage_positions(&points).unwrap();
                     milestone(&job, "as_started");
                     // Reconstructed endpoints are exactly the inputs to PackedTri::aabb.
