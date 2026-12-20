@@ -5388,6 +5388,81 @@ fn mean_check_varies_continuously_with_frame_size() {
     assert_eq!(result(4096), result(4097));
 }
 
+// Single-step, symmetric diffusion of a reconstructed HDR glass film.
+// The same pair coefficient is used from both ends. Hence the two
+// opposite fluxes cancel in each RGB channel, including at the boundary.
+// Affinity is GM / AM of the two intensities. It vanishes across a black
+// silhouette. A step of 1/8 retains at least half the centre weight.
+// Only a complete still has all neighbours. Do not invent a window halo.
+fn glass_resolve(src: &[[f32; 3]], width: usize) -> Vec<[f32; 3]> {
+    use rayon::prelude::*;
+    assert!(width > 0 && src.len().is_multiple_of(width));
+    let mut out = vec![[0.; 3]; src.len()];
+    let amplitude = |p: [f32; 3]| (p[0] + p[1] + p[2]).max(0.).sqrt();
+    out.par_chunks_mut(width).enumerate().for_each(|(row, line)| {
+        for (x, pixel) in line.iter_mut().enumerate() {
+            let i = row * width + x;
+            let a = src[i];
+            *pixel = a;
+            let y = amplitude(a);
+            if y <= 0. {
+                continue;
+            }
+            let mut pair = |b: [f32; 3]| {
+                let v = amplitude(b);
+                let sum = y * y + v * v;
+                if sum.is_finite() && sum > 0. {
+                    let w = (0.25 * y) * v / sum;
+                    for k in 0..3 {
+                        pixel[k] += (b[k] - a[k]) * w;
+                    }
+                }
+            };
+            if x > 0 {
+                pair(src[i - 1]);
+            }
+            if x + 1 < width {
+                pair(src[i + 1]);
+            }
+            if i >= width {
+                pair(src[i - width]);
+            }
+            if i + width < src.len() {
+                pair(src[i + width]);
+            }
+        }
+    });
+    out
+}
+
+#[test]
+fn glass_resolve_preserves_channel_flux_and_dark_boundaries() {
+    for (w, h) in [(1, 1), (7, 1), (1, 9), (63, 63), (112, 53)] {
+        let v: Vec<_> = (0..w * h)
+            .map(|i| {
+                if i % 3 == 0 {
+                    [0.; 3]
+                } else {
+                    [(i % 31) as f32, (i % 7) as f32 * 1024., 1.0e-5]
+                }
+            })
+            .collect();
+        let u = glass_resolve(&v, w);
+        for k in 0..3 {
+            let sum = |img: &[[f32; 3]]| img.iter().map(|p| f64::from(p[k])).sum::<f64>();
+            assert!((sum(&u) - sum(&v)).abs() <= sum(&v) * 1.0e-6 + 1.0e-15);
+            for (a, b) in v.iter().zip(&u) {
+                assert!(b[k].is_finite() && b[k] >= 0.5 * a[k] - 1.0e-6);
+                if *a == [0.; 3] {
+                    assert_eq!(a, b);
+                }
+            }
+        }
+        let white = vec![[3., 7., 32.]; w * h];
+        assert_eq!(glass_resolve(&white, w), white);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn finish_hdr(
     output: Output,
@@ -5537,6 +5612,26 @@ fn finish_hdr(
     if denoiser != "none" && denoise_ms == 0.0 {
         denoise_ms = t1.elapsed().as_secs_f64() * 1000.0;
     }
+    let final_hdr = if output == Output::Still
+        && transmissive
+        && spp >= 64
+        && physics_reference()
+        && win.w == win.film_w
+        && win.h == win.film_h
+        && (denoiser.starts_with("oidn") || denoiser == "metal-nn")
+        && neoblender_ir::envvar::var("GLASS_RESOLVE").as_deref() == Ok("1")
+    {
+        let start = Instant::now();
+        let film = glass_resolve(&final_hdr, wu);
+        let elapsed = start.elapsed().as_secs_f64() * 1e3;
+        denoise_ms += elapsed;
+        if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+            eprintln!("nb: glass resolve {elapsed:.4} ms");
+        }
+        film
+    } else {
+        final_hdr
+    };
 
     (
         final_hdr,
