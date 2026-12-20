@@ -3508,6 +3508,7 @@ pub(crate) struct StillBuffers {
     pub(crate) transparent_bounces: Option<u32>,
     pub(crate) ao_factor: Option<f32>,
     pub(crate) camera_glossy: Vec<usize>,
+    pub(crate) graph_export: bool,
     pub(crate) legacy_hair: Option<(bool, f32)>,
     pub(crate) node_images: crate::material_nodes::Atlas,
     pub(crate) nodes: Vec<(usize, crate::material_nodes::Program)>,
@@ -3788,7 +3789,7 @@ fn render_attempt(
             }
         }
     }
-    let nodes = still.as_ref().is_some_and(|s| !s.nodes.is_empty() || s.legacy_hair.is_some());
+    let explicit_nodes = still.as_ref().is_some_and(|s| !s.nodes.is_empty() || s.legacy_hair.is_some());
     let mut strand_colors_start = 0u32;
     let mut objinv: Vec<[f32; 4]> = ctx.obj_inv.iter().flat_map(|m| m.iter().copied()).collect();
     // Append two records after the existing transforms. They participate in
@@ -3901,6 +3902,17 @@ fn render_attempt(
             objinv.extend_from_slice(&state.strand_colors);
         }
     }
+    // A legacy production snapshot can also contain integrated-only flags.
+    // Only opt into the folded-graph sampler for a compatible node export.
+    let nodes = explicit_nodes || still.as_ref().is_some_and(|state| {
+        state.graph_export
+            && state.heights.is_empty()
+            && ctx.fog_box.is_none()
+            && state.no_shadow.is_empty()
+            && state.strand_colors.is_empty()
+            && !state.curves.as_ref().is_some_and(|c| c.cubic)
+            && mats.iter().all(|m| m.flags & !(0xfff | CURVE_PARAMETERS) == 0)
+    });
     if let Some(state) = still.as_ref().filter(|_| nodes) {
         // The node-aware fused shader has its own high material flag bits.
         // Never reinterpret integrated-only programs or packed visibility.

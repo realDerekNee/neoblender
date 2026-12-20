@@ -4551,6 +4551,16 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 #if !defined(NB_NODES) || defined(NB_SPECIALIZED)
         st.receiver=(!FC_GRID && P.limits.w && P.fast_gi.z==0.f && P.n_sel>1u && P.n_sel<=4u &&
                      m.p1.z<=WEIGHT_CUTOFF && metal<.5f && !fiber)?n:float3(0);
+#elif defined(NB_PREPARED_GRAPH)
+        // With no texture program there is one draw, no light enumeration.
+        // Use the small-rig projected proposal on both sides of MIS. Keep
+        // the fibre's incident azimuth through transparent continuations.
+        if (!FC_HAS_TEXTURE) {
+            bool project=!FC_GRID && P.limits.w && P.fast_gi.z==0.f && P.n_sel>1u && P.n_sel<=4u;
+            st.receiver=(project && m.p1.z<=WEIGHT_CUTOFF && metal<.5f && !fiber)?n:float3(0);
+            if (project && fiber && m.color2.w>0.f)
+                st.receiver=safe_normalize(wi-tangent*dot(wi,tangent));
+        }
 #endif
 #ifdef NB_NODES
         uint candidates=paired_nee?2u:1u;

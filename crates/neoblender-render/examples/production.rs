@@ -616,7 +616,7 @@ fn main() {
                 .unwrap()
                 .with_fabric(&layers, &levels)
                 .unwrap()
-                .with_material_nodes(out, &spec["materials"])
+                .with_material_nodes(out, &spec)
                 .unwrap();
                 let configured = if let Some((name, points, roots)) = curves.take() {
                     let m = &spec["materials"][name];

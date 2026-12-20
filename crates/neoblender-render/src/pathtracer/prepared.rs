@@ -488,8 +488,12 @@ impl<'a> PreparedMetalStill<'a> {
     pub fn with_material_nodes(
         mut self,
         root: &std::path::Path,
-        descriptions: &serde_json::Value,
+        snapshot: &serde_json::Value,
     ) -> Result<Self, String> {
+        // The node exporter always writes both resource counts. A folded
+        // graph still uses the exporter's light proposal, without a UV atlas.
+        let descriptions = &snapshot["materials"];
+        self.buffers.graph_export = snapshot["node_images"].is_u64() && snapshot["node_attributes"].is_u64();
         self.buffers.nodes.clear();
         self.buffers.node_images = Default::default();
         for (index, mi) in self.ctx.mats.iter().enumerate() {
