@@ -277,7 +277,9 @@ def corner_color(attributes, mat, mesh, corners, selected, rand, cache=None):
                     rgb = data(color_layer.data, "color", 4)[:, :3]
                     if color_layer.domain == "POINT":
                         rgb = rgb[corners]
-                    gray = rgb[:, 0].copy() if np.max(np.ptp(rgb, axis=1)) < 1.0e-5 else None
+                    hi = np.maximum(np.maximum(rgb[:, 0], rgb[:, 1]), rgb[:, 2])
+                    lo = np.minimum(np.minimum(rgb[:, 0], rgb[:, 1]), rgb[:, 2])
+                    gray = rgb[:, 0].copy() if np.max(hi-lo) < 1.0e-5 else None
                     if cache is not None:
                         cache[key] = gray
                 if gray is not None:

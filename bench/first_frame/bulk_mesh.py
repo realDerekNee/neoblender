@@ -150,13 +150,18 @@ class Batch:
         if (left := len(xyz) % 4):
             tail = (xyz @ matrix[:3, :3].T)[-left:] + matrix[:3, 3]
             desc.point_tail[:3*left] = tail.ravel().tolist()
-        if not positions and (left := n % 4):
-            tail = (normals @ inverse)[-left:]
-            tail = tail / np.maximum(np.linalg.norm(tail, axis=-1, keepdims=True), 1.e-20)
-            desc.normal_tail[:3*left] = tail.ravel().tolist()
+        if not positions:
+            self.normal_tail(desc, normals, inverse)
         self.jobs.append((desc, record, loops, tex))
         self.stream.seek(base + len(loops)*96)
         self.stats["bulk_triangles"] += len(loops)
+
+    @staticmethod
+    def normal_tail(desc, normals, inverse):
+        if (left := len(normals) % 4):
+            tail = (normals @ inverse)[-left:]
+            tail = tail / np.maximum(np.linalg.norm(tail, axis=-1, keepdims=True), 1.e-20)
+            desc.normal_tail[:3*left] = tail.ravel().tolist()
 
     def __enter__(self):
         return self

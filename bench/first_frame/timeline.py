@@ -53,7 +53,7 @@ def ledger(row, capture):
             raise ValueError("unverified provisional acceleration")
         overlap.update(positions=s["t_positions"], as_submit=s["t_as_started"],
                        export_lead=geometry-s["t_as_started"],
-                       overlapped_build=min(s["build"], max(0., geometry-s["t_as_started"])))
+                       build_overlap_upper_bound=min(s["build"], max(0., geometry-s["t_as_started"])))
     return dict(**overlap, png=end, geometry=geometry, capture=ready, tail=end-ready, phases=tail,
                 geometry_ipc=s["t_geometry"]-geometry, handoff=capture["result_ms"]-geometry,
                 wait_for_pages=capture["preview_join_ms"]-capture["result_ms"],

@@ -4,6 +4,7 @@ One graph owns all RNA. Workers only touch immutable numerical spans, writing
 disjoint byte ranges with pwrite. A join precedes each publication and also
 precedes leaving the graph on cancellation.
 """
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import ctypes as ct
 import io
@@ -29,7 +30,11 @@ def expand(lib, fd, jobs, positions):
     first = jobs[0][0].first
     spans = (Span * len(jobs))(*(job[0] for job in jobs))
     n = 0
-    for span in spans:
+    for span, job in zip(spans, jobs):
+        if len(job) == 5:
+            # The full matrix shape matters for BLAS rounding, even if the
+            # native SIMD loop only needs a few rows. Compute on this worker.
+            Batch.normal_tail(span, job[1][2], job[4])
         span.first -= first
         n += span.triangles
     fields = 9 if positions else 24
@@ -62,6 +67,7 @@ class Stream(Batch):
         self.fd = stream.fileno()
         self.positions = False
         self.held = []
+        self.prepared = deque()
 
     def flush(self):
         if self.jobs:
@@ -75,12 +81,30 @@ class Stream(Batch):
         self.stats["position_tasks" if self.positions else "corner_tasks"] = len(self.futures)
         self.futures.clear()
 
-    def submit(self, *args):
+    def submit(self, record, loops, matrix, inverse, reverse, uv=None):
         if self.jobs:
             prev = self.jobs[-1][0]
             if prev.first + prev.triangles != self.stream.tell()//96:
                 self.flush()
-        super().submit(*args, positions=self.positions)
+        prior = self.prepared.popleft() if not self.positions and self.prepared else None
+        if (prior and prior[1] is record and prior[2] is loops and uv is None
+                and prior[0].reverse == int(reverse) and prior[4] == matrix.tobytes()):
+            # All position jobs have joined. Reuse their validated numerical
+            # pointers and rounded point tails only for the very same draw.
+            desc = prior[0]
+            start = self.stream.tell()
+            if start % 96 or start//96 + len(loops) > 6_000_000:
+                raise ValueError("invalid corner output range")
+            desc.first = start//96
+            desc.inverse[:] = inverse.ravel().tolist()
+            self.jobs.append((desc, record, loops, prior[3], inverse))
+            self.stream.seek(start + len(loops)*96)
+            self.stats["bulk_triangles"] += len(loops)
+            self.stats["reused_spans"] += 1
+        else:
+            super().submit(record, loops, matrix, inverse, reverse, uv, positions=self.positions)
+            if self.positions:
+                self.prepared.append((*self.jobs[-1], matrix.tobytes()))
         desc = self.jobs[-1][0]
         if len(self.jobs) >= 32 or desc.first + desc.triangles - self.jobs[0][0].first >= 16384:
             self.flush()
@@ -167,7 +191,7 @@ class Stream(Batch):
                 self.positions = False
                 self.stream = saved
                 self.fd = saved.fileno()
-        self.stats.update(position_ms=(time.perf_counter()-begin)*1000, bulk_instances=0, bulk_triangles=0)
+        self.stats.update(position_ms=(time.perf_counter()-begin)*1000, bulk_instances=0, bulk_triangles=0, reused_spans=0)
         print("POSITIONS_READY", flush=True)
 
     def __exit__(self, kind, value, tb):
@@ -186,3 +210,4 @@ class Stream(Batch):
             self.jobs.clear()
             self.gray.clear()
             self.held.clear()
+            self.prepared.clear()

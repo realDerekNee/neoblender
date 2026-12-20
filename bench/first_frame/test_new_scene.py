@@ -164,10 +164,17 @@ class Buffers(unittest.TestCase):
                      "build the optional macOS mesh helper first")
 class NativeMesh(unittest.TestCase):
     def test_batched_stream_and_interleaved_fallback(self):
+        self.compare_mesh(bulk_mesh.Batch)
+
+    def test_concurrent_spans_keep_slot_order_across_holes(self):
+        from mesh_stream import Stream
+        self.compare_mesh(Stream)
+
+    def compare_mesh(self, cls):
         rng = np.random.default_rng(873)
         ref = []
         with tempfile.TemporaryFile(dir="target") as f:
-            with bulk_mesh.Batch(f, dict(write_ms=0)) as batch:
+            with cls(f, dict(write_ms=0), True) as batch:
                 for n in (1, 3, 32, 81, 1023, 4095, 4096, 4097, 78563):
                     if n == 32:
                         ref.append(bytes(96))
