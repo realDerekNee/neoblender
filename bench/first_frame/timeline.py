@@ -62,14 +62,45 @@ def ledger(row, capture):
                 trace_gap=s["trace_span"]-s["trace_gpu"], commands=s["command_count"])
 
 
-def inspect(folder, tag):
+def critical_path(row, capture):
+    """Partition one request, including simultaneous chart and Metal work.
+
+    The shared tail runs from the last Blender geometry notification until
+    the first of the two sides is ready. Only the slower side owns the rest.
+    Include only pauses *inside* the GPU timestamp span in the command gap.
+    """
+    trial = ledger(row, capture)
+    stages = row["first_stages"]
+    host = capture["stages"]
+    if "pace_inside" not in stages or not (row.get("fine_bands") or row.get("bounded_bands")):
+        raise ValueError("critical path requires timed serial commands")
+    start, graph = host["graph_begin_ms"], host["graph_eval_ms"]
+    ready, waiting = trial["capture"], stages["t_wait"]
+    geometry, render = trial["geometry"], stages["t_render"]
+    end = trial["png"]
+    split = dict(
+        file=start, graph=graph, export=geometry-start-graph,
+        overlap=min(ready, waiting)-geometry,
+        collector=max(0., ready-waiting), renderer=max(0., waiting-ready),
+        setup=render-max(ready, waiting), trace=stages["trace_gpu"],
+        paced=stages["pace_inside"], unpaced=trial["phases"]["between_commands"],
+        remaining=end-render-stages["trace_span"],
+    )
+    if (not all(math.isfinite(n) and n >= -.05 for n in split.values())
+            or not math.isclose(sum(split.values()), end, abs_tol=.001)):
+        raise ValueError("invalid first-frame time partition")
+    return split
+
+
+def inspect(folder, tag, *, critical=False):
     row, capture = [json.loads((folder / (tag + name)).read_text()) for name in (".json", "-capture.json")]
-    return ledger(row, capture)
+    return critical_path(row, capture) if critical else ledger(row, capture)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--tag", default="first")
+    parser.add_argument("--critical", action="store_true", help="partition the full request through PNG")
     args = parser.parse_args()
-    print(json.dumps(inspect(args.folder, args.tag), indent=2, allow_nan=False))
+    print(json.dumps(inspect(args.folder, args.tag, critical=args.critical), indent=2, allow_nan=False))

@@ -30,7 +30,7 @@ def check_cold(row, capture, seen):
     seen.add(stamp)
 
 
-def check_scene(root, scene):
+def check_scene(root, scene, *, paired_only=False):
     seen = set()
     reference = {}
     summary = {}
@@ -62,6 +62,11 @@ def check_scene(root, scene):
                 if row.get("overlap_geometry"):
                     ledger(row, load(folder / "first-capture.json"))
 
+    if paired_only:
+        # Explicitly scoped score. The default still requires all six
+        # additional cold preview/refinement PNGs for this scene.
+        summary["scope"] = "open and press only, cold not evaluated"
+        return summary
     cold = root / "cold" / scene
     tags = ["raw1", "raw2", "raw3"]
     cycles = trials("open-cycle")
@@ -106,12 +111,14 @@ def main():
     p.add_argument("root", type=Path, help="contains open1, press1, open-cycle1, ..., cold")
     p.add_argument("--edits", type=Path, help="optional directory containing high and low edit runs")
     p.add_argument("--full", type=Path, help="independent full exports, required with --edits")
+    p.add_argument("--paired-only", action="store_true",
+                   help="check both three-run paired groups only, omit the independent cold diagnostic")
     args = p.parse_args()
     if bool(args.edits) != bool(args.full):
         p.error("supply both --edits and --full")
     result = {}
     for scene in ("classroom", "monster"):
-        result[scene] = check_scene(args.root, scene)
+        result[scene] = check_scene(args.root, scene, paired_only=args.paired_only)
         if args.edits:
             result[scene]["edits"] = check_edits(args.edits, args.full, scene)
     print(json.dumps(result, indent=2, allow_nan=False))

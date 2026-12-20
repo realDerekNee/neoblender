@@ -377,12 +377,22 @@ def shader_options(parser):
     parser.add_argument("--bounded-bands", action="store_true", help="serial 12K path budget, no pre-encoding")
     parser.add_argument("--fine-bands", action="store_true", help="bound both preview and full dispatches to 16K paths")
     parser.add_argument("--local-edits", action="store_true", help="bulk mesh patches and one reversible BLAS on shared uploads")
-    parser.add_argument("--group-bands", action="store_true", help="encode up to four small grids per serial command")
+    parser.add_argument("--group-bands", action="store_true", help="group bounded grids of one sample into fewer serial commands")
     parser.add_argument("--short-pacing", action="store_true", help="shorter idle intervals for small serial renders")
     parser.add_argument("--still-only", action="store_true", help="compile without wavefront or history kernels")
 
 
+def check_schedule(args):
+    # This exact forced-compile route stopped at the first Metal trace in
+    # R8. Do not retry automatically or silently change its benchmark tier.
+    if (getattr(args, "uncached_shaders", False) and args.mode == "fast"
+            and args.scene == "monster" and args.height == 360 and args.spp == 11
+            and args.bounded_bands and args.group_bands and args.stream_mesh):
+        raise ValueError("disabled R8 Monster 360 forced-compile grouped trace after ErrorHang")
+
+
 def setup(args):
+    check_schedule(args)
     for key in ("NB_FIRST_FRAME_BUNDLE", "NB_FIRST_FRAME_ARCHIVE", "NB_FIRST_FRAME_STILL", "NB_FIRST_FRAME_INTERACTIVE",
                 "NB_FIRST_FRAME_VARIANT", "NB_NN_SALT"):
         os.environ.pop(key, None)
@@ -396,7 +406,7 @@ def setup(args):
     os.environ.pop("NB_FIRST_FRAME_GROUP_BANDS", None)
     os.environ.pop("NB_FIRST_FRAME_RETAIN_BLAS", None)
     if getattr(args, "local_edits", False):
-        if not args.shared_upload or args.mode not in ("live", "warm"):
+        if not args.shared_upload or getattr(args, "mode", None) not in ("live", "warm"):
             raise ValueError("local edits require a resident shared upload")
         os.environ["NB_FIRST_FRAME_RETAIN_BLAS"] = "1"
     if getattr(args, "group_bands", False):

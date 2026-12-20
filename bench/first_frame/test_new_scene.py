@@ -88,6 +88,42 @@ class FirstOpen(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     load_materials(bpy, "input.blend")
 
+    def test_forced_compile_schedule_is_stopped_before_launch(self):
+        from types import SimpleNamespace
+        from bench.first_frame.run import check_schedule
+
+        args = SimpleNamespace(uncached_shaders=True, mode="fast", scene="monster",
+                               height=360, spp=11, bounded_bands=True, group_bands=True, stream_mesh=True)
+        with self.assertRaisesRegex(ValueError, "disabled R8"):
+            check_schedule(args)
+        for key, value in (("uncached_shaders", False), ("scene", "classroom"), ("mode", "live")):
+            check_schedule(SimpleNamespace(**{**vars(args), key: value}))
+
+    def test_grouped_commands_do_not_leak_between_modes(self):
+        import os
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from bench.first_frame.run import setup
+
+        args = SimpleNamespace(still_only=True, shader_cache=None, pipeline_pack=None, group_bands=True,
+                               fine_bands=False, bounded_bands=True, short_pacing=True, shared_upload=True,
+                               local_edits=True)
+        with patch.dict(os.environ, clear=True):
+            with self.assertRaises(ValueError):
+                setup(args)  # new_scene has no resident mode
+            args.mode = "live"
+            setup(args)
+            self.assertEqual(os.environ["NB_FIRST_FRAME_GROUP_BANDS"], "1")
+            self.assertEqual(os.environ["NB_FIRST_FRAME_RETAIN_BLAS"], "1")
+            self.assertNotIn("NB_FIRST_FRAME_PREENCODE", os.environ)
+            args.local_edits = args.bounded_bands = False
+            with self.assertRaises(ValueError):
+                setup(args)
+            args.group_bands = False
+            setup(args)
+            self.assertNotIn("NB_FIRST_FRAME_GROUP_BANDS", os.environ)
+            self.assertNotIn("NB_FIRST_FRAME_RETAIN_BLAS", os.environ)
+
     def test_early_build_is_opt_in_and_requires_a_fresh_shared_upload(self):
         from bench.first_frame.run import setup
         from types import SimpleNamespace

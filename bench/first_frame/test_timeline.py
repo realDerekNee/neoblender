@@ -14,10 +14,33 @@ from collection_mesh import insert
 from compare_new import check_geometry, check_settings
 from new_scene import geometry_digest, static_digest
 from shared_blend import expand_once
-from timeline import ledger
+from timeline import critical_path, ledger
 
 
 class FirstPng(unittest.TestCase):
+    def test_critical_path_counts_acquisition_and_submissions_once(self):
+        stages = dict(t_geometry=51, t_corners=60, t_wait=70, t_atlas=81, t_prepare=83, t_render=89,
+                      t_encode=118, device_wall=27, dispatch_wall=15, trace_gpu=11, trace_span=14,
+                      pace_sleep=2, pace_inside=1.5, nn_wall=5, nn_read=.5, nn_gpu=3, film=2, look=0,
+                      png_encode=1.8, png_write=.2, build=11, command_count=12)
+        row = dict(file_to_png_ms=185, first_command_ms=120, launch_to_png_ms=120, first_stages=stages,
+                   fine_bands=True)
+        capture = dict(geometry_ready_ms=50, result_ms=52, preview_join_ms=79, capture_ms=80,
+                       stages=dict(graph_begin_ms=15, graph_eval_ms=21))
+        for waited, shared, collector, renderer in ((70, 20, 10, 0), (80, 30, 0, 0), (80.75, 30, 0, .75)):
+            stages["t_wait"] = waited
+            split = critical_path(row, capture)
+            self.assertEqual(sum(split.values()), row["first_command_ms"])
+            self.assertEqual((split["overlap"], split["collector"], split["renderer"]),
+                             (shared, collector, renderer))
+            self.assertEqual((split["paced"], split["unpaced"], split["remaining"]), (1.5, 1.5, 17))
+        with self.assertRaises(ValueError):
+            critical_path(dict(row, fine_bands=False), capture)
+        for value in (-1, 36, float("nan")):
+            capture["stages"]["graph_eval_ms"] = value
+            with self.assertRaises(ValueError):
+                critical_path(row, capture)
+
     def test_geometry_submission_must_precede_the_measured_png(self):
         stages = dict(t_geometry=7, t_corners=8, t_submitted=9, t_wait=10, t_atlas=11, t_render=12,
                       prepack_hit=1, early_hit=1)
