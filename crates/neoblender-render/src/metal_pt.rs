@@ -863,6 +863,22 @@ impl AdaptiveGpu {
         normals: &Buffer,
         attempt: &Attempt,
     ) -> Result<(Retained<ProtocolObject<dyn MTLCommandBuffer>>, usize), String> {
+        let cb = g.queue.commandBuffer().ok_or("adaptive command buffer")?;
+        self.encode_check(&cb, p, c, a, normals)?;
+        cb.commit();
+        attempt.wait(&cb, "adaptive", (p.sample_start + p.sample_count) as usize)?;
+        let n = self.active_count(p)?;
+        Ok((cb, n))
+    }
+
+    fn encode_check(
+        &self,
+        cb: &ProtocolObject<dyn MTLCommandBuffer>,
+        p: &Params,
+        c: &Buffer,
+        a: &Buffer,
+        normals: &Buffer,
+    ) -> Result<(), String> {
         let npx = p.width as usize * p.height as usize;
         unsafe {
             let flags = u32::from(self.early_span)
@@ -885,7 +901,6 @@ impl AdaptiveGpu {
             };
             counts.write([0, left, right, flags]);
         }
-        let cb = g.queue.commandBuffer().ok_or("adaptive command buffer")?;
         let enc = cb.computeCommandEncoder().ok_or("adaptive encoder")?;
         let bind = |enc: &ProtocolObject<dyn MTLComputeCommandEncoder>| unsafe {
             enc.setBytes_length_atIndex(
@@ -946,8 +961,12 @@ impl AdaptiveGpu {
             },
         );
         enc.endEncoding();
-        cb.commit();
-        attempt.wait(&cb, "adaptive", (p.sample_start + p.sample_count) as usize)?;
+        Ok(())
+    }
+
+    // The caller must have waited for the command containing both encoders.
+    fn active_count(&self, p: &Params) -> Result<usize, String> {
+        let npx = p.width as usize * p.height as usize;
         let n = unsafe { (self.count.contents().as_ptr() as *const u32).read() };
         if neoblender_ir::envvar::var_os("DEBUG").is_some() {
             eprintln!(
@@ -959,7 +978,7 @@ impl AdaptiveGpu {
         if n as usize > npx {
             return Err("invalid adaptive pixel count".into());
         }
-        Ok((cb, n as usize))
+        Ok(n as usize)
     }
 }
 
@@ -3721,6 +3740,15 @@ fn render_attempt(
         } else {
             0
         };
+        // A short, already-serial opaque pass can run the error check
+        // behind its final resolve. Do not raise its path or time limits.
+        let join = serial_tiles
+            && flat_end > 0
+            && !has_transmission
+            && !profile_passes
+            && diagnostic.is_none()
+            && neoblender_ir::envvar::var("CORE_JOIN_CHECK").as_deref() == Ok("1");
+        let mut joined = 0;
         let guarded_glass = serial_tiles && glass_floor >= 48;
         let path_cap = if guarded_glass {
             crate::metal_still::glass_tile_cap(path_cap, s0)
@@ -3784,7 +3812,11 @@ fn render_attempt(
             if guarded_glass {
                 budget = crate::metal_still::glass_tile_cap(budget, s0);
             }
-            let rows = crate::metal_still::trace_rows(w as usize, total_rows - next_row, depth, budget)?;
+            let rows = if join && packed {
+                crate::metal_still::compact_rows(w as usize, lanes - next_row * w as usize, depth, budget)?
+            } else {
+                crate::metal_still::trace_rows(w as usize, total_rows - next_row, depth, budget)?
+            };
             params.pad_g[1] = next_row as u32;
             let first_row = next_row;
             next_row += rows;
@@ -4090,6 +4122,16 @@ fn render_attempt(
                 },
             );
             enc.endEncoding();
+            let append_check = join && next_row == total_rows && adaptive.is_some() && check_now(pass_end);
+            if append_check {
+                // Previous checks have completed. The resolve above uses
+                // the old active list. The two new encoders read only
+                // after that resolve, then publish the next list.
+                let mut p = params;
+                p.pad_g[1] = 0;
+                adaptive_gpu.as_ref().unwrap().encode_check(&cb, &p, &acc_c, &acc_a, &acc_n)?;
+                joined += 1;
+            }
             let timed = serial_tiles.then(|| cb.clone());
             cb.commit();
             passes.submitted(cb)?;
@@ -4134,14 +4176,18 @@ fn render_attempt(
             s0 = pass_end;
             if let Some(a) = adaptive.filter(|_| check_now(s0)) {
                 debug_assert!(a.threshold > 0.);
-                let (cb, active_count) = adaptive_gpu
-                    .as_ref()
-                    .unwrap()
-                    .check(g, &params, &acc_c, &acc_a, &acc_n, attempt)?;
-                passes.submitted(cb)?;
-                if profile_passes {
-                    pass_labels.push(0usize);
-                }
+                let gpu = adaptive_gpu.as_ref().unwrap();
+                let active_count = if append_check {
+                    // Serial Passes::submitted has waited for this command.
+                    gpu.active_count(&params)?
+                } else {
+                    let (cb, n) = gpu.check(g, &params, &acc_c, &acc_a, &acc_n, attempt)?;
+                    passes.submitted(cb)?;
+                    if profile_passes {
+                        pass_labels.push(0usize);
+                    }
+                    n
+                };
                 if dbg {
                     eprintln!("nb: active {active_count}/{npx} after {s0}");
                 }
@@ -4152,6 +4198,9 @@ fn render_attempt(
             }
         }
         if serial_tiles && dbg {
+            if join {
+                eprintln!("nb: adaptive checks appended={joined}");
+            }
             if guarded_glass {
                 let (n, peak, ms) = glass_refill;
                 eprintln!("nb: glass refill tiles={n} max_paths={peak} max_ms={ms:.4} stop_ms={stop_ms}");

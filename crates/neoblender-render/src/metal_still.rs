@@ -200,6 +200,36 @@ fn tile_budget_glass_strips_never_expand_or_skip_the_packed_tail() {
     assert!(trace_rows(4096, 3, 8, GLASS_REFILL).is_err());
 }
 
+// The last row of a compact queue is usually partial. Both raygen
+// and resolve mask those lanes. Keep the whole tail in one command only
+// when every *real* path fits, otherwise use the usual strip policy.
+pub(super) fn compact_rows(width: usize, live: usize, depth: usize, budget: usize) -> Result<usize, String> {
+    let remaining = live.div_ceil(width);
+    if live <= budget / depth {
+        Ok(remaining)
+    } else {
+        trace_rows(width, remaining, depth, budget)
+    }
+}
+
+#[test]
+fn tile_budget_partial_rows_use_only_real_paths() {
+    for w in [17, 512, 1280, 3840] {
+        for depth in [1, 3, 4, 8, 16] {
+            for cap in [32768, 98304, 262144] {
+                for live in [1, w + 1, cap / depth - 1, cap / depth, cap / depth + 1, 921600] {
+                    let Ok(rows) = compact_rows(w, live, depth, cap) else {
+                        assert!(w * depth > cap && live * depth > cap);
+                        continue;
+                    };
+                    assert!(rows > 0 && (rows * w).min(live) * depth <= cap);
+                    assert_eq!(rows == live.div_ceil(w), live * depth <= cap);
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn trace_rows(width: usize, remaining: usize, samples: usize, budget: usize) -> Result<usize, String> {
     if budget == 0 {
         return Ok(remaining);
