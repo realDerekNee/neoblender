@@ -189,6 +189,14 @@ def assess(root, n):
         import trace_refill
 
         ids, cy, spec = trace_refill.SEEDS, d / "cycles", trace_refill.reference(root)
+    elif n == 102:
+        import trace_independent
+
+        ids, cy, spec = (
+            trace_independent.SEEDS,
+            d / "cycles",
+            trace_independent.reference(root),
+        )
     records = ta.tc.verify(cy, spec)
     assert (
         0
@@ -199,6 +207,8 @@ def assess(root, n):
     batch = load(d / "batch.json")
     if n == 99:
         from trace_refill import plan
+    elif n == 102:
+        from trace_independent import plan
     elif n == 101:
         from trace_planes import plan
     elif n == 83:
@@ -211,7 +221,9 @@ def assess(root, n):
         raise ValueError("Discarded batch. Use trace_discard.py offline.")
     else:
         from trace_costs import plan
-    assert batch == (trace_holdout.plan(root) if n == 90 else plan(n))
+    assert batch == (
+        trace_holdout.plan(root) if n == 90 else plan(root if n == 102 else n)
+    )
     if n == 90:
         assert (d / "cycles/cycles128.py").read_text() == pm.blender_script()
         assert read(d / "selection.csv") == [
