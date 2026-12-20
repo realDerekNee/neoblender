@@ -78,6 +78,39 @@ fn physics_reflection_sweep() {
     assert!(worst <= 0.001);
 }
 
+#[test]
+#[ignore = "NB_PHYSICS_REFERENCE=1"]
+fn physics_coat_preserves_substrate_interface() {
+    assert!(physics_reference());
+    let wi = direction(0.8, 0.);
+    for clearcoat in [0.25, 1.] {
+        let m = Material {
+            base_color: [1.; 3],
+            ior: 2.,
+            roughness: 0.24,
+            clearcoat,
+            clearcoat_roughness: 0.37,
+            ..Default::default()
+        };
+        let c = closure(&m, wi);
+        let lobes = &c.lobes[..c.n];
+        let coat = lobes.iter().find(|l| l.kind == LobeKind::Coat).unwrap();
+        let spec = lobes.iter().find(|l| l.kind == LobeKind::Spec).unwrap();
+        let diffuse = lobes.iter().find(|l| l.kind == LobeKind::Diffuse).unwrap();
+        let t = |mu| 1. - clearcoat * layer_reflection(coat.alpha, mu, coat.eta);
+        let d = |mu| t(mu) * (1. - layer_reflection(spec.alpha, mu, spec.eta));
+        assert!((spec.weight[0] - t(wi[2])).abs() < 2e-6);
+        assert!((diffuse.weight[0] - d(wi[2])).abs() < 2e-6);
+        let mean = (0..16).map(|i| d(((i as f32 + 0.5) / 16.).sqrt())).sum::<f32>() / 16.;
+        for mu in [0.13, 0.8, 1.] {
+            let wo = direction(mu, std::f32::consts::PI);
+            let spec_w = spec.weight[0] * exit_layer(&c, LobeKind::Spec, wo);
+            assert!((spec_w - t(wi[2]).min(t(mu))).abs() < 2e-6);
+            assert!((exit_layer(&c, LobeKind::Diffuse, wo) * mean - d(mu)).abs() < 2e-6);
+        }
+    }
+}
+
 fn radical_inverse(mut index: u32, base: u32) -> f32 {
     let mut value = 0.;
     let mut weight = 1.;

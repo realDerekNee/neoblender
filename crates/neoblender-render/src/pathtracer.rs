@@ -1663,18 +1663,8 @@ fn build_closure(
         w = scale(w, 1.0 - trans);
     }
 
-    // For the opaque dielectric fraction, treat coat as top-interface
-    // coverage. A covered patch has one dielectric boundary. Multiplying
-    // two directional layer losses would double-charge its grazing rays.
-    // The covered substrate receives coat transmission, the rest receives
-    // uncoated specular transmission. The exit factor uses the same mix.
-    let mut covered = [0.; 3];
-    if physics_reference() && coat_w > WEIGHT_CUTOFF {
-        let exposed = (1. - metallic) * (1. - trans) * (1. - coat_w);
-        covered = w.map(|v| (v - exposed).max(0.));
-        w = [exposed; 3];
-    }
-
+    // A transparent coat does not replace the substrate interface. Keep
+    // w = (1 - coat * Rcoat) * (1 - metallic) * (1 - transmission).
     // Dielectric specular (specular IOR level 0.5, white tint)
     if (ior - 1.0).abs() > 1e-6 && maxc(w) > 0.0 {
         let f0 = f0_from_ior(ior);
@@ -1710,7 +1700,7 @@ fn build_closure(
     }
 
     // Diffuse
-    let dw = mul([base[0].max(0.0), base[1].max(0.0), base[2].max(0.0)], add(w, covered));
+    let dw = mul([base[0].max(0.0), base[1].max(0.0), base[2].max(0.0)], w);
     if maxc(dw) > 0.0 {
         c.push(Lobe {
             kind: LobeKind::Diffuse,
@@ -1864,28 +1854,53 @@ fn layer_reflection(alpha: f32, mu: f32, eta: f32) -> f32 {
     lerp(multi, single, e).clamp(0., 1.)
 }
 
-// T(wo)/<T> for a base whose incident transmission has been removed.
-// Integrate in mu^2. For opaque surfaces T = 1 - c*Rcoat - (1-c)*Rspec.
+// For a buried glossy reflection use the largest reciprocal transmission
+// bounded by the coat on both legs: min(Ti, To). This coincides with Ti
+// in the smooth mirror limit. The incident factor Ti = 1 - coat.sw is
+// already in the lobe weight. Do not normalize a narrow specular peak
+// using a cosine-hemisphere mean, which over-attenuates grazing mirrors.
+//
+// Diffuse receives T = (1 - c * Rcoat) * (1 - Rspec) on entry. On exit
+// apply T(wo)/<T>, averaging the product, not two independent means.
 fn exit_layer(c: &Closure, kind: LobeKind, wo: [f32; 3]) -> f32 {
-    if matches!(kind, LobeKind::Coat | LobeKind::Spec) {
+    if kind == LobeKind::Coat {
         return 1.;
     }
-    let (mut exit, mut mean, mut uncovered) = (1., 1., 1.);
-    // Packed order is coat before specular.
-    for cover in &c.lobes[..c.n] {
-        let w = match cover.kind {
-            LobeKind::Coat => {
-                uncovered = 1. - cover.weight[0];
-                cover.weight[0]
-            }
-            LobeKind::Spec if kind == LobeKind::Diffuse => uncovered,
-            _ => continue,
-        };
-        let r = |mu| layer_reflection(cover.alpha, mu, cover.eta);
-        let avg = (0..16).map(|i| r(((i as f32 + 0.5) / 16.).sqrt())).sum::<f32>() / 16.;
-        exit -= w * r(dot(wo, cover.n).abs());
-        mean -= w * avg;
+    // The packed order starts with coat when present.
+    let lobes = &c.lobes[..c.n];
+    let coat = lobes.first().filter(|l| l.kind == LobeKind::Coat);
+    let mut exit = 1.0_f32;
+    if let Some(l) = coat {
+        exit -= l.weight[0] * layer_reflection(l.alpha, dot(wo, l.n).abs(), l.eta);
+        if kind == LobeKind::Spec {
+            let entry = 1. - l.sw;
+            return if entry > 0. { exit.min(entry) / entry } else { 0. };
+        }
     }
+    let spec = if kind == LobeKind::Diffuse {
+        lobes.iter().find(|l| l.kind == LobeKind::Spec)
+    } else {
+        None
+    };
+    if let Some(l) = spec {
+        exit *= 1. - layer_reflection(l.alpha, dot(wo, l.n).abs(), l.eta);
+    }
+    if coat.is_none() && spec.is_none() {
+        return 1.;
+    }
+    // Integrate over mu^2. Retain the single-layer arithmetic for bare
+    // dielectrics and for the metal and glass fractions below a coat.
+    let mut coat_sum = 0.;
+    let mut spec_sum = 0.;
+    for i in 0..16 {
+        let mu = ((i as f32 + 0.5) / 16.).sqrt();
+        let r = coat.map_or(0., |l| layer_reflection(l.alpha, mu, l.eta));
+        coat_sum += r;
+        if let Some(l) = spec {
+            spec_sum += (1. - coat.map_or(0., |c| c.weight[0]) * r) * layer_reflection(l.alpha, mu, l.eta);
+        }
+    }
+    let mean = 1. - coat.map_or(0., |c| c.weight[0]) * (coat_sum / 16.) - spec_sum / 16.;
     exit.max(0.) / mean.max(1e-6)
 }
 

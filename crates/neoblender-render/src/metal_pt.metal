@@ -869,12 +869,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         w *= (1.0f - trans);
     }
 
-    float3 covered = float3(0);
-    if (NB_REF && coat_w > WEIGHT_CUTOFF) {
-        float exposed = (1.f - metallic) * (1.f - trans) * (1.f - coat_w);
-        covered = max(w - exposed, float3(0));
-        w = float3(exposed);
-    }
+    // Pass the coat transmission through to the substrate specular lobe.
     if (fabs(ior - 1.0f) > 1e-6f && maxc(w) > 0.0f) {
         float f0 = f0_from_ior(ior);
         float s = tab_s_ior(tab, alpha0, mu, max(ior, 1.0f / ior));
@@ -889,7 +884,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         w = max(w * (1.0f - layer), float3(0));
     }
 
-    float3 dw = max(base, float3(0)) * (w + covered);
+    float3 dw = max(base, float3(0)) * w;
     if (maxc(dw) > 0.0f) {
         Lobe l; l.kind = K_DIFFUSE; l.n = n; l.alpha = 1.0f; l.eta = 1.0f; l.tint = float3(1);
         l.weight = dw; l.sw = avg3(dw);
@@ -971,27 +966,40 @@ inline float2 residual_energy(device const float *tab, thread const Lobe &l, flo
     return max(1.f - ee, float2(0));
 }
 
+// See pathtracer.rs. The specular substrate shares min(Ti, To) through
+// its coat. Diffuse exit normalization integrates the joint transmission.
 inline float exit_layer(thread const Closure &c, uint kind, float3 wo) {
-    if (kind == K_COAT || kind == K_SPEC) return 1.f;
-    float exit = 1.f, mean = 1.f, uncovered = 1.f;
+    if (kind == K_COAT) return 1.f;
+    float exit = 1.f, coat_w = 0.f, coat_alpha = 0.f, spec_alpha = 0.f, spec_eta = 1.f;
+    bool spec = false;
     for (uint i = 0; i < (FC_FIXED_LOBES ? 2u : c.n); ++i) {
         uint slot = FC_FIXED_LOBES ? (i == 0u ? K_COAT : K_SPEC) : i;
         Lobe cover = c.lobes[slot];
         if (cover.sw <= 0.f) continue;
-        float w;
         if (cover.kind == K_COAT) {
-            w = cover.weight.x;
-            uncovered = 1.f - w;
-        } else if (cover.kind == K_SPEC && kind == K_DIFFUSE) w = uncovered;
-        else continue;
-        float avg = 0.f;
-        for (uint j = 0; j < 16; ++j) {
-            float mu = sqrt((float(j) + 0.5f) / 16.f);
-            avg += layer_reflection(c.tab, cover.alpha, mu, cover.eta);
+            coat_w = cover.weight.x;
+            coat_alpha = cover.alpha;
+            exit -= coat_w * layer_reflection(c.tab, coat_alpha, abs(dot(wo, cover.n)), cover.eta);
+            if (kind == K_SPEC) {
+                float entry = 1.f - cover.sw;
+                return entry > 0.f ? min(exit, entry) / entry : 0.f;
+            }
+        } else if (cover.kind == K_SPEC && kind == K_DIFFUSE) {
+            spec = true;
+            spec_alpha = cover.alpha;
+            spec_eta = cover.eta;
+            exit *= 1.f - layer_reflection(c.tab, spec_alpha, abs(dot(wo, cover.n)), spec_eta);
         }
-        exit -= w * layer_reflection(c.tab, cover.alpha, abs(dot(wo, cover.n)), cover.eta);
-        mean -= w * (avg / 16.f);
     }
+    if (coat_w == 0.f && !spec) return 1.f;
+    float coat_sum = 0.f, spec_sum = 0.f;
+    for (uint i = 0; i < 16; ++i) {
+        float mu = sqrt((float(i) + 0.5f) / 16.f);
+        float r = coat_w > 0.f ? layer_reflection(c.tab, coat_alpha, mu, COAT_IOR) : 0.f;
+        coat_sum += r;
+        if (spec) spec_sum += (1.f - coat_w * r) * layer_reflection(c.tab, spec_alpha, mu, spec_eta);
+    }
+    float mean = 1.f - coat_w * (coat_sum / 16.f) - spec_sum / 16.f;
     return max(0.f, exit) / max(mean, 1e-6f);
 }
 
