@@ -12,8 +12,10 @@ import os
 import re
 import sysconfig
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
+import shared_film
 import snapshot_cache
 from official import asset, scripts_allowed
 from run import BLENDER, ROOT, build_time, gpu_lease, guarded
@@ -21,14 +23,19 @@ from run import BLENDER, ROOT, build_time, gpu_lease, guarded
 BASE = ROOT / "r4"
 
 
-def run(args, key, lease=None):
+def run(args, key, lease=None, *, film_fd=None):
     if args.action == "paired":
         trace, post = copy.copy(args), copy.copy(args)
         trace.action = "trace"
         post.action, post.tag, post.source = "compose", "c" + args.tag, args.tag
-        with gpu_lease() as frame_lock:
-            run(trace, key, frame_lock)
-            run(post, key, frame_lock)
+        with gpu_lease() if lease is None else nullcontext(lease) as lock:
+            if getattr(args, "shared_film", False):
+                with shared_film.allocate(BASE / args.source / key, args.repeat) as fd:
+                    run(trace, key, lock, film_fd=fd)
+                    run(post, key, lock, film_fd=fd)
+            else:
+                run(trace, key, lock)
+                run(post, key, lock)
         return
     sealing = getattr(args, "seal", False)
     if args.action == "reopen" and lease is None:
@@ -100,7 +107,11 @@ def run(args, key, lease=None):
     # them in project comparisons regardless of the general product preset.
     env.setdefault("NB_CLAMP_INDIRECT", "1")
     env.pop("NB_INSTANCED_PROFILE", None)
+    env.pop("NB_FILM_FD", None)
+    extra = {} if film_fd is None else {"pass_fds": (film_fd,)}
     if args.action == "trace":
+        if film_fd is not None:
+            env["NB_FILM_FD"] = str(film_fd)
         if args.replay:
             env["NB_INSTANCED_PROFILE"] = "1"
         snapshot = (BASE / args.source / key).resolve()
@@ -120,6 +131,10 @@ def run(args, key, lease=None):
     else:
         src = (BASE / args.source / key).resolve()
         result = json.loads((src / "result.json").read_text())
+        if bool(result.get("shared_film")) != (film_fd is not None):
+            raise ValueError("shared film only exists during the paired invocation")
+        if film_fd is not None:
+            job["film_fd"] = film_fd
         job.update(
             compositor=getattr(args, "compositor", "project"),
             source=str(src),
@@ -131,7 +146,13 @@ def run(args, key, lease=None):
         cmd += ["bench/huge/composite.py", "--", json.dumps(job)]
     try:
         stats = guarded(
-            cmd, scratch, watch_compiler=True, child_env=env, timeout=1500, lease=lease
+            cmd,
+            scratch,
+            watch_compiler=True,
+            child_env=env,
+            timeout=1500,
+            lease=lease,
+            **extra,
         )
         rows = [
             json.loads(line[7:])
@@ -149,7 +170,9 @@ def run(args, key, lease=None):
             info["seal_seconds"] = time.perf_counter() - before
         if args.action == "trace":
             info.update(build_time(info["intervals"]))
-            for i in range(args.repeat):
+            if bool(info.get("shared_film")) != (film_fd is not None):
+                raise ValueError("film transport mismatch")
+            for i in range(args.repeat if film_fd is None else 0):
                 (snapshot / f"{args.tag}-{i}.film").rename(scratch / f"{i}.film")
         (scratch / "result.json").write_text(
             json.dumps(info, indent=2, allow_nan=False)
@@ -194,6 +217,11 @@ if __name__ == "__main__":
         default="project",
         help="use the original compositor, or opt into a separate GPU/FULL measurement",
     )
+    ap.add_argument(
+        "--shared-film",
+        action="store_true",
+        help="send Metal passes directly to paired compositor",
+    )
     ap.add_argument("--bulk-mesh", action="store_true")
     ap.add_argument("--spp", type=int, default=32)
     ap.add_argument("--seed", type=int, default=17431)
@@ -208,6 +236,8 @@ if __name__ == "__main__":
         ap.error("--seal requires an unedited full capture")
     if args.compositor != "project" and args.action not in ("paired", "compose"):
         ap.error("--compositor requires paired or compose")
+    if args.shared_film and args.action != "paired":
+        ap.error("--shared-film requires paired")
     if args.replay and (args.action != "trace" or args.spp != 1 or args.repeat != 1):
         ap.error("ray replay needs trace --spp 1 --repeat 1")
     if args.edits and args.action not in ("capture", "update"):

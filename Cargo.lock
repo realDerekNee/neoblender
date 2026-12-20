@@ -255,11 +255,13 @@ name = "neoblender-render"
 version = "0.1.0"
 dependencies = [
  "adler2",
+ "block2",
  "cc",
  "crc32fast",
  "dispatch2",
  "flate2",
  "jpeg-decoder",
+ "libc",
  "neoblender-dsl",
  "neoblender-ir",
  "neoblender-kernel",

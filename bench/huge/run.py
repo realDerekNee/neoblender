@@ -58,7 +58,14 @@ def gpu_lease():
 
 
 def guarded(
-    cmd, folder, *, child_env=None, watch_compiler=False, timeout=390, lease=None
+    cmd,
+    folder,
+    *,
+    child_env=None,
+    watch_compiler=False,
+    timeout=390,
+    lease=None,
+    pass_fds=(),
 ):
     with quiet.prepared_pid() as candidate:
         while True:
@@ -80,6 +87,7 @@ def guarded(
                         (folder / "run.log").open("w") as log,
                         subprocess.Popen(
                             cmd,
+                            pass_fds=pass_fds,
                             stdout=log,
                             stderr=subprocess.STDOUT,
                             env=dict(

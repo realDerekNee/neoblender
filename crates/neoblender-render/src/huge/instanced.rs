@@ -11,6 +11,7 @@ mod footprint;
 mod moments;
 mod pipeline;
 mod registers;
+mod shared;
 
 // Specialize small layouts, not texture IDs or constants. If any program
 // needs the VM, zero selects the interpreted branch of the same kernel.
@@ -961,13 +962,22 @@ fn render_inner<'scope>(
     } else {
         None
     };
+    let mapped = shared::frames(
+        d,
+        output_size,
+        runs,
+        reconstruct && spec.border.is_none() && !profile && !staged,
+    )?;
     let reconstruction = if reconstruct {
         let weights = d
             .newBufferWithLength_options((w * h * group) as usize * 8, MTLResourceOptions::StorageModePrivate)
             .ok_or("filter weights")?;
-        let accumulated = d
-            .newBufferWithLength_options(output_size, MTLResourceOptions::StorageModeShared)
-            .ok_or("filter accumulation")?;
+        let accumulated = if let Some(frames) = &mapped {
+            frames[0].clone()
+        } else {
+            d.newBufferWithLength_options(output_size, MTLResourceOptions::StorageModeShared)
+                .ok_or("filter accumulation")?
+        };
         let kernel = pipe("reconstruct_instanced")?;
         Some((weights, accumulated, kernel))
     } else {
@@ -1022,6 +1032,7 @@ fn render_inner<'scope>(
     let mut timestamps = Vec::new();
     for i in 0..runs {
         let begin = Instant::now();
+        let shared_output = mapped.as_ref().map(|f| &f[i as usize]);
         let mut busy = 0.;
         let mut shadow = 0.;
         for pass in 0..if profile { 20 } else { spp / group } {
@@ -1186,7 +1197,7 @@ fn render_inner<'scope>(
                             enc.setBytes_length_atIndex(NonNull::from(&params).cast(), 32, 1);
                             enc.setBuffer_offset_atIndex(Some(&film), 0, 13);
                             enc.setBuffer_offset_atIndex(Some(weights), 0, 15);
-                            enc.setBuffer_offset_atIndex(Some(accumulated), 0, 16);
+                            enc.setBuffer_offset_atIndex(Some(shared_output.unwrap_or(accumulated)), 0, 16);
                         }
                         enc.dispatchThreads_threadsPerThreadgroup(
                             MTLSize {
@@ -1271,12 +1282,16 @@ fn render_inner<'scope>(
         gpu.push(busy);
         shadows_ms.push(shadow);
         let write_start = Instant::now();
-        let final_film = reconstruction.as_ref().map_or(&film, |(_, b, _)| b);
+        let final_film = reconstruction
+            .as_ref()
+            .map_or(&film, |(_, b, _)| shared_output.unwrap_or(b));
         let pixels = unsafe { std::slice::from_raw_parts(final_film.contents().as_ptr().cast::<u8>(), output_size) };
         validate_positions(pixels)?;
-        File::create(dir.join(format!("{tag}-{i}.film")))
-            .and_then(|mut f| f.write_all(pixels))
-            .map_err(|e| e.to_string())?;
+        if shared_output.is_none() {
+            File::create(dir.join(format!("{tag}-{i}.film")))
+                .and_then(|mut f| f.write_all(pixels))
+                .map_err(|e| e.to_string())?;
+        }
         handoff.push(write_start.elapsed().as_secs_f64() * 1e3);
     }
     let diagnostic = if let Some((bank, _, _)) = replay {
@@ -1301,9 +1316,9 @@ fn render_inner<'scope>(
     } else {
         Value::Null
     };
-    Ok(
-        json!({"geometry_wait_ms":geometry_wait_ms,"bootstrap_ms":bootstrap_ms,"setup_ms":setup_ms,"timestamps":timestamps,"archive":cache,"staged":staged,"attribute_wait_ms":wait_ms,"texture_ms":texture_ms,"shared_filter":reconstruct,"effective_controls":effective,"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs}),
-    )
+    let mut report = json!({"geometry_wait_ms":geometry_wait_ms,"bootstrap_ms":bootstrap_ms,"setup_ms":setup_ms,"timestamps":timestamps,"archive":cache,"staged":staged,"attribute_wait_ms":wait_ms,"texture_ms":texture_ms,"shared_filter":reconstruct,"effective_controls":effective,"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs});
+    report["shared_film"] = json!(mapped.is_some());
+    Ok(report)
 }
 
 #[cfg(test)]

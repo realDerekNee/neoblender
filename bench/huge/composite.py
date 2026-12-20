@@ -101,6 +101,7 @@ class Film(bpy.types.RenderEngine):
 bpy.utils.register_class(Film)
 r.engine = Film.bl_idname
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import shared_film
 from constant_mask import prepare
 from film_planes import open_film, unpack
 
@@ -119,7 +120,12 @@ for i in range(job["count"]):
                 raise TimeoutError("no film")
             time.sleep(0.002)
         t = time.perf_counter()
-    with open_film(Path(job["source"]) / f"{i}.film", w, h) as source:
+    handle = (
+        shared_film.reader(job["film_fd"], w, h, job["count"], i)
+        if "film_fd" in job
+        else open_film(Path(job["source"]) / f"{i}.film", w, h)
+    )
+    with handle as source:
         loaded = time.perf_counter()
         planes = unpack(source, w, h, job["spp"], images)
     normalized = time.perf_counter()
