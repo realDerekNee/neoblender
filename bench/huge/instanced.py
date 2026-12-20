@@ -311,6 +311,47 @@ def channel(mesh, kind, name, corners, ix):
     return np.zeros((len(ix), 4), np.float32)
 
 
+deferred_tangents = []
+ngons = {}
+
+
+def has_ngons(mesh):
+    addr = mesh.as_pointer()
+    if addr not in ngons:
+        sizes = data(mesh.polygons, "loop_total", 1, np.int32)
+        ngons[addr] = bool(np.any(sizes > 4))
+    return ngons[addr]
+
+
+def write_tangents(mesh, name, idx, index, fallback=None):
+    then = time.perf_counter()
+    try:
+        mesh.calc_tangents(uvmap=name)
+        values = np.column_stack(
+            (
+                data(mesh.loops, "tangent", 3)[idx],
+                data(mesh.loops, "bitangent_sign")[idx],
+            )
+        )
+    except RuntimeError as error:
+        if fallback is None:
+            raise
+        print("TANGENT", mesh.name, str(error), flush=True)
+        p, cn, normals, tex = fallback
+        args = p, cn[idx], normals[idx], tex[idx] if batch else tex
+        jobs = parts.get("tangent_fallbacks", 0)
+        if workers:
+            submit(out / f"worker-{jobs % workers}", index, *args)
+            values = None
+        else:
+            values = mikk_on_render_triangles(*args)
+        parts["tangent_fallbacks"] = jobs + 1
+    if values is not None:
+        with (out / f"attr{index}.rgba").open("xb") as file:
+            values.astype("<f4", copy=False).tofile(file)
+    parts["tangents_ms"] += 1000 * (time.perf_counter() - then)
+
+
 @timed
 def mesh_object(o, mesh):
     if batch:
@@ -372,30 +413,17 @@ def mesh_object(o, mesh):
         elif attr:
             values = channel(mesh, "attr", attr, cn, idx)
         elif "MikkTSpace" in graph["needs"] and uv:
-            then = time.perf_counter()
-            try:
-                mesh.calc_tangents(uvmap=uv.name)
-                values = np.column_stack(
-                    (
-                        data(mesh.loops, "tangent", 3)[idx],
-                        data(mesh.loops, "bitangent_sign")[idx],
-                    )
-                )
-                m["node_instance"][10][3] = 1.0
-            except RuntimeError as error:
-                print("TANGENT", mesh.name, str(error), flush=True)
-                args = p, cn[idx], normals[idx], tex[idx] if batch else tex
-                if workers:
-                    index = len(materials) - 1
-                    lane = parts.get("tangent_fallbacks", 0) % workers
-                    submit(out / f"worker-{lane}", index, *args)
-                    m["node_attr"] = index
-                    values = None
-                else:
-                    values = mikk_on_render_triangles(*args)
-                m["node_instance"][10][3] = 1.0
-                parts["tangent_fallbacks"] = parts.get("tangent_fallbacks", 0) + 1
-            parts["tangents_ms"] += 1000 * (time.perf_counter() - then)
+            index = len(materials) - 1
+            m["node_attr"] = index
+            m["node_instance"][10][3] = 1.0
+            if req.get("staged") and not has_ngons(mesh):
+                # Keep Blender API work on this thread and inside this
+                # render callback. Retain no object-instance iterator data.
+                deferred_tangents.append((mesh, uv.name, idx.copy(), index))
+            else:
+                # Send n-gons first so worker-side Mikk overlaps the quads.
+                write_tangents(mesh, uv.name, idx, index, (p, cn, normals, tex))
+            values = None
         else:
             values = None
         if values is not None:
@@ -707,7 +735,7 @@ class Export(bpy.types.RenderEngine):
                 self.end_result(self.begin_result(0, 0, 1, 1))
                 complete = True
                 return
-            global batch, published_at, published_atlas
+            global batch, published_at, published_atlas, layout_at
             packer = Batch(geom, parts) if req.get("bulk_mesh") else nullcontext()
             # Batch drains all native jobs and drops the borrowed RNA views
             # before the graph callback returns, including on failure.
@@ -763,10 +791,17 @@ class Export(bpy.types.RenderEngine):
             (out / "controls.json").write_text(json.dumps(controls, allow_nan=False))
             (out / "native.json").write_text(json.dumps(scene, allow_nan=False))
             if req.get("early"):
-                # No borrowed views or queued writes remain. As in first-frame,
-                # overlap the host's render graph shutdown with Metal startup.
+                # The layout fence releases only the graph and geometry.
                 for stream in (geom, extra, points, roots, intercept, transforms):
                     stream.flush()
+                if req.get("staged"):
+                    layout_at = time.perf_counter()
+                    (out / "layout").touch(exist_ok=False)
+                    try:
+                        for task in deferred_tangents:
+                            write_tangents(*task)
+                    finally:
+                        deferred_tangents.clear()
                 published_atlas = atlas.finish()
                 published_at = time.perf_counter()
                 (out / "ready").touch(exist_ok=False)
@@ -778,7 +813,7 @@ class Export(bpy.types.RenderEngine):
 
 
 complete = False
-published_atlas = published_at = None
+published_atlas = published_at = layout_at = None
 records = []
 sc.render.use_compositing = False
 sc.render.film_transparent = alpha
@@ -809,6 +844,7 @@ print(
         {
             "stats": stats,
             "atlas": published_atlas if published_atlas is not None else atlas.finish(),
+            "layout_ms": 1000 * (layout_at - start) if layout_at is not None else None,
             "published_ms": 1000 * (published_at - start)
             if published_at is not None
             else None,

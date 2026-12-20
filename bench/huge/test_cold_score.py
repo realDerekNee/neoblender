@@ -71,6 +71,17 @@ class FirstFrame(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.assess()
 
+    def test_two_fences_overlap_without_free_time(self):
+        self.record["job"].update(staged=True, early=True)
+        self.record["render"]["staged"] = True
+        self.record["capture"].update(published_ms=1600, layout_ms=900)
+        self.assertEqual(self.assess()["export_ms"], 900)
+        self.assertEqual(self.assess()["other_ms"], 1550)
+        for layout in (0, 1700, 200):
+            self.record["capture"]["layout_ms"] = layout
+            with self.assertRaises(ValueError):
+                self.assess()
+
     def test_reject_different_effective_controls(self):
         self.record["render"]["effective_controls"] = [[0, 0, 1, 1]]
         self.timed["effective_controls"] = [[0, 10, 1, 1]]

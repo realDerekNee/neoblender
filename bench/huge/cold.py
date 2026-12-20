@@ -25,10 +25,21 @@ from run import (
 
 
 def measure(
-    tag, scene, spp, seed, lock, *, bulk_mesh=False, workers=0, compositor="project"
+    tag,
+    scene,
+    spp,
+    seed,
+    lock,
+    *,
+    bulk_mesh=False,
+    workers=0,
+    compositor="project",
+    staged=False,
 ):
     if not 0 <= workers <= 3 or compositor not in ("project", "gpu"):
         raise ValueError("invalid first-open options")
+    if staged and not bulk_mesh:
+        raise ValueError("overlap needs indexed geometry and early handoff")
     blend = asset(scene).resolve()
     with blend.open("rb") as f:
         sha = hashlib.file_digest(f, "sha256").hexdigest()
@@ -50,6 +61,7 @@ def measure(
         "count": 1,
         "bulk_mesh": bulk_mesh,
         "early": bulk_mesh,
+        "staged": staged,
         "workers": workers,
         "compositor": compositor,
     }
@@ -64,6 +76,7 @@ def measure(
     # them in project comparisons regardless of the general product preset.
     env.setdefault("NB_CLAMP_INDIRECT", "1")
     env.pop("NB_INSTANCED_PROFILE", None)
+    env["NB_PROJECT_STAGED"] = "1" if staged else "0"
     children = []
     peak = combined = 0
     busy = set()
@@ -145,7 +158,7 @@ def measure(
                     json.dumps(job),
                 ],
             )
-            while not (out / "ready").exists():
+            while not (out / ("layout" if staged else "ready")).exists():
                 if any(p.poll() not in (None, 0) for p in agents):
                     raise RuntimeError("material worker failed")
                 if app.poll() is not None:
@@ -155,6 +168,10 @@ def measure(
                 "metal.log", [str(exe), str(out), str(spp), str(seed), "1", "cold"]
             )
             while trace.poll() is None:
+                if app.poll() is not None or any(
+                    p.poll() not in (None, 0) for p in agents
+                ):
+                    raise RuntimeError("capture failed before first frame")
                 watch()
             if trace.returncode or app.poll() is not None:
                 raise RuntimeError("renderer failed or compositor exited early")
@@ -182,6 +199,8 @@ def measure(
 
     capture, post = results("blender.log")
     (render,) = results("metal.log")
+    if render.get("staged", False) != staged:
+        raise ValueError("wrong layout handshake")
     if (render["seed"], render["spp"], render["border"], render["replay"]) != (
         seed,
         spp,
@@ -219,6 +238,7 @@ if __name__ == "__main__":
     ap.add_argument("--seed", type=int, default=17431)
     ap.add_argument("--workers", type=int, choices=range(4), default=0)
     ap.add_argument("--bulk-mesh", action="store_true")
+    ap.add_argument("--staged", action="store_true")
     ap.add_argument("--compositor", choices=("project", "gpu"), default="project")
     args = ap.parse_args()
     if not re.fullmatch("[a-zA-Z0-9-]+", args.tag) or not 1 <= args.spp <= 4096:

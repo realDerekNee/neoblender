@@ -525,9 +525,6 @@ inline float3 visibility(SceneAS as,thread const SceneBuffers &b,float3 p,float3
     ray shadow(surface_offset(p,n,light.dir),light.dir,0.f,light.dist*.99995f);
     return transmit_scene(as,b,shadow,film,0xffffffffu);
 }
-#if NB_DEFER
-// One ticket per non-null surface bounce at most. Resolve in the same
-// pixel and bounce order without atomics. Alpha and AO stay independent.
 #if NB_FOOTPRINT
 // Inverse CDF and relative left/right filter weights at this camera sample.
 // Keep centre and border domains separate. These are path samples, not
@@ -570,6 +567,9 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
     accum[i]=sum;
 }
 #endif
+#if NB_DEFER
+// One ticket per non-null surface bounce at most. Resolve in the same
+// pixel and bounce order without atomics. Alpha and AO stay independent.
 struct PendingLight {
     packed_float3 origin;
     float distance;
@@ -764,7 +764,11 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
     device const float4 *cdf=reinterpret_cast<device const float4 *>(filter);
     float4 fx=camera_cell(cdf,jitter.x,cell.x,batch.w);
     float4 fy=camera_cell(cdf,jitter.y,cell.y,batch.h);
-    weights[index+lane*batch.w*batch.h]=half4(float4(fx.yw,fy.yw));
+    // The continuation owns its window but never another filter sample.
+#if NB_WAVE
+    if(!stage)
+#endif
+        weights[index+lane*batch.w*batch.h]=half4(float4(fx.yw,fy.yw));
     float2 window=(float2(xy)+.5f+float2(fx.x,fy.x))/float2(film_size);
 #else
     float2 window=(float2(xy)+.5f+cam[7].w*float2(bh_offset(filter,jitter.x),bh_offset(filter,jitter.y)))/float2(film_size);

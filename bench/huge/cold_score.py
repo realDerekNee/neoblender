@@ -59,6 +59,19 @@ def validate(record, scene, snapshot, timed, post):
         if not 0 < ready <= export:
             raise ValueError("early handoff outside export window")
         export = ready
+    if setup.get("staged"):
+        layout = record["capture"]["layout_ms"]
+        if (
+            not setup.get("early")
+            or not render.get("staged")
+            or not 0 < layout <= export
+        ):
+            raise ValueError("invalid pipeline handoff")
+        # Renderer load includes its wait for the final publication fence.
+        # Attribute production after the layout fence overlaps this interval.
+        if layout + render["load_ms"] < export:
+            raise ValueError("frame submitted before streams were ready")
+        export = layout
     times = {
         "export_ms": export,
         "load_ms": render["load_ms"],

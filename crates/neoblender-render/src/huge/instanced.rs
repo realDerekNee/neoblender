@@ -414,8 +414,26 @@ fn render_inner<'scope>(
     let mut layouts = Layouts::default();
     let mut shadows = Shadows::default();
     let mut features = features::Features::default();
-    for m in &spec.materials {
-        let mut program = Program::read_instanced(dir, m, &mut atlas).map_err(|e| format!("{}: {e}", m["name"]))?;
+    // A fresh exporter may still be computing MikkTSpace and decoding
+    // image data. Only the immutable graph and indexed geometry are needed
+    // to specialize the pipeline. Never submit a ray before the final fence.
+    let staged = std::env::var("NB_PROJECT_STAGED").as_deref() == Ok("1");
+    let mut corners = vec![0usize; spec.materials.len()];
+    for shape in &spec.assets {
+        let size = corners.get_mut(shape.mat).ok_or("bad shader index")?;
+        if shape.stride == 0 {
+            *size = 3 * shape.count as usize;
+        }
+    }
+    let mut attributes = Vec::new();
+    for (i, m) in spec.materials.iter().enumerate() {
+        let pending = staged && m["node_attr"].is_u64();
+        let mut program = if pending {
+            Program::layout_instanced(dir, m, &mut atlas, corners[i])
+        } else {
+            Program::read_instanced(dir, m, &mut atlas)
+        }
+        .map_err(|e| format!("{}: {e}", m["name"]))?;
         features.observe(m);
         let n = code.len();
         max_regs = max_regs.max(program.rows[11][0] as u32);
@@ -439,6 +457,14 @@ fn render_inner<'scope>(
         ));
         layouts.observe(&mut program);
         code.extend(program.rows);
+        if pending {
+            let id = m["node_attr"].as_u64().ok_or("missing attribute id")?;
+            attributes.push((code.len() * 16, corners[i] * 16, dir.join(format!("attr{id}.rgba"))));
+            if code.len() + corners[i] >= 1 << 26 {
+                return Err("excessive program length".into());
+            }
+            code.resize(code.len() + corners[i], [0.; 4]);
+        }
         code.resize(code.len().next_multiple_of(256), [0.; 4]);
         if code.len() >= 1 << 26 {
             return Err("program offset".into());
@@ -456,8 +482,12 @@ fn render_inner<'scope>(
         && (0.0..=8.).contains(&depth)
         && depth.fract() == 0.
         && pending_size <= 768 << 20;
+    // With scattering, regroup the surviving paths by the next surface
+    // before evaluating its graph. Use a bounded double buffer. Splitting
+    // the already coherent hair paths this way increased their GPU time.
+    let wave = !profile && shadows.scattering && (1.0..=8.).contains(&depth) && depth.fract() == 0. && w * h <= 3000000;
     let radius = spec.camera[7][3];
-    let reconstruct = deferred && w >= 2 && h >= 2 && (0.5..=1.5).contains(&radius);
+    let reconstruct = (deferred || wave) && w >= 2 && h >= 2 && (0.5..=1.5).contains(&radius);
     let debug = format!("{debug}#define NB_FOOTPRINT {}\n", u8::from(reconstruct));
     let round = spec.stats.strands > 0;
     let debug = format!(
@@ -467,20 +497,25 @@ fn render_inner<'scope>(
     );
     let query = !profile && !shadows.scattering && !shadows.fallback;
     let debug = format!("{debug}#define NB_QUERY {}\n", u8::from(query));
-    // With scattering, regroup the surviving paths by the next surface
-    // before evaluating its graph. Use a bounded double buffer. Splitting
-    // the already coherent hair paths this way increased their GPU time.
-    let wave = !profile && shadows.scattering && (1.0..=8.).contains(&depth) && depth.fract() == 0. && w * h <= 3000000;
     let group = sample_group(w * h, spp, deferred.then_some(pending_size), wave);
     let debug = format!(
         "{debug}#define NB_GROUP {group}u\n#define NB_WAVE {}\n{}",
         u8::from(wave),
         features.defines()
     );
+    let reference = crate::pathtracer::physics_reference();
+    let unclamped = crate::pathtracer::physics_unclamped();
+    let mut effective = [spec.camera[6], spec.camera[7], spec.camera[8]];
+    if reference {
+        effective[1][2] = 0.;
+    }
+    if unclamped {
+        effective[2][0..2].fill(0.);
+    }
     let source = format!(
         "{debug}#define NB_PROJECT_REGS {registers}\n#define NB_INSTANCED 1\n#define NB_NODES 1\n#define NB_REF {}\n#define NB_UNCLAMPED {}\n{}",
-        u8::from(crate::pathtracer::physics_reference()),
-        u8::from(crate::pathtracer::physics_unclamped()),
+        u8::from(reference),
+        u8::from(unclamped),
         include_str!("../metal_pt.metal")
             .replace("// NB_NODE_LIBRARY", include_str!("../material_nodes.metal"))
             .replace(
@@ -554,6 +589,16 @@ fn render_inner<'scope>(
     }
     let instances = buf_with(d, &descriptors).ok_or("instances")?;
     drop(descriptors);
+    let waiting = Instant::now();
+    if staged {
+        while !dir.join("ready").try_exists().map_err(|e| e.to_string())? {
+            if waiting.elapsed().as_secs() >= 100 {
+                return Err("Blender did not finish attribute export".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+    let wait_ms = waiting.elapsed().as_secs_f64() * 1e3;
     let bytes = (code.len() + atlas.stream_rows()) * 16;
     let mut program_buffer = d
         .newBufferWithLength_options(bytes.max(16), MTLResourceOptions::StorageModeShared)
@@ -563,16 +608,24 @@ fn render_inner<'scope>(
     // Bounded, disjoint ranges. The driver cannot consume this buffer until
     // both the graph copy and all checked texture reads have completed.
     let atlas_start = Instant::now();
-    let (_, loaded) = rayon::join(
-        || unsafe {
-            std::ptr::copy_nonoverlapping(
-                code.as_ptr().cast::<u8>(),
-                instructions.as_mut_ptr(),
-                instructions.len(),
-            );
+    let (copied, loaded) = rayon::join(
+        || -> Result<()> {
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    code.as_ptr().cast::<u8>(),
+                    instructions.as_mut_ptr(),
+                    instructions.len(),
+                );
+            }
+            for (offset, len, path) in attributes {
+                let span = instructions.get_mut(offset..offset + len).ok_or("attribute span")?;
+                Atlas::read_span(&path, span, false)?;
+            }
+            Ok(())
         },
         || atlas.read_into(textures),
     );
+    copied?;
     loaded?;
     let texture_ms = atlas_start.elapsed().as_secs_f64() * 1e3;
     drop(atlas);
@@ -794,7 +847,7 @@ fn render_inner<'scope>(
     } else {
         None
     };
-    let fold = if wave && group > 1 {
+    let fold = if wave && !reconstruct && group > 1 {
         let f = lib
             .newFunctionWithName(&NSString::from_str("fold_samples"))
             .ok_or("film reduction")?;
@@ -1014,7 +1067,10 @@ fn render_inner<'scope>(
                         }
                         enc.endEncoding();
                     }
-                    if let (1, Some((weights, accumulated, kernel))) = (phase, &reconstruction) {
+                    // Run once, after the last continuation or the deferred visibility pass.
+                    if let (true, Some((weights, accumulated, kernel))) =
+                        (phase == usize::from(deferred), &reconstruction)
+                    {
                         let params = [w, h, sample, spp, seed, nlights, 0, 0];
                         let enc = cb.computeCommandEncoder().ok_or("reconstruct")?;
                         enc.setComputePipelineState(kernel);
@@ -1134,7 +1190,7 @@ fn render_inner<'scope>(
         Value::Null
     };
     Ok(
-        json!({"texture_ms":texture_ms,"shared_filter":reconstruct,"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs}),
+        json!({"staged":staged,"attribute_wait_ms":wait_ms,"texture_ms":texture_ms,"shared_filter":reconstruct,"effective_controls":effective,"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs}),
     )
 }
 

@@ -32,9 +32,28 @@ impl Atlas {
         self.plan.as_ref().expect("streaming atlas").rows
     }
 
+    pub(crate) fn read_span(path: &Path, dst: &mut [u8], packed: bool) -> Result<(), String> {
+        use std::io::Read;
+        let mut f = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if f.metadata().map_err(|e| e.to_string())?.len() != dst.len() as u64 {
+            return Err(format!("invalid node asset {}", path.display()));
+        }
+        f.read_exact(dst).map_err(|e| e.to_string())?;
+        if f.read(&mut [0u8]).map_err(|e| e.to_string())? != 0 {
+            return Err("node asset changed".into());
+        }
+        if !packed
+            && dst
+                .chunks_exact(4)
+                .any(|v| !f32::from_le_bytes(v.try_into().unwrap()).is_finite())
+        {
+            return Err("nonfinite node asset".into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn read_into(&self, mut output: &mut [u8]) -> Result<(), String> {
         use rayon::prelude::*;
-        use std::io::Read;
         let plan = self.plan.as_ref().ok_or("expected a streaming atlas")?;
         if plan.rows * 16 != output.len() {
             return Err("atlas buffer length".into());
@@ -49,24 +68,8 @@ impl Atlas {
             output = rest;
             cursor = first + size;
         }
-        jobs.into_par_iter().try_for_each(|(path, dst, packed)| {
-            let mut f = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            if f.metadata().map_err(|e| e.to_string())?.len() != dst.len() as u64 {
-                return Err(format!("invalid node asset {}", path.display()));
-            }
-            f.read_exact(dst).map_err(|e| e.to_string())?;
-            if f.read(&mut [0u8]).map_err(|e| e.to_string())? != 0 {
-                return Err("node asset changed".into());
-            }
-            if !packed
-                && dst
-                    .chunks_exact(4)
-                    .any(|v| !f32::from_le_bytes(v.try_into().unwrap()).is_finite())
-            {
-                return Err("nonfinite node asset".into());
-            }
-            Ok(())
-        })
+        jobs.into_par_iter()
+            .try_for_each(|(path, dst, packed)| Self::read_span(path, dst, packed))
     }
 }
 
@@ -196,14 +199,31 @@ impl Program {
     }
 
     pub fn read(root: &Path, desc: &Value, atlas: &mut Atlas) -> Result<Self, String> {
-        Self::read_impl(root, desc, atlas, false)
+        Self::read_impl(root, desc, atlas, false, None)
     }
 
     pub(crate) fn read_instanced(root: &Path, desc: &Value, atlas: &mut Atlas) -> Result<Self, String> {
-        Self::read_impl(root, desc, atlas, true)
+        Self::read_impl(root, desc, atlas, true, None)
     }
 
-    fn read_impl(root: &Path, desc: &Value, atlas: &mut Atlas, instanced: bool) -> Result<Self, String> {
+    // Geometry determines the length of the final, per-corner block.
+    // Plan its offset now. The caller must fill it after the publication barrier.
+    pub(crate) fn layout_instanced(
+        root: &Path,
+        desc: &Value,
+        atlas: &mut Atlas,
+        corners: usize,
+    ) -> Result<Self, String> {
+        Self::read_impl(root, desc, atlas, true, Some(corners))
+    }
+
+    fn read_impl(
+        root: &Path,
+        desc: &Value,
+        atlas: &mut Atlas,
+        instanced: bool,
+        corners: Option<usize>,
+    ) -> Result<Self, String> {
         let graph = &desc["node_graph"];
         let ops = list(&graph["ops"])?;
         let leaves = list(&graph["leaves"])?;
@@ -367,12 +387,21 @@ impl Program {
         }
         if desc["node_attr"].is_u64() {
             let id = index(&desc["node_attr"], 16384)?;
-            let offset = asset(root, format!("attr{id}.rgba"), None, false, &mut rows, false)?;
-            if rows.len() >= 1 << 24 {
-                return Err("oversized attribute buffer".into());
+            let offset = rows.len();
+            if let Some(count) = corners {
+                if count == 0 || count >= (1 << 24) - offset {
+                    return Err("invalid planned attribute length".into());
+                }
+                rows[11][2] = offset as f32;
+                rows[11][3] = count as f32;
+            } else {
+                asset(root, format!("attr{id}.rgba"), None, false, &mut rows, false)?;
+                if rows.len() >= 1 << 24 {
+                    return Err("oversized attribute buffer".into());
+                }
+                rows[11][2] = offset as f32;
+                rows[11][3] = (rows.len() - offset) as f32;
             }
-            rows[11][2] = offset as f32;
-            rows[11][3] = (rows.len() - offset) as f32;
         }
         if rows.iter().flatten().any(|f| !f.is_finite()) {
             return Err("nonfinite node data".into());
@@ -497,6 +526,30 @@ mod tests {
         d["node_graph"]["version"] = json!(7);
         assert!(load(&d).is_err());
     }
+    #[test]
+    fn staged_attributes_match_eager_program_and_reject_short_and_nan_spans() {
+        let root = std::env::temp_dir().join(format!("nb-stage-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let d = json!({"node_instance":vec![[0.;4];11],"node_attr":2, "node_graph":{"version":2,
+            "ops":[["constant",0,[],[[0,0,0,0]]]],"leaves":[[0,1,vec![0;28]]]}});
+        let layout = |n| Program::layout_instanced(&root, &d, &mut Atlas::streaming(), n);
+        assert!(layout(0).is_err() && layout(1 << 24).is_err());
+        let staged = layout(3).unwrap();
+        let path = root.join("attr2.rgba");
+        let mut dst = [0u8; 48];
+        assert!(Atlas::read_span(&path, &mut dst, false).is_err());
+        fs::write(&path, [255u8; 48]).unwrap();
+        assert!(Atlas::read_span(&path, &mut dst, false).is_err());
+        fs::write(&path, [0u8; 48]).unwrap();
+        assert!(Atlas::read_span(&path, &mut dst[..32], false).is_err());
+        Atlas::read_span(&path, &mut dst, false).unwrap();
+        let eager = Program::read_instanced(&root, &d, &mut Atlas::streaming()).unwrap();
+        let len = staged.rows.len();
+        assert_eq!(staged.rows, eager.rows[..len]);
+        assert_eq!(eager.rows.len(), len + 3);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn packed_image_rows_are_bounded_and_keep_byte_patterns() {
         let root = std::env::temp_dir().join(format!("nb-node-bytes-{}", std::process::id()));
