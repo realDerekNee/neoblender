@@ -34,7 +34,7 @@ start = time.perf_counter()
 dependencies = sorted(set(bpy.utils.blend_paths(absolute=True, packed=False)))
 load_ms = (time.time_ns() - int(os.environ["NB_BENCH_LAUNCH_NS"])) / 1.0e6
 phases = {}
-buffers = None
+mesh_payload = buffers = None
 if job.get("stream") and os.environ.get("NB_COMPRESS_GEOMETRY") == "1":
     from frame_stream import CaptureBuffers
     buffers = CaptureBuffers(out)
@@ -246,7 +246,9 @@ def emit(f, mat, arr, matrix, pane=False, overlay_key=None, node_key=None):
             materials.audit[variant] = dict(materials.audit[key])
         key = variant
     blocks.append([key, n, True] if overlay_key else [key, n])
-    if (len(blocks) % 16 == 1 or arr.nbytes > 2**20) and shutil.disk_usage(
+    # Compressed resident batches write into a bounded memory stream.
+    # There is no pending raw triangle array write to reserve on disk.
+    if not buffers and (len(blocks) % 16 == 1 or arr.nbytes > 2**20) and shutil.disk_usage(
         out
     ).free < 512 * 1024 * 1024 + arr.nbytes:
         raise RuntimeError("insufficient space for geometry")
@@ -643,8 +645,12 @@ if layer_capture:
     if height_queue:
         import height_fields
 
+        patched = buffers.displaced() if buffers else None
         height_fields.patch(out, result.get("geometry_gzip"), height_queue,
-                            buffers.source() if buffers else None)
+                            buffers.source() if buffers else None, patched)
+        if buffers:
+            buffers.mesh.close()
+            buffers.mesh = patched
         result["displacement_fields"] = len(height_queue)
         height_queue.clear()
 stage("displacement")
@@ -660,7 +666,12 @@ if siblings:
     layer_batch.finish_variants(siblings, layer_capture, result, emission_queue)
     stage("view_edits")
 if buffers:
-    buffers.publish(bool(result.get("displacement_fields")), layer_capture and job.get("instances", True))
+    # Catcher baselines read a scene more than once. Keep a regular file there.
+    specs = [result] + [s.result for s in siblings.values()]
+    once = job.get("pipe_geometry") and not any(
+        b["flags"] & 4 for spec in specs for b in spec.get("layer_blocks", [])
+    )
+    mesh_payload = buffers.publish(False, layer_capture and job.get("instances", True), once)
     stage("publish_geometry")
 (out / "scene.json").write_text(json.dumps(result, indent=2))
 (out / "audit.json").write_text(json.dumps(materials.audit, indent=2))

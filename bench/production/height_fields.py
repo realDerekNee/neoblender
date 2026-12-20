@@ -387,7 +387,7 @@ def evaluate(scene, mat, sample, cache, feeds=None):
         bpy.data.meshes.remove(mesh)
 
 
-def patch(out, compressed, queued, source=None):
+def patch(out, compressed, queued, source=None, target=None):
     """Rewrite just the deferred vertex blocks, preserving original ordering."""
     if not queued:
         return
@@ -400,7 +400,7 @@ def patch(out, compressed, queued, source=None):
         bpy.context.window.scene = scene
         with (
             gzip.open(path if source is None else source, "rb") if compressed else path.open("rb") as src,
-            gzip.open(tmp, "wb", compresslevel=1) if compressed else tmp.open("wb") as dst,
+            gzip.open(tmp if target is None else target, "wb", compresslevel=1) if compressed else tmp.open("wb") as dst,
         ):
             for offset, mat, snapshot, record in queued:
                 while src.tell() < offset:
@@ -414,7 +414,8 @@ def patch(out, compressed, queued, source=None):
                 record.update(move(tris, indices, delta, mat.displacement_method == "BOTH"))
                 dst.write(memoryview(tris).cast("B"))
             shutil.copyfileobj(src, dst, 1 << 20)
-        tmp.replace(path)
+        if target is None:
+            tmp.replace(path)
     finally:
         bpy.context.window.scene = original
         bpy.data.scenes.remove(scene)

@@ -8,7 +8,7 @@ import unittest
 
 import numpy as np
 
-from frame_stream import CaptureBuffers, GeometryWriter, Pages, png_layout, rgba8
+from frame_stream import CaptureBuffers, GeometryWriter, Pages, png_layout, publish_batch, rgba8
 from layer_batch import groups
 
 
@@ -81,6 +81,32 @@ class FrameStream(unittest.TestCase):
                 self.assertEqual(gzip.decompress(path.read_bytes()), b"altered" if patched else b"mesh"*60)
                 self.assertEqual((folder/"instances.bin").read_bytes(), b"pose")
                 self.assertTrue(staged.mesh.closed and staged.placements.closed)
+
+    def test_displaced_mesh_stream_rewinds_for_each_view(self):
+        import threading
+        from unittest.mock import patch
+
+        for index in (1, 3):
+            (self.root / str(index)).mkdir()
+        buf = CaptureBuffers(self.root / "1")
+        buf.mesh.close()
+        buf.mesh = buf.displaced()
+        with gzip.open(buf.mesh, "wb") as dest:
+            dest.write(b"mesh" * 200)
+        payload = buf.publish(False, False, True)
+        ready = threading.Event()
+        with patch("builtins.print", side_effect=lambda *a, **kw: ready.set()):
+            worker = threading.Thread(target=publish_batch, args=(self.root, [1, 3], payload), daemon=True)
+            worker.start()
+            self.assertTrue(ready.wait(3))
+            for index in (1, 3):
+                path = self.root / str(index) / "geometry.bin"
+                self.assertTrue(path.is_fifo())
+                with gzip.open(path, "rb") as data:
+                    self.assertEqual(data.read(), b"mesh" * 200)
+            worker.join(3)
+        self.assertFalse(worker.is_alive())
+        self.assertTrue(payload.closed)
 
     def test_pages_only_reuse_unchanged_files(self):
         values = np.array([1, .1, .5, .5], np.float32)

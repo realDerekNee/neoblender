@@ -13,7 +13,7 @@ import bpy
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "layers")]
-from frame_stream import Pages
+from frame_stream import Pages, publish_batch
 from inspect_scene import manifest
 from layer_batch import groups
 
@@ -47,7 +47,7 @@ def main():
             os.environ["NB_BENCH_LAUNCH_NS"] = str(time.time_ns())
         sc.render.resolution_x, sc.render.resolution_y = size
         args = dict(height=options["height"], **view(indices[0]), instances=True, stream=True, exact_instance_info=True,
-                    siblings=[view(i) for i in indices[1:]])
+                    pipe_geometry=options.get("pipe_geometry", False), siblings=[view(i) for i in indices[1:]])
         extra = []
         if options.get("share_holdouts") and options["share"]:
             extra = [i for batch in batches[step+1:] for i in batch if i not in consumed]
@@ -60,12 +60,13 @@ def main():
                                init_globals=dict(frame_pages=pages, frame_world=world))
         sc.render.engine = engine
         bpy.utils.unregister_class(state["Capture"])
+        payload = state["mesh_payload"]
         del state
         gc.collect()
         # No next-frame evaluation or in-flight geometry while Metal is tracing.
         indices.extend(i for i in extra if (out / str(i) / "scene.json").exists())
         consumed.update(indices)
-        print("NB_LAYER_BATCH " + json.dumps(indices), flush=True)
+        publish_batch(out, indices, payload)
         if sys.stdin.readline().strip() != "NEXT":
             raise RuntimeError("parent stopped before consuming the batch")
 

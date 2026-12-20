@@ -182,7 +182,11 @@ class CaptureBuffers:
         self.mesh.seek(0)
         return self.mesh
 
-    def publish(self, displaced, instances):
+    def displaced(self):
+        from tempfile import SpooledTemporaryFile
+        return SpooledTemporaryFile(max_size=256 << 20, dir=self.folder)
+
+    def publish(self, displaced, instances, retain=False):
         import shutil
 
         def copy(stream, name):
@@ -194,10 +198,33 @@ class CaptureBuffers:
                     raise IOError("short capture transfer")
 
         try:
-            if not displaced:
-                copy(self.mesh, "geometry.bin")
             if instances:
                 copy(self.placements, "instances.bin")
+            if retain:
+                if displaced:
+                    raise ValueError("expected displacement in memory")
+                return self.source()
+            if not displaced:
+                copy(self.mesh, "geometry.bin")
         finally:
-            self.mesh.close()
+            if not retain:
+                self.mesh.close()
             self.placements.close()
+
+
+def publish_batch(out, indices, payload):
+    """Tell the parent the batch is ready. One sequential mesh reader per layer."""
+    import json
+    import shutil
+    paths = [out / str(i) / "geometry.bin" for i in indices] if payload is not None else []
+    try:
+        for path in paths:
+            os.mkfifo(path, 0o600)
+        print("NB_LAYER_BATCH " + json.dumps(indices), flush=True)
+        for path in paths:
+            payload.seek(0)
+            with path.open("wb") as writer:
+                shutil.copyfileobj(payload, writer, 1 << 20)
+    finally:
+        if payload is not None:
+            payload.close()

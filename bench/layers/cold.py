@@ -28,6 +28,11 @@ def share_inputs(source, dest):
                 "attr*.bin", "node*.rgba", "tiles*.tga", "camera.hdr", "world.hdr", "audit.json")
     for pattern in patterns:
         for path in source.glob(pattern):
+            if path.name == "geometry.bin" and not path.is_symlink() and path.is_fifo():
+                # The Blender worker creates one private input pipe per member.
+                if (dest / path.name).is_symlink() or not (dest / path.name).is_fifo():
+                    raise ValueError("unpaired mesh stream")
+                continue
             if path.is_symlink() or not path.is_file():
                 raise ValueError("unexpected export page")
             os.link(path, dest / path.name)
@@ -37,7 +42,7 @@ def capture(args, folder, start, binary, peers):
     cmd = [run.BLENDER, "-b", "--factory-startup", "-Y", "-t", "4", "--python-exit-code", "2",
            args.source, "-P", run.PROD / "resident_layers.py", "--",
            json.dumps(dict(out=str(folder), height=args.height, share=not args.isolated,
-                           share_holdouts=args.share_holdouts))]
+                           share_holdouts=args.share_holdouts, pipe_geometry=args.compact))]
     env = dict(os.environ, NB_BENCH_LAUNCH_NS=str(time.time_ns()), NB_PACK_IMAGES="1",
                NB_COMPRESS_GEOMETRY="1", NB_MATERIAL_NODES="1")
     env.pop("PYTHONPATH", None)
