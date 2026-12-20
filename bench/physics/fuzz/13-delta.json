@@ -1,0 +1,113 @@
+{
+ "smooth_glass": {
+  "objects": {
+   "hero": {
+    "vertices": [
+     [
+      -50.0,
+      -50.0,
+      0.0
+     ],
+     [
+      50.0,
+      -50.0,
+      0.0
+     ],
+     [
+      50.0,
+      50.0,
+      0.0
+     ],
+     [
+      -50.0,
+      50.0,
+      0.0
+     ]
+    ],
+    "faces": [
+     [
+      0,
+      1,
+      2
+     ],
+     [
+      0,
+      2,
+      3
+     ]
+    ],
+    "material": {
+     "base_color": [
+      1.0,
+      1.0,
+      1.0
+     ],
+     "metallic": 0,
+     "roughness": 0.0,
+     "transmission": 1.0,
+     "ior": 1.5,
+     "alpha": 1.0,
+     "clearcoat": 0.0
+    },
+    "node": "glass"
+   }
+  },
+  "lights": [
+   {
+    "id": "pin",
+    "kind": {
+     "type": "point",
+     "position": [
+      0.0,
+      0.0,
+      2.0
+     ],
+     "radius": 0.0
+    },
+    "energy": 30.0,
+    "color": [
+     1.0,
+     1.0,
+     1.0
+    ]
+   }
+  ],
+  "world": {
+   "preset": "solid",
+   "strength": 1,
+   "bg_color": [
+    0.2,
+    0.2,
+    0.2
+   ]
+  },
+  "camera": {
+   "position": [
+    0.0,
+    0.0,
+    2.0
+   ],
+   "target": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "lens_mm": 400.0,
+   "sensor_width_mm": 36,
+   "up": [
+    0,
+    1,
+    0
+   ]
+  },
+  "units": "meters",
+  "w": 24,
+  "h": 24,
+  "spp": 2048,
+  "seed": 17431,
+  "denoise": false,
+  "metres": 1.0,
+  "index": -1,
+  "family": "delta"
+ }
+}

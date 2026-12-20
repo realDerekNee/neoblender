@@ -1484,6 +1484,12 @@ pub(crate) fn shading_tables() -> Vec<f32> {
     debug_assert_eq!(tab.len(), 3 * 16 * 16 * 16 + 3 * 16 * 16 + 16);
     const SHEEN: [i32; 3072] = include!("sheen_ltc.in");
     tab.extend(SHEEN.iter().map(|x| *x as f32 * 1e-5));
+    // Node glass also uses reflection tables with filtering enabled.
+    {
+        tab.extend_from_slice(crate::microfacet::reflection_tables());
+        tab.extend_from_slice(crate::pathtracer::coat::data());
+        tab.extend_from_slice(crate::pathtracer::conductor::data());
+    }
     tab
 }
 
