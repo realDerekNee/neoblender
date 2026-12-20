@@ -614,6 +614,7 @@ pub(crate) struct MeshLight {
 }
 
 pub(crate) struct LightSet {
+    flat_lights: bool,
     // Normal and plane distance of one mirror, a proposal only. Visibility,
     // actual materials, finite extent and multiple hits stay in the tracer.
     pub(crate) mirror_plane: [f32; 4],
@@ -966,12 +967,18 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
     for (i, light) in mesh.iter().enumerate() {
         tri_to_mesh[light.tri as usize] = i as u32;
     }
+    // Without a light tree Cycles splits the selection mass evenly between
+    // mesh and analytic lights and picks mesh triangles in proportion to area.
+    let flat_lights = transport::Transport::resolve(scene).flat_lights != 0;
+    let mut emitted_power = 0.0f32;
     let mut mesh_weights = Vec::with_capacity(mesh.len());
     let mut acc = 0.0f32;
     let mut mb_min = [f32::INFINITY; 3];
     let mut mb_max = [f32::NEG_INFINITY; 3];
     for ml in &mesh {
-        let wt = ml.area * lum(ml.le).max(1e-8);
+        let flux = ml.area * lum(ml.le).max(1e-8);
+        emitted_power += flux;
+        let wt = if flat_lights { ml.area } else { flux };
         mesh_weights.push(wt);
         acc += wt;
         let t = &tris[ml.tri as usize];
@@ -991,7 +998,7 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
         let r = 0.5 * len(sub(mb_max, mb_min));
         (c, r)
     };
-    let mesh_power = acc * PI * 2.0;
+    let mesh_power = emitted_power * PI * 2.0;
     if acc > 0.0 {
         for (ml, &wt) in mesh.iter_mut().zip(mesh_weights.iter()) {
             ml.pm = wt / acc;
@@ -1021,7 +1028,11 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
     let mut sel_pdf = vec![0.0f32; n];
     for (i, p) in powers.iter().enumerate() {
         let pw = if total > 0.0 { p / total } else { 1.0 / n as f32 };
-        sel_pdf[i] = 0.5 * pw + 0.5 / n as f32;
+        sel_pdf[i] = if flat_lights {
+            flat_light_mass(n, mesh_entry, i)
+        } else {
+            0.5 * pw + 0.5 / n as f32
+        };
     }
     let mut sel_cdf = vec![0.0f32; n + 1];
     for i in 0..n {
@@ -1053,6 +1064,7 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
         }
     }
     LightSet {
+        flat_lights,
         mirror_plane,
         analytic,
         mesh,
@@ -1229,11 +1241,40 @@ fn panel_distribution(ls: &LightSet, p: [f32; 3], target: usize, draw: Option<f3
     (target, 0.)
 }
 
+#[inline]
+fn flat_light_mass(n: usize, mesh: Option<usize>, slot: usize) -> f32 {
+    if n == 0 || slot >= n {
+        return 0.;
+    }
+    match mesh {
+        Some(i) if n > 1 && i == slot => 0.5,
+        Some(_) if n > 1 => 0.5 / (n - 1) as f32,
+        _ => 1. / n as f32,
+    }
+}
+
+#[test]
+fn r8_flat_selection_is_normalized_and_supports_mesh_only() {
+    assert_eq!(flat_light_mass(0, None, 0), 0.);
+    assert_eq!(flat_light_mass(1, Some(0), 0), 1.);
+    assert_eq!(flat_light_mass(3, Some(2), 1), 0.25);
+    assert_eq!(flat_light_mass(3, Some(2), 2), 0.5);
+    for n in 1..=128 {
+        for mesh in [None, Some(n - 1)] {
+            let mass: f32 = (0..n).map(|i| flat_light_mass(n, mesh, i)).sum();
+            assert!((mass - 1.).abs() < 2.0e-5);
+        }
+    }
+}
+
 /// Exact discrete selection probability for light entry `target` at world point `p`.
 /// Must match `select_light` identically for unbiased MIS.
 #[inline]
 fn light_sel_pdf(ls: &LightSet, p: [f32; 3], target: usize) -> f32 {
     let n = ls.sel_pdf.len();
+    if ls.flat_lights {
+        return ls.sel_pdf.get(target).copied().unwrap_or(0.);
+    }
     if n == 0 {
         return 0.0;
     }
@@ -1265,6 +1306,10 @@ fn light_sel_pdf(ls: &LightSet, p: [f32; 3], target: usize) -> f32 {
 #[inline]
 fn select_light(ls: &LightSet, p: [f32; 3], u: f32) -> Option<(usize, f32)> {
     let n = ls.sel_pdf.len();
+    if ls.flat_lights && n > 0 {
+        let idx = find_cdf(&ls.sel_cdf, u);
+        return Some((idx, ls.sel_pdf[idx]));
+    }
     if n == 0 {
         return None;
     }
