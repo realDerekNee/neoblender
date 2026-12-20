@@ -1,0 +1,29 @@
+From ba015b1d199c552d12913594145a688cc7d7b20b Mon Sep 17 00:00:00 2001
+From: Derek Nee <the@dereknee.com>
+Date: Sun, 20 Dec 2026 06:35:12 -0800
+Subject: [PATCH] Absorb camera and shadow rays at a sole Eevee Specular output
+ in Cycles capture
+
+Co-authored-by: Agent.Space <noreply@agent.space>
+---
+ bench/production/materials.py | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/bench/production/materials.py b/bench/production/materials.py
+index 8439be31..b960cac1 100644
+--- a/bench/production/materials.py
++++ b/bench/production/materials.py
+@@ -320,6 +320,13 @@ class Materials:
+         if not n:
+             issues.append("viewport fallback")
+             return key
++        # Cycles has no closure for Eevee Specular. An active surface
++        # output with just this node still blocks both camera and shadow
++        # rays. Neither its viewport color nor a dielectric lobe survives.
++        if n.type == "EEVEE_SPECULAR" and not n.mute and not volume:
++            rec.update(base_color=[0.0] * 3, metallic=0.0, roughness=0.0, ior=1.0)
++            self.audit[key]["path"] = "cycles-empty-surface"
++            return key
+         if n.type in ("BSDF_HAIR", "BSDF_HAIR_PRINCIPLED") and key in self.hair_grid:
+             self.audit[key]["path"] = "fibers"
+             if n.type == "BSDF_HAIR":

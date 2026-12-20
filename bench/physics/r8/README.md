@@ -6,3 +6,21 @@
 * probe.py 在独立的临时副本上给着色器加探针。用 NB_R8_PASS=1 记录首个非透明事件所属的表面直射和自发光、间接光、体积。3 拆体积和自发光。2 阻断透明阴影。探针不进产品。compare.py 在共享 FIFO 下执行变体，读原始 AOV。
 * decompose.py 接收中间数据目录、R7 的 shipped-neo-0.aov 和输出目录。components.csv 的表面光用 Cycles 的 Color 乘 Direct 或 Indirect 还原，残差单列。dry 去世界体积，direct 在 dry 的基础上再把总反弹清零。阴影项是开关差值，与其余项有重叠。
 * primary_material.csv 按关体积时 Cycles 首次命中的材质索引分区，边界像素可能含其他材质。eevee_control.csv 比较原图和仅将 Eevee Specular 输出替换为黑漫反射的 Cycles 图。最差单种子平均绝对差小于 3.5e-8，个别像素有浮点偏差。
+
+## R6 的两项差异
+
+固定在 Studio 上的 R6 Metal 输出，分别对 5.3.0 和 5.2.3 CPU 参考图计算原双种子门槛。5.2.3 使用 9449bc5c 的 scenes.py 和 expanded.py 重建。versions.py 依次接收材质节点工作树、原捕获根目录、5.2.3 参考根目录和 CSV 路径。全量见 measurements/reference_versions.csv。
+
+|测试|5.2.3|5.3.0|
+|---|---:|---:|
+|Noise|0.99538|1.00232|
+|RoughDiffuse|0.79045|1.58997|
+|Simple|1.14657|1.14255|
+|R6 总计|63/89|61/89|
+|R7 总计|88/89|89/89|
+
+仅前两项翻转。Simple 复现旧报告的 1.1466。5.2.3 为本机独立重建，旧笔记本离线，未将重建结果当作旧文件。当前验收继续用 5.3.0。R7 的 RoughDiffuse 贴近 5.3.0 的实现，换回 5.2.3 会失败。
+
+## 第一处修复
+
+单独应用 eevee.patch 后，EEVEE_SPECULAR 独占活动输出时保持不透光且不反射。eevee_check.py 在旧捕获器上失败，在 ba015b1d 上通过。对照实验仅替换原捕获的这 27 个材质，原灯光和几何不变。关体积、零反弹时全图从 +26.02% 降为 +1.73%，完整光路从 +37.40% 降到 +18.33%。仍须处理间接能量。
