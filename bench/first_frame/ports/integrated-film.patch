@@ -112,7 +112,7 @@ index 00000000..c8826da8
 +    }
 +}
 diff --git a/crates/neoblender-render/examples/production.rs b/crates/neoblender-render/examples/production.rs
-index 9e0813b7..274705a6 100644
+index 9e0813b7..ca78861f 100644
 --- a/crates/neoblender-render/examples/production.rs
 +++ b/crates/neoblender-render/examples/production.rs
 @@ -10,6 +10,10 @@ use neoblender_render::{PathTraceOptions, RenderDevice};
@@ -126,14 +126,14 @@ index 9e0813b7..274705a6 100644
  fn read_json(path: &Path) -> Value {
      serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
  }
-@@ -236,6 +240,7 @@ fn main() {
-         spec["limits"]["blur"] = json!(0.);
+@@ -247,6 +251,7 @@ fn main() {
+     if probe && job["diffuse"].is_number() {
+         spec["limits"]["bounces"][0] = job["diffuse"].clone();
      }
-     let effective = controls(&spec);
 +    let film = film::Exposure::read(&spec);
-     let probe = job["probe"] == true;
-     if probe && job["no_walk"] == true {
-         for mat in spec["materials"].as_object_mut().unwrap().values_mut() {
+     let start = Instant::now();
+     let scene = load(out, &spec);
+     let path_limits = json!([
 @@ -258,7 +263,7 @@ fn main() {
          width: spec["width"].as_u64().unwrap() as u32,
          height: spec["height"].as_u64().unwrap() as u32,
