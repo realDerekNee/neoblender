@@ -1,6 +1,9 @@
 """CPU-only coverage of the movie timer and its GPU lease limits."""
 from contextlib import contextmanager
 import json
+import hashlib
+from film_display import GRADE
+from movie_times import reference_grade
 import os
 from pathlib import Path
 import sys
@@ -140,6 +143,25 @@ class MovieTimer(unittest.TestCase):
                 path.write_text(json.dumps(row) + '\n' + json.dumps(dict(row, frame=1, **change)))
                 with self.assertRaises(ValueError):
                     load_records(path, 'fast', 24, .08)
+
+    def test_reference_and_movie_must_have_identical_grade(self):
+        with TemporaryDirectory(dir='.') as d:
+            ref = Path(d) / '090.png'
+            ref.write_bytes(b'proof')
+            self.assertIsNone(reference_grade(ref))
+            ref.with_suffix('.json').write_text(json.dumps(dict(studio_grade=GRADE, spp=2048,
+                reference_sha256=hashlib.sha256(ref.read_bytes()).hexdigest())))
+            path = Path(d) / 'phone.jsonl'
+            row = dict(frame=0, spp=96, seconds=1., oidn=True, device=['GPU'])
+            path.write_text(json.dumps(row))
+            with self.assertRaises(ValueError):
+                load_records(path, 'phone', grade=reference_grade(ref))
+            row['studio_grade'] = GRADE
+            path.write_text(json.dumps(row))
+            self.assertEqual(load_records(path, 'phone', grade=reference_grade(ref)), [row])
+            ref.write_bytes(b'wrong file')
+            with self.assertRaises(ValueError):
+                reference_grade(ref)
 
     def test_effective_spp_counts_fresh_paths_including_partial_frames(self):
         details = dict(width=3, height=4, frames=2, requested_spp=256,

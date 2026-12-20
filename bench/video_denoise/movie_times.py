@@ -12,6 +12,7 @@ import subprocess
 
 from cycles_movie import PROFILES, load_records
 from verify import check
+from film_display import GRADE
 
 
 def stream(path, count, fps):
@@ -152,6 +153,17 @@ def ratios(quality_passed, overlap, seconds, render, encode, nb_db, cy_db):
     return render / seconds, (render + encode) / seconds
 
 
+def reference_grade(ref):
+    manifest = ref.with_suffix('.json')
+    if not manifest.exists():
+        return None
+    record = json.loads(manifest.read_text())
+    if (record['studio_grade'] != GRADE or record['spp'] != 2048
+            or record['reference_sha256'] != hashlib.sha256(ref.read_bytes()).hexdigest()):
+        raise ValueError('Studio reference display or digest mismatch')
+    return GRADE
+
+
 def compare(out, data, film, name, source, require_isolation=False, single=False,
             *, samples=None, phone_limit=None, reference_root=None, threshold=None):
     from quality import cycles_reference, read, shared_scores
@@ -159,7 +171,9 @@ def compare(out, data, film, name, source, require_isolation=False, single=False
     spp, count, fps, mid = PROFILES[name]
     if samples is not None:
         spp = samples
-    rows = load_records(source / (name + '.jsonl'), name, spp, threshold)
+    ref = cycles_reference(data, film, name, mid, reference_root)
+    grade = reference_grade(ref) if reference_root is not None and name == 'phone' else None
+    rows = load_records(source / (name + '.jsonl'), name, spp, threshold, grade=grade)
     if len(rows) != count:
         raise ValueError(f'{name} has {len(rows)} Cycles frames, expected {count}')
     check_chunks(name, rows, require_isolation or single)
@@ -182,7 +196,6 @@ def compare(out, data, film, name, source, require_isolation=False, single=False
     render = sum(r['seconds'] for r in rows)
     encode = sum(r['encode_seconds'] for r in rows)
     total = render + encode
-    ref = cycles_reference(data, film, name, mid, reference_root)
     scores = shared_scores(read(out / f'{name}-after.png'), read(source / f'{name}-mid.png'), read(ref))
     nb_db, cy_db = scores.pop('nb_db'), scores.pop('cycles_db')
     overlap = sorted({tuple(p) for r in rows for p in r['render_overlap'] + r['encode_overlap']})
@@ -194,7 +207,7 @@ def compare(out, data, film, name, source, require_isolation=False, single=False
     return dict(scene=name, frames=count, fps=fps, calibration_frame=mid, cycles_spp=spp, cycles_threshold=threshold,
                 nb_traced_spp=traced_spp(details), quality_passed=passed, db_matched=same_db(nb_db, cy_db),
                 nb_mid_db=nb_db, cycles_mid_db=cy_db, mid_delta_db=round(nb_db-cy_db, 4),
-                reference_sha256=hashlib.sha256(ref.read_bytes()).hexdigest(),
+                studio_grade=json.dumps(grade), reference_sha256=hashlib.sha256(ref.read_bytes()).hexdigest(),
                 reference_spp=2048 if reference_root is not None or name == 'phone' else 512, **scores,
                 nb_seconds=neo, cycles_render_png_seconds=render, cycles_encode_seconds=encode,
                 cycles_seconds=total, render_only_ratio=trace_ratio, full_ratio=ratio,

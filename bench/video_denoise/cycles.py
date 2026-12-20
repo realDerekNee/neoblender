@@ -5,6 +5,12 @@ import os
 from pathlib import Path
 import sys
 import time
+import tempfile
+
+studio = os.getenv('NB_CYCLES_STUDIO_DISPLAY')
+if studio:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from film_display import display, linear, GRADE
 
 out_dir, numbers, samples = sys.argv[sys.argv.index("--")+1:]
 out = Path(out_dir)
@@ -55,10 +61,23 @@ for sample in samples.split(','):
         scene.render.filepath = str(path)
         started = time.monotonic()
         t = time.perf_counter()
-        bpy.ops.render.render(write_still=True)
+        if studio:
+            # Retain linear HDR until the shared Studio look. Include the
+            # intermediate output, conversion and PNG write in wall time.
+            with tempfile.TemporaryDirectory(dir=out) as work:
+                exr = Path(work) / 'linear.exr'
+                scene.render.image_settings.file_format = 'OPEN_EXR'
+                scene.render.image_settings.color_mode = 'RGBA'
+                scene.render.image_settings.color_depth = '32'
+                scene.render.image_settings.exr_codec = 'NONE'
+                scene.render.filepath = str(exr)
+                bpy.ops.render.render(write_still=True)
+                display(studio, linear(exr), path)
+        else:
+            bpy.ops.render.render(write_still=True)
         elapsed = time.perf_counter() - t
         assert path.exists()
         print('CYCLESJSON', json.dumps(dict(device=gpus, frame=f, spp=n, oidn=not is_ref, seconds=elapsed,
-            threshold=threshold, min_samples=4 if sep else None, seed=scene.cycles.seed,
+            studio_grade=GRADE if studio else None, threshold=threshold, min_samples=4 if sep else None, seed=scene.cycles.seed,
             started=started, ended=time.monotonic(),
             blender=bpy.app.version_string, path=str(path))),flush=True)

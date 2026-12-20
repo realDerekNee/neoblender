@@ -704,3 +704,31 @@ reciprocal material layers once. `NB_VIDEO_LAYER_CACHE=0` forces the
 per-hit evaluation for a diagnostic run. Directional Cycles materials
 bypass this prepass. A change to either interface's effective roughness
 takes the original evaluation path for the affected sum.
+
+### Matching the Studio lineup display
+
+The original `film.blend` saves plain AgX at EV 0. The Studio lineup in
+`film.nb` selects its own AgX Punchy implementation, EV +0.6 and a 0.1
+vignette. Blender's similarly named look has a different transform.
+Use the same Studio crate build for the movie and for `film_display.rs`.
+For the Studio release build with panic abort, supply the exact three
+rlib paths from that build (render, IR, Rayon) and its dependency directory.
+
+```sh
+rustc --edition 2021 -C opt-level=3 -C panic=abort -L dependency="$DEPS" \
+  --extern neoblender_render="$RENDER" --extern neoblender_ir="$IR" \
+  --extern rayon="$RAYON" "$B/film_display.rs" -o "$D/film_display"
+locked blender -b "$F/film.blend" --python-exit-code 1 \
+  -P "$B/film_display.py" -- "$D/film_display" "$F/q/cycref_chunks" \
+  "$REFS/phone/r2048/090.png"
+NB_CYCLES_STUDIO_DISPLAY="$D/film_display" python3 -B "$B/cycles_movie.py" \
+  phone "$F/film.blend" "$O/cycles" --isolated --samples "$CAP"
+```
+
+Average four non-overlapping 512-sample Cycles chunks in scene-linear
+space. The resulting PNG sidecar records the preset, total sample count,
+input and output digests. The same predetermined display is applied to
+every Cycles movie frame directly from linear HDR. The render time
+includes the EXR handoff, display conversion and PNG write. Use a fresh
+directory for each profile and pass `--reference-root "$REFS"` for
+scoring. Never set this variable on a red ball or metal disc job.
