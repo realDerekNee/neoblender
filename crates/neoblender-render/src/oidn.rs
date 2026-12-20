@@ -313,6 +313,32 @@ fn packed_guides(guides: Guides, request: Option<&str>) -> Guides {
     }
 }
 
+// The packed experiment runs a single RT filter. The unfiltered guides
+// must be declared noisy. Never reuse the clean-aux plan or change a
+// full-frame fallback's network. Keep the network in both cache key and
+// public render statistics.
+fn packed_network(request: Option<&str>) -> Option<(i32, &'static str)> {
+    match request {
+        Some("fast") => Some((4, "oidn-packed-fast-metal")),
+        Some("balanced") => Some((5, "oidn-packed-balanced-metal")),
+        Some("high") => Some((6, "oidn-packed-high-metal")),
+        _ => None,
+    }
+}
+
+#[test]
+fn packed_experiments_keep_unrequested_networks_and_identify_actual_backend() {
+    for key in [None, Some(""), Some("default"), Some("0")] {
+        assert_eq!(packed_network(key), None);
+    }
+    for (key, q) in [("fast", 4), ("balanced", 5), ("high", 6)] {
+        let (quality, name) = packed_network(Some(key)).unwrap();
+        assert_eq!(q, quality);
+        assert!(name.contains(key) && name.ends_with("-metal"));
+    }
+    assert!(!Guides::Noisy.prefilter(false) && !Guides::Noisy.prefilter(true));
+}
+
 impl Guides {
     fn prefilter(self, normal: bool) -> bool {
         match self {
@@ -788,6 +814,16 @@ pub(crate) fn denoise_scaled(
                                     region.3,
                                     neoblender_ir::envvar::var("CORE_GLASS_AUX").ok().as_deref(),
                                 );
+                                let mut backend = "metal";
+                                if policy == OidnDevice::PreferMetalPacked {
+                                    if let Some((network, name)) =
+                                        packed_network(neoblender_ir::envvar::var("CORE_NET").ok().as_deref())
+                                    {
+                                        region.2 = network;
+                                        region.3 = Guides::Noisy;
+                                        backend = name;
+                                    }
+                                }
                                 region.6 = Some(1.0_f32.to_bits());
                                 if neoblender_ir::envvar::var_os("DEBUG").is_some() {
                                     eprintln!(
@@ -803,7 +839,7 @@ pub(crate) fn denoise_scaled(
                                 if let Some(filtered) =
                                     unsafe { run(&mut g, false, region, &rgb, Some(&alb), Some(&nrm)) }
                                 {
-                                    return Some((band.expand(&filtered, scale), "metal"));
+                                    return Some((band.expand(&filtered, scale), backend));
                                 }
                                 eprintln!("nb: region denoise failed, retrying full image");
                             }

@@ -86,9 +86,15 @@ def execute(
         and "region denoise failed" not in data
     )
     assert data.count("backoff=true") == runs
-    assert r["denoiser"] == (
-        "none" if flags["DENOISE"] == "0" else "oidn-quality-metal"
-    )
+    expected = "oidn-quality-metal"
+    if flags["DENOISE"] == "0":
+        expected = "none"
+    elif flags.get("NB_DENOISER") == "metal-nn":
+        expected = "metal-nn"
+    elif "NB_CORE_NET" in flags:
+        assert flags["NB_CORE_AUX"] == "packed"
+        expected = "oidn-packed-" + flags["NB_CORE_NET"] + "-metal"
+    assert r["denoiser"] == expected, (expected, r["denoiser"])
     limits = [[int(n) for n in row] for row in re.findall(HITS, data)]
     assert len(limits) == runs, data[-650:]
     r["limits"] = [sum(x) for x in zip(*limits)]
