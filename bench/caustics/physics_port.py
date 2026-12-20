@@ -139,4 +139,5 @@ if __name__ == "__main__":
     elif action == "score":
         report(revision)
     else:
-        measure(action, revision)
+        with run.serial_worker():
+            measure(action, revision)

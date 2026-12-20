@@ -275,7 +275,6 @@ def reference(name):
             key = f"chunk{k}"
             if not (parts / (key + ".json")).is_file():
                 cycles(name, "reference", key, "-")
-                time.sleep(1)
     cycles(name, "reference", "combine", parts)
 
 
@@ -529,7 +528,6 @@ def main(stage, names):
         elif stage == "control":
             for cutoff in ("0.02", "0.05"):
                 cycles(name, "cycles" + cutoff, cutoff, "64,128,256")
-                time.sleep(1)
         elif stage == "watercheck":
             nb(name, "sharp", 256, 1, den=True, binary="sharp")
         elif stage == "ref":
@@ -574,4 +572,5 @@ def main(stage, names):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2:] or scenes)
+    with serial_worker():
+        main(sys.argv[1], sys.argv[2:] or scenes)

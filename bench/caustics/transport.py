@@ -93,5 +93,6 @@ def execute(stage):
 
 
 if __name__ == "__main__":
-    for stage in sys.argv[1:]:
-        execute(stage)
+    with run.serial_worker():
+        for stage in sys.argv[1:]:
+            execute(stage)
