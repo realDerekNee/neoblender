@@ -759,3 +759,21 @@ The sheet takes the native crops from the decoded, verified movies and
 checks the reference digest again. The score labels cover the full image.
 The same midpoint can have different edge errors or different signed
 channel errors even when it passes the PSNR check.
+
+### Check isolated retries
+
+If a Cycles movie had to replace complete chunks with individually timed
+frames after process overlap, retain the initial acquisition in
+`first-pass/capture.jsonl`, the final `capture.jsonl`, the clean
+`SCENE.jsonl` and the per-frame retry directories. Run the following
+on the original results volume. The verifier checks hard links between
+the retry cache and published chunks, the clocks, fixed settings and all
+previously isolated measurements.
+
+```sh
+python3 -B "$B/replay_audit.py" phone "$O/ct10p96" "$O/phone-replays.csv"
+```
+
+The first render in a fresh process may cost more. Each replacement
+includes the whole first render, image write and lossless encode. Compare
+the replacement count alongside the total cost.
