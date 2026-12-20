@@ -667,6 +667,13 @@ impl<'a> PreparedMetalStill<'a> {
         self
     }
 
+    /// Transparent hits have their own budget independent of glossy transmission.
+    /// Only active with explicit scene limits. Legacy captures default to eight.
+    pub fn with_transparent_limit(mut self, bounces: u32) -> Self {
+        self.buffers.transparent_limit = Some(bounces);
+        self
+    }
+
     /// Use the evaluated scene's path limits. Transparent surfaces tagged
     /// here participate in camera and glossy rays only, e.g. window reflections.
     pub fn with_limits(

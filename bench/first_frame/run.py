@@ -323,6 +323,7 @@ def shader_options(parser):
     parser.add_argument("--pipeline-pack", type=Path, help="read-only Metal binaries produced by pack.py")
     parser.add_argument("--shared-upload", action="store_true", help="pack directly into new shared Metal buffers")
     parser.add_argument("--early-bvh", action="store_true", help="overlap the first opaque AS with shading setup")
+    parser.add_argument("--bounded-bands", action="store_true", help="serial 12K path budget, no pre-encoding")
     parser.add_argument("--fine-bands", action="store_true", help="bound both preview and full dispatches to 16K paths")
     parser.add_argument("--short-pacing", action="store_true", help="shorter idle intervals for small serial renders")
     parser.add_argument("--still-only", action="store_true", help="compile without wavefront or history kernels")
@@ -339,7 +340,11 @@ def setup(args):
     os.environ.pop("NB_FIRST_FRAME_SHARED_UPLOAD", None)
     os.environ.pop("NB_FIRST_FRAME_PREBUILD", None)
     os.environ.pop("NB_FIRST_FRAME_PREENCODE", None)
-    if getattr(args, "overlap_geometry", False) and getattr(args, "fine_bands", False):
+    if getattr(args, "bounded_bands", False):
+        if getattr(args, "fine_bands", False):
+            raise ValueError("choose one band budget")
+        os.environ["NB_CORE_BANDS"] = "first-frame-bounded"
+    elif getattr(args, "overlap_geometry", False) and getattr(args, "fine_bands", False):
         os.environ["NB_FIRST_FRAME_PREENCODE"] = "1"
     if getattr(args, "fine_bands", False):
         os.environ["NB_CORE_BANDS"] = "first-frame-fine"

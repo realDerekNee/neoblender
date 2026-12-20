@@ -77,6 +77,7 @@ struct Params {
     float4 controls;  // RGB sum clamp direct / indirect, glossy blur, filter width ratio
     uint4 curves; // points per strand (0 disables), material, triangle count, point count
     float4 fast_gi; // AO bounces, AO distance, emitter selection mode, filter bank
+    uint4 transport; // transparent hit budget for scene-configured fused stills
 };
 
 // Frame pixel of buffer pixel `p`, and the frame size the camera spans (see Params).
@@ -3300,6 +3301,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
     if (st.guard >= 64) return false;
     st.guard += 1;
     constant Params &P = *c.P;
+    uint transparent_limit = P.limits.w && !NB_REF ? P.transport.x : MAX_TRANSPARENT;
     float3 o = st.o, d = st.d;
     {
         uint incoming_skip = st.skip_tri;
@@ -3378,7 +3380,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                             float3 tr_med = exp(-sigma_t * ls.dist);
                             if (maxc(tr_med) > 1e-6f) {
                                 float tmax = ls.dist * (1.0f - 1e-4f);
-                                float vis = ls.unshadowed ? 1.f : shadow_tr(accel, c, pv, pv, ls.dir, tmax, 0xffffffffu, MAX_TRANSPARENT-st.n_transp);
+                                float vis = ls.unshadowed ? 1.f : shadow_tr(accel, c, pv, pv, ls.dir, tmax, 0xffffffffu, transparent_limit-st.n_transp);
                                 if (vis > 0.0f) {
                                     float ph = hg_phase(dot(d, ls.dir), P.fog_anisotropy);
                                     accumulate(c, ls.group, st.L, st.tp * vol_w * tr_med * ls.le * (ph * vis / ls.pdf), int(st.bounce));
@@ -3455,7 +3457,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 float ua = next1(s);
                 if (ua < transparency) {
                     st.n_transp += 1;
-                    if (st.n_transp > MAX_TRANSPARENT) return false;
+                    if (st.n_transp > transparent_limit) return false;
                     st.mis_distance += h.t;
                     if (FC_HAS_TRANSMISSION && tri.gn.w>1.5f) {
                         TriV tv=c.triv[h.tri];
@@ -3692,7 +3694,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                         float tmax = isfinite(ls.dist) ? ls.dist * (1.0f - 1e-4f) : INFINITY;
                         float3 tr_med = has_vol ? fog_transmittance(sigma_t, ls.dist) : float3(1.0f);
                         if (maxc(tr_med) > 1e-6f) {
-                            float vis = ls.unshadowed ? 1.f : shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri, MAX_TRANSPARENT-st.n_transp);
+                            float vis = ls.unshadowed ? 1.f : shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri, transparent_limit-st.n_transp);
                             if (vis > 0.0f) {
                                 float w = ls.mis && !direct_only ? power_heuristic(ls.pdf, fe.w) : 1.0f;
                                 accumulate(c, ls.group, st.L, st.tp * tr_med * fe.xyz * ls.le * (vis * w / ls.pdf), int(st.bounce), paired_nee ? .5f : 1.f);

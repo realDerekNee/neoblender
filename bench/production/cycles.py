@@ -186,6 +186,12 @@ print(
     + json.dumps(
         dict(
             device=devices,
+            bounces=c.max_bounces,
+            limits=dict(bounces=[c.diffuse_bounces, c.glossy_bounces, c.transmission_bounces],
+                        transparent_bounces=c.transparent_max_bounces, volume_bounces=c.volume_bounces,
+                        caustics=[c.caustics_reflective, c.caustics_refractive],
+                        clamp=[c.sample_clamp_direct, c.sample_clamp_indirect], blur=c.blur_glossy,
+                        width=c.filter_width, source_filter=c.pixel_filter_type),
             seeds=seeds,
             ms=times,
             blender=bpy.app.version_string,

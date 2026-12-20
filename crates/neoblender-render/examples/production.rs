@@ -572,6 +572,12 @@ fn run_job(mut job: Value) {
                 };
                 if let Some(settings) = limits {
                     configured
+                        .with_transparent_limit(
+                            spec["limits"]["transparent_bounces"]
+                                .as_u64()
+                                .map(|n| u32::try_from(n).expect("transparent bounces"))
+                                .unwrap_or(8),
+                        )
                         .with_limits(settings, &pane_names)
                         .unwrap()
                         .with_windows(&windows, camera_hdr.as_ref().and_then(|p| p.to_str()))

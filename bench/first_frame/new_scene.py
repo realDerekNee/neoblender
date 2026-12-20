@@ -89,7 +89,7 @@ def measure(args):
                    or args.material_workers or args.camera_only_bakes or args.overlap_geometry or args.share_source
                    or args.split_collection
                    or args.early_bvh or args.bulk_mesh or args.shared_upload or args.short_pacing
-                   or args.render_graph_only or args.fine_bands):
+                   or args.render_graph_only or args.fine_bands or args.bounded_bands):
         raise ValueError("Cycles uses its own renderer")
     driver.setup(args)
     dest = args.dest.resolve()

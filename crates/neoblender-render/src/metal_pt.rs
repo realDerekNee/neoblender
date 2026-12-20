@@ -489,6 +489,7 @@ struct Params {
     controls: [f32; 4],
     curves: [u32; 4],
     fast_gi: [f32; 4],
+    transport: [u32; 4],
 }
 
 // Prefer a large polished refractor. The sphere is a proposal, never a
@@ -773,7 +774,7 @@ struct MeshL {
     le: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 448);
+const _: () = assert!(std::mem::size_of::<Params>() == 464);
 const _: () = assert!(std::mem::size_of::<TriG>() == 48);
 const _: () = assert!(std::mem::size_of::<MatG>() == 96);
 const _: () = assert!(std::mem::size_of::<LightG>() == 96);
@@ -2710,6 +2711,7 @@ pub(crate) struct StillBuffers {
     pub(crate) falloff: Vec<[f32; 2]>,
     pub(crate) film: [f32; 3],
     pub(crate) limits: Option<crate::pathtracer::StillLimits>,
+    pub(crate) transparent_limit: Option<u32>,
     no_shadow: Vec<usize>,
     pub(crate) lamp_flags: Vec<(bool, bool)>,
     pub(crate) camera_glossy: Vec<usize>,
@@ -3850,6 +3852,7 @@ fn render_attempt(
     if let Some(config) = limits {
         let [a, b, d] = config.bounces;
         params.limits = [a, b, d, 1 + (lights.len() - source_count) as u32];
+        params.transport[0] = still.as_ref().and_then(|s| s.transparent_limit).unwrap_or(8);
         let mode = match sampling.as_deref() {
             Ok("1") => 1.,
             Ok("uniform") => 2.,
@@ -4453,6 +4456,7 @@ fn render_attempt(
         let budget = match neoblender_ir::envvar::var("CORE_BANDS").as_deref() {
             Ok("0") => 0,
             // Bound the work in one preview command on the shared GPU.
+            Ok("first-frame-bounded") => 12_288,
             Ok("first-frame-fine") => 16_384,
             Ok("first-frame") => 32_768,
             Ok("small") => 131_072,
@@ -5936,6 +5940,7 @@ impl GpuAnimSession {
             controls: [0.; 4],
             curves: [0; 4],
             fast_gi: [0.; 4],
+            transport: [0; 4],
         };
 
         let raster = self.raster_lighting.iter().any(|x| *x != 0.);
