@@ -113,11 +113,13 @@ def volume():
     )
 
 
-def production():
+def production(only=None):
     sys.path.insert(0, str(ROOT / "bench/production"))
     from score import require_audit_pair
 
     for name in ("classroom", "monster"):
+        if only and name != only:
+            continue
         p = ROOT / "target/production" / name / ("int" + dest.name[1:])
         if not (p / "cycles_512r.json").is_file():
             continue
@@ -155,5 +157,7 @@ if __name__ == "__main__":
     for stage in sys.argv[2:]:
         if stage in ("phone_dark", "perfume_glass", "speaker_light", "water"):
             stills(only=stage)
+        elif stage in ("classroom", "monster"):
+            production(only=stage)
         else:
             {"stills": stills, "volume": volume, "production": production}[stage]()

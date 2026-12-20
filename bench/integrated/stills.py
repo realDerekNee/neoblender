@@ -73,7 +73,7 @@ def run(folder, cmd, flags, prefix, scene, input_file, ref_file):
     if result.exists():
         old = json.loads(result.read_text())
         if (
-            any(meta[k] != old[k] for k in meta if k != "head")
+            any(meta[k] != old[k] for k in meta)
             or digest(old["row"]["png"]) != old["png_sha256"]
         ):
             raise ValueError(f"stale trial: {folder}")
@@ -105,6 +105,8 @@ def run(folder, cmd, flags, prefix, scene, input_file, ref_file):
 
 
 def neo(dest, name, seed, tag="core", cap=160, extra=None):
+    if name == "perfume_glass" and cap == 192 and seed == 233:
+        raise ValueError("suspended 720p perfume configuration after Metal Hang")
     if name == "speaker_light" and cap == 128 and seed in (233, 2027):
         raise ValueError("suspended 720p speaker configuration after Metal Hang")
     water = name == "water"

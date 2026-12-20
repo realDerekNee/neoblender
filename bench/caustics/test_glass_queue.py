@@ -28,7 +28,8 @@ class TestRounds(unittest.TestCase):
             finally:
                 events.append("out")
 
-        def render(args):
+        def render(args, *, serial):
+            self.assertTrue(serial)
             events.append(args[0])
             clock[0] += int(args[1])
             return int(args[-1])
@@ -85,7 +86,8 @@ class TestRounds(unittest.TestCase):
         clock = [0]
         limits = []
 
-        def render(args):
+        def render(args, *, serial):
+            self.assertTrue(serial)
             limits.append(int(os.environ["NB_BENCH_TIMEOUT_S"]))
             clock[0] += int(args[1])
             return int(args[2])

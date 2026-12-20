@@ -7783,7 +7783,7 @@ impl GpuAnimSession {
                     let counts =
                         unsafe { std::slice::from_raw_parts(acc_a.contents().as_ptr().cast::<[f32; 4]>(), npx) };
                     if counts.iter().any(|p| p[3] != total_spp as f32) {
-                        return Err(format!("nonuniform animation sample count, expected {total_spp}"));
+                        return Err(format!("nonuniform animation sample count, expected {total_spp}").into());
                     }
                     eprintln!("nb: verified {npx} pixels at {total_spp} fresh spp");
                 }

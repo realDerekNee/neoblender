@@ -1,6 +1,7 @@
 """Mac-only benchmark guard. The workspace FIFO owns the GPU lock."""
 
 import fcntl
+import re
 import json
 import os
 import signal
@@ -172,6 +173,11 @@ def gpu_turn():
 
 
 def discard_reason(stderr, test_binary=False):
+    for counts in re.findall(r"nb: ray limits traversal=(\d+) shadow=(\d+) bounce=(\d+)", stderr):
+        if any(map(int, counts)):
+            return "ray limit reached"
+    if "Metal ray limit counter overflow" in stderr:
+        return "ray limit counter overflow"
     # A reset can discard another process's work. Do not accept timings
     # from a victim just because the renderer returned a successful exit.
     if (
@@ -222,7 +228,7 @@ def render_job(args, env):
                 stop_child(job)
 
 
-def main(args, *, worker_nice=0):
+def main(args, *, worker_nice=0, serial=False):
     env = os.environ.copy()
     while "=" in args[0]:
         key, value = args.pop(0).split("=", 1)
@@ -295,7 +301,7 @@ def main(args, *, worker_nice=0):
     deadline_s = max(1, int(env.get("NB_BENCH_TIMEOUT_S", "300")))
     # A serial caustics worker already owns a FIFO slot. Do not acquire
     # the core cooldown within that slot or enqueue another ticket.
-    if env.get("NB_CAUSTICS_SERIAL_OWNER") == str(os.getpid()):
+    if serial:
         with lease() as holder:
             return run_locked(args, env, test_binary, stop_on_reset, deadline_s, holder, {})
     return run_guarded(args, env, test_binary, stop_on_reset, deadline_s)

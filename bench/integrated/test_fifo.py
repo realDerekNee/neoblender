@@ -30,6 +30,18 @@ class QueueClient(unittest.TestCase):
         stack.enter_context(patch.dict(os.environ, {"INTEGRATED_LOCK_OWNER": ""}))
         self.log = stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
 
+    def test_limits_are_not_clean_trials(self):
+        for group in ("0 0 1", "1 0 0", "0 12 0"):
+            line = "nb: ray limits traversal={} shadow={} bounce={}".format(*group.split())
+            self.assertEqual(locked.quiet.discard_reason(line), "ray limit reached")
+        self.assertIsNone(locked.quiet.discard_reason("nb: ray limits traversal=0 shadow=0 bounce=0"))
+
+    def test_block_known_perfume_hang_before_launch(self):
+        import stills
+        with self.assertRaisesRegex(ValueError, "perfume"), patch.object(stills, "run") as run:
+            stills.neo(self.tmp, "perfume_glass", 233, cap=192)
+        run.assert_not_called()
+
     def test_register_before_competitor_check(self):
         with patch.object(locked.subprocess, "run") as run:
             locked.locked(["dummy", "two words"], env={})

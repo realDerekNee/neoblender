@@ -78,14 +78,7 @@ class GpuRounds:
         remaining = max(1, int(295 - (t0 - self.started)))
         try:
             os.environ[key] = str(min(int(prior or "300"), remaining))
-            with contextlib.ExitStack() as stack:
-                old = os.environ.get("NB_CAUSTICS_SERIAL_OWNER")
-                if old is None:
-                    stack.callback(os.environ.pop, "NB_CAUSTICS_SERIAL_OWNER", None)
-                else:
-                    stack.callback(os.environ.__setitem__, "NB_CAUSTICS_SERIAL_OWNER", old)
-                os.environ["NB_CAUSTICS_SERIAL_OWNER"] = str(os.getpid())
-                result = quiet.main(args.copy())
+            result = quiet.main(args.copy(), serial=True)
         except BaseException:
             self.release()
             raise

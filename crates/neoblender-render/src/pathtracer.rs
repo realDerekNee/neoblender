@@ -2630,7 +2630,7 @@ fn physics_fog_infinite_clear_channel() {
     assert_eq!(fog_transmittance(sigma, f32::INFINITY), [1., 0., 0.]);
     let d = [0., 0., 1.];
     assert_eq!(volume::transmit(None, sigma, [0.; 3], d, f32::INFINITY), [1., 0., 0.]);
-    let (weight, scatter) = volume::flight(None, sigma, [0.; 3], d, f32::INFINITY, 0., [0.1; 4]);
+    let (weight, scatter) = volume::flight([1.; 3], None, sigma, [0.; 3], d, f32::INFINITY, 0., [0.1; 4], &mut None);
     assert_eq!(weight, [3., 0., 0.]); // Escape sampled in just one channel out of three.
     assert!(scatter.is_none());
     assert_eq!(fog_transmittance(sigma, 2.), [1., (-1.0f32).exp(), (-2.0f32).exp()]);

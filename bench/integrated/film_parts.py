@@ -11,7 +11,7 @@ from locked import locked
 from stills import BLENDER, digest
 
 CONTROL = Path(__file__).with_name("film_control.py")
-PARTS = [(0, 90), (90, 181)]
+PARTS = [(0, 40), (40, 86), (86, 133), (133, 181)]
 
 
 def validate(parts):

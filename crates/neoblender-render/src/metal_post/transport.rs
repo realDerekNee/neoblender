@@ -848,6 +848,7 @@ pub(crate) fn render_with_display(
                     stride: 4,
                     inv: 1.,
                     scale: None,
+                    smooth_glints: false,
                 };
                 if options.scheme >= 71 {
                     // The display kernel reads the packed float3 result before
