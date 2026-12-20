@@ -201,6 +201,19 @@ class Pages:
             self.pages.append(data)
 
 
+def read_plan(out, started):
+    path = out / "plan.ready"
+    before = time.perf_counter()
+    while not path.is_file():
+        if time.perf_counter()-before > 5:
+            raise ValueError("missing chart plan")
+        time.sleep(.00025)
+    plan = json.loads(path.read_text())
+    if plan["start"] != started or len(plan["pages"]) > MAX_EARLY_PAGES:
+        raise ValueError("invalid chart plan")
+    return plan
+
+
 def worker():
     import bpy
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "production"))
@@ -252,9 +265,10 @@ def worker():
     timings = []
     predicted = {}
     attempted = reused = 0
+    plan_ms = 0.
 
     def stats():
-        return dict(tiles=tiles, tile_render_ms=render_ms, material_ms=bake_ms,
+        return dict(tiles=tiles, worker_plan_ms=plan_ms, tile_render_ms=render_ms, material_ms=bake_ms,
                     early_pages=attempted, reused_pages=reused, page_times=timings,
                     environment=environment, world_worker_ms=world_worker_ms,
                     first_chart_ms=first, charts_done_ms=(time.time_ns()-start)/1e6)
@@ -285,6 +299,29 @@ def worker():
                             finished_ms=(time.time_ns()-start)/1e6))
 
     i = 0
+    if job.get("worker_plan"):
+        # The first full chart reader may start before the world bake,
+        # and before the main graph has even registered its render engine.
+        # Only speculative bakes use this manifest. Each evaluated page
+        # must still confirm its exact inputs through publish_prediction.
+        if slot == 0:
+            before = time.perf_counter()
+            try:
+                hints, _ = early_pages(source_objects(sc), True)
+                encoded = json.dumps(dict(start=start, pages=hints), allow_nan=False)
+            except (ValueError, KeyError, IndexError, TypeError, AttributeError, RuntimeError):
+                encoded = json.dumps(dict(start=start, pages=[]))
+            tmp = out / "plan.tmp"
+            tmp.write_text(encoded)
+            os.replace(tmp, out / "plan.ready")
+            plan_ms = 1000*(time.perf_counter()-before)
+        for page, data in enumerate(read_plan(out, start)["pages"]):
+            if data["page"] != page:
+                raise ValueError("out-of-order preview plan")
+            if page % count == slot and all(row[0] in by_name for row in data["rows"]):
+                attempted += 1
+                bake(data, "predicted")
+                predicted[page] = data
     for line in sys.stdin:
         if job.get("blender_pool") and line.strip() == "END":
             break

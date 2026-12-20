@@ -168,7 +168,7 @@ def compare(neo, cycles, barrier, *, height=360):
                 config += [row.get(k, False) for k in
                            ("overlap_geometry", "stream_mesh", "static_mesh", "bounded_bands", "residual", "defer_full")]
                 config.extend([bool(row.get(k)) for k in ("shared_input", "parallel_open", "group_bands", "native_stream", "scene_only",
-                                                               "subdivision_host")])
+                                                               "subdivision_host", "worker_plan")])
                 config.append("blocks" in row.get("shared_input", {}))
                 config.append(row.get("split_collection"))
                 config.append(row.get("preview_pages"))

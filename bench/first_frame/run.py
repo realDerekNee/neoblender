@@ -215,7 +215,7 @@ class ChartWorkers:
         if sum(r["tiles"] for r in rows) != expected:
             raise ValueError("incomplete material stream")
         first = [r["first_chart_ms"] for r in rows if r["first_chart_ms"] is not None]
-        return dict(world_worker_ms=rows[-1]["world_worker_ms"], environment=rows[-1]["environment"],
+        return dict(worker_plan_ms=rows[0].get("worker_plan_ms", 0.), world_worker_ms=rows[-1]["world_worker_ms"], environment=rows[-1]["environment"],
                     tile_render_ms=sum(r["tile_render_ms"] for r in rows),
                     material_ms=sum(r["material_ms"] for r in rows),
                     charts_done_ms=max(r["charts_done_ms"] for r in rows),

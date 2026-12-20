@@ -840,7 +840,7 @@ if not job.get("live"):
             edges = sorted((corners[k] - corners[0] for k in (1, 3, 4)), key=np.linalg.norm)
             if np.linalg.norm(edges[1]) > 1.0e-5:
                 result["portals"].append([corners.mean(0).tolist(), edges[1].tolist(), edges[2].tolist()])
-    if pages is not None and job.get("early_materials"):
+    if pages is not None and job.get("early_materials") and not job.get("worker_plan"):
         measured("plan_ms", pages.hint, source_objects(sc), job.get("overlap_geometry", False))
     if job.get("split_collection"):
         import collection_mesh
