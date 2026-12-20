@@ -9,6 +9,8 @@ from pathlib import Path
 import bpy
 
 root = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(root / "bench/integrated"))
+from release_policy import compositor_active
 job = json.loads(sys.argv[-1])
 dest = Path(job["dest"])
 
@@ -340,7 +342,7 @@ def render():
             look=sc.view_settings.look,
             exposure=sc.view_settings.exposure,
             gamma=sc.view_settings.gamma,
-            compositor=r.use_compositing,
+            compositor=compositor_active(sc),
             layers=[(ly.name, ly.use, ly.samples) for ly in sc.view_layers],
             **(
                 {"persistent": r.use_persistent_data}

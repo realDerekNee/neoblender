@@ -10,6 +10,9 @@ from pathlib import Path
 import bpy
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrated"))
+from release_policy import input_passes
+
 start = time.perf_counter()
 job = json.loads(sys.argv[-1])
 single = globals().get("capture_start")
@@ -67,6 +70,7 @@ if any(n.type == "OUTPUT_FILE" for n in tree.nodes):
     raise ValueError("unexpected output path")
 # Only the source sockets are replaced. The original nodes, groups, masks,
 # socket defaults, OCIO view and output settings stay inside this .blend.
+expected_passes = input_passes(tree)
 images = {}
 for link in list(tree.links):
     if link.from_node.type != "R_LAYERS":
@@ -81,7 +85,7 @@ for link in list(tree.links):
         node.image.alpha_mode = "PREMUL"
         images[index] = node
     tree.links.new(images[index].outputs["Image"], link.to_socket)
-if set(images) != ({0, 1, 2} if job["scene"] == "junk" else {0}):
+if set(images) != expected_passes:
     raise ValueError("missing original pass")
 
 # The in-memory image nodes now supply every pass. Even when disconnected,
