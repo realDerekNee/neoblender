@@ -8,6 +8,10 @@ pub(super) fn still_only() -> bool {
 }
 
 fn path(device: &ProtocolObject<dyn MTLDevice>, flags: [bool; 9]) -> Option<PathBuf> {
+    // Reference and unclamped sources must never populate the product archive.
+    if crate::pathtracer::physics_unclamped() {
+        return None;
+    }
     let root = PathBuf::from(std::env::var_os("NB_FIRST_FRAME_ARCHIVE")?);
     if !root.is_absolute() {
         return None;
