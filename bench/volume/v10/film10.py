@@ -2,13 +2,21 @@
 
 from pathlib import Path
 import os, sys, json, hashlib
-from formal9 import get_scene, no_switches
-from run9 import order, slot, trial, tagbin
+from formal9 import no_switches
+from run9 import order, slot, trial
 from fifo10 import install
 
 base = Path("target/vol10")
 install(base)
 trial.base = base
+
+
+def get_scene(n):
+    p = base / "rna" / (n + ".json")
+    cfg = json.loads(p.read_text())["cycles"]
+    original = json.loads(Path("target/vol8/saved.json").read_text())[n]["cycles"]
+    assert len(cfg) == 12 and all(original[k] == v for k, v in cfg.items()) and "use_light_tree" in cfg
+    return p
 
 
 def launch(args, log, **kw):
@@ -28,8 +36,9 @@ trial.dispatch = launch
 def run(build, params):
     tag, n, top, minimum, size, *frames = params.split(",")
     source = base / build
-    if build == "complete-r7":
-        source = Path("target/vol9") / build
+    meta = json.loads((source / "binary.json").read_text())
+    assert hashlib.sha256((source / "volume_frames").read_bytes()).hexdigest() == meta["binary"]
+    assert meta["source"] == (source / "source").read_text().strip()
     assert tag.replace("-", "").isalnum() and n in ("perfume", "phone", "stage")
     assert 1 <= int(size) <= 4
     d = base / tag
