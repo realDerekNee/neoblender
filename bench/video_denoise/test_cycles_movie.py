@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 
 import bounded
 from cycles_movie import has_overlap, load_records, movie, render_chunk
-from movie_times import check_chunks, chosen_median, ratios, traced_spp
+from movie_times import check_chunks, chosen_median, ratios, single_trial, traced_spp
 
 
 class MovieTimer(unittest.TestCase):
@@ -133,6 +133,19 @@ class MovieTimer(unittest.TestCase):
         for invalid in (dict(frames=0), dict(temporal_repair_paths=-1), dict(temporal_guide_paths=None)):
             with self.assertRaises(ValueError):
                 traced_spp(dict(details, **invalid))
+
+    def test_single_trial_requires_final_clean_record_and_valid_wall_time(self):
+        run = dict(run='1', seconds='5.99', chosen_median='False', record='fast_trial_1')
+        log = '2026-12-20 00:00:00 102 fast_trial_1 wall 6.1 exit 0 overlap []'
+        self.assertEqual(single_trial([run], log), 5.99)
+        for bad in ['', log.replace('6.1', '4.9'), log.replace('6.1', '601'),
+                    log.replace('exit 0', 'exit 1'), log.replace('fast_trial', 'other'),
+                    log + '\n' + log.replace('[]', "[(120, 'ffmpeg')]")]:
+            with self.assertRaises(ValueError):
+                single_trial([run], bad)
+        for bad in [[run, run], [dict(run, chosen_median='True')], [dict(run, seconds='nan')]]:
+            with self.assertRaises(ValueError):
+                single_trial(bad, log)
 
     def test_publish_ratios_only_with_isolation_and_parity(self):
         self.assertEqual(ratios(True, [], 2., 5., 1.), (2.5, 3.))

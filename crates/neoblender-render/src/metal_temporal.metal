@@ -65,7 +65,11 @@ kernel void primary_depth(constant Inputs &p [[buffer(0)]],device Surface *depth
             // with no primary motion. Give them the curved-surface budget.
             float incidence=abs(dot(float3(v.normal.xyz),ray_for(p,xy)));
             bool grazing=incidence<.48f;
+#if TEMPORAL_QUALITY
+            if(contrast>0.014f && grazing)v.normal.w=5.h;
+#else
             if(contrast>0.03f && grazing)v.normal.w=5.h;
+#endif
             else if(contrast>0.0032f)v.normal.w=3.h;
             else if(incidence<.43f)v.normal.w=4.h;
         }
@@ -123,10 +127,17 @@ kernel void find_detail(constant Inputs &p [[buffer(0)]], device const Surface *
             // The raw history has been reset. Seed the exposed receiver
             // with a fresh bundle even when its primary normal is flat.
             tier=2;
+#if TEMPORAL_QUALITY
+        } else if(a.normal.w>=3.h) {
+            // Keep the full rolling reflection footprint on the same
+            // sample sequence as its fast-changing centre.
+            tier=3;
+#else
         } else if(a.normal.w==5.h) {
             tier=2;
         } else if(!reveal && a.normal.w==3.h) {
             tier=3;
+#endif
         } else if(a.normal.w!=2.h) {
             return;
         }
@@ -326,6 +337,19 @@ kernel void resolve_frame(constant Inputs &p [[buffer(0)]], device const Surface
     // its primary hit. The normal gradient can be almost zero here.
     bool mirror=gain>0.f && depth[idx].normal.w>0.h && change>.60f && length(a.rgb-b.rgb)>.20f;
     glint |= mirror;
+#if TEMPORAL_QUALITY
+    // Trace a curved shoulder throughout the transition, including
+    // pixels below the mirror threshold on the flanks.
+    if(bright && gain>.02f && !rejected && min(t,1.f-t)>.015f){
+        Surface home=depth[idx];
+        for(int k=0;k<4;k++){
+            int2 step=k<2 ? int2(1,0) : int2(0,1);
+            Surface q=depth[index_clamped(int2(xy)+step*(k%2?-1:1),size)];
+            float3 n=float3(home.normal.xyz-q.normal.xyz);
+            if(q.obj==home.obj && dot(n,n)>.00004f)glint=true;
+        }
+    }
+#endif
     // The fourth component stores confidence or a negative marker.
     // A glint uses [-1,0), a mirror -1.25 and a disocclusion -2.
     // A current-time bevel sample is marked with -3.
@@ -352,6 +376,40 @@ kernel void resolve_frame(constant Inputs &p [[buffer(0)]], device const Surface
         else if(rejected) forecast[idx]=float4(z,0.f,0.f,-2.f);
         else forecast[idx]=float4(c,mirror?-1.25f:(glint?-gain:gain));
     }
+#if TEMPORAL_QUALITY
+    // Flat receivers near occluders can show large secondary changes in
+    // a narrow penumbra without a change of material, depth or normal.
+    if (bright && p.weights.w==0.f && !rejected && !flank && !glint && depth[idx].z<1.e9f) {
+        Surface home=depth[idx];
+        bool plane=true;
+        for(int k=0;k<4;k++){
+            int2 dir=(k<2?int2(1,0):int2(0,1))*(k%2?-1:1);
+            Surface q=depth[index_clamped(int2(xy)+dir,size)];
+            float3 dn=float3(home.normal.xyz-q.normal.xyz);
+            plane &= q.obj==home.obj && dot(dn,dn)<.00003f;
+        }
+        float amount=smoothstep(.0001f,.045f,min(t,1.f-t));
+        if(plane && amount>0.f && max(change,.52f*peak)>0.035f) {
+            bool nearX=false,nearY=false;
+            for(int k=0;k<4;k++){
+                int2 dir=(k<2?int2(1,0):int2(0,1))*(k%2?-1:1);
+                Surface q=depth[index_clamped(int2(xy)+dir*82,size)];
+                if(q.obj!=home.obj && q.z<home.z*0.998f) {
+                    nearX |= k<2;
+                    nearY |= k>=2;
+                }
+            }
+            if(nearX || nearY || (gain>.42f && change>.11f)) {
+                // 4 and 5 indicate dense rows and columns. Each pixel
+                // takes exactly one slot, separate from the sparse probes.
+                forecast[idx]=float4(c,nearX?4.f:5.f);
+                uint n=atomic_fetch_add_explicit(count+3,1u,memory_order_relaxed);
+                indices[n+3u*size.x*size.y]=idx;
+                return;
+            }
+        }
+    }
+#endif
     bool probe=probe_site(xy,bright);
     if (rejected || glint || flank || (gain>0.f && probe)) {
         uint tier=flank?2u:((rejected||glint)?0u:1u);
@@ -471,11 +529,20 @@ kernel void motion_filter(constant Inputs &p [[buffer(0)]],
     }
     // Reprojected appearance can lag moving light even when the
     // motion vector is exact. Only mix close radiance estimates here.
+#if TEMPORAL_QUALITY
+    if(stationary && ((a.normal.w>=1.h && a.normal.w<=4.h) || a.normal.w==5.h)) {
+#else
     if(stationary && ((a.normal.w>=1.h && a.normal.w<=3.h) || a.normal.w==5.h)) {
+#endif
         float3 avg=sum.rgb/sum.w;
         float3 dev=(avg-c)/(avg+c+.012f);
+#if TEMPORAL_QUALITY
+        float trust=a.normal.w>=3.h?.015f:(a.normal.w==1.h?.48f:.82f);
+        sum=mix(float4(c,1.f),sum,1.f-smoothstep(.0003f*trust,.0036f*trust,dot(dev,dev)));
+#else
         float trust=a.normal.w==5.h?.05f:(a.normal.w==1.h?0.95f:1.f);
         sum=mix(float4(c,1.f),sum,1.f-smoothstep(.00003f*trust,.002f*trust,dot(dev,dev)));
+#endif
     }
     // Rough reflections can move in screen space while the primary
     // plane does not. Use a current-time estimate only on smooth patches.
@@ -527,7 +594,11 @@ kernel void motion_filter(constant Inputs &p [[buffer(0)]],
         blend=.94f*smoothstep(2.f,8.f,nearest)*(1.f-smoothstep(.12f,.47f,length(change)));
         // The raw path history already contributes to the full-resolution
         // estimate. Limit the lower-resolution guide to broad reflections.
+#if TEMPORAL_QUALITY
+        if(stationary)blend*=.15f*(a.normal.w==5.h?0.02f:(a.normal.w==3.h?0.18f:(a.normal.w==4.h?.06f:.01f)));
+#else
         if(stationary)blend*=(a.normal.w==5.h?0.04f:(a.normal.w==3.h?.17f:(a.normal.w==4.h?.10f:.01f)));
+#endif
         sum.rgb=mix(sum.rgb,smooth*sum.w,blend);
         light_reuse=light.w>1.001f&&blend>.001f;
     }
@@ -580,7 +651,11 @@ kernel void motion_filter(constant Inputs &p [[buffer(0)]],
             neighborhood+=weight*float4(v,1.f);
         }
         float3 mean=neighborhood.rgb/max(1.f,neighborhood.w);
+#if TEMPORAL_QUALITY
+        float gain=moving?.53f:(linear?.89f:(a.normal.w>=3.h?.22f:.54f));
+#else
         float gain=moving?0.51f:(linear?0.92f:0.91f);
+#endif
         gain*=smoothstep(3.f,linear?7.f:13.f,neighborhood.w);
         float3 delta=mean*mean-c;
         float3 filtered=mix(max(0.f,center+delta),mean*mean,0.5f);
@@ -647,6 +722,46 @@ kernel void light_residual(constant Inputs &p [[buffer(0)]], device const Surfac
     uint idx=xy.y*size.x+xy.x;
     float4 f=forecast[idx];
     if(f.w==0.f) {result[idx]=values[idx];return;}
+#if TEMPORAL_QUALITY
+    if(f.w>=4.f){
+        Surface home=depth[idx];
+        bool lateral=f.w==4.f;
+        // Fit a local plane in linear radiance, favouring the tangent
+        // to the occluder. The wider support estimates residual curvature.
+        float3 sum=0.f,broad=0.f,dx=0.f,dy=0.f;
+        float2 sr=0.f,square=0.f;
+        float sxy=0.f,weights=0.f,bw=0.f;
+        int2 center=int2(xy);
+        for(int y=-10;y<=10;y++)for(int x=-4;x<=4;x++){
+            int2 pt=center+(lateral?int2(x,y):int2(y,x));
+            if(any(pt<0)||any(pt>=int2(size)))continue;
+            uint j=uint(pt.y)*size.x+uint(pt.x);
+            if(forecast[j].w<4.f || depth[j].obj!=home.obj)continue;
+            float2 dr=float2(pt)-float2(xy);
+            float2 dist=lateral?dr:dr.yx;
+            float3 dn=float3(depth[j].normal.xyz-home.normal.xyz);
+            float3 pred=forecast[j].rgb;
+            float3 e=(pred-f.rgb)/(pred+f.rgb+.06f);
+            float w=exp2(-0.66f*dist.x*dist.x-0.012f*dist.y*dist.y-49.0f*dot(e,e)-1000.f*dot(dn,dn));
+            float3 raw=values[j];
+            float3 est=clamp(raw,0.f,9.f*pred*pred+.045f)+0.06f*(f.rgb*f.rgb-pred*pred);
+            sum+=w*est;
+            broad+=sqrt(w)*est; bw+=sqrt(w);
+            dx+=w*dr.x*est; dy+=w*dr.y*est;
+            sr+=w*dr; square+=w*dr*dr; sxy+=w*dr.x*dr.y;
+            weights+=w;
+        }
+        float2 diag=square+1.f;
+        float determinant=max(1.f,diag.x*diag.y-sxy*sxy);
+        float2 slope=(sr*diag.yx-sxy*sr.yx)/determinant;
+        float cover=max(0.f,weights-dot(sr,slope));
+        float3 fit=(sum-dx*slope.x-dy*slope.y)/max(.001f,cover);
+        fit+=(fit-broad/max(.001f,bw))*0.55f*smoothstep(3.f,11.f,cover);
+        float amount=smoothstep(.0001f,.045f,min(p.weights.x,1.f-p.weights.x));
+        result[idx]=mix(f.rgb*f.rgb,max(0.f,fit),powr(amount,0.75f)*smoothstep(.8f,5.f,cover));
+        return;
+    }
+#endif
     if(f.w< -2.5f){
         float3 pred=f.rgb;
         Surface a=depth[idx];
@@ -732,13 +847,26 @@ kernel void light_residual(constant Inputs &p [[buffer(0)]], device const Surfac
             if(pred.w>=0.f || pred.w< -1.f || depth[k].obj!=a.obj) continue;
             float3 delta=(pred.rgb-f.rgb)/(pred.rgb+f.rgb+.02f);
             float3 dn=float3(depth[k].normal.xyz-a.normal.xyz);
+#if TEMPORAL_QUALITY
+            float w=exp2(-0.021f*float(i*i)-0.75f*float(j*j)-7.f*dot(delta,delta)-78.f*dot(dn,dn));
+#else
             float w=exp2(-0.021f*float(i*i)-0.75f*float(j*j)-64.f*dot(delta,delta)-245.f*dot(dn,dn));
+#endif
+#if TEMPORAL_QUALITY
+            float3 fresh=min(float3(values[k]),(pred.rgb*3.2f+.15f)*(pred.rgb*3.2f+.15f));
+#else
             float3 fresh=min(float3(values[k]),(pred.rgb*1.85f+.01f)*(pred.rgb*1.85f+.01f));
+#endif
             pool+=w*float4(fresh,1.f);
         }
         float3 fresh=sqrt(max(0.f,pool.rgb/max(1.f,pool.w)));
+#if TEMPORAL_QUALITY
+        float confidence=mix(0.81f,1.f,smoothstep(.8f,3.f,pool.w));
+        float strength=0.99f*smoothstep(0.f,0.066f,min(p.weights.x,1.f-p.weights.x));
+#else
         float confidence=smoothstep(.8f,5.f,pool.w);
         float strength=0.95f*smoothstep(0.f,0.12f,min(p.weights.x,1.f-p.weights.x));
+#endif
         float3 c=mix(f.rgb,fresh,strength*confidence);
         result[idx]=c*c;
         return;
@@ -784,7 +912,7 @@ kernel void light_residual(constant Inputs &p [[buffer(0)]], device const Surfac
         if(any(pt<0)||any(pt>=int2(size))) continue;
         uint j=uint(pt.y)*size.x+uint(pt.x);
         float4 g=forecast[j];
-        if(g.w<=0.f || bright!=(depth[j].normal.w<0.h) || s.obj!=depth[j].obj || abs(s.z-depth[j].z)>.006f*s.z)continue;
+        if(g.w<=0.f || g.w>1.f || bright!=(depth[j].normal.w<0.h) || s.obj!=depth[j].obj || abs(s.z-depth[j].z)>.006f*s.z)continue;
         float3 dn=float3(s.normal.xyz-depth[j].normal.xyz);
         float3 df=(f.rgb-g.rgb)/(f.rgb+g.rgb+.1f);
         float2 r=float2(pt)-float2(xy);

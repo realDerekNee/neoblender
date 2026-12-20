@@ -1,9 +1,10 @@
-"""Compare full Cycles movies with three NeoBlender renders at fixed calibration levels."""
+"""Compare full Cycles movies with isolated NeoBlender renders at fixed calibration levels."""
 import argparse
 import csv
 from fractions import Fraction
 import json
 import math
+import os
 from pathlib import Path
 from statistics import median
 import subprocess
@@ -67,6 +68,24 @@ def chosen_median(runs):
     return chosen[0]
 
 
+def single_trial(runs, log):
+    """An explicitly requested single take needs its own clean, bounded timing record."""
+    if len(runs) != 1 or runs[0]['run'] != '1' or runs[0]['chosen_median'] != 'False':
+        raise ValueError('expected one trial, without a selected median')
+    run = runs[0]
+    seconds = float(run['seconds'])
+    if not math.isfinite(seconds) or seconds <= 0:
+        raise ValueError('invalid timing trial')
+    records = [line.split() for line in log.splitlines()]
+    matches = [r for r in records if len(r) > 4 and r[3] == run['record'] and r[4] == 'wall']
+    if not matches or matches[-1][6:] != ['exit', '0', 'overlap', '[]']:
+        raise ValueError('missing or non-isolated timing record')
+    wall = float(matches[-1][5])
+    if not math.isfinite(wall) or wall + .01 < seconds or wall > 600:
+        raise ValueError('inconsistent trial duration')
+    return seconds
+
+
 def traced_spp(details):
     """Count new camera paths on the actual output grid, including low-res guides."""
     counts = [details['temporal_' + stage + '_paths'] for stage in ('observation', 'guide', 'repair')]
@@ -83,21 +102,21 @@ def ratios(quality_passed, overlap, seconds, render, encode):
     return render / seconds, (render + encode) / seconds
 
 
-def compare(out, data, film, name, source, require_isolation=False):
+def compare(out, data, film, name, source, require_isolation=False, single=False):
     from quality import measure, read
 
     spp, count, fps, mid = PROFILES[name]
     rows = load_records(source / (name + '.jsonl'), name)
     if len(rows) != count:
         raise ValueError(f'{name} has {len(rows)} Cycles frames, expected {count}')
-    check_chunks(name, rows, require_isolation)
+    check_chunks(name, rows, require_isolation or single)
     for directory in (source, out):
         stream(directory / f'{name}-rgb.mp4', count, fps)
     check_midpoint(source / f'{name}-rgb.mp4', mid, source / f'{name}-mid.png')
     check_midpoint(out / f'{name}-rgb.mp4', mid, out / f'{name}-after.png')
     with (out / 'runs.csv').open() as file:
         runs = [r for r in csv.DictReader(file) if r['scene'] == name]
-    neo = chosen_median(runs)
+    neo = single_trial(runs, (out / 'log.txt').read_text()) if single else chosen_median(runs)
     with (out / (name + '.json')).open() as file:
         details = json.load(file)['artifacts'][0]['details']
     if abs(details['ms'] * .001 - neo) > 1e-6 or details['frames'] != count:
@@ -123,7 +142,7 @@ def compare(out, data, film, name, source, require_isolation=False):
                 chunks=sum(row['encode_seconds'] > 0 for row in rows), overlap=json.dumps(overlap))
 
 
-def comparison_sheet(out, data):
+def comparison_sheet(out, data, single=False):
     """Use the fixed sample counts from the actual timed movies, even if a different level is closer."""
     from PIL import Image, ImageDraw
     from compare import BG, DIM, NEW, OLD, TEXT, label
@@ -156,7 +175,8 @@ def comparison_sheet(out, data):
             seconds, db = row[prefix+'_seconds'], row[prefix+'_mid_db']
             label(draw, left, top+308, title, 24, color)
             label(draw, left+747, top+308, f'{seconds:.2f} 秒     /     {db:.3f} dB', 24, TEXT, 'rm')
-    message = '三次隔离计时取中位数。Cycles 按分段逐帧累加，包含写 PNG 和编码，不计排队、启动和拼接。'
+    message = '每段单次隔离计时。' if single else '三次隔离计时取中位数。'
+    message += 'Cycles 按分段逐帧累加，包含写 PNG 和编码，不计排队、启动和拼接。'
     if any(row['overlap'] != '[]' for row in data):
         message += '    检测到并发的镜头不列倍数。'
     label(draw, 48, 1285, message, 22, DIM)
@@ -172,14 +192,17 @@ if __name__ == '__main__':
     parser.add_argument('--sheet', action='store_true', help='save the calibration contact sheet on macOS')
     parser.add_argument('--require-isolation', action='store_true',
                         help='reject a Cycles segment that overlapped another renderer')
+    parser.add_argument('--single-trial', action='store_true',
+                        help='require one isolated take and its clean record in log.txt instead of three trials')
+    parser.add_argument('--cycles-root', type=Path, help='resume from an existing checkpoint directory')
     args = parser.parse_args()
     data = []
     for name in PROFILES:
-        source = args.results / 'cycles'
+        source = args.cycles_root or args.results / 'cycles'
         if name in args.repeat:
             source /= 'repeat'
-        row = compare(args.results, args.scratch, args.film, name, source, args.require_isolation)
-        row['records'] = str((source / (name + '.jsonl')).relative_to(args.results))
+        row = compare(args.results, args.scratch, args.film, name, source, args.require_isolation, args.single_trial)
+        row['records'] = os.path.relpath(source / (name + '.jsonl'), args.results)
         print(name, 'NeoBlender', row['nb_seconds'], 'Cycles', row['cycles_seconds'],
               'ratio', row['full_ratio'], 'overlap', row['overlap'])
         data.append(row)
@@ -189,4 +212,4 @@ if __name__ == '__main__':
         writer.writerows(data)
 
     if args.sheet:
-        comparison_sheet(args.results, data)
+        comparison_sheet(args.results, data, args.single_trial)

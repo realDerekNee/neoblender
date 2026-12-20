@@ -474,3 +474,66 @@ anchors and gt-256-phone. Each independent partition allocates all signed
 squared errors, including local improvements. The sum must reproduce the
 original gate. Screen boxes are fixed in film space, so their names do
 not imply exact object segmentation.
+
+### Resuming a timed comparison
+
+Keep all Cycles JSONL records, key images and completed movies in the same
+checkpoint directory. The renderer sample counts and frame rates still
+come from `cycles_movie.PROFILES`. With three trials per clip, the original
+median selection and validation remain the default. If only one isolated
+trial is available for each clip, label it explicitly. Use the ticket
+holder's log in `$OUT/log.txt` and a `runs.csv` with columns `scene`, `run`
+(1), `record` (exact job name in the log), `seconds`, `chosen_median` (False).
+
+```sh
+python3 bench/video_denoise/movie_times.py "$OUT" "$DATA" "$FILM" \
+  --cycles-root "$CHECKPOINTS" --single-trial --require-isolation --sheet
+```
+
+The single-trial mode rejects missing logs, overlap, abnormal termination,
+and implausible durations. It also validates all Cycles segment timings,
+decoded frame counts, midpoints and renderer metadata. It does not relax
+the quality gates. Ratios describe elapsed times at the designated Cycles
+calibration levels. The fixed midpoint is a check on calibration, not a
+test of physical equivalence between renderers.
+
+### Higher-fidelity temporal experiment
+
+Enable both `NB_VIDEO_DENOISE=temporal` and `NB_VIDEO_TEMPORAL_QUALITY=1`.
+Leave the second variable unset to use the original temporal budget.
+The ordinary video path remains the default. The extra mode trades a
+substantial number of camera paths for accuracy and is not a speed preset.
+
+* Slow camera moves with static geometry keep the existing classification.
+  The observation spacing is then capped at six frames. At a request of
+  64 spp, observation queues target 222/215/117/67 paths. Rejected
+  samples and glints, sparse probes, bevels and changing flat receivers
+  get 454/160/155/388 fresh paths respectively. A local fit uses only
+  traced, matching surfaces and downweights normal and radiance changes.
+* For fixed cameras with motion at 1080p, independent sample counts are
+  153/153/101/89 for moving edges, moving interiors, static curves and
+  changing or grazing receivers. The common 24-path prefix is included
+  in each of these counts. A matched sample sequence lowers temporal
+  differences on static pixels. Raw sums are not reused with this
+  sequence. The five-frame filter still validates and reprojects history.
+* Dense camera moves, moving cameras with object motion and the small
+  motion test retain their original path selection. No movie IDs, reference
+  data, screen coordinates or frame numbers are supplied to the estimator.
+  The frame and crop coordinates used by the analysis are scoring inputs
+  only.
+
+### Temporal error attribution
+
+After the full phone parity run, execute
+
+```sh
+python3 bench/video_denoise/temporal_probe.py "$OUT" "$DATA"
+```
+
+The probe decodes the timed clip, checks it against every score in
+`phone-parity.csv`, and allocates excess temporal squared error on failed
+transitions to independent motion, gradient and screen-space partitions.
+Each must sum back to the original measured penalty. The display-space
+triplet experiment is diagnostic only. Neither its output nor its metrics
+can enter the official timing, movie or acceptance files. A synthetic
+short flash tests the risk of attenuating real highlights.
