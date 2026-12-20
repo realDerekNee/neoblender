@@ -5886,7 +5886,72 @@ pub(crate) fn display_hdr(
     }
 }
 
+// Every row of the E-Gamut matrix is nonnegative with row sum
+// below 1.001. With no exposure gain these channels already land in
+// the LUT's lower log2 clamp, independent of the actual LUT contents.
+// Derive the displayed black from the LUT too. The HDR film is untouched.
+const AGX_FLOOR_BOUND: f32 = 0.00016;
+
+fn display_agx_floor(w: u32, h: u32, hdr: &[[f32; 3]]) -> ImageBuffer {
+    let black = display_rgba8([0.; 3], ViewTransform::AgX, 0.);
+    let mut rgba = vec![0; hdr.len() * 4];
+    rgba.par_chunks_mut(4 * 1024)
+        .zip(hdr.par_chunks(1024))
+        .for_each(|(block, src)| {
+            for (dst, &pixel) in block.chunks_exact_mut(4).zip(src) {
+                let p = if pixel[0] <= AGX_FLOOR_BOUND
+                    && pixel[1] <= AGX_FLOOR_BOUND
+                    && pixel[2] <= AGX_FLOOR_BOUND
+                {
+                    black
+                } else {
+                    display_rgba8(pixel, ViewTransform::AgX, 0.)
+                };
+                dst.copy_from_slice(&p);
+            }
+        });
+    ImageBuffer { width: w, height: h, rgba }
+}
+
+#[test]
+fn agx_floor_bound_and_rgba_are_exact() {
+    let limit = crate::tonemap::AGX_LOG2_RANGE.0.exp2();
+    for row in crate::tonemap::AGX_REC709_TO_EGAMUT {
+        assert!(row.iter().all(|&t| t >= 0.));
+        assert!(row.iter().sum::<f32>() < 1.001);
+        assert!(AGX_FLOOR_BOUND * 1.002 < limit);
+    }
+    if !crate::tonemap::agx_is_exact() {
+        return;
+    }
+    let values = [
+        -0.1, 0., 1e-8, AGX_FLOOR_BOUND.next_down(), AGX_FLOOR_BOUND, AGX_FLOOR_BOUND.next_up(),
+        limit, limit * 1.05, 0.2, 1., 55., f32::NAN, f32::INFINITY, f32::NEG_INFINITY,
+    ];
+    let mut hdr = Vec::new();
+    for r in values {
+        for g in values {
+            for b in values {
+                hdr.push([r, g, b]);
+            }
+        }
+    }
+    let out = display_agx_floor(values.len() as u32, values.len().pow(2) as u32, &hdr);
+    for (&c, bytes) in hdr.iter().zip(out.rgba.chunks_exact(4)) {
+        assert_eq!(bytes, display_rgba8(c, ViewTransform::AgX, 0.));
+    }
+}
+
 fn to_image(opts: &PathTraceOptions, w: u32, h: u32, final_hdr: &[[f32; 3]]) -> ImageBuffer {
+    if crate::renderer_core_enabled()
+        && neoblender_ir::envvar::var("CORE_AGX_FLOOR").as_deref() == Ok("1")
+        && opts.view == ViewTransform::AgX
+        && opts.exposure == 0.
+        && crate::tonemap::agx_is_exact()
+        && final_hdr.len() == w as usize * h as usize
+    {
+        return display_agx_floor(w, h, final_hdr);
+    }
     let wu = w as usize;
     let mut img = ImageBuffer::new(w, h, [0, 0, 0, 255]);
     let view = opts.view;

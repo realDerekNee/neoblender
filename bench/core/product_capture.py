@@ -22,7 +22,9 @@ if anchor in src:
                     """
         + anchor,
     )
-start = src.index("let view = opts.view;", src.index("fn finish_render("))
+# Capture the same HDR before either the generic or floor-aware display path.
+start = src.index("fn to_image(opts:", src.index("fn finish_render("))
+start = src.index("{", start) + 1
 shader.write_text(
     src[:start]
     + """
