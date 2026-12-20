@@ -4,8 +4,13 @@ import os
 import sys
 from project import HERE, WORK, ROOT, AUDIT, OUT, REV, sha, compile_probe
 PATCH="c865bccadd46fb34dcd4595cec03fd5fd69ec7aa"
+STAGE="directional"
+if sys.argv[1:2]==["--volume"]:
+    sys.argv.pop(1)
+    PATCH="9256147e26e8bb8ac96339cf61a170d17d83a148"
+    STAGE="separated"
 NAME="p"+PATCH[:10]
-DEST=OUT/"directional"
+DEST=OUT/STAGE
 PROBE=WORK/(NAME+"-probe")
 
 
@@ -18,7 +23,7 @@ if __name__=="__main__" and sys.argv[1:2]==["gates"]:
     checks.gates(NAME,DEST)
     checks.scan(NAME,DEST)
     if len(sys.argv)>2:
-        os.execv(sys.executable,[sys.executable,"-u",str(HERE/"candidate.py"),*sys.argv[2:]])
+        os.execv(sys.executable,[sys.executable,"-u",str(HERE/"candidate.py"),*(["--volume"] if STAGE=="separated" else []),*sys.argv[2:]])
     sys.exit(0)
 
 
@@ -30,7 +35,7 @@ def configure():
     assert sha(WORK/"probe/instrument.rs")==sha(PROBE/"crates/neoblender-render/examples/audit10.rs")
     runner.RENDERER=PATCH
     runner.BIN=AUDIT/NAME
-    runner.DATA=cohort_report.DATA=WORK/"directional"
+    runner.DATA=cohort_report.DATA=WORK/STAGE
     cohort_report.OUT=DEST
     DEST.mkdir(exist_ok=True,parents=True)
     sig=runner.signature()
