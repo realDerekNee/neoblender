@@ -3755,7 +3755,11 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         // alpha transparency or the world. Its tmax applies to lamps too.
         uint ao_depth = st.bounce - st.n_trans - uint(st.n_gloss > 0u);
         bool ao_ray = P.fast_gi.x > 0.f && ao_depth >= uint(P.fast_gi.x);
-        float ray_end = ao_ray && P.fast_gi.y > 0.f ? P.fast_gi.y : INFINITY;
+        // Cycles advances tmin at a transparent hit without changing the
+        // ray origin. Here a skipped pane moves o, so it must consume the
+        // distance already traveled since the last scattering event.
+        float ray_end = ao_ray && P.fast_gi.y > 0.f
+                      ? max(0.f, P.fast_gi.y - st.mis_distance) : INFINITY;
         if (ao_ray) {
             st.terminate_next=true;
             if(h.hit && h.t>ray_end) h.hit=false;
