@@ -1,0 +1,42 @@
+# 第十五轮复算与实验边界
+
+## 只核证据
+
+在仓库根目录运行。只读复核使用本地 Python 3.11、NumPy、SciPy、Pillow、ffmpeg 和 ffprobe。与第十四轮相同，图中文字用本机 macOS 字体。选择一部片时可在评分、并排与预试命令后附上 `attic`、`cloister` 或 `cone`。这些命令不调用 GPU，也不运行渲染器。整片复算须等对应片的原始回执、真值、编码输入存档和结果齐全。
+
+```sh
+d=reports/video-10x/round15
+python3 "$d/deliver.py" --verify Q
+python3 "$d/offline15.py" --verify
+python3 "$d/development.py" Q --verify
+python3 "$d/evaluate.py" --verify
+python3 "$d/review15.py" --verify
+python3 "$d/brass.py" --verify
+python3 "$d/receipts.py" --all --verify
+```
+
+- [验收计划](PLAN.md)和[二进制、验收及驱动指纹](frozen.json)在正式出片前提交。`deliver.py --verify Q` 校验清单及其源文件。实际渲染前还会核对本地可执行文件和输入资产的 SHA-256。
+- [原版与参考归档](offline15.py)使用本轮 R8 原版回执。望远镜的原版和 20 个参考与[第十四轮末的 R8 留档](../round14/r8/README.md)一致，复核时会比对两份文件。每个场景的 4 个 truth ZIP 各含 5 帧，按参考帧表逐一核对 PNG。正式片评分不读预试图。
+- [预试复核](development.py)从分组存档读取连续 20 帧、统计日志、对应的源图和登记信息，校验路径计数与图像摘要。与正式片的指定入口分别做解码。预试仅帮助判断可行性。
+- [正式评分](evaluate.py)先检查原版和新法各 240 帧、12 组、全部计数、连续性与失败记录。使用[上一轮逐片协议](../round14/score14.py)和[原始验收](../round9/grade9.py)计算整片成绩。再核对两端各 5 张编码前图的原始像素摘要，逐区比较编码前和解码后误差。`*-result.csv` 是原有门槛。`*-verdict.csv` 的 `passed` 同时要求原有门槛与第十五轮新增的成片边缘检查通过。`strict_psnr` 只指两组 PSNR 均不降，`strict_all` 要求两者兼得，均不等于所有像素无损。
+- [复看片](review15.py)将每个源帧显示 4 次，底部原像素最近邻放大两倍。独立[播放器核验](../round14/media14.py)读取每条慢放的 960 个时间戳与左右画面，检验与对应成片的偏差。静态图逐像素验证。`motion` 图首列显示两版帧差的分歧，不能用作真值。
+- [镜筒诊断](brass.py)对同版 256、64、上一轮 B 和本轮 Q 作并排。另在查看 F201 后选取 94 列斜带，每列取 18 个原始像素，x 为 875 至 968，y 为 round(250 − 0.83 × (x − 920)) 加上 −8 至 9。先沿竖向减去 σ=1.75 像素的高斯平滑分量，再与参考同一像素比较亮度细节。增益为细节与参考的内积除以参考的平方和，1 表示幅度一致。同时看误差和相关系数，防止将噪声当成清晰度。此处是事后诊断，未用来调参或改变验收。
+- [计时回执](receipts.py)核对领票、释放、强制冷却、旧对照来源、预试与正式成片计数及视频组摘要。独立运行的重试可能改变字节，正式成绩始终只使用正式交付的文件。
+
+## 本机复现实验
+
+以下为原始执行顺序，重新出片需要单独准备的**空白输出目录**。存档目录不可覆盖。输入使用[第十二轮固定的三组资产与轨迹](../round12/inputs.json)，沿用[许可说明](../round12/README.md)。R8 原版与候选基础源的构建方式见[移植驱动](../round14/r7/build_port.py)及[源文件指纹](../round14/r8/candidate-build.json)。原版程序为 `.experiment/r14/r8/base`，候选的已核对源为 `.experiment/r14/r8/src`。两者对应的传输模型均为 R8。原版业务头 `038fd21a`，基础 B 版本对应降噪线物理增量 `d13a43c3..0c14d021`。
+
+[构建器](build.py)从该源复制到 `.experiment/r15/src`，独立构建 Rust 和内嵌 Metal 代码，保留原版。静态和动态共用同一个正式程序，场景名仅由评测驱动用于加载。渲染器不读取参考图、评分坐标或原版像素。采样数只计入 GPU 同步后已确认完成的样本，低分辨率引导按实际光路折算，历史权重不累计成样本。
+
+```sh
+d=reports/video-10x/round15
+export RAYON_NUM_THREADS=8
+python3 "$d/baseline.py" cloister-ref cone-ref cloister-64 cone-64
+python3 "$d/build.py" Q 10 16 32 72 144
+python3 "$d/driver.py" Q attic-200 attic-0 attic-100 attic-220 cone-100 cloister-60
+python3 "$d/deliver.py" --freeze Q
+python3 "$d/deliver.py" attic cone cloister
+```
+
+原始执行中，对照和正式交付各由一个后台进程执行，外层用 `kill -0` 等待。所有渲染经过同一台 Mac mini 上的[公共 FIFO 入口](../round15/baseline.py)和[本分支交接机制](../round12/common12.py)，每次释放后等 31 秒再排队。每票最长 240 秒。两个进程不会同时占用 GPU 或同时向公共队列申请。排队、冷却、建参考和预试不计入交付秒数。两端都计入自己的失败、重试、写盘、编码、拼接和在线检查，CPU 编码与下一组 GPU 工作重叠时按实际墙钟计一次。
