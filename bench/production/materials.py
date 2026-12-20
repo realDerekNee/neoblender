@@ -461,6 +461,7 @@ class Materials:
         self.tiles = []
         self.specular_tiles = []
         self.overlays = {}
+        self.attribute_colors = {}
         self.instance_tiles = {}
         self.audit = {}
         self.planes = {}
@@ -595,7 +596,14 @@ class Materials:
             n = source(n.inputs[1])
             if mapping := object_box(nodes):
                 rec["object_box"] = mapping
-                issues.append("dominant box face per triangle, no seam blending")
+                blends = {v.projection_blend for v in nodes if v.type == "TEX_IMAGE"}
+                if len(blends) == 1:
+                    rec["box_blend"] = blends.pop()
+                    issues.append("object-space BOX with triangle tangent approximation")
+                else:
+                    issues.append("dominant box face per triangle, no seam blending")
+            elif repeat := tiled_uv_scale(mat.node_tree):
+                rec["uv_repeat"] = repeat
         diffuse_gain = None
         fixed_gloss = False
         if n.type == "MIX_SHADER" and not n.inputs[0].is_linked:
@@ -614,19 +622,33 @@ class Materials:
                 and diffuse.type == "BSDF_DIFFUSE"
                 and glossy.type == "BSDF_GLOSSY"
                 and glossy.distribution in {"GGX", "BECKMANN"}
-                and not glossy.inputs["Color"].is_linked
+                and (
+                    not glossy.inputs["Color"].is_linked
+                    or (
+                        diffuse.inputs["Color"].is_linked
+                        and diffuse.inputs["Color"].links[0].from_socket
+                        == glossy.inputs["Color"].links[0].from_socket
+                    )
+                )
                 and value(glossy, "Anisotropy", None) == 0
                 and not glossy.inputs["Roughness"].is_linked
                 and value(diffuse, "Roughness", None) == 0
-                and source(diffuse.inputs["Normal"]) == source(glossy.inputs["Normal"])
+                and (
+                    source(diffuse.inputs["Normal"]) == source(glossy.inputs["Normal"])
+                    or not glossy.inputs["Normal"].is_linked
+                )
             ):
                 rec["fixed_gloss"] = [
                     *color(glossy.inputs["Color"]),
                     min(1.0, max(0.0, float(n.inputs[0].default_value))),
                 ]
                 rec["ior"] = 1.0
+                if glossy.inputs["Color"].is_linked:
+                    rec["tinted_gloss"] = True
                 if glossy.distribution == "BECKMANN":
-                    issues.append("constant Beckmann gloss approximated by GGX")
+                    rec["beckmann"] = True
+                if diffuse.inputs["Normal"].is_linked and not glossy.inputs["Normal"].is_linked:
+                    rec["smooth_gloss"] = True
                 fixed_gloss = True
         if n.type in ("ADD_SHADER", "MIX_SHADER"):
             if not translucent and not fixed_gloss and diffuse_gain is None:
@@ -934,7 +956,13 @@ class Materials:
             rec["normal_strength"] = 1.0
             issues.append("bump via UV plane")
         elif "BUMP" in self.audit[key]["nodes"] and "voronoi" not in rec:
-            issues.append("bump omitted")
+            from surface_maps import noise_bump
+
+            if n.type == "BSDF_PRINCIPLED" and (noise := noise_bump(n)):
+                rec["noise_bump"] = noise
+                issues.append("object fBM with compact ray differential")
+            else:
+                issues.append("bump omitted")
         if any(
             a.type == "OUTPUT_MATERIAL" and a.is_active_output and a.inputs["Displacement"].is_linked
             for a in mat.node_tree.nodes
@@ -967,6 +995,8 @@ class Materials:
                         if r:
                             rec["roughness_repeat"] = r
         for a in nodes:
+            if rec.get("noise_bump") and a.type in ("TEX_NOISE","TEX_COORD"):
+                continue
             if a.type == "LAYER_WEIGHT" and ("layer_fresnel" in rec or "facing_table" in rec or pair):
                 continue
             if "voronoi" in rec and (
@@ -999,10 +1029,19 @@ class Materials:
 
     def bake(self, source_scene, size=384):
         from height_fields import plan, stage, stage_product
+        from surface_maps import stage_bump, stage_cutout, stage_pair, stage_two_scales
 
         limit = source_scene.cycles.texture_limit_render if source_scene.render.use_simplify else "OFF"
         limit = int(limit) if limit.isdecimal() else None
         for key, rec in self.table.items():
+            stage_pair(out, rec, self.tiles, limit)
+            if stage_cutout(out, rec, self.tiles, limit):
+                issues = self.audit[key]["approximations"]
+                issues[:] = [s for s in issues if s != "layered shader collapsed"]
+            if stage_bump(out, rec, self.tiles, limit):
+                issues = self.audit[key]["approximations"]
+                issues[:] = [s for s in issues if s != "bump via UV plane"]
+                issues.append("static UV graph with mesh-space height derivatives")
             if (
                 "normal_tile" in rec
                 and (rec.get("displacement_bump") or self.tiles[rec["normal_tile"]][3] == "Bump")
@@ -1026,6 +1065,8 @@ class Materials:
                             "image bump and displacement with compact ray differential"
                             if fields[3] else "image bump with compact ray differential"
                         )
+            if stage_two_scales(out, rec, self.tiles, limit):
+                self.audit[key]["approximations"].append("two scalar transfer tables, 257 entries each")
         # Append extra scalar inputs last to keep existing atlas slots stable.
         for key, tile in self.specular_tiles:
             self.table[key]["specular_tile"] = len(self.tiles)
@@ -1073,6 +1114,9 @@ class Materials:
                 self.tiles.append(self.tiles[base])
         for rec in self.table.values():
             if parent := rec.pop("shadow_source", None):
+                for field in ("encoded_base", "data_roughness", "data_normal", "base_repeat", "two_scales"):
+                    if field in self.table[parent]:
+                        rec[field] = self.table[parent][field]
                 if "height_field" in self.table[parent]:
                     rec["height_field"] = self.table[parent]["height_field"]
                 if "slope_tile" in self.table[parent]:
@@ -1114,6 +1158,19 @@ class Materials:
                 m = mat.copy()
                 mats.append(m)
                 nt = m.node_tree
+                # Chart geometry has no mesh attributes. Fold only Color
+                # sockets proven constant across all users of this material.
+                colors = self.attribute_colors.get(mat.name_full, {})
+                if colors:
+                    for attr in list(nt.nodes):
+                        if attr.type != "ATTRIBUTE" or attr.attribute_type != "GEOMETRY" or attr.mute:
+                            continue
+                        tint = colors.get(attr.attribute_name)
+                        if tint and attr.outputs["Color"].is_linked:
+                            rgb = nt.nodes.new("ShaderNodeRGB").outputs[0]
+                            rgb.default_value = tint
+                            replace_output(nt, attr.outputs["Color"], rgb)
+                            self.audit[mat.name_full].setdefault("constant_colors", {})[attr.attribute_name] = tint
                 if field == "Slope":
                     field = "Bump"
                 elif self.table[mat.name_full].get("uv_repeat") or (

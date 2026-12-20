@@ -15,6 +15,7 @@ from mathutils import Vector
 here = Path(__file__).resolve().parent
 sys.path[:0] = [str(here), str(here.parents[1] / "interop/web")]
 import portal
+from surface_maps import assign_frames, box_frame, box_uv, constant_color, displaced_points, displacement_graph
 from config import out, r, sc
 from materials import (
     Materials,
@@ -33,6 +34,7 @@ load_ms = (time.time_ns() - int(os.environ["NB_BENCH_LAUNCH_NS"])) / 1.0e6
 materials = Materials()
 blocks, lights, profiles, notes = [], [], [], []
 interfaces = set()
+box_frames = {}
 result = dict(
     width=r.resolution_x,
     height=r.resolution_y,
@@ -42,6 +44,7 @@ result = dict(
     bounces=sc.cycles.max_bounces,
     limits=dict(
         bounces=[sc.cycles.diffuse_bounces, sc.cycles.glossy_bounces, sc.cycles.transmission_bounces],
+        transparent_bounces=sc.cycles.transparent_max_bounces,
         clamp=[sc.cycles.sample_clamp_direct, sc.cycles.sample_clamp_indirect],
         blur=sc.cycles.blur_glossy,
         width=sc.cycles.filter_width,
@@ -209,7 +212,7 @@ def emit(f, mat, arr, matrix, pane=False, overlay_key=None, cast_shadow=True):
         arr = arr.copy()
         arr[..., 6:8] *= repeat
     # An object-coordinate field follows each instance even when its material is shared.
-    if "voronoi" in materials.table[key]:
+    if "voronoi" in materials.table[key] or "noise_bump" in materials.table[key]:
         inv = np.linalg.inv(matrix)[:3].tolist()
         if "world_to_local" in materials.table[key] and materials.table[key]["world_to_local"] != inv:
             variant = f"{key} [transform {len(blocks)}]"
@@ -237,6 +240,9 @@ def emit(f, mat, arr, matrix, pane=False, overlay_key=None, cast_shadow=True):
     result["triangles"] += n
     if result["triangles"] > 6000000:
         raise RuntimeError("shared machine triangle budget exceeded")
+    record = materials.table[key]
+    if "box_blend" in record and "base_tile" in record:
+        box_frames[len(blocks)] = box_frame(matrix, record["object_box"], record["box_blend"])
     blocks.append([key, n, True] if overlay_key else [key, n])
     arr.tofile(f)
 
@@ -270,6 +276,22 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
                 shared[key] = record
                 shared["remaining"] -= size
     local, corners, normals, tex, ix, ids, slots = record
+    # Evaluate the true geometric part once per vertex, before expanding
+    # the corners. Never mutate the shared evaluated mesh or displace a
+    # vertex differently on opposite sides of a material boundary.
+    if len(slots) == 1 and slots[0] < len(o.material_slots):
+        mat = o.material_slots[int(slots[0])].material
+        limit = sc.cycles.texture_limit_render if sc.render.use_simplify else "OFF"
+        graph = displacement_graph(mat, int(limit) if limit.isdecimal() else None)
+        if graph is not None:
+            local = displaced_points(local, data(mesh.vertices, "normal", 3), graph)
+            key = materials.lookup(mat)
+            issues = materials.audit[key]["approximations"]
+            issues[:] = [s for s in issues if s != "displacement omitted"]
+            desc = "scalar BOX vertex displacement, residual shader bump omitted"
+            if desc not in issues:
+                issues.append(desc)
+            notes.append([o.name, "displaced BOX vertices", len(local)])
     pos = local @ rot.T + matrix[:3, 3]
     v = np.empty((len(corners), 8), np.float32)
     v[:, :3] = np.take(pos, corners, axis=0)
@@ -288,12 +310,10 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
             xf = np.asarray(box, dtype=np.float32)
             xyz = local[corners[selected]] @ xf[:, :3].T + xf[:, 3]
             normal = normals[selected].sum(axis=1)
-            face = np.argmax(abs(normal), axis=1)
-            for axis, (u, v) in enumerate(((1, 2), (0, 2), (1, 0))):
-                sel = face == axis
-                flip = (normal[sel, axis] < 0) if axis != 1 else (normal[sel, axis] > 0)
-                corners3[sel, :, 6] = np.where(flip[:, None], 1 - xyz[sel, :, u], xyz[sel, :, u])
-                corners3[sel, :, 7] = xyz[sel, :, v]
+            # When present, preserve mesh UVs as the tangent basis only.
+            # The BOX shader computes image coordinates from the actual hit.
+            if tex is None or "box_blend" not in materials.table[materials.lookup(mat)]:
+                corners3[:, :, 6:] = box_uv(xyz, normal)
 
         if plane is not None:
             materials.planes[mat.name_full] = plane
@@ -307,6 +327,21 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
             and o.visible_glossy
         )
         variant = None
+        if mat and mat.node_tree:
+            name = mat.name_full
+            colors = materials.attribute_colors.get(name)
+            if colors is None:
+                colors = materials.attribute_colors[name] = {
+                    n.attribute_name: ()
+                    for n in mat.node_tree.nodes
+                    if n.type == "ATTRIBUTE" and n.attribute_type == "GEOMETRY" and n.outputs["Color"].is_linked
+                }
+            for attr, prior in colors.items():
+                if prior is None:
+                    continue
+                layer = mesh.color_attributes.get(attr)
+                values = data(layer.data, "color", 4) if layer and layer.domain in ("POINT", "CORNER") else None
+                colors[attr] = constant_color(prior, values)
         if attributes is not None and mat and mesh.color_attributes:
             overlay = materials.corner_overlay(mat)
             if overlay:
@@ -504,6 +539,7 @@ if "error" in result or not result["triangles"]:
     raise RuntimeError(result.get("error", "empty capture"))
 before_tiles = time.perf_counter()
 atlas_side = materials.bake(source_scene=sc)
+assign_frames(blocks, materials.table, materials.audit, box_frames)
 after_tiles = time.perf_counter()
 (out / "dependencies.json").write_text(json.dumps(dependencies))
 result["tiles"] = len(materials.tiles)

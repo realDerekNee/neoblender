@@ -457,6 +457,47 @@ impl<'a> PreparedMetalStill<'a> {
         Ok(self)
     }
 
+    /// Two independent scalar textures followed by a neutral curve and a
+    /// roughness ramp. Require raw bytes for both texture interpolations.
+    pub fn with_two_scale_maps(
+        mut self,
+        tables: &std::collections::BTreeMap<String, Vec<[f32; 4]>>,
+    ) -> Result<Self, String> {
+        self.buffers.two_scales.clear();
+        for (index, mi) in self.ctx.mats.iter().enumerate() {
+            if let Some(table) = tables.get(&mi.m.name) {
+                let rough = mi.maps.as_ref().and_then(|m| m.rough.as_ref());
+                if !self.buffers.encoded_bases.contains(&index)
+                    || !rough.is_some_and(|m| !m.spec.srgb)
+                    || table.len() != 258
+                    || table.iter().flatten().any(|&x| !(0.0..=1.000001).contains(&x))
+                    || table[0][..3].iter().sum::<f32>() > 1.000001
+                {
+                    return Err(format!("invalid scalar texture maps for {}", mi.m.name));
+                }
+                self.buffers.two_scales.push((index, table.clone()));
+            }
+        }
+        Ok(self)
+    }
+
+    /// Object-space transform, normalized 3-D fBM and Bump settings.
+    pub fn with_noise_bumps(
+        mut self,
+        fields: &std::collections::BTreeMap<String, [[f32; 4]; 5]>,
+    ) -> Result<Self, String> {
+        self.buffers.noise_bumps.clear();
+        for (index, mi) in self.ctx.mats.iter().enumerate() {
+            if let Some(&rows) = fields.get(&mi.m.name) {
+                if mi.has_proc || rows.iter().flatten().any(|v| !v.is_finite()) || rows[4][0] < 0. {
+                    return Err(format!("invalid noise bump for {}", mi.m.name));
+                }
+                self.buffers.noise_bumps.push((index, rows));
+            }
+        }
+        Ok(self)
+    }
+
     /// For subpixel displacement the averaged normal can approach zero.
     /// Treat the first moment of an isotropic chart as a cone inclination.
     /// Keep ordinary coherent maps, including seams and macro normals, intact.
@@ -550,6 +591,62 @@ impl<'a> PreparedMetalStill<'a> {
         Ok(self)
     }
 
+    /// Object-space BOX coordinates for texture layers on a dielectric pair.
+    /// Rows 0..3 transform world points, 3..6 transform world normals.
+    /// The normal transform excludes the texture's Mapping node.
+    pub fn with_box_frames(
+        mut self,
+        frames: &std::collections::BTreeMap<String, [[f32; 4]; 6]>,
+    ) -> Result<Self, String> {
+        self.buffers.box_frames.clear();
+        for (index, mi) in self.ctx.mats.iter().enumerate() {
+            if let Some(&frame) = frames.get(&mi.m.name) {
+                if frame.iter().flatten().any(|v| !v.is_finite())
+                    || !(0.0..=1.0).contains(&frame[3][3])
+                    || !self.buffers.pairs.iter().any(|&(id, _)| id == index)
+                    || mi.maps.is_none()
+                {
+                    return Err(format!("invalid BOX inputs for {}", mi.m.name));
+                }
+                self.buffers.box_frames.push((index, frame));
+            }
+        }
+        Ok(self)
+    }
+
+    /// A Glossy BSDF with its Normal input disconnected uses the surface
+    /// normal even when the Diffuse BSDF in the same mix has a Bump node.
+    pub fn with_smooth_gloss(mut self, names: &std::collections::BTreeSet<String>) -> Self {
+        self.buffers.smooth_gloss = self
+            .ctx
+            .mats
+            .iter()
+            .enumerate()
+            .filter_map(|(i, m)| names.contains(&m.m.name).then_some(i))
+            .collect();
+        self
+    }
+
+    /// A mix sharing the diffuse texture, or a Glossy cutout with
+    /// premultiplied texels and a transparent second closure.
+    pub fn with_textured_gloss(
+        mut self,
+        tinted: &std::collections::BTreeSet<String>,
+        alpha: &std::collections::BTreeSet<String>,
+    ) -> Self {
+        self.buffers.tinted_gloss.clear();
+        self.buffers.alpha_gloss.clear();
+        for (i, mi) in self.ctx.mats.iter().enumerate() {
+            if tinted.contains(&mi.m.name) {
+                self.buffers.tinted_gloss.push(i);
+            }
+            if alpha.contains(&mi.m.name) {
+                self.buffers.alpha_gloss.push(i);
+            }
+        }
+        self
+    }
+
     /// Plain Blender Glossy has a constant tint at grazing angles.
     pub fn with_glossy(mut self, names: &std::collections::BTreeSet<String>) -> Self {
         self.buffers.glossy = self
@@ -577,6 +674,13 @@ impl<'a> PreparedMetalStill<'a> {
     /// Set the reconstruction profile independently of the filter width.
     pub fn with_pixel_filter(mut self, filter: StillFilter) -> Self {
         self.buffers.filter = filter;
+        self
+    }
+
+    /// Set the source budget for transparent shader events on still paths.
+    /// Omitted values preserve the older fixed limit. Zero disables crossings.
+    pub fn with_transparent_bounces(mut self, count: Option<u32>) -> Self {
+        self.buffers.transparent_bounces = count;
         self
     }
 
@@ -866,6 +970,47 @@ mod tests {
             .unwrap();
         let filtered = encoded.render(2, opts.seed, false).unwrap().0;
         assert!((125..=130).contains(&filtered.rgba[0]), "{:?}", &filtered.rgba[..4]);
+        let maps = textile.materials.get_mut("red").unwrap().maps.as_mut().unwrap();
+        maps.roughness = maps.base_color.clone();
+        let build_maps = || {
+            PreparedMetalStill::new(&textile, &ev, &opts, [0.; 2], 0., &[])
+                .unwrap()
+                .with_encoded_bases(&names)
+                .unwrap()
+        };
+        let mut table = vec![[0.25, 0.4, 0., 0.]; 258];
+        table[0] = [0.3, 0.5, 0.1, 0.];
+        let mut curves = std::collections::BTreeMap::from([("red".into(), table)]);
+        let mapped = build_maps()
+            .with_two_scale_maps(&curves)
+            .unwrap()
+            .render(2, opts.seed, false)
+            .unwrap()
+            .0;
+        assert!((135..=139).contains(&mapped.rgba[0]), "{:?}", &mapped.rgba[..4]);
+        curves.get_mut("red").unwrap().pop();
+        assert!(build_maps().with_two_scale_maps(&curves).is_err());
+        let box_frames = std::collections::BTreeMap::from([("red".into(), [[0.; 4]; 6])]);
+        assert!(build_maps().with_box_frames(&box_frames).is_err());
+        // Bump uses a world-to-object matrix, scattering a separate RGB profile.
+        // Production graphs can attach both to the same Principled surface.
+        let mut rows = [[0.; 4]; 5];
+        for (i, row) in rows.iter_mut().enumerate().take(3) {
+            row[i] = 1.;
+        }
+        rows[3] = [24., 2., 0.5, 2.];
+        rows[4] = [0.12, 1., 0., 0.];
+        let scatter = ScatterProfile::RandomWalk {
+            radius: [0.01; 3],
+            weight: 1.,
+        };
+        let mut noisy = PreparedMetalStill::new(&scene, &ev, &opts, [0.; 2], 0., &[])
+            .unwrap()
+            .with_noise_bumps(&std::collections::BTreeMap::from([("red".into(), rows)]))
+            .unwrap()
+            .with_scattering(&std::collections::BTreeMap::from([("red".into(), scatter)]))
+            .unwrap();
+        assert!(noisy.render(2, opts.seed, false).unwrap().0.rgba[0] > 0);
         // This emitter sums to 1 in RGB. The custom direct clamp bounds
         // that sum to 3 * .01, while the unmodified renderer remains red.
         let limits = StillLimits {
@@ -882,6 +1027,23 @@ mod tests {
             .unwrap();
         let dim = capped.render(2, opts.seed, false).unwrap().0;
         assert!(dim.rgba[0] > 0 && dim.rgba[0] < 80 && dim.rgba[1] < 5);
+        // A zero source limit must not be confused with the legacy default.
+        let mut sheet = scene.clone();
+        sheet.materials.get_mut("red").unwrap().alpha = 0.;
+        let transparent = |budget| {
+            PreparedMetalStill::new(&sheet, &ev, &opts, [0.; 2], 0., &[])
+                .unwrap()
+                .with_limits(limits, &Default::default())
+                .unwrap()
+                .with_transparent_bounces(budget)
+                .render(2, opts.seed, false)
+                .unwrap()
+                .0
+        };
+        assert_eq!(transparent(Some(0)).rgba[1], 0);
+        let once = transparent(Some(1));
+        assert!(once.rgba[1] > 0);
+        assert_eq!(transparent(None).rgba, once.rgba);
         assert!(capped
             .with_scattering(&std::collections::BTreeMap::from([(
                 "red".into(),

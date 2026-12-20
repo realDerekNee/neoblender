@@ -453,6 +453,8 @@ struct Params {
     controls: [f32; 4],
     curves: [u32; 4],
     fast_gi: [f32; 4],
+    /// Transparent shader limits for production stills. Keep the Metal ABI aligned.
+    transparency: [u32; 4],
 }
 
 // Prefer a large polished refractor. The sphere is a proposal, never a
@@ -710,7 +712,7 @@ struct MeshL {
     le: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 448);
+const _: () = assert!(std::mem::size_of::<Params>() == 464);
 const _: () = assert!(std::mem::size_of::<TriG>() == 48);
 const _: () = assert!(std::mem::size_of::<MatG>() == 96);
 const _: () = assert!(std::mem::size_of::<LightG>() == 96);
@@ -2147,6 +2149,7 @@ pub(crate) struct StillBuffers {
     pub(crate) falloff: Vec<[f32; 2]>,
     pub(crate) film: [f32; 3],
     pub(crate) limits: Option<crate::pathtracer::StillLimits>,
+    pub(crate) transparent_bounces: Option<u32>,
     pub(crate) camera_glossy: Vec<usize>,
     no_shadow: Vec<usize>,
     pub(crate) lamp_flags: Vec<(bool, bool, Option<u32>)>,
@@ -2159,10 +2162,16 @@ pub(crate) struct StillBuffers {
     pub(crate) filtered: Vec<(usize, f32)>,
     pub(crate) heights: Vec<(usize, [f32; 4])>,
     pub(crate) encoded_bases: Vec<usize>,
+    pub(crate) box_frames: Vec<(usize, [[f32; 4]; 6])>,
+    pub(crate) two_scales: Vec<(usize, Vec<[f32; 4]>)>,
+    pub(crate) noise_bumps: Vec<(usize, [[f32; 4]; 5])>,
     pub(crate) fresnel: Vec<(usize, [f32; 2])>,
     pub(crate) voronoi: Vec<(usize, [[f32; 4]; 6])>,
     pub(crate) card_visibility: Vec<u32>,
     pub(crate) gloss_mix: Vec<(usize, [f32; 4])>,
+    pub(crate) smooth_gloss: Vec<usize>,
+    pub(crate) tinted_gloss: Vec<usize>,
+    pub(crate) alpha_gloss: Vec<usize>,
     pub(crate) translucent: Vec<(usize, [f32; 4])>,
     pub(crate) overlay: Vec<usize>,
     pub(crate) portals: Vec<[[f32; 3]; 3]>,
@@ -2341,6 +2350,12 @@ fn render_attempt(
             mats[index].flags |= 4096;
             mats[index].color2 = mix;
         }
+        for &index in &state.smooth_gloss {
+            if mats[index].flags & 4096 == 0 {
+                return Err("independent gloss normal requires a fixed mix".into());
+            }
+            mats[index].flags |= 4194304;
+        }
         for &(index, tint) in &state.translucent {
             if mats[index].flags & (1 | 256 | 4096) != 0
                 || state.scatter.iter().any(|(i, _)| *i == index)
@@ -2375,6 +2390,18 @@ fn render_attempt(
         }
         for &index in &state.glossy {
             mats[index].flags |= 32;
+        }
+        for &index in &state.tinted_gloss {
+            if mats[index].flags & 4096 == 0 {
+                return Err("textured gloss tint requires a fixed mix".into());
+            }
+            mats[index].flags |= 33554432;
+        }
+        for &index in &state.alpha_gloss {
+            if mats[index].flags & (32 | 2) != (32 | 2) {
+                return Err("glossy cutout requires texture alpha".into());
+            }
+            mats[index].flags |= 67108864;
         }
         for &index in &state.no_shadow {
             mats[index].flags |= 8192;
@@ -2464,6 +2491,35 @@ fn render_attempt(
         }
         for &index in &state.encoded_bases {
             mats[index].flags |= 1048576;
+        }
+        for (index, table) in &state.two_scales {
+            let m = &mut mats[*index];
+            if m.flags & !(2 | 8192 | 524288 | 1048576) != 0 || objinv.len() >= 1 << 24 {
+                return Err("incompatible two-scale maps".into());
+            }
+            m.flags |= 8388608;
+            m.pa = objinv.len() as f32;
+            objinv.extend_from_slice(table);
+        }
+        for &(index, frame) in &state.box_frames {
+            let m = &mut mats[index];
+            if m.flags & 65536 == 0 || m.flags & (128 | 524288) != 0 || objinv.len() >= 1 << 24 {
+                return Err("box projection requires an independent dielectric pair".into());
+            }
+            m.flags |= 2097152;
+            m.pscale = objinv.len() as f32;
+            objinv.extend(frame);
+        }
+        for &(index, rows) in &state.noise_bumps {
+            let m = &mut mats[index];
+            // Random walk (4, optionally 2048) stores the profile in color2.
+            // Neither variant needs the noise transform's pscale slot.
+            if m.flags & !(2 | 4 | 2048 | 8192 | 1048576) != 0 || objinv.len() >= 1 << 24 {
+                return Err("incompatible 3D noise bump".into());
+            }
+            m.flags |= 16777216;
+            m.pscale = objinv.len() as f32;
+            objinv.extend(rows);
         }
     }
     let ls = &ctx.lights;
@@ -3072,6 +3128,9 @@ fn render_attempt(
     if let Some(config) = limits {
         let [a, b, d] = config.bounces;
         params.limits = [a, b, d, 1 + (lights.len() - source_count) as u32];
+        if let Some(limit) = still.as_ref().and_then(|s| s.transparent_bounces) {
+            params.transparency = [limit, 1, 0, 0];
+        }
         // Low bits are available in the fixed-sample still kernel.
         params.guide_mode |= match neoblender_ir::envvar::var("STILL_PROBE").as_deref() {
             Ok("nee") => 1,
@@ -5129,6 +5188,7 @@ impl GpuAnimSession {
             controls: [0.; 4],
             curves: [0; 4],
             fast_gi: [0.; 4],
+            transparency: [0; 4],
         };
 
         let raster = self.raster_lighting.iter().any(|x| *x != 0.);
