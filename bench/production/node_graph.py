@@ -799,6 +799,19 @@ class Compiler:
         return packed
 
     def compile(self, n, mat):
+        # A failed traversal can have already written images. They have
+        # no consumer and must not count against the next material's atlas
+        # budget. The serial exporter assigns consecutive IDs in dict order.
+        checkpoint = len(self.images)
+        try:
+            return self._compile(n, mat)
+        except Unsupported:
+            while len(self.images) > checkpoint:
+                _, (index, _) = self.images.popitem()
+                (self.out / f"node{index}.rgba").unlink(missing_ok=True)
+            raise
+
+    def _compile(self, n, mat):
         output = next(
             (
                 o

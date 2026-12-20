@@ -75,6 +75,9 @@ outputs use the unique matching input from Blender's internal links when
 its type agrees with the output. Shader bypass and ambiguous conversions
 remain explicit fallbacks. With compressed geometry the JSON snapshot now
 omits indentation. Numeric precision, paths and fields are unchanged.
+When compilation falls back, the exporter releases the images added by
+that traversal. Images already used by a previous graph keep their IDs.
+This keeps rejected materials from exhausting the image atlas.
 
 ### Long graphs and corner channels
 

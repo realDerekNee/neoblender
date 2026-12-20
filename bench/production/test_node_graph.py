@@ -42,6 +42,23 @@ class TestNodeGraph(unittest.TestCase):
         with self.assertRaisesRegex(Unsupported, "no spare attribute channel"):
             c.lower_pointiness()
 
+    def test_fallback_releases_only_images_added_by_that_graph(self):
+        registry = {(3, True): (0, 256)}
+        (self.out / "node0.rgba").write_bytes(b"shared")
+        compiler = Compiler(self.out, registry)
+
+        def rejected(n, mat):
+            for i in (1, 2):
+                (self.out / f"node{i}.rgba").write_bytes(b"new")
+                registry[(i + 3, True)] = i, 256
+            raise Unsupported("missing UV")
+
+        with patch.object(compiler, "_compile", rejected), self.assertRaisesRegex(Unsupported, "missing UV"):
+            compiler.compile(None, None)
+        self.assertEqual(registry, {(3, True): (0, 256)})
+        self.assertEqual(list(self.out.iterdir()), [self.out / "node0.rgba"])
+        self.assertEqual((self.out / "node0.rgba").read_bytes(), b"shared")
+
     def test_muted_mix_uses_the_internal_link_for_the_requested_output(self):
         node = SimpleNamespace(mute=True)
         result = SimpleNamespace(node=node, type="RGBA")
