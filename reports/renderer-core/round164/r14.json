@@ -1,0 +1,65 @@
+{
+  "eligible": false,
+  "purpose": "image diagnosis only",
+  "head": "1458ecdc802da8571b0c753793793767eefe1b62",
+  "owner": "76247",
+  "source": "197988106ac3232219cf62d2b26de9541a8326fde960abd0718e043049467afb",
+  "transport": {
+    "backend": "GPU",
+    "rt": "ON",
+    "devices": [
+      "Apple M4 Pro (GPU - 20 cores)"
+    ],
+    "optimization": "FULL",
+    "res": [
+      2160,
+      1080
+    ],
+    "max_bounces": 4,
+    "diffuse_bounces": 4,
+    "glossy_bounces": 6,
+    "transmission_bounces": 12,
+    "transparent_max_bounces": 8,
+    "volume_bounces": 1,
+    "blur_glossy": 0.5,
+    "sample_clamp_direct": 0.0,
+    "sample_clamp_indirect": 0.0,
+    "pixel_filter_type": "BLACKMAN_HARRIS",
+    "filter_width": 1.5,
+    "use_denoising": false,
+    "use_adaptive_sampling": false,
+    "use_light_tree": false,
+    "caustics_reflective": true,
+    "caustics_refractive": true,
+    "sampling_pattern": "TABULATED_SOBOL",
+    "scene": "Extended",
+    "camera": "SplashScreen Camera",
+    "frame": 1,
+    "view": "Filmic",
+    "look": "Medium High Contrast",
+    "exposure": 0.0,
+    "gamma": 1.0,
+    "compositor": false,
+    "layers": [
+      [
+        "Completo",
+        true,
+        0
+      ],
+      [
+        "Viewport",
+        false,
+        0
+      ]
+    ]
+  },
+  "files": {
+    "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/huge/junk/cycles/32-17431.rgb": "7cb156ff5477c71621be3e48fd1c300427457d72ee267fd87fa2cabfaa446ebe",
+    "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/huge/junk/ref/256-233.rgb": "be73ac0fec943806b1501e0abedb84aced58d483591d316f9fbe7d2089d23a3d",
+    "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/huge/junk/ref/256-9941.rgb": "04d3842db26bacccefc6e7f7aa7fac2c91547ec8a21f19dd8ca80129ac78c9f2"
+  },
+  "receipts": {
+    "cycles": "77429d527000ec3fabc09aedf8602a757ba3d7f6a24a07c86378a8cf7aadd681",
+    "ref": "d3d38d77f9e96f8ff5eb58e80cdc39521d65ff93d9f3947204d17464533f98bb"
+  }
+}
