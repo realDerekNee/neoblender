@@ -32,6 +32,9 @@ use rayon::prelude::*;
 use std::f32::consts::{FRAC_1_PI, PI, TAU};
 use std::sync::OnceLock;
 
+pub(crate) mod coat;
+pub(crate) mod conductor;
+
 // Read once per process, just like Metal pipeline specialization. Controls
 // deliberately stay separate so a clamp ablation keeps identical filtering.
 pub(crate) fn physics_reference() -> bool {
@@ -1739,6 +1742,7 @@ fn build_closure(
         ];
     }
 
+    let coat_entry = w[0];
     // Emission (attenuated by coat)
     if !is_zero(emission) {
         c.emission = mul(emission, w);
@@ -1825,18 +1829,8 @@ fn build_closure(
         w = scale(w, 1.0 - trans);
     }
 
-    // For the opaque dielectric fraction, treat coat as top-interface
-    // coverage. A covered patch has one dielectric boundary. Multiplying
-    // two directional layer losses would double-charge its grazing rays.
-    // The covered substrate receives coat transmission, the rest receives
-    // uncoated specular transmission. The exit factor uses the same mix.
-    let mut covered = [0.; 3];
-    if physics_reference() && coat_w > WEIGHT_CUTOFF {
-        let exposed = (1. - metallic) * (1. - trans) * (1. - coat_w);
-        covered = w.map(|v| (v - exposed).max(0.));
-        w = [exposed; 3];
-    }
-
+    // A transparent coat does not replace the substrate interface. Keep
+    // w = (1 - coat * Rcoat) * (1 - metallic) * (1 - transmission).
     // Dielectric specular (specular IOR level 0.5, white tint)
     if (ior - 1.0).abs() > 1e-6 && maxc(w) > 0.0 {
         let f0 = f0_from_ior(ior);
@@ -1855,6 +1849,15 @@ fn build_closure(
         } else {
             albedo * em[0] * t.e(alpha0, mu).0
         };
+        // Specular sampling uses the unoccluded proposal. Its albedo
+        // and the remaining diffuse budget use the escaping fraction.
+        let escaped = if physics_reference() && coat_w > WEIGHT_CUTOFF {
+            let cr = m.clearcoat_roughness.clamp(0., 1.);
+            let blocked = coat::loss(alpha0, mu, ior, cr * cr).0;
+            (layer - coat_w * blocked / coat_entry.max(1e-8)).max(0.)
+        } else {
+            layer
+        };
         c.push(Lobe {
             kind: LobeKind::Spec,
             n: sn,
@@ -1865,18 +1868,18 @@ fn build_closure(
             tint_t: [1.0; 3],
             weight: mul(w, em),
             sw: avg(w) * layer,
-            albedo: scale(w, layer),
+            albedo: scale(w, escaped),
             aniso,
         });
         w = [
-            (w[0] * (1.0 - layer)).max(0.0),
-            (w[1] * (1.0 - layer)).max(0.0),
-            (w[2] * (1.0 - layer)).max(0.0),
+            (w[0] * (1.0 - escaped)).max(0.0),
+            (w[1] * (1.0 - escaped)).max(0.0),
+            (w[2] * (1.0 - escaped)).max(0.0),
         ];
     }
 
     // Diffuse
-    let dw = mul([base[0].max(0.0), base[1].max(0.0), base[2].max(0.0)], add(w, covered));
+    let dw = mul([base[0].max(0.0), base[1].max(0.0), base[2].max(0.0)], w);
     if maxc(dw) > 0.0 {
         c.push(Lobe {
             kind: LobeKind::Diffuse,
@@ -1899,7 +1902,7 @@ fn build_closure(
 #[inline]
 fn eval_lobe(l: &Lobe, wi: [f32; 3], wo: [f32; 3], geo_trans: bool) -> ([f32; 3], f32) {
     let n = l.n;
-    if physics_reference() && l.kind == LobeKind::Metal && l.alpha == 0. {
+    if physics_reference() && l.kind != LobeKind::Diffuse && l.alpha == 0. {
         return ([0.; 3], 0.);
     }
     match l.kind {
@@ -1978,13 +1981,17 @@ fn eval_lobe(l: &Lobe, wi: [f32; 3], wo: [f32; 3], geo_trans: bool) -> ([f32; 3]
             if hl <= 1e-12 {
                 return ([0.0; 3], 0.0);
             }
-            // As Cycles' bsdf_microfacet_eval: H is not flipped and refraction pairs no microfacet can produce are
-            // not rejected; the Fresnel term takes |cos| (fresnel_dielectric_polarized), D and the Smith terms only
-            // see squared cosines. BSDF sampling never yields such pairs, light sampling does: rejecting them made
-            // rough glass (roughness 0.7) 7.7% darker than Cycles.
+            // The product model retains Cycles' absolute-cosine evaluation.
+            // In the reference model another proposal (the multiple-scatter
+            // cosine) also samples transmission. It can reach directions no
+            // VNDF refraction can produce. They have zero single-scatter
+            // density and value. H can point either way when exiting.
             let h = scale(hu, 1.0 / hl);
             let chi = dot(h, wi);
             let cho = dot(h, wo);
+            if physics_reference() && is_trans && (chi * cho >= 0. || chi * dot(h, n) <= 0.) {
+                return ([0.; 3], 0.);
+            }
             let (fr, _) = fresnel_dielectric(chi.abs(), eta);
             let refl = [fr; 3];
             let tr = scale(l.tint_t, 1.0 - fr);
@@ -2019,6 +2026,11 @@ fn multi_tint(f: f32, e_avg: f32) -> f32 {
 }
 
 fn layer_reflection(alpha: f32, mu: f32, eta: f32) -> f32 {
+    // A delta mirror escapes with its exact Fresnel mass. The first
+    // roughness row of the GGX table still represents a finite lobe.
+    if alpha == 0. {
+        return fresnel_dielectric(mu, eta).0;
+    }
     let (e, ea) = tables().e(alpha, mu);
     let s = tables().s_ior(alpha, mu, eta.max(1. / eta));
     let single = lerp(f0_from_ior(eta), 1., s);
@@ -2026,28 +2038,64 @@ fn layer_reflection(alpha: f32, mu: f32, eta: f32) -> f32 {
     lerp(multi, single, e).clamp(0., 1.)
 }
 
-// T(wo)/<T> for a base whose incident transmission has been removed.
-// Integrate in mu^2. For opaque surfaces T = 1 - c*Rcoat - (1-c)*Rspec.
+// For a buried glossy reflection use the largest reciprocal transmission
+// bounded by the coat on both legs: min(Ti, To). This coincides with Ti
+// in the smooth mirror limit. The incident factor Ti = 1 - coat.sw is
+// already in the lobe weight. Do not normalize a narrow specular peak
+// using a cosine-hemisphere mean, which over-attenuates grazing mirrors.
+//
+// Diffuse receives T = (1 - c * Rcoat) * (1 - Rspec) + c * L on entry.
+// L is the specular flux blocked on exit (see coat.rs). Apply T(wo)/<T>
+// using the same redistribution and quadrature in both directions.
 fn exit_layer(c: &Closure, kind: LobeKind, wo: [f32; 3]) -> f32 {
-    if matches!(kind, LobeKind::Coat | LobeKind::Spec) {
+    if kind == LobeKind::Coat {
         return 1.;
     }
-    let (mut exit, mut mean, mut uncovered) = (1., 1., 1.);
-    // Packed order is coat before specular.
-    for cover in &c.lobes[..c.n] {
-        let w = match cover.kind {
-            LobeKind::Coat => {
-                uncovered = 1. - cover.weight[0];
-                cover.weight[0]
-            }
-            LobeKind::Spec if kind == LobeKind::Diffuse => uncovered,
-            _ => continue,
-        };
-        let r = |mu| layer_reflection(cover.alpha, mu, cover.eta);
-        let avg = (0..16).map(|i| r(((i as f32 + 0.5) / 16.).sqrt())).sum::<f32>() / 16.;
-        exit -= w * r(dot(wo, cover.n).abs());
-        mean -= w * avg;
+    // The packed order starts with coat when present.
+    let lobes = &c.lobes[..c.n];
+    let coat = lobes.first().filter(|l| l.kind == LobeKind::Coat);
+    let mut exit = 1.0_f32;
+    if let Some(l) = coat {
+        exit -= l.weight[0] * layer_reflection(l.alpha, dot(wo, l.n).abs(), l.eta);
+        if kind == LobeKind::Spec {
+            let entry = 1. - l.sw;
+            return if entry > 0. { exit.min(entry) / entry } else { 0. };
+        }
     }
+    let spec = if kind == LobeKind::Diffuse {
+        lobes.iter().find(|l| l.kind == LobeKind::Spec)
+    } else {
+        None
+    };
+    let mut returned_mean = 0.;
+    if let Some(l) = spec {
+        let mu = dot(wo, l.n).abs();
+        let mut escaped = layer_reflection(l.alpha, mu, l.eta);
+        if let Some(upper) = coat {
+            let (blocked, mean) = coat::loss(l.alpha, mu, l.eta, upper.alpha);
+            if exit > 0. {
+                escaped = (escaped - upper.weight[0] * blocked / exit).max(0.);
+            }
+            returned_mean = upper.weight[0] * mean;
+        }
+        exit *= 1. - escaped;
+    }
+    if coat.is_none() && spec.is_none() {
+        return 1.;
+    }
+    // Integrate over mu^2. Retain the single-layer arithmetic for bare
+    // dielectrics and for the metal and glass fractions below a coat.
+    let mut coat_sum = 0.;
+    let mut spec_sum = 0.;
+    for i in 0..16 {
+        let mu = ((i as f32 + 0.5) / 16.).sqrt();
+        let r = coat.map_or(0., |l| layer_reflection(l.alpha, mu, l.eta));
+        coat_sum += r;
+        if let Some(l) = spec {
+            spec_sum += (1. - coat.map_or(0., |c| c.weight[0]) * r) * layer_reflection(l.alpha, mu, l.eta);
+        }
+    }
+    let mean = 1. - coat.map_or(0., |c| c.weight[0]) * (coat_sum / 16.) - spec_sum / 16. + returned_mean;
     exit.max(0.) / mean.max(1e-6)
 }
 
@@ -2056,14 +2104,20 @@ fn residual_energy(l: &Lobe, mu: f32) -> (f32, f32) {
         return (0., 0.);
     }
     let (e, ea) = if l.kind == LobeKind::Glass {
-        if l.eta == 1. {
-            return (0., 0.);
-        }
-        tables().glass_e(l.alpha, mu, l.eta)
+        if l.eta == 1. { return (0., 0.); }
+        return crate::microfacet::glass_reflection_loss(l.alpha, mu, l.eta);
     } else {
         tables().e(l.alpha, mu)
     };
     ((1. - e).max(0.), (1. - ea).max(0.))
+}
+
+// Use the exterior direction to normalise transmission in *both* transport
+// directions. The same multiplicative factor preserves the Snell Jacobian.
+// Pure reflection gets the complementary energy as a symmetric additive lobe.
+fn glass_gain(l: &Lobe, wi: [f32; 3], wo: [f32; 3]) -> [f32; 3] {
+    let mu = if l.eta >= 1. { dot(l.n, wi) } else { -dot(l.n, wo) };
+    glass_energy_multiplier(l.alpha, mu.max(0.), l.eta.max(1. / l.eta), l.tint_t)
 }
 
 fn compensated_lobe(c: &Closure, l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bool) -> ([f32; 3], f32) {
@@ -2073,15 +2127,23 @@ fn compensated_lobe(c: &Closure, l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bo
     }
     let (di, da) = residual_energy(l, dot(l.n, wi).max(0.));
     // Mixture probability identical to sample_closure. On transmission
-    // only the VNDF part has support. For glass the loss is returned as
-    // reflection on the same side, preserving the bare transmission term.
+    // only the VNDF proposal has support. Its value includes glass_gain.
     let p = di.min(0.9);
     pdf *= 1. - p;
-    let mu = dot(l.n, wo);
-    if !trans && mu > 0. && di > 0. {
+    let mu = if trans { -dot(l.n, wo) } else { dot(l.n, wo) };
+    if l.kind == LobeKind::Metal && l.aniso.is_none() {
+        if !trans && mu > 0. && l.alpha > 1e-4 {
+            pdf += p * mu * FRAC_1_PI;
+            let x = conductor::gain(l.alpha, dot(l.n, wi), l.f0);
+            let y = conductor::gain(l.alpha, mu, l.f0);
+            f = mul(f, mul(x, y));
+        }
+    } else if trans && l.kind == LobeKind::Glass && l.eta != 1. {
+        f = mul(f, glass_gain(l, wi, wo));
+    } else if !trans && mu > 0. && di > 0. {
         pdf += p * mu * FRAC_1_PI;
-        let (out, _) = residual_energy(l, mu);
-        let factor = di * out * mu * FRAC_1_PI / da.max(1e-6);
+        let out = residual_energy(l, mu).0;
+        let factor = di * out * mu * FRAC_1_PI / da.max(1e-8);
         let fresnel = fresnel_dielectric_fss(l.eta);
         let color = match l.kind {
             LobeKind::Metal => l.f0.map(|x| lerp(x, 1., 1. / 21.)),
@@ -2126,6 +2188,7 @@ enum Label {
     Glossy,
     Transmit,
     StraightThrough,
+    Refract,
     Mirror,
 }
 
@@ -2356,21 +2419,45 @@ fn sample_closure(
             Label::StraightThrough,
         ));
     }
+    // Exact smooth boundaries carry probability mass. A finite GGX peak
+    // would pair with NEE for a point source even though both are delta.
+    if physics_reference() && l.kind != LobeKind::Diffuse && l.alpha == 0. {
+        let ci = dot(wi, l.n).clamp(0., 1.);
+        let (fr, ct) = fresnel_dielectric(ci, l.eta);
+        let mut wo = sub(scale(l.n, 2. * ci), wi);
+        let mut value = [fr; 3];
+        let mut mass = l.sw / c.sw_sum;
+        let mut label = Label::Mirror;
+        if l.kind == LobeKind::Glass {
+            let tr = scale(l.tint_t, 1. - fr);
+            let pr = fr / (fr + avg(tr)).max(1e-12);
+            if u[3] < pr {
+                mass *= pr;
+            } else {
+                wo = normalize(sub(scale(l.n, ci / l.eta - ct), scale(wi, 1. / l.eta)));
+                value = tr;
+                mass *= 1. - pr;
+                label = Label::Refract;
+            }
+        }
+        if (dot(c.ng, wo) < 0.) != (label == Label::Refract) || mass <= 0. { return None; }
+        let f = scale(mul(l.weight, value), exit_layer(c, l.kind, wo));
+        return Some((wo, f, mass, label));
+    }
     let (t, b) = match l.aniso {
         Some((tan, _, _)) => tangent_frame(l.n, tan),
         None => make_frame(l.n),
     };
     let mut u = u;
-    let prob = if physics_reference() {
-        residual_energy(l, dot(l.n, wi).max(0.)).0.min(0.9)
-    } else {
-        0.
-    };
+    let (loss, _) = if physics_reference() {
+        residual_energy(l, dot(l.n, wi).max(0.))
+    } else { (0., 0.) };
+    let prob = loss.min(0.9);
     let (wo, label) = match l.kind {
-        _ if u[1] < prob => (
-            to_world(sample_cos_hemisphere(u[1] / prob, u[2]), t, b, l.n),
-            Label::Glossy,
-        ),
+        _ if u[1] < prob => {
+            let wo = to_world(sample_cos_hemisphere(u[1] / prob, u[2]), t, b, l.n);
+            (wo, Label::Glossy)
+        }
         LobeKind::Diffuse => (to_world(sample_cos_hemisphere(u[1], u[2]), t, b, l.n), Label::Diffuse),
         LobeKind::Spec | LobeKind::Metal | LobeKind::Coat | LobeKind::Glass => {
             u[1] = (u[1] - prob) / (1. - prob);
@@ -4122,7 +4209,7 @@ fn trace_path<const SPLIT: bool>(
             split.branch = split.branch.at_hit(
                 camera_ray,
                 mi.m.transmission > WEIGHT_CUTOFF,
-                matches!(label, Label::Transmit | Label::StraightThrough),
+                matches!(label, Label::Transmit | Label::Refract | Label::StraightThrough),
             );
         }
         tp = mul(tp, scale(f, 1.0 / pdf));
@@ -4148,7 +4235,7 @@ fn trace_path<const SPLIT: bool>(
                     terminate_next = true;
                 }
             }
-            Label::Transmit | Label::StraightThrough => {
+            Label::Transmit | Label::Refract | Label::StraightThrough => {
                 n_trans += 1;
                 if n_trans > MAX_TRANSMISSION {
                     terminate_next = true;
@@ -4158,7 +4245,7 @@ fn trace_path<const SPLIT: bool>(
         if delta && ctx.stratify_glass {
             residual = Some(glass_residual(u, pdf, label));
         }
-        let discrete = delta || matches!(label, Label::StraightThrough | Label::Mirror);
+        let discrete = delta || matches!(label, Label::Refract | Label::StraightThrough | Label::Mirror);
         mis_pdf = if discrete { 0. } else { pdf };
         if !discrete {
             min_ray_pdf = min_ray_pdf.min(pdf);
