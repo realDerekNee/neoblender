@@ -92,3 +92,7 @@
 ## 19:45:36 进入测量 · Cycles 威士忌 1920 × 1080 画质窗口
 
 2026-12-19 PST，队列 PID 34209。Blender 5.3.0 Metal，种子 42，阈值 0.010，上限 8192 spp，OIDN。相机窗口 strip3，横坐标 [690, 990)。命令缓冲状态 5，`kIOGPUCommandBufferCallbackErrorInnocentVictim`，退出 1。窗口试验停用，不复现或归因，不用三个已完成窗口拼接或计时。日志位于 `glass/1920/whisky/cycles/strip3.log`。完整自适应计时取已有的 512 上限。
+
+## 22:03:09 进入测量 · R6 水杯各向异性光子图
+
+2026-12-19 PST，队列 PID 35124。1920 × 1080，`cascade.d.n1440.s4.k131072.l.j.an40-r6split-512-5-42-1`，Metal，OIDN。trace command 200，wf spp 421..424，522673 lanes，`kIOGPUCommandBufferCallbackErrorInnocentVictim`。预检器遇到 retry 消息即停，退出 76。整帧作废，停止各向异性实图试验，未复现或归因。日志位于 `glass/1920/water/cascade.d.n1440.s4.k131072.l.j.an40-r6split-512-5-42-1/render.log`。

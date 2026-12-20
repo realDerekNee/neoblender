@@ -4206,6 +4206,26 @@ fn render_attempt(
         // group buffers or grouped shaders are used in this still path.
         params.pad_g[1] = allocation;
     }
+    // Full-coverage primary dielectric pixels and glossy receivers need
+    // not have the same maximum budget. The existing W channel marks
+    // them independently of radiance. Keep a common observation schedule.
+    if caustic
+        && studio_scene
+        && plan.is_none()
+        && prefix.is_none()
+        && !reference
+        && neoblender_ir::envvar::var("CAUSTICS_FUSED").as_deref() == Ok("1")
+    {
+        if let Some(limit) = neoblender_ir::envvar::var("CAUSTICS_DIELECTRIC_CAP")
+            .ok()
+            .and_then(|s| s.parse::<u32>().ok())
+            .filter(|v| (64..spp.min(65536)).contains(v))
+            .filter(|v| v.is_power_of_two() || (allocation != 0 && v % 3 == 0 && (v / 3).is_power_of_two()))
+        {
+            params.pad_g[1] |= limit << 16;
+            eprintln!("caustic-primary-budget: {limit}");
+        }
+    }
     let next_stop = |start: u32| match prefix {
         _ if allocation != 0 => crate::metal_still::glass_mid_stop(start, spp),
         _ if caustic => crate::metal_still::glass_stop(start, spp),
@@ -4473,7 +4493,22 @@ fn render_attempt(
                 {
                     params.pad_g[1] |= n << 11;
                     eprintln!("caustic-order: {n} samples");
+                } else if !directions
+                    && prefix.is_none()
+                    && spp % 16 == 0
+                    && neoblender_ir::envvar::var("CAUSTICS_ORDER").as_deref() == Ok("cross")
+                {
+                    params.pad_g[1] |= 1 << 15;
+                    eprintln!("caustic-order: 16 samples across dispatches");
                 }
+            }
+            if !mirror
+                && !directions
+                && params.pad_g[1] & 1024 == 0
+                && neoblender_ir::envvar::var("CAUSTICS_CONDITIONAL").as_deref() == Ok("1")
+            {
+                params.pad_g[1] |= 2048;
+                eprintln!("caustic-conditional: integrate glass survival");
             }
             if !mirror && neoblender_ir::envvar::var("CAUSTICS_FINE").as_deref() == Ok("1") {
                 params.guide_mode |= 1;
@@ -4526,7 +4561,9 @@ fn render_attempt(
             static EYE: OnceLock<Result<Pso, String>> = OnceLock::new();
             eprintln!("caustic-eye: fused");
             Some(
-                EYE.get_or_init(|| g.make_plain_pso("caustic_eye"))
+                // R6's reciprocal residual calls eval_lobe, which uses
+                // FC_HAS_TRANSMISSION even in the compact camera walk.
+                EYE.get_or_init(|| g.make_spec_pso("caustic_eye", false, false, true))
                     .as_ref()
                     .map_err(Clone::clone)?,
             )
@@ -4966,7 +5003,7 @@ fn render_attempt(
                         b_p2t,
                         b_lights,
                         &g.sobol,
-                        curves.as_ref().unwrap_or(&g.tab),
+                        &g.tab,
                         if studio { &g.ftab } else { &wf.rays },
                         if studio { mask } else { &wf.states },
                         &wf.outs,
@@ -4978,6 +5015,7 @@ fn render_attempt(
                     }
                     if studio {
                         enc.setBuffer_offset_atIndex(Some(&acc_a), 0, 13);
+                        enc.setBuffer_offset_atIndex(Some(curves.as_ref().unwrap_or(&g.tab)), 0, 14);
                     }
                 }
                 enc.dispatchThreads_threadsPerThreadgroup(

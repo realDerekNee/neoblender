@@ -144,6 +144,13 @@ pub(super) fn studio_curves(mats: &[MatG]) -> Vec<[f32; 4]> {
                     *c = color * avg / (1. - color * (1. - avg)).max(1e-6);
                 }
             }
+            if !glass && side == 0 {
+                // Same cosine-weighted midpoint quadrature as exit_layer.
+                let reflect = (0..16)
+                    .map(|j| crate::pathtracer::layer_reflection(alpha, ((j as f32 + 0.5) / 16.).sqrt(), ior))
+                    .sum::<f32>();
+                row[3] = 1. - reflect / 16.;
+            }
             rows.push(row);
         }
     }
@@ -351,7 +358,16 @@ fn plan_mode(mode: u32, p: &Params, tris: &[PackedTri], mats: &[MatG], lights: &
         mode,
     ]);
     let photons = setting("CAUSTICS_K", 4096).clamp(64, if high { 262144 } else { 65536 }) * 1024;
-    let sigma = setting("CAUSTICS_SIGMA", 20).clamp(3, 40) as f32 * 0.1;
+    let mut sigma = setting("CAUSTICS_SIGMA", 20).clamp(3, 40) as f32 * 0.1;
+    if mode == CASCADE && setting("CAUSTICS_PROGRESSIVE", 0) == 1 {
+        // 2D kernel bias^2 = O(h^4), sampling variance = O(1 / (N h^2)).
+        // Set the bandwidth once for this film's complete prefix. There
+        // is no photon map cached from a previous frame or budget.
+        let scale = (photons as f32 / (65536. * 1024.)).powf(-1. / 6.);
+        sigma = (sigma * scale).clamp(0.3, 4.);
+        header[21] |= 4;
+        eprintln!("caustic-progressive: photons={photons} sigma={sigma} CIC");
+    }
     Some(Map {
         floor: z,
         sphere: v4(center, r),
@@ -449,7 +465,11 @@ impl Map {
             depth: 1,
         };
         let limited = setting("CAUSTICS_LIMITED", 0) == 1;
-        let correction = if self.header[29] == CASCADE {
+        let ratio = setting("CAUSTICS_TANGENT", 0);
+        // The first full-film experiment was retired on a device error.
+        // Only the isolated synthetic conservation fixture remains enabled.
+        let tensor = cfg!(test) && self.header[29] == CASCADE && (10..=60).contains(&ratio);
+        let correction = if self.header[29] == CASCADE && !tensor && self.header[21] & 4 == 0 {
             // The narrow deposit kernel controls photon noise at the cell
             // scale. Optionally estimate curvature over a larger support to
             // correct broad highlights without increasing that bandwidth.
@@ -517,7 +537,12 @@ impl Map {
                 enc.setComputePipelineState(filter);
                 // Use only dead separable-filter scratch. Correct individual
                 // depth bins before the suffix sum so every budget stays nested.
-                let passes: &[u32] = if correction.is_some() && limited {
+                let passes: &[u32] = if tensor {
+                    debug_assert_eq!(layers, 8);
+                    eprintln!("caustic-tensor: aspect={} sigma={}", ratio as f32 * 0.1, self.sigma);
+                    p.adaptive_min_spp = ratio;
+                    &[6, 7, 8, 4, 2]
+                } else if correction.is_some() && limited {
                     eprintln!("caustic-monotone: per-layer minmod");
                     p.sample_count = 0;
                     &[0, 1, 5, 4, 3, 4, 2]
@@ -537,7 +562,11 @@ impl Map {
                     }
                     send(&p);
                     enc.dispatchThreads_threadsPerThreadgroup(
-                        line(if pass == 2 { cells } else { cells * layers }),
+                        line(if matches!(pass, 2 | 6..=8) {
+                            cells
+                        } else {
+                            cells * layers
+                        }),
                         line(64),
                     );
                 }
@@ -867,6 +896,80 @@ mod tests {
         assert!(check(&p, &t, &fogged, l));
     }
     #[test]
+    fn integer_cic_keeps_flux_on_grid_boundaries() {
+        // One channel of the Metal four-bin split, including coincident
+        // recipients in a boundary cell and the largest allowed impulse.
+        for flux in [0u32, 1, 2, 155, 16384, 4_000_000_000] {
+            for fx in [0., 0.001, 0.25, 0.5, 0.73, 0.999, 1.] {
+                for fy in [0., 0.25, 0.5, 0.98, 1.] {
+                    let split = |n: u32, f: f32| n.min((n as f32 * f).round() as u32);
+                    let north = split(flux, fy);
+                    let south = flux - north;
+                    let a = split(south, fx);
+                    let b = split(north, fx);
+                    assert_eq!([south - a, a, north - b, b].into_iter().sum::<u32>(), flux);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn conditional_weight_scales_the_clamped_survivor() {
+        // Enumerate paths with two survival tests and a contribution
+        // between them. No term from a preceding event is attenuated.
+        for p in [0.05f64, 0.3, 0.9, 1.] {
+            for q in [0.1f64, 0.7, 1.] {
+                for gain in [0.1f64, 1., 10., 100.] {
+                    let direct = 0.5;
+                    let a = (gain / p).min(10.);
+                    let b = (3. * gain / (p * q)).min(10.);
+                    let explicit = (1. - p) * direct + p * (1. - q) * (direct + a) + p * q * (direct + a + b);
+                    let integrated = direct + p * a + (p * q) * b;
+                    assert!((explicit - integrated).abs() < 1e-12);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn cohort_blocks_keep_half_buffers_and_stops() {
+        for mid in [true, false] {
+            for cap in [16, 32, 80, 144, 576, 3072] {
+                let mut start = 0u32;
+                while start < cap {
+                    let stop = if mid {
+                        crate::metal_still::glass_mid_stop(start, cap)
+                    } else {
+                        crate::metal_still::glass_stop(start, cap)
+                    };
+                    let mut selected = Vec::new();
+                    for sample in start..stop {
+                        let half = |i: u32| (i & 0xaaaaaaaa).count_ones() & 1;
+                        if mid && (16..32).contains(&sample) {
+                            selected.push(sample);
+                            continue;
+                        }
+                        let base = sample & !15;
+                        let parity = (sample ^ (sample >> 2)) & 2;
+                        let rank = (sample & 1) | ((sample >> 1) & 6);
+                        for k in 0..8 {
+                            let slot = (k & 1) | ((k & 6) << 1) | ((parity ^ (k >> 1)) & 2);
+                            assert_eq!(half(sample), half(base + slot));
+                            // A nontrivial permutation of the eight distinct keys.
+                            if (k * 3 + 1) % 8 == rank {
+                                selected.push(base + slot);
+                            }
+                        }
+                    }
+                    selected.sort_unstable();
+                    assert_eq!(selected, (start..stop).collect::<Vec<_>>());
+                    start = stop;
+                }
+            }
+        }
+    }
+
+    #[test]
     #[ignore = "requires an idle Metal ray-tracing GPU"]
     fn core_metal_caustic_mask_density() {
         // Layer-specific DC catches both accidental wrapping at a row
@@ -875,7 +978,7 @@ mod tests {
             let g = gpu().unwrap();
             let pso = g.make_plain_pso("caustic_filter").unwrap();
             let n = 37 * 19;
-            for layers in [1, 4, 8] {
+            for (layers, tensor) in [(1, false), (4, false), (8, false), (8, true)] {
                 let mut v = vec![0u32; HEADER + n * 8 * layers];
                 v[20] = layers as u32;
                 v[27] = 37;
@@ -885,16 +988,28 @@ mod tests {
                         let j = HEADER + 4 * (i * n + pixel);
                         v[j] = 16384 * (i + 1) as u32;
                         v[j + 2] = 8192;
+                        if tensor {
+                            // Different, non-constant flux in every plane,
+                            // including impulses directly on both borders.
+                            v[j] *= (pixel % 11) as u32;
+                            v[j + 1] = if pixel == 0 || pixel == n - 1 { 16384 } else { 0 };
+                        }
                     }
                 }
                 let data = buf_with(&g.dev, &v).unwrap();
                 let cb = g.queue.commandBuffer().unwrap();
                 let enc = cb.computeCommandEncoder().unwrap();
                 enc.setComputePipelineState(&pso);
-                for pass in 0..if layers == 1 { 2 } else { 3 } {
+                let passes: &[u32] = match (layers, tensor) {
+                    (8, true) => &[6, 7, 8, 4, 2],
+                    (1, _) => &[0, 1],
+                    _ => &[0, 1, 2],
+                };
+                for &pass in passes {
                     let params = Params {
                         sample_start: pass,
-                        adaptive_threshold: 1.3,
+                        adaptive_min_spp: 40,
+                        adaptive_threshold: if tensor { 0.4 } else { 1.3 },
                         ..Default::default()
                     };
                     unsafe {
@@ -903,7 +1018,7 @@ mod tests {
                     }
                     enc.dispatchThreads_threadsPerThreadgroup(
                         MTLSize {
-                            width: if pass == 2 { n } else { n * layers },
+                            width: if matches!(pass, 2 | 6..=8) { n } else { n * layers },
                             height: 1,
                             depth: 1,
                         },
@@ -920,6 +1035,19 @@ mod tests {
                 assert_eq!(cb.status(), MTLCommandBufferStatus::Completed);
                 let result = unsafe { std::slice::from_raw_parts(data.contents().as_ptr().cast::<f32>(), v.len()) };
                 for i in 0..layers {
+                    if tensor {
+                        for c in 0..3 {
+                            let observed = (i * n..(i + 1) * n)
+                                .map(|j| result[HEADER + 4 * j + c] as f64)
+                                .inspect(|x| assert!(*x >= 0. && x.is_finite()))
+                                .sum::<f64>();
+                            let expected = (i * n..layers * n)
+                                .map(|j| v[HEADER + 4 * j + c] as f64 / 16384.)
+                                .sum::<f64>();
+                            assert!((observed / expected - 1.).abs() < 1e-5);
+                        }
+                        continue;
+                    }
                     let sum = ((i + 1)..=layers).sum::<usize>() as f32;
                     for pixel in 0..n {
                         let k = HEADER + 4 * (i * n + pixel);
