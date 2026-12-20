@@ -1,0 +1,98 @@
+"""No scene-specific overrides, no credit for invalid or one-way speedups."""
+
+import unittest
+
+from trace_admission166 import admit
+
+
+def sample():
+    seeds = [101, 203, 307, 307, 203, 101]
+    rows = [
+        {"pair": i, "seed": s, "order": "AB" if i % 2 == 0 else "BA", "pct": -2}
+        for i, s in enumerate(seeds)
+    ]
+    arms = [
+        dict(r, arm=a, owner=f"ticket{i}", drift=0)
+        for i, r in enumerate(rows)
+        for a in "AB"
+    ]
+    checks = [
+        dict(
+            a,
+            controls=3,
+            passes=3,
+            local="True",
+            rgb_pct=[0, 0, 0],
+            bias_pct=0.1,
+            worst_pct=0.2,
+            noise_pct=4,
+            min_control=4.11,
+        )
+        for a in arms
+    ]
+    return (
+        {
+            "pairs": 6,
+            "changed_on_repeat": 0,
+            "stable": "True",
+            "ready": "True",
+            "passes": 12,
+            "tested": 12,
+        },
+        rows,
+        arms,
+        checks,
+    )
+
+
+class Admission(unittest.TestCase):
+    def test_balanced(self):
+        r = admit(*sample())
+        self.assertEqual(
+            (r["A_successful"], r["B_successful"], r["positive_seeds"]), (18, 18, 3)
+        )
+
+    def test_insufficient(self):
+        s, rows, arms, checks = sample()
+        with self.assertRaises(ValueError):
+            admit(s, rows, arms[:-1], checks)
+        with self.assertRaises(AssertionError):
+            admit(s, rows, arms, checks[1:] + checks[1:2])
+
+    def test_spliced(self):
+        s, rows, arms, checks = sample()
+        arms[0]["owner"] = "wrong"
+        with self.assertRaises(AssertionError):
+            admit(s, rows, arms, checks)
+
+    def test_guard(self):
+        for key, val in (("passes", 2), ("local", "False")):
+            s, rows, arms, checks = sample()
+            checks[1][key] = val
+            with self.assertRaises(AssertionError):
+                admit(s, rows, arms, checks)
+            s.update(ready="False", passes=11)
+            self.assertEqual(admit(s, rows, arms, checks)["ready"], "False")
+
+    def test_reversal(self):
+        s, rows, arms, checks = sample()
+        for r in rows[1::2]:
+            r["pct"] = 1
+        with self.assertRaises(AssertionError):
+            admit(s, rows, arms, checks)
+        s.update(ready="False", stable="False")
+        self.assertEqual(admit(s, rows, arms, checks)["ready"], "False")
+
+    def test_repeats(self):
+        s, rows, arms, checks = sample()
+        s["changed_on_repeat"] = 1
+        with self.assertRaises(AssertionError):
+            admit(s, rows, arms, checks)
+        s["changed_on_repeat"] = 0
+        arms[1]["drift"] = "1"
+        with self.assertRaises(AssertionError):
+            admit(s, rows, arms, checks)
+
+
+if __name__ == "__main__":
+    unittest.main()
