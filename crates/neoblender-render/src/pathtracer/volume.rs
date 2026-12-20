@@ -32,13 +32,27 @@ pub(super) fn refine(dst: &mut [V], raw: &[V], b: &FogBox, spp: u32, width: usiz
             let w = N.min(width - x);
             let h = N.min(height - y);
             let mut e = 0.;
+            // A high residual RMS alone cannot distinguish independent
+            // sampling noise from a line lost in reconstruction. Estimate
+            // its strongest directional lag-one correlation on this tile.
+            let mut cross = [0.; 4];
+            let mut previous = [0.; N + 2];
             for j in y..y + h {
                 let off = j * width + x;
-                for (&a, &r) in dst[off..off + w].iter().zip(&raw[off..off + w]) {
+                let mut current = [0.; N + 2];
+                for (i, (&a, &r)) in dst[off..off + w].iter().zip(&raw[off..off + w]).enumerate() {
                     let l = lum(a);
                     let d = ((lum(r) - l) / (l + 0.003)).clamp(-1., 2.);
                     e += d * d;
+                    if liquid && !plume {
+                        cross[0] += d * current[i];
+                        cross[1] += d * previous[i];
+                        cross[2] += d * previous[i + 1];
+                        cross[3] += d * previous[i + 2];
+                        current[i + 1] = d;
+                    }
                 }
+                previous = current;
             }
             let rms = (e / (w * h) as f32).sqrt();
             // A near-field scattering estimate has high variance in sparse
@@ -46,8 +60,13 @@ pub(super) fn refine(dst: &mut [V], raw: &[V], b: &FogBox, spp: u32, width: usiz
             // subpixel features when the network smooths high variance areas.
             let k = if plume {
                 (0.16 / rms.max(0.035)).sqrt().clamp(0.48, 1.9)
-            } else if b.liquid.is_some() {
-                (0.76 * (rms / 0.17).sqrt()).clamp(0.58, 1.13)
+            } else if liquid {
+                // A two-pixel line already has 1/2 support. Keep all of
+                // its gain. Limit the variance of unsupported residuals
+                // to 4/5 of the old value, without copying any RGB values.
+                let support = (2. * cross.into_iter().fold(0., f32::max) / e.max(1e-20)).min(1.);
+                let k = (0.76 * (rms / 0.17).sqrt()).clamp(0.58, 1.13);
+                k / (1. + 0.25 * (1. - support)).sqrt()
             } else {
                 (0.64 * (0.052 / rms.max(0.02)).sqrt()).clamp(0.25, 1.10)
             };
@@ -705,6 +724,25 @@ mod tests {
         let light = |sample| forward_emitter(&b, [0.6, 0., 0.], [1., 0., 0.], 0.3, [1.; 3], [80.; 3], [2.; 3], sample);
         assert!((light(true)[0] - 10. * (-0.2_f32).exp()).abs() < 1e-5);
         assert_eq!(light(false), [10.; 3]);
+    }
+
+    #[test]
+    fn liquid_residual_keeps_lines_but_shrinks_unrelated_samples() {
+        let response = |offset: usize| {
+            let mut dst = vec![[0.5; 3]; 144];
+            let mut raw = dst.clone();
+            raw[40] = [0.6; 3];
+            raw[40 + offset] = [0.6; 3];
+            refine(&mut dst, &raw, &bottle(), 176, 12);
+            assert_eq!(dst[39], [0.5; 3]);
+            dst[40][0] - 0.5
+        };
+        let line = response(1);
+        for offset in [11, 12, 13] {
+            assert!((response(offset) - line).abs() < 1e-6);
+        }
+        let separate = response(15);
+        assert!(separate > 0.89 * line && separate < 0.90 * line);
     }
 
     #[test]
