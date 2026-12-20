@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 from project import REV, ROOT, OUT, sha, WORK
 
 
@@ -50,8 +51,32 @@ def export(target,port,folder):
             if ref(REV+":crates")==ref(target+":crates"):
                 assert tree==ref(port+":crates")
     assert len(set(result["trees"].values()))==1
+    if port==volume:
+        # Check the exact order printed in REPORT.md, including the three
+        # separate node commits. No user's index or branch is checked out.
+        picks=["c865bcca","9256147e","bbd24847","0e9fd7de","6fbbc60a"]
+        result["picks"]=[ref(v) for v in picks]
+        with tempfile.TemporaryDirectory(dir=WORK) as d:
+            env=dict(os.environ,GIT_INDEX_FILE=str(Path(d)/"index"))
+            git("read-tree","--prefix=crates/",target+":crates",env=env)
+            for rev in result["picks"]:
+                delta=git("diff","--full-index","--no-color","--binary",rev+"^",rev,"--","crates")
+                subprocess.run(["git","apply","--cached","-"],cwd=ROOT,env=env,input=delta,check=True)
+            tree=git("write-tree","--prefix=crates/",env=env).decode().strip()
+            assert tree==next(iter(result["trees"].values()))
+            result["picks_tree"]=tree
     print(target,port,result["trees"])
     (folder/"applicability.json").write_text(json.dumps(result,indent=2)+"\n")
+    names=sorted(result["sha256"])+["applicability.json"]
+    archive=folder/"R10-patches.zip"
+    with ZipFile(archive,"w") as z:
+        for name in names:
+            entry=ZipInfo(name)
+            entry.external_attr=0o100644 << 16
+            z.writestr(entry,(folder/name).read_bytes(),compress_type=ZIP_DEFLATED)
+    with ZipFile(archive) as z:
+        assert z.testzip() is None and z.namelist()==names
+        assert all(z.read(name)==(folder/name).read_bytes() for name in names)
 
 
 if __name__=="__main__":

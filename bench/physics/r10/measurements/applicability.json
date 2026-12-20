@@ -32,5 +32,13 @@
     "nodes+volume+directional": "8c3bae168e26d03c4e93182226979f96911a69d5",
     "volume+directional+nodes": "8c3bae168e26d03c4e93182226979f96911a69d5",
     "volume+nodes+directional": "8c3bae168e26d03c4e93182226979f96911a69d5"
-  }
+  },
+  "picks": [
+    "c865bccadd46fb34dcd4595cec03fd5fd69ec7aa",
+    "9256147e26e8bb8ac96339cf61a170d17d83a148",
+    "bbd24847fee92b85d0791dd879c03eaf05bc5686",
+    "0e9fd7de046059d261a8b64ce99747d75ebed8ff",
+    "6fbbc60a07989bf4ce6658c2dd137667c425dd07"
+  ],
+  "picks_tree": "8c3bae168e26d03c4e93182226979f96911a69d5"
 }
