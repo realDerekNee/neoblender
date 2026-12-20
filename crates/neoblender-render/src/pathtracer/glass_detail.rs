@@ -62,15 +62,21 @@ impl Detail<'_> {
     fn reflection(&self, i: usize, x: usize) -> Option<Pixel> {
         const R: usize = 15;
         let w = self.w;
-        if x < R || x + R >= w || !self.valid(i) {
-            return None;
-        }
         let y = i / w;
         let h = self.raw.len() / w;
+        if w <= 2 * R || h <= 2 * R || !self.valid(i) {
+            return None;
+        }
+        // Shrinking the orientation window at a frame boundary changes the
+        // ratio of its eigenvalues, rejecting a line on the final scanline.
+        // Shift the estimation window inwards, without copying or reflecting
+        // samples. Radiance integration below remains centred on this pixel.
+        let ox = x.clamp(R, w - R - 1);
+        let oy = y.clamp(R, h - R - 1);
         let (mut m, mut sx, mut sy, mut xx, mut xy, mut yy) = (0_f32, 0., 0., 0., 0., 0.);
-        for r in y.saturating_sub(R)..(y + R + 1).min(h) {
+        for r in oy - R..=oy + R {
             let dy = r as f32 - y as f32;
-            for u in x - R..=x + R {
+            for u in ox - R..=ox + R {
                 let j = r * w + u;
                 if !self.valid(j) {
                     continue;
@@ -79,7 +85,7 @@ impl Detail<'_> {
                 if !(0.0..1.0e10).contains(&e) {
                     return None;
                 }
-                let v = (e.sqrt()*e).sqrt();
+                let v = (e.sqrt() * e).sqrt();
                 let dx = u as f32 - x as f32;
                 m += v;
                 sx += v * dx;
@@ -242,6 +248,25 @@ mod tests {
             assert!(p[0] > 0.25 && p[0] <= 1.);
             assert!((p[0] - 4. * p[2]).abs() < 1e-6);
             assert_eq!(out[index(33, 31)], [30.; 3]);
+        }
+    }
+
+    #[test]
+    fn reflected_line_keeps_its_orientation_at_all_four_boundaries() {
+        for transpose in [true, false] {
+            let mut c = vec![[0.; 3]; 64 * 64];
+            let index = |x: usize, y: usize| if transpose { 64 * x + y } else { 64 * y + x };
+            for y in 1..63 {
+                for x in 24..=36 {
+                    c[index(x, y)] = [0.45, 0.21, 0.08];
+                }
+            }
+            let mut out = c.clone();
+            detail(&c, &vec![[0.; 3]; c.len()], &vec![2; c.len()], &mut out, 64);
+            for y in [0, 63] {
+                assert!(out[index(30, y)][0] > 0.3);
+                assert_eq!(out[index(7, y)], [0.; 3]);
+            }
         }
     }
 

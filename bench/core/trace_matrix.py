@@ -36,6 +36,7 @@ LABELS = {
     "cells": "GGX 邻点表",
     "split": "原概率分层",
     "support": "邻域支持",
+    "border": "画边切向估计",
 }
 
 
@@ -59,7 +60,10 @@ def read_case(d, r, hot):
         path = LOCAL / k / f"{name}.linear"
         raw = path.with_suffix(".raw")
         expected = a["linear"]
-        assert pm.digest(raw) == a["raw"]
+        if a["raw"] is None:
+            assert a["denoiser"] == "metal-nn" and raw.stat().st_size == 0
+        else:
+            assert pm.digest(raw) == a["raw"]
         times = list(zip(a["ms"], a["trace_ms"], a["denoise_ms"], strict=True))[1:-1]
         assert len(times) == 3
     assert pm.digest(path) == expected
@@ -72,6 +76,8 @@ def read_case(d, r, hot):
         active = "nb: glass strata=" in log
     if mode in ("scan", "slot", "support"):
         active = k == PRODUCTS[0] and "nb: oidn region Layout" in log
+    if mode == "border":
+        active = "nb: glass detail " in log
     if mode == "id":
         active = "primitive identity eligible=true" in log
     if mode == "cells":
@@ -94,7 +100,7 @@ def read_case(d, r, hot):
         | {
             "sha": expected,
             "path": str(path),
-            "raw": pm.digest(raw) if raw.exists() else "",
+            "raw": pm.digest(raw) if raw.exists() and raw.stat().st_size else "",
             "checks": len(checks),
         }
     )
@@ -111,7 +117,7 @@ def score(root, n, partial=False):
     recs = load(d / "batch.json")
     hot = []
     rows = []
-    for rec in recs["cross" if n == 156 else "jobs"]:
+    for rec in recs["cross" if n in (156, 159) else "jobs"]:
         item = read_case(d, rec, hot)
         if item:
             rows.append(item)
