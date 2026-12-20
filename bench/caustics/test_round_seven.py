@@ -41,13 +41,24 @@ class TestR7(unittest.TestCase):
                 self.assertEqual(rows[:len(plan(stem))],plan(stem))
                 self.assertEqual(len(set(r[2] for r in rows)),len(rows))
                 continue
-            total = 4608 if k in ("fixed","ring") else 3072 if k=="band" else 8192
+            total = 4608 if k in ("paired","ring") else 3072 if k=="band" else 8192
             self.assertEqual(sum(r[1] for r in rows),total)
             for _, n, seed, denoise in rows:
                 self.assertLessEqual(n,2048)
                 self.assertNotIn(seed,seen)
-                self.assertEqual(denoise,k in ("ring","band"))
+                self.assertEqual(denoise,k in ("ring","band","paired"))
                 seen.add(seed)
+
+    def test_partial_and_paired_are_disjoint(self):
+        from glass import cy
+        from glass_seven import split
+        self.assertEqual([p[1] for p in plan("paired")], [1536,1536,768,768])
+        self.assertEqual(plan("ring")[-1][0],"filmringcpu")
+        with TemporaryDirectory() as tmp, patch("glass.base",Path(tmp)), patch("run.guarded") as render:
+            for stage in ["filmring03","filmringr03","filmringlo1","filmringquarter0","filmringquarter3","filmringcpu"]:
+                self.assertRaises(ValueError,cy,"ring",1920,stage)
+            self.assertRaisesRegex(RuntimeError,"Disabled",split,"ring",None)
+            render.assert_not_called()
 
     def test_first_qualified_mean(self):
         d = {"small":{"passed":True},"whisky":{"passed":False}}

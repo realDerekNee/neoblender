@@ -124,3 +124,7 @@
 ## 05:19:21 进入测量 · R7 钻戒 576
 
 2026-12-20 PST，队列 PID 23463。Blender 5.3.0 Metal，1920 × 1080，种子 2400011，自适应上限 576，tile 512，0.010、OIDN。第一组报状态 5、`kIOGPUCommandBufferCallbackErrorInnocentVictim`，退出 1。该路径停用，第二组不再运行。日志在 `glass/r7/product6/1920/ring/cycles/filmringlo0.tile512.log`。未复现，未归因。
+
+## 06:01:38 进入测量 · R7 钻戒 288
+
+2026-12-20 PST，队列 PID 47908。Blender 5.3.0 Metal，1920 × 1080，种子 3400073，自适应上限 288，tile 768，0.010、OIDN。命令缓冲状态 5、`kIOGPUCommandBufferCallbackErrorInnocentVictim`，退出 1。整档停用，余下三组不再运行。日志在 `glass/r7/product6/1920/ring/cycles/filmringquarter0.tiles.log`。未复现，未归因。缺的第四组用本机 CPU 计算，CPU 仅供画质核验。

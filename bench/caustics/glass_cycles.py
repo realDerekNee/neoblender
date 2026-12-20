@@ -96,7 +96,8 @@ elif stage.startswith("join"):
     for j, m in enumerate(sources):
         assert all(m[k] == meta[k] for k in meta if k != "stage")
         assert all(m[k] == sources[0][k] for k in ("threshold", "denoise"))
-        assert m["count"] == m["spp"] and m["device"] == "metal" and not m["offset"]
+        cpu_fill = stage=="joinring" and m["stage"]=="filmringcpu"
+        assert m["count"] == m["spp"] and m["device"] == ("cpu" if cpu_fill else "metal") and not m["offset"]
         img = bpy.data.images.load(str(dest / (m["stage"] + ".exr")), check_existing=False)
         assert tuple(img.size) == (w, h)
         img.pixels.foreach_get(values)
@@ -146,16 +147,26 @@ elif stage == "combine":
             np.save(dest / (key + ".npy"), raw.reshape(h, w, 4)[::-1, :, :3].astype(np.float32))
     meta.update(means=means, sources=list(map(str, paths)), spp=16384 if w == 640 else 8192)
 else:
-    pref = bpy.context.preferences.addons["cycles"].preferences
-    pref.compute_device_type = "METAL"
-    pref.get_devices()
-    for d in pref.devices:
-        d.use = d.type == "METAL"
-    gpus = [d.name for d in pref.devices if d.use]
-    assert gpus
-    if hasattr(pref, "metalrt"):
-        pref.metalrt = "ON"
-    c.device = "GPU"
+    cpu_fill = stage == "filmringcpu"
+    if cpu_fill:
+        assert name=="ring" and w==1920 and arg=="1152_4400021_1x768" and bpy.app.background
+        c.device = "CPU"
+        r.threads_mode = "FIXED"
+        r.threads = 6
+        if hasattr(r, "compositor_device"):
+            r.compositor_device = "CPU"
+        gpus = []
+    else:
+        pref = bpy.context.preferences.addons["cycles"].preferences
+        pref.compute_device_type = "METAL"
+        pref.get_devices()
+        for d in pref.devices:
+            d.use = d.type == "METAL"
+        gpus = [d.name for d in pref.devices if d.use]
+        assert gpus
+        if hasattr(pref, "metalrt"):
+            pref.metalrt = "ON"
+        c.device = "GPU"
     tiers = {f"tier{k}": k for k in (512, 768, 1536, 2304, 3072, 4608, 6144)}
     strip = stage.startswith("strip")
     c.seed = (
@@ -187,7 +198,10 @@ else:
             c.use_denoising = True
             c.denoiser = "OPENIMAGEDENOISE"
             if hasattr(c, "denoising_use_gpu"):
-                c.denoising_use_gpu = True
+                c.denoising_use_gpu = not cpu_fill
+            if cpu_fill:
+                assert c.device == "CPU" and not getattr(c, "denoising_use_gpu", False)
+                meta.update(cpu_only=True, timing_eligible=False, threads=r.threads)
     elif stage.startswith(("edge", "prob")):
         assert w == 1920 and name == "water"
         c.seed = int(stage[4:])
@@ -249,7 +263,7 @@ else:
     if not stage.startswith(("part", "film")):
         img.save_render(png(dest / (stage + ".png")), scene=scene)
     meta.update(
-        device="metal",
+        device="cpu" if cpu_fill else "metal",
         gpus=gpus,
         spp=c.samples,
         offset=int(arg) if stage.startswith("part") else 0,

@@ -18,7 +18,9 @@ plans = {
     "band": ("ring", 640, 768, 4, True, 800017),
     "whisky": ("whisky", 1920, 256, 32, False, 300007),
     "ring": ("ring", 1920, 1152, 4, True, 400009),
-    "fixed": ("ring", 1920, 1152, 4, False, 500009),
+    # Two fresh GPU-only sides. Each gets 1536+768, disjoint
+    # from the quality-only ring control and all retired jobs.
+    "paired": ("ring", 1920, 1152, 4, True, 5100017),
 }
 # If the first disjoint halves are too noisy, extend the very same
 # sequence by full groups. No adaptive choice of which draws to drop.
@@ -32,7 +34,7 @@ seeds = (101, 211, 353, 467, 587, 709, 827, 953, 1061, 1181, 1297, 1423)
 # Each entry replaces a retired draw with one or more independent
 # smaller draws. Keep exactly the same budget on that side of the split.
 replacements = {
-    "filmring03": [(f"filmringquarter{i}", 3400073 + 1009*i, 768) for i in range(4)],
+    "filmring03": [("filmringcpu", 4400021, 768)],
 }
 
 
@@ -46,7 +48,9 @@ def plan(key):
     draws = []
     for j in range(count):
         stage, seed = f"film{stem}{j:02}", first+1009*j
-        if stage in replacements:
+        if key == "paired":
+            draws.append((stage,1536 if j < 2 else 768,seed,adaptive))
+        elif stage in replacements:
             group = replacements[stage]
             assert n % len(group) == 0
             draws.extend((name,n//len(group),s,adaptive) for name,s,_ in group)
@@ -72,16 +76,26 @@ def check_split(folder, key):
     assert sides[0] == sides[1] == n*count//2
     assert meta.get("side_caps",sides)==sides
     assert meta["sources"] == [p[0] for p in plan(key)]
-    total = 0
+    total, cpu_ms, cpu_groups = 0, 0, 0
     for j, (stage, spp, seed, denoise) in enumerate(plan(key)):
         m = json.loads((folder / (stage + ".json")).read_text())
-        check_settings(m, name, width)
+        if stage == "filmringcpu":
+            assert key == "ring" and m["device"] == "cpu" and not m["gpus"]
+            assert m["cpu_only"] and m["threads"] == 6 and not m["timing_eligible"]
+            assert (m["scene"], m["w"], m["h"]) == ("ring", 1920, 1080)
+            assert all(m[k] == meta[k] for k in ("clamp", "glossy", "glossy_bounces",
+                       "max_bounces", "diffuse_bounces", "transmission_bounces"))
+            cpu_ms += m["ms"]
+            cpu_groups += 1
+        else:
+            check_settings(m, name, width)
         assert all(m[k] == meta[k] for k in ("version","scene","w","h","look","exposure","threshold","denoise"))
         assert (m["stage"], m["auto_tile"], m["seed"]) == (stage, tile_for(stage), seed)
         assert (m["offset"], m["spp"], m["count"], m["denoise"]) == (0, spp, spp, denoise)
         assert m["ms"] > 0 and not m["persistent_warmup"] and meta["seeds"][j] == seed
         assert abs(m["threshold"] - .010 * adaptive) < 1.e-6
         total += m["ms"]
+    assert cpu_groups == int(key == "ring")
     assert abs(meta["sum_render_ms"] - total) < .001
     paths = [folder / (join + suffix + ".png") for suffix in ("A", "B", "")]
     a,b,full = map(load, paths)
@@ -90,6 +104,7 @@ def check_split(folder, key):
     psnr = db((a-b)**2)
     return dict(scene=name,w=width,key=key,parts=len(draws),cap_each=" ".join(str(r[1]) for r in draws),adaptive=int(adaptive),
                 samples_or_cap=n*count,ab_db=psnr,passed=int(psnr > 40),sum_render_ms=round(total,3),
+                gpu_ms=round(total-cpu_ms,3), cpu_ms=round(cpu_ms,3), cpu_groups=cpu_groups,
                 seeds=" ".join(map(str,meta["seeds"])),sha_a=sha(paths[0]),sha_b=sha(paths[1]),sha_out=sha(paths[2]))
 
 
@@ -113,6 +128,10 @@ def checked_reference(splits, base):
 def split(key, measured, initial=None):
     name, w, _, _, adaptive, _ = plans[key]
     folder = glass.base / str(w) / name / "cycles"
+    if key == "ring":
+        if not (folder / "joinring.json").exists():
+            raise RuntimeError("Disabled after device errors. Use ring_cpu.py for quality only")
+        return check_split(folder, key)
     films = plan(key)
     run.guarded = measured if adaptive else guarded_entry(untimed)
     for stage, n, seed, denoise in films[:initial]:

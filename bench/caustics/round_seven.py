@@ -117,10 +117,12 @@ def inspect():
             return q
         controls = [score(base)]
         if scene=="ring":
-            tier,ceil = ("ring",4608) if w==1920 else ("band",3072)
-            if splits.get(tier,{}).get("passed"):
-                controls.append(score(("split",cy/("join"+tier+".png"),"mixed",ceil,
-                                       splits[tier]["sum_render_ms"],"split"+str(ceil))))
+            for tier in (("ring","paired") if w==1920 else ("band",)):
+                if splits.get(tier,{}).get("passed"):
+                    role = "partial" if splits[tier]["cpu_groups"] else "split"
+                    ceil = splits[tier]["samples_or_cap"]
+                    controls.append(score((role,cy/("join"+tier+".png"),"mixed",ceil,
+                                           splits[tier]["gpu_ms"],role+str(ceil))))
         for path in (prior,new):
             for entry,meta in trials(path):
                 q = score(entry)
@@ -129,10 +131,13 @@ def inspect():
                     diff = {k: q[k]-c[k] for k in criteria}
                     misses = " ".join(k for k in criteria if diff[k]<0)
                     ok = not misses and q["seed"]==42 and not meta["cpu_overlap"]
+                    partial = c["role"] == "partial"
                     comparisons.append(dict(scene=scene,w=w,tag=q["tag"],seed=q["seed"],spp=q["cap"],
                                             first_ms=q["first_ms"],mean_spp=meta["mean_spp"],
-                                            cy_cap=c["cap"],cy_ms=c["first_ms"],control=c["tag"],
-                                            **diff,misses=misses,matched_x=c["first_ms"]/q["first_ms"] if ok else "",
+                                            cy_cap=c["cap"],cy_ms="" if partial else c["first_ms"],control=c["tag"],
+                                            **diff,misses=misses,matched_x=c["first_ms"]/q["first_ms"] if ok and not partial else "",
+                                            gpu_subtotal_ms=c["first_ms"] if partial else "",
+                                            subtotal_x=c["first_ms"]/q["first_ms"] if ok and partial else "",
                                             cpu_overlap=meta["cpu_overlap"],png=q["png"],png_sha=q["png_sha"],
                                             binary_sha=meta["binary_sha"]))
         for c in controls:

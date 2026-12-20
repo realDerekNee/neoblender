@@ -4204,8 +4204,8 @@ pub fn render_pathtrace_gpu_only(
     {
         if let Ok(raw) = neoblender_ir::envvar::var("CAUSTICS_PARTS") {
             let parts = raw.parse::<u32>().map_err(|_| "bad CAUSTICS_PARTS")?;
-            if !(2..=4).contains(&parts) || !(128..=3072 / parts).contains(&opts.samples) {
-                return Err("independent studio films require 2-4 parts and a combined budget <=3072".into());
+            if !(2..=4).contains(&parts) || !(128..=1536).contains(&opts.samples) {
+                return Err("independent studio films require 2-4 parts with 128-1536 samples per part".into());
             }
             let mut pass = opts.clone();
             let mut accumulator = FilmMean::default();

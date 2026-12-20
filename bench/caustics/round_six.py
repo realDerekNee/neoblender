@@ -26,7 +26,14 @@ def trials(path):
         (r,) = json.loads(j.read_text())
         p = Path(r["png"])
         assert r["device"] == "metal" and r["tag"] == tag and p.parent == j.parent
-        assert r["runs"] == 1 and r["spp"] <= 3072 and r["first_ms"] > 0
+        assert r["runs"] == 1 and r["first_ms"] > 0
+        if r.get("part_seeds"):
+            n = r["flags"]["NB_CAUSTICS_PARTS"]
+            assert 2 <= n <= 4 and 128 <= r["samples_per_part"] <= 1536
+            assert r["part_seeds"] == [r["seed"]+1009*i for i in range(n)]
+            assert r["spp"] == r["samples_per_part"]*n
+        else:
+            assert 0 < r["spp"] <= 3072 and "NB_CAUSTICS_PARTS" not in r["flags"]
         assert r["denoise"] and r["denoiser"] == "oidn-quality-metal"
         assert "NB_DUMP_AOV" not in r["flags"]
         diagnostics = trial_diagnostics(j.parent / "render.log")

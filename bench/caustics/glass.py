@@ -57,7 +57,7 @@ def cy(name, w, stage, arg="0"):
         ("water", 1920, "part0", 0),
         ("perfume_glass", 1280, "tier6144", 0),
     }
-    if stage in ("filmring03", "filmringr03", "filmringlo0"):
+    if stage in ("filmring03", "filmringr03", "filmringcpu") or stage.startswith(("filmringlo", "filmringquarter")):
         raise ValueError("Retired ring draw, use the R7 draw manifest")
     if (name, w, stage, tile) in stop:
         raise ValueError(f"Retired Metal setting {name} {w} {stage} {tile}")
@@ -259,7 +259,7 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
             elif f in ("avg2", "avg3", "avg4"):
                 parts = int(f[-1])
                 assert mode == "studio" and den and runs == "1" and "_" not in grid
-                assert 128 <= int(grid) <= 3072 // parts
+                assert 128 <= int(grid) <= 1536
                 opts["NB_CAUSTICS_PARTS"] = parts
             elif f == "thin":
                 assert mode == "studio" and "c" in flags

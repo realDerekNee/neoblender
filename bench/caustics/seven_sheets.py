@@ -110,7 +110,8 @@ def summary():
 
 def montage(r):
     n, w = r["scene"],int(r["w"])
-    split = r["control"].startswith("split")
+    partial = r["control"].startswith("partial")
+    split = r["control"].startswith("split") or partial
     rows={q["tag"]:q for q in read(root/"quality.csv") if q["scene"]==n and int(q["w"])==w}
     trial = rows[r["tag"]]
     ref = out/trial["ref"]
@@ -119,17 +120,24 @@ def montage(r):
     labels=[(None,f"Cycles 固定 {fixed}",ink),(r["control"],cy,gold)]
     if w==1920 and baseline[n]!=r["tag"]:
         labels.append((baseline[n],"Neo 上轮",blue))
-    labels.append((r["tag"],"Neo 入选帧",teal))
+    labels.append((r["tag"],"Neo 候选帧" if r["test"]=="miss" else "Neo 入选帧",teal))
     span = 480 if w==1920 else 640
     dx=span+22
     height=1128 if w==1920 else 642
     im,d=sheet(dx*len(labels)+54,height)
     text(d,(38,24),f"{label[n]}     /     {w} × {w*9//16}",33,ink,True)
     caution = "独立分组，计各组实测耗时之和" if split else "单次自适应对照"
+    if partial:
+        caution = "画质核对   ·   Cycles 使用三个 Metal 组和一个 CPU 组，未计总倍数"
+    elif r["test"]=="miss":
+        caution = "未达全部五项，不计倍数"
     if r["test"]=="water-12":
         caution += "   ·   杯壁按 12 个独立种子复验"
     text(d,(40,85),caution+("   ·   下两行按原尺寸查看" if w==1920 else "   ·   原尺寸全图"),22,muted)
-    text(d,(im.width-256,36),f'{r["x"]:.2f}×',33,teal,True)
+    if not partial and r["test"]!="miss":
+        text(d,(im.width-256,36),f'{r["x"]:.2f}×',33,teal,True)
+    elif r["test"]=="miss":
+        text(d,(im.width-280,36),"五项未齐",30,red,True)
     for j,(key,title,color) in enumerate(labels):
         x=38+dx*j
         q=rows[key] if key else None
@@ -137,6 +145,8 @@ def montage(r):
         assert src.size==(w,w*9//16)
         text(d,(x,154),title,24,color,True)
         desc=f'{float(q["first_ms"])/1e3:.3f} 秒     {float(q["psnr"]):.3f} dB' if q else '无自适应   ·   无降噪'
+        if key==r["control"] and partial:
+            desc=f'仅核画质     {float(q["psnr"]):.3f} dB'
         text(d,(x,197),desc,20,muted)
         im.paste(src.resize((span,span*9//16),Image.Resampling.LANCZOS) if w==1920 else src,(x,240))
         if w!=1920:
@@ -150,7 +160,30 @@ def montage(r):
             detail="" if not q else f'    {float(q[("subject","receiver")[i]]):.3f} dB'
             text(d,(x,top),area[n][i]+detail,20,color)
             im.paste(src.crop((l,a,l+span,a+226)),(x,top+37))
-    im.save(root/(n+"-"+str(w)+("-split" if split else "")+".png"))
+    suffix = "-mixed" if partial else "-split" if split else ""
+    im.save(root/(n+"-"+str(w)+suffix+".png"))
+
+
+def old_ring():
+    # Keep every mixed control out of summary.csv and out of the speed chart.
+    records = [r for r in read(root/"comparisons.csv") if r["w"]=="1920" and
+               r["scene"]=="ring" and r["cy_cap"]=="4608" and
+               r["seed"]=="42" and r["cpu_overlap"]=="0"]
+    if not records:
+        return
+    csvfile(root/"ring-4608.csv",records)
+    for ctrl in sorted(set(r["control"] for r in records)):
+        group = [r for r in records if r["control"]==ctrl]
+        if ctrl.startswith("partial"):
+            assert all(not r["cy_ms"] and not r["matched_x"] for r in group)
+        elif any(r["matched_x"] for r in group):
+            continue  # Already published by summary().
+        passed = [r for r in group if not r["misses"]]
+        if passed:
+            r = min(passed,key=lambda r:float(r["first_ms"]))
+        else:
+            r = max(group,key=lambda r:float(r["psnr"]))
+        montage(dict(r,test="quality" if passed else "miss"))
 
 
 def speeds(selected):
@@ -192,4 +225,5 @@ if __name__=="__main__":
     picks=summary()
     for row in picks:
         montage(row)
+    old_ring()
     speeds(picks)
