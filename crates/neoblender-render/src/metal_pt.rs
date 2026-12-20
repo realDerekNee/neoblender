@@ -997,6 +997,19 @@ fn geometry_key(tris: &[crate::bvh::PackedTri], classes: &[u8], core: bool) -> u
     fnv1a_128(&[b"geometry-blocks-v1", slice_bytes(&chunks), classes])
 }
 
+// Specialize the short selection loop only for small animation light sets.
+// Slot zero retains the run-time count and the complete large-panel MIS path.
+const FIXED_LIGHTS: usize = 4;
+const WF_VARIANTS: usize = 64 * (FIXED_LIGHTS + 1);
+
+fn fixed_light_count(n: u32) -> u32 {
+    if n as usize <= FIXED_LIGHTS {
+        n
+    } else {
+        0
+    }
+}
+
 struct Gpu {
     dev: Device,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
@@ -1017,7 +1030,7 @@ struct Gpu {
     render_refine_psos: [OnceLock<Result<Pso, String>>; 16],
     guide_random: Buffer,
     /// Wavefront specialized `(intersect, shade, shadow)` pipelines.
-    wf_spec: [OnceLock<Result<WfSpecPsos, String>>; 64],
+    wf_spec: [OnceLock<Result<WfSpecPsos, String>>; WF_VARIANTS],
     /// Static lookup tables (identical for every render).
     tab: Buffer,
     sobol: Buffer,
@@ -1054,6 +1067,7 @@ impl Gpu {
             false,
             false,
             true,
+            0,
         )
     }
     fn make_spec_pso_features(
@@ -1068,6 +1082,7 @@ impl Gpu {
         lightmix: bool,
         grid: bool,
         source_query: bool,
+        fixed_lights: u32,
     ) -> Result<Pso, String> {
         let fc = MTLFunctionConstantValues::new();
         let ht = has_transparent;
@@ -1118,6 +1133,11 @@ impl Gpu {
                 NonNull::new(&source_query as *const bool as *mut c_void).unwrap(),
                 MTLDataType::Bool,
                 8,
+            );
+            fc.setConstantValue_type_atIndex(
+                NonNull::new(&fixed_lights as *const u32 as *mut c_void).unwrap(),
+                MTLDataType::UInt,
+                9,
             );
         }
         let func = self
@@ -1173,6 +1193,7 @@ impl Gpu {
                     lightmix,
                     grid,
                     source_query,
+                    0,
                 )
             })
             .as_deref()
@@ -1203,6 +1224,7 @@ impl Gpu {
                     false,
                     false,
                     true,
+                    0,
                 )
             })
             .as_deref()
@@ -1233,13 +1255,16 @@ impl Gpu {
         raster: bool,
         grid: bool,
         source_query: bool,
+        animation_lights: u32,
     ) -> Result<&WfSpecPsos, String> {
+        let fixed_lights = fixed_light_count(animation_lights);
         let idx = (has_transparent as usize)
             | ((has_volume as usize) << 1)
             | ((has_transmission as usize) << 2)
             | ((raster as usize) << 3)
             | ((grid as usize) << 4)
-            | ((source_query as usize) << 5);
+            | ((source_query as usize) << 5)
+            | ((fixed_lights as usize) << 6);
         self.wf_spec[idx]
             .get_or_init(|| {
                 let specialize = |name| {
@@ -1254,6 +1279,7 @@ impl Gpu {
                         false,
                         false,
                         source_query,
+                        0,
                     )
                 };
                 Ok(WfSpecPsos {
@@ -1270,6 +1296,7 @@ impl Gpu {
                         false,
                         grid,
                         source_query,
+                        fixed_lights,
                     )?,
                     shadow: specialize("wf_shadow")?,
                 })
@@ -2629,6 +2656,7 @@ fn render_attempt(
             raster,
             di != 0,
             source_query,
+            0,
         )?;
         let wf_cap = attempt.wavefront_capacity(dev.recommendedMaxWorkingSetSize() as usize);
         // A window fits several of the full frame's passes into one; wf_resolve still adds them pass by pass.
@@ -4586,6 +4614,7 @@ impl GpuAnimSession {
                 raster,
                 false,
                 params.precise_hit != 0,
+                if repair.is_some() { params.n_sel } else { 0 },
             )?;
             let full_batch = anim_wf_batch(npx, prefix, 0, 0.);
             let need_paths = (lanes * batch as usize).max(if prefix > 0 { npx * full_batch as usize } else { 0 });
@@ -4620,7 +4649,10 @@ impl GpuAnimSession {
             };
             let indices = repair.as_ref().map_or(&acc_a, |r| r.indices);
             let plan = repair.as_ref().map(|r| &r.plan);
-            for step in temporal::batches(plan, npx, pass1_spp, batch, full_batch, need_paths) {
+            // A sparse repair may reuse the pool allocated for a full observation.
+            // Never allocate extra space or expose stale lanes from a different image.
+            let available = need_paths.max(wf.cap_paths.min(npx));
+            for step in temporal::batches(plan, npx, pass1_spp, batch, full_batch, available) {
                 params.sample_start = sample_start + step.start;
                 params.sample_count = step.samples;
                 let rows = if step.live == 0 {
@@ -5211,6 +5243,7 @@ impl GpuAnimSession {
                     raster,
                     false,
                     params.precise_hit != 0,
+                    0,
                 )?;
                 let wf = _wf_guard_hold.as_ref().unwrap().as_ref().unwrap();
                 let max_steps = if self.has_transparent {

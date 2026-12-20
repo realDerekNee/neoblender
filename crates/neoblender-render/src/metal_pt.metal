@@ -41,6 +41,8 @@ constant bool FC_LIGHTMIX [[function_constant(6)]];
 constant bool FC_GRID [[function_constant(7)]];
 // Keep intersection_query out of ordinary small-scene specializations.
 constant bool FC_SOURCE_QUERY [[function_constant(8)]];
+// The selection PDF and the reverse MIS query must use the same light count.
+constant uint FC_ANIM_LIGHTS [[function_constant(9)]];
 
 struct Params {
     uint width, height, sample_start, sample_count;
@@ -1458,7 +1460,7 @@ __attribute__((noinline)) float panel_distribution(thread const Ctx &c, float3 p
 }
 
 inline float light_sel_pdf(thread const Ctx &c, float3 p, uint target) {
-    uint n = c.P->n_sel;
+    uint n = FC_ANIM_LIGHTS == 0u ? c.P->n_sel : FC_ANIM_LIGHTS;
     if (n == 0u) return 0.0f;
     if (n > MAX_LOCAL_LIGHTS) {
         if (FC_GRID && c.P->light_irrad.w != 0.f) return c.sel_pdf[target];
@@ -1480,7 +1482,7 @@ inline float light_sel_pdf(thread const Ctx &c, float3 p, uint target) {
 }
 
 inline bool select_light(thread const Ctx &c, float3 p, float u, thread uint &out_idx, thread float &out_psel) {
-    uint n = c.P->n_sel;
+    uint n = FC_ANIM_LIGHTS == 0u ? c.P->n_sel : FC_ANIM_LIGHTS;
     if (n == 0u) return false;
     if (n > MAX_LOCAL_LIGHTS) {
         uint idx = find_cdf(c.sel_cdf, n, u);

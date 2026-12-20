@@ -299,7 +299,7 @@ fn budgets(samples: u32, stratum: Stratum, pixels: u64) -> (Budget, u32) {
         Stratum::Fine => (10, 116, 0, 1, 192),
         Stratum::Moving | Stratum::MovingAndEdges if density >= 16 => (density, 256, 30, 2, 0),
         Stratum::MovingAndEdges => (density, 64, 22, 6, 0),
-        Stratum::Moving => (density, 64, 20, 6, 0),
+        Stratum::Moving => (density, 64, 19, 6, 0),
     };
     let scale = |n: u32| samples.saturating_mul(n).div_ceil(64).min(2048);
     (

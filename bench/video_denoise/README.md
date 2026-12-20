@@ -81,12 +81,14 @@ colour never enters the raw path sums.
   on changing receivers. Clear this state on any skipped accumulation pass.
   Filter along the local tangent of curved surfaces using only neighbours
   on the same object with compatible normal, radiance and depth.
-  At a 64 spp request and 1080p the stationary camera guide gets 20 spp
+  At a 64 spp request and 1080p the stationary camera guide gets 19 spp
   at 1/6 resolution. Start the first frame at 12 spp and later observations
   at 1 spp. Trace moving silhouettes, revealed contours and detected
-  planar shadow edges to 64 spp, moving interiors to 40, static curved
-  detail to 16 and changing reflections to at least 6.
-  Newly exposed flat receivers get at least 16 paths after a history reset.
+  planar shadow edges to 64 spp, moving interiors to 44, static curved
+  detail and rapidly changing grazing reflections to 17, and other changing
+  reflections to at least 6. For grazing reflections, combine neighbouring
+  guide changes at similar radiance and shorten history as lighting changes.
+  Newly exposed flat receivers get at least 17 paths after a history reset.
   A moving camera disables same-pixel accumulation.
   At or below 1/16 of 1080p, keep the half-resolution guide and tight history
   rejection. P8 uses 48/256 spp and a 30 spp guide.
@@ -109,13 +111,21 @@ colour never enters the raw path sums.
   common noise in linear light before fitting a local illumination plane.
   Resident filters have no raw sample rows and skip this subtraction.
   Intermediate repairs use 168 paths at occlusions and glints, 128 for
-  lighting probes and 80 on selected curved edges. Reconstruct missing
-  edge positions along the local tangent. Untraced positions contribute
-  no measurements. For this sparse-observation
-  route, at 64 spp or more and with transmission, renderer-core uses the
+  lighting probes and 96 at every selected bevel pixel. On curved bright
+  receivers, estimate the tangent from normal differences. Combine fresh
+  measurements along that direction only where the object, predicted
+  radiance and surface orientation agree. Bright probe fits exclude
+  neighbours with a different sampling pattern.
+  At 64 spp or more and with transmission, renderer-core uses the
   balanced albedo and normal prefilter ahead of the quality OIDN colour
   network. Explicit filter, device and guide options retain priority.
   Timing includes all extra paths and guide denoising.
+* Compact Metal batches can reuse an observation pool up to 2,097,152 paths
+  or one sample over all live pixels, whichever is larger. Counts and sample
+  ranges are unchanged. For one to four selectable lights the temporal
+  wavefront shader specializes the loop count for both sampling and the
+  reverse MIS PDF. Other counts retain dynamic selection, including the
+  many-panel distribution above 16 lights.
 
 Depth of field, skeletal deformation, unsupported materials, textures and
 volumes still use the independent path. The CLI exposes `temporal_keys`
