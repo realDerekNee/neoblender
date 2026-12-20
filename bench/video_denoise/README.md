@@ -493,9 +493,13 @@ python3 bench/video_denoise/movie_times.py "$OUT" "$DATA" "$FILM" \
 The single-trial mode rejects missing logs, overlap, abnormal termination,
 and implausible durations. It also validates all Cycles segment timings,
 decoded frame counts, midpoints and renderer metadata. It does not relax
-the quality gates. Ratios describe elapsed times at the designated Cycles
-calibration levels. The fixed midpoint is a check on calibration, not a
-test of physical equivalence between renderers.
+the quality gates. Use `--samples detail 29` to check a measured alternative
+level against every checkpoint. The two midpoint PSNRs must round to
+the same hundredth of a dB and differ by less than 0.005 dB before the
+report can print a ratio. The phone also requires `--baseline timing.csv`
+and must pass the original speed limit. No interpolation between levels.
+These checks only establish midpoint agreement against each renderer's
+own high-sample reference.
 
 ### Higher-fidelity temporal experiment
 
@@ -506,16 +510,24 @@ substantial number of camera paths for accuracy and is not a speed preset.
 
 * Slow camera moves with static geometry keep the existing classification.
   The observation spacing is then capped at six frames. At a request of
-  64 spp, observation queues target 222/215/117/67 paths. Rejected
-  samples and glints, sparse probes, bevels and changing flat receivers
-  get 454/160/155/388 fresh paths respectively. A local fit uses only
-  traced, matching surfaces and downweights normal and radiance changes.
-* For fixed cameras with motion at 1080p, independent sample counts are
-  153/153/101/89 for moving edges, moving interiors, static curves and
-  changing or grazing receivers. The common 24-path prefix is included
-  in each of these counts. A matched sample sequence lowers temporal
-  differences on static pixels. Raw sums are not reused with this
-  sequence. The five-frame filter still validates and reprojects history.
+  64 spp, observation queues target 222/215/117/36 paths. Rejected
+  samples and glints, sparse probes, bevels and high-risk receivers get
+  454/160/155/388 paths respectively. On bright flat receivers the
+  two one-sided illumination slopes and the location in the interval
+  determine whether to trace all pixels or interleave measurements.
+  The fit excludes untraced destinations and follows matching surfaces.
+  Near an endpoint, dilated foreground motion must agree with the
+  visible hit after a round trip. With simple lens settings the display
+  stage also buffers a centered window of three distinct images to
+  suppress changes at sharp edges. Identical holds retain their length.
+* For a stationary camera with object motion at 1080p, use 153/153/101/24
+  paths for moving silhouettes, moving interiors, curves or changing
+  grazing reflections, and other changing receivers. This includes a
+  shared two-path prefix. Each 6 × 6 block has a 25-path lighting guide.
+  Require stable primaries and paired guide agreement with both the
+  previous frame and the last refresh. On a match, reuse the stored sums
+  and replace the correlated prefix. Never add duplicate samples.
+  The five-frame filter still validates and reprojects history.
 * Dense camera moves, moving cameras with object motion and the small
   motion test retain their original path selection. No movie IDs, reference
   data, screen coordinates or frame numbers are supplied to the estimator.
@@ -537,3 +549,26 @@ Each must sum back to the original measured penalty. The display-space
 triplet experiment is diagnostic only. Neither its output nor its metrics
 can enter the official timing, movie or acceptance files. A synthetic
 short flash tests the risk of attenuating real highlights.
+
+### Path costs and edge transitions
+
+Set `NB_VIDEO_SAMPLE_LOG=1` on the render process to record a per-frame
+`NB_VIDEO_PLAN` on stderr, after classification and before dispatch. The
+diagnostic reads back queue indices, so keep it off for normal delivery.
+The tile size is 64 × 64. Counts refer to pixels and `extra0..3` to
+additional paths beyond the common prefix. Guide paths are separate.
+Include nominally empty tiles when averaging a region across frames.
+The spatial map excludes prefix and guide paths. The frame totals
+include both and are checked against the movie counters.
+
+```sh
+python3 bench/video_denoise/path_audit.py phone phone.err "$OUT/phone.json" "$OUT"
+# Repeat for fast, detail and p8 before drawing the four-shot audit.
+python3 bench/video_denoise/path_sheet.py "$OUT"
+python3 bench/video_denoise/path_savings.py "$OLD_AUDIT" "$OUT" "$OUT"
+python3 bench/video_denoise/edge_recheck.py "$OLD_MOVIES" "$OUT" "$DATA"
+```
+
+The edge check decodes the current lossless movie. It scores the union
+of old and new failing transitions and checks the final two exposures
+for exact equality. Run the ordinary parity and sweep gates first.

@@ -66,7 +66,7 @@ kernel void primary_depth(constant Inputs &p [[buffer(0)]],device Surface *depth
             float incidence=abs(dot(float3(v.normal.xyz),ray_for(p,xy)));
             bool grazing=incidence<.48f;
 #if TEMPORAL_QUALITY
-            if(contrast>0.014f && grazing)v.normal.w=5.h;
+            if(contrast>0.043f && grazing)v.normal.w=5.h;
 #else
             if(contrast>0.03f && grazing)v.normal.w=5.h;
 #endif
@@ -96,18 +96,26 @@ inline bool probe_site(uint2 xy, bool bright){
 kernel void find_detail(constant Inputs &p [[buffer(0)]], device const Surface *depth [[buffer(1)]],
     device const uint *moving [[buffer(2)]],device atomic_uint *count [[buffer(3)]],
     device uint *indices [[buffer(4)]],device const Surface *previous [[buffer(5)]],
+    device const packed_float3 *guide [[buffer(6)]],device const packed_float3 *prior [[buffer(7)]],
+    device packed_float3 *lastRefresh [[buffer(8)]],
     uint2 xy [[thread_position_in_grid]]) {
     uint idx=xy.y*p.size.x+xy.x;
     Surface a=depth[idx];
     uint flags = a.obj==0xffffffffu ? 0 : moving[a.obj];
     bool focus=(flags&1u)!=0u;
-    bool complex=false, boundary=false;
+    bool complex=false, boundary=false, stable=p.size.w!=0;
     int radius=p.size.z==3 ? 3 : (p.size.z>0 ? 1 : 2);
     for(int y=-radius;y<=radius;y++) for(int x=-radius;x<=radius;x++){
         Surface b=depth[index_clamped(int2(xy)+int2(x,y),p.size.xy)];
         float3 delta=float3(a.normal.xyz-b.normal.xyz);
         if(p.size.z>0) focus |= a.obj!=b.obj && b.obj!=0xffffffffu && (moving[b.obj]&1u)!=0;
         boundary |= a.obj!=b.obj;
+#if TEMPORAL_QUALITY
+        if(stable && p.weights.z>0.f){
+            Surface old=previous[index_clamped(int2(xy)+int2(x,y),p.size.xy)];
+            stable &= b.obj==old.obj && abs(old.z-b.z)<.0001f*b.z && dot(float3(b.normal.xyz),float3(old.normal.xyz))>.999f;
+        }
+#endif
         complex |= a.obj!=b.obj || dot(delta,delta)>.0005f || abs(a.z-b.z)>.012f*a.z;
     }
     // A newly revealed contour cannot wait for the next high-sample time.
@@ -116,9 +124,32 @@ kernel void find_detail(constant Inputs &p [[buffer(0)]], device const Surface *
     if(p.weights.z>0.f && p.size.z==1u) {
         // Each pixel can enter exactly one queue. A moving silhouette,
         // newly exposed detail and a detected planar shadow edge retain
-        // the full current-time budget. Also resample static curves on
-        // every frame: the highlight may move independently of the rail.
+        // the full current-time budget. A highlight on a static rail
+        // can move independently of its primary.
         uint tier=0;
+#if TEMPORAL_QUALITY
+        // A stable primary can contain a fast secondary. Compare paired
+        // guide cells with the same random dimensions. Dilate the response
+        // before reuse so a moving reflection cannot slip between probes.
+        uint2 dim=uint2(p.weights.xy);
+        int2 uv=int2((float2(xy)+.5f)*float2(dim)/float2(p.size.xy));
+        float3 light=guide[index_clamped(uv,dim)];
+        if(!focus && stable && a.obj!=0xffffffffu) {
+            float error=0.f;
+            for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
+                uint k=index_clamped(uv+int2(x,y),dim);
+                float3 g=guide[k],h=prior[k];
+                float3 delta=(g-h)/(g+h+.04f);
+                error=max(error,dot(delta,delta));
+            }
+            // Pairwise agreement alone lets slow changes accumulate.
+            // Measure displacement from the last traced estimate as well.
+            float3 old=lastRefresh[idx];
+            float3 drift=(light-old)/(light+old+.04f);
+            if(error<6.5e-05f && dot(drift,drift)<0.00032f)return;
+        }
+        lastRefresh[idx]=light;
+#endif
         if(focus) {
             if(!complex)tier=1;
         } else if(complex) {
@@ -128,9 +159,11 @@ kernel void find_detail(constant Inputs &p [[buffer(0)]], device const Surface *
             // with a fresh bundle even when its primary normal is flat.
             tier=2;
 #if TEMPORAL_QUALITY
-        } else if(a.normal.w>=3.h) {
-            // Keep the full rolling reflection footprint on the same
-            // sample sequence as its fast-changing centre.
+        } else if(a.normal.w==5.h) {
+            tier=2;
+        } else if(a.normal.w!=2.h && a.obj!=0xffffffffu) {
+            // The neighborhood changed, but the center is not a
+            // disocclusion or a fast grazing reflection.
             tier=3;
 #else
         } else if(a.normal.w==5.h) {
@@ -250,6 +283,47 @@ inline float3 tangent(float3 change, float3 other) {
     float3 harmonic=sign(change)*2.f*abs(change)*abs(other)/max(abs(change)+abs(other),1.e-6f);
     return select(float3(0.f),harmonic,change*other>0.f);
 }
+inline float2 screen(constant View &v,float3 q,uint2 size){
+    float3 d=q-v.eye.xyz;
+    float z=dot(d,v.fwd.xyz);
+    if(z<=1.e-5f) return float2(-100);
+    return (.5f+.5f*float2(dot(d,v.right.xyz)/v.right.w,-dot(d,v.up.xyz)/v.up.w)/z)*float2(size)-.5f;
+}
+
+#if TEMPORAL_QUALITY
+// The dilated foreground predicts coverage. Validate the visible hit
+// separately with a round trip through the endpoint depth buffer.
+inline float edge_match(constant View &v, constant Inputs &p, uint2 xy,
+                        device const Surface *depth, device const Surface *source,
+                        thread float2 &uv){
+    uint2 size=p.size.xy;
+    Surface home=depth[xy.y*size.x+xy.x];
+    float3 world=p.camera.eye.xyz+home.z*ray_for(p,xy);
+    uv=screen(v,world,size);
+    if(any(uv<0.f) || any(uv>float2(size-1u)))return 0.f;
+    float flow=distance(uv,float2(xy));
+    if(flow>=1.65f)return 0.f;
+    int2 src=int2(round(uv));
+    Surface prev=source[index_clamped(src,size)];
+    float z=dot(world-v.eye.xyz,v.fwd.xyz);
+    float mismatch=abs(prev.z-z)/max(z,1.e-6f);
+    if(home.obj!=prev.obj || mismatch>.004f)return 0.f;
+    if(home.obj!=0xffffffffu && dot(float3(home.normal.xyz),float3(prev.normal.xyz))<.98f)return 0.f;
+    float2 coord=(float2(src)+.5f)*2.f/float2(size)-1.f;
+    float3 ray=v.fwd.xyz+v.right.xyz*(coord.x*v.right.w)-v.up.xyz*(coord.y*v.up.w);
+    float2 back=screen(p.camera,v.eye.xyz+prev.z*ray,size);
+    if(distance(back,float2(xy))>.5f)return 0.f;
+    uint same=0;
+    for(int j=-1;j<=1;j++)for(int i=-1;i<=1;i++){
+        int2 dr=int2(i,j);
+        Surface a=depth[index_clamped(int2(xy)+dr,size)];
+        Surface b=source[index_clamped(src+dr,size)];
+        same+=uint(a.obj==b.obj);
+    }
+    float strength=smoothstep(4.f,9.f,float(same))*(1.f-smoothstep(.001f,.004f,mismatch));
+    return strength*(1.f-smoothstep(0.16f,1.65f,flow));
+}
+#endif
 kernel void resolve_frame(constant Inputs &p [[buffer(0)]], device const Surface *depth [[buffer(1)]],
     device const packed_float3 *left [[buffer(2)]], device const packed_float3 *right [[buffer(3)]],
     device const Surface *ld [[buffer(4)]],device const Surface *rd [[buffer(5)]],
@@ -283,7 +357,7 @@ kernel void resolve_frame(constant Inputs &p [[buffer(0)]], device const Surface
     float3 c=(a.rgb*w.x+b.rgb*w.y)/max(1.e-6f,w.x+w.y);
     // Adjacent observations can straddle the peak of a softbox
     // reflection. Use both neighbouring slopes to trigger probes.
-    float peak=0.f;
+    float peak=0.f, bend=0.f;
     if (!edge && min(a.w,b.w)>.99f) {
         float3 d=b.rgb-a.rgb;
         float3 start=d,end=d;
@@ -297,6 +371,10 @@ kernel void resolve_frame(constant Inputs &p [[buffer(0)]], device const Surface
             if(bright && v.w>.99f) peak=max(peak,length((v.rgb-b.rgb)/(v.rgb+b.rgb+.12f)));
             if (v.w>.99f) end=tangent(d,(v.rgb-b.rgb)*p.weights.z);
         }
+#if TEMPORAL_QUALITY
+        float3 curve=abs(start-d)+abs(end-d);
+        bend=length(curve/(a.rgb+b.rgb+.12f));
+#endif
         c+=t*(1.f-t)*((1.f-t)*(start-d)-t*(end-d));
         // At low radiance contrast both visible samples carry independent
         // information on the same surface. Reduce the variance of the
@@ -318,7 +396,13 @@ kernel void resolve_frame(constant Inputs &p [[buffer(0)]], device const Surface
         float3 vx=t<.5f?p.left.right.xyz:p.right.right.xyz;
         float3 vy=t<.5f?p.left.up.xyz:p.right.up.xyz;
         float2 dx=(.5f+.5f*float2(dot(offset,vx)/p.camera.right.w,-dot(offset,vy)/p.camera.up.w)/max(proj,.00001f))*float2(size)-.5f;
-        if(proj>0.f && distance(dx,float2(xy))<.24f && (t<.5f?a.w:b.w)>.92f) {
+        float visibility=1.f;
+#if TEMPORAL_QUALITY
+        float2 surface;
+        visibility=t<.5f?edge_match(p.left,p,xy,depth,ld,surface):edge_match(p.right,p,xy,depth,rd,surface);
+        if(distance(dx,surface)>.14f)visibility=0.f;
+#endif
+        if(visibility>.95f && proj>0.f && distance(dx,float2(xy))<.24f && (t<.5f?a.w:b.w)>.92f) {
             c=t<.5f?a.rgb:b.rgb;
             out[idx]=c*c;
             forecast[idx]=float4(c,0.f);
@@ -389,6 +473,9 @@ kernel void resolve_frame(constant Inputs &p [[buffer(0)]], device const Surface
             plane &= q.obj==home.obj && dot(dn,dn)<.00003f;
         }
         float amount=smoothstep(.0001f,.045f,min(t,1.f-t));
+        // Estimate the interior interpolation error using the two one-sided
+        // slopes, endpoint contrast and distance from a lighting observation.
+        float risk=4.f*t*(1.f-t)*max(.55f*bend,max(change,.52f*peak));
         if(plane && amount>0.f && max(change,.52f*peak)>0.035f) {
             bool nearX=false,nearY=false;
             for(int k=0;k<4;k++){
@@ -400,11 +487,17 @@ kernel void resolve_frame(constant Inputs &p [[buffer(0)]], device const Surface
                 }
             }
             if(nearX || nearY || (gain>.42f && change>.11f)) {
-                // 4 and 5 indicate dense rows and columns. Each pixel
-                // takes exactly one slot, separate from the sparse probes.
-                forecast[idx]=float4(c,nearX?4.f:5.f);
-                uint n=atomic_fetch_add_explicit(count+3,1u,memory_order_relaxed);
-                indices[n+3u*size.x*size.y]=idx;
+                // Interleave measurements only when the two observations
+                // support a sufficiently bright, low-curvature estimate.
+                // Dark, high-variance penumbrae keep full spatial support.
+                float signal=dot(c,float3(.2126f,.7152f,.0722f));
+                bool dim=signal<.56f;
+                bool skip=!dim && risk<.041f && ((xy.x+xy.y)&1u)!=0u;
+                forecast[idx]=float4(c,(nearX?4.f:5.f)+(skip?2.f:0.f));
+                if(skip)return;
+                uint tier=(dim || risk>.065f)?3u:1u;
+                uint n=atomic_fetch_add_explicit(count+tier,1u,memory_order_relaxed);
+                indices[n+tier*size.x*size.y]=idx;
                 return;
             }
         }
@@ -681,12 +774,6 @@ kernel void motion_filter(constant Inputs &p [[buffer(0)]],
 inline float tone(float3 c) {
     return 28.f*log2(1.f+66.f*dot(c,float3(.25f,.65f,.1f)));
 }
-inline float2 screen(constant View &v,float3 q,uint2 size){
-    float3 d=q-v.eye.xyz;
-    float z=dot(d,v.fwd.xyz);
-    if(z<=1.e-5f) return float2(-100);
-    return (.5f+.5f*float2(dot(d,v.right.xyz)/v.right.w,-dot(d,v.up.xyz)/v.up.w)/z)*float2(size)-.5f;
-}
 inline float4 estimate(device const packed_float3 *source, float2 centre,uint2 size,
                        thread float *patch,int radius,bool spatial) {
     float4 sum=0;
@@ -725,9 +812,11 @@ kernel void light_residual(constant Inputs &p [[buffer(0)]], device const Surfac
 #if TEMPORAL_QUALITY
     if(f.w>=4.f){
         Surface home=depth[idx];
-        bool lateral=f.w==4.f;
+        bool lateral=f.w==4.f || f.w==6.f;
         // Fit a local plane in linear radiance, favouring the tangent
         // to the occluder. The wider support estimates residual curvature.
+        float signal=dot(f.rgb,float3(.2126f,.7152f,.0722f));
+        float smooth=smoothstep(.56f,.64f,signal)*(1.f-smoothstep(.64f,.78f,signal));
         float3 sum=0.f,broad=0.f,dx=0.f,dy=0.f;
         float2 sr=0.f,square=0.f;
         float sxy=0.f,weights=0.f,bw=0.f;
@@ -736,13 +825,14 @@ kernel void light_residual(constant Inputs &p [[buffer(0)]], device const Surfac
             int2 pt=center+(lateral?int2(x,y):int2(y,x));
             if(any(pt<0)||any(pt>=int2(size)))continue;
             uint j=uint(pt.y)*size.x+uint(pt.x);
-            if(forecast[j].w<4.f || depth[j].obj!=home.obj)continue;
+            if(forecast[j].w<4.f || forecast[j].w>=6.f || depth[j].obj!=home.obj)continue;
             float2 dr=float2(pt)-float2(xy);
             float2 dist=lateral?dr:dr.yx;
             float3 dn=float3(depth[j].normal.xyz-home.normal.xyz);
             float3 pred=forecast[j].rgb;
             float3 e=(pred-f.rgb)/(pred+f.rgb+.06f);
-            float w=exp2(-0.66f*dist.x*dist.x-0.012f*dist.y*dist.y-49.0f*dot(e,e)-1000.f*dot(dn,dn));
+            float w=exp2(-mix(0.66f,0.33f,smooth)*dist.x*dist.x-mix(.012f,.006f,smooth)*dist.y*dist.y
+                         -49.0f*dot(e,e)-1000.f*dot(dn,dn));
             float3 raw=values[j];
             float3 est=clamp(raw,0.f,9.f*pred*pred+.045f)+0.06f*(f.rgb*f.rgb-pred*pred);
             sum+=w*est;
@@ -756,7 +846,7 @@ kernel void light_residual(constant Inputs &p [[buffer(0)]], device const Surfac
         float2 slope=(sr*diag.yx-sxy*sr.yx)/determinant;
         float cover=max(0.f,weights-dot(sr,slope));
         float3 fit=(sum-dx*slope.x-dy*slope.y)/max(.001f,cover);
-        fit+=(fit-broad/max(.001f,bw))*0.55f*smoothstep(3.f,11.f,cover);
+        fit+=(fit-broad/max(.001f,bw))*mix(.55f,.26f,smooth)*smoothstep(3.f,11.f,cover);
         float amount=smoothstep(.0001f,.045f,min(p.weights.x,1.f-p.weights.x));
         result[idx]=mix(f.rgb*f.rgb,max(0.f,fit),powr(amount,0.75f)*smoothstep(.8f,5.f,cover));
         return;
@@ -973,7 +1063,7 @@ kernel void light_residual(constant Inputs &p [[buffer(0)]], device const Surfac
 // Only the unfiltered radiance, albedo and normal sums are retained.
 // Check every primary in the local footprint before accepting history.
 // Use the same weight for all channels and their effective path count.
-kernel void gather_radiance(constant uint4 &dims [[buffer(0)]],constant uint &reset [[buffer(1)]],
+kernel void gather_radiance(constant uint4 &dims [[buffer(0)]],constant uint2 &state [[buffer(1)]],
     device float4 *color [[buffer(2)]],device float4 *albedo [[buffer(3)]],device float4 *normal [[buffer(4)]],
     device float4 *hc [[buffer(5)]],device float4 *ha [[buffer(6)]],device float4 *hn [[buffer(7)]],
     device const Surface *depth [[buffer(8)]],device const Surface *prior [[buffer(9)]],
@@ -981,7 +1071,7 @@ kernel void gather_radiance(constant uint4 &dims [[buffer(0)]],constant uint &re
     device const packed_float3 *old [[buffer(12)]],uint2 xy [[thread_position_in_grid]]) {
     uint idx=xy.y*dims.x+xy.x;
     uint id=depth[idx].obj;
-    bool valid=reset==0 && id!=0xffffffffu && (flags[id]&1u)==0;
+    bool valid=state.x==0 && id!=0xffffffffu && (flags[id]&1u)==0;
     if(valid) {
         for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
             uint j=index_clamped(int2(xy)+int2(x,y),dims.xy);
@@ -989,6 +1079,13 @@ kernel void gather_radiance(constant uint4 &dims [[buffer(0)]],constant uint &re
         }
     }
     float4 c=color[idx],a=albedo[idx],n=normal[idx];
+#if TEMPORAL_QUALITY
+    // Matching prefixes are correlated. Replace the short check with
+    // the last converged estimate, never add those paths a second time.
+    if(valid && a.w==float(state.y) && ha[idx].w>a.w){
+        c=hc[idx];a=ha[idx];n=hn[idx];
+    }
+#else
     if(valid) {
         uint2 uv=min(uint2((float2(xy)+.5f)*float2(dims.zw)/float2(dims.xy)),dims.zw-1u);
         uint k=uv.y*dims.z+uv.x;
@@ -1031,6 +1128,7 @@ kernel void gather_radiance(constant uint4 &dims [[buffer(0)]],constant uint &re
         a+=factor*ha[idx];
         n+=factor*hn[idx];
     }
+#endif
     color[idx]=c;albedo[idx]=a;normal[idx]=n;
     hc[idx]=c;ha[idx]=a;hn[idx]=n;
 }
