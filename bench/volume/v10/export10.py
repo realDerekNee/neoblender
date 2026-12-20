@@ -23,7 +23,7 @@ def stamp(revision):
     return h.hexdigest()
 
 
-def export(root, builds, tags):
+def export(root, builds, tags, *, tabulate_only=False):
     bundles = {}
     for k in builds:
         d, commit = k.split("=")
@@ -120,6 +120,8 @@ def export(root, builds, tags):
     for r in trials:
         if r["tag"] == "r8port":
             regress.append(comp(r))
+    if not tabulate_only:
+        assert len(regress) == 12 and all(sum(r["scene"] == n for r in regress) == 4 for n in films)
     dump(out / "port.csv", regress)
     sheet = []
     for r in chosen:
@@ -154,6 +156,8 @@ def export(root, builds, tags):
         )
         src = Path(r["path"])
         assert sha(src) == r["sha256"]
+        if tabulate_only:
+            continue
         for label, srcfile in [("Neo", src), ("Cycles", Path(c["path"])), ("2048", hero(n, i))]:
             dst = dest / "1080p" / n / label / f"{i:02d}.png"
             dst.parent.mkdir(exist_ok=True, parents=True)
@@ -161,11 +165,16 @@ def export(root, builds, tags):
                 shutil.copyfile(srcfile, dst)
             assert sha(dst) == sha(srcfile)
     dump(dest / "frames.csv", sheet)
+    if tabulate_only:
+        return
     make(chosen, dest)
     check(out, True)
 
 
 if __name__ == "__main__":
     assert __debug__
+    dry = "--tabulate-only" in sys.argv
+    if dry:
+        sys.argv.remove("--tabulate-only")
     i = sys.argv.index("--")
-    export(sys.argv[1], sys.argv[2:i], sys.argv[i + 1 :])
+    export(sys.argv[1], sys.argv[2:i], sys.argv[i + 1 :], tabulate_only=dry)

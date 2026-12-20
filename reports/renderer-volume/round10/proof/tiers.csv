@@ -1,0 +1,7 @@
+scene,tag,minimum,max_spp,tested,full_count,frozen_count,worst_count,lost,split_and_peaks,eligible,seconds,cy_seconds,ratio
+phone,rim24,24,4096,13,13,13,13,,True,True,26.948500251000002,71.06407545995899,2.6370326659392465
+perfume,thick,160,2048,3,3,3,2,6 31,False,False,21.890641916,42.252064540982246,
+perfume,select,80,1792,13,13,13,10,1 6 11 16 21 26 31 46 51 56 60,True,False,66.886045585,182.1305574150756,
+stage,mist,20,96,7,7,7,7,60,False,False,8.220825625,32.5954429989215,
+stage,select,24,96,4,4,2,4,1 6,False,False,3.505394958,19.011195083148777,
+stage,veil,24,80,13,13,13,13,,True,True,14.214046247,58.03158529079519,4.082692871710845

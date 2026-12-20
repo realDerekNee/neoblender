@@ -1,0 +1,26 @@
+{
+  "9943b4dad1a3a81cb3bcf45200e65e64189b2150cc205cc65359ce2edb5060dc": {
+    "directory": "base",
+    "revision": "02d49d05aa3d99d4c49c3db1d17d30fddfeb14a0",
+    "release": "598794fee1a9733007ec72e447c9d57c7e354eb926e21298423e04b0c360dd0e",
+    "test": "45a4983f92454f962afae7737e29c5dd76f82f1b5ef9a961416601e09fd1e1d1"
+  },
+  "81ed4f831fe39bb5c542204ceb53300ecaf892ab9cfaefa62097ec6f6549d403": {
+    "directory": "line",
+    "revision": "34d49cb293a59cff4678260ee86cf2402cb7eb3b",
+    "release": "071cd8762778b025d123cc0afbf0999aad1db75255279ab72dd4a6be173814dc",
+    "test": "73ba1f407af1e8f16d9b4b107bd9ec21fe0fc814e1b06b685025aa497a208d02"
+  },
+  "87660512acd9502825fec68279a22f29dff5174830585b021c21de55480bc382": {
+    "directory": "fan",
+    "revision": "6d90016c79ff9272a4305e96e43e8ff38df18b22",
+    "release": "27203c986aefbacf4758cba73ef0b54420ea194195a20a837d82959081021ec6",
+    "test": "acb5f6685eae9737657724f79881da81b6a6d2f5d80c19fe6ec35653c4ec1487"
+  },
+  "6e14d0e3b40e32962d41cca8f20d6795064bdfcdea6ee907ca44e28fd2dfa718": {
+    "directory": "clear",
+    "revision": "752014b8b18a7b0759d9b461f8f6122a288ea122",
+    "release": "b7bbcd7c5c42b1f3773b7aa87bc99bd035383e5f50b8c001974dcc761ee286d0",
+    "test": "83f23697c9c23b1d8e5f2b5ee2c81943515a7b71f46e3e1ede0fc5e75a0db0a8"
+  }
+}
