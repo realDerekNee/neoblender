@@ -19,6 +19,19 @@ Cycles 损失 0.12030%，Neo 损失 1.30382%，差 1.18352 个百分点，逐种
 
 [逐种子](measurements/light-tree/per-seed.csv) · [按反弹、概率、材质分解](measurements/light-tree/breakdown.csv) · [计量自校验](measurements/light-tree/validation.json) · [诊断构建](tree_probe.py)
 
+## Cycles 分灯复验
+
+用 Blender 5.3.0 CPU 打开光树，给原场景方灯和环境分别分配光组，取 32 份多层 EXR。16 组产品与控制成对合成帧的 RGB 摘要与原参考全部一致。两组贡献之和与合成图逐通道最大误差 1.79 × 10⁻⁶ 以内。
+
+| 占各自去钳制图的损失，百分点 | 方灯 | 环境 | 合计 |
+|---|---:|---:|---:|
+| Cycles 按光源分组，含所有路径 | 0.09964 | 0.02065 | 0.12030 |
+| Neo 按光源分组的下界，仅主动采样 | 1.29054 | 0 | 1.30382，含未归灯的命中项 |
+
+Neo 另有 0.01328 个百分点的 BSDF 命中损失，尚未细分到灯或环境。即使全部算给环境，Neo 方灯损失仍至少比 Cycles 多 1.19089 个百分点，环境项最多为 0.01328，小于 Cycles 的 0.02065。两端按各自控制图归一化。可确定差额集中在方灯，环境主要通过竞争选灯概率影响结果。
+
+[光组设置及校验](measurements/light-tree/cycles-groups.json) · [逐种子比较](measurements/light-tree/cycles-groups.csv) · [分灯脚本](cycles_groups.py) · [多段 EXR 读取](read_groups.cc)
+
 ## 改哪一个变量会消除差额
 
 只改变诊断程序。原版的 `pathtracer.rs` 对环境半球平均辐照度乘以 `ENV_LOCAL_WEIGHT_SCALE = 2`。小灯组的 `light_local_weight` 同时决定前向抽样和 `light_sel_pdf` 的反向 MIS。以下试验保留 Cycles 光树、两端辐射强度、相机和材质。

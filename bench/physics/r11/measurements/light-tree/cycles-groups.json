@@ -1,0 +1,21 @@
+{
+  "version": "5.3.0",
+  "device": "CPU",
+  "groups": [
+    "Lamp",
+    "World"
+  ],
+  "tree": true,
+  "reference_py": "15fe870e676cf1e416d47a14ac5bc4c78ea43df1c34fab01610a74be57221782",
+  "reader": "ce68617ba3fca276741131b1fd1f66cc4291d05198f25a2c22bcc4f6847ebd33",
+  "settings_count": 32,
+  "seeds": 16,
+  "same_seeds": 16,
+  "max_residual_RGB": [
+    1.780688762664795e-06,
+    1.780688762664795e-06
+  ],
+  "total_pp": 0.1202952457010516,
+  "lamp_pp": 0.09964308628533333,
+  "world_pp": 0.020652100122734624
+}
