@@ -370,6 +370,11 @@ inline float pair_balance(float pdf,float other){
     float t=other/max(1.e-20f,pdf);
     return 1.f/(1.f+t*t);
 }
+// Zero signals a delta event. Straight-through glass and mirror hits have
+// probability mass, never a finite solid-angle PDF competing with NEE.
+inline float lamp_hit_pdf(uint label,float pdf){
+    return label==L_STRAIGHT||label==L_MIRROR ? 0.f : pdf;
+}
 inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,float3 p,float3 dir,
                          float start,float end,uint mask,float pdf){
     float3 radiance=0;
@@ -404,7 +409,8 @@ inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,floa
             jac=cosine/(t*t);
         }
         float other=light_importance(l,p)/(total*area*jac);
-        radiance+=l.power.xyz*(scale*INV_PI_F*pair_balance(pdf,other)/area);
+        float weight=pdf==0.f?1.f:pair_balance(pdf,other);
+        radiance+=l.power.xyz*(scale*INV_PI_F*weight/area);
     }
     return radiance;
 }
@@ -631,7 +637,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         // must never spawn a new scattering event beyond the bounce budget.
         bool terminal=info.depth.x>uint(cam[6].x)||any(info.depth.yzw>uint3(cam[6].yzw));
         bool camera=mask==1u;
-        float limit=info.depth.x?cam[8].y:cam[8].x;
+        float limit=NB_UNCLAMPED?0.f:(info.depth.x?cam[8].y:cam[8].x);
         auto h=intersect_scene(as,b,r,mask);
 #ifdef NB_REPLAY
         b.counts[0].x++;
@@ -729,7 +735,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         float3 wi=q.wi,base=0,profile=0;
         float rough=0,ior=1;
         Aov guides={};float4 scatter=0;
-        float blur=cam[7].z>0.f?.5f*sqrt(max(0.f,1.f-cam[7].z*min_pdf)):0.f;
+        float blur=!NB_REF&&cam[7].z>0.f?.5f*sqrt(max(0.f,1.f-cam[7].z*min_pdf)):0.f;
         Closure cl=node_surface(ctx,q,g,leaf,regs,wi,blur,false,guides,base,rough,ior,n,scatter,profile,info);
         if(camera){
             emission=tp*cl.emission;
@@ -753,6 +759,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                     if(!scatter_disk(as,b,h.instance_id,p,n,tp,scatter.xyz,seed)){tp=0.f;break;}
                     tp*=l.weight*(amount/max(1.e-7f,prob));
                     cl.n=1;cl.sw_sum=1.f;cl.ng=n;ng=n;wi=n;
+                    cl.smooth_ref=float4(0); // New normal after a subsurface exit.
                     cl.lobes[0]=Lobe{K_DIFFUSE,1.f,0.f,1.f,n,float3(1),float3(1)};
                 }else{
                     cl.sw_sum-=l.sw*amount;
@@ -784,10 +791,10 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         float3 wo,f;uint label;float pdf;
         float4 u=next4(stream,net);
         if(!sample_closure(ctx,cl,wi,u,p,float4(0),wo,f,pdf,label))break;
-        previousPdf=pdf;previousP=p;previousTotal=lamp.total;
+        previousPdf=lamp_hit_pdf(label,pdf);previousP=p;previousTotal=lamp.total;
         tp*=f/pdf;
         if(!all(isfinite(tp))||maxc(tp)<=0.f)break;
-        min_pdf=min(pdf,min_pdf);
+        if(previousPdf>0.f)min_pdf=min(previousPdf,min_pdf);
         info.depth.x++;
         if(label==L_DIFFUSE){mask=2u;info.flags=36u;info.depth.y++;}
         else if(label==L_GLOSSY||label==L_MIRROR){mask=4u;info.flags=40u;info.depth.z++;}
