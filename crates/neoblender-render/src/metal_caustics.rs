@@ -53,6 +53,50 @@ pub(super) fn studio_supported(p: &Params, mats: &[MatG], lights: &[LightG], spp
         })
 }
 
+/// Every emitter is a rectangle in its supporting plane. A ball
+/// strictly separated from all these planes cannot contain a lamp hit,
+/// even along a chord that crosses multiple dielectric interfaces.
+pub(super) fn interior_ball(tris: &[PackedTri], mats: &[MatG], lights: &[LightG]) -> Option<[f32; 4]> {
+    let mut lo = [f32::INFINITY; 3];
+    let mut hi = [f32::NEG_INFINITY; 3];
+    for t in tris {
+        if mats[t.mat_idx as usize].p1[2] == 0. {
+            continue;
+        }
+        let (a, b) = t.aabb();
+        for i in 0..3 {
+            lo[i] = lo[i].min(a[i]);
+            hi[i] = hi[i].max(b[i]);
+        }
+    }
+    let center: [f32; 3] = std::array::from_fn(|i| 0.5 * (lo[i] + hi[i]));
+    if !center.iter().all(|x| x.is_finite()) {
+        return None;
+    }
+    let mut radius = f32::INFINITY;
+    for l in lights {
+        if l.kind != 0 {
+            return None;
+        }
+        let mut scale = 1f32;
+        let mut nd = 0.;
+        let mut len2 = 0.;
+        for (i, &x) in center.iter().enumerate() {
+            scale = scale.max(x.abs()).max(l.a[i].abs());
+            nd += (x - l.a[i]) * l.d[i];
+            len2 += l.d[i] * l.d[i];
+        }
+        let r = nd.abs() / len2.sqrt() - 128. * f32::EPSILON * scale;
+        if !r.is_finite() || r <= 0. {
+            return None;
+        }
+        radius = radius.min(r);
+    }
+    // The shader compares squared distances using actual offset origins.
+    let r2 = (radius * 0.999).powi(2);
+    (r2.is_finite() && r2 > 0.).then_some(v4(center, r2))
+}
+
 /// A strip of the existing multidimensional GGX tables at each material's
 /// fixed roughness and IOR. The 16 sqrt(mu) knots are identical to TAB_RES.
 /// Interpolate E before its nonlinear energy correction. Never interpolate
@@ -642,6 +686,22 @@ mod tests {
             ..Default::default()
         };
         (p, [plane, wall, lid], [mat, glass], l)
+    }
+
+    #[test]
+    fn interior_ball_is_separated_from_all_emitter_planes() {
+        let (_, t, m, mut l) = fixture();
+        assert!(interior_ball(&t, &m, &[l]).is_none());
+        l.d = [0., 0., -1., 0.];
+        assert!(interior_ball(&t[..1], &m, &[l]).is_none());
+        let a = interior_ball(&t, &m, &[l]).unwrap();
+        let mut side = l;
+        side.a[0] = a[0] + 0.5;
+        side.d = [-1., 0., 0., 0.];
+        let b = interior_ball(&t, &m, &[side, l]).unwrap();
+        assert!(b[3] < a[3] && (0.24..0.25).contains(&b[3]));
+        side.a[0] = a[0];
+        assert!(interior_ball(&t, &m, &[l, side]).is_none());
     }
 
     #[test]

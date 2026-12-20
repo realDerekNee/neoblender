@@ -4644,7 +4644,13 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
         // In the planar variant every rectangle connection following a
         // diffuse event is integrated at that event, including one
         // mirror bounce. Keep the camera's view of the mirror itself.
-        if(b>0u && (FC_HAS_TRANSMISSION || diff==0u)) {
+        bool chord=false;
+        if(FC_HAS_TRANSMISSION && (P.group_count&32u) && hit) {
+            float3 start=o-P.glass_guide.xyz;
+            float3 end=start+d*h.distance;
+            chord=max(dot(start,start),dot(end,end))<P.glass_guide.w;
+        }
+        if(b>0u && !chord && (FC_HAS_TRANSMISSION || diff==0u)) {
             for(uint j=0u;j<P.n_lights;j++){
                 LightG l=lights[j];
                 float t;

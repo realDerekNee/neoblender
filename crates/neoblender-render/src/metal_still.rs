@@ -46,6 +46,56 @@ pub(super) fn glass_mid_stop(start: u32, spp: u32) -> u32 {
     spp.min(if start < mid { mid } else { high })
 }
 
+/// Correct local OIDN gain in linear radiance. Instead of reintroducing
+/// individual path outliers, use the ratio of integrated signal over the
+/// same support. Every gain is a convex blend with unity. No image or
+/// reference data from outside the current frame is available here.
+pub(super) fn local_gain(w: usize, raw: &[[f32; 3]], filtered: &[[f32; 3]], radius: usize) -> Vec<[f32; 3]> {
+    use rayon::prelude::*;
+    assert!(w > 0 && raw.len() == filtered.len() && raw.len() % w == 0 && (1..=2).contains(&radius));
+    let h = raw.len() / w;
+    let mut output = vec![[0.; 3]; raw.len()];
+    output.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        let top = y.saturating_sub(radius);
+        let bottom = (y + radius + 1).min(h);
+        for (x, dst) in row.iter_mut().enumerate() {
+            let start = x.saturating_sub(radius);
+            let end = (x + radius + 1).min(w);
+            // A small, fixed radiance floor prevents unstable black gains.
+            let mut a = [0.0001 * ((bottom - top) * (end - start)) as f32; 3];
+            let mut b = a;
+            for j in top..bottom {
+                for k in j * w + start..j * w + end {
+                    for ch in 0..3 {
+                        a[ch] += raw[k][ch].max(0.);
+                        b[ch] += filtered[k][ch].max(0.);
+                    }
+                }
+            }
+            for (ch, out) in dst.iter_mut().enumerate() {
+                *out = filtered[y * w + x][ch] * (0.2 + 0.8 * (a[ch] / b[ch]));
+            }
+        }
+    });
+    output
+}
+
+#[test]
+fn local_gain_flat_delta_and_border() {
+    let mut a = vec![[0.25, 0., 1.]; 42];
+    let b = a.clone();
+    for r in [1, 2] {
+        assert_eq!(local_gain(7, &b, &b, r), b);
+    }
+    a[0] = [0.5, 1., 0.];
+    let v = local_gain(7, &a, &b, 1);
+    assert!((v[0][0] - 0.30).abs() < 1e-4);
+    assert_eq!(v[0][1], 0.);
+    assert!(v[0][2] < 1. && v[0][2] >= 0.);
+    assert_eq!(v[6], b[6]);
+    assert_eq!(v[14], b[14]);
+}
+
 #[test]
 fn glass_midpoints_keep_half_buffers_balanced() {
     for spp in [64, 192, 384, 768, 1024, 1521, 2048, 3072] {

@@ -159,6 +159,12 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
                 opts["NB_CAUSTICS_DIRECTIONS"] = 1
             elif f == "p":
                 opts["NB_CAUSTICS_FINE"] = 1
+            elif f in ("e1", "e2"):
+                assert den
+                opts["NB_CAUSTICS_LOCAL_GAIN"] = int(f[1:])
+            elif f == "h":
+                assert mode == "studio" and "g" not in flags
+                opts["NB_CAUSTICS_CHORD"] = 1
             elif f == "b":
                 assert mode == "studio" and "t" in flags
                 opts["NB_CAUSTICS_PAIR"] = 1
@@ -200,6 +206,10 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
             raise RuntimeError(f"specialization missing {log}")
     if "j" in flags and ("(execute)" not in diag or "failed parallel OIDN execution" in diag):
         raise RuntimeError(f"missing filter execution {log}")
+    if "NB_CAUSTICS_LOCAL_GAIN" in opts and "caustic-local-gain:" not in diag:
+        raise RuntimeError(f"missing gain control {log}")
+    if "h" in flags and "caustic-chord:" not in diag:
+        raise RuntimeError(f"missing chord {log}")
     if "b" in flags and "caustic-pair:" not in diag:
         raise RuntimeError(f"missing glass pair {log}")
     if "NB_CAUSTICS_ALLOC" in opts and f"caustic-allocation: {opts['NB_CAUSTICS_ALLOC']}" not in diag:

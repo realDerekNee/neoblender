@@ -1,0 +1,145 @@
+"""Select first-frame matches at an unchanged threshold. No interpolation, no seed shopping."""
+
+from glass_gate import checks as water_checks
+from glass_round import base, criteria, out, read, root
+from score import csvfile, load
+from transport_score import independent, score
+
+order = ("perfume_glass", "whisky", "water", "ring")
+
+
+def native_water(frames):
+    threshold = score(load(independent / "ref.png"))
+    table = []
+    for r in frames:
+        if r["scene"] != "water" or r["w"] != "640" or r["role"] in ("cycles", "original"):
+            continue
+        y = score(load(out / r["png"]))
+        missed = [
+            k for k in water_checks if (y[k] > threshold[k] if k.endswith("_p99") else y[k] < threshold[k])
+        ]
+        table.append(
+            dict(
+                tag=r["tag"],
+                seed=r["seed"],
+                passed=len(water_checks) - len(missed),
+                misses=" ".join(missed),
+                **{k: y[k] for k in water_checks},
+            )
+        )
+    csvfile(
+        root / "gate.csv",
+        [
+            dict(
+                tag="independent", seed=8107, passed=11, misses="", **{k: threshold[k] for k in water_checks}
+            ),
+            *table,
+        ],
+    )
+    return {r["tag"] for r in table if r["passed"] == 11}
+
+
+def select(checks, eligible, cap=None):
+    valid = [
+        r
+        for r in checks
+        if r["role"] in ("previous", "registered")
+        and r["tag"] in eligible
+        and not r["misses"]
+        and r["ratio_if_qualified"]
+        and (cap is None or int(r["cycles_cap"]) == cap)
+    ]
+    # Highest qualified measured Cycles cap first, then fastest eligible implementation at that cap.
+    return min(valid, key=lambda r: (-int(r["cycles_cap"]), float(r["neo_ms"])), default=None)
+
+
+def scope(frames, good, edges, protect=True, sharp=False):
+    old = next(r for r in frames if r["role"] == "previous")
+
+    def ok(r):
+        if r["role"] not in ("previous", "registered") or int(r["seed"]) != 42:
+            return False
+        if protect and any(float(r[k]) < float(old[k]) for k in criteria):
+            return False
+        tag = r["tag"]
+        if "-r4map-" in tag:
+            return False  # superseded experimental kernels
+        if r["scene"] == "water":
+            if r["w"] == "640":
+                return tag in good
+            if sharp:
+                # In addition to all 5 image criteria, both pre-existing segments must pass.
+                return all(float(edges[tag, g]["median_delta_width"]) <= 0 for g in ("all", "right9"))
+        return True
+
+    return {r["tag"] for r in frames if ok(r)}
+
+
+def collect():
+    raw = read(root / "quality.csv")
+    matches = read(root / "matches.csv")
+    good = native_water(raw)
+    edges = {(r["tag"], r["group"]): r for r in read(root / "edge.csv") if r["side"] == "both"}
+    output = []
+    for hd in (False, True):
+        for n in order:
+
+            def here(r, n=n, hd=hd):
+                return r["scene"] == n and (int(r["w"]) == 1920) == hd
+
+            old = next(r for r in read(base / "matched.csv") if here(r))
+            frames = [r for r in raw if here(r)]
+            checks = [r for r in matches if here(r)]
+            prior = next(r for r in frames if r["role"] == "previous")
+            assert old["tag"] == prior["tag"] and old["neo_ms"] == prior["first_ms"]
+            original = next((r for r in frames if r["role"] == "original"), {})
+            caps = [r["cap"] for r in frames if r["role"] == "cycles"]
+            for policy in ("old-tier", "protect", "matched", "sharp"):
+                if (hd and policy == "old-tier") or (policy == "sharp" and (n != "water" or not hd)):
+                    continue
+                allowed = scope(
+                    frames, good, edges, protect=policy in ("old-tier", "protect"), sharp=policy == "sharp"
+                )
+                target = None if policy != "old-tier" else int(old["highest_passed_cap"])
+                hit = select(checks, allowed, target)
+                attempt = next(
+                    (r for r in checks if hit and r["tag"] == hit["tag"] and r["cycles_cap"] == "8192"), {}
+                )
+                choice = next((r for r in frames if hit and r["tag"] == hit["tag"]), {})
+                best = hit or {}
+                row = dict(
+                    scene=n,
+                    w=old["w"],
+                    policy=policy,
+                    old_tag=old["tag"],
+                    old_ms=old["neo_ms"],
+                    old_ratio=old["matched_ratio"],
+                    original_ms=original.get("first_ms", ""),
+                    measured_caps=" ".join(caps),
+                    tag=best.get("tag", ""),
+                    cap=best.get("cycles_cap", ""),
+                    qualified_ms=best.get("fastest_eligible_ms", ""),
+                    new_ms=best.get("neo_ms", ""),
+                    ratio=best.get("ratio_if_qualified", ""),
+                    new_psnr=best.get("neo_psnr", ""),
+                    cy_psnr=best.get("cycles_psnr", ""),
+                    misses8192=attempt.get("misses", "unmeasured"),
+                    gain_vs_previous=round(float(prior["first_ms"]) / float(best["neo_ms"]), 4)
+                    if hit
+                    else "",
+                    gain_vs_original=round(float(original["first_ms"]) / float(best["neo_ms"]), 4)
+                    if hit and original
+                    else "",
+                    **{
+                        "vs_old_" + k: round(float(choice[k]) - float(prior[k]), 7) if hit else ""
+                        for k in criteria
+                    },
+                )
+                output.append(row)
+                print(n, old["w"], policy, row["cap"], row["ratio"], row["tag"])
+    csvfile(root / "summary.csv", output)
+    return output
+
+
+if __name__ == "__main__":
+    collect()

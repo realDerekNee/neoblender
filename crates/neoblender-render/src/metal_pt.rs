@@ -2787,6 +2787,13 @@ fn render_attempt(
             if let Some(nh) = plane {
                 params.glass_guide = nh;
             }
+            if !mirror && !directions && neoblender_ir::envvar::var("CAUSTICS_CHORD").as_deref() == Ok("1") {
+                if let Some(ball) = caustics::interior_ball(tris, &mats, &lights) {
+                    params.glass_guide = ball;
+                    params.pad_g[1] |= 32;
+                    eprintln!("caustic-chord: radius {}", ball[3].sqrt());
+                }
+            }
             if !mirror && neoblender_ir::envvar::var("CAUSTICS_FINE").as_deref() == Ok("1") {
                 params.guide_mode |= 1;
             }

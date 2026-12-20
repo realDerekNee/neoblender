@@ -5248,6 +5248,31 @@ fn finish_hdr(
                 } else {
                     v
                 };
+                #[cfg(target_os = "macos")]
+                let v = if policy == OidnDevice::PreferMetalBalancedGuides
+                    && on == "metal"
+                    && neoblender_ir::envvar::var("CAUSTICS_FUSED").as_deref() == Ok("1")
+                {
+                    match neoblender_ir::envvar::var("CAUSTICS_LOCAL_GAIN").as_deref() {
+                        Ok("1" | "2") => {
+                            let radius = if neoblender_ir::envvar::var("CAUSTICS_LOCAL_GAIN").as_deref() == Ok("1") {
+                                1
+                            } else {
+                                2
+                            };
+                            let start = std::time::Instant::now();
+                            let v = crate::metal_still::local_gain(wu, &color, &v, radius);
+                            eprintln!(
+                                "caustic-local-gain: {radius} {:.2} ms",
+                                start.elapsed().as_secs_f64() * 1e3
+                            );
+                            v
+                        }
+                        _ => v,
+                    }
+                } else {
+                    v
+                };
                 out = Some(v);
             }
         }
