@@ -78,13 +78,13 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def compare(root):
+def compare(root, first=123):
     runs = ["refPrior", "ref80e085"]
     paired = []
     clocks = []
     arrays = {}
     targets = {}
-    for n in [123, 124, 125]:
+    for n in range(first, first + 3):
         d = root / f"round{n}"
         rows = read(d / "hot.csv")
         seeds = sorted({r["seed"] for r in rows}, key=int)
@@ -141,7 +141,7 @@ def compare(root):
                     "passed": abs(bias) <= 2 and err <= 6,
                 }
             )
-    d = root / "round123"
+    d = root / f"round{first}"
     for name, table in [("paired", paired), ("timings", clocks), ("cross81", results)]:
         save(d / f"{name}.csv", table)
     print(
@@ -203,4 +203,6 @@ def compare(root):
 
 
 if __name__ == "__main__":
-    {"slot": slot, "compare": compare}[sys.argv[2]](Path(sys.argv[1]))
+    {"slot": slot, "compare": compare, "strict": lambda root: compare(root, 129)}[
+        sys.argv[2]
+    ](Path(sys.argv[1]))

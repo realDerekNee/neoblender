@@ -10,7 +10,9 @@ import trace_stable as stable
 from product_linear import load
 
 GROUP = (
-    (123, 124, 125)
+    (129, 130, 131)
+    if gate.R7 and "--strict-constants" in sys.argv
+    else (123, 124, 125)
     if gate.R7
     else (117, 118, 119, 120)
     if "--slots" in sys.argv
@@ -60,6 +62,7 @@ def main(root, action):
             "worker",
             *gate.SWITCH,
             *(["--slots"] if "--slots" in sys.argv else []),
+            *(["--strict-constants"] if "--strict-constants" in sys.argv else []),
         )
         rev = load(first / "batch.json")["snapshot"]
         # A single shared receipt, never add these durations together.

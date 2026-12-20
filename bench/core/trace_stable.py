@@ -148,10 +148,12 @@ def config(root, n):
             ("refWalk14", {**walk, "NB_CORE_GLASS_WALK": "14"}),
         ]
         return "308546bf6402", ids, arm, modes, "refWalk7", False
-    if n in (123, 124, 125):
-        _, ids, arm, earlier, _, _ = config(root, n - 9)
+    if n in (123, 124, 125, 129, 130, 131):
+        _, ids, arm, earlier, _, _ = config(root, n - (15 if n >= 129 else 9))
         flags = dict(earlier)["ref80e085"]
         modes = [("ref80e085", flags), ("refPrior", flags)]
+        if n >= 129:
+            return "5a346b4ad019", ids, arm, modes, "ref80e085", n == 129
         return "308546bf6402", ids, arm, modes, "ref80e085", n == 123
     raise ValueError(n)
 
@@ -208,6 +210,8 @@ def reference(root, n):
 
 
 def binary_number(n):
+    if n in (129, 130, 131):
+        return 129
     if 122 <= n <= 125:
         return 123
     return {113: 112, 115: 114, 116: 114, 118: 117, 119: 117, 120: 117, 121: 117}.get(
@@ -222,7 +226,9 @@ def plan(root, n):
     tests = version / "metal_budget_tests"
     jobs = []
     for i, s in enumerate(seeds):
-        shift = (n + i) % 2 if n in (123, 124, 125) else i * len(modes) // 3
+        shift = (
+            (n + i) % 2 if n in (123, 124, 125, 129, 130, 131) else i * len(modes) // 3
+        )
         for label, flags in modes[shift:] + modes[:shift]:
             jobs.append(
                 {
@@ -247,7 +253,7 @@ def plan(root, n):
                     "sha": pm.digest(pm.work / "v122/gpu_bench"),
                 }
             }
-            if n in (123, 124, 125)
+            if n in (123, 124, 125, 129, 130, 131)
             else {}
         ),
         "tests": pm.digest(tests),
