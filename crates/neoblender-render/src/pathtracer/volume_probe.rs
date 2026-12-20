@@ -6,6 +6,10 @@ use super::*;
 fn volume_probe() {
     let prefix = std::env::var("NB_DUMP_AOV").unwrap();
     let manifest = std::fs::read_to_string(std::env::var("NB_VOLUME_PROBE").unwrap()).unwrap();
+    let transport = std::env::var_os("NB_PROBE_CYCLES_JSON").map(|path| {
+        let fragment: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        serde_json::from_value::<neoblender_ir::CyclesSettings>(fragment["cycles"].clone()).unwrap()
+    });
     prepare_persistent();
     for line in manifest.lines() {
         let a: Vec<_> = line.split_whitespace().collect();
@@ -13,6 +17,9 @@ fn volume_probe() {
         session
             .eval_script(&std::fs::read_to_string(a[0]).unwrap(), true)
             .unwrap();
+        if let Some(settings) = transport {
+            session.scene.cycles = Some(settings);
+        }
         let scene = &session.scene;
         let ev = neoblender_kernel::evaluate_frame(scene, scene.timeline.start_frame as f64);
         let window = (a.len() == 8).then(|| PixelRect {

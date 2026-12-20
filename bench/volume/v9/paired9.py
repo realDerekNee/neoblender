@@ -5,18 +5,28 @@ from evidence import table
 import numpy as np, csv
 
 
-def paired():
+def paired(source="new64", dest=base / "paired.csv"):
     gen = np.random.default_rng(21403)
     rows = []
     values = []
-    for path, src, dst in [("cadence", "pilot", "m64"), ("fresh", "control", "new64")]:
+    rounds = (
+        [("cadence", "pilot", "m64"), ("fresh", "control", "new64")]
+        if source == "new64"
+        else [(source, "control", source)]
+    )
+    for path, src, dst in rounds:
         with (base / (path + ".csv")).open() as f:
             data = [r for r in csv.DictReader(f) if r["scene"] == "crescent"]
         pair = [next(r for r in data if r["variant"] == tag and r["stage"] == "png") for tag in (src, dst)]
         v = np.stack([np.fromstring(r["samples"], sep=" ") for r in pair])
         assert v.shape[1] == int(pair[0]["seeds"])
         values.append(v)
-    for method, z in zip(["development", "fresh", "pooled"], [*values, np.concatenate(values, axis=1)]):
+    groups = (
+        zip(["development", "fresh", "pooled"], [*values, np.concatenate(values, axis=1)])
+        if len(values) == 2
+        else [("fresh", values[0])]
+    )
+    for method, z in groups:
         sd = np.std(z, axis=1, ddof=1)
         draws = gen.integers(z.shape[1], size=(20000, z.shape[1]))
         old, new = z[:, draws].std(axis=2, ddof=1)
@@ -34,7 +44,7 @@ def paired():
         )
         rows.append(row)
         print(method, *[round(x, 4) for x in list(row.values())[1:]])
-    table(base / "paired.csv", rows)
+    table(dest, rows)
 
 
 if __name__ == "__main__":

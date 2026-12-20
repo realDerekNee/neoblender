@@ -41,6 +41,26 @@ class MemoryTest(unittest.TestCase):
             stop.assert_called_once_with(job)
 
 
+class DiskTest(unittest.TestCase):
+    def test_disk_floor_is_checked_at_start_and_while_active(self):
+        sizes = [SimpleNamespace(free=n * 2**20) for n in (2000, 2700, 2303)]
+        with (
+            patch.object(quiet, "owns", return_value=True),
+            patch.object(quiet, "competing", return_value=[]),
+            patch("shutil.disk_usage", side_effect=sizes),
+            patch.object(quiet.subprocess, "Popen") as launch,
+            patch.object(quiet, "stop_child") as stop,
+        ):
+            args = (["volume_frames"], {"NB_BENCH_MIN_DISK_MIB": "2304"}, False, True, 55, object(), {})
+            job = launch.return_value.__enter__.return_value
+            job.communicate.return_value = ("", "")
+            self.assertEqual(quiet.run_locked(*args), 77)
+            launch.assert_not_called()
+            job.communicate.side_effect = quiet.subprocess.TimeoutExpired("volume_frames", 1)
+            self.assertEqual(quiet.run_locked(*args), 77)
+            stop.assert_called_once_with(job)
+
+
 class LeaseTest(unittest.TestCase):
     def test_turn_rechecks_competitors_and_ownership_before_every_launch(self):
         with (
@@ -424,6 +444,7 @@ class GuardTest(unittest.TestCase):
 
         with (
             patch.dict(quiet.os.environ, {"NB_BENCH_STOP_ON_RESET": "1"}),
+            patch.object(quiet, "available_percent", return_value=85),
             patch.object(quiet, "competing", return_value=[]),
             patch.object(quiet, "gpu_turn", return_value=nullcontext(object())),
             patch.object(quiet, "LOCK", MagicMock()),
