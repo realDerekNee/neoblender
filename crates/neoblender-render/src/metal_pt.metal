@@ -58,7 +58,7 @@ constant uint FC_FOG_MODE [[function_constant(10)]];
 struct Transport {
     uint diffuse, glossy, transmission, transparent;
     float direct, indirect, inv_blur;
-    uint caustics, volume, directional, pad0, pad1;
+    uint caustics, volume, directional, flat_lights, pad1;
 };
 struct Params {
     uint width, height, sample_start, sample_count;
@@ -1597,6 +1597,10 @@ __attribute__((noinline)) float panel_distribution(thread const Ctx &c, float3 p
 inline float light_sel_pdf(thread const Ctx &c, float3 p, uint target) {
     uint n = c.P->n_sel;
     if (n == 0u) return 0.0f;
+    // Flat light distribution uses the same CDF and masses on both MIS paths.
+    if (!FC_GRID && c.P->transport.flat_lights) {
+        return c.sel_pdf[target];
+    }
     if (n > MAX_LOCAL_LIGHTS) {
         if (FC_GRID && c.P->light_irrad.w != 0.f) return c.sel_pdf[target];
         return panel_distribution(c, p, -1.f, target);
@@ -1619,6 +1623,12 @@ inline float light_sel_pdf(thread const Ctx &c, float3 p, uint target) {
 inline bool select_light(thread const Ctx &c, float3 p, float u, thread uint &out_idx, thread float &out_psel) {
     uint n = c.P->n_sel;
     if (n == 0u) return false;
+    // Flat light distribution uses the same CDF and masses on both MIS paths.
+    if (!FC_GRID && c.P->transport.flat_lights) {
+        out_idx = find_cdf(c.sel_cdf, n, u);
+        out_psel = c.sel_pdf[out_idx];
+        return out_psel > 0.f;
+    }
     if (n > MAX_LOCAL_LIGHTS) {
         uint idx = find_cdf(c.sel_cdf, n, u);
         float psel = (FC_GRID && c.P->light_irrad.w != 0.f) ? c.sel_pdf[idx] : panel_distribution(c, p, u, idx);
