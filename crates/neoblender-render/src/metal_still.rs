@@ -35,6 +35,34 @@ pub(super) fn glass_stop(start: u32, spp: u32) -> u32 {
     (start + 1).next_power_of_two().max(16).min(spp)
 }
 
+/// Add a balanced 3*2^k observation between doubling points. Both
+/// sampling classes have the same cardinality at every such checkpoint.
+pub(super) fn glass_mid_stop(start: u32, spp: u32) -> u32 {
+    if start < 16 {
+        return spp.min(16);
+    }
+    let high = (start + 1).next_power_of_two();
+    let mid = high - high / 4;
+    spp.min(if start < mid { mid } else { high })
+}
+
+#[test]
+fn glass_midpoints_keep_half_buffers_balanced() {
+    for spp in [64, 192, 384, 768, 1024, 1521, 2048, 3072] {
+        let mut n = 0;
+        while n < spp {
+            let end = glass_mid_stop(n, spp);
+            assert!(end > n && end <= glass_stop(n, spp));
+            if end < spp {
+                let a = (0..end).filter(|i| (i & 0xaaaa_aaaa).count_ones() % 2 == 1).count() as u32;
+                assert_eq!(2 * a, end);
+                assert_eq!(glass_mid_stop(end - 1, spp), end);
+            }
+            n = end;
+        }
+    }
+}
+
 #[test]
 fn glass_schedule_never_skips_or_overshoots_a_check() {
     for cap in [64, 96, 128, 144, 255, 512, 1023] {

@@ -5710,6 +5710,24 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
         bool protect = (glass && n < 128.f) ||
                        (glass && y < 0.002f && n < 256.f) ||
                        (sharp_caustics(P) && n < 64.f);
+        // Do not spend the full relative-error budget on the black
+        // pedestal of smooth receivers. A mixed glass footprint, dark
+        // specular chain or noisy RGB half-buffer retains the original
+        // guard. No change to path weights, sample order or radiance.
+        if (P.group_count>=2u && !protect) {
+            float marked=half_sum[i].w;
+            bool mixed=marked>0.f && marked<n;
+            float3 normal=normals[i].xyz/n;
+            bool smooth=dot(normal,normal)>.999f;
+            if (!mixed && (smooth || !glass)) {
+                float factor=P.group_count==2u?1.5f:2.25f;
+                // Retain the original tolerance on dark glass.
+                float floor=sqrt(max(y,0.f)+0.001f)*.24f;
+                float candidate=P.adaptive_threshold*max(y+.006f,floor);
+                if(!glass)tol=min(tol*3.f,candidate*factor);
+                else if(y>.025f)tol*=sqrt(factor);
+            }
+        }
         bool stable = var <= (n-1.f)*tol*tol && maxc(d)/n <= 2.5f*tol;
         own[i] = !protect && stable ? 1u : 0u;
         return;

@@ -2600,7 +2600,30 @@ fn render_attempt(
     params.adaptive_min_spp = adaptive.map_or(0, |a| a.first_check());
     #[cfg(test)]
     let prefix = crate::metal_still::TEST_PREFIX.get().or(prefix);
+    // Only opt-in full-frame stills with explicit sample budgets.
+    // Paired class tests and 3x3 dilation remain in force.
+    let allocation = if caustic
+        && plan.is_none()
+        && !reference
+        && (studio_scene || neoblender_ir::envvar::var("CAUSTICS_TRANSPORT").as_deref() == Ok("cascade"))
+        && neoblender_ir::envvar::var("CAUSTICS_FUSED").as_deref() == Ok("1")
+    {
+        neoblender_ir::envvar::var("CAUSTICS_ALLOC")
+            .ok()
+            .and_then(|s| s.parse::<u32>().ok())
+            .filter(|v| (1..=3).contains(v))
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    if allocation != 0 {
+        eprintln!("caustic-allocation: {allocation}");
+        // This is the light group count only in grouped renders. No
+        // group buffers or grouped shaders are used in this still path.
+        params.pad_g[1] = allocation;
+    }
     let next_stop = |start: u32| match prefix {
+        _ if allocation != 0 => crate::metal_still::glass_mid_stop(start, spp),
         _ if caustic => crate::metal_still::glass_stop(start, spp),
         Some(n) if start < n => n,
         Some(_) => spp,
@@ -2608,7 +2631,9 @@ fn render_attempt(
     };
     let check_now = |done: u32| {
         done < spp
-            && if caustic {
+            && if allocation != 0 {
+                done >= 16 && crate::metal_still::glass_mid_stop(done - 1, spp) == done
+            } else if caustic {
                 done >= 16 && done.is_power_of_two()
             } else {
                 prefix.map_or_else(|| adaptive.is_some_and(|a| a.is_check(done)), |n| n == done)

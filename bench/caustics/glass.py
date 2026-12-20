@@ -157,6 +157,8 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
                 opts["NB_CAUSTICS_DIRECTIONS"] = 1
             elif f == "p":
                 opts["NB_CAUSTICS_FINE"] = 1
+            elif f in {"a1", "a2", "a3"}:
+                opts["NB_CAUSTICS_ALLOC"] = int(f[1:])
             elif f == "o":
                 opts["NB_CAUSTICS_OVERLAP"] = 1
             elif f.startswith("r"):
@@ -191,6 +193,8 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
         marker = "caustic-eye: " + ("studio" if mode == "studio" else "fused")
         if diag.count(marker) < len(spp) * int(runs):
             raise RuntimeError(f"specialization missing {log}")
+    if "NB_CAUSTICS_ALLOC" in opts and f"caustic-allocation: {opts['NB_CAUSTICS_ALLOC']}" not in diag:
+        raise RuntimeError(f"missing allocation {log}")
     if "NB_CAUSTICS_RECON" in opts and "caustic-reconstruction:" not in diag:
         raise RuntimeError(f"missing photon correction {log}")
     if "c" in flags and "caustic-curves:" not in diag:
