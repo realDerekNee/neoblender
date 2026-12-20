@@ -22,6 +22,20 @@ indices use integer arithmetic. Byte conversion uses bounded temporary
 chunks and keeps the original image dimensions. The graph version and
 the public material layout are unchanged.
 
+Geometric queries retain the low four flags. For Ambient Occlusion the
+high bits now store samples minus one (1–128 samples). Old snapshots use
+one probe. Visibility is averaged before the graph evaluates a ramp or
+mixer. Bevel uses the projected axes derived from the geometric normal
+and the Cycles branch sample index. Both use a separate sampler copy.
+The existing single-query restriction and the local AO nearest-hit
+approximation are unchanged.
+
+The five audit R5 patches through ea9961d were applied together. Keep
+the point and sun hit dispatch after the light falloff patch. The
+d58e448 port passed 45/45 physics and 6/6 small-light checks on Metal.
+The product profile scored 37/45 and 3/6. Spatial comparisons remain
+7/9 for both, with port2 and port60 over the error threshold.
+
 The first near-clipped lens ray now identifies a surrounding volume by
 the closest volume boundary, including boundaries behind opaque hits.
 Shadow segments accumulate signed medium crossings clamped to the

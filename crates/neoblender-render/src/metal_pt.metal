@@ -3617,14 +3617,22 @@ inline float4 node_queries(thread const Accels &a,thread const Ctx &c,thread Sam
             if(radius<=0.f || min_pdf<8.f)return float4(sn,1.f);
             Sampler probe=s;
             probe.pixel_seed=hash_combine(s.pixel_seed,0x4245564cu);
-            make_frame(q.ng,t,b);
+            // Cycles projects onto two axes based on (1,1,1) cross
+            // Ng. Their directions matter at sharp edges with finite
+            // sample counts since the weighted normal is normalized.
+            float3 basis=(q.ng.x==q.ng.y && q.ng.x==q.ng.z)?float3(-1,1,1):float3(1);
+            t=node_unit(cross(basis,q.ng));
+            b=cross(q.ng,t);
             // Sample a normalized cubic radial kernel on three orthogonal
             // disks. Reweight the projected surface densities with power MIS.
             uint samples=uint(clamp(reg[uint(op[1].z)].x,1.f,128.f));
             float3 sum=0.f;
             for(uint j=0;j<samples;j++){
+                // The branch index extends the sample sequence. Keep
+                // both disk coordinates on the same Sobol dimensions.
+                probe.group=s.group;
+                probe.sample_index=s.sample_index*samples+j;
                 float2 xi=next4(probe,c.sobol).xy;
-                xi.x=(float(j)+xi.x)/float(samples);
                 float3 view=q.ng,side=t,up=b;
                 float phase=2.f*xi.x;
                 if(xi.x>=.5f){
@@ -3679,12 +3687,23 @@ inline float4 node_queries(thread const Accels &a,thread const Ctx &c,thread Sam
             return float4(node_unit(sn+(beveled-original)),1);
         }
         if(radius<=0.f)return float4(n,1.f);
-        float2 u=next4(s,c.sobol).xy;
-        float3 dir=to_world(sample_cos_hemisphere(u.x,u.y),t,b,sn);
-        HitG other=beauty_hit(a,c,offset_ray(p,dot(dir,gn)>0.f?gn:-gn),dir,h.tri);
-        bool occluded=other.hit && other.t<radius;
-        if(occluded && (mode&8u))occluded=c.tris[other.tri].obj==c.tris[h.tri].obj;
-        return float4(sn,occluded?0.f:1.f);
+        // AO feeds nonlinear ramps. Average the visibility samples before
+        // evaluating those sockets, independently of the continuation RNG.
+        uint samples=(mode>>4)+1u;
+        Sampler probe=s;
+        probe.pixel_seed=hash_combine(s.pixel_seed,0x414f5241u);
+        uint visible=0u;
+        for(uint j=0;j<samples;j++){
+            probe.group=s.group;
+            probe.sample_index=s.sample_index*samples+j;
+            float2 u=next4(probe,c.sobol).xy;
+            float3 dir=to_world(sample_cos_hemisphere(u.x,u.y),t,b,sn);
+            HitG other=beauty_hit(a,c,offset_ray(p,dot(dir,gn)>0.f?gn:-gn),dir,h.tri);
+            bool occluded=other.hit && other.t<radius;
+            if(occluded && (mode&8u))occluded=c.tris[other.tri].obj==c.tris[h.tri].obj;
+            if(!occluded)visible++;
+        }
+        return float4(sn,float(visible)/float(samples));
     }
     return float4(n,1);
 }

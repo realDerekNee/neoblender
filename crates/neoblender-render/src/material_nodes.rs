@@ -271,6 +271,12 @@ impl Program {
             let packed = op[0] == "image8";
             let mode = if code == 15 {
                 index(&op[1], 128)? | (usize::from(packed) << 7)
+            } else if code == 37 {
+                let query = index(&op[1], 128 << 4)?;
+                if query & 2 != 0 && query != 2 {
+                    return Err("invalid bevel flags".into());
+                }
+                query
             } else {
                 index(&op[1], 256)?
             };
@@ -409,6 +415,27 @@ mod tests {
         assert_eq!(p.rows[17 + 129 * 4 + 1][3], prev);
         ops[68][2] = json!([68]);
         assert!(registers(&ops, &[]).is_err());
+    }
+
+    #[test]
+    fn occlusion_sample_bits_are_bounded_and_separate_from_bevel() {
+        for (mode, valid) in [
+            (0, true),
+            (2, true),
+            (245, true),
+            (2045, true),
+            (2048, false),
+            (18, false),
+        ] {
+            let d = json!({"node_instance":vec![[0.;4];11],"node_graph":{"version":2,
+                "ops":[["constant",0,[],[[1,1,1,1]]],["occlusion",mode,[0,0,0],[]]],
+                "leaves":[[0,0,vec![0;28]]]}});
+            let result = Program::read(Path::new("."), &d, &mut Atlas::default());
+            assert_eq!(result.is_ok(), valid, "query mode {mode}");
+            if let Ok(program) = result {
+                assert_eq!(program.rows[17][1], mode as f32);
+            }
+        }
     }
 
     #[test]

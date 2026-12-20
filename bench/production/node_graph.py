@@ -338,7 +338,12 @@ class Compiler:
         if t in ("AMBIENT_OCCLUSION", "BEVEL"):
             require(not any(op[0] == "occlusion" for op in self.ops), "multiple geometric queries")
             bevel = t == "BEVEL"
-            mode = 2 if bevel else int(out.name == "AO") + 4 * int(n.inside) + 8 * int(n.only_local)
+            mode = 2
+            if not bevel:
+                require(1 <= n.samples <= 128, "invalid AO samples")
+                # Old graphs omit the upper bits and retain one probe.
+                mode = int(out.name == "AO") | (int(n.inside) << 2) | (int(n.only_local) << 3)
+                mode |= (n.samples - 1) << 4
             return self.emit(
                 "occlusion",
                 [
