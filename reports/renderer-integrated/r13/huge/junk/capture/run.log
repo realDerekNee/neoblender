@@ -1,0 +1,62 @@
+verified idle Studio worker 72020 (602, 50385, 25246, 187622, 44, 9883221375, 1138623047656708, 4)
+2026-12-20T12:56:14 lock 40280 Blender NB_PHYSICS_REFERENCE 0
+2026-12-20T12:56:29 end 40280 0
+MEMORY_BYTES 6424058744 6602973176
+
+00:00.275  blend            | Read blend: "/Users/dereknee/Documents/flowith/.scene-library/dl/junk-shop/x/junkshop/main.blend"
+MATERIAL Background Pipes 17 [0] []
+MATERIAL Background Pipes Closer 17 [0] []
+MATERIAL Background Wall 17 [0] []
+MATERIAL Background Cylinders 17 [0] []
+MATERIAL Background Cube 17 [0] []
+MATERIAL Gears 17 [0] []
+MATERIAL Floor Background 17 [0] []
+MATERIAL POBox 17 [0] []
+MATERIAL Store Wall 17 [0] []
+MATERIAL Ceiling 17 [0] []
+MATERIAL Furniture 31 [0] []
+TANGENT Furniture Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL Table cloth 24 [0] []
+MATERIAL Tools 17 [0] []
+TANGENT Tools Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL Ads 20 [0] []
+TANGENT Ads Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL Floor Front 17 [0] []
+MATERIAL Front Pipes.001 17 [0] []
+MATERIAL Props 17 [0] []
+MATERIAL Stoplight 19 [0, 7] []
+MATERIAL Table 17 [0] []
+MATERIAL Tickets 17 [0] []
+MATERIAL Hair 16 [0, 14, 14] []
+HAIR Face ParticleSettings.002 8 1600 1025
+BULK ParticleSettings.002 True
+HAIR Face ParticleSettings.006 8 1600 1025
+BULK ParticleSettings.006 True
+MATERIAL Face 26 [0] []
+MATERIAL Eyes 17 [0] []
+MATERIAL Hat 17 [0] []
+TANGENT Hat Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL Body 26 [0] []
+MATERIAL Vest 17 [0] []
+MATERIAL Gloves 17 [0] []
+MATERIAL Old Robots 19 [0, 7] []
+MATERIAL RadioNes 20 [0, 7] []
+MATERIAL Cristal 22 [0, 6] []
+MATERIAL Weigth 17 [0] []
+MATERIAL MrCatPC 20 [0, 7] []
+TANGENT MrCatPC Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL Cloth Pipes 17 [0] []
+TANGENT Cloth Pipes Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL Wheel Robot 20 [0, 7] []
+MATERIAL Cat Helmet 17 [0] []
+MATERIAL Light Block 6 [1] []
+RESULT {"stats": {"degenerate": 0, "points": 3286400, "corners": 20368320, "extra": 0, "strands": 3200, "triangles": 6789440, "expanded": 6789440, "placements": 38, "mesh_records": 36}, "atlas": {"hits": 0, "saved": 0, "written": 3170893824, "read": 0.18495400296524167, "pack": 2.3326427936553955, "write": 1.3708505367394537, "pngs": 0}, "before_evaluation": false, "restored": null, "started_at": 1138623.672687375, "manifest_ms": null, "geometry_ms": null, "layout_ms": null, "published_ms": null, "parts": {"triangulate_ms": 5.327543709427118, "write_ms": 65.64979185350239, "tangents_ms": 2264.6949549671263, "depsgraph": 0.15686937514692545, "bulk_meshes": 36, "bulk_instances": 36, "bulk_triangles": 6789440, "borrowed_bytes": 448220524, "copied_bytes": 0, "bulk_read_ms": 47.8914154227823, "bulk_expand_ms": 65.64979185350239, "program": 8.599200207274407, "mesh_object": 10.919083254178986, "place": 0.0007063308730721474, "tangent_fallbacks": 6, "bulk_keys": 3280000, "paths": 0.04625958320684731}, "seconds": 13.799230500124395, "open_ms": 193.06808291003108, "notes": [], "channel_bindings": [], "external": null}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

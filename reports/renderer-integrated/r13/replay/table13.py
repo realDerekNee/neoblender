@@ -18,6 +18,9 @@ labels={k:k for k in e.SUITE}
 labels.update(phone_dark='optical',perfume_glass='perfume',speaker_light='speakerfinal' if (d/'batch-speakerfinal.log').exists() else 'speaker')
 ref={'phone_dark':'8192','perfume_glass':'8192','speaker_light':'8192','monster':'512','classroom':'512',
      'spring':'2 × 128','junk':'2 × 128','water':'4 × 2048','volume':'8 × 256','film':'256 / 帧'}
+if (d/'batch-junkplain.log').exists():labels['junk']='junkplain'
+labels['classroom']='classroomfull'
+if (d/'batch-monsterfull.log').exists():labels['monster']='monsterfull'
 select=read('verified.json',{})
 errors=read('verification-errors.json',{})
 manual=read('observations.json',{})

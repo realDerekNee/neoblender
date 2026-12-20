@@ -1,0 +1,20 @@
+{
+  "command": [
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/int13/production",
+    "{\"out\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/production/monster/int13\", \"name\": \"monster\", \"height\": 1080, \"runs\": 3, \"chunks\": 1, \"ref\": false, \"seed\": 42, \"part\": 0, \"parts\": 1, \"spp\": 8, \"tag\": \"neo_8\", \"profile\": \"scene\", \"capture_linear\": true, \"smooth_falloff\": true, \"sun_sampling\": \"split\", \"light_sampling\": \"auto\"}"
+  ],
+  "owner": "56242",
+  "head": "d4b69a442f04b012b2b04eb5f411d219305547f7",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_BENCH_MEASURE_LAUNCH": 1,
+    "NB_PHYSICS_REFERENCE": 0,
+    "NB_BENCH_TIMEOUT_S": 180,
+    "NB_RENDER_CORE": 1,
+    "NB_ADAPTIVE": 0,
+    "RAYON_NUM_THREADS": 5,
+    "NB_CLAMP_INDIRECT": 1,
+    "NB_FILTER_GLOSSY": 1
+  },
+  "program": "d7336a8d1486018d22391358ae13d8deb560da2b13279cb911d450926d864d0a"
+}

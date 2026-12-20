@@ -1,0 +1,97 @@
+{
+  "scene": "monster",
+  "head": "d4b69a442f04b012b2b04eb5f411d219305547f7",
+  "tag": "cycles",
+  "seed": 42,
+  "cap": 32,
+  "owner": "56242",
+  "clean": true,
+  "reference": "1dd1bbe97c6de2ee56a16be99cf4104c11290a717e34aa99357e97155ab698b0",
+  "input": "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d",
+  "raw": "2106686b3e9d8e859625e9b3710177fdee04a038f98e624cb7afccb02120228b",
+  "display": "78863320b4433e079363a2c82e1839bd94e8a41f3a3014877f0a1f696d38d227",
+  "row": {
+    "out": "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/production/monster/int13",
+    "name": "monster",
+    "height": 1080,
+    "runs": 3,
+    "chunks": 1,
+    "ref": false,
+    "seed": 42,
+    "part": 0,
+    "parts": 1,
+    "spp": 32,
+    "tag": "cycles_32",
+    "profile": "scene",
+    "capture_linear": true,
+    "device": [
+      "Apple M4 Pro (GPU - 20 cores)"
+    ],
+    "applied_profile": "scene",
+    "source_controls": [
+      0.0,
+      10.0,
+      1.0
+    ],
+    "controls": [
+      0.0,
+      10.0,
+      1.0
+    ],
+    "transport_depth": [
+      18,
+      6
+    ],
+    "path_limits": [
+      18,
+      6,
+      6,
+      18,
+      0,
+      12
+    ],
+    "seeds": [
+      42,
+      42,
+      42
+    ],
+    "ms": [
+      3500.566749833524,
+      2347.0987919718027,
+      2287.9453329369426
+    ],
+    "blender": "5.3.0",
+    "frame": 1,
+    "exposure": 0.30000001192092896,
+    "width": 1080,
+    "denoise": true,
+    "file_to_png_ms": 7394.18,
+    "warm_ms": 2317.5220624543726
+  },
+  "linear": {
+    "noise_pct": 11.072825707306224,
+    "nrmse_pct": 11.074979733804206,
+    "bias_pct": -0.21193090113126561,
+    "rgb_pct": [
+      -0.04174610089913563,
+      0.026594790834060293,
+      -1.047186586273666
+    ],
+    "worst_pct": 1.047186586273666,
+    "negative": 0,
+    "psnr": 36.10388334795387
+  },
+  "image": {
+    "noise_pct": 5.423292202603687,
+    "nrmse_pct": 5.4265780247661315,
+    "bias_pct": 0.06129940463553057,
+    "rgb_pct": [
+      0.1763616624019604,
+      0.17283110221358888,
+      -0.30600497893482714
+    ],
+    "worst_pct": 0.30600497893482714,
+    "negative": 0,
+    "psnr": 34.68102333436803
+  }
+}

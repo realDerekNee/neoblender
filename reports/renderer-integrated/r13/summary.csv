@@ -2,10 +2,10 @@ scene,name,machine,head,blender,physical,certified,temporal,ticket,owner,referen
 phone_dark,手机,Mac mini M4 Pro 20 GPU 64 GiB,d4b69a442f04b012b2b04eb5f411d219305547f7,5.3.0 02f0899d78e3,True,False,,optical,10705,8192,,,,,,,,,第二颗种子未过，下一档受外部进程打断,optical-trials.csv
 perfume_glass,香水,Mac mini M4 Pro 20 GPU 64 GiB,d4b69a442f04b012b2b04eb5f411d219305547f7,5.3.0 02f0899d78e3,True,True,,perfume,75481,8192,128 / 0.025,4342.471583979204,2304.784708,5.921121615543685,5.812055846811848,0.3021867405857508,0.5768235601403446,1.8841115913804491,通过，暗部仍有斑,perfume-trials.csv
 speaker_light,音箱,Mac mini M4 Pro 20 GPU 64 GiB,d4b69a442f04b012b2b04eb5f411d219305547f7,5.3.0 02f0899d78e3,True,False,,speaker,91869,8192,,,,,,,,,参考块 5120 低 0.720%，未进入计时,
-classroom,Classroom,Mac mini M4 Pro 20 GPU 64 GiB,d4b69a442f04b012b2b04eb5f411d219305547f7,5.3.0 02f0899d78e3,True,False,,classroom,,512,,,,,,,,,待排,
-monster,Monster,Mac mini M4 Pro 20 GPU 64 GiB,d4b69a442f04b012b2b04eb5f411d219305547f7,5.3.0 02f0899d78e3,True,False,,monster,,512,,,,,,,,,待排,
+classroom,Classroom,Mac mini M4 Pro 20 GPU 64 GiB,d4b69a442f04b012b2b04eb5f411d219305547f7,5.3.0 02f0899d78e3,True,False,,classroomfull,,512,,,,,,,,,待排,
+monster,Monster,Mac mini M4 Pro 20 GPU 64 GiB,d4b69a442f04b012b2b04eb5f411d219305547f7,5.3.0 02f0899d78e3,True,False,,monster,56242,512,,,,,,,,,读贴图前退出，已离线验证 51 张图,monster-trials.csv
 volume,体积,Mac mini M4 Pro 20 GPU 64 GiB,d4b69a442f04b012b2b04eb5f411d219305547f7,5.3.0 02f0899d78e3,True,False,,volume,,8 × 256,,,,,,,,,待排,
 water,焦散,Mac mini M4 Pro 20 GPU 64 GiB,d4b69a442f04b012b2b04eb5f411d219305547f7,5.3.0 02f0899d78e3,True,False,,water,,4 × 2048,,,,,,,,,待排,
 film,六秒手机片,Mac mini M4 Pro 20 GPU 64 GiB,d4b69a442f04b012b2b04eb5f411d219305547f7,5.3.0 02f0899d78e3,True,False,False,film,,256 / 帧,,,,,,,,,待排,
 spring,Spring,Mac mini M4 Pro 20 GPU 64 GiB,d4b69a442f04b012b2b04eb5f411d219305547f7,5.3.0 02f0899d78e3,True,True,,spring,25248,2 × 128,12,13106.299229082651,3670.08145903884,22.065370085501936,17.645102707651024,0.12236060107017797,0.141535410689692,3.57111943572911,通过，单帧，有毛发驱动警告,spring-trials.csv
-junk,Junk Shop,Mac mini M4 Pro 20 GPU 64 GiB,d4b69a442f04b012b2b04eb5f411d219305547f7,5.3.0 02f0899d78e3,True,False,,junk,,2 × 128,,,,,,,,,排队中,
+junk,Junk Shop,Mac mini M4 Pro 20 GPU 64 GiB,d4b69a442f04b012b2b04eb5f411d219305547f7,5.3.0 02f0899d78e3,True,False,,junk,40280,2 × 128,,,,,,,,,工程未开启合成器，缺完整输出与参考,

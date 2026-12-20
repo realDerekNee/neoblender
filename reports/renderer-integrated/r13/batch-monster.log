@@ -1,0 +1,29 @@
+Sun Dec 20 13:14:26 PST 2026 TAKE monster 56242
+target/int13/gpu_bench: OK
+target/int13/instanced: OK
+target/int13/libnbmesh.dylib: OK
+target/int13/neoblender: OK
+target/int13/production: OK
+target/int13/volume_frames: OK
+target/int13/volume_ir: OK
+FROZEN d4b69a442f04b012b2b04eb5f411d219305547f7 REPORT_HEAD 343a96af84afeec01f01b10ee7b7737d46ac44ff
+verified idle Studio worker 72020 (602, 50882, 25460, 189256, 44, 9994807416, 1139716270144791, 4)
+verified idle Studio worker 72020 (602, 50882, 25460, 189256, 44, 9995046750, 1139717320316000, 4)
+verified idle Studio worker 72020 (602, 50882, 25460, 189256, 44, 9995199250, 1139718369012208, 4)
+verified idle Studio worker 72020 (602, 50882, 25460, 189256, 44, 9995315666, 1139719428403375, 4)
+verified idle Studio worker 72020 (602, 50882, 25460, 189256, 44, 9995434666, 1139720487815958, 4)
+verified idle Studio worker 72020 (602, 50882, 25460, 189256, 44, 9995602708, 1139721549701333, 4)
+verified idle Studio worker 72020 (602, 50882, 25460, 189256, 44, 9995744333, 1139722589481375, 4)
+verified idle Studio worker 72020 (602, 50882, 25460, 189256, 44, 9995878333, 1139723647346791, 4)
+verified idle Studio worker 72020 (602, 50882, 25460, 189256, 44, 9996062125, 1139724693304000, 4)
+Sun Dec 20 13:14:36 2026 start cycles_32 295 remaining
+Sun Dec 20 13:14:57 2026 monster cycles_32 2317.5220624543726 11.072825707306224 -0.21193090113126561 1.047186586273666
+Sun Dec 20 13:14:57 2026 start capture_scene 274 remaining
+Sun Dec 20 13:15:11 2026 start neo_8 260 remaining
+Sun Dec 20 13:15:12 2026 EXCLUDED neo_8 250 verified idle Studio worker 72020 (602, 50896, 25466, 189302, 44, 9999458666, 1139760846298250, 4)
+2026-12-20T13:15:12 lock 5624 NB_PHYSICS_REFERENCE 0
+
+thread 'main' (45319426) panicked at crates/neoblender-render/examples/production.rs:20:9:
+assertion failed: path.is_file()
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+2026-12-20T13:15:12 end 56242 -6

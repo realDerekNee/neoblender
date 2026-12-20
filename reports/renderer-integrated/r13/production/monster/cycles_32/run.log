@@ -1,0 +1,9 @@
+verified idle Studio worker 72020 (602, 50882, 25460, 189256, 44, 9996255083, 1139725626015750, 4)
+2026-12-20T13:14:37 lock 56242 Blender NB_PHYSICS_REFERENCE 0
+2026-12-20T13:14:57 end 56242 0
+
+00:00.217  blend            | Read blend: "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/monster_under_the_bed_sss_demo_by_metin_seven.blend"
+RESULT {"device": ["Apple M4 Pro (GPU - 20 cores)"], "applied_profile": "scene", "source_controls": [0.0, 10.0, 1.0], "controls": [0.0, 10.0, 1.0], "transport_depth": [18, 6], "path_limits": [18, 6, 6, 18, 0, 12], "seeds": [42, 42, 42], "ms": [3500.566749833524, 2347.0987919718027, 2287.9453329369426], "blender": "5.3.0", "frame": 1, "exposure": 0.30000001192092896, "width": 1080, "height": 1080, "denoise": true, "file_to_png_ms": 7394.18}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

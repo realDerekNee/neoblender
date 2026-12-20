@@ -1,10 +1,10 @@
 {
   "certified": 2,
-  "tickets_completed": 5,
-  "scenes_with_ticket": 4,
+  "tickets_completed": 7,
+  "scenes_with_ticket": 6,
   "measured_scenes": 2,
-  "wait_s": 6949,
-  "hold_s": 597,
+  "wait_s": 8616,
+  "hold_s": 697,
   "longest_lease_s": 197,
   "full_suite": null,
   "rows": [
@@ -86,7 +86,7 @@
       "physical": true,
       "certified": false,
       "temporal": null,
-      "ticket": "classroom",
+      "ticket": "classroomfull",
       "owner": null,
       "reference_spp": "512",
       "neo_setting": null,
@@ -110,7 +110,7 @@
       "certified": false,
       "temporal": null,
       "ticket": "monster",
-      "owner": null,
+      "owner": "56242",
       "reference_spp": "512",
       "neo_setting": null,
       "cycles_ms": null,
@@ -120,8 +120,8 @@
       "neo_abs_bias_pct": null,
       "neo_worst_rgb_pct": null,
       "ratio": null,
-      "result": "待排",
-      "evidence": ""
+      "result": "读贴图前退出，已离线验证 51 张图",
+      "evidence": "monster-trials.csv"
     },
     {
       "scene": "volume",
@@ -225,7 +225,7 @@
       "certified": false,
       "temporal": null,
       "ticket": "junk",
-      "owner": null,
+      "owner": "40280",
       "reference_spp": "2 × 128",
       "neo_setting": null,
       "cycles_ms": null,
@@ -235,7 +235,7 @@
       "neo_abs_bias_pct": null,
       "neo_worst_rgb_pct": null,
       "ratio": null,
-      "result": "排队中",
+      "result": "工程未开启合成器，缺完整输出与参考",
       "evidence": ""
     }
   ]

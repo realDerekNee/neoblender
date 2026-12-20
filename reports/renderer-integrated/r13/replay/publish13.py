@@ -51,7 +51,9 @@ report=f'''# NeoBlender 集成 R13
 
 {now} 更新 · Mac mini，Apple M4 Pro 20 核 GPU，64 GiB · Blender 5.3.0，02f0899d78e3 · [冻结清单](runtime.sha256)
 
-**统一噪声和偏差门已通过 {len(valid)}/10**，{score}。{headline}该数字只评价全图指标，香水瓶内暗部存在可见斑块。未过滤的回归还剩一个失败。四个独立留出场景保持封存。
+**统一噪声和偏差门已通过 {len(valid)}/10**，{score}。{headline}香水瓶内暗部仍有可见斑块。未过滤的回归还剩一个失败。四个独立留出场景保持封存。
+
+已领过票的场景共 {stats['scenes_with_ticket']} 项，得到完整两端计时的场景共 {stats['measured_scenes']} 项。首测与补测分开记录。当前 R13 仍需补测的项目见[交接清单](NEXT.md)。本期交付不覆盖定稿留出验收。
 
 ## 手机结论
 

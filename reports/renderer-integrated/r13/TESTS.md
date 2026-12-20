@@ -18,3 +18,9 @@
 窗口断言位于 crates/neoblender-render/src/lib.rs 的 gpu_matches_cpu_in_a_window。窗口裁切自身与整帧对应区域一致，失败发生在最后的跨设备比较。R12 在引入本轮可选后端之前已有该误差，关闭波前并未消除。显式传输能改变结果，尚不能据此把差异归因于某个字段。两组成功对照不抵消默认失败。
 
 用例 core_metal_checkpoint 与 core_metal_replay 主动注入失败来验证恢复。四条 injected test failure 日志来自场景计时结束后的测试进程，未将这些重试算作任何场景样本。共用设备的测试全部随场景持票，场景的计时和参考先结束，再跑专项。补测名称只证明该入口有成功记录，不代表所有参数组合都已覆盖。
+
+
+## 第二次同步后的隔离检查
+
+- [计分器](quality-tests.log) 8 项通过，补测了缺字段、无法作为耗时的布尔值与偏差边界。[未启用合成器的 Combined 传递](huge/junk/direct-check.log) 2 项通过。[Monster](production/monster/finish-test.log) 51 张图的原始输入和离线转换全部核验。
+- [方向性材质修补](directional/README.md)以独立归档构建。CPU 合成输入验证旧、新分支行为。独立 Metal 命令行组件缺失，GPU 实测尚未完成。它没有进入本轮计时版本。

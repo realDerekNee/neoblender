@@ -5,7 +5,7 @@ import csv,json,numpy as np
 import lane13 as l
 import equal_noise as e
 
-for label in ['spring','junk']:
+for label in ['spring','junk','junkplain']:
     d=l.o/'huge'/label
     if not (d/'quality.json').exists():continue
     if not any(' END '+label+' ' in r for r in (l.o/'queue.log').read_text().splitlines()):continue

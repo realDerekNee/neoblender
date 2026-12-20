@@ -112,7 +112,16 @@ def real(s,a):
     assert all(l.digest(previous/f)==h for f,h in receipts['files'].items())
     common=e.load(d/'common.npy')
     rows=[]
-    for p in sorted(d.glob('*/record.json')):
+    evidence=d/'complete' if a['scene'].endswith('full') else d
+    if (evidence/'capture.json').is_file() and a['scene'].endswith('full'):
+        capture=l.read(evidence/'capture.json')
+        verify_job(evidence/'capture_scene',a)
+        maps=l.read(evidence/'material-maps.json')
+        assert all(f'map{k}.png' in maps['files'] for k in maps['referenced'])
+        source=l.root/'target/production'/s/'int13complete'
+        assert capture['input']==receipts['source']
+        assert all(l.digest(source/k)==capture['files'][k]==h for k,h in maps['files'].items())
+    for p in sorted(evidence.glob('*/record.json')):
         r=confirm(s,l.read(p),d/'common.npy',a)
         req,text=verify_job(p.parent,a)
         t=r['row'];require_saved(src,t)
@@ -122,7 +131,9 @@ def real(s,a):
         assert l.digest(p.parent/(t['tag']+'.png'))==r['display']
         replay(r,p.parent/(t['tag']+'.f32'),common);rows.append(r)
     if not any(r['tag']=='cycles' for r in rows):return None
-    return one(s,s,rows,(42,))
+    if any(r['tag']=='neo' for r in rows):
+        assert (evidence/'capture.json').is_file()
+    return one(s,a['scene'],rows,(42,))
 def certified(action,s,a):
     import extra_proof13
     if s in ('classroom','monster'):return real(s,a)
@@ -140,7 +151,7 @@ if __name__=='__main__':
     passed={}
     excluded={}
     for action,s in [('phone','phone_dark'),('optical','phone_dark'),('perfume','perfume_glass'),('speakerfinal','speaker_light'),
-                     ('monster','monster'),('classroom','classroom'),('spring','spring'),('junk','junk'),('volume','volume'),('water','water')]:
+                     ('monster','monster'),('monsterfull','monster'),('classroomfull','classroom'),('spring','spring'),('junk','junk'),('junkplain','junk'),('volume','volume'),('water','water')]:
         try:
             a=lease(action)
             if not a:continue

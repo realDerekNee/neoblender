@@ -28,7 +28,7 @@ def combined_hash(rows):
 
 def large(s,lease,verify):
     from huge13 import source
-    d=l.o/'huge'/s
+    d=l.o/'huge'/lease['scene']
     if not (d/'quality.json').exists():return [],()
     src,entry=source(l,s)
     proof=l.read(d/'quality.json')
@@ -53,6 +53,9 @@ def large(s,lease,verify):
     assert n['metal_rt'] and n['cycles_directional'] and n['spp']==t['cap'] and n['seed']==17431
     assert cy['configured']==cy['project_device']==post['configured']==high['configured']
     assert all(post[k]==st[k] for k in ('view','look')) and st['res']==[n['width'],n['height']]
+    if not st['compositor']:
+        assert post['compositor'] is False and post['passes']==[0] and post['version']==cy['version']
+        assert all(post[k]==st[k] for k in ('gamma','exposure','camera','frame'))
     control=l.read(d/'controls.json')
     assert cap['stats']==control['stats'] and control['frame']==st['frame']
     np.testing.assert_array_equal(np.asarray(n['effective_controls'],np.float32),np.asarray(control['expected'],np.float32))
