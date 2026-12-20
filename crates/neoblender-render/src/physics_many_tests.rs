@@ -102,3 +102,53 @@ fn physics_many_rect_and_mis() {
     );
     assert!(max_mass < 0.001 && max_pdf < 3e-6 && max_mis < 1e-6);
 }
+
+#[test]
+fn physics_many_power_distance_and_support() {
+    // Equal size and colour. Relative weights are 1, 4, 1/4, 1/2 and 0.
+    // The last case must retain nonzero proposal support after mixing.
+    let mut scene = rig(139);
+    for (i, l) in scene.lights.iter_mut().enumerate().take(5) {
+        let h = if i == 2 { 4.0 } else { 2.0 };
+        l.color = [1.; 3];
+        l.energy = if i == 1 { 4. } else { 1. };
+        l.kind = LightKind::Area {
+            position: [0., 0., h],
+            target: match i {
+                3 => [3f64.sqrt(), 0., h - 1.],
+                4 => [0., 0., h + 1.],
+                _ => [0.; 3],
+            },
+            size: [0.2; 2],
+        };
+    }
+    scene.lights[20].kind = LightKind::Point {
+        position: [0., 1., 1.],
+        radius: 0.01,
+    };
+    let env = cached_env_map(&scene.environment);
+    let ls = build_lights(&scene, &[], 2., &[], &env);
+    let p = [0.; 3];
+    let weight = panel_weight(&ls, p, 0);
+    for (i, ratio) in [1., 4., 0.25, 0.5, 0.].iter().enumerate() {
+        assert!((panel_weight(&ls, p, i) / weight - ratio).abs() < 1e-5);
+    }
+    let mut integral = 0.;
+    let mut start = 0.;
+    for i in 0..ls.sel_pdf.len() {
+        let q = light_sel_pdf(&ls, p, i);
+        assert!(q > 0. && q.is_finite());
+        let (j, forward) = select_light(&ls, p, start + q * 0.5).unwrap();
+        assert_eq!(j, i);
+        assert_eq!(q, forward);
+        // Exact quadrature of a nonconstant integrand over every CDF interval.
+        let f = (i + 1) as f64;
+        integral += f64::from(q) * (f / f64::from(forward));
+        start += q;
+        if (i + 1) % PANEL_BLOCK == 0 || i + 1 == ls.sel_pdf.len() {
+            assert!((start - ls.sel_cdf[i + 1]).abs() < 2e-6);
+        }
+    }
+    assert!((integral - (139. * 140. / 2.)).abs() < 1e-8);
+    println!("mixed rig: integral={integral}, total={start}");
+}
