@@ -393,6 +393,9 @@ def check_schedule(args):
     if (getattr(args, "scene", None) == "sponza" and getattr(args, "fine_bands", False)
             and getattr(args, "group_bands", False)):
         raise ValueError("disabled grouped fine bands after a corrupt Sponza preview")
+    if (getattr(args, "scene", None) == "bistro" and getattr(args, "spp", 0) == 32
+            and args.height == 360 and args.bounded_bands and args.group_bands):
+        raise ValueError("disabled Bistro 360/32 grouped bounded trace after ErrorHang")
     # This exact forced-compile route stopped at the first Metal trace in
     # R8. Do not retry automatically or silently change its benchmark tier.
     if (getattr(args, "uncached_shaders", False) and args.mode == "fast"

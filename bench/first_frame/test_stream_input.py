@@ -118,6 +118,14 @@ class ProductTests(unittest.TestCase):
             else:
                 self.assertEqual(before[before.index("--mip") + 1], after[after.index("--mip") + 1])
 
+    def test_reject_stopped_bistro_diagnostic_before_launch(self):
+        from bench.first_frame.run import check_schedule
+        request = NS(scene="bistro", spp=32, height=360, group_bands=True, bounded_bands=True)
+        with self.assertRaisesRegex(ValueError, "Bistro"):
+            check_schedule(request)
+        request.spp = 12
+        check_schedule(request)
+
     def test_reject_stopped_sponza_schedule_before_launch(self):
         from first_open import command
         from bench.first_frame.run import check_schedule
