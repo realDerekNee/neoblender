@@ -836,9 +836,9 @@ fn repair_limits(samples: u32, quality: bool) -> [u32; TIERS] {
         // Disocclusions, sparse lighting measurements, bevels, dense penumbrae.
         return [
             samples,
-            (samples * 160).div_ceil(454),
-            (samples * 155).div_ceil(454),
-            (samples * 388).div_ceil(454),
+            (samples * 145).div_ceil(350),
+            (samples * 140).div_ceil(350),
+            (samples * 310).div_ceil(350),
         ];
     }
     let probes = (samples * 128).div_ceil(168);
@@ -971,6 +971,8 @@ mod temporal_queue_tests {
 
     #[test]
     fn dense_repairs_are_disjoint_and_bounded() {
+        assert_eq!(repair_limits(350, true), [350, 145, 140, 310]);
+        assert_eq!(repair_limits(168, false), [168, 128, 96, 128]);
         for samples in 1..=2048 {
             let limits = repair_limits(samples, true);
             let plan = Plan::new(24, 0, limits, [3, 5, 7, 9]).unwrap();

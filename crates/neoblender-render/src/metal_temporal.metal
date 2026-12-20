@@ -509,12 +509,13 @@ kernel void resolve_frame(constant Inputs &p [[buffer(0)]], device const Surface
                 }
             }
             if(nearX || nearY || (gain>.42f && change>.11f)) {
-                // Interleave measurements only when the two observations
-                // support a sufficiently bright, low-curvature estimate.
-                // Dark, high-variance penumbrae keep full spatial support.
+                // On dim receivers, alternate sites only if the two
+                // projections have comparable coverage and mild curvature.
+                // Deep shadows and fast changes keep all their sites.
                 float signal=dot(c,float3(.2126f,.7152f,.0722f));
                 bool dim=signal<.56f;
-                bool skip=!dim && risk<.041f && ((xy.x+xy.y)&1u)!=0u;
+                bool supported=!dim || (signal>.24f && bend<.31f && abs(a.w-b.w)<.001f);
+                bool skip=supported && risk<.15f && ((xy.x+xy.y)&1u)!=0u;
                 forecast[idx]=float4(c,(nearX?4.f:5.f)+(skip?2.f:0.f));
                 if(skip)return;
                 uint tier=(dim || risk>.065f)?3u:1u;
@@ -980,6 +981,12 @@ kernel void light_residual(constant Inputs &p [[buffer(0)]], device const Surfac
         float determinant=max(1.f,diag.x*diag.y-sxy*sxy);
         float2 slope=(sr*diag.yx-sxy*sr.yx)/determinant;
         float cover=max(0.f,weights-dot(sr,slope));
+        // Interleaved patches can end at a seam. Never interpret absent
+        // neighbours as a black illumination measurement.
+        if(f.w>=6.f && cover<.5f){
+            result[idx]=trim_penumbra(depth,forecast,size,xy,f.rgb*f.rgb);
+            return;
+        }
         float3 fit=(sum-dx*slope.x-dy*slope.y)/max(.001f,cover);
         fit+=(fit-broad/max(.001f,bw))*mix(mix(.55f,.26f,smooth),.05f,dark)*smoothstep(3.f,11.f,cover);
         float amount=smoothstep(.0001f,.045f,min(p.weights.x,1.f-p.weights.x));

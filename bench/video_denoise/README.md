@@ -512,10 +512,12 @@ substantial number of camera paths for accuracy and is not a speed preset.
   The observation spacing is then capped at six frames. At a request of
   64 spp, observation queues target 222/215/117/27 paths. Disocclusions,
   sparse lighting probes, bevels and high-risk receivers get
-  454/160/155/388 paths respectively. Bright rounded shoulders share
-  the last queue with nearby receivers. Other glints retain 454 paths.
+  350/145/140/310 paths respectively. Bright rounded shoulders share
+  the last queue with nearby receivers. Other glints retain 350 paths.
   Use the two one-sided slopes and the phase of the view interval to
-  choose between interleaved and dense measurements. Fit a local
+  choose between interleaved and dense measurements. On dim receivers
+  check for agreement between the projected footprints. Keep the forecast
+  if there is no local support for an untraced site. Fit a local
   linear model on the tangent, using only traced samples of the same
   object. Confidence falls with one-sided coverage. On dark diffuse
   receivers, a bounded filter uses forecast contrast to reduce highlight
@@ -530,9 +532,11 @@ substantial number of camera paths for accuracy and is not a speed preset.
   visible hit after a round trip. With simple lens settings the display
   stage also buffers a centered window of three distinct images to
   suppress changes at sharp edges. Identical holds retain their length.
-* For a stationary camera with object motion at 1080p, use 153/108/101/24
+* For a stationary camera with object motion at 1080p, use 153/89/110/27
   paths for moving silhouettes, moving interiors, curves or changing
-  grazing reflections, and other changing receivers. Each 6 × 6 block
+  grazing reflections, and other changing receivers. The first observation
+  also uses the moving interior budget on front-facing flat surfaces, so
+  long-lived history starts from a well-sampled estimate. Each 6 × 6 block
   has a 25-path lighting guide. Check the full 3 × 3 primary footprint,
   peak and coherent changes in the paired guides, and drift from the
   last refresh. A stable pixel can reuse its raw sums. Initialization,
