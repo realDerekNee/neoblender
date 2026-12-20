@@ -56,6 +56,9 @@ def summary(picks, dest):
                          ns=median(float(v["ns"]) for v in chosen),**worst,
                          edge_ok=mid["edge_ok"],peak_px=max(float(v["peak_px"]) for v in chosen) if n=="water" else "",
                          display_tag=mid["tag"],ref_sha=mid["ref_sha"]))
+        if dest==ROOT and len(seeds)==1:
+            for metric in ("x","min_x","max_x","extra_ms"):
+                rows[-1][metric]=""
         panel(dest, n, c, q[n,stock], q[n,mid["tag"]], len(seeds))
     csvfile(dest/"summary.csv",rows)
     speeds(dest,rows)
@@ -67,10 +70,10 @@ def panel(dest,n,cy,base,row,count):
     im,d=sheet(2050,1114)
     text(d,(36,24),label[n]+"    /    1920 × 1080",34,ink,True)
     text(d,(36,87),"同一曝光与 AgX 显示变换    ·    下两排为原尺寸裁切    ·    局部分数按完整验收框计算",22,muted)
-    text(d,(1510,31),"单种子筛选" if count==1 else f"按耗时排序的中间帧   /   {count} 个种子",25,teal,True)
+    text(d,(1510,31),"仅展示筛选帧" if count==1 else f"按耗时排序的中间帧   /   {count} 个种子",25,teal,True)
     fixed=12288 if n=="whisky" else 8192
     cols=[(None,f"Cycles  固定 {fixed}",ink),(cy,"Cycles  自适应 "+cy["cap"],gold),
-          (base,"R8  原配置",blue),(row,"入选配置  ·  种子 "+row["seed"],teal)]
+          (base,"R8  原配置",blue),(row,("筛选配置" if count==1 else "入选配置")+"  ·  种子 "+row["seed"],teal)]
     for j,(r,title,color) in enumerate(cols):
         x=36+j*500
         src=openpng(out/(r["png"] if r else cy["ref"]))
@@ -107,8 +110,11 @@ def speeds(dest,rows):
     for i,row in enumerate(rows):
         y=290+i*151
         text(d,(60,y+11),label[row["scene"]],29,ink,True)
-        text(d,(60,y+62),f'{row["median_ms"]/1000:.3f} 秒',23,muted)
+        text(d,(60,y+62),f'{row["median_ms"]/1000:.3f} 秒' if row["x"] else "复验未过",23,muted)
         for j,(key,color) in enumerate([("previous_x",muted),("baseline_x",blue),("x",teal)]):
+            if not row[key]:
+                text(d,(x(0)+12,y+j*39-7),"三种子未全部通过，不报倍数",22,red)
+                continue
             last=x(float(row[key]))
             yy=y+j*39
             d.rounded_rectangle((x(0),yy,last,yy+20),5,fill=color)
