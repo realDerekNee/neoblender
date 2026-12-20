@@ -1,0 +1,60 @@
+# 四层冷启动和同时间验收
+
+Sprite Fright 的 Blender 3.0 示例使用帧 155、960 × 480，原始启用层依次为 Background、Foreground、Fog_foreground、Fog_background。环境依赖见 [README](README.md) 和 [双种子协议](PAIRED.md)。请保留两个独立的 Cycles 512 spp 参考和上一版两个 16 spp 的原生输出。下面的命令从仓库根目录执行，使用新的输出目录。所有计时在本机完成。
+
+## 时间范围
+
+一张完整的冷帧占一次队列位置。进队和等待不计时，取得共享锁后才启动计时。计时从启动新 Blender 进程前开始，包含打开原工程、检查合成图、求值、渲染所有图层、合成、存盘和收尾。Neo 使用独立的 Metal 渲染器和 Python 合成器，Blender 负责读取和求值。Cycles 使用 Blender 的原合成图。两者都禁用自适应、降噪和动态种子，输出线性浮点。保留原项目的光路和色彩管理。互不读取对方的结果。冷启动指新进程、从原始工程开始，无跨帧导出缓存，保留操作系统文件缓存和驱动缓存。
+
+`--compact` 让一个后台线程校验和压缩已完成的原生中间文件，也计入总时长。压缩与下一层可重叠。每层计时包含原生渲染进程启动、场景解码、准备、上传、加速结构、追踪、读回及存盘。`cold-times.csv` 的 `capture` 与 `trace_save` 按层求和，再加 `assembly` 和 `other` 等于 `cold`。`prepared_scene` 含 `decode_scene`，`base_AS` 和 `instance_AS` 分别属于 `upload` 和 `gpu_render`，子项不能再加到父项上。每次释放锁后本工作树至少等 31 秒才再排队。无需手动套锁。
+
+## 冷帧
+
+```sh
+export BLENDER=/Applications/Blender.app/Contents/MacOS/Blender
+export NB_BENCH_LOCK=/Users/dereknee/Documents/flowith-space/.gpu-bench.lock
+cargo build --release -j2 -p neoblender-render --example production
+src=../render-layers-cache/sprite30/Blender-3.0.blend
+r=target/cold
+old=target/r2
+for seed in 42 83
+do
+    python3 bench/layers/cold.py "$src" "$r/neo-$seed" --seed "$seed" --height 480 --spp 16 --compact --share-holdouts || exit 1
+done
+python3 bench/layers/cold_times.py "$r/cold-times.csv" "$r/neo-42" "$r/neo-83"
+```
+
+默认只共享同帧、成员一致且满足约束的层。可用 `--isolated` 强制独立求值。`--share-holdouts` 额外检查纯遮罩或间接光子集。保留实例源范围、验证可见性、按层重新生成体积和灯数据。不能证明兼容的子集走单独捕获。检查 `capture.log` 的 `NB_LAYER_BATCH` 和 `cold.json` 的 `batch`。复用仅限当前帧的静态输入。每层有独立的渲染和合成输入，绝不复用像素。
+
+用已完成的高低档 Cycles 日志先估计下一次样本数。提供上一次完整冷帧目录作为最后一个参数时，采用最近一次完整启动的耗时估计固定开销。估计式只决定下一次试跑设置，无法生成分数。
+
+```sh
+python3 bench/layers/cycles_budget.py "$r/neo-42" "$old/ref-a" "$old/ref-b" "$old/low-a" "$old/low-b"
+# 先设置实测候选的整数 SPP42，下一次可把 cycles-42 追加到校准日志末尾
+python3 bench/layers/cold.py "$src" "$r/cycles-42" --cycles --seed 42 --spp "${SPP42:?}"
+python3 bench/layers/cycles_budget.py "$r/neo-83" "$old/ref-a" "$old/ref-b" "$old/low-a" "$old/low-b" "$r/cycles-42"
+python3 bench/layers/cold.py "$src" "$r/cycles-83" --cycles --seed 83 --spp "${SPP83:?}"
+```
+
+同时间判定采用预设容差。两个种子都须满足 `abs(Cycles 冷帧秒数 / Neo 冷帧秒数 − 1) ≤ 0.05`。有多个候选时只按时长选最接近的一次，保留其他实测时间。若整帧时间超出容差，仍记录误差，`equal_time_pass` 保持为假。无插值出图、按噪声换算样本或截去准备时间。
+
+## 对照
+
+```sh
+config=/Applications/Blender.app/Contents/Resources/5.2/datafiles/colormanagement/config.ocio
+set -- --high "$old/ref-a" "$old/ref-b" --low "$r/cycles-42" "$r/cycles-83" --neo "$r/neo-42" "$r/neo-83"
+python3 bench/layers/quality.py "$r/score" "$@" --wall --legacy-source "$src"
+python3 bench/layers/proof.py "$r/score" "$config" "$@"
+python3 bench/layers/material_scores.py "$r/score/materials.csv" "$@"
+set -- "$@" --previous "$old/ready/neo-42" "$old/ready/neo-83"
+python3 bench/layers/closeups.py "$r/score" "$config" "$@"
+python3 bench/layers/data_passes.py "$r/score/data-passes.csv" "$@"
+for seed in 42 83
+do
+    env -u PYTHONPATH "$BLENDER" -b --factory-startup -Y -t 3 --python-exit-code 2 -P bench/layers/readback.py -- "$r/cycles-$seed" "$r/neo-$seed/neo.exr" "$r/score/readback-$seed.json" || exit 1
+done
+```
+
+质量门槛同时要求两次单图对两张独立高样本参考的四种误差差值均不为正、单帧噪声不高于 Cycles、系统偏差不高于 Cycles。后两项由独立种子的差值与残差内积估计，详见 [双种子协议](PAIRED.md)。保留带符号的平方偏差估计，负值只在开方显示时截到零。高动态范围异常值全部保留。图像展示使用同一份 Filmic 变换，放大和双种子平均仅用于诊断。
+
+脸部矩形在前景层取左上原点的 x=[324,486)、y=[155,305)，最终合成按 Flip X 对位。固定材质遮罩取上一版两个种子都归于同一材质的像素。通道对照只看原工程开启的项目。深度把前后景分错和重叠区 Z 距离分开，法线把缺失、分量误差和重叠区夹角分开。Cryptomatte 分别对位检查 ID 位模式、权重和按 ID 实际提取的覆盖率 L1，最后一项允许排名互换。

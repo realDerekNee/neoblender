@@ -42,7 +42,7 @@ def checked(cmd, log, lease=False, env=None):
     return s
 
 
-def blender(src, script, job, log, lease):
+def blender(src, script, job, log, lease, *, debug_cycles=False):
     env = dict(
         os.environ,
         NB_BENCH_LAUNCH_NS=str(time.time_ns()),
@@ -61,6 +61,7 @@ def blender(src, script, job, log, lease):
             "4",
             "--python-exit-code",
             "2",
+            *(["--debug-cycles"] if debug_cycles else []),
             src,
             "-P",
             script,

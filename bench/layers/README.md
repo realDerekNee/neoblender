@@ -1,5 +1,7 @@
 # View Layer 与多通道渲染实验
 
+[整帧冷启动与同时间验收](COLD.md) 包含同帧图层共享、种子配对、面部和材质固定遮罩、深度、法线及 Cryptomatte 诊断。
+
 [第一轮结果](results/r1/README.md) 包含两个官网工程的逐通道数据、四个小场景专项和 R2 物理验收。
 
 此入口针对 Blender 5.2.x 和 Apple Silicon 上支持硬件光追的 Metal。仓库根目录编译 `production` 示例。Python 端需要 NumPy、SciPy、Pillow、OpenEXR 3.3+。项目文件只读，Blender 以 `-Y` 加载。所有输出目录使用新路径。

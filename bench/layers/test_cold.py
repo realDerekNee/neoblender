@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from cold import share_inputs
 from cold_times import laps
+from cycles_budget import estimate, measure
 from film_lease import earlier, remaining
 from quality import times
 
@@ -35,6 +36,24 @@ class ColdFrame(unittest.TestCase):
         times = laps(sample)
         self.assertAlmostEqual(times["decode_scene"], 1.299535)
         self.assertAlmostEqual(times["base_AS"], .4)
+
+    def test_sample_choice_from_completed_layers_not_progress(self):
+        meta = dict(frame=155, metal_devices=["GPU"], blender="5.2", size=[960, 480],
+                    adaptive=False, denoise=False, compositor=True, layers=["A", "B"],
+                    samples=4, render_and_save_seconds=9, cold_seconds=10)
+        (self.dest / "reference.json").write_text(json.dumps(meta))
+        log = self.dest / "cycles.log"
+        log.write_text("00.5 | Rendered 4 samples in 1 seconds\n   | Rendered 4 samples in 2 seconds\n")
+        with self.assertRaises(ValueError):
+            measure(self.dest)
+        log.write_text(log.read_text() + "   | Rendered 4 samples in 2 seconds\n")
+        row = measure(self.dest)
+        self.assertEqual(row["tracing"], 4)
+        older = dict(row, samples=6, tracing=5, seconds=40, full_clock=False)
+        self.assertEqual(estimate(12, [older, row])["try_spp"], 8)
+        self.assertEqual(estimate(2, [older, row])["try_spp"], 1)
+        with self.assertRaises(ValueError):
+            estimate(12, [row, row])
 
     def test_fifo_and_cooldown(self):
         pid = os.getpid()

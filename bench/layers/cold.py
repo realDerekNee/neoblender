@@ -122,7 +122,7 @@ def run_frame(a):
     if a.cycles:
         job = dict(out=str(folder), height=a.height, spp=a.spp, seed=a.seed, metal=True)
         start = time.perf_counter()
-        run.blender(a.source, run.HERE / "reference.py", json.dumps(job), folder / "cycles.log", True)
+        run.blender(a.source, run.HERE / "reference.py", json.dumps(job), folder / "cycles.log", True, debug_cycles=True)
         wall = time.perf_counter() - start
         meta = json.loads((folder / "reference.json").read_text())
         if not meta["metal_devices"] or (meta["seed"], meta["samples"]) != (a.seed, a.spp):
