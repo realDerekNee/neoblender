@@ -7,8 +7,7 @@
 //!   refraction) -> dielectric specular (layer albedo) -> Lambert diffuse; alpha as transparent pass-through
 //! * Next-event estimation with power-heuristic MIS: area lights (spherical-rectangle sampling, hittable by
 //!   non-camera rays), point/spot/sun, emissive triangles, importance-sampled world map
-//! * Product path limits: 12 / diffuse 4 / glossy 8 / transmission 12 / transparent 8.
-//!   Reciprocal scattering, sharp interfaces, no implicit HDR clamp. LEGACY_TRANSPORT restores R5.
+//! * Product: per-scene Cycles transport. Physics reference retains the strict R6 integrator.
 //! * Object-space procedural textures + bump identical to the node graphs the bridge writes
 //! * Denoising with OIDN's RT network: as Metal compute kernels (`metal_nn`, default for GPU previews) or
 //!   Intel OIDN itself (`oidn`), A-Trous fallback (`HB_DENOISER`); AgX Base display transform
@@ -32,6 +31,8 @@ use rayon::prelude::*;
 use std::f32::consts::{FRAC_1_PI, PI, TAU};
 use std::sync::OnceLock;
 
+pub(crate) mod transport;
+use transport::Transport;
 pub(crate) mod coat;
 pub(crate) mod conductor;
 mod glass_flux;
@@ -90,20 +91,11 @@ fn r6_product_specialization_needs_an_explicit_unclamped_reciprocal_preset() {
 }
 
 pub(crate) fn filter_glossy() -> bool {
-    static OPT: OnceLock<bool> = OnceLock::new();
-    *OPT.get_or_init(|| {
-        !physics_reference()
-            && (!reciprocal_bsdf() || neoblender_ir::envvar::var("FILTER_GLOSSY").as_deref() == Ok("1"))
-    })
+    !physics_reference()
 }
 
 pub(crate) fn physics_unclamped() -> bool {
-    static OPT: OnceLock<bool> = OnceLock::new();
-    *OPT.get_or_init(|| {
-        physics_reference()
-            || neoblender_ir::envvar::var("PHYSICS_UNCLAMPED").as_deref() == Ok("1")
-            || (reciprocal_bsdf() && neoblender_ir::envvar::var("CLAMP_INDIRECT").as_deref() != Ok("1"))
-    })
+    physics_reference() || neoblender_ir::envvar::var("PHYSICS_UNCLAMPED").as_deref() == Ok("1")
 }
 
 #[derive(Debug, Clone)]
@@ -251,23 +243,8 @@ pub struct PathTraceStats {
 }
 
 // Cycles defaults (Blender 5.x)
-const MAX_DIFFUSE: u32 = 4;
-const MAX_GLOSSY: u32 = 8;
-fn glossy_limit() -> u32 {
-    if reciprocal_bsdf() {
-        MAX_GLOSSY
-    } else {
-        4
-    }
-}
-#[cfg(target_os = "macos")]
-pub(crate) fn opaque_product_budget() -> u32 {
-    MAX_DIFFUSE + glossy_limit()
-}
-const MAX_TRANSMISSION: u32 = 12;
+#[cfg(test)]
 const MAX_TRANSPARENT: u32 = 8;
-const CLAMP_INDIRECT: f32 = 10.0 * 3.0;
-const FILTER_GLOSSY: f32 = 1.0;
 const COAT_IOR: f32 = 1.5;
 const WEIGHT_CUTOFF: f32 = 1e-5;
 /// Above this sample count a GPU-traced frame keeps OIDN on the CPU even when its Metal device is ready.
@@ -597,6 +574,7 @@ fn shadow(
     skip: u32,
     skip2: u32,
     transparent_bounces: u32,
+    max_transparent: u32,
 ) -> f32 {
     bvh.transmittance(
         o,
@@ -605,7 +583,7 @@ fn shadow(
         t_max,
         skip,
         skip2,
-        MAX_TRANSPARENT.saturating_sub(transparent_bounces),
+        max_transparent.saturating_sub(transparent_bounces),
         |i, uv| {
             let t = &tris[i as usize];
             mats[t.mat_idx as usize].alpha_pass(t, uv)
@@ -1674,6 +1652,8 @@ fn is_delta_guide(l: &Lobe) -> bool {
 const MAX_LOBES: usize = 5;
 
 struct Closure {
+    directional: bool,
+    caustics: u32,
     lobes: [Lobe; MAX_LOBES],
     n: usize,
     sw_sum: f32,
@@ -1706,6 +1686,7 @@ impl Closure {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(dead_code)]
 fn build_closure(
     mi: &MatInfo,
     base: [f32; 3],
@@ -1719,9 +1700,28 @@ fn build_closure(
     blur: f32,
     tangent: Option<[f32; 3]>,
 ) -> Closure {
+    build_closure_for_ray(false, 3, mi, base, rough, metallic, emission, n, ng, wi, backfacing, blur, tangent)
+}
+
+fn build_closure_for_ray(
+    directional: bool,
+    caustics: u32,
+    mi: &MatInfo,
+    base: [f32; 3],
+    rough: f32,
+    metallic: f32,
+    emission: [f32; 3],
+    n: [f32; 3],
+    ng: [f32; 3],
+    wi: [f32; 3],
+    backfacing: bool,
+    blur: f32,
+    tangent: Option<[f32; 3]>,
+) -> Closure {
+    let reciprocal = reciprocal_bsdf() && !directional;
     let m = &mi.m;
     let t = tables();
-    let mut c = Closure {
+    let mut c = Closure { directional, caustics,
         lobes: [EMPTY_LOBE; MAX_LOBES],
         n: 0,
         sw_sum: 0.0,
@@ -1747,23 +1747,23 @@ fn build_closure(
     };
 
     // Coat
-    let coat_w = if reciprocal_bsdf() {
+    let coat_w = if reciprocal {
         m.clearcoat.clamp(0., 1.)
     } else {
         m.clearcoat.max(0.)
     };
-    if coat_w > WEIGHT_CUTOFF {
+    if caustics & 1 != 0 && coat_w > WEIGHT_CUTOFF {
         let cn = ensure_valid_specular_reflection(ng, wi, n);
         let cr = m.clearcoat_roughness.clamp(0.0, 1.0);
         let ca = cr * cr;
         let mu = dot(wi, cn).max(0.0);
         let f0 = f0_from_ior(COAT_IOR);
-        let albedo = if reciprocal_bsdf() {
+        let albedo = if reciprocal {
             layer_reflection(ca, mu, COAT_IOR)
         } else {
             lerp(f0, 1.0, t.s_ior(ca, mu, COAT_IOR))
         };
-        let em = if reciprocal_bsdf() {
+        let em = if reciprocal {
             [1.; 3]
         } else {
             energy_multiplier(ca, mu, [fresnel_dielectric_fss(COAT_IOR); 3])
@@ -1812,7 +1812,7 @@ fn build_closure(
             lerp(clamped_base[1], 1.0, 1.0 / 21.0),
             lerp(clamped_base[2], 1.0, 1.0 / 21.0),
         ];
-        let em = if reciprocal_bsdf() {
+        let em = if reciprocal {
             [1.; 3]
         } else {
             energy_multiplier(alpha0, mu, fss)
@@ -1854,8 +1854,10 @@ fn build_closure(
             tint_t = mul(tint_t, m.nominal_transmittance());
         }
         let eta = if backfacing { 1.0 / ior } else { ior };
-        let em = if reciprocal_bsdf() || eta == 1.0 {
+        let em = if reciprocal || eta == 1.0 {
             [1.; 3]
+        } else if directional {
+            crate::microfacet::cycles_glass_multiplier(alpha0, mu, eta, tint_t)
         } else {
             glass_energy_multiplier(alpha0, mu, eta, tint_t)
         };
@@ -1880,11 +1882,11 @@ fn build_closure(
     // A transparent coat does not replace the substrate interface. Keep
     // w = (1 - coat * Rcoat) * (1 - metallic) * (1 - transmission).
     // Dielectric specular (specular IOR level 0.5, white tint)
-    if (ior - 1.0).abs() > 1e-6 && maxc(w) > 0.0 {
+    if caustics & 1 != 0 && (ior - 1.0).abs() > 1e-6 && maxc(w) > 0.0 {
         let f0 = f0_from_ior(ior);
         let s = t.s_ior(alpha0, mu, ior.max(1.0 / ior));
         let albedo = lerp(f0, 1.0, s);
-        let em = if reciprocal_bsdf() {
+        let em = if reciprocal {
             [1.; 3]
         } else {
             energy_multiplier(alpha0, mu, [fresnel_dielectric_fss(ior); 3])
@@ -1892,14 +1894,14 @@ fn build_closure(
         // Cycles (Multiscatter GGX) folds the multi-bounce Fresnel darkening em / energy_scale = em * E into the
         // specular closure's weight, so its sample weight, albedo and the layer taken off the base carry it too
         // (closure_layer_albedo); the bare single-scatter estimate over-darkened rough bases (roughness 1: -2.4%).
-        let layer = if reciprocal_bsdf() {
+        let layer = if reciprocal {
             layer_reflection(alpha0, mu, ior)
         } else {
             albedo * em[0] * t.e(alpha0, mu).0
         };
         // Specular sampling uses the unoccluded proposal. Its albedo
         // and the remaining diffuse budget use the escaping fraction.
-        let escaped = if reciprocal_bsdf() && coat_w > WEIGHT_CUTOFF {
+        let escaped = if reciprocal && coat_w > WEIGHT_CUTOFF {
             let cr = m.clearcoat_roughness.clamp(0., 1.);
             let blocked = coat::loss(alpha0, mu, ior, cr * cr).0;
             (layer - coat_w * blocked / coat_entry.max(1e-8)).max(0.)
@@ -1943,12 +1945,30 @@ fn build_closure(
             aniso: None,
         });
     }
+    if caustics != 3 {
+        for l in &mut c.lobes[..c.n] {
+            let blocked = match l.kind {
+                LobeKind::Metal | LobeKind::Spec | LobeKind::Coat => caustics & 1 == 0,
+                LobeKind::Glass => caustics == 0,
+                _ => false,
+            };
+            if blocked {
+                c.sw_sum -= l.sw;
+                l.sw = 0.;
+                l.weight = [0.; 3];
+            }
+        }
+    }
     c
 }
 
 /// f * cos(theta_o) and pdf of one lobe. `wi` = towards viewer, `wo` = towards light.
 #[inline]
-fn eval_lobe(l: &Lobe, wi: [f32; 3], wo: [f32; 3], geo_trans: bool) -> ([f32; 3], f32) {
+#[cfg(test)]
+fn eval_lobe(l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bool) -> ([f32; 3], f32) {
+    eval_lobe_for_ray(false, l, wi, wo, trans)
+}
+fn eval_lobe_for_ray(directional: bool, l: &Lobe, wi: [f32; 3], wo: [f32; 3], geo_trans: bool) -> ([f32; 3], f32) {
     let n = l.n;
     if l.kind != LobeKind::Diffuse && l.alpha == 0. {
         return ([0.; 3], 0.);
@@ -2037,7 +2057,7 @@ fn eval_lobe(l: &Lobe, wi: [f32; 3], wo: [f32; 3], geo_trans: bool) -> ([f32; 3]
             let h = scale(hu, 1.0 / hl);
             let chi = dot(h, wi);
             let cho = dot(h, wo);
-            if (physics_reference() || reciprocal_bsdf()) && is_trans && (chi * cho >= 0. || chi * dot(h, n) <= 0.) {
+            if !directional && (physics_reference() || reciprocal_bsdf()) && is_trans && (chi * cho >= 0. || chi * dot(h, n) <= 0.) {
                 return ([0.; 3], 0.);
             }
             let (fr, _) = fresnel_dielectric(chi.abs(), eta);
@@ -2188,7 +2208,11 @@ fn glass_gain(l: &Lobe, wi: [f32; 3], wo: [f32; 3]) -> [f32; 3] {
 }
 
 fn compensated_lobe(c: &Closure, l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bool) -> ([f32; 3], f32) {
-    let (mut f, mut pdf) = eval_lobe(l, wi, wo, trans);
+    if l.kind == LobeKind::Glass && c.caustics & (if trans { 2 } else { 1 }) == 0 {
+        return ([0.; 3], 0.);
+    }
+    let (mut f, mut pdf) = eval_lobe_for_ray(c.directional, l, wi, wo, trans);
+    if c.directional { return (f, pdf); }
     if !reciprocal_bsdf() {
         return (f, pdf);
     }
@@ -2261,7 +2285,7 @@ enum Label {
 fn physics_matched_glass_uses_discrete_mass() {
     let n = [0., 0., 1.];
     let wi = [0.6, 0., 0.8];
-    let mut c = Closure {
+    let mut c = Closure { directional: false, caustics: 3,
         lobes: [EMPTY_LOBE; MAX_LOBES],
         n: 0,
         ng: n,
@@ -2380,6 +2404,7 @@ fn sample_closure(
         return Some((wo, mul(l.weight, tint), l.sw / c.sw_sum, Label::Mirror));
     }
     if l.kind == LobeKind::Glass && l.eta == 1.0 {
+        if c.caustics & 2 == 0 { return None; }
         // Only the lobe-selection mass enters throughput. H = -(wi + wo)
         // would be zero, or dominated by normalization roundoff.
         return Some((
@@ -2411,6 +2436,9 @@ fn sample_closure(
             }
         }
         if (dot(c.ng, wo) < 0.) != (label == Label::Refract) || mass <= 0. {
+            return None;
+        }
+        if l.kind == LobeKind::Glass && c.caustics & (if label == Label::Refract { 2 } else { 1 }) == 0 {
             return None;
         }
         let f = scale(mul(l.weight, value), exit_layer(c, l.kind, wo));
@@ -2499,6 +2527,7 @@ pub(crate) struct Ctx<'a> {
     pub(crate) env: std::sync::Arc<EnvMap>,
     pub(crate) lights: LightSet,
     pub(crate) max_bounce: u32,
+    pub(crate) transport: Transport,
     pub(crate) pixel_spread: f32,
     pub(crate) camera_background: Option<[f32; 3]>,
     pub(crate) camera_background_map: Option<crate::textures::LoadedMap>,
@@ -2728,17 +2757,11 @@ fn object_inverses(scene: &Scene, frame: &EvaluatedFrame, obj_ids: &[String]) ->
 }
 
 #[inline]
-fn add_clamped(l: &mut [f32; 3], c: [f32; 3], bounce_for_clamp: i32) {
+fn add_clamped(transport: Transport, l: &mut [f32; 3], c: [f32; 3], bounce_for_clamp: i32) {
     if !(c[0].is_finite() && c[1].is_finite() && c[2].is_finite()) {
         return;
     }
-    let mut c = c;
-    if bounce_for_clamp > 0 && !physics_unclamped() {
-        let s = c[0].abs() + c[1].abs() + c[2].abs();
-        if s > CLAMP_INDIRECT {
-            c = scale(c, CLAMP_INDIRECT / s);
-        }
-    }
+    let c = transport.clamp(c, bounce_for_clamp);
     *l = add(*l, c);
 }
 
@@ -2785,15 +2808,16 @@ struct GlassSplitSample {
 /// path does not accumulate any per-component data.
 #[inline]
 fn add_path_contribution<const SPLIT: bool>(
+    transport: Transport,
     out: &mut PathOut,
     branch: GlassBranch,
     split: &mut GlassSplitSample,
     c: [f32; 3],
     bounce: i32,
 ) {
-    add_clamped(&mut out.l, c, bounce);
+    add_clamped(transport, &mut out.l, c, bounce);
     if SPLIT {
-        add_clamped(&mut split.color[branch as usize], c, bounce);
+        add_clamped(transport, &mut split.color[branch as usize], c, bounce);
     }
 }
 
@@ -2847,9 +2871,9 @@ fn glass_split_routes_first_interface_and_preserves_clamped_sum() {
         normal: [0.0; 3],
     };
     let mut split = GlassSplitSample::default();
-    add_path_contribution::<true>(&mut out, Other, &mut split, [1.0, 2.0, 3.0], 0);
-    add_path_contribution::<true>(&mut out, Reflection, &mut split, [20.0, 30.0, 40.0], 2);
-    add_path_contribution::<true>(&mut out, Transmission, &mut split, [0.5, 1.0, 0.0], 1);
+    add_path_contribution::<true>(Transport::default(), &mut out, Other, &mut split, [1.0, 2.0, 3.0], 0);
+    add_path_contribution::<true>(Transport::default(), &mut out, Reflection, &mut split, [20.0, 30.0, 40.0], 2);
+    add_path_contribution::<true>(Transport::default(), &mut out, Transmission, &mut split, [0.5, 1.0, 0.0], 1);
     let sum = add(add(split.color[0], split.color[1]), split.color[2]);
     for k in 0..3 {
         assert!((sum[k] - out.l[k]).abs() < 1e-6);
@@ -3152,7 +3176,8 @@ fn specular_guide(
                 let tangent = (mi.m.anisotropic > 0.0)
                     .then(|| principled_tangent(ctx, tri.obj_idx, p, n))
                     .flatten();
-                let cl = build_closure(
+                let cl = build_closure_for_ray(
+                    ctx.transport.directional != 0, 3,
                     mi,
                     surf.base,
                     surf.rough,
@@ -3375,6 +3400,7 @@ mod guide_tests {
                 u32::MAX,
                 u32::MAX,
                 prior,
+                MAX_TRANSPARENT,
             )
         };
         assert_eq!(visibility(0, 3.), 0.75 * 0.75);
@@ -3448,6 +3474,7 @@ mod guide_tests {
                 obj_tex: Vec::new(),
                 env,
                 lights,
+                transport: Transport::resolve(&Scene::default()),
                 max_bounce: 4,
                 pixel_spread: 0.001,
                 camera_background: None,
@@ -3551,6 +3578,7 @@ mod guide_tests {
                 obj_tex: Vec::new(),
                 env,
                 lights,
+                transport: Transport::resolve(&Scene::default()),
                 max_bounce: 12,
                 pixel_spread: 0.001,
                 camera_background: None,
@@ -3639,6 +3667,8 @@ fn trace_path<const SPLIT: bool>(
     let mut skip = u32::MAX;
     let mut contact_source = None;
     let mut terminate_next = false;
+    let mut diffuse_ray = false;
+    let mut n_vol = 0;
     let mut aov_open = true;
     let mut aov_tp = [1.0f32; 3];
     let mut path_len = 0.0f32;
@@ -3690,7 +3720,7 @@ fn trace_path<const SPLIT: bool>(
                     if has_vol {
                         c_lt = mul(c_lt, fog_transmittance(sigma_t, dist));
                     }
-                    add_path_contribution::<SPLIT>(&mut out, split.branch, split, c_lt, bounce as i32 - 1);
+                    add_path_contribution::<SPLIT>(ctx.transport, &mut out, split.branch, split, c_lt, bounce as i32 - 1);
                     if aov_open {
                         out.albedo = path_guide(aov_tp, le, hdr);
                         aov_open = false;
@@ -3726,15 +3756,49 @@ fn trace_path<const SPLIT: bool>(
                                     u32::MAX,
                                     ls.skip_tri,
                                     n_transp,
+                                    ctx.transport.transparent,
                                 );
                                 if vis > 0.0 {
-                                    let ph = hg_phase(dot(d, ls.dir), ctx.fog_anisotropy);
-                                    // Single-scattering only (`volume_bounces == 0`): no continuation ray can hit lights.
+                                    let mut ph = hg_phase(dot(d, ls.dir), ctx.fog_anisotropy);
+                                    if ls.mis && n_vol < ctx.transport.volume {
+                                        ph *= power_heuristic(ls.pdf, ph);
+                                    }
                                     let c = scale(mul(mul(mul(tp, vol_w), tr_med), ls.le), ph * vis / ls.pdf);
-                                    add_path_contribution::<SPLIT>(&mut out, split.branch, split, c, bounce as i32);
+                                    add_path_contribution::<SPLIT>(ctx.transport, &mut out, split.branch, split, c, bounce as i32);
                                 }
                             }
                         }
+                    }
+                    // Split the indirect estimator between scattering and the
+                    // unscattered surface. The zero-depth path consumes no RNG.
+                    if n_vol < ctx.transport.volume {
+                        let tr = fog_transmittance(sigma_t, t_geo);
+                        let q = if maxc(tr) == 0. { 1. } else { (1. - avg(tr)).clamp(0.02, 0.98) };
+                        if q == 1. || s.next1() < q {
+                            let g = ctx.fog_anisotropy;
+                            let z = 2. * s.next1() - 1.;
+                            let den = 1. + g * z;
+                            let u = ((2.*z*(1.+g*g) + g*(3.+z*z+g*g*(z*z-1.))) /
+                                     (2.*den*den)).clamp(-1., 1.);
+                            let r = (1. - u*u).max(0.).sqrt();
+                            let phi = std::f32::consts::TAU * s.next1();
+                            let (t, b) = make_frame(d);
+                            tp = scale(mul(tp, vol_w), q.recip());
+                            d = normalize(to_world([r * phi.cos(), r * phi.sin(), u], t, b, d));
+                            mis_pdf = hg_phase(u, g);
+                            min_ray_pdf = min_ray_pdf.min(mis_pdf);
+                            o = pv;
+                            mis_origin = pv;
+                            path_len += t_vol;
+                            skip = u32::MAX;
+                            n_vol += 1;
+                            bounce += 1;
+                            terminate_next = bounce > ctx.max_bounce;
+                            camera_ray = false;
+                            diffuse_ray = false;
+                            continue;
+                        }
+                        tp = scale(tp, (1. - q).recip());
                     }
                 }
             }
@@ -3764,7 +3828,7 @@ fn trace_path<const SPLIT: bool>(
             } else {
                 1.0
             };
-            add_path_contribution::<SPLIT>(&mut out, split.branch, split, scale(mul(tp, le), w), bounce as i32 - 1);
+            add_path_contribution::<SPLIT>(ctx.transport, &mut out, split.branch, split, scale(mul(tp, le), w), bounce as i32 - 1);
             if aov_open {
                 out.albedo = path_guide(aov_tp, le, hdr);
             }
@@ -3791,7 +3855,7 @@ fn trace_path<const SPLIT: bool>(
             let ua = s.next1();
             if ua < pass {
                 n_transp += 1;
-                if n_transp > MAX_TRANSPARENT {
+                if n_transp > ctx.transport.transparent {
                     break;
                 }
                 if contact_flag > 1.5 {
@@ -3871,6 +3935,9 @@ fn trace_path<const SPLIT: bool>(
                 mis_pdf = 0.;
                 mis_origin = p;
                 bounce += 1;
+                n_gloss += 1;
+                diffuse_ray = false;
+                if bounce > ctx.max_bounce || (!physics_reference() && n_gloss > ctx.transport.glossy) { break; }
                 o = offset_origin(p, ng, wo);
             } else {
                 tp = mul(tp, surf.base);
@@ -3878,21 +3945,23 @@ fn trace_path<const SPLIT: bool>(
                 n_transp += 1;
             }
             skip = h.tri;
-            if bounce >= ctx.max_bounce || n_transp > MAX_TRANSPARENT {
+            if n_transp > ctx.transport.transparent {
                 break;
             }
             continue;
         }
 
         // Filter glossy
-        let blur_pdf = FILTER_GLOSSY * min_ray_pdf;
-        let blur = if filter_glossy() && blur_pdf < 1.0 {
+        let blur_pdf = ctx.transport.inv_blur * min_ray_pdf;
+        let blur = if ctx.transport.inv_blur > 0. && blur_pdf < 1.0 {
             (1.0 - blur_pdf).sqrt() * 0.5
         } else {
             0.0
         };
 
-        let cl = build_closure(
+        let cl = build_closure_for_ray(
+            ctx.transport.directional != 0,
+            if diffuse_ray { ctx.transport.caustics } else { 3 },
             mi,
             surf.base,
             surf.rough,
@@ -3911,7 +3980,7 @@ fn trace_path<const SPLIT: bool>(
         // Source raster ambient is not a specular environment. Preserve its
         // diffuse term on camera-visible surfaces without injecting a GI source.
         if camera_ray && !is_zero(ctx.raster_ambient) && !mi.maps.as_ref().is_some_and(|m| m.unlit) {
-            add_path_contribution::<SPLIT>(
+            add_path_contribution::<SPLIT>(ctx.transport,
                 &mut out,
                 split.branch,
                 split,
@@ -3943,7 +4012,7 @@ fn trace_path<const SPLIT: bool>(
             } else {
                 1.0
             };
-            add_path_contribution::<SPLIT>(
+            add_path_contribution::<SPLIT>(ctx.transport,
                 &mut out,
                 split.branch,
                 split,
@@ -4039,6 +4108,7 @@ fn trace_path<const SPLIT: bool>(
                             h.tri,
                             ls.skip_tri,
                             n_transp,
+                            ctx.transport.transparent,
                         );
                         if vis > 0.0 {
                             let w = if ls.mis && !direct_only {
@@ -4056,7 +4126,7 @@ fn trace_path<const SPLIT: bool>(
                             } else {
                                 GlassBranch::Other
                             };
-                            add_path_contribution::<SPLIT>(&mut out, branch, split, c, bounce as i32);
+                            add_path_contribution::<SPLIT>(ctx.transport, &mut out, branch, split, c, bounce as i32);
                         }
                     }
                 }
@@ -4081,6 +4151,7 @@ fn trace_path<const SPLIT: bool>(
         if maxc(tp) <= 0.0 || !tp[0].is_finite() {
             break;
         }
+        diffuse_ray = label == Label::Diffuse;
         bounce += 1;
         if bounce > ctx.max_bounce {
             terminate_next = true;
@@ -4088,7 +4159,7 @@ fn trace_path<const SPLIT: bool>(
         match label {
             Label::Diffuse => {
                 n_diff += 1;
-                if n_diff > MAX_DIFFUSE {
+                if n_diff > ctx.transport.diffuse {
                     terminate_next = true;
                 }
             }
@@ -4096,13 +4167,13 @@ fn trace_path<const SPLIT: bool>(
                 n_gloss += 1;
                 // Internal reflection in rough glass needs the full path
                 // budget. Keep the four-bounce product cap unchanged.
-                if !physics_reference() && n_gloss > glossy_limit() {
+                if !physics_reference() && n_gloss > ctx.transport.glossy {
                     terminate_next = true;
                 }
             }
             Label::Transmit | Label::Refract | Label::StraightThrough => {
                 n_trans += 1;
-                if n_trans > MAX_TRANSMISSION {
+                if n_trans > ctx.transport.transmission {
                     terminate_next = true;
                 }
             }
@@ -4328,7 +4399,8 @@ fn prepare_still(
         obj_tex,
         env,
         lights,
-        max_bounce: opts.max_bounces.max(1),
+        transport: Transport::resolve(scene),
+        max_bounce: Transport::depth(scene, opts.max_bounces),
         pixel_spread: 2.0 * half_h / h as f32,
         camera_background: scene.environment.camera_background,
         camera_background_map: scene
@@ -4677,7 +4749,8 @@ impl Progressive {
             obj_tex,
             env,
             lights,
-            max_bounce: max_bounces.max(1),
+            transport: Transport::resolve(scene),
+            max_bounce: Transport::depth(scene, max_bounces),
             pixel_spread: 0.002,
             camera_background: scene.environment.camera_background,
             camera_background_map: scene
@@ -6472,6 +6545,7 @@ impl AnimSequenceRenderer {
                 obj_tex: object_texspaces(scene, &inc.obj_ids),
                 env,
                 lights,
+                transport: Transport::resolve(&Scene::default()),
                 max_bounce: 12,
                 pixel_spread: 1.0 / h as f32,
                 camera_background: scene.environment.camera_background,
@@ -7109,6 +7183,7 @@ fn anim_ctx<'a>(scene: &Scene, inc: &crate::bvh::IncrementalSceneTris, h: u32) -
         obj_tex: object_texspaces(scene, &inc.obj_ids),
         env,
         lights,
+        transport: Transport::resolve(&Scene::default()),
         max_bounce: 12,
         pixel_spread: 1.0 / h as f32,
         camera_background: scene.environment.camera_background,
@@ -7374,7 +7449,7 @@ fn smooth_point_does_not_pick_up_a_continuous_specular_peak() {
             ..EMPTY_LOBE
         };
         assert_eq!(eval_lobe(&l, n, n, false), ([0.; 3], 0.));
-        let mut c = Closure {
+        let mut c = Closure { directional: false, caustics: 3,
             lobes: [EMPTY_LOBE; MAX_LOBES],
             n: 0,
             ng: n,
