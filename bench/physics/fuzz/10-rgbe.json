@@ -1,0 +1,101 @@
+{
+  "original": "90dd5dd1cb329dc25ccb1713502bbf6e622c8960",
+  "cases": {
+    "rgbe": {
+      "objects": {
+        "p": {
+          "vertices": [
+            [
+              -8.0,
+              -8.0,
+              0.0
+            ],
+            [
+              8.0,
+              -8.0,
+              0.0
+            ],
+            [
+              8.0,
+              8.0,
+              0.0
+            ],
+            [
+              -8.0,
+              8.0,
+              0.0
+            ]
+          ],
+          "faces": [
+            [
+              0,
+              1,
+              2
+            ],
+            [
+              0,
+              2,
+              3
+            ]
+          ],
+          "material": {
+            "base_color": [
+              0.8,
+              0.8,
+              0.8
+            ],
+            "metallic": 0,
+            "roughness": 0.5,
+            "transmission": 0,
+            "ior": 1.0,
+            "alpha": 1.0,
+            "clearcoat": 0.0
+          }
+        }
+      },
+      "lights": [],
+      "world": {
+        "preset": "solid",
+        "strength": 1,
+        "bg_color": [
+          0,
+          0,
+          0
+        ],
+        "pattern": "primary",
+        "hdri_rotation_deg": 0.0
+      },
+      "camera": {
+        "position": [
+          0.0,
+          0.0,
+          2.0
+        ],
+        "target": [
+          1.0,
+          0.0,
+          2.0
+        ],
+        "lens_mm": 26.0,
+        "sensor_width_mm": 36,
+        "up": [
+          0,
+          0,
+          1
+        ]
+      },
+      "units": "meters",
+      "w": 48,
+      "h": 48,
+      "spp": 512,
+      "denoise": false,
+      "family": "stripe",
+      "index": 20,
+      "campaign": 61743,
+      "metres": 1.0
+    }
+  },
+  "tests": [
+    "hdri_rgbe_keeps_black_channels_black"
+  ]
+}

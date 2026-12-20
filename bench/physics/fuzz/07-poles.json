@@ -1,0 +1,102 @@
+{
+  "original": "90dd5dd1cb329dc25ccb1713502bbf6e622c8960",
+  "cases": {
+    "polar": {
+      "objects": {
+        "p": {
+          "vertices": [
+            [
+              -8.0,
+              -8.0,
+              0.0
+            ],
+            [
+              8.0,
+              -8.0,
+              0.0
+            ],
+            [
+              8.0,
+              8.0,
+              0.0
+            ],
+            [
+              -8.0,
+              8.0,
+              0.0
+            ]
+          ],
+          "faces": [
+            [
+              0,
+              1,
+              2
+            ],
+            [
+              0,
+              2,
+              3
+            ]
+          ],
+          "material": {
+            "base_color": [
+              0.8,
+              0.8,
+              0.8
+            ],
+            "metallic": 0,
+            "roughness": 0.5,
+            "transmission": 0,
+            "ior": 1.0,
+            "alpha": 1.0,
+            "clearcoat": 0.0
+          }
+        }
+      },
+      "lights": [],
+      "world": {
+        "preset": "solid",
+        "strength": 1,
+        "bg_color": [
+          0,
+          0,
+          0
+        ],
+        "pattern": "polar",
+        "hdri_rotation_deg": 0.0
+      },
+      "camera": {
+        "position": [
+          0.0,
+          0.0,
+          2.0
+        ],
+        "target": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "lens_mm": 50,
+        "sensor_width_mm": 36,
+        "up": [
+          0,
+          1,
+          0
+        ]
+      },
+      "units": "meters",
+      "w": 48,
+      "h": 48,
+      "spp": 512,
+      "denoise": false,
+      "family": "polar",
+      "index": 25,
+      "campaign": 61743,
+      "metres": 1.0
+    }
+  },
+  "tests": [
+    "hdri_poles_use_the_opposite_row_but_baked_sky_clamps",
+    "coarse_uniform_hdri_samples_solid_angle"
+  ]
+}
