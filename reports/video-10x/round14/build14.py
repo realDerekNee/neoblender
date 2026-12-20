@@ -126,6 +126,10 @@ if __name__ == "__main__":
         import variance14
 
         variance14.add(core, edit, replace)
+    if "--quality" in sys.argv:
+        import quality14
+
+        quality14.apply(core, edit, replace)
     sp.run(
         [
             "cargo",
@@ -165,6 +169,7 @@ if __name__ == "__main__":
             ]
             + [upstream.src / "crates/neoblender-cli/examples/film.rs"]
         },
+        quality="--quality" in sys.argv,
         variance="--variance" in sys.argv,
         linear="--linear" in sys.argv,
         spatial="--spatial" in sys.argv,
@@ -179,6 +184,7 @@ if __name__ == "__main__":
                 p / "wavelet.metal",
                 p / "wavelet.rs",
                 p / "variance14.py",
+                p / "quality14.py",
                 p / "candidate14.py",
                 p / "run14.py",
                 upstream.p / "build_denoise.py",

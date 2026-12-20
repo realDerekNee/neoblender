@@ -20,7 +20,7 @@ def freeze(pilot):
         for file in p.iterdir()
         if file.suffix in (".metal", ".rs", ".py") or file.name == "PLAN.md"
     }
-    prefs = ("linear", "spatial", "variance")
+    prefs = ("linear", "spatial", "variance", "quality")
     record = dict(
         exe=seal["exe"], selection=pilot, features={k: seal.get(k, False) for k in prefs}, code=code
     )
