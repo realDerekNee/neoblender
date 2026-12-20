@@ -1,15 +1,13 @@
 """Allow independent film jobs to wait in Studio FIFO. Never run two at once.
 
-The default applicant, including the stage and port tests, stays under
-the legacy local gate. On a busy Studio a new full-film preset for phone
-or perfume may wait on its own lock. All three still take a fresh tail
-ticket for each process and share the same exclusive GPU lock.
+Port checks and diagnostics stay under the legacy local gate. On a busy
+Studio one full-film preset per shot can wait independently. Each short
+process still takes a fresh tail ticket and the exclusive GPU lock.
 """
 
 import fcntl
 from contextlib import contextmanager
 from film10 import *
-from fifo10 import first
 
 
 @contextmanager
@@ -21,7 +19,7 @@ def applicant(scene):
 
 def schedule(build, jobs):
     shots = {p.split(",")[1] for p in jobs}
-    assert len(shots) == 1 and shots <= set(["phone", "perfume"])
+    assert len(shots) == 1 and shots <= {"phone", "perfume", "stage"}
     scene = shots.pop()
     q = slot.quiet.LOCK.parent / ".gpu-queue"
     other = [p for p in q.iterdir() if p.name[0].isdigit()]
