@@ -55,7 +55,7 @@ constant uint FC_PATH_FEATURES [[function_constant(9)]];
 struct Transport {
     uint diffuse, glossy, transmission, transparent;
     float direct, indirect, inv_blur;
-    uint caustics, volume, directional, pad0, pad1;
+    uint caustics, volume, directional, flat_lights, pad1;
 };
 struct Params {
     uint width, height, sample_start, sample_count;
@@ -2037,7 +2037,7 @@ inline float3 rect_radiance(LightG l, float distance) {
 inline float3 clip_primary(constant Params &P, float3 o, float3 d) {
     return P.eye.w>0.f ? o + d*(P.eye.w/max(dot(P.fwd.xyz,d),1.e-6f)) : o;
 }
-struct LightSample { float3 dir; float dist; float3 le; float pdf; bool mis; bool unshadowed; uint group; uint emitter; };
+struct LightSample { float reference_ratio; float3 dir; float dist; float3 le; float pdf; bool mis; bool unshadowed; uint group; uint emitter; };
 
 constant uint MAX_LOCAL_LIGHTS = 16u;
 constant float LIGHT_MIX_FLOOR = 0.02f;
@@ -2168,6 +2168,10 @@ __attribute__((noinline)) float panel_distribution(thread const Ctx &c, float3 p
 inline float light_sel_pdf(thread const Ctx &c, float3 p, uint target, float3 normal=float3(0)) {
     uint n = c.P->n_sel;
     if (n == 0u) return 0.0f;
+    // Flat light distribution uses the same CDF and masses on both MIS paths.
+    if (!FC_GRID && c.P->transport.flat_lights && c.P->fast_gi.z==0.f && !c.P->limits.w) {
+        return c.sel_pdf[target];
+    }
     if ((c.P->fast_gi.z >= 4.f && c.P->fast_gi.z < 6.f) || c.P->fast_gi.z>=10.f) {
         int index;
         float mass = group_mass(c,index);
@@ -2203,6 +2207,12 @@ inline float light_sel_pdf(thread const Ctx &c, float3 p, uint target, float3 no
 inline bool select_light(thread const Ctx &c, float3 p, float u, thread uint &out_idx, thread float &out_psel, float3 normal) {
     uint n = c.P->n_sel;
     if (n == 0u) return false;
+    // Flat light distribution uses the same CDF and masses on both MIS paths.
+    if (!FC_GRID && c.P->transport.flat_lights && c.P->fast_gi.z==0.f && !c.P->limits.w) {
+        out_idx = find_cdf(c.sel_cdf, n, u);
+        out_psel = c.sel_pdf[out_idx];
+        return out_psel > 0.f;
+    }
     if ((c.P->fast_gi.z >= 4.f && c.P->fast_gi.z < 6.f) || c.P->fast_gi.z>=10.f) {
         int index;
         float mass = group_mass(c,index);
@@ -2381,9 +2391,21 @@ inline bool lamp_visible_at(thread const Ctx &c,uint idx,uint bounce) {
     return !stop || bounce<stop;
 }
 
+// Prepared stills retain the low-variance proposal q. A clamp is nonlinear:
+// apply it at the reference selection density p, then multiply by p/q.
+// Direct lighting and a later BSDF hit must agree on the same MIS density.
+inline bool flat_clamp(thread const Ctx &c, int bounce) {
+    return !NB_UNCLAMPED && !FC_GRID && c.P->transport.flat_lights && c.P->limits.w &&
+           c.P->fast_gi.z==0.f && (bounce>0 ? c.P->controls.y : c.P->controls.x)>0.f;
+}
+inline float hit_selection(thread const Ctx &c, uint bounce, uint i, float proposal) {
+    return flat_clamp(c, int(bounce)-1) ? c.sel_pdf[i] : proposal;
+}
+
 inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, float psel, thread LightSample &out) {
     out.emitter = idx;
     out.unshadowed = idx<c.P->n_lights && (c.lights[idx].has_spot&2u);
+    out.reference_ratio = c.P->transport.flat_lights && psel>0.f ? c.sel_pdf[idx]/psel : 1.f;
     out.group = !FC_LIGHTMIX ? 0u : int(idx) == c.P->env_entry ? 0u :
         (int(idx) == c.P->mesh_entry ? 1u : c.lights[idx].group);
     if (int(idx) == c.P->env_entry) {
@@ -3915,7 +3937,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     float pdf_sa = rect_sample(mis_o, l.a.xyz, l.b.xyz, l.a.w, l.c.xyz, l.b.w, false, 0.0f, 0.0f, dummy);
                     hit = AnalyticHit{t, rect_radiance(l, t), pdf_sa};
                 } else continue;
-                float lp = hit.pdf * light_sel_pdf(c, (o - d * st.mis_distance), li,st.mis_n);
+                float lp = hit.pdf * hit_selection(c,st.bounce,li,light_sel_pdf(c, (o - d * st.mis_distance), li,st.mis_n));
                 float w = st.mis_pdf > 0.0f ? still_mis(P,st.mis_pdf,lp,false) : 1.0f;
                 float3 clt = st.tp * hit.le * w;
                 if (has_vol) {
@@ -3946,9 +3968,10 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                             if (maxc(tr_med) > 1e-6f) {
                                 float vis = ls.unshadowed ? 1.f : shadow_tr(accel, c, pv, pv, ls.dir, ls.dist, 0xffffffffu, remaining);
                                 if (vis > 0.0f) {
+                                    float correction = flat_clamp(c,int(st.bounce)) ? ls.reference_ratio : 1.f;
                                     float ph = hg_phase(dot(d, ls.dir), P.fog_anisotropy);
-                                    if (ls.mis && st.n_vol < P.transport.volume) ph *= power_heuristic(ls.pdf, ph);
-                                    accumulate(c, ls.group, st.L, st.tp * vol_w * tr_med * ls.le * (ph * vis / ls.pdf), int(st.bounce));
+                                    if (ls.mis && st.n_vol < P.transport.volume) ph *= power_heuristic(ls.pdf*correction, ph);
+                                    accumulate(c, ls.group, st.L, st.tp * vol_w * tr_med * ls.le * (ph * vis / (ls.pdf*correction)), int(st.bounce), correction);
                                 }
                             }
                         }
@@ -3988,7 +4011,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 // Use the source partition for both techniques on this edge.
                 bool source=P.fast_gi.z==10.f || (P.fast_gi.z==11.f && (!st.diffuse_ray || ao_ray));
                 float density=source ? portal_mis_density(c,last,d)
-                    : window_pdf(c,last,d)*light_sel_pdf(c,last,uint(P.env_entry),st.mis_n);
+                    : window_pdf(c,last,d)*hit_selection(c,st.bounce,uint(P.env_entry),light_sel_pdf(c,last,uint(P.env_entry),st.mis_n));
                 w = still_mis(P,st.mis_pdf,density,false);
             }
             accumulate(c, 0u, st.L, st.tp * le * w, int(st.bounce) - 1);
@@ -4328,7 +4351,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     float pm = ml.pm;
                     float cos_l = max(fabs(dot(gn, d)), 1e-6f);
                     float dist = h.t + st.mis_distance;
-                    float lp = light_sel_pdf(c, o - d * st.mis_distance, uint(P.mesh_entry),st.mis_n) * pm / ml.area * dist * dist / cos_l;
+                    float lp = hit_selection(c,st.bounce,uint(P.mesh_entry),light_sel_pdf(c, o - d * st.mis_distance, uint(P.mesh_entry),st.mis_n)) * pm / ml.area * dist * dist / cos_l;
                     w = still_mis(P,st.mis_pdf,lp,false);
                 }
             }
@@ -4389,16 +4412,18 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                             float vis = ls.unshadowed ? 1.f : shadow_tr(accel, c, p, so, ls.dir, ls.dist, h.tri, remaining,
                                                                           int(ls.emitter) == P.mesh_entry && !fiber);
                             if (vis > 0.0f) {
+                                bool flat = flat_clamp(c,int(st.bounce));
+                                float correction = flat ? ls.reference_ratio : 1.f;
                                 float w=1.f;
                                 if (ls.mis && !direct_only) {
-                                    w=still_mis(P,ls.pdf,fe.w,true);
+                                    w=still_mis(P,ls.pdf*correction,fe.w,true);
                                     // Only nonterminal diffuse rays share the full
                                     // shadow visibility. The proposal in the estimator
                                     // denominator remains the actual draw density.
                                     if (background && diffuse<1.f)
                                         w=mix(still_mis(P,portal_mis_density(c,p,ls.dir),fe.w,true),w,diffuse);
                                 }
-                                accumulate(c, ls.group, st.L, st.tp * tr_med * fe.xyz * ls.le * (vis * w / ls.pdf), int(st.bounce), paired_nee ? .5f : 1.f);
+                                accumulate(c, ls.group, st.L, st.tp * tr_med * fe.xyz * ls.le * (vis * w / (ls.pdf*correction)), int(st.bounce), correction*(paired_nee ? .5f : 1.f));
 #ifdef NB_PATH_LOG
                                 uint light_id=0u;float select_pdf=0.f;
                                 if (dedicated) { light_id=sun-1u; select_pdf=1.f; }
