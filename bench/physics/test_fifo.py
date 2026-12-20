@@ -33,3 +33,25 @@ class FifoTests(TestCase):
             self.assertEqual(status,7)
             self.assertFalse(lock.exists())
             self.assertFalse(list((lock.parent/'.gpu-queue').iterdir()))
+
+    def test_existing_worker_keeps_its_private_link(self):
+        import threading
+        with TemporaryDirectory(dir=work) as tmp:
+            folder = Path(tmp).resolve()
+            other, lock = folder/'owner', folder/'fixture.lock'
+            other.write_text('445566\n')
+            os.link(other, lock)
+            # The previous holder alone removes its own public name.
+            def release():
+                if lock.samefile(other):
+                    lock.unlink()
+            thread = threading.Timer(.15, release)
+            thread.start()
+            try:
+                with patch.dict(os.environ, NB_BENCH_LOCK=str(lock)):
+                    status = run([sys.executable, '-c', 'pass'])
+            finally:
+                thread.join()
+            self.assertEqual(status, 0)
+            self.assertEqual(other.read_text(), '445566\n')
+            self.assertFalse(lock.exists())

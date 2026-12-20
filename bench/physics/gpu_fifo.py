@@ -57,14 +57,23 @@ def run(args):
     fcntl.flock(candidate, fcntl.LOCK_EX)
     held = None
     try:
+        while not first(queue, mine):
+            time.sleep(.1)
+        # Once at the head, wait for the atomic unlink. A holder can keep
+        # its other hard link between jobs, so watch link count changes too.
         while True:
-            if not first(queue, mine):
-                time.sleep(.1)
-                continue
             try:
                 os.link(candidate.name, lock)
                 held = os.fstat(candidate.fileno())
-                break
+                # A producer with an earlier timestamp may have published
+                # while we waited. Never start ahead of its live ticket.
+                if first(queue, mine):
+                    break
+                if os.path.samestat(held, lock.stat()) and int(lock.read_text()) == pid:
+                    lock.unlink()
+                held = None
+                while not first(queue, mine):
+                    time.sleep(.1)
             except FileExistsError:
                 # Match concurrent Studio jobs that reacquire within milliseconds.
                 if not hasattr(select, "kqueue"):
@@ -74,7 +83,7 @@ def run(args):
                     with lock.open('rb') as current, closing(select.kqueue()) as events:
                         ev = select.kevent(current.fileno(), filter=select.KQ_FILTER_VNODE,
                             flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
-                            fflags=select.KQ_NOTE_DELETE | select.KQ_NOTE_RENAME)
+                            fflags=select.KQ_NOTE_DELETE | select.KQ_NOTE_RENAME | select.KQ_NOTE_LINK)
                         events.control([ev], 0, 0)
                         if lock.exists() and os.path.samestat(os.fstat(current.fileno()), lock.stat()):
                             events.control(None, 1, 1)
