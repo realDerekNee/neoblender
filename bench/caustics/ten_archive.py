@@ -57,13 +57,17 @@ def archive(ticket,queue):
         assert not re.search(r'NB_(GLASS|SURVIVAL)', str(req['flags']))
         events=[s.strip() for s in raw.splitlines() if re.search(
             r' lock \d+ |DISCARD|Discard:|^NB_SCENE_EFFECTIVE |GPU Hang|Metal retry|kIOGPU|'
-            r'node_graph.Unsupported:|panicked at |^Error:|^RuntimeError:',s)]
+            r'node_graph.Unsupported:|panicked at |^Error:|^ValueError:|^RuntimeError:',s)]
         result=t.read(d/'result.json') if (d/'result.json').is_file() else None
         logs[key]=dict(request=req,log_sha256=t.sha(log),events=events,result=result)
     details={str(p.relative_to(base)):t.read(p) for p in base.glob('*/*.json')
              if p.name in ('capture.json','reference.json','volume-controls.json')}
     csvfile=base/'metrics.csv'
     measured=[]
+    contended=any(any(s.startswith(('DISCARD','Discard:')) for s in item['events']) for item in logs.values())
+    if contended and ticket!='t01':
+        # Never promote earlier pairs from a rejected mixed-use ticket.
+        return dict(ticket=owner,fifo_log_pst=lines,details=details,jobs=logs,excluded=True),[]
     if csvfile.exists():
         with csvfile.open() as f:
             measured=list(csv.DictReader(f))
@@ -77,7 +81,7 @@ def archive(ticket,queue):
         for entry,row in zip((a,b),(left,right)):
             assert entry['request']['binary']==row['binary']
             assert entry['result']['raw']==row['raw']
-    return dict(ticket=owner,fifo_log_pst=lines,details=details,jobs=logs),measured
+    return dict(ticket=owner,fifo_log_pst=lines,details=details,jobs=logs,excluded=ticket=='t01'),measured
 
 
 def main(args):

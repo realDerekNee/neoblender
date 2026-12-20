@@ -27,6 +27,11 @@ def verify(folder):
         assert ' take ' in first and ' free ' in last
         assert all('pid '+str(pid)+' ' in x for x in (first,last))
         assert all(j['request']['owner']==pid for j in jobs.values())
+        if batch.get('excluded') and key!='t01':
+            assert not any(row['ticket']==key for row in rows)
+            assert any(any(s.startswith(('DISCARD','Discard:')) for s in job['events']) for job in jobs.values())
+            print(key,'excluded in full')
+            continue
         for req in ticket['completed']:
             if req.startswith('water_ref:'):
                 for stage in ('chunk0','chunk2048','chunk4096','chunk6144','combine'):
@@ -37,6 +42,8 @@ def verify(folder):
             pair=[x for x in rows if x['ticket']==key and x['tag']==tag]
             assert [x['build'] for x in pair]==['b14',ticket['build']]
             a,b=pair
+            if batch.get('excluded'):
+                assert a['scope']==b['scope']=='retired'
             for f in ('spp','seed','scene','input','w','h','scope','reference'):
                 assert a.get(f)==b.get(f)
             opts=None

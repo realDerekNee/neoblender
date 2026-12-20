@@ -160,10 +160,14 @@ def main(argv):
             for req in requests:
                 name,seed,count,order=req.split(':')
                 minimum={'phone_dark':20,'speaker_light':20,'perfume_glass':72,
-                         'volume':108,'water':135,'water_ref':105}.get(name,145)
-                if time.time()+minimum>deadline or time.time()>=STOP:
-                    print('defer',req,flush=True)
+                         'volume':108,'water':135,'water_ref':105,'classroom_prod':70,
+                         'monster_prod':80}.get(name,145)
+                if time.time()>=STOP:
                     break
+                if time.time()+minimum>deadline:
+                    print('defer',req,flush=True)
+                    record.setdefault('deferred',[]).append(req)
+                    continue
                 assert count in ('1','3','4') and order in ('ab','ba')
                 pair=[BASE,build] if order=='ab' else [build,BASE]
                 tag=req.replace(':','-')
@@ -175,12 +179,17 @@ def main(argv):
                 elif name in BLENDS:
                     try:
                         media.large(sys.modules[__name__],name,int(seed),tag,pair,int(count))
-                    except RuntimeError:
+                    except RuntimeError as exc:
+                        if str(exc)=='insufficient free space for export':
+                            record.setdefault('deferred_disk',[]).append(req)
+                            print('defer for disk',req,flush=True)
+                            continue
                         # A Blender graph rejection predates the GPU dispatch.
                         # Retain the rejection and finish independent pairs.
                         path=out/tag/'capture/run.log'
                         log=path.read_text() if path.is_file() else ''
-                        if 'node_graph.Unsupported:' not in log or re.search('DISCARD|Metal retry|InnocentVictim|kIOGPU|GPU Hang',log):
+                        rejected=('node_graph.Unsupported:' in log or 'ValueError: linked light Light controlled falloff' in log)
+                        if not rejected or re.search('DISCARD|Metal retry|InnocentVictim|kIOGPU|GPU Hang',log):
                             raise
                         record.setdefault('unsupported',[]).append(req)
                         write(out/'ticket.json',record)
