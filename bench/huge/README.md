@@ -1169,12 +1169,15 @@ python bench/huge/motion.py full13 export --source mesh13 --skeletal
 python bench/huge/motion.py take13 export --source mesh13 --skeletal --controls
 python bench/huge/motion.py playback13 timed --skeletal
 python bench/huge/motion.py playback13 reference --skeletal
-python bench/huge/motion.py native13 native --take take13 --spp 12
-for seed in 69061 91387 233 9941; do
-  case "$seed" in 233|9941) samples=128 ;; *) samples=12 ;; esac
-  python bench/huge/motion.py "native13r$seed" native --take take13 --spp "$samples" --seed "$seed"
+python bench/huge/motion.py auto13 timed --skeletal --auto-threads
+python bench/huge/motion.py native13 native --take take13 --auto-threads --spp 16 --min-spp 8
+for seed in 69061 91387; do
+  python bench/huge/motion.py "native13r$seed" native --take take13 --auto-threads --spp 16 --min-spp 8 --seed "$seed"
 done
-python bench/huge/motion_score.py native13 playback13 take13 full13 12 motion13.json
+for seed in 233 9941; do
+  python bench/huge/motion.py "native13r$seed" native --take take13 --auto-threads --spp 128 --seed "$seed"
+done
+python bench/huge/motion_score.py native13 playback13 take13 full13 16 motion13.json --timed auto13
 ```
 
 The score requires a continuous Cycles run without queue overrides and
@@ -1189,3 +1192,25 @@ packet must match a second export from the full graph. The estimator
 checks the original linear, display and three-seed noise gates per frame.
 The extra scarf window uses the previous fixed coordinates. No renderer
 sees a reference film or a preceding frame's radiance.
+
+`--timed` selects an entire measured Cycles session. The example uses
+automatic CPU scheduling on both paths. Compare whole-run medians after
+warmup before selecting a session. Retain the default persistent run.
+The selected session supplies the wall clock and the primary 32-sample
+image at every step. Each independent exposure remains tied to its own
+reference cohort. A change in scene, seed, pose, transport or compositor
+invalidates the comparison.
+
+The optional coverage budget currently requires the deferred full-frame
+pipeline, shared reconstruction and four samples per group. A center
+visibility ray skips volume boundaries and classifies opaque strands and
+transparent surfaces on meshes. An eight-pixel group votes once before
+the first jittered ray. Each source cell divides its contribution by its
+own budget before filter weighting. Recorded camera counts exclude these
+guide rays and secondary rays. Timing includes the guide, sample counting
+and reconstruction. Disable the option on both 128-sample controls.
+
+`motion_score.py` reports the sum of measured stages. Delta export, the
+persistent Metal session and CPU compositing use separate captures. Check
+the verified packet hashes and per-stage times when comparing with a single
+Blender process. This test does not measure interactive viewport latency.
