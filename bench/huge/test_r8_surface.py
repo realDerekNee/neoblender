@@ -1,0 +1,120 @@
+"""Regression tests for the independent two-level material export."""
+
+import os
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace as Box
+from unittest.mock import Mock, patch
+
+HERE = Path(__file__).resolve().parent
+with patch.object(sys, "path", [str(HERE / "bridge"), str(HERE), *sys.path]):
+    from atlas_surface import Surface
+    from node_graph import Unsupported
+
+
+class TestSurface(unittest.TestCase):
+    def setUp(self):
+        self.atlas = Mock()
+        self.bindings = {}
+        self.im = Box(
+            name="test",
+            name_full="test",
+            source="FILE",
+            has_data=False,
+            colorspace_settings=Box(name="sRGB"),
+            as_pointer=lambda: 72,
+        )
+        self.node = Box(
+            name="Texture",
+            image=self.im,
+            extension="REPEAT",
+            interpolation="Linear",
+            projection="FLAT",
+            projection_blend=0.0,
+            outputs={"Alpha": Box(is_linked=False)},
+        )
+
+    def surface(self, previous=None):
+        return Surface(HERE, {}, self.atlas, self.bindings, previous)
+
+    def test_missing_file_on_first_capture_and_edit(self):
+        self.atlas.layout.return_value = (0, 0, False)
+        for previous in (None, {}):
+            c = self.surface(previous)
+            color = c.image(self.node, c.zero, False)
+            self.assertEqual(c.ops[color][3][0], (1, 0, 1, 1))
+            self.assertEqual(c.image(self.node, c.zero, True), c.one)
+            self.assertEqual(c.issues, ["missing Image Texture test"])
+            self.assertFalse(c.images)
+            self.assertFalse(self.bindings)
+        self.atlas.store.assert_not_called()
+
+    @patch.dict(os.environ, NB_PACK_IMAGES="1")
+    def test_only_resolved_images_allocate_once(self):
+        self.atlas.layout.return_value = (1, 1, False)
+        c = self.surface()
+        for alpha in (True, False):
+            op = c.image(self.node, c.zero, alpha)
+            self.assertEqual(c.ops[op][0], "image8")
+            self.assertEqual(c.ops[op][3][0], [0, 1, 1, 0.0])
+        self.assertEqual(self.bindings, {"test": (0, 256, True)})
+        self.atlas.store.assert_called_once()
+        edit = self.surface({"test": [7, 256, True]})
+        op = edit.image(self.node, edit.zero, False)
+        self.assertEqual(edit.ops[op][3][0][0], 7)
+        self.atlas.store.assert_called_once()
+        for prev in ({}, {"test": [7, 256, False]}, {"test": [7, 512, True]}):
+            with self.assertRaisesRegex(ValueError, "capture again"):
+                self.surface(prev).image(self.node, c.zero, False)
+
+    def test_eevee_only_keeps_opaque_coverage_and_mix_weight(self):
+        c = self.surface()
+        branch = c.literal(0.25)
+        c.shader(Box(type="EEVEE_SPECULAR", mute=False), branch)
+        [(kind, mode, args)] = c.leaves
+        self.assertEqual((kind, mode, c.lobes), (1, 0, 1))
+        self.assertEqual((args[0], args[1], args[7]), (branch, c.zero, c.one))
+        with self.assertRaises(Unsupported):
+            c.shader(Box(type="EEVEE_SPECULAR", mute=True), c.one)
+
+    def test_eevee_branch_preserves_authored_emission_even_when_not_sampled(self):
+        def linked(n):
+            return Box(
+                is_linked=True, links=[Box(from_node=n, from_socket=Box(node=n))]
+            )
+
+        class Inputs(list):
+            def __getitem__(self, key):
+                if key == "Displacement":
+                    return Box(is_linked=False)
+                return super().__getitem__(key)
+
+        emission = Box(
+            type="EMISSION",
+            mute=False,
+            inputs={
+                "Color": Box(is_linked=False, default_value=[1, 0.5, 0.75, 1]),
+                "Strength": Box(is_linked=False, default_value=0.4),
+            },
+        )
+        mixed = Box(
+            type="ADD_SHADER",
+            mute=False,
+            inputs=[linked(Box(type="EEVEE_SPECULAR", mute=False)), linked(emission)],
+        )
+        output = Box(
+            type="OUTPUT_MATERIAL",
+            is_active_output=True,
+            target="CYCLES",
+            inputs=Inputs([linked(mixed), Box(is_linked=False)]),
+        )
+        for mode in ("AUTO", "NONE", "FRONT"):
+            c = self.surface()
+            material = Box(
+                node_tree=Box(nodes=[output]), cycles=Box(emission_sampling=mode)
+            )
+            compiled = c.compile(mixed, material)
+            self.assertEqual("emission" in compiled, mode == "FRONT")
+            self.assertEqual([entry[0] for entry in c.leaves], [1, 7])
+            self.assertEqual(c.leaves[1][2][24], c.literal(0.4))

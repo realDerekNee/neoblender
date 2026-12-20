@@ -1564,7 +1564,7 @@ struct ShadingBuffers {
     b_t2m: Buffer,
 }
 
-fn fnv1a_128(parts: &[&[u8]]) -> u128 {
+pub(crate) fn fnv1a_128(parts: &[&[u8]]) -> u128 {
     let mut h1: u64 = 0xcbf29ce484222325;
     let mut h2: u64 = 0x84222325cbf29ce4;
     for &slice in parts {
@@ -2068,7 +2068,7 @@ fn typed_empty_buffers_fit_the_metal_argument() {
     assert_eq!(empty_binding_size::<LightG>(), std::mem::size_of::<LightG>());
 }
 
-fn buf_with<T: Copy>(dev: &ProtocolObject<dyn MTLDevice>, data: &[T]) -> Option<Buffer> {
+pub(crate) fn buf_with<T: Copy>(dev: &ProtocolObject<dyn MTLDevice>, data: &[T]) -> Option<Buffer> {
     let len = std::mem::size_of_val(data);
     if len == 0 {
         // Zero-count arrays still need a complete element for the typed
@@ -2088,7 +2088,7 @@ fn buf_with<T: Copy>(dev: &ProtocolObject<dyn MTLDevice>, data: &[T]) -> Option<
 /// `MTLCreateSystemDefaultDevice()`, with Metal (and the Foundation classes the bindings use) loaded here on first
 /// GPU use instead of being linked: the `hb` binary is linked with `-dead_strip_dylibs`, so CLI calls that never
 /// touch the GPU don't load Metal/Foundation/CoreFoundation at process start (~0.6 ms of every call on an M6).
-fn system_default_device() -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
+pub(crate) fn system_default_device() -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
     extern "C" {
         fn dlopen(filename: *const std::ffi::c_char, flag: i32) -> *mut c_void;
         fn dlsym(handle: *mut c_void, symbol: *const std::ffi::c_char) -> *mut c_void;
@@ -10859,4 +10859,36 @@ fn core_metal_budget_masks() {
             }
         }
     });
+}
+
+#[cfg(feature = "huge-scenes")]
+pub(crate) fn shading_tables() -> Vec<f32> {
+    let t = tables();
+    let mut tab: Vec<f32> = Vec::with_capacity(
+        t.e.len()
+            + t.e_avg.len()
+            + t.s_ior.len()
+            + t.glass_e.len()
+            + t.glass_e_inv.len()
+            + t.glass_e_avg.len()
+            + t.glass_e_inv_avg.len(),
+    );
+    tab.extend_from_slice(&t.e);
+    tab.extend_from_slice(&t.e_avg);
+    tab.extend_from_slice(&t.s_ior);
+    tab.extend_from_slice(&t.glass_e);
+    tab.extend_from_slice(&t.glass_e_inv);
+    tab.extend_from_slice(&t.glass_e_avg);
+    tab.extend_from_slice(&t.glass_e_inv_avg);
+    // Keep in sync with the offset in sheen_ltc(). GGX uses 16^2/16^3 planes.
+    debug_assert_eq!(tab.len(), 3 * 16 * 16 * 16 + 3 * 16 * 16 + 16);
+    const SHEEN: [i32; 3072] = include!("sheen_ltc.in");
+    tab.extend(SHEEN.iter().map(|x| *x as f32 * 1e-5));
+    // Node glass also uses reflection tables with filtering enabled.
+    {
+        tab.extend_from_slice(crate::microfacet::reflection_tables());
+        tab.extend_from_slice(crate::pathtracer::coat::data());
+        tab.extend_from_slice(crate::pathtracer::conductor::data());
+    }
+    tab
 }

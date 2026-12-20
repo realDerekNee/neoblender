@@ -1,0 +1,1567 @@
+//! Native two-level rendering of evaluated material programs. All images, geometry
+//! and hair come from the render dependency graph. No access to reference films.
+use super::*;
+use crate::material_nodes::{Atlas, Program};
+use serde_json::{json, Value};
+use std::io::Write;
+
+mod archive;
+mod features;
+mod footprint;
+mod moments;
+mod motion;
+mod pipeline;
+mod registers;
+mod shared;
+
+// Specialize small layouts, not texture IDs or constants. If any program
+// needs the VM, zero selects the interpreted branch of the same kernel.
+#[derive(Default)]
+struct Layouts {
+    bodies: Vec<String>,
+    ops: usize,
+    // Bit i records a valid medium program with layout i. A layout can
+    // first occur on a surface and be reused later by a volume.
+    media: u32,
+    fallback: bool,
+}
+
+impl Layouts {
+    fn observe(&mut self, p: &mut Program) {
+        p.rows[8][3] = 0.;
+        let Some(body) = p.specialize_compact() else {
+            self.fallback = true;
+            return;
+        };
+        let id = self.bodies.iter().position(|x| *x == body).unwrap_or(self.bodies.len());
+        if id == self.bodies.len() {
+            let cost = p.rows[11][0] as usize;
+            if id >= 32 || self.ops + cost > 896 {
+                self.fallback = true;
+                return;
+            }
+            self.ops += cost;
+            self.bodies.push(body);
+        }
+        if p.medium {
+            self.media |= 1 << id;
+        }
+        // xyz is the original inverse row. w was padding, unrelated to
+        // the independent shadow opcode in row 7 and tangent flag in 10.
+        p.rows[8][3] = (id + 1) as f32;
+    }
+    fn source(&self) -> String {
+        if self.bodies.is_empty() {
+            return String::new();
+        }
+        if self.fallback {
+            self.graph(u32::MAX)
+        } else {
+            format!("#define NB_UNROLLED 1\n{}", self.graph(u32::MAX))
+        }
+    }
+    // Emitted inside the optical depth loop. Do not inline all of the
+    // surface shaders in every path and shadow step. Share the original
+    // slot numbering, leaf offsets, register operands and runtime data.
+    fn medium_source(&self) -> String {
+        if self.fallback || self.media == 0 {
+            return "return node_eval(g,q,r);".into();
+        }
+        self.graph(self.media)
+    }
+    fn graph(&self, mask: u32) -> String {
+        let mut code = String::from("switch(uint(g[8].w)){\n");
+        for (i, body) in self.bodies.iter().enumerate() {
+            if mask & (1 << i) == 0 {
+                continue;
+            }
+            code.push_str(&format!(
+                "case {}u:{{{}}}\n",
+                i + 1,
+                body.replace("#define NB_UNROLLED 1", "")
+            ));
+        }
+        code.push_str(if self.fallback {
+            "default:break;}\n"
+        } else {
+            "default:return g;}\n"
+        });
+        code
+    }
+}
+
+#[derive(Deserialize)]
+struct Spec {
+    basis: String,
+    width: u32,
+    height: u32,
+    /// Optional diagnostic window, in top-left coordinates of the full film.
+    #[serde(default)]
+    border: Option<[u32; 4]>,
+    camera: [[f32; 4]; 10],
+    lamps: Vec<[[f32; 4]; 6]>,
+    #[serde(default)]
+    light_tree: bool,
+    materials: Vec<Value>,
+    assets: Vec<Shape>,
+    stats: Counts,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Delta {
+    #[serde(default)]
+    locations: std::collections::BTreeMap<usize, [f32; 3]>,
+    camera: Option<[[f32; 4]; 10]>,
+    #[serde(default)]
+    lamps: std::collections::BTreeMap<usize, [[f32; 4]; 6]>,
+    #[serde(default)]
+    materials: std::collections::BTreeMap<usize, Value>,
+}
+impl Delta {
+    fn apply(self, s: &mut Spec) -> Result<std::collections::BTreeMap<usize, [f32; 3]>> {
+        if self
+            .locations
+            .iter()
+            .any(|(&idx, xyz)| idx >= s.stats.placements as usize || !xyz.iter().all(|x| x.is_finite()))
+        {
+            return Err("invalid placement edit".into());
+        }
+        if let Some(camera) = self.camera {
+            s.camera = camera;
+        }
+        for (k, lamp) in self.lamps {
+            *s.lamps.get_mut(k).ok_or("unknown light")? = lamp;
+        }
+        for (k, m) in self.materials {
+            let old = s.materials.get_mut(k).ok_or("unknown material")?;
+            if ["name", "channels", "node_attr", "node_instance"]
+                .iter()
+                .any(|key| m[*key] != old[*key])
+            {
+                return Err("incompatible material update".into());
+            }
+            *old = m;
+        }
+        Ok(self.locations)
+    }
+}
+#[derive(Deserialize)]
+struct Shape {
+    base: u32,
+    count: u32,
+    stride: u32,
+    channel: u32,
+    mat: usize,
+}
+#[derive(Deserialize)]
+struct Counts {
+    corners: u32,
+    points: u32,
+    strands: u32,
+    placements: u32,
+    extra: u32,
+}
+type Device = ProtocolObject<dyn MTLDevice>;
+
+fn read_stream(d: &Device, dir: &Path, name: &str, count: u32, stride: u32) -> Result<Buffer> {
+    let n = count as usize * stride as usize;
+    let mut file = File::open(dir.join(name)).map_err(|e| e.to_string())?;
+    if n > 3 << 30 || file.metadata().map_err(|e| e.to_string())?.len() != n as u64 {
+        return Err(format!("invalid stream {name}"));
+    }
+    let mut b = d
+        .newBufferWithLength_options(n.max(16), MTLResourceOptions::StorageModeShared)
+        .ok_or("stream allocation")?;
+    let bytes = region(&mut b, 0, count, stride as usize)?;
+    file.read_exact(bytes).map_err(|e| e.to_string())?;
+    validate_positions(bytes)?;
+    Ok(b)
+}
+
+/// An unconnected Mix branch often contains an expensive colour graph
+/// even though the shader is fully opaque for shadow rays. Prove a zero
+/// null weight from constants and Is Camera Ray only. Unknowns stay dynamic.
+/// Called after Program has validated all register and terminal references.
+fn opaque_for_shadow(m: &Value) -> bool {
+    let g = &m["node_graph"];
+    let mut zero = Vec::new();
+    let ops = g["ops"].as_array().unwrap();
+    for op in ops {
+        let arg = |i: usize| zero[op[2][i].as_u64().unwrap() as usize];
+        let mode = op[1].as_u64().unwrap();
+        let z = match op[0].as_str() {
+            Some("constant") => op[3][0][0].as_f64() == Some(0.),
+            Some("path") => mode == 0,
+            Some("weight") => arg(0) || (mode != 0 && arg(1)),
+            Some("math") if mode == 2 => arg(0) || arg(1),
+            _ => false,
+        };
+        zero.push(z);
+    }
+    g["leaves"].as_array().unwrap().iter().all(|l| {
+        let reg = |i: usize| l[2][i].as_u64().unwrap() as usize;
+        match l[0].as_u64().unwrap() {
+            6 => zero[reg(0)],
+            0 => ops[reg(7)][0] == "constant" && ops[reg(7)][3][0][0].as_f64() == Some(1.),
+            11..=13 => false,
+            _ => true,
+        }
+    })
+}
+
+// A terminal ray can stop at a known dark surface after accounting for
+// analytic lamp hits. Zero RGB must be proven, including all three lanes.
+fn may_emit(m: &Value) -> bool {
+    let graph = &m["node_graph"];
+    graph["leaves"].as_array().unwrap().iter().any(|leaf| {
+        if leaf[0] == 7 {
+            return true;
+        }
+        let Some(index) = leaf[2][23].as_u64() else { return true };
+        let op = &graph["ops"][index as usize];
+        op[0] != "constant" || (0..3).any(|k| op[3][0][k].as_f64() != Some(0.))
+    })
+}
+
+// Emit only the dependencies of the shadow transmission. All numeric data
+// (including colours, texture IDs, ramp knots) stays in the validated buffer.
+// A nontrivial Principled alpha or an unbounded program keeps the full VM.
+#[derive(Default)]
+struct Shadows {
+    bodies: Vec<String>,
+    fallback: bool,
+    scattering: bool,
+    // Bit i corresponds to shadow program i, including the reserved zero slot.
+    ray_dependent: u32,
+}
+impl Shadows {
+    fn add(&mut self, m: &Value, program: &mut Program) -> u32 {
+        if program.medium {
+            let graph = &m["node_graph"];
+            let clear = graph["leaves"].as_array().unwrap().iter().all(|leaf| {
+                let density = &graph["ops"][leaf[2][3].as_u64().unwrap() as usize];
+                matches!(leaf[0].as_u64(), Some(11..=13))
+                    && density[0] == "constant"
+                    && density[3][0][0].as_f64() == Some(0.)
+            });
+            self.scattering |= !clear;
+            return if clear { 8 } else { 0 };
+        }
+        if !program.transparent || opaque_for_shadow(m) {
+            return 4;
+        }
+        if let Some((body, ray_dependent)) = Self::slice(m, &program.rows) {
+            let id = self.bodies.iter().position(|x| x == &body).unwrap_or(self.bodies.len());
+            if id < 24 {
+                if id == self.bodies.len() {
+                    self.bodies.push(body);
+                }
+                if ray_dependent {
+                    self.ray_dependent |= 1 << (id + 1);
+                }
+                program.rows[7][3] = (id + 1) as f32;
+                return 16;
+            }
+        }
+        self.fallback = true;
+        0
+    }
+
+    fn slice(m: &Value, rows: &[[f32; 4]]) -> Option<(String, bool)> {
+        use std::fmt::Write;
+        let graph = &m["node_graph"];
+        let ops = graph["ops"].as_array()?;
+        let mut live = vec![false; ops.len()];
+        let mut terms = Vec::new();
+        for l in graph["leaves"].as_array()? {
+            let reg = |i: usize| l[2][i].as_u64().unwrap() as usize;
+            match l[0].as_u64()? {
+                6 => {
+                    live[reg(0)] = true;
+                    live[reg(1)] = true;
+                    terms.push((reg(0), reg(1)));
+                }
+                0 => {
+                    let alpha = &ops[reg(7)];
+                    if alpha[0] != "constant" || alpha[3][0][0].as_f64() != Some(1.) {
+                        return None;
+                    }
+                }
+                11..=13 => return None,
+                _ => {}
+            }
+        }
+        for (i, op) in ops.iter().enumerate().rev() {
+            if live[i] {
+                for reg in op[2].as_array()? {
+                    live[reg.as_u64()? as usize] = true;
+                }
+            }
+        }
+        // Flags 2 (shadow) and 36 (diffuse reflection) differ in bits 1,
+        // 2 and 5. Ignore unrelated camera tests and dead graph branches.
+        let ray_dependent = ops
+            .iter()
+            .zip(&live)
+            .any(|(op, used)| *used && op[0] == "path" && matches!(op[1].as_u64(), Some(1 | 2 | 5)));
+        let n = live.iter().filter(|v| **v).count();
+        if n == 0 || n > 32 {
+            return None;
+        }
+        let mut out = format!("float4 r[{n}];float3 t=0;\n");
+        let mut slots = vec![0; ops.len()];
+        let (mut pos, mut dst) = (12, 0);
+        for (i, op) in ops.iter().enumerate() {
+            let [code, mode, len, _] = rows[pos].map(|x| x as usize);
+            let data = pos + 4;
+            if live[i] {
+                let mut args = [0; 10];
+                for (r, val) in args.iter_mut().zip(op[2].as_array()?) {
+                    *r = slots[val.as_u64()? as usize];
+                }
+                let [a, b, c, d, e, f, h, j, u, v] = args;
+                writeln!(out,"node_op(g,q,r,{dst}u,{code}u,{mode}u,{len}u,uint4({a},{b},{c},{d}),uint4({e},{f},{h},{j}),uint2({u},{v}),g+{data});").ok()?;
+                slots[i] = dst;
+                dst += 1;
+            }
+            pos = data + len;
+        }
+        for (w, color) in terms {
+            writeln!(out, "t+=r[{}].x*max(r[{}].xyz,0.f);", slots[w], slots[color]).ok()?;
+        }
+        out.push_str("return max(t,0.f);");
+        Some((out, ray_dependent))
+    }
+    fn source(&self) -> String {
+        let mut out = format!(
+            "#define NB_SHADOW_VM {}\n#define NB_SCATTERING {}\n",
+            u8::from(self.fallback),
+            u8::from(self.scattering)
+        );
+        if self.ray_dependent != 0 {
+            out.push_str(&format!("#define NB_RAY_SHADOWS {}u\n", self.ray_dependent));
+        }
+        out.push_str(
+            "inline float3 shadow_graph(device const float4 *g,thread const NodePoint &q){switch(uint(g[7].w)){\n",
+        );
+        for (i, body) in self.bodies.iter().enumerate() {
+            out.push_str(&format!("case {}u:{{{body}}}\n", i + 1));
+        }
+        out.push_str("default:return float3(0);}}\n");
+        out
+    }
+}
+
+/// Bound simultaneous sample storage. Batches keep independent path state,
+/// never borrow a sample from another pixel, and preserve summation order.
+fn sample_group(pixels: u32, spp: u32, visibility: Option<usize>, wave: bool) -> u32 {
+    let film = pixels as usize * 48;
+    let queues = if wave {
+        pixels as usize * (192 * 2 + 8)
+    } else {
+        visibility.unwrap_or_default()
+    };
+    if queues > 0 {
+        // Also batch odd multiples of three without tracing padded rays.
+        for n in [4, 2, 3] {
+            if spp % n == 0 && n as usize * (film + queues) <= 4usize << 30 && pixels * n <= 12_000_000 {
+                return n;
+            }
+        }
+    }
+    1
+}
+
+/// Populate the on-disk pipeline archive for an existing project manifest.
+/// This is optional and separate from the first-render timer. No image or
+/// acceleration structure can be created through this entry point.
+pub fn precompile(dir: &Path, spp: u32) -> Result<Value> {
+    if !(1..=4096).contains(&spp) || std::env::var_os("NB_INSTANCED_PROFILE").is_some() {
+        return Err("invalid precompile request".into());
+    }
+    autoreleasepool(|_| {
+        let start = Instant::now();
+        let dev = system_default_device().ok_or("Metal required")?;
+        if !dev.supportsRaytracing() {
+            return Err("Metal ray tracing required".into());
+        }
+        let generator = pipeline::Generator {
+            layer_offset: crate::metal_pt::shading_tables().len(),
+            spp,
+            profile: false,
+            debug: "#define NB_BORDER 0\n",
+        };
+        let plan = generator.plan_snapshot(dir)?;
+        let (_, mut stats) = archive::compile(&dev, &plan.source, &plan.entries)?;
+        if stats["fallback"] != false
+            || stats["bytes"].as_u64().unwrap_or_default() == 0
+            || stats["errors"] != json!([])
+        {
+            return Err(format!("could not verify archive: {stats}"));
+        }
+        stats["precompile_ms"] = json!(start.elapsed().as_secs_f64() * 1000.);
+        Ok(stats)
+    })
+}
+
+pub fn render(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result<Value> {
+    if !(1..=4096).contains(&spp)
+        || !(1..=25).contains(&runs)
+        || (runs > 8 && std::env::var_os("NB_FILM_FD").is_none())
+        || tag.is_empty()
+        || !tag.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        return Err("invalid render request".into());
+    }
+    std::thread::scope(|scope| autoreleasepool(|_| render_inner(scope, dir, spp, seed, runs, tag)))
+}
+fn render_inner<'scope>(
+    scope: &'scope std::thread::Scope<'scope, '_>,
+    dir: &Path,
+    spp: u32,
+    seed: u32,
+    runs: u32,
+    tag: &str,
+) -> Result<Value> {
+    let launch = Instant::now();
+    let staged = std::env::var("NB_PROJECT_STAGED").as_deref() == Ok("1");
+    let dev = system_default_device().ok_or("Metal required")?;
+    let d = &*dev;
+    if !d.supportsRaytracing() {
+        return Err("Metal ray tracing required".into());
+    }
+    let queue = d.newCommandQueue().ok_or("queue")?;
+    let mut shading = crate::metal_pt::shading_tables();
+    let layer_offset = shading.len();
+    moments::append(&mut shading);
+    // During a staged first open, these setup costs overlap file load.
+    // The start of the measured frame is still Blender's open_mainfile.
+    let setup_ms = launch.elapsed().as_secs_f64() * 1e3;
+    let early = staged && std::env::var("NB_EARLY_BOOTSTRAP").as_deref() == Ok("1");
+    let wait_for = |fence: &str| -> Result<()> {
+        while !dir.join(fence).try_exists().map_err(|e| e.to_string())? {
+            if launch.elapsed().as_secs() >= 100 {
+                return Err(format!("missing Blender fence {fence}"));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        Ok(())
+    };
+    let start = if early {
+        if !dir.join("begin").is_file() {
+            return Err("missing capture start".into());
+        }
+        wait_for("graph")?;
+        Instant::now()
+    } else {
+        launch
+    };
+    let bootstrap_ms = (start - launch).as_secs_f64() * 1e3;
+    let compile = |source: String, entries: Vec<&'static str>| {
+        let device = dev.clone();
+        std::thread::Builder::new()
+            .name("scene-pipeline".into())
+            .spawn_scoped(scope, move || {
+                autoreleasepool(|_| {
+                    let (pipes, stats) = archive::compile(&device, &source, &entries)?;
+                    Ok::<_, String>((pipes, stats, start.elapsed().as_secs_f64() * 1e3))
+                })
+            })
+            .map_err(|e| e.to_string())
+    };
+    let preview = if early && dir.join("programs.json").is_file() {
+        let generator = pipeline::Generator {
+            layer_offset,
+            spp,
+            profile: false,
+            debug: "#define NB_BORDER 0\n",
+        };
+        let prediction = generator.predict(dir);
+        let worker = match prediction {
+            Ok(p) => {
+                let task = compile(p.source.clone(), p.entries.clone())?;
+                Some(((p.source, p.entries), task))
+            }
+            Err(reason) => {
+                eprintln!("skipping pipeline preview: {reason}");
+                None
+            }
+        };
+        wait_for("manifest")?;
+        worker
+    } else {
+        None
+    };
+    let mut spec: Spec = serde_json::from_reader(BufReader::new(
+        File::open(dir.join("native.json")).map_err(|e| e.to_string())?,
+    ))
+    .map_err(|e| e.to_string())?;
+    let delta = dir.join("delta.json");
+    let locations = if delta.try_exists().map_err(|e| e.to_string())? {
+        let patch: Delta = serde_json::from_reader(BufReader::new(File::open(delta).map_err(|e| e.to_string())?))
+            .map_err(|e| e.to_string())?;
+        patch.apply(&mut spec)?
+    } else {
+        Default::default()
+    };
+    const STEPS: usize = 6;
+    let profile = std::env::var_os("NB_INSTANCED_PROFILE").is_some();
+    if profile && (spp != 1 || runs != 1) {
+        return Err("replay requires one sample and one frame".into());
+    }
+    let debug = if profile {
+        format!("#define NB_REPLAY {STEPS}u\n")
+    } else {
+        String::new()
+    };
+    let full = (spec.width, spec.height);
+    let [left, top, w, h] = spec.border.unwrap_or([0, 0, full.0, full.1]);
+    if left > full.0
+        || top > full.1
+        || w > full.0 - left
+        || h > full.1 - top
+        || u64::from(full.0) * u64::from(full.1) > 10_000_000
+        || (profile && spec.border.is_some())
+    {
+        return Err("invalid diagnostic window".into());
+    }
+    let debug = format!("{debug}#define NB_BORDER {}\n", u8::from(spec.border.is_some()));
+    let c = &spec.stats;
+    if spec.basis != "catmull_rom"
+        || w == 0
+        || h == 0
+        || u64::from(w) * u64::from(h) > 10000000
+        || spec.assets.is_empty()
+        || spec.assets.len() > 32768
+        || spec.lamps.len() > 4096
+        || c.corners > 60000000
+        || c.points > 44000000
+        || c.placements > 2000000
+        || c.placements == 0
+        || c.strands > 10000000
+        || c.extra > 64000000
+    {
+        return Err("asset budget".into());
+    }
+    let registers = spec
+        .materials
+        .iter()
+        .filter_map(|m| m["node_graph"]["ops"].as_array().map(Vec::len))
+        .max()
+        .unwrap_or(0);
+    if !(1..=384).contains(&registers) {
+        return Err("register count".into());
+    }
+    let mut atlas = Atlas::streaming();
+    let mut code = Vec::new();
+    let mut offsets = Vec::new();
+    let mut max_regs = 0;
+    let mut layouts = Layouts::default();
+    let mut shadows = Shadows::default();
+    let mut features = features::Features::default();
+    // A fresh exporter may still be computing MikkTSpace and decoding
+    // image data. Only the immutable graph and indexed mesh counts are needed
+    // to specialize the pipeline. Never submit a ray before the final fence.
+    let mut corners = vec![0usize; spec.materials.len()];
+    for shape in &spec.assets {
+        let size = corners.get_mut(shape.mat).ok_or("bad shader index")?;
+        if shape.stride == 0 {
+            *size = 3 * shape.count as usize;
+        }
+    }
+    let mut attributes = Vec::new();
+    for (i, m) in spec.materials.iter().enumerate() {
+        let pending = staged && m["node_attr"].is_u64();
+        let mut program = if pending {
+            Program::layout_instanced(dir, m, &mut atlas, corners[i])
+        } else {
+            Program::read_instanced(dir, m, &mut atlas)
+        }
+        .map_err(|e| format!("{}: {e}", m["name"]))?;
+        features.observe(m);
+        let n = code.len();
+        if program.queries {
+            return Err("AO/bevel node query on instanced geometry not supported".into());
+        }
+        offsets.push((
+            n,
+            u32::from(program.medium) * 2
+                + u32::from(program.transparent)
+                + shadows.add(m, &mut program)
+                + 64 * u32::from(may_emit(m))
+                + 32 * u32::from(
+                    m["node_graph"]["leaves"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .all(|leaf| leaf[0] == 7),
+                ),
+            program.rows[11][3] as u32,
+        ));
+        // Shadow slicing above relies on the original DAG numbering.
+        max_regs = max_regs.max(registers::compact(&mut program));
+        layouts.observe(&mut program);
+        code.extend(program.rows);
+        if pending {
+            let id = m["node_attr"].as_u64().ok_or("missing attribute id")?;
+            attributes.push((code.len() * 16, corners[i] * 16, dir.join(format!("attr{id}.rgba"))));
+            if code.len() + corners[i] >= 1 << 26 {
+                return Err("excessive program length".into());
+            }
+            code.resize(code.len() + corners[i], [0.; 4]);
+        }
+        code.resize(code.len().next_multiple_of(256), [0.; 4]);
+        if code.len() >= 1 << 26 {
+            return Err("program offset".into());
+        }
+    }
+    for &(i, _, _) in &offsets {
+        code[i + 7][2] = (code.len() - i) as f32;
+    }
+    let reference = crate::pathtracer::physics_reference();
+    let unclamped = crate::pathtracer::physics_unclamped();
+    let mut effective = [spec.camera[6], spec.camera[7], spec.camera[8]];
+    if reference {
+        effective[1][2] = 0.;
+    }
+    if unclamped {
+        effective[2][0..2].fill(0.);
+    }
+
+    let inputs = pipeline::Inputs::from_scene(&spec, w, h);
+    let (depth, radius, round) = (inputs.depth, inputs.radius, inputs.round);
+    let generator = pipeline::Generator {
+        layer_offset,
+        spp,
+        profile,
+        debug: &debug,
+    };
+    let plan = generator.build(inputs, max_regs, &features, &shadows, &layouts);
+    let predicted = preview.as_ref().is_some_and(|(code, _)| plan.same_code(code));
+    let pipeline::Plan {
+        group,
+        pending_size,
+        specialize,
+        reconstruct,
+        deferred,
+        wave,
+        query,
+        source,
+        entries,
+    } = plan;
+    let compile = match preview {
+        Some((_, worker)) if predicted => worker,
+        other => {
+            // Discard a bad prediction. Never run stale code, and never
+            // overlap two heavy compiler jobs in a single guarded process.
+            if let Some((_, worker)) = other {
+                let _ = worker.join();
+            }
+            compile(source, entries)?
+        }
+    };
+    // The compiler only consumes source. Wait for Batch to finish writing
+    // all streams before uploading buffers or starting any BLAS builds.
+    let pending_geometry = Instant::now();
+    if early {
+        wait_for("layout")?;
+    }
+    let geometry_wait_ms = pending_geometry.elapsed().as_secs_f64() * 1e3;
+    let stream = |name, count, stride| read_stream(d, dir, name, count, stride);
+    let mut corners = stream("corners.bin", c.corners, 32)?;
+    let points = stream("points.bin", c.points, 16)?;
+    let roots = stream("roots.bin", c.strands, 32)?;
+    let arcs = stream("arcs.bin", c.points, 4)?;
+    let mut channels = stream("channels.bin", c.extra, 16)?;
+    let mut placements = stream("instances.bin", c.placements, 64)?;
+    let mut descriptors = Vec::new();
+    let data = region(&mut placements, 0, c.placements, 64)?;
+    for (idx, xyz) in locations {
+        let base = idx * 64 + 36;
+        for (out, value) in data[base..base + 12].chunks_exact_mut(4).zip(xyz) {
+            out.copy_from_slice(&value.to_le_bytes());
+        }
+    }
+    for item in data.chunks_exact(64) {
+        let f = |i: usize| f32::from_le_bytes(item[i * 4..i * 4 + 4].try_into().unwrap());
+        let v = |i| [f(i), f(i + 1), f(i + 2)];
+        if !(0.0..spec.assets.len() as f32).contains(&f(12)) || f(12).fract() != 0. || !(0.0..64.).contains(&f(13)) {
+            return Err("bad instanced geometry index".into());
+        }
+        let mut inst = instance(f(12) as u32, v(9), [v(0), v(3), v(6)]);
+        inst.mask = f(13) as u32;
+        descriptors.push(inst);
+    }
+    if profile {
+        let mut uses = vec![0; spec.assets.len()];
+        for i in &descriptors {
+            uses[i.accelerationStructureIndex as usize] += 1;
+        }
+        for i in &mut descriptors {
+            let k = i.accelerationStructureIndex as usize;
+            if spec.assets[k].stride == 0 && i.mask & 1 != 0 {
+                i.mask |= if uses[k] == 1 { 192 } else { 64 };
+            }
+        }
+    }
+    let mut instances = buf_with(d, &descriptors).ok_or("instances")?;
+    drop(descriptors);
+    let mut meta = vec![];
+    let mut index = vec![];
+    for s in &spec.assets {
+        let &(offset, flags, attrs) = offsets.get(s.mat).ok_or("material index")?;
+        let base = s.base as u64;
+        let count = s.count as u64;
+        let stride = s.stride as u64;
+        let nch = spec.materials[s.mat]["channels"].as_array().ok_or("channels")?.len() as u64;
+        if count == 0
+            || nch > 8
+            || if stride > 0 {
+                stride < 4
+                    || nch > 1
+                    || base + stride * count > c.points as u64
+                    || s.channel as u64 + count > c.strands as u64
+                    || !matches!(attrs, 0)
+            } else {
+                base + 3 * count > c.corners as u64
+                    || s.channel as u64 + 3 * count * nch > c.extra as u64
+                    || (attrs != 0 && attrs as u64 != 3 * count)
+            }
+        {
+            return Err("invalid geometry span".into());
+        }
+        meta.push([
+            s.base,
+            s.count,
+            s.stride,
+            s.channel,
+            offset as u32,
+            flags,
+            index.len() as u32,
+            u32::from(spec.materials[s.mat]["channels"][0][0] == "uv"),
+        ]);
+        if stride > 0 {
+            if index.len() as u64 + (stride - 3) * count > 44000000 {
+                return Err("hair index budget".into());
+            }
+            for i in 0..s.count {
+                index.extend((0..s.stride - 3).map(|j| i * s.stride + j));
+            }
+        }
+    }
+    if index.is_empty() {
+        index.push(0);
+    }
+    let indices = buf_with(d, &index).ok_or("curve indices")?;
+    drop(index);
+    let meta_buffer = buf_with(d, &meta).ok_or("meta")?;
+    let tables = buf_with(d, &shading).ok_or("BSDF tables")?;
+    let net: Vec<u32> = crate::sampler::SOBOL_BYTES
+        .iter()
+        .flatten()
+        .flatten()
+        .copied()
+        .collect();
+    let filter = if reconstruct {
+        buf_with(d, &footprint::table(radius))
+    } else {
+        buf_with(d, crate::pathtracer::filter_table())
+    }
+    .ok_or("pixel filter")?;
+    let sobol = buf_with(d, &net).ok_or("Sobol tables")?;
+    let mut lights = std::mem::take(&mut spec.lamps);
+    let nlights = lights.len() as u32;
+    if lights.is_empty() {
+        lights.push([[0.; 4]; 6]);
+    }
+    let lamps = buf_with(d, &lights).ok_or("lamps")?;
+    let mut camera = spec.camera.to_vec();
+    if spec.border.is_some() {
+        camera.push([left as f32, top as f32, full.0 as f32, full.1 as f32]);
+    }
+    let mut cam = buf_with(d, &camera).ok_or("camera")?;
+    let output_size = (w * h) as usize * 48;
+    let film = d
+        .newBufferWithLength_options(output_size * group as usize, MTLResourceOptions::StorageModeShared)
+        .ok_or("film")?;
+    let stages = if wave { depth as usize + 1 } else { 1 };
+    let mut peak = d.currentAllocatedSize();
+    eprintln!("Ready for build {:.1} MiB", peak as f64 / 1048576.);
+    let prep = start.elapsed().as_secs_f64() * 1e3;
+    let mut intervals = vec![];
+    let mut blas = vec![];
+    let updates = std::env::var_os("NB_FRAME_UPDATES").map(std::path::PathBuf::from);
+    if updates.is_some() && (profile || staged || spec.border.is_some() || dir.join("delta.json").exists()) {
+        return Err("frame changes require a completed, full, unedited capture".into());
+    }
+    let mut geometry = Vec::new();
+    // Bound transient memory. Independent bottom-level builds share an encoder
+    // but never overlap their scratch buffers.
+    let mut batch = Vec::new();
+    let mut transient = 0;
+    let mut submit = |batch: &mut Vec<(Retained<MTLPrimitiveAccelerationStructureDescriptor>, usize, usize)>,
+                      blas: &mut Vec<As>,
+                      peak: &mut usize|
+     -> Result<()> {
+        autoreleasepool(|_| {
+            let cb = queue.commandBuffer().ok_or("BLAS command")?;
+            let ae = cb.accelerationStructureCommandEncoder().ok_or("BLAS encoder")?;
+            let mut temps = Vec::new();
+            for (desc, size, tmp) in batch.drain(..) {
+                let b = d.newAccelerationStructureWithSize(size).ok_or("BLAS")?;
+                let scratch = d
+                    .newBufferWithLength_options(tmp.max(16), MTLResourceOptions::StorageModePrivate)
+                    .ok_or("scratch")?;
+                ae.buildAccelerationStructure_descriptor_scratchBuffer_scratchBufferOffset(&b, &desc, &scratch, 0);
+                temps.push(scratch);
+                blas.push(b);
+            }
+            ae.endEncoding();
+            *peak = (*peak).max(d.currentAllocatedSize());
+            intervals.push(complete(&cb)?);
+            Ok(())
+        })
+    };
+    for (s, g) in spec.assets.iter().zip(&meta) {
+        let geo: Retained<MTLAccelerationStructureGeometryDescriptor> = if s.stride == 0 {
+            let tri = MTLAccelerationStructureTriangleGeometryDescriptor::descriptor();
+            tri.setVertexBuffer(Some(&corners));
+            tri.setVertexStride(32);
+            unsafe {
+                tri.setVertexBufferOffset(s.base as usize * 32);
+            }
+            tri.setTriangleCount(s.count as usize);
+            Retained::into_super(tri)
+        } else {
+            let curve = MTLAccelerationStructureCurveGeometryDescriptor::descriptor();
+            curve.setCurveType(MTLCurveType::Flat);
+            curve.setCurveBasis(MTLCurveBasis::CatmullRom);
+            curve.setCurveEndCaps(MTLCurveEndCaps::None);
+            curve.setIndexType(MTLIndexType::UInt32);
+            curve.setControlPointFormat(MTLAttributeFormat::Float3);
+            curve.setRadiusFormat(MTLAttributeFormat::Float);
+            unsafe {
+                curve.setSegmentControlPointCount(4);
+                curve.setSegmentCount((s.count * (s.stride - 3)) as usize);
+                curve.setControlPointCount((s.count * s.stride) as usize);
+                curve.setControlPointBuffer(Some(&points));
+                curve.setControlPointBufferOffset(s.base as usize * 16);
+                curve.setControlPointStride(16);
+                curve.setRadiusBuffer(Some(&points));
+                curve.setRadiusBufferOffset(s.base as usize * 16 + 12);
+                curve.setRadiusStride(16);
+                curve.setIndexBuffer(Some(&indices));
+                curve.setIndexBufferOffset(g[6] as usize * 4);
+            }
+            Retained::into_super(curve)
+        };
+        geo.setOpaque(!round || s.stride == 0);
+        if query {
+            geo.setAllowDuplicateIntersectionFunctionInvocation(false);
+        }
+        let desc = MTLPrimitiveAccelerationStructureDescriptor::descriptor();
+        desc.setGeometryDescriptors(Some(&NSArray::from_retained_slice(&[geo])));
+        desc.setUsage(MTLAccelerationStructureUsage::PreferFastBuild);
+        let sizes = d.accelerationStructureSizesWithDescriptor(&desc);
+        transient += sizes.buildScratchBufferSize;
+        if updates.is_some() {
+            geometry.push((desc.clone(), sizes.buildScratchBufferSize));
+        }
+        batch.push((desc, sizes.accelerationStructureSize, sizes.buildScratchBufferSize));
+        if transient > 384 << 20 || batch.len() >= 64 {
+            submit(&mut batch, &mut blas, &mut peak)?;
+            transient = 0;
+        }
+    }
+    if !batch.is_empty() {
+        submit(&mut batch, &mut blas, &mut peak)?;
+    }
+    let desc = MTLInstanceAccelerationStructureDescriptor::descriptor();
+    desc.setInstancedAccelerationStructures(Some(&NSArray::from_retained_slice(&blas)));
+    desc.setInstanceDescriptorBuffer(Some(&instances));
+    desc.setInstanceCount(c.placements as usize);
+    desc.setUsage(MTLAccelerationStructureUsage::PreferFastBuild);
+    let sizes = d.accelerationStructureSizesWithDescriptor(&desc);
+    let top = d
+        .newAccelerationStructureWithSize(sizes.accelerationStructureSize)
+        .ok_or("TLAS")?;
+    let cb = queue.commandBuffer().ok_or("TLAS command")?;
+    let ae = cb.accelerationStructureCommandEncoder().ok_or("TLAS encoder")?;
+    let scratch = d
+        .newBufferWithLength_options(
+            sizes.buildScratchBufferSize.max(16),
+            MTLResourceOptions::StorageModePrivate,
+        )
+        .ok_or("scratch")?;
+    ae.buildAccelerationStructure_descriptor_scratchBuffer_scratchBufferOffset(&top, &desc, &scratch, 0);
+    ae.endEncoding();
+    peak = peak.max(d.currentAllocatedSize());
+    intervals.push(complete(&cb)?);
+    let bvh_done = start.elapsed().as_secs_f64() * 1e3;
+    // Neither BVH level reads the material atlas or deferred tangents.
+    // The producer must finish all its streams before any path is traced.
+    let waiting = Instant::now();
+    if staged {
+        while !dir.join("ready").try_exists().map_err(|e| e.to_string())? {
+            if waiting.elapsed().as_secs() >= 100 {
+                return Err("Blender did not finish attribute export".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+    let wait_ms = waiting.elapsed().as_secs_f64() * 1e3;
+    let bytes = (code.len() + atlas.stream_rows()) * 16;
+    let mut program_buffer = d
+        .newBufferWithLength_options(bytes.max(16), MTLResourceOptions::StorageModeShared)
+        .ok_or("program and atlas")?;
+    let target = region(&mut program_buffer, 0, (bytes / 16) as u32, 16)?;
+    let (instructions, textures) = target.split_at_mut(code.len() * 16);
+    // Bounded, disjoint ranges. The driver cannot consume this buffer until
+    // both the graph copy and all checked texture reads have completed.
+    let atlas_start = Instant::now();
+    let (copied, loaded) = rayon::join(
+        || -> Result<()> {
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    code.as_ptr().cast::<u8>(),
+                    instructions.as_mut_ptr(),
+                    instructions.len(),
+                );
+            }
+            for (offset, len, path) in attributes {
+                let span = instructions.get_mut(offset..offset + len).ok_or("attribute span")?;
+                Atlas::read_span(&path, span, false)?;
+            }
+            Ok(())
+        },
+        || atlas.read_into(textures),
+    );
+    copied?;
+    loaded?;
+    let texture_ms = atlas_start.elapsed().as_secs_f64() * 1e3;
+    drop(atlas);
+    drop(code);
+    let (mut pipes, mut cache, pipeline_ms) = compile.join().map_err(|_| "Metal pipeline worker panicked")??;
+    cache["matched_preview"] = json!(predicted);
+    let mut pipe = |name: &str| pipes.remove(name).ok_or_else(|| format!("missing pipeline {name}"));
+    let pso = pipe("trace_instanced")?;
+    eprintln!("Pipeline {pipeline_ms:.1} ms, acceleration structures {bvh_done:.1} ms");
+    let continuations = if wave {
+        let paths = || {
+            d.newBufferWithLength_options((w * h * group) as usize * 192, MTLResourceOptions::StorageModePrivate)
+                .ok_or("continuation")
+        };
+        let counters = d
+            .newBufferWithLength_options(4096, MTLResourceOptions::StorageModeShared)
+            .ok_or("counts")?;
+        let rank = || {
+            d.newBufferWithLength_options((w * h * group) as usize * 4, MTLResourceOptions::StorageModePrivate)
+                .ok_or("ranks")
+        };
+        let p = pipe("order_paths")?;
+        let scan = pipe("dispatch_paths")?;
+        let args = d
+            .newBufferWithLength_options(16, MTLResourceOptions::StorageModePrivate)
+            .ok_or("indirect size")?;
+        Some((counters, [paths()?, paths()?], rank()?, rank()?, p, scan, args))
+    } else {
+        None
+    };
+    let fold = if wave && !reconstruct && group > 1 {
+        Some(pipe("fold_samples")?)
+    } else {
+        None
+    };
+    let mapped = shared::frames(
+        d,
+        output_size,
+        runs,
+        reconstruct && spec.border.is_none() && !profile && !staged,
+    )?;
+    let reconstruction = if reconstruct {
+        let weights = d
+            .newBufferWithLength_options((w * h * group) as usize * 8, MTLResourceOptions::StorageModePrivate)
+            .ok_or("filter weights")?;
+        let accumulated = if let Some(frames) = &mapped {
+            frames[0].clone()
+        } else {
+            d.newBufferWithLength_options(output_size, MTLResourceOptions::StorageModeShared)
+                .ok_or("filter accumulation")?
+        };
+        let kernel = pipe("reconstruct_instanced")?;
+        Some((weights, accumulated, kernel))
+    } else {
+        None
+    };
+    let resolve = if deferred {
+        let b = d
+            .newBufferWithLength_options(pending_size * group as usize, MTLResourceOptions::StorageModePrivate)
+            .ok_or("shadow queue")?;
+        let pipe = pipe("resolve_instanced")?;
+        Some((b, pipe))
+    } else {
+        None
+    };
+    let replay = if profile {
+        if output_size > 140 << 20 {
+            return Err("ray replay budget".into());
+        }
+        let alloc = |n| {
+            d.newBufferWithLength_options(n, MTLResourceOptions::StorageModeShared)
+                .ok_or("replay buffer")
+        };
+        let bank = alloc(STEPS * output_size)?;
+        // Zero masks terminate the per-pixel histories.
+        unsafe {
+            bank.contents()
+                .as_ptr()
+                .cast::<u8>()
+                .write_bytes(0, STEPS * output_size);
+        }
+        let result = alloc(output_size / 3)?;
+        let pipe = pipe("replay_instanced")?;
+        Some((bank, result, pipe))
+    } else {
+        None
+    };
+    peak = peak.max(d.currentAllocatedSize());
+    let ready = start.elapsed().as_secs_f64() * 1e3;
+    eprintln!("Ready to trace at {ready:.1} ms");
+    let mut times = vec![];
+    let mut gpu = vec![];
+    let mut stream_counts = vec![];
+    let mut handoff = vec![];
+    let mut probes = vec![];
+    let mut shadows_ms = vec![];
+    let mut counts = [0u64; 4];
+    let mut longest = [0u32; 4];
+    // Optional diagnostic. Force independent GPU timestamps around the
+    // queue scan / permutation, each path stage and the final film filter.
+    // Separate command buffers add overhead; never mix these with timings.
+    let split = std::env::var_os("NB_INSTANCED_TIMESTAMPS").is_some();
+    let mut timestamps = Vec::new();
+    let mut frame_updates = Vec::new();
+    for i in 0..runs {
+        let begin = Instant::now();
+        // Every command from frame i-1 has completed, including resolve and
+        // handoff. Only change shared storage inside this quiescent interval.
+        if let Some(path) = updates.as_deref() {
+            let frame = motion::Frame::load(path, i, &spec)?;
+            frame.pose(&spec, &mut cam, &mut placements, &mut instances)?;
+            let mut build = Vec::new();
+            for &id in &frame.meshes {
+                motion::patch(path, i, id, &spec, &mut corners, &mut channels)?;
+                let (shape, bytes) = &geometry[id];
+                let work = d
+                    .newBufferWithLength_options((*bytes).max(16), MTLResourceOptions::StorageModePrivate)
+                    .ok_or("patch scratch")?;
+                let cmd = queue.commandBuffer().ok_or("patch command")?;
+                let enc = cmd.accelerationStructureCommandEncoder().ok_or("patch encoder")?;
+                enc.buildAccelerationStructure_descriptor_scratchBuffer_scratchBufferOffset(&blas[id], shape, &work, 0);
+                enc.endEncoding();
+                peak = peak.max(d.currentAllocatedSize());
+                build.push(complete(&cmd)?);
+            }
+            if frame.moved() != 0 || !frame.meshes.is_empty() {
+                let cmd = queue.commandBuffer().ok_or("frame TLAS command")?;
+                let enc = cmd.accelerationStructureCommandEncoder().ok_or("frame TLAS encoder")?;
+                enc.buildAccelerationStructure_descriptor_scratchBuffer_scratchBufferOffset(&top, &desc, &scratch, 0);
+                enc.endEncoding();
+                build.push(complete(&cmd)?);
+            }
+            frame_updates.push(json!({"ms":begin.elapsed().as_secs_f64()*1e3,"intervals":build,"moved":frame.moved(),"meshes":frame.meshes}));
+        }
+        let shared_output = mapped.as_ref().map(|f| &f[i as usize]);
+        let mut busy = 0.;
+        let mut shadow = 0.;
+        for pass in 0..if profile { 20 } else { spp / group } {
+            let mode = if pass > 15 && profile {
+                pass - 10
+            } else if profile {
+                (pass + 2) / 3
+            } else {
+                0
+            };
+            let sample = if profile { 0 } else { pass * group };
+            if let Some((active, ..)) = &continuations {
+                unsafe {
+                    active.contents().as_ptr().cast::<u8>().write_bytes(0, 4096);
+                }
+            }
+            for phase in 0..=usize::from(deferred) {
+                let measured = autoreleasepool(|_| -> Result<f64> {
+                    let mut cb = queue.commandBuffer().ok_or("frame")?;
+                    let mut subtotal = 0.;
+                    let mut boundary = |cb: &mut Obj<dyn MTLCommandBuffer>, name: &str, stage: usize| -> Result<()> {
+                        let span = complete(cb)?;
+                        let ms = (span[1] - span[0]) * 1000.;
+                        timestamps.push(json!([i, pass, phase, stage, name, ms]));
+                        subtotal += ms;
+                        *cb = queue.commandBuffer().ok_or("timestamp")?;
+                        Ok(())
+                    };
+                    for stage in 0..if phase == 0 { stages } else { 1 } {
+                        let params = [w, h, sample, spp, seed, nlights, mode, stage as u32];
+                        if stage > 0 {
+                            let (active, _, ranks, order, sort, scan, args) = continuations.as_ref().unwrap();
+                            let e = cb.computeCommandEncoder().ok_or("queue length")?;
+                            e.setComputePipelineState(scan);
+                            unsafe {
+                                e.setBytes_length_atIndex(NonNull::from(&params).cast(), 32, 1);
+                                e.setBuffer_offset_atIndex(Some(active), 0, 19);
+                                e.setBuffer_offset_atIndex(Some(args), 0, 24);
+                            }
+                            let simd = MTLSize {
+                                width: 32,
+                                height: 1,
+                                depth: 1,
+                            };
+                            e.dispatchThreads_threadsPerThreadgroup(simd, simd);
+                            e.endEncoding();
+                            let e = cb.computeCommandEncoder().ok_or("reorder")?;
+                            e.setComputePipelineState(sort);
+                            unsafe {
+                                e.setBytes_length_atIndex(NonNull::from(&params).cast(), 32, 1);
+                                e.setBuffer_offset_atIndex(Some(active), 0, 19);
+                                e.setBuffer_offset_atIndex(Some(ranks), 0, 22);
+                                e.setBuffer_offset_atIndex(Some(order), 0, 23);
+                            }
+                            unsafe {
+                                e.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                                    args, 0, simd,
+                                );
+                            }
+                            e.endEncoding();
+                            if split {
+                                boundary(&mut cb, "order", stage)?;
+                            }
+                        }
+                        let enc = cb.computeCommandEncoder().ok_or("encode")?;
+                        enc.setComputePipelineState(if phase == 1 {
+                            &resolve.as_ref().unwrap().1
+                        } else if mode == 0 || mode > 5 {
+                            &pso
+                        } else {
+                            &replay.as_ref().unwrap().2
+                        });
+                        for b in &blas {
+                            enc.useResource_usage(ProtocolObject::from_ref(&**b), MTLResourceUsage::Read);
+                        }
+                        unsafe {
+                            if let Some((active, queues, ranks, order, ..)) = &continuations {
+                                enc.setBuffer_offset_atIndex(Some(ranks), 0, 22);
+                                enc.setBuffer_offset_atIndex(Some(order), 0, 23);
+                                enc.setBuffer_offset_atIndex(Some(active), 0, 19);
+                                enc.setBuffer_offset_atIndex(Some(&queues[stage % 2]), 0, 20);
+                                enc.setBuffer_offset_atIndex(Some(&queues[(stage + 1) % 2]), 0, 21);
+                            }
+                            if let Some((weights, ..)) = &reconstruction {
+                                enc.setBuffer_offset_atIndex(Some(weights), 0, 15);
+                            }
+                            if let Some((ticket, _)) = &resolve {
+                                enc.setBuffer_offset_atIndex(Some(ticket), 0, 17);
+                            }
+                            if let Some((bank, result, _)) = &replay {
+                                enc.setBuffer_offset_atIndex(Some(bank), 0, 15);
+                                enc.setBuffer_offset_atIndex(Some(result), 0, 16);
+                            }
+                            enc.setAccelerationStructure_atBufferIndex(Some(&top), 0);
+                            enc.setBuffer_offset_atIndex(Some(&filter), 0, 18);
+                            enc.setBytes_length_atIndex(NonNull::from(&params).cast(), 32, 1);
+                            for (j, b) in [
+                                &cam,
+                                &lamps,
+                                &meta_buffer,
+                                &placements,
+                                &corners,
+                                &points,
+                                &roots,
+                                &arcs,
+                                &channels,
+                                &program_buffer,
+                                &tables,
+                                &film,
+                                &sobol,
+                            ]
+                            .iter()
+                            .enumerate()
+                            {
+                                enc.setBuffer_offset_atIndex(Some(*b), 0, j + 2);
+                            }
+                        }
+                        if stage > 0 {
+                            let args = &continuations.as_ref().unwrap().6;
+                            unsafe {
+                                enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                                    args,
+                                    0,
+                                    MTLSize {
+                                        width: 32,
+                                        height: 1,
+                                        depth: 1,
+                                    },
+                                );
+                            }
+                        } else {
+                            enc.dispatchThreads_threadsPerThreadgroup(
+                                MTLSize {
+                                    width: w as usize,
+                                    height: if phase == 0 || reconstruct {
+                                        (h * group) as usize
+                                    } else {
+                                        h as usize
+                                    },
+                                    depth: 1,
+                                },
+                                MTLSize {
+                                    width: if phase == 1 { 16 } else { 8 },
+                                    height: if phase == 1 { 8 } else { 4 },
+                                    depth: 1,
+                                },
+                            );
+                        }
+                        enc.endEncoding();
+                        if split {
+                            boundary(&mut cb, if phase == 1 { "visibility" } else { "trace_shade" }, stage)?;
+                        }
+                    }
+                    // Run once, after the last continuation or the deferred visibility pass.
+                    if let (true, Some((weights, accumulated, kernel))) =
+                        (phase == usize::from(deferred), &reconstruction)
+                    {
+                        let params = [w, h, sample, spp, seed, nlights, 0, 0];
+                        let enc = cb.computeCommandEncoder().ok_or("reconstruct")?;
+                        enc.setComputePipelineState(kernel);
+                        unsafe {
+                            enc.setBytes_length_atIndex(NonNull::from(&params).cast(), 32, 1);
+                            enc.setBuffer_offset_atIndex(Some(&film), 0, 13);
+                            enc.setBuffer_offset_atIndex(Some(weights), 0, 15);
+                            enc.setBuffer_offset_atIndex(Some(shared_output.unwrap_or(accumulated)), 0, 16);
+                        }
+                        enc.dispatchThreads_threadsPerThreadgroup(
+                            MTLSize {
+                                width: w as usize,
+                                height: h as usize,
+                                depth: 1,
+                            },
+                            MTLSize {
+                                width: 16,
+                                height: 8,
+                                depth: 1,
+                            },
+                        );
+                        enc.endEncoding();
+                    }
+                    if let Some(pipeline) = &fold {
+                        let pixels = w * h;
+                        let enc = cb.computeCommandEncoder().ok_or("fold")?;
+                        enc.setComputePipelineState(pipeline);
+                        unsafe {
+                            enc.setBuffer_offset_atIndex(Some(&film), 0, 0);
+                            enc.setBytes_length_atIndex(NonNull::from(&pixels).cast(), 4, 1);
+                        }
+                        enc.dispatchThreads_threadsPerThreadgroup(
+                            MTLSize {
+                                width: pixels as usize,
+                                height: 1,
+                                depth: 1,
+                            },
+                            MTLSize {
+                                width: 64,
+                                height: 1,
+                                depth: 1,
+                            },
+                        );
+                        enc.endEncoding();
+                    }
+                    peak = peak.max(d.currentAllocatedSize());
+                    let span = complete(&cb)?;
+                    let ms = (span[1] - span[0]) * 1000.;
+                    if split {
+                        timestamps.push(json!([i, pass, phase, stages, "film", ms]));
+                    }
+                    Ok(subtotal + ms)
+                })?;
+                if mode != 0 {
+                    probes.push(measured);
+                    continue;
+                }
+                if let Some((_, result, _)) = &replay {
+                    let recorded = unsafe {
+                        std::slice::from_raw_parts(result.contents().as_ptr().cast::<u32>(), output_size / 12)
+                    };
+                    for pixel in recorded.chunks_exact(4) {
+                        for j in 0..4 {
+                            counts[j] += pixel[j] as u64;
+                            longest[j] = longest[j].max(pixel[j]);
+                        }
+                    }
+                }
+                busy += measured;
+                if phase == 1 {
+                    shadow += measured;
+                }
+            }
+            if sample == 0 && mode == 0 {
+                if let Some((active, ..)) = &continuations {
+                    // The command buffer has completed. Each stage can only
+                    // enqueue one task per surviving path.
+                    let n = unsafe { std::slice::from_raw_parts(active.contents().as_ptr().cast::<u32>(), stages + 1) };
+                    if n[stages] != 0 || n[1..].windows(2).any(|p| p[0] < p[1]) || n[1] > w * h * group {
+                        return Err("invalid continuation counts".into());
+                    }
+                    stream_counts.push(n[1..stages].to_vec());
+                }
+            }
+            if sample == 0 || (sample + group) % 8 == 0 {
+                eprintln!("samples {} GPU {busy:.1} ms", sample + group);
+            }
+        }
+        times.push(begin.elapsed().as_secs_f64() * 1e3);
+        gpu.push(busy);
+        shadows_ms.push(shadow);
+        let write_start = Instant::now();
+        let final_film = reconstruction
+            .as_ref()
+            .map_or(&film, |(_, b, _)| shared_output.unwrap_or(b));
+        let pixels = unsafe { std::slice::from_raw_parts(final_film.contents().as_ptr().cast::<u8>(), output_size) };
+        validate_positions(pixels)?;
+        if shared_output.is_none() {
+            File::create(dir.join(format!("{tag}-{i}.film")))
+                .and_then(|mut f| f.write_all(pixels))
+                .map_err(|e| e.to_string())?;
+        }
+        handoff.push(write_start.elapsed().as_secs_f64() * 1e3);
+    }
+    let diagnostic = if let Some((bank, _, _)) = replay {
+        let mut available = vec![];
+        if let Some(sets) = d.counterSets() {
+            for set in sets.iter() {
+                for counter in set.counters().iter() {
+                    available.push(counter.name().to_string());
+                }
+            }
+        }
+        let mut tally = vec![vec![0u32; spec.assets.len() + 1]; STEPS];
+        let recorded =
+            unsafe { std::slice::from_raw_parts(bank.contents().as_ptr().cast::<u32>(), STEPS * output_size / 4) };
+        for (i, rec) in recorded.chunks_exact(12).enumerate() {
+            if rec[8] != 0 {
+                tally[i / (w * h) as usize][(rec[9] as usize).min(spec.assets.len())] += 1;
+            }
+        }
+        json!({"available_counters":available,"stages":["primary","primary_mesh","primary_single_mesh","segments","segments_nodes"],
+               "ms":probes[..15].chunks_exact(3).collect::<Vec<_>>(),"cuts":["no_visibility","camera_only","stop_on_fiber","stop_on_long_graph"],"cut_ms":&probes[15..],"counts":counts,"max":longest,"asset_hits_miss_last":tally})
+    } else {
+        Value::Null
+    };
+    let mut report = json!({"geometry_wait_ms":geometry_wait_ms,"bootstrap_ms":bootstrap_ms,"setup_ms":setup_ms,"timestamps":timestamps,"archive":cache,"staged":staged,"attribute_wait_ms":wait_ms,"texture_ms":texture_ms,"shared_filter":reconstruct,"effective_controls":effective,"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs});
+    if updates.is_some() {
+        report["frame_updates"] = Value::Array(frame_updates);
+    }
+    report["cycles_directional"] = json!(!reference);
+    report["shared_film"] = json!(mapped.is_some());
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn batching_respects_the_sampling_budget_and_working_set() {
+        const HD: u32 = 2160 * 1080;
+        assert_eq!(sample_group(HD, 32, Some(HD as usize * 64 * 5), false), 4);
+        assert_eq!(sample_group(HD, 30, Some(HD as usize * 64 * 5), false), 2);
+        assert_eq!(sample_group(HD, 31, Some(HD as usize * 64 * 5), false), 1);
+        assert_eq!(sample_group(HD, 32, None, false), 1);
+        assert_eq!(sample_group(HD, 1, None, true), 1);
+        assert_eq!(sample_group(HD, 9, None, true), 3);
+        assert_eq!(sample_group(3_000_000, 32, None, true), 2);
+        assert_eq!(sample_group(10_000_000, 32, Some(650 << 20), false), 1);
+        for n in 1..=128 {
+            let lanes = sample_group(HD, n, None, true);
+            assert!(n % lanes == 0 && lanes <= 4);
+            assert!(u64::from(lanes * HD) * 440 <= 4 << 30);
+        }
+    }
+    fn material(kind: u32) -> Value {
+        let instance = [[0.; 4]; 11];
+        let mut inputs = [0; 28];
+        inputs[0] = 1;
+        inputs[1] = 1;
+        json!({"node_instance":instance, "node_transparent":true, "channels":[],
+            "node_graph":{"version":2,
+               "ops":[["constant",0,[],[[0,0,0,0]]],["constant",0,[],[[1,1,1,1]]],["path",1,[],[]],["weight",1,[1,2],[]]],
+               "leaves":[[kind,0,inputs]]}})
+    }
+
+    #[test]
+    fn variant_keeps_short_layouts_and_interprets_long_ones() {
+        let mut m = material(6);
+        let mut programs = Layouts::default();
+        for v in [0.2, 0.7] {
+            m["node_graph"]["ops"][1][3][0] = json!([v, v, v, 1]);
+            let mut p = Program::read_instanced(Path::new("."), &m, &mut Atlas::default()).unwrap();
+            p.rows[7][3] = 19.;
+            programs.observe(&mut p);
+            assert_eq!(p.rows[8][3], 1.);
+            assert_eq!(p.rows[7][3], 19.);
+        }
+        assert_eq!(programs.bodies.len(), 1);
+        assert_eq!(programs.source().matches("NB_UNROLLED").count(), 1);
+        assert!(!programs.source().contains("0.7"));
+        let mut p = Program::read_instanced(Path::new("."), &m, &mut Atlas::default()).unwrap();
+        p.rows[11][0] = 45.;
+        programs.observe(&mut p);
+        assert_eq!(p.rows[8][3], 0.);
+        assert!(programs.source().contains("case 1u:"));
+        assert!(programs.source().contains("default:break;"));
+        assert!(!programs.source().contains("NB_UNROLLED"));
+    }
+
+    #[test]
+    fn medium_dispatch_keeps_sparse_ids_and_shared_layouts() {
+        let m = material(6);
+        let mut p = Program::read_instanced(Path::new("."), &m, &mut Atlas::default()).unwrap();
+        let mut layouts = Layouts::default();
+        layouts.observe(&mut p);
+        assert_eq!(layouts.media, 0);
+        assert!(layouts.medium_source().contains("node_eval"));
+        // Simulate a second layout before the identical medium ops.
+        p.rows[11][0] = 3.;
+        layouts.observe(&mut p);
+        p.medium = true;
+        layouts.observe(&mut p);
+        assert_eq!(p.rows[8][3], 2.);
+        assert_eq!(layouts.media, 2);
+        let src = layouts.medium_source();
+        assert!(!src.contains("case 1u:"));
+        assert!(src.contains("case 2u:"));
+        assert_eq!(layouts.source().matches("case ").count(), 2);
+        p.rows[11][0] = 4.;
+        layouts.observe(&mut p);
+        assert_eq!(layouts.medium_source().matches("case ").count(), 2);
+        p.rows[11][0] = 45.;
+        layouts.observe(&mut p);
+        assert!(layouts.medium_source().contains("node_eval"));
+    }
+
+    #[test]
+    fn specialize_only_live_shadow_inputs() {
+        let mut m = material(6);
+        m["node_graph"]["leaves"][0][2][0] = json!(3);
+        let mut shaders = Shadows::default();
+        let mut p = Program::read_instanced(Path::new("."), &m, &mut Atlas::default()).unwrap();
+        assert_eq!(shaders.add(&m, &mut p), 16);
+        assert_eq!(p.rows[7][3], 1.);
+        assert_eq!(shaders.bodies[0].matches("node_op(").count(), 3);
+        m["node_graph"]["ops"][1][3][0] = json!([0.2, 0.5, 0.7, 1]);
+        let mut p = Program::read_instanced(Path::new("."), &m, &mut Atlas::default()).unwrap();
+        shaders.add(&m, &mut p);
+        assert_eq!(shaders.bodies.len(), 1);
+        assert!(!shaders.source().contains("0.7"));
+        let mut m = material(0);
+        m["node_graph"]["leaves"][0][2][7] = json!(2);
+        let mut p = Program::read_instanced(Path::new("."), &m, &mut Atlas::default()).unwrap();
+        assert_eq!(shaders.add(&m, &mut p), 0);
+        assert!(shaders.fallback);
+    }
+
+    #[test]
+    fn shadow_specialization_tracks_only_relevant_visibility_tests() {
+        for (mode, live, paired) in [
+            (1, false, false),
+            (1, true, true),
+            (2, true, true),
+            (5, true, true),
+            (3, true, false),
+        ] {
+            let mut m = material(6);
+            m["node_graph"]["ops"][2][1] = json!(mode);
+            if live {
+                m["node_graph"]["leaves"][0][2][0] = json!(3);
+            }
+            let mut p = Program::read_instanced(Path::new("."), &m, &mut Atlas::default()).unwrap();
+            let mut shaders = Shadows::default();
+            assert_eq!(shaders.add(&m, &mut p), 16);
+            assert_eq!(shaders.ray_dependent, if paired { 2 } else { 0 });
+            assert_eq!(shaders.source().contains("NB_RAY_SHADOWS 2u"), paired);
+        }
+    }
+
+    #[test]
+    fn only_constant_zero_density_can_skip_shadow_extinction() {
+        let mut m = material(13);
+        for i in [0, 1, 2] {
+            m["node_graph"]["leaves"][0][2][3] = json!(i);
+            let mut p = Program::read_instanced(Path::new("."), &m, &mut Atlas::default()).unwrap();
+            let mut shaders = Shadows::default();
+            assert_eq!(shaders.add(&m, &mut p), if i == 0 { 8 } else { 0 });
+            assert_eq!(shaders.scattering, i != 0);
+        }
+    }
+
+    #[test]
+    fn delta_must_preserve_bindings_and_indices() {
+        let m = material(0);
+        let mut spec = Spec {
+            basis: "catmull_rom".into(),
+            width: 16,
+            height: 16,
+            border: None,
+            camera: [[0.; 4]; 10],
+            lamps: vec![],
+            light_tree: false,
+            materials: vec![m.clone()],
+            assets: vec![],
+            stats: Counts {
+                corners: 0,
+                points: 0,
+                strands: 0,
+                placements: 0,
+                extra: 0,
+            },
+        };
+        let read = |s: Value| serde_json::from_str::<Delta>(&s.to_string());
+        let mut edit = m.clone();
+        edit["node_graph"]["ops"][1][3][0] = json!([0.3, 0.2, 0.5, 1]);
+        read(json!({"materials":{"0":edit}})).unwrap().apply(&mut spec).unwrap();
+        assert_eq!(spec.materials[0], edit);
+        assert!(read(json!({"materials":{"1":edit}})).unwrap().apply(&mut spec).is_err());
+        edit["node_attr"] = json!(3);
+        assert!(read(json!({"materials":{"0":edit}})).unwrap().apply(&mut spec).is_err());
+        assert!(read(json!({"assets":[]})).is_err());
+        let loc = json!({"locations":{"0":[1,2,-3]}});
+        assert!(read(loc.clone()).unwrap().apply(&mut spec).is_err());
+        spec.stats.placements = 1;
+        assert_eq!(read(loc).unwrap().apply(&mut spec).unwrap()[&0], [1., 2., -3.]);
+    }
+
+    #[test]
+    fn last_segment_must_keep_emission_and_any_unknown() {
+        let mut m = material(0);
+        m["node_graph"]["leaves"][0][2][23] = json!(0);
+        assert!(!may_emit(&m));
+        m["node_graph"]["ops"][0][3][0][2] = json!(0.5);
+        assert!(may_emit(&m));
+        m["node_graph"]["ops"][0][3][0][2] = json!(0.);
+        m["node_graph"]["leaves"][0][2][23] = json!(3);
+        assert!(may_emit(&m));
+        m["node_graph"]["leaves"][0][2][23] = json!(0);
+        m["node_graph"]["leaves"][0][0] = json!(7);
+        assert!(may_emit(&m));
+    }
+
+    #[test]
+    fn shadow_proof_rejects_variable_null_weights() {
+        let mut m = json!({"node_graph":{"ops":[["constant",0,[],[[1,1,1,1]]],["path",0,[],[]],["math",2,[1,0,0],[]],["weight",1,[0,2],[]]],
+             "leaves":[[6,0,[3]],[14,0,[0]]]}});
+        assert!(opaque_for_shadow(&m));
+        m["node_graph"]["ops"][1][1] = json!(1);
+        assert!(!opaque_for_shadow(&m));
+        m["node_graph"]["ops"][1][1] = json!(0);
+        m["node_graph"]["ops"][3][1] = json!(0);
+        assert!(!opaque_for_shadow(&m));
+    }
+}
