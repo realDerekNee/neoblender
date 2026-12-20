@@ -21,17 +21,17 @@ MODES = {"old": pm.flags["reference"], "base": {}, "fast": TUNED}
 NAMES = {"old": "原路径", "base": "新内核基线", "fast": "着色优化"}
 
 
-def worker(d):
+def worker(d, modes=MODES):
     mb.locked()
     for j, seed in enumerate(pm.seeds):
         for k, scene in enumerate(SAFE):
-            for i in range(len(MODES)):
-                name = list(MODES)[(i + j + k) % len(MODES)]
+            for i in range(len(modes)):
+                name = list(modes)[(i + j + k) % len(modes)]
                 execute(
                     d,
                     scene,
                     f"{name}_{seed}",
-                    {**MODES[name], "DENOISE": "1"},
+                    {**modes[name], "DENOISE": "1"},
                     w=1280,
                     spp=128,
                     runs=4,
@@ -41,14 +41,17 @@ def worker(d):
                 )
 
 
-def assess(root, d):
+def assess(root, d, *, modes=MODES, names=NAMES, plan=None):
     sys.path.insert(0, str(timed.AUDIT))
     import accept as a
 
-    spec = tc.config(root)
+    spec = tc.config(root) if plan is None else plan
+    adaptive = spec["cycles"]["use_adaptive_sampling"]
+    # Adaptive is a single lease with a Cycles job and matching Neo jobs.
+    receipts = [d] if adaptive else [d, d / "cycles"]
     cycles = d / "cycles"
     records = tc.verify(cycles, spec)
-    for p in [d, cycles]:
+    for p in receipts:
         assert 0 < load(p / "lease.json")["seconds"] < 600
     counters(d)
     rows = []
@@ -56,9 +59,19 @@ def assess(root, d):
     panel, _, text = canvas(2016, 1112)
     text(38, 52, "成片追踪    /    同设置的 Cycles Metal", 42, FG, True)
     text(
-        1972, 53, "1280 × 720   ·   固定 128 spp   ·   三个种子", 24, MINT, False, "rm"
+        1972,
+        53,
+        (
+            "1280 × 720   ·   自适应 0.05   ·   上限 128 spp"
+            if adaptive
+            else "1280 × 720   ·   固定 128 spp   ·   三个种子"
+        ),
+        24,
+        MINT,
+        False,
+        "rm",
     )
-    for j, name in enumerate(["Cycles", *NAMES.values()]):
+    for j, name in enumerate(["Cycles", *names.values()]):
         text(40 + 494 * j, 126, name, 26, FG, True)
     for i, scene in enumerate(SAFE):
         keys = [f"{scene}_{s}" for s in pm.seeds]
@@ -70,7 +83,7 @@ def assess(root, d):
         text(40, y + 328, f"{cy:.1f} ms", 26)
         text(40, y + 368, "准确预滤  /  OIDN 高质量", 21, SOFT)
         base = {}
-        for j, name in enumerate(MODES, 1):
+        for j, name in enumerate(modes, 1):
             left = {}
             stats = []
             for seed, k in zip(pm.seeds, keys, strict=True):
@@ -79,13 +92,16 @@ def assess(root, d):
                 p = load(dest / "plan.json")
                 cfg = p["flags"]
                 assert p["input"] == spec["cases"][k]["sha256"]
-                assert cfg["NB_ADAPTIVE"] == "0" and cfg["NB_PHYSICS_REFERENCE"] == "1"
+                assert (
+                    cfg["NB_ADAPTIVE"] == ("0.05" if adaptive else "0")
+                    and cfg["NB_PHYSICS_REFERENCE"] == "1"
+                )
                 assert (
                     cfg["NB_CORE_PACED"] == "1"
                     and cfg["NB_WAVEFRONT"] == "1"
                     and cfg["DENOISE"] == "1"
                 )
-                assert all(cfg[key] == v for key, v in MODES[name].items())
+                assert all(cfg[key] == v for key, v in modes[name].items())
                 assert (r["w"], r["h"], r["spp"], r["seed"]) == (1280, 720, 128, seed)
                 assert (
                     len(r["ms"]) == 3
@@ -99,12 +115,12 @@ def assess(root, d):
                 )
                 log = (dest / "gpu.log").read_text()
                 assert "Metal retry" not in log and log.count("backoff=true") == 4
-                assert log.count("steps 14, batch 1, adapt 0.000") == 4
+                expected = "0.250" if adaptive else "0.000"
+                assert log.count("steps 14, batch 1, adapt " + expected) == 4
+                preset = cfg.get("NB_CORE_TRACE") == "1"
                 assert ("core=true" in log) == (name != "old")
-                assert ("preset=true fixed=true" in log) == (name == "fast")
-                assert ("sort_hits=true" in log) == (
-                    name == "fast" and scene == SAFE[0]
-                )
+                assert ("preset=true fixed=true" in log) == preset
+                assert ("sort_hits=true" in log) == (preset and scene == SAFE[0])
                 assert "projected true" not in log
                 cmd = [
                     float(t) for t in re.findall(r"hb: gpu kernel\s+([\d.]+) ms", log)
@@ -122,6 +138,10 @@ def assess(root, d):
                     "denoise_ms": r["denoise_ms"],
                     "drift": r["drift"],
                     "gpu_ms": median(cmd[1:]),
+                    "bands": log.count("oidn region Band"),
+                    "median_gap_count": median(
+                        [int(x) for x in re.findall(r"trace idle gaps=(\d+)", log)][1:]
+                    ),
                     "cy_ms": median(records[k]["ms"]),
                     "raw_pct": a.nrmse(frame, right[k]),
                     "bias_pct": a.meanerr(frame, right[k]),
