@@ -4540,7 +4540,13 @@ fn apply_still_look(
     if let Some(look) = &scene.environment.look {
         // A region render's window gets the frame's vignette, fringes and grain, pixel for pixel.
         let win = Window::new(opts.width.max(1), opts.height.max(1), opts.window);
-        crate::look::apply_look_in_frame(&mut img, look, opts.seed, [win.x, win.y, win.film_w, win.film_h]);
+        let bounds = [win.x, win.y, win.film_w, win.film_h];
+        if !(crate::renderer_core_enabled()
+            && neoblender_ir::envvar::var("CORE_VIGNETTE").as_deref() == Ok("1")
+            && crate::look::vignette_only(&mut img, look, bounds))
+        {
+            crate::look::apply_look_in_frame(&mut img, look, opts.seed, bounds);
+        }
     }
     (img, stats)
 }

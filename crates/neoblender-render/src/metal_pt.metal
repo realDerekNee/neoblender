@@ -6464,7 +6464,7 @@ kernel void wf_raygen(constant Params &P [[buffer(0)]],
     }
 }
 
-kernel void wf_prep_step(device uint *ctrl [[buffer(0)]], uint tid [[thread_position_in_grid]]) {
+inline void wf_prep_step_impl(device uint *ctrl, uint tid) {
     if (tid == 0u) {
         uint n_act = ctrl[0];
         ctrl[2] = n_act;
@@ -6485,6 +6485,15 @@ kernel void wf_prep_step(device uint *ctrl [[buffer(0)]], uint tid [[thread_posi
     }
 }
 
+kernel void wf_prep_step(device uint *ctrl [[buffer(0)]], uint tid [[thread_position_in_grid]]) {
+    wf_prep_step_impl(ctrl, tid);
+}
+
+// Persistent opaque bindings share wf_shade slots. Only queue roles alternate.
+kernel void wf_prep_step_bound(device uint *ctrl [[buffer(23)]], uint tid [[thread_position_in_grid]]) {
+    wf_prep_step_impl(ctrl, tid);
+}
+
 kernel void wf_prep_exact(device uint *ctrl [[buffer(0)]], uint tid [[thread_position_in_grid]]) {
     if (tid == 0u) {
         uint n_ex = ctrl[12];
@@ -6500,20 +6509,20 @@ kernel void wf_prep_exact(device uint *ctrl [[buffer(0)]], uint tid [[thread_pos
 // Fast-path wavefront traversal: pure hardware intersector + analytical
 // paired_boundary_fast with ZERO intersection_query overhead in registers.
 // Only rare grazing self-hits or >255-partner overflow triangles spill to q_exact.
-kernel void wf_intersect(primitive_acceleration_structure accel [[buffer(0)]],
-                         primitive_acceleration_structure taccel [[buffer(1)]],
-                         constant Params &P [[buffer(2)]],
-                         device const uint *prim_to_tri [[buffer(3)]],
-                         device const WfRay *rays [[buffer(4)]],
-                         device float4 *hits [[buffer(5)]],
-                         device const uint *q_in [[buffer(6)]],
-                         device atomic_uint *ctrl [[buffer(7)]],
-                         device const TriG *tris [[buffer(8)]],
-                         device const MatG *mats [[buffer(9)]],
-                         device const TriV *triv [[buffer(10)]],
-                         device uint *q_exact [[buffer(11)]],
-                         device const uint *partners [[buffer(12)]],
-                         uint tid [[thread_position_in_grid]]) {
+inline void wf_intersect_impl(primitive_acceleration_structure accel,
+                         primitive_acceleration_structure taccel,
+                         constant Params &P,
+                         device const uint *prim_to_tri,
+                         device const WfRay *rays,
+                         device float4 *hits,
+                         device const uint *q_in,
+                         device atomic_uint *ctrl,
+                         device const TriG *tris,
+                         device const MatG *mats,
+                         device const TriV *triv,
+                         device uint *q_exact,
+                         device const uint *partners,
+                         uint tid) {
     uint n_act = atomic_load_explicit(&ctrl[2], memory_order_relaxed);
     bool need_exact = false;
     bool found = false;
@@ -6721,6 +6730,41 @@ kernel void wf_intersect(primitive_acceleration_structure accel [[buffer(0)]],
             q_exact[base + off] = pid;
         }
     }
+}
+
+kernel void wf_intersect(primitive_acceleration_structure accel [[buffer(0)]],
+                         primitive_acceleration_structure taccel [[buffer(1)]],
+                         constant Params &P [[buffer(2)]],
+                         device const uint *prim_to_tri [[buffer(3)]],
+                         device const WfRay *rays [[buffer(4)]],
+                         device float4 *hits [[buffer(5)]],
+                         device const uint *q_in [[buffer(6)]],
+                         device atomic_uint *ctrl [[buffer(7)]],
+                         device const TriG *tris [[buffer(8)]],
+                         device const MatG *mats [[buffer(9)]],
+                         device const TriV *triv [[buffer(10)]],
+                         device uint *q_exact [[buffer(11)]],
+                         device const uint *partners [[buffer(12)]],
+                         uint tid [[thread_position_in_grid]]) {
+    wf_intersect_impl(accel, taccel, P, prim_to_tri, rays, hits, q_in, ctrl, tris, mats, triv, q_exact, partners, tid);
+}
+
+// Persistent opaque bindings share wf_shade slots. Only queue roles alternate.
+kernel void wf_intersect_bound(primitive_acceleration_structure accel [[buffer(25)]],
+                         primitive_acceleration_structure taccel [[buffer(27)]],
+                         constant Params &P [[buffer(0)]],
+                         device const uint *prim_to_tri [[buffer(26)]],
+                         device const WfRay *rays [[buffer(16)]],
+                         device float4 *hits [[buffer(17)]],
+                         device const uint *q_in [[buffer(21)]],
+                         device atomic_uint *ctrl [[buffer(23)]],
+                         device const TriG *tris [[buffer(1)]],
+                         device const MatG *mats [[buffer(3)]],
+                         device const TriV *triv [[buffer(2)]],
+                         device uint *q_exact [[buffer(28)]],
+                         device const uint *partners [[buffer(29)]],
+                         uint tid [[thread_position_in_grid]]) {
+    wf_intersect_impl(accel, taccel, P, prim_to_tri, rays, hits, q_in, ctrl, tris, mats, triv, q_exact, partners, tid);
 }
 
 // Slow-path wavefront traversal: handles only rare grazing self-hits or
@@ -8823,6 +8867,24 @@ kernel void wf_prep_shadow(device uint *ctrl [[buffer(0)]], uint tid [[thread_po
     }
 }
 
+inline void wf_shadow_impl(primitive_acceleration_structure accel,
+                      primitive_acceleration_structure taccel,
+                      constant Params &P,
+                      device const TriG *tris,
+                      device const MatG *mats,
+                      device const uint *prim_to_tri,
+                      device const WfShadow *shadows,
+                      device WfOut *outs,
+                      device atomic_uint *ctrl,
+                      device const float4 *shadows_p,
+                      uint tid) {
+    if (tid >= atomic_load_explicit(&ctrl[1], memory_order_relaxed)) return;
+    WfShadow sh = shadows[tid];
+    float3 sp = FC_HAS_TRANSPARENT ? shadows_p[tid].xyz : float3(0.0f);
+    uint skip_tri = (FC_HAS_TRANSPARENT || (FC_SOURCE_QUERY && P.precise_hit)) ? as_type<uint>(shadows_p[tid].w) : 0xffffffffu;
+    wf_apply_shadow(accel, taccel, P, tris, mats, prim_to_tri, sh, outs, ctrl, sp, skip_tri);
+}
+
 kernel void wf_shadow(primitive_acceleration_structure accel [[buffer(0)]],
                       primitive_acceleration_structure taccel [[buffer(1)]],
                       constant Params &P [[buffer(2)]],
@@ -8868,6 +8930,21 @@ kernel void wf_shadow(primitive_acceleration_structure accel [[buffer(0)]],
             }
         }
     }
+}
+
+// Persistent opaque bindings share wf_shade slots. Only queue roles alternate.
+kernel void wf_shadow_bound(primitive_acceleration_structure accel [[buffer(25)]],
+                      primitive_acceleration_structure taccel [[buffer(27)]],
+                      constant Params &P [[buffer(0)]],
+                      device const TriG *tris [[buffer(1)]],
+                      device const MatG *mats [[buffer(3)]],
+                      device const uint *prim_to_tri [[buffer(26)]],
+                      device const WfShadow *shadows [[buffer(20)]],
+                      device WfOut *outs [[buffer(19)]],
+                      device atomic_uint *ctrl [[buffer(23)]],
+                      device const float4 *shadows_p [[buffer(24)]],
+                      uint tid [[thread_position_in_grid]]) {
+    wf_shadow_impl(accel, taccel, P, tris, mats, prim_to_tri, shadows, outs, ctrl, shadows_p, tid);
 }
 
 // Accumulate the batch samples k0..k1 of pixel idx into the accumulation buffers, exactly as one pass of that
@@ -9056,7 +9133,24 @@ kernel void wf_resolve_refine(constant Params &P [[buffer(0)]],
 // requested opaque pilot, use the other 16 pixels at radii 1 and 3
 // instead. Never test the radiance of the pixel being allocated. Sharp
 // changes in normals, albedo or light and the film edges retain work.
-inline uint still_neighbors_flat(uint i, uint w, uint h, bool planes,
+// The short-range guides can agree in a gap between reflective
+// objects. Keep the ordinary split estimator there. A wider ring
+// reads the same immutable one-sample guides, never the centre RGB.
+inline uint plane_changes(uint x, uint y, uint w, uint h, int r,
+                          float3 n, float3 a, device const float4 *aov,
+                          device const float4 *normals) {
+    uint edges=0u;
+    for(int dy=-r; dy<=r; dy+=r) for(int dx=-r; dx<=r; dx+=r) {
+        if(!dx && !dy) continue;
+        uint j=uint(clamp(int(y)+dy,0,int(h)-1))*w+uint(clamp(int(x)+dx,0,int(w)-1));
+        float3 b=aov[j].xyz;
+        if(any(abs(n-normals[j].xyz)>0.045f) ||
+           any(abs(a-b)>0.02f+0.03f*max(abs(a),abs(b)))) ++edges;
+    }
+    return edges;
+}
+
+inline uint still_neighbors_flat(uint i, uint w, uint h, bool planes, uint edge_mode,
                                  device const float4 *sum, device const float4 *aov,
                                  device const float4 *normals) {
     uint x=i%w, y=i/w;
@@ -9080,7 +9174,16 @@ inline uint still_neighbors_flat(uint i, uint w, uint h, bool planes,
             }
         }
     }
-    if(quiet || (planes && peak<0.027f && sum_peak<16.f*0.0045f)) return 1u;
+    if(planes && edge_mode!=0u && sum_peak>16.f*0.0045f && peak<4.f && sum_peak<16.f) {
+        uint local_edges=plane_changes(x,y,w,h,8,n,a,aov,normals);
+        if(edge_mode==1u || edge_mode==3u) {
+            if(local_edges>0u) return 0u;
+        } else if(local_edges>=2u || plane_changes(x,y,w,h,16,n,a,aov,normals)>=3u) {
+            return 0u;
+        }
+    }
+    float dim=(edge_mode==2u || edge_mode==3u) ? 0.007f:0.0045f;
+    if(quiet || (planes && peak<6.f*dim && sum_peak<16.f*dim)) return 1u;
     // Tag a bounded, uniform receiver once. Do not revisit the centre
     // sample's brightness when enforcing its prefix at four or eight.
     return planes && peak<4.f && sum_peak<16.f ? 2u:0u;
@@ -9095,8 +9198,9 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
     if(i>=P.width*P.height)return;
     if(!active[i]){own[i]=1u;return;}
     if(P.sample_start+P.sample_count==1u && (atomic_load_explicit(&limits[3],memory_order_relaxed)&32u)) {
-        bool planes=(atomic_load_explicit(&limits[3],memory_order_relaxed)>>8)!=0u;
-        own[i]=still_neighbors_flat(i,P.width,P.height,planes,sum,aov,normals);
+        uint code=atomic_load_explicit(&limits[3],memory_order_relaxed);
+        bool planes=((code>>8)&255u)!=0u;
+        own[i]=still_neighbors_flat(i,P.width,P.height,planes,(code>>16)&7u,sum,aov,normals);
         return;
     }
     float n=max(aov[i].w,1.f);
@@ -9123,6 +9227,34 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
         (atomic_load_explicit(&limits[3],memory_order_relaxed)&64u)) {
         own[i]=0u;
         return;
+    }
+    // Freeze a budget on the 8-sample pilot. Read the primary class at
+    // the centre but *only* other pixels' radiance. With independent random
+    // streams, a rare emitter hitting the centre cannot extend its own run.
+    // Empty pilots do not establish low variance in transmissive interiors.
+    if ((P.guide_mode&0xc080u)==0x8080u && P.sample_start+P.sample_count==8u &&
+        (atomic_load_explicit(&limits[3],memory_order_relaxed)&(1u<<20)) &&
+        n==8.f && half_sum[i].w==n) {
+        uint x=i%P.width, y=i/P.width;
+        if(x>0u && x+1u<P.width && y>0u && y+1u<P.height) {
+            bool interior=true;
+            float energy=0.f, second=0.f;
+            for(int dy=-1;dy<=1;++dy) for(int dx=-1;dx<=1;++dx) {
+                if(dx==0 && dy==0) continue;
+                uint j=uint(int(y)+dy)*P.width+uint(int(x)+dx);
+                interior=interior && half_sum[j].w==n && all(abs(normals[j].xyz)<0.01f*n);
+                energy+=dot(sum[j].xyz,float3(0.2126f,0.7152f,0.0722f));
+                second+=sum[j].w;
+            }
+            if(interior) {
+                // E[L^2]/E[L]^2 over 64 observations. Low confidence
+                // receives the conservative cap. Mixed edges use split error.
+                float e2=energy*energy;
+                own[i]=(energy<0.064f || 64.f*second>4.f*e2) ? 64u :
+                    (64.f*second>2.f*e2 ? 32u : 16u);
+                return;
+            }
+        }
     }
     // Stop a sparse, fully transmissive interior on an identical
     // prefix whether this pixel has seen a rare emitter or not. Test
@@ -9413,7 +9545,15 @@ kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *
         // centre pixel back into its own stop decision via a neighbour.
         uint options=atomic_load_explicit(&count[3],memory_order_relaxed);
         bool pilot=P.sample_start+P.sample_count==1u && (options&32u);
-        if(active[i]==2u && (options>>8)!=0u && P.sample_start+P.sample_count>=(options>>8)) {
+        uint plane_end=(options>>8)&255u;
+        uint target=0u;
+        if ((options&(1u<<20)) && (P.guide_mode&0xc080u)==0x8080u) {
+            target=P.sample_start+P.sample_count==8u ? own[i] : active[i];
+            if(target<16u) target=0u;
+        }
+        if(target!=0u) {
+            conv=P.sample_start+P.sample_count>=target;
+        } else if(active[i]==2u && plane_end!=0u && P.sample_start+P.sample_count>=plane_end) {
             conv=true;
         } else if(P.sample_start+P.sample_count==48u && (P.guide_mode&0xc080u)==0x8080u &&
            own[i]==3u && (atomic_load_explicit(&count[3],memory_order_relaxed)&128u)) {
@@ -9426,7 +9566,7 @@ kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *
                 conv=conv && mark!=0u && !(protect && mark==2u);
             }
         stay=active[i]!=0u && !conv && !((P.guide_mode&0x400u) && own[i]==2u);
-        active[i]=stay ? (pilot && own[i]==2u ? 2u:active[i]) : 0u;
+        active[i]=stay ? (target!=0u ? target : (pilot && own[i]==2u ? 2u:active[i])) : 0u;
         }
     }
     uint cnt=simd_sum(stay?1u:0u);

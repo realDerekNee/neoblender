@@ -68,7 +68,7 @@ def diagnostic(root, n):
                 )
                 < 1e-6
             )
-        if n == 103:
+        if n in (103, 104):
             control = [v for v in raw if v["mode"] == "refSplit"]
             for i, r in enumerate(rows):
                 s = r["seed"]
@@ -79,16 +79,23 @@ def diagnostic(root, n):
                 err = x[i] - ref
                 file = f"phone_dark_{r['spp']}spp.png"
                 png = d / "phone_dark" / f"{mode}_{s}" / file
-                baseline = d / "phone_dark" / f"refSplit_{s}" / file
+                baseline = (
+                    d
+                    / "phone_dark"
+                    / f"refSplit_{s}"
+                    / f"phone_dark_{base['spp']}spp.png"
+                )
                 differences = np.count_nonzero(
                     np.asarray(Image.open(png)) != np.asarray(Image.open(baseline))
                 )
-                if mode == "refView":
+                # Independent runs may differ at the OIDN output. The
+                # strict same-input test is in trace_agx_check.py.
+                against_join = ""
+                if n == 103 and mode == "refView":
                     joined = d / "phone_dark" / f"refJoin_{s}" / file
-                    assert np.array_equal(
-                        np.asarray(Image.open(png)), np.asarray(Image.open(joined))
+                    against_join = np.count_nonzero(
+                        np.asarray(Image.open(png)) != np.asarray(Image.open(joined))
                     )
-
                 delta.append(
                     {
                         "mode": mode,
@@ -99,6 +106,7 @@ def diagnostic(root, n):
                         "spp_delta": float(r["avg_spp"]) - float(base["avg_spp"]),
                         "changed": np.any(err != 0, 2).sum(),
                         "rgba_changes": differences,
+                        "against_join": against_join,
                         "abs_max": np.abs(err).max(),
                         "nrmse_pct": 100
                         * np.sqrt((err * err).sum() / (ref * ref).sum()),

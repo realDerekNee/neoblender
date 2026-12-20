@@ -726,6 +726,35 @@ fn tile_budget_busy_time_needs_completed_commands_and_a_wall_limit() {
     assert_eq!(pace.pause(count_busy(ms(1), ms(10), 0.0001).unwrap()), Some(ms(3)));
 }
 
+// A full-duration timer may be coalesced far past the intended idle
+// deadline. Ask for one early wake, then block for any time left. Only
+// the monotonic deadline authorizes a submit; never poll or busy-wait.
+fn wait_for_gap(end: Instant, split: bool) -> Instant {
+    let mut now = Instant::now();
+    if split {
+        let left = end.saturating_duration_since(now);
+        if left > Duration::from_micros(150) {
+            std::thread::sleep(left * 2 / 3);
+            now = Instant::now();
+        }
+    }
+    while now < end {
+        std::thread::sleep(end - now);
+        now = Instant::now();
+    }
+    now
+}
+
+#[test]
+fn tile_budget_split_gap_never_shortens_the_desktop_pause() {
+    for split in [false, true] {
+        for us in [0, 90, 150, 200, 1800, 3000] {
+            let end = Instant::now() + Duration::from_micros(us);
+            assert!(wait_for_gap(end, split) >= end);
+        }
+    }
+}
+
 pub(super) struct Passes<'a> {
     attempt: &'a Attempt,
     keep: bool,
@@ -734,6 +763,11 @@ pub(super) struct Passes<'a> {
     last_yield: Instant,
     gpu_burst: Option<Duration>,
     pub yields: usize,
+    pub idle: Duration,
+    encode_during_gap: bool,
+    split_gap: bool,
+    pub least_slack: Option<Duration>,
+    resume: Option<Instant>,
     checked: usize,
     total: usize,
     pub commands: Vec<Command>,
@@ -750,6 +784,11 @@ impl<'a> Passes<'a> {
             last_yield: Instant::now(),
             gpu_burst: None,
             yields: 0,
+            idle: Duration::ZERO,
+            encode_during_gap: false,
+            split_gap: false,
+            least_slack: None,
+            resume: None,
             checked: 0,
             total: 0,
             commands: Vec::new(),
@@ -775,6 +814,24 @@ impl<'a> Passes<'a> {
         }
     }
 
+    // Only the serial wavefront path with its adaptive check appended
+    // has a single commit site. The just-finished command must have
+    // completed before we reuse any encoding resources or shared buffers.
+    pub(super) fn overlap_encoding(&mut self, split: bool) {
+        self.encode_during_gap = self.gpu_burst.is_some() && self.limit == 1;
+        self.split_gap = self.encode_during_gap && split;
+    }
+
+    pub(super) fn before_commit(&mut self) {
+        if let Some(end) = self.resume.take() {
+            let start = Instant::now();
+            self.last_yield = wait_for_gap(end, self.split_gap);
+            let slack = self.last_yield.duration_since(end);
+            self.least_slack = Some(self.least_slack.map_or(slack, |s| s.min(slack)));
+            self.idle += self.last_yield - start;
+        }
+    }
+
     pub fn submitted(&mut self, cb: Command) -> Result<(), String> {
         let timer = self.gpu_burst.map(|_| cb.clone());
         self.commands.push(cb);
@@ -792,8 +849,10 @@ impl<'a> Passes<'a> {
                 .and_then(|p| p.pause(self.gpu_burst.unwrap_or_else(|| self.last_yield.elapsed())))
             {
                 self.gpu_burst = self.gpu_burst.map(|_| Duration::ZERO);
-                std::thread::sleep(gap);
-                self.last_yield = Instant::now();
+                self.resume = Some(Instant::now() + gap);
+                if !self.encode_during_gap {
+                    self.before_commit();
+                }
                 self.yields += 1;
             }
         }
@@ -837,6 +896,7 @@ impl<'a> Passes<'a> {
 
 impl Drop for Passes<'_> {
     fn drop(&mut self) {
+        self.before_commit();
         // Also runs on early returns inside encoding, before the leases on
         // the mutable accumulators are released.
         for cb in &self.commands[self.checked..] {

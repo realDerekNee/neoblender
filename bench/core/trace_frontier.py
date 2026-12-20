@@ -44,10 +44,14 @@ def stages(dest, j, batch, spec):
     assert 0 < min(rec["ms"]) <= median(rec["ms"]) == rec["warm_ms"]
     log = (dest / "gpu.log").read_text()
     assert "Metal retry" not in log and log.count("backoff=true") == 4
-    if dest.parents[1].name == "round103":
+    if dest.parents[1].name in ("round103", "round104", "round105"):
         from trace_dispatch import check
 
         check(j, log)
+    if int(dest.parents[1].name.removeprefix("round")) >= 107:
+        import trace_stable
+
+        trace_stable.validate(j, log)
     assert re.findall(HITS, log) == [("0", "0", "0")] * 4
     if int(dest.parents[1].name.removeprefix("round")) >= 88:
         ref = j["mode"].startswith("ref")
@@ -201,6 +205,22 @@ def assess(root, n):
             d / "cycles",
             trace_independent.reference(root),
         )
+    elif n in (104, 105):
+        import trace_verify_dispatch
+
+        ids, cy, spec = (
+            trace_verify_dispatch.SEEDS if n == 104 else trace_verify_dispatch.TRIM,
+            d / "cycles",
+            trace_verify_dispatch.reference(root, n),
+        )
+    elif n >= 107:
+        import trace_stable
+
+        ids, cy, spec = (
+            trace_stable.config(root, n)[1],
+            d / "cycles",
+            trace_stable.reference(root, n),
+        )
     records = ta.tc.verify(cy, spec)
     assert (
         0
@@ -209,7 +229,9 @@ def assess(root, n):
         and 0 < load(cy.parent / "lease.json")["seconds"] < 600
     )
     batch = load(d / "batch.json")
-    if n == 99:
+    if n >= 107:
+        from trace_stable import plan
+    elif n == 99:
         from trace_refill import plan
     elif n == 102:
         from trace_independent import plan
@@ -217,6 +239,8 @@ def assess(root, n):
         from trace_planes import plan
     elif n == 103:
         from trace_dispatch import plan
+    elif n in (104, 105):
+        from trace_verify_dispatch import plan
     elif n == 83:
         from trace_products import plan
     elif n == 93:
@@ -228,7 +252,11 @@ def assess(root, n):
     else:
         from trace_costs import plan
     assert batch == (
-        trace_holdout.plan(root) if n == 90 else plan(root if n in (102, 103) else n)
+        trace_holdout.plan(root)
+        if n == 90
+        else plan(root, n)
+        if n in (104, 105) or n >= 107
+        else plan(root if n in (102, 103) else n)
     )
     if n == 90:
         assert (d / "cycles/cycles128.py").read_text() == pm.blender_script()
