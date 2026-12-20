@@ -1,6 +1,6 @@
 # 第五轮复现 · 体积边界与产品片抽帧
 
-输入、预算、抽样帧号见 [冻结记录](PROTOCOL.md)。第四轮的留出图在这轮只作回归。正式渲染内核为 `4d6597d`，参考基线为 `04599a4`。后续测试和打包代码不改变出片路径。
+输入、预算、抽样帧号见 [冻结记录](PROTOCOL.md)。第四轮的留出图在这轮只作回归。手机和香水的原生内核为 `4d6597d`，舞台追加版为 `2381b4a`，上轮基线为 `04599a4`。移植后的样帧复核单列。影片和高采样序列在收尾时暂停，先看下方的断点说明。
 
 ## 环境与归档
 
@@ -112,4 +112,42 @@ python3 "$v/smoke.py" update
 
 在切换至追加版内核后运行 edition.py，生产用二进制与第一版分开，子目录仅舞台实际重渲，其余镜头链接到第一版。原有实验二进制从不读取输出图或参考。设定 `export NB_VOLUME_EDITION=edition` 后，在新的输出目录重复 inputs、sequence_report、uncertainty、plates、continuity、encode_checked、review_pack。参考无需重渲。panel 的三个开发实验在参考尚未齐全时可使用已完成的 1024 spp 图，逐行都有 ref 列，实际出片的验收仅使用两组齐全的 2048 spp 数据。
 
-归档的复算使用 `python3 bench/volume/v5/verify.py reports/renderer-volume/round5/proof`。这个脚本仅依赖 Python 标准库，核对抽样与全片记录、输入输出摘要、耗时算术、双向判定、边界统计和视频解码行数。它不对像素重新打分。
+全部完成后才能使用 `python3 bench/volume/v5/verify.py reports/renderer-volume/round5/proof`。这个脚本仅依赖 Python 标准库，核对抽样与全片记录、输入输出摘要、耗时算术、双向判定、边界统计和视频解码行数。它不对像素重新打分。
+
+## 本轮的审查移植和断点
+
+本轮交付的是阶段报告。用下列命令在没有任何 target 文件时复查 39 个抽帧位点的覆盖、批次种子、净时间和已有输出之间的对应关系。它只需 Python 标准库，不会运行渲染。请勿以部分数据代替整套 verify.py。
+
+```sh
+python3 bench/volume/v5/checkpoint.py reports/renderer-volume/round5/proof
+```
+
+继续本机已有的目录时，先恢复开头的环境变量，再执行以下命令。二进制已按版次归档，无需重建。旧参考队列和 rounds.py 只能选一个。后者每次都核对完成的种子和场景并在同一目录续跑。片子先前只完成部分帧，未编码。
+
+```sh
+python3 "$v/formats.py" all film phone stage perfume
+python3 "$v/edition.py" all
+python3 "$v/rounds.py"
+python3 "$v/checkpoint.py" "$proof" capture
+export NB_VOLUME_EDITION=edition
+```
+
+完成后在新目录运行 inputs、sequence_report、uncertainty、plates、continuity、encode_checked、review_pack 和 verify。已交付的 checkpoint 和单帧比较应作为历史记录保留。
+
+### 物理审查 R3
+
+使用 `90dd5dd` 的 bench/physics。port_matrix 会从 Git 对象导出公式和探针，检查脚本一致性，替换为本机的共享锁启动器，编译改为两个工作线程。它对指定的完整提交单独构建。每个子项的 complete 文件包含提交 SHA，重跑会跳过已完成项。port_evidence 只读取完成的档位，产品档必须配有 control，暗部结果必须同时有 pilot-raw 和 pilot-beauty。移植原版与雾中光源修复版应分开记录。
+
+```sh
+# 在直接移植 f0ec8a3 的干净源码下单独保存常规测试
+python3 "$v/port_tests.py"
+# 下列命令使用此目录的测试脚本与 3d6d358 的 crates
+python3 "$v/port_matrix.py" f0ec8a3
+python3 "$v/port_evidence.py" "$proof"
+python3 "$v/forward_profile.py" before physics
+python3 "$v/forward_profile.py" after physics product control fused
+python3 "$v/forward_profile.py" "$proof"
+python3 "$v/recheck.py" "$proof"
+```
+
+port_tests.py 使用当前检出代码，测试脚本可从本轮带入。before 把同一测试装入 f0ec8a3 的独立源码副本，要求原实现触发预期的断言。每一档的日志只生成一次，恢复时只指定未完成的档位。以上两次物理测试和均值专项可能与常规测试有交集，不要相加报告独立用例数。补丁版的完整审查另用 port_matrix.py 3d6d358，不能直接套用移植版的结果。
