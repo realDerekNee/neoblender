@@ -179,6 +179,26 @@ class ChartStream(unittest.TestCase):
             src.write_bytes(b"BLENDER-v279...ShaderNodeBsdfPrincipled")
             self.assertFalse(predict(src))
 
+    def test_hints_are_ordered_and_never_reach_full_refinement(self):
+        import runpy
+        import sys
+        self.addCleanup(setattr, sys, "path", sys.path[:])
+        cls = runpy.run_path(str(Path(__file__).with_name("run.py")))["ChartWorkers"]
+        pool = cls.__new__(cls)
+        pool.next_page = pool.next_hint = 0
+        pool.events, pool.pages = [True, True], []
+        pool.workers = [(SimpleNamespace(stdin=io.StringIO()), None) for _ in range(2)]
+        for i in range(3):
+            pool.hint(json.dumps(dict(page=i, hint=True)) + "\n")
+        self.assertEqual(pool.next_page, 0)
+        self.assertFalse(pool.pages)
+        with self.assertRaises(ValueError):
+            pool.hint('{"page": 1, "hint": true}\n')
+        pool.submit('{"page": 0}\n')
+        self.assertEqual(pool.pages, ['{"page": 0}\n'])
+        with self.assertRaises(ValueError):
+            pool.hint('{"page": 3, "hint": true}\n')
+
     def test_progressive_order_and_missing_messages(self):
         import runpy
         import sys

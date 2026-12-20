@@ -131,6 +131,7 @@ class ChartWorkers:
     def __init__(self, stack, folder, job, src, env, open_job=None):
         self.workers = []
         self.next_page = 0
+        self.next_hint = 0
         self.events = []
         self.pages = []
         progressive = bool(job.get("mip_size"))
@@ -146,6 +147,15 @@ class ChartWorkers:
                 self.events.append(Events(proc, output))
                 stack.callback(self.events[-1].finish, proc)
             self.workers.append((proc, log))
+
+    def hint(self, line):
+        data = json.loads(line)
+        if not self.events or not data.get("hint") or data["page"] != self.next_hint or self.next_page:
+            raise ValueError("late or out-of-order chart hint")
+        proc, _ = self.workers[self.next_hint % len(self.workers)]
+        self.next_hint += 1
+        proc.stdin.write(line)
+        proc.stdin.flush()
 
     def submit(self, line):
         if json.loads(line)["page"] != self.next_page:
@@ -195,7 +205,6 @@ class ChartWorkers:
                     first_chart_ms=min(first, default=None),
                     early_pages=sum(r.get("early_pages", 0) for r in rows),
                     reused_pages=sum(r.get("reused_pages", 0) for r in rows),
-                    plan_ms=sum(r.get("plan_ms", 0.) for r in rows),
                     worker_bake_ms=[r["material_ms"] for r in rows])
 
 
@@ -235,6 +244,8 @@ def pipeline(src, folder, job, start, open_job=None, open_renderer=None):
                 with capture as proc:
                     for line in proc.stdout:
                         cap.write(line)
+                        if baker and line.startswith("CHART_HINT "):
+                            baker.hint(line[11:])
                         if baker and line.startswith("CHART "):
                             baker.submit(line[6:])
                         if baker and line.startswith("PREWARM "):
@@ -268,6 +279,7 @@ def pipeline(src, folder, job, start, open_job=None, open_renderer=None):
     capture, _ = inspect_log(capture_log, proc.returncode)
     row, metrics = inspect_log(metal_log, worker.returncode)
     if charts is not None:
+        capture["plan_ms"] = capture["stages"].get("plan_ms", 0.)
         capture["stages"]["tile_render_ms"] = charts.pop("tile_render_ms")
         capture["world_ms"] += charts["world_worker_ms"]
         capture.update(charts)

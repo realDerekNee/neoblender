@@ -21,7 +21,7 @@ from config import job, out, r, sc
 # This never picks the shader used at dispatch.
 if job.get("stream_charts"):
     sys.path.insert(0, str(here.parent / "first_frame"))
-    from chart_stream import Pages, has_glass
+    from chart_stream import Pages, evaluated_objects, has_glass, source_objects
     glass = has_glass(bpy.data.materials)
     secondary = any(o.type == "MESH" and not o.visible_shadow and o.visible_camera
                     for o in bpy.data.objects)
@@ -56,6 +56,7 @@ if job.get("stream_charts"):
     if job.get("edits") or (sc.render.use_simplify and sc.cycles.texture_limit_render != "OFF"):
         raise ValueError("streaming requires unedited CPU chart inputs")
     pages = Pages(materials)
+    profile["plan_ms"] = 0.
 
 
 def measured(stage, call, *args):
@@ -391,6 +392,8 @@ class Capture(bpy.types.RenderEngine):
             self_clock = time.perf_counter()
             assert dg.mode == "RENDER"
             camera(dg.scene_eval.camera)
+            if pages is not None and pages.needs_instances:
+                measured("plan_ms", pages.hint, evaluated_objects(dg))
             shared = {"remaining": 128 << 20}
             with contextlib.ExitStack() as files:
                 f = files.enter_context((out / "geometry.bin").open("wb"))
@@ -534,6 +537,8 @@ if not job.get("live"):
             edges = sorted((corners[k] - corners[0] for k in (1, 3, 4)), key=np.linalg.norm)
             if np.linalg.norm(edges[1]) > 1.0e-5:
                 result["portals"].append([corners.mean(0).tolist(), edges[1].tolist(), edges[2].tolist()])
+    if pages is not None and job.get("early_materials"):
+        measured("plan_ms", pages.hint, source_objects(sc))
     bpy.utils.register_class(Capture)
     r.engine = Capture.bl_idname
     before_geometry = time.perf_counter()

@@ -37,62 +37,79 @@ def manifest(materials, page):
                 bump=sorted({n for n in names if materials.table[n].get("displacement_bump")}))
 
 
-def early_page(scene, page):
-    """A bounded CPU guess from *original* objects, never a source of geometry.
+MAX_EARLY_PAGES = 8
 
-    Evaluate one complete first page per worker. Instance order, modifiers,
-    material overrides and linked nodes can invalidate any guess. Only the
-    exact bake inputs from the evaluated page can authorize publication.
-    """
-    from materials import Materials, gradient_coords
-    import numpy as np
 
-    mats = Materials()
-    remaining = 256
+def source_objects(scene):
     for item in scene.objects:
         if item.hide_render:
             continue
         group = item.instance_collection if item.instance_type == "COLLECTION" else None
         for obj in group.all_objects if group else (item,):
-            remaining -= 1
-            if remaining < 0:
-                return None
-            if obj.hide_render or obj.type != "MESH":
+            if not obj.hide_render:
+                yield obj, None
+
+
+def evaluated_objects(graph):
+    # Process the current object before Blender advances the instance iterator.
+    for instance in graph.object_instances:
+        if instance.show_self:
+            yield instance.object, (instance.random_id & 0xFFFFFFFF) / 4294967295.
+
+
+def early_pages(objects):
+    """Predict bake inputs only. Defer a random-dependent tail to the render graph."""
+    from materials import Materials, gradient_coords
+    import numpy as np
+
+    mats = Materials()
+
+    def complete():
+        return [manifest(mats, p) for p in range(min(len(mats.tiles) // PAGE, MAX_EARLY_PAGES))]
+
+    for index, (obj, rand) in enumerate(objects):
+        if index >= 1024 or obj.type == "CURVES":
+            return complete(), False
+        if obj.type != "MESH":
+            continue
+        if not obj.visible_shadow and not (
+            obj.visible_camera and (obj.visible_diffuse or (not obj.visible_transmission and obj.visible_glossy))
+        ):
+            continue
+        mesh = obj.data
+        # Skin and Solidify may introduce faces and material slots.
+        if not mesh.polygons and not obj.modifiers:
+            continue
+        if len(obj.material_slots) > 64:
+            return complete(), False
+        for slot in obj.material_slots:
+            mat = slot.material
+            if mat is None:
                 continue
-            if not obj.visible_shadow and not (
-                obj.visible_camera and (obj.visible_diffuse or (not obj.visible_transmission and obj.visible_glossy))
-            ):
-                continue
-            mesh = obj.data
-            # Skin and Solidify may introduce faces and material slots.
-            if not mesh.polygons and not obj.modifiers:
-                continue
-            if len(obj.material_slots) > 64:
-                return None
-            for slot in obj.material_slots:
-                mat = slot.material
-                if mat is None:
-                    continue
-                if len(mesh.polygons) <= 16 and len(mesh.vertices) <= 64:
-                    xyz = np.array([v.co[:] for v in mesh.vertices], np.float32)
-                    plane = gradient_coords(mat, xyz)
-                    if plane is not None:
-                        # Predict the domain of an extruded XY plane. The
-                        # evaluated bounds below must agree even along Z.
+            if len(mesh.polygons) <= 16 and len(mesh.vertices) <= 64:
+                xyz = np.array([v.co[:] for v in mesh.vertices], np.float32)
+                plane = gradient_coords(mat, xyz)
+                if plane is not None:
+                    # Only direct input meshes still need an extrusion estimate.
+                    if rand is None:
                         for mod in obj.modifiers:
                             if mod.type == "SOLIDIFY" and mod.show_render:
                                 plane[0][2] += mod.thickness * (mod.offset - 1) / 2
                                 plane[1][2] += mod.thickness * (mod.offset + 1) / 2
-                        mats.planes[mat.name_full] = plane
-                mats.lookup(mat)
-                overlay = mesh.color_attributes and mats.corner_overlay(mat)
-                if overlay:
-                    name, _, socket, cuts, _ = overlay
-                    if mesh.color_attributes.get(name):
-                        mats.overlay_variant(mat, socket, cuts, 0.5)
-                if len(mats.tiles) >= (page + 1) * PAGE:
-                    return manifest(mats, page)
-    return None
+                    mats.planes[mat.name_full] = plane
+            mats.lookup(mat)
+            overlay = mesh.color_attributes and mats.corner_overlay(mat)
+            if overlay:
+                name, _, socket, cuts, _ = overlay
+                if mesh.color_attributes.get(name):
+                    if cuts and rand is None:
+                        return complete(), True
+                    mats.overlay_variant(mat, socket, cuts, rand if rand is not None else 0.5)
+            if len(mats.tiles) >= PAGE * MAX_EARLY_PAGES:
+                return complete(), False
+    mats.append_specular()
+    count = min((len(mats.tiles) + PAGE - 1) // PAGE, MAX_EARLY_PAGES)
+    return [manifest(mats, p) for p in range(count)], False
 
 
 def publish_prediction(folder, prediction, actual):
@@ -111,6 +128,21 @@ class Pages:
     def __init__(self, materials):
         self.materials = materials
         self.pages = []
+        self.hinted = 0
+        self.needs_instances = False
+
+    def hint(self, objects):
+        if self.pages:
+            raise ValueError("hints must precede evaluated pages")
+        try:
+            plan, self.needs_instances = early_pages(objects)
+            lines = [json.dumps(dict(data, hint=True), allow_nan=False) for data in plan[self.hinted:]]
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError, RuntimeError) as exc:
+            print("Skipping chart prediction", str(exc), flush=True)
+            return
+        for line in lines:
+            print("CHART_HINT " + line, flush=True)
+            self.hinted += 1
 
     def flush(self, final=False):
         mats = self.materials
@@ -158,13 +190,12 @@ def worker():
     first = None
     tiles = 0
     low = job.get("mip_size", 0)
-    predicted = None
-    plan_ms = 0.
+    predicted = {}
     attempted = reused = 0
 
     def stats():
         return dict(tiles=tiles, tile_render_ms=render_ms, material_ms=bake_ms,
-                    early_pages=attempted, reused_pages=reused, plan_ms=plan_ms,
+                    early_pages=attempted, reused_pages=reused,
                     environment=environment, world_worker_ms=world_worker_ms,
                     first_chart_ms=first, charts_done_ms=(time.time_ns()-start)/1e6)
 
@@ -187,17 +218,6 @@ def worker():
         render_ms += mats.render_ms
         bake_ms += (time.perf_counter() - before) * 1000
 
-    if low and job.get("early_materials"):
-        before = time.perf_counter()
-        try:
-            predicted = early_page(sc, slot)
-        except (ValueError, KeyError, IndexError, TypeError, AttributeError, RuntimeError) as exc:
-            print("Skipping chart prediction", str(exc), flush=True)
-        plan_ms = (time.perf_counter() - before) * 1000
-        if predicted is not None:
-            attempted = 1
-            bake(predicted, "predicted")
-
     i = 0
     for line in sys.stdin:
         if job.get("blender_pool") and line.strip() == "END":
@@ -205,24 +225,33 @@ def worker():
         if line.strip() == "PREVIEW":
             if not low:
                 raise ValueError("unexpected end of preview")
-            publish_prediction(out, predicted, None)
-            predicted = None
+            for hint in predicted.values():
+                publish_prediction(out, hint, None)
+            predicted.clear()
             print("MIP " + json.dumps(stats()), flush=True)
             low = i = tiles = 0
             attempted = reused = 0
-            plan_ms = 0.
             first = None
             render_ms = bake_ms = 0.
             continue
         data = json.loads(line)
+        if data.pop("hint", False):
+            p = data["page"]
+            if (not job.get("early_materials") or not low or i or not 0 <= p < MAX_EARLY_PAGES
+                    or p % count != slot or p in predicted or not 1 <= len(data["rows"]) <= PAGE):
+                raise ValueError("unexpected chart hint")
+            if all(row[0] in by_name for row in data["rows"]):
+                attempted += 1
+                bake(data, "predicted")
+                predicted[p] = data
+            continue
         page = i * count + slot
         if data["page"] != page or tiles != PAGE * i or not 1 <= len(data["rows"]) <= PAGE:
             raise ValueError("out-of-order or short interior page")
-        if publish_prediction(out, predicted, data):
+        if publish_prediction(out, predicted.pop(page, None), data):
             reused += 1
         else:
             bake(data, "mip" if low else "tiles")
-        predicted = None
         tiles += len(data["rows"])
         i += 1
         if job.get("mip_size") and not low:
