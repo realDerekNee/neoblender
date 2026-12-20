@@ -175,6 +175,72 @@ class HeightFields(unittest.TestCase):
         mat.cycles = SimpleNamespace(use_bump_map_correction=False)
         self.assertIsNone(plan(mat, 1))
 
+    def test_shared_blue_displacement_and_modulated_bump(self):
+        def node(kind, **params):
+            return SimpleNamespace(type=kind, mute=False, **params)
+
+        def texture(im):
+            return node(
+                "TEX_IMAGE", image=im, projection="FLAT", extension="REPEAT",
+                interpolation="Linear", inputs={"Vector": self.socket()},
+            )
+
+        source = texture(self.byte_image([[[255, 0, 64], [0, 255, 128]]]))
+        sep = node("SEPARATE_COLOR", mode="RGB", inputs=[self.socket(source, "Color")])
+        displacement = node(
+            "MATH", operation="MULTIPLY", use_clamp=False,
+            inputs=[self.socket(value=0.05), self.socket(sep, "Blue")],
+        )
+        mask = texture(self.byte_image([[[0] * 3, [255] * 3, [255] * 3, [255] * 3]], "Non-Color"))
+        stops = [SimpleNamespace(position=i, color=(i, i, i, 1)) for i in (0, 1)]
+        ramp = node(
+            "VALTORGB", inputs=[self.socket(mask, "Color")],
+            color_ramp=SimpleNamespace(interpolation="LINEAR", color_mode="RGB", elements=stops),
+        )
+        mix = node(
+            "MIX", blend_type="MULTIPLY", data_type="RGBA",
+            inputs=[self.socket(value=0.5), self.socket(sep, "Blue"), self.socket(ramp, "Color")],
+        )
+        for v in mix.inputs:
+            v.enabled = True
+        bump = node(
+            "BUMP", invert=False,
+            inputs={"Strength": self.socket(value=0.2), "Distance": self.socket(value=1),
+                    "Filter Width": self.socket(value=1), "Normal": self.socket(),
+                    "Height": self.socket(mix, "Result")},
+        )
+        bsdf = node("BSDF_PRINCIPLED", inputs={"Normal": self.socket(bump, "Normal")})
+        output = node("OUTPUT_MATERIAL", inputs={
+            "Surface": self.socket(bsdf, "BSDF"),
+            "Displacement": self.socket(displacement, "Value"),
+        })
+        mat = SimpleNamespace(
+            displacement_method="BUMP", cycles=SimpleNamespace(use_bump_map_correction=True),
+            node_tree=SimpleNamespace(get_output_node=lambda _: output),
+        )
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d)
+            fields = plan(mat, None)
+            self.assertIsNotNone(fields)
+            self.assertEqual(stage(folder, 9, fields), [0.2, 1, 0.05, 2])
+            xy = np.load(folder / "field9.npy").view(">u2").astype("f") / 65535
+            blue = pixels(source.image, 2)
+            np.testing.assert_allclose(xy[:, :, 1], blue, atol=1 / 65535)
+            np.testing.assert_allclose(xy[:, :, 0], blue * [[0.75, 1]], atol=1 / 65535)
+            self.assertIsNone(stage(folder, 10, fields, limit=1))
+            self.assertFalse((folder / "field10.npy").exists())
+        mix.inputs[0].default_value = 1.2
+        self.assertIsNone(plan(mat, None))
+        mix.inputs[0].default_value = 0.5
+        mask.image.colorspace_settings.name = "sRGB"
+        self.assertIsNone(plan(mat, None))
+        mask.image.colorspace_settings.name = "Non-Color"
+        stops[0].position = 0.1
+        self.assertIsNone(plan(mat, None))
+        stops[0].position = 0
+        mix.inputs[1].links[0].from_socket.name = "Red"
+        self.assertIsNone(plan(mat, None))
+
     def test_tangent_height_is_independent_of_rgb(self):
         u = np.arange(256, dtype="f").reshape(16, 16) / 255
         h = np.where(u <= 0.04045, u / 12.92, ((u + 0.055) / 1.055) ** 2.4)

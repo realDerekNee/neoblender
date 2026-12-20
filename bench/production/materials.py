@@ -1072,8 +1072,8 @@ class Materials:
             ):
                 mat = self.tiles[rec["normal_tile"]][0]
                 fields = plan(mat, rec.get("uv_repeat") or rec.get("normal_repeat"))
-                if fields:
-                    rec["height_field"] = stage(out, rec["normal_tile"], fields, limit)
+                if fields and (params := stage(out, rec["normal_tile"], fields, limit)) is not None:
+                    rec["height_field"] = params
                     issues = self.audit[key]["approximations"]
                     issues[:] = [
                         s
