@@ -1748,7 +1748,7 @@ fn build_closure(
 #[inline]
 fn eval_lobe(l: &Lobe, wi: [f32; 3], wo: [f32; 3], geo_trans: bool) -> ([f32; 3], f32) {
     let n = l.n;
-    if physics_reference() && l.kind != LobeKind::Diffuse && l.alpha == 0. {
+    if l.kind != LobeKind::Diffuse && l.alpha == 0. {
         return ([0.; 3], 0.);
     }
     match l.kind {
@@ -2066,6 +2066,20 @@ fn cycles_directional_bsdf() {
 }
 
 #[test]
+fn smooth_point_does_not_pick_up_a_continuous_specular_peak() {
+    let n = [0., 0., 1.];
+    for kind in [LobeKind::Metal, LobeKind::Spec, LobeKind::Coat, LobeKind::Glass] {
+        let l = Lobe { kind, n, alpha: 0., eta: 1.5, weight: [1.; 3], sw: 1., ..EMPTY_LOBE };
+        assert_eq!(eval_lobe(&l, n, n, false), ([0.; 3], 0.));
+        let mut c = Closure { lobes: [EMPTY_LOBE; MAX_LOBES], n: 0, ng: n, sw_sum: 0., emission: [0.; 3] };
+        c.push(l);
+        let (wo, _, mass, label) = sample_closure(&c, n, [0.; 4], None).unwrap();
+        assert!(label == Label::Mirror && mass > 0.);
+        assert_eq!(wo, n);
+    }
+}
+
+#[test]
 fn physics_matched_glass_uses_discrete_mass() {
     let n = [0., 0., 1.];
     let wi = [0.6, 0., 0.8];
@@ -2153,7 +2167,7 @@ fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32; 4], guide: Option<(&LightS
         }
     }
     let l = &c.lobes[li];
-    if physics_reference() && l.kind == LobeKind::Metal && l.alpha == 0. {
+    if l.kind == LobeKind::Metal && l.alpha == 0. {
         let cosine = dot(wi, l.n).clamp(0., 1.);
         let wo = sub(scale(l.n, 2. * cosine), wi);
         if dot(wo, c.ng) <= 0. { return None; }
@@ -2172,7 +2186,7 @@ fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32; 4], guide: Option<(&LightS
     }
     // Exact smooth boundaries carry probability mass. A finite GGX peak
     // would pair with NEE for a point source even though both are delta.
-    if physics_reference() && l.kind != LobeKind::Diffuse && l.alpha == 0. {
+    if l.kind != LobeKind::Diffuse && l.alpha == 0. {
         let ci = dot(wi, l.n).clamp(0., 1.);
         let (fr, ct) = fresnel_dielectric(ci, l.eta);
         let mut wo = sub(scale(l.n, 2. * ci), wi);

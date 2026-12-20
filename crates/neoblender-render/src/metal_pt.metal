@@ -930,7 +930,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
 
 // returns f*cos in xyz, pdf in w
 inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_trans) {
-    if (NB_REF && l.kind != K_DIFFUSE && l.alpha == 0.f) return float4(0);
+    if (l.kind != K_DIFFUSE && l.alpha == 0.f) return float4(0);
     float3 n = l.n;
     if (l.kind == K_DIFFUSE) {
         if (geo_trans) return float4(0);
@@ -1166,7 +1166,7 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
     if (c.n == 0 || c.sw_sum <= 0.0f) return false;
     float target = u.x * c.sw_sum;
     Lobe l = pick_lobe(c, target);
-    if (NB_REF && l.kind == K_METAL && l.alpha == 0.f) {
+    if (l.kind == K_METAL && l.alpha == 0.f) {
         float cosine = saturate(dot(wi, l.n));
         wo = 2.f * cosine * l.n - wi;
         f = l.weight * mix(l.tint, float3(1.f), pow(1.f - cosine, 5.f));
@@ -1181,7 +1181,8 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
         label = L_STRAIGHT;
         return true;
     }
-#if NB_REF
+    // The path preset may broaden the actual lobe on later bounces.
+    // Only an *effective* alpha of zero has discrete mass.
     if (l.kind != K_DIFFUSE && l.alpha == 0.f) {
         float ci = saturate(dot(wi,l.n));
         float2 fc = fresnel_dielectric(ci,l.eta);
@@ -1202,10 +1203,12 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
             }
         }
         if ((dot(c.ng,wo) < 0.f) != (label == L_REFRACT) || pdf <= 0.f) return false;
-        f = l.weight * value * exit_layer(c,l.kind,wo);
+        f = l.weight * value;
+#if NB_RECIPROCAL
+        f *= exit_layer(c,l.kind,wo);
+#endif
         return true;
     }
-#endif
     float correction = 1.f;
     float3 t, b;
     make_frame(l.n, t, b);
