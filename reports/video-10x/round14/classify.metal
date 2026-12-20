@@ -9,10 +9,10 @@
         // A denoised, independent low-resolution sample is used *only* for
         // allocation. Never mix the guide with the final full-resolution RGB.
         uint2 dim=uint2(p.weights.xy);
-        int2 uv=int2((float2(xy)+.5f)*float2(dim)/float2(p.size.xy));
+        int2 tile=int2((float2(xy)+.5f)*float2(dim)/float2(p.size.xy));
         float lo=INFINITY, hi=0.f;
         for (int j=-1;j<=1;j++) for (int i=-1;i<=1;i++) {
-            uint2 pt=uint2(clamp(uv+int2(i,j),int2(0),int2(dim)-1));
+            uint2 pt=uint2(clamp(tile+int2(i,j),int2(0),int2(dim)-1));
             float z=dot(float3(guide[pt.y*dim.x+pt.x]),float3(.25f,.65f,.1f));
             lo=min(z,lo);
             hi=max(z,hi);

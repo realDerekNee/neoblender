@@ -3,7 +3,7 @@
 
 def add(core, p, edit, replace):
     shader = core / "metal_temporal.metal"
-    m = shader.read_text().split("kernel void gather_radiance(")[0]
+    m = shader.read_text().split("// Only the unfiltered radiance,")[0]
     shader.write_text(m + (p / "prefix.metal").read_text())
     module = core / "metal_temporal.rs"
     s = module.read_text()
