@@ -76,6 +76,21 @@ def materials(root,out,before,after,match):
              out/"interface.png")
 
 
+def fog(root,out):
+    folders = [root/group/"shard-000000" for group in ("sun","zero","local")]
+    recipes = [read(d/"recipes.json") for d in folders]
+    rows = []
+    for key, caption in [("previous_r47","Diffuse"),("previous_r2343","Metal"),
+                         ("open_r2451","Coat"),("open_r7987","Principled")]:
+        images = [mean(d/probe, key, r[key]) for d,r in zip(folders,recipes) for probe in ("","optics")]
+        rows.append((key,caption+"|1,024 spp per seed",images))
+    grid(["Sun · Cycles 1","Sun · Neo 1","Local · Cycles 0","Local · Neo 0",
+          "Local · Cycles 1","Local · Neo 1"],rows,
+         "A finite source makes the volume measurable",
+         "0 and 1 denote the volume bounce budget. The sun is present in all six images. The last four add a local area light.",
+         out/"fog.png")
+
+
 def ports(d,out):
     cases=read(d/"plan.json")["cases"]
     def img(folder,k):
@@ -101,3 +116,4 @@ if __name__=="__main__":
     diagonal(a.root/"confirm",a.out,"shortgap",a.after)
     materials(a.root/"confirm",a.out,"shortgap",a.after,"match")
     ports(a.root/"ports",a.out)
+    fog(a.root/"fog",a.out)
