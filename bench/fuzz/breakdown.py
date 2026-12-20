@@ -72,7 +72,7 @@ def process(name, source):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("review", type=Path)
-    p.add_argument("--datasets", nargs="+", default=["previous","open","hold"])
+    p.add_argument("--datasets", nargs="+", default=["previous","open","hold","independent"])
     args = p.parse_args()
     rows = [r for name in args.datasets for r in process(name, args.review/name)]
     write(args.review/"breakdown.csv", rows)

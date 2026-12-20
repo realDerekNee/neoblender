@@ -89,6 +89,21 @@ class GeneratorTests(unittest.TestCase):
         self.assertEqual(group(dict(row, invalid="black", neo=0., cycles=0.)), "black-both")
         self.assertEqual(group(dict(row, invalid="black", neo=1., cycles=0.)), "black-one")
 
+    def test_closeup_conserves_scene_dimensions(self):
+        from closeup import units
+        raw = next(v for v in (generate(i) for i in range(512))
+                   if "fog_density" in v["world"] and "hero" in v["objects"]
+                   and v["lights"][0]["kind"]["type"] != "sun")
+        original = copy.deepcopy(raw)
+        for unit in UNITS:
+            v = units(units(raw, unit), raw["units"])
+            self.assertEqual(v["units"], raw["units"])
+            np.testing.assert_allclose(v["objects"]["hero"]["vertices"], raw["objects"]["hero"]["vertices"])
+            np.testing.assert_allclose(v["camera"]["position"], raw["camera"]["position"])
+            self.assertAlmostEqual(v["lights"][0]["energy"], raw["lights"][0]["energy"])
+            self.assertAlmostEqual(v["world"]["fog_density"], raw["world"]["fog_density"])
+        self.assertEqual(raw, original)
+
     def test_nonmonotone_reduction(self):
         v = generate(5)
         pre = copy.deepcopy(v)

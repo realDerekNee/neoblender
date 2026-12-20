@@ -184,14 +184,14 @@ def main():
     p.add_argument("base", type=Path)
     p.add_argument("out", type=Path)
     p.add_argument("--count", type=int, default=12000)
-    p.add_argument("--only", nargs="+", choices=["previous", "hold", "open", "ports", "controls", "diagnostics"])
+    p.add_argument("--only", nargs="+", choices=["previous", "hold", "open", "independent", "ports", "controls", "diagnostics"])
     args = p.parse_args()
     base, out = args.base, args.out
     if (base/"SHA256SUMS").exists():
         verify_digest(base)
     out.mkdir(exist_ok=True, parents=True)
     versions = {}
-    for name, n in [("previous",10000), ("hold",192), ("open",args.count)]:
+    for name, n in [("previous",10000), ("hold",192), ("open",args.count), ("independent",512)]:
         if not args.only or name in args.only:
             for key, val in campaign(base, out, name, n).items():
                 if versions.setdefault(key, val) != val:

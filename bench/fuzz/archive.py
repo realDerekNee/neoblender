@@ -48,9 +48,9 @@ if __name__=="__main__":
     p.add_argument("--r2", action="store_true")
     args=p.parse_args()
     if args.r2:
-        sets = ("previous", "open", "hold", "pilot", "interfaces", "common-balanced",
+        sets = ("previous", "open", "hold", "independent", "closeup", "pilot", "interfaces", "common-balanced",
                 "followup", "reduced", "port-pairs")
-        logs = ("main", "previous", "controls", "followup",
+        logs = ("main", "previous", "controls", "followup", "independent", "closeup",
                 "test-balanced", "test-fuzz", "rust-unit", "metalcheck-balanced")
         package(args.root, args.output, sets, logs)
     else:
