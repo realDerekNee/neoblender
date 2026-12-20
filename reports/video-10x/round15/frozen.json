@@ -1,0 +1,26 @@
+{
+  "selection": "Q",
+  "exe": "c993919bebec49d73d7285ba95138bc7271995239030ffdcedcbfe13bed9f606",
+  "code": {
+    "baseline.py": "27732bcc7e76a2bd26fbb93e9a3eacb5746dbccc2caba8a089c83672e9a610df",
+    "driver.py": "c8089ac7f669e902f9f6ba7ae6975a6d1820bd0490678356317311ae9eb05870",
+    "deliver.py": "992ebe4b7ae59d922d1f9ffd500fa5d758383eb7db0bdd0a91f5c74acd42bd68",
+    "PLAN.md": "046c64220b50148f6cb00bc988dd6caadcc13091866835728e1eec90aca2e7f5",
+    "offline15.py": "9074a7a70329e9517fd59bdd2a2f46a70eaceee7d23c33ff46dbe26c9454aca0",
+    "evaluate.py": "44f809d5c14af04416a5a1d20ae153452b4b3c7be66aa8b646008873ce7ea89d",
+    "base-build.json": "a7861b463383a77136d83ec32f874deb962cf17058b6a0f11376610343d7536c",
+    "candidate-build.json": "0e858e3daac79bd3a5ea068c127785e6048273b21dc9ee3079210bb604e03278",
+    "../round14/run14.py": "4f2b7ac9af5aa9e3605be33fc3607e8e2e98f6886f04bc0e26b55ed915c0feeb",
+    "../round14/deliver14.py": "5e2e667e6fb99e0425b421d3be2ff35c1721c8dd4e19671b5122b0565d60c096",
+    "../round14/pre14.py": "9e559e30c6fc8fc769678c1929847b0d940fbef0222ea977b099c9ba9a0f0d77",
+    "../round14/observed14.py": "074a26810a15b208433aad5f4ad7f4fa615014ab3dc60cce8c337fd55e3c4a87",
+    "../round14/score14.py": "8fd2912c19e15a1f71d42a911d68f6b851e3f8eb9f0618890b2be22369ecc01a",
+    "../round13/counts13.py": "4f57a24161e31a2bab37c34ab36940edc5b192e18721db2529b5ed6aa686f7fb",
+    "../round12/inputs.json": "67df411434dee70b049993faae516f54cc9dfaddd0ccdd6cd8a2a0e9aa560cf9",
+    "../round10/bench.py": "1e9248f291483b8a2fac8bbe0b479a93f3c44cfd5e02facd85ee65cb848774fa",
+    "../round9/grade9.py": "c709b285fb39a4c48bc232a8d4688dd70b4ccaebd285621c1993775bc4b17652",
+    "build.py": "3eef393a81a9b5fe0432990cf488465c585faed4444786d9aff564ca56aa6469",
+    "detail.metal": "cb22635006b0dc7c0ace44d2103659a92e38ac28140947213c110cd4074894c2",
+    "prefix.metal": "802fa80e904fd8de63dfa1c4365ce679b7c821a694a56ad4448c62f09dd57700"
+  }
+}

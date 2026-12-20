@@ -1,0 +1,39 @@
+{
+  "parent": "5007330f28d3d9acfc9dee8249662f493e7fd57f6f89fedb246bd9f6421dfcfc",
+  "head": "038fd21a0189ff942c94a648f21ae14118b7b719",
+  "exe": "c993919bebec49d73d7285ba95138bc7271995239030ffdcedcbfe13bed9f606",
+  "still": [
+    10,
+    16,
+    32,
+    72,
+    144
+  ],
+  "moving": [
+    2,
+    4,
+    12,
+    40,
+    64
+  ],
+  "files": {
+    "crates/neoblender-cli/examples/film.rs": "3b7b315687868ef79a5319b029013541b36a6e89dbf8ca5aea3fde658a64c078",
+    "crates/neoblender-ir/src/scene.rs": "a45bf5ee3e5112f2e7ba6664f7937a4b98f042274ac21d13d3f61a2806ce2cc8",
+    "crates/neoblender-render/src/metal_pt.metal": "0c4f5fea6022296891622e480a3e2762350d9e45bb97dde1d8a22ec070918ccf",
+    "crates/neoblender-render/src/metal_pt.rs": "287c37d4183ce48abeeec13d2b54f1497d115582e1d8d7dd6653172ef04cc5d7",
+    "crates/neoblender-render/src/metal_temporal.metal": "64bcf23947e56fa2cf37ac5b66a7455edc3effa9a9d849a4997cff4de532ee36",
+    "crates/neoblender-render/src/metal_temporal.rs": "7f24cc595ba383aa235bbbe3ff337bdda070814aac7cd13d32b6c63e1527e939",
+    "crates/neoblender-render/src/microfacet.rs": "2091007d7f7d03f304b21faee8e8bf0275c95a0644ffc07f90aff2d82b3ad24a",
+    "crates/neoblender-render/src/pathtracer.rs": "6be242dd131b25a826c717855f81e7f9ea8a27870c71417f1a90a01eb0135327",
+    "crates/neoblender-render/src/pathtracer/transport.rs": "269fe520bf487e64daf2628015e740a253e07349c4d714437105f80b0a387269",
+    "crates/neoblender-render/src/video_temporal.rs": "8b41b2b5579f8f48df149820656bf4c1e92e295d390768a92a0570cd2ebd8a57",
+    "neoblender_bridge/compiler.py": "bb3bcb0fc75866b78de4de07fc53d853c8434d74cdcb5356e698917d09a3e720",
+    "neoblender_bridge/cycles_settings.py": "d6d093126f471c624c80b809288fd23ab90364d500cf567ea8381f009e099954"
+  },
+  "generator": {
+    "build.py": "3eef393a81a9b5fe0432990cf488465c585faed4444786d9aff564ca56aa6469",
+    "detail.metal": "cb22635006b0dc7c0ace44d2103659a92e38ac28140947213c110cd4074894c2",
+    "prefix.metal": "802fa80e904fd8de63dfa1c4365ce679b7c821a694a56ad4448c62f09dd57700"
+  },
+  "adapter": "9e559e30c6fc8fc769678c1929847b0d940fbef0222ea977b099c9ba9a0f0d77"
+}
