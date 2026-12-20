@@ -181,6 +181,10 @@ pub struct Material {
     /// Blender node graph driving Principled inputs (captured bpy materials).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub graph: Option<NoiseGraph>,
+    /// Ray types that do not see surfaces with this material ([`RayVisibility`] bits). Set by the renderers on a copy
+    /// for objects with a restricted [`Scene::ray_visibility`]; scripts leave it 0 (seen by every ray).
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub ray_hidden: u32,
 }
 
 /// A captured Blender shader-node graph: Texture Coordinate (Object) -> Mapping (Point) ->
@@ -220,6 +224,10 @@ pub struct NoiseBump {
     pub strength: f32,
     pub distance: f32,
     pub filter_width: f32,
+}
+
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
 }
 
 fn is_zero_f32(v: &f32) -> bool {
@@ -369,6 +377,7 @@ impl Material {
             attenuation_color: None,
             anisotropic: 0.0,
             graph: None,
+            ray_hidden: 0,
         };
         match name.to_ascii_lowercase().as_str() {
             "studio_clay" | "clay" | "default" => base,
@@ -793,6 +802,71 @@ pub enum LightKind {
     },
 }
 
+/// Which rays see an object or a light: Cycles' Ray Visibility (`visible_camera`, `visible_diffuse`,
+/// `visible_glossy`, `visible_transmission`, `visible_shadow`). All on by default. A diffuse/glossy/transmission ray
+/// is the one leaving a surface through that kind of lobe; it also decides whether the surface takes an emitter's or
+/// a light's direct light through that lobe. `shadow` off: the thing casts no shadow (shadow rays pass through it).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RayVisibility {
+    #[serde(default = "default_true")]
+    pub camera: bool,
+    #[serde(default = "default_true")]
+    pub diffuse: bool,
+    #[serde(default = "default_true")]
+    pub glossy: bool,
+    #[serde(default = "default_true")]
+    pub transmission: bool,
+    #[serde(default = "default_true")]
+    pub shadow: bool,
+}
+
+impl Default for RayVisibility {
+    fn default() -> Self {
+        Self { camera: true, diffuse: true, glossy: true, transmission: true, shadow: true }
+    }
+}
+
+impl RayVisibility {
+    pub const CAMERA: u32 = 1;
+    pub const DIFFUSE: u32 = 2;
+    pub const GLOSSY: u32 = 4;
+    pub const TRANSMISSION: u32 = 8;
+    pub const SHADOW: u32 = 16;
+    pub const ALL: u32 = 31;
+
+    pub fn is_all(&self) -> bool {
+        self.bits() == Self::ALL
+    }
+
+    /// One bit per ray type that sees the thing (`CAMERA` .. `SHADOW`).
+    pub fn bits(&self) -> u32 {
+        (self.camera as u32) * Self::CAMERA
+            | (self.diffuse as u32) * Self::DIFFUSE
+            | (self.glossy as u32) * Self::GLOSSY
+            | (self.transmission as u32) * Self::TRANSMISSION
+            | (self.shadow as u32) * Self::SHADOW
+    }
+
+    pub fn from_bits(b: u32) -> Self {
+        Self {
+            camera: b & Self::CAMERA != 0,
+            diffuse: b & Self::DIFFUSE != 0,
+            glossy: b & Self::GLOSSY != 0,
+            transmission: b & Self::TRANSMISSION != 0,
+            shadow: b & Self::SHADOW != 0,
+        }
+    }
+
+    /// Ray type names as in the DSL (`camera diffuse glossy transmission shadow`).
+    pub const NAMES: [(&'static str, u32); 5] = [
+        ("camera", Self::CAMERA),
+        ("diffuse", Self::DIFFUSE),
+        ("glossy", Self::GLOSSY),
+        ("transmission", Self::TRANSMISSION),
+        ("shadow", Self::SHADOW),
+    ];
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Light {
     pub id: String,
@@ -1169,9 +1243,17 @@ pub struct Scene {
     pub constraints: Vec<Constraint>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub external_blends: Vec<String>,
+    /// Ray visibility by object or light id; anything not listed is seen by every ray.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub ray_visibility: BTreeMap<String, RayVisibility>,
 }
 
 impl Scene {
+    /// The rays that see object or light `id` (all, unless `ray_visibility` lists it).
+    pub fn visibility(&self, id: &str) -> RayVisibility {
+        self.ray_visibility.get(id).copied().unwrap_or_default()
+    }
+
     pub fn new() -> Self {
         let mut s = Self::default();
         s.materials

@@ -468,6 +468,9 @@ impl SceneSession {
                 }
                 c.tags.push(tag.clone());
                 made.push(c.id.clone());
+                if let Some(v) = self.scene.ray_visibility.get(id).copied() {
+                    self.scene.ray_visibility.insert(c.id.clone(), v);
+                }
                 self.scene.objects.insert(c.id.clone(), c);
             }
         }

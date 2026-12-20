@@ -1861,6 +1861,17 @@ def compile_scene(
     for lspec in lights_spec:
         _build_light(scene, lspec)
 
+    # 7b. Ray visibility (Cycles' Object > Visibility > Ray Visibility) by object or light id.
+    for vid, vis in (scene_dict.get("ray_visibility") or {}).items():
+        vobj = bpy.data.objects.get(vid)
+        if vobj is None:
+            continue
+        # NeoBlender's lights are never seen by the camera (as `_build_light` leaves them): keep that.
+        rays = ("diffuse", "glossy", "transmission", "shadow") if vobj.type == "LIGHT" else (
+            "camera", "diffuse", "glossy", "transmission", "shadow")
+        for ray in rays:
+            setattr(vobj, "visible_" + ray, bool(vis.get(ray, True)))
+
     # 8. World Environment
     _build_environment(scene, scene_dict.get("environment") or {})
     _build_capture_compositor(scene, scene_dict.get("environment") or {})

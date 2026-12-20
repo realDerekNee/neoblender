@@ -715,6 +715,22 @@ fn flatten_still(scene: &Scene, frame: &EvaluatedFrame, core: bool) -> (Vec<Pack
         materials.push(mat.clone());
         mat_map.insert(name.as_str(), idx);
     }
+    // Objects with restricted ray visibility get their own copy of the material carrying the hidden ray types
+    // (`Material::ray_hidden`), so the renderers can tell, per triangle, which rays pass through it.
+    let mut hidden_map: HashMap<(u32, u32), u32> = HashMap::new();
+    let mut material_of = |id: &str, material_id: &str, materials: &mut Vec<Material>| -> u32 {
+        let base = mat_map.get(material_id).copied().unwrap_or(0);
+        let hidden = !scene.visibility(id).bits() & neoblender_ir::RayVisibility::ALL;
+        if hidden == 0 {
+            return base;
+        }
+        *hidden_map.entry((base, hidden)).or_insert_with(|| {
+            let mut m = materials[base as usize].clone();
+            m.ray_hidden = hidden;
+            materials.push(m);
+            materials.len() as u32 - 1
+        })
+    };
 
     let mut total_tris = 0usize;
     let mut max_tris = 0usize;
@@ -762,11 +778,8 @@ fn flatten_still(scene: &Scene, frame: &EvaluatedFrame, core: bool) -> (Vec<Pack
                 count = 0;
             }
             count += mesh.indices.len();
-            batch.push((
-                obj_ids.len(),
-                id.as_str(),
-                mat_map.get(obj.material_id.as_str()).copied().unwrap_or(0),
-            ));
+            let mat = material_of(id, &obj.material_id, &mut materials);
+            batch.push((obj_ids.len(), id.as_str(), mat));
             obj_ids.push(id.clone());
         }
         emit(&batch, &mut tris);
@@ -783,7 +796,7 @@ fn flatten_still(scene: &Scene, frame: &EvaluatedFrame, core: bool) -> (Vec<Pack
         let obj_idx = obj_ids.len() as u32;
         obj_ids.push(id.clone());
 
-        let mat_idx = mat_map.get(obj.material_id.as_str()).copied().unwrap_or(0);
+        let mat_idx = material_of(id, &obj.material_id, &mut materials);
         let world = frame
             .object_world
             .get(id)

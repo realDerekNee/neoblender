@@ -1876,7 +1876,10 @@ fn mat_g(mi: &crate::pathtracer::MatInfo) -> MatG {
         proc_: if mi.has_proc { proc_ } else { 0 },
         pscale,
         pa,
-        flags: (mi.bump.is_some() as u32) | ((mi.maps.as_ref().is_some_and(|m| m.has_alpha()) as u32) << 1),
+        // bit 0 bump, bit 1 alpha map, bits 2-6 the ray types that pass through (RayVisibility bits, ray visibility).
+        flags: (mi.bump.is_some() as u32)
+            | ((mi.maps.as_ref().is_some_and(|m| m.has_alpha()) as u32) << 1)
+            | ((m.ray_hidden & 31) << 2),
     }
 }
 
@@ -1918,6 +1921,8 @@ fn light_g(l: &crate::pathtracer::AnalyticLight) -> LightG {
             g.c = v4(frame.1, 0.0);
         }
     }
+    // Shader `pad1`: the ray types that do not see the light (ray visibility).
+    g._pad[1] = l.hidden;
     g
 }
 
@@ -2151,7 +2156,8 @@ fn render_attempt(
         .iter()
         .zip(&mats)
         .map(|(mi, m)| {
-            u8::from(mi.transparency > 0. || mi.maps.as_ref().is_some_and(|a| a.has_alpha()))
+            // Bit 0 = the transparent structure: alpha, or a ray type that passes through (ray visibility).
+            u8::from(mi.transparency > 0. || mi.maps.as_ref().is_some_and(|a| a.has_alpha()) || mi.m.ray_hidden != 0)
                 | (u8::from(m.p1[2] > 1e-5) << 1)
         })
         .collect();

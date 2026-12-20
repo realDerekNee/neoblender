@@ -556,7 +556,11 @@ fn shadow(
         MAX_TRANSPARENT.saturating_sub(transparent_bounces),
         |i, uv| {
             let t = &tris[i as usize];
-            mats[t.mat_idx as usize].alpha_pass(t, uv)
+            let m = &mats[t.mat_idx as usize];
+            if m.m.ray_hidden & neoblender_ir::RayVisibility::SHADOW != 0 {
+                return 1.0;
+            }
+            m.alpha_pass(t, uv)
         },
     )
 }
@@ -605,6 +609,9 @@ pub(crate) struct AnalyticLight {
     /// Seen by glossy lobes (Blender ray visibility `visible_glossy`). Off: the light reaches only diffuse
     /// lobes, through next-event estimation, and neither shows up in mirrors nor leaves highlights.
     pub(crate) glossy: bool,
+    /// Ray types that do not see the light (RayVisibility bits, from `Scene::ray_visibility`): its direct light
+    /// skips lobes of those kinds and rays of those kinds pass through it. `glossy` is false iff GLOSSY is set.
+    pub(crate) hidden: u32,
 }
 
 pub(crate) struct MeshLight {
@@ -612,6 +619,8 @@ pub(crate) struct MeshLight {
     pub(crate) area: f32,
     pub(crate) pm: f32,
     pub(crate) le: [f32; 3],
+    /// Ray types that do not see the emitter (its material's `ray_hidden`).
+    pub(crate) hidden: u32,
 }
 
 pub(crate) struct LightSet {
@@ -783,6 +792,8 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
         if l.energy <= 0.0 {
             continue;
         }
+        let hidden = !scene.visibility(&l.id).bits() & neoblender_ir::RayVisibility::ALL;
+        let glossy = hidden & neoblender_ir::RayVisibility::GLOSSY == 0;
         let col = l.color;
         let p = l.energy;
         match l.kind {
@@ -804,7 +815,8 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
                         n: fwd,
                     },
                     le: scale(col, rad),
-                    glossy: true,
+                    glossy,
+                    hidden,
                 });
                 powers.push(p * lum(col).max(1e-6));
             }
@@ -819,7 +831,8 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
                         spot: None,
                     },
                     le: scale(col, le),
-                    glossy: true,
+                    glossy,
+                    hidden,
                 });
                 powers.push(p * lum(col).max(1e-6));
             }
@@ -844,7 +857,8 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
                         spot: Some((axis, cos_half, smooth)),
                     },
                     le: scale(col, intensity),
-                    glossy: true,
+                    glossy,
+                    hidden,
                 });
                 powers.push(p * lum(col).max(1e-6) * (1.0 - cos_half).max(0.05));
             }
@@ -858,7 +872,8 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
                         frame: make_frame(d),
                     },
                     le: scale(col, p),
-                    glossy: true,
+                    glossy,
+                    hidden,
                 });
                 powers.push(p * lum(col).max(1e-6) * disk);
             }
@@ -887,6 +902,7 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
             area,
             pm: 0.0,
             le: m.emission,
+            hidden: m.m.ray_hidden,
         });
     }
     let mut mesh_weights = Vec::with_capacity(mesh.len());
@@ -1166,8 +1182,8 @@ struct LightSample {
     /// whether BSDF-sampled rays can also hit this light (MIS applies)
     mis: bool,
     skip_tri: u32,
-    /// false: only diffuse lobes see this light (see `AnalyticLight::glossy`)
-    glossy: bool,
+    /// Ray types that do not see this light: its direct light skips lobes of those kinds (ray visibility).
+    hidden: u32,
 }
 
 fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u: [f32; 4]) -> Option<LightSample> {
@@ -1181,7 +1197,7 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
             pdf: pdf * psel,
             mis: true,
             skip_tri: u32::MAX,
-            glossy: true,
+            hidden: 0,
         });
     }
     if Some(idx) == ls.mesh_entry {
@@ -1222,7 +1238,7 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
             pdf,
             mis: true,
             skip_tri: ml.tri,
-            glossy: true,
+            hidden: ml.hidden,
         });
     }
     let l = &ls.analytic[idx];
@@ -1253,10 +1269,10 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
                 dist,
                 le: l.le,
                 pdf: pdf * psel,
-                // BSDF-sampled rays never pick up a light hidden from glossy lobes: no MIS then.
-                mis: l.glossy,
+                // BSDF-sampled rays of the kinds that see the light pick it up: MIS on.
+                mis: true,
                 skip_tri: u32::MAX,
-                glossy: l.glossy,
+                hidden: l.hidden,
             })
         }
         LightShape::Point { p: lp, r, spot } => {
@@ -1306,7 +1322,7 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
                 pdf: pdf * psel,
                 mis: false,
                 skip_tri: u32::MAX,
-                glossy: l.glossy,
+                hidden: l.hidden,
             })
         }
         LightShape::Sun { d, cos_half, frame } => {
@@ -1326,7 +1342,7 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
                 pdf: psel,
                 mis: false,
                 skip_tri: u32::MAX,
-                glossy: l.glossy,
+                hidden: l.hidden,
             })
         }
     }
@@ -1862,12 +1878,22 @@ fn eval_closure(c: &Closure, wi: [f32; 3], wo: [f32; 3]) -> ([f32; 3], f32) {
     (f, if c.sw_sum > 0.0 { pdf / c.sw_sum } else { 0.0 })
 }
 
-/// `eval_closure` restricted to the diffuse lobes (lights hidden from glossy rays).
-fn eval_closure_diffuse(c: &Closure, wi: [f32; 3], wo: [f32; 3]) -> ([f32; 3], f32) {
+/// The ray type a lobe sends or takes direct light through (ray visibility): diffuse, glossy, or transmission for
+/// glass refraction.
+fn lobe_ray(kind: LobeKind, geo_trans: bool) -> u32 {
+    match kind {
+        LobeKind::Diffuse => neoblender_ir::RayVisibility::DIFFUSE,
+        LobeKind::Glass if geo_trans => neoblender_ir::RayVisibility::TRANSMISSION,
+        _ => neoblender_ir::RayVisibility::GLOSSY,
+    }
+}
+
+/// `eval_closure` without the lobes whose ray type is in `hidden` (a light those rays do not see).
+fn eval_closure_masked(c: &Closure, wi: [f32; 3], wo: [f32; 3], hidden: u32) -> ([f32; 3], f32) {
     let geo_trans = dot(c.ng, wo) < 0.0;
     let mut f = [0.0f32; 3];
     let mut pdf = 0.0f32;
-    for l in c.lobes[..c.n].iter().filter(|l| matches!(l.kind, LobeKind::Diffuse)) {
+    for l in c.lobes[..c.n].iter().filter(|l| lobe_ray(l.kind, geo_trans) & hidden == 0) {
         let (fl, pl) = compensated_lobe(c, l, wi, wo, geo_trans);
         f = add(f, fl);
         pdf += l.sw * pl;
@@ -3091,6 +3117,8 @@ fn trace_path<const SPLIT: bool>(
     let mut bounce: u32 = 0;
     let (mut n_diff, mut n_gloss, mut n_trans, mut n_transp) = (0u32, 0u32, 0u32, 0u32);
     let mut camera_ray = true;
+    // Ray type of the current segment (ray visibility): camera, then the kind of lobe it left through.
+    let mut rtype = neoblender_ir::RayVisibility::CAMERA;
     // Previous BSDF pdf (0 => camera / no MIS). Null/alpha events keep the
     // original scattering point for light MIS.
     let mut mis_pdf = 0.0f32;
@@ -3118,8 +3146,8 @@ fn trace_path<const SPLIT: bool>(
         // Area lights are invisible to camera rays but visible to every other ray type.
         if !camera_ray {
             for (li, l) in ctx.lights.analytic.iter().enumerate() {
-                if !l.glossy {
-                    continue; // reaches surfaces only through next-event estimation
+                if l.hidden & rtype != 0 {
+                    continue; // this ray type does not see the light (it reaches surfaces only through NEE)
                 }
                 if let LightShape::Rect { c, u, v, lu, lv, n } = &l.shape {
                     if let Some(t) = rect_intersect(o, d, *c, *u, *v, *lu, *lv, *n) {
@@ -3237,8 +3265,9 @@ fn trace_path<const SPLIT: bool>(
         let ng = if backfacing { neg(tri.geo_n) } else { tri.geo_n };
         let mut n = tri.interpolate_normal(h.u, h.v);
 
-        // Alpha: stochastic transparent pass-through (keeps ray type and MIS state, like Cycles)
-        let pass = mi.alpha_pass(tri, Some([h.u, h.v]));
+        // Alpha: stochastic transparent pass-through (keeps ray type and MIS state, like Cycles); a surface this ray
+        // type does not see (ray visibility) passes it always.
+        let pass = if mi.m.ray_hidden & rtype != 0 { 1.0 } else { mi.alpha_pass(tri, Some([h.u, h.v])) };
         if pass > 0.0 {
             let ua = s.next1();
             if ua < pass {
@@ -3320,6 +3349,7 @@ fn trace_path<const SPLIT: bool>(
                 }
                 d = wo;
                 camera_ray = false;
+                rtype = neoblender_ir::RayVisibility::GLOSSY;
                 mis_pdf = 0.;
                 mis_origin = p;
                 bounce += 1;
@@ -3463,10 +3493,10 @@ fn trace_path<const SPLIT: bool>(
         // Next-event estimation
         if let Some(ls) = sample_light(&ctx.lights, &ctx.env, ctx.cpu_tris(), p, u_light) {
             if ls.pdf > 0.0 && !is_zero(ls.le) {
-                let (f, bpdf) = if ls.glossy {
+                let (f, bpdf) = if ls.hidden == 0 {
                     eval_closure(&cl, wi, ls.dir)
                 } else {
-                    eval_closure_diffuse(&cl, wi, ls.dir)
+                    eval_closure_masked(&cl, wi, ls.dir, ls.hidden)
                 };
                 if !is_zero(f) {
                     let tmax = if ls.dist.is_finite() {
@@ -3563,6 +3593,11 @@ fn trace_path<const SPLIT: bool>(
             min_ray_pdf = min_ray_pdf.min(pdf);
         }
         camera_ray = false;
+        rtype = match label {
+            Label::Diffuse => neoblender_ir::RayVisibility::DIFFUSE,
+            Label::Glossy | Label::Mirror => neoblender_ir::RayVisibility::GLOSSY,
+            Label::Transmit | Label::StraightThrough => neoblender_ir::RayVisibility::TRANSMISSION,
+        };
         if contact_flag > 1.5
             && dot(tri.geo_n, wo) > 0.
             && crate::contact_pair::partner_at(ctx.cpu_tris(), ctx.contact_pairs(), h.tri, p).is_some()
@@ -4059,6 +4094,11 @@ impl Progressive {
         let lit = scene.lights.iter().filter(|l| l.energy > 0.0);
         for (al, l) in self.ctx.lights.analytic.iter_mut().zip(lit) {
             al.glossy = !ids.iter().any(|id| *id == l.id);
+            if al.glossy {
+                al.hidden &= !neoblender_ir::RayVisibility::GLOSSY;
+            } else {
+                al.hidden |= neoblender_ir::RayVisibility::GLOSSY;
+            }
         }
     }
 

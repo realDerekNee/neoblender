@@ -257,8 +257,10 @@ pub fn render_video_mp4_with_display(
         .unwrap_or(false);
 
     let path_traced = matches!(mode, VideoMode::PathTrace { .. });
-    let stills =
-        path_traced && vopts.shutter <= 1e-4 && neoblender_ir::envvar::var("VIDEO_DENOISE").as_deref() == Ok("still");
+    // Ray visibility lives in the still renderer's per-object material copies: such scenes render frame by frame.
+    let stills = path_traced
+        && vopts.shutter <= 1e-4
+        && (neoblender_ir::envvar::var("VIDEO_DENOISE").as_deref() == Ok("still") || !scene.ray_visibility.is_empty());
     let temporal = cfg!(target_os = "macos")
         && vopts.shutter <= 1e-4
         && vopts.temporal_stability

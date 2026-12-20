@@ -3199,8 +3199,55 @@ impl SceneSession {
                 }
                 Ok(Value::Unit)
             }
+            "ray_visibility" | "rays" => {
+                // ray_visibility(id, "glossy") — only the named ray types see it (here: only reflections); or
+                // ray_visibility(id, diffuse=false, shadow=false) — switch single types off. Cycles' Ray Visibility.
+                let id = a.str_or(0, "id", "")?;
+                let is_light = self.scene.lights.iter().any(|l| l.id == id);
+                if !is_light && !self.scene.objects.contains_key(&id) {
+                    return Err(format!("ray_visibility(\"{id}\"): no object or light with that id"));
+                }
+                let mut bits = if a.pos.len() > 1 {
+                    let only = a.pos[1].as_str("rays")?;
+                    let mut b = 0u32;
+                    for w in only.split(|c: char| c == ',' || c.is_whitespace()).filter(|w| !w.is_empty()) {
+                        let Some((_, bit)) = RayVisibility::NAMES.iter().find(|(n, _)| *n == w) else {
+                            return Err(format!(
+                                "ray_visibility: unknown ray type \"{w}\" (camera, diffuse, glossy, transmission, shadow)"
+                            ));
+                        };
+                        b |= bit;
+                    }
+                    b
+                } else {
+                    self.scene.visibility(&id).bits()
+                };
+                for (name, bit) in RayVisibility::NAMES {
+                    if a.kw.contains_key(name) {
+                        if a.bool_or(99, name, true)? {
+                            bits |= bit;
+                        } else {
+                            bits &= !bit;
+                        }
+                    }
+                }
+                let ids: Vec<String> = if is_light {
+                    vec![id.clone()]
+                } else {
+                    std::iter::once(id.clone()).chain(self.part_children(&id)).collect()
+                };
+                for oid in ids {
+                    if bits == RayVisibility::ALL {
+                        self.scene.ray_visibility.remove(&oid);
+                    } else {
+                        self.scene.ray_visibility.insert(oid, RayVisibility::from_bits(bits));
+                    }
+                }
+                Ok(Value::Unit)
+            }
             "delete" => {
                 let id = a.str_or(0, "id", "")?;
+                self.scene.ray_visibility.remove(&id);
                 for oid in self.part_children(&id) {
                     self.scene.objects.remove(&oid);
                 }
@@ -3257,6 +3304,7 @@ impl SceneSession {
                     "bone_limit",
                     "parent",
                     "hide",
+                    "ray_visibility",
                     "delete",
                     "expect",
                 ];
