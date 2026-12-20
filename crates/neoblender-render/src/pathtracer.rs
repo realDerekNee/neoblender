@@ -34,6 +34,7 @@ use std::sync::OnceLock;
 
 pub(crate) mod coat;
 pub(crate) mod conductor;
+mod glass_flux;
 
 // Read once per process, just like Metal pipeline specialization. Controls
 // deliberately stay separate so a clamp ablation keeps identical filtering.
@@ -5759,6 +5760,24 @@ fn finish_hdr(
                 } else {
                     v
                 };
+                let mut v = v;
+                if output == Output::Still
+                    && transmissive
+                    && choice == Denoiser::OidnQuality
+                    && spp >= 64
+                    && win.w == win.film_w
+                    && win.h == win.film_h
+                    && crate::renderer_core_enabled()
+                    && integrated_hdr_requested()
+                    && neoblender_ir::envvar::var("CORE_GLASS_FLUX").as_deref() == Ok("1")
+                {
+                    let start = Instant::now();
+                    let changed = glass_flux::correct(&color, &normal, &mut v, wu);
+                    if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+                        let ms = start.elapsed().as_secs_f64() * 1e3;
+                        eprintln!("nb: glass flux {changed} pixels {ms:.4} ms");
+                    }
+                }
                 out = Some(v);
             }
         }
