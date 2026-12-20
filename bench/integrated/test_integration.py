@@ -38,6 +38,13 @@ class Integration(unittest.TestCase):
         self.assertIn("flight_guide", metal.split("struct Params {", 1)[1].split("};", 1)[0])
         self.assertIn("uint4 transparency", metal.split("struct Params {", 1)[1].split("};", 1)[0])
 
+    def test_liquid_pilot_reserves_flight_buffer(self):
+        self.assertNotIn("FLIGHT_GUIDE", metal)
+        self.assertIn("P.flight_guide==0u", metal)
+        adaptive = metal.split("kernel void adaptive_check(", 1)[1].split("kernel void adaptive_dilate", 1)[0]
+        self.assertEqual(adaptive.count("float err="), 1)
+        self.assertEqual(adaptive.count("abs(c-2.f*half_sum[i].xyz)"), 1)
+
     def test_distinct_repair_and_caustic_bits(self):
         self.assertIn("0x1_1000", host)
         self.assertIn("0x400 | 0x8000", host)

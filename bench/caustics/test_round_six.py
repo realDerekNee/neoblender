@@ -44,7 +44,9 @@ class RoundSix(unittest.TestCase):
             yield
             events.append("out")
 
-        def tick(args):
+        def tick(args, *, serial):
+            self.assertTrue(serial)
+            self.assertFalse(run._worker.idle_tick)
             now[0] += 120
             run._worker.idle_tick = True
             return 75

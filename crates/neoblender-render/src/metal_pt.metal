@@ -8622,7 +8622,7 @@ inline void wf_resolve_range(constant Params &P, device const WfOut *outs, devic
     }
     // A guided liquid pilot reserves this binding for per-pixel flight
     // history. Do not overwrite it with the ordinary half-buffer sum.
-    if((P.guide_mode&0x800u) && !(P.guide_mode&FLIGHT_GUIDE)){
+    if((P.guide_mode&0x800u) && P.flight_guide==0u){
         if(first) acc_h[idx]=float4(class_a,primary_class);
         else if(n_done>0.f) acc_h[idx]+=float4(class_a,primary_class);
     }
@@ -9035,8 +9035,6 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
         own[i]=detail ? 0u : weak;
         return;
     }
-    float3 d=abs(c-2.f*half_sum[i].xyz);
-    float err=(d.x+d.y+d.z)/n/(1e-4f+sqrt(max((c.x+c.y+c.z)/n,0.f)));
     float threshold=P.adaptive_threshold;
     if ((P.guide_mode & 0x2000u) && n >= 128.f && half_sum[i].w == n) {
         // Reject mixed-material footprints, very dark receivers and large
