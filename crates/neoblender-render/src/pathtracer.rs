@@ -7,7 +7,7 @@
 //!   refraction) -> dielectric specular (layer albedo) -> Lambert diffuse; alpha as transparent pass-through
 //! * Next-event estimation with power-heuristic MIS: area lights (spherical-rectangle sampling, hittable by
 //!   non-camera rays), point/spot/sun, emissive triangles, importance-sampled world map
-//! * Product path limits: 12 / diffuse 4 / glossy 4 / transmission 12 / transparent 8.
+//! * Product path limits: 12 / diffuse 4 / glossy 8 / transmission 12 / transparent 8.
 //!   Reciprocal scattering, sharp interfaces, no implicit HDR clamp. LEGACY_TRANSPORT restores R5.
 //! * Object-space procedural textures + bump identical to the node graphs the bridge writes
 //! * Denoising with OIDN's RT network: as Metal compute kernels (`metal_nn`, default for GPU previews) or
@@ -42,7 +42,7 @@ pub(crate) fn physics_reference() -> bool {
     *OPT.get_or_init(|| neoblender_ir::envvar::var("PHYSICS_REFERENCE").as_deref() == Ok("1"))
 }
 
-// Transport choices are independent of the four glossy bounces in product.
+// Transport choices are independent of the glossy bounce cap in product.
 // Keep the old model available for frozen draws and for single-variable controls.
 pub(crate) fn reciprocal_bsdf() -> bool {
     static OPT: OnceLock<bool> = OnceLock::new();
@@ -208,7 +208,12 @@ pub struct PathTraceStats {
 
 // Cycles defaults (Blender 5.x)
 const MAX_DIFFUSE: u32 = 4;
-const MAX_GLOSSY: u32 = 4;
+// Internal reflection can keep a dielectric path alive well beyond the
+// fourth bounce. Leave the total path cap and Russian roulette unchanged.
+const MAX_GLOSSY: u32 = 8;
+fn glossy_limit() -> u32 {
+    if reciprocal_bsdf() { MAX_GLOSSY } else { 4 }
+}
 const MAX_TRANSMISSION: u32 = 12;
 const MAX_TRANSPARENT: u32 = 8;
 const CLAMP_INDIRECT: f32 = 10.0 * 3.0;
@@ -3936,7 +3941,7 @@ fn trace_path<const SPLIT: bool>(
                 n_gloss += 1;
                 // Internal reflection in rough glass needs the full path
                 // budget. Keep the four-bounce product cap unchanged.
-                if !physics_reference() && n_gloss > MAX_GLOSSY {
+                if !physics_reference() && n_gloss > glossy_limit() {
                     terminate_next = true;
                 }
             }

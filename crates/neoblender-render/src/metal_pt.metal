@@ -12,7 +12,6 @@ using namespace raytracing;
 #define INV_PI_F 0.31830988618379067154f
 
 constant uint MAX_DIFFUSE = 4;
-constant uint MAX_GLOSSY = 4;
 constant uint MAX_TRANSMISSION = 12;
 constant uint MAX_TRANSPARENT = 8;
 constant uint MAX_VOLUME = 0;
@@ -28,6 +27,7 @@ constant uint MAX_VOLUME = 0;
 #ifndef NB_BLUR
 #define NB_BLUR 0
 #endif
+constant uint MAX_GLOSSY = NB_RECIPROCAL ? 8u : 4u;
 constant float CLAMP_INDIRECT = 30.0f;
 constant float FILTER_GLOSSY = 1.0f;
 constant float COAT_IOR = 1.5f;
