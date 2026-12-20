@@ -59,5 +59,15 @@
       "bench/integrated/release_policy.py",
       "bench/integrated/test_release_policy.py"
     ]
+  },
+  "explore/huge-integrated-r14": {
+    "tip": "2b2a51a33a0e09166e273b58518c9debff8c8eeb",
+    "measured": "2b2a51a33a0e09166e273b58518c9debff8c8eeb",
+    "base": "2b2a51a33a0e09166e273b58518c9debff8c8eeb",
+    "render_inputs_match_base": true,
+    "render_inputs_match_measured": true,
+    "intervening_files": [],
+    "branch_commits": [],
+    "branch_build_and_bench_changes": []
   }
 }
