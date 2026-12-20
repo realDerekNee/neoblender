@@ -79,7 +79,7 @@ def cycles(cy,scene,w,cap):
     assert c["scene"]==scene and c["count"]==c["spp"]==cap and c["seed"]==42
     assert c["denoise"] and abs(c["threshold"]-.01)<1.e-6 and not c["persistent_warmup"]
     assert c["stage"]==tag and not c["offset"] and c["ms"]>0
-    assert c.get("auto_tile")== (768 if w==1920 and scene!="perfume_glass" else None)
+    assert c.get("auto_tile")== (None if scene=="perfume_glass" else (768 if w==1920 else 384))
     return "cycles",cy/(tag+".png"),42,cap,c["ms"],tag
 
 

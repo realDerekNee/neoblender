@@ -112,3 +112,11 @@
 ## 03:05:34 进入测量 · R7 钻戒 640 × 360
 
 2026-12-20 PST，队列 PID 39687。Blender 5.3.0 Metal，种子 42，自适应 0.010、上限 3072 spp、OIDN、默认分块。命令缓冲状态 5，`kIOGPUCommandBufferCallbackErrorInnocentVictim`，退出 1。作废并停用，不重跑、不归因。日志位于 `glass/r7/product6/640/ring/cycles/tier3072.log`。另设 1536 对照和四个独立种子的 768 自适应上限，不混用时间。
+
+## 03:39:03 进入测量 · R7 钻戒 1920 × 1080
+
+2026-12-20 PST，队列 PID 50359。Blender 5.3.0 Metal，自适应上限 1152、0.010、OIDN、种子 403036，tile 768。第四个独立组 `filmring03` 报状态 5、`kIOGPUCommandBufferCallbackErrorInnocentVictim`，退出 1。整组作废并封禁，前三组回执保留。日志在 `glass/r7/product6/1920/ring/cycles/filmring03.tiles.log`。未复现，未归因。独立补组改用种子 1400039、tile 384。
+
+## 04:44:06 进入测量 · R7 钻戒独立补组
+
+2026-12-20 PST，队列 PID 1162。Blender 5.3.0 Metal，1920 × 1080，种子 1400039，0.010，上限 1152，tile 384，OIDN。命令缓冲状态 5、`kIOGPUCommandBufferCallbackErrorInnocentVictim`，退出 1。停用该配置，不重跑、不归因。日志在 `glass/r7/product6/1920/ring/cycles/filmringr03.tile384.log`。剩余预算拆成两组各 576，均分在 B 半边缺口，保留原 3 组时间。

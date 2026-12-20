@@ -29,10 +29,30 @@ for base, extra in {"small": (8,12,16), "whisky": (12,16,20,24,32)}.items():
 seeds = (101, 211, 353, 467, 587, 709, 827, 953, 1061, 1181, 1297, 1423)
 
 
+# Each entry replaces a retired draw with one or more independent
+# smaller draws. Keep exactly the same budget on that side of the split.
+replacements = {
+    "filmring03": [("filmringlo0", 2400011, 512), ("filmringlo1", 2401020, 512)],
+}
+
+
+def tile_for(stage):
+    return next((tile for group in replacements.values() for name, _, tile in group if name==stage),768)
+
+
 def plan(key):
     name, w, n, count, adaptive, first = plans[key]
     stem = key.rstrip("0123456789")
-    return [(f"film{stem}{j:02}", n, first + 1009*j, adaptive) for j in range(count)]
+    draws = []
+    for j in range(count):
+        stage, seed = f"film{stem}{j:02}", first+1009*j
+        if stage in replacements:
+            group = replacements[stage]
+            assert n % len(group) == 0
+            draws.extend((name,n//len(group),s,adaptive) for name,s,_ in group)
+        else:
+            draws.append((stage,n,seed,adaptive))
+    return draws
 
 
 def check_split(folder, key):
@@ -44,14 +64,20 @@ def check_split(folder, key):
     join = "join" + key
     meta = json.loads((folder / (join + ".json")).read_text())
     assert count % 2 == 0 and meta["spp"] == n * count and meta["stage"] == join
-    assert len(set(meta["seeds"])) == len(meta["seeds"]) == count
+    draws = plan(key)
+    assert len(set(meta["seeds"])) == len(meta["seeds"]) == len(draws)
+    sides = [0,0]
+    for _,spp,_,_ in draws:
+        sides[int(sides[0]>sides[1])] += spp
+    assert sides[0] == sides[1] == n*count//2
+    assert meta.get("side_caps",sides)==sides
     assert meta["sources"] == [p[0] for p in plan(key)]
     total = 0
     for j, (stage, spp, seed, denoise) in enumerate(plan(key)):
         m = json.loads((folder / (stage + ".json")).read_text())
         check_settings(m, name, width)
         assert all(m[k] == meta[k] for k in ("version","scene","w","h","look","exposure","threshold","denoise"))
-        assert (m["stage"], m["auto_tile"], m["seed"]) == (stage, 768, seed)
+        assert (m["stage"], m["auto_tile"], m["seed"]) == (stage, tile_for(stage), seed)
         assert (m["offset"], m["spp"], m["count"], m["denoise"]) == (0, spp, spp, denoise)
         assert m["ms"] > 0 and not m["persistent_warmup"] and meta["seeds"][j] == seed
         assert abs(m["threshold"] - .010 * adaptive) < 1.e-6
@@ -62,7 +88,7 @@ def check_split(folder, key):
     assert a.shape == b.shape == full.shape == (width*9//16, width, 3)
     assert not np.array_equal(a,b) and np.isfinite(full).all()
     psnr = db((a-b)**2)
-    return dict(scene=name,w=width,key=key,parts=count,cap_each=n,adaptive=int(adaptive),
+    return dict(scene=name,w=width,key=key,parts=len(draws),cap_each=" ".join(str(r[1]) for r in draws),adaptive=int(adaptive),
                 samples_or_cap=n*count,ab_db=psnr,passed=int(psnr > 40),sum_render_ms=round(total,3),
                 seeds=" ".join(map(str,meta["seeds"])),sha_a=sha(paths[0]),sha_b=sha(paths[1]),sha_out=sha(paths[2]))
 
@@ -90,11 +116,12 @@ def split(key, measured):
     films = plan(key)
     run.guarded = measured if adaptive else guarded_entry(untimed)
     for stage, n, seed, denoise in films:
-        glass.cy(name, w, stage, f"{n}_{seed}_{int(denoise)}x768")
+        glass.cy(name, w, stage, f"{n}_{seed}_{int(denoise)}x{tile_for(stage)}")
     run.guarded = guarded_entry(untimed)
     glass.cy(name, w, "join"+key, ",".join(q[0] for q in films))
     result = check_split(folder, key)
     print(key, "A/B", result["ab_db"], "passed", result["passed"], flush=True)
+    return result
 
 
 def disabled(log):
@@ -125,7 +152,14 @@ def main(specs):
             for spec in specs:
                 print("begin", time.strftime("%FT%T"), spec, flush=True)
                 try:
-                    if spec.startswith("split:"):
+                    if spec.startswith("extend:"):
+                        keys = spec.split(":")[1:]
+                        assert len({k.rstrip("0123456789") for k in keys})==1
+                        for key in keys:
+                            result = split(key, guarded_entry(measured))
+                            if result["passed"]:
+                                break
+                    elif spec.startswith("split:"):
                         split(spec.split(":")[1], guarded_entry(measured))
                     else:
                         run.guarded = guarded_entry(untimed if spec.startswith("full:") else measured)

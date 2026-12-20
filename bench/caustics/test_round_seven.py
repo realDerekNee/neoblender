@@ -29,8 +29,12 @@ class TestR7(unittest.TestCase):
         for k in plans:
             rows = plan(k)
             self.assertGreaterEqual(len(rows),4)
-            self.assertEqual(len(rows)%2,0)
-            self.assertEqual(sum(r[1] for r in rows[::2]),sum(r[1] for r in rows[1::2]))
+            caps = [0,0]
+            for _,spp,_,_ in rows:
+                caps[int(caps[0]>caps[1])] += spp
+            self.assertEqual(caps[0],caps[1])
+            self.assertNotIn("filmring03",[row[0] for row in rows])
+            self.assertNotIn("filmringr03",[row[0] for row in rows])
             stem = k.rstrip("0123456789")
             if k != stem:
                 self.assertEqual(rows[:len(plan(stem))],plan(stem))

@@ -69,6 +69,127 @@ def queue():
     return rows
 
 
+order = ("water", "perfume_glass", "ring", "whisky")
+baseline = {
+    "water":"cascade.d.n1440.s6.k131072.l.j.cic-r6native-640-6-42-1",
+    "perfume_glass":"studio.t.p.l.j.y.c.a2.cross.cond-r6slice-736-5-42-1",
+    "ring":"studio.t.l.j.x.c-r6slice-1536-8-42-1",
+    "whisky":"studio.t.l.j.z.c.cross-r6slice-512-10-42-1",
+}
+
+def summary():
+    rows = read(root/"comparisons.csv")
+    water_pick, = read(root/"water-test.csv")
+    selected = []
+    for width in ("1920","640"):
+        for scene in order:
+            all_rows = [r for r in rows if r["scene"]==scene and r["w"]==width
+                        and r["seed"]=="42" and r["cpu_overlap"]=="0"]
+            for ctrl in sorted({r["control"] for r in all_rows},reverse=True):
+                group = [r for r in all_rows if r["control"]==ctrl]
+                eligible = [r for r in group if r["matched_x"]]
+                chosen = min(eligible,key=lambda r:float(r["first_ms"])) if eligible else None
+                test = "five"
+                if scene=="water" and width=="1920":
+                    chosen = next(r for r in group if r["tag"]==water_pick["chosen"])
+                    assert chosen["misses"] in ("subject","")
+                    test = "water-12" if chosen["misses"] else "five+edges"
+                if not chosen:
+                    continue
+                initial = next((r for r in group if r["tag"]==baseline[scene]),None) if width=="1920" else None
+                old_x = initial["matched_x"] if initial else ""
+                x = float(chosen["cy_ms"])/float(chosen["first_ms"])
+                selected.append(dict(scene=scene,w=width,control=ctrl,test=test,cy_ms=chosen["cy_ms"],
+                                     cy_cap=chosen["cy_cap"],spp=chosen["spp"],mean_spp=chosen["mean_spp"],
+                                     first_ms=chosen["first_ms"],x=round(x,6),baseline_x=old_x,
+                                     **{m:round(float(chosen[m]),7) for m in criteria},
+                                     tag=chosen["tag"],png=chosen["png"]))
+    csvfile(root/"summary.csv",selected)
+    return selected
+
+
+def montage(r):
+    n, w = r["scene"],int(r["w"])
+    split = r["control"].startswith("split")
+    rows={q["tag"]:q for q in read(root/"quality.csv") if q["scene"]==n and int(q["w"])==w}
+    trial = rows[r["tag"]]
+    ref = out/trial["ref"]
+    fixed = json.loads(ref.with_suffix(".json").read_text())["spp"] if ref.stem.startswith("join") else 8192
+    cy = "Cycles "+("分组上限 " if split else "自适应 ")+r["cy_cap"]
+    labels=[(None,f"Cycles 固定 {fixed}",ink),(r["control"],cy,gold)]
+    if w==1920 and baseline[n]!=r["tag"]:
+        labels.append((baseline[n],"Neo 上轮",blue))
+    labels.append((r["tag"],"Neo 入选帧",teal))
+    span = 480 if w==1920 else 640
+    dx=span+22
+    height=1128 if w==1920 else 642
+    im,d=sheet(dx*len(labels)+54,height)
+    text(d,(38,24),f"{label[n]}     /     {w} × {w*9//16}",33,ink,True)
+    caution = "独立分组，计各组实测耗时之和" if split else "单次自适应对照"
+    if r["test"]=="water-12":
+        caution += "   ·   杯壁按 12 个独立种子复验"
+    text(d,(40,85),caution+("   ·   下两行按原尺寸查看" if w==1920 else "   ·   原尺寸全图"),22,muted)
+    text(d,(im.width-256,36),f'{r["x"]:.2f}×',33,teal,True)
+    for j,(key,title,color) in enumerate(labels):
+        x=38+dx*j
+        q=rows[key] if key else None
+        src=openpng(out/q["png"] if q else ref)
+        assert src.size==(w,w*9//16)
+        text(d,(x,154),title,24,color,True)
+        desc=f'{float(q["first_ms"])/1e3:.3f} 秒     {float(q["psnr"]):.3f} dB' if q else '无自适应   ·   无降噪'
+        text(d,(x,197),desc,20,muted)
+        im.paste(src.resize((span,span*9//16),Image.Resampling.LANCZOS) if w==1920 else src,(x,240))
+        if w!=1920:
+            continue
+        for i,(l,a,b,y) in enumerate(regions(n,w)):
+            cx,cy=(l+b)//2,(a+y)//2
+            if i==1:
+                cx,cy={"ring":(876,812),"water":(1184,940)}.get(n,(cx,cy))
+            l,a=max(0,min(cx-span//2,w-span)),max(0,min(cy-113,1080-226))
+            top=537+i*286
+            detail="" if not q else f'    {float(q[("subject","receiver")[i]]):.3f} dB'
+            text(d,(x,top),area[n][i]+detail,20,color)
+            im.paste(src.crop((l,a,l+span,a+226)),(x,top+37))
+    im.save(root/(n+"-"+str(w)+("-split" if split else "")+".png"))
+
+
+def speeds(selected):
+    im,d=sheet(1440,815)
+    text(d,(50,26),"1080p   /   同画质首帧提速",37,ink,True)
+    text(d,(51,98),"相对 Cycles 自适应   ·   计渲染准备、追踪和降噪   ·   倍数越高越快",23,muted)
+    text(d,(1080,45),"R6",23,blue,True)
+    text(d,(1190,45),"R7",23,teal,True)
+    text(d,(1300,45),"目标",23,gold,True)
+    rows={r["scene"]:r for r in selected if r["w"]=="1920" and r["control"].startswith("tier")}
+    top=max(12,2*int(1+max((r["x"] for r in rows.values()),default=0)/2))
+    def scale(v):
+        return 260+round(float(v)*1015/top)
+    for x in range(0,top+1,2):
+        col=gold if x==10 else grid
+        d.line((scale(x),204,scale(x),689),fill=col,width=2)
+        text(d,(scale(x)-12,158),str(x)+"×",19,gold if x==10 else muted)
+    for i,n in enumerate(order):
+        y=222+120*i
+        text(d,(50,y+18),label[n],24,ink,True)
+        r=rows.get(n)
+        for j in range(2):
+            v = r and r["x" if j else "baseline_x"]
+            if not v or (n=="whisky" and not j):
+                text(d,(279,y+41*j),("上轮缺整帧参考" if n=="whisky" and not j else "尚未确认"),19,muted)
+                continue
+            color=teal if j else blue
+            x=scale(v)
+            d.rounded_rectangle((260,y+41*j,x,y+41*j+27),radius=5,fill=color)
+            text(d,(x+18,y+41*j-2),f"{float(v):.2f}×",21,color,True)
+    d.line((50,710,1390,710),fill=grid,width=2)
+    text(d,(50,744),"水杯 R6 取五项数值通过档，R7 用原帧和 12 种子复验。钻戒主图用 1536 单帧，分组 4608 单列。",22,muted)
+    im.save(root/"speed.png")
+
+
 if __name__=="__main__":
     water()
     queue()
+    picks=summary()
+    for row in picks:
+        montage(row)
+    speeds(picks)

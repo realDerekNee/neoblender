@@ -57,6 +57,8 @@ def cy(name, w, stage, arg="0"):
         ("water", 1920, "part0", 0),
         ("perfume_glass", 1280, "tier6144", 0),
     }
+    if stage in ("filmring03", "filmringr03"):
+        raise ValueError("Retired ring draw, use the R7 draw manifest")
     if (name, w, stage, tile) in stop:
         raise ValueError(f"Retired Metal setting {name} {w} {stage} {tile}")
     suffix = ".tiles.log" if tile == 768 else f".tile{tile}.log" if tile else ".log"

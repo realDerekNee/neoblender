@@ -88,13 +88,14 @@ elif stage.startswith("join"):
     # Two equal, disjoint groups. Average linear float films first, apply
     # the scene's view transform once. Never pool an adaptive and a fixed film.
     sources = [json.loads((dest / (key + ".json")).read_text()) for key in arg.split(",")]
-    assert len({m["seed"] for m in sources}) == len(sources) >= 2 and len(sources) % 2 == 0
+    assert len({m["seed"] for m in sources}) == len(sources) >= 2
+    side_caps, sides = [0,0], []
     sums = np.zeros((2, w * h * 4), np.float64)
     values = np.empty(w * h * 4, np.float32)
     means = []
     for j, m in enumerate(sources):
         assert all(m[k] == meta[k] for k in meta if k != "stage")
-        assert all(m[k] == sources[0][k] for k in ("threshold", "spp", "denoise", "auto_tile"))
+        assert all(m[k] == sources[0][k] for k in ("threshold", "denoise"))
         assert m["count"] == m["spp"] and m["device"] == "metal" and not m["offset"]
         img = bpy.data.images.load(str(dest / (m["stage"] + ".exr")), check_existing=False)
         assert tuple(img.size) == (w, h)
@@ -102,10 +103,17 @@ elif stage.startswith("join"):
         bpy.data.images.remove(img)
         assert np.isfinite(values).all()
         means.append(float(values.reshape(-1, 4)[:, :3].mean(dtype=np.float64)))
-        sums[j % 2] += values
+        # Equal draws alternate A/B. If a retired setting needs two
+        # half-budget replacements, both fill the same original slot.
+        side = int(side_caps[0] > side_caps[1])
+        side_caps[side] += m["spp"]
+        sides.append(side)
+        sums[side] += values.astype(np.float64) * m["spp"]
     assert min(means) > 0 and abs(np.asarray(means) / np.median(means) - 1).max() < .01
     assert not np.array_equal(*sums)
-    sums /= len(sources) // 2
+    assert side_caps[0] == side_caps[1] > 0
+    sums /= side_caps[0]
+    meta.update(side_caps=side_caps, sides=sides)
     img = bpy.data.images.new("split-mean", w, h, alpha=True, float_buffer=True)
     for suffix, raw in (("A", sums[0]), ("B", sums[1]), ("", sums.mean(axis=0))):
         img.pixels.foreach_set(raw.astype(np.float32))
@@ -166,7 +174,7 @@ else:
         c.tile_size = int(tile)
         meta["auto_tile"] = c.tile_size
     if stage.startswith("film"):
-        assert "r7" in dest.parts and "product6" in dest.parts and meta["auto_tile"] == 768
+        assert "r7" in dest.parts and "product6" in dest.parts and meta["auto_tile"] in (256,384,512,768)
         samples, seed, adaptive = map(int, arg.split("_"))
         assert 0 < samples <= 2048 and seed > 0 and adaptive in (0, 1)
         assert name in ("ring", "whisky", "water") and not (adaptive and name != "ring")
