@@ -1,0 +1,204 @@
+{
+  "original": "90dd5dd1cb329dc25ccb1713502bbf6e622c8960",
+  "cases": {
+    "mist_millimeters": {
+      "objects": {
+        "p": {
+          "vertices": [
+            [
+              -8000.0,
+              -8000.0,
+              3000.0
+            ],
+            [
+              8000.0,
+              -8000.0,
+              3000.0
+            ],
+            [
+              8000.0,
+              8000.0,
+              3000.0
+            ],
+            [
+              -8000.0,
+              8000.0,
+              3000.0
+            ]
+          ],
+          "faces": [
+            [
+              0,
+              1,
+              2
+            ],
+            [
+              0,
+              2,
+              3
+            ]
+          ],
+          "material": {
+            "base_color": [
+              0,
+              0,
+              0
+            ],
+            "metallic": 0,
+            "roughness": 0.5,
+            "transmission": 0,
+            "ior": 1.0,
+            "alpha": 1.0,
+            "clearcoat": 0.0
+          }
+        }
+      },
+      "lights": [],
+      "world": {
+        "preset": "solid",
+        "strength": 1,
+        "bg_color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "fog_color": [
+          0.0,
+          0.8,
+          1.0
+        ],
+        "fog_density": 5e-07,
+        "fog_anisotropy": 0.0
+      },
+      "camera": {
+        "position": [
+          0.0,
+          0.0,
+          2000.0
+        ],
+        "target": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "lens_mm": 80,
+        "sensor_width_mm": 36,
+        "up": [
+          0,
+          1,
+          0
+        ]
+      },
+      "units": "millimeters",
+      "w": 48,
+      "h": 48,
+      "spp": 512,
+      "seed": 17431,
+      "denoise": false,
+      "index": -1,
+      "family": "mist",
+      "metres": 0.001
+    },
+    "mist_meters": {
+      "objects": {
+        "p": {
+          "vertices": [
+            [
+              -8.0,
+              -8.0,
+              3.0
+            ],
+            [
+              8.0,
+              -8.0,
+              3.0
+            ],
+            [
+              8.0,
+              8.0,
+              3.0
+            ],
+            [
+              -8.0,
+              8.0,
+              3.0
+            ]
+          ],
+          "faces": [
+            [
+              0,
+              1,
+              2
+            ],
+            [
+              0,
+              2,
+              3
+            ]
+          ],
+          "material": {
+            "base_color": [
+              0,
+              0,
+              0
+            ],
+            "metallic": 0,
+            "roughness": 0.5,
+            "transmission": 0,
+            "ior": 1.0,
+            "alpha": 1.0,
+            "clearcoat": 0.0
+          }
+        }
+      },
+      "lights": [],
+      "world": {
+        "preset": "solid",
+        "strength": 1,
+        "bg_color": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "fog_color": [
+          0.0,
+          0.8,
+          1.0
+        ],
+        "fog_density": 0.0005,
+        "fog_anisotropy": 0.0
+      },
+      "camera": {
+        "position": [
+          0.0,
+          0.0,
+          2.0
+        ],
+        "target": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "lens_mm": 80,
+        "sensor_width_mm": 36,
+        "up": [
+          0,
+          1,
+          0
+        ]
+      },
+      "units": "meters",
+      "w": 48,
+      "h": 48,
+      "spp": 512,
+      "seed": 17431,
+      "denoise": false,
+      "index": -1,
+      "family": "mist",
+      "metres": 1.0
+    }
+  },
+  "tests": [
+    "physics_mist_is_unit_independent"
+  ]
+}
