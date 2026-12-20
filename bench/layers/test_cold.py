@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from argparse import Namespace
-from cold import share_inputs, plan_samples, run_trial
+from cold import share_inputs, plan_samples, run_trial, product_limits
 from cold_times import laps
 from cycles_budget import estimate, measure
 from film_lease import earlier, remaining
@@ -21,6 +21,13 @@ class ColdFrame(unittest.TestCase):
         self.root = Path(scratch.name)
         self.dest = self.root / "neo-42"
         self.dest.mkdir()
+
+    def test_r6_is_explicit_and_preserves_source(self):
+        src = dict(bounces=[5, 5, 12], blur=1., clamp=[0., 10.], width=1.5, ao_distance=5.)
+        before = json.dumps(src)
+        actual = product_limits(src)
+        self.assertEqual(json.dumps(src), before)
+        self.assertEqual(actual, dict(bounces=[5, 8, 12], blur=0., clamp=[0., 0.], width=1.5, ao_distance=5.))
 
     def test_shared_only_unlit_inputs(self):
         for name in ("geometry.bin", "scene.json", "layer.nbf", "emission0.bin", "node7.rgba", "time.json"):

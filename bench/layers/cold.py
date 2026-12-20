@@ -38,6 +38,12 @@ def share_inputs(source, dest):
             os.link(path, dest / path.name)
 
 
+def product_limits(source):
+    """Apply just the R6 product choices, preserving exported project settings elsewhere."""
+    diffuse, _, transmission = source["bounces"]
+    return dict(source, bounces=[diffuse, 8, transmission], blur=0., clamp=[0., 0.])
+
+
 def capture(args, folder, start, binary, peers):
     cmd = [run.BLENDER, "-b", "--factory-startup", "-Y", "-t", "4", "--python-exit-code", "2",
            args.source, "-P", run.PROD / "resident_layers.py", "--",
@@ -73,6 +79,10 @@ def capture(args, folder, start, binary, peers):
                         if i != batch[0]:
                             share_inputs(root, d)
                         spec = json.loads((d / "scene.json").read_text())
+                        source_limits = spec["limits"]
+                        if args.r6_product:
+                            spec["limits"] = product_limits(source_limits)
+                            save(d / "scene.json", spec)
                         name = graph["layers"][i]["name"]
                         if (spec["view_layer"], spec["frame"], spec["height"]) != (name, graph["frame"], args.height):
                             raise ValueError("exported another layer, frame or size")
@@ -81,7 +91,8 @@ def capture(args, folder, start, binary, peers):
                         elapsed = time.perf_counter() - origin
                         receipt = dict(seconds=elapsed, other_render_pids=peers if i == batch[0] else other,
                                        source_sha256=graph["source_sha256"], job=job, batch=batch,
-                                       export=stats if i == batch[0] else None)
+                                       export=stats if i == batch[0] else None,
+                                       project_limits=source_limits, effective_limits=spec["limits"])
                         print("Captured", name, round(elapsed, 3), flush=True)
                         t = time.perf_counter()
                         stream = args.compact and not any(row["flags"] & 4 for row in spec["layer_blocks"])
@@ -157,6 +168,7 @@ def run_frame(a):
         save(folder / "cold.json", dict(layers=[records[i] for i in ids], assembly_seconds=end-begin,
                                         cold_seconds=wall, compact=a.compact, isolated=a.isolated,
                                         share_holdouts=a.share_holdouts, bulk_mesh=a.bulk_mesh, parallel_charts=a.parallel_charts,
+                                        transport="r6-product" if a.r6_product else "project",
                                         other_render_pids=peers, engine="Neo", seed=a.seed, spp=a.spp))
     print("COLD", a.seed, a.spp, wall, flush=True)
     return wall
@@ -214,6 +226,7 @@ def main():
     p.add_argument("--compact", action="store_true", help="compress finished films concurrently, inside timing")
     p.add_argument("--bulk-mesh", action="store_true", help="use first-frame indexed expansion (up to 6M base triangles)")
     p.add_argument("--parallel-charts", action="store_true", help="two first-frame CPU material hosts")
+    p.add_argument("--r6-product", action="store_true", help="Neo unclamped, no glossy filter, eight glossy events")
     p.add_argument("--isolated", action="store_true", help="evaluate each render layer independently")
     p.add_argument("--share-holdouts", action="store_true", help="try same-frame holdout subset export")
     p.add_argument("--all-passes", action="store_true")
