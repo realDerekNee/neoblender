@@ -1,0 +1,17 @@
+{
+  "reason": "space",
+  "frame": 76,
+  "score": "-0.374 dB",
+  "crop": [
+    952,
+    903,
+    1256,
+    1080
+  ],
+  "center": [
+    1104,
+    1035
+  ],
+  "file": "attic-space-F076-200.png",
+  "sha": "32f797f7df572dce4f188f4bbb3a21c73a8104b6f25ac8bc5cdbb035f408d63e"
+}
