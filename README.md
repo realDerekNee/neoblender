@@ -234,7 +234,7 @@ The headline is the geometric mean over the whole suite, not the best scene. A s
 | Perfume bottle | 1920×1080 | 18.5 s | 3.1 s | **5.97×** |
 <!-- /results:records-table -->
 
-Single scenes, each timed against Cycles on the same Mac mini M4 Pro and passed only when NeoBlender's image matches or beats Cycles' on every score the comparison uses (full-image PSNR, SSIM, edges, subject and receiver regions; for the glass of water also every caustic edge to within 1 px). The phone is the median of three seeds re-run against Cycles in the same batch; the glass scenes are one fresh-process first frame per side. On the Blender Studio production scenes **Junk Shop** and **Spring** (667 M instanced triangles) NeoBlender was 5.35× and 5.05× faster than Cycles at the same quality on a Mac Studio (M5 Max).
+Single scenes, each timed against Cycles on the same Mac mini M4 Pro and counted only when it passed its equal-quality check. Glass scenes: NeoBlender's image matches or beats Cycles' on full-image PSNR, SSIM, edges, subject and receiver regions (the glass of water also on every caustic edge, to within 1 px); one fresh-process first frame per side. Phone: linear error against Cycles within 6 % and energy within 2 %; median of three seeds, Cycles re-run in the same batch. On the Blender Studio production scenes **Junk Shop** and **Spring** (667 M instanced triangles) NeoBlender was 5.35× and 5.05× faster than Cycles at the same quality on a Mac Studio (M5 Max).
 
 ### Three quality tiers, Apple and NVIDIA
 

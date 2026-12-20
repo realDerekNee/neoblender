@@ -234,7 +234,7 @@ Mac mini M4 Pro，NeoBlender Metal 对 Blender Cycles Metal（Blender 5.3），�
 | 香水瓶 | 1920×1080 | 18.5 s | 3.1 s | **5.97×** |
 <!-- /results:records-table -->
 
-每一项都在同一台 Mac mini M4 Pro 上和 Cycles 实测计时，只有 NeoBlender 的画面在每一项评分上都追平或超过 Cycles 才算数（整图 PSNR、SSIM、边缘、主体和受光区域；水杯还要求每一条焦散亮带边缘误差在 1 像素内）。手机取三颗种子的中位数，Cycles 同批重跑；几个玻璃场景是两边各一次全新进程的首帧。Blender Studio 的制作场景 **Junk Shop** 和 **Spring**（6.67 亿个实例三角形）在 Mac Studio（M5 Max）上同画质比 Cycles 快 5.35 倍和 5.05 倍。
+每一项都在同一台 Mac mini M4 Pro 上和 Cycles 实测计时，过了同画质检查才算数。玻璃场景：NeoBlender 的画面在整图 PSNR、SSIM、边缘、主体和受光区域上都追平或超过 Cycles（水杯还要求每一条焦散亮带边缘误差在 1 像素内），两边各一次全新进程的首帧。手机：和 Cycles 的线性误差不超过 6%、能量差不超过 2%，取三颗种子的中位数，Cycles 同批重跑。Blender Studio 的制作场景 **Junk Shop** 和 **Spring**（6.67 亿个实例三角形）在 Mac Studio（M5 Max）上同画质比 Cycles 快 5.35 倍和 5.05 倍。
 
 ### 三档画质，Apple 和 NVIDIA
 
