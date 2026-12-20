@@ -3115,7 +3115,25 @@ fn render_attempt(
     } else {
         None
     };
-    let adaptive = adaptive.or_else(|| {
+    let early = if core
+        && use_wf
+        && !raster
+        && !has_volume
+        && !has_transparent
+        && prefix.is_none()
+        && npx == film_npx
+        && neoblender_ir::envvar::var("CORE_CHECK_EARLY").as_deref() == Ok("1")
+    {
+        crate::metal_still::early_check(
+            spp,
+            neoblender_ir::envvar::var("ADAPTIVE").as_deref().ok(),
+            neoblender_ir::envvar::var("ADAPTIVE_MIN").as_deref().ok(),
+        )
+    } else {
+        None
+    };
+    let first = early.map(|(n, _)| n);
+    let adaptive = adaptive.or_else(|| early.map(|(_, a)| a)).or_else(|| {
         prefix?;
         crate::metal_still::short_pilot(spp, neoblender_ir::envvar::var("ADAPTIVE").as_deref().ok())
     });
@@ -3158,12 +3176,17 @@ fn render_attempt(
     let next_stop = |start: u32| match prefix {
         Some(n) if start < n => surround.filter(|&k| start < k).unwrap_or(n),
         Some(_) => refine.filter(|&n| start < n).unwrap_or(spp),
-        None => adaptive.map_or(spp, |a| a.next_stop(start, spp)),
+        None => crate::metal_still::early_stop(first, start)
+            .unwrap_or_else(|| adaptive.map_or(spp, |a| a.next_stop(start, spp)))
+            .min(spp),
     };
     let check_now = |done: u32| {
         done < spp
             && prefix.map_or_else(
-                || adaptive.is_some_and(|a| a.is_check(done)),
+                || {
+                    first.is_some_and(|n| done >= n && matches!(done, 4 | 8))
+                        || adaptive.is_some_and(|a| a.is_check(done))
+                },
                 |n| n == done || Some(done) == refine || Some(done) == surround,
             )
     };
@@ -3397,6 +3420,12 @@ fn render_attempt(
             0
         };
         let mut budget = path_cap;
+        let mut tile_policy = crate::metal_still::TileBudget::new(
+            path_cap,
+            core && serial_tiles && neoblender_ir::envvar::var("CORE_TILE_ADAPT").as_deref() == Ok("1"),
+        );
+        let mut floor = budget;
+        let mut increases = 0_u32;
         let mut next_row = 0;
         let mut tile_count = 0usize;
         let mut max_paths = 0usize;
@@ -3742,9 +3771,10 @@ fn render_attempt(
                         "Metal trace tile {tile_count} out of budget {elapsed:.4} ms for {paths} paths"
                     ));
                 }
-                if elapsed > 6. {
-                    budget = (budget / 2).max(32_768).max(w as usize * depth);
-                }
+                let updated = tile_policy.after(budget, w as usize * depth, paths, elapsed);
+                floor = floor.min(updated);
+                increases += u32::from(updated > budget);
+                budget = updated;
             }
             if next_row < total_rows {
                 continue;
@@ -3772,7 +3802,7 @@ fn render_attempt(
             }
         }
         if serial_tiles && dbg {
-            eprintln!("nb: trace tiles={tile_count} path_cap={path_cap} final_cap={budget} max_paths={max_paths} max_ms={max_ms:.4}");
+            eprintln!("nb: trace tiles={tile_count} path_cap={path_cap} final_cap={budget} max_paths={max_paths} max_ms={max_ms:.4} floor={floor} increases={increases}");
         }
         _wf_guard_hold = Some(wf_guard);
     } else {

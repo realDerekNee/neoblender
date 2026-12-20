@@ -302,6 +302,7 @@ enum Guides {
     Prefilter,
     BalancedPrefilter,
     BalancedAlbedo,
+    Joint,
     Clean,
 }
 // Only the packed high-quality still plan for glass is eligible.
@@ -344,7 +345,13 @@ fn packed_plan(
         key.3 = Guides::BalancedAlbedo;
         backend = "oidn-packed-albedo-metal";
     } else if policy == OidnDevice::PreferMetalPacked {
-        if let Some((quality, name)) = packed_network(network) {
+        if network == Some("joint") {
+            // Local joint prefilter on both auxiliary planes. A separate
+            // branch keeps raw guides on the noisy-input network.
+            key.2 = 6;
+            key.3 = Guides::Joint;
+            backend = "oidn-packed-joint-metal";
+        } else if let Some((quality, name)) = packed_network(network) {
             key.2 = quality;
             key.3 = Guides::Noisy;
             backend = name;
@@ -369,6 +376,18 @@ fn packed_albedo_is_an_explicit_two_input_plan_with_an_accurate_fallback() {
 }
 
 #[test]
+fn packed_joint_keeps_quality_and_the_ordinary_prefilter_fallback() {
+    use crate::pathtracer::OidnDevice::*;
+    let key: Key = (1280, 720, 6, Guides::Prefilter, true, true, None);
+    let (plan, label) = packed_plan(key, 400, PreferMetalPacked, None, Some("joint"));
+    assert_eq!(label, "oidn-packed-joint-metal");
+    assert!(plan.2 == 6 && plan.3 == Guides::Joint && key.3 == Guides::Prefilter);
+    assert!(!plan.3.prefilter(false) && !plan.3.prefilter(true));
+    let (other, label) = packed_plan(key, 400, PreferMetalAlbedo, None, Some("joint"));
+    assert!(other.3 == Guides::BalancedAlbedo && label == "oidn-packed-albedo-metal");
+}
+
+#[test]
 fn packed_experiments_keep_unrequested_networks_and_identify_actual_backend() {
     for key in [None, Some(""), Some("default"), Some("0")] {
         assert_eq!(packed_network(key), None);
@@ -386,7 +405,7 @@ impl Guides {
         match self {
             Self::Prefilter | Self::BalancedPrefilter => true,
             Self::BalancedAlbedo => !normal,
-            Self::Noisy | Self::Clean => false,
+            Self::Noisy | Self::Clean | Self::Joint => false,
         }
     }
 }
@@ -868,8 +887,11 @@ pub(crate) fn denoise_scaled(
                                     );
                                 }
                                 let rgb = band.pack(color, scale);
-                                let alb = band.pack(a, 1.);
-                                let nrm = band.pack(n, 1.);
+                                let mut alb = band.pack(a, 1.);
+                                let mut nrm = band.pack(n, 1.);
+                                if region.3 == Guides::Joint {
+                                    still_band::joint(region.0, &mut alb, &mut nrm, 16.);
+                                }
                                 if let Some(filtered) =
                                     unsafe { run(&mut g, false, region, &rgb, Some(&alb), Some(&nrm)) }
                                 {

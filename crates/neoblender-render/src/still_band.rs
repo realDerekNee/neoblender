@@ -24,7 +24,7 @@ fn contrast(a: Rgb, b: Rgb, threshold: f32, relative: f32) -> bool {
 // Count sharp guide transitions per column. Also protect illumination
 // edges on flat receivers, comparing block means to suppress Monte Carlo
 // noise. Both tests are based on the current, unfiltered frame only.
-fn bounds(w: usize, c: &[Rgb], a: &[Rgb], n: &[Rgb]) -> (usize, usize) {
+fn bounds(w: usize, c: &[Rgb], a: &[Rgb], n: &[Rgb], protect_edges: bool) -> (usize, usize) {
     let mut lo = w;
     let mut hi = 0;
     let mut prev = [0.; 3];
@@ -43,7 +43,14 @@ fn bounds(w: usize, c: &[Rgb], a: &[Rgb], n: &[Rgb]) -> (usize, usize) {
             }
         }
         let mean = sum.map(|p| p / (BLOCK * BLOCK) as f32);
-        if transitions >= 8 || (x > 0 && contrast(mean, prev, 0.015, 0.22)) || mean.iter().any(|v| !v.is_finite()) {
+        // A subject can extend out of frame without an outer contrast
+        // edge. Do not compress a lit boundary in the wider-stride mode.
+        let edge = protect_edges && (x == 0 || x + BLOCK == w) && contrast(mean, [0.; 3], 0.015, 0.22);
+        if edge
+            || transitions >= 8
+            || (x > 0 && contrast(mean, prev, 0.015, 0.22))
+            || mean.iter().any(|v| !v.is_finite())
+        {
             lo = lo.min(x.saturating_sub(BLOCK));
             hi = hi.max(x + BLOCK);
         }
@@ -55,7 +62,7 @@ fn bounds(w: usize, c: &[Rgb], a: &[Rgb], n: &[Rgb]) -> (usize, usize) {
 impl Band {
     pub(super) fn detect(w: usize, h: usize, step: usize, c: &[Rgb], a: &[Rgb], n: &[Rgb]) -> Option<Self> {
         let count = w.checked_mul(h)?;
-        if !matches!(step, 4 | 8 | 16)
+        if !matches!(step, 4 | 8 | 16 | 32)
             || w < 512
             || h < 128
             || !w.is_multiple_of(ALIGN)
@@ -69,7 +76,7 @@ impl Band {
             .enumerate()
             .map(|(i, tile)| {
                 let r = i * w * BLOCK..(i + 1) * w * BLOCK;
-                bounds(w, tile, &a[r.clone()], &n[r])
+                bounds(w, tile, &a[r.clone()], &n[r], step == 32)
             })
             .reduce(|| (w, 0), |(x, y), (u, v)| (x.min(u), y.max(v)));
         // Ambiguous masks or little possible saving keep the ordinary pass.
@@ -79,12 +86,28 @@ impl Band {
         // A fixed compression ratio can waste most of the margin on
         // alignment padding. At the experimental 16x ceiling, choose the
         // smallest aligned network. Prefer smaller strides in ties.
-        let (start, pad) = if step == 16 { (4, 32) } else { (step, PAD) };
+        let (start, pad) = if step >= 16 { (4, 32) } else { (step, PAD) };
         let band = (start..=step)
             .map(|stride| {
-                let align = ALIGN * stride;
-                let left = lo.saturating_sub(pad) / align * align;
-                let right = w.saturating_sub(hi + pad) / align * align;
+                // Only the final network width must be aligned. The two
+                // margins need whole boxes, not individually aligned ones.
+                let (left, right) = if step == 32 {
+                    let left = lo.saturating_sub(pad) / stride;
+                    let right = w.saturating_sub(hi + pad) / stride;
+                    let mut total = left + right;
+                    while !(total * (stride - 1)).is_multiple_of(ALIGN) {
+                        total -= 1;
+                    }
+                    let cut_left = ((left + right - total) / 2).min(left);
+                    let keep_left = (left - cut_left).min(total).max(total.saturating_sub(right));
+                    (keep_left * stride, (total - keep_left) * stride)
+                } else {
+                    let align = ALIGN * stride;
+                    (
+                        lo.saturating_sub(pad) / align * align,
+                        w.saturating_sub(hi + pad) / align * align,
+                    )
+                };
                 Self {
                     width: w,
                     left,
@@ -215,6 +238,26 @@ mod tests {
         assert!(Band::detect(w, h, 13, &data, &guide, &guide).is_none());
     }
     #[test]
+    fn paired_margins_keep_asymmetric_subjects_and_never_drop_rows() {
+        let (w, h) = (1280, 128);
+        let guides = vec![[0.; 3]; w * h];
+        for (lo, hi) in [(0, 232), (31, 331), (368, 655), (521, 811), (1095, 1280)] {
+            let mut film = guides.clone();
+            for row in film.chunks_mut(w) {
+                row[lo..hi].fill([3., 2., 1.]);
+            }
+            let select = |s| Band::detect(w, h, s, &film, &guides, &guides).unwrap();
+            let b = select(32);
+            assert!(b.packed_width().is_multiple_of(ALIGN));
+            if lo > 0 && hi < w {
+                assert!(b.packed_width() <= select(16).packed_width());
+            }
+            assert!(b.left <= lo.saturating_sub(32) && b.right <= w.saturating_sub(hi + 32));
+            assert_eq!(b.expand(&b.pack(&film, 2.), 2.), film);
+        }
+    }
+
+    #[test]
     fn rejects_ambiguous_wide_or_invalid_masks() {
         let (w, h) = (768, 128);
         let mut image = vec![[0.; 3]; w * h];
@@ -243,6 +286,75 @@ mod tests {
                     assert!((v[1] - i as f32).abs() < 0.001)
                 }
             }
+        }
+    }
+}
+
+// Two edge-weighted five-tap passes on the packed auxiliary planes only.
+// Keep fractional coverage in the normals and leave radiance untouched.
+fn distance(a: Rgb, b: Rgb) -> f32 {
+    (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)
+}
+
+fn pass(w: usize, sharp: f32, src: (&[Rgb], &[Rgb]), dst: (&mut [Rgb], &mut [Rgb]), horizontal: bool) {
+    let (a, n) = src;
+    let step = if horizontal { 1 } else { w };
+    let extent = if horizontal { w } else { a.len() / w };
+    dst.0
+        .par_chunks_exact_mut(w)
+        .zip(dst.1.par_chunks_exact_mut(w))
+        .enumerate()
+        .for_each(|(y, (da, dn))| {
+            for x in 0..w {
+                let i = y * w + x;
+                let anchor = if horizontal { x } else { y };
+                let mut weight = 6.;
+                let mut ac = a[i].map(|v| 6. * v);
+                let mut nc = n[i].map(|v| 6. * v);
+                for (delta, kernel) in [(-2isize, 1.), (-1, 4.), (1, 4.), (2, 1.)] {
+                    let pos = anchor.wrapping_add_signed(delta);
+                    if pos >= extent {
+                        continue;
+                    }
+                    let j = (i - anchor * step) + pos * step;
+                    let metric = 1. + sharp * (4. * distance(a[i], a[j]) + distance(n[i], n[j]));
+                    let z = kernel / (metric * metric);
+                    weight += z;
+                    for k in 0..3 {
+                        ac[k] += z * a[j][k];
+                        nc[k] += z * n[j][k];
+                    }
+                }
+                let inv = weight.recip();
+                da[x] = ac.map(|v| v * inv);
+                dn[x] = nc.map(|v| v * inv);
+            }
+        });
+}
+
+pub(super) fn joint(w: usize, a: &mut [Rgb], n: &mut [Rgb], sharp: f32) {
+    assert!(w != 0 && a.len().is_multiple_of(w) && a.len() == n.len());
+    let mut ta = vec![[0.; 3]; a.len()];
+    let mut tn = vec![[0.; 3]; a.len()];
+    pass(w, sharp, (a, n), (&mut ta, &mut tn), true);
+    pass(w, sharp, (&ta, &tn), (a, n), false);
+}
+
+#[test]
+fn joint_guides_preserve_constant_regions_and_hard_boundaries() {
+    let mut a = vec![[0.; 3]; 128];
+    let mut n = a.clone();
+    for i in 0..a.len() {
+        if i % 16 < 8 {
+            a[i] = [1.; 3];
+            n[i] = [0., 0., 0.5];
+        }
+    }
+    let original = (a.clone(), n.clone());
+    joint(16, &mut a, &mut n, 16.);
+    for (dst, src) in [(&a, &original.0), (&n, &original.1)] {
+        for (x, y) in dst.iter().zip(src.iter()) {
+            assert!(distance(*x, *y) < 1e-7);
         }
     }
 }
