@@ -2747,6 +2747,7 @@ fn render_attempt(
         let mirror = plane.is_some();
         let studio = mirror || (transport_eligible && studio_scene);
         let directions = !mirror && studio && neoblender_ir::envvar::var("CAUSTICS_DIRECTIONS").as_deref() == Ok("1");
+        let eye_clock = std::time::Instant::now();
         let eye = if studio {
             if let Some(nh) = plane {
                 params.glass_guide = nh;
@@ -2798,6 +2799,10 @@ fn render_attempt(
         } else {
             None
         };
+        if dbg && eye.is_some() {
+            lap("eye pipeline", eye_clock);
+        }
+        let wf_clock = std::time::Instant::now();
         let wfc = g.wf_common()?;
         let wfs = g.wf_spec(
             has_transparent,
@@ -2808,6 +2813,9 @@ fn render_attempt(
             source_query,
             transport.is_some(),
         )?;
+        if dbg && eye.is_some() {
+            lap("wf pipelines", wf_clock);
+        }
         let wf_cap = attempt.wavefront_capacity(dev.recommendedMaxWorkingSetSize() as usize);
         // A window fits several of the full frame's passes into one; wf_resolve still adds them pass by pass.
         let film_batch = attempt.batch(wf_cap, film_npx, spp);
@@ -2894,6 +2902,10 @@ fn render_attempt(
         } else {
             wf.ctrl.clone()
         };
+        if dbg && eye.is_some() {
+            lap("before walk", tp);
+        }
+        let mut shaded_paths = 0u64;
         let mut live = npx;
         while s0 < stop {
             params.sample_start = s0;
@@ -2914,6 +2926,9 @@ fn render_attempt(
             // still being updated by another lane in the same dispatch.
             if train && s0 < 32 {
                 params.sample_count = params.sample_count.min(32 - s0);
+            }
+            if dbg && eye.is_some() {
+                shaded_paths += live as u64 * params.sample_count as u64;
             }
             debug_assert!(params.sample_count > 0 && lanes * params.sample_count as usize <= need_paths);
             let mask =
@@ -3227,6 +3242,9 @@ fn render_attempt(
                     break;
                 }
             }
+        }
+        if dbg && eye.is_some() {
+            eprintln!("nb: eye samples {shaded_paths}");
         }
         _wf_guard_hold = Some(wf_guard);
     } else {
