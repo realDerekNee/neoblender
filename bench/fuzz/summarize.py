@@ -75,6 +75,8 @@ def records(shard, probes, replay=True, relocated=False):
         tables.append(frozen)
     for k,v in source.items():
         family=FAMILIES[v["index"]%len(FAMILIES)] if options.get("stress") else None
+        if options.get("studio"):
+            family="studio"
         original=dict(generate(v["index"],v["campaign"],family,options.get("minimal",False)),
                       w=v["w"],h=v["h"],spp=v["spp"],map_resolution=64)
         if json.loads(json.dumps(original)) != v:

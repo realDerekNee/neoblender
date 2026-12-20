@@ -219,7 +219,7 @@ def campaign(args):
         recipes = {}
         for i in range(start, min(start+args.batch, args.start+args.count)):
             family = FAMILIES[i%len(FAMILIES)] if args.stress else None
-            v = generate(i, args.seed, family, args.minimal)
+            v = generate(i, args.seed, "studio" if args.studio else family, args.minimal)
             if any(o.get('node') == 'sss' for o in v['objects'].values()) and not args.sss:
                 continue
             recipes[f"r{i}"] = dict(v, w=args.width, h=args.width, spp=args.spp, map_resolution=64)
@@ -249,7 +249,9 @@ if __name__ == "__main__":
     parser.add_argument("--batch", type=int, default=160)
     parser.add_argument("--width", type=int, default=20)
     parser.add_argument("--spp", type=int, default=64)
-    parser.add_argument("--stress", action="store_true")
+    draw = parser.add_mutually_exclusive_group()
+    draw.add_argument("--stress", action="store_true")
+    draw.add_argument("--studio", action="store_true", help="Only unconstrained material / light combinations")
     parser.add_argument("--minimal", action="store_true")
     parser.add_argument("--sss", action="store_true")
     parser.add_argument("--probes", nargs="+", default=["before"])
