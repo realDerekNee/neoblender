@@ -7,8 +7,8 @@
 //!   refraction) -> dielectric specular (layer albedo) -> Lambert diffuse; alpha as transparent pass-through
 //! * Next-event estimation with power-heuristic MIS: area lights (spherical-rectangle sampling, hittable by
 //!   non-camera rays), point/spot/sun, emissive triangles, importance-sampled world map
-//! * Cycles light-path rules: bounces 12 / diffuse 4 / glossy 4 / transmission 12 / transparent 8, indirect
-//!   sample clamp 10, filter-glossy 1.0, Russian roulette after the first bounce
+//! * Product path limits: 12 / diffuse 4 / glossy 8 / transmission 12 / transparent 8.
+//!   Reciprocal scattering, sharp interfaces, no implicit HDR clamp. LEGACY_TRANSPORT restores R5.
 //! * Object-space procedural textures + bump identical to the node graphs the bridge writes
 //! * Denoising with OIDN's RT network: as Metal compute kernels (`metal_nn`, default for GPU previews) or
 //!   Intel OIDN itself (`oidn`), A-Trous fallback (`HB_DENOISER`); AgX Base display transform
@@ -42,9 +42,24 @@ pub(crate) fn physics_reference() -> bool {
     *OPT.get_or_init(|| neoblender_ir::envvar::var("PHYSICS_REFERENCE").as_deref() == Ok("1"))
 }
 
+// Transport choices are independent of the glossy bounce cap in product.
+// Keep the old model available for frozen draws and for single-variable controls.
+pub(crate) fn reciprocal_bsdf() -> bool {
+    static OPT: OnceLock<bool> = OnceLock::new();
+    *OPT.get_or_init(|| physics_reference() || neoblender_ir::envvar::var("LEGACY_TRANSPORT").as_deref() != Ok("1"))
+}
+
+pub(crate) fn filter_glossy() -> bool {
+    static OPT: OnceLock<bool> = OnceLock::new();
+    *OPT.get_or_init(|| !physics_reference() && (!reciprocal_bsdf()
+        || neoblender_ir::envvar::var("FILTER_GLOSSY").as_deref() == Ok("1")))
+}
+
 pub(crate) fn physics_unclamped() -> bool {
     static OPT: OnceLock<bool> = OnceLock::new();
-    *OPT.get_or_init(|| physics_reference() || neoblender_ir::envvar::var("PHYSICS_UNCLAMPED").as_deref() == Ok("1"))
+    *OPT.get_or_init(|| physics_reference()
+        || neoblender_ir::envvar::var("PHYSICS_UNCLAMPED").as_deref() == Ok("1")
+        || (reciprocal_bsdf() && neoblender_ir::envvar::var("CLAMP_INDIRECT").as_deref() != Ok("1")))
 }
 
 #[derive(Debug, Clone)]
@@ -193,7 +208,10 @@ pub struct PathTraceStats {
 
 // Cycles defaults (Blender 5.x)
 const MAX_DIFFUSE: u32 = 4;
-const MAX_GLOSSY: u32 = 4;
+const MAX_GLOSSY: u32 = 8;
+fn glossy_limit() -> u32 {
+    if reciprocal_bsdf() { MAX_GLOSSY } else { 4 }
+}
 const MAX_TRANSMISSION: u32 = 12;
 const MAX_TRANSPARENT: u32 = 8;
 const CLAMP_INDIRECT: f32 = 10.0 * 3.0;
@@ -1010,7 +1028,7 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
         }
     }
     let mut mirror_plane = [0.; 4];
-    if physics_reference() && neoblender_ir::envvar::var("PHYSICS_CONNECT").as_deref() != Ok("0") {
+    if reciprocal_bsdf() && neoblender_ir::envvar::var("PHYSICS_CONNECT").as_deref() != Ok("0") {
         let mut largest = 0.;
         for tri in tris {
             let m = &mats[tri.mat_idx as usize].m;
@@ -1676,7 +1694,7 @@ fn build_closure(
     };
 
     // Coat
-    let coat_w = if physics_reference() {
+    let coat_w = if reciprocal_bsdf() {
         m.clearcoat.clamp(0., 1.)
     } else {
         m.clearcoat.max(0.)
@@ -1687,12 +1705,12 @@ fn build_closure(
         let ca = cr * cr;
         let mu = dot(wi, cn).max(0.0);
         let f0 = f0_from_ior(COAT_IOR);
-        let albedo = if physics_reference() {
+        let albedo = if reciprocal_bsdf() {
             layer_reflection(ca, mu, COAT_IOR)
         } else {
             lerp(f0, 1.0, t.s_ior(ca, mu, COAT_IOR))
         };
-        let em = if physics_reference() {
+        let em = if reciprocal_bsdf() {
             [1.; 3]
         } else {
             energy_multiplier(ca, mu, [fresnel_dielectric_fss(COAT_IOR); 3])
@@ -1741,7 +1759,7 @@ fn build_closure(
             lerp(clamped_base[1], 1.0, 1.0 / 21.0),
             lerp(clamped_base[2], 1.0, 1.0 / 21.0),
         ];
-        let em = if physics_reference() {
+        let em = if reciprocal_bsdf() {
             [1.; 3]
         } else {
             energy_multiplier(alpha0, mu, fss)
@@ -1783,7 +1801,7 @@ fn build_closure(
             tint_t = mul(tint_t, m.nominal_transmittance());
         }
         let eta = if backfacing { 1.0 / ior } else { ior };
-        let em = if physics_reference() || eta == 1.0 {
+        let em = if reciprocal_bsdf() || eta == 1.0 {
             [1.; 3]
         } else {
             glass_energy_multiplier(alpha0, mu, eta, tint_t)
@@ -1813,7 +1831,7 @@ fn build_closure(
         let f0 = f0_from_ior(ior);
         let s = t.s_ior(alpha0, mu, ior.max(1.0 / ior));
         let albedo = lerp(f0, 1.0, s);
-        let em = if physics_reference() {
+        let em = if reciprocal_bsdf() {
             [1.; 3]
         } else {
             energy_multiplier(alpha0, mu, [fresnel_dielectric_fss(ior); 3])
@@ -1821,14 +1839,14 @@ fn build_closure(
         // Cycles (Multiscatter GGX) folds the multi-bounce Fresnel darkening em / energy_scale = em * E into the
         // specular closure's weight, so its sample weight, albedo and the layer taken off the base carry it too
         // (closure_layer_albedo); the bare single-scatter estimate over-darkened rough bases (roughness 1: -2.4%).
-        let layer = if physics_reference() {
+        let layer = if reciprocal_bsdf() {
             layer_reflection(alpha0, mu, ior)
         } else {
             albedo * em[0] * t.e(alpha0, mu).0
         };
         // Specular sampling uses the unoccluded proposal. Its albedo
         // and the remaining diffuse budget use the escaping fraction.
-        let escaped = if physics_reference() && coat_w > WEIGHT_CUTOFF {
+        let escaped = if reciprocal_bsdf() && coat_w > WEIGHT_CUTOFF {
             let cr = m.clearcoat_roughness.clamp(0., 1.);
             let blocked = coat::loss(alpha0, mu, ior, cr * cr).0;
             (layer - coat_w * blocked / coat_entry.max(1e-8)).max(0.)
@@ -1879,7 +1897,7 @@ fn build_closure(
 #[inline]
 fn eval_lobe(l: &Lobe, wi: [f32; 3], wo: [f32; 3], geo_trans: bool) -> ([f32; 3], f32) {
     let n = l.n;
-    if physics_reference() && l.kind != LobeKind::Diffuse && l.alpha == 0. {
+    if reciprocal_bsdf() && l.kind != LobeKind::Diffuse && l.alpha == 0. {
         return ([0.; 3], 0.);
     }
     match l.kind {
@@ -1966,7 +1984,7 @@ fn eval_lobe(l: &Lobe, wi: [f32; 3], wo: [f32; 3], geo_trans: bool) -> ([f32; 3]
             let h = scale(hu, 1.0 / hl);
             let chi = dot(h, wi);
             let cho = dot(h, wo);
-            if physics_reference() && is_trans && (chi * cho >= 0. || chi * dot(h, n) <= 0.) {
+            if reciprocal_bsdf() && is_trans && (chi * cho >= 0. || chi * dot(h, n) <= 0.) {
                 return ([0.; 3], 0.);
             }
             let (fr, _) = fresnel_dielectric(chi.abs(), eta);
@@ -2115,7 +2133,7 @@ fn glass_gain(l: &Lobe, wi: [f32; 3], wo: [f32; 3]) -> [f32; 3] {
 
 fn compensated_lobe(c: &Closure, l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bool) -> ([f32; 3], f32) {
     let (mut f, mut pdf) = eval_lobe(l, wi, wo, trans);
-    if !physics_reference() {
+    if !reciprocal_bsdf() {
         return (f, pdf);
     }
     let (di, da) = residual_energy(l, dot(l.n, wi).max(0.));
@@ -2296,7 +2314,7 @@ fn sample_closure(
         }
     }
     let l = &c.lobes[li];
-    if physics_reference() && l.kind == LobeKind::Metal && l.alpha == 0. {
+    if reciprocal_bsdf() && l.kind == LobeKind::Metal && l.alpha == 0. {
         let cosine = dot(wi, l.n).clamp(0., 1.);
         let wo = sub(scale(l.n, 2. * cosine), wi);
         if dot(wo, c.ng) <= 0. {
@@ -2317,7 +2335,7 @@ fn sample_closure(
     }
     // Exact smooth boundaries carry probability mass. A finite GGX peak
     // would pair with NEE for a point source even though both are delta.
-    if physics_reference() && l.kind != LobeKind::Diffuse && l.alpha == 0. {
+    if reciprocal_bsdf() && l.kind != LobeKind::Diffuse && l.alpha == 0. {
         let ci = dot(wi, l.n).clamp(0., 1.);
         let (fr, ct) = fresnel_dielectric(ci, l.eta);
         let mut wo = sub(scale(l.n, 2. * ci), wi);
@@ -2347,7 +2365,7 @@ fn sample_closure(
         None => make_frame(l.n),
     };
     let mut u = u;
-    let prob = if physics_reference() {
+    let prob = if reciprocal_bsdf() {
         residual_energy(l, dot(l.n, wi).max(0.)).0.min(0.9)
     } else {
         0.
@@ -2391,7 +2409,7 @@ fn sample_closure(
         }
     };
     let (wo, correction) = match guide {
-        Some((ls, p)) if label == Label::Diffuse && physics_reference() => mirror_proposal(ls, p, l.n, u, wo)?,
+        Some((ls, p)) if label == Label::Diffuse && reciprocal_bsdf() => mirror_proposal(ls, p, l.n, u, wo)?,
         _ => (wo, 1.),
     };
     // geometric validity
@@ -3777,7 +3795,7 @@ fn trace_path<const SPLIT: bool>(
 
         // Filter glossy
         let blur_pdf = FILTER_GLOSSY * min_ray_pdf;
-        let blur = if !physics_reference() && blur_pdf < 1.0 {
+        let blur = if filter_glossy() && blur_pdf < 1.0 {
             (1.0 - blur_pdf).sqrt() * 0.5
         } else {
             0.0
@@ -3988,7 +4006,7 @@ fn trace_path<const SPLIT: bool>(
                 n_gloss += 1;
                 // Internal reflection in rough glass needs the full path
                 // budget. Keep the four-bounce product cap unchanged.
-                if !physics_reference() && n_gloss > MAX_GLOSSY {
+                if !physics_reference() && n_gloss > glossy_limit() {
                     terminate_next = true;
                 }
             }

@@ -12,7 +12,6 @@ using namespace raytracing;
 #define INV_PI_F 0.31830988618379067154f
 
 constant uint MAX_DIFFUSE = 4;
-constant uint MAX_GLOSSY = 4;
 constant uint MAX_TRANSMISSION = 12;
 constant uint MAX_TRANSPARENT = 8;
 constant uint MAX_VOLUME = 0;
@@ -32,8 +31,15 @@ constant uint MAX_VOLUME = 0;
 #define NB_LAYER_MEAN 0
 #endif
 #ifndef NB_UNCLAMPED
-#define NB_UNCLAMPED 0
+#define NB_UNCLAMPED 1
 #endif
+#ifndef NB_RECIPROCAL
+#define NB_RECIPROCAL 1
+#endif
+#ifndef NB_BLUR
+#define NB_BLUR 0
+#endif
+constant uint MAX_GLOSSY = NB_RECIPROCAL ? 8u : 4u;
 constant float CLAMP_INDIRECT = 30.0f;
 constant float FILTER_GLOSSY = 1.0f;
 constant float COAT_IOR = 1.5f;
@@ -776,7 +782,7 @@ struct Closure {
 #if NB_CURVES
     device const MatG *curve;
 #endif
-#if NB_REF
+#if NB_RECIPROCAL
     device const float *tab;
 #if NB_LAYER_MEAN
     float2 layer_sums; // coat, specular
@@ -825,7 +831,7 @@ inline float layer_reflection(device const float *tab, float alpha, float mu, fl
     return saturate(mix(multi, single, ee.x));
 }
 
-#if NB_REF
+#if NB_RECIPROCAL
 // Preserve the reference quadrature order while caching both sums.
 // The lower interface sees only the fraction transmitted by the coat.
 inline float2 layer_integrals(device const float *tab, float coat_w, float coat_alpha,
@@ -842,7 +848,7 @@ inline float2 layer_integrals(device const float *tab, float coat_w, float coat_
 
 #endif
 
-#if NB_REF && NB_LAYER_MEAN
+#if NB_RECIPROCAL && NB_LAYER_MEAN
 // One thread per material on a still shading-cache miss. Two unused .w
 // channels in MatG carry the sums. Zero requests the uncached evaluation
 // (also covers animation, where this prepass is never submitted).
@@ -903,7 +909,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
     if (FC_FIXED_LOBES && !FC_HAS_TEXTURE && offset && rough_in == m.base.w && blur == 0.f)
         c.curve = (&m) + offset;
 #endif
-#if NB_REF
+#if NB_RECIPROCAL
     c.tab = tab;
 #if NB_LAYER_MEAN
     c.layer_sums = 0.f;
@@ -916,7 +922,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
     float alpha0 = rough * rough;
     float metallic_in = metal, ior_in = m.p1.y, trans_in = m.p1.z, coat_in = m.p1.w;
 
-    float coat_w = NB_REF ? saturate(coat_in) : max(coat_in, 0.0f);
+    float coat_w = NB_RECIPROCAL ? saturate(coat_in) : max(coat_in, 0.0f);
     if (coat_w > WEIGHT_CUTOFF) {
         float3 cn = ensure_valid_specular_reflection(ng, wi, n);
         float cr = clamp(m.p2.x, 0.0f, 1.0f);
@@ -929,12 +935,12 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
 #else
         float albedo =
 #endif
-                      NB_REF ? layer_reflection(tab, ca, mu, COAT_IOR)
+                      NB_RECIPROCAL ? layer_reflection(tab, ca, mu, COAT_IOR)
                               : mix(f0, 1.0f, tab_s_ior(tab, ca, mu, COAT_IOR));
-        float3 em = NB_REF ? float3(1.f) : energy_multiplier(tab, ca, mu, float3(fresnel_dielectric_fss(COAT_IOR)));
+        float3 em = NB_RECIPROCAL ? float3(1.f) : energy_multiplier(tab, ca, mu, float3(fresnel_dielectric_fss(COAT_IOR)));
         float3 cw = w * coat_w;
         Lobe l; l.kind = K_COAT; l.n = cn; l.alpha = max(ca, blur); l.eta = COAT_IOR; l.tint = float3(1);
-#if NB_REF && NB_LAYER_MEAN
+#if NB_RECIPROCAL && NB_LAYER_MEAN
         if (l.alpha == ca) c.layer_sums.x = m.emis.w;
 #endif
         l.weight = cw * em; l.sw = avg3(cw) * albedo;
@@ -952,7 +958,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
     float metallic = clamp(metallic_in, 0.0f, 1.0f);
     if (metallic > WEIGHT_CUTOFF) {
         float3 fss = mix(cb, float3(1.0f), 1.0f / 21.0f);
-        float3 em = NB_REF ? float3(1.f) : energy_multiplier(tab, alpha0, mu, fss);
+        float3 em = NB_RECIPROCAL ? float3(1.f) : energy_multiplier(tab, alpha0, mu, fss);
         float3 mw = w * metallic;
         float s = pow(1.0f - mu, 5.0f);
         float3 alb = mix(cb, float3(1.0f), s);
@@ -968,7 +974,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         float3 tw = w * trans;
         float3 tint_t = sqrt(cb);
         float eta = backfacing ? 1.0f / ior : ior;
-        float3 em = NB_REF || eta == 1.f ? float3(1.f) : glass_energy_multiplier(tab, alpha0, mu, eta, tint_t);
+        float3 em = NB_RECIPROCAL || eta == 1.f ? float3(1.f) : glass_energy_multiplier(tab, alpha0, mu, eta, tint_t);
         float refl = mix(f0_from_ior(ior), 1.0f, tab_s_ior(tab, alpha0, mu, max(ior, 1.0f / ior)));
         float alb = refl + (1.0f - refl) * avg3(tint_t);
         Lobe l; l.kind = K_GLASS; l.n = sn; l.alpha = max(alpha0, blur); l.eta = eta; l.tint = tint_t;
@@ -982,23 +988,23 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         float f0 = f0_from_ior(ior);
         float s = tab_s_ior(tab, alpha0, mu, max(ior, 1.0f / ior));
         float albedo = mix(f0, 1.0f, s);
-        float3 em = NB_REF ? float3(1.f) : energy_multiplier(tab, alpha0, mu, float3(fresnel_dielectric_fss(ior)));
+        float3 em = NB_RECIPROCAL ? float3(1.f) : energy_multiplier(tab, alpha0, mu, float3(fresnel_dielectric_fss(ior)));
         // Multiscatter darkening em * E rides on the layer, as Cycles' closure_layer_albedo (pathtracer.rs).
         float layer =
 #if NB_CURVES
             c.curve ? entry_row.y :
 #endif
-            NB_REF ? layer_reflection(tab, alpha0, mu, ior)
+            NB_RECIPROCAL ? layer_reflection(tab, alpha0, mu, ior)
                              : albedo * em.x * tab_e(tab, alpha0, mu).x;
         Lobe l; l.kind = K_SPEC; l.n = sn; l.alpha = max(alpha0, blur); l.eta = ior; l.tint = float3(1);
-#if NB_REF && NB_LAYER_MEAN
+#if NB_RECIPROCAL && NB_LAYER_MEAN
         // Brushed or mapped roughness can vary across the same material.
         float static_r = saturate(m.base.w);
         if (l.alpha == static_r * static_r) c.layer_sums.y = m.color2.w;
 #endif
         l.weight = w * em; l.sw = avg3(w) * layer;
         float escaped = layer;
-        if (NB_REF && coat_w > WEIGHT_CUTOFF) {
+        if (NB_RECIPROCAL && coat_w > WEIGHT_CUTOFF) {
             float cr = saturate(m.p2.x);
             float blocked =
 #if NB_CURVES
@@ -1022,7 +1028,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
 
 // returns f*cos in xyz, pdf in w
 inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_trans) {
-    if (NB_REF && l.kind != K_DIFFUSE && l.alpha == 0.f) return float4(0);
+    if (NB_RECIPROCAL && l.kind != K_DIFFUSE && l.alpha == 0.f) return float4(0);
     float3 n = l.n;
     if (l.kind == K_DIFFUSE) {
         if (geo_trans) return float4(0);
@@ -1066,7 +1072,7 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
     // the single-scatter transmission has no support (pathtracer.rs).
     float3 h = hu / hl;
     float chi = dot(h, wi), cho = dot(h, wo);
-    if (NB_REF && is_trans && (chi * cho >= 0.f || chi * dot(h, n) <= 0.f)) return float4(0);
+    if (NB_RECIPROCAL && is_trans && (chi * cho >= 0.f || chi * dot(h, n) <= 0.f)) return float4(0);
     float fr = fresnel_dielectric(fabs(chi), eta).x;
     float3 refl = float3(fr);
     float3 tr = l.tint * (1.0f - fr);
@@ -1082,7 +1088,7 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
     return float4(l.weight * (is_trans ? tr : refl) * g, pdf);
 }
 
-#if NB_REF
+#if NB_RECIPROCAL
 inline float2 residual_energy(device const float *tab, thread const Lobe &l, float mu) {
     if (l.kind == K_DIFFUSE || l.alpha <= 1.e-4f || (l.kind == K_GLASS && l.eta == 1.f)) return float2(0);
     if (l.kind == K_GLASS) {
@@ -1258,7 +1264,7 @@ inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo) {
     bool geo_trans = dot(c.ng, wo) < 0.0f;
     float3 f = float3(0);
     float pdf = 0.0f;
-#if NB_REF
+#if NB_RECIPROCAL
 #if NB_FIXED_REF
     if (FC_FIXED_LOBES) {
 #if NB_MATERIALS
@@ -1336,7 +1342,7 @@ inline Lobe pick_lobe(thread const Closure &c, float target) {
     return c.lobes[li];
 }
 
-#if NB_REF
+#if NB_RECIPROCAL
 // Shared discrete split. No finite-solid-angle BSDF and therefore no NEE.
 // Keep the original Sobol dimension and TIR behaviour on both layouts.
 inline bool sample_delta_glass(float3 sn, float3 ng, float3 wi, float eta, float3 tint, float u,
@@ -1364,7 +1370,7 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
     if (c.n == 0 || c.sw_sum <= 0.0f) return false;
     float target = u.x * c.sw_sum;
     Lobe l = pick_lobe(c, target);
-    if (NB_REF && l.kind == K_METAL && l.alpha == 0.f) {
+    if (NB_RECIPROCAL && l.kind == K_METAL && l.alpha == 0.f) {
         float cosine = saturate(dot(wi, l.n));
         wo = 2.f * cosine * l.n - wi;
         f = l.weight * mix(l.tint, float3(1.f), pow(1.f - cosine, 5.f));
@@ -1379,7 +1385,7 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
         label = L_STRAIGHT;
         return true;
     }
-#if NB_REF
+#if NB_RECIPROCAL
     if (l.kind != K_DIFFUSE && l.alpha == 0.f) {
         float3 value;
         pdf = l.sw / c.sw_sum;
@@ -1399,7 +1405,7 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
     float correction = 1.f;
     float3 t, b;
     make_frame(l.n, t, b);
-#if NB_REF
+#if NB_RECIPROCAL
     float2 loss = residual_energy(c.tab, l, max(dot(l.n, wi), 0.f));
     float prob = min(loss.x, 0.9f);
     if (u.y < prob) {
@@ -1414,7 +1420,7 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
         // u.w was unused for diffuse, independent of the lobe choice.
         // Mirror-folded area sample. See mirror_proposal in pathtracer.rs.
         // No shortcuts around intersection, shadows, or the mirror boundary.
-        if (NB_REF && dot(guide.xyz, guide.xyz) > 0.5f) {
+        if (NB_RECIPROCAL && guide.w <= 0.f && dot(guide.xyz, guide.xyz) > 0.5f) {
             float3 m = guide.xyz;
             float3 origin = p + 2.f * (guide.w - dot(m, p)) * m;
             for (uint i = 0; i < ctx.P->n_lights; ++i) {
@@ -1465,7 +1471,7 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
         }
         label = L_DIFFUSE;
     } else {
-#if NB_REF
+#if NB_RECIPROCAL
         u.y = (u.y - prob) / (1.f - prob);
 #endif
         float3 wil = to_local(wi, t, b, l.n);
@@ -2633,7 +2639,7 @@ inline GuideClosure build_guide_closure(device const MatG &m, device const float
         float cr = clamp(m.p2.x, 0.0f, 1.0f);
         float ca = cr * cr;
         float f0 = f0_from_ior(COAT_IOR);
-        float albedo = NB_REF ? layer_reflection(tab, ca, mu, COAT_IOR)
+        float albedo = NB_RECIPROCAL ? layer_reflection(tab, ca, mu, COAT_IOR)
                               : mix(f0, 1.0f, tab_s_ior(tab, ca, mu, COAT_IOR));
         float3 cw = w * coat_w;
         push_guide(g, K_COAT, sn, ca, COAT_IOR, 1.0f, avg3(cw) * albedo, cw * albedo);
@@ -3207,7 +3213,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if (backfacing) n = -n;
 
         float blur_pdf = FILTER_GLOSSY * st.min_ray_pdf;
-        float blur = !NB_REF && blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
+        float blur = NB_BLUR && blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
 
         Aov aov;
         aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
@@ -4772,7 +4778,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             if (backfacing) n = -n;
 
             float blur_pdf = FILTER_GLOSSY * min_ray_pdf;
-            float blur = !NB_REF && blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
+            float blur = NB_BLUR && blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
 
             float3 wo, f; float pdf; uint label;
 #if NB_MATERIALS
