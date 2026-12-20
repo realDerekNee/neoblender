@@ -26,7 +26,9 @@ def arrays(root, k):
         d = root / "round161"
         return q.load(d / "common.npy"), [d / f"cycles/{k}_{s}.f32" for s in SEEDS]
     if k == glass.SCENE:
-        return q.load(root / "round162/common.npy"), [
+        from trace_reference168 import signed
+
+        return signed(root), [
             root / f"round128/cycles/{k}_{s}.f32" for s in glass.SEEDS
         ]
     if k in g.pr.SCENES:
@@ -185,6 +187,10 @@ def evaluate(root, n):
     p = load(d / "batch.json")
     hasref = (n == 162) or (d / "ref/result.json").is_file()
     data = list(cases(root, d, p) if n == 162 else projects(d, p, hasref))
+    tables(root, d, data, hasref)
+
+
+def tables(root, d, data, hasref):
     save(d / "cases.csv", data)
     details = []
     cross = []
@@ -245,12 +251,25 @@ def evaluate(root, n):
                 )
                 ok.append(num == len(controls_data) and local)
         ab = compare(items, shape)
-        allpairs.extend(ab)
+        allpairs.extend(
+            (z | {"source": items[0]["source"]} for z in ab)
+            if "source" in items[0]
+            else ab
+        )
 
         def mid(f, order=None, ab=ab):
-            return median(v[f] for v in ab if order is None or v["order"] == order)
+            seq = [v[f] for v in ab if order is None or v["order"] == order]
+            return median(seq) if seq else ""
 
-        win = mid("pct") < 0 and max(mid("pct", o) for o in ("AB", "BA")) < 0
+        status = {r.get("source", "measured") for r in items}
+        assert len(status) == 1
+        origin = status.pop()
+        win = (
+            len(ab) >= 3
+            and {v["order"] for v in ab} == {"AB", "BA"}
+            and mid("pct") < 0
+            and max(mid("pct", o) for o in ("AB", "BA")) < 0
+        )
         consistent = all(
             len({z["sha"] for z in items if (z["seed"], z["arm"]) == key}) == 1
             for key in {(z["seed"], z["arm"]) for z in items}
@@ -276,8 +295,10 @@ def evaluate(root, n):
                 "passes": sum(ok) if ok else "",
                 "tested": len(ok),
                 "stable": win,
+                **({"source": origin} if "source" in items[0] else {}),
                 "ready": bool(
-                    ok
+                    origin == "measured"
+                    and ok
                     and all(ok)
                     and win
                     and consistent

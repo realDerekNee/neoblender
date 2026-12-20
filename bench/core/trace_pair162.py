@@ -2,6 +2,7 @@
 
 import csv
 import re
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -133,8 +134,57 @@ def folder(d, r):
     return d / r["scene"] / j.get("tag", j.get("label"))
 
 
+def product_only(root, t, deadline):
+    """An interrupted reader must never be called through a resume path."""
+    mb.locked()
+    d = root / "round162"
+    a = d / "ticket4"
+    if (
+        a.exists()
+        or deadline - time.monotonic() < 181
+        or shutil.disk_usage(d).free < 2 * 2**30
+    ):
+        return
+    plan0 = load(d / "batch.json")
+    assert plan0 == plan(root)
+    assert pm.digest(EXE) == plan0["build"]["executable"]
+    a.mkdir()
+    dump(a / "shared.json", {"owner": str(t)})
+    for k, reserve in ((glass.SCENE, 46), (SCENE, 14)):
+        blocks = [(i, b) for i, b in enumerate(plan0["blocks"]) if b[0]["scene"] == k]
+        assert len(blocks) == 6 and k in g.PRODUCTS
+        for i, b in blocks:
+            if deadline - time.monotonic() < reserve:
+                dump(a / "budget.json", {"skipped": i, "scene": k})
+                return
+            for r in b:
+                assert r["scene"] == k and r["job"]["program"] == str(EXE)
+                f = folder(a, r)
+                f.parent.mkdir(exist_ok=True)
+                out = run_one(f.parent, r["job"])
+                log = (f / "gpu.log").read_text()
+                assert ("nb: bounce sobol4=1 support=1" in log) == bool(r["arm"])
+                assert len(out["limits"]) == 4 and "NB_TIMED_LINEAR 4" in log
+                if k == glass.SCENE:
+                    assert log.count("nb: glass detail direct=") == 4
+                    assert (f / "linear.raw").stat().st_size == 1280 * 720 * 12
+                dump(f / "checked.json", {"lease": "ticket4", "order": i})
+        mb.locked()
+        dump(
+            a / k / "complete.json",
+            {"pairs": 6, "remaining": deadline - time.monotonic()},
+        )
+
+
 def remainder(root, t, deadline):
     d = root / "round162"
+    if (d / "ticket3/rejected.json").exists():
+        if (d / "strict-plan.json").exists():
+            from trace_reference168 import fill
+
+            fill(root, t, deadline)
+        product_only(root, t, deadline)
+        return
     if (
         (d / "ticket3/pending.json").is_file()
         and not (d / "ticket4").exists()

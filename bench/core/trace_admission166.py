@@ -128,6 +128,10 @@ def native(d):
 
 def admit(s, rows, arms, draws):
     n = int(s["pairs"])
+    if s.get("source", "measured") != "measured" or any(
+        r.get("source", "measured") != "measured" for r in arms
+    ):
+        raise ValueError("Diagnostic or historical timing is not eligible")
     if (len(rows), len(arms), len(draws)) != (n, n * 2, n * 2) or n not in (3, 6):
         raise ValueError("Missing observations")
     assert len({x["seed"] for x in rows}) == 3
@@ -187,6 +191,10 @@ def all_scenes(root):
         for f in ("summary", "quality", "cases", "pairs"):
             files[f"{n}/{f}.csv"] = pm.digest(d / (f + ".csv"))
         for r in read(d / "summary.csv"):
+            if r.get("source", "measured") != "measured":
+                assert r["ready"] == "False"
+                rows.append(r | {"stable": "False"})
+                continue
             rows.append(
                 admit(
                     r,
@@ -200,7 +208,14 @@ def all_scenes(root):
         ["spring", "junk", "phone_dark", "perfume_glass", "classroom", "monster"]
     )
     d = root / "round162"
-    save(d / "admission.csv", rows)
+    cols = list(dict.fromkeys(k for r in rows for k in r))
+    save(
+        d / "admission.csv",
+        [
+            {k: v.get(k, "measured" if k == "source" else "") for k in cols}
+            for v in rows
+        ],
+    )
     dump(
         d / "decision.json",
         {
@@ -208,6 +223,11 @@ def all_scenes(root):
             "passes": [r["scene"] for r in rows if r["ready"] == "True"],
             "ordered_speed": [r["scene"] for r in rows if r["stable"] == "True"],
             "proof": files,
+            "excluded": {
+                r["scene"]: r["source"]
+                for r in rows
+                if r.get("source", "measured") != "measured"
+            },
         },
     )
 

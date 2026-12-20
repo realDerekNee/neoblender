@@ -192,8 +192,20 @@ def four(root):
             line = [
                 label + "    /    " + ("8192" if j < 2 else "512 降采样"),
                 ("Metal" if j < 2 else "CPU") + "    /    " + control,
-                f"{a['seed']}    /    {float(a['ms']):.2f} ms",
-                f"{b['seed']}    /    {float(b['ms']):.2f} ms",
+                str(a["seed"])
+                + "    /    "
+                + {
+                    "archive160": "R160 · 32 spp",
+                    "rejected": "作废票留图",
+                    "measured": f"{float(a['ms']):.2f} ms",
+                }[a.get("source", "measured")],
+                str(b["seed"])
+                + "    /    "
+                + {
+                    "archive160": "R160 · 32 spp",
+                    "rejected": "作废票留图",
+                    "measured": f"{float(b['ms']):.2f} ms",
+                }[b.get("source", "measured")],
             ][i]
             t(left, y + 310, line, 22, SOFT)
     fig.save(d / "paired.png")

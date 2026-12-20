@@ -237,7 +237,7 @@ def total(root):
     t(
         47,
         136,
-        "每对只切换两项开关。点是单对的整帧变化，横条是配对变化的中位，向左为更快。",
+        "只切换两项开关。点为单对耗时变化，横条为配对中位，向左更快。历史和作废票仅供排查。",
         24,
         SOFT,
     )
@@ -267,9 +267,16 @@ def total(root):
             draw.rounded_rectangle((25, y - 70, 2215, y + 80), 14, fill=PANEL)
         n = int(v["pairs"])
         m = float(v["percent"])
-        hue = MINT if m < 0 else GOLD
+        eligible = v.get("source", "measured") == "measured"
+        hue = (MINT if m < 0 else GOLD) if eligible else SOFT
         pairs = [r for r in allpairs if r["scene"] == k]
-        t(46, y, NAMES[k], 31, FG, True)
+        t(46, y - 8, NAMES[k], 31, FG, True)
+        tag = {
+            "archive160": "R160 单对",
+            "rejected": "故障票 · 作废",
+            "measured": "本轮换序",
+        }[v.get("source", "measured")]
+        t(46, y + 36, tag, 20, SOFT if eligible else GOLD)
         t(301, y, f"{float(v['a']):.1f}  →  {float(v['b']):.1f}", 24, FG)
         t(609, y, f"{m:+.2f}%", 29, hue, True)
         base = 1020
@@ -283,14 +290,16 @@ def total(root):
             yi = y + round((j - (n - 1) / 2) * 18)
             draw.ellipse(
                 (x - 5, yi - 5, x + 5, yi + 5),
-                fill=MINT if v1 < 0 else GOLD,
+                fill=(MINT if v1 < 0 else GOLD) if eligible else SOFT,
                 outline=FG,
             )
         t(1290, y, f"{float(v['paired_trace']):+.2f} ms", 24, FG)
         t(
-            1545,
+            1525,
             y,
-            f"{float(v['order_ab']):+.1f} / {float(v['order_ba']):+.1f}%",
+            f"{float(v['order_ab']):+.2f} / {float(v['order_ba']):+.2f}%"
+            if v["order_ba"]
+            else "单向",
             23,
             SOFT if v["stable"] == "True" else GOLD,
         )

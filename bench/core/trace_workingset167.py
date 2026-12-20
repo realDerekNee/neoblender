@@ -58,7 +58,7 @@ def fit(ticket, until, target):
             attempted += 1
             # No uncompressed fallback or writes to benchmark artifacts.
             proc = subprocess.run(
-                ["/usr/bin/ditto", "--hfsCompression", str(f), str(path)],
+                ["/usr/bin/ditto", "--noclone", "--hfsCompression", str(f), str(path)],
                 capture_output=True,
                 check=False,
             )
@@ -68,7 +68,11 @@ def fit(ticket, until, target):
             if b.st_blocks + 32 >= a.st_blocks or not (b.st_flags & 32):
                 path.unlink()
                 continue
-            assert a.st_size == b.st_size and a.st_mode == b.st_mode
+            # APFS clones retain the original uncompressed extents. A
+            # restricted copy may also lack UF_COMPRESSED; never install
+            # it unless both filesystem metadata and raw bytes agree.
+            if a.st_size != b.st_size or a.st_mode != b.st_mode:
+                break
             sha = pm.digest(f)
             assert (
                 pm.digest(path) == sha

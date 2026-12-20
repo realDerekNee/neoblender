@@ -46,6 +46,15 @@ def sample():
 
 
 class Admission(unittest.TestCase):
+    def test_quarantine(self):
+        for src in ("archive160", "rejected"):
+            s, rows, arms, checks = sample()
+            with self.assertRaises(ValueError):
+                admit(s | {"source": src}, rows, arms, checks)
+            arms[0]["source"] = src
+            with self.assertRaises(ValueError):
+                admit(s, rows, arms, checks)
+
     def test_balanced(self):
         r = admit(*sample())
         self.assertEqual(
