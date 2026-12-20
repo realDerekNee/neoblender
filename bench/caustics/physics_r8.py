@@ -29,6 +29,9 @@ inputs = [
     ("whisky",1920,"studio.t.l.j.z.c.cross.thin",512,10),
     ("perfume_glass",1920,"studio.t.p.l.j.y.c.a2.cross.cond.thin.h",720,6),
     ("whisky",1920,"studio.t.l.j.z.c.cross.thin.cond",768,9),
+    ("whisky",1920,"studio.t.l.j.z.c.cross.thin.cond",640,9),
+    ("whisky",1920,"studio.t.l.j.z.c.cross.thin.cond",896,8),
+    ("ring",1920,"studio.t.l.j.x.c.thin.a2.plane.avg4",1536,7),
     ("water",640,"cascade.d.n1152.s3.k131072.l.j",3072,5),
     ("perfume_glass",640,"studio.t.p.l.j.y.c.ord8",2048,3),
     ("ring",640,"studio.t.l.j.a1",3072,9),
@@ -89,13 +92,17 @@ def run_qa():
             assert flags["NB_RENDER_CORE"]==1 and flags["NB_WAVEFRONT"]==1
             assert not any(k.startswith("NB_PHYSICS") for k in os.environ)
             settings = {k:str(v) for k,v in flags.items()}
-            settings["NB_DEBUG"]="1"
+            log.parent.mkdir(parents=True, exist_ok=True)
+            settings.update(NB_DEBUG="1", NB_CACHE_DIR=str(run.work/"cache"),
+                            NEOBLENDER_DAEMON="0", NEOBLENDER_BLENDER_MODE="oneshot")
             with patch.dict(os.environ,settings):
+                for key in list(os.environ):
+                    if key.startswith("NB_CAUSTICS_") and key not in settings:
+                        del os.environ[key]
                 return p.capture(worker,log,args)
         with patch.object(run,"guarded",guarded_entry(capture)),patch.object(glass,"base",dest/"replay"):
             for name,w,method,cap,threshold in inputs:
-                if not prior(name,w,method,cap,threshold).exists():
-                    continue
+                assert prior(name,w,method,cap,threshold).is_file()
                 print("replay",name,w,cap,flush=True)
                 glass.neo(name,w,method,"r8scene",str(cap),str(threshold),"42","1")
 
@@ -105,8 +112,7 @@ def compare():
     rows,edges=[],[]
     for name,w,method,cap,threshold in inputs:
         old=prior(name,w,method,cap,threshold)
-        if not old.exists():
-            continue
+        assert old.is_file()
         path=dest/"replay"/str(w)/name/old.parent.name.replace("-r7scene-","-r8scene-")
         a,=p.read(old)
         b,=p.read(path/"results.json")
