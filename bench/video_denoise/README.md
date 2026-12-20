@@ -206,6 +206,9 @@ JSON/MP4 pairs and review images, run
 metadata, chunk charges and chosen median before writing `movie-times.csv`.
 To use a complete clean repeat in `$O/cycles/repeat`, append `--repeat detail`
 or list the other repeated scene names. The original measurements remain intact.
+Use `--require-isolation` for published ratios. This rejects recorded Cycles
+overlaps, including concurrent encodes. Exclude NeoBlender overlaps before
+writing the three trials to `runs.csv`.
 
 ## Per-frame acceptance
 

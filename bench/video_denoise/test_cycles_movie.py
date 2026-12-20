@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import bounded
 from cycles_movie import load_records, render_chunk
+from movie_times import check_chunks, chosen_median
 
 
 class MovieTimer(unittest.TestCase):
@@ -41,6 +42,25 @@ class MovieTimer(unittest.TestCase):
                 path.write_text(json.dumps(row) + '\n' + json.dumps(other))
                 with self.assertRaises(ValueError):
                     load_records(path, 'fast')
+
+    def test_timing_selection(self):
+        runs = [dict(run=str(i), seconds=t, chosen_median=str(i == 1))
+                for i, t in enumerate((2., 3., 1.), 1)]
+        self.assertEqual(chosen_median(runs), 2.)
+        for change in [dict(seconds=float('nan')), dict(run='2'), dict(seconds=4.), dict(chosen_median='False')]:
+            with self.assertRaises(ValueError):
+                chosen_median([dict(runs[0], **change), *runs[1:]])
+
+    def test_reject_mixed_or_incomplete_timings(self):
+        first = dict(seconds=1., encode_seconds=.3, part='phone-000-001.mp4', device=['GPU'],
+                     blender='5', render_overlap=[], encode_overlap=[])
+        last = dict(first, encode_seconds=0.)
+        check_chunks('phone', [first, last], True)
+        for change in [dict(encode_seconds=.3), dict(part='phone-000-002.mp4'), dict(blender='6'),
+                       dict(device=['other']), dict(seconds=float('inf')), dict(render_overlap=['test']),
+                       dict(encode_overlap=['test'])]:
+            with self.assertRaises(ValueError):
+                check_chunks('phone', [first, dict(last, **change)], True)
 
     def test_resume_after_partial_chunk_and_charge_encode_once(self):
         class FakeBatch:
