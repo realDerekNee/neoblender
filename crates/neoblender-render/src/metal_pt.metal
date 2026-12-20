@@ -1877,8 +1877,14 @@ inline float disk_pdf(float r, float d2, float cs) {
 }
 
 inline float quadratic_factor(LightG l, float dist2);
+// Only bit 0 describes a spot. A finite depth is encoded above bit
+// 2 and is tested separately by lamp_visible_at on both techniques.
+// An unshadowed NEE sample must not compete with an occluded hit.
+inline bool disk_has_mis(LightG l) {
+    return l.a.w > 0.f && (l.has_spot & 7u) == 0u;
+}
 inline bool round_light_hit(LightG l, float3 o, float3 d, float3 source, float limit, thread AnalyticHit &hit) {
-    if (l.kind == 1u && l.a.w > 0.0f && l.has_spot == 0u) {
+    if (l.kind == 1u && disk_has_mis(l)) {
         // Through alpha the emitter still faces the original scattering point.
         float3 axis = safe_normalize(l.a.xyz - source);
         float cs = dot(d, axis);
@@ -2438,7 +2444,8 @@ inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, fl
             le *= att;
         }
         float pdf = r > 0.0f ? disk_pdf(r, d2, fabs(dot(lightn, -dir))) : d2;
-        out.dir = dir; out.dist = dist; out.le = le; out.pdf = pdf * psel; out.mis = r > 0.0f && l.has_spot == 0u;
+        out.dir = dir; out.dist = dist; out.le = le; out.pdf = pdf * psel;
+        out.mis = disk_has_mis(l) && !(c.P->limits.w && (c.P->guide_mode & 16u));
         return true;
     }
     // sun

@@ -1182,6 +1182,30 @@ mod tests {
         assert!(lamp(Some(0)) < 5);
         assert!(lamp(Some(1)) > 30);
         assert_eq!(lamp(None), lamp(Some(1)));
+        // A finite but inactive lamp depth must not disable disk MIS.
+        // Keep the seed fixed so this checks the actual proposal, not
+        // just whether two noisy means happen to agree.
+        let mut disk = fixture.clone();
+        disk.objects.remove("red");
+        disk.lights[0].kind = neoblender_ir::LightKind::Point {
+            position: [0., 0., -2.],
+            radius: 0.8,
+        };
+        disk.lights[0].energy = 8.;
+        let disk_image = |max_bounces, no_mis| {
+            let profile = AreaProfile { max_bounces, no_mis, ..Default::default() };
+            PreparedMetalStill::new(&disk, &ev, &opts, [0.; 2], 0., &[profile])
+                .unwrap()
+                .with_limits(limits, &Default::default())
+                .unwrap()
+                .render(2, opts.seed, false)
+                .unwrap()
+                .0
+                .rgba
+        };
+        let unlimited = disk_image(None, false);
+        assert_ne!(unlimited, disk_image(None, true));
+        assert_eq!(unlimited, disk_image(Some(32), false));
         let mut other = scene.clone();
         other.objects.remove("red");
         let _ = crate::render_pathtrace_gpu_only(&other, &ev, &opts).unwrap();
