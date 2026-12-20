@@ -263,6 +263,14 @@ def check_hd_crop():
         20,
     )
     panel.save(root / "hd-local.png")
+    if n == 3:
+        # Every pixel in the displayed crop and the 142 flank measurements
+        # is already present. Other parts of the image need not be complete.
+        crops = [
+            Image.fromarray(np.rint(im[756 - y0 : 1062 - y0, 945:1386] * 255).astype("uint8"))
+            for im in photos
+        ]
+        draw_hd(crops, ["ref", key], stats, profiles)
     print("HD crop PSNR", psnr, valid)
 
 
@@ -334,10 +342,18 @@ def draw_hd(images, items, stats, profiles):
         colors.append(color)
         labels.append(label)
     for j, (color, label, path) in enumerate(zip(colors, labels, images)):
-        x = 32 + round((1800 - 441) * j / (len(items) - 1))
+        x = (
+            32 + round((1800 - 441) * (j + 0.5) / 2)
+            if len(items) == 2
+            else 32 + round((1800 - 441) * j / (len(items) - 1))
+        )
         text(draw, (x, 128), label, 21, color, True)
-        with Image.open(path) as im:
-            panel.paste(im.convert("RGB").crop((945, 756, 1386, 1062)), (x, 173))
+        if isinstance(path, Image.Image):
+            assert path.size == (441, 306)
+            panel.paste(path, (x, 173))
+        else:
+            with Image.open(path) as im:
+                panel.paste(im.convert("RGB").crop((945, 756, 1386, 1062)), (x, 173))
     text(draw, (32, 519), "同一亮带的显示亮度    /    x = 1171 px", 21, bold=True)
     values = profiles[1171]
     top = values.max() * 1.06
@@ -349,7 +365,7 @@ def draw_hd(images, items, stats, profiles):
     for i in range(7):
         x = 98 + i * 698 / 6
         text(draw, (x - 15, 845), str(cy - 111 + 37 * i), 16, muted)
-    text(draw, (808, 845), "y", 16, muted)
+    text(draw, (838, 845), "y", 16, muted)
     for j in [*reversed(range(len(items) - 1)), len(items) - 1]:
         draw.line(
             [(98 + i * 698 / 222, 834 - 230 * value / top) for i, value in enumerate(values[j])],
