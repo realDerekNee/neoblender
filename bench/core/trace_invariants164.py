@@ -15,6 +15,32 @@ ROOT = Path(__file__).resolve().parents[4] / "neoblender-renderer/core"
 
 
 class Invariants(unittest.TestCase):
+    def test_native_controls_and_launch_receipts(self):
+        from trace_projectcheck168 import check_control, check_launch
+
+        d = ROOT / "round163"
+        plan0 = load(d / "batch.json")
+        check_control(d, plan0)
+        f = d / "69061A"
+        done = load(f / "done.json")
+        t = d / done["ticket"]
+        lease = load(t / "lease.json")
+
+        def verify(p=plan0, receipt=lease, arm="A"):
+            return check_launch(p, t, f, done, receipt, 0, 69061, arm)
+
+        self.assertEqual(verify()[0], load(t / "build.json")["exe"])
+        with self.assertRaises(AssertionError):
+            verify(plan0 | {"spp": 8})
+        with self.assertRaises(AssertionError):
+            verify(arm="B")
+        with self.assertRaises(AssertionError):
+            verify(receipt=lease | {"end_ns": 1})
+        with self.assertRaises(AssertionError):
+            verify(receipt=lease | {"seconds": 601})
+        with self.assertRaises(AssertionError):
+            verify(plan0 | {"env": {"NB_MATERIAL_NODES": "0"}})
+
     def test_last_bucket(self):
         log = "nb: active 20/100 after 1\nnb: active 5/100 after 8\n"
         self.assertEqual(sampling(log, 100, 80, True), 100 + 20 * 7 + 5 * 72)

@@ -8,6 +8,7 @@ import numpy as np
 import trace_detail_gate as gate
 from trace_closeup import stat
 from trace_pair162 import SCENE, SEEDS, folder, g, glass, load, pm
+from trace_projectcheck168 import check_control, check_launch
 from trace_projects163 import SEEDS as PROJECT_SEEDS
 from trace_projects163 import controls, draw_id, validate_cycles
 from trace_reference168 import covered
@@ -91,7 +92,8 @@ def cases(root, d, p):
 
 
 def projects(d, p, check):
-    c = load(d / "cycles/result.json") if check else None
+    c = check_control(d, p) if check else None
+    versions = set()
     assert p["seeds"] == list(PROJECT_SEEDS) + list(reversed(PROJECT_SEEDS))
     assert all(
         {o for z, o in zip(p["seeds"], p["order"], strict=True) if z == s}
@@ -106,6 +108,8 @@ def projects(d, p, check):
             post = load(f / "post/result.json")
             t = d / m["ticket"]
             lease = load(t / "lease.json")
+            versions.add(check_launch(p, t, f, m, lease, i, s, a))
+            assert len(versions) == 1
             cap = load(t / "capture.json")
             assert (
                 n["vector_support"] == (a == "B")
@@ -114,6 +118,9 @@ def projects(d, p, check):
             )
             if c:
                 st = c["transport"]
+                assert next(iter(versions))[-1] == (
+                    "composite.py" if st["compositor"] else "plain_output13.py"
+                )
                 assert (
                     cap["camera"][6:9] == controls(st) and cap["frame"] == st["frame"]
                 )
