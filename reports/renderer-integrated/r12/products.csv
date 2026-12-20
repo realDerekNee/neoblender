@@ -1,0 +1,5 @@
+scene,trial,spp,ms,trace,denoise,psnr,ssim,edge_db,outliers,ok,original_ok,vs_cycles_misses
+phone_dark,phone_dark-cycles,256,1398.9109999965876,,,50.40856,0.9986479,40.88901,64,True,True,
+phone_dark,phone_dark-fixed384-2027,384,4799.496542,4585.3412499999995,207.830292,51.68461,0.9987365,42.72799,25,True,True,
+phone_dark,phone_dark-fixed384-365,384,4803.417625,4590.925958,207.362667,51.53109,0.9987307,42.54198,35,True,True,
+phone_dark,phone_dark-fixed384-7919,384,4800.879875,4585.642167,207.826916,51.4964,0.998724,42.49431,34,True,True,

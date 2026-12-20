@@ -1,0 +1,98 @@
+bench/core
+....tmpcdtbbjc5 2 groups, affected []
+tmpcdtbbjc5 2 groups, affected []
+tmpcdtbbjc5 2 groups, affected ['img', 'scene_cyclecontrol']
+nbref q01_glass_transmission 1000
+nbref q01_glass_transmission 1000
+nbref q01_glass_transmission 1000
+nbref q01_glass_transmission 1000
+nbref q01_glass_transmission 1000
+................DISCARD low disk space before launch
+clear / flock + PID 33892 2026-12-20T07:52:22
+DISCARD low disk space
+....renderer-core / FIFO 33892 2026-12-20T07:52:22
+nb: Metal retry 1/1, restarting at sample 13
+DISCARD Metal retry nb: Metal retry 1/1, restarting at sample 13
+.......renderer-core / FIFO 33892 2026-12-20T07:52:22
+DISCARD lost lock
+.renderer-core / FIFO 33892 2026-12-20T07:52:22
+...renderer-core / FIFO 33892 2026-12-20T07:52:22
+...renderer-core / FIFO 33892 2026-12-20T07:52:22
+nb: Metal retry 1/1, restarting at sample 13
+DISCARD Metal retry nb: Metal retry 1/1, restarting at sample 13
+.renderer-core / FIFO 33892 2026-12-20T07:52:22
+.renderer-core / FIFO 33892 2026-12-20T07:52:22
+DISCARD child timeout 
+..DISCARD collision or lost lock before launch
+DISCARD collision or lost lock before launch
+....DISCARD low memory before launch
+clear / flock + PID 33892 2026-12-20T07:52:22
+DISCARD low memory
+...........
+----------------------------------------------------------------------
+Ran 57 tests in 0.138s
+
+OK
+bench/caustics
+....................................End of single GPU round
+......
+----------------------------------------------------------------------
+Ran 42 tests in 0.192s
+
+OK
+bench/production
+...................................................................................
+----------------------------------------------------------------------
+Ran 83 tests in 0.260s
+
+OK
+/var/folders/m0/tb_fmflx097gbljkw55mf3z40000gn/T/tmp65fcg8pe/pair source RGB pixels differing per seed [6, 6]
+bench/volume/v5
+....
+----------------------------------------------------------------------
+Ran 4 tests in 0.048s
+
+OK
+bench/video_denoise
+.......................................
+----------------------------------------------------------------------
+Ran 39 tests in 1.542s
+
+OK
+reports/video-10x/round3
+....
+----------------------------------------------------------------------
+Ran 4 tests in 0.008s
+
+OK
+reports/video-10x/round10
+....
+----------------------------------------------------------------------
+Ran 4 tests in 0.493s
+
+OK
+reports/video-10x/round12
+.110.0 Yield GPU to other teams before first 31.0
+151.0 Yield GPU to other teams before next 31.0
+....
+----------------------------------------------------------------------
+Ran 5 tests in 0.062s
+
+OK
+reports/video-10x/round13
+....
+----------------------------------------------------------------------
+Ran 4 tests in 0.000s
+
+OK
+bench/integrated
+.......................................................
+----------------------------------------------------------------------
+Ran 55 tests in 0.410s
+
+OK
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.105s
+
+OK

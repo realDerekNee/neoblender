@@ -1,0 +1,78 @@
+line,sha,pending,merge,subject
+explore/renderer-core,01a7b2820ce99fe69433fc6fd81f6ec61f7d865f,1,d6a37f00,Measure matched Metal latency and isolate lens-island dips on one Cycles mask
+explore/renderer-core,7a2761071fdef95453841ea082c53e07fc40d525,1,d6a37f00,Keep detached glints at native resolution while compacting unlit gaps for Metal OIDN
+explore/renderer-core,031f61f24b013f98dd0173e4c04f17219fee5f31,1,d6a37f00,Freeze the joint Metal regression and unseen-seed panels with portable receipt checks
+explore/renderer-core,57a22fee8bd379a99d25e1296920087a1b470430,1,d6a37f00,Publish the unedited holdout with three slow frames and the out-of-batch image miss
+explore/renderer-core,233a388d2939eeaa15ffeba0dcf1cb7e8129ffea,1,d6a37f00,Cross-check 27 hot frames against 21 Cycles films and exercise variable packing over 144 layouts
+explore/renderer-core,813c674cfed448c6729282683a841b0dc56ba200,1,d6a37f00,Protect narrow opaque flats between opposite guide edges until the 32-sample check
+explore/renderer-core,10c8120020c7ca4399c01d6253f72c52354f7dc2,1,d6a37f00,Freeze opposing-edge controls and a fresh matched panel before evaluating the shadow gaps
+explore/renderer-core,c59744c416fca5267872721921b33ee2f5b2267b,1,d6a37f00,Report 27 measured phone hot frames and the matched Cycles and glass evidence
+explore/renderer-core,1e6fbde36fcc2dab17e9093b23172f57e894aad8,1,d6a37f00,Keep the measured renderer tree after the optional shadow-gap GPU panel was discarded
+explore/renderer-core,e9ed999ec01770ded77770335b5de3c609dac164,1,d6a37f00,Archive the discarded device-recovery run and isolate the untimed CPU shadow diagnostic
+explore/renderer-core,558f7922747b969075dcc16b92a49307a3bb09b7,1,d6a37f00,Protect narrow opaque flats between opposite guide edges until the 32-sample check
+explore/renderer-core,fa8eeaf2073567d4c04d6c0dee9daf99f983ea43,1,d6a37f00,Recheck the narrow inter-lens floor on a fresh matched seed panel
+explore/renderer-core,17650be14e2b6bdab7646b1d8b5bc042db428e7f,1,d6a37f00,Walk bounded dielectric segments locally using the shared wavefront hit and BSDF rules
+explore/renderer-core,26758dd74e203a69dc09a30d032829fde7f65e7a,1,d6a37f00,Price local glass segments against the original mask and independent HDR crops
+explore/renderer-core,cad39031e43e53a7ad9fa1d21f58f2eb23eb337b,1,d6a37f00,Port R7 per-scene Cycles transport and rough BSDF corrections to renderer-core on R6
+explore/renderer-core,97b0cfcda09da532837ef1f38872c3878227417d,1,d6a37f00,Port R7 per-scene Cycles transport and rough BSDF corrections to renderer-core on R6
+explore/renderer-core,5c4d163834be72d161c8cac7bb68f1f733a64246,1,d6a37f00,Port R7 per-scene Cycles transport and rough BSDF corrections to renderer-core on R6
+explore/renderer-core,350f8a8ba59e1f38538f9239ac7eed215ae98d41,1,d6a37f00,Include volume continuations in the opaque wavefront budget
+explore/renderer-core,308546bf640289c8f45e4b14573ce6a079a19457,1,d6a37f00,Retain the R6 thin-sheet cutoff only in strict CPU transport
+explore/renderer-core,241cbc28481c6248e9d3fd395e6dafd3aa57fec0,1,d6a37f00,Build R7 Studio snapshots and interleave 27 matched phone frames per revision
+explore/renderer-core,2388aa598e80a0aab36c99a2bce0eda0a9bfbbd9,1,d6a37f00,Limit serial texture launches and compact live pixel rows on textured stills
+explore/renderer-core,1260aef704b05fe245acce53fe9b97e5f0100a73,1,d6a37f00,Capture the original Classroom with baked textures and audit bounded paired Metal frames
+explore/renderer-core,e6c652ef2d3d0be1ed1cb1fffcbe2d800eca9293,1,d6a37f00,Screen masked glass allocations on common CPU Sobol prefixes before Metal trials
+explore/renderer-core,30b71e4482d34e3d9f35765ee01b036f12423746,1,d6a37f00,Measure 37447 in a fixed patch and compare the paired phone revision outputs
+explore/renderer-core,9389c5e2404b3bd84433b160ebb7ba27ad8f6ec9,0,d6a37f00,"Compare Fresnel interval reuse, terminal receiver caps and two-scale reconstruction offline"
+explore/renderer-core,e24d3b4d3070ddd3d620efbac45d2cf94f46d0db,0,d6a37f00,Protect mixed boundaries while reallocating glass samples and refining local energy
+explore/renderer-core,946c0804fa5c4b8df0e147d4fb5648bd11b16d50,0,d6a37f00,Gate perfume prices on independent dark references and document the CPU allocation screen
+explore/renderer-core,5a346b4ad01970016e0b7e51a7188b45654e2604,0,d6a37f00,Specialize invariant R7 strict lobe flags while preserving per-scene Cycles overrides
+explore/renderer-core,bd84d1a82240e29bcf05b6fb0a558b594036b4bc,0,d6a37f00,Verify both physical profiles and 27 paired phone frames after the five R7 ports
+explore/renderer-core,ec8ba72f90b2233c6d8e11f921abf8b2ab02d0ff,0,d6a37f00,Pair the strict phone repeat with two guarded perfume caps in one bounded R7 audit
+explore/renderer-core,4e54f9b011f0b0edb5b76179bd1a701d990a6dfe,0,d6a37f00,Interleave coherent glass packets across bounded dispatches without changing sample indices
+explore/renderer-core,7ddde60186bb64358678929a9db1949c56795845,0,d6a37f00,Publish the matched R7 glass comparison with byte-level AOV checks
+explore/renderer-caustics,7986ca515f46fc13ad641b370a026bd32f748879,1,3f07873c,Measure independently denoised linear film means including all passes under one bounded budget
+explore/renderer-caustics,7296a7959d0096f204ca591031957889cac526a7,1,3f07873c,"Balance unequal independent draws, retire failed ring controls and chart verified first frames"
+explore/renderer-caustics,d32e8bfc127529c1db659e9aea1d5af9c9215bd8,1,3f07873c,Shorten independent reference renders and publish receiver and gemstone checks
+explore/renderer-caustics,6f04cc8f771cfe95f0967d84982be60281a89725,1,3f07873c,Separate mixed-device ring checks from timed pairs and cap each independent film
+explore/renderer-caustics,1c1adb823bdd3274274c9553becbad0a7573e0a9,1,3f07873c,Port R7 per-scene Cycles transport and rough BSDF corrections to renderer-caustics on R6
+explore/renderer-caustics,eda898379a08bfc76f2eab55a8dcfc3000b76f92,1,3f07873c,Port R7 per-scene Cycles transport and rough BSDF corrections to renderer-caustics on R6
+explore/renderer-caustics,9c8ee52dfbf13f61cbcc78a20f3f160b1c93d93e,1,3f07873c,Port R7 per-scene Cycles transport and rough BSDF corrections to renderer-caustics on R6
+explore/renderer-caustics,feb386510d629d3d98a22b4ceb7a4788a5c6385a,1,3f07873c,Port R7 per-scene Cycles transport and rough BSDF corrections to renderer-caustics on R6
+explore/renderer-caustics,5df4f0edfea4532ffdf20166f814f3e2e42f6af2,1,3f07873c,Include volume continuations in the opaque wavefront budget
+explore/renderer-caustics,f9fafb16df4fe19df2c336b067094eea716e11b6,1,3f07873c,Retain the R6 thin-sheet cutoff only in strict CPU transport
+explore/renderer-caustics,b494a2a47821173dcbb1347e216bef92d463a4f8,1,3f07873c,"Honor scene-authored Cycles transport in the fused eye, photon and material paths"
+explore/renderer-caustics,af1efdfba730b13318f97cfa725db9411383a540,1,3f07873c,Validate the native audit suite and split the pre-port and authored transport reports
+explore/renderer-caustics,3615c588f4dd5de1885f62a8f675d4ddb05c6b2f,0,3f07873c,"Pin the post-port receipt checks, timing protocol and serial queue manifest"
+explore/renderer-caustics,8f6a81449e717049d08ee5e46e38204949ca2b1f,0,3f07873c,Retire the failed whisky run and retain all 22 valid receipts in balanced split references
+explore/renderer-caustics,42a87d5805d4a725c6e2c28a1dd8619502a4e01a,0,3f07873c,"Record the white furnace, dual 45-check profiles, mirror light cases and scene transport comparisons"
+explore/video-denoise,c3f5d4010132c9408eeb2f155ab55119a8d6984c,1,12ad3ac0,Check localized shadow streaks against independent native camera windows
+explore/video-denoise,a3388f98992fdc3b61eada8d7cc01a0953844e28,1,12ad3ac0,Fit local receiver radiance and skip redundant paths on validated motion history
+explore/video-denoise,b34a258a2ddbdd89c636005eeaa3cf63a5f9b0a4,1,12ad3ac0,Blend shadow reconstruction into contour estimates on well-lit shoulders
+explore/video-denoise,eeb8d5cb148f5b09e969a117ebdc8d0d3dbcd3df,1,12ad3ac0,Recheck a complete loss of visibility before scheduling slow-view repairs
+explore/video-denoise,a69ec4e1e5dd53037c679e7abf6cd6f45cdf4a0b,0,12ad3ac0,Verify temporal visibility counts and measured interior history against dispatch logs
+explore/video-denoise,c702d8cdfb8c74898c72998f8fe33dc6c426a441,0,12ad3ac0,Port R7 per-scene Cycles transport and rough BSDF corrections to video-denoise on R6
+explore/video-denoise,29e04ef4df0fa095b99231543acf780363f11347,0,12ad3ac0,Port R7 per-scene Cycles transport and rough BSDF corrections to video-denoise on R6
+explore/video-denoise,f969a44ea65a4b011594db6201564127dc284f8c,0,12ad3ac0,Include volume continuations in the opaque wavefront budget
+explore/video-denoise,82fd9049d27518e6ad57915bce206d8014afbc78,0,12ad3ac0,Retain the R6 thin-sheet cutoff only in strict CPU transport
+explore/video-denoise,cf6350a33d5cc34555dd8bd0e2a0216afbbac3d1,0,12ad3ac0,Verify complete paired video controls against a single physics revision
+explore/video-denoise,f5949a0a0268f6c7d47c54b91bd50c8b9cc4d0f8,0,12ad3ac0,Check all three timings against completed FIFO leases for isolated comparisons
+explore/video-denoise,bf16028af6cbec30a12d0731e6bfaf5c96ad77a8,0,12ad3ac0,Seed reusable flat illumination once and concentrate fresh paths at motion boundaries
+explore/volume-light,81a90304ade41bc1818292d83d0a759981f36ea7,1,762e2ad4,"Verify complete tier coverage, compare peak positions and check transport compatibility"
+explore/volume-light,a9954746e3d802dc18d5932cb05491a812f72dab,1,762e2ad4,Bound scratch space during short volume renders and verify recoverable cache archives
+explore/volume-light,05695d04a638ac4a24c843463ce8548a42c73859,1,762e2ad4,Port R7 per-scene Cycles transport and rough BSDF corrections to volume-light on R6
+explore/volume-light,6daea37f3e76aa4bc5a9aff36bf4c697496cf4a3,1,762e2ad4,Port R7 per-scene Cycles transport and rough BSDF corrections to volume-light on R6
+explore/volume-light,efb45a7b50967c3ade922f36b2643542b949d86e,1,762e2ad4,Port R7 per-scene Cycles transport and rough BSDF corrections to volume-light on R6
+explore/volume-light,5930565601fca298cbcd01d5980884c6ab885a9b,1,762e2ad4,Use authored Cycles transport for volume shots and respect explicit volume limits in the bridge
+explore/volume-light,cfbb21c2889fe604ab02bc899a383044799f9535,1,762e2ad4,Separate R7 film measurements and audit glints before and after denoising
+explore/video-10x,926f2a866a2eb5867093e09ca2a2a59b489743ac,1,c4846285,Separate retry sensitivity and local luminance offsets from the frozen R6 grading [skip ci]
+explore/video-10x,181f38c1af356e3b4ad18ffd7ff3d9aba78ed122,0,c4846285,"Seal all three R6 motion comparisons, independent counts and delivery times [skip ci]"
+explore/video-10x,2cc104c61c7bcf619128a3e5bcaca52973a6d10c,0,c4846285,Port R7 per-scene Cycles transport and rough BSDF corrections to video-10x on R6
+explore/video-10x,8362a5cdfc3758a7feb8040d99b3cbfde06da297,0,c4846285,Port R7 per-scene Cycles transport and rough BSDF corrections to video-10x on R6
+explore/video-10x,a089c03a265749cb391ec3a6718871bfd7934ee9,0,c4846285,Port R7 per-scene Cycles transport and rough BSDF corrections to video-10x on R6
+explore/video-10x,e230b68de5eeac0c0f2167a38a86d7f83dead673,0,c4846285,Include volume continuations in the opaque wavefront budget
+explore/video-10x,acc2c12849e380aaa524f900cf1d8c9da95059b2,0,c4846285,Retain the R6 thin-sheet cutoff only in strict CPU transport
+explore/video-10x,3e6825c1ba8be106213698231e008bedee3b9e71,0,c4846285,Freeze the R7 brass regression on the original R14 sampler after the five physics ports [skip ci]
+explore/video-10x,327bd5099112e8da1d864995616267ffde832d33,0,c4846285,Keep the R7 renderer and offline scorer in independent Python processes [skip ci]
+explore/video-10x,95e9dc9738dccf845658587eba2cd9f489b0c86d,0,c4846285,"Report the R6 three-film gate, failure accounting and residual loss on flat areas [skip ci]"
+explore/video-10x,322ad543c1f378d28a48aa72048bfae987f2d576,0,c4846285,"Archive verified R7 white-furnace, reference and small-light evidence on the video branch [skip ci]"

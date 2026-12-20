@@ -1,0 +1,77 @@
+7ddde601 Publish the matched R7 glass comparison with byte-level AOV checks
+4e54f9b0 Interleave coherent glass packets across bounded dispatches without changing sample indices
+ec8ba72f Pair the strict phone repeat with two guarded perfume caps in one bounded R7 audit
+bd84d1a8 Verify both physical profiles and 27 paired phone frames after the five R7 ports
+5a346b4a Specialize invariant R7 strict lobe flags while preserving per-scene Cycles overrides
+946c0804 Gate perfume prices on independent dark references and document the CPU allocation screen
+e24d3b4d Protect mixed boundaries while reallocating glass samples and refining local energy
+9389c5e2 Compare Fresnel interval reuse, terminal receiver caps and two-scale reconstruction offline
+30b71e44 Measure 37447 in a fixed patch and compare the paired phone revision outputs
+e6c652ef Screen masked glass allocations on common CPU Sobol prefixes before Metal trials
+1260aef7 Capture the original Classroom with baked textures and audit bounded paired Metal frames
+2388aa59 Limit serial texture launches and compact live pixel rows on textured stills
+241cbc28 Build R7 Studio snapshots and interleave 27 matched phone frames per revision
+308546bf Retain the R6 thin-sheet cutoff only in strict CPU transport
+350f8a8b Include volume continuations in the opaque wavefront budget
+5c4d1638 Port R7 per-scene Cycles transport and rough BSDF corrections to renderer-core on R6
+97b0cfcd Port R7 per-scene Cycles transport and rough BSDF corrections to renderer-core on R6
+cad39031 Port R7 per-scene Cycles transport and rough BSDF corrections to renderer-core on R6
+26758dd7 Price local glass segments against the original mask and independent HDR crops
+17650be1 Walk bounded dielectric segments locally using the shared wavefront hit and BSDF rules
+fa8eeaf2 Recheck the narrow inter-lens floor on a fresh matched seed panel
+558f7922 Protect narrow opaque flats between opposite guide edges until the 32-sample check
+e9ed999e Archive the discarded device-recovery run and isolate the untimed CPU shadow diagnostic
+1e6fbde3 Keep the measured renderer tree after the optional shadow-gap GPU panel was discarded
+c59744c4 Report 27 measured phone hot frames and the matched Cycles and glass evidence
+10c81200 Freeze opposing-edge controls and a fresh matched panel before evaluating the shadow gaps
+813c674c Protect narrow opaque flats between opposite guide edges until the 32-sample check
+233a388d Cross-check 27 hot frames against 21 Cycles films and exercise variable packing over 144 layouts
+57a22fee Publish the unedited holdout with three slow frames and the out-of-batch image miss
+031f61f2 Freeze the joint Metal regression and unseen-seed panels with portable receipt checks
+7a276107 Keep detached glints at native resolution while compacting unlit gaps for Metal OIDN
+01a7b282 Measure matched Metal latency and isolate lens-island dips on one Cycles mask
+42a87d58 Record the white furnace, dual 45-check profiles, mirror light cases and scene transport comparisons
+8f6a8144 Retire the failed whisky run and retain all 22 valid receipts in balanced split references
+3615c588 Pin the post-port receipt checks, timing protocol and serial queue manifest
+af1efdfb Validate the native audit suite and split the pre-port and authored transport reports
+b494a2a4 Honor scene-authored Cycles transport in the fused eye, photon and material paths
+f9fafb16 Retain the R6 thin-sheet cutoff only in strict CPU transport
+5df4f0ed Include volume continuations in the opaque wavefront budget
+feb38651 Port R7 per-scene Cycles transport and rough BSDF corrections to renderer-caustics on R6
+9c8ee52d Port R7 per-scene Cycles transport and rough BSDF corrections to renderer-caustics on R6
+eda89837 Port R7 per-scene Cycles transport and rough BSDF corrections to renderer-caustics on R6
+1c1adb82 Port R7 per-scene Cycles transport and rough BSDF corrections to renderer-caustics on R6
+6f04cc8f Separate mixed-device ring checks from timed pairs and cap each independent film
+d32e8bfc Shorten independent reference renders and publish receiver and gemstone checks
+7296a795 Balance unequal independent draws, retire failed ring controls and chart verified first frames
+7986ca51 Measure independently denoised linear film means including all passes under one bounded budget
+bf16028a Seed reusable flat illumination once and concentrate fresh paths at motion boundaries
+f5949a0a Check all three timings against completed FIFO leases for isolated comparisons
+cf6350a3 Verify complete paired video controls against a single physics revision
+82fd9049 Retain the R6 thin-sheet cutoff only in strict CPU transport
+f969a44e Include volume continuations in the opaque wavefront budget
+29e04ef4 Port R7 per-scene Cycles transport and rough BSDF corrections to video-denoise on R6
+c702d8cd Port R7 per-scene Cycles transport and rough BSDF corrections to video-denoise on R6
+a69ec4e1 Verify temporal visibility counts and measured interior history against dispatch logs
+eeb8d5cb Recheck a complete loss of visibility before scheduling slow-view repairs
+b34a258a Blend shadow reconstruction into contour estimates on well-lit shoulders
+a3388f98 Fit local receiver radiance and skip redundant paths on validated motion history
+c3f5d401 Check localized shadow streaks against independent native camera windows
+cfbb21c2 Separate R7 film measurements and audit glints before and after denoising
+59305656 Use authored Cycles transport for volume shots and respect explicit volume limits in the bridge
+efb45a7b Port R7 per-scene Cycles transport and rough BSDF corrections to volume-light on R6
+6daea37f Port R7 per-scene Cycles transport and rough BSDF corrections to volume-light on R6
+05695d04 Port R7 per-scene Cycles transport and rough BSDF corrections to volume-light on R6
+a9954746 Bound scratch space during short volume renders and verify recoverable cache archives
+81a90304 Verify complete tier coverage, compare peak positions and check transport compatibility
+322ad543 Archive verified R7 white-furnace, reference and small-light evidence on the video branch [skip ci]
+95e9dc97 Report the R6 three-film gate, failure accounting and residual loss on flat areas [skip ci]
+327bd509 Keep the R7 renderer and offline scorer in independent Python processes [skip ci]
+3e6825c1 Freeze the R7 brass regression on the original R14 sampler after the five physics ports [skip ci]
+acc2c128 Retain the R6 thin-sheet cutoff only in strict CPU transport
+e230b68d Include volume continuations in the opaque wavefront budget
+a089c03a Port R7 per-scene Cycles transport and rough BSDF corrections to video-10x on R6
+8362a5cd Port R7 per-scene Cycles transport and rough BSDF corrections to video-10x on R6
+2cc104c6 Port R7 per-scene Cycles transport and rough BSDF corrections to video-10x on R6
+181f38c1 Seal all three R6 motion comparisons, independent counts and delivery times [skip ci]
+926f2a86 Separate retry sensitivity and local luminance offsets from the frozen R6 grading [skip ci]

@@ -1,0 +1,2 @@
+c381634e2cee524ad8b793df15e7e2e1cd6bdc3e Keep prepared importance sampling while clamping at scene light densities and occlude Eevee-only surfaces (renderer-integrated R8)
+e9035d84ac7a1d050ab25ff3e984203481642a89 Keep the radiance-weighted proposal for prepared emissive maps and portals

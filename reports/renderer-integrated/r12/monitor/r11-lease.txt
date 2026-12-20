@@ -1,0 +1,2 @@
+2026-12-20 07:03:39  take   nb-integrated-r4       pid 85430  等了 24m57s    /bin/zsh .integrate/start11.sh classroom-short
+2026-12-20 07:04:02  free   nb-integrated-r4       pid 85430  拿了 22s       /bin/zsh .integrate/start11.sh classroom-short

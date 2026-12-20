@@ -1,0 +1,11 @@
+verified idle Studio worker 72020 (602, 30938, 16869, 123442, 44, 7421063208, 1117478990704625, 4)
+2026-12-20T07:03:50 lock 85430 production NB_PHYSICS_REFERENCE 0
+unverified Blender activity 72020 (602, 30938, 16869, 123442, 44, 7422160250, 1117487334489125, 4) None
+unverified Blender activity 72020 None (602, 30938, 16869, 123442, 44, 7422284666, 1117488742752875, 4)
+unverified Blender activity 72020 None (602, 30938, 16869, 123442, 44, 7422332833, 1117489458124875, 4)
+unverified Blender activity 72020 None (602, 30938, 16869, 123442, 44, 7422450666, 1117490173710625, 4)
+unverified Blender activity 72020 None (602, 30938, 16869, 123442, 44, 7422450666, 1117490497327500, 4)
+nb: Metal failure trace command 677, host seconds kernel [1117490.334756,1117490.334811] gpu [1117490.335432,1117490.342440]
+called `Result::unwrap()` on an `Err` value: "Metal trace command 677 failed (2) [fused spp 39..40 rows 832..896]: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)"
+2026-12-20T07:04:02 end 85430 -6
+DISCARD {('72020', 'Studio worker changed'), ('72020', 'Blender')} Metal command buffer error

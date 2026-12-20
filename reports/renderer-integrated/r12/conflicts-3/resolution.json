@@ -1,0 +1,442 @@
+{
+  "crates/neoblender-render/src/metal_pt.metal": [
+    {
+      "id": 0,
+      "line": 991,
+      "ours": 1,
+      "theirs": 0,
+      "ours_id": "a276e0934d",
+      "theirs_id": "e3b0c44298",
+      "resolution": "保留集成实现。if (eta == 1.f) return float3(1.f);",
+      "file_sha256": "cca0ebbfd962468f79b4a59f7eb317a3aaf8bf9247a12e3744eb07d41f3edcbc"
+    },
+    {
+      "id": 1,
+      "line": 1051,
+      "ours": 7,
+      "theirs": 2,
+      "ours_id": "934fa73545",
+      "theirs_id": "cf4b6a7abd",
+      "resolution": "保留集成实现。#if !NB_REF",
+      "file_sha256": "cca0ebbfd962468f79b4a59f7eb317a3aaf8bf9247a12e3744eb07d41f3edcbc"
+    },
+    {
+      "id": 2,
+      "line": 1165,
+      "ours": 61,
+      "theirs": 2,
+      "ours_id": "9f228218b1",
+      "theirs_id": "7d5aa47918",
+      "resolution": "保留集成实现。#if NB_RECIPROCAL",
+      "file_sha256": "cca0ebbfd962468f79b4a59f7eb317a3aaf8bf9247a12e3744eb07d41f3edcbc"
+    },
+    {
+      "id": 3,
+      "line": 1246,
+      "ours": 9,
+      "theirs": 2,
+      "ours_id": "1a7ae6bb6e",
+      "theirs_id": "751e8edae1",
+      "resolution": "保留集成实现。#if NB_REF",
+      "file_sha256": "cca0ebbfd962468f79b4a59f7eb317a3aaf8bf9247a12e3744eb07d41f3edcbc"
+    },
+    {
+      "id": 4,
+      "line": 1268,
+      "ours": 28,
+      "theirs": 8,
+      "ours_id": "b38a0025c4",
+      "theirs_id": "e712a0794b",
+      "resolution": "保留集成实现。if ((m.flags & 256u) || (second && sheen_layer.w > 0.f)) {",
+      "file_sha256": "cca0ebbfd962468f79b4a59f7eb317a3aaf8bf9247a12e3744eb07d41f3edcbc"
+    },
+    {
+      "id": 5,
+      "line": 1363,
+      "ours": 4,
+      "theirs": 0,
+      "ours_id": "530d7cd744",
+      "theirs_id": "e3b0c44298",
+      "resolution": "保留集成实现。#if NB_CURVES && NB_MATERIALS",
+      "file_sha256": "cca0ebbfd962468f79b4a59f7eb317a3aaf8bf9247a12e3744eb07d41f3edcbc"
+    },
+    {
+      "id": 6,
+      "line": 1395,
+      "ours": 5,
+      "theirs": 1,
+      "ours_id": "abd614d0c7",
+      "theirs_id": "b4b59bc67d",
+      "resolution": "保留集成实现。float layer =",
+      "file_sha256": "cca0ebbfd962468f79b4a59f7eb317a3aaf8bf9247a12e3744eb07d41f3edcbc"
+    },
+    {
+      "id": 7,
+      "line": 1525,
+      "ours": 11,
+      "theirs": 2,
+      "ours_id": "7dbcce245a",
+      "theirs_id": "d25c0a92d2",
+      "resolution": "保留集成实现。inline float bump_visibility(float3 reference,float3 normal,float3 wo) {",
+      "file_sha256": "cca0ebbfd962468f79b4a59f7eb317a3aaf8bf9247a12e3744eb07d41f3edcbc"
+    },
+    {
+      "id": 8,
+      "line": 1730,
+      "ours": 4,
+      "theirs": 3,
+      "ours_id": "5029e851fb",
+      "theirs_id": "a4dc803be3",
+      "resolution": "保留集成实现。float4 r = eval_lobe(l, wi, wo, trans, use_directional(c));",
+      "file_sha256": "cca0ebbfd962468f79b4a59f7eb317a3aaf8bf9247a12e3744eb07d41f3edcbc"
+    },
+    {
+      "id": 9,
+      "line": 1966,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "dd21d5c624",
+      "theirs_id": "77c335451a",
+      "resolution": "保留集成实现。if (!(allowed_caustics(c) & 2u)) return false;",
+      "file_sha256": "cca0ebbfd962468f79b4a59f7eb317a3aaf8bf9247a12e3744eb07d41f3edcbc"
+    },
+    {
+      "id": 10,
+      "line": 1998,
+      "ours": 4,
+      "theirs": 4,
+      "ours_id": "9313a282c8",
+      "theirs_id": "93e7f8c5df",
+      "resolution": "保留集成实现。if (l.kind == K_GLASS && !(allowed_caustics(c) & (label == L_REFRACT ? 2u : 1u))) return false;",
+      "file_sha256": "cca0ebbfd962468f79b4a59f7eb317a3aaf8bf9247a12e3744eb07d41f3edcbc"
+    },
+    {
+      "id": 11,
+      "line": 2016,
+      "ours": 2,
+      "theirs": 1,
+      "ours_id": "e3fe4214af",
+      "theirs_id": "7ace13fee6",
+      "resolution": "保留集成实现。float2 loss = use_directional(c) ? float2(0.f) : residual_energy(c.tab, l, max(dot(l.n, wi), 0.f)",
+      "file_sha256": "cca0ebbfd962468f79b4a59f7eb317a3aaf8bf9247a12e3744eb07d41f3edcbc"
+    },
+    {
+      "id": 12,
+      "line": 3956,
+      "ours": 7,
+      "theirs": 1,
+      "ours_id": "4bc46c67c0",
+      "theirs_id": "656aa6984b",
+      "resolution": "保留集成实现。bool camera_ray, terminate_next, aov_open, glossy_ray, diffuse_ray;",
+      "file_sha256": "cca0ebbfd962468f79b4a59f7eb317a3aaf8bf9247a12e3744eb07d41f3edcbc"
+    },
+    {
+      "id": 13,
+      "line": 3985,
+      "ours": 488,
+      "theirs": 1,
+      "ours_id": "3e7669703d",
+      "theirs_id": "50c49aae22",
+      "resolution": "保留集成实现。st.rtype = RV_CAMERA;",
+      "file_sha256": "cca0ebbfd962468f79b4a59f7eb317a3aaf8bf9247a12e3744eb07d41f3edcbc"
+    },
+    {
+      "id": 14,
+      "line": 5149,
+      "ours": 10,
+      "theirs": 15,
+      "ours_id": "7480f45679",
+      "theirs_id": "26cc97cbc8",
+      "resolution": "保留集成实现。float3 pv, vol_w; LightSample ls; float phase_g;",
+      "file_sha256": "cca0ebbfd962468f79b4a59f7eb317a3aaf8bf9247a12e3744eb07d41f3edcbc"
+    },
+    {
+      "id": 15,
+      "line": 5323,
+      "ours": 16,
+      "theirs": 2,
+      "ours_id": "97060f91f6",
+      "theirs_id": "4a08f1be72",
+      "resolution": "保留集成实现。if ((FC_HAS_VOLUME || P.limits.w) && rr && !survive_surface(st.tp, s, interval_mass)) {",
+      "file_sha256": "cca0ebbfd962468f79b4a59f7eb317a3aaf8bf9247a12e3744eb07d41f3edcbc"
+    },
+    {
+      "id": 16,
+      "line": 5450,
+      "ours": 2,
+      "theirs": 2,
+      "ours_id": "49dae49c61",
+      "theirs_id": "4c9217b4ec",
+      "resolution": "保留集成实现。float blur_pdf = (P.limits.w ? P.controls.z : P.transport.inv_blur) * st.min_ray_pdf;",
+      "file_sha256": "cca0ebbfd962468f79b4a59f7eb317a3aaf8bf9247a12e3744eb07d41f3edcbc"
+    },
+    {
+      "id": 17,
+      "line": 5460,
+      "ours": 162,
+      "theirs": 1,
+      "ours_id": "65c599ba43",
+      "theirs_id": "5e22456952",
+      "resolution": "保留集成实现。if (st.camera_ray) {",
+      "file_sha256": "cca0ebbfd962468f79b4a59f7eb317a3aaf8bf9247a12e3744eb07d41f3edcbc"
+    },
+    {
+      "id": 18,
+      "line": 5664,
+      "ours": 56,
+      "theirs": 13,
+      "ours_id": "9dbcbc0116",
+      "theirs_id": "bc9856b16f",
+      "resolution": "保留集成实现。bool paired_nee = P.fast_gi.z == 6.f && !st.camera_ray;",
+      "file_sha256": "cca0ebbfd962468f79b4a59f7eb317a3aaf8bf9247a12e3744eb07d41f3edcbc"
+    },
+    {
+      "id": 19,
+      "line": 5772,
+      "ours": 11,
+      "theirs": 7,
+      "ours_id": "3cb9592f67",
+      "theirs_id": "7e473dedce",
+      "resolution": "保留集成实现。st.glossy_ray = label == L_GLOSSY || label == L_MIRROR;",
+      "file_sha256": "cca0ebbfd962468f79b4a59f7eb317a3aaf8bf9247a12e3744eb07d41f3edcbc"
+    },
+    {
+      "id": 20,
+      "line": 8364,
+      "ours": 1,
+      "theirs": 3,
+      "ours_id": "deeccea88d",
+      "theirs_id": "69af93a1cf",
+      "resolution": "按共同 R7 基线合并两侧增量。float blur=NB_BLUR && P.transport.inv_blur > 0.f && (P.transport.directional || !sharp_caustics(P",
+      "file_sha256": "cca0ebbfd962468f79b4a59f7eb317a3aaf8bf9247a12e3744eb07d41f3edcbc"
+    },
+    {
+      "id": 21,
+      "line": 8812,
+      "ours": 2,
+      "theirs": 1,
+      "ours_id": "d9d77d2d0f",
+      "theirs_id": "721a918df6",
+      "resolution": "保留集成实现。bool diffuse_ray = (wbits & (1u << 31)) != 0;",
+      "file_sha256": "cca0ebbfd962468f79b4a59f7eb317a3aaf8bf9247a12e3744eb07d41f3edcbc"
+    },
+    {
+      "id": 22,
+      "line": 8965,
+      "ours": 11,
+      "theirs": 16,
+      "ours_id": "dea9d246d9",
+      "theirs_id": "54727d2118",
+      "resolution": "保留集成实现。float3 pv, vol_w; LightSample ls; float phase_g;",
+      "file_sha256": "cca0ebbfd962468f79b4a59f7eb317a3aaf8bf9247a12e3744eb07d41f3edcbc"
+    },
+    {
+      "id": 23,
+      "line": 9144,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "8928728fc4",
+      "theirs_id": "3fd45230c0",
+      "resolution": "保留集成实现。float blur = NB_BLUR && P.transport.inv_blur > 0.f && (P.transport.directional || !sharp_caustics",
+      "file_sha256": "cca0ebbfd962468f79b4a59f7eb317a3aaf8bf9247a12e3744eb07d41f3edcbc"
+    },
+    {
+      "id": 24,
+      "line": 9152,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "92c0a10075",
+      "theirs_id": "e4266dcafe",
+      "resolution": "保留集成实现。Closure cl = build_closure(P.transport.directional != 0, diffuse_ray ? P.transport.caustics : 3u,",
+      "file_sha256": "cca0ebbfd962468f79b4a59f7eb317a3aaf8bf9247a12e3744eb07d41f3edcbc"
+    },
+    {
+      "id": 25,
+      "line": 9277,
+      "ours": 3,
+      "theirs": 4,
+      "ours_id": "b3c7c3188a",
+      "theirs_id": "8c77b0f3af",
+      "resolution": "保留集成实现。mis_pdf = (single || delta || label == L_STRAIGHT || label == L_REFRACT || label == L_MIRROR) ? 0",
+      "file_sha256": "cca0ebbfd962468f79b4a59f7eb317a3aaf8bf9247a12e3744eb07d41f3edcbc"
+    },
+    {
+      "id": 26,
+      "line": 9336,
+      "ours": 2,
+      "theirs": 1,
+      "ours_id": "0758b5677d",
+      "theirs_id": "affe8f2fb9",
+      "resolution": "保留集成实现。| (diffuse_ray ? (1u << 31) : 0u) | (camera_ray ? (1u << 24) : 0u) | (terminate_next ? (1u << 25)",
+      "file_sha256": "cca0ebbfd962468f79b4a59f7eb317a3aaf8bf9247a12e3744eb07d41f3edcbc"
+    },
+    {
+      "id": 27,
+      "line": 9449,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "edbaf19330",
+      "theirs_id": "be25a4b4d1",
+      "resolution": "保留集成实现。P.transport.transparent - min((counts >> 8)&0xffu, P.transport.transparent), wf_limits(P, ctrl));",
+      "file_sha256": "cca0ebbfd962468f79b4a59f7eb317a3aaf8bf9247a12e3744eb07d41f3edcbc"
+    }
+  ],
+  "crates/neoblender-render/src/metal_pt.rs": [
+    {
+      "id": 0,
+      "line": 822,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "a0a2079d6e",
+      "theirs_id": "d2ddd59b23",
+      "resolution": "保留集成实现。const _: () = assert!(std::mem::size_of::<Params>() == 688);",
+      "file_sha256": "971eaa802e00c64a39e56cbffab49067745db3f79778b2466f74dde63afe12cc"
+    },
+    {
+      "id": 1,
+      "line": 2114,
+      "ours": 6,
+      "theirs": 2,
+      "ours_id": "ebf117e06f",
+      "theirs_id": "16d88a1a6a",
+      "resolution": "保留集成实现。if crate::pathtracer::source().is_some() || material_specialization() || curve_specialization()",
+      "file_sha256": "971eaa802e00c64a39e56cbffab49067745db3f79778b2466f74dde63afe12cc"
+    },
+    {
+      "id": 2,
+      "line": 2148,
+      "ours": 0,
+      "theirs": 27,
+      "ours_id": "e3b0c44298",
+      "theirs_id": "a8135f0c79",
+      "resolution": "沿用集成版现有实现，未重复添加。#[cfg(test)]",
+      "file_sha256": "971eaa802e00c64a39e56cbffab49067745db3f79778b2466f74dde63afe12cc"
+    },
+    {
+      "id": 3,
+      "line": 4456,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "976b33f3e2",
+      "theirs_id": "d127ece6e8",
+      "resolution": "保留集成实现。n_lights: source_count as u32,",
+      "file_sha256": "971eaa802e00c64a39e56cbffab49067745db3f79778b2466f74dde63afe12cc"
+    }
+  ],
+  "crates/neoblender-render/src/pathtracer.rs": [
+    {
+      "id": 0,
+      "line": 97,
+      "ours": 15,
+      "theirs": 0,
+      "ours_id": "51c4f59eb8",
+      "theirs_id": "e3b0c44298",
+      "resolution": "保留集成实现。pub fn apply_render_settings(_scene: &Scene) {}",
+      "file_sha256": "179c155f2da75b37f688b04cf82bcaa6f74eb0ece8a5ad4ff662350b08eb8f07"
+    },
+    {
+      "id": 1,
+      "line": 2249,
+      "ours": 3,
+      "theirs": 1,
+      "ours_id": "4fc1df6fc4",
+      "theirs_id": "34b38f810b",
+      "resolution": "方向性玻璃离散事件跳过出射层二次衰减，与 Metal 保持一致。if !reciprocal_bsdf() {",
+      "file_sha256": "179c155f2da75b37f688b04cf82bcaa6f74eb0ece8a5ad4ff662350b08eb8f07"
+    },
+    {
+      "id": 2,
+      "line": 2600,
+      "ours": 0,
+      "theirs": 92,
+      "ours_id": "e3b0c44298",
+      "theirs_id": "52462aa0ab",
+      "resolution": "沿用集成版现有实现，未重复添加。fn glass_residual(u: f32, mass: f32, label: Label) -> f32 {",
+      "file_sha256": "179c155f2da75b37f688b04cf82bcaa6f74eb0ece8a5ad4ff662350b08eb8f07"
+    },
+    {
+      "id": 3,
+      "line": 4113,
+      "ours": 0,
+      "theirs": 1,
+      "ours_id": "e3b0c44298",
+      "theirs_id": "a98b92d750",
+      "resolution": "采用来线实现。let mut n_vol = 0;",
+      "file_sha256": "179c155f2da75b37f688b04cf82bcaa6f74eb0ece8a5ad4ff662350b08eb8f07"
+    },
+    {
+      "id": 4,
+      "line": 4170,
+      "ours": 36,
+      "theirs": 0,
+      "ours_id": "0fe2d832fb",
+      "theirs_id": "e3b0c44298",
+      "resolution": "保留集成实现。#[cfg(test)]",
+      "file_sha256": "179c155f2da75b37f688b04cf82bcaa6f74eb0ece8a5ad4ff662350b08eb8f07"
+    },
+    {
+      "id": 5,
+      "line": 4244,
+      "ours": 2,
+      "theirs": 4,
+      "ours_id": "6b88c366fa",
+      "theirs_id": "d79512b443",
+      "resolution": "保留集成实现。let ph = hg_phase(dot(d, ls.dir), volume::phase(medium, pv, ctx.fog_anisotropy));",
+      "file_sha256": "179c155f2da75b37f688b04cf82bcaa6f74eb0ece8a5ad4ff662350b08eb8f07"
+    },
+    {
+      "id": 6,
+      "line": 8435,
+      "ours": 7,
+      "theirs": 1,
+      "ours_id": "220ca9a619",
+      "theirs_id": "254d0e690e",
+      "resolution": "保留集成实现。let mut c = Closure { directional: false, caustics: 3,",
+      "file_sha256": "179c155f2da75b37f688b04cf82bcaa6f74eb0ece8a5ad4ff662350b08eb8f07"
+    }
+  ],
+  "crates/neoblender-render/src/pathtracer/transport.rs": [
+    {
+      "id": 0,
+      "line": 23,
+      "ours": 19,
+      "theirs": 1,
+      "ours_id": "6a99e65852",
+      "theirs_id": "7e655de651",
+      "resolution": "保留集成实现。let mut values = scene.cycles;",
+      "file_sha256": "c307d063da7f79096d8e5880e6f4120e53d767e3bd0ddfba6a024a3972b46b6f"
+    },
+    {
+      "id": 1,
+      "line": 52,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "53b4a254b9",
+      "theirs_id": "fe6d535fca",
+      "resolution": "保留集成实现。scene.cycles.map_or_else(|| super::source().map_or(requested, |r| r.max), |c| c.max_bounces)",
+      "file_sha256": "c307d063da7f79096d8e5880e6f4120e53d767e3bd0ddfba6a024a3972b46b6f"
+    },
+    {
+      "id": 2,
+      "line": 115,
+      "ours": 22,
+      "theirs": 0,
+      "ours_id": "e3e5b1515a",
+      "theirs_id": "e3b0c44298",
+      "resolution": "保留集成实现。#[test]",
+      "file_sha256": "c307d063da7f79096d8e5880e6f4120e53d767e3bd0ddfba6a024a3972b46b6f"
+    }
+  ],
+  "neoblender_bridge/compiler.py": [
+    {
+      "id": 0,
+      "line": 2119,
+      "ours": 10,
+      "theirs": 0,
+      "ours_id": "b106e4bd8c",
+      "theirs_id": "e3b0c44298",
+      "resolution": "保留集成实现。env = scene_dict.get(\"environment\") or {}",
+      "file_sha256": "002276ea298968de8e2199a1cc4413560ef95095991d4400a3457267599bf488"
+    }
+  ]
+}

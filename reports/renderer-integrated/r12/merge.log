@@ -1,0 +1,91 @@
+1 explore/renderer-core 7ddde60186bb64358678929a9db1949c56795845 merge 1
+Auto-merging crates/neoblender-ir/src/scene.rs
+Auto-merging crates/neoblender-render/src/metal_pt.metal
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/metal_pt.metal
+Auto-merging crates/neoblender-render/src/metal_pt.rs
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/metal_pt.rs
+Auto-merging crates/neoblender-render/src/metal_still.rs
+Auto-merging crates/neoblender-render/src/oidn.rs
+Auto-merging crates/neoblender-render/src/pathtracer.rs
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/pathtracer.rs
+Auto-merging crates/neoblender-render/src/pathtracer/transport.rs
+CONFLICT (add/add): Merge conflict in crates/neoblender-render/src/pathtracer/transport.rs
+Auto-merging neoblender_bridge/compiler.py
+CONFLICT (content): Merge conflict in neoblender_bridge/compiler.py
+Automatic merge failed; fix conflicts and then commit the result.
+1 explore/renderer-core 7ddde60186bb64358678929a9db1949c56795845 -c 0
+[explore/renderer-integrated d6a37f00] Integrate explore/renderer-core 7ddde601 for renderer R12 [skip ci]
+2 render-studio 85323c71ebc74109f239918d480ac43b7a62b3bf merge 0
+Already up to date.
+3 explore/renderer-caustics 42a87d5805d4a725c6e2c28a1dd8619502a4e01a merge 1
+Auto-merging bench/caustics/run.py
+Auto-merging crates/neoblender-ir/src/scene.rs
+Auto-merging crates/neoblender-render/src/metal_caustics.rs
+Auto-merging crates/neoblender-render/src/metal_pt.metal
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/metal_pt.metal
+Auto-merging crates/neoblender-render/src/metal_pt.rs
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/metal_pt.rs
+Auto-merging crates/neoblender-render/src/pathtracer.rs
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/pathtracer.rs
+Auto-merging crates/neoblender-render/src/pathtracer/transport.rs
+CONFLICT (add/add): Merge conflict in crates/neoblender-render/src/pathtracer/transport.rs
+Auto-merging neoblender_bridge/compiler.py
+CONFLICT (content): Merge conflict in neoblender_bridge/compiler.py
+Automatic merge failed; fix conflicts and then commit the result.
+3 explore/renderer-caustics 42a87d5805d4a725c6e2c28a1dd8619502a4e01a -c 0
+[explore/renderer-integrated 3f07873c] Integrate explore/renderer-caustics 42a87d58 for renderer R12 [skip ci]
+4 explore/video-denoise bf16028af6cbec30a12d0731e6bfaf5c96ad77a8 merge 1
+Auto-merging crates/neoblender-ir/src/scene.rs
+Auto-merging crates/neoblender-render/src/metal_pt.metal
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/metal_pt.metal
+Auto-merging crates/neoblender-render/src/metal_pt.rs
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/metal_pt.rs
+Auto-merging crates/neoblender-render/src/metal_temporal.rs
+Auto-merging crates/neoblender-render/src/pathtracer.rs
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/pathtracer.rs
+Auto-merging crates/neoblender-render/src/pathtracer/transport.rs
+CONFLICT (add/add): Merge conflict in crates/neoblender-render/src/pathtracer/transport.rs
+Auto-merging neoblender_bridge/compiler.py
+CONFLICT (content): Merge conflict in neoblender_bridge/compiler.py
+Automatic merge failed; fix conflicts and then commit the result.
+4 explore/video-denoise bf16028af6cbec30a12d0731e6bfaf5c96ad77a8 -c 0
+[explore/renderer-integrated 12ad3ac0] Integrate explore/video-denoise bf16028a for renderer R12 [skip ci]
+5 explore/volume-light cfbb21c2889fe604ab02bc899a383044799f9535 merge 1
+Auto-merging bench/core/quiet.py
+CONFLICT (content): Merge conflict in bench/core/quiet.py
+Auto-merging bench/core/test_quiet.py
+Auto-merging crates/neoblender-ir/src/scene.rs
+Auto-merging crates/neoblender-render/src/metal_pt.metal
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/metal_pt.metal
+Auto-merging crates/neoblender-render/src/metal_pt.rs
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/metal_pt.rs
+Auto-merging crates/neoblender-render/src/pathtracer.rs
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/pathtracer.rs
+Auto-merging crates/neoblender-render/src/pathtracer/replay_test.rs
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/pathtracer/replay_test.rs
+Auto-merging crates/neoblender-render/src/pathtracer/transport.rs
+CONFLICT (add/add): Merge conflict in crates/neoblender-render/src/pathtracer/transport.rs
+Auto-merging crates/neoblender-render/src/pathtracer/volume.rs
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/pathtracer/volume.rs
+Auto-merging neoblender_bridge/compiler.py
+CONFLICT (content): Merge conflict in neoblender_bridge/compiler.py
+Automatic merge failed; fix conflicts and then commit the result.
+5 explore/volume-light cfbb21c2889fe604ab02bc899a383044799f9535 -c 0
+[explore/renderer-integrated 762e2ad4] Integrate explore/volume-light cfbb21c2 for renderer R12 [skip ci]
+6 explore/production-scenes 1c00ffc933c0097ed275c10c7d586a7ba36f35fa merge 0
+Already up to date.
+7 explore/video-10x 322ad543c1f378d28a48aa72048bfae987f2d576 merge 1
+Auto-merging crates/neoblender-ir/src/scene.rs
+Auto-merging crates/neoblender-render/src/metal_pt.metal
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/metal_pt.metal
+Auto-merging crates/neoblender-render/src/metal_pt.rs
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/metal_pt.rs
+Auto-merging crates/neoblender-render/src/pathtracer.rs
+CONFLICT (content): Merge conflict in crates/neoblender-render/src/pathtracer.rs
+Auto-merging crates/neoblender-render/src/pathtracer/transport.rs
+CONFLICT (add/add): Merge conflict in crates/neoblender-render/src/pathtracer/transport.rs
+Auto-merging neoblender_bridge/compiler.py
+CONFLICT (content): Merge conflict in neoblender_bridge/compiler.py
+Automatic merge failed; fix conflicts and then commit the result.
+7 explore/video-10x 322ad543c1f378d28a48aa72048bfae987f2d576 -c 0
+[explore/renderer-integrated c4846285] Integrate explore/video-10x 322ad543 for renderer R12 [skip ci]

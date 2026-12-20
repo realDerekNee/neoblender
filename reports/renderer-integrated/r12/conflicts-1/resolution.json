@@ -1,0 +1,582 @@
+{
+  "crates/neoblender-render/src/metal_pt.metal": [
+    {
+      "id": 0,
+      "line": 991,
+      "ours": 1,
+      "theirs": 0,
+      "ours_id": "a276e0934d",
+      "theirs_id": "e3b0c44298",
+      "resolution": "保留玻璃折射率为 1 时的单位能量。",
+      "resolved_id": "a276e0934d"
+    },
+    {
+      "id": 1,
+      "line": 1051,
+      "ours": 2,
+      "theirs": 4,
+      "ours_id": "cf4b6a7abd",
+      "theirs_id": "cde4ed22d0",
+      "resolution": "严格档省略方向和焦散字段。",
+      "resolved_id": "cde4ed22d0"
+    },
+    {
+      "id": 2,
+      "line": 1224,
+      "ours": 2,
+      "theirs": 2,
+      "ours_id": "6343eb4500",
+      "theirs_id": "7d5aa47918",
+      "resolution": "集成闭包需要双层材质、粗糙度、透明和参考法线参数。",
+      "resolved_id": "6343eb4500"
+    },
+    {
+      "id": 3,
+      "line": 1247,
+      "ours": 2,
+      "theirs": 8,
+      "ours_id": "751e8edae1",
+      "theirs_id": "95afa4b2da",
+      "resolution": "严格档使用固定互易模型，产品档按场景赋值。",
+      "resolved_id": "95afa4b2da"
+    },
+    {
+      "id": 4,
+      "line": 1268,
+      "ours": 18,
+      "theirs": 4,
+      "ours_id": "5a92515da4",
+      "theirs_id": "cbea576b76",
+      "resolution": "保留生产布艺、背光、清漆法线和双层材质。",
+      "resolved_id": "5a92515da4"
+    },
+    {
+      "id": 5,
+      "line": 1514,
+      "ours": 11,
+      "theirs": 2,
+      "ours_id": "7dbcce245a",
+      "theirs_id": "d25c0a92d2",
+      "resolution": "保留凹凸可见性与额外波瓣。",
+      "resolved_id": "7dbcce245a"
+    },
+    {
+      "id": 6,
+      "line": 1719,
+      "ours": 4,
+      "theirs": 3,
+      "ours_id": "1bb61bdfe2",
+      "theirs_id": "19861e3529",
+      "resolution": "普通波瓣用严格档访问器，保留额外波瓣提前返回。",
+      "resolved_id": "5029e851fb"
+    },
+    {
+      "id": 7,
+      "line": 1955,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "77c335451a",
+      "theirs_id": "dd21d5c624",
+      "resolution": "折射检查经严格档访问器。",
+      "resolved_id": "dd21d5c624"
+    },
+    {
+      "id": 8,
+      "line": 1986,
+      "ours": 5,
+      "theirs": 4,
+      "ours_id": "d308d27769",
+      "theirs_id": "9313a282c8",
+      "resolution": "同时核验几何法线方向、概率和焦散，出射补偿改用严格档访问器。",
+      "resolved_id": "911a3c44fa"
+    },
+    {
+      "id": 9,
+      "line": 2005,
+      "ours": 1,
+      "theirs": 2,
+      "ours_id": "7ace13fee6",
+      "theirs_id": "e3fe4214af",
+      "resolution": "残留能量用严格档分支。",
+      "resolved_id": "e3fe4214af"
+    },
+    {
+      "id": 10,
+      "line": 3511,
+      "ours": 22,
+      "theirs": 3,
+      "ours_id": "d13fc03106",
+      "theirs_id": "279dd532fe",
+      "resolution": "保留透明深度计数及场景的焦散限幅判据。",
+      "resolved_id": "d13fc03106"
+    },
+    {
+      "id": 11,
+      "line": 3548,
+      "ours": 12,
+      "theirs": 2,
+      "ours_id": "d26d7b6b7b",
+      "theirs_id": "53b9c05e38",
+      "resolution": "保留分组光和体积的累加接口。",
+      "resolved_id": "d26d7b6b7b"
+    },
+    {
+      "id": 12,
+      "line": 3956,
+      "ours": 7,
+      "theirs": 1,
+      "ours_id": "4bc46c67c0",
+      "theirs_id": "656aa6984b",
+      "resolution": "保留光泽可见性、辅助图状态。",
+      "resolved_id": "4bc46c67c0"
+    },
+    {
+      "id": 13,
+      "line": 3985,
+      "ours": 488,
+      "theirs": 1,
+      "ours_id": "3e7669703d",
+      "theirs_id": "50c49aae22",
+      "resolution": "沿用全量状态初始化及曲线、体积和反射辅助函数。",
+      "resolved_id": "3e7669703d"
+    },
+    {
+      "id": 14,
+      "line": 5149,
+      "ours": 10,
+      "theirs": 15,
+      "ours_id": "7480f45679",
+      "theirs_id": "cc86af1342",
+      "resolution": "保留有界介质、密度网格和次表面采样。",
+      "resolved_id": "7480f45679"
+    },
+    {
+      "id": 15,
+      "line": 5323,
+      "ours": 16,
+      "theirs": 2,
+      "ours_id": "97060f91f6",
+      "theirs_id": "4a08f1be72",
+      "resolution": "保留透明穿过、介质和提前轮盘终止顺序。",
+      "resolved_id": "97060f91f6"
+    },
+    {
+      "id": 16,
+      "line": 5450,
+      "ours": 2,
+      "theirs": 2,
+      "ours_id": "49dae49c61",
+      "theirs_id": "c1ba9a181f",
+      "resolution": "用场景与生产路径的实际光泽过滤值。",
+      "resolved_id": "49dae49c61"
+    },
+    {
+      "id": 17,
+      "line": 5460,
+      "ours": 162,
+      "theirs": 1,
+      "ours_id": "65c599ba43",
+      "theirs_id": "b766cab74f",
+      "resolution": "保留双材质、辅助图、可见性、终止优化和发光贡献。",
+      "resolved_id": "65c599ba43"
+    },
+    {
+      "id": 18,
+      "line": 5664,
+      "ours": 56,
+      "theirs": 13,
+      "ours_id": "9dbcbc0116",
+      "theirs_id": "d0e681e235",
+      "resolution": "保留体积、选灯、阴影及反向抽样。",
+      "resolved_id": "9dbcbc0116"
+    },
+    {
+      "id": 19,
+      "line": 5772,
+      "ours": 11,
+      "theirs": 6,
+      "ours_id": "3cb9592f67",
+      "theirs_id": "fb7ffba49b",
+      "resolution": "逐类深度按集成路径处理，保留射线可见性。",
+      "resolved_id": "3cb9592f67"
+    },
+    {
+      "id": 20,
+      "line": 7589,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "3a75cc80a0",
+      "theirs_id": "a0d95adfe0",
+      "resolution": "保留锐利焦散与逐场景限幅的优先级。",
+      "resolved_id": "3a75cc80a0"
+    },
+    {
+      "id": 21,
+      "line": 8925,
+      "ours": 0,
+      "theirs": 1,
+      "ours_id": "e3b0c44298",
+      "theirs_id": "6e504e4541",
+      "resolution": "保留原位累加，不重复加光。",
+      "resolved_id": "e3b0c44298"
+    },
+    {
+      "id": 22,
+      "line": 8941,
+      "ours": 11,
+      "theirs": 16,
+      "ours_id": "dea9d246d9",
+      "theirs_id": "54727d2118",
+      "resolution": "保留波前的飞行记录、网格介质及附加阴影。",
+      "resolved_id": "dea9d246d9"
+    },
+    {
+      "id": 23,
+      "line": 9120,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "8928728fc4",
+      "theirs_id": "7160b7ff50",
+      "resolution": "波前与融合共用场景光泽过滤条件。",
+      "resolved_id": "8928728fc4"
+    },
+    {
+      "id": 24,
+      "line": 9145,
+      "ours": 10,
+      "theirs": 28,
+      "ours_id": "cf744c2b56",
+      "theirs_id": "57e1770431",
+      "resolution": "保留多材质发光 MIS 与辅助图，沿用集成玻璃采样。",
+      "resolved_id": "cf744c2b56"
+    },
+    {
+      "id": 25,
+      "line": 9280,
+      "ours": 3,
+      "theirs": 3,
+      "ours_id": "b3c7c3188a",
+      "theirs_id": "c6dfb1c087",
+      "resolution": "保留单波瓣、离散透射时的 MIS 与光泽状态。",
+      "resolved_id": "b3c7c3188a"
+    },
+    {
+      "id": 26,
+      "line": 9320,
+      "ours": 1,
+      "theirs": 10,
+      "ours_id": "6562fce867",
+      "theirs_id": "d90990fb60",
+      "resolution": "先给阴影乘路径权重，玻璃局部循环再追踪内联阴影。",
+      "resolved_id": "f959ce1a9b"
+    },
+    {
+      "id": 27,
+      "line": 9341,
+      "ours": 2,
+      "theirs": 1,
+      "ours_id": "73ed922b6c",
+      "theirs_id": "affe8f2fb9",
+      "resolution": "可见性掩码保留 27–30 位，漫反射标志独占第 31 位。",
+      "resolved_id": "0758b5677d"
+    },
+    {
+      "id": 28,
+      "line": 10224,
+      "ours": 3,
+      "theirs": 4,
+      "ours_id": "4dc2933aa8",
+      "theirs_id": "237f91ac8e",
+      "resolution": "同时保留焦散停采规则和窄缝标签 3。",
+      "resolved_id": "7168e5c924"
+    }
+  ],
+  "crates/neoblender-render/src/metal_pt.rs": [
+    {
+      "id": 0,
+      "line": 397,
+      "ours": 1,
+      "theirs": 4,
+      "ours_id": "b931f57738",
+      "theirs_id": "c6130783d7",
+      "resolution": "保留动画灯组的默认初值。",
+      "resolved_id": "b931f57738"
+    },
+    {
+      "id": 1,
+      "line": 829,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "a0a2079d6e",
+      "theirs_id": "d2ddd59b23",
+      "resolution": "沿用集成版宿主与着色器参数大小。",
+      "resolved_id": "a0a2079d6e"
+    },
+    {
+      "id": 2,
+      "line": 1809,
+      "ours": 8,
+      "theirs": 1,
+      "ours_id": "b0d2638faa",
+      "theirs_id": "7654e49b09",
+      "resolution": "保留特性、快门及灯组槽位，统一使用 inline_mode。",
+      "resolved_id": "4defe9ea8b"
+    },
+    {
+      "id": 3,
+      "line": 2125,
+      "ours": 2,
+      "theirs": 1,
+      "ours_id": "7885a86ef9",
+      "theirs_id": "f7bab98d50",
+      "resolution": "存在场景设置或特化时不复用静态库。",
+      "resolved_id": "7885a86ef9"
+    },
+    {
+      "id": 4,
+      "line": 2175,
+      "ours": 11,
+      "theirs": 2,
+      "ours_id": "e0226b3cea",
+      "theirs_id": "11aefc5886",
+      "resolution": "保留实际钳制、过滤及体积宏，增加玻璃局部循环宏。",
+      "resolved_id": "4145089fec"
+    },
+    {
+      "id": 5,
+      "line": 2199,
+      "ours": 4,
+      "theirs": 2,
+      "ours_id": "c7e0b3d9e5",
+      "theirs_id": "34207f309a",
+      "resolution": "加入玻璃步数，保留光泽上限与体积试采。",
+      "resolved_id": "dc63acf4d1"
+    },
+    {
+      "id": 6,
+      "line": 2307,
+      "ours": 1,
+      "theirs": 3,
+      "ours_id": "8567f194e4",
+      "theirs_id": "7128a811a1",
+      "resolution": "保留集成的雾特化缓存容量，按内联模式扩容。",
+      "resolved_id": "610075b24a"
+    },
+    {
+      "id": 7,
+      "line": 4437,
+      "ours": 1,
+      "theirs": 0,
+      "ours_id": "6824241a43",
+      "theirs_id": "e3b0c44298",
+      "resolution": "保留场景的焦散和玻璃引导位。",
+      "resolved_id": "6824241a43"
+    },
+    {
+      "id": 8,
+      "line": 4454,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "976b33f3e2",
+      "theirs_id": "d127ece6e8",
+      "resolution": "继续用有效光源数。",
+      "resolved_id": "976b33f3e2"
+    },
+    {
+      "id": 9,
+      "line": 4960,
+      "ours": 13,
+      "theirs": 12,
+      "ours_id": "343dcf069c",
+      "theirs_id": "b5eeff7c90",
+      "resolution": "纹理条带可压实，同时保留准备场景与有限雾的稀疏掩模。",
+      "resolved_id": "b7fbdbe6bb"
+    },
+    {
+      "id": 10,
+      "line": 5721,
+      "ours": 17,
+      "theirs": 5,
+      "ours_id": "0ef2240cdd",
+      "theirs_id": "2d9ae47efc",
+      "resolution": "保留体积批次上限，独立限制单样本玻璃批次。",
+      "resolved_id": "76122c900b"
+    },
+    {
+      "id": 11,
+      "line": 5847,
+      "ours": 9,
+      "theirs": 44,
+      "ours_id": "ce6df3896e",
+      "theirs_id": "ec03d80206",
+      "resolution": "Studio 单独生成相机射线，普通路径恢复紧凑条带分发。",
+      "resolved_id": "e324eb8406"
+    },
+    {
+      "id": 12,
+      "line": 5909,
+      "ours": 0,
+      "theirs": 4,
+      "ours_id": "e3b0c44298",
+      "theirs_id": "fe87f1f81d",
+      "resolution": "初始化仍只调度一个线程，条带仅用于生成射线和归并。",
+      "resolved_id": "e3b0c44298"
+    },
+    {
+      "id": 13,
+      "line": 6017,
+      "ours": 39,
+      "theirs": 6,
+      "ours_id": "6ca5c1b757",
+      "theirs_id": "9193b6d9cf",
+      "resolution": "焦散 eye 仍单独调度，玻璃轮数按步数向上取整。",
+      "resolved_id": "53959a482a"
+    },
+    {
+      "id": 14,
+      "line": 6406,
+      "ours": 6,
+      "theirs": 7,
+      "ours_id": "5dc25d4f3c",
+      "theirs_id": "bbeb9df72c",
+      "resolution": "散射保持每批一个样本，纹理条带按安全预算分批。",
+      "resolved_id": "3c38feb136"
+    }
+  ],
+  "crates/neoblender-render/src/pathtracer.rs": [
+    {
+      "id": 0,
+      "line": 97,
+      "ours": 15,
+      "theirs": 0,
+      "ours_id": "51c4f59eb8",
+      "theirs_id": "e3b0c44298",
+      "resolution": "保留场景兼容接口。",
+      "resolved_id": "51c4f59eb8"
+    },
+    {
+      "id": 1,
+      "line": 2752,
+      "ours": 4,
+      "theirs": 0,
+      "ours_id": "803619c681",
+      "theirs_id": "e3b0c44298",
+      "resolution": "保留受开关保护的旧玻璃对拍。",
+      "resolved_id": "803619c681"
+    },
+    {
+      "id": 2,
+      "line": 3050,
+      "ours": 1,
+      "theirs": 0,
+      "ours_id": "bef44f2c9f",
+      "theirs_id": "e3b0c44298",
+      "resolution": "保留锐利焦散的直接光深度判定。",
+      "resolved_id": "bef44f2c9f"
+    },
+    {
+      "id": 3,
+      "line": 4023,
+      "ours": 0,
+      "theirs": 1,
+      "ours_id": "e3b0c44298",
+      "theirs_id": "a98b92d750",
+      "resolution": "已具备体积计数，避免重复。",
+      "resolved_id": "e3b0c44298"
+    },
+    {
+      "id": 4,
+      "line": 4080,
+      "ours": 36,
+      "theirs": 0,
+      "ours_id": "0fe2d832fb",
+      "theirs_id": "e3b0c44298",
+      "resolution": "保留射线回放、锐利焦散与终止判定。",
+      "resolved_id": "0fe2d832fb"
+    },
+    {
+      "id": 5,
+      "line": 4154,
+      "ours": 2,
+      "theirs": 4,
+      "ours_id": "6b88c366fa",
+      "theirs_id": "d79512b443",
+      "resolution": "保留本地介质相函数及各向异性。",
+      "resolved_id": "6b88c366fa"
+    },
+    {
+      "id": 6,
+      "line": 4410,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "36b2e4932c",
+      "theirs_id": "97584b3bc5",
+      "resolution": "保留场景过滤与锐利焦散协调。",
+      "resolved_id": "36b2e4932c"
+    },
+    {
+      "id": 7,
+      "line": 4884,
+      "ours": 3,
+      "theirs": 0,
+      "ours_id": "07a119e18a",
+      "theirs_id": "e3b0c44298",
+      "resolution": "保留 CPU 玻璃采样开关。",
+      "resolved_id": "07a119e18a"
+    },
+    {
+      "id": 8,
+      "line": 5273,
+      "ours": 3,
+      "theirs": 0,
+      "ours_id": "f943643744",
+      "theirs_id": "e3b0c44298",
+      "resolution": "保留测试环境中关闭实验玻璃的默认值。",
+      "resolved_id": "f943643744"
+    }
+  ],
+  "crates/neoblender-render/src/pathtracer/transport.rs": [
+    {
+      "id": 0,
+      "line": 23,
+      "ours": 19,
+      "theirs": 1,
+      "ours_id": "6a99e65852",
+      "theirs_id": "7e655de651",
+      "resolution": "先用场景值，再兼容渲染设置。",
+      "resolved_id": "6a99e65852"
+    },
+    {
+      "id": 1,
+      "line": 52,
+      "ours": 1,
+      "theirs": 1,
+      "ours_id": "53b4a254b9",
+      "theirs_id": "fe6d535fca",
+      "resolution": "保留捕获场景反弹深度。",
+      "resolved_id": "53b4a254b9"
+    },
+    {
+      "id": 2,
+      "line": 115,
+      "ours": 0,
+      "theirs": 22,
+      "ours_id": "e3b0c44298",
+      "theirs_id": "e3e5b1515a",
+      "resolution": "加入严格档不影响产品逐场景设置的回归。",
+      "resolved_id": "e3e5b1515a"
+    }
+  ],
+  "neoblender_bridge/compiler.py": [
+    {
+      "id": 0,
+      "line": 2119,
+      "ours": 10,
+      "theirs": 0,
+      "ours_id": "b106e4bd8c",
+      "theirs_id": "e3b0c44298",
+      "resolution": "保留 Studio 环境与摄影设置，继续导出 Cycles 配置。",
+      "resolved_id": "b106e4bd8c"
+    }
+  ]
+}
