@@ -150,6 +150,9 @@ def native(src, job, dest):
     env = dict(
         os.environ, NB_MATERIAL_NODES="1", NB_PACK_IMAGES="1", NB_LARGE_ATLAS="1"
     )
+    # The original .blend already supplies both limits. Explicitly honor
+    # them in project comparisons regardless of the general product preset.
+    env.setdefault("NB_CLAMP_INDIRECT", "1")
     env.pop("NB_INSTANCED_PROFILE", None)
     dest.mkdir(parents=True, exist_ok=False)
     rows = []

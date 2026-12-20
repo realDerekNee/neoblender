@@ -57,6 +57,7 @@ def serve(root, output):
     start = time.monotonic()
     elapsed = 0.0
     count = 0
+    details = []
     while True:
         closed = (root / "end").exists()
         jobs = sorted(root.glob("*.task"))
@@ -64,9 +65,11 @@ def serve(root, output):
             t = time.monotonic()
             index = int(job.stem)
             arrays = [
-                np.load(root / f"{index}-{name}.npy", mmap_mode="r", allow_pickle=False)
+                np.load(root / f"{index}-{name}.npy", allow_pickle=False)
                 for name in ("v", "i", "n", "uv")
             ]
+            # normals_split_custom_set iterates rows through RNA. A memmap
+            # builds a Python memmap view for every corner. Keep base ndarrays.
             result = mikk_on_render_triangles(*arrays)
             if result.shape != (arrays[1].size, 4) or not np.isfinite(result).all():
                 raise ValueError("invalid tangent output")
@@ -77,9 +80,11 @@ def serve(root, output):
                 (root / f"{index}-{name}.npy").unlink()
             job.rename(job.with_suffix(".complete"))
             count += 1
-            elapsed += time.monotonic() - t
+            duration = time.monotonic() - t
+            elapsed += duration
+            details.append(dict(index=index, corners=len(result), ms=1000 * duration))
         if closed:
-            return dict(jobs=count, ms=1000 * elapsed)
+            return dict(jobs=count, ms=1000 * elapsed, details=details)
         if time.monotonic() - start > 105:
             raise TimeoutError("unfinished tangent export")
         if not jobs:

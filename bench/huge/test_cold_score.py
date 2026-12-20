@@ -63,6 +63,20 @@ class FirstFrame(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.assess()
 
+    def test_overlap_charged_once(self):
+        self.record["job"]["early"] = True
+        self.record["capture"]["published_ms"] = 1600
+        self.assertEqual(self.assess()["other_ms"], 850)
+        self.record["capture"]["published_ms"] = 2001
+        with self.assertRaises(ValueError):
+            self.assess()
+
+    def test_reject_different_effective_controls(self):
+        self.record["render"]["effective_controls"] = [[0, 0, 1, 1]]
+        self.timed["effective_controls"] = [[0, 10, 1, 1]]
+        with self.assertRaises(ValueError):
+            self.assess()
+
     def test_reject_other_measurements(self):
         for target, key, value in [
             (self.record, "sha256", "another project"),

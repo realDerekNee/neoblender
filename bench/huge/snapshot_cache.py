@@ -34,6 +34,9 @@ def producer(blender):
     sources.extend(
         first / name for name in ("bulk_mesh.py", "bulk_mesh.c", "material_ids.py")
     )
+    native = first.parents[1] / "target/release/libnbmesh.dylib"
+    if native.is_file():
+        sources.append(native)
     sources.extend(sorted((folder.parent / "production").glob("*.py")))
     # Include the executable as well as the exporter sources. No stale
     # assumption about the meaning of the application's version string.

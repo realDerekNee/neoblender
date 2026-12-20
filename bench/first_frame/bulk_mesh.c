@@ -42,7 +42,7 @@ static int expand(const Mesh *m, uint32_t base, uint32_t count, float *out) {
     for (uint32_t i = base; i < base+count; ++i) {
         float *p = out + ((size_t)m->first+i)*24;
         for (int j = 0; j < 3; ++j, p+=8) {
-            uint32_t k = (uint32_t)m->tri[i*3+(m->reverse ? 2-j:j)];
+            uint32_t k = (uint32_t)m->tri[(size_t)i*3+(m->reverse ? 2-j:j)];
             if (k >= m->corners) return -2;
             uint32_t v = (uint32_t)m->corner[k];
             if (v >= m->points) return -3;
@@ -50,13 +50,13 @@ static int expand(const Mesh *m, uint32_t base, uint32_t count, float *out) {
                 __builtin_memcpy(p, m->point+(size_t)v*3, 3*sizeof(float));
                 __builtin_memcpy(p+3, m->normal+(size_t)k*3, 3*sizeof(float));
             } else {
-            simd_float3 pos = v >= (m->points & ~3u) ? tail(m->point_tail,v)
-                                                    : transform(x,y,z,m->point+(size_t)v*3)+w;
-            simd_float3 n = transform(r,s,t,m->normal+(size_t)k*3);
-            n /= fmaxf(sqrtf(n.x*n.x + n.y*n.y + n.z*n.z), 1.e-20f);
-            if (k >= (m->corners & ~3u)) n=tail(m->normal_tail,k);
-            p[0]=pos.x; p[1]=pos.y; p[2]=pos.z;
-            p[3]=n.x; p[4]=n.y; p[5]=n.z;
+                simd_float3 pos = v >= (m->points & ~3u) ? tail(m->point_tail,v)
+                                                        : transform(x,y,z,m->point+(size_t)v*3)+w;
+                simd_float3 n = transform(r,s,t,m->normal+(size_t)k*3);
+                n /= fmaxf(sqrtf(n.x*n.x + n.y*n.y + n.z*n.z), 1.e-20f);
+                if (k >= (m->corners & ~3u)) n=tail(m->normal_tail,k);
+                p[0]=pos.x; p[1]=pos.y; p[2]=pos.z;
+                p[3]=n.x; p[4]=n.y; p[5]=n.z;
             }
             p[6]=m->uv ? m->uv[2*(size_t)k] : 0.f;
             p[7]=m->uv ? m->uv[2*(size_t)k+1] : 0.f;

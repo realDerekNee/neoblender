@@ -346,6 +346,14 @@ def render():
             ),
         )
 
+    project_device = [r.compositor_device, r.compositor_precision]
+    if job.get("compositor") == "gpu":
+        r.compositor_device = "GPU"
+        r.compositor_precision = "FULL"
+    configured = [r.compositor_device, r.compositor_precision]
+    expected = ["GPU", "FULL"] if job.get("compositor") == "gpu" else project_device
+    if configured != expected:
+        raise ValueError("wrong compositor")
     settings = transport()
     print("TRANSPORT", json.dumps(settings), flush=True)
     rows = []
@@ -366,6 +374,8 @@ def render():
             elapsed = (time.perf_counter() - t) * 1000
             times.append(elapsed)
             print("FRAME", spp, seed, elapsed, flush=True)
+            if [r.compositor_device, r.compositor_precision] != configured:
+                raise ValueError("compositor changed during render")
             if (c.samples, c.seed) != (spp, seed) or settings != transport():
                 raise ValueError("settings changed during render")
             if not rows and len(times) == 1:
@@ -410,6 +420,8 @@ def render():
         json.dumps(
             {
                 "transport": settings,
+                "configured": configured,
+                "project_device": project_device,
                 "project": describe(),
                 "rows": rows,
                 "blender": bpy.app.version_string,

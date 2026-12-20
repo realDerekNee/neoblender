@@ -180,6 +180,7 @@ if __name__ == "__main__":
     )
     p.add_argument("scenes", nargs="+", choices=SCENES)
     p.add_argument("--debug", action="store_true")
+    p.add_argument("--compositor", choices=["project", "gpu"], default="project")
     p.add_argument("--sweep", default="32:17431:1")
     p.add_argument(
         "--strategy", choices=["build", "traverse", "compact"], default="build"
@@ -189,6 +190,8 @@ if __name__ == "__main__":
     p.add_argument("--optimization", choices=["OFF", "INTERSECT", "FULL"])
     p.add_argument("--states", type=int, choices=[1048576, 2097152, 4194304])
     args = p.parse_args()
+    if args.compositor == "gpu" and (args.backend != "cycles" or args.debug):
+        p.error("GPU composition is a separate Cycles timing control")
     if (
         args.states or args.optimization or args.software_bvh or args.aux_passes
     ) and args.scenes != ["shot"]:

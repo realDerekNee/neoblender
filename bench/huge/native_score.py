@@ -92,6 +92,12 @@ def compare(key, src, tag, composite, cycles_prefix="", *, native_spp=32):
     measured = capture(
         BASE / (cycles_prefix + "probe") / key / "cycles", key, "cycles", True
     )
+    for record in (c, measured):
+        if (
+            record["job"].get("compositor", "project") != "project"
+            or record.get("configured") != record.get("project_device")
+        ):
+            raise ValueError("non-project Cycles compositor in formal timing")
     if c["transport"] != measured["transport"]:
         raise ValueError("different Cycles probe")
     settings = c["transport"]
@@ -124,6 +130,11 @@ def compare(key, src, tag, composite, cycles_prefix="", *, native_spp=32):
     if not all(p[field] == settings[field] for field in ["view", "look"]):
         raise ValueError("different film transform")
     camera = info["camera"]
+    if not np.array_equal(
+        np.asarray(n.get("effective_controls", camera[6:9]), dtype=np.float32),
+        np.asarray(camera[6:9], dtype=np.float32),
+    ):
+        raise ValueError("effective path controls differ from project")
     for i, keys in enumerate(
         [
             [

@@ -34,6 +34,7 @@ def validate(record, scene, snapshot, timed, post):
         or setup["count"] != 1
         or len(comp["rows"]) != 1
         or not render["metal_rt"]
+        or render.get("effective_controls") != timed.get("effective_controls")
         or render["replay"] is not None
         or render["border"] is not None
         or len(render["ms"]) != 1

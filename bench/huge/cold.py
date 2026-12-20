@@ -60,6 +60,9 @@ def measure(
         NB_LARGE_ATLAS="1",
         RAYON_NUM_THREADS="6",
     )
+    # The original .blend already supplies both limits. Explicitly honor
+    # them in project comparisons regardless of the general product preset.
+    env.setdefault("NB_CLAMP_INDIRECT", "1")
     env.pop("NB_INSTANCED_PROFILE", None)
     children = []
     peak = combined = 0
