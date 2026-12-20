@@ -11,7 +11,7 @@ import numpy as np
 import run
 from glass_six import idle_filter, scheduler_tick, untimed_film
 from product_six import product_ref
-from round_six import criteria, passing, qualified_ms, widths
+from round_six import criteria, focus_widths, passing, qualified_ms, widths
 
 
 class RoundSix(unittest.TestCase):
@@ -36,6 +36,7 @@ class RoundSix(unittest.TestCase):
         full = widths(scene)
         small = widths(scene[675:, :1320], 675)
         self.assertEqual(full, small)
+        self.assertEqual({k:v for k,v in full.items() if k[0]>=1249}, focus_widths(scene[810:,1215:1305]))
         self.assertEqual(len([x for x, _ in small if x >= 1249]), 18)
 
     def test_only_completed_matching_product_references_are_admitted(self):

@@ -94,9 +94,9 @@ def cy(name, w, stage, arg="0"):
     if not stage.startswith("part"):
         img = Image.open(dest / (("ref" if stage == "combine" else stage) + ".png"))
         height = w * 9 // 16
-        if stage.startswith("edge"):
+        if stage.startswith(("edge","prob")):
             height = rec["y1"] - rec["y0"]
-        pixel_width = rec["x1"] - rec["x0"] if stage.startswith(("strip", "edge")) else w
+        pixel_width = rec["x1"] - rec["x0"] if stage.startswith(("strip", "edge", "prob")) else w
         assert img.size == (pixel_width, height // 8 if stage.startswith("band") else height)
         img.verify()
     out.write_text(json.dumps(rec, indent=2))

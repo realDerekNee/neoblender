@@ -62,6 +62,8 @@ class GpuRounds:
                     estimate = {"water": 68, "ring": 65, "whisky": 115, "perfume_glass": 65}.get(scene, 115)
                 elif stage.startswith("edge"):
                     kind, estimate = "edge", 55
+                elif stage.startswith("prob"):
+                    kind, estimate = "focus", 18
                 elif str(args[-3]) == "640":
                     kind, estimate = ("small-ref", 105) if stage=="full" else ("small-cycles", 40)
                 elif stage.startswith("tier") and str(args[-3]) == "1920":
