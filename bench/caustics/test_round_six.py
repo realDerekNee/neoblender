@@ -1,12 +1,16 @@
 """CPU-only checks for the R6 reporting and serial admission path."""
 import contextlib
 import io
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 import numpy as np
 import run
-from glass_six import idle_filter
+from glass_six import idle_filter, untimed_film
+from product_six import product_ref
 from round_six import criteria, passing, qualified_ms, widths
 
 
@@ -33,6 +37,30 @@ class RoundSix(unittest.TestCase):
         small = widths(scene[675:, :1320], 675)
         self.assertEqual(full, small)
         self.assertEqual(len([x for x, _ in small if x >= 1249]), 18)
+
+    def test_only_completed_matching_product_references_are_admitted(self):
+        with TemporaryDirectory(dir=".") as d:
+            cy = Path(d)
+            image = cy / "full.png"
+            image.touch()
+            self.assertIsNone(product_ref(cy, "whisky", 640))
+            r = dict(w=640, h=360, scene="whisky", device="metal", seed=117, stage="full",
+                     clamp=0., glossy=0., glossy_bounces=8, max_bounces=12, diffuse_bounces=4,
+                     transmission_bounces=12, offset=0, count=8192, spp=8192, denoise=False,
+                     persistent_warmup=False, threshold=0.)
+            meta = cy / "full.json"
+            meta.write_text(json.dumps(r))
+            self.assertEqual(product_ref(cy, "whisky", 640), image)
+            for key, bad in [("glossy_bounces", 4), ("clamp", 10), ("glossy", .5), ("seed", 42),
+                             ("count", 2048), ("threshold", .01), ("denoise", True)]:
+                meta.write_text(json.dumps({**r, key: bad}))
+                with self.assertRaises(AssertionError):
+                    product_ref(cy, "whisky", 640)
+
+    def test_untimed_capture_never_handles_an_adaptive_or_neo_job(self):
+        for args in [[run.blender, "tier1536", "0.010"], ["gpu_bench", "full", "0"]]:
+            with self.assertRaises(AssertionError):
+                untimed_film(Path("unused"), args, NB_BENCH_TIMEOUT_S=1000)
 
     def test_sleep_tick_retries_under_original_deadline(self):
         now = [0]

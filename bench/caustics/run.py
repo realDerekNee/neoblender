@@ -53,8 +53,25 @@ class GpuRounds:
         if Path(args[0]).name == "Blender":
             kind = "strip" if any(str(x).startswith(("strip", "band", "part", "edge")) for x in args) else "cycles"
             estimate = 65 if kind == "strip" else 150
+            if len(args) > 6 and "product6" in Path(args[-4]).parts:
+                scene, stage = str(args[-5]), str(args[-2])
+                if stage.startswith("band"):
+                    # One 1920 x 135 fixed-spp camera region. Reserve
+                    # additional time for the longest through-glass rays.
+                    kind = "band-" + scene
+                    estimate = {"water": 68, "ring": 65, "whisky": 115, "perfume_glass": 65}.get(scene, 115)
+                elif stage.startswith("edge"):
+                    kind, estimate = "edge", 55
+                elif str(args[-3]) == "640":
+                    kind, estimate = ("small-ref", 105) if stage=="full" else ("small-cycles", 40)
+                elif stage.startswith("tier") and str(args[-3]) == "1920":
+                    kind = "tier-" + scene
+                    estimate = {"water": 85, "ring": 145, "whisky": 80, "perfume_glass": 60}.get(scene, 150)
         elif "1920" in args:
             kind, estimate = "hd", 70
+            if "product6" in Path(args[-1]).parts and len(args)>6 and args[1]=="still":
+                # Cold single-frame scans under the R6 product profile.
+                kind, estimate = "product-hd", 40
         else:
             kind, estimate = "short", 18
         needed = max(estimate, self.high.get(kind, 0))

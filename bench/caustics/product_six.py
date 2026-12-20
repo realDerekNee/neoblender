@@ -2,12 +2,41 @@
 import json
 import math
 from statistics import median
-import numpy as np
 from glass_score import fixed_film
-from round_six import (base, root, trials, limits, criteria, edges, row_for, key, read, load, sha,
-                       csvfile, out, passing, qualified_ms)
+from round_six import (root, trials, limits, criteria, edges, row_for, key, read, load, sha,
+                       csvfile, qualified_ms)
 
 prod = root / "product6"
+anchors = {
+    (1920, "ring"): "studio.t.l.j.x.c-r6native-3072-6-42-1",
+    (1920, "whisky"): "studio.t.l.j.z.c.cross-r6native-512-10-42-1",
+    (1920, "perfume_glass"): "studio.t.p.l.j.y.c.a2.cross-r6native-2560-3-42-1",
+    (1920, "water"): "cascade.d.n1440.s6.k131072.l.j.cic-r6native-768-5-42-1",
+    (640, "ring"): "studio.t.l.j.a1-r6native-3072-9-42-1",
+    (640, "water"): "cascade.d.n1152.s3.k131072.l.j-r6native-3072-5-42-1",
+    (640, "whisky"): "studio.t.l.j.q.c.a2.ord8-r6native-2560-10-42-1",
+    (640, "perfume_glass"): "studio.t.p.l.j.y.c.ord8-r6native-2048-3-42-1",
+}
+
+
+def check_settings(c, scene, width):
+    assert (c["w"], c["h"], c["scene"], c["device"]) == (width, width * 9 // 16, scene, "metal")
+    assert (c["clamp"], c["glossy"], c["glossy_bounces"], c["max_bounces"],
+            c["diffuse_bounces"], c["transmission_bounces"]) == (0, 0, 8, 12, 4, 12)
+
+
+def product_ref(cy, scene, width):
+    # Keep historical R4/R5 references entirely out of the post-port score.
+    film = fixed_film(cy)
+    if film is None:
+        return None
+    stages = ["full"] if film.stem == "full" else ["band" + str(i) for i in range(8)]
+    for stage in stages:
+        r = json.loads((cy / (stage + ".json")).read_text())
+        check_settings(r, scene, width)
+        assert (r["stage"], r["seed"], r["spp"], r["count"], r["offset"]) == (stage, 117, 8192, 8192, 0)
+        assert not (r["threshold"] or r["denoise"] or r["persistent_warmup"])
+    return film
 
 
 def compare():
@@ -19,7 +48,7 @@ def compare():
             continue
         path = prod / str(w) / scene
         cy = path / "cycles"
-        fixed = fixed_film(cy) or fixed_film(base / str(w) / scene / "cycles")
+        fixed = product_ref(cy,scene,w)
         if not fixed or not path.is_dir():
             continue
         ref, ref_sha = load(fixed), sha(fixed)
@@ -31,9 +60,8 @@ def compare():
         controls = []
         for j in sorted(cy.glob("tier*.json")):
             c = json.loads(j.read_text())
-            assert (c["w"], c["scene"], c["device"], c["seed"]) == (w,scene,"metal",42)
-            assert (c["clamp"],c["glossy"],c["glossy_bounces"],c["max_bounces"],
-                    c["diffuse_bounces"],c["transmission_bounces"]) == (0,0,8,12,4,12)
+            check_settings(c, scene, w)
+            assert c["seed"] == 42
             assert c["denoise"] and abs(c["threshold"]-.01)<1e-6 and c["spp"]==c["count"]
             assert c["offset"]==0 and not c["persistent_warmup"]
             controls.append(score(("cycles",j.with_suffix(".png"),42,c["spp"],c["ms"],j.stem)))
@@ -52,7 +80,9 @@ def compare():
     csvfile(prod/"profile.csv",ps)
     csvfile(prod/"comparisons.csv",ds)
     if any(q["scene"]=="water" and q["w"]==1920 for q in qs):
-        edges(qs,prod,prod/"1920/water/cycles")
+        previous = [q for q in read(root/"quality.csv") if q["w"]=="1920" and q["scene"]=="water"
+                    and q["role"]=="trial" and "-r5port-" in q["tag"]]
+        edges(qs+[{**q,"w":1920} for q in previous],prod,prod/"1920/water/cycles")
     return qs,ps,ds
 
 
@@ -64,8 +94,8 @@ def finalists(qs,ps,ds):
         rows = [r for r in ds if r["w"]==w and r["scene"]==scene and r["target"] and r["seed"]==42]
         if not rows:
             continue
-        first = next((r for r in rows if "-r6phys-" in r["tag"]),rows[0])
-        eligible = [r for r in rows if r["fastest_x"]]
+        first = next((r for r in rows if r["tag"]==anchors[w,scene]),rows[0])
+        eligible = [r for r in rows if r["fastest_x"] and not r["cpu_overlap"] and "-r6time" not in r["tag"]]
         best = min(eligible, key=lambda r:r["first_ms"], default=first)
         if w==1920 and scene in choices:
             best = next(r for r in rows if r["tag"]==choices[scene])

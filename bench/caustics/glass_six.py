@@ -118,6 +118,17 @@ def idle_filter(check=stationary):
         run.quiet.competing = original
 
 
+def untimed_film(log, args, **settings):
+    """Only independent, non-adaptive Cycles references. No timing rows."""
+    from physics_r5 import capture
+
+    assert set(settings) == {"NB_BENCH_TIMEOUT_S"}
+    assert args[0] == run.blender and str(args[-2]).startswith(("band", "edge", "full"))
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with run.serial_worker() as worker:
+        return capture(worker, log, args)
+
+
 def main(specs):
     print("worker", os.getpid(), time.strftime("%FT%T"), flush=True)
     with run.serial_worker(), idle_filter():
@@ -128,12 +139,14 @@ def main(specs):
                 with run.serial_worker() as worker:
                     render(worker)
             elif spec.startswith("p6."):
-                original = glass.base
+                original, measured = glass.base, run.guarded
                 try:
                     glass.base = original / "r6/product6"
+                    if spec.startswith(("p6.borders:", "p6.band", "p6.edge", "p6.full:")):
+                        run.guarded = untimed_film
                     glass.task(spec[3:])
                 finally:
-                    glass.base = original
+                    glass.base, run.guarded = original, measured
             else:
                 glass.task(spec)
     print("done", time.strftime("%FT%T"), flush=True)
