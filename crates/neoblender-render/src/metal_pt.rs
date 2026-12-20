@@ -4603,7 +4603,14 @@ impl GpuAnimSession {
                 _ => self.has_transmission || self.has_transparent || has_volume,
             };
 
-        let lanes = repair.as_ref().map_or(npx, |r| r.plan.live());
+        let lanes = repair.as_ref().map_or(npx, |r| {
+            // A converged observation can have a uniform check prefix and
+            // no suffix jobs. The gather still resolves the previous sums.
+            match r.plan.live() {
+                0 if r.plan.prefix > 0 && r.gather.is_some() => npx,
+                live => live,
+            }
+        });
         // A compact-only repair has no prefix. Adaptive observations first trace
         // the whole image, then continue the Sobol sequence on selected pixels.
         let prefix = repair.as_ref().map_or(0, |r| r.plan.prefix);

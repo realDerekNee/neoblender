@@ -244,11 +244,14 @@ impl Resolve {
         self.report_plan(frame, &plan, self.guide_paths - prior_paths)?;
         self.observation_paths += plan.paths(self.w as usize * self.h as usize);
         let live = plan.live();
-        let samples = if live == 0 { budget.prefix } else { budget.detail };
-        // Reusing sums from an identical Sobol prefix would count the
-        // same camera paths repeatedly. Keep the paired guide for change
-        // detection and use the bidirectional reprojection pass instead.
-        let accumulate = stationary && !budget.quality && live > 0 && samples > budget.prefix;
+        // Even an empty suffix needs the gather when every visible
+        // receiver passes the reuse test. Its new cost is just the prefix.
+        let accumulate = stationary && (budget.quality || live > 0) && budget.detail > budget.prefix;
+        let samples = if live == 0 && !accumulate {
+            budget.prefix
+        } else {
+            budget.detail
+        };
         if accumulate && self.sums.is_none() {
             let bytes = self.w as usize * self.h as usize * 16;
             self.sums = Some([alloc(s.g, bytes)?, alloc(s.g, bytes)?, alloc(s.g, bytes)?]);
@@ -266,11 +269,12 @@ impl Resolve {
                 prior: previous.map_or(guide, |x| x.1),
                 size: [self.w, self.h, *w, *h],
                 reset: previous.is_none(),
+                prefix: budget.prefix,
             })
         } else {
             None
         };
-        let pass = (live > 0 && samples > budget.prefix).then_some(Repair {
+        let pass = (samples > budget.prefix).then_some(Repair {
             indices: &self.indices,
             plan,
             image: None,
@@ -287,10 +291,7 @@ impl Resolve {
         if smooth.is_some() {
             self.previous = Some(d.clone());
             // Never let a skipped pass supply an older set of sums.
-            self.previous_guide = smooth
-                .as_ref()
-                .filter(|_| accumulate || budget.quality)
-                .map(|v| v.0.clone());
+            self.previous_guide = smooth.as_ref().filter(|_| accumulate).map(|v| v.0.clone());
         }
         // The external key filter receives a copy of the raw, per-pixel
         // normalized HDR image. Save only sensor rows used by light probes
@@ -542,7 +543,11 @@ impl Resolve {
         if let Some((_, stationary)) = classify {
             p.weights[2] = u32::from(stationary) as f32;
         }
-        p.size[3] = u32::from(classify.is_some() && self.previous.is_some());
+        p.size[3] = u32::from(
+            classify.is_some()
+                && self.previous.is_some()
+                && (!self.quality || p.weights[2] == 0. || self.previous_guide.is_some()),
+        );
         let cb = s.g.queue.commandBuffer().ok_or("temporal command")?;
         let enc = cb.computeCommandEncoder().ok_or("temporal encoder")?;
         let grid = MTLSize {
@@ -578,6 +583,10 @@ impl Resolve {
                 enc.setBuffer_offset_atIndex(Some(&self.count), 0, 3);
                 enc.setBuffer_offset_atIndex(Some(&self.indices), 0, 4);
                 enc.setBuffer_offset_atIndex(Some(self.previous.as_ref().unwrap_or(depth)), 0, 5);
+                // Guide bindings 6 and 7 persist from primary_depth above.
+                // The fixed-camera motion pass never uses the static-view
+                // forecast, so that storage can track guide values at refresh.
+                enc.setBuffer_offset_atIndex(Some(&self.forecast), 0, 8);
             }
             enc.dispatchThreads_threadsPerThreadgroup(grid, group);
         }
@@ -765,10 +774,12 @@ impl Budget {
         let scale = |n: u32, base: u32| (self.detail * n).div_ceil(base).clamp(self.prefix, self.detail);
         match self.stratum {
             // Contours, probe sites / nearby receivers, bright fields, other fields.
-            Stratum::Static if self.quality => [self.detail, scale(162, 168), scale(88, 168), scale(50, 168)],
+            Stratum::Static if self.quality => [self.detail, scale(162, 168), scale(88, 168), scale(27, 168)],
             // Moving silhouettes and interiors, curves, then grazing receivers.
             Stratum::Moving if self.quality && self.locked_camera() => {
-                [self.detail, self.detail, scale(42, 64), scale(37, 64)]
+                // Keep every refreshed tier distinguishable from the check prefix.
+                let fresh = |n| scale(n, 64).max((self.prefix + 1).min(self.detail));
+                [self.detail, self.detail, fresh(42), fresh(11)]
             }
             Stratum::Static => [self.detail, scale(128, 168), scale(42, 168), scale(17, 168)],
             Stratum::Moving if self.locked_camera() => [self.detail, scale(44, 64), scale(17, 64), scale(6, 64)],
@@ -782,8 +793,8 @@ fn repair_limits(samples: u32, quality: bool) -> [u32; TIERS] {
         // Disocclusions, sparse lighting measurements, bevels, dense penumbrae.
         return [
             samples,
-            (samples * 59).div_ceil(168),
-            (samples * 57).div_ceil(168),
+            (samples * 176).div_ceil(454),
+            (samples * 155).div_ceil(454),
             (samples * 388).div_ceil(454),
         ];
     }
@@ -815,6 +826,30 @@ mod temporal_queue_tests {
         assert!(Plan::new(20, 2, [64, 12, 1, 2], [1; TIERS]).is_err());
         assert!(Plan::new(20, 2, [64, 65, 16, 8], [1; TIERS]).is_err());
         assert!(Plan::new(20, 0, [64, 0, 16, 8], [0; TIERS]).is_err());
+    }
+
+    #[test]
+    fn fully_cached_observation_only_dispatches_the_check_prefix() {
+        let plan = Plan::new(512, 2, [153, 153, 101, 27], [0; TIERS]).unwrap();
+        let actual: Vec<_> = batches(Some(&plan), 512, 153, 4, 1, 2048).collect();
+        assert_eq!(actual.len(), 2);
+        assert!(actual.iter().all(|pass| pass.live == 0 && pass.samples == 1));
+        assert_eq!(plan.paths(512), 1024);
+    }
+
+    #[test]
+    fn refreshed_observation_never_aliases_the_history_check() {
+        for detail in 2..=2048 {
+            let b = Budget {
+                prefix: (detail / 8).clamp(1, 48),
+                detail,
+                coarse: 36,
+                divisor: 6,
+                stratum: Stratum::Moving,
+                quality: true,
+            };
+            assert!(b.limits().iter().all(|&n| n > b.prefix && n <= detail));
+        }
     }
 
     #[test]
@@ -995,6 +1030,7 @@ pub(super) struct Gather<'a> {
     prior: &'a Buffer,
     size: [u32; 4],
     reset: bool,
+    prefix: u32,
 }
 
 impl Gather<'_> {
@@ -1006,10 +1042,10 @@ impl Gather<'_> {
         let cb = g.queue.commandBuffer().ok_or("temporal sums")?;
         let enc = cb.computeCommandEncoder().ok_or("temporal sums encoder")?;
         enc.setComputePipelineState(self.pipeline);
-        let reset = u32::from(self.reset);
+        let state = [u32::from(self.reset), self.prefix];
         unsafe {
             enc.setBytes_length_atIndex(NonNull::from(&self.size).cast(), 16, 0);
-            enc.setBytes_length_atIndex(NonNull::from(&reset).cast(), 4, 1);
+            enc.setBytes_length_atIndex(NonNull::from(&state).cast(), 8, 1);
         }
         for (i, b) in [
             &acc.acc_c,

@@ -6,6 +6,9 @@ use crate::metal_pt::temporal::{Budget, Key, Neighbors, Resolve, Stratum};
 use crate::temporal::CameraFrame;
 use std::io::Write;
 
+#[path = "video_edge.rs"]
+mod video_edge;
+
 type Pose = (CameraFrame, f32, f32);
 
 // Reserve the short prefix for an opaque, unlit black absorber. It is
@@ -302,7 +305,7 @@ fn budgets(samples: u32, stratum: Stratum, pixels: u64, quality: bool) -> (Budge
     let quality = quality && (stratum == Stratum::Static || (stratum == Stratum::Moving && density < 16));
     let (base, focus, guide, divisor, repair) = match stratum {
         Stratum::Static if quality => (2, 222, 0, 1, 454),
-        Stratum::Moving if quality => (24, 153, 36, 6, 0),
+        Stratum::Moving if quality => (2, 153, 36, 6, 0),
         Stratum::Static => (2, 168, 0, 1, 168),
         Stratum::Fine => (10, 116, 0, 1, 192),
         Stratum::Moving | Stratum::MovingAndEdges if density >= 16 => (density, 256, 30, 2, 0),
@@ -431,6 +434,7 @@ pub(crate) fn render(
     let mut post = crate::metal_post::MetalPost::new(w, h)
         .ok()
         .and_then(|mut p| p.set_display(opt.view, opt.exposure).then_some(p));
+    let mut transition = (budget.quality && stratum == Stratum::Static && simple).then(video_edge::EdgeWindow::default);
     let mut emit = |index: usize, hdr: &[[f32; 3]]| -> Result<(), String> {
         let t = Instant::now();
         let mut image = if let Some(p) = &mut post {
@@ -457,7 +461,12 @@ pub(crate) fn render(
         }
         stats.tone_ms += t.elapsed().as_secs_f64() * 1000.;
         let t = Instant::now();
-        writer.write_all(&image.rgba).map_err(|e| e.to_string())?;
+        if let Some(window) = &mut transition {
+            window.push(image.rgba, w as usize, writer)
+        } else {
+            writer.write_all(&image.rgba)
+        }
+        .map_err(|e| e.to_string())?;
         stats.write_ms += t.elapsed().as_secs_f64() * 1000.;
         stats.frames_rendered += 1;
         Ok(())
@@ -567,6 +576,11 @@ pub(crate) fn render(
             earlier = Some(left);
             left = right;
         }
+    }
+    if let Some(window) = transition {
+        let t = Instant::now();
+        window.finish(w as usize, writer).map_err(|e| e.to_string())?;
+        stats.write_ms += t.elapsed().as_secs_f64() * 1000.;
     }
     renderer.sync_gpu_stats();
     if neoblender_ir::envvar::var_os("DEBUG").is_some() {
