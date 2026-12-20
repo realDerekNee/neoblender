@@ -11,3 +11,5 @@
 {"task": "R13-cone-a-F000", "event": "released", "at": 1797735480.618597}
 {"event": "acquired", "task": "R13-cone-b8-F000", "inode": 151888527, "wait": 460.09213204099797, "begin": 1797735971.7164109, "pid": 370, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797735480.618597, "ready": 1797735511.627104, "cooldown": 30.99957799911499}}
 {"task": "R13-cone-b8-F000", "event": "released", "at": 1797736000.9240692}
+{"event": "acquired", "task": "R13-cone-u16-F000", "inode": 151904181, "wait": 708.7573336660862, "begin": 1797736740.680374, "pid": 18908, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797736000.9240692, "ready": 1797736031.924706, "cooldown": 30.999503135681152}}
+{"task": "R13-cone-u16-F000", "event": "released", "at": 1797736848.814214}
