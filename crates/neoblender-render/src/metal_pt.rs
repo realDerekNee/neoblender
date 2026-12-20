@@ -820,6 +820,7 @@ struct AdaptiveGpu {
     plane_edge: u32,
     glass_floor: u32,
     glass_error: bool,
+    terminal_budget: u32,
     interior: bool,
     early_span: bool,
     stable_glass: bool,
@@ -846,6 +847,7 @@ impl AdaptiveGpu {
             plane_edge: 0,
             glass_floor: 0,
             glass_error: false,
+            terminal_budget: 0,
             interior: false,
             early_span: false,
             stable_glass: false,
@@ -897,7 +899,8 @@ impl AdaptiveGpu {
                 | (u32::from(self.interior && p.sample_start + p.sample_count == 48) << 7)
                 | (self.flat_end << 8)
                 | (self.plane_edge << 16)
-                | (u32::from(self.glass_error) << 20);
+                | (u32::from(self.glass_error) << 20)
+                | (self.terminal_budget << 21);
             // Shared storage. The previous adaptive command has completed.
             // Bright glass pixels can retire at the first decision. Keep
             // their projected extent when protecting reflected pixels at
@@ -3904,8 +3907,30 @@ fn render_attempt(
             && spp >= 64
             && adaptive_gpu.is_some()
             && neoblender_ir::envvar::var("CORE_GLASS_ERROR").as_deref() == Ok("1");
+        // The one-sample pilot is independent of the ordinary four-sample
+        // split, and is allowed only on the exterior of the glass span.
+        let margin = glass_error && walk && first == Some(4)
+            && neoblender_ir::envvar::var("CORE_GLASS_MARGIN").as_deref() == Ok("1");
+        let next_stop = |start| if margin && start == 0 { 1 } else { next_stop(start) };
+        let check_now = |done| (margin && done == 1) || check_now(done);
         if let Some(mask) = adaptive_gpu.as_mut() {
             mask.glass_error = glass_error;
+            if margin {
+                mask.neighbor = true;
+                if dbg {
+                    eprintln!("nb: exterior glass pilot with padded span");
+                }
+            }
+            if walk && glass_error && spp >= 96 {
+                mask.terminal_budget = match neoblender_ir::envvar::var("CORE_GLASS_BALANCE").as_deref() {
+                    Ok("32") => 32,
+                    Ok("48") => 48,
+                    _ => 0,
+                };
+                if dbg && mask.terminal_budget != 0 {
+                    eprintln!("nb: glass terminal={} primary=32/64", mask.terminal_budget);
+                }
+            }
         }
         let guarded_glass = serial_tiles && (glass_floor >= 48 || glass_error);
         if walk && !glass_error {
@@ -7796,7 +7821,7 @@ fn core_metal_budget_masks() {
             let params = Params {
                 width: w as u32,
                 height: h as u32,
-                guide_mode: 0x1800 | if pilot { 0 } else { 0x8000 },
+                guide_mode: 0x1800 | if pilot && floor == 8 { 0x8080 } else if pilot { 0 } else { 0x8000 },
                 adaptive_threshold: 0.25,
                 sample_count: samples,
                 adaptive_min_spp: 16,
@@ -7804,6 +7829,7 @@ fn core_metal_budget_masks() {
             };
             let mut mask = AdaptiveGpu::new(g, n, true).unwrap();
             mask.neighbor = pilot;
+            mask.glass_error = pilot && floor == 8;
             mask.glass_floor = floor;
             let mut tagged = vec![[0f32; 4]; n];
             for &i in hits {
@@ -7824,6 +7850,10 @@ fn core_metal_budget_masks() {
         // A single bright centre changes its two rings only. No second
         // dilation and no invocation can access outside the film.
         assert_eq!(test(17, 17, 1, false, &[]), 17 * 17 - 11 * 11);
+        // The 35x11 zero neighbourhood can stop only outside x=[12,28].
+        // A missed or absent object must leave every lane active.
+        assert_eq!(check(41, 17, 1, false, &[], 8), 41 * 17);
+        assert_eq!(check(41, 17, 1, false, &[8 * 41 + 20], 8), 41 * 17 - 18 * 11);
         assert_eq!(test(17, 17, 1, true, &[]), 17 * 17 - 11 * 11 + 16);
         assert_eq!(test(5, 2, 1, false, &[]), 10);
         // Mark a planar interior from the 16 surrounding probes.
@@ -7889,9 +7919,13 @@ fn core_metal_budget_masks() {
         }
         // A hot centre cannot change its own target. A dark neighbourhood
         // needs a 64-sample prefix even when both halves are exactly zero.
-        for (lum, second, expected) in [(0f32, 0f32, 64), (8., 8., 16), (8., 24., 32), (8., 56., 64)] {
+        for (lum, second, expected, cap) in [
+            (0f32, 0f32, 64, 0), (8., 8., 16, 0), (8., 24., 32, 0), (8., 56., 64, 0),
+            (0., 0., 64, 32), (8., 8., 32, 32), (8., 24., 64, 48), (8., 56., 64, 48),
+        ] {
             let mut mask = AdaptiveGpu::new(g, n, true).unwrap();
             mask.glass_error = true;
+            mask.terminal_budget = cap;
             let mut rgb = vec![[lum, lum, lum, second]; n];
             rgb[n / 2] = [128., 128., 128., 16384.];
             let color = buf_with(&g.dev, &rgb).unwrap();
@@ -7911,6 +7945,33 @@ fn core_metal_budget_masks() {
                 let tag = unsafe { mask.active.contents().as_ptr().cast::<u32>().add(n / 2).read() };
                 assert_eq!(tag, if step < expected { expected } else { 0 });
             }
+        }
+        // An isolated terminal pixel can stop at the cap, without
+        // making the adjacent guided receiver converge. A single mixed
+        // neighbour must revoke the cap.
+        for mixed in [false, true] {
+            let mut mask = AdaptiveGpu::new(g, n, true).unwrap();
+            mask.glass_error = true;
+            mask.terminal_budget = 32;
+            let params = Params {
+                width: w as u32, height: w as u32, guide_mode: 0x9880,
+                adaptive_threshold: 0.1, sample_start: 16, sample_count: 16,
+                ..Default::default()
+            };
+            let mut rgb = vec![[0f32;4];n];
+            rgb[n/2][0]=128.;
+            let c=buf_with(&g.dev, &rgb).unwrap();
+            let aux=buf_with(&g.dev, &vec![[0f32,0.,0.,32.];n]).unwrap();
+            let mut guides=vec![[0f32;4];n];
+            guides[n/2+2][0]=32.;
+            let normals=buf_with(&g.dev,&guides).unwrap();
+            let mut half=vec![[0f32;4];n];
+            half[n/2-1][3]=if mixed {1.} else {0.};
+            mask.half_sum=buf_with(&g.dev,&half).unwrap();
+            crate::metal_still::run(true,0,|a|mask.check(g,&params,&c,&aux,&normals,a)).unwrap();
+            let tags=unsafe { std::slice::from_raw_parts(mask.active.contents().as_ptr().cast::<u32>(), n) };
+            assert_eq!(tags[n/2],u32::from(mixed));
+            assert_eq!(tags[n/2+1],1);
         }
         // Projected interval [25,61] plus eight pixels on either side.
         assert_eq!(test(97, 1, 4, false, &[25, 61]), 53);

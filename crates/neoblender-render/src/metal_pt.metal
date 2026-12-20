@@ -5588,7 +5588,24 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
     if(P.sample_start+P.sample_count==1u && (atomic_load_explicit(&limits[3],memory_order_relaxed)&32u)) {
         uint code=atomic_load_explicit(&limits[3],memory_order_relaxed);
         bool planes=((code>>8)&255u)!=0u;
-        own[i]=still_neighbors_flat(i,P.width,P.height,planes,(code>>16)&7u,sum,aov,normals);
+        if ((code&(1u<<20)) && (P.guide_mode&0xc080u)==0x8080u) {
+            // Exterior pilot. Include every observed primary glass hit. No
+            // observed glass means no stopping. Full 4/8-sample checks remain
+            // mandatory in the padded interval, including the reflected image.
+            bool through=half_sum[i].w>0.f;
+            uint x=i%P.width;
+            uint l=simd_max(through ? P.width-x : 0u);
+            uint r=simd_max(through ? x+1u : 0u);
+            if(simd_is_first() && r) {
+                atomic_fetch_max_explicit(&limits[1],l,memory_order_relaxed);
+                atomic_fetch_max_explicit(&limits[2],r,memory_order_relaxed);
+            }
+            // Use the two disjoint neighbour rings only. Discard the opaque
+            // plane tags so they cannot change a later glass decision.
+            own[i]=still_neighbors_flat(i,P.width,P.height,true,0u,sum,aov,normals)==1u ? 1u:0u;
+        } else {
+            own[i]=still_neighbors_flat(i,P.width,P.height,planes,(code>>16)&7u,sum,aov,normals);
+        }
         return;
     }
     float n=max(aov[i].w,1.f);
@@ -5638,8 +5655,9 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
                 // E[L^2]/E[L]^2 over 64 observations. Low confidence
                 // receives the conservative cap. Mixed edges use split error.
                 float e2=energy*energy;
+                bool balance=(atomic_load_explicit(&limits[3],memory_order_relaxed)>>21)!=0u;
                 own[i]=(energy<0.064f || 64.f*second>4.f*e2) ? 64u :
-                    (64.f*second>2.f*e2 ? 32u : 16u);
+                    (64.f*second>2.f*e2 ? (balance ? 64u : 32u) : (balance ? 32u : 16u));
                 return;
             }
         }
@@ -5797,7 +5815,27 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
         if (lum > 0.01f && sum[i].w <= 3.25f * n * lum * lum)
             threshold *= 3.f;
     }
-    own[i]=err<threshold?1u:0u;
+    uint mark=err<threshold?1u:0u;
+    // A view of a specular receiver can have a large split error despite
+    // a low contribution to the film error. Protect mixed edges and
+    // receivers with a non-specular guide in any neighbouring sample.
+    // Carry a separate bit through the dilation fence: the centre's
+    // local cap cannot change another pixel's convergence decision.
+    if ((P.guide_mode&0xc080u)==0x8080u && half_sum[i].w==0.f &&
+        (P.sample_start+P.sample_count==32u || P.sample_start+P.sample_count==48u) &&
+        (atomic_load_explicit(&limits[3],memory_order_relaxed)>>21)==P.sample_start+P.sample_count) {
+        uint x=i%P.width, y=i/P.width;
+        bool ok=x>0u && x+1u<P.width && y>0u && y+1u<P.height;
+        if(ok) {
+            for(int dy=-1;dy<=1;++dy) for(int dx=-1;dx<=1;++dx) {
+                if(dx==0 && dy==0) continue;
+                uint j=uint(int(y)+dy)*P.width+uint(int(x)+dx);
+                ok=ok && half_sum[j].w==0.f && all(abs(normals[j].xyz)<0.01f*max(aov[j].w,1.f));
+            }
+        }
+        if(ok) mark |= 128u;
+    }
+    own[i]=mark;
 }
 kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *own [[buffer(1)]],
     device uint *active [[buffer(2)]],device atomic_uint *count [[buffer(3)]],device uint *indices [[buffer(4)]],uint2 gid [[thread_position_in_grid]]) {
@@ -5806,7 +5844,9 @@ kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *
         uint i=gid.y*P.width+gid.x;
         bool conv=true;
         bool protect=false;
-        bool glass_min=(P.guide_mode&0xc000u)==0x8000u && P.sample_start+P.sample_count==4u;
+        bool glass_min=(P.guide_mode&0xc000u)==0x8000u &&
+            (P.sample_start+P.sample_count==4u ||
+             (P.sample_start+P.sample_count==1u && (atomic_load_explicit(&count[3],memory_order_relaxed)&(1u<<20))));
         if (glass_min || ((P.guide_mode&0xc000u)==0xc000u && P.adaptive_min_spp>0u &&
             (P.sample_start+P.sample_count>P.adaptive_min_spp ||
              (atomic_load_explicit(&count[3],memory_order_relaxed)&1u)!=0u))) {
@@ -5828,6 +5868,8 @@ kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *
         bool slots=plane_end!=0u && ((options>>16)&7u)==5u;
         if(target!=0u) {
             conv=P.sample_start+P.sample_count>=target;
+        } else if((own[i]&128u)!=0u) {
+            conv=true;
         } else if(slots && active[i]==3u && P.sample_start+P.sample_count<32u) {
             // Only prevent retirement. Do not force neighbours to continue,
             // or retire a high-error pixel at the minimum.
@@ -5838,10 +5880,10 @@ kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *
            own[i]==3u && (atomic_load_explicit(&count[3],memory_order_relaxed)&128u)) {
             conv=true;
         } else if(pilot) {
-            conv=own[i]==1u;
+            conv=own[i]==1u && !protect;
         } else for(int y=max(0,int(gid.y)-1);y<=min(int(P.height)-1,int(gid.y)+1);++y)
             for(int x=max(0,int(gid.x)-1);x<=min(int(P.width)-1,int(gid.x)+1);++x) {
-                uint mark=own[uint(y)*P.width+uint(x)];
+                uint mark=own[uint(y)*P.width+uint(x)]&127u;
                 conv=conv && mark!=0u && !(protect && mark==2u);
             }
         stay=active[i]!=0u && !conv;
