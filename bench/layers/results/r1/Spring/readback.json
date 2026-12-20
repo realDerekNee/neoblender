@@ -1,0 +1,43 @@
+{
+  "View Layer": {
+    "count": 3,
+    "same_order": true,
+    "missing": [],
+    "extra": [],
+    "sockets": [
+      [
+        "Combined",
+        "RGBA",
+        "Combined"
+      ],
+      [
+        "Alpha",
+        "VALUE",
+        "Alpha"
+      ],
+      [
+        "Depth",
+        "VALUE",
+        "Depth"
+      ]
+    ]
+  },
+  "Composite": {
+    "count": 2,
+    "same_order": true,
+    "missing": [],
+    "extra": [],
+    "sockets": [
+      [
+        "Combined",
+        "RGBA",
+        "Combined"
+      ],
+      [
+        "Alpha",
+        "VALUE",
+        "Alpha"
+      ]
+    ]
+  }
+}

@@ -1,0 +1,170 @@
+{
+  "Composite.same-input": {
+    "pixels": 12800,
+    "pixels_above_one_either": 468,
+    "actual_max": 489.58441162109375,
+    "reference_max": 489.322021484375,
+    "worst_xy_from_top_left": [
+      80,
+      22
+    ],
+    "worst_actual": [
+      489.58441162109375,
+      21.420391082763672,
+      0.0
+    ],
+    "worst_reference": [
+      489.322021484375,
+      17.563888549804688,
+      0.0
+    ],
+    "pixel_rmse_p50_p90_p99": [
+      0.0005647720481452587,
+      0.001846287796692277,
+      0.029842000717675014
+    ],
+    "top_1pct_count": 128,
+    "top_1pct_squared_error_share": 0.9983657121013904,
+    "above_one_squared_error_share": 0.9992058657668554
+  },
+  "Composite.native": {
+    "pixels": 12800,
+    "pixels_above_one_either": 1141,
+    "actual_max": 25.149368286132812,
+    "reference_max": 489.322021484375,
+    "worst_xy_from_top_left": [
+      80,
+      22
+    ],
+    "worst_actual": [
+      1.6586421728134155,
+      1.4436806440353394,
+      1.2368786334991455
+    ],
+    "worst_reference": [
+      489.322021484375,
+      17.563888549804688,
+      0.0
+    ],
+    "pixel_rmse_p50_p90_p99": [
+      0.013221958871703209,
+      0.48019175870520026,
+      7.534570877259059
+    ],
+    "top_1pct_count": 128,
+    "top_1pct_squared_error_share": 0.9861589480117753,
+    "above_one_squared_error_share": 0.9997255287511945
+  },
+  "Background.Combined": {
+    "pixels": 12800,
+    "pixels_above_one_either": 20,
+    "actual_max": 0.5752875208854675,
+    "reference_max": 3.1239125728607178,
+    "worst_xy_from_top_left": [
+      46,
+      37
+    ],
+    "worst_actual": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "worst_reference": [
+      3.1239125728607178,
+      2.5369317531585693,
+      0.11706423759460449
+    ],
+    "pixel_rmse_p50_p90_p99": [
+      2.6208758845179767e-06,
+      0.02451566979682492,
+      0.1058081844086723
+    ],
+    "top_1pct_count": 128,
+    "top_1pct_squared_error_share": 0.9337934440559533,
+    "above_one_squared_error_share": 0.6881952872582198
+  },
+  "Foreground.Combined": {
+    "pixels": 12800,
+    "pixels_above_one_either": 1041,
+    "actual_max": 8.792463302612305,
+    "reference_max": 62.38080978393555,
+    "worst_xy_from_top_left": [
+      79,
+      22
+    ],
+    "worst_actual": [
+      1.67098069190979,
+      1.223023772239685,
+      0.9616632461547852
+    ],
+    "worst_reference": [
+      62.38080978393555,
+      9.612367630004883,
+      0.48373788595199585
+    ],
+    "pixel_rmse_p50_p90_p99": [
+      0.0,
+      0.3860268163725645,
+      2.930044813956398
+    ],
+    "top_1pct_count": 128,
+    "top_1pct_squared_error_share": 0.8578010485530577,
+    "above_one_squared_error_share": 0.991772531010532
+  },
+  "Fog_foreground.Combined": {
+    "pixels": 12800,
+    "pixels_above_one_either": 0,
+    "actual_max": 0.06673668324947357,
+    "reference_max": 0.5025380849838257,
+    "worst_xy_from_top_left": [
+      93,
+      45
+    ],
+    "worst_actual": [
+      0.0024150446988642216,
+      0.0012946011265739799,
+      0.00041729616350494325
+    ],
+    "worst_reference": [
+      0.5015141367912292,
+      0.26884007453918457,
+      0.08665676414966583
+    ],
+    "pixel_rmse_p50_p90_p99": [
+      0.00554592267043649,
+      0.03903961271064499,
+      0.16494600968438766
+    ],
+    "top_1pct_count": 128,
+    "top_1pct_squared_error_share": 0.17297365837047196,
+    "above_one_squared_error_share": 0.0
+  },
+  "Fog_background.Combined": {
+    "pixels": 12800,
+    "pixels_above_one_either": 0,
+    "actual_max": 0.01886647380888462,
+    "reference_max": 0.27043139934539795,
+    "worst_xy_from_top_left": [
+      46,
+      40
+    ],
+    "worst_actual": [
+      0.01675569638609886,
+      0.008982004597783089,
+      0.002895220648497343
+    ],
+    "worst_reference": [
+      0.27043139934539795,
+      0.1454889476299286,
+      0.04681681841611862
+    ],
+    "pixel_rmse_p50_p90_p99": [
+      4.171152204288192e-05,
+      0.0035387997856811187,
+      0.011161470261910935
+    ],
+    "top_1pct_count": 128,
+    "top_1pct_squared_error_share": 0.8417898255783474,
+    "above_one_squared_error_share": 0.0
+  }
+}

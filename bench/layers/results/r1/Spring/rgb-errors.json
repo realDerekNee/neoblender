@@ -1,0 +1,86 @@
+{
+  "Composite.same-input": {
+    "pixels": 12800,
+    "pixels_above_one_either": 157,
+    "actual_max": 13.322162628173828,
+    "reference_max": 13.322162628173828,
+    "worst_xy_from_top_left": [
+      78,
+      75
+    ],
+    "worst_actual": [
+      4.534419059753418,
+      0.815837025642395,
+      0.3492518961429596
+    ],
+    "worst_reference": [
+      4.507491588592529,
+      0.7374734878540039,
+      0.3429574966430664
+    ],
+    "pixel_rmse_p50_p90_p99": [
+      0.001336625545342916,
+      0.006822832176692269,
+      0.01070041479606676
+    ],
+    "top_1pct_count": 128,
+    "top_1pct_squared_error_share": 0.2214460139520946,
+    "above_one_squared_error_share": 0.09723211073423058
+  },
+  "Composite.native": {
+    "pixels": 12800,
+    "pixels_above_one_either": 9931,
+    "actual_max": 16.65138816833496,
+    "reference_max": 13.322162628173828,
+    "worst_xy_from_top_left": [
+      71,
+      23
+    ],
+    "worst_actual": [
+      16.65138816833496,
+      5.9454569816589355,
+      3.646951913833618
+    ],
+    "worst_reference": [
+      0.0,
+      0.018568113446235657,
+      0.07231857627630234
+    ],
+    "pixel_rmse_p50_p90_p99": [
+      0.7617856903536145,
+      0.8957539497609193,
+      1.1039301900186809
+    ],
+    "top_1pct_count": 128,
+    "top_1pct_squared_error_share": 0.11394547041699503,
+    "above_one_squared_error_share": 0.9710367779816322
+  },
+  "View Layer.Combined": {
+    "pixels": 12800,
+    "pixels_above_one_either": 9912,
+    "actual_max": 15.609481811523438,
+    "reference_max": 12.377840042114258,
+    "worst_xy_from_top_left": [
+      71,
+      23
+    ],
+    "worst_actual": [
+      15.609481811523438,
+      5.592788219451904,
+      3.4415667057037354
+    ],
+    "worst_reference": [
+      0.05733202025294304,
+      0.07278432697057724,
+      0.09492503106594086
+    ],
+    "pixel_rmse_p50_p90_p99": [
+      0.7406624402792457,
+      0.8652028585245971,
+      1.040102539718248
+    ],
+    "top_1pct_count": 128,
+    "top_1pct_squared_error_share": 0.10728724237618463,
+    "above_one_squared_error_share": 0.9698312760170318
+  }
+}

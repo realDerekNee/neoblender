@@ -1,0 +1,140 @@
+{
+  "frame": 5,
+  "enabled": [
+    {
+      "spp": 4,
+      "width": 160,
+      "height": 80,
+      "triangles": 2281462,
+      "expanded_triangles": 9721265236,
+      "extra_instances": 465726,
+      "layer": "View Layer",
+      "max_abs_residual": 9.5367431640625e-07,
+      "max_abs_remodulated": 0.5303208827972412,
+      "crypto_overflow": 0.0,
+      "material_paths": {
+        "fallback": 19,
+        "nodes": 36
+      },
+      "approximated": 22,
+      "notes": [
+        [
+          "GEO_spring_eye_cornea.l",
+          "camera + glossy pane"
+        ],
+        [
+          "GEO_spring_eye_cornea.r",
+          "camera + glossy pane"
+        ],
+        [
+          "LGT-face_key",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT_rim_cold",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT-face_rim",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT-face_term",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT-bg_fill.004",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT-fill",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT-spec.001",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT-spec",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT-body_fill",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT-bg_fill.003",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT-bg_fill.002",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT-spring_bounce",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT-autumn_bounce_body",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT-autumn_bounce_face",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT-bg_fill.001",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT-bg_fill",
+          "disk as equal-area rectangle"
+        ]
+      ],
+      "baked_tiles": 25,
+      "channels": [
+        "View Layer.Combined",
+        "View Layer.Depth"
+      ]
+    }
+  ],
+  "nodes": {
+    "CompositorNodeViewer": 1,
+    "ShaderNodeMix": 2,
+    "NodeReroute": 1,
+    "CompositorNodeRLayers": 1,
+    "CompositorNodeMask": 1,
+    "CompositorNodeFilter": 1,
+    "CompositorNodeGroup": 1,
+    "NodeGroupInput": 1,
+    "CompositorNodeBlur": 1,
+    "CompositorNodeInvert": 1,
+    "CompositorNodeEllipseMask": 1,
+    "NodeGroupOutput": 2,
+    "CompositorNodeCurveRGB": 1,
+    "CompositorNodeRelativeToPixel": 1,
+    "CompositorNodeSeparateColor": 1,
+    "CompositorNodeSetAlpha": 1,
+    "ShaderNodeVectorMath": 1
+  },
+  "evaluated": {
+    "NodeReroute": 1,
+    "CompositorNodeGroup": 1,
+    "CompositorNodeSetAlpha": 1,
+    "ShaderNodeMix": 2,
+    "NodeGroupInput": 2,
+    "CompositorNodeFilter": 1,
+    "CompositorNodeMask": 1,
+    "CompositorNodeRLayers": 1,
+    "CompositorNodeCurveRGB": 1,
+    "ShaderNodeVectorMath": 1,
+    "CompositorNodeInvert": 1,
+    "CompositorNodeBlur": 1,
+    "CompositorNodeEllipseMask": 1,
+    "CompositorNodeRelativeToPixel": 1,
+    "CompositorNodeSeparateColor": 1
+  },
+  "transport": "Metal",
+  "compositor": "NumPy/SciPy",
+  "autoexec": false
+}

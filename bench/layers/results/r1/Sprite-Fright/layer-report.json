@@ -1,0 +1,329 @@
+{
+  "frame": 155,
+  "enabled": [
+    {
+      "spp": 4,
+      "width": 160,
+      "height": 80,
+      "triangles": 5236228,
+      "expanded_triangles": 8287592446,
+      "extra_instances": 3624565,
+      "layer": "Background",
+      "max_abs_residual": 2.9802322387695312e-08,
+      "max_abs_remodulated": 2.9802322387695312e-08,
+      "crypto_overflow": 0.0,
+      "material_paths": {
+        "fallback": 85,
+        "fixed": 1,
+        "nodes": 91
+      },
+      "approximated": 97,
+      "notes": [
+        [
+          "LGT-fill",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT-rim_bird",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT-fill_soft.neutral",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT-key_sun_local",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT-rim",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "plants_leaf.bracken.stem [plants.blend]",
+          "mixed legacy BSDF, subsurface weight 1 omitted, transmission and metal retained"
+        ]
+      ],
+      "baked_tiles": 49,
+      "emission_fields": [
+        {
+          "name": "ENV-fog_beam_bg",
+          "side": 256,
+          "mask": 2
+        },
+        {
+          "name": "ENV-fog_beam",
+          "side": 256,
+          "mask": 2
+        }
+      ],
+      "displacement_fields": 11,
+      "channels": [
+        "Background.Combined",
+        "Background.Emission",
+        "Background.Normal",
+        "Background.Depth",
+        "Background.Diffuse Color",
+        "Background.CryptoMaterial00",
+        "Background.CryptoMaterial01",
+        "Background.CryptoMaterial02"
+      ]
+    },
+    {
+      "spp": 4,
+      "width": 160,
+      "height": 80,
+      "triangles": 5413540,
+      "expanded_triangles": 8287769758,
+      "extra_instances": 3624565,
+      "layer": "Foreground",
+      "max_abs_residual": 9.5367431640625e-07,
+      "max_abs_remodulated": 9.5367431640625e-07,
+      "crypto_overflow": 0.0,
+      "material_paths": {
+        "fallback": 89,
+        "fixed": 1,
+        "nodes": 91
+      },
+      "approximated": 101,
+      "notes": [
+        [
+          "GEO-bird_body.feathers",
+          "camera only"
+        ],
+        [
+          "GEO-bird_wings.feathers",
+          "camera only"
+        ],
+        [
+          "GEO-bird_legs.feathers",
+          "camera only"
+        ],
+        [
+          "GEO-ellie_eye_highlights",
+          "camera only"
+        ],
+        [
+          "LGT-fill",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT-rim_bird",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT-fill_soft.neutral",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT-key_sun_local",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT-rim",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "plants_leaf.bracken.stem [plants.blend]",
+          "mixed legacy BSDF, subsurface weight 1 omitted, transmission and metal retained"
+        ]
+      ],
+      "baked_tiles": 49,
+      "emission_fields": [
+        {
+          "name": "ENV-fog_beam_bg",
+          "side": 256,
+          "mask": 2
+        },
+        {
+          "name": "ENV-fog_beam",
+          "side": 256,
+          "mask": 2
+        }
+      ],
+      "displacement_fields": 11,
+      "channels": [
+        "Foreground.Combined",
+        "Foreground.Depth"
+      ]
+    },
+    {
+      "spp": 4,
+      "width": 160,
+      "height": 80,
+      "triangles": 3449004,
+      "expanded_triangles": 8285805222,
+      "extra_instances": 3624565,
+      "layer": "Fog_foreground",
+      "max_abs_residual": 1.4901161193847656e-08,
+      "max_abs_remodulated": 1.4901161193847656e-08,
+      "crypto_overflow": 0.0,
+      "material_paths": {
+        "fallback": 21,
+        "sided-nodes": 34,
+        "fixed": 1,
+        "nodes": 68
+      },
+      "approximated": 63,
+      "notes": [
+        [
+          "LGT-fill",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT-rim_bird",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT-fill_soft.neutral",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT-key_sun_local",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT-rim",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "plants_leaf.bracken.stem [plants.blend]",
+          "mixed legacy BSDF, subsurface weight 1 omitted, transmission and metal retained"
+        ]
+      ],
+      "baked_tiles": 28,
+      "emission_fields": [
+        {
+          "name": "ENV-fog",
+          "side": 0,
+          "mask": 1
+        },
+        {
+          "name": "ENV-fog_beam",
+          "side": 256,
+          "mask": 3
+        }
+      ],
+      "displacement_fields": 11,
+      "channels": [
+        "Fog_foreground.Combined",
+        "Fog_foreground.Depth"
+      ]
+    },
+    {
+      "spp": 4,
+      "width": 160,
+      "height": 80,
+      "triangles": 3449004,
+      "expanded_triangles": 8285805222,
+      "extra_instances": 3624565,
+      "layer": "Fog_background",
+      "max_abs_residual": 7.450580596923828e-09,
+      "max_abs_remodulated": 7.450580596923828e-09,
+      "crypto_overflow": 0.0,
+      "material_paths": {
+        "fallback": 21,
+        "sided-nodes": 34,
+        "fixed": 1,
+        "nodes": 68
+      },
+      "approximated": 63,
+      "notes": [
+        [
+          "LGT-fill",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT-rim_bird",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT-fill_soft.neutral",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT-key_sun_local",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "LGT-rim",
+          "disk as equal-area rectangle"
+        ],
+        [
+          "plants_leaf.bracken.stem [plants.blend]",
+          "mixed legacy BSDF, subsurface weight 1 omitted, transmission and metal retained"
+        ]
+      ],
+      "baked_tiles": 28,
+      "emission_fields": [
+        {
+          "name": "ENV-fog_beam_bg",
+          "side": 256,
+          "mask": 3
+        },
+        {
+          "name": "ENV-fog.001",
+          "side": 0,
+          "mask": 1
+        },
+        {
+          "name": "ENV-fog_beams.003",
+          "side": 256,
+          "mask": 1
+        }
+      ],
+      "displacement_fields": 11,
+      "channels": [
+        "Fog_background.Combined",
+        "Fog_background.Depth"
+      ]
+    }
+  ],
+  "nodes": {
+    "CompositorNodeAlphaOver": 2,
+    "CompositorNodeRLayers": 4,
+    "CompositorNodeHueCorrect": 1,
+    "ShaderNodeMix": 5,
+    "CompositorNodeViewer": 1,
+    "CompositorNodeMask": 2,
+    "CompositorNodeGroup": 2,
+    "CompositorNodeCombineColor": 2,
+    "ShaderNodeMath": 21,
+    "NodeReroute": 5,
+    "CompositorNodeSeparateColor": 2,
+    "NodeGroupInput": 2,
+    "NodeGroupOutput": 3,
+    "CompositorNodeFilter": 1,
+    "CompositorNodeDilateErode": 1,
+    "CompositorNodeBlur": 2,
+    "ShaderNodeVectorMath": 2,
+    "CompositorNodeRelativeToPixel": 1,
+    "CompositorNodeFlip": 1,
+    "CompositorNodeHueSat": 1,
+    "CompositorNodeColorBalance": 2
+  },
+  "evaluated": {
+    "NodeReroute": 5,
+    "CompositorNodeFlip": 1,
+    "CompositorNodeHueSat": 1,
+    "CompositorNodeGroup": 2,
+    "CompositorNodeCombineColor": 2,
+    "ShaderNodeMath": 21,
+    "NodeGroupInput": 8,
+    "CompositorNodeSeparateColor": 6,
+    "CompositorNodeFilter": 1,
+    "ShaderNodeMix": 5,
+    "CompositorNodeDilateErode": 1,
+    "ShaderNodeVectorMath": 2,
+    "CompositorNodeBlur": 2,
+    "CompositorNodeMask": 2,
+    "CompositorNodeAlphaOver": 2,
+    "CompositorNodeColorBalance": 2,
+    "CompositorNodeRLayers": 4,
+    "CompositorNodeHueCorrect": 1,
+    "CompositorNodeRelativeToPixel": 1
+  },
+  "transport": "Metal",
+  "compositor": "NumPy/SciPy",
+  "autoexec": false
+}

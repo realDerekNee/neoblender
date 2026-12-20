@@ -1,0 +1,17 @@
+{
+  "NodeReroute": 1,
+  "CompositorNodeGroup": 1,
+  "CompositorNodeSetAlpha": 1,
+  "ShaderNodeMix": 2,
+  "NodeGroupInput": 2,
+  "CompositorNodeFilter": 1,
+  "CompositorNodeMask": 1,
+  "CompositorNodeRLayers": 1,
+  "CompositorNodeCurveRGB": 1,
+  "ShaderNodeVectorMath": 1,
+  "CompositorNodeInvert": 1,
+  "CompositorNodeBlur": 1,
+  "CompositorNodeEllipseMask": 1,
+  "CompositorNodeRelativeToPixel": 1,
+  "CompositorNodeSeparateColor": 1
+}

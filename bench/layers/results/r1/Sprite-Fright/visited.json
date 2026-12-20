@@ -1,0 +1,21 @@
+{
+  "NodeReroute": 5,
+  "CompositorNodeFlip": 1,
+  "CompositorNodeHueSat": 1,
+  "CompositorNodeGroup": 2,
+  "CompositorNodeCombineColor": 2,
+  "ShaderNodeMath": 21,
+  "NodeGroupInput": 8,
+  "CompositorNodeSeparateColor": 6,
+  "CompositorNodeFilter": 1,
+  "ShaderNodeMix": 5,
+  "CompositorNodeDilateErode": 1,
+  "ShaderNodeVectorMath": 2,
+  "CompositorNodeBlur": 2,
+  "CompositorNodeMask": 2,
+  "CompositorNodeAlphaOver": 2,
+  "CompositorNodeColorBalance": 2,
+  "CompositorNodeRLayers": 4,
+  "CompositorNodeHueCorrect": 1,
+  "CompositorNodeRelativeToPixel": 1
+}
