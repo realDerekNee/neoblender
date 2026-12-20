@@ -61,6 +61,7 @@ def measure(args):
     if not cycles and (not args.still_only or not args.pipeline_pack or args.shader_cache):
         raise ValueError("supply a read-only pipeline pack and --still-only")
     if cycles and (args.shader_cache or args.pipeline_pack or args.still_only or args.world_worker
+                   or args.material_workers or args.camera_only_bakes
                    or args.early_bvh or args.bulk_mesh or args.shared_upload or args.short_pacing
                    or args.render_graph_only or args.fine_bands):
         raise ValueError("Cycles uses its own renderer")
@@ -89,8 +90,13 @@ def measure(args):
         if not cycles:
             job["chart_workers"] = workers
             job["world_worker"] = args.world_worker
+            job["material_workers"] = args.material_workers
+            job["camera_only_bakes"] = args.camera_only_bakes
+            if args.material_workers and (args.world_worker or not args.render_graph_only):
+                raise ValueError("material workers need a single full render host and inline world")
         if args.barrier:
-            stage(hosts, keys, src)
+            # Never charge material extraction to the excluded idle interval.
+            stage(hosts, keys[:1] if args.material_workers else keys, src)
             start = time.time_ns()
         logs = []
         if cycles:
@@ -109,7 +115,8 @@ def measure(args):
                 raise ValueError("expected a first render with a shipped binary")
             logs = [folder / "capture.log"] + [folder / f"first-charts{i}.log" for i in range(job["chart_workers"])]
             driver.record(folder / "first-capture.json", captured, job)
-        opened = [read_open(p, start, args.barrier, request_ns) for p in logs]
+        opened = [read_open(p, start, args.barrier and not (i and args.material_workers), request_ns)
+                  for i, p in enumerate(logs)]
         if len({x["pid"] for x in opened}) != len(keys):
             raise ValueError("missing host")
         stamp = opened[0]
@@ -142,6 +149,8 @@ def main():
     p.add_argument("--world-worker", type=int, default=0, choices=range(1, 12),
                    help="reserve the last worker for panorama generation, with this many threads")
     p.add_argument("--bulk-mesh", action="store_true")
+    p.add_argument("--material-workers", action="store_true", help="UV workers read local materials only")
+    p.add_argument("--camera-only-bakes", action="store_true", help="omit light sampling tables in unlit charts")
     p.add_argument("--render-graph-only", action="store_true")
     p.add_argument("--barrier", action="store_true", help="pause all hosts after file open until first render")
     driver.shader_options(p)

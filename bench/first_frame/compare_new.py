@@ -27,10 +27,14 @@ def check_hosts(row, engine, barrier):
             or stamp < row["prepared_ns"] or not row["startup_ms"] > 0):
         raise ValueError("invalid host preparation")
     start = hosts[0]["start"]
-    for host in hosts:
-        if (host["sequence"] != 1 or host["staged"] != barrier or host["start"] != start
+    for index, host in enumerate(hosts):
+        partial = bool(index and row.get("material_workers"))
+        staged = barrier and not partial
+        if (host["sequence"] != 1 or host["staged"] != staged or host["start"] != start
+                or (host.get("material_count", 0) > 0) != partial
                 or not stamp <= host["opening"] <= host["opened"]
-                or (host["opened"] > start if barrier else start != stamp)):
+                or (host["opened"] > start if staged else host["opening"] < start)
+                or (not barrier and start != stamp)):
             raise ValueError("expected one independent first request per host")
     total = row["file_to_png_ms"]
     render = row["first_command_ms"] if barrier else total
@@ -86,7 +90,7 @@ def compare(neo, cycles, barrier):
                           "render_graph_only","shared_upload","short_pacing","denoiser")]
                 config += [row["sha256"][x] for x in ("geometry.bin","overlay.bin")]
                 config += [row.get("world_worker", 0), row["bake_threads"], row.get("early_bvh", False)]
-                config += [row.get("fine_bands", False)]
+                config += [row.get(k, False) for k in ("fine_bands", "material_workers", "camera_only_bakes")]
                 if row.get("early_bvh") and row["first_stages"].get("early_hit") != 1:
                     raise ValueError("expected a verified opaque acceleration structure")
                 if settings is not None and config != settings:

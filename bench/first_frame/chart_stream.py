@@ -199,7 +199,11 @@ def worker():
     count = workers - int(bool(job.get("world_worker")))
     world_worker_ms, environment = 0., None
     # Let the first page start during the panorama on the other worker.
-    if slot == workers - 1:
+    if job.get("material_workers"):
+        # The geometry host is the sole owner of the scene and environment.
+        stage_empty()
+        environment = {}
+    elif slot == workers - 1:
         begin = time.perf_counter()
         meshes = [obj for obj in sc.objects if obj.type == "MESH"]
         if job.get("render_graph_only"):

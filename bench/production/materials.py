@@ -727,6 +727,8 @@ class Materials:
             mats = []
             for i, (mat, name, index, field) in enumerate(batch):
                 m = mat.copy()
+                if job.get("camera_only_bakes"):
+                    m.cycles.emission_sampling = "NONE"
                 mats.append(m)
                 nt = m.node_tree
                 sock = nt.nodes[name].inputs[index]
@@ -888,12 +890,22 @@ def world(w):
 
 def panorama(w, filename, width):
     sc = blank("world")
-    sc.world = w
+    # This scratch scene has just a camera. World light sampling tables
+    # cannot contribute to camera emission. Leave the source world alone.
+    copy_world = job.get("camera_only_bakes")
+    sc.world = w.copy() if copy_world else w
+    if copy_world:
+        sc.world.cycles.sampling_method = "NONE"
+        temp = sc.world
     sc.camera.data.type = "PANO"
     sc.camera.data.panorama_type = "EQUIRECTANGULAR"
     sc.camera.rotation_euler = (math.pi / 2, 0, -math.pi / 2)
     sc.render.resolution_x, sc.render.resolution_y = width, width // 2
     sc.render.image_settings.file_format = "HDR"
     sc.render.filepath = str(out / filename)
-    bpy.ops.render.render(scene=sc.name, write_still=True)
-    destroy(sc)
+    try:
+        bpy.ops.render.render(scene=sc.name, write_still=True)
+    finally:
+        destroy(sc)
+        if copy_world:
+            bpy.data.worlds.remove(temp)

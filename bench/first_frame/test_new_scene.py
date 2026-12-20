@@ -54,6 +54,29 @@ class ChartRouting(unittest.TestCase):
 
 
 class FirstOpen(unittest.TestCase):
+    def test_material_append_rejects_remapping_or_missing_ids(self):
+        from blender_host import load_materials
+        from types import SimpleNamespace
+        from contextlib import contextmanager
+
+        factory = SimpleNamespace(name="Shared")
+        for actual in ("Shared", "Shared.001", None):
+            @contextmanager
+            def load(path, link):
+                self.assertFalse(link)
+                dest = SimpleNamespace()
+                yield SimpleNamespace(materials=["Shared"]), dest
+                self.assertEqual(dest.materials, ["Shared"])
+                dest.materials = [SimpleNamespace(name_full=actual) if actual else None]
+            bpy = SimpleNamespace(data=SimpleNamespace(libraries=SimpleNamespace(load=load),
+                                                       materials=[factory]))
+            if actual == "Shared":
+                self.assertEqual(load_materials(bpy, "input.blend"), 1)
+                self.assertNotEqual(factory.name, "Shared")
+            else:
+                with self.assertRaises(ValueError):
+                    load_materials(bpy, "input.blend")
+
     def test_early_build_is_opt_in_and_requires_a_fresh_shared_upload(self):
         from bench.first_frame.run import setup
         from types import SimpleNamespace
@@ -199,3 +222,19 @@ class PairedTimers(unittest.TestCase):
         for stages in ({},dict(archive_hit=1),dict(bundle_miss=1,bundle_hit=1),dict(bundle_hit=2)):
             with self.assertRaises(ValueError):
                 check_hosts(dict(row, first_stages=stages), "neo", False)
+
+    def test_material_read_charged_after_render_command(self):
+        from compare_new import check_hosts
+        for barrier in (False, True):
+            row = self.metadata(barrier)
+            main = row["hosts"][0]
+            uv = dict(main, pid=9, staged=False, material_count=2, opening=4100000, opened=4300000)
+            row.update(engine="neo", chart_workers=1, still_only=True, direct=True, stream_charts=True,
+                       pipeline_pack=True, first_stages=dict(bundle_hit=1), launch_to_png_ms=10. if barrier else 13.,
+                       refinement=dict(file_to_full_ms=22.), material_workers=True, hosts=[main, uv])
+            self.assertEqual(check_hosts(row, "neo", barrier), 10 if barrier else 13)
+            for change in (dict(staged=True), dict(material_count=0), dict(opening=main["start"]-1)):
+                with self.assertRaises(ValueError):
+                    check_hosts(dict(row, hosts=[main, dict(uv, **change)]), "neo", barrier)
+            with self.assertRaises(ValueError):
+                check_hosts(dict(row, material_workers=False), "neo", barrier)

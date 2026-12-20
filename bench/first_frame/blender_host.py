@@ -11,6 +11,21 @@ import sys
 import time
 
 
+def load_materials(bpy, path):
+    """A fresh UV host needs only local materials and their dependencies."""
+    with bpy.data.libraries.load(path, link=False) as (source, target):
+        names = list(source.materials)
+        # Factory materials can otherwise cause a numeric suffix. Never do this
+        # in a host that has opened a user file.
+        for m in bpy.data.materials:
+            if m.name in names:
+                m.name = ".NB factory " + m.name
+        target.materials = names[:]
+    if not names or [m and m.name_full for m in target.materials] != names:
+        raise ValueError("ambiguous or missing local material")
+    return len(names)
+
+
 def serve():
     import bpy
     here = Path(__file__).resolve().parent
@@ -21,9 +36,15 @@ def serve():
     staged = None
     while line := sys.stdin.readline():
         packet = json.loads(line)
+        partial = packet.get("charts", False) and packet["job"].get("material_workers", False)
+        count = 0
+        if partial and (number or staged is not None or bpy.data.filepath):
+            raise ValueError("material-only loading requires an unused factory host")
         if staged is None:
             opening = time.time_ns()
-            if bpy.ops.wm.open_mainfile(filepath=packet["src"], load_ui=False, use_scripts=False) != {"FINISHED"}:
+            if partial:
+                count = load_materials(bpy, packet["src"])
+            elif bpy.ops.wm.open_mainfile(filepath=packet["src"], load_ui=False, use_scripts=False) != {"FINISHED"}:
                 raise RuntimeError("failed to open Blender source")
             opened = time.time_ns()
             if packet.get("open_only"):
@@ -51,7 +72,8 @@ def serve():
         os.environ["NB_BENCH_LAUNCH_NS"] = str(packet["started"])
         os.environ["NB_FILE_OPEN_NS"] = str(packet["started"] if staged else opening)
         print("NB_OPEN " + json.dumps(dict(sequence=number, pid=os.getpid(), start=packet["started"],
-                                          opening=opening, opened=opened, staged=bool(staged))), flush=True)
+                                          opening=opening, opened=opened, staged=bool(staged),
+                                          material_count=count)), flush=True)
         staged = None
         scope = runpy.run_path(str(script), run_name="__main__")
         if not packet["charts"] and not cycles:

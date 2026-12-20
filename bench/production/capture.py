@@ -648,7 +648,18 @@ if not job.get("live"):
     if change:
         notes.append(change)
     # Independent unlit charts can start during geometry evaluation.
-    result["environment"] = {} if pages is not None else world(sc.world)
+    if job.get("material_workers"):
+        # Reading local material IDs cannot reproduce library-qualified names,
+        # scene-driven parameters or per-scene texture limits.
+        if (bpy.data.libraries or sc.frame_current != 1 or sky_cards
+                or (sc.render.use_simplify and sc.cycles.texture_limit_render != "OFF")
+                or any(m.animation_data or (m.node_tree and m.node_tree.animation_data)
+                       for m in bpy.data.materials)
+                or any(g.animation_data for g in bpy.data.node_groups)):
+            raise ValueError("use full chart hosts for linked, animated or scene-dependent inputs")
+        result["environment"] = world(sc.world)
+    else:
+        result["environment"] = {} if pages is not None else world(sc.world)
     if change and cards:
         result["portals"], result["sky_visibility"] = cards
         notes[-1] = "backface sky emission on finite quads, reflected sky stored as directional radiance"
