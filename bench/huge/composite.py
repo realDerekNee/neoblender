@@ -1,9 +1,9 @@
 """Use Blender's original post-processing graph on raw, independent Metal passes."""
 
+import hashlib
 import json
 import sys
 import time
-import hashlib
 from pathlib import Path
 
 import bpy
@@ -53,6 +53,13 @@ for link in list(tree.links):
     tree.links.new(images[index].outputs["Image"], link.to_socket)
 if set(images) != ({0, 1, 2} if job["scene"] == "junk" else {0}):
     raise ValueError("missing original pass")
+
+# The in-memory image nodes now supply every pass. Even when disconnected,
+# a Render Layers source can cause Blender to evaluate all particles again.
+# Retain every node with a consumer and never modify the saved .blend.
+for node in list(tree.nodes):
+    if node.type == "R_LAYERS" and not any(s.is_linked for s in node.outputs):
+        tree.nodes.remove(node)
 
 
 class Film(bpy.types.RenderEngine):
@@ -106,17 +113,17 @@ for i in range(job["count"]):
     path.unlink()
     r.image_settings.file_format = "PNG"
     r.image_settings.color_depth = "8"
-    rows.append(dict(ms=elapsed * 1000, sha=hashlib.sha256(rgb).hexdigest()))
+    rows.append({"ms": elapsed * 1000, "sha": hashlib.sha256(rgb).hexdigest()})
 print(
     "RESULT",
     json.dumps(
-        dict(
-            rows=rows,
-            prep_ms=prep_ms,
-            passes=sorted(images),
-            view=sc.view_settings.view_transform,
-            look=sc.view_settings.look,
-        )
+        {
+            "rows": rows,
+            "prep_ms": prep_ms,
+            "passes": sorted(images),
+            "view": sc.view_settings.view_transform,
+            "look": sc.view_settings.look,
+        }
     ),
     flush=True,
 )

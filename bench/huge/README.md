@@ -399,20 +399,28 @@ out=target/huge/r5/results
 mkdir -p "$out"
 "$P" bench/huge/official.py r5probe cycles spring junk --debug
 "$P" bench/huge/official.py r5main cycles spring junk --sweep 32:17431:4,32:69061:1,32:91387:1,128:233:1,128:9941:1
-"$P" bench/huge/native.py capture full5 junk spring
+"$P" bench/huge/native.py capture stream5 spring junk
 for scene in spring junk
 do
-    "$P" bench/huge/native.py paired fix5 "$scene" --source full5 --repeat 4
-    for entry in 32:69061 32:91387 128:233 128:9941
+    "$P" bench/huge/native.py paired go5 "$scene" --source stream5 --repeat 4
+    for entry in 128:233 128:9941 32:69061 32:91387
     do
-        tag=fix5r${entry#*:}
-        "$P" bench/huge/native.py paired "$tag" "$scene" --source full5 --spp "${entry%:*}" --seed "${entry#*:}"
+        tag=go5r${entry#*:}
+        "$P" bench/huge/native.py paired "$tag" "$scene" --source stream5 --spp "${entry%:*}" --seed "${entry#*:}"
     done
-    "$P" bench/huge/native_gate.py "$scene" full5 fix5 fix5r "$out/$scene.json" --cycles-prefix r5
+    "$P" bench/huge/native_gate.py "$scene" stream5 go5 go5r "$out/$scene.json" --cycles-prefix r5
 done
-"$P" bench/huge/native_figures.py "$out" --spring cfix5 --junk cfix5 --cycles-prefix r5
-"$P" bench/huge/native.py trace replay5 spring junk --source full5 --spp 1 --replay
+"$P" bench/huge/native_figures.py "$out" --spring cgo5 --junk cgo5 --cycles-prefix r5
+"$P" bench/huge/native.py trace replay5 spring junk --source stream5 --spp 1 --replay
 ```
+
+The capture streams each evaluated RNA strand vector to a bounded float
+block. For post-processing the in-memory image feeds replace the sources
+of the project graph. Disconnected Render Layers sources are removed from
+the temporary open scene only. Leaving one behind can cause a second
+dependency graph evaluation including child particles. No project files
+are saved. Compare the pixels and linear RGB checksums, since the PNG
+metadata can contain both a date and a render duration.
 
 The paired subcommand holds the same shared GPU lease across tracing and
 composition of one seed. It checks ownership and contention again before
@@ -453,12 +461,12 @@ integrator remains available for larger inputs.
 
 ```sh
 changes='{"lens":25.5,"lights":{"Area.019":589},"materials":[{"name":"Table","node":"Principled BSDF","socket":3,"value":1.55}]}'
-"$P" bench/huge/native.py update inc5 junk --source full5 --edits "$changes"
-"$P" bench/huge/native.py capture reexport5 junk --source full5 --edits "$changes"
+"$P" bench/huge/native.py update inc5 junk --source stream5 --edits "$changes"
+"$P" bench/huge/native.py capture reexport5 junk --source stream5 --edits "$changes"
 "$P" bench/huge/native.py trace tinc5 junk --source inc5 --spp 3
 "$P" bench/huge/native.py trace treexport5 junk --source reexport5 --spp 3
-"$P" bench/huge/native.py update hat5 junk --source full5 --edits '{"locations":{"Hat":[0.24783603847,0.18806561828,3.96783008575]}}'
-"$P" bench/huge/native.py update inc5 spring --source full5 --edits '{"lens":51,"lights":{"Area.001":41},"materials":[{"name":"ground","node":"Principled BSDF","socket":2,"value":0.47}]}'
+"$P" bench/huge/native.py update hat5 junk --source stream5 --edits '{"locations":{"Hat":[0.24783603847,0.18806561828,3.96783008575]}}'
+"$P" bench/huge/native.py update inc5 spring --source stream5 --edits '{"lens":51,"lights":{"Area.001":41},"materials":[{"name":"ground","node":"Principled BSDF","socket":2,"value":0.47}]}'
 ```
 
 The source must be a completed unedited capture of the same pinned file,
