@@ -404,6 +404,7 @@ struct Params {
     sample_count: u32,
     seed: u32,
     max_bounce: u32,
+    transport: crate::pathtracer::transport::Transport,
     n_lights: u32,
     n_mesh: u32,
     env_entry: i32,
@@ -699,7 +700,7 @@ struct MeshL {
     le: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 384);
+const _: () = assert!(std::mem::size_of::<Params>() == 432);
 const _: () = assert!(std::mem::size_of::<TriG>() == 48);
 const _: () = assert!(std::mem::size_of::<MatG>() == 96);
 const _: () = assert!(std::mem::size_of::<LightG>() == 96);
@@ -1425,7 +1426,7 @@ fn system_default_device() -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
 #[allow(clippy::const_is_empty)] // Build script emits an empty sentinel when the Metal CLI is unavailable.
 fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retained<ProtocolObject<dyn MTLLibrary>>> {
     if crate::pathtracer::physics_reference() || !crate::pathtracer::reciprocal_bsdf()
-        || crate::pathtracer::filter_glossy() || !crate::pathtracer::physics_unclamped()
+        || !crate::pathtracer::filter_glossy() || crate::pathtracer::physics_unclamped()
         || PRECOMPILED_LIB.is_empty()
         || neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some()
     {
@@ -1449,18 +1450,17 @@ fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retai
 // The final terminate_next ray must still reach emission or the world.
 // Opaque paths can use both the diffuse and glossy budgets. The reference
 // path has no separate glossy limit. Alpha passes have their own allowance.
+#[cfg(test)]
 fn wavefront_steps(max_bounce: u32, alpha: bool, transmission: bool, physics: bool) -> usize {
-    let depth = if alpha || transmission || physics {
-        max_bounce
-    } else {
-        max_bounce.min(crate::pathtracer::opaque_product_budget())
+    let transport = crate::pathtracer::transport::Transport {
+        diffuse: 4, glossy: 4, transparent: 8, ..Default::default()
     };
-    depth.saturating_add(if alpha { 10 } else { 2 }).min(64) as usize
+    transport.steps(max_bounce, alpha, transmission, physics)
 }
 
 #[test]
 fn wavefront_allows_the_last_physical_specular_hit() {
-    let product = if crate::pathtracer::reciprocal_bsdf() { 12 } else { 8 };
+    let product = 8;
     for depth in 1..=48 {
         for physics in [false, true] {
             assert_eq!(wavefront_steps(depth, true, false, physics), depth as usize + 10);
@@ -2547,6 +2547,7 @@ fn render_attempt(
         film_h: win.film_h,
         seed,
         max_bounce: ctx.max_bounce,
+        transport: ctx.transport,
         n_lights: lights.len() as u32,
         n_mesh: meshl.len() as u32,
         env_entry: ls.env_entry.map_or(-1, |e| e as i32),
@@ -3135,7 +3136,7 @@ fn render_attempt(
             });
         }
         let wf = wf_guard.as_ref().unwrap();
-        let max_steps = wavefront_steps(
+        let max_steps = params.transport.steps(
             ctx.max_bounce,
             has_transparent,
             has_transmission,
@@ -4313,6 +4314,7 @@ pub(crate) struct GpuAnimSession {
     light_irrad: [f32; 4],
     n_sel: u32,
     max_bounce: u32,
+    transport: crate::pathtracer::transport::Transport,
     fog_color: [f32; 3],
     fog_density: f32,
     fog_anisotropy: f32,
@@ -4627,6 +4629,7 @@ impl GpuAnimSession {
             light_irrad: [ls.env_irrad, ls.mesh_power, 0.0, 0.0],
             n_sel: ls.sel_pdf.len() as u32,
             max_bounce: ctx.max_bounce,
+            transport: ctx.transport,
             fog_color: ctx.fog_color,
             fog_density: ctx.fog_density,
             fog_anisotropy: ctx.fog_anisotropy,
@@ -4969,6 +4972,7 @@ impl GpuAnimSession {
             sample_count,
             seed,
             max_bounce: self.max_bounce,
+            transport: self.transport,
             n_lights: self.n_lights,
             n_mesh: self.n_mesh,
             env_entry: self.env_entry,
@@ -5151,7 +5155,7 @@ impl GpuAnimSession {
                 });
             }
             let wf = wf_guard.as_ref().unwrap();
-            let max_steps = wavefront_steps(
+            let max_steps = params.transport.steps(
                 self.max_bounce,
                 self.has_transparent,
                 self.has_transmission,
@@ -5733,7 +5737,7 @@ impl GpuAnimSession {
                     false,
                 )?;
                 let wf = _wf_guard_hold.as_ref().unwrap().as_ref().unwrap();
-                let max_steps = wavefront_steps(
+                let max_steps = params.transport.steps(
                     self.max_bounce,
                     self.has_transparent,
                     self.has_transmission,
