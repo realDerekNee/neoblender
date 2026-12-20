@@ -182,6 +182,9 @@ def lamp(o, m):
             smooth=smooth,
             falloff_smooth=falloff_smooth,
             falloff_power=falloff_power,
+            # The shared Spot IR has no radius. Carry it alongside the other
+            # production-only inputs for normalized spot lights.
+            spot_radius=l.shadow_soft_size if l.type == "SPOT" and getattr(l, "normalize", True) else 0.0,
             hidden_rays=sum(
                 1 << bit
                 for bit, ray in enumerate(("diffuse", "glossy", "transmission"), 1)

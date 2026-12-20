@@ -237,7 +237,7 @@ fn render_job(job: Value) {
             },
         })
         .collect();
-    let lamp_shaders: Vec<(u32, u32)> = spec["profiles"]
+    let (lamp_shaders, spot_radii): (Vec<(u32, u32)>, Vec<f32>) = spec["profiles"]
         .as_array()
         .unwrap()
         .iter()
@@ -245,9 +245,10 @@ fn render_job(job: Value) {
         .filter(|(_, light)| light["energy"].as_f64().unwrap_or(0.) > 0.)
         .map(|(v, _)| {
             let value = |key: &str| v.get(key).map_or(0u32, |n| serde_json::from_value(n.clone()).unwrap());
-            (value("falloff_power"), value("hidden_rays"))
+            let radius = v.get("spot_radius").map_or(0., |n| n.as_f64().expect("numeric spot radius"));
+            ((value("falloff_power"), value("hidden_rays")), radius as f32)
         })
-        .collect();
+        .unzip();
     let shift = serde_json::from_value(spec["shift"].clone()).unwrap();
     use neoblender_render::pathtracer::ScatterProfile;
     let mut translucent = std::collections::BTreeMap::new();
@@ -424,6 +425,8 @@ fn render_job(job: Value) {
                 .with_surface_inputs(&translucent, &overlay)
                 .unwrap()
                 .with_fabric(&layers, &levels)
+                .unwrap()
+                .with_spot_radii(&spot_radii)
                 .unwrap()
                 .with_light_shaders(&lamp_shaders)
                 .unwrap()

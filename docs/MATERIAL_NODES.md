@@ -90,6 +90,17 @@ other structure. This change only identifies the departing primitive and
 does not change visibility policy. GlassHiddenShadow and GlassPathShadow
 in fixtures6.py exercise the two ways to route the same glass sphere.
 
+The production exporter writes an optional spot_radius in each light
+profile. Normalized spots use shadow_soft_size in scene units. The
+prepared reader keeps the light order after disabled lamps are removed,
+converts intensity to radiance by dividing by the disk area and uses
+the existing Metal finite point sampler with the spot cone. This is a
+direct-light disk approximation. Glossy hits on finite spots and an
+exact Cycles sphere sampler are still missing. Unnormalized lights,
+old snapshots and zero radii keep the point behavior. Re-export to
+recover the radius. There is no change to the shared Spot IR. SpotSoft
+and SpotDelta exercise the same light and shadow caster at two radii.
+
 The legacy reflection fiber path now uses the incident azimuth projected
 perpendicular to the fiber as the receiver for the existing projected
 light selection. Its positive tail and the same receiver in reverse MIS

@@ -72,6 +72,31 @@ pub struct PreparedMetalStill<'a> {
     buffers: crate::metal_pt::StillBuffers,
 }
 
+// The IR stores spots as intensity. The finite disk sampler expects
+// radiance and already includes the disk's projected area in its PDF.
+fn apply_spot_radius(light: &mut AnalyticLight, radius: f32) -> Result<(), String> {
+    if !radius.is_finite() || radius < 0. {
+        return Err("invalid spot radius".into());
+    }
+    if radius == 0. {
+        return Ok(());
+    }
+    let LightShape::Point { r, spot: Some(_), .. } = &mut light.shape else {
+        return Err("radius profile requires a spot light".into());
+    };
+    let area = PI * radius * radius;
+    if *r != 0. || !area.is_finite() || !area.recip().is_finite() {
+        return Err("duplicate or unrepresentable spot radius".into());
+    }
+    let le = scale(light.le, area.recip());
+    if !le.iter().all(|x| x.is_finite()) {
+        return Err("non-finite spot radiance".into());
+    }
+    light.le = le;
+    *r = radius;
+    Ok(())
+}
+
 impl<'a> PreparedMetalStill<'a> {
     /// `shift` is the film center offset at unit distance (right/up).
     /// Pass one profile per source light, or an empty slice for ordinary IR lighting.
@@ -332,6 +357,18 @@ impl<'a> PreparedMetalStill<'a> {
         Ok(self)
     }
 
+    /// One radius per enabled analytic light in source order, zero for
+    /// other light types and for older snapshots. Power remains unchanged.
+    pub fn with_spot_radii(mut self, radii: &[f32]) -> Result<Self, String> {
+        if radii.len() != self.ctx.lights.analytic.len() {
+            return Err("invalid spot radius count".into());
+        }
+        for (light, &radius) in self.ctx.lights.analytic.iter_mut().zip(radii) {
+            apply_spot_radius(light, radius)?;
+        }
+        Ok(self)
+    }
+
     /// Per enabled light, Cycles Light Falloff power (0, 1 or 2) and
     /// hidden ray bits (2 diffuse, 4 glossy, 8 transmission).
     pub fn with_light_shaders(mut self, shaders: &[(u32, u32)]) -> Result<Self, String> {
@@ -570,6 +607,32 @@ impl<'a> PreparedMetalStill<'a> {
 mod tests {
     use super::*;
     use neoblender_ir::{Camera, EnvPreset, ImageMap, MaterialMaps, SceneObject, TriMesh};
+
+    #[test]
+    fn spot_radius_preserves_intensity_and_rejects_invalid_profiles() {
+        let mut light = AnalyticLight {
+            shape: LightShape::Point { p: [0.; 3], r: 0., spot: None },
+            le: [1., 2., 3.],
+            glossy: true,
+        };
+        apply_spot_radius(&mut light, 0.).unwrap();
+        assert!(apply_spot_radius(&mut light, 0.1).is_err());
+        light.shape = LightShape::Point {
+            p: [0.; 3],
+            r: 0.,
+            spot: Some(([0., 0., -1.], 0.5, 0.1)),
+        };
+        for x in [-1., f32::NAN, f32::INFINITY, f32::MIN_POSITIVE, f32::MAX] {
+            assert!(apply_spot_radius(&mut light, x).is_err());
+        }
+        assert_eq!(light.le, [1., 2., 3.]);
+        apply_spot_radius(&mut light, 0.1).unwrap();
+        assert!(matches!(light.shape, LightShape::Point { r, spot: Some(_), .. } if r == 0.1));
+        for (k, x) in light.le.iter().enumerate() {
+            assert!((x * PI * 0.01 - (k + 1) as f32).abs() < 1e-6);
+        }
+        assert!(apply_spot_radius(&mut light, 0.1).is_err());
+    }
 
     #[test]
     #[ignore = "run via bench/core/quiet.py on a Metal device"]

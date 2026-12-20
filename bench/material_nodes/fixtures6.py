@@ -23,6 +23,8 @@ CASES = (
     "InsideAbsorption",
     "InsideScatter",
     "InsideLamp",
+    "SpotSoft",
+    "SpotDelta",
     "SunWide",
     "SunNarrow",
     "SmoothDistance",
@@ -102,7 +104,7 @@ def fixture(name):
         elif not scatter:
             for light in bpy.data.lights:
                 light.energy = 0.0
-    elif name.startswith("Sun"):
+    elif name.startswith(("Sun", "Spot")):
         for light in list(bpy.data.lights):
             bpy.data.lights.remove(light)
         sc.world.node_tree.nodes.get("Background").inputs["Strength"].default_value = 0.0
@@ -117,6 +119,27 @@ def fixture(name):
         tree.links.new(shader.outputs[0], tree.nodes.get("Material Output").inputs["Surface"])
         sc.camera.location = (0, 0, 4)
         sc.camera.rotation_euler = (0, 0, 0)
+        if name.startswith("Spot"):
+            # A small blocker casts a soft shadow. Keep the beam, power
+            # and color constant while toggling just the source radius.
+            bpy.ops.mesh.primitive_cube_add(size=0.19, location=(0, 0, 0.41))
+            blocker = bpy.data.materials.new("Black")
+            blocker.use_nodes = True
+            dark = blocker.node_tree.nodes.new("ShaderNodeBsdfDiffuse")
+            dark.inputs["Color"].default_value = (0, 0, 0, 1)
+            output = blocker.node_tree.nodes.get("Material Output")
+            blocker.node_tree.links.new(dark.outputs[0], output.inputs["Surface"])
+            bpy.context.object.data.materials.append(blocker)
+            bpy.ops.object.light_add(type="SPOT", location=(-0.42, 0, 1.1))
+            lamp = bpy.context.object
+            lamp.visible_camera = False
+            lamp.rotation_euler = (-lamp.location).to_track_quat("-Z", "Y").to_euler()
+            lamp.data.energy = 15.0
+            lamp.data.spot_size = math.radians(145.9)
+            lamp.data.spot_blend = 1.0
+            lamp.data.shadow_soft_size = 0.10 if name == "SpotSoft" else 0.0
+            lamp.data.color = (0.6038274, 0.4178684, 0.2382553)
+            return sc
         bpy.ops.object.light_add(type="SUN")
         sun = bpy.context.object.data
         sun.angle = math.radians(163.83095 if name == "SunWide" else 2)
