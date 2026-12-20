@@ -47,3 +47,15 @@ NB_MATERIAL_NODES=1 NB_PACK_IMAGES=1 NB_LARGE_ATLAS=1 NB_CLAMP_INDIRECT=1 NB_PHY
 /Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/b14/instanced \
 /Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/export-2x2xhksq 32 17431 3 trial
 ```
+
+## R10 第四处停用 · 本地候选香水
+
+台北时间 2026-12-21 07:51:36–39，FIFO PID 46382，t09。香水 1280 × 720，160 spp 上限、阈值 0.010、种子 2027、请求连续 4 次。BA 顺序，B 在命令 57 的 `ideal guide 0+525 1280x25` 报 Metal Hang，子进程返回 1，监控器返回 76。A 没跑到这个种子，整票作废。停止本地候选的原生 gpu_bench，未重试，不推断原因。
+
+- 本地候选 `354af564d998ec2891bfbc244b85b2cf4131d35d`，父节点 `ba3f65a0`，渲染基线 `1458ecdc`。g14c 的构建差分与提交的渲染差分逐字节一致。程序 SHA-256 `4e3d3c9fda97850ddbbbe0eba51f79ea2ad0c368d92985c288de26f5e5a27fc1`。候选未提交给集成线。
+- [完整命令和环境](perfume-request.json) · [原始日志](perfume-hang.log)。工作目录 `/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final`。仅记录，请勿执行。
+
+```text
+SEED=2027 NB_WAVEFRONT=1 NB_RENDER_CORE=0 NB_CORE_TRACE=0 NB_ADAPTIVE_MIN=1 NB_ADAPTIVE=0.01 [其余参数见原始 JSON]
+target/g14c/gpu_bench still /Users/dereknee/Documents/flowith/neoblender-renderer/round1/scenes/perfume_glass.nb 1280 720 160 4 target/paired/t09/perfume_glass-2027-4-ba/g14c
+```

@@ -224,6 +224,8 @@ def main(argv):
         raise SystemExit("Assertions must be enabled")
     alias, build, *requests = argv
     assert re.fullmatch("g14[a-z0-9]*", build) and re.fullmatch("t[0-9]+", alias)
+    if any(req.split(":")[0] in (*PRODUCT, "water", "volume") for req in requests):
+        raise ValueError("Native benchmark retired after the perfume candidate Metal fault, t09")
     if any(req.split(":")[0] == "spring" for req in requests):
         raise ValueError("Spring retired after the integrated R14 Metal fault, t06")
     if build != "g14c":
@@ -257,6 +259,17 @@ def main(argv):
         record.update(acquired=stamp())
         write(out / "ticket.json", record)
         try:
+            # A previous ticket can leave its encoder winding down. Give that
+            # activity one short grace period inside our total time allowance.
+            # Every child must still pass the full, unchanged release guard.
+            from locked import quiet, workers
+
+            busy = workers.screen(quiet.competing(counters={}))
+            if busy and time.time() < STOP:
+                record["preflight"] = {"processes": sorted(busy), "grace_seconds": 12}
+                print("preflight busy", sorted(busy), flush=True)
+                write(out / "ticket.json", record)
+                time.sleep(12)
             for req in requests:
                 name, seed, count, order = req.split(":")
                 minimum = {
