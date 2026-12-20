@@ -40,21 +40,29 @@ def highest(checks):
 def group(name, hd, matched=False):
     w = 1920 if hd else size(name)[0]
     parent = base / str(w) / name
-    if not (parent / "qualification.csv").exists():
+    if not (parent / "quality.csv").exists():
         return
     choice = "followup" if name == "ring" else "registered"
-    checks = [r for r in load_rows(parent / "qualification.csv") if r["role"] == choice]
+    file = parent / "qualification.csv"
+    checks = [r for r in load_rows(file) if r["role"] == choice] if file.exists() else []
     frames = load_rows(parent / "quality.csv")
     if matched:
         goal = highest(checks)
     else:
         goal = next((r for r in checks if int(r["cycles_cap"]) == 8192), None)
-    if not goal:
+    if matched and not goal:
         return
-    pairs = {r["role"]: r for r in frames if r["cap"] == goal["cycles_cap"] or r["role"] != "cycles"}
-    if ("original-" + choice) not in pairs:
+    limit = goal["cycles_cap"] if goal else "8192"
+    pairs = {r["role"]: r for r in frames if r["cap"] == limit or r["role"] != "cycles"}
+    if choice not in pairs:
         return
-    return goal, checks, [pairs[k] for k in ("cycles", "original-" + choice, choice)]
+    trial = pairs[choice]
+    if goal:
+        assert "cycles" in pairs and goal["tag"] == trial["tag"]
+    else:
+        assert "cycles" not in pairs
+        goal = {"w": str(w), "tag": trial["tag"], "neo_ms": trial["first_ms"], "neo_psnr": trial["psnr"]}
+    return goal, checks, [pairs.get(k, {}) for k in ("cycles", "original-" + choice, choice)]
 
 
 def panel(hd, matched=False):
@@ -103,7 +111,11 @@ def panel(hd, matched=False):
         text(draw, (32, y), legend, 19, ink, True)
         for j, f in enumerate([None] + frames):
             x = 32 + (tw + 12) * j
-            im = openpng(out / (f["png"] if f else frames[0]["ref"]))
+            if j and not f:
+                draw.rectangle((x, y + 35, x + tw - 1, y + th + 34), fill="#1b2534")
+                text(draw, (x + tw // 2 - 61, y + th // 2 + 20), "缺少有效帧", 20, muted)
+                continue
+            im = openpng(out / (f["png"] if f else frames[-1]["ref"]))
             page.paste(im.crop((u, v, u + tw, v + th)), (x, y + 35))
             caption = (
                 f"{float(f['first_ms']) / 1000:.3f} s    ·    {float(f['psnr']):.2f} dB"
@@ -111,6 +123,15 @@ def panel(hd, matched=False):
                 else f"{w} × {w * 9 // 16}"
             )
             text(draw, (x, y + th + 44), caption, 17, (muted, gold, muted, teal)[j])
+        if not frames[0]:
+            text(
+                draw,
+                (32, y + th + 85),
+                "没有有效的 Cycles 自适应 8192 对照，保留独立固定参考和实际首帧数据。",
+                16,
+                muted,
+            )
+            continue
         misses = full["misses"].split()
         vals = []
         for k in criteria:
@@ -153,7 +174,7 @@ def records():
     rows = []
     for hd in (False, True):
         for n in configs:
-            pair = group(n, hd) or group(n, hd, matched=True)
+            pair = group(n, hd)
             if not pair:
                 continue
             target, checks, (_, original, _) = pair
@@ -164,7 +185,7 @@ def records():
                 "w": target["w"],
                 "tag": target["tag"],
                 "neo_ms": target["neo_ms"],
-                "original_ms": original["first_ms"],
+                "original_ms": original.get("first_ms", ""),
                 "neo_psnr": target["neo_psnr"],
                 "cycles8192_psnr": main.get("cycles_psnr", ""),
                 "cycles8192_misses": main.get("misses", "unmeasured"),

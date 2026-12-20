@@ -1,6 +1,6 @@
 # 透射与焦散复现实验
 
-亮带锐度、镜面产品与 1080p 的测量流程见[透射复核](GLASS.md)。
+四场景通过的实测档位、亮带锐度与高清缺项见[同画质比较](GLASS-RESULTS.md)。测量流程见[透射复核](GLASS.md)，物理移植验证见[合并后回归](PORT-RESULTS.md)。
 
 水杯专线的新一轮以两张独立 Cycles 8192 spp 为参考，详见[水杯结果](WATER-RESULTS.md)、[桌面光路实验](TRANSPORT.md)、[水杯故障](WATER-HANG.md)和[钻戒记录](RING-HANG.md)。下方保留先前四场景复现流程。
 
