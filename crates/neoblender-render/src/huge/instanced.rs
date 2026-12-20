@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use std::io::Write;
 
 mod features;
+mod footprint;
 
 // Small wavefront programs often share a layout but not texture IDs or
 // constants. Reuse the checked node emitter. Bound code size on both axes,
@@ -406,7 +407,7 @@ fn render_inner<'scope>(
     if !(1..=384).contains(&registers) {
         return Err("register count".into());
     }
-    let mut atlas = Atlas::default();
+    let mut atlas = Atlas::streaming();
     let mut code = Vec::new();
     let mut offsets = Vec::new();
     let mut max_regs = 0;
@@ -455,6 +456,9 @@ fn render_inner<'scope>(
         && (0.0..=8.).contains(&depth)
         && depth.fract() == 0.
         && pending_size <= 768 << 20;
+    let radius = spec.camera[7][3];
+    let reconstruct = deferred && w >= 2 && h >= 2 && (0.5..=1.5).contains(&radius);
+    let debug = format!("{debug}#define NB_FOOTPRINT {}\n", u8::from(reconstruct));
     let round = spec.stats.strands > 0;
     let debug = format!(
         "{debug}#define NB_DEFER {}\n#define NB_ROUND {}\n",
@@ -550,21 +554,27 @@ fn render_inner<'scope>(
     }
     let instances = buf_with(d, &descriptors).ok_or("instances")?;
     drop(descriptors);
-    let bytes = (code.len() + atlas.rows.len()) * 16;
+    let bytes = (code.len() + atlas.stream_rows()) * 16;
     let mut program_buffer = d
         .newBufferWithLength_options(bytes.max(16), MTLResourceOptions::StorageModeShared)
         .ok_or("program and atlas")?;
-    let row_bytes = |rows: &[[f32; 4]]| rows.len() * 16;
     let target = region(&mut program_buffer, 0, (bytes / 16) as u32, 16)?;
-    let mut pos = 0;
-    for src in [&code, &atlas.rows] {
-        // Plain float4 rows, including packed RGBA8 bit patterns, to shared Metal memory.
-        let len = row_bytes(src);
-        unsafe {
-            std::ptr::copy_nonoverlapping(src.as_ptr().cast::<u8>(), target.as_mut_ptr().add(pos), len);
-        }
-        pos += len;
-    }
+    let (instructions, textures) = target.split_at_mut(code.len() * 16);
+    // Bounded, disjoint ranges. The driver cannot consume this buffer until
+    // both the graph copy and all checked texture reads have completed.
+    let atlas_start = Instant::now();
+    let (_, loaded) = rayon::join(
+        || unsafe {
+            std::ptr::copy_nonoverlapping(
+                code.as_ptr().cast::<u8>(),
+                instructions.as_mut_ptr(),
+                instructions.len(),
+            );
+        },
+        || atlas.read_into(textures),
+    );
+    loaded?;
+    let texture_ms = atlas_start.elapsed().as_secs_f64() * 1e3;
     drop(atlas);
     drop(code);
     let mut meta = vec![];
@@ -623,7 +633,12 @@ fn render_inner<'scope>(
         .flatten()
         .copied()
         .collect();
-    let filter = buf_with(d, crate::pathtracer::filter_table()).ok_or("pixel filter")?;
+    let filter = if reconstruct {
+        buf_with(d, &footprint::table(radius))
+    } else {
+        buf_with(d, crate::pathtracer::filter_table())
+    }
+    .ok_or("pixel filter")?;
     let sobol = buf_with(d, &net).ok_or("Sobol tables")?;
     let mut lights = spec.lamps;
     let nlights = lights.len() as u32;
@@ -790,6 +805,23 @@ fn render_inner<'scope>(
     } else {
         None
     };
+    let reconstruction = if reconstruct {
+        let weights = d
+            .newBufferWithLength_options((w * h * group) as usize * 8, MTLResourceOptions::StorageModePrivate)
+            .ok_or("filter weights")?;
+        let accumulated = d
+            .newBufferWithLength_options(output_size, MTLResourceOptions::StorageModeShared)
+            .ok_or("filter accumulation")?;
+        let f = lib
+            .newFunctionWithName(&NSString::from_str("reconstruct_instanced"))
+            .ok_or("reconstruction")?;
+        let kernel = d
+            .newComputePipelineStateWithFunction_error(&f)
+            .map_err(|e| e.localizedDescription().to_string())?;
+        Some((weights, accumulated, kernel))
+    } else {
+        None
+    };
     let resolve = if deferred {
         let b = d
             .newBufferWithLength_options(pending_size * group as usize, MTLResourceOptions::StorageModePrivate)
@@ -915,6 +947,9 @@ fn render_inner<'scope>(
                                 enc.setBuffer_offset_atIndex(Some(&queues[stage % 2]), 0, 20);
                                 enc.setBuffer_offset_atIndex(Some(&queues[(stage + 1) % 2]), 0, 21);
                             }
+                            if let Some((weights, ..)) = &reconstruction {
+                                enc.setBuffer_offset_atIndex(Some(weights), 0, 15);
+                            }
                             if let Some((ticket, _)) = &resolve {
                                 enc.setBuffer_offset_atIndex(Some(ticket), 0, 17);
                             }
@@ -963,7 +998,11 @@ fn render_inner<'scope>(
                             enc.dispatchThreads_threadsPerThreadgroup(
                                 MTLSize {
                                     width: w as usize,
-                                    height: if phase == 0 { (h * group) as usize } else { h as usize },
+                                    height: if phase == 0 || reconstruct {
+                                        (h * group) as usize
+                                    } else {
+                                        h as usize
+                                    },
                                     depth: 1,
                                 },
                                 MTLSize {
@@ -973,6 +1012,30 @@ fn render_inner<'scope>(
                                 },
                             );
                         }
+                        enc.endEncoding();
+                    }
+                    if let (1, Some((weights, accumulated, kernel))) = (phase, &reconstruction) {
+                        let params = [w, h, sample, spp, seed, nlights, 0, 0];
+                        let enc = cb.computeCommandEncoder().ok_or("reconstruct")?;
+                        enc.setComputePipelineState(kernel);
+                        unsafe {
+                            enc.setBytes_length_atIndex(NonNull::from(&params).cast(), 32, 1);
+                            enc.setBuffer_offset_atIndex(Some(&film), 0, 13);
+                            enc.setBuffer_offset_atIndex(Some(weights), 0, 15);
+                            enc.setBuffer_offset_atIndex(Some(accumulated), 0, 16);
+                        }
+                        enc.dispatchThreads_threadsPerThreadgroup(
+                            MTLSize {
+                                width: w as usize,
+                                height: h as usize,
+                                depth: 1,
+                            },
+                            MTLSize {
+                                width: 16,
+                                height: 8,
+                                depth: 1,
+                            },
+                        );
                         enc.endEncoding();
                     }
                     if let Some(pipeline) = &fold {
@@ -1040,7 +1103,8 @@ fn render_inner<'scope>(
         gpu.push(busy);
         shadows_ms.push(shadow);
         let write_start = Instant::now();
-        let pixels = unsafe { std::slice::from_raw_parts(film.contents().as_ptr().cast::<u8>(), output_size) };
+        let final_film = reconstruction.as_ref().map_or(&film, |(_, b, _)| b);
+        let pixels = unsafe { std::slice::from_raw_parts(final_film.contents().as_ptr().cast::<u8>(), output_size) };
         validate_positions(pixels)?;
         File::create(dir.join(format!("{tag}-{i}.film")))
             .and_then(|mut f| f.write_all(pixels))
@@ -1070,7 +1134,7 @@ fn render_inner<'scope>(
         Value::Null
     };
     Ok(
-        json!({"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs}),
+        json!({"texture_ms":texture_ms,"shared_filter":reconstruct,"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs}),
     )
 }
 

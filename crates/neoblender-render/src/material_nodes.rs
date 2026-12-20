@@ -8,7 +8,66 @@ type Row = [f32; 4];
 #[derive(Default)]
 pub(crate) struct Atlas {
     pub rows: Vec<Row>,
+    // Instanced programs only. Resolve offsets during validation, then
+    // read each checked byte range directly into shared Metal memory.
+    plan: Option<Streams>,
     loaded: std::collections::HashMap<(usize, usize, bool), usize>,
+}
+
+#[derive(Default)]
+struct Streams {
+    rows: usize,
+    spans: Vec<(std::path::PathBuf, usize, usize, bool)>,
+}
+
+impl Atlas {
+    pub(crate) fn streaming() -> Self {
+        Self {
+            plan: Some(Streams::default()),
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn stream_rows(&self) -> usize {
+        self.plan.as_ref().expect("streaming atlas").rows
+    }
+
+    pub(crate) fn read_into(&self, mut output: &mut [u8]) -> Result<(), String> {
+        use rayon::prelude::*;
+        use std::io::Read;
+        let plan = self.plan.as_ref().ok_or("expected a streaming atlas")?;
+        if plan.rows * 16 != output.len() {
+            return Err("atlas buffer length".into());
+        }
+        let mut cursor = 0;
+        let mut jobs = Vec::with_capacity(plan.spans.len());
+        for (path, first, size, packed) in &plan.spans {
+            let (padding, data) = output.split_at_mut((first - cursor) * 16);
+            padding.fill(0);
+            let (slice, rest) = data.split_at_mut(size * 16);
+            jobs.push((path, slice, *packed));
+            output = rest;
+            cursor = first + size;
+        }
+        jobs.into_par_iter().try_for_each(|(path, dst, packed)| {
+            let mut f = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            if f.metadata().map_err(|e| e.to_string())?.len() != dst.len() as u64 {
+                return Err(format!("invalid node asset {}", path.display()));
+            }
+            f.read_exact(dst).map_err(|e| e.to_string())?;
+            if f.read(&mut [0u8]).map_err(|e| e.to_string())? != 0 {
+                return Err("node asset changed".into());
+            }
+            if !packed
+                && dst
+                    .chunks_exact(4)
+                    .any(|v| !f32::from_le_bytes(v.try_into().unwrap()).is_finite())
+            {
+                return Err("nonfinite node asset".into());
+            }
+            Ok(())
+        })
+    }
 }
 
 pub(crate) struct Program {
@@ -280,18 +339,27 @@ impl Program {
             let offset = if let Some(off) = atlas.loaded.get(&(id, size, packed)) {
                 *off
             } else {
-                atlas.rows.resize(atlas.rows.len().next_multiple_of(256), [0.; 4]);
-                // Four byte texels share a float4-sized row. They are opaque
-                // bytes, including bit patterns that would not be finite floats.
                 let count = if packed { size.div_ceil(4) } else { size };
-                let off = asset(
-                    root,
-                    format!("node{id}.rgba"),
-                    Some(count),
-                    packed,
-                    &mut atlas.rows,
-                    instanced,
-                )? / 256;
+                let off = if let Some(plan) = &mut atlas.plan {
+                    let first = plan.rows.next_multiple_of(256);
+                    if !instanced || count == 0 || first + count >= 6usize << 26 {
+                        return Err("invalid or excessive streamed node asset".into());
+                    }
+                    plan.spans
+                        .push((root.join(format!("node{id}.rgba")), first, count, packed));
+                    plan.rows = first + count;
+                    first / 256
+                } else {
+                    atlas.rows.resize(atlas.rows.len().next_multiple_of(256), [0.; 4]);
+                    asset(
+                        root,
+                        format!("node{id}.rgba"),
+                        Some(count),
+                        packed,
+                        &mut atlas.rows,
+                        instanced,
+                    )? / 256
+                };
                 atlas.loaded.insert((id, size, packed), off);
                 off
             };
@@ -441,10 +509,25 @@ mod tests {
         let program = Program::read(&root, &d, &mut atlas).unwrap();
         assert_eq!(program.rows[17][1], 128.);
         assert_eq!(atlas.rows[0][3].to_bits(), u32::MAX);
+        let mut stream = Atlas::streaming();
+        let p = Program::read_instanced(&root, &d, &mut stream).unwrap();
+        assert_eq!(p.rows, program.rows);
+        Program::read_instanced(&root, &d, &mut stream).unwrap();
+        assert_eq!(stream.stream_rows(), 1);
+        assert!(stream.rows.is_empty());
+        let mut bytes = [0u8; 16];
+        stream.read_into(&mut bytes).unwrap();
+        assert_eq!(bytes, [255u8; 16]);
+        assert!(stream.read_into(&mut bytes[..15]).is_err());
         d["node_graph"]["ops"][1][3][0][1] = json!(3);
         assert!(Program::read(&root, &d, &mut atlas).is_err());
         d["node_graph"]["ops"][1] = json!(["image", 0, [0], [[0, 1, 1, 0]]]);
         assert!(Program::read(&root, &d, &mut atlas).is_err());
+        let mut float = Atlas::streaming();
+        Program::read_instanced(&root, &d, &mut float).unwrap();
+        assert!(float.read_into(&mut bytes).is_err());
+        fs::write(&file, [0u8; 17]).unwrap();
+        assert!(stream.read_into(&mut bytes).is_err());
         fs::remove_file(file).unwrap();
         fs::remove_dir(root).unwrap();
     }

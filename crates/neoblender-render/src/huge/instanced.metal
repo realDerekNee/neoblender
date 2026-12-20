@@ -528,6 +528,48 @@ inline float3 visibility(SceneAS as,thread const SceneBuffers &b,float3 p,float3
 #if NB_DEFER
 // One ticket per non-null surface bounce at most. Resolve in the same
 // pixel and bounce order without atomics. Alpha and AO stay independent.
+#if NB_FOOTPRINT
+// Inverse CDF and relative left/right filter weights at this camera sample.
+// Keep centre and border domains separate. These are path samples, not
+// filtered pixel values. Each source ray is traced and tested exactly once.
+inline float4 camera_cell(device const float4 *table, float u, uint cell, uint width){
+    bool mirror=cell+1u==width;
+    float q=clamp(u*2048.f-.5f,0.f,2047.f);
+    uint i=min(uint(q),2046u);
+    uint base=(cell==0u||mirror)?2048u:0u;
+    float4 a=mix(table[base+i],table[base+i+1u],q-float(i));
+    return mirror?float4(-a.x,a.wzy):a;
+}
+kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
+    device const Frame *paths [[buffer(13)]],device const half4 *weights [[buffer(15)]],
+    device Frame *accum [[buffer(16)]],uint2 xy [[thread_position_in_grid]]){
+    uint i=xy.y*batch.w+xy.x;
+    Frame sum={};
+    if(batch.sample)sum=accum[i];
+    // Deterministic gather on raw independent samples, including all AOVs.
+    for(int y=-1;y<=1;y++){
+        uint sy=xy.y+uint(y);
+        if(sy>=batch.h)continue;
+        for(int x=-1;x<=1;x++){
+            uint sx=xy.x+uint(x);
+            if(sx>=batch.w)continue;
+            for(uint lane=0;lane<NB_GROUP;lane++){
+                uint a=(lane*batch.h+sy)*batch.w+sx;
+                float4 w=float4(weights[a]);
+                float wx=x<0?w.y:(x>0?w.x:1.f-w.x-w.y);
+                float wy=y<0?w.w:(y>0?w.z:1.f-w.z-w.w);
+                float weight=wx*wy;
+                Frame path=paths[a];
+                sum.rgb+=weight*path.rgb;
+                sum.emit+=weight*path.emit;
+                sum.ao.xyz+=weight*path.ao.xyz;
+            }
+        }
+    }
+    sum.ao.w=float(batch.sample+NB_GROUP);
+    accum[i]=sum;
+}
+#endif
 struct PendingLight {
     packed_float3 origin;
     float distance;
@@ -547,6 +589,21 @@ kernel void resolve_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[b
         device const float *tables [[buffer(12)]],device Frame *film [[buffer(13)]],
         device const PendingLight *pending [[buffer(17)]],uint2 xy [[thread_position_in_grid]]){
     SceneBuffers b={cam,lamps,geo,instances,corners,points,roots,arcs,channels,programs,tables};
+#if NB_FOOTPRINT
+    uint lane=xy.y%NB_GROUP;
+    xy.y/=NB_GROUP;
+    uint index=xy.y*batch.w+xy.x;
+    uint pixels=batch.w*batch.h;
+    uint slot=index+lane*pixels;
+    Frame sum=film[slot];
+    for(uint j=0;j<uint(sum.ao.w);j++){
+        PendingLight ticket=pending[slot+j*NB_GROUP*pixels];
+        ray r(float3(ticket.origin),float3(ticket.direction),0.f,ticket.distance);
+        float3 vis=transmit_scene(as,b,r,ticket.window,0xffffffffu);
+        sum.rgb.xyz+=clipped(float3(ticket.power)*vis,ticket.limit);
+    }
+    film[slot]=sum;
+#else
     uint index=xy.y*batch.w+xy.x;
     uint pixels=batch.w*batch.h;
     Frame sum=film[index];
@@ -566,6 +623,7 @@ kernel void resolve_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[b
     }
     sum.ao.w=float(batch.sample+NB_GROUP);
     film[index]=sum;
+#endif
 }
 #endif
 #if NB_WAVE
@@ -650,6 +708,9 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         device atomic_uint *active [[buffer(19)]],device const Continuation *prev [[buffer(20)]],device Continuation *next [[buffer(21)]],
         device uint *rank_and_bin [[buffer(22)]],device const uint *order [[buffer(23)]],
 #endif
+#if NB_FOOTPRINT
+        device half4 *weights [[buffer(15)]],
+#endif
 #ifdef NB_REPLAY
         device RayRecord *records [[buffer(15)]],device uint4 *counts [[buffer(16)]],
 #endif
@@ -679,7 +740,11 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
     }
 #endif
     Frame sum={};
+#if !NB_FOOTPRINT
     if(lane==0u && batch.sample>0u)sum=film[index];
+#else
+    uint2 cell=xy;
+#endif
 #if NB_DEFER
     uint queued=0;
 #endif
@@ -695,7 +760,15 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
     Sampler stream=sampler_new(xy.x,xy.y,batch.seed,sid);
     float4 cameraSample=next4(stream,net);
     float2 jitter=cameraSample.xy;
+#if NB_FOOTPRINT
+    device const float4 *cdf=reinterpret_cast<device const float4 *>(filter);
+    float4 fx=camera_cell(cdf,jitter.x,cell.x,batch.w);
+    float4 fy=camera_cell(cdf,jitter.y,cell.y,batch.h);
+    weights[index+lane*batch.w*batch.h]=half4(float4(fx.yw,fy.yw));
+    float2 window=(float2(xy)+.5f+float2(fx.x,fy.x))/float2(film_size);
+#else
     float2 window=(float2(xy)+.5f+cam[7].w*float2(bh_offset(filter,jitter.x),bh_offset(filter,jitter.y)))/float2(film_size);
+#endif
     window.y=1.f-window.y;
     float2 plane=mix(cam[4].xy,cam[4].zw,window);
     float2 lens=pupil(cameraSample.zw,cam[9])*cam[2].w;
