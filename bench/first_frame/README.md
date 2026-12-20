@@ -336,3 +336,104 @@ The classroom light operation now moves the blackboard fixture. Moving the
 exterior fill light along Y changed zero display pixels in the 180-line
 test after restoring the source light flags. Any edit that changes no
 pixels is excluded from the benchmark even if it matches the full export.
+
+## Round 4 · precompiled pipelines, verified material scheduling and shorter redraws
+
+[Measured opens, physical regression and redraws](ROUND4.md)
+
+On a shared Mac use the workspace FIFO wrapper for **every** GPU job and
+measurement. Keep each lease below ten minutes, leave at least 30 seconds
+between leases and stop on any Metal failure. Commands below are payloads
+for an existing lease. Queue time is excluded. The standalone scorer uses
+only saved CPU data.
+
+### Shipping a still pipeline pack
+
+```sh
+python3 bench/first_frame/pack.py target/first-pack
+```
+
+The builder needs a new output directory, a Metal device and the release
+production example. It builds opaque-AS textured solid and glass pipeline
+states without loading Blender, a scene or a rendered image. It moves both
+archives into a fresh directory and requires two Metal
+`FailOnBinaryArchiveMiss` hits in a separate process before publishing.
+Copy the entire directory, including the manifest, to a compatible machine.
+The file hashes are for release verification. Use trusted binaries. The
+application treats the directory as read-only.
+
+A consumer derives the shader flags from the actual scene. The search
+key includes shader and library contents, math options, still mode and
+all nine function constants. Metal checks the device-specific binary.
+A missing or rejected specialization records `bundle_miss`, falls through
+to a separate optional `--shader-cache`, then to normal compilation.
+`bundle_hit` counts only accepted pipelines. The library and denoiser
+can still benefit from system caches. Driver or GPU compatibility on
+another machine must be measured there. Both physical audit variants
+bypass product archives.
+
+### Comparing opens
+
+For each scene set `scene` to `classroom` or `monster`. Supply a writable
+per-scene output directory and the relocated pack. Run three independent
+requests per route with tags numbered 1 to 3. Rotate the order of the
+fresh routes across the three trials, ending each trial with a cached
+reopen. An example trial under a lease follows.
+
+```bash
+scene=classroom
+n=9
+hd=8
+# For monster use n=12 and hd=12.
+out=target/opens/$scene
+pack=target/first-pack
+i=1
+base=(--height 360 --still-only --short-pacing)
+fresh=(--spp "$n" --parallel-geometry --stream-charts --chart-workers 2 --bake-threads 5 --mip-size 192 --eager-shaders)
+python3 bench/first_frame/run.py "$scene" fast "$out" "${base[@]}" "${fresh[@]}" --early-materials --uncached-shaders --tag "raw$i"
+python3 bench/first_frame/run.py "$scene" fast "$out" "${base[@]}" "${fresh[@]}" --early-materials --pipeline-pack "$pack" --tag "packed$i"
+python3 bench/first_frame/run.py "$scene" fast "$out" "${base[@]}" "${fresh[@]}" --pipeline-pack "$pack" --tag "prior$i"
+python3 bench/first_frame/run.py "$scene" warm "$out" "${base[@]}" --spp "$hd" --pipeline-pack "$pack" --tag "warm$i"
+python3 bench/first_frame/reference.py "$scene" "target/cycles$i/$scene" --tag cycles
+```
+
+Use the two 512 spp anchors from the same Blender version, device,
+source, frame and dimensions. Generate them with `reference.py` under
+the lease if needed, using tags `refA` and `refB` in the first Cycles
+directory. After all three trials, verify the four routes together.
+
+```sh
+python3 bench/first_frame/compare_opens.py "$out" "target/cycles1/$scene" "target/cycles2/$scene" "target/cycles3/$scene"
+```
+
+The comparison rejects reused cold variants, duplicate captures,
+unconfirmed pack hits, changed budgets and differing RGBA pixels at
+the same sample count and chart resolution. Every preview and upgrade
+must pass all three metrics against both references. Only fresh
+`--uncached-shaders` requests count toward the cold target.
+
+### Scheduling and edits
+
+* `--early-materials` needs fresh streamed mip charts. Before rendering,
+  the capture process predicts up to eight pages in a separate material
+  table. Instance randomness can defer a tail to the evaluated graph.
+  Guesses are baked to scratch TARGAs. Each evaluated page must match
+  exactly, including source, socket, order, plane bounds, hair and bump
+  inputs. Only then can it replace a preview page. Mismatches are baked
+  again. The full-resolution pass receives only authoritative pages.
+  Check `early_pages`, `reused_pages` and `plan_ms` in the capture log.
+  For a pooled or resident streamed miss use JSON `"early_materials":true`.
+* The direct reader uses bounded positional reads and preserves the
+  original 65,536-triangle object slots across reads and rejected faces.
+  Each worker reads at most 8192 triangles (768 KiB) at a time.
+* `--short-pacing` applies only to serial prepared stills up to 230,400
+  pixels and 12 samples. It allows one sample per command, one outstanding
+  command, and a 1 ms idle interval after 10 ms of work. Above 180 lines
+  the shared runner also uses bands targeting 32,768 paths per command.
+  The diagnostic retry policy and other renderer entry points are unchanged.
+* Use the live and full-export commands above at native 180 lines, with
+  `--still-only --pipeline-pack "$pack" --short-pacing` for live draws.
+  Repeat both the basic and structural sweeps three times at 8/12 spp
+  and once at 4 spp. Keep each suite's fresh references and replay files
+  separate. Use `verify.py` to check every forward and undo operation.
+  The end-to-end edit timer includes the Blender change and PNG write.
