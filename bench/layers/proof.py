@@ -123,15 +123,17 @@ def sheets(out, config, high, low=None, trials=None):
         seed = ["a","b"][i]
         data = json.loads((l/"reference.json").read_text())
         low_spp, seed_id = data["samples"], data["seed"]
+        native_meta = json.loads((t/"layer-report.json").read_text())
+        neo_spp, = {layer["spp"] for layer in native_meta["enabled"]}
         cy, neo = load(l), load(t, True)
         ref_img, cy_img, neo_img = (display(img[FINAL]) for img in (truth, cy, neo))
         layout(out/f"final-{seed}.png", [[ref_img, neo_img], [cy_img, image_diff(neo_img, ref_img)]],
                ["Cycles    /    reference & timed baseline", "Neo    /    timed result & residual"],
-               [f"Left    Cycles 2 × {high_spp} spp     /     Right    Neo {low_spp} spp    ·    seed {seed_id}",
+               [f"Left    Cycles 2 × {high_spp} spp     /     Right    Neo {neo_spp} spp    ·    seed {seed_id}",
                 f"Left    Cycles {low_spp} spp     /     Right    Neo vs reference, absolute Filmic difference ×4"])
         if i:
             continue
-        labels = [f"Cycles   2 × {high_spp}", f"Cycles   {low_spp}", f"Neo   {low_spp}"]
+        labels = [f"Cycles   2 × {high_spp}", f"Cycles   {low_spp}", f"Neo   {neo_spp}"]
         zoom = truth[FG].shape[1]/960
         regions = [(FG, (250, 108, 530, 348), "Face"), (FG, (70, 22, 350, 262), "Hair"),
                    (BG, (383, 225, 663, 465), "Foliage   +3 EV")]

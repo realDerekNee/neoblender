@@ -151,7 +151,7 @@ def render(folder, spp, seed):
         tiles(folder, spec["tiles"])
         side_inputs(folder, spec)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("NB_", "HB_")) or k == "NB_BENCH_LOCK"}
-    env.update(NB_RENDER_CORE="1", NB_ADAPTIVE="0", NB_PACK_IMAGES="1")
+    env.update(NB_RENDER_CORE="1", NB_ADAPTIVE="0", NB_PACK_IMAGES="1", NB_DEBUG="1")
     world = spec.get("environment", {})
     if spec.get("film_transparent") and world.get("hdri_path") and world.get("camera_panorama"):
         # Transparent Combined subtracts all primary misses. Leave the

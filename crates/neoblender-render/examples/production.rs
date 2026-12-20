@@ -197,6 +197,9 @@ fn render_job(job: Value) {
     }
     let start = Instant::now();
     let scene = load(out, &spec);
+    if job["layer"] == true {
+        eprintln!("nb: decode scene {:.3} ms", start.elapsed().as_secs_f64() * 1000.);
+    }
     let frame = EvaluatedFrame::default();
     let opts = PathTraceOptions {
         width: spec["width"].as_u64().unwrap() as u32,
@@ -445,6 +448,7 @@ fn render_job(job: Value) {
             });
             if job["layer"] == true {
                 assert_eq!((runs, chunks, opts.denoise), (1, 1, false));
+                eprintln!("nb: prepared scene {:.3} ms", start.elapsed().as_secs_f64() * 1000.);
                 replay::layer(still, &opts, &spec, out);
                 return;
             }

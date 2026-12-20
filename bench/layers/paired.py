@@ -58,8 +58,11 @@ def worker(a, graph):
         other = peers()
         start = time.perf_counter()
         run.blender(a.source, run.PROD / "capture.py", json.dumps(job), capture / "capture.log", True)
+        wall = time.perf_counter() - start
+        stats = [json.loads(line[7:]) for line in (capture/"capture.log").read_text(errors="replace").splitlines()
+                 if line.startswith("RESULT ")]
         (capture / "capture-time.json").write_text(json.dumps({
-            "seconds": time.perf_counter() - start, "other_render_pids": other,
+            "seconds": wall, "other_render_pids": other, "export": stats[-1],
             "source_sha256": graph["source_sha256"], "job": job
         }, indent=2))
     timing = json.loads((capture / "capture-time.json").read_text())

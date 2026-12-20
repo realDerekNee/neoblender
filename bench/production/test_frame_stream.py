@@ -1,0 +1,99 @@
+"""Exercise the Blender-free portion of intra-frame export."""
+import gzip
+import io
+from pathlib import Path
+from types import SimpleNamespace as NS
+import tempfile
+import unittest
+
+import numpy as np
+
+from frame_stream import GeometryWriter, Pages, png_layout, rgba8
+from layer_batch import groups
+
+
+class Mesh:
+    type = "MESH"
+    hide_render = False
+
+    def __init__(self):
+        self.data = NS(vertices=[1, 2, 3])
+
+    def as_pointer(self):
+        return id(self)
+
+
+def layer(name, *objects):
+    coll = NS(hide_render=False, objects=objects)
+    root = NS(exclude=False, collection=coll, children=[])
+    return NS(name=name, use=True, use_pass_vector=False, material_override=None,
+              world_override=None, layer_collection=root)
+
+
+class FrameStream(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+
+    def test_groups_by_render_membership(self):
+        a, b = Mesh(), Mesh()
+        views = [layer("ignored"), layer("A", a), layer("B", b), layer("C", a), layer("D", a)]
+        views[0].use = False
+        views[4].use_pass_vector = True
+        sc = NS(as_pointer=lambda: 1, frame_current=12, frame_subframe=0, view_layers=views)
+        self.assertEqual(groups(sc), [[1, 3], [2], [4]])
+        views[3].layer_collection.children = [views[2].layer_collection]
+        self.assertEqual(groups(sc), [[1], [2], [3], [4]])
+        views[2].layer_collection.exclude = True
+        self.assertEqual(groups(sc), [[1, 3], [2], [4]])
+        views[3].material_override = Mesh()
+        self.assertEqual(groups(sc), [[1], [2], [3], [4]])
+
+    def test_owned_ordered_deflate(self):
+        path = self.root / "geometry.bin"
+        buf = np.arange(241, dtype=np.uint32)
+        original = buf.tobytes()
+        with GeometryWriter(path, 15) as stream:
+            self.assertEqual(stream.write(buf), len(original))
+            buf.fill(0)
+            self.assertLessEqual(stream.buffered, 15)
+            stream.write(b"tail")
+            self.assertEqual(stream.tell(), len(original) + 4)
+        self.assertEqual(gzip.decompress(path.read_bytes()), original + b"tail")
+
+    def test_pages_only_reuse_unchanged_files(self):
+        values = np.array([1, .1, .5, .5], np.float32)
+        src = NS(original=NS(as_pointer=lambda: 5), size=(1, 1),
+                 colorspace_settings=NS(name="sRGB"), alpha_mode="STRAIGHT",
+                 is_float=False, source="FILE", is_dirty=False, packed_files=[],
+                 pixels=NS(foreach_get=lambda a: a.__setitem__(slice(None), values)))
+        pages = Pages(self.root / "pages")
+        a, b, c, d = [self.root / x for x in "abcd"]
+        pages.store(src, True, a)
+        pages.store(src, True, b)
+        self.assertTrue(a.samefile(b))
+        src.colorspace_settings.name = "Non-Color"
+        pages.store(src, True, c)
+        self.assertFalse(a.samefile(c))
+        self.assertEqual([p.read_bytes()[0] for p in (a, c)], [128, 255])
+        src.is_dirty = True
+        pages.store(src, True, d)
+        self.assertFalse(d.samefile(c))
+        self.assertEqual((pages.hits, pages.misses, pages.saved), (1, 3, 16))
+        with self.assertRaises(ValueError):
+            rgba8(np.full(4, np.nan, np.float32), "sRGB", "NONE")
+
+    def test_png_matches_rna_bottom_up_and_alpha(self):
+        from PIL import Image
+        from frame_stream import decode_png
+        source = np.arange(16, dtype=np.uint8).reshape(2, 2, 4) * 16
+        f = io.BytesIO()
+        Image.fromarray(source).save(f, format="PNG")
+        data = f.getvalue()
+        self.assertFalse(png_layout(data[:22]))
+        for i, (space, mode) in enumerate([("sRGB", "STRAIGHT"), ("Raw", "STRAIGHT"), ("sRGB", "NONE")]):
+            out = self.root / str(i)
+            decode_png(data, space, mode, out)
+            pixels = source[::-1].astype(np.float32) / 255
+            self.assertEqual(out.read_bytes(), rgba8(pixels, space, mode).tobytes())

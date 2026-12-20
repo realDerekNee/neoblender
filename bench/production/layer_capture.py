@@ -74,6 +74,8 @@ class LayerCapture:
         self.links = []
         self.instancer_flags = 0
         self.instancers = {}
+        self.siblings = ()
+        self.instance_key = 0
         self.result = result
 
         self.ids = [{}, {}, {}]
@@ -105,15 +107,23 @@ class LayerCapture:
     def instancer(self, parent):
         """A linked source object need not have a base in the current view layer."""
         if parent is None:
-            self.instancer_flags = 0
+            self.instancer_flags = self.instance_key = 0
+            for sibling in self.siblings:
+                sibling.instancer_flags = 0
             return
         key = parent.as_pointer()
         if key not in self.instancers:
             o = parent.original
             holdout = o.is_holdout or o.holdout_get(view_layer=self.layer)
             hidden = not parent.visible_camera or o.indirect_only_get(view_layer=self.layer)
-            self.instancers[key] = int(holdout) | (int(hidden) << 1)
-        self.instancer_flags = self.instancers[key]
+            bits = int(holdout) | (int(hidden) << 1)
+            for i, sibling in enumerate(self.siblings, 1):
+                sibling.instancer(parent)
+                bits |= sibling.instancer_flags << (2 * i)
+            self.instancers[key] = bits
+        # Do not pool bases that happen to agree only in the first layer.
+        self.instance_key = self.instancers[key]
+        self.instancer_flags = self.instance_key & 3
 
     def identity(self, kind, name):
         table = self.ids[kind]
@@ -151,6 +161,9 @@ class LayerCapture:
             inv = np.linalg.inv(matrix.astype(np.float64))
             record["projection"] = [(s[original.name_full][0] @ inv).tolist() for s in self.transforms]
         self.metadata.append(record)
+        for i, sibling in enumerate(self.siblings, 1):
+            sibling.instancer_flags = (self.instance_key >> (2 * i)) & 3
+            sibling.block(o, mat, matrix)
 
     def deformation(self, o, local, corners, selected, folder):
         record = self.metadata[-1]

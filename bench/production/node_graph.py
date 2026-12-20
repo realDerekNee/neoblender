@@ -156,7 +156,8 @@ class Compiler:
     strand_inputs = False
     layer_inputs = False
 
-    def __init__(self, out, images):
+    def __init__(self, out, images, pages=None):
+        self.pages = pages
         self.out, self.images = out, images
         self.ops, self.leaves = [], []
         self.emitted = {}
@@ -232,25 +233,28 @@ class Compiler:
             )
             if shutil.disk_usage(self.out).free < count * 16 + 450 * 1024 * 1024:
                 raise RuntimeError("insufficient space for material atlas")
-            rgba = np.empty(w * h * 4, np.float32)
-            im.pixels.foreach_get(rgba)
-            rgba = rgba.reshape(-1, 4)
-            # RNA exposes byte images as normalized file values, float images in scene space.
-            rgb = rgba[:, :3]
-            if im.alpha_mode == "NONE":
-                rgba[:, 3] = 1.0
-            if not im.is_float and space not in ("Non-Color", "Raw") and im.alpha_mode == "STRAIGHT":
-                rgb[:] = np.rint(rgb * rgba[:, 3:] * 255.0) / 255.0
-            require(np.isfinite(rgba).all(), "non-finite image")
             index = len(self.images)
-            if packed:
-                # Byte sources already live on the 1/255 lattice. Preserve
-                # resolution, filtering order and straight-alpha semantics.
-                raw = np.zeros((count * 4, 4), np.uint8)
-                raw[:pixels] = np.rint(rgba.clip(0, 1) * 255)
+            if self.pages is not None and (packed or im.is_float):
+                self.pages.store(im, packed, self.out / f"node{index}.rgba")
             else:
-                raw = rgba.astype("<f4", copy=False)
-            raw.tofile(self.out / f"node{index}.rgba")
+                rgba = np.empty(w * h * 4, np.float32)
+                im.pixels.foreach_get(rgba)
+                rgba = rgba.reshape(-1, 4)
+                # RNA exposes byte images as normalized file values, float images in scene space.
+                rgb = rgba[:, :3]
+                if im.alpha_mode == "NONE":
+                    rgba[:, 3] = 1.0
+                if not im.is_float and space not in ("Non-Color", "Raw") and im.alpha_mode == "STRAIGHT":
+                    rgb[:] = np.rint(rgb * rgba[:, 3:] * 255.0) / 255.0
+                require(np.isfinite(rgba).all(), "non-finite image")
+                if packed:
+                    # Byte sources already live on the 1/255 lattice. Preserve
+                    # resolution, filtering order and straight-alpha semantics.
+                    raw = np.zeros((count * 4, 4), np.uint8)
+                    raw[:pixels] = np.rint(rgba.clip(0, 1) * 255)
+                else:
+                    raw = rgba.astype("<f4", copy=False)
+                raw.tofile(self.out / f"node{index}.rgba")
             self.images[key] = index, padded
         flags = enum(n.extension, "REPEAT EXTEND MIRROR CLIP")
         flags += 4 * enum(n.interpolation, "Linear Closest")
@@ -695,11 +699,12 @@ class Compiler:
             if used("Subsurface Weight") or thin:
                 require(thin or not depth or self.field_inputs, "mixed subsurface")
                 method = n.subsurface_method
-                if self.field_inputs and not thin and method == "BURLEY":
-                    self.issues.append("Burley radius transferred to isotropic random walk")
-                    mode = 1
+                if thin:
+                    mode = 4
+                elif method == "BURLEY":
+                    mode = 5  # Christensen-Burley disk diffusion
                 else:
-                    mode = 4 if thin else 1 + enum(method, "RANDOM_WALK_LEGACY RANDOM_WALK RANDOM_WALK_SKIN")
+                    mode = 1 + enum(method, "RANDOM_WALK_LEGACY RANDOM_WALK RANDOM_WALK_SKIN")
                 scatter = self.emit(
                     "scatter", [val("Subsurface Radius"), val("Subsurface Scale"), val("Subsurface Weight")]
                 )

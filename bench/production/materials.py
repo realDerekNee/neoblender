@@ -210,6 +210,7 @@ class Materials:
         self.table = {}
         self.tiles = []
         self.node_images = {}
+        self.pages = None
         self.attr_count = 0
         self.specular_tiles = []
         self.overlays = {}
@@ -347,7 +348,7 @@ class Materials:
             ):
                 self.audit[key]["path"] = "fixed"
             else:
-                compiler = node_graph.Compiler(out, self.node_images)
+                compiler = node_graph.Compiler(out, self.node_images, self.pages)
                 compiler.layer_inputs = self.layer_inputs
                 try:
                     self.table[key] = compiler.compile(n, mat)

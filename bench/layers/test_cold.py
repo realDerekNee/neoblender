@@ -1,0 +1,71 @@
+"""No GPU or Blender required for the cold-frame protocol checks."""
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from cold import share_inputs
+from film_lease import earlier, remaining
+from quality import times
+
+
+class ColdFrame(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.dest = self.root / "neo-42"
+        self.dest.mkdir()
+
+    def test_shared_only_unlit_inputs(self):
+        for name in ("geometry.bin", "scene.json", "layer.nbf", "emission0.bin", "node7.rgba", "time.json"):
+            (self.root / name).write_bytes(b"abc")
+        share_inputs(self.root, self.dest)
+        self.assertEqual(sorted(f.name for f in self.dest.iterdir()), ["geometry.bin", "node7.rgba"])
+        for path in self.dest.iterdir():
+            self.assertTrue(os.path.samefile(path, self.root / path.name))
+        with self.assertRaises(FileExistsError):
+            share_inputs(self.root, self.dest)
+
+    def test_fifo_and_cooldown(self):
+        pid = os.getpid()
+        ours = self.root / f"{3:020d}-{pid}"
+        for num in (1, 4):
+            ticket = self.root / f"{num:020d}-{pid}"
+            ticket.write_text(json.dumps(dict(pid=pid, waiter=pid)))
+            self.assertEqual(earlier(self.root, ours), num < 3)
+            ticket.unlink()
+        first = self.root / f"{1:020d}-{pid}"
+        first.write_text("{}")
+        self.assertTrue(earlier(self.root, ours))
+        with patch("film_lease.alive", return_value=False):
+            self.assertFalse(earlier(self.root, ours))
+        with patch("film_lease.time.time", return_value=first.stat().st_mtime):
+            self.assertGreaterEqual(remaining(first), 30)
+
+    def test_time_compares_different_sample_counts_and_checks_receipts(self):
+        trial = dict(seed=42, samples=92, layers=["View"], cold_seconds=10, render_and_save_seconds=8)
+        record = dict(seed=42, spp=16, capture=dict(job=dict(view_layer="View"),
+                      seconds=4, other_render_pids=[]), trace_seconds=5, other_render_pids=[])
+        cold = dict(engine="Neo", seed=42, spp=16, cold_seconds=11, layers=[record], assembly_seconds=1)
+        (self.dest / "graph.json").write_text(json.dumps(dict(layers=[dict(enabled=False), dict(enabled=True)])))
+        (self.dest / "1").mkdir()
+        (self.dest / "1/time.json").write_text(json.dumps(record))
+
+        def evaluate(settings, receipt):
+            (self.dest / "cold.json").write_text(json.dumps(receipt))
+            return list(times([trial, trial, settings], [self.dest], wall=True))[-1]
+        result = evaluate(trial, cold)
+        self.assertEqual(result["cycles_samples"], 92)
+        self.assertEqual(result["other_seconds"], 1)
+        self.assertAlmostEqual(result["cycles_over_budget"], -1/11)
+        for kw in (dict(cold_seconds=9), dict(seed=43), dict(spp=92), dict(layers=[])):
+            with self.assertRaises(ValueError):
+                evaluate(trial, dict(cold, **kw))
+        with self.assertRaises(ValueError):
+            evaluate(dict(trial, cold_seconds=7), cold)
+        record["trace_seconds"] -= 1
+        with self.assertRaises(ValueError):
+            evaluate(trial, cold)

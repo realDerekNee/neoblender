@@ -2616,6 +2616,7 @@ fn render_attempt(
         if dbg && core {
             eprintln!("nb: still AS refit generation {}", refits.unwrap_or(0));
         }
+        let build_start = std::time::Instant::now();
         let mut accels: Vec<Retained<ProtocolObject<dyn MTLAccelerationStructure>>> = Vec::new();
         let mut vbufs: Vec<Buffer> = Vec::new();
         {
@@ -2732,6 +2733,7 @@ fn render_attempt(
             ae.endEncoding();
             cb.commit();
             attempt.wait(&cb, "AS build/refit", 1)?;
+            lap("base AS", build_start);
             as_build_cb = Some(cb);
         }
         let has_transparent = !ids[1].is_empty();
@@ -2963,8 +2965,10 @@ fn render_attempt(
     let raster = params.raster_lighting.iter().any(|x| *x != 0.);
     // Mega kernel owns the whole sample loop of each pixel, so layer accumulation
     // needs no atomics and never races a wavefront shadow queue.
+    let placement_start = std::time::Instant::now();
     let placements = plan.filter(|p|!p.instance_ranges.is_empty())
         .map(|p| placements::Placements::build(g,p,tris)).transpose()?;
+    lap("instance AS", placement_start);
     if placements.is_some() && adaptive.is_some() {
         return Err("instance film requires fixed sampling".into());
     }

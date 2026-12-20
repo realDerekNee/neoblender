@@ -173,17 +173,25 @@ def geometry_field(mat, fields, strength=None, feeds=None):
             wire(n.inputs[0], dst, groups)
             return
         if n.type == "MAPPING":
-            require(
-                n.vector_type == "POINT"
-                and not n.inputs["Rotation"].is_linked
-                and not any(n.inputs["Rotation"].default_value),
-                "rotated field mapping",
-            )
+            require(n.vector_type == "POINT", "non-point field mapping")
+            # Point mapping applies scale, XYZ Euler rotation, then translation.
+            # Rotation about the origin must happen before Location, even in UV space.
             x = nodes.new("ShaderNodeVectorMath")
-            x.operation = "MULTIPLY_ADD"
-            for i, key in enumerate(("Vector", "Scale", "Location")):
-                wire(n.inputs[key], x.inputs[i], groups)
-            tree.links.new(x.outputs[0], dst)
+            x.operation = "MULTIPLY"
+            wire(n.inputs["Vector"], x.inputs[0], groups)
+            wire(n.inputs["Scale"], x.inputs[1], groups)
+            rotation = n.inputs["Rotation"]
+            if rotation.is_linked or any(rotation.default_value):
+                turn = nodes.new("ShaderNodeVectorRotate")
+                turn.rotation_type = "EULER_XYZ"
+                tree.links.new(x.outputs[0], turn.inputs["Vector"])
+                wire(rotation, turn.inputs["Rotation"], groups)
+                x = turn
+            offset = nodes.new("ShaderNodeVectorMath")
+            offset.operation = "ADD"
+            tree.links.new(x.outputs[0], offset.inputs[0])
+            wire(n.inputs["Location"], offset.inputs[1], groups)
+            tree.links.new(offset.outputs[0], dst)
             return
         key = (groups, n)
         if n.type == "TEX_IMAGE":

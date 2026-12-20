@@ -20,6 +20,10 @@ class Surface(Compiler):
         require(not shift, "field derivative")
         if not socket.is_linked:
             return super().input(socket)
+        src = socket.links[0].from_socket
+        if src.node.type == "NEW_GEOMETRY" and src.name == "Backfacing":
+            # The sign depends on the incoming ray. Never store it on vertices.
+            return self.coord("Backfacing")
         if socket.name in ("Normal", "Coat Normal", "Tangent"):
             if "geometric frame for linked bump" not in self.issues:
                 self.issues.append("geometric frame for linked bump")
@@ -38,7 +42,11 @@ class Surface(Compiler):
         self.issues.append("corner interpolation of grouped surface inputs")
         desc = self.compile(node.inputs[0].links[0].from_node, mat)
         principled = 1 <= len(self.leaves) <= 2 and all(leaf[0] == 0 for leaf in self.leaves)
-        require(("subsurface_weight" in desc or principled) and self.bindings, "no bound Principled surface")
+        # A linked translucent BSDF can share the same point fields as a
+        # Principled leaf. Visibility still comes from the actual closures.
+        translucent = sorted(leaf[0] for leaf in self.leaves) == [0, 5]
+        require(("subsurface_weight" in desc or principled or translucent) and self.bindings,
+                "no bound Principled surface")
         if len(self.leaves) == 1 and "subsurface_weight" not in desc:
             import height_fields
 

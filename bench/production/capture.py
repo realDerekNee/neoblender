@@ -33,7 +33,19 @@ from materials import (
 start = time.perf_counter()
 dependencies = sorted(set(bpy.utils.blend_paths(absolute=True, packed=False)))
 load_ms = (time.time_ns() - int(os.environ["NB_BENCH_LAUNCH_NS"])) / 1.0e6
+phases = {}
+phase_start = start
+
+
+def stage(name):
+    global phase_start
+    now = time.perf_counter()
+    phases[name] = now - phase_start
+    phase_start = now
+
+
 materials = Materials()
+materials.pages = globals().get("frame_pages")
 materials.layer_inputs = layer is not None
 height_queue = []
 surface_queue = []
@@ -70,11 +82,16 @@ result = dict(
 
 
 layer_capture = None
+siblings = {}
 if layer is not None:
     from layer_capture import LayerCapture, motion
 
     transforms = motion(sc, layer) if job.get("motion", layer.use_pass_vector) else None
     layer_capture = LayerCapture(sc, layer, result, transforms)
+    if job.get("siblings"):
+        import layer_batch
+        siblings = layer_batch.variants(sc, layer, job, lights)
+        layer_capture.siblings = tuple(siblings.values())
 
 
 def unit(x):
@@ -415,6 +432,7 @@ class Capture(bpy.types.RenderEngine):
 
     def render(self, dg):
         try:
+            stage("depsgraph")
             self_clock = time.perf_counter()
             assert dg.mode == "RENDER"
             if layer_capture and dg.view_layer.name != layer_capture.layer.name:
@@ -425,7 +443,11 @@ class Capture(bpy.types.RenderEngine):
             compressed = os.environ.get("NB_COMPRESS_GEOMETRY") == "1"
             if compressed:
                 result["geometry_gzip"] = True
-            stream = gzip.open(path, "wb", compresslevel=1) if compressed else path.open("wb")
+            if compressed and job.get("stream"):
+                from frame_stream import GeometryWriter
+                stream = GeometryWriter(path)
+            else:
+                stream = gzip.open(path, "wb", compresslevel=1) if compressed else path.open("wb")
             from contextlib import nullcontext
 
             use_instances = layer_capture and job.get("instances", True)
@@ -468,8 +490,9 @@ class Capture(bpy.types.RenderEngine):
                                 and o.visible_camera
                                 and (o.visible_glossy or layer_capture is not None)
                             ):
-                                if layer_capture and not o.visible_glossy and o.original.indirect_only_get(
-                                    view_layer=layer_capture.layer
+                                if layer_capture and not o.visible_glossy and all(
+                                    o.original.indirect_only_get(view_layer=cap.layer)
+                                    for cap in (layer_capture, *siblings.values())
                                 ):
                                     continue
                                 notes.append([o.name, "camera + glossy pane" if o.visible_glossy else "camera only"])
@@ -477,7 +500,7 @@ class Capture(bpy.types.RenderEngine):
                                 notes.append([o.name, "ray-selective pane omitted"])
                                 continue
                         reusable = use_instances and i.is_instance and o.type in ("MESH", "CURVE")
-                        if reusable and pooled.repeated(o, m, layer_capture.instancer_flags):
+                        if reusable and pooled.repeated(o, m, layer_capture.instance_key):
                             continue
                         if o.type == "MESH":
                             geometry(
@@ -491,13 +514,14 @@ class Capture(bpy.types.RenderEngine):
                             finally:
                                 o.to_mesh_clear()
                         if reusable:
-                            pooled.finish_base(o, layer_capture.instancer_flags)
+                            pooled.finish_base(o, layer_capture.instance_key)
                     elif o.type in ("VOLUME", "POINTCLOUD"):
                         notes.append([o.name, "unsupported " + o.type])
                 if use_instances:
                     pooled.finish()
                 if layer_capture:
                     strands.finish(out)
+            stage("mesh_and_instances")
             print("MESH_EXPORT_SECONDS", time.perf_counter() - self_clock)
             self.end_result(self.begin_result(0, 0, 1, 1))
         except Exception:
@@ -568,7 +592,14 @@ cards = sky_panels(sky_cards)
 change = portal.apply(sc, sky_cards, meshes)
 if change:
     notes.append(change)
-result["environment"] = world(sc.world)
+world_cache = globals().get("frame_world")
+if world_cache and sc.world and sc.world.as_pointer() in world_cache:
+    import layer_batch
+    result["environment"] = layer_batch.link_world(world_cache[sc.world.as_pointer()], out)
+else:
+    result["environment"] = world(sc.world)
+    if world_cache is not None and sc.world:
+        world_cache[sc.world.as_pointer()] = (out, result["environment"])
 if change and cards:
     result["portals"], result["sky_visibility"] = cards
     notes[-1] = "backface sky emission on finite quads, reflected sky stored as directional radiance"
@@ -585,7 +616,9 @@ elif change:
 bpy.utils.register_class(Capture)
 r.engine = Capture.bl_idname
 before_geometry = time.perf_counter()
+stage("world_and_setup")
 bpy.ops.render.render(scene=sc.name)
+stage("render_cleanup")
 (out / "partial-audit.json").write_text(json.dumps(materials.audit, indent=2))
 if "error" in result or not result["triangles"]:
     raise RuntimeError(result.get("error", "empty capture"))
@@ -596,23 +629,30 @@ if layer_capture:
 
         layer_fields.finish(out, materials, surface_queue)
         surface_queue.clear()
+    stage("surface_fields")
     if emission_queue:
         import emissive_fields
 
         emissive_fields.finish(emission_queue, result, out)
+    stage("emission_fields")
     if height_queue:
         import height_fields
 
         height_fields.patch(out, result.get("geometry_gzip"), height_queue)
         result["displacement_fields"] = len(height_queue)
         height_queue.clear()
+stage("displacement")
 before_tiles = time.perf_counter()
 atlas_side = materials.bake(source_scene=sc)
 after_tiles = time.perf_counter()
+stage("texture_atlas")
 (out / "dependencies.json").write_text(json.dumps(dependencies))
 result["tiles"] = len(materials.tiles)
 result["node_images"] = len(materials.node_images)
 result["node_attributes"] = materials.attr_count
+if siblings:
+    layer_batch.finish_variants(siblings, layer_capture, result, emission_queue)
+    stage("view_edits")
 (out / "scene.json").write_text(json.dumps(result, indent=2))
 (out / "audit.json").write_text(json.dumps(materials.audit, indent=2))
 print(
@@ -621,6 +661,9 @@ print(
         dict(
             atlas_side=atlas_side,
             startup_ms=load_ms,
+            phase_seconds=phases,
+            texture_pages=(dict(hits=materials.pages.hits, misses=materials.pages.misses,
+                                bytes_saved=materials.pages.saved) if materials.pages else None),
             world_ms=1000 * (before_geometry - start),
             geometry_ms=1000 * (before_tiles - before_geometry),
             material_ms=1000 * (after_tiles - before_tiles),

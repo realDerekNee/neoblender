@@ -1,5 +1,8 @@
 """Serialize layer jobs locally, then contend for the shared lease using core's protocol."""
+from contextlib import contextmanager
+import json
 import os
+import re
 from pathlib import Path
 import signal
 import subprocess
@@ -35,6 +38,64 @@ def run_locked(command):
             proc.wait()
 
 
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def earlier(directory, ticket):
+    for path in directory.iterdir():
+        if path.name >= ticket.name or not re.fullmatch(r"[0-9]{20}-[0-9]+", path.name):
+            continue
+        try:
+            info = json.loads(path.read_text())
+            if alive(int(info["pid"])) and alive(int(info.get("waiter", info["pid"]))):
+                return True
+        except FileNotFoundError:
+            continue
+        except (ValueError, KeyError, TypeError):
+            if alive(int(path.name.split("-")[1])):
+                return True
+    return False
+
+
+@contextmanager
+def queue_slot(command):
+    """Use the shared FIFO convention. An earlier ticket always goes first."""
+    pid = os.getpid()
+    queue = LOCK.parent / ".gpu-queue"
+    temp = queue / ".tmp"
+    temp.mkdir(parents=True, exist_ok=True)
+    now = time.time_ns()
+    dest = queue / f"{now:020d}-{pid}"
+    tmp = temp / dest.name
+    label = "render-layers/" + Path(command[0]).name
+    if len(command) > 1 and command[1].endswith(".py"):
+        label += " " + Path(command[1]).name
+    tmp.write_text(json.dumps(dict(pid=pid, waiter=pid, cwd=str(ROOT), cmd=label, since=now/1e9)))
+    tmp.rename(dest)
+    try:
+        while earlier(queue, dest):
+            time.sleep(.25)
+        yield dest, label
+    finally:
+        dest.unlink(missing_ok=True)
+
+
+def log_slot(path, event, label, elapsed):
+    try:
+        with (path.parent / "log.txt").open("a") as f:
+            print(time.strftime("%Y-%m-%d %H:%M:%S"), event, ROOT.name, "pid", os.getpid(),
+                  f"{elapsed:.2f}s", label, file=f)
+    except OSError:
+        pass
+
+
 def main(command):
     if not command:
         raise ValueError("expected a command")
@@ -46,19 +107,24 @@ def main(command):
         time.sleep(1)
     try:
         time.sleep(remaining(stamp))
-        with prepared_pid() as candidate:
+        arrival = time.monotonic()
+        with queue_slot(command) as (ticket, label), prepared_pid() as candidate:
             entered = False
             try:
                 while True:
                     with lease(candidate) as owner:
                         if owner is not None:
                             entered = True
+                            start = time.monotonic()
+                            ticket.unlink(missing_ok=True)
+                            log_slot(ticket, "take", label, start - arrival)
                             return run_locked(command)
                     if LOCK.exists():
                         wait_for_slot()
             finally:
                 if entered:
                     stamp.touch()
+                    log_slot(ticket, "free", label, time.monotonic() - start)
     finally:
         if local.exists() and local.read_text().strip() == pid:
             local.unlink()

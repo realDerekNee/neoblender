@@ -3500,6 +3500,84 @@ inline float walk_uniform(thread uint &rng) {
     return to_unit(hash_u32(rng));
 }
 
+#ifdef NB_NODES
+// Christensen-Burley diffusion, as parameterized by Cycles 5.2. Distances
+// are in world units. The common normalization cancels in eval/pdf.
+inline float3 disk_profile(float3 d, float distance) {
+    float3 x = distance / max(d, float3(1.e-15f));
+    float3 e = exp(-x / 3.f);
+    return select(float3(0), (e + e*e*e) / max(d, float3(1.e-15f)),
+                  (x < 16.f) & (d > 0.f));
+}
+
+inline bool diffuse_disk(thread const Accels &accel, thread const Ctx &c, float3 radius,
+                         float3 ng, float3 sample, thread float3 &p, thread HitG &hit,
+                         thread float3 &gain, thread uint &rng) {
+    float3 d = radius * (.25f * INV_PI_F);
+    float3 axes[3];
+    axes[0] = ng;
+    make_frame(ng, axes[1], axes[2]);
+    // Remap the unused fraction of the axis variate for azimuth.
+    float angle = 4.f*sample.x;
+    uint axis = angle < 2.f ? 0u : (angle < 3.f ? 1u : 2u);
+    float phi = (axis == 0u ? angle*.5f : fract(angle)) * (2.f*PI_F);
+    float3 axis_n = axes[axis];
+    float3 radial = cos(phi)*axes[(axis+1u)%3u] + sin(phi)*axes[(axis+2u)%3u];
+
+    float3 enabled = select(float3(0), float3(1), d > 0.f);
+    float channels = enabled.x + enabled.y + enabled.z;
+    if (!(channels > 0.f)) return false;
+    float choose = min(sample.y, .99999994f)*channels;
+    float mfp = choose < enabled.x ? d.x : (choose < enabled.x+enabled.y ? d.y : d.z);
+    // Invert the truncated radial CDF analytically. With x=exp(-r/3d),
+    // x^3 + 3x = 4(1-F). The interval is [0,16d].
+    float x = 2.f*sinh(asinh(2.f*(1.f - .99637900937f*sample.z))/3.f);
+    float r = max(0.f, -3.f*mfp*log(x));
+    float h = sqrt(max(0.f, 256.f*mfp*mfp - r*r));
+    float3 density = disk_profile(d, r);
+    float pdf = (density.x+density.y+density.z) / channels;
+    if (!(pdf > 0.f && h > 0.f)) return false;
+
+    float3 origin = p + h*axis_n + r*radial;
+    intersection_params flags;
+    flags.assume_geometry_type(geometry_type::triangle);
+    flags.force_opacity(forced_opacity::non_opaque);
+    intersection_query<triangle_data> query;
+    query.reset(ray(origin, -axis_n, 0.f, 2.f*h), accel.opaque, flags);
+    float total = 0.f;
+    uint obj = c.tris[hit.tri].obj;
+    // A film object can span several material blocks. Never diffuse into
+    // an adjacent actor merely because the two share a material.
+    while (query.next()) {
+        if (query.get_candidate_intersection_type() != intersection_type::triangle) continue;
+        uint j = c.prim_to_tri[query.get_candidate_primitive_id()];
+        uint other = c.tris[j].obj;
+        if (other != obj && (!layer_film(c) ||
+            c.film_rows[1u+3u*other].x != c.film_rows[1u+3u*obj].x)) continue;
+        float3 g = c.tris[j].gn.xyz;
+        float3 a = abs(float3(dot(axes[0],g), dot(axes[1],g), dot(axes[2],g))) * float3(.5f,.25f,.25f);
+        float t = query.get_candidate_triangle_distance();
+        // Compute the distance locally even when the actor is far from the world origin.
+        float dist = sqrt(r*r + (h-t)*(h-t));
+        float3 w = disk_profile(d, dist) * (a[axis] / (pdf * max(dot(a,a),1.e-15f)));
+        float mass = avg3(w);
+        if (!(mass > 0.f)) continue;
+        // Streaming weighted reservoir avoids a fixed maximum hit count.
+        total += mass;
+        if (walk_uniform(rng)*total < mass) {
+            float2 uv = query.get_candidate_triangle_barycentric_coord();
+            hit = HitG{true,t,uv.x,uv.y,j};
+            gain = w / mass;
+        }
+    }
+    if (!(total > 0.f)) return false;
+    gain *= total;
+    p = surface_point(c,origin,-axis_n,hit.t,hit.tri,hit.u,hit.v);
+    return true;
+}
+#endif
+
+
 inline bool random_walk(thread const Accels &a, thread const Ctx &c, uint material,
                         float3 radius, float3 albedo, float3 n, float4 u, float3 dir,
                         thread float3 &p, thread HitG &hit, thread float3 &weight,
@@ -4326,11 +4404,18 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             && cl.lobes[cl.n-1u].kind==K_DIFFUSE) {
             Lobe diff = cl.lobes[cl.n-1u];
 #ifdef NB_NODES
-            float fraction = scatter.w;
+            bool disk = profile.x == 5.f;
+            float3 fraction = float3(scatter.w);
+            if (disk) {
+                // Tiny radii and subsequent diffuse events stay local.
+                fraction *= select(float3(0), float3(1), scatter.xyz >= 1.e-8f);
+                if (st.n_diff != 0u) fraction = 0.f;
+            }
 #else
-            float fraction = m.color2.w;
+            float3 fraction = float3(m.color2.w);
 #endif
-            float prob = saturate(fraction * diff.sw / cl.sw_sum);
+            float scatter_weight = min(diff.sw, avg3(fraction * diff.weight));
+            float prob = saturate(scatter_weight / cl.sw_sum);
             float4 u = next4(s,c.sobol);
 #ifdef NB_NODES
             // Separate first-hit interface lighting from the subsurface walk.
@@ -4348,6 +4433,11 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 bool refract_entry = (m.flags & 2048u) != 0u;
                 float3 t,b,entry;
 #ifdef NB_NODES
+                if (disk) {
+                    float3 radius = select(float3(0), scatter.xyz, fraction > 0.f);
+                    if (!diffuse_disk(accel,c,radius,ng,u.yzw,p,h,gain,seed)) return false;
+                    refract_entry = true; // use the interpolated exit normal
+                } else {
                 if(profile.x==3.f) {
                     refract_entry=u.y>=.5f;
                     u.y=fract(2.f*u.y);
@@ -4372,6 +4462,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 }
 #ifdef NB_NODES
                 if (!random_walk(accel,c,tri.mat,scatter.xyz,base,ng,u,entry,p,h,gain,profile,seed)) return false;
+                }
 #else
                 if (!random_walk(accel,c,tri.mat,m.color2.xyz,base,ng,u,entry,p,h,gain,seed)) return false;
 #endif
@@ -4394,7 +4485,13 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     }
                 }
                 paired = false;
-                st.tp *= gain * (fraction/prob) * diff.weight / max(base,float3(1.e-6f));
+                // The disk profile integrates to unit reflectance. Random
+                // walk throughput already includes the albedo.
+#ifdef NB_NODES
+                if (!disk)
+#endif
+                    gain /= max(base,float3(1.e-6f));
+                st.tp *= gain * (fraction/prob) * diff.weight;
                 diff.n = n; diff.weight=float3(1); diff.sw=1.f;
 #ifdef NB_NODES
                 cl.smooth_ref = float4(0); // Subsurface exit uses a new frame.
@@ -4403,8 +4500,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 cl.emission=float3(0);
             } else {
                 st.tp /= (1.f-prob);
-                cl.sw_sum -= fraction*diff.sw;
-                diff.weight *= 1.f-fraction; diff.sw *= 1.f-fraction;
+                cl.sw_sum -= scatter_weight;
+                diff.weight *= 1.f-fraction; diff.sw -= scatter_weight;
                 if(diff.sw>0.f) cl.lobes[cl.n-1u]=diff; else --cl.n;
             }
         }

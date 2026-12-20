@@ -1030,6 +1030,8 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
     cl.sw_sum = 0.f;
     cl.ng = q.ng;
     cl.smooth_ref = float4(q.n, g[8].w < 0.f ? -1.f : 1.f);
+    scatter = float4(0);
+    uint scatter_slot = MAX_LOBES;
     cl.emission = 0.f;
     device const float *tab = ctx.tab;
     for (uint i = 0; i < uint(g[11].y); i++, leaf += 8) {
@@ -1097,10 +1099,6 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
         float3 medium = NODE_RGB(27);
         float4 volume = NODE_REF(26);
         bool thin = medium.x == 4.f;
-        if (medium.x > 0.f && !thin) {
-            scatter = volume;
-            profile = medium;
-        }
         float3 cn = is_zero(NODE_RGB(12)) ? q.n : safe_normalize(NODE_RGB(12));
         cn = ensure_valid_specular_reflection(q.ng, wi, cn);
         if (NODE_F(13) > WEIGHT_CUTOFF) {
@@ -1206,8 +1204,22 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
             dw -= tw;
             node_push(cl, aov, want, K_TRANSLUCENT, n, tw, tw, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
         }
+        uint before = cl.n;
         node_push(cl, aov, want, K_DIFFUSE, n, dw, dw, 1.f, saturate(NODE_F(25)), cb, 0.f, 0.f, -1.f);
+        if (medium.x > 0.f && !thin && volume.w > 0.f && cl.n > before) {
+            scatter = volume;
+            profile = medium;
+            scatter_slot = before;
+        }
     }
+    // Keep the BSSRDF bound to the actual Principled leaf, even when a
+    // second, ordinary BSDF follows it in a grouped mix.
+    if (scatter_slot < cl.n && scatter_slot + 1u != cl.n) {
+        Lobe skin = cl.lobes[scatter_slot];
+        cl.lobes[scatter_slot] = cl.lobes[cl.n-1u];
+        cl.lobes[cl.n-1u] = skin;
+    }
+    if (scatter_slot < cl.n) base = cl.lobes[cl.n-1u].tint;
     return cl;
 }
 // Uniform coefficients, valid inside one closed, consistently oriented shell.

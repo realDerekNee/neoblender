@@ -170,6 +170,9 @@ def compare_pairs(name, high, paired):
                    ref_b_pass=neo["ref_b_nrmse"] <= cy["ref_b_nrmse"],
                    both_seeds_pass=all(neo[k] <= cy[k] for k in ("seed_a_nrmse", "seed_b_nrmse")),
                    noise_pass=neo["single_noise_rel"] <= cy["single_noise_rel"],
+                   bias_pass=neo["systematic_rms_rel"] <= cy["systematic_rms_rel"],
+                   quality_pass=(max(gaps) <= 0 and neo["single_noise_rel"] <= cy["single_noise_rel"]
+                                 and neo["systematic_rms_rel"] <= cy["systematic_rms_rel"]),
                    all_four_pass=max(gaps) <= 0,
                    worst_gap_mse=max(gaps), best_gap_mse=min(gaps), **margin)
 
@@ -238,7 +241,12 @@ def reference(paths):
     graph = json.loads((paths[0]/"graph.json").read_text())
     images = []
     for d, meta in zip(paths, settings, strict=True):
-        if json.loads((d/"graph.json").read_text()) != graph:
+        other = json.loads((d/"graph.json").read_text())
+        if "source_sha256" not in graph:
+            # The older 512-spp reference lacks the digest. The mixed set
+            # is verified against the original file and logs in check_source.
+            other.pop("source_sha256", None)
+        if other != graph:
             raise ValueError("source graph mismatch")
         x = read_exr(d/"cycles.exr")
         x[FINAL] = read_exr(d/"blender.exr")[""]
@@ -252,15 +260,20 @@ def reference(paths):
     return settings, images, graph
 
 
-def times(settings, trials):
+def times(settings, trials, wall=False):
     for meta in settings:
         yield dict(engine="Cycles", seed=meta["seed"], spp=meta["samples"],
-                   render_save_seconds=meta["render_and_save_seconds"])
+                   render_save_seconds=meta["render_and_save_seconds"],
+                   cold_seconds=meta.get("cold_seconds"))
     for folder, meta in zip(trials, settings[2:], strict=True):
         prefix, seed = folder.name.rsplit("-", 1)
         if int(seed) != meta["seed"]:
             raise ValueError("timing directory has wrong seed")
-        t = json.loads((folder.parent / f"{prefix}-timings.json").read_text())[seed]
+        t = (json.loads((folder / "cold.json").read_text()) if wall else
+             json.loads((folder.parent / f"{prefix}-timings.json").read_text())[seed])
+        spp = 16 if wall else meta["samples"]
+        if wall and (t["engine"], t["seed"], t["spp"]) != ("Neo", int(seed), spp):
+            raise ValueError("wrong cold frame receipt")
         capture = trace = 0.
         if len(t["layers"]) != len(meta["layers"]) or not t["assembly_seconds"] > 0:
             raise ValueError("missing timed layers or assembly")
@@ -271,18 +284,27 @@ def times(settings, trials):
         for i, layer in enumerate(t["layers"]):
             job = layer["capture"]
             if (job["job"]["view_layer"] != meta["layers"][i]
-                    or layer["seed"] != meta["seed"] or layer["spp"] != meta["samples"]
+                    or layer["seed"] != meta["seed"] or layer["spp"] != spp
                     or layer != json.loads((folder/str(ids[i])/"time.json").read_text())
                     or not (job["seconds"] > 0 and layer["trace_seconds"] > 0)):
                 raise ValueError("unmatched assembled timing")
             capture += job["seconds"]
             trace += layer["trace_seconds"]
-            yield dict(engine="Neo", layer=meta["layers"][i], seed=int(seed), spp=meta["samples"],
+            yield dict(engine="Neo", layer=meta["layers"][i], seed=int(seed), spp=spp,
                        capture_seconds=job["seconds"], trace_save_seconds=layer["trace_seconds"],
                        capture_peers=len(job["other_render_pids"]), trace_peers=len(layer["other_render_pids"]))
-        yield dict(engine="Neo", seed=int(seed), spp=meta["samples"], capture_seconds=capture,
+        cold = t["cold_seconds"] if wall else capture+trace+t["assembly_seconds"]
+        if wall:
+            if not cold >= capture + trace + t["assembly_seconds"] or not meta["cold_seconds"] > 0:
+                raise ValueError("invalid time interval for cold frame")
+            if not meta["cold_seconds"] >= meta["render_and_save_seconds"]:
+                raise ValueError("Cycles cold time excludes work")
+        yield dict(engine="Neo", seed=int(seed), spp=spp, capture_seconds=capture,
                    trace_save_seconds=trace, assemble_seconds=t["assembly_seconds"],
-                   cold_seconds=capture+trace+t["assembly_seconds"],
+                   cold_seconds=cold, other_seconds=cold-capture-trace-t["assembly_seconds"],
+                   cycles_samples=meta["samples"] if wall else None,
+                   cycles_cold_seconds=meta["cold_seconds"] if wall else None,
+                   cycles_over_budget=meta["cold_seconds"]/cold-1. if wall else None,
                    replay_seconds=trace+t["assembly_seconds"])
 
 
@@ -300,12 +322,16 @@ def check_source(graph, refs, trials, legacy_source):
                 raise ValueError("original Blender log names another scene")
         with path.open("rb") as f:
             verified["source_sha256"] = hashlib.file_digest(f, "sha256").hexdigest()
+    for d in refs:
+        ref = json.loads((d/"graph.json").read_text())
+        if "source_sha256" in ref and ref != verified:
+            raise ValueError("Cycles source digest differs")
     if any(json.loads((d/"graph.json").read_text()) != verified for d in trials):
         raise ValueError("native and Cycles manifests differ")
     return verified
 
 
-def score(out, refs, trials=None, legacy_source=None):
+def score(out, refs, trials=None, legacy_source=None, wall=False):
     out.mkdir(parents=True, exist_ok=True)
     settings, images, graph = reference(refs)
     high = images[:2]
@@ -325,9 +351,9 @@ def score(out, refs, trials=None, legacy_source=None):
     if not trials:
         return
     graph = check_source(graph, refs, trials, legacy_source)
-    if len(images) != 4 or settings[2]["samples"] != settings[3]["samples"]:
+    if len(images) != 4 or (not wall and settings[2]["samples"] != settings[3]["samples"]):
         raise ValueError("two matched low-spp baselines required")
-    if settings[2]["samples"] >= settings[0]["samples"]:
+    if any(not 0 < m["samples"] < settings[0]["samples"] for m in settings[2:]):
         raise ValueError("reference needs more samples than the timed runs")
     paired = {"Cycles": images[2:], "Neo": []}
     passes = []
@@ -347,7 +373,8 @@ def score(out, refs, trials=None, legacy_source=None):
                     or src["job"]["view_layer"] != layer["name"]
                     or src["job"]["height"] != meta["size"][1] or runtime["trace_seconds"] <= 0):
                 raise ValueError("timing record belongs to another capture")
-            if any(runtime[k] != meta[q] for k, q in [("seed", "seed"), ("spp", "samples")]):
+            expected_spp = 16 if wall else meta["samples"]
+            if (runtime["seed"], runtime["spp"]) != (meta["seed"], expected_spp):
                 raise ValueError("timed run does not match baseline seed and samples")
         native = read_exr(d/"neo.exr")
         if not set(high[0]).issubset(native):
@@ -355,7 +382,7 @@ def score(out, refs, trials=None, legacy_source=None):
         paired["Neo"].append(native)
     if len(binaries) != 1:
         raise ValueError("mixed native binaries")
-    csv_file(out/"timing.csv", times(settings, trials))
+    csv_file(out/"timing.csv", times(settings, trials, wall))
     for label, frames in paired.items():
         for idx, img in enumerate(frames):
             for hi, ref in enumerate(high):
@@ -390,7 +417,8 @@ if __name__ == "__main__":
     p.add_argument("--low", nargs=2, type=Path)
     p.add_argument("--neo", nargs=2, type=Path)
     p.add_argument("--legacy-source", type=Path, help="verify older unsigned manifests with the blend and logs")
+    p.add_argument("--wall", action="store_true", help="use full cold-frame receipts and independently timed Cycles spp")
     a = p.parse_args()
     if bool(a.low) != bool(a.neo):
         p.error("provide both --low and --neo for timed comparisons")
-    score(a.out, a.high + (a.low or []), a.neo, a.legacy_source)
+    score(a.out, a.high + (a.low or []), a.neo, a.legacy_source, wall=a.wall)
