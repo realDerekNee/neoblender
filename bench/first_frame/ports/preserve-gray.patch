@@ -1,0 +1,32 @@
+--- a/bench/production/materials.py
++++ b/bench/production/materials.py
+@@ -833,13 +833,24 @@
+                     encode.inputs[2].default_value = (0.5, 0.5, 0.5)
+                     src = encode.outputs[0]
+                 if field in ("Roughness", "Metallic") and sock.type == "VALUE" and src.type == "RGBA":
+-                    # The emission proxy has a color input. Keep the original
+-                    # RGB to float link so Cycles evaluates its luminance
+-                    # before we replicate that scalar into every atlas channel.
++                    # The emission proxy takes a color. Keep Blender's conversion
++                    # to the original float socket, centering the conversion on
++                    # green so gray texels stay exact even at an 8-bit boundary:
++                    # Y(rgb) = g + Y(rgb - g). The residual can be negative.
++                    split = nt.nodes.new("ShaderNodeSeparateColor")
++                    split.mode = "RGB"
++                    nt.links.new(src, split.inputs[0])
++                    green = split.outputs[1]
++                    residual = nt.nodes.new("ShaderNodeMixRGB")
++                    residual.blend_type = "SUBTRACT"
++                    residual.use_clamp = False
++                    residual.inputs[0].default_value = 1.0
++                    nt.links.new(src, residual.inputs[1])
++                    nt.links.new(green, residual.inputs[2])
+                     scalar = nt.nodes.new("ShaderNodeMath")
+                     scalar.operation = "ADD"
+-                    scalar.inputs[1].default_value = 0.0
+-                    nt.links.new(src, scalar.inputs[0])
++                    nt.links.new(residual.outputs[0], scalar.inputs[0])
++                    nt.links.new(green, scalar.inputs[1])
+                     src = scalar.outputs[0]
+                 emit = nt.nodes.new("ShaderNodeEmission")
+                 nt.links.new(src, emit.inputs[0])

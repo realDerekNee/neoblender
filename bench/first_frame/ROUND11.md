@@ -91,3 +91,23 @@ on the actual Cycles atlas. Temporary scenes and images are disposable.
 /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -Y -t 2 \
   --python-exit-code 2 -P "$FIRST_FRAME/bench/first_frame/ports/scalar_check.py"
 ```
+
+## A separate neutral-gray experiment
+
+A direct color to float link can change the last bit of a perfectly gray
+texel. In an 8-bit atlas that occasionally crosses a quantization boundary.
+The optional [residual conversion](ports/preserve-gray.patch) computes the
+same weighted sum around the green component. Equal components yield an
+exact zero residual. This patch is separate from the measured renderer.
+
+```sh
+git apply --check bench/first_frame/ports/preserve-gray.patch
+git apply bench/first_frame/ports/preserve-gray.patch
+```
+
+Run the CPU probe above. In the CPU atlas comparison the 44 Monster tiles
+match the pre-conversion output at both 160 and 384 texels per side. All 415
+Bistro preview tiles match the measured conversion at 128. The 384-texel
+Bistro comparison still has small differences, including on color and normal
+tiles. A fresh, queued Metal comparison is required to measure the cost and
+final image quality. The first-open command does not enable this experiment.
