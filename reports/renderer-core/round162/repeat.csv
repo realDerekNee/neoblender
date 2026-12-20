@@ -1,0 +1,13 @@
+scene,source,seed,arm,same_raw,same_activity,nonzero_pixels,pixels_over_1e_4,abs_max,rgb_x,rgb_y,nrmse_pct
+perfume_glass,rejected,16381,A,True,True,0,0,0.0,,,0.0
+perfume_glass,rejected,16381,B,True,True,0,0,0.0,,,0.0
+perfume_glass,rejected,1877,A,True,True,0,0,0.0,,,0.0
+perfume_glass,rejected,1877,B,True,True,0,0,0.0,,,0.0
+perfume_glass,rejected,7937,A,True,True,0,0,0.0,,,0.0
+perfume_glass,rejected,7937,B,True,True,0,0,0.0,,,0.0
+phone_dark,rejected,2027,A,,True,54736,7235,0.089093626,592,75,0.09317775106604177
+phone_dark,rejected,2027,B,,True,9407,5324,0.048988193,504,206,0.06715030036997247
+phone_dark,rejected,365,A,,True,8216,5964,0.19902015,531,102,0.10372933946486877
+phone_dark,rejected,365,B,,True,8307,5997,0.16815913,559,74,0.10457409904482226
+phone_dark,rejected,7919,A,,True,43144,4800,0.1063807,558,136,0.08231033834182784
+phone_dark,rejected,7919,B,,True,65523,5429,0.1063807,558,136,0.08836340882590055

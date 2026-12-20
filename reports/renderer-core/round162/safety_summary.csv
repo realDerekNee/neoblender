@@ -1,0 +1,3 @@
+scene,source,frames,timed,commands,longest_ms,max_band,traversal,shadow,bounce,A_gpu_ms,B_gpu_ms
+perfume_glass,rejected,48,36,56176,5.444,0,0,0,0,1688.6100000000001,1557.815
+phone_dark,rejected,48,36,1999,6.6581,0,0,0,0,85.025,78.965
