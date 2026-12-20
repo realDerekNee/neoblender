@@ -1,0 +1,21 @@
+{
+  "unmodified_mean": 0.270566234961431,
+  "control_mean": 0.2741405214367963,
+  "cycles_clipping_pct": 0.12029524570105199,
+  "paired_gap_pp": 1.183520205087507,
+  "paired_gap_se_pp": 0.03406395674851012,
+  "native_vs_fused": [
+    1.1920928955078125e-07,
+    2.9802322387695312e-08
+  ],
+  "fused_vs_probe": [
+    0.0,
+    0.0
+  ],
+  "max_closure_error_pp": 1.0599107307385225e-06,
+  "clipped_area_events_per_million_samples": 425.8155822753906,
+  "mean_lamp_probability": 0.2892369781135845,
+  "loss_weighted_lamp_probability": 0.2903200457882645,
+  "observation_count": 4194304,
+  "area_clip_count": 1786
+}

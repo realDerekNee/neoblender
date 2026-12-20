@@ -1,0 +1,9 @@
+{
+  "commit": "5af3ee1b04b21e3bf04e7808090040399c672eba",
+  "production": "0526e07c7504a3dd0ebda9d7f24f150f1fafaf2bd4fc5c1e0c6f44c4955deeb2",
+  "diagnostic": "84549222a631378e32cce9c9497e0dfbc132dca4a74c93f56f0e4205919fc97f",
+  "diagnostic_metal": "841f1f6d3b0ec37035d67310c45e3ee7631f35d4507e6ca0214c2ec238e17ec5",
+  "diagnostic_rust": "e275a87c1e57bb1b8aea2cd6d9c980a7347e31061a66daf4424993ef70071429",
+  "metallib": "386017c3c4bee763cc69a590783ce6c0532386d9798c0780878d31faf3b544e2",
+  "metallib_bytes": 1533368
+}
