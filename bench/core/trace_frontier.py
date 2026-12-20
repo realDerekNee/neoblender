@@ -186,7 +186,11 @@ def assess(root, n):
     if n == 96:
         raise ValueError("Discarded batch. Use trace_sparse_report.py offline.")
     audit = (
-        Path(".audit/tools-r6/bench/physics").resolve() if n >= 88 else tm.timed.AUDIT
+        Path(".audit/tools-r7/bench/physics").resolve()
+        if n >= 137
+        else Path(".audit/tools-r6/bench/physics").resolve()
+        if n >= 88
+        else tm.timed.AUDIT
     )
     sys.path.insert(0, str(audit))
     import accept as a
@@ -317,7 +321,17 @@ def assess(root, n):
                 worst_bias_pct=max(abs(x["bias_pct"]) for x in run),
                 cy_ms=cyc,
                 ms=ms,
-                speed=cyc / ms if ok and n != 85 else "",
+                speed=cyc / ms
+                if ok and n != 85 and "cycles_baseline" not in batch
+                else "",
+                **(
+                    {
+                        "cycles_source": batch["cycles_baseline"]["round"],
+                        "historical_ratio": cyc / ms if ok else "",
+                    }
+                    if "cycles_baseline" in batch
+                    else {}
+                ),
                 seed=t["seed"],
                 trace_ms=t["trace_ms"],
                 denoise_ms=t["denoise_ms"],
@@ -347,7 +361,9 @@ def assess(root, n):
                         "max_ms",
                     )
                 ],
-                round(cyc / ms, 3) if ok and n != 85 else "-",
+                round(cyc / ms, 3)
+                if ok and n != 85 and "cycles_baseline" not in batch
+                else "-",
             )
     save(d / "seed.csv", seeds)
     save(d / "speed.csv", rows)

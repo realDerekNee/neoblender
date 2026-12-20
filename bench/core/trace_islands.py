@@ -10,7 +10,9 @@ import trace_stable as stable
 from product_linear import load
 
 GROUP = (
-    (137, 138, 139)
+    (142, 143, 144)
+    if gate.R8 and "--reverse-r8" in sys.argv
+    else (137, 138, 139)
     if gate.R8
     else (133, 134, 135)
     if gate.R7 and "--packets" in sys.argv
@@ -25,8 +27,8 @@ GROUP = (
 
 
 # The optimized R7 build runs both products under the same probe set.
-# One request and one deadline for the full batch, including both Cycles jobs.
-EXTRA = {129: (128,), 133: (132,), 137: (140,)}.get(GROUP[0], ())
+# One request and one deadline for the full batch. R8 reuses verified Cycles results.
+EXTRA = {129: (128,), 133: (132,), 137: (140,), 142: (145,)}.get(GROUP[0], ())
 PANELS = GROUP + EXTRA
 
 
@@ -76,6 +78,7 @@ def main(root, action):
             str(root),
             "worker",
             *gate.SWITCH,
+            *(["--reverse-r8"] if "--reverse-r8" in sys.argv else []),
             *(["--packets"] if "--packets" in sys.argv else []),
             *(["--slots"] if "--slots" in sys.argv else []),
             *(["--strict-constants"] if "--strict-constants" in sys.argv else []),

@@ -14,6 +14,7 @@ from trace_agx_sheet import convert
 
 def frame(root, n, mode, other=None):
     d = root / f"round{n}"
+    source = "Cycles 历史" if 137 <= n <= 145 else "Cycles Metal"
     data = read(d / "seed.csv")
     sc = data[0]["scene"]
     phone = sc == "phone_dark"
@@ -50,7 +51,7 @@ def frame(root, n, mode, other=None):
         )
         tip(1732, 47, "原像素 3 倍    ·    统一 AgX", 23, SOFT, anchor="rm")
         for j, label in enumerate(
-            ("Cycles Metal    128 上限", f"对照    {prior}", f"本轮    {mode}")
+            (f"{source}    128 上限", f"对照    {prior}", f"本轮    {mode}")
         ):
             tip(138 + 537 * j, 117, label, 24, MINT if j == 2 else FG, True)
         for i, seed in enumerate(targets):
@@ -82,7 +83,7 @@ def frame(root, n, mode, other=None):
             txt(
                 24,
                 y - 30,
-                f"Cycles Metal   ·   128 上限   ·   {seed}     /     {float(stat['cy_ms']):.2f} ms",
+                f"{source}   ·   128 上限   ·   {seed}     /     {float(stat['cy_ms']):.2f} ms",
                 25,
                 FG,
             )

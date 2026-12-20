@@ -26,7 +26,17 @@ def calculate(root, n):
     regions = []
     price = []
     panel, draw, txt = canvas(1664, 850)
-    txt(36, 56, "香水    /    同一批 Cycles 与玻璃光路", 35, FG, True)
+    historical = "cycles_baseline" in batch
+    txt(
+        36,
+        56,
+        "香水    /    R8 与第 128 轮 Cycles 历史对照"
+        if historical
+        else "香水    /    同一批 Cycles 与玻璃光路",
+        35,
+        FG,
+        True,
+    )
     txt(1628, 56, "第 " + str(n) + " 轮    ·    完整热帧", 23, SOFT, anchor="rm")
     cap = max(max(float(v["ms"]), float(v["cy_ms"])) for v in table)
     cy = float(table[0]["cy_ms"])
@@ -99,7 +109,15 @@ def calculate(root, n):
             "qualified": ok,
             "cycles_ms": cy,
             "ms": ms,
-            "speed": cy / ms if ok else "",
+            "speed": cy / ms if ok and not historical else "",
+            **(
+                {
+                    "cycles_source": batch["cycles_baseline"]["round"],
+                    "historical_ratio": cy / ms if ok else "",
+                }
+                if historical
+                else {}
+            ),
             "spp": v["avg_spp"],
             "cross": summary["cross"],
             "dark": passing,
@@ -117,7 +135,7 @@ def calculate(root, n):
         y = 294 + 145 * i
         txt(36, y + 15, name, 25, MINT if name == main else FG, True)
         stages(y, timing)
-        ratio = f"{cy / ms:.2f}×" if ok else "未过线"
+        ratio = ("跨批" if historical else f"{cy / ms:.2f}×") if ok else "未过线"
         txt(1628, y + 18, f"{ms:.2f} ms    {ratio}", 22, FG if ok else GOLD, True, "rm")
         txt(
             left,

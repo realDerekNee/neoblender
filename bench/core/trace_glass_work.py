@@ -68,6 +68,9 @@ def costs(d, truth):
     for row in cells:
         row["qualified"] = pay[row["mode"]]
         row["speed"] = row["cy_ms"] / row["ms"] if row["qualified"] else ""
+    if d.name == "round140":
+        for cell in cells:
+            cell.update(cycles_source=128, historical_ratio=cell["speed"], speed="")
     save(d / "phases.csv", phases)
     save(d / "paired_cost.csv", cells)
     return cells, phases
@@ -92,7 +95,7 @@ def draw(root, n):
         assert len(samples) == 3
         ref = samples[0]["cy_ms"]
         text(39, top + 58, s, 26, FG, True)
-        for j, name in enumerate(["Cycles", *modes]):
+        for j, name in enumerate(["Cycles 历史" if n == 140 else "Cycles", *modes]):
             r = next((v for v in samples if v["mode"] == name), None)
             t = r["ms"] if r else ref
             y = top + 40 * j
@@ -104,7 +107,7 @@ def draw(root, n):
             )
             note = (
                 ""
-                if not r
+                if not r or n == 140
                 else f"   {r['speed']:.2f}×"
                 if r["qualified"]
                 else "   未过线"

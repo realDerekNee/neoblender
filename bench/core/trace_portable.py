@@ -41,6 +41,10 @@ SEEDS = {
     128: (1877, 7937, 16381),
     132: (1877, 7937, 16381),
     140: (1877, 7937, 16381),
+    142: (16319, 37447, 57163),
+    143: (3041, 18427, 44119),
+    144: (13147, 33857, 52813),
+    145: (16319, 37447, 57163),
     129: (13147, 33857, 52813),
     137: (13147, 33857, 52813),
     130: (3041, 18427, 44119),
@@ -76,6 +80,10 @@ MODES = {
     128: 3,
     132: 3,
     140: 3,
+    142: 2,
+    143: 2,
+    144: 2,
+    145: 2,
     129: 2,
     137: 2,
     130: 2,
@@ -452,7 +460,35 @@ def replay(d, n):
                 close(right[-1], single["cy_ms"])
             close(median(left), row["ms"])
             close(median(right), row["cy_ms"])
-            assert str(ok) == row["qualified"] and bool(row["speed"]) == ok
+            pinned = {
+                137: 129,
+                138: 130,
+                139: 131,
+                140: 128,
+                142: 131,
+                143: 130,
+                144: 129,
+                145: 131,
+            }.get(n)
+            if pinned:
+                src = json.loads(f.read("batch.json"))["cycles_baseline"]
+                assert (
+                    src["same_lease"] is False
+                    and src["round"] == int(row["cycles_source"]) == pinned
+                )
+                assert 0 < src["lease"]["seconds"] < 270
+                for filename, sha in src["sha256"].items():
+                    if filename.endswith(".f32"):
+                        seed = filename.removesuffix(".f32").rsplit("_", 1)[1]
+                        assert accum[seed]["cycles_sha256"] == sha
+                    else:
+                        assert (
+                            hashlib.sha256(f.read("cycles/" + filename)).hexdigest()
+                            == sha
+                        )
+                assert not row["speed"]
+            ratio_key = "historical_ratio" if pinned else "speed"
+            assert str(ok) == row["qualified"] and bool(row[ratio_key]) == ok
             if n >= 99:
                 within = 0
                 for i in seeds:
@@ -483,13 +519,15 @@ def replay(d, n):
                 assert int(summary["cross"]) == within
                 print(label, "budget", summary["pass_count"], "/9, max", max(samples))
             if ok:
-                close(median(right) / median(left), row["speed"])
+                close(median(right) / median(left), row[ratio_key])
             print(
                 n,
                 label,
                 round(median(right), 2),
                 round(median(left), 2),
-                f"{float(row['speed']):.2f}x" if ok else "failed",
+                ("historical only " if pinned else "") + f"{float(row[ratio_key]):.2f}x"
+                if ok
+                else "failed",
             )
 
 

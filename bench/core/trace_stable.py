@@ -18,7 +18,16 @@ from trace_verify_dispatch import TRIM
 
 # A device recovery in Cycles halted R133. R8 is an engine-to-engine
 # regression run only. Do not render that Cycles workload again.
-PINNED = {137: 129, 138: 130, 139: 131, 140: 128}
+PINNED = {
+    137: 129,
+    138: 130,
+    139: 131,
+    140: 128,
+    142: 131,
+    143: 130,
+    144: 129,
+    145: 131,
+}
 
 
 def baseline(root, n):
@@ -180,6 +189,14 @@ def config(root, n):
             ("refWalk14", {**walk, "NB_CORE_GLASS_WALK": "14"}),
         ]
         return "308546bf6402", ids, arm, modes, "refWalk7", False
+    if n in (142, 143, 144):
+        _, ids, arm, modes, primary, _ = config(root, 281 - n)
+        return "be0c8411337b", ids, arm, modes, primary, n == 142
+    if n == 145:
+        _, ids, arm, all_modes, primary, _ = config(root, 121)
+        choices = dict(all_modes)
+        modes = [(label, choices[label]) for label in ("refSlot85", "ref80e085")]
+        return "be0c8411337b", ids, arm, modes, primary, False
     if n in (137, 138, 139):
         _, ids, arm, modes, primary, _ = config(root, n - 8)
         return "0676c9fb2db9", ids, arm, modes, primary, n == 137
@@ -281,6 +298,8 @@ def reference(root, n):
 
 
 def binary_number(n):
+    if 142 <= n <= 145:
+        return 143
     if n in (137, 138, 139, 140):
         return 137
     if n in (132, 133, 134, 135):
@@ -304,7 +323,24 @@ def plan(root, n):
     for i, s in enumerate(seeds):
         shift = (
             (n + i + int(n >= 133)) % 2
-            if n in (123, 124, 125, 129, 130, 131, 133, 134, 135, 137, 138, 139)
+            if n
+            in (
+                123,
+                124,
+                125,
+                129,
+                130,
+                131,
+                133,
+                134,
+                135,
+                137,
+                138,
+                139,
+                142,
+                143,
+                144,
+            )
             else i * len(modes) // 3
         )
         for label, flags in modes[shift:] + modes[:shift]:
@@ -330,7 +366,24 @@ def plan(root, n):
                     "sha": pm.digest(prior),
                 }
             }
-            if n in (123, 124, 125, 129, 130, 131, 133, 134, 135, 137, 138, 139)
+            if n
+            in (
+                123,
+                124,
+                125,
+                129,
+                130,
+                131,
+                133,
+                134,
+                135,
+                137,
+                138,
+                139,
+                142,
+                143,
+                144,
+            )
             else {}
         ),
         "tests": pm.digest(tests),

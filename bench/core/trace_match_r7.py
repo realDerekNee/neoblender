@@ -16,8 +16,8 @@ from trace_closeup import stat
 from trace_halo import PATCH
 
 
-def slot(root):
-    d = root / "round121"
+def slot(root, n=121):
+    d = root / f"round{n}"
     s = "37447"
     names = ["Cycles", "ref80e085", "refSlot85"]
     paths = [
@@ -28,7 +28,16 @@ def slot(root):
     box = (542, 145, 590, 193)
     panel, draw, txt = canvas(1536, 854)
     txt(32, 48, "37447    /    两镜头之间的窄面", 36, FG, True)
-    txt(1504, 48, "同次 Metal 实测    ·    48 × 48 像素局部", 22, SOFT, anchor="rm")
+    txt(
+        1504,
+        48,
+        "R8 双版同批    ·    Cycles 历史图"
+        if n == 145
+        else "同次 Metal 实测    ·    48 × 48 像素局部",
+        22,
+        SOFT,
+        anchor="rm",
+    )
     exe = build(True)
     with TemporaryDirectory(dir=exe.parent) as tmp:
         for j, (name, f, y) in enumerate(zip(names, paths, vals, strict=True)):
@@ -79,7 +88,7 @@ def digest(path):
 
 
 def compare(root, first=123):
-    label = "R8" if first == 137 else "R7"
+    label = "R8" if first in (137, 142) else "R7"
     runs = ["refPrior", "ref80e085"]
     paired = []
     clocks = []
@@ -210,4 +219,6 @@ if __name__ == "__main__":
         "strict": lambda root: compare(root, 129),
         "packet": lambda root: compare(root, 133),
         "r8": lambda root: compare(root, 137),
+        "r8-reverse": lambda root: compare(root, 142),
+        "r8-slot": lambda root: slot(root, 145),
     }[sys.argv[2]](Path(sys.argv[1]))
