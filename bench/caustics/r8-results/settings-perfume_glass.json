@@ -1,0 +1,32 @@
+{
+  "source": {
+    "max_bounces": 12,
+    "diffuse_bounces": 4,
+    "glossy_bounces": 4,
+    "transmission_bounces": 12,
+    "transparent_max_bounces": 8,
+    "volume_bounces": 0,
+    "sample_clamp_direct": 0.0,
+    "sample_clamp_indirect": 10.0,
+    "blur_glossy": 1.0,
+    "caustics_reflective": true,
+    "caustics_refractive": true,
+    "use_light_tree": true
+  },
+  "replay": {
+    "max_bounces": 12,
+    "diffuse_bounces": 4,
+    "glossy_bounces": 8,
+    "transmission_bounces": 12,
+    "transparent_max_bounces": 8,
+    "volume_bounces": 0,
+    "sample_clamp_direct": 0.0,
+    "sample_clamp_indirect": 0.0,
+    "blur_glossy": 0.0,
+    "caustics_reflective": true,
+    "caustics_refractive": true,
+    "use_light_tree": true
+  },
+  "blend_sha": "d86ac79332ed7d5e20140cff4f6c65759f38652d07866ca91618e980af4a794c",
+  "bridge_sha": "d6d093126f471c624c80b809288fd23ab90364d500cf567ea8381f009e099954"
+}

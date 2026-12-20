@@ -1,0 +1,22 @@
+    Finished `release` profile [optimized] target(s) in 0.02s
+     Running unittests src/lib.rs (target/release/deps/neoblender_render-345bb2a68619d623)
+
+running 16 tests
+test metal_pt::caustics::tests::core_metal_caustic_mask_density ... ignored, requires an idle Metal ray-tracing GPU
+test metal_pt::caustics::tests::conditional_weight_scales_the_clamped_survivor ... ok
+test metal_pt::caustics::tests::limited_exchange_is_antisymmetric_and_rejects_extrema ... ok
+test metal_pt::caustics::tests::integer_cic_keeps_flux_on_grid_boundaries ... ok
+test metal_pt::caustics::tests::interior_ball_is_separated_from_all_emitter_planes ... ok
+test metal_pt::caustics::tests::directional_proposals_have_no_flux_planes ... ok
+test metal_pt::caustics::tests::cone_encloses_all_transmitting_objects_and_header_is_disjoint ... ok
+test metal_pt::caustics::tests::fused_control_and_cascade_have_identical_eligibility ... ok
+test metal_pt::caustics::tests::photon_reconstruction_is_conservative_and_nonnegative ... ok
+test metal_pt::caustics::tests::unsupported_receivers_and_oversize_sensor_images_use_eye_tracer ... ok
+test metal_pt::caustics::tests::virtual_emitters_require_one_flat_mirror_and_diffuse_receivers ... ok
+test metal_pt::caustics::tests::specialize_only_when_all_interfaces_agree ... ok
+test metal_pt::caustics::tests::cohort_blocks_keep_half_buffers_and_stops ... ok
+test metal_pt::caustics::tests::r7_authored_glass_matches_cycles_on_both_sides ... ok
+test metal_pt::caustics::tests::studio_curve_keeps_ggx_energy_on_both_sides ... ok
+test metal_pt::caustics::tests::reciprocal_strips_match_the_full_tables_for_both_directions ... ok
+
+test result: ok. 15 passed; 0 failed; 1 ignored; 0 measured; 199 filtered out; finished in 0.01s

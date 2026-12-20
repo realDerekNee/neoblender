@@ -1,0 +1,13 @@
+   Compiling neoblender-render v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-caustics/crates/neoblender-render)
+   Compiling neoblender-ir v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-caustics/crates/neoblender-ir)
+   Compiling neoblender-kernel v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-caustics/crates/neoblender-kernel)
+   Compiling neoblender-export v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-caustics/crates/neoblender-export)
+   Compiling neoblender-dsl v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-caustics/crates/neoblender-dsl)
+    Finished `release` profile [optimized] target(s) in 40.94s
+     Running unittests src/lib.rs (target/release/deps/neoblender_render-345bb2a68619d623)
+
+running 2 tests
+test pathtracer::r8_flat_selection_is_normalized_and_supports_mesh_only ... ok
+test pathtracer::transport::tests::r8_light_selection_is_per_scene_and_never_overrides_reference ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 213 filtered out; finished in 0.00s
