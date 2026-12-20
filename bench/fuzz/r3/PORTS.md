@@ -37,6 +37,12 @@ git diff --exit-code b4cc224 9d257ba -- crates
 | 19-directional | `c25331c` | `18176fd` | `6486acf` | `1036b35` | CPU 和 Metal 同时支持 Cycles 方向性多散射和分层。用 [内部正视反射、透射、r2048、r9708](regressions/directional.json) 和 [smooth_point](regressions/smooth.json)。对方向性方案保留独立开关。 |
 | 20-delta | `5de952b` | `1780776` | `38840b0` | `6486acf` | 产品路径把零有效粗糙度的镜面事件从连续直接光估计中排除，保留离散采样。用 [smooth_point、smooth_world、smooth_principled](regressions/smooth.json) 区分点灯和环境。 |
 
+### 已验证结果
+
+- 17 在同机两个种子的 [最小复现](diagonal.csv) 上，黑平面 58 个纯白像素降至 0，原玻璃 50 个降至 0。[32 个内部角度](angles.csv) 全部消除同类漏交。
+- 18 在 [21 个同灯对照](fog.csv) 中两侧都测到新增散射。只有太阳的无限均匀雾仍双黑。
+- 19 内部正视反射均值从 0.49355 降至 0.06567，Cycles 0.06601。20 产品档光滑点灯偏差从 +580.09% 降至 −0.00037%。见 [同设置重测](confirmation.csv)。
+
 ### 移植边界
 
 - 17 可单独取。两帧须在同一渲染进程内按键名顺序执行。若逐帧重启，每次都是首次构建。Rust 测试名为 `metal_refit_preserves_shared_corners`。独立动画缓存有自己的更新逻辑，本项只改静帧缓存。
