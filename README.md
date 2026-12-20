@@ -1,38 +1,30 @@
 <!-- results:hero -->
 <p align="center">
-  <img src="docs/images/readme/hero-en.webp" width="100%" alt="NeoBlender: Cycles-quality renders, 1.9× faster across all 6 scenes (geometric mean). Four phones path-traced by NeoBlender, a strip of light sweeping across their backs.">
+  <img src="docs/images/readme/hero-en.webp" width="100%" alt="NeoBlender: Cycles quality, 1.9× faster across all 6 scenes (geometric mean). Four phones path-traced by NeoBlender, a strip of light sweeping across their backs.">
 </p>
 <!-- /results:hero -->
 
 <h3 align="center">The path tracer that makes the same image as Blender Cycles, in a fraction of the time.</h3>
-
-<p align="center">One 4.5 MB Rust binary for AI agents and render pipelines. Apple Metal, NVIDIA OptiX or the CPU. Runs your <code>bpy</code> scripts. No Blender window.</p>
 
 <p align="center"><a href="README.zh-CN.md">简体中文</a> · <a href="#quickstart">Quickstart</a> · <a href="#benchmarks">Benchmarks</a> · <a href="#features">Features</a> · <a href="SKILL.md">Agent skill</a> · <a href="docs/ARCHITECTURE.md">Architecture</a></p>
 
 <!-- results:scoreboard -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/scoreboard-en-dark.svg">
-  <img src="docs/images/readme/scoreboard-en-light.svg" width="100%" alt="Speed against Blender Cycles at equal image quality, geometric mean 1.90×. Product turntable 2.71×; Robot arm 2.23×; Precision flange 2.08×; Glass 2.03×; Caustics 1.48×; Glass pavilion 1.26×.">
+  <img src="docs/images/readme/scoreboard-en-light.svg" width="100%" alt="Against Blender Cycles at equal image quality, geometric mean 1.90×. Product turntable 2.71×; Robot arm 2.23×; Precision flange 2.08×; Glass 2.03×; Caustics 1.48×; Glass pavilion 1.26×.">
 </picture>
 <!-- /results:scoreboard -->
-
-### Side by side with Cycles
 
 <!-- results:compare -->
 <p align="center"><img src="docs/images/readme/compare-en.jpg" width="100%" alt="Glass of water, 1920×1080: left of the line NeoBlender in 5.1 s, right of it Cycles in 53.4 s; the image is the same."></p>
 <!-- /results:compare -->
 
-### Records
-
 <!-- results:records -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/records-en-dark.jpg">
-  <img src="docs/images/readme/records-en-light.jpg" width="100%" alt="Phone product shot 10.60× (Cycles 1,023 ms, NeoBlender 96 ms); Glass of water 10.55× (Cycles 53.4 s, NeoBlender 5.1 s); Diamond ring 7.01× (Cycles 21.2 s, NeoBlender 3.0 s); Perfume bottle 5.97× (Cycles 18.5 s, NeoBlender 3.1 s).">
+  <img src="docs/images/readme/records-en-light.jpg" width="100%" alt="Single-scene records: Phone product shot 10.60× (Cycles 1,023 ms, NeoBlender 96 ms); Glass of water 10.55× (Cycles 53.4 s, NeoBlender 5.1 s); Diamond ring 7.01× (Cycles 21.2 s, NeoBlender 3.0 s); Perfume bottle 5.97× (Cycles 18.5 s, NeoBlender 3.1 s).">
 </picture>
 <!-- /results:records -->
-
-### Instant first image, instant edits
 
 <!-- results:firstframe -->
 <picture>
@@ -41,15 +33,11 @@
 </picture>
 <!-- /results:firstframe -->
 
-### Films
-
 <!-- results:film -->
-<p align="center"><img src="docs/images/readme/film-en.webp" width="100%" alt="Brushed metal disc, 25 frames: NeoBlender (left) renders the whole clip in 10.2 s, Cycles (right) in 62.2 s, at the same quality."></p>
-
-A whole path-traced clip, **6.1× faster than Cycles** at the same quality (Brushed metal disc, 25 frames, 1920×1080).
+<p align="center"><img src="docs/images/readme/film-en.webp" width="100%" alt="Brushed metal disc, 25 frames: NeoBlender (left) renders the whole clip in 10.2 s, Cycles (right) in 62.2 s: 6.1× faster at the same quality."></p>
 <!-- /results:film -->
 
-Every number on this page comes from a report you can rerun: [how the timing is kept fair](#how-the-timing-is-kept-fair).
+<p align="center"><a href="#how-the-timing-is-kept-fair">How we measure →</a></p>
 
 ## What it is
 
@@ -208,17 +196,17 @@ The MCP server exposes five tools: `nb_eval` (build, lint, preview and export in
 ### The suite: every scene, one build
 
 <!-- results:suite-table -->
-| Scene | Speed-up over Cycles at equal quality |
-|---|---:|
-| Product turntable (metal, plastic, glass) | 2.71× |
-| Robot arm (painted metal, glass blocks) | 2.23× |
-| Precision flange (brushed steel, bolts) | 2.08× |
-| Glass (transmission, refraction) | 2.03× |
-| Caustics (light focused through glass) | 1.48× |
-| Glass pavilion (architecture, sky, water) | 1.26× |
-| **Geometric mean** | **1.90×** |
+| Scene | Cycles | NeoBlender | Speed-up over Cycles at equal quality |
+|---|---:|---:|---:|
+| Product turntable (metal, plastic, glass) | — | — | 2.71× |
+| Robot arm (painted metal, glass blocks) | — | — | 2.23× |
+| Precision flange (brushed steel, bolts) | — | — | 2.08× |
+| Glass (transmission, refraction) | — | — | 2.03× |
+| Caustics (light focused through glass) | — | — | 1.48× |
+| Glass pavilion (architecture, sky, water) | — | — | 1.26× |
+| **Geometric mean** | | | **1.90×** |
 
-Mac mini M4 Pro, NeoBlender Metal vs Blender Cycles Metal (Blender 5.3), high quality (Cycles at 128 spp), 1280×720, one build (v0.2-dev).
+Mac mini M4 Pro, NeoBlender Metal vs Blender Cycles Metal (Blender 5.3), high quality (Cycles at 128 spp), one build (v0.2-dev).
 <!-- /results:suite-table -->
 
 The headline is the geometric mean over the whole suite, not the best scene. A scene where Cycles wins would show up here as a bar short of the 1× line.
@@ -226,15 +214,17 @@ The headline is the geometric mean over the whole suite, not the best scene. A s
 ### Records
 
 <!-- results:records-table -->
-| Scene | Resolution | Cycles | NeoBlender | Speed-up |
-|---|---|---:|---:|---:|
-| Phone product shot | 1280×720 | 1,023 ms | 96 ms | **10.60×** |
-| Glass of water | 1920×1080 | 53.4 s | 5.1 s | **10.55×** |
-| Diamond ring | 1920×1080 | 21.2 s | 3.0 s | **7.01×** |
-| Perfume bottle | 1920×1080 | 18.5 s | 3.1 s | **5.97×** |
+| Scene | Resolution | Cycles | NeoBlender | Speed-up | Equal-quality check |
+|---|---|---:|---:|---:|---|
+| Phone product shot | 1280×720 | 1,023 ms | 96 ms | **10.60×** | linear error against Cycles within 6 % and energy within 2 %; median of three seeds, Cycles re-run in the same batch |
+| Glass of water | 1920×1080 | 53.4 s | 5.1 s | **10.55×** | matches or beats Cycles on full-image PSNR, SSIM, edges, subject and receiver regions; one fresh-process first frame per side; every caustic edge within 1 px |
+| Diamond ring | 1920×1080 | 21.2 s | 3.0 s | **7.01×** | matches or beats Cycles on full-image PSNR, SSIM, edges, subject and receiver regions; one fresh-process first frame per side |
+| Perfume bottle | 1920×1080 | 18.5 s | 3.1 s | **5.97×** | matches or beats Cycles on full-image PSNR, SSIM, edges, subject and receiver regions; one fresh-process first frame per side |
 <!-- /results:records-table -->
 
-Single scenes, each timed against Cycles on the same Mac mini M4 Pro and counted only when it passed its equal-quality check. Glass scenes: NeoBlender's image matches or beats Cycles' on full-image PSNR, SSIM, edges, subject and receiver regions (the glass of water also on every caustic edge, to within 1 px); one fresh-process first frame per side. Phone: linear error against Cycles within 6 % and energy within 2 %; median of three seeds, Cycles re-run in the same batch. On the Blender Studio production scenes **Junk Shop** and **Spring** (667 M instanced triangles) NeoBlender was 5.35× and 5.05× faster than Cycles at the same quality on a Mac Studio (M5 Max).
+<!-- results:records-note -->
+Each record is timed against Cycles on the same machine and counts only with its equal-quality check passed.
+<!-- /results:records-note -->
 
 ### Three quality tiers, Apple and NVIDIA
 

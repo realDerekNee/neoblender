@@ -6,8 +6,6 @@
 
 <h3 align="center">和 Blender Cycles 出同一张图，只用它的一小部分时间。</h3>
 
-<p align="center">一个 4.5 MB 的 Rust 程序，给 AI Agent 和渲染流水线用。跑在 Apple Metal、NVIDIA OptiX 或 CPU 上，直接跑你的 <code>bpy</code> 脚本，不用开 Blender 窗口。</p>
-
 <p align="center"><a href="README.md">English</a> · <a href="#快速上手">快速上手</a> · <a href="#跑分">跑分</a> · <a href="#功能清单">功能清单</a> · <a href="SKILL.md">Agent 技能说明</a> · <a href="docs/ARCHITECTURE.md">架构</a></p>
 
 <!-- results:scoreboard -->
@@ -17,22 +15,16 @@
 </picture>
 <!-- /results:scoreboard -->
 
-### 和 Cycles 并排
-
 <!-- results:compare -->
-<p align="center"><img src="docs/images/readme/compare-zh.jpg" width="100%" alt="一杯水，1920×1080：线左边 NeoBlender 5.1 秒，线右边 Cycles 53.4 秒，画面一致。"></p>
+<p align="center"><img src="docs/images/readme/compare-zh.jpg" width="100%" alt="一杯水，1920×1080：线左边 NeoBlender 5.1 s，线右边 Cycles 53.4 s，画面一致。"></p>
 <!-- /results:compare -->
-
-### 单项纪录
 
 <!-- results:records -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/records-zh-dark.jpg">
-  <img src="docs/images/readme/records-zh-light.jpg" width="100%" alt="手机产品图 10.60×（Cycles 1,023 ms，NeoBlender 96 ms）；一杯水 10.55×（Cycles 53.4 s，NeoBlender 5.1 s）；钻戒 7.01×（Cycles 21.2 s，NeoBlender 3.0 s）；香水瓶 5.97×（Cycles 18.5 s，NeoBlender 3.1 s）。">
+  <img src="docs/images/readme/records-zh-light.jpg" width="100%" alt="单项纪录：手机产品图 10.60×（Cycles 1,023 ms，NeoBlender 96 ms）；一杯水 10.55×（Cycles 53.4 s，NeoBlender 5.1 s）；钻戒 7.01×（Cycles 21.2 s，NeoBlender 3.0 s）；香水瓶 5.97×（Cycles 18.5 s，NeoBlender 3.1 s）。">
 </picture>
 <!-- /results:records -->
-
-### 秒出第一张图，改动立刻出图
 
 <!-- results:firstframe -->
 <picture>
@@ -41,15 +33,11 @@
 </picture>
 <!-- /results:firstframe -->
 
-### 视频
-
 <!-- results:film -->
-<p align="center"><img src="docs/images/readme/film-zh.webp" width="100%" alt="拉丝金属盘，25 帧：左 NeoBlender 整段 10.2 s，右 Cycles 62.2 s，同一画质。"></p>
-
-整段路径追踪视频，同画质比 Cycles 快 **6.1×**（拉丝金属盘，25 帧，1920×1080）。
+<p align="center"><img src="docs/images/readme/film-zh.webp" width="100%" alt="拉丝金属盘，25 帧：左 NeoBlender 整段 10.2 s，右 Cycles 62.2 s，同画质快 6.1×。"></p>
 <!-- /results:film -->
 
-这一页的每个数字都来自可以重跑的报告，计时口径见[计时怎么保证公平](#计时怎么保证公平)。
+<p align="center"><a href="#计时怎么保证公平">计时口径 →</a></p>
 
 ## 它是什么
 
@@ -208,17 +196,17 @@ MCP 服务提供 5 个工具：`nb_eval`（一次调用完成建模、检查、�
 ### 全套场景，同一个版本
 
 <!-- results:suite-table -->
-| 场景 | 对 Cycles 同画质倍数 |
-|---|---:|
-| 产品转台（金属、塑料、玻璃） | 2.71× |
-| 机械臂（烤漆金属、玻璃块） | 2.23× |
-| 精密法兰（拉丝钢、螺栓） | 2.08× |
-| 玻璃（透射、折射） | 2.03× |
-| 焦散（穿过玻璃聚出的光） | 1.48× |
-| 玻璃展亭（建筑、天空、水面） | 1.26× |
-| **几何平均** | **1.90×** |
+| 场景 | Cycles | NeoBlender | 对 Cycles 同画质倍数 |
+|---|---:|---:|---:|
+| 产品转台（金属、塑料、玻璃） | — | — | 2.71× |
+| 机械臂（烤漆金属、玻璃块） | — | — | 2.23× |
+| 精密法兰（拉丝钢、螺栓） | — | — | 2.08× |
+| 玻璃（透射、折射） | — | — | 2.03× |
+| 焦散（穿过玻璃聚出的光） | — | — | 1.48× |
+| 玻璃展亭（建筑、天空、水面） | — | — | 1.26× |
+| **几何平均** | | | **1.90×** |
 
-Mac mini M4 Pro，NeoBlender Metal 对 Blender Cycles Metal（Blender 5.3），高画质档（Cycles 128 spp），1280×720，同一个版本（v0.2-dev）。
+Mac mini M4 Pro，NeoBlender Metal 对 Blender Cycles Metal（Blender 5.3），高画质档（Cycles 128 spp），同一个版本（v0.2-dev）。
 <!-- /results:suite-table -->
 
 首屏的大数是全套场景的几何平均，不是挑最好的一项。哪个场景 Cycles 更快，图上就会是一根没到 1× 线的短条。
@@ -226,15 +214,17 @@ Mac mini M4 Pro，NeoBlender Metal 对 Blender Cycles Metal（Blender 5.3），�
 ### 单项纪录
 
 <!-- results:records-table -->
-| 场景 | 分辨率 | Cycles | NeoBlender | 倍数 |
-|---|---|---:|---:|---:|
-| 手机产品图 | 1280×720 | 1,023 ms | 96 ms | **10.60×** |
-| 一杯水 | 1920×1080 | 53.4 s | 5.1 s | **10.55×** |
-| 钻戒 | 1920×1080 | 21.2 s | 3.0 s | **7.01×** |
-| 香水瓶 | 1920×1080 | 18.5 s | 3.1 s | **5.97×** |
+| 场景 | 分辨率 | Cycles | NeoBlender | 倍数 | 同画质检查 |
+|---|---|---:|---:|---:|---|
+| 手机产品图 | 1280×720 | 1,023 ms | 96 ms | **10.60×** | 和 Cycles 的线性误差不超过 6%、能量差不超过 2%，三颗种子取中位数，Cycles 同批重跑 |
+| 一杯水 | 1920×1080 | 53.4 s | 5.1 s | **10.55×** | 整图 PSNR、SSIM、边缘、主体和受光区域都追平或超过 Cycles，两边各一次全新进程的首帧，每条焦散亮带边缘误差在 1 像素内 |
+| 钻戒 | 1920×1080 | 21.2 s | 3.0 s | **7.01×** | 整图 PSNR、SSIM、边缘、主体和受光区域都追平或超过 Cycles，两边各一次全新进程的首帧 |
+| 香水瓶 | 1920×1080 | 18.5 s | 3.1 s | **5.97×** | 整图 PSNR、SSIM、边缘、主体和受光区域都追平或超过 Cycles，两边各一次全新进程的首帧 |
 <!-- /results:records-table -->
 
-每一项都在同一台 Mac mini M4 Pro 上和 Cycles 实测计时，过了同画质检查才算数。玻璃场景：NeoBlender 的画面在整图 PSNR、SSIM、边缘、主体和受光区域上都追平或超过 Cycles（水杯还要求每一条焦散亮带边缘误差在 1 像素内），两边各一次全新进程的首帧。手机：和 Cycles 的线性误差不超过 6%、能量差不超过 2%，取三颗种子的中位数，Cycles 同批重跑。Blender Studio 的制作场景 **Junk Shop** 和 **Spring**（6.67 亿个实例三角形）在 Mac Studio（M5 Max）上同画质比 Cycles 快 5.35 倍和 5.05 倍。
+<!-- results:records-note -->
+每一项都在同一台机器上和 Cycles 实测计时，过了同画质检查才算数。
+<!-- /results:records-note -->
 
 ### 三档画质，Apple 和 NVIDIA
 

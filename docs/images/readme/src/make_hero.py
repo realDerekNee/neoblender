@@ -17,6 +17,8 @@ import sys
 
 from PIL import Image, ImageDraw, ImageFont
 
+from results_lib import geomean, load
+
 W, H = 1600, 640
 BG = (0, 0, 0)
 INK = (244, 245, 242)
@@ -26,16 +28,12 @@ SUBJECT_X = 760
 
 COPY = {
     "en": dict(l1="Cycles quality.", l2a="", num="{g}×", l2b=" faster.",
-               sub="Every scene in the suite, one build, same Mac.",
+               sub="Every scene in the suite, one build, same Mac.", fallback="Built for agents.",
                tag="The path tracer built for AI agents"),
     "zh": dict(l1="Cycles 画质，", l2a="快 ", num="{g}", l2b=" 倍。",
-               sub="全套场景，同一个版本，同一台 Mac。",
+               sub="全套场景，同一个版本，同一台 Mac。", fallback="为 Agent 而生。",
                tag="给 AI Agent 用的路径追踪渲染器"),
 }
-
-
-def geomean(xs):
-    return math.exp(sum(math.log(x) for x in xs) / len(xs))
 
 
 def load_fonts(fdir, lang):
@@ -71,6 +69,9 @@ def text_layer(lang, g, fonts):
     d.text((x, 190), "NeoBlender", font=fonts["mark"], fill=INK, anchor="ls")
     d.text((x, 300), c["l1"], font=fonts["head"], fill=INK, anchor="ls")
     y, cx = 384, x
+    if g < 1.0:
+        d.text((x, y), c["fallback"], font=fonts["head"], fill=INK, anchor="ls")
+        return lay
     if c["l2a"]:
         d.text((cx, y), c["l2a"], font=fonts["head"], fill=INK, anchor="ls")
         cx += d.textlength(c["l2a"], font=fonts["head"])
@@ -103,8 +104,10 @@ def main():
     if "--seconds" in args:
         i = args.index("--seconds"); seconds = float(args[i + 1]); del args[i:i + 2]
     res_path, frames_dir, fdir, out = args
-    res = json.load(open(res_path))
+    res = load(res_path, quiet=True)
     g = geomean([s["x"] for s in res["suite"]["scenes"]])
+    if g < 1.0:
+        print(f"WARNING: suite geometric mean {g:.2f}x is below 1: the hero drops its speed line", file=sys.stderr)
     files = sorted(f for f in os.listdir(frames_dir) if f.endswith(".png"))
     src_fps = 30
     step = max(1, round(src_fps / fps))

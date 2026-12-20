@@ -8,11 +8,12 @@ Static SVG (GitHub serves it as an <img>, so no hover layer). Colours checked wi
 dataviz validator: accent #4d7c0f on #ffffff and #65a30d on #0d1117 (lightness band,
 chroma, contrast >= 3:1); Cycles grey #8c959f / #6e7681 (contrast >= 3:1).
 """
-import json
 import math
 import os
 import sys
 from xml.sax.saxutils import escape
+
+from results_lib import geomean, load
 
 THEMES = {
     "light": dict(surface="#ffffff", card="#f6f8fa", text="#1f2328", text2="#59636e", muted="#818b98", grid="#d8dee4",
@@ -26,10 +27,11 @@ FONT = ("-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial
 TXT = {
     "en": dict(
         title_all="Faster than Blender Cycles on every scene",
-        title_some="Speed against Blender Cycles, scene by scene",
+        title_some="Against Blender Cycles, scene by scene",
         sub="{n} scenes · same image quality · one build · {machine}",
         mean="All scenes",
         mean_detail="geometric mean",
+        untuned="untuned",
         cycles="Cycles",
         ff_title="First image in {t} s",
         ff_sub="From opening a Blender scene to the first clean image. Same Mac, same quality bar.",
@@ -45,6 +47,7 @@ TXT = {
         sub="{n} 个场景 · 同画质 · 同一个版本 · {machine}",
         mean="全部场景",
         mean_detail="几何平均",
+        untuned="没调过",
         cycles="Cycles",
         ff_title="打开场景，{t} 秒出图",
         ff_sub="从打开 Blender 场景到第一张干净的图。同一台 Mac，同一画质门槛。",
@@ -55,10 +58,6 @@ TXT = {
         s="秒",
     ),
 }
-
-
-def geomean(xs):
-    return math.exp(sum(math.log(x) for x in xs) / len(xs))
 
 
 def fmt_x(x):
@@ -99,6 +98,18 @@ class Svg:
             f'V{y + thick - r:.1f} Q{x1:.1f},{y + thick:.1f} {x1 - r:.1f},{y + thick:.1f} H{x0:.1f} Z" '
             f'fill="{c}"/>')
 
+    def hbar_left(self, x0, y, length, thick, color, r=4):
+        """Bar growing left from baseline x0, rounded at its (left) data end."""
+        if length <= 0:
+            return
+        c = self.t.get(color, color)
+        r = min(r, length, thick / 2)
+        xl = x0 - length
+        self.parts.append(
+            f'<path d="M{x0:.1f},{y:.1f} H{xl + r:.1f} Q{xl:.1f},{y:.1f} {xl:.1f},{y + r:.1f} '
+            f'V{y + thick - r:.1f} Q{xl:.1f},{y + thick:.1f} {xl + r:.1f},{y + thick:.1f} H{x0:.1f} Z" '
+            f'fill="{c}"/>')
+
     def render(self):
         return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {self.w} {self.h}" width="{self.w}" '
                 f'height="{self.h}" font-family="{FONT}" role="img" aria-label="{escape(self.title)}">'
@@ -115,7 +126,25 @@ def nice_max(v):
     return math.ceil(v / 5) * 5
 
 
+def log_axis(lo_v, hi_v):
+    """Powers of two that bracket [lo_v, hi_v] and always include 1x."""
+    lo = 2.0 ** math.floor(math.log2(min(lo_v, 1.0) / 1.15))
+    hi = 2.0 ** math.ceil(math.log2(max(hi_v, 1.0) * 1.15))
+    lo, hi = min(lo, 0.5), max(hi, 2.0)
+    ticks, v = [], lo
+    while v <= hi * 1.0001:
+        ticks.append(v)
+        v *= 2
+    return lo, hi, ticks
+
+
+def tick_label(v):
+    return f"{v:g}×"
+
+
 def scoreboard(res, theme, lang):
+    """Speed-up per scene on a log2 axis that diverges from Cycles (1x): faster grows right in the accent,
+    slower grows left in Cycles' grey. Direction and the printed value carry the meaning, colour backs it up."""
     L = TXT[lang]
     suite = res["suite"]
     scenes = sorted(suite["scenes"], key=lambda s: -s["x"])
@@ -123,50 +152,60 @@ def scoreboard(res, theme, lang):
     g = geomean(xs)
     title = L["title_all"] if min(xs) > 1.0 else L["title_some"]
     W = 1280
-    x0, x1 = 400, 1110
-    vmax = nice_max(max(xs + [g]) * 1.08)
-    sx = (x1 - x0) / vmax
-    pitch, top = 66, 196
+    x0, x1 = 420, 1150
+    lo, hi, ticks = log_axis(min(xs + [g]), max(xs + [g]))
+    lx0 = x0 + 70  # room for a value label left of the slowest bar
+
+    def X(v):
+        return lx0 + (math.log2(v) - math.log2(lo)) / (math.log2(hi) - math.log2(lo)) * (x1 - lx0)
+
+    cx = X(1.0)
+    pitch, top = 66, 176
     mean_h = 92
     H = top + mean_h + pitch * len(scenes) + 70
     s = Svg(W, H, theme, f"{title}: {fmt_x(g)} {L['mean_detail']}")
     s.text(56, 70, title, 36, "text", 650)
-    s.text(56, 112, L["sub"].format(n=len(scenes), machine=suite["machine"][lang]), 21, "text2")
-    s.text(56, 144, suite["quality"][lang] + " · " + suite["resolution"], 18, "muted")
+    sub = L["sub"].format(n=len(scenes), machine=suite["machine"][lang])
+    if suite.get("quality"):
+        sub += " · " + suite["quality"][lang]
+    s.text(56, 112, sub, 21, "text2")
 
     plot_top = top - 16
     plot_bottom = top + mean_h + pitch * len(scenes) - 10
-    # gridlines at whole multiples
-    step = 1 if vmax <= 8 else 2
-    for v in range(step, int(vmax) + 1, step):
-        gx = x0 + v * sx
-        if v == 1:
+    for v in ticks:
+        if abs(v - 1.0) < 1e-9:
             continue
-        s.line(gx, plot_top, gx, plot_bottom, "grid")
-        s.text(gx, plot_bottom + 30, f"{v}×", 17, "muted", anchor="middle")
-    s.line(x0, plot_top, x0, plot_bottom, "axis")
+        s.line(X(v), plot_top, X(v), plot_bottom, "grid")
+        s.text(X(v), plot_bottom + 30, tick_label(v), 17, "muted", anchor="middle")
+
+    def row(y, v, thick, label_size, weight, r):
+        if v >= 1.0:
+            s.hbar(cx, y, X(v) - cx, thick, "accent", r=r)
+            s.text(X(v) + 14, y + thick / 2 + label_size * 0.36, fmt_x(v), label_size, "text", weight)
+        else:
+            s.hbar_left(cx, y, cx - X(v), thick, "cycles", r=r)
+            s.text(X(v) - 14, y + thick / 2 + label_size * 0.36, fmt_x(v), label_size, "text", weight,
+                   anchor="end")
 
     # geometric mean row
     y = top
     s.text(x0 - 24, y + 26, L["mean"], 26, "text", 650, anchor="end")
     s.text(x0 - 24, y + 52, L["mean_detail"], 18, "muted", anchor="end")
-    s.hbar(x0, y + 4, g * sx, 34, "accent", r=6)
-    s.text(x0 + g * sx + 16, y + 36, fmt_x(g), 40, "text", 700)
+    row(y + 4, g, 34, 40, 700, 6)
     s.line(56, y + mean_h - 22, W - 56, y + mean_h - 22, "grid")
 
     # scene rows
     y += mean_h
     for sc in scenes:
-        name = sc[lang]
         detail = sc["detail_" + lang]
-        s.text(x0 - 24, y + 22, name, 22, "text", 500, anchor="end")
+        if sc.get("untuned"):
+            detail = (detail + " · " if detail else "") + L["untuned"]
+        s.text(x0 - 24, y + 22, sc[lang], 22, "text", 500, anchor="end")
         s.text(x0 - 24, y + 45, detail, 16, "muted", anchor="end")
-        s.hbar(x0, y + 10, sc["x"] * sx, 22, "accent_soft", r=4)
-        s.text(x0 + sc["x"] * sx + 12, y + 29, fmt_x(sc["x"]), 23, "text", 600)
+        row(y + 10, sc["x"], 22, 23, 600, 4)
         y += pitch
 
-    # Cycles = 1x reference
-    cx = x0 + 1 * sx
+    # Cycles = 1x: the line everything is measured from
     s.line(cx, plot_top, cx, plot_bottom, "cycles", 2)
     s.text(cx, plot_bottom + 30, f"1× {L['cycles']}", 17, "text2", 600, anchor="middle")
     return s.render()
@@ -178,7 +217,7 @@ def firstframe(res, theme, lang):
     ed = ff["edits"]
     W = 1280
     scenes = ff["scenes"]
-    x0, x1 = 250, 660
+    x0, x1 = 250, (660 if ed else 1060)
     vmax = max(max(sc["neo_s"], sc["cycles_s"]) for sc in scenes) * 1.04
     sx = (x1 - x0) / vmax
     pitch = 120
@@ -200,6 +239,8 @@ def firstframe(res, theme, lang):
             s.text(x0 + v * sx + 12 + text_w(f"{v:.2f} {L['s']}", 21) + 10, by + 21, who, 17, "muted")
         y += pitch
     s.line(x0, 156, x0, y - 24, "axis")
+    if not ed:
+        return s.render()
     # edits: one hero figure
     ex = 880
     s.line(ex - 44, 150, ex - 44, H - 40, "grid")
@@ -215,12 +256,13 @@ def firstframe(res, theme, lang):
 
 
 def main():
-    res = json.load(open(sys.argv[1]))
+    res = load(sys.argv[1])
     out = sys.argv[2]
     os.makedirs(out, exist_ok=True)
     for lang in ("en", "zh"):
         for theme in ("light", "dark"):
-            for name, fn in (("scoreboard", scoreboard), ("firstframe", firstframe)):
+            figs = [("scoreboard", scoreboard)] + ([("firstframe", firstframe)] if res["first_frame"] else [])
+            for name, fn in figs:
                 path = os.path.join(out, f"{name}-{lang}-{theme}.svg")
                 with open(path, "w") as f:
                     f.write(fn(res, theme, lang))

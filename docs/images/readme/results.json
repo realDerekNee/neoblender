@@ -1,7 +1,13 @@
 {
-  "_about": "Single source for every number and figure on the README first screen. Edit numbers here, then run docs/images/readme/src/build.sh. Each entry names its report in `source`.",
+  "_about": "Single source for every number and figure on the README. Edit here, then run docs/images/readme/src/build.sh. Every number entry names its report in `source` and the renderer build it was measured on in `build`. With status 'final', anything whose build is not final_build.commit is dropped from the page.",
   "status": "draft",
   "updated": "2026-12-20",
+  "final_build": {
+    "commit": null,
+    "branch": "explore/renderer-integrated",
+    "machine": "Mac mini M4 Pro",
+    "_about": "Fill commit with the final integrated build's sha at wrap-up and set status to final."
+  },
   "suite": {
     "_about": "The full set of general scenes, all measured on ONE build against Blender Cycles at equal image quality. Draft: the current v0.2-dev suite at high quality. Final: the integrated renderer's full-suite run at wrap-up.",
     "build": "v0.2-dev",
@@ -26,7 +32,9 @@
         "zh": "产品转台",
         "detail_en": "metal, plastic, glass",
         "detail_zh": "金属、塑料、玻璃",
-        "x": 2.71
+        "x": 2.71,
+        "build": "v0.2-dev",
+        "untuned": false
       },
       {
         "id": "robot",
@@ -34,7 +42,9 @@
         "zh": "机械臂",
         "detail_en": "painted metal, glass blocks",
         "detail_zh": "烤漆金属、玻璃块",
-        "x": 2.23
+        "x": 2.23,
+        "build": "v0.2-dev",
+        "untuned": false
       },
       {
         "id": "flange",
@@ -42,7 +52,9 @@
         "zh": "精密法兰",
         "detail_en": "brushed steel, bolts",
         "detail_zh": "拉丝钢、螺栓",
-        "x": 2.08
+        "x": 2.08,
+        "build": "v0.2-dev",
+        "untuned": false
       },
       {
         "id": "glass",
@@ -50,7 +62,9 @@
         "zh": "玻璃",
         "detail_en": "transmission, refraction",
         "detail_zh": "透射、折射",
-        "x": 2.03
+        "x": 2.03,
+        "build": "v0.2-dev",
+        "untuned": false
       },
       {
         "id": "caustics",
@@ -58,7 +72,9 @@
         "zh": "焦散",
         "detail_en": "light focused through glass",
         "detail_zh": "穿过玻璃聚出的光",
-        "x": 1.48
+        "x": 1.48,
+        "build": "v0.2-dev",
+        "untuned": false
       },
       {
         "id": "pavilion",
@@ -66,7 +82,9 @@
         "zh": "玻璃展亭",
         "detail_en": "architecture, sky, water",
         "detail_zh": "建筑、天空、水面",
-        "x": 1.26
+        "x": 1.26,
+        "build": "v0.2-dev",
+        "untuned": false
       }
     ]
   },
@@ -90,7 +108,10 @@
           0.0,
           0.78,
           1.0
-        ]
+        ],
+        "build": "explore/renderer-core r125",
+        "gate_en": "linear error against Cycles within 6 % and energy within 2 %; median of three seeds, Cycles re-run in the same batch",
+        "gate_zh": "和 Cycles 的线性误差不超过 6%、能量差不超过 2%，三颗种子取中位数，Cycles 同批重跑"
       },
       {
         "id": "water",
@@ -109,7 +130,10 @@
           0.0,
           0.64,
           1.0
-        ]
+        ],
+        "build": "explore/renderer-caustics r8",
+        "gate_en": "matches or beats Cycles on full-image PSNR, SSIM, edges, subject and receiver regions; one fresh-process first frame per side; every caustic edge within 1 px",
+        "gate_zh": "整图 PSNR、SSIM、边缘、主体和受光区域都追平或超过 Cycles，两边各一次全新进程的首帧，每条焦散亮带边缘误差在 1 像素内"
       },
       {
         "id": "ring",
@@ -128,7 +152,10 @@
           0.0,
           0.8,
           1.0
-        ]
+        ],
+        "build": "explore/renderer-caustics r8",
+        "gate_en": "matches or beats Cycles on full-image PSNR, SSIM, edges, subject and receiver regions; one fresh-process first frame per side",
+        "gate_zh": "整图 PSNR、SSIM、边缘、主体和受光区域都追平或超过 Cycles，两边各一次全新进程的首帧"
       },
       {
         "id": "perfume",
@@ -147,10 +174,26 @@
           0.0,
           0.78,
           1.0
-        ]
+        ],
+        "build": "explore/renderer-caustics r8",
+        "gate_en": "matches or beats Cycles on full-image PSNR, SSIM, edges, subject and receiver regions; one fresh-process first frame per side",
+        "gate_zh": "整图 PSNR、SSIM、边缘、主体和受光区域都追平或超过 Cycles，两边各一次全新进程的首帧"
       }
     ],
     "root": "~/Documents/flowith/neoblender-renderer (lane outputs, not in the repo)"
+  },
+  "compare": {
+    "_about": "Split frame: left part NeoBlender, right part Cycles, same camera, same Mac; the times are the timed runs above.",
+    "id": "water",
+    "en": "Glass of water, 1920×1080",
+    "zh": "一杯水，1920×1080",
+    "neo_png": "caustics/glass/r7/product6/1920/water/cascade.d.n1440.s6.k131072.l.j.cic-r7scene-640-6-42-1/water_640spp.png",
+    "cycles_png": "caustics/glass/1920/water/cycles/tier1536.png",
+    "split_x": 0.405,
+    "neo_s": 5.059,
+    "cycles_s": 53.352,
+    "source": "caustics/glass/r7/ported.csv row 1 (water 1920 tier1536 five+edges, first_ms 5059.281, cy_ms 53351.55)",
+    "build": "explore/renderer-caustics r8"
   },
   "first_frame": {
     "_about": "Fresh file: from an empty Blender receiving the scene path to the PNG written, same end point for Cycles. Gate: each of PSNR, SSIM, detail PSNR >= the best of three same-batch Cycles 4 spp + OIDN frames, scored against two independent Cycles 512 spp references. Median of 3, slow frames kept. Mac mini M4 Pro.",
@@ -162,7 +205,8 @@
         "detail_en": "Blender demo scene",
         "detail_zh": "Blender 官方示例",
         "neo_s": 0.51181,
-        "cycles_s": 1.39559
+        "cycles_s": 1.39559,
+        "build": "explore/first-frame r9 ccc9d0f5"
       },
       {
         "id": "monster",
@@ -171,7 +215,8 @@
         "detail_en": "Blender demo scene",
         "detail_zh": "Blender 官方示例",
         "neo_s": 0.73559,
-        "cycles_s": 1.98979
+        "cycles_s": 1.98979,
+        "build": "explore/first-frame r9 ccc9d0f5"
       }
     ],
     "edits": {
@@ -180,7 +225,8 @@
       "median_ms": 50.69,
       "max_ms": 86.4,
       "kinds_en": "materials, lights, camera, objects, topology, nodes",
-      "kinds_zh": "材质、灯光、相机、物体、拓扑、节点"
+      "kinds_zh": "材质、灯光、相机、物体、拓扑、节点",
+      "build": "explore/first-frame r9 ccc9d0f5"
     },
     "source": "neoblender-renderer/first-frame/r9/REPORT.md:3,20-21,49,52 (physics R7 build ccc9d0f5; 60/60 images pass; first-image-first order 466 ms)"
   },
@@ -197,24 +243,14 @@
         "cycles_s": 62.159,
         "source": "neoblender-renderer/video-denoise/round8/REPORT.md:56 (6.11×) and round7/REPORT.md:107,110 (6.10×): Cycles 5.3 Metal 29 spp + OIDN 62.159 s whole clip vs NeoBlender, same PSNR on calibration frame F12 (|Δ| 0.00309 dB), 25/25 frames pass; integrated r11 motion audit 17/17. NeoBlender seconds = 62.159 / 6.11.",
         "neo_mp4": "video-denoise/round8/detail-rgb.mp4",
-        "cycles_mp4": "video-denoise/round7/cycles29/detail-rgb.mp4"
+        "cycles_mp4": "video-denoise/round7/cycles29/detail-rgb.mp4",
+        "build": "explore/video-denoise r8"
       }
     ]
   },
   "notes_not_printed": [
     "Huge scenes 5–6×: R1 on an M5 Max, synthetic static single-bounce diffuse scenes (bench/huge/README.md:84-93 on explore/huge-scenes); physics audit R3 says no new multiple certified (physics-audit/r3/BRANCHES.md:51). Not on this Mac, not gated: no multiple printed.",
-    "Volume, perfume (integrated), real Blender scenes (Classroom/Monster final quality): not past equal quality yet; integrated r11 Monster 0.291×, perfume 0.384×; r12 phone_dark fixed384 4.80 s vs Cycles 1.40 s."
-  ],
-  "compare": {
-    "_about": "Split frame: left part NeoBlender, right part Cycles, same camera, same Mac; the times are the timed runs above.",
-    "id": "water",
-    "en": "Glass of water, 1920×1080",
-    "zh": "一杯水，1920×1080",
-    "neo_png": "caustics/glass/r7/product6/1920/water/cascade.d.n1440.s6.k131072.l.j.cic-r7scene-640-6-42-1/water_640spp.png",
-    "cycles_png": "caustics/glass/1920/water/cycles/tier1536.png",
-    "split_x": 0.405,
-    "neo_s": 5.059,
-    "cycles_s": 53.352,
-    "source": "caustics/glass/r7/ported.csv row 1 (water 1920 tier1536 five+edges, first_ms 5059.281, cy_ms 53351.55)"
-  }
+    "Volume, perfume (integrated), real Blender scenes (Classroom/Monster final quality): not past equal quality yet; integrated r11 Monster 0.291×, perfume 0.384×; r12 phone_dark fixed384 4.80 s vs Cycles 1.40 s.",
+    "Junk Shop 5.349× (0.390 s vs 2.085 s) and Spring 5.048× (1.606 s vs 8.108 s): huge-scenes R12/R8 on Mac Studio M5 Max, Neo 8/12 spp vs Cycles 32, quality passed (huge-scenes-r12-REPORT.md lines 9-10, verified 12-20). Final: only if the integrated build re-measures them."
+  ]
 }

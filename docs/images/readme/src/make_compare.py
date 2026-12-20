@@ -17,6 +17,8 @@ import tempfile
 
 from PIL import Image, ImageDraw, ImageFont
 
+from results_lib import load as load_results
+
 THEME = {
     "dark": dict(bg=(13, 17, 23), card=(21, 27, 35), ink=(240, 246, 252), sub=(145, 152, 161),
                  muted=(125, 133, 144), accent=(101, 163, 13), rule=(38, 44, 54)),
@@ -24,10 +26,12 @@ THEME = {
                   muted=(129, 139, 152), accent=(77, 124, 15), rule=(216, 222, 228)),
 }
 TXT = {
-    "en": dict(neo="NeoBlender", cycles="Blender Cycles", s="s", same="Same frame, same Mac. Left of the line: NeoBlender. Right: Cycles.",
-               arrow="Cycles {c} → {n}", film_whole=" · whole {n}-frame clip"),
-    "zh": dict(neo="NeoBlender", cycles="Blender Cycles", s="秒", same="同一帧，同一台 Mac。线左边是 NeoBlender，右边是 Cycles。",
-               arrow="Cycles {c} → {n}", film_whole=" · 整段 {n} 帧"),
+    "en": dict(neo="NeoBlender", cycles="Blender Cycles", s="s", same="same frame, same Mac",
+               arrow="Cycles {c} → {n}", film_whole=" · whole {n}-frame clip",
+               film_same="same quality as Cycles", records="Single-scene records"),
+    "zh": dict(neo="NeoBlender", cycles="Blender Cycles", s="秒", same="同一帧，同一台 Mac",
+               arrow="Cycles {c} → {n}", film_whole=" · 整段 {n} 帧",
+               film_same="和 Cycles 同画质", records="单项纪录"),
 }
 
 
@@ -77,6 +81,8 @@ def split_frame(res, root, fdir, lang, out):
     d.text((48, y + 44), L["neo"], font=F.latin(26, "Medium"), fill=T["sub"], anchor="ls")
     d.text((W - 48, y), secs(c["cycles_s"], TXT["en"]["s"]), font=F.latin(64, "Bold"), fill=T["ink"], anchor="rs")
     d.text((W - 48, y + 44), L["cycles"], font=F.latin(26, "Medium"), fill=T["sub"], anchor="rs")
+    x = c["cycles_s"] / c["neo_s"]
+    d.text((W // 2, y), f"{x:.1f}×", font=F.latin(64, "Bold"), fill=T["ink"], anchor="ms")
     d.text((W // 2, y + 44), L["same"], font=F.text(22, 400), fill=T["muted"], anchor="ms")
     path = os.path.join(out, f"compare-{lang}.jpg")
     img.save(path, quality=88, optimize=True, progressive=True)
@@ -89,11 +95,13 @@ def records(res, root, fdir, lang, theme, out):
     n = len(items)
     gap, pad = 24, 0
     W = 1600
-    tw = (W - gap * (n - 1)) // n
+    tw = min((W - gap * (n - 1)) // n, (W - gap * 3) // 4)  # never wider than a four-up tile
     th = tw
-    TEXT_H = 200
-    img = Image.new("RGB", (W, th + TEXT_H), T["bg"])
+    TEXT_H, HEAD = 200, 64
+    img = Image.new("RGB", (W, HEAD + th + TEXT_H), T["bg"])
     d = ImageDraw.Draw(img)
+    d.text((4, 40), L["records"], font=F.text(30, 600), fill=T["ink"], anchor="ls")
+    pad = HEAD
     for i, it in enumerate(items):
         x = i * (tw + gap)
         src = load(root, it["neo_png"])
@@ -106,7 +114,7 @@ def records(res, root, fdir, lang, theme, out):
         mask = Image.new("L", (tw, th), 0)
         ImageDraw.Draw(mask).rounded_rectangle((0, 0, tw - 1, th - 1), 18, fill=255)
         img.paste(tile, (x, pad), mask)
-        ty = th + 78
+        ty = HEAD + th + 78
         d.text((x + 4, ty), f"{it['x']:.2f}×", font=F.latin(64, "Bold"), fill=T["ink"], anchor="ls")
         d.text((x + 4, ty + 42), it[lang], font=F.text(26, 600), fill=T["ink"], anchor="ls")
         if it["cycles_s"] < 2:
@@ -149,6 +157,8 @@ def film_pair(res, root, fdir, lang, out, fps=12):
         d.text((half + gap + 40, y), secs(v["cycles_s"], "s"), font=F.latin(52, "Bold"), fill=T["ink"], anchor="ls")
         d.text((half + gap + 40, y + 36), L["cycles"] + L["film_whole"].format(n=n), font=F.text(22, 500),
                fill=T["sub"], anchor="ls")
+        d.text((W - 40, y), f"{v['x']:.1f}×", font=F.latin(52, "Bold"), fill=T["ink"], anchor="rs")
+        d.text((W - 40, y + 36), L["film_same"], font=F.text(22, 500), fill=T["sub"], anchor="rs")
         frames.append(img)
     path = os.path.join(out, f"film-{lang}.webp")
     frames[0].save(path, save_all=True, append_images=frames[1:], duration=int(1000 / fps), loop=0, quality=70, method=6)
@@ -157,15 +167,17 @@ def film_pair(res, root, fdir, lang, out, fps=12):
 
 def main():
     res_path, root, fdir, out = sys.argv[1:5]
-    res = json.load(open(res_path))
+    res = load_results(res_path, quiet=True)
     root = os.path.expanduser(root)
     os.makedirs(out, exist_ok=True)
     for lang in ("en", "zh"):
-        split_frame(res, root, fdir, lang, out)
+        if res["compare"]:
+            split_frame(res, root, fdir, lang, out)
         if res["video"]["items"]:
             film_pair(res, root, fdir, lang, out)
-        for theme in ("light", "dark"):
-            records(res, root, fdir, lang, theme, out)
+        if res["highlights"]["items"]:
+            for theme in ("light", "dark"):
+                records(res, root, fdir, lang, theme, out)
 
 
 if __name__ == "__main__":
