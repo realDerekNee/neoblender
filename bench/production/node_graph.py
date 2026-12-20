@@ -227,17 +227,20 @@ class Compiler:
         require(0 < w <= 65536 and 0 < h <= 65536 and w * h <= 8192**2, "invalid image size")
         packed = not im.is_float and os.environ.get("NB_PACK_IMAGES", "0") == "1"
         pixels = w * h
-        count = (pixels + 3) // 4 if packed else pixels
-        padded = ((count + 255) // 256) * 256
         key = im.as_pointer(), packed
         if key not in self.images:
             capacity = 2 if os.environ.get("NB_LARGE_ATLAS") == "1" else 1
-            require(
-                sum(length for _, length in self.images.values()) + padded < capacity * (1 << 26),
-                f"image atlas exceeds {capacity} GiB",
-            )
-            if shutil.disk_usage(self.out).free < count * 16 + 450 * 1024 * 1024:
-                raise RuntimeError("insufficient space for material atlas")
+            budget = capacity * (1 << 26) - sum(length for _, length, _ in self.images.values())
+
+            def check_rows(rows):
+                padded = ((rows + 255) // 256) * 256
+                require(padded < budget, f"image atlas exceeds {capacity} GiB")
+                if shutil.disk_usage(self.out).free < rows * 16 + 450 * 1024 * 1024:
+                    raise RuntimeError("insufficient space for material atlas")
+                return padded
+
+            # Reject impossible requests before pulling the Blender float buffer.
+            check_rows((pixels + 15) // 16 if packed else pixels)
             rgba = np.empty(w * h * 4, np.float32)
             im.pixels.foreach_get(rgba)
             rgba = rgba.reshape(-1, 4)
@@ -252,14 +255,33 @@ class Compiler:
             if packed:
                 # Byte sources already live on the 1/255 lattice. Preserve
                 # resolution, filtering order and straight-alpha semantics.
-                raw = np.zeros((count * 4, 4), np.uint8)
+                raw = np.empty((pixels, 4), np.uint8)
                 for start in range(0, pixels, 1 << 18):
                     stop = min(start + (1 << 18), pixels)
                     raw[start:stop] = np.rint(rgba[start:stop].clip(0, 1) * 255)
+                # Decide from the exact bytes used by image8. Reconstruct
+                # the full texel on the GPU before filtering, including
+                # opaque alpha on an in-bounds lookup with CLIP wrapping.
+                channels = 4
+                if np.all(raw[:, 3] == 255):
+                    channels = 3
+                    if np.array_equal(raw[:, 0], raw[:, 1]) and np.array_equal(raw[:, 0], raw[:, 2]):
+                        channels = 1
+                op = {1: "gray8", 3: "rgb8", 4: "image8"}[channels]
+                count = (pixels * channels + 15) // 16
+                padded = check_rows(count)
+                raw = raw[:, :channels]
             else:
+                op = "image"
+                count = pixels
+                padded = check_rows(count)
                 raw = rgba.astype("<f4", copy=False)
-            raw.tofile(self.out / f"node{index}.rgba")
-            self.images[key] = index, padded
+            with (self.out / f"node{index}.rgba").open("wb") as stream:
+                for start in range(0, pixels, 1 << 18):
+                    np.ascontiguousarray(raw[start : start + (1 << 18)]).tofile(stream)
+                stream.write(bytes(count * 16 - raw.nbytes))
+            self.images[key] = index, padded, op
+        index, _, op = self.images[key]
         flags = enum(n.extension, "REPEAT EXTEND MIRROR CLIP")
         flags += 4 * enum(n.interpolation, "Linear Closest")
         flags += 8 * enum(n.projection, "FLAT BOX")
@@ -270,9 +292,7 @@ class Compiler:
             and space not in ("Non-Color", "Raw")
         )
         flags += 64 * int(space == "sRGB" and not im.is_float)
-        return self.emit(
-            "image8" if packed else "image", [uv], flags, [[self.images[key][0], w, h, n.projection_blend]]
-        )
+        return self.emit(op, [uv], flags, [[index, w, h, n.projection_blend]])
 
     def output(self, out, shift):
         n = out.node
@@ -823,7 +843,7 @@ class Compiler:
             return self._compile(n, mat)
         except Unsupported:
             while len(self.images) > checkpoint:
-                _, (index, _) = self.images.popitem()
+                _, (index, _, _) = self.images.popitem()
                 (self.out / f"node{index}.rgba").unlink(missing_ok=True)
             raise
 

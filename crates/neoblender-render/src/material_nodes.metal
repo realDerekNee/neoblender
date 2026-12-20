@@ -367,7 +367,15 @@ inline float4 node_texel(device const float4 *im, int2 p, int2 size, uint mode) 
     if (wrap == 3u && (any(p < 0) || any(p >= size)))
         return float4(0);
     uint index=uint(tex_index(p.x,size.x,wrap) + size.x*tex_index(p.y,size.y,wrap));
-    if(mode & 128u)
+    if (mode & 256u) {
+        device const uchar *bytes = reinterpret_cast<device const uchar *>(im);
+        if (mode & 128u) {
+            uint pos = 3u * index;
+            return float4(float3(bytes[pos], bytes[pos + 1], bytes[pos + 2]) * (1.f/255.f), 1.f);
+        }
+        return float4(float3(float(bytes[index]) * (1.f/255.f)), 1.f);
+    }
+    if (mode & 128u)
         return float4(reinterpret_cast<device const uchar4 *>(im)[index]) * (1.f/255.f);
     return im[index];
 }

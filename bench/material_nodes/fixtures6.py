@@ -15,6 +15,8 @@ from scenes import capture, references, setup
 CASES = (
     "UnassignedColor",
     "UnassignedAlpha",
+    "OpaqueGray",
+    "OpaqueRGB",
     "AOFactor",
     "InsideAbsorption",
     "InsideScatter",
@@ -36,6 +38,21 @@ def fixture(name):
     if name.startswith("Unassigned"):
         tex = graph.nodes.new("ShaderNodeTexImage")
         graph.links.new(tex.outputs[name[10:]], graph.nodes.get("Principled BSDF").inputs["Base Color"])
+    elif name in ("OpaqueGray", "OpaqueRGB"):
+        # Odd dimensions exercise row padding and RGB loads spanning float4s.
+        tex = graph.nodes.new("ShaderNodeTexImage")
+        image = bpy.data.images.new(name, width=19, height=13, alpha=True, float_buffer=False)
+        image.colorspace_settings.name = "sRGB"
+        pixels = []
+        for y in range(13):
+            for x in range(19):
+                a = (3 * x + 5 * y) % 17 / 16.0
+                rgb = (a, a, a) if name == "OpaqueGray" else (a, y / 12.0, x / 18.0)
+                pixels.extend((*rgb, 1.0))
+        image.pixels.foreach_set(pixels)
+        image.update()
+        tex.image = image
+        graph.links.new(tex.outputs["Color"], graph.nodes.get("Principled BSDF").inputs["Base Color"])
     elif name == "AOFactor":
         ao = graph.nodes.new("ShaderNodeAmbientOcclusion")
         ao.inputs["Color"].default_value = (0, 0, 0, 1)

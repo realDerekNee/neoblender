@@ -43,19 +43,19 @@ class TestNodeGraph(unittest.TestCase):
             c.lower_pointiness()
 
     def test_fallback_releases_only_images_added_by_that_graph(self):
-        registry = {(3, True): (0, 256)}
+        registry = {(3, True): (0, 256, "image8")}
         (self.out / "node0.rgba").write_bytes(b"shared")
         compiler = Compiler(self.out, registry)
 
         def rejected(n, mat):
             for i in (1, 2):
                 (self.out / f"node{i}.rgba").write_bytes(b"new")
-                registry[(i + 3, True)] = i, 256
+                registry[(i + 3, True)] = i, 256, "image8"
             raise Unsupported("missing UV")
 
         with patch.object(compiler, "_compile", rejected), self.assertRaisesRegex(Unsupported, "missing UV"):
             compiler.compile(None, None)
-        self.assertEqual(registry, {(3, True): (0, 256)})
+        self.assertEqual(registry, {(3, True): (0, 256, "image8")})
         self.assertEqual(list(self.out.iterdir()), [self.out / "node0.rgba"])
         self.assertEqual((self.out / "node0.rgba").read_bytes(), b"shared")
 
@@ -82,6 +82,34 @@ class TestNodeGraph(unittest.TestCase):
         self.assertFalse(self.graph.images)
 
     @patch.dict("os.environ", NB_PACK_IMAGES="1")
+    def test_compact_textures_require_identical_channels_and_opaque_alpha(self):
+        for i, (op, channels, pixel) in enumerate([
+            ("gray8", 1, [31, 31, 31, 255]),
+            ("rgb8", 3, [31, 32, 31, 255]),
+            ("image8", 4, [31, 31, 31, 254]),
+        ]):
+            data = np.tile(np.array(pixel, dtype=np.uint8), (17, 1))
+            data[-1] = [9, 9, 9, 255]
+            im = SimpleNamespace(
+                source="FILE", size=(17, 1), as_pointer=lambda: i,
+                colorspace_settings=SimpleNamespace(name="Non-Color"), is_float=False,
+                alpha_mode="STRAIGHT",
+                pixels=SimpleNamespace(foreach_get=lambda buf: np.copyto(buf, data.flatten() / 255)),
+            )
+            node = SimpleNamespace(
+                image=im, extension="CLIP", interpolation="Linear", projection="FLAT",
+                projection_blend=0, outputs={"Alpha": SimpleNamespace(is_linked=True)},
+            )
+            for alpha in (0, 1):
+                compiler = Compiler(self.out, self.graph.images)
+                idx = compiler.image(node, compiler.zero, alpha)
+                self.assertEqual(compiler.ops[idx][:2], [op, 3 + 16 * alpha])
+            stored = (self.out / f"node{i}.rgba").read_bytes()
+            expected = data[:, :channels].tobytes()
+            self.assertEqual(stored, expected + bytes(-len(expected) % 16))
+        self.assertEqual(len(self.graph.images), 3)
+
+    @patch.dict("os.environ", NB_PACK_IMAGES="1")
     def test_non_power_of_two_image_uses_integer_texel_indices(self):
         im = SimpleNamespace(
             source="FILE", size=(4097, 4097), as_pointer=lambda: 12,
@@ -93,7 +121,7 @@ class TestNodeGraph(unittest.TestCase):
             projection_blend=0, outputs={"Alpha": SimpleNamespace(is_linked=False)},
         )
         # Simulate a previously loaded image without allocating its pixel buffer.
-        self.graph.images[(12, True)] = 3, ((4097**2 + 1023) // 1024) * 256
+        self.graph.images[(12, True)] = 3, ((4097**2 + 1023) // 1024) * 256, "image8"
         reg = self.graph.image(node, self.graph.zero, 0)
         self.assertEqual(self.graph.ops[reg][3][0], [3, 4097, 4097, 0])
         for size in [(0, 1), (1, 65537), (8193, 8192)]:

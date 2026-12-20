@@ -34,7 +34,7 @@ pub(crate) fn atlas_layout(
 #[derive(Default)]
 pub(crate) struct Atlas {
     pub rows: Vec<Row>,
-    loaded: std::collections::HashMap<(usize, usize, bool), usize>,
+    loaded: std::collections::HashMap<(usize, usize, usize), usize>,
 }
 
 pub(crate) struct Program {
@@ -239,7 +239,7 @@ impl Program {
                 Some("attribute") => (12, 0),
                 Some("bump") => (13, 6),
                 Some("normal") => (14, 2),
-                Some("image" | "image8") => (15, 1),
+                Some("image" | "image8" | "gray8" | "rgb8") => (15, 1),
                 Some("gradient") => (16, 1),
                 Some("checker") => (17, 4),
                 Some("noise") => (18, 6),
@@ -268,9 +268,16 @@ impl Program {
                 Some("hetero_terrain") => (41, 7),
                 _ => return Err("unknown node operation".into()),
             };
-            let packed = op[0] == "image8";
+            // The low seven bits describe filtering, alpha and transfer.
+            // Storage is independent of those socket properties.
+            let (layout, texel_bytes) = match op[0].as_str() {
+                Some("image8") => (1, 4),
+                Some("gray8") => (2, 1),
+                Some("rgb8") => (3, 3),
+                _ => (0, 16),
+            };
             let mode = if code == 15 {
-                index(&op[1], 128)? | (usize::from(packed) << 7)
+                index(&op[1], 128)? | (layout << 7)
             } else if code == 37 {
                 let query = index(&op[1], 128 << 4)?;
                 if query & 2 != 0 && query != 2 {
@@ -303,7 +310,7 @@ impl Program {
                 if w == 0 || h == 0 {
                     return Err("empty node image".into());
                 }
-                images.push((rows.len(), id, w * h, packed));
+                images.push((rows.len(), id, w * h, texel_bytes));
             }
             for row in list(&op[3])? {
                 rows.push(serde_json::from_value::<Row>(row.clone()).map_err(|e| e.to_string())?);
@@ -333,16 +340,25 @@ impl Program {
             rows.extend(inputs);
         }
 
-        for (slot, id, size, packed) in images {
-            let offset = if let Some(off) = atlas.loaded.get(&(id, size, packed)) {
+        for (slot, id, size, texel_bytes) in images {
+            let key = (id, size, texel_bytes);
+            let offset = if let Some(off) = atlas.loaded.get(&key) {
                 *off
             } else {
                 atlas.rows.resize(atlas.rows.len().next_multiple_of(256), [0.; 4]);
-                // Four byte texels share a float4-sized row. They are opaque
-                // bytes, including bit patterns that would not be finite floats.
-                let count = if packed { size.div_ceil(4) } else { size };
-                let off = asset(root, format!("node{id}.rgba"), Some(count), packed, &mut atlas.rows)? / 256;
-                atlas.loaded.insert((id, size, packed), off);
+                // Byte formats can contain bit patterns that are NaNs as floats.
+                let count = size
+                    .checked_mul(texel_bytes)
+                    .ok_or("node image size overflow")?
+                    .div_ceil(16);
+                let off = asset(
+                    root,
+                    format!("node{id}.rgba"),
+                    Some(count),
+                    texel_bytes != 16,
+                    &mut atlas.rows,
+                )? / 256;
+                atlas.loaded.insert(key, off);
                 off
             };
             rows[slot][0] = offset as f32;
@@ -574,6 +590,13 @@ mod tests {
         assert!(Program::read(&root, &d, &mut atlas).is_err());
         d["node_graph"]["ops"][1] = json!(["image", 0, [0], [[0, 1, 1, 0]]]);
         assert!(Program::read(&root, &d, &mut atlas).is_err());
+        for (name, mode, pixels) in [("gray8", 256., 16), ("rgb8", 384., 5)] {
+            d["node_graph"]["ops"][1] = json!([name, 64, [0], [[0, pixels, 1, 0]]]);
+            let p = Program::read(&root, &d, &mut atlas).unwrap();
+            assert_eq!(p.rows[17][1], mode + 64.);
+            d["node_graph"]["ops"][1][3][0][1] = json!(pixels + 1);
+            assert!(Program::read(&root, &d, &mut atlas).is_err());
+        }
         fs::remove_file(file).unwrap();
         fs::remove_dir(root).unwrap();
     }

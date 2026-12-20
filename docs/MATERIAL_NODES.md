@@ -22,6 +22,15 @@ indices use integer arithmetic. Byte conversion uses bounded temporary
 chunks and keeps the original image dimensions. The graph version and
 the public material layout are unchanged.
 
+Snapshots using NB_PACK_IMAGES=1 now use gray8 for equal RGB bytes
+with opaque alpha, rgb8 for other opaque bytes, and image8 for RGBA.
+The loader validates the file length including 16-byte tail padding
+and includes storage width in the shared atlas key. The Metal reader
+restores missing channels before interpolation and sRGB conversion.
+Upgrade the exporter and reader together. Earlier image and image8
+records remain readable. Re-export to reclaim space on atlas overflows.
+No resolutions or precision change. The default atlas stays at 1 GiB.
+
 Geometric queries retain the low four flags. For Ambient Occlusion the
 high bits now store samples minus one (1–128 samples). Old snapshots use
 one probe. Visibility is averaged before the graph evaluates a ramp or
@@ -50,6 +59,15 @@ Use `bench/material_nodes/fixtures6.py` with Blender in background mode,
 passing `-- ref DIR` and then `-- capture DIR` in separate processes.
 The tests include a black AO tint, interior cameras, a finite lamp,
 wide and narrow solar discs and the new procedural outputs.
+
+For repeated timing use the same Wave snapshots as replay.py. Under
+the shared GPU lease, run sequence_speed.py SOURCE NEW_OUTPUT with
+--mode 1 or --mode quality. Each trial alternates a midpoint-color
+control and graph runs in ABBA order. It checks every frame for Metal
+specialization, records full process time and reports warm frame medians
+without the first frame of each batch. The control has the same geometry,
+illumination, roughness, metallic and IOR, with a constant base color.
+Use replay.py on the animated graph to measure quality separately.
 
 ## Round 5 snapshot changes
 
