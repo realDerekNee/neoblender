@@ -604,3 +604,20 @@ the worst discrepancy over x=1055–1071, and RGB PSNR over x=1030–1099 for
 the full height of the window. No ground truth, absolute shot coordinates
 or frame numbers enter the renderer. Use the regular parity and motion
 checks for acceptance across the complete sequence.
+
+### Keep both sides on the same transport model
+
+Before running parity on a new renderer revision, check the frozen controls
+against the full Git revision used to build the still renderer.
+
+```sh
+python3 bench/video_denoise/references.py "$DATA" "$OUT/controls.csv" "$REF_REVISION"
+```
+
+The manifest records scene, spp, frame, seed, denoiser, revision, path and
+sha256 for 248 independent 64 spp stills, 248 raw 256 spp images, the three
+512 spp calibration images and the five 512 spp sweep images. Use render
+logs for the metadata and save hashes at capture. Hash each PNG as stored.
+For the two P8 streams under DATA/p8 hash each 192 × 128 RGBA slice. Control
+hashes detect later substitutions. Keep the build log and executable hash
+as separate evidence of the revision used to produce the manifest.
