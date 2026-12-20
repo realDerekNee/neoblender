@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import time
 from pathlib import Path
@@ -159,7 +160,15 @@ def replay(prefix, take, spp, seed, *, auto_threads=False, min_spp=None):
         take=take,
     )
     check_space()
+    binary = (
+        Path(os.environ.get("CARGO_TARGET_DIR", "target"))
+        / "release/examples/instanced"
+    )
+    signature = hashlib.sha256(binary.read_bytes()).hexdigest()
     native.run(params, "spring")
+    if signature != hashlib.sha256(binary.read_bytes()).hexdigest():
+        raise ValueError("renderer changed during playback")
+    (ROOT / "r4" / prefix / "spring" / "signature").write_text(signature)
 
     def read(path):
         return json.loads((path / "result.json").read_text())

@@ -199,7 +199,25 @@ def require_timed_session(reference, other):
             raise ValueError("invalid timed frame")
 
 
-def run(native, cycles, take, full, spp, timed=None):
+def cohort(native, controls, seed):
+    if seed not in (*SEEDS, *HALVES):
+        raise ValueError("unexpected exposure")
+    if seed == SEEDS[0]:
+        return native
+    prefix = controls if seed in HALVES and controls is not None else native
+    return prefix + "r" + str(seed)
+
+
+def check_exposure(path, seed, trace, post, expected):
+    if seed in SEEDS and (trace.get("untimed") or post.get("untimed")):
+        raise ValueError("untimed frame in timing series")
+    if expected is not None:
+        signature = (path / "signature").read_text().strip()
+        if len(bytes.fromhex(signature)) != 32 or signature != expected:
+            raise ValueError("reference film came from a different renderer")
+
+
+def run(native, cycles, take, full, spp, timed=None, controls=None):
     base = ROOT / "takes"
     capture_log = checked(base / take)
     baseline_log = checked(base / full)
@@ -305,11 +323,17 @@ def run(native, cycles, take, full, spp, timed=None):
 
     pairs = {}
     out["budgets"] = {}
+    expected = None
+    if controls is not None:
+        expected = (ROOT / "r4" / native / "spring" / "signature").read_text().strip()
+        out["native_control_session"] = controls
+        out["renderer_sha256"] = expected
     for seed in (*SEEDS, *HALVES):
-        name = native if seed == SEEDS[0] else native + "r" + str(seed)
+        name = cohort(native, controls, seed)
         path = ROOT / "r4" / name / "spring"
         post = ROOT / "r4" / ("c" + name) / "spring"
         a, b = checked(path), checked(post)
+        check_exposure(path, seed, a, b, expected)
         require_project_compositor(b)
         if not (
             a["lock"] == b["lock"] == current["lock"]
@@ -470,6 +494,18 @@ if __name__ == "__main__":
         "--timed",
         help="separate full persistent Cycles session for the timed seed and its quality and noise checks",
     )
+    p.add_argument(
+        "--controls",
+        help="use the same binary's independent uniform 128-sample halves from this tag",
+    )
     args = p.parse_args()
-    result = run(args.native, args.cycles, args.take, args.full, args.spp, args.timed)
+    result = run(
+        args.native,
+        args.cycles,
+        args.take,
+        args.full,
+        args.spp,
+        args.timed,
+        args.controls,
+    )
     args.out.write_text(json.dumps(result, indent=2, allow_nan=False))

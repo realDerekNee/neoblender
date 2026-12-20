@@ -1214,3 +1214,16 @@ and reconstruction. Disable the option on both 128-sample controls.
 persistent Metal session and CPU compositing use separate captures. Check
 the verified packet hashes and per-stage times when comparing with a single
 Blender process. This test does not measure interactive viewport latency.
+
+To repeat the entire clip with a different maximum, render all three
+timed-tier seeds into a fresh prefix and set `--spp 24 --min-spp 8`. To
+reuse the two uniform controls from the example, score with
+
+```sh
+python bench/huge/motion_score.py dense13 playback13 take13 full13 24 dense13.json --timed auto13 --controls native13
+```
+
+The three new runs and both independent controls must have matching
+renderer signatures. Keep their original tags, seeds, sample counts,
+poses and compositor records. An untimed exposure cannot enter the
+timed tier. The two 128-sample controls supply no primary pixels or times.

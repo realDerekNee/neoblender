@@ -157,6 +157,30 @@ class MediumTests(unittest.TestCase):
 
 
 class SessionTests(unittest.TestCase):
+    def test_only_independent_uniform_halves_may_be_reused(self):
+        from motion_score import HALVES, SEEDS, check_exposure, cohort
+
+        self.assertEqual(cohort("b", "a", SEEDS[0]), "b")
+        for seed in SEEDS[1:]:
+            self.assertEqual(cohort("b", "a", seed), f"br{seed}")
+        for seed in HALVES:
+            self.assertEqual(cohort("b", "a", seed), f"ar{seed}")
+            self.assertEqual(cohort("b", None, seed), f"br{seed}")
+        with self.assertRaises(ValueError):
+            cohort("b", "a", -1)
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d)
+            digest = "af" * 32
+            (path / "signature").write_text(digest)
+            idle = {"untimed": True}
+            check_exposure(path, HALVES[0], idle, idle, digest)
+            for seed in SEEDS:
+                for trace, post in [({}, idle), (idle, {})]:
+                    with self.assertRaisesRegex(ValueError, "untimed"):
+                        check_exposure(path, seed, trace, post, digest)
+            with self.assertRaisesRegex(ValueError, "different renderer"):
+                check_exposure(path, HALVES[1], {}, {}, "00" * 32)
+
     def test_timed_session_cannot_change_poses_or_use_untimed_references(self):
         from copy import deepcopy
 
