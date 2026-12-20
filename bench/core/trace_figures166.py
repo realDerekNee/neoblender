@@ -14,7 +14,9 @@ def grab(folder):
 
 
 def strict(d):
-    from trace_phone165 import FRESH
+    from trace_phone165 import FRESH, HOLD
+
+    seeds = HOLD if d.name == "round167" else FRESH
 
     rows = read(d / "quality.csv")
     data = read(d / "exact.csv")
@@ -45,7 +47,7 @@ def strict(d):
         info = next((v for v in data if v["tag"] == key), None)
         name = "Cycles  128" if not info else f"Neo  {info['spp']}  /  {info['t']}"
         t(x, 122, name, 27, MINT, True)
-        for i, s in enumerate(FRESH):
+        for i, s in enumerate(seeds):
             row = next(v for v in rows if v["tag"] == key and int(v["seed"]) == s)
             yy = 166 + i * 405
             rgb = (
@@ -83,7 +85,7 @@ def strict(d):
         SOFT,
     )
     out.save(d / "phone.png")
-    s = FRESH[1]
+    s = seeds[1]
     fig, _, w = canvas(2584, 1510)
     for j, key in enumerate(tags):
         x = 8 + 1288 * (j % 2)
@@ -314,7 +316,7 @@ if __name__ == "__main__":
     k = int(sys.argv[2])
     if k == 162:
         total(base)
-    elif k == 165:
-        strict(base / "round165")
+    elif k in (165, 167):
+        strict(base / f"round{k}")
     elif k == 166:
         product(base / "round166")

@@ -488,6 +488,11 @@ def main(root, action, k, name, what):
         from trace_phone165 import supplement
 
         supplement(root, t)
+    retest = root / "round167"
+    if (retest / "validation.json").exists() and not (retest / "ticket.json").exists():
+        from trace_phone165 import supplement
+
+        supplement(root, t, 167)
     product = root / "round166"
     if (
         (product / "batch.json").exists()

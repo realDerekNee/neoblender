@@ -22,22 +22,27 @@ def label(cap, t):
     return f"cap{cap}e{t[-3:]}"
 
 
-def plan(root):
+HOLD = (15601, 35569, 60251)
+FROZEN = [(80, "0.085"), (112, "0.055"), (128, "0.055"), (128, "0.020")]
+
+
+def plan(root, n=165):
+    seeds, grid = (FRESH, GRID) if n == 165 else (HOLD, FROZEN)
     base = root / "round161"
     spec = load(base / "batch.json")
     old = load(root / "round162/timed-build.json")
     assert pm.digest(EXE) == old["executable"]
     prev = next(r for r in spec["specs"] if r["label"] == "core-fast-365")
-    assert set(FRESH).isdisjoint([j["seed"] for j in spec["specs"]])
+    assert set(seeds).isdisjoint([j["seed"] for j in spec["specs"]])
     assert pm.digest(Path(prev["source"])) == spec["input"]
     controls = spec["cycles"]
     ctl = next(iter(controls["cases"].values()))
     common = load(base / "common.json")
     assert ctl["blend_sha256"] == common["blend"] == pm.digest(Path(ctl["blend"]))
-    controls["cases"] = {f"{SCENE}_{s}": ctl | {"seed": s} for s in FRESH}
+    controls["cases"] = {f"{SCENE}_{s}": ctl | {"seed": s} for s in seeds}
     jobs = []
-    for i, s in enumerate(FRESH):
-        for cap, t in GRID[3 * i :] + GRID[: 3 * i]:
+    for i, s in enumerate(seeds):
+        for cap, t in grid[3 * i :] + grid[: 3 * i]:
             jobs.append(
                 prev
                 | {
@@ -73,10 +78,10 @@ def worker(d, p):
     dump(d / "completed.json", {"owner": os.getppid(), "time": time.time_ns()})
 
 
-def supplement(root, ticket):
-    d = root / "round165"
+def supplement(root, ticket, n=165):
+    d = root / f"round{n}"
     mb.locked()
-    p = plan(root)
+    p = plan(root, n)
     assert load(d / "validation.json") == p
     assert not (d / "ticket.json").exists()
     dump(
@@ -120,8 +125,9 @@ def old(root, ref):
     save(root / "round165/r125.csv", out)
 
 
-def score(root, p):
-    d = root / "round165"
+def score(root, p, n=165):
+    seeds, grid = (FRESH, GRID) if n == 165 else (HOLD, FROZEN)
+    d = root / f"round{n}"
     info = load(d / "ticket.json")
     lease = load(Path(info["from"]) / "lease.json")
     obs = load(d / "observer.json")
@@ -158,16 +164,16 @@ def score(root, p):
             d / f"cycles/{SCENE}_{s}.f32",
             median(controls[f"{SCENE}_{s}"]["ms"]),
         )
-        for s in FRESH
+        for s in seeds
     ]
     rows = ctrl.copy()
     cm = median(r["row"]["warm_ms"] for r in ctrl)
     table = []
-    for cap, t in GRID:
+    for cap, t in grid:
         tag = label(cap, t)
         per = []
         items = []
-        for s in FRESH:
+        for s in seeds:
             name = tag + "-" + str(s)
             r = results[name]
             items.append(r)
@@ -182,7 +188,7 @@ def score(root, p):
                 item["clean"] = False
             per.append(item)
         rows.extend(per)
-        checks = [q.time_of(per, FRESH, c) for c in ctrl]
+        checks = [q.time_of(per, seeds, c) for c in ctrl]
         med = median(r["ms"] for r in items)
         assert all(k is None or k == med for k in checks)
         table.append(
@@ -229,17 +235,19 @@ def score(root, p):
 if __name__ == "__main__":
     root = Path(sys.argv[1]).resolve()
     op = sys.argv[2]
-    d = root / "round165"
-    p = plan(root)
+    n = int(sys.argv[3]) if len(sys.argv) > 3 else 165
+    assert n in (165, 167)
+    d = root / f"round{n}"
+    p = plan(root, n)
     if op == "prepare":
         old(root, q.load(root / "round161/common.npy"))
         if not (d / "validation.json").exists():
             dump(d / "validation.json", p)
     assert load(d / "validation.json") == p
     if op == "score":
-        score(root, p)
+        score(root, p, n)
     elif op == "run":
         mb.quiet.MAX_JOB_SECONDS = 182
-        mb.batch(d, str(root), "worker")
+        mb.batch(d, str(root), "worker", str(n))
     elif op == "worker":
-        supplement(root, d)
+        supplement(root, d, n)
