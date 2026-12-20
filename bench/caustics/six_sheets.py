@@ -72,7 +72,7 @@ def speed(summary):
         return
     image,d=sheet(1560,914)
     text(d,(47,26),"1080p    /    四景首帧加速",41,ink,True)
-    text(d,(50,100),"R4、R5 沿用旧传输参数    ·    R6 与 Cycles 均关闭钳制和光泽过滤，光泽上限为 8    ·    含准备、追踪与降噪",23,muted)
+    text(d,(50,100),"R4、R5 使用旧参数。钻戒对照上限由 4608 改为 1536。R6 关闭钳制和光泽过滤，光泽上限 8。",23,muted)
     upper=max(12,2*math.ceil(max(float(r[k] or 0) for r in rows for k in ("r4_x", "r5_x", "x"))/2)+2)
     def px(t):
         return 344+round(1112*t/upper)
@@ -88,7 +88,7 @@ def speed(summary):
     for j,r in enumerate(rows):
         y=212+j*161
         text(d,(50,y+18),label[r["scene"]],26,ink,True)
-        text(d,(51,y+64),f"自适应上限 {r['cy_cap']}",18,muted)
+        text(d,(51,y+64),f"R6 对照上限 {r['cy_cap']}",18,muted)
         for i,(k,c) in enumerate((("r4_x",muted),("r5_x",blue),("x",teal))):
             val=float(r[k] or 0)
             a=y+i*39

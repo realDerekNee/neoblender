@@ -3,9 +3,12 @@ import json
 import math
 from statistics import median
 from glass_score import fixed_film
-from round_six import (root, trials, limits, criteria, edges, row_for, key, read, load, sha,
+from round_six import (root, trials, limits as legacy_limits, criteria, edges, row_for, key, read, load, sha,
                        csvfile, qualified_ms)
 
+# A Metal incident invalidated the R6 4608-cap ring control. The
+# pre-existing lower tier has its own row, never credit it as 4608.
+limits = {**legacy_limits, (1920, "ring"): 1536}
 prod = root / "product6"
 anchors = {
     (1920, "ring"): "studio.t.l.j.x.c-r6native-3072-6-42-1",

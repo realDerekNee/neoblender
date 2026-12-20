@@ -66,7 +66,7 @@ class GpuRounds:
                     kind, estimate = ("small-ref", 105) if stage=="full" else ("small-cycles", 40)
                 elif stage.startswith("tier") and str(args[-3]) == "1920":
                     kind = "tier-" + scene
-                    estimate = {"water": 85, "ring": 145, "whisky": 80, "perfume_glass": 60}.get(scene, 150)
+                    estimate = {"water": 85, "ring": 55 if stage == "tier1536" else 145, "whisky": 80, "perfume_glass": 60}.get(scene, 150)
         elif "1920" in args:
             kind, estimate = "hd", 70
             if "product6" in Path(args[-1]).parts and len(args)>6 and args[1]=="still":

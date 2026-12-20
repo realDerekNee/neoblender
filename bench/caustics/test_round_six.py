@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import numpy as np
 import run
-from glass_six import idle_filter, untimed_film
+from glass_six import idle_filter, scheduler_tick, untimed_film
 from product_six import product_ref
 from round_six import criteria, passing, qualified_ms, widths
 
@@ -87,6 +87,13 @@ class RoundSix(unittest.TestCase):
                 self.assertEqual(run._worker.render(["gpu_bench", "1920"]), 75)
             run._worker.release()
         self.assertEqual(events, ["in", "out", "in", "out"])
+
+    def test_sleeping_scheduler_tick_is_bounded_from_start(self):
+        s = ("stamp", "SN", "0:59.99")
+        self.assertTrue(scheduler_tick(s, ("stamp", "SN", "1:00.00")))
+        for now in (("stamp", "SN", "1:00.01"), ("stamp", "R", "1:00.00"),
+                    ("other", "SN", "1:00.00"), ("stamp", "SN", "invalid"), None):
+            self.assertFalse(scheduler_tick(s, now))
 
     def test_activity_in_queue_and_in_timing_are_different(self):
         state = {"1": ("started", "S", 11)}

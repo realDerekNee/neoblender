@@ -58,18 +58,34 @@ def diagnostic(pid, name):
 
 
 def stationary(pid):
-    """Allow only an identically sleeping, long-lived Blender with unchanged CPU time."""
+    """Read only an identically sleeping Blender. Ignore active, changed and unknown processes."""
     try:
         row = subprocess.check_output(
             ["ps", "-p", str(int(pid)), "-o", "lstart=,state=,time=,pcpu=,comm="],
             stderr=subprocess.DEVNULL, text=True,
         ).strip()
         *stamp, state, cpu, percent, cmd = row.split()
-        if len(stamp) == 5 and state.startswith("S") and float(percent) == 0 and cmd == run.blender:
+        if len(stamp) == 5 and state.startswith("S") and float(percent) <= 0.1 and cmd == run.blender:
             return (" ".join(stamp), state, cpu)
     except (OSError, ValueError, subprocess.CalledProcessError):
         pass
     return None
+
+
+def scheduler_tick(start, now):
+    """At most one quantized CPU tick per child, never a rolling allowance."""
+    if not start or not now or now[:2] != start[:2]:
+        return False
+    def centiseconds(stamp):
+        minutes, seconds = str(stamp).split(":")
+        whole, frac = seconds.split(".")
+        if len(frac) != 2:
+            raise ValueError(stamp)
+        return int(minutes) * 6000 + int(whole) * 100 + int(frac)
+    try:
+        return centiseconds(now[2]) - centiseconds(start[2]) == 1
+    except (ValueError, TypeError):
+        return False
 
 
 @contextlib.contextmanager
@@ -82,11 +98,14 @@ def idle_filter(check=stationary):
     allowed = {pid: v for pid, v in first.items() if v and check(pid) == v}
     print("stationary Blender at admission", allowed, flush=True)
 
+    reported = set()
+
     def contenders(child=None, counters=None):
         # CPU counters can advance while other lines have the GPU. Take
-        # both preflight samples *after* admission to the FIFO, and veto
-        # even a one-tick change between preflight and final readback.
+        # both preflight samples *after* admission to the FIFO. Do not
+        # advance that baseline during a render, even for an idle tick.
         if child is None and allowed:
+            reported.clear()
             for pid, baseline in list(allowed.items()):
                 current = check(pid)
                 if current and current[:2] == baseline[:2]:
@@ -102,6 +121,10 @@ def idle_filter(check=stationary):
             current = check(pid) if pid in allowed and name == "Blender" else None
             if current and current == allowed[pid]:
                 print("stationary Blender", pid, *allowed[pid], file=sys.stderr)
+            elif child is not None and current and scheduler_tick(allowed[pid], current):
+                if pid not in reported:
+                    print("sleeping Blender +0.01s CPU", pid, *current, file=sys.stderr)
+                    reported.add(pid)
             elif child is not None and current and current[:2] == allowed[pid][:2]:
                 tick.append((pid, name))
             else:

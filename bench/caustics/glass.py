@@ -49,6 +49,7 @@ def cy(name, w, stage, arg="0"):
         ("whisky", 1920, "adaptive", 0),
         ("whisky", 1920, "adaptive", 768),
         ("ring", 1920, "tier3072", 768),
+        ("ring", 1920, "tier4608", 256),
         ("ring", 1920, "adaptive", 0),
         ("water", 1920, "part0", 0),
         ("perfume_glass", 1280, "tier6144", 0),
