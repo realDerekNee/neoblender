@@ -52,3 +52,27 @@ def reconstruct(root, dest, scene):
         assert all(check[k] == record[k] for k in ("files", "blend", "linear"))
     dump(dest / "common.json", record)
     mb.locked()
+
+
+def pool(dest, name, files, shape):
+    """Sign raw references and average once in the same FIFO as the trials."""
+    mb.locked()
+    import hashlib
+
+    path = dest / f"{name}.npy"
+    receipt = dest / f"{name}.json"
+    data = {p.name: pm.digest(p) for p in files}
+    assert len(set(data.values())) == len(files)
+    if receipt.exists():
+        assert load(receipt) == {"inputs": data, "sha": pm.digest(path)}
+        return
+    result = np.zeros(shape, dtype="<f8")
+    for p in files:
+        a = np.fromfile(p, dtype="<f4").reshape(shape)
+        assert np.isfinite(a).all()
+        assert hashlib.sha256(a).hexdigest() == data[p.name]
+        result += a
+    with path.open("xb") as f:
+        np.save(f, result / len(files))
+    dump(receipt, {"inputs": data, "sha": pm.digest(path)})
+    mb.locked()

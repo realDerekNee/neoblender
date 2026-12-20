@@ -12,16 +12,15 @@ from PIL import Image
 from trace_pair162 import SCENE, SEEDS, choose, glass, pm
 from trace_port161 import CAPS
 from trace_score161 import q
-from trace_suite164 import arrays
+from trace_suite164 import arrays, read_film
 
 
 def display(x, seed, studio=False):
     h, w, _ = x.shape
     exe = pm.work / ("agx_studio" if studio else f"agx_probe_{w}_{h}")
-    if not exe.is_file():
-        from trace_agx_check import build
-
-        exe = build(studio, (w, h))
+    if (w, h) == (360, 360) and not studio:
+        exe = exe.with_stem(exe.stem + "_exposed")
+    assert exe.is_file()
     with TemporaryDirectory(dir=pm.work) as td:
         linear = Path(td) / "frame.f32"
         dst = Path(td) / "rgba"
@@ -141,7 +140,10 @@ def four(root):
             key=lambda r: r["arm"],
         )
         imgs = []
-        for x in (ref, *[q.load(f, ref.shape) for f in (cys[0], a["file"], b["file"])]):
+        for x in (
+            ref,
+            *[read_film(f, ref.shape) for f in (cys[0], a["file"], b["file"])],
+        ):
             imgs.append(display(x, int(a["seed"]), k in (SCENE, glass.SCENE)))
         layers.append((label, a, b, imgs))
         if k == glass.SCENE:

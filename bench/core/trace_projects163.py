@@ -13,6 +13,7 @@ from pathlib import Path
 
 import metal_batch as mb
 import numpy as np
+from trace_common161 import pool
 from trace_holdout_capture import FILES
 from trace_port_huge import EXE, HERE, REV, build, dump, load, pm, verify
 
@@ -31,6 +32,10 @@ G = 2**30
 LIB = ct.CDLL(None)
 
 
+def draw_id(seed, i, a):
+    return f"{seed}{a}" + ("-reverse" if i >= len(SEEDS) else "")
+
+
 def plan(root, k):
     assert k in CAPS and set(FILES) == set(CAPS)
     data = load(root / f"round153/{k}/capture.json")
@@ -44,14 +49,14 @@ def plan(root, k):
         "bytes": blend.stat().st_size,
         "h": 1080,
         "spp": CAPS[k],
-        "seeds": list(SEEDS),
+        "seeds": list(SEEDS) + list(reversed(SEEDS)),
         "runs": 3,
         "env": FLAGS,
         "sampler": "NB_TRIAL_VECTOR_SUPPORT",
         "scripts": {
             f: pm.digest(PY / f) for f in ("instanced.py", "composite.py", "project.py")
         },
-        "order": ["AB", "BA", "AB"] if k == "spring" else ["BA", "AB", "BA"],
+        "order": ["AB", "BA"] * 3 if k == "spring" else ["BA", "AB"] * 3,
     }
 
 
@@ -224,9 +229,12 @@ def reference(root, d, p, until):
         == load(d / "cycles/result.json")["transport"]
     )
 
+    w, h = load(d / "cycles/result.json")["transport"]["res"]
+    pool(d, "common", [d / f"ref/128-{s}.rgb" for s in (233, 9941)], (h, w, 3))
+
 
 def arm(d, t, work, p, cfg, scene, s, i, a, until):
-    folder = d / f"{s}{a}"
+    folder = d / draw_id(s, i, a)
     folder.mkdir()
     cap = p["spp"]
     runs = p["runs"]
@@ -281,7 +289,21 @@ def arm(d, t, work, p, cfg, scene, s, i, a, until):
         for ext in (".rgb", ".png"):
             f = out / f"{runs - 1}{ext}"
             if f.exists():
-                f.rename(folder / ("final" + ext))
+                dst = folder / ("final" + ext)
+                candidates = sorted(d.glob(f"{s}[AB]*/final{ext}"))
+                match = next(
+                    (
+                        v
+                        for v in candidates
+                        if v.stat().st_size == f.stat().st_size
+                        and pm.digest(f) == pm.digest(v)
+                    ),
+                    None,
+                )
+                if match is None:
+                    f.rename(dst)
+                else:
+                    os.link(match, dst)
     total = [
         x + y + z["ms"]
         for x, y, z in zip(n["ms"], n["handoff_ms"], post["rows"], strict=True)
@@ -350,10 +372,10 @@ def native(root, d, t, p, until):
             shutil.copyfile(work / "controls.json", t / "controls.json")
         print("native bytes", size, flush=True)
         times = []
-        for i, (s, seq) in enumerate(zip(SEEDS, p["order"], strict=True)):
-            if all((d / f"{s}{a}/done.json").exists() for a in seq):
+        for i, (s, seq) in enumerate(zip(p["seeds"], p["order"], strict=True)):
+            if all((d / draw_id(s, i, a) / "done.json").exists() for a in seq):
                 continue
-            assert all(not (d / f"{s}{a}").exists() for a in seq)
+            assert all(not (d / draw_id(s, i, a)).exists() for a in seq)
             started = time.monotonic()
             if until - started < max([60] + [x * 1.22 for x in times]):
                 dump(t / "pending.json", {"next": s})
@@ -391,6 +413,31 @@ def main(root, action, k, name, what):
         reference(root, d, p, end)
     mb.locked()
     dump(t / "done.json", {"remaining": end - time.monotonic()})
+    if (t / "pending.json").exists() or not (d / "common.json").exists():
+        return
+    # A single queue entry can include a second, independent short measurement.
+    # Never start it before all pairs and the archive of the main job are sealed.
+    extra = root / "round165"
+    product = root / "round166"
+    if (
+        (extra / "batch.json").exists()
+        and not (extra / "done.json").exists()
+        and not (extra / "build.log").exists()
+        and end - time.monotonic() > 160
+    ):
+        from trace_cause165 import compute
+
+        compute(root, t, end)
+    if (
+        (product / "batch.json").exists()
+        and not (product / "ticket.json").exists()
+        and not (product / "cycles").exists()
+        and end - time.monotonic() > 234
+    ):
+        from trace_product166 import supplement
+
+        supplement(root, t)
+    mb.locked()
 
 
 if __name__ == "__main__":

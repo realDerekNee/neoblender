@@ -9,8 +9,16 @@ import trace_detail_gate as gate
 from trace_closeup import stat
 from trace_pair162 import SCENE, SEEDS, folder, g, glass, load, pm
 from trace_projects163 import SEEDS as PROJECT_SEEDS
-from trace_projects163 import controls, validate_cycles
+from trace_projects163 import controls, draw_id, validate_cycles
 from trace_score161 import q, save
+
+
+def read_film(path, shape):
+    if Path(path).suffix != ".linear":
+        return q.load(path, shape)
+    data = np.fromfile(path, dtype="<f4").reshape(shape)
+    assert np.isfinite(data).all()
+    return data.astype(np.float64)
 
 
 def arrays(root, k):
@@ -23,9 +31,7 @@ def arrays(root, k):
         ]
     if k in g.pr.SCENES:
         shape = (360, g.pr.WIDTH[k], 3)
-        ref = np.mean(
-            [q.load(g.pr.LOCAL / k / f"truth_{i}.f32", shape) for i in range(4)], axis=0
-        )
+        ref = q.load(root / f"round162/{k}.npy", shape)
         return ref, [root / f"round149/cpu/{k}_128_{s}.f32" for s in g.pr.SEEDS]
     assert k in ("spring", "junk")
     d = root / ("round163" if k == "spring" else "round164")
@@ -35,9 +41,7 @@ def arrays(root, k):
     st = z["transport"]
     assert rs["transport"] == st
     shape = (1080, st["res"][0], 3)
-    half = [q.load(d / f"ref/128-{s}.rgb", shape) for s in (233, 9941)]
-    assert not np.array_equal(*half)
-    return (half[0] + half[1]) * 0.5, [d / "cycles/32-17431.rgb"]
+    return q.load(d / "common.npy", shape), [d / "cycles/32-17431.rgb"]
 
 
 def cases(root, d, p):
@@ -82,9 +86,15 @@ def cases(root, d, p):
 
 def projects(d, p, check):
     c = load(d / "cycles/result.json") if check else None
-    for i, s in enumerate(PROJECT_SEEDS):
+    assert p["seeds"] == list(PROJECT_SEEDS) + list(reversed(PROJECT_SEEDS))
+    assert all(
+        {o for z, o in zip(p["seeds"], p["order"], strict=True) if z == s}
+        == {"AB", "BA"}
+        for s in PROJECT_SEEDS
+    )
+    for i, s in enumerate(p["seeds"]):
         for a in p["order"][i]:
-            f = d / f"{s}{a}"
+            f = d / draw_id(s, i, a)
             m = load(f / "done.json")
             n = load(f / "trace/result.json")
             post = load(f / "post/result.json")
@@ -140,7 +150,7 @@ def compare(rows, shape):
             and b["arm"] == "B"
             and all(a[k] == b[k] for k in ["scene", "seed", "order", "owner", "cap"])
         )
-        x, y = (q.load(v["file"], shape) for v in (a, b))
+        x, y = (read_film(v["file"], shape) for v in (a, b))
         bias, nrmse = stat(y, x)
         result.append(
             {
@@ -200,7 +210,7 @@ def evaluate(root, n):
         if hasref:
             for r in items:
                 path = Path(r["file"])
-                film = q.load(path, shape)
+                film = read_film(path, shape)
                 neo = q.score(film, ref)
                 local = True
                 if k == glass.SCENE:
@@ -238,6 +248,10 @@ def evaluate(root, n):
             return median(v[f] for v in ab if order is None or v["order"] == order)
 
         win = mid("pct") < 0 and max(mid("pct", o) for o in ("AB", "BA")) < 0
+        consistent = all(
+            len({z["sha"] for z in items if (z["seed"], z["arm"]) == key}) == 1
+            for key in {(z["seed"], z["arm"]) for z in items}
+        )
         summary.append(
             {
                 "scene": k,
@@ -252,11 +266,19 @@ def evaluate(root, n):
                 "wins": sum(j["pct"] < 0 for j in ab),
                 "same": sum(j["same"] for j in ab),
                 "peak_diff": max(j["nrmse"] for j in ab),
+                "changed_on_repeat": sum(
+                    len({z["sha"] for z in items if (z["seed"], z["arm"]) == key}) > 1
+                    for key in {(z["seed"], z["arm"]) for z in items}
+                ),
                 "passes": sum(ok) if ok else "",
                 "tested": len(ok),
                 "stable": win,
                 "ready": bool(
-                    ok and all(ok) and win and all(not r["drift"] for r in items)
+                    ok
+                    and all(ok)
+                    and win
+                    and consistent
+                    and all(not r["drift"] for r in items)
                 ),
             }
         )

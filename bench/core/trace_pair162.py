@@ -9,7 +9,7 @@ import metal_batch as mb
 import trace_bounce_grid as grid
 import trace_general as g
 import trace_glass_ab as glass
-from trace_common161 import reconstruct
+from trace_common161 import pool, reconstruct
 from trace_port161 import CAPS, SCENE, SEEDS, capture, dump, load, pm, run_one
 
 EXE = pm.work / "timed-160/timed_bench"
@@ -155,6 +155,13 @@ def main(root, action, ticket):
     assert pm.digest(EXE) == load(d / "timed-build.json")["executable"]
     if not (d / "common.json").exists():
         reconstruct(root, d, glass.SCENE)
+    for k in g.pr.SCENES:
+        pool(
+            d,
+            k,
+            [g.pr.LOCAL / k / f"truth_{i}.f32" for i in range(4)],
+            (360, g.pr.WIDTH[k], 3),
+        )
     for i, block in enumerate(p["blocks"]):
         if all((folder(d, r) / "checked.json").is_file() for r in block):
             continue
