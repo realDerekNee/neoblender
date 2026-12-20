@@ -35,3 +35,22 @@ class FrameMetrics(unittest.TestCase):
         ref[0, 0, 0] = np.nan
         with self.assertRaises(ValueError):
             stats(ref, ref, ref, ref, None)
+
+class TransportComparison(unittest.TestCase):
+    def test_growth_and_improvement_accounted_separately(self):
+        from transport_delta import changes, attribution
+        a = np.zeros((10, 10, 3))
+        b = a.copy()
+        ref = a.copy()
+        a[1, 0] = 2
+        b[0, 0] = 3
+        row = changes(a, b, ref)
+        self.assertEqual(row["top_one_percent_of_increase"], 1)
+        self.assertAlmostEqual(row["mse_net"], .05)
+        self.assertIsNone(changes(ref, ref, ref)["top_one_percent_of_increase"])
+        ids = np.zeros((10, 10), dtype=int)
+        ids[0, 0] = 1
+        mats = list(attribution(a, b, ref, ids, {1: "cloth"}))
+        self.assertEqual(mats[0]["material"], "cloth")
+        self.assertEqual(mats[0]["share_added"], 1)
+        self.assertEqual(mats[1]["share_saved"], 1)

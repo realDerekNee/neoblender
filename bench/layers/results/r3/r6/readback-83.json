@@ -1,0 +1,142 @@
+{
+  "Background": {
+    "count": 9,
+    "same_order": true,
+    "missing": [],
+    "extra": [],
+    "sockets": [
+      [
+        "Combined",
+        "RGBA",
+        "Combined"
+      ],
+      [
+        "Alpha",
+        "VALUE",
+        "Alpha"
+      ],
+      [
+        "Depth",
+        "VALUE",
+        "Depth"
+      ],
+      [
+        "Normal",
+        "VECTOR",
+        "Normal"
+      ],
+      [
+        "Emission",
+        "RGBA",
+        "Emission"
+      ],
+      [
+        "Diffuse Color",
+        "RGBA",
+        "Diffuse Color"
+      ],
+      [
+        "CryptoMaterial00",
+        "RGBA",
+        "CryptoMaterial00"
+      ],
+      [
+        "CryptoMaterial01",
+        "RGBA",
+        "CryptoMaterial01"
+      ],
+      [
+        "CryptoMaterial02",
+        "RGBA",
+        "CryptoMaterial02"
+      ]
+    ]
+  },
+  "Foreground": {
+    "count": 3,
+    "same_order": true,
+    "missing": [],
+    "extra": [],
+    "sockets": [
+      [
+        "Combined",
+        "RGBA",
+        "Combined"
+      ],
+      [
+        "Alpha",
+        "VALUE",
+        "Alpha"
+      ],
+      [
+        "Depth",
+        "VALUE",
+        "Depth"
+      ]
+    ]
+  },
+  "Fog_foreground": {
+    "count": 3,
+    "same_order": true,
+    "missing": [],
+    "extra": [],
+    "sockets": [
+      [
+        "Combined",
+        "RGBA",
+        "Combined"
+      ],
+      [
+        "Alpha",
+        "VALUE",
+        "Alpha"
+      ],
+      [
+        "Depth",
+        "VALUE",
+        "Depth"
+      ]
+    ]
+  },
+  "Fog_background": {
+    "count": 3,
+    "same_order": true,
+    "missing": [],
+    "extra": [],
+    "sockets": [
+      [
+        "Combined",
+        "RGBA",
+        "Combined"
+      ],
+      [
+        "Alpha",
+        "VALUE",
+        "Alpha"
+      ],
+      [
+        "Depth",
+        "VALUE",
+        "Depth"
+      ]
+    ]
+  },
+  "Composite": {
+    "count": 2,
+    "same_order": true,
+    "missing": [],
+    "extra": [],
+    "sockets": [
+      [
+        "Combined",
+        "RGBA",
+        "Combined"
+      ],
+      [
+        "Alpha",
+        "VALUE",
+        "Alpha"
+      ]
+    ]
+  }
+}

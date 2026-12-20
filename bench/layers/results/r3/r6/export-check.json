@@ -1,0 +1,58 @@
+[
+  {
+    "layer": "Background",
+    "blocks": 411,
+    "triangles": 5413540,
+    "instances": 3624565,
+    "materials": 250,
+    "volume_fields": 2,
+    "added": 0,
+    "missing": 0,
+    "changed_fields": [
+      "limits"
+    ],
+    "candidate_sha256": "42fa03c2673fa90a856154402dda52f919a48a7cbec444b7c45cfa10bd024a29"
+  },
+  {
+    "layer": "Foreground",
+    "blocks": 411,
+    "triangles": 5413540,
+    "instances": 3624565,
+    "materials": 250,
+    "volume_fields": 2,
+    "added": 0,
+    "missing": 0,
+    "changed_fields": [
+      "limits"
+    ],
+    "candidate_sha256": "e65bfa6b15486d3f04ab9ca784ff7d1d85e9f3f926d156b9102505c1c68c66d0"
+  },
+  {
+    "layer": "Fog_foreground",
+    "blocks": 309,
+    "triangles": 3449004,
+    "instances": 3624565,
+    "materials": 250,
+    "volume_fields": 2,
+    "added": 0,
+    "missing": 0,
+    "changed_fields": [
+      "limits"
+    ],
+    "candidate_sha256": "92c0c897f0c2f534c226cd5bbdc9c984a96f85da97f2d66e0d45b82a77ae1cec"
+  },
+  {
+    "layer": "Fog_background",
+    "blocks": 309,
+    "triangles": 3449004,
+    "instances": 3624565,
+    "materials": 250,
+    "volume_fields": 3,
+    "added": 0,
+    "missing": 0,
+    "changed_fields": [
+      "limits"
+    ],
+    "candidate_sha256": "908668d31e31d1e31bea889fc89708c96c54bf2ce7d59c9affb887122d2475f3"
+  }
+]

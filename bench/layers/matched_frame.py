@@ -49,6 +49,29 @@ def zoom(image, center, flipped, scale=2):
     return Image.fromarray(np.uint8(np.clip(crop, 0, 255))).resize((w*scale, h*scale), Image.Resampling.NEAREST)
 
 
+def fog_edges(high, frames):
+    """Keep both reference depth masks independent of the test image."""
+    for name, key, ring in regions(high):
+        if not name.endswith("_edge"):
+            continue
+        depth = key.replace(".Combined", ".Depth")
+        a, b = [x[depth][..., 0] < 1.e9 for x in high]
+        ref = pair(high[0][key], high[1][key])
+        for label, sample in frames.items():
+            rgb = sample[key][..., :3] - ref[..., :3]
+            scale = float(np.sum(rgb[ring], dtype=np.float64))
+            for part, mask in (("inside", a & b), ("unstable", a ^ b), ("outside", ~a & ~b)):
+                cut = mask & ring
+                if not cut.any():
+                    continue
+                yield dict(region=name, engine=label, part=part, pixels=int(cut.sum()),
+                           delta_sum=float(np.sum(rgb[cut], dtype=np.float64)),
+                           share_of_signed_delta=float(np.sum(rgb[cut], dtype=np.float64))/scale if scale else None,
+                           reference_rgb=mean(ref[cut, :3]), actual_rgb=mean(sample[key][cut, :3]),
+                           reference_alpha=mean(ref[cut, 3]), actual_alpha=mean(sample[key][cut, 3]),
+                           depth_hit_fraction=mean(sample[depth][cut, 0] < 1.e9))
+
+
 def analysis(a):
     display = view(a.config)
     out = a.out
@@ -81,6 +104,7 @@ def analysis(a):
                                      for engine, frames in groups.items()
                                      for i, ref in enumerate(images[:2]) for row in geometry(frames, ref)))
     labels = ["Cycles   /   2 x 512", "R2   /   16", "R5   /   16", "R6   /   16", "R6 absolute difference   x 4"]
+    csv_file(out/"fog-edges.csv", fog_edges(images[:2], groups))
     masks = list(regions(images[:2]))
     masks += [(name, FG, mask) for name, mask in stable_masks(a.previous)]
     masks += [(name, FINAL, mask[:, ::-1]) for name, stage, mask in masks if stage == FG and mask is not None]

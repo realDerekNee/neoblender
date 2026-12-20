@@ -1,0 +1,296 @@
+{
+  "layers": [
+    {
+      "capture": {
+        "seconds": 117.23742962500546,
+        "other_render_pids": [
+          "35714"
+        ],
+        "source_sha256": "f59c9c88c59e8947b9f8521e6ee48e00e3481312e69a976263086fce9b258c8a",
+        "job": {
+          "height": 480,
+          "view_layer": "Background",
+          "instances": true,
+          "out": "/Users/dereknee/Documents/flowith-space/.worktrees/render-layers/target/r3/r6/neo-83/1"
+        },
+        "batch": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "export": {
+          "atlas_side": 4,
+          "startup_ms": 11297.237,
+          "phase_seconds": {
+            "world_and_setup": 8.967705000002752,
+            "depsgraph": 13.979339749988867,
+            "mesh_and_instances": 41.19801404100144,
+            "render_cleanup": 0.8597105000080774,
+            "surface_fields": 21.694527499988908,
+            "emission_fields": 1.1737544170027832,
+            "displacement": 12.8156707080052,
+            "texture_atlas": 0.0006072919932194054,
+            "view_edits": 4.5298057080071885,
+            "publish_geometry": 0.08087904199783225
+          },
+          "texture_pages": {
+            "hits": 0,
+            "misses": 5,
+            "bytes_saved": 0
+          },
+          "world_ms": 8967.702750000171,
+          "geometry_ms": 91721.02208300203,
+          "material_ms": 0.6038329884177074,
+          "triangles": 5413540,
+          "curves": 9740,
+          "lights": 6,
+          "materials": 250,
+          "tiles": 42,
+          "seconds": 105.44320562499342,
+          "launch_ns": 1797748366803702000
+        },
+        "project_limits": {
+          "bounces": [
+            5,
+            5,
+            12
+          ],
+          "clamp": [
+            0.0,
+            10.0
+          ],
+          "blur": 1.0,
+          "width": 1.5,
+          "source_filter": "BLACKMAN_HARRIS",
+          "ao_bounces": 0,
+          "ao_distance": 5.0
+        },
+        "effective_limits": {
+          "bounces": [
+            5,
+            8,
+            12
+          ],
+          "clamp": [
+            0.0,
+            0.0
+          ],
+          "blur": 0.0,
+          "width": 1.5,
+          "source_filter": "BLACKMAN_HARRIS",
+          "ao_bounces": 0,
+          "ao_distance": 5.0
+        }
+      },
+      "trace_seconds": 82.78758933399513,
+      "other_render_pids": [],
+      "renderer_sha256": "611596bb3e8b2b53c62ade6720380b8760376d7e6f078c0d937b92a034253b39",
+      "seed": 83,
+      "spp": 16,
+      "streamed_film": true
+    },
+    {
+      "capture": {
+        "seconds": 0.6034937079966767,
+        "other_render_pids": [
+          "37509"
+        ],
+        "source_sha256": "f59c9c88c59e8947b9f8521e6ee48e00e3481312e69a976263086fce9b258c8a",
+        "job": {
+          "height": 480,
+          "view_layer": "Foreground",
+          "instances": true,
+          "out": "/Users/dereknee/Documents/flowith-space/.worktrees/render-layers/target/r3/r6/neo-83/2"
+        },
+        "batch": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "export": null,
+        "project_limits": {
+          "bounces": [
+            5,
+            5,
+            12
+          ],
+          "clamp": [
+            0.0,
+            10.0
+          ],
+          "blur": 1.0,
+          "width": 1.5,
+          "source_filter": "BLACKMAN_HARRIS",
+          "ao_bounces": 0,
+          "ao_distance": 5.0
+        },
+        "effective_limits": {
+          "bounces": [
+            5,
+            8,
+            12
+          ],
+          "clamp": [
+            0.0,
+            0.0
+          ],
+          "blur": 0.0,
+          "width": 1.5,
+          "source_filter": "BLACKMAN_HARRIS",
+          "ao_bounces": 0,
+          "ao_distance": 5.0
+        }
+      },
+      "trace_seconds": 31.37625216699962,
+      "other_render_pids": [
+        "37509"
+      ],
+      "renderer_sha256": "611596bb3e8b2b53c62ade6720380b8760376d7e6f078c0d937b92a034253b39",
+      "seed": 83,
+      "spp": 16,
+      "streamed_film": true
+    },
+    {
+      "capture": {
+        "seconds": 0.5710830000025453,
+        "other_render_pids": [
+          "37782",
+          "37865"
+        ],
+        "source_sha256": "f59c9c88c59e8947b9f8521e6ee48e00e3481312e69a976263086fce9b258c8a",
+        "job": {
+          "height": 480,
+          "view_layer": "Fog_foreground",
+          "instances": true,
+          "out": "/Users/dereknee/Documents/flowith-space/.worktrees/render-layers/target/r3/r6/neo-83/3"
+        },
+        "batch": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "export": null,
+        "project_limits": {
+          "bounces": [
+            5,
+            5,
+            12
+          ],
+          "clamp": [
+            0.0,
+            10.0
+          ],
+          "blur": 1.0,
+          "width": 1.5,
+          "source_filter": "BLACKMAN_HARRIS",
+          "ao_bounces": 0,
+          "ao_distance": 5.0
+        },
+        "effective_limits": {
+          "bounces": [
+            5,
+            8,
+            12
+          ],
+          "clamp": [
+            0.0,
+            0.0
+          ],
+          "blur": 0.0,
+          "width": 1.5,
+          "source_filter": "BLACKMAN_HARRIS",
+          "ao_bounces": 0,
+          "ao_distance": 5.0
+        }
+      },
+      "trace_seconds": 11.615630541011342,
+      "other_render_pids": [
+        "37782",
+        "37865"
+      ],
+      "renderer_sha256": "611596bb3e8b2b53c62ade6720380b8760376d7e6f078c0d937b92a034253b39",
+      "seed": 83,
+      "spp": 16,
+      "streamed_film": true
+    },
+    {
+      "capture": {
+        "seconds": 0.3229473749961471,
+        "other_render_pids": [
+          "37782"
+        ],
+        "source_sha256": "f59c9c88c59e8947b9f8521e6ee48e00e3481312e69a976263086fce9b258c8a",
+        "job": {
+          "height": 480,
+          "view_layer": "Fog_background",
+          "instances": true,
+          "out": "/Users/dereknee/Documents/flowith-space/.worktrees/render-layers/target/r3/r6/neo-83/4"
+        },
+        "batch": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "export": null,
+        "project_limits": {
+          "bounces": [
+            5,
+            5,
+            12
+          ],
+          "clamp": [
+            0.0,
+            10.0
+          ],
+          "blur": 1.0,
+          "width": 1.5,
+          "source_filter": "BLACKMAN_HARRIS",
+          "ao_bounces": 0,
+          "ao_distance": 5.0
+        },
+        "effective_limits": {
+          "bounces": [
+            5,
+            8,
+            12
+          ],
+          "clamp": [
+            0.0,
+            0.0
+          ],
+          "blur": 0.0,
+          "width": 1.5,
+          "source_filter": "BLACKMAN_HARRIS",
+          "ao_bounces": 0,
+          "ao_distance": 5.0
+        }
+      },
+      "trace_seconds": 8.644842416004394,
+      "other_render_pids": [
+        "37782"
+      ],
+      "renderer_sha256": "611596bb3e8b2b53c62ade6720380b8760376d7e6f078c0d937b92a034253b39",
+      "seed": 83,
+      "spp": 16,
+      "streamed_film": true
+    }
+  ],
+  "assembly_seconds": 2.7441578750003828,
+  "cold_seconds": 257.39079416700406,
+  "compact": true,
+  "isolated": false,
+  "share_holdouts": true,
+  "bulk_mesh": true,
+  "parallel_charts": true,
+  "transport": "r6-product",
+  "other_render_pids": [
+    "35714"
+  ],
+  "engine": "Neo",
+  "seed": 83,
+  "spp": 16
+}

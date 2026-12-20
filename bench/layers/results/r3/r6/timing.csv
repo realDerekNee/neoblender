@@ -1,0 +1,9 @@
+engine,seed,spp,render_save_seconds,cold_seconds,layer,capture_seconds,trace_save_seconds,capture_peers,trace_peers,assemble_seconds,other_seconds,cycles_samples,cycles_cold_seconds,cycles_over_budget,within_five_percent,replay_seconds
+Cycles,233,512,1035.9531683749956,,,,,,,,,,,,,
+Cycles,9941,512,588.4397231659968,,,,,,,,,,,,,
+Cycles,83,87,275.8773951250041,282.2838196250086,,,,,,,,,,,,
+Neo,83,16,,,Background,117.23742962500546,82.78758933399513,1,0,,,,,,,
+Neo,83,16,,,Foreground,0.6034937079966767,31.37625216699962,1,1,,,,,,,
+Neo,83,16,,,Fog_foreground,0.5710830000025453,11.615630541011342,2,2,,,,,,,
+Neo,83,16,,,Fog_background,0.3229473749961471,8.644842416004394,1,1,,,,,,,
+Neo,83,16,,257.39079416700406,,118.73495370800083,134.42431445801049,,,2.7441578750003828,1.4873681259923615,87,282.2838196250086,0.0967129595235372,False,137.16847233301087

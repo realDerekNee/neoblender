@@ -1,0 +1,26 @@
+{
+  "frame": 155,
+  "device": "GPU",
+  "metal_devices": [
+    "Apple M4 Max (GPU - 32 cores)"
+  ],
+  "render_and_save_seconds": 275.8773951250041,
+  "blender": "5.2.3 LTS Release Candidate",
+  "samples": 87,
+  "seed": 83,
+  "size": [
+    960,
+    480
+  ],
+  "denoise": false,
+  "adaptive": false,
+  "layers": [
+    "Background",
+    "Foreground",
+    "Fog_foreground",
+    "Fog_background"
+  ],
+  "compositor": true,
+  "cold_seconds": 282.2838196250086,
+  "other_render_pids": []
+}
