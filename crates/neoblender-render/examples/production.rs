@@ -236,6 +236,16 @@ fn main() {
         spec["limits"]["blur"] = json!(0.);
     }
     let effective = controls(&spec);
+    if std::env::var_os("NB_PRODUCTION_ONESHOT").is_some() {
+        assert!(
+            !spec["materials"]
+                .as_object()
+                .unwrap()
+                .values()
+                .any(|m| m.get("node_graph").is_some() || m.get("hair_component").is_some()),
+            "Material nodes require prepared stills. Unset NB_PRODUCTION_ONESHOT or recapture with NB_MATERIAL_NODES=0"
+        );
+    }
     let probe = job["probe"] == true;
     if probe && job["no_walk"] == true {
         for mat in spec["materials"].as_object_mut().unwrap().values_mut() {
@@ -593,6 +603,8 @@ fn main() {
                 .with_surface_inputs(&translucent, &overlay)
                 .unwrap()
                 .with_fabric(&layers, &levels)
+                .unwrap()
+                .with_material_nodes(out, &spec["materials"])
                 .unwrap();
                 let configured = if let Some((name, points, roots)) = curves.take() {
                     let m = &spec["materials"][name];
@@ -602,6 +614,16 @@ fn main() {
                     let fibers = configured
                         .with_curve_shape(name, [radial, random], points, roots, ribbons)
                         .unwrap();
+                    let fibers = match m["hair_component"].as_str() {
+                        Some(mode @ ("Reflection" | "Transmission" | "REFLECTION" | "TRANSMISSION")) => fibers
+                            .with_legacy_hair(
+                                mode.eq_ignore_ascii_case("transmission"),
+                                m["offset"].as_f64().unwrap_or(0.) as f32,
+                            )
+                            .unwrap(),
+                        None => fibers,
+                        Some(mode) => panic!("unsupported hair component {mode}"),
+                    };
                     let fibers = if let Some(colors) = m.get("strand_colors") {
                         fibers
                             .with_strand_colors(
