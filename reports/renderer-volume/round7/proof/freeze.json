@@ -1,0 +1,28 @@
+{
+  "binary": "4eefd3664bb45866822aaaa7b28e9200d3fcec5f02ef338ed63d413c41fc1310",
+  "controls": {
+    "crescent": [
+      1792,
+      144
+    ]
+  },
+  "perfume": [
+    1792,
+    144
+  ],
+  "phone": [
+    4096,
+    80
+  ],
+  "positions": {
+    "perfume": 0.526,
+    "phone": 0.489,
+    "stage": 0.387
+  },
+  "source": "1ed7e5103c22e429c966db32b3e72fac0f8d1908a78287350151bab1f515bb52",
+  "stage": [
+    112,
+    0
+  ],
+  "test_set": 0
+}
