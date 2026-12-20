@@ -135,11 +135,16 @@ class ChartWorkers:
         self.next_hint = 0
         self.events = []
         self.pages = []
+        self.page_workers = job["chart_workers"] - int(bool(job.get("world_worker")))
+        if self.page_workers < 1:
+            raise ValueError("need at least one UV worker")
         progressive = bool(job.get("mip_size"))
         for slot in range(job["chart_workers"]):
             log = folder / (job["tag"] + f"-charts{slot}.log")
             output = stack.enter_context(log.open("w"))
             chart = dict(job, chart_slot=slot)
+            if slot == self.page_workers:
+                chart["bake_threads"] = job["world_worker"]
             proc = stack.enter_context(open_job(chart) if open_job else subprocess.Popen(
                 blender(src, "chart_stream", chart),
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE if progressive else output,
@@ -153,7 +158,7 @@ class ChartWorkers:
         data = json.loads(line)
         if not self.events or not data.get("hint") or data["page"] != self.next_hint or self.next_page:
             raise ValueError("late or out-of-order chart hint")
-        proc, _ = self.workers[self.next_hint % len(self.workers)]
+        proc, _ = self.workers[self.next_hint % self.page_workers]
         self.next_hint += 1
         proc.stdin.write(line)
         proc.stdin.flush()
@@ -163,7 +168,7 @@ class ChartWorkers:
             raise ValueError("missing or duplicate chart page")
         if self.events:
             self.pages.append(line)
-        proc, _ = self.workers[self.next_page % len(self.workers)]
+        proc, _ = self.workers[self.next_page % self.page_workers]
         self.next_page += 1
         proc.stdin.write(line)
         proc.stdin.flush()
@@ -176,11 +181,11 @@ class ChartWorkers:
 
     def refine(self, renderer, expected):
         for page, line in enumerate(self.pages):
-            proc = self.workers[page % len(self.workers)][0]
+            proc = self.workers[page % self.page_workers][0]
             proc.stdin.write(line)
             proc.stdin.flush()
         for page in range(len(self.pages)):
-            got = self.events[page % len(self.events)].receive("PAGE")
+            got = self.events[page % self.page_workers].receive("PAGE")
             if got != page:
                 raise ValueError("out-of-order texture upgrade")
             renderer.stdin.write(f"{page}\n")
@@ -356,6 +361,8 @@ def main():
     p.add_argument("--render-graph-only", action="store_true")
     p.add_argument("--stream-charts", action="store_true")
     p.add_argument("--chart-workers", type=int, choices=(1, 2, 3), default=1)
+    p.add_argument("--world-worker", type=int, choices=range(1, 12),
+                   help="dedicate the last chart worker to the world, with this many threads")
     p.add_argument("--eager-shaders", action="store_true")
     p.add_argument("--early-materials", action="store_true", help="start the first charts before geometry is ready")
     p.add_argument("--uncached-shaders", action="store_true")
@@ -372,7 +379,10 @@ def main():
         p.error("--through applies to a fresh export only")
     if a.stream_charts and (a.mode != "fast" or a.through):
         p.error("--stream-charts requires fast and the original scene")
-    if a.chart_workers > 1 and (not a.stream_charts or a.chart_workers * a.bake_threads > 12):
+    if a.world_worker and a.chart_workers < 2:
+        p.error("--world-worker requires two or more chart workers")
+    budget = (a.chart_workers - int(bool(a.world_worker))) * a.bake_threads + (a.world_worker or 0)
+    if a.chart_workers > 1 and (not a.stream_charts or budget > 12):
         p.error("use --stream-charts with at most 12 total bake threads")
     if a.interactive and a.mode != "live":
         p.error("--interactive requires live")
@@ -405,6 +415,8 @@ def main():
         if not a.stream_charts:
             p.error("--render-graph-only requires --stream-charts")
         job["render_graph_only"] = True
+    if a.world_worker:
+        job["world_worker"] = a.world_worker
     if a.parallel_geometry or a.bulk_mesh:
         if a.mode not in ("capture", "fast"):
             p.error("parallel geometry requires a fresh capture or fast")

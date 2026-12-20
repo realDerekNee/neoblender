@@ -155,6 +155,7 @@ class ChartStream(unittest.TestCase):
         pool.events = []
         pool.next_page = 0
         pool.workers = [(SimpleNamespace(stdin=io.StringIO()), None) for _ in range(2)]
+        pool.page_workers = len(pool.workers)
         for i in range(7):
             pool.submit(json.dumps({"page": i}) + "\n")
         with self.assertRaises(ValueError):
@@ -188,6 +189,7 @@ class ChartStream(unittest.TestCase):
         pool.next_page = pool.next_hint = 0
         pool.events, pool.pages = [True, True], []
         pool.workers = [(SimpleNamespace(stdin=io.StringIO()), None) for _ in range(2)]
+        pool.page_workers = len(pool.workers)
         for i in range(3):
             pool.hint(json.dumps(dict(page=i, hint=True)) + "\n")
         self.assertEqual(pool.next_page, 0)
@@ -216,6 +218,7 @@ class ChartStream(unittest.TestCase):
             events("PAGE 2\n").receive("MIP")
         pool = launcher["ChartWorkers"].__new__(launcher["ChartWorkers"])
         pool.workers = [(SimpleNamespace(stdin=io.StringIO()), None)]
+        pool.page_workers = len(pool.workers)
         pool.pages = ["test"]
         pool.events = [events("PAGE 1\n")]
         with self.assertRaises(ValueError):

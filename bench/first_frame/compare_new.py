@@ -85,6 +85,7 @@ def compare(neo, cycles, barrier):
                 config = [row[k] for k in ("name","spp","mip_size","chart_workers","bulk_mesh",
                           "render_graph_only","shared_upload","short_pacing","denoiser")]
                 config += [row["sha256"][x] for x in ("geometry.bin","overlay.bin")]
+                config += [row.get("world_worker", 0), row["bake_threads"]]
                 if settings is not None and config != settings:
                     raise ValueError("mixed settings or input geometry")
                 settings = config

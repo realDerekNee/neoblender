@@ -13,6 +13,46 @@ from new_scene import read_open
 from parallel_geometry import corners
 
 
+class ChartRouting(unittest.TestCase):
+    def test_distribution(self):
+        from pool import chart_threads
+        self.assertEqual(chart_threads(3, 6), 3)
+        self.assertEqual(chart_threads(3, 4), 4)
+        self.assertEqual(chart_threads(2, 0), 5)
+        self.assertEqual(chart_threads(3, 0), 4)
+        for bad in [(1, 6), (3, 11), (2, -1)]:
+            with self.assertRaises(ValueError):
+                chart_threads(*bad)
+
+    def test_dedicated_worker_does_not_receive_hints_pages_or_upgrades(self):
+        import io
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from bench.first_frame.run import ChartWorkers
+
+        group = ChartWorkers.__new__(ChartWorkers)
+        group.workers = [(SimpleNamespace(stdin=io.StringIO()), None) for _ in range(3)]
+        group.events = [Mock() for _ in group.workers]
+        group.page_workers = 2
+        group.next_hint = group.next_page = 0
+        group.pages = []
+        group.events[0].receive.side_effect = [0, 2]
+        group.events[1].receive.side_effect = [1]
+        group.finish = Mock()
+        for page in range(3):
+            group.hint(json.dumps(dict(page=page, hint=True))+"\n")
+        for page in range(3):
+            group.submit(json.dumps(dict(page=page))+"\n")
+        out = SimpleNamespace(stdin=io.StringIO())
+        group.refine(out, 44)
+        self.assertEqual(out.stdin.getvalue(), "0\n1\n2\n")
+        group.events[-1].receive.assert_not_called()
+        self.assertEqual(group.workers[-1][0].stdin.getvalue(), "")
+        for slot, expected in [(0, [0, 2]*3), (1, [1]*3)]:
+            sent = group.workers[slot][0].stdin.getvalue().splitlines()
+            self.assertEqual([json.loads(x)["page"] for x in sent], expected)
+
+
 class FirstOpen(unittest.TestCase):
     def opening(self, **extra):
         return "NB_OPEN " + json.dumps(dict(dict(sequence=1, start=100, opening=101, opened=105), **extra)) + "\n"

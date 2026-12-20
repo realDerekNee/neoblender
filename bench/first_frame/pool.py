@@ -14,6 +14,14 @@ from resident import driver, request
 HOST = Path(__file__).resolve().with_name("blender_host.py")
 
 
+def chart_threads(workers, world):
+    if world:
+        if workers < 2 or not 1 <= world <= 12-(workers-1):
+            raise ValueError("need threads for both UV pages and the world")
+        return (12-world)//(workers-1)
+    return 4 if workers == 3 else 5
+
+
 class Job:
     """One framed exchange. Drain output and close input before reuse."""
 
@@ -100,12 +108,15 @@ class Hosts(ExitStack):
                 proc.kill()
                 proc.wait()
 
-    def prepare(self, scene, threads, *, cycles=False, workers=2):
+    def prepare(self, scene, threads, *, cycles=False, workers=2, world=0):
         # Command-line thread budgets must match the one-shot captures:
         # serial subdivision for classroom, six graph threads for Monster.
-        if workers not in (1, 2, 3) or not 1 <= threads * workers <= 12:
+        budget = [threads]*workers
+        if world and workers >= 2:
+            budget[-1] = world
+        if workers not in (1, 2, 3) or min(budget) < 1 or sum(budget) > 12 or (world and workers < 2):
             raise ValueError("invalid chart worker count or thread budget")
-        keys = [("geometry", 1 if scene == "classroom" else 6)] + [(i, threads) for i in range(workers)]
+        keys = [("geometry", 1 if scene == "classroom" else 6)] + list(enumerate(budget))
         if cycles:
             keys = [("cycles", 5)]
         pending = []
@@ -131,8 +142,9 @@ class Hosts(ExitStack):
         if mip not in driver.MIP_SIZES:
             raise ValueError("unsupported chart size")
         workers = job.get("chart_workers", 2)
-        threads = 4 if workers == 3 else 5
-        keys, startup = self.prepare(job["name"], threads, workers=workers)
+        world = job.get("world_worker", 0)
+        threads = chart_threads(workers, world)
+        keys, startup = self.prepare(job["name"], threads, workers=workers, world=world)
         job.update(mip_size=mip, chart_workers=workers, bake_threads=threads, stream_charts=True,
                    eager_shaders=True, parallel_geometry=True, blender_pool=True,
                    host_start=startup, host_ready_ms=(time.time_ns()-start)/1e6, cache_hit=False)

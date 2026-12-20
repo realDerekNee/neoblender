@@ -12,7 +12,7 @@ import shutil
 import tempfile
 import time
 
-from pool import Hosts, Job
+from pool import Hosts, Job, chart_threads
 from resident import driver, request
 
 
@@ -60,7 +60,7 @@ def measure(args):
     cycles = args.engine == "cycles"
     if not cycles and (not args.still_only or not args.pipeline_pack or args.shader_cache):
         raise ValueError("supply a read-only pipeline pack and --still-only")
-    if cycles and (args.shader_cache or args.pipeline_pack or args.still_only):
+    if cycles and (args.shader_cache or args.pipeline_pack or args.still_only or args.world_worker):
         raise ValueError("Cycles uses its own renderer")
     driver.setup(args)
     dest = args.dest.resolve()
@@ -69,7 +69,8 @@ def measure(args):
     with tempfile.TemporaryDirectory(dir=dest) as tmp, Hosts() as hosts:
         begin = time.time_ns()
         workers = 2 if cycles else args.chart_workers
-        keys, launched = hosts.prepare(args.scene, 4 if workers == 3 else 5, cycles=cycles, workers=workers)
+        keys, launched = hosts.prepare(args.scene, chart_threads(workers, args.world_worker),
+                                       cycles=cycles, workers=workers, world=args.world_worker)
         ready = time.time_ns()
         assert launched
         start = request_ns = time.time_ns()
@@ -84,6 +85,7 @@ def measure(args):
         job["barrier"] = args.barrier
         if not cycles:
             job["chart_workers"] = workers
+            job["world_worker"] = args.world_worker
         if args.barrier:
             stage(hosts, keys, src)
             start = time.time_ns()
@@ -134,6 +136,8 @@ def main():
     p.add_argument("--spp", type=int, default=9)
     p.add_argument("--mip", type=int, choices=driver.MIP_SIZES, default=192)
     p.add_argument("--chart-workers", type=int, choices=(1, 2, 3), default=2)
+    p.add_argument("--world-worker", type=int, default=0, choices=range(1, 12),
+                   help="reserve the last worker for panorama generation, with this many threads")
     p.add_argument("--bulk-mesh", action="store_true")
     p.add_argument("--render-graph-only", action="store_true")
     p.add_argument("--barrier", action="store_true", help="pause all hosts after file open until first render")

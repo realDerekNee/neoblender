@@ -195,10 +195,11 @@ def worker():
         raise ValueError("only CPU 4x4 charts are supported")
     # The render graph needs serial subdivision, but the independent
     # panorama can use the full chart pool while geometry is evaluated.
-    count, slot = job["chart_workers"], job["chart_slot"]
+    workers, slot = job["chart_workers"], job["chart_slot"]
+    count = workers - int(bool(job.get("world_worker")))
     world_worker_ms, environment = 0., None
     # Let the first page start during the panorama on the other worker.
-    if slot == count - 1:
+    if slot == workers - 1:
         begin = time.perf_counter()
         meshes = [obj for obj in sc.objects if obj.type == "MESH"]
         if job.get("render_graph_only"):
@@ -282,7 +283,7 @@ def worker():
                 predicted[p] = data
             continue
         page = i * count + slot
-        if data["page"] != page or tiles != PAGE * i or not 1 <= len(data["rows"]) <= PAGE:
+        if slot >= count or data["page"] != page or tiles != PAGE * i or not 1 <= len(data["rows"]) <= PAGE:
             raise ValueError("out-of-order or short interior page")
         if publish_prediction(out, predicted.pop(page, None), data):
             reused += 1
