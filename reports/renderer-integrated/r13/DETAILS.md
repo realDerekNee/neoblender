@@ -18,4 +18,4 @@
 
 [首票](batch-monster.log) · [中止位置](production/monster/neo_8/run.log) · [51 张贴图核验](production/monster/material-maps.json) · [导出后处理](replay/capture_finish13.py)
 
-**尚未领票**　Classroom、体积、焦散和六秒手机片。首个时段因队列和截止时间未进入这四项，不引用其它机器或其它线的时间。手机、音箱、Junk Shop、Monster 则有实际作业，但均缺可发布的完整同质量配对。已结束的 FIFO 记录和原始门槛一并保留。R12 唯一通过的手机本次没有新认证，当前的香水、Spring 无同口径 R12 倍数可比。
+**首时段尚未领票**　Classroom、体积、焦散和六秒手机片。首个时段因队列和截止时间未进入这四项，不引用其它机器或其它线的时间。手机、音箱、Junk Shop、Monster 则有实际作业，但均缺可发布的完整同质量配对。已结束的 FIFO 记录和原始门槛一并保留。R12 唯一通过的手机本次没有新认证，本时段仅 Spring 仍有认证。香水经 200% 检查撤回。

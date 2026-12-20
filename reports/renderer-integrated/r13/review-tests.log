@@ -1,0 +1,14 @@
+test_bias_is_separate (test_equal_noise.EqualNoise.test_bias_is_separate) ... ok
+test_invalid_inputs (test_equal_noise.EqualNoise.test_invalid_inputs) ... ok
+test_missing_or_contradictory_evidence (test_equal_noise.EqualNoise.test_missing_or_contradictory_evidence) ... ok
+test_missing_receipt_fields_or_boolean_times_do_not_score (test_equal_noise.EqualNoise.test_missing_receipt_fields_or_boolean_times_do_not_score) ... ok
+test_no_partial_leaderboard (test_equal_noise.EqualNoise.test_no_partial_leaderboard) ... ok
+test_noise_is_relative_to_actual_control (test_equal_noise.EqualNoise.test_noise_is_relative_to_actual_control) ... ok
+test_perfume_needs_positive_visual_review (test_equal_noise.EqualNoise.test_perfume_needs_positive_visual_review) ... ok
+test_real_scene_exact_limits_and_noise_identity (test_equal_noise.EqualNoise.test_real_scene_exact_limits_and_noise_identity) ... ok
+test_recipe_integrity (test_equal_noise.EqualNoise.test_recipe_integrity) ... ok
+
+----------------------------------------------------------------------
+Ran 9 tests in 0.001s
+
+OK

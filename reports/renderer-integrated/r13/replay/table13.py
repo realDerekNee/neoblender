@@ -21,6 +21,7 @@ ref={'phone_dark':'8192','perfume_glass':'8192','speaker_light':'8192','monster'
 if (d/'batch-junkplain.log').exists():labels['junk']='junkplain'
 labels['classroom']='classroomfull'
 if (d/'batch-monsterfull.log').exists():labels['monster']='monsterfull'
+if (d/'lease-direction.json').exists():labels['phone_dark']='direction'
 select=read('verified.json',{})
 errors=read('verification-errors.json',{})
 manual=read('observations.json',{})
@@ -67,6 +68,8 @@ for s in e.SUITE:
     ctrl=next((r for r in data if r['tag']=='cycles'),None)
     clean=read('lease-'+a+'.json',{}).get('exclusive') is True
     ok=bool(b and complete and clean and ctrl and physical and ticket.get('status')==0 and not errors.get(a))
+    detail=b.get('detail_200pct') if b and s=='perfume_glass' else (False if s=='perfume_glass' else None)
+    if s=='perfume_glass' and detail is not True:ok=False
     stage='待排'
     if ticket.get('request'):stage='排队中'
     if ticket.get('take'):stage='执行中'
@@ -84,10 +87,16 @@ for s in e.SUITE:
             assert neo==median([float(t['ms']) for t in trial])
         else:
             # Show only complete pairs, even in the rejected row. Don't turn them into rates.
-            available=[r for r in data if r['tag']!='cycles' and r['clean']=='True' and not r['tag'].startswith('diag-')]
+            available=[r for r in data if r['tag'] not in ('cycles','control') and r['clean']=='True' and not r['tag'].startswith('diag-')]
             if available:
                 trial=[min(available,key=lambda r:float(r['noise_pct']))]
                 neo=float(trial[0]['ms']);stage='未过，列最低噪声实测单帧'
+        if s=='perfume_glass' and not ok:
+            rejected=read('perfume/numeric-only.json',{})
+            if rejected.get('owner')==ticket['owner'] and rejected.get('head')==l.head:
+                trial=[r for r in data if r['tag']==rejected['tag'] and int(r['cap'])==rejected['cap']]
+                assert sorted(int(r['seed']) for r in trial)==sorted(rejected['seeds'])
+                neo=median(float(r['ms']) for r in trial)
         if trial:
             neo_noise=max(float(r['noise_pct']) for r in trial)
             bias=max(abs(float(r['bias_pct'])) for r in trial)
@@ -105,7 +114,7 @@ for s in e.SUITE:
             if all(x is not None for x in z):return median(z)
         components.append(dict(scene=s,cycles_ms=ms,neo_ms=neo,target_ms=ms/10,shortfall_ms=neo-ms/10,
              effective_spp=value('avg_spp'),trace_ms=value('trace'),denoise_ms=value('denoise'),speedup=rate))
-    row=dict(scene=s,name=names[s],**common,certified=ok,temporal=False if s=='film' else None,
+    row=dict(scene=s,name=names[s],**common,certified=ok,detail_200pct=detail,temporal=False if s=='film' else None,
              ticket=a,owner=ticket.get('owner'),reference_spp=ref[s],neo_setting=sample,
              cycles_ms=ms,neo_ms=neo,cycles_noise_pct=cy_noise,neo_noise_pct=neo_noise,
              neo_abs_bias_pct=bias,neo_worst_rgb_pct=worst,ratio=rate,result=stage,evidence=evidence)

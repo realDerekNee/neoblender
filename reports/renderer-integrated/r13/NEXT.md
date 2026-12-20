@@ -1,3 +1,7 @@
+# 更新
+
+后续以[定稿安排](FINAL.md)和[本期总表](REPORT.md)为准。下方保留首时段交接说明供追溯。不要重复排已有的票。
+
 # R13 交接
 
 **待执行的新票，优先按此顺序跑**　monsterfull、classroomfull、junkplain、speakerfinal、water、volume、film。

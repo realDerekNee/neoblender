@@ -110,6 +110,8 @@ def summarize(rows):
     for row in rows:
         if row.get("certified") is not True or row.get("physical") is not True:
             return None
+        if row["scene"] == "perfume_glass" and row.get("detail_200pct") is not True:
+            return None
         if row["scene"] == "film" and row.get("temporal") is not True:
             return None
         if not all(_finite(row.get(k)) and row[k] > 0

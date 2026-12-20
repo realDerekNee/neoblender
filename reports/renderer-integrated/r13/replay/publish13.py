@@ -51,9 +51,9 @@ report=f'''# NeoBlender 集成 R13
 
 {now} 更新 · Mac mini，Apple M4 Pro 20 核 GPU，64 GiB · Blender 5.3.0，02f0899d78e3 · [冻结清单](runtime.sha256)
 
-**统一噪声和偏差门已通过 {len(valid)}/10**，{score}。{headline}香水瓶内暗部仍有可见斑块。未过滤的回归还剩一个失败。四个独立留出场景保持封存。
+**同质认证通过 {len(valid)}/10**，{score}。{headline}香水撤回认证。200% 对照可见瓶内碎斑、右边缘和倒影粗糙。未过滤的回归还剩一个失败。四个独立留出场景保持封存。
 
-已领过票的场景共 {stats['scenes_with_ticket']} 项，得到完整两端计时的场景共 {stats['measured_scenes']} 项。首测与补测分开记录。当前 R13 仍需补测的项目见[交接清单](NEXT.md)。本期交付不覆盖定稿留出验收。
+已领过票的场景共 {stats['scenes_with_ticket']} 项，得到完整两端计时的场景共 {stats['measured_scenes']} 项。首测与补测分开记录。独占时段的准备见[定稿安排](FINAL.md)。本期交付不覆盖定稿留出验收。
 
 ## 手机结论
 
@@ -82,7 +82,7 @@ report=f'''# NeoBlender 集成 R13
 
 ## 画质与验收
 
-香水 Cycles 用 512 上限、0.01 自适应，Neo 用 128 上限、0.025 自适应。三个种子全图线性噪声均不高于 Cycles。把镜头暗部放到 200% 后，显示域平均绝对误差为 19.64–21.67，Cycles 为 4.21，数值使用 0–255 刻度。暗区孤立峰为 2–7，Cycles 为 0。玻璃左边亮像素为 72–97，Cycles 为 72，高样本为 81。显示域整图 PSNR 约 34 dB，Cycles 为 39.85 dB。全图通过仍有局部代价，定稿不应称为所有细节一致。
+香水 Cycles 用 512 上限、0.01 自适应，Neo 用 128 上限、0.025 自适应。三个种子全图线性噪声均不高于 Cycles。把镜头暗部放到 200% 后，显示域平均绝对误差为 19.64–21.67，Cycles 为 4.21，数值使用 0–255 刻度。暗区孤立峰为 2–7，Cycles 为 0。玻璃左边亮像素为 72–97，Cycles 为 72，高样本为 81。显示域整图 PSNR 约 34 dB，Cycles 为 39.85 dB。右边缘平均绝对误差 6.49–6.89 对 3.65，倒影 4.94–5.05 对 2.33。按 [200% 复核](perfume/review.json)拒绝该档，表中保留耗时，不报倍数。
 
 [200% 并排，左 Cycles 右 Neo](perfume/paired-auto0.025-128-2027.png) · [逐区像素](perfume/detail.csv) · [全部场景明细 CSV](summary.csv) · [复核回执](verified.json)
 

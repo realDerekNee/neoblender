@@ -54,7 +54,7 @@ def one(s,action,rows,seeds):
             bias_pct=q['bias_pct'],worst_pct=q['worst_pct'],nrmse_pct=q['nrmse_pct'],rgb_pct=q['rgb_pct'],display_psnr=r['image']['psnr'],
             noise_ok=q['noise_pct']<=cy['linear']['noise_pct'],energy_ok=e.valid_energy(q),
             ref=r['reference'],raw=r['raw'],head=r['head']))
-        if r['tag']=='cycles' or r['tag'].startswith('diag-'):continue
+        if r['tag'] in ('cycles','control') or r['tag'].startswith('diag-'):continue
         groups.setdefault((r['tag'],r['cap']),[]).append(r)
     for (tag,cap),group in groups.items():
         ms=e.time_of(group,seeds,cy)
@@ -68,7 +68,7 @@ def one(s,action,rows,seeds):
         neo_bias=max(abs(r['linear']['bias_pct']) for r in group),neo_worst=max(r['linear']['worst_pct'] for r in group),
         cy_bias=cy['linear']['bias_pct'],cy_worst=cy['linear']['worst_pct'],evidence=action+'-trials.csv',seeds=list(seeds))
 def still(s,action,a):
-    folder=out/'stills'/(s+'-qualify' if action=='optical' else s)
+    folder=out/'stills'/(s+'-qualify' if action=='optical' else s+'-next' if action=='direction' else s)
     ref=l.reference(s)
     src=l.from_file(out,s)
     common=e.load(ref/'common.npy')
@@ -89,8 +89,8 @@ def still(s,action,a):
         else:
             assert r['input']==l.digest(request['command'][2])==l.digest(l.report/'round1/scenes'/f'{s}.nb')
             assert t['device']=='metal' and t['steps']['seed']==r['seed'] and t['spp']==cap
-            assert request['flags']==r['flags']
-            if not r['tag'].startswith('diag-'):
+            assert request['flags']==r['flags'] and request['program']==l.digest(l.binary)
+            if r['tag']!='control' and not r['tag'].startswith('diag-'):
                 l.require_effective(log,src)
                 assert r['flags']['NB_SCENE_TRANSPORT']==l.flag(src) and t['denoiser']=='oidn-quality-metal'
                 assert str(r['flags']['NB_PHYSICS_REFERENCE'])=='0' and r['flags'].get('NB_CORE_NET')!='joint'
@@ -150,12 +150,28 @@ if __name__=='__main__':
     frozen13.verify()
     passed={}
     excluded={}
-    for action,s in [('phone','phone_dark'),('optical','phone_dark'),('perfume','perfume_glass'),('speakerfinal','speaker_light'),
+    for action,s in [('phone','phone_dark'),('optical','phone_dark'),('direction','phone_dark'),('perfume','perfume_glass'),('speakerfinal','speaker_light'),
                      ('monster','monster'),('monsterfull','monster'),('classroomfull','classroom'),('spring','spring'),('junk','junk'),('junkplain','junk'),('volume','volume'),('water','water')]:
         try:
             a=lease(action)
             if not a:continue
             p=certified(action,s,a)
+            if p and s=='perfume_glass':
+                # Never promote a purely numerical result through a missing visual check.
+                review=l.read(out/'perfume/review.json')
+                files={f"paired-{p['tag']}-{p['cap']}-{seed}.png" for seed in p['seeds']}
+                assert review['head']==l.head and review['owner']==p['owner']
+                assert set(review['evidence'])==files
+                assert all(l.digest(out/'perfume'/k)==v for k,v in review['evidence'].items())
+                if not (review.get('passed') is True and review.get('scale')==2
+                        and all(review['areas'].get(k) is True for k in ['dark','right','reflection'])):
+                    l.write(p,out/'perfume/numeric-only.json')
+                    print(action,'200% rejected')
+                    continue
+                p['detail_200pct']=True
+            if p and not any(line.endswith(f" RETURN {action} 0") for line in (out/'queue.log').read_text().splitlines()):
+                print(action,'unsuccessful or incomplete ticket')
+                continue
             print(action,'exclusive',a['exclusive'],'pass',p and round(p['cycles_ms']/p['neo_ms'],5))
             if p:
                 assert s not in passed, 'ambiguous recipe'

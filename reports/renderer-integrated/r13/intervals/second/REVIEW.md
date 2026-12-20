@@ -1,0 +1,77 @@
+# 冻结前增量复核
+
+2026-12-20 13:28 PST。按指定顺序独立预演，未移动工作树和索引。每条候选都需要十场逐项不退的同机对照。没有充分证据的候选保留在原分支。线头干净只说明能合并。
+
+| 线 | 快照 | 较上次同步新增 | 相对冻结版待审 | 文件冲突 |
+|---|---|---:|---:|---:|
+| explore/renderer-core | 77d6e808 | 5 | 38 | 4 |
+| render-studio | 85323c71 | 0 | 0 | 0 |
+| explore/renderer-caustics | d9045c2d | 3 | 18 | 4 |
+| explore/video-denoise | 1595d55e | 5 | 13 | 4 |
+| explore/volume-light | 87561506 | 2 | 19 | 4 |
+| explore/production-scenes | d34aef69 | 1 | 14 | 5 |
+| explore/video-10x | f83e717c | 4 | 22 | 3 |
+| explore/huge-scenes | 3bb6ea07 | 1 | 93 | 32 |
+
+本次取到 21 条新记录，共 217 条待审分支记录，分支间可能共享提交。预演 56 处文件冲突，未执行实际合并。38 个移植及基线提交均在冻结版与当前 HEAD。
+
+[增量](new.csv) · [待审](candidates.csv) · [冲突原文](merge-tree.txt) · [移植](ports.txt)
+
+| 分支 | 文件 | 处理 |
+|---|---|---|
+| explore/renderer-core | crates/neoblender-render/src/metal_pt.metal | 保留集成版光源标志、参数布局与 R8 灯光路径 |
+| explore/renderer-core | crates/neoblender-render/src/metal_pt.rs | 保留集成版光源标志、参数布局与 R8 灯光路径 |
+| explore/renderer-core | crates/neoblender-render/src/pathtracer.rs | 保留 .blend 控制、方向性与严格档分流及 R8 终止规则 |
+| explore/renderer-core | crates/neoblender-render/src/pathtracer/transport.rs | 保留 .blend 控制、方向性与严格档分流及 R8 终止规则 |
+| explore/renderer-caustics | crates/neoblender-render/src/metal_pt.metal | 保留集成版光源标志、参数布局与 R8 灯光路径 |
+| explore/renderer-caustics | crates/neoblender-render/src/metal_pt.rs | 保留集成版光源标志、参数布局与 R8 灯光路径 |
+| explore/renderer-caustics | crates/neoblender-render/src/pathtracer.rs | 保留 .blend 控制、方向性与严格档分流及 R8 终止规则 |
+| explore/renderer-caustics | crates/neoblender-render/src/pathtracer/transport.rs | 保留 .blend 控制、方向性与严格档分流及 R8 终止规则 |
+| explore/video-denoise | bench/video_denoise/cycles.py | 保留标准降噪，联合预滤仍关 |
+| explore/video-denoise | crates/neoblender-render/src/metal_pt.metal | 保留集成版光源标志、参数布局与 R8 灯光路径 |
+| explore/video-denoise | crates/neoblender-render/src/pathtracer.rs | 保留 .blend 控制、方向性与严格档分流及 R8 终止规则 |
+| explore/video-denoise | crates/neoblender-render/src/pathtracer/transport.rs | 保留 .blend 控制、方向性与严格档分流及 R8 终止规则 |
+| explore/volume-light | crates/neoblender-render/src/metal_pt.metal | 保留集成版光源标志、参数布局与 R8 灯光路径 |
+| explore/volume-light | crates/neoblender-render/src/metal_pt.rs | 保留集成版光源标志、参数布局与 R8 灯光路径 |
+| explore/volume-light | crates/neoblender-render/src/pathtracer.rs | 保留 .blend 控制、方向性与严格档分流及 R8 终止规则 |
+| explore/volume-light | crates/neoblender-render/src/pathtracer/transport.rs | 保留 .blend 控制、方向性与严格档分流及 R8 终止规则 |
+| explore/production-scenes | crates/neoblender-render/src/metal_pt.metal | 保留集成版光源标志、参数布局与 R8 灯光路径 |
+| explore/production-scenes | crates/neoblender-render/src/metal_pt.rs | 保留集成版光源标志、参数布局与 R8 灯光路径 |
+| explore/production-scenes | crates/neoblender-render/src/pathtracer.rs | 保留 .blend 控制、方向性与严格档分流及 R8 终止规则 |
+| explore/production-scenes | crates/neoblender-render/src/pathtracer/transport.rs | 保留 .blend 控制、方向性与严格档分流及 R8 终止规则 |
+| explore/production-scenes | neoblender_bridge/compiler.py | 保留冻结版，不能以干净合并替代全套验证 |
+| explore/video-10x | crates/neoblender-render/src/metal_pt.metal | 保留集成版光源标志、参数布局与 R8 灯光路径 |
+| explore/video-10x | crates/neoblender-render/src/pathtracer.rs | 保留 .blend 控制、方向性与严格档分流及 R8 终止规则 |
+| explore/video-10x | crates/neoblender-render/src/pathtracer/transport.rs | 保留 .blend 控制、方向性与严格档分流及 R8 终止规则 |
+| explore/huge-scenes | bench/huge/README.md | 保留带 feature 的隔离实例模板和独立桥接 |
+| explore/huge-scenes | bench/huge/build_planes.sh | 保留带 feature 的隔离实例模板和独立桥接 |
+| explore/huge-scenes | bench/huge/export_cache.py | 保留带 feature 的隔离实例模板和独立桥接 |
+| explore/huge-scenes | bench/huge/instanced.py | 保留带 feature 的隔离实例模板和独立桥接 |
+| explore/huge-scenes | bench/huge/motion.py | 保留带 feature 的隔离实例模板和独立桥接 |
+| explore/huge-scenes | bench/huge/motion_score.py | 保留带 feature 的隔离实例模板和独立桥接 |
+| explore/huge-scenes | bench/huge/native.py | 保留带 feature 的隔离实例模板和独立桥接 |
+| explore/huge-scenes | bench/huge/snapshot_cache.py | 保留带 feature 的隔离实例模板和独立桥接 |
+| explore/huge-scenes | bench/huge/test_export_cache.py | 保留带 feature 的隔离实例模板和独立桥接 |
+| explore/huge-scenes | bench/huge/test_motion.py | 保留带 feature 的隔离实例模板和独立桥接 |
+| explore/huge-scenes | bench/huge/test_r8_surface.py | 保留带 feature 的隔离实例模板和独立桥接 |
+| explore/huge-scenes | bench/production/capture.py | 保留场景原生控制和线性读回 |
+| explore/huge-scenes | bench/production/materials.py | 保留场景原生控制和线性读回 |
+| explore/huge-scenes | bench/production/snapshot.py | 保留场景原生控制和线性读回 |
+| explore/huge-scenes | crates/neoblender-ir/src/scene.rs | 保留冻结版，不能以干净合并替代全套验证 |
+| explore/huge-scenes | crates/neoblender-render/Cargo.toml | 不改变已验证的依赖与默认 feature |
+| explore/huge-scenes | crates/neoblender-render/examples/production.rs | 保留场景原生控制和线性读回 |
+| explore/huge-scenes | crates/neoblender-render/src/huge.rs | 保留带 feature 的隔离实例模板和独立桥接 |
+| explore/huge-scenes | crates/neoblender-render/src/huge/instanced.metal | 保留带 feature 的隔离实例模板和独立桥接 |
+| explore/huge-scenes | crates/neoblender-render/src/huge/instanced.rs | 保留带 feature 的隔离实例模板和独立桥接 |
+| explore/huge-scenes | crates/neoblender-render/src/huge/instanced/footprint.rs | 保留带 feature 的隔离实例模板和独立桥接 |
+| explore/huge-scenes | crates/neoblender-render/src/huge/instanced/pipeline.rs | 保留带 feature 的隔离实例模板和独立桥接 |
+| explore/huge-scenes | crates/neoblender-render/src/metal_pt.metal | 保留集成版光源标志、参数布局与 R8 灯光路径 |
+| explore/huge-scenes | crates/neoblender-render/src/metal_pt.rs | 保留集成版光源标志、参数布局与 R8 灯光路径 |
+| explore/huge-scenes | crates/neoblender-render/src/pathtracer.rs | 保留 .blend 控制、方向性与严格档分流及 R8 终止规则 |
+| explore/huge-scenes | crates/neoblender-render/src/pathtracer/conductor.rs | 保留 .blend 控制、方向性与严格档分流及 R8 终止规则 |
+| explore/huge-scenes | crates/neoblender-render/src/pathtracer/prepared.rs | 保留 .blend 控制、方向性与严格档分流及 R8 终止规则 |
+| explore/huge-scenes | crates/neoblender-render/src/pathtracer/transport.rs | 保留 .blend 控制、方向性与严格档分流及 R8 终止规则 |
+| explore/huge-scenes | crates/neoblender-render/src/physics_reference_tests.rs | 保留冻结版，不能以干净合并替代全套验证 |
+| explore/huge-scenes | crates/neoblender-render/src/terminal_light_tests.rs | 保留冻结版，不能以干净合并替代全套验证 |
+| explore/huge-scenes | neoblender_bridge/compiler.py | 保留冻结版，不能以干净合并替代全套验证 |
+| explore/huge-scenes | neoblender_bridge/cycles_settings.py | 保留冻结版，不能以干净合并替代全套验证 |

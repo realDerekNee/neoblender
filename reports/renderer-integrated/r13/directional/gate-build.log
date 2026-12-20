@@ -1,0 +1,43 @@
+crates/neoblender-render/src/metal_pt.metal: OK
+.integrate/directional13/crates/neoblender-render/src/metal_pt.metal: OK
+.integrate/directional13/gpu_bench: OK
+   Compiling proc-macro2 v1.0.107
+   Compiling objc2 v0.6.5
+   Compiling crossbeam-utils v0.8.23
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling objc2-encode v4.1.0
+   Compiling simd-adler32 v0.3.10
+   Compiling crossbeam-epoch v0.9.21
+   Compiling serde_core v1.0.229
+   Compiling crossbeam-deque v0.8.8
+   Compiling bitflags v2.13.2
+   Compiling crc32fast v1.5.6
+   Compiling libc v0.2.191
+   Compiling adler2 v2.0.1
+   Compiling syn v3.0.10
+   Compiling rayon-core v1.13.0
+   Compiling cfg-if v1.0.5
+   Compiling serde v1.0.229
+   Compiling zmij v1.0.23
+   Compiling serde_derive v1.0.229
+   Compiling miniz_oxide v0.9.1
+   Compiling objc2-core-foundation v0.3.2
+   Compiling block2 v0.6.2
+   Compiling serde_json v1.0.154
+   Compiling objc2-foundation v0.3.2
+   Compiling flate2 v1.1.11
+   Compiling miniz_oxide v0.8.9
+   Compiling dispatch2 v0.3.1
+   Compiling fdeflate v0.3.7
+   Compiling either v1.19.0
+   Compiling neoblender-render v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/dirprobe13/.audit/src/crates/neoblender-render)
+   Compiling itoa v1.0.19
+   Compiling bitflags v1.3.2
+   Compiling memchr v2.8.3
+   Compiling png v0.17.16
+   Compiling rayon v1.12.0
+   Compiling objc2-metal v0.3.2
+   Compiling neoblender-ir v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/dirprobe13/.audit/src/crates/neoblender-ir)
+   Compiling jpeg-decoder v0.3.2
+    Finished `release` profile [optimized] target(s) in 38.20s

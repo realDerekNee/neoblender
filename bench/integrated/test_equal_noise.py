@@ -52,7 +52,7 @@ class EqualNoise(unittest.TestCase):
 
     def test_no_partial_leaderboard(self):
         rows = [dict(scene=k, head="h", machine="m", blender="b", certified=True, physical=True,
-                     temporal=True, cycles_ms=2., neo_ms=1.) for k in e.SUITE]
+                     temporal=True, detail_200pct=True, cycles_ms=2., neo_ms=1.) for k in e.SUITE]
         rows[4]["neo_ms"] = 4.
         self.assertEqual(e.summarize(rows)["worst"], .5)
         self.assertAlmostEqual(e.summarize(rows)["geomean"], 2/4**.1)
@@ -62,6 +62,14 @@ class EqualNoise(unittest.TestCase):
             x = copy.deepcopy(rows)
             x[e.SUITE.index("film")][k] = v
             self.assertIsNone(e.summarize(x))
+
+    def test_perfume_needs_positive_visual_review(self):
+        rows = [dict(scene=k, head="h", machine="m", blender="b", certified=True,
+                     physical=True, temporal=True, cycles_ms=2., neo_ms=1.) for k in e.SUITE]
+        self.assertIsNone(e.summarize(rows))
+        for value in (False, None, 1, "verified"):
+            rows[e.SUITE.index("perfume_glass")]["detail_200pct"] = value
+            self.assertIsNone(e.summarize(rows))
 
     def test_missing_receipt_fields_or_boolean_times_do_not_score(self):
         c = dict(clean=True, head="a", scene="s", owner="p", reference="a", tag="cycles",
