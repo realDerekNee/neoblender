@@ -107,6 +107,15 @@ if 'purepass' in case:
     m=bpy.data.materials['frosted glass']
     nt=m.node_tree
     nt.links.new(next(n for n in nt.nodes if n.type=='BSDF_TRANSPARENT').outputs[0],next(n for n in nt.nodes if n.type=='OUTPUT_MATERIAL' and n.is_active_output).inputs[0])
+if 'localsss' in case:
+    for m in bpy.data.materials:
+        if not m.node_tree:continue
+        nt=m.node_tree
+        for n in list(nt.nodes):
+            if n.type != 'SUBSURFACE_SCATTERING' or n.falloff!='BURLEY':continue
+            bs=nt.nodes.new('ShaderNodeBsdfDiffuse')
+            bs.inputs['Color'].default_value=n.inputs['Color'].default_value
+            for link in list(n.outputs[0].links):nt.links.new(bs.outputs[0],link.to_socket)
 for seed in seeds:
     c.seed=int(seed)
     path = dest/f"{seed}.exr"

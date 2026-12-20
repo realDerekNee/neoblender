@@ -1,0 +1,361 @@
+diff --git a/neoblender_bridge/cycles_settings.py b/neoblender_bridge/cycles_settings.py
+index 5149d73872c92f940371c90e8f36e1350aac33c2..c22608017508577f27e2e8898793c50c1709ad0c 100644
+--- a/neoblender_bridge/cycles_settings.py
++++ b/neoblender_bridge/cycles_settings.py
+@@ -10,7 +10,7 @@ import sys
+ PROPERTIES = (
+     "max_bounces", "diffuse_bounces", "glossy_bounces", "transmission_bounces",
+     "transparent_max_bounces", "volume_bounces", "sample_clamp_direct",
+-    "sample_clamp_indirect", "blur_glossy", "caustics_reflective", "caustics_refractive",
++    "sample_clamp_indirect", "blur_glossy", "caustics_reflective", "caustics_refractive", "use_light_tree",
+ )
+
+
+diff --git a/bench/production/capture.py b/bench/production/capture.py
+index 299fb61fcb63ceec3ff516045819df0e04842798..8a95453d7853a78385abff22b4184a50c2889c0f 100644
+--- a/bench/production/capture.py
++++ b/bench/production/capture.py
+@@ -47,7 +47,7 @@ result = dict(
+     cycles={k: getattr(sc.cycles, k) for k in (
+         "max_bounces", "diffuse_bounces", "glossy_bounces", "transmission_bounces",
+         "transparent_max_bounces", "volume_bounces", "sample_clamp_direct",
+-        "sample_clamp_indirect", "blur_glossy", "caustics_reflective", "caustics_refractive",
++        "sample_clamp_indirect", "blur_glossy", "caustics_reflective", "caustics_refractive", "use_light_tree",
+     )},
+     bounces=sc.cycles.max_bounces,
+     limits=dict(
+diff --git a/bench/production/materials.py b/bench/production/materials.py
+index 49c906065094ed4a4fbfb24d840f7f64bd46d868..4b74eb2001a351be127fcc007f81fc3f31cc8321 100644
+--- a/bench/production/materials.py
++++ b/bench/production/materials.py
+@@ -571,6 +571,13 @@ class Materials:
+         if not n:
+             issues.append("viewport fallback")
+             return key
++        # Cycles has no closure for Eevee Specular. An active surface
++        # output with just this node still blocks both camera and shadow
++        # rays. Neither its viewport color nor a dielectric lobe survives.
++        if n.type == "EEVEE_SPECULAR" and not n.mute:
++            rec.update(base_color=[0.0] * 3, metallic=0.0, roughness=0.0, ior=1.0)
++            self.audit[key]["path"] = "cycles-empty-surface"
++            return key
+         translucent = None
+         if n.type == "MIX_SHADER" and not n.inputs[0].is_linked:
+             first, second = (source(n.inputs[i]) for i in (1, 2))
+diff --git a/crates/neoblender-ir/src/scene.rs b/crates/neoblender-ir/src/scene.rs
+index 3af10e9566203ee2dcb89eb01c37bea4b1dbe8f7..aa24549cba6278e9e6cbfece59095a1cac67c6c9 100644
+--- a/crates/neoblender-ir/src/scene.rs
++++ b/crates/neoblender-ir/src/scene.rs
+@@ -1074,6 +1074,7 @@ pub struct CyclesSettings {
+     pub blur_glossy: f32,
+     pub caustics_reflective: bool,
+     pub caustics_refractive: bool,
++    pub use_light_tree: bool,
+ }
+
+ impl Default for CyclesSettings {
+@@ -1090,6 +1091,7 @@ impl Default for CyclesSettings {
+             blur_glossy: 1.,
+             caustics_reflective: true,
+             caustics_refractive: true,
++            use_light_tree: true,
+         }
+     }
+ }
+diff --git a/crates/neoblender-render/src/metal_pt.metal b/crates/neoblender-render/src/metal_pt.metal
+index 7d8658a7178a22bfbafbdbaac91f90b624f22c1f..dedf644355fbc91d7b34b66fe58f428fd1d4c69b 100644
+--- a/crates/neoblender-render/src/metal_pt.metal
++++ b/crates/neoblender-render/src/metal_pt.metal
+@@ -55,7 +55,7 @@ constant uint FC_PATH_FEATURES [[function_constant(9)]];
+ struct Transport {
+     uint diffuse, glossy, transmission, transparent;
+     float direct, indirect, inv_blur;
+-    uint caustics, volume, directional, pad0, pad1;
++    uint caustics, volume, directional, flat_lights, pad1;
+ };
+ struct Params {
+     uint width, height, sample_start, sample_count;
+@@ -2037,7 +2037,7 @@ inline float3 rect_radiance(LightG l, float distance) {
+ inline float3 clip_primary(constant Params &P, float3 o, float3 d) {
+     return P.eye.w>0.f ? o + d*(P.eye.w/max(dot(P.fwd.xyz,d),1.e-6f)) : o;
+ }
+-struct LightSample { float3 dir; float dist; float3 le; float pdf; bool mis; bool unshadowed; uint group; uint emitter; };
++struct LightSample { float reference_ratio; float3 dir; float dist; float3 le; float pdf; bool mis; bool unshadowed; uint group; uint emitter; };
+
+ constant uint MAX_LOCAL_LIGHTS = 16u;
+ constant float LIGHT_MIX_FLOOR = 0.02f;
+@@ -2168,6 +2168,10 @@ __attribute__((noinline)) float panel_distribution(thread const Ctx &c, float3 p
+ inline float light_sel_pdf(thread const Ctx &c, float3 p, uint target, float3 normal=float3(0)) {
+     uint n = c.P->n_sel;
+     if (n == 0u) return 0.0f;
++    // Flat light distribution uses the same CDF and masses on both MIS paths.
++    if (!FC_GRID && c.P->transport.flat_lights && c.P->fast_gi.z==0.f && !c.P->limits.w) {
++        return c.sel_pdf[target];
++    }
+     if ((c.P->fast_gi.z >= 4.f && c.P->fast_gi.z < 6.f) || c.P->fast_gi.z>=10.f) {
+         int index;
+         float mass = group_mass(c,index);
+@@ -2203,6 +2207,12 @@ inline float light_sel_pdf(thread const Ctx &c, float3 p, uint target, float3 no
+ inline bool select_light(thread const Ctx &c, float3 p, float u, thread uint &out_idx, thread float &out_psel, float3 normal) {
+     uint n = c.P->n_sel;
+     if (n == 0u) return false;
++    // Flat light distribution uses the same CDF and masses on both MIS paths.
++    if (!FC_GRID && c.P->transport.flat_lights && c.P->fast_gi.z==0.f && !c.P->limits.w) {
++        out_idx = find_cdf(c.sel_cdf, n, u);
++        out_psel = c.sel_pdf[out_idx];
++        return out_psel > 0.f;
++    }
+     if ((c.P->fast_gi.z >= 4.f && c.P->fast_gi.z < 6.f) || c.P->fast_gi.z>=10.f) {
+         int index;
+         float mass = group_mass(c,index);
+@@ -2381,9 +2391,21 @@ inline bool lamp_visible_at(thread const Ctx &c,uint idx,uint bounce) {
+     return !stop || bounce<stop;
+ }
+
++// Prepared stills retain the low-variance proposal q. A clamp is nonlinear:
++// apply it at the reference selection density p, then multiply by p/q.
++// Direct lighting and a later BSDF hit must agree on the same MIS density.
++inline bool flat_clamp(thread const Ctx &c, int bounce) {
++    return !NB_UNCLAMPED && !FC_GRID && c.P->transport.flat_lights && c.P->limits.w &&
++           c.P->fast_gi.z==0.f && (bounce>0 ? c.P->controls.y : c.P->controls.x)>0.f;
++}
++inline float hit_selection(thread const Ctx &c, uint bounce, uint i, float proposal) {
++    return flat_clamp(c, int(bounce)-1) ? c.sel_pdf[i] : proposal;
++}
++
+ inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, float psel, thread LightSample &out) {
+     out.emitter = idx;
+     out.unshadowed = idx<c.P->n_lights && (c.lights[idx].has_spot&2u);
++    out.reference_ratio = c.P->transport.flat_lights && psel>0.f ? c.sel_pdf[idx]/psel : 1.f;
+     out.group = !FC_LIGHTMIX ? 0u : int(idx) == c.P->env_entry ? 0u :
+         (int(idx) == c.P->mesh_entry ? 1u : c.lights[idx].group);
+     if (int(idx) == c.P->env_entry) {
+@@ -3893,7 +3915,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
+                     float pdf_sa = rect_sample(mis_o, l.a.xyz, l.b.xyz, l.a.w, l.c.xyz, l.b.w, false, 0.0f, 0.0f, dummy);
+                     hit = AnalyticHit{t, rect_radiance(l, t), pdf_sa};
+                 } else continue;
+-                float lp = hit.pdf * light_sel_pdf(c, (o - d * st.mis_distance), li,st.mis_n);
++                float lp = hit.pdf * hit_selection(c,st.bounce,li,light_sel_pdf(c, (o - d * st.mis_distance), li,st.mis_n));
+                 float w = st.mis_pdf > 0.0f ? still_mis(P,st.mis_pdf,lp,false) : 1.0f;
+                 float3 clt = st.tp * hit.le * w;
+                 if (has_vol) {
+@@ -3925,9 +3947,10 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
+                                 float tmax = ls.dist * (1.0f - 1e-4f);
+                                 float vis = ls.unshadowed ? 1.f : shadow_tr(accel, c, pv, pv, ls.dir, tmax, 0xffffffffu, remaining);
+                                 if (vis > 0.0f) {
++                                    float correction = flat_clamp(c,int(st.bounce)) ? ls.reference_ratio : 1.f;
+                                     float ph = hg_phase(dot(d, ls.dir), P.fog_anisotropy);
+-                                    if (ls.mis && st.n_vol < P.transport.volume) ph *= power_heuristic(ls.pdf, ph);
+-                                    accumulate(c, ls.group, st.L, st.tp * vol_w * tr_med * ls.le * (ph * vis / ls.pdf), int(st.bounce));
++                                    if (ls.mis && st.n_vol < P.transport.volume) ph *= power_heuristic(ls.pdf*correction, ph);
++                                    accumulate(c, ls.group, st.L, st.tp * vol_w * tr_med * ls.le * (ph * vis / (ls.pdf*correction)), int(st.bounce), correction);
+                                 }
+                             }
+                         }
+@@ -3967,7 +3990,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
+                 // Use the source partition for both techniques on this edge.
+                 bool source=P.fast_gi.z==10.f || (P.fast_gi.z==11.f && (!st.diffuse_ray || ao_ray));
+                 float density=source ? portal_mis_density(c,last,d)
+-                    : window_pdf(c,last,d)*light_sel_pdf(c,last,uint(P.env_entry),st.mis_n);
++                    : window_pdf(c,last,d)*hit_selection(c,st.bounce,uint(P.env_entry),light_sel_pdf(c,last,uint(P.env_entry),st.mis_n));
+                 w = still_mis(P,st.mis_pdf,density,false);
+             }
+             accumulate(c, 0u, st.L, st.tp * le * w, int(st.bounce) - 1);
+@@ -4307,7 +4330,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
+                     float pm = ml.pm;
+                     float cos_l = max(fabs(dot(gn, d)), 1e-6f);
+                     float dist = h.t + st.mis_distance;
+-                    float lp = light_sel_pdf(c, o - d * st.mis_distance, uint(P.mesh_entry),st.mis_n) * pm / ml.area * dist * dist / cos_l;
++                    float lp = hit_selection(c,st.bounce,uint(P.mesh_entry),light_sel_pdf(c, o - d * st.mis_distance, uint(P.mesh_entry),st.mis_n)) * pm / ml.area * dist * dist / cos_l;
+                     w = still_mis(P,st.mis_pdf,lp,false);
+                 }
+             }
+@@ -4368,16 +4391,18 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
+                         if (maxc(tr_med) > 1e-6f) {
+                             float vis = ls.unshadowed ? 1.f : shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri, remaining);
+                             if (vis > 0.0f) {
++                                bool flat = flat_clamp(c,int(st.bounce));
++                                float correction = flat ? ls.reference_ratio : 1.f;
+                                 float w=1.f;
+                                 if (ls.mis && !direct_only) {
+-                                    w=still_mis(P,ls.pdf,fe.w,true);
++                                    w=still_mis(P,ls.pdf*correction,fe.w,true);
+                                     // Only nonterminal diffuse rays share the full
+                                     // shadow visibility. The proposal in the estimator
+                                     // denominator remains the actual draw density.
+                                     if (background && diffuse<1.f)
+                                         w=mix(still_mis(P,portal_mis_density(c,p,ls.dir),fe.w,true),w,diffuse);
+                                 }
+-                                accumulate(c, ls.group, st.L, st.tp * tr_med * fe.xyz * ls.le * (vis * w / ls.pdf), int(st.bounce), paired_nee ? .5f : 1.f);
++                                accumulate(c, ls.group, st.L, st.tp * tr_med * fe.xyz * ls.le * (vis * w / (ls.pdf*correction)), int(st.bounce), correction*(paired_nee ? .5f : 1.f));
+ #ifdef NB_PATH_LOG
+                                 uint light_id=0u;float select_pdf=0.f;
+                                 if (dedicated) { light_id=sun-1u; select_pdf=1.f; }
+diff --git a/crates/neoblender-render/src/pathtracer.rs b/crates/neoblender-render/src/pathtracer.rs
+index e572ad157d725f8dc1075ccd23a926d23822de43..453a7f018ce2ce09f5f42312fe17217233638ddc 100644
+--- a/crates/neoblender-render/src/pathtracer.rs
++++ b/crates/neoblender-render/src/pathtracer.rs
+@@ -614,6 +614,7 @@ pub(crate) struct MeshLight {
+ }
+
+ pub(crate) struct LightSet {
++    flat_lights: bool,
+     // Normal and plane distance of one mirror, a proposal only. Visibility,
+     // actual materials, finite extent and multiple hits stay in the tracer.
+     pub(crate) mirror_plane: [f32; 4],
+@@ -1000,6 +1001,10 @@ fn build_light_table(
+             le,
+         });
+     }
++    // Without a light tree Cycles splits the selection mass evenly between
++    // mesh and analytic lights and picks mesh triangles in proportion to area.
++    let flat_lights = transport::Transport::resolve(scene).flat_lights != 0;
++    let mut emitted_power = 0.0f32;
+     let mut mesh_weights = Vec::with_capacity(mesh.len());
+     let mut acc = 0.0f32;
+     let mut mb_min = [f32::INFINITY; 3];
+@@ -1010,7 +1015,9 @@ fn build_light_table(
+             || lum(ml.le),
+             |map| textured_power(map, tri, ml.le, if mesh.len() <= 128 { 16 } else { 2 }),
+         );
+-        let wt = ml.area * power.max(1e-8);
++        let flux = ml.area * power.max(1e-8);
++        emitted_power += flux;
++        let wt = if flat_lights { ml.area } else { flux };
+         mesh_weights.push(wt);
+         acc += wt;
+         let t = &tris[ml.tri as usize];
+@@ -1030,7 +1037,7 @@ fn build_light_table(
+         let r = 0.5 * len(sub(mb_max, mb_min));
+         (c, r)
+     };
+-    let mesh_power = acc * PI * 2.0;
++    let mesh_power = emitted_power * PI * 2.0;
+     if acc > 0.0 {
+         for (ml, &wt) in mesh.iter_mut().zip(mesh_weights.iter()) {
+             ml.pm = wt / acc;
+@@ -1060,7 +1067,11 @@ fn build_light_table(
+     let mut sel_pdf = vec![0.0f32; n];
+     for (i, p) in powers.iter().enumerate() {
+         let pw = if total > 0.0 { p / total } else { 1.0 / n as f32 };
+-        sel_pdf[i] = 0.5 * pw + 0.5 / n as f32;
++        sel_pdf[i] = if flat_lights {
++            flat_light_mass(n, mesh_entry, i)
++        } else {
++            0.5 * pw + 0.5 / n as f32
++        };
+     }
+     let mut sel_cdf = vec![0.0f32; n + 1];
+     for i in 0..n {
+@@ -1097,6 +1108,7 @@ fn build_light_table(
+         }
+     }
+     LightSet {
++        flat_lights,
+         mirror_plane,
+         analytic,
+         mesh,
+@@ -1274,11 +1286,40 @@ fn panel_distribution(ls: &LightSet, p: [f32; 3], target: usize, draw: Option<f3
+     (target, 0.)
+ }
+
++#[inline]
++fn flat_light_mass(n: usize, mesh: Option<usize>, slot: usize) -> f32 {
++    if n == 0 || slot >= n {
++        return 0.;
++    }
++    match mesh {
++        Some(i) if n > 1 && i == slot => 0.5,
++        Some(_) if n > 1 => 0.5 / (n - 1) as f32,
++        _ => 1. / n as f32,
++    }
++}
++
++#[test]
++fn r8_flat_selection_is_normalized_and_supports_mesh_only() {
++    assert_eq!(flat_light_mass(0, None, 0), 0.);
++    assert_eq!(flat_light_mass(1, Some(0), 0), 1.);
++    assert_eq!(flat_light_mass(3, Some(2), 1), 0.25);
++    assert_eq!(flat_light_mass(3, Some(2), 2), 0.5);
++    for n in 1..=128 {
++        for mesh in [None, Some(n - 1)] {
++            let mass: f32 = (0..n).map(|i| flat_light_mass(n, mesh, i)).sum();
++            assert!((mass - 1.).abs() < 2.0e-5);
++        }
++    }
++}
++
+ /// Exact discrete selection probability for light entry `target` at world point `p`.
+ /// Must match `select_light` identically for unbiased MIS.
+ #[inline]
+ fn light_sel_pdf(ls: &LightSet, p: [f32; 3], target: usize) -> f32 {
+     let n = ls.sel_pdf.len();
++    if ls.flat_lights {
++        return ls.sel_pdf.get(target).copied().unwrap_or(0.);
++    }
+     if n == 0 {
+         return 0.0;
+     }
+@@ -1310,6 +1351,10 @@ fn light_sel_pdf(ls: &LightSet, p: [f32; 3], target: usize) -> f32 {
+ #[inline]
+ fn select_light(ls: &LightSet, p: [f32; 3], u: f32) -> Option<(usize, f32)> {
+     let n = ls.sel_pdf.len();
++    if ls.flat_lights && n > 0 {
++        let idx = find_cdf(&ls.sel_cdf, u);
++        return Some((idx, ls.sel_pdf[idx]));
++    }
+     if n == 0 {
+         return None;
+     }
+diff --git a/crates/neoblender-render/src/pathtracer/transport.rs b/crates/neoblender-render/src/pathtracer/transport.rs
+index a7f36ef97534ad7c23d158b9049e0aa172183278..936fcf45395f57a8855ccdcf7f92871289b39e70 100644
+--- a/crates/neoblender-render/src/pathtracer/transport.rs
++++ b/crates/neoblender-render/src/pathtracer/transport.rs
+@@ -15,7 +15,8 @@ pub(crate) struct Transport {
+     pub caustics: u32,
+     pub volume: u32,
+     pub directional: u32,
+-    pub padding: [u32; 2],
++    pub flat_lights: u32,
++    pub padding: u32,
+ }
+
+ impl Transport {
+@@ -50,7 +51,8 @@ impl Transport {
+             inv_blur: if c.blur_glossy > 0. { c.blur_glossy.recip() } else { 0. },
+             caustics: u32::from(c.caustics_reflective) | (u32::from(c.caustics_refractive) << 1),
+             directional: u32::from(!reference && source.is_some()),
+-            padding: [0; 2],
++            flat_lights: u32::from(!reference && !c.use_light_tree),
++            padding: 0,
+         }
+     }
+
+@@ -86,6 +88,15 @@ mod tests {
+         assert_eq!(c.steps(12, false, false, true), 14);
+     }
+
++    #[test]
++    fn r8_light_selection_is_per_scene_and_never_overrides_reference() {
++        let legacy: CyclesSettings = serde_json::from_str(r#"{"use_light_tree":false}"#).unwrap();
++        assert_eq!(Transport::new(Some(legacy), false, false).flat_lights, 1);
++        assert_eq!(Transport::new(Some(legacy), true, false).flat_lights, 0);
++        assert_eq!(Transport::new(None, false, false).flat_lights, 0);
++        assert!(serde_json::from_str::<CyclesSettings>("{}").unwrap().use_light_tree);
++    }
++
+     #[test]
+     fn r7_defaults_distinguish_omitted_values_and_zero() {
+         let partial: CyclesSettings = serde_json::from_str(
+diff --git a/neoblender_bridge/compiler.py b/neoblender_bridge/compiler.py
+index b6cb9ff9f71648ba58156329fefc1a7eace58f58..2926413f525a47170ce4c2df7f534c1b55d8da09 100644
+--- a/neoblender_bridge/compiler.py
++++ b/neoblender_bridge/compiler.py
+@@ -139,6 +139,7 @@ def configure_render_look(scene: bpy.types.Scene, cycles=None, preserve=False) -
+         "blur_glossy": 1.0,
+         "caustics_reflective": True,
+         "caustics_refractive": True,
++        "use_light_tree": True,
+         "pixel_filter_type": "BLACKMAN_HARRIS",
+         "filter_width": 1.5,
+     }
