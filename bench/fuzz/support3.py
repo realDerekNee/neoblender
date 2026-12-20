@@ -1,12 +1,13 @@
 """Recheck paired ablations, including the exact duplicates and unresolved inputs."""
 import argparse
 from collections import Counter
+import json
 from math import hypot
 from pathlib import Path
 import statistics
 
 import fog3
-from paired import collect, np
+from paired import SEEDS, collect, np
 from cohort import group
 from fuzz_figures import mean
 import ports3
@@ -16,6 +17,40 @@ from review2 import write
 
 def status(rows):
     return Counter(group(r) for r in rows.values())
+
+
+def acceleration(d,out):
+    # Eight processes. In each, two sets of eight scenes with distinct triangle
+    # counts so the matte -> glass transition always starts a new build.
+    cases = read(d/"recipes.json")
+    plan = read(d/"plan.json")
+    if sorted(cases)!=[a+str(i) for a in "ab" for i in range(8)]:
+        raise ValueError("incomplete refit sequence")
+    rows = []
+    variants = [("baseline","normal",1,1,1),("rebuild","fresh",1,1,1),
+                ("static","static",1,1,1),("noskip","noskip",1,1,1),
+                ("fused","normal",1,1,0),("legacy","normal",0,1,1),
+                ("shipping","normal",0,0,1),("core","normal",1,0,1)]
+    for name,mode,core,ref,wf in variants:
+        path = d/name
+        log = [json.loads(r) for r in (path/"data.jsonl").read_text().splitlines()]
+        if [r["name"] for r in log] != sorted(plan["cases"]):
+            raise ValueError("incorrect render order")
+        for r in log:
+            v = plan["cases"][r["name"]]
+            if (r["spp"],r["seed"],r["device"],r["denoiser"])!=(v["spp"],v["seed"],"metal","none"):
+                raise ValueError(name)
+        for key in sorted(cases):
+            v = cases[key]
+            x = mean(path,key,v)
+            if x.shape!=(12,12,3) or len(SEEDS)!=2:
+                raise ValueError("unexpected frame")
+            rows.append(dict(variant=name,FUZZ_AS=mode,NB_RENDER_CORE=core,NB_PHYSICS_REFERENCE=ref,
+                             NB_WAVEFRONT=wf,scene=key,faces=str(v["objects"]["hero"]["faces"]),
+                             mean=float(x.mean()),white=int(np.all(x==1.,axis=-1).sum())))
+        print(name,[(r["scene"],round(r["mean"],4),r["white"]) for r in rows
+                    if r["variant"]==name and r["scene"] in ("a0","a1","b0","b1")])
+    write(out/"acceleration.csv",rows)
 
 
 def optics(root, out):
@@ -104,10 +139,12 @@ if __name__=="__main__":
     p.add_argument("root",type=Path)
     p.add_argument("src",type=Path)
     p.add_argument("out",type=Path)
-    p.add_argument("--only",nargs="+",default=["fog","optics","ports","angular"])
+    p.add_argument("--only",nargs="+",default=["fog","optics","ports","angular","acceleration"])
     p.add_argument("--after",default="guarded")
     a=p.parse_args()
     a.out.mkdir(parents=True,exist_ok=True)
+    if "acceleration" in a.only:
+        acceleration(a.root/"asprobe",a.out)
     if "optics" in a.only:
         optics(a.root,a.out)
     if "fog" in a.only:

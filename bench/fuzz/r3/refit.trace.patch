@@ -1,0 +1,41 @@
+diff --git a/crates/neoblender-render/src/metal_pt.rs b/crates/neoblender-render/src/metal_pt.rs
+index d339a7a..7ccb3f1 100644
+--- a/crates/neoblender-render/src/metal_pt.rs
++++ b/crates/neoblender-render/src/metal_pt.rs
+@@ -2407,13 +2407,16 @@ fn render_attempt(
+         // Non-indexed, xyz, one geometry per opacity class. A source AS can
+         // be refitted iff both descriptors keep the same primitive counts.
+         // Rebuild periodically to bound tree degradation after large edits.
++        let probe = std::env::var("FUZZ_AS").unwrap_or_default();
++        eprintln!("fresh geometry: {:?}", verts[0]);
+         let source = sc_guard.as_ref().filter(|old| {
++            probe != "fresh" && probe != "static" &&
+             core && old.refits.is_some_and(|count| count < 8)
+                 && old.n_opaque as usize == ids[0].len()
+                 && old.n_transp == ids[1].len()
+         });
+-        let refits = core.then(|| source.and_then(|old| old.refits).map_or(0, |n| n + 1));
+-        if dbg && core {
++        let refits = (core && probe != "static").then(|| source.and_then(|old| old.refits).map_or(0, |n| n + 1));
++        if core {
+             eprintln!("nb: still AS refit generation {}", refits.unwrap_or(0));
+         }
+         let mut accels: Vec<Retained<ProtocolObject<dyn MTLAccelerationStructure>>> = Vec::new();
+@@ -2435,7 +2438,7 @@ fn render_attempt(
+                 geo.setOpaque(k == 0);
+                 geo.setAllowDuplicateIntersectionFunctionInvocation(false);
+                 let desc = MTLPrimitiveAccelerationStructureDescriptor::descriptor();
+-                if core {
++                if core && probe != "static" {
+                     desc.setUsage(MTLAccelerationStructureUsage::Refit);
+                 }
+                 let gd: Retained<MTLAccelerationStructureGeometryDescriptor> = Retained::into_super(geo);
+@@ -2500,7 +2503,7 @@ fn render_attempt(
+         });
+     }
+     let sc = sc_guard.as_ref().unwrap();
+-    let source_query = core && (sc.large_geometry || needs_source_query(cam.eye));
++    let source_query = std::env::var("FUZZ_AS").as_deref() != Ok("noskip") && core && (sc.large_geometry || needs_source_query(cam.eye));
+     if dbg {
+         eprintln!(
+             "nb: Metal core={core} source_query={source_query} refittable={} lights={} selection={di}",

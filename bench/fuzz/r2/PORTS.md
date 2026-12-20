@@ -1,5 +1,7 @@
 # 首轮十项移植清单
 
+[第二轮六项和第三轮移植清单](../r3/PORTS.md)
+
 每项都是可单独 cherry-pick 的 Git 提交，父提交均为物理审查线 `90dd5dd1cb329dc25ccb1713502bbf6e622c8960`。每个提交都带 Rust 测试和 `bench/physics/fuzz/<编号-名称>.json`，内含最小配方和所需对照。移植包不包含次表面入口、首轮粗玻璃部分修正或第二轮的渲染改动。
 
 [Git 提交包](ports.bundle) · [完整 SHA、父提交、测试名及场景路径](ports.json)

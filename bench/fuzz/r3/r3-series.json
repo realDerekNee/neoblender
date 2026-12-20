@@ -1,0 +1,86 @@
+{
+  "16-depart": {
+    "base": "23ca16ae0ed20d6e1485c78a910ab184d37e9bd2",
+    "commit": "b4cc22419f54b4fa4039861b8621bd4d89d2c843",
+    "title": "Retain source triangle exclusion after short legs in large reference scenes",
+    "cases": [
+      "min_r4604",
+      "r4604_meters",
+      "r4604_millimeters",
+      "r6148_meters",
+      "r6148_millimeters"
+    ],
+    "tests": [],
+    "recipe": "bench/physics/fuzz/16-depart.json",
+    "portable": "0637af73766310266210b3fa924698f7b6f95be7",
+    "portable_base": "373beb0f83a3cbaddee32da0c5392aa551bf327b"
+  },
+  "17-diagonal": {
+    "base": "be088a38fe2eea1ea5647888ac031f907e0ab827",
+    "commit": "bba31bc44497511f58d39898be419174c8f2c3c6",
+    "title": "Validate shared corner slots before a Metal still refit and cover long-lens triangle rotations",
+    "cases": [
+      "a0_build",
+      "a1_rotate",
+      "b0_build",
+      "b1_rotate"
+    ],
+    "tests": [
+      "metal_refit_preserves_shared_corners"
+    ],
+    "recipe": "bench/physics/fuzz/17-diagonal.json",
+    "portable": "a712112cbf8556e210d973c83088cd1b8de5b66b",
+    "portable_base": "0637af73766310266210b3fa924698f7b6f95be7"
+  },
+  "18-volume": {
+    "base": "e9576f4b348753087ffcd8e4484bff2efcee4254",
+    "commit": "18176fd1f3dcb6e90d8bf1daa9bb0de99cb14ad4",
+    "title": "Add an optional phase continuation to both Metal paths and separate unlit world volumes from local illumination",
+    "cases": [
+      "sun",
+      "local",
+      "zero"
+    ],
+    "tests": [
+      "test_dark_retry",
+      "test_sun_and_finite_volume_are_distinct"
+    ],
+    "recipe": "bench/physics/fuzz/18-volume.json",
+    "portable": "1036b35e6132e6f5579d730fb4023b872b2ec388",
+    "portable_base": "a712112cbf8556e210d973c83088cd1b8de5b66b"
+  },
+  "19-directional": {
+    "base": "18176fd1f3dcb6e90d8bf1daa9bb0de99cb14ad4",
+    "commit": "c25331c3c004dead021e532e93a403d2e0e85cbe",
+    "title": "Expose directional Cycles layer and multiscatter evaluation independently of reciprocal physics and path limits",
+    "cases": [
+      "exit_front_150_94_100",
+      "exit_back_150_94_100",
+      "r2048_meters",
+      "r9708",
+      "smooth_point"
+    ],
+    "tests": [
+      "cycles_directional_bsdf"
+    ],
+    "recipe": "bench/physics/fuzz/19-directional.json",
+    "portable": "6486acfcd678f16d4cf24077cbf47accfba13c9e",
+    "portable_base": "1036b35e6132e6f5579d730fb4023b872b2ec388"
+  },
+  "20-delta": {
+    "base": "17807769d37de77a70d775ff3406ae2ae303239b",
+    "commit": "5de952b8e8fcf69d5852015f2733f7f44da6ada9",
+    "title": "Keep zero-width product lobes out of continuous direct-light estimates on Metal and CPU",
+    "cases": [
+      "smooth_point",
+      "smooth_world",
+      "smooth_principled"
+    ],
+    "tests": [
+      "smooth_point_does_not_pick_up_a_continuous_specular_peak"
+    ],
+    "recipe": "bench/physics/fuzz/20-delta.json",
+    "portable": "38840b084b291362e608db581ed2f06b049f23a1",
+    "portable_base": "6486acfcd678f16d4cf24077cbf47accfba13c9e"
+  }
+}

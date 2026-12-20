@@ -22,3 +22,32 @@ git bundle verify bench/fuzz/r3/r2-series.bundle
 git bundle unbundle bench/fuzz/r3/r2-series.bundle
 git diff --exit-code b4cc224 9d257ba -- crates
 ```
+
+## 第三轮
+
+[完整提交和父提交、配方路径、测试名](r3-series.json) · [基于审查线 R5 的 Git 包](r3-series.bundle) · [本轮报告](REPORT.md) · [重放命令](USAGE.md)
+
+本分支已经按顺序接入远端 `audit/port-r5-fuzz-vs-cycles` 的 `f0e7ee8` 和 `373beb0`，落地为 `2c7a058` 和 `db65051`，两对稳定补丁 ID 一致。请勿重复取这两项或首轮十项。远端 R5 的父线 `e937fe3` 已有 11–15，和 `b4cc224` 的渲染树只差 16。包中第一项专为这个差异补齐。已有 16 的线直接跳过。
+
+| 编号 | 原提交 | 原父提交 | 带场景提交 | 带场景父提交 | 修改和最小复现 |
+|---|---|---|---|---|---|
+| 16-depart | `b4cc224` | `23ca16a` | `0637af7` | `373beb0` | 与 R2 第 16 项同一补丁。使用 `min_r4604` 和两个米、毫米对照。 |
+| 17-diagonal | `bba31bc` | `be088a3` | `a712112` | `0637af7` | Metal 静帧加速结构更新前，分别检查不透明和透明三角形在首次构建时重合的角点是否仍然重合。变更时重建。依次渲染 [a0_build、a1_rotate](regressions/diagonal.json)，再看相同顺序的玻璃对照。 |
+| 18-volume | `18176fd` | `e9576f4` | `1036b35` | `a712112` | 给 Metal 两条物理路径增加可选的第一次介质散射后的延续。用 [sun、local、zero](regressions/volume.json) 隔离光源和反弹数。每批只放相同体积深度的场景。 |
+| 19-directional | `c25331c` | `18176fd` | `6486acf` | `1036b35` | CPU 和 Metal 同时支持 Cycles 方向性多散射和分层。用 [内部正视反射、透射、r2048、r9708](regressions/directional.json) 和 [smooth_point](regressions/smooth.json)。对方向性方案保留独立开关。 |
+| 20-delta | `5de952b` | `1780776` | `38840b0` | `6486acf` | 产品路径把零有效粗糙度的镜面事件从连续直接光估计中排除，保留离散采样。用 [smooth_point、smooth_world、smooth_principled](regressions/smooth.json) 区分点灯和环境。 |
+
+### 移植边界
+
+- 17 可单独取。两帧须在同一渲染进程内按键名顺序执行。若逐帧重启，每次都是首次构建。Rust 测试名为 `metal_refit_preserves_shared_corners`。独立动画缓存有自己的更新逻辑，本项只改静帧缓存。
+- 18 需要 `NB_PHYSICS_REFERENCE=1 NB_VOLUME_BOUNCES=1`，Cycles 也设为 1。默认仍为 0。当前只支持额外一次体积反弹。它与 R5 的雾中发光物钳位测试相互独立。
+- 19 在 `NB_PHYSICS_REFERENCE=1 NB_CYCLES_BSDF=1` 下生效，保留参考档的路径预算。物理互易性测试须另起进程并移除第二个变量。移植时保留两种口径，不能把方向性补偿的过关数记成 P6 过关数。若单取 19，注意 `metal_pt.rs` 相邻的体积开关和 `metal_pt.metal` 的函数常量。
+- 20 不需要额外开关。产品档和不钳位对照应分别启动进程。19 和 20 均包含 Rust 单测。表中 18 的测试入口在对拍生成器中。
+- 原提交和带场景版二选一。包内提交只携带渲染代码、内嵌测试和各自的 `bench/physics/fuzz/<编号-名称>.json`。引用仓库的 `bench/fuzz` 脚本可按 [重放说明](USAGE.md) 执行。已核对按包内顺序落地后的整个 `crates` 树与 `bba31bc` 一致。未替其他分支执行移植。
+
+```sh
+git fetch origin audit/port-r5-fuzz-vs-cycles
+git bundle verify bench/fuzz/r3/r3-series.bundle
+git bundle unbundle bench/fuzz/r3/r3-series.bundle
+git diff --exit-code bba31bc 38840b0 -- crates
+```
