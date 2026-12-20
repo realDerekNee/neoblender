@@ -1661,6 +1661,9 @@ fn system_default_device() -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
 fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retained<ProtocolObject<dyn MTLLibrary>>> {
     if crate::pathtracer::physics_reference() || !crate::pathtracer::reciprocal_bsdf()
         || crate::pathtracer::filter_glossy() || !crate::pathtracer::physics_unclamped()
+        // R6 product shaders use the generic material layout by default.
+        // Specialised uploads must also compile the corresponding variant.
+        || layer_mean_enabled()
         || PRECOMPILED_LIB.is_empty()
         || neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some()
     {
@@ -2278,8 +2281,7 @@ fn sort_opaque_paths(transmission: bool, transparent: bool, volume: bool, ordina
 fn layer_mean_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
-        crate::pathtracer::physics_reference()
-            && crate::pathtracer::reciprocal_bsdf()
+        crate::pathtracer::specialized_transport()
             && neoblender_ir::envvar::var("CORE_LAYER_MEAN").map_or_else(|_| trace_preset(), |x| x == "1")
     })
 }
@@ -3051,12 +3053,17 @@ fn render_attempt(
     lap("upload", tp);
     let tp = std::time::Instant::now();
     let glass_guide = if (crate::pathtracer::physics_reference() || crate::pathtracer::reciprocal_bsdf())
-            && ls.mirror_plane[..3].iter().any(|&x| x != 0.) {
-            // A negative signed height distinguishes a plane from a glass cone.
-            if ls.mirror_plane[3] > 0. { ls.mirror_plane.map(|x| -x) } else { ls.mirror_plane }
-        } else if crate::pathtracer::physics_reference() {
-            [0.; 4]
-        } else if core && has_transmission && neoblender_ir::envvar::var("CORE_GI").as_deref() == Ok("glass") {
+        && ls.mirror_plane[..3].iter().any(|&x| x != 0.)
+    {
+        // A negative signed height distinguishes a plane from a glass cone.
+        if ls.mirror_plane[3] > 0. {
+            ls.mirror_plane.map(|x| -x)
+        } else {
+            ls.mirror_plane
+        }
+    } else if crate::pathtracer::physics_reference() {
+        [0.; 4]
+    } else if core && has_transmission && neoblender_ir::envvar::var("CORE_GI").as_deref() == Ok("glass") {
         glass_proposal(tris, &mats)
     } else {
         [0.; 4]
@@ -3386,6 +3393,13 @@ fn render_attempt(
             eprintln!(
                 "nb: trace preset={preset} fixed={fixed} sort_hits={sort} materials={}",
                 material_specialization()
+            );
+            eprintln!(
+                "nb: transport reference={} reciprocal={} unclamped={} filter_glossy={}",
+                crate::pathtracer::physics_reference(),
+                crate::pathtracer::reciprocal_bsdf(),
+                crate::pathtracer::physics_unclamped(),
+                crate::pathtracer::filter_glossy()
             );
         }
         let shade = ShadeSpec::for_still(

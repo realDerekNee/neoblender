@@ -54,21 +54,55 @@ pub(crate) fn cycles_bsdf() -> bool {
 // Keep the old model available for frozen draws and for single-variable controls.
 pub(crate) fn reciprocal_bsdf() -> bool {
     static OPT: OnceLock<bool> = OnceLock::new();
-    *OPT.get_or_init(|| (physics_reference() || neoblender_ir::envvar::var("LEGACY_TRANSPORT").as_deref() != Ok("1"))
-        && !cycles_bsdf())
+    *OPT.get_or_init(|| {
+        (physics_reference() || neoblender_ir::envvar::var("LEGACY_TRANSPORT").as_deref() != Ok("1")) && !cycles_bsdf()
+    })
+}
+
+// The R6 product preset shares the reciprocal closure. Allow its explicit
+// still preset to reuse the physical layer integrals and the same optional
+// glass reconstruction without changing its eight-event glossy limit.
+fn use_shared_model(reference: bool, reciprocal: bool, preset: bool, unclamped: bool, blur: bool) -> bool {
+    reciprocal && (reference || (preset && unclamped && !blur))
+}
+
+pub(crate) fn specialized_transport() -> bool {
+    use_shared_model(
+        physics_reference(),
+        reciprocal_bsdf(),
+        crate::renderer_core_enabled() && neoblender_ir::envvar::var("CORE_TRACE").as_deref() == Ok("1"),
+        physics_unclamped(),
+        filter_glossy(),
+    )
+}
+
+#[test]
+fn r6_product_specialization_needs_an_explicit_unclamped_reciprocal_preset() {
+    assert!(use_shared_model(true, true, false, true, false));
+    assert!(use_shared_model(false, true, true, true, false));
+    assert!(!use_shared_model(false, true, false, true, false));
+    assert!(!use_shared_model(false, true, true, false, false));
+    assert!(!use_shared_model(false, true, true, true, true));
+    for reference in [false, true] {
+        assert!(!use_shared_model(reference, false, true, true, false));
+    }
 }
 
 pub(crate) fn filter_glossy() -> bool {
     static OPT: OnceLock<bool> = OnceLock::new();
-    *OPT.get_or_init(|| !physics_reference() && (!reciprocal_bsdf()
-        || neoblender_ir::envvar::var("FILTER_GLOSSY").as_deref() == Ok("1")))
+    *OPT.get_or_init(|| {
+        !physics_reference()
+            && (!reciprocal_bsdf() || neoblender_ir::envvar::var("FILTER_GLOSSY").as_deref() == Ok("1"))
+    })
 }
 
 pub(crate) fn physics_unclamped() -> bool {
     static OPT: OnceLock<bool> = OnceLock::new();
-    *OPT.get_or_init(|| physics_reference()
-        || neoblender_ir::envvar::var("PHYSICS_UNCLAMPED").as_deref() == Ok("1")
-        || (reciprocal_bsdf() && neoblender_ir::envvar::var("CLAMP_INDIRECT").as_deref() != Ok("1")))
+    *OPT.get_or_init(|| {
+        physics_reference()
+            || neoblender_ir::envvar::var("PHYSICS_UNCLAMPED").as_deref() == Ok("1")
+            || (reciprocal_bsdf() && neoblender_ir::envvar::var("CLAMP_INDIRECT").as_deref() != Ok("1"))
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -219,7 +253,11 @@ pub struct PathTraceStats {
 const MAX_DIFFUSE: u32 = 4;
 const MAX_GLOSSY: u32 = 8;
 fn glossy_limit() -> u32 {
-    if reciprocal_bsdf() { MAX_GLOSSY } else { 4 }
+    if reciprocal_bsdf() {
+        MAX_GLOSSY
+    } else {
+        4
+    }
 }
 #[cfg(target_os = "macos")]
 pub(crate) fn opaque_product_budget() -> u32 {
@@ -1041,7 +1079,8 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
         }
     }
     let mut mirror_plane = [0.; 4];
-    if (physics_reference() || reciprocal_bsdf()) && neoblender_ir::envvar::var("PHYSICS_CONNECT").as_deref() != Ok("0") {
+    if (physics_reference() || reciprocal_bsdf()) && neoblender_ir::envvar::var("PHYSICS_CONNECT").as_deref() != Ok("0")
+    {
         let mut largest = 0.;
         for tri in tris {
             let m = &mats[tri.mat_idx as usize].m;
@@ -2070,7 +2109,9 @@ pub(crate) fn coated_direction(rough: f32, cr: f32, ior: f32, mu: f32) -> [f32; 
 // L is the specular flux blocked on exit (see coat.rs). Apply T(wo)/<T>
 // using the same redistribution and quadrature in both directions.
 fn exit_layer(c: &Closure, kind: LobeKind, wo: [f32; 3]) -> f32 {
-    if !reciprocal_bsdf() { return 1.; }
+    if !reciprocal_bsdf() {
+        return 1.;
+    }
     if kind == LobeKind::Coat {
         return 1.;
     }
@@ -2423,7 +2464,9 @@ fn sample_closure(
         }
     };
     let (wo, correction) = match guide {
-        Some((ls, p)) if label == Label::Diffuse && (physics_reference() || reciprocal_bsdf()) => mirror_proposal(ls, p, l.n, u, wo)?,
+        Some((ls, p)) if label == Label::Diffuse && (physics_reference() || reciprocal_bsdf()) => {
+            mirror_proposal(ls, p, l.n, u, wo)?
+        }
         _ => (wo, 1.),
     };
     // geometric validity
@@ -5740,7 +5783,7 @@ fn finish_hdr(
     let final_hdr = if output == Output::Still
         && transmissive
         && spp >= 64
-        && physics_reference()
+        && (physics_reference() || specialized_transport())
         && win.w == win.film_w
         && win.h == win.film_h
         && (denoiser.starts_with("oidn") || denoiser == "metal-nn")
@@ -7180,11 +7223,33 @@ fn cycles_directional_bsdf() {
     assert!(cycles_bsdf() && !reciprocal_bsdf() && physics_unclamped());
     let n = [0., 0., 1.];
     let material = |transmission, roughness, metallic| MatInfo {
-        m: Material { ior: 1.5, transmission, roughness, metallic, ..Default::default() },
-        emission: [0.; 3], transparency: 0., bump: None, has_proc: false, maps: None,
+        m: Material {
+            ior: 1.5,
+            transmission,
+            roughness,
+            metallic,
+            ..Default::default()
+        },
+        emission: [0.; 3],
+        transparency: 0.,
+        bump: None,
+        has_proc: false,
+        maps: None,
     };
     let make = |mi: &MatInfo, back| {
-        build_closure(mi, [1.; 3], mi.m.roughness, mi.m.metallic, [0.; 3], n, n, n, back, 0., None)
+        build_closure(
+            mi,
+            [1.; 3],
+            mi.m.roughness,
+            mi.m.metallic,
+            [0.; 3],
+            n,
+            n,
+            n,
+            back,
+            0.,
+            None,
+        )
     };
     // Integrate the reflection hemisphere only. A white furnace alone hides
     // the exchange between transmission and reflection on a rough interface.
@@ -7209,9 +7274,23 @@ fn cycles_directional_bsdf() {
 fn smooth_point_does_not_pick_up_a_continuous_specular_peak() {
     let n = [0., 0., 1.];
     for kind in [LobeKind::Metal, LobeKind::Spec, LobeKind::Coat, LobeKind::Glass] {
-        let l = Lobe { kind, n, alpha: 0., eta: 1.5, weight: [1.; 3], sw: 1., ..EMPTY_LOBE };
+        let l = Lobe {
+            kind,
+            n,
+            alpha: 0.,
+            eta: 1.5,
+            weight: [1.; 3],
+            sw: 1.,
+            ..EMPTY_LOBE
+        };
         assert_eq!(eval_lobe(&l, n, n, false), ([0.; 3], 0.));
-        let mut c = Closure { lobes: [EMPTY_LOBE; MAX_LOBES], n: 0, ng: n, sw_sum: 0., emission: [0.; 3] };
+        let mut c = Closure {
+            lobes: [EMPTY_LOBE; MAX_LOBES],
+            n: 0,
+            ng: n,
+            sw_sum: 0.,
+            emission: [0.; 3],
+        };
         c.push(l);
         let (wo, _, mass, label) = sample_closure(&c, n, [0.; 4], None).unwrap();
         assert!(label == Label::Mirror && mass > 0.);
