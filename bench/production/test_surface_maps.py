@@ -15,13 +15,65 @@ from surface_maps import (
     box_weights,
     constant_color,
     displaced_points,
+    generated_sheet,
     native,
+    plane_coords,
+    split_sheets,
     srgb,
+    stage_plane,
     static_uv,
 )
 
 
 class SurfaceMaps(unittest.TestCase):
+    def test_plane_rejects_view_dependent_coordinates_without_replacing_tiles(self):
+        tree = SimpleNamespace(
+            nodes=[
+                SimpleNamespace(
+                    type="TEX_COORD",
+                    mute=False,
+                    object=None,
+                    outputs=[SimpleNamespace(name="Camera", is_linked=True)],
+                )
+            ]
+        )
+        mat = SimpleNamespace(node_tree=tree)
+        tiles = [(mat, "p", 0, "Color"), (mat, "p", 2, "Roughness")]
+        source = list(tiles)
+        rec = {"base_tile": 0, "roughness_tile": 1}
+        self.assertIsNone(stage_plane(None, rec, tiles, None, None))
+        self.assertEqual(tiles, source)
+        self.assertEqual(rec, {"base_tile": 0, "roughness_tile": 1})
+
+    def test_solidify_retains_distinct_generated_depths_and_side_material(self):
+        blocks = [["prev", 6], ["material", 5]]
+        planes = {}
+        sheet = ((0, 0, -0.1), (2, 2, 0), (0, 0, 0), (1, 1, 1), 0.0)
+        depth = np.array([[0] * 3, [0] * 3, [-0.1] * 3, [0, 0, -0.1], [0] * 3])
+        split_sheets(blocks, depth, sheet, planes)
+        self.assertEqual([b[1] for b in blocks], [6, 2, 1, 1, 1])
+        self.assertEqual(len(planes), 2)
+        for (_, layer), ranges in planes.items():
+            for block in ranges:
+                block[0] = plane_coords(layer)[1][1][2]
+        self.assertEqual([b[0] for b in blocks], ["prev", 0.5, 0.45, "material", 0.5])
+
+    def test_generated_requires_matching_vertices_in_every_layer(self):
+        v = np.array([[0.0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]])
+        layers = np.vstack([v, v - [0, 0, 0.1]])
+        ctx = ((0, 0, 0), (1, 1, 1))
+        self.assertIsNotNone(generated_sheet(v, layers, *ctx))
+        self.assertIsNone(generated_sheet(v, layers[:-1], *ctx))
+        self.assertIsNone(generated_sheet(v, layers + [0, 0, 1], *ctx))
+        layers[5, 0] += 0.01
+        self.assertIsNone(generated_sheet(v, layers, *ctx))
+
+    def test_generated_uses_original_texspace_not_solidified_depth(self):
+        obj, gen = plane_coords(((-3, -1, -0.1), (3, 2, 0), (0, 1, 0), (3, 2, 1), 0.0))
+        np.testing.assert_allclose(obj[1], [-3, -1, 0])
+        np.testing.assert_allclose(gen[1], [0, 0, 0.5])
+        np.testing.assert_allclose(gen[0] + gen[1], [1, 0.75, 0.5])
+
     def test_fold_only_uniform_attributes_common_to_all_instances(self):
         white = np.ones((3, 4), dtype="f")
         first = constant_color((), white)

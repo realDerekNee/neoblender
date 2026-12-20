@@ -465,6 +465,7 @@ class Materials:
         self.instance_tiles = {}
         self.audit = {}
         self.planes = {}
+        self.generated_planes = {}
         self.hair_grid = set()
 
     def tile(self, mat, sock, field):
@@ -1029,10 +1030,24 @@ class Materials:
 
     def bake(self, source_scene, size=384):
         from height_fields import plan, stage, stage_product
-        from surface_maps import stage_bump, stage_cutout, stage_pair, stage_two_scales
+        from surface_maps import stage_bump, stage_cutout, stage_pair, stage_plane, stage_two_scales
 
         limit = source_scene.cycles.texture_limit_render if source_scene.render.use_simplify else "OFF"
         limit = int(limit) if limit.isdecimal() else None
+        for i, ((key, plane), blocks) in enumerate(self.generated_planes.items()):
+            variant = f"{key} [planar layer {i}]"
+            rec = dict(self.table[key])
+            if variant in self.table or not stage_plane(out, rec, self.tiles, limit, plane):
+                continue
+            self.table[variant] = rec
+            info = self.audit[variant] = dict(self.audit[key])
+            info["approximations"] = [
+                s for s in info["approximations"] if s not in ("bump omitted", "TEX_NOISE on flat tile")
+            ]
+            info["approximations"].append("planar object and generated coordinates with sampled scalar fields")
+            info["original_texture_space"] = [list(plane[2]), list(plane[3]), plane[4]]
+            for block in blocks:
+                block[0] = variant
         for key, rec in self.table.items():
             stage_pair(out, rec, self.tiles, limit)
             if stage_cutout(out, rec, self.tiles, limit):

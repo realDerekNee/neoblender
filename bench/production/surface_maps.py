@@ -570,7 +570,91 @@ def static_uv(socket):
     return images
 
 
-def chart(out, mat, base, bump, rough, width, height):
+def generated_sheet(original, evaluated, center, radius):
+    """Keep the original texture space only for intact planar layers.
+
+    Blender may append a node modifier for legacy normal smoothing. Check
+    each evaluated vertex instead of inferring topology from the name.
+    """
+    n = len(original)
+    if (
+        not n
+        or len(evaluated) not in (n, 2 * n)
+        or np.ptp(original[:, 2]) >= 1.0e-6
+        or np.any(np.asarray(radius) <= 0)
+    ):
+        return
+    layers = evaluated.reshape(-1, n, 3)
+    if not np.allclose(layers[:, :, :2], original[:, :2], rtol=0, atol=1.0e-6):
+        return
+    if np.any(np.ptp(layers[:, :, 2], axis=1) >= 1.0e-6):
+        return
+    z = float(original[0, 2])
+    if not np.any(np.abs(layers[:, 0, 2] - z) < 1.0e-6):
+        return
+    return (
+        tuple(evaluated.min(0)),
+        tuple(evaluated.max(0)),
+        tuple(center),
+        tuple(radius),
+        z,
+    )
+
+
+def split_sheets(blocks, depth, sheet, pending):
+    """Split contiguous material ranges without reordering any triangles.
+
+    Side faces and failed charts retain the original material. Only rewrite
+    a range's key after the corresponding map successfully bakes.
+    """
+    key, count = blocks.pop()
+    assert depth.shape == (count, 3)
+    current = object()
+    for tri in depth:
+        z = None
+        if np.ptp(tri) < 1.0e-6:
+            z = float(tri[0])
+            if abs(z - sheet[-1]) < 1.0e-6:
+                z = sheet[-1]
+        if current != z:
+            block = [key, 0]
+            blocks.append(block)
+            current = z
+            if z is not None:
+                pending.setdefault((key, (*sheet[:-1], z)), []).append(block)
+        block[1] += 1
+
+
+def plane_coords(plane):
+    """Object and Generated coordinates as affine maps of a single layer."""
+    lo, hi, center, radius, z = plane
+    offset = np.array([*lo[:2], z], dtype=float)
+    scale = np.array([*(np.subtract(hi, lo)[:2]), 0], dtype=float)
+    diameter = 2 * np.asarray(radius, dtype=float)
+    return (scale, offset), (scale / diameter, 0.5 + (offset - center) / diameter)
+
+
+def link_plane(tree, plane):
+    from materials import replace_output
+
+    uv = tree.nodes.new("ShaderNodeTexCoord").outputs["UV"]
+    coords = []
+    for scale, offset in plane_coords(plane):
+        apply = tree.nodes.new("ShaderNodeVectorMath")
+        apply.operation = "MULTIPLY_ADD"
+        tree.links.new(uv, apply.inputs[0])
+        apply.inputs[1].default_value = tuple(scale)
+        apply.inputs[2].default_value = tuple(offset)
+        coords.append(apply.outputs[0])
+    for n in list(tree.nodes):
+        if n.type == "TEX_COORD":
+            replace_output(tree, n.outputs["Object"], coords[0])
+            replace_output(tree, n.outputs["Generated"], coords[1])
+        if n.type == "TEX_NOISE" and not n.inputs["Vector"].is_linked:
+            tree.links.new(coords[1], n.inputs["Vector"])
+
+
+def chart(out, mat, base, bump, rough, width, height, plane=None):
     """Unlit linear EXR. Left panel is RGB. Right panel is (height, roughness, 0)."""
     import bpy
     import OpenEXR
@@ -593,6 +677,8 @@ def chart(out, mat, base, bump, rough, width, height):
             material = mat.copy()
             copies.append(material)
             tree = material.node_tree
+            if plane is not None:
+                link_plane(tree, plane)
             for n in list(tree.nodes):
                 if n.type == "OUTPUT_MATERIAL":
                     tree.nodes.remove(n)
@@ -635,6 +721,119 @@ def chart(out, mat, base, bump, rough, width, height):
         for m in copies:
             bpy.data.materials.remove(m)
         path.unlink(missing_ok=True)
+
+
+def stage_plane(out, rec, tiles, limit, plane):
+    """Sample a static gradient and procedural scalar field on a flat sheet."""
+    if (
+        "base_tile" not in rec
+        or "roughness_tile" not in rec
+        or any(
+            k in rec
+            for k in (
+                "height_field",
+                "noise_bump",
+                "normal_tile",
+                "overlay",
+                "shadow_source",
+                "uv_repeat",
+            )
+        )
+    ):
+        return
+    j, k = rec["base_tile"], rec["roughness_tile"]
+    base, rough = tiles[j], tiles[k]
+    mat = base[0]
+    tree = mat.node_tree
+    allowed = {
+        "OUTPUT_MATERIAL",
+        "BSDF_PRINCIPLED",
+        "MIX",
+        "TEX_GRADIENT",
+        "TEX_NOISE",
+        "TEX_COORD",
+        "BUMP",
+        "MAPPING",
+        "INVERT",
+        "FRAME",
+        "REROUTE",
+    }
+    if any(
+        n.type not in allowed
+        or n.mute
+        or (
+            n.type == "TEX_COORD"
+            and (
+                n.object
+                or any(
+                    p.is_linked and p.name not in {"Object", "Generated"}
+                    for p in n.outputs
+                )
+            )
+        )
+        for n in tree.nodes
+    ):
+        return
+    root = tree.get_output_node("CYCLES")
+    bsdf = root and linked(root.inputs["Surface"], "BSDF_PRINCIPLED")
+    if (
+        not bsdf
+        or bsdf.name != base[1]
+        or rough[:2] != base[:2]
+        or base[3] != "Color"
+        or rough[3] != "Roughness"
+    ):
+        return
+    bump = linked(bsdf.inputs["Normal"], "BUMP", "Normal")
+    if (
+        not bump
+        or not bump.inputs["Height"].is_linked
+        or getattr(bump, "use_object_space", False)
+        or any(
+            bump.inputs[key].is_linked
+            for key in ("Normal", "Strength", "Distance", "Filter Width")
+        )
+        or bump.inputs["Filter Width"].default_value != 1
+    ):
+        return
+    size = min(limit or 2048, 2048)
+    if size < 64:
+        return
+    values = chart(out, mat, base, bump, rough, size, size, plane)
+    rgb, height, r = values[:, :size], values[:, size:, 0], values[:, size:, 1]
+    if not np.isfinite(values).all() or rgb.min() < -1.0e-5 or rgb.max() > 1.00001:
+        return
+    # Only gradients enter Bump. Keep signed or unbounded noise by changing
+    # its origin and compensating the chart range in the derivative scale.
+    span = float(np.ptp(height))
+    if span < 1.0e-6:
+        return
+    d = span * bump.inputs["Distance"].default_value * (-1 if bump.invert else 1)
+    strength = bump.inputs["Strength"].default_value
+    # A single material can be shared by opposite sides and several meshes.
+    # Keep the source and each layer's chart slots independent.
+    j, k = len(tiles), len(tiles) + 1
+    rec.update(base_tile=j, roughness_tile=k)
+    tiles.extend((base, rough))
+    i = len(tiles)
+    h = (height - height.min()) / span
+    np.save(out / f"field{i}.npy", pack(h, np.zeros_like(h)), allow_pickle=False)
+    rec.update(
+        normal_tile=i,
+        normal_strength=1.0,
+        height_field=[strength, d, 0.0, 2],
+        data_roughness=True,
+    )
+    native(out, rec, j, srgb(rgb))
+    native(
+        out,
+        rec,
+        k,
+        np.repeat(np.rint(r.clip(0, 1) * 255).astype(np.uint8)[:, :, None], 3, axis=2),
+    )
+    tiles[j], tiles[k] = (*base[:3], "Native"), (*rough[:3], "Native")
+    tiles.append(tiles[j])
+    return True
 
 
 def stage_bump(out, rec, tiles, limit):

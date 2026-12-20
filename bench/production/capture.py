@@ -15,7 +15,10 @@ from mathutils import Vector
 here = Path(__file__).resolve().parent
 sys.path[:0] = [str(here), str(here.parents[1] / "interop/web")]
 import portal
-from surface_maps import assign_frames, box_frame, box_uv, constant_color, displaced_points, displacement_graph
+from surface_maps import (
+    assign_frames, box_frame, box_uv, constant_color, displaced_points, displacement_graph, generated_sheet,
+    split_sheets,
+)
 from config import out, r, sc
 from materials import (
     Materials,
@@ -315,10 +318,19 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
             if tex is None or "box_blend" not in materials.table[materials.lookup(mat)]:
                 corners3[:, :, 6:] = box_uv(xyz, normal)
 
+        sheet = None
         if plane is not None:
             materials.planes[mat.name_full] = plane
             lo, hi = plane
             corners3[:, :, 6:] = (local[corners[selected], :2] - lo[:2]) / (hi - lo)[:2]
+            # The original mesh supplies the texture space. Each evaluated
+            # face supplies its own depth, including the back of Solidify.
+            if o.type == "MESH" and all(mod.type in {"SOLIDIFY", "NODES"} for mod in o.modifiers):
+                original = o.original.data
+                if 0 < len(original.vertices) <= 32 and not original.shape_keys:
+                    sheet = generated_sheet(
+                        data(original.vertices, "co", 3), local, original.texspace_location, original.texspace_size
+                    )
         pane = (
             not o.visible_shadow
             and not o.visible_diffuse
@@ -363,7 +375,12 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
                         shift = (2 * g - 1) * amount
                         shift.astype("<f4", copy=False).tofile(attributes)
                         result["corner_overlay"] = True
+        start = len(blocks)
         emit(f, mat, corners3, matrix, pane, variant, o.visible_shadow)
+        if sheet is not None and len(blocks) == start + 1 and start not in box_frames:
+            key = mat.name_full
+            if blocks[-1] == [key, len(selected)] and "roughness_tile" in materials.table[key]:
+                split_sheets(blocks, local[corners[selected], 2], sheet, materials.generated_planes)
 
 
 def curves(o, m):
