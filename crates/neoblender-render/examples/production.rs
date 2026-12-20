@@ -10,6 +10,10 @@ use neoblender_render::{PathTraceOptions, RenderDevice};
 use serde_json::{json, Value};
 use std::{fs, io::Read, path::Path, time::Instant};
 
+#[cfg(any(test, target_os = "macos"))]
+#[path = "production/film.rs"]
+mod film;
+
 fn read_json(path: &Path) -> Value {
     serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
 }
@@ -398,6 +402,7 @@ fn run_job(mut job: Value) {
     }
     let out = Path::new(job["out"].as_str().unwrap());
     let mut spec = read_json(&out.join("scene.json"));
+    let film = film::Exposure::read(&spec);
     let probe = job["probe"] == true;
     if probe && job["no_walk"] == true {
         for mat in spec["materials"].as_object_mut().unwrap().values_mut() {
@@ -455,7 +460,7 @@ fn run_job(mut job: Value) {
         width: spec["width"].as_u64().unwrap() as u32,
         height: spec["height"].as_u64().unwrap() as u32,
         max_bounces: spec["bounces"].as_u64().unwrap() as u32,
-        exposure: spec["exposure"].as_f64().unwrap() as f32,
+        exposure: film.display_ev(),
         samples: job["spp"].as_u64().unwrap() as u32,
         seed: job["seed"].as_u64().unwrap(),
         denoise: !job["ref"].as_bool().unwrap(),
@@ -727,12 +732,19 @@ fn run_job(mut job: Value) {
         assert_eq!(st.device, "metal");
         if probe {
             let name = format!("{}-{i}.aov", job["tag"].as_str().unwrap());
-            fs::rename(out.join("probe.aov"), out.join(name)).unwrap();
+            let probe = out.join("probe.aov");
+            if film.gain != 1. {
+                let mut bytes = fs::read(&probe).unwrap();
+                film.develop(&mut bytes);
+                fs::write(&probe, bytes).unwrap();
+            }
+            fs::rename(probe, out.join(name)).unwrap();
         }
         if chunks > 1 {
             let path = out.join("sample.aov");
-            let bytes = fs::read(&path).unwrap();
+            let mut bytes = fs::read(&path).unwrap();
             fs::remove_file(path).unwrap();
+            film.develop(&mut bytes);
             assert_eq!(bytes.len(), 8 + 36 * sum.len());
             assert!(
                 seen.insert(bytes[8..8 + 12 * sum.len()].to_vec()),
@@ -813,7 +825,7 @@ fn run_job(mut job: Value) {
                     px.copy_from_slice(&neoblender_render::tonemap::display_rgba8(
                         rgb,
                         opts.view,
-                        opts.exposure,
+                        film.view,
                     ));
                 }
             }
@@ -823,10 +835,10 @@ fn run_job(mut job: Value) {
             println!(
                 "RESULT {}",
                 json!({"refinement":refinement, "launch_to_png_ms":launch_to_png_ms,"seeds":seeds,"load_ms":load_ms,"ms":ms,"trace_ms":trace,"denoise_ms":den,"device":st.device,
-                     "denoiser":st.denoiser,"width":opts.width,"exposure":opts.exposure,"agx_exact":neoblender_render::tonemap::agx_is_exact()})
+                     "denoiser":st.denoiser,"width":opts.width,"exposure":film.view,"film_exposure":film.gain,"agx_exact":neoblender_render::tonemap::agx_is_exact()})
             );
             if job["keep_open"] == true {
-                first_frame::redraw(prepared.as_mut().unwrap(), out, &opts);
+                first_frame::redraw(prepared.as_mut().unwrap(), out, &opts, film);
             }
         }
     }

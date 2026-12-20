@@ -680,7 +680,7 @@ pub fn resident() {
 
 /// A repeat always starts tracing at sample zero. Inputs can only be
 /// replaced at a scene boundary after the host revalidates the manifest.
-pub fn redraw(still: &mut PreparedMetalStill<'_>, out: &Path, opts: &PathTraceOptions) {
+pub fn redraw(still: &mut PreparedMetalStill<'_>, out: &Path, opts: &PathTraceOptions, film: super::film::Exposure) {
     std::io::stdout().flush().unwrap();
     for line in std::io::stdin().lock().lines() {
         let request: Value = serde_json::from_str(&line.unwrap()).unwrap();
@@ -702,7 +702,7 @@ pub fn redraw(still: &mut PreparedMetalStill<'_>, out: &Path, opts: &PathTraceOp
             json!({"refinement":null,"seeds":[seed],"load_ms":0.,"ms":[elapsed],
                    "trace_ms":[stats.trace_ms],"denoise_ms":[stats.denoise_ms],
                    "device":stats.device,"denoiser":stats.denoiser,"width":opts.width,
-                   "exposure":opts.exposure,"agx_exact":neoblender_render::tonemap::agx_is_exact()})
+                   "exposure":film.view,"film_exposure":film.gain,"agx_exact":neoblender_render::tonemap::agx_is_exact()})
         );
         std::io::stdout().flush().unwrap();
     }

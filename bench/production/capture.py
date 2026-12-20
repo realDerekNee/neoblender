@@ -78,6 +78,7 @@ result = dict(
     height=r.resolution_y,
     frame=sc.frame_current,
     exposure=sc.view_settings.exposure,
+    film_exposure=sc.cycles.film_exposure,
     cycles={k: getattr(sc.cycles, k) for k in (
         "max_bounces", "diffuse_bounces", "glossy_bounces", "transmission_bounces",
         "transparent_max_bounces", "volume_bounces", "sample_clamp_direct",

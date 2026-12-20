@@ -199,6 +199,7 @@ print(
             blender=bpy.app.version_string,
             frame=sc.frame_current,
             exposure=sc.view_settings.exposure,
+            film_exposure=c.film_exposure,
             width=r.resolution_x,
             denoise=c.use_denoising,
             file_to_png_ms=None if job["ref"] else file_to_png_ms,
