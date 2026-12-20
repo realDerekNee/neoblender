@@ -127,6 +127,9 @@ def config(root, n):
             ("ref64e080", {**extra, "NB_ADAPTIVE": "0.08"}),
         ]
         return "813c674cfed4", ids, arm, modes, "ref80e090", n == 117
+    if n == 121:
+        _, ids, arm, modes, _, _ = config(root, 119)
+        return "558f7922747b", ids, arm, modes, "refSlot85", True
     raise ValueError(n)
 
 
@@ -182,7 +185,9 @@ def reference(root, n):
 
 
 def binary_number(n):
-    return {113: 112, 115: 114, 116: 114, 118: 117, 119: 117, 120: 117}.get(n, n)
+    return {113: 112, 115: 114, 116: 114, 118: 117, 119: 117, 120: 117, 121: 117}.get(
+        n, n
+    )
 
 
 def plan(root, n):
