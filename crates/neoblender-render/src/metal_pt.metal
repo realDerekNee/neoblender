@@ -3500,7 +3500,7 @@ struct PathState {
     // Distance from the last real scatter survives null/alpha intersections.
     float mis_pdf, min_ray_pdf, path_len, mis_distance, prim_depth, raster_depth;
     uint bounce, n_diff, n_gloss, n_trans, n_transp, n_vol, guard, skip_tri;
-    bool camera_ray, terminate_next, aov_open, glossy_ray;
+    bool camera_ray, terminate_next, aov_open, glossy_ray, diffuse_ray;
 };
 
 inline void path_init(thread PathState &st, float3 o, float3 d) {
