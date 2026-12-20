@@ -203,6 +203,9 @@ def compare(root, first=123):
 
 
 if __name__ == "__main__":
-    {"slot": slot, "compare": compare, "strict": lambda root: compare(root, 129)}[
-        sys.argv[2]
-    ](Path(sys.argv[1]))
+    {
+        "slot": slot,
+        "compare": compare,
+        "strict": lambda root: compare(root, 129),
+        "packet": lambda root: compare(root, 133),
+    }[sys.argv[2]](Path(sys.argv[1]))

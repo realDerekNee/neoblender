@@ -34,6 +34,10 @@ def package(root, n):
         129,
         130,
         131,
+        132,
+        133,
+        134,
+        135,
     )
     d = root / f"round{n}"
     extract(d, n)
@@ -75,7 +79,7 @@ def package(root, n):
             and all(abs(e) <= 2 and q <= 6 for e, q in check)
         )
         extra = {}
-        if n in (122, 128):
+        if n in (122, 128, 132):
             crop = rows(d, "cross.csv")
             assert len(crop) == 3
             extra["dark_worst_pct"] = max(
@@ -91,7 +95,7 @@ def package(root, n):
                 "scene_sha256": shot,
                 "mode": row["mode"],
                 "role": "one_shot_glass_record_only"
-                if n in (99, 109, 122, 128)
+                if n in (99, 109, 122, 128, 132)
                 else "primary",
                 "spp": int(row["spp"]),
                 "width": 1280,
@@ -156,6 +160,14 @@ def package(root, n):
                 "regions.csv",
             ],
             128: [
+                "cross.csv",
+                "crops.npz",
+                "flux.csv",
+                "commands.csv",
+                "price.csv",
+                "regions.csv",
+            ],
+            132: [
                 "cross.csv",
                 "crops.npz",
                 "flux.csv",

@@ -10,7 +10,9 @@ import trace_stable as stable
 from product_linear import load
 
 GROUP = (
-    (129, 130, 131)
+    (133, 134, 135)
+    if gate.R7 and "--packets" in sys.argv
+    else (129, 130, 131)
     if gate.R7 and "--strict-constants" in sys.argv
     else (123, 124, 125)
     if gate.R7
@@ -22,7 +24,8 @@ GROUP = (
 
 # The optimized R7 build runs both products under the same probe set.
 # One request and one deadline for the full batch, including both Cycles jobs.
-PANELS = GROUP + ((128,) if GROUP[0] == 129 else ())
+EXTRA = {129: (128,), 133: (132,)}.get(GROUP[0], ())
+PANELS = GROUP + EXTRA
 
 
 def verify(root):
@@ -51,10 +54,10 @@ def verify(root):
                 )
             )
     assert len(signatures) == 1 and len(seeds) == 3 * len(GROUP)
-    if GROUP[0] == 129:
-        d = root / "round128"
+    for k in EXTRA:
+        d = root / f"round{k}"
         scene = load(d / "batch.json")
-        assert scene == stable.plan(root, 128) and not scene["audit"]
+        assert scene == stable.plan(root, k) and not scene["audit"]
         assert scene["sha"] == batch["sha"] and (d / "PLAN.md").is_file()
 
 
@@ -71,6 +74,7 @@ def main(root, action):
             str(root),
             "worker",
             *gate.SWITCH,
+            *(["--packets"] if "--packets" in sys.argv else []),
             *(["--slots"] if "--slots" in sys.argv else []),
             *(["--strict-constants"] if "--strict-constants" in sys.argv else []),
         )
@@ -90,6 +94,10 @@ def main(root, action):
     for n in PANELS:
         print("panel", n, flush=True)
         stable.main(root, "worker", n)
+    if GROUP[0] == 133:
+        from trace_save_guides import supplement
+
+        supplement(root)
 
 
 if __name__ == "__main__":

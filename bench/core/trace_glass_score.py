@@ -152,7 +152,7 @@ def calculate(root, n):
             root,
             n,
             main,
-            "refMask" if n == 122 else "refT48",
+            {122: "refMask", 128: "refT48", 132: "refControl"}[n],
         )
 
 

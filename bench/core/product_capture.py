@@ -6,7 +6,9 @@ from pathlib import Path
 lib = Path(sys.argv[1]) / "crates/neoblender-render"
 shader = lib / "src/pathtracer.rs"
 src = shader.read_text()
-anchor = "let changed = glass_flux::correct"
+anchor = "let changed = if compact {" if "glass_flux::compact" in src else "let changed = glass_flux::correct"
+if "glass_flux::correct" in src:
+    assert src.count(anchor) == 1, "missing raw glass AOV capture site"
 if anchor in src:
     assert src.count(anchor) == 1
     src = src.replace(
