@@ -1,6 +1,6 @@
 # 体积光与雾 · 第七轮
 
-**物理 R6 已移植。物理档 45/45，小灯 6/6。当前不能认定 200% 看不出差别，也没有可报告的同画质 10 倍。**
+**物理 R6 已移植。f47e883 的物理档和产品档各 45/45，小灯各 6/6。当前不能认定 200% 看不出差别，也没有可报告的同画质 10 倍。**
 
 开发时原来的 39 个位置已补齐。移植前，香水 F31 竖边一个像素内匹配的亮峰从 2 个增加到 32 个，参考有 56 个。手机 13 帧的双向判定全部通过。左肩、凹月仍未过关。物理 R6 改动了实际光路，旧图只解释采样改动。
 
@@ -20,7 +20,7 @@
 
 **物理档** 通用 45/45，小灯 6/6，平均能量 9/9，空间误差 7/9。固定样本的空间误差有 port2 26.31%、port60 6.76% 超过 6% 门槛，包含空间检查的汇总未过。
 
-**产品档** 通用 41/41，小灯 6/6。四个 Cornell 配对检查还缺匹配的 Cycles 结果。控制档配对未收齐，尚无完整产品空间与能量判定。[产品原表](proof/audit-r6/product-checks.csv)　[产品小灯](proof/audit-r6/product-needle.csv)
+**产品档** 通用 45/45，小灯 6/6。新参数 Cycles 的四个 Cornell 项全部通过，原生平均亮度偏差 +0.0475%，空间归一化均方根误差 1.027%。[配对设置](proof/audit-r6/product-actual.json)　[配对文件校验](proof/audit-r6/product-sources.csv)控制档配对未收齐，尚无完整产品空间与能量判定。[产品原表](proof/audit-r6/product-checks.csv)　[产品小灯](proof/audit-r6/product-needle.csv)
 
 [汇总](proof/audit-r6/summary.csv)　[通用逐项](proof/audit-r6/checks.csv)　[小灯](proof/audit-r6/needle.csv)　[与 Cycles 配对](proof/audit-r6/cycles.csv)　[程序摘要](proof/audit-r6/manifest.json)　[对照文件](proof/audit-r6/controls.csv)
 
