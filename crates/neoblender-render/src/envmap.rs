@@ -79,14 +79,19 @@ pub(crate) fn build_alias_table(weights: &[f32]) -> Vec<AliasEntry> {
 pub struct EnvMap {
     pub width: usize,
     pub height: usize,
-    /// Row 0 = top (+Z). Radiance before `strength`.
+    /// Row 0 = top (+Z). Source texels before rotation and `strength`. Use `world_pixels` for export.
     pub pixels: Vec<[f32; 3]>,
     pub strength: f32,
+    /// Blender Mapping Z rotation in turns. Keep the alias table in the source image's coordinates.
+    pub(crate) rotation_turns: f32,
     /// Solid colour (no texture) when the preset is `Solid`.
     pub solid: Option<[f32; 3]>,
     /// Flat 2D Vose alias table of length `width * height` for O(1) importance sampling.
     pub(crate) alias: Vec<AliasEntry>,
     pub(crate) total: f32,
+    // Cycles Environment Texture with linear interpolation repeats in both
+    // axes. Baked analytic presets still clamp at the poles.
+    repeat_v: bool,
 }
 
 pub const DEFAULT_ENV_W: usize = 1024;
@@ -94,9 +99,9 @@ pub const DEFAULT_ENV_H: usize = 512;
 
 #[inline]
 pub fn dir_to_uv(d: [f32; 3]) -> (f32, f32) {
-    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-12);
     let u = 0.5 - d[1].atan2(d[0]) / TAU;
-    let v = 1.0 - (d[2] / len).clamp(-1.0, 1.0).acos() / PI;
+    // acos(z) loses the first rows of large maps when z rounds to +/-1.
+    let v = 1.0 - (d[0] * d[0] + d[1] * d[1]).sqrt().atan2(d[2]) / PI;
     (u - u.floor(), v)
 }
 
@@ -122,8 +127,12 @@ impl EnvMap {
         if let Some(p) = &env.hdri_path {
             match read_hdr(Path::new(p)) {
                 Ok((iw, ih, px)) => {
-                    let px = rotate_equirect_z(iw, ih, px, env.hdri_rotation_deg);
-                    return Self::finish(iw, ih, px, strength, None);
+                    // Rotating texels here would filter twice for non-integral column shifts.
+                    let mut map = Self::finish(iw, ih, px, strength, None);
+                    if env.hdri_rotation_deg.is_finite() {
+                        map.rotation_turns = (env.hdri_rotation_deg % 360.0) / 360.0;
+                    }
+                    return map;
                 }
                 // Not silent: the DSL rejects unreadable HDRIs up front; scenes from other sources say so here.
                 Err(e) => eprintln!(
@@ -147,7 +156,7 @@ impl EnvMap {
                 *o = eval_environment(&unit, Vec3::new(d[0] as f64, d[1] as f64, d[2] as f64));
             }
         });
-        let map = Self::finish(w, h, px, strength, None);
+        let map = Self::finish_baked(w, h, px, strength);
         Self::save_cached_preset(env.preset, &map);
         map
     }
@@ -177,7 +186,7 @@ impl EnvMap {
             .enumerate()
             .for_each(|(j, row)| model.bake_row(w, h, j, row));
         model.finish_equirect(w, h, &mut px);
-        let map = Self::finish(w, h, px, strength, None);
+        let map = Self::finish_baked(w, h, px, strength);
         map.save_cached(&path);
         map
     }
@@ -222,9 +231,11 @@ impl EnvMap {
             height: h,
             pixels,
             strength,
+            rotation_turns: 0.0,
             solid: None,
             alias,
             total,
+            repeat_v: false,
         })
     }
 
@@ -272,6 +283,12 @@ impl EnvMap {
         }
     }
 
+    fn finish_baked(w: usize, h: usize, pixels: Vec<[f32; 3]>, strength: f32) -> Self {
+        let mut map = Self::finish(w, h, pixels, strength, None);
+        map.repeat_v = false;
+        map
+    }
+
     fn finish(w: usize, h: usize, pixels: Vec<[f32; 3]>, strength: f32, solid: Option<[f32; 3]>) -> Self {
         let mut weights = vec![0.0f32; w * h];
         let mut total = 0.0f64;
@@ -292,9 +309,22 @@ impl EnvMap {
             height: h,
             pixels,
             strength,
+            rotation_turns: 0.0,
             solid,
             alias,
             total: total as f32,
+            repeat_v: solid.is_none(),
+        }
+    }
+
+    // Preserve the device parameter layout (0 baked, 1 constant, 2 HDR texture).
+    pub(crate) fn device_kind(&self) -> u32 {
+        if self.solid.is_some() {
+            1
+        } else if self.repeat_v {
+            2
+        } else {
+            0
         }
     }
 
@@ -308,8 +338,19 @@ impl EnvMap {
         let w = self.width as isize;
         let h = self.height as isize;
         let ii = i.rem_euclid(w) as usize;
-        let jj = j.clamp(0, h - 1) as usize;
+        let jj = if self.repeat_v {
+            j.rem_euclid(h)
+        } else {
+            j.clamp(0, h - 1)
+        } as usize;
         self.pixels[jj * self.width + ii]
+    }
+
+    #[inline]
+    fn texture_uv(&self, d: [f32; 3]) -> (f32, f32) {
+        let (u, v) = dir_to_uv(d);
+        let u = u - self.rotation_turns;
+        (u - u.floor(), v)
     }
 
     /// Radiance (including strength) arriving from world direction `d`. Bilinear like Cycles "Linear".
@@ -318,7 +359,7 @@ impl EnvMap {
         if let Some(c) = self.solid {
             return [c[0] * self.strength, c[1] * self.strength, c[2] * self.strength];
         }
-        let (u, v) = dir_to_uv(d);
+        let (u, v) = self.texture_uv(d);
         let x = u * self.width as f32 - 0.5;
         let y = (1.0 - v) * self.height as f32 - 0.5;
         let x0 = x.floor();
@@ -377,33 +418,38 @@ impl EnvMap {
             };
             (e.alias as usize, f)
         };
+        // Invert the Mapping rotation for source-to-world sampling.
+        let fx = fx + self.rotation_turns * w as f32;
         let j = k / w;
         let i = k - j * w;
-        let fy = u2;
-        let u = (i as f32 + fx) / w as f32;
-        let v = 1.0 - (j as f32 + fy) / h as f32;
-        let d = uv_to_dir(u, v);
-        let pdf = self.pdf_texel(i, j);
-        if pdf <= 0.0 {
-            return None;
-        }
-        Some((d, self.eval(d), pdf))
+        // A texel has constant density in solid angle. Interpolate z, not latitude.
+        // Use q = sin²(theta/2) from the nearer pole to retain small polar radii.
+        let south = j >= h - j;
+        let row = if south { h - 1 - j } else { j };
+        let fy = if south { 1.0 - u2 } else { u2 };
+        let step = PI * 0.5 / h as f32;
+        let a = (row as f32 * step).sin();
+        let b = ((row + 1) as f32 * step).sin();
+        let q = (a * a + fy * (b * b - a * a)).clamp(0., 1.);
+        let r = 2.0 * (q * (1.0 - q)).sqrt();
+        let z = (1.0 - 2.0 * q) * if south { -1.0 } else { 1.0 };
+        let phi = (0.5 - (i as f32 + fx) / w as f32) * TAU;
+        let d = [r * phi.cos(), r * phi.sin(), z];
+        Some((d, self.eval(d), self.pdf(d)))
+    }
+
+    /// The exact area of row j's texel is 4π/w · sin(π/2h) · sin((j+1/2)π/h).
+    /// The last sine is already in each alias weight and cancels in the solid-angle PDF.
+    #[inline]
+    pub(crate) fn sampling_integral(&self) -> f32 {
+        self.total * (4.0 * PI / self.width as f32) * (0.5 * PI / self.height as f32).sin()
     }
 
     #[inline]
     fn pdf_texel(&self, i: usize, j: usize) -> f32 {
-        let w = self.width;
-        let h = self.height;
-        let theta = (j as f32 + 0.5) / h as f32 * PI;
-        let st = theta.sin();
-        if st <= 0.0 || self.total <= 0.0 {
-            return 0.0;
-        }
-        let c = self.pixels[j * w + i];
+        let c = self.pixels[j * self.width + i];
         let lum = (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]).max(0.0) + 1e-6;
-        // p(u,v) = lum*st / total * (w*h); solid angle: / (2 pi^2 sin(theta))
-        let p_uv = lum * st / self.total * (w * h) as f32;
-        p_uv / (2.0 * PI * PI * st)
+        lum / self.sampling_integral()
     }
 
     /// Solid-angle pdf that [`Self::sample`] would generate direction `d`.
@@ -415,7 +461,7 @@ impl EnvMap {
         if self.solid.is_some() {
             return 1.0 / (4.0 * PI);
         }
-        let (u, v) = dir_to_uv(d);
+        let (u, v) = self.texture_uv(d);
         let i = ((u * self.width as f32) as usize).min(self.width - 1);
         let j = (((1.0 - v) * self.height as f32) as usize).min(self.height - 1);
         self.pdf_texel(i, j)
@@ -429,15 +475,25 @@ impl EnvMap {
         if let Some(c) = self.solid {
             return (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) * self.strength * 4.0 * PI;
         }
-        // integral of luminance over the sphere
-        let w = self.width as f32;
-        let h = self.height as f32;
-        self.total * (2.0 * PI / w) * (PI / h) * self.strength
+        self.sampling_integral() * self.strength
+    }
+
+    /// World-aligned pre-strength texels for formats that cannot carry the Mapping rotation.
+    pub fn world_pixels(&self) -> std::borrow::Cow<'_, [[f32; 3]]> {
+        if self.rotation_turns == 0.0 {
+            return std::borrow::Cow::Borrowed(&self.pixels);
+        }
+        std::borrow::Cow::Owned(rotate_columns(
+            self.width,
+            self.height,
+            &self.pixels,
+            (self.rotation_turns as f64).rem_euclid(1.0),
+        ))
     }
 
     /// Write the raw (pre-strength) radiance as a Radiance `.hdr` (new-style RLE scanlines).
     pub fn write_hdr(&self, path: &Path) -> Result<(), String> {
-        write_hdr(path, self.width, self.height, &self.pixels)
+        write_hdr(path, self.width, self.height, &self.world_pixels())
     }
 }
 
@@ -490,7 +546,6 @@ pub fn write_hdr(path: &Path, w: usize, h: usize, px: &[[f32; 3]]) -> Result<(),
     f.write_all(&out).map_err(|e| e.to_string())
 }
 
-/// Minimal Radiance `.hdr` reader (flat + new-style RLE, `-Y H +X W` orientation).
 /// Rotate an equirectangular map about +Z by `deg` (Blender Mapping `Rotation Z` on the lookup vector: the map is
 /// sampled at `Rz(deg) * d`), resampling columns with linear interpolation (exact for whole-pixel shifts).
 pub fn rotate_equirect_z(w: usize, h: usize, px: Vec<[f32; 3]>, deg: f32) -> Vec<[f32; 3]> {
@@ -498,6 +553,10 @@ pub fn rotate_equirect_z(w: usize, h: usize, px: Vec<[f32; 3]>, deg: f32) -> Vec
     if w == 0 || turns == 0.0 || !turns.is_finite() {
         return px;
     }
+    rotate_columns(w, h, &px, turns)
+}
+
+fn rotate_columns(w: usize, h: usize, px: &[[f32; 3]], turns: f64) -> Vec<[f32; 3]> {
     // u = 0.5 - atan2(y, x) / 2pi: rotating the lookup by +deg moves the source column by -deg / 360 * w.
     let shift = turns * w as f64;
     let k = shift.floor() as usize;
@@ -532,6 +591,7 @@ pub fn register_hdr(path: &str, w: usize, h: usize, px: Vec<[f32; 3]>) -> Result
     Ok(())
 }
 
+/// Minimal Radiance `.hdr` reader (flat + new-style RLE, `-Y H +X W` orientation).
 pub fn read_hdr(path: &Path) -> Result<(usize, usize, Vec<[f32; 3]>), String> {
     if let Some(m) = REGISTERED_HDR.get() {
         if let Some(e) = m
@@ -613,24 +673,32 @@ pub fn read_hdr(path: &Path) -> Result<(usize, usize, Vec<[f32; 3]>), String> {
         }
         for i in 0..w {
             let p = scan[i];
-            px[j * w + i] = if p[3] == 0 {
-                [0.0; 3]
-            } else {
-                let f = (2.0f32).powi(p[3] as i32 - 136);
-                [
-                    (p[0] as f32 + 0.5) * f,
-                    (p[1] as f32 + 0.5) * f,
-                    (p[2] as f32 + 0.5) * f,
-                ]
-            };
+            px[j * w + i] = decode_rgbe(p);
         }
     }
     Ok((w, h, px))
 }
 
+// Blender expands the stored mantissa directly. A half-step offset
+// introduced nonzero energy in zero channels of saturated HDR lights.
+fn decode_rgbe(p: [u8; 4]) -> [f32; 3] {
+    if p[3] == 0 {
+        return [0.; 3];
+    }
+    let f = 2.0f32.powi(i32::from(p[3]) - 136);
+    [p[0] as f32 * f, p[1] as f32 * f, p[2] as f32 * f]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hdri_rgbe_keeps_black_channels_black() {
+        assert_eq!(decode_rgbe([128, 0, 64, 130]), [2., 0., 1.]);
+        assert_eq!(decode_rgbe([128, 128, 128, 129]), [1.; 3]);
+        assert_eq!(decode_rgbe([255, 255, 255, 0]), [0.; 3]);
+    }
 
     #[test]
     fn hdri_rotation_is_blender_mapping_rotation_z() {
@@ -657,6 +725,39 @@ mod tests {
     }
 
     #[test]
+    fn fractional_hdri_rotation_uses_one_filter_and_rotates_the_sampler() {
+        // 8 x 4 alternating columns. Baking a half-column shift first would turn the map flat grey.
+        let key = "test://envmap/striped";
+        let px = (0..32).map(|k| [(k % 2) as f32; 3]).collect();
+        register_hdr(key, 8, 4, px).unwrap();
+        let mut env = Environment {
+            hdri_path: Some(key.into()),
+            strength: 1.0,
+            ..Default::default()
+        };
+        let base = EnvMap::from_environment(&env);
+        for angle in [22.5, -22.5, 382.5] {
+            env.hdri_rotation_deg = angle;
+            let rot = EnvMap::from_environment(&env);
+            let expected = if angle > 0.0 { 1.0 } else { 0.0 };
+            assert!((rot.eval([1., 0., 0.])[0] - expected).abs() < 1e-5);
+            assert!(rot.world_pixels().iter().all(|p| *p == [0.5; 3]));
+            let (sin, cos) = angle.to_radians().sin_cos();
+            for u in [0.017, 0.242, 0.62, 0.991] {
+                let (d, le, pdf) = rot.sample(u, 0.37).unwrap();
+                let (source, _, source_pdf) = base.sample(u, 0.37).unwrap();
+                let mapped = [cos * d[0] - sin * d[1], sin * d[0] + cos * d[1], d[2]];
+                for k in 0..3 {
+                    assert!((source[k] - mapped[k]).abs() < 1e-5);
+                    assert!((le[k] - base.eval(mapped)[k]).abs() < 1e-5);
+                }
+                assert!((pdf - source_pdf).abs() < 1e-6);
+                assert!((pdf - rot.pdf(d)).abs() < 1e-6);
+            }
+        }
+    }
+
+    #[test]
     fn uv_roundtrip_and_hdr_io() {
         for &(x, y, z) in &[(1.0f32, 0.0, 0.0), (0.0, 1.0, 0.0), (0.3, -0.5, 0.8), (-0.7, 0.2, -0.4)] {
             let l = (x * x + y * y + z * z).sqrt();
@@ -675,6 +776,44 @@ mod tests {
             for k in 0..3 {
                 assert!((a[k] - b[k]).abs() <= b[k] * 0.02 + 1e-4);
             }
+        }
+    }
+
+    #[test]
+    fn hdri_poles_use_the_opposite_row_but_baked_sky_clamps() {
+        let mut map = EnvMap::finish_baked(1, 2, vec![[1.; 3], [0.; 3]], 1.);
+        assert_eq!(map.eval([0., 0., 1.]), [1.; 3]);
+        map.repeat_v = true;
+        for z in [1., -1.] {
+            // atan2 at the south pole may round a few ulps away from PI.
+            assert!(map.eval([0., 0., z]).iter().all(|v| (v - 0.5).abs() < 1e-6));
+        }
+        let n = 4096;
+        let integral: f32 = (0..n)
+            .map(|i| {
+                let z = (i as f32 + 0.5) / n as f32;
+                let d = [(1. - z * z).sqrt(), 0., z];
+                1.6 * z * map.eval(d)[0] / n as f32
+            })
+            .sum();
+        assert!((integral - 0.654648).abs() < 1e-5);
+    }
+
+    #[test]
+    fn coarse_uniform_hdri_samples_solid_angle() {
+        // A one-row or two-row white map should give the same distribution as a solid world.
+        for h in [1, 2] {
+            let n = 8 * h;
+            let m = EnvMap::finish(8, h, vec![[1.; 3]; n], 1., None);
+            let mut second = 0.0f64;
+            for i in 0..n {
+                for j in 0..128 {
+                    let (d, _, p) = m.sample((i as f32 + 0.5) / n as f32, (j as f32 + 0.5) / 128.).unwrap();
+                    assert!((4.0 * PI * p - 1.).abs() < 1e-5);
+                    second += (d[2] as f64).powi(2);
+                }
+            }
+            assert!((second / (n * 128) as f64 - 1. / 3.).abs() < 3e-5);
         }
     }
 

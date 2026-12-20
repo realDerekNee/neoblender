@@ -1,0 +1,118 @@
+{
+  "original": "90dd5dd1cb329dc25ccb1713502bbf6e622c8960",
+  "cases": {
+    "wide_sun": {
+      "objects": {
+        "p": {
+          "vertices": [
+            [
+              -8.0,
+              -8.0,
+              0.0
+            ],
+            [
+              8.0,
+              -8.0,
+              0.0
+            ],
+            [
+              8.0,
+              8.0,
+              0.0
+            ],
+            [
+              -8.0,
+              8.0,
+              0.0
+            ]
+          ],
+          "faces": [
+            [
+              0,
+              1,
+              2
+            ],
+            [
+              0,
+              2,
+              3
+            ]
+          ],
+          "material": {
+            "base_color": [
+              0.8,
+              0.8,
+              0.8
+            ],
+            "metallic": 0,
+            "roughness": 0.5,
+            "transmission": 0,
+            "ior": 1.0,
+            "alpha": 1.0,
+            "clearcoat": 0.0
+          }
+        }
+      },
+      "lights": [
+        {
+          "id": "sun",
+          "kind": {
+            "type": "sun",
+            "direction": [
+              0,
+              0,
+              -1
+            ],
+            "angle_deg": 120.0
+          },
+          "energy": 2.0,
+          "color": [
+            1.0,
+            1.0,
+            1.0
+          ]
+        }
+      ],
+      "world": {
+        "preset": "solid",
+        "strength": 1,
+        "bg_color": [
+          0,
+          0,
+          0
+        ]
+      },
+      "camera": {
+        "position": [
+          0.0,
+          0.0,
+          2.0
+        ],
+        "target": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "lens_mm": 50,
+        "sensor_width_mm": 36,
+        "up": [
+          0,
+          1,
+          0
+        ]
+      },
+      "units": "meters",
+      "w": 48,
+      "h": 48,
+      "spp": 512,
+      "denoise": false,
+      "family": "wide_sun",
+      "index": 10,
+      "campaign": 61743,
+      "metres": 1.0
+    }
+  },
+  "tests": [
+    "physics_sun_projected_energy"
+  ]
+}
