@@ -1915,6 +1915,8 @@ fn light_g(l: &crate::pathtracer::AnalyticLight) -> LightG {
             }
         }
         LightShape::Sun { d, cos_half, frame } => {
+            // Same selection weight as CPU light_local_weight.
+            g.le[3] = (lum * (0.5 * (1. + cos_half))).max(1e-8);
             g.kind = 2;
             g.a = v4(d, cos_half);
             g.b = v4(frame.0, 0.0);
@@ -2427,10 +2429,10 @@ fn render_attempt(
         env_w: env.width as u32,
         env_h: env.height as u32,
         env_strength: env.strength,
-        env_total: env.total,
-        env_solid: env.solid.is_some() as u32,
+        env_total: env.sampling_integral(),
+        env_solid: env.device_kind(),
         n_sel: ls.sel_pdf.len() as u32,
-        env_solid_color: v4(env.solid.unwrap_or([0.0; 3]), 0.0),
+        env_solid_color: v4(env.solid.unwrap_or([0.0; 3]), env.rotation_turns),
         camera_bg: v4(
             ctx.camera_background.unwrap_or([0.; 3]),
             ctx.camera_background.is_some() as u32 as f32,
@@ -2453,12 +2455,17 @@ fn render_attempt(
             ((ctx.raster_emission_visible as u32) | ((ctx.raster_direct_rough as u32) << 1)) as f32,
         ),
         mesh_sphere: v4(ls.mesh_center, ls.mesh_radius),
-        // z is one plus the last potentially visible rectangle range (0 = legacy).
+        // z = 1 + the upper bound of the BSDF-visible lights (0 scans all).
         light_irrad: [
             ls.env_irrad,
             ls.mesh_power,
             if core {
-                (lights.iter().rposition(|l| l.kind == 0).map_or(0, |i| i + 1) + 1) as f32
+                let end = lights.iter().rposition(|l| match l.kind {
+                    0 => true,
+                    1 => l.a[3] > 0.,
+                    _ => l.a[3] < 1.,
+                });
+                end.map_or(1, |i| i + 2) as f32
             } else {
                 0.
             },
@@ -2467,7 +2474,7 @@ fn render_attempt(
         ..Default::default()
     };
 
-    let has_volume = ctx.fog_density > 0.0 && ctx.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6;
+    let has_volume = ctx.fog_density > 0.0 && ctx.fog_color.iter().any(|&v| v > 0.0);
     let textured =
         ctx.mats.iter().any(|m| m.maps.is_some()) || ctx.camera_background_map.is_some() || ctx.raster_fog.is_some();
     let texture_data = if textured {
@@ -3719,6 +3726,7 @@ pub(crate) struct GpuAnimSession {
     n_mesh: u32,
     env_entry: i32,
     mesh_entry: i32,
+    env_hdri: bool,
     env_w: u32,
     env_h: u32,
     env_strength: f32,
@@ -4026,12 +4034,13 @@ impl GpuAnimSession {
             n_mesh: meshl.len() as u32,
             env_entry: ls.env_entry.map_or(-1, |e| e as i32),
             mesh_entry: ls.mesh_entry.map_or(-1, |e| e as i32),
+            env_hdri: env.device_kind() == 2,
             env_w: env.width as u32,
             env_h: env.height as u32,
             env_strength: env.strength,
-            env_total: env.total,
+            env_total: env.sampling_integral(),
             env_solid: env.solid.is_some() as u32,
-            env_solid_color: v4(env.solid.unwrap_or([0.0; 3]), 0.0),
+            env_solid_color: v4(env.solid.unwrap_or([0.0; 3]), env.rotation_turns),
             camera_bg: v4(
                 ctx.camera_background.unwrap_or([0.; 3]),
                 ctx.camera_background.is_some() as u32 as f32,
@@ -4378,7 +4387,7 @@ impl GpuAnimSession {
             (None, None) => return Err("empty AS".into()),
         };
 
-        let has_volume = self.fog_density > 0.0 && self.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6;
+        let has_volume = self.fog_density > 0.0 && self.fog_color.iter().any(|&v| v > 0.0);
         let anim_adaptive = if sample_start == 0 && sample_count == total_spp && finalize && denoise && cam1.is_none() {
             neoblender_ir::envvar::var("ANIM_ADAPTIVE")
                 .ok()
@@ -4403,7 +4412,7 @@ impl GpuAnimSession {
             env_h: self.env_h,
             env_strength: self.env_strength,
             env_total: self.env_total,
-            env_solid: self.env_solid,
+            env_solid: if self.env_hdri { 2 } else { self.env_solid },
             n_sel: self.n_sel,
             env_solid_color: self.env_solid_color,
             camera_bg: self.camera_bg,
