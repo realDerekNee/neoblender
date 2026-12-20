@@ -253,6 +253,104 @@ pub(super) const GLASS_STOP_MS: f64 = 12.;
 pub(super) const GLASS_FRONT: usize = 32_768;
 pub(super) const GLASS_REFILL: usize = 16_384;
 
+// Pick a power of two so a packed pass ends at the next Sobol check.
+// On 1280-wide films four samples fill three rows of a 16K command.
+// Eight fill only one. Ties favour the deeper queue. Never change the
+// film reduction group or round a real path out of the command limit.
+pub(super) fn walk_batch(normal: u32, width: usize, budget: usize) -> u32 {
+    let lanes = budget / width.max(1);
+    [1, 2, 4, 8]
+        .into_iter()
+        .filter(|&k| k <= normal && k as usize <= lanes)
+        .max_by_key(|&k| {
+            let n = lanes / k as usize;
+            let rows = if n < 8 { n } else { n / 8 * 8 };
+            (rows * k as usize, k)
+        })
+        .unwrap_or(1)
+}
+
+#[test]
+fn tile_budget_walk_packets_cover_partial_tails_without_aliasing() {
+    // Mirror wf_active_lane at the boundaries of the ragged transpose.
+    for shift in [6, 8] {
+        for count in [0_usize, 1, 14, 15, 16, 17, 31, 127, 185, 1466, 3807] {
+            for tail in [0, 1, (1 << shift) - 1] {
+                let live = (count << shift) + tail;
+                let mut seen = vec![false; live];
+                for i in 0..live {
+                    let g = i >> shift;
+                    let c = g & 15;
+                    let mapped = if g < count {
+                        let dest = c * (count >> 4) + c.min(count & 15) + (g >> 4);
+                        (dest << shift) + (i & ((1 << shift) - 1))
+                    } else {
+                        i
+                    };
+                    assert_eq!(mapped & 63, i & 63);
+                    assert!(!std::mem::replace(&mut seen[mapped], true));
+                }
+                assert!(seen.iter().all(|x| *x));
+            }
+        }
+    }
+}
+
+#[test]
+fn tile_budget_walk_preserves_all_samples_and_commands() {
+    assert_eq!(walk_batch(8, 1280, GLASS_REFILL), 4);
+    for width in [16, 511, 1280, 1920, 3840] {
+        for budget in [10240, 12288, GLASS_REFILL] {
+            for normal in 1..=8 {
+                let k = walk_batch(normal, width, budget);
+                assert!(k <= normal && k.is_power_of_two());
+                let mut done = 0;
+                for check in [4, 8, 16, 32, 48, 64, 80, 96] {
+                    while done < check {
+                        let depth = k.min(check - done) as usize;
+                        let mut left = 73 * width + 17;
+                        while left > 0 {
+                            let rows = compact_rows(width, left, depth, budget).unwrap();
+                            let paths = (rows * width).min(left);
+                            assert!(paths > 0 && paths * depth <= budget);
+                            left -= paths;
+                        }
+                        done += depth as u32;
+                    }
+                    assert_eq!(done, check);
+                }
+            }
+        }
+    }
+}
+
+// Fused texture paths do not have the wavefront's per-ray storage.
+// Preserve full-width rows but split both the vertical and sample axes
+// to bound every serial launch, including very wide or tiny films.
+pub(super) fn texture_samples(width: u32, normal: u32) -> Result<u32, String> {
+    if width == 0 || width as usize > GLASS_REFILL || normal == 0 {
+        return Err("texture row outside serial path budget".to_owned());
+    }
+    let aligned = GLASS_REFILL / (8 * width as usize);
+    Ok(normal.min(aligned.clamp(1, 2) as u32))
+}
+
+#[test]
+fn tile_budget_texture_full_queue_and_compaction() {
+    for w in [1, 127, 320, 640, 1280, 2048, 4096, 16384] {
+        for depth in [1, 2, 7, 8] {
+            let samples = texture_samples(w as u32, depth).unwrap() as usize;
+            for h in [1, 2, 19, 1017] {
+                let rows = trace_rows(w, h, samples, GLASS_REFILL).unwrap();
+                assert!(rows > 0 && w * rows * samples <= GLASS_REFILL);
+                assert!(samples <= depth as usize);
+            }
+        }
+    }
+    assert!(texture_samples(16385, 2).is_err());
+    assert!(texture_samples(0, 2).is_err());
+}
+
 pub(super) fn glass_tile_cap(current: usize, start: u32) -> usize {
     current.min(if start < 4 { GLASS_FRONT } else { GLASS_REFILL })
 }

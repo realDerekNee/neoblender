@@ -24,7 +24,14 @@ fn contrast(a: Rgb, b: Rgb, threshold: f32, relative: f32) -> bool {
 // Count sharp guide transitions per column. Also protect illumination
 // edges on flat receivers, comparing block means to suppress Monte Carlo
 // noise. Both tests are based on the current, unfiltered frame only.
-fn bounds(w: usize, c: &[Rgb], a: &[Rgb], n: &[Rgb], protect_edges: bool) -> (usize, usize) {
+fn bounds(
+    w: usize,
+    c: &[Rgb],
+    a: &[Rgb],
+    n: &[Rgb],
+    protect_edges: bool,
+    mut mark: impl FnMut(usize, usize),
+) -> (usize, usize) {
     let mut lo = w;
     let mut hi = 0;
     let mut prev = [0.; 3];
@@ -59,8 +66,13 @@ fn bounds(w: usize, c: &[Rgb], a: &[Rgb], n: &[Rgb], protect_edges: bool) -> (us
         // edge. Do not compress a lit boundary in the wider-stride mode.
         let edge = protect_edges && (x == 0 || x + BLOCK == w) && contrast(mean, [0.; 3], 0.015, 0.22);
         if edge || feature || (x > 0 && contrast(mean, prev, 0.015, 0.22)) || mean.iter().any(|v| !v.is_finite()) {
+            mark(x.saturating_sub(BLOCK), x + BLOCK);
             lo = lo.min(x.saturating_sub(BLOCK));
             hi = hi.max(x + BLOCK);
+        } else if contrast(mean, [0.; 3], 0.015, 0.22) {
+            // Even without a transition, a lit interior is not a gap.
+            // This only marks the optional layout, never the old bounds.
+            mark(x, x + BLOCK);
         }
         prev = mean;
     }
@@ -84,7 +96,7 @@ impl Band {
             .enumerate()
             .map(|(i, tile)| {
                 let r = i * w * BLOCK..(i + 1) * w * BLOCK;
-                bounds(w, tile, &a[r.clone()], &n[r], step >= 32)
+                bounds(w, tile, &a[r.clone()], &n[r], step >= 32, |_, _| {})
             })
             .reduce(|| (w, 0), |(x, y), (u, v)| (x.min(u), y.max(v)));
         // Ambiguous masks or little possible saving keep the ordinary pass.
@@ -248,6 +260,213 @@ impl Band {
     }
 }
 
+// A bright point and the object it illuminates can be hundreds of pixels
+// apart. Keep *both* native, without paying for the entire quiet interval.
+// Each gap removes a multiple of ALIGN pixels, preserving the convolution
+// phase of every native pixel. Never reorder columns or cut a scanline.
+#[derive(Clone, Copy, Debug)]
+struct Gap {
+    start: usize,
+    boxes: usize,
+    stride: usize,
+}
+
+#[derive(Debug)]
+pub(super) struct Layout {
+    band: Band,
+    gaps: Vec<Gap>,
+    packed: usize,
+}
+
+impl Layout {
+    pub(super) fn detect(
+        w: usize,
+        h: usize,
+        step: usize,
+        c: &[Rgb],
+        a: &[Rgb],
+        n: &[Rgb],
+        separate: bool,
+    ) -> Option<Self> {
+        let band = Band::detect(w, h, step, c, a, n)?;
+        let original = Self {
+            band,
+            gaps: vec![],
+            packed: band.packed_width(),
+        };
+        // Leave the common narrow band and the full-frame fallback unchanged.
+        if !separate || step != 64 || original.packed <= w / 3 {
+            return Some(original);
+        }
+        let blocks = w / BLOCK;
+        let mask = c
+            .par_chunks_exact(w * BLOCK)
+            .enumerate()
+            .fold(
+                || vec![false; blocks],
+                |mut m, (i, tile)| {
+                    let r = i * w * BLOCK..(i + 1) * w * BLOCK;
+                    bounds(w, tile, &a[r.clone()], &n[r], true, |lo, hi| {
+                        let begin = lo.saturating_sub(ALIGN) / BLOCK;
+                        let end = (hi + ALIGN).min(w) / BLOCK;
+                        m[begin..end].fill(true);
+                    });
+                    m
+                },
+            )
+            .reduce_with(|mut a, b| {
+                for (v, u) in a.iter_mut().zip(b) {
+                    *v |= u;
+                }
+                a
+            })?;
+        let mut gaps = vec![];
+        let mut packed = w;
+        let mut begin = 0;
+        let mut interior = false;
+        for (end, &active) in mask.iter().chain([&true]).enumerate() {
+            if !active {
+                continue;
+            }
+            let length = (end - begin) * BLOCK;
+            let outer = begin == 0 || end == blocks;
+            let boxes = if outer { ALIGN / 2 } else { ALIGN };
+            let mut stride = (length / boxes).min(step);
+            if outer && stride.is_multiple_of(2) {
+                stride = stride.saturating_sub(1);
+            }
+            if stride >= 2 {
+                let slack = length - stride * boxes;
+                let start = begin * BLOCK
+                    + if begin == 0 {
+                        0
+                    } else if end == blocks {
+                        slack
+                    } else {
+                        slack / 2
+                    };
+                gaps.push(Gap { start, boxes, stride });
+                packed -= boxes * (stride - 1);
+                interior |= !outer;
+            }
+            begin = end + 1;
+        }
+        if !interior || packed + ALIGN > original.packed {
+            return Some(original);
+        }
+        Some(Self { band, gaps, packed })
+    }
+
+    pub(super) fn packed_width(&self) -> usize {
+        self.packed
+    }
+
+    pub(super) fn pack(&self, src: &[Rgb], scale: f32) -> Vec<Rgb> {
+        if self.gaps.is_empty() {
+            return self.band.pack(src, scale);
+        }
+        let w = self.band.width;
+        let mut out = vec![[0.; 3]; src.len() / w * self.packed];
+        out.par_chunks_exact_mut(self.packed)
+            .zip(src.par_chunks_exact(w))
+            .for_each(|(dst, row)| {
+                let (mut x, mut u) = (0, 0);
+                for g in &self.gaps {
+                    let count = g.start - x;
+                    for (d, p) in dst[u..u + count].iter_mut().zip(&row[x..g.start]) {
+                        *d = p.map(|v| v * scale);
+                    }
+                    u += count;
+                    x = g.start;
+                    for d in &mut dst[u..u + g.boxes] {
+                        let mut sum = [0.; 3];
+                        for p in &row[x..x + g.stride] {
+                            for (v, s) in sum.iter_mut().zip(p) {
+                                *v += s;
+                            }
+                        }
+                        *d = sum.map(|v| v * (scale / g.stride as f32));
+                        x += g.stride;
+                    }
+                    u += g.boxes;
+                }
+                for (d, p) in dst[u..].iter_mut().zip(&row[x..]) {
+                    *d = p.map(|v| v * scale);
+                }
+            });
+        out
+    }
+
+    pub(super) fn expand_guided(&self, src: &[Rgb], scale: f32, guides: Option<(&[Rgb], &[Rgb])>) -> Vec<Rgb> {
+        if self.gaps.is_empty() {
+            return match guides {
+                None => self.band.expand(src, scale),
+                Some(_) => self.band.expand_guided(src, scale, guides),
+            };
+        }
+        let w = self.band.width;
+        let h = src.len() / self.packed;
+        let inv = scale.recip();
+        let mut out = vec![[0.; 3]; w * h];
+        let guides = guides.filter(|(a, n)| {
+            a.len() == out.len() && n.len() == out.len() && h > 2 * RADIUS && scale.is_finite() && scale > 0.
+        });
+        let finish = Gap {
+            start: w,
+            boxes: 0,
+            stride: 1,
+        };
+        out.par_chunks_exact_mut(w)
+            .zip(src.par_chunks_exact(self.packed))
+            .enumerate()
+            .for_each(|(y, (dst, row))| {
+                let (mut x, mut u) = (0, 0);
+                for g in self.gaps.iter().chain([&finish]) {
+                    let count = g.start - x;
+                    for (d, p) in dst[x..g.start].iter_mut().zip(&row[u..u + count]) {
+                        *d = p.map(|v| v * inv);
+                    }
+                    if let Some((a, n)) = guides.filter(|_| y >= RADIUS && y + RADIUS < h && count > 2 * RADIUS) {
+                        let q = Along {
+                            src,
+                            a,
+                            n,
+                            row: self.packed,
+                            width: w,
+                        };
+                        for (i, p) in dst[x..g.start].iter_mut().enumerate().take(count - RADIUS).skip(RADIUS) {
+                            let peak = p[0].max(p[1]).max(p[2]);
+                            if peak > 0.2 {
+                                *p = q.filter(y * self.packed + u + i, y * w + x + i, peak, inv);
+                            }
+                        }
+                    }
+                    u += count;
+                    x = g.start + g.boxes * g.stride;
+                    // Interpolate using the actual distance between box
+                    // centres, also at both native/compressed transitions.
+                    for (j, d) in dst[g.start..x].iter_mut().enumerate() {
+                        let stride = g.stride as f32;
+                        let mut pos = (j as f32 + 0.5) / stride - 0.5;
+                        let last = g.boxes as f32 - 1.;
+                        if pos < 0. {
+                            pos *= 2. * stride / (stride + 1.);
+                        } else if pos > last {
+                            pos = last + (pos - last) * (2. * stride / (stride + 1.));
+                        }
+                        pos = (pos + u as f32).clamp(0., (self.packed - 1) as f32);
+                        let l = pos as usize;
+                        let r = (l + 1).min(self.packed - 1);
+                        let t = pos - l as f32;
+                        *d = std::array::from_fn(|k| (row[l][k] + t * (row[r][k] - row[l][k])) * inv);
+                    }
+                    u += g.boxes;
+                }
+            });
+        out
+    }
+}
+
 // A straight specular ridge can be noisy along its tangent but sharp
 // across it. Symmetric support preserves a linear ramp. Stop at the first
 // discontinuity on either side, including an edge in the filtered colour.
@@ -333,6 +552,70 @@ impl Along<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn separated_glints_keep_all_light_and_native_taps() {
+        let (w, h) = (1280, 128);
+        let mut c = vec![[0.; 3]; w * h];
+        let guide = c.clone();
+        for row in c.chunks_mut(w) {
+            row[500..780].fill([0.8; 3]);
+        }
+        // No corresponding normal or albedo edge on either glint.
+        c[37 * w + 178] = [3.8, 0.5, 1.];
+        c[71 * w + 849] = [1.6; 3];
+        let select = |on| Layout::detect(w, h, 64, &c, &guide, &guide, on).unwrap();
+        let one = select(false);
+        let many = select(true);
+        assert!(one.gaps.is_empty());
+        assert!(many.packed_width() + 160 <= one.packed_width());
+        assert!(many.packed_width().is_multiple_of(ALIGN));
+        let packed = many.pack(&c, 0.25);
+        let expanded = many.expand_guided(&packed, 0.25, Some((&guide, &guide)));
+        assert_eq!(expanded.len(), c.len());
+        for (i, (got, want)) in expanded.iter().zip(&c).enumerate() {
+            assert_eq!(got, want, "pixel {i}");
+        }
+        let ramp: Vec<_> = (0..w).map(|x| [1., x as f32, 0.]).collect();
+        let linear = many.expand_guided(&many.pack(&ramp, 2.), 2., None);
+        for x in 32..w - 32 {
+            assert_eq!(linear[x][0], 1.);
+            assert!((linear[x][1] - ramp[x][1]).abs() < 0.003, "x={x}");
+        }
+    }
+
+    #[test]
+    fn separated_guides_protect_both_edges_and_preserve_box_energy() {
+        let (w, h) = (1280, 128);
+        let mut guide = vec![[0.; 3]; w * h];
+        let dark = guide.clone();
+        for row in guide.chunks_mut(w) {
+            for x in [240, 588, 916] {
+                row[x] = [1.; 3];
+            }
+        }
+        let layout = Layout::detect(w, h, 64, &dark, &guide, &dark, true).unwrap();
+        assert!(!layout.gaps.is_empty());
+        let packed = layout.pack(&guide, 1.);
+        assert!(layout.expand_guided(&packed, 1., None) == guide);
+        let input: Vec<_> = (0..w).map(|i| [(i % 31) as f32; 3]).collect();
+        let boxes = layout.pack(&input, 1.);
+        let mut sum = 0f64;
+        let (mut x, mut u) = (0, 0);
+        for g in &layout.gaps {
+            let n = g.start - x;
+            sum += boxes[u..u + n].iter().map(|p| p[0] as f64).sum::<f64>();
+            u += n;
+            for p in &boxes[u..u + g.boxes] {
+                sum += p[0] as f64 * g.stride as f64;
+            }
+            x = g.start + g.stride * g.boxes;
+            u += g.boxes;
+        }
+        sum += boxes[u..].iter().map(|p| p[0] as f64).sum::<f64>();
+        assert!((sum - input.iter().map(|p| p[0] as f64).sum::<f64>()).abs() < 0.002);
+        assert!(Layout::detect(w, h, 64, &dark[1..], &guide, &dark, true).is_none());
+    }
+
     #[test]
     fn tangent_filter_respects_silhouettes_seams_and_linear_ramps() {
         let band = Band {

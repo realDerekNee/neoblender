@@ -18,7 +18,7 @@ from trace_stable import config
 
 
 def archive(root, d, snap):
-    actual = root / "physics-r6" / snap
+    actual = root / ("physics-r7" if int(d.name[5:]) >= 122 else "physics-r6") / snap
     src = actual / f"probe-0-{snap}"
     tables = read(src / "summary.csv")
     assert {r["profile"] for r in tables} == {"physics", "product"}
@@ -75,6 +75,11 @@ def heat(root, n):
     cross = []
     for name, _ in modes:
         batch = next(r for r in records if r["mode"] == name)
+        threshold = (
+            batch["cy_ms"] / 10
+            if n >= 122 and arm["scene"] == "perfume_glass"
+            else 100.7
+        )
         sample = []
         for s in ids:
             p = d / arm["scene"] / f"{name}_{s}"
@@ -108,7 +113,7 @@ def heat(root, n):
                         "den": den,
                         "other": ms - tr - den,
                         **layers(f),
-                        "in_budget": ms <= 100.7,
+                        "in_budget": ms <= threshold,
                     }
                 )
         hot += sample

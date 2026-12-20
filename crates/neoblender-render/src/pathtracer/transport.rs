@@ -104,6 +104,28 @@ mod tests {
         assert_eq!(c.steps(12, false, false, true), 14);
     }
 
+    // Mirrored by the NB_REF specialization in metal_pt.metal. Product
+    // closures of different scenes must still follow their own R7 flags.
+    #[test]
+    fn r7_strict_closure_constants_do_not_escape_into_product() {
+        for mask in 0..4 {
+            let c = CyclesSettings {
+                caustics_reflective: mask & 1 != 0,
+                caustics_refractive: mask & 2 != 0,
+                ..Default::default()
+            };
+            for unclamped in [false, true] {
+                for source in [None, Some(c)] {
+                    let strict = Transport::new(source, true, unclamped);
+                    assert_eq!((strict.directional, strict.caustics), (0, 3));
+                    let product = Transport::new(source, false, unclamped);
+                    let expected = if source.is_some() { (1, mask) } else { (0, 3) };
+                    assert_eq!((product.directional, product.caustics), expected);
+                }
+            }
+        }
+    }
+
     #[test]
     fn r7_defaults_distinguish_omitted_values_and_zero() {
         let partial: CyclesSettings = serde_json::from_str(

@@ -15,10 +15,10 @@ from trace_plate import diagnostic, plate
 from trace_portable import errors, sums
 
 
-def references(root):
+def references(root, rounds=(70, 90, 102, 104, 112, 113)):
     seen = set()
     proof = None
-    for n in (70, 90, 102, 104, 112, 113):
+    for n in rounds:
         d = root / f"round{n}/cycles"
         plan = load(d / "plan.json")
         actual = verify(d, plan)
@@ -42,7 +42,7 @@ def references(root):
             assert info == proof
             path = d / (k + ".f32")
             yield n, s, pm.digest(path), image(path, 1280, 720).astype(float)
-    assert len(seen) == 18
+    assert len(seen) == 3 * len(rounds)
 
 
 def group(d, mode):

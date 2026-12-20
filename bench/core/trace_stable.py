@@ -97,6 +97,78 @@ def config(root, n):
             picked,
             False,
         )
+    if n in (114, 115, 116):
+        _, _, arm, variants, _, _ = config(root, 112)
+        original = dict(variants)["ref64e095"]
+        islands = {**original, "NB_CORE_ISLANDS": "1"}
+        modes = [
+            ("ref80e085", {**islands, "NB_ADAPTIVE": "0.085"}),
+            ("ref64e080", {**islands, "NB_ADAPTIVE": "0.08"}),
+            ("ref96e085", {**islands, "NB_ADAPTIVE": "0.085"}),
+        ]
+        if n == 114:
+            modes.extend([("ref64e095", original), ("ref64split", islands)])
+        elif n == 115:
+            modes.append(("refTrim", dict(config(root, 107)[3])["refTrim"]))
+        else:
+            modes.append(("refGuard", dict(variants)["refGuard"]))
+        ids = {114: (13147, 33857, 52813), 115: TRIM, 116: (16319, 37447, 57163)}[n]
+        return "7a2761071fde", ids, arm, modes, "ref80e085", n == 114
+    if n in (117, 118, 119, 120):
+        _, ids, arm, earlier, _, _ = config(root, n - 3 if n < 120 else 114)
+        if n == 120:
+            ids = (1931, 25997, 48647)
+        base = dict(earlier)["ref80e085"]
+        extra = {**base, "NB_CORE_PLANE_EDGE": "5"}
+        modes = [
+            ("ref80e090", {**extra, "NB_ADAPTIVE": "0.09"}),
+            ("ref80e085", base),
+            ("refSlot85", extra),
+            ("ref64e080", {**extra, "NB_ADAPTIVE": "0.08"}),
+        ]
+        return "813c674cfed4", ids, arm, modes, "ref80e090", n == 117
+    if n == 121:
+        _, ids, arm, modes, _, _ = config(root, 119)
+        return "558f7922747b", ids, arm, modes, "refSlot85", True
+    if n == 122:
+        _, ids, arm, controls, _, _ = config(root, 109)
+        base = dict(controls)["refMask"]
+        walk = {
+            **base,
+            "NB_CORE_TRACE_PATHS": "16384",
+            "NB_CORE_RECT": "1",
+            "NB_CORE_PACE_BUSY": "1",
+            "NB_CORE_JOIN_CHECK": "1",
+            "NB_CORE_OVERLAP": "1",
+            "NB_CORE_DEADLINE": "1",
+        }
+        modes = [
+            ("refWalk7", {**walk, "NB_CORE_GLASS_WALK": "7"}),
+            ("refMask", base),
+            ("refWalk14", {**walk, "NB_CORE_GLASS_WALK": "14"}),
+        ]
+        return "308546bf6402", ids, arm, modes, "refWalk7", False
+    if n == 128:
+        _, ids, arm, full, _, _ = config(root, 122)
+        walk = {
+            **dict(full)["refWalk14"],
+            "NB_CORE_GLASS_GRID": "compact",
+            "NB_CORE_GLASS_MARGIN": "1",
+            "NB_CORE_GLASS_BALANCE": "32",
+        }
+        modes = [
+            ("refT32", walk),
+            ("refT48", {**walk, "NB_CORE_GLASS_BALANCE": "48"}),
+            ("refWide", {**walk, "NB_CORE_GLASS_WALK": "7"}),
+        ]
+        return "5a346b4ad019", ids, arm, modes, "refT32", False
+    if n in (123, 124, 125, 129, 130, 131):
+        _, ids, arm, earlier, _, _ = config(root, n - (15 if n >= 129 else 9))
+        flags = dict(earlier)["ref80e085"]
+        modes = [("ref80e085", flags), ("refPrior", flags)]
+        if n >= 129:
+            return "5a346b4ad019", ids, arm, modes, "ref80e085", n == 129
+        return "308546bf6402", ids, arm, modes, "ref80e085", n == 123
     raise ValueError(n)
 
 
@@ -134,9 +206,11 @@ def rank_phone(root):
 
 
 def limit(arm, label):
-    if label == "refShort":
+    if label in ("refSlot85", "refPrior"):
+        return 80
+    if label in ("refShort", "ref64split"):
         return 64
-    m = re.fullmatch(r"ref(48|64|80)e[0-9]+", label)
+    m = re.fullmatch(r"ref(48|64|80|96)e[0-9]+", label)
     return int(m[1]) if m else arm["spp"]
 
 
@@ -149,14 +223,26 @@ def reference(root, n):
     return spec
 
 
+def binary_number(n):
+    if n in (128, 129, 130, 131):
+        return 129
+    if 122 <= n <= 125:
+        return 123
+    return {113: 112, 115: 114, 116: 114, 118: 117, 119: 117, 120: 117, 121: 117}.get(
+        n, n
+    )
+
+
 def plan(root, n):
     snap, seeds, arm, modes, primary, audit = config(root, n)
-    version = pm.work / f"v{112 if n == 113 else n}"
+    version = pm.work / f"v{binary_number(n)}"
     exe = version / "gpu_bench"
     tests = version / "metal_budget_tests"
     jobs = []
     for i, s in enumerate(seeds):
-        shift = i * len(modes) // 3
+        shift = (
+            (n + i) % 2 if n in (123, 124, 125, 129, 130, 131) else i * len(modes) // 3
+        )
         for label, flags in modes[shift:] + modes[:shift]:
             jobs.append(
                 {
@@ -165,13 +251,25 @@ def plan(root, n):
                     "spp": limit(arm, label),
                     "seed": s,
                     "mode": f"{label}_{s}",
-                    "program": str(exe),
+                    "program": str(
+                        pm.work / "v122/gpu_bench" if label == "refPrior" else exe
+                    ),
                 }
             )
     assert len({j["mode"] for j in jobs}) == len(jobs) == 3 * len(modes)
     return {
         "snapshot": snap,
         "sha": pm.digest(exe),
+        **(
+            {
+                "before": {
+                    "snapshot": "17650be14e2b",
+                    "sha": pm.digest(pm.work / "v122/gpu_bench"),
+                }
+            }
+            if n in (123, 124, 125, 129, 130, 131)
+            else {}
+        ),
         "tests": pm.digest(tests),
         "primary": primary,
         "audit": audit,
@@ -182,6 +280,10 @@ def plan(root, n):
 def validate(j, log):
     if j["scene"] == SAFE[0]:
         check(j, log)
+        if j["settings"].get("NB_CORE_ISLANDS") == "1":
+            assert log.count("nb: oidn region Layout") == 4
+            widths = re.findall(r"network (\d+)x720 prefilter", log)
+            assert len(widths) == 4 and len(set(widths)) == 1
         opts = j["settings"]
         assert log.count("shared opaque bindings") == 4 * int(
             opts.get("NB_CORE_BOUND", 0)
@@ -207,6 +309,29 @@ def validate(j, log):
     if j["scene"] == SAFE[1]:
         assert j["settings"]["NB_CORE_GLASS_ERROR"] == "1"
         assert "fixed 48" not in log and log.count("nb: glass flux ") == 4
+        walk = j["settings"].get("NB_CORE_GLASS_WALK")
+        if walk:
+            assert log.count(f"nb: glass walk steps={walk} depth=12") == 4
+            if "NB_CORE_GLASS_BALANCE" in j["settings"]:
+                terminal = j["settings"]["NB_CORE_GLASS_BALANCE"]
+                assert log.count(f"nb: glass terminal={terminal} primary=32/64") == 4
+                assert log.count("nb: exterior glass pilot with padded span") == 4
+                assert len(re.findall(r"nb: glass flux .* compact=true", log)) == 4
+            assert log.count("nb: submit overlap=true") == 4
+            slack = re.findall(
+                r"serial deadline min_slack_us=([.\d]+) requested_ms=3", log
+            )
+            assert len(slack) == 4 and min(map(float, slack)) >= 0
+            tiles = re.findall(
+                r"trace tiles=\d+ path_cap=(\d+) final_cap=\d+ max_paths=(\d+) max_ms=([.\d]+)",
+                log,
+            )
+            assert len(tiles) == 4 and all(
+                0 < int(k) <= int(cap) <= 16384 and 0 < float(t) <= 12
+                for cap, k, t in tiles
+            )
+        else:
+            assert "nb: glass walk" not in log
         tagged = re.findall(r"masked glass 16=(\d+) 32=(\d+) 64=(\d+)", log)
         assert len(tagged) == 4 and len(set(tagged)) == 1 and int(tagged[0][2]) > 0
         caps = re.findall(
@@ -225,10 +350,11 @@ def main(root, action, n):
     d = root / f"round{n}"
     c = d / "cycles"
     batch = plan(root, n)
-    native = root / "physics-r6" / batch["snapshot"]
+    assert (n >= 122) == gate.R7
+    native = root / gate.FOLDER / batch["snapshot"]
     spec = reference(root, n)
-    unit = pm.work / f"v{112 if n == 113 else n}/metal_budget_tests"
-    if action == "run":
+    unit = pm.work / f"v{binary_number(n)}/metal_budget_tests"
+    if action in ("run", "prepare"):
         d.mkdir(parents=True, exist_ok=True)
         assert not any((d / f).exists() for f in ("batch.json", "lease.json", "cycles"))
         if batch["audit"]:
@@ -244,8 +370,10 @@ def main(root, action, n):
         dump(c / "plan.json", spec)
         (c / "cycles128.py").write_text(pm.blender_script())
         dump(d / "batch.json", batch)
+        if action == "prepare":
+            return
         mb.quiet.MAX_JOB_SECONDS = 270
-        mb.batch(d, str(root), "worker", str(n), "--r6")
+        mb.batch(d, str(root), "worker", str(n), *gate.SWITCH)
         if batch["audit"]:
             shutil.copyfile(d / "lease.json", native / "lease.json")
             gate.main(root, "score", batch["snapshot"])

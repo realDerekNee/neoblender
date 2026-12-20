@@ -6397,10 +6397,15 @@ fn finish_hdr(
                     && neoblender_ir::envvar::var("CORE_GLASS_FLUX").as_deref() == Ok("1")
                 {
                     let start = Instant::now();
-                    let changed = glass_flux::correct(&color, &normal, &mut v, wu);
+                    let compact = neoblender_ir::envvar::var("CORE_GLASS_GRID").as_deref() == Ok("compact");
+                    let changed = if compact {
+                        glass_flux::compact(&color, &normal, &mut v, wu)
+                    } else {
+                        glass_flux::correct(&color, &normal, &mut v, wu)
+                    };
                     if neoblender_ir::envvar::var_os("DEBUG").is_some() {
                         let ms = start.elapsed().as_secs_f64() * 1e3;
-                        eprintln!("nb: glass flux {changed} pixels {ms:.4} ms");
+                        eprintln!("nb: glass flux {changed} pixels {ms:.4} ms compact={compact}");
                     }
                 }
                 out = Some(v);

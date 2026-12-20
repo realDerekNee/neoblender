@@ -1066,6 +1066,7 @@ struct AdaptiveGpu {
     plane_edge: u32,
     glass_floor: u32,
     glass_error: bool,
+    terminal_budget: u32,
     interior: bool,
     early_span: bool,
     stable_glass: bool,
@@ -1092,6 +1093,7 @@ impl AdaptiveGpu {
             plane_edge: 0,
             glass_floor: 0,
             glass_error: false,
+            terminal_budget: 0,
             interior: false,
             early_span: false,
             stable_glass: false,
@@ -1143,7 +1145,8 @@ impl AdaptiveGpu {
                 | (u32::from(self.interior && p.sample_start + p.sample_count == 48) << 7)
                 | (self.flat_end << 8)
                 | (self.plane_edge << 16)
-                | (u32::from(self.glass_error) << 20);
+                | (u32::from(self.glass_error) << 20)
+                | (self.terminal_budget << 21);
             // Shared storage. The previous adaptive command has completed.
             // Bright glass pixels can retire at the first decision. Keep
             // their projected extent when protecting reflected pixels at
@@ -1799,7 +1802,7 @@ impl Gpu {
             );
             fc.setConstantValue_type_atIndex(NonNull::from(&mask).cast(), MTLDataType::UInt, 14);
             fc.setConstantValue_type_atIndex(NonNull::from(&shade.animation_lights).cast(), MTLDataType::UInt, 16);
-            if inline_opaque() != 0 {
+            if inline_mode() != 0 {
                 fc.setConstantValue_type_atIndex(
                     NonNull::new(&shade.inline_rays as *const bool as *mut c_void).unwrap(),
                     MTLDataType::Bool,
@@ -2114,7 +2117,7 @@ fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retai
         || neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some()
         || neoblender_ir::envvar::var_os("CLAMP_VALUE").is_some()
         || neoblender_ir::envvar::var_os("FILTER_VALUE").is_some()
-        || inline_opaque()!=0
+        || inline_mode()!=0
     {
         return None;
     }
@@ -2160,7 +2163,7 @@ fn init() -> Result<Gpu, String> {
         );
         let pinned = if crate::pathtracer::source().is_some() { String::new() } else { pinned };
         let mut src = format!(
-            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n#define NB_MATERIALS {}\n#define NB_CURVES {}\n#define NB_INLINE_OPAQUE {}\n#define NB_GLOSSY_LIMIT {}u\n#define NB_FLIGHT_PILOT {}u\n#define NB_MESH_FLIGHT_PILOT {}u\n{pinned}{SRC}",
+            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n#define NB_MATERIALS {}\n#define NB_CURVES {}\n#define NB_INLINE_OPAQUE {}\n#define NB_GLASS_WALK {}\n#define NB_GLOSSY_LIMIT {}u\n#define NB_FLIGHT_PILOT {}u\n#define NB_MESH_FLIGHT_PILOT {}u\n{pinned}{SRC}",
             u8::from(crate::pathtracer::physics_reference()),
             u8::from(crate::pathtracer::physics_unclamped()),
             u8::from(crate::pathtracer::reciprocal_bsdf()),
@@ -2169,7 +2172,8 @@ fn init() -> Result<Gpu, String> {
             u8::from(fixed_reference_enabled()),
             u8::from(material_specialization()),
             u8::from(curve_specialization()),
-            inline_opaque(),
+            inline_mode(),
+            glass_walk(),
             4u32,
             crate::pathtracer::volume_pilot_samples(false),
             crate::pathtracer::volume_pilot_samples(true),
@@ -2272,7 +2276,7 @@ fn init() -> Result<Gpu, String> {
         history_update_pso: OnceLock::new(),
         render_refine_psos: std::array::from_fn(|_| OnceLock::new()),
         guide_random,
-        wf_spec: (0..(WF_VARIANTS * 4 * if inline_opaque()==0 { 1 } else { 2 })).map(|_| OnceLock::new()).collect(),
+        wf_spec: (0..(WF_VARIANTS * 4 * if inline_mode()==0 { 1 } else { 2 })).map(|_| OnceLock::new()).collect(),
         tab,
         sobol,
         ftab,
@@ -2802,10 +2806,31 @@ fn material_specialization() -> bool {
     })
 }
 
+// Only compile the local walk when requested. Its PSO uses the same
+// inline cache group as opaque fusion, never both in one Metal library.
+fn glass_walk() -> usize {
+    static STEPS: OnceLock<usize> = OnceLock::new();
+    *STEPS.get_or_init(|| {
+        if !material_specialization() {
+            return 0;
+        }
+        match neoblender_ir::envvar::var("CORE_GLASS_WALK").as_deref() {
+            Ok("2") => 2,
+            Ok("4") => 4,
+            Ok("7") => 7,
+            Ok("14") => 14,
+            _ => 0,
+        }
+    })
+}
+
 // Process-wide shader variant. Bit 0 traces the closest hit in shade,
 // bit 1 traces the one visibility ray there. Still choose the generic
 // PSO for any pass with different traversal or queue semantics.
-fn inline_opaque() -> u8 {
+fn inline_mode() -> u8 {
+    if glass_walk() != 0 {
+        return 3;
+    }
     static MODE: OnceLock<u8> = OnceLock::new();
     *MODE.get_or_init(|| {
         if material_specialization() {
@@ -4899,8 +4924,15 @@ fn render_attempt(
         && plan.is_none()
         && progress.stride == 0
         && neoblender_ir::envvar::var("CORE_PACK").as_deref() == Ok("1");
+    let texture_bands = core
+        && attempt.recovering()
+        && textured
+        && !has_volume
+        && plan.is_none()
+        && !use_wf
+        && neoblender_ir::envvar::var("CORE_BANDS").as_deref() == Ok("bounded");
     let compact = core
-        && (use_wf || prefix.is_some() || pack_prepared)
+        && (use_wf || prefix.is_some() || pack_prepared || texture_bands)
         // In a bounded medium, the wavefront path queue also has two shadow
         // slots per path. Never compact the fused or unbounded volume path.
         && (!has_volume || (use_wf && ctx.fog_box.is_some()))
@@ -4914,10 +4946,11 @@ fn render_attempt(
         mask.flat_end = flat_end;
         if flat_end != 0 && !has_transmission {
             mask.plane_edge = match neoblender_ir::envvar::var("CORE_PLANE_EDGE").as_deref() {
-                Ok("1") => 1, // eight-pixel ring
-                Ok("2") => 2, // two rings, redistribute dim surfaces
-                Ok("3") => 3, // one ring, redistribute dim surfaces
-                Ok("4") => 4, // two rings, retain original dim threshold
+                Ok("1") => 1,                                     // eight-pixel ring
+                Ok("2") => 2,                                     // two rings, redistribute dim surfaces
+                Ok("3") => 3,                                     // one ring, redistribute dim surfaces
+                Ok("4") => 4,                                     // two rings, retain original dim threshold
+                Ok("5") if spp >= 32 && progress.start == 0 => 5, // flat surface between opposed edges
                 _ => 0,
             };
             if dbg && mask.plane_edge != 0 {
@@ -4994,7 +5027,30 @@ fn render_attempt(
     };
     progress.backed_off |= attempt.recovering();
     let mut passes = Passes::new(attempt, dbg || profile_passes, reference, progress.backed_off);
-    if flat_end > 0 && attempt.recovering() && neoblender_ir::envvar::var("CORE_PACE_BUSY").as_deref() == Ok("1") {
+    // A fresh compact pilot is mandatory. Never reroute a resumed film,
+    // animation or diagnostic through a different intersection pipeline.
+    let walk = glass_walk() != 0
+        && compact
+        && attempt.recovering()
+        && hdr_guide
+        && glass_floor == 8
+        && progress.start == 0
+        && spp >= 64
+        && film_npx == npx
+        && params.max_bounce <= 12
+        && !has_transparent
+        && !has_volume
+        && !source_query
+        && !raster
+        && !textured
+        && di == 0
+        && !profile_passes
+        && diagnostic.is_none()
+        && neoblender_ir::envvar::var("CORE_GLASS_ERROR").as_deref() == Ok("1");
+    if (flat_end > 0 || walk)
+        && attempt.recovering()
+        && neoblender_ir::envvar::var("CORE_PACE_BUSY").as_deref() == Ok("1")
+    {
         passes.count_serial_gpu_time();
         if dbg {
             eprintln!("nb: serial active time, 5 ms burst, 10 ms wall guard");
@@ -5263,7 +5319,10 @@ fn render_attempt(
             &lights,
             params.n_sel,
         );
-        let inline = if flat_end != 0
+        let inline = if walk {
+            3
+        } else if glass_walk() == 0
+            && flat_end != 0
             && !sort
             && !raster
             && !source_query
@@ -5271,12 +5330,14 @@ fn render_attempt(
             && diagnostic.is_none()
             && sort_opaque_paths(has_transmission, has_transparent, has_volume, di == 0)
         {
-            inline_opaque()
+            inline_mode()
         } else {
             0
         };
         shade.inline_rays = inline != 0;
-        if dbg && shade.inline_rays {
+        if dbg && walk {
+            eprintln!("nb: glass walk steps={} depth={}", glass_walk(), params.max_bounce);
+        } else if dbg && shade.inline_rays {
             eprintln!("nb: in-shade opaque mode={inline}");
         }
         if shade.rect_entries != 0 && neoblender_ir::envvar::var_os("DEBUG").is_some() {
@@ -5482,8 +5543,7 @@ fn render_attempt(
         // A short, already-serial opaque pass can run the error check
         // behind its final resolve. Do not raise its path or time limits.
         let join = serial_tiles
-            && flat_end > 0
-            && !has_transmission
+            && ((flat_end > 0 && !has_transmission) || walk)
             && !profile_passes
             && diagnostic.is_none()
             && neoblender_ir::envvar::var("CORE_JOIN_CHECK").as_deref() == Ok("1");
@@ -5505,6 +5565,22 @@ fn render_attempt(
         if bound.is_some() && dbg {
             eprintln!("nb: shared opaque bindings");
         }
+        // Preserve the sampler, path cap, queue length, physical pixel and
+        // summation order. Only change the order compact paths reach the
+        // hardware. A separate dense launch is still coherent in image space.
+        let packets = if walk {
+            match neoblender_ir::envvar::var("CORE_GLASS_PACKETS").as_deref() {
+                Ok("row") => 1,
+                Ok("64") => 6,
+                Ok("256") => 8,
+                _ => 0,
+            }
+        } else {
+            0
+        };
+        if packets != 0 && dbg {
+            eprintln!("nb: coherent compact packets shift={packets}");
+        }
         let mut encode_ms = 0.;
         let mut commit_ms = 0.;
         let mut wait_ms = 0.;
@@ -5518,11 +5594,39 @@ fn render_attempt(
             && spp >= 64
             && adaptive_gpu.is_some()
             && neoblender_ir::envvar::var("CORE_GLASS_ERROR").as_deref() == Ok("1");
+        // The one-sample pilot is independent of the ordinary four-sample
+        // split, and is allowed only on the exterior of the glass span.
+        let margin = glass_error && walk && first == Some(4)
+            && neoblender_ir::envvar::var("CORE_GLASS_MARGIN").as_deref() == Ok("1");
+        let next_stop = |start| if margin && start == 0 { 1 } else { next_stop(start) };
+        let check_now = |done| (margin && done == 1) || check_now(done);
         if let Some(mask) = adaptive_gpu.as_mut() {
             mask.glass_error = glass_error;
+            if margin {
+                mask.neighbor = true;
+                if dbg {
+                    eprintln!("nb: exterior glass pilot with padded span");
+                }
+            }
+            if walk && glass_error && spp >= 96 {
+                mask.terminal_budget = match neoblender_ir::envvar::var("CORE_GLASS_BALANCE").as_deref() {
+                    Ok("32") => 32,
+                    Ok("48") => 48,
+                    _ => 0,
+                };
+                if dbg && mask.terminal_budget != 0 {
+                    eprintln!("nb: glass terminal={} primary=32/64", mask.terminal_budget);
+                }
+            }
         }
         let guarded_glass = serial_tiles && (glass_floor >= 48 || glass_error);
-        let path_cap = if guarded_glass {
+        if walk && !glass_error {
+            return Err("glass walk requires a bounded pilot".into());
+        }
+        let path_cap = if walk {
+            // Even the pilot uses the smaller refill limit.
+            path_cap.min(crate::metal_still::GLASS_REFILL)
+        } else if guarded_glass {
             crate::metal_still::glass_tile_cap(path_cap, s0)
         } else {
             path_cap
@@ -5557,6 +5661,8 @@ fn render_attempt(
             let lanes = if packed { live } else { npx };
             let total_rows = lanes.div_ceil(w as usize);
             params.pad_g[0] = if packed { live as u32 } else { 0 };
+            let coherent = packed && packets != 0;
+            params.transport.padding[0] = if coherent { packets } else { 0 };
             // Freeze the depth across a pass, even if the previous
             // strip made the serial scheduler change its row budget.
             if next_row == 0 {
@@ -5578,6 +5684,8 @@ fn render_attempt(
                         4
                     };
                     packed_samples.min(film_batch * groups)
+                } else if walk && film_batch == 1 {
+                    crate::metal_still::walk_batch(packed_samples, w as usize, pass_cap)
                 } else if opaque_batch {
                     crate::metal_still::opaque_batch(packed_samples, live, pass_cap, film_batch, spp)
                 } else {
@@ -5681,6 +5789,8 @@ fn render_attempt(
             let params_ptr = NonNull::new(&params as *const Params as *mut c_void).unwrap();
             let params_len = std::mem::size_of::<Params>();
 
+            let strip = MTLSize { width: 64, height: 1, depth: 1 };
+            let tg8 = MTLSize { width: 8, height: 8, depth: 1 };
             // The studio walk generates its own camera ray. Its only
             // persistent per-path record is the ordinary WfOut.
             if !studio {
@@ -5720,12 +5830,7 @@ fn render_attempt(
                 }
                 let gx = (w as usize).div_ceil(8);
                 let gy = rows.div_ceil(8);
-                let tg8 = MTLSize {
-                    width: 8,
-                    height: 8,
-                    depth: 1,
-                };
-                if rows % 8 != 0 && next_row < total_rows {
+                if coherent || (rows % 8 != 0 && next_row < total_rows) {
                     // A wide row can force a sub-group-height tile. Never
                     // generate padded rays belonging to the following tile.
                     enc.dispatchThreads_threadsPerThreadgroup(
@@ -5734,7 +5839,7 @@ fn render_attempt(
                             height: rows,
                             depth,
                         },
-                        tg8,
+                        if coherent { strip } else { tg8 },
                     );
                 } else {
                     enc.dispatchThreadgroups_threadsPerThreadgroup(
@@ -5834,7 +5939,12 @@ fn render_attempt(
                     wf_tg,
                 );
             }
-            for step in 0..if eye.is_some() { 0 } else { max_steps } {
+            let rounds = if walk {
+                max_steps.div_ceil(glass_walk())
+            } else {
+                max_steps
+            };
+            for step in 0..if eye.is_some() { 0 } else { rounds } {
                 let (wfc, wfs) = (wfc.unwrap(), wfs.unwrap());
                 let (q_in, q_out) = if step % 2 == 0 {
                     (&wf.q_a, &wf.q_b)
@@ -5907,7 +6017,7 @@ fn render_attempt(
                         );
                     }
                 }
-                if (has_transmission || has_transparent) && step > 0 {
+                if !walk && (has_transmission || has_transparent) && step > 0 {
                     split_pass!(1usize, step);
                     enc.setComputePipelineState(&wfs.intersect_exact);
                     unsafe {
@@ -5943,6 +6053,9 @@ fn render_attempt(
                     if shade.inline_rays {
                         enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 25);
                         enc.setBuffer_offset_atIndex(Some(&b_p2t), 0, 26);
+                        if walk {
+                            enc.setBuffer_offset_atIndex(Some(b_partners), 0, 27);
+                        }
                     }
                     enc.setBytes_length_atIndex(params_ptr, params_len, 0);
                     bind_shading(&enc, q_in, q_out);
@@ -6011,11 +6124,7 @@ fn render_attempt(
                     height: rows,
                     depth: 1,
                 },
-                MTLSize {
-                    width: 8,
-                    height: 8,
-                    depth: 1,
-                },
+                if coherent { strip } else { tg8 },
             );
             if (pilot..=history_stop).contains(&s0)
                 && (s0.is_power_of_two() || s0 == history_stop)
@@ -6183,7 +6292,12 @@ fn render_attempt(
         } else {
             attempt.batch(attempt.paths(PATHS_PER_DISPATCH), film_npx, spp)
         };
-        batch = max_b;
+        batch = if texture_bands {
+            crate::metal_still::texture_samples(w, max_b)?
+        } else {
+            max_b
+        };
+        let mut bounds = (0usize, 0usize, 0f64);
         let tew = pso.threadExecutionWidth().max(1);
         if dbg {
             eprintln!(
@@ -6220,7 +6334,16 @@ fn render_attempt(
             }
             params.pad_g[0] = if packed { live as u32 } else { 0 };
             let dispatch_rows = if packed { (live as u32).div_ceil(w) } else { h };
-            let band = attempt.band_rows(w, dispatch_rows, params.sample_count, budget);
+            let band = if texture_bands {
+                crate::metal_still::trace_rows(
+                    w as usize,
+                    dispatch_rows as usize,
+                    params.sample_count as usize,
+                    crate::metal_still::GLASS_REFILL,
+                )? as u32
+            } else {
+                attempt.band_rows(w, dispatch_rows, params.sample_count, budget)
+            };
             for first in (0..dispatch_rows).step_by(band as usize) {
                 let rows = band.min(dispatch_rows - first);
                 params.sample_group = first;
@@ -6303,8 +6426,21 @@ fn render_attempt(
                     },
                 );
                 enc.endEncoding();
+                let timed = texture_bands.then(|| cb.clone());
                 cb.commit();
                 passes.submitted(cb)?;
+                if let Some(command) = timed {
+                    let elapsed = 1000. * (command.GPUEndTime() - command.GPUStartTime());
+                    let paths = w as usize * rows as usize * params.sample_count as usize;
+                    if !elapsed.is_finite() || elapsed <= 0. || elapsed > crate::metal_still::GLASS_STOP_MS {
+                        return Err(format!(
+                            "texture command out of budget {elapsed:.4} ms for {paths} paths"
+                        ));
+                    }
+                    bounds.0 += 1;
+                    bounds.1 = bounds.1.max(paths);
+                    bounds.2 = bounds.2.max(elapsed);
+                }
             }
             params.sample_group = 0;
             params.pad_g[0] = 0;
@@ -6322,6 +6458,10 @@ fn render_attempt(
                     break;
                 }
             }
+        }
+        if texture_bands && dbg {
+            let (n, paths, ms) = bounds;
+            eprintln!("nb: texture bands={n} max_paths={paths} max_ms={ms:.4} compact={compact}");
         }
     }
     if dbg {
@@ -9594,7 +9734,7 @@ fn core_metal_plane_proximity() {
         let g = gpu().unwrap();
         const W: usize = 35;
         const C: usize = W * W / 2;
-        let probe = |mode, offset: usize, centre| {
+        let probe = |mode, offset: usize, centre, opposed| {
             let mut gpu = AdaptiveGpu::new(g, W * W, true).unwrap();
             gpu.flat_end = 4;
             gpu.plane_edge = mode;
@@ -9606,6 +9746,9 @@ fn core_metal_plane_proximity() {
             let albedo = buf_with(&g.dev, &vec![[0.2f32, 0.2, 0.2, 1.]; W * W]).unwrap();
             let mut normals = vec![[0f32, 0., 1., 0.]; W * W];
             normals[C + offset] = [1., 0., 0., 0.];
+            if opposed {
+                normals[C - offset] = [1., 0., 0., 0.];
+            }
             let normals = buf_with(&g.dev, &normals).unwrap();
             let p = Params {
                 width: W as u32,
@@ -9616,13 +9759,37 @@ fn core_metal_plane_proximity() {
                 ..Default::default()
             };
             crate::metal_still::run(true, 0, |a| gpu.check(g, &p, &color, &albedo, &normals, a)).unwrap();
-            // check() completed the GPU pass writing this shared mask.
-            unsafe { gpu.active.contents().as_ptr().cast::<u32>().add(C).read() }
+            // Each call completes the command before reading this shared mask.
+            let tag = |m: &AdaptiveGpu| unsafe { m.active.contents().as_ptr().cast::<u32>().add(C).read() };
+            let pilot = tag(&gpu);
+            if opposed && offset == 8 {
+                let zeros = buf_with(&g.dev, &vec![[0f32; 4]; W * W]).unwrap();
+                gpu.half_sum = zeros.clone();
+                for (start, count, expected) in [(1, 15, 3), (16, 16, 0)] {
+                    let p = Params {
+                        width: W as u32,
+                        height: W as u32,
+                        guide_mode: 0x1800,
+                        adaptive_threshold: 0.45,
+                        sample_start: start,
+                        sample_count: count,
+                        ..Default::default()
+                    };
+                    crate::metal_still::run(true, 0, |a| gpu.check(g, &p, &zeros, &albedo, &normals, a)).unwrap();
+                    assert_eq!(tag(&gpu), expected);
+                }
+            }
+            pilot
         };
-        assert_eq!(probe(0, 8, 0.), 2);
-        assert_eq!(probe(1, 8, 0.), 1);
-        assert_eq!(probe(1, 8, 2.), 1);
-        assert_eq!(probe(1, 10, 0.), 2);
+        assert_eq!(probe(0, 8, 0., false), 2);
+        assert_eq!(probe(1, 8, 0., false), 1);
+        assert_eq!(probe(1, 8, 2., false), 1);
+        assert_eq!(probe(1, 10, 0., false), 2);
+        assert_eq!(probe(5, 8, 0., false), 1);
+        assert_eq!(probe(5, 8, 0., true), 3);
+        assert_eq!(probe(5, 8 * W, 100., true), 3);
+        assert_eq!(probe(5, 8 * (W + 1), 0., true), 3);
+        assert_eq!(probe(5, 8 * (W - 1), 0., true), 3);
     });
 }
 
@@ -10490,7 +10657,7 @@ fn core_metal_budget_masks() {
             let params = Params {
                 width: w as u32,
                 height: h as u32,
-                guide_mode: 0x1800 | if pilot { 0 } else { 0x8000 },
+                guide_mode: 0x1800 | if pilot && floor == 8 { 0x8080 } else if pilot { 0 } else { 0x8000 },
                 adaptive_threshold: 0.25,
                 sample_count: samples,
                 adaptive_min_spp: 16,
@@ -10498,6 +10665,7 @@ fn core_metal_budget_masks() {
             };
             let mut mask = AdaptiveGpu::new(g, n, true).unwrap();
             mask.neighbor = pilot;
+            mask.glass_error = pilot && floor == 8;
             mask.glass_floor = floor;
             let mut tagged = vec![[0f32; 4]; n];
             for &i in hits {
@@ -10518,6 +10686,10 @@ fn core_metal_budget_masks() {
         // A single bright centre changes its two rings only. No second
         // dilation and no invocation can access outside the film.
         assert_eq!(test(17, 17, 1, false, &[]), 17 * 17 - 11 * 11);
+        // The 35x11 zero neighbourhood can stop only outside x=[12,28].
+        // A missed or absent object must leave every lane active.
+        assert_eq!(check(41, 17, 1, false, &[], 8), 41 * 17);
+        assert_eq!(check(41, 17, 1, false, &[8 * 41 + 20], 8), 41 * 17 - 18 * 11);
         assert_eq!(test(17, 17, 1, true, &[]), 17 * 17 - 11 * 11 + 16);
         assert_eq!(test(5, 2, 1, false, &[]), 10);
         // Mark a planar interior from the 16 surrounding probes.
@@ -10583,9 +10755,13 @@ fn core_metal_budget_masks() {
         }
         // A hot centre cannot change its own target. A dark neighbourhood
         // needs a 64-sample prefix even when both halves are exactly zero.
-        for (lum, second, expected) in [(0f32, 0f32, 64), (8., 8., 16), (8., 24., 32), (8., 56., 64)] {
+        for (lum, second, expected, cap) in [
+            (0f32, 0f32, 64, 0), (8., 8., 16, 0), (8., 24., 32, 0), (8., 56., 64, 0),
+            (0., 0., 64, 32), (8., 8., 32, 32), (8., 24., 64, 48), (8., 56., 64, 48),
+        ] {
             let mut mask = AdaptiveGpu::new(g, n, true).unwrap();
             mask.glass_error = true;
+            mask.terminal_budget = cap;
             let mut rgb = vec![[lum, lum, lum, second]; n];
             rgb[n / 2] = [128., 128., 128., 16384.];
             let color = buf_with(&g.dev, &rgb).unwrap();
@@ -10605,6 +10781,33 @@ fn core_metal_budget_masks() {
                 let tag = unsafe { mask.active.contents().as_ptr().cast::<u32>().add(n / 2).read() };
                 assert_eq!(tag, if step < expected { expected } else { 0 });
             }
+        }
+        // An isolated terminal pixel can stop at the cap, without
+        // making the adjacent guided receiver converge. A single mixed
+        // neighbour must revoke the cap.
+        for mixed in [false, true] {
+            let mut mask = AdaptiveGpu::new(g, n, true).unwrap();
+            mask.glass_error = true;
+            mask.terminal_budget = 32;
+            let params = Params {
+                width: w as u32, height: w as u32, guide_mode: 0x9880,
+                adaptive_threshold: 0.1, sample_start: 16, sample_count: 16,
+                ..Default::default()
+            };
+            let mut rgb = vec![[0f32;4];n];
+            rgb[n/2][0]=128.;
+            let c=buf_with(&g.dev, &rgb).unwrap();
+            let aux=buf_with(&g.dev, &vec![[0f32,0.,0.,32.];n]).unwrap();
+            let mut guides=vec![[0f32;4];n];
+            guides[n/2+2][0]=32.;
+            let normals=buf_with(&g.dev,&guides).unwrap();
+            let mut half=vec![[0f32;4];n];
+            half[n/2-1][3]=if mixed {1.} else {0.};
+            mask.half_sum=buf_with(&g.dev,&half).unwrap();
+            crate::metal_still::run(true,0,|a|mask.check(g,&params,&c,&aux,&normals,a)).unwrap();
+            let tags=unsafe { std::slice::from_raw_parts(mask.active.contents().as_ptr().cast::<u32>(), n) };
+            assert_eq!(tags[n/2],u32::from(mixed));
+            assert_eq!(tags[n/2+1],1);
         }
         // Projected interval [25,61] plus eight pixels on either side.
         assert_eq!(test(97, 1, 4, false, &[25, 61]), 53);

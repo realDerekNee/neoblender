@@ -27,6 +27,9 @@ constant uint MAX_TRANSPARENT = 8;
 #ifndef NB_REF
 #define NB_REF 0
 #endif
+#ifndef NB_GLASS_WALK
+#define NB_GLASS_WALK 0
+#endif
 #ifndef NB_INLINE_OPAQUE
 #define NB_INLINE_OPAQUE 0
 #endif
@@ -1044,8 +1047,10 @@ inline uint label_ray(uint label) {
 // the exit attenuation of an overlying layer. Retain both widths.
 struct Lobe { uint kind; float alpha; float eta; float sw; float3 n; float3 tint; float3 weight; float intrinsic; };
 struct Closure {
+#if !NB_REF
     bool directional;
     uint caustics;
+#endif
 #if NB_CURVES
     device const MatG *curve;
 #endif
@@ -1056,6 +1061,20 @@ struct Closure {
 #endif
 #endif
     Lobe lobes[MAX_LOBES]; uint n; float sw_sum; float3 emission; float3 ng; };
+inline bool use_directional(thread const Closure &c) {
+#if NB_REF
+    return false;
+#else
+    return c.directional;
+#endif
+}
+inline uint allowed_caustics(thread const Closure &c) {
+#if NB_REF
+    return 3u;
+#else
+    return c.caustics;
+#endif
+}
 // Denoiser-guide accumulation (Cycles: diffuse-ish lobes' albedo, specular chains pass through).
 struct Aov { float3 diff_alb; float3 spec_alb; float3 nsum; float sum_w; float nonspec_w; bool weighted; };
 
@@ -1214,8 +1233,14 @@ inline Closure build_closure(bool directional, uint caustics, device const MatG 
     c.layer_sums = 0.f;
 #endif
 #endif
+#if NB_REF
+    // The host always resolves strict transport independently of .blend
+    // settings. Remove both per-closure fields on this shader variant.
+    directional = false;
+#else
     c.directional = directional;
     c.caustics = caustics;
+#endif
     bool reciprocal = NB_RECIPROCAL && !directional;
     c.n = 0; c.sw_sum = 0.0f; c.emission = float3(0); c.ng = ng;
     if (FC_HAS_TEXTURE && unlit) {c.emission=emission;return c;}
@@ -1663,10 +1688,10 @@ inline float3 metal_direction(device const MatG *curve, float mu) {
 #endif
 
 inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, float3 wi, float3 wo, bool trans) {
-    float4 r = eval_lobe(l, wi, wo, trans, c.directional);
+    float4 r = eval_lobe(l, wi, wo, trans, use_directional(c));
     if (l.kind > K_GLASS) return r;
-    if (l.kind == K_GLASS && !(c.caustics & (trans ? 2u : 1u))) return float4(0);
-    if (c.directional) return r;
+    if (l.kind == K_GLASS && !(allowed_caustics(c) & (trans ? 2u : 1u))) return float4(0);
+    if (use_directional(c)) return r;
     float2 loss = residual_energy(c.tab, l, max(dot(l.n, wi), 0.f));
     float p = min(loss.x, 0.9f);
     r.w *= 1.f - p;
@@ -1893,7 +1918,7 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
         return dot(c.ng, wo) > 0.f;
     }
     if (FC_HAS_TRANSMISSION && l.kind == K_GLASS && l.eta == 1.f) {
-        if (!(c.caustics & 2u)) return false;
+        if (!(allowed_caustics(c) & 2u)) return false;
         wo = -wi;
         f = l.weight * l.tint;
         pdf = l.sw / c.sw_sum;
@@ -1921,10 +1946,10 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
             }
         }
         if ((dot(c.ng,wo) < 0.f) != (label == L_REFRACT) || pdf <= 0.f) return false;
-        if (l.kind == K_GLASS && !(c.caustics & (label == L_REFRACT ? 2u : 1u))) return false;
+        if (l.kind == K_GLASS && !(allowed_caustics(c) & (label == L_REFRACT ? 2u : 1u))) return false;
         f = l.weight * value;
 #if NB_RECIPROCAL
-        if (!c.directional) f *= exit_layer(c,l.kind,wo);
+        if (!use_directional(c)) f *= exit_layer(c,l.kind,wo);
 #endif
         return true;
     }
@@ -1932,7 +1957,8 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
     float3 t, b;
     make_frame(l.n, t, b);
 #if NB_RECIPROCAL
-    float prob = c.directional ? 0.f : min(residual_energy(c.tab, l, max(dot(l.n, wi), 0.f)).x, 0.9f);
+    float2 loss = use_directional(c) ? float2(0.f) : residual_energy(c.tab, l, max(dot(l.n, wi), 0.f));
+    float prob = min(loss.x, 0.9f);
     if (u.y < prob) {
         wo = to_world(sample_cos_hemisphere(u.y / prob, u.z), t, b, l.n);
         label = L_GLOSSY;
@@ -6522,6 +6548,27 @@ kernel void wf_init(device uint *ctrl [[buffer(0)]], uint tid [[thread_position_
     }
 }
 
+// Transpose the full packets of a compact work list. Keep each packet
+// coherent and leave any partial packet exactly in place. Column c in
+// this ragged matrix has floor(n/16) + (c < n%16) packets. The sum of
+// all previous column lengths is c*(n/16)+min(c,n%16), so the intervals
+// are disjoint and cover the list once. No film or random index changes.
+inline uint wf_active_lane(constant Params &P, uint lane, uint live) {
+#if NB_GLASS_WALK
+    uint shift = P.transport.pad0;
+    if (shift == 6u || shift == 8u) {
+        uint packet = lane >> shift;
+        uint n = live >> shift;
+        if (packet < n) {
+            uint col = packet & 15u;
+            uint perm = col * (n >> 4) + min(col, n & 15u) + (packet >> 4);
+            return (perm << shift) + (lane & ((1u << shift) - 1u));
+        }
+    }
+#endif
+    return lane;
+}
+
 kernel void wf_raygen(constant Params &P [[buffer(0)]],
                       constant uint *sobol_t [[buffer(1)]],
                       device const float *ftab [[buffer(2)]],
@@ -6546,7 +6593,7 @@ kernel void wf_raygen(constant Params &P [[buffer(0)]],
     bool valid = gid.x < P.width && lane_idx < npx && gid.z < P.sample_count;
     uint pid = 0u;
     if (valid) {
-        uint pixel_idx = live ? active[lane_idx] : lane_idx;
+        uint pixel_idx = live ? active[wf_active_lane(P,lane_idx,live)] : lane_idx;
         pid = gid.z * npx + lane_idx;
         if ((P.guide_mode & 0x100u) && P.sample_start + gid.z < uint(acc_a[pixel_idx].w)) {
             valid=false;outs[pid].L=float4(0);
@@ -6673,6 +6720,167 @@ kernel void wf_prep_exact(device uint *ctrl [[buffer(0)]], uint tid [[thread_pos
 // Fast-path wavefront traversal: pure hardware intersector + analytical
 // paired_boundary_fast with ZERO intersection_query overhead in registers.
 // Only rare grazing self-hits or >255-partner overflow triangles spill to q_exact.
+inline HitG wf_candidate(primitive_acceleration_structure accel,
+                         primitive_acceleration_structure taccel, constant Params &P,
+                         device const uint *prim_to_tri, WfRay r,
+                         device const TriG *tris, device const MatG *mats,
+                         device const TriV *triv, device const uint *partners,
+                         thread bool &need_exact, thread uint &left) {
+    float3 o = r.o_skip.xyz;
+    float3 d = r.d_len.xyz;
+    uint skip = as_type<uint>(r.o_skip.w);
+    Ctx c;
+    c.P = &P;
+    c.prim_to_tri = prim_to_tri;
+    c.tris = tris;
+    c.mats = mats;
+    c.triv = triv;
+    c.partners = partners;
+    intersector<triangle_data> it;
+    it.assume_geometry_type(geometry_type::triangle);
+    it.force_opacity(forced_opacity::opaque);
+    HitG out;
+    out.hit = false;
+    if (FC_HAS_TRANSMISSION && skip != 0xffffffffu && (skip & EXACT_SURFACE_BIT) != 0u) {
+        uint sid = skip & SURFACE_TRI_MASK;
+        bool source_alpha = FC_HAS_TRANSPARENT && (skip & SOURCE_ALPHA_BIT) != 0u;
+        TriG st = tris[sid];
+        HitG partner;
+        partner.hit = false;
+        if (st.gn.w > 2.5f) {
+            partner = paired_boundary_fast(c, o, sid);
+        } else if (st.gn.w > 1.5f) {
+            need_exact = true;
+        }
+        if (!need_exact && partner.hit && dot(d, st.gn.xyz) > 0.0f) {
+            out = partner;
+        } else if (!need_exact) {
+            uint reject = partner.hit ? partner.tri : sid;
+            float nd = fabs(dot(d, st.gn.xyz));
+            float hw_tmin = (nd > 0.05f) ? min(32.0f * FLT_EPSILON * max(maxc(abs(o)), 1.0f) / nd, 2e-6f) : 0.0f;
+            float tmax = INFINITY;
+            if (P.n_opaque > 0u) {
+                float tmin_op = (source_alpha && !partner.hit) ? 0.0f : hw_tmin;
+                auto h = it.intersect(ray(o, d, tmin_op, tmax), accel);
+                if (h.type == intersection_type::triangle) {
+                    uint htri = prim_to_tri[h.primitive_id];
+                    if ((!source_alpha || partner.hit) && (htri == sid || htri == reject)) {
+                        if (h.distance < 1e-5f) {
+                            h = it.intersect(ray(o, d, h.distance + 5e-7f, tmax), accel);
+                            if (h.type == intersection_type::triangle) {
+                                htri = prim_to_tri[h.primitive_id];
+                                if (htri == sid || htri == reject) {
+                                    need_exact = true;
+                                } else {
+                                    out.hit = true; out.t = h.distance; tmax = h.distance;
+                                    out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
+                                    out.tri = htri;
+                                }
+                            }
+                        } else {
+                            need_exact = true;
+                        }
+                    } else {
+                        out.hit = true; out.t = h.distance; tmax = h.distance;
+                        out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
+                        out.tri = htri;
+                    }
+                }
+            }
+            if (!need_exact && FC_HAS_TRANSPARENT && P.has_transparent != 0u) {
+                float tmin_tr = (!source_alpha && !partner.hit) ? 0.0f : hw_tmin;
+                auto h = it.intersect(ray(o, d, tmin_tr, tmax), taccel);
+                if (h.type == intersection_type::triangle && h.distance < tmax) {
+                    uint htri = prim_to_tri[P.n_opaque + h.primitive_id];
+                    if ((source_alpha || partner.hit) && (htri == sid || htri == reject)) {
+                        if (h.distance < 1e-5f) {
+                            h = it.intersect(ray(o, d, h.distance + 5e-7f, tmax), taccel);
+                            if (h.type == intersection_type::triangle && h.distance < tmax) {
+                                htri = prim_to_tri[P.n_opaque + h.primitive_id];
+                                if (htri == sid || htri == reject) {
+                                    need_exact = true;
+                                } else {
+                                    out.hit = true; out.t = h.distance;
+                                    out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
+                                    out.tri = htri;
+                                }
+                            }
+                        } else {
+                            need_exact = true;
+                        }
+                    } else {
+                        out.hit = true; out.t = h.distance;
+                        out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
+                        out.tri = htri;
+                    }
+                }
+            }
+        }
+    } else {
+        float tmin_r = (FC_HAS_TRANSPARENT && skip != 0xffffffffu && !(FC_SOURCE_QUERY && P.precise_hit && departing(skip))) ? 1e-7f : 0.0f;
+        float tmax = INFINITY;
+        if (P.n_opaque > 0u) {
+            auto h = it.intersect(ray(o, d, tmin_r, tmax), accel);
+            if (h.type == intersection_type::triangle) {
+                out.hit = true; out.t = h.distance; tmax = h.distance;
+                out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
+                out.tri = prim_to_tri[h.primitive_id];
+            }
+        }
+        if (FC_HAS_TRANSPARENT && P.has_transparent != 0u) {
+            auto h = it.intersect(ray(o, d, tmin_r, tmax), taccel);
+            if (h.type == intersection_type::triangle && h.distance < tmax) {
+                uint htri = prim_to_tri[P.n_opaque + h.primitive_id];
+                if (skip != 0xffffffffu && htri == skip) {
+                    if (h.distance < 1e-5f) {
+                        h = it.intersect(ray(o, d, h.distance + 5e-7f, tmax), taccel);
+                        if (h.type == intersection_type::triangle && h.distance < tmax) {
+                            htri = prim_to_tri[P.n_opaque + h.primitive_id];
+                            if (htri == skip) {
+                                need_exact = true;
+                            } else {
+                                out.hit = true; out.t = h.distance;
+                                out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
+                                out.tri = htri;
+                            }
+                        }
+                    } else {
+                        need_exact = true;
+                    }
+                } else {
+                    out.hit = true; out.t = h.distance;
+                    out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
+                    out.tri = htri;
+                }
+            }
+        }
+    }
+    if (FC_SOURCE_QUERY && P.precise_hit && departing(skip) && out.hit && out.tri == (skip & SURFACE_TRI_MASK)) {
+        Accels a;
+        a.opaque = accel; a.transp = taccel;
+        out = other_face(a, c, o, d, out.tri, INFINITY, false, left);
+    }
+    if (!need_exact && FC_HAS_TRANSMISSION && out.hit) {
+        float4 gn = tris[out.tri].gn;
+        if (gn.w > 1.5f && dot(d, gn.xyz) < 0.0f && mats[tris[out.tri].mat].p1.z <= WEIGHT_CUTOFF) {
+            if (!is_paired_hit(c, skip, out.tri, out.t, o) && possible_pair_uv(triv[out.tri], float2(out.u, out.v))) {
+                if (gn.w > 2.5f) {
+                    TriV tv = triv[out.tri];
+                    float3 p = tv.v0.xyz + out.u * tv.e1.xyz + out.v * tv.e2.xyz;
+                    HitG p2 = paired_boundary_fast(c, p, out.tri);
+                    if (p2.hit && dot(d, tris[p2.tri].gn.xyz) > 0.0f) {
+                        p2.t = out.t;
+                        out = p2;
+                    }
+                } else {
+                    need_exact = true;
+                }
+            }
+        }
+    }
+    return out;
+}
+
 inline void wf_intersect_impl(primitive_acceleration_structure accel,
                          primitive_acceleration_structure taccel,
                          constant Params &P,
@@ -6695,159 +6903,9 @@ inline void wf_intersect_impl(primitive_acceleration_structure accel,
     if (tid < n_act) {
         pid = q_in[tid];
         WfRay r = rays[pid];
-        float3 o = r.o_skip.xyz;
-        float3 d = r.d_len.xyz;
-        uint skip = as_type<uint>(r.o_skip.w);
-        Ctx c;
-        c.P = &P;
-        c.prim_to_tri = prim_to_tri;
-        c.tris = tris;
-        c.mats = mats;
-        c.triv = triv;
-        c.partners = partners;
-        intersector<triangle_data> it;
-        it.assume_geometry_type(geometry_type::triangle);
-        it.force_opacity(forced_opacity::opaque);
-        HitG out;
-        out.hit = false;
-        if (FC_HAS_TRANSMISSION && skip != 0xffffffffu && (skip & EXACT_SURFACE_BIT) != 0u) {
-            uint sid = skip & SURFACE_TRI_MASK;
-            bool source_alpha = FC_HAS_TRANSPARENT && (skip & SOURCE_ALPHA_BIT) != 0u;
-            TriG st = tris[sid];
-            HitG partner;
-            partner.hit = false;
-            if (st.gn.w > 2.5f) {
-                partner = paired_boundary_fast(c, o, sid);
-            } else if (st.gn.w > 1.5f) {
-                need_exact = true;
-            }
-            if (!need_exact && partner.hit && dot(d, st.gn.xyz) > 0.0f) {
-                out = partner;
-            } else if (!need_exact) {
-                uint reject = partner.hit ? partner.tri : sid;
-                float nd = fabs(dot(d, st.gn.xyz));
-                float hw_tmin = (nd > 0.05f) ? min(32.0f * FLT_EPSILON * max(maxc(abs(o)), 1.0f) / nd, 2e-6f) : 0.0f;
-                float tmax = INFINITY;
-                if (P.n_opaque > 0u) {
-                    float tmin_op = (source_alpha && !partner.hit) ? 0.0f : hw_tmin;
-                    auto h = it.intersect(ray(o, d, tmin_op, tmax), accel);
-                    if (h.type == intersection_type::triangle) {
-                        uint htri = prim_to_tri[h.primitive_id];
-                        if ((!source_alpha || partner.hit) && (htri == sid || htri == reject)) {
-                            if (h.distance < 1e-5f) {
-                                h = it.intersect(ray(o, d, h.distance + 5e-7f, tmax), accel);
-                                if (h.type == intersection_type::triangle) {
-                                    htri = prim_to_tri[h.primitive_id];
-                                    if (htri == sid || htri == reject) {
-                                        need_exact = true;
-                                    } else {
-                                        out.hit = true; out.t = h.distance; tmax = h.distance;
-                                        out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
-                                        out.tri = htri;
-                                    }
-                                }
-                            } else {
-                                need_exact = true;
-                            }
-                        } else {
-                            out.hit = true; out.t = h.distance; tmax = h.distance;
-                            out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
-                            out.tri = htri;
-                        }
-                    }
-                }
-                if (!need_exact && FC_HAS_TRANSPARENT && P.has_transparent != 0u) {
-                    float tmin_tr = (!source_alpha && !partner.hit) ? 0.0f : hw_tmin;
-                    auto h = it.intersect(ray(o, d, tmin_tr, tmax), taccel);
-                    if (h.type == intersection_type::triangle && h.distance < tmax) {
-                        uint htri = prim_to_tri[P.n_opaque + h.primitive_id];
-                        if ((source_alpha || partner.hit) && (htri == sid || htri == reject)) {
-                            if (h.distance < 1e-5f) {
-                                h = it.intersect(ray(o, d, h.distance + 5e-7f, tmax), taccel);
-                                if (h.type == intersection_type::triangle && h.distance < tmax) {
-                                    htri = prim_to_tri[P.n_opaque + h.primitive_id];
-                                    if (htri == sid || htri == reject) {
-                                        need_exact = true;
-                                    } else {
-                                        out.hit = true; out.t = h.distance;
-                                        out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
-                                        out.tri = htri;
-                                    }
-                                }
-                            } else {
-                                need_exact = true;
-                            }
-                        } else {
-                            out.hit = true; out.t = h.distance;
-                            out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
-                            out.tri = htri;
-                        }
-                    }
-                }
-            }
-        } else {
-            float tmin_r = (FC_HAS_TRANSPARENT && skip != 0xffffffffu && !(FC_SOURCE_QUERY && P.precise_hit && departing(skip))) ? 1e-7f : 0.0f;
-            float tmax = INFINITY;
-            if (P.n_opaque > 0u) {
-                auto h = it.intersect(ray(o, d, tmin_r, tmax), accel);
-                if (h.type == intersection_type::triangle) {
-                    out.hit = true; out.t = h.distance; tmax = h.distance;
-                    out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
-                    out.tri = prim_to_tri[h.primitive_id];
-                }
-            }
-            if (FC_HAS_TRANSPARENT && P.has_transparent != 0u) {
-                auto h = it.intersect(ray(o, d, tmin_r, tmax), taccel);
-                if (h.type == intersection_type::triangle && h.distance < tmax) {
-                    uint htri = prim_to_tri[P.n_opaque + h.primitive_id];
-                    if (skip != 0xffffffffu && htri == skip) {
-                        if (h.distance < 1e-5f) {
-                            h = it.intersect(ray(o, d, h.distance + 5e-7f, tmax), taccel);
-                            if (h.type == intersection_type::triangle && h.distance < tmax) {
-                                htri = prim_to_tri[P.n_opaque + h.primitive_id];
-                                if (htri == skip) {
-                                    need_exact = true;
-                                } else {
-                                    out.hit = true; out.t = h.distance;
-                                    out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
-                                    out.tri = htri;
-                                }
-                            }
-                        } else {
-                            need_exact = true;
-                        }
-                    } else {
-                        out.hit = true; out.t = h.distance;
-                        out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
-                        out.tri = htri;
-                    }
-                }
-            }
-        }
-        if (FC_SOURCE_QUERY && P.precise_hit && departing(skip) && out.hit && out.tri == (skip & SURFACE_TRI_MASK)) {
-            Accels a;
-            a.opaque = accel; a.transp = taccel;
-            out = other_face(a, c, o, d, out.tri, INFINITY, false, left);
-        }
-        if (!need_exact && FC_HAS_TRANSMISSION && out.hit) {
-            float4 gn = tris[out.tri].gn;
-            if (gn.w > 1.5f && dot(d, gn.xyz) < 0.0f && mats[tris[out.tri].mat].p1.z <= WEIGHT_CUTOFF) {
-                if (!is_paired_hit(c, skip, out.tri, out.t, o) && possible_pair_uv(triv[out.tri], float2(out.u, out.v))) {
-                    if (gn.w > 2.5f) {
-                        TriV tv = triv[out.tri];
-                        float3 p = tv.v0.xyz + out.u * tv.e1.xyz + out.v * tv.e2.xyz;
-                        HitG p2 = paired_boundary_fast(c, p, out.tri);
-                        if (p2.hit && dot(d, tris[p2.tri].gn.xyz) > 0.0f) {
-                            p2.t = out.t;
-                            out = p2;
-                        }
-                    } else {
-                        hits[pid] = float4(out.t, out.u, out.v, as_type<float>(out.tri));
-                        need_exact = true;
-                    }
-                }
-            }
-        }
+        HitG out = wf_candidate(accel,taccel,P,prim_to_tri,r,tris,mats,triv,partners,need_exact,left);
+        if (need_exact && out.hit && as_type<uint>(r.o_skip.w)==0xffffffffu)
+            hits[pid] = float4(out.t, out.u, out.v, as_type<float>(out.tri));
         if (!left) {
             record_limit(wf_limits(P, ctrl), 0u);
             need_exact = false;
@@ -8505,6 +8563,9 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
 #if NB_INLINE_OPAQUE
                      primitive_acceleration_structure accel [[buffer(25),function_constant(FC_INLINE_RAYS)]],
                      device const uint *prim_to_tri [[buffer(26),function_constant(FC_INLINE_RAYS)]],
+#if NB_GLASS_WALK
+                     device const uint *walk_partners [[buffer(27),function_constant(FC_INLINE_RAYS)]],
+#endif
 #endif
                      texture3d<float> density [[texture(0)]],
                      uint simd_width [[threads_per_simdgroup]],
@@ -8523,7 +8584,11 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
         pid = q_in[tid];
         WfRay wr = rays[pid];
         float4 wh;
-#if NB_INLINE_OPAQUE & 1
+#if NB_GLASS_WALK
+        if (FC_INLINE_RAYS) {
+            wh = float4(0.f); // filled at each step, including the first
+        } else
+#elif NB_INLINE_OPAQUE & 1
         if (FC_INLINE_RAYS) {
             // Only the one-query opaque path. Source query, exact
             // contacts and transparent traversal keep wf_intersect.
@@ -8562,7 +8627,8 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
         uint n_gloss = (wbits >> 6) & 0x3fu;
         uint n_trans = (wbits >> 12) & 0x3fu;
         uint n_transp = (wbits >> 18) & 0x3fu;
-        bool diffuse_ray = (wbits & (1u << 27)) != 0;
+        // Bits 27..30 hold visibility, including the camera bit.
+        bool diffuse_ray = (wbits & (1u << 31)) != 0;
         bool camera_ray = ((wbits >> 24) & 1u) != 0u;
         bool terminate_next = ((wbits >> 25) & 1u) != 0u;
         bool aov_open = ((wbits >> 26) & 1u) != 0u;
@@ -8595,6 +8661,48 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
         c.sel_cdf = sel_cdf; c.sel_pdf = sel_pdf; c.meshl = meshl; c.mesh_alias = mesh_alias; c.tri_to_mesh = tri_to_mesh;
         c.env_px = env_px; c.env_alias = env_alias; c.tab = tab; c.sobol = sobol_t;
 
+#if NB_GLASS_WALK
+        // Same Sobol stream, throughput, mask and accumulation order. A live
+        // lane can stay local for several bounces before the next compaction.
+        // The host permits this only with one AS, no volume, no source query.
+        uint segment=0u;
+        do {
+            if (FC_INLINE_RAYS) {
+                c.prim_to_tri=prim_to_tri;
+                c.partners=walk_partners;
+                wr.o_skip.xyz=o;
+                wr.d_len.xyz=d;
+                bool exact=false;
+                uint left=QUERY_LIMIT;
+                HitG h=wf_candidate(accel,accel,P,prim_to_tri,wr,tris,mats,triv,walk_partners,exact,left);
+                if (left && exact) {
+                    // Same rare boundary lookup as wf_intersect_exact. The
+                    // coincident opaque substrate must not win a tie.
+                    Accels a; a.opaque=accel; a.transp=accel;
+                    uint skip=as_type<uint>(wr.o_skip.w);
+                    if (skip!=0xffffffffu) {
+                        h=beauty_hit(a,c,o,d,skip,left);
+                    } else if (h.hit) {
+                        TriV tv=triv[h.tri];
+                        HitG other=paired_boundary(a,c,tv.v0.xyz+h.u*tv.e1.xyz+h.v*tv.e2.xyz,h.tri,left);
+                        if (other.hit && dot(d,tris[other.tri].gn.xyz)>0.f) {
+                            other.t=h.t;
+                            h=other;
+                        }
+                    }
+                }
+                if (!left) {
+                    record_limit(wf_limits(P,ctrl),0u);
+                    alive=false;
+                    break;
+                }
+                wh=h.hit ? float4(h.t,h.u,h.v,as_type<float>(h.tri))
+                         : float4(INFINITY,0.f,0.f,as_type<float>(0xffffffffu));
+                alive=false;
+                next_skip=0xffffffffu;
+                L_add=float3(0.f);
+            }
+#endif
         do {
             if (wh.x < 0.f) break; // traversal cutoff, preserve prior radiance
             if (guard >= BOUNCE_LIMIT) { record_limit(wf_limits(P, ctrl), 2u); break; }
@@ -8977,6 +9085,16 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             outs[pid].L.xyz += L_add * weight;
         }
         if (emit_shadow) sh.c_bclamp.xyz *= weight;
+#if NB_GLASS_WALK
+            if (FC_INLINE_RAYS) {
+                if (emit_shadow) {
+                    wf_apply_shadow(accel,accel,P,tris,mats,prim_to_tri,sh,outs,ctrl,float3(0.f),0xffffffffu);
+                    emit_shadow=false;
+                }
+                wr.o_skip.w=as_type<float>(next_skip);
+            }
+        } while (FC_INLINE_RAYS && alive && ++segment < NB_GLASS_WALK);
+#endif
         if (alive) {
             rays[pid].o_skip = float4(o, as_type<float>(next_skip));
             rays[pid].d_len = float4(d, (learned || manifold) ? next_weight : (chain ? carry : mis_distance));
@@ -8984,7 +9102,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             states[pid].aov_minpdf = float4(aov_tp, min_ray_pdf);
             uint nz = (s.group & 0x3ffu) | ((guard & 0xffu) << 10) | ((bounce & 0xffu) << 18) | ((n_vol & 0x3fu) << 26);
             uint nw = (n_diff & 0x3fu) | ((n_gloss & 0x3fu) << 6) | ((n_trans & 0x3fu) << 12) | ((n_transp & 0x3fu) << 18)
-                    | (diffuse_ray ? (1u << 27) : 0u) | (camera_ray ? (1u << 24) : 0u) | (terminate_next ? (1u << 25) : 0u) | (aov_open ? (1u << 26) : 0u)
+                    | (diffuse_ray ? (1u << 31) : 0u) | (camera_ray ? (1u << 24) : 0u) | (terminate_next ? (1u << 25) : 0u) | (aov_open ? (1u << 26) : 0u)
                     | ((rtype & 15u) << 27);
             states[pid].meta = uint4(pixel_idx, sample_index, nz, nw);
         }
@@ -9204,7 +9322,7 @@ kernel void wf_resolve(constant Params &P [[buffer(0)]],
     uint lane_idx = gid.y * P.width + gid.x;
     uint npx = live ? live : P.width * P.height;
     if (lane_idx >= npx) return;
-    uint idx = live ? indices[lane_idx] : lane_idx;
+    uint idx = live ? indices[wf_active_lane(P,lane_idx,live)] : lane_idx;
     // Region renders trace several of the full frame's passes at once; their samples are still added in the full
     // frame's groups (sample_group), so every pixel's sums are bit-identical to the full render's.
     uint group = P.sample_group != 0u ? P.sample_group : P.sample_count;
@@ -9326,14 +9444,22 @@ kernel void wf_resolve_refine(constant Params &P [[buffer(0)]],
 // reads the same immutable one-sample guides, never the centre RGB.
 inline uint plane_changes(uint x, uint y, uint w, uint h, int r,
                           float3 n, float3 a, device const float4 *aov,
-                          device const float4 *normals) {
-    uint edges=0u;
+                          device const float4 *normals, bool opposite) {
+    uint edges=0u, sides=0u;
     for(int dy=-r; dy<=r; dy+=r) for(int dx=-r; dx<=r; dx+=r) {
         if(!dx && !dy) continue;
         uint j=uint(clamp(int(y)+dy,0,int(h)-1))*w+uint(clamp(int(x)+dx,0,int(w)-1));
         float3 b=aov[j].xyz;
         if(any(abs(n-normals[j].xyz)>0.045f) ||
-           any(abs(a-b)>0.02f+0.03f*max(abs(a),abs(b)))) ++edges;
+           any(abs(a-b)>0.02f+0.03f*max(abs(a),abs(b)))) {
+            ++edges;
+            if(opposite) {
+                // Opposite positions on a 3x3 stencil sum to eight.
+                uint bit=uint(4+3*(dy/r)+dx/r);
+                if(sides & (1u<<(8u-bit))) return 9u; // outside the count range
+                sides |= 1u<<bit;
+            }
+        }
     }
     return edges;
 }
@@ -9344,7 +9470,8 @@ inline uint still_neighbors_flat(uint i, uint w, uint h, bool planes, uint edge_
     uint x=i%w, y=i/w;
     if(x<3u || y<3u || x+3u>=w || y+3u>=h) return 0u;
     float sum_peak=0.f, peak=0.f;
-    bool quiet=true;
+    bool quiet=true, wide_flat=true;
+    bool slot=planes && edge_mode==5u;
     float3 n=normals[i-1u].xyz, a=aov[i-1u].xyz, c=sum[i-1u].xyz;
     for(int r=1; r<=3; r+=2) {
         for(int dy=-r; dy<=r; dy+=r) {
@@ -9353,7 +9480,10 @@ inline uint still_neighbors_flat(uint i, uint w, uint h, bool planes, uint edge_
                 uint j=uint(int(y)+dy)*w+uint(int(x)+dx);
                 float3 u=aov[j].xyz, v=sum[j].xyz;
                 if(!all(abs(n-normals[j].xyz)<=0.045f) ||
-                   !all(abs(a-u)<=0.02f+0.03f*max(abs(a),abs(u)))) return 0u;
+                   !all(abs(a-u)<=0.02f+0.03f*max(abs(a),abs(u)))) {
+                    if(!slot || r==1) return 0u;
+                    wide_flat=false;
+                }
                 quiet=quiet && all(abs(c-v)<=0.001f+0.05f*max(abs(c),abs(v)));
                 if(!planes && !quiet) return 0u;
                 float brightness=maxc(v);
@@ -9363,14 +9493,18 @@ inline uint still_neighbors_flat(uint i, uint w, uint h, bool planes, uint edge_
         }
     }
     if(planes && edge_mode!=0u && sum_peak>16.f*0.0045f && peak<4.f && sum_peak<16.f) {
-        uint local_edges=plane_changes(x,y,w,h,8,n,a,aov,normals);
-        if(edge_mode==1u || edge_mode==3u) {
+        uint local_edges=plane_changes(x,y,w,h,8,n,a,aov,normals,slot);
+        // A locally flat patch with two opposing guide edges is likely
+        // to have variable visibility. Keep its independent pilot tag.
+        if(slot && local_edges==9u) return 3u;
+        if(edge_mode==1u || edge_mode==3u || slot) {
             if(local_edges>0u) return 0u;
-        } else if(local_edges>=2u || plane_changes(x,y,w,h,16,n,a,aov,normals)>=3u) {
+        } else if(local_edges>=2u || plane_changes(x,y,w,h,16,n,a,aov,normals,false)>=3u) {
             return 0u;
         }
     }
-    float dim=(edge_mode==2u || edge_mode==3u) ? 0.007f:0.0045f;
+    if(!wide_flat) return 0u;
+    float dim=(edge_mode==2u || edge_mode==3u || slot) ? 0.007f:0.0045f;
     if(quiet || (planes && peak<6.f*dim && sum_peak<16.f*dim)) return 1u;
     // Tag a bounded, uniform receiver once. Do not revisit the centre
     // sample's brightness when enforcing its prefix at four or eight.
@@ -9388,7 +9522,24 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
     if(P.sample_start+P.sample_count==1u && (atomic_load_explicit(&limits[3],memory_order_relaxed)&32u)) {
         uint code=atomic_load_explicit(&limits[3],memory_order_relaxed);
         bool planes=((code>>8)&255u)!=0u;
-        own[i]=still_neighbors_flat(i,P.width,P.height,planes,(code>>16)&7u,sum,aov,normals);
+        if ((code&(1u<<20)) && (P.guide_mode&0xc080u)==0x8080u) {
+            // Exterior pilot. Include every observed primary glass hit. No
+            // observed glass means no stopping. Full 4/8-sample checks remain
+            // mandatory in the padded interval, including the reflected image.
+            bool through=half_sum[i].w>0.f;
+            uint x=i%P.width;
+            uint l=simd_max(through ? P.width-x : 0u);
+            uint r=simd_max(through ? x+1u : 0u);
+            if(simd_is_first() && r) {
+                atomic_fetch_max_explicit(&limits[1],l,memory_order_relaxed);
+                atomic_fetch_max_explicit(&limits[2],r,memory_order_relaxed);
+            }
+            // Use the two disjoint neighbour rings only. Discard the opaque
+            // plane tags so they cannot change a later glass decision.
+            own[i]=still_neighbors_flat(i,P.width,P.height,true,0u,sum,aov,normals)==1u ? 1u:0u;
+        } else {
+            own[i]=still_neighbors_flat(i,P.width,P.height,planes,(code>>16)&7u,sum,aov,normals);
+        }
         return;
     }
     float n=max(aov[i].w,1.f);
@@ -9438,8 +9589,9 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
                 // E[L^2]/E[L]^2 over 64 observations. Low confidence
                 // receives the conservative cap. Mixed edges use split error.
                 float e2=energy*energy;
+                bool balance=(atomic_load_explicit(&limits[3],memory_order_relaxed)>>21)!=0u;
                 own[i]=(energy<0.064f || 64.f*second>4.f*e2) ? 64u :
-                    (64.f*second>2.f*e2 ? 32u : 16u);
+                    (64.f*second>2.f*e2 ? (balance ? 64u : 32u) : (balance ? 32u : 16u));
                 return;
             }
         }
@@ -9741,7 +9893,27 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
         if (lum > 0.01f && sum[i].w <= 3.25f * n * lum * lum)
             threshold *= 3.f;
     }
-    own[i]=err<threshold?1u:0u;
+    uint mark=err<threshold?1u:0u;
+    // A view of a specular receiver can have a large split error despite
+    // a low contribution to the film error. Protect mixed edges and
+    // receivers with a non-specular guide in any neighbouring sample.
+    // Carry a separate bit through the dilation fence: the centre's
+    // local cap cannot change another pixel's convergence decision.
+    if ((P.guide_mode&0xc080u)==0x8080u && half_sum[i].w==0.f &&
+        (P.sample_start+P.sample_count==32u || P.sample_start+P.sample_count==48u) &&
+        (atomic_load_explicit(&limits[3],memory_order_relaxed)>>21)==P.sample_start+P.sample_count) {
+        uint x=i%P.width, y=i/P.width;
+        bool ok=x>0u && x+1u<P.width && y>0u && y+1u<P.height;
+        if(ok) {
+            for(int dy=-1;dy<=1;++dy) for(int dx=-1;dx<=1;++dx) {
+                if(dx==0 && dy==0) continue;
+                uint j=uint(int(y)+dy)*P.width+uint(int(x)+dx);
+                ok=ok && half_sum[j].w==0.f && all(abs(normals[j].xyz)<0.01f*max(aov[j].w,1.f));
+            }
+        }
+        if(ok) mark |= 128u;
+    }
+    own[i]=mark;
 }
 kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *own [[buffer(1)]],
     device uint *active [[buffer(2)]],device atomic_uint *count [[buffer(3)]],device uint *indices [[buffer(4)]],uint2 gid [[thread_position_in_grid]]) {
@@ -9767,7 +9939,9 @@ kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *
         } else {
         bool conv=true;
         bool protect=false;
-        bool glass_min=(P.guide_mode&0xc000u)==0x8000u && P.sample_start+P.sample_count==4u;
+        bool glass_min=(P.guide_mode&0xc000u)==0x8000u &&
+            (P.sample_start+P.sample_count==4u ||
+             (P.sample_start+P.sample_count==1u && (atomic_load_explicit(&count[3],memory_order_relaxed)&(1u<<20))));
         if (glass_min || ((P.guide_mode&0xc000u)==0xc000u && P.adaptive_min_spp>0u &&
             (P.sample_start+P.sample_count>P.adaptive_min_spp ||
              (atomic_load_explicit(&count[3],memory_order_relaxed)&1u)!=0u))) {
@@ -9786,22 +9960,31 @@ kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *
             target=P.sample_start+P.sample_count==8u ? own[i] : active[i];
             if(target<16u) target=0u;
         }
+        bool slots=plane_end!=0u && ((options>>16)&7u)==5u;
         if(target!=0u) {
             conv=P.sample_start+P.sample_count>=target;
+        } else if((own[i]&128u)!=0u) {
+            conv=true;
+        } else if(slots && active[i]==3u && P.sample_start+P.sample_count<32u) {
+            // Only prevent retirement. Do not force neighbours to continue,
+            // or retire a high-error pixel at the minimum.
+            conv=false;
         } else if(active[i]==2u && plane_end!=0u && P.sample_start+P.sample_count>=plane_end) {
             conv=true;
         } else if(P.sample_start+P.sample_count==48u && (P.guide_mode&0xc080u)==0x8080u &&
            own[i]==3u && (atomic_load_explicit(&count[3],memory_order_relaxed)&128u)) {
             conv=true;
         } else if(pilot) {
-            conv=own[i]==1u;
+            conv=own[i]==1u && !protect;
         } else for(int y=max(0,int(gid.y)-1);y<=min(int(P.height)-1,int(gid.y)+1);++y)
             for(int x=max(0,int(gid.x)-1);x<=min(int(P.width)-1,int(gid.x)+1);++x) {
-                uint mark=own[uint(y)*P.width+uint(x)];
+                uint mark=own[uint(y)*P.width+uint(x)]&127u;
                 conv=conv && mark!=0u && !(protect && mark==2u);
             }
         stay=active[i]!=0u && !conv && !((P.guide_mode&0x400u) && own[i]==2u);
-        active[i]=stay ? (target!=0u ? target : (pilot && own[i]==2u ? 2u:active[i])) : 0u;
+        uint tag=pilot && own[i]==2u ? 2u : active[i];
+        if(slots && pilot && own[i]==3u) tag=3u;
+        active[i]=stay ? (target!=0u ? target : tag) : 0u;
         }
     }
     uint cnt=simd_sum(stay?1u:0u);

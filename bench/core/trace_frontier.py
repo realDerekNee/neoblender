@@ -25,7 +25,8 @@ def stages(dest, j, batch, spec):
     rec = load(dest / "actual.json")
     p = load(dest / "plan.json")
     flags = {**pm.common, "SEED": str(j["seed"]), **j["settings"]}
-    assert p["sha256"] == batch["sha"] and p["flags"] == flags
+    binary = batch["before"] if j["mode"].startswith("refPrior_") else batch
+    assert p["sha256"] == binary["sha"] and p["flags"] == flags
     assert p["input"] == spec["cases"][key]["sha256"]
     assert flags["NB_CORE_PACED"] == flags["BENCH_REQUIRE_GPU"] == "1"
     assert flags["NB_DENOISER"] == "quality" and flags["DENOISE"] == "1"
@@ -132,9 +133,12 @@ def stages(dest, j, batch, spec):
         assert "nb: primary glass protected through" not in log
     assert log.count("nb: neighbor allocation before split checks") == 4 * neighbor
     assert log.count("nb: glass span protected through 8 samples") == 4 * protect
+    exterior = flags.get("NB_CORE_GLASS_MARGIN") == "1"
+    assert log.count("nb: exterior glass pilot with padded span") == 4 * exterior
     if neighbor or protect:
         assert all(
-            [k for _, k in changes[:3]] == ([1, 4, 8] if neighbor else [4, 8, 16])
+            [k for _, k in changes[:3]]
+            == ([1, 4, 8] if neighbor or exterior else [4, 8, 16])
             for changes, _ in schedules
         )
     hdr = flags.get("NB_CORE_GUIDE_HDR") == "1"

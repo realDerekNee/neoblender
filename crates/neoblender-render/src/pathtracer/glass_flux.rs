@@ -6,7 +6,7 @@
 
 type Pixel = [f32; 3];
 const COARSE: usize = 16;
-const FINE: usize = COARSE / 2;
+const COMPACT: usize = 12;
 const BINS: usize = 18; // three stops per bin, endpoints saturated
 
 #[derive(Clone, Copy, Default)]
@@ -131,6 +131,16 @@ impl Grid {
 }
 
 pub(super) fn correct(raw: &[Pixel], normal: &[Pixel], film: &mut [Pixel], width: usize) -> usize {
+    update::<COARSE>(raw, normal, film, width)
+}
+
+// Narrow the footprint and apply the full fine-grid residual, still
+// rejecting isolated events and clamping the total gain in [0.5,1.25].
+pub(super) fn compact(raw: &[Pixel], normal: &[Pixel], film: &mut [Pixel], width: usize) -> usize {
+    update::<COMPACT>(raw, normal, film, width)
+}
+
+fn update<const PITCH: usize>(raw: &[Pixel], normal: &[Pixel], film: &mut [Pixel], width: usize) -> usize {
     if raw.is_empty()
         || width == 0
         || raw.len() != film.len()
@@ -144,10 +154,10 @@ pub(super) fn correct(raw: &[Pixel], normal: &[Pixel], film: &mut [Pixel], width
     if film.len() > 4096 * 2160 {
         return 0;
     }
-    let Some(mut coarse) = Grid::new(width, film.len() / width, COARSE) else {
+    let Some(mut coarse) = Grid::new(width, film.len() / width, PITCH) else {
         return 0;
     };
-    let Some(mut fine) = Grid::new(width, film.len() / width, FINE) else {
+    let Some(mut fine) = Grid::new(width, film.len() / width, PITCH / 2) else {
         return 0;
     };
     let mut selected = Vec::new();
@@ -187,9 +197,8 @@ pub(super) fn correct(raw: &[Pixel], normal: &[Pixel], film: &mut [Pixel], width
     fine.solve();
     let mut changed = 0;
     for sample in selected {
-        // One damped residual step. Small bins can be dominated by rare
-        // paths, so neither a second full update nor unbounded gain.
-        let gain = (sample.scale * (1. + 0.5 * fine.interpolate(&sample))).clamp(0.5, 1.25);
+        let rate = if PITCH == COMPACT { 1. } else { 0.5 };
+        let gain = (sample.scale * (1. + rate * fine.interpolate(&sample))).clamp(0.5, 1.25);
         if gain != 1. && gain.is_finite() {
             for c in &mut film[sample.index as usize] {
                 *c *= gain;
@@ -203,6 +212,27 @@ pub(super) fn correct(raw: &[Pixel], normal: &[Pixel], film: &mut [Pixel], width
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn compact_is_bounded_hue_preserving_and_dark_safe() {
+        for (w, h) in [(1, 1), (13, 14), (63, 63), (61, 24)] {
+            let len = w * h;
+            let mut inputs = vec![[0.; 3]; len];
+            let normals = inputs.clone();
+            let mut film = vec![[0.25, 0.125, 0.0625]; len];
+            inputs[len / 2] = [18.; 3];
+            assert_eq!(compact(&inputs, &normals, &mut film, w), 0);
+            for (i, p) in inputs.iter_mut().enumerate() {
+                if i % 5 == 0 {
+                    *p = [0.1; 3];
+                }
+            }
+            compact(&inputs, &normals, &mut film, w);
+            assert!(film
+                .iter()
+                .all(|p| (0.125..=0.3125).contains(&p[0]) && p[0] == 2. * p[1] && p[0] == 4. * p[2]));
+        }
+    }
 
     #[test]
     fn flat_single_and_unlit_fields_do_not_change() {

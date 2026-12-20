@@ -1,0 +1,10 @@
+scene,run,n,spp,traversal,shadow,bounce,drift
+phone_dark,ref64e085_13147,4,64,0,0,0,0
+phone_dark,ref64e085_33857,4,64,0,0,0,0
+phone_dark,ref64e085_52813,4,64,0,0,0,0
+phone_dark,ref64e095_13147,4,64,0,0,0,0
+phone_dark,ref64e095_33857,4,64,0,0,0,0
+phone_dark,ref64e095_52813,4,64,0,0,0,0
+phone_dark,refGuard_13147,4,128,0,0,0,0
+phone_dark,refGuard_33857,4,128,0,0,0,0
+phone_dark,refGuard_52813,4,128,0,0,0,0

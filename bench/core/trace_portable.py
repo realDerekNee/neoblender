@@ -26,8 +26,50 @@ SEEDS = {
     109: (1877, 7937, 16381),
     112: (3041, 18427, 44119),
     113: (13147, 33857, 52813),
+    114: (13147, 33857, 52813),
+    115: (3041, 18427, 44119),
+    116: (16319, 37447, 57163),
+    117: (13147, 33857, 52813),
+    118: (3041, 18427, 44119),
+    119: (16319, 37447, 57163),
+    120: (1931, 25997, 48647),
+    121: (16319, 37447, 57163),
+    122: (1877, 7937, 16381),
+    123: (13147, 33857, 52813),
+    124: (3041, 18427, 44119),
+    125: (16319, 37447, 57163),
+    128: (1877, 7937, 16381),
+    129: (13147, 33857, 52813),
+    130: (3041, 18427, 44119),
+    131: (16319, 37447, 57163),
 }
-MODES = {90: 7, 99: 1, 102: 2, 104: 3, 105: 3, 107: 8, 109: 1, 112: 10, 113: 3}
+MODES = {
+    90: 7,
+    99: 1,
+    102: 2,
+    104: 3,
+    105: 3,
+    107: 8,
+    109: 1,
+    112: 10,
+    113: 3,
+    114: 5,
+    115: 4,
+    116: 4,
+    117: 4,
+    118: 4,
+    119: 4,
+    120: 4,
+    121: 4,
+    122: 3,
+    123: 2,
+    124: 2,
+    125: 2,
+    128: 3,
+    129: 2,
+    130: 2,
+    131: 2,
+}
 
 SHAPE = (720, 1280, 3)
 
@@ -288,7 +330,7 @@ def replay(d, n):
         return
     assert n in MODES
     seeds = SEEDS[n]
-    if n in (99, 109):
+    if n in (99, 109, 122, 128):
         verify_glass(d, n)
     info = json.loads((d / "moments.json").read_bytes())
     rec = {(key(r), int(r["seed"])): r for r in rows(d, "seed.csv")}
@@ -330,7 +372,8 @@ def replay(d, n):
                 a = json.loads(f.read(prefix + "actual.json"))
                 plan = json.loads(f.read(prefix + "plan.json"))
                 assert (
-                    plan["sha256"] == batch["sha"]
+                    plan["sha256"]
+                    == (batch["before"] if row["mode"] == "refPrior" else batch)["sha"]
                     and a["linear_hash"] == single["hash"]
                 )
                 assert a["device"] == "metal" and a["seed"] == s and a["attempts"] == 4
@@ -413,7 +456,14 @@ def replay(d, n):
                 assert len(samples) == 9
                 close(summary["max"], max(samples))
                 close(summary["min"], min(samples))
-                assert int(summary["pass_count"]) == sum(v <= 100.7 for v in samples)
+                threshold = (
+                    median(right) / 10
+                    if n >= 122 and row["scene"] == "perfume_glass"
+                    else 100.7
+                )
+                assert int(summary["pass_count"]) == sum(
+                    v <= threshold for v in samples
+                )
                 assert int(summary["cross"]) == within
                 print(label, "budget", summary["pass_count"], "/9, max", max(samples))
             if ok:

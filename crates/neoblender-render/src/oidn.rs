@@ -960,7 +960,9 @@ pub(crate) fn denoise_scaled(
                 {
                     let step = neoblender_ir::envvar::var("CORE_ROI").ok().and_then(|s| s.parse().ok());
                     if let (Some(step), Some(a), Some(n)) = (step, albedo, normal) {
-                        if let Some(band) = still_band::Band::detect(w, h, step, color, a, n) {
+                        let separate = matches!(policy, OidnDevice::PreferMetalPacked)
+                            && neoblender_ir::envvar::var("CORE_ISLANDS").as_deref() == Ok("1");
+                        if let Some(band) = still_band::Layout::detect(w, h, step, color, a, n, separate) {
                             // Autoexposure must be measured on the original
                             // frame. Scale before packing so a changing exposure
                             // never forces recompilation of the network.
@@ -999,7 +1001,7 @@ pub(crate) fn denoise_scaled(
                                         }
                                         return Some((band.expand_guided(&filtered, scale, Some((a, n))), backend));
                                     }
-                                    return Some((band.expand(&filtered, scale), backend));
+                                    return Some((band.expand_guided(&filtered, scale, None), backend));
                                 }
                                 eprintln!("nb: region denoise failed, retrying full image");
                             }

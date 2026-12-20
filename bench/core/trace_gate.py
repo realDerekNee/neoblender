@@ -9,11 +9,14 @@ from pathlib import Path
 
 import metal_batch as mb
 
-R6 = "--r6" in sys.argv
-TOOLS = "tools-r6" if R6 else "tools-r5"
+R7 = "--r7" in sys.argv
+R6 = "--r6" in sys.argv or R7
+TOOLS = "tools-r7" if R7 else "tools-r6" if R6 else "tools-r5"
+FOLDER = "physics-r7" if R7 else "physics-r6" if R6 else "physics-r5"
+SWITCH = ["--r7"] if R7 else ["--r6"] if R6 else []
 TOOL = Path(".audit", TOOLS, "bench/physics").resolve()
 ROOT = Path.cwd().resolve()
-AUDIT = "8f882a93" if R6 else "6a955c57"
+AUDIT = "6f0fa397" if R7 else "8f882a93" if R6 else "6a955c57"
 CYCLES = "physics-r2/c64f907f1cf2"
 
 
@@ -26,7 +29,7 @@ def main(root, action, revision):
         ["git", "rev-parse", "--verify", revision + "^{commit}"], text=True
     ).strip()
     name = "probe-0-" + ref[:12]
-    d = root / ("physics-r6" if R6 else "physics-r5") / ref[:12]
+    d = root / FOLDER / ref[:12]
     sys.path.insert(0, str(TOOL))
     import accept as a
 
@@ -39,7 +42,7 @@ def main(root, action, revision):
     if action == "build":
         assert not d.exists()
         adapter = a.compile_probe(name, revision=ref, source_repo=ROOT)
-        assert adapter == ("native-r6" if R6 else "native")
+        assert adapter == ("native-r7" if R7 else "native-r6" if R6 else "native")
         for mode in ("physics", "control", "product"):
             src = root / CYCLES / "cycles" / mode
             dst = d / "cycles" / mode
@@ -75,11 +78,15 @@ def main(root, action, revision):
                     )
             actual = json.loads((dst / "actual.json").read_text())
             for key, c in job["cases"].items():
-                assert actual[key]["settings"] == {
-                    **job["cycles"],
-                    "seed": c["seed"],
-                    "samples": c["spp"],
-                }
+                assert actual[key]["settings"] == (
+                    a.settings(job, c)
+                    if R7
+                    else {
+                        **job["cycles"],
+                        "seed": c["seed"],
+                        "samples": c["spp"],
+                    }
+                )
                 assert (dst / (key + ".f32")).stat().st_size == c["w"] * c["h"] * 12
             print(mode, "Cycles ready", flush=True)
         rec = {
@@ -116,7 +123,7 @@ def main(root, action, revision):
         os.chdir(ROOT)
         sys.argv[0] = str(Path(__file__).resolve())
         mb.quiet.MAX_JOB_SECONDS = 275
-        mb.batch(d, str(root), "worker", ref, *(["--r6"] if R6 else []))
+        mb.batch(d, str(root), "worker", ref, *SWITCH)
     elif action != "score":
         raise ValueError(action)
     assert 0 < json.loads((d / "lease.json").read_text())["seconds"] < 600
