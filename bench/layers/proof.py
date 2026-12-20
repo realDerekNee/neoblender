@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from film import read_exr
-from quality import FG, BG, FOG, FINAL, pair
+from quality import FG, BG, FOG, FINAL, box_average, compare_pairs, csv_file, pair
 
 
 def view(config):
@@ -56,6 +56,43 @@ def load(d, neo=False):
     return images
 
 
+def diagnostics(out, display, high, low, trials):
+    """Complement the HDR scores with 8-bit display values and spatial residuals."""
+    def frame(path, native):
+        return (read_exr(path/"neo.exr")[FINAL] if native
+                else read_exr(path/"blender.exr")[""])
+
+    high = [im[FINAL][..., :3] for im in high]
+    runs = {name: [frame(d, name == "Neo")[..., :3] for d in folders]
+            for name, folders in (("Cycles", low), ("Neo", trials))}
+    def codes(images):
+        return [np.asarray(display(a), np.float32) for a in images]
+    # Estimate a noise floor after the look by processing the independent
+    # high-spp replicas with the same transform as both timed images.
+    csv_file(out/"display.csv", compare_pairs("Filmic codes", codes(high),
+                                             {k: codes(v) for k, v in runs.items()}))
+    base = pair(*high)
+    frames = [base, pair(*runs["Cycles"]), pair(*runs["Neo"])]
+    w, h = base.shape[1], base.shape[0]
+    def magnify(im):
+        return im.resize((w, h), Image.Resampling.NEAREST)
+    cells = [box_average(im) for im in frames]
+    def difference(a):
+        # Symmetric signed residual after averaging in linear space.
+        # Keep the display mapping identical across engines.
+        y = a @ np.array([.2126, .7152, .0722])
+        scale = np.clip(np.abs(y)/.10, 0., 1.)[..., None]
+        color = np.where(y[..., None] < 0, [72, 179, 255], [255, 132, 57])
+        return magnify(Image.fromarray(np.uint8(21*(1-scale) + color*scale)))
+    labels = ["Cycles   /   high-sample pair", "Cycles   /   timed pair", "Neo   /   timed pair"]
+    layout(out/"bias.png",
+           [[magnify(display(a)) for a in cells],
+            [difference(box_average(high[0]-high[1])*.5),
+             difference(cells[1]-cells[0]), difference(cells[2]-cells[0])]],
+           labels, ["Linear RGB averaged over both seeds and 8 × 8 blocks, then Filmic    /    diagnostic only",
+                    "Left    half seed difference     /     other columns    minus reference     ·     Blue −0.10 Y    Orange +0.10 Y"])
+
+
 def sheets(out, config, high, low=None, trials=None):
     out.mkdir(parents=True, exist_ok=True)
     display = view(config)
@@ -71,6 +108,7 @@ def sheets(out, config, high, low=None, trials=None):
            [f"{high_spp} spp each    ·    scene-linear to Filmic, 0 EV", "Left    linear average     /     Right    absolute Filmic difference ×4"])
     if not trials:
         return
+    diagnostics(out, display, high, low, trials)
     for i, (l, t) in enumerate(zip(low, trials, strict=True)):
         seed = ["a","b"][i]
         data = json.loads((l/"reference.json").read_text())
@@ -96,6 +134,17 @@ def sheets(out, config, high, low=None, trials=None):
             lines.append([display(src[k], gain) for src in (truth, cy, neo)])
             names.append(k + f"    /    common gain ×{gain:g}")
         layout(out/"layers.png", lines, labels, names)
+        masks = []
+        names = []
+        for k in FOG:
+            depth = k.replace(".Combined", ".Depth")
+            for kind in ("Alpha", "Depth"):
+                def mask(im):
+                    plane = im[k][..., 3] if kind == "Alpha" else (im[depth][..., 0] < 1e9)
+                    return Image.fromarray(np.uint8(255*np.clip(plane, 0., 1.))).convert("RGB")
+                masks.append([mask(im) for im in (high[0], cy, neo)])
+                names.append(k.split(".")[0] + "   /   " + kind)
+        layout(out/"opacity.png", masks, [f"Cycles   {high_spp}   /   reference A", *labels[1:]], names)
 
 
 if __name__ == "__main__":

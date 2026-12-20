@@ -40,3 +40,32 @@ python3 bench/layers/proof.py "$root/score" "$config" "$@"
 - `blocks.csv` 单列低频偏差，绝不替代原像素成绩。`passes.csv` 是逐通道、逐种子与两个参考各自的差异，含 Cryptomatte 按 ID 提取的覆盖率。`masks.csv` 比较透明度和深度覆盖。雾边使用首个高样本参考的有效深度掩码，膨胀与腐蚀各三像素后取差集。脸、脸颊、马尾、手和叶片使用合成水平翻转前的固定坐标框。
 - `graph.csv` 将每次 Cycles 的图层输入原生合成器，与 Blender 自己的合成结果单独比较。只用于定位合成误差。图片使用原工程 Filmic，前后雾和植被另标出共同的曝光增益。
 - 计时取自 `neo-timings.json` 和各目录的 `reference.json`。Neo 的单帧冷启动包括全部图层捕获、当次追踪和合成写盘。第二种子可以复用捕获，报告中分列。Cycles 包含渲染和写盘。两边启动边界不同，排队和锁冷却均不计入，存在其他渲染进程的样本不作加速结论。
+
+## 换参考、遮罩和显示变换
+
+对两个固定样本种子，分别取 512 spp 的两张单独参考。记录 Neo 的单帧均方误差减去同种子 Cycles 的均方误差，共四个值。四个都非正才把 `all_four_pass` 置为真。`best_gap_mse` 和 `worst_gap_mse` 保留其极值。两个重复样本无法给出所有随机种子上的保证。
+
+`masks.csv` 记录平均覆盖、连续误差及二值轮廓。二值轮廓同时保留半覆盖错分率，并用 Alpha 大于 0.01 或有效深度标记大于 0.5 比较交并比。空集对空集留空。薄雾遮罩的峰值可能不到 0.5，仅看半覆盖会把漏掉整层误判成完全一致。
+
+`proof.py` 生成的 `display.csv` 以每张图独立经过 Filmic、sRGB 和 8 位量化后的 RGB 编码值计误差。此处参考为两张编码图的均值，`ref_mean_noise_rms` 和 `individual_rmse` 的量纲均为 0–255 的编码级。对照图中的高样本参考则先在线性空间平均再显示。`bias.png` 用 8 × 8 方块观察线性亮度差，橙色偏亮，蓝色偏暗。左下角给出两份高样本差值的一半。`opacity.png` 对照原始 Alpha 和有效深度区域。
+
+## 阴影和运动专项
+
+先按主说明生成 `target/effects.blend`。通过 `moving.py` 在 Chrome 上加入逐帧变化的形态键，并在同一灯上使用不同的接收和投影集合。用 `links_control.py` 每次仅解除一种链接，保持其它设置不变。下列小场景的 Cycles 参考使用 CPU，所有渲染仍经过共享锁。
+
+```sh
+"$BLENDER" -b --factory-startup -Y --python-exit-code 2 target/effects.blend \
+    -P bench/layers/moving.py -- "$root/moving.blend"
+"$BLENDER" -b --factory-startup -Y --python-exit-code 2 "$root/moving.blend" \
+    -P bench/layers/links_control.py -- "$root/controls"
+effect_run() {
+    bench/layers/lock.sh python3 bench/layers/run.py "$1" "$2" --height 144 --spp 128 --seed 42 --reference
+}
+effect_run "$root/moving.blend" "$root/moving"
+effect_run "$root/controls/receiver_collection.blend" "$root/receiver"
+effect_run "$root/controls/blocker_collection.blend" "$root/blocker"
+python3 bench/layers/effect_scores.py "$root/moving" "$root/score" \
+    --receiver "$root/receiver" --blocker "$root/blocker"
+```
+
+`motion.csv` 逐分量检查相同物体索引的像素和向内腐蚀两像素的区域。静止对象的参考向量为零时使用绝对误差。`links.csv` 比较解除链接造成的 RGB 变化，列出两个变化向量的 RMS、余弦相似度与逐像素误差。参考或测试的响应为零时，余弦留空。计算区域和同档设置随表保留。

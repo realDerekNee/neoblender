@@ -1,12 +1,13 @@
 """Convex emission-only volumes on the layer path.
 
-Store local XY emission strength, independent of camera, resolution, lights
+Store planar object-space emission strength, independent of camera, resolution, lights
 and occluders. Clip each path segment against the six world-space planes in
 Metal. Disjoint, nested and intersecting emitters simply add their radiance.
 """
 
 import bpy
 import numpy as np
+from field_axes import field_axes
 from height_fields import geometry_field
 from node_graph import require
 
@@ -45,32 +46,6 @@ def static_color(socket):
     return None
 
 
-def xy_field(socket):
-    if not socket.is_linked:
-        return True
-    n = socket.links[0].from_node
-    if n.mute or n.type not in {
-        "MATH",
-        "TEX_NOISE",
-        "MAPPING",
-        "TEX_COORD",
-        "VALTORGB",
-        "VALUE",
-        "RGB",
-        "REROUTE",
-    }:
-        return False
-    if n.type == "TEX_COORD":
-        return n.object is None and socket.links[0].from_socket.name == "Object"
-    if n.type == "MAPPING":
-        rot = n.inputs["Rotation"]
-        if rot.is_linked or any(abs(v) > 1.0e-7 for v in rot.default_value[:2]):
-            return False
-    if n.type == "TEX_NOISE" and (n.noise_dimensions != "2D" or not n.inputs["Vector"].is_linked):
-        return False
-    return all(xy_field(i) for i in n.inputs if i.enabled and i.is_linked)
-
-
 def capture(o, matrix, layer, queue):
     if (
         o.type != "MESH"
@@ -85,7 +60,8 @@ def capture(o, matrix, layer, queue):
         return False
     rgb = static_color(shader.inputs["Color"])
     strength = shader.inputs["Strength"]
-    if rgb is None or not xy_field(strength):
+    axes = field_axes(strength)
+    if rgb is None or axes is None:
         return False
     camera = o.visible_camera and not o.original.indirect_only_get(view_layer=layer)
     indirect = o.visible_diffuse or o.visible_glossy or o.visible_transmission or o.visible_volume_scatter
@@ -112,9 +88,9 @@ def capture(o, matrix, layer, queue):
         if abs(error[list(face.vertices)]).max() > 1.0e-4 or error.max() > 1.0e-4:
             return False
         planes.append((np.r_[n, d] @ inverse).tolist())
-    uv = inverse[:2, :].copy()
-    uv[:, 3] -= lo[:2]
-    uv /= (hi - lo)[:2, None]
+    uv = inverse[list(axes), :].copy()
+    uv[:, 3] -= lo[list(axes)]
+    uv /= (hi - lo)[list(axes), None]
     grid = SIDE if strength.is_linked else 0
     if not grid:
         rgb = [v * strength.default_value for v in rgb]
@@ -123,6 +99,7 @@ def capture(o, matrix, layer, queue):
         "material": mat.name_full,
         "planes": planes,
         "uv": uv.tolist(),
+        "axes": axes,
         "rgb": rgb,
         "mask": mask,
         "side": grid,
@@ -131,7 +108,7 @@ def capture(o, matrix, layer, queue):
     return True
 
 
-def sample_grid(scene, mat, lo, hi):
+def sample_grid(scene, mat, lo, hi, axes):
     tree = geometry_field(
         mat, [(("pos", "Object", ""), "nb_xy", "FLOAT_VECTOR")], emission(mat).inputs["Strength"]
     )
@@ -141,10 +118,9 @@ def sample_grid(scene, mat, lo, hi):
     try:
         mesh.vertices.add(SIDE**2)
         grid = np.linspace(lo, hi, SIDE, dtype=np.float32)
-        points = np.empty((SIDE, SIDE, 3), np.float32)
-        points[:, :, 0] = grid[None, :, 0]
-        points[:, :, 1] = grid[:, None, 1]
-        points[:, :, 2] = 0
+        points = np.zeros((SIDE, SIDE, 3), np.float32)
+        points[:, :, axes[0]] = grid[None, :, axes[0]]
+        points[:, :, axes[1]] = grid[:, None, axes[1]]
         attr = mesh.attributes.new("nb_xy", "FLOAT_VECTOR", "POINT")
         attr.data.foreach_set("vector", points.ravel())
         mesh.update()
@@ -173,7 +149,7 @@ def finish(queue, result, out):
         bpy.context.window.scene = scene
         for index, (item, mat, lo, hi) in enumerate(queue):
             if item["side"]:
-                values = sample_grid(scene, mat, lo, hi)
+                values = sample_grid(scene, mat, lo, hi, item["axes"])
                 item["range"] = [float(values.min()), float(values.max())]
                 values.astype("<f4").tofile(out / f"emission{index}.bin")
             result["emissive_fields"].append(item)

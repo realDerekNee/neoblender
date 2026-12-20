@@ -1,4 +1,5 @@
 """Offline regression tests for paired scoring, animated films and light-link masks."""
+import gzip
 import sys
 import tempfile
 import unittest
@@ -8,7 +9,8 @@ from types import SimpleNamespace as NS
 import numpy as np
 
 from film import vectors
-from quality import error_budget, pair, regions
+from paired import archive
+from quality import compare_pairs, error_budget, mask_scores, pair, regions
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "production"))
 from layer_capture import LayerCapture, receivers
@@ -17,6 +19,38 @@ from layer_fields import pack
 
 
 class Calibration(unittest.TestCase):
+    def test_thin_matte_does_not_disappear_below_half_opacity(self):
+        def frame(a):
+            return {"Layer.Combined": np.array([[[0., 0., 0., a]]]),
+                    "Layer.Depth": np.ones((1, 1, 1))}
+        rows = list(mask_scores("mask", "Layer.Combined", Ellipsis, [frame(.1)]*2,
+                                {"Neo": [frame(0.), frame(.1)]}))
+        self.assertEqual(rows[0]["mismatch"], 0.)
+        self.assertEqual(rows[0]["support_iou"], 0.)
+        self.assertEqual(rows[1]["support_iou"], 1.)
+        self.assertAlmostEqual(rows[0]["mae"], .1)
+
+    def test_reference_swap_can_reverse_a_single_seed(self):
+        a = np.ones((6, 3), np.float32)
+        results = list(compare_pairs("test", [a, a*1.5],
+                                     {"Cycles": [a, a*3], "Neo": [a*1.25, a*1.25]}))
+        for row in results:
+            self.assertTrue(row["both_seeds_pass"])
+            self.assertTrue(row["error_pass"])
+            self.assertFalse(row["all_four_pass"])
+            self.assertAlmostEqual(row["worst_gap_mse"], .0625)
+
+    def test_archive_preserves_every_byte(self):
+        data = b"NBF3" + np.arange(15000, dtype="<f4").tobytes()
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            source = folder / "layer.nbf"
+            source.write_bytes(data)
+            archive(folder)
+            self.assertFalse(source.exists())
+            with gzip.open(folder / "layer.nbf.gz", "rb") as f:
+                self.assertEqual(f.read(), data)
+
     def test_individual_seeds_and_signed_noise_floor(self):
         a = np.ones((4, 4, 3), np.float32)
         metrics = error_budget([a, a], [a*.5, a*1.5])

@@ -49,7 +49,9 @@ def worker(a, graph):
         raise ValueError("disabled view layer")
     capture = a.out / "capture" / str(a.layer)
     if not a.reuse:
-        if shutil.disk_usage(a.out).free < 1200 * 2**20:
+        # Capture size depends on the scene. Check again before each
+        # dispatch with the actual resolution and Cryptomatte depth.
+        if shutil.disk_usage(a.out).free < 900 * 2**20:
             raise RuntimeError("scratch space changed while waiting for the lease")
         capture.mkdir(parents=True)
         job = {"height": a.height, "out": str(capture), "view_layer": row["name"], "instances": True}
@@ -83,6 +85,9 @@ def worker(a, graph):
             raise RuntimeError("renderer changed during tracing")
         for filename in ("layer.nbf", "metal.log"):
             (capture / filename).rename(dest / filename)
+        if (capture / "catcher.npz").exists():
+            for filename in ("catcher.npz", "catcher.log"):
+                (capture / filename).rename(dest / filename)
         for filename in ("scene.json", "audit.json"):
             shutil.copyfile(capture / filename, dest / filename)
         for path in capture.glob("deform*.npy"):

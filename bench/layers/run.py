@@ -147,6 +147,12 @@ def render(folder, spp, seed):
         side_inputs(folder, spec)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("NB_", "HB_")) or k == "NB_BENCH_LOCK"}
     env.update(NB_RENDER_CORE="1", NB_ADAPTIVE="0", NB_PACK_IMAGES="1")
+    world = spec.get("environment", {})
+    if spec.get("film_transparent") and world.get("hdri_path") and world.get("camera_panorama"):
+        # Transparent Combined subtracts all primary misses. Leave the
+        # lighting panorama in the environment slot for indirect rays.
+        # The independent camera panorama is not a lighting replacement.
+        env["NB_NO_CAMERA_BG"] = "1"
     job = {
         "out": str(folder),
         "height": spec["height"],
@@ -157,9 +163,22 @@ def render(folder, spp, seed):
         "tag": "neo",
         "layer": True,
     }
-    log = checked([BINARY, json.dumps(job)], folder / "metal.log", True, env)
+    def dispatch(scene, args, log):
+        dispatch_film(scene, args, log, env)
+
+    dispatch(spec, job, folder / "metal.log")
+    if any(row["flags"] & 4 for row in spec["layer_blocks"]):
+        from catcher import baseline
+
+        baseline(folder, spec, job, dispatch)
+        spec["catcher_seed"] = seed
+        (folder / "scene.json").write_text(json.dumps(spec, indent=2))
+
+
+def dispatch_film(spec, job, log_path, env):
+    log = checked([BINARY, json.dumps(job)], log_path, True, env)
     (result,) = [json.loads(line[7:]) for line in log.splitlines() if line.startswith("RESULT ")]
-    expected = {"device": "metal", "view_layer": spec["view_layer"], "samples": spp}
+    expected = {"device": "metal", "view_layer": spec["view_layer"], "samples": job["spp"]}
     if spec.get("emissive_fields"):
         expected["emissive_fields"] = len(spec["emissive_fields"])
     if result != expected:

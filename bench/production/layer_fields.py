@@ -37,7 +37,8 @@ class Surface(Compiler):
         require(node and not node.inputs[1].is_linked, "no isolated surface")
         self.issues.append("corner interpolation of grouped surface inputs")
         desc = self.compile(node.inputs[0].links[0].from_node, mat)
-        require("subsurface_weight" in desc and self.bindings, "no grouped subsurface")
+        fabric = len(self.leaves) == 2 and all(leaf[0] == 0 for leaf in self.leaves)
+        require(("subsurface_weight" in desc or fabric) and self.bindings, "no grouped subsurface or dual Principled")
         for op in self.ops:
             if op[0] == "corner_field":
                 op[1] += (len(self.bindings) - 1) * 16
@@ -69,7 +70,7 @@ def queue(pending, materials, key, o, mat, mesh, local, normals, corners, select
         desc = Surface().surface(mat)
         feeds = resolve(mat, desc["node_graph"]["fields"])
         snap = height_fields.snapshot(o, mat, mesh, local, normals, corners, selected, matrix, data, feeds)
-        require(any(k[0] == "GEOMETRY" for k in snap[0]), "no named skin attributes")
+        require(any(k[0] in ("GEOMETRY", "OBJECT", "uv") for k in snap[0]), "no bound surface inputs")
         require(not desc.get("node_transparent"), "mixed transparent skin")
     except (Unsupported, KeyError, IndexError) as e:
         record["field_skip"] = str(e)

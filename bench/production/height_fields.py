@@ -247,6 +247,11 @@ def geometry_field(mat, fields, strength=None, feeds=None):
             for i, s in enumerate(n.inputs):
                 if s.enabled:
                     wire(s, x.inputs[i], groups)
+            if strength is not None and n.type == "TEX_NOISE":
+                from field_axes import noise_axes, wire_noise_axes
+                axes = noise_axes(n)
+                require(axes is not None, "unsupported noise texture transform")
+                wire_noise_axes(tree, x, axes)
         tree.links.new(memo[key].outputs[index], dst)
 
     if feeds is not None:

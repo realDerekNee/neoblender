@@ -136,13 +136,20 @@ def stability(high):
 def compare_pairs(name, high, paired):
     rows = {engine: error_budget(high, frames) for engine, frames in paired.items()}
     neo, cy = rows["Neo"], rows["Cycles"]
+    # The common reference energy cancels in the difference of squared
+    # errors. Keep individual trials against both references, so a swap
+    # cannot hide a reversal for one seed behind a pooled score.
+    gaps = [mean((n-c).astype(np.float64) * (n.astype(np.float64)+c-2.*h))
+            for n, c in zip(paired["Neo"], paired["Cycles"], strict=True) for h in high]
     for engine, row in rows.items():
         yield dict(region=name, engine=engine, **row,
                    error_pass=neo["individual_nrmse"] <= cy["individual_nrmse"],
                    ref_a_pass=neo["ref_a_nrmse"] <= cy["ref_a_nrmse"],
                    ref_b_pass=neo["ref_b_nrmse"] <= cy["ref_b_nrmse"],
                    both_seeds_pass=all(neo[k] <= cy[k] for k in ("seed_a_nrmse", "seed_b_nrmse")),
-                   noise_pass=neo["single_noise_rel"] <= cy["single_noise_rel"])
+                   noise_pass=neo["single_noise_rel"] <= cy["single_noise_rel"],
+                   all_four_pass=max(gaps) <= 0,
+                   worst_gap_mse=max(gaps), best_gap_mse=min(gaps))
 
 
 def mask_scores(name, key, mask, high, paired):
@@ -156,15 +163,22 @@ def mask_scores(name, key, mask, high, paired):
         for engine, frames in paired.items():
             for i, frame in enumerate(frames):
                 sample = values(frame)[mask]
+                # A thin matte can be entirely below 50% opacity. Compare
+                # continuous coverage and low-alpha support, too.
+                threshold = .01 if suffix == "alpha" else .5
+                expected, actual = target > threshold, sample > threshold
+                union = np.count_nonzero(expected | actual)
                 yield dict(region=name, channel=suffix, engine=engine, replica=i,
                            coverage=mean(sample), reference=mean(target), mae=mean(abs(sample-target)),
-                           rmse=rms(sample-target), mismatch=mean((sample > .5) != (target > .5)))
+                           rmse=rms(sample-target), mismatch=mean((sample > .5) != (target > .5)),
+                           support_threshold=threshold, support_mismatch=mean(expected != actual),
+                           support_iou=np.count_nonzero(expected & actual)/union if union else None)
 
 
 def csv_file(path, rows):
     rows = list(rows)
     with path.open("w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=list(dict.fromkeys(k for row in rows for k in row)))
+        writer = csv.DictWriter(f, fieldnames=list(dict.fromkeys(k for row in rows for k in row)), lineterminator="\n")
         writer.writeheader()
         writer.writerows(rows)
 

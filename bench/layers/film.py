@@ -135,7 +135,13 @@ def develop(folder):
     caught = 1 - catcher * (1 - fraction)
     if base == 23 and np.any(catcher):
         received, unoccluded = p[21:23]
-        ratio = np.divide(received, unoccluded, out=np.ones_like(received), where=unoccluded > 1e-8)
+        if "catcher_seed" in spec:
+            from catcher import response
+
+            ratio = response(folder, spec, spp, received, catcher)
+        else:
+            # Earlier NBF3 captures stored only the direct-light estimate.
+            ratio = np.divide(received, unoccluded, out=np.ones_like(received), where=unoccluded > 1e-8)
         caught = 1 + catcher * (ratio - 1)
         if transparent:
             rgb = rgb - received
@@ -208,6 +214,7 @@ def develop(folder):
         "max_abs_residual": float(np.abs(raw - summed).max()),
         "max_abs_remodulated": float(np.abs(raw - reconstructed).max()),
         "crypto_overflow": float(p[19, ..., 2].sum()),
+        "catcher_baseline": "isolated" if "catcher_seed" in spec else "direct" if np.any(catcher) else None,
     }
     return result, meta, report
 

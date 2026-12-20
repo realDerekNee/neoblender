@@ -296,6 +296,20 @@ class Compiler:
             return self.emit("range", inputs, mode + 4 * int(n.clamp))
         if t == "CLAMP":
             return self.emit("clamp", [get(i) for i in range(3)], int(n.clamp_type == "RANGE"))
+        if (self.layer_inputs and t == "VECT_TRANSFORM" and n.vector_type == "VECTOR"
+                and n.convert_from == "CAMERA" and n.convert_to == "WORLD" and n.inputs[0].is_linked):
+            link = n.inputs[0].links[0]
+            require(link.from_node.type == "CAMERA" and link.from_socket.name == "View Vector",
+                    "unsupported camera vector source")
+            import bpy
+
+            camera = bpy.context.scene.camera
+            require(camera and camera.data.type == "PERSP", "non-perspective camera vector")
+            # Cycles' View Vector transformed back to world space is the
+            # normalized vector from the optical center to this surface.
+            pos, eye = self.coord("Position", shift), self.literal(camera.matrix_world.translation[:])
+            delta = self.emit("vector", [pos, eye, self.zero, self.zero], 1)
+            return self.emit("vector", [delta, self.zero, self.zero, self.zero], 12)
         if t == "CAMERA":
             return self.emit(
                 "camera", mode=enum(out.name.replace(" ", ""), "ViewVector ViewZDepth ViewDistance")
@@ -410,6 +424,11 @@ class Compiler:
                 {"Object Index": "Index", "Material Index": "Material"}.get(out.name, out.name), shift
             )
         if t == "ATTRIBUTE":
+            if self.layer_inputs and n.attribute_type == "OBJECT":
+                attr = ("OBJECT", n.attribute_name)
+                require(n.attribute_name and self.attribute in (None, attr), "multiple object attributes")
+                self.attribute = attr
+                return self.emit("attribute", mode=enum(out.name, "Color Vector Fac Alpha Factor"))
             require(
                 n.attribute_type == "GEOMETRY" and self.attribute in (None, n.attribute_name),
                 "multiple attributes or non-geometry domain",
@@ -996,6 +1015,22 @@ def bind_instance(materials, key, o, mat, matrix, local, mesh, selected, corners
                 else "mesh tangents unavailable, UV derivative frame"
             )
             return key
+    elif isinstance(attr, tuple) and attr[0] == "OBJECT":
+        value = o.get(attr[1], None)
+        if value is None and o.data is not None:
+            value = o.data.get(attr[1], None)
+        try:
+            v = np.atleast_1d(np.asarray(value, np.float32))
+            if v.shape not in ((1,), (3,), (4,)) or not np.isfinite(v).all():
+                raise ValueError("unsupported property")
+            rgba = np.ones(4, np.float32)
+            rgba[:3] = v[:3]
+            if v.size == 4:
+                rgba[3] = v[3]
+        except (ValueError, TypeError):
+            rgba = np.zeros(4, np.float32)
+            materials.audit[key]["approximations"].append("unavailable object property " + attr[1])
+        values = np.broadcast_to(rgba, (*selected.shape, 4))
     elif attr == "__POINTINESS__":
         q = pointiness(local, data(mesh.vertices, "normal", 3), data(mesh.edges, "vertices", 2, np.int32))
         values = np.ones((*selected.shape, 4), np.float32)
