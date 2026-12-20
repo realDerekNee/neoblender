@@ -2635,6 +2635,26 @@ fn render_attempt(
         // group buffers or grouped shaders are used in this still path.
         params.pad_g[1] = allocation;
     }
+    // Full-coverage primary dielectric pixels and glossy receivers need
+    // not have the same maximum budget. The existing W channel marks
+    // them independently of radiance. Keep a common observation schedule.
+    if caustic
+        && studio_scene
+        && plan.is_none()
+        && prefix.is_none()
+        && !reference
+        && neoblender_ir::envvar::var("CAUSTICS_FUSED").as_deref() == Ok("1")
+    {
+        if let Some(limit) = neoblender_ir::envvar::var("CAUSTICS_DIELECTRIC_CAP")
+            .ok()
+            .and_then(|s| s.parse::<u32>().ok())
+            .filter(|v| (64..spp.min(65536)).contains(v))
+            .filter(|v| v.is_power_of_two() || (allocation != 0 && v % 3 == 0 && (v / 3).is_power_of_two()))
+        {
+            params.pad_g[1] |= limit << 16;
+            eprintln!("caustic-primary-budget: {limit}");
+        }
+    }
     let next_stop = |start: u32| match prefix {
         _ if allocation != 0 => crate::metal_still::glass_mid_stop(start, spp),
         _ if caustic => crate::metal_still::glass_stop(start, spp),
@@ -2842,6 +2862,13 @@ fn render_attempt(
                 {
                     params.pad_g[1] |= n << 11;
                     eprintln!("caustic-order: {n} samples");
+                } else if !directions
+                    && prefix.is_none()
+                    && spp % 16 == 0
+                    && neoblender_ir::envvar::var("CAUSTICS_ORDER").as_deref() == Ok("cross")
+                {
+                    params.pad_g[1] |= 1 << 15;
+                    eprintln!("caustic-order: 16 samples across dispatches");
                 }
             }
             if !mirror && neoblender_ir::envvar::var("CAUSTICS_FINE").as_deref() == Ok("1") {

@@ -93,7 +93,9 @@ def cy(name, w, stage, arg="0"):
     if not stage.startswith("part"):
         img = Image.open(dest / (("ref" if stage == "combine" else stage) + ".png"))
         height = w * 9 // 16
-        pixel_width = rec["x1"] - rec["x0"] if stage.startswith("strip") else w
+        if stage.startswith("edge"):
+            height = rec["y1"] - rec["y0"]
+        pixel_width = rec["x1"] - rec["x0"] if stage.startswith(("strip", "edge")) else w
         assert img.size == (pixel_width, height // 8 if stage.startswith("band") else height)
         img.verify()
     out.write_text(json.dumps(rec, indent=2))
@@ -229,9 +231,9 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
                 assert mode == "studio" and "t" in flags
                 assert "g" not in flags or f in ("q", "x")
                 opts["NB_CAUSTICS_PINHOLE"] = {"q": 1, "x": 2, "y": 3, "z": 4, "i": 5}[f]
-            elif f in ("ord4", "ord8"):
+            elif f in ("ord4", "ord8", "cross"):
                 assert any(k in ("q", "x", "y", "z", "i") for k in flags)
-                opts["NB_CAUSTICS_ORDER"] = int(f[-1])
+                opts["NB_CAUSTICS_ORDER"] = "cross" if f == "cross" else int(f[-1])
             elif f == "h":
                 assert mode == "studio" and "g" not in flags
                 opts["NB_CAUSTICS_CHORD"] = 1
@@ -242,6 +244,13 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
                 opts["NB_CAUSTICS_ALLOC"] = int(f[1:])
             elif f in ("o", "j"):
                 opts["NB_CAUSTICS_OVERLAP"] = 1 if f == "o" else 2
+            elif f.startswith("dc"):
+                assert mode == "studio" and 64 <= int(f[2:]) < int(grid)
+                opts["NB_CAUSTICS_DIELECTRIC_CAP"] = int(f[2:])
+            elif f.startswith("an"):
+                assert mode == "cascade" and 10 <= int(f[2:]) <= 60
+                assert not any(k.startswith(("v", "m", "r")) for k in flags)
+                opts["NB_CAUSTICS_TANGENT"] = int(f[2:])
             elif f.startswith(("v", "m")):
                 assert mode == "cascade" and not any(k.startswith("r") for k in flags)
                 span, weight = map(int, f[1:].split("w"))
@@ -297,6 +306,10 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
         raise RuntimeError(f"missing allocation {log}")
     if ("NB_CAUSTICS_RECON" in opts or "NB_CAUSTICS_SPAN" in opts) and "caustic-reconstruction:" not in diag:
         raise RuntimeError(f"missing photon correction {log}")
+    if "NB_CAUSTICS_DIELECTRIC_CAP" in opts and "caustic-primary-budget:" not in diag:
+        raise RuntimeError(f"missing primary budget {log}")
+    if "NB_CAUSTICS_TANGENT" in opts and "caustic-tensor:" not in diag:
+        raise RuntimeError(f"missing tensor estimator {log}")
     if "NB_CAUSTICS_LIMITED" in opts and "caustic-monotone:" not in diag:
         raise RuntimeError(f"missing limiter {log}")
     if "c" in flags and "caustic-curves:" not in diag:
@@ -339,7 +352,7 @@ def task(spec):
         from physics_port import measure
 
         measure(name, *opts)
-    elif stage == "regression":
+    elif stage in ("regression", "density"):
         # Run each set in its own process. The integrator reads the profile once.
         binary = max(
             (
@@ -349,6 +362,13 @@ def task(spec):
             ),
             key=lambda x: x.stat().st_mtime,
         )
+        if stage == "density":
+            result = run.guarded(
+                run.work / "r6-density.log",
+                [binary, "--ignored", "core_metal_caustic_mask_density", "--test-threads=1"],
+            )
+            assert any("1 passed" in line for line in result)
+            return
         for key, filters, ref in [
             ("lib", [], 0),
             ("metal", ["--ignored", "metal_pt::"], 0),

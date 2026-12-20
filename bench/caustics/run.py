@@ -50,7 +50,7 @@ class GpuRounds:
         # Conservative seconds for the *next* indivisible render. Leave
         # slack for the driver's first compilation and scene variation.
         if Path(args[0]).name == "Blender":
-            kind = "strip" if any(str(x).startswith(("strip", "band", "part")) for x in args) else "cycles"
+            kind = "strip" if any(str(x).startswith(("strip", "band", "part", "edge")) for x in args) else "cycles"
             estimate = 65 if kind == "strip" else 150
         elif "1920" in args:
             kind, estimate = "hd", 70

@@ -1,0 +1,128 @@
+"""R6 full film comparison. Keep every trial and never fit a quality/time curve."""
+import json
+from pathlib import Path
+
+import numpy as np
+from glass_edge import Y, profile_samples
+from glass_equal import criteria, inputs
+from glass_round import base, key, profile, read, row_for, sha
+from run import out, trial_diagnostics, work
+from score import csvfile, load
+
+root = base / "r6"
+scenes = ("ring", "water", "whisky", "perfume_glass")
+budgets = {1920: (4608, 1536, 512, 1536), 640: (3072, 3072, 3072, 1536)}
+limits = {(w, name): cap for w, caps in budgets.items() for name, cap in zip(scenes, caps)}
+limits[1280, "perfume_glass"] = 1536
+# One native pixel both ways, at each of the 9 x 2 original crossings.
+TOL = 1.0
+
+
+def trials(path):
+    for j in sorted(path.glob("*/results.json")):
+        tag = j.parent.name
+        if "-r5port-" not in tag and "-r6" not in tag:
+            continue
+        (r,) = json.loads(j.read_text())
+        p = Path(r["png"])
+        assert r["device"] == "metal" and r["tag"] == tag and p.parent == j.parent
+        assert r["runs"] == 1 and r["spp"] <= 3072 and r["first_ms"] > 0
+        assert r["denoise"] and r["denoiser"] == "oidn-quality-metal"
+        assert "NB_DUMP_AOV" not in r["flags"]
+        diagnostics = trial_diagnostics(j.parent / "render.log")
+        assert "caustic-eye:" in diagnostics and not any(
+            word in diagnostics for word in ("InnocentVictim", "DISCARD", "GPU Hang",
+                                             "Metal retry", "GPU path tracer unavailable")
+        )
+        meta = profile(r, diagnostics)
+        exe = work / tag.split("-")[1] / "gpu_bench"
+        assert Path(r["binary"]) == exe
+        meta["binary_sha"] = sha(exe) if exe.exists() else r["sha256"]
+        assert r["sha256"] == meta["binary_sha"]
+        yield ("trial", p, r["seed"], r["spp"], r["first_ms"], tag), meta
+
+
+def passing(q, cy):
+    return [c for c in cy if all(q[k] >= c[k] for k in criteria)]
+
+
+def measurements():
+    old = read(root / "quality.csv") + read(base / "r4/quality.csv")
+    cache = {key(r): r for r in old}
+    qs, ps, ds = [], [], []
+    for (w, scene), cap in limits.items():
+        controls = [r for r in inputs(scene, w) if r[0] in ("reference", "cycles")]
+        if not controls:
+            continue
+        (_, fixed, *_), *controls = controls
+        ref, ref_sha = load(fixed), sha(fixed)
+        def score(entry):
+            q = row_for(scene, w, entry, ref, fixed, ref_sha, cache)
+            assert all(np.isfinite(q[k]) for k in criteria)
+            qs.append(q)
+            return q
+        cy = [score(c) for c in controls]
+        for entry, meta in trials(base / str(w) / scene):
+            q = score(entry)
+            ps.append(meta)
+            ok = passing(q, cy)
+            for c in cy:
+                diff = {k: q[k] - c[k] for k in criteria}
+                failures = " ".join(k for k, v in diff.items() if v < 0)
+                ds.append(dict(scene=scene, w=w, tag=q["tag"], seed=q["seed"], spp=q["cap"],
+                               cy_cap=c["cap"], target=int(c["cap"] == cap), first_ms=q["first_ms"],
+                               cy_ms=c["first_ms"], **diff, misses=failures,
+                               matched_x=c["first_ms"] / q["first_ms"] if not failures else "",
+                               fastest_x=min(v["first_ms"] for v in ok) / q["first_ms"] if ok and not failures else ""))
+    csvfile(root / "quality.csv", qs)
+    csvfile(root / "profile.csv", ps)
+    csvfile(root / "comparisons.csv", ds)
+    return qs
+
+
+def widths(im, y0=0):
+    rows, _ = profile_samples((im @ Y)[None], ["frame"], False, 3, first_row=y0)
+    assert len(rows) == 142
+    return {(r["x"], r["side"]): r for r in rows}
+
+
+def edges(qs):
+    folder = base / "1920/water/cycles"
+    refs = {"fixed": widths(load(out / next(q["ref"] for q in qs if q["scene"] == "water" and q["w"] == 1920)))}
+    frames = {q["tag"]: (out / q["png"], 0) for q in qs if q["scene"] == "water" and q["w"] == 1920}
+    for path in sorted(folder.glob("edge*.json")):
+        meta = json.loads(path.read_text())
+        x, y = meta["x0"], meta["y0"]
+        img = load(path.with_suffix(".png"))
+        assert img.shape == (1080-y, meta["x1"]-x, 3)
+        patch = np.pad(img, ((0,0), (x,0), (0,0)))
+        if path.stem == "edgemean":
+            refs["mean"] = widths(patch, y)
+        frames[path.stem] = (patch, y)
+    details, summary = [], []
+    for tag, (im, start) in frames.items():
+        obs = widths(load(im) if isinstance(im, Path) else im, start)
+        for label, ref in refs.items():
+            right = []
+            for (x, side), row in obs.items():
+                r = ref[x, side]
+                delta = row["edge10_90"] - r["edge10_90"]
+                details.append(dict(tag=tag, reference=label, x=x, side=side, right9=int(x>=1249),
+                                    ref_width=r["edge10_90"], width=row["edge10_90"], delta=delta,
+                                    half=row["half_pos"]-r["half_pos"], peak=row["peak"]/r["peak"],
+                                    slope=row["max_slope"]/r["max_slope"], passed=int(abs(delta)<=TOL)))
+                if x >= 1249:
+                    right.append(delta)
+            d = np.array(right)
+            assert d.size == 18 and np.isfinite(d).all()
+            summary.append(dict(tag=tag, reference=label, within=int((abs(d)<=TOL).sum()),
+                                wide=int((d>TOL).sum()), narrow=int((d < -TOL).sum()),
+                                positive=int((d>0).sum()), upper=np.median(d[::2]), lower=np.median(d[1::2]),
+                                worst=abs(d).max(), rms=np.sqrt(np.mean(d*d)),
+                                all142=sum(r["passed"] for r in details[-142:])))
+    csvfile(root / "flanks.csv", details)
+    csvfile(root / "edge.csv", summary)
+
+
+if __name__ == "__main__":
+    edges(measurements())

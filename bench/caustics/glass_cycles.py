@@ -46,7 +46,30 @@ def png(path):
     return str(path)
 
 
-if stage == "combine":
+# Original HD sensor and unmodified pixel filter. Dyadic crop includes
+# all 71 signed profiles plus the full tangential averaging footprint.
+patch = dict(x0=1020, x1=1320, y0=675, y1=1080)
+if stage == "edgemean":
+    assert w == 1920 and name == "water"
+    sources = [json.loads((dest / f"edge{seed}.json").read_text()) for seed in arg.split("_")]
+    assert len({m["seed"] for m in sources}) == len(sources) >= 2
+    ww, hh = 300, 405
+    values = np.zeros(ww * hh * 4, np.float64)
+    for m in sources:
+        assert all(m[k] == meta[k] for k in ("w", "h", "version", "clamp", "glossy", "look", "exposure"))
+        assert all(m[k] == val for k, val in patch.items())
+        assert (m["spp"], m["count"], m["threshold"], m["denoise"]) == (8192, 8192, 0, False)
+        img = bpy.data.images.load(str(dest / (m["stage"] + ".exr")), check_existing=False)
+        assert tuple(img.size) == (ww, hh)
+        f = np.empty_like(values, dtype=np.float32)
+        img.pixels.foreach_get(f)
+        assert np.isfinite(f).all() and f.reshape(-1, 4)[:, :3].mean() > 0
+        values += f
+    img = bpy.data.images.new("edge-linear", ww, hh, alpha=True, float_buffer=True)
+    img.pixels.foreach_set((values / len(sources)).astype(np.float32))
+    img.save_render(png(dest / "edgemean.png"), scene=scene)
+    meta.update(**patch, sources=[m["stage"] for m in sources], spp=len(sources) * 8192)
+elif stage == "combine":
     paths = [Path(x) for x in arg.split(",")]
     n = len(paths)
     assert n == 8
@@ -98,7 +121,14 @@ else:
         c.use_auto_tile = True
         c.tile_size = int(tile)
         meta["auto_tile"] = c.tile_size
-    if stage.startswith("band"):
+    if stage.startswith("edge"):
+        assert w == 1920 and name == "water"
+        c.seed = int(stage[4:])
+        r.use_border = r.use_crop_to_border = True
+        r.border_min_x, r.border_max_x = 17 / 32, 22 / 32
+        r.border_min_y, r.border_max_y = 0, 3 / 8
+        meta.update(**patch)
+    elif stage.startswith("band"):
         # Keep the original camera, pixel coordinates, and all 8192 samples.
         # Blender's border indexes start at the bottom. Fractions are dyadic.
         i = int(stage[4:])
@@ -145,11 +175,11 @@ else:
     if not c.use_adaptive_sampling and ms < (1500 if stage.startswith(("part", "band")) else 3000):
         raise RuntimeError("Unexpectedly short reference")
     img = bpy.data.images["Render Result"]
-    if stage.startswith("part"):
+    if stage.startswith(("part", "edge")):
         r.image_settings.file_format = "OPEN_EXR"
         r.image_settings.color_depth = "32"
         img.save_render(str(dest / (stage + ".exr")), scene=scene)
-    else:
+    if not stage.startswith("part"):
         img.save_render(png(dest / (stage + ".png")), scene=scene)
     meta.update(
         device="metal",

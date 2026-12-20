@@ -4340,6 +4340,70 @@ kernel void caustic_filter(constant Params &P [[buffer(0)]],device uint *m [[buf
                            uint i [[thread_position_in_grid]]) {
     uint w=m[27],h=m[28],n=w*h;
     device float4 *planes=reinterpret_cast<device float4 *>(m+32);
+    // Adaptive photon density estimate. Use the *light* samples alone
+    // for orientation, never any camera pixel, reference or screen ROI.
+    // Six: a pilot density across all disjoint path lengths. Square
+    // root stabilizes the variance of the gradient in the dim flanks.
+    if(P.sample_start==6u) {
+        device const uint4 *bins=reinterpret_cast<device const uint4 *>(m+32);
+        float3 flux=0.f;
+        for(uint k=0u;k<8u;k++)flux+=float3(bins[i+k*n].xyz);
+        planes[i+8u*n]=float4(sqrt(avg3(flux)/CAUSTIC_UNIT),0.f,0.f,0.f);
+        return;
+    }
+    if(P.sample_start==7u) {
+        // Pool gradients over a 7x7 window. G / trace(G) is isotropic
+        // in noise and becomes a projector on the normal of a ridge.
+        int x=int(i%w), y=int(i/w);
+        float3 g=0.f;
+        device const float4 *pilot=planes+8u*n;
+        for(int dy=-3;dy<=3;dy++)for(int dx=-3;dx<=3;dx++) {
+            int xx=x+dx,yy=y+dy;
+            if(xx<2 || yy<2 || xx>=int(w)-2 || yy>=int(h)-2)continue;
+            int k=xx+yy*int(w);
+            float a=pilot[k+2].x-pilot[k-2].x;
+            float b=pilot[k+2*int(w)].x-pilot[k-2*int(w)].x;
+            g+=float3(a*a,2.f*a*b,b*b);
+        }
+        float trace=g.x+g.z;
+        float3 radial=float3(1.f,0.f,1.f);
+        float3 G=trace>1.e-16f?g/trace:.5f*radial;
+        float coherence=length(float2(G.x-G.z,G.y));
+        float ratio=float(P.adaptive_min_spp)*.1f;
+        float inv=1.f/(ratio*ratio);
+        float3 precision=mix(.5f*(1.f+inv)*radial,inv*radial+(1.f-inv)*G,coherence);
+        float3 q=precision*(-.5f/(P.adaptive_threshold*P.adaptive_threshold));
+        float den=0.f;
+        for(int dy=-3;dy<=3;dy++)for(int dx=-3;dx<=3;dx++) {
+            if(uint(x+dx)>=w || uint(y+dy)>=h)continue;
+            den+=exp(dot(q,float3(dx*dx,dx*dy,dy*dy)));
+        }
+        // Reuse dead per-slice hit counters. RGB atomics are left
+        // intact. No change to the original two-buffer memory bound.
+        device uint *dst=m+32u+4u*i+3u;
+        dst[0]=as_type<uint>(q.x);
+        dst[4u*n]=as_type<uint>(q.y);
+        dst[8u*n]=as_type<uint>(q.z);
+        dst[12u*n]=as_type<uint>(1.f/den);
+        return;
+    }
+    if(P.sample_start==8u) {
+        // Gather a source-normalized splat. At borders the denominator
+        // counts only real destinations. One matrix for all RGB layers.
+        int x=int(i%w), y=int(i/w);
+        device const uint4 *bins=reinterpret_cast<device const uint4 *>(m+32);
+        float3 sum[8];
+        for(uint k=0u;k<8u;k++)sum[k]=0.f;
+        for(int dy=-3;dy<=3;dy++)for(int dx=-3;dx<=3;dx++) {
+            if(uint(x+dx)>=w || uint(y+dy)>=h)continue;
+            uint j=uint(x+dx)+uint(y+dy)*w;
+            float3 q=as_type<float3>(uint3(bins[j].w,bins[j+n].w,bins[j+2u*n].w));
+            float wt=exp(dot(q,float3(dx*dx,dx*dy,dy*dy)))*as_type<float>(bins[j+3u*n].w);
+            for(uint k=0u;k<8u;k++)sum[k]+=wt*float3(bins[j+k*n].xyz);
+        }
+        for(uint k=0u;k<8u;k++)planes[i+(8u+k)*n]=float4(sum[k]/CAUSTIC_UNIT,0.f);
+        return;
+    }
     if(P.sample_start==5u) {
         // Estimate the local trend separately from the narrow density
         // reconstruction. This scalar is used only as a slope limiter.
@@ -4733,16 +4797,22 @@ inline float4 studio_pair(thread Sampler &s,constant uint *T,float carry) {
 // A stable rank also handles unaligned packets and repeated Sobol prefixes.
 // Order keys use the exact camera.z mapping from next4, including its
 // group-zero scrambles. No assumption about direction-number bits.
-template<uint count>
+template<uint count, bool cohorts=false>
 inline uint studio_order(uint base,uint rank,uint seed,constant uint *T) {
     uint scramble=hash_u32(hash_combine(seed,0u));
     uint zseed=hash_u32(hash_combine(scramble,3u));
     uint keys[count];
     #pragma unroll
     for(uint k=0u;k<count;k++){
-        uint idx=nus(base+k,scramble);
+        uint slot=k;
+        if(cohorts) {
+            // In a 16-sample block the half-buffer bit is bit1 xor
+            // bit3 (plus a constant). Encode that bit in base's bit 1.
+            slot=(k&1u)|((k&6u)<<1u)|((base^(k>>1u))&2u);
+        }
+        uint idx=nus((cohorts?(base&~15u):base)+slot,scramble);
         uint z=nus(sobol(T,idx,2u),zseed);
-        keys[k]=(z&0xffffff00u)|k;
+        keys[k]=(z&0xffffff00u)|slot;
     }
     // Select one order statistic by an insertion network. Each invocation
     // in the SIMD group asks for the same rank for a different pixel.
@@ -4760,7 +4830,7 @@ inline uint studio_order(uint base,uint rank,uint seed,constant uint *T) {
     uint result=keys[0];
     #pragma unroll
     for(uint k=1u;k<count;k++)if(rank==k)result=keys[k];
-    return result&7u;
+    return result&15u;
 }
 
 kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl [[buffer(1)]],
@@ -4781,7 +4851,17 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
     uint2 film=film_px(P,uint2(pixel%P.width,pixel/P.width));
     Sampler s=sampler_new(film.x,film.y,P.seed,sample+(P.guide_mode>>16));
     uint pack=(P.group_count>>11u)&12u;
-    if((pack==4u || pack==8u) && (P.group_count&64u)) {
+    // Compact HD dispatches may contain just one sample per pixel.
+    // Complete each block before a convergence check. With midpoint
+    // allocation the check at 24 splits only the second block.
+    if((P.group_count&32768u) && (P.group_count&64u) &&
+       (!(P.group_count&15u) || sample<16u || sample>=32u)) {
+        uint base=sample&~15u;
+        uint parity=(sample^(sample>>2u))&2u;
+        uint rank=(sample&1u)|((sample>>1u)&6u);
+        uint k=studio_order<8u,true>(base|parity,rank,s.pixel_seed,sobol_t);
+        s.sample_index=base+k+(P.guide_mode>>16);
+    } else if((pack==4u || pack==8u) && (P.group_count&64u)) {
         uint base=pid/lanes;
         uint rank=base&(pack-1u);
         base-=rank;
@@ -4865,7 +4945,8 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
         device const MatG &m=mats[t.mat];
         bool glass=m.p1.z>0.f;
         if(!b)result.nrm.w=half(min(h.distance,65000.f));
-        if((P.guide_mode&0x8000u) && diff==0u && glass)result.L.w=2.f;
+        if((P.guide_mode&0x8000u) && diff==0u && glass)
+            result.L.w=((P.group_count>>16u) && (!b || result.L.w==3.f))?3.f:2.f;
         if(b>P.max_bounce || trans>MAX_TRANSMISSION || gloss>MAX_GLOSSY || diff>MAX_DIFFUSE)break;
         bool back=dot(t.gn.xyz,d)>0.f;
         float3 ng=back ? -t.gn.xyz : t.gn.xyz;
@@ -5776,7 +5857,7 @@ inline void wf_resolve_range(constant Params &P, device const WfOut *outs, devic
         WfOut o = outs[k * npx + lane_idx];
         if (o.L.w > 0.5f) {
             float3 c = o.L.xyz;
-            primary_class += o.L.w > 1.5f ? 1.f : 0.f;
+            primary_class += o.L.w > 2.5f ? 2.f : o.L.w > 1.5f ? 1.f : 0.f;
             sc += c;
             if ((P.guide_mode&0x800u) && (popcount((P.sample_start+k)&0xaaaaaaaau)&1u)) class_a+=c;
             sa += float3(o.alb.xyz);
@@ -5946,6 +6027,13 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
         float y = dot(c,float3(0.2126f,0.7152f,0.0722f)) / n;
         float var = max(0.f, sum[i].w / n - y*y);
         float tol = P.adaptive_threshold * (y + 0.006f);
+        uint primary_limit=P.group_count>>16u;
+        // Full coverage requires a primary dielectric hit on every
+        // ray. Even one silhouette or reflection path keeps the full cap.
+        if(primary_limit && n>=float(primary_limit) && half_sum[i].w==2.f*n) {
+            own[i]=2u;
+            return;
+        }
         bool glass = half_sum[i].w > 0.f;
         // Prevent selection of false zeroes on dark specular paths. A
         // guided receiver must get samples from the post-pilot proposal.
@@ -5960,7 +6048,7 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
         bool interior=false;
         if (alloc>=2u && !protect) {
             float marked=half_sum[i].w;
-            bool mixed=marked>0.f && marked<n;
+            bool mixed=marked>0.f && marked<(primary_limit?2.f*n:n);
             float3 normal=normals[i].xyz/n;
             bool smooth=dot(normal,normal)>.999f;
             if (!mixed && (smooth || !glass)) {
