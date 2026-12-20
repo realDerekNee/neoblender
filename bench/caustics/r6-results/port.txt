@@ -1,0 +1,5 @@
+1:  017ca0bb = 1:  dd9e84e8 Port fuzz 11 through 16 with reciprocal interfaces and matched lookup tables for renderer-caustics
+2:  a59a24ef = 2:  00a4ed99 Use reciprocal, unclamped product transport with eight glossy events for renderer-caustics
+3:  6f9f78fc = 3:  21f4ab82 Port fuzz bba31bc shared-corner refit validation for renderer-caustics
+4:  443cae71 = 4:  9e15cfa0 Port fuzz directional glass and zero-width lobe tests for renderer-caustics (c25331c and 5de952b)
+5:  122e8ea5 = 5:  4ecaaed5 Keep Metal still, animation and refinement dispatches alive through the last allowed hit

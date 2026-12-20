@@ -1,0 +1,5 @@
+scene,w,role,tag,y0,y1,seed,cap,ms,patch_psnr,partial,png,sha256
+whisky,1920,cycles,tier512,810,1080,42,512,33518.22991715744,40.24062202291992,1,1920/whisky/cycles/tier512.png,129f45ccd14af8566dea782b4b9af41aa3fb24198992bd9326e8da6162463536
+whisky,1920,trial,studio.t.l.j.z.c.cross-r6native-512-10-42-1,810,1080,42,512,8079.454584,40.57877354168169,1,1920/whisky/studio.t.l.j.z.c.cross-r6native-512-10-42-1/whisky_512spp.png,6ee70c0efc93401c350fa1ad6f7b0881bc9e3ce4236129dea1a7492156dc313b
+whisky,1920,trial,studio.t.l.j.z.c.cross-r6slice-512-10-42-1,810,1080,42,512,7110.270124999999,40.57908909956651,1,1920/whisky/studio.t.l.j.z.c.cross-r6slice-512-10-42-1/whisky_512spp.png,d2e6f9467a16a632df0547a70a2556ae00d7dd9cc8d5ccbe11cf6a89a38260f8
+whisky,1920,trial,studio.t.l.j.z.c.cross.cond-r6slice-768-10-42-1,810,1080,42,768,10865.786957999999,41.67648592485443,1,1920/whisky/studio.t.l.j.z.c.cross.cond-r6slice-768-10-42-1/whisky_768spp.png,e790c96d10dd593f85f7ba7c41a4c7d4f4289e221b0568193dac073742458f5b
