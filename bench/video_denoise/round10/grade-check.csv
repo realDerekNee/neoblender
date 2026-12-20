@@ -1,0 +1,5 @@
+source,reference,db,centered_db,centered_nrmse_pct,bias_r_pct,bias_g_pct,bias_b_pct
+Neo R8 F90,Cycles native,31.80954,32.93017,4.749,-5.719,-3.286,-1.069
+Neo R8 F90,Cycles Studio,41.65422,41.70191,1.7511,0.312,0.315,0.186
+Neo 512 no filter,Cycles native,31.38475,32.36162,5.0702,-5.652,-3.265,-1.011
+Neo 512 no filter,Cycles Studio,38.50458,38.53662,2.521,0.384,0.337,0.245

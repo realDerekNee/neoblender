@@ -1,0 +1,31 @@
+--- a/run.py
++++ b/run.py
+@@ -19,7 +19,7 @@
+     env.update(RAYON_NUM_THREADS='5')
+     gpu=label!='cpu'
+     if gpu:
+-        env.update(NB_RENDER_CORE='1',NB_WAVEFRONT='1')
++        env.update(NB_RENDER_CORE='1',NB_WAVEFRONT='0')
+     for pair in settings.split():
+         k,v=pair.split('='); env['NB_'+k]=v
+     (out/'settings.json').write_text(json.dumps({k:v for k,v in env.items() if k.startswith('NB_')}))
+--- a/accept.py
++++ b/accept.py
+@@ -132,7 +132,7 @@
+                 raise ValueError(f'SHA mismatch in {directory}')
+             cfg = json.loads((directory/'settings.json').read_text())
+             cfg.pop('NB_BENCH_LOCK',None)
+-            expected = {'NB_RENDER_CORE':'1','NB_WAVEFRONT':'1'}
++            expected = {'NB_RENDER_CORE':'1','NB_WAVEFRONT':'0'}
+             expected.update({'NB_'+s.split('=')[0]:s.split('=')[1] for s in FLAGS[mode].split()})
+             if cfg!=expected: raise ValueError(f'Wrong transport flags in {directory}')
+             return check_run(directory)
+@@ -186,7 +186,7 @@
+                 tiles.append(dict(run=label,case=key,**tile_error(frame,point_sum(expected[key]))))
+             cfg = json.loads((directory/'settings.json').read_text())
+             cfg.pop('NB_BENCH_LOCK', None)
+-            flags = {'NB_RENDER_CORE':'1','NB_WAVEFRONT':'1'}
++            flags = {'NB_RENDER_CORE':'1','NB_WAVEFRONT':'0'}
+             flags.update({'NB_'+k:v for k,v in (t.split('=') for t in PILOT.split())})
+             if cfg != flags:
+                 raise ValueError(f'Changed pilot flags in {directory}')
