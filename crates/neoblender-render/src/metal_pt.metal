@@ -5707,14 +5707,22 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
             // A bright shaft in free space has no normal discontinuity.
             // Collect evidence outside the 3x3 dilation footprint.
             float3 light=0.f;
-            uint count=0;
+            uint count=0, variable=0;
             for(int j=-3;j<=3;j+=3) for(int k=-3;k<=3;k+=3) {
                 int2 q=int2(x,y)+int2(k,j);
                 if ((!j && !k) || any(q<0) || q.x>=int(P.width) || q.y>=int(P.height)) continue;
-                light+=sum[uint(q.y)*P.width+uint(q.x)].xyz;
+                float4 v=sum[uint(q.y)*P.width+uint(q.x)];
+                light+=v.xyz;
+                // First-order variance after a square-root transfer is
+                // proportional to Var(Y)/mean(Y). A dim shaft can have
+                // a heavy tail even though its mean is well below white.
+                // One extreme sample must not select the entire patch.
+                float Y=dot(v.xyz,float3(0.2126f,0.7152f,0.0722f));
+                float sse=max(0.f,v.w-Y*Y/n);
+                variable+=uint(sse>0.5f*(Y+0.001f*n));
                 count++;
             }
-            detail=maxc(light)>float(count)*n*1.1f;
+            detail=maxc(light)>float(count)*n*1.1f || (count>0u && variable*2u>=count);
         }
         if (P.guide_mode & 0x8000u)
             detail = detail || half_sum[i].w>0.f || maxc(c)>0.00010f*n;

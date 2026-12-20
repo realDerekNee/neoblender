@@ -40,7 +40,7 @@ def run(build, params):
     assert hashlib.sha256((source / "volume_frames").read_bytes()).hexdigest() == meta["binary"]
     assert meta["source"] == (source / "source").read_text().strip()
     assert tag.replace("-", "").isalnum() and n in ("perfume", "phone", "stage")
-    assert 1 <= int(size) <= 4
+    assert 1 <= int(size) <= (4 if n == "perfume" else 7)
     d = base / tag
     d.mkdir(exist_ok=True)
     for fn in ("volume_frames", "source"):
