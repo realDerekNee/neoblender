@@ -31,26 +31,34 @@ fn bounds(w: usize, c: &[Rgb], a: &[Rgb], n: &[Rgb], protect_edges: bool) -> (us
     for x in (0..w).step_by(BLOCK) {
         let mut sum = [0.; 3];
         let mut transitions = 0;
+        let mut rows = 0;
+        let mut strong = false;
         for y in (0..c.len()).step_by(w) {
             let start = y + x;
+            let before = transitions;
             for i in start..start + BLOCK {
                 if i + 2 < y + w && (contrast(a[i], a[i + 2], 0.10, 0.) || contrast(n[i], n[i + 2], 0.10, 0.)) {
                     transitions += 1;
+                    if protect_edges {
+                        strong |= contrast(a[i], a[i + 2], 0.35, 0.) || contrast(n[i], n[i + 2], 0.35, 0.);
+                    }
                 }
                 for (v, &p) in sum.iter_mut().zip(&c[i]) {
                     *v += p;
                 }
             }
+            rows += usize::from(transitions > before);
         }
+        // Low-sample coverage of an almost horizontal edge can oscillate
+        // along x in just one or two rows. Only x is packed. Keep strong
+        // isolated guide changes, coherent vertical detail and all lighting
+        // transitions, independent of material brightness or reflectance.
+        let feature = transitions >= 8 && (!protect_edges || strong || rows >= 4);
         let mean = sum.map(|p| p / (BLOCK * BLOCK) as f32);
         // A subject can extend out of frame without an outer contrast
         // edge. Do not compress a lit boundary in the wider-stride mode.
         let edge = protect_edges && (x == 0 || x + BLOCK == w) && contrast(mean, [0.; 3], 0.015, 0.22);
-        if edge
-            || transitions >= 8
-            || (x > 0 && contrast(mean, prev, 0.015, 0.22))
-            || mean.iter().any(|v| !v.is_finite())
-        {
+        if edge || feature || (x > 0 && contrast(mean, prev, 0.015, 0.22)) || mean.iter().any(|v| !v.is_finite()) {
             lo = lo.min(x.saturating_sub(BLOCK));
             hi = hi.max(x + BLOCK);
         }
@@ -255,6 +263,38 @@ mod tests {
             assert!(b.left <= lo.saturating_sub(32) && b.right <= w.saturating_sub(hi + 32));
             assert_eq!(b.expand(&b.pack(&film, 2.), 2.), film);
         }
+    }
+
+    #[test]
+    fn low_sample_horizontal_coverage_does_not_hide_vertical_guides_or_light() {
+        let (w, h) = (1280, 128);
+        let dark = vec![[0.; 3]; w * h];
+        let mut edge = dark.clone();
+        let mut beauty = dark.clone();
+        for row in beauty.chunks_mut(w) {
+            row[550..730].fill([1.; 3]);
+        }
+        let select = |c: &[Rgb], a: &[Rgb]| Band::detect(w, h, 32, c, a, &dark).unwrap();
+        let base = select(&beauty, &edge);
+        for x in 0..w {
+            if x % 4 < 2 {
+                edge[8 * w + x] = [0.25; 3];
+            }
+        }
+        assert_eq!(base.packed_width(), select(&beauty, &edge).packed_width());
+        for y in 0..h {
+            edge[y * w + 321] = [0.125; 3];
+        }
+        assert!(select(&beauty, &edge).left <= 320 - 32);
+        edge.fill([0.; 3]);
+        beauty[16 * w + 321] = [12.; 3];
+        assert!(select(&beauty, &edge).left <= 320 - 32);
+        for x in 814..830 {
+            if x % 4 < 2 {
+                edge[8 * w + x] = [1.; 3];
+            }
+        }
+        assert!(select(&beauty, &edge).right < w - 814);
     }
 
     #[test]
