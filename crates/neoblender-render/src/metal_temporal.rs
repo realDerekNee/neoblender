@@ -659,7 +659,10 @@ pub(super) fn batches(
             .flat_map(move |(slot, &count)| {
                 let live = count as usize;
                 let end = p.limits[slot];
-                let step = anim_wf_batch(live, end, 0, 0.).min((capacity / live).min(u32::MAX as usize) as u32);
+                // Compact suffixes can fill the existing pool. Limit the
+                // working set on larger images and never split one sample.
+                let target = capacity.min(2 * 1024 * 1024);
+                let step = (target / live).max(1).min(end as usize) as u32;
                 (p.prefix..end).step_by(step as usize).map(move |start| Batch {
                     start,
                     samples: step.min(end - start),
@@ -727,7 +730,7 @@ impl Budget {
         match self.stratum {
             // Contours, probe sites / nearby receivers, bright fields, other fields.
             Stratum::Static => [self.detail, scale(128, 168), scale(42, 168), scale(17, 168)],
-            Stratum::Moving if self.accumulates() => [self.detail, scale(40, 64), scale(16, 64), scale(6, 64)],
+            Stratum::Moving if self.accumulates() => [self.detail, scale(44, 64), scale(17, 64), scale(6, 64)],
             _ => [self.detail; TIERS],
         }
     }
@@ -735,7 +738,7 @@ impl Budget {
 
 fn repair_limits(samples: u32) -> [u32; TIERS] {
     let probes = (samples * 128).div_ceil(168);
-    let bevels = (samples * 80).div_ceil(168);
+    let bevels = (samples * 96).div_ceil(168);
     [samples, probes, bevels, probes]
 }
 
@@ -774,9 +777,9 @@ mod temporal_queue_tests {
             divisor: 6,
         };
         assert!(b.accumulates());
-        assert_eq!(b.limits(), [64, 40, 16, 6]);
+        assert_eq!(b.limits(), [64, 44, 17, 6]);
         let start = Budget { prefix: 8, ..b };
-        assert_eq!(start.limits(), [64, 40, 16, 8]);
+        assert_eq!(start.limits(), [64, 44, 17, 8]);
         for other in [
             Budget { divisor: 2, ..b },
             Budget {
@@ -826,6 +829,7 @@ mod temporal_queue_tests {
             }
             if spp == 64 {
                 assert_eq!(limits, [168, 128, 42, 17]);
+                assert_eq!(repair, [168, 128, 96, 128]);
                 assert_eq!(limits[1], repair[1]);
             }
         }
@@ -852,6 +856,32 @@ mod temporal_queue_tests {
         }
         assert_eq!(consumed, [64, 2, 16, 12]);
         assert_eq!(plan.paths(50), 2 * 50 + 3 * 62 + 19 * 14 + 10);
+    }
+
+    #[test]
+    fn light_variants_are_disjoint_and_fall_back_for_large_sets() {
+        for n in [0, 1, 2, 3, 4, 5, 16, 17, 23, u32::MAX] {
+            let key = fixed_light_count(n);
+            assert_eq!(key, if n <= 4 { n } else { 0 });
+            assert!(((key as usize) << 6 | 63) < WF_VARIANTS);
+        }
+    }
+
+    #[test]
+    fn compact_path_totals_match_the_batches_even_across_pool_sizes() {
+        let pixels = 1920 * 1080;
+        for (prefix, limits) in [(0, repair_limits(168)), (2, [168, 128, 42, 17]), (1, [64, 40, 16, 6])] {
+            let plan = Plan::new(pixels, prefix, limits, [703, 524_291, 1_110_111, 0]).unwrap();
+            for capacity in [pixels, 2 * pixels] {
+                let mut total = 0;
+                for b in batches(Some(&plan), pixels, limits[0], 1, 1, capacity) {
+                    let paths = if b.live == 0 { pixels } else { b.live } * b.samples as usize;
+                    assert!((1..=capacity).contains(&paths));
+                    total += paths as u64;
+                }
+                assert_eq!(total, plan.paths(pixels));
+            }
+        }
     }
 
     #[test]

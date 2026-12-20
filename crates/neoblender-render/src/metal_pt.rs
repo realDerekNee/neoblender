@@ -1091,6 +1091,7 @@ struct ShadeSpec {
     fixed_lobes: bool,
     rect_entries: u32,
     projected: bool,
+    animation_lights: u32,
 }
 
 impl ShadeSpec {
@@ -1104,11 +1105,14 @@ impl ShadeSpec {
             fixed_lobes,
             rect_entries: if eligible { entries } else { 0 },
             projected: eligible && rect == 2,
+            animation_lights: 0,
         }
     }
 
     fn cache_group(self) -> usize {
-        let layout = if self.projected {
+        let layout = if self.animation_lights != 0 {
+            2 * MAX_RECT_ENTRIES + self.animation_lights
+        } else if self.projected {
             MAX_RECT_ENTRIES + self.rect_entries
         } else {
             self.rect_entries
@@ -1388,6 +1392,19 @@ fn geometry_key(tris: &[crate::bvh::PackedTri], classes: &[u8], core: bool) -> u
     fnv1a_128(&[b"geometry-blocks-v1", slice_bytes(&chunks), classes])
 }
 
+// Specialize the short selection loop only for small animation light sets.
+// Slot zero retains the run-time count and the complete large-panel MIS path.
+const FIXED_LIGHTS: usize = 4;
+const WF_VARIANTS: usize = 512 * (1 + 2 * MAX_RECT_ENTRIES as usize + FIXED_LIGHTS);
+
+fn fixed_light_count(n: u32) -> u32 {
+    if n as usize <= FIXED_LIGHTS {
+        n
+    } else {
+        0
+    }
+}
+
 struct Gpu {
     // Opt-in, single-pixel path audit. The regular metallib contains no logging instructions.
     path_log: Option<std::path::PathBuf>,
@@ -1586,6 +1603,7 @@ impl Gpu {
                 13,
             );
             fc.setConstantValue_type_atIndex(NonNull::from(&mask).cast(), MTLDataType::UInt, 14);
+            fc.setConstantValue_type_atIndex(NonNull::from(&shade.animation_lights).cast(), MTLDataType::UInt, 16);
         }
         let func = self
             .lib
@@ -1990,7 +2008,7 @@ fn init() -> Result<Gpu, String> {
         history_update_pso: OnceLock::new(),
         render_refine_psos: std::array::from_fn(|_| OnceLock::new()),
         guide_random,
-        wf_spec: (0..512 * (1 + 2 * MAX_RECT_ENTRIES)).map(|_| OnceLock::new()).collect(),
+        wf_spec: (0..WF_VARIANTS).map(|_| OnceLock::new()).collect(),
         tab,
         sobol,
         ftab,
@@ -7287,7 +7305,7 @@ impl GpuAnimSession {
                 raster,
                 false,
                 params.precise_hit != 0,
-                ShadeSpec::default(),
+                ShadeSpec { animation_lights: if repair.is_some() { fixed_light_count(params.n_sel) } else { 0 }, ..Default::default() },
                 false,
                 params.medium.liquid_offset != 0,
             )?;
@@ -7323,7 +7341,10 @@ impl GpuAnimSession {
             );
             let indices = repair.as_ref().map_or(&acc_a, |r| r.indices);
             let plan = repair.as_ref().map(|r| &r.plan);
-            for step in temporal::batches(plan, npx, pass1_spp, batch, full_batch, need_paths) {
+            // A sparse repair may reuse the pool allocated for a full observation.
+            // Never allocate extra space or expose stale lanes from a different image.
+            let available = need_paths.max(wf.cap_paths.min(npx));
+            for step in temporal::batches(plan, npx, pass1_spp, batch, full_batch, available) {
                 params.sample_start = sample_start + step.start;
                 params.sample_count = step.samples;
                 let rows = if step.live == 0 {

@@ -66,6 +66,7 @@ constant bool FC_FIXED_LOBES [[function_constant(9)]];
 // include environment and mesh, which must be checked before lights[idx].
 constant uint FC_RECT_ENTRIES [[function_constant(10)]];
 constant bool FC_TABLE [[function_constant(15)]];
+constant uint FC_ANIM_LIGHTS [[function_constant(16)]];
 constant bool FC_MESH_VOLUME [[function_constant(11)]];
 constant bool FC_RECT_PROJECTED [[function_constant(12)]];
 // Bit 0: random walk, 1: native fibers, 2: object-space Voronoi fields.
@@ -2306,7 +2307,7 @@ __attribute__((noinline)) float panel_distribution(thread const Ctx &c, float3 p
 }
 
 inline float light_sel_pdf(thread const Ctx &c, float3 p, uint target, float3 normal=float3(0)) {
-    uint n = FC_RECT_ENTRIES != 0u ? FC_RECT_ENTRIES : c.P->n_sel;
+    uint n = FC_RECT_ENTRIES != 0u ? FC_RECT_ENTRIES : (FC_ANIM_LIGHTS ? FC_ANIM_LIGHTS : c.P->n_sel);
     if (n == 0u) return 0.0f;
     if ((c.P->fast_gi.z >= 4.f && c.P->fast_gi.z < 6.f) || c.P->fast_gi.z>=10.f) {
         int index;
@@ -2341,7 +2342,7 @@ inline float light_sel_pdf(thread const Ctx &c, float3 p, uint target, float3 no
 }
 
 inline bool select_light(thread const Ctx &c, float3 p, float u, thread uint &out_idx, thread float &out_psel, float3 normal) {
-    uint n = FC_RECT_ENTRIES != 0u ? FC_RECT_ENTRIES : c.P->n_sel;
+    uint n = FC_RECT_ENTRIES != 0u ? FC_RECT_ENTRIES : (FC_ANIM_LIGHTS ? FC_ANIM_LIGHTS : c.P->n_sel);
     if (n == 0u) return false;
     if ((c.P->fast_gi.z >= 4.f && c.P->fast_gi.z < 6.f) || c.P->fast_gi.z>=10.f) {
         int index;

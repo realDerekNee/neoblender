@@ -81,12 +81,14 @@ colour never enters the raw path sums.
   on changing receivers. Clear this state on any skipped accumulation pass.
   Filter along the local tangent of curved surfaces using only neighbours
   on the same object with compatible normal, radiance and depth.
-  At a 64 spp request and 1080p the stationary camera guide gets 20 spp
+  At a 64 spp request and 1080p the stationary camera guide gets 19 spp
   at 1/6 resolution. Start the first frame at 12 spp and later observations
   at 1 spp. Trace moving silhouettes, revealed contours and detected
-  planar shadow edges to 64 spp, moving interiors to 40, static curved
-  detail to 16 and changing reflections to at least 6.
-  Newly exposed flat receivers get at least 16 paths after a history reset.
+  planar shadow edges to 64 spp, moving interiors to 44, static curved
+  detail and rapidly changing grazing reflections to 17, and other changing
+  reflections to at least 6. For grazing reflections, combine neighbouring
+  guide changes at similar radiance and shorten history as lighting changes.
+  Newly exposed flat receivers get at least 17 paths after a history reset.
   A moving camera disables same-pixel accumulation.
   At or below 1/16 of 1080p, keep the half-resolution guide and tight history
   rejection. P8 uses 48/256 spp and a 30 spp guide.
@@ -109,13 +111,21 @@ colour never enters the raw path sums.
   common noise in linear light before fitting a local illumination plane.
   Resident filters have no raw sample rows and skip this subtraction.
   Intermediate repairs use 168 paths at occlusions and glints, 128 for
-  lighting probes and 80 on selected curved edges. Reconstruct missing
-  edge positions along the local tangent. Untraced positions contribute
-  no measurements. For this sparse-observation
-  route, at 64 spp or more and with transmission, renderer-core uses the
+  lighting probes and 96 at every selected bevel pixel. On curved bright
+  receivers, estimate the tangent from normal differences. Combine fresh
+  measurements along that direction only where the object, predicted
+  radiance and surface orientation agree. Bright probe fits exclude
+  neighbours with a different sampling pattern.
+  At 64 spp or more and with transmission, renderer-core uses the
   balanced albedo and normal prefilter ahead of the quality OIDN colour
   network. Explicit filter, device and guide options retain priority.
   Timing includes all extra paths and guide denoising.
+* Compact Metal batches can reuse an observation pool up to 2,097,152 paths
+  or one sample over all live pixels, whichever is larger. Counts and sample
+  ranges are unchanged. For one to four selectable lights the temporal
+  wavefront shader specializes the loop count for both sampling and the
+  reverse MIS PDF. Other counts retain dynamic selection, including the
+  many-panel distribution above 16 lights.
 
 Depth of field, skeletal deformation, unsupported materials, textures and
 volumes still use the independent path. The CLI exposes `temporal_keys`
@@ -277,6 +287,14 @@ sum of observation, low-resolution guide and local repair camera paths divided
 by output width, height and frame count. It excludes reused history, secondary
 bounces and the nominal sample setting.
 
+By default even an idle Blender process counts as overlap. If a persistent
+macOS bridge is present, `VIDEO_IDLE_BRIDGE_LOG=/absolute/path/bridge.jsonl`
+enables a logged exception for an idle socket listener. No PID is allowlisted.
+Each sample checks the exact worker entry point, sole listening socket,
+sleep state, zero CPU percentage and cumulative CPU time. Connected workers,
+other Blender jobs and failed inspections still count as overlap. Archive
+the log with the benchmark. Leave this variable unset for process exclusion.
+
 After collecting `runs.csv` (scene, run, seconds, chosen_median), the selected
 JSON/MP4 pairs and review images, run
 `python3 -B "$B/movie_times.py" "$O" "$D" "$F"`. This verifies the stream
@@ -416,3 +434,43 @@ To run a full check with the definitions from Reproduction:
 
 A negative margin still fails. The 45 audit checks and the 181-frame
 movie measure different things. Keep the reports separate.
+
+### Measuring a strip reflection before accepting directional cleanup
+
+Keep the original camera and film coordinates. For film22, use the center
+columns already recorded in `glints.py` for F142 through F146. Collect
+20 by 72 native windows from the unfiltered linear output at each center
+(left = x - 10, top = y - 36). Independently scramble the two 65536 spp
+runs (seeds 8060429 and 588341). For the off control, zero only the
+emission of the sweep light and trace 4096 spp with seed 5171. Check a
+window against a full-frame render with identical samples before using
+the rest of the windows. Average in linear space before display conversion.
+
+The analysis consumes `native-strips.npz` containing float RGB arrays
+`a`, `b`, `off`, each indexed [frame, lens, row, column, channel].
+The archived data and CSVs live together in round6/lens. To regenerate
+the measurements from those arrays, run
+
+```sh
+python3 bench/video_denoise/lens_truth.py "$OUT/lens"
+python3 bench/video_denoise/test_lens_truth.py
+```
+
+The diagnostic compares the center three pixels against the switch-off
+control **and** the two flanks three pixels away. Broad light alone cannot
+establish a narrow line. Check the row-by-row contrast and the motion of
+the local centroid. Near rings or crossing highlights, inspect the pixels
+directly. No measurement is fed back to the renderer.
+
+To assign failures in a scored phone movie to regions, run
+
+```sh
+python3 bench/video_denoise/region_loss.py "$PREVIOUS" "$DATA" "$OUT"
+```
+
+This requires NumPy, SciPy, Pillow and FFmpeg. The first folder supplies
+phone-rgb.mp4 and phone-parity.csv. The second supplies the matching
+anchors and gt-256-phone. Each independent partition allocates all signed
+squared errors, including local improvements. The sum must reproduce the
+original gate. Screen boxes are fixed in film space, so their names do
+not imply exact object segmentation.

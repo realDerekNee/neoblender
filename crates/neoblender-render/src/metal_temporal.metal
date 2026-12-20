@@ -6,8 +6,8 @@ using namespace raytracing;
 struct TriG { float4 gn; half4 n0, n1, n2; uint mat, obj; };
 // normal.w carries a pass-specific tag. On a moving set 1 is a moving
 // primary and 2 a steep illumination gradient, 3 a changing reflection and 4 a
-// grazing receiver. Static views instead use
-// material flags to detect specular highlights and bright receivers.
+// grazing receiver. Tag 5 marks a rapidly changing grazing reflection.
+// Static views use material flags for specular highlights and bright receivers.
 struct Surface { float z; uint obj; half4 normal; };
 struct View { float4 eye, fwd, right, up; };
 struct Inputs { View camera, left, right, before, after; uint4 size; float4 weights; };
@@ -60,8 +60,14 @@ kernel void primary_depth(constant Inputs &p [[buffer(0)]],device Surface *depth
             uint k=uint(uv.y)*dim.x+uint(uv.x);
             float3 light=guide[k],old=oldGuide[k];
             float3 delta=(light-old)/(light+old+.018f);
-            if(dot(delta,delta)>0.0032f)v.normal.w=3.h;
-            else if(abs(dot(float3(v.normal.xyz),ray_for(p,xy)))<.43f)v.normal.w=4.h;
+            float contrast=dot(delta,delta);
+            // Grazing receivers can show a strong, fast-moving reflection
+            // with no primary motion. Give them the curved-surface budget.
+            float incidence=abs(dot(float3(v.normal.xyz),ray_for(p,xy)));
+            bool grazing=incidence<.48f;
+            if(contrast>0.03f && grazing)v.normal.w=5.h;
+            else if(contrast>0.0032f)v.normal.w=3.h;
+            else if(incidence<.43f)v.normal.w=4.h;
         }
     }
     depth[xy.y*p.size.x+xy.x]=v;
@@ -116,6 +122,8 @@ kernel void find_detail(constant Inputs &p [[buffer(0)]], device const Surface *
         } else if(reveal && a.obj!=0xffffffffu && a.normal.w!=2.h){
             // The raw history has been reset. Seed the exposed receiver
             // with a fresh bundle even when its primary normal is flat.
+            tier=2;
+        } else if(a.normal.w==5.h) {
             tier=2;
         } else if(!reveal && a.normal.w==3.h) {
             tier=3;
@@ -318,14 +326,12 @@ kernel void resolve_frame(constant Inputs &p [[buffer(0)]], device const Surface
     // its primary hit. The normal gradient can be almost zero here.
     bool mirror=gain>0.f && depth[idx].normal.w>0.h && change>.60f && length(a.rgb-b.rgb)>.20f;
     glint |= mirror;
-    // Skip the bottom of the confidence ramp. Gate the stored
-    // prediction as well as the queue, so no gather reads a missing probe.
-    if(!glint && gain<0.065f)gain=0.f;
     // The fourth component stores confidence or a negative marker.
     // A glint uses [-1,0), a mirror -1.25 and a disocclusion -2.
-    // A traced bevel is -3, a predicted bevel without a path is -4.
-    // Probe the curved side of a depth step. A narrow bevel has a
-    // specular lobe well outside the one pixel disocclusion footprint.
+    // A current-time bevel sample is marked with -3.
+    // Discard low-confidence probes, then test for wider bevels. A
+    // specular lobe can extend beyond the disocclusion footprint.
+    if(!glint && gain<(bright?0.055f:0.065f))gain=0.f;
     bool flank=false;
     if(p.weights.w==0.f && !rejected && !glint && !bright && depth[idx].z<1.e9f){
         Surface h=depth[idx];
@@ -339,18 +345,15 @@ kernel void resolve_frame(constant Inputs &p [[buffer(0)]], device const Surface
         }
         flank &= (slope>0.0009f && change>0.018f) || change>0.06f;
     }
-    // Subsample along either coordinate tangent.
-    // Skipped bevels supply predictions only, never measurements.
-    float fade=smoothstep(.008f,0.064f,min(t,1.f-t));
+    float fade=smoothstep(.008f,0.093f,min(t,1.f-t));
     flank &= fade>0.f;
-    bool sampleFlank=flank && ((xy.x+xy.y)%2u==0u);
     if(p.weights.w==0.f){
-        if(flank) forecast[idx]=float4(c,sampleFlank?-3.f:-4.f);
+        if(flank) forecast[idx]=float4(c,-3.f);
         else if(rejected) forecast[idx]=float4(z,0.f,0.f,-2.f);
         else forecast[idx]=float4(c,mirror?-1.25f:(glint?-gain:gain));
     }
     bool probe=probe_site(xy,bright);
-    if (rejected || glint || sampleFlank || (!flank && gain>0.f && probe)) {
+    if (rejected || glint || flank || (gain>0.f && probe)) {
         uint tier=flank?2u:((rejected||glint)?0u:1u);
         uint k=atomic_fetch_add_explicit(count+tier,1u,memory_order_relaxed);
         indices[k+p.size.x*p.size.y*tier]=idx;
@@ -468,10 +471,11 @@ kernel void motion_filter(constant Inputs &p [[buffer(0)]],
     }
     // Reprojected appearance can lag moving light even when the
     // motion vector is exact. Only mix close radiance estimates here.
-    if(stationary && a.normal.w>=1.h && a.normal.w<=3.h) {
+    if(stationary && ((a.normal.w>=1.h && a.normal.w<=3.h) || a.normal.w==5.h)) {
         float3 avg=sum.rgb/sum.w;
         float3 dev=(avg-c)/(avg+c+.012f);
-        sum=mix(float4(c,1.f),sum,1.f-smoothstep(.00003f,.002f,dot(dev,dev)));
+        float trust=a.normal.w==5.h?.05f:(a.normal.w==1.h?0.95f:1.f);
+        sum=mix(float4(c,1.f),sum,1.f-smoothstep(.00003f*trust,.002f*trust,dot(dev,dev)));
     }
     // Rough reflections can move in screen space while the primary
     // plane does not. Use a current-time estimate only on smooth patches.
@@ -523,7 +527,7 @@ kernel void motion_filter(constant Inputs &p [[buffer(0)]],
         blend=.94f*smoothstep(2.f,8.f,nearest)*(1.f-smoothstep(.12f,.47f,length(change)));
         // The raw path history already contributes to the full-resolution
         // estimate. Limit the lower-resolution guide to broad reflections.
-        if(stationary)blend*=0.48f*(a.normal.w==3.h?.34f:(a.normal.w==4.h?.27f:.02f));
+        if(stationary)blend*=(a.normal.w==5.h?0.04f:(a.normal.w==3.h?.17f:(a.normal.w==4.h?.10f:.01f)));
         sum.rgb=mix(sum.rgb,smooth*sum.w,blend);
         light_reuse=light.w>1.001f&&blend>.001f;
     }
@@ -666,11 +670,10 @@ kernel void light_residual(constant Inputs &p [[buffer(0)]], device const Surfac
             float3 q=l*mix(float3(1.f),clamp((pred*pred+.005f)/(h.rgb*h.rgb+.005f),.45f,2.2f),0.45f);
             avg+=wt*float4(q,1.f);
         }
-        float3 color=sqrt(max(0.f,avg.xyz/max(avg.w,.001f)));
-        float support=smoothstep(.48f,2.05f,avg.w);
-        float fade=smoothstep(.008f,0.064f,min(p.weights.x,1.f-p.weights.x));
-        float blend=fade*smoothstep(.16f,.64f,avg.w);
-        float3 value=mix(pred,color,blend*0.92f*(.43f+.57f*support));
+        float3 color=sqrt(max(0.f,avg.xyz/max(avg.w,1.f)));
+        float support=smoothstep(.65f,4.f,avg.w);
+        float fade=smoothstep(.008f,0.093f,min(p.weights.x,1.f-p.weights.x));
+        float3 value=mix(pred,color,fade*0.92f*(.43f+.57f*support));
         result[idx]=value*value;
         return;
     }
@@ -706,6 +709,37 @@ kernel void light_residual(constant Inputs &p [[buffer(0)]], device const Surfac
         float3 b=project_color(p.right,point,size,right,depth,false).rgb;
         float3 fresh=clamp(sqrt(max(0.f,float3(values[idx]))),min(a,b),max(a,b));
         float3 c=mix(f.rgb,fresh,.88f);
+        result[idx]=c*c;
+        return;
+    }
+    if(f.w<0.f && depth[idx].normal.w<0.h){
+        // The highlight on a rounded corner can cross a whole normal
+        // lobe between anchors. At the glint use current paths along
+        // the local tangent, without averaging across the lobe.
+        Surface a=depth[idx];
+        float2 gradient=0.f;
+        for(int k=0;k<4;k++){
+            int2 dir=(k<2?int2(1,0):int2(0,1))*(k%2?-1:1);
+            Surface b=depth[index_clamped(int2(xy)+dir,size)];
+            float3 dn=float3(a.normal.xyz-b.normal.xyz);
+            gradient[k/2]=max(gradient[k/2],a.obj==b.obj?dot(dn,dn):1.f);
+        }
+        float4 pool=0.f;
+        for(int i=-10;i<=10;i++)for(int j=-1;j<=1;j++){
+            int2 offset=gradient.x>gradient.y?int2(j,i):int2(i,j);
+            uint k=index_clamped(int2(xy)+offset,size);
+            float4 pred=forecast[k];
+            if(pred.w>=0.f || pred.w< -1.f || depth[k].obj!=a.obj) continue;
+            float3 delta=(pred.rgb-f.rgb)/(pred.rgb+f.rgb+.02f);
+            float3 dn=float3(depth[k].normal.xyz-a.normal.xyz);
+            float w=exp2(-0.021f*float(i*i)-0.75f*float(j*j)-64.f*dot(delta,delta)-245.f*dot(dn,dn));
+            float3 fresh=min(float3(values[k]),(pred.rgb*1.85f+.01f)*(pred.rgb*1.85f+.01f));
+            pool+=w*float4(fresh,1.f);
+        }
+        float3 fresh=sqrt(max(0.f,pool.rgb/max(1.f,pool.w)));
+        float confidence=smoothstep(.8f,5.f,pool.w);
+        float strength=0.95f*smoothstep(0.f,0.12f,min(p.weights.x,1.f-p.weights.x));
+        float3 c=mix(f.rgb,fresh,strength*confidence);
         result[idx]=c*c;
         return;
     }
@@ -750,7 +784,7 @@ kernel void light_residual(constant Inputs &p [[buffer(0)]], device const Surfac
         if(any(pt<0)||any(pt>=int2(size))) continue;
         uint j=uint(pt.y)*size.x+uint(pt.x);
         float4 g=forecast[j];
-        if(g.w<=0.f || s.obj!=depth[j].obj || abs(s.z-depth[j].z)>.006f*s.z)continue;
+        if(g.w<=0.f || bright!=(depth[j].normal.w<0.h) || s.obj!=depth[j].obj || abs(s.z-depth[j].z)>.006f*s.z)continue;
         float3 dn=float3(s.normal.xyz-depth[j].normal.xyz);
         float3 df=(f.rgb-g.rgb)/(f.rgb+g.rgb+.1f);
         float2 r=float2(pt)-float2(xy);
@@ -831,6 +865,19 @@ kernel void gather_radiance(constant uint4 &dims [[buffer(0)]],constant uint &re
         uint2 uv=min(uint2((float2(xy)+.5f)*float2(dims.zw)/float2(dims.xy)),dims.zw-1u);
         uint k=uv.y*dims.z+uv.x;
         float3 l=gl[k],q=old[k];
+        // Estimate the local lighting change from matched guide paths.
+        // Suppress noisy single-cell ratios before testing the history.
+        if(depth[idx].normal.w>=3.h){
+            float4 variation=0;
+            for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
+                uint target=index_clamped(int2(uv)+int2(x,y),dims.zw);
+                float3 cur=gl[target],prev=old[target];
+                float3 diff=(l-cur)/(l+cur+.025f);
+                float wt=exp2(-60.f*dot(diff,diff));
+                variation+=wt*float4((cur-prev)/(prev+.015f),1.f);
+            }
+            l=max(0.f,mix(l,q+(q+.015f)*variation.xyz/max(1.f,variation.w),.86f));
+        }
         float3 delta=(l-q)/(l+q+.012f);
         // Only compensate changes on smooth, sparsely sampled receivers.
         // Common guide paths cancel much of the Monte Carlo noise in this
@@ -843,14 +890,14 @@ kernel void gather_radiance(constant uint4 &dims [[buffer(0)]],constant uint &re
         // clear the disocclusion test while the accumulated estimate drifts.
         // Reduce the effective history length as the step grows.
         float active=smoothstep(.000012f,0.001f,change);
-        float cap=receiver ? mix(64.0f,30.0f,active) : 64.f;
+        float cap=receiver ? mix(64.f,12.0f,active) : 64.f;
         float factor=confidence*min(1.f,cap/max(1.f,ha[idx].w));
-        // The next reveal may change by less than a pixel. Do not copy
-        // any stale radiance from footprints immediately beside a mover.
+        // A specular image can change faster than its diffuse guide.
+        // Reduce history further on the two reflective classes.
         if(receiver && (depth[idx].normal.w==3.h || depth[idx].normal.w==5.h)) {
-            factor*=1.f-.62f*smoothstep(.0005f,.005f,change);
+            factor*=1.f-0.64f*smoothstep(.0005f,.005f,change);
         }
-        float3 ratio=receiver ? 1.f+1.07f*clamp((l-q)/(q+.009f),-.5f,1.f) : float3(1.f);
+        float3 ratio=receiver ? 1.f+1.26f*clamp((l-q)/(q+.009f),-.5f,1.f) : float3(1.f);
         float lum=dot(ratio,float3(.2126f,.7152f,.0722f));
         c+=factor*hc[idx]*float4(ratio,lum*lum);
         a+=factor*ha[idx];

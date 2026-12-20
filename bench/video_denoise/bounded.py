@@ -11,9 +11,17 @@ import subprocess
 import sys
 import time
 
+if __package__:
+    from .idle_bridge import IdleBridge
+else:
+    from idle_bridge import IdleBridge
+
 # This is the workspace queue, shared with the other render teams. Never
 # fall back to a local lock if the queue provider is unavailable.
 sys.path.insert(0, '/Users/dereknee/Documents/flowith/neoblender-renderer/tools')
+
+
+_monitor = IdleBridge()
 
 
 def queue(name):
@@ -33,8 +41,14 @@ def renderers(exclude=None):
         if len(children) == size:
             break
     names = {'neoblender','hb','hyperblend','blender','Blender','gpu_bench','core_bench','ffmpeg'}
-    return {(pid,Path(command).name) for pid, _,command in processes if pid not in children and
-            (Path(command).name in names or '/target/' in command and '/.worktrees/' in command)}
+    active = {(pid, Path(command).name) for pid, _, command in processes
+              if pid not in children and (Path(command).name in names or
+                                           '/target/' in command and '/.worktrees/' in command)}
+    log = os.getenv('VIDEO_IDLE_BRIDGE_LOG')
+    if not log:
+        return active
+    return {(pid, name) for pid, name in active
+            if name != 'Blender' or not _monitor.check(pid, log)}
 
 
 def terminate_group(proc):
@@ -95,6 +109,9 @@ def lease(record, name, seconds=550):
 
     log('waiting', name)
     with queue(name):
+        # The bridge may have done real work while we were in the queue.
+        # Start a fresh observation window only after this FIFO admission.
+        _monitor.last.clear()
         batch = Batch(log, seconds)
         log('locked', name)
         try:

@@ -1,6 +1,7 @@
 """CPU-only coverage of the movie timer and its GPU lease limits."""
 from contextlib import contextmanager
 import json
+import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -14,6 +15,49 @@ from movie_times import check_chunks, chosen_median, ratios, traced_spp
 
 
 class MovieTimer(unittest.TestCase):
+    def test_waiting_between_tickets_is_outside_the_cpu_observation_window(self):
+        with TemporaryDirectory(dir='.') as d, patch.object(bounded, 'queue'), \
+                patch.object(bounded._monitor, 'last', {}) as samples:
+            with bounded.lease(Path(d) / 'log', 'first'):
+                samples['12'] = (100., 3.45, 100., 3.45)
+            self.assertIn('12', samples)
+            with bounded.lease(Path(d) / 'log', 'second'):
+                self.assertEqual(samples, {})
+
+    def test_listener_check_is_opt_in_and_preserves_encoder_detection(self):
+        processes = '1 0 /path/Blender\n2 0 /opt/bin/ffmpeg\n3 9 /own/Blender\n4 3 /own/ffmpeg'
+        with patch.dict(os.environ, {}, clear=True), patch('subprocess.check_output', return_value=processes), \
+                patch.object(bounded._monitor, 'check', return_value=True) as monitor:
+            self.assertEqual(bounded.renderers(9), {('1', 'Blender'), ('2', 'ffmpeg')})
+            monitor.assert_not_called()
+            os.environ['VIDEO_IDLE_BRIDGE_LOG'] = 'trace'
+            self.assertEqual(bounded.renderers(9), {('2', 'ffmpeg')})
+            monitor.assert_called_once_with('1', 'trace')
+
+    def test_connected_or_busy_bridge_is_concurrent(self):
+        from idle_bridge import IdleBridge
+        sock = '/private/tmp/neoblender_blender_daemon.sock'
+        ident = (' SN /Blender --background --factory-startup --python '
+                 '/repo/neoblender_bridge/worker.py -- --socket ' + sock)
+        listening = 'p37\nf4\nn' + sock + '\n'
+        with TemporaryDirectory(dir='.') as tmp:
+            log = Path(tmp) / 'seen'
+            monitor = IdleBridge()
+            def check(clock='0:01.23', cpu='0.0', files=listening):
+                with patch('subprocess.check_output', side_effect=[clock + ' ' + cpu + ident, files]):
+                    return monitor.check('37', log)
+            self.assertTrue(check())
+            self.assertTrue(check('0:01.24'))
+            self.assertFalse(check('0:01.25'))
+            self.assertFalse(check('0:01.48'))
+            self.assertFalse(check('0:01.48', files=listening+'f7\nnconnected\n'))
+            self.assertFalse(check('0:01.48', cpu='0.1'))
+            self.assertFalse(check('0:01.48', files=''))
+            self.assertEqual(len(log.read_text().splitlines()), 7)
+            for reply in ['0:03.25 0.0 S /Blender -b file.blend', OSError('no access')]:
+                with patch('subprocess.check_output', side_effect=[reply]):
+                    self.assertFalse(monitor.check('37', log))
+
     def test_one_shared_queue_entry_per_batch_including_exception(self):
         with TemporaryDirectory(dir='.') as d, patch.object(bounded, 'queue') as shared:
             with self.assertRaisesRegex(RuntimeError, 'stop'):
