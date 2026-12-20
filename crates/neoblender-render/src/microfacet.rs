@@ -567,16 +567,20 @@ pub fn energy_multiplier(alpha: f32, mu: f32, fss: [f32; 3]) -> [f32; 3] {
 /// Restores missing energy on rough glass to match Cycles' Multiscatter GGX glass BSDF.
 #[inline]
 pub fn glass_energy_multiplier(alpha: f32, mu: f32, eta: f32, tint_t: [f32; 3]) -> [f32; 3] {
+    let fss = fresnel_dielectric_fss(eta);
+    cycles_glass_multiplier(alpha, mu, eta, tint_t.map(|x| x + (1. - x) * fss))
+}
+
+/// Cycles 5.3 uses the transmission tint for the entire microfacet Fss.
+pub fn cycles_glass_multiplier(alpha: f32, mu: f32, eta: f32, tint_t: [f32; 3]) -> [f32; 3] {
     if alpha <= 1e-4 {
         return [1.0; 3];
     }
     let (e, e_avg) = tables().glass_e(alpha, mu, eta);
     let missing = (1.0 - e) / e;
-    let fss = fresnel_dielectric_fss(eta);
     let mut out = [1.0f32; 3];
     for k in 0..3 {
-        // Average single-bounce color inside the microsurface: reflection (1.0) or transmission (tint_t).
-        let c = tint_t[k] + (1.0 - tint_t[k]) * fss;
+        let c = tint_t[k];
         let fms = c * e_avg / (1.0 - c * (1.0 - e_avg)).max(1e-6);
         out[k] = 1.0 + fms * missing;
     }
