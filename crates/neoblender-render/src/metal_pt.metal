@@ -1039,13 +1039,35 @@ inline float exit_layer(thread const Closure &c, uint kind, float3 wo) {
     return max(0.f, exit) / max(mean, 1e-6f);
 }
 
+// Shared with pathtracer/conductor.rs. Apply one factor on each leg.
+inline float3 conductor_gain(device const float *tab, thread const Lobe &l, float mu) {
+    uint slice = TAB_RES * TAB_RES * TAB_RES;
+    device const float *values = tab + TAB_RES + 5u * TAB_RES * TAB_RES + (6u + TAB_RES) * slice;
+    uint r0, r1, y0, y1;
+    float tr, ty;
+    lerp_idx(sqrt(l.alpha), r0, r1, tr);
+    lerp_idx(sqrt(max(mu, 0.f)), y0, y1, ty);
+    float3 gain;
+    for (int k=0; k<3; ++k) {
+        uint z0, z1; float tz;
+        lerp_idx(sqrt(l.tint[k]), z0, z1, tz);
+        gain[k] = table_lerp3(values, r0, r1, y0, y1, z0, z1, tr, ty, tz);
+    }
+    return gain;
+}
+
 inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, float3 wi, float3 wo, bool trans) {
     float4 r = eval_lobe(l, wi, wo, trans);
     float2 loss = residual_energy(c.tab, l, max(dot(l.n, wi), 0.f));
     float p = min(loss.x, 0.9f);
     r.w *= 1.f - p;
     float mu = trans ? -dot(l.n, wo) : dot(l.n, wo);
-    if (trans && l.kind == K_GLASS && l.eta != 1.f) {
+    if (l.kind == K_METAL) {
+        if (!trans && mu > 0.f && l.alpha > 1.e-4f) {
+            r.w += p * mu * INV_PI_F;
+            r.xyz *= conductor_gain(c.tab,l,dot(l.n,wi)) * conductor_gain(c.tab,l,mu);
+        }
+    } else if (trans && l.kind == K_GLASS && l.eta != 1.f) {
         float ext = l.eta >= 1.f ? dot(l.n, wi) : -dot(l.n, wo);
         r.xyz *= glass_energy_multiplier(c.tab, l.alpha, max(ext, 0.f), max(l.eta, 1.f / l.eta), l.tint);
     } else if (!trans && mu > 0.f && loss.x > 0.f) {
@@ -1054,7 +1076,6 @@ inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, fl
         float factor = loss.x * out * mu * INV_PI_F / max(loss.y, 1.e-8f);
         float fresnel = fresnel_dielectric_fss(l.eta);
         float3 color = float3(fresnel);
-        if (l.kind == K_METAL) color = mix(l.tint, float3(1.f), 1.f / 21.f);
         if (l.kind == K_GLASS) color = mix(l.tint, float3(1.f), fresnel);
         r.xyz += l.weight * multi_tint(color, loss.y) * factor;
     }

@@ -33,6 +33,7 @@ use std::f32::consts::{FRAC_1_PI, PI, TAU};
 use std::sync::OnceLock;
 
 pub(crate) mod coat;
+pub(crate) mod conductor;
 
 // Read once per process, just like Metal pipeline specialization. Controls
 // deliberately stay separate so a clamp ablation keeps identical filtering.
@@ -1960,7 +1961,14 @@ fn compensated_lobe(c: &Closure, l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bo
     let p = di.min(0.9);
     pdf *= 1. - p;
     let mu = if trans { -dot(l.n, wo) } else { dot(l.n, wo) };
-    if trans && l.kind == LobeKind::Glass && l.eta != 1. {
+    if l.kind == LobeKind::Metal && l.aniso.is_none() {
+        if !trans && mu > 0. && l.alpha > 1e-4 {
+            pdf += p * mu * FRAC_1_PI;
+            let x = conductor::gain(l.alpha, dot(l.n, wi), l.f0);
+            let y = conductor::gain(l.alpha, mu, l.f0);
+            f = mul(f, mul(x, y));
+        }
+    } else if trans && l.kind == LobeKind::Glass && l.eta != 1. {
         f = mul(f, glass_gain(l, wi, wo));
     } else if !trans && mu > 0. && di > 0. {
         pdf += p * mu * FRAC_1_PI;

@@ -1496,6 +1496,7 @@ fn init(legacy_sss: bool) -> Result<Gpu, String> {
     if crate::pathtracer::physics_reference() {
         tab.extend_from_slice(crate::microfacet::reflection_tables());
         tab.extend_from_slice(crate::pathtracer::coat::data());
+        tab.extend_from_slice(crate::pathtracer::conductor::data());
     }
     let sobol: Vec<u32> = SOBOL_BYTES.iter().flatten().flatten().copied().collect();
     let tab = buf_with(&dev, &tab).ok_or("buffer")?;

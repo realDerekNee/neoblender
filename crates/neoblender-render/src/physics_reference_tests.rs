@@ -336,3 +336,43 @@ fn physics_delta_coat_removes_only_its_reflected_mass() {
         assert!((c.lobes[2].weight[0] - (1. - coat) * (1. - spec)).abs() < 2e-6);
     }
 }
+
+#[test]
+#[ignore = "NB_PHYSICS_REFERENCE=1"]
+fn physics_conductor_spectral_balance() {
+    assert!(physics_reference());
+    assert!(conductor::data().iter().all(|v| v.is_finite() && *v > 0.));
+    let mut worst = 0_f32;
+    for roughness in [0.46, 0.78, 0.94, 1.] {
+        let m = Material {
+            base_color: [0.22,0.42,0.71], roughness, metallic: 1., ..Default::default()
+        };
+        for mu in [0.2,0.7,1.] {
+            let wi = direction(mu, 0.);
+            let c = closure(&m, wi);
+            let l = c.lobes[0];
+            let fss = m.base_color.map(|v| v+(1.-v)/21.);
+            let goal = energy_multiplier(l.alpha, mu, fss);
+            let mut raw = [0_f64;3];
+            let mut balanced = [0_f64;3];
+            const N: u32 = 32768;
+            for i in 1..=N {
+                let h = sample_vndf(wi, l.alpha, radical_inverse(i,2), radical_inverse(i,3));
+                let wo = sub(scale(h, 2.*dot(wi,h)), wi);
+                if wo[2] <= 0. { continue; }
+                let (f, pdf) = eval_lobe(&l,wi,wo,false);
+                let (g, _) = compensated_lobe(&c,&l,wi,wo,false);
+                for k in 0..3 {
+                    raw[k] += (f[k] / pdf) as f64;
+                    balanced[k] += (g[k] / pdf) as f64;
+                }
+            }
+            for k in 0..3 {
+                let err = (balanced[k] / raw[k] / f64::from(goal[k]) - 1.).abs();
+                worst = worst.max(err as f32);
+            }
+        }
+    }
+    println!("maximum conductor integral relative error = {worst}");
+    assert!(worst < 0.02);
+}
