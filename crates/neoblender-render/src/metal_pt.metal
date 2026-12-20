@@ -2158,7 +2158,19 @@ inline float projected_weight(thread const Ctx &c,float3 p,uint i,float3 receive
     float mu=dot(receiver,to)*rsqrt(max(dot(to,to),1.e-20f));
     return w*max(.045f,mu);
 }
+#ifdef NB_PLAIN_GRAPH
+// A plain compiled graph has no layered closures. Both proposals must be
+// finite rectangular lights, without a competing volume scattering event.
+inline bool resample_rect_pair(thread const Ctx &c) {
+    return !FC_HAS_VOLUME && !FC_GRID && c.P->fast_gi.z==0.f && c.P->n_sel==2u &&
+           c.P->n_lights==2u && c.lights[0].kind==0u && c.lights[1].kind==0u;
+}
+#endif
 inline float reverse_light_pdf(thread const Ctx &c,float3 p,uint i,float3 receiver){
+#ifdef NB_PLAIN_GRAPH
+    // Each rectangle was sampled once before visibility resampling.
+    if(resample_rect_pair(c))return 1.f;
+#endif
     if(is_zero(receiver))return light_sel_pdf(c,p,i);
     float total=0.f,selected=0.f;
     for(uint j=0;j<c.P->n_sel;j++){
@@ -4260,6 +4272,46 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 #if !defined(NB_NODES) || defined(NB_SPECIALIZED)
         st.receiver=(!FC_GRID && P.limits.w && P.fast_gi.z==0.f && P.n_sel>1u && P.n_sel<=4u &&
                      m.p1.z<=WEIGHT_CUTOFF && metal<.5f && !fiber)?n:float3(0);
+        // Legacy reflection is centered around the azimuth of the incident
+        // direction in the fiber cross section. Keep the nonzero tail of
+        // projected_weight and carry this same axis to reverse_light_pdf.
+        if (fiber && m.color2.w>0.f && !FC_GRID && P.limits.w &&
+            P.fast_gi.z==0.f && P.n_sel>1u && P.n_sel<=4u)
+            st.receiver=safe_normalize(wi-tangent*dot(wi,tangent));
+#endif
+#ifdef NB_PLAIN_GRAPH
+        // Integrate each rectangle conditionally. Resample their unoccluded
+        // estimates for one visibility ray. Reciprocal selection compensation
+        // is independent of conditional direction MIS (also on light hits).
+        if(resample_rect_pair(c)){
+            float mass=0.f;
+            float3 contribution=0.f;
+            LightSample winner;
+            float choice=next1(s);
+            for(uint j=0;j<2u;j++){
+                float4 draw=u_light;
+                draw.yz=j?u_light.zw:u_light.xy;
+                LightSample candidate;
+                if(!sample_emitter(c,p,draw,j,1.f,candidate) || !(candidate.pdf>0.f))continue;
+                float4 fe=eval_closure(cl,wi,candidate.dir,candidate.hidden);
+                float w=direct_only?1.f:power_heuristic(candidate.pdf,fe.w);
+                float3 v=fe.xyz*candidate.le*(w/candidate.pdf);
+                float weight=avg3(v);
+                if(!(weight>0.f))continue;
+                mass+=weight;
+                if(j==0u || choice*mass<weight) {
+                    winner=candidate;
+                    contribution=v/weight;
+                }
+            }
+            if(mass>0.f){
+                float3 so=offset_ray(p,dot(ng,winner.dir)>=0.f?ng:-ng);
+                if (fiber) so=fiber_origin(center,tangent,radius,winner.dir);
+                ShadowWeight vis=shadow_tr(accel,c,p,so,winner.dir,winner.dist*(1.f-1.e-4f),
+                                           h.tri,MAX_TRANSPARENT-st.n_transp);
+                accumulate(c,winner.group,st.L,st.tp*contribution*(mass*vis),int(st.bounce));
+            }
+        }else
 #endif
 #ifdef NB_NODES
         uint candidates=paired_nee?2u:1u;

@@ -72,6 +72,21 @@ passing `-- ref DIR` and then `-- capture DIR` in separate processes.
 The tests include a black AO tint, interior cameras, a finite lamp,
 wide and narrow solar discs and the new procedural outputs.
 
+The legacy reflection fiber path now uses the incident azimuth projected
+perpendicular to the fiber as the receiver for the existing projected
+light selection. Its positive tail and the same receiver in reverse MIS
+keep other emitters accessible. The scattering law and tint are unchanged.
+
+With NB_COMPILE_NODES=1 a graph reduced to fixed Principled sockets can
+sample both rectangular emitters individually and trace one visibility
+ray. This requires exactly two selectable lights, both rectangular, no
+volume or grid, and the standard emitter selection mode. The two
+unoccluded estimates use the conditional direction density. Direct and
+reverse MIS both use selection density one per rectangle. The chosen
+candidate is weighted by the sum of their masses divided by its own
+mass. The fixed-material shader, other emitter layouts and the quality
+mode keep their existing direct-light estimators.
+
 For repeated timing use the same Wave snapshots as replay.py. Under
 the shared GPU lease, run sequence_speed.py SOURCE NEW_OUTPUT with
 --mode 1 or --mode quality. Each trial alternates a midpoint-color
