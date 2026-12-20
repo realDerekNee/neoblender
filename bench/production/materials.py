@@ -1096,7 +1096,7 @@ class Materials:
             self.audit[key]["approximations"].remove("quadratic emission area mean")
 
     def bake(self, source_scene, size=384):
-        from height_fields import plan, stage, stage_product
+        from height_fields import plan, product_inputs, resolve_blue, stage, stage_product
         from surface_maps import stage_bump, stage_cutout, stage_direct_uv, stage_pair, stage_plane, stage_two_scales
 
         limit = source_scene.cycles.texture_limit_render if source_scene.render.use_simplify else "OFF"
@@ -1115,6 +1115,7 @@ class Materials:
             info["original_texture_space"] = [list(plane[2]), list(plane[3]), plane[4]]
             for block in blocks:
                 block[0] = variant
+        pending_blue = {}
         for key, rec in self.table.items():
             stage_pair(out, rec, self.tiles, limit)
             if stage_cutout(out, rec, self.tiles, limit):
@@ -1131,7 +1132,9 @@ class Materials:
             ):
                 mat = self.tiles[rec["normal_tile"]][0]
                 fields = plan(mat, rec.get("uv_repeat") or rec.get("normal_repeat"))
-                if fields and (params := stage(out, rec["normal_tile"], fields, limit)) is not None:
+                if fields and (params := stage(
+                    out, rec["normal_tile"], fields, limit, pending_blue=pending_blue
+                )) is not None:
                     rec["height_field"] = params
                     issues = self.audit[key]["approximations"]
                     issues[:] = [
@@ -1171,6 +1174,7 @@ class Materials:
         # A multiply of a native sRGB image by a grayscale data texture
         # cannot be collapsed before filtering. Keep each texture grid.
         # Reserve ordinary map slots so snapshot validation covers both.
+        base_images = {}
         for rec in self.table.values():
             base = rec.get("base_tile")
             if (
@@ -1192,10 +1196,13 @@ class Materials:
             factor = stage_product(out, base, mask, socket, limit)
             if factor is not None:
                 rec.update(encoded_base=True, multiplier_tile=mask, multiplier_strength=factor)
+                base_images[base] = product_inputs(socket, None)[0]
                 self.tiles[base] = (mat, node, index, "Native")
                 self.tiles.append(self.tiles[base])
         for rec in self.table.values():
             base = rec.get("base_tile")
+            if "height_field" in rec and rec["normal_tile"] in pending_blue:
+                resolve_blue(out, rec, pending_blue.pop(rec["normal_tile"]), base_images.get(base))
             if base is not None and sum(m.get("base_tile") == base for m in self.table.values()) == 1:
                 stage_direct_uv(out, rec, self.tiles, limit)
         self.stage_emitters(limit)

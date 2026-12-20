@@ -14,6 +14,7 @@ from height_fields import (
     pixels,
     plan,
     product_pixels,
+    resolve_blue,
     shrink,
     stage,
     stage_product,
@@ -275,6 +276,37 @@ class HeightFields(unittest.TestCase):
         np.testing.assert_allclose(
             x, [[0.25 * 0.7152, 0.25 * 0.7152, 0.75 * 0.7152, 0.75 * 0.7152]], rtol=1e-6
         )
+
+    def test_nested_mix_reuses_only_an_identical_unscaled_base(self):
+        a = self.byte_image([[[36] * 3, [122] * 3]], "Non-Color")
+        base = self.byte_image([[[45, 60, 255]], [[23, 0, 0]], [[32, 10, 124]]])
+        other = self.byte_image([[[45, 60, 21]]])
+        for target, repeat, encoded, expected in [
+            (base, None, True, 5),
+            (other, None, True, 1),
+            (base, 2, True, 1),
+            (base, None, False, 1),
+        ]:
+            with tempfile.TemporaryDirectory() as p:
+                folder = Path(p)
+                delayed = {}
+                args = ([0.2, 1, 1, 1], a, base, a)
+                params = stage(folder, 4, args, 2, pending_blue=delayed)
+                self.assertEqual(list(delayed), [4])
+                self.assertFalse((folder / "field4-blue.npy").exists())
+                mat = dict(normal_tile=4, height_field=params, base_tile=0,
+                           encoded_base=encoded, normal_repeat=repeat)
+                resolve_blue(folder, mat, delayed[4], target)
+                self.assertEqual(params[3], expected)
+                finish(folder, {"A": mat, "shadow": mat.copy()})
+                self.assertFalse(list(folder.glob("*.npy")))
+                with Image.open(folder / "map4.png") as im:
+                    fields = np.asarray(im).view(">u2").astype("f") / 65535.0
+                np.testing.assert_allclose(fields[..., 1], pixels(a, 2), atol=1 / 65535)
+                if expected == 5:
+                    np.testing.assert_allclose(fields[..., 0], pixels(a), atol=1 / 65535)
+                else:
+                    self.assertGreater(np.max(abs(fields[..., 0] - pixels(a))), 0.1)
 
     def test_nested_mix_shared_tile(self):
         a = np.array([[0.5, 0.2], [0.4, 0.1]], "f")
