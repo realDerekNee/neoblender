@@ -35,12 +35,23 @@ def main():
     def view(index):
         return dict(view_layer=sc.view_layers[index].name, out=str(out / str(index)))
 
-    for step, indices in enumerate(batches):
+    consumed = set()
+    for step, group in enumerate(batches):
+        indices = [i for i in group if i not in consumed]
+        if not indices:
+            continue
         if step:
+            # Some capture profiles use a staging scene to keep the viewport empty.
+            if bpy.context.window.scene != sc:
+                bpy.context.window.scene = sc
             os.environ["NB_BENCH_LAUNCH_NS"] = str(time.time_ns())
         sc.render.resolution_x, sc.render.resolution_y = size
         args = dict(height=options["height"], **view(indices[0]), instances=True, stream=True,
                     siblings=[view(i) for i in indices[1:]])
+        extra = []
+        if options.get("share_holdouts") and options["share"]:
+            extra = [i for batch in batches[step+1:] for i in batch if i not in consumed]
+            args["siblings"].extend(dict(view(i), subset=True) for i in extra)
         Path(args["out"]).mkdir()
         sys.argv[sys.argv.index("--") + 1] = json.dumps(args)
         for name in ("materials", "config"):
@@ -52,6 +63,8 @@ def main():
         del state
         gc.collect()
         # No next-frame evaluation or in-flight geometry while Metal is tracing.
+        indices.extend(i for i in extra if (out / str(i) / "scene.json").exists())
+        consumed.update(indices)
         print("NB_LAYER_BATCH " + json.dumps(indices), flush=True)
         if sys.stdin.readline().strip() != "NEXT":
             raise RuntimeError("parent stopped before consuming the batch")

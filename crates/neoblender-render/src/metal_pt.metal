@@ -3438,23 +3438,30 @@ inline float2 film_project(thread const Ctx &c, uint row, float4 point) {
     return xy * float2(c.P->width,c.P->height) * (.5f/max(dot(c.film_rows[row+2u],point),1.e-8f));
 }
 
-// Depth and indices are first-sample data. Motion is averaged over all
-// eligible camera hits, not over misses or subsequent null intersections.
+// Depth, position and indices overwrite sample zero until the single-pass
+// alpha threshold succeeds. Normal and motion have different denominators.
+// A transparent surface can still own a matte after passing the threshold.
 inline void film_data(thread const Ctx &c, thread PathState &st, float4 id, float4 info,
-                      float3 p, uint obj, HitG hit, bool first, bool fiber, bool masked, float transparency) {
+                      float3 p, float3 n, uint obj, HitG hit, bool first, bool fiber, bool masked, float opacity) {
+#ifdef NB_NODES
+    if (st.surface_only) return; // repeated SSS interface, same camera sample
+#endif
+    if (masked && opacity>=1.f) return;
+    if (opacity>0.f) film_crypto(c,id.xyz,avg3(st.tp)*opacity);
     if (st.film_data_written) return;
     float cutoff=fiber ? .5f : c.film_rows[3u+3u*obj].z;
-    if (!first && cutoff>=0.f) return;
     float4 span=cutoff<0.f ? c.film_rows[uint(-cutoff)] : float4(cutoff,0.f,0.f,0.f);
-    if (masked ? transparency<=0.f : 1.f-transparency<span.x) return;
-    st.film_data_written=true;
-    if (first && plane(c,16).x==0.f) {
+    if (first) {
+        plane(c,14).xyz=p;
         plane(c,16).xyz=float3(dot(p-c.P->eye.xyz,c.P->fwd.xyz),info.zw);
-        if (cutoff>=0.f && !fiber) {
+        if (cutoff>=0.f) {
             plane(c,17).xyz=(uint(id.w)&16u) ? float3(float(hit.tri),hit.u,hit.v) : p;
-            plane(c,18).x=float(obj+1u);
+            plane(c,18).x=fiber ? 0.f : float(obj+1u);
         }
     }
+    if (opacity<span.x) return;
+    st.film_data_written=true;
+    plane(c,13).xyz+=n;
     if (span.y==0.f) return;
     uint row=uint(span.y);
     float4 point=float4(p,1.f);
@@ -3475,12 +3482,14 @@ inline void film_data(thread const Ctx &c, thread PathState &st, float4 id, floa
 inline void film_surface(thread const Ctx &c, thread const PathState &st, thread const Closure &cl,
                          float4 id, float3 n, float3 p) {
     float weight=saturate(avg3(st.tp));
-    plane(c,13).xyz+=n*weight;
-    plane(c,14).xyz+=p*weight;
+#ifdef NB_NODES
+    // A split keeps both closures. Only the covered fraction belongs to
+    // this surface. Account for the transmitted fraction on continuation.
+    if(st.pass_tri!=0xffffffffu) weight=saturate(avg3(st.tp-st.pass_tp));
+#endif
     plane(c,15).x+=weight;
     plane(c,18).y+=weight*length(p-c.P->eye.xyz);
     if (uint(id.w)&4u) plane(c,15).y+=weight;
-    film_crypto(c,id.xyz,weight);
     float rough=0.f;
     for(uint i=0;i<cl.n;i++) {
         thread const Lobe &l=cl.lobes[i];
@@ -4243,6 +4252,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if(!fiber && (m.flags&32768u))rayInfo.probe=node_queries(accel,c,s,h,p,wi,n,gn,m);
 #endif
         bool first=layer_film(c) && st.camera_ray && s.sample_index==0u;
+        bool data_done=st.film_data_written;
+        float3 data_normal=n;
         if (fiber ? bool(m.flags&8192u) : FC_HAS_TRANSPARENT) {
             bool skip_pane = (m.flags & 16u) && !st.camera_ray && !st.glossy_ray;
             float transparency = skip_pane ? 1.f : fiber ? 0.f : texture_alpha(c,h.tri,h.u,h.v);
@@ -4260,7 +4271,12 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             // no reflected light belongs to this layer. Decide eligibility
             // before the random choice of an opaque or transparent branch.
             if(layer_film(c) && st.camera_ray) {
-                film_data(c,st,identity,metadata,p,tri.obj,h,first,fiber,masked,transparency);
+                float opacity=1.f-transparency;
+#ifdef NB_NODES
+                // Closure selection probability can differ from transmitted energy.
+                opacity=1.f-saturate(avg3(pass));
+#endif
+                film_data(c,st,identity,metadata,p,n,tri.obj,h,first,fiber,masked,opacity);
             }
             if(masked) {
                 // Preserve only the transparent closure. Integrate the
@@ -4325,7 +4341,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 }
             }
         } else if(layer_film(c) && st.camera_ray && !masked) {
-            film_data(c,st,identity,metadata,p,tri.obj,h,first,fiber,false,0.f);
+            film_data(c,st,identity,metadata,p,n,tri.obj,h,first,fiber,false,1.f);
         }
 
         if (masked) return false;
@@ -4468,7 +4484,16 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     // Foreground emission and transparent paths stay separate.
                     plane(c,21).xyz-=st.L;
                 }
-                film_surface(c,st,cl,identity,n,p);
+                if (!data_done && st.film_data_written) {
+                    float3 total=0.f;
+                    for(uint i=0u;i<cl.n;++i)
+                        total+=cl.lobes[i].n*abs(avg3(cl.lobes[i].weight));
+                    if (dot(total,total)>1.e-20f) plane(c,13).xyz+=normalize(total)-data_normal;
+                }
+#ifdef NB_NODES
+                if (!st.surface_only)
+#endif
+                    film_surface(c,st,cl,identity,n,p);
                 float ao_distance=c.film_rows[0].y;
                 if (ao_distance>0.f && !fiber) {
                     // A separate stream keeps every beauty path invariant when AO is toggled.
@@ -5582,7 +5607,9 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
                 float depth=st.prim_depth, raster=st.raster_depth;
                 uint skip=st.pass_tri;
                 bool repeat_surface=st.repeat_surface;
+                bool data_done=st.film_data_written;
                 path_init(st,origin,camera_d);
+                st.film_data_written=data_done;
                 if(repeat_surface) st.surface_only=true;
                 else {st.n_transp=layers+1u; st.skip_tri=skip;}
                 st.L=saved; st.tp=through;

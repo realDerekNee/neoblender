@@ -3824,8 +3824,8 @@ fn render_attempt(
                     .par_chunks(npx)
                     .enumerate()
                     .map(|(index, plane)| {
-                        // Index, first-sample depth and ranked matte tuples are discrete.
-                        if matches!(index, 16 | 17 | 18 | 23..) {
+                        // Position, index, first-sample depth and ranked matte tuples are discrete.
+                        if matches!(index, 14 | 16 | 17 | 18 | 23..) {
                             return plane.iter().map(|p| [p[0], p[1], p[2]]).collect();
                         }
                         plane

@@ -305,6 +305,7 @@ def times(settings, trials, wall=False):
                    cycles_samples=meta["samples"] if wall else None,
                    cycles_cold_seconds=meta["cold_seconds"] if wall else None,
                    cycles_over_budget=meta["cold_seconds"]/cold-1. if wall else None,
+                   within_five_percent=abs(meta["cold_seconds"]/cold-1.) <= .05 if wall else None,
                    replay_seconds=trace+t["assembly_seconds"])
 
 
@@ -382,7 +383,9 @@ def score(out, refs, trials=None, legacy_source=None, wall=False):
         paired["Neo"].append(native)
     if len(binaries) != 1:
         raise ValueError("mixed native binaries")
-    csv_file(out/"timing.csv", times(settings, trials, wall))
+    receipts = list(times(settings, trials, wall))
+    csv_file(out/"timing.csv", receipts)
+    in_budget = [row["within_five_percent"] for row in receipts if wall and "within_five_percent" in row]
     for label, frames in paired.items():
         for idx, img in enumerate(frames):
             for hi, ref in enumerate(high):
@@ -404,6 +407,10 @@ def score(out, refs, trials=None, legacy_source=None, wall=False):
                 blocks.extend(dict(side=side, **r) for r in rows)
         if key != FINAL:
             masks.extend(mask_scores(name, key, mask if mask is not None else Ellipsis, high, paired))
+    if wall:
+        for row in results + blocks:
+            row["time_match"] = len(in_budget) == 2 and all(in_budget)
+            row["equal_time_pass"] = row["quality_pass"] and row["time_match"]
     csv_file(out/"quality.csv", results)
     csv_file(out/"blocks.csv", blocks)
     csv_file(out/"masks.csv", masks)

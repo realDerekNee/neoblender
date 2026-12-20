@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from cold import share_inputs
+from cold_times import laps
 from film_lease import earlier, remaining
 from quality import times
 
@@ -28,6 +29,12 @@ class ColdFrame(unittest.TestCase):
             self.assertTrue(os.path.samefile(path, self.root / path.name))
         with self.assertRaises(FileExistsError):
             share_inputs(self.root, self.dest)
+
+    def test_laps_in_seconds_decode_and_repeated_upload(self):
+        sample = "nb: decode scene 1299.535 ms\nhb: base AS        330.00 ms\nhb: base AS   70 ms"
+        times = laps(sample)
+        self.assertAlmostEqual(times["decode_scene"], 1.299535)
+        self.assertAlmostEqual(times["base_AS"], .4)
 
     def test_fifo_and_cooldown(self):
         pid = os.getpid()
@@ -59,6 +66,8 @@ class ColdFrame(unittest.TestCase):
             return list(times([trial, trial, settings], [self.dest], wall=True))[-1]
         result = evaluate(trial, cold)
         self.assertEqual(result["cycles_samples"], 92)
+        self.assertFalse(result["within_five_percent"])
+        self.assertTrue(evaluate(dict(trial, cold_seconds=11.05), cold)["within_five_percent"])
         self.assertEqual(result["other_seconds"], 1)
         self.assertAlmostEqual(result["cycles_over_budget"], -1/11)
         for kw in (dict(cold_seconds=9), dict(seed=43), dict(spp=92), dict(layers=[])):

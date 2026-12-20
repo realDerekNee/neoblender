@@ -73,7 +73,17 @@ fn load(out: &Path, spec: &Value) -> Scene {
     let mut remaining = 14_000_000u64;
     let mut buf = vec![0; 96 * 65536];
     let mut corner_data = None;
-    for block in spec["blocks"].as_array().unwrap() {
+    let source = spec.get("source_blocks").unwrap_or(&spec["blocks"]).as_array().unwrap();
+    let keep = spec["keep_blocks"].as_array();
+    let mut output = spec["blocks"].as_array().unwrap().iter();
+    if let Some(mask) = keep {
+        assert_eq!(mask.len(), source.len());
+    }
+    for (index, block) in source.iter().enumerate() {
+        let included = keep.is_none_or(|mask| mask[index].as_bool().unwrap());
+        if included {
+            assert_eq!(output.next(), Some(block));
+        }
         let mat = block[0].as_str().unwrap();
         assert!(scene.materials.contains_key(mat));
         let mut left = block[1].as_u64().unwrap();
@@ -84,6 +94,15 @@ fn load(out: &Path, spec: &Value) -> Scene {
             left -= n as u64;
             let bytes = &mut buf[..n * 96];
             file.read_exact(bytes).unwrap();
+            if !included {
+                // The ordered geometry stream and optional per-corner overlay
+                // are shared with the superset. Keep both readers aligned.
+                if block.get(2).and_then(Value::as_bool).unwrap_or(false) {
+                    let data = corner_data.get_or_insert_with(|| fs::File::open(out.join("overlay.bin")).unwrap());
+                    data.read_exact(&mut buf[..n * 3 * 4]).unwrap();
+                }
+                continue;
+            }
             let mut mesh = TriMesh {
                 positions: Vec::with_capacity(3 * n),
                 normals: Vec::with_capacity(3 * n),
@@ -131,6 +150,7 @@ fn load(out: &Path, spec: &Value) -> Scene {
             );
         }
     }
+    assert!(output.next().is_none());
     assert_eq!(file.read(&mut [0]).unwrap(), 0);
     if let Some(mut attr) = corner_data {
         assert_eq!(attr.read(&mut [0]).unwrap(), 0, "trailing overlay data");

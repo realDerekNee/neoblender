@@ -97,3 +97,26 @@ class FrameStream(unittest.TestCase):
             decode_png(data, space, mode, out)
             pixels = source[::-1].astype(np.float32) / 255
             self.assertEqual(out.read_bytes(), rgba8(pixels, space, mode).tobytes())
+
+    def test_holdout_subset_requires_same_instances_and_only_masked_hits(self):
+        from holdout_batch import reduce_spec
+        import copy
+        base = dict(blocks=[["x", 9], ["y", 27], ["p", 5]], triangles=41,
+                    layer_blocks=[dict(flags=0, outside=True), dict(flags=1), dict(flags=2)],
+                    instance_assets=[[1, 3]], curves=1, curve_material="hair",
+                    path_hair=[dict(object="Emitter")], expanded_triangles=333)
+        reduced = copy.deepcopy(base)
+        self.assertTrue(reduce_spec(reduced, set()))
+        self.assertEqual(reduced["instance_assets"], [[0, 2]])
+        self.assertEqual(reduced["keep_blocks"], [False, True, True])
+        self.assertEqual(reduced["blocks"], base["blocks"][1:])
+        self.assertEqual((reduced["triangles"], reduced["expanded_triangles"]), (32, 324))
+        self.assertEqual(reduced["curves"], 0)
+        self.assertNotIn("curve_material", reduced)
+        self.assertFalse(reduce_spec(copy.deepcopy(base), {"Emitter"}))
+        missing = copy.deepcopy(base)
+        missing["layer_blocks"][1]["outside"] = True
+        self.assertFalse(reduce_spec(missing, set()))
+        unsupported = copy.deepcopy(base)
+        unsupported["layer_blocks"][1]["flags"] = 0
+        self.assertFalse(reduce_spec(unsupported, set()))

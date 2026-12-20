@@ -35,7 +35,8 @@ def share_inputs(source, dest):
 def capture(args, folder, start, binary, peers):
     cmd = [run.BLENDER, "-b", "--factory-startup", "-Y", "-t", "4", "--python-exit-code", "2",
            args.source, "-P", run.PROD / "resident_layers.py", "--",
-           json.dumps(dict(out=str(folder), height=args.height, share=not args.isolated))]
+           json.dumps(dict(out=str(folder), height=args.height, share=not args.isolated,
+                           share_holdouts=args.share_holdouts))]
     env = dict(os.environ, NB_BENCH_LAUNCH_NS=str(time.time_ns()), NB_PACK_IMAGES="1",
                NB_COMPRESS_GEOMETRY="1", NB_MATERIAL_NODES="1")
     env.pop("PYTHONPATH", None)
@@ -143,6 +144,7 @@ def run_frame(a):
         wall = end - start
         save(folder / "cold.json", dict(layers=[records[i] for i in ids], assembly_seconds=end-begin,
                                         cold_seconds=wall, compact=a.compact, isolated=a.isolated,
+                                        share_holdouts=a.share_holdouts,
                                         other_render_pids=peers, engine="Neo", seed=a.seed, spp=a.spp))
     print("COLD", a.seed, a.spp, wall, flush=True)
 
@@ -157,6 +159,7 @@ def main():
     p.add_argument("--spp", type=int, default=16)
     p.add_argument("--compact", action="store_true", help="compress finished films concurrently, inside timing")
     p.add_argument("--isolated", action="store_true", help="evaluate each render layer independently")
+    p.add_argument("--share-holdouts", action="store_true", help="try same-frame holdout subset export")
     p.add_argument("--all-passes", action="store_true")
     p.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     a = p.parse_args()

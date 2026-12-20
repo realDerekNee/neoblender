@@ -45,11 +45,11 @@ def groups(scene):
     return list(batches.values())
 
 
-def volume_edits(primary, alternate, original):
+def volume_edits(primary, alternate, original, subset=False):
     """Keep the evaluated emitter list, minus excluded volumes, plus static additions."""
     src = set(enabled_objects(primary.layer_collection))
     dst = set(enabled_objects(alternate.layer_collection))
-    if not all(static_emitter(o, primary if o in src else alternate) for o in src ^ dst):
+    if not all(static_emitter(o, primary if o in src else alternate) for o in (dst - src if subset else src ^ dst)):
         raise ValueError("non-volume change between sibling layers")
     import emissive_fields
     removed = {o.name for o in src - dst}
@@ -69,11 +69,18 @@ def variants(scene, primary, job, lights):
     out = {}
     for request in job.get("siblings", []):
         layer = scene.view_layers[request["view_layer"]]
-        if layer == primary or signature(scene, layer) != signature(scene, primary):
+        subset = request.get("subset", False)
+        if subset:
+            from holdout_batch import candidate
+            if not candidate(scene, primary, layer):
+                continue
+        elif layer == primary or signature(scene, layer) != signature(scene, primary):
             raise ValueError("incompatible layer geometry")
         path = Path(request["out"])
-        path.mkdir(parents=True, exist_ok=False)
-        out[path] = LayerCapture(scene, layer, {"lights": lights}, None)
+        alternate = LayerCapture(scene, layer, {"lights": lights}, None)
+        if subset:
+            alternate.members = set(enabled_objects(layer.layer_collection))
+        out[path] = alternate
     return out
 
 
@@ -85,7 +92,13 @@ def finish_variants(views, primary, result, emission_queue):
         capture.finish()
         spec = dict(result, **capture.result)
         spec.pop("emissive_fields", None)
-        queue = volume_edits(primary.layer, capture.layer, emission_queue)
+        subset = capture.members is not None
+        if subset:
+            from holdout_batch import reduce_spec
+            if not reduce_spec(spec, {obj.name for obj in capture.members}):
+                continue
+        folder.mkdir(parents=True, exist_ok=False)
+        queue = volume_edits(primary.layer, capture.layer, emission_queue, subset)
         emissive_fields.finish(queue, spec, folder)
         (folder / "scene.json").write_text(json.dumps(spec, indent=2))
 

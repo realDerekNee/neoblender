@@ -75,6 +75,8 @@ class LayerCapture:
         self.instancer_flags = 0
         self.instancers = {}
         self.siblings = ()
+        self.members = None
+        self.placed = False
         self.instance_key = 0
         self.result = result
 
@@ -106,6 +108,7 @@ class LayerCapture:
 
     def instancer(self, parent):
         """A linked source object need not have a base in the current view layer."""
+        self.placed = parent is not None
         if parent is None:
             self.instancer_flags = self.instance_key = 0
             for sibling in self.siblings:
@@ -160,8 +163,11 @@ class LayerCapture:
         if self.transforms and all(original.name_full in s for s in self.transforms):
             inv = np.linalg.inv(matrix.astype(np.float64))
             record["projection"] = [(s[original.name_full][0] @ inv).tolist() for s in self.transforms]
+        if self.members is not None and not self.placed and original not in self.members:
+            record["outside"] = True
         self.metadata.append(record)
         for i, sibling in enumerate(self.siblings, 1):
+            sibling.placed = self.placed
             sibling.instancer_flags = (self.instance_key >> (2 * i)) & 3
             sibling.block(o, mat, matrix)
 

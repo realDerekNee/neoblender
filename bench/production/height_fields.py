@@ -206,7 +206,9 @@ def geometry_field(mat, fields, strength=None, feeds=None):
             return
         if n.type == "RGB":
             x = nodes.new("FunctionNodeInputColor")
-            x.color = o.default_value[:len(x.color)]
+            # Node.color is the editor swatch. FunctionNodeInputColor.value
+            # is the RGBA constant actually evaluated by Geometry Nodes.
+            x.value = o.default_value[:]
             tree.links.new(x.outputs[0], dst)
             return
         if key not in memo:
