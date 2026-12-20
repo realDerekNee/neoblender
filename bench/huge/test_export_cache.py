@@ -19,9 +19,29 @@ from export_cache import (
     placement_edits,
     png_layout,
     rgba8,
+    vector_block,
 )
 from native_score import require_original
 from PIL import Image
+
+
+class StrandVectors(unittest.TestCase):
+    def test_reused_vector_storage_is_consumed_before_next_call(self):
+        def paths():
+            buf = [0, 0, 0]
+            for i in range(6):
+                buf[:] = (i, -i, 0.5 + i)
+                yield buf
+
+        expected = np.asarray([tuple(x) for x in paths()], np.float32).reshape(2, 3, 3)
+        actual = vector_block(paths(), 2, 3, 3)
+        self.assertEqual(actual.dtype, np.float32)
+        self.assertEqual(actual.tobytes(), expected.tobytes())
+
+    def test_inconsistent_element_count_is_rejected(self):
+        for count in (1, 3):
+            with self.assertRaises(ValueError):
+                vector_block([(0, 1)] * count, 2, 2)
 
 
 class FrameLease(unittest.TestCase):

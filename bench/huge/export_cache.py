@@ -7,9 +7,22 @@ import os
 import struct
 import time
 from concurrent.futures import ThreadPoolExecutor
+from itertools import chain
 from pathlib import Path
 
 import numpy as np
+
+
+def vector_block(vectors, *shape):
+    """Stream fixed-size RNA vectors without retaining Python objects per knot."""
+    scalars = chain.from_iterable(vectors)
+    size = 1
+    for dim in shape:
+        size *= dim
+    block = np.fromiter(scalars, dtype=np.float32, count=size)
+    if next(scalars, None) is not None:
+        raise ValueError("unexpected components in RNA vector block")
+    return block.reshape(shape)
 
 
 def rgba8(pixels, space, mode):

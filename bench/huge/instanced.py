@@ -27,7 +27,13 @@ from node_graph import Compiler, pointiness
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 if req.get("pillow"):
     sys.path.append(req["pillow"])
-from export_cache import AtlasWriter, link_snapshot, patch_scene, placement_edits
+from export_cache import (
+    AtlasWriter,
+    link_snapshot,
+    patch_scene,
+    placement_edits,
+    vector_block,
+)
 
 base = Path(req["base"]) if req.get("base") else None
 atlas = AtlasWriter(out, bpy.app.build_hash.decode(), base)
@@ -435,17 +441,27 @@ def paths(o, ps):
     # The render depsgraph provides child paths in world coordinates. Keep
     # original endpoints, taper and source emitter coordinates for each strand.
     co = ps.co_hair
+    steps = range(step)
+
+    def emitter_uv(ids, layer):
+        return vector_block(
+            (
+                ps.uv_on_emitter(md, particle=parent, particle_no=i, uv_no=layer)
+                for i in ids
+            ),
+            len(ids),
+            2,
+        )
+
     for begin in range(first, first + n, max(64, 262144 // step)):
         ni = min(first + n - begin, max(64, 262144 // step))
         ids = range(begin, begin + ni)
-        coords = np.asarray(
-            [
-                tuple(co(object=o, particle_no=i, step=j))
-                for i in ids
-                for j in range(step)
-            ],
-            np.float32,
-        ).reshape(ni, step, 3)
+        coords = vector_block(
+            (co(object=o, particle_no=i, step=j) for i in ids for j in steps),
+            ni,
+            step,
+            3,
+        )
         length = np.zeros((ni, step), np.float32)
         length[:, 1:] = np.linalg.norm(np.diff(coords, axis=1), axis=2).cumsum(axis=1)
         # RNA returns (0,0,0) past child path ends. Retain the cached
@@ -477,37 +493,33 @@ def paths(o, ps):
         if first == begin:
             print("SCALE", s.name, list(o.matrix_world.to_scale()), flush=True)
         root = np.zeros((ni, 8), np.float32)
+
+        loaded_uv = None
         if mesh.uv_layers:
-            root[:, :2] = [
-                tuple(ps.uv_on_emitter(md, particle=parent, particle_no=i, uv_no=uv))
-                for i in ids
-            ]
+            root[:, :2] = emitter_uv(ids, uv)
+            loaded_uv = uv
         root[:, 2] = length[:, -1]
         root[:, 3] = np.arange(begin, begin + ni)
         if mode:
             for kind, name in mode:
                 if kind == "uv":
                     layer = mesh.uv_layers.find(name)
-                    if layer >= 0:
-                        root[:, :2] = [
-                            tuple(
-                                ps.uv_on_emitter(
-                                    md, particle=parent, particle_no=i, uv_no=layer
-                                )
-                            )
-                            for i in ids
-                        ]
+                    if layer >= 0 and layer != loaded_uv:
+                        root[:, :2] = emitter_uv(ids, layer)
+                        loaded_uv = layer
                 else:
                     layer = mesh.vertex_colors.find(name)
                     if layer >= 0:
-                        root[:, 4:7] = [
-                            tuple(
+                        root[:, 4:7] = vector_block(
+                            (
                                 ps.mcol_on_emitter(
                                     md, particle=parent, particle_no=i, vcol_no=layer
                                 )
-                            )
-                            for i in ids
-                        ]
+                                for i in ids
+                            ),
+                            ni,
+                            3,
+                        )
                         # Legacy emitter MCol RNA returns normalized sRGB bytes.
                         # Attribute sockets consume scene-linear vertex colours.
                         rgb = root[:, 4:7]
