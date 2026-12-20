@@ -1,0 +1,1 @@
+{"task": "R14-r6-audit", "inode": 152232109, "wait": 574.3430886669084, "begin": 1797747854.253671, "pid": 59914, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797747145.35945, "ready": 1797747279.9122372, "cooldown": 0.0}, "deadline_s": 240, "end": 1797747860.944248, "wall": 6.690577030181885}
