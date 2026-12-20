@@ -502,6 +502,48 @@ fn quality_for(spp: u32) -> i32 {
 
 const MAX_PLANS: usize = 3;
 
+/// Join on every return path, including a failed Metal render. This only
+/// commits the exact output plan. No warmup image or dummy execution.
+#[cfg(target_os = "macos")]
+pub(crate) struct StillPlan(Option<std::thread::JoinHandle<()>>);
+
+#[cfg(target_os = "macos")]
+impl Drop for StillPlan {
+    fn drop(&mut self) {
+        if self.0.take().is_some_and(|t| t.join().is_err()) {
+            eprintln!("nb: OIDN plan worker failed");
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn prepare_glass_plan(w: usize, h: usize) -> StillPlan {
+    let job = std::thread::Builder::new()
+        .name("oidn-still-plan".into())
+        .spawn(move || {
+            let start = std::time::Instant::now();
+            let key: Key = (w, h, 6, Guides::BalancedPrefilter, true, true, None);
+            if device().is_none() {
+                return;
+            }
+            let Some(m) = gpu_device() else { return };
+            let Ok(mut d) = m.lock() else { return };
+            if d.plans.iter().any(|p| p.key == key) || d.plans.len() >= MAX_PLANS {
+                return;
+            }
+            // SAFETY: the device mutex excludes other builders and executions,
+            // and a successful plan remains owned by this same device.
+            if let Some(plan) = unsafe { Plan::build(d.api, d.dev, key) } {
+                d.plans.push(plan);
+                if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+                    eprintln!("hb: parallel oidn  {:.2} ms", start.elapsed().as_secs_f64() * 1e3);
+                }
+            }
+        })
+        .ok();
+    StillPlan(job)
+}
+
 /// Run `key` on device `d`, building (and caching) its plan if needed.
 unsafe fn run(
     d: &mut Device,

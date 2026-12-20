@@ -57,6 +57,7 @@ def guarded(log, args, **env):
                 with contextlib.redirect_stdout(buf):
                     code = quiet.main(args.copy())
                 if code == 75:
+                    err.flush()
                     continue
                 err.write(buf.getvalue())
                 if code:

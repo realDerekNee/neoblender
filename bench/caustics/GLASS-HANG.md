@@ -52,3 +52,7 @@
 2026-12-19 PST，锁主 52754。Blender 5.3.0 Cycles Metal，原生 768 像素分块、种子 42、自适应 0.010、上限 3072 spp、OIDN。日志在 15.217 s 报命令缓冲状态 5、`kIOGPUCommandBufferCallbackErrorInnocentVictim`，进程退出 1。无有效记录，不计图、不计时。移除此档并取消钻戒连续固定 8192 的可选计时，不复现、不归因。此前独立完成的 Cycles 固定 8192 子集参考和自适应上限 8192 记录保留。
 
 - 日志在交付目录 `glass/1920/ring/cycles/tier3072.tiles.log`。
+
+## 17:28:30 进入测量 · Cycles 威士忌 1920 × 1080
+
+2026-12-19 PST，队列 PID 72997。Blender 5.3.0 Metal，种子 42，阈值 0.010，上限 8192 spp，OIDN，原生 768 像素分块。命令缓冲状态 5，`kIOGPUCommandBufferCallbackErrorInnocentVictim`，退出 1。该配置停用，只记录、弃样，不复跑或归因。此前 17:20:40 的轮次因检测到并发工作被丢弃。保留 `glass/1920/whisky/cycles/adaptive.tiles.log`。另测 384 像素原生分块，包含分块开销。

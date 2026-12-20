@@ -35,7 +35,19 @@ def cy(name, w, stage, arg="0"):
     if out.exists():
         return
     blend = (run.studio / "blend" if name == "perfume_glass" else run.work) / (name + ".blend")
-    log = out.with_suffix(".tiles.log" if stage != "combine" and "x" in arg else ".log")
+    tile = int(arg.split("x")[1]) if stage != "combine" and "x" in arg else 0
+    stop = {
+        ("whisky", 1920, "adaptive", 0),
+        ("whisky", 1920, "adaptive", 768),
+        ("ring", 1920, "tier3072", 768),
+        ("ring", 1920, "adaptive", 0),
+        ("water", 1920, "part0", 0),
+        ("perfume_glass", 1280, "tier6144", 0),
+    }
+    if (name, w, stage, tile) in stop:
+        raise ValueError(f"Retired Metal setting {name} {w} {stage} {tile}")
+    suffix = ".tiles.log" if tile == 768 else f".tile{tile}.log" if tile else ".log"
+    log = out.with_suffix(suffix)
     lines = run.guarded(
         log,
         [
@@ -145,6 +157,8 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
                 opts["NB_CAUSTICS_DIRECTIONS"] = 1
             elif f == "p":
                 opts["NB_CAUSTICS_FINE"] = 1
+            elif f == "o":
+                opts["NB_CAUSTICS_OVERLAP"] = 1
             elif f.startswith("r"):
                 assert mode == "cascade" and 1 <= int(f[1:]) <= 200
                 opts["NB_CAUSTICS_RECON"] = int(f[1:])

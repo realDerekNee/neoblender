@@ -4046,6 +4046,25 @@ fn try_trace(
             focus,
         };
         let nn = denoise && pick_denoiser(true, spp, win.film_npx(), transmissive) == Denoiser::MetalNn;
+        // Limit overlap to the same full-frame, balanced quality plan
+        // that denoise_scaled will request. Never reuse prior frame guides.
+        let _early_plan = (denoise
+            && transmissive
+            && spp >= 128
+            && opts.denoise_scale.is_none()
+            && crate::renderer_core_enabled()
+            && neoblender_ir::envvar::var("CAUSTICS_OVERLAP").as_deref() == Ok("1")
+            && neoblender_ir::envvar::var("CAUSTICS_FUSED").as_deref() == Ok("1")
+            && pick_denoiser(true, spp, win.film_npx(), true) == Denoiser::OidnQuality
+            && still_guide_policy(
+                true,
+                spp,
+                neoblender_ir::envvar::var("CORE_AUX").as_deref().ok(),
+                neoblender_ir::envvar::var_os("OIDN_PREFILTER").is_some()
+                    || neoblender_ir::envvar::var_os("OIDN_DEVICE").is_some(),
+                win.w == w && win.h == h,
+            ) == OidnDevice::PreferMetalBalancedGuides)
+            .then(|| crate::oidn::prepare_glass_plan(w as usize, h as usize));
         match crate::metal_pt::render(&ctx, &cam, win, spp, seed, nn, opts.denoise_scale, adaptive, None) {
             Ok(g) => {
                 pre_denoised = g.denoised.map(|v| PreDenoised {
