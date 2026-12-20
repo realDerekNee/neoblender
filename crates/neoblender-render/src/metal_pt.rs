@@ -3522,6 +3522,7 @@ fn render_attempt(
     if let Some(c) = curves {
         params.curves = [c.stride() as u32, c.material, tris.len() as u32, c.points.len() as u32];
     }
+    let prepared_still = still.is_some();
     let limits = still.as_ref().and_then(|s| s.limits);
     // Only the fused sampler carries the lamp shadow override through
     // visibility. Preserve it even on untextured previews without limits.
@@ -4098,7 +4099,15 @@ fn render_attempt(
             source_query,
         )?;
         // --- dispatch: a few samples per command buffer keeps each one far below the GPU watchdog ----
-        let max_b = if scattering || (attempt.recovering() && std::env::var_os("NB_FIRST_FRAME_SHORT").is_some()) {
+        let short = attempt.recovering() && std::env::var_os("NB_FIRST_FRAME_SHORT").is_some();
+        if short
+            && prepared_still
+            && neoblender_ir::envvar::var("CORE_PACED").as_deref() == Ok("1")
+            && std::env::var_os("NB_FIRST_FRAME_INTERACTIVE").is_some()
+        {
+            passes.short_preview(film_npx, spp);
+        }
+        let max_b = if scattering || short {
             1
         } else {
             attempt.batch(attempt.paths(PATHS_PER_DISPATCH), film_npx, spp)

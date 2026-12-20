@@ -35,6 +35,8 @@ def request(root, row):
     src = Path("target/scenes", driver.SCENES[name] + ".blend").resolve(strict=True)
     job = dict(out=str(folder), name=name, height=height, spp=spp, seed=seed, first_frame=True, smooth_falloff=True,
                runs=1, ref=False, chunks=1, parts=1, part=0, tag=tag, edits=[])
+    if row.get("early_materials") is True:
+        job["early_materials"] = True
     return src, folder, job
 
 

@@ -37,6 +37,76 @@ def manifest(materials, page):
                 bump=sorted({n for n in names if materials.table[n].get("displacement_bump")}))
 
 
+def early_page(scene, page):
+    """A bounded CPU guess from *original* objects, never a source of geometry.
+
+    Evaluate one complete first page per worker. Instance order, modifiers,
+    material overrides and linked nodes can invalidate any guess. Only the
+    exact bake inputs from the evaluated page can authorize publication.
+    """
+    from materials import Materials, gradient_coords
+    import numpy as np
+
+    mats = Materials()
+    remaining = 256
+    for item in scene.objects:
+        if item.hide_render:
+            continue
+        group = item.instance_collection if item.instance_type == "COLLECTION" else None
+        for obj in group.all_objects if group else (item,):
+            remaining -= 1
+            if remaining < 0:
+                return None
+            if obj.hide_render or obj.type != "MESH":
+                continue
+            if not obj.visible_shadow and not (
+                obj.visible_camera and (obj.visible_diffuse or (not obj.visible_transmission and obj.visible_glossy))
+            ):
+                continue
+            mesh = obj.data
+            # Skin and Solidify may introduce faces and material slots.
+            if not mesh.polygons and not obj.modifiers:
+                continue
+            if len(obj.material_slots) > 64:
+                return None
+            for slot in obj.material_slots:
+                mat = slot.material
+                if mat is None:
+                    continue
+                if len(mesh.polygons) <= 16 and len(mesh.vertices) <= 64:
+                    xyz = np.array([v.co[:] for v in mesh.vertices], np.float32)
+                    plane = gradient_coords(mat, xyz)
+                    if plane is not None:
+                        # Predict the domain of an extruded XY plane. The
+                        # evaluated bounds below must agree even along Z.
+                        for mod in obj.modifiers:
+                            if mod.type == "SOLIDIFY" and mod.show_render:
+                                plane[0][2] += mod.thickness * (mod.offset - 1) / 2
+                                plane[1][2] += mod.thickness * (mod.offset + 1) / 2
+                        mats.planes[mat.name_full] = plane
+                mats.lookup(mat)
+                overlay = mesh.color_attributes and mats.corner_overlay(mat)
+                if overlay:
+                    name, _, socket, cuts, _ = overlay
+                    if mesh.color_attributes.get(name):
+                        mats.overlay_variant(mat, socket, cuts, 0.5)
+                if len(mats.tiles) >= (page + 1) * PAGE:
+                    return manifest(mats, page)
+    return None
+
+
+def publish_prediction(folder, prediction, actual):
+    if prediction is None:
+        return False
+    page = prediction["page"]
+    path = folder / f"predicted{page}.tga"
+    if actual != prediction:
+        path.unlink(missing_ok=True)
+        return False
+    os.replace(path, folder / f"mip{page}.tga")
+    return True
+
+
 class Pages:
     def __init__(self, materials):
         self.materials = materials
@@ -60,7 +130,7 @@ class Pages:
 def worker():
     import bpy
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "production"))
-    from config import job, sc
+    from config import job, sc, out
     from materials import Materials, world
     sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "interop/web"))
     import portal
@@ -88,31 +158,21 @@ def worker():
     first = None
     tiles = 0
     low = job.get("mip_size", 0)
+    predicted = None
+    plan_ms = 0.
+    attempted = reused = 0
 
     def stats():
         return dict(tiles=tiles, tile_render_ms=render_ms, material_ms=bake_ms,
+                    early_pages=attempted, reused_pages=reused, plan_ms=plan_ms,
                     environment=environment, world_worker_ms=world_worker_ms,
                     first_chart_ms=first, charts_done_ms=(time.time_ns()-start)/1e6)
 
-    i = 0
-    for line in sys.stdin:
-        if job.get("blender_pool") and line.strip() == "END":
-            break
-        if line.strip() == "PREVIEW":
-            if not low:
-                raise ValueError("unexpected end of preview")
-            print("MIP " + json.dumps(stats()), flush=True)
-            low = i = tiles = 0
-            first = None
-            render_ms = bake_ms = 0.
-            continue
+    def bake(data, prefix):
+        nonlocal first, render_ms, bake_ms
         before = time.perf_counter()
         if first is None:
             first = (time.time_ns() - start) / 1e6
-        data = json.loads(line)
-        page = i * count + slot
-        if data["page"] != page or tiles != PAGE * i or not 1 <= len(data["rows"]) <= PAGE:
-            raise ValueError("out-of-order or short interior page")
         mats = Materials()
         for name, node, index, field in data["rows"]:
             mats.tiles.append((by_name[name], node, index, field))
@@ -121,12 +181,49 @@ def worker():
             import numpy as np
             mats.planes = {name: np.array(plane, dtype=np.float32) for name, plane in data["planes"].items()}
         mats.hair_grid.update(data["hair"])
-        if mats.bake(sc, size=low or 384, threads=job["bake_threads"], first_page=page,
-                     prefix="mip" if low else "tiles") != 4:
+        if mats.bake(sc, size=low or 384, threads=job["bake_threads"], first_page=data["page"],
+                     prefix=prefix) != 4:
             raise ValueError("incompatible chart layout")
-        tiles += len(mats.tiles)
         render_ms += mats.render_ms
         bake_ms += (time.perf_counter() - before) * 1000
+
+    if low and job.get("early_materials"):
+        before = time.perf_counter()
+        try:
+            predicted = early_page(sc, slot)
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError, RuntimeError) as exc:
+            print("Skipping chart prediction", str(exc), flush=True)
+        plan_ms = (time.perf_counter() - before) * 1000
+        if predicted is not None:
+            attempted = 1
+            bake(predicted, "predicted")
+
+    i = 0
+    for line in sys.stdin:
+        if job.get("blender_pool") and line.strip() == "END":
+            break
+        if line.strip() == "PREVIEW":
+            if not low:
+                raise ValueError("unexpected end of preview")
+            publish_prediction(out, predicted, None)
+            predicted = None
+            print("MIP " + json.dumps(stats()), flush=True)
+            low = i = tiles = 0
+            attempted = reused = 0
+            plan_ms = 0.
+            first = None
+            render_ms = bake_ms = 0.
+            continue
+        data = json.loads(line)
+        page = i * count + slot
+        if data["page"] != page or tiles != PAGE * i or not 1 <= len(data["rows"]) <= PAGE:
+            raise ValueError("out-of-order or short interior page")
+        if publish_prediction(out, predicted, data):
+            reused += 1
+        else:
+            bake(data, "mip" if low else "tiles")
+        predicted = None
+        tiles += len(data["rows"])
         i += 1
         if job.get("mip_size") and not low:
             print("PAGE " + str(page), flush=True)

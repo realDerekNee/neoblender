@@ -85,6 +85,34 @@ class Inputs(unittest.TestCase):
 
 
 class ChartStream(unittest.TestCase):
+    def test_early_page_requires_all_material_inputs(self):
+        from chart_stream import manifest, publish_prediction
+        self.baker.tiles.append(self.tile)
+        plan = manifest(self.baker, 0)
+        with tempfile.TemporaryDirectory(dir="target") as tmp:
+            folder = Path(tmp)
+            scratch = folder / "predicted0.tga"
+            final = folder / "mip0.tga"
+            final.write_bytes(b"unchanged")
+            for field in ("page", "rows", "planes", "hair", "bump"):
+                scratch.write_bytes(b"unconfirmed")
+                self.assertFalse(publish_prediction(folder, plan, dict(plan, **{field: None})))
+                self.assertFalse(scratch.exists())
+                self.assertEqual(final.read_bytes(), b"unchanged")
+            scratch.write_bytes(b"confirmed")
+            self.assertTrue(publish_prediction(folder, plan, json.loads(json.dumps(plan))))
+            self.assertEqual(final.read_bytes(), b"confirmed")
+            self.assertFalse(scratch.exists())
+
+    def test_bundle_names_do_not_leak_producer_device(self):
+        from pack import package_name
+        key = "ab" * 16
+        for device in ("123", "deadbeef"):
+            self.assertEqual(package_name(f"render-{device}-{key}.metallib"), f"render-{key}.metallib")
+        for name in ("../archive", "render-1-0.metallib", f"render-1-{key}.tmp"):
+            with self.assertRaises(ValueError):
+                package_name(name)
+
     def setUp(self):
         self.material = SimpleNamespace(name_full="linked [lib.001]")
         self.tile = (self.material, "Diffuse", 0, "Color")
@@ -241,6 +269,13 @@ class QualityTest(unittest.TestCase):
             self.assertEqual(both["cycles_ms"], 250)
             self.assertEqual(both["gates"][0], one["gates"][0])
             self.assertGreater(both["gates"][1][0], one["gates"][1][0])
+            neo = dict(common, file_to_png_ms=200, device="metal", agx_exact=True, denoiser="test",
+                       pipeline=True, variant=1234, pipeline_pack=True)
+            (base / "neo.json").write_text(json.dumps(neo))
+            Image.new("RGB", (8, 8), (40,)*3).save(base / "neo.png")
+            packed = evaluate(base, base, ["neo"])["measured"]["neo"]
+            self.assertFalse(packed["cold"])
+            self.assertFalse(packed["meets_target"])
             with self.assertRaises(ValueError):
                 evaluate(base, base, [], [base])
             common.update(seeds=[77], file_to_png_ms=300)

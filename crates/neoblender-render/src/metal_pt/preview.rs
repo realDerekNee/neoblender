@@ -7,21 +7,17 @@ pub(super) fn still_only() -> bool {
     std::env::var_os("NB_FIRST_FRAME_STILL").is_some()
 }
 
-fn path(device: &ProtocolObject<dyn MTLDevice>, flags: [bool; 9]) -> Option<PathBuf> {
-    // Reference and unclamped sources must never populate the product archive.
-    if crate::pathtracer::physics_unclamped() {
-        return None;
-    }
-    let root = PathBuf::from(std::env::var_os("NB_FIRST_FRAME_ARCHIVE")?);
-    if !root.is_absolute() {
-        return None;
-    }
+fn directory(var: &str) -> Option<PathBuf> {
+    let dir = PathBuf::from(std::env::var_os(var)?);
+    dir.is_absolute().then_some(dir)
+}
+
+fn key(flags: [bool; 9]) -> u128 {
     let modes = [
         still_only() as u8,
         neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some() as u8,
     ];
-    let key = fnv1a_128(&[SRC.as_bytes(), PRECOMPILED_LIB, &modes, &flags.map(u8::from)]);
-    Some(root.join(format!("render-{:x}-{key:032x}.metallib", device.registryID())))
+    fnv1a_128(&[SRC.as_bytes(), PRECOMPILED_LIB, &modes, &flags.map(u8::from)])
 }
 
 fn url(path: &Path) -> Option<Retained<NSURL>> {
@@ -78,7 +74,29 @@ pub(super) fn pipeline(
     function: &ProtocolObject<dyn MTLFunction>,
     flags: [bool; 9],
 ) -> Option<Pso> {
-    let path = path(device, flags)?;
+    // Never mix either of the audit modes with a product archive.
+    if crate::pathtracer::physics_unclamped() {
+        return None;
+    }
+    let bundle = directory("NB_FIRST_FRAME_BUNDLE");
+    let local = directory("NB_FIRST_FRAME_ARCHIVE");
+    if bundle.is_none() && local.is_none() {
+        return None;
+    }
+    let key = key(flags);
+    if let Some(dir) = bundle {
+        // Registry IDs are local to the producer. Only Metal can decide
+        // whether this binary covers the consumer's exact GPU and shader.
+        let pso = load(device, function, &dir.join(format!("render-{key:032x}.metallib")));
+        if timing() {
+            let status = if pso.is_some() { "bundle_hit" } else { "bundle_miss" };
+            eprintln!("NB_STAGE {status} 1");
+        }
+        if pso.is_some() {
+            return pso;
+        }
+    }
+    let path = local?.join(format!("render-{:x}-{key:032x}.metallib", device.registryID()));
     if let Some(pso) = load(device, function, &path) {
         if timing() {
             eprintln!("NB_STAGE archive_hit 1");

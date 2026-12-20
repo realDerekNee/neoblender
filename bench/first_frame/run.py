@@ -193,6 +193,9 @@ class ChartWorkers:
                     material_ms=sum(r["material_ms"] for r in rows),
                     charts_done_ms=max(r["charts_done_ms"] for r in rows),
                     first_chart_ms=min(first, default=None),
+                    early_pages=sum(r.get("early_pages", 0) for r in rows),
+                    reused_pages=sum(r.get("reused_pages", 0) for r in rows),
+                    plan_ms=sum(r.get("plan_ms", 0.) for r in rows),
                     worker_bake_ms=[r["material_ms"] for r in rows])
 
 
@@ -286,18 +289,32 @@ def record(path, row, job):
 
 def shader_options(parser):
     parser.add_argument("--shader-cache", type=Path, help="local Metal binary archive directory")
+    parser.add_argument("--pipeline-pack", type=Path, help="read-only Metal binaries produced by pack.py")
+    parser.add_argument("--short-pacing", action="store_true", help="shorter idle intervals for small serial renders")
     parser.add_argument("--still-only", action="store_true", help="compile without wavefront or history kernels")
 
 
 def setup(args):
+    for key in ("NB_FIRST_FRAME_BUNDLE", "NB_FIRST_FRAME_ARCHIVE", "NB_FIRST_FRAME_STILL", "NB_FIRST_FRAME_INTERACTIVE",
+                "NB_FIRST_FRAME_VARIANT", "NB_NN_SALT"):
+        os.environ.pop(key, None)
     os.environ.update(RAYON_NUM_THREADS="5", OMP_NUM_THREADS="3", OPENBLAS_NUM_THREADS="1",
                       NB_RENDER_CORE="1", NB_BENCH_STOP_ON_RESET="1", NB_ADAPTIVE="0",
                       NB_FIRST_FRAME_TIMING="1", NB_CORE_PACED="1", NB_CORE_BANDS="first-frame" if getattr(args, "height", 360) > 180 else "small",
                       NB_FIRST_FRAME_SINGLE_AS="1", NB_FIRST_FRAME_SHORT="1")
     if args.still_only:
         os.environ["NB_FIRST_FRAME_STILL"] = "1"
+    if args.short_pacing:
+        os.environ["NB_FIRST_FRAME_INTERACTIVE"] = "1"
     if args.shader_cache:
         os.environ["NB_FIRST_FRAME_ARCHIVE"] = str(args.shader_cache.resolve())
+    if args.pipeline_pack:
+        if not args.still_only:
+            raise ValueError("--pipeline-pack requires --still-only")
+        pack = args.pipeline_pack.resolve(strict=True)
+        if not pack.is_dir() or (args.shader_cache and pack == args.shader_cache.resolve()):
+            raise ValueError("use a separate read-only pipeline pack directory")
+        os.environ["NB_FIRST_FRAME_BUNDLE"] = str(pack)
 
 
 def main():
@@ -319,10 +336,11 @@ def main():
     p.add_argument("--stream-charts", action="store_true")
     p.add_argument("--chart-workers", type=int, choices=(1, 2), default=1)
     p.add_argument("--eager-shaders", action="store_true")
+    p.add_argument("--early-materials", action="store_true", help="start the first charts before geometry is ready")
     p.add_argument("--uncached-shaders", action="store_true")
     shader_options(p)
     a = p.parse_args()
-    if a.uncached_shaders and a.shader_cache:
+    if a.uncached_shaders and (a.shader_cache or a.pipeline_pack):
         p.error("archive reuse is incompatible with --uncached-shaders")
     max_samples = 128 if a.height <= 360 and a.mode == "direct" else 32
     if not 1 <= a.spp <= max_samples or not 8 <= a.height <= 1080 or a.seed < 0:
@@ -348,7 +366,8 @@ def main():
     tag = a.tag or ("neo" if a.mode == "cold" else a.mode)
     job = dict(out=str(folder), name=a.scene, height=a.height, spp=a.spp, seed=a.seed, first_frame=True, smooth_falloff=True,
                runs=1, ref=False, chunks=1, parts=1, part=0, tag=tag, edits=edits[:a.through],
-               still_only=a.still_only, archive=bool(a.shader_cache))
+               still_only=a.still_only, archive=bool(a.shader_cache), pipeline_pack=bool(a.pipeline_pack),
+               short_pacing=a.short_pacing)
     if a.eager_shaders:
         if not a.stream_charts:
             p.error("--eager-shaders requires --stream-charts")
@@ -357,6 +376,10 @@ def main():
         if not a.stream_charts:
             p.error("--mip-size requires --stream-charts")
         job["mip_size"] = a.mip_size
+    if a.early_materials:
+        if not a.mip_size:
+            p.error("--early-materials requires --mip-size")
+        job["early_materials"] = True
     if a.parallel_geometry:
         if a.mode not in ("capture", "fast"):
             p.error("parallel geometry requires a fresh capture or fast")

@@ -140,6 +140,16 @@ fn main() {
     if job["resident"] == true {
         return first_frame::resident();
     }
+    if job["bake_pipelines"] == true {
+        // Package the two opaque-AS, textured specializations without a
+        // .blend, a scene export, or a warm-up image. Each consumer still
+        // derives its flags from the scene it actually receives.
+        for glass in [false, true] {
+            neoblender_render::pathtracer::PreparedMetalStill::prewarm_tiled(false, glass, false)
+                .expect("building the first-frame pipeline");
+        }
+        return;
+    }
     run_job(job);
 }
 

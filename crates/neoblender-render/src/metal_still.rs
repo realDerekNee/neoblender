@@ -249,6 +249,17 @@ struct Pacing {
 }
 
 impl Pacing {
+    fn preview(pixels: usize, spp: u32) -> Option<Self> {
+        // Keep the GPU queue strictly serial. Short bounded previews
+        // yield once per 10 ms of work, instead of sleeping for 3 ms
+        // after almost every sample. Long renders keep their old policy.
+        (pixels <= 640 * 360 && spp <= 12).then_some(Self {
+            inflight: 1,
+            burst: Duration::from_millis(10),
+            gap: Duration::from_millis(1),
+        })
+    }
+
     fn new(reference: bool, recovering: bool) -> Option<Self> {
         let (inflight, burst, gap) = match (reference, recovering) {
             (_, true) => (1, 5, 3),
@@ -300,6 +311,14 @@ impl<'a> Passes<'a> {
     // command is responsible. Remove that ambiguity within this render.
     pub fn isolate(&mut self) {
         self.limit = 1;
+    }
+
+    pub fn short_preview(&mut self, pixels: usize, spp: u32) {
+        if self.attempt.serial && self.limit == 1 {
+            if let Some(pacing) = Pacing::preview(pixels, spp) {
+                self.pacing = Some(pacing);
+            }
+        }
     }
 
     pub fn submitted(&mut self, cb: Command) -> Result<(), String> {
@@ -406,6 +425,12 @@ mod tests {
 
     #[test]
     fn reference_backoff_needs_an_idle_interval() {
+        let short = Pacing::preview(320 * 180, 12).unwrap();
+        assert_eq!(short.inflight, 1);
+        assert_eq!(short.pause(Duration::from_millis(9)), None);
+        assert_eq!(short.pause(Duration::from_millis(10)), Some(Duration::from_millis(1)));
+        assert!(Pacing::preview(640 * 360, 13).is_none());
+        assert!(Pacing::preview(641 * 360, 8).is_none());
         assert!(Pacing::new(false, false).is_none());
         let normal = Pacing::new(true, false).unwrap();
         let retry = Pacing::new(true, true).unwrap();
