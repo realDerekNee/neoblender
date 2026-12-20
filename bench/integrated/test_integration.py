@@ -10,6 +10,17 @@ host = (src / "metal_pt.rs").read_text()
 
 
 class Integration(unittest.TestCase):
+    def test_production_energy_proposal_matches_timed_job(self):
+        from energy import replay_flags
+        normal = replay_flags(dict(light_sampling="auto", sun_sampling="split"))
+        portal = replay_flags(dict(light_sampling="portal-diffuse", sun_sampling="mis"))
+        self.assertNotIn("NB_STILL_GLOBAL_LIGHTS", normal)
+        self.assertNotIn("NB_STILL_SUN", normal)
+        self.assertEqual(portal["NB_STILL_GLOBAL_LIGHTS"], "portal-diffuse")
+        self.assertEqual(portal["NB_STILL_SUN"], "mis")
+        with self.assertRaises(KeyError):
+            replay_flags({})
+
     def test_specialization_ids(self):
         pairs = re.findall(r"constant (?:bool|uint) (FC_\w+) \[\[function_constant\((\d+)\)\]\]", metal)
         self.assertEqual(len({n for _, n in pairs}), len(pairs))

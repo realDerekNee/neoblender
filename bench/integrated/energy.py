@@ -113,6 +113,17 @@ def volume():
     )
 
 
+def replay_flags(job):
+    # The production runner injects the portal proposal for the timed shot.
+    # trial() removes inherited NB_ variables before starting the linear probe.
+    flags = {"NB_RENDER_CORE": 1, "NB_ADAPTIVE": 0, "RAYON_NUM_THREADS": 5}
+    if job["light_sampling"] != "auto":
+        flags["NB_STILL_GLOBAL_LIGHTS"] = job["light_sampling"]
+    if job["sun_sampling"] != "split":
+        flags["NB_STILL_SUN"] = job["sun_sampling"]
+    return flags
+
+
 def production(only=None):
     sys.path.insert(0, str(ROOT / "bench/production"))
     from score import require_audit_pair
@@ -139,7 +150,7 @@ def production(only=None):
                 name,
                 name + suffix,
                 cmd,
-                {"NB_RENDER_CORE": 1, "NB_ADAPTIVE": 0, "RAYON_NUM_THREADS": 5},
+                replay_flags(job),
                 [path.with_suffix(".png"), p / (tag + ".png")],
                 ref,
             )

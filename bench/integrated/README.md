@@ -38,11 +38,11 @@ Run summary.py ROUND after the three measure.py passes, the volume score, and th
 
 ## Bounded 96 spp Cycles delivery
 
-Run each group in sequence, with one outstanding ticket. Keep the same revision, machine, Blender build and film input throughout. The two segments cover frames 0–89 and 90–180. Each timed segment includes a fresh first frame and lossless RGB encoding. The final wall time is the sum of the two active delivery times and the measured stream copy. Queue waits and quality checks are excluded. Preserve the split timing label when reporting this result.
+Run each group in sequence, with one outstanding ticket. Keep the same revision, machine, Blender build and film input throughout. The four segments cover frames 0–39, 40–85, 86–132 and 133–180. Each timed segment includes a fresh first frame and lossless RGB encoding. The final wall time is the sum of the four active delivery times and the measured stream copy. Queue waits and quality checks are excluded. Preserve the split timing label when reporting this result.
 
 ```sh
 fifo=../../neoblender-renderer/tools/gpu-lock.sh
-for group in film-0 film-1 film-join; do
+for group in film-0 film-1 film-2 film-3 film-join; do
     "$fifo" --run /bin/zsh bench/integrated/batch.sh "$r" "$group" || exit 1
 done
 # Once the complete raw Cycles r256 reference is available
