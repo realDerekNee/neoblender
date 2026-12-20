@@ -919,7 +919,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
 
 // returns f*cos in xyz, pdf in w
 inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_trans) {
-    if (NB_RECIPROCAL && l.kind != K_DIFFUSE && l.alpha == 0.f) return float4(0);
+    if (l.kind != K_DIFFUSE && l.alpha == 0.f) return float4(0);
     float3 n = l.n;
     if (l.kind == K_DIFFUSE) {
         if (geo_trans) return float4(0);
@@ -963,7 +963,7 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
     // the single-scatter transmission has no support (pathtracer.rs).
     float3 h = hu / hl;
     float chi = dot(h, wi), cho = dot(h, wo);
-    if (NB_RECIPROCAL && is_trans && (chi * cho >= 0.f || chi * dot(h, n) <= 0.f)) return float4(0);
+    if ((NB_REF || NB_RECIPROCAL) && is_trans && (chi * cho >= 0.f || chi * dot(h, n) <= 0.f)) return float4(0);
     float fr = fresnel_dielectric(fabs(chi), eta).x;
     float3 refl = float3(fr);
     float3 tr = l.tint * (1.0f - fr);
@@ -1138,7 +1138,7 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
         }
         l = c.lobes[li];
     }
-    if (NB_RECIPROCAL && l.kind == K_METAL && l.alpha == 0.f) {
+    if (l.kind == K_METAL && l.alpha == 0.f) {
         float cosine = saturate(dot(wi, l.n));
         wo = 2.f * cosine * l.n - wi;
         f = l.weight * mix(l.tint, float3(1.f), pow(1.f - cosine, 5.f));
@@ -1153,7 +1153,7 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
         label = L_STRAIGHT;
         return true;
     }
-#if NB_RECIPROCAL
+    // A zero-width lobe has discrete mass in both BSDF conventions.
     if (l.kind != K_DIFFUSE && l.alpha == 0.f) {
         float ci = saturate(dot(wi,l.n));
         float2 fc = fresnel_dielectric(ci,l.eta);
@@ -1174,10 +1174,12 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
             }
         }
         if ((dot(c.ng,wo) < 0.f) != (label == L_REFRACT) || pdf <= 0.f) return false;
-        f = l.weight * value * exit_layer(c,l.kind,wo);
+        f = l.weight * value;
+#if NB_RECIPROCAL
+        f *= exit_layer(c,l.kind,wo);
+#endif
         return true;
     }
-#endif
     float correction = 1.f;
     float3 t, b;
     make_frame(l.n, t, b);
@@ -1195,7 +1197,7 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
         // u.w was unused for diffuse, independent of the lobe choice.
         // Mirror-folded area sample. See mirror_proposal in pathtracer.rs.
         // No shortcuts around intersection, shadows, or the mirror boundary.
-        if (NB_RECIPROCAL && guide.w <= 0.f && dot(guide.xyz, guide.xyz) > 0.5f) {
+        if ((NB_REF || NB_RECIPROCAL) && guide.w <= 0.f && dot(guide.xyz, guide.xyz) > 0.5f) {
             float3 m = guide.xyz;
             float3 origin = p + 2.f * (guide.w - dot(m, p)) * m;
             for (uint i = 0; i < ctx.P->n_lights; ++i) {
