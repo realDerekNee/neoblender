@@ -69,6 +69,12 @@ pub enum ProceduralTex {
         scale: f32,
         strength: f32,
     },
+    /// Fine grain (frosted glass, bead-blasted metal): the surface is cut into cells of 1/scale and each cell's
+    /// colour is the base times 1 + amount * (2 r - 1), r random per cell, so the mean colour stays the base. No bump.
+    Grain {
+        scale: f32,
+        amount: f32,
+    },
 }
 
 impl Default for ProceduralTex {
@@ -185,6 +191,10 @@ pub struct Material {
     /// for objects with a restricted [`Scene::ray_visibility`]; scripts leave it 0 (seen by every ray).
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub ray_hidden: u32,
+    /// Strength of a procedural texture's bump (Blender Bump node `Strength`); None keeps the texture's own, 0 turns
+    /// the bump off (a fine grain in the colour only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bump_strength: Option<f32>,
 }
 
 /// A captured Blender shader-node graph: Texture Coordinate (Object) -> Mapping (Point) ->
@@ -378,6 +388,7 @@ impl Material {
             anisotropic: 0.0,
             graph: None,
             ray_hidden: 0,
+            bump_strength: None,
         };
         match name.to_ascii_lowercase().as_str() {
             "studio_clay" | "clay" | "default" => base,
@@ -1288,6 +1299,27 @@ pub struct Scene {
     /// Ray visibility by object or light id; anything not listed is seen by every ray.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub ray_visibility: BTreeMap<String, RayVisibility>,
+    /// Integrator settings the scene pins (Cycles' Light Paths > Clamping / Filter Glossy); NeoBlender and the
+    /// exported .blend both follow them, so a render does not depend on the renderer's current defaults.
+    #[serde(default, skip_serializing_if = "RenderSettings::is_default")]
+    pub render_settings: RenderSettings,
+}
+
+/// Pinned integrator settings (unset: the renderer's own default).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct RenderSettings {
+    /// Indirect light clamp (Cycles `sample_clamp_indirect`); 0 = no clamp.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clamp_indirect: Option<f32>,
+    /// Filter Glossy (Cycles `blur_glossy`); 0 = off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter_glossy: Option<f32>,
+}
+
+impl RenderSettings {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 impl Scene {

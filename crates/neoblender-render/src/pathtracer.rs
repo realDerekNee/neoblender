@@ -16,7 +16,7 @@
 use crate::bvh::{flatten_scene_tris, resolve_camera, Bvh, PackedTri};
 use crate::bvh4::Bvh4;
 use crate::clock::Instant;
-use crate::cycles_tex::{bump_params, eval_height, graph_from_fac, noise_graph_fac, noise_graph_roughness};
+use crate::cycles_tex::{eval_height, material_bump, graph_from_fac, noise_graph_fac, noise_graph_roughness};
 use crate::denoiser::{denoise_atrous, DenoiseBuffers};
 use crate::envmap::{build_alias_table, AliasEntry, EnvMap};
 use crate::image::ImageBuffer;
@@ -98,6 +98,42 @@ pub(crate) fn filter_glossy() -> bool {
         !physics_reference()
             && (!reciprocal_bsdf() || neoblender_ir::envvar::var("FILTER_GLOSSY").as_deref() == Ok("1"))
     })
+}
+
+/// Pin the integrator to `scene.render_settings` (clamp, glossy filter) through the process settings the renderers read
+/// once. Call before the first render of the process; a later scene with other settings needs a new process.
+pub fn apply_render_settings(scene: &Scene) {
+    let rs = scene.render_settings;
+    if let Some(c) = rs.clamp_indirect {
+        if c > 0.0 {
+            std::env::set_var("NB_CLAMP_INDIRECT", "1");
+            std::env::remove_var("NB_PHYSICS_UNCLAMPED");
+            std::env::set_var("NB_CLAMP_VALUE", format!("{c}"));
+        } else {
+            std::env::remove_var("NB_CLAMP_INDIRECT");
+            std::env::set_var("NB_PHYSICS_UNCLAMPED", "1");
+        }
+    }
+    if let Some(f) = rs.filter_glossy {
+        if f > 0.0 {
+            std::env::set_var("NB_FILTER_GLOSSY", "1");
+            std::env::set_var("NB_FILTER_VALUE", format!("{f}"));
+        } else {
+            std::env::remove_var("NB_FILTER_GLOSSY");
+        }
+    }
+}
+
+/// Indirect clamp value: the scene's (`apply_render_settings`) or the built-in 30.
+pub(crate) fn clamp_value() -> f32 {
+    static OPT: OnceLock<f32> = OnceLock::new();
+    *OPT.get_or_init(|| neoblender_ir::envvar::var("CLAMP_VALUE").ok().and_then(|v| v.parse().ok()).unwrap_or(CLAMP_INDIRECT))
+}
+
+/// Filter Glossy value: the scene's or the built-in 1.
+pub(crate) fn filter_value() -> f32 {
+    static OPT: OnceLock<f32> = OnceLock::new();
+    *OPT.get_or_init(|| neoblender_ir::envvar::var("FILTER_VALUE").ok().and_then(|v| v.parse().ok()).unwrap_or(FILTER_GLOSSY))
 }
 
 pub(crate) fn physics_unclamped() -> bool {
@@ -2888,7 +2924,7 @@ fn add_clamped(l: &mut [f32; 3], c: [f32; 3], bounce_for_clamp: i32) {
     let mut c = c;
     if bounce_for_clamp > 0 && !physics_unclamped() {
         let s = c[0].abs() + c[1].abs() + c[2].abs();
-        let cap = source().map_or(CLAMP_INDIRECT, |profile| 3. * profile.indirect);
+        let cap = source().map_or_else(clamp_value, |profile| 3. * profile.indirect);
         if s > cap {
             c = scale(c, cap / s);
         }
@@ -4171,7 +4207,7 @@ fn trace_path<const SPLIT: bool>(
         }
 
         // Filter glossy
-        let blur_pdf = source().map_or(FILTER_GLOSSY, |s| s.filter()) * min_ray_pdf;
+        let blur_pdf = source().map_or_else(filter_value, |s| s.filter()) * min_ray_pdf;
         let blur = if filter_glossy() && !ctx.sharp_caustics && blur_pdf < 1.0 {
             (1.0 - blur_pdf).sqrt() * 0.5
         } else {
@@ -4564,7 +4600,7 @@ fn prepare_still(
         .map(|m| {
             let emission = scale(m.emission, m.emission_strength.max(0.0));
             let transparency = (1.0 - m.alpha.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-            let bump = bump_params(&m.procedural);
+            let bump = material_bump(&m);
             let has_proc = !matches!(m.procedural, ProceduralTex::None);
             let maps = m.maps.as_ref().map(LoadedMaps::load);
             MatInfo {
@@ -4982,7 +5018,7 @@ impl Progressive {
             .map(|m| {
                 let emission = scale(m.emission, m.emission_strength.max(0.0));
                 let transparency = (1.0 - m.alpha.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-                let bump = bump_params(&m.procedural);
+                let bump = material_bump(&m);
                 let has_proc = !matches!(m.procedural, ProceduralTex::None);
                 let maps = m.maps.as_ref().map(LoadedMaps::load);
                 MatInfo {
@@ -6950,7 +6986,7 @@ impl AnimSequenceRenderer {
                 .map(|m| {
                     let emission = scale(m.emission, m.emission_strength.max(0.0));
                     let transparency = (1.0 - m.alpha.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-                    let bump = bump_params(&m.procedural);
+                    let bump = material_bump(&m);
                     let has_proc = !matches!(m.procedural, ProceduralTex::None);
                     MatInfo {
                         m: m.clone(),
@@ -7664,7 +7700,7 @@ fn anim_ctx<'a>(scene: &Scene, inc: &crate::bvh::IncrementalSceneTris, h: u32) -
         .map(|m| {
             let emission = scale(m.emission, m.emission_strength.max(0.0));
             let transparency = (1.0 - m.alpha.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-            let bump = bump_params(&m.procedural);
+            let bump = material_bump(&m);
             let has_proc = !matches!(m.procedural, ProceduralTex::None);
             MatInfo {
                 m: m.clone(),

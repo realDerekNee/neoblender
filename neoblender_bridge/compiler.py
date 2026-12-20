@@ -596,6 +596,7 @@ def _build_material(mat_id: str, spec: Dict[str, Any]) -> bpy.types.Material:
             proc=proc,
             base_color=base_color,
             roughness=roughness,
+            bump_strength=spec.get("bump_strength"),
         )
 
     return mat
@@ -717,6 +718,7 @@ def _attach_procedural_nodes(
     proc: Dict[str, Any],
     base_color: List[float],
     roughness: float,
+    bump_strength: Optional[float] = None,
 ) -> None:
     nodes = nt.nodes
     links = nt.links
@@ -750,12 +752,41 @@ def _attach_procedural_nodes(
         links.new(noise_fac, fac_in)
         links.new(res_out, bsdf.inputs["Base Color"])
 
-        bump = nodes.new("ShaderNodeBump")
-        bump.location = (-160, -140)
-        bump.inputs["Strength"].default_value = 0.14
-        bump.inputs["Distance"].default_value = 0.01
-        links.new(noise_fac, bump.inputs["Height"])
-        links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+        # The material's bump_strength overrides the texture's own (0: the grain stays in the colour only).
+        strength = 0.14 if bump_strength is None else min(float(bump_strength), 1.0)
+        if strength > 0.0:
+            bump = nodes.new("ShaderNodeBump")
+            bump.location = (-160, -140)
+            bump.inputs["Strength"].default_value = strength
+            bump.inputs["Distance"].default_value = 0.01
+            links.new(noise_fac, bump.inputs["Height"])
+            links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+
+    elif proc_type == "grain":
+        # Cells of 1/scale with a random value each (Cycles White Noise on the snapped coordinate): the base colour
+        # times 1 + amount * (2 r - 1). Same statistics as NeoBlender's grain; the per-cell values differ.
+        scale = float(proc.get("scale", 4000.0))
+        amount = float(proc.get("amount", 0.05))
+        coord = nodes.new("ShaderNodeTexCoord")
+        mul = nodes.new("ShaderNodeVectorMath")
+        mul.operation = "SCALE"
+        mul.inputs["Scale"].default_value = scale
+        links.new(coord.outputs["Object"], mul.inputs[0])
+        snap = nodes.new("ShaderNodeVectorMath")
+        snap.operation = "FLOOR"
+        links.new(mul.outputs["Vector"], snap.inputs[0])
+        white = nodes.new("ShaderNodeTexWhiteNoise")
+        white.noise_dimensions = "3D"
+        links.new(snap.outputs["Vector"], white.inputs["Vector"])
+        fac = nodes.new("ShaderNodeMapRange")
+        fac.inputs["To Min"].default_value = 1.0 - amount
+        fac.inputs["To Max"].default_value = 1.0 + amount
+        links.new(_socket(white.outputs, "Value"), fac.inputs["Value"])
+        tint = nodes.new("ShaderNodeVectorMath")
+        tint.operation = "SCALE"
+        tint.inputs[0].default_value = tuple(base_color[:3])
+        links.new(fac.outputs["Result"], tint.inputs["Scale"])
+        links.new(tint.outputs["Vector"], bsdf.inputs["Base Color"])
 
     elif proc_type == "checker":
         scale = float(proc.get("scale", 2.0))
@@ -2082,6 +2113,13 @@ def compile_scene(
     env = scene_dict.get("environment") or {}
     if getattr(scene, "cycles", None) is not None:
         scene.cycles.volume_bounces = int(env.get("volume_bounces", 0))
+    # The scene's pinned integrator settings (render_settings), the same values NeoBlender renders with.
+    pinned = scene_dict.get("render_settings") or {}
+    if getattr(scene, "cycles", None) is not None:
+        if pinned.get("clamp_indirect") is not None:
+            scene.cycles.sample_clamp_indirect = float(pinned["clamp_indirect"])
+        if pinned.get("filter_glossy") is not None:
+            scene.cycles.blur_glossy = float(pinned["filter_glossy"])
     captured=scene_dict.get("capture_display")
     if captured:
         # Current Blender OCIO includes Khronos PBR Neutral; ACES variants

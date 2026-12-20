@@ -1913,6 +1913,9 @@ fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retai
         || layer_mean_enabled()
         || PRECOMPILED_LIB.is_empty()
         || neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some()
+        || neoblender_ir::envvar::var_os("CLAMP_VALUE").is_some()
+        || neoblender_ir::envvar::var_os("FILTER_VALUE").is_some()
+        || inline_opaque()!=0
     {
         return None;
     }
@@ -1948,8 +1951,17 @@ fn init() -> Result<Gpu, String> {
         } else {
             opts.setMathMode(MTLMathMode::Fast);
         }
+        // A scene's pinned clamp / glossy filter values (render_settings) replace the shader's built-in constants.
+        let pinned = format!(
+            "{}{}",
+            neoblender_ir::envvar::var_os("CLAMP_VALUE")
+                .map_or(String::new(), |_| format!("#define NB_CLAMP_VALUE {:?}f\n", crate::pathtracer::clamp_value())),
+            neoblender_ir::envvar::var_os("FILTER_VALUE")
+                .map_or(String::new(), |_| format!("#define NB_FILTER_VALUE {:?}f\n", crate::pathtracer::filter_value())),
+        );
+        let pinned = if crate::pathtracer::source().is_some() { String::new() } else { pinned };
         let mut src = format!(
-            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n#define NB_MATERIALS {}\n#define NB_CURVES {}\n#define NB_INLINE_OPAQUE {}\n{SRC}",
+            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n#define NB_MATERIALS {}\n#define NB_CURVES {}\n#define NB_INLINE_OPAQUE {}\n{pinned}{SRC}",
             u8::from(crate::pathtracer::physics_reference()),
             u8::from(crate::pathtracer::physics_unclamped()),
             u8::from(crate::pathtracer::reciprocal_bsdf()),
@@ -2889,6 +2901,7 @@ fn mat_g(mi: &crate::pathtracer::MatInfo) -> MatG {
         } => (3, scale, ring_scale, color2),
         ProceduralTex::Marble { scale, color2 } => (4, scale, 0.0, color2),
         ProceduralTex::BrushedMetal { scale, strength } => (5, scale, strength, [0.0; 3]),
+        ProceduralTex::Grain { scale, amount } => (6, scale, amount, [0.0; 3]),
     };
     let (bs, bd) = mi.bump.unwrap_or((0.0, 0.0));
     MatG {

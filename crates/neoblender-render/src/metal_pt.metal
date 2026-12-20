@@ -53,7 +53,14 @@ constant float CLAMP_INDIRECT = NB_SCENE_CLAMP;
 constant float FILTER_GLOSSY = NB_SCENE_FILTER;
 #else
 constant uint MAX_GLOSSY = NB_RECIPROCAL ? 8u : 4u;
+#ifdef NB_CLAMP_VALUE
+constant float CLAMP_INDIRECT = NB_CLAMP_VALUE;
+#else
 constant float CLAMP_INDIRECT = 30.0f;
+#endif
+#ifdef NB_FILTER_VALUE
+constant float FILTER_GLOSSY = NB_FILTER_VALUE;
+#else
 constant float FILTER_GLOSSY = 1.0f;
 #endif
 constant float COAT_IOR = 1.5f;
@@ -713,8 +720,17 @@ inline float svm_checker(float3 p) {
     uint xi = uint(abs(int(floor(x)))), yi = uint(abs(int(floor(y)))), zi = uint(abs(int(floor(z))));
     return (uint((xi % 2u) == (yi % 2u)) == (zi % 2u)) ? 1.0f : 0.0f;
 }
+// Grain (proc 6): random value in [0, 1) of the cell containing p (cycles_tex::grain_fac, same integer hash).
+inline float grain_fac(float3 p) {
+    int3 ci = int3(floor(p));
+    uint3 c = uint3(ci);
+    uint h = (c.x * 73856093u) ^ (c.y * 19349663u) ^ (c.z * 83492791u);
+    h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu; h ^= h >> 16;
+    return float(h >> 8) * (1.0f / 16777216.0f);
+}
 inline float eval_height(device const MatG &m, float3 co) {
     switch (m.proc) {
+        case 6: return grain_fac(co * m.pscale);
         case 1: return tex_noise_fac(co, m.pscale, m.pa, 0.55f, 2.0f);
         case 2: return svm_checker(co * m.pscale);
         case 3: {
@@ -734,6 +750,7 @@ inline float eval_height(device const MatG &m, float3 co) {
 }
 inline float4 eval_height_grad(device const MatG &m, float3 co) {
     switch (m.proc) {
+        case 6: return float4(grain_fac(co * m.pscale), 0.0f, 0.0f, 0.0f);
         case 1: return tex_noise_fac_grad(co, m.pscale, m.pa, 0.55f, 2.0f);
         case 2: return float4(svm_checker(co * m.pscale), 0.0f, 0.0f, 0.0f);
         case 3: {
@@ -771,6 +788,7 @@ inline void graph_from_fac(device const MatG &m, float f, thread float3 &albedo,
     rough = r;
     switch (m.proc) {
         case 1: albedo = base + (m.color2.xyz - base) * clamp(f, 0.0f, 1.0f); break;
+        case 6: albedo = clamp(base * (1.0f + m.pa * (2.0f * f - 1.0f)), 0.0f, 1.0f); break;
         case 2: albedo = f == 1.0f ? base : m.color2.xyz; break;
         case 3:
             albedo = color_ramp2(f, 0.2f, m.color2.xyz, 0.8f, base);

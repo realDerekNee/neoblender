@@ -362,6 +362,18 @@ pub fn bump_params(proc: &ProceduralTex) -> Option<(f32, f32)> {
         ProceduralTex::WoodGrain { .. } => Some((0.10, 0.005)),
         ProceduralTex::Marble { .. } => Some((0.05, 0.003)),
         ProceduralTex::BrushedMetal { strength, .. } => Some((strength.clamp(0.01, 0.25), 0.002)),
+        ProceduralTex::Grain { .. } => None,
+    }
+}
+
+/// Bump node parameters for a material: its procedural's, with `bump_strength` overriding the strength (0: no bump).
+#[inline]
+pub fn material_bump(m: &neoblender_ir::Material) -> Option<(f32, f32)> {
+    let (strength, distance) = bump_params(&m.procedural)?;
+    match m.bump_strength {
+        Some(s) if s <= 0.0 => None,
+        Some(s) => Some((s.min(1.0), distance)),
+        None => Some((strength, distance)),
     }
 }
 
@@ -375,6 +387,7 @@ pub fn eval_height(proc: &ProceduralTex, co: [f32; 3]) -> f32 {
         ProceduralTex::WoodGrain { scale, ring_scale, .. } => wood_fac(co, scale, ring_scale),
         ProceduralTex::Marble { scale, .. } => marble_fac(co, scale),
         ProceduralTex::BrushedMetal { scale, .. } => brushed_fac(co, scale),
+        ProceduralTex::Grain { scale, .. } => grain_fac(co, scale),
     }
 }
 
@@ -470,12 +483,49 @@ pub fn graph_from_fac(proc: &ProceduralTex, base_color: [f32; 3], roughness: f32
                 roughness: map_range01(f, (roughness - delta).max(0.02), (roughness + delta).min(0.95)),
             }
         }
+        ProceduralTex::Grain { amount, .. } => TexSample {
+            albedo: base_color.map(|c| (c * (1.0 + amount * (2.0 * f - 1.0))).clamp(0.0, 1.0)),
+            roughness,
+        },
     }
+}
+
+/// Random value in [0, 1) of the grain cell containing `co * scale` (same integer hash as the Metal shader's
+/// `grain_fac`).
+pub fn grain_fac(co: [f32; 3], scale: f32) -> f32 {
+    let c = co.map(|v| (v * scale).floor() as i32 as u32);
+    let mut h = c[0].wrapping_mul(73_856_093) ^ c[1].wrapping_mul(19_349_663) ^ c[2].wrapping_mul(83_492_791);
+    h ^= h >> 16;
+    h = h.wrapping_mul(0x7feb_352d);
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x846c_a68b);
+    h ^= h >> 16;
+    (h >> 8) as f32 * (1.0 / 16_777_216.0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grain_keeps_the_mean_colour_and_spans_the_amount() {
+        let proc = ProceduralTex::Grain { scale: 3000.0, amount: 0.08 };
+        let base = [0.4f32, 0.5, 0.6];
+        let (mut sum, mut lo, mut hi) = (0.0f64, f32::MAX, f32::MIN);
+        let n = 20_000;
+        for i in 0..n {
+            let co = [i as f32 * 0.000_37, (i % 97) as f32 * 0.000_41 - 0.02, -0.013];
+            let a = eval_graph(&proc, base, 0.3, co).albedo[1];
+            sum += a as f64;
+            lo = lo.min(a);
+            hi = hi.max(a);
+        }
+        let mean = sum / n as f64;
+        assert!((mean - 0.5).abs() < 0.003, "{mean}");
+        assert!(lo < 0.5 * 0.93 && hi > 0.5 * 1.07, "{lo} {hi}");
+        assert!(lo >= 0.5 * 0.92 - 1e-6 && hi <= 0.5 * 1.08 + 1e-6, "{lo} {hi}");
+        assert_eq!(bump_params(&proc), None);
+    }
 
     #[test]
     fn vector_perlin_is_bit_identical() {

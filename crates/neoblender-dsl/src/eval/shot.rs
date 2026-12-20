@@ -2,7 +2,7 @@
 //! (`neoblender_kernel::shot`). The call creates the shot's camera, world, look and grade at once; its lights and
 //! backdrop are placeholders posed from the finished scene at the end of every script, like `light_rig`.
 use super::{unknown_with_hint, EvalArgs, ManagedLight, SceneSession, Value};
-use neoblender_ir::{AutoFrameSpec, Camera, Grade, Light, LightKind, SceneObject, Transform, TriMesh};
+use neoblender_ir::{AutoFrameSpec, Camera, Grade, Light, LightKind, ProceduralTex, SceneObject, Transform, TriMesh};
 use neoblender_kernel::shot::{self, Backdrop, ShotFraming, ShotSpec};
 
 const ARGS: &[&str] = &[
@@ -431,7 +431,21 @@ impl SceneSession {
                         let shade = lum(mat.base_color) / lm;
                         let nid = format!("{fid}__shot{k}");
                         mat.name = nid.clone();
+                        let old = mat.base_color;
                         mat.base_color = c.map(|x| (x * shade).clamp(0.0, 1.0));
+                        // A texture's second colour (grain, checker) keeps its ratio to the base in the new colour.
+                        let follow = |c2: &mut [f32; 3]| {
+                            for i in 0..3 {
+                                c2[i] = (mat.base_color[i] * c2[i] / old[i].max(1e-4)).clamp(0.0, 1.0);
+                            }
+                        };
+                        match &mut mat.procedural {
+                            ProceduralTex::Noise { color2, .. }
+                            | ProceduralTex::Checker { color2, .. }
+                            | ProceduralTex::WoodGrain { color2, .. }
+                            | ProceduralTex::Marble { color2, .. } => follow(color2),
+                            _ => {}
+                        }
                         self.scene.materials.insert(nid.clone(), mat);
                         recolored.insert(fid, nid);
                     }
