@@ -389,6 +389,43 @@ pub fn read_parts(
     (tris, slot)
 }
 
+/// Decode source RGB while Blender translates other charts and geometry.
+/// The manifest and image cache belong to a single fresh request.
+pub fn register_colors(list: &Value) {
+    let start = Instant::now();
+    let files = list.as_array().unwrap();
+    assert!(files.len() <= 64);
+    let mut pixels = 0u64;
+    for file in files {
+        let (w, h) = (file["width"].as_u64().unwrap(), file["height"].as_u64().unwrap());
+        assert!((1..=2048).contains(&w) && (1..=2048).contains(&h));
+        pixels += w * h;
+    }
+    assert!(pixels <= 40 << 20);
+    files.par_iter().for_each(|file| {
+        let path = file["path"].as_str().unwrap();
+        let input = fs::File::open(path).unwrap();
+        let meta = input.metadata().unwrap();
+        assert!(meta.is_file() && meta.len() <= 20 << 20);
+        let mut decoder = png::Decoder::new(std::io::BufReader::new(input)).read_info().unwrap();
+        let info = decoder.info();
+        let (w, h) = (info.width, info.height);
+        assert_eq!(file["width"], w);
+        assert_eq!(file["height"], h);
+        assert!(info.color_type == png::ColorType::Rgb && info.bit_depth == png::BitDepth::Eight);
+        let n = (w * h) as usize;
+        let mut rgb = vec![0; n * 3];
+        assert_eq!(decoder.next_frame(&mut rgb).unwrap().buffer_size(), n * 3);
+        let mut rgba = Vec::with_capacity(n * 4);
+        for p in rgb.chunks_exact(3) {
+            rgba.extend_from_slice(&[p[0], p[1], p[2], 255]);
+        }
+        neoblender_render::register_image(path, w, h, rgba).unwrap();
+    });
+    eprintln!("NB_STAGE color_count {}", files.len());
+    eprintln!("NB_STAGE color_decode {:.6}", start.elapsed().as_secs_f64() * 1000.);
+}
+
 /// Read Blender's lossless TARGA_RAW directly. Preserve the exact RGB8
 /// charts, their original UV orientation and the ordinary sRGB decode.
 pub fn register(out: &Path, side: usize, count: usize, size: usize, widths: Option<&[Value]>) {

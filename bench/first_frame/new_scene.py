@@ -133,6 +133,9 @@ def measure(args, *, launched_ns=None):
                    or args.render_graph_only or args.group_bands or args.fine_bands or args.bounded_bands or args.static_mesh or args.stream_mesh
                    or args.residual or args.preview_pages or args.native_stream or args.defer_full or args.keep_charts or args.parallel_bands):
         raise ValueError("Cycles uses its own renderer")
+    if args.source_colors and (cycles or not args.stream_mesh or not args.install_on_start
+                               or args.worker_plan or args.split_collection or args.material_workers):
+        raise ValueError("source colors require a single fresh streamed graph with ordinary chart workers")
     if args.native_source and (cycles or args.parallel_open or args.barrier):
         raise ValueError("native input requires an unarmed first-open request")
     if args.stack_preview and (cycles or not args.worker_plan or not args.stream_mesh
@@ -205,6 +208,8 @@ def measure(args, *, launched_ns=None):
             job["world_worker"] = args.world_worker
             job["material_workers"] = args.material_workers
             job["camera_only_bakes"] = args.camera_only_bakes
+            if args.source_colors:
+                job["source_colors"] = True
             if args.stream_mesh and not args.overlap_geometry:
                 raise ValueError("streaming requires --overlap-geometry")
             if (args.residual or args.defer_full or args.keep_charts) and not args.stream_mesh:
@@ -369,6 +374,7 @@ def main(*, launched_ns=None):
     p.add_argument("--native-source", action="store_true", help="share bounded native expansion for gzip or large Zstandard projects")
     p.add_argument("--static-mesh", action="store_true", help="read independent geometry on the mesh host")
     p.add_argument("--split-collection", help="evaluate a static mesh collection in an independent reader")
+    p.add_argument("--source-colors", action="store_true", help="read eligible direct RGB textures at native resolution")
     p.add_argument("--camera-only-bakes", action="store_true", help="omit light sampling tables in unlit charts")
     p.add_argument("--render-graph-only", action="store_true")
     p.add_argument("--install-on-start", action="store_true", help="load both still pipelines beside startup, before any file is known")

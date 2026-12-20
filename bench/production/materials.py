@@ -650,7 +650,16 @@ class Materials:
         if s and s.type == "RGBA":
             rec["base_color"] = color(s)
             if s.is_linked and "base_tile" not in rec and source(s).type not in ("RGB", "BLACKBODY"):
-                rec["base_tile"] = self.tile(mat, s, "Color")
+                original = None
+                if job.get("source_images") and n.type == "BSDF_PRINCIPLED" and n == active(mat.node_tree, "OUTPUT_MATERIAL"):
+                    from source_colors import source_image
+                    image = source_image(s)
+                    if image:
+                        original = job["source_images"].get(image.name_full)
+                if original:
+                    rec["base_png"] = original
+                else:
+                    rec["base_tile"] = self.tile(mat, s, "Color")
         if diffuse_gain is not None:
             rec["base_color"] = [v * diffuse_gain for v in rec["base_color"]]
         normal = source(n.inputs.get("Normal"))

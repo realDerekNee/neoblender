@@ -22,18 +22,22 @@ fn tile(out: &Path, v: &Value) -> Option<ImageMap> {
     v.as_u64().map(|i| {
         let path = out.join(format!("map{i}.png"));
         assert!(path.is_file() || out.join("tiles0.tga").is_file() || out.join("mip0.tga").is_file());
-        ImageMap {
-            path: path.to_str().unwrap().into(),
-            transform: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
-            wrap_s: 1000,
-            wrap_t: 1000,
-            flip_y: true,
-            srgb: true,
-            channel: 0,
-            uv_set: 0,
-            nearest: false,
-        }
+        color_map(path.to_str().unwrap())
     })
+}
+
+fn color_map(path: &str) -> ImageMap {
+    ImageMap {
+        path: path.into(),
+        transform: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
+        wrap_s: 1000,
+        wrap_t: 1000,
+        flip_y: true,
+        srgb: true,
+        channel: 0,
+        uv_set: 0,
+        nearest: false,
+    }
 }
 
 fn apply_world(out: &Path, scene: &mut Scene, env: &Value) {
@@ -79,7 +83,7 @@ fn load(out: &Path, spec: &Value, direct: bool) -> Scene {
         let mut mat: Material = serde_json::from_value(value).unwrap();
         mat.name = id.clone();
         let maps = MaterialMaps {
-            base_color: tile(out, &desc["base_tile"]),
+            base_color: desc["base_png"].as_str().map(color_map).or_else(|| tile(out, &desc["base_tile"])),
             emissive: tile(out, &desc["emission_tile"]),
             roughness: tile(out, &desc["roughness_tile"]),
             metallic: tile(out, &desc["metallic_tile"]),
@@ -226,6 +230,7 @@ fn run_job(mut job: Value) {
     let direct = job["direct"] == true;
     let mut early = None;
     let mut staged = None;
+    let mut colors = None;
     if direct {
         neoblender_render::prepare_persistent();
         if job["await_capture"] == true {
@@ -258,6 +263,10 @@ fn run_job(mut job: Value) {
                 std::thread::spawn(move || {
                     let _ = neoblender_render::pathtracer::PreparedMetalStill::prewarm_tiled(alpha, glass, false);
                 });
+                if job["source_colors"] == true {
+                    let list = read_json(&Path::new(job["out"].as_str().unwrap()).join("colors.json"));
+                    colors = Some(std::thread::spawn(move || first_frame::register_colors(&list)));
+                }
                 ready.clear();
                 if std::io::stdin().read_line(&mut ready).unwrap() == 0 {
                     return;
@@ -415,6 +424,11 @@ fn run_job(mut job: Value) {
         spec["limits"]["bounces"][0] = job["diffuse"].clone();
     }
     let start = Instant::now();
+    if let Some(reader) = colors {
+        let before = Instant::now();
+        reader.join().unwrap();
+        eprintln!("NB_STAGE color_wait {:.6}", before.elapsed().as_secs_f64() * 1000.);
+    }
     let scene = load(out, &spec, direct);
     let mut packed = if direct {
         let (geo, ()) = rayon::join(

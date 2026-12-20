@@ -22,6 +22,9 @@ from config import job, out, r, sc
 if job.get("stream_charts"):
     sys.path.insert(0, str(here.parent / "first_frame"))
     from chart_stream import Pages, evaluated_objects, has_glass, source_objects
+    if job.get("source_colors"):
+        from source_colors import publish_colors
+        job["source_images"] = publish_colors(bpy.data.materials, out)
     glass = has_glass(bpy.data.materials)
     secondary = any(o.type == "MESH" and not o.visible_shadow and o.visible_camera
                     for o in bpy.data.objects)
