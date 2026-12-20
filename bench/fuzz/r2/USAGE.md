@@ -52,6 +52,7 @@ python3 -u bench/fuzz/cohort.py replay .audit .audit/rnd2/previous shortgap --ba
 python3 -u bench/fuzz/cohort.py followup .audit .audit/rnd2/followup shortgap --reduced .audit/rnd2/reduced
 python3 -u bench/fuzz/closeup.py .audit/rnd2 --probes balanced shortgap
 python3 -u bench/fuzz/retest2.py .audit/rnd2 .audit/rnd2/review
+python3 -u bench/fuzz/glass_paths.py .audit/rnd2 .audit/rnd2/review
 ```
 
 - 复用前重新展开原配方，逐项比对旧计划、种子、HDRI 文件名和字节。允许改变绝对目录。导入旧浮点图时优先用只读用途的硬链接，原图不改写。Neo 重新渲染，旧版与新版均用相同 Cycles 参考。
@@ -69,9 +70,15 @@ python3 bench/fuzz/review2.py .audit/unpacked-r2 .audit/review-r2
 python3 bench/fuzz/closeup.py .audit/unpacked-r2 --check --probes balanced shortgap
 python3 bench/fuzz/regress2.py .audit/unpacked-r2 --replay
 python3 bench/fuzz/retest2.py .audit/unpacked-r2 .audit/review-r2 --check
+python3 bench/fuzz/glass_paths.py .audit/unpacked-r2 .audit/review-r2 --check
 python3 bench/fuzz/breakdown.py .audit/review-r2
+python3 bench/fuzz/residuals.py .audit/unpacked-r2 .audit/review-r2
 python3 bench/fuzz/figures2.py .audit/unpacked-r2 .audit/review-r2
 python3 bench/physics/accept.py --score --out .audit/review-r2/common
 ```
 
 `review2.py --only` 可只重算指定分组。每个分组的 `draws.csv` 提供原始场景索引、分片、材质与灯等输入特征，`triage.csv` 记录所有失败，`breakdown.csv` 区分原通过、原失败、挽回和退步的数量。黑图的相对误差没有定义，保留在总数之内。
+
+在 512 个高采样独立场景里用中间版筛出十个玻璃难例，`glass_paths.py` 保留原场景、仅移除凸体背向相机中心的面、仅将粗糙度改为 0.24，分别渲染。另对粗糙度 0.94 的 18 个平面半球实验只翻转法线，检查从高折射率一侧出发时的反射和透射。开口模型的多次反弹也随拓扑改变，因此删除背面实验只能定位依赖，不能直接充当玻璃模型的定量证明。
+
+`residuals.csv` 含独立组与两批定向复测在高采样下的所有失败，按优先级、NRMSE 排序。0 为单边黑图，1 为旧版通过而新版有强偏差，2 为其余强偏差，3 为需要继续复采，4 为两边全黑。材质和几何列用于后续实验分组，单凭这些标签无法判断根因。不同抽样方式按 `panel` 分列，禁止相加推算通过率。

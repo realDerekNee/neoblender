@@ -41,6 +41,14 @@ def figures(base, out):
                                      "r9708":"Rough metal|regression",
                                      "r1648":"Mirror metal|glass neighbour"},
           "Conductor   /   directional response")
+    if (base/"boundary"/"shortgap"/"scores.json").exists():
+        panel("boundary", "exit", {
+            "exit_front_150_94_71":"Inside reflection|IOR 1.5, cosine 0.71",
+            "exit_back_150_94_71":"Inside refraction|IOR 1.5, cosine 0.71",
+            "closed_r43":"Glass slab|closed",
+            "open_r43":"Glass slab|facing surfaces",
+            "control_r43":"Closed again|roughness 0.24",
+        }, "Glass   /   crossing the second boundary")
     sheet(base/"closeup", out/"units.png", "balanced", "shortgap", {
         "r4604_millimeters":"Large face|short bounce",
         "r4604_meters":"Same geometry|metre control",

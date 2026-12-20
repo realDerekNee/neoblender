@@ -49,9 +49,9 @@ if __name__=="__main__":
     args=p.parse_args()
     if args.r2:
         sets = ("previous", "open", "hold", "independent", "closeup", "pilot", "interfaces", "common-shortgap",
-                "followup", "reduced", "port-pairs", "confirmed")
+                "followup", "reduced", "port-pairs", "confirmed", "boundary")
         logs = ("main2", "previous2", "calibrate2", "followup", "independent", "independent2", "closeup",
-                "test-balanced", "test-final", "rust-unit", "metalcheck-shortgap", "confirmed")
+                "test-balanced", "test-final", "rust-unit", "metalcheck-shortgap", "confirmed", "boundary")
         package(args.root, args.output, sets, logs)
     else:
         package(args.root, args.output)

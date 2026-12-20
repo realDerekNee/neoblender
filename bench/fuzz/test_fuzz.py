@@ -103,6 +103,32 @@ class GeneratorTests(unittest.TestCase):
         self.assertEqual(selection(ok, dict(strong, invalid="black", neo=0., cycles=1.)), "one-black")
         self.assertIsNone(selection(uncertain, dict(strong, invalid="black", neo=0., cycles=0.)))
 
+    def test_glass_counterfactuals_only_change_one_variable(self):
+        from glass_paths import variants, SELECTED
+        from interfaces import cases
+        inputs = {f"r{i}": generate(i, 7124803, "studio") for i in SELECTED}
+        original = copy.deepcopy(inputs)
+        group = variants(inputs)
+        self.assertEqual(inputs, original)
+        self.assertEqual(len(group), 48)
+        sample = cases()["front_150_94_71"]
+        faces = sample["objects"]["hero"]["faces"]
+        faces[:] = [f[::-1] for f in faces]
+        self.assertEqual(group["exit_front_150_94_71"], sample)
+        for k in inputs:
+            closed = group["closed_"+k]
+            opened = group["open_"+k]
+            control = group["control_"+k]
+            original_faces = closed["objects"]["hero"]["faces"]
+            faces = opened["objects"]["hero"]["faces"]
+            self.assertLess(len(faces), len(original_faces))
+            self.assertTrue(all(face in original_faces for face in faces))
+            faces[:] = original_faces
+            self.assertEqual(opened, closed)
+            self.assertEqual(control["objects"]["hero"]["material"]["roughness"], .24)
+            control["objects"]["hero"]["material"]["roughness"] = closed["objects"]["hero"]["material"]["roughness"]
+            self.assertEqual(control, closed)
+
     def test_closeup_conserves_scene_dimensions(self):
         from closeup import units
         raw = next(v for v in (generate(i) for i in range(512))
