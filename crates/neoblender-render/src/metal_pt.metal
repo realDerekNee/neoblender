@@ -1807,7 +1807,7 @@ inline bool env_sample(thread const Ctx &c, float u1, float u2, thread float3 &d
 // Lights
 // ------------------------------------------------------------------------------------------------
 
-inline float rect_sample(float3 p, float3 cc, float3 axu, float lu, float3 axv, float lv, bool has_rand, float r1, float r2, thread float3 &out) {
+inline float rect_sample(float3 p, float3 cc, float3 axu, float lu, float3 axv, float lv, bool has_rand, float r1, float r2, thread float3 &out, bool solid_only=false) {
     float3 corner = cc - axu * (lu * 0.5f) - axv * (lv * 0.5f);
     float3 x = axu, y = axv;
     float3 z = cross(x, y);
@@ -1835,6 +1835,10 @@ inline float rect_sample(float3 p, float3 cc, float3 axu, float lu, float3 axv, 
     // hit the caller passes the intersection in out, so both paths use
     // the same area-to-solid-angle Jacobian at that point.
     if (!(s > 1e-3f)) {
+        // A portal query has no incoming hit point in out. Return the
+        // same fallback signal in both directions. window_sample draws
+        // by area and window_pdf uses the actual intersection distance.
+        if (solid_only) return 0.f;
         if (has_rand) out = cc + x * (lu * (r1 - 0.5f)) + y * (lv * (r2 - 0.5f));
         float3 to = out - p;
         float d2 = dot(to, to);
@@ -1942,7 +1946,7 @@ inline float portal_weight(LightG l,float3 p,bool equal) {
 // For sky panoramas use a spherical rectangle. Keep area sampling for
 // near-degenerate solid angles, including in the reverse MIS density.
 inline float window_solid(LightG l,float3 p,bool draw,float2 u,thread float3 &q) {
-    float pdf=rect_sample(p,l.a.xyz,l.b.xyz,l.a.w,l.c.xyz,l.b.w,draw,u.x,u.y,q);
+    float pdf=rect_sample(p,l.a.xyz,l.b.xyz,l.a.w,l.c.xyz,l.b.w,draw,u.x,u.y,q,true);
     return pdf>0.f && pdf<1000.f ? pdf : 0.f;
 }
 inline float window_pdf(thread const Ctx &c,float3 p,float3 d,bool source_weights=false) {
