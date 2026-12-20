@@ -10,7 +10,7 @@ import trace_port_huge as orig
 from trace_port_huge import MESH, PREFIX, cpu, dump, load, mb, pm, swap
 from trace_timed_film import confirm, refresh
 
-HERE = pm.work / "stripes167"
+HERE = pm.work / "bounded-v2"
 EXE = HERE / "instanced"
 WORK = 262144
 FILES = (
@@ -34,16 +34,8 @@ DISPATCH = """                    // Bound each direct-grid command without chan
                         let slot = if bounded {row} else {stage as u32};
                         let params = [w, h, sample, spp, seed, nlights, mode, slot];"""
 
-# With post-processing off the linear Combined plane *is* the output.
-# Keep the original camera and color management. Verify the EXR round-trip.
-DISABLED = """if not r.use_compositing:
-    if single is not None or parallel or job.get("frames"):
-        raise ValueError("only complete single-view files")
-    combined=bpy.data.images.new("NB Combined",width=w,height=h,alpha=True,float_buffer=True)
-    combined.alpha_mode="PREMUL"
-    images={0:combined}
-else:
-"""
+PLAIN_REV = "d165be3202c32fa2b3079531deb2b9601d89beff"
+PLAIN = Path("reports/renderer-integrated/r13/replay/plain_output13.py")
 
 
 def apply():
@@ -103,54 +95,12 @@ def apply():
             + s[pos:]
         )
     path.write_text(s)
-    path = HERE / FILES[2]
-    s = path.read_text()
-    s = s.replace(" or not r.use_compositing:", ":")
-    i = s.index("tree = sc.compositing_node_group")
-    j = s.index("sys.path.insert(0,", i)
-    s = (
-        s[:i]
-        + DISABLED
-        + "\n".join("    " + l if l else l for l in s[i:j].splitlines())
-        + "\n"
-        + s[j:]
-    )
-    s = s.replace(
-        'if requested == "project" and os.getenv',
-        'if r.use_compositing and requested == "project" and os.getenv',
-    )
-    i = s.index("    for j, node in images.items():")
-    j = s.index("    done = time.perf_counter()", i)
-    s = (
-        s[:i]
-        + """    if not r.use_compositing:
-        combined.pixels.foreach_set(planes[0].ravel())
-        combined.update()
-        ready = time.perf_counter()
-    else:
-"""
-        + "\n".join("    " + l if l else l for l in s[i:j].splitlines())
-        + "\n"
-        + s[j:]
-    )
-    s = s.replace(
-        'res = bpy.data.images["Render Result"]',
-        'res = bpy.data.images["Render Result"] if r.use_compositing else combined',
-    )
-    s = s.replace(
-        '    rgb.tofile(stem.with_suffix(".rgb"))',
-        """    if not r.use_compositing:
-        if not np.array_equal(rgb,planes[0][::-1,:,:3]):
-            raise ValueError("disabled graph altered the linear Combined image")
-        del planes
-    rgb.tofile(stem.with_suffix(".rgb"))""",
-    )
-    s = s.replace(
+    swap(
+        HERE / FILES[2],
         '"project_device": project_device,',
         '"project_device": project_device, "compositor": bool(r.use_compositing),',
     )
-    compile(s, "bounded/composite.py", "exec")
-    path.write_text(s)
+    (HERE / "bench/huge/plain_output13.py").write_text(orig.text_at(PLAIN_REV, PLAIN))
 
 
 def prepare(root):
@@ -177,7 +127,10 @@ def prepare(root):
                 "b/" + str(name),
             )
         )
-    p = d / "bounded.patch"
+    assert (HERE / "bench/huge/plain_output13.py").read_text() == orig.text_at(
+        PLAIN_REV, PLAIN
+    )
+    p = d / "bounded-v2.patch"
     if p.exists():
         assert p.read_text() == "".join(result)
     else:
@@ -193,6 +146,7 @@ def prepare(root):
         "parent": pm.digest(root / "round162/instanced.patch"),
         "change": pm.digest(p),
         "work": WORK,
+        "plain": PLAIN_REV,
     }
 
 

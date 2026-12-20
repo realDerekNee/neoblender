@@ -119,7 +119,7 @@ def plan(root, write=False):
     }
 
 
-def observed(d, p):
+def observed(d, p, task=None):
     """Report competing work under FIFO. Never wait for an idle workstation."""
     mb.locked()
     sys.path.insert(0, str(BENCH / "integrated"))
@@ -184,7 +184,7 @@ def observed(d, p):
     watch = threading.Thread(target=observe)
     watch.start()
     try:
-        worker(d, p)
+        (task or worker)(d, p)
     finally:
         close.set()
         watch.join()

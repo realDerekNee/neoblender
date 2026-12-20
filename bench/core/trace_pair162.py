@@ -1,6 +1,7 @@
 """Sealed balanced crossover of fixed glass and native materials, one lease at a time."""
 
 import csv
+import re
 import sys
 import time
 from pathlib import Path
@@ -73,7 +74,8 @@ def plan(root):
         rec = next(
             r for r in picks["jobs"] if r["scene"] == k and r["variant"] == "base"
         )
-        j = rec["job"] | {"spp": 128, "seed": seed, "tag": f"r162_{tag}"}
+        j = rec["job"] | {"spp": 128, "seed": seed, "tag": f"safe162_{tag}"}
+        flags.update(NB_CORE_PACED="1", NB_CORE_BANDS="bounded")
         assert j["runs"] == 5 and rec["input"] == pm.digest(
             Path(j["out"]) / "scene.json"
         )
@@ -85,14 +87,15 @@ def plan(root):
             "job": j,
         }
 
+    production_seeds = (4523, 13297, 31687)
     blocks = []
     for i in range(3):
         for pos, (k, seed) in enumerate(
             [
                 (glass.SCENE, glass.SEEDS[i]),
                 (SCENE, SEEDS[i]),
-                ("classroom", g.pr.SEEDS[i]),
-                ("monster", g.pr.SEEDS[i]),
+                ("classroom", production_seeds[i]),
+                ("monster", production_seeds[i]),
             ]
         ):
             blocks.append(
@@ -116,7 +119,7 @@ def plan(root):
             ]
         )
     return {
-        "blocks": blocks,
+        "blocks": sorted(blocks, key=lambda b: b[0]["scene"] not in g.PRODUCTS),
         "phone": choose(root),
         "build": load(d / "timed-build.json")
         if (d / "timed-build.json").exists()
@@ -168,7 +171,10 @@ def main(root, action, ticket):
         if all((folder(d, r) / "checked.json").is_file() for r in block):
             continue
         assert all(not folder(d, r).exists() for r in block)
-        if time.monotonic() - start > 460:
+        # Never admit an interrupted half-pair. Four studio blocks are
+        # cheap enough to complete before the two heavy scenes.
+        cutoff = 460 if block[0]["scene"] in g.PRODUCTS else 411
+        if time.monotonic() - start > cutoff:
             dump(a / "pending.json", {"block": i})
             return
         for r in block:
@@ -188,18 +194,18 @@ def main(root, action, ticket):
                 if k == glass.SCENE:
                     assert (f / "linear.raw").stat().st_size == 1280 * 720 * 12
                     assert log.count("nb: glass detail direct=") == 4
+            else:
+                spans = re.findall(
+                    r"texture bands=(\d+) max_paths=(\d+) max_ms=([.\d]+) compact=(\w+)",
+                    log,
+                )
+                assert len(spans) == 5 and all(
+                    0 < int(v[1]) <= 16384 and 0 < float(v[2]) <= 12 for v in spans
+                ), "unbounded production grid"
+                dump(f / "bounds.json", {"record": spans})
             dump(f / "checked.json", {"lease": ticket, "order": i})
     mb.locked()
     dump(a / "done.json", {"seconds": time.monotonic() - start})
-    # Only after the entire crossover and well inside the same FIFO ticket.
-    if (
-        time.monotonic() - start < 400
-        and (root / "round165/batch.json").exists()
-        and not (root / "round165/build.log").exists()
-    ):
-        from trace_cause165 import compute
-
-        compute(root, a, start + 520)
 
 
 if __name__ == "__main__":

@@ -2,7 +2,6 @@
 
 import sys
 from pathlib import Path
-from statistics import median
 
 from physics_r2_report import FG, GOLD, MINT, PANEL, SOFT, canvas, read
 from trace_panels164 import display, resized
@@ -14,68 +13,92 @@ def grab(folder):
     return q.load(f, (720, 1280, 3))
 
 
-def layers(d):
-    rows = read(d / "compare.csv")
-    img, draw, t = canvas(2020, 1366)
-    t(35, 48, "集成着色   /   三种实现的同种子对照", 36, FG, True)
+def strict(d):
+    from trace_phone165 import FRESH
+
+    rows = read(d / "quality.csv")
+    data = read(d / "exact.csv")
+    clean = load(d / "observer.json")["clean"]
+    passes = [v for v in data if v["speed"]]
+    best = (
+        min(passes, key=lambda r: float(r["ms"]))
+        if passes
+        else min(data, key=lambda r: float(r["noise"]))
+    )
+    tags = list(
+        dict.fromkeys(["cycles", "cap80e085", best["tag"], "cap128e020", "cap80e055"])
+    )[:4]
+    out, draw, t = canvas(2180, 1640)
+    t(36, 49, "严格档   /   手机新种子复验", 39, FG, True)
     t(
-        1980,
-        48,
-        "手机  1280 × 720    ·    同一二进制    ·    3 个顺序",
-        22,
+        2138,
+        49,
+        "同一张 8192 参考    ·    1280 × 720    ·    同批 Cycles Metal",
+        23,
         SOFT,
         False,
         "rm",
     )
-    for i, key in enumerate("ABC"):
-        x = 35 + 658 * i
-        a = sorted(
-            [r for r in rows if r["arm"] == key],
-            key=lambda v: SEEDS.index(int(v["seed"])),
-        )
-        row = ["原实现", "重用加权层积分", "再共享出射系数"][i]
-        t(x, 116, key + "   " + row, 27, MINT, True)
-        for j, r in enumerate(a):
-            s = int(r["seed"])
-            y = 159 + 304 * j
-            view = display(grab(d / f"int-{key}-{s}"), s, True)
-            img.paste(resized(view, 432), (x, y))
-            crop = view.crop((466, 73, 666, 273))
-            img.paste(resized(crop, 183), (x + 440, y + 28))
+    target = float(best["target"])
+    for j, key in enumerate(tags):
+        x = 36 + j * 534
+        info = next((v for v in data if v["tag"] == key), None)
+        name = "Cycles  128" if not info else f"Neo  {info['spp']}  /  {info['t']}"
+        t(x, 122, name, 27, MINT, True)
+        for i, s in enumerate(FRESH):
+            row = next(v for v in rows if v["tag"] == key and int(v["seed"]) == s)
+            yy = 166 + i * 405
+            rgb = (
+                grab(d / f"{key}-{s}")
+                if info
+                else q.load(d / f"cycles/phone_dark_{s}.f32", (720, 1280, 3))
+            )
+            view = display(rgb, s, True)
+            out.paste(resized(view, 505), (x, yy))
+            t(x, yy + 314, f"{s}    /    {float(row['ms']):.2f} ms", 23, FG, True)
+            v = float(row["noise_pct"])
             t(
                 x,
-                y + 270,
-                f"{s}   /   追踪 {float(r['trace']):.2f} ms     整帧 {float(r['ms']):.2f} ms",
-                21,
-                SOFT,
+                yy + 357,
+                f"噪声  {v:.3f}%      偏差  {float(row['bias_pct']):+.3f}%",
+                22,
+                SOFT if not info else MINT if v <= target else GOLD,
             )
-        draw.rounded_rectangle((x, 1095, x + 615, 1315), 14, fill=PANEL)
-        m = {k: median(float(z[k]) for z in a) for k in ("ms", "trace", "gpu")}
-        t(x + 24, 1134, f"中位追踪  {m['trace']:.2f} ms", 28, FG, True)
-        t(
-            x + 24,
-            1187,
-            f"其中设备  {m['gpu']:.2f} ms      整帧  {m['ms']:.2f} ms",
-            22,
-            SOFT,
+        draw.rounded_rectangle((x, 1400, x + 502, 1532), 14, fill=PANEL)
+        if info:
+            txt = f"{info['cross']}/9   ·   {float(info['ms']):.2f} ms"
+            desc = f"同质  {float(info['speed']):.2f}×" if info["speed"] else "不计倍数"
+        else:
+            txt = f"最严噪声线   {target:.3f}%"
+            desc = f"{float(best['cy_ms']):.2f} ms"
+        t(x + 25, 1438, txt, 24, FG, True)
+        t(x + 25, 1490, desc, 26, MINT if not info or info["speed"] else GOLD, True)
+    t(
+        36,
+        1591,
+        "每档三颗逐一对三张 Cycles 验收。绿色表示该张噪声不超过最严的一张控制图。"
+        if clean
+        else "此票检测到外部负载，不报速度。",
+        23,
+        SOFT,
+    )
+    out.save(d / "phone.png")
+    s = FRESH[1]
+    fig, _, w = canvas(2584, 1510)
+    for j, key in enumerate(tags):
+        x = 8 + 1288 * (j % 2)
+        y = 32 + 752 * (j // 2)
+        rgb = (
+            grab(d / f"{key}-{s}")
+            if key != "cycles"
+            else q.load(d / f"cycles/phone_dark_{s}.f32", (720, 1280, 3))
         )
-        n = sum(z["identical"] == "True" for z in a)
-        t(
-            x + 24,
-            1245,
-            f"与 A 线性图逐字节一致   {n}/3",
-            25,
-            MINT if n == 3 else GOLD,
-            True,
+        label = (
+            "Cycles 128" if key == "cycles" else "Neo  " + key[3:].replace("e", " / 0.")
         )
-        t(
-            x + 24,
-            1287,
-            f"最大通道绝对差   {max(float(z['peak']) for z in a):.6g}",
-            19,
-            SOFT,
-        )
-    img.save(d / "layers.png")
+        w(x + 10, y - 15, label + "      " + str(s), 20, FG)
+        fig.paste(display(rgb, s, True), (x, y))
+    fig.save(d / "native.png")
 
 
 def product(d):
@@ -292,6 +315,6 @@ if __name__ == "__main__":
     if k == 162:
         total(base)
     elif k == 165:
-        layers(base / "round165")
+        strict(base / "round165")
     elif k == 166:
         product(base / "round166")

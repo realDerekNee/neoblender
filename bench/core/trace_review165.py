@@ -187,7 +187,9 @@ def result(root):
             assert all(
                 sum(map(int, limit)) == 0 for limit in load(p / "actual.json")["limits"]
             )
-            assert log.count("prepared reference layer means for 9 materials") == 4
+            # One material prepass for the shared scene, four draw selections.
+            assert log.count("prepared reference layer means for 9 materials") == 1
+            assert log.count("materials=true") == 4
             met = q.score(im, ref)
             out.append(
                 {

@@ -56,7 +56,8 @@ def plan(root, k):
         "env": FLAGS,
         "sampler": "NB_TRIAL_VECTOR_SUPPORT",
         "scripts": {
-            f: pm.digest(PY / f) for f in ("instanced.py", "composite.py", "project.py")
+            f: pm.digest(PY / f)
+            for f in ("instanced.py", "composite.py", "project.py", "plain_output13.py")
         },
         "order": ["AB", "BA"] * 3 if k == "spring" else ["BA", "AB"] * 3,
     }
@@ -73,7 +74,9 @@ def monitored(d, cmd, flags, until):
     peak = 0
     with (
         (d / "run.log").open("x") as log,
-        subprocess.Popen(argv, env=env, stdout=log, stderr=subprocess.STDOUT) as proc,
+        subprocess.Popen(
+            argv, cwd=HERE, env=env, stdout=log, stderr=subprocess.STDOUT
+        ) as proc,
     ):
         try:
             while proc.poll() is None:
@@ -276,7 +279,7 @@ def arm(d, t, work, p, cfg, scene, s, i, a, until):
             x.rename(out / f"{j}.film")
         post = blender(
             folder / "post",
-            "composite",
+            "composite" if scene["use_graph"] else "plain_output13",
             cfg
             | {
                 "compositor": "project",
@@ -289,7 +292,13 @@ def arm(d, t, work, p, cfg, scene, s, i, a, until):
             },
             until,
         )
-        assert post["compositor"] or post["passes"] == [0]
+        assert post["compositor"] == scene["use_graph"]
+        if not post["compositor"]:
+            assert (
+                post["passes"] == [0]
+                and post["frame"] == scene["frame"]
+                and post["version"] == "02f0899d78e3"
+            )
         for j, r in enumerate(post["rows"]):
             films.append(pm.digest(out / f"{j}.film"))
             assert pm.digest(out / f"{j}.rgb") == r["sha"]
@@ -356,7 +365,7 @@ def check_passthrough(root, t, p, until):
         del frame
         result = blender(
             t / "flat_check",
-            "composite",
+            "plain_output13",
             {
                 "blend": p["source"],
                 "scene": p["scene"],
@@ -404,6 +413,17 @@ def native(root, d, t, p, until):
             until,
         )
         spec = load(work / "native.json")
+        control = root.parent / "integrated/r13/huge" / p["scene"]
+        if (d / "cycles/result.json").exists():
+            ref = load(d / "cycles/result.json")
+        else:
+            assert load(control / "input.json")["source"]["sha256"] == p["sha"]
+            ref = load(control / "cycles/result.json")["result"]
+        spec["use_graph"] = ref["transport"]["compositor"]
+        assert (
+            spec["camera"][6:9] == controls(ref["transport"])
+            and spec["frame"] == ref["transport"]["frame"]
+        )
         size = sum(f.stat().st_size for f in work.rglob("*") if f.is_file())
         assert spec["height"] == 1080 and cap["stats"] == spec["stats"]
         dump(
@@ -461,6 +481,23 @@ def main(root, action, k, name, what):
     assert action == "worker" and p == load(d / "batch.json")
     end = time.monotonic() + 526
     assert pm.digest(Path(p["source"])) == p["sha"]
+    # Phone quality has priority. Keep the measurements inside the same
+    # bounded queue turn, with distinct observers, controls, and receipts.
+    phone = root / "round165"
+    if (phone / "validation.json").exists() and not (phone / "ticket.json").exists():
+        from trace_phone165 import supplement
+
+        supplement(root, t)
+    product = root / "round166"
+    if (
+        (product / "batch.json").exists()
+        and not (product / "ticket.json").exists()
+        and not (product / "cycles").exists()
+        and end - time.monotonic() > 234
+    ):
+        from trace_product166 import supplement
+
+        supplement(root, t)
     if what != "ref":
         if (
             os.environ.get("REPLAY_COMPACT") == "1"
@@ -476,37 +513,6 @@ def main(root, action, k, name, what):
     dump(t / "done.json", {"remaining": end - time.monotonic()})
     if (t / "pending.json").exists() or not (d / "common.json").exists():
         return
-    # A single queue entry can include a second, independent short measurement.
-    # Never start it before all pairs and the archive of the main job are sealed.
-    if (
-        (root / "round162/ticket1/rejected.json").is_file()
-        and not (root / "round162/timed-build.json").exists()
-        and end - time.monotonic() > 110
-    ):
-        from trace_timed_film import build as build_timed
-
-        build_timed(root, 160)
-    extra = root / "round165"
-    product = root / "round166"
-    if (
-        (extra / "batch.json").exists()
-        and not (extra / "done.json").exists()
-        and not (extra / "build.log").exists()
-        and end - time.monotonic() > 160
-    ):
-        from trace_cause165 import compute
-
-        compute(root, t, end)
-    if (
-        (product / "batch.json").exists()
-        and not (product / "ticket.json").exists()
-        and not (product / "cycles").exists()
-        and end - time.monotonic() > 234
-    ):
-        from trace_product166 import supplement
-
-        supplement(root, t)
-    mb.locked()
 
 
 if __name__ == "__main__":
