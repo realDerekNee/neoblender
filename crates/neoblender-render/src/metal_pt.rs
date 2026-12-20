@@ -1023,6 +1023,9 @@ fn needs_source_query(xyz: [f32; 3]) -> bool {
 enum RefitTopology {
     Indexed([Vec<u32>; 2]),
     OpaqueDirect,
+    // Two separate BLASes. Each populated class has its own shared VBO
+    // in primitive order, with no need for an eager per-corner hash table.
+    SplitDirect,
 }
 
 impl RefitTopology {
@@ -1037,6 +1040,31 @@ impl RefitTopology {
             }
         }
         Some(Self::Indexed(first))
+    }
+
+    fn permits_snapshot(&self, verts: &[Vec<f32>; 2], buffers: &[Buffer]) -> bool {
+        if !matches!(self, Self::SplitDirect) {
+            return self.permits(verts);
+        }
+        // Counts for both classes have been compared to the previous AS.
+        // A class with no primitives has no Metal buffer.
+        let mut slots = buffers.iter();
+        for xyz in verts.iter().filter(|a| !a.is_empty()) {
+            let Some(vb) = slots.next() else { return false };
+            if !xyz.len().is_multiple_of(9) || vb.length() < std::mem::size_of_val(xyz.as_slice()) {
+                return false;
+            }
+            // SAFETY: editable_buffer stores a contiguous, shared float3
+            // stream. The exclusive cache lease and count/length checks
+            // above cover the initialized prefix only, excluding any spare.
+            let old = unsafe {
+                std::slice::from_raw_parts(vb.contents().as_ptr().cast::<[f32; 3]>(), xyz.len() / 3)
+            };
+            if !refit::permits_snapshot(old, xyz) {
+                return false;
+            }
+        }
+        slots.next().is_none()
     }
 
     fn permits(&self, verts: &[Vec<f32>; 2]) -> bool {
@@ -1441,7 +1469,7 @@ fn patch_still(
             }
             positions[side].extend(triangle_points(t).into_iter().flatten());
         }
-        if !topology.permits(&positions) {
+        if !topology.permits_snapshot(&positions, &sc.vbufs) {
             return Ok(false);
         }
     }
@@ -3663,13 +3691,18 @@ fn render_attempt(
                 && core
                 && old.n_opaque as usize == counts[0]
                 && old.n_transp == counts[1]
-                && old.refits.as_ref().is_some_and(|(n, t)| *n < 8 && t.permits(&verts))
+                && old.refits.as_ref().is_some_and(|(n, t)| *n < 8 && t.permits_snapshot(&verts, &old.vbufs))
         });
         let refits = if let Some((n, t)) = source.and_then(|s| s.refits.as_ref()) {
             Some((n + 1, Arc::clone(t)))
         } else if core && curves.is_none() {
             if direct.is_some() {
                 Some((0, Arc::new(RefitTopology::OpaqueDirect)))
+            } else if counts[1] > 0 && still.is_some() && std::env::var_os("NB_FIRST_FRAME_SHARED_UPLOAD").is_some() {
+                if timing() {
+                    eprintln!("NB_STAGE split_direct 1");
+                }
+                Some((0, Arc::new(RefitTopology::SplitDirect)))
             } else {
                 RefitTopology::build(&verts).map(|t| (0, Arc::new(t)))
             }

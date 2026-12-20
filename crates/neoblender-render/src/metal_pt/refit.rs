@@ -1,4 +1,4 @@
-//! Exact shared-position check for local edits to an opaque, unindexed AS.
+//! Exact shared-position check for edits to one unindexed AS at a time.
 //! Read the previous vertex buffer before patching. No per-corner index is
 //! needed on first frame, resize, or shading-only updates.
 use rayon::prelude::*;
@@ -60,9 +60,31 @@ pub(super) fn permits(old: &[[f32; 3]], edits: impl Iterator<Item = (usize, [f32
     copies == changed
 }
 
+/// Validate one opacity group in its actual AS order. Never combine the
+/// vertex sets of the opaque and non-opaque builds: each may move alone.
+pub(super) fn permits_snapshot(old: &[[f32; 3]], xyz: &[f32]) -> bool {
+    old.len() * 3 == xyz.len()
+        && permits(old, xyz.chunks_exact(3).enumerate().map(|(i, p)| (i, [p[0], p[1], p[2]])))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn split_upload_checks_each_position_and_class() {
+        let a = [4., 0., 5.];
+        let b = [4., -0., 5.];
+        let c = [3., 2., 1.];
+        let opaque = [a, b, c];
+        let transparent = [a, c, c];
+        assert!(permits_snapshot(&opaque, &[c, c, a].concat()));
+        assert!(permits_snapshot(&transparent, &transparent.concat()));
+        assert!(!permits_snapshot(&opaque, &[a, c, a].concat()));
+        assert!(!permits_snapshot(&transparent, &[c, c, a].concat()));
+        assert!(!permits_snapshot(&opaque, &[a, b].concat()));
+        assert!(!permits_snapshot(&opaque, &[a, b, [0., f32::NAN, 0.]].concat()));
+    }
 
     #[test]
     fn split_rejected_even_if_other_copy_is_outside_the_edit() {
