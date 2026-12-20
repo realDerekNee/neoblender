@@ -213,7 +213,7 @@ def run(native, cycles, take, full, spp, timed=None):
     }
     cbase = ROOT / "r3" / cycles / "spring/cycles"
     current = checked(cbase)
-    out["cycles_queue"] = queue_limits(current["job"])
+    out["reference_queue"] = queue_limits(current["job"])
     source = read(base / take)["source"]
     if source != read(base / full)["source"]:
         raise ValueError("export source mismatch")
@@ -241,7 +241,7 @@ def run(native, cycles, take, full, spp, timed=None):
         not current["job"].get("skeletal")
         or not current.get("persistent")
         or current["job"].get("queue") != "default"
-        or out["cycles_queue"] is not None
+        or out["reference_queue"] is not None
     ):
         raise ValueError("clip must use the unrestricted persistent Cycles session")
     if current["job"]["take"] != list(range(total)) or len(current["rows"]) != total:
@@ -257,8 +257,9 @@ def run(native, cycles, take, full, spp, timed=None):
         timed_path = ROOT / "r3" / timed / "spring/cycles"
         competitor = checked(timed_path)
         require_timed_session(current, competitor)
-        out["reference_queue"] = out["cycles_queue"]
-        out["cycles_queue"] = queue_limits(competitor["job"])
+    # The exposure cohorts keep their own queue even when another complete
+    # session wins the performance comparison. Never mix their primary films.
+    out["cycles_queue"] = queue_limits(competitor["job"])
     out["timed_session"] = timed or cycles
     out["control_session"] = cycles
     w, h = cfg["res"]
@@ -284,7 +285,7 @@ def run(native, cycles, take, full, spp, timed=None):
         if (
             c["lock"] != current["lock"]
             or c["job"].get("skeletal", False) != skeletal
-            or queue_limits(c["job"]) != out["cycles_queue"]
+            or queue_limits(c["job"]) != out["reference_queue"]
             or c["transport"] != cfg
             or c["job"]["sha256"] != PINNED["spring"]
             or c["configured"] != current["project_device"]
