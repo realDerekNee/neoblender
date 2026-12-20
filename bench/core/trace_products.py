@@ -1,11 +1,13 @@
 """Short paired product batches. No animation, speaker, or high-sample jobs."""
 
+import os
 import re
 import sys
 from pathlib import Path
 
 import metal_batch as mb
 import product_metal as pm
+import trace_adaptive as ta
 from product_linear import load
 from trace_adaptive import ADAPT, FOCUS, PRESET
 from trace_breakdown import SAFE, dump, execute
@@ -38,14 +40,42 @@ LOW = {
     "NB_CORE_REFINE": "24",
     "NB_CORE_SURROUND": "4",
 }
+PILOT_HQ = {**ERROR, **CURVES}
 BUDGET = {
     "mat": RESTORE["mat"],
     "curve": CURVES,
     "low": LOW,
     "quick": {**LOW, "NB_CORE_NET": "fast"},
-    "mid": {**LOW, "NB_CORE_NET": "balanced"},
+    "high": {**PILOT_HQ, "NB_CORE_NET": "high"},
+    "dual": PILOT_HQ,
+    "full": {
+        k: v
+        for k, v in PILOT_HQ.items()
+        if k not in ("NB_CORE_OIDN_BATCH", "NB_CORE_AUX", "NB_CORE_ROI")
+    },
 }
 PAIR = {"old": OLD, "fast": FAST}
+
+
+FRESH = (1013, 2027, 4051)
+REPEAT = {key: RESTORE[key] for key in ("old", "mat")}
+REPEAT.update({key: BUDGET[key] for key in ("dual", "full")})
+
+
+def seed_set(n):
+    return FRESH if n == 79 else pm.seeds
+
+
+def reference(root, n):
+    spec = ta.config(root)
+    if n == 79:
+        source = spec["cases"]
+        spec["cases"] = {
+            f"{sc}_{k}": {**source[f"{sc}_{pm.seeds[0]}"], "seed": k}
+            for sc in SAFE
+            for k in seed_set(n)
+        }
+    return spec
 
 
 def settings(n):
@@ -55,6 +85,7 @@ def settings(n):
         76: (76, FILTERS),
         77: (77, RESTORE),
         78: (78, BUDGET),
+        79: (78, REPEAT),
     }[n]
 
 
@@ -82,7 +113,7 @@ def plan(n):
     if n == 74:
         for compact in ("0", "4"):
             add(SAFE[1], "tile" + compact, {"NB_GUIDE_COMPACT": compact}, 400, 4, 2)
-    for i, s in enumerate(pm.seeds):
+    for i, s in enumerate(seed_set(n)):
         for j, scene in enumerate(SAFE):
             for mode in list(modes)[:: (-1 if (i + j) % 2 else 1)]:
                 add(scene, f"{mode}_{s}", modes[mode], seed=s)
@@ -94,12 +125,37 @@ def main(root, op, n):
     if op == "run":
         d.mkdir(parents=True, exist_ok=True)
         assert not (d / "batch.json").exists() and not (d / "lease.json").exists()
+        if n == 79:
+            c = d / "cycles"
+            c.mkdir()
+            dump(c / "plan.json", reference(root, n))
+            (c / "cycles128.py").write_text(pm.blender_script())
         dump(d / "batch.json", plan(n))
         mb.batch(d, str(root), "worker", str(n))
     elif op == "worker":
         mb.locked()
         p = load(d / "batch.json")
         assert plan(n) == p
+        if n == 79:
+            c = d / "cycles"
+            assert load(c / "plan.json") == reference(root, n)
+            assert (c / "cycles128.py").read_text() == pm.blender_script()
+            mb.run_child(
+                [
+                    mb.BLENDER,
+                    "--background",
+                    "--factory-startup",
+                    "--python-exit-code",
+                    "2",
+                    "--python",
+                    str(c / "cycles128.py"),
+                    "--",
+                    str(c / "plan.json"),
+                ],
+                os.environ,
+                c / "blender.log",
+            )
+            ta.tc.verify(c, reference(root, n))
         for job in p["jobs"]:
             job["program"] = Path(job["program"])
             r = execute(d, **job)

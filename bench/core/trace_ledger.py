@@ -5,13 +5,12 @@ import sys
 from pathlib import Path
 from statistics import median
 
-import product_metal as pm
 from paired_pacing import save
 from physics_r2_report import FG, GOLD, MINT, PANEL, SOFT, canvas
 from product_linear import load
 from trace_breakdown import SAFE
 from trace_panels import TITLES
-from trace_products import settings
+from trace_products import seed_set, settings
 
 PARTS = ("trace_ms", "denoise_ms", "other_ms")
 LIMITS = {SAFE[0]: (78, 28, 11), SAFE[1]: (92, 32, 12)}
@@ -40,7 +39,7 @@ def parse(root, n):
         sc, arm = r["scene"], r["mode"]
         assert sc in SAFE and arm in arms and (sc, arm) not in rows
         seeds = [t for t in detail if (t["scene"], t["mode"]) == (sc, arm)]
-        assert tuple(int(t["seed"]) for t in seeds) == pm.seeds
+        assert tuple(int(t["seed"]) for t in seeds) == seed_set(n)
         duration = float(r["ms"])
         assert duration == median(float(t["ms"]) for t in seeds)
         assert abs(duration - sum(float(r[k]) for k in PARTS)) < 1e-5
@@ -56,6 +55,8 @@ def parse(root, n):
             int(t["drift"]) == 0 and t["same_schedule"] == "True" for t in seeds
         )
         eligible = stable and pair and single[2]
+        if n == 79:
+            eligible = eligible and all(single)
         assert eligible == (r["qualified"] == "True")
         assert bool(r["speedup"]) == (eligible and r["same_filter"] == "True")
         assert bool(r["alternative_ratio"]) == (

@@ -14,14 +14,16 @@ from product_linear import image, load, tile
 from trace_attribution import allocation
 from trace_breakdown import SAFE
 from trace_panels import TITLES, counters
-from trace_products import plan, settings
+from trace_products import plan, reference, seed_set, settings
 
 LABELS = {
     "old": "原路径",
     "curve": "方向曲线",
     "low": "短试采 + 双预滤",
     "quick": "短试采 + 快档",
-    "mid": "短试采 + 平衡档",
+    "high": "12 样本 + 单次高档",
+    "dual": "12 样本 + 分区双预滤",
+    "full": "12 样本 + 全图双预滤",
     "fast": "新内核",
     "mat": "材质特化",
     "net": "分区 OIDN 快档",
@@ -64,9 +66,36 @@ def measure(dest, record):
 
 
 def qualify(a, spec, sc, left, right, stats):
-    ind = a.compare_pair("physics", sc, spec["cases"], left, right, left, right)
+    ids = tuple(s["seed"] for s in stats)
+    assert ids in (seed_set(75), seed_set(79))
     third = stats[-1]
-    assert third["seed"] == 365 and tuple(a.SEEDS) == pm.seeds[:2]
+    if ids == pm.seeds:
+        assert tuple(a.SEEDS) == ids[:2]
+        ind = a.compare_pair("physics", sc, spec["cases"], left, right, left, right)
+    else:
+        # R2 compare_pair fixes the original two seed IDs. Preserve the
+        # real keys in the new holdout, using its same metrics directly.
+        p, q = [f"{sc}_{k}" for k in ids[:2]]
+        x = (left[p] + left[q]) / 2
+        y = (right[p] + right[q]) / 2
+        energy, error = a.meanerr(x, y), a.nrmse(x, y)
+
+        def half(pair):
+            return 50 * np.sqrt(np.mean((pair[p] - pair[q]) ** 2) / np.mean(y**2))
+
+        ind = {
+            "passed": abs(energy) <= 2,
+            "spatial_passed": error <= 6,
+            "nrmse_pct": error,
+            "delta_pct": energy,
+            "neo_half_error_pct": half(left),
+            "cycles_half_error_pct": half(right),
+            "clip_gap_pp": 0,
+        }
+        # New confirmation also requires each individual film.
+        ind["passed"] = ind["passed"] and all(
+            t["raw_pct"] <= 6 and abs(t["bias_pct"]) <= 2 for t in stats
+        )
     ok = bool(
         ind["passed"]
         and ind["spatial_passed"]
@@ -91,8 +120,8 @@ def assess(root, n):
     import accept as a
 
     d = root / f"round{n}"
-    cy = root / "round70/cycles"
-    spec = ta.config(root)
+    cy = d / "cycles" if n == 79 else root / "round70/cycles"
+    spec = reference(root, n)
     records = ta.tc.verify(cy, spec)
     for directory in (d, cy.parent):
         assert 0 < load(directory / "lease.json")["seconds"] < 600
@@ -117,18 +146,24 @@ def assess(root, n):
     for j, label in enumerate(["Cycles Metal", *[LABELS.get(m, m) for m in modes]]):
         txt(40 + j * 500, 120, label, 26, FG, True)
     for idx, scene in enumerate(SAFE):
-        keys = [f"{scene}_{s}" for s in pm.seeds]
+        keys = [f"{scene}_{s}" for s in seed_set(n)]
         y = 175 + idx * 431
         txt(40, y, TITLES[scene], 22, MINT, True)
         right = {k: image(cy / (k + ".f32"), 1280, 720).astype(float) for k in keys}
         cycles = median(median(records[k]["ms"]) for k in keys)
-        panel.paste(tile(a.mean_img(right, scene), 464, 261), (40, y + 28))
+        panel.paste(tile((right[keys[0]] + right[keys[1]]) / 2, 464, 261), (40, y + 28))
         txt(40, y + 323, f"{cycles:.1f} ms", 26)
-        txt(40, y + 365, "第 70 轮同设置计时帧", 21, SOFT)
+        txt(
+            40,
+            y + 365,
+            "本轮全新种子计时帧" if n == 79 else "第 70 轮同设置计时帧",
+            21,
+            SOFT,
+        )
         for j, (mode, overrides) in enumerate(modes.items(), 1):
             left = {}
             stats = []
-            for seed, k in zip(pm.seeds, keys, strict=True):
+            for seed, k in zip(seed_set(n), keys, strict=True):
                 dest = d / scene / f"{mode}_{seed}"
                 record = load(dest / "actual.json")
                 p = load(dest / "plan.json")
@@ -243,7 +278,9 @@ def assess(root, n):
             }
             rows.append(item)
             x = 40 + 500 * j
-            panel.paste(tile(a.mean_img(left, scene), 464, 261), (x, y + 28))
+            panel.paste(
+                tile((left[keys[0]] + left[keys[1]]) / 2, 464, 261), (x, y + 28)
+            )
             txt(
                 x,
                 y + 323,
