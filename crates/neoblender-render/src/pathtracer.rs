@@ -1085,7 +1085,11 @@ fn build_light_table(
     }
     // Without a light tree Cycles splits the selection mass evenly between
     // mesh and analytic lights and picks mesh triangles in proportion to area.
-    let flat_lights = transport::Transport::resolve(scene).flat_lights != 0;
+    // Prepared emission-map estimators use the same radiance-weighted
+    // triangle table for forward draws, reverse MIS and portal mixtures.
+    // Their sampling proxy is not a Cycles mesh-light distribution.
+    let flat_lights = transport::Transport::resolve(scene).flat_lights != 0
+        && (!sample_emission_maps || mesh.is_empty());
     let mut emitted_power = 0.0f32;
     let mut mesh_weights = Vec::with_capacity(mesh.len());
     let mut acc = 0.0f32;
@@ -4935,8 +4939,11 @@ fn prepare_still(
         obj_inv,
         obj_tex,
         env,
+        transport: Transport {
+            flat_lights: u32::from(lights.flat_lights),
+            ..Transport::resolve(scene)
+        },
         lights,
-        transport: Transport::resolve(scene),
         max_bounce: Transport::depth(scene, opts.max_bounces),
         delta_glass: neoblender_ir::envvar::var("CAUSTICS_DELTA").as_deref() == Ok("1"),
         stratify_glass: neoblender_ir::envvar::var("CAUSTICS_CHAIN").as_deref() == Ok("1"),
