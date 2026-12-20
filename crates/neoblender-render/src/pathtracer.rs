@@ -6648,7 +6648,33 @@ fn finish_render(
     if let Some(accumulator) = accumulator {
         accumulator.add(&mut final_hdr);
     }
-    (to_image(opts, w, h, &final_hdr), stats)
+    let image = to_image(opts, w, h, &final_hdr);
+    #[cfg(feature = "bench-linear")]
+    LINEAR_CAPTURE.with(|slot| {
+        if slot.take().is_some() {
+            slot.set(Some(final_hdr));
+        }
+    });
+    (image, stats)
+}
+
+// The benchmark arms only the final frame. Move the buffer after display conversion.
+// Encoding and writing evidence happen after the render timer stops.
+#[cfg(feature = "bench-linear")]
+thread_local! {
+    static LINEAR_CAPTURE: std::cell::Cell<Option<Vec<[f32; 3]>>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(feature = "bench-linear")]
+#[doc(hidden)]
+pub fn arm_linear_capture() {
+    LINEAR_CAPTURE.with(|slot| assert!(slot.replace(Some(Vec::new())).is_none()));
+}
+
+#[cfg(feature = "bench-linear")]
+#[doc(hidden)]
+pub fn take_linear_capture() -> Option<Vec<[f32; 3]>> {
+    LINEAR_CAPTURE.with(|slot| slot.take().filter(|v| !v.is_empty()))
 }
 
 pub(crate) fn display_hdr(

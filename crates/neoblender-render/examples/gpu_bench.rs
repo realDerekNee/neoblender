@@ -75,7 +75,13 @@ fn main() {
                 let mut first_den = 0.0;
                 let mut img = None;
                 let mut stats = None;
+                #[cfg(feature = "bench-linear")]
+                let capture = std::env::var("NB_BENCH_LINEAR").as_deref() == Ok("1");
                 for i in 0..runs.max(1) {
+                    #[cfg(feature = "bench-linear")]
+                    if capture && i + 1 == runs.max(1) {
+                        neoblender_render::pathtracer::arm_linear_capture();
+                    }
                     let t = Instant::now();
                     let (im, st) = if device == neoblender_render::RenderDevice::Gpu
                         && (std::env::var("BENCH_REQUIRE_GPU").as_deref() == Ok("1")
@@ -100,6 +106,14 @@ fn main() {
                     }
                     img = Some(im);
                     stats = Some(st);
+                }
+                #[cfg(feature = "bench-linear")]
+                if capture {
+                    let rgb = neoblender_render::pathtracer::take_linear_capture().expect("missing final linear frame");
+                    assert_eq!(rgb.len(), w as usize * h as usize);
+                    let bytes: Vec<u8> = rgb.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
+                    std::fs::write(out.join(format!("{stem}_{spp}spp.f32")), bytes).unwrap();
+                    eprintln!("BENCH_HOT {}", serde_json::json!({"ms":times,"trace":trace,"denoise":den,"seed":seed,"cap":spp}));
                 }
                 let st = stats.unwrap();
                 let png = out.join(format!("{stem}_{spp}spp.png"));

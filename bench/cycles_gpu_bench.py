@@ -90,6 +90,33 @@ if args["mode"] == "still":
                 first = ms
             else:
                 times.append(ms)
+        if audit and args.get("capture_linear"):
+            # Keep the final timed draw. Save a float copy outside both timers.
+            import numpy as np
+            settings = scene.render.image_settings
+            fmt, depth = settings.file_format, settings.color_depth
+            exr = f"{out}/{stem}_{spp}spp.exr"
+            try:
+                settings.file_format = "OPEN_EXR"
+                settings.color_depth = "32"
+                bpy.data.images["Render Result"].save_render(exr, scene=scene)
+                frame = bpy.data.images.load(exr, check_existing=False)
+                try:
+                    raw = np.empty(args["h"] * args["w"] * 4, dtype=np.float32)
+                    frame.pixels.foreach_get(raw)
+                    rgb = raw.reshape(args["h"], args["w"], 4)[::-1, :, :3].astype("<f4")
+                    if not np.isfinite(rgb).all():
+                        raise ValueError("invalid Cycles linear result")
+                    rgb.tofile(f"{out}/{stem}_{spp}spp.f32")
+                finally:
+                    bpy.data.images.remove(frame)
+                os.remove(exr)
+            finally:
+                settings.file_format = fmt
+                settings.color_depth = depth
+            info.update(threshold=scene.cycles.adaptive_threshold,
+                        sample_cap=scene.cycles.samples, use_light_tree=scene.cycles.use_light_tree,
+                        version=bpy.app.build_hash.decode(), denoise_gpu=scene.cycles.denoising_use_gpu)
         if audit:
             if transport != receipt(scene, prefs):
                 raise ValueError("transport changed while timing")
