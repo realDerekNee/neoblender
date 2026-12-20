@@ -54,8 +54,8 @@ class ProductControls(unittest.TestCase):
                 (root / "revision.txt").write_text("test")
                 t = product_controls.configure(self.scene, self.prefs)
                 row = dict(transport=t, blender="5", spp=8192, adaptive=False, denoiser="NONE",
-                           w=1280, h=720, device="METAL", chunks=8, chunk_means=list(range(8)))
-                info = dict(head="test", row=row, png=stills.digest(png), linear=stills.digest(npy),
+                           w=1280, h=720, device="METAL", chunks=16, chunk_means=list(range(16)))
+                info = dict(head="test", row=row, args=dict(chunk=512), chunks=list(range(16)), png=stills.digest(png), linear=stills.digest(npy),
                             source=stills.digest(blend))
                 (ref / "receipt.json").write_text(json.dumps(info))
                 control = dict(transport=t, blender="5", gpus=["GPU"])

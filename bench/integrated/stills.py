@@ -70,7 +70,8 @@ def reference(dest, name, timed=None):
             or digest(png) != meta["png"] or digest(png.with_suffix(".npy")) != meta["linear"]
             or r["spp"] != 8192 or r["adaptive"] or r["denoiser"] != "NONE"
             or (r["w"], r["h"]) != (1280, 720) or r["device"] != "METAL"
-            or r["chunks"] != 8 or len(set(r["chunk_means"])) != 8):
+            or r["chunks"] != 16 or len(set(r["chunk_means"])) != 16
+            or meta["args"]["chunk"] != 512 or len(meta["chunks"]) != 16):
         raise ValueError(f"stale or invalid reference {name}")
     controls = check(r["transport"])
     if timed is not None and (controls != timed["transport"] or timed["blender"] != r["blender"]
@@ -86,7 +87,7 @@ def prepare_reference(dest, name):
     folder.mkdir(exist_ok=False, parents=True)
     png = folder / "common.png"
     src = BASE / f"blend/{name}.blend"
-    args = dict(integration_audit=True, out=str(png), w=1280, h=720, spp=8192, chunk=1024,
+    args = dict(integration_audit=True, out=str(png), w=1280, h=720, spp=8192, chunk=512,
                 device="METAL", work=str(folder / "chunks"))
     print(time.strftime("%T"), "new audit reference", name, flush=True)
     job = locked([BLENDER, "-b", "--factory-startup", "-Y", src, "--python-exit-code", "1",
