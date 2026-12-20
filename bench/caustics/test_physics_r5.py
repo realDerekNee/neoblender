@@ -3,10 +3,11 @@
 import contextlib
 import json
 import os
+import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import physics_r5 as r5
 import run
@@ -44,7 +45,7 @@ class ReplayTests(unittest.TestCase):
             finally:
                 events.append("exit")
 
-        def run_fake(log, command, **settings):
+        def run_fake(worker, log, command, **settings):
             events.append(Path(command[0]).name)
             log.write_text("mock")
             return [json.dumps(dict(device="metal"))]
@@ -66,7 +67,7 @@ class ReplayTests(unittest.TestCase):
                 patch.dict(os.environ, {}, clear=True),
                 patch.multiple(r5, OUT=d, AUDIT=d, REPO=Path.cwd(), BIN=d),
                 patch.object(run, "serial_worker", worker),
-                patch.object(run, "guarded", run_fake),
+                patch.object(r5, "capture", run_fake),
                 contextlib.redirect_stdout(None),
             ):
                 r5.render()
@@ -76,3 +77,33 @@ class ReplayTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Probe changed"):
                     r5.render()
                 self.assertEqual(events[-2:], ["enter", "exit"])
+
+    def test_quality_capture_still_checks_ownership_and_stops_on_reset(self):
+        batch = Mock()
+        batch.started = r5.time.monotonic()
+        batch.before.return_value = "short"
+        batch.high = {}
+        child = Mock(returncode=0)
+        child.communicate.return_value = ("line\n", "")
+        with (
+            TemporaryDirectory(dir=".") as d,
+            patch.object(run.quiet, "lease", lambda: contextlib.nullcontext("current")),
+            patch.object(run.quiet, "owns", return_value=True) as owns,
+            patch.object(run.quiet, "render_job", return_value=contextlib.nullcontext(child)),
+            patch.object(run.quiet, "stop_child", return_value=("", "err")) as stop,
+        ):
+            log = Path(d) / "test.log"
+            args = [r5.BIN / "physics_probe"]
+            self.assertEqual(r5.capture(batch, log, args), ["line"])
+            batch.before.assert_called_once_with([str(args[0])])
+            owns.assert_called_with("current")
+            owns.return_value = False
+            with self.assertRaisesRegex(RuntimeError, "Failed Metal"):
+                r5.capture(batch, log, args)
+            owns.return_value = True
+            child.communicate.side_effect = subprocess.TimeoutExpired(args, 0.45, stderr=b"nb: Metal retry 1")
+            with self.assertRaisesRegex(RuntimeError, "Stopped capture"):
+                r5.capture(batch, log, args)
+            stop.assert_called_once_with(child)
+            with self.assertRaises(ValueError):
+                r5.capture(batch, log, ["/not-an-audit-probe"])

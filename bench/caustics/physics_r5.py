@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -131,6 +132,47 @@ def prepare():
     print("R5", len(jobs), "sequential jobs", pack["seeds"], flush=True)
 
 
+def capture(worker, log, args, **settings):
+    """Unranked audit only. Require the real FIFO lease, not an otherwise idle desktop."""
+    import run
+
+    quiet = run.quiet
+    args = [str(x) for x in args]
+    if not (args[0] == run.blender or args[0] in {str(BIN / n) for n, _ in SOURCES.values()}):
+        raise ValueError("Unknown capture program")
+    if any(not k.startswith(("NB_CAUSTICS_", "NB_PHYSICS_")) and k not in ("NB_RENDER_CORE", "NB_WAVEFRONT")
+           for k in settings):
+        raise ValueError("Unexpected transport settings")
+    env = dict(os.environ, RAYON_NUM_THREADS="5", BENCH_REQUIRE_GPU="1", BENCH_DEVICE="gpu",
+               NB_BENCH_STOP_ON_RESET="1", TMPDIR=str(run.work), **settings)
+    kind = worker.before(args)  # Uses the same admission, FIFO and prediction as timed jobs.
+    started = time.monotonic()
+    deadline = worker.started + 295
+    with quiet.lease() as holder, log.open("a") as stream:
+        print("clear / GPU queue + PID", os.getpid(), time.strftime("%FT%T"), file=stream, flush=True)
+        with quiet.render_job(args, env) as child:
+            while True:
+                try:
+                    data, err = child.communicate(timeout=0.45)
+                except subprocess.TimeoutExpired as exc:
+                    diagnostics = (exc.stderr or b"").decode(errors="replace")
+                    if not (quiet.discard_reason(diagnostics) or time.monotonic() >= deadline
+                            or not quiet.owns(holder)):
+                        continue
+                    data, err = quiet.stop_child(child)
+                    stream.write(err + data)
+                    raise RuntimeError(f"Stopped capture on error, lost lease or timeout: {log}")
+                stream.write(err + data)
+                if child.returncode or quiet.discard_reason(err) or not quiet.owns(holder):
+                    raise RuntimeError(f"Failed Metal capture: {log}")
+                break
+    now = time.monotonic()
+    worker.high[kind] = max(worker.high.get(kind, 0), 1.3 * (now - started))
+    if now - worker.started >= 280:
+        worker.release()
+    return data.splitlines()
+
+
 def render():
     import run
 
@@ -141,7 +183,7 @@ def render():
         raise ValueError("Wrong suite or draw")
     if sha(AUDIT / "paired_cycles.py") != read(OUT / "formal/freeze.json")["suite"]["paired_cycles.py"]:
         raise ValueError("Cycles script changed")
-    with run.serial_worker():
+    with run.serial_worker() as worker:
         for job in manifest["jobs"]:
             folder = OUT / job["path"]
             if not folder.resolve().is_relative_to(OUT):
@@ -155,12 +197,8 @@ def render():
                     raise ValueError("Probe changed")
                 if (folder / "data.jsonl").exists():
                     continue
-                run.quiet.ALLOWED.add(name)
-                try:
-                    lines = run.guarded(folder / "run.log", [binary, folder / "inputs.json", folder, "metal"],
-                                        **read(folder / "settings.json"))
-                finally:
-                    run.quiet.ALLOWED.discard(name)
+                lines = capture(worker, folder / "run.log", [binary, folder / "inputs.json", folder, "metal"],
+                                **read(folder / "settings.json"))
                 rows = [json.loads(r) for r in lines if r.startswith("{")]
                 if not rows or any(r.get("device", "metal") != "metal" for r in rows):
                     raise RuntimeError("Incomplete Metal result")
@@ -169,7 +207,7 @@ def render():
                 if (folder / "actual.json").exists():
                     continue
                 log = folder / "blender.log"
-                run.guarded(log, [run.blender, "--background", "--factory-startup", "--python-exit-code", "2",
+                capture(worker, log, [run.blender, "--background", "--factory-startup", "--python-exit-code", "2",
                                   "--python", AUDIT / "paired_cycles.py", "--", folder / "plan.json",
                                   "--cycles-device", "METAL"])
                 if re.search(r"falling back to CPU|command buffer.*error|out of memory|Metal.*failed",
