@@ -87,6 +87,7 @@ def ledger(root, n):
     summary = []
     frames = []
     pair = []
+    moved = []
     from trace_gate import TOOL
 
     sys.path.insert(0, str(TOOL))
@@ -121,8 +122,22 @@ def ledger(root, n):
             )
             if n == 159:
                 old = root / "round152" / SCENE / f"{mode}_{s}"
-                dif = np.any(left[key] != image(old / "linear.f32"), axis=2)
+                prior = image(old / "linear.f32")
+                dif = np.any(left[key] != prior, axis=2)
                 y, x = np.where(dif)
+                h, w = dif.shape
+                for row, col in zip(y, x, strict=True):
+                    moved.append(
+                        {
+                            "seed": s,
+                            "x": col,
+                            "y": row,
+                            "dist": min(row, h - 1 - row, col, w - 1 - col),
+                            "change": np.max(
+                                np.abs(left[key][row, col] - prior[row, col])
+                            ),
+                        }
+                    )
                 margin = (x < 15) | (x >= 1265) | (y < 15) | (y >= 705)
                 pair.append(
                     {
@@ -157,6 +172,8 @@ def ledger(root, n):
     save(d / "hot.csv", frames)
     if pair:
         save(d / "pixel_diff.csv", pair)
+    if moved:
+        save(d / "moved.csv", moved)
 
 
 if __name__ == "__main__":

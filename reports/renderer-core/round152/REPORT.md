@@ -31,4 +31,4 @@
 
 1280 × 720，R8 严格档，96 spp 上限，固定 4 跳分段。每种配置每颗种子预热一次再测三帧。核对历史 Cycles 128 Metal 文件和设置哈希，未重跑曾触发设备恢复的配置。9 个组合共 36 帧，无设备回退、重复帧漂移或遍历、阴影、弹射触限。与第 156 轮前段共用一次 FIFO，156.85 秒，后续另一个场景缺少原始读回时停止，未影响本表。
 
-[方案](PLAN.md) · [逐帧计时](hot.csv) · [汇总与独立种子](price.csv) · [脚本](../../../.worktrees/nb-render-core/bench/core/trace_strata_ledger.py)
+[方案](PLAN.md) · [逐帧计时](hot.csv) · [汇总与独立种子](price.csv) · [脚本](../../../bench/core/trace_strata_ledger.py)

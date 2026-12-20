@@ -37,6 +37,7 @@ def run(root):
     step("scene_summary")
     step("grid_outcomes")
     step("holdout_detail")
+    step("phone_history", "--r8")
 
 
 if __name__ == "__main__":

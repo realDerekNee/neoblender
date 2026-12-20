@@ -1,0 +1,17 @@
+--- a/crates/neoblender-render/src/metal_pt.metal
++++ b/crates/neoblender-render/src/metal_pt.metal
+@@ -5280,7 +5280,13 @@
+         if (P.limits.w && !FC_HAS_VOLUME && !FC_HAS_RASTER && !fiber &&
+             !st.camera_ray && !st.aov_open && is_zero(m.emis.xyz)) {
+             if (st.terminate_next) return false;
+-            if (rr && !(m.flags & 4u)) {
++            // Material sampling precedes roulette on this branch. Moving
++            // next1 across the stochastic pair swaps two Sobol dimensions.
++            // Sheen orientation also uses the current dimension index.
++            bool stochastic_pair = (m.flags & 65536u) && m.color2.w > 0.f &&
++                                     c.objinv[uint(m.pa)].w > 0.f;
++            bool phase = (m.flags & (64u|256u)) == (64u|256u);
++            if (rr && !(m.flags & 4u) && !stochastic_pair && !phase) {
+                 if (!survive_surface(st.tp, s, interval_mass)) {
+ #ifdef NB_STAGE_HIST
+                     atomic_fetch_add_explicit(hist + 96u + hop, 1u, memory_order_relaxed);
