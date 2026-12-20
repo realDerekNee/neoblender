@@ -2186,6 +2186,40 @@ inline float hit_selection(thread const Ctx &c, uint bounce, uint i, float propo
     return flat_clamp(c, int(bounce)-1) ? c.sel_pdf[i] : proposal;
 }
 
+// Nodes follow n_mesh alias records. packed_float3 has a 4-byte alignment.
+struct EmitterNode {
+    packed_float3 center;
+    float power;
+    float radius2;
+    uint parent;
+    uint start;
+    uint count;
+};
+inline device const EmitterNode *emitter_tree(thread const Ctx &c) {
+    return reinterpret_cast<device const EmitterNode *>(c.mesh_alias + c.P->n_mesh);
+}
+inline float branch_pdf(device const EmitterNode *nodes, uint first, float3 p) {
+    EmitterNode a=nodes[first], b=nodes[first+1u];
+    float3 va=float3(a.center)-p, vb=float3(b.center)-p;
+    float wa=a.power/max(dot(va,va)+a.radius2,1e-9f);
+    float wb=b.power/max(dot(vb,vb)+b.radius2,1e-9f);
+    return clamp(wa/max(wa+wb,1e-30f),0.005f,0.995f);
+}
+inline float mesh_hit_pmf(thread const Ctx &c, MeshL light, float3 p) {
+    float pm=light.pm;
+    uint node=light.pad1;
+    if (node==0u) return pm;
+    device const EmitterNode *nodes=emitter_tree(c);
+    while(node!=0u) {
+        uint parent=nodes[node].parent;
+        uint left=nodes[parent].start;
+        float q=branch_pdf(nodes,left,p);
+        pm*=node==left ? q : 1.f-q;
+        node=parent;
+    }
+    return pm;
+}
+
 inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, float psel, thread LightSample &out) {
     out.unshadowed = idx < c.P->n_lights && (c.lights[idx].has_spot & 2u);
     out.reference_ratio = c.P->transport.flat_lights && psel>0.f ? c.sel_pdf[idx]/psel : 1.f;
@@ -2205,13 +2239,31 @@ inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, fl
     if (int(idx) == c.P->mesh_entry) {
         uint nm = c.P->n_mesh;
         if (nm == 0u) return false;
-        float scaled = u.w * float(nm);
+        float r=u.w, node_pmf=1.f;
+        uint base=0u;
+        if (c.meshl[0].pad1!=0u) {
+            device const EmitterNode *nodes=emitter_tree(c);
+            uint node=0u;
+            while(nodes[node].count==0u) {
+                uint left=nodes[node].start;
+                float q=branch_pdf(nodes,left,p);
+                bool take=r<q;
+                float prob=take?q:1.f-q;
+                node_pmf*=prob;
+                r=clamp((take?r:(r-q))/prob,0.f,0.99999994f);
+                node=take?left:left+1u;
+            }
+            base=nodes[node].start;
+            nm=nodes[node].count;
+        }
+        float scaled = r * float(nm);
         uint bucket = min(uint(scaled), nm - 1u);
         float rem = clamp(scaled - float(bucket), 0.0f, 1.0f);
+        bucket+=base;
         AliasEntry ae = c.mesh_alias[bucket];
         uint mi = rem < ae.prob ? bucket : ae.alias;
         MeshL ml = c.meshl[mi];
-        float pm = ml.pm;
+        float pm = ml.pm * node_pmf;
         TriV tv = c.triv[ml.tri];
         float a = u.y, b = u.z;
         if (a + b > 1.0f) { a = 1.0f - a; b = 1.0f - b; }
@@ -3722,7 +3774,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 uint mli = c.tri_to_mesh[h.tri];
                 if (mli != 0xffffffffu) {
                     MeshL ml = c.meshl[mli];
-                    float pm = ml.pm;
+                    float pm = mesh_hit_pmf(c,ml,o - d * st.mis_distance);
                     float cos_l = max(fabs(dot(gn, d)), 1e-6f);
                     float dist = h.t + st.mis_distance;
                     float lp = hit_selection(c,st.bounce,uint(P.mesh_entry),light_sel_pdf(c, o - d * st.mis_distance, uint(P.mesh_entry))) * pm / ml.area * dist * dist / cos_l;
@@ -5295,7 +5347,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                     uint mli = tri_to_mesh[htri];
                     if (mli != 0xffffffffu) {
                         MeshL ml = meshl[mli];
-                        float pm = ml.pm;
+                        float pm = mesh_hit_pmf(c,ml,o - d * mis_distance);
                         float cos_l = max(fabs(dot(gn, d)), 1e-6f);
                         float dist = wh.x + mis_distance;
                         float lp = light_sel_pdf(c, o - d * mis_distance, uint(P.mesh_entry)) * pm / ml.area * dist * dist / cos_l;

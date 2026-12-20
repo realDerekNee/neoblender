@@ -9,6 +9,7 @@
 //! material has alpha transparency (non-opaque, so shadow rays can see them as candidates and multiply
 //! their pass-through fraction, like `Bvh4::transmittance`).
 
+mod emitter_tree;
 mod initial;
 mod preview;
 mod refit;
@@ -3453,6 +3454,27 @@ fn render_attempt(
     } else {
         &ls.mesh_alias
     };
+    // Only the packed still path opted into UV emitters has reciprocal
+    // mesh-hit and direct sampling. Keep the old alias data everywhere else.
+    let tree = if !card_mode
+        && core
+        && di == 0
+        && still.is_some()
+        && meshl.len() >= emitter_tree::MIN_LIGHTS
+        && ctx.transport.directional != 0
+        && ctx.transport.flat_lights == 0
+        && ctx.transport.direct == 0.
+        && ctx.transport.indirect == 0.
+        && meshl.iter().any(|l| {
+            let m = &ctx.mats[tris[l.tri as usize].mat_idx as usize];
+            m.maps.as_ref().is_some_and(|v| v.emission.is_some())
+        })
+    {
+        emitter_tree::build(tris, &mut meshl, ls.mesh_radius)
+    } else {
+        None
+    };
+    let alias_bytes = tree.as_deref().unwrap_or_else(|| slice_bytes(alias));
     let fixed_key = fnv1a_128(&[
         &[u8::from(di != 0), distribution as u8],
         slice_bytes(&ls.mesh_center),
@@ -3463,7 +3485,7 @@ fn render_attempt(
         slice_bytes(&meshl),
         slice_bytes(&ls.sel_cdf),
         slice_bytes(&ls.sel_pdf),
-        slice_bytes(alias),
+        alias_bytes,
         slice_bytes(&ls.tri_to_mesh),
     ]);
     let shading_key = fnv1a_128(&[&fixed_key.to_le_bytes(), slice_bytes(&mats), slice_bytes(&lights)]);
@@ -3482,7 +3504,11 @@ fn render_attempt(
             .ok_or("light distribution buffer")?,
             b_sel_pdf: buf_with(dev, &ls.sel_pdf).ok_or("buffer")?,
             b_meshl: buf_with(dev, &meshl).ok_or("buffer")?,
-            b_mesh_alias: buf_with(dev, alias).ok_or("buffer")?,
+            b_mesh_alias: match &tree {
+                Some(bytes) => buf_with(dev, bytes),
+                None => buf_with(dev, alias),
+            }
+            .ok_or("buffer")?,
             b_t2m: buf_with(dev, &ls.tri_to_mesh).ok_or("buffer")?,
         })
     };
