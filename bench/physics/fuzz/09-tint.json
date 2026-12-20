@@ -1,0 +1,192 @@
+{
+  "original": "90dd5dd1cb329dc25ccb1713502bbf6e622c8960",
+  "cases": {
+    "alloy": {
+      "objects": {
+        "hero": {
+          "vertices": [
+            [
+              -50.0,
+              -50.0,
+              0.0
+            ],
+            [
+              50.0,
+              -50.0,
+              0.0
+            ],
+            [
+              50.0,
+              50.0,
+              0.0
+            ],
+            [
+              -50.0,
+              50.0,
+              0.0
+            ]
+          ],
+          "faces": [
+            [
+              0,
+              1,
+              2
+            ],
+            [
+              0,
+              2,
+              3
+            ]
+          ],
+          "material": {
+            "base_color": [
+              0.22,
+              0.42,
+              0.71
+            ],
+            "metallic": 1.0,
+            "roughness": 0.94,
+            "transmission": 0,
+            "ior": 1.5,
+            "alpha": 1.0,
+            "clearcoat": 0.0
+          },
+          "node": "metal"
+        }
+      },
+      "lights": [],
+      "world": {
+        "preset": "solid",
+        "strength": 1,
+        "bg_color": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "camera": {
+        "position": [
+          0.0,
+          0.0,
+          2.0
+        ],
+        "target": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "lens_mm": 80,
+        "sensor_width_mm": 36,
+        "up": [
+          0,
+          1,
+          0
+        ]
+      },
+      "units": "meters",
+      "w": 24,
+      "h": 24,
+      "spp": 2048,
+      "seed": 17431,
+      "denoise": false,
+      "index": -1,
+      "family": "alloy",
+      "metres": 1.0
+    },
+    "alloy_white": {
+      "objects": {
+        "hero": {
+          "vertices": [
+            [
+              -50.0,
+              -50.0,
+              0.0
+            ],
+            [
+              50.0,
+              -50.0,
+              0.0
+            ],
+            [
+              50.0,
+              50.0,
+              0.0
+            ],
+            [
+              -50.0,
+              50.0,
+              0.0
+            ]
+          ],
+          "faces": [
+            [
+              0,
+              1,
+              2
+            ],
+            [
+              0,
+              2,
+              3
+            ]
+          ],
+          "material": {
+            "base_color": [
+              1.0,
+              1.0,
+              1.0
+            ],
+            "metallic": 1.0,
+            "roughness": 0.94,
+            "transmission": 0,
+            "ior": 1.5,
+            "alpha": 1.0,
+            "clearcoat": 0.0
+          },
+          "node": "metal"
+        }
+      },
+      "lights": [],
+      "world": {
+        "preset": "solid",
+        "strength": 1,
+        "bg_color": [
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "camera": {
+        "position": [
+          0.0,
+          0.0,
+          2.0
+        ],
+        "target": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "lens_mm": 80,
+        "sensor_width_mm": 36,
+        "up": [
+          0,
+          1,
+          0
+        ]
+      },
+      "units": "meters",
+      "w": 24,
+      "h": 24,
+      "spp": 2048,
+      "seed": 17431,
+      "denoise": false,
+      "index": -1,
+      "family": "alloy_white",
+      "metres": 1.0
+    }
+  },
+  "tests": [
+    "physics_additive_multiscatter_includes_two_encounters"
+  ]
+}
