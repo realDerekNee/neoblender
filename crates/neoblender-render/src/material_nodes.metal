@@ -1225,6 +1225,19 @@ inline Closure node_surface(uint caustics, thread const Ctx &ctx, uint tri, floa
                 multi && !NB_REF && !NB_RECIPROCAL ? energy_multiplier(tab, alpha, mu, float3(fresnel_dielectric_fss(eta)) * spec) : float3(1);
             float3 layer = NB_RECIPROCAL && film.x<=.1f ? float3(layer_reflection(tab,ax,mu,eta)) * spec : alb * em * tab_e(tab, alpha, mu).x;
             float3 proposal = layer;
+#ifdef NB_INSTANCED
+            // Do not infer the cover from the remaining lobe count after
+            // sampling diffusion. The entry can remove the entire substrate.
+            cl.diffuse_cover = cl.directional && kind == 0u && g[11].y == 1.f &&
+                multi && !thin && trans == 0.f && metal == 0.f && coat == 0.f &&
+                cl.n == 0u && film.x <= .1f && axis.w == 0.f && all(spec == 1.f);
+            if (cl.diffuse_cover) {
+                // Keep the directional proposal. Use the same directional
+                // hemispherical integral for both legs of the covered layer.
+                layer = float3(layer_reflection(tab, ax, mu, eta));
+                em = 1.f;
+            }
+#endif
 #ifdef NB_MASKED_LIGHT_PDF
             // Cycles uses the Schlick estimate times its GGX darkening
             // for closure selection. The reciprocal layer stays unchanged.
