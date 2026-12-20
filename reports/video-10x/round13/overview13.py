@@ -51,7 +51,18 @@ def tables():
                     fail.append(prefix)
             assert str(ok) == check[group] == test["passed"]
         assert str(not fail) == check["accepted"]
+        compared = q.table(p / (name + "-frames.csv"))
+        base = {int(x["frame"]): float(x["psnr"]) for x in compared if x["method"] == "base"}
+        delta = {
+            int(x["frame"]): float(x["psnr"]) - base[int(x["frame"])]
+            for x in compared
+            if x["method"] == "new"
+        }
+        assert len(base) == len(delta) == 20
         out.update(
+            psnr_better_or_same=sum(v >= 0 for v in delta.values()),
+            lowest_psnr_delta=min(delta.values()),
+            lowest_delta_frame=min(delta, key=delta.get),
             failed=" ".join(fail),
             accepted=not fail,
             at_least_10x=not fail and out["ratio"] >= 10,
