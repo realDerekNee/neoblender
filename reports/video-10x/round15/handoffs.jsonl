@@ -12,3 +12,5 @@
 {"task": "R14-R15-attic-F220", "event": "released", "at": 1797804160.668345}
 {"event": "acquired", "task": "R14-R15-cone-ref256-18", "inode": 153394663, "wait": 915.5216953749768, "begin": 1797805107.189662, "pid": 25068, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797804160.668345, "ready": 1797804191.674216, "cooldown": 30.999053955078125}}
 {"task": "R14-R15-cone-ref256-18", "event": "released", "at": 1797805129.790953}
+{"event": "acquired", "task": "R14-R15-cone-F000", "inode": 153413045, "wait": 840.984894375084, "begin": 1797806001.775469, "pid": 50048, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797805129.790953, "ready": 1797805160.794465, "cooldown": 30.999608755111694}}
+{"task": "R14-R15-cone-F000", "event": "released", "at": 1797806096.545372}
