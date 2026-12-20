@@ -159,6 +159,21 @@ def run():
             lines.append(
                 f"- {label[r['scene']]} · {hd_tag} `{r['tag']}` · [固定参考](../../{f['ref']}) · [自适应](../../{ctl['png']}) · [本轮](../../{f['png']})"
             )
+            if ctl["first_ms"] != r["qualified_ms"]:
+                quicker = next(
+                    p
+                    for p in group(r, points)
+                    if p["role"] == "cycles" and p["first_ms"] == r["qualified_ms"]
+                )
+                lines.append(
+                    f"  - 图中目标帧为 {secs(ctl)} s。另有更快的 [Cycles 上限 {quicker['cap']}](../../{quicker['png']}) 也达到目标，按 {secs(quicker)} s 计时。"
+                )
+            if not hd:
+                top = at(r, "matched")
+                if top["cap"] != r["cap"]:
+                    lines.append(
+                        f"  - 另测[最高通过档]({r['scene']}-{r['w']}-highest.png) · 上限 {top['cap']}，{secs(top, 'qualified_ms')} s / {secs(top, 'new_ms')} s，{multiple(top)}，`{top['tag']}`。"
+                    )
         lines.append("")
     lines.extend(
         [

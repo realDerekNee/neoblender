@@ -81,7 +81,7 @@ else:
     if hasattr(pref, "metalrt"):
         pref.metalrt = "ON"
     c.device = "GPU"
-    tiers = {f"tier{k}": k for k in (768, 1536, 2304, 3072, 4608, 6144)}
+    tiers = {f"tier{k}": k for k in (512, 768, 1536, 2304, 3072, 4608, 6144)}
     strip = stage.startswith("strip")
     c.seed = (
         42 if strip or stage in tiers or stage == "adaptive42" or (stage == "adaptive" and w == 1920) else 117

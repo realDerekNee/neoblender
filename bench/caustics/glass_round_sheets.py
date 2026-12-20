@@ -104,7 +104,7 @@ def frame_row(row, frames):
     ]
 
 
-def comparison(row, frames):
+def comparison(row, frames, extra=""):
     n = row["scene"]
     w = int(row["w"])
     h = w * 9 // 16
@@ -138,6 +138,9 @@ def comparison(row, frames):
             l, t, rt, bt = box
             if w == 1920 and n == "water" and j == 1:
                 cx, cy = 1184, 915
+            elif w == 1920 and n == "ring" and j == 1:
+                # The exact ROI centre is the opening in the band.
+                cx, cy = 876, 812
             else:
                 cx, cy = (l + rt) // 2, (t + bt) // 2
             l = max(0, min(cx - 180, w - 360))
@@ -149,8 +152,21 @@ def comparison(row, frames):
                 sub += f"   /   ROI {float(r[k]):.2f} dB"
             text(draw, (x, y - 43), sub, 19, color)
             canvas.paste(film.crop((l, t, l + 360, t + 210)), (x, y))
-    text(draw, (31, 1004), "局部数值取预登记的完整区域。这里居中截取 360 × 210 像素便于并排查看。", 16, muted)
-    canvas.save(root / f"{n}-{w}.png")
+    text(draw, (31, 1004), "局部数值取预登记的完整区域。并排图截取该区域附近 360 × 210 像素。", 16, muted)
+    if float(row["qualified_ms"]) != float(rr[1][2]["first_ms"]):
+        ctl = next(
+            p
+            for p in frames
+            if p["scene"] == n
+            and p["w"] == row["w"]
+            and p["role"] == "cycles"
+            and float(p["first_ms"]) == float(row["qualified_ms"])
+        )
+        note = (
+            f"计时按也通过此门槛的更快对照    Cycles ≤ {ctl['cap']}    {float(ctl['first_ms']) / 1000:.3f} s"
+        )
+        text(draw, (1045, 1001), note, 18, gold)
+    canvas.save(root / f"{n}-{w}{extra}.png")
 
 
 def widths(edges, tag, group):
@@ -226,6 +242,11 @@ def main():
     rows = collect()
     frames = read(root / "quality.csv")
     speed(rows)
+    for r in rows:
+        if r["policy"] == "matched" and r["w"] != "1920" and r["ratio"]:
+            fixed = next(v for v in rows if v["scene"] == r["scene"] and v["policy"] == "same-tier")
+            if r["cap"] != fixed["cap"]:
+                comparison(r, frames, "-highest")
     for r in featured(rows):
         if not r["ratio"]:
             continue
