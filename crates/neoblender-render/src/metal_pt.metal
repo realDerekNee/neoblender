@@ -4227,19 +4227,41 @@ kernel void wf_intersect_exact(primitive_acceleration_structure accel [[buffer(0
     }
 }
 
+// The first strip is (E, E_back, S, _). The two constant entries
+// at TAB_RES are followed by a second strip. Only the angle coordinate
+// is left after specializing each trilinear table to a fixed material.
+// Nonlinear gain and mixing still happen *after* interpolation.
+inline float4 studio_knot(device const float4 *row, float mu) {
+    uint lo,hi;
+    float f;
+    lerp_idx(sqrt(max(mu,0.f)),lo,hi,f);
+    return mix(row[lo],row[hi],f);
+}
+inline float2 studio_loss(device const float4 *row, float mu, float eta) {
+    float4 loss=studio_knot(row+TAB_RES+2u,mu);
+    return eta>=1.f ? loss.xz : loss.yw;
+}
+inline float studio_layer(float alpha,float eta,float mu,float3 energy,float mean_loss) {
+    if(alpha==0.f)return fresnel_dielectric(mu,eta).x;
+    float single=mix(f0_from_ior(eta),1.f,energy.z);
+    float multi=multi_tint(float3(fresnel_dielectric_fss(eta)),mean_loss).x;
+    return saturate(mix(multi,single,energy.x));
+}
+
 // Narrow GGX on a pure dielectric. Sample the same visible normals, but
 // use only the BSDF strategy. All emitters in this specialization subtend
 // nonzero solid angle. The microfacet D, refraction Jacobian and incidence
 // factors cancel in f*cos/pdf. No delta approximation or glossy filtering.
 template<bool want_pdf>
-inline bool transport_glass(thread const Closure &cl,float3 wi,float4 u,thread float3 &wo,thread float3 &ratio,thread uint &label,thread float &residual,thread float &pdf) {
+inline bool transport_glass(thread const Closure &cl,float3 wi,float4 u,thread float3 &wo,thread float3 &ratio,thread uint &label,thread float &residual,thread float &pdf,
+                            device const float4 *row=nullptr, bool sliced=false, bool needs_mis=true) {
     Lobe l=cl.lobes[0];
     float ci=dot(l.n,wi);
     if(ci<=0.f)return false;
     float3 x,y;
     make_frame(l.n,x,y);
 #if NB_RECIPROCAL
-    float2 loss=residual_energy(cl.tab,l,ci);
+    float2 loss=sliced?studio_loss(row,ci,l.eta):residual_energy(cl.tab,l,ci);
     float prob=min(loss.x,.9f);
     if(u.y<prob) {
         wo=to_world(sample_cos_hemisphere(u.y/prob,u.z),x,y,l.n);
@@ -4276,7 +4298,8 @@ inline bool transport_glass(thread const Closure &cl,float3 wi,float4 u,thread f
     float co=dot(l.n,wo);
     if((label==L_TRANSMIT)!=(dot(cl.ng,wo)<0.f) || (label==L_TRANSMIT)!=(co<0.f))return false;
     float gi=1.f+ggx_lambda(ci,alpha*alpha);
-    if(want_pdf
+    if(want_pdf)pdf=0.f;
+    if((want_pdf && needs_mis)
 #if NB_RECIPROCAL
        || (prob>0.f && label==L_GLOSSY)
 #endif
@@ -4294,11 +4317,16 @@ inline bool transport_glass(thread const Closure &cl,float3 wi,float4 u,thread f
 #if NB_RECIPROCAL
     if(label==L_TRANSMIT) {
         float ext=l.eta>=1.f?ci:-co;
-        ratio*=glass_energy_multiplier(cl.tab,l.alpha,ext,max(l.eta,1.f/l.eta),l.tint)/(1.f-prob);
+        float3 gain;
+        if(sliced) {
+            float e=studio_knot(row,ext).x;
+            gain=1.f+row[TAB_RES].xyz*((1.f-e)/e);
+        }else gain=glass_energy_multiplier(cl.tab,l.alpha,ext,max(l.eta,1.f/l.eta),l.tint);
+        ratio*=gain/(1.f-prob);
         if(want_pdf)pdf*=1.f-prob;
     }else if(prob>0.f) {
         float q=co*INV_PI_F;
-        float out=residual_energy(cl.tab,l,co).x;
+        float out=sliced?studio_loss(row,co,l.eta).x:residual_energy(cl.tab,l,co).x;
         float3 tint=mix(l.tint,float3(1.f),fresnel_dielectric_fss(l.eta));
         float3 numerator=ratio*pdf+l.weight*multi_tint(tint,loss.y)*(loss.x*out*q/max(loss.y,1.e-8f));
         pdf=mix(pdf,q,prob);
@@ -4996,6 +5024,7 @@ struct StudioSurface {
     float alpha,eta,pr;
 #if NB_RECIPROCAL
     device const float *tab;
+    device const float4 *row;
     float loss, mean_loss, transmission;
 #endif
 };
@@ -5009,7 +5038,7 @@ inline float4 studio_reflect(thread const StudioSurface &m,float3 wi,float3 wo,f
 #if NB_RECIPROCAL
     if(maxc(m.metal)>0.f && m.alpha>1.e-4f) {
         Lobe l;l.alpha=m.alpha;l.tint=m.tint;
-        metal*=conductor_gain(m.tab,l,co);
+        metal*=(FC_HAS_TEXTURE && !NB_BLUR)?studio_knot(m.row+TAB_RES+2u,co).xyz:conductor_gain(m.tab,l,co);
     }
 #endif
     float3 f=metal+m.spec*fresnel_dielectric(chi,m.eta).x;
@@ -5020,10 +5049,15 @@ inline float4 studio_reflect(thread const StudioSurface &m,float3 wi,float3 wo,f
     float3 base=m.diffuse;
     float pr=m.pr;
 #if NB_RECIPROCAL
-    if(maxc(m.diffuse)>0.f && m.spec.x>0.f)
-        base*=(1.f-layer_reflection(m.tab,m.alpha,co,m.eta))/max(1.e-6f,m.transmission);
+    float3 energy=0.f;
+    if(FC_HAS_TEXTURE && !NB_BLUR && m.spec.x>0.f)energy=studio_knot(m.row,co).xyz;
+    if(maxc(m.diffuse)>0.f && m.spec.x>0.f) {
+        float exit=(FC_HAS_TEXTURE && !NB_BLUR)?studio_layer(m.alpha,m.eta,co,energy,m.row[TAB_RES+2u].w):
+                                                   layer_reflection(m.tab,m.alpha,co,m.eta);
+        base*=(1.f-exit)/max(1.e-6f,m.transmission);
+    }
     if(m.loss>0.f && m.spec.x>0.f) {
-        float out=max(0.f,1.f-tab_e(m.tab,m.alpha,co).x);
+        float out=max(0.f,1.f-((FC_HAS_TEXTURE && !NB_BLUR)?energy.x:tab_e(m.tab,m.alpha,co).x));
         base+=m.spec*multi_tint(float3(fresnel_dielectric_fss(m.eta)),m.mean_loss)
              *(m.loss*out/max(m.mean_loss,1.e-8f));
     }
@@ -5312,7 +5346,7 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
         device const float4 *row=curves;
         float3 energy=1.f;
         if(FC_HAS_TEXTURE) {
-            row+=t.mat*(TAB_RES+2u);
+            row+=t.mat*(2u*TAB_RES+2u);
             uint lo,hi;
             float f;
             lerp_idx(sqrt(mu),lo,hi,f);
@@ -5351,7 +5385,10 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
             surface.metal=surface.spec=surface.diffuse=0.f;
 #if NB_RECIPROCAL
             surface.tab=tab;
-            float2 loss=alpha<=1.e-4f ? float2(0.f) : max(1.f-tab_e(tab,alpha,mu),float2(0.f));
+            surface.row=row;
+            float2 loss=alpha<=1.e-4f ? float2(0.f) :
+                ((FC_HAS_TEXTURE && !NB_BLUR)?float2(max(0.f,1.f-energy.x),row[TAB_RES+2u].w):
+                                              max(1.f-tab_e(tab,alpha,mu),float2(0.f)));
             surface.loss=loss.x;
             surface.mean_loss=loss.y;
             surface.transmission=1.f;
@@ -5361,7 +5398,8 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
                 ma=m.p1.x*mix(cb,float3(1.f),pow(1.f-mu,5.f));
 #if NB_RECIPROCAL
                 Lobe metal_lobe;metal_lobe.tint=cb;metal_lobe.alpha=alpha;
-                float3 em=alpha>1.e-4f?conductor_gain(tab,metal_lobe,mu):float3(1.f);
+                float3 em=(FC_HAS_TEXTURE && !NB_BLUR)?studio_knot(row+TAB_RES+2u,mu).xyz:
+                                (alpha>1.e-4f?conductor_gain(tab,metal_lobe,mu):float3(1.f));
 #else
                 float3 em=FC_HAS_TEXTURE?1.f+row[TAB_RES].xyz*((1.f-energy.x)/energy.x):
                     energy_multiplier(tab,a0,mu,mix(cb,float3(1.f),1.f/21.f));
@@ -5373,7 +5411,7 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
 #if NB_RECIPROCAL
                 float remain=1.f-m.p1.x;
                 surface.spec=remain;
-                sw=remain*layer_reflection(tab,a0,mu,eta);
+                sw=remain*((FC_HAS_TEXTURE && !NB_BLUR)?studio_layer(a0,eta,mu,energy,row[TAB_RES+2u].w):layer_reflection(tab,a0,mu,eta));
                 if(FC_HAS_TEXTURE)surface.transmission=row[TAB_RES].w;
                 else if(maxc(cb)>0.f) {
                     float sum_r=0.f;
@@ -5486,7 +5524,10 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
             if(strata)carry=clamp(label==L_GLOSSY?ub.w/pdf:1.f-(1.f-ub.w)/pdf,0.f,0.99999994f);
             tp*=f/pdf;
         }else if(glass){
-            if(!transport_glass<true>(cl,wi,ub,wo,f,label,carry,pdf))break;
+            // Without next-event estimation or blur there is no use
+            // for a refraction Jacobian. The reflection mixture still
+            // evaluates its complete proposal even on these paths.
+            if(!transport_glass<true>(cl,wi,ub,wo,f,label,carry,pdf,row,FC_HAS_TEXTURE && !NB_BLUR,nee || NB_BLUR))break;
             tp*=f;
         }else{
             // Select one directional proposal independently of the

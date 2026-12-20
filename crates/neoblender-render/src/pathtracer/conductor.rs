@@ -87,7 +87,7 @@ pub(crate) fn data() -> &'static [f32] {
         .as_flattened()
 }
 
-pub(super) fn gain(alpha: f32, mu: f32, color: [f32; 3]) -> [f32; 3] {
+pub(crate) fn gain(alpha: f32, mu: f32, color: [f32; 3]) -> [f32; 3] {
     let table = data();
     let (r0, r1, tr) = lerp_idx(alpha.sqrt());
     let (y0, y1, ty) = lerp_idx(mu.max(0.).sqrt());
