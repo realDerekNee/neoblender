@@ -1,0 +1,18 @@
+{
+  "cycles": {
+    "max_bounces": 30,
+    "diffuse_bounces": 4,
+    "glossy_bounces": 7,
+    "transmission_bounces": 7,
+    "transparent_max_bounces": 12,
+    "volume_bounces": 2,
+    "sample_clamp_direct": 0.0,
+    "sample_clamp_indirect": 1.5,
+    "blur_glossy": 0.5,
+    "caustics_reflective": true,
+    "caustics_refractive": true,
+    "use_light_tree": false,
+    "min_light_bounces": 0,
+    "min_transparent_bounces": 0
+  }
+}

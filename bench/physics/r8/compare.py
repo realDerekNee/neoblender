@@ -13,6 +13,10 @@ for case in cases:
         if f.suffix in ('.bin','.png','.rgba','.tga','.hdr','.dat') and not link.exists():
             link.symlink_to(f)
     spec = json.loads((src/'scene.json').read_text())
+    if 'actual-rr' in case:
+        actual = json.loads((src.parent/'d110-rr.json').read_text())['cycles']
+        assert all(actual[k] == v for k,v in spec['cycles'].items())
+        spec['cycles'] = actual
     if 'dry' in case or case=='direct':spec['environment'].pop('volume_scatter',None)
     if 'direct' in case:spec['cycles']['max_bounces']=spec['bounces']=0
     if 'single' in case:spec['cycles']['volume_bounces']=0
