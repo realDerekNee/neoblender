@@ -1,0 +1,7 @@
+2026-12-20T15:11:52 lock 95947 Blender NB_PHYSICS_REFERENCE 0
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/huge/instanced.py", line 816, in render
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/huge/instanced.py", line 647, in lamp
+ValueError: linked light Light controlled falloff
+RuntimeError: incomplete export
+Error: script failed, file: 'bench/huge/instanced.py', exiting.
+2026-12-20T15:11:53 end 95947 1

@@ -1,0 +1,6 @@
+PASS Junk Shop 75433 / same export 76247, different submissions
+PASS monster 57564 / command 19 [fused spp 18..19 rows 0..360]
+PASS classroom 42086 / command 2776 [fused spp 122..124 rows 240..248]
+PASS ba3f65a0ea52ba98bf2113053f3c673258495bd3 / 15 Git objects, 7 release checksums
+Historical evidence only. This is not a stability test.
+Negative control 84a1fb14 differed as expected.

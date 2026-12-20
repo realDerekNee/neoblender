@@ -1,0 +1,10 @@
+{
+  "owner": 42086,
+  "holder": 42086,
+  "seconds": 242.587783625,
+  "end_ns": 1797805107188743000,
+  "clock": "1143312983176166 1143555570959791 1797805107188743000 42086",
+  "reason": "Metal failure in classroom p0A after twelve independent product pairs. No timing eligible, no remaining pairs of this bounded reader. Diagnostic rows only.",
+  "eligible": false,
+  "code": 76
+}

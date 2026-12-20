@@ -1,0 +1,29 @@
+{
+  "head": "ba3f65a0ea52ba98bf2113053f3c673258495bd3",
+  "paths": {
+    "bench/huge/instanced.py": "f858023b0d302ec82816735ad6b518ccb9e5c4f3",
+    "bench/integrated/release_policy.py": "85f509915b83e65d10f1798ac47fadb06bf73226",
+    "crates/neoblender-render/examples/instanced.rs": "26cb228954af7372d60baa62691ba8a98cc12f4e",
+    "crates/neoblender-render/examples/production.rs": "f0b482bf322a75425576b79e6859a134b95a9f2d",
+    "crates/neoblender-render/src/huge.rs": "b8d99e446cc812af892b5d20e964f6cb29213d10",
+    "crates/neoblender-render/src/huge": "628d64b589806fd150b7c0288a8049fbd1a6833f",
+    "crates/neoblender-render/src/metal_pt.rs": "433a7580ab8e170b565b488a81dd8c2887a7f9f4",
+    "crates/neoblender-render/src/metal_still.rs": "0914c8f747f9d3658bbcb86f9adf7756b66de5ef",
+    "reports/renderer-integrated/r14/replay/rc14/delivery13.py": "898fd26282a45ac7e6bd65dc46e635366302f1a6",
+    "reports/renderer-integrated/r14/replay/rc14/delivery_large13.py": "b27bef5dbe3e2d5f7adac1589b2b527a87d7b130",
+    "reports/renderer-integrated/r14/replay/rc14/lane13.py": "65fe86ecd2eb3c17747719208bc58e0bb76044e0",
+    "reports/renderer-integrated/r14/replay/rc14/pilot14.py": "b2abed7da48e16ebfd4ec5a617a70924f58431c1",
+    "reports/renderer-integrated/r14/delivery.sha256": "f22fe1d1559f8101066abe65a85e1645deb35a57",
+    "reports/renderer-integrated/r14/replay/rc14/delivery_fifo13.sh": "4cd0d5ce20dda6c5ebe45fbe0b6f2d9ac6b56390",
+    "reports/renderer-integrated/r14/replay/rc14/delivery_start13.sh": "4cb1a09f2e94ccaf2673cba65c8c537e791f3381"
+  },
+  "delivery_sha256": {
+    "bench/integrated/release_policy.py": "71383b8e9f7b56e2f46829e6b09f00e2dc3d21a889e3c51c180bf05281fdfa06",
+    "reports/renderer-integrated/r14/replay/rc14/delivery13.py": "b09d2525aabf36999e93b9d33b3f71a5a2716e41bb9bf13f2de22b04755907e8",
+    "reports/renderer-integrated/r14/replay/rc14/delivery_large13.py": "40f2ec3a6b45d022dbc1d9fff968185f7f5e75003308bb819cc03df4e145e6c7",
+    "reports/renderer-integrated/r14/replay/rc14/lane13.py": "7d4dd8efaef2671b7fd3887572cad7e272f9dbff62d33d134ffff7b06b7b6ccd",
+    "reports/renderer-integrated/r14/replay/rc14/pilot14.py": "f3cf4f7c5998af0ba488ae19c05ba1a8e134ea792a055af1fbe6330d18d63e33",
+    "reports/renderer-integrated/r14/replay/rc14/delivery_fifo13.sh": "a3d95162803a35347b04888b76e811284d81be1994127fd79e2fc33c49161b9c",
+    "reports/renderer-integrated/r14/replay/rc14/delivery_start13.sh": "e712fca0f659eb515c62935d5502929344f0a619b7b79566d1ec09533435dac6"
+  }
+}

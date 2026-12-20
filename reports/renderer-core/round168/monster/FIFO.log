@@ -1,0 +1,2 @@
+2026-12-20 13:17:11  take   nb-render-core         pid 57564  等了 18m13s    bench/core/trace_pair162.py ../../neoblender-renderer/core run ticket2
+2026-12-20 13:18:54  free   nb-render-core         pid 57564  拿了 1m42s     bench/core/trace_pair162.py ../../neoblender-renderer/core run ticket2

@@ -1,0 +1,34 @@
+nb: bounce sobol4=0 support=0 reciprocal=true
+benchmark early_termination=false
+hb: metal library 983.47 ms
+hb: metal-nn init  252.51 ms (shader compile 249.82 ms, 13 pipelines)
+hb: metal init        0.00 ms
+nb: still AS refit generation 0
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload          199.96 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit false)
+nb: commands n=128 p50=13.8710 p99=14.7830 max=14.8940 span=14.8940 ms
+hb: gpu AS build   32.40 ms
+hb: gpu kernel   1772.64 ms (128 command buffers, 1 spp each)
+hb: gpu render     1874.61 ms
+hb: readback          0.55 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.48 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: commands n=128 p50=13.7975 p99=14.5915 max=14.7858 span=14.7858 ms
+hb: gpu AS build    0.00 ms
+hb: gpu kernel   1768.29 ms (128 command buffers, 1 spp each)
+hb: gpu render     1780.43 ms
+hb: readback          0.13 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=9 selection=0
+hb: upload            1.44 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1659162 (transparent 0, vol false, adapt 0.000, cache_hit true)
+nb: Metal failure trace command 19, host seconds kernel [1139982.462526,1139982.462568] gpu [1139982.462601,1139982.472729]
+
+thread 'main' (45333476) panicked at crates/neoblender-render/examples/production.rs:655:18:
+called `Result::unwrap()` on an `Err` value: "Metal trace command 19 failed (2) [fused spp 18..19 rows 0..360]: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace

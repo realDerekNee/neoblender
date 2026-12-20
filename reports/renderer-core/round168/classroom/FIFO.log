@@ -1,0 +1,2 @@
+2026-12-20 14:14:24  take   nb-render-core         pid 42086  等了 11m26s    bench/core/trace_pair162.py ../../neoblender-renderer/core run ticket3
+2026-12-20 14:18:27  free   nb-render-core         pid 42086  拿了 4m02s     bench/core/trace_pair162.py ../../neoblender-renderer/core run ticket3

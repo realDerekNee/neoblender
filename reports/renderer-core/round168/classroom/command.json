@@ -1,0 +1,95 @@
+{
+  "derived_from": "trace_pair162.py + trace_general.py::run_one + trace_production_r8.py::ENV + archived plan. Application flags only, not a process environment dump.",
+  "holder": 42086,
+  "plan": "/Users/dereknee/Documents/flowith/neoblender-renderer/core/round162/ticket3/plan.json",
+  "plan_sha256": "7d0df69c538f15ed671a848df087b7752a0ef41b4e42bcf17e16c1819b02c2cb",
+  "block_index": 12,
+  "order": [
+    0,
+    1
+  ],
+  "source_commit": "deafe8b80d20f05cec591551d303fd28db59e848",
+  "production_sha256": "746398bf4e4f74c51af66c70495a2ae697550fb773da6c00fbfa2e34792f4ed2",
+  "job_record": {
+    "scene": "classroom",
+    "variant": "base",
+    "job": {
+      "name": "classroom",
+      "tag": "safe162_p0A_4523",
+      "out": "/Users/dereknee/Documents/flowith/.worktrees/nb-render-core/target/single/prepared-149/classroom",
+      "height": 360,
+      "spp": 128,
+      "seed": 4523,
+      "runs": 5,
+      "ref": false,
+      "profile": "scene",
+      "smooth_falloff": true,
+      "sun_sampling": "split",
+      "light_sampling": "auto",
+      "chunks": 1,
+      "part": 0,
+      "parts": 1
+    },
+    "flags": {
+      "CORE_COMPARE_RR": "late",
+      "NB_CLAMP_INDIRECT": "1",
+      "NB_FILTER_GLOSSY": "1",
+      "NB_CORE_SOBOL4": "0",
+      "NB_CORE_REFLECT_SUPPORT": "0",
+      "NB_CORE_PACED": "1",
+      "NB_CORE_BANDS": "bounded"
+    },
+    "input": "a43de3059c30da578603f35b545f1c5e8aa84a3c264e7a1c72f1287082b4b11d",
+    "pair": 0,
+    "arm": 0
+  },
+  "flags": {
+    "NB_RENDER_CORE": "1",
+    "NB_BENCH_STOP_ON_RESET": "1",
+    "NB_DEBUG": "1",
+    "NB_CORE_BANDS": "bounded",
+    "NB_STILL_SUN": "split",
+    "NB_STILL_GLOBAL_LIGHTS": "auto",
+    "NB_ADAPTIVE": "0",
+    "NB_PHYSICS_REFERENCE": "0",
+    "NB_FILTER_GLOSSY": "1",
+    "NB_CLAMP_INDIRECT": "1",
+    "RAYON_NUM_THREADS": "5",
+    "OPENBLAS_NUM_THREADS": "1",
+    "OMP_NUM_THREADS": "3",
+    "CORE_COMPARE_RR": "late",
+    "NB_CORE_SOBOL4": "0",
+    "NB_CORE_REFLECT_SUPPORT": "0",
+    "NB_CORE_PACED": "1"
+  },
+  "argv": [
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-render-core/target/single/prepared-149/production160",
+    "{\"name\": \"classroom\", \"tag\": \"safe162_p0A_4523\", \"out\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-render-core/target/single/prepared-149/classroom\", \"height\": 360, \"spp\": 128, \"seed\": 4523, \"runs\": 5, \"ref\": false, \"profile\": \"scene\", \"smooth_falloff\": true, \"sun_sampling\": \"split\", \"light_sampling\": \"auto\", \"chunks\": 1, \"part\": 0, \"parts\": 1}"
+  ],
+  "scene": {
+    "width": 640,
+    "height": 360,
+    "limits": {
+      "bounces": [
+        2,
+        3,
+        6
+      ],
+      "volume_bounces": 1,
+      "transparent_bounces": 8,
+      "clamp": [
+        5.5,
+        3.0
+      ],
+      "blur": 1.2000000476837158,
+      "width": 1.5,
+      "source_filter": "GAUSSIAN",
+      "fast_gi_method": "OFF",
+      "ao_bounces": 0,
+      "ao_distance": 0.07999999821186066,
+      "ao_factor": 1.0
+    }
+  },
+  "gpu_log": "/Users/dereknee/Documents/flowith/neoblender-renderer/core/round162/classroom/safe162_p0A_4523/gpu.log",
+  "gpu_log_sha256": "1a60a2b7b94853dd62c14f21b97b076dcdf69a1c9ee1d53388c2e91afdea7289"
+}

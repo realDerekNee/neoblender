@@ -1,0 +1,92 @@
+{
+  "derived_from": "trace_pair162.py + trace_general.py::run_one + trace_production_r8.py::ENV + archived plan. Application flags only, not a process environment dump.",
+  "holder": 57564,
+  "plan": "/Users/dereknee/Documents/flowith/neoblender-renderer/core/round162/ticket2/plan.json",
+  "plan_sha256": "154bd65920c037af4dba79d3e9b9e174b4dcbe646c4acc267f287978b8a92416",
+  "block_index": 3,
+  "order": [
+    1,
+    0
+  ],
+  "source_commit": "5a799b227269080180501ab6a481590d053f25a5",
+  "production_sha256": "746398bf4e4f74c51af66c70495a2ae697550fb773da6c00fbfa2e34792f4ed2",
+  "job_record": {
+    "scene": "monster",
+    "variant": "base",
+    "job": {
+      "name": "monster",
+      "tag": "r162_p0A_42",
+      "out": "/Users/dereknee/Documents/flowith/.worktrees/nb-render-core/target/single/prepared-149/monster",
+      "height": 360,
+      "spp": 128,
+      "seed": 42,
+      "runs": 5,
+      "ref": false,
+      "profile": "scene",
+      "smooth_falloff": true,
+      "sun_sampling": "split",
+      "light_sampling": "auto",
+      "chunks": 1,
+      "part": 0,
+      "parts": 1
+    },
+    "flags": {
+      "CORE_COMPARE_RR": "late",
+      "NB_CLAMP_INDIRECT": "1",
+      "NB_FILTER_GLOSSY": "1",
+      "NB_CORE_SOBOL4": "0",
+      "NB_CORE_REFLECT_SUPPORT": "0"
+    },
+    "input": "7e3f2d748394496bc0f4ec9fe109ebd32881c5040b4b70b5fbcd75b80bb4f018",
+    "pair": 0,
+    "arm": 0
+  },
+  "flags": {
+    "NB_RENDER_CORE": "1",
+    "NB_BENCH_STOP_ON_RESET": "1",
+    "NB_DEBUG": "1",
+    "NB_CORE_BANDS": "bounded",
+    "NB_STILL_SUN": "split",
+    "NB_STILL_GLOBAL_LIGHTS": "auto",
+    "NB_ADAPTIVE": "0",
+    "NB_PHYSICS_REFERENCE": "0",
+    "NB_FILTER_GLOSSY": "1",
+    "NB_CLAMP_INDIRECT": "1",
+    "RAYON_NUM_THREADS": "5",
+    "OPENBLAS_NUM_THREADS": "1",
+    "OMP_NUM_THREADS": "3",
+    "CORE_COMPARE_RR": "late",
+    "NB_CORE_SOBOL4": "0",
+    "NB_CORE_REFLECT_SUPPORT": "0"
+  },
+  "argv": [
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-render-core/target/single/prepared-149/production160",
+    "{\"name\": \"monster\", \"tag\": \"r162_p0A_42\", \"out\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-render-core/target/single/prepared-149/monster\", \"height\": 360, \"spp\": 128, \"seed\": 42, \"runs\": 5, \"ref\": false, \"profile\": \"scene\", \"smooth_falloff\": true, \"sun_sampling\": \"split\", \"light_sampling\": \"auto\", \"chunks\": 1, \"part\": 0, \"parts\": 1}"
+  ],
+  "scene": {
+    "width": 360,
+    "height": 360,
+    "limits": {
+      "bounces": [
+        6,
+        6,
+        18
+      ],
+      "volume_bounces": 0,
+      "transparent_bounces": 12,
+      "clamp": [
+        0.0,
+        10.0
+      ],
+      "blur": 1.0,
+      "width": 1.5,
+      "source_filter": "BLACKMAN_HARRIS",
+      "fast_gi_method": "OFF",
+      "ao_bounces": 0,
+      "ao_distance": 10.0,
+      "ao_factor": 1.0
+    }
+  },
+  "gpu_log": "/Users/dereknee/Documents/flowith/neoblender-renderer/core/round162/ticket2/monster/r162_p0A_42/gpu.log",
+  "gpu_log_sha256": "71ebe2a6cdbae0cc12cf78c19de9a6aab16e6c7a3c0bfc6d03d34c6784638fb7"
+}

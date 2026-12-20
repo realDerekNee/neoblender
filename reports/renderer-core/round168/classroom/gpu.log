@@ -1,0 +1,38 @@
+nb: bounce sobol4=0 support=0 reciprocal=true
+benchmark early_termination=false
+hb: metal library 1037.07 ms
+hb: metal init      519.21 ms
+nb: still AS refit generation 0
+nb: Metal core=true source_query=false refittable=true lights=13 selection=0
+hb: upload          175.92 ms
+hb: metal-nn init  270.73 ms (shader compile 267.95 ms, 13 pipelines)
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1252008 (transparent 90112, vol false, adapt 0.000, cache_hit false)
+nb: texture bands=2880 max_paths=10240 max_ms=9.1088 compact=false
+nb: trace idle gaps=1823 checkpoint=0 backoff=true
+nb: commands n=2880 p50=2.9561 p99=8.0094 max=9.1088 span=9.1088 ms
+hb: gpu AS build   26.21 ms
+hb: gpu kernel   10254.56 ms (2880 command buffers, 2 spp each)
+hb: gpu render     19834.75 ms
+hb: readback          1.76 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=13 selection=0
+hb: upload            2.10 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1252008 (transparent 90112, vol false, adapt 0.000, cache_hit true)
+nb: texture bands=2880 max_paths=10240 max_ms=9.0112 compact=false
+nb: trace idle gaps=1879 checkpoint=0 backoff=true
+nb: commands n=2880 p50=3.0065 p99=8.2367 max=9.0112 span=9.0112 ms
+hb: gpu AS build    0.00 ms
+hb: gpu kernel   10410.91 ms (2880 command buffers, 2 spp each)
+hb: gpu render     20233.68 ms
+hb: readback          1.91 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: metal init        0.00 ms
+nb: Metal core=true source_query=false refittable=true lights=13 selection=0
+hb: upload            4.94 ms
+hb: metal pso   maxThreads/tg 1024 simd 32 tris 1252008 (transparent 90112, vol false, adapt 0.000, cache_hit true)
+nb: Metal failure trace command 2776, host seconds kernel [1143555.454106,1143555.454156] gpu [1143555.454534,1143555.455590]
+
+thread 'main' (45748350) panicked at crates/neoblender-render/examples/production.rs:655:18:
+called `Result::unwrap()` on an `Err` value: "Metal trace command 2776 failed (2) [fused spp 122..124 rows 240..248]: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
