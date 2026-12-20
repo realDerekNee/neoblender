@@ -1928,6 +1928,18 @@ inline Lobe pick_lobe(thread const Closure &c, float target, thread uint &li) {
     return l;
 }
 
+// At a smooth glass exit, roulette can discard a dark path just before
+// it reaches the emitter. Carry its original weight through this interface.
+// Changing roulette before a nonlinear clamp would alter the mean, so
+// keep the source policy on clamped paths, including prepared stills.
+inline bool defer_glass_rr(constant Params &params, thread const Closure &cl, bool back, uint transmitted) {
+    float limit = params.limits.w ? params.controls.y : params.transport.indirect;
+    return FC_HAS_TRANSMISSION && back && transmitted > 0u && cl.n == 1u &&
+           cl.lobes[FC_FIXED_LOBES ? K_GLASS : 0u].kind == K_GLASS &&
+           cl.lobes[FC_FIXED_LOBES ? K_GLASS : 0u].alpha == 0.f &&
+           (NB_UNCLAMPED || limit == 0.f);
+}
+
 inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float3 wi, float4 u, float3 p, float4 guide, thread float3 &wo, thread float3 &f, thread float &pdf, thread uint &label) {
     if (c.n == 0 || c.sw_sum <= 0.0f) return false;
     float target = u.x * c.sw_sum;
@@ -5290,7 +5302,10 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if (P.limits.w && !FC_HAS_VOLUME && !FC_HAS_RASTER && !fiber &&
             !st.camera_ray && !st.aov_open && is_zero(m.emis.xyz)) {
             if (st.terminate_next) return false;
-            if (rr && !(m.flags & 4u)) {
+            // A possible glass exit needs its final closure before deciding.
+            bool check_exit = FC_HAS_TRANSMISSION && backfacing && st.n_trans > 0u &&
+                              (NB_UNCLAMPED || P.controls.y == 0.f) && m.p1.z > WEIGHT_CUTOFF;
+            if (rr && !(m.flags & 4u) && !check_exit) {
                 if (!survive_surface(st.tp, s, interval_mass)) {
 #ifdef NB_STAGE_HIST
                     atomic_fetch_add_explicit(hist + 96u + hop, 1u, memory_order_relaxed);
@@ -5572,7 +5587,9 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 
         if (st.terminate_next) return false;
 
-        if (rr && !survive_surface(st.tp, s, interval_mass)) {
+        // A volume flight may already have fixed the joint survival mass.
+        if (rr && (interval_mass >= 0.f || !defer_glass_rr(P,cl,backfacing,st.n_trans)) &&
+            !survive_surface(st.tp, s, interval_mass)) {
 #ifdef NB_STAGE_HIST
             atomic_fetch_add_explicit(hist + 96u + hop, 1u, memory_order_relaxed);
 #endif
@@ -9045,7 +9062,8 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
 
             if (terminate_next) break;
 
-            if (rr && !survive_surface(tp, s, interval_mass)) break;
+            if (rr && (interval_mass >= 0.f || !defer_glass_rr(P,cl,backfacing,n_trans)) &&
+                !survive_surface(tp, s, interval_mass)) break;
 
             if (cl.n == 0) break;
 

@@ -1837,7 +1837,42 @@ const EMPTY_LOBE: Lobe = Lobe {
     aniso: None,
 };
 
+#[test]
+fn glass_exit_roulette_preserves_clamps_and_rough_interfaces() {
+    let mut c = Closure {
+        directional: true,
+        caustics: 3,
+        lobes: [EMPTY_LOBE; MAX_LOBES],
+        n: 0,
+        sw_sum: 0.0,
+        emission: [0.0; 3],
+        ng: [0.0, 0.0, 1.0],
+    };
+    let pane = Lobe { kind: LobeKind::Glass, sw: 1.0, ..EMPTY_LOBE };
+    assert!(!c.defer_glass_rr(true, 1, 0.0));
+    c.push(pane);
+    assert!(c.defer_glass_rr(true, 1, 0.0));
+    assert!(!c.defer_glass_rr(false, 1, 0.0));
+    assert!(!c.defer_glass_rr(true, 0, 0.0));
+    assert!(!c.defer_glass_rr(true, 1, 0.01));
+    c.lobes[0].alpha = 0.05;
+    assert!(!c.defer_glass_rr(true, 1, 0.0));
+    c.lobes[0].alpha = 0.0;
+    c.push(pane);
+    assert!(!c.defer_glass_rr(true, 1, 0.0));
+}
+
 impl Closure {
+    // Match the Metal kernels. The ordinary depth test still applies and
+    // the next scattering event can use roulette as usual.
+    fn defer_glass_rr(&self, back: bool, transmitted: u32, indirect_limit: f32) -> bool {
+        back && transmitted > 0
+            && indirect_limit == 0.0
+            && self.n == 1
+            && self.lobes[0].kind == LobeKind::Glass
+            && self.lobes[0].alpha == 0.0
+    }
+
     fn push(&mut self, l: Lobe) {
         if self.n < MAX_LOBES && l.sw > 0.0 {
             self.lobes[self.n] = l;
@@ -4503,7 +4538,10 @@ fn trace_path<const SPLIT: bool>(
         }
 
         // Russian roulette (Cycles: after min_bounce = 1)
-        if rr && !survive_surface(&mut tp, s, interval_mass) {
+        if rr
+            && (interval_mass.is_some() || !cl.defer_glass_rr(backfacing, n_trans, ctx.transport.indirect))
+            && !survive_surface(&mut tp, s, interval_mass)
+        {
             break;
         }
 
