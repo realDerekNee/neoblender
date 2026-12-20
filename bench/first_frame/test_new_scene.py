@@ -14,6 +14,14 @@ from parallel_geometry import corners
 
 
 class ChartRouting(unittest.TestCase):
+    def test_page_widths(self):
+        from resident import driver
+        from argparse import ArgumentTypeError
+        self.assertEqual(driver.preview_pages("128,192,96"), [128, 192, 96])
+        for bad in ["", "0", "-1", "384", "96,128,", "192,NaN", ",".join(["96"] * 1025)]:
+            with self.assertRaises(ArgumentTypeError):
+                driver.preview_pages(bad)
+
     def test_distribution(self):
         from pool import chart_threads
         self.assertEqual(chart_threads(3, 6), 3)

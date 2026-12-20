@@ -158,6 +158,13 @@ def compare(neo, cycles, barrier, *, height=360):
                 config.extend([bool(row.get(k)) for k in ("shared_input", "parallel_open", "group_bands", "native_stream")])
                 config.append("blocks" in row.get("shared_input", {}))
                 config.append(row.get("split_collection"))
+                config.append(row.get("preview_pages"))
+                if row.get("preview_pages"):
+                    widths = row["preview_pages"]
+                    actual = {p["page"]: p["size"] for p in capture["page_times"]}
+                    if (actual != dict(enumerate(widths))
+                            or any(p["size"] != 384 for p in capture["refinement"]["page_times"])):
+                        raise ValueError("preview or refinement texture dimensions changed")
                 check_geometry(row, capture, elapsed)
                 if row.get("stream_mesh"):
                     check_settings(load(folder/"scene.json"), load(cycles[index]/"cycles.json"))

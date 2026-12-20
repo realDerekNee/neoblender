@@ -243,10 +243,19 @@ pub fn read_parts(
 
 /// Read Blender's lossless TARGA_RAW directly. Preserve the exact RGB8
 /// charts, their original UV orientation and the ordinary sRGB decode.
-pub fn register(out: &Path, side: usize, count: usize, size: usize) {
+pub fn register(out: &Path, side: usize, count: usize, size: usize, widths: Option<&[Value]>) {
     assert!(matches!(side, 4 | 6) && count <= 16384);
     let prefix = if size == 384 { "tiles" } else { "mip" };
-    (0..count.div_ceil(side * side)).into_par_iter().for_each(|index| {
+    let pages = count.div_ceil(side * side);
+    if let Some(widths) = widths {
+        assert!(size != 384 && widths.len() == pages);
+    }
+    (0..pages).into_par_iter().for_each(|index| {
+        let size = widths.map_or(size, |v| {
+            let n = v[index].as_u64().unwrap();
+            assert!(n < 384);
+            n as usize
+        });
         register_page(out, side, count, size, prefix, index, None);
     });
 }

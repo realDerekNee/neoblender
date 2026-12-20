@@ -368,6 +368,7 @@ fn run_job(mut job: Value) {
                         side as usize,
                         spec["tiles"].as_u64().unwrap() as usize,
                         job["mip_size"].as_u64().unwrap_or(384) as usize,
+                        job["preview_pages"].as_array().map(Vec::as_slice),
                     );
                 }
             },

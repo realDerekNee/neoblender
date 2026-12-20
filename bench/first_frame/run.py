@@ -134,6 +134,7 @@ class ChartWorkers:
         self.workers = []
         self.next_page = 0
         self.next_hint = 0
+        self.widths = job.get("preview_pages", [])
         self.events = []
         self.pages = []
         self.upgrading = False
@@ -176,6 +177,8 @@ class ChartWorkers:
         proc.stdin.flush()
 
     def preview(self, expected):
+        if self.widths and len(self.widths) != len(self.pages):
+            raise ValueError("preview widths must match the evaluated page count")
         for proc, _ in self.workers:
             proc.stdin.write("PREVIEW\n")
             proc.stdin.flush()
@@ -340,6 +343,17 @@ def record(path, row, job):
                  if k in result}, flush=True)
 
 
+def preview_pages(value):
+    """Optional per-page tile widths in canonical atlas order."""
+    try:
+        widths = [int(token) for token in value.split(",")]
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("expected comma-separated preview widths") from exc
+    if not 1 <= len(widths) <= 1024 or any(w not in MIP_SIZES for w in widths):
+        raise argparse.ArgumentTypeError("invalid preview page size or count")
+    return widths
+
+
 def shader_options(parser):
     parser.add_argument("--shader-cache", type=Path, help="local Metal binary archive directory")
     parser.add_argument("--pipeline-pack", type=Path, help="read-only Metal binaries produced by pack.py")
@@ -347,6 +361,7 @@ def shader_options(parser):
     parser.add_argument("--early-bvh", action="store_true", help="overlap the first opaque AS with shading setup")
     parser.add_argument("--residual", action="store_true", help="edge-aware residual filter after the Metal UNet")
     parser.add_argument("--defer-full", action="store_true", help="start full charts after the first PNG")
+    parser.add_argument("--preview-pages", type=preview_pages, help="comma-separated tile widths by page, overrides the preview mip")
     parser.add_argument("--native-stream", action="store_true", help="run both mesh planes on four native queues")
     parser.add_argument("--stream-mesh", action="store_true", help="build from positions while exporting corners")
     parser.add_argument("--bounded-bands", action="store_true", help="serial 12K path budget, no pre-encoding")
@@ -460,6 +475,10 @@ def main():
                still_only=a.still_only, archive=bool(a.shader_cache), pipeline_pack=bool(a.pipeline_pack),
                short_pacing=a.short_pacing, shared_upload=a.shared_upload, early_bvh=a.early_bvh,
                group_bands=a.group_bands, fine_bands=a.fine_bands, bounded_bands=a.bounded_bands)
+    if a.preview_pages:
+        if not a.stream_mesh:
+            p.error("preview pages require a streamed render")
+        job["preview_pages"] = a.preview_pages
     if a.native_stream and not a.stream_mesh:
         p.error("native lanes require --stream-mesh")
     if (a.residual or a.defer_full) and not a.stream_mesh:

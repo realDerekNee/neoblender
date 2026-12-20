@@ -272,13 +272,16 @@ def worker():
             import numpy as np
             mats.planes = {name: np.array(plane, dtype=np.float32) for name, plane in data["planes"].items()}
         mats.hair_grid.update(data["hair"])
-        if mats.bake(sc, size=low or 384, threads=job["bake_threads"], first_page=data["page"],
+        widths = job.get("preview_pages", [])
+        # Speculation can predict more pages than the graph finally emits.
+        size = widths[data["page"]] if low and data["page"] < len(widths) else low or 384
+        if mats.bake(sc, size=size, threads=job["bake_threads"], first_page=data["page"],
                      prefix=prefix) != 4:
             raise ValueError("incompatible chart layout")
         render_ms += mats.render_ms
         duration = (time.perf_counter() - before) * 1000
         bake_ms += duration
-        timings.append(dict(page=data["page"], prefix=prefix, worker=slot, duration_ms=duration,
+        timings.append(dict(page=data["page"], size=size, prefix=prefix, worker=slot, duration_ms=duration,
                             finished_ms=(time.time_ns()-start)/1e6))
 
     i = 0
