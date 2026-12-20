@@ -1120,6 +1120,7 @@ impl Gpu {
             false,
             true,
             false,
+            false,
         )
     }
     fn make_spec_pso_features(
@@ -1135,6 +1136,7 @@ impl Gpu {
         grid: bool,
         source_query: bool,
         transport: bool,
+        studio_flux: bool,
     ) -> Result<Pso, String> {
         let fc = MTLFunctionConstantValues::new();
         let ht = has_transparent;
@@ -1186,6 +1188,9 @@ impl Gpu {
                 MTLDataType::Bool,
                 8,
             );
+            if name == "studio_eye" {
+                fc.setConstantValue_type_atIndex(NonNull::from(&studio_flux).cast(), MTLDataType::Bool, 9);
+            }
             fc.setConstantValue_type_atIndex(NonNull::from(&transport).cast(), MTLDataType::Bool, 15);
         }
         let func = self
@@ -1242,6 +1247,7 @@ impl Gpu {
                     grid,
                     source_query,
                     false,
+                    false,
                 )
             })
             .as_deref()
@@ -1272,6 +1278,7 @@ impl Gpu {
                     false,
                     false,
                     true,
+                    false,
                     false,
                 )
             })
@@ -1327,6 +1334,7 @@ impl Gpu {
                         false,
                         source_query,
                         false,
+                        false,
                     )
                 };
                 Ok(WfSpecPsos {
@@ -1344,6 +1352,7 @@ impl Gpu {
                         grid,
                         source_query,
                         transport,
+                        false,
                     )?,
                     shadow: specialize("wf_shadow")?,
                 })
@@ -2938,6 +2947,28 @@ fn render_attempt(
         } else {
             None
         };
+        // Only complete stills with their own ray generation and no
+        // prior accumulator can reuse overlapping film samples.
+        let flux = if studio && !directions && !mirror && !reference
+            && plan.is_none() && prefix.is_none() && !profile_passes
+            && npx == film_npx && npx <= 1920 * 1080 && adaptive.is_some()
+            && params.guide_mode & 0x100 == 0
+            && neoblender_ir::envvar::var("CAUSTICS_LEAN").as_deref() == Ok("1")
+        {
+            match neoblender_ir::envvar::var("CAUSTICS_FLUX").as_deref() {
+                Ok("1") => 1,
+                Ok("2") => 2,
+                _ => 0,
+            }
+        } else {
+            0
+        };
+        if flux != 0 {
+            eprintln!("caustic-flux: {flux}");
+            if flux == 2 {
+                params.pad_g[1] |= 4096;
+            }
+        }
         let eye_clock = std::time::Instant::now();
         let eye = if studio {
             if let Some(nh) = plane {
@@ -3041,11 +3072,11 @@ fn render_attempt(
             if each {
                 eprintln!("caustic-each: {} rectangles", lights.len());
             }
-            let variant = usize::from(packet) + 2 * usize::from(chain) + 4 * usize::from(each);
+            let variant = usize::from(packet) + 2 * usize::from(chain) + 4 * usize::from(each) + 8 * usize::from(flux != 0);
             if variant != 0 {
                 eprintln!("caustic-cohort: packet={packet} chain={chain}");
             }
-            static STUDIO: [OnceLock<Result<Pso, String>>; 176] = [const { OnceLock::new() }; 176];
+            static STUDIO: [OnceLock<Result<Pso, String>>; 352] = [const { OnceLock::new() }; 352];
             eprintln!(
                 "caustic-eye: {} lights={} aperture={}",
                 if mirror { "mirror" } else { "studio" },
@@ -3071,6 +3102,7 @@ fn render_attempt(
                         class == 2,
                         !each,
                         directions,
+                        flux != 0,
                     )
                 })
                 .as_ref()
@@ -3102,7 +3134,13 @@ fn render_attempt(
         let lean = eye.is_some() && !mirror && neoblender_ir::envvar::var("CAUSTICS_LEAN").as_deref() == Ok("1");
         let direct = lean && studio;
         let wfc = if direct { None } else { Some(g.wf_common()?) };
-        let resolve = if let Some(common) = wfc {
+        let resolve = if flux != 0 {
+            static RESOLVE_FLUX: OnceLock<Result<Pso, String>> = OnceLock::new();
+            RESOLVE_FLUX
+                .get_or_init(|| g.make_plain_pso("studio_flux_resolve"))
+                .as_ref()
+                .map_err(Clone::clone)?
+        } else if let Some(common) = wfc {
             &common.resolve
         } else {
             static RESOLVE: OnceLock<Result<Pso, String>> = OnceLock::new();
@@ -3136,6 +3174,19 @@ fn render_attempt(
             params.sample_group = film_batch;
         }
         let need_paths = npx * (batch as usize);
+        let exchanges = if flux != 0 {
+            static GATHER: OnceLock<Result<Pso, String>> = OnceLock::new();
+            let gather = GATHER.get_or_init(|| g.make_plain_pso("studio_flux_gather"))
+                .as_ref()
+                .map_err(Clone::clone)?;
+            let weights = dev.newBufferWithLength_options(need_paths * 4, MTLResourceOptions::StorageModePrivate)
+                .ok_or("studio film weights")?;
+            let sums = dev.newBufferWithLength_options(npx * 4 * 16, MTLResourceOptions::StorageModePrivate)
+                .ok_or("studio film sums")?;
+            Some((weights, sums, gather))
+        } else {
+            None
+        };
         let need_shadows = if has_volume { need_paths * 2 } else { need_paths };
         let mut wf_guard = g.wf_pool.lock().map_err(|_| "wf pool lock")?;
         let need_alloc = wf_guard.as_ref().map_or(true, |p| {
@@ -3379,6 +3430,9 @@ fn render_attempt(
                     if studio {
                         enc.setBuffer_offset_atIndex(Some(&acc_a), 0, 13);
                         enc.setBuffer_offset_atIndex(Some(curves.as_ref().unwrap_or(&g.tab)), 0, 14);
+                        if let Some((weights, _, _)) = &exchanges {
+                            enc.setBuffer_offset_atIndex(Some(weights), 0, 15);
+                        }
                     }
                 }
                 enc.dispatchThreads_threadsPerThreadgroup(
@@ -3530,6 +3584,10 @@ fn render_attempt(
                 enc.setBuffer_offset_atIndex(Some(&acc_n), 0, 4);
                 enc.setBuffer_offset_atIndex(Some(adaptive_gpu.as_ref().map_or(&acc_c, |a| &a.half_sum)), 0, 5);
                 enc.setBuffer_offset_atIndex(Some(mask), 0, 6);
+                if let Some((weights, sums, _)) = &exchanges {
+                    enc.setBuffer_offset_atIndex(Some(weights), 0, 7);
+                    enc.setBuffer_offset_atIndex(Some(sums), 0, 8);
+                }
             }
             enc.dispatchThreads_threadsPerThreadgroup(
                 MTLSize {
@@ -3570,6 +3628,24 @@ fn render_attempt(
                     break;
                 }
             }
+        }
+        if let Some((_, sums, gather)) = &exchanges {
+            let cb = trace_command()?;
+            let enc = cb.computeCommandEncoder().ok_or("compute encoder")?;
+            enc.setComputePipelineState(gather);
+            unsafe {
+                enc.setBytes_length_atIndex(NonNull::from(&params).cast(), std::mem::size_of::<Params>(), 0);
+                enc.setBuffer_offset_atIndex(Some(&acc_c), 0, 1);
+                enc.setBuffer_offset_atIndex(Some(&acc_a), 0, 2);
+                enc.setBuffer_offset_atIndex(Some(sums), 0, 3);
+            }
+            enc.dispatchThreads_threadsPerThreadgroup(
+                MTLSize { width: w as usize, height: h as usize, depth: 1 },
+                MTLSize { width: 8, height: 8, depth: 1 },
+            );
+            enc.endEncoding();
+            cb.commit();
+            passes.submitted(cb)?;
         }
         if dbg && eye.is_some() {
             eprintln!("nb: eye samples {shaded_paths}");

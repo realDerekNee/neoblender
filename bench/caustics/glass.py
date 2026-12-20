@@ -276,6 +276,9 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
                 assert mode == "studio" and den and runs == "1" and "_" not in grid
                 assert 128 <= int(grid) <= 1536
                 opts["NB_CAUSTICS_PARTS"] = parts
+            elif f in ("flux1","flux2"):
+                assert version.startswith("r9") and mode=="studio" and "l" in flags and "g" not in flags
+                opts["NB_CAUSTICS_FLUX"]=int(f[-1])
             elif f == "each":
                 assert version.startswith("r9") and mode=="studio" and "g" not in flags
                 opts["NB_CAUSTICS_EACH"]=1
@@ -355,6 +358,8 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
         raise RuntimeError(f"missing allocation {log}")
     if ("NB_CAUSTICS_RECON" in opts or "NB_CAUSTICS_SPAN" in opts) and "caustic-reconstruction:" not in diag:
         raise RuntimeError(f"missing photon correction {log}")
+    if "NB_CAUSTICS_FLUX" in opts and f"caustic-flux: {opts['NB_CAUSTICS_FLUX']}" not in diag:
+        raise RuntimeError(f"missing filter exchange {log}")
     if "each" in flags and "caustic-each:" not in diag:
         raise RuntimeError(f"missing emitter stratification {log}")
     for flag in ("packet","chain"):

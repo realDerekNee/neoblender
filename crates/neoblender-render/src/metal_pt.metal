@@ -47,6 +47,7 @@ constant bool FC_LIGHTMIX [[function_constant(6)]];
 constant bool FC_GRID [[function_constant(7)]];
 // Keep intersection_query out of ordinary small-scene specializations.
 constant bool FC_SOURCE_QUERY [[function_constant(8)]];
+constant bool FC_STUDIO_FLUX [[function_constant(9)]];
 constant bool FC_TABLE [[function_constant(15)]];
 
 // Keep scalar alignment and member order in sync with pathtracer/transport.rs.
@@ -5248,6 +5249,24 @@ inline void studio_add(constant Params &P,thread float3 &L,float3 cc,int depth,f
     L+=mass*value;
 }
 
+// Density of the actual piecewise-linear inverse CDF is the reciprocal
+// of its segment width, up to a common constant. Exchange only between
+// adjacent centres that straddle this film position. Both directions
+// select the same unordered pair. Border pairs are disabled in gather.
+inline float studio_transfer(device const float *ft, float u, float x) {
+    if(!(abs(x)<1.f) || x==0.f)return 0.f;
+    float other=x-copysign(1.f,x);
+    if(other<ft[0] || other>=ft[1023])return 0.f;
+    uint i=min(uint(u*1023.f),1022u),j=0u;
+    #pragma unroll
+    for(uint step=512u;step;step>>=1u) {
+        if(ft[j+step]<=other)j+=step;
+    }
+    j=min(j,1022u);
+    float a=ft[i+1u]-ft[i],b=ft[j+1u]-ft[j];
+    return copysign(a/max(a+b,1.e-12f),x);
+}
+
 kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl [[buffer(1)]],
     primitive_acceleration_structure accel [[buffer(2)]],device const TriG *tris [[buffer(3)]],
     device const TriV *triv [[buffer(4)]],device const MatG *mats [[buffer(5)]],
@@ -5256,6 +5275,7 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
     device const float *ftab [[buffer(10)]],device const uint *active [[buffer(11)]],
     device WfOut *outs [[buffer(12)]],device const float4 *acc_a [[buffer(13)]],
     device const float4 *curves [[buffer(14)]],
+    device half2 *flux_weights [[buffer(15),function_constant(FC_STUDIO_FLUX)]],
     uint pid [[thread_position_in_grid]]) {
     // No exported ray or bounce state is needed between generation and
     // traversal. Recover the physical pixel before generating any sample.
@@ -5299,8 +5319,10 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
         return;
     }
     float4 uc=next4(s,sobol_t);
-    float fx=float(film.x)+.5f+filter_offset(ftab,uc.x);
-    float fy=float(film.y)+.5f+filter_offset(ftab,uc.y);
+    float dx=filter_offset(ftab,uc.x),dy=filter_offset(ftab,uc.y);
+    if(FC_STUDIO_FLUX)flux_weights[pid]=half2(studio_transfer(ftab,uc.x,dx),studio_transfer(ftab,uc.y,dy));
+    float fx=float(film.x)+.5f+dx;
+    float fy=float(film.y)+.5f+dy;
     float sx=(2.f*fx/film_size(P).x-1.f)*P.half_w;
     float sy=(1.f-2.f*fy/film_size(P).y)*P.half_h;
     float3 o=P.eye.xyz,d=safe_normalize(P.fwd.xyz+P.right.xyz*sx+P.up.xyz*sy);
@@ -6420,6 +6442,73 @@ kernel void wf_resolve(constant Params &P [[buffer(0)]],
     uint group = P.sample_group != 0u ? P.sample_group : P.sample_count;
     for (uint k0 = 0u; k0 < P.sample_count; k0 += group)
         wf_resolve_range(P, outs, acc_c, acc_a, acc_n, acc_h, npx, idx, lane_idx, k0, min(k0 + group, P.sample_count));
+}
+
+// Four outgoing weighted sums per source pixel. No atomic additions,
+// no filtered data in adaptive_check, no need for a live neighbour
+// index during a compacted dispatch. The two axial exchanges share
+// the overlap term equally; the retained weight is (1-x)*(1-y).
+kernel void studio_flux_resolve(constant Params &P [[buffer(0)]],
+                       device const WfOut *outs [[buffer(1)]],
+                       device float4 *acc_c [[buffer(2)]],
+                       device float4 *acc_a [[buffer(3)]],
+                       device float4 *acc_n [[buffer(4)]],
+                       device float4 *acc_h [[buffer(5)]],
+                       device const uint *indices [[buffer(6)]],
+                       device const half2 *weights [[buffer(7)]],
+                       device float4 *flux [[buffer(8)]],
+                       uint2 gid [[thread_position_in_grid]]) {
+    if(gid.x>=P.width || gid.y>=P.height)return;
+    uint live=(P.guide_mode&0x1000u)?P.pad_g0:0u;
+    uint lane=gid.y*P.width+gid.x,npx=live?live:P.width*P.height;
+    if(lane>=npx)return;
+    uint idx=live?indices[lane]:lane;
+    uint group=P.sample_group!=0u?P.sample_group:P.sample_count;
+    for(uint k=0u;k<P.sample_count;k+=group)
+        wf_resolve_range(P,outs,acc_c,acc_a,acc_n,acc_h,npx,idx,lane,k,min(k+group,P.sample_count));
+    if(P.sample_start && outs[lane].L.w==0.f)return;
+    float4 lo=0.f,hi=0.f,up=0.f,dn=0.f;
+    for(uint k=0u;k<P.sample_count;k++){
+        uint slot=k*npx+lane;
+        if(outs[slot].L.w==0.f)continue;
+        float2 v=float2(weights[slot]),w=abs(v);
+        float2 a=w*(1.f-.5f*w.yx);
+        float4 c=float4(outs[slot].L.xyz,1.f);
+        if(v.x<0.f)lo+=a.x*c;else hi+=a.x*c;
+        if(v.y<0.f)up+=a.y*c;else dn+=a.y*c;
+    }
+    device float4 *dst=flux+4u*idx;
+    if(P.sample_start){lo+=dst[0];hi+=dst[1];up+=dst[2];dn+=dst[3];}
+    dst[0]=lo;dst[1]=hi;dst[2]=up;dst[3]=dn;
+}
+
+// For a fixed pair and sample counts, p_i(x)*a_ij(x) == p_j(x)*a_ji(x).
+// Each exchange therefore integrates to zero for arbitrary radiance,
+// including sub-pixel discontinuities. The optional ratio estimator
+// normalizes the measured mass to preserve constants at finite spp.
+kernel void studio_flux_gather(constant Params &P [[buffer(0)]],
+                               device float4 *acc_c [[buffer(1)]],
+                               device const float4 *acc_a [[buffer(2)]],
+                               device const float4 *flux [[buffer(3)]],
+                               uint2 p [[thread_position_in_grid]]) {
+    if(p.x>=P.width || p.y>=P.height)return;
+    uint i=p.x+P.width*p.y;
+    float n=acc_a[i].w;
+    if(n<=0.f)return;
+    float4 delta=0.f;
+    for(uint d=0u;d<4u;d++){
+        uint stride=d<2u?1u:P.width;
+        uint pos=d<2u?p.x:p.y;
+        uint width=d<2u?P.width:P.height;
+        if((d&1u)?(pos+1u>=width):!pos)continue;
+        uint j=(d&1u)?i+stride:i-stride;
+        float m=acc_a[j].w;
+        if(m<=0.f)continue;
+        float balance=min(n,m)/max(n,m);
+        delta+=balance*(flux[4u*j+(d^1u)]/m-flux[4u*i+d]/n);
+    }
+    float mass=(P.group_count&4096u)?1.f+delta.w:1.f;
+    if(mass>1.e-5f)acc_c[i].xyz=(acc_c[i].xyz+n*delta.xyz)/mass;
 }
 
 // Compact Pass-3 wavefront raygen & resolve over refine_q[0..n_refine].

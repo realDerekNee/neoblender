@@ -195,6 +195,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn caustic_flux_exchanges_are_balanced_at_subpixel_edges() {
+        // Mirror studio_transfer with the actual 1024-knot filter. Test
+        // the pointwise identity, which holds even for a discontinuity
+        // inside the pixel. The sample count factor must be symmetric.
+        let t = crate::pathtracer::filter_table();
+        assert_eq!(t.len(), 1024);
+        assert!(t.windows(2).all(|p| p[1] > p[0]));
+        let width = |x: f32| {
+            let mut j = 0;
+            let mut step = 512;
+            while step != 0 {
+                if t[j + step] <= x {
+                    j += step;
+                }
+                step >>= 1;
+            }
+            assert_eq!(j, t.partition_point(|v| *v <= x) - 1);
+            t[j + 1] - t[j]
+        };
+        let mut exchanges = 0;
+        for k in 0..65536 {
+            let x = (k as f32 + 0.5) / 65536.;
+            if x >= t[1023] || x - 1. < t[0] {
+                continue;
+            }
+            let (a, b) = (width(x), width(x - 1.));
+            let (l, r) = (a / (a + b), b / (a + b));
+            let y = (k % 71) as f32 / 70.;
+            for n in [16f32, 48., 512., 1536.] {
+                let amount = |w: f32, u: f32, v: f32| w * (1. - 0.5 * y) * u.min(v) / u.max(v);
+                let left = amount(l, n, 128.) / a;
+                let right = amount(r, 128., n) / b;
+                assert!((left - right).abs() <= 5e-7 * left.max(right));
+            }
+            let keep = 1. - l * (1. - 0.5 * y) - y * (1. - 0.5 * l);
+            assert!((keep - (1. - l) * (1. - y)).abs() < 2e-7);
+            exchanges += 1;
+        }
+        assert!(exchanges >= 60000);
+    }
+
+    #[test]
     fn caustic_packet_keeps_every_rank_and_half() {
         // Compare each shader slot to the old full 24-bit sort, including
         // different index prefixes, offsets, camera seeds and both halves.
