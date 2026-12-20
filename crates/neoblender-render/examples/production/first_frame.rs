@@ -55,51 +55,77 @@ fn triangle(b: &[u8], overlay: &[u8], mat_idx: u32, obj_idx: u32) -> Option<Pack
 }
 
 pub fn read(out: &Path, scene: &Scene, blocks: &[Value], first: usize, patch: bool) -> (Vec<PackedTri>, usize) {
-    let file = out.join(if patch { "patch.bin" } else { "geometry.bin" });
-    assert!(fs::metadata(&file).unwrap().len() <= 6_000_000 * 96);
-    let data = fs::read(file).unwrap();
+    use std::os::unix::fs::FileExt;
+    let file = fs::File::open(out.join(if patch { "patch.bin" } else { "geometry.bin" })).unwrap();
+    let bytes = file.metadata().unwrap().len();
+    assert!(bytes <= 6_000_000 * 96 && bytes % 96 == 0);
     let attr = if blocks.iter().any(|b| b[2] == true) {
         fs::read(out.join(if patch { "patch-overlay.bin" } else { "overlay.bin" })).unwrap()
     } else {
         Vec::new()
     };
+    // Give each chunk its final range up front. FileExt reads at explicit
+    // offsets, so workers share neither a file cursor nor an input buffer.
+    let capacity = bytes as usize / 96;
+    let mut tris = Vec::<PackedTri>::with_capacity(capacity);
+    let mut remaining = &mut tris.spare_capacity_mut()[..capacity];
     let mut jobs = vec![];
     let (mut pos, mut offset, mut slot) = (0, 0, first);
     for block in blocks {
         let material = block[0].as_str().unwrap();
         let mat = scene.materials.keys().position(|m| m == material).unwrap() + 1;
         let mut n = block[1].as_u64().unwrap() as usize;
-        assert!(n <= 6_000_000);
+        assert!(n <= remaining.len());
         while n > 0 {
             let size = n.min(65536);
             let bytes = if block[2] == true { size * 12 } else { 0 };
-            jobs.push((pos, offset, size, bytes != 0, mat as u32, slot as u32));
+            let (dst, rest) = remaining.split_at_mut(size);
+            remaining = rest;
+            jobs.push((pos, dst, offset, bytes != 0, mat as u32, slot as u32));
             slot += 1;
-            pos += size * 96;
+            pos += size;
             offset += bytes;
             n -= size;
         }
     }
-    assert_eq!((data.len(), attr.len()), (pos, offset));
-    let groups: Vec<_> = jobs
-        .par_iter()
-        .map(|&(base, start, count, over, m, o)| {
-            let mut tris = Vec::with_capacity(count);
-            for i in 0..count {
-                let p = base + 96 * i;
-                let j = start + 12 * i;
-                let w = if over { &attr[j..j + 12] } else { &[] };
-                if let Some(t) = triangle(&data[p..p + 96], w, m, o) {
-                    tris.push(t)
+    assert_eq!((pos, offset), (capacity, attr.len()));
+    let written: Vec<_> = jobs
+        .into_par_iter()
+        .map_init(Vec::new, |buf, (base, dst, start, over, m, o)| {
+            let mut keep = 0;
+            // Read at most 768 KiB per worker at once. Preserve the
+            // original object index even across several IO operations.
+            for first in (0..dst.len()).step_by(8192) {
+                buf.resize((dst.len() - first).min(8192) * 96, 0);
+                file.read_exact_at(buf, ((base + first) * 96) as u64).unwrap();
+                for (i, corners) in buf.chunks_exact(96).enumerate() {
+                    let j = start + 12 * (first + i);
+                    let w = if over { &attr[j..j + 12] } else { &[] };
+                    if let Some(t) = triangle(corners, w, m, o) {
+                        dst[keep].write(t);
+                        keep += 1;
+                    }
                 }
             }
-            tris
+            (base, keep)
         })
         .collect();
-    let mut tris = Vec::with_capacity(groups.iter().map(Vec::len).sum());
-    for mut part in groups {
-        tris.append(&mut part)
+    // Most chunks need no copy. Compact only after a rejected triangle.
+    let mut len = 0;
+    let slots = tris.spare_capacity_mut();
+    for (base, count) in written {
+        if len != base {
+            assert!(len < base);
+            slots.copy_within(base..base + count, len);
+        }
+        len += count;
     }
+    // SAFETY: each completed job initialized exactly its reported prefix
+    // of its own disjoint slice. Indexed parallel collection preserved the
+    // slice order. Compaction moves only initialized prefixes left, never
+    // overwriting a later source. No slice survives this point, PackedTri
+    // is Copy, and a failed read unwinds before publishing any length.
+    unsafe { tris.set_len(len) };
     (tris, slot)
 }
 
@@ -360,6 +386,41 @@ pub fn redraw(still: &mut PreparedMetalStill<'_>, out: &Path, opts: &PathTraceOp
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chunked_reads_keep_overlay_and_object_slots_after_rejected_faces() {
+        let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
+        let root = target.join(format!("reader-test-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        let mut scene = Scene::default();
+        scene.materials.clear();
+        scene.materials.insert("a".into(), Material::default());
+        scene.materials.insert("b".into(), Material::default());
+        let mut face = [0u8; 96];
+        face[32..36].copy_from_slice(&1f32.to_le_bytes());
+        face[68..72].copy_from_slice(&1f32.to_le_bytes());
+        let mut raw = vec![0u8; 65539 * 96];
+        let mut attrs = vec![0u8; 65537 * 12];
+        for i in [0, 8192, 65535, 65536, 65538] {
+            raw[i * 96..(i + 1) * 96].copy_from_slice(&face);
+            if i < 65537 {
+                attrs[12 * i..12 * i + 4].copy_from_slice(&(i as f32).to_le_bytes());
+            }
+        }
+        fs::write(root.join("patch.bin"), raw).unwrap();
+        fs::write(root.join("patch-overlay.bin"), attrs).unwrap();
+        let blocks = [json!(["b", 65537, true]), json!(["a", 1]), json!(["a", 1])];
+        let (tris, end) = read(&root, &scene, &blocks, 8, true);
+        fs::remove_file(root.join("patch.bin")).unwrap();
+        fs::remove_file(root.join("patch-overlay.bin")).unwrap();
+        fs::remove_dir(root).unwrap();
+        assert_eq!(end, 12);
+        let got: Vec<_> = tris.iter().map(|t| (t.mat_idx, t.obj_idx, t.extra_uv[0][0])).collect();
+        assert_eq!(
+            got,
+            [(2, 8, 0.), (2, 8, 8192.), (2, 8, 65535.), (2, 9, 65536.), (1, 11, 0.)]
+        );
+    }
 
     #[test]
     fn direct_reader_matches_authored_normals_and_rejects_degenerate_faces() {
