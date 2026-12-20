@@ -1,0 +1,8 @@
+running 1 test
+EMITTER true false 0.8705151242421999 87.05152158499342 100.00001052339377
+EMITTER true true 0.869913206704044 86.99131704168252 99.99999582863916
+EMITTER false false 0.8705149883494919 87.05151882605809 100.00002296469235
+EMITTER false true 0.8698593656216929 86.98594837116697 100.00001357575506
+test pathtracer::infinity_test::emitter_in_fog_respects_transport_preset ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 190 filtered out; finished in 1.58s

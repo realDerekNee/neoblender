@@ -425,11 +425,26 @@ def guarded_turn(candidate):
         yield holder, counters
 
 
+def available_percent():
+    """Read the kernel's available-memory estimate without generating pressure."""
+    try:
+        raw = subprocess.check_output(["/usr/bin/memory_pressure", "-Q"], timeout=2, text=True)
+        line, = [line for line in raw.splitlines() if line.startswith("System-wide memory free percentage:")]
+        return int(line.split()[-1].rstrip("%"))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return 0
+
+
 def run_locked(args, env, test_binary, stop_on_reset, deadline_s, holder, counters):
     """Guard one process. Repeat callers must repeat the full preflight."""
     if not owns(holder) or competing(counters=counters):
         print("DISCARD collision or lost lock before launch", file=sys.stderr)
         return 75
+    reserve = int(env.get("NB_MIN_FREE_PERCENT", "0"))
+    if reserve and available_percent() < reserve + 5:
+        print("DISCARD low memory before launch", file=sys.stderr)
+        return 77
+    last_check = time.monotonic()
     print(
         "clear / flock + PID",
         os.getpid(),
@@ -453,6 +468,12 @@ def run_locked(args, env, test_binary, stop_on_reset, deadline_s, holder, counte
                 collisions.extend(competing(job, counters))
                 if not owns(holder):
                     collisions.append(("lock", "changed"))
+                if reserve and time.monotonic() - last_check >= 2:
+                    last_check = time.monotonic()
+                    if available_percent() < reserve:
+                        stop_child(job)
+                        print("DISCARD low memory", file=sys.stderr)
+                        return 77
                 expired = time.monotonic() >= deadline
                 # A recovery run verifies the product path. Let it
                 # finish, but never publish the timing.
