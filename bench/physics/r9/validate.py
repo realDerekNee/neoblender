@@ -37,6 +37,11 @@ def checks():
     paired=rows(OUT/"paired-d110.csv")
     assert {(r["variant"],r["seed"]) for r in paired}=={(v,s) for v in ("prior","repeat") for s in ("117","158")}
     assert all(r["passed"]==r["local_diagnostic"]=="True" for r in paired)
+    quality=rows(OUT/"d110-quality.csv")
+    assert len(quality)==10 and all(v["passed"]==v["local_diagnostic"]=="True" for v in quality)
+    repeats=rows(OUT/"d110-repeats.csv")
+    assert len(repeats)==60
+    assert max(float(r["nrmse_pct"]) for r in repeats if r["channel"]=="rgb")<0.001
     nodes=rows(OUT/"nodes.csv")
     assert len({r["case"] for r in nodes})==len(nodes)==89
     assert all(r["passed"]=="True" and r["before"]==r["after"] for r in nodes)
