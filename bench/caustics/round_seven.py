@@ -5,7 +5,7 @@ from statistics import mean, stdev, median
 
 import numpy as np
 from scipy.stats import binomtest, t
-from glass_seven import check_split, plans, seeds
+from glass_seven import check_split, checked_reference, plans, seeds
 from product_six import prod, check_settings, product_ref, limits
 from round_six import (criteria, csvfile, key, load, read, sha, trials, row_for, focus_widths,
                        root as r6, TOL)
@@ -98,10 +98,14 @@ def inspect():
         prior, new = [path/str(w)/scene for path in (prod,data)]
         cy = new/"cycles"
         fixed = product_ref(prior/"cycles",scene,w) or product_ref(cy,scene,w)
-        if scene=="whisky":
-            k = "small" if w==640 else "whisky"
-            if splits.get(k,{}).get("passed"):
+        split_key = {(640,"ring"):"stone", (640,"whisky"):"small",
+                     (640,"water"):"cup", (1920,"whisky"):"whisky"}.get((w,scene))
+        if not fixed and split_key:
+            k = checked_reference(splits,split_key)
+            if k:
                 fixed = cy/("join"+k+".png")
+        if w==640 and scene=="ring":
+            cap = 1536
         base = cycles((prior/"cycles" if w==1920 else cy),scene,w,cap)
         if not fixed or base is None:
             continue
@@ -112,9 +116,11 @@ def inspect():
             quality.append(q)
             return q
         controls = [score(base)]
-        if (w,scene)==(1920,"ring") and splits.get("ring",{}).get("passed"):
-            controls.append(score(("split",cy/"joinring.png","mixed",4608,
-                                   splits["ring"]["sum_render_ms"],"split4608")))
+        if scene=="ring":
+            tier,ceil = ("ring",4608) if w==1920 else ("band",3072)
+            if splits.get(tier,{}).get("passed"):
+                controls.append(score(("split",cy/("join"+tier+".png"),"mixed",ceil,
+                                       splits[tier]["sum_render_ms"],"split"+str(ceil))))
         for path in (prior,new):
             for entry,meta in trials(path):
                 q = score(entry)

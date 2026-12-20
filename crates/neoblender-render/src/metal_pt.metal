@@ -5469,7 +5469,9 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
                 tp/=survive;
             }
         }
-        bool delta=glass && alpha==0.f && (P.guide_mode&0x40u);
+        // In this opaque-intersection kernel FC_HAS_TRANSPARENT certifies
+        // a scene of *exact* (roughness zero) delta dielectric materials.
+        bool delta=glass && (FC_HAS_TRANSPARENT || (alpha==0.f && (P.guide_mode&0x40u)));
         // Even a narrow conductor has a dim tail. Without a light
         // proposal the adaptive pilot can observe only zeros in the
         // reflection and permanently erase that tail.
@@ -5529,7 +5531,7 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
             if(!sample_delta_glass(cl,wi,ub.w,wo,f,pdf,label))break;
             if(strata)carry=clamp(label==L_GLOSSY?ub.w/pdf:1.f-(1.f-ub.w)/pdf,0.f,0.99999994f);
             tp*=f/pdf;
-        }else if(glass){
+        }else if(!FC_HAS_TRANSPARENT && glass){
             // Without next-event estimation or blur there is no use
             // for a refraction Jacobian. The reflection mixture still
             // evaluates its complete proposal even on these paths.

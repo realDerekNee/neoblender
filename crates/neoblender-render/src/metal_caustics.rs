@@ -56,6 +56,8 @@ pub(super) fn studio_supported(p: &Params, mats: &[MatG], lights: &[LightG], spp
 /// Upper bound over every transmissive material used by studio_eye.
 /// Class 1 cannot run the explicit light branch on a dielectric. Class
 /// 2 additionally has identically zero reciprocal loss in studio_curves.
+/// Class 3 contains only mathematically smooth transmissive interfaces.
+/// The caller must also require that delta glass is enabled for class 3.
 /// These are the shader's existing cut-offs, not roughness substitutions.
 pub(super) fn studio_class(mats: &[MatG]) -> usize {
     let mut class = None;
@@ -64,7 +66,7 @@ pub(super) fn studio_class(mats: &[MatG]) -> usize {
         if !(alpha < 0.035) {
             return 0;
         }
-        let k = if alpha <= 1e-4 { 2 } else { 1 };
+        let k = if m.base[3] == 0. { 3 } else if alpha <= 1e-4 { 2 } else { 1 };
         class = Some(class.map_or(k, |v: usize| v.min(k)));
     }
     class.unwrap_or(0)
@@ -651,6 +653,9 @@ mod tests {
         assert!(table[KNOTS..KNOTS + 2].iter().all(|k| k[..3] == [0.; 3]));
         assert!(table[KNOTS + 2..].iter().all(|k| *k == [0.; 4]));
         b.p1[2] = 1.;
+        b.base[3] = 0.;
+        assert_eq!(studio_class(&[b]), 3);
+        assert_eq!(studio_class(&[a, b]), 2);
         for (rough, class) in [(0.01, 2), (0.01001, 1), (0.187, 1), (0.1871, 0), (f32::NAN, 0)] {
             b.base[3] = rough;
             assert_eq!(studio_class(&[b, a]), class);

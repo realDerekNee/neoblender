@@ -7,7 +7,7 @@ import unittest
 
 from PIL import Image
 
-from glass_seven import check_split, plan, plans, seeds
+from glass_seven import check_split, checked_reference, plan, plans, seeds
 from round_seven import interval
 
 
@@ -31,12 +31,24 @@ class TestR7(unittest.TestCase):
             self.assertGreaterEqual(len(rows),4)
             self.assertEqual(len(rows)%2,0)
             self.assertEqual(sum(r[1] for r in rows[::2]),sum(r[1] for r in rows[1::2]))
-            self.assertEqual(sum(r[1] for r in rows),4608 if k in ("fixed","ring") else 8192)
+            stem = k.rstrip("0123456789")
+            if k != stem:
+                self.assertEqual(rows[:len(plan(stem))],plan(stem))
+                self.assertEqual(len(set(r[2] for r in rows)),len(rows))
+                continue
+            total = 4608 if k in ("fixed","ring") else 3072 if k=="band" else 8192
+            self.assertEqual(sum(r[1] for r in rows),total)
             for _, n, seed, denoise in rows:
                 self.assertLessEqual(n,2048)
                 self.assertNotIn(seed,seen)
-                self.assertEqual(denoise,k=="ring")
+                self.assertEqual(denoise,k in ("ring","band"))
                 seen.add(seed)
+
+    def test_first_qualified_mean(self):
+        d = {"small":{"passed":True},"whisky":{"passed":False}}
+        self.assertIsNone(checked_reference(d,"whisky"))
+        d.update(whisky16={"passed":True},whisky12={"passed":True})
+        self.assertEqual(checked_reference(d,"whisky"),"whisky12")
 
     def test_no_admission_without_receipts_or_over_40db(self):
         with TemporaryDirectory() as tmp:

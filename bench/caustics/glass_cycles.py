@@ -169,7 +169,7 @@ else:
         assert "r7" in dest.parts and "product6" in dest.parts and meta["auto_tile"] == 768
         samples, seed, adaptive = map(int, arg.split("_"))
         assert 0 < samples <= 2048 and seed > 0 and adaptive in (0, 1)
-        assert name in ("ring", "whisky") and not (adaptive and name != "ring")
+        assert name in ("ring", "whisky", "water") and not (adaptive and name != "ring")
         tiers[stage] = c.samples = samples
         c.seed = seed
         if adaptive:
