@@ -13,9 +13,9 @@ from product_linear import load
 from trace_breakdown import SAFE, dump, execute
 from trace_independent import plan as selection
 
-SNAPSHOT = "73ff0bdc5db0"
-EXE = pm.work / "v104/gpu_bench"
-UNIT = pm.work / "v104/metal_budget_tests"
+SNAPSHOT = "f14fd19122df"
+EXE = pm.work / "v105/gpu_bench"
+UNIT = pm.work / "v105/metal_budget_tests"
 
 
 def plan(root):
@@ -40,8 +40,10 @@ def plan(root):
     if opt != paced:
         arms.append(("refCurve", paced))
     arms.append(("refJoin", join))
+    view = {**join, "NB_CORE_AGX_FLOOR": "1"}
+    arms.append(("refView", view))
     arms += [
-        (name, {**join, "NB_CORE_INLINE_OPAQUE": str(k)})
+        (name, {**view, "NB_CORE_INLINE_OPAQUE": str(k)})
         for k, name in enumerate(("refHit", "refShadow", "refAll"), 1)
     ]
     jobs = []
