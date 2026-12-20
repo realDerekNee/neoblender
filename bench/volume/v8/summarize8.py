@@ -14,12 +14,14 @@ def run(out):
     out.mkdir(exist_ok=True, parents=True)
     groups = defaultdict(dict)
     all_rows = []
+    native_costs = []
     for n, i, engine, preset, p, seconds, png, first in readings(base):
         if i not in frames:
             continue
         raw = assess(n, i, p)
         if engine == "neo":
             entry = next(x for x in load(p.parent / "cost.jsonl") if x["name"] == p.stem)
+            native_costs.append(dict(path=str(p), scene=n, setting=preset, frame=i, **entry))
             cap = entry["spp"]
             minimum = entry.get("minimum", cap)
             actual = entry.get("effective", cap)
@@ -54,6 +56,7 @@ def run(out):
         group[i] = row
         all_rows.append(row)
     table(out / "scores.csv", all_rows)
+    (out / "native.jsonl").write_text("".join(json.dumps(r) + "\n" for r in native_costs))
     summary = []
     for (n, engine, preset), group in sorted(groups.items()):
         row = next(iter(group.values()))
