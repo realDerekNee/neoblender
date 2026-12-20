@@ -15,6 +15,9 @@ REPORT = WORK / "neoblender-renderer"
 SCRIPT = REPORT / "tools/gpu_lock.py"
 sys.path.insert(0, str(ROOT / "bench/core"))
 import quiet
+from studio_idle import Monitor
+
+workers = Monitor()
 
 
 def locked(args, **kwargs):
@@ -41,7 +44,7 @@ def locked(args, **kwargs):
 def competitors(job, counters):
     # The video CLI pipes frames to its own FFmpeg process. Its cost belongs
     # to this run. Another encoder invalidates the entire measurement.
-    busy = quiet.competing(job, counters)
+    busy = workers.screen(quiet.competing(job, counters), running=True)
     if not busy:
         return []
     pairs = subprocess.check_output(["ps", "-ax", "-o", "pid=,ppid="], text=True)
@@ -89,7 +92,7 @@ def inside(args, owner=None):
             print("DISCARD expired GPU slot", file=sys.stderr)
             return 76
         counters = {}
-        busy = quiet.competing(counters=counters)
+        busy = workers.screen(quiet.competing(counters=counters))
         if busy:
             print("Discard: other processes", busy, file=sys.stderr)
             return 75

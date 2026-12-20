@@ -77,9 +77,25 @@ class QueueClient(unittest.TestCase):
             self.assertEqual(locked.inside(["dummy"]), 76)
             start.assert_not_called()
 
+    def test_idle_worker_requires_continuity(self):
+        from studio_idle import Monitor, still_idle
+        old = (1, 2, 3, 4, 5, 100, 10)
+        new = (1, 2, 3, 4, 5, 5100, 700000010)
+        self.assertTrue(still_idle(old, new))
+        for index in range(6):
+            changed = list(new)
+            changed[index] += 1_000_000
+            self.assertFalse(still_idle(old, tuple(changed)))
+        m = Monitor()
+        busy = [("1234", "Blender")]
+        with patch("studio_idle.sample", return_value=new):
+            self.assertEqual(m.screen(busy, running=True), busy)
+        m.previous["1234"] = old
+        self.assertTrue(m.screen([], running=True))
+
     def test_competitor_rejects_before_launch(self):
         self.busy.return_value = [("1234", "Blender")]
-        with patch.object(locked.subprocess, "Popen") as start:
+        with patch("studio_idle.sample", return_value=None), patch.object(locked.subprocess, "Popen") as start:
             self.assertEqual(locked.inside(["dummy"]), 75)
             start.assert_not_called()
 
@@ -140,8 +156,12 @@ class QueueClient(unittest.TestCase):
         import stills
         for scene, caps in (("phone_dark", [160, 256]), ("perfume_glass", [160, 512]),
                             ("speaker_light", [64])):
-            with patch.object(stills, "run") as render:
+            with (patch.object(stills, "run") as render,
+                  patch.object(stills, "prepare_reference") as create,
+                  patch.object(stills, "reference", return_value=self.tmp / "common.png")):
                 stills.main("test", [scene])
+                create.assert_called_once_with(stills.REPORT / "integrated/test/stills", scene)
+                self.assertTrue(all(c.args[-1] == self.tmp / "common.png" for c in render.call_args_list))
                 rows = [c.args for c in render.call_args_list]
                 self.assertEqual([r[4] for r in rows], [scene] * (1 + len(caps) * 3))
                 self.assertEqual([int(r[1][5]) for r in rows[1:]], [n for n in caps for _ in stills.SEEDS])
