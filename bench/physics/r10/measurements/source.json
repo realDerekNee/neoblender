@@ -1,0 +1,17 @@
+{
+  "revision": "d4b69a442f04b012b2b04eb5f411d219305547f7",
+  "tree": "4ffb8e74f27af92c452304d637792ffc1c80d573",
+  "integrated_r8": "9d302e63",
+  "followups": [
+    "2198307c",
+    "85240dbd"
+  ],
+  "white": "NB_PHYSICS_REFERENCE=1 cargo test --release --offline --locked -p neoblender-render --lib physics_reference_tests -- --ignored",
+  "adapter": "integrated bench-linear, material name for RandomWalk",
+  "hash": {
+    "integrated": "b3e52e41ac510254c3243270e7e4ecc557e0e146b63efcdee7bee4a1cacec290",
+    "probe/instrument.rs": "8f5ce0bbfcee51cc3149a87af188fe97633be814c16321ad2ef2566d2f26c1ec",
+    "base/Cargo.lock": "e2f18fb27b0280d6020991dcaba3a60a8f7b818d413ff17a744daa875daac5d0",
+    "base/crates/neoblender-render/src/metal_pt.metal": "649c06defb56333ae8206044a66b39164f5de0fdb8df87bcdd8a68e34f89de86"
+  }
+}
