@@ -6,7 +6,7 @@ import bpy
 
 job = json.loads(sys.argv[sys.argv.index("--") + 1])
 out = Path(job["out"])
-sc = bpy.context.scene
+sc = bpy.data.scenes[job["loaded_scene"]] if job.get("loaded_scene") else bpy.context.scene
 r = sc.render
 r.resolution_x = round(job["height"] * r.resolution_x / r.resolution_y)
 r.resolution_y = job["height"]

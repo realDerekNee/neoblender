@@ -42,6 +42,10 @@ from materials import (
 
 start = time.perf_counter()
 dependencies = sorted(set(bpy.utils.blend_paths(absolute=True, packed=False)))
+if job.get("loaded_scene"):
+    # Appended brushes can retain a reference to the input itself.
+    dependencies = [p for p in dependencies if p not in job["factory_brushes"]
+                    and str(Path(p).resolve()) != job["scene_source"]]
 if (job.get("shared_input") or job.get("parallel_open")) and dependencies:
     raise ValueError("a relocated .blend must be self-contained")
 load_ms = (time.time_ns() - int(os.environ["NB_BENCH_LAUNCH_NS"])) / 1.0e6
@@ -794,7 +798,7 @@ if not job.get("live"):
     if job.get("material_workers"):
         # Reading local material IDs cannot reproduce library-qualified names,
         # scene-driven parameters or per-scene texture limits.
-        if (bpy.data.libraries or sc.frame_current != 1 or sky_cards
+        if ((bpy.data.libraries and not job.get("loaded_scene")) or sc.frame_current != 1 or sky_cards
                 or (sc.render.use_simplify and sc.cycles.texture_limit_render != "OFF")
                 or any(m.animation_data or (m.node_tree and m.node_tree.animation_data)
                        for m in bpy.data.materials)
