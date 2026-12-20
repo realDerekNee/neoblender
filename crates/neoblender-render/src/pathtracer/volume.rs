@@ -120,11 +120,7 @@ impl Forward {
         let rr = self.roulette();
         let mut q = 1.;
         if active && sample {
-            let prior: V = std::array::from_fn(|i| self.tp[i].abs() * (tr[i] + albedo[i] * (1. - tr[i]) * self.tp[i]));
-            let sum = prior.iter().sum::<f32>();
-            if sum > 0. {
-                q = (dot(prior, tr) / sum).clamp(0., 1.);
-            }
+            q = dot(flight_channels(self.tp, tr, albedo), tr).clamp(0., 1.);
         }
         if boundary {
             q *= rr;
@@ -288,7 +284,58 @@ fn spans(l: &neoblender_ir::Liquid, o: V, d: V, end: f32, lo: f32, hi: f32) -> [
     let (u, v) = bounds(l.center, l.size, o, d, end).unwrap_or((t, t));
     [(lo, s), (u, v), (t, hi)]
 }
+// Channel probabilities must reflect both the incoming path and the current
+// interval. The deterministic forward-emitter estimator uses the same law.
+fn flight_channels(tp: V, tr: V, albedo: V) -> V {
+    let prior: V = std::array::from_fn(|i| tp[i].abs() * (tr[i] + albedo[i] * (1. - tr[i]) * tp[i]));
+    let sum = prior.iter().sum::<f32>();
+    if sum > 1e-20 {
+        scale(prior, 1. / sum)
+    } else {
+        [1. / 3.; 3]
+    }
+}
+
+// First sample scatter vs escape; on escape, remap only that variate. The
+// other one stays independent for eventual channel selection in a later span.
+// Charging transmission by the actual escape PDF matters under a subsequent
+// nonlinear indirect-light cap even if two proposals agree without the cap.
+fn flight_span(ext: V, scatter: V, len: f32, tp: V, weight: &mut V, select: f32, draw: &mut f32) -> Option<f32> {
+    let tr = scale(ext, -len).map(f32::exp);
+    if super::maxc(scatter) <= 0. {
+        *weight = super::mul(*weight, tr);
+        return None;
+    }
+    let albedo = std::array::from_fn(|i| scatter[i] / ext[i].max(1e-30));
+    let channel = flight_channels(super::mul(tp, *weight), tr, albedo);
+    let mass = super::mul(channel, tr.map(|x| 1. - x));
+    let p = mass.iter().sum::<f32>().clamp(0., 1.);
+    if *draw >= p || p <= 0. {
+        let inv = 1. / (1. - p).max(1e-30);
+        *draw = ((*draw - p) * inv).min(0.99999994);
+        *weight = super::mul(*weight, scale(tr, inv));
+        return None;
+    }
+    let r = select.min(0.99999994) * p;
+    let mut k = if r < mass[0] {
+        0
+    } else if r < mass[0] + mass[1] {
+        1
+    } else {
+        2
+    };
+    if mass[k] <= 0. {
+        k = mass.iter().position(|x| *x > 0.).unwrap();
+    }
+    let dt = (-(1. - (*draw / p) * (1. - tr[k])).max(1e-30).ln() / ext[k].max(1e-30)).min(len);
+    let through = scale(ext, -dt).map(f32::exp);
+    let density = dot(channel, super::mul(ext, through));
+    *weight = super::mul(*weight, scale(super::mul(scatter, through), 1. / density.max(1e-30)));
+    Some(dt)
+}
+
 fn liquid_flight(
+    tp: V,
     l: &neoblender_ir::Liquid,
     o: V,
     d: V,
@@ -297,10 +344,8 @@ fn liquid_flight(
     g: f32,
     u: [f32; 4],
 ) -> (V, Option<(f32, V)>) {
-    let chan = ((u[0] * 3.) as usize).min(2);
-    let target = -(1. - u[1]).max(1e-8).ln();
-    let mut depth = [0.; 3];
-    let norm = |w: V| scale(w, 3. / (w[0] + w[1] + w[2]).max(1e-30));
+    let mut weight = [1.; 3];
+    let mut draw = u[1];
     let mut from = interval.0;
     let mut analytic = spans(l, o, d, interval.1, interval.0, interval.1)
         .into_iter()
@@ -331,18 +376,11 @@ fn liquid_flight(
         } else {
             (sigma, sigma, g)
         };
-        if depth[chan] + ext[chan] * (b - a) > target {
-            let dt = (target - depth[chan]) / ext[chan];
-            let tr = add(depth, scale(ext, dt)).map(|x| (-x).exp());
-            let pdf = super::avg(super::mul(ext, tr)).max(1e-30);
-            return (
-                scale(super::mul(scatter, tr), 1. / pdf),
-                Some((a + dt, direction(d, g, u))),
-            );
+        if let Some(dt) = flight_span(ext, scatter, b - a, tp, &mut weight, u[0], &mut draw) {
+            return (weight, Some((a + dt, direction(d, g, u))));
         }
-        depth = add(depth, scale(ext, b - a));
     }
-    (norm(depth.map(|x| (-x).exp())), None)
+    (weight, None)
 }
 
 /// Trilinear cells, analytic bands or homogeneous density in the outer domain.
@@ -392,7 +430,7 @@ fn infinite_flight_marginalizes_clear_channels() {
         ([0., 1., 0.], [1.5, 0., 1.5]),
         ([0.; 3], [1.; 3]),
     ] {
-        let (weight, scatter) = flight(None, sigma, o, d, inf, 0., [0.1, 0.4, 0.5, 0.2]);
+        let (weight, scatter) = flight([1.; 3], None, sigma, o, d, inf, 0., [0.1, 0.4, 0.5, 0.2]);
         assert!(scatter.is_none());
         assert_eq!(weight, expected);
     }
@@ -436,7 +474,16 @@ pub(super) fn transmit(b: Option<&FogBox>, sigma: V, o: V, d: V, end: f32) -> V 
 /// Sample an indirect continuation. The RGB mixture is normalized separately
 /// for a real scatter (density) and for a ray reaching the surface (mass).
 /// Smoke has piecewise-constant extinction in the same cells as transmit.
-pub(super) fn flight(b: Option<&FogBox>, sigma: V, o: V, d: V, end: f32, g: f32, u: [f32; 4]) -> (V, Option<(f32, V)>) {
+pub(super) fn flight(
+    tp: V,
+    b: Option<&FogBox>,
+    sigma: V,
+    o: V,
+    d: V,
+    end: f32,
+    g: f32,
+    u: [f32; 4],
+) -> (V, Option<(f32, V)>) {
     let (lo, hi) = match b {
         Some(b) => match segment(b, o, d, end) {
             Some(seg) => seg,
@@ -445,7 +492,7 @@ pub(super) fn flight(b: Option<&FogBox>, sigma: V, o: V, d: V, end: f32, g: f32,
         None => (0., end),
     };
     if let Some(l) = b.and_then(|b| b.liquid.as_ref()) {
-        return liquid_flight(l, o, d, (lo, hi), sigma, g, u);
+        return liquid_flight(tp, l, o, d, (lo, hi), sigma, g, u);
     }
     let rate = sigma[((u[0] * 3.) as usize).min(2)];
     let target = if rate > 0. {
@@ -582,7 +629,7 @@ mod tests {
                         }
                         for j in 0..30 {
                             let u = [0.24, (j as f32 + 0.5) / 30., 0.65, 0.83];
-                            let path = |z| flight(Some(z), sigma, p, d, t, 0.2, u);
+                            let path = |z| flight([1.; 3], Some(z), sigma, p, d, t, 0.2, u);
                             let (a, pa) = path(&b);
                             let (e, pe) = path(&m);
                             assert!(super::super::maxc(sub(a, e).map(f32::abs)) < 1e-5);
@@ -714,6 +761,67 @@ mod tests {
     }
 
     #[test]
+    fn tinted_flight_and_lamp_agree_before_and_after_non_linear_cap() {
+        // One colored liquid chord with no geometric boundary in its interior.
+        // An equal-channel mixture integrates Beer correctly but produces the
+        // wrong escape frequency (and therefore the wrong capped expectation).
+        let mut b = bottle();
+        let l = b.liquid.as_mut().unwrap();
+        l.scatter = [0.79, 0.28, 0.45];
+        l.absorb = [0.26, 3.48, 1.48];
+        let ext = add(l.scatter, l.absorb);
+        let len = 0.78;
+        let tr = scale(ext, -len).map(f32::exp);
+        let tp = [1., 0.24, 0.7];
+        let albedo = std::array::from_fn(|i| l.scatter[i] / ext[i]);
+        let mut end = Forward { tp, mass: 1. };
+        end.advance(tr, albedo, true, true, false);
+        let lamp = [100., 6., 72.];
+        let physical = super::super::mul(lamp, tr);
+        let n = 8192;
+        let mut escapes = 0;
+        let mut unbounded = [0f64; 3];
+        let mut capped = [0f64; 3];
+        for i in 0..n {
+            let u = [
+                ((i * 3559 % n) as f32 + 0.5) / n as f32,
+                (i as f32 + 0.5) / n as f32,
+                0.3,
+                0.7,
+            ];
+            let (w, hit) = flight(tp, Some(&b), [0.; 3], [-0.39, 0., 0.], [1., 0., 0.], len, 0., u);
+            if hit.is_some() {
+                continue;
+            }
+            escapes += 1;
+            let c = super::super::mul(lamp, w);
+            let attenuation = (30. / c.iter().sum::<f32>()).min(1.);
+            for j in 0..3 {
+                unbounded[j] += c[j] as f64 / n as f64;
+                capped[j] += (c[j] * attenuation) as f64 / n as f64;
+            }
+        }
+        assert!((escapes as f32 / n as f32 - end.mass).abs() < 0.00015);
+        let factor = (30. * end.mass / physical.iter().sum::<f32>()).min(1.);
+        for j in 0..3 {
+            assert!((unbounded[j] as f32 - physical[j]).abs() < 0.02);
+            assert!((capped[j] as f32 - physical[j] * factor).abs() < 0.005);
+        }
+    }
+
+    #[test]
+    fn zero_scatter_absorbs_without_generating_a_path_or_spending_a_dimension() {
+        let mut u = 0.375;
+        let mut w = [1.; 3];
+        assert_eq!(
+            flight_span([0., 0.5, 1.], [0.; 3], 2., [1.; 3], &mut w, 0.4, &mut u),
+            None
+        );
+        assert_eq!(u, 0.375);
+        assert_eq!(w, [1., (-1f32).exp(), (-2f32).exp()]);
+    }
+
+    #[test]
     fn nested_free_flight_matches_beer_lambert() {
         let b = bottle();
         let s = [0.3, 0.2, 0.1];
@@ -726,7 +834,7 @@ mod tests {
         for i in 0..n {
             for k in 0..3 {
                 let u = [(k as f32 + 0.5) / 3., (i as f32 + 0.5) / n as f32, 0.21, 0.36];
-                let (w, event) = flight(Some(&b), s, o, d, 5., 0., u);
+                let (w, event) = flight([1.; 3], Some(&b), s, o, d, 5., 0., u);
                 if let Some((t, _)) = event {
                     let r = (t - 2.).abs();
                     assert!(r <= 0.4 || (0.8..=1.).contains(&r));
@@ -808,7 +916,7 @@ mod tests {
             for c in 0..3 {
                 for i in 0..n {
                     let u = [(c as f32 + 0.5) / 3., (i as f32 + 0.5) / n as f32, 0.7, 0.33];
-                    let (w, event) = flight(Some(&b), sigma, o, d, f32::INFINITY, 0.42, u);
+                    let (w, event) = flight([1.; 3], Some(&b), sigma, o, d, f32::INFINITY, 0.42, u);
                     total = add(total, w);
                     if let Some((t, v)) = event {
                         assert!((2.0..4.0).contains(&t));
@@ -834,7 +942,7 @@ mod tests {
             let n = 8192;
             for i in 0..n {
                 let u = [0.5, 0.3, (i as f32 + 0.5) / n as f32, 0.33];
-                let (_, event) = flight(None, [0.3; 3], [0.; 3], d, f32::INFINITY, g, u);
+                let (_, event) = flight([1.; 3], None, [0.3; 3], [0.; 3], d, f32::INFINITY, g, u);
                 let (_, v) = event.unwrap();
                 moment += dot(v, d);
             }

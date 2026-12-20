@@ -2664,6 +2664,14 @@ inline float3 flight_prior(constant Params &p, device const float4 *history, uin
     return clamp(s.xyz/max(t.xyz,1e-12f),0.f,1.f)/max(loss,1e-6f);
 }
 
+// Match the conditional mixture used by the terminal emitter. Use the
+// incoming throughput at each span, including earlier no-scatter weights.
+inline float3 flight_channels(float3 tp, float3 tr, float3 albedo) {
+    float3 prior=abs(tp)*(tr+albedo*(1.f-tr)*tp);
+    float sum=prior.x+prior.y+prior.z;
+    return sum>1e-20f ? prior/sum : float3(1.f/3.f);
+}
+
 // Draw the scatter/transmit choice and the distance separately. A quarter
 // of the proposal always follows physical extinction. Account for the
 // mixture before any later indirect clamp, even after alpha-only surfaces.
@@ -2675,12 +2683,14 @@ inline bool guide_span(float3 ext,float3 scatter,float len,float3 throughput,flo
     if (maxc(scatter)<=0.f) { weight*=tr; return false; }
     float3 lost=1.f-tr;
     float3 albedo=scatter/max(ext,1e-30f);
-    float3 weights=abs(throughput)*(albedo*lost*throughput+tr);
-    float norm=weights.x+weights.y+weights.z;
-    float3 channel=norm>1e-20f ? weights/norm : float3(1.f/3.f);
-    float3 target=prior.x<0.f ? float3(0.5f) : min(1.f,maxc(lost)*prior);
-    float3 pdf=channel*select(float3(0.f),0.25f*lost+0.75f*target,lost>0.f);
-    float p=pdf.x+pdf.y+pdf.z;
+    float3 channel=flight_channels(throughput,tr,albedo);
+    float3 pdf=channel*lost;
+    bool guided=FC_HAS_TRANSPARENT && prior.x>=EMPTY_HISTORY;
+    if(guided){
+        float3 target=prior.x<0.f ? float3(0.5f) : min(1.f,maxc(lost)*prior);
+        pdf=channel*select(float3(0.f),0.25f*lost+0.75f*target,lost>0.f);
+    }
+    float p=saturate(pdf.x+pdf.y+pdf.z);
     if (u.y>=p || p<=0.f) {
         float inv=1.f/max(1.f-p,1e-30f);
         u.y=min((u.y-p)*inv,0.99999994f);
@@ -2692,7 +2702,7 @@ inline bool guide_span(float3 ext,float3 scatter,float len,float3 throughput,flo
     if (pdf[ch]==0.f) ch=pdf.y>0.f ? 1u : (pdf.x>0.f ? 0u : 2u);
     dist=min(len,-log(max(1.f-lost[ch]*(u.y/p),1e-30f))/max(ext[ch],1e-30f));
     float3 through=exp(-dist*ext);
-    float density=dot(pdf,ext*through/max(lost,1e-30f));
+    float density=guided ? dot(pdf,ext*through/max(lost,1e-30f)) : dot(channel,ext*through);
     weight*=scatter*through/max(density,1e-30f);
     return true;
 }
@@ -2718,9 +2728,7 @@ inline float forward_step(thread float3 &tp,thread float &mass,float3 tr,float3 
     float rr=sqrt(clamp(maxc(tp),0.f,1.f));
     float q=1.f;
     if(active && flight) {
-        float3 prior=abs(tp)*(tr+albedo*(1.f-tr)*tp);
-        float sum=prior.x+prior.y+prior.z;
-        if(sum>0.f) q=clamp(dot(prior,tr)/sum,0.f,1.f);
+        q=saturate(dot(flight_channels(tp,tr,albedo),tr));
     }
     if(boundary) q*=rr;
     mass*=q;
@@ -2793,9 +2801,6 @@ inline bool nested_flight(thread const Ctx &c,float3 o,float3 d,float end,float2
     if(liquid.y<=liquid.x)liquid=float2(wall.y);
     float3 starts=float3(seg.x,liquid.x,wall.y);
     float3 ends=float3(wall.x,liquid.y,seg.y);
-    float3 depth=0.f;
-    uint channel=min(2u,uint(u.x*3.f));
-    float target=-log(max(1.f-u.y,1e-8f));
     CrossingsG skin={0.f,seg.y,false,0u}, fluid=skin;
     float2 pair=u.xy;
     float cursor=seg.x;
@@ -2828,38 +2833,20 @@ inline bool nested_flight(thread const Ctx &c,float3 o,float3 d,float end,float2
         if(len<=0.f)continue;
         float3 scatter=wet?P.liquid_s.xyz:sigma;
         float3 ext=wet?scatter+P.liquid_a.xyz:sigma;
-        if(FC_HAS_TRANSPARENT && prior.x>=EMPTY_HISTORY) {
-            tau+=len*maxc(ext);
-            float dist;
-            if(!guide_span(ext,scatter,len,tp*weight,prior,pair,weight,dist)) continue;
-            t=start+dist;
-            float pdf;
-            if(wet)wo=liquid_direction(P,o+d*t,d,u.zw,weight);
-            else wo=sample_hg(d,P.fog_anisotropy,u.z,u.w,pdf);
-            return true;
-        }
-        if(target<depth[channel]+len*ext[channel]){
-            float dist=(target-depth[channel])/ext[channel];
-            float3 tr=exp(-depth-dist*ext);
-            t=start+dist;
-            weight=scatter*tr/max(avg3(ext*tr),1e-30f);
-            float pdf;
-            if(wet)wo=liquid_direction(P,o+d*t,d,u.zw,weight);
-            else wo=sample_hg(d,P.fog_anisotropy,u.z,u.w,pdf);
-            return true;
-        }
-        depth+=len*ext;
+        if(FC_HAS_TRANSPARENT && prior.x>=EMPTY_HISTORY) tau+=len*maxc(ext);
+        float dist;
+        if(!guide_span(ext,scatter,len,tp*weight,prior,pair,weight,dist)) continue;
+        t=start+dist;
+        float pdf;
+        if(wet)wo=liquid_direction(P,o+d*t,d,u.zw,weight);
+        else wo=sample_hg(d,P.fog_anisotropy,u.z,u.w,pdf);
+        return true;
     }
-    if(FC_HAS_TRANSPARENT && prior.x>=EMPTY_HISTORY)return false;
-    float3 tr=exp(-depth);
-    weight=tr/max(avg3(tr),1e-30f);
     return false;
 }
 
-// RGB free flight for indirect transport only. Draw one uniformly chosen
-// extinction channel, divide by the mixture's event density or survival
-// probability. In smoke, invert the same piecewise-constant cells as fog_tr.
-// One continuing ray per lane. A long or optically thick ray cannot extend the loop.
+// Indirect free flight. Nested media use conditional channel probabilities;
+// plain fog and smoke retain the uniform channel proposal.
 inline bool volume_flight(thread const Ctx &c, float3 o, float3 d, float end, float3 sigma,
                           float4 u, thread float3 &weight, thread float &t, thread float3 &wo,
                           float3 tp,float3 prior,thread float &tau) {

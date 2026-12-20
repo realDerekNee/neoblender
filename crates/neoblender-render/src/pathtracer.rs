@@ -3270,7 +3270,7 @@ fn trace_path<const SPLIT: bool>(
                 }
             }
             let tr_geo = if !terminate_next && n_vol < ctx.volume_bounces && bounce < ctx.max_bounce {
-                let (weight, scatter) = volume::flight(medium, sigma_t, o, d, t_geo, ctx.fog_anisotropy, s.next4());
+                let (weight, scatter) = volume::flight(tp, medium, sigma_t, o, d, t_geo, ctx.fog_anisotropy, s.next4());
                 if let Some((t, wo)) = scatter {
                     tp = mul(tp, weight);
                     o = add(o, scale(d, t));
