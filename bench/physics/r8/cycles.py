@@ -42,6 +42,14 @@ for ob in lamps:
     print('Lamp',ob.name,a.type,a.energy,tuple(a.color),getattr(a,'shadow_soft_size',None),ob.visible_shadow,a.use_shadow,ob.visible_volume_scatter,getattr(a,'normalize',None),describe(a.node_tree) if a.node_tree else None)
 print('Scene', v.name,sc.camera.name,c.transparent_max_bounces,c.max_bounces,c.use_light_tree,sc.world.cycles.sampling_method,sc.camera.data.clip_end,sc.camera.data.dof.use_dof,sc.camera.data.dof.aperture_fstop,flush=True)
 print('Shadow',[(m.name,m.use_transparent_shadow) for m in bpy.data.materials if any(n.type=='BSDF_TRANSPARENT' for n in (m.node_tree.nodes if m.node_tree else []))],flush=True)
+if case=='magenta':
+    tree=bpy.data.materials['glass_diamond.001'].node_tree
+    for n in tree.nodes:
+        if n.type=='NORMAL_MAP':
+            inp=n.inputs['Color']
+            tree.links.remove(inp.links[0])
+            inp.default_value=(1,0,1,1)
+if case=='nobristle':bpy.data.objects['poker_bristle'].hide_render=True
 if 'dry' in case or case=='direct':
     for node in world.nodes:
         if node.type=='OUTPUT_WORLD':
