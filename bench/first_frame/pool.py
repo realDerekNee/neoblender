@@ -109,7 +109,7 @@ class Hosts(ExitStack):
                 proc.kill()
                 proc.wait()
 
-    def prepare(self, scene, threads, *, cycles=False, workers=2, world=0, split=False):
+    def prepare(self, scene, threads, *, cycles=False, workers=2, world=0, split=False, subdivision=False):
         # Command-line thread budgets must match the one-shot captures:
         # serial subdivision for classroom, six graph threads for Monster.
         budget = [threads]*workers
@@ -118,6 +118,11 @@ class Hosts(ExitStack):
         if workers not in (1, 2, 3) or min(budget) < 1 or sum(budget) > 12 or (world and workers < 2):
             raise ValueError("invalid chart worker count or thread budget")
         keys = [("geometry", 1 if scene == "classroom" else 6)] + list(enumerate(budget))
+        if subdivision:
+            if split or cycles or scene != "classroom":
+                raise ValueError("subdivision host requires a single classroom graph")
+            keys[0] = ("geometry", 4)
+            keys.append(("subdiv", 1))
         if split:
             # A different scheduling order can perturb Skin + Subsurf by
             # one float. Keep those meshes together on the serial host.
@@ -150,7 +155,8 @@ class Hosts(ExitStack):
         world = job.get("world_worker", 0)
         threads = chart_threads(workers, world)
         split = bool(job.get("split_collection"))
-        keys, startup = self.prepare(job["name"], threads, workers=workers, world=world, split=split)
+        keys, startup = self.prepare(job["name"], threads, workers=workers, world=world, split=split,
+                                     subdivision=job.get("subdivision_host", False))
         job.update(mip_size=mip, chart_workers=workers, bake_threads=threads, stream_charts=True,
                    eager_shaders=True, parallel_geometry=True, blender_pool=True,
                    host_start=startup, host_ready_ms=(time.time_ns()-start)/1e6, cache_hit=False)
@@ -185,6 +191,20 @@ class Hosts(ExitStack):
         def open_renderer(payload):
             return MetalJob(renderer, payload, start)
 
+        if job.get("subdivision_host"):
+            aux = dict(job, subdivision_worker=True, early_materials=False, pipeline=True)
+            log = folder / "subdivision.log"
+            with Job(self.processes[keys[-1]], src, start, aux, False) as host, log.open("w") as f:
+                events = driver.Events(host, f)
+                try:
+                    capture, result = driver.pipeline(src, folder, job, start, open_job)
+                finally:
+                    events.finish(host)
+            extra, _ = driver.inspect_log(log, host.returncode)
+            if not extra["subdivision_meshes"] or extra["subdivision_meshes"] != capture["stages"]["subdivision_meshes"]:
+                raise ValueError("different subdivision draw sets")
+            capture["subdivision"] = extra
+            return capture, result
         if not split:
             return driver.pipeline(src, folder, job, start, open_job, open_renderer if renderer else None)
         # One auxiliary host, one request. A successful render callback and

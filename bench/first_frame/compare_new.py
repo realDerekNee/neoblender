@@ -27,7 +27,10 @@ def check_hosts(row, engine, barrier, *, height=360):
     if split and (engine != "neo" or row.get("name") != "monster" or not row.get("material_workers")
                   or not row.get("overlap_geometry")):
         raise ValueError("unexpected mesh worker configuration")
-    if (len(hosts) != (1 if engine == "cycles" else 1+row["chart_workers"]+int(split))
+    adjunct = bool(row.get("subdivision_host"))
+    if adjunct and (engine != "neo" or split or row.get("name") != "classroom" or not row.get("native_stream")):
+        raise ValueError("unexpected subdivision worker")
+    if (len(hosts) != (1 if engine == "cycles" else 1+row["chart_workers"]+int(split)+int(adjunct))
             or len({h["pid"] for h in hosts}) != len(hosts)
             or stamp < row["prepared_ns"] or not row["startup_ms"] > 0):
         raise ValueError("invalid host preparation")
@@ -83,6 +86,15 @@ def check_hosts(row, engine, barrier, *, height=360):
 
 def check_geometry(row, capture, elapsed):
     stages = row["first_stages"]
+    if row.get("subdivision_host"):
+        aux = capture["subdivision"]
+        main = capture["stages"]
+        if (not 0 < aux["subdivision_meshes"] == main["subdivision_meshes"] <= main["subdivision_draws"]
+                or not 0 < aux["ready_ms"] <= elapsed or not 0 < aux["subdivision_bytes"] <= 512 << 20
+                or main["bulk_triangles"] != capture["triangles"]):
+            raise ValueError("missing or incompatible subdivision handoff")
+    if row.get("native_stream") and stages.get("prefix_triangles", 0) != capture["stages"].get("prefix_triangles", 0):
+        raise ValueError("incomplete native prefix")
     if row.get("split_collection"):
         aux = capture["collection"]
         local = capture["stages"].get("static_triangles", 0)
@@ -155,7 +167,8 @@ def compare(neo, cycles, barrier, *, height=360):
                 config += [row.get(k, False) for k in ("fine_bands", "material_workers", "camera_only_bakes")]
                 config += [row.get(k, False) for k in
                            ("overlap_geometry", "stream_mesh", "static_mesh", "bounded_bands", "residual", "defer_full")]
-                config.extend([bool(row.get(k)) for k in ("shared_input", "parallel_open", "group_bands", "native_stream")])
+                config.extend([bool(row.get(k)) for k in ("shared_input", "parallel_open", "group_bands", "native_stream", "scene_only",
+                                                               "subdivision_host")])
                 config.append("blocks" in row.get("shared_input", {}))
                 config.append(row.get("split_collection"))
                 config.append(row.get("preview_pages"))

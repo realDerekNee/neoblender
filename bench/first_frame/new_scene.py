@@ -123,7 +123,7 @@ def measure(args):
     if not cycles and (not args.still_only or not args.pipeline_pack or args.shader_cache):
         raise ValueError("supply a read-only pipeline pack and --still-only")
     if cycles and (args.shader_cache or args.pipeline_pack or args.still_only or args.world_worker
-                   or args.material_workers or args.camera_only_bakes or args.overlap_geometry or args.share_source or args.parallel_open or args.scene_only
+                   or args.material_workers or args.camera_only_bakes or args.overlap_geometry or args.share_source or args.parallel_open or args.scene_only or args.subdivision_host
                    or args.split_collection
                    or args.early_bvh or args.bulk_mesh or args.shared_upload or args.short_pacing
                    or args.render_graph_only or args.group_bands or args.fine_bands or args.bounded_bands or args.static_mesh or args.stream_mesh
@@ -137,7 +137,8 @@ def measure(args):
         begin = time.time_ns()
         workers = 2 if cycles else args.chart_workers
         keys, launched = hosts.prepare(args.scene, chart_threads(workers, args.world_worker), cycles=cycles,
-                                       workers=workers, world=args.world_worker, split=bool(args.split_collection))
+                                       workers=workers, world=args.world_worker, split=bool(args.split_collection),
+                                       subdivision=args.subdivision_host)
         ready = time.time_ns()
         assert launched
         start = request_ns = time.time_ns()
@@ -176,6 +177,10 @@ def measure(args):
                 if not args.material_workers or not args.overlap_geometry or args.scene != "monster":
                     raise ValueError("split mesh requires Monster, local material workers and geometry overlap")
                 job["split_collection"] = args.split_collection
+            if args.subdivision_host:
+                if args.scene != "classroom" or not args.native_stream or not args.render_graph_only:
+                    raise ValueError("parallel subdivision requires the unsplit native classroom stream")
+                job["subdivision_host"] = True
             if args.scene_only:
                 if not (args.share_source and args.split_collection and args.static_mesh) or args.parallel_open:
                     raise ValueError("scene-only loading needs a single shared split input")
@@ -220,6 +225,8 @@ def measure(args):
                     or result["first_stages"].get("bundle_miss") or result["device"] != "metal"):
                 raise ValueError("expected a first render with a shipped binary")
             logs = [folder / "capture.log"] + [folder / f"first-charts{i}.log" for i in range(job["chart_workers"])]
+            if args.subdivision_host:
+                logs.append(folder / "subdivision.log")
             if args.split_collection:
                 logs.append(folder / "collection.log")
             driver.record(folder / "first-capture.json", captured, job)
@@ -262,6 +269,7 @@ def main():
     p.add_argument("--overlap-geometry", action="store_true",
                    help="upload positions and submit the opaque BVH before the preview chart barrier")
     p.add_argument("--material-workers", action="store_true", help="UV workers read local materials only")
+    p.add_argument("--subdivision-host", action="store_true", help="isolate render subdivision on a serial graph")
     p.add_argument("--scene-only", action="store_true", help="read one local scene on the empty main host")
     p.add_argument("--parallel-open", action="store_true", help="open the original on the main host during auxiliary expansion")
     p.add_argument("--share-source", action="store_true", help="expand a self-contained gzip .blend once per request")

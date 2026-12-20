@@ -278,7 +278,8 @@ def corner_color(attributes, mat, mesh, corners, selected, rand, cache=None):
                 if cache is not None and key in cache:
                     gray = cache[key]
                 else:
-                    rgb = data(color_layer.data, "color", 4)[:, :3]
+                    layer = color_layer.data
+                    rgb = (layer if isinstance(layer, np.ndarray) else data(layer, "color", 4))[:, :3]
                     if color_layer.domain == "POINT":
                         rgb = rgb[corners]
                     hi = np.maximum(np.maximum(rgb[:, 0], rgb[:, 1]), rgb[:, 2])
@@ -302,7 +303,7 @@ def corner_color(attributes, mat, mesh, corners, selected, rand, cache=None):
 
 
 def indexed_geometry(f, o, matrix, mesh, batch, attributes, rand):
-    record = batch.get(mesh)
+    record = mesh.record if getattr(mesh, "record", None) is not None else batch.get(mesh)
     if record is None:
         return
     xyz, corners, _, _, parts = record
@@ -548,6 +549,11 @@ class Capture(bpy.types.RenderEngine):
             if early_handoff:
                 profile["graph_eval_ms"] = 1000 * (self_clock - before_geometry)
             assert dg.mode == "RENDER"
+            if job.get("subdivision_worker"):
+                from subdivision import export
+                export(dg, out, int(os.environ["NB_BENCH_LAUNCH_NS"]), profile)
+                self.end_result(self.begin_result(0, 0, 1, 1))
+                return
             camera(dg.scene_eval.camera)
             if early_handoff:
                 profile["camera_ready_ms"] = 1000 * (time.perf_counter()-self_clock)
@@ -585,6 +591,19 @@ class Capture(bpy.types.RenderEngine):
                         shared["batch"].native_lanes()
                 elif job.get("stream_mesh"):
                     shared["batch"].front(out, dg, split_plan, rows, int(os.environ["NB_BENCH_LAUNCH_NS"]))
+
+                other = None
+                if job.get("subdivision_host"):
+                    import subdivision
+                    other = subdivision.Reader(out, int(os.environ["NB_BENCH_LAUNCH_NS"]), profile)
+                    begin = time.perf_counter()
+                    for inst in dg.object_instances:
+                        obj = inst.object
+                        if inst.show_self and obj.type == "MESH" and not subdivision.selected(inst, obj):
+                            shared["batch"].get(obj.data)
+                    profile["prefetched"] = profile["bulk_instances"]
+                    profile["bulk_instances"] = 0
+                    profile["prefetch_ms"] = 1000*(time.perf_counter()-begin)
 
                 def splice():
                     order = split_plan[2]
@@ -658,9 +677,8 @@ class Capture(bpy.types.RenderEngine):
                                 notes.append([o.name, "ray-selective pane omitted"])
                                 continue
                         if o.type == "MESH":
-                            geometry(
-                                f, o, m, o.data, shared, attributes, (i.random_id & 0xFFFFFFFF) / 4294967295.0
-                            )
+                            mesh = other.get(o) if other and subdivision.selected(i, o) else o.data
+                            geometry(f, o, m, mesh, shared, attributes, (i.random_id & 0xFFFFFFFF) / 4294967295.0)
                         elif job.get("stream_mesh"):
                             mesh = shared["batch"].mesh(o)
                             if mesh:
@@ -838,9 +856,13 @@ if not job.get("live"):
     if early_handoff:
         profile["graph_begin_ms"] = (time.time_ns()-int(os.environ["NB_BENCH_LAUNCH_NS"]))/1e6
     bpy.ops.render.render(scene=sc.name)
-    if "error" in result or not result["triangles"]:
+    if "error" in result or not (result["triangles"] or job.get("subdivision_worker")):
+        if job.get("subdivision_worker"):
+            (out / "subdiv.failed").touch()
         raise RuntimeError(result.get("error", "empty capture"))
-    if not early_handoff:
+    if job.get("subdivision_worker"):
+        print("RESULT " + json.dumps(profile), flush=True)
+    elif not early_handoff:
         publish_capture()
     else:
         launch = int(os.environ["NB_BENCH_LAUNCH_NS"])

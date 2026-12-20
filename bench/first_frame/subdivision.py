@@ -1,0 +1,151 @@
+"""Single-threaded subdivision sidecar for an otherwise parallel render graph.
+
+Both hosts open this request's original file. Only object-space data from
+ordinary meshes or collection instances crosses the boundary. Matrices,
+material order, random IDs and visibility always follow the main graph.
+"""
+import json
+import os
+import sys
+import time
+from types import SimpleNamespace
+
+import numpy as np
+
+
+def selected(inst, obj):
+    return (obj.type == "MESH" and any(m.type == "SUBSURF" for m in obj.modifiers)
+            and (not inst.is_instance or (inst.parent and inst.parent.instance_type == "COLLECTION"
+                 and inst.instance_object and inst.instance_object.original == obj.original)))
+
+
+def slots(obj):
+    return [s.material.name_full if s.material else None for s in obj.material_slots]
+
+
+def export(dg, out, started, profile):
+    import bpy
+    from bulk_mesh import Batch
+    seen = {}
+    before = time.perf_counter()
+    path = out / "subdiv.raw"
+    with path.open("xb", buffering=0) as f, Batch(f, profile, bpy.app.version[:2] == (5, 3)
+                                                 and sys.byteorder == "little") as batch:
+        def store(a):
+            if a is None:
+                return None
+            if f.write(a) != a.nbytes:
+                raise OSError("incomplete subdivision record")
+            return a.shape[0]
+
+        for inst in dg.object_instances:
+            if not inst.show_self:
+                continue
+            obj = inst.object
+            if not selected(inst, obj):
+                continue
+            name, mesh = obj.name_full, obj.data
+            if name in seen:
+                if seen[name] != mesh.as_pointer():
+                    raise ValueError("one subdivision ID resolved to multiple meshes")
+                continue
+            seen[name] = mesh.as_pointer()
+            if len(seen) > 4096:
+                raise ValueError("subdivision mesh budget exceeded")
+            rec = batch.get(mesh)
+            if not rec:
+                raise ValueError("empty subdivision output")
+            offset = f.tell()
+            arrays = [store(a) for a in rec[:4]]
+            parts = [[slot, store(loops)] for slot, loops in rec[4]]
+            colors = {}
+            for layer in mesh.color_attributes:
+                if layer.domain in ("CORNER", "POINT"):
+                    data = np.empty(len(layer.data)*4, np.float32)
+                    layer.data.foreach_get("color", data)
+                    colors[layer.name] = [layer.domain, store(data.reshape(-1, 4))]
+            if f.tell() > 512 << 20:
+                raise ValueError("subdivision stream too large")
+            row = dict(start=started, offset=offset, end=f.tell(), name=name, slots=slots(obj),
+                       arrays=arrays, parts=parts, colors=colors)
+            tmp = out / "subdiv.tmp"
+            tmp.write_text(json.dumps(row))
+            os.replace(tmp, out / f"subdiv-{len(seen)}.ready")
+    profile.update(subdivision_meshes=len(seen), subdivision_bytes=path.stat().st_size,
+                   subdivision_ms=1000*(time.perf_counter()-before),
+                   ready_ms=(time.time_ns()-started)/1e6)
+    return profile
+
+
+def unpack(meta, buf, index):
+    offset = 0
+
+    def take(n, width, dtype=np.float32):
+        nonlocal offset
+        if n is None:
+            return None
+        if not 0 < n <= 18_000_000:
+            raise ValueError("bad subdivision length")
+        a = np.frombuffer(buf, dtype, n*width, offset).reshape(n, width)
+        offset += a.nbytes
+        return a
+
+    count, nc, nn, nt = meta["arrays"]
+    if nc != nn or nt not in (None, nc):
+        raise ValueError("bad subdivision attribute length")
+    if any(n is None for n in (count, nc, nn)):
+        raise ValueError("subdivision attributes required")
+    points = take(count, 3)
+    corners = take(nc, 1, np.int32).ravel()
+    normals, tex = take(nn, 3), take(nt, 2)
+    parts = [(slot, take(n, 3, np.int32)) for slot, n in meta["parts"]]
+    colors = {}
+    for name, (domain, n) in meta["colors"].items():
+        if domain not in ("POINT", "CORNER") or n != (nc if domain == "CORNER" else count):
+            raise ValueError("bad color domain")
+        colors[name] = SimpleNamespace(domain=domain, data=take(n, 4))
+    if (offset != len(buf) or not parts or any(loops is None or slot < 0 for slot, loops in parts)
+            or sum(len(loops) for _, loops in parts) > 6_000_000):
+        raise ValueError("incomplete mesh record")
+    return SimpleNamespace(record=(points, corners, normals, tex, parts), color_attributes=colors,
+                           loop_triangles=range(sum(len(loops) for _, loops in parts)),
+                           as_pointer=lambda: -index, slots=meta["slots"])
+
+
+class Reader:
+    def __init__(self, out, started, stats):
+        self.out = out
+        self.started = started
+        self.stats = stats
+        self.used = {}
+        self.end = 0
+        stats.update(subdivision_wait_ms=0., subdivision_draws=0, subdivision_meshes=0)
+
+    def get(self, obj):
+        name = obj.name_full
+        if name not in self.used:
+            index = len(self.used)+1
+            file = self.out / f"subdiv-{index}.ready"
+            begin = time.perf_counter()
+            while not file.exists():
+                if time.perf_counter()-begin > 5 or (self.out / "subdiv.failed").exists():
+                    raise ValueError("subdivision host did not produce a mesh")
+                time.sleep(.00025)
+            self.stats["subdivision_wait_ms"] += 1000*(time.perf_counter()-begin)
+            meta = json.loads(file.read_text())
+            if (meta["name"] != name or meta["start"] != self.started or
+                    meta["offset"] != self.end or not self.end < meta["end"] <= 512 << 20):
+                raise ValueError("subdivision request or draw order changed")
+            with (self.out / "subdiv.raw").open("rb") as stream:
+                stream.seek(self.end)
+                buf = stream.read(meta["end"]-self.end)
+                if len(buf) != meta["end"]-self.end:
+                    raise ValueError("short subdivision read")
+            self.end = meta["end"]
+            self.used[name] = unpack(meta, buf, index)
+            self.stats["subdivision_meshes"] = index
+        record = self.used[name]
+        if slots(obj) != record.slots:
+            raise ValueError("subdivision material slots changed")
+        self.stats["subdivision_draws"] += 1
+        return record
