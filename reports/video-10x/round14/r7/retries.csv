@@ -1,0 +1,13 @@
+scene,stream,log,first,action,frame,attempt_sample,failed_process_s,discarded_readbacks,reason
+attic,base,000/stock-000-0.log,0,restart_frame,6,12,,,"nb: retrying Metal shutter from sample zero at sample 12 (shutter replay mismatch at (63, 55))"
+attic,base,020/stock-020-0.log,20,restart_frame,38,2,,,"nb: retrying Metal shutter from sample zero at sample 2 (shutter replay mismatch at (63, 55))"
+attic,base,060/stock-060-0.log,60,restart_frame,62,30,,,"nb: retrying Metal shutter from sample zero at sample 30 (shutter replay mismatch at (63, 55))"
+attic,base,060/stock-060-0.log,60,restart_frame,78,23,,,"nb: retrying Metal shutter from sample zero at sample 23 (shutter replay mismatch at (63, 55))"
+attic,base,100/stock-100-0.log,100,restart_frame,105,39,,,"nb: retrying Metal shutter from sample zero at sample 39 (shutter replay mismatch at (63, 55))"
+attic,base,120/stock-120-0.log,120,restart_frame,125,58,,,"nb: retrying Metal shutter from sample zero at sample 58 (shutter replay mismatch at (63, 55))"
+attic,base,120/stock-120-0.log,120,restart_frame,129,5,,,"nb: retrying Metal shutter from sample zero at sample 5 (shutter replay mismatch at (63, 55))"
+attic,base,180/stock-180-0.log,180,restart_frame,195,12,,,"nb: retrying Metal shutter from sample zero at sample 12 (shutter replay mismatch at (63, 55))"
+attic,base,200/stock-200-0.log,200,restart_frame,208,38,,,"nb: retrying Metal shutter from sample zero at sample 38 (shutter replay mismatch at (63, 55))"
+attic,base,220/stock-220-0.log,220,restart_frame,224,59,,,"nb: retrying Metal shutter from sample zero at sample 59 (shutter replay mismatch at (63, 55))"
+attic,new,140/take-0.log,140,restart_group,,,7.736710499972105,132974880,"thread 'main' (43885057) panicked at crates/neoblender-cli/examples/film.rs:216:87: called `Result::unwrap()` on an `Err` value: ""Metal animation trace failed: Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)"""
+attic,new,160/take-0.log,160,restart_group,,,3.4250850409734994,174986858,"thread 'main' (43885982) panicked at crates/neoblender-cli/examples/film.rs:216:87: called `Result::unwrap()` on an `Err` value: ""Metal animation trace failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)"""
