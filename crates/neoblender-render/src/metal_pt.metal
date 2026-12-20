@@ -4918,7 +4918,13 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
         else if(strata && !delta && (P.group_count&16u))ub=studio_pair(s,sobol_t,carry);
         else ub=next4(s,sobol_t);
         if(strata && carry>=0.f)ub.w=carry;
-        if(pinhole && !glass)ub.x=uc.z;
+        if(pinhole && !glass) {
+            // In direction mode the independent BSDF group still
+            // chooses the lobe. The camera group supplies a 4D joint
+            // sample of the pixel footprint and outgoing distribution.
+            if(P.group_count&128u)ub.yz=uc.zw;
+            else ub.x=uc.z;
+        }
         carry=-1.f;
         if(delta){
             if(!sample_delta_glass(cl,wi,ub.w,wo,f,pdf,label))break;

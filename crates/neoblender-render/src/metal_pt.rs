@@ -2803,10 +2803,18 @@ fn render_attempt(
                     eprintln!("caustic-chord: radius {}", ball[3].sqrt());
                 }
             }
-            if !mirror && params.aperture == 0. && neoblender_ir::envvar::var("CAUSTICS_PINHOLE").as_deref() == Ok("1")
-            {
-                params.pad_g[1] |= 64;
-                eprintln!("caustic-pinhole: camera lobe");
+            if !mirror && params.aperture == 0. {
+                match neoblender_ir::envvar::var("CAUSTICS_PINHOLE").as_deref() {
+                    Ok("1") => {
+                        params.pad_g[1] |= 64;
+                        eprintln!("caustic-pinhole: camera lobe");
+                    }
+                    Ok("2") => {
+                        params.pad_g[1] |= 64 | 128;
+                        eprintln!("caustic-pinhole: camera direction");
+                    }
+                    _ => {}
+                }
             }
             if !mirror && neoblender_ir::envvar::var("CAUSTICS_FINE").as_deref() == Ok("1") {
                 params.guide_mode |= 1;
