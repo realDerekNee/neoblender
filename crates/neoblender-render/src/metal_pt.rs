@@ -3019,7 +3019,6 @@ fn render_attempt(
             }
             // No volumes in studio. Its volume function constant selects
             // R7's directional model, so the cache must also distinguish it.
-            static STUDIO: [OnceLock<Result<Pso, String>>; 22] = [const { OnceLock::new() }; 22];
             if !mirror && neoblender_ir::envvar::var("CAUSTICS_STRATIFY").as_deref() == Ok("1") {
                 params.guide_mode |= 0x20;
                 if neoblender_ir::envvar::var("CAUSTICS_PAIR").as_deref() == Ok("1") {
@@ -3027,6 +3026,17 @@ fn render_attempt(
                     eprintln!("caustic-pair: two-coordinate VNDF");
                 }
             }
+            // Only studio_eye reuses the adaptive and lightmix constants.
+            // The stock wavefront pipeline and the photon eye never see these bits.
+            let packet = !mirror && params.pad_g[1] & 32768 != 0
+                && neoblender_ir::envvar::var("CAUSTICS_PACKET").as_deref() == Ok("1");
+            let chain = !mirror && class != 3 && params.pad_g[1] & 16 == 0
+                && neoblender_ir::envvar::var("CAUSTICS_CHAIN").as_deref() == Ok("1");
+            let variant = usize::from(packet) + 2 * usize::from(chain);
+            if variant != 0 {
+                eprintln!("caustic-cohort: packet={packet} chain={chain}");
+            }
+            static STUDIO: [OnceLock<Result<Pso, String>>; 88] = [const { OnceLock::new() }; 88];
             eprintln!(
                 "caustic-eye: {} lights={} aperture={}",
                 if mirror { "mirror" } else { "studio" },
@@ -3034,7 +3044,7 @@ fn render_attempt(
                 params.aperture
             );
             Some(
-                STUDIO[11 * usize::from(authored) + if mirror {
+                STUDIO[22 * variant + 11 * usize::from(authored) + if mirror {
                     10
                 } else {
                     usize::from(directions) + 2 * (usize::from(curves.is_some()) + class)
@@ -3047,8 +3057,8 @@ fn render_attempt(
                         !mirror,
                         curves.is_some(),
                         class >= 1,
-                        false,
-                        false,
+                        packet,
+                        chain,
                         class == 2,
                         true,
                         directions,

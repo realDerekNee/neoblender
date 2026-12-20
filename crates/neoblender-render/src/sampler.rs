@@ -195,6 +195,53 @@ mod tests {
     use super::*;
 
     #[test]
+    fn caustic_packet_keeps_every_rank_and_half() {
+        // Compare each shader slot to the old full 24-bit sort, including
+        // different index prefixes, offsets, camera seeds and both halves.
+        for digit in 1..16 {
+            assert_ne!(sobol_reference(digit, 2) >> 28, 0);
+        }
+        for test in 0..4096u32 {
+            let base = hash_u32(test) & !15;
+            let seed = hash_u32(hash_combine(hash_u32(!test), 0));
+            let zseed = hash_u32(hash_combine(seed, 3));
+            let hi = nested_uniform_scramble(base, seed) & !15;
+            let prefix = sobol(hi, 2);
+            for parity in [0, 2] {
+                let mut mask = 0u32;
+                let mut cells = [u32::MAX; 16];
+                let mut keys = [0u32; 8];
+                for k in 0..8u32 {
+                    let slot = (k & 1) | ((k & 6) << 1) | ((parity ^ (k >> 1)) & 2);
+                    let idx = nested_uniform_scramble(base + slot, seed);
+                    assert_eq!(idx & !15, hi);
+                    let full = nested_uniform_scramble(sobol_reference(idx, 2), zseed);
+                    keys[k as usize] = (full & !255) | slot;
+                    let z = nested_uniform_scramble(prefix ^ SOBOL_BYTES[2][0][(idx & 15) as usize], zseed);
+                    assert_eq!(z, full);
+                    let cell = z >> 28;
+                    cells[cell as usize] = slot;
+                    mask |= 1 << cell;
+                }
+                assert_eq!(mask.count_ones(), 8);
+                keys.sort_unstable();
+                for (rank, &key) in keys.iter().enumerate() {
+                    let (mut set, mut r, mut target) = (mask, rank as u32, 0usize);
+                    for stride in [8, 4, 2, 1] {
+                        let below = (set & ((1u32 << stride) - 1)).count_ones();
+                        if r >= below {
+                            target += stride;
+                            set >>= stride;
+                            r -= below;
+                        }
+                    }
+                    assert_eq!(cells[target], key & 15);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn sobol_first_points_are_stratified() {
         // First 16 points of dims 0/1 must fall in distinct cells of a 4x4 grid (0,2)-sequence property.
         let mut cells = [false; 16];

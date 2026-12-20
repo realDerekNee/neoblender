@@ -5198,6 +5198,48 @@ inline uint studio_order(uint base,uint rank,uint seed,constant uint *T) {
     return result&15u;
 }
 
+// An aligned 16-path packet has a common scrambled-index prefix.
+// XOR the Sobol contribution of the high 28 bits just once. The four
+// direction numbers for dimension 2 are full rank on their top nibble,
+// and nested scrambling permutes those 16 cells. Thus comparing the
+// top nibble is exact, even for either subset of eight paths.
+inline uint studio_packet(uint base,uint parity,uint rank,uint seed,constant uint *T) {
+    uint scramble=hash_u32(hash_combine(seed,0u));
+    uint zseed=hash_u32(hash_combine(scramble,3u));
+    uint prefix=sobol(T,nus(base,scramble)&~15u,2u);
+    uint mask=0u;
+    uint cells[8];
+    #pragma unroll
+    for(uint k=0u;k<8u;k++) {
+        uint slot=(k&1u)|((k&6u)<<1u)|((parity^(k>>1u))&2u);
+        uint idx=nus(base+slot,scramble);
+        uint cell=nus(prefix^T[2048u+(idx&15u)],zseed)>>28u;
+        cells[k]=cell;
+        mask|=1u<<cell;
+    }
+    uint target=0u;
+    #pragma unroll
+    for(uint stride=8u;stride;stride>>=1u) {
+        uint below=popcount(mask&((1u<<stride)-1u));
+        if(rank>=below){target+=stride;mask>>=stride;rank-=below;}
+    }
+    uint k=0u;
+    #pragma unroll
+    for(uint i=1u;i<8u;i++)if(cells[i]==target)k=i;
+    return (k&1u)|((k&6u)<<1u)|((parity^(k>>1u))&2u);
+}
+
+// Skip unused coordinates without shifting the Owen dimension or
+// replacing the two VNDF samples. A new glass chain still draws w.
+inline float4 studio_chain(thread Sampler &s,constant uint *T,float carry) {
+    uint seed=hash_u32(hash_combine(s.pixel_seed,s.group++));
+    uint idx=nus(s.sample_index,seed);
+    float y=to_unit(nus(sobol(T,idx,1u),hash_u32(hash_combine(seed,2u))));
+    float z=to_unit(nus(sobol(T,idx,2u),hash_u32(hash_combine(seed,3u))));
+    if(carry<0.f)carry=to_unit(nus(sobol(T,idx,3u),hash_u32(hash_combine(seed,4u))));
+    return float4(0.f,y,z,carry);
+}
+
 // A continued path has the same virtual throughput, bounce budget and
 // clamp as the stochastic survivor. Marginalize only *after* the clamp.
 inline void studio_add(constant Params &P,thread float3 &L,float3 cc,int depth,float mass) {
@@ -5233,7 +5275,8 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
         uint base=sample&~15u;
         uint parity=(sample^(sample>>2u))&2u;
         uint rank=(sample&1u)|((sample>>1u)&6u);
-        uint k=studio_order<8u,true>(base|parity,rank,s.pixel_seed,sobol_t);
+        uint k=FC_ADAPTIVE?studio_packet(base,parity,rank,s.pixel_seed,sobol_t):
+                            studio_order<8u,true>(base|parity,rank,s.pixel_seed,sobol_t);
         s.sample_index=base+k+(P.guide_mode>>16);
     } else if((pack==4u || pack==8u) && (P.group_count&64u)) {
         uint base=pid/lanes;
@@ -5597,6 +5640,7 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
         float4 ub;
         if(delta && strata && carry>=0.f) s.group++;
         else if(strata && !delta && (P.group_count&16u))ub=studio_pair(s,sobol_t,carry);
+        else if(FC_LIGHTMIX && strata && !delta)ub=studio_chain(s,sobol_t,carry);
         else ub=next4(s,sobol_t);
         if(strata && carry>=0.f)ub.w=carry;
         if(pinhole && !glass) {

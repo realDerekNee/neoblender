@@ -227,9 +227,9 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
         "NB_DENOISER": "quality",
         "NB_ADAPTIVE": float(threshold) / 1000,
     }
-    if version in ("r7scene","r8scene"):
+    if version in ("r7scene","r8scene") or version.startswith("r9"):
         from r7_scene import replay_settings
-        opts["NB_BENCH_CYCLES"] = replay_settings(name, "r8" if version=="r8scene" else "r7")
+        opts["NB_BENCH_CYCLES"] = replay_settings(name, "r7" if version=="r7scene" else "r8")
     if name == "water":
         opts["NB_CAUSTICS_SHARP"] = 1
     if not den and w == 640 and "_" not in grid:
@@ -274,6 +274,9 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
                 assert mode == "studio" and den and runs == "1" and "_" not in grid
                 assert 128 <= int(grid) <= 1536
                 opts["NB_CAUSTICS_PARTS"] = parts
+            elif f in ("packet","chain"):
+                assert version.startswith("r9") and mode=="studio" and "t" in flags
+                opts["NB_CAUSTICS_"+f.upper()]=1
             elif f == "thin":
                 assert mode == "studio" and "c" in flags
                 opts["NB_CAUSTICS_SPECIALIZE"] = 1
@@ -347,6 +350,9 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
         raise RuntimeError(f"missing allocation {log}")
     if ("NB_CAUSTICS_RECON" in opts or "NB_CAUSTICS_SPAN" in opts) and "caustic-reconstruction:" not in diag:
         raise RuntimeError(f"missing photon correction {log}")
+    for flag in ("packet","chain"):
+        if flag in flags and flag+"=true" not in diag:
+            raise RuntimeError(f"missing {flag} {log}")
     if "thin" in flags and "caustic-specialized:" not in diag:
         raise RuntimeError(f"missing material specialization {log}")
     if "plane" in flags and "caustic-receiver:" not in diag:
