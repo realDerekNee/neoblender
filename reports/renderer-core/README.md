@@ -1,5 +1,7 @@
 # NeoBlender 渲染内核原型
 
+**第 74–82 轮**　[成片实测与限制](round77/SUMMARY.md) · [同画质对照](round77/overview.png) · [物理复验](round75/REPORT.md) · [采样试验](round81/samples.png)。手机、香水对同设置 Cycles 分别为 1.42×、1.30×，对修复后的原路径为 1.40×、1.58×。香水最差一颗为 5.9981%。后续单独批次遇到设备恢复，已停止共享 GPU 试验。
+
 **第 66–73 轮**　[单帧追踪结果与限制](round73/SUMMARY.md) · [成片并排图](round70/compare.png) · [队列和着色耗时](round72/compare.png) · [10 倍预算](round73/budget.png)。手机和香水同采样量波前追踪各省约 31.5%，均未通过完整物理验收。第 73 轮在香水镜面辅助图命令收到 Metal Hang，整批计时作废。音箱仅做一次小图验证。
 
 **追踪与安全上限**　[第 66 轮分段计时和音箱历史复核](round66/REPORT.md) · [第 67 轮光线分组消融](round67/REPORT.md)。着色占 54.3%–75.7%。新开关 `NB_RENDER_CORE=1 NB_CORE_TRACE=1` 需显式启用。音箱只运行一次 256×144，小图三个截断计数均为零。

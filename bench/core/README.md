@@ -604,3 +604,12 @@ bash bench/core/build_products.sh "$OUT" f78b0521 v78
 第 81 轮使用普通自适应规则。阈值为 0.05 时，`NB_ADAPTIVE_MIN=0`、`16`、`8` 的首次实际检查点依次为 48、32、16。额外的侧边 8 样本试验只在探针副本中执行。计数直方图必须覆盖全部 921600 个像素，且不能出现检查点之外的停止。报告中的 CPU 路径耗时并不验证 GPU 加速。
 
 `00b3b9c1` 增加了单独的 Metal 静帧选择 `NB_CORE_AUX=albedo NB_CORE_ROI=16`。仅在新内核、OIDN 高质量、整幅、采样上限至少 128、同时有两张辅助输入、满足分区条件时使用。对反照率使用均衡预滤，法线直送，颜色仍用高质量。命中时输出 `oidn-packed-albedo-metal`，完整回退保持原始双预滤。显式指定 OIDN 设备、预滤或使用裁窗时不会自动启用。此设置仅在相同底片上做过 CPU 离线验证。保留默认档，避免把替代的预滤设置混进第 77 轮同设置成绩。
+
+补充的核对命令仅检查已有输出。第 82 轮第二次保边滤波未通过，未接入渲染库。最后一项在仓库根目录执行，逐轮核对日志、报告副本、原始文件哈希、三类截断、物理和小灯分项及计时资格。
+
+```sh
+"$PY" bench/core/trace_cross_variance.py "$OUT"
+"$PY" bench/core/trace_residual.py "$OUT" first
+"$PY" bench/core/trace_residual.py "$OUT" all
+"$PY" bench/core/trace_verify.py "$OUT"
+```
