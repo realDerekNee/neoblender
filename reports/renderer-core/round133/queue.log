@@ -1,0 +1,2 @@
+2026-12-20 08:19:09  take   nb-render-core         pid 38598  等了 21m20s    bench/core/trace_islands.py ../../neoblender-renderer/core run --r7 --packets
+2026-12-20 08:19:26  free   nb-render-core         pid 38598  拿了 16s       bench/core/trace_islands.py ../../neoblender-renderer/core run --r7 --packets
