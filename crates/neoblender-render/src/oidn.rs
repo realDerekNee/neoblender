@@ -895,6 +895,14 @@ pub(crate) fn denoise_scaled(
                                 if let Some(filtered) =
                                     unsafe { run(&mut g, false, region, &rgb, Some(&alb), Some(&nrm)) }
                                 {
+                                    if region.3 == Guides::Joint
+                                        && neoblender_ir::envvar::var("CORE_TANGENT").as_deref() == Ok("1")
+                                    {
+                                        if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+                                            eprintln!("nb: tangent resolve within native band");
+                                        }
+                                        return Some((band.expand_guided(&filtered, scale, Some((a, n))), backend));
+                                    }
                                     return Some((band.expand(&filtered, scale), backend));
                                 }
                                 eprintln!("nb: region denoise failed, retrying full image");

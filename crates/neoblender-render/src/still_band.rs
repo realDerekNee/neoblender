@@ -171,18 +171,51 @@ impl Band {
     }
 
     pub(super) fn expand(self, src: &[Rgb], scale: f32) -> Vec<Rgb> {
+        self.expand_guided(src, scale, None)
+    }
+
+    pub(super) fn expand_guided(self, src: &[Rgb], scale: f32, guides: Option<(&[Rgb], &[Rgb])>) -> Vec<Rgb> {
         let small = self.packed_width();
         let mut out = vec![[0.; 3]; src.len() / small * self.width];
         let l = self.left / self.step;
         let end = small - self.right / self.step;
         let inv = scale.recip();
+        let height = src.len() / small;
+        let guides = guides.filter(|(a, n)| {
+            a.len() == out.len()
+                && n.len() == out.len()
+                && end - l > 2 * RADIUS
+                && height > 2 * RADIUS
+                && scale.is_finite()
+                && scale > 0.
+        });
         out.par_chunks_exact_mut(self.width)
             .zip(src.par_chunks_exact(small))
-            .for_each(|(dst, row)| {
+            .enumerate()
+            .for_each(|(y, (dst, row))| {
                 let (head, t) = dst.split_at_mut(self.left);
                 let (mid, tail) = t.split_at_mut(end - l);
                 for (d, p) in mid.iter_mut().zip(&row[l..end]) {
                     *d = p.map(|v| v * inv)
+                }
+                // Never sample across a packed seam. Use unfiltered guides
+                // at native resolution, even for the joint OIDN plan.
+                if let Some((a, n)) = guides.filter(|_| y >= RADIUS && y + RADIUS < height) {
+                    for (x, p) in mid.iter_mut().enumerate().take(end - l - RADIUS).skip(RADIUS) {
+                        let peak = p[0].max(p[1]).max(p[2]);
+                        if peak > 0.2 {
+                            let c = y * small + l + x;
+                            let i = y * self.width + self.left + x;
+                            let q = Along {
+                                src,
+                                a,
+                                n,
+                                row: small,
+                                width: self.width,
+                            };
+                            *p = q.filter(c, i, peak, inv);
+                        }
+                    }
                 }
                 // Reconstruct from the actual box centres. The final interval
                 // spans half a box plus half a full-resolution pixel.
@@ -215,9 +248,90 @@ impl Band {
     }
 }
 
+// A straight specular ridge can be noisy along its tangent but sharp
+// across it. Symmetric support preserves a linear ramp. Stop at the first
+// discontinuity on either side, including an edge in the filtered colour.
+const RADIUS: usize = 7;
+
+struct Along<'a> {
+    src: &'a [Rgb],
+    a: &'a [Rgb],
+    n: &'a [Rgb],
+    row: usize,
+    width: usize,
+}
+
+#[inline(always)]
+fn difference(x: Rgb, y: Rgb) -> f32 {
+    (x[0] - y[0]).abs().max((x[1] - y[1]).abs()).max((x[2] - y[2]).abs())
+}
+
+impl Along<'_> {
+    #[inline]
+    fn filter(&self, c: usize, i: usize, peak: f32, inv: f32) -> Rgb {
+        let center = self.src[c];
+        let grad = |j| difference(self.a[i], self.a[j]) + difference(self.n[i], self.n[j]);
+        let gx = grad(i - 1) + grad(i + 1);
+        let gy = grad(i - self.width) + grad(i + self.width);
+        let weight = ((peak - 0.2) * 5.).min(1.) * ((gx.max(gy) - 0.005) * 100.).clamp(0., 1.);
+        let (dc, di) = if gx >= gy { (self.row, self.width) } else { (1, 1) };
+        let valid = |j| difference(self.n[i], self.n[j]) < 0.018 && difference(self.a[i], self.a[j]) < 0.018;
+        let mut residual = [0.; 3];
+        let mut count = 1;
+        if weight > 0. {
+            for r in 1..=RADIUS {
+                if !valid(i - r * di) || !valid(i + r * di) {
+                    break;
+                }
+                let neg = self.src[c - r * dc];
+                let pos = self.src[c + r * dc];
+                if difference(center, neg).max(difference(center, pos)) * inv >= 0.4 * (0.15 + peak) {
+                    break;
+                }
+                for k in 0..3 {
+                    residual[k] += (neg[k] - center[k]) + (pos[k] - center[k]);
+                }
+                count += 2;
+            }
+        }
+        std::array::from_fn(|k| (center[k] + residual[k] * (weight / count as f32)) * inv)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tangent_filter_respects_silhouettes_seams_and_linear_ramps() {
+        let band = Band {
+            width: 112,
+            left: 32,
+            right: 32,
+            step: 4,
+        };
+        let h = 25;
+        let w = band.packed_width();
+        let j = 12 * w + w / 2;
+        let i = 12 * band.width + band.width / 2;
+        let mut normals = vec![[0., 0., 1.]; h * band.width];
+        for row in normals.chunks_exact_mut(band.width) {
+            row[57..].fill([0., 1., 0.]);
+        }
+        let a = vec![[1.; 3]; h * band.width];
+        let mut c: Vec<_> = (0..w * h).map(|x| [1. + (x / w) as f32 / 128.; 3]).collect();
+        assert_eq!(band.expand(&c, 2.), band.expand_guided(&c, 2., Some((&a, &normals))));
+        c[j] = [1.3; 3];
+        c[j + 1] = [3.; 3];
+        c[j + 8] = [1.3; 3];
+        let original = band.expand(&c, 2.);
+        let result = band.expand_guided(&c, 2., Some((&a, &normals)));
+        assert!(result[i][0] < original[i][0] && result[i][0] > 0.54);
+        assert_eq!(result[i + 1], original[i + 1]);
+        assert_eq!(result[i + 8], original[i + 8]);
+        normals[i - band.width] = [1., 0., 0.];
+        assert_eq!(band.expand_guided(&c, 2., Some((&a, &normals)))[i], original[i]);
+        assert_eq!(band.expand_guided(&c, 2., Some((&a[..i], &normals))), original);
+    }
     #[test]
     fn keeps_full_band_and_alignment() {
         let (w, h) = (1280, 128);
