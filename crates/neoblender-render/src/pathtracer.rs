@@ -3536,6 +3536,7 @@ fn trace_path<const SPLIT: bool>(
     let mut contact_source = None;
     let mut terminate_next = false;
     let mut diffuse_ray = false;
+    let mut n_vol = 0;
     let mut aov_open = true;
     let mut aov_tp = [1.0f32; 3];
     let mut path_len = 0.0f32;
@@ -3626,13 +3627,46 @@ fn trace_path<const SPLIT: bool>(
                                     ctx.transport.transparent,
                                 );
                                 if vis > 0.0 {
-                                    let ph = hg_phase(dot(d, ls.dir), ctx.fog_anisotropy);
-                                    // Single-scattering only (`volume_bounces == 0`): no continuation ray can hit lights.
+                                    let mut ph = hg_phase(dot(d, ls.dir), ctx.fog_anisotropy);
+                                    if ls.mis && n_vol < ctx.transport.volume {
+                                        ph *= power_heuristic(ls.pdf, ph);
+                                    }
                                     let c = scale(mul(mul(mul(tp, vol_w), tr_med), ls.le), ph * vis / ls.pdf);
                                     add_path_contribution::<SPLIT>(ctx.transport, &mut out, split.branch, split, c, bounce as i32);
                                 }
                             }
                         }
+                    }
+                    // Split the indirect estimator between scattering and the
+                    // unscattered surface. The zero-depth path consumes no RNG.
+                    if n_vol < ctx.transport.volume {
+                        let tr = fog_transmittance(sigma_t, t_geo);
+                        let q = if maxc(tr) == 0. { 1. } else { (1. - avg(tr)).clamp(0.02, 0.98) };
+                        if q == 1. || s.next1() < q {
+                            let g = ctx.fog_anisotropy;
+                            let z = 2. * s.next1() - 1.;
+                            let den = 1. + g * z;
+                            let u = ((2.*z*(1.+g*g) + g*(3.+z*z+g*g*(z*z-1.))) /
+                                     (2.*den*den)).clamp(-1., 1.);
+                            let r = (1. - u*u).max(0.).sqrt();
+                            let phi = std::f32::consts::TAU * s.next1();
+                            let (t, b) = make_frame(d);
+                            tp = scale(mul(tp, vol_w), q.recip());
+                            d = normalize(to_world([r * phi.cos(), r * phi.sin(), u], t, b, d));
+                            mis_pdf = hg_phase(u, g);
+                            min_ray_pdf = min_ray_pdf.min(mis_pdf);
+                            o = pv;
+                            mis_origin = pv;
+                            path_len += t_vol;
+                            skip = u32::MAX;
+                            n_vol += 1;
+                            bounce += 1;
+                            terminate_next = bounce > ctx.max_bounce;
+                            camera_ray = false;
+                            diffuse_ray = false;
+                            continue;
+                        }
+                        tp = scale(tp, (1. - q).recip());
                     }
                 }
             }
@@ -3769,6 +3803,9 @@ fn trace_path<const SPLIT: bool>(
                 mis_pdf = 0.;
                 mis_origin = p;
                 bounce += 1;
+                n_gloss += 1;
+                diffuse_ray = false;
+                if bounce > ctx.max_bounce || (!physics_reference() && n_gloss > ctx.transport.glossy) { break; }
                 o = offset_origin(p, ng, wo);
             } else {
                 tp = mul(tp, surf.base);
