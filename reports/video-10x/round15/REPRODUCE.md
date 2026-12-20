@@ -2,18 +2,41 @@
 
 ## 只核证据
 
-在仓库根目录运行。只读复核使用本地 Python 3.11、NumPy、SciPy、Pillow、ffmpeg 和 ffprobe。与第十四轮相同，图中文字用本机 macOS 字体。选择一部片时可在评分、并排与预试命令后附上 `attic`、`cloister` 或 `cone`。这些命令不调用 GPU，也不运行渲染器。整片复算须等对应片的原始回执、真值、编码输入存档和结果齐全。
+在仓库根目录运行。只读复核使用本地 Python 3.11、NumPy、SciPy、Pillow、ffmpeg 和 ffprobe。与第十四轮相同，图中文字用本机 macOS 字体。下列操作不领 GPU 票。媒体复算需要 CPU，须避开总成绩线独占时段。
+
+停测覆盖和时间核对只读取小文件。`closeout.py verify` 按原始日志核对未完成组的实追计数，检查本轮所有回执、领取与释放顺序，并从成功组的采样直方图复算每一档的像素数和路径数。独立引导列入总路径量。完整片的压缩日志及视频由下方媒体复算核对。
 
 ```sh
 d=reports/video-10x/round15
+python3 "$d/closeout.py" verify
+```
+
+完整片只对已存有 `*-verdict.csv` 的片名执行。只测完一端时，可以单独对照 256 spp 参考，不运行整片验收。
+
+```sh
 python3 "$d/deliver.py" --verify Q
-python3 "$d/offline15.py" --verify
-python3 "$d/development.py" Q --verify
-python3 "$d/evaluate.py" --verify
-python3 "$d/review15.py" --verify
 python3 "$d/brass.py" --verify
-python3 "$d/temporal.py" --verify
-python3 "$d/receipts.py" --all --verify
+for verdict in "$d"/*-verdict.csv; do
+  scene=$(basename "$verdict" -verdict.csv)
+  python3 "$d/offline15.py" "$scene" --verify
+  python3 "$d/development.py" Q "$scene" --verify
+  python3 "$d/evaluate.py" "$scene" --verify
+  python3 "$d/review15.py" "$scene" --verify
+  python3 "$d/temporal.py" "$scene" --verify
+  python3 "$d/receipts.py" "$scene" --verify
+done
+python3 "$d/reference_sheet.py" cone --verify
+```
+
+[配对片段](matched.py)只使用双方已经连续编码并交回的完整 20 帧组。逐组比对回执的 SHA-256，按原始顺序解码，和同一 R8 的参考逐帧比较。时间残差只对两张参考均在范围内的相邻帧计算，包含跨组的 F059→060。边缘取两帧参考亮度梯度超过 12 的并集。局部框沿用计划，所有选框仅供离线检查。慢放每帧显示四次，核对时间戳、放大区误差与静态对照图的源像素。片段长度以 `paired/*-review.json` 为准。它不计算整片倍率或通过结论。
+
+```sh
+for meta in "$d"/paired/*-review.json; do
+  test -f "$meta" || continue
+  scene=$(basename "$meta" -review.json)
+  count=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["count"])' "$meta")
+  python3 "$d/matched.py" "$scene" "$count" --verify
+done
 ```
 
 - [验收计划](PLAN.md)和[二进制、验收及驱动指纹](frozen.json)在正式出片前提交。`deliver.py --verify Q` 校验清单及其源文件。实际渲染前还会核对本地可执行文件和输入资产的 SHA-256。

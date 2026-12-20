@@ -1,6 +1,7 @@
 """Read existing R15 receipts at the Mac mini handoff. No GPU, movie decode, or compression."""
 
 import argparse
+from collections import Counter
 import csv
 from datetime import datetime
 import json
@@ -111,6 +112,49 @@ def report(tag, item, complete, action):
     )
 
 
+def density(tag, item, row):
+    """Account for every successful pixel, with low-resolution guides kept separate."""
+    counts = Counter()
+    guided = 0
+    for job in item["jobs"]:
+        if not job["finished"]:
+            continue
+        for ctr in job["counters"]:
+            hist = {int(level): n for level, n in ctr["hist"].items()}
+            assert sum(hist.values()) == ctr["checked"]
+            assert sum(level * n for level, n in hist.items()) == ctr["done"]
+            if ctr["kind"] == "guide":
+                guided += ctr["done"]
+            else:
+                assert ctr["kind"] == "observed"
+                counts.update(hist)
+    pixels = row["frames"] * area
+    paths = sum(spp * n for spp, n in counts.items())
+    assert sum(counts.values()) == pixels and paths + guided == row["delivered_paths"]
+    assert guided == row["frames"] * (320 * 180 * 4)
+    for spp, count in sorted(counts.items()):
+        yield dict(
+            stream=tag,
+            frames=row["frames"],
+            level=spp,
+            pixels=count,
+            paths=count * spp,
+            pixel_share=count / pixels,
+            path_share=count * spp / (paths + guided),
+            spp_contribution=count * spp / pixels,
+        )
+    yield dict(
+        stream=tag,
+        frames=row["frames"],
+        level="guide",
+        pixels="",
+        paths=guided,
+        pixel_share="",
+        path_share=guided / (paths + guided),
+        spp_contribution=guided / pixels,
+    )
+
+
 def stamp(t):
     return datetime.fromtimestamp(t, tz).isoformat(timespec="milliseconds")
 
@@ -130,12 +174,15 @@ def main(action):
     if action == "collect":
         partial.mkdir(exist_ok=True)
     taken = {}
+    tiers = []
     rows = []
     for tag in ["Q-tests"] + [k + "-ref256" for k in shots] + arms:
         item, complete = receipt(tag, action)
         if tag in arms:
             row = report(tag, item, complete, action)
             rows.append(row)
+            if tag in shots and row["frames"]:
+                tiers.extend(density(tag, item, row))
             print(
                 tag,
                 row["frames"],
@@ -154,6 +201,7 @@ def main(action):
                 assert key not in taken
                 taken[key] = (tag, m)
     write("coverage.csv", rows, action)
+    write("tiers.csv", tiers, action)
     events = [json.loads(x) for x in (docs / "handoffs.jsonl").read_text().splitlines() if x.strip()]
     locks = []
     previous = None
