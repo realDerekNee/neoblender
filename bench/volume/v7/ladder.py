@@ -6,7 +6,8 @@ from references import key, names, frames, root
 from slot import v, base, dispatch, lease
 from PIL import Image
 
-directory = base / "ladder"
+product = os.getenv("NB_VOLUME_PROFILE") == "r6"
+directory = (base / "port6" if product else base) / "ladder"
 
 
 def data():
@@ -55,6 +56,8 @@ def run(todo):
                 and r["adaptive"]
                 and r["denoiser"] == "OPENIMAGEDENOISE"
             )
+            if product:
+                assert (r["indirect"], r["blur"], r["glossy"]) == (0, 0, 8)
             with Image.open(r["path"]) as f:
                 assert f.size == (1920, 1080)
                 f.verify()

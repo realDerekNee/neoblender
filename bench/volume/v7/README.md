@@ -52,3 +52,22 @@ python "$s/plates.py" tiers "$out"
 - `probe.py` 和 `inspect_stages.py` 记录原始采样、引导和去噪输出。旧版环节对照要用第六轮内核加只读输出探针。生产计时关闭探针。
 - `windows.py` 重放第六轮 4 × 512 的未降噪窗口，`deep.py` 留作独立种子复查。`linear.py` 用 Cycles 对位窗口核实线性量，分层 EXR 按子图分别读取。裁剪实验不用于提速结论。
 - `trial.py` 用于开发小组，`roll.py` 冻结后才允许生成盲测样片。匿名文件与开发帧分目录，批量调用的进程时间不可直接分摊到某一张。
+
+## 物理 R6 移植后
+
+渲染版本 f47e883。测试调整 b4bb5e9 的 volume_frames 已和此版本逐字节核验。前面的 tiers 只用于移植之前的对照与匿名包。不要把新版本写到已有 tiers 或旧的 Cycles 目录里。复现时用对应源码构建并冻结，保留 .nb、IR、账本和程序摘要。执行渲染时允许有测试以外的本地文件改动，但程序与冻结的文件摘要必须相同。
+
+```sh
+python "$s/matrix_r6.py" f47e883
+python "$s/export_r6.py" "$out/proof/audit-r6"
+python "$s/build.py" port6
+python "$s/roll.py" freeze port6 phone,4096,80 stage,112,0 perfume,1792,144
+python "$s/trial.py" port6 take perfume,1792,144,3,31,36,6 phone,4096,80,3,31,36,6 stage,112,0,3,31,36,6
+NB_VOLUME_PROFILE=r6 python "$s/product.py" probe perfume,31,128,100 phone,31,1536,100 stage,31,128,100
+NB_VOLUME_PROFILE=r6 python "$s/product.py" ref phone,31 stage,31 perfume,31
+NB_VOLUME_PROFILE=r6 python "$s/product.py" report "$out/proof/r6-product"
+```
+
+审查脚本固定 8f882a9，物理档可复用设置、输入、脚本和内容都核对过的 Cycles 端。产品和控制会重新生成。每个原生档都从对应提交重新编译出的探针执行。简版 `--physics-only` 只给物理 45 项、小灯 6 项和配对检查，额外的空间误差看 summary.csv。
+
+测试修订版单独构建。在 b4bb5e9 的源码上执行 `python "$s/build.py" presets`，用 `cmp "$u/port6/volume_frames" "$u/presets/volume_frames"` 校验，再用 `python "$s/regression.py" presets normal metal capped` 分开跑。四个纯数值测试的过滤串为 `pathtracer::volume::tests::forward_`。依次用默认、NB_CLAMP_INDIRECT=1、NB_LEGACY_TRANSPORT=1、NB_PHYSICS_REFERENCE=1、NB_PHYSICS_UNCLAMPED=1 在不同进程执行。

@@ -10,9 +10,12 @@ sys.path.insert(0, str(repo / "bench/volume/v2"))
 from slot import base, lease, dispatch
 
 args = sys.argv[1:]
+r6 = args[:1] == ["--r6"]
+if r6:
+    args.pop(0)
 binary = (original / args[0]).resolve()
 args[0] = str(binary)
-audit = repo / base / "upstream"
+audit = repo / base / ("upstream-r6" if r6 else "upstream")
 assert (binary == Path(lease.blender) and str(audit / "bench/physics/paired_cycles.py") in args) or (
     binary.parent == audit / ".audit" and binary.name.startswith("probe-")
 )

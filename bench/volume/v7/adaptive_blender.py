@@ -32,6 +32,14 @@ def render(row):
     sc.render.engine = "CYCLES"
     c = sc.cycles
     c.device = "GPU"
+    r6 = os.getenv("NB_VOLUME_PROFILE") == "r6"
+    assert r6 == (d.parent == Path("target/vol7/port6/ladder"))
+    if r6:
+        c.sample_clamp_indirect = 0
+        c.blur_glossy = 0
+        c.glossy_bounces = 8
+    transport = (c.sample_clamp_indirect, c.blur_glossy, c.glossy_bounces)
+    assert transport == ((0, 0, 8) if r6 else (10, 1, 4))
     c.seed = 4727
     c.use_adaptive_sampling = True
     c.adaptive_threshold = threshold
@@ -66,6 +74,9 @@ def render(row):
     rec = dict(
         scene=name,
         frame=i,
+        indirect=transport[0],
+        blur=transport[1],
+        glossy=transport[2],
         max_spp=c.samples,
         threshold=c.adaptive_threshold,
         minimum=c.adaptive_min_samples,
