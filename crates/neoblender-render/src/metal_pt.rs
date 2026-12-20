@@ -367,16 +367,14 @@ fn adaptive_glass_budget(spp: u32) -> Option<(u32, u32)> {
     Some((base, spp - base))
 }
 
-// The last shaded vertex can spawn a terminate_next ray. It still has to
-// test for emission and environment. The product shader bounds opaque paths
-// by four diffuse + four glossy scatters. NB_REF lifts the glossy limit,
-// so applying that bound would discard legitimate high-order reflections.
-// Each alpha pass consumes another step. Match the shader's guard of 64.
+// The final terminate_next ray must still reach emission or the world.
+// Opaque paths can use both the diffuse and glossy budgets. The reference
+// path has no separate glossy limit. Alpha passes have their own allowance.
 fn wavefront_steps(max_bounce: u32, alpha: bool, transmission: bool, physics: bool) -> usize {
     let depth = if alpha || transmission || physics {
         max_bounce
     } else {
-        max_bounce.min(8)
+        max_bounce.min(crate::pathtracer::opaque_product_budget())
     };
     depth.saturating_add(if alpha { 10 } else { 2 }).min(64) as usize
 }
@@ -401,12 +399,13 @@ fn ray_iteration_budgets_cover_all_candidate_loops() {
 
 #[test]
 fn wavefront_allows_the_last_physical_specular_hit() {
+    let product = if crate::pathtracer::reciprocal_bsdf() { 12 } else { 8 };
     for depth in 1..=48 {
         for physics in [false, true] {
             assert_eq!(wavefront_steps(depth, true, false, physics), depth as usize + 10);
             assert_eq!(wavefront_steps(depth, true, true, physics), depth as usize + 10);
             assert_eq!(wavefront_steps(depth, false, true, physics), depth as usize + 2);
-            let opaque = if physics { depth } else { depth.min(8) };
+            let opaque = if physics { depth } else { depth.min(product) };
             assert_eq!(wavefront_steps(depth, false, false, physics), opaque as usize + 2);
         }
     }
@@ -2280,6 +2279,7 @@ fn layer_mean_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
         crate::pathtracer::physics_reference()
+            && crate::pathtracer::reciprocal_bsdf()
             && neoblender_ir::envvar::var("CORE_LAYER_MEAN").map_or_else(|_| trace_preset(), |x| x == "1")
     })
 }
