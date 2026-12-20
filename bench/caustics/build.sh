@@ -27,6 +27,15 @@ if [[ ! -x "$work/base/gpu_bench" ]]; then
     overlay f55be81
     build gpu_bench "$work/base"
 fi
+# Label an isolated still build without touching any archived comparator.
+if [[ -n "${GLASS_BUILD:-}" ]]; then
+    [[ "$GLASS_BUILD" =~ ^r4[a-zA-Z0-9_]+$ ]]
+    mkdir "$work/$GLASS_BUILD"
+    overlay
+    cp "$render/examples/gpu_bench.rs" "$src/$render/examples/"
+    build gpu_bench "$work/$GLASS_BUILD"
+    exit 0
+fi
 # Reproduce the initial adaptive pilot, before the reflected-glass guard.
 if [[ ! -x "$work/pilot/gpu_bench" ]]; then
     mkdir -p "$work/pilot"

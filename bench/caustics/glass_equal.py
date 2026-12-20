@@ -16,7 +16,7 @@ from run import out
 from score import csvfile, load
 
 criteria = ("psnr", "ssim", "edge", "subject", "receiver")
-tiers = (8192, 6144, 3072, 1536)
+tiers = (8192, 6144, 4608, 3072, 2304, 1536, 768, 512)
 
 
 def inputs(name, w):
@@ -64,7 +64,14 @@ def inputs(name, w):
         assert (v["spp"], v["count"], v["w"], v["device"]) == (limit, limit, w, "metal")
         assert all(v[k] == meta[k] for k in ("scene", "h", "glossy", "clamp", "look", "exposure", "version"))
         assert v["offset"] == 0 and not v["persistent_warmup"]
-        assert v.get("auto_tile") == (768 if hd and name in ("ring", "whisky", "water") else None)
+        tile = 768 if hd and name in ("ring", "whisky", "water") else None
+        if hd and name == "whisky" and limit == 768:
+            tile = 256
+        if hd and name in ("whisky", "water") and limit == 8192:
+            raise ValueError(f"No successful whole-frame Cycles adaptive 8192 for {name}")
+        if hd and name == "ring" and limit in (4608, 6144):
+            tile = 256
+        assert v.get("auto_tile") == tile
         yield "cycles", file.with_suffix(".png"), 42, limit, v["ms"], tag
     if not hd and (cy / "adaptive.json").exists():
         v = json.loads((cy / "adaptive.json").read_text())

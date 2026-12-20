@@ -6315,6 +6315,62 @@ kernel void caustic_filter(constant Params &P [[buffer(0)]],device uint *m [[buf
                            uint i [[thread_position_in_grid]]) {
     uint w=m[27],h=m[28],n=w*h;
     device float4 *planes=reinterpret_cast<device float4 *>(m+32);
+    if(P.sample_start==5u) {
+        // Estimate the local trend separately from the narrow density
+        // reconstruction. This scalar is used only as a slope limiter.
+        // Read an immutable plane and write into the unused second half.
+        uint pos=i%n,x=pos%w,y=pos/w;
+        float total=0.f,den=0.f;
+        for(int v=-2;v<=2;v++) for(int u=-2;u<=2;u++) {
+            if(uint(int(x)+u)>=w || uint(int(y)+v)>=h)continue;
+            float wgt=float((3-abs(v))*(3-abs(u)));
+            total+=wgt*avg3(planes[int(i)+v*int(w)+u].xyz);
+            den+=wgt;
+        }
+        planes[i+n*m[20]]=float4(planes[i].xyz,total/den);
+        return;
+    }
+    if(P.sample_start==3u) {
+        // Exchange equal and opposite flux along each valid pair. A dark
+        // neighbour can give up at most 1/8 of its own channel per pair.
+        // No clipping of the final field and no extrapolation at the border.
+        uint cell=i%n;
+        uint x=cell%w,y=cell/w,d=P.adaptive_min_spp;
+        float3 a=planes[i].xyz;
+        float3 exchange=0.f;
+        for(uint axis=0u;axis<4u;axis++) {
+            uint pos=axis<2u?x:y;
+            uint count=axis<2u?w:h;
+            uint jump=axis<2u?d:d*w;
+            bool left=(axis&1u)!=0u;
+            if(left?pos<d:pos+d>=count)continue;
+            uint j=left?i-jump:i+jump;
+            float3 b=planes[j].xyz;
+            if(P.sample_count==0u) {
+                // Minmod limiter across four equally spaced centres.
+                // On either side of a peak, at a step, or on a plateau
+                // opposing slopes suppress the exchange. A matched pair
+                // computes the same donor RGB and exactly opposite signs.
+                if(left?(pos<2u*d || pos+d>=count):(pos<d || pos+2u*d>=count))continue;
+                float a0=planes[i].w,b0=planes[j].w;
+                float c0=planes[left?i+jump:i-jump].w;
+                float d0=planes[left?j-jump:j+jump].w;
+                float sign_ab=a0>=b0?1.f:-1.f;
+                float mag=max(0.f,min(abs(a0-b0),min(sign_ab*(c0-a0),sign_ab*(b0-d0))));
+                float portion=min(.2f,P.adaptive_threshold*mag/max(1.e-7f,min(a0,b0)));
+                exchange+=sign_ab*portion*(a0>=b0?b:a);
+            } else {
+                float3 limit=min(a,b)*0.125f;
+                exchange+=clamp((a-b)*P.adaptive_threshold,-limit,limit);
+            }
+        }
+        planes[i+n*m[20]]=float4(a+exchange,0.f);
+        return;
+    }
+    if(P.sample_start==4u) {
+        planes[i]=planes[i+n*m[20]];
+        return;
+    }
     if(P.sample_start==2u) {
         float4 sum=planes[i+(m[20]-1u)*n];
         for(int k=int(m[20])-2;k>=0;k--) {
@@ -6629,11 +6685,59 @@ inline float4 studio_reflect(thread const StudioSurface &m,float3 wi,float3 wo,f
     float nd=co*INV_PI_F;
     return float4(m.diffuse*nd+f*(common/(li+ggx_lambda(co,a2))),mix(nd,common/li,m.pr));
 }
+// The Fresnel decision after the first stratified interface already
+// has an independent conditional uniform variate. Use dimensions 0,1
+// of the current Owen group for VNDF and fetch its third coordinate
+// only at the first interface. The skipped coordinates are never reused.
+inline float4 studio_pair(thread Sampler &s,constant uint *T,float carry) {
+    uint seed=hash_u32(hash_combine(s.pixel_seed,s.group++));
+    uint idx=nus(s.sample_index,seed);
+    float u=to_unit(nus(reverse_bits(idx),hash_u32(hash_combine(seed,1u))));
+    float v=to_unit(nus(sobol(T,idx,1u),hash_u32(hash_combine(seed,2u))));
+    float w=carry;
+    if(w<0.f)w=to_unit(nus(sobol(T,idx,2u),hash_u32(hash_combine(seed,3u))));
+    return float4(0.f,u,v,w);
+}
 // Product variant of the fused camera walk. Glossy receivers need the
 // conditional PDFs of both lobes: a Lambertian irradiance lookup would
 // double-count the specular image and defeat Filter Glossy and clamping.
 // Use BSDF sampling on smooth interfaces. At wider lobes combine one
 // uniform-area rectangle proposal with the BSDF sample using MIS.
+// Reorder only the execution of a pixel's complete packet. A low first
+// Fresnel coordinate makes reflection more likely at the first interface.
+// A stable rank also handles unaligned packets and repeated Sobol prefixes.
+// Order keys use the exact camera.z mapping from next4, including its
+// group-zero scrambles. No assumption about direction-number bits.
+template<uint count>
+inline uint studio_order(uint base,uint rank,uint seed,constant uint *T) {
+    uint scramble=hash_u32(hash_combine(seed,0u));
+    uint zseed=hash_u32(hash_combine(scramble,3u));
+    uint keys[count];
+    #pragma unroll
+    for(uint k=0u;k<count;k++){
+        uint idx=nus(base+k,scramble);
+        uint z=nus(sobol(T,idx,2u),zseed);
+        keys[k]=(z&0xffffff00u)|k;
+    }
+    // Select one order statistic by an insertion network. Each invocation
+    // in the SIMD group asks for the same rank for a different pixel.
+    #pragma unroll
+    for(uint k=1u;k<count;k++){
+        uint v=keys[k];
+        #pragma unroll
+        for(uint j=k;j>0u;j--){
+            uint a=keys[j-1u];
+            keys[j]=max(v,a);
+            v=min(v,a);
+        }
+        keys[0]=v;
+    }
+    uint result=keys[0];
+    #pragma unroll
+    for(uint k=1u;k<count;k++)if(rank==k)result=keys[k];
+    return result&7u;
+}
+
 kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl [[buffer(1)]],
     primitive_acceleration_structure accel [[buffer(2)]],device const TriG *tris [[buffer(3)]],
     device const TriV *triv [[buffer(4)]],device const MatG *mats [[buffer(5)]],
@@ -6649,13 +6753,29 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
     uint lane=pid%lanes;
     uint pixel=live?active[lane]:lane;
     uint sample=P.sample_start+pid/lanes;
+    uint2 film=film_px(P,uint2(pixel%P.width,pixel/P.width));
+    Sampler s=sampler_new(film.x,film.y,P.seed,sample+(P.guide_mode>>16));
+    uint pack=(P.group_count>>11u)&12u;
+    if((pack==4u || pack==8u) && (P.group_count&64u)) {
+        uint base=pid/lanes;
+        uint rank=base&(pack-1u);
+        base-=rank;
+        if(base+pack<=P.sample_count) {
+            uint k=pack==4u?studio_order<4u>(s.sample_index-rank,rank,s.pixel_seed,sobol_t):
+                              studio_order<8u>(s.sample_index-rank,rank,s.pixel_seed,sobol_t);
+            // Restore the original path slot *before* all mask tests.
+            // Both active and skipped results reach wf_resolve in their
+            // original order. No new dimensions or reordered summation.
+            sample=P.sample_start+base+k;
+            s.sample_index=sample+(P.guide_mode>>16);
+            pid=(base+k)*lanes+lane;
+        }
+    }
     if(((P.guide_mode&0x100u) && sample<uint(acc_a[pixel].w)) ||
        ((P.guide_mode&0x800u) && !live && !active[pixel])) {
         outs[pid].L=0.f;
         return;
     }
-    uint2 film=film_px(P,uint2(pixel%P.width,pixel/P.width));
-    Sampler s=sampler_new(film.x,film.y,P.seed,sample+(P.guide_mode>>16));
     float4 uc=next4(s,sobol_t);
     float fx=float(film.x)+.5f+filter_offset(ftab,P,uc.x);
     float fy=float(film.y)+.5f+filter_offset(ftab,P,uc.y);
@@ -6689,7 +6809,13 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
         // In the planar variant every rectangle connection following a
         // diffuse event is integrated at that event, including one
         // mirror bounce. Keep the camera's view of the mirror itself.
-        if(b>0u && (FC_HAS_TRANSMISSION || diff==0u)) {
+        bool chord=false;
+        if(FC_HAS_TRANSMISSION && (P.group_count&32u) && hit) {
+            float3 start=o-P.glass_guide.xyz;
+            float3 end=start+d*h.distance;
+            chord=max(dot(start,start),dot(end,end))<P.glass_guide.w;
+        }
+        if(b>0u && !chord && (FC_HAS_TRANSMISSION || diff==0u)) {
             for(uint j=0u;j<P.n_lights;j++){
                 LightG l=lights[j];
                 float t;
@@ -6810,6 +6936,17 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
         float mu=max(dot(ns,wi),0.f);
         float eta=glass && back?1.f/m.p1.y:m.p1.y;
         float3 cb=clamp(m.base.xyz,0.f,1.f);
+        // This untextured kernel can use a material-indexed 1D LUT in
+        // the table slot. The other kernels keep their regular 3D tables.
+        device const float4 *row=reinterpret_cast<device const float4 *>(tab);
+        float3 energy=1.f;
+        if(FC_HAS_TEXTURE) {
+            row+=t.mat*(TAB_RES+2u);
+            uint lo,hi;
+            float f;
+            lerp_idx(sqrt(mu),lo,hi,f);
+            energy=mix(row[lo].xyz,row[hi].xyz,f);
+        }
         Closure cl;
         StudioSurface surface;
         if(glass) {
@@ -6817,10 +6954,13 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
             Lobe l;
             l.kind=K_GLASS;l.eta=eta;l.alpha=alpha;l.n=ns;
             l.tint=sqrt(cb);
-            l.weight=glass_energy_multiplier(tab,a0,mu,eta,l.tint);
+            if(FC_HAS_TEXTURE) {
+                float e=back?energy.y:energy.x;
+                l.weight=1.f+row[TAB_RES+uint(back)].xyz*((1.f-e)/e);
+            } else l.weight=glass_energy_multiplier(tab,a0,mu,eta,l.tint);
             cl.lobes[0]=l;
             if(aov_open){
-                float fr=mix(f0_from_ior(m.p1.y),1.f,tab_s_ior(tab,a0,mu,m.p1.y));
+                float fr=mix(f0_from_ior(m.p1.y),1.f,FC_HAS_TEXTURE?energy.z:tab_s_ior(tab,a0,mu,m.p1.y));
                 alb*=fr+(1.f-fr)*avg3(l.tint);
                 if(a0>GUIDE_ROUGHNESS*GUIDE_ROUGHNESS){
                     result.alb.xyz=half3(alb);
@@ -6834,15 +6974,19 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
             float3 ma=0.f;
             if(m.p1.x>0.f) {
                 ma=m.p1.x*mix(cb,float3(1.f),pow(1.f-mu,5.f));
-                surface.metal=m.p1.x*energy_multiplier(tab,a0,mu,mix(cb,float3(1.f),1.f/21.f));
+                float3 em=FC_HAS_TEXTURE?1.f+row[TAB_RES].xyz*((1.f-energy.x)/energy.x):
+                    energy_multiplier(tab,a0,mu,mix(cb,float3(1.f),1.f/21.f));
+                surface.metal=m.p1.x*em;
             }
             float sw=0.f,dw=0.f;
             if(!metal){
                 float f0=f0_from_ior(eta);
-                float fr=mix(f0,1.f,tab_s_ior(tab,a0,mu,max(eta,1.f/eta)));
+                float fr=mix(f0,1.f,FC_HAS_TEXTURE?energy.z:tab_s_ior(tab,a0,mu,max(eta,1.f/eta)));
                 float remain=1.f-m.p1.x;
-                surface.spec=remain*energy_multiplier(tab,a0,mu,float3(fresnel_dielectric_fss(eta)));
-                sw=fr*surface.spec.x*tab_e(tab,a0,mu).x;
+                float3 es=FC_HAS_TEXTURE?1.f+row[TAB_RES+1u].xyz*((1.f-energy.x)/energy.x):
+                    energy_multiplier(tab,a0,mu,float3(fresnel_dielectric_fss(eta)));
+                surface.spec=remain*es;
+                sw=fr*surface.spec.x*(FC_HAS_TEXTURE?energy.x:tab_e(tab,a0,mu).x);
                 surface.diffuse=cb*max(0.f,remain-sw);
                 dw=avg3(surface.diffuse);
             }
@@ -6863,7 +7007,14 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
             float survive=min(sqrt(maxc(tp)),1.f);
             if(survive<=0.f)break;
             if(survive<1.f) {
-                if(next1(s)>=survive) break;
+                if((P.group_count&1024u) && (P.guide_mode&0x20u) && glass && carry>=0.f) {
+                    // Within the selected Fresnel interval the residual
+                    // is uniform. The surviving part maps back onto [0,1).
+                    // Advance the independent group as in the base path.
+                    s.group++;
+                    if(carry>=survive)break;
+                    carry=min(carry/survive,0.99999994f);
+                }else if(next1(s)>=survive)break;
                 tp/=survive;
             }
         }
@@ -6898,10 +7049,23 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
         float3 f,wo;
         float pdf;
         bool strata=(P.guide_mode&0x20u) && glass;
+        // The pinhole never uses the two lens coordinates. Integrate
+        // camera position and primary lobe as one three-dimensional
+        // Sobol projection. Leave both VNDF coordinates independent.
+        bool pinhole=b==0u && (P.group_count&64u) && P.aperture==0.f;
+        if(pinhole && strata)carry=uc.z;
         float4 ub;
         if(delta && strata && carry>=0.f) s.group++;
+        else if(strata && !delta && (P.group_count&16u))ub=studio_pair(s,sobol_t,carry);
         else ub=next4(s,sobol_t);
         if(strata && carry>=0.f)ub.w=carry;
+        if(pinhole && !glass) {
+            // In direction mode the independent BSDF group still
+            // chooses the lobe. The camera group supplies a 4D joint
+            // sample of the pixel footprint and outgoing distribution.
+            if(P.group_count&128u)ub.yz=uc.zw;
+            else ub.x=uc.z;
+        }
         carry=-1.f;
         if(delta){
             if(!sample_delta_glass(cl,wi,ub.w,wo,f,pdf,label))break;
@@ -6968,6 +7132,15 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
                 guided=true;
             }
             tp*=fe.xyz/pdf;
+            // A pinhole leaves camera.w free. On an unguided opaque
+            // primary event, the directional sample also leaves ub.w
+            // unused. Use exactly one as the first Fresnel coordinate
+            // if the very next surface is glass. Never reuse a value
+            // consumed by lobe selection, the lens or cone guiding.
+            if(pinhole && !FC_TABLE) {
+                if(P.group_count&256u)carry=ub.w;
+                else if(P.group_count&512u)carry=uc.w;
+            }
         }
         if(!delta)min_pdf=min(min_pdf,pdf);
         mis=nee?pdf:0.f;
@@ -7805,8 +7978,32 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
         bool protect = (glass && n < 128.f) ||
                        (glass && y < 0.002f && n < 256.f) ||
                        (sharp_caustics(P) && n < 64.f);
+        // Do not spend the full relative-error budget on the black
+        // pedestal of smooth receivers. A mixed glass footprint, dark
+        // specular chain or noisy RGB half-buffer retains the original
+        // guard. No change to path weights, sample order or radiance.
+        uint alloc=P.group_count&15u;
+        bool interior=false;
+        if (alloc>=2u && !protect) {
+            float marked=half_sum[i].w;
+            bool mixed=marked>0.f && marked<n;
+            float3 normal=normals[i].xyz/n;
+            bool smooth=dot(normal,normal)>.999f;
+            if (!mixed && (smooth || !glass)) {
+                interior=alloc>=4u && n>=256.f && (!glass || y>.025f);
+                float factor=alloc==3u?2.25f:alloc==4u?1.f:1.5f;
+                // Retain the original tolerance on dark glass.
+                float floor=sqrt(max(y,0.f)+0.001f)*.24f;
+                float candidate=P.adaptive_threshold*max(y+.006f,floor);
+                if(!glass && alloc!=4u)tol=min(tol*3.f,candidate*factor);
+                else if(y>.025f)tol*=sqrt(factor);
+            }
+        }
         bool stable = var <= (n-1.f)*tol*tol && maxc(d)/n <= 2.5f*tol;
-        own[i] = !protect && stable ? 1u : 0u;
+        // A fully covered interior with a margin on BOTH tests can
+        // stop on its own. Mixed footprints always use neighbour vetoes.
+        bool confident = interior && var<=.5625f*(n-1.f)*tol*tol && maxc(d)/n<=1.875f*tol;
+        own[i] = !protect && stable ? (confident?2u:1u) : 0u;
         return;
     }
     if (P.guide_mode & 0x4000u) {
@@ -7936,7 +8133,7 @@ kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *
                 uint mark=own[uint(y)*P.width+uint(x)];
                 conv=conv && mark!=0u && !(protect && mark==2u);
             }
-        stay=active[i]!=0u && !conv;active[i]=stay?1u:0u;
+        stay=active[i]!=0u && !conv && !((P.guide_mode&0x400u) && own[i]==2u);active[i]=stay?1u:0u;
     }
     uint cnt=simd_sum(stay?1u:0u);
     uint base=0;

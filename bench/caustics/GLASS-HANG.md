@@ -1,6 +1,6 @@
 # 本轮 Metal 弃样记录
 
-以下均为 2026-12-19 PST，Mac mini M4 Pro。两例各自独立，均取得共享 flock，未计入计时。记录故障上下文，未追查根因或重新触发原配置。以前的 [水杯](WATER-HANG.md) 和 [钻戒](RING-HANG.md) 另列。Neo 4096 spp 试验仍关闭。
+以下均为 2026-12-19 PST，Mac mini M4 Pro。各例均取得当时的共享锁，未计入计时。记录故障上下文，未追查根因或重新触发原配置。以前的 [水杯](WATER-HANG.md) 和 [钻戒](RING-HANG.md) 另列。Neo 4096 spp 试验仍关闭。
 
 ## 10:52:50 进入测量 · 香水 1280 × 720
 
@@ -52,3 +52,43 @@
 2026-12-19 PST，锁主 52754。Blender 5.3.0 Cycles Metal，原生 768 像素分块、种子 42、自适应 0.010、上限 3072 spp、OIDN。日志在 15.217 s 报命令缓冲状态 5、`kIOGPUCommandBufferCallbackErrorInnocentVictim`，进程退出 1。无有效记录，不计图、不计时。移除此档并取消钻戒连续固定 8192 的可选计时，不复现、不归因。此前独立完成的 Cycles 固定 8192 子集参考和自适应上限 8192 记录保留。
 
 - 日志在交付目录 `glass/1920/ring/cycles/tier3072.tiles.log`。
+
+## 17:28:30 进入测量 · Cycles 威士忌 1920 × 1080
+
+2026-12-19 PST，队列 PID 72997。Blender 5.3.0 Metal，种子 42，阈值 0.010，上限 8192 spp，OIDN，原生 768 像素分块。命令缓冲状态 5，`kIOGPUCommandBufferCallbackErrorInnocentVictim`，退出 1。该配置停用，只记录、弃样，不复跑或归因。此前 17:20:40 的轮次因检测到并发工作被丢弃。保留 `glass/1920/whisky/cycles/adaptive.tiles.log`。另测 384 像素原生分块，包含分块开销。
+
+## 17:37:42 进入测量 · Cycles 水杯 1920 × 1080
+
+2026-12-19 PST，队列 PID 73005。Blender 5.3.0 Metal，种子 42，阈值 0.010，上限 8192 spp，OIDN，原生 768 像素分块。命令缓冲状态 5，`kIOGPUCommandBufferCallbackErrorInnocentVictim`，退出 1。停用该配置，弃样，不复现或归因。日志位于 `glass/1920/water/cycles/adaptive.tiles.log`。两轮有干扰，另测 384 像素原生分块。
+
+## 17:40:13 进入测量 · Cycles 威士忌 1920 × 1080
+
+2026-12-19 PST，队列 PID 83640。Blender 5.3.0 Metal，种子 42，阈值 0.010，上限 8192 spp，OIDN，原生 384 像素分块。命令缓冲状态 5，`kIOGPUCommandBufferCallbackErrorInnocentVictim`，退出 1。停用该配置，弃样，不复现或归因。日志位于 `glass/1920/whisky/cycles/adaptive.tile384.log`。
+
+## 17:57:09 进入测量 · Cycles 威士忌 1920 × 1080
+
+2026-12-19 PST，队列 PID 90717。Blender 5.3.0 Metal，种子 42，阈值 0.010，上限 8192 spp，OIDN，原生 256 像素分块。命令缓冲状态 5，`kIOGPUCommandBufferCallbackErrorInnocentVictim`，退出 1。停用该配置，弃样，不复现或归因。日志位于 `glass/1920/whisky/cycles/adaptive.tile256.log`。整幅 8192 上限的自动分块试验到此停止。保留较低上限的一次完整渲染计时。
+
+## 18:07:14 进入测量 · Cycles 威士忌 1920 × 1080
+
+2026-12-19 PST，队列 PID 74645。Blender 5.3.0 Metal，种子 42，阈值 0.010，上限 1536 spp，OIDN，原生 768 像素分块。命令缓冲状态 5，`kIOGPUCommandBufferCallbackErrorInnocentVictim`，退出 1。停用该配置，弃样，不复现或归因。日志位于 `glass/1920/whisky/cycles/tier1536.tiles.log`。
+
+## 18:12:07 进入测量 · Cycles 水杯 1920 × 1080
+
+2026-12-19 PST，队列 PID 89266。Blender 5.3.0 Metal，种子 42，阈值 0.010，上限 8192 spp，OIDN，原生 384 像素分块。命令缓冲状态 5，`kIOGPUCommandBufferCallbackErrorInnocentVictim`，退出 1。停用该配置，弃样，不复现或归因。日志位于 `glass/1920/water/cycles/adaptive.tile384.log`。该上限整帧试验到此停止。补相机窗口画质，整帧仅使用成功的自适应上限。
+
+## 18:41:52 进入测量 · Cycles 威士忌 1920 × 1080
+
+2026-12-19 PST，队列 PID 87522。Blender 5.3.0 Metal，种子 42，阈值 0.010，上限 3072 spp，OIDN，原生 768 像素分块。命令缓冲状态 5，`kIOGPUCommandBufferCallbackErrorInnocentVictim`，退出 1。停用该配置，弃样，不复现或归因。日志位于 `glass/1920/whisky/cycles/tier3072.tiles.log`。
+
+## 18:54:50 进入测量 · Cycles 威士忌 1920 × 1080
+
+2026-12-19 PST，队列 PID 17547。Blender 5.3.0 Metal，种子 42，阈值 0.010，上限 768 spp，OIDN，原生 256 像素分块。命令缓冲状态 5，`kIOGPUCommandBufferCallbackErrorInnocentVictim`，退出 1。停用该配置，弃样，不复现或归因。日志位于 `glass/1920/whisky/cycles/tier768.tile256.log`。此上限停用。另测 512 自适应低档的完整帧以建立下限，若无回执不再补整帧。
+
+## 19:18:00 进入测量 · Cycles 水杯 1920 × 1080
+
+2026-12-19 PST，队列 PID 26347。Blender 5.3.0 Metal，种子 42，阈值 0.010，上限 3072 spp，OIDN，原生 768 像素分块。命令缓冲状态 5，`kIOGPUCommandBufferCallbackErrorInnocentVictim`，退出 1。停用该配置，弃样，不复现或归因。日志位于 `glass/1920/water/cycles/tier3072.tiles.log`。完整帧沿用已成功的自适应 1536 档。
+
+## 19:45:36 进入测量 · Cycles 威士忌 1920 × 1080 画质窗口
+
+2026-12-19 PST，队列 PID 34209。Blender 5.3.0 Metal，种子 42，阈值 0.010，上限 8192 spp，OIDN。相机窗口 strip3，横坐标 [690, 990)。命令缓冲状态 5，`kIOGPUCommandBufferCallbackErrorInnocentVictim`，退出 1。窗口试验停用，不复现或归因，不用三个已完成窗口拼接或计时。日志位于 `glass/1920/whisky/cycles/strip3.log`。完整自适应计时取已有的 512 上限。

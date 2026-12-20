@@ -108,7 +108,7 @@ def measure(kind, device="metal", version=""):
         r = subprocess.run(args, capture_output=True, text=True, check=True, env=dict(env, **flags))
         log.write_text(r.stderr)
         lines = r.stdout.splitlines()
-    diag = log.read_text().split("clear / flock + PID")[-1]
+    diag = run.trial_diagnostics(log)
     assert not any(w in diag for w in ("InnocentVictim", "GPU Hang", "Metal retry", "DISCARD"))
     used = diag.count("caustic-eye: mirror")
     expected = sum("bounce" in k for k in data) if kind == "on" else 0

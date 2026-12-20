@@ -37,7 +37,10 @@ def get_images(linear):
             if linear:
                 a.append(
                     np.fromfile(
-                        work / ("water-transport-" + t + ".aov"), "<f4", offset=8, count=360 * 640 * 3
+                        work / ("water-transport-" + t + ".aov"),
+                        "<f4",
+                        offset=8,
+                        count=360 * 640 * 3,
                     ).reshape(360, 640, 3)
                 )
             else:
@@ -69,7 +72,7 @@ def cross(v, t, peak, sign):
     return k + sign * (v[k] - t) / (v[k] - v[k + sign])
 
 
-def profile_samples(frames, names, linear, factor):
+def profile_samples(frames, names, linear, factor, *, first_row=0):
     rows = []
     profiles = {}
     rad = 37 * factor
@@ -78,7 +81,11 @@ def profile_samples(frames, names, linear, factor):
     for col in range(354, 425):
         x = col * factor + factor // 2
         cy = round(292 + (col - 378) * 0.47) * factor + factor // 2
-        y = np.arange(cy - rad, cy + rad + 1)
+        # Keep the original coordinates and footprint for partial films.
+        # Never pad a missing border or let a negative index wrap.
+        y = np.arange(cy - rad, cy + rad + 1) - first_row
+        if y[0] < half or y[-1] + half >= frames.shape[1]:
+            continue
         # Average along the streak, with the same footprint for each method.
         raw = np.mean([frames[:, y + j, x + 2 * j] for j in range(-half, half + 1)], axis=0)
         filt = uniform_filter1d(raw, size=3 * factor, axis=1, mode="nearest")
@@ -109,6 +116,164 @@ def profile_samples(frames, names, linear, factor):
     return rows, profiles
 
 
+def check_border():
+    """Compare the independently rendered bottom band against the native full frame."""
+    photo = root.parent / "640/water/cycles"
+    if not (photo / "band0.json").is_file():
+        return
+    meta = json.loads((photo / "band0.json").read_text())
+    ref = json.loads((photo / "full.json").read_text())
+    keys = (
+        "scene",
+        "w",
+        "h",
+        "seed",
+        "device",
+        "count",
+        "spp",
+        "denoise",
+        "threshold",
+        "clamp",
+        "glossy",
+    )
+    assert all(meta[k] == ref[k] for k in keys)
+    assert (meta["y0"], meta["y1"], meta["count"]) == (315, 360, 8192)
+    with (
+        Image.open(photo / "full.png") as frame,
+        Image.open(photo / "band0.png") as crop,
+    ):
+        whole = np.asarray(frame.convert("RGB"), dtype=np.int32)
+        strip = np.asarray(crop.convert("RGB"), dtype=np.int32)
+    assert strip.shape == (45, 640, 3)
+    difference = np.abs(strip - whole[315:360])
+    check = {
+        "w": 640,
+        "h": 360,
+        "crop": list(strip.shape),
+        "pixels": int(np.prod(strip.shape[:2])),
+        "different": int(np.count_nonzero(difference.max(-1))),
+        "mae_8bit": float(difference.mean()),
+        "max_8bit": int(difference.max()),
+        "rmse_8bit": float(np.sqrt(np.mean(difference**2))),
+    }
+    (root / "band-check.json").write_text(json.dumps(check, indent=2))
+
+
+def projected_gradient(frame, first_row, start):
+    """Six HD pixels between samples after 3x3 area integration."""
+    assert start >= first_row and frame.shape[-2] + first_row == 360
+    lo = start - first_row
+    hi = 349 - first_row
+    return frame[..., lo + 2 : hi + 2, 354:425] - frame[..., lo:hi, 354:425]
+
+
+def contrast_projection(frames, template, first_row=0):
+    assert first_row % 3 == 0 and frames.shape[1:] == (1080 - first_row, 1920)
+    offset = first_row // 3
+    low = frames.reshape(len(frames), 360 - offset, 3, 640, 3).mean(axis=(2, 4))
+    start = max(269, offset)
+    d = projected_gradient(low, offset, start)
+    dot = (d * projected_gradient(template, 0, start)).sum(axis=(1, 2))
+    return dot / dot[0], 349 - start
+
+
+def check_hd_crop():
+    """An independent local measurement, never eligible for a whole-frame speedup."""
+    from glass_report import candidate
+    from score import db
+
+    path = root.parent / "1920/water"
+    cycles = path / "cycles"
+    key = candidate("water", 1920)
+    dest = path / key
+    if not (cycles / "band1.json").exists() or not (dest / "results.json").exists():
+        return
+    # Three contiguous bands cover all the profiles. Keep the same display
+    # crop and PSNR support even when only the first two are present.
+    n = 3 if (cycles / "band2.json").exists() else 2
+    photos = []
+    for i in reversed(range(n)):
+        r = json.loads((cycles / f"band{i}.json").read_text())
+        assert (r["scene"], r["stage"], r["w"], r["h"]) == (
+            "water",
+            f"band{i}",
+            1920,
+            1080,
+        )
+        assert (r["y0"], r["y1"]) == (945 - 135 * i, 1080 - 135 * i)
+        assert (r["seed"], r["spp"], r["count"], r["offset"], r["device"]) == (
+            117,
+            8192,
+            8192,
+            0,
+            "metal",
+        )
+        assert not any(r[k] for k in ("clamp", "glossy", "denoise", "threshold"))
+        assert r["look"] == "None" and r["exposure"] == 0
+        photos.append(load(cycles / f"band{i}.png"))
+    (test,) = json.loads((dest / "results.json").read_text())
+    assert (test["seed"], test["spp"], test["tag"]) == (42, 3072, key)
+    y0 = 1080 - 135 * n
+    photos = np.stack([np.concatenate(photos), load(dest / "water_3072spp.png")[y0:]])
+    assert photos.shape == (2, 1080 - y0, 1920, 3)
+    rgb = photos[:, -270:]
+    roi = rgb[:, :, 900:1500]
+    luminance = photos @ Y
+    rows, profiles = profile_samples(luminance, ["ref", key], False, 3, first_row=y0)
+    assert len(profiles) == (71 if n == 3 else 9)
+    stats = summarize(rows)
+    ratios, height = contrast_projection(luminance, load(root / "B.png") @ Y, first_row=y0)
+    psnr = db((roi[0] - roi[1]) ** 2)
+    for index, frame in enumerate(("ref", key)):
+        for item in stats:
+            if item["frame"] == frame:
+                item.update(
+                    gradient_rows=height,
+                    crop_psnr=psnr if index else "",
+                    projected_contrast_6px=ratios[index],
+                    first_x=min(profiles),
+                    last_x=max(profiles),
+                    first_row=y0,
+                )
+    csvfile(root / "hd-local.csv", stats)
+    csvfile(root / "hd-local-edges.csv", rows)
+    panel, draw = sheet(1300, 527)
+    text(draw, (36, 17), "水杯   /   高清焦散局部", 31, bold=True)
+    text(
+        draw,
+        (36, 74),
+        f"1920 × 1080 原像素    ·    x = 900–1499    ·    y = 810–1079    ·    局部 PSNR {psnr:.2f} dB",
+        20,
+        muted,
+    )
+    for i, (title, color) in enumerate(
+        (
+            ("Cycles 固定 8192    /    种子 117", gold),
+            ("八层光子图 ≤ 3072    /    种子 42", teal),
+        )
+    ):
+        x = 36 + i * 628
+        text(draw, (x, 123), title, 21, color, True)
+        panel.paste(Image.fromarray(np.rint(roi[i] * 255).astype("uint8")), (x, 166))
+    valid = next(r for r in stats if r["frame"] == key and r["side"] == "both")
+    text(
+        draw,
+        (36, 465),
+        f"完整剖面 {len(profiles)} / 71    ·    两侧过渡宽度变化 {valid['median_delta_width']:+.3f} px    ·    半高位移 {valid['median_abs_shift']:.3f} px    ·    仅评估局部",
+        20,
+    )
+    panel.save(root / "hd-local.png")
+    if n == 3:
+        # Every pixel in the displayed crop and the 142 flank measurements
+        # is already present. Other parts of the image need not be complete.
+        crops = [
+            Image.fromarray(np.rint(im[756 - y0 : 1062 - y0, 945:1386] * 255).astype("uint8"))
+            for im in photos
+        ]
+        draw_hd(crops, ["ref", key], stats, profiles)
+    print("HD crop PSNR", psnr, valid)
+
+
 def check_hd():
     """HD crossings use native pixels. Only the auxiliary physical-scale
     contrast diagnostic projects a 3x3 area average onto independent B."""
@@ -127,7 +292,10 @@ def check_hd():
     images = [ref]
     arr = [load(ref) @ Y]
     available = {r["tag"] for r in table}
-    cy = next((v for v in ("cycles-adaptive", "cycles-tier3072", "cycles-tier1536") if v in available), None)
+    cy = next(
+        (v for v in ("cycles-adaptive", "cycles-tier3072", "cycles-tier1536") if v in available),
+        None,
+    )
     for tag in (cy, "original-fdc-3072-5-42-1", candidate("water", 1920)):
         if any(r["tag"] == tag for r in table):
             items.append(tag)
@@ -139,16 +307,11 @@ def check_hd():
     csvfile(root / "hd-edges.csv", rows)
     # The two HD images use distinct samples and are compared against
     # the same independent lower-resolution template, never each other.
-    low = frames.reshape(len(arr), 360, 3, 640, 3).mean(axis=(2, 4))
-    b = load(root / "B.png") @ Y
-
-    def gradient(y):
-        return y[..., 271:351, 354:425] - y[..., 269:349, 354:425]
-
-    dot = (gradient(low) * gradient(b)).sum(axis=(1, 2))
+    ratios, height = contrast_projection(frames, load(root / "B.png") @ Y)
+    assert height == 80
     stats = summarize(rows)
     for z in stats:
-        z["projected_contrast_6px"] = dot[items.index(z["frame"])] / dot[0]
+        z["projected_contrast_6px"] = ratios[items.index(z["frame"])]
     csvfile(root / "hd-summary.csv", stats)
 
     if len(items) >= 2 and items[-1] == candidate("water", 1920):
@@ -179,10 +342,18 @@ def draw_hd(images, items, stats, profiles):
         colors.append(color)
         labels.append(label)
     for j, (color, label, path) in enumerate(zip(colors, labels, images)):
-        x = 32 + round((1800 - 441) * j / (len(items) - 1))
+        x = (
+            32 + round((1800 - 441) * (j + 0.5) / 2)
+            if len(items) == 2
+            else 32 + round((1800 - 441) * j / (len(items) - 1))
+        )
         text(draw, (x, 128), label, 21, color, True)
-        with Image.open(path) as im:
-            panel.paste(im.convert("RGB").crop((945, 756, 1386, 1062)), (x, 173))
+        if isinstance(path, Image.Image):
+            assert path.size == (441, 306)
+            panel.paste(path, (x, 173))
+        else:
+            with Image.open(path) as im:
+                panel.paste(im.convert("RGB").crop((945, 756, 1386, 1062)), (x, 173))
     text(draw, (32, 519), "同一亮带的显示亮度    /    x = 1171 px", 21, bold=True)
     values = profiles[1171]
     top = values.max() * 1.06
@@ -194,7 +365,7 @@ def draw_hd(images, items, stats, profiles):
     for i in range(7):
         x = 98 + i * 698 / 6
         text(draw, (x - 15, 845), str(cy - 111 + 37 * i), 16, muted)
-    text(draw, (808, 845), "y", 16, muted)
+    text(draw, (838, 845), "y", 16, muted)
     for j in [*reversed(range(len(items) - 1)), len(items) - 1]:
         draw.line(
             [(98 + i * 698 / 222, 834 - 230 * value / top) for i, value in enumerate(values[j])],
@@ -322,7 +493,13 @@ def draw_profiles(stats, contrast, profiles):
     for j, (path, title) in enumerate(
         zip(
             comp,
-            ("Cycles A    8192", "Cycles B    8192", "平均    16384", "原网格    704", "加密网格    1152"),
+            (
+                "Cycles A    8192",
+                "Cycles B    8192",
+                "平均    16384",
+                "原网格    704",
+                "加密网格    1152",
+            ),
         )
     ):
         x = 32 + 304 * j
@@ -341,7 +518,13 @@ def draw_profiles(stats, contrast, profiles):
         x0 = 34 + 768 * idx
         data = ("ref", ("raw42", "oidn42")[idx], names[idx])
         vals = [prof[390][frames.index(u)] for u in data]
-        text(draw, (x0, 462), ("线性亮度  /  降噪前", "AgX 显示亮度  /  OIDN 后")[idx], 20, muted)
+        text(
+            draw,
+            (x0, 462),
+            ("线性亮度  /  降噪前", "AgX 显示亮度  /  OIDN 后")[idx],
+            20,
+            muted,
+        )
         x1 = x0 + 60
         high = max(v.max() for v in vals) * 1.07
         for j in range(5):
@@ -350,7 +533,13 @@ def draw_profiles(stats, contrast, profiles):
             text(draw, (x0, y - 12), f"{high * j / 4:.2f}", 15, muted)
         for j in range(5):
             x = x1 + j * 645 / 4
-            text(draw, (x - 19, 702), str(round(292 + 12 * 0.47) - 36 + j * 18), 15, muted)
+            text(
+                draw,
+                (x - 19, 702),
+                str(round(292 + 12 * 0.47) - 36 + j * 18),
+                15,
+                muted,
+            )
         text(draw, (x1 + 663, 702), "y", 16, muted)
         for j in (0, 1, 2):
             pts = [
@@ -358,7 +547,8 @@ def draw_profiles(stats, contrast, profiles):
             ]
             draw.line(pts, fill=palette[j], width=(5, 2, 2)[j])
         for xx, hd in zip(
-            (0, 153, 300, 431, 549), ("成像", "过渡宽度 Δ", "半高移位", "峰值比", "两像素对比度")
+            (0, 153, 300, 431, 549),
+            ("成像", "过渡宽度 Δ", "半高移位", "峰值比", "两像素对比度"),
         ):
             text(draw, (x0 + xx, 751), hd, 17, muted)
         for j, key in enumerate(data):
@@ -401,6 +591,8 @@ def draw_profiles(stats, contrast, profiles):
 
 
 if __name__ == "__main__":
+    check_border()
+    check_hd_crop()
     check_hd()
     a, p, lp, ln = run(True)
     b, q, ap, an = run(False)

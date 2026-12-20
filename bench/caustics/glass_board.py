@@ -40,24 +40,32 @@ def highest(checks):
 def group(name, hd, matched=False):
     w = 1920 if hd else size(name)[0]
     parent = base / str(w) / name
-    if not (parent / "qualification.csv").exists():
+    if not (parent / "quality.csv").exists():
         return
     choice = "followup" if name == "ring" else "registered"
-    checks = [r for r in load_rows(parent / "qualification.csv") if r["role"] == choice]
+    file = parent / "qualification.csv"
+    checks = [r for r in load_rows(file) if r["role"] == choice] if file.exists() else []
     frames = load_rows(parent / "quality.csv")
     if matched:
         goal = highest(checks)
     else:
         goal = next((r for r in checks if int(r["cycles_cap"]) == 8192), None)
-    if not goal:
+    if matched and not goal:
         return
-    pairs = {r["role"]: r for r in frames if r["cap"] == goal["cycles_cap"] or r["role"] != "cycles"}
-    if ("original-" + choice) not in pairs:
+    limit = goal["cycles_cap"] if goal else "8192"
+    pairs = {r["role"]: r for r in frames if r["cap"] == limit or r["role"] != "cycles"}
+    if choice not in pairs:
         return
-    return goal, checks, [pairs[k] for k in ("cycles", "original-" + choice, choice)]
+    trial = pairs[choice]
+    if goal:
+        assert "cycles" in pairs and goal["tag"] == trial["tag"]
+    else:
+        assert "cycles" not in pairs
+        goal = {"w": str(w), "tag": trial["tag"], "neo_ms": trial["first_ms"], "neo_psnr": trial["psnr"]}
+    return goal, checks, [pairs.get(k, {}) for k in ("cycles", "original-" + choice, choice)]
 
 
-def panel(hd, matched=False):
+def panel(hd, matched=False, alternate=False):
     ready = [(n, *v) for n in configs if (v := group(n, hd, matched))]
     if not ready:
         return
@@ -71,7 +79,7 @@ def panel(hd, matched=False):
     text(
         draw,
         (33, 76),
-        "参考种子 117，三张测试帧均为种子 42     ·     原像素局部     ·     时间为整帧首张，含所选降噪",
+        "参考种子 117，有效测试帧用种子 42     ·     原像素局部     ·     时间为整帧首张，含所选降噪",
         18,
         muted,
     )
@@ -91,6 +99,8 @@ def panel(hd, matched=False):
         w = int(full["w"])
         # Show the material surface under discussion, not a heatmap-guided crop.
         zone = int(name in ("perfume_glass", "ring"))
+        if alternate:
+            zone = 1 - zone
         region = regions(name, w)[zone]
         cx, cy = (region[0] + region[2]) // 2, (region[1] + region[3]) // 2
         u = max(0, min(w - tw, cx - tw // 2))
@@ -103,7 +113,11 @@ def panel(hd, matched=False):
         text(draw, (32, y), legend, 19, ink, True)
         for j, f in enumerate([None] + frames):
             x = 32 + (tw + 12) * j
-            im = openpng(out / (f["png"] if f else frames[0]["ref"]))
+            if j and not f:
+                draw.rectangle((x, y + 35, x + tw - 1, y + th + 34), fill="#1b2534")
+                text(draw, (x + tw // 2 - 61, y + th // 2 + 20), "缺少有效帧", 20, muted)
+                continue
+            im = openpng(out / (f["png"] if f else frames[-1]["ref"]))
             page.paste(im.crop((u, v, u + tw, v + th)), (x, y + 35))
             caption = (
                 f"{float(f['first_ms']) / 1000:.3f} s    ·    {float(f['psnr']):.2f} dB"
@@ -111,6 +125,15 @@ def panel(hd, matched=False):
                 else f"{w} × {w * 9 // 16}"
             )
             text(draw, (x, y + th + 44), caption, 17, (muted, gold, muted, teal)[j])
+        if not frames[0]:
+            text(
+                draw,
+                (32, y + th + 85),
+                "没有有效的 Cycles 自适应 8192 对照，保留独立固定参考和实际首帧数据。",
+                16,
+                muted,
+            )
+            continue
         misses = full["misses"].split()
         vals = []
         for k in criteria:
@@ -138,7 +161,7 @@ def panel(hd, matched=False):
         (32, y + 42),
         "钻戒列出后测的 0.006 档，其余沿用原定采样档。"
         + (
-            "钻戒、威士忌和水杯的 Cycles 自适应使用 768 像素分块。"
+            "钻戒的 Cycles 自适应使用 768 像素分块。缺失帧不计分、计时。"
             if hd
             else "香水为 1280 × 720，另三场为 640 × 360。"
         ),
@@ -146,6 +169,8 @@ def panel(hd, matched=False):
         muted,
     )
     prefix = "matched" if matched else "quality"
+    if alternate:
+        prefix += "-second"
     page.save(base / (prefix + ("-hd.png" if hd else "-native.png")))
 
 
@@ -153,7 +178,7 @@ def records():
     rows = []
     for hd in (False, True):
         for n in configs:
-            pair = group(n, hd) or group(n, hd, matched=True)
+            pair = group(n, hd)
             if not pair:
                 continue
             target, checks, (_, original, _) = pair
@@ -164,7 +189,7 @@ def records():
                 "w": target["w"],
                 "tag": target["tag"],
                 "neo_ms": target["neo_ms"],
-                "original_ms": original["first_ms"],
+                "original_ms": original.get("first_ms", ""),
                 "neo_psnr": target["neo_psnr"],
                 "cycles8192_psnr": main.get("cycles_psnr", ""),
                 "cycles8192_misses": main.get("misses", "unmeasured"),
@@ -184,3 +209,5 @@ if __name__ == "__main__":
     for hd in (False, True):
         panel(hd)
         panel(hd, True)
+        panel(hd, alternate=True)
+        panel(hd, True, alternate=True)

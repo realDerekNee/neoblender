@@ -53,6 +53,103 @@ pub(super) fn studio_supported(p: &Params, mats: &[MatG], lights: &[LightG], spp
         })
 }
 
+/// Every emitter is a rectangle in its supporting plane. A ball
+/// strictly separated from all these planes cannot contain a lamp hit,
+/// even along a chord that crosses multiple dielectric interfaces.
+pub(super) fn interior_ball(tris: &[PackedTri], mats: &[MatG], lights: &[LightG]) -> Option<[f32; 4]> {
+    let mut lo = [f32::INFINITY; 3];
+    let mut hi = [f32::NEG_INFINITY; 3];
+    for t in tris {
+        if mats[t.mat_idx as usize].p1[2] == 0. {
+            continue;
+        }
+        let (a, b) = t.aabb();
+        for i in 0..3 {
+            lo[i] = lo[i].min(a[i]);
+            hi[i] = hi[i].max(b[i]);
+        }
+    }
+    let center: [f32; 3] = std::array::from_fn(|i| 0.5 * (lo[i] + hi[i]));
+    if !center.iter().all(|x| x.is_finite()) {
+        return None;
+    }
+    let mut radius = f32::INFINITY;
+    for l in lights {
+        if l.kind != 0 {
+            return None;
+        }
+        let mut scale = 1f32;
+        let mut nd = 0.;
+        let mut len2 = 0.;
+        for (i, &x) in center.iter().enumerate() {
+            scale = scale.max(x.abs()).max(l.a[i].abs());
+            nd += (x - l.a[i]) * l.d[i];
+            len2 += l.d[i] * l.d[i];
+        }
+        let r = nd.abs() / len2.sqrt() - 128. * f32::EPSILON * scale;
+        if !r.is_finite() || r <= 0. {
+            return None;
+        }
+        radius = radius.min(r);
+    }
+    // The shader compares squared distances using actual offset origins.
+    let r2 = (radius * 0.999).powi(2);
+    (r2.is_finite() && r2 > 0.).then_some(v4(center, r2))
+}
+
+/// A strip of the existing multidimensional GGX tables at each material's
+/// fixed roughness and IOR. The 16 sqrt(mu) knots are identical to TAB_RES.
+/// Interpolate E before its nonlinear energy correction. Never interpolate
+/// a precomputed final BSDF. The last two entries hold the angle-independent
+/// multiple-scatter coefficients for both sides or both opaque lobes.
+const KNOTS: usize = 16;
+pub(super) fn studio_curves(mats: &[MatG]) -> Vec<[f32; 4]> {
+    use crate::microfacet::{fresnel_dielectric_fss, tables};
+    let t = tables();
+    let mut rows = Vec::with_capacity((KNOTS + 2) * mats.len());
+    for m in mats {
+        let alpha = m.base[3] * m.base[3];
+        let ior = m.p1[1];
+        let glass = m.p1[2] > 0.;
+        for i in 0..KNOTS {
+            let mu = (i as f32 / (KNOTS - 1) as f32).powi(2);
+            let e = if glass {
+                t.glass_e(alpha, mu, ior).0
+            } else {
+                t.e(alpha, mu).0
+            };
+            let back = if glass { t.glass_e(alpha, mu, 1. / ior).0 } else { e };
+            rows.push([e, back, t.s_ior(alpha, mu, ior), 0.]);
+        }
+        for side in 0..2 {
+            let eta = if glass && side == 1 { 1. / ior } else { ior };
+            let avg = if glass {
+                t.glass_e(alpha, 1., eta).1
+            } else {
+                t.e(alpha, 1.).1
+            };
+            let f = fresnel_dielectric_fss(eta);
+            let mut row = [0.; 4];
+            for (k, c) in row[..3].iter_mut().enumerate() {
+                let base = m.base[k].clamp(0., 1.);
+                let color = if glass {
+                    let tint = base.sqrt();
+                    tint + (1. - tint) * f
+                } else if side == 0 {
+                    base + (1. - base) / 21.
+                } else {
+                    f
+                };
+                if !glass || alpha > 1e-4 {
+                    *c = color * avg / (1. - color * (1. - avg)).max(1e-6);
+                }
+            }
+            rows.push(row);
+        }
+    }
+    rows
+}
+
 /// A single specular plane has an exact reflected-light construction.
 /// Restrict the other vertices to Lambertian receivers. Reject warped
 /// surfaces and shading normals which would bend the reflected segment.
@@ -264,6 +361,26 @@ fn plan_mode(mode: u32, p: &Params, tris: &[PackedTri], mats: &[MatG], lights: &
     })
 }
 
+/// Match the second moment of the truncated Gaussian, one cell bin
+/// and a bilinear lookup, in grid units. An antisymmetric pair flux
+/// cancels this moment on smooth fields, without touching the camera film.
+fn reconstruction(sigma: f32, percent: u32) -> Option<(u32, f32)> {
+    if !(1..=200).contains(&percent) || !(0.3..=4.).contains(&sigma) {
+        return None;
+    }
+    let r = (sigma * 3.).ceil() as i32;
+    let (mut mass, mut moment) = (0., 0.);
+    for i in -r..=r {
+        let x2 = (i * i) as f32;
+        let w = (-0.5 * x2 / (sigma * sigma)).exp();
+        mass += w;
+        moment += w * x2;
+    }
+    let variance = moment / mass + 1. / 12. + 1. / 6.;
+    let stride = (2.5 * variance.sqrt()).ceil() as u32;
+    Some((stride, variance * percent as f32 / (200. * (stride * stride) as f32)))
+}
+
 impl Map {
     pub(super) fn flag(&self) -> u32 {
         match self.header[29] {
@@ -331,6 +448,26 @@ impl Map {
             height: 1,
             depth: 1,
         };
+        let limited = setting("CAUSTICS_LIMITED", 0) == 1;
+        let correction = if self.header[29] == CASCADE {
+            // The narrow deposit kernel controls photon noise at the cell
+            // scale. Optionally estimate curvature over a larger support to
+            // correct broad highlights without increasing that bandwidth.
+            // Never compose the two gain modes. Both operators limit donor flux.
+            let reach = setting("CAUSTICS_SPAN", 0);
+            let gain = setting("CAUSTICS_EXCHANGE", 0);
+            let max_gain = if limited { 500 } else { 125 };
+            if (1..=24).contains(&reach) && (1..=max_gain).contains(&gain) {
+                Some((reach, gain as f32 / 1000.))
+            } else {
+                reconstruction(self.sigma, setting("CAUSTICS_RECON", 0))
+            }
+        } else {
+            None
+        };
+        if let Some((stride, weight)) = correction {
+            eprintln!("caustic-reconstruction: stride={stride} weight={weight}");
+        }
         let mut gpu_ms = 0.;
         // Bound work per submission. Avoid retaining the main trace queue on prepass failure.
         const CHUNK: u32 = 262144;
@@ -378,8 +515,26 @@ impl Map {
                 );
             } else {
                 enc.setComputePipelineState(filter);
-                for pass in 0..if layers > 1 { 3 } else { 2 } {
+                // Use only dead separable-filter scratch. Correct individual
+                // depth bins before the suffix sum so every budget stays nested.
+                let passes: &[u32] = if correction.is_some() && limited {
+                    eprintln!("caustic-monotone: per-layer minmod");
+                    p.sample_count = 0;
+                    &[0, 1, 5, 4, 3, 4, 2]
+                } else if correction.is_some() {
+                    &[0, 1, 3, 4, 2]
+                } else if layers > 1 {
+                    &[0, 1, 2]
+                } else {
+                    &[0, 1]
+                };
+                for &pass in passes {
                     p.sample_start = pass;
+                    if pass == 3 {
+                        let (stride, weight) = correction.unwrap();
+                        p.adaptive_min_spp = stride;
+                        p.adaptive_threshold = weight;
+                    }
                     send(&p);
                     enc.dispatchThreads_threadsPerThreadgroup(
                         line(if pass == 2 { cells } else { cells * layers }),
@@ -409,6 +564,115 @@ impl Map {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn studio_curve_keeps_ggx_energy_on_both_sides() {
+        use crate::microfacet::{energy_multiplier, fresnel_dielectric_fss, glass_energy_multiplier, tables};
+        let mut peak = 0.0f32;
+        for rough in [0., 0.007, 0.018, 0.023, 0.12, 0.23, 0.7, 1.] {
+            for ior in [1.01, 1.333, 1.51, 2.417] {
+                for glass in [false, true] {
+                    let mut m = fixture().2[0];
+                    m.base = [0.91, 0.18, 0.02, rough];
+                    m.p1 = [0., ior, if glass { 1. } else { 0. }, 0.];
+                    let rows = studio_curves(&[m]);
+                    assert_eq!(rows.len(), KNOTS + 2);
+                    let a = rough * rough;
+                    for i in 0..=512 {
+                        let mu = i as f32 / 512.;
+                        let y = mu.sqrt() * (KNOTS - 1) as f32;
+                        let l = y as usize;
+                        let h = (l + 1).min(KNOTS - 1);
+                        let at = |k: usize| rows[l][k] + (y - l as f32) * (rows[h][k] - rows[l][k]);
+                        peak = peak.max((at(2) - tables().s_ior(a, mu, ior)).abs());
+                        for side in 0..2 {
+                            let e = at(side);
+                            let reference = if glass {
+                                let eta = if side == 0 { ior } else { 1. / ior };
+                                glass_energy_multiplier(a, mu, eta, std::array::from_fn(|k| m.base[k].sqrt()))
+                            } else {
+                                let color = if side == 0 {
+                                    std::array::from_fn(|k| m.base[k] + (1. - m.base[k]) / 21.)
+                                } else {
+                                    [fresnel_dielectric_fss(ior); 3]
+                                };
+                                energy_multiplier(a, mu, color)
+                            };
+                            for (k, value) in reference.iter().enumerate() {
+                                let v = 1. + rows[KNOTS + side][k] * ((1. - e) / e);
+                                peak = peak.max((v - value).abs() / value.max(1.));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!("GGX interpolation max error {peak:e}");
+        assert!(peak < 2e-5);
+    }
+
+    #[test]
+    fn limited_exchange_is_antisymmetric_and_rejects_extrema() {
+        // Only the scalar trend is shared across channels; each exchange
+        // always transports the donor colour, with at most four neighbours.
+        fn exchange([c, a, b, d]: [f32; 4], left: f32, right: f32) -> f32 {
+            let sign = if a >= b { 1. } else { -1. };
+            let mag = (a - b).abs().min(sign * (c - a)).min(sign * (b - d)).max(0.);
+            let portion = (0.5 * mag / a.min(b).max(1e-7)).min(0.2);
+            sign * portion * if a >= b { right } else { left }
+        }
+        assert_eq!(exchange([0., 1., 0., 0.], 1., 1.), 0.);
+        assert_eq!(exchange([1., 1., 0., 0.], 1., 1.), 0.);
+        assert!(exchange([3., 2., 1., 0.], 2., 1.) > 0.);
+        for c in 0..8 {
+            for a in 0..8 {
+                for b in 0..8 {
+                    for d in 0..8 {
+                        let [u, x, y, v] = [c, a, b, d].map(|k| k as f32);
+                        let left = (u + v) * 0.25;
+                        let right = (x + y) * 0.5;
+                        let f = exchange([u, x, y, v], left, right);
+                        assert_eq!(f, -exchange([v, y, x, u], right, left));
+                        assert!(left + 4. * f >= 0. && right - 4. * f >= 0.);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn photon_reconstruction_is_conservative_and_nonnegative() {
+        assert_eq!(reconstruction(1., 0), None);
+        assert_eq!(reconstruction(1., 201), None);
+        for sigma in [0.3, 0.4, 1., 1.6, 2.5, 4.] {
+            for percent in [1, 100, 150, 200] {
+                let (stride, weight) = reconstruction(sigma, percent).unwrap();
+                assert!((1..=11).contains(&stride) && weight > 0.);
+                let grid: Vec<f32> = (0..31 * 31)
+                    .map(|i| if i % 17 == 0 { 0. } else { ((i * 2137) % 971) as f32 })
+                    .collect();
+                let mut sum = 0f64;
+                for (i, &a) in grid.iter().enumerate() {
+                    let mut delta = 0.0f32;
+                    let d = stride as i32;
+                    for (dx, dy) in [(d, 0), (-d, 0), (0, d), (0, -d)] {
+                        let x = (i % 31) as i32 + dx;
+                        let y = (i / 31) as i32 + dy;
+                        if !(0..31).contains(&x) || !(0..31).contains(&y) {
+                            continue;
+                        }
+                        let b = grid[(y * 31 + x) as usize];
+                        let limit = 0.125 * a.min(b);
+                        delta += (weight * (a - b)).clamp(-limit, limit);
+                    }
+                    let v = a + delta;
+                    assert!(v >= 0.5 * a);
+                    sum += f64::from(v) - f64::from(a);
+                }
+                assert!(sum.abs() < 0.01, "flux drift {sum}");
+            }
+        }
+    }
 
     fn fixture() -> (Params, [PackedTri; 3], [MatG; 2], LightG) {
         let p = Params {
@@ -467,6 +731,22 @@ mod tests {
             ..Default::default()
         };
         (p, [plane, wall, lid], [mat, glass], l)
+    }
+
+    #[test]
+    fn interior_ball_is_separated_from_all_emitter_planes() {
+        let (_, t, m, mut l) = fixture();
+        assert!(interior_ball(&t, &m, &[l]).is_none());
+        l.d = [0., 0., -1., 0.];
+        assert!(interior_ball(&t[..1], &m, &[l]).is_none());
+        let a = interior_ball(&t, &m, &[l]).unwrap();
+        let mut side = l;
+        side.a[0] = a[0] + 0.5;
+        side.d = [-1., 0., 0., 0.];
+        let b = interior_ball(&t, &m, &[side, l]).unwrap();
+        assert!(b[3] < a[3] && (0.24..0.25).contains(&b[3]));
+        side.a[0] = a[0];
+        assert!(interior_ball(&t, &m, &[l, side]).is_none());
     }
 
     #[test]

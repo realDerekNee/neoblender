@@ -81,8 +81,11 @@ else:
     if hasattr(pref, "metalrt"):
         pref.metalrt = "ON"
     c.device = "GPU"
-    tiers = {"tier1536": 1536, "tier3072": 3072, "tier6144": 6144}
-    c.seed = 42 if stage in tiers or stage == "adaptive42" or (stage == "adaptive" and w == 1920) else 117
+    tiers = {f"tier{k}": k for k in (512, 768, 1536, 2304, 3072, 4608, 6144)}
+    strip = stage.startswith("strip")
+    c.seed = (
+        42 if strip or stage in tiers or stage == "adaptive42" or (stage == "adaptive" and w == 1920) else 117
+    )
     c.use_sample_subset = False
     c.use_adaptive_sampling = False
     c.use_denoising = False
@@ -109,7 +112,18 @@ else:
         c.use_sample_subset = True
         c.sample_offset = int(arg)
         c.sample_subset_length = 1024
-    elif stage in ("adaptive", "adaptive42") or stage in tiers:
+    elif stage in ("adaptive", "adaptive42") or stage in tiers or strip:
+        if strip:
+            # A diagnostic 8192 control. The denoiser has thirty extra
+            # original pixels on each internal side; keep only the centre.
+            i = int(stage[5:])
+            assert w == 1920 and 0 <= i < 8
+            x0, x1 = max(0, 240 * i - 30), min(w, 240 * (i + 1) + 30)
+            r.use_border = True
+            r.use_crop_to_border = True
+            r.border_min_x, r.border_max_x = x0 / w, x1 / w
+            r.border_min_y, r.border_max_y = 0.0, 1.0
+            meta.update(x0=x0, x1=x1)
         c.use_adaptive_sampling = True
         c.adaptive_threshold = float(arg)
         c.adaptive_min_samples = 0

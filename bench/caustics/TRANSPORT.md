@@ -38,7 +38,6 @@
 先按同目录 README 准备水杯、原始参考和工作树内的编译产物。指定新的 CAUSTICS_OUT，避免覆盖首次实验的结果。运行目录为工作树根。每次调用都走 `run.guarded` 的共享文件锁与进程检查。归档的 map6、map7、map8、map9、map10 等路径用于识别当时的可执行文件，缺省版本使用新构建结果。历史未校正实验用 j0 显式指定。经典路径优先用留存的 sharp 版本，否则用 fdc556b 加 NB_RENDER_CORE=0 和相同 SHARP 设置。
 
 ```sh
-export NB_BENCH_LOCK="$PWD/../../.gpu-bench.lock"
 PY=../.nb-venv/bin/python3
 bash bench/caustics/build.sh
 cargo test --release --offline -p neoblender-render --lib --no-run

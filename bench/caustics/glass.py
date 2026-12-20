@@ -35,7 +35,28 @@ def cy(name, w, stage, arg="0"):
     if out.exists():
         return
     blend = (run.studio / "blend" if name == "perfume_glass" else run.work) / (name + ".blend")
-    log = out.with_suffix(".tiles.log" if stage != "combine" and "x" in arg else ".log")
+    tile = int(arg.split("x")[1]) if stage != "combine" and "x" in arg else 0
+    stop = {
+        ("whisky", 1920, "strip3", 0),
+        ("water", 1920, "tier3072", 768),
+        ("whisky", 1920, "tier768", 256),
+        ("whisky", 1920, "tier3072", 768),
+        ("water", 1920, "adaptive", 384),
+        ("whisky", 1920, "tier1536", 768),
+        ("whisky", 1920, "adaptive", 256),
+        ("whisky", 1920, "adaptive", 384),
+        ("water", 1920, "adaptive", 768),
+        ("whisky", 1920, "adaptive", 0),
+        ("whisky", 1920, "adaptive", 768),
+        ("ring", 1920, "tier3072", 768),
+        ("ring", 1920, "adaptive", 0),
+        ("water", 1920, "part0", 0),
+        ("perfume_glass", 1280, "tier6144", 0),
+    }
+    if (name, w, stage, tile) in stop:
+        raise ValueError(f"Retired Metal setting {name} {w} {stage} {tile}")
+    suffix = ".tiles.log" if tile == 768 else f".tile{tile}.log" if tile else ".log"
+    log = out.with_suffix(suffix)
     lines = run.guarded(
         log,
         [
@@ -55,7 +76,7 @@ def cy(name, w, stage, arg="0"):
         ],
         NB_BENCH_TIMEOUT_S=1000,
     )
-    diag = log.read_text().split("clear / flock + PID")[-1] + "\n".join(lines)
+    diag = run.trial_diagnostics(log) + "\n".join(lines)
     if any(
         v in diag
         for v in (
@@ -72,10 +93,55 @@ def cy(name, w, stage, arg="0"):
     if not stage.startswith("part"):
         img = Image.open(dest / (("ref" if stage == "combine" else stage) + ".png"))
         height = w * 9 // 16
-        assert img.size == (w, height // 8 if stage.startswith("band") else height)
+        pixel_width = rec["x1"] - rec["x0"] if stage.startswith("strip") else w
+        assert img.size == (pixel_width, height // 8 if stage.startswith("band") else height)
         img.verify()
     out.write_text(json.dumps(rec, indent=2))
     print(name, w, stage, round(rec.get("ms", 0)), flush=True)
+
+
+def strip_join(dest):
+    """Quality evidence only. Exclude repeated setup and border costs from matches."""
+    if (dest / "windowed.json").is_file():
+        return
+    w, h = 1920, 1080
+    records = [dest / f"strip{i}.json" for i in range(8)]
+    if not all(path.is_file() for path in records):
+        return
+    image = Image.new("RGB", (w, h))
+    ms = 0.0
+    for i, path in enumerate(records):
+        r = json.loads(path.read_text())
+        x = i * 240
+        x0, x1 = max(x - 30, 0), min(w, x + 270)
+        assert (r["x0"], r["x1"], r["stage"]) == (x0, x1, f"strip{i}")
+        assert (r["seed"], r["scene"], r["w"], r["h"], r["device"]) == (42, dest.parent.name, w, h, "metal")
+        assert (r["spp"], r["count"], r["offset"]) == (8192, 8192, 0)
+        assert r["denoise"] and abs(r["threshold"] - 0.010) < 1e-6
+        ms += r["ms"]
+        with Image.open(path.with_suffix(".png")) as src:
+            assert src.size == (x1 - x0, h)
+            image.paste(src.convert("RGB").crop((x - x0, 0, x - x0 + 240, h)), (x, 0))
+    image.save(dest / "windowed.png")
+    (dest / "windowed.json").write_text(
+        json.dumps(
+            {
+                "scene": dest.parent.name,
+                "w": w,
+                "h": h,
+                "device": "metal",
+                "seed": 42,
+                "spp": 8192,
+                "diagnostic": True,
+                "overlap_per_side": 30,
+                "threshold": 0.010,
+                "denoise": True,
+                "sum_render_ms": ms,
+                "sources": [p.name for p in records],
+            },
+            indent=2,
+        )
+    )
 
 
 def stitch(dest, w):
@@ -112,6 +178,17 @@ def stitch(dest, w):
     )
 
 
+def allow_neo(name, w, spp, seed, den):
+    """Reject retired settings before a child is started, including a multi-cap invocation."""
+    if not spp or min(spp) < 1 or max(spp) > 3072:
+        raise ValueError("Neo caustics stills require a positive limit at or below 3072")
+    if 3072 in spp and (
+        (name == "ring" and w == 1920 and seed == 171)
+        or (name == "perfume_glass" and w == 1280 and seed == 42 and not den)
+    ):
+        raise ValueError("Retired Neo setting, see GLASS-HANG.md")
+
+
 def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
     den = ".u" not in method
     tag = f"{method}-{version}-{grid}-{threshold}-{seed}-{runs}"
@@ -145,6 +222,40 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
                 opts["NB_CAUSTICS_DIRECTIONS"] = 1
             elif f == "p":
                 opts["NB_CAUSTICS_FINE"] = 1
+            elif f in ("e1", "e2"):
+                assert den
+                opts["NB_CAUSTICS_LOCAL_GAIN"] = int(f[1:])
+            elif f in ("q", "x", "y", "z", "i"):
+                assert mode == "studio" and "t" in flags
+                assert "g" not in flags or f in ("q", "x")
+                opts["NB_CAUSTICS_PINHOLE"] = {"q": 1, "x": 2, "y": 3, "z": 4, "i": 5}[f]
+            elif f in ("ord4", "ord8"):
+                assert any(k in ("q", "x", "y", "z", "i") for k in flags)
+                opts["NB_CAUSTICS_ORDER"] = int(f[-1])
+            elif f == "h":
+                assert mode == "studio" and "g" not in flags
+                opts["NB_CAUSTICS_CHORD"] = 1
+            elif f == "b":
+                assert mode == "studio" and "t" in flags
+                opts["NB_CAUSTICS_PAIR"] = 1
+            elif f in {"a1", "a2", "a3", "a4", "a5"}:
+                opts["NB_CAUSTICS_ALLOC"] = int(f[1:])
+            elif f in ("o", "j"):
+                opts["NB_CAUSTICS_OVERLAP"] = 1 if f == "o" else 2
+            elif f.startswith(("v", "m")):
+                assert mode == "cascade" and not any(k.startswith("r") for k in flags)
+                span, weight = map(int, f[1:].split("w"))
+                if f.startswith("m"):
+                    opts["NB_CAUSTICS_LIMITED"] = 1
+                assert 1 <= span <= 24 and 1 <= weight <= (500 if f.startswith("m") else 125)
+                opts.update(NB_CAUSTICS_SPAN=span, NB_CAUSTICS_EXCHANGE=weight)
+            elif f.startswith("r"):
+                assert mode == "cascade" and 1 <= int(f[1:]) <= 200
+                opts["NB_CAUSTICS_RECON"] = int(f[1:])
+            elif f == "c":
+                opts["NB_CAUSTICS_CURVES"] = 1
+            elif f == "l":
+                opts["NB_CAUSTICS_LEAN"] = 1
             elif f == "u":
                 pass
             else:
@@ -158,18 +269,40 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
     assert exe.is_file()
     log = dest / "render.log"
     spp = [int(k) for k in grid.split("_")]
-    assert max(spp) <= 3072
+    allow_neo(name, w, spp, int(seed), den)
     lines = run.guarded(
         log,
         [exe, "still", run.here / (name + ".nb"), w, w * 9 // 16, grid.replace("_", ","), runs, dest],
         **opts,
     )
     rec = [json.loads(line) for line in lines]
-    diag = log.read_text().split("clear / flock + PID")[-1]
+    diag = run.trial_diagnostics(log)
     if mode in ("studio", "cascade", "single"):
         marker = "caustic-eye: " + ("studio" if mode == "studio" else "fused")
         if diag.count(marker) < len(spp) * int(runs):
             raise RuntimeError(f"specialization missing {log}")
+    if "j" in flags and ("(execute)" not in diag or "failed parallel OIDN execution" in diag):
+        raise RuntimeError(f"missing filter execution {log}")
+    if "NB_CAUSTICS_LOCAL_GAIN" in opts and "caustic-local-gain:" not in diag:
+        raise RuntimeError(f"missing gain control {log}")
+    if "NB_CAUSTICS_ORDER" in opts and "caustic-order:" not in diag:
+        raise RuntimeError(f"missing execution order {log}")
+    if "NB_CAUSTICS_PINHOLE" in opts and "caustic-pinhole:" not in diag:
+        raise RuntimeError(f"missing pinhole {log}")
+    if "h" in flags and "caustic-chord:" not in diag:
+        raise RuntimeError(f"missing chord {log}")
+    if "b" in flags and "caustic-pair:" not in diag:
+        raise RuntimeError(f"missing glass pair {log}")
+    if "NB_CAUSTICS_ALLOC" in opts and f"caustic-allocation: {opts['NB_CAUSTICS_ALLOC']}" not in diag:
+        raise RuntimeError(f"missing allocation {log}")
+    if ("NB_CAUSTICS_RECON" in opts or "NB_CAUSTICS_SPAN" in opts) and "caustic-reconstruction:" not in diag:
+        raise RuntimeError(f"missing photon correction {log}")
+    if "NB_CAUSTICS_LIMITED" in opts and "caustic-monotone:" not in diag:
+        raise RuntimeError(f"missing limiter {log}")
+    if "c" in flags and "caustic-curves:" not in diag:
+        raise RuntimeError(f"missing directional curves {log}")
+    if "l" in flags and "caustic-lean:" not in diag:
+        raise RuntimeError(f"missing lean dispatch {log}")
     if "g" in flags and "caustic-map mode=8" not in diag:
         raise RuntimeError(log)
     if mode == "cascade" and "caustic-map mode=7" not in diag:
@@ -228,6 +361,18 @@ def task(spec):
             )
     elif stage == "tests":
         run.main("tests", [name])
+    elif stage == "windowed":
+        # Split the round between strips when the next strip would exceed the budget.
+        if name != "water" or w != 1920:
+            raise ValueError("Only the HD water diagnostic is still enabled")
+        for i in range(8):
+            cy(name, w, f"strip{i}", "0.010")
+        strip_join(base / str(w) / name / "cycles")
+    elif stage == "borders":
+        # One untimed fixed film. Each child writes one disjoint camera region.
+        for i in range(8):
+            cy(name, w, f"band{i}")
+        cy(name, w, "stitch")
     elif stage == "hd":
         for i in range(8):
             cy(name, w, f"part{i}", str(1024 * i))
@@ -236,6 +381,11 @@ def task(spec):
         cy(name, w, stage, *opts)
 
 
+def batch(specs):
+    with run.serial_worker():
+        for spec in specs:
+            task(spec)
+
+
 if __name__ == "__main__":
-    for spec in sys.argv[1:]:
-        task(spec)
+    batch(sys.argv[1:])

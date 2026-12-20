@@ -3,7 +3,6 @@
 以 `23e3a59` 中的探针、场景生成和线性输出为准，使用冻结的解析积分与原阈值。环境沿用 [实验说明](GLASS.md)，仅限本机。先抓取 `origin/explore/physics-audit`，无需切换到它。构建脚本在忽略目录创建新的跟踪器副本，记录实际的 HEAD。每次复核不同提交用新的 `CAUSTICS_OUT`。旧归档 `physics-audit/r1/evidence.zip` 可选，放在输出目录的父目录下时会额外逐项对照输入和复算旧分数。
 
 ```sh
-export NB_BENCH_LOCK="$PWD/../../.gpu-bench.lock"
 PY=../.nb-venv/bin/python3
 bash bench/caustics/physics_build.sh
 for kind in general delta
@@ -36,7 +35,6 @@ done
 
 ```sh
 PY=../.nb-venv/bin/python3
-export NB_BENCH_LOCK="$PWD/../../.gpu-bench.lock"
 cargo test --release --offline -p neoblender-render --lib --no-run
 "$PY" bench/caustics/glass.py regression:water:640
 bash bench/caustics/physics_build.sh

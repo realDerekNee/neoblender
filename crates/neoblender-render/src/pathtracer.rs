@@ -4170,6 +4170,25 @@ fn try_trace(
             focus,
         };
         let nn = denoise && pick_denoiser(true, spp, win.film_npx(), transmissive) == Denoiser::MetalNn;
+        // Limit overlap to the same full-frame, balanced quality plan
+        // that denoise_scaled will request. Never reuse prior frame guides.
+        let _early_plan = (denoise
+            && transmissive
+            && spp >= 128
+            && opts.denoise_scale.is_none()
+            && crate::renderer_core_enabled()
+            && matches!(neoblender_ir::envvar::var("CAUSTICS_OVERLAP").as_deref(), Ok("1" | "2"))
+            && neoblender_ir::envvar::var("CAUSTICS_FUSED").as_deref() == Ok("1")
+            && pick_denoiser(true, spp, win.film_npx(), true) == Denoiser::OidnQuality
+            && still_guide_policy(
+                true,
+                spp,
+                neoblender_ir::envvar::var("CORE_AUX").as_deref().ok(),
+                neoblender_ir::envvar::var_os("OIDN_PREFILTER").is_some()
+                    || neoblender_ir::envvar::var_os("OIDN_DEVICE").is_some(),
+                win.w == w && win.h == h,
+            ) == OidnDevice::PreferMetalBalancedGuides)
+            .then(|| crate::oidn::prepare_glass_plan(w as usize, h as usize));
         match crate::metal_pt::render(&ctx, &cam, win, spp, seed, nn, opts.denoise_scale, adaptive, None, None) {
             Ok(g) => {
                 pre_denoised = g.denoised.map(|v| PreDenoised {
@@ -5391,6 +5410,31 @@ fn finish_hdr(
                         }
                     }
                     v
+                } else {
+                    v
+                };
+                #[cfg(target_os = "macos")]
+                let v = if policy == OidnDevice::PreferMetalBalancedGuides
+                    && on == "metal"
+                    && neoblender_ir::envvar::var("CAUSTICS_FUSED").as_deref() == Ok("1")
+                {
+                    match neoblender_ir::envvar::var("CAUSTICS_LOCAL_GAIN").as_deref() {
+                        Ok("1" | "2") => {
+                            let radius = if neoblender_ir::envvar::var("CAUSTICS_LOCAL_GAIN").as_deref() == Ok("1") {
+                                1
+                            } else {
+                                2
+                            };
+                            let start = std::time::Instant::now();
+                            let v = crate::metal_still::local_gain(wu, &color, &v, radius);
+                            eprintln!(
+                                "caustic-local-gain: {radius} {:.2} ms",
+                                start.elapsed().as_secs_f64() * 1e3
+                            );
+                            v
+                        }
+                        _ => v,
+                    }
                 } else {
                     v
                 };

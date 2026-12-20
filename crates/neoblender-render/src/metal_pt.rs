@@ -1822,8 +1822,14 @@ fn init() -> Result<Gpu, String> {
         if path_log.is_some() {
             src.insert_str(0, "#define NB_PATH_LOG 1\n");
         }
-        dev.newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
-            .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?
+        let compile_time = std::time::Instant::now();
+        let lib = dev
+            .newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
+            .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?;
+        if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+            eprintln!("hb: metal library {:.2} ms", compile_time.elapsed().as_secs_f64() * 1e3);
+        }
+        lib
     };
     let queue = dev.newCommandQueue().ok_or("no command queue")?;
 
@@ -3847,7 +3853,30 @@ fn render_attempt(
     // The former CORE_DIM=4 and opaque SURROUND=2 relied on a dark
     // pilot to stop that very same estimator. Both requests now retain
     // the normal pilot. Bit 1 of the adaptive flags remains reserved.
+    // Only opt-in full-frame stills with explicit sample budgets.
+    // All variants retain both the second moment and class tests.
+    let allocation = if caustic
+        && plan.is_none()
+        && !reference
+        && (studio_scene || neoblender_ir::envvar::var("CAUSTICS_TRANSPORT").as_deref() == Ok("cascade"))
+        && neoblender_ir::envvar::var("CAUSTICS_FUSED").as_deref() == Ok("1")
+    {
+        neoblender_ir::envvar::var("CAUSTICS_ALLOC")
+            .ok()
+            .and_then(|s| s.parse::<u32>().ok())
+            .filter(|v| (1..=5).contains(v))
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    if allocation != 0 {
+        eprintln!("caustic-allocation: {allocation}");
+        // This is the light group count only in grouped renders. No
+        // group buffers or grouped shaders are used in this still path.
+        params.pad_g[1] = allocation;
+    }
     let next_stop = |start: u32| match prefix {
+        _ if allocation != 0 => crate::metal_still::glass_mid_stop(start, spp),
         _ if caustic => crate::metal_still::glass_stop(start, spp),
         Some(n) if start < n => surround.filter(|&k| start < k).unwrap_or(n),
         Some(_) => refine.filter(|&n| start < n).unwrap_or(spp),
@@ -3855,7 +3884,9 @@ fn render_attempt(
     };
     let check_now = |done: u32| {
         done < spp
-            && if caustic {
+            && if allocation != 0 {
+                done >= 16 && crate::metal_still::glass_mid_stop(done - 1, spp) == done
+            } else if caustic {
                 done >= 16 && done.is_power_of_two()
             } else {
                 prefix.map_or_else(
@@ -3982,6 +4013,9 @@ fn render_attempt(
         passes.isolate();
     }
     let mut pass_labels = Vec::new();
+    // Retain indices only for the debug counters. Never split the eye
+    // dispatches or add additional synchronization for profiling.
+    let mut eye_checks = Vec::new();
     let batch;
     let mut s0 = progress.start;
     // Do not split a pass: reduction order must be independent of the
@@ -4033,16 +4067,72 @@ fn render_attempt(
         let mirror = plane.is_some();
         let studio = mirror || (transport_eligible && studio_scene);
         let directions = !mirror && studio && neoblender_ir::envvar::var("CAUSTICS_DIRECTIONS").as_deref() == Ok("1");
+        let curves = if studio
+            && !mirror
+            && mats.len() <= 4096
+            && neoblender_ir::envvar::var("CAUSTICS_CURVES").as_deref() == Ok("1")
+        {
+            eprintln!("caustic-curves: {} materials", mats.len());
+            Some(buf_with(dev, &caustics::studio_curves(&mats)).ok_or("studio curves")?)
+        } else {
+            None
+        };
+        let eye_clock = std::time::Instant::now();
         let eye = if studio {
             if let Some(nh) = plane {
                 params.glass_guide = nh;
             }
+            if !mirror && !directions && neoblender_ir::envvar::var("CAUSTICS_CHORD").as_deref() == Ok("1") {
+                if let Some(ball) = caustics::interior_ball(tris, &mats, &lights) {
+                    params.glass_guide = ball;
+                    params.pad_g[1] |= 32;
+                    eprintln!("caustic-chord: radius {}", ball[3].sqrt());
+                }
+            }
+            if !mirror && params.aperture == 0. {
+                match neoblender_ir::envvar::var("CAUSTICS_PINHOLE").as_deref() {
+                    Ok("1") => {
+                        params.pad_g[1] |= 64;
+                        eprintln!("caustic-pinhole: camera lobe");
+                    }
+                    Ok("2") => {
+                        params.pad_g[1] |= 64 | 128;
+                        eprintln!("caustic-pinhole: camera direction");
+                    }
+                    Ok("3") if !directions => {
+                        params.pad_g[1] |= 64 | 256;
+                        eprintln!("caustic-pinhole: BSDF to glass");
+                    }
+                    Ok("4") if !directions => {
+                        params.pad_g[1] |= 64 | 512;
+                        eprintln!("caustic-pinhole: camera to glass");
+                    }
+                    Ok("5") if !directions => {
+                        params.pad_g[1] |= 64 | 1024;
+                        eprintln!("caustic-pinhole: stratified glass survival");
+                    }
+                    _ => {}
+                }
+            }
+            if params.pad_g[1] & 64 != 0 && !mirror && params.aperture == 0. {
+                if let Ok(n @ (4 | 8)) = neoblender_ir::envvar::var("CAUSTICS_ORDER")
+                    .unwrap_or_default()
+                    .parse::<u32>()
+                {
+                    params.pad_g[1] |= n << 11;
+                    eprintln!("caustic-order: {n} samples");
+                }
+            }
             if !mirror && neoblender_ir::envvar::var("CAUSTICS_FINE").as_deref() == Ok("1") {
                 params.guide_mode |= 1;
             }
-            static STUDIO: [OnceLock<Result<Pso, String>>; 3] = [const { OnceLock::new() }; 3];
+            static STUDIO: [OnceLock<Result<Pso, String>>; 5] = [const { OnceLock::new() }; 5];
             if !mirror && neoblender_ir::envvar::var("CAUSTICS_STRATIFY").as_deref() == Ok("1") {
                 params.guide_mode |= 0x20;
+                if neoblender_ir::envvar::var("CAUSTICS_PAIR").as_deref() == Ok("1") {
+                    params.pad_g[1] |= 16;
+                    eprintln!("caustic-pair: two-coordinate VNDF");
+                }
             }
             eprintln!(
                 "caustic-eye: {} lights={} aperture={}",
@@ -4051,27 +4141,31 @@ fn render_attempt(
                 params.aperture
             );
             Some(
-                STUDIO[if mirror { 2 } else { usize::from(directions) }]
-                    .get_or_init(|| {
-                        g.make_spec_pso_features(
-                            "studio_eye",
-                            false,
-                            false,
-                            !mirror,
-                            false,
-                            false,
-                            false,
-                            false,
-                            false,
-                            true,
-                            ShadeSpec::default(),
-                            directions,
-                            false,
-                            0,
-                        )
-                    })
-                    .as_ref()
-                    .map_err(Clone::clone)?,
+                STUDIO[if mirror {
+                    4
+                } else {
+                    usize::from(directions) + 2 * usize::from(curves.is_some())
+                }]
+                .get_or_init(|| {
+                    g.make_spec_pso_features(
+                        "studio_eye",
+                        false,
+                        false,
+                        !mirror,
+                        curves.is_some(),
+                        false,
+                        false,
+                        false,
+                        false,
+                        true,
+                        ShadeSpec::default(),
+                        directions,
+                        false,
+                        0,
+                    )
+                })
+                .as_ref()
+                .map_err(Clone::clone)?,
             )
         } else if !needs_source_query(cam.eye)
             && !profile_passes
@@ -4087,7 +4181,25 @@ fn render_attempt(
         } else {
             None
         };
-        let wfc = g.wf_common()?;
+        if dbg && eye.is_some() {
+            lap("eye pipeline", eye_clock);
+        }
+        let wf_clock = std::time::Instant::now();
+        // A fused eye never dispatches the separate intersection, material
+        // or shadow passes. A studio eye generates rays as well. Only the
+        // reduction is shared in that case, with exactly the same PSO.
+        let lean = eye.is_some() && !mirror && neoblender_ir::envvar::var("CAUSTICS_LEAN").as_deref() == Ok("1");
+        let direct = lean && studio;
+        let wfc = if direct { None } else { Some(g.wf_common()?) };
+        let resolve = if let Some(common) = wfc {
+            &common.resolve
+        } else {
+            static RESOLVE: OnceLock<Result<Pso, String>> = OnceLock::new();
+            RESOLVE
+                .get_or_init(|| g.make_plain_pso("wf_resolve"))
+                .as_ref()
+                .map_err(Clone::clone)?
+        };
         let fixed = fixed_reference_enabled()
             || neoblender_ir::envvar::var("CORE_LOBES")
                 .map_or_else(|_| preset && !crate::pathtracer::physics_reference(), |x| x == "1");
@@ -4124,17 +4236,24 @@ fn render_attempt(
                 shade.rect_entries, shade.projected
             );
         }
-        let wfs = g.wf_spec(
-            has_transparent,
-            has_volume,
-            has_transmission,
-            raster,
-            di != 0,
-            source_query,
-            shade,
-            transport.is_some(),
-            params.medium.liquid_offset != 0,
-        )?;
+        let wfs = if lean {
+            None
+        } else {
+            Some(g.wf_spec(
+                has_transparent,
+                has_volume,
+                has_transmission,
+                raster,
+                di != 0,
+                source_query,
+                shade,
+                transport.is_some(),
+                params.medium.liquid_offset != 0,
+            )?)
+        };
+        if dbg && eye.is_some() {
+            lap("wf pipelines", wf_clock);
+        }
         let wf_cap = attempt.wavefront_capacity(dev.recommendedMaxWorkingSetSize() as usize);
         // A window fits several of the full frame's passes into one; wf_resolve still adds them pass by pass.
         let film_batch = attempt.batch(wf_cap, film_npx, spp);
@@ -4178,19 +4297,28 @@ fn render_attempt(
         let need_shadows = if has_volume { need_paths * 2 } else { need_paths };
         let mut wf_guard = g.wf_pool.lock().map_err(|_| "wf pool lock")?;
         let need_alloc = wf_guard.as_ref().map_or(true, |p| {
-            p.cap_paths < need_paths || p.shadows.length() < need_shadows * 48
+            if direct {
+                p.outs.length() < need_paths * 32
+            } else {
+                p.cap_paths < need_paths || p.shadows.length() < need_shadows * 48
+            }
         });
         if need_alloc {
             let mk = |bytes: usize| {
                 dev.newBufferWithLength_options(bytes.max(16), MTLResourceOptions::StorageModePrivate)
                     .ok_or("wf buffer")
             };
+            // A reduced pool advertises zero wavefront capacity, so
+            // ordinary still and movie paths cannot reuse its empty queues.
+            let outs = mk(need_paths * 32)?;
+            let need_paths = if direct { 0 } else { need_paths };
+            let need_shadows = if direct { 0 } else { need_shadows };
             *wf_guard = Some(WfPool {
                 cap_paths: need_paths,
                 rays: mk(need_paths * 32)?,
                 hits: mk(need_paths * 16)?,
                 states: mk(need_paths * 48)?,
-                outs: mk(need_paths * 32)?,
+                outs,
                 shadows: mk(need_shadows * 48)?,
                 shadows_p: mk(need_shadows * 16)?,
                 q_a: mk(need_paths * 4)?,
@@ -4206,10 +4334,13 @@ fn render_attempt(
             has_transmission || (has_volume && ctx.volume_bounces > 0),
             crate::pathtracer::physics_reference(),
         );
+        if lean {
+            eprintln!("caustic-lean: direct={direct} output_bytes={}", wf.outs.length());
+        }
         if dbg {
             eprintln!(
                 "hb: metal wf    shade_tg {} tris {} (transparent {}, trans {}, vol {}, steps {}, batch {}, adapt {:.3}, cache_hit {})",
-                wfs.shade.maxTotalThreadsPerThreadgroup(),
+                eye.unwrap_or_else(|| &wfs.unwrap().shade).maxTotalThreadsPerThreadgroup(),
                 tris.len(),
                 n_transp,
                 has_transmission,
@@ -4258,6 +4389,10 @@ fn render_attempt(
         params.packed_refine |= u32::try_from(offset).map_err(|_| "wavefront counter offset")?;
         // SAFETY: this shared tail is outside caustic and dispatch state.
         unsafe { std::ptr::write_bytes(controls.contents().as_ptr().cast::<u8>().add(offset), 0, 16) };
+        if dbg && eye.is_some() {
+            lap("before walk", tp);
+        }
+        let mut shaded_paths = 0u64;
         let mut live = npx;
         while s0 < stop {
             params.sample_start = s0;
@@ -4286,6 +4421,9 @@ fn render_attempt(
             // still being updated by another lane in the same dispatch.
             if train && s0 < 32 {
                 params.sample_count = params.sample_count.min(32 - s0);
+            }
+            if dbg && eye.is_some() {
+                shaded_paths += live as u64 * params.sample_count as u64;
             }
             debug_assert!(params.sample_count > 0 && lanes * params.sample_count as usize <= need_paths);
             let mask =
@@ -4355,6 +4493,7 @@ fn render_attempt(
             // The studio walk generates its own camera ray. Its only
             // persistent per-path record is the ordinary WfOut.
             if !studio {
+                let wfc = wfc.unwrap();
                 // 1. wf_init
                 enc.setComputePipelineState(&wfc.init);
                 unsafe {
@@ -4422,7 +4561,7 @@ fn render_attempt(
                         b_p2t,
                         b_lights,
                         &g.sobol,
-                        &g.tab,
+                        curves.as_ref().unwrap_or(&g.tab),
                         if studio { &g.ftab } else { &wf.rays },
                         if studio { mask } else { &wf.states },
                         &wf.outs,
@@ -4446,6 +4585,7 @@ fn render_attempt(
                 );
             }
             for step in 0..if eye.is_some() { 0 } else { max_steps } {
+                let (wfc, wfs) = (wfc.unwrap(), wfs.unwrap());
                 let (q_in, q_out) = if step % 2 == 0 {
                     (&wf.q_a, &wf.q_b)
                 } else {
@@ -4587,7 +4727,7 @@ fn render_attempt(
                 }
                 enc.setLabel(Some(&label));
             }
-            enc.setComputePipelineState(&wfc.resolve);
+            enc.setComputePipelineState(resolve);
             unsafe {
                 enc.setBytes_length_atIndex(params_ptr, params_len, 0);
                 enc.setBuffer_offset_atIndex(Some(&wf.outs), 0, 1);
@@ -4629,6 +4769,9 @@ fn render_attempt(
                     .as_ref()
                     .unwrap()
                     .check(g, &params, &acc_c, &acc_a, &acc_n, attempt)?;
+                if dbg && eye.is_some() {
+                    eye_checks.push(passes.commands.len());
+                }
                 passes.submitted(cb)?;
                 if profile_passes {
                     pass_labels.push(0usize);
@@ -4641,6 +4784,9 @@ fn render_attempt(
                     break;
                 }
             }
+        }
+        if dbg && eye.is_some() {
+            eprintln!("nb: eye samples {shaded_paths}");
         }
         _wf_guard_hold = Some(wf_guard);
     } else {
@@ -4898,6 +5044,16 @@ fn render_attempt(
             .as_ref()
             .map_or(0.0, |cb| gpu_elapsed(std::slice::from_ref(cb), 0.0));
         let gpu_ms = gpu_elapsed(cbs, as_end);
+        if !eye_checks.is_empty() {
+            let ms = eye_checks
+                .iter()
+                .map(|&i| {
+                    let prev = if i == 0 { as_end } else { cbs[i - 1].GPUEndTime() };
+                    gpu_elapsed(&cbs[i..=i], prev)
+                })
+                .sum::<f64>();
+            eprintln!("hb: eye checks   {ms:.3} ms");
+        }
         if has_guides && cbs.len() >= 2 {
             let (guide, trace) = cbs.split_last().unwrap();
             let prior = trace.last().map_or(as_end, |cb| cb.GPUEndTime());

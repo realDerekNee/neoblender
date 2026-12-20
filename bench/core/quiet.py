@@ -91,7 +91,7 @@ def owns(file):
         return False
 
 
-def shared_queue():
+def shared_queue(cmd=None):
     """Always use the team helper. Never fall back to a private lock."""
     if not (TOOLS / "gpu_lock.py").is_file():
         raise FileNotFoundError(TOOLS / "gpu_lock.py")
@@ -106,7 +106,11 @@ def shared_queue():
         or Path(fifo.QDIR).resolve() != ROOT / ".gpu-queue"
     ):
         raise RuntimeError("unexpected GPU queue configuration")
-    return fifo.gpu_lock()
+    return fifo.gpu_lock() if cmd is None else fifo.gpu_lock(cmd=cmd)
+
+
+def gpu_lock(cmd=None):
+    return shared_queue() if cmd is None else shared_queue(cmd=cmd)
 
 
 def turn_log():
@@ -206,6 +210,18 @@ def stop_child(job, *, group=False):
         return job.communicate(timeout=3)
 
 
+@contextmanager
+def render_job(args, env):
+    # Popen.__exit__ may return early on Ctrl-C. Reap only our own child
+    # before yielding the GPU to the next FIFO entrant.
+    with subprocess.Popen(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as job:
+        try:
+            yield job
+        finally:
+            if job.poll() is None:
+                stop_child(job)
+
+
 def main(args, *, worker_nice=0):
     env = os.environ.copy()
     while "=" in args[0]:
@@ -277,6 +293,11 @@ def main(args, *, worker_nice=0):
     # 76 is intentionally distinct from 75 (retry an uncontended job).
     stop_on_reset = env.get("NB_BENCH_STOP_ON_RESET") == "1"
     deadline_s = max(1, int(env.get("NB_BENCH_TIMEOUT_S", "300")))
+    # A serial caustics worker already owns a FIFO slot. Do not acquire
+    # the core cooldown within that slot or enqueue another ticket.
+    if env.get("NB_CAUSTICS_SERIAL_OWNER") == str(os.getpid()):
+        with lease() as holder:
+            return run_locked(args, env, test_binary, stop_on_reset, deadline_s, holder, {})
     return run_guarded(args, env, test_binary, stop_on_reset, deadline_s)
 
 
@@ -284,6 +305,9 @@ def run_guarded(args, env, test_binary, stop_on_reset, deadline_s):
     with gpu_turn():
         # Read-only identity at batch boundaries, never poll the lock.
         identity = LOCK.stat()
+        counters = {}
+        if competing(counters=counters) or LOCK.read_text().strip() != str(os.getpid()):
+            return 75
         deadline = time.monotonic() + min(MAX_JOB_SECONDS, max(1, deadline_s))
         print(
             "renderer-core / FIFO",
@@ -325,7 +349,7 @@ def run_guarded(args, env, test_binary, stop_on_reset, deadline_s):
                             file=sys.stderr,
                         )
                         return 76
-                    if reason == "GPU fallback" or expired:
+                    if reason == "GPU fallback" or competing(job, counters) or expired:
                         _, diagnostics = stop_child(job, group=True)
                         print(
                             "DISCARD",
@@ -370,7 +394,7 @@ def run_guarded(args, env, test_binary, stop_on_reset, deadline_s):
                 ) and LOCK.read_text().strip() == str(os.getpid())
             except FileNotFoundError:
                 valid = False
-            if not valid:
+            if not valid or competing(job, counters):
                 print("DISCARD lost lock", file=sys.stderr)
                 return 75
             sys.stdout.write(data)
@@ -386,7 +410,7 @@ def prepared_pid():
 
 @contextmanager
 def lease(candidate=None):
-    with shared_queue(), LOCK.open("rb") as holder:
+    with gpu_lock(), LOCK.open("rb") as holder:
         if not owns(holder):
             raise RuntimeError("FIFO ownership mismatch")
         yield holder

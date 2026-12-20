@@ -1,6 +1,7 @@
-"""Local Mac benchmark runner. Each render holds its own monitored flock + shlock."""
+"""Local Mac benchmark runner. Each render uses the workspace GPU queue."""
 
 import contextlib
+import fcntl
 import io
 import json
 import os
@@ -27,6 +28,102 @@ def size(name):
     return (1280, 720) if name == scenes[0] else (640, 360)
 
 
+def trial_diagnostics(log):
+    """Read only the latest attempt, including archived pre-queue captures."""
+    return log.read_text().rsplit("clear / flock + PID", 1)[-1].rsplit("clear / GPU queue + PID", 1)[-1]
+
+
+class GpuRounds:
+    """One serial worker. Only the shared gpu_lock helper ever queues or releases GPU work."""
+
+    def __init__(self):
+        self.lease = contextlib.ExitStack()
+        self.started = None
+        self.high = {}
+        self.number = 0
+
+    def release(self):
+        self.lease.close()
+        self.started = None
+
+    def before(self, args):
+        # Conservative seconds for the *next* indivisible render. Leave
+        # slack for the driver's first compilation and scene variation.
+        if Path(args[0]).name == "Blender":
+            kind = "strip" if any(str(x).startswith(("strip", "band", "part")) for x in args) else "cycles"
+            estimate = 65 if kind == "strip" else 150
+        elif "1920" in args:
+            kind, estimate = "hd", 70
+        else:
+            kind, estimate = "short", 18
+        needed = max(estimate, self.high.get(kind, 0))
+        if self.started is not None and time.monotonic() - self.started + needed > 280:
+            self.release()
+        if self.started is None:
+            self.number += 1
+            self.lease.enter_context(quiet.gpu_lock(cmd=f"nb-caustics serial batch {self.number}"))
+            self.started = time.monotonic()  # FIFO wait is outside the budget.
+        return kind
+
+    def render(self, args):
+        kind = self.before(args)
+        t0 = time.monotonic()
+        # quiet checks the ticket owner's PID and the inode while the
+        # official helper re-enters the current process's existing lease.
+        # A cold render can exceed the estimate. Keep the existing child
+        # watchdog, but cap it by the time left in this specific round.
+        # Leave time for the direct child to exit and the FIFO to release.
+        key = "NB_BENCH_TIMEOUT_S"
+        prior = os.environ.get(key)
+        remaining = max(1, int(295 - (t0 - self.started)))
+        try:
+            os.environ[key] = str(min(int(prior or "300"), remaining))
+            with contextlib.ExitStack() as stack:
+                old = os.environ.get("NB_CAUSTICS_SERIAL_OWNER")
+                if old is None:
+                    stack.callback(os.environ.pop, "NB_CAUSTICS_SERIAL_OWNER", None)
+                else:
+                    stack.callback(os.environ.__setitem__, "NB_CAUSTICS_SERIAL_OWNER", old)
+                os.environ["NB_CAUSTICS_SERIAL_OWNER"] = str(os.getpid())
+                result = quiet.main(args.copy())
+        except BaseException:
+            self.release()
+            raise
+        finally:
+            if prior is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = prior
+        self.high[kind] = max(self.high.get(kind, 0), 1.3 * (time.monotonic() - t0))
+        if result or time.monotonic() - self.started >= 280:
+            self.release()
+        return result
+
+
+_worker = None
+
+
+@contextlib.contextmanager
+def serial_worker():
+    """Serialize this worktree's invocations before any enters the shared GPU FIFO."""
+    global _worker
+    if _worker is not None:
+        yield _worker
+        return
+    work.mkdir(parents=True, exist_ok=True)
+    # Process-local admission across the bench CLIs. This file is in the
+    # ignored build directory, independent of the workspace GPU protocol.
+    # A single blocking OS call: no polling, lock deletion or PID cleanup.
+    with (work / "serial-worker").open("a") as admission:
+        fcntl.lockf(admission, fcntl.LOCK_EX)
+        _worker = GpuRounds()
+        try:
+            yield _worker
+        finally:
+            worker, _worker = _worker, None
+            worker.release()
+
+
 def guarded(log, args, **env):
     log.parent.mkdir(parents=True, exist_ok=True)
     args = list(map(str, args))
@@ -46,12 +143,13 @@ def guarded(log, args, **env):
     )
     os.environ.update({k: str(v) for k, v in env.items()})
     try:
-        with log.open("a") as err, contextlib.redirect_stderr(err):
-            for _ in range(4):
+        with serial_worker() as worker, log.open("a") as err, contextlib.redirect_stderr(err):
+            for _ in range(1 if log.stem.startswith("band") else 4):
                 buf = io.StringIO()
                 with contextlib.redirect_stdout(buf):
-                    code = quiet.main(args.copy())
+                    code = worker.render(args)
                 if code == 75:
+                    err.flush()
                     continue
                 err.write(buf.getvalue())
                 if code:
@@ -122,31 +220,31 @@ def export(name):
     assert name in new
     # One-shot Blender child, no shared bridge or daemon. Export is untimed.
     env = dict(os.environ, NEOBLENDER_DAEMON="0", NEOBLENDER_BLENDER_MODE="oneshot", TMPDIR=str(work))
-    while True:
+    with serial_worker() as worker:
+        worker.before(["Blender"])
         with quiet.lease() as holder:
-            if holder and not quiet.competing() and quiet.owns(holder):
-                print("export", name, flush=True)
-                with (work / f"{name}.log").open("w") as log:
-                    subprocess.run(
-                        [
-                            Path("target/release/neoblender").resolve(),
-                            "eval",
-                            here / (name + ".nb"),
-                            "--blend",
-                            work / (name + ".blend"),
-                            "-W",
-                            "640",
-                            "-H",
-                            "360",
-                        ],
-                        stdout=log,
-                        stderr=log,
-                        env=env,
-                        check=True,
-                        timeout=60,
-                    )
-                return
-        quiet.wait_for_slot()
+            if quiet.competing() or not quiet.owns(holder):
+                raise RuntimeError("GPU export preflight failed")
+            print("export", name, flush=True)
+            with (work / f"{name}.log").open("w") as log:
+                subprocess.run(
+                    [
+                        Path("target/release/neoblender").resolve(),
+                        "eval",
+                        here / (name + ".nb"),
+                        "--blend",
+                        work / (name + ".blend"),
+                        "-W",
+                        "640",
+                        "-H",
+                        "360",
+                    ],
+                    stdout=log,
+                    stderr=log,
+                    env=env,
+                    check=True,
+                    timeout=60,
+                )
 
 
 def cycles(name, tag, stage, parts):
@@ -184,7 +282,6 @@ def reference(name):
             key = f"chunk{k}"
             if not (parts / (key + ".json")).is_file():
                 cycles(name, "reference", key, "-")
-                time.sleep(1)
     cycles(name, "reference", "combine", parts)
 
 
@@ -438,7 +535,6 @@ def main(stage, names):
         elif stage == "control":
             for cutoff in ("0.02", "0.05"):
                 cycles(name, "cycles" + cutoff, cutoff, "64,128,256")
-                time.sleep(1)
         elif stage == "watercheck":
             nb(name, "sharp", 256, 1, den=True, binary="sharp")
         elif stage == "ref":
@@ -483,4 +579,5 @@ def main(stage, names):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2:] or scenes)
+    with serial_worker():
+        main(sys.argv[1], sys.argv[2:] or scenes)

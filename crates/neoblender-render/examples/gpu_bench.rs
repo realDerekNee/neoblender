@@ -63,6 +63,8 @@ fn main() {
                 let mut trace = Vec::new();
                 let mut den = Vec::new();
                 let mut first = 0.0;
+                let mut first_trace = 0.0;
+                let mut first_den = 0.0;
                 let mut img = None;
                 let mut stats = None;
                 for i in 0..runs.max(1) {
@@ -81,6 +83,8 @@ fn main() {
                     let ms = t.elapsed().as_secs_f64() * 1e3;
                     if i == 0 {
                         first = ms;
+                        first_trace = st.trace_ms;
+                        first_den = st.denoise_ms;
                     } else {
                         times.push(ms);
                         trace.push(st.trace_ms);
@@ -97,6 +101,7 @@ fn main() {
                     serde_json::json!({
                         "mode": "still", "scene": stem, "w": w, "h": h, "spp": spp, "denoise": denoise,
                         "device": st.device, "denoiser": st.denoiser, "first_ms": first,
+                        "first_trace_ms": first_trace, "first_denoise_ms": first_den,
                         "warm_ms": median(times), "trace_ms": median(trace), "denoise_ms": median(den),
                         "eval_ms": eval_ms, "png": png.to_string_lossy(),
                     })
