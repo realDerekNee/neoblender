@@ -4047,16 +4047,16 @@ fn render_attempt(
             };
             let bind_shading = |enc: &ProtocolObject<dyn MTLComputeCommandEncoder>, q_in: &Buffer, q_out: &Buffer| unsafe {
                 let bufs: [(&Buffer, usize); 23] = [
-                    (&b_tris, 1),
-                    (&b_triv, 2),
-                    (&b_mats, 3),
-                    (&b_objinv, 4),
-                    (&b_lights, 5),
-                    (&b_sel_cdf, 6),
-                    (&b_sel_pdf, 7),
-                    (&b_meshl, 8),
-                    (&b_mesh_alias, 9),
-                    (&b_t2m, 10),
+                    (b_tris, 1),
+                    (b_triv, 2),
+                    (b_mats, 3),
+                    (b_objinv, 4),
+                    (b_lights, 5),
+                    (b_sel_cdf, 6),
+                    (b_sel_pdf, 7),
+                    (b_meshl, 8),
+                    (b_mesh_alias, 9),
+                    (b_t2m, 10),
                     (&b_env, 11),
                     (&b_env_alias, 12),
                     (&g.tab, 14),
@@ -4082,10 +4082,10 @@ fn render_attempt(
                     enc.setBytes_length_atIndex(params_ptr, params_len, 0);
                     bind_shading(&enc, &wf.q_a, &wf.q_b);
                     enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 25);
-                    enc.setBuffer_offset_atIndex(Some(&b_p2t), 0, 26);
+                    enc.setBuffer_offset_atIndex(Some(b_p2t), 0, 26);
                     enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 27);
                     enc.setBuffer_offset_atIndex(Some(&wf.q_exact), 0, 28);
-                    enc.setBuffer_offset_atIndex(Some(&b_partners), 0, 29);
+                    enc.setBuffer_offset_atIndex(Some(b_partners), 0, 29);
                 }
             }
             for step in 0..max_steps {
