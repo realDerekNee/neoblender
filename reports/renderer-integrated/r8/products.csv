@@ -1,0 +1,5 @@
+scene,trial,spp,ms,trace,denoise,psnr,ssim,edge_db,outliers,ok,original_ok,vs_cycles_misses
+perfume_glass,perfume_glass-core-2027,160,1195.192125,1148.9036669999998,41.415082999999996,35.62652,0.9825819,25.72978,11756,False,False,"psnr,ssim,edge_db,outliers"
+perfume_glass,perfume_glass-core-365,160,1213.6599999999999,1166.193708,42.287208,35.65525,0.9824112,25.76534,11753,False,False,"psnr,ssim,edge_db,outliers"
+perfume_glass,perfume_glass-core-7919,160,1212.549167,1166.710583,40.685375,35.48865,0.9819313,25.59653,12111,False,False,"psnr,ssim,edge_db,outliers"
+perfume_glass,perfume_glass-cycles,512,4252.765333047137,,,36.9938,0.9851488,27.00839,9065,False,False,

@@ -1,0 +1,2 @@
+metal_pt.metal 0 1076 6 2 Lobe l; l.kind = K_SPEC; l.n = sn; l.alpha = max(a | Lobe l; l.kind = K_SPEC; l.n = sn; l.alpha = max(alpha
+metal_pt.metal 1 1414 43 11 #if NB_REF | float diffuse_pdf = 0.f;

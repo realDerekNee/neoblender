@@ -1,0 +1,35 @@
+{
+  "core_mean": 0.8405787881322611,
+  "control_mean": 0.8426396445886436,
+  "bias_pct": -0.24457150451170362,
+  "spatial_nrmse_pct": 6.139764646301377,
+  "settings": {
+    "max_bounces": 12,
+    "diffuse_bounces": 4,
+    "transmission_bounces": 12,
+    "transparent_max_bounces": 8,
+    "volume_bounces": 0,
+    "sample_clamp_direct": 0.0,
+    "pixel_filter_type": "BLACKMAN_HARRIS",
+    "filter_width": 1.5,
+    "use_denoising": true,
+    "use_adaptive_sampling": true,
+    "caustics_reflective": true,
+    "caustics_refractive": true,
+    "sample_clamp_indirect": 0.0,
+    "blur_glossy": 0.0,
+    "glossy_bounces": 12,
+    "denoiser": "OPENIMAGEDENOISE",
+    "denoising_use_gpu": true,
+    "denoising_prefilter": "ACCURATE",
+    "denoising_quality": "HIGH",
+    "adaptive_threshold": 0.05000000074505806,
+    "adaptive_min_samples": 0,
+    "samples": 128,
+    "seed": 365
+  },
+  "source_sha256": {
+    "round72/perfume_glass/dense_365/linear.f32": "d132141a3df2e0ede41305e865d089d28fa4cc6ab9e043d56d9a3515e0b12fd2",
+    "round70/cycles/perfume_glass_365.f32": "c31023eba564f26dc4927998828a20facfc1ca0b04764033e0b6811ecf207a8c"
+  }
+}

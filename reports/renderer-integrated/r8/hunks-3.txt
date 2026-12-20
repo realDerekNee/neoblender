@@ -1,0 +1,25 @@
+compare_cycles.py 0 21 8 12 with quiet.gpu_turn(): | with quiet.lease() as holder:
+quiet.py 0 1 9 6 """Mac-only benchmark guard. The workspace FIFO ow | """Mac benchmark guard using the workspace FIFO for ev
+quiet.py 1 23 6 20 ROOT = Path(__file__).resolve().parents[4] | # Queue and PID file are managed together by the works
+quiet.py 2 149 51 6 def cancel_on_termination(): | def lease():
+quiet.py 3 250 1 13 def main(args, *, worker_nice=0): | @contextmanager
+quiet.py 4 337 10 8 return run_guarded(args, env, test_binary, stop_on | with lease() as holder:
+quiet.py 5 363 10 3 if env.get("NB_BENCH_MEASURE_LAUNCH") == "1": | with render_job(args, env) as job:
+quiet.py 6 383 7 5 except (KeyboardInterrupt, SystemExit): | except subprocess.TimeoutExpired as exc:
+quiet.py 7 402 1 1 _, diagnostics = stop_child(job, group=True) | _, diagnostics = stop_child(job)
+quiet.py 8 414 5 5 if reason == "GPU fallback" or expired: | if reason == "GPU fallback" or collisions or expired:
+quiet.py 9 431 3 1 reason = discard_reason(diagnostics, test_binary)  | reason = discard_reason(diagnostics, test_binary)
+quiet.py 10 454 6 1 key in line | key in line for key in ("Metal retry", "Metal encoder
+quiet.py 11 469 116 6 try: | collisions.extend(competing(job, counters))
+test_quiet.py 0 3 0 1  | import json
+test_quiet.py 1 20 31 73 def test_turn_rechecks_competitors_and_ownership_b | """Use a private file as the queue's read-only receipt
+test_quiet.py 2 149 67 0 def test_new_entry_only_after_previous_exit_and_co |
+metal_pt.metal 0 8132 5 3 for(int x=max(0,int(gid.x)-1);x<=min(int(P.width)- | for(int x=max(0,int(gid.x)-1);x<=min(int(P.width)-1,in
+metal_pt.rs 0 1822 5 8 if path_log.is_some() { | let compile_time = std::time::Instant::now();
+metal_pt.rs 1 3831 30 22 let refinement = | // Only opt-in full-frame stills with explicit sample
+metal_pt.rs 2 4152 21 22 STUDIO[if mirror { 2 } else { usize::from(directio | STUDIO[if mirror {
+metal_pt.rs 3 4213 48 35 let wfc = g.wf_common()?; | if dbg && eye.is_some() {
+metal_pt.rs 4 4373 6 10 let max_steps = wavefront_steps( | let max_steps = if has_transparent {
+metal_pt.rs 5 4437 7 4 // Caustic map headers already use words 20..24. A | if dbg && eye.is_some() {
+metal_pt.rs 6 4778 8 1 if isolate_stages || stage_encoders { | enc.setComputePipelineState(resolve);
+pathtracer.rs 0 4173 1 20 match crate::metal_pt::render(&ctx, &cam, win, spp | // Limit overlap to the same full-frame, balanced qual

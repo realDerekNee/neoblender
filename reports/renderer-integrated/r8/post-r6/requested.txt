@@ -1,0 +1,5 @@
+17fb857cb1137a04055877c7756a7df600373f9a 6b7781b4716c9a346999cc2f59fd899ece3799fc Port fuzz 11 through 16 with reciprocal interfaces and matched lookup tables for renderer-integrated
+40b79459590888739c08297ae2dae0e55f1ad83a 17fb857cb1137a04055877c7756a7df600373f9a Use reciprocal, unclamped product transport with eight glossy events for renderer-integrated
+abeeccbe6f6532a4f656e4f20e6b9d982b32ca8c 40b79459590888739c08297ae2dae0e55f1ad83a Port fuzz bba31bc shared-corner refit validation for renderer-integrated
+93b7dcd29a842690fe90f97faa05cd42f1ea5560 abeeccbe6f6532a4f656e4f20e6b9d982b32ca8c Port fuzz directional glass and zero-width lobe tests for renderer-integrated (c25331c and 5de952b)
+a1422d91a9db648c7c02390c72697b77e93ac507 93b7dcd29a842690fe90f97faa05cd42f1ea5560 Keep Metal still, animation and refinement dispatches alive through the last allowed hit

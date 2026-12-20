@@ -1,0 +1,23 @@
+a3b1220187b31378559ceed36cba2df37fb47cea e6377f992d5135b57a06764be524db2398433f64 Exercise capped and open volume transport and specialize Metal flight probes [skip ci]
+e6377f992d5135b57a06764be524db2398433f64 75e3c15951e49f747f01ecbb591bbb969d9137d1 Keep Metal still, animation and refinement dispatches alive through the last allowed hit
+75e3c15951e49f747f01ecbb591bbb969d9137d1 8a1ba0f1c51e7903c4121e98c15984587e2cf8de Port fuzz directional glass and zero-width lobe tests for renderer-integrated (c25331c and 5de952b)
+8a1ba0f1c51e7903c4121e98c15984587e2cf8de 34e58f45ca764d14d0d1e4344e83639cb5968b5c Port fuzz bba31bc shared-corner refit validation for renderer-integrated
+34e58f45ca764d14d0d1e4344e83639cb5968b5c beb634d7100bd95054cd23916d172277953102fa Use reciprocal, unclamped product transport with eight glossy events for renderer-integrated
+beb634d7100bd95054cd23916d172277953102fa 5110db91f9924075a45eaf2937a602c8bfa92b13 Port fuzz 11 through 16 with reciprocal interfaces and matched lookup tables for renderer-integrated
+5110db91f9924075a45eaf2937a602c8bfa92b13 0db25322bfac9c1fe6d1e43c7606f49b486a5eb7 Bound subsurface candidate queries and isolate FIFO tests from the round deadline [skip ci]
+0db25322bfac9c1fe6d1e43c7606f49b486a5eb7 6ae2578ff4ec8446cc1ac250d034f23dfd64c855 Honor the benchmark stop-on-reset flag before retrying failed Metal commands [skip ci]
+6ae2578ff4ec8446cc1ac250d034f23dfd64c855 818aa2be346016d780692d255afc570b9fcb7460 Bound the independent Studio reference to 512 samples per block after a GPU reset [skip ci]
+818aa2be346016d780692d255afc570b9fcb7460 6b7781b4716c9a346999cc2f59fd899ece3799fc Require a lone Studio listener and track CPU and Mach activity between samples [skip ci]
+6b7781b4716c9a346999cc2f59fd899ece3799fc 5d4d6f1048358fdf47c16e2bc0a49d718ee16193 Verify idle Studio socket workers throughout FIFO measurements and test the product control pairing [skip ci]
+5d4d6f1048358fdf47c16e2bc0a49d718ee16193 da2759c56767ff12b0b3ad73d0113bcfa492eadc Render matched raw Studio references and check effective Cycles audit settings [skip ci]
+da2759c56767ff12b0b3ad73d0113bcfa492eadc 428f1fc9980747acee4b2e0cf59f8b384497c2db Keep sampled lobe and camera ray metadata across paths and add prepared-scene cost probes [skip ci]
+428f1fc9980747acee4b2e0cf59f8b384497c2db ea47909edca0d48ebaad6ec0c89605274b4d8b52 5a0c259e1e20f3cb9ef054caa1396f0e71e1631e Merge physics audit R5 through 5a0c259, retaining the volume interval sampler [skip ci]
+ea47909edca0d48ebaad6ec0c89605274b4d8b52 599b6086ddf3fb12e6e365e77b0b603bdd8f3c7f Carry production portal sampling through audit replays and document the four measured film segments [skip ci]
+599b6086ddf3fb12e6e365e77b0b603bdd8f3c7f 6c4726d037a0e400e8aef9990cb1f93ac7232beb Reconcile film and volume probes, isolate FIFO replays and reject clipped rays [skip ci]
+6c4726d037a0e400e8aef9990cb1f93ac7232beb 7a771d355be14f37d29a5de2ab1961ca0aa437f6 dddf0c280e4c235839b0e5635d68544134b5e7e6 Merge explore/video-10x dddf0c28 for integration round 8 [skip ci]
+7a771d355be14f37d29a5de2ab1961ca0aa437f6 078c095e354a9832b71877bd6abc22be2e7cc58d a4eed969b283fdc1f3fceb76188b8ab08f9fe777 Merge explore/production-scenes a4eed969 for integration round 8 [skip ci]
+078c095e354a9832b71877bd6abc22be2e7cc58d 44b8d527005685bb9eeb48dde181ea93f65f8bf5 9e623a69a1f35b55ab20c2a4972341850b4f149c Merge explore/volume-light 9e623a69 for integration round 8 [skip ci]
+44b8d527005685bb9eeb48dde181ea93f65f8bf5 f5eedde9e626d2b4ac70b42b78b8bb2f51c3b8c6 adaf36e44e373e30299a1900d0dcbbf516a76218 Merge explore/video-denoise adaf36e4 for integration round 8 [skip ci]
+f5eedde9e626d2b4ac70b42b78b8bb2f51c3b8c6 3cca0d851f19d215af0c2e91f62ec6a029972937 3f2f2a4da2438ca3cfc22098aad1320cd2d97fa0 Merge explore/renderer-caustics 3f2f2a4d for integration round 8 [skip ci]
+3cca0d851f19d215af0c2e91f62ec6a029972937 81c478be03f4ef02401f96fad97eba3280811950 08068948a6fd79a542563acc4e131c261e889868 Merge render-studio 08068948 for integration round 8 [skip ci]
+81c478be03f4ef02401f96fad97eba3280811950 4c57d73b4638be6008b888f52a07da60977b121f 4d0298c1d2e398d9c16e16fb075d104d8f2b254d Merge explore/renderer-core 4d0298c1 for integration round 8 [skip ci]

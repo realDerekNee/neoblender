@@ -1,0 +1,2 @@
+metal_pt.metal 0 4431 2 1 bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 1 | bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 0.f |
+metal_pt.metal 1 7517 2 1 bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 1 | bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 0.f |

@@ -1,0 +1,9 @@
+scene,recipe,neo_s,cycles_s,neo_ok,cycles_ok,qualified,speedup,gap_to_10x_s,display_pair_ok,linear_ok,temporal_ok
+phone_dark,,,,,,False,,,False,,
+perfume_glass,core,1.212549167,4.252765333047137,False,False,False,,,False,,
+speaker_light,,,,,,False,,,False,,
+classroom,,,,,,False,,,False,,
+monster,,,,,,False,,,False,,
+volume,80-640,,,,,False,,,False,,
+water,,,,,,False,,,False,,
+film,temporal64,,,,,False,,,False,,

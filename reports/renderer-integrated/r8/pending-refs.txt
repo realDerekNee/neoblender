@@ -1,0 +1,29 @@
+Sat Dec 19 21:47:33 PST 2026
+explore/renderer-core 4d0298c1d2e398d9c16e16fb075d104d8f2b254d 782bfe56e56b433115f78325bf9396d3f9683127 25
+  782bfe56 Summarize measured product gains and verify reports against all complete receipts
+ 13 files changed, 2679 insertions(+), 536 deletions(-)
+render-studio 08068948a6fd79a542563acc4e131c261e889868 3b833dcdd5941a9d834a7667e8a43cb30ebe14a3 6
+  3b833dcd Round lights keep MIS when hidden from glossy rays: the hit loop filters by ray type now
+ 11 files changed, 1206 insertions(+), 272 deletions(-)
+explore/renderer-caustics 3f2f2a4da2438ca3cfc22098aad1320cd2d97fa0 9d036111cc1f698a97d10c284e35037f936389b5 10
+  9d036111 Add R6 dielectric budgets, cross-dispatch cohorts and flux-normalized photon kernels
+ 10 files changed, 1278 insertions(+), 248 deletions(-)
+explore/video-denoise adaf36e44e373e30299a1900d0dcbbf516a76218 31fa9473b7dcd190e272e1f92032169d95e280ab 7
+  31fa9473 Begin bridge CPU accounting at FIFO admission
+ 12 files changed, 1221 insertions(+), 268 deletions(-)
+explore/volume-light 9e623a69a1f35b55ab20c2a4972341850b4f149c 7561d545fca21b6d8319507fcdc808866fc48c64 4
+  7561d545 Match Metal emitter tests and sampling helpers to volume-light-b74bb27 dispatch
+ 10 files changed, 1112 insertions(+), 267 deletions(-)
+explore/production-scenes a4eed969b283fdc1f3fceb76188b8ab08f9fe777 abf7c4dab5d3de502046ac0feb7c2c1f812fe143 7
+  abf7c4da Preserve distinct generated depths on solidified planar materials and document R5 replay
+ 11 files changed, 1467 insertions(+), 251 deletions(-)
+explore/video-10x dddf0c280e4c235839b0e5635d68544134b5e7e6 fba2a7cc82f90a8223a23f6e65663e68aab50476 15
+  fba2a7cc Estimate uncertainty from pilot luminance moments and compare across GOP boundaries [skip ci]
+ 9 files changed, 1060 insertions(+), 221 deletions(-)
+audit/port-render-studio 6d720445190de447f4c90ba09484346e468d339e unchanged
+audit/port-renderer-caustics 06f948c929a639dc7bfd1353ce55e93e9973f917 unchanged
+audit/port-video-denoise 503b0ca554fd6921fcde7961bfde206f06b7a866 unchanged
+audit/port-volume-light 16d2567b81c68dbb3e3c7e4a0b73a639a34b1188 unchanged
+audit/port-production-scenes 21975e086c7c74dfcf248a61bc9ef32b645fa7ea unchanged
+audit/port-video-10x e3da8d9b932906d55e048279720fdcd35ac01e1c unchanged
+5a0c259e Condition many-panel selection on projected RGB flux with matched reverse MIS (renderer-integrated)

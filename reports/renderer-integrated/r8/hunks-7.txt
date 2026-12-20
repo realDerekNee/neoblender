@@ -1,0 +1,63 @@
+metal_pt.metal 0 18 9 4 #ifndef NB_REF | constant uint MAX_VOLUME = 0;
+metal_pt.metal 1 71 1 6 constant uint FC_SHUTTER [[function_constant(14)]] | constant uint FC_SHUTTER [[function_constant(6)]];
+metal_pt.metal 2 111 11 2 uint sample_group, pad_g0, group_count, precise_hi | uint sample_group, packed_refine, replay_stride_minus_
+metal_pt.metal 3 871 3 0 #if NB_LAYER_MEAN |
+metal_pt.metal 4 933 55 5 #if NB_REF | inline Closure build_closure(device const MatG &m, dev
+metal_pt.metal 5 1004 14 0 if ((m.flags & 256u) || (second && sheen_layer.w > |
+metal_pt.metal 6 1113 7 1 Lobe l; l.kind = K_SPEC; l.n = sn; l.alpha = max(a | Lobe l; l.kind = K_SPEC; l.n = sn; l.alpha = max(alpha
+metal_pt.metal 7 1345 1 0 if (l.kind > K_GLASS) return float2(0.f); |
+metal_pt.metal 8 1357 2 2 for (uint i = 0; i < (FC_FIXED_LOBES ? 2u : c.n);  | for (uint i = 0; i < c.n; ++i) {
+metal_pt.metal 9 1372 5 5 float cached = 0.f; | float avg = 0.f;
+metal_pt.metal 10 1393 1 0 if (l.kind > K_GLASS) return r; |
+metal_pt.metal 11 1412 90 18 return r; | r.xyz *= exit_layer(c, l.kind, wo);
+metal_pt.metal 12 1553 63 6 // Conditional probability of L_DIFFUSE given the  | return float4(f, c.sw_sum > 0.0f ? pdf / c.sw_sum : 0.
+metal_pt.metal 13 1643 7 0 return l; |
+metal_pt.metal 14 1678 18 1 if (l.kind == K_FIBER) { | if (l.kind == K_DIFFUSE) {
+metal_pt.metal 15 1733 41 0 if (!NB_REF && guide.w<0.f && dot(l.n,guide.xyz)>0 |
+metal_pt.metal 16 1812 1 1 f = e.xyz*correction; | f = e.xyz * correction;
+metal_pt.metal 17 3911 0 5  | // A zero-extinction component passes even at infinite
+metal_pt.metal 18 4498 22 1 float3 tr_geo; | float3 tr_geo = fog_transmittance(sigma_t, t_geo);
+metal_pt.metal 19 4702 2 2 float blur_pdf = (P.limits.w ? P.controls.z : FILT | float blur_pdf = FILTER_GLOSSY * st.min_ray_pdf;
+metal_pt.metal 20 4892 54 13 // Two antithetic estimates of the same conditiona | LightSample ls;
+metal_pt.metal 21 4970 4 1 float4 proposal = !NB_REF && st.camera_ray && inci | if (!sample_closure(c, cl, wi, u_bsdf, p, P.glass_guid
+metal_pt.metal 22 5002 11 6 st.glossy_ray = label == L_GLOSSY || label == L_MI | if (label == L_DIFFUSE) { st.n_diff += 1; if (st.n_dif
+metal_pt.metal 23 7632 35 1 float3 tr_geo; | float3 tr_geo = fog_transmittance(sigma_t, t_geo);
+metal_pt.metal 24 7759 1 1 float blur = !NB_REF && !sharp_caustics(P) && blur | float blur = !NB_REF && blur_pdf < 1.0f ? sqrt(1.0f -
+metal_pt.metal 25 7815 1 1 float3 tr_med = has_vol ? fog_tr(c,sigma_t,p,ls.di | float3 tr_med = has_vol ? fog_transmittance(sigma_t, l
+metal_pt.metal 26 7839 46 1 if (FC_TABLE && (P.guide_mode & 0x10u) && cl.n==1u | if (!sample_closure(c, cl, wi, u_bsdf, p, P.glass_guid
+metal_pt.metal 27 7896 3 3 mis_pdf = (single || delta || label == L_STRAIGHT  | mis_pdf = (label == L_STRAIGHT || label == L_MIRROR) ?
+metal_pt.rs 0 530 27 1 flight_guide: u32, | glass_guide: [f32; 4],
+metal_pt.rs 1 792 1 2 const _: () = assert!(std::mem::size_of::<Params>( | const _: () = assert!(std::mem::size_of::<Params>() ==
+metal_pt.rs 2 1789 4 1 if crate::pathtracer::physics_unclamped() | if crate::pathtracer::physics_unclamped() || PRECOMPIL
+metal_pt.rs 3 1830 18 7 let mut src = format!( | let src = format!(
+metal_pt.rs 4 3593 7 1 let glass_guide = if crate::pathtracer::physics_re | let glass_guide = if crate::pathtracer::physics_refere
+metal_pt.rs 5 3656 11 2 // z is one plus the last potentially visible rect | light_irrad: [ls.env_irrad, ls.mesh_power, 0.0, 0.0],
+metal_pt.rs 6 6645 5 1 glass_guide: if crate::pathtracer::physics_referen | glass_guide: if crate::pathtracer::physics_reference()
+metal_pt.rs 7 7123 6 6 let mask = | if check_grid && total_spp == 64 {
+metal_pt.rs 8 8073 1 14 let pending = if denoise && !separate_filter && w  | // Opt-in first-frame diagnostics compare *before* neu
+pathtracer.rs 0 1480 5 1 let coat_w = if physics_reference() { | let coat_w = if physics_reference() { m.clearcoat.clam
+pathtracer.rs 1 1500 5 1 let em = if physics_reference() { | let em = if physics_reference() { [1.; 3] } else { ene
+pathtracer.rs 2 1552 5 1 let em = if physics_reference() { | let em = if physics_reference() { [1.; 3] } else { ene
+pathtracer.rs 3 1638 5 1 let em = if physics_reference() { | let em = if physics_reference() { [1.; 3] } else { ene
+pathtracer.rs 4 1853 3 1 if l.eta == 1. { | if l.eta == 1. { return (0., 0.); }
+pathtracer.rs 5 1869 3 1 if !physics_reference() { | if !physics_reference() { return (f, pdf); }
+pathtracer.rs 6 1965 95 0 // Conditional CDF inversion leaves a uniform vari |
+pathtracer.rs 7 2069 5 1 lights: &LightSet, | lights: &LightSet, p: [f32; 3], n: [f32; 3], u: [f32;
+pathtracer.rs 8 2087 11 1 let LightShape::Rect { | let LightShape::Rect { c, u: a, v: b, lu, lv, n: norma
+pathtracer.rs 9 2113 3 1 if cos <= 0. { | if cos <= 0. { return None; }
+pathtracer.rs 10 2125 5 1 let q = if t > 0. && (lamp || inside) { | let q = if t > 0. && (lamp || inside) { t * t / (lu *
+pathtracer.rs 11 2140 6 1 fn sample_closure( | fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32;
+pathtracer.rs 12 2168 3 1 if dot(wo, c.ng) <= 0. { | if dot(wo, c.ng) <= 0. { return None; }
+pathtracer.rs 13 2195 8 3 } else { | } else { 0. };
+pathtracer.rs 14 2688 5 0 let d = [0., 0., 1.]; |
+pathtracer.rs 15 3487 38 1 let tr_geo = if !terminate_next && n_vol < ctx.vol | let tr_geo = fog_transmittance(sigma_t, t_geo);
+pathtracer.rs 16 3684 1 1 let blur = if !physics_reference() && !ctx.sharp_c | let blur = if !physics_reference() && blur_pdf < 1.0 {
+pathtracer.rs 17 3829 5 1 let tr_med = if has_vol { | let tr_med = if has_vol { fog_transmittance(sigma_t, l
+pathtracer.rs 18 3877 7 1 let u = residual.take().unwrap_or(u_bsdf[3]); | let Some((wo, f, pdf, label)) = sample_closure(&cl, wi
+pathtracer.rs 19 3927 6 4 if delta && ctx.stratify_glass { | if matches!(label, Label::StraightThrough | Label::Mir
+pathtracer.rs 20 4010 5 0 #[cfg(target_os = "macos")] |
+pathtracer.rs 21 4034 12 2 let mut cam = Camera { | let mut cam = Camera { lens_mm: 100., dof_fstop: Some(
+pathtracer.rs 22 4060 1 3 fn prepare_still( | /// The path-traced picture before `look(...)` (applie
+pathtracer.rs 23 5148 105 0 #[derive(Clone, Copy, PartialEq, Eq)] |
+pathtracer.rs 24 5519 38 8 let v = if policy == OidnDevice::PreferMetalPlane  | let v = {
+pathtracer.rs 25 7036 84 0 mod core_di_tests { |
