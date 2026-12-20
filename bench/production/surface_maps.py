@@ -423,6 +423,68 @@ def source_image(node, space, projection):
         return node.image
 
 
+def exact_mix_color(socket):
+    """Evaluate a Mix of literal RGB inputs without an 8-bit atlas round trip."""
+    mix = linked(socket, "MIX", "Result")
+    if not mix or mix.data_type != "RGBA" or mix.blend_type != "MIX":
+        return
+    enabled = [i for i in mix.inputs if i.enabled]
+    if len(enabled) != 3 or enabled[0].is_linked:
+        return
+    f = enabled[0].default_value
+    if not math.isfinite(f):
+        return
+    if mix.clamp_factor:
+        f = min(max(f, 0.0), 1.0)
+    rgb = []
+    for i in enabled[1:]:
+        if i.is_linked:
+            node = linked(i, "RGB", "Color")
+            if not node:
+                return
+            value = node.outputs[0].default_value
+        else:
+            value = i.default_value
+        rgb.append(value[:3])
+    result = [(1 - f) * a + f * b for a, b in zip(*rgb, strict=True)]
+    if not all(map(math.isfinite, result)):
+        return
+    if mix.clamp_result:
+        result = [min(max(x, 0.0), 1.0) for x in result]
+    if min(result) >= 0 and max(result) <= 1:
+        return result
+
+
+def stage_direct_uv(out, rec, tiles, limit):
+    """Keep byte-space bilinear filtering on a directly connected UV color.
+
+    Procedural normal/roughness inputs can still use a separate baked chart.
+    The caller checks tile ownership. Exclude remapped or shared UV domains.
+    """
+    if any(k in rec for k in (
+        "object_box", "base_repeat", "uv_repeat", "overlay", "shadow_source",
+        "principled_pair", "dielectric_pair", "height_field", "native_tiles",
+        "displacement_bump", "alpha_gloss", "encoded_base", "emission_tile",
+    )):
+        return
+    i = rec.get("base_tile")
+    if i is None or "normal_tile" not in rec:
+        return
+    mat, node, index, field = tiles[i]
+    n = mat.node_tree.nodes[node]
+    if field != "Color" or n.type != "BSDF_PRINCIPLED" or n.inputs[index].name != "Base Color":
+        return
+    tex = linked(n.inputs[index], "TEX_IMAGE", "Color")
+    im = source_image(tex, "sRGB", "FLAT")
+    if not im or im.is_float or im.depth != 24 or not linked(tex.inputs["Vector"], "TEX_COORD", "UV"):
+        return
+    raw = image_bytes(im, limit)
+    if raw is not None:
+        native(out, rec, i, raw)
+        rec["encoded_base"] = True
+        tiles[i] = (mat, node, index, "Native")
+
+
 def associated_rgba(data, linear):
     """Blender float buffers already associate RGB with alpha, byte ones don't."""
     x = np.clip(data, 0.0, 1.0)

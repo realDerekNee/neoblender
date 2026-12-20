@@ -975,9 +975,13 @@ class Materials:
             issues.append("unsupported closure " + n.type)
         s = n.inputs.get("Base Color") or n.inputs.get("Color")
         if s and s.type == "RGBA":
-            rec["base_color"] = color(s)
+            from surface_maps import exact_mix_color
+
+            constant = exact_mix_color(s)
+            rec["base_color"] = constant if constant is not None else color(s)
             if (
-                s.is_linked
+                constant is None
+                and s.is_linked
                 and "facing_table" not in rec
                 and "strand_colors" not in rec
                 and "base_tile" not in rec
@@ -1097,7 +1101,7 @@ class Materials:
 
     def bake(self, source_scene, size=384):
         from height_fields import plan, stage, stage_product
-        from surface_maps import stage_bump, stage_cutout, stage_pair, stage_plane, stage_two_scales
+        from surface_maps import stage_bump, stage_cutout, stage_direct_uv, stage_pair, stage_plane, stage_two_scales
 
         limit = source_scene.cycles.texture_limit_render if source_scene.render.use_simplify else "OFF"
         limit = int(limit) if limit.isdecimal() else None
@@ -1194,6 +1198,10 @@ class Materials:
                 rec.update(encoded_base=True, multiplier_tile=mask, multiplier_strength=factor)
                 self.tiles[base] = (mat, node, index, "Native")
                 self.tiles.append(self.tiles[base])
+        for rec in self.table.values():
+            base = rec.get("base_tile")
+            if base is not None and sum(m.get("base_tile") == base for m in self.table.values()) == 1:
+                stage_direct_uv(out, rec, self.tiles, limit)
         self.stage_emitters(limit)
         for rec in self.table.values():
             if parent := rec.pop("shadow_source", None):

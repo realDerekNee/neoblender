@@ -186,15 +186,17 @@ def lamp(o, m):
         sx = l.size * m.col[0].xyz.length
         sy = (l.size_y if l.shape in ("RECTANGLE", "ELLIPSE") else l.size) * m.col[1].xyz.length
         if l.shape in ("DISK", "ELLIPSE"):
+            # Keep area and radiance in the ordinary light profile. The
+            # shape flag restores both diameters for direct and reverse rays.
             sx *= math.sqrt(math.pi / 4)
             sy *= math.sqrt(math.pi / 4)
-            notes.append([o.name, "disk as equal-area rectangle"])
         k.update(position=list(p), target=list(p + d), size=[sx, sy])
     profiles.append(
         dict(
             axis=list(m.col[0].xyz.normalized()),
             reach=reach,
             smooth=smooth,
+            ellipse=l.type == "AREA" and l.shape in ("DISK", "ELLIPSE"),
             falloff_smooth=falloff_smooth,
             cast_shadow=l.use_shadow,
             mis=l.cycles.use_multiple_importance_sampling,
