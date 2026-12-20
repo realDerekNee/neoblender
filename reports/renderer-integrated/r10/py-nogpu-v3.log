@@ -1,0 +1,94 @@
+bench/core
+....tmp8shkwx25 2 groups, affected []
+tmp8shkwx25 2 groups, affected []
+tmp8shkwx25 2 groups, affected ['img', 'scene_cyclecontrol']
+nbref q01_glass_transmission 1000
+nbref q01_glass_transmission 1000
+nbref q01_glass_transmission 1000
+nbref q01_glass_transmission 1000
+nbref q01_glass_transmission 1000
+...................renderer-core / FIFO 32259 2026-12-20T02:37:08
+nb: Metal retry 1/1, restarting at sample 13
+DISCARD Metal retry nb: Metal retry 1/1, restarting at sample 13
+.......renderer-core / FIFO 32259 2026-12-20T02:37:08
+DISCARD lost lock
+.renderer-core / FIFO 32259 2026-12-20T02:37:08
+...renderer-core / FIFO 32259 2026-12-20T02:37:08
+...renderer-core / FIFO 32259 2026-12-20T02:37:08
+nb: Metal retry 1/1, restarting at sample 13
+DISCARD Metal retry nb: Metal retry 1/1, restarting at sample 13
+.renderer-core / FIFO 32259 2026-12-20T02:37:08
+.renderer-core / FIFO 32259 2026-12-20T02:37:08
+DISCARD child timeout
+..DISCARD collision or lost lock before launch
+DISCARD collision or lost lock before launch
+....DISCARD low memory before launch
+clear / flock + PID 32259 2026-12-20T02:37:08
+DISCARD low memory
+...........
+----------------------------------------------------------------------
+Ran 56 tests in 0.176s
+
+OK
+bench/caustics
+..................................
+----------------------------------------------------------------------
+Ran 34 tests in 0.254s
+
+OK
+bench/production
+............................................................................
+----------------------------------------------------------------------
+Ran 76 tests in 0.208s
+
+OK
+/var/folders/m0/tb_fmflx097gbljkw55mf3z40000gn/T/tmp4o6ra348/pair source RGB pixels differing per seed [6, 6]
+bench/volume/v5
+....
+----------------------------------------------------------------------
+Ran 4 tests in 0.062s
+
+OK
+bench/video_denoise
+.........................
+----------------------------------------------------------------------
+Ran 25 tests in 1.543s
+
+OK
+reports/video-10x/round3
+....
+----------------------------------------------------------------------
+Ran 4 tests in 0.009s
+
+OK
+reports/video-10x/round10
+....
+----------------------------------------------------------------------
+Ran 4 tests in 0.569s
+
+OK
+reports/video-10x/round12
+.110.0 Yield GPU to other teams before first 31.0
+151.0 Yield GPU to other teams before next 31.0
+....
+----------------------------------------------------------------------
+Ran 5 tests in 0.072s
+
+OK
+reports/video-10x/round13
+....
+----------------------------------------------------------------------
+Ran 4 tests in 0.000s
+
+OK
+bench/integrated
+.............................................
+----------------------------------------------------------------------
+Ran 45 tests in 0.438s
+
+OK
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.106s
+
+OK

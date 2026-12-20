@@ -1,0 +1,110 @@
+running 1 test
+test tests::core_animation_audit ... AUDIT,original,96,64,4,false,12,78.086,27.606,0,0,160.0000
+AUDIT,original,96,64,4,true,12,38.372,28.806,0,0,160.0000
+AUDIT,motion,321,181,4,false,12,124.752,98.909,0,0,160.0000
+AUDIT,motion,321,181,4,true,12,115.606,101.684,0,0,160.0000
+nb: history_merge frame=0 has_prev=false refine=0/58101 (0.0%)
+nb: history_merge frame=1 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=2 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=3 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=4 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=5 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=6 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=7 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=8 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=9 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=10 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=11 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=0 has_prev=false refine=0/58101 (0.0%)
+nb: history_merge frame=1 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=2 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=3 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=4 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=5 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=6 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=7 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=8 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=9 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=10 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=11 has_prev=true refine=0/58101 (0.0%)
+AUDIT,history,321,181,8,false,12,192.515,167.761,0,0,160.0000
+nb: history_merge frame=0 has_prev=false refine=0/58101 (0.0%)
+nb: history_merge frame=1 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=2 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=3 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=4 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=5 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=6 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=7 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=8 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=9 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=10 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=11 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=0 has_prev=false refine=0/58101 (0.0%)
+nb: history_merge frame=1 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=2 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=3 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=4 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=5 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=6 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=7 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=8 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=9 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=10 has_prev=true refine=0/58101 (0.0%)
+nb: history_merge frame=11 has_prev=true refine=0/58101 (0.0%)
+AUDIT,history,321,181,8,true,12,183.118,167.000,0,0,160.0000
+nb: history_merge frame=0 has_prev=false refine=0/58101 (0.0%)
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: history_merge frame=0 has_prev=false refine=0/58101 (0.0%)
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: history_merge frame=0 has_prev=false refine=0/58101 (0.0%)
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: history_merge frame=0 has_prev=false refine=0/58101 (0.0%)
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+AUDIT,glass,321,181,16,false,12,309.489,282.910,0,0,160.0000
+nb: history_merge frame=0 has_prev=false refine=0/58101 (0.0%)
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: history_merge frame=0 has_prev=false refine=0/58101 (0.0%)
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: history_merge frame=0 has_prev=false refine=0/58101 (0.0%)
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: history_merge frame=0 has_prev=false refine=0/58101 (0.0%)
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+nb: moving glass: fresh-only samples, base=16/16, guarded=false
+AUDIT,glass,321,181,16,true,12,298.768,282.344,0,0,160.0000
+AUDIT,reuse,96,64,4,false,12,42.985,25.652,0,0,160.0000
+AUDIT,reuse,96,64,4,true,12,37.990,28.718,0,0,160.0000
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 367 filtered out; finished in 2.80s

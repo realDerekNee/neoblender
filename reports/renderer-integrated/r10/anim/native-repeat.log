@@ -1,0 +1,14 @@
+running 1 test
+test tests::core_animation_audit ... AUDIT,original,96,64,4,false,12,197.590,25.582,0,0,160.0000
+AUDIT,original,96,64,4,true,12,37.507,28.545,0,0,160.0000
+AUDIT,motion,321,181,4,false,12,124.459,99.533,0,0,160.0000
+AUDIT,motion,321,181,4,true,12,117.313,102.046,0,0,160.0000
+AUDIT,history,321,181,8,false,12,187.124,168.386,0,0,160.0000
+AUDIT,history,321,181,8,true,12,180.336,168.626,0,0,160.0000
+AUDIT,glass,321,181,16,false,12,308.509,281.928,0,0,160.0000
+AUDIT,glass,321,181,16,true,12,298.168,282.972,0,0,160.0000
+AUDIT,reuse,96,64,4,false,12,42.047,25.542,0,0,160.0000
+AUDIT,reuse,96,64,4,true,12,38.122,28.884,0,0,160.0000
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 367 filtered out; finished in 2.91s

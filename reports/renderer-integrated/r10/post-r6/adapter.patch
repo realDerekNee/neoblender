@@ -1,0 +1,20 @@
+--- .integrate/r6/bench/physics/adapter.py	2026-12-19 21:24:24
++++ .integrate/r6-r10/bench/physics/adapter.py	2026-12-20 02:01:16
+@@ -9,10 +9,15 @@
+     if not all(x in shader for x in required) or 'FILTER_WIDTH: f32 = 3.0;' not in cpu:
+         raise ValueError('Check the new renderer limits/filter before comparing to Cycles')
+     if 'fn filter_glossy()' in cpu and 'LEGACY_TRANSPORT' in cpu:
+-        for token in ('MAX_GLOSSY = NB_RECIPROCAL ? 8u : 4u;', '#define NB_RECIPROCAL 1','#define NB_BLUR 0','#define NB_UNCLAMPED 1'):
++        for token in ('#define NB_GLOSSY_LIMIT (NB_RECIPROCAL ? 8u : 4u)', 'MAX_GLOSSY = NB_GLOSSY_LIMIT;', 'MAX_GLOSSY = NB_SCENE_GLOSSY;', '#define NB_RECIPROCAL 1','#define NB_BLUR 0','#define NB_UNCLAMPED 1'):
+             if token not in shader:
+                 raise ValueError('R6 precompiled defaults differ from the transport preset')
+-        if not (shader.count('!NB_UNCLAMPED && s > CLAMP_INDIRECT') == 2
++        if not (shader.count('!NB_UNCLAMPED && s > CLAMP_INDIRECT') == 3
++                and 'const MAX_GLOSSY: u32 = 8;' in cpu
++                and 'crate::pathtracer::glossy_limit(),' in rust
++                and 'if let Some(s) = source() {return s.glossy;}' in cpu
++                and 'VOLUME_GLOSSY_LIMIT' in cpu
++                and 'inline void wf_apply_shadow' in shader
+                 and shader.count('NB_BLUR && blur_pdf') +
+                     shader.count('(NB_BLUR || (!NB_REF && P.limits.w)) && blur_pdf') +
+                     shader.count('(NB_BLUR || (!NB_REF && P.limits.w)) && !sharp_caustics(P) && blur_pdf') +

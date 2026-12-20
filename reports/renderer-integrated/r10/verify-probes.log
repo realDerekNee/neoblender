@@ -1,0 +1,7 @@
+.integrate/r6-r10/.audit/integrated10: OK
+.integrate/r10/.audit/candidate: OK
+.integrate/r10/.audit/video-10x-motion: OK
+.integrate/r10/.audit/video-denoise-motion: OK
+.integrate/r10/.audit/target/release/examples/production: OK
+.integrate/r10/.audit/target/release/examples/gpu_bench: OK
+.integrate/r10/.audit/target/release/examples/volume_frames: OK

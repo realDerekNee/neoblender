@@ -1,0 +1,97 @@
+    Finished `release` profile [optimized] target(s) in 0.04s
+     Running unittests src/lib.rs (target/release/deps/neoblender_render-7fac2cba8c5e7c73)
+
+running 28 tests
+test lightmix::tests::core_metal_bands_odd_frame ... ok
+test lightmix::tests::core_metal_checkpoint ... ok
+test lightmix::tests::core_metal_groups_conserve_and_refit ... ok
+test lightmix::tests::core_metal_quality_guide_reuse ... ok
+test lightmix::tests::core_metal_replay ... ok
+test lightmix::tests::core_metal_replay_adaptive_glass ... ok
+test lightmix::tests::core_metal_scale_invariance ... ok
+test lightmix::tests::core_metal_sparse_fused ... ok
+test metal_pt::caustics::tests::core_metal_caustic_mask_density ... ok
+test metal_pt::core_metal_bright_glass_keeps_dark_gaps_and_mixed_primary_samples ... ok
+test metal_pt::core_metal_budget_masks ... ok
+test metal_pt::core_metal_caustic_mask ... ok
+test metal_pt::core_metal_diffuse_receivers ... ok
+test metal_pt::core_metal_focus_guards ... ok
+test metal_pt::core_metal_focus_liquid_neighbors ... ok
+test metal_pt::core_metal_glass_margins_require_a_span_and_dark_neighbours ... ok
+test metal_pt::core_metal_plane_filter ... ok
+test metal_pt::core_metal_plane_filter_gradients ... ok
+test metal_pt::core_metal_refinement_never_reactivates_a_stopped_pixel ... ok
+test metal_pt::core_metal_reflected_detail_mask ... ok
+test metal_pt::core_metal_stable_glass_requires_uniform_guides_and_both_error_checks ... ok
+test metal_pt::core_metal_surround_requires_consistent_illumination ... ok
+test metal_pt::flight_test::concave_intervals_match_cpu ... ok
+test metal_pt::flight_test::guided_slab_conserves_rgb ... ok
+test metal_pt::flight_test::sharp_glass_does_not_enable_volume_history ... ok
+test pathtracer::prepared::tests::prepared_textures_survive_eviction_and_clip_only_primary_rays ... ok
+test pathtracer::volume_branch::volume_branch_window ... FAILED
+test tests::core_animation_audit ... FAILED
+
+failures:
+
+---- pathtracer::volume_branch::volume_branch_window stdout ----
+
+thread 'pathtracer::volume_branch::volume_branch_window' (43076622) panicked at crates/neoblender-render/src/pathtracer/volume_branch.rs:9:51:
+called `Result::unwrap()` on an `Err` value: NotPresent
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- tests::core_animation_audit stdout ----
+AUDIT,original,96,64,4,false,12,137.828,25.803,0,0,160.0000
+AUDIT,original,96,64,4,true,12,37.904,28.785,0,0,160.0000
+AUDIT,motion,321,181,4,false,12,124.988,101.592,0,0,160.0000
+AUDIT,motion,321,181,4,true,12,118.887,101.437,0,0,160.0000
+AUDIT,history,321,181,8,false,12,192.617,168.144,0,0,160.0000
+AUDIT,history,321,181,8,true,12,181.297,170.015,0,0,160.0000
+
+thread 'tests::core_animation_audit' (43076623) panicked at crates/neoblender-render/src/lib.rs:1649:21:
+glass frame 11 direct=false 53.5485317101881 dB
+
+
+failures:
+    pathtracer::volume_branch::volume_branch_window
+    tests::core_animation_audit
+
+test result: FAILED. 26 passed; 2 failed; 0 ignored; 0 measured; 340 filtered out; finished in 10.28s
+
+error: test failed, to rerun pass `-p neoblender-render --lib`
+    Finished `release` profile [optimized] target(s) in 0.05s
+     Running unittests src/lib.rs (target/release/deps/neoblender_render-7fac2cba8c5e7c73)
+
+running 1 test
+CHECK background 1 0 0
+CHECK flight 1.0015733506944444 0 0
+CHECK sun 0.4804128837875194 0 0
+CHECK no_fog 0.4804128837875194 0.4611963575395445 0.432371585112479
+CHECK local 1 0.6014882771091329 0.3617981808880965
+CHECK opaque 0 0 0
+CHECK two_clear 1 0 1
+test pathtracer::infinity_test::infinite_render_probe ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 367 filtered out; finished in 1.97s
+
+    Finished `release` profile [optimized] target(s) in 0.04s
+     Running unittests src/lib.rs (target/release/deps/neoblender_render-7fac2cba8c5e7c73)
+
+running 1 test
+CHECK background 1 0 0
+CHECK flight 1.0015733506944444 0 0
+CHECK sun 0.4804128837875194 0 0
+CHECK no_fog 0.4804128837875194 0.4611963575395445 0.432371585112479
+CHECK local 1 0.6014882771091329 0.3617981808880965
+CHECK opaque 0 0 0
+CHECK two_clear 1 0 1
+test pathtracer::infinity_test::infinite_render_probe ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 367 filtered out; finished in 0.23s
+
+    Finished `release` profile [optimized] target(s) in 0.04s
+     Running unittests src/lib.rs (target/release/deps/neoblender_render-7fac2cba8c5e7c73)
+
+running 1 test
+test pathtracer::replay_test::volume_window_series ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 367 filtered out; finished in 4.86s

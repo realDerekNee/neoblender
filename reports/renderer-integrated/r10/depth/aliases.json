@@ -1,0 +1,20 @@
+{
+  "classroom/int10b": {
+    "sha256": "a856f8fc766f27b4757be6ffcb63fda08dec83e4d8412441376c7a5539a3d697",
+    "materials": 8,
+    "triangles": 42088,
+    "total": 1252122
+  },
+  "monster/int10a": {
+    "sha256": "f4256d6ee31bbc460f8b330ab5b124c1299e506686f6ad22005640e0bf335d11",
+    "materials": 0,
+    "triangles": 0,
+    "total": 1659166
+  },
+  "classroom/int10": {
+    "sha256": "a856f8fc766f27b4757be6ffcb63fda08dec83e4d8412441376c7a5539a3d697",
+    "materials": 8,
+    "triangles": 42088,
+    "total": 1252122
+  }
+}

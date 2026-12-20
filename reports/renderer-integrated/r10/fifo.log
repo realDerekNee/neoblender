@@ -1,0 +1,16 @@
+2026-12-20 02:06:38  take   nb-integrated-r4       pid 96587  等了 15m47s    /bin/zsh .integrate/start10.sh monster
+2026-12-20 02:13:07  free   nb-integrated-r4       pid 96587  拿了 6m29s     /bin/zsh .integrate/start10.sh monster
+2026-12-20 02:30:11  take   nb-integrated-r4       pid 13686  等了 17m03s    /bin/zsh .integrate/start10.sh classroom
+2026-12-20 02:32:00  free   nb-integrated-r4       pid 13686  拿了 1m48s     /bin/zsh .integrate/start10.sh classroom
+2026-12-20 02:50:35  take   nb-integrated-r4       pid 29273  等了 16m07s    /bin/zsh .integrate/start10.sh perfume_glass
+2026-12-20 02:51:48  free   nb-integrated-r4       pid 29273  拿了 1m13s     /bin/zsh .integrate/start10.sh perfume_glass
+2026-12-20 03:08:50  take   nb-integrated-r4       pid 40649  等了 17m00s    /bin/zsh .integrate/start10.sh classroom-fixed
+2026-12-20 03:13:00  free   nb-integrated-r4       pid 40649  拿了 4m10s     /bin/zsh .integrate/start10.sh classroom-fixed
+2026-12-20 03:29:54  take   nb-integrated-r4       pid 54236  等了 16m53s    /bin/zsh .integrate/start10.sh perfume-parts
+2026-12-20 03:30:35  free   nb-integrated-r4       pid 54236  拿了 41s       /bin/zsh .integrate/start10.sh perfume-parts
+2026-12-20 03:45:04  take   nb-integrated-r4       pid 65475  等了 14m27s    /bin/zsh .integrate/start10.sh ref-classroom
+2026-12-20 03:49:27  free   nb-integrated-r4       pid 65475  拿了 4m22s     /bin/zsh .integrate/start10.sh ref-classroom
+2026-12-20 04:13:47  take   nb-integrated-r4       pid 78377  等了 24m18s    /bin/zsh .integrate/start10.sh perfume-final
+2026-12-20 04:16:48  free   nb-integrated-r4       pid 78377  拿了 3m00s     /bin/zsh .integrate/start10.sh perfume-final
+2026-12-20 04:37:56  take   nb-integrated-r4       pid 95125  等了 21m07s    /bin/zsh .integrate/start10.sh classroom-contrast
+2026-12-20 04:40:33  free   nb-integrated-r4       pid 95125  拿了 2m37s     /bin/zsh .integrate/start10.sh classroom-contrast

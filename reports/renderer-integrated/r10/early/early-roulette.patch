@@ -1,0 +1,38 @@
+--- a/crates/neoblender-render/src/metal_pt.rs
++++ b/crates/neoblender-render/src/metal_pt.rs
+@@ -2016,6 +2016,7 @@
+         if let Some(stage) = stage {
+             let flags = match stage.as_str() {
+                 "histogram" => "#define NB_STAGE_HIST 1\n",
++                "early" => "#define NB_STAGE_EARLY 1\n",
+                 "hit" => "#define NB_STAGE_HIT 1\n",
+                 "primary" => "#define NB_STAGE_PRIMARY 1\n#define NB_STAGE_NO_SHADOW 1\n",
+                 "paths" => "#define NB_STAGE_NO_SHADOW 1\n",
+--- a/crates/neoblender-render/src/metal_pt.metal
++++ b/crates/neoblender-render/src/metal_pt.metal
+@@ -5083,6 +5083,25 @@
+             }
+         }
+
++#if defined(NB_STAGE_EARLY) && !defined(NB_PATH_LOG)
++        // Prepared stills only. Transparency has already been resolved.
++        // No contribution or guide can be emitted by a killed, opaque
++        // non-emitter. A random walk may change the throughput and sample
++        // index before the normal roulette site, so leave it alone.
++        if (P.limits.w && !FC_HAS_VOLUME && !FC_HAS_RASTER && !fiber &&
++            !st.camera_ray && !st.aov_open && !(m.flags & 4u) &&
++            all(m.emis.xyz == float3(0.f))) {
++            if (st.terminate_next) return false;
++            if (rr) {
++                // Peek without advancing s: procedural shading reads s.group.
++                // Survivors still execute the original event at its usual site.
++                Sampler probe_sampler = s;
++                float3 probe_tp = st.tp;
++                if (!survive_surface(probe_tp, probe_sampler, interval_mass)) return false;
++            }
++        }
++#endif
++
+         if (FC_HAS_TEXTURE && st.camera_ray && st.raster_depth<0.f && c.texscene->fog.w>0.f) st.raster_depth=st.path_len*dot(d,P.fwd.xyz);
+         float3 smooth_n = n;
+         float3 base = (m.flags&262144u) ? angle.xyz : m.base.xyz;

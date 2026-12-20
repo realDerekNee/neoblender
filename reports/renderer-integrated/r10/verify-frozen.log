@@ -1,0 +1,5 @@
+target/intbin/gpu_bench: OK
+target/intbin/neoblender: OK
+target/intbin/production: OK
+target/intbin/volume_frames: OK
+target/intbin/volume_ir: OK

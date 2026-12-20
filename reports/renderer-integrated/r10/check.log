@@ -1,0 +1,4 @@
+   Compiling neoblender-render v0.1.0 ($WORKSPACE/.worktrees/nb-integrated-r4/crates/neoblender-render)
+    Checking neoblender-cli v0.1.0 ($WORKSPACE/.worktrees/nb-integrated-r4/crates/neoblender-cli)
+    Checking neoblender-wasm v0.1.0 ($WORKSPACE/.worktrees/nb-integrated-r4/crates/neoblender-wasm)
+    Finished `release` profile [optimized] target(s) in 5.23s

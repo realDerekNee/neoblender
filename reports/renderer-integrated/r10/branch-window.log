@@ -1,0 +1,6 @@
+running 1 test
+test pathtracer::volume_branch::volume_branch_window ... BRANCH $WORKSPACE/.worktrees/nb-integrated-r4/target/vol10/branch/top 512
+BRANCH $WORKSPACE/.worktrees/nb-integrated-r4/target/vol10/branch/lower 512
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 367 filtered out; finished in 0.69s
