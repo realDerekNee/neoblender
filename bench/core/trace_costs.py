@@ -63,7 +63,7 @@ def main(root, op, n):
         batch = load(d / "batch.json")
         assert batch == plan(n)
         for j in batch["jobs"]:
-            r = execute(d, **j)
+            r = execute(d, **{**j, "program": Path(j["program"])})
             assert r["device"] == "metal" and r["drift"] == 0
     else:
         raise ValueError(op)
