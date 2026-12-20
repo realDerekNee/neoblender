@@ -1,0 +1,49 @@
+{
+  "archive": {
+    "excluded": [
+      [
+        "fog_glare",
+        12
+      ],
+      [
+        "fog_glare",
+        12
+      ],
+      [
+        "fog_glare_cold",
+        12
+      ]
+    ],
+    "faces": 1048454,
+    "source": "9ad315c3412ffe7b286024f665373b3f608991daeec67cfb84b7b84e958d5378",
+    "graph": "a56ceee8b881c4e29b00fbb715fb68c69f26a84824484809b67fbba3c585dbff",
+    "before": "cf577ecd1613834bbbc57a8590edc465dc47922849b23ab96fb57e64f262f179",
+    "after": "d2364f71ff2c7caf8ec145c08b130023b1c8f8af7706c2de382cca5c7a8c2268",
+    "scene": "36ea81c22f7a6857655467481b31709506bfacab498fe4a1b2256b205b260036",
+    "volume": false
+  },
+  "full_project_source_sha": "4ec9379ac3566cc31612019bbf52ddf151d135dcd91416af828068cccf9e1259",
+  "full_camera": [
+    [
+      3,
+      4,
+      4,
+      12
+    ],
+    [
+      64,
+      0,
+      1.0,
+      1.2999999523162842
+    ],
+    [
+      0.0,
+      10.0,
+      0.0,
+      0.0
+    ]
+  ],
+  "full_deferred": true,
+  "original_switch_present_on_full_project": false,
+  "independent_repetitions_of_158": 0
+}
