@@ -188,6 +188,7 @@ print(
         dict(
             device=devices,
             bounces=c.max_bounces,
+            use_light_tree=c.use_light_tree,
             limits=dict(bounces=[c.diffuse_bounces, c.glossy_bounces, c.transmission_bounces],
                         transparent_bounces=c.transparent_max_bounces, volume_bounces=c.volume_bounces,
                         caustics=[c.caustics_reflective, c.caustics_refractive],

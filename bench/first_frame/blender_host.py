@@ -26,6 +26,12 @@ def load_materials(bpy, path):
     return len(names)
 
 
+def migrate_appended_lights(cycles, version):
+    """Match Cycles' file-open migration, which does not run on local append."""
+    if version <= (3, 5, 3) and not cycles.is_property_set("use_light_tree"):
+        cycles.use_light_tree = False
+
+
 def import_scene(bpy, path):
     if bpy.data.filepath:
         raise ValueError("scene append requires a fresh factory host")
@@ -51,6 +57,11 @@ def import_scene(bpy, path):
                    for item in bpy.data.user_map())
             or any(im.source == "FILE" and not im.packed_file and im.filepath for im in bpy.data.images)):
         raise ValueError("expected an unlinked local scene")
+    # The host Main has the factory version. Only the appended source
+    # knows the version which wrote the scene (including the subversion).
+    if len(bpy.data.libraries) != 1:
+        raise ValueError("expected one library version for the local scene")
+    migrate_appended_lights(scene.cycles, tuple(bpy.data.libraries[0].version))
     return scene.name_full
 
 

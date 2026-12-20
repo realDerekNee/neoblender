@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import unittest
 import zlib
 
+from blender_host import migrate_appended_lights
 from chart_stream import instance_guess, publish_prediction
 from collection_mesh import insert
 from compare_new import check_geometry, check_settings
@@ -74,13 +75,27 @@ class FirstPng(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_geometry(dict(row, first_stages=dict(stages, t_as_started=9)), capture, 13)
 
+    def test_append_matches_legacy_cycles_without_overwriting_explicit_settings(self):
+        for version, explicit, initial, expected in [
+                ((2, 93, 10), False, True, False),
+                ((3, 5, 3), False, True, False),
+                ((3, 5, 4), False, True, True),
+                ((2, 93, 10), True, True, True),
+                ((3, 6, 0), True, False, False)]:
+            settings = SimpleNamespace(use_light_tree=initial, is_property_set=lambda key: explicit)
+            migrate_appended_lights(settings, version)
+            self.assertIs(settings.use_light_tree, expected)
+
     def test_scene_settings_come_from_the_paired_render(self):
         limits = dict(bounces=[6, 6, 18], transparent_bounces=12, volume_bounces=0,
                       caustics=[True, True], clamp=[0, 10], blur=1, width=1.5, source_filter="GAUSSIAN")
-        scene = dict(bounces=18, limits=dict(limits, ao_distance=0.))
-        baseline = dict(bounces=18, limits=limits)
+        scene = dict(bounces=18, limits=dict(limits, ao_distance=0.), cycles=dict(use_light_tree=False))
+        baseline = dict(bounces=18, limits=limits, use_light_tree=False)
         check_settings(scene, baseline)
-        for change in (dict(bounces=8), dict(limits={}), dict(limits=dict(limits, transparent_bounces=8))):
+        with self.assertRaises(ValueError):
+            check_settings(dict(scene, cycles={}), baseline)
+        for change in (dict(bounces=8), dict(limits={}), dict(limits=dict(limits, transparent_bounces=8)),
+                       dict(use_light_tree=True), dict(use_light_tree=None)):
             with self.assertRaises(ValueError):
                 check_settings(scene, dict(baseline, **change))
 

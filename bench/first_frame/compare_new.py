@@ -133,6 +133,9 @@ def check_geometry(row, capture, elapsed):
 
 
 def check_settings(scene, baseline):
+    selection = baseline.get("use_light_tree")
+    if not isinstance(selection, bool) or scene.get("cycles", {}).get("use_light_tree") is not selection:
+        raise ValueError("light tree setting differs from the Cycles render")
     limits = baseline.get("limits", {})
     required = {"bounces", "transparent_bounces", "volume_bounces", "caustics", "clamp", "blur",
                 "width", "source_filter"}
