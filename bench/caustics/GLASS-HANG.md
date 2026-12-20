@@ -132,3 +132,7 @@
 ## 06:53:28 结束测量 · R7 威士忌固定 256
 
 2026-12-20 PST，队列 PID 47908。Blender 5.3.0 Metal，1920 × 1080，固定 256，种子 322205，tile 768，无降噪。`filmwhisky22` 命令缓冲状态 5，`kIOGPUCommandBufferCallbackErrorInnocentVictim`，作废。日志在 `glass/r7/product6/1920/whisky/cycles/filmwhisky22.tiles.log`。不复现、不归因。保留前 22 组，停用这一组合的全部后续任务。不同种子用 384 和 128 的独立成对组，tile 512。
+
+## 08:15:35 进入测量 · R7 钻戒纯 GPU 分组
+
+2026-12-20 PST，队列 PID 96243。Blender 5.3.0 Metal，1920 × 1080，独立种子 5100017，自适应 0.010，上限 1536，tile 768、OIDN。第一组 `filmpaired00` 报命令缓冲状态 5，退出 1。整个配对计划停用，其余三组未运行。日志在 `glass/r7/product6/1920/ring/cycles/filmpaired00.tiles.log`。仅登记，不复现、不归因。

@@ -59,6 +59,8 @@ def cy(name, w, stage, arg="0"):
     }
     if stage in ("filmring03", "filmringr03", "filmringcpu") or stage.startswith(("filmringlo", "filmringquarter")):
         raise ValueError("Retired ring draw, use the R7 draw manifest")
+    if stage.startswith("filmpaired"):
+        raise ValueError("Retired ring 4608 paired control")
     if stage.startswith("filmwhisky") and int(stage[len("filmwhisky"):]) >= 22:
         raise ValueError("Retired whisky 256 / 768. Use the R7 draw manifest")
     if (name, w, stage, tile) in stop:
@@ -219,9 +221,9 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
         "NB_DENOISER": "quality",
         "NB_ADAPTIVE": float(threshold) / 1000,
     }
-    if version == "r7scene":
+    if version in ("r7scene","r8scene"):
         from r7_scene import replay_settings
-        opts["NB_BENCH_CYCLES"] = replay_settings(name)
+        opts["NB_BENCH_CYCLES"] = replay_settings(name, "r8" if version=="r8scene" else "r7")
     if name == "water":
         opts["NB_CAUSTICS_SHARP"] = 1
     if not den and w == 640 and "_" not in grid:

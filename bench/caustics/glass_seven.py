@@ -137,6 +137,8 @@ def checked_reference(splits, base):
 def split(key, measured, initial=None):
     name, w, _, _, adaptive, _ = plans[key]
     folder = glass.base / str(w) / name / "cycles"
+    if key == "paired":
+        raise RuntimeError("Disabled after the first paired 1536 device error")
     if key == "ring":
         if not (folder / "joinring.json").exists():
             raise RuntimeError("Disabled after device errors. Use ring_cpu.py for quality only")

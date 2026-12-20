@@ -20,7 +20,7 @@ overlay() {
     fi
     if [[ -f "$src/$render/src/pathtracer/transport.rs" && $# == 0 ]]; then
         # Keep Studio's full scene IR and add only R7's optional transport.
-        git diff 6f04cc8f f9fafb16 -- crates/neoblender-ir/src/scene.rs > "$work/transport.patch"
+        git diff 6f04cc8f HEAD -- crates/neoblender-ir/src/scene.rs > "$work/transport.patch"
         git apply --directory="$src" "$work/transport.patch"
     fi
     git show "17f802c:$render/src/tonemap.rs" > "$src/$render/src/tonemap.rs"
@@ -34,7 +34,7 @@ if [[ ! -x "$work/base/gpu_bench" ]]; then
 fi
 # Label an isolated still build without touching any archived comparator.
 if [[ -n "${GLASS_BUILD:-}" ]]; then
-    [[ "$GLASS_BUILD" =~ ^r[4567][a-zA-Z0-9_]+$ ]]
+    [[ "$GLASS_BUILD" =~ ^r[45678][a-zA-Z0-9_]+$ ]]
     mkdir "$work/$GLASS_BUILD"
     overlay
     cp "$render/examples/gpu_bench.rs" "$src/$render/examples/"
