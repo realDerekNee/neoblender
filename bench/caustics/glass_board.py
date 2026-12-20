@@ -65,7 +65,7 @@ def group(name, hd, matched=False):
     return goal, checks, [pairs.get(k, {}) for k in ("cycles", "original-" + choice, choice)]
 
 
-def panel(hd, matched=False):
+def panel(hd, matched=False, alternate=False):
     ready = [(n, *v) for n in configs if (v := group(n, hd, matched))]
     if not ready:
         return
@@ -79,7 +79,7 @@ def panel(hd, matched=False):
     text(
         draw,
         (33, 76),
-        "参考种子 117，三张测试帧均为种子 42     ·     原像素局部     ·     时间为整帧首张，含所选降噪",
+        "参考种子 117，有效测试帧用种子 42     ·     原像素局部     ·     时间为整帧首张，含所选降噪",
         18,
         muted,
     )
@@ -99,6 +99,8 @@ def panel(hd, matched=False):
         w = int(full["w"])
         # Show the material surface under discussion, not a heatmap-guided crop.
         zone = int(name in ("perfume_glass", "ring"))
+        if alternate:
+            zone = 1 - zone
         region = regions(name, w)[zone]
         cx, cy = (region[0] + region[2]) // 2, (region[1] + region[3]) // 2
         u = max(0, min(w - tw, cx - tw // 2))
@@ -159,7 +161,7 @@ def panel(hd, matched=False):
         (32, y + 42),
         "钻戒列出后测的 0.006 档，其余沿用原定采样档。"
         + (
-            "钻戒、威士忌和水杯的 Cycles 自适应使用 768 像素分块。"
+            "钻戒的 Cycles 自适应使用 768 像素分块。缺失帧不计分、计时。"
             if hd
             else "香水为 1280 × 720，另三场为 640 × 360。"
         ),
@@ -167,6 +169,8 @@ def panel(hd, matched=False):
         muted,
     )
     prefix = "matched" if matched else "quality"
+    if alternate:
+        prefix += "-second"
     page.save(base / (prefix + ("-hd.png" if hd else "-native.png")))
 
 
@@ -205,3 +209,5 @@ if __name__ == "__main__":
     for hd in (False, True):
         panel(hd)
         panel(hd, True)
+        panel(hd, alternate=True)
+        panel(hd, True, alternate=True)
