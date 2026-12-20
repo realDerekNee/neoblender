@@ -5283,6 +5283,25 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
         own[i]=0u;
         return;
     }
+    // Stop a sparse, fully transmissive interior on an identical
+    // prefix whether this pixel has seen a rare emitter or not. Test
+    // its primary class and the eight *other* paths' guides/radiance.
+    // Mixed silhouettes retain the original half-buffer error test.
+    if (P.sample_start+P.sample_count==48u && (P.guide_mode&0xc080u)==0x8080u &&
+        (atomic_load_explicit(&limits[3],memory_order_relaxed)&128u) &&
+        n==48.f && half_sum[i].w==n) {
+        uint x=i%P.width, y=i/P.width;
+        if(x>0u && x+1u<P.width && y>0u && y+1u<P.height) {
+            bool interior=true;
+            for(int dy=-1;dy<=1;++dy) for(int dx=-1;dx<=1;++dx) {
+                if(dx==0 && dy==0) continue;
+                uint j=uint(int(y)+dy)*P.width+uint(int(x)+dx);
+                interior=interior && half_sum[j].w==n &&
+                    all(abs(normals[j].xyz)<0.01f*n) && maxc(sum[j].xyz)<n;
+            }
+            if(interior) { own[i]=3u; return; }
+        }
+    }
     if (P.guide_mode & 0x4000u) {
         // Classify the active pixels on the GPU. Retain the full budget on
         // guide discontinuities. Dilate afterwards with the ordinary mask.
@@ -5435,7 +5454,10 @@ kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *
         }
         // The pilot already tested two rings. Dilating again would leak the
         // centre pixel back into its own stop decision via a neighbour.
-        if(P.sample_start+P.sample_count==1u && (atomic_load_explicit(&count[3],memory_order_relaxed)&32u)) {
+        if(P.sample_start+P.sample_count==48u && (P.guide_mode&0xc080u)==0x8080u &&
+           own[i]==3u && (atomic_load_explicit(&count[3],memory_order_relaxed)&128u)) {
+            conv=true;
+        } else if(P.sample_start+P.sample_count==1u && (atomic_load_explicit(&count[3],memory_order_relaxed)&32u)) {
             conv=own[i]!=0u;
         } else for(int y=max(0,int(gid.y)-1);y<=min(int(P.height)-1,int(gid.y)+1);++y)
             for(int x=max(0,int(gid.x)-1);x<=min(int(P.width)-1,int(gid.x)+1);++x) {

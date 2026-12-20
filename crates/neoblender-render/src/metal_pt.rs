@@ -814,6 +814,7 @@ impl Drop for AnimAcc {
 struct AdaptiveGpu {
     neighbor: bool,
     glass_floor: u32,
+    interior: bool,
     early_span: bool,
     stable_glass: bool,
     bright_glass: bool,
@@ -836,6 +837,7 @@ impl AdaptiveGpu {
         Ok(Self {
             neighbor: false,
             glass_floor: 0,
+            interior: false,
             early_span: false,
             stable_glass: false,
             bright_glass: false,
@@ -866,7 +868,8 @@ impl AdaptiveGpu {
                 | (u32::from(self.bright_glass) << 3)
                 | (u32::from(self.error_aware) << 4)
                 | (u32::from(self.neighbor && p.sample_start + p.sample_count == 1) << 5)
-                | (u32::from(self.glass_floor > 8 && p.sample_start + p.sample_count < self.glass_floor) << 6);
+                | (u32::from(self.glass_floor > 8 && p.sample_start + p.sample_count < self.glass_floor) << 6)
+                | (u32::from(self.interior && p.sample_start + p.sample_count == 48) << 7);
             // Shared storage. The previous adaptive command has completed.
             // Bright glass pixels can retire at the first decision. Keep
             // their projected extent when protecting reflected pixels at
@@ -3341,6 +3344,11 @@ fn render_attempt(
     if let Some(mask) = adaptive_gpu.as_mut() {
         mask.neighbor = neighbor;
         mask.glass_floor = glass_floor;
+        mask.interior =
+            glass_floor == 48 && hdr_guide && neoblender_ir::envvar::var("CORE_GLASS_INTERIOR").as_deref() == Ok("1");
+        if dbg && mask.interior {
+            eprintln!("nb: fixed 48 for sparse glass interiors");
+        }
         if dbg && neighbor {
             eprintln!("nb: neighbor allocation before split checks");
         }
@@ -3543,10 +3551,25 @@ fn render_attempt(
         } else {
             0
         };
+        let guarded_glass = serial_tiles && glass_floor >= 48;
+        let path_cap = if guarded_glass {
+            crate::metal_still::glass_tile_cap(path_cap, s0)
+        } else {
+            path_cap
+        };
+        let stop_ms = if guarded_glass {
+            crate::metal_still::GLASS_STOP_MS
+        } else {
+            crate::metal_still::TRACE_STOP_MS
+        };
+        let mut glass_refill = (0usize, 0usize, 0f64);
         let mut budget = path_cap;
         let mut tile_policy = crate::metal_still::TileBudget::new(
             path_cap,
-            core && serial_tiles && neoblender_ir::envvar::var("CORE_TILE_ADAPT").as_deref() == Ok("1"),
+            !guarded_glass
+                && core
+                && serial_tiles
+                && neoblender_ir::envvar::var("CORE_TILE_ADAPT").as_deref() == Ok("1"),
         );
         let mut floor = budget;
         let mut increases = 0_u32;
@@ -3577,6 +3600,9 @@ fn render_attempt(
             // Each command owns a disjoint strip of the current queue.
             // Convergence and checkpoints can only observe a complete pass.
             let depth = params.sample_count as usize;
+            if guarded_glass {
+                budget = crate::metal_still::glass_tile_cap(budget, s0);
+            }
             let rows = crate::metal_still::trace_rows(w as usize, total_rows - next_row, depth, budget)?;
             params.pad_g[1] = next_row as u32;
             let first_row = next_row;
@@ -3890,12 +3916,23 @@ fn render_attempt(
                 tile_count += 1;
                 max_paths = max_paths.max(paths);
                 max_ms = max_ms.max(elapsed);
-                if !elapsed.is_finite() || elapsed < 0. || elapsed > crate::metal_still::TRACE_STOP_MS {
+                if guarded_glass && s0 >= 4 {
+                    glass_refill.0 += 1;
+                    glass_refill.1 = glass_refill.1.max(paths);
+                    glass_refill.2 = glass_refill.2.max(elapsed);
+                }
+                if !elapsed.is_finite() || elapsed < 0. || elapsed > stop_ms {
                     return Err(format!(
                         "Metal trace tile {tile_count} out of budget {elapsed:.4} ms for {paths} paths"
                     ));
                 }
-                let updated = tile_policy.after(budget, w as usize * depth, paths, elapsed);
+                let updated = if guarded_glass && elapsed > 4. {
+                    // Keep room for the deepest legal packed row on the
+                    // next pass, without growing a budget after a stall.
+                    (budget / 2).max(w as usize * 8).min(budget)
+                } else {
+                    tile_policy.after(budget, w as usize * depth, paths, elapsed)
+                };
                 floor = floor.min(updated);
                 increases += u32::from(updated > budget);
                 budget = updated;
@@ -3926,6 +3963,10 @@ fn render_attempt(
             }
         }
         if serial_tiles && dbg {
+            if guarded_glass {
+                let (n, peak, ms) = glass_refill;
+                eprintln!("nb: glass refill tiles={n} max_paths={peak} max_ms={ms:.4} stop_ms={stop_ms}");
+            }
             eprintln!("nb: trace tiles={tile_count} path_cap={path_cap} final_cap={budget} max_paths={max_paths} max_ms={max_ms:.4} floor={floor} increases={increases}");
         }
         _wf_guard_hold = Some(wf_guard);
@@ -7177,6 +7218,35 @@ fn core_metal_budget_masks() {
         assert_eq!(test(17, 17, 1, false, &[]), 17 * 17 - 11 * 11);
         assert_eq!(test(17, 17, 1, true, &[]), 17 * 17 - 11 * 11 + 16);
         assert_eq!(test(5, 2, 1, false, &[]), 10);
+        // A bright centre alone must not promote itself to the second
+        // prefix in a sparse glass interior. A mixed primary hit must.
+        let w = 9;
+        let n = w * w;
+        let mut mask = AdaptiveGpu::new(g, n, true).unwrap();
+        mask.glass_floor = 48;
+        mask.interior = true;
+        let params = Params {
+            width: w as u32,
+            height: w as u32,
+            guide_mode: 0x9880,
+            adaptive_threshold: 0.1,
+            sample_start: 40,
+            sample_count: 8,
+            ..Default::default()
+        };
+        let mut rgb = vec![[0.; 4]; n];
+        rgb[n / 2][0] = 200.;
+        let color = buf_with(&g.dev, &rgb).unwrap();
+        let aux = buf_with(&g.dev, &vec![[0., 0., 0., 48.]; n]).unwrap();
+        let mut counts = vec![[0., 0., 0., 48.]; n];
+        for primary in [48., 47.] {
+            counts[n / 2][3] = primary;
+            mask.half_sum = buf_with(&g.dev, &counts).unwrap();
+            mask.active = buf_with(&g.dev, &vec![1u32; n]).unwrap();
+            crate::metal_still::run(true, 0, |a| mask.check(g, &params, &color, &aux, &aux, a)).unwrap();
+            let centre = unsafe { mask.active.contents().as_ptr().cast::<u32>().add(n / 2).read() };
+            assert_eq!(centre, u32::from(primary < 48.));
+        }
         // Projected interval [25,61] plus eight pixels on either side.
         assert_eq!(test(97, 1, 4, false, &[25, 61]), 53);
         assert_eq!(test(97, 1, 4, false, &[0]), 9);

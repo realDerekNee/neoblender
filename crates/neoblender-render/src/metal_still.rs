@@ -137,6 +137,44 @@ fn tile_budget_early_checks_never_cross_an_explicit_cap() {
 pub(super) const TRACE_PATHS: usize = 262_144;
 pub(super) const TRACE_STOP_MS: f64 = 20.0;
 
+// A floor on sparse transmission keeps the most expensive part of the
+// queue active. Bound *all* passes including the tail after the floor.
+// The cap counts expanded paths, not active pixels or allocation capacity.
+pub(super) const GLASS_STOP_MS: f64 = 12.;
+pub(super) const GLASS_FRONT: usize = 32_768;
+pub(super) const GLASS_REFILL: usize = 16_384;
+
+pub(super) fn glass_tile_cap(current: usize, start: u32) -> usize {
+    current.min(if start < 4 { GLASS_FRONT } else { GLASS_REFILL })
+}
+
+#[test]
+fn tile_budget_glass_strips_never_expand_or_skip_the_packed_tail() {
+    for width in [17, 511, 1280, 1920] {
+        for mut lanes in [1usize, 257, 89_001, 921_600] {
+            for depth in [1, 2, 4, 8] {
+                for s in [0, 4, 32, 48, 88] {
+                    let cap = glass_tile_cap(TRACE_PATHS, s);
+                    assert!(cap <= if s >= 4 { 16384 } else { 32768 });
+                    let mut done = 0;
+                    let begin = lanes;
+                    while lanes > 0 {
+                        let rows = trace_rows(width, lanes.div_ceil(width), depth, cap).unwrap();
+                        let actual = (rows * width).min(lanes);
+                        assert!(actual > 0 && actual * depth <= cap);
+                        lanes -= actual;
+                        done += actual;
+                    }
+                    assert_eq!(begin, done);
+                    lanes = begin;
+                }
+            }
+        }
+    }
+    assert_eq!(glass_tile_cap(12_000, 64), 12_000);
+    assert!(trace_rows(4096, 3, 8, GLASS_REFILL).is_err());
+}
+
 pub(super) fn trace_rows(width: usize, remaining: usize, samples: usize, budget: usize) -> Result<usize, String> {
     if budget == 0 {
         return Ok(remaining);
