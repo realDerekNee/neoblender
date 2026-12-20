@@ -556,6 +556,7 @@ fn dispatch_tool(
             // The scene's grade (from shot(...)) unless the call names a view transform or an exposure.
             let (view, exposure) = crate::studio_shots::display_settings(&session.scene, None, None)?;
             crate::studio_shots::prefer_core_for(&session.scene);
+            neoblender_render::apply_render_settings(&session.scene);
             let frame = args
                 .get("frame")
                 .and_then(|v| v.as_f64())

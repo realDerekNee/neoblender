@@ -71,6 +71,7 @@ pub use image::{aces_tonemap, hdr_to_rgba8, linear_to_srgb, linear_to_srgb_u8, I
 pub use look::{apply_look, apply_look_in_frame};
 pub use outline::{compare_reference, decode_reference, Align, CompareOptions, CompareReport, ReferenceImage};
 pub use pathtracer::render_pathtrace_gpu_only;
+pub use pathtracer::apply_render_settings;
 pub use pathtracer::{
     denoise_metal_nn, gpu_device_name, leave_persistent, prepare_persistent, prepare_resident, prewarm_gpu,
     quality_samples, render_pathtrace, render_pathtrace_with_stats, AnimRenderStats, AnimSequenceRenderer,

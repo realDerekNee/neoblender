@@ -3245,6 +3245,25 @@ impl SceneSession {
                 }
                 Ok(Value::Unit)
             }
+            "render_settings" => {
+                // render_settings(clamp_indirect=30, filter_glossy=1): pin the integrator for this scene (and its .blend).
+                for (k, v) in &a.kw {
+                    let x = v.as_f64(k)? as f32;
+                    if x < 0.0 {
+                        return Err(format!("render_settings({k}=...): use 0 (off) or a positive value"));
+                    }
+                    match k.as_str() {
+                        "clamp_indirect" => self.scene.render_settings.clamp_indirect = Some(x),
+                        "filter_glossy" => self.scene.render_settings.filter_glossy = Some(x),
+                        other => {
+                            return Err(format!(
+                                "render_settings: unknown setting \"{other}\" (clamp_indirect, filter_glossy)"
+                            ))
+                        }
+                    }
+                }
+                Ok(Value::Unit)
+            }
             "delete" => {
                 let id = a.str_or(0, "id", "")?;
                 self.scene.ray_visibility.remove(&id);
@@ -3305,6 +3324,7 @@ impl SceneSession {
                     "parent",
                     "hide",
                     "ray_visibility",
+                    "render_settings",
                     "delete",
                     "expect",
                 ];

@@ -28,8 +28,16 @@ constant uint MAX_VOLUME = 0;
 #define NB_BLUR 0
 #endif
 constant uint MAX_GLOSSY = NB_RECIPROCAL ? 8u : 4u;
+#ifdef NB_CLAMP_VALUE
+constant float CLAMP_INDIRECT = NB_CLAMP_VALUE;
+#else
 constant float CLAMP_INDIRECT = 30.0f;
+#endif
+#ifdef NB_FILTER_VALUE
+constant float FILTER_GLOSSY = NB_FILTER_VALUE;
+#else
 constant float FILTER_GLOSSY = 1.0f;
+#endif
 constant float COAT_IOR = 1.5f;
 constant float WEIGHT_CUTOFF = 1e-5f;
 constant uint TAB_RES = 16;

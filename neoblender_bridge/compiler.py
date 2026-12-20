@@ -1958,6 +1958,13 @@ def compile_scene(
     # 11. Auto-configure Cycles GPU + OIDN denoiser, pin light paths and colour management
     configure_cycles_device(scene, prefer_gpu=True)
     configure_render_look(scene)
+    # The scene's pinned integrator settings (render_settings), the same values NeoBlender renders with.
+    pinned = scene_dict.get("render_settings") or {}
+    if getattr(scene, "cycles", None) is not None:
+        if pinned.get("clamp_indirect") is not None:
+            scene.cycles.sample_clamp_indirect = float(pinned["clamp_indirect"])
+        if pinned.get("filter_glossy") is not None:
+            scene.cycles.blur_glossy = float(pinned["filter_glossy"])
     captured=scene_dict.get("capture_display")
     if captured:
         # Current Blender OCIO includes Khronos PBR Neutral; ACES variants

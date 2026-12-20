@@ -827,6 +827,8 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         samples = quality.as_deref().and_then(neoblender_render::quality_samples);
     }
     studio_shots::prefer_core_for(&session.scene);
+    // The scene's pinned clamp / glossy filter, before any render reads the integrator switches.
+    neoblender_render::apply_render_settings(&session.scene);
     for out_str in &outs {
         let p = Path::new(out_str);
         // The scene handed to a mesh exporter, read back against the written file below.

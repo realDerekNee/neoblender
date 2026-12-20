@@ -1413,7 +1413,8 @@ fn system_default_device() -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
 #[allow(clippy::const_is_empty)] // Build script emits an empty sentinel when the Metal CLI is unavailable.
 fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retained<ProtocolObject<dyn MTLLibrary>>> {
     if crate::pathtracer::physics_reference() || !crate::pathtracer::reciprocal_bsdf()
-        || crate::pathtracer::filter_glossy() || !crate::pathtracer::physics_unclamped() || PRECOMPILED_LIB.is_empty() || neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some() {
+        || crate::pathtracer::filter_glossy() || !crate::pathtracer::physics_unclamped() || PRECOMPILED_LIB.is_empty() || neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some()
+        || neoblender_ir::envvar::var_os("CLAMP_VALUE").is_some() || neoblender_ir::envvar::var_os("FILTER_VALUE").is_some() {
         return None;
     }
     let home = std::env::var("HOME").ok()?;
@@ -1474,8 +1475,16 @@ fn init() -> Result<Gpu, String> {
         } else {
             opts.setMathMode(MTLMathMode::Fast);
         }
+        // A scene's pinned clamp / glossy filter values (render_settings) replace the shader's built-in constants.
+        let pinned = format!(
+            "{}{}",
+            neoblender_ir::envvar::var_os("CLAMP_VALUE")
+                .map_or(String::new(), |_| format!("#define NB_CLAMP_VALUE {:?}f\n", crate::pathtracer::clamp_value())),
+            neoblender_ir::envvar::var_os("FILTER_VALUE")
+                .map_or(String::new(), |_| format!("#define NB_FILTER_VALUE {:?}f\n", crate::pathtracer::filter_value())),
+        );
         let src = format!(
-            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n{SRC}",
+            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n{pinned}{SRC}",
             u8::from(crate::pathtracer::physics_reference()),
             u8::from(crate::pathtracer::physics_unclamped()),
             u8::from(crate::pathtracer::reciprocal_bsdf()),

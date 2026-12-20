@@ -1257,6 +1257,27 @@ pub struct Scene {
     /// Ray visibility by object or light id; anything not listed is seen by every ray.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub ray_visibility: BTreeMap<String, RayVisibility>,
+    /// Integrator settings the scene pins (Cycles' Light Paths > Clamping / Filter Glossy); NeoBlender and the
+    /// exported .blend both follow them, so a render does not depend on the renderer's current defaults.
+    #[serde(default, skip_serializing_if = "RenderSettings::is_default")]
+    pub render_settings: RenderSettings,
+}
+
+/// Pinned integrator settings (unset: the renderer's own default).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct RenderSettings {
+    /// Indirect light clamp (Cycles `sample_clamp_indirect`); 0 = no clamp.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clamp_indirect: Option<f32>,
+    /// Filter Glossy (Cycles `blur_glossy`); 0 = off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter_glossy: Option<f32>,
+}
+
+impl RenderSettings {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 impl Scene {
