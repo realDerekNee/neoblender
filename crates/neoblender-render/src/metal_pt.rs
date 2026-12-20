@@ -1621,8 +1621,34 @@ fn system_default_device() -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
     }
 }
 
+// The embedded library is compiled with the Metal source defaults. In
+// cadence experiments the encoder and shader must agree on which pass
+// first reads a resolved history. An early read can see uninitialized
+// scratch, a late one silently ignores the experimental pilot.
+fn matches_embedded_pilots(box_spp: u32, mesh_spp: u32) -> bool {
+    (box_spp, mesh_spp) == (16, 64)
+}
+
+#[test]
+fn embedded_flight_pilots_must_match_both_kinds_of_boundary() {
+    let source = include_str!("metal_pt.metal");
+    assert!(source.lines().any(|line| line == "#define NB_FLIGHT_PILOT 16u"));
+    assert!(source.lines().any(|line| line == "#define NB_MESH_FLIGHT_PILOT 64u"));
+    assert!(matches_embedded_pilots(16, 64));
+    for k in [4, 8, 16, 32, 64, 128] {
+        assert!(!matches_embedded_pilots(k, k));
+    }
+}
+
 #[allow(clippy::const_is_empty)] // Build script emits an empty sentinel when the Metal CLI is unavailable.
 fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retained<ProtocolObject<dyn MTLLibrary>>> {
+    let box_spp = crate::pathtracer::volume_pilot_samples(false);
+    let mesh_spp = crate::pathtracer::volume_pilot_samples(true);
+    if !matches_embedded_pilots(box_spp, mesh_spp) {
+        #[cfg(test)]
+        eprintln!("nb: compiling matched flight pilots {box_spp} {mesh_spp}");
+        return None;
+    }
     if crate::pathtracer::physics_reference() || !crate::pathtracer::reciprocal_bsdf()
         || !crate::pathtracer::filter_glossy() || crate::pathtracer::physics_unclamped()
         || PRECOMPILED_LIB.is_empty()

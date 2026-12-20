@@ -49,6 +49,11 @@ def probe(tag, step):
             NB_DEBUG="1",
         )
         assert out.count("PROBE ") == len(tasks)
+    if tag == "cadence":
+        # slot captures stderr separately. The host must specialize the
+        # same two compiler constants when the test requests an override.
+        message = f"nb: compiling matched flight pilots {step} {step}"
+        assert message in (folder / "driver.log").read_text(), message
     rows = []
     for zone, i, (x, y, w, h), box in cases():
         stem = folder / f"{zone}-{i}"

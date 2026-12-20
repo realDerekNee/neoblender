@@ -67,7 +67,7 @@ run_volume_r10 "$w/check10.py" clear normal metal
 "$py" -m unittest test_gate10 test_fifo10 test_gate9
 ```
 
-取样频率试验和线性分解只用于诊断。所有渲染仍在共享锁内进行。小窗保留原摄影机坐标，缺少窗外信息，分数不替代计时的 1080p 整帧。
+取样频率试验和线性分解只用于诊断。所有渲染仍在共享锁内进行。小窗保留原摄影机坐标，缺少窗外信息，分数不替代计时的 1080p 整帧。香水是盒子边界，clear 的预编译库固定为 16。另从带有 matches_embedded_pilots 的本轮最终源码构建 cadence，只有带重编译证据的 4 和 64 才可纳入比较。
 
 ```sh
 run_volume_r10 "$w/probe10.py" base glass,perfume,1536,80,56,31,1,36
@@ -75,7 +75,8 @@ run_volume_r10 "$w/probe10.py" base glass,perfume,1536,80,56,31,1,36
 run_volume_r10 "$w/body10.py" line cycles
 "$py" "$w/paths10.py"
 run_volume_r10 "$w/shaft10.py"
-run_volume_r10 "$w/guide10.py" clear 64 16 4
+run_volume_r10 "$w/guide10.py" clear 16
+run_volume_r10 "$w/guide10.py" cadence 4 64
 "$py" "$w/coherence10.py" 64 16 4
 ```
 

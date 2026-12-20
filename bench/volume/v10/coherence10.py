@@ -11,7 +11,12 @@ import sys
 
 
 def replay(step):
-    folder = base / "captures" / ("guide-clear-" + step)
+    # Box boundaries use 16 in the unmodified library. Other steps
+    # must run in the matched, source-specialized test build.
+    tag = "clear" if step == "16" else "cadence"
+    folder = base / "captures" / ("guide-" + tag + "-" + step)
+    if tag == "cadence":
+        assert f"nb: compiling matched flight pilots {step} {step}" in (folder / "driver.log").read_text()
     data = []
     for section, i, (x, y, w, h), box in cases():
         if section == "body":
