@@ -91,9 +91,13 @@ def audit(name):
         )
     else:
         cert = read(p / "equivalence.json")
-        assert (
-            cert["pass"] and c["exe"] == cert["exe"] and c["env"]["NB_ANIM_PACKET_PROGRAM"] == cert["mode"]
-        )
+        exe = cert["exe"]
+        if c["route"] == "stack":
+            exe = read(p / "hybrid-build.json")["exe"]
+            assert all(len(j["filter"]) == 20 and sum(j["filter"]) > 0 for j in jobs)
+            a_receipt = read(p / (k + "-a.json"))
+            assert [j["local"] for j in jobs] == [j["local"] for j in a_receipt["jobs"] if j["finished"]]
+        assert cert["pass"] and c["exe"] == exe and c["env"]["NB_ANIM_PACKET_PROGRAM"] == cert["mode"]
         assert c["request"] == 64
         for j in jobs:
             assert (
@@ -133,7 +137,7 @@ def main():
     names = [x for x in sys.argv[1:] if x != "--verify"]
     if not names:
         names = ["cloister"] + [
-            f.stem for f in sorted(p.glob("*.json")) if f.stem.split("-")[-1] in ("a", "b8", "b16")
+            f.stem for f in sorted(p.glob("*.json")) if f.stem.split("-")[-1] in ("a", "b8", "b16", "stack")
         ]
     for key in names:
         g.score(key, "--verify" in sys.argv)

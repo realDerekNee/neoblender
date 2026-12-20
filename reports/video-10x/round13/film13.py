@@ -17,11 +17,14 @@ def args_for(k, route):
         exe = r / "temporal"
         assert b.digest(exe) == b.read(p / "denoise-build.json")["exe"]
         return exe, int(route[1:]), "temporal", {}
-    assert route == "a"
+    assert route in ("a", "stack")
     exact = b.read(p / "equivalence.json")
     assert exact["pass"] and exact["exe"] == b.digest(r / "local")
+    exe = r / ("hybrid" if route == "stack" else "local")
+    if route == "stack":
+        assert b.digest(exe) == b.read(p / "hybrid-build.json")["exe"]
     return (
-        r / "local",
+        exe,
         64,
         "raw64",
         dict(NB_ANIM_ORDERED_PACKET="4", NB_ANIM_PACKET_PROGRAM=exact["mode"], NB_ANIM_STABLE_SPP="12"),
@@ -69,6 +72,9 @@ def render(fd, folder, d, first, args, rows):
                 ]
                 assert len(row["local"]) == len(row["program"]) == 20
                 row["paths"] = sum(x[0] for x in row["local"])
+                if exe.name == "hybrid":
+                    row["filter"] = [int(x.split()[1]) for x in lines if x.startswith("stack_reused ")]
+                    assert len(row["filter"]) == 20 and sum(row["filter"]) > 0
             return [(name, i) for i in range(20)]
         if "unavailable temporal path" in (name.with_suffix(".log")).read_text():
             raise RuntimeError("temporal fallback")
