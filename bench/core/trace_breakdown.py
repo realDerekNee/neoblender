@@ -47,7 +47,13 @@ def execute(
     assert flags["NB_CORE_PACED"] == flags["BENCH_REQUIRE_GPU"] == "1"
     assert flags["BENCH_DEVICE"] == "gpu"
     eq6 = d.name in ("round69", "round71", "round73") and scene in SAFE
-    assert flags["NB_PHYSICS_REFERENCE"] == ("0" if eq6 else "1")
+    product = (
+        d.name
+        in {"round88", "round89", "round90", "round91", "round92", "round93", "round94"}
+        and scene in SAFE
+        and not mode.startswith("ref")
+    )
+    assert flags["NB_PHYSICS_REFERENCE"] == ("0" if eq6 or product else "1")
     h = w * 9 // 16
     cmd = [
         str(program),
@@ -86,9 +92,25 @@ def execute(
         and "region denoise failed" not in data
     )
     assert data.count("backoff=true") == runs
-    assert r["denoiser"] == (
-        "none" if flags["DENOISE"] == "0" else "oidn-quality-metal"
-    )
+    expected = "oidn-quality-metal"
+    if flags["DENOISE"] == "0":
+        expected = "none"
+    elif flags.get("NB_DENOISER") == "metal-nn":
+        expected = "metal-nn"
+    elif flags.get("NB_CORE_AUX") == "albedo":
+        expected = "oidn-packed-albedo-metal"
+    elif "NB_CORE_NET" in flags:
+        assert flags["NB_CORE_AUX"] == "packed"
+        expected = "oidn-packed-" + flags["NB_CORE_NET"] + "-metal"
+    if (
+        flags.get("NB_CORE_LOW_AUX") == "1"
+        and flags.get("NB_CORE_AUX") in ("albedo", "packed")
+        and "nb: oidn region" not in data
+    ):
+        expected = (
+            "oidn-quality-metal"  # no eligible band, record the actual full-frame plan
+        )
+    assert r["denoiser"] == expected, (expected, r["denoiser"])
     limits = [[int(n) for n in row] for row in re.findall(HITS, data)]
     assert len(limits) == runs, data[-650:]
     r["limits"] = [sum(x) for x in zip(*limits)]

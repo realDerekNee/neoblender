@@ -915,9 +915,11 @@ impl Drop for AnimAcc {
 }
 
 struct AdaptiveGpu {
+    neighbor: bool,
     early_span: bool,
     stable_glass: bool,
     bright_glass: bool,
+    error_aware: bool,
     indices: Option<Buffer>,
     half_sum: Buffer,
     active: Buffer,
@@ -934,9 +936,11 @@ impl AdaptiveGpu {
                 .ok_or("adaptive buffer")
         };
         Ok(Self {
+            neighbor: false,
             early_span: false,
             stable_glass: false,
             bright_glass: false,
+            error_aware: false,
             indices: compact.then(|| private(npx * 4)).transpose()?,
             half_sum: private(npx * 16)?,
             own: private(npx * 4)?,
@@ -958,8 +962,11 @@ impl AdaptiveGpu {
     ) -> Result<(Retained<ProtocolObject<dyn MTLCommandBuffer>>, usize), String> {
         let npx = p.width as usize * p.height as usize;
         unsafe {
-            let flags =
-                u32::from(self.early_span) | (u32::from(self.stable_glass) << 2) | (u32::from(self.bright_glass) << 3);
+            let flags = u32::from(self.early_span)
+                | (u32::from(self.stable_glass) << 2)
+                | (u32::from(self.bright_glass) << 3)
+                | (u32::from(self.error_aware) << 4)
+                | (u32::from(self.neighbor && p.sample_start + p.sample_count == 1) << 5);
             // Shared storage. The previous adaptive command has completed.
             // Bright glass pixels can retire at the first decision. Keep
             // their projected extent when protecting reflected pixels at
@@ -1839,6 +1846,9 @@ fn system_default_device() -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
 fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retained<ProtocolObject<dyn MTLLibrary>>> {
     if crate::pathtracer::physics_reference() || !crate::pathtracer::reciprocal_bsdf()
         || crate::pathtracer::filter_glossy() || !crate::pathtracer::physics_unclamped()
+        // R6 product shaders use the generic material layout by default.
+        // Specialised uploads must also compile the corresponding variant.
+        || layer_mean_enabled()
         || PRECOMPILED_LIB.is_empty()
         || neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some()
     {
@@ -1877,13 +1887,15 @@ fn init() -> Result<Gpu, String> {
             opts.setMathMode(MTLMathMode::Fast);
         }
         let mut src = format!(
-            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n{SRC}",
+            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n#define NB_MATERIALS {}\n#define NB_CURVES {}\n{SRC}",
             u8::from(crate::pathtracer::physics_reference()),
             u8::from(crate::pathtracer::physics_unclamped()),
             u8::from(crate::pathtracer::reciprocal_bsdf()),
             u8::from(crate::pathtracer::filter_glossy()),
             u8::from(layer_mean_enabled()),
             u8::from(fixed_reference_enabled()),
+            u8::from(material_specialization()),
+            u8::from(curve_specialization()),
         );
         if path_log.is_some() {
             src.insert_str(0, "#define NB_PATH_LOG 1\n");
@@ -1991,13 +2003,64 @@ fn init() -> Result<Gpu, String> {
     })
 }
 
+// Worst case, every pixel wants all eight specular samples. Bound both
+// marking and tracing, independently of alpha coverage and of film width.
+const GUIDE_PIXELS: u32 = 32_768;
+
+#[derive(Clone, Copy, Debug)]
+struct GuideTile {
+    x: u32,
+    y: u32,
+    w: u32,
+    h: u32,
+}
+
+fn guide_tiles(width: u32, height: u32) -> impl Iterator<Item = GuideTile> {
+    let tw = width.clamp(1, GUIDE_PIXELS);
+    let th = GUIDE_PIXELS / tw;
+    (0..height).step_by(th as usize).flat_map(move |y| {
+        (0..width).step_by(tw as usize).map(move |x| GuideTile {
+            x,
+            y,
+            w: tw.min(width - x),
+            h: th.min(height - y),
+        })
+    })
+}
+
+#[test]
+fn guide_tiles_partition_windows_with_a_fixed_ray_cap() {
+    for (w, h) in [
+        (0, 0),
+        (1, 1),
+        (1, 65539),
+        (341, 199),
+        (1280, 720),
+        (3840, 2160),
+        (32769, 3),
+        (8191, 17),
+    ] {
+        let mut seen = vec![false; w as usize * h as usize];
+        for t in guide_tiles(w, h) {
+            assert!(t.w * t.h > 0 && t.w * t.h * 8 <= 262_144 && t.x + t.w <= w && t.y + t.h <= h);
+            for y in t.y..t.y + t.h {
+                for x in t.x..t.x + t.w {
+                    assert!(!std::mem::replace(&mut seen[(y * w + x) as usize], true));
+                }
+            }
+        }
+        assert!(seen.into_iter().all(|x| x));
+    }
+    assert_eq!(guide_tiles(1280, 720).count(), 29);
+}
+
 /// Enqueue the auxiliary pass behind radiance accumulation on the same queue.
 /// The pass updates only guide RGB; alpha (sample count) and depth remain unchanged.
 #[allow(clippy::too_many_arguments)]
 fn enqueue_ideal_guides(
     g: &Gpu,
     mut params: Params,
-    _spp: u32,
+    tile: GuideTile,
     has_transparent: bool,
     has_transmission: bool,
     anim_temporal: bool,
@@ -2015,6 +2078,9 @@ fn enqueue_ideal_guides(
     acc_a: &Buffer,
     acc_n: &Buffer,
 ) -> Result<Retained<ProtocolObject<dyn MTLCommandBuffer>>, String> {
+    // These slots are unused by the auxiliary kernels. Film dimensions
+    // and window offsets must stay unchanged for lens and sample positions.
+    params.pad_g = [tile.x, tile.y];
     params.guide_mode = guide_mode();
     params.sample_count = match params.guide_mode {
         2 => 2,
@@ -2059,6 +2125,12 @@ fn enqueue_ideal_guides(
         .as_ref()
         .map_err(|e| e.clone())?;
     let cb = g.queue.commandBuffer().ok_or("guide command buffer")?;
+    if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+        cb.setLabel(Some(&NSString::from_str(&format!(
+            "ideal guide {}+{} {}x{}",
+            tile.x, tile.y, tile.w, tile.h
+        ))));
+    }
     let enc = cb.computeCommandEncoder().ok_or("guide encoder")?;
     for a in [as_opaque, as_transp] {
         enc.useResource_usage(ProtocolObject::from_ref(a), MTLResourceUsage::Read);
@@ -2066,7 +2138,7 @@ fn enqueue_ideal_guides(
     for vb in vbufs {
         enc.useResource_usage(ProtocolObject::from_ref(&**vb), MTLResourceUsage::Read);
     }
-    let compact_buffers = if compact {
+    if compact {
         let mark = g.mark_guide_psos[has_transparent as usize]
             .get_or_init(|| g.make_spec_pso("mark_ideal_guides", has_transparent, false, true))
             .as_ref()
@@ -2076,7 +2148,7 @@ fn enqueue_ideal_guides(
             .get_or_init(|| g.make_plain_pso("prep_ideal_guides"))
             .as_ref()
             .map_err(|e| e.clone())?;
-        let npx = params.width as usize * params.height as usize;
+        let npx = tile.w as usize * tile.h as usize;
         let (q, ctrl) = {
             let mut gp = g.guide_pool.lock().map_err(|_| "guide pool lock")?;
             if gp.as_ref().map_or(true, |p| p.0 < npx) {
@@ -2121,8 +2193,8 @@ fn enqueue_ideal_guides(
         }
         enc2.dispatchThreads_threadsPerThreadgroup(
             MTLSize {
-                width: params.width as usize,
-                height: params.height as usize,
+                width: tile.w as usize,
+                height: tile.h as usize,
                 depth: 1,
             },
             MTLSize {
@@ -2184,9 +2256,7 @@ fn enqueue_ideal_guides(
         enc2.endEncoding();
         cb.commit();
         return Ok(cb);
-    } else {
-        None
-    };
+    }
     enc.setComputePipelineState(pso);
     unsafe {
         enc.setBytes_length_atIndex(
@@ -2208,38 +2278,18 @@ fn enqueue_ideal_guides(
         enc.setBuffer_offset_atIndex(Some(partners), 0, 14);
         enc.setBuffer_offset_atIndex(Some(lights), 0, 15);
     }
-    if let Some((q, ctrl)) = &compact_buffers {
-        unsafe {
-            enc.setBuffer_offset_atIndex(Some(q), 0, 13);
-            enc.setBuffer_offset_atIndex(Some(ctrl), 0, 14);
-            enc.setBytes_length_atIndex(NonNull::new(&lanes as *const u32 as *mut c_void).unwrap(), 4, 15);
-            enc.setBuffer_offset_atIndex(Some(triv), 0, 16);
-            enc.setBuffer_offset_atIndex(Some(partners), 0, 17);
-            enc.setBuffer_offset_atIndex(Some(lights), 0, 18);
-            enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
-                ctrl,
-                4,
-                MTLSize {
-                    width: 128,
-                    height: 1,
-                    depth: 1,
-                },
-            );
-        }
-    } else {
-        enc.dispatchThreads_threadsPerThreadgroup(
-            MTLSize {
-                width: params.width as usize,
-                height: params.height as usize,
-                depth: 1,
-            },
-            MTLSize {
-                width: 8,
-                height: 8,
-                depth: 1,
-            },
-        );
-    }
+    enc.dispatchThreads_threadsPerThreadgroup(
+        MTLSize {
+            width: tile.w as usize,
+            height: tile.h as usize,
+            depth: 1,
+        },
+        MTLSize {
+            width: 8,
+            height: 8,
+            depth: 1,
+        },
+    );
     enc.endEncoding();
     cb.commit();
     Ok(cb)
@@ -2447,8 +2497,7 @@ fn sort_opaque_paths(transmission: bool, transparent: bool, volume: bool, ordina
 fn layer_mean_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
-        crate::pathtracer::physics_reference()
-            && crate::pathtracer::reciprocal_bsdf()
+        crate::pathtracer::specialized_transport()
             && neoblender_ir::envvar::var("CORE_LAYER_MEAN").map_or_else(|_| trace_preset(), |x| x == "1")
     })
 }
@@ -2462,8 +2511,135 @@ fn fixed_reference_enabled() -> bool {
     })
 }
 
+fn material_specialization() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        fixed_reference_enabled()
+            && crate::renderer_core_enabled()
+            && neoblender_ir::envvar::var("CORE_MATERIALS").as_deref() == Ok("1")
+    })
+}
+
+fn curve_specialization() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        fixed_reference_enabled()
+            && crate::renderer_core_enabled()
+            && neoblender_ir::envvar::var("CORE_CURVES").as_deref() == Ok("1")
+    })
+}
+
+// The ordinary material indices and ABI never change. For a small,
+// constant layered material set we append a bounded tail of MatG records
+// in this still's private shading buffer. Only flag 31 designates pa as a relative
+// record offset, zero for all other producers (including animation).
+const CURVE_LEN: usize = crate::microfacet::RES;
+
+fn coated_records(mats: &[MatG]) -> Option<Vec<MatG>> {
+    if mats.is_empty() || mats.len() > 256 {
+        return None;
+    }
+    let mut out = None;
+    for (i, m) in mats.iter().enumerate() {
+        let [metal, ior, trans, coat] = m.p1;
+        let (r, cr) = (m.base[3], m.p2[0]);
+        if m.flags != 0
+            || m.proc_ != 0
+            || metal != 0.
+            || trans != 0.
+            || !(1.00001..=4.).contains(&ior)
+            || !(0.0001..=1.).contains(&coat)
+            || !(0.001..=1.).contains(&r)
+            || !(0.001..=1.).contains(&cr)
+        {
+            continue;
+        }
+        let data = out.get_or_insert_with(|| mats.to_vec());
+        let offset = data.len() - i;
+        data[i].flags = 1 << 31;
+        data[i].pa = offset as f32;
+        let sample = |u: f32| {
+            let x = (u / (CURVE_LEN - 1) as f32).min(1.);
+            crate::pathtracer::coated_direction(r, cr, ior, x * x)
+        };
+        let mut left = sample(0.);
+        for t in 0..CURVE_LEN {
+            let mid = sample(t as f32 + 0.5);
+            let right = sample((t + 1) as f32);
+            let quad = std::array::from_fn(|k| 4. * (mid[k] - 0.5 * (left[k] + right[k])));
+            data.push(MatG {
+                base: left,
+                p1: right,
+                p2: quad,
+                ..*m
+            });
+            left = right;
+        }
+        debug_assert_eq!(i + offset + CURVE_LEN, data.len());
+    }
+    out
+}
+
+#[test]
+fn cached_coat_intervals_match_direct_lookup_including_both_endpoints() {
+    assert_eq!(CURVE_LEN, 16);
+    let mut m = MatG {
+        base: [0.; 4],
+        p1: [0., 1.5, 0., 1.],
+        p2: [0.; 4],
+        emis: [0.; 4],
+        color2: [0.; 4],
+        proc_: 0,
+        pscale: 0.,
+        pa: 0.,
+        flags: 0,
+    };
+    assert!(coated_records(&[m]).is_none());
+    for (r, cr, ior) in [
+        (0.34, 0.35, 1.5),
+        (0.3, 0.01, 1.5),
+        (0.001, 1., 1.01),
+        (0.88, 0.47, 2.39),
+        (1., 1., 4.),
+    ] {
+        m.base[3] = r;
+        m.p2[0] = cr;
+        m.p1[1] = ior;
+        assert!(coated_records(&[m; 257]).is_none());
+        let src = [m, MatG { flags: 3, ..m }, MatG { proc_: 1, ..m }, m];
+        let data = coated_records(&src).unwrap();
+        assert_eq!(data.len(), src.len() + 2 * CURVE_LEN);
+        assert_eq!((data[1].flags, data[2].flags), (3, 0));
+        for i in [0, 3] {
+            let base = i + data[i].pa as usize;
+            assert!(base >= src.len() && base + CURVE_LEN <= data.len());
+            for t in 0..=1024 {
+                let mu = t as f32 / 1024.;
+                let x = mu.sqrt() * (CURVE_LEN - 1) as f32;
+                let u = x.fract();
+                let rec = &data[base + x as usize];
+                let direct = crate::pathtracer::coated_direction(r, cr, ior, mu);
+                for (j, v) in direct.into_iter().enumerate() {
+                    let value = (1. - u) * rec.base[j] + u * rec.p1[j] + u * (1. - u) * rec.p2[j];
+                    assert!((v - value).abs() < 3.0e-6, "{r} {ior} {mu} {j} {v} {value}");
+                }
+            }
+        }
+    }
+}
+
 fn still_materials(g: &Gpu, mats: &[MatG]) -> Result<Buffer, String> {
-    let buffer = buf_with(&g.dev, mats).ok_or("material buffer")?;
+    let extended = if curve_specialization() {
+        coated_records(mats)
+    } else {
+        None
+    };
+    if let Some(data) = extended.as_ref() {
+        if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+            eprintln!("nb: coated curve count={}", (data.len() - mats.len()) / CURVE_LEN);
+        }
+    }
+    let buffer = buf_with(&g.dev, extended.as_deref().unwrap_or(mats)).ok_or("material buffer")?;
     if !layer_mean_enabled() || !mats.iter().any(|m| m.p1[3] > 1e-5 || m.p1[1] != 1.0) {
         return Ok(buffer);
     }
@@ -3657,12 +3833,17 @@ fn render_attempt(
     lap("upload", tp);
     let tp = std::time::Instant::now();
     let glass_guide = if (crate::pathtracer::physics_reference() || crate::pathtracer::reciprocal_bsdf())
-            && ls.mirror_plane[..3].iter().any(|&x| x != 0.) {
-            // A negative signed height distinguishes a plane from a glass cone.
-            if ls.mirror_plane[3] > 0. { ls.mirror_plane.map(|x| -x) } else { ls.mirror_plane }
-        } else if crate::pathtracer::physics_reference() {
-            [0.; 4]
-        } else if core && has_transmission && neoblender_ir::envvar::var("CORE_GI").as_deref() == Ok("glass") {
+        && ls.mirror_plane[..3].iter().any(|&x| x != 0.)
+    {
+        // A negative signed height distinguishes a plane from a glass cone.
+        if ls.mirror_plane[3] > 0. {
+            ls.mirror_plane.map(|x| -x)
+        } else {
+            ls.mirror_plane
+        }
+    } else if crate::pathtracer::physics_reference() {
+        [0.; 4]
+    } else if core && has_transmission && neoblender_ir::envvar::var("CORE_GI").as_deref() == Ok("glass") {
         glass_proposal(tris, &mats)
     } else {
         [0.; 4]
@@ -3887,6 +4068,12 @@ fn render_attempt(
     } else {
         None
     };
+    let minimum = neoblender_ir::envvar::var("ADAPTIVE_MIN").ok();
+    let neighbor = crate::metal_still::neighbor_requested(
+        minimum.as_deref(),
+        neoblender_ir::envvar::var("CORE_NEIGHBOR").as_deref() == Ok("1"),
+        has_transmission,
+    );
     // Keep the product scheduler and the fused eye kernel on the same
     // eligibility path, including unsupported materials and cameras.
     let studio_scene = core
@@ -3932,7 +4119,26 @@ fn render_attempt(
                 }
                 _ => false,
             };
-    let adaptive = adaptive.or_else(|| {
+    let early = if core
+        && use_wf && !caustic && !studio_scene
+        && !raster
+        && !has_volume
+        && !has_transparent
+        && prefix.is_none()
+        && npx == film_npx
+        && neoblender_ir::envvar::var("CORE_CHECK_EARLY").as_deref() == Ok("1")
+    {
+        crate::metal_still::early_check(
+            spp,
+            neoblender_ir::envvar::var("ADAPTIVE").as_deref().ok(),
+            if neighbor { Some("4") } else { minimum.as_deref() },
+        )
+    } else {
+        None
+    };
+    let first = early.map(|(n, _)| n);
+    let neighbor = neighbor && first == Some(4);
+    let adaptive = adaptive.or_else(|| early.map(|(_, a)| a)).or_else(|| {
         if !caustic {
             prefix?;
         }
@@ -4001,7 +4207,10 @@ fn render_attempt(
         _ if caustic => crate::metal_still::glass_stop(start, spp),
         Some(n) if start < n => surround.filter(|&k| start < k).unwrap_or(n),
         Some(_) => refine.filter(|&n| start < n).unwrap_or(spp),
-        None => adaptive.map_or(spp, |a| a.next_stop(start, spp)),
+        None if neighbor && start == 0 => 1,
+        None => crate::metal_still::early_stop(first, start)
+            .unwrap_or_else(|| adaptive.map_or(spp, |a| a.next_stop(start, spp)))
+            .min(spp),
     };
     let check_now = |done: u32| {
         done < spp
@@ -4011,7 +4220,7 @@ fn render_attempt(
                 done >= 16 && done.is_power_of_two()
             } else {
                 prefix.map_or_else(
-                    || adaptive.is_some_and(|a| a.is_check(done)),
+                    || (neighbor && done == 1) || first.is_some_and(|n| done >= n && matches!(done, 4 | 8)) || adaptive.is_some_and(|a| a.is_check(done)),
                     |n| n == done || Some(done) == refine || Some(done) == surround,
                 )
             }
@@ -4058,6 +4267,13 @@ fn render_attempt(
         // SAFETY: exclusive pool lease, tail allocated and checked above.
         unsafe { std::ptr::write_bytes(controls.contents().as_ptr().cast::<u8>().add(offset), 0, 16) };
     }
+    let hdr_guide = core && use_wf && has_transmission && crate::pathtracer::integrated_hdr_requested();
+    if hdr_guide {
+        params.replay_stride_minus_one = 1; // HDR guide bit on the wavefront still path only.
+        if dbg {
+            eprintln!("nb: integrated HDR path guides");
+        }
+    }
     let profile_passes = use_wf && neoblender_ir::envvar::var_os("PROFILE_PASSES").is_some();
     // The wavefront queue stores pixel indices. The fused kernel can
     // also consume those indices after a pilot check. A prepared still
@@ -4079,6 +4295,17 @@ fn render_attempt(
     let compact = compact && !crate::metal_still::TEST_DENSE.get();
     let mut adaptive_gpu = adaptive.map(|_| AdaptiveGpu::new(g, npx, compact)).transpose()?;
     if let Some(mask) = adaptive_gpu.as_mut() {
+        mask.neighbor = neighbor;
+        if dbg && neighbor {
+            eprintln!("nb: neighbor allocation before split checks");
+        }
+        mask.error_aware = refine.is_some()
+            && prefix.is_some_and(|p| p >= 8)
+            && use_wf
+            && neoblender_ir::envvar::var("CORE_ERROR").as_deref() == Ok("1");
+        if dbg && mask.error_aware {
+            eprintln!("nb: adaptive relative error active");
+        }
         if refine.is_some() && has_transmission {
             // Keep these flags local to the adaptive mask. The upper
             // guide bits encode the Sobol offset.
@@ -4331,7 +4558,17 @@ fn render_attempt(
             params.packed_refine |= 2; // SORT_OPAQUE
         }
         if dbg {
-            eprintln!("nb: trace preset={preset} fixed={fixed} sort_hits={sort}");
+            eprintln!(
+                "nb: trace preset={preset} fixed={fixed} sort_hits={sort} materials={}",
+                material_specialization()
+            );
+            eprintln!(
+                "nb: transport reference={} reciprocal={} unclamped={} filter_glossy={}",
+                crate::pathtracer::physics_reference(),
+                crate::pathtracer::reciprocal_bsdf(),
+                crate::pathtracer::physics_unclamped(),
+                crate::pathtracer::filter_glossy()
+            );
         }
         let shade = ShadeSpec::for_still(
             // Caustic proposal and delta helpers address packed slot zero.
@@ -4515,6 +4752,28 @@ fn render_attempt(
         }
         let mut shaded_paths = 0u64;
         let mut live = npx;
+        let serial_tiles =
+            attempt.recovering() && (core || neoblender_ir::envvar::var_os("CORE_TRACE_PATHS").is_some());
+        let path_cap = if serial_tiles {
+            neoblender_ir::envvar::var("CORE_TRACE_PATHS")
+                .ok()
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(crate::metal_still::TRACE_PATHS)
+                .clamp(32_768, crate::metal_still::TRACE_PATHS)
+        } else {
+            0
+        };
+        let mut budget = path_cap;
+        let mut tile_policy = crate::metal_still::TileBudget::new(
+            path_cap,
+            core && serial_tiles && neoblender_ir::envvar::var("CORE_TILE_ADAPT").as_deref() == Ok("1"),
+        );
+        let mut floor = budget;
+        let mut increases = 0_u32;
+        let mut next_row = 0;
+        let mut tile_count = 0usize;
+        let mut max_paths = 0usize;
+        let mut max_ms = 0f64;
         while s0 < stop {
             params.sample_start = s0;
             // Keep the original film's reduction order and never cross a
@@ -4522,7 +4781,7 @@ fn render_attempt(
             // Spatial coherence matters more than compaction for a nearly full frame.
             let packed = compact && live <= npx * 3 / 4;
             let lanes = if packed { live } else { npx };
-            let rows = lanes.div_ceil(w as usize);
+            let total_rows = lanes.div_ceil(w as usize);
             params.pad_g[0] = if packed { live as u32 } else { 0 };
             let samples = if packed {
                 let packed_samples = attempt.packed_batch(need_paths, live, spp, film_batch);
@@ -4551,12 +4810,19 @@ fn render_attempt(
                 adaptive_gpu
                     .as_ref()
                     .map_or(&acc_a, |a| if packed { a.indices.as_ref().unwrap() } else { &a.active });
-            s0 += params.sample_count;
+            // Each command owns a disjoint strip of the current queue.
+            // Convergence and checkpoints can only observe a complete pass.
+            let depth = params.sample_count as usize;
+            let rows = crate::metal_still::trace_rows(w as usize, total_rows - next_row, depth, budget)?;
+            params.replay_offset = next_row as u32;
+            let first_row = next_row;
+            next_row += rows;
+            let pass_end = s0 + params.sample_count;
             let new_command = || -> Result<_, String> {
                 let cb = trace_command()?;
                 if core {
                     cb.setLabel(Some(&NSString::from_str(&format!(
-                        "wf spp {}..{s0} lanes {lanes}",
+                        "wf spp {}..{pass_end} lanes {lanes} rows {first_row}+{rows}",
                         params.sample_start
                     ))));
                 }
@@ -4587,7 +4853,7 @@ fn render_attempt(
                         if isolate_stages || stage_encoders {
                             let stage = ["queues", "intersect", "shade", "shadow", "exact"][$label];
                             let label = NSString::from_str(&format!(
-                                "wf spp {}..{s0} lanes {lanes} step {} {stage}",
+                                "wf spp {}..{pass_end} lanes {lanes} rows {first_row}+{rows} step {} {stage}",
                                 params.sample_start, $step
                             ));
                             if isolate_stages {
@@ -4650,18 +4916,32 @@ fn render_attempt(
                 }
                 let gx = (w as usize).div_ceil(8);
                 let gy = rows.div_ceil(8);
-                enc.dispatchThreadgroups_threadsPerThreadgroup(
-                    MTLSize {
-                        width: gx,
-                        height: gy,
-                        depth: params.sample_count as usize,
-                    },
-                    MTLSize {
-                        width: 8,
-                        height: 8,
-                        depth: 1,
-                    },
-                );
+                let tg8 = MTLSize {
+                    width: 8,
+                    height: 8,
+                    depth: 1,
+                };
+                if rows % 8 != 0 && next_row < total_rows {
+                    // A wide row can force a sub-group-height tile. Never
+                    // generate padded rays belonging to the following tile.
+                    enc.dispatchThreads_threadsPerThreadgroup(
+                        MTLSize {
+                            width: w as usize,
+                            height: rows,
+                            depth,
+                        },
+                        tg8,
+                    );
+                } else {
+                    enc.dispatchThreadgroups_threadsPerThreadgroup(
+                        MTLSize {
+                            width: gx,
+                            height: gy,
+                            depth,
+                        },
+                        tg8,
+                    );
+                }
             }
             // 3. Wavefront bounce loop (indirect dispatch, zero CPU sync)
             let wf_tg = MTLSize {
@@ -4842,7 +5122,10 @@ fn render_attempt(
 
             // 4. wf_resolve
             if isolate_stages || stage_encoders {
-                let label = NSString::from_str(&format!("wf spp {}..{s0} lanes {lanes} resolve", params.sample_start));
+                let label = NSString::from_str(&format!(
+                    "wf spp {}..{pass_end} lanes {lanes} rows {first_row}+{rows} resolve",
+                    params.sample_start
+                ));
                 if isolate_stages {
                     cb.setLabel(Some(&label));
                 }
@@ -4879,11 +5162,37 @@ fn render_attempt(
                 },
             );
             enc.endEncoding();
+            let timed = serial_tiles.then(|| cb.clone());
             cb.commit();
             passes.submitted(cb)?;
             if profile_passes {
                 pass_labels.push(0usize);
             }
+            if let Some(command) = timed {
+                // Serial mode has already drained this command. Metal
+                // cannot cancel submitted work. Stop on a duration breach
+                // and reduce the following dispatches after a slower tile.
+                let elapsed = (command.GPUEndTime() - command.GPUStartTime()) * 1000.;
+                let paths = (lanes - first_row * w as usize).min(rows * w as usize) * depth;
+                tile_count += 1;
+                max_paths = max_paths.max(paths);
+                max_ms = max_ms.max(elapsed);
+                if !elapsed.is_finite() || elapsed < 0. || elapsed > crate::metal_still::TRACE_STOP_MS {
+                    return Err(format!(
+                        "Metal trace tile {tile_count} out of budget {elapsed:.4} ms for {paths} paths"
+                    ));
+                }
+                let updated = tile_policy.after(budget, w as usize * depth, paths, elapsed);
+                floor = floor.min(updated);
+                increases += u32::from(updated > budget);
+                budget = updated;
+            }
+            if next_row < total_rows {
+                continue;
+            }
+            next_row = 0;
+            params.replay_offset = 0;
+            s0 = pass_end;
             if let Some(a) = adaptive.filter(|_| check_now(s0)) {
                 debug_assert!(a.threshold > 0.);
                 let (cb, active_count) = adaptive_gpu
@@ -4908,6 +5217,9 @@ fn render_attempt(
         }
         if dbg && eye.is_some() {
             eprintln!("nb: eye samples {shaded_paths}");
+        }
+        if serial_tiles && dbg {
+            eprintln!("nb: trace tiles={tile_count} path_cap={path_cap} final_cap={budget} max_paths={max_paths} max_ms={max_ms:.4} floor={floor} increases={increases}");
         }
         _wf_guard_hold = Some(wf_guard);
     } else {
@@ -5106,29 +5418,33 @@ fn render_attempt(
         *resident = sc_guard;
         return Ok(None);
     }
-    let has_guides = !textured && needs_ideal_guides(&mats) && guide_mode() != 1;
+    let has_guides = !hdr_guide && !textured && needs_ideal_guides(&mats) && guide_mode() != 1;
+    let mut guide_commands = 0;
     if has_guides {
-        passes.submitted(enqueue_ideal_guides(
-            g,
-            params,
-            spp,
-            has_transparent,
-            has_transmission,
-            false,
-            b_tris,
-            b_triv,
-            b_partners,
-            b_lights,
-            b_mats,
-            b_objinv,
-            &b_env,
-            b_p2t,
-            as_opaque,
-            as_transp,
-            vbufs,
-            &acc_a,
-            &acc_n,
-        )?)?;
+        for tile in guide_tiles(params.width, params.height) {
+            guide_commands += 1;
+            passes.submitted(enqueue_ideal_guides(
+                g,
+                params,
+                tile,
+                has_transparent,
+                has_transmission,
+                false,
+                b_tris,
+                b_triv,
+                b_partners,
+                b_lights,
+                b_mats,
+                b_objinv,
+                &b_env,
+                b_p2t,
+                as_opaque,
+                as_transp,
+                vbufs,
+                &acc_a,
+                &acc_n,
+            )?)?;
+        }
     }
     let inv = if adaptive_threshold > 0.0 {
         0.0
@@ -5176,10 +5492,15 @@ fn render_attempt(
                 .sum::<f64>();
             eprintln!("hb: eye checks   {ms:.3} ms");
         }
-        if has_guides && cbs.len() >= 2 {
-            let (guide, trace) = cbs.split_last().unwrap();
+        if guide_commands != 0 {
+            let (trace, guides) = cbs.split_at(cbs.len() - guide_commands);
             let prior = trace.last().map_or(as_end, |cb| cb.GPUEndTime());
-            let guide_ms = gpu_elapsed(std::slice::from_ref(guide), prior);
+            let guide_ms = gpu_elapsed(guides, prior);
+            let slowest = guides
+                .iter()
+                .map(|cb| 1000.0 * (cb.GPUEndTime() - cb.GPUStartTime()))
+                .fold(0.0, f64::max);
+            eprintln!("nb: guide commands={guide_commands} pixel_cap={GUIDE_PIXELS} max_ms={slowest:.4}");
             eprintln!("hb: gpu guide    {guide_ms:7.2} ms (auxiliary, included in kernel total)");
         }
         eprintln!("hb: gpu AS build {as_ms:7.2} ms");
@@ -7902,27 +8223,29 @@ impl GpuAnimSession {
             && sample_count == total_spp
             && denoise
         {
-            cbs.push(enqueue_ideal_guides(
-                g,
-                params,
-                total_spp,
-                self.has_transparent,
-                self.has_transmission,
-                need_temporal_aovs,
-                &self.b_tris,
-                &self.b_triv,
-                &self.b_partners,
-                &self.b_lights,
-                &self.b_mats,
-                &self.b_objinv,
-                &self.b_env,
-                &self.b_p2t,
-                as_opaque,
-                as_transp,
-                &self.vbufs,
-                &acc_a,
-                &acc_n,
-            )?);
+            for tile in guide_tiles(params.width, params.height) {
+                cbs.push(enqueue_ideal_guides(
+                    g,
+                    params,
+                    tile,
+                    self.has_transparent,
+                    self.has_transmission,
+                    need_temporal_aovs,
+                    &self.b_tris,
+                    &self.b_triv,
+                    &self.b_partners,
+                    &self.b_lights,
+                    &self.b_mats,
+                    &self.b_objinv,
+                    &self.b_env,
+                    &self.b_p2t,
+                    as_opaque,
+                    as_transp,
+                    &self.vbufs,
+                    &acc_a,
+                    &acc_n,
+                )?);
+            }
         }
         let inv = if prefix > 0 || anim_adaptive > 0. || history_on {
             0.

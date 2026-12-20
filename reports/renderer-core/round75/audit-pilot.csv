@@ -1,0 +1,15 @@
+run,branch,check,value,limit,unit,passed,note
+pilot-raw,probe-0-71ef833971a4,di32_w192a69_17431_channel,0.005707651641306821,1.5,%,True,
+pilot-raw,probe-0-71ef833971a4,di32_w192a69_69061_channel,0.08271427520273322,1.5,%,True,
+pilot-raw,probe-0-71ef833971a4,di32_w192a69_91387_channel,0.07151307784607486,1.5,%,True,
+pilot-raw,probe-0-71ef833971a4,di32_w192a71_17431_channel,0.005447920103018866,1.5,%,True,
+pilot-raw,probe-0-71ef833971a4,di32_w192a71_69061_channel,0.08270957806522095,1.5,%,True,
+pilot-raw,probe-0-71ef833971a4,di32_w192a71_91387_channel,0.0711607462028585,1.5,%,True,
+pilot-raw,probe-0-71ef833971a4,cliff,4.697137512277294e-06,0.1,pp,True,gap in worst absolute channel bias
+pilot-beauty,probe-0-71ef833971a4,di32_w192a69_17431_channel,0.005706290051676888,1.5,%,True,
+pilot-beauty,probe-0-71ef833971a4,di32_w192a69_69061_channel,0.08271048647556789,1.5,%,True,
+pilot-beauty,probe-0-71ef833971a4,di32_w192a69_91387_channel,0.07151186598386428,1.5,%,True,
+pilot-beauty,probe-0-71ef833971a4,di32_w192a71_17431_channel,0.005442263151489435,1.5,%,True,
+pilot-beauty,probe-0-71ef833971a4,di32_w192a71_69061_channel,0.08271261134581431,1.5,%,True,
+pilot-beauty,probe-0-71ef833971a4,di32_w192a71_91387_channel,0.07116332006162907,1.5,%,True,
+pilot-beauty,probe-0-71ef833971a4,cliff,2.1248702464227165e-06,0.1,pp,True,gap in worst absolute channel bias

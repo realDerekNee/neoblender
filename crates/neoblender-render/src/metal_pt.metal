@@ -17,6 +17,12 @@ constant uint MAX_TRANSPARENT = 8;
 #ifndef NB_REF
 #define NB_REF 0
 #endif
+#ifndef NB_CURVES
+#define NB_CURVES 0
+#endif
+#ifndef NB_MATERIALS
+#define NB_MATERIALS 0
+#endif
 #ifndef NB_FIXED_REF
 #define NB_FIXED_REF 0
 #endif
@@ -854,6 +860,9 @@ inline float3 glass_energy_multiplier(device const float *tab, float alpha, floa
 // tint: metal F0 (Schlick base) or glass transmission tint; unused by the other lobes.
 struct Lobe { uint kind; float alpha; float eta; float sw; float3 n; float3 tint; float3 weight; };
 struct Closure {
+#if NB_CURVES
+    device const MatG *curve;
+#endif
 #if NB_RECIPROCAL
     device const float *tab;
 #if NB_LAYER_MEAN
@@ -987,10 +996,30 @@ inline float3 sheen_ltc(device const float *tab, float mu, float roughness) {
     return abc;
 }
 
+#if NB_CURVES
+// Coefficients in the private material tail use exactly the same
+// sqrt(mu) intervals as tab_e, tab_s_ior and the four-axis coat table.
+// The last row is duplicated, so mu = 1 never needs a sentinel read.
+inline float4 cached_coat(device const MatG *records, float mu) {
+    float x = sqrt(saturate(mu)) * float(TAB_RES - 1);
+    uint i = min(uint(x), TAB_RES - 1);
+    float t = x-float(i);
+    device const MatG &r=records[i];
+    return saturate(mix(r.base,r.p1,t) + (t*(1.f-t))*r.p2);
+}
+#endif
+
 inline Closure build_closure(device const MatG &m, device const float *tab, float3 base, float rough_in, float coat_roughness, float surface_ior, float3 n, float3 ng,
                              float3 wi, bool backfacing, float blur, bool want_aov, thread Aov &aov, float metal, float3 emission, bool unlit, float3 sheen_n, float3 coat_n, float gain=1.f, bool second=false, float4 sheen_layer=float4(0), float sheen_rough=.5f) {
     Closure c;
     if (FC_FIXED_LOBES) c = Closure{};
+#if NB_CURVES
+    c.curve = nullptr;
+    float4 entry_row=0.f;
+    uint offset = (m.flags == 0x80000000u) ? uint(m.pa) : 0u;
+    if (FC_FIXED_LOBES && !FC_HAS_TEXTURE && offset && rough_in == m.base.w && blur == 0.f)
+        c.curve = (&m) + offset;
+#endif
 #if NB_RECIPROCAL
     c.tab = tab;
 #if NB_LAYER_MEAN
@@ -1025,7 +1054,13 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         float ca = cr * cr;
         float mu = max(dot(wi, cn), 0.0f);
         float f0 = f0_from_ior(COAT_IOR);
-        float albedo = NB_RECIPROCAL ? layer_reflection(tab, ca, mu, COAT_IOR)
+#if NB_CURVES
+        if (c.curve) entry_row=cached_coat(c.curve,mu);
+        float albedo = c.curve ? entry_row.x :
+#else
+        float albedo =
+#endif
+                      NB_RECIPROCAL ? layer_reflection(tab, ca, mu, COAT_IOR)
                               : mix(f0, 1.0f, tab_s_ior(tab, ca, mu, COAT_IOR));
         float3 em = NB_RECIPROCAL ? float3(1.f) : energy_multiplier(tab, ca, mu, float3(fresnel_dielectric_fss(COAT_IOR)));
         float3 cw = w * coat_w;
@@ -1104,7 +1139,11 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         float albedo = mix(f0, 1.0f, s);
         float3 em = NB_RECIPROCAL ? float3(1.f) : energy_multiplier(tab, alpha0, mu, float3(fresnel_dielectric_fss(ior)));
         // Multiscatter darkening em * E rides on the layer, as Cycles' closure_layer_albedo (pathtracer.rs).
-        float layer = NB_RECIPROCAL ? layer_reflection(tab, alpha0, mu, ior)
+        float layer =
+#if NB_CURVES
+            c.curve ? entry_row.y :
+#endif
+            NB_RECIPROCAL ? layer_reflection(tab, alpha0, mu, ior)
                              : albedo * em.x * tab_e(tab, alpha0, mu).x;
         Lobe l; l.kind = K_SPEC; l.n = sn; l.alpha = max(alpha0, blur); l.eta = ior;
         l.tint = (m.flags&524288u) ? coat_n : float3(0);
@@ -1117,7 +1156,11 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         float escaped = layer;
         if (NB_RECIPROCAL && coat_w > WEIGHT_CUTOFF) {
             float cr = saturate(m.p2.x);
-            float blocked = coat_loss(tab, alpha0, mu, ior, cr * cr).x;
+            float blocked =
+#if NB_CURVES
+                c.curve ? entry_row.z :
+#endif
+                coat_loss(tab, alpha0, mu, ior, cr * cr).x;
             escaped = max(0.f, layer - coat_w * blocked / coat_entry);
         }
         push_lobe(c, l, w * escaped, alpha0, want_aov, aov);
@@ -2649,6 +2692,16 @@ constant uint BOUNCE_LIMIT = 64u;
 // packed_refine bit zero belongs to video. Stills store the aligned
 // counter byte offset and a sort bit here, independent of guide_mode.
 constant uint SORT_OPAQUE = 2u;
+constant uint HDR_PATH_GUIDE = 1u;
+
+// Only the auxiliary input is range-limited for storage. Keep the path
+// throughput before converting to half, including transmitted emitters.
+inline half4 wf_path_guide(constant Params &P, float3 tp, float3 value) {
+    float3 guide = (P.replay_stride_minus_one & HDR_PATH_GUIDE)
+        ? min(tp * value, float3(65504.f))
+        : tp * min(value, float3(4.f));
+    return half4(half3(guide), 0.0h);
+}
 inline void record_limit(device atomic_uint *counts, uint index) {
     if (counts && atomic_fetch_add_explicit(counts + index, 1u, memory_order_relaxed) == 0xffffffffu)
         atomic_store_explicit(counts + 3u, 1u, memory_order_relaxed);
@@ -5120,7 +5173,8 @@ kernel void ideal_guides(constant Params &P [[buffer(0)]],
                          device const TriV *triv [[buffer(13)]],
                          device const uint *partners [[buffer(14)]],
                          constant LightG *lights [[buffer(15)]],
-                         uint2 gid [[thread_position_in_grid]]) {
+                         uint2 local_px [[thread_position_in_grid]]) {
+    uint2 gid = local_px + uint2(P.pad_g0, P.group_count);
     if (gid.x >= P.width || gid.y >= P.height) return;
     Ctx c;
     c.P = &P; c.tris = tris; c.triv = triv; c.mats = mats; c.objinv = objinv;
@@ -5193,7 +5247,8 @@ kernel void mark_ideal_guides(constant Params &P [[buffer(0)]],
                               primitive_acceleration_structure taccel [[buffer(5)]],
                               device uint *queue [[buffer(6)]],
                               device atomic_uint *count [[buffer(7)]],
-                              uint2 gid [[thread_position_in_grid]]) {
+                              uint2 local_px [[thread_position_in_grid]]) {
+    uint2 gid = local_px + uint2(P.pad_g0, P.group_count);
     bool active = false;
     uint idx = 0u;
     if (gid.x < P.width && gid.y < P.height) {
@@ -5995,6 +6050,10 @@ kernel void wf_raygen(constant Params &P [[buffer(0)]],
                       device const float4 *acc_a [[buffer(9)]],
                       device const uint *active [[buffer(10)]],
                       uint3 gid [[thread_position_in_grid]]) {
+    // Wavefront stills do not replay animation. Reuse the replay offset
+    // slot as a row offset in both wavefront entry points. Never offset
+    // the physical pixel twice when dispatching over compact indices.
+    gid.y += P.replay_offset;
     // After a convergence check, the dense queue is a permutation of
     // surviving pixels. Keep sampler and accumulation coordinates physical.
     uint live = (P.guide_mode & 0x1000u) ? P.pad_g0 : 0u;
@@ -7664,7 +7723,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                         outs[pid].alb.w = 0.h;
                     }
                     if (aov_open) {
-                        outs[pid].alb = half4(half3(aov_tp * min(hit.le, float3(4.0f))), 0.0h);
+                        outs[pid].alb = wf_path_guide(P, aov_tp, hit.le);
                         aov_open = false;
                     }
                 }
@@ -7738,7 +7797,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                 }
                 add_clamped(P, L_add, tp * le * w, int(bounce) - 1);
                 if (aov_open) {
-                    outs[pid].alb = half4(half3(aov_tp * min(le, float3(4.0f))), 0.0h);
+                    outs[pid].alb = wf_path_guide(P, aov_tp, le);
                 }
                 break;
             }
@@ -7839,7 +7898,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
 
             if (aov_open) {
                 if (aov.sum_w == 0.0f || aov.nonspec_w * 4.0f > aov.sum_w || maxc(cl.emission) > 0.0f) {
-                    outs[pid].alb = half4(half3(aov_tp * min(aov.diff_alb + cl.emission, float3(4.0f))), 0.0h);
+                    outs[pid].alb = wf_path_guide(P, aov_tp, aov.diff_alb + cl.emission);
                     outs[pid].nrm.xyz = half3(safe_normalize(dot(aov.nsum, aov.nsum) > 0.0f ? aov.nsum : n));
                     aov_open = false;
                 } else {
@@ -8150,6 +8209,7 @@ kernel void wf_resolve(constant Params &P [[buffer(0)]],
                        device float4 *acc_h [[buffer(5)]],
                        device const uint *indices [[buffer(6)]],
                        uint2 gid [[thread_position_in_grid]]) {
+    gid.y += P.replay_offset; // Same logical row as wf_raygen.
     if (gid.x >= P.width || gid.y >= P.height) return;
     uint live = (P.guide_mode & 0x1000u) ? P.pad_g0 : 0u;
     uint lane_idx = gid.y * P.width + gid.x;
@@ -8268,6 +8328,31 @@ kernel void wf_resolve_refine(constant Params &P [[buffer(0)]],
     }
 }
 
+// The first Sobol prefix has no class-A sample. For an explicitly
+// requested opaque pilot, use the other 16 pixels at radii 1 and 3
+// instead. Never test the radiance of the pixel being allocated. Sharp
+// changes in normals, albedo or light and the film edges retain work.
+inline bool still_neighbors_flat(uint i, uint w, uint h,
+                                 device const float4 *sum, device const float4 *aov,
+                                 device const float4 *normals) {
+    uint x=i%w, y=i/w;
+    if(x<3u || y<3u || x+3u>=w || y+3u>=h) return false;
+    float3 n=normals[i-1u].xyz, a=aov[i-1u].xyz, c=sum[i-1u].xyz;
+    for(int r=1; r<=3; r+=2) {
+        for(int dy=-r; dy<=r; dy+=r) {
+            for(int dx=-r; dx<=r; dx+=r) {
+                if(dx==0 && dy==0) continue;
+                uint j=uint(int(y)+dy)*w+uint(int(x)+dx);
+                float3 u=aov[j].xyz, v=sum[j].xyz;
+                if(!all(abs(n-normals[j].xyz)<=0.045f) ||
+                   !all(abs(a-u)<=0.02f+0.03f*max(abs(a),abs(u))) ||
+                   !all(abs(c-v)<=0.001f+0.05f*max(abs(c),abs(v)))) return false;
+            }
+        }
+    }
+    return true;
+}
+
 // Cycles shared adaptive criterion: half-buffer error and 3x3 neighbour check.
 // Host dispatches only at Adaptive::next_stop; stopped pixels never resume.
 kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4 *sum [[buffer(1)]],
@@ -8276,6 +8361,10 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
     device atomic_uint *limits [[buffer(7)]], uint i [[thread_position_in_grid]]) {
     if(i>=P.width*P.height)return;
     if(!active[i]){own[i]=1u;return;}
+    if(P.sample_start+P.sample_count==1u && (atomic_load_explicit(&limits[3],memory_order_relaxed)&32u)) {
+        own[i]=still_neighbors_flat(i,P.width,P.height,sum,aov,normals) ? 1u:0u;
+        return;
+    }
     float n=max(aov[i].w,1.f);
     float3 c=sum[i].xyz,d=abs(c-2.f*half_sum[i].xyz);
     float err=(d.x+d.y+d.z)/n/(1e-4f+sqrt(max((c.x+c.y+c.z)/n,0.f)));
@@ -8358,7 +8447,21 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
             }
         }
         bool early=P.sample_start+P.sample_count<P.adaptive_min_spp;
+        bool error_aware=(flags&16u)!=0u;
+        // A split estimate can vanish by chance. Require the
+        // second-moment diagnostic too. No albedo or absolute darkness cut.
+        float lum_n=dot(c,float3(0.2126f,0.7152f,0.0722f));
+        float scatter=max(0.f,n*sum[i].w-lum_n*lum_n);
+        float split=d.x+d.y+d.z;
+        float rgb_sum=c.x+c.y+c.z;
+        float tol=min(P.adaptive_threshold,0.25f);
+        bool precise=lum_n>0.f && scatter<=(n-1.f)*tol*tol*lum_n*lum_n &&
+                     split<=tol*rgb_sum;
         if (early && !(P.guide_mode&0x8000u)) {
+            if (error_aware) {
+                own[i]=(!detail && n>=4.f && precise && err<tol) ? 1u : 0u;
+                return;
+            }
             // A low pilot estimate is not evidence of a dark material.
             // Keep all dim receivers through the pilot regardless of
             // albedo. Only the separate bright surround can retire here.
@@ -8392,6 +8495,14 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
                 stable=lum>0.01f*n && sum[i].w*n<=2.5f*lum*lum &&
                        (d.x+d.y+d.z)<=0.24f*(c.x+c.y+c.z);
             }
+            if (error_aware) {
+                // Preserve the glass outline, mixed footprints and weak
+                // reflected detail. Permit variance-based stops in the
+                // uniform interior even if specular AOV normals diverge.
+                stable = !early && half_sum[i].w == n && (bright || !detail) &&
+                         precise && (second || (bright && n>=12.f)) &&
+                         lum_n>n*0.01f;
+            }
             float limit=second ? 0.004f : (span ? 0.002f : 0.00010f);
             detail = detail || through || maxc(c)>limit*n;
             if (span) {
@@ -8413,6 +8524,11 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
                 own[i]=1u;
                 return;
             }
+        }
+        if (error_aware && !(P.guide_mode&0x8000u) && !second) {
+            // High-signal pixels with unreliable split means retain the
+            // second evaluation even on a smooth opaque surface.
+            detail = detail || (err>tol && !precise);
         }
         own[i]=detail ? 0u : weak;
         return;
@@ -8442,7 +8558,11 @@ kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *
             uint pad=max(8u,P.width/40u);
             protect=r==0u || (gid.x+pad>=l && gid.x<r+pad);
         }
-        for(int y=max(0,int(gid.y)-1);y<=min(int(P.height)-1,int(gid.y)+1);++y)
+        // The pilot already tested two rings. Dilating again would leak the
+        // centre pixel back into its own stop decision via a neighbour.
+        if(P.sample_start+P.sample_count==1u && (atomic_load_explicit(&count[3],memory_order_relaxed)&32u)) {
+            conv=own[i]!=0u;
+        } else for(int y=max(0,int(gid.y)-1);y<=min(int(P.height)-1,int(gid.y)+1);++y)
             for(int x=max(0,int(gid.x)-1);x<=min(int(P.width)-1,int(gid.x)+1);++x) {
                 uint mark=own[uint(y)*P.width+uint(x)];
                 conv=conv && mark!=0u && !(protect && mark==2u);

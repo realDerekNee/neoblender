@@ -4,7 +4,7 @@ set -euo pipefail
 out=${1:-../../neoblender-renderer/core}
 snapshot=${2:-HEAD}
 case "${3:-bands}" in
-    bands|packed|focus|diag|prev|final|guarded|verify|finalcheck|v16|v17|v18|v19|split|v20|v22|v23|v24|v25|v26|v27|v28|v29|v31|v34|v36|v37|v38|v39|v40|v41|v45|v46|v47|v48|v50|v51|v52|v53|v54|v55|v56|v57|v6[6-9]|v7[0-5]|encoders) name="${3:-bands}" ;;
+    bands|packed|focus|diag|prev|final|guarded|verify|finalcheck|v16|v17|v18|v19|split|v20|v22|v23|v24|v25|v26|v27|v28|v29|v31|v34|v36|v37|v38|v39|v40|v41|v45|v46|v47|v48|v50|v51|v52|v53|v54|v55|v56|v57|v6[6-9]|v7[0-9]|v[89][0-9]|encoders) name="${3:-bands}" ;;
     no_nee|replay|windows|v15|raycheck) name="$3" ;;
     *) echo "unknown binary name" >&2; exit 1 ;;
 esac
@@ -25,14 +25,24 @@ for file in metal_pt.metal metal_pt.rs metal_still.rs lightmix.rs; do
     file=crates/neoblender-render/src/$file
     git show "$snapshot:$file" > "$src/$file"
 done
+if [[ $name =~ ^v(7[4-9]|[89][0-9])$ ]]; then
+    # Preserve the Studio shot and camera definitions from round 68.
+    for file in envmap.rs microfacet.rs metal_nn.rs metal_nn.metal pathtracer/coat.rs pathtracer/conductor.rs; do
+        file=crates/neoblender-render/src/$file
+        if git cat-file -e "$snapshot:$file" 2>/dev/null; then
+            mkdir -p "$src/$(dirname "$file")"
+            git show "$snapshot:$file" > "$src/$file"
+        fi
+    done
+fi
 if git cat-file -e "$snapshot:crates/neoblender-render/src/still_band.rs" 2>/dev/null; then
     git show "$snapshot:crates/neoblender-render/src/still_band.rs" > "$src/crates/neoblender-render/src/still_band.rs"
 fi
 case "$name" in
-    v16|finalcheck|v17|v18|v19|split|v20|v22|v23|v24|v25|v26|v27|v28|v29|v31|v34|v36|v37|v38|v39|v40|v41|v45|v46|v47|v48|v50|v51|v52|v53|v54|v55|v56|v57|v6[6-9]|v7[0-5]|encoders)
+    v16|finalcheck|v17|v18|v19|split|v20|v22|v23|v24|v25|v26|v27|v28|v29|v31|v34|v36|v37|v38|v39|v40|v41|v45|v46|v47|v48|v50|v51|v52|v53|v54|v55|v56|v57|v6[6-9]|v7[0-9]|v[89][0-9]|encoders)
         git diff 2665ccf "$snapshot" -- crates/neoblender-render/src/pathtracer.rs crates/neoblender-render/src/oidn.rs \
             | git apply --directory="$src" -
-        if [[ $name == v54 || $name == v55 || $name == v56 || $name == v57 || $name == v6[6-9] || $name == v7[0-5] ]]; then python3 bench/core/product_capture.py "$src"; fi
+        if [[ $name == v54 || $name == v55 || $name == v56 || $name == v57 || $name == v6[6-9] || $name == v7[0-9] || $name == v[89][0-9] ]]; then python3 bench/core/product_capture.py "$src"; fi
         if [[ $name == v67 ]]; then python3 bench/core/trace_probe.py "$src"; fi
         if [[ $name == v66 ]]; then python3 bench/core/limit_probe.py "$src"; fi
         if [[ $name == v18 ]]; then python3 bench/core/filter_probe.py "$src"; python3 bench/core/flat_probe.py "$src"; fi

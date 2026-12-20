@@ -54,21 +54,55 @@ pub(crate) fn cycles_bsdf() -> bool {
 // Keep the old model available for frozen draws and for single-variable controls.
 pub(crate) fn reciprocal_bsdf() -> bool {
     static OPT: OnceLock<bool> = OnceLock::new();
-    *OPT.get_or_init(|| (physics_reference() || neoblender_ir::envvar::var("LEGACY_TRANSPORT").as_deref() != Ok("1"))
-        && !cycles_bsdf())
+    *OPT.get_or_init(|| {
+        (physics_reference() || neoblender_ir::envvar::var("LEGACY_TRANSPORT").as_deref() != Ok("1")) && !cycles_bsdf()
+    })
+}
+
+// The R6 product preset shares the reciprocal closure. Allow its explicit
+// still preset to reuse the physical layer integrals and the same optional
+// glass reconstruction without changing its eight-event glossy limit.
+fn use_shared_model(reference: bool, reciprocal: bool, preset: bool, unclamped: bool, blur: bool) -> bool {
+    reciprocal && (reference || (preset && unclamped && !blur))
+}
+
+pub(crate) fn specialized_transport() -> bool {
+    use_shared_model(
+        physics_reference(),
+        reciprocal_bsdf(),
+        crate::renderer_core_enabled() && neoblender_ir::envvar::var("CORE_TRACE").as_deref() == Ok("1"),
+        physics_unclamped(),
+        filter_glossy(),
+    )
+}
+
+#[test]
+fn r6_product_specialization_needs_an_explicit_unclamped_reciprocal_preset() {
+    assert!(use_shared_model(true, true, false, true, false));
+    assert!(use_shared_model(false, true, true, true, false));
+    assert!(!use_shared_model(false, true, false, true, false));
+    assert!(!use_shared_model(false, true, true, false, false));
+    assert!(!use_shared_model(false, true, true, true, true));
+    for reference in [false, true] {
+        assert!(!use_shared_model(reference, false, true, true, false));
+    }
 }
 
 pub(crate) fn filter_glossy() -> bool {
     static OPT: OnceLock<bool> = OnceLock::new();
-    *OPT.get_or_init(|| !physics_reference() && (!reciprocal_bsdf()
-        || neoblender_ir::envvar::var("FILTER_GLOSSY").as_deref() == Ok("1")))
+    *OPT.get_or_init(|| {
+        !physics_reference()
+            && (!reciprocal_bsdf() || neoblender_ir::envvar::var("FILTER_GLOSSY").as_deref() == Ok("1"))
+    })
 }
 
 pub(crate) fn physics_unclamped() -> bool {
     static OPT: OnceLock<bool> = OnceLock::new();
-    *OPT.get_or_init(|| physics_reference()
-        || neoblender_ir::envvar::var("PHYSICS_UNCLAMPED").as_deref() == Ok("1")
-        || (reciprocal_bsdf() && neoblender_ir::envvar::var("CLAMP_INDIRECT").as_deref() != Ok("1")))
+    *OPT.get_or_init(|| {
+        physics_reference()
+            || neoblender_ir::envvar::var("PHYSICS_UNCLAMPED").as_deref() == Ok("1")
+            || (reciprocal_bsdf() && neoblender_ir::envvar::var("CLAMP_INDIRECT").as_deref() != Ok("1"))
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -232,7 +266,11 @@ pub struct PathTraceStats {
 const MAX_DIFFUSE: u32 = 4;
 const MAX_GLOSSY: u32 = 8;
 fn glossy_limit() -> u32 {
-    if reciprocal_bsdf() { MAX_GLOSSY } else { 4 }
+    if reciprocal_bsdf() {
+        MAX_GLOSSY
+    } else {
+        4
+    }
 }
 #[cfg(target_os = "macos")]
 pub(crate) fn opaque_product_budget() -> u32 {
@@ -1068,7 +1106,8 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
         }
     }
     let mut mirror_plane = [0.; 4];
-    if (physics_reference() || reciprocal_bsdf()) && neoblender_ir::envvar::var("PHYSICS_CONNECT").as_deref() != Ok("0") {
+    if (physics_reference() || reciprocal_bsdf()) && neoblender_ir::envvar::var("PHYSICS_CONNECT").as_deref() != Ok("0")
+    {
         let mut largest = 0.;
         for tri in tris {
             let m = &mats[tri.mat_idx as usize].m;
@@ -2069,6 +2108,20 @@ fn layer_reflection(alpha: f32, mu: f32, eta: f32) -> f32 {
     lerp(multi, single, e).clamp(0., 1.)
 }
 
+// For fixed nonzero roughness both single-scatter tables are piecewise
+// linear in sqrt(mu). Their product in layer_reflection is quadratic on
+// the same intervals. coat::loss is linear with a constant mean term.
+#[cfg(target_os = "macos")]
+pub(crate) fn coated_direction(rough: f32, cr: f32, ior: f32, mu: f32) -> [f32; 4] {
+    let (a, b) = coat::loss(rough * rough, mu, ior, cr * cr);
+    [
+        layer_reflection(cr * cr, mu, COAT_IOR),
+        layer_reflection(rough * rough, mu, ior),
+        a,
+        b,
+    ]
+}
+
 // For a buried glossy reflection use the largest reciprocal transmission
 // bounded by the coat on both legs: min(Ti, To). This coincides with Ti
 // in the smooth mirror limit. The incident factor Ti = 1 - coat.sw is
@@ -2079,7 +2132,9 @@ fn layer_reflection(alpha: f32, mu: f32, eta: f32) -> f32 {
 // L is the specular flux blocked on exit (see coat.rs). Apply T(wo)/<T>
 // using the same redistribution and quadrature in both directions.
 fn exit_layer(c: &Closure, kind: LobeKind, wo: [f32; 3]) -> f32 {
-    if !reciprocal_bsdf() { return 1.; }
+    if !reciprocal_bsdf() {
+        return 1.;
+    }
     if kind == LobeKind::Coat {
         return 1.;
     }
@@ -2524,7 +2579,9 @@ fn sample_closure(
         }
     };
     let (wo, correction) = match guide {
-        Some((ls, p)) if label == Label::Diffuse && (physics_reference() || reciprocal_bsdf()) => mirror_proposal(ls, p, l.n, u, wo)?,
+        Some((ls, p)) if label == Label::Diffuse && (physics_reference() || reciprocal_bsdf()) => {
+            mirror_proposal(ls, p, l.n, u, wo)?
+        }
         _ => (wo, 1.),
     };
     // geometric validity
@@ -3551,7 +3608,8 @@ mod guide_tests {
             for si in 0..8192 {
                 let mut sample = Sampler::new(0, 0, 0x2dc842a9, si);
                 let mut split = GlassSplitSample::default();
-                sum += trace_path::<false>(&ctx, [0., 0., 0.5], [0., 0., -1.], &mut sample, &mut split).l[0] as f64;
+                sum +=
+                    trace_path::<false>(&ctx, [0., 0., 0.5], [0., 0., -1.], &mut sample, &mut split, false).l[0] as f64;
             }
             sum / 8192.
         };
@@ -3688,12 +3746,44 @@ fn survive_surface(tp: &mut [f32; 3], s: &mut Sampler, interval_mass: Option<f32
     true
 }
 
+// Keep the emitter and specular throughput coupled to the path for the
+// denoising guide. This never changes radiance, BSDF sampling or visibility.
+// An explicit guide mode wins. Only select this for transmissive stills.
+pub(crate) fn integrated_hdr_requested() -> bool {
+    neoblender_ir::envvar::var("CORE_GUIDE_HDR").as_deref() == Ok("1")
+        && neoblender_ir::envvar::var_os("GUIDE_MODE").is_none()
+}
+
+fn cpu_hdr_guide(ctx: &Ctx) -> bool {
+    crate::renderer_core_enabled() && integrated_hdr_requested() && ctx.mats.iter().any(|m| m.m.transmission > 1e-5)
+}
+
+#[inline]
+fn path_guide(tp: [f32; 3], value: [f32; 3], hdr: bool) -> [f32; 3] {
+    if hdr {
+        // Match the finite range of the wavefront queue's half3 payload.
+        mul(tp, value).map(|v| v.min(65_504.0))
+    } else {
+        mul(tp, value.map(|v| v.min(4.0)))
+    }
+}
+
+#[test]
+fn hdr_guide_keeps_throughput_before_half_conversion() {
+    let value = [32., 3., 1e8];
+    let tp = [0.25, 0.5, 0.75];
+    assert_eq!(path_guide(tp, value, false), [1., 1.5, 3.]);
+    assert_eq!(path_guide(tp, value, true), [8., 1.5, 65_504.]);
+    assert_eq!(path_guide(tp, [0.; 3], true), [0.; 3]);
+}
+
 fn trace_path<const SPLIT: bool>(
     ctx: &Ctx,
     mut o: [f32; 3],
     mut d: [f32; 3],
     s: &mut Sampler,
     split: &mut GlassSplitSample,
+    hdr: bool,
 ) -> PathOut {
     let mut out = PathOut {
         sharp_caustics: ctx.sharp_caustics,
@@ -3808,7 +3898,7 @@ fn trace_path<const SPLIT: bool>(
                     ]);
                     add_path_contribution::<SPLIT>(&mut out, split.branch, split, c_lt, bounce as i32 - 1);
                     if aov_open {
-                        out.albedo = mul(aov_tp, le.map(|v| v.min(4.0)));
+                        out.albedo = path_guide(aov_tp, le, hdr);
                         aov_open = false;
                     }
                 }
@@ -3917,7 +4007,7 @@ fn trace_path<const SPLIT: bool>(
             };
             add_path_contribution::<SPLIT>(&mut out, split.branch, split, scale(mul(tp, le), w), bounce as i32 - 1);
             if aov_open {
-                out.albedo = mul(aov_tp, [le[0].min(4.0), le[1].min(4.0), le[2].min(4.0)]);
+                out.albedo = path_guide(aov_tp, le, hdr);
             }
             break;
         };
@@ -4132,8 +4222,7 @@ fn trace_path<const SPLIT: bool>(
                 sum_w += l.sw;
             }
             if sum_w == 0.0 || nonspec_w * 4.0 > sum_w || maxc(cl.emission) > 0.0 {
-                let alb = add(diff_alb, cl.emission).map(|v| v.min(4.0));
-                out.albedo = mul(aov_tp, alb);
+                out.albedo = path_guide(aov_tp, add(diff_alb, cl.emission), hdr);
                 out.normal = normalize(if dot(nsum, nsum) > 0.0 { nsum } else { n });
                 aov_open = false;
             } else {
@@ -4636,6 +4725,7 @@ fn try_trace(
                 neoblender_ir::envvar::var_os("OIDN_PREFILTER").is_some()
                     || neoblender_ir::envvar::var_os("OIDN_DEVICE").is_some(),
                 win.w == w && win.h == h,
+                neoblender_ir::envvar::var("CORE_LOW_AUX").as_deref() == Ok("1"),
             ) == OidnDevice::PreferMetalBalancedGuides)
             .then(|| crate::oidn::prepare_glass_plan(w as usize, h as usize));
         match crate::metal_pt::render(&ctx, &cam, win, spp, seed, nn, opts.denoise_scale, adaptive, None, None) {
@@ -4964,7 +5054,7 @@ impl Progressive {
                 for si in sample_base..sample_base.saturating_add(spp) {
                     let (mut s, o, d) = c.ray(px, py as usize, seed, si);
                     let mut split = GlassSplitSample::default();
-                    let p = trace_path::<false>(&self.ctx, o, d, &mut s, &mut split);
+                    let p = trace_path::<false>(&self.ctx, o, d, &mut s, &mut split, false);
                     if p.l.iter().all(|v| v.is_finite()) {
                         sc = add(sc, p.l);
                     }
@@ -5083,6 +5173,8 @@ fn render_cpu_adaptive(
     has_ideal_guide: bool,
     a: crate::adaptive::Adaptive,
 ) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
+    let hdr = cpu_hdr_guide(ctx);
+    let has_ideal_guide = has_ideal_guide && !hdr;
     #[derive(Clone, Copy, Default)]
     struct Px {
         c: [f32; 3],
@@ -5108,7 +5200,7 @@ fn render_cpu_adaptive(
                     }
                     for si in done..stop {
                         let (mut s, o, d) = cam.ray(x0 + x, y0 + py, seed, si);
-                        let r = trace_path::<false>(ctx, o, d, &mut s, &mut GlassSplitSample::default());
+                        let r = trace_path::<false>(ctx, o, d, &mut s, &mut GlassSplitSample::default(), hdr);
                         p.c = add(p.c, r.l);
                         if crate::adaptive::is_class_a(si) {
                             p.half = add(p.half, r.l);
@@ -5259,7 +5351,8 @@ fn render_cpu_impl<const SPLIT: bool>(
             .collect::<Vec<_>>()
     });
     let inv_spp = 1.0 / spp as f32;
-    let has_ideal_guide = ctx.mats.iter().any(wants_ideal_guide);
+    let hdr = cpu_hdr_guide(ctx);
+    let has_ideal_guide = !hdr && ctx.mats.iter().any(wants_ideal_guide);
     let cam = CpuCam {
         w: win.film_w,
         h: win.film_h,
@@ -5291,7 +5384,7 @@ fn render_cpu_impl<const SPLIT: bool>(
                 for si in 0..spp {
                     let (mut s, o, d) = cam.ray(x0 + px, y0 + py, seed, si);
                     let mut path_split = GlassSplitSample::default();
-                    let r = trace_path::<SPLIT>(ctx, o, d, &mut s, &mut path_split);
+                    let r = trace_path::<SPLIT>(ctx, o, d, &mut s, &mut path_split, hdr);
                     sc = add(sc, r.l);
                     sa = add(sa, r.albedo);
                     sn = add(sn, r.normal);
@@ -5529,21 +5622,61 @@ pub(crate) enum OidnDevice {
     // Only compress quiet margins. Use the accurate network for both
     // auxiliary images on a packed frame and on a full-frame fallback.
     PreferMetalPacked,
+    // Only on a detected band with both guides at the final (128+) budget.
+    // Keep the normal input, skip its RT prefilter, and prefilter albedo.
+    PreferMetalAlbedo,
     Edit,
 }
 
 // Only opt-in, high-quality Metal stills select these guide policies.
-// Let explicit controls and low sample counts keep the existing plan.
-fn still_guide_policy(transmission: bool, spp: u32, mode: Option<&str>, explicit: bool, full: bool) -> OidnDevice {
+// Respect explicit OIDN overrides. Low-sample packing requires a second opt-in,
+// and only applies to full-frame, high-quality stills with a viable band.
+fn still_guide_policy(
+    transmission: bool,
+    spp: u32,
+    mode: Option<&str>,
+    explicit: bool,
+    full: bool,
+    low: bool,
+) -> OidnDevice {
+    if low && !explicit && full && spp >= 4 {
+        match mode {
+            Some("albedo") => return OidnDevice::PreferMetalAlbedo,
+            Some("packed") => return OidnDevice::PreferMetalPacked,
+            _ => {}
+        }
+    }
     if explicit || spp < 64 {
         return OidnDevice::PreferMetal;
     }
     match (mode, transmission) {
+        (Some("albedo"), _) if full && spp >= 128 => OidnDevice::PreferMetalAlbedo,
         (Some("packed"), _) if full => OidnDevice::PreferMetalPacked,
         (Some("clean"), false) => OidnDevice::PreferMetalCleanGuides,
         (Some("selective"), false) if full => OidnDevice::PreferMetalPlane,
         (Some("selective"), true) if full && spp >= 128 => OidnDevice::PreferMetalBalancedGuides,
         _ => OidnDevice::PreferMetal,
+    }
+}
+
+#[test]
+fn still_guides_lower_budget_keeps_explicit_overrides_and_window_fallbacks() {
+    use OidnDevice::*;
+    for glass in [false, true] {
+        for samples in [1, 3, 4, 16, 32, 64, 96, 128] {
+            for (mode, expected) in [("albedo", PreferMetalAlbedo), ("packed", PreferMetalPacked)] {
+                let select = |explicit, full| still_guide_policy(glass, samples, Some(mode), explicit, full, true);
+                assert_eq!(select(true, true), PreferMetal);
+                assert_eq!(select(false, false), PreferMetal);
+                assert_eq!(select(false, true), if samples < 4 { PreferMetal } else { expected });
+            }
+            for mode in [None, Some("selective"), Some("clean"), Some("unknown")] {
+                assert_eq!(
+                    still_guide_policy(glass, samples, mode, false, true, true),
+                    still_guide_policy(glass, samples, mode, false, true, false)
+                );
+            }
+        }
     }
 }
 
@@ -5558,11 +5691,12 @@ fn still_guides_require_opt_in_and_respect_explicit_controls() {
                 Some("clean"),
                 Some("selective"),
                 Some("packed"),
+                Some("albedo"),
                 Some("unknown"),
             ] {
                 for full in [true, false] {
-                    assert_eq!(still_guide_policy(glass, n, mode, true, full), PreferMetal);
-                    let policy = still_guide_policy(glass, n, mode, false, full);
+                    assert_eq!(still_guide_policy(glass, n, mode, true, full, false), PreferMetal);
+                    let policy = still_guide_policy(glass, n, mode, false, full, false);
                     let eligible = mode == Some("selective") && n >= 64 && full;
                     assert_eq!(
                         policy == PreferMetalCleanGuides,
@@ -5570,6 +5704,7 @@ fn still_guides_require_opt_in_and_respect_explicit_controls() {
                     );
                     assert_eq!(policy == PreferMetalBalancedGuides, eligible && glass && n >= 128);
                     assert_eq!(policy == PreferMetalPlane, eligible && !glass);
+                    assert_eq!(policy == PreferMetalAlbedo, mode == Some("albedo") && n >= 128 && full);
                     assert_eq!(policy == PreferMetalPacked, mode == Some("packed") && n >= 64 && full);
                     assert!(matches!(
                         policy,
@@ -5578,6 +5713,7 @@ fn still_guides_require_opt_in_and_respect_explicit_controls() {
                             | PreferMetalPlane
                             | PreferMetalBalancedGuides
                             | PreferMetalPacked
+                            | PreferMetalAlbedo
                     ));
                 }
             }
@@ -5716,6 +5852,81 @@ fn mean_check_varies_continuously_with_frame_size() {
     assert_eq!(result(4096), result(4097));
 }
 
+// Single-step, symmetric diffusion of a reconstructed HDR glass film.
+// The same pair coefficient is used from both ends. Hence the two
+// opposite fluxes cancel in each RGB channel, including at the boundary.
+// Affinity is GM / AM of the two intensities. It vanishes across a black
+// silhouette. A step of 1/8 retains at least half the centre weight.
+// Only a complete still has all neighbours. Do not invent a window halo.
+fn glass_resolve(src: &[[f32; 3]], width: usize) -> Vec<[f32; 3]> {
+    use rayon::prelude::*;
+    assert!(width > 0 && src.len().is_multiple_of(width));
+    let mut out = vec![[0.; 3]; src.len()];
+    let amplitude = |p: [f32; 3]| (p[0] + p[1] + p[2]).max(0.).sqrt();
+    out.par_chunks_mut(width).enumerate().for_each(|(row, line)| {
+        for (x, pixel) in line.iter_mut().enumerate() {
+            let i = row * width + x;
+            let a = src[i];
+            *pixel = a;
+            let y = amplitude(a);
+            if y <= 0. {
+                continue;
+            }
+            let mut pair = |b: [f32; 3]| {
+                let v = amplitude(b);
+                let sum = y * y + v * v;
+                if sum.is_finite() && sum > 0. {
+                    let w = (0.25 * y) * v / sum;
+                    for k in 0..3 {
+                        pixel[k] += (b[k] - a[k]) * w;
+                    }
+                }
+            };
+            if x > 0 {
+                pair(src[i - 1]);
+            }
+            if x + 1 < width {
+                pair(src[i + 1]);
+            }
+            if i >= width {
+                pair(src[i - width]);
+            }
+            if i + width < src.len() {
+                pair(src[i + width]);
+            }
+        }
+    });
+    out
+}
+
+#[test]
+fn glass_resolve_preserves_channel_flux_and_dark_boundaries() {
+    for (w, h) in [(1, 1), (7, 1), (1, 9), (63, 63), (112, 53)] {
+        let v: Vec<_> = (0..w * h)
+            .map(|i| {
+                if i % 3 == 0 {
+                    [0.; 3]
+                } else {
+                    [(i % 31) as f32, (i % 7) as f32 * 1024., 1.0e-5]
+                }
+            })
+            .collect();
+        let u = glass_resolve(&v, w);
+        for k in 0..3 {
+            let sum = |img: &[[f32; 3]]| img.iter().map(|p| f64::from(p[k])).sum::<f64>();
+            assert!((sum(&u) - sum(&v)).abs() <= sum(&v) * 1.0e-6 + 1.0e-15);
+            for (a, b) in v.iter().zip(&u) {
+                assert!(b[k].is_finite() && b[k] >= 0.5 * a[k] - 1.0e-6);
+                if *a == [0.; 3] {
+                    assert_eq!(a, b);
+                }
+            }
+        }
+        let white = vec![[3., 7., 32.]; w * h];
+        assert_eq!(glass_resolve(&white, w), white);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn finish_hdr(
     output: Output,
@@ -5815,6 +6026,7 @@ fn finish_hdr(
                         neoblender_ir::envvar::var_os("OIDN_PREFILTER").is_some()
                             || neoblender_ir::envvar::var_os("OIDN_DEVICE").is_some(),
                         win.w == win.film_w && win.h == win.film_h,
+                        neoblender_ir::envvar::var("CORE_LOW_AUX").as_deref() == Ok("1"),
                     )
                 }
             } else if device != "metal" || spp <= GPU_DENOISE_MAX_SPP {
@@ -5833,7 +6045,9 @@ fn finish_hdr(
                 choice == Denoiser::OidnQuality,
                 opts.denoise_scale,
             ) {
-                denoiser = if choice == Denoiser::OidnQuality && on == "metal" {
+                denoiser = if on.starts_with("oidn-packed-") {
+                    on
+                } else if choice == Denoiser::OidnQuality && on == "metal" {
                     "oidn-quality-metal"
                 } else if choice == Denoiser::OidnQuality {
                     "oidn-quality"
@@ -5908,6 +6122,26 @@ fn finish_hdr(
     if denoiser != "none" && denoise_ms == 0.0 {
         denoise_ms = t1.elapsed().as_secs_f64() * 1000.0;
     }
+    let final_hdr = if output == Output::Still
+        && transmissive
+        && spp >= 64
+        && (physics_reference() || specialized_transport())
+        && win.w == win.film_w
+        && win.h == win.film_h
+        && (denoiser.starts_with("oidn") || denoiser == "metal-nn")
+        && neoblender_ir::envvar::var("GLASS_RESOLVE").as_deref() == Ok("1")
+    {
+        let start = Instant::now();
+        let film = glass_resolve(&final_hdr, wu);
+        let elapsed = start.elapsed().as_secs_f64() * 1e3;
+        denoise_ms += elapsed;
+        if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+            eprintln!("nb: glass resolve {elapsed:.4} ms");
+        }
+        film
+    } else {
+        final_hdr
+    };
 
     (
         final_hdr,
@@ -7528,11 +7762,33 @@ fn cycles_directional_bsdf() {
     assert!(cycles_bsdf() && !reciprocal_bsdf() && physics_unclamped());
     let n = [0., 0., 1.];
     let material = |transmission, roughness, metallic| MatInfo {
-        m: Material { ior: 1.5, transmission, roughness, metallic, ..Default::default() },
-        emission: [0.; 3], transparency: 0., bump: None, has_proc: false, maps: None,
+        m: Material {
+            ior: 1.5,
+            transmission,
+            roughness,
+            metallic,
+            ..Default::default()
+        },
+        emission: [0.; 3],
+        transparency: 0.,
+        bump: None,
+        has_proc: false,
+        maps: None,
     };
     let make = |mi: &MatInfo, back| {
-        build_closure(mi, [1.; 3], mi.m.roughness, mi.m.metallic, [0.; 3], n, n, n, back, 0., None)
+        build_closure(
+            mi,
+            [1.; 3],
+            mi.m.roughness,
+            mi.m.metallic,
+            [0.; 3],
+            n,
+            n,
+            n,
+            back,
+            0.,
+            None,
+        )
     };
     // Integrate the reflection hemisphere only. A white furnace alone hides
     // the exchange between transmission and reflection on a rough interface.
@@ -7557,9 +7813,23 @@ fn cycles_directional_bsdf() {
 fn smooth_point_does_not_pick_up_a_continuous_specular_peak() {
     let n = [0., 0., 1.];
     for kind in [LobeKind::Metal, LobeKind::Spec, LobeKind::Coat, LobeKind::Glass] {
-        let l = Lobe { kind, n, alpha: 0., eta: 1.5, weight: [1.; 3], sw: 1., ..EMPTY_LOBE };
+        let l = Lobe {
+            kind,
+            n,
+            alpha: 0.,
+            eta: 1.5,
+            weight: [1.; 3],
+            sw: 1.,
+            ..EMPTY_LOBE
+        };
         assert_eq!(eval_lobe(&l, n, n, false), ([0.; 3], 0.));
-        let mut c = Closure { lobes: [EMPTY_LOBE; MAX_LOBES], n: 0, ng: n, sw_sum: 0., emission: [0.; 3] };
+        let mut c = Closure {
+            lobes: [EMPTY_LOBE; MAX_LOBES],
+            n: 0,
+            ng: n,
+            sw_sum: 0.,
+            emission: [0.; 3],
+        };
         c.push(l);
         let (wo, _, mass, label) = sample_closure(&c, n, [0.; 4], None).unwrap();
         assert!(label == Label::Mirror && mass > 0.);

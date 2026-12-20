@@ -302,6 +302,7 @@ enum Guides {
     Prefilter,
     BalancedPrefilter,
     BalancedAlbedo,
+    Joint,
     Clean,
 }
 // Only the packed high-quality still plan for glass is eligible.
@@ -313,12 +314,98 @@ fn packed_guides(guides: Guides, request: Option<&str>) -> Guides {
     }
 }
 
+// The packed experiment runs a single RT filter. The unfiltered guides
+// must be declared noisy. Never reuse the clean-aux plan or change a
+// full-frame fallback's network. Keep the network in both cache key and
+// public render statistics.
+fn packed_network(request: Option<&str>) -> Option<(i32, &'static str)> {
+    match request {
+        Some("fast") => Some((4, "oidn-packed-fast-metal")),
+        Some("balanced") => Some((5, "oidn-packed-balanced-metal")),
+        Some("high") => Some((6, "oidn-packed-high-metal")),
+        _ => None,
+    }
+}
+
+// Resolve only a copy of the full-frame plan. A missing band, an incompatible
+// exposure or a failed packed filter must leave the original plan untouched.
+fn packed_plan(
+    mut key: Key,
+    width: usize,
+    policy: crate::pathtracer::OidnDevice,
+    glass_aux: Option<&str>,
+    network: Option<&str>,
+) -> (Key, &'static str) {
+    use crate::pathtracer::OidnDevice;
+    key.0 = width;
+    key.3 = packed_guides(key.3, glass_aux);
+    key.6 = Some(1.0_f32.to_bits());
+    let mut backend = "metal";
+    if policy == OidnDevice::PreferMetalAlbedo {
+        key.3 = Guides::BalancedAlbedo;
+        backend = "oidn-packed-albedo-metal";
+    } else if policy == OidnDevice::PreferMetalPacked {
+        if network == Some("joint") {
+            // Local joint prefilter on both auxiliary planes. A separate
+            // branch keeps raw guides on the noisy-input network.
+            key.2 = 6;
+            key.3 = Guides::Joint;
+            backend = "oidn-packed-joint-metal";
+        } else if let Some((quality, name)) = packed_network(network) {
+            key.2 = quality;
+            key.3 = Guides::Noisy;
+            backend = name;
+        }
+    }
+    (key, backend)
+}
+
+#[test]
+fn packed_albedo_is_an_explicit_two_input_plan_with_an_accurate_fallback() {
+    use crate::pathtracer::OidnDevice::*;
+    let base: Key = (1280, 720, 6, Guides::Prefilter, true, true, None);
+    for net in [None, Some("high"), Some("fast")] {
+        let (plan, label) = packed_plan(base, 448, PreferMetalAlbedo, None, net);
+        assert_eq!(label, "oidn-packed-albedo-metal");
+        assert!(plan == (448, 720, 6, Guides::BalancedAlbedo, true, true, Some(1.0_f32.to_bits())));
+        assert!(plan.3.prefilter(false) && !plan.3.prefilter(true));
+        let (regular, _) = packed_plan(base, 448, PreferMetalPacked, Some("albedo"), net);
+        assert!(regular.3 != plan.3);
+        assert!(base.3 == Guides::Prefilter && base.0 == 1280 && base.6.is_none());
+    }
+}
+
+#[test]
+fn packed_joint_keeps_quality_and_the_ordinary_prefilter_fallback() {
+    use crate::pathtracer::OidnDevice::*;
+    let key: Key = (1280, 720, 6, Guides::Prefilter, true, true, None);
+    let (plan, label) = packed_plan(key, 400, PreferMetalPacked, None, Some("joint"));
+    assert_eq!(label, "oidn-packed-joint-metal");
+    assert!(plan.2 == 6 && plan.3 == Guides::Joint && key.3 == Guides::Prefilter);
+    assert!(!plan.3.prefilter(false) && !plan.3.prefilter(true));
+    let (other, label) = packed_plan(key, 400, PreferMetalAlbedo, None, Some("joint"));
+    assert!(other.3 == Guides::BalancedAlbedo && label == "oidn-packed-albedo-metal");
+}
+
+#[test]
+fn packed_experiments_keep_unrequested_networks_and_identify_actual_backend() {
+    for key in [None, Some(""), Some("default"), Some("0")] {
+        assert_eq!(packed_network(key), None);
+    }
+    for (key, q) in [("fast", 4), ("balanced", 5), ("high", 6)] {
+        let (quality, name) = packed_network(Some(key)).unwrap();
+        assert_eq!(q, quality);
+        assert!(name.contains(key) && name.ends_with("-metal"));
+    }
+    assert!(!Guides::Noisy.prefilter(false) && !Guides::Noisy.prefilter(true));
+}
+
 impl Guides {
     fn prefilter(self, normal: bool) -> bool {
         match self {
             Self::Prefilter | Self::BalancedPrefilter => true,
             Self::BalancedAlbedo => !normal,
-            Self::Noisy | Self::Clean => false,
+            Self::Noisy | Self::Clean | Self::Joint => false,
         }
     }
 }
@@ -812,6 +899,7 @@ pub(crate) fn denoise_scaled(
             | OidnDevice::PreferMetalPlane
             | OidnDevice::PreferMetalBalancedGuides
             | OidnDevice::PreferMetalPacked
+            | OidnDevice::PreferMetalAlbedo
     ) && neoblender_ir::envvar::var_os("OIDN_DEVICE").is_none()
     {
         if let Some(gd) = gpu_device() {
@@ -830,6 +918,7 @@ pub(crate) fn denoise_scaled(
                         OidnDevice::PreferMetalPlane
                             | OidnDevice::PreferMetalBalancedGuides
                             | OidnDevice::PreferMetalPacked
+                            | OidnDevice::PreferMetalAlbedo
                     )
                 {
                     let step = neoblender_ir::envvar::var("CORE_ROI").ok().and_then(|s| s.parse().ok());
@@ -841,13 +930,13 @@ pub(crate) fn denoise_scaled(
                             let scale = input_scale.unwrap_or_else(|| crate::denoiser::oidn_autoexposure(w, h, color));
                             if g.api.oidnSetFilterFloat.is_some() && scale.is_finite() && (1e-6..=1e6).contains(&scale)
                             {
-                                let mut region = gpu_key;
-                                region.0 = band.packed_width();
-                                region.3 = packed_guides(
-                                    region.3,
+                                let (region, backend) = packed_plan(
+                                    gpu_key,
+                                    band.packed_width(),
+                                    policy,
                                     neoblender_ir::envvar::var("CORE_GLASS_AUX").ok().as_deref(),
+                                    neoblender_ir::envvar::var("CORE_NET").ok().as_deref(),
                                 );
-                                region.6 = Some(1.0_f32.to_bits());
                                 if neoblender_ir::envvar::var_os("DEBUG").is_some() {
                                     eprintln!(
                                         "nb: oidn region {band:?} network {}x{h} prefilter albedo={} normal={}",
@@ -857,12 +946,15 @@ pub(crate) fn denoise_scaled(
                                     );
                                 }
                                 let rgb = band.pack(color, scale);
-                                let alb = band.pack(a, 1.);
-                                let nrm = band.pack(n, 1.);
+                                let mut alb = band.pack(a, 1.);
+                                let mut nrm = band.pack(n, 1.);
+                                if region.3 == Guides::Joint {
+                                    still_band::joint(region.0, &mut alb, &mut nrm, 16.);
+                                }
                                 if let Some(filtered) =
                                     unsafe { run(&mut g, false, region, &rgb, Some(&alb), Some(&nrm)) }
                                 {
-                                    return Some((band.expand(&filtered, scale), "metal"));
+                                    return Some((band.expand(&filtered, scale), backend));
                                 }
                                 eprintln!("nb: region denoise failed, retrying full image");
                             }

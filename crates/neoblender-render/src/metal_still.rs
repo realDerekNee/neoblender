@@ -113,6 +113,166 @@ fn glass_midpoints_keep_half_buffers_balanced() {
     }
 }
 
+// Allow explicit four- and eight-sample *additional* checks only on the
+// opt-in product path. Keep the ordinary threshold, split-sum and dilation.
+// Never infer adaptive sampling from a fixed budget or an automatic minimum.
+pub(super) fn early_check(
+    spp: u32,
+    ui: Option<&str>,
+    minimum: Option<&str>,
+) -> Option<(u32, crate::adaptive::Adaptive)> {
+    let first = minimum?.parse::<u32>().ok()?;
+    let threshold = ui?.parse::<f32>().ok()?;
+    if !matches!(first, 4 | 8) || !(first + 1..=128).contains(&spp) || !threshold.is_finite() || threshold <= 0. {
+        return None;
+    }
+    // Construct the ordinary criterion even for caps below its first
+    // checkpoint. The scheduler always stops at the actual requested cap.
+    Some((first, crate::adaptive::Adaptive::new(spp.max(17), threshold, first)?))
+}
+
+/// A one-sample *allocation* decision is not a half-buffer error test.
+/// The first valid class-A split remains four. The user must explicitly
+/// request one and the neighbour policy. Ineligible films use regular checks.
+pub(super) fn neighbor_requested(min: Option<&str>, opt_in: bool, transmissive: bool) -> bool {
+    opt_in && !transmissive && min == Some("1")
+}
+
+#[test]
+fn tile_budget_neighbors_do_not_override_ordinary_minima_or_glass() {
+    for min in [None, Some("0"), Some("1"), Some("2"), Some("4"), Some("8")] {
+        for enabled in [false, true] {
+            for glass in [false, true] {
+                let requested = neighbor_requested(min, enabled, glass);
+                assert_eq!(requested, enabled && !glass && min == Some("1"));
+            }
+        }
+    }
+    assert_eq!(early_stop(Some(4), 1), Some(4));
+    assert_eq!(early_stop(Some(4), 4), Some(8));
+}
+
+pub(super) fn early_stop(first: Option<u32>, start: u32) -> Option<u32> {
+    first.and_then(|n| {
+        if start < n {
+            Some(n)
+        } else if start < 8 {
+            Some(8)
+        } else {
+            None
+        }
+    })
+}
+
+#[test]
+fn tile_budget_early_checks_never_cross_an_explicit_cap() {
+    for n in 1..=145 {
+        for first in [0, 2, 4, 8, 9, 16, 32] {
+            let arg = first.to_string();
+            for invalid in ["off", "false", "0", "-1", "NaN", "auto", "inf"] {
+                assert!(early_check(n, Some(invalid), Some(&arg)).is_none());
+            }
+            let plan = early_check(n, Some("0.05"), Some(&arg));
+            assert_eq!(plan.is_some(), matches!(first, 4 | 8) && first < n && n <= 128);
+            if let Some((f, a)) = plan {
+                let mut before = 0;
+                while before < n {
+                    let next = early_stop(Some(f), before)
+                        .unwrap_or_else(|| a.next_stop(before, n))
+                        .min(n);
+                    assert!(next > before && next <= n);
+                    assert!(next == n || (next >= first && (matches!(next, 4 | 8) || next % 16 == 0)));
+                    before = next;
+                }
+            }
+        }
+    }
+}
+
+/// A serial still never puts more than this many pixel-samples in one
+/// wavefront command. Keep the ordinary 8x8 layout whenever possible.
+/// The last tile may cover a partial row of a compacted queue.
+pub(super) const TRACE_PATHS: usize = 262_144;
+pub(super) const TRACE_STOP_MS: f64 = 20.0;
+
+pub(super) fn trace_rows(width: usize, remaining: usize, samples: usize, budget: usize) -> Result<usize, String> {
+    if budget == 0 {
+        return Ok(remaining);
+    }
+    let rows = budget / samples / width;
+    if rows == 0 {
+        return Err("one trace row exceeds serial command budget".to_owned());
+    }
+    Ok(remaining.min(if rows < 8 { rows } else { rows / 8 * 8 }))
+}
+
+/// One completed command at a time. A short tail must never be used to
+/// size a full strip, and a severe stall disables increases for this frame.
+pub(super) struct TileBudget {
+    ceiling: usize,
+    fast: u8,
+    adaptive: bool,
+}
+
+impl TileBudget {
+    pub(super) fn new(ceiling: usize, adaptive: bool) -> Self {
+        Self {
+            ceiling,
+            fast: 0,
+            adaptive,
+        }
+    }
+
+    pub(super) fn after(&mut self, current: usize, row: usize, paths: usize, ms: f64) -> usize {
+        if ms > 6. {
+            self.fast = 0;
+            self.adaptive &= ms < 10.;
+            return (current / 2).max(32_768).max(row).min(current);
+        }
+        if !self.adaptive
+            || current == self.ceiling
+            || paths * 4 < current * 3
+            || !(0.0..=2.5).contains(&ms)
+            || ms == 0.
+        {
+            self.fast = 0;
+            return current;
+        }
+        self.fast += 1;
+        if self.fast < 4 {
+            return current;
+        }
+        self.fast = 0;
+        (current + current / 4).min(self.ceiling)
+    }
+}
+
+#[test]
+fn tile_budget_only_raises_with_sustained_headroom() {
+    for enabled in [false, true] {
+        let mut b = TileBudget::new(131072, enabled);
+        let mut cur = b.after(131072, 1280, 122880, 7.1);
+        assert_eq!(cur, 65536);
+        for n in 0..24 {
+            assert_eq!(b.after(cur, 1280, if n % 4 == 3 { 1024 } else { 61440 }, 1.2), cur);
+        }
+        for _ in 0..4 {
+            cur = b.after(cur, 1280, 61440, 2.3);
+        }
+        assert_eq!(cur, if enabled { 81920 } else { 65536 });
+        for _ in 0..64 {
+            cur = b.after(cur, 1280, cur, 1.);
+            assert!(cur <= 131072);
+        }
+        assert_eq!(cur, if enabled { 131072 } else { 65536 });
+        cur = b.after(cur, 1280, cur, 12.);
+        for _ in 0..20 {
+            assert_eq!(b.after(cur, 1280, cur, 1.), cur);
+        }
+        assert_eq!(b.after(32768, 1280, 30720, 9.), 32768);
+    }
+}
+
 #[test]
 fn glass_schedule_never_skips_or_overshoots_a_check() {
     for cap in [64, 96, 128, 144, 255, 512, 1023] {
@@ -121,6 +281,30 @@ fn glass_schedule_never_skips_or_overshoots_a_check() {
             assert_eq!(glass_stop(i, cap), cap.min(expected));
         }
     }
+}
+
+#[test]
+fn trace_rows_cover_dense_and_compacted_sample_ranges_once() {
+    for w in [1usize, 101, 1280, 1919, 3840, 16384] {
+        for n in [1, w + 1, w * 720 - 1, w * 720] {
+            for depth in [1usize, 2, 3, 8] {
+                let mut y = 0;
+                let mut done = 0;
+                while y * w < n {
+                    let remaining = n.div_ceil(w) - y;
+                    let rows = trace_rows(w, remaining, depth, TRACE_PATHS).unwrap();
+                    assert!(rows > 0 && rows * w * depth <= TRACE_PATHS);
+                    assert_eq!(done, y * w * depth);
+                    done += (n - y * w).min(rows * w) * depth;
+                    y += rows;
+                }
+                assert_eq!(done, n * depth);
+            }
+        }
+    }
+    assert_eq!(trace_rows(1280, 720, 1, TRACE_PATHS).unwrap(), 200);
+    assert_eq!(trace_rows(1280, 720, 8, 0).unwrap(), 720);
+    assert!(trace_rows(32769, 8, 8, TRACE_PATHS).is_err());
 }
 
 pub(super) struct Attempt {
