@@ -11,6 +11,7 @@
 
 mod initial;
 mod preview;
+mod refit;
 
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -1007,9 +1008,11 @@ fn needs_source_query(xyz: [f32; 3]) -> bool {
 // A refit can keep the shared corners from the original Metal build, even
 // when the descriptor has no index buffer. Equal triangle counts alone
 // cannot guarantee that two former copies of a vertex still coincide.
-// Record the equivalence classes in actual AS order, per opacity class.
-struct RefitTopology {
-    first: [Vec<u32>; 2],
+// Full snapshots use actual AS order, per opacity class. For direct
+// opaque uploads the previous shared vertex buffer is the reference.
+enum RefitTopology {
+    Indexed([Vec<u32>; 2]),
+    OpaqueDirect,
 }
 
 impl RefitTopology {
@@ -1023,11 +1026,15 @@ impl RefitTopology {
                 class.push(*unique.entry(key).or_insert(u32::try_from(i).ok()?));
             }
         }
-        Some(Self { first })
+        Some(Self::Indexed(first))
     }
 
     fn permits(&self, verts: &[Vec<f32>; 2]) -> bool {
-        self.first.iter().zip(verts).all(|(class, xyz)| {
+        let Self::Indexed(first) = self else {
+            // Only patch_still can prove which slots changed on this path.
+            return false;
+        };
+        first.iter().zip(verts).all(|(class, xyz)| {
             class.len() * 3 == xyz.len()
                 && class.iter().zip(xyz.chunks_exact(3)).all(|(&i, v)| {
                     let start = 3 * i as usize;
@@ -1217,6 +1224,7 @@ fn resize_still(
     sc: &mut SceneGpuCache,
     tris: &[crate::bvh::PackedTri],
     mats: &[MatG],
+    classes: &[u8],
     edit: BlockResize,
     attempt: &Attempt,
     compute_key: impl FnOnce(),
@@ -1226,6 +1234,8 @@ fn resize_still(
         || sc.vbufs.len() != 1
         || !sc.isolated
         || sc.n_opaque as usize != edit.previous_len()
+        || (classes.iter().any(|c| c & 1 != 0)
+            && tris.iter().any(|t| classes[t.mat_idx as usize] & 1 != 0))
         || edit.total != tris.len()
     {
         return Ok(None);
@@ -1304,9 +1314,9 @@ fn resize_still(
     }
     sc.n_opaque = tris.len() as u32;
     sc.accels = vec![accel];
-    // SAFETY: the completed resize uploaded nine floats per opaque primitive.
-    let coords = unsafe { std::slice::from_raw_parts(sc.vbufs[0].contents().as_ptr().cast::<f32>(), tris.len()*9) };
-    sc.refits = RefitTopology::build(&[coords.to_vec(), Vec::new()]).map(|t| (0, Arc::new(t)));
+    // The new opaque AS and identity lookup are complete. The shared AS
+    // vertex buffer already contains the reference for the next local edit.
+    sc.refits = Some((0, Arc::new(RefitTopology::OpaqueDirect)));
     sc.large_geometry = needs_source_query([edit.scale; 3]);
     Ok(Some(cb))
 }
@@ -1347,15 +1357,43 @@ fn patch_still(
     }
     let p2t = unsafe { std::slice::from_raw_parts(sc.b_p2t.contents().as_ptr().cast::<u32>(), tris.len()) };
     // Check the proposed AS order before mutating shared geometry buffers.
-    let mut positions = [Vec::with_capacity(9*opaque), Vec::with_capacity(9*sc.n_transp)];
-    for (j, &id) in p2t.iter().enumerate() {
-        let t = &tris[id as usize];
-        let side = usize::from(j >= opaque);
-        if classes[t.mat_idx as usize] as usize & 1 != side { return Ok(false); }
-        let (_, _, xyz) = pack_triangle(t, 0., [0.; 3]);
-        positions[side].extend(xyz.into_iter().flatten());
+    if matches!(&*topology, RefitTopology::OpaqueDirect) {
+        let _stage = Stage::start("corner_validation");
+        if sc.n_transp != 0
+            || sc.vbufs.len() != 1
+            || sc.vbufs[0].length() < 36 * opaque
+            || p2t.iter().enumerate().any(|(i, &id)| id as usize != i)
+            || (classes.iter().any(|c| c & 1 != 0)
+                && tris.iter().any(|t| classes[t.mat_idx as usize] & 1 != 0))
+        {
+            return Ok(false);
+        }
+        // SAFETY: each opaque primitive has three contiguous float3s,
+        // checked above. The exclusive cache lease covers the parallel
+        // read, which ends before any shared buffer is mutated.
+        let previous = unsafe {
+            std::slice::from_raw_parts(sc.vbufs[0].contents().as_ptr().cast::<[f32; 3]>(), 3 * opaque)
+        };
+        let edits = ranges.iter().cloned().flatten().flat_map(|i| {
+            triangle_points(&tris[i]).into_iter().enumerate().map(move |(k, p)| (3 * i + k, p))
+        });
+        if !refit::permits(previous, edits) {
+            return Ok(false);
+        }
+    } else {
+        let mut positions = [Vec::with_capacity(9 * opaque), Vec::with_capacity(9 * sc.n_transp)];
+        for (j, &id) in p2t.iter().enumerate() {
+            let t = &tris[id as usize];
+            let side = usize::from(j >= opaque);
+            if classes[t.mat_idx as usize] as usize & 1 != side {
+                return Ok(false);
+            }
+            positions[side].extend(triangle_points(t).into_iter().flatten());
+        }
+        if !topology.permits(&positions) {
+            return Ok(false);
+        }
     }
-    if !topology.permits(&positions) { return Ok(false); }
     let geom = sc.b_tris.contents().as_ptr().cast::<TriG>();
     let edge = sc.b_triv.contents().as_ptr().cast::<TriV>();
     let vertex: Vec<_> = sc
@@ -3299,7 +3337,7 @@ fn render_attempt(
         // A different primitive count forces a new AS. Only the predecessor
         // can be patched. Any refusal falls through to ordinary validation.
         if defer_key && previous == sc.key && edit.removed != edit.inserted {
-            as_build_cb = resize_still(g, sc, tris, &mats, edit, attempt, || {
+            as_build_cb = resize_still(g, sc, tris, &mats, &classes, edit, attempt, || {
                 scene_key = Some(compute_key());
             })?;
             if as_build_cb.is_some() {
@@ -3446,27 +3484,24 @@ fn render_attempt(
         drop(packing);
         // Validate the corner slots against the most recent full build.
         // Rebuild periodically to bound tree degradation after large edits.
-        // Direct uploads skip verts. Validate their actual opaque AS slots too.
-        let uploaded;
-        let corners = if let Some(ref buffers) = direct {
-            // SAFETY: initial::upload wrote exactly nine f32 coordinates per triangle.
-            let p = buffers.vertices.contents().as_ptr().cast::<f32>();
-            uploaded = [unsafe { std::slice::from_raw_parts(p, tris.len()*9) }.to_vec(), Vec::new()];
-            &uploaded
-        } else {
-            &verts
-        };
+        // A new direct upload has no verified delta. Build it from scratch
+        // (or adopt the pending build), and validate future edits in place.
         let source = sc_guard.as_ref().filter(|old| {
-            curves.is_none()
+            direct.is_none()
+                && curves.is_none()
                 && core
-                && old.refits.as_ref().is_some_and(|(n, t)| *n < 8 && t.permits(corners))
                 && old.n_opaque as usize == counts[0]
                 && old.n_transp == counts[1]
+                && old.refits.as_ref().is_some_and(|(n, t)| *n < 8 && t.permits(&verts))
         });
         let refits = if let Some((n, t)) = source.and_then(|s| s.refits.as_ref()) {
             Some((n + 1, Arc::clone(t)))
         } else if core && curves.is_none() {
-            RefitTopology::build(corners).map(|t| (0, Arc::new(t)))
+            if direct.is_some() {
+                Some((0, Arc::new(RefitTopology::OpaqueDirect)))
+            } else {
+                RefitTopology::build(&verts).map(|t| (0, Arc::new(t)))
+            }
         } else {
             None
         };

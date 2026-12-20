@@ -14,13 +14,14 @@ def load(path):
     return json.loads(path.read_text())
 
 
-def check_hosts(row, engine, barrier):
+def check_hosts(row, engine, barrier, *, height=360):
     stamp = row["request_ns"]
     hosts = row["hosts"]
     if (row["engine"] != engine or not row["blender_pool"] or row["host_start"]
             or row["cache_hit"] or row["scene_resident"] or row["archive"]
             or row.get("variant") or row.get("resident") or row["barrier"] != barrier
-            or row["seeds"] != [42] or row["edits"] or row["runs"] != 1 or row["height"] != 360):
+            or row["seeds"] != [42] or row["edits"] or row["runs"] != 1
+            or height not in (180, 360) or row["height"] != height):
         raise ValueError("unexpected scene reuse or render settings")
     split = bool(row.get("split_collection"))
     if split and (engine != "neo" or row.get("name") != "monster" or not row.get("material_workers")
@@ -88,7 +89,7 @@ def check_geometry(row, capture, elapsed):
         raise ValueError("expected a verified opaque acceleration structure")
 
 
-def compare(neo, cycles, barrier):
+def compare(neo, cycles, barrier, *, height=360):
     if len(neo) != 3 or len(cycles) != 3:
         raise ValueError("need three opens from each renderer")
     stamps = set()
@@ -99,7 +100,7 @@ def compare(neo, cycles, barrier):
         tag = "cycles" if engine == "cycles" else "first"
         for folder in group:
             row = load(folder / (tag+".json"))
-            elapsed = check_hosts(row, engine, barrier)
+            elapsed = check_hosts(row, engine, barrier, height=height)
             if row["request_ns"] in stamps:
                 raise ValueError("repeated measurement")
             stamps.add(row["request_ns"])
@@ -107,8 +108,10 @@ def compare(neo, cycles, barrier):
                 file = folder / (image+".png")
                 if hashlib.sha256(file.read_bytes()).hexdigest() != row["sha256"][file.name]:
                     raise ValueError("unexpected PNG digest")
+                data = pixels(file)
+                if data.shape[:2] != (height, row["width"]):
+                    raise ValueError("image size does not match the requested tier")
                 if engine == "neo":
-                    data = pixels(file)
                     if image in reference and difference(reference[image], data)[0]:
                         raise ValueError("nonrepeatable pixels across fresh opens")
                     reference[image] = data
@@ -134,7 +137,8 @@ def compare(neo, cycles, barrier):
                 result["quality"].append(gate)
             result[engine].append(elapsed)
         result[engine+"_median_ms"] = median(result[engine])
-    result["target"] = result["neo_median_ms"] < 500.
+    result["height"] = height
+    result["target"] = height == 360 and result["neo_median_ms"] < 500.
     return result
 
 
@@ -143,5 +147,6 @@ if __name__ == "__main__":
     p.add_argument("--neo", nargs=3, type=Path, required=True)
     p.add_argument("--cycles", nargs=3, type=Path, required=True)
     p.add_argument("--barrier", action="store_true")
+    p.add_argument("--height", type=int, choices=(180, 360), default=360)
     a = p.parse_args()
-    print(json.dumps(compare(a.neo, a.cycles, a.barrier), indent=2, allow_nan=False))
+    print(json.dumps(compare(a.neo, a.cycles, a.barrier, height=a.height), indent=2, allow_nan=False))

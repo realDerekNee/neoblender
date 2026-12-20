@@ -103,7 +103,7 @@ def measure(args):
         ready = time.time_ns()
         assert launched
         start = request_ns = time.time_ns()
-        src, folder, job = request(Path(tmp), dict(name=args.scene, height=360, seed=42, tag=tag,
+        src, folder, job = request(Path(tmp), dict(name=args.scene, height=args.height, seed=42, tag=tag,
                                    spp=4 if cycles else args.spp, early_materials=not cycles))
         folder.mkdir()
         job.update(blender_pool=True, engine=args.engine, host_start=False, cache_hit=False,
@@ -185,6 +185,8 @@ def main():
     p.add_argument("scene", choices=("classroom", "monster"))
     p.add_argument("engine", choices=("neo", "cycles"))
     p.add_argument("dest", type=Path)
+    p.add_argument("--height", type=int, choices=(180, 360), default=360,
+                   help="use 180 only for the separate native edit-resolution diagnostic")
     p.add_argument("--spp", type=int, default=9)
     p.add_argument("--mip", type=int, choices=driver.MIP_SIZES, default=192)
     p.add_argument("--chart-workers", type=int, choices=(1, 2, 3), default=2)

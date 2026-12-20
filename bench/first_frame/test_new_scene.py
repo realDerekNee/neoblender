@@ -212,6 +212,18 @@ class PairedTimers(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     check_hosts(dict(row, **change), "cycles", barrier)
 
+    def test_native_edit_resolution_cannot_qualify_as_standard_film(self):
+        from compare_new import check_hosts
+        normal = self.metadata(False)
+        small = dict(normal, height=180)
+        self.assertEqual(check_hosts(small, "cycles", False, height=180), 13)
+        with self.assertRaises(ValueError):
+            check_hosts(small, "cycles", False)
+        with self.assertRaises(ValueError):
+            check_hosts(normal, "cycles", False, height=180)
+        with self.assertRaises(ValueError):
+            check_hosts(dict(normal, height=90), "cycles", False, height=90)
+
     def test_packed_path_must_confirm_a_hit(self):
         from compare_new import check_hosts
         row = self.metadata(False)
