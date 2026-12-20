@@ -5708,7 +5708,9 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
         // detect rare reflections on the completed receiver pass. Only
         // read neighbours two pixels away: subsequent 3x3 dilation can
         // never let this pixel's radiance choose its own denominator.
-        if (FC_HAS_VOLUME && P.grid_steps==0u && !detail && n>=64.f) {
+        // This pipeline is compiled once, without function constants.
+        if (P.fog_color_density.w>0.f && maxc(P.fog_color_density.xyz)>0.f &&
+            P.grid_steps==0u && !detail && n>=64.f) {
             int2 p=int2(x,y);
             for(uint k=0u;k<4u;++k) {
                 int2 axis=k<2u ? int2(2,0) : int2(0,2);

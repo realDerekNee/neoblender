@@ -6559,3 +6559,14 @@ mod moving_glass_tests {
 #[cfg(test)]
 #[path = "pathtracer/flight_test.rs"]
 mod flight_test;
+
+/// The adaptive pipeline is created by name without a specialization
+/// dictionary. Depending on a Metal function constant aborts validation
+/// before the first dispatch. Catch that dependency even on CPU-only CI.
+#[test]
+fn adaptive_kernel_does_not_require_function_constants() {
+    let source = include_str!("metal_pt.metal");
+    let (_, start) = source.split_once("kernel void adaptive_check(").unwrap();
+    let (body, _) = start.split_once("\n}").unwrap();
+    assert!(!body.contains("FC_"));
+}
