@@ -1498,6 +1498,7 @@ fn system_default_device() -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
 fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retained<ProtocolObject<dyn MTLLibrary>>> {
     if crate::pathtracer::physics_reference() || !crate::pathtracer::reciprocal_bsdf()
         || crate::pathtracer::filter_glossy() || !crate::pathtracer::physics_unclamped()
+        || crate::pathtracer::glossy_limit() != 8
         || PRECOMPILED_LIB.is_empty()
         || neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some()
     {
@@ -1532,7 +1533,9 @@ fn wavefront_steps(max_bounce: u32, alpha: bool, transmission: bool, physics: bo
 
 #[test]
 fn wavefront_allows_the_last_physical_specular_hit() {
-    let product = if crate::pathtracer::reciprocal_bsdf() { 12 } else { 8 };
+    let product = if crate::pathtracer::reciprocal_bsdf()
+        && (crate::pathtracer::physics_reference()
+            || neoblender_ir::envvar::var("VOLUME_GLOSSY_LIMIT").as_deref() != Ok("4")) { 12 } else { 8 };
     for depth in 1..=48 {
         for physics in [false, true] {
             assert_eq!(wavefront_steps(depth, true, false, physics), depth as usize + 10);
@@ -1562,11 +1565,12 @@ fn init() -> Result<Gpu, String> {
             opts.setMathMode(MTLMathMode::Fast);
         }
         let src = format!(
-            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n{SRC}",
+            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n#define NB_GLOSSY_LIMIT {}u\n{SRC}",
             u8::from(crate::pathtracer::physics_reference()),
             u8::from(crate::pathtracer::physics_unclamped()),
             u8::from(crate::pathtracer::reciprocal_bsdf()),
             u8::from(crate::pathtracer::filter_glossy()),
+            crate::pathtracer::glossy_limit(),
         );
         dev.newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
             .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?

@@ -218,8 +218,20 @@ pub struct PathTraceStats {
 // Cycles defaults (Blender 5.x)
 const MAX_DIFFUSE: u32 = 4;
 const MAX_GLOSSY: u32 = 8;
-fn glossy_limit() -> u32 {
-    if reciprocal_bsdf() { MAX_GLOSSY } else { 4 }
+// R6 binds the bounce budget to the BSDF. A saved Cycles scene can
+// request four glossy events while retaining the reciprocal model.
+// Temporary launcher control until the scene IR carries this setting.
+pub(crate) fn glossy_limit() -> u32 {
+    static LIMIT: OnceLock<u32> = OnceLock::new();
+    *LIMIT.get_or_init(|| {
+        if !reciprocal_bsdf() {
+            4
+        } else if !physics_reference() && neoblender_ir::envvar::var("VOLUME_GLOSSY_LIMIT").as_deref() == Ok("4") {
+            4
+        } else {
+            MAX_GLOSSY
+        }
+    })
 }
 #[cfg(target_os = "macos")]
 pub(crate) fn opaque_product_budget() -> u32 {

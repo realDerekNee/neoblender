@@ -26,7 +26,10 @@ constant uint MAX_TRANSPARENT = 8;
 #ifndef NB_BLUR
 #define NB_BLUR 0
 #endif
-constant uint MAX_GLOSSY = NB_RECIPROCAL ? 8u : 4u;
+#ifndef NB_GLOSSY_LIMIT
+#define NB_GLOSSY_LIMIT (NB_RECIPROCAL ? 8u : 4u)
+#endif
+constant uint MAX_GLOSSY = NB_GLOSSY_LIMIT;
 constant float CLAMP_INDIRECT = 30.0f;
 constant float FILTER_GLOSSY = 1.0f;
 constant float COAT_IOR = 1.5f;
