@@ -108,6 +108,48 @@ fn triangle(b: &[u8], overlay: &[u8], mat_idx: u32, obj_idx: u32) -> Option<Pack
     })
 }
 
+/// Launch once from the first closed mesh range after world publication.
+/// A hint never substitutes for the renderer's environment identity check.
+/// Join on input EOF too, before temporary source files can be removed.
+#[derive(Default)]
+pub struct WorldHint(Option<std::thread::JoinHandle<Result<(), String>>>);
+
+impl WorldHint {
+    pub fn try_start(&mut self, job: &Value, root: &Path) {
+        if self.0.is_some() {
+            return;
+        }
+        let path = root.join("world.ready");
+        if path.is_file() {
+            let mut scene = Scene::default();
+            apply_world(root, &mut scene, &read_json(&path));
+            milestone(job, "world_start");
+            self.0 = Some(std::thread::spawn(move || {
+                let start = Instant::now();
+                let result = PreparedMetalStill::prewarm_world(&scene.environment);
+                eprintln!("NB_STAGE world_prepare {:.6}", start.elapsed().as_secs_f64() * 1000.);
+                result
+            }));
+        }
+    }
+
+    pub fn finish(&mut self) {
+        if let Some(task) = self.0.take() {
+            let start = Instant::now();
+            task.join().unwrap().unwrap();
+            eprintln!("NB_STAGE world_wait {:.6}", start.elapsed().as_secs_f64() * 1000.);
+        }
+    }
+}
+
+impl Drop for WorldHint {
+    fn drop(&mut self) {
+        if let Some(task) = self.0.take() {
+            let _ = task.join();
+        }
+    }
+}
+
 /// Decode closed ranges while the graph still owns later draws. The temporary
 /// object index stores the absolute source face (including rejected faces).
 /// Only finish() can bind the final material order, overlay and object slots.

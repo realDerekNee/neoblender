@@ -215,9 +215,11 @@ fn run_job(mut job: Value) {
             }
             let root = Path::new(job["out"].as_str().unwrap());
             let mut prefix = first_frame::Prefix::default();
+            let mut world = first_frame::WorldHint::default();
             while let Some(n) = ready.trim().strip_prefix("prefix ") {
                 assert!(job["native_stream"] == true && job["stream_mesh"] == true);
                 assert!(!job["split_collection"].is_string());
+                world.try_start(&job, root);
                 prefix.advance(root, n.parse().unwrap());
                 ready.clear();
                 if std::io::stdin().read_line(&mut ready).unwrap() == 0 {
@@ -274,20 +276,8 @@ fn run_job(mut job: Value) {
                         assert_eq!(line.trim(), "geometry");
                         Some(read_corners())
                     });
-                    // Start the world map and its GPU alias table before the
-                    // corner stream arrives. Dispatch still verifies the full
-                    // environment, including the final HDR file identity.
-                    let path = root.join("world.ready");
-                    let world = path.is_file().then(|| {
-                        let mut scene = Scene::default();
-                        apply_world(root, &mut scene, &read_json(&path));
-                        scope.spawn(move || {
-                            let start = Instant::now();
-                            let result = PreparedMetalStill::prewarm_world(&scene.environment);
-                            eprintln!("NB_STAGE world_prepare {:.6}", start.elapsed().as_secs_f64() * 1000.);
-                            result
-                        })
-                    });
+                    // Some readers have no prefix or publish the HDR late.
+                    world.try_start(&job, root);
                     let path = root.join("positions.raw");
                     let points = if count == 0 {
                         first_frame::positions(&path)
@@ -303,11 +293,7 @@ fn run_job(mut job: Value) {
                         .any(|p| p.iter().flatten().any(|v| v.abs() >= 16.)));
                     drop(points);
                     let corners = reader.join().unwrap();
-                    if let Some(task) = world {
-                        let start = Instant::now();
-                        task.join().unwrap().unwrap();
-                        eprintln!("NB_STAGE world_wait {:.6}", start.elapsed().as_secs_f64() * 1000.);
-                    }
+                    world.finish();
                     (token, corners)
                 });
                 let Some(geometry) = corners else { return };
