@@ -72,7 +72,7 @@ def scan(path):
                 Path(row["png"]),
             )
     for info in sorted(path.glob("cycles/*.json")):
-        if info.stem.startswith("part") or info.stem == "combine":
+        if info.stem.startswith(("band", "part")) or info.stem == "combine":
             continue
         v = json.loads(info.read_text())
         yield "cycles-" + info.stem, v["spp"], v["seed"], 1, v["ms"], "", info.with_suffix(".png")

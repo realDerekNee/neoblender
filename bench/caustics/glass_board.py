@@ -137,7 +137,11 @@ def panel(hd, matched=False):
         draw,
         (32, y + 42),
         "钻戒列出后测的 0.006 档，其余沿用原定采样档。"
-        + ("钻戒 Cycles 自适应使用 768 像素分块。" if hd else "香水为 1280 × 720，另三场为 640 × 360。"),
+        + (
+            "钻戒、威士忌和水杯的 Cycles 自适应使用 768 像素分块。"
+            if hd
+            else "香水为 1280 × 720，另三场为 640 × 360。"
+        ),
         16,
         muted,
     )
@@ -149,11 +153,12 @@ def records():
     rows = []
     for hd in (False, True):
         for n in configs:
-            pair = group(n, hd)
+            pair = group(n, hd) or group(n, hd, matched=True)
             if not pair:
                 continue
             target, checks, (_, original, _) = pair
             best = highest(checks) or {}
+            main = next((q for q in checks if q["cycles_cap"] == "8192"), {})
             row = {
                 "scene": n,
                 "w": target["w"],
@@ -161,9 +166,9 @@ def records():
                 "neo_ms": target["neo_ms"],
                 "original_ms": original["first_ms"],
                 "neo_psnr": target["neo_psnr"],
-                "cycles8192_psnr": target["cycles_psnr"],
-                "cycles8192_misses": target["misses"],
-                "cycles8192_qualified_ratio": target["ratio_if_qualified"],
+                "cycles8192_psnr": main.get("cycles_psnr", ""),
+                "cycles8192_misses": main.get("misses", "unmeasured"),
+                "cycles8192_qualified_ratio": main.get("ratio_if_qualified", ""),
                 "measured_caps": " ".join(c["cycles_cap"] for c in checks),
                 "highest_passed_cap": best.get("cycles_cap", ""),
                 "matched_cycles_psnr": best.get("cycles_psnr", ""),

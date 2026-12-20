@@ -32,12 +32,17 @@ def match(name, w, trials):
     src = folder(name, w)
     info = p / "cycles/full.json"
     cold = json.loads(info.read_text())["ms"] if info.is_file() else None
+    caption = "8 × 1024 线性平均，无连续计时"
+    if cold:
+        caption = f"整帧 {cold / 1000:.3f} s"
+    elif json.loads((p / "cycles/combine.json").read_text()).get("stage") == "stitch":
+        caption = "8 个画面分区，各 8192，无连续计时"
     ref = src / "ref.png" if (src / "ref.png").is_file() else src / "full.png"
     frames = [
         (
             ink,
             "Cycles   /   8192",
-            f"整帧 {cold / 1000:.3f} s" if cold else "8 × 1024 线性平均，无连续计时",
+            caption,
             openpng(ref),
             {},
         )

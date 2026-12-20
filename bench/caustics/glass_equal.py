@@ -27,15 +27,31 @@ def inputs(name, w):
     if ref is None:
         return
     full = ref.name == "full.png"
+    bands = False
     if not full:
         combined = json.loads((cy / "combine.json").read_text())
         assert (combined["spp"], combined["scene"], combined["w"]) == (8192, name, w)
-    length = 8192 if full else 1024
-    for i in range(8192 // length):
+        bands = combined.get("stage") == "stitch"
+        if bands:
+            assert combined["bands"] == 8
+    length = 8192 if full or bands else 1024
+    for i in range(1 if full else 8):
         file = "full.json" if full else f"part{i}.json"
+        if bands:
+            file = f"band{i}.json"
         meta = json.loads((cy / file).read_text())
+        if bands:
+            assert meta["stage"] == f"band{i}" and (meta["y0"], meta["y1"]) == (
+                w * 9 * (7 - i) // 128,
+                w * 9 * (8 - i) // 128,
+            )
         assert (meta["scene"], meta["w"], meta["h"], meta["device"]) == (name, w, w * 9 // 16, "metal")
-        assert (meta["seed"], meta["spp"], meta["offset"], meta["count"]) == (117, 8192, i * length, length)
+        assert (meta["seed"], meta["spp"], meta["offset"], meta["count"]) == (
+            117,
+            8192,
+            0 if bands else i * length,
+            length,
+        )
         assert not meta["threshold"] and not meta["denoise"]
     yield "reference", ref, 117, 8192, "", ref.name
     for limit in tiers:
@@ -48,6 +64,7 @@ def inputs(name, w):
         assert (v["spp"], v["count"], v["w"], v["device"]) == (limit, limit, w, "metal")
         assert all(v[k] == meta[k] for k in ("scene", "h", "glossy", "clamp", "look", "exposure", "version"))
         assert v["offset"] == 0 and not v["persistent_warmup"]
+        assert v.get("auto_tile") == (768 if hd and name in ("ring", "whisky", "water") else None)
         yield "cycles", file.with_suffix(".png"), 42, limit, v["ms"], tag
     if not hd and (cy / "adaptive.json").exists():
         v = json.loads((cy / "adaptive.json").read_text())

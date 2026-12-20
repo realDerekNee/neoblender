@@ -126,7 +126,9 @@ def check_hd():
     items = ["ref"]
     images = [ref]
     arr = [load(ref) @ Y]
-    for tag in ("cycles-adaptive", "original-fdc-3072-5-42-1", candidate("water", 1920)):
+    available = {r["tag"] for r in table}
+    cy = next((v for v in ("cycles-adaptive", "cycles-tier3072", "cycles-tier1536") if v in available), None)
+    for tag in (cy, "original-fdc-3072-5-42-1", candidate("water", 1920)):
         if any(r["tag"] == tag for r in table):
             items.append(tag)
             images.append(out / get(table, tag)["png"])
@@ -149,7 +151,7 @@ def check_hd():
         z["projected_contrast_6px"] = dot[items.index(z["frame"])] / dot[0]
     csvfile(root / "hd-summary.csv", stats)
 
-    if len(items) == 4:
+    if len(items) >= 2 and items[-1] == candidate("water", 1920):
         draw_hd(images, items, stats, profiles)
 
 
@@ -159,14 +161,25 @@ def draw_hd(images, items, stats, profiles):
     text(
         draw,
         (33, 77),
-        "原像素局部     ·     种子 117 的固定 8192 参考与种子 42 的三种渲染     ·     71 个位置、两侧共 142 条边",
+        "原像素局部     ·     种子 117 的固定 8192 参考与种子 42 的渲染对照     ·     71 个位置、两侧共 142 条边",
         20,
         muted,
     )
-    colors = ("#f4f6fa", gold, "#a7bbd9", teal)
-    labels = ("Cycles 固定 8192", "Cycles 自适应 ≤ 8192", "原路径 ≤ 3072", "八层光子图 ≤ 3072")
+    colors, labels = [], []
+    for key in items:
+        if key == "ref":
+            color, label = "#f4f6fa", "Cycles 固定 8192"
+        elif key.startswith("cycles-"):
+            limit = key.removeprefix("cycles-tier") if "tier" in key else "8192"
+            color, label = gold, "Cycles 自适应 ≤ " + limit
+        elif key.startswith("original-"):
+            color, label = "#a7bbd9", "原路径 ≤ 3072"
+        else:
+            color, label = teal, "八层光子图 ≤ 3072"
+        colors.append(color)
+        labels.append(label)
     for j, (color, label, path) in enumerate(zip(colors, labels, images)):
-        x = 32 + 453 * j
+        x = 32 + round((1800 - 441) * j / (len(items) - 1))
         text(draw, (x, 128), label, 21, color, True)
         with Image.open(path) as im:
             panel.paste(im.convert("RGB").crop((945, 756, 1386, 1062)), (x, 173))
@@ -182,7 +195,7 @@ def draw_hd(images, items, stats, profiles):
         x = 98 + i * 698 / 6
         text(draw, (x - 15, 845), str(cy - 111 + 37 * i), 16, muted)
     text(draw, (808, 845), "y", 16, muted)
-    for j in (2, 1, 0, 3):
+    for j in [*reversed(range(len(items) - 1)), len(items) - 1]:
         draw.line(
             [(98 + i * 698 / 222, 834 - 230 * value / top) for i, value in enumerate(values[j])],
             fill=colors[j],

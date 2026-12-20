@@ -14,20 +14,26 @@ def cases():
         for name, (_, threshold) in configs.items():
             w = 1920 if hd else size(name)[0]
             key = f"{name}:{w}"
-            if hd and name in ("ring", "whisky", "water"):
+            tiled = hd and name in ("ring", "whisky", "water")
+            if hd and name in ("ring", "whisky"):
                 yield f"hd:{key}"
-            if not hd or name != "ring":
+            if not tiled:
                 yield f"full:{key}"
-            if hd and name == "ring":
+            if hd and name == "water":
+                yield "band0:water:640"
+                for i in range(8):
+                    yield f"band{i}:{key}"
+                yield f"stitch:{key}"
+            if hd and name == "whisky":
                 yield f"full:{key}:0x768"
-            yield f"adaptive:{key}:0.010" + ("x768" if hd and name == "ring" else "")
+            yield f"adaptive:{key}:0.010" + ("x768" if tiled else "")
             if not hd:
                 yield f"adaptive42:{key}:0.010"
             for limit in (1536, 3072) if hd else (1536, 3072, 6144):
-                if name == "perfume_glass" and limit == 6144:
+                if (name == "perfume_glass" and limit == 6144) or (name == "ring" and hd and limit == 3072):
                     # Discarded Cycles Metal frame. Keep the failed setting off the replay list.
                     continue
-                yield f"tier{limit}:{key}:0.010" + ("x768" if hd and name == "ring" else "")
+                yield f"tier{limit}:{key}:0.010" + ("x768" if tiled else "")
             yield f"nb:{key}:original:fdc:3072:{threshold}:42:1"
             yield "nb:" + key + ":" + candidate(name, w).replace("-", ":")
             if name == "ring":

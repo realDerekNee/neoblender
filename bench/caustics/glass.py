@@ -28,6 +28,9 @@ def cy(name, w, stage, arg="0"):
             for i, p in enumerate(parts)
         )
         arg = ",".join(str(dest / f"part{i}.exr") for i in range(8))
+    elif stage == "stitch":
+        stitch(dest, w)
+        return
     out = dest / (stage + ".json")
     if out.exists():
         return
@@ -68,10 +71,45 @@ def cy(name, w, stage, arg="0"):
     (rec,) = [json.loads(s[7:]) for s in lines if s.startswith("RECORD ")]
     if not stage.startswith("part"):
         img = Image.open(dest / (("ref" if stage == "combine" else stage) + ".png"))
-        assert img.size == (w, w * 9 // 16)
+        height = w * 9 // 16
+        assert img.size == (w, height // 8 if stage.startswith("band") else height)
         img.verify()
     out.write_text(json.dumps(rec, indent=2))
     print(name, w, stage, round(rec.get("ms", 0)), flush=True)
+
+
+def stitch(dest, w):
+    """Join nonoverlapping full-sample camera borders without modifying pixel values."""
+    h = w * 9 // 16
+    info = dest / "combine.json"
+    if info.is_file():
+        return
+    records = [json.loads((dest / f"band{i}.json").read_text()) for i in range(8)]
+    frame = Image.new("RGB", (w, h))
+    for i, r in enumerate(records):
+        assert r["scene"] == dest.parent.name and r["stage"] == f"band{i}"
+        assert (r["w"], r["h"], r["y0"], r["y1"]) == (w, h, h * (7 - i) // 8, h * (8 - i) // 8)
+        assert (r["seed"], r["count"], r["spp"], r["offset"], r["device"]) == (117, 8192, 8192, 0, "metal")
+        assert not r["denoise"] and not r["threshold"]
+        assert all(records[0][k] == r[k] for k in ("clamp", "glossy", "look", "exposure", "version"))
+        with Image.open(dest / f"band{i}.png") as tile:
+            assert tile.size == (w, h // 8)
+            frame.paste(tile.convert("RGB"), (0, r["y0"]))
+    frame.save(dest / "ref.png")
+    info.write_text(
+        json.dumps(
+            {
+                "scene": dest.parent.name,
+                "w": w,
+                "h": h,
+                "stage": "stitch",
+                "spp": 8192,
+                "bands": len(records),
+                "seed": 117,
+            },
+            indent=2,
+        )
+    )
 
 
 def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):

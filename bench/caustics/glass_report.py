@@ -58,9 +58,12 @@ def collect(name, w, revised=False):
         c = {}
     trial = get(rows, tag)
     original = get(rows, ctrl)
-    adaptive = get(rows, "cycles-adaptive")
-    a = json.loads((path / "cycles/adaptive.json").read_text())
-    assert abs(a["threshold"] - 0.01) < 1e-7 and a["denoise"]
+    file = path / "cycles/adaptive.json"
+    a, adaptive = {}, {}
+    if file.is_file():
+        adaptive = get(rows, "cycles-adaptive")
+        a = json.loads(file.read_text())
+        assert abs(a["threshold"] - 0.01) < 1e-7 and a["denoise"]
     panel = {
         "name": name,
         "w": w,
@@ -83,14 +86,14 @@ def collect(name, w, revised=False):
         "adaptive_tile": a.get("auto_tile", ""),
         "fixed_tile": c.get("auto_tile", ""),
         "cycles_ms": round(c["ms"], 2) if c else "",
-        "adaptive_ms": adaptive["first"],
-        "adaptive_seed": a["seed"],
+        "adaptive_ms": adaptive.get("first", ""),
+        "adaptive_seed": a.get("seed", ""),
         "adaptive42_ms": next((v["first"] for v in rows if v["tag"] == "cycles-adaptive42"), ""),
         "original_ms": original["first"],
         "ms": ms,
         "warm_ms": trial["warm"],
         "fixed_ratio": round(c["ms"] / ms, 3) if c else "",
-        "adaptive_ratio": round(float(adaptive["first"]) / ms, 3),
+        "adaptive_ratio": round(float(adaptive["first"]) / ms, 3) if adaptive else "",
         "original_ratio": round(float(original["first"]) / ms, 3),
     }
     for key, source in (("candidate", trial), ("original", original), ("adaptive", adaptive)):
@@ -106,8 +109,8 @@ def collect(name, w, revised=False):
             "subject_bias",
             "receiver_bias",
         ):
-            row[key + "_" + metric] = source[metric]
-    return row, [panel, second]
+            row[key + "_" + metric] = source.get(metric, "")
+    return row, [panel, second] if adaptive else [panel]
 
 
 def grid(rows, hd, revised=False):
@@ -121,7 +124,7 @@ def grid(rows, hd, revised=False):
     text(
         dr,
         (28, 73),
-        "原像素局部    ·    左列为固定 8192    ·    右列倍数对比另测的 Cycles 自适应加降噪",
+        "原像素局部    ·    左列为固定 8192    ·    右侧两列为渲染时间和对左列整图的 PSNR",
         18,
         muted,
     )
@@ -146,14 +149,16 @@ def grid(rows, hd, revised=False):
         for j, file in enumerate([src, out / get(r, ctrl)["png"], out / get(r, row["tag"])["png"]]):
             xx = 28 + j * (tile + 12)
             lead = label[n] + "   " if j == 0 else ""
-            tail = f"     {row['adaptive_ratio']:.2f}×" if j == 2 else ""
+            tail = ""
+            if j:
+                key = "original_psnr" if j == 1 else "candidate_psnr"
+                tail = f"     {float(row[key]):.2f} dB"
             text(dr, (xx, yy), lead + times[j] + tail, 18, (ink, gold, teal)[j])
             board.paste(openpng(file).crop((x0, y0, x0 + tile, y0 + h)), (xx, yy + 36))
     text(
         dr,
         (28, 190 + 4 * (h + 64)),
-        "秒数为整帧首张，含建图与所选降噪。自适应 Cycles 上限 8192，阈值 0.010。"
-        + ("钻戒启用 768 像素分块。" if hd else ""),
+        "秒数为整帧首张，含建图与所选降噪。分段合成图只参与画质评价，时间不相加。",
         16,
         muted,
     )
