@@ -1,0 +1,5 @@
+previous,current,stream,same_reference_png,same_count_rows,same_source_frames,same_decoded_frames,first_decoded_difference,max_rgb_difference,mean_abs_rgb_difference
+R6,R7,attic-64,0,,0,0,0,101,0.32340791377314815
+R6,R7,attic,0,0,0,0,0,99,0.2764997026105967
+R7,R8,attic-64,20,,221,220,0,48,0.02002500415273491
+R7,R8,attic,20,240,240,240,,0,0.0

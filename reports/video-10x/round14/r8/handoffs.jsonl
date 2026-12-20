@@ -1,2 +1,12 @@
 {"event": "acquired", "task": "R14-R8-audit", "inode": 153029911, "wait": 1201.3033452918753, "begin": 1797790626.783848, "pid": 15102, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797789394.4790301, "ready": 1797789425.4889522, "cooldown": 30.999449253082275}}
 {"task": "R14-R8-audit", "event": "released", "at": 1797790636.093749}
+{"event": "acquired", "task": "R14-R8-attic-F000", "inode": 153051683, "wait": 834.7521139997989, "begin": 1797791501.843638, "pid": 17220, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797790636.093749, "ready": 1797790667.096173, "cooldown": 30.99930715560913}}
+{"task": "R14-R8-attic-F000", "event": "released", "at": 1797791574.206302}
+{"event": "acquired", "task": "R14-R8-attic-ref256-0", "inode": 153073130, "wait": 993.8541555411648, "begin": 1797792599.063203, "pid": 17220, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797791574.206302, "ready": 1797791605.216129, "cooldown": 30.743568897247314}}
+{"task": "R14-R8-attic-ref256-0", "event": "released", "at": 1797792798.975393}
+{"event": "acquired", "task": "R14-R8-attic-64-F000", "inode": 153113188, "wait": 930.6113479579799, "begin": 1797793760.589531, "pid": 17220, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797792798.975393, "ready": 1797792829.98524, "cooldown": 30.991326093673706}}
+{"task": "R14-R8-attic-64-F000", "event": "released", "at": 1797793954.801049}
+{"event": "acquired", "task": "R14-R8-attic-64-F080", "inode": 153155188, "wait": 1866.432739708107, "begin": 1797795852.2244961, "pid": 17220, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797793954.801049, "ready": 1797793985.801769, "cooldown": 30.99914002418518}}
+{"task": "R14-R8-attic-64-F080", "event": "released", "at": 1797796045.7600682}
+{"event": "acquired", "task": "R14-R8-attic-64-F160", "inode": 153185895, "wait": 1722.3204208328389, "begin": 1797797799.0766232, "pid": 17220, "exclusive": true, "shlock": true, "method": "shared gpu_lock FIFO + verified flock", "handoff": {"previous_release_or_receipt": 1797796045.7600682, "ready": 1797796076.766017, "cooldown": 30.99867010116577}}
+{"task": "R14-R8-attic-64-F160", "event": "released", "at": 1797797988.725661}

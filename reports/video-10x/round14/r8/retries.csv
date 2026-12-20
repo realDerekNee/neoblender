@@ -1,0 +1,9 @@
+scene,stream,log,first,action,frame,attempt_sample,failed_process_s,discarded_readbacks,reason
+attic,base,000/stock-000-0.log,0,restart_frame,4,34,,,"nb: retrying Metal shutter from sample zero at sample 34 (shutter replay mismatch at (63, 55))"
+attic,base,000/stock-000-0.log,0,restart_frame,5,61,,,"nb: retrying Metal shutter from sample zero at sample 61 (shutter replay mismatch at (63, 55))"
+attic,base,040/stock-040-0.log,40,restart_frame,51,41,,,"nb: retrying Metal shutter from sample zero at sample 41 (shutter replay mismatch at (63, 55))"
+attic,base,060/stock-060-0.log,60,restart_frame,63,8,,,nb: retrying Metal shutter from sample zero at sample 8 (Metal animation render failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang))
+attic,base,080/stock-080-0.log,80,restart_frame,93,7,,,nb: retrying Metal shutter from sample zero at sample 7 (Metal animation render failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang))
+attic,base,100/stock-100-0.log,100,restart_frame,105,50,,,nb: retrying Metal shutter from sample zero at sample 50 (Metal animation render failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang))
+attic,base,100/stock-100-0.log,100,restart_frame,110,1,,,"nb: retrying Metal shutter from sample zero at sample 1 (shutter replay mismatch at (63, 55))"
+attic,base,100/stock-100-0.log,100,restart_frame,119,17,,,"nb: retrying Metal shutter from sample zero at sample 17 (shutter replay mismatch at (63, 55))"
