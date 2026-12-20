@@ -58,6 +58,29 @@ class Session(unittest.TestCase):
         self.assertEqual(sent[1], dict(op="render", seed=978, tag="other", spp=4))
         self.assertEqual(sent[2], dict(op="close"))
 
+
+    def test_streamed_miss_retains_refined_scene(self):
+        from unittest.mock import Mock
+
+        (self.folder / "inputs.json").unlink()
+        hosts = Mock()
+        hosts.capture.return_value = (dict(tiles=1, atlas_side=4, capture_ms=24.),
+                                      dict(file_to_png_ms=42., refinement={"file_to_full_ms": 80.}))
+        r = resident.Resident(self.root, hosts)
+        r.wait = Mock(return_value='{"device":"metal"}')
+        sent = []
+        r.send = sent.append
+        with patch.object(resident.subprocess, "Popen"):
+            a = r.render(self.request)
+            b = r.render(dict(self.request, tag="reopen"))
+        self.assertFalse(a["cache_hit"])
+        self.assertEqual(a["file_to_png_ms"], 42.)
+        self.assertEqual(a["refinement"]["file_to_full_ms"], 80.)
+        self.assertTrue(b["scene_resident"])
+        self.assertEqual(a["open_id"], b["open_id"])
+        self.assertEqual(sent, [dict(op="render", seed=42, tag="reopen", spp=4)])
+        hosts.capture.assert_called_once()
+
     def test_mutation_during_render(self):
         def wait(prefix, lines):
             if prefix == "RESULT ":
@@ -107,3 +130,21 @@ class Streaming(unittest.TestCase):
                 self.assertEqual(list(task.stdout), [f"RESULT {i}\n"])
                 self.assertEqual(task.wait(timeout=0), 0)
         self.assertEqual(sink.getvalue().count("END\n"), 2)
+
+    def test_renderer_handoff_ends_at_result(self):
+        import io
+        from types import SimpleNamespace
+        from pool import MetalJob
+
+        stream = io.StringIO('PREVIEW {}\nRESULT {"frame":1}\nRESULT {"frame":2}\nREADY\n')
+        sink = io.StringIO()
+        proc = SimpleNamespace(stdout=stream, stdin=sink)
+        with MetalJob(proc, {"tag": "first"}, 123) as task:
+            task.write("geometry\n")
+            task.close()
+            self.assertEqual(list(task.stdout), ['PREVIEW {}\n', 'RESULT {"frame":1}\n'])
+            self.assertEqual(task.wait(timeout=0), 0)
+        first, second = sink.getvalue().splitlines()
+        self.assertEqual(json.loads(first), dict(tag="first", keep_open=True, request_ns=123))
+        self.assertEqual(second, 'geometry')
+        self.assertEqual(stream.readline(), 'RESULT {"frame":2}\n')

@@ -289,3 +289,24 @@ each of `--tag cycles`, `--tag refA` and `--tag refB`. Run `gate.py` as
 in round 2. Run `disagreement.py path/to/cycles candidate.png ...` for
 per-cell cross-products and signed RGB biases. These values help locate
 errors and never enter rendering or the acceptance test.
+
+Use `resident.py --stream-misses` for the combined path. It starts Blender
+workers lazily, keeps a single Metal renderer and sends a streaming request
+when inputs are missing or invalid. The first PNG uses the requested
+`mip_size` (default 192). The `PREVIEW` record marks that file. The same
+renderer receives the full-resolution pages, writes the refined PNG and
+retains its buffers. The next request can render at full resolution immediately
+after validation. A scene switch preserves only the device and pipeline
+states. EOF stops both services. Example under the shared lock:
+
+```sh
+printf '%s\n' '{"name":"classroom","tag":"first","height":180,"spp":8}' '{"name":"classroom","tag":"again","height":180,"spp":8}' | python3 bench/first_frame/resident.py target/stream --stream-misses --still-only --shader-cache target/stream/metal
+```
+
+Each `RESULT` contains the time to the first PNG (`file_to_png_ms`) and the
+time to validation after the entire request (`request_complete_ms`).
+For a streaming miss, `refinement.file_to_full_ms` also includes the initial
+preview and the full chart pass. For a disk hit or a resident redraw there
+is one PNG and the timing includes the final manifest check. Only accept
+a completed request with a stable source. The first PNG of a failed
+refinement does not qualify for timings.

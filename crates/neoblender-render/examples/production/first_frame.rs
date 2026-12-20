@@ -155,6 +155,14 @@ fn register_page(
     paths
 }
 
+/// Multi-request processes cannot use a process-wide launch time.
+pub fn launch_ns(job: &Value) -> Option<u128> {
+    job["request_ns"]
+        .as_u64()
+        .map(u128::from)
+        .or_else(|| std::env::var("NB_BENCH_LAUNCH_NS").ok().map(|v| v.parse().unwrap()))
+}
+
 pub fn refine(
     still: &mut PreparedMetalStill<'_>,
     out: &Path,
@@ -185,7 +193,7 @@ pub fn refine(
     image
         .save_png(&out.join(format!("{}-full.png", job["tag"].as_str().unwrap())))
         .unwrap();
-    let ns = std::env::var("NB_BENCH_LAUNCH_NS").unwrap().parse::<u128>().unwrap();
+    let ns = launch_ns(job).unwrap();
     let finish = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -308,8 +316,12 @@ pub fn resident() {
         }
         let job: Value = serde_json::from_str(&line).unwrap();
         assert!(job["keep_open"] == true && job["direct"] == true && job["runs"] == 1);
-        assert!(job["ref"] == false && job["chunks"] == 1 && job["atlas"].is_number());
-        assert!(job["live"].is_null() && job["mip_size"].is_null() && job["await_capture"].is_null());
+        assert!(job["ref"] == false && job["chunks"] == 1 && job["live"].is_null());
+        if job["await_capture"] == true {
+            assert!(job["stream_charts"] == true && job["mip_size"].is_u64() && job["request_ns"].is_u64());
+        } else {
+            assert!(job["atlas"].is_number() && job["mip_size"].is_null());
+        }
         super::run_job(job);
         neoblender_render::clear_registered_images();
     }

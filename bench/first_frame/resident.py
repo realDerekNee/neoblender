@@ -5,6 +5,7 @@ the device and PSOs, never the previous scene. Only a matching generation
 can reuse the last scene's geometry, acceleration structure and charts.
 """
 import argparse
+from contextlib import ExitStack, suppress
 import json
 import os
 from pathlib import Path
@@ -38,8 +39,9 @@ def request(root, row):
 
 
 class Resident:
-    def __init__(self, root):
+    def __init__(self, root, hosts=None):
         self.root = root
+        self.hosts = hosts
         self.proc = None
         self.current = None
         self.opens = 0
@@ -49,7 +51,10 @@ class Resident:
 
     def __exit__(self, *exc):
         if self.proc:
-            self.proc.stdin.close()
+            if exc[0] and self.proc.poll() is None:
+                self.proc.terminate()
+            with suppress(BrokenPipeError):
+                self.proc.stdin.close()
             with self.proc:
                 # EOF ends the inner scene loop AND the outer service loop.
                 tail = self.proc.stdout.read()
@@ -84,6 +89,7 @@ class Resident:
         reuse = gen is not None and gen == self.current
         job.update(cache_hit=gen is not None, scene_resident=reuse, service_start=fresh,
                    lookup_ms=(time.time_ns()-started)/1e6)
+        result = None
         if not reuse:
             if not fresh:
                 self.send(dict(op="close"))
@@ -92,27 +98,37 @@ class Resident:
             if not gen:
                 # Populate an empty or invalid generation using Blender. Never
                 # promote just-written files if a source changed during capture.
-                capture = dict(job, parallel_geometry=True)
-                exported, _ = driver.launch(driver.blender(src, "capture", capture), folder / "capture.log", started)
+                if self.hosts:
+                    exported, result = self.hosts.capture(src, folder, job, started, row.get("mip_size", 192), self.proc)
+                    capture = job
+                else:
+                    capture = dict(job, parallel_geometry=True)
+                    exported, _ = driver.launch(driver.blender(src, "capture", capture), folder / "capture.log", started)
+                    exported["capture_ms"] = (time.time_ns()-started)/1e6
                 if (source != cache.inputs(src, driver.BLENDER)
                         or not cache.publish(folder, source, started, dict(exported, height=job["height"]))):
                     raise RuntimeError("unstable inputs during capture")
                 gen = cache.generation(folder, source, job["height"])
                 if not gen:
                     raise RuntimeError("capture did not produce a complete generation")
-                exported.update(cached=True, capture_ms=(time.time_ns()-started)/1e6)
+                exported["cached"] = True
                 driver.record(folder / "capture.json", exported, dict(capture, tag="capture"))
+                driver.record(folder / (job["tag"] + "-capture.json"), exported, dict(capture, tag="capture"))
             self.opens += 1
-            self.send(dict(job, keep_open=True, direct=True, atlas=gen["side"]))
+            if result is None:
+                self.send(dict(job, keep_open=True, direct=True, atlas=gen["side"]))
         else:
             self.send(dict(op="render", seed=job["seed"], spp=job["spp"], tag=job["tag"]))
-        result = json.loads(self.wait("RESULT ", lines))
+        if result is None:
+            result = json.loads(self.wait("RESULT ", lines))
+            result["stages"] = driver.metric_totals("".join(lines))
+            (folder / (job["tag"] + ".log")).write_text("".join(lines))
         if gen != cache.generation(folder, cache.inputs(src, driver.BLENDER), job["height"]):
             raise RuntimeError("inputs changed during rendering")
         self.current = gen
-        result.update(direct=True, resident=True, stages=driver.metric_totals("".join(lines)), open_id=self.opens,
-                      file_to_png_ms=(time.time_ns()-started)/1e6)
-        (folder / (job["tag"] + ".log")).write_text("".join(lines))
+        elapsed = (time.time_ns()-started)/1e6
+        result.setdefault("file_to_png_ms", elapsed)
+        result.update(direct=True, resident=True, open_id=self.opens, request_complete_ms=elapsed)
         driver.record(folder / (job["tag"] + ".json"), result, job)
         return dict(job, **result)
 
@@ -120,10 +136,14 @@ class Resident:
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("root", type=Path)
+    p.add_argument("--stream-misses", action="store_true", help="stream fresh scenes from reusable Blender processes")
     driver.shader_options(p)
     args = p.parse_args()
     driver.setup(args)
-    with Resident(args.root) as renderer:
+    with ExitStack() as stack:
+        from pool import Hosts
+        hosts = stack.enter_context(Hosts()) if args.stream_misses else None
+        renderer = stack.enter_context(Resident(args.root, hosts))
         for line in sys.stdin:
             result = renderer.render(json.loads(line))
             print("RESULT", json.dumps(result, allow_nan=False), flush=True)

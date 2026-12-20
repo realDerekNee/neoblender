@@ -18,19 +18,27 @@ class Job:
     """One framed exchange. Drain output and close input before reuse."""
 
     def __init__(self, proc, src, started, job, charts):
+        self.start(proc, dict(job=job, charts=charts, src=str(src), started=started), charts)
+
+    def start(self, proc, payload, charts, metal=False):
         self.proc = proc
-        self.stdin = self if charts else None
+        self.metal = metal
+        self.stdin = self if charts or metal else None
         self.stdout = self.output()
         self.returncode = None
         self.done = threading.Event()
         self.closed = False
-        proc.stdin.write(json.dumps(dict(job=job, charts=charts, src=str(src), started=started)) + "\n")
+        proc.stdin.write(json.dumps(payload) + "\n")
         proc.stdin.flush()
 
     def output(self):
         try:
             for line in self.proc.stdout:
-                if line.strip() == "NB_HOST_DONE":
+                if self.metal and line.startswith("RESULT "):
+                    yield line
+                    self.returncode = 0
+                    return
+                if not self.metal and line.strip() == "NB_HOST_DONE":
                     self.returncode = 0
                     return
                 yield line
@@ -47,7 +55,7 @@ class Job:
             self.terminate()
 
     def close(self):
-        if not self.closed:
+        if not self.metal and not self.closed:
             self.closed = True
             self.write("END\n")
             self.flush()
@@ -68,6 +76,13 @@ class Job:
 
     def kill(self):
         self.proc.kill()
+
+
+class MetalJob(Job):
+    """End a capture at RESULT and leave the renderer inside redraw()."""
+
+    def __init__(self, proc, payload, started):
+        self.start(proc, dict(payload, keep_open=True, request_ns=started), False, metal=True)
 
 
 class Hosts(ExitStack):
@@ -107,14 +122,10 @@ class Hosts(ExitStack):
                 raise RuntimeError("Blender host failed during startup")
         return keys, bool(pending)
 
-    def render(self, root, row):
-        start = time.time_ns()
-        src, folder, job = request(root, row)
-        folder.mkdir(parents=True, exist_ok=True)
-        mip = row.get("mip_size", 192)
+    def capture(self, src, folder, job, start, mip, renderer=None):
+        """Capture into a new or already waiting Metal process."""
         if mip not in (48, 96, 192):
             raise ValueError("unsupported chart size")
-        source = cache.inputs(src, driver.BLENDER)
         keys, startup = self.prepare(job["name"], 5)
         job.update(mip_size=mip, chart_workers=2, bake_threads=5, stream_charts=True,
                    eager_shaders=True, parallel_geometry=True, blender_pool=True,
@@ -125,7 +136,17 @@ class Hosts(ExitStack):
             key = keys[0 if slot is None else slot+1]
             return Job(self.processes[key], src, start, data, slot is not None)
 
-        captured, result = driver.pipeline(src, folder, job, start, open_job)
+        def open_renderer(payload):
+            return MetalJob(renderer, payload, start)
+
+        return driver.pipeline(src, folder, job, start, open_job, open_renderer if renderer else None)
+
+    def render(self, root, row):
+        start = time.time_ns()
+        src, folder, job = request(root, row)
+        folder.mkdir(parents=True, exist_ok=True)
+        source = cache.inputs(src, driver.BLENDER)
+        captured, result = self.capture(src, folder, job, start, row.get("mip_size", 192))
         if source != cache.inputs(src, driver.BLENDER):
             raise RuntimeError("source modified during capture")
         captured["cached"] = cache.publish(folder, source, start, dict(captured, height=job["height"]))

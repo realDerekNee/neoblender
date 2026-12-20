@@ -207,7 +207,7 @@ def predict_glass(src):
     return b"ShaderNodeBsdfGlass" in block or b"ShaderNodeBsdfRefraction" in block
 
 
-def pipeline(src, folder, job, start, open_job=None):
+def pipeline(src, folder, job, start, open_job=None, open_renderer=None):
     """Start Metal alongside Blender, hand off as soon as scene.json and the last atlas are closed."""
     capture_log = folder / "capture.log"
     metal_log = folder / (job["tag"] + ".log")
@@ -221,9 +221,10 @@ def pipeline(src, folder, job, start, open_job=None):
     progressive = bool(job.get("mip_size"))
     with ExitStack() as stack, metal_log.open("w") as f, capture_log.open("w") as cap:
         baker = ChartWorkers(stack, folder, job, src, env, open_job) if job.get("stream_charts") else None
-        with subprocess.Popen([BINARY, json.dumps(payload)], stdin=subprocess.PIPE,
-                              stdout=subprocess.PIPE if progressive else f,
-                              stderr=subprocess.STDOUT, env=env, text=True) as worker:
+        process = open_renderer(payload) if open_renderer else subprocess.Popen(
+            [BINARY, json.dumps(payload)], stdin=subprocess.PIPE, stdout=subprocess.PIPE if progressive else f,
+            stderr=subprocess.STDOUT, env=env, text=True)
+        with process as worker:
             events = Events(worker, f) if progressive else None
             try:
                 capture = open_job(job) if open_job else subprocess.Popen(

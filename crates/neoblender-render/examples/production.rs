@@ -558,12 +558,12 @@ fn run_job(mut job: Value) {
         }
         if i == 0 && chunks == 1 && !probe {
             im.save_png(&png).unwrap();
-            if let Ok(ns) = std::env::var("NB_BENCH_LAUNCH_NS") {
+            if let Some(ns) = first_frame::launch_ns(&job) {
                 let finish = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
                     .unwrap()
                     .as_nanos();
-                launch_to_png_ms = Some((finish - ns.parse::<u128>().unwrap()) as f64 / 1.0e6);
+                launch_to_png_ms = Some((finish - ns) as f64 / 1.0e6);
             }
         }
         let refinement = if job["mip_size"].is_number() {
