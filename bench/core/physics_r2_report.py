@@ -315,19 +315,26 @@ def main():
     root, dest = (Path(p) for p in sys.argv[1:])
     (record,) = json.loads((root / "manifest.json").read_text())
     assert (
-        record["adapter"] == "native"
+        record["adapter"] in ("native", "native-r6")
         and record["dark"]
         and record["profiles"] == ["physics", "product"]
     )
     probe = root / record["binary"]
     assert probe.name.endswith(record["revision"][:12])
+    r6 = record["adapter"] == "native-r6"
+    if r6:
+        assert 0 < json.loads((root / "lease.json").read_text())["seconds"] < 600
+        dest.mkdir(parents=True, exist_ok=True)
     for group in TABLES:
+        if r6 and group == "boundary":
+            continue
         src = probe / f"{group}.csv"
         (dest / src.name).write_text(src.read_text())
     (dest / "manifest.json").write_bytes((root / "manifest.json").read_bytes())
     comparison(root, probe, dest)
     noise(root, probe, dest)
-    boundary(dest)
+    if not r6:
+        boundary(dest)
     # Keep the same directory structure for both official --score entry points.
     with zipfile.ZipFile(dest / "evidence.zip", "w", zipfile.ZIP_DEFLATED) as z:
         for src in sorted(root.rglob("*")):

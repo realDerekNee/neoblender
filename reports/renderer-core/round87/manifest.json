@@ -1,0 +1,16 @@
+[
+  {
+    "profiles": [
+      "physics",
+      "product"
+    ],
+    "binary": "probe-0-d1ab6d8007d5",
+    "dark": true,
+    "dark_denoiser": "oidn-quality-metal",
+    "mirror": false,
+    "revision": "d1ab6d8007d55bb042864a9888f915b82e0364c2",
+    "ref": "d1ab6d8007d55bb042864a9888f915b82e0364c2",
+    "adapter": "native-r6",
+    "probe_sha256": "ab0606539452383586943e08af17dd98b11580767c513c9298e6246d2af9c4a5"
+  }
+]

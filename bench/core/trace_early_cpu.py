@@ -73,11 +73,11 @@ def instrument(src):
 
 
 def run(root, version=86):
-    assert version in (86, 88)
+    assert version in (86, 88, 89)
     d = root / f"round{version}"
     d.mkdir(parents=True, exist_ok=True)
     film.BUILD = pm.work / f"cpu-early{version}"
-    film.SRC = pm.work / f"source-v{version}"
+    film.SRC = pm.work / f"source-v{min(version, 88)}"
     if not film.BUILD.exists():
         shutil.copytree(film.SRC, film.BUILD)
     filt = film.prepare(instrument=instrument)
@@ -101,7 +101,29 @@ def run(root, version=86):
                     if sc == SAFE[0]
                     else [(4, 96), (4, 128), (8, 96)]
                 )
-            for first, spp in experiments:
+            grid = [(n, s, "0.05") for n, s in experiments]
+            if version == 89:
+                # The aperture, Cycles reference, beauty net, and all ray
+                # depths are fixed. Vary only the Neo allocation policy.
+                grid = (
+                    [
+                        (4, 56, "0.05"),
+                        (4, 64, "0.07"),
+                        (4, 80, "0.09"),
+                        (4, 96, "0.12"),
+                        (4, 112, "0.16"),
+                    ]
+                    if sc == SAFE[0]
+                    else [
+                        (4, 80, "0.035"),
+                        (4, 96, "0.035"),
+                        (4, 96, "0.02"),
+                        (8, 80, "0.05"),
+                        (8, 96, "0.075"),
+                        (8, 112, "0.1"),
+                    ]
+                )
+            for first, spp, threshold in grid:
                 with tempfile.TemporaryDirectory(dir=pm.work) as tmp:
                     td = Path(tmp)
                     env = {
@@ -109,7 +131,7 @@ def run(root, version=86):
                         "NB_RENDER_CORE": "1",
                         "NB_PHYSICS_REFERENCE": str(int(version == 86)),
                         "NB_CORE_GUIDE_HDR": "1",
-                        "NB_ADAPTIVE": "0.05",
+                        "NB_ADAPTIVE": threshold,
                         "NB_ADAPTIVE_MIN": str(first),
                         "NB_DUMP_AOV": str(td / "raw"),
                         "SEED": str(seed),
@@ -138,7 +160,7 @@ def run(root, version=86):
                         if first < spp
                         else spp
                     )
-                    for step in [16, 32]:
+                    for step in [32] if version == 89 else [16, 32]:
                         proc = subprocess.run(
                             [filt, tmp, tmp, "true", str(sc == SAFE[1]).lower()],
                             env={**film.ENV, "TRIAL_STEP": str(step)},
@@ -158,6 +180,7 @@ def run(root, version=86):
                                     "seed": seed,
                                     "spp": spp,
                                     "first": first,
+                                    "threshold": threshold,
                                     "avg": avg,
                                     "step": step,
                                     "width": int(width),
@@ -174,6 +197,7 @@ def run(root, version=86):
                             seed,
                             first,
                             spp,
+                            threshold,
                             round(avg, 2),
                             step,
                             width,

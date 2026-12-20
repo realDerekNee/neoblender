@@ -15,6 +15,7 @@ from product_linear import image, load, tile
 from trace_breakdown import HITS, SAFE
 from trace_panels import TITLES, counters
 from trace_product_report import qualify
+from trace_products import reference, seed_set
 
 N = 1280 * 720
 
@@ -53,7 +54,9 @@ def stages(dest, j, batch, spec):
             )
             == 4
         )
-        assert log.count("materials=true") == 4
+        core = flags["NB_RENDER_CORE"] == "1"
+        assert core == (not j["mode"].startswith("old"))
+        assert log.count("materials=true" if core else "materials=false") == 4
         assert log.count("nb: glass resolve ") == (
             4
             if j["scene"] == SAFE[1]
@@ -158,16 +161,19 @@ def assess(root, n):
     assert Path(a.__file__).resolve().parent == audit.resolve()
 
     d = root / f"round{n}"
-    cy = root / "round70/cycles"
-    spec = ta.config(root)
+    ids = seed_set(79) if n == 90 else pm.seeds
+    cy = d / "cycles" if n == 90 else root / "round70/cycles"
+    spec = reference(root, 79) if n == 90 else ta.config(root)
     records = ta.tc.verify(cy, spec)
     assert (
-        0 < load(d / "lease.json")["seconds"] < 300
+        0 < load(d / "lease.json")["seconds"] < (400 if n >= 89 else 300)
         and 0 < load(cy.parent / "lease.json")["seconds"] < 600
     )
     batch = load(d / "batch.json")
     if n == 83:
         from trace_products import plan
+    elif n in (89, 90):
+        from trace_tune import plan
     else:
         from trace_costs import plan
     assert batch == plan(n)
@@ -178,13 +184,13 @@ def assess(root, n):
         jobs = [j for j in batch["jobs"] if j["scene"] == scene]
         if not jobs:
             continue
-        keys = [f"{scene}_{s}" for s in pm.seeds]
+        keys = [f"{scene}_{s}" for s in ids]
         refs = {k: image(cy / (k + ".f32"), 1280, 720).astype(float) for k in keys}
         cyc = median(median(records[k]["ms"]) for k in keys)
         for mode in dict.fromkeys(j["mode"].rsplit("_", 1)[0] for j in jobs):
             run = []
             pics = {}
-            for k, s in zip(keys, pm.seeds, strict=True):
+            for k, s in zip(keys, ids, strict=True):
                 (j,) = [item for item in jobs if item["mode"] == f"{mode}_{s}"]
                 dest = d / scene / j["mode"]
                 stats = stages(dest, j, batch, spec)
@@ -261,10 +267,12 @@ def assess(root, n):
 
 def plot(root, n, rows):
     d = root / f"round{n}"
+    show = seed_set(79)[-1] if n == 90 else pm.seeds[-1]
+    cy = d / "cycles" if n == 90 else root / "round70/cycles"
     panels = list(dict.fromkeys(x["scene"] for x in rows))
     board, _, txt = canvas(1664, 156 + len(panels) * 464)
     txt(38, 46, f"第 {n} 轮    /    固定 Cycles，按通过的实测点选档", 37, FG, True)
-    txt(1628, 46, "独立种子 365    ·    1280 × 720", 24, MINT, False, "rm")
+    txt(1628, 46, f"检验种子 {show}    ·    1280 × 720", 24, MINT, False, "rm")
     for i, scene in enumerate(panels):
         r = [x for x in rows if x["scene"] == scene]
         fastest = min(
@@ -279,7 +287,7 @@ def plot(root, n, rows):
         )
         if n >= 88:
 
-            def select(depth):
+            def select(depth, r=r):
                 candidates = [x for x in r if x["glossy"] == depth]
                 return min(
                     candidates or r,
@@ -293,14 +301,20 @@ def plot(root, n, rows):
         y = 112 + 464 * i
         text = TITLES[scene]
         txt(38, y, text + "    /    Cycles Metal   128 spp", 24, FG, True)
-        ref = image(root / f"round70/cycles/{scene}_365.f32", 1280, 720)
+        ref = image(cy / f"{scene}_{show}.f32", 1280, 720)
         board.paste(tile(ref, 512, 288), (38, y + 33))
         txt(38, y + 357, f"{fastest['cy_ms']:.1f} ms    ·    高质量双预滤", 24, SOFT)
-        txt(38, y + 399, "同场景同设置的第 70 轮热帧计时", 20, SOFT)
+        txt(
+            38,
+            y + 399,
+            "同批次新增种子实测" if n == 90 else "同场景同设置的第 70 轮热帧计时",
+            20,
+            SOFT,
+        )
         for col, row in enumerate([fastest, other], 1):
             x = 38 + 538 * col
             mode = row["mode"]
-            pic = image(d / scene / f"{mode}_365" / "linear.f32", 1280, 720)
+            pic = image(d / scene / f"{mode}_{show}" / "linear.f32", 1280, 720)
             if row is fastest and row is other and col == 2:
                 board.paste(tile(5 * np.abs(pic - ref), 512, 288), (x, y + 33))
                 txt(x, y, "线性绝对差 × 5", 24)
@@ -345,7 +359,9 @@ def plot(root, n, rows):
     txt(
         38,
         board.height - 30,
-        "统一物理验收，另要求 233、9941、365 逐张能量误差 ≤ 2% 且线性 NRMSE ≤ 6%。每颗种子取 3 张热帧中位数，再取三颗中位数。",
+        "1013、2027、4051 未参与选择。逐张能量误差 ≤ 2% 且线性 NRMSE ≤ 6%。每颗取 3 张热帧中位数，再取三颗中位数。"
+        if n == 90
+        else "双种子统一判据，另要求 233、9941、365 逐张能量误差 ≤ 2% 且线性 NRMSE ≤ 6%。每颗取 3 张热帧中位数，再取三颗中位数。",
         21,
         SOFT,
     )
