@@ -1,0 +1,132 @@
+"""Rebuild the R6 product sample from films and flag any missing 1024-spp follow-up."""
+import argparse
+from collections import Counter
+import csv
+from pathlib import Path
+
+from cohort import group
+from paired import HERE, digest
+from product import selection
+from repeat import read
+from review2 import write
+from review3 import breakdown, decisions, load_panel
+from summarize import tags
+
+
+def validate_control(path, probe):
+    counts = Counter()
+    reference = digest(HERE/"reference.py")
+    for shard in sorted(path.glob("shard-*")):
+        primary, off = shard/"product6", shard/"control6"
+        for root in (primary,off):
+            if (root/"reference.sha").read_text() != reference:
+                raise ValueError("changed Cycles reference")
+        cases = read(primary/"plan.json")["cases"]
+        for name in cases:
+            frame = name+".f32"
+            counts["frames"] += 1
+            for folder, key in ((probe,"neo"),("", "cycles")):
+                if (primary/folder/frame).read_bytes() != (off/folder/frame).read_bytes():
+                    counts[key] += 1
+    return counts
+
+
+def frozen(population, rows):
+    if (set(population) != {f"r{i}" for i in range(12000)}
+            or any(v["campaign"]!=20261220 for v,_ in population.values())
+            or selection(population) != {k:v for k,(v,_) in rows.items()}):
+        raise ValueError("different sample")
+
+
+def differences(rows, previous):
+    with previous.open() as f:
+        old = {v["case"]:v for v in csv.DictReader(f)}
+    if old.keys() != {r["case"] for r in rows}:
+        raise ValueError("mismatched comparison")
+    for r in rows:
+        v = old[r["case"]]
+        if any(v[k]!=str(r[k]) for k in ("node","unit","index","seed","lights","shape")):
+            raise ValueError("different recipes")
+        yield dict(case=r["case"],node=r["node"],unit=r["unit"],r5=v["final"],r6=r["final"],
+                   r5_spp=v["spp"],r6_spp=r["spp"],r5_nrmse=v["nrmse_pct"],r6_nrmse=r["nrmse_pct"])
+
+
+def main(source, root, out, probe, previous=None, screen=False):
+    p=root/"product"
+    population,_=load_panel(source/"open","shortgap")
+    low,version=load_panel(p/"screen",probe,profile="product6",verify=True)
+    frozen(population,low)
+    controls=validate_control(p/"screen",probe)
+    out.mkdir(parents=True,exist_ok=True)
+    raw=Counter(group(v) for _,v in low.values())
+    print("64 spp",raw,controls,flush=True)
+    if screen:
+        write(out/"screen.csv",[dict(case=k,**tags(v),screen=group(s),spp=v["spp"])
+                                for k,(v,s) in low.items()])
+        return
+    high,check=load_panel(p/"retry",probe,profile="product6",verify=True)
+    rows=list(decisions(low,high))
+    if not rows or (high and check!=version):
+        raise ValueError("different screen and follow-up kernels")
+    controls.update(validate_control(p/"retry",probe))
+    groups=list(breakdown(rows))
+    print("two-stage",groups[0],controls,flush=True)
+    write(out/"product.csv",rows)
+    write(out/"groups.csv",groups)
+    residuals=sorted((r for r in rows if r["final"]!="pass"),
+                     key=lambda r:(r["final"]!="strong",-float(r["nrmse_pct"] or 0)))
+    write(out/"failures.csv",residuals)
+    summary=groups[0]
+    revision,binary=next(iter(version))
+    n=summary["n"]
+    table=[]
+    for x in sorted((g for g in groups if g["subset"].startswith("node/")),
+                    key=lambda r:(-r["final_strong"],-r["final_resample"],r["subset"])):
+        table.append('| {node} | {n} | {screen_pass} | {retested} | {final_pass} | {final_resample} | {final_strong} | {final_black-both} | {final_black-one} |'.format(node=x["subset"][5:],**x))
+    summary_row='| 总计 | {n} | {screen_pass} | {retested} | {final_pass} | {final_resample} | {final_strong} | {final_black-both} | {final_black-one} |'.format(**summary)
+    lines=[
+        "# NeoBlender · 物理审查 R6 移植后的产品默认档",
+        "",
+        f'**二阶段通过 {summary["final_pass"]:,}/{n:,}（{summary["final_pct"]:.2f}%）。** '
+        f'剔除 {summary["final_black-both"]} 个双黑后为 {summary["final_excl_double_black_pct"]:.2f}%。'
+        f'初筛未过的 {len(high)} 景已全部复采，每个种子 1,024 样本，复判只取高采样结果。初筛通过的场景保留原判。',
+        "",
+        "## 按主材质核对",
+        "",
+        "| 主材质 | 抽样 | 初筛通过 | 复采 | 最终通过 | 接近噪声仍未过 | 明显偏差 | 双黑 | 单侧黑 |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|", *table, summary_row,
+        "",
+        f'原始 16×16、64 spp 筛查通过 {raw["pass"]}，接近噪声 {raw["resample"]}，明显偏差 {raw["strong"]}，双黑 {raw["black-both"]}，单侧黑 {raw["black-one"]}。'
+        '主材质用于定位优先级，不能单凭主材质推断像素误差的来源。',
+        "",
+        "[逐景结论](product.csv) · [分组与迁移](groups.csv) · [未过清单](failures.csv) · [移植与复现](USAGE.md)",
+        "",
+        "## 设置与证据",
+        "",
+        f'渲染代码 `{revision[:8]}`。产品档不注入 NB 开关，直接和间接钳位均为 0，光泽过滤 0，光泽上限 8。两端均关闭自适应与降噪，按原始线性 RGB 判定。主样本沿用上一批无放回抽样和两种子。物理参考档和方向性材质诊断都单独统计。',
+        "",
+        f'相同 Cycles 参数独立执行两次，Neo 对照进程显式设置 `NB_PHYSICS_UNCLAMPED=1`。共比对 {controls["frames"]:,} 对种子及快门子帧，与对照逐字节不同的文件数为 Neo {controls["neo"]}、Cycles {controls["cycles"]}。'
+        '每个有效场景均要求均值偏差不超过 2%，空间 NRMSE 不超过 6%，钳位损失差不超过 1 个百分点。未过且空间误差大于两端种子半差合成值 1.6 倍的有效场景优先排查。',
+        "",
+        f'探针 SHA-256 为 `{binary}`。']
+    if previous:
+        diff=list(differences(rows,previous))
+        write(out/"change.csv",diff)
+        gains=sum(r["r5"]!="pass" and r["r6"]=="pass" for r in diff)
+        losses=sum(r["r5"]=="pass" and r["r6"]!="pass" for r in diff)
+        old=sum(r["r5"]=="pass" for r in diff)
+        lines += ["","## 相同场景在两套默认设置下的结果","",
+                  f'已修复单位偏差的 R5 通过 {old} 景，R6 通过 {summary["final_pass"]} 景。新增通过 {gains}，失去 {losses}。两版各自与同设置的 Cycles 比较，参考图、材质模型和路径预算同时变化，不能把差值归给单个补丁。[同场景对照](change.csv)']
+    (out/"REPORT.md").write_text("\n".join(lines)+"\n")
+
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser()
+    p.add_argument("source",type=Path)
+    p.add_argument("root",type=Path)
+    p.add_argument("out",type=Path)
+    p.add_argument("--probe",default="product6")
+    p.add_argument("--previous",type=Path)
+    p.add_argument("--screen",action="store_true")
+    a=p.parse_args()
+    main(a.source,a.root,a.out,a.probe,a.previous,a.screen)

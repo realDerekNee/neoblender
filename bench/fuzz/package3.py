@@ -5,8 +5,10 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 
-def files(base):
-    for name in ("retry","fog","product","early","ports","asprobe","confirm","scale","transfer"):
+def files(base, product_only=False):
+    trees = ("product",) if product_only else (
+        "retry","fog","product","early","ports","asprobe","confirm","scale","transfer")
+    for name in trees:
         root = base/name
         if not root.is_dir():
             raise ValueError(f"missing {root}")
@@ -18,20 +20,24 @@ def files(base):
                 continue
             if item.suffix in (".json",".jsonl",".f32",".hdr",".sha") or item.name == "run.log":
                 yield item
+    if product_only:
+        for log in sorted(base.glob("*.log")):
+            yield log
+        return
     for file in ("test-guard.log","cpu-after.log","compile6.log","parallel.log",
                  "product.log","ports.log","fog.log","early.log","diagfix.log","scale.log",
                  "after-scale.log","transfer.log","r5-tests.log","test-scaled.log"):
         yield base/file
 
 
-def archive(base, dest):
+def archive(base, dest, product_only=False):
     digest = lambda content:hashlib.sha256(content).hexdigest()
     partial = dest.with_suffix(".part")
     if dest.exists() or partial.exists():
         raise FileExistsError(dest)
     leaves = {}
     with ZipFile(partial, "x", ZIP_DEFLATED, compresslevel=3,allowZip64=True) as z:
-        for p in files(base):
+        for p in files(base, product_only):
             name=p.relative_to(base).as_posix()
             data=p.read_bytes()
             if name in leaves or (p.suffix==".f32" and not data):
@@ -56,5 +62,6 @@ if __name__=="__main__":
     p=argparse.ArgumentParser()
     p.add_argument("base",type=Path)
     p.add_argument("dest",type=Path)
+    p.add_argument("--product-only",action="store_true")
     a=p.parse_args()
-    archive(a.base,a.dest)
+    archive(a.base,a.dest,a.product_only)
