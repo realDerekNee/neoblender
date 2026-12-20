@@ -833,7 +833,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     if samples.is_none() {
         samples = quality.as_deref().and_then(neoblender_render::quality_samples);
     }
-    studio_shots::prefer_core();
+    studio_shots::prefer_core_for(&session.scene);
     for out_str in &outs {
         let p = Path::new(out_str);
         // The scene handed to a mesh exporter, read back against the written file below.
@@ -1153,7 +1153,9 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         let frames = mcp::sample_timeline_frames(&session.scene, None);
         let mode = if mp4_pathtrace {
             VideoMode::PathTrace {
-                samples: pt_samples.min(64),
+                // Up to 1024 when asked (`-s`): 64 spp with the video denoiser smears fine edges (lens rings), 256
+                // measured clean on the line-up film.
+                samples: pt_samples.min(1024),
                 denoise: !no_denoise,
             }
         } else {
