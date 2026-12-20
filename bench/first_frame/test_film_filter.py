@@ -9,6 +9,17 @@ from first_open import command
 
 
 class FilmTests(unittest.TestCase):
+    def test_progress_observes_the_log_without_signalling_a_partial_film(self):
+        import io
+        from instanced_preview import record_progress
+
+        lines = ["Ready for build 130 MiB\n", "Ready to trace at 475 ms\n", "samples 8\n", "RESULT {}\n"]
+        out, marks = io.StringIO(), {}
+        with patch("instanced_preview.time.time_ns", side_effect=[2000000, 4000000, 6000000]):
+            record_progress(lines, out, 1000000, marks)
+        self.assertEqual(marks, {"build_ms": 1, "trace_ms": 3, "result_ms": 5})
+        self.assertEqual(out.getvalue(), "".join(lines))
+
     def test_phase_indices_are_a_permutation_including_odd_edges(self):
         for n in range(1, 65):
             index = film_filter.phase_order(n)

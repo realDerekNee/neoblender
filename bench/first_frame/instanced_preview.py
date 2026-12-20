@@ -126,6 +126,19 @@ def atlas_pool(stack, count, app, dest, env, backend):
     return [proc for proc, _ in procs]
 
 
+def record_progress(lines, output, start, checkpoints):
+    """Timestamp emitted progress, without using the messages as fences."""
+    for line in lines:
+        if line.startswith("Ready for build "):
+            checkpoints["build_ms"] = (time.time_ns() - start) / 1e6
+        elif line.startswith("Ready to trace at "):
+            checkpoints["trace_ms"] = (time.time_ns() - start) / 1e6
+        elif line.startswith("RESULT "):
+            checkpoints["result_ms"] = (time.time_ns() - start) / 1e6
+        output.write(line)
+        output.flush()
+
+
 def preview(args):
     from resident import driver
 
@@ -196,8 +209,12 @@ def preview(args):
                         raise RuntimeError("capture failed before its fence")
                     time.sleep(.002)
                 dispatch = time.time_ns()
+                checkpoints = {}
                 with subprocess.Popen([binary, out, str(args.spp), "42", "1", "preview"],
-                                      cwd=backend, env=env, stdout=metal, stderr=subprocess.STDOUT) as trace:
+                                      cwd=backend, env=env, stdout=subprocess.PIPE,
+                                      text=True, stderr=subprocess.STDOUT) as trace:
+                    monitor = threading.Thread(target=record_progress, args=(trace.stdout, metal, start, checkpoints))
+                    monitor.start()
                     try:
                         while trace.poll() is None:
                             if any(proc.poll() for proc in workers) or host.poll() is not None or time.time_ns() - start > 120e9:
@@ -208,10 +225,13 @@ def preview(args):
                     finally:
                         if trace.poll() is None:
                             trace.terminate()
+                        monitor.join()
+                checkpoints["exit_ms"] = (time.time_ns() - start) / 1e6
                 if any(proc.wait(timeout=15) for proc in workers):
                     raise RuntimeError("material reader failed")
                 # A completed, validated trace selects the reconstruction mode.
                 shared = args.phase_filter and result(gpu)["shared_filter"]
+                checkpoints["develop_ms"] = (time.time_ns() - start) / 1e6
                 host.stdin.write("SHARED\n" if shared else "FILM\n")
                 host.stdin.flush()
                 if host.wait(timeout=15):
@@ -231,7 +251,7 @@ def preview(args):
         data.update(name=args.scene, overlap=args.overlap, shared_input=native, backend=BACKEND, executable=exe_hash,
                     evaluation_threads=threads, material_workers=len(workers), restored=bool(capture["restored"]),
                     direct_manifest=args.direct_manifest, phase_filter=args.phase_filter,
-                    spp=args.spp, seeds=[42], capture=capture, metal=stats,
+                    spp=args.spp, seeds=[42], capture=capture, metal=stats, checkpoints=checkpoints,
                     request_ns=start, startup_ms=(start-launch)/1e6, launch_metal_ms=(dispatch-start)/1e6)
         (dest / "first.json").write_text(json.dumps(data, indent=2))
         print("MEASURED", args.scene, args.overlap, round(data["file_to_png_ms"], 2), flush=True)
