@@ -3564,7 +3564,6 @@ fn render_attempt(
                 Ok("2") => 2, // two rings, redistribute dim surfaces
                 Ok("3") => 3, // one ring, redistribute dim surfaces
                 Ok("4") => 4, // two rings, retain original dim threshold
-                Ok("5") if spp >= 32 && progress.start == 0 => 5, // flat surface between opposed edges
                 _ => 0,
             };
             if dbg && mask.plane_edge != 0 {
@@ -7072,7 +7071,7 @@ fn core_metal_plane_proximity() {
         let g = gpu().unwrap();
         const W: usize = 35;
         const C: usize = W * W / 2;
-        let probe = |mode, offset: usize, centre, opposed| {
+        let probe = |mode, offset: usize, centre| {
             let mut gpu = AdaptiveGpu::new(g, W * W, true).unwrap();
             gpu.flat_end = 4;
             gpu.plane_edge = mode;
@@ -7084,9 +7083,6 @@ fn core_metal_plane_proximity() {
             let albedo = buf_with(&g.dev, &vec![[0.2f32, 0.2, 0.2, 1.]; W * W]).unwrap();
             let mut normals = vec![[0f32, 0., 1., 0.]; W * W];
             normals[C + offset] = [1., 0., 0., 0.];
-            if opposed {
-                normals[C - offset] = [1., 0., 0., 0.];
-            }
             let normals = buf_with(&g.dev, &normals).unwrap();
             let p = Params {
                 width: W as u32,
@@ -7097,37 +7093,13 @@ fn core_metal_plane_proximity() {
                 ..Default::default()
             };
             crate::metal_still::run(true, 0, |a| gpu.check(g, &p, &color, &albedo, &normals, a)).unwrap();
-            // Each call completes the command before reading this shared mask.
-            let tag = |m: &AdaptiveGpu| unsafe { m.active.contents().as_ptr().cast::<u32>().add(C).read() };
-            let pilot = tag(&gpu);
-            if opposed && offset == 8 {
-                let zeros = buf_with(&g.dev, &vec![[0f32; 4]; W * W]).unwrap();
-                gpu.half_sum = zeros.clone();
-                for (start, count, expected) in [(1, 15, 3), (16, 16, 0)] {
-                    let p = Params {
-                        width: W as u32,
-                        height: W as u32,
-                        guide_mode: 0x1800,
-                        adaptive_threshold: 0.45,
-                        sample_start: start,
-                        sample_count: count,
-                        ..Default::default()
-                    };
-                    crate::metal_still::run(true, 0, |a| gpu.check(g, &p, &zeros, &albedo, &normals, a)).unwrap();
-                    assert_eq!(tag(&gpu), expected);
-                }
-            }
-            pilot
+            // check() completed the GPU pass writing this shared mask.
+            unsafe { gpu.active.contents().as_ptr().cast::<u32>().add(C).read() }
         };
-        assert_eq!(probe(0, 8, 0., false), 2);
-        assert_eq!(probe(1, 8, 0., false), 1);
-        assert_eq!(probe(1, 8, 2., false), 1);
-        assert_eq!(probe(1, 10, 0., false), 2);
-        assert_eq!(probe(5, 8, 0., false), 1);
-        assert_eq!(probe(5, 8, 0., true), 3);
-        assert_eq!(probe(5, 8 * W, 100., true), 3);
-        assert_eq!(probe(5, 8 * (W + 1), 0., true), 3);
-        assert_eq!(probe(5, 8 * (W - 1), 0., true), 3);
+        assert_eq!(probe(0, 8, 0.), 2);
+        assert_eq!(probe(1, 8, 0.), 1);
+        assert_eq!(probe(1, 8, 2.), 1);
+        assert_eq!(probe(1, 10, 0.), 2);
     });
 }
 
