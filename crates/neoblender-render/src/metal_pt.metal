@@ -1406,6 +1406,25 @@ inline float exit_layer(thread const Closure &c, uint kind, float3 wo) {
     }
 #endif
     if (coat_w == 0.f && !spec) return 1.f;
+#ifdef NB_LAYER_BASE
+    if (coat_w == 0.f && spec && spec_alpha > 0.f && spec_eta >= 1.f) {
+        // Average E*mix(F0,1,S) + (1-E)*multi over the original 16 angles.
+        // This is a product of two linear interpolants in roughness, linear
+        // in the IOR coordinate. Keep delta lobes and stacked coats below.
+        uint r0,r1,z0,z1; float u,v;
+        lerp_idx(sqrt(spec_alpha),r0,r1,u);
+        lerp_idx(sqrt((spec_eta-1.f)/(spec_eta+1.f)),z0,z1,v);
+        device const float4 *m=(device const float4 *)(c.tab+NB_LAYER_BASE);
+        float4 k=mix(m[r0*TAB_RES+z0],m[r0*TAB_RES+z1],v);
+        float e=mix(k.x,m[r1*TAB_RES+z0].x,u);
+        float es=dot(k.yzw,float3((1.f-u)*(1.f-u),u*(1.f-u),u*u));
+        device const float *a=c.tab+TAB_RES*TAB_RES;
+        float avg=mix(a[r0],a[r1],u);
+        float multi=multi_tint(float3(fresnel_dielectric_fss(spec_eta)),1.f-avg).x;
+        float refl=mix(es,e,f0_from_ior(spec_eta))+(1.f-e)*multi;
+        return max(0.f,exit)/max(1.f-refl,1.e-6f);
+    }
+#endif
     float coat_sum = 0.f, spec_sum = 0.f;
     for (uint i = 0; i < 16; ++i) {
         float mu = sqrt((float(i) + 0.5f) / 16.f);

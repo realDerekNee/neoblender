@@ -1,10 +1,10 @@
 """Blender RENDER dependencies to native two-level Metal buffers. No chart bake."""
 
 import json
-from contextlib import nullcontext
 import sys
 import time
 import traceback
+from contextlib import nullcontext
 from pathlib import Path
 
 import bpy
@@ -21,7 +21,7 @@ if workers:
         raise ValueError("workers only support fresh captures")
     wait([Path(req["out"]) / f"worker-{n}" / "ready" for n in range(workers)])
 start = time.perf_counter()
-if workers:
+if workers or req.get("staged"):
     (Path(req["out"]) / "begin").touch(exist_ok=False)
 if (
     bpy.ops.wm.open_mainfile(filepath=req["blend"], load_ui=False, use_scripts=False)
@@ -735,7 +735,7 @@ class Export(bpy.types.RenderEngine):
                 self.end_result(self.begin_result(0, 0, 1, 1))
                 complete = True
                 return
-            global batch, published_at, published_atlas, layout_at
+            global batch, published_at, published_atlas, layout_at, geometry_at
             packer = Batch(geom, parts) if req.get("bulk_mesh") else nullcontext()
             # Batch drains all native jobs and drops the borrowed RNA views
             # before the graph callback returns, including on failure.
@@ -774,28 +774,35 @@ class Export(bpy.types.RenderEngine):
                         raise ValueError(o.type)
                 flush()
                 strands.finish()
+                scene = {
+                    "basis": "catmull_rom",
+                    "assets": assets,
+                    "materials": materials,
+                    "lamps": lamps,
+                    "stats": stats,
+                    "camera": cam,
+                    "notes": warnings,
+                    "frame": sc.frame_current,
+                    "width": sc.render.resolution_x,
+                    "height": sc.render.resolution_y,
+                    "atlas_bytes": sum(size * 16 for _, size in images.values()),
+                }
+                (out / "controls.json").write_text(
+                    json.dumps(controls, allow_nan=False)
+                )
+                (out / "native.json").write_text(json.dumps(scene, allow_nan=False))
+                # Only graph layout and stream counts are stable here. Batch
+                # still owns borrowed mesh buffers until its context exits.
+                if req.get("early") and req.get("staged"):
+                    layout_at = time.perf_counter()
+                    (out / "graph").touch(exist_ok=False)
             batch = None
-            scene = {
-                "basis": "catmull_rom",
-                "assets": assets,
-                "materials": materials,
-                "lamps": lamps,
-                "stats": stats,
-                "camera": cam,
-                "notes": warnings,
-                "frame": sc.frame_current,
-                "width": sc.render.resolution_x,
-                "height": sc.render.resolution_y,
-                "atlas_bytes": sum(size * 16 for _, size in images.values()),
-            }
-            (out / "controls.json").write_text(json.dumps(controls, allow_nan=False))
-            (out / "native.json").write_text(json.dumps(scene, allow_nan=False))
             if req.get("early"):
-                # The layout fence releases only the graph and geometry.
+                # The second fence permits reading the finished geometry.
                 for stream in (geom, extra, points, roots, intercept, transforms):
                     stream.flush()
                 if req.get("staged"):
-                    layout_at = time.perf_counter()
+                    geometry_at = time.perf_counter()
                     (out / "layout").touch(exist_ok=False)
                     try:
                         for task in deferred_tangents:
@@ -813,7 +820,7 @@ class Export(bpy.types.RenderEngine):
 
 
 complete = False
-published_atlas = published_at = layout_at = None
+published_atlas = published_at = layout_at = geometry_at = None
 records = []
 sc.render.use_compositing = False
 sc.render.film_transparent = alpha
@@ -844,6 +851,9 @@ print(
         {
             "stats": stats,
             "atlas": published_atlas if published_atlas is not None else atlas.finish(),
+            "geometry_ms": 1000 * (geometry_at - start)
+            if geometry_at is not None
+            else None,
             "layout_ms": 1000 * (layout_at - start) if layout_at is not None else None,
             "published_ms": 1000 * (published_at - start)
             if published_at is not None

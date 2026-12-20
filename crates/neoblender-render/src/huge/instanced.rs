@@ -5,8 +5,10 @@ use crate::material_nodes::{Atlas, Program};
 use serde_json::{json, Value};
 use std::io::Write;
 
+mod archive;
 mod features;
 mod footprint;
+mod moments;
 
 // Small wavefront programs often share a layout but not texture IDs or
 // constants. Reuse the checked node emitter. Bound code size on both axes,
@@ -313,7 +315,8 @@ fn sample_group(pixels: u32, spp: u32, visibility: Option<usize>, wave: bool) ->
         visibility.unwrap_or_default()
     };
     if queues > 0 {
-        for n in [4, 2] {
+        // Also batch odd multiples of three without tracing padded rays.
+        for n in [4, 2, 3] {
             if spp % n == 0 && n as usize * (film + queues) <= 4usize << 30 && pixels * n <= 12_000_000 {
                 return n;
             }
@@ -340,7 +343,40 @@ fn render_inner<'scope>(
     runs: u32,
     tag: &str,
 ) -> Result<Value> {
-    let start = Instant::now();
+    let launch = Instant::now();
+    let staged = std::env::var("NB_PROJECT_STAGED").as_deref() == Ok("1");
+    let dev = system_default_device().ok_or("Metal required")?;
+    let d = &*dev;
+    if !d.supportsRaytracing() {
+        return Err("Metal ray tracing required".into());
+    }
+    let queue = d.newCommandQueue().ok_or("queue")?;
+    let mut shading = crate::metal_pt::shading_tables();
+    let layer_offset = shading.len();
+    moments::append(&mut shading);
+    // During a staged first open, these setup costs overlap file load.
+    // The start of the measured frame is still Blender's open_mainfile.
+    let setup_ms = launch.elapsed().as_secs_f64() * 1e3;
+    let early = staged && std::env::var("NB_EARLY_BOOTSTRAP").as_deref() == Ok("1");
+    let wait_for = |fence: &str| -> Result<()> {
+        while !dir.join(fence).try_exists().map_err(|e| e.to_string())? {
+            if launch.elapsed().as_secs() >= 100 {
+                return Err(format!("missing Blender fence {fence}"));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        Ok(())
+    };
+    let start = if early {
+        if !dir.join("begin").is_file() {
+            return Err("missing capture start".into());
+        }
+        wait_for("graph")?;
+        Instant::now()
+    } else {
+        launch
+    };
+    let bootstrap_ms = (start - launch).as_secs_f64() * 1e3;
     let mut spec: Spec = serde_json::from_reader(BufReader::new(
         File::open(dir.join("native.json")).map_err(|e| e.to_string())?,
     ))
@@ -353,11 +389,6 @@ fn render_inner<'scope>(
     } else {
         Default::default()
     };
-    let dev = system_default_device().ok_or("Metal required")?;
-    let d = &*dev;
-    if !d.supportsRaytracing() {
-        return Err("Metal ray tracing required".into());
-    }
     const STEPS: usize = 6;
     let profile = std::env::var_os("NB_INSTANCED_PROFILE").is_some();
     if profile && (spp != 1 || runs != 1) {
@@ -368,7 +399,6 @@ fn render_inner<'scope>(
     } else {
         String::new()
     };
-    let queue = d.newCommandQueue().ok_or("queue")?;
     let full = (spec.width, spec.height);
     let [left, top, w, h] = spec.border.unwrap_or([0, 0, full.0, full.1]);
     if left > full.0
@@ -415,9 +445,8 @@ fn render_inner<'scope>(
     let mut shadows = Shadows::default();
     let mut features = features::Features::default();
     // A fresh exporter may still be computing MikkTSpace and decoding
-    // image data. Only the immutable graph and indexed geometry are needed
+    // image data. Only the immutable graph and indexed mesh counts are needed
     // to specialize the pipeline. Never submit a ray before the final fence.
-    let staged = std::env::var("NB_PROJECT_STAGED").as_deref() == Ok("1");
     let mut corners = vec![0usize; spec.materials.len()];
     for shape in &spec.assets {
         let size = corners.get_mut(shape.mat).ok_or("bad shader index")?;
@@ -512,6 +541,7 @@ fn render_inner<'scope>(
     if unclamped {
         effective[2][0..2].fill(0.);
     }
+    let debug = format!("{debug}#define NB_LAYER_BASE {layer_offset}u\n");
     let source = format!(
         "{debug}#define NB_PROJECT_REGS {registers}\n#define NB_INSTANCED 1\n#define NB_NODES 1\n#define NB_REF {}\n#define NB_UNCLAMPED {}\n{}",
         u8::from(reference),
@@ -532,24 +562,39 @@ fn render_inner<'scope>(
     // Material layouts determine the shader. Neither mesh upload nor acceleration
     // structure construction needs it. Joining a scoped worker also fences error
     // paths so no compiler can outlive the frame's resource guard.
+    let mut entries = vec!["trace_instanced"];
+    if wave {
+        entries.extend(["order_paths", "dispatch_paths"]);
+        if !reconstruct && group > 1 {
+            entries.push("fold_samples");
+        }
+    }
+    if deferred {
+        entries.push("resolve_instanced");
+    }
+    if reconstruct {
+        entries.push("reconstruct_instanced");
+    }
+    if profile {
+        entries.push("replay_instanced");
+    }
     let device = dev.clone();
     let compile = std::thread::Builder::new()
         .name("scene-pipeline".into())
         .spawn_scoped(scope, move || {
             autoreleasepool(|_| {
-                let lib = device
-                    .newLibraryWithSource_options_error(&NSString::from_str(&source), None)
-                    .map_err(|e| e.localizedDescription().to_string())?;
-                let kernel = lib
-                    .newFunctionWithName(&NSString::from_str("trace_instanced"))
-                    .ok_or("entry")?;
-                let pso = device
-                    .newComputePipelineStateWithFunction_error(&kernel)
-                    .map_err(|e| e.localizedDescription().to_string())?;
-                Ok::<_, String>((lib, pso, start.elapsed().as_secs_f64() * 1e3))
+                let (pipes, stats) = archive::compile(&device, &source, &entries)?;
+                Ok::<_, String>((pipes, stats, start.elapsed().as_secs_f64() * 1e3))
             })
         })
         .map_err(|e| e.to_string())?;
+    // The compiler only consumes source. Wait for Batch to finish writing
+    // all streams before uploading buffers or starting any BLAS builds.
+    let pending_geometry = Instant::now();
+    if early {
+        wait_for("layout")?;
+    }
+    let geometry_wait_ms = pending_geometry.elapsed().as_secs_f64() * 1e3;
     let stream = |name, count, stride| read_stream(d, dir, name, count, stride);
     let corners = stream("corners.bin", c.corners, 32)?;
     let points = stream("points.bin", c.points, 16)?;
@@ -589,47 +634,6 @@ fn render_inner<'scope>(
     }
     let instances = buf_with(d, &descriptors).ok_or("instances")?;
     drop(descriptors);
-    let waiting = Instant::now();
-    if staged {
-        while !dir.join("ready").try_exists().map_err(|e| e.to_string())? {
-            if waiting.elapsed().as_secs() >= 100 {
-                return Err("Blender did not finish attribute export".into());
-            }
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
-    }
-    let wait_ms = waiting.elapsed().as_secs_f64() * 1e3;
-    let bytes = (code.len() + atlas.stream_rows()) * 16;
-    let mut program_buffer = d
-        .newBufferWithLength_options(bytes.max(16), MTLResourceOptions::StorageModeShared)
-        .ok_or("program and atlas")?;
-    let target = region(&mut program_buffer, 0, (bytes / 16) as u32, 16)?;
-    let (instructions, textures) = target.split_at_mut(code.len() * 16);
-    // Bounded, disjoint ranges. The driver cannot consume this buffer until
-    // both the graph copy and all checked texture reads have completed.
-    let atlas_start = Instant::now();
-    let (copied, loaded) = rayon::join(
-        || -> Result<()> {
-            unsafe {
-                std::ptr::copy_nonoverlapping(
-                    code.as_ptr().cast::<u8>(),
-                    instructions.as_mut_ptr(),
-                    instructions.len(),
-                );
-            }
-            for (offset, len, path) in attributes {
-                let span = instructions.get_mut(offset..offset + len).ok_or("attribute span")?;
-                Atlas::read_span(&path, span, false)?;
-            }
-            Ok(())
-        },
-        || atlas.read_into(textures),
-    );
-    copied?;
-    loaded?;
-    let texture_ms = atlas_start.elapsed().as_secs_f64() * 1e3;
-    drop(atlas);
-    drop(code);
     let mut meta = vec![];
     let mut index = vec![];
     for s in &spec.assets {
@@ -679,7 +683,7 @@ fn render_inner<'scope>(
     let indices = buf_with(d, &index).ok_or("curve indices")?;
     drop(index);
     let meta_buffer = buf_with(d, &meta).ok_or("meta")?;
-    let tables = buf_with(d, &crate::metal_pt::shading_tables()).ok_or("BSDF tables")?;
+    let tables = buf_with(d, &shading).ok_or("BSDF tables")?;
     let net: Vec<u32> = crate::sampler::SOBOL_BYTES
         .iter()
         .flatten()
@@ -814,7 +818,52 @@ fn render_inner<'scope>(
     peak = peak.max(d.currentAllocatedSize());
     intervals.push(complete(&cb)?);
     let bvh_done = start.elapsed().as_secs_f64() * 1e3;
-    let (lib, pso, pipeline_ms) = compile.join().map_err(|_| "Metal pipeline worker panicked")??;
+    // Neither BVH level reads the material atlas or deferred tangents.
+    // The producer must finish all its streams before any path is traced.
+    let waiting = Instant::now();
+    if staged {
+        while !dir.join("ready").try_exists().map_err(|e| e.to_string())? {
+            if waiting.elapsed().as_secs() >= 100 {
+                return Err("Blender did not finish attribute export".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    }
+    let wait_ms = waiting.elapsed().as_secs_f64() * 1e3;
+    let bytes = (code.len() + atlas.stream_rows()) * 16;
+    let mut program_buffer = d
+        .newBufferWithLength_options(bytes.max(16), MTLResourceOptions::StorageModeShared)
+        .ok_or("program and atlas")?;
+    let target = region(&mut program_buffer, 0, (bytes / 16) as u32, 16)?;
+    let (instructions, textures) = target.split_at_mut(code.len() * 16);
+    // Bounded, disjoint ranges. The driver cannot consume this buffer until
+    // both the graph copy and all checked texture reads have completed.
+    let atlas_start = Instant::now();
+    let (copied, loaded) = rayon::join(
+        || -> Result<()> {
+            unsafe {
+                std::ptr::copy_nonoverlapping(
+                    code.as_ptr().cast::<u8>(),
+                    instructions.as_mut_ptr(),
+                    instructions.len(),
+                );
+            }
+            for (offset, len, path) in attributes {
+                let span = instructions.get_mut(offset..offset + len).ok_or("attribute span")?;
+                Atlas::read_span(&path, span, false)?;
+            }
+            Ok(())
+        },
+        || atlas.read_into(textures),
+    );
+    copied?;
+    loaded?;
+    let texture_ms = atlas_start.elapsed().as_secs_f64() * 1e3;
+    drop(atlas);
+    drop(code);
+    let (mut pipes, cache, pipeline_ms) = compile.join().map_err(|_| "Metal pipeline worker panicked")??;
+    let mut pipe = |name: &str| pipes.remove(name).ok_or_else(|| format!("missing pipeline {name}"));
+    let pso = pipe("trace_instanced")?;
     eprintln!("Pipeline {pipeline_ms:.1} ms, acceleration structures {bvh_done:.1} ms");
     let continuations = if wave {
         let paths = || {
@@ -828,18 +877,8 @@ fn render_inner<'scope>(
             d.newBufferWithLength_options((w * h * group) as usize * 4, MTLResourceOptions::StorageModePrivate)
                 .ok_or("ranks")
         };
-        let f = lib
-            .newFunctionWithName(&NSString::from_str("order_paths"))
-            .ok_or("order")?;
-        let p = d
-            .newComputePipelineStateWithFunction_error(&f)
-            .map_err(|e| e.localizedDescription().to_string())?;
-        let f = lib
-            .newFunctionWithName(&NSString::from_str("dispatch_paths"))
-            .ok_or("path scan")?;
-        let scan = d
-            .newComputePipelineStateWithFunction_error(&f)
-            .map_err(|e| e.localizedDescription().to_string())?;
+        let p = pipe("order_paths")?;
+        let scan = pipe("dispatch_paths")?;
         let args = d
             .newBufferWithLength_options(16, MTLResourceOptions::StorageModePrivate)
             .ok_or("indirect size")?;
@@ -848,13 +887,7 @@ fn render_inner<'scope>(
         None
     };
     let fold = if wave && !reconstruct && group > 1 {
-        let f = lib
-            .newFunctionWithName(&NSString::from_str("fold_samples"))
-            .ok_or("film reduction")?;
-        Some(
-            d.newComputePipelineStateWithFunction_error(&f)
-                .map_err(|e| e.localizedDescription().to_string())?,
-        )
+        Some(pipe("fold_samples")?)
     } else {
         None
     };
@@ -865,12 +898,7 @@ fn render_inner<'scope>(
         let accumulated = d
             .newBufferWithLength_options(output_size, MTLResourceOptions::StorageModeShared)
             .ok_or("filter accumulation")?;
-        let f = lib
-            .newFunctionWithName(&NSString::from_str("reconstruct_instanced"))
-            .ok_or("reconstruction")?;
-        let kernel = d
-            .newComputePipelineStateWithFunction_error(&f)
-            .map_err(|e| e.localizedDescription().to_string())?;
+        let kernel = pipe("reconstruct_instanced")?;
         Some((weights, accumulated, kernel))
     } else {
         None
@@ -879,12 +907,7 @@ fn render_inner<'scope>(
         let b = d
             .newBufferWithLength_options(pending_size * group as usize, MTLResourceOptions::StorageModePrivate)
             .ok_or("shadow queue")?;
-        let f = lib
-            .newFunctionWithName(&NSString::from_str("resolve_instanced"))
-            .ok_or("resolve entry")?;
-        let pipe = d
-            .newComputePipelineStateWithFunction_error(&f)
-            .map_err(|e| e.localizedDescription().to_string())?;
+        let pipe = pipe("resolve_instanced")?;
         Some((b, pipe))
     } else {
         None
@@ -906,12 +929,7 @@ fn render_inner<'scope>(
                 .write_bytes(0, STEPS * output_size);
         }
         let result = alloc(output_size / 3)?;
-        let f = lib
-            .newFunctionWithName(&NSString::from_str("replay_instanced"))
-            .ok_or("replay")?;
-        let pipe = d
-            .newComputePipelineStateWithFunction_error(&f)
-            .map_err(|e| e.localizedDescription().to_string())?;
+        let pipe = pipe("replay_instanced")?;
         Some((bank, result, pipe))
     } else {
         None
@@ -927,6 +945,11 @@ fn render_inner<'scope>(
     let mut shadows_ms = vec![];
     let mut counts = [0u64; 4];
     let mut longest = [0u32; 4];
+    // Optional diagnostic. Force independent GPU timestamps around the
+    // queue scan / permutation, each path stage and the final film filter.
+    // Separate command buffers add overhead; never mix these with timings.
+    let split = std::env::var_os("NB_INSTANCED_TIMESTAMPS").is_some();
+    let mut timestamps = Vec::new();
     for i in 0..runs {
         let begin = Instant::now();
         let mut busy = 0.;
@@ -947,7 +970,16 @@ fn render_inner<'scope>(
             }
             for phase in 0..=usize::from(deferred) {
                 let measured = autoreleasepool(|_| -> Result<f64> {
-                    let cb = queue.commandBuffer().ok_or("frame")?;
+                    let mut cb = queue.commandBuffer().ok_or("frame")?;
+                    let mut subtotal = 0.;
+                    let mut boundary = |cb: &mut Obj<dyn MTLCommandBuffer>, name: &str, stage: usize| -> Result<()> {
+                        let span = complete(cb)?;
+                        let ms = (span[1] - span[0]) * 1000.;
+                        timestamps.push(json!([i, pass, phase, stage, name, ms]));
+                        subtotal += ms;
+                        *cb = queue.commandBuffer().ok_or("timestamp")?;
+                        Ok(())
+                    };
                     for stage in 0..if phase == 0 { stages } else { 1 } {
                         let params = [w, h, sample, spp, seed, nlights, mode, stage as u32];
                         if stage > 0 {
@@ -980,6 +1012,9 @@ fn render_inner<'scope>(
                                 );
                             }
                             e.endEncoding();
+                            if split {
+                                boundary(&mut cb, "order", stage)?;
+                            }
                         }
                         let enc = cb.computeCommandEncoder().ok_or("encode")?;
                         enc.setComputePipelineState(if phase == 1 {
@@ -1066,6 +1101,9 @@ fn render_inner<'scope>(
                             );
                         }
                         enc.endEncoding();
+                        if split {
+                            boundary(&mut cb, if phase == 1 { "visibility" } else { "trace_shade" }, stage)?;
+                        }
                     }
                     // Run once, after the last continuation or the deferred visibility pass.
                     if let (true, Some((weights, accumulated, kernel))) =
@@ -1118,7 +1156,11 @@ fn render_inner<'scope>(
                     }
                     peak = peak.max(d.currentAllocatedSize());
                     let span = complete(&cb)?;
-                    Ok((span[1] - span[0]) * 1000.)
+                    let ms = (span[1] - span[0]) * 1000.;
+                    if split {
+                        timestamps.push(json!([i, pass, phase, stages, "film", ms]));
+                    }
+                    Ok(subtotal + ms)
                 })?;
                 if mode != 0 {
                     probes.push(measured);
@@ -1190,7 +1232,7 @@ fn render_inner<'scope>(
         Value::Null
     };
     Ok(
-        json!({"staged":staged,"attribute_wait_ms":wait_ms,"texture_ms":texture_ms,"shared_filter":reconstruct,"effective_controls":effective,"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs}),
+        json!({"geometry_wait_ms":geometry_wait_ms,"bootstrap_ms":bootstrap_ms,"setup_ms":setup_ms,"timestamps":timestamps,"archive":cache,"staged":staged,"attribute_wait_ms":wait_ms,"texture_ms":texture_ms,"shared_filter":reconstruct,"effective_controls":effective,"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs}),
     )
 }
 
@@ -1206,6 +1248,7 @@ mod tests {
         assert_eq!(sample_group(HD, 31, Some(HD as usize * 64 * 5), false), 1);
         assert_eq!(sample_group(HD, 32, None, false), 1);
         assert_eq!(sample_group(HD, 1, None, true), 1);
+        assert_eq!(sample_group(HD, 9, None, true), 3);
         assert_eq!(sample_group(3_000_000, 32, None, true), 2);
         assert_eq!(sample_group(10_000_000, 32, Some(650 << 20), false), 1);
         for n in 1..=128 {

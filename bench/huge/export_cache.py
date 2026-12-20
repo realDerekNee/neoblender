@@ -72,13 +72,13 @@ def rgba8(pixels, space, mode):
 
 
 def png_layout(data):
-    # Only ordinary 8-bit, noninterlaced packed Blender byte images.
+    # Non-interlaced byte images and binary grayscale masks. For 1-bit
+    # masks the only possible intensity values are exactly 0 and 255.
     # Leave the HDR, 16-bit, indexed, grayscale-alpha and file paths to RNA.
     if (
         len(data) < 33
         or data[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
-        or data[24] != 8
-        or data[25] not in (0, 2, 6)
+        or not ((data[24] == 8 and data[25] in (0, 2, 6)) or data[24:26] == b"\x01\x00")
         or data[26:29] != b"\0\0\0"
     ):
         return None

@@ -77,6 +77,7 @@ def measure(
     env.setdefault("NB_CLAMP_INDIRECT", "1")
     env.pop("NB_INSTANCED_PROFILE", None)
     env["NB_PROJECT_STAGED"] = "1" if staged else "0"
+    env["NB_EARLY_BOOTSTRAP"] = env["NB_PROJECT_STAGED"]
     children = []
     peak = combined = 0
     busy = set()
@@ -158,7 +159,7 @@ def measure(
                     json.dumps(job),
                 ],
             )
-            while not (out / ("layout" if staged else "ready")).exists():
+            while not (out / ("begin" if staged else "ready")).exists():
                 if any(p.poll() not in (None, 0) for p in agents):
                     raise RuntimeError("material worker failed")
                 if app.poll() is not None:

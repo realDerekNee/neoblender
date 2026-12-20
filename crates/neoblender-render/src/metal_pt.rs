@@ -1094,7 +1094,7 @@ struct ShadingBuffers {
     b_t2m: Buffer,
 }
 
-fn fnv1a_128(parts: &[&[u8]]) -> u128 {
+pub(crate) fn fnv1a_128(parts: &[&[u8]]) -> u128 {
     let mut h1: u64 = 0xcbf29ce484222325;
     let mut h2: u64 = 0x84222325cbf29ce4;
     for &slice in parts {

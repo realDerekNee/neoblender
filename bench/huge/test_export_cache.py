@@ -14,6 +14,7 @@ import numpy as np
 import run as runner
 from export_cache import (
     AtlasWriter,
+    decode_png,
     link_snapshot,
     patch_scene,
     placement_edits,
@@ -122,6 +123,22 @@ class Atlas(unittest.TestCase):
                 self.assertEqual(reused.finish()["hits"], 1)
                 self.assertTrue(image.samefile(dest / "node0.rgba"))
                 self.assertFalse(image.samefile(dest / "node1.rgba"))
+
+    def test_bilevel_masks_expand_without_row_padding(self):
+        # A non-byte-aligned scanline catches treating PNG padding as pixels.
+        x, y = np.indices((8, 13))
+        pattern = (x + 3 * y) % 5 < 2
+        data = io.BytesIO()
+        Image.fromarray(pattern).save(data, format="PNG")
+        self.assertEqual(png_layout(data.getvalue()), (13, 8, False))
+        expected = np.repeat(pattern[::-1, :, None], 4, axis=-1)
+        expected[:, :, 3] = True
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "node0.rgba"
+            decode_png(data.getvalue(), "Non-Color", "STRAIGHT", output)
+            self.assertEqual(
+                output.read_bytes(), (expected.astype("u1") * 255).tobytes()
+            )
 
     def test_padding_and_invalid_channels(self):
         self.assertEqual(
