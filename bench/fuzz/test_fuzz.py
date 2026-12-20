@@ -175,6 +175,34 @@ class AuditTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"wrong HDR input"):
             collect(moved,self.recipes,"trial",save=False,relocated=True)
 
+    def test_cross_worker_cooldown_and_release(self):
+        import os
+        import paired
+        lock = self.out/"test.lock"
+        (self.out/"released").write_text("90.")
+        lock.write_text("other")
+        calls = []
+        def spawn(path, args, env):
+            calls.append(args)
+            if len(calls) == 2:
+                lock.write_text(str(os.getpid()))
+            return 11
+        with (patch("paired.AUDIT", self.out), patch("paired.LOCK", lock), patch("builtins.print"),
+              patch("paired.shutil.which", return_value="/usr/bin/shlock"),
+              patch("paired.os.posix_spawn", side_effect=spawn),
+              patch("paired.os.waitpid", side_effect=[(11, 256), (11, 0)]),
+              patch("paired.time.time", return_value=100.),
+              patch("paired.time.sleep") as sleep, patch("paired.quiet.wait_for_slot") as wait):
+            with self.assertRaises(ArithmeticError):
+                with paired.lease():
+                    self.assertEqual(lock.read_text(), str(os.getpid()))
+                    raise ArithmeticError
+            self.assertEqual((self.out/"released").read_text(), "100.0")
+            self.assertFalse(lock.exists())
+            sleep.assert_called_once_with(20.5)
+            wait.assert_called_once_with()
+            self.assertEqual(calls[0], ["/usr/bin/shlock", "-f", str(lock), "-p", str(os.getpid())])
+
     def test_batch_holds_only_one_lease_and_releases_on_failure(self):
         seen=[]
         with patch("paired.lease") as lease:

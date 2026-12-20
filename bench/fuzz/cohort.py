@@ -14,6 +14,9 @@ import random
 from paired import collect, prepare, render_batch, run
 from repeat import import_pair, read, repeat
 from summarize import summary
+from reduce import enumerate_cases, choose
+
+REDUCED = ["r2048", "r3633", "r4604", "r4779", "r9386", "r7993", "r3152"]
 
 
 def replay(source, out, after, batch):
@@ -68,7 +71,7 @@ def followup(source, n=384, seed=1907, spp=1024):
     return selected, population
 
 
-def check(source, out, after, check_only, n):
+def check(source, out, after, check_only, n, reduced=None):
     recipes, population = followup(source/"pairs", n=n)
     print("baseline triage", collections.Counter(population.values()))
     probes = ["split", after]
@@ -78,7 +81,20 @@ def check(source, out, after, check_only, n):
     else:
         prepare(out, recipes)
         (out/"population.json").write_text(json.dumps(population))
-        run(out, probes)
+        if reduced:
+            sources = read(source/"retest"/"recipes.json")
+            jobs, groups = enumerate_cases({k:sources[k] for k in REDUCED}, 9)
+            prepare(reduced, jobs)
+            (reduced/"groups.json").write_text(json.dumps(groups))
+        with render_batch() as batch:
+            run(out, probes, batch=batch)
+            if reduced:
+                run(reduced, probes, batch=batch)
+        if reduced:
+            scores = {b:collect(reduced, jobs, b) for b in probes}
+            result = choose(reduced, probes[0], groups, scores[probes[0]], jobs)
+            for k, r in result.items():
+                print(k, r["status"], r.get("best"), r.get("removed"))
     for b in probes:
         rows = collect(out, recipes, b, save=not check_only, relocated=check_only)
         if check_only and read(out/b/"scores.json") != rows:
@@ -94,6 +110,7 @@ if __name__ == "__main__":
     p.add_argument("source", type=Path)
     p.add_argument("out", type=Path)
     p.add_argument("after")
+    p.add_argument("--reduced", type=Path)
     p.add_argument("--batch", type=int, default=3)
     p.add_argument("--n", type=int, default=384)
     args = p.parse_args()
@@ -102,4 +119,4 @@ if __name__ == "__main__":
     if args.action == "replay":
         replay(args.source, args.out, args.after, args.batch)
     else:
-        check(args.source, args.out, args.after, args.action == "verify", args.n)
+        check(args.source, args.out, args.after, args.action == "verify", args.n, args.reduced)

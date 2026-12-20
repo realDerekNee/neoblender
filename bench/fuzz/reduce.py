@@ -102,7 +102,7 @@ def signature(row):
     return None
 
 
-def choose(out, b, groups, scores, recipes):
+def choose(out, b, groups, scores, recipes, *, save=True):
     answer = {}
     for case, trials in groups.items():
         anchor = next(iter(trials))
@@ -128,11 +128,12 @@ def choose(out, b, groups, scores, recipes):
         answer[case] = dict(status="minimal" if exhaustive else "bounded", original=anchor,
                             signature=kind, best=best, cosine=-minus_cos, trials=len(trials),
                             retained=size, removed=mask, recipe=recipes[best])
-    (out/"minimal.json").write_text(json.dumps(answer,indent=1))
+    if save:
+        (out/"minimal.json").write_text(json.dumps(answer,indent=1))
     return answer
 
 
-def reduce(recipes, out, probes, cap=6):
+def enumerate_cases(recipes, cap):
     jobs, groups = {}, {}
     for label, v in recipes.items():
         groups[label] = {}
@@ -140,6 +141,11 @@ def reduce(recipes, out, probes, cap=6):
             name = f"v{len(jobs)}"
             jobs[name] = recipe
             groups[label][name] = (mask, complete)
+    return jobs, groups
+
+
+def reduce(recipes, out, probes, cap=6):
+    jobs, groups = enumerate_cases(recipes, cap)
     prepare(out, jobs)
     (out/"groups.json").write_text(json.dumps(groups))
     run(out, probes)

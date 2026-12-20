@@ -7,6 +7,7 @@ from paired import prepare, run, render_batch, collect, accept
 from repeat import read, import_pair
 from interfaces import cases
 import common
+import portcheck
 
 
 def evaluate(folder, binary):
@@ -26,7 +27,7 @@ def evaluate(folder, binary):
     return scores
 
 
-def main(root, source, probes, controls, original):
+def main(root, source, probes, controls, original, ports):
     work = []
     for label in ("noise", "retest", "regression", "extra"):
         path = root/"pilot"/label
@@ -47,17 +48,24 @@ def main(root, source, probes, controls, original):
             if not path.exists():
                 import_pair(source/name/"shard-000000", path)
             work.append((path, [probes[-1]], False))
+    if ports:
+        table = read(portcheck.MANIFEST)
+        packs = portcheck.stage(list(table), table, root/"port-pairs", False)
     with render_batch() as batch:
         for path, names, cycles in work:
             run(path, names, batch=batch, cycles=cycles)
         if controls:
             report = root/("common-"+probes[-1])
             rec = common.stage(report, controls, probes[-1], batch)
+        if ports:
+            portcheck.enqueue(packs, batch)
     for path, names, _ in work:
         for name in names:
             evaluate(path, name)
     if controls:
         print("common gate", accept.report(report, rec))
+    if ports:
+        portcheck.score(packs, table, False)
 
 
 if __name__ == "__main__":
@@ -66,6 +74,7 @@ if __name__ == "__main__":
     p.add_argument("--source", type=Path, default=Path(".audit"))
     p.add_argument("--common", type=Path)
     p.add_argument("--hold", action="store_true")
+    p.add_argument("--ports", action="store_true")
     p.add_argument("--probes", nargs="+", required=True)
     args = p.parse_args()
-    main(args.root, args.source, args.probes, args.common, args.hold)
+    main(args.root, args.source, args.probes, args.common, args.hold, args.ports)

@@ -93,7 +93,7 @@ def build(key,table):
     print(key,sha,digest(AUDIT/name(key)),flush=True)
 
 
-def measure(keys,table,out,check_only):
+def stage(keys,table,out,check_only):
     packs=[]
     for key in keys:
         data,_=fixtures(key,table)
@@ -104,10 +104,23 @@ def measure(keys,table,out,check_only):
         else:
             prepare(path,data)
         packs.append((key,path,data))
+    return packs
+
+
+def enqueue(packs, batch):
+    for key,path,_ in packs:
+        run(path,["before",name(key)],batch=batch)
+
+
+def measure(keys,table,out,check_only):
+    packs=stage(keys,table,out,check_only)
     if not check_only:
         with render_batch() as batch:
-            for key,path,_ in packs:
-                run(path,["before",name(key)],batch=batch)
+            enqueue(packs,batch)
+    return score(packs, table, check_only)
+
+
+def score(packs, table, check_only):
     problems=[]
     for key,path,data in packs:
         for b,revision in (("before",table[key]["base"]),(name(key),table[key]["commit"])):

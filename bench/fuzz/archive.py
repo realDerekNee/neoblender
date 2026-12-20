@@ -10,7 +10,7 @@ LOGS = ("pairs", "extend", "walk", "hold", "regression", "reduce", "proof", "noi
         "tests-split", "gtests2", "cli-complete", "python-tests")
 
 
-def package(root, output):
+def package(root, output, sets=SETS, logs=LOGS):
     checks=[]
     def add(z,file):
         key=file.relative_to(root).as_posix()
@@ -18,7 +18,7 @@ def package(root, output):
         z.writestr(key,data)
         checks.append(hashlib.sha256(data).hexdigest()+"  "+key+"\n")
     with ZipFile(output,"x",compression=ZIP_DEFLATED,compresslevel=3) as bundle:
-        for group in SETS:
+        for group in sets:
             folder=root/group
             if not folder.is_dir():
                 raise ValueError(group)
@@ -26,13 +26,13 @@ def package(root, output):
                 if (file.is_file() and not file.is_symlink() and
                         (file.name in EXTRAS or file.suffix in (".json",".jsonl",".f32",".hdr",".csv"))):
                     add(bundle,file)
-        for name in LOGS:
+        for name in logs:
             add(bundle,root/(name+".log"))
         bundle.writestr("SHA256SUMS","".join(checks))
     with ZipFile(output,"r") as bundle:
         # Re-read the actual compressed members, including Zip CRC checks.
         lines=bundle.read("SHA256SUMS").decode("ascii").splitlines()
-        if len(lines)+1!=len(set(bundle.namelist())):
+        if len(lines)+1!=len(set(bundle.namelist())) or len(lines)+1!=len(bundle.namelist()):
             raise ValueError("missing or duplicate member")
         for row in lines:
             expected,key=row.split("  ",1)
@@ -45,5 +45,13 @@ if __name__=="__main__":
     p=argparse.ArgumentParser()
     p.add_argument("root",type=Path)
     p.add_argument("output",type=Path)
+    p.add_argument("--r2", action="store_true")
     args=p.parse_args()
-    package(args.root,args.output)
+    if args.r2:
+        sets = ("previous", "open", "hold", "pilot", "interfaces", "common-balanced",
+                "followup", "reduced", "port-pairs")
+        logs = ("main", "previous", "controls", "followup",
+                "test-balanced", "test-fuzz", "rust-unit", "metalcheck-balanced")
+        package(args.root, args.output, sets, logs)
+    else:
+        package(args.root, args.output)

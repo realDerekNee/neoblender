@@ -43,7 +43,20 @@ def lease():
             time.sleep(max(0., float(stamp.read_text()) + 30.5 - time.time()))
         print("queued", time.ctime(), flush=True)
         pid = str(os.getpid())
-        while sp.call(["shlock", "-f", str(LOCK), "-p", pid]):
+        # Resolve shlock once. Avoid forking the process that holds all the
+        # recipes and NumPy state at every hand-off on a busy shared Mac.
+        shlock = shutil.which("shlock")
+        if not shlock:
+            raise FileNotFoundError("shlock")
+        command = [shlock, "-f", str(LOCK), "-p", pid]
+        env = dict(os.environ)
+        while True:
+            child = os.posix_spawn(shlock, command, env)
+            _, status = os.waitpid(child, 0)
+            if status == 0:
+                break
+            if os.waitstatus_to_exitcode(status) != 1:
+                raise RuntimeError("shlock failed")
             if LOCK.exists():
                 quiet.wait_for_slot()
         try:
