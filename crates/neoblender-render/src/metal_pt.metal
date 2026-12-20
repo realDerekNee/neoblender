@@ -4620,6 +4620,41 @@ inline float4 studio_pair(thread Sampler &s,constant uint *T,float carry) {
 // double-count the specular image and defeat Filter Glossy and clamping.
 // Use BSDF sampling on smooth interfaces. At wider lobes combine one
 // uniform-area rectangle proposal with the BSDF sample using MIS.
+// Reorder only the execution of a pixel's complete packet. A low first
+// Fresnel coordinate makes reflection more likely at the first interface.
+// A stable rank also handles unaligned packets and repeated Sobol prefixes.
+// Order keys use the exact camera.z mapping from next4, including its
+// group-zero scrambles. No assumption about direction-number bits.
+template<uint count>
+inline uint studio_order(uint base,uint rank,uint seed,constant uint *T) {
+    uint scramble=hash_u32(hash_combine(seed,0u));
+    uint zseed=hash_u32(hash_combine(scramble,3u));
+    uint keys[count];
+    #pragma unroll
+    for(uint k=0u;k<count;k++){
+        uint idx=nus(base+k,scramble);
+        uint z=nus(sobol(T,idx,2u),zseed);
+        keys[k]=(z&0xffffff00u)|k;
+    }
+    // Select one order statistic by an insertion network. Each invocation
+    // in the SIMD group asks for the same rank for a different pixel.
+    #pragma unroll
+    for(uint k=1u;k<count;k++){
+        uint v=keys[k];
+        #pragma unroll
+        for(uint j=k;j>0u;j--){
+            uint a=keys[j-1u];
+            keys[j]=max(v,a);
+            v=min(v,a);
+        }
+        keys[0]=v;
+    }
+    uint result=keys[0];
+    #pragma unroll
+    for(uint k=1u;k<count;k++)if(rank==k)result=keys[k];
+    return result&7u;
+}
+
 kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl [[buffer(1)]],
     primitive_acceleration_structure accel [[buffer(2)]],device const TriG *tris [[buffer(3)]],
     device const TriV *triv [[buffer(4)]],device const MatG *mats [[buffer(5)]],
@@ -4635,13 +4670,29 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
     uint lane=pid%lanes;
     uint pixel=live?active[lane]:lane;
     uint sample=P.sample_start+pid/lanes;
+    uint2 film=film_px(P,uint2(pixel%P.width,pixel/P.width));
+    Sampler s=sampler_new(film.x,film.y,P.seed,sample+(P.guide_mode>>16));
+    uint pack=(P.group_count>>11u)&12u;
+    if((pack==4u || pack==8u) && (P.group_count&64u)) {
+        uint base=pid/lanes;
+        uint rank=base&(pack-1u);
+        base-=rank;
+        if(base+pack<=P.sample_count) {
+            uint k=pack==4u?studio_order<4u>(s.sample_index-rank,rank,s.pixel_seed,sobol_t):
+                              studio_order<8u>(s.sample_index-rank,rank,s.pixel_seed,sobol_t);
+            // Restore the original path slot *before* all mask tests.
+            // Both active and skipped results reach wf_resolve in their
+            // original order. No new dimensions or reordered summation.
+            sample=P.sample_start+base+k;
+            s.sample_index=sample+(P.guide_mode>>16);
+            pid=(base+k)*lanes+lane;
+        }
+    }
     if(((P.guide_mode&0x100u) && sample<uint(acc_a[pixel].w)) ||
        ((P.guide_mode&0x800u) && !live && !active[pixel])) {
         outs[pid].L=0.f;
         return;
     }
-    uint2 film=film_px(P,uint2(pixel%P.width,pixel/P.width));
-    Sampler s=sampler_new(film.x,film.y,P.seed,sample+(P.guide_mode>>16));
     float4 uc=next4(s,sobol_t);
     float fx=float(film.x)+.5f+filter_offset(ftab,uc.x);
     float fy=float(film.y)+.5f+filter_offset(ftab,uc.y);

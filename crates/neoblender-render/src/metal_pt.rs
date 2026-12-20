@@ -2828,6 +2828,15 @@ fn render_attempt(
                     _ => {}
                 }
             }
+            if params.pad_g[1] & 64 != 0 && !mirror && params.aperture == 0. {
+                if let Ok(n @ (4 | 8)) = neoblender_ir::envvar::var("CAUSTICS_ORDER")
+                    .unwrap_or_default()
+                    .parse::<u32>()
+                {
+                    params.pad_g[1] |= n << 11;
+                    eprintln!("caustic-order: {n} samples");
+                }
+            }
             if !mirror && neoblender_ir::envvar::var("CAUSTICS_FINE").as_deref() == Ok("1") {
                 params.guide_mode |= 1;
             }
