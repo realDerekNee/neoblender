@@ -579,7 +579,7 @@ pub(crate) enum LightShape {
 
 pub(crate) struct AnalyticLight {
     pub(crate) shape: LightShape,
-    /// Radiance (rect / sphere) or irradiance (sun)
+    /// Radiance (rect / sphere) or the ratio of radiance to cone PDF (sun).
     pub(crate) le: [f32; 3],
     /// Seen by glossy lobes (Blender ray visibility `visible_glossy`). Off: the light reaches only diffuse
     /// lobes, through next-event estimation, and neither shows up in mirrors nor leaves highlights.
@@ -618,7 +618,14 @@ pub(crate) struct LightSet {
     pub(crate) mesh_radius: f32,
 }
 
-/// Cycles `area_light_rect_sample` (Urena et al. 2013 spherical rectangle). Returns (point, pdf = 1/solid angle).
+enum RectQuery {
+    Draw(f32, f32),
+    Hit([f32; 3]),
+}
+
+/// Ureña et al. (2013) spherical rectangle, with uniform area sampling when
+/// the solid angle is too small to evaluate stably. Both return a density
+/// w.r.t. solid angle at the actual point sampled or intersected.
 fn rect_sample(
     p: [f32; 3],
     c: [f32; 3],
@@ -626,7 +633,7 @@ fn rect_sample(
     lu: f32,
     axv: [f32; 3],
     lv: f32,
-    rand: Option<(f32, f32)>,
+    query: RectQuery,
 ) -> ([f32; 3], f32) {
     let corner = sub(sub(c, scale(axu, lu * 0.5)), scale(axv, lv * 0.5));
     let x = axu;
@@ -659,11 +666,20 @@ fn rect_sample(
     let b0sq = b0 * b0;
     let k = TAU - g2 - g3;
     let s = g0 + g1 - k;
-    if !(s > 1e-9) {
-        return (c, 0.0);
+    // The difference of order-π angles can round to zero for distant
+    // emitters. Use the same fallback in both directions of MIS. The
+    // Jacobian is |q-p|³ / (area * distance_to_plane), not a constant.
+    if !(s > 1e-3) {
+        let q = match query {
+            RectQuery::Draw(a, b) => add(c, add(scale(x, lu * (a - 0.5)), scale(y, lv * (b - 0.5)))),
+            RectQuery::Hit(q) => q,
+        };
+        let d2 = dot(sub(q, p), sub(q, p));
+        let denom = lu * lv * dot(sub(c, p), z).abs();
+        return (q, if denom > 0.0 { d2 * d2.sqrt() / denom } else { 0.0 });
     }
     let mut out = c;
-    if let Some((r1, r2)) = rand {
+    if let RectQuery::Draw(r1, r2) = query {
         let au = r1 * s + k;
         let fu = (au.cos() * b0 - b1) / au.sin();
         let mut cu = 1.0 / (fu * fu + b0sq).sqrt() * if fu > 0.0 { 1.0 } else { -1.0 };
@@ -684,6 +700,49 @@ fn rect_sample(
         out = add(add(add(p, scale(x, xu)), scale(y, yv)), scale(z, z0));
     }
     (out, 1.0 / s)
+}
+
+#[test]
+fn physics_rect_tiny_emitter_area_pdf() {
+    // Even on axis the spherical excess can be below a float ulp.
+    // Also exercise an oblique strip where the area Jacobian varies.
+    for (size, origin) in [
+        ([0.001, 0.001], [0., 0., 0.]),
+        ([1.2, 0.001], [1., 0.5, 0.]),
+    ] {
+        let mut scene = Scene::new();
+        scene.environment.preset = neoblender_ir::EnvPreset::Solid;
+        scene.lights.push(neoblender_ir::Light {
+            id: "source".into(),
+            energy: 10.,
+            color: [1.; 3],
+            kind: LightKind::Area {
+                position: [0., 0., 4.],
+                target: [0.; 3],
+                size,
+            },
+        });
+        let env = cached_env_map(&scene.environment);
+        let ls = build_lights(&scene, &[], 2., &[], &env);
+        let LightShape::Rect { c, u, v, lu, lv, n } = ls.analytic[0].shape else {
+            unreachable!()
+        };
+        for (a, b) in [(0.05, 0.25), (0.5, 0.5), (0.95, 0.75)] {
+            let s = sample_light(&ls, &env, &[], origin, [0.5, a, b, 0.]).unwrap();
+            let hit_pdf = |o| {
+                let t = rect_intersect(o, s.dir, c, u, v, lu, lv, n).unwrap();
+                let q = RectQuery::Hit(add(o, scale(s.dir, t)));
+                rect_sample(origin, c, u, lu, v, lv, q).1
+            };
+            assert!(s.mis && s.pdf.is_finite() && s.pdf > 0.);
+            let area = (size[0] * size[1]) as f32;
+            let expected = s.dist * s.dist / (area * s.dir[2]);
+            assert!((s.pdf / expected - 1.).abs() < 1e-5);
+            assert!((hit_pdf(origin) / s.pdf - 1.).abs() < 1e-5);
+            let through = add(origin, scale(s.dir, 1.));
+            assert!((hit_pdf(through) / s.pdf - 1.).abs() < 1e-5);
+        }
+    }
 }
 
 /// Ray / rectangle light intersection (front face only). Returns t.
@@ -830,13 +889,16 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
             LightKind::Sun { direction, angle_deg } => {
                 let d = normalize([-(direction[0] as f32), -(direction[1] as f32), -(direction[2] as f32)]);
                 let half = ((angle_deg as f32).clamp(0.0, 180.0) * 0.5).to_radians();
+                // E = π sin²(half) L, whereas the uniform cone subtends
+                // 2π(1 - cos(half)). Store L / pdf, continuous at angle 0.
+                let cos_half = half.cos();
                 analytic.push(AnalyticLight {
                     shape: LightShape::Sun {
                         d,
-                        cos_half: half.cos(),
+                        cos_half,
                         frame: make_frame(d),
                     },
-                    le: scale(col, p),
+                    le: scale(scale(col, p), 2.0 / (1.0 + cos_half)),
                     glossy: true,
                 });
                 powers.push(p * lum(col).max(1e-6) * disk);
@@ -856,8 +918,17 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
         if raster_emission || is_zero(m.emission) || m.maps.as_ref().is_some_and(LoadedMaps::spatial_emission) {
             continue;
         }
+        // A BSDF hit stochastically passes through the emitter. Direct light
+        // sampling skips its triangle during the shadow test, so integrate the
+        // same constant coverage here. Keep the hit emission unscaled. A
+        // texture or alpha test cannot be reduced to one coverage per triangle.
+        let le = if m.maps.as_ref().is_some_and(LoadedMaps::has_alpha) {
+            m.emission
+        } else {
+            scale(m.emission, 1.0 - m.transparency)
+        };
         let area = 0.5 * len(cross(tri.e1, tri.e2));
-        if area <= 0.0 {
+        if is_zero(le) || area <= 0.0 {
             continue;
         }
         tri_to_mesh[i] = mesh.len() as u32;
@@ -865,7 +936,7 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
             tri: i as u32,
             area,
             pm: 0.0,
-            le: m.emission,
+            le,
         });
     }
     let mut mesh_weights = Vec::with_capacity(mesh.len());
@@ -971,6 +1042,35 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
     }
 }
 
+#[test]
+fn physics_sun_projected_energy() {
+    for angle_deg in [0., 0.53, 60., 120., 180.] {
+        let mut scene = Scene::new();
+        scene.environment.preset = neoblender_ir::EnvPreset::Solid;
+        scene.lights.push(neoblender_ir::Light {
+            id: "sun".into(),
+            energy: 10.,
+            color: [1.; 3],
+            kind: LightKind::Sun {
+                direction: [0., 0., -1.],
+                angle_deg,
+            },
+        });
+        let env = cached_env_map(&scene.environment);
+        let ls = build_lights(&scene, &[], 2., &[], &env);
+        let origin = [0.; 3];
+        let n = 256;
+        let mut energy = 0.;
+        for i in 0..n {
+            let u = [0.5, (i as f32 + 0.5) / n as f32, 0.25, 0.5];
+            let sample = sample_light(&ls, &env, &[], origin, u).unwrap();
+            energy += sample.le[0] * sample.dir[2] / sample.pdf;
+        }
+        assert!((energy / n as f32 - 10.).abs() < 0.0001);
+        assert!((light_local_weight(&ls, origin, 0) - 10.).abs() < 0.0001);
+    }
+}
+
 const MAX_LOCAL_LIGHTS: usize = 16;
 /// R16: the environment's local light-selection weight is 2x its hemisphere-average irradiance
 /// (`0.25 * env.power()`). Only the selection probability changes (unbiased; MIS uses the same weights).
@@ -1038,7 +1138,8 @@ pub(crate) fn light_local_weight(ls: &LightSet, p: [f32; 3], idx: usize) -> f32 
             };
             intensity * att / d2
         }
-        LightShape::Sun { .. } => lum(l.le).max(1e-8),
+        // Retain the unprojected strength for selecting the light.
+        LightShape::Sun { cos_half, .. } => (lum(l.le) * (0.5 * (1. + cos_half))).max(1e-8),
     }
 }
 
@@ -1149,6 +1250,67 @@ struct LightSample {
     glossy: bool,
 }
 
+/// Density w.r.t. solid angle, before discrete light selection. A distant
+/// emitter is only hit on escape and has infinite distance.
+struct AnalyticHit {
+    dist: f32,
+    le: [f32; 3],
+    pdf: f32,
+}
+
+fn sun_hit(cone_weight: [f32; 3], cos_half: f32) -> AnalyticHit {
+    // Recover radiance from the weight used for cone sampling.
+    let pdf = 1.0 / (TAU * (1.0 - cos_half));
+    AnalyticHit {
+        dist: f32::INFINITY,
+        le: scale(cone_weight, pdf),
+        pdf,
+    }
+}
+
+fn disk_pdf(r: f32, d2: f32, cos: f32) -> f32 {
+    d2 / (PI * r * r * cos.max(1e-6))
+}
+
+/// Keep the source of the BSDF ray for MIS and disk orientation even after
+/// passing through alpha. Intersect from the current ray origin to avoid
+/// counting a light in front of a transparent layer twice.
+fn round_light_hit(
+    l: &AnalyticLight,
+    o: [f32; 3],
+    d: [f32; 3],
+    source: [f32; 3],
+    limit: f32,
+) -> Option<AnalyticHit> {
+    match l.shape {
+        LightShape::Point { p, r, spot: None } if r > 0.0 => {
+            let axis = normalize(sub(p, source));
+            let cos = dot(d, axis);
+            if cos <= 0.0 {
+                return None;
+            }
+            let to = sub(p, o);
+            let dist = dot(to, axis) / cos;
+            let delta = sub(scale(d, dist), to);
+            if dist <= 0.0 || dist >= limit || dot(delta, delta) > r * r {
+                return None;
+            }
+            let full = sub(add(o, scale(d, dist)), source);
+            Some(AnalyticHit {
+                dist,
+                le: l.le,
+                pdf: disk_pdf(r, dot(full, full), cos),
+            })
+        }
+        LightShape::Sun { d: axis, cos_half, .. }
+            if limit.is_infinite() && cos_half < 1.0 && dot(d, axis) >= cos_half =>
+        {
+            Some(sun_hit(l.le, cos_half))
+        }
+        _ => None, // Rectangles have their own sampler. Delta lights are not hittable.
+    }
+}
+
 fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u: [f32; 4]) -> Option<LightSample> {
     let (idx, psel) = select_light(ls, p, u[0])?;
     if Some(idx) == ls.env_entry {
@@ -1217,7 +1379,7 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
             if dot(sub(p, *c), *ln) <= 0.0 {
                 return None; // behind the emitter
             }
-            let (q, pdf) = rect_sample(p, *c, *au, *lu, *av, *lv, Some((u[1], u[2])));
+            let (q, pdf) = rect_sample(p, *c, *au, *lu, *av, *lv, RectQuery::Draw(u[1], u[2]));
             if pdf <= 0.0 {
                 return None;
             }
@@ -1241,13 +1403,11 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
         LightShape::Point { p: lp, r, spot } => {
             let mut q = *lp;
             let lightn = normalize(sub(p, *lp));
-            let mut pdf_area_fac = 1.0f32;
             if *r > 0.0 {
                 // oriented disk facing the shading point (Cycles point light with soft falloff)
                 let (t, b) = make_frame(lightn);
                 let (dx, dy) = sample_disk(u[1], u[2]);
                 q = add(q, add(scale(t, dx * r), scale(b, dy * r)));
-                pdf_area_fac = 1.0 / (PI * r * r);
             }
             let to = sub(q, p);
             let d2 = dot(to, to);
@@ -1273,8 +1433,7 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
                 le = scale(le, att);
             }
             let pdf = if *r > 0.0 {
-                let cos_l = dot(lightn, neg(dir)).abs().max(1e-6);
-                pdf_area_fac * d2 / cos_l
+                disk_pdf(*r, d2, dot(lightn, neg(dir)).abs())
             } else {
                 d2
             };
@@ -1283,27 +1442,28 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
                 dist,
                 le,
                 pdf: pdf * psel,
-                mis: false,
+                mis: *r > 0.0 && spot.is_none() && l.glossy,
                 skip_tri: u32::MAX,
                 glossy: l.glossy,
             })
         }
         LightShape::Sun { d, cos_half, frame } => {
-            let dir = if *cos_half < 0.999_999 {
-                let z = lerp(1.0, *cos_half, u[1]);
-                let r = (1.0 - z * z).max(0.0).sqrt();
+            let (dir, le, pdf) = if *cos_half < 1.0 {
+                let dz = (1.0 - cos_half) * u[1];
+                let r = (dz * (2.0 - dz)).sqrt();
                 let phi = TAU * u[2];
-                normalize(to_world([r * phi.cos(), r * phi.sin(), z], frame.0, frame.1, *d))
+                let dir = normalize(to_world([r * phi.cos(), r * phi.sin(), 1.0 - dz], frame.0, frame.1, *d));
+                let sun = sun_hit(l.le, *cos_half);
+                (dir, sun.le, sun.pdf)
             } else {
-                *d
+                (*d, l.le, 1.0)
             };
-            // irradiance = strength  ->  L / pdf = strength
             Some(LightSample {
                 dir,
                 dist: f32::INFINITY,
-                le: l.le,
-                pdf: psel,
-                mis: false,
+                le,
+                pdf: pdf * psel,
+                mis: *cos_half < 1.0 && l.glossy,
                 skip_tri: u32::MAX,
                 glossy: l.glossy,
             })
@@ -1769,7 +1929,10 @@ fn eval_lobe(l: &Lobe, wi: [f32; 3], wo: [f32; 3], geo_trans: bool) -> ([f32; 3]
 // average of (1-Eo) is 1-Eavg. Integrating the added lobe therefore
 // restores exactly Fms*(1-Ei) in the continuous table model.
 fn multi_tint(f: f32, e_avg: f32) -> f32 {
-    f * e_avg / (1. - f * (1. - e_avg)).max(1e-6)
+    // This is an additive lobe, not a multiplier on a tinted single bounce.
+    // The shortest returning path encounters the interface twice. Each
+    // additional bounce contributes one more factor f * (1 - Eavg).
+    f * f * e_avg / (1. - f * (1. - e_avg)).max(1e-6)
 }
 
 fn layer_reflection(alpha: f32, mu: f32, eta: f32) -> f32 {
@@ -2480,6 +2643,25 @@ fn vol_eq_pdf(o: [f32; 3], d: [f32; 3], t_geo: f32, lp: [f32; 3], t: f32) -> f32
     big_d / (dt * dist_sq)
 }
 
+// Extinction is per *scene unit*. A fixed threshold changes a non-empty
+// infinite medium into vacuum when a metre scene is expressed in mm.
+#[inline]
+fn has_extinction(sigma: [f32; 3]) -> bool {
+    maxc(sigma) > 0.0
+}
+
+#[test]
+fn physics_mist_is_unit_independent() {
+    assert!(!has_extinction([0.; 3]));
+    for k in [1.0, 0.01, 0.001] {
+        let sigma = scale([0., 0.8, 1.], 0.0005 * k);
+        assert!(has_extinction(sigma));
+        assert_eq!(fog_transmittance(sigma, f32::INFINITY), [1., 0., 0.]);
+        let tr = fog_transmittance(sigma, 2000. / k);
+        assert!((tr[2] - (-1.0f32).exp()).abs() < 1e-6);
+    }
+}
+
 // Beer-Lambert at infinity is a channel-wise limit. Avoid 0 * infinity.
 #[inline]
 fn fog_transmittance(sigma: [f32; 3], distance: f32) -> [f32; 3] {
@@ -2505,7 +2687,7 @@ fn physics_fog_infinite_clear_channel() {
 fn sample_vol_distance(ctx: &Ctx, o: [f32; 3], d: [f32; 3], t_geo: f32, u0: f32, u1: f32) -> Option<(f32, [f32; 3])> {
     let sigma_t = scale(ctx.fog_color, ctx.fog_density);
     let d_guide = avg(sigma_t);
-    if d_guide <= 1e-6 {
+    if d_guide <= 0.0 {
         return None;
     }
     let tr_guide = if t_geo.is_finite() {
@@ -2527,7 +2709,7 @@ fn sample_vol_distance(ctx: &Ctx, o: [f32; 3], d: [f32; 3], t_geo: f32, u0: f32,
     let t_cap = if t_geo.is_finite() { t_geo * (1.0 - 1e-5) } else { 1e9 };
     let t = if n_fin == 0 || u0 < 0.5 {
         let ts = -((1.0 - u1 * c_exp).max(1e-7).ln()) / d_guide;
-        ts.clamp(1e-6, t_cap)
+        ts.clamp(1e-6_f32.min(t_cap), t_cap)
     } else {
         let pick = (((u0 - 0.5) * 2.0) * n_fin as f32).min((n_fin - 1) as f32) as usize;
         let mut idx = 0usize;
@@ -2562,7 +2744,7 @@ fn sample_vol_distance(ctx: &Ctx, o: [f32; 3], d: [f32; 3], t_geo: f32, u0: f32,
             std::f32::consts::FRAC_PI_2
         };
         let ts = delta + big_d * (ta + u1 * (tb - ta)).tan();
-        ts.clamp(1e-6, t_cap)
+        ts.clamp(1e-6_f32.min(t_cap), t_cap)
     };
     let p_exp = d_guide * (-d_guide * t).exp() / c_exp;
     let pdf_t = if n_fin == 0 {
@@ -2643,6 +2825,9 @@ fn specular_guide(
                             hit_le = Some(l.le);
                         }
                     }
+                } else if let Some(hit) = round_light_hit(l, o, d, o, t_lt) {
+                    t_lt = hit.dist;
+                    hit_le = Some(hit.le);
                 }
             }
             if let Some(le) = hit_le {
@@ -2860,6 +3045,57 @@ fn specular_guide(
 #[cfg(test)]
 mod guide_tests {
     use super::*;
+
+    #[test]
+    fn mesh_emitter_uses_alpha_coverage_once() {
+        let mut scene = Scene::new();
+        scene.environment.preset = neoblender_ir::EnvPreset::Solid;
+        scene.environment.strength = 0.;
+        let env = cached_env_map(&scene.environment);
+        let tri = PackedTri {
+            v0: [-1., -1., 2.],
+            e1: [2., 0., 0.],
+            e2: [1., 2., 0.],
+            n0: [0., 0., 1.],
+            n1: [0., 0., 1.],
+            n2: [0., 0., 1.],
+            geo_n: [0., 0., 1.],
+            uv0: [0.; 2],
+            uv1: [0.; 2],
+            uv2: [0.; 2],
+            extra_uv: [[0.; 2]; 3],
+            mat_idx: 0,
+            obj_idx: 0,
+        };
+        let emission = [8., 4., 2.];
+        for alpha in [1., 0.25, 0.] {
+            let emitter = MatInfo {
+                m: Material {
+                    alpha,
+                    emission,
+                    emission_strength: 1.,
+                    ..Material::default()
+                },
+                emission,
+                transparency: 1. - alpha,
+                maps: None,
+                bump: None,
+                has_proc: false,
+            };
+            let mats = [emitter];
+            let lights = build_lights(&scene, &[tri], 2., &mats, &env);
+            if alpha == 0. {
+                assert!(lights.mesh_entry.is_none());
+                assert_eq!(lights.tri_to_mesh[0], u32::MAX);
+                continue;
+            }
+            // CPU and Metal consume the same light table. On a hit the
+            // surviving opaque branch retains its full radiance.
+            assert_eq!(lights.mesh[0].le, scale(emission, alpha));
+            let hit = mats[0].surface(&tri, 0.2, 0.3, [0.; 3], 0., tri.geo_n);
+            assert_eq!(hit.emission, emission);
+        }
+    }
 
     #[test]
     fn shadow_inherits_transparent_bounce_budget() {
@@ -3144,39 +3380,47 @@ fn trace_path<const SPLIT: bool>(
         // Deterministic per-channel transmittance + 50/50 truncated-exp / equiangular MIS for single
         // scattering (`volume_bounces = 0`) eliminates Bernoulli coin-flip noise and 1/r^2 spot singularities.
         let sigma_t = scale(ctx.fog_color, ctx.fog_density);
-        let has_vol = maxc(sigma_t) > 1e-6;
+        let has_vol = has_extinction(sigma_t);
 
-        // Area lights are invisible to camera rays but visible to every other ray type.
+        // Analytic lights are invisible to the camera. Finite emitters also
+        // contribute via BSDF paths, including ideal mirrors where NEE is zero.
         if !camera_ray {
             for (li, l) in ctx.lights.analytic.iter().enumerate() {
                 if !l.glossy {
                     continue; // reaches surfaces only through next-event estimation
                 }
+                let mut found = None;
                 if let LightShape::Rect { c, u, v, lu, lv, n } = &l.shape {
                     if let Some(t) = rect_intersect(o, d, *c, *u, *v, *lu, *lv, *n) {
                         if t < t_geo {
-                            let (_, pdf_sa) = rect_sample(mis_origin, *c, *u, *lu, *v, *lv, None);
+                            let hit = RectQuery::Hit(add(o, scale(d, t)));
+                            let (_, pdf_sa) = rect_sample(mis_origin, *c, *u, *lu, *v, *lv, hit);
                             let lp = pdf_sa * light_sel_pdf(&ctx.lights, mis_origin, li);
                             let w = if mis_pdf > 0.0 {
                                 power_heuristic(mis_pdf, lp)
                             } else {
                                 1.0
                             };
-                            let mut c_lt = scale(mul(tp, l.le), w);
-                            if has_vol {
-                                let tr = [
-                                    (-sigma_t[0] * t).exp(),
-                                    (-sigma_t[1] * t).exp(),
-                                    (-sigma_t[2] * t).exp(),
-                                ];
-                                c_lt = mul(c_lt, tr);
-                            }
-                            add_path_contribution::<SPLIT>(&mut out, split.branch, split, c_lt, bounce as i32 - 1);
-                            if aov_open {
-                                out.albedo = mul(aov_tp, l.le.map(|v| v.min(4.0)));
-                                aov_open = false;
-                            }
+                            found = Some((t, l.le, w));
                         }
+                    }
+                } else if let Some(hit) = round_light_hit(l, o, d, mis_origin, t_geo) {
+                    let w = if mis_pdf > 0.0 {
+                        power_heuristic(mis_pdf, hit.pdf * light_sel_pdf(&ctx.lights, mis_origin, li))
+                    } else {
+                        1.0
+                    };
+                    found = Some((hit.dist, hit.le, w));
+                }
+                if let Some((dist, le, w)) = found {
+                    let mut c_lt = scale(mul(tp, le), w);
+                    if has_vol {
+                        c_lt = mul(c_lt, fog_transmittance(sigma_t, dist));
+                    }
+                    add_path_contribution::<SPLIT>(&mut out, split.branch, split, c_lt, bounce as i32 - 1);
+                    if aov_open {
+                        out.albedo = mul(aov_tp, le.map(|v| v.min(4.0)));
+                        aov_open = false;
                     }
                 }
             }
@@ -3671,7 +3915,9 @@ fn lens_in_scene_units(cam: &neoblender_ir::Camera, units: neoblender_ir::Units,
         Some(fs) if fs > 0.0 => {
             let metres_per_unit = units.to_meters_scale();
             let focal = (cam.lens_mm * 0.001).max(1e-3) / metres_per_unit;
-            let focus = cam.dof_focus_dist.unwrap_or(distance).max(0.05 / metres_per_unit);
+            // A user-specified macro focus can be closer than 5 cm. Guard
+            // degenerate inputs without pushing a positive focus plane away.
+            let focus = cam.dof_focus_dist.unwrap_or(distance).max(1e-6 / metres_per_unit);
             ((0.5 * focal / fs.max(0.1)) as f32, focus as f32)
         }
         _ => (0.0, 1.0),
@@ -3698,6 +3944,10 @@ fn physics_lens_scale_is_invariant() {
         assert!((r * m - 0.025).abs() < 1e-6);
         assert!((f * m - 2.).abs() < 1e-6);
     }
+    cam.dof_focus_dist = Some(20.);
+    assert_eq!(lens_in_scene_units(&cam, Units::Millimeters, 1000.).1, 20.);
+    cam.dof_focus_dist = Some(0.02);
+    assert_eq!(lens_in_scene_units(&cam, Units::Meters, 1.).1, 0.02);
     cam.dof_fstop = None;
     assert_eq!(lens_in_scene_units(&cam, Units::Millimeters, 1000.), (0., 1.));
 }
@@ -6384,6 +6634,79 @@ fn anim_ctx<'a>(scene: &Scene, inc: &crate::bvh::IncrementalSceneTris, h: u32) -
         fog_color: scene.environment.fog_color,
         fog_anisotropy: scene.environment.fog_anisotropy.clamp(-0.95, 0.95),
         _p: std::marker::PhantomData,
+    }
+}
+
+#[cfg(test)]
+mod analytic_light_tests {
+    use super::*;
+
+    fn setup(kind: LightKind) -> (LightSet, std::sync::Arc<EnvMap>) {
+        let mut scene = Scene::new();
+        scene.environment.preset = neoblender_ir::EnvPreset::Solid;
+        scene.lights.push(neoblender_ir::Light {
+            id: "source".into(),
+            energy: 10.,
+            color: [1.; 3],
+            kind,
+        });
+        let env = cached_env_map(&scene.environment);
+        (build_lights(&scene, &[], 2., &[], &env), env)
+    }
+
+    fn sample_and_hit(kind: LightKind, energy: f32) {
+        let (ls, env) = setup(kind);
+        let origin = [0.; 3];
+        let mut e = 0.;
+        let n = 64;
+        for i in 0..n {
+            for j in 0..n {
+                let u = [0.5, (i as f32 + 0.5) / n as f32, (j as f32 + 0.5) / n as f32, 0.];
+                let s = sample_light(&ls, &env, &[], origin, u).unwrap();
+                assert!(s.mis);
+                let l = &ls.analytic[0];
+                let hit = round_light_hit(l, origin, s.dir, origin, f32::INFINITY).unwrap();
+                assert!((hit.pdf / s.pdf - 1.).abs() < 1e-5);
+                assert_eq!(hit.le, s.le);
+                assert!(round_light_hit(l, origin, s.dir, origin, 0.25).is_none());
+                let through = round_light_hit(l, scale(s.dir, 0.1), s.dir, origin, f32::INFINITY).unwrap();
+                assert!((through.pdf / s.pdf - 1.).abs() < 1e-5);
+                e += f64::from(s.le[0] * s.dir[2] / s.pdf);
+            }
+        }
+        let got = e as f32 / (n * n) as f32;
+        assert!((got / energy - 1.).abs() < 0.001, "{got} vs {energy}");
+    }
+
+    #[test]
+    fn physics_sun_hit_pdf() {
+        let sun = |angle_deg| LightKind::Sun {
+            direction: [0., 0., -1.],
+            angle_deg,
+        };
+        // Validate the integral for the installed cone weight independently
+        // of the strength calibration performed when the light is built.
+        let (wide, _) = setup(sun(120.));
+        sample_and_hit(sun(120.), wide.analytic[0].le[0] * 0.75);
+        let (ls, env) = setup(sun(0.));
+        let s = sample_light(&ls, &env, &[], [0.; 3], [0.5; 4]).unwrap();
+        assert!(!s.mis);
+        assert_eq!(s.le[0] / s.pdf, 10.);
+        assert!(round_light_hit(&ls.analytic[0], [0.; 3], s.dir, [0.; 3], f32::INFINITY).is_none());
+    }
+
+    #[test]
+    fn physics_point_energy_and_hit_pdf() {
+        let point = |radius| LightKind::Point {
+            position: [0., 0., 1.],
+            radius,
+        };
+        sample_and_hit(point(0.8), 10. / (4. * PI * (1. + 0.8 * 0.8)));
+        let (ls, env) = setup(point(0.));
+        let s = sample_light(&ls, &env, &[], [0.; 3], [0.5; 4]).unwrap();
+        assert!(!s.mis);
+        assert_eq!(s.le[0] / s.pdf, 10. / (4. * PI));
+        assert!(round_light_hit(&ls.analytic[0], [0.; 3], s.dir, [0.; 3], f32::INFINITY).is_none());
     }
 }
 
