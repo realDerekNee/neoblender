@@ -118,7 +118,7 @@ def digest(folder):
     return result
 
 
-def measure(args):
+def measure(args, *, launched_ns=None):
     cycles = args.engine == "cycles"
     if not cycles and (not args.still_only or not args.pipeline_pack or args.shader_cache):
         raise ValueError("supply a read-only pipeline pack and --still-only")
@@ -140,6 +140,8 @@ def measure(args):
                                        workers=workers, world=args.world_worker, split=bool(args.split_collection),
                                        subdivision=args.subdivision_host)
         ready = time.time_ns()
+        if launched_ns is not None and (args.barrier or cycles or not 0 < launched_ns <= begin):
+            raise ValueError("invalid installed cold-start clock")
         assert launched
         start = request_ns = time.time_ns()
         src, folder, job = request(Path(tmp), dict(name=args.scene, height=args.height, seed=42, tag=tag,
@@ -252,6 +254,10 @@ def measure(args):
             result["file_to_png_ms"] += (start-request_ns)/1e6
             if result.get("refinement"):
                 result["refinement"]["file_to_full_ms"] += (start-request_ns)/1e6
+        if launched_ns is not None:
+            result.update(launch_ns=launched_ns, host_begin_ns=begin,
+                          process_to_png_ms=(request_ns-launched_ns)/1e6 + result["file_to_png_ms"],
+                          process_to_full_ms=(request_ns-launched_ns)/1e6 + result["refinement"]["file_to_full_ms"])
         result["request_ns"] = request_ns
         result.update(hosts=opened, prepared_ns=ready, startup_ms=(ready-begin)/1e6,
                       file_open_ms=(stamp["opened"]-stamp["opening"])/1e6,
@@ -265,7 +271,7 @@ def measure(args):
               ("startup_ms", "file_open_ms", "after_open_ms", "file_to_png_ms")), flush=True)
 
 
-def main():
+def main(*, launched_ns=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("scene", choices=("classroom", "monster"))
     p.add_argument("engine", choices=("neo", "cycles"))
@@ -295,7 +301,7 @@ def main():
     p.add_argument("--render-graph-only", action="store_true")
     p.add_argument("--barrier", action="store_true", help="pause all hosts after file open until first render")
     driver.shader_options(p)
-    measure(p.parse_args())
+    measure(p.parse_args(), launched_ns=launched_ns)
 
 
 if __name__ == "__main__":

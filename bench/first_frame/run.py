@@ -443,7 +443,7 @@ def setup(args):
         os.environ["NB_FIRST_FRAME_BUNDLE"] = str(pack)
 
 
-def main():
+def main(*, launched_ns=None):
     p = argparse.ArgumentParser()
     p.add_argument("scene", choices=["classroom", "monster"])
     p.add_argument("mode", choices=["capture", "cycles", "neo", "cold", "direct", "live", "fast", "warm"])
@@ -541,6 +541,11 @@ def main():
         job["parallel_geometry"] = True
         job["bulk_mesh"] = a.bulk_mesh
     total = time.time_ns()
+    if launched_ns is not None:
+        if not 0 < launched_ns <= total or a.mode not in ("cycles", "fast"):
+            raise ValueError("only a fresh Cycles or fast launch can include driver startup")
+        job.update(fresh_process=True, setup_ms=(total-launched_ns)/1e6)
+        total = launched_ns
     if a.uncached_shaders:
         os.environ.update(NB_FIRST_FRAME_VARIANT=str(total), NB_NN_SALT=str(total))
         job["variant"] = total

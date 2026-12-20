@@ -7,6 +7,7 @@ import sys
 import time
 from pathlib import Path
 
+entered_ns = time.time_ns()
 import bpy
 import numpy as np
 
@@ -103,7 +104,7 @@ for i in range(job["runs"] * chunks):
     if job["ref"]:
         sc.update_tag()
     seeds.append(c.seed)
-    if i == 0 and job.get("blender_pool"):
+    if i == 0 and (job.get("blender_pool") or job.get("fresh_process")):
         button_ns = time.time_ns()
     start = time.perf_counter()
     if bpy.ops.render.render() != {"FINISHED"}:
@@ -200,8 +201,13 @@ print(
             width=r.resolution_x,
             denoise=c.use_denoising,
             file_to_png_ms=None if job["ref"] else file_to_png_ms,
+            **(dict(pid=os.getpid(), launch_ns=int(os.environ["NB_BENCH_LAUNCH_NS"]),
+                    file_open_ns=int(os.environ["NB_FILE_OPEN_NS"]), script_ns=entered_ns,
+                    archives_disabled=os.environ.get("CYCLES_METAL_DISABLE_BINARY_ARCHIVES") == "1",
+                    config=str(bpy.utils.user_resource("CONFIG")))
+               if job.get("fresh_process") and not job["ref"] else {}),
             **(dict(button_to_png_ms=(saved_ns-button_ns)/1e6, button_ns=button_ns,
-                    saved_ns=saved_ns) if job.get("blender_pool") and not job["ref"] else {}),
+                    saved_ns=saved_ns) if (job.get("blender_pool") or job.get("fresh_process")) and not job["ref"] else {}),
         )
     )
 )
