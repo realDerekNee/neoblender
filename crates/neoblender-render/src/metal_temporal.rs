@@ -163,6 +163,32 @@ impl Resolve {
         Plan::new(self.w as usize * self.h as usize, prefix, limits, counts)
     }
 
+    // Only for offline profiling. Read back the dispatch list after classification
+    // and before tracing reuses it. A plan is a uniform prefix plus disjoint
+    // suffixes, so logging counts does not require per-ray GPU atomics.
+    fn report_plan(&self, frame: usize, plan: &Plan, guide: u64) -> Result<(), String> {
+        if neoblender_ir::envvar::var("VIDEO_SAMPLE_LOG").as_deref() != Ok("1") {
+            return Ok(());
+        }
+        let (w, h) = (self.w as usize, self.h as usize);
+        let cols = w.div_ceil(SAMPLE_TILE);
+        let mut tiles = vec![[0_u32; TIERS]; cols * h.div_ceil(SAMPLE_TILE)];
+        for (slot, &count) in plan.counts.iter().enumerate() {
+            // SAFETY: plan.live() <= w*h. Each slot owns w*h indices in
+            // shared storage, of which only the first count are initialized.
+            let indices = unsafe {
+                let base = self.indices.contents().as_ptr().cast::<u32>().add(slot * w * h);
+                std::slice::from_raw_parts(base, count as usize)
+            };
+            count_tiles(&mut tiles, w, h, slot, indices)?;
+        }
+        eprintln!(
+            "NB_VIDEO_PLAN frame={frame} width={w} height={h} tile={SAMPLE_TILE} prefix={} guide={guide} limits={:?} counts={:?} tiles={tiles:?}",
+            plan.prefix, plan.limits, plan.counts
+        );
+        Ok(())
+    }
+
     pub(crate) fn observation(
         &mut self,
         s: &mut GpuAnimSession,
@@ -174,10 +200,12 @@ impl Resolve {
         seed: u32,
         guide_seed: u32,
         custom: bool,
+        frame: usize,
     ) -> Result<(Key, usize, AnimFrameGpu), String> {
         let d = alloc(s.g, self.w as usize * self.h as usize * 16)?;
         let inverse = buf_with(&s.g.dev, inverse).ok_or("temporal inverses")?;
         let worlds = buf_with(&s.g.dev, worlds).ok_or("temporal transforms")?;
+        let prior_paths = self.guide_paths;
         let smooth = if budget.coarse > 0 {
             let width = (self.w / budget.divisor).max(4);
             let height = (self.h / budget.divisor).max(4);
@@ -213,6 +241,7 @@ impl Resolve {
         let stationary = budget.locked_camera();
         self.run(s, cam, &d, None, Some((budget.stratum, stationary)), smooth.as_ref())?;
         let plan = self.plan(budget.prefix, budget.limits())?;
+        self.report_plan(frame, &plan, self.guide_paths - prior_paths)?;
         self.observation_paths += plan.paths(self.w as usize * self.h as usize);
         let live = plan.live();
         let samples = if live == 0 { budget.prefix } else { budget.detail };
@@ -372,6 +401,7 @@ impl Resolve {
         neighbors: Neighbors<'_>,
         samples: u32,
         seed: u32,
+        frame: usize,
     ) -> Result<(&'a [[f32; 3]], usize), String> {
         let n = self.w as usize * self.h as usize;
         // Only one thread can own this pass. Both GPU commands complete
@@ -385,6 +415,7 @@ impl Resolve {
                 repair_limits(samples, self.quality)
             },
         )?;
+        self.report_plan(frame, &plan, 0)?;
         self.repair_paths += plan.paths(n);
         let live = plan.live();
         let image = unsafe { std::slice::from_raw_parts_mut(self.result.contents().as_ptr().cast::<[f32; 3]>(), n) };
@@ -586,6 +617,19 @@ impl Resolve {
 // each group finish its Sobol suffix without launching inactive paths.
 // Use full u32 indices at every resolution, including UHD and larger.
 const TIERS: usize = 4;
+const SAMPLE_TILE: usize = 64;
+
+fn count_tiles(tiles: &mut [[u32; TIERS]], w: usize, h: usize, tier: usize, indices: &[u32]) -> Result<(), String> {
+    for &index in indices {
+        let i = index as usize;
+        if i >= w * h {
+            return Err("temporal sample index outside image".into());
+        }
+        let tile = (i / w / SAMPLE_TILE) * w.div_ceil(SAMPLE_TILE) + (i % w / SAMPLE_TILE);
+        tiles[tile][tier] += 1;
+    }
+    Ok(())
+}
 
 #[derive(Debug)]
 pub(super) struct Plan {
@@ -771,6 +815,14 @@ mod temporal_queue_tests {
         assert!(Plan::new(20, 2, [64, 12, 1, 2], [1; TIERS]).is_err());
         assert!(Plan::new(20, 2, [64, 65, 16, 8], [1; TIERS]).is_err());
         assert!(Plan::new(20, 0, [64, 0, 16, 8], [0; TIERS]).is_err());
+    }
+
+    #[test]
+    fn audit_tiles_cover_partial_rows_and_columns() {
+        let mut bins = [[0_u32; TIERS]; 4];
+        count_tiles(&mut bins, 65, 66, 3, &[0, 64, 65, 65 * 64, 65 * 66 - 1]).unwrap();
+        assert_eq!(bins.map(|row| row[3]), [2, 1, 1, 1]);
+        assert!(count_tiles(&mut bins, 65, 66, 2, &[65 * 66]).is_err());
     }
 
     #[test]

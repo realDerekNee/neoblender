@@ -256,6 +256,7 @@ fn key(
         seed,
         guide_seed,
         custom,
+        index,
     )?;
     renderer.stats.trace_ms += t.elapsed().as_secs_f64() * 1000.;
     renderer.stats.temporal_focus_pixels += n;
@@ -555,6 +556,7 @@ pub(crate) fn render(
                     },
                     repair_spp,
                     opt.seed as u32,
+                    i,
                 )?;
                 renderer.stats.reproject_host_ms += now.elapsed().as_secs_f64() * 1000.;
                 renderer.stats.temporal_repaired_pixels += n;
