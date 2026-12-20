@@ -1,0 +1,15 @@
+{
+  "head": "acc2c12849e380aaa524f900cf1d8c9da95059b2",
+  "exe": "ba70997f9b522f16765c40a0fcd74b1ee50fd312fcbd6d8266b5526e86a6d5d6",
+  "port": "eb94c6427c93b32f3978256e2a4288c9faa00600",
+  "files": {
+    "crates/neoblender-ir/src/scene.rs": "04250153547c091ec3d6bcebc7f90370871f2f7cfa5fe14e3521e10dd9de7b52",
+    "crates/neoblender-render/src/metal_pt.metal": "8126249b2c1e89b9d8a030681c005d0663be1600152bdd5e9478f98d4686eb5d",
+    "crates/neoblender-render/src/metal_pt.rs": "9a3a6042fcda098c3808d39f39b5b064bb51884da6724886456196f7dd733d12",
+    "crates/neoblender-render/src/microfacet.rs": "2091007d7f7d03f304b21faee8e8bf0275c95a0644ffc07f90aff2d82b3ad24a",
+    "crates/neoblender-render/src/pathtracer.rs": "41b88e325e2f3d19303892c3c3f0bc1bb9c1b34d551f59bdd627ba33c47e4646",
+    "crates/neoblender-render/src/pathtracer/transport.rs": "a378bcc5217b3f5cbc64440e3204709b6f2c1f4f9c35354ebc573c435fe4e755",
+    "neoblender_bridge/compiler.py": "e3d453e765f4ad965e1d3a91bf5cf55526e225f8d9205d3922df1681200818bd",
+    "neoblender_bridge/cycles_settings.py": "2237b8d18ba5091daf739bea8e754a8440f5448fd2bd5c6ef0c9c3b1d1d40b84"
+  }
+}

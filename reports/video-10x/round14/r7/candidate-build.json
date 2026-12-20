@@ -1,0 +1,22 @@
+{
+  "denoise": "25d523ee90e33dec19ea20c047896ebe4d0030c2",
+  "head": "acc2c12849e380aaa524f900cf1d8c9da95059b2",
+  "exe": "4f2eab21010201a016aa4753f6dd8577de41d6a6b3f376c7a3eb4b92e67ad4c8",
+  "transport_from": "d13a43c3e4faddcfe80bbffbc6f71a8a8791f701",
+  "transport_to": "6262c5a7bac65c1314c810a4f2dc93e613fdb9fd",
+  "patch": "2817a41b1f2a6f6883a37ae5781cfce1180a9123af2f52c5e89aab9e7fb2d733",
+  "files": {
+    "crates/neoblender-cli/examples/film.rs": "3b7b315687868ef79a5319b029013541b36a6e89dbf8ca5aea3fde658a64c078",
+    "crates/neoblender-ir/src/scene.rs": "04250153547c091ec3d6bcebc7f90370871f2f7cfa5fe14e3521e10dd9de7b52",
+    "crates/neoblender-render/src/metal_pt.metal": "9a2988a3ddba01154e62ad057849fb6ec3d222bd4f4784d576bb773af1251be7",
+    "crates/neoblender-render/src/metal_pt.rs": "2318c85ae376121ea8dc2373218ac62abfb0e4d48b99b907a24d4a5b1340a4ad",
+    "crates/neoblender-render/src/metal_temporal.metal": "160da042c186b70c985bd97f7ce171fad62e90e750db526bd57a6ef98a94fea4",
+    "crates/neoblender-render/src/metal_temporal.rs": "8defac89461d3cec68adde13e975b6fa2408d8f8778a2ca90f4aecf09bfbae4c",
+    "crates/neoblender-render/src/microfacet.rs": "2091007d7f7d03f304b21faee8e8bf0275c95a0644ffc07f90aff2d82b3ad24a",
+    "crates/neoblender-render/src/pathtracer.rs": "6a80b8a0d2d23a0a398c3253d8d94c385e9105876abbf1cc7f6c17abcdac90dd",
+    "crates/neoblender-render/src/pathtracer/transport.rs": "a378bcc5217b3f5cbc64440e3204709b6f2c1f4f9c35354ebc573c435fe4e755",
+    "crates/neoblender-render/src/video_temporal.rs": "1b373b0517ac184e16cab2a850083e66c1fb073aa52e3f62e901a652b88c60e9",
+    "neoblender_bridge/compiler.py": "e3d453e765f4ad965e1d3a91bf5cf55526e225f8d9205d3922df1681200818bd",
+    "neoblender_bridge/cycles_settings.py": "2237b8d18ba5091daf739bea8e754a8440f5448fd2bd5c6ef0c9c3b1d1d40b84"
+  }
+}
