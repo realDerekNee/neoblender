@@ -177,6 +177,17 @@ def stitch(dest, w):
     )
 
 
+def allow_neo(name, w, spp, seed, den):
+    """Reject retired settings before a child is started, including a multi-cap invocation."""
+    if not spp or min(spp) < 1 or max(spp) > 3072:
+        raise ValueError("Neo caustics stills require a positive limit at or below 3072")
+    if 3072 in spp and (
+        (name == "ring" and w == 1920 and seed == 171)
+        or (name == "perfume_glass" and w == 1280 and seed == 42 and not den)
+    ):
+        raise ValueError("Retired Neo setting, see GLASS-HANG.md")
+
+
 def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
     den = ".u" not in method
     tag = f"{method}-{version}-{grid}-{threshold}-{seed}-{runs}"
@@ -257,7 +268,7 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
     assert exe.is_file()
     log = dest / "render.log"
     spp = [int(k) for k in grid.split("_")]
-    assert max(spp) <= 3072
+    allow_neo(name, w, spp, int(seed), den)
     lines = run.guarded(
         log,
         [exe, "still", run.here / (name + ".nb"), w, w * 9 // 16, grid.replace("_", ","), runs, dest],

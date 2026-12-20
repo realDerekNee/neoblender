@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from glass import strip_join
+from glass import allow_neo, strip_join
 from glass_round import criteria, profile
 from glass_summary import featured, scope, select
 from PIL import Image
@@ -51,6 +51,18 @@ class TestStrictSelection(unittest.TestCase):
         self.assertEqual(scope(pts, set(), edges, protect=False), {"p", "b", "d"})
         self.assertEqual(scope(pts, set(), edges, protect=False, sharp=True), {"d"})
         self.assertEqual(scope([dict(r, w="640") for r in pts], {"b", "d"}, edges), {"d"})
+
+    def test_retired_limits_do_not_enter_the_queue(self):
+        allow_neo("ring", 640, [3072], 171, True)
+        allow_neo("perfume_glass", 1280, [3072], 42, True)
+        for spec in [
+            ("ring", 1920, [512, 3072], 171, True),
+            ("perfume_glass", 1280, [3072], 42, False),
+            ("water", 640, [4096], 42, True),
+            ("ring", 640, [8192], 42, True),
+        ]:
+            with self.assertRaises(ValueError):
+                allow_neo(*spec)
 
     def test_hd_water_headline_never_substitutes_a_softer_frame(self):
         other = {"scene": "whisky", "w": "1920", "policy": "matched", "ratio": "4.1"}
