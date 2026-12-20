@@ -38,6 +38,12 @@ def check_hosts(row, engine, barrier, *, height=360):
                 or not 0 <= source["begin_ms"] < source["begin_ms"] + source["inflate_ms"]
                 <= source["ready_ms"] <= (min(h["opening"] for h in hosts) - stamp)/1e6):
             raise ValueError("source must be expanded inside the same file request")
+        if "blocks" in source:
+            work = source["inflate_ms"] + source["write_ms"] - source["overlap_ms"]
+            if (source["blocks"] < 1 or not 0 <= source["overlap_ms"] <= min(
+                    source["write_ms"], source["inflate_ms"])
+                    or not work <= source["ready_ms"] - source["begin_ms"] + .001):
+                raise ValueError("invalid decompression and write intervals")
     for index, host in enumerate(hosts):
         mesh_reader = split and index == len(hosts)-1
         partial = bool(index and row.get("material_workers") and not mesh_reader)
@@ -146,6 +152,7 @@ def compare(neo, cycles, barrier, *, height=360):
                 config += [row.get(k, False) for k in
                            ("overlap_geometry", "stream_mesh", "static_mesh", "bounded_bands", "residual", "defer_full")]
                 config.append(bool(row.get("shared_input")))
+                config.append("blocks" in row.get("shared_input", {}))
                 config.append(row.get("split_collection"))
                 check_geometry(row, capture, elapsed)
                 if row.get("stream_mesh"):

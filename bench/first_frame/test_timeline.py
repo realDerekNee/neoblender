@@ -1,6 +1,7 @@
 import gzip
 import hashlib
 import json
+import random
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import time
@@ -119,6 +120,24 @@ class FirstPng(unittest.TestCase):
             self.assertEqual(dst.read_bytes(), raw)
             with self.assertRaises(FileExistsError):
                 expand_once(src, dst, time.time_ns())
+
+    def test_parallel_source_validates_large_expansions_and_never_publishes_bad_input(self):
+        with TemporaryDirectory() as tmp:
+            src, dest = [Path(tmp)/name for name in ("input", "expanded")]
+            # Exercise both output-limited and input-limited blocks.
+            raw = b"BLENDER-v400" + bytes(9 << 20) + random.Random(7).randbytes(2 << 20)
+            good = gzip.compress(raw, compresslevel=1)
+            for invalid in (good[:-8]+bytes(4)+good[-4:], good+good,
+                            good[:-4]+(len(raw)-1).to_bytes(4, "little")):
+                src.write_bytes(invalid)
+                with self.assertRaises((ValueError, zlib.error)):
+                    expand_once(src, dest, time.time_ns())
+                self.assertEqual(list(Path(tmp).iterdir()), [src])
+            src.write_bytes(good)
+            result = expand_once(src, dest, time.time_ns())
+            self.assertGreater(result["blocks"], 3)
+            self.assertEqual(dest.read_bytes(), raw)
+            self.assertLessEqual(result["overlap_ms"], min(result["write_ms"], result["inflate_ms"]))
 
     def test_logical_splice_hash_and_truncation(self):
         with TemporaryDirectory() as tmp:

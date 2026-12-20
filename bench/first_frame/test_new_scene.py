@@ -283,6 +283,11 @@ class PairedTimers(unittest.TestCase):
                        stream_charts=True, first_stages=dict(bundle_hit=1), shared_input=expansion,
                        launch_to_png_ms=10. if barrier else 13., refinement=dict(file_to_full_ms=22.))
             self.assertEqual(check_hosts(row, "neo", barrier), 10 if barrier else 13)
+            piped = dict(expansion, blocks=4, write_ms=.04, overlap_ms=.03)
+            self.assertEqual(check_hosts(dict(row, shared_input=piped), "neo", barrier), 10 if barrier else 13)
+            for change in (dict(overlap_ms=.041), dict(overlap_ms=.01), dict(blocks=0)):
+                with self.assertRaises(ValueError):
+                    check_hosts(dict(row, shared_input=dict(piped, **change)), "neo", barrier)
             for change in (dict(begin_ms=-.01), dict(ready_ms=.11), dict(inflate_ms=.1)):
                 with self.assertRaises(ValueError):
                     check_hosts(dict(row, shared_input=dict(expansion, **change)), "neo", barrier)
