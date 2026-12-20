@@ -2,8 +2,8 @@
 
 Run from the checkout root under the shared GPU queue. A new host receives
 the input name only after initialization. No prior generation is accepted.
-The baseline switch changes scheduling only. For historical comparisons
-also use the recorded release executable and an identical pipeline pack.
+For comparisons use a clean checkout of each release and its matching
+pipeline pack. The historical baseline flag is an earlier preset.
 """
 import argparse
 from pathlib import Path
@@ -39,15 +39,26 @@ def command(scene, dest, *, pack=None, backend=None, pillow=None, baseline=False
     split = scene == "monster"
     planned = scene == "classroom"
     workers = 4 if planned else 3 if split or not baseline else 2
+    # Direct color texels bypass the atlas. A single remaining CPU page
+    # needs one worker. Large multi-page projects retain independent lanes.
+    original = scene == "sponza" and not baseline
+    wide = scene == "bistro" and not baseline
+    if original:
+        workers = 1
+    elif wide:
+        workers = 4
+    mip = 128 if original or wide else 160
     spp = 13 if split else 12
     # Keep the original bounded dispatches for the project that failed
     # the image check. Never silently substitute a failed first PNG.
     bounded = baseline or spp > 12 or scene == "sponza"
     args = ["bench/first_frame/new_scene.py", scene, "neo", str(dest), "--still-only", "--pipeline-pack",
-            str(pack), "--short-pacing", "--spp", str(spp), "--height", "360", "--mip", "160",
+            str(pack), "--short-pacing", "--spp", str(spp), "--height", "360", "--mip", str(mip),
             "--bulk-mesh", "--render-graph-only", "--shared-upload", "--chart-workers", str(workers),
             "--early-bvh", "--stream-mesh", "--group-bands", "--camera-only-bakes", "--overlap-geometry",
             "--install-on-start", "--bounded-bands" if bounded else "--fine-bands"]
+    if original:
+        args.extend(["--source-colors", "--texture-detail"])
     if planned:
         args.extend(["--stack-preview", "--preview-pages", "48,96,96,96,144,160,144", "--worker-plan",
                      "--subdivision-host", "2", "--isolate-subdivision", "--page-route", "0,1,3,3,0,2,1"])

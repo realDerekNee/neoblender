@@ -86,7 +86,7 @@ pub(super) fn build(tris: &[PackedTri], lights: &mut [MeshL], radius: f32) -> Op
     if lights.len() < MIN_LIGHTS || lights.len() > u32::MAX as usize || !radius.is_finite() || radius <= 0. {
         return None;
     }
-    let leaf_width = 0.007 * radius;
+    let leaf_width = 0.01 * radius;
     let softness = 0.25;
     let mut groups = Vec::new();
     let mut weights = Vec::with_capacity(lights.len());

@@ -133,6 +133,8 @@ def measure(args, *, launched_ns=None):
                    or args.render_graph_only or args.group_bands or args.fine_bands or args.bounded_bands or args.static_mesh or args.stream_mesh
                    or args.residual or args.preview_pages or args.native_stream or args.defer_full or args.keep_charts or args.parallel_bands):
         raise ValueError("Cycles uses its own renderer")
+    if getattr(args, "texture_detail", False) and (not args.source_colors or args.residual):
+        raise ValueError("display detail requires direct texture input and no second display filter")
     if args.source_colors and (cycles or not args.stream_mesh or not args.install_on_start
                                or args.worker_plan or args.split_collection or args.material_workers):
         raise ValueError("source colors require a single fresh streamed graph with ordinary chart workers")
@@ -210,6 +212,8 @@ def measure(args, *, launched_ns=None):
             job["camera_only_bakes"] = args.camera_only_bakes
             if args.source_colors:
                 job["source_colors"] = True
+                if getattr(args, "texture_detail", False):
+                    job["texture_detail"] = True
             if args.stream_mesh and not args.overlap_geometry:
                 raise ValueError("streaming requires --overlap-geometry")
             if (args.residual or args.defer_full or args.keep_charts) and not args.stream_mesh:
@@ -374,6 +378,7 @@ def main(*, launched_ns=None):
     p.add_argument("--native-source", action="store_true", help="share bounded native expansion for gzip or large Zstandard projects")
     p.add_argument("--static-mesh", action="store_true", help="read independent geometry on the mesh host")
     p.add_argument("--split-collection", help="evaluate a static mesh collection in an independent reader")
+    p.add_argument("--texture-detail", action="store_true", help="bounded display detail recovery after denoising")
     p.add_argument("--source-colors", action="store_true", help="read eligible direct RGB textures at native resolution")
     p.add_argument("--camera-only-bakes", action="store_true", help="omit light sampling tables in unlit charts")
     p.add_argument("--render-graph-only", action="store_true")

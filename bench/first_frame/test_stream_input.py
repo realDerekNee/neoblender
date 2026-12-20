@@ -115,6 +115,12 @@ class ProductTests(unittest.TestCase):
             if scene in ("spring", "junk-shop"):
                 self.assertIn("--overlap", after)
                 self.assertNotIn("--overlap", before)
+            elif scene in ("bistro", "sponza"):
+                self.assertEqual(before[before.index("--mip") + 1], "160")
+                self.assertEqual(after[after.index("--mip") + 1], "128")
+                self.assertEqual("--source-colors" in after, scene == "sponza")
+                self.assertEqual("--texture-detail" in after, scene == "sponza")
+                self.assertNotIn("--texture-detail", before)
             else:
                 self.assertEqual(before[before.index("--mip") + 1], after[after.index("--mip") + 1])
 

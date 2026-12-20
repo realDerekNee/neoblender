@@ -495,10 +495,58 @@ pub fn launch_ns(job: &Value) -> Option<u128> {
         .or_else(|| std::env::var("NB_BENCH_LAUNCH_NS").ok().map(|v| v.parse().unwrap()))
 }
 
+/// Mild display-space unsharp mask for denoised, native-resolution charts.
+/// Use one eighth of the residual from a 3x3 binomial low-pass. Limit each
+/// channel to the observed neighbourhood, including at the image boundary.
+/// Never cross an alpha edge or modify a linear film / live accumulation.
+fn texture_detail(image: &mut neoblender_render::ImageBuffer) {
+    let start = Instant::now();
+    let (w, h) = (image.width as usize, image.height as usize);
+    if w < 3 || h < 3 {
+        return;
+    }
+    let input = image.rgba.clone();
+    image.rgba.par_chunks_mut(w * 4).enumerate().for_each(|(y, row)| {
+        for (x, out) in row.chunks_exact_mut(4).enumerate() {
+            if out[3] != 255 {
+                continue;
+            }
+            let xs = [x.saturating_sub(1), x, (x + 1).min(w - 1)];
+            let ys = [y.saturating_sub(1), y, (y + 1).min(h - 1)];
+            let mut sums = [0i32; 3];
+            let mut low = [255u8; 3];
+            let mut high = [0u8; 3];
+            for (i, py) in ys.into_iter().enumerate() {
+                for (j, px) in xs.into_iter().enumerate() {
+                    let offset = (py * w + px) * 4;
+                    let sample = if input[offset + 3] == 255 { offset } else { (y * w + x) * 4 };
+                    let weight = [1, 2, 1][i] * [1, 2, 1][j];
+                    for c in 0..3 {
+                        let v = input[sample + c];
+                        sums[c] += i32::from(v) * weight;
+                        low[c] = low[c].min(v);
+                        high[c] = high[c].max(v);
+                    }
+                }
+            }
+            for c in 0..3 {
+                let center = i32::from(out[c]);
+                let quantized = (144 * center - sums[c] + 64) >> 7;
+                out[c] = quantized.clamp(low[c].into(), high[c].into()) as u8;
+            }
+        }
+    });
+    eprintln!("NB_STAGE texture_detail {:.6}", start.elapsed().as_secs_f64() * 1000.);
+}
+
 /// Optional residual denoising of a *display* still. A 5x5 bilateral
 /// filter attenuates low-contrast noise without crossing alpha edges.
 /// Never fed back to the integrator, the material atlas or live buffers.
 pub fn residual(image: &mut neoblender_render::ImageBuffer, job: &Value) {
+    if job["texture_detail"] == true {
+        assert!(job["source_colors"] == true && job["residual"] != true && job["ref"] == false && job["direct"] == true);
+        return texture_detail(image);
+    }
     if job["residual"] != true {
         return;
     }
@@ -748,6 +796,25 @@ pub fn redraw(still: &mut PreparedMetalStill<'_>, out: &Path, opts: &PathTraceOp
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_detail_clamps_extrema_and_respects_coverage() {
+        let mut image = neoblender_render::ImageBuffer::new(5, 5, [40, 40, 40, 255]);
+        image.rgba[0..4].copy_from_slice(&[230, 30, 240, 128]);
+        image.rgba[4..8].copy_from_slice(&[20, 210, 90, 0]);
+        image.rgba[48..51].fill(100);
+        image.rgba[52..55].fill(200);
+        let original = image.rgba.clone();
+        texture_detail(&mut image);
+        assert_eq!(&image.rgba[..8], &original[..8]);
+        assert_eq!(&image.rgba[8..12], &[40, 40, 40, 255]);
+        assert_eq!(&image.rgba[48..52], &[103, 103, 103, 255]);
+        assert_eq!(&image.rgba[52..56], &[200, 200, 200, 255]);
+        for p in image.rgba[8..].chunks_exact(4) {
+            assert_eq!(p[3], 255);
+            assert!(p[..3].iter().all(|v| (40..=200).contains(v)));
+        }
+    }
 
     #[test]
     fn residual_filter_preserves_edges_and_alpha_and_reduces_an_isolated_deviation() {
