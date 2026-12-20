@@ -126,12 +126,18 @@ def execute(args, key):
             str(policy),
             *cmd,
         ]
-    if key in ("sprite", "shot") and args.backend in ("cycles", "hybrid"):
+    # Apply the resident take's memory limit to Blender alone. Static
+    # measurements in this Python process must keep their own defaults.
+    spring_take = key == "spring" and args.backend == "cycles" and job.get("take")
+    if spring_take or (
+        key in ("sprite", "shot") and args.backend in ("cycles", "hybrid")
+    ):
         if child_env is None:
             child_env = dict(os.environ)
         job["max_states"] = args.states or 4194304
         child_env["CYCLES_CONCURRENT_STATES_MAX"] = str(job["max_states"])
-        child_env["CYCLES_CONCURRENT_STATES_GROW_PERCENT"] = "0"
+        job["growth_percent"] = 0
+        child_env["CYCLES_CONCURRENT_STATES_GROW_PERCENT"] = str(job["growth_percent"])
     cmd.extend(
         [
             "--python-exit-code",

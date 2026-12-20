@@ -3,7 +3,6 @@
 import argparse
 import hashlib
 import json
-import os
 import shutil
 import time
 from pathlib import Path
@@ -30,12 +29,8 @@ def cycles(tag, steps, spp, seed):
         aux_passes=False,
         software_bvh=False,
         optimization=None,
-        states=None,
+        states=2097152,
         take=steps,
-    )
-    os.environ.update(
-        CYCLES_CONCURRENT_STATES_MAX="2097152",
-        CYCLES_CONCURRENT_STATES_GROW_PERCENT="0",
     )
     output = ROOT / "r3" / tag / "spring/cycles"
     for attempt in range(16):

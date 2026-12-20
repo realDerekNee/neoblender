@@ -70,6 +70,21 @@ def checked(path):
     return row
 
 
+def queue_limits(job):
+    # Early captures applied a process environment override without
+    # recording it. Missing metadata can be compared only with its cohort.
+    keys = ("max_states", "growth_percent")
+    if not any(k in job for k in keys):
+        return None
+    if (
+        any(k not in job for k in keys)
+        or job["max_states"] <= 0
+        or job["growth_percent"] < 0
+    ):
+        raise ValueError("incomplete Cycles queue limits")
+    return {k: job[k] for k in keys}
+
+
 def run(native, cycles, take, full, spp):
     base = ROOT / "takes"
     capture_log = checked(base / take)
@@ -84,6 +99,7 @@ def run(native, cycles, take, full, spp):
     }
     cbase = ROOT / "r3" / cycles / "spring/cycles"
     current = checked(cbase)
+    out["cycles_queue"] = queue_limits(current["job"])
     source = read(base / take)["source"]
     if source != read(base / full)["source"]:
         raise ValueError("export source mismatch")
@@ -124,6 +140,7 @@ def run(native, cycles, take, full, spp):
         c = checked(folder)
         if (
             c["lock"] != current["lock"]
+            or queue_limits(c["job"]) != out["cycles_queue"]
             or c["transport"] != cfg
             or c["job"]["sha256"] != PINNED["spring"]
             or c["configured"] != current["project_device"]

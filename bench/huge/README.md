@@ -1118,3 +1118,19 @@ pass `--components` to the medium probe on both engines. Both component
 renders have black absorption color and the same varying extinction.
 Subtracting the black-albedo render from the grey one isolates returned light.
 A negative signed cross product is unresolved.
+
+On shared Studio worktrees, the huge benchmark joins the sibling
+`.gpu-queue` FIFO when present, then takes the existing shlock-compatible
+PID lease. A paired trace and compositor use a single turn. Do not wrap
+these jobs in a second GPU ticket. The Spring motion command limits the
+Blender child to 2,097,152 Cycles path states with growth disabled. Both the
+timed capture and its independent controls use this setting to stay within
+the 24 GiB process limit. The static capture runs separately with its own
+defaults. The gate checks the recorded capacity and growth policy together.
+R12 captures produced before these fields were recorded have a null queue
+field. Check the R12 command and report for their launch environment.
+
+The R7 Blender product path selects directional shading, the project's
+caustic mask and the inverse glossy filter threshold. A strict trace
+retains reciprocal shading. Check the recorded cycles_directional field
+and the complete effective_controls array when comparing runs.

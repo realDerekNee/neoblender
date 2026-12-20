@@ -12,6 +12,8 @@ import time
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
+from studio_queue import turn
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
 import quiet
 
@@ -48,10 +50,15 @@ def compiler_bytes():
 @contextmanager
 def gpu_lease():
     """Share one lease across a short, serial multi-stage frame."""
-    with quiet.prepared_pid() as candidate:
+    with turn(quiet.LOCK) as first, quiet.prepared_pid() as candidate:
         while True:
             with quiet.lease(candidate) as lock:
-                if lock is not None and quiet.owns(lock) and not quiet.competing():
+                if (
+                    lock is not None
+                    and quiet.owns(lock)
+                    and first()
+                    and not quiet.competing()
+                ):
                     yield lock
                     return
             quiet.wait_for_slot()
@@ -67,13 +74,19 @@ def guarded(
     lease=None,
     pass_fds=(),
 ):
-    with quiet.prepared_pid() as candidate:
+    prepare = quiet.prepared_pid() if lease is None else nullcontext()
+    with turn(quiet.LOCK, borrowed=lease is not None) as first, prepare as candidate:
         while True:
             context = (
                 nullcontext(lease) if lease is not None else quiet.lease(candidate)
             )
             with context as lock:
-                if lock is None or not quiet.owns(lock) or quiet.competing():
+                if (
+                    lock is None
+                    or not quiet.owns(lock)
+                    or not first()
+                    or quiet.competing()
+                ):
                     if lease is not None:
                         raise RuntimeError(
                             "lost shared frame lease or competing GPU work"
