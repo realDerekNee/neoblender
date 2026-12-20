@@ -933,7 +933,9 @@ impl<'a> PreparedMetalStill<'a> {
         let bounds = Bounds::scene(&self.leaves);
         let after = bounds.radius();
         if radius != after {
-            let mut new = build_lights(self.scene, tris, after, &self.ctx.mats, &self.ctx.env);
+            let mut new = build_light_set(
+                self.scene, tris, after, &self.ctx.mats, &self.ctx.env, sample_uv_emitters(self.scene),
+            );
             new.analytic = std::mem::take(&mut self.ctx.lights.analytic);
             self.ctx.lights = new;
             if !self.buffers.portals.is_empty() {
@@ -1009,7 +1011,9 @@ impl<'a> PreparedMetalStill<'a> {
                 }
             }
         } else {
-            let mut lights = build_lights(self.scene, tris, bounds.radius(), &self.ctx.mats, &self.ctx.env);
+            let mut lights = build_light_set(
+                self.scene, tris, bounds.radius(), &self.ctx.mats, &self.ctx.env, sample_uv_emitters(self.scene),
+            );
             lights.analytic = std::mem::take(&mut self.ctx.lights.analytic);
             if !self.buffers.portals.is_empty() {
                 add_portal_entry(&mut lights, &self.ctx.env);

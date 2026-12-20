@@ -913,6 +913,25 @@ fn mirror_candidate(tris: &[PackedTri], mirrors: &[bool], parallel: bool) -> Opt
 }
 
 fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo], env: &EnvMap) -> LightSet {
+    build_light_set(scene, tris, radius, mats, env, false)
+}
+
+// Opt in on packed Metal stills, whose next-event samples use the same
+// UV emission as BSDF hits. Leave the CPU, CUDA, strict, clamped
+// and non-tree light distributions unchanged.
+fn sample_uv_emitters(scene: &Scene) -> bool {
+    let t = transport::Transport::resolve(scene);
+    t.directional != 0 && t.flat_lights == 0 && t.direct == 0. && t.indirect == 0.
+}
+
+fn build_light_set(
+    scene: &Scene,
+    tris: &[PackedTri],
+    radius: f32,
+    mats: &[MatInfo],
+    env: &EnvMap,
+    uv_emitters: bool,
+) -> LightSet {
     let mut analytic = Vec::new();
     let mut powers: Vec<f32> = Vec::new();
     let disk = PI * radius * radius;
@@ -1013,7 +1032,13 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
     // Test spatial emission and alpha once per material. Preserve exact
     // primitive order for the mesh-light distribution and its floating sums.
     let emission: Vec<_> = mats.iter().map(|m| {
-        if raster_emission || is_zero(m.emission) || m.maps.as_ref().is_some_and(LoadedMaps::spatial_emission) {
+        // Unlit materials read base_color instead of the emission map.
+        // Alpha masks also need coverage at the sampled UV. Both remain
+        // hit-only, as before. Never insert them with the wrong density.
+        let hit_only = m.maps.as_ref().is_some_and(|maps| {
+            maps.spatial_emission() && (!uv_emitters || maps.unlit || maps.has_alpha() || m.transparency != 0.)
+        });
+        if raster_emission || is_zero(m.emission) || hit_only {
             [0.; 3]
         } else if m.maps.as_ref().is_some_and(LoadedMaps::has_alpha) {
             m.emission
@@ -3379,13 +3404,8 @@ fn specular_guide(
 mod guide_tests {
     use super::*;
 
-    #[test]
-    fn mesh_emitter_uses_alpha_coverage_once() {
-        let mut scene = Scene::new();
-        scene.environment.preset = neoblender_ir::EnvPreset::Solid;
-        scene.environment.strength = 0.;
-        let env = cached_env_map(&scene.environment);
-        let tri = PackedTri {
+    fn emitter_triangle() -> PackedTri {
+        PackedTri {
             v0: [-1., -1., 2.],
             e1: [2., 0., 0.],
             e2: [1., 2., 0.],
@@ -3399,7 +3419,58 @@ mod guide_tests {
             extra_uv: [[0.; 2]; 3],
             mat_idx: 0,
             obj_idx: 0,
+        }
+    }
+
+    #[test]
+    fn mesh_emitter_uv_is_sampled_only_with_matching_hit_semantics() {
+        use crate::textures::{Image, LoadedMap};
+        let mut scene = Scene::new();
+        scene.environment.preset = neoblender_ir::EnvPreset::Solid;
+        scene.environment.strength = 0.;
+        let env = cached_env_map(&scene.environment);
+        let tri = emitter_triangle();
+        let emission = [8., 4., 2.];
+        let map = LoadedMap {
+            spec: neoblender_ir::ImageMap {
+                path: "mem:test".into(), transform: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
+                wrap_s: 10497, wrap_t: 10497, flip_y: false, srgb: false, channel: 0, uv_set: 0, nearest: true,
+            },
+            image: std::sync::Arc::new(Image { width: 1, height: 1, rgba: vec![255, 0, 255, 255] }),
         };
+        let mut mats = [MatInfo {
+            m: Material { emission, emission_strength: 1., ..Material::default() },
+            emission, transparency: 0., bump: None, has_proc: false,
+            maps: Some(LoadedMaps {
+                base: None, rough: None, metallic: None, emission: Some(map), alpha: None, normal: None, ao: None,
+                scale: [1.; 2], ao_strength: 1., alpha_test: 0., transparent: false, unlit: false,
+            }),
+        }];
+        let table = |m: &[MatInfo], uv| build_light_set(&scene, &[tri], 2., m, &env, uv);
+        assert!(table(&mats, false).mesh.is_empty());
+        let enabled = table(&mats, true);
+        assert_eq!(enabled.tri_to_mesh, [0]);
+        assert_eq!(enabled.mesh[0].le, emission);
+        assert_eq!(enabled.mesh[0].pm, 1.);
+        let hit = mats[0].surface(&tri, 0.2, 0.3, [0.; 3], 0., tri.geo_n);
+        assert_eq!(hit.emission, [8., 0., 2.]);
+        mats[0].transparency = 0.5;
+        assert!(table(&mats, true).mesh.is_empty());
+        mats[0].transparency = 0.;
+        mats[0].maps.as_mut().unwrap().transparent = true;
+        assert!(table(&mats, true).mesh.is_empty());
+        mats[0].maps.as_mut().unwrap().transparent = false;
+        mats[0].maps.as_mut().unwrap().unlit = true;
+        assert!(table(&mats, true).mesh.is_empty());
+    }
+
+    #[test]
+    fn mesh_emitter_uses_alpha_coverage_once() {
+        let mut scene = Scene::new();
+        scene.environment.preset = neoblender_ir::EnvPreset::Solid;
+        scene.environment.strength = 0.;
+        let env = cached_env_map(&scene.environment);
+        let tri = emitter_triangle();
         let emission = [8., 4., 2.];
         for alpha in [1., 0.25, 0.] {
             let emitter = MatInfo {
@@ -4415,6 +4486,7 @@ fn prepare_still_input(
     let (w, h) = (opts.width.max(1), opts.height.max(1));
     let aspect = w as f64 / h as f64;
     let tp = Instant::now();
+    let uv_emitters = packed.is_some() && !want_cpu_bvh && sample_uv_emitters(scene);
     let (tris, cpu_bvh, materials, obj_ids, scene_radius) = if want_cpu_bvh {
         let (bvh, materials, obj_ids) = Bvh::from_scene(scene, frame);
         let radius = if let Some(root) = bvh.nodes.first() {
@@ -4465,7 +4537,7 @@ fn prepare_still_input(
     lap("mats+env", tp);
     let tp = Instant::now();
     let active_tris = cpu_bvh.get().map_or(&tris[..], |b| &b.tris[..]);
-    let lights = build_lights(scene, active_tris, scene_radius, &mats, &env);
+    let lights = build_light_set(scene, active_tris, scene_radius, &mats, &env, uv_emitters);
     let _ = tables();
     lap("lights+tables", tp);
 
