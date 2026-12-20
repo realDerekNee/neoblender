@@ -78,10 +78,66 @@ def stops(s):
     yield "guard", np.where((tag > 0) & (hi > 1) & (lo < 0.7 * hi), 96, finish)
 
 
-def run(root):
+def balance(s):
+    # Probe only neighbouring paths, keep primary mixtures and uncertain
+    # transmission at their original ceilings. CPU sensitivity, no runtime feedback.
+    p = read(s, 8)
+    tag = budget(p)
+    _, finish = next(stops(s))
+    blank = p[..., 0] == 0
+    clear = minimum_filter(blank, size=3)
+
+    # Pure primary opaque rays around a transmissive scene include its glossy
+    # reflection. Deliberately test *not* overspending on the noisy receiver.
+    def alt(floor, ceiling, reflect):
+        k = np.where(
+            (tag > 0) & (tag < 64), np.where(tag == 16, floor, ceiling), finish
+        )
+        return np.where(clear, np.minimum(k, reflect), k)
+
+    for b, c in [(32, 48), (48, 64), (64, 64)]:
+        for f in (16, 32, 48):
+            yield f"t{b}-{c}r{f}", alt(b, c, f)
+    for f in (16, 32, 48):
+        yield f"t16-32r{f}", alt(16, 32, f)
+    # Protect the weak primary signal. Test the 3x3 neighbourhood of a
+    # nominally signal-free receiver separately from areas carrying visible energy.
+    ring = np.ones((3, 3), bool)
+    ring[1, 1] = False
+    lit = maximum_filter(p[..., 2:5].sum(-1), footprint=ring) > 0
+    for f in (16, 32):
+        yield f"t32-48lit{f}", np.where(lit, alt(32, 48, f), alt(32, 48, 64))
+
+
+def guarded(s):
+    tag = budget(read(s, 8))
+    _, finish = next(stops(s))
+    yield "old", finish
+    ring = np.ones((3, 3), bool)
+    ring[1, 1] = False
+    for k in (16, 32, 48):
+        p = read(s, k)
+        clear = minimum_filter(p[..., 0] == 0, size=3, mode="constant", cval=0)
+        receiver = maximum_filter(
+            abs(p[:, :, 11:14]).max(-1) > 0.01 * k, footprint=ring
+        )
+        eligible = clear & ~receiver
+        for floor, mid in ((16, 32), (32, 64), (48, 64), (64, 64)):
+            fresh = np.where(tag == 16, floor, np.where(tag == 32, mid, finish))
+            yield f"floor{floor}-{k}", np.where(eligible, np.minimum(fresh, k), fresh)
+
+
+def run(root, balanced=False):
+    import trace_walk_cpu as gen
+
+    is_cdf = "cdf" in sys.argv
+    if is_cdf:
+        gen.WORK = gen.WORK.with_name("transport-r7-cdf")
     folder = root / "round127"
     folder.mkdir(exist_ok=True)
-    exe = probe()
+    is_guarded = "guarded" in sys.argv
+    fine12 = "fine12" in sys.argv or is_guarded
+    exe = WORK.parent / "gain_fine12" if fine12 else probe()
     target = refs(root)
     res = []
     for s in SEEDS:
@@ -98,7 +154,9 @@ def run(root):
             )
             for i in SEEDS
         ]
-        for name, k in stops(s):
+        for name, k in (
+            guarded(s) if is_guarded else balance(s) if balanced else stops(s)
+        ):
             rgb = saved.copy()
             for stop in np.unique(k):
                 z = read(s, stop)
@@ -138,8 +196,27 @@ def run(root):
                 *(round(float(v), 3) for v in list(info.values())[2:]),
                 flush=True,
             )
-            save(folder / "screen.csv", res)
+            save(
+                folder
+                / (
+                    (
+                        "cdf-"
+                        if is_cdf
+                        else "fine12-"
+                        if fine12 and not is_guarded
+                        else ""
+                    )
+                    + (
+                        "guarded.csv"
+                        if is_guarded
+                        else "balance.csv"
+                        if balanced
+                        else "screen.csv"
+                    )
+                ),
+                res,
+            )
 
 
 if __name__ == "__main__":
-    run(Path(sys.argv[1]))
+    run(Path(sys.argv[1]), "balance" in sys.argv[2:])

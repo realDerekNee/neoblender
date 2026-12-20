@@ -16,7 +16,7 @@ X, W, H = 464, 352, 720
 STOPS = (4, 8, 16, 32, 48, 64, 80, 96)
 
 
-def build():
+def build(remap=False):
     shutil.copytree(pm.work / "source-v123", WORK)
     src = WORK / "crates/neoblender-render"
     p = src / "src/pathtracer.rs"
@@ -80,6 +80,45 @@ def build():
         "                    samples: spp,",
         f"                    samples: spp,\n                    window:Some(neoblender_render::PixelRect{{x:{X},y:0,w:{W},h:{H}}}),",
     )
+    if remap:
+        # Only a diagnostic CPU copy. Use the same RR and maintain a fresh
+        # Sobol coordinate after a non-specular edge or a tiny CDF interval.
+        swap(
+            p,
+            "let mut bounce: u32 = 0;",
+            """let mut bounce: u32 = 0;
+        let mut split_u = 0.0f32;
+        let mut interval = 0.0f32;""",
+        )
+        swap(
+            p,
+            "        let u_bsdf = s.next4();",
+            """        let mut u_bsdf = s.next4();
+        let boundary=cl.n==1 && cl.lobes[0].kind==LobeKind::Glass &&
+                cl.lobes[0].alpha==0.0 && cl.lobes[0].eta!=1.0;
+        if boundary {
+            if interval < 1.0/512.0 { interval=1.;split_u=u_bsdf[3]; }
+            u_bsdf[3]=split_u;
+        } else {interval=0.;}""",
+        )
+        swap(
+            p,
+            "        if SPLIT {\n            split.branch = split.branch.at_hit(\n                camera_ray,\n                mi.m.transmission > WEIGHT_CUTOFF,\n                matches!(label,",
+            """        if boundary {
+            let layer=&cl.lobes[0];
+            let (fr,_)=fresnel_dielectric(dot(wi,layer.n).clamp(0.,1.),layer.eta);
+            let pr=fr/(fr+avg(scale(layer.tint_t,1.-fr))).max(1e-12);
+            let reflected=matches!(label,Label::Mirror);
+            let chance=if reflected {pr} else {1.-pr};
+            split_u=((split_u-if reflected {0.} else {pr})/chance).clamp(0.,0.99999994);
+            interval*=chance;
+        }
+        if SPLIT {
+            split.branch = split.branch.at_hit(
+                camera_ray,
+                mi.m.transmission > WEIGHT_CUTOFF,
+                matches!(label,""",
+        )
     film.BUILD = WORK
     shutil.copy2(film.build("cpu_low"), WORK / "tape")
 
@@ -128,7 +167,9 @@ def run():
 
 
 if __name__ == "__main__":
+    if "cdf" in sys.argv:
+        WORK = WORK.with_name("transport-r7-cdf")
     if "build" in sys.argv:
-        build()
+        build("cdf" in sys.argv)
     if "run" in sys.argv:
         run()
