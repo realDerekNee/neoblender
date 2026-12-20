@@ -21,6 +21,51 @@ class Integration(unittest.TestCase):
         with self.assertRaises(KeyError):
             replay_flags({})
 
+    def test_joint_denoiser_keeps_sample_and_energy_profile(self):
+        from summary import production_budget
+        from energy import replay_flags
+        self.assertEqual(production_budget("neo_32joint"), production_budget("neo_32"))
+        for tag in ("cycles_32", "neo_32_unknown", "neo_0", "neo_joint"):
+            with self.assertRaises(ValueError):
+                production_budget(tag)
+        args = dict(light_sampling="auto", sun_sampling="split", joint=True)
+        with self.assertRaises(ValueError):
+            replay_flags(dict(args, denoiser="oidn-quality-metal"))
+        flags = replay_flags(dict(args, denoiser="oidn-full-joint-metal"))
+        self.assertEqual(flags["NB_CORE_NET"], "joint-full")
+        self.assertEqual(flags["NB_ADAPTIVE"], 0)
+        self.assertEqual(flags["NB_CORE_LOW_AUX"], 1)
+
+    def test_native_r6_requires_both_profiles_and_all_six_needles(self):
+        import tempfile
+        from summary import r6_checks
+        with tempfile.TemporaryDirectory(dir=src.parents[2]) as tmp:
+            base = Path(tmp)
+            report = base / "post-r6"
+            report.mkdir()
+            (base / "saved-controls.json").write_text("{}")
+            self.assertIsNone(r6_checks(base))
+            (base / "revision.txt").write_text("abc")
+            (report / "receipt.json").write_text('{"head":"abc","adapter":"native-r6"}')
+            for label in ("metal-product", "metal-physics"):
+                rev = report / label / "integrated10" / "revision.txt"
+                rev.parent.mkdir(parents=True)
+                rev.write_text("abc")
+                for suite, n in (("common", 45), ("needle", 6)):
+                    target = report / f"{label}-{suite}.csv"
+                    text = "run,branch,check,passed\n" + "".join(
+                        f"{label},integrated10,{i},True\n" for i in range(n)
+                    )
+                    target.write_text(text)
+            self.assertTrue(r6_checks(base))
+            target.write_text(text.replace(",5,True", ",5,False"))
+            self.assertFalse(r6_checks(base))
+            target.write_text(text.replace(",5,True", ",4,True"))
+            self.assertIsNone(r6_checks(base))
+            target.write_text(text)
+            rev.write_text("other")
+            self.assertFalse(r6_checks(base))
+
     def test_specialization_ids(self):
         pairs = re.findall(r"constant (?:bool|uint) (FC_\w+) \[\[function_constant\((\d+)\)\]\]", metal)
         self.assertEqual(len({n for _, n in pairs}), len(pairs))

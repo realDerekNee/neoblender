@@ -47,6 +47,15 @@ def best_seed_set(rows, scene, seeds):
     return ms / 1000, misses == 0, name
 
 
+def production_budget(tag):
+    # Profile names share the same spp budget. Never parse a profile as
+    # additional samples or let a lower budget match by string prefix.
+    budget = tag.removeprefix("neo_").removesuffix("joint")
+    if not tag.startswith("neo_") or not budget.isdecimal() or int(budget) <= 0:
+        raise ValueError(f"unrecognized production trial {tag}")
+    return int(budget)
+
+
 def best_one(rows, prefix):
     times = [
         (row["ok"] != "True", float(row["ms"]), row["trial"])
@@ -109,10 +118,11 @@ def score(base):
             if not ok:
                 # For an unmatched scene report the highest tried quality budget explicitly.
                 last = max(
-                    (int(r["trial"][4:]) for r in rows if r["trial"].startswith("neo_")), default=None
+                    (production_budget(r["trial"]) for r in rows if r["trial"].startswith("neo_")), default=None
                 )
                 if last:
-                    neo, ok, recipe = best_one(rows, f"neo_{last}")
+                    tried = [r for r in rows if r["trial"].startswith("neo_") and production_budget(r["trial"]) == last]
+                    neo, ok, recipe = best_one(tried, "neo_")
             cy, c_ok, _ = best_one(rows, "cycles_")
         elif name == "volume":
             params = read(base / "volume/native.json")
@@ -195,7 +205,42 @@ def energy_passes(x):
         return False
 
 
+def r6_checks(base):
+    """Require both native R6 Metal profiles, including the small-light suite."""
+    report = base / "post-r6"
+    if not (base / "saved-controls.json").is_file() and not report.exists():
+        return True  # legacy score archives
+    receipt = read(report / "receipt.json")
+    if not receipt or not (base / "revision.txt").is_file():
+        return None
+    head = (base / "revision.txt").read_text().strip()
+    if not head or receipt.get("head") != head or receipt.get("adapter") != "native-r6":
+        return False
+    for profile in ("metal-product", "metal-physics"):
+        for suite, size in (("common", 45), ("needle", 6)):
+            checks = read_csv(report / f"{profile}-{suite}.csv")
+            if len(checks) != size or len({r.get("check") for r in checks}) != size:
+                return None
+            branches = {r.get("branch") for r in checks}
+            if len(branches) != 1 or not all(
+                r.get("run") == profile and r.get("passed") == "True" and r.get("check") for r in checks
+            ):
+                return False
+            branch = branches.pop()
+            if not branch or not branch.startswith("integrated") or not branch.isalnum():
+                return False
+            rev = report / profile / branch / "revision.txt"
+            if not rev.is_file():
+                return None
+            if rev.read_text().strip() != head:
+                return False
+    return True
+
+
 def reference_checks(base, rows):
+    audit = r6_checks(base)
+    if audit is not True:
+        return audit
     probes = read_csv(base / "physics/metal-reference.csv")
     if len(probes) != 45 or len({r["check"] for r in probes}) != 45:
         return None

@@ -19,7 +19,7 @@ from score import metrics, pixels
 
 dest = REPORT / "integrated" / sys.argv[1] / "volume"
 dest.mkdir(exist_ok=True, parents=True)
-ref = ROOT / "target/vol2/hero/phone"
+ref = ROOT / "target/vol2/hero" / ("phone-" + dest.parent.name)
 ref.mkdir(exist_ok=True, parents=True)
 binpath = ROOT / "target/intbin"
 source = shot("phone", 35 / 59)
@@ -90,6 +90,17 @@ def run():
 
 def reference():
     table = ref / "timings.jsonl"
+    head = (dest.parent / "revision.txt").read_text().strip()
+    receipt = ref / "inputs.json"
+    identity = {"head": head, "ir": digest(ref / "scene.json"),
+                "cycles_script": digest(V2 / "ref_blender.py"), "profile": "scene"}
+    if receipt.exists():
+        if json.loads(receipt.read_text()) != identity:
+            raise ValueError("volume reference inputs changed")
+    elif table.exists():
+        raise ValueError("volume timing without a source receipt")
+    else:
+        receipt.write_text(json.dumps(identity, indent=2))
     rows = [json.loads(s) for s in table.read_text().splitlines()] if table.exists() else []
     for i in range(int(os.environ.get("INTEGRATED_VOLUME_PARTS", "8"))):
         if len(rows) > i:
@@ -126,10 +137,10 @@ def reference():
     if int(os.environ.get("INTEGRATED_VOLUME_PARTS", "8")) < 8:
         return
     sp.run(
-        ["/Applications/Blender.app/Contents/Resources/5.3/python/bin/python3.13", V2 / "split.py", "phone"],
+        ["/Applications/Blender.app/Contents/Resources/5.3/python/bin/python3.13", V2 / "split.py", ref.name],
         check=True,
     )
-    for f in ("reference-2048.png", "reference-1024.png", "holdout.png", "timings.jsonl"):
+    for f in ("inputs.json", "reference-2048.png", "reference-1024.png", "holdout.png", "timings.jsonl"):
         shutil.copy2(ref / f, dest / f)
 
 

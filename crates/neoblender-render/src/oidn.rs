@@ -305,6 +305,33 @@ enum Guides {
     Joint,
     Clean,
 }
+// Full-width diagnostic for textured stills with no compressible margins.
+// Preserve the original dimensions, radiance and exposure in the RT plan.
+fn full_joint(key: Key, policy: crate::pathtracer::OidnDevice, network: Option<&str>) -> Option<Key> {
+    if policy != crate::pathtracer::OidnDevice::PreferMetalPacked
+        || network != Some("joint-full")
+        || !matches!(key, (_, _, 6, Guides::Prefilter, true, true, _))
+    {
+        return None;
+    }
+    let mut full = key;
+    full.3 = Guides::Joint;
+    Some(full)
+}
+
+#[test]
+fn full_joint_requires_two_guides_and_preserves_exposure() {
+    use crate::pathtracer::OidnDevice::*;
+    let key = (1920, 1080, 6, Guides::Prefilter, true, true, Some(0.5f32.to_bits()));
+    let plan = full_joint(key, PreferMetalPacked, Some("joint-full")).unwrap();
+    assert!(plan.3 == Guides::Joint && plan.0 == key.0 && plan.1 == key.1 && plan.6 == key.6);
+    assert!(full_joint(key, PreferMetalPacked, Some("joint")).is_none());
+    assert!(full_joint(key, PreferMetal, Some("joint-full")).is_none());
+    let mut missing = key;
+    missing.5 = false;
+    assert!(full_joint(missing, PreferMetalPacked, Some("joint-full")).is_none());
+}
+
 // Only the packed high-quality still plan for glass is eligible.
 // Never change editing, full-frame fallback, explicit or CPU plans.
 fn packed_guides(guides: Guides, request: Option<&str>) -> Guides {
@@ -911,6 +938,16 @@ pub(crate) fn denoise_scaled(
                         OidnDevice::PreferMetalBalancedGuides => Guides::BalancedPrefilter,
                         _ => key.3,
                     };
+                }
+                if quality && policy == OidnDevice::PreferMetalPacked {
+                    if let Some(plan) = full_joint(gpu_key, policy, neoblender_ir::envvar::var("CORE_NET").ok().as_deref()) {
+                        let mut alb = albedo?.to_vec();
+                        let mut nrm = normal?.to_vec();
+                        still_band::joint(w, &mut alb, &mut nrm, 16.);
+                        // Do not silently benchmark a second filter on failure.
+                        return unsafe { run(&mut g, false, plan, color, Some(&alb), Some(&nrm)) }
+                            .map(|out| (out, "oidn-full-joint-metal"));
+                    }
                 }
                 if quality
                     && matches!(

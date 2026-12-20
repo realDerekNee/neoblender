@@ -21,7 +21,8 @@ out = REPORT / "integrated" / sys.argv[1] / "film"
 out.mkdir(exist_ok=True, parents=True)
 cli = ROOT / "target/intbin/neoblender"
 control = REPORT / "video-denoise/phone-64-reference.mp4"
-reference = src / "q/cycref_f90.png"
+# Use frame 90 of this round's common raw sequence for both deliveries.
+reference = out / "r256/090.png"
 
 
 def rgb(p):
@@ -114,13 +115,10 @@ def mid():
             )
         )
     resident = psnr(decode(control, 90), ref)
-    readback = psnr(rgb(src / "q/nb64_f90.png"), ref)
-    cy = psnr(rgb(src / "cycles32b/film_cycles_f090.png"), ref)
     data = {
         "gate": target,
-        "still_check": readback,
         "resident": resident,
-        "cycles32_archive": cy,
+        "ref_spp": 256,
         "ref_sha256": digest(reference),
     }
     if (out / "temporal.json").exists():

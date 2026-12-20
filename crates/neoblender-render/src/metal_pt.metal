@@ -4811,7 +4811,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 #ifdef NB_STAGE_HIST
     // Count main-ray queries before intersection. guard includes null
     // crossings, bounce does not. Never instrument normal timed kernels.
-    device atomic_uint *hist = limits + 4;
+    // Spread contended path counters across independent cache lines.
+    device atomic_uint *hist = limits + 4 + (s.pixel_seed & 1023u) * 136u;
     uint hop = min(st.guard - 1u, 31u);
     atomic_fetch_add_explicit(hist + hop, 1u, memory_order_relaxed);
     atomic_fetch_add_explicit(hist + 32u + min(st.bounce,31u), 1u, memory_order_relaxed);
@@ -5063,6 +5064,9 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     if (!skip_pane || !P.transparency.y) {
                         if (remaining == 0u) return false;
                         st.n_transp += 1;
+                        // Unlike the other five kernel caps, Cycles stores
+                        // transparent_max_bounce verbatim, without adding one.
+                        if (P.transparency.y && st.n_transp >= transparent_limit) st.terminate_next = true;
                     }
                     st.mis_distance += h.t;
                     if (FC_HAS_TRANSMISSION && tri.gn.w>1.5f) {

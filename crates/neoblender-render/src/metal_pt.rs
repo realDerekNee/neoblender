@@ -4132,8 +4132,9 @@ fn render_attempt(
     // Isolate the diagnostic allocation from the ordinary limit counters
     // and the image planes. Max 32 columns, 4 series and 6 lobe maxima.
     const HIST_WORDS: usize = 4 * 32 + 8;
+    const HIST_SHARDS: usize = 1024;
     let histogram = std::env::var("NB_STILL_STAGE_PROBE").as_deref() == Ok("histogram");
-    let tail_bytes = 16 + if histogram { HIST_WORDS * 4 } else { 0 };
+    let tail_bytes = 16 + if histogram { HIST_WORDS * HIST_SHARDS * 4 } else { 0 };
     let color_bytes = (npx * if guide { 32 } else { 16 }).max(16) + path_bytes + tail_bytes;
     let need_alloc = acc_guard
         .as_ref()
@@ -6032,9 +6033,19 @@ fn render_attempt(
     if histogram {
         // SAFETY: all encoders completed. The exclusive shared tail after
         // the 16-byte fault counters was allocated and zeroed above.
-        let counts = unsafe {
-            controls.contents().as_ptr().cast::<u8>().add(offset + 16).cast::<[u32; HIST_WORDS]>().read()
+        let shards = unsafe {
+            std::slice::from_raw_parts(
+                controls.contents().as_ptr().cast::<u8>().add(offset + 16).cast::<[u32; HIST_WORDS]>(),
+                HIST_SHARDS,
+            )
         };
+        let mut counts = [0u64; HIST_WORDS];
+        for shard in shards {
+            for (i, (&n, sum)) in shard.iter().zip(&mut counts).enumerate() {
+                let n = u64::from(n);
+                *sum = if i < 128 { *sum + n } else { (*sum).max(n) };
+            }
+        }
         eprintln!("NB_BOUNCE_HIST {counts:?}");
     }
     #[cfg(test)]

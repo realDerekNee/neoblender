@@ -106,7 +106,10 @@ def volume():
     p = dest / "volume"
     inp = BASE / "035.nb"
     shutil.copyfile(p / "035.nb", inp)
-    ref = np.load(ROOT / "target/vol2/hero/phone/mean.npy")[::-1]
+    folder = ROOT / "target/vol2/hero" / ("phone-" + dest.name)
+    if json.loads((folder / "inputs.json").read_text())["head"] != (dest / "revision.txt").read_text().strip():
+        raise ValueError("volume replay/reference source mismatch")
+    ref = np.load(folder / "mean.npy")[::-1]
     flags = {
         "NB_RENDER_CORE": 1,
         "NB_WAVEFRONT": 1,
@@ -131,7 +134,7 @@ def volume():
 # a212db9b: the neighborhood pilot needs eligible wavefront geometry.
 # Fixed prepared stills may use the same packed auxiliary and joint filter
 # without changing the path budget or forcing an unsupported trace kernel.
-JOINT_FLAGS = dict(NB_CORE_AUX="packed", NB_CORE_NET="joint", NB_CORE_OIDN_BATCH=1,
+JOINT_FLAGS = dict(NB_CORE_AUX="packed", NB_CORE_NET="joint-full", NB_CORE_OIDN_BATCH=1,
                    NB_CORE_NEIGHBOR=1, NB_CORE_CHECK_EARLY=1, NB_ADAPTIVE_MIN=1,
                    NB_CORE_LOW_AUX=1, NB_CORE_TILE_ADAPT=1)
 
@@ -141,7 +144,7 @@ def replay_flags(job):
     # trial() removes inherited NB_ variables before starting the linear probe.
     flags = {"NB_RENDER_CORE": 1, "NB_ADAPTIVE": 0, "RAYON_NUM_THREADS": 5}
     if job.get("joint"):
-        if job["denoiser"] != "oidn-packed-joint-metal":
+        if job["denoiser"] != "oidn-full-joint-metal":
             raise ValueError("joint profile did not execute on Metal")
         flags.update(JOINT_FLAGS)
     if job["light_sampling"] != "auto":
