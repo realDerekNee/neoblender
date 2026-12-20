@@ -164,8 +164,8 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
                 opts["NB_CAUSTICS_PAIR"] = 1
             elif f in {"a1", "a2", "a3", "a4", "a5"}:
                 opts["NB_CAUSTICS_ALLOC"] = int(f[1:])
-            elif f == "o":
-                opts["NB_CAUSTICS_OVERLAP"] = 1
+            elif f in ("o", "j"):
+                opts["NB_CAUSTICS_OVERLAP"] = 1 if f == "o" else 2
             elif f.startswith("r"):
                 assert mode == "cascade" and 1 <= int(f[1:]) <= 200
                 opts["NB_CAUSTICS_RECON"] = int(f[1:])
@@ -198,6 +198,8 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
         marker = "caustic-eye: " + ("studio" if mode == "studio" else "fused")
         if diag.count(marker) < len(spp) * int(runs):
             raise RuntimeError(f"specialization missing {log}")
+    if "j" in flags and ("(execute)" not in diag or "failed parallel OIDN execution" in diag):
+        raise RuntimeError(f"missing filter execution {log}")
     if "b" in flags and "caustic-pair:" not in diag:
         raise RuntimeError(f"missing glass pair {log}")
     if "NB_CAUSTICS_ALLOC" in opts and f"caustic-allocation: {opts['NB_CAUSTICS_ALLOC']}" not in diag:

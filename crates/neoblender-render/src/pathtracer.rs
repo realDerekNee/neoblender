@@ -4053,7 +4053,7 @@ fn try_trace(
             && spp >= 128
             && opts.denoise_scale.is_none()
             && crate::renderer_core_enabled()
-            && neoblender_ir::envvar::var("CAUSTICS_OVERLAP").as_deref() == Ok("1")
+            && matches!(neoblender_ir::envvar::var("CAUSTICS_OVERLAP").as_deref(), Ok("1" | "2"))
             && neoblender_ir::envvar::var("CAUSTICS_FUSED").as_deref() == Ok("1")
             && pick_denoiser(true, spp, win.film_npx(), true) == Denoiser::OidnQuality
             && still_guide_policy(

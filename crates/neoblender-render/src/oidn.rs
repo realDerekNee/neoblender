@@ -531,6 +531,23 @@ pub(crate) fn prepare_glass_plan(w: usize, h: usize) -> StillPlan {
             if d.plans.iter().any(|p| p.key == key) || d.plans.len() >= MAX_PLANS {
                 return;
             }
+            // Executing the exact shape forces lazy driver work into the
+            // trace. Charge all of it to this frame. With edit=false run()
+            // never retains guides, and all real inputs overwrite the scratch.
+            if neoblender_ir::envvar::var("CAUSTICS_OVERLAP").as_deref() == Ok("2") {
+                let zero = vec![[0.; 3]; w * h];
+                // SAFETY: the shared mutex guards all access, each input
+                // has exactly the shape specified in the filter key.
+                if unsafe { run(&mut d, false, key, &zero, Some(&zero), Some(&zero)) }.is_none() {
+                    eprintln!("nb: failed parallel OIDN execution");
+                } else {
+                    eprintln!(
+                        "hb: parallel oidn  {:.2} ms (execute)",
+                        start.elapsed().as_secs_f64() * 1e3
+                    );
+                }
+                return;
+            }
             // SAFETY: the device mutex excludes other builders and executions,
             // and a successful plan remains owned by this same device.
             if let Some(plan) = unsafe { Plan::build(d.api, d.dev, key) } {
