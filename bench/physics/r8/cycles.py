@@ -46,6 +46,16 @@ if 'dry' in case or case=='direct':
     for node in world.nodes:
         if node.type=='OUTPUT_WORLD':
             for link in list(node.inputs['Volume'].links): world.links.remove(link)
+if 'absorb' in case:
+    for n in list(world.nodes):
+        if n.type=='VOLUME_SCATTER':
+            bs=world.nodes.new('ShaderNodeVolumeAbsorption')
+            bs.inputs['Color'].default_value=tuple(1.-x for x in n.inputs['Color'].default_value[:3])+(1.,)
+            bs.inputs['Density'].default_value=n.inputs['Density'].default_value*(1.e-3 if 'thin' in case else 1.)
+            for link in list(n.outputs[0].links):world.links.new(bs.outputs[0],link.to_socket)
+if 'min2' in case:c.min_light_bounces=2
+if 'min1' in case:c.min_light_bounces=1
+if 'distance' in case:sc.world.cycles.volume_sampling='DISTANCE'
 if 'direct' in case:c.max_bounces=0
 if 'opaque' in case:
     for m in bpy.data.materials:m.use_transparent_shadow=False
@@ -60,6 +70,31 @@ if 'noworld' in case:
             for link in list(node.inputs['Surface'].links): world.links.remove(link)
 if 'lamp-' in case:
     for ob in lamps:ob.hide_render=ob.name!=case.split('lamp-')[1]
+if 'onebright' in case:
+    for ob in lamps:
+        if ob.name!='Point.001':ob.data.energy=1.e-5
+if 'nobg' in case:sc.world.cycles.sampling_method='NONE'
+if 'ptonly' in case:
+    for ob in lamps:
+        if ob.name!='Point.001':ob.data.cycles.use_multiple_importance_sampling=False
+if 'ptoff' in case:
+    for ob in lamps:
+        if ob.name=='Point.001':ob.data.cycles.use_multiple_importance_sampling=False
+if 'mlonly' in case:c.min_light_bounces=30
+if 'mtonly' in case:c.min_transparent_bounces=12
+if 'mt1' in case:c.min_transparent_bounces=1
+if 'min30' in case:
+    c.min_light_bounces=30
+    c.min_transparent_bounces=12
+if 'nosteps' in case:c.volume_bounces=0
+if 'shadows' in case:
+    for ob in lamps:ob.visible_volume_scatter=False
+if 'nolimits' in case:
+    c.sample_clamp_indirect=0.
+    c.blur_glossy=0.
+    c.light_sampling_threshold=0.
+if 'nohit' in case:
+    for ob in lamps:ob.data.cycles.use_multiple_importance_sampling=False
 if 'hard' in case:
     for ob in lamps:
         if hasattr(ob.data,'use_soft_falloff'):ob.data.use_soft_falloff=False
