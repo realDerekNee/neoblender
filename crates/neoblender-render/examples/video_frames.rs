@@ -53,7 +53,45 @@ fn main() {
             );
             continue;
         }
-        let (im, st) = render_pathtrace_gpu_only(scene, &frame, &opts).unwrap();
+        // Only raw controls can be split without changing denoiser
+        // support. Keep the full film dimensions and sampler coordinates.
+        let (im, st) = if let Ok(rows) = std::env::var("NB_REFERENCE_ROWS") {
+            use neoblender_render::{ImageBuffer, PixelRect};
+            let rows: u32 = rows.parse().unwrap();
+            assert!(rows > 0 && !opts.denoise);
+            assert!(scene
+                .environment
+                .look
+                .is_none_or(|look| look.halation == 0. && look.chromatic == 0.));
+            let mut image = ImageBuffer::new(opts.width, opts.height, [0; 4]);
+            let mut stats = None;
+            let mut trace_ms = 0.;
+            for y in (0..opts.height).step_by(rows as usize) {
+                let rect = PixelRect {
+                    x: 0,
+                    y,
+                    w: opts.width,
+                    h: rows.min(opts.height - y),
+                };
+                let window = PathTraceOptions {
+                    window: Some(rect),
+                    ..opts.clone()
+                };
+                let (tile, st) = render_pathtrace_gpu_only(scene, &frame, &window).unwrap();
+                assert_eq!((tile.width, tile.height), (rect.w, rect.h));
+                assert_eq!(st.device, "metal");
+                assert_eq!(st.denoiser, "none");
+                let offset = (y * opts.width) as usize * 4;
+                image.rgba[offset..offset + tile.rgba.len()].copy_from_slice(&tile.rgba);
+                trace_ms += st.trace_ms;
+                stats = Some(st);
+            }
+            let mut st = stats.unwrap();
+            st.trace_ms = trace_ms;
+            (image, st)
+        } else {
+            render_pathtrace_gpu_only(scene, &frame, &opts).unwrap()
+        };
         let ms = t.elapsed().as_secs_f64() * 1e3;
         assert_eq!(st.device, "metal");
         im.save_png(&out.join(format!("{index:03}.png"))).unwrap();
