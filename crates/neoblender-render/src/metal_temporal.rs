@@ -100,8 +100,51 @@ fn alloc(g: &Gpu, bytes: usize) -> Result<Buffer, String> {
         .ok_or_else(|| "temporal buffer allocation failed".to_string())
 }
 
+// Called before the first trace, with exclusive access to this session.
+// The material buffer is shared by all observations and interior repairs.
+// Geometry and light updates never modify these material parameters.
+fn prepare_layers(session: &mut GpuAnimSession) -> Result<bool, String> {
+    if !crate::pathtracer::reciprocal_bsdf()
+        || session.transport.directional != 0
+        || session.material_count == 0
+        || neoblender_ir::envvar::var("VIDEO_LAYER_CACHE").as_deref() == Ok("0")
+    {
+        return Ok(false);
+    }
+    let g = session.g;
+    static PREPARE: OnceLock<Result<Pso, String>> = OnceLock::new();
+    let pso = PREPARE
+        .get_or_init(|| g.make_plain_pso("temporal_layer_means"))
+        .as_ref()
+        .map_err(Clone::clone)?;
+    let cb = g.queue.commandBuffer().ok_or("temporal layer command")?;
+    let enc = cb.computeCommandEncoder().ok_or("temporal layer encoder")?;
+    enc.setComputePipelineState(pso);
+    // SAFETY: Each invocation owns one MatG. Only the spare .w lanes of
+    // emis and color2 are written. The transport table is read-only.
+    unsafe {
+        enc.setBuffer_offset_atIndex(Some(&session.b_mats), 0, 0);
+        enc.setBuffer_offset_atIndex(Some(&g.tab), 0, 1);
+    }
+    enc.dispatchThreads_threadsPerThreadgroup(
+        MTLSize { width: session.material_count, height: 1, depth: 1 },
+        MTLSize { width: 32, height: 1, depth: 1 },
+    );
+    enc.endEncoding();
+    cb.commit();
+    wait_anim_command(&cb, "temporal layer integrals")?;
+    Ok(true)
+}
+
 impl Resolve {
-    pub(crate) fn new(session: &GpuAnimSession, w: u32, h: u32, flags: &[u32], quality: bool) -> Result<Self, String> {
+    pub(crate) fn new(session: &mut GpuAnimSession, w: u32, h: u32, flags: &[u32], quality: bool) -> Result<Self, String> {
+        let cached = prepare_layers(session)?;
+        if neoblender_ir::envvar::var("VIDEO_SAMPLE_LOG").as_deref() == Ok("1") {
+            eprintln!(
+                "NB_VIDEO_SHADER layer_cache={cached} materials={} bounce={} transport={:?}",
+                session.material_count, session.max_bounce, session.transport
+            );
+        }
         let g = session.g;
         let n = w as usize * h as usize;
         let opts = MTLCompileOptions::new();
@@ -294,12 +337,20 @@ impl Resolve {
         });
         // With inv=0 the resident network normalises each pixel by its own
         // path count. Only explicit external denoisers read back the guides.
+        let before = s.profile.trace_gpu_ms;
         let f = s
             .trace_substep(
                 camera, None, self.w, self.h, 0, samples, samples, seed, true, custom, pass, true, custom, false, None,
             )?
             .ok_or("no temporal observation")?
             .finish()?;
+        if neoblender_ir::envvar::var("VIDEO_SAMPLE_LOG").as_deref() == Ok("1") {
+            eprintln!(
+                "NB_VIDEO_OBSERVATION frame={frame} wavefront_plan={} gpu_ms={:.6}",
+                samples > budget.prefix,
+                s.profile.trace_gpu_ms - before
+            );
+        }
         if smooth.is_some() {
             self.previous = Some(d.clone());
             // Never let a skipped pass supply an older set of sums.

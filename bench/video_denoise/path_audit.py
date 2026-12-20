@@ -7,6 +7,7 @@ across the frame. The lower-resolution guide is accounted for separately.
 import argparse
 import csv
 import json
+import math
 import re
 from pathlib import Path
 
@@ -114,11 +115,42 @@ def reconcile(plans, meta):
     return frames, cells
 
 
+def observation_times(lines, frames, meta):
+    """Only the full-resolution substep is between the two GPU timestamps."""
+    measurements = {}
+    for line in lines:
+        if not line.startswith('NB_VIDEO_OBSERVATION '):
+            continue
+        match = re.fullmatch(r'NB_VIDEO_OBSERVATION frame=(\d+) wavefront_plan=(true|false) gpu_ms=(\S+)',
+                             line.rstrip())
+        if not match:
+            raise ValueError('malformed observation time')
+        index, plan, ms = int(match[1]), match[2] == 'true', float(match[3])
+        if index in measurements or not math.isfinite(ms) or ms < 0:
+            raise ValueError('invalid or duplicate observation time')
+        measurements[index] = (plan, ms)
+    if not measurements:
+        return []  # Archived path logs predate the per-observation clock.
+    keys = {f[0]: f[-2] - f[3] for f in frames if f[1] == 'key'}
+    if keys.keys() != measurements.keys():
+        raise ValueError('observation time coverage')
+    pixels = meta['width'] * meta['height']
+    return [(i, plan, keys[i], keys[i]/pixels, ms, ms*pixels/keys[i] if keys[i] else None)
+            for i, (plan, ms) in sorted(measurements.items())]
+
+
 def write(scene, log, movie, output):
     details = json.loads(movie.read_text())['artifacts'][0]['details']
     with log.open() as f:
         frames, cells = reconcile(parse(f), details)
     output.mkdir(exist_ok=True, parents=True)
+    with log.open() as f:
+        timings = observation_times(f, frames, details)
+    if timings:
+        with (output / f'{scene}-observations.csv').open('w', newline='') as f:
+            writer = csv.writer(f)
+            writer.writerow(['frame', 'wavefront_plan', 'paths', 'spp', 'gpu_ms', 'gpu_ms_per_full_spp'])
+            writer.writerows(timings)
     limits, counts, paths = [[f'{name}{i}' for i in range(4)] for name in ('limit', 'count', 'extra')]
     with (output / f'{scene}-paths.csv').open('w', newline='') as f:
         writer = csv.writer(f)

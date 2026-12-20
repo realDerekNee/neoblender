@@ -686,3 +686,21 @@ for the fast shot). The example numbers are illustrative. A checkpoint
 with a different threshold or minimum is rejected. Always score the actual
 timed, decoded midpoint again. A search result or a value interpolated
 between two measured levels cannot certify a ratio.
+
+### Temporal observation cost
+
+`NB_VIDEO_SAMPLE_LOG=1` writes the session's transport, layer cache status,
+per-observation GPU time and path plans. `path_audit.py` reconciles the plans
+and writes `SCENE-observations.csv` for logs with GPU timestamps. Compute
+ms per full-resolution sample as the sum of those times divided by the
+sum of **observation** paths over width times height. The GPU timer excludes
+low-resolution guides, the interior repair calls and host postprocessing.
+For host costs, divide `timing.trace_call_ms` by the full-screen equivalent
+of observation **plus guide** paths. Never divide by requested spp or
+charge the interior repairs to the observations.
+
+The temporal session precomputes direction-independent integrals for
+reciprocal material layers once. `NB_VIDEO_LAYER_CACHE=0` forces the
+per-hit evaluation for a diagnostic run. Directional Cycles materials
+bypass this prepass. A change to either interface's effective roughness
+takes the original evaluation path for the affected sum.

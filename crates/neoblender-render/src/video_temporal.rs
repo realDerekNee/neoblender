@@ -409,7 +409,7 @@ pub(crate) fn render(
         false,
         opt.device,
     );
-    let Some(gpu) = renderer.gpu.as_ref().filter(|g| g.supports_temporal_queue()) else {
+    let Some(gpu) = renderer.gpu.as_mut().filter(|g| g.supports_temporal_queue()) else {
         return crate::video::render_stills(scene, frames, opt, writer, stats);
     };
     let mut moving: Vec<_> = renderer

@@ -18,6 +18,15 @@ class SampleLog(unittest.TestCase):
         self.assertEqual([len(f) for f in frames], [18]*3)
         self.assertEqual(cells[1], [0, 2, 0, 1, 0, 1, 0, 0, 0, 3, 0, 0])
 
+    def test_observation_timer_excludes_guide_and_repairs(self):
+        frames, _ = path_audit.reconcile(path_audit.parse([self.key, self.repair]), self.meta)
+        row = 'NB_VIDEO_OBSERVATION frame=0 wavefront_plan=true gpu_ms=10.0'
+        self.assertEqual(path_audit.observation_times([row], frames, self.meta),
+                         [(0, True, 20, 20/3, 10, 1.5)])
+        for invalid in [[row, row], [row.replace('frame=0', 'frame=1')], [row.replace('10.0', 'nan')]]:
+            with self.assertRaises(ValueError):
+                path_audit.observation_times(invalid, frames, self.meta)
+
     def test_compact_observation_accounts_for_the_guide_once(self):
         key = self.key.replace('prefix=3', 'prefix=0')
         meta = dict(self.meta, temporal_observation_paths=17)

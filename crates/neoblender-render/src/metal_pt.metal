@@ -771,6 +771,7 @@ struct Closure {
     uint caustics;
 #if NB_RECIPROCAL
     device const float *tab;
+    float2 layer_sums;
 #endif
     Lobe lobes[MAX_LOBES]; uint n; float sw_sum; float3 emission; float3 ng; };
 // Denoiser-guide accumulation (Cycles: diffuse-ish lobes' albedo, specular chains pass through).
@@ -814,6 +815,36 @@ inline float layer_reflection(device const float *tab, float alpha, float mu, fl
     return saturate(mix(multi, single, ee.x));
 }
 
+#if NB_RECIPROCAL
+// Same quadrature, order and coat transmission for both the cached and
+// uncached evaluations. Only the two direction-independent sums are shared.
+inline float2 layer_integrals(device const float *tab, float coat_w, float coat_alpha,
+                              bool spec, float spec_alpha, float spec_eta) {
+    float coat_sum = 0.f, spec_sum = 0.f;
+    for (uint i = 0; i < 16; ++i) {
+        float mu = sqrt((float(i) + 0.5f) / 16.f);
+        float r = coat_w > 0.f ? layer_reflection(tab, coat_alpha, mu, COAT_IOR) : 0.f;
+        coat_sum += r;
+        if (spec) spec_sum += (1.f - coat_w * r) * layer_reflection(tab, spec_alpha, mu, spec_eta);
+    }
+    return float2(coat_sum, spec_sum);
+}
+
+// One invocation per immutable session material. The other MatG producers
+// zero these two spare components, which selects the uncached calculation.
+kernel void temporal_layer_means(device MatG *mats [[buffer(0)]],
+                                 device const float *tab [[buffer(1)]],
+                                 uint id [[thread_position_in_grid]]) {
+    device MatG &m = mats[id];
+    float cr = saturate(m.p2.x), r = saturate(m.base.w);
+    float ior = max(m.p1.y, 1.e-5f);
+    float coat = m.p1.w > WEIGHT_CUTOFF ? saturate(m.p1.w) : 0.f;
+    float2 sums = layer_integrals(tab, coat, cr * cr, fabs(ior - 1.f) > 1.e-6f, r * r, ior);
+    m.emis.w = sums.x;
+    m.color2.w = sums.y;
+}
+#endif
+
 // Directional and mean flux blocked between dielectric interfaces.
 // See pathtracer/coat.rs. The reference-only table follows the product
 // and glass reflection tables. Its first dimension is coat roughness.
@@ -838,6 +869,7 @@ inline Closure build_closure(bool directional, uint caustics, device const MatG 
     Closure c;
 #if NB_RECIPROCAL
     c.tab = tab;
+    c.layer_sums = 0.f;
 #endif
     c.directional = directional;
     c.caustics = caustics;
@@ -863,6 +895,9 @@ inline Closure build_closure(bool directional, uint caustics, device const MatG 
         Lobe l; l.kind = K_COAT; l.n = cn; l.alpha = max(ca, blur); l.eta = COAT_IOR; l.tint = float3(1);
         l.weight = cw * em; l.sw = avg3(cw) * albedo;
         push_lobe(c, l, cw * albedo, ca, want_aov, aov);
+#if NB_RECIPROCAL
+        if (c.n && l.alpha == ca) c.layer_sums.x = m.emis.w;
+#endif
         float a = coat_w * albedo;
         w = max(w - a * w, float3(0));
     }
@@ -918,6 +953,13 @@ inline Closure build_closure(bool directional, uint caustics, device const MatG 
             float blocked = coat_loss(tab, alpha0, mu, ior, cr * cr).x;
             escaped = max(0.f, layer - coat_w * blocked / coat_entry);
         }
+#if NB_RECIPROCAL
+        // Procedural roughness, texture changes, glossy blur or a rejected
+        // coat can invalidate the integral of the underlying dielectric.
+        float r = saturate(m.base.w);
+        if (l.alpha == r * r && (coat_w <= WEIGHT_CUTOFF || c.layer_sums.x > 0.f))
+            c.layer_sums.y = m.color2.w;
+#endif
         push_lobe(c, l, w * escaped, alpha0, want_aov, aov);
         w = max(w * (1.0f - escaped), float3(0));
     }
@@ -1038,13 +1080,12 @@ inline float exit_layer(thread const Closure &c, uint kind, float3 wo) {
         }
     }
     if (coat_w == 0.f && !spec) return 1.f;
-    float coat_sum = 0.f, spec_sum = 0.f;
-    for (uint i = 0; i < 16; ++i) {
-        float mu = sqrt((float(i) + 0.5f) / 16.f);
-        float r = coat_w > 0.f ? layer_reflection(c.tab, coat_alpha, mu, COAT_IOR) : 0.f;
-        coat_sum += r;
-        if (spec) spec_sum += (1.f - coat_w * r) * layer_reflection(c.tab, spec_alpha, mu, spec_eta);
-    }
+    // A missing or modified layer keeps the original per-hit integral.
+    // Specular transmission must use the same coat as the prepass.
+    float2 sums = c.layer_sums;
+    if ((coat_w > 0.f && sums.x <= 0.f) || (spec && sums.y <= 0.f))
+        sums = layer_integrals(c.tab, coat_w, coat_alpha, spec, spec_alpha, spec_eta);
+    float coat_sum = sums.x, spec_sum = spec ? sums.y : 0.f;
     float mean = 1.f - coat_w * (coat_sum / 16.f) - spec_sum / 16.f + returned_mean;
     return max(0.f, exit) / max(mean, 1e-6f);
 }
