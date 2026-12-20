@@ -932,7 +932,10 @@ inline float3 glass_energy_multiplier(device const float *tab, float alpha, floa
 #define GUIDE_ROUGHNESS 0.075f
 
 // tint: metal F0 (Schlick base) or glass transmission tint; unused by the other lobes.
-struct Lobe { uint kind; float alpha; float eta; float sw; float3 n; float3 tint; float3 weight; };
+// Filter Glossy broadens the sampled distribution after material setup.
+// Its artificial width must not feed the directional energy tables or
+// the exit attenuation of an overlying layer. Retain both widths.
+struct Lobe { uint kind; float alpha; float eta; float sw; float3 n; float3 tint; float3 weight; float intrinsic; };
 struct Closure {
 #if NB_RECIPROCAL
     device const float *tab;
@@ -943,6 +946,7 @@ struct Aov { float3 diff_alb; float3 spec_alb; float3 nsum; float sum_w; float n
 
 inline void push_lobe(thread Closure &c, Lobe l, float3 albedo, float guide_alpha, bool want_aov, thread Aov &aov) {
     if (c.n < MAX_LOBES && l.sw > 0.0f) {
+        l.intrinsic = guide_alpha;
         c.lobes[c.n] = l;
         c.n += 1;
         c.sw_sum += l.sw;
@@ -1370,12 +1374,12 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
 #if NB_RECIPROCAL
 inline float2 residual_energy(device const float *tab, thread const Lobe &l, float mu) {
     if (l.kind > K_GLASS) return float2(0.f);
-    if (l.kind == K_DIFFUSE || l.kind > K_GLASS || l.alpha <= 1.e-4f || (l.kind == K_GLASS && l.eta == 1.f)) return float2(0);
+    if (l.kind == K_DIFFUSE || l.kind > K_GLASS || l.intrinsic <= 1.e-4f || (l.kind == K_GLASS && l.eta == 1.f)) return float2(0);
     if (l.kind == K_GLASS) {
         uint offset = 3 * TAB_RES * TAB_RES + TAB_RES + 3 * TAB_RES * TAB_RES * TAB_RES + 3072u; // sheen LTC precedes reflection data
-        return lookup_glass(tab, l.alpha, mu, l.eta, offset);
+        return lookup_glass(tab, l.intrinsic, mu, l.eta, offset);
     }
-    float2 ee = tab_e(tab, l.alpha, mu);
+    float2 ee = tab_e(tab, l.intrinsic, mu);
     return max(1.f - ee, float2(0));
 }
 
@@ -1392,7 +1396,7 @@ inline float exit_layer(thread const Closure &c, uint kind, float3 wo) {
         if (cover.sw <= 0.f) continue;
         if (cover.kind == K_COAT) {
             coat_w = cover.weight.x;
-            coat_alpha = cover.alpha;
+            coat_alpha = cover.intrinsic;
             exit -= coat_w * layer_reflection(c.tab, coat_alpha, abs(dot(wo, cover.n)), cover.eta);
             if (kind == K_SPEC) {
                 float entry = 1.f - cover.sw;
@@ -1400,7 +1404,7 @@ inline float exit_layer(thread const Closure &c, uint kind, float3 wo) {
             }
         } else if (cover.kind == K_SPEC && kind == K_DIFFUSE) {
             spec = true;
-            spec_alpha = cover.alpha;
+            spec_alpha = cover.intrinsic;
             spec_eta = cover.eta;
             float mu = abs(dot(wo, cover.n));
             float escaped = layer_reflection(c.tab, spec_alpha, mu, spec_eta);
@@ -1430,7 +1434,7 @@ inline float3 conductor_gain(device const float *tab, thread const Lobe &l, floa
     device const float *values = tab + TAB_RES + 5u * TAB_RES * TAB_RES + (6u + TAB_RES) * slice + 3072u; // sheen LTC precedes reflection data
     uint r0, r1, y0, y1;
     float tr, ty;
-    lerp_idx(sqrt(l.alpha), r0, r1, tr);
+    lerp_idx(sqrt(l.intrinsic), r0, r1, tr);
     lerp_idx(sqrt(max(mu, 0.f)), y0, y1, ty);
     float3 gain;
     for (int k=0; k<3; ++k) {
@@ -1449,13 +1453,13 @@ inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, fl
     r.w *= 1.f - p;
     float mu = trans ? -dot(l.n, wo) : dot(l.n, wo);
     if (l.kind == K_METAL) {
-        if (!trans && mu > 0.f && l.alpha > 1.e-4f) {
+        if (!trans && mu > 0.f && l.intrinsic > 1.e-4f) {
             r.w += p * mu * INV_PI_F;
             r.xyz *= conductor_gain(c.tab,l,dot(l.n,wi)) * conductor_gain(c.tab,l,mu);
         }
     } else if (trans && l.kind == K_GLASS && l.eta != 1.f) {
         float ext = l.eta >= 1.f ? dot(l.n, wi) : -dot(l.n, wo);
-        r.xyz *= glass_energy_multiplier(c.tab, l.alpha, max(ext, 0.f), max(l.eta, 1.f / l.eta), l.tint);
+        r.xyz *= glass_energy_multiplier(c.tab, l.intrinsic, max(ext, 0.f), max(l.eta, 1.f / l.eta), l.tint);
     } else if (!trans && mu > 0.f && loss.x > 0.f) {
         r.w += p * mu * INV_PI_F;
         float out = residual_energy(c.tab, l, mu).x;
