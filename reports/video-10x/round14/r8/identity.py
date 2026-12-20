@@ -36,6 +36,24 @@ def index(folder, name):
     return {int(r["frame"]): r for r in rows}
 
 
+def counts(folder):
+    data = json.loads((folder / "attic.json").read_text())
+    rows = {}
+    for job in data["jobs"]:
+        if not job["finished"]:
+            continue
+        counters = job["counters"]
+        assert len(counters) == 2 * job["finished"]
+        for offset, (g, image) in enumerate(zip(counters[::2], counters[1::2], strict=True)):
+            assert g["kind"] == "guide" and image["kind"] == "observed"
+            assert g["wrong"] == image["wrong"] == 0
+            i = job["first"] + offset
+            assert i not in rows
+            rows[i] = (g["done"], g["hist"], image["done"], image["hist"])
+        assert sum(x["done"] for x in counters) == job["paths"]
+    return rows
+
+
 def compare(a, b, tag):
     equal_input = equal_image = largest = errors = 0
     diff_frames = []
@@ -53,7 +71,7 @@ def compare(a, b, tag):
     assert ref_a.keys() == ref_b.keys() and len(ref_a) == 20
     same_counts = ""
     if tag == "attic":
-        ca, cb = index(a, "counts"), index(b, "counts")
+        ca, cb = counts(a), counts(b)
         assert set(ca) == set(cb) == set(range(240))
         same_counts = sum(ca[i] == cb[i] for i in ca)
     return dict(
