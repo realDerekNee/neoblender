@@ -122,6 +122,10 @@ if __name__ == "__main__":
                 "    key.upload(&hdr);\n    resolve.spatial(gpu,&key)?;",
             )
         )
+    if "--variance" in sys.argv:
+        import variance14
+
+        variance14.add(core, edit, replace)
     sp.run(
         [
             "cargo",
@@ -161,6 +165,7 @@ if __name__ == "__main__":
             ]
             + [upstream.src / "crates/neoblender-cli/examples/film.rs"]
         },
+        variance="--variance" in sys.argv,
         linear="--linear" in sys.argv,
         spatial="--spatial" in sys.argv,
         integration={
@@ -173,6 +178,7 @@ if __name__ == "__main__":
                 p / "pre14.py",
                 p / "wavelet.metal",
                 p / "wavelet.rs",
+                p / "variance14.py",
                 p / "candidate14.py",
                 p / "run14.py",
                 upstream.p / "build_denoise.py",

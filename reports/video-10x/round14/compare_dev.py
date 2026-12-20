@@ -51,13 +51,13 @@ def trial(name, k, strict):
     base = p / f"{k}-64.mp4"
     if not base.is_file():
         base = t / base.name
-    for job in meta["cases"]:
+    prev0 = prev1 = prior = None
+    for job in sorted(meta["cases"], key=lambda j: j["first"]):
         if job["k"] != k:
             continue
         anchor = job["first"]
         file = r / (name + "-tests") / f"{k}-{anchor}" / "group.mp4"
         assert q.sha(file) == job["sha"]
-        prev0 = prev1 = None
         for i in g.ids:
             if not anchor <= i < anchor + 20:
                 continue
@@ -99,12 +99,10 @@ def trial(name, k, strict):
                     flat=float(dy[~edges].sum() / dy.size),
                     mae_edge=float(diff[edges].mean()),
                     mae_flat=float(diff[~edges].mean()),
-                    tmae=g.avg(abs(e1 - prev1)) / g.avg(abs(e0 - prev0))
-                    if i - 1 in g.ids and i > anchor
-                    else "",
+                    tmae=g.avg(abs(e1 - prev1)) / g.avg(abs(e0 - prev0)) if prior == i - 1 else "",
                 )
             )
-            prev0, prev1 = e0, e1
+            prev0, prev1, prior = e0, e1, i
     if output:
         fields = ("seconds", "spp", "dpsnr", "dssim", "roi", "tmae", "edge", "flat", "mae_edge", "mae_flat")
         print(
