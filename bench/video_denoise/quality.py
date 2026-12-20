@@ -1,4 +1,4 @@
-"""Measure each renderer against its own high-sample reference.
+"""Calibrate both movies against a single high-sample Cycles reference per shot.
 
 Usage: python3 bench/video_denoise/quality.py scratch original_film results [--review] [--previous-round]
 Uses results/<scene>-{before,after}.png from compare.py plus sparse movie samples.
@@ -21,6 +21,36 @@ def read(path):
     return np.array(Image.open(path).convert('RGB'), dtype=np.float32)
 
 
+def cycles_reference(work, film, scene, frame, root=None):
+    """Resolve once for both engines. An explicit high-spp set must be complete."""
+    if root is not None:
+        return root / scene / 'r2048' / f'{frame:03}.png'
+    return (film / 'q/cycref_f90.png' if scene == 'phone' else
+            work / f'cy-{scene}' / 'r512' / f'{frame:03}.png')
+
+
+def shared_scores(neo, cycles, reference):
+    """Raw display PSNR determines parity. Do not subtract bias before pricing."""
+    import math
+
+    def score(image):
+        if reference.ndim != 3 or reference.shape[2] != 3 or image.shape != reference.shape:
+            raise ValueError('expected two registered RGB images and the same RGB reference')
+        error = image.astype(np.float64) - reference
+        bias = error.mean(axis=(0, 1))
+        mse = np.mean(error**2)
+        if not np.isfinite(mse):
+            raise ValueError('non-finite image')
+        _, edge, ssim = measure(image, reference)
+        return dict(db=10*math.log10(65025/mse) if mse else math.inf,
+                    edge_db=edge, ssim_y=ssim,
+                    bias_r=float(bias[0]), bias_g=float(bias[1]), bias_b=float(bias[2]),
+                    centered_rmse=float(np.sqrt(max(0., mse - np.mean(bias**2)))))
+
+    return {engine + '_' + key: value for engine, image in [('nb', neo), ('cycles', cycles)]
+            for key, value in score(image).items()}
+
+
 def gray(rgb):
     return rgb @ np.array([.2126, .7152, .0722], dtype=np.float32)
 
@@ -38,7 +68,7 @@ def sheet(out, shots):
     image = Image.new('RGB', (1920, 1250), BG)
     d = ImageDraw.Draw(image)
     label(d, 34, 53, 'NEOBLENDER     /     成片与接近画质的 Cycles 档位对照', 38)
-    label(d, 34, 112, '各自对高采样参考图计算全帧 PSNR。右列选分数最接近中列的实测档。图中为原尺寸像素裁切。', 24, DIM)
+    label(d, 34, 112, '两边使用同一张 Cycles 高采样参考图计算全帧 PSNR。右列选分数最接近中列的实测档。图中为原尺寸像素裁切。', 24, DIM)
     for row, (title, xy, pics) in enumerate(shots):
         y = 165+row*360
         label(d, 34, y, title, 23)
@@ -61,13 +91,13 @@ def main(work, film, out, review=False, previous=False):
         cyc = work/('cy-'+scene)
         pic = f'{frame:03}.png'
         ref = read(film/'q/nbref_f90.png' if phone else work/(scene+'-ref')/pic)
-        cref = read(film/'q/cycref_f90.png' if phone else cyc/'r512'/pic)
+        cref = read(cycles_reference(work, film, scene, frame))
         files = [out/(scene+'-before.png'),out/(scene+'-after.png'),
                  film/'q/nb64_f90.png' if phone else work/(scene+'-still')/pic]
         imgs = []
         for stage, path in zip(['before','after','still'], files):
-            scores = measure(read(path), ref)
-            rows.append([scene,frame,'NeoBlender',stage,64,*scores,None])
+            scores = measure(read(path), cref)
+            rows.append([scene,frame,'NeoBlender',stage,64,*scores,None,'Cycles'])
             imgs.append((stage, path, scores[0]))
         still = imgs.pop()
         times = {}
@@ -84,7 +114,7 @@ def main(work, film, out, review=False, previous=False):
         choices = []
         for n, path in sorted(levels.items()):
             scores = measure(read(path),cref)
-            rows.append([scene,frame,'Cycles','oidn',n,*scores,times.get(n)])
+            rows.append([scene,frame,'Cycles','oidn',n,*scores,times.get(n),'Cycles'])
             choices.append((f'Cycles   {n} spp',path,scores[0]))
         closest = min(choices,key=lambda p:abs(p[2]-imgs[-1][2]))
         before = '上轮成片' if previous else ('上轮时序' if phone and review else '修前')
@@ -98,10 +128,10 @@ def main(work, film, out, review=False, previous=False):
         i = int(path.stem)
         for stage, base in [('before','phone-before'),('after','phone-after'),('resident','anchors')]:
             scores = measure(read(work/base/path.name),read(path))
-            rows.append(['phone',i,'NeoBlender',stage,64,*scores,None])
+            rows.append(['phone',i,'NeoBlender',stage,64,*scores,None,'NeoBlender diagnostic'])
     with (out/'quality.csv').open('w') as f:
         writer = csv.writer(f)
-        writer.writerow(['scene','frame','engine','mode','requested_spp','psnr','edge_psnr','ssim_y','cycles_png_s'])
+        writer.writerow(['scene','frame','engine','mode','requested_spp','psnr','edge_psnr','ssim_y','cycles_png_s','reference'])
         writer.writerows(rows)
     sheet(out,shots)
 

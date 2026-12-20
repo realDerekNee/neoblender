@@ -2,6 +2,7 @@
 import argparse
 import csv
 from fractions import Fraction
+import hashlib
 import json
 import math
 import os
@@ -152,8 +153,8 @@ def ratios(quality_passed, overlap, seconds, render, encode, nb_db, cy_db):
 
 
 def compare(out, data, film, name, source, require_isolation=False, single=False,
-            *, samples=None, phone_limit=None):
-    from quality import measure, read
+            *, samples=None, phone_limit=None, reference_root=None):
+    from quality import cycles_reference, read, shared_scores
 
     spp, count, fps, mid = PROFILES[name]
     if samples is not None:
@@ -181,19 +182,9 @@ def compare(out, data, film, name, source, require_isolation=False, single=False
     render = sum(r['seconds'] for r in rows)
     encode = sum(r['encode_seconds'] for r in rows)
     total = render + encode
-    ref = data / f'{name}-ref' / f'{mid:03}.png'
-    if name == 'phone' and not ref.is_file():
-        ref = film / 'q/nbref_f90.png'
-    cref = film / 'q/cycref_f90.png' if name == 'phone' else data / f'cy-{name}/r512' / f'{mid:03}.png'
-    def evaluate(path, control):
-        import numpy as np
-        image, target = read(path), read(control)
-        _, edge, ssim = measure(image, target)
-        mse = np.mean((image-target)**2, dtype=np.float64)
-        return (10*math.log10(65025/mse) if mse else math.inf), edge, ssim
-
-    nb_db, nb_edge, nb_ssim = evaluate(out / f'{name}-after.png', ref)
-    cy_db, cy_edge, cy_ssim = evaluate(source / f'{name}-mid.png', cref)
+    ref = cycles_reference(data, film, name, mid, reference_root)
+    scores = shared_scores(read(out / f'{name}-after.png'), read(source / f'{name}-mid.png'), read(ref))
+    nb_db, cy_db = scores.pop('nb_db'), scores.pop('cycles_db')
     overlap = sorted({tuple(p) for r in rows for p in r['render_overlap'] + r['encode_overlap']})
     # Recheck the current frame evidence, including the independent 512 spp
     # sweep, rather than trusting a stale summary or a single calibration image.
@@ -203,7 +194,8 @@ def compare(out, data, film, name, source, require_isolation=False, single=False
     return dict(scene=name, frames=count, fps=fps, calibration_frame=mid, cycles_spp=spp,
                 nb_traced_spp=traced_spp(details), quality_passed=passed, db_matched=same_db(nb_db, cy_db),
                 nb_mid_db=nb_db, cycles_mid_db=cy_db, mid_delta_db=round(nb_db-cy_db, 4),
-                nb_edge_db=nb_edge, cycles_edge_db=cy_edge, nb_ssim_y=nb_ssim, cycles_ssim_y=cy_ssim,
+                reference_sha256=hashlib.sha256(ref.read_bytes()).hexdigest(),
+                reference_spp=2048 if reference_root is not None or name == 'phone' else 512, **scores,
                 nb_seconds=neo, cycles_render_png_seconds=render, cycles_encode_seconds=encode,
                 cycles_seconds=total, render_only_ratio=trace_ratio, full_ratio=ratio,
                 chunks=sum(row['encode_seconds'] > 0 for row in rows), overlap=json.dumps(overlap))
@@ -219,7 +211,7 @@ def comparison_sheet(out, data, single=False):
     board = Image.new('RGB', (1920, 1332), BG)
     draw = ImageDraw.Draw(board)
     label(draw, 48, 58, '整段渲染耗时    /    Cycles 指定画质档', 40)
-    label(draw, 48, 117, '1080p  ·  Metal  ·  含无损编码。下图取自计时成片，按原尺寸裁切。分数只比较标定帧相对各自高采样参考的误差。', 24, DIM)
+    label(draw, 48, 117, '1080p  ·  Metal  ·  含无损编码。下图取自计时成片，按原尺寸裁切。两边用同一张 Cycles 高采样参考，分数包含颜色偏差。', 24, DIM)
     for j, row in enumerate(data):
         scene = row['scene']
         name, x, y = shots[scene]
@@ -262,6 +254,7 @@ if __name__ == '__main__':
                         help='reject a Cycles segment that overlapped another renderer')
     parser.add_argument('--single-trial', action='store_true',
                         help='require one isolated take and its clean record in log.txt instead of three trials')
+    parser.add_argument('--reference-root', type=Path, help='shared Cycles references at SCENE/r2048/NNN.png')
     parser.add_argument('--cycles-root', type=Path, help='resume from an existing checkpoint directory')
     parser.add_argument('--samples', action='append', nargs=2, default=[], metavar=('SCENE', 'SPP'),
                         help='measured Cycles level for this movie, checked against every frame')
@@ -281,7 +274,7 @@ if __name__ == '__main__':
         if name in args.repeat:
             source /= 'repeat'
         row = compare(args.results, args.scratch, args.film, name, source, args.require_isolation, args.single_trial,
-                      samples=profiles.get(name), phone_limit=phone_limit)
+                      samples=profiles.get(name), phone_limit=phone_limit, reference_root=args.reference_root)
         row['records'] = os.path.relpath(source / (name + '.jsonl'), args.results)
         print(name, 'NeoBlender', row['nb_seconds'], 'Cycles', row['cycles_seconds'],
               'ratio', row['full_ratio'], 'overlap', row['overlap'])

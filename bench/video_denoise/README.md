@@ -246,7 +246,7 @@ comparison image is a separate still. The residual delta is the RMS of
 values. True motion cancels but reference noise and subpixel alignment still
 contribute. Perfect agreement with a noisy still does not imply a noise-free movie.
 
-The separate quality table uses renderer-specific high-spp references. The
+The calibration table uses one high-spp Cycles reference per shot for both engines. The
 phone's original frame 90 uses 2048 spp. The six additional phone samples and
 the central frame of each new shot use independent raw 512 spp, seed 587.
 PSNR is RGB over 8-bit display values, edge PSNR uses reference luma Sobel
@@ -278,8 +278,8 @@ frame times, then add the measured lossless RGB H.264 encodes (charged once
 per chunk). Report the render-only comparison too. The separate stream copy
 that joins chunks, Blender process startup and lock waits are excluded.
 Divide by the median NeoBlender movie time, including its own encode.
-Quality correspondence is based on a single frame per clip against each
-renderer's own high-spp image. Report the measured PSNR differences alongside
+Quality correspondence is based on a single frame per clip against the
+same high-spp Cycles image. Report the measured PSNR differences alongside
 the times. Recompute the per-frame quality gates from the lossless sequence
 reports before publishing ratios. Leave both ratio columns blank for clips
 that fail a gate or have recorded overlap. The `nb_traced_spp` column is the
@@ -498,8 +498,14 @@ level against every checkpoint. The two midpoint PSNRs must round to
 the same hundredth of a dB and differ by less than 0.005 dB before the
 report can print a ratio. The phone also requires `--baseline timing.csv`
 and must pass the original speed limit. No interpolation between levels.
-These checks only establish midpoint agreement against each renderer's
-own high-sample reference.
+These checks only establish midpoint agreement against the same Cycles
+reference. Use `--reference-root DIR` for a complete set of unfiltered
+Cycles images in `DIR/SCENE/r2048/NNN.png` (090 for phone, 012 for fast
+and detail). Without this flag the archived phone reference is 2048 spp
+and the other two are 512 spp. Both scores include the full signed RGB
+offset. Mean channel errors and centered RMSE in display levels are
+diagnostics only. The per-frame still regression uses its own independent
+controls and cannot establish cross-renderer equivalence.
 
 ### Higher-fidelity temporal experiment
 
