@@ -779,7 +779,7 @@ impl Budget {
             Stratum::Moving if self.quality && self.locked_camera() => {
                 // Keep every refreshed tier distinguishable from the check prefix.
                 let fresh = |n| scale(n, 64).max((self.prefix + 1).min(self.detail));
-                [self.detail, self.detail, fresh(42), fresh(11)]
+                [self.detail, self.detail, fresh(42), fresh(10)]
             }
             Stratum::Static => [self.detail, scale(128, 168), scale(42, 168), scale(17, 168)],
             Stratum::Moving if self.locked_camera() => [self.detail, scale(44, 64), scale(17, 64), scale(6, 64)],
@@ -793,7 +793,7 @@ fn repair_limits(samples: u32, quality: bool) -> [u32; TIERS] {
         // Disocclusions, sparse lighting measurements, bevels, dense penumbrae.
         return [
             samples,
-            (samples * 176).div_ceil(454),
+            (samples * 160).div_ceil(454),
             (samples * 155).div_ceil(454),
             (samples * 388).div_ceil(454),
         ];

@@ -79,8 +79,8 @@ fn correct(l: &[u8], m: &[u8], r: &[u8], width: usize, out: &mut [u8]) {
     // grows. Use a single weight per RGB triplet to avoid chromatic edges.
     let activity = rms(l, m).max(rms(m, r));
     let slow = ((2.7 - activity) * 0.86).clamp(0., 1.);
-    let support = 10. + slow * 40.;
-    let strength = (0.46 + slow * 0.22) * (5.5 - activity).clamp(0., 1.);
+    let support = 20. + slow * 30.;
+    let strength = (0.65 + slow * 0.03) * (6.65 - activity).clamp(0., 1.);
     if strength == 0. {
         out.copy_from_slice(m);
         return;
@@ -104,7 +104,12 @@ fn correct(l: &[u8], m: &[u8], r: &[u8], width: usize, out: &mut [u8]) {
                 error += d[k] * d[k];
             }
             // Preserve isolated pulses, linear ramps and uniform lighting.
-            if error <= 0.5 || (!endpoint && velocity == 0. && error > 80.) {
+            if error <= 0.5 || (!endpoint && velocity < 0.02 * error && error > 80.) {
+                continue;
+            }
+            // A local step can coincide with a background edge. Avoid
+            // leaking it onto the adjacent plateau, even in a near hold.
+            if !endpoint && error > 80. && (l[i..i + 3] == m[i..i + 3] || r[i..i + 3] == m[i..i + 3]) {
                 continue;
             }
             let cost = (error * 0.36 + velocity) / (3. * support * support);
@@ -161,6 +166,7 @@ mod tests {
     }
     #[test]
     fn preserve_flash_and_linear_interior() {
+        assert_eq!(run(&[72, 72, 92, 72, 72]), [72, 72, 92, 72, 72]);
         assert_eq!(run(&[72, 84, 72])[1], 84);
         assert_eq!(run(&[72, 247, 72])[1], 247);
         assert_eq!(run(&[72, 84, 96])[1], 84);

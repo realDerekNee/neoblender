@@ -66,7 +66,7 @@ kernel void primary_depth(constant Inputs &p [[buffer(0)]],device Surface *depth
             float incidence=abs(dot(float3(v.normal.xyz),ray_for(p,xy)));
             bool grazing=incidence<.48f;
 #if TEMPORAL_QUALITY
-            if(contrast>0.014f && grazing)v.normal.w=5.h;
+            if(contrast>0.043f && grazing)v.normal.w=5.h;
 #else
             if(contrast>0.03f && grazing)v.normal.w=5.h;
 #endif
@@ -146,7 +146,7 @@ kernel void find_detail(constant Inputs &p [[buffer(0)]], device const Surface *
             // Measure displacement from the last traced estimate as well.
             float3 old=lastRefresh[idx];
             float3 drift=(light-old)/(light+old+.04f);
-            if(error<2.5e-05f && dot(drift,drift)<0.00032f)return;
+            if(error<6.5e-05f && dot(drift,drift)<0.00032f)return;
         }
         lastRefresh[idx]=light;
 #endif
@@ -487,10 +487,15 @@ kernel void resolve_frame(constant Inputs &p [[buffer(0)]], device const Surface
                 }
             }
             if(nearX || nearY || (gain>.42f && change>.11f)) {
-                // 4 and 5 indicate dense rows and columns. Each pixel
-                // takes exactly one slot, separate from the sparse probes.
-                forecast[idx]=float4(c,nearX?4.f:5.f);
-                uint tier=risk>0.05f?3u:1u;
+                // Interleave measurements only when the two observations
+                // support a sufficiently bright, low-curvature estimate.
+                // Dark, high-variance penumbrae keep full spatial support.
+                float signal=dot(c,float3(.2126f,.7152f,.0722f));
+                bool dim=signal<.56f;
+                bool skip=!dim && risk<.041f && ((xy.x+xy.y)&1u)!=0u;
+                forecast[idx]=float4(c,(nearX?4.f:5.f)+(skip?2.f:0.f));
+                if(skip)return;
+                uint tier=(dim || risk>.065f)?3u:1u;
                 uint n=atomic_fetch_add_explicit(count+tier,1u,memory_order_relaxed);
                 indices[n+tier*size.x*size.y]=idx;
                 return;
@@ -807,12 +812,11 @@ kernel void light_residual(constant Inputs &p [[buffer(0)]], device const Surfac
 #if TEMPORAL_QUALITY
     if(f.w>=4.f){
         Surface home=depth[idx];
-        bool lateral=f.w==4.f;
+        bool lateral=f.w==4.f || f.w==6.f;
         // Fit a local plane in linear radiance, favouring the tangent
         // to the occluder. The wider support estimates residual curvature.
-        // Dark penumbrae have fewer effective light samples. Widen the fit
-        // across a flat patch while retaining the surface and normal guards.
-        float smooth=1.f-smoothstep(.18f,.62f,dot(f.rgb,float3(.2126f,.7152f,.0722f)));
+        float signal=dot(f.rgb,float3(.2126f,.7152f,.0722f));
+        float smooth=smoothstep(.56f,.64f,signal)*(1.f-smoothstep(.64f,.78f,signal));
         float3 sum=0.f,broad=0.f,dx=0.f,dy=0.f;
         float2 sr=0.f,square=0.f;
         float sxy=0.f,weights=0.f,bw=0.f;
@@ -821,13 +825,13 @@ kernel void light_residual(constant Inputs &p [[buffer(0)]], device const Surfac
             int2 pt=center+(lateral?int2(x,y):int2(y,x));
             if(any(pt<0)||any(pt>=int2(size)))continue;
             uint j=uint(pt.y)*size.x+uint(pt.x);
-            if(forecast[j].w<4.f || depth[j].obj!=home.obj)continue;
+            if(forecast[j].w<4.f || forecast[j].w>=6.f || depth[j].obj!=home.obj)continue;
             float2 dr=float2(pt)-float2(xy);
             float2 dist=lateral?dr:dr.yx;
             float3 dn=float3(depth[j].normal.xyz-home.normal.xyz);
             float3 pred=forecast[j].rgb;
             float3 e=(pred-f.rgb)/(pred+f.rgb+.06f);
-            float w=exp2(-mix(0.6f,0.055f,smooth)*dist.x*dist.x-mix(.012f,.006f,smooth)*dist.y*dist.y
+            float w=exp2(-mix(0.66f,0.33f,smooth)*dist.x*dist.x-mix(.012f,.006f,smooth)*dist.y*dist.y
                          -49.0f*dot(e,e)-1000.f*dot(dn,dn));
             float3 raw=values[j];
             float3 est=clamp(raw,0.f,9.f*pred*pred+.045f)+0.06f*(f.rgb*f.rgb-pred*pred);
