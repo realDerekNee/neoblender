@@ -100,11 +100,13 @@ def check(build,repeats,modes=("default","core")):
                 for r in (a,b):
                     assert r["sha"]==sha(Path(r["output"]))
                 diff=np.abs(load(a["output"])-load(b["output"]))
+                rmse=float(np.sqrt(np.mean(np.square(diff,dtype=np.float64))))
                 cold,hot=[float(x["ms"][0]) for x in (a,b)],[float(np.mean(x["ms"][1:])) for x in (a,b)]
                 rows.append(dict(scene=name,mode=mode,rep=i,spp=a["spp"],w=a["w"],h=a["h"],
                                  base_first=cold[0],new_first=cold[1],base_warm=hot[0],new_warm=hot[1],
                                  first_pct=round(100*(cold[1]/cold[0]-1),3),warm_pct=round(100*(hot[1]/hot[0]-1),3),
-                                 diff_pixels=int(np.any(diff,axis=2).sum()),peak=round(float(diff.max())*255,4),
+                                 diff_pixels=int(np.any(diff,axis=2).sum()),peak=int(round(float(diff.max())*255)),
+                                 rmse_u8=round(rmse*255,6),pair_psnr=round(float(-20*np.log10(rmse)),3) if rmse else "inf",
                                  r8_sha=a["sha"],r9_sha=b["sha"],input_sha=a["input_sha"],geom_sha=a["geom_sha"]))
     csvfile(ROOT/"controls.csv",rows)
     for r in rows:

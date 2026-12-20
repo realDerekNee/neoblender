@@ -42,6 +42,7 @@ class GpuRounds:
         self.high = {}
         self.number = 0
         self.single_round = False
+        self.contention_grace = 0
         self.idle_tick = False
 
     def release(self):
@@ -123,8 +124,17 @@ class GpuRounds:
         self.high[kind] = max(self.high.get(kind, 0), 1.3 * (time.monotonic() - t0))
         # A dormant process accounting tick invalidates this sample.
         # A fresh measurement can use the remainder of the same lease.
-        # Busy renderers, resets and all other errors release immediately.
+        # A short-lived collision can also clear during an R9 ticket.
+        # That sample is still discarded. At most three short pauses
+        # per ticket; a completely fresh quiet.main() admission is
+        # mandatory. No retries here on resets, timeout or loss of PID.
         retry_idle = result == 75 and self.idle_tick
+        if (result == 75 and not retry_idle and self.contention_grace > 0
+                and time.monotonic() - self.started < 245):
+            self.contention_grace -= 1
+            with quiet.lease() as owner:
+                time.sleep(3)
+                retry_idle = quiet.owns(owner)
         if (result and not retry_idle) or time.monotonic() - self.started >= 280:
             self.release()
         return result

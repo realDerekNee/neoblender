@@ -81,6 +81,27 @@ class TestRounds(unittest.TestCase):
             with self.assertRaises(ValueError):
                 list(leases(bad, "2026-12-19"))
 
+    def test_grace_never_accepts_a_collision_or_retries_a_device_error(self):
+        for exits,pauses in (([75, 75, 75, 75],3),([76],0),([124],0),([75, 0, 76],1)):
+            with (
+                patch.object(run.quiet,"gpu_lock",side_effect=lambda cmd: contextlib.nullcontext()) as admission,
+                patch.object(run.quiet,"lease",side_effect=lambda: contextlib.nullcontext(object())),
+                patch.object(run.quiet,"owns",return_value=True),
+                patch.object(run.quiet,"main",side_effect=exits) as main,
+                patch.object(run.time,"sleep") as wait,
+            ):
+                w=run.GpuRounds()
+                w.single_round=True
+                w.contention_grace=3
+                self.assertEqual([w.render(["gpu_bench"]) for _ in exits],exits)
+                self.assertIsNone(w.started)
+                self.assertEqual(wait.call_count,pauses)
+                self.assertEqual(main.call_count,len(exits))
+                self.assertEqual(admission.call_count,1)
+                with self.assertRaises(SystemExit):
+                    w.before(["gpu_bench"])
+                self.assertEqual(admission.call_count,1)
+
     def test_watchdog_caps_the_round_and_leaves_shorter_timeouts_intact(self):
         clock = [0]
         limits = []

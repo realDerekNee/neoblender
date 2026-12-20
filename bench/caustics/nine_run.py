@@ -22,6 +22,7 @@ def main(specs):
         if pending[:1]==["once"]:
             pending.pop(0)
             worker.single_round=True
+            worker.contention_grace=3
         while pending:
             spec=pending.pop(0)
             if spec.startswith("confirm:"):
