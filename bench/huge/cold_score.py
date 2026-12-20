@@ -35,6 +35,8 @@ def validate(record, scene, snapshot, timed, post):
         or len(comp["rows"]) != 1
         or not render["metal_rt"]
         or render.get("effective_controls") != timed.get("effective_controls")
+        or render.get("timestamps")
+        or timed.get("timestamps")
         or render["replay"] is not None
         or render["border"] is not None
         or len(render["ms"]) != 1
@@ -67,6 +69,9 @@ def validate(record, scene, snapshot, timed, post):
             or not 0 < layout <= export
         ):
             raise ValueError("invalid pipeline handoff")
+        geometry = record["capture"].get("geometry_ms", layout)
+        if not layout <= geometry <= export:
+            raise ValueError("geometry published outside the graph/texture fences")
         # Renderer load includes its wait for the final publication fence.
         # Attribute production after the layout fence overlaps this interval.
         if layout + render["load_ms"] < export:

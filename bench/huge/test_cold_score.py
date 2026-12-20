@@ -71,6 +71,22 @@ class FirstFrame(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.assess()
 
+    def test_three_fences_and_no_instrumented_timing(self):
+        self.record["job"].update(staged=True, early=True)
+        self.record["render"]["staged"] = True
+        capture = self.record["capture"]
+        capture.update(published_ms=1600, layout_ms=900, geometry_ms=1150)
+        self.assertEqual(self.assess()["other_ms"], 1550)
+        for capture["geometry_ms"] in (800, 1650, float("nan")):
+            with self.assertRaisesRegex(ValueError, "geometry published"):
+                self.assess()
+        capture["geometry_ms"] = 1150
+        for run in [self.timed, self.record["render"]]:
+            run["timestamps"] = [[0, 0, 0, 0, "trace_shade", 1.25]]
+            with self.assertRaises(ValueError):
+                self.assess()
+            run["timestamps"] = []
+
     def test_two_fences_overlap_without_free_time(self):
         self.record["job"].update(staged=True, early=True)
         self.record["render"]["staged"] = True
