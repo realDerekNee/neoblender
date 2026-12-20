@@ -1,0 +1,29 @@
+test_counter_change_invalidates_even_if_already_idle (__main__.GuardTest.test_counter_change_invalidates_even_if_already_idle) ... ok
+test_lock_handoff_requires_exit (__main__.GuardTest.test_lock_handoff_requires_exit) ... ok
+test_recovery_is_not_a_benchmark (__main__.GuardTest.test_recovery_is_not_a_benchmark) ... ok
+test_service_that_appears_mid_sample_is_not_ignored (__main__.GuardTest.test_service_that_appears_mid_sample_is_not_ignored) ... ok
+test_strict_reset_is_not_requeued (__main__.GuardTest.test_strict_reset_is_not_requeued) ... clear / flock + PID 14898 2026-12-19T18:30:23
+nb: Metal retry 1/1, restarting at sample 13
+DISCARD Metal retry nb: Metal retry 1/1, restarting at sample 13
+ok
+test_timeout_only_stops_the_benchmark_child (__main__.GuardTest.test_timeout_only_stops_the_benchmark_child) ... ok
+test_unknown_executable_or_foreground_is_never_queried (__main__.GuardTest.test_unknown_executable_or_foreground_is_never_queried) ... ok
+test_unready_busy_replaced_and_vanished (__main__.GuardTest.test_unready_busy_replaced_and_vanished) ... ok
+test_unsmoothed_fallback_is_not_a_valid_timing (__main__.GuardTest.test_unsmoothed_fallback_is_not_a_valid_timing) ... ok
+test_do_not_unlink_replacement (__main__.LeaseTest.test_do_not_unlink_replacement) ... ok
+test_flock_and_shlock_interop (__main__.LeaseTest.test_flock_and_shlock_interop) ... ok
+test_leave_foreign_pid_alone (__main__.LeaseTest.test_leave_foreign_pid_alone) ... ok
+test_turn_rechecks_competitors_and_ownership_before_every_launch (__main__.LeaseTest.test_turn_rechecks_competitors_and_ownership_before_every_launch) ... DISCARD collision or lost lock before launch
+DISCARD collision or lost lock before launch
+ok
+test_waiter_prepares_off_lock_and_can_retry_after_handoff (__main__.LeaseTest.test_waiter_prepares_off_lock_and_can_retry_after_handoff) ... ok
+test_query_only_and_fail_closed (__main__.MemoryTest.test_query_only_and_fail_closed) ... ok
+test_reserve_is_checked_at_launch_and_monitored_while_active (__main__.MemoryTest.test_reserve_is_checked_at_launch_and_monitored_while_active) ... DISCARD low memory before launch
+clear / flock + PID 14898 2026-12-19T18:30:23
+DISCARD low memory
+ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 0.017s
+
+OK

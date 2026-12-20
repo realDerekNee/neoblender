@@ -1,0 +1,41 @@
+PARTIAL CHECKPOINT. No verdict on missing frames.
+292/312 batches, 162 new; 34/39 complete pairs.
+phone 13 A only 18.439 including process 17.923
+stage 13 A only 28.049 including process 27.435
+perfume 13 A only 17.398 including process 17.131
+63 linear checks and 9 independent-seed grain comparisons
+phone 1 5 image comparisons verified
+phone 6 10 image comparisons verified
+phone 16 15 image comparisons verified
+phone 21 20 image comparisons verified
+phone 26 25 image comparisons verified
+phone 31 30 image comparisons verified
+phone 36 35 image comparisons verified
+phone 41 40 image comparisons verified
+phone 46 45 image comparisons verified
+phone 51 50 image comparisons verified
+phone 56 55 image comparisons verified
+phone 60 60 image comparisons verified
+stage 1 65 image comparisons verified
+stage 6 70 image comparisons verified
+stage 16 75 image comparisons verified
+stage 21 80 image comparisons verified
+stage 26 85 image comparisons verified
+stage 31 90 image comparisons verified
+stage 36 95 image comparisons verified
+stage 41 100 image comparisons verified
+stage 46 105 image comparisons verified
+stage 56 110 image comparisons verified
+stage 60 115 image comparisons verified
+perfume 1 120 image comparisons verified
+perfume 6 125 image comparisons verified
+perfume 16 130 image comparisons verified
+perfume 21 135 image comparisons verified
+perfume 26 140 image comparisons verified
+perfume 31 145 image comparisons verified
+perfume 36 150 image comparisons verified
+perfume 41 155 image comparisons verified
+perfume 46 160 image comparisons verified
+perfume 56 165 image comparisons verified
+perfume 60 170 image comparisons verified
+Verified 175 comparisons on all 39 positions
