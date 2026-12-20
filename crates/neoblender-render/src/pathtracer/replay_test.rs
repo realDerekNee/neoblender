@@ -63,6 +63,7 @@ fn consume_forward_rays() {
         session
             .eval_script(&std::fs::read_to_string(src).unwrap(), true)
             .unwrap();
+        let transport = Transport::resolve(&session.scene);
         let env = &session.scene.environment;
         let b = env.fog_box.as_ref().unwrap();
         let mut writer = BufWriter::new(std::fs::File::create(path.with_extension("new")).unwrap());
@@ -87,7 +88,7 @@ fn consume_forward_rays() {
                 );
             }
             let mut rgb = [0.; 3];
-            add_clamped(&mut rgb, c, bounce as i32 - 1);
+            add_clamped(transport, &mut rgb, c, bounce as i32 - 1);
             writer.write_all(rgb.map(f32::to_le_bytes).as_flattened()).unwrap();
         }
         println!("FROZEN {name:?} {}", data.len() / 96);
