@@ -125,6 +125,7 @@ materials = []
 assets = []
 lamps = []
 warnings = []
+channel_bindings = []
 stats = {
     "degenerate": 0,
     "points": 0,
@@ -238,6 +239,7 @@ def update_snapshot(dg, cam):
     stats.clear()
     stats.update(snapshot["stats"])
     warnings.extend(snapshot["notes"])
+    channel_bindings.extend(snapshot.get("channel_bindings", []))
 
 
 def visibility(o):
@@ -299,21 +301,33 @@ def channel(mesh, kind, name, corners, ix):
         layer = mesh.uv_layers.get(name)
         if layer:
             return data(layer.data, "uv", 2)[ix]
+    # Cycles looks up the named geometry attribute even for UV Map. A
+    # same-name corner color takes priority over an unrelated active UV.
+    layer = mesh.attributes.get(name)
+    formats = {
+        "FLOAT": ("value", 1),
+        "FLOAT2": ("vector", 2),
+        "FLOAT_VECTOR": ("vector", 3),
+        "FLOAT_COLOR": ("color", 4),
+        "BYTE_COLOR": ("color", 4),
+    }
+    if layer and layer.domain in ("POINT", "CORNER") and layer.data_type in formats:
+        field, n = formats[layer.data_type]
+        a = data(layer.data, field, n)[corners[ix] if layer.domain == "POINT" else ix]
+        if kind == "uv":
+            channel_bindings.append(
+                [mesh.name, kind, name, layer.domain, layer.data_type]
+            )
+        return np.repeat(a, 3, axis=1) if n == 1 else a
+    if layer is not None:
+        warnings.append(
+            [mesh.name, "unsupported " + kind, name, layer.domain, layer.data_type]
+        )
     else:
-        layer = mesh.attributes.get(name)
-        if layer and layer.domain in ("POINT", "CORNER"):
-            field, n = {
-                "FLOAT": ("value", 1),
-                "FLOAT_VECTOR": ("vector", 3),
-                "FLOAT_COLOR": ("color", 4),
-                "BYTE_COLOR": ("color", 4),
-            }[layer.data_type]
-            a = data(layer.data, field, n)[
-                corners[ix] if layer.domain == "POINT" else ix
-            ]
-            return np.repeat(a, 3, axis=1) if n == 1 else a
-    warnings.append([mesh.name, "missing " + kind, name])
-    return np.zeros((len(ix), 4), np.float32)
+        channel_bindings.append([mesh.name, kind, name, "absent", "black"])
+    result = np.zeros((len(ix), 4), np.float32)
+    result[:, 3] = 1
+    return result
 
 
 deferred_tangents = []
@@ -848,6 +862,7 @@ class Export(bpy.types.RenderEngine):
                     "stats": stats,
                     "camera": cam,
                     "notes": warnings,
+                    "channel_bindings": channel_bindings,
                     "frame": sc.frame_current,
                     "width": sc.render.resolution_x,
                     "height": sc.render.resolution_y,
@@ -914,6 +929,7 @@ if restored:
     # The first clock and begin fence precede opening the project. Only
     # publish after all dependencies and all streams have been checked.
     warnings = restored["notes"]
+    channel_bindings = restored.get("channel_bindings", [])
     stats = restored["stats"]
     published_atlas = {"hits": restored["textures"], "written": 0}
     layout_at = manifest_at = geometry_at = published_at = time.perf_counter()
@@ -980,6 +996,7 @@ print(
             "seconds": time.perf_counter() - start,
             "open_ms": 1000 * (opened - start),
             "notes": warnings,
+            "channel_bindings": channel_bindings,
             "external": sorted(set(bpy.utils.blend_paths(absolute=True, packed=False)))
             if req.get("seal")
             else None,
