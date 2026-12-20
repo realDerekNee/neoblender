@@ -16,7 +16,7 @@ from run import out
 from score import csvfile, load
 
 criteria = ("psnr", "ssim", "edge", "subject", "receiver")
-tiers = (8192, 6144, 4608, 3072, 2304, 1536, 768)
+tiers = (8192, 6144, 4608, 3072, 2304, 1536, 768, 512)
 
 
 def inputs(name, w):

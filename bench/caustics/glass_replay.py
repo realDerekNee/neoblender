@@ -31,7 +31,7 @@ def cases():
                 yield f"adaptive42:{key}:0.010"
             for limit in (1536, 3072) if hd else (1536, 3072, 6144):
                 if hd and name == "whisky" and limit == 1536:
-                    yield f"tier768:{key}:0.010x256"
+                    yield f"tier512:{key}:0.010x768"
                     continue
                 if (name == "perfume_glass" and limit == 6144) or (
                     name in ("ring", "whisky") and hd and limit == 3072
