@@ -54,5 +54,6 @@ if __name__=="__main__":
         cap=int(sys.argv[3])
         assert cap in (384,448,576,640,768,896,1024)
         glass(key,["guard"],SEEDS[:3],cap=cap)
-    elif kind=='calibrate':collect(key,[("cycles",0,512,None,0,2,False)])
+    elif kind in ("extra","holdout"):glass(key,["guard"],SEEDS[3:])
+    elif kind=="calibrate":collect(key,[("cycles",0,512,None,0,2,False)])
     else:raise ValueError(kind)

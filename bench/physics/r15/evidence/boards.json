@@ -1,0 +1,605 @@
+[
+  {
+    "file": "primary-dark.png",
+    "digest": "0645f4045a7257da53189835463f4f06132bcda1e9309cd12c0651e2a37989c4",
+    "boxes": [
+      {
+        "key": "png_ref_dark",
+        "xywh": [
+          134,
+          132,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_primary-00-cycles-0_dark",
+        "xywh": [
+          310,
+          132,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_primary-01-base-365_dark",
+        "xywh": [
+          486,
+          132,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_primary-02-guard-365_dark",
+        "xywh": [
+          662,
+          132,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_ref_dark",
+        "xywh": [
+          134,
+          325,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_primary-00-cycles-0_dark",
+        "xywh": [
+          310,
+          325,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_primary-04-base-2027_dark",
+        "xywh": [
+          486,
+          325,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_primary-03-guard-2027_dark",
+        "xywh": [
+          662,
+          325,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_ref_dark",
+        "xywh": [
+          134,
+          518,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_primary-00-cycles-0_dark",
+        "xywh": [
+          310,
+          518,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_primary-05-base-4871_dark",
+        "xywh": [
+          486,
+          518,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_primary-06-guard-4871_dark",
+        "xywh": [
+          662,
+          518,
+          118,
+          138
+        ]
+      }
+    ]
+  },
+  {
+    "file": "primary-right.png",
+    "digest": "a7371e9b8f7fbbdbd557c1a56a5902f8f39b638271fb662e25fbe81ec9b25596",
+    "boxes": [
+      {
+        "key": "png_ref_right",
+        "xywh": [
+          128,
+          132,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_primary-00-cycles-0_right",
+        "xywh": [
+          304,
+          132,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_primary-01-base-365_right",
+        "xywh": [
+          480,
+          132,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_primary-02-guard-365_right",
+        "xywh": [
+          656,
+          132,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_ref_right",
+        "xywh": [
+          128,
+          529,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_primary-00-cycles-0_right",
+        "xywh": [
+          304,
+          529,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_primary-04-base-2027_right",
+        "xywh": [
+          480,
+          529,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_primary-03-guard-2027_right",
+        "xywh": [
+          656,
+          529,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_ref_right",
+        "xywh": [
+          128,
+          926,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_primary-00-cycles-0_right",
+        "xywh": [
+          304,
+          926,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_primary-05-base-4871_right",
+        "xywh": [
+          480,
+          926,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_primary-06-guard-4871_right",
+        "xywh": [
+          656,
+          926,
+          130,
+          342
+        ]
+      }
+    ]
+  },
+  {
+    "file": "primary-reflection.png",
+    "digest": "77feafea41ecd9811928ebbf1c035c71be8a0e012e801fa5bc77de1ddf4a8b49",
+    "boxes": [
+      {
+        "key": "png_ref_reflection",
+        "xywh": [
+          113,
+          132,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_primary-00-cycles-0_reflection",
+        "xywh": [
+          709,
+          132,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_primary-01-base-365_reflection",
+        "xywh": [
+          1305,
+          132,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_primary-02-guard-365_reflection",
+        "xywh": [
+          1901,
+          132,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_ref_reflection",
+        "xywh": [
+          113,
+          577,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_primary-00-cycles-0_reflection",
+        "xywh": [
+          709,
+          577,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_primary-04-base-2027_reflection",
+        "xywh": [
+          1305,
+          577,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_primary-03-guard-2027_reflection",
+        "xywh": [
+          1901,
+          577,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_ref_reflection",
+        "xywh": [
+          113,
+          1022,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_primary-00-cycles-0_reflection",
+        "xywh": [
+          709,
+          1022,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_primary-05-base-4871_reflection",
+        "xywh": [
+          1305,
+          1022,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_primary-06-guard-4871_reflection",
+        "xywh": [
+          1901,
+          1022,
+          580,
+          390
+        ]
+      }
+    ]
+  },
+  {
+    "file": "high-dark.png",
+    "digest": "bbd0cb9f5131b64787149e2b33a449bf77019f3f7b69eb297a148a416b6f9250",
+    "boxes": [
+      {
+        "key": "png_ref_dark",
+        "xywh": [
+          134,
+          132,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_high-00-cycles-0_dark",
+        "xywh": [
+          310,
+          132,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_high-01-guard-365_dark",
+        "xywh": [
+          486,
+          132,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_ref_dark",
+        "xywh": [
+          134,
+          325,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_high-00-cycles-0_dark",
+        "xywh": [
+          310,
+          325,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_high-02-guard-2027_dark",
+        "xywh": [
+          486,
+          325,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_ref_dark",
+        "xywh": [
+          134,
+          518,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_high-00-cycles-0_dark",
+        "xywh": [
+          310,
+          518,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_high-03-guard-4871_dark",
+        "xywh": [
+          486,
+          518,
+          118,
+          138
+        ]
+      }
+    ]
+  },
+  {
+    "file": "high-right.png",
+    "digest": "0021ba12cfb1ac873368d8b9736b12081516fad1498d4525a3258b7d954342ed",
+    "boxes": [
+      {
+        "key": "png_ref_right",
+        "xywh": [
+          128,
+          132,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_high-00-cycles-0_right",
+        "xywh": [
+          304,
+          132,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_high-01-guard-365_right",
+        "xywh": [
+          480,
+          132,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_ref_right",
+        "xywh": [
+          128,
+          529,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_high-00-cycles-0_right",
+        "xywh": [
+          304,
+          529,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_high-02-guard-2027_right",
+        "xywh": [
+          480,
+          529,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_ref_right",
+        "xywh": [
+          128,
+          926,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_high-00-cycles-0_right",
+        "xywh": [
+          304,
+          926,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_high-03-guard-4871_right",
+        "xywh": [
+          480,
+          926,
+          130,
+          342
+        ]
+      }
+    ]
+  },
+  {
+    "file": "high-reflection.png",
+    "digest": "9368878e85fbb8cf1fc9ff7c22572ef5de3a86d6ef45e2a54f982cb8936b7421",
+    "boxes": [
+      {
+        "key": "png_ref_reflection",
+        "xywh": [
+          113,
+          132,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_high-00-cycles-0_reflection",
+        "xywh": [
+          709,
+          132,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_high-01-guard-365_reflection",
+        "xywh": [
+          1305,
+          132,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_ref_reflection",
+        "xywh": [
+          113,
+          577,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_high-00-cycles-0_reflection",
+        "xywh": [
+          709,
+          577,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_high-02-guard-2027_reflection",
+        "xywh": [
+          1305,
+          577,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_ref_reflection",
+        "xywh": [
+          113,
+          1022,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_high-00-cycles-0_reflection",
+        "xywh": [
+          709,
+          1022,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_high-03-guard-4871_reflection",
+        "xywh": [
+          1305,
+          1022,
+          580,
+          390
+        ]
+      }
+    ]
+  }
+]

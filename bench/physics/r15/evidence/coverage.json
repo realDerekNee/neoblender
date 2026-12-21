@@ -1,0 +1,96 @@
+[
+  {
+    "label": "base",
+    "scenario": "one",
+    "source": "units(\"m\")\nenv(\"dark_studio\", strength=0)\nz0 = box(8,0.05,6) | move(0,0,0) | mat(\"clear_glass\",color=#ffffff,ior=1.5,roughness=0,transmission=1,alpha=1)\ncam(\"c\",pos=(0,-4,0),target=(0,0,0),lens=42)\n",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "mean": 0.0,
+    "peak": 0.0
+  },
+  {
+    "label": "guard",
+    "scenario": "one",
+    "source": "units(\"m\")\nenv(\"dark_studio\", strength=0)\nz0 = box(8,0.05,6) | move(0,0,0) | mat(\"clear_glass\",color=#ffffff,ior=1.5,roughness=0,transmission=1,alpha=1)\ncam(\"c\",pos=(0,-4,0),target=(0,0,0),lens=42)\n",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "mean": 0.0,
+    "peak": 0.0
+  },
+  {
+    "label": "base",
+    "scenario": "strip",
+    "source": "units(\"m\")\nenv(\"dark_studio\", strength=0)\nz0 = box(8,0.05,6) | move(0,0,0) | mat(\"clear_glass\",color=#ffffff,ior=1.5,roughness=0,transmission=1,alpha=1)\nz1 = box(1,0.05,6) | move(0,0.5,0) | mat(\"clear_glass\",color=#ffffff,ior=1.5,roughness=0,transmission=1,alpha=1)\ncam(\"c\",pos=(0,-4,0),target=(0,0,0),lens=42)\n",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "mean": 0.0,
+    "peak": 0.0
+  },
+  {
+    "label": "guard",
+    "scenario": "strip",
+    "source": "units(\"m\")\nenv(\"dark_studio\", strength=0)\nz0 = box(8,0.05,6) | move(0,0,0) | mat(\"clear_glass\",color=#ffffff,ior=1.5,roughness=0,transmission=1,alpha=1)\nz1 = box(1,0.05,6) | move(0,0.5,0) | mat(\"clear_glass\",color=#ffffff,ior=1.5,roughness=0,transmission=1,alpha=1)\ncam(\"c\",pos=(0,-4,0),target=(0,0,0),lens=42)\n",
+    "active": [
+      [
+        "16",
+        "27.6"
+      ],
+      [
+        "32",
+        "27.6"
+      ],
+      [
+        "48",
+        "27.6"
+      ]
+    ],
+    "mean": 0.0,
+    "peak": 0.0
+  },
+  {
+    "label": "base",
+    "scenario": "both",
+    "source": "units(\"m\")\nenv(\"dark_studio\", strength=0)\nz0 = box(8,0.05,6) | move(0,0,0) | mat(\"clear_glass\",color=#ffffff,ior=1.5,roughness=0,transmission=1,alpha=1)\nz1 = box(8,0.05,6) | move(0,0.5,0) | mat(\"clear_glass\",color=#ffffff,ior=1.5,roughness=0,transmission=1,alpha=1)\ncam(\"c\",pos=(0,-4,0),target=(0,0,0),lens=42)\n",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "mean": 0.0,
+    "peak": 0.0
+  },
+  {
+    "label": "guard",
+    "scenario": "both",
+    "source": "units(\"m\")\nenv(\"dark_studio\", strength=0)\nz0 = box(8,0.05,6) | move(0,0,0) | mat(\"clear_glass\",color=#ffffff,ior=1.5,roughness=0,transmission=1,alpha=1)\nz1 = box(8,0.05,6) | move(0,0.5,0) | mat(\"clear_glass\",color=#ffffff,ior=1.5,roughness=0,transmission=1,alpha=1)\ncam(\"c\",pos=(0,-4,0),target=(0,0,0),lens=42)\n",
+    "active": [
+      [
+        "16",
+        "100.0"
+      ],
+      [
+        "32",
+        "100.0"
+      ],
+      [
+        "48",
+        "100.0"
+      ]
+    ],
+    "mean": 0.0,
+    "peak": 0.0
+  }
+]

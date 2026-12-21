@@ -18,15 +18,18 @@ def apply(head,base,extra,label):
         out=git("diff","--cached","--name-only",head,env=e).decode().splitlines()
         return blob,dict(label=label,head=head,from_rev=base,to_rev=extra,files=out,crates_tree=tree,
             shader=hashlib.sha256(blob).hexdigest(),delta=hashlib.sha256(patch).hexdigest())
-def stack(cand):
+def stack(cand,tests=False):
     info=[]
-    assert git("rev-parse",cand+"^").decode().strip()==FREEZE
+    assert git("rev-parse",cand+("^^" if tests else "^")).decode().strip()==FREEZE
     assert git("rev-parse",G+"^").decode().strip()==H
     for rev in (H,G):
         a,b=apply(rev,FREEZE,cand,"after")
         c,d=apply(cand,FREEZE,rev,"before")
-        assert a==c and b["crates_tree"]==d["crates_tree"] and b["files"]==[M]
+        assert a==c and b["crates_tree"]==d["crates_tree"] and b["files"]==([M,M[:-5]+"rs"] if tests else [M])
         info.extend((b,d))
+    if tests:
+        save(E/"stack-tests.json",info)
+        return
     m=U/"stack"/M
     if not m.exists():
         sys.path.insert(0,str(J.parent/"r10"))
@@ -35,4 +38,4 @@ def stack(cand):
     m.write_bytes(a)
     save(E/"stack.json",info)
     print(info[-2],flush=True)
-if __name__=="__main__":stack(sys.argv[1])
+if __name__=="__main__":stack(sys.argv[1],len(sys.argv)>2)

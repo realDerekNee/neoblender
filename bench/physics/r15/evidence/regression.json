@@ -1,0 +1,41 @@
+[
+  {
+    "label": "base",
+    "tests": [
+      "layered_transmission_keeps_unlit_samples_and_their_neighbours"
+    ],
+    "exit": 101,
+    "program": "70490a105b8b633940ebae668f968c1c979fc4189a5ea35297ae5c3059657699",
+    "shader": "1f630d6dd3c3f5c0f21fa0d27f4b9e1827bb8db9754f95bbeeded2c1c3729b67",
+    "host": "881f4918b53d7020047847af9107b328cad575d69b6b0a0499c460ae8996c5ed",
+    "summary": "\nrunning 1 test\ntest metal_pt::layered_transmission_keeps_unlit_samples_and_their_neighbours ... FAILED\n\nfailures:\n\n---- metal_pt::layered_transmission_keeps_unlit_samples_and_their_neighbours stdout ----\n\nthread 'metal_pt::layered_transmission_keeps_unlit_samples_and_their_neighbours' (113799615) panicked at crates/neoblender-render/src/metal_pt.rs:9888:13:\nassertion `left == right` failed\n  left: 0\n right: 9\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n\nfailures:\n    metal_pt::layered_transmission_keeps_unlit_samples_and_their_neighbours\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 416 filtered out; finished in 0.05s\n\n"
+  },
+  {
+    "label": "guard",
+    "tests": [
+      "layered_transmission_keeps_unlit_samples_and_their_neighbours"
+    ],
+    "exit": 0,
+    "program": "6c130c81ee593cb082d7433915430349a9e9ef7a7b345faf9b07ca6b9a9488ef",
+    "shader": "e8df617354a04ca7331bf192844a1d1007669bb920c519cd06cfb4b0d0a2733e",
+    "host": "881f4918b53d7020047847af9107b328cad575d69b6b0a0499c460ae8996c5ed",
+    "summary": "\nrunning 1 test\ntest metal_pt::layered_transmission_keeps_unlit_samples_and_their_neighbours ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 416 filtered out; finished in 0.05s\n\n"
+  },
+  {
+    "label": "guard",
+    "tests": [
+      "core_metal_caustic_mask",
+      "core_metal_reflected_detail_mask",
+      "core_metal_glass_margins_require_a_span_and_dark_neighbours",
+      "core_metal_bright_glass_keeps_dark_gaps_and_mixed_primary_samples",
+      "core_metal_stable_glass_requires_uniform_guides_and_both_error_checks",
+      "core_metal_budget_masks",
+      "core_metal_caustic_mask_density"
+    ],
+    "exit": 0,
+    "program": "6c130c81ee593cb082d7433915430349a9e9ef7a7b345faf9b07ca6b9a9488ef",
+    "shader": "e8df617354a04ca7331bf192844a1d1007669bb920c519cd06cfb4b0d0a2733e",
+    "host": "881f4918b53d7020047847af9107b328cad575d69b6b0a0499c460ae8996c5ed",
+    "summary": "\nrunning 7 tests\ntest metal_pt::caustics::tests::core_metal_caustic_mask_density ... ok\ntest metal_pt::core_metal_bright_glass_keeps_dark_gaps_and_mixed_primary_samples ... ok\ntest metal_pt::core_metal_budget_masks ... ok\ntest metal_pt::core_metal_caustic_mask ... ok\ntest metal_pt::core_metal_glass_margins_require_a_span_and_dark_neighbours ... ok\ntest metal_pt::core_metal_reflected_detail_mask ... ok\ntest metal_pt::core_metal_stable_glass_requires_uniform_guides_and_both_error_checks ... ok\n\ntest result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 410 filtered out; finished in 0.08s\n\n"
+  }
+]

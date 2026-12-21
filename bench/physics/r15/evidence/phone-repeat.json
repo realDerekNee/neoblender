@@ -1,0 +1,506 @@
+[
+  {
+    "seed": 365,
+    "a": "products-00-base-365",
+    "b": "products-01-guard-365",
+    "pair": "across",
+    "mae": 0.001181640625,
+    "peak": 1,
+    "pixels": 3066
+  },
+  {
+    "seed": 365,
+    "a": "products-00-base-365",
+    "b": "products-04-guard-365",
+    "pair": "across",
+    "mae": 0.001181640625,
+    "peak": 1,
+    "pixels": 3066
+  },
+  {
+    "seed": 365,
+    "a": "products-00-base-365",
+    "b": "products-05-base-365",
+    "pair": "within-base",
+    "mae": 0.0,
+    "peak": 0,
+    "pixels": 0
+  },
+  {
+    "seed": 365,
+    "a": "products-00-base-365",
+    "b": "products-16-base-365",
+    "pair": "within-base",
+    "mae": 0.001181640625,
+    "peak": 1,
+    "pixels": 3066
+  },
+  {
+    "seed": 365,
+    "a": "products-00-base-365",
+    "b": "products-17-guard-365",
+    "pair": "across",
+    "mae": 0.001181640625,
+    "peak": 1,
+    "pixels": 3066
+  },
+  {
+    "seed": 365,
+    "a": "products-00-base-365",
+    "b": "products-20-guard-365",
+    "pair": "across",
+    "mae": 0.0,
+    "peak": 0,
+    "pixels": 0
+  },
+  {
+    "seed": 365,
+    "a": "products-00-base-365",
+    "b": "products-21-base-365",
+    "pair": "within-base",
+    "mae": 0.001181640625,
+    "peak": 1,
+    "pixels": 3066
+  },
+  {
+    "seed": 365,
+    "a": "products-01-guard-365",
+    "b": "products-04-guard-365",
+    "pair": "within-guard",
+    "mae": 0.0,
+    "peak": 0,
+    "pixels": 0
+  },
+  {
+    "seed": 365,
+    "a": "products-01-guard-365",
+    "b": "products-05-base-365",
+    "pair": "across",
+    "mae": 0.001181640625,
+    "peak": 1,
+    "pixels": 3066
+  },
+  {
+    "seed": 365,
+    "a": "products-01-guard-365",
+    "b": "products-16-base-365",
+    "pair": "across",
+    "mae": 0.0,
+    "peak": 0,
+    "pixels": 0
+  },
+  {
+    "seed": 365,
+    "a": "products-01-guard-365",
+    "b": "products-17-guard-365",
+    "pair": "within-guard",
+    "mae": 0.0,
+    "peak": 0,
+    "pixels": 0
+  },
+  {
+    "seed": 365,
+    "a": "products-01-guard-365",
+    "b": "products-20-guard-365",
+    "pair": "within-guard",
+    "mae": 0.001181640625,
+    "peak": 1,
+    "pixels": 3066
+  },
+  {
+    "seed": 365,
+    "a": "products-01-guard-365",
+    "b": "products-21-base-365",
+    "pair": "across",
+    "mae": 0.0,
+    "peak": 0,
+    "pixels": 0
+  },
+  {
+    "seed": 365,
+    "a": "products-04-guard-365",
+    "b": "products-05-base-365",
+    "pair": "across",
+    "mae": 0.001181640625,
+    "peak": 1,
+    "pixels": 3066
+  },
+  {
+    "seed": 365,
+    "a": "products-04-guard-365",
+    "b": "products-16-base-365",
+    "pair": "across",
+    "mae": 0.0,
+    "peak": 0,
+    "pixels": 0
+  },
+  {
+    "seed": 365,
+    "a": "products-04-guard-365",
+    "b": "products-17-guard-365",
+    "pair": "within-guard",
+    "mae": 0.0,
+    "peak": 0,
+    "pixels": 0
+  },
+  {
+    "seed": 365,
+    "a": "products-04-guard-365",
+    "b": "products-20-guard-365",
+    "pair": "within-guard",
+    "mae": 0.001181640625,
+    "peak": 1,
+    "pixels": 3066
+  },
+  {
+    "seed": 365,
+    "a": "products-04-guard-365",
+    "b": "products-21-base-365",
+    "pair": "across",
+    "mae": 0.0,
+    "peak": 0,
+    "pixels": 0
+  },
+  {
+    "seed": 365,
+    "a": "products-05-base-365",
+    "b": "products-16-base-365",
+    "pair": "within-base",
+    "mae": 0.001181640625,
+    "peak": 1,
+    "pixels": 3066
+  },
+  {
+    "seed": 365,
+    "a": "products-05-base-365",
+    "b": "products-17-guard-365",
+    "pair": "across",
+    "mae": 0.001181640625,
+    "peak": 1,
+    "pixels": 3066
+  },
+  {
+    "seed": 365,
+    "a": "products-05-base-365",
+    "b": "products-20-guard-365",
+    "pair": "across",
+    "mae": 0.0,
+    "peak": 0,
+    "pixels": 0
+  },
+  {
+    "seed": 365,
+    "a": "products-05-base-365",
+    "b": "products-21-base-365",
+    "pair": "within-base",
+    "mae": 0.001181640625,
+    "peak": 1,
+    "pixels": 3066
+  },
+  {
+    "seed": 365,
+    "a": "products-16-base-365",
+    "b": "products-17-guard-365",
+    "pair": "across",
+    "mae": 0.0,
+    "peak": 0,
+    "pixels": 0
+  },
+  {
+    "seed": 365,
+    "a": "products-16-base-365",
+    "b": "products-20-guard-365",
+    "pair": "across",
+    "mae": 0.001181640625,
+    "peak": 1,
+    "pixels": 3066
+  },
+  {
+    "seed": 365,
+    "a": "products-16-base-365",
+    "b": "products-21-base-365",
+    "pair": "within-base",
+    "mae": 0.0,
+    "peak": 0,
+    "pixels": 0
+  },
+  {
+    "seed": 365,
+    "a": "products-17-guard-365",
+    "b": "products-20-guard-365",
+    "pair": "within-guard",
+    "mae": 0.001181640625,
+    "peak": 1,
+    "pixels": 3066
+  },
+  {
+    "seed": 365,
+    "a": "products-17-guard-365",
+    "b": "products-21-base-365",
+    "pair": "across",
+    "mae": 0.0,
+    "peak": 0,
+    "pixels": 0
+  },
+  {
+    "seed": 365,
+    "a": "products-20-guard-365",
+    "b": "products-21-base-365",
+    "pair": "across",
+    "mae": 0.001181640625,
+    "peak": 1,
+    "pixels": 3066
+  },
+  {
+    "seed": 2027,
+    "a": "products-08-base-2027",
+    "b": "products-09-guard-2027",
+    "pair": "across",
+    "mae": 0.0015852864583333333,
+    "peak": 1,
+    "pixels": 4147
+  },
+  {
+    "seed": 2027,
+    "a": "products-08-base-2027",
+    "b": "products-12-guard-2027",
+    "pair": "across",
+    "mae": 0.0,
+    "peak": 0,
+    "pixels": 0
+  },
+  {
+    "seed": 2027,
+    "a": "products-08-base-2027",
+    "b": "products-13-base-2027",
+    "pair": "within-base",
+    "mae": 0.0015852864583333333,
+    "peak": 1,
+    "pixels": 4147
+  },
+  {
+    "seed": 2027,
+    "a": "products-08-base-2027",
+    "b": "products-24-base-2027",
+    "pair": "within-base",
+    "mae": 0.0,
+    "peak": 0,
+    "pixels": 0
+  },
+  {
+    "seed": 2027,
+    "a": "products-08-base-2027",
+    "b": "products-25-guard-2027",
+    "pair": "across",
+    "mae": 0.0015122251157407408,
+    "peak": 1,
+    "pixels": 3945
+  },
+  {
+    "seed": 2027,
+    "a": "products-08-base-2027",
+    "b": "products-28-guard-2027",
+    "pair": "across",
+    "mae": 0.0015122251157407408,
+    "peak": 1,
+    "pixels": 3945
+  },
+  {
+    "seed": 2027,
+    "a": "products-08-base-2027",
+    "b": "products-29-base-2027",
+    "pair": "within-base",
+    "mae": 0.0017332175925925926,
+    "peak": 1,
+    "pixels": 4472
+  },
+  {
+    "seed": 2027,
+    "a": "products-09-guard-2027",
+    "b": "products-12-guard-2027",
+    "pair": "within-guard",
+    "mae": 0.0015852864583333333,
+    "peak": 1,
+    "pixels": 4147
+  },
+  {
+    "seed": 2027,
+    "a": "products-09-guard-2027",
+    "b": "products-13-base-2027",
+    "pair": "across",
+    "mae": 0.0,
+    "peak": 0,
+    "pixels": 0
+  },
+  {
+    "seed": 2027,
+    "a": "products-09-guard-2027",
+    "b": "products-24-base-2027",
+    "pair": "across",
+    "mae": 0.0015852864583333333,
+    "peak": 1,
+    "pixels": 4147
+  },
+  {
+    "seed": 2027,
+    "a": "products-09-guard-2027",
+    "b": "products-25-guard-2027",
+    "pair": "within-guard",
+    "mae": 0.001383101851851852,
+    "peak": 1,
+    "pixels": 3595
+  },
+  {
+    "seed": 2027,
+    "a": "products-09-guard-2027",
+    "b": "products-28-guard-2027",
+    "pair": "within-guard",
+    "mae": 0.001383101851851852,
+    "peak": 1,
+    "pixels": 3595
+  },
+  {
+    "seed": 2027,
+    "a": "products-09-guard-2027",
+    "b": "products-29-base-2027",
+    "pair": "across",
+    "mae": 0.0019440827546296296,
+    "peak": 1,
+    "pixels": 5054
+  },
+  {
+    "seed": 2027,
+    "a": "products-12-guard-2027",
+    "b": "products-13-base-2027",
+    "pair": "across",
+    "mae": 0.0015852864583333333,
+    "peak": 1,
+    "pixels": 4147
+  },
+  {
+    "seed": 2027,
+    "a": "products-12-guard-2027",
+    "b": "products-24-base-2027",
+    "pair": "across",
+    "mae": 0.0,
+    "peak": 0,
+    "pixels": 0
+  },
+  {
+    "seed": 2027,
+    "a": "products-12-guard-2027",
+    "b": "products-25-guard-2027",
+    "pair": "within-guard",
+    "mae": 0.0015122251157407408,
+    "peak": 1,
+    "pixels": 3945
+  },
+  {
+    "seed": 2027,
+    "a": "products-12-guard-2027",
+    "b": "products-28-guard-2027",
+    "pair": "within-guard",
+    "mae": 0.0015122251157407408,
+    "peak": 1,
+    "pixels": 3945
+  },
+  {
+    "seed": 2027,
+    "a": "products-12-guard-2027",
+    "b": "products-29-base-2027",
+    "pair": "across",
+    "mae": 0.0017332175925925926,
+    "peak": 1,
+    "pixels": 4472
+  },
+  {
+    "seed": 2027,
+    "a": "products-13-base-2027",
+    "b": "products-24-base-2027",
+    "pair": "within-base",
+    "mae": 0.0015852864583333333,
+    "peak": 1,
+    "pixels": 4147
+  },
+  {
+    "seed": 2027,
+    "a": "products-13-base-2027",
+    "b": "products-25-guard-2027",
+    "pair": "across",
+    "mae": 0.001383101851851852,
+    "peak": 1,
+    "pixels": 3595
+  },
+  {
+    "seed": 2027,
+    "a": "products-13-base-2027",
+    "b": "products-28-guard-2027",
+    "pair": "across",
+    "mae": 0.001383101851851852,
+    "peak": 1,
+    "pixels": 3595
+  },
+  {
+    "seed": 2027,
+    "a": "products-13-base-2027",
+    "b": "products-29-base-2027",
+    "pair": "within-base",
+    "mae": 0.0019440827546296296,
+    "peak": 1,
+    "pixels": 5054
+  },
+  {
+    "seed": 2027,
+    "a": "products-24-base-2027",
+    "b": "products-25-guard-2027",
+    "pair": "across",
+    "mae": 0.0015122251157407408,
+    "peak": 1,
+    "pixels": 3945
+  },
+  {
+    "seed": 2027,
+    "a": "products-24-base-2027",
+    "b": "products-28-guard-2027",
+    "pair": "across",
+    "mae": 0.0015122251157407408,
+    "peak": 1,
+    "pixels": 3945
+  },
+  {
+    "seed": 2027,
+    "a": "products-24-base-2027",
+    "b": "products-29-base-2027",
+    "pair": "within-base",
+    "mae": 0.0017332175925925926,
+    "peak": 1,
+    "pixels": 4472
+  },
+  {
+    "seed": 2027,
+    "a": "products-25-guard-2027",
+    "b": "products-28-guard-2027",
+    "pair": "within-guard",
+    "mae": 0.0,
+    "peak": 0,
+    "pixels": 0
+  },
+  {
+    "seed": 2027,
+    "a": "products-25-guard-2027",
+    "b": "products-29-base-2027",
+    "pair": "across",
+    "mae": 0.0019231047453703704,
+    "peak": 1,
+    "pixels": 5005
+  },
+  {
+    "seed": 2027,
+    "a": "products-28-guard-2027",
+    "b": "products-29-base-2027",
+    "pair": "across",
+    "mae": 0.0019231047453703704,
+    "peak": 1,
+    "pixels": 5005
+  }
+]
