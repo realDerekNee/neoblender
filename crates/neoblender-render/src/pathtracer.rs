@@ -6454,6 +6454,7 @@ fn finish_hdr(
                 policy,
                 choice == Denoiser::OidnQuality,
                 opts.denoise_scale,
+                (output == Output::Still).then_some(opts.seed),
             ) {
                 denoiser = if on.starts_with("oidn-packed-") || on == "oidn-full-joint-metal" {
                     on
