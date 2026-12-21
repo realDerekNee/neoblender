@@ -26,6 +26,21 @@ SUB = (150, 154, 150)
 ACCENT = (163, 230, 53)
 SUBJECT_X = 760
 
+VARIANTS = {
+    "A": {"en": dict(l1="Cycles quality.", l2a="Up to ", num="{top}×", l2b=" faster.",
+                     sub="Spring, a Blender Studio production scene, same Mac."),
+          "zh": dict(l1="Cycles 画质，", l2a="最高快 ", num="{top}", l2b=" 倍。",
+                     sub="Blender Studio 制作场景 Spring，同一台 Mac。")},
+    "B": {"en": dict(l1="Faster than Cycles", l2a="on ", num="{k}", l2b=" known scenes.",
+                     sub="Same image quality. New, untuned projects are still catching up."),
+          "zh": dict(l1="和 Cycles 同画质，", l2a="", num="{k}", l2b=" 个已知场景更快。",
+                     sub="没调过的新工程还在追。")},
+    "C": {"en": dict(l1="Path tracing", l2a="", num="", l2b="built for agents.",
+                     sub="Matches Cycles on 45 of 45 physics checks."),
+          "zh": dict(l1="给 Agent 用的", l2a="", num="", l2b="路径追踪。",
+                     sub="45 项物理检查全部对上 Cycles。")},
+}
+
 COPY = {
     "en": dict(l1="Cycles quality.", l2a="", num="{g}×", l2b=" faster.",
                sub="Every scene in the suite, one build, same Mac.", fallback="Built for agents.",
@@ -59,16 +74,28 @@ def load_fonts(fdir, lang):
     return f
 
 
-def text_layer(lang, g, fonts):
+def text_layer(lang, g, fonts, variant=None, facts=None):
     """RGBA overlay with the type; the film shows through everywhere else. Baseline-anchored so the
     Inter numerals and the Noto CJK line share one baseline."""
-    c = COPY[lang]
+    c = VARIANTS[variant][lang] if variant else COPY[lang]
     lay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(lay)
     x = 72
     d.text((x, 190), "NeoBlender", font=fonts["mark"], fill=INK, anchor="ls")
     d.text((x, 300), c["l1"], font=fonts["head"], fill=INK, anchor="ls")
     y, cx = 384, x
+    if variant:
+        if c["l2a"]:
+            d.text((cx, y), c["l2a"], font=fonts["head"], fill=INK, anchor="ls")
+            cx += d.textlength(c["l2a"], font=fonts["head"])
+        num = c["num"].format(**facts)
+        if num:
+            nf = fonts["num"] if lang == "en" or num.replace(".", "").isdigit() else fonts["head"]
+            d.text((cx, y), num, font=nf, fill=ACCENT, anchor="ls")
+            cx += d.textlength(num, font=nf)
+        d.text((cx, y), c["l2b"], font=fonts["head"], fill=INK, anchor="ls")
+        d.text((x, 462), c["sub"], font=fonts["sub"], fill=SUB, anchor="ls")
+        return lay
     if g < 1.0:
         d.text((x, y), c["fallback"], font=fonts["head"], fill=INK, anchor="ls")
         return lay
@@ -105,8 +132,11 @@ def main():
         i = args.index("--seconds"); seconds = float(args[i + 1]); del args[i:i + 2]
     res_path, frames_dir, fdir, out = args
     res = load(res_path, quiet=True)
-    g = geomean([s["x"] for s in res["suite"]["scenes"]])
-    if g < 1.0:
+    xs = [s["x"] for s in res["suite"]["scenes"] if s["x"] is not None]
+    variant = os.environ.get("HERO_VARIANT") or res.get("hero_variant")
+    facts = {"top": f"{max(xs):.1f}", "k": sum(1 for x in xs if x > 1.0), "n": len(res["suite"]["scenes"])}
+    g = geomean(xs) if xs else 0.0
+    if not variant and g < 1.0:
         print(f"WARNING: suite geometric mean {g:.2f}x is below 1: the hero drops its speed line", file=sys.stderr)
     files = sorted(f for f in os.listdir(frames_dir) if f.endswith(".png"))
     src_fps = 30
@@ -114,7 +144,7 @@ def main():
     picks = files[: int(seconds * src_fps)][::step]
     os.makedirs(out, exist_ok=True)
     for lang in ("en", "zh"):
-        lay = text_layer(lang, g, load_fonts(fdir, lang))
+        lay = text_layer(lang, g, load_fonts(fdir, lang), variant, facts)
         frames = []
         for name in picks:
             base = place_frame(Image.open(os.path.join(frames_dir, name)).convert("RGB"))

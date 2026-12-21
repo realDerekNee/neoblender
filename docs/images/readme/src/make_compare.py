@@ -66,8 +66,10 @@ def load(root, rel):
 def split_frame(res, root, fdir, lang, out):
     c = res["compare"]
     T, L, F = THEME["dark"], TXT[lang], Fonts(fdir, lang)
-    W, IH, BAR = 1600, 900, 150
-    neo = load(root, c["neo_png"]).resize((W, IH), Image.LANCZOS)
+    W, BAR = 1600, 150
+    neo = load(root, c["neo_png"])
+    IH = round(W * neo.height / neo.width)
+    neo = neo.resize((W, IH), Image.LANCZOS)
     cyc = load(root, c["cycles_png"]).resize((W, IH), Image.LANCZOS)
     sx = int(c["split_x"] * W)
     img = Image.new("RGB", (W, IH + BAR), T["bg"])

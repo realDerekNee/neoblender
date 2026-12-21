@@ -32,6 +32,7 @@ TXT = {
         mean="All scenes",
         mean_detail="geometric mean",
         untuned="untuned",
+        sub_count="faster than Cycles at the same image quality on {k} of {n} scenes · one build ({build})",
         cycles="Cycles",
         ff_title="First image in {t} s",
         ff_sub="From opening a Blender scene to the first clean image. Same Mac, same quality bar.",
@@ -48,6 +49,7 @@ TXT = {
         mean="全部场景",
         mean_detail="几何平均",
         untuned="没调过",
+        sub_count="{n} 个场景中 {k} 个同画质快过 Cycles · 同一个版本（{build}）",
         cycles="Cycles",
         ff_title="打开场景，{t} 秒出图",
         ff_sub="从打开 Blender 场景到第一张干净的图。同一台 Mac，同一画质门槛。",
@@ -61,7 +63,7 @@ TXT = {
 
 
 def fmt_x(x):
-    return f"{x:.1f}×" if x >= 1.0 else f"{x:.2f}×"
+    return f"{x:.2f}×"
 
 
 def text_w(s, size):
@@ -129,7 +131,7 @@ def nice_max(v):
 def log_axis(lo_v, hi_v):
     """Powers of two that bracket [lo_v, hi_v] and always include 1x."""
     lo = 2.0 ** math.floor(math.log2(min(lo_v, 1.0) / 1.15))
-    hi = 2.0 ** math.ceil(math.log2(max(hi_v, 1.0) * 1.15))
+    hi = 2.0 ** math.ceil(math.log2(max(hi_v, 1.0) * 1.05))
     lo, hi = min(lo, 0.5), max(hi, 2.0)
     ticks, v = [], lo
     while v <= hi * 1.0001:
@@ -147,28 +149,33 @@ def scoreboard(res, theme, lang):
     slower grows left in Cycles' grey. Direction and the printed value carry the meaning, colour backs it up."""
     L = TXT[lang]
     suite = res["suite"]
-    scenes = sorted(suite["scenes"], key=lambda s: -s["x"])
-    xs = [s["x"] for s in scenes]
-    g = geomean(xs)
-    title = L["title_all"] if min(xs) > 1.0 else L["title_some"]
+    passed = sorted([s for s in suite["scenes"] if s["x"] is not None], key=lambda s: -s["x"])
+    failed = [s for s in suite["scenes"] if s["x"] is None]
+    scenes = passed + failed
+    xs = [s["x"] for s in passed]
+    show_mean = suite.get("publish_geomean", True) and not failed
+    g = geomean(xs) if show_mean else None
+    title = L["title_all"] if (not failed and min(xs) > 1.0) else L["title_some"]
     W = 1280
     x0, x1 = 420, 1150
-    lo, hi, ticks = log_axis(min(xs + [g]), max(xs + [g]))
+    lo, hi, ticks = log_axis(min(xs + ([g] if g else [])), max(xs + ([g] if g else [])))
     lx0 = x0 + 70  # room for a value label left of the slowest bar
 
     def X(v):
         return lx0 + (math.log2(v) - math.log2(lo)) / (math.log2(hi) - math.log2(lo)) * (x1 - lx0)
 
     cx = X(1.0)
-    pitch, top = 66, 176
-    mean_h = 92
+    pitch, top = 66, 196
+    mean_h = 92 if g else 0
     H = top + mean_h + pitch * len(scenes) + 70
-    s = Svg(W, H, theme, f"{title}: {fmt_x(g)} {L['mean_detail']}")
+    s = Svg(W, H, theme, title)
     s.text(56, 70, title, 36, "text", 650)
-    sub = L["sub"].format(n=len(scenes), machine=suite["machine"][lang])
-    if suite.get("quality"):
-        sub += " · " + suite["quality"][lang]
+    if failed:
+        sub = L["sub_count"].format(k=sum(1 for x in xs if x > 1.0), n=len(scenes), build=suite.get("build", ""))
+    else:
+        sub = L["sub"].format(n=len(scenes), machine=suite["machine"][lang])
     s.text(56, 112, sub, 21, "text2")
+    s.text(56, 144, suite["machine"][lang] + " · " + suite["engines"][lang], 18, "muted")
 
     plot_top = top - 16
     plot_bottom = top + mean_h + pitch * len(scenes) - 10
@@ -187,12 +194,13 @@ def scoreboard(res, theme, lang):
             s.text(X(v) - 14, y + thick / 2 + label_size * 0.36, fmt_x(v), label_size, "text", weight,
                    anchor="end")
 
-    # geometric mean row
+    # geometric mean row (only when every scene passed and the mean is published)
     y = top
-    s.text(x0 - 24, y + 26, L["mean"], 26, "text", 650, anchor="end")
-    s.text(x0 - 24, y + 52, L["mean_detail"], 18, "muted", anchor="end")
-    row(y + 4, g, 34, 40, 700, 6)
-    s.line(56, y + mean_h - 22, W - 56, y + mean_h - 22, "grid")
+    if g:
+        s.text(x0 - 24, y + 26, L["mean"], 26, "text", 650, anchor="end")
+        s.text(x0 - 24, y + 52, L["mean_detail"], 18, "muted", anchor="end")
+        row(y + 4, g, 34, 40, 700, 6)
+        s.line(56, y + mean_h - 22, W - 56, y + mean_h - 22, "grid")
 
     # scene rows
     y += mean_h
@@ -202,7 +210,10 @@ def scoreboard(res, theme, lang):
             detail = (detail + " · " if detail else "") + L["untuned"]
         s.text(x0 - 24, y + 22, sc[lang], 22, "text", 500, anchor="end")
         s.text(x0 - 24, y + 45, detail, 16, "muted", anchor="end")
-        row(y + 10, sc["x"], 22, 23, 600, 4)
+        if sc["x"] is None:
+            s.text(cx + 16, y + 28, sc["reason_" + lang], 20, "text2", 500)
+        else:
+            row(y + 10, sc["x"], 22, 23, 600, 4)
         y += pitch
 
     # Cycles = 1x: the line everything is measured from
@@ -267,8 +278,8 @@ def main():
                 with open(path, "w") as f:
                     f.write(fn(res, theme, lang))
                 print(path, os.path.getsize(path))
-    g = geomean([s["x"] for s in res["suite"]["scenes"]])
-    print(f"suite geomean {g:.3f}x over {len(res['suite']['scenes'])} scenes")
+    xs = [s["x"] for s in res["suite"]["scenes"] if s["x"] is not None]
+    print(f"suite: {len(xs)} of {len(res['suite']['scenes'])} scenes passed")
 
 
 if __name__ == "__main__":

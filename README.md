@@ -1,6 +1,6 @@
 <!-- results:hero -->
 <p align="center">
-  <img src="docs/images/readme/hero-en.webp" width="100%" alt="NeoBlender: Cycles quality, 1.9× faster across all 6 scenes (geometric mean). Four phones path-traced by NeoBlender, a strip of light sweeping across their backs.">
+  <img src="docs/images/readme/hero-en.webp" width="100%" alt="NeoBlender: Cycles quality. Up to 3.7× faster. Four phones path-traced by NeoBlender, a strip of light sweeping across their backs.">
 </p>
 <!-- /results:hero -->
 
@@ -11,33 +11,24 @@
 <!-- results:scoreboard -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/scoreboard-en-dark.svg">
-  <img src="docs/images/readme/scoreboard-en-light.svg" width="100%" alt="Against Blender Cycles at equal image quality, geometric mean 1.90×. Product turntable 2.71×; Robot arm 2.23×; Precision flange 2.08×; Glass 2.03×; Caustics 1.48×; Glass pavilion 1.26×.">
+  <img src="docs/images/readme/scoreboard-en-light.svg" width="100%" alt="Faster than Blender Cycles at equal image quality on 5 of 10 scenes. Spring 3.68×; Phone 2.12×; Classroom 1.24×; Monster 1.24×; Junk Shop 1.04×; Perfume: 200% detail check failed; Barcelona Pavilion: noise and bias over the limit; Lone Monk: slower than Cycles; noise and bias over the limit; Racing car: did not finish: compositor channel combination not supported; Scanlands: did not finish: AO / bevel node queries not supported on the instance path.">
 </picture>
 <!-- /results:scoreboard -->
 
 <!-- results:compare -->
-<p align="center"><img src="docs/images/readme/compare-en.jpg" width="100%" alt="Glass of water, 1920×1080: left of the line NeoBlender in 5.1 s, right of it Cycles in 53.4 s; the image is the same."></p>
+<p align="center"><img src="docs/images/readme/compare-en.jpg" width="100%" alt="Spring (Blender Studio), frame 5, 2164×1080: left of the line NeoBlender in 3.5 s, right of it Cycles in 12.8 s; the image is the same."></p>
 <!-- /results:compare -->
 
 <!-- results:records -->
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/records-en-dark.jpg">
-  <img src="docs/images/readme/records-en-light.jpg" width="100%" alt="Single-scene records: Phone product shot 10.60× (Cycles 1,023 ms, NeoBlender 96 ms); Glass of water 10.55× (Cycles 53.4 s, NeoBlender 5.1 s); Diamond ring 7.01× (Cycles 21.2 s, NeoBlender 3.0 s); Perfume bottle 5.97× (Cycles 18.5 s, NeoBlender 3.1 s).">
-</picture>
 <!-- /results:records -->
 
 <!-- results:firstframe -->
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/firstframe-en-dark.svg">
-  <img src="docs/images/readme/firstframe-en-light.svg" width="100%" alt="Classroom: NeoBlender 0.51 s, Cycles 1.40 s; Monster: NeoBlender 0.74 s, Cycles 1.99 s. Then each edit is back on screen in 51 ms (median); all 96 edits under 100 ms.">
-</picture>
 <!-- /results:firstframe -->
 
 <!-- results:film -->
-<p align="center"><img src="docs/images/readme/film-en.webp" width="100%" alt="Brushed metal disc, 25 frames: NeoBlender (left) renders the whole clip in 10.2 s, Cycles (right) in 62.2 s: 6.1× faster at the same quality."></p>
 <!-- /results:film -->
 
-<p align="center"><a href="#how-the-timing-is-kept-fair">How we measure →</a></p>
+<p align="center"><a href="#how-this-build-was-measured">How we measure →</a></p>
 
 ## What it is
 
@@ -79,7 +70,7 @@ Each image is one `neoblender eval` command; the time is the whole command (proc
 
 | | Headless Blender | NeoBlender |
 |---|---|---|
-| **Render time at equal quality** | Cycles = 1× | <!-- results:why-inline -->faster on all 6 scenes of the suite, 1.9× geometric mean ([benchmarks](#benchmarks))<!-- /results:why-inline --> |
+| **Render time at equal quality** | Cycles = 1× | <!-- results:why-inline -->faster at equal quality on 5 of 10 scenes ([benchmarks](#benchmarks))<!-- /results:why-inline --> |
 | **Start-up** | a Blender process per job, or a daemon you manage | a 4.5 MB binary; `neoblender daemon` keeps the GPU warm (flange render 82.0 → 50.6 ms) |
 | **Output for an agent** | text logs | one JSON document per command: artifacts with paths and sizes, lint, error code and repair hint |
 | **Agent interfaces** | your own wrapper around `blender -b --python` | CLI `--json`, MCP server (5 tools, about 1,150 schema tokens), HTTP worker, [SKILL.md](SKILL.md), [GBNF grammar](grammar/neoblender.gbnf) |
@@ -196,37 +187,40 @@ The MCP server exposes five tools: `nb_eval` (build, lint, preview and export in
 ### The suite: every scene, one build
 
 <!-- results:suite-table -->
-| Scene | Cycles | NeoBlender | Speed-up over Cycles at equal quality |
-|---|---:|---:|---:|
-| Product turntable (metal, plastic, glass) | — | — | 2.71× |
-| Robot arm (painted metal, glass blocks) | — | — | 2.23× |
-| Precision flange (brushed steel, bolts) | — | — | 2.08× |
-| Glass (transmission, refraction) | — | — | 2.03× |
-| Caustics (light focused through glass) | — | — | 1.48× |
-| Glass pavilion (architecture, sky, water) | — | — | 1.26× |
-| **Geometric mean** | | | **1.90×** |
+| Scene | Cycles | NeoBlender | Speed-up at equal quality, or why not |
+|---|---:|---:|---|
+| Spring (Blender Studio production scene) | 12.8 s | 3.5 s | **3.68×** |
+| Phone (Product lighting and highlights) | 1,507 ms | 712 ms | **2.12×** |
+| Classroom (Indirect indoor light) | 3.0 s | 2.4 s | **1.24×** |
+| Monster (Fur and scene lighting) | 1,917 ms | 1,550 ms | **1.24×** |
+| Junk Shop (Blender Studio production scene) | 2.4 s | 2.3 s | **1.04×** |
+| Perfume (Glass, shadows and reflections) | — | — | 200% detail check failed |
+| Barcelona Pavilion (Architecture, daylight and glass, untuned) | — | — | noise and bias over the limit |
+| Lone Monk (Interior and exterior exposure, untuned) | — | — | slower than Cycles; noise and bias over the limit |
+| Racing car (Automotive paint and reflections, untuned) | — | — | did not finish: compositor channel combination not supported |
+| Scanlands (Landscape and terrain, untuned) | — | — | did not finish: AO / bevel node queries not supported on the instance path |
 
-Mac mini M4 Pro, NeoBlender Metal vs Blender Cycles Metal (Blender 5.3), high quality (Cycles at 128 spp), one build (v0.2-dev).
+**Machine**: Mac mini M4 Pro (20-core GPU, 64 GB). **Engines**: NeoBlender Metal vs Cycles Metal, Blender 5.3.0. **Equal-quality bar**: same high-sample Cycles reference; noise no higher than Cycles, bias ≤2% (≤3% per channel). **Build**: FREEZE-2 `9ef956ac45db03830974ec944cadf104a9fc4a34` (`explore/renderer-integrated`), all ten scenes on the same machine in the same batch.
 <!-- /results:suite-table -->
 
-The headline is the geometric mean over the whole suite, not the best scene. A scene where Cycles wins would show up here as a bar short of the 1× line.
+Every scene is listed, including the ones that did not pass or did not finish, with the reason. No suite-wide average is published while scenes are missing.
 
-### Records
+### How this build was measured
+
+- **Same machine, same batch, one build.** FREEZE-2 `9ef956ac` on a Mac mini M4 Pro, timed 2026-12-21 between 10:18 and 10:57 Taipei, every run through one FIFO GPU queue. Each side three runs, first dropped, median of the two warm frames.
+- **Equal quality, not equal samples.** Both sides are scored against the same high-sample Cycles reference: NeoBlender's noise may be no higher than Cycles', whole-image bias at most 2 % and at most 3 % per channel. The perfume also had to pass a 200 % close look (it did not).
+- **Untuned scenes.** Barcelona Pavilion, Lone Monk, Racing car and Scanlands were chosen before the freeze; only their import errors were fixed, they were never used to tune image settings, and nobody looked at their renders before the build was picked.
+- **Physics.** FREEZE-2 itself re-ran the physics suite: CPU and Metal, product and strict tiers, 45/45 each, small lights 6/6 each. The fuller audit ran on the previous freeze, FREEZE `556902f7`: 1,000 random scenes against Cycles 5.3 CPU, 979/987 (99.19 %) pass with indirect clamping on (R5 settings) and 929/987 (94.12 %) with clamping off (R6); white furnace 9/9; the fixed-budget spatial check is 7/9 (two refraction images still over the limit).
+
+Reports: `neoblender-renderer/integrated/r14/final2/` (README-DATA.md, TESTS.md) and `explore/physics-audit` `bench/physics/r12/REPORT.md`.
 
 <!-- results:records-table -->
-| Scene | Resolution | Cycles | NeoBlender | Speed-up | Equal-quality check |
-|---|---|---:|---:|---:|---|
-| Phone product shot | 1280×720 | 1,023 ms | 96 ms | **10.60×** | linear error against Cycles within 6 % and energy within 2 %; median of three seeds, Cycles re-run in the same batch |
-| Glass of water | 1920×1080 | 53.4 s | 5.1 s | **10.55×** | matches or beats Cycles on full-image PSNR, SSIM, edges, subject and receiver regions; one fresh-process first frame per side; every caustic edge within 1 px |
-| Diamond ring | 1920×1080 | 21.2 s | 3.0 s | **7.01×** | matches or beats Cycles on full-image PSNR, SSIM, edges, subject and receiver regions; one fresh-process first frame per side |
-| Perfume bottle | 1920×1080 | 18.5 s | 3.1 s | **5.97×** | matches or beats Cycles on full-image PSNR, SSIM, edges, subject and receiver regions; one fresh-process first frame per side |
 <!-- /results:records-table -->
 
 <!-- results:records-note -->
-Each record is timed against Cycles on the same machine and counts only with its equal-quality check passed.
 <!-- /results:records-note -->
 
-### Three quality tiers, Apple and NVIDIA
+### Earlier engine (v0.2-dev): three quality tiers, Apple and NVIDIA
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/chart-speed-dark.svg">

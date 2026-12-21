@@ -40,26 +40,37 @@ def blocks(res, lang):
     sep = "；" if zh else "; "
     end = "。" if zh else "."
     suite = res["suite"]
-    scenes = sorted(suite["scenes"], key=lambda s: -s["x"])
-    g = geomean([s["x"] for s in scenes])
+    passed = sorted([s for s in suite["scenes"] if s["x"] is not None], key=lambda s: -s["x"])
+    failed = [s for s in suite["scenes"] if s["x"] is None]
+    scenes = passed + failed
+    k = sum(1 for s in passed if s["x"] > 1.0)
+    g = geomean([s["x"] for s in passed]) if (suite.get("publish_geomean", True) and not failed) else None
     hi = res["highlights"]["items"]
     ff = res["first_frame"]
     cmp_ = res["compare"]
     vid = res["video"]["items"]
     out = {name: "" for name in BLOCKS}
 
-    if g >= 1:
-        alt = (f"NeoBlender：Cycles 画质，全套 {len(scenes)} 个场景几何平均快 {g:.1f} 倍。四台手机由 NeoBlender 路径追踪，一道光扫过机身。"
-               if zh else f"NeoBlender: Cycles quality, {g:.1f}× faster across all {len(scenes)} scenes (geometric mean). "
-                          f"Four phones path-traced by NeoBlender, a strip of light sweeping across their backs.")
-    else:
-        alt = ("NeoBlender：Cycles 画质。四台手机由 NeoBlender 路径追踪。" if zh else
-               "NeoBlender: Cycles quality. Four phones path-traced by NeoBlender.")
+    v = res.get("hero_variant")
+    top = max(s["x"] for s in passed)
+    lead = {
+        "A": (f"Cycles 画质，最高快 {top:.1f} 倍。", f"Cycles quality. Up to {top:.1f}× faster."),
+        "B": (f"和 Cycles 同画质，{k} 个已知场景更快；没调过的新工程还在追。",
+              f"Faster than Cycles on {k} known scenes at the same image quality; new, untuned projects are still catching up."),
+        "C": ("给 Agent 用的路径追踪，45 项物理检查全部对上 Cycles。", "Path tracing built for agents. Matches Cycles on 45 of 45 physics checks."),
+    }.get(v) or ((f"Cycles 画质，几何平均快 {g:.1f} 倍。", f"Cycles quality, {g:.1f}× faster.") if g else
+                 ("Cycles 画质。", "Cycles quality."))
+    alt = (f"NeoBlender：{lead[0]}四台手机由 NeoBlender 路径追踪，一道光扫过机身。" if zh else
+           f"NeoBlender: {lead[1]} Four phones path-traced by NeoBlender, a strip of light sweeping across their backs.")
     out["hero"] = f'<p align="center">\n  <img src="{IMG}/hero-{lang}.webp" width="100%" alt="{alt}">\n</p>'
 
-    per = sep.join(f"{s[lang]} {fx(s['x'], 2)}" for s in scenes)
-    alt = (f"同画质对比 Blender Cycles，几何平均 {fx(g, 2)}。{per}。" if zh else
-           f"Against Blender Cycles at equal image quality, geometric mean {fx(g, 2)}. {per}.")
+    per = sep.join(f"{s[lang]} {fx(s['x'], 2)}" if s["x"] is not None else f"{s[lang]}：{s['reason_zh']}" if zh
+                   else f"{s[lang]} {fx(s['x'], 2)}" if s["x"] is not None else f"{s[lang]}: {s['reason_en']}" for s in scenes)
+    head = (f"{len(scenes)} 个场景中 {k} 个同画质快过 Blender Cycles" if zh else
+            f"Faster than Blender Cycles at equal image quality on {k} of {len(scenes)} scenes")
+    if g:
+        head += f"，几何平均 {fx(g, 2)}" if zh else f", geometric mean {fx(g, 2)}"
+    alt = f"{head}。{per}。" if zh else f"{head}. {per}."
     out["scoreboard"] = picture("scoreboard", lang, alt)
 
     if cmp_:
@@ -103,27 +114,35 @@ def blocks(res, lang):
         out["film"] = f'<p align="center"><img src="{IMG}/film-{lang}.webp" width="100%" alt="{alt}"></p>'
 
     if zh:
-        rows = ["| 场景 | Cycles | NeoBlender | 对 Cycles 同画质倍数 |", "|---|---:|---:|---:|"]
+        rows = ["| 场景 | Cycles | NeoBlender | 同画质倍数，或没过的原因 |", "|---|---:|---:|---|"]
     else:
-        rows = ["| Scene | Cycles | NeoBlender | Speed-up over Cycles at equal quality |", "|---|---:|---:|---:|"]
+        rows = ["| Scene | Cycles | NeoBlender | Speed-up at equal quality, or why not |", "|---|---:|---:|---|"]
     for s in scenes:
         tag = ("，没调过" if zh else ", untuned") if s.get("untuned") else ""
         name = f"{s[lang]}（{s['detail_zh']}{tag}）" if zh else f"{s[lang]} ({s['detail_en']}{tag})"
         c = sec(s["cycles_s"]) if s.get("cycles_s") else "—"
         n = sec(s["neo_s"]) if s.get("neo_s") else "—"
-        rows.append(f"| {name} | {c} | {n} | {fx(s['x'], 2)} |")
-    rows.append(f"| **{'几何平均' if zh else 'Geometric mean'}** | | | **{fx(g, 2)}** |")
+        verdict = f"**{fx(s['x'], 2)}**" if s["x"] is not None else s["reason_" + lang]
+        rows.append(f"| {name} | {c} | {n} | {verdict} |")
+    if g:
+        rows.append(f"| **{'几何平均' if zh else 'Geometric mean'}** | | | **{fx(g, 2)}** |")
     rows.append("")
-    build = suite.get("build", "")
+    fb = res.get("final_build") or {}
+    ver = f"{fb.get('name', '')} `{fb.get('commit') or suite.get('build', '')}`".strip()
     if zh:
-        rows.append(f"{suite['machine']['zh']}，{suite['engines']['zh']}"
-                    + (f"，{suite['quality']['zh']}" if suite.get("quality") else "") + f"，同一个版本（{build}）。")
+        rows.append(f"**机器**：{suite['machine']['zh']}。**引擎**：{suite['engines']['zh']}。**同画质门槛**：{suite['quality']['zh']}。"
+                    f"**版本**：{ver}（`{fb.get('branch', '')}`），十个场景同机同批。")
     else:
-        rows.append(f"{suite['machine']['en']}, {suite['engines']['en']}"
-                    + (f", {suite['quality']['en']}" if suite.get("quality") else "") + f", one build ({build}).")
+        rows.append(f"**Machine**: {suite['machine']['en']}. **Engines**: {suite['engines']['en']}. "
+                    f"**Equal-quality bar**: {suite['quality']['en']}. **Build**: {ver} (`{fb.get('branch', '')}`), "
+                    f"all ten scenes on the same machine in the same batch.")
     out["suite-table"] = "\n".join(rows)
 
-    lo = min(s["x"] for s in scenes)
+    lo = min(s["x"] for s in passed)
+    if failed:
+        out["why-inline"] = (f"{len(scenes)} 个场景中 {k} 个同画质更快（[见跑分](#跑分)）" if zh else
+                             f"faster at equal quality on {k} of {len(scenes)} scenes ([benchmarks](#benchmarks))")
+        return out
     if zh:
         out["why-inline"] = (f"全套 {len(scenes)} 个场景每一项都更快，几何平均 {fx(g, 1)}（[见跑分](#跑分)）" if lo > 1 else
                              f"全套 {len(scenes)} 个场景几何平均 {fx(g, 1)}（[见跑分](#跑分)）")
