@@ -1,0 +1,104 @@
+diff --git a/crates/neoblender-render/src/huge/instanced.rs b/crates/neoblender-render/src/huge/instanced.rs
+index 301fc1a6..be0c5eb9 100644
+--- a/crates/neoblender-render/src/huge/instanced.rs
++++ b/crates/neoblender-render/src/huge/instanced.rs
+@@ -1353,6 +1353,7 @@ fn render_inner<'scope>(
+         // A sparse adaptive tail can fill the queue cheaply. The next
+         // frame always starts with a dense pilot, even for a static view.
+         let mut scheduler = wave.then(|| bands::Scheduler::for_frame(max_span, w * group));
++        let mut row_costs = if sparse { vec![0.; h as usize] } else { Vec::new() };
+         // Every command from frame i-1 has completed, including resolve and
+         // handoff. Only change shared storage inside this quiescent interval.
+         if let Some(path) = updates.as_deref() {
+@@ -1430,7 +1431,8 @@ fn render_inner<'scope>(
+                     let count = wanted.min(rows);
+                     (count, w * count)
+                 } else {
+-                    bands::fit(&widths, first_row, wanted, rows * w)
++                    let limit = bands::limit_by_cost(&row_costs, first_row, wanted);
++                    bands::fit(&widths, first_row, limit, rows * w)
+                 };
+                 if height == 0 {
+                     return Err("wave queue cannot fit one row".into());
+@@ -1760,6 +1762,11 @@ fn render_inner<'scope>(
+                     if let Some(scheduler) = &mut scheduler {
+                         rows_per_band.push(height);
+                         scheduler.observe(height, measured);
++                        // Completed rows are never read again in this group.
++                        // Packed jobs do not correspond to sensor rows.
++                        if sparse && slots == 0 && measured.is_finite() && measured > 0. {
++                            row_costs[first_row as usize..next_row as usize].fill(measured / f64::from(height));
++                        }
+                     }
+                 }
+                 if phase == 1 {
+@@ -1976,6 +1983,7 @@ fn render_inner<'scope>(
+         report["wave_capacity_paths"] = json!(rows * w * group);
+         if sparse {
+             report["wave_active_widths"] = json!(widths_per_group);
++            report["wave_prior_limit_ms"] = json!(bands::HIGH_MS);
+         }
+         report["wave_bands_per_group"] = json!(bands_per_group);
+         report["wave_rows"] = json!(rows_per_band);
+diff --git a/crates/neoblender-render/src/huge/instanced/bands.rs b/crates/neoblender-render/src/huge/instanced/bands.rs
+index 1b6065f3..a2072b5c 100644
+--- a/crates/neoblender-render/src/huge/instanced/bands.rs
++++ b/crates/neoblender-render/src/huge/instanced/bands.rs
+@@ -2,6 +2,7 @@
+ //! Absolute pixel addresses and sample lanes are unchanged by partitioning.
+ 
+ pub(super) const TARGET_MS: f64 = 36.;
++pub(super) const HIGH_MS: f64 = 1.25 * TARGET_MS;
+ 
+ pub(super) struct Scheduler {
+     capacity: u32,
+@@ -27,7 +28,7 @@ impl Scheduler {
+         // Shrink immediately on a slow band. Only grow on a full band,
+         // at most twofold. The short tail also pays the full-frame resolve,
+         // so never extrapolate a throughput increase from it.
+-        if gpu_ms > 1.25 * TARGET_MS || (gpu_ms < 0.75 * TARGET_MS && rows == self.rows) {
++        if gpu_ms > HIGH_MS || (gpu_ms < 0.75 * TARGET_MS && rows == self.rows) {
+             let estimate = (rows as f64 * TARGET_MS / gpu_ms) as u32;
+             self.rows = estimate.clamp(1, self.capacity.min(self.rows * 2));
+         }
+@@ -50,6 +51,21 @@ pub(super) fn active_widths(width: u32, budgets: &[u32], sample: u32) -> Vec<u32
+         .collect()
+ }
+ 
++/// The next ordinary sample group visits a subset of the same pixels.
++/// Use the previous cost of *these* rows to anticipate an expensive
++/// region even if the preceding band was cheap. Resolve and queue
++/// overhead are included. Always make progress on a single costly row.
++pub(super) fn limit_by_cost(costs: &[f64], first: u32, wanted: u32) -> u32 {
++    let mut elapsed = 0.;
++    for (i, cost) in costs[first as usize..][..wanted as usize].iter().enumerate() {
++        elapsed += cost;
++        if elapsed > HIGH_MS {
++            return (i as u32).max(1);
++        }
++    }
++    wanted
++}
++
+ /// A camera path may enqueue at most one continuation at each stage.
+ /// Bound storage by the actual number of active lanes, independently
+ /// of the scheduler's time limit. Include blank rows in the film span.
+@@ -88,6 +104,18 @@ mod tests {
+         sizes
+     }
+ 
++    #[test]
++    fn use_costs_at_the_requested_rows_and_always_progress() {
++        let mut costs = [0.25; 48];
++        costs[16..24].fill(8.);
++        costs[24] = HIGH_MS * 2.;
++        assert_eq!(limit_by_cost(&costs, 0, 48), 21);
++        assert_eq!(limit_by_cost(&costs, 16, 8), 5);
++        assert_eq!(limit_by_cost(&costs, 20, 2), 2);
++        assert_eq!(limit_by_cost(&costs, 24, 4), 1);
++        assert_eq!(limit_by_cost(&costs, 25, 23), 23);
++    }
++
+     #[test]
+     fn sparse_spans_cover_partial_tiles_and_respect_both_limits() {
+         let budgets = [4, 4, 6, 8, 4, 4, 6, 8, 8];

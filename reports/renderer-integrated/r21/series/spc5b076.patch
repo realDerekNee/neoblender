@@ -1,0 +1,261 @@
+diff --git a/crates/neoblender-render/src/metal_pt.rs b/crates/neoblender-render/src/metal_pt.rs
+index 5dc86b66..4144b18f 100644
+--- a/crates/neoblender-render/src/metal_pt.rs
++++ b/crates/neoblender-render/src/metal_pt.rs
+@@ -7291,7 +7291,7 @@ fn render_attempt(
+     let glass_detail = has_guides && !core && use_wf && !nodes && !raster && !nn
+         && !has_volume && !has_transparent && has_transmission && !crate::pathtracer::physics_reference()
+         && npx == film_npx && progress.stride == 0 && adaptive.is_some() && spp >= 64
+-        && matches!(neoblender_ir::envvar::var("STILL_GLASS_DETAIL").as_deref(), Ok("1" | "edge" | "rgb"))
++        && matches!(neoblender_ir::envvar::var("STILL_GLASS_DETAIL").as_deref(), Ok("1" | "edge" | "rgb" | "tangent" | "contrast" | "full"))
+         && mats.iter().any(|m| m.p1[2] > 0.5 && m.base[3] == 0.);
+     if glass_detail && dbg {
+         eprintln!("nb: variance-aware glass detail");
+diff --git a/crates/neoblender-render/src/metal_still.rs b/crates/neoblender-render/src/metal_still.rs
+index e056a42c..f5f38fc7 100644
+--- a/crates/neoblender-render/src/metal_still.rs
++++ b/crates/neoblender-render/src/metal_still.rs
+@@ -1748,3 +1748,216 @@ fn paired_residuals_require_neighbours_on_both_sides() {
+     reduce_ringing(1, &input, &[0.001; 27], &mut copy);
+     assert_eq!(copy, ringing);
+ }
++
++/// Correct spatially coherent OIDN residuals on the current film only.
++/// A line fit follows a strong edge. A pooled colour estimate is reserved
++/// for noisy, chromatic surfaces where neither edge direction is usable.
++pub(super) fn glass_residuals(
++    w: usize,
++    raw: &[[f32; 3]],
++    variance: &[f32],
++    filtered: &mut [[f32; 3]],
++    line: bool,
++    chroma: bool,
++) {
++    use rayon::prelude::*;
++    assert!(w > 0 && raw.len() == filtered.len() && raw.len() == variance.len() && raw.len() % w == 0);
++    let h = raw.len() / w;
++    if w < 3 || h < 3 || !(line || chroma) {
++        return;
++    }
++    let luma = |[r, g, b]: [f32; 3]| 0.2126 * r + 0.7152 * g + 0.0722 * b;
++    let good = |v: [f32; 3]| v.iter().all(|&x| x.is_finite() && x >= 0.);
++    // Both passes read the same fixed snapshot. Invalid data breaks a
++    // tangent instead of being treated as support on the dark side.
++    let image: Vec<_> = filtered
++        .iter()
++        .zip(raw)
++        .zip(variance)
++        .map(|((&rgb, &src), &v)| {
++            let f = luma(rgb);
++            let valid = v.is_finite() && v >= 0. && good(rgb) && good(src) && f.is_finite();
++            (rgb, if valid { f } else { 0. })
++        })
++        .collect();
++    filtered.par_iter_mut().enumerate().for_each(|(i, dst)| {
++        let (base, f) = image[i];
++        if f <= 0. || variance[i] <= 0. {
++            return;
++        }
++        let (x, y) = (i % w, i / w);
++        let contrast = |pos: usize, len: usize, step: usize| {
++            let left = if pos > 0 { image[i - step].1 } else { f };
++            let right = if pos + 1 < len { image[i + step].1 } else { f };
++            ((left - f).abs().max((right - f).abs()), left > right)
++        };
++        let (dx, left) = contrast(x, w, 1);
++        let (dy, above) = contrast(y, h, w);
++        if line && dx.max(dy) > f.max(3. * dx.min(dy)) {
++            let (along, len, stride, across, width, pitch, negative) = if dx > dy {
++                (y, h, w, x, w, 1, left)
++            } else {
++                (x, w, 1, y, h, w, above)
++            };
++            if across == 0 || across + 1 == width {
++                return;
++            }
++            // Use contiguous samples only. Stop at a corner, a sign
++            // reversal or another edge. Include the centre exactly once.
++            const R: usize = 12;
++            let valid = |j: usize| {
++                let a = image[j].1;
++                let side = if negative { j - pitch } else { j + pitch };
++                a >= 0.4 * f && a <= 2.5 * f && image[side].1 > 1.65 * a && variance[j] > 0.
++            };
++            if !valid(i) {
++                return;
++            }
++            let before = (1..=R.min(along)).take_while(|&k| valid(i - k * stride)).count();
++            let after = (1..=R.min(len - 1 - along))
++                .take_while(|&k| valid(i + k * stride))
++                .count();
++            if before + after + 1 < R {
++                return;
++            }
++            // Least-squares intercept for t = -before .. after. The weights
++            // sum to 1 and cancel the linear term even at a film boundary.
++            let n = (before + after + 1) as f32;
++            let mid = 0.5 * (after as f32 - before as f32);
++            let slope = 12. * mid / (n * n - 1.);
++            let (mut projected, mut noise) = (0., 0.);
++            let mut delta = [0.; 3];
++            for k in 0..=before + after {
++                let j = i - before * stride + k * stride;
++                let coef = (1. - (k as f32 - before as f32 - mid) * slope) / n;
++                let (out, fj) = image[j];
++                projected += coef * fj;
++                noise += coef * coef * variance[j];
++                for ch in 0..3 {
++                    delta[ch] += coef * (raw[j][ch] - out[ch]);
++                }
++            }
++            let measured = projected + luma(delta);
++            if noise > 0.
++                && noise < (0.22 * f).powi(2)
++                && (projected - f).abs() < 0.2 * f
++                && measured > 0.6 * f
++                && measured < 1.4 * f
++                && delta.iter().all(|d| d.is_finite())
++            {
++                let weight = 0.65 * ((0.12 * f).powi(2) / noise).min(1.);
++                for ch in 0..3 {
++                    let limit = 0.25 * base[ch];
++                    dst[ch] += (weight * delta[ch]).clamp(-limit, limit);
++                }
++            }
++            return;
++        }
++        if !chroma {
++            return;
++        }
++        let peak = base[0].max(base[1]).max(base[2]);
++        let trough = base[0].min(base[1]).min(base[2]);
++        if peak <= 1.5 * trough || f * f <= variance[i] || f * f >= 25. * variance[i] || luma(raw[i]) >= 4. * f {
++            return;
++        }
++        // Pool RGB before taking a ratio. Rare paths that miss a light
++        // have very low apparent variance; never use inverse variance to
++        // give such samples a higher weight. Require similar hue and value.
++        const R: usize = 12;
++        let (mut a, mut b) = ([0.; 3], [0.; 3]);
++        let (mut noise, mut count) = (0., 0usize);
++        for yy in y.saturating_sub(R)..=(y + R).min(h - 1) {
++            for xx in x.saturating_sub(R)..=(x + R).min(w - 1) {
++                let j = yy * w + xx;
++                let (other, g) = image[j];
++                if (g - f).abs() >= 0.3 * f || (0..3).any(|ch| (other[ch] * f - base[ch] * g).abs() > 0.35 * peak * g) {
++                    continue;
++                }
++                for ch in 0..3 {
++                    a[ch] += raw[j][ch];
++                    b[ch] += other[ch];
++                }
++                noise += variance[j];
++                count += 1;
++            }
++        }
++        let (p, q) = (luma(a), luma(b));
++        if count * 5 < (2 * R + 1).pow(2) * 2
++            || !p.is_finite()
++            || !q.is_finite()
++            || p <= 0.
++            || noise >= (0.11 * q).powi(2)
++            || (p - q).abs() >= 0.25 * q
++        {
++            return;
++        }
++        // Split the difference between a pure chromaticity correction and
++        // the pooled radiance residual. Limit each channel to a 7.5% move.
++        let scale = 0.5 * (1. + q / p);
++        for ch in 0..3 {
++            let limit = 0.075 * base[ch];
++            dst[ch] += ((scale * a[ch] - b[ch]) * (0.5 * f / q)).clamp(-limit, limit);
++        }
++    });
++}
++
++#[test]
++fn glass_residuals_follow_an_edge_without_crossing_it() {
++    let w = 33;
++    let mut film = vec![[0.2; 3]; w * w];
++    let mut raw = film.clone();
++    let var = vec![0.002; w * w];
++    for y in 0..w {
++        for x in 0..w {
++            let i = y * w + x;
++            if x < 4 {
++                film[i] = [2.; 3];
++                raw[i] = [2.; 3];
++            } else if x == 4 {
++                raw[i] = [0.23 + y as f32 * 0.0005; 3];
++            }
++        }
++    }
++    let transpose = |v: &[[f32; 3]]| (0..w * w).map(|i| v[i % w * w + i / w]).collect::<Vec<_>>();
++    let mut other = transpose(&film);
++    glass_residuals(w, &transpose(&raw), &var, &mut other, true, true);
++    glass_residuals(w, &raw, &var, &mut film, true, true);
++    assert_eq!(film, transpose(&other));
++    for y in 0..w {
++        let i = y * w + 4;
++        assert!((film[i][0] - (0.2 + 0.65 * (raw[i][0] - 0.2))).abs() < 1.0e-6);
++        assert_eq!(film[i + 1], [0.2; 3]);
++        assert_eq!(film[i - 1], [2.; 3]);
++    }
++    // No bridging an interruption in the edge or a hole in the evidence.
++    let mut invalid = raw.clone();
++    invalid[16 * w + 4][0] = f32::NAN;
++    let mut test = film.clone();
++    glass_residuals(w, &invalid, &var, &mut test, true, true);
++    assert_eq!(test[16 * w + 4], film[16 * w + 4]);
++    assert!(test.iter().flatten().all(|x| x.is_finite()));
++}
++
++#[test]
++fn glass_residuals_require_local_signal_and_bound_chromaticity() {
++    let w = 25;
++    let rgb = [0.12, 0.04, 0.01];
++    let mut film = vec![rgb; w * w];
++    let var = vec![0.0008; w * w];
++    let i = w * w / 2;
++    for sample in [rgb, [0.; 3], [2.; 3]] {
++        glass_residuals(w, &vec![sample; w * w], &var, &mut film, true, true);
++        assert_eq!(film[i], rgb);
++    }
++    let raw = vec![[0.15, 0.03, 0.005]; w * w];
++    glass_residuals(w, &raw, &var, &mut film, true, true);
++    assert!(film[i][0] > rgb[0] && film[i][1] < rgb[1]);
++    for ch in 0..3 {
++        assert!((film[i][ch] - rgb[ch]).abs() <= 0.0751 * rgb[ch]);
++    }
++    let orig = vec![rgb; w * w];
++    let mut film = orig.clone();
++    glass_residuals(w, &raw, &vec![f32::INFINITY; w * w], &mut film, true, true);
++    assert_eq!(film, orig);
++}
+diff --git a/crates/neoblender-render/src/pathtracer.rs b/crates/neoblender-render/src/pathtracer.rs
+index 306e5f2f..2dc13f2b 100644
+--- a/crates/neoblender-render/src/pathtracer.rs
++++ b/crates/neoblender-render/src/pathtracer.rs
+@@ -6633,11 +6633,20 @@ fn finish_render(
+     if let Some(variance) = variance.filter(|_| stats.denoiser == "oidn-quality-metal") {
+         let start = Instant::now();
+         let detail = neoblender_ir::envvar::var("STILL_GLASS_DETAIL");
+-        if matches!(detail.as_deref(), Ok("edge" | "rgb")) {
++        let (line, chroma) = match detail.as_deref() {
++            Ok("tangent") => (true, false),
++            Ok("contrast") => (false, true),
++            Ok("full") => (true, true),
++            _ => (false, false),
++        };
++        if line || chroma || matches!(detail.as_deref(), Ok("edge" | "rgb")) {
+             crate::metal_still::edge_detail(w as usize, &color, &variance, &mut final_hdr);
+-            if detail.as_deref() == Ok("rgb") {
++            if line || chroma || detail.as_deref() == Ok("rgb") {
+                 crate::metal_still::reduce_ringing(w as usize, &color, &variance, &mut final_hdr);
+             }
++            if line || chroma {
++                crate::metal_still::glass_residuals(w as usize, &color, &variance, &mut final_hdr, line, chroma);
++            }
+         } else {
+             crate::metal_still::glass_detail(w as usize, &color, &variance, &mut final_hdr);
+         }

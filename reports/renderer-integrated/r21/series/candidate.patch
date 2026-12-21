@@ -1,0 +1,259 @@
+diff --git a/bench/huge/composite.py b/bench/huge/composite.py
+index d05193ea..22e392cd 100644
+--- a/bench/huge/composite.py
++++ b/bench/huge/composite.py
+@@ -11,7 +11,7 @@ import bpy
+ import numpy as np
+ 
+ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrated"))
+-from release_policy import PASS_INDEX, input_passes, layer_samples
++from release_policy import PASS_INDEX, input_passes, layer_samples, verify_depth_source
+ 
+ start = time.perf_counter()
+ job = json.loads(sys.argv[-1])
+@@ -157,6 +157,8 @@ if job.get("live"):
+         spec = json.loads((folder / "native.json").read_text())
+         if spec.get("view_layer", layer) != layer:
+             raise ValueError("incorrect view layer capture")
++        if job.get("uniform"):
++            verify_depth_source(images[layer], spec, sc.view_layers[layer])
+         live[layer] = LiveFilm(dict(job, source=str(folder), spp=budgets[layer], requested_passes=set(images[layer])), spec)
+         atexit.register(live[layer].close)
+ rows = []
+diff --git a/bench/huge/instanced.py b/bench/huge/instanced.py
+index dcab37f1..acfc8a07 100644
+--- a/bench/huge/instanced.py
++++ b/bench/huge/instanced.py
+@@ -758,6 +758,7 @@ def lamp(o, m):
+ 
+ environment = None
+ camera_passes = None
++depth_pass = False
+ 
+ 
+ def camera(o):
+@@ -940,6 +941,7 @@ class Export(bpy.types.RenderEngine):
+                     "pixel_filter": sc.cycles.pixel_filter_type,
+                     "environment": environment,
+                     "camera_passes": camera_passes,
++                    "depth_alpha_threshold": dg.view_layer.pass_alpha_threshold if depth_pass else None,
+                     "view_layer": dg.view_layer.name,
+                     "notes": warnings,
+                     "channel_bindings": channel_bindings,
+diff --git a/bench/integrated/UNIFORM_CAMERA.md b/bench/integrated/UNIFORM_CAMERA.md
+index e5063be8..97bf5412 100644
+--- a/bench/integrated/UNIFORM_CAMERA.md
++++ b/bench/integrated/UNIFORM_CAMERA.md
+@@ -6,7 +6,7 @@ point preserves its existing behavior.
+ 
+ Run every invocation under the local GPU queue. Use a fresh work directory
+ per source file and build. Regenerate exports when node schemas or light controls change.
+-The per-light MIS switch and bounce limit require a fresh capture.
++The per-light MIS switch, bounce limit and connected Depth pass require a fresh capture.
+ The reference and export steps are outside the frame clock.
+ 
+ ```bash
+@@ -61,6 +61,22 @@ number of affected channels. It checks samples, seed, view and transport
+ after every render. Preserve the integration host's resource limits, thread
+ settings, device recovery checks and admission requirements separately.
+ 
++## Camera depth
++
++A compositor link from a view layer's Depth socket records that layer's
++`pass_alpha_threshold` in the capture. A uniform frame verifies the value
++before starting any clocks. Capture again after changing the link or cutoff.
++Missing depth metadata on a connected layer is an error. Layers without a
++Depth consumer keep their previous sampling path.
++
++On the adaptive path, the first draw uses the centre of the camera filter
++for single-sample depth. Lens sampling stays active. Write the first hit's
++camera-axis distance. When its surface opacity is below the layer threshold,
++a transparent continuation may replace that distance with the next hit or
++background depth. Keep earlier qualifying hits locked. A zero threshold
++retains the first surface, including a completely transparent surface.
++A background miss is represented by 1e10 in the output plane.
++
+ ## Native-resolution detail gate
+ 
+ A uniform pair requires the full-image, time **and** detail gates. Register the
+diff --git a/bench/integrated/compat/world_input.py b/bench/integrated/compat/world_input.py
+index 354dbe46..b3aeea52 100644
+--- a/bench/integrated/compat/world_input.py
++++ b/bench/integrated/compat/world_input.py
+@@ -70,6 +70,7 @@ def prepare(scope, warn):
+     passes = {link.from_socket.name for link in tree.links
+               if link.from_node.type == "R_LAYERS" and
+               (not scope.get("layer_name") or link.from_node.layer == scope["layer_name"])} if tree else set()
++    scope["depth_pass"] = "Depth" in passes
+     if passes & {"Depth", "Mist", "Environment", "Noisy Image", "Ambient Occlusion"}:
+         m = world.mist_settings if world else None
+         exponent = {"LINEAR": 1., "QUADRATIC": 2., "INVERSE_QUADRATIC": .5}
+diff --git a/bench/integrated/release_policy.py b/bench/integrated/release_policy.py
+index 4ca9b1ac..51820cf1 100644
+--- a/bench/integrated/release_policy.py
++++ b/bench/integrated/release_policy.py
+@@ -80,6 +80,12 @@ PASS_INDEX = {"Image": 0, "Emission": 1, "Ambient Occlusion": 2, "Environment":
+               "Mist": 4, "Depth": 5, "Noisy Image": 6, "Alpha": 7}
+ 
+ 
++def verify_depth_source(passes, spec, layer):
++    expected = layer.pass_alpha_threshold if PASS_INDEX["Depth"] in passes else None
++    if spec.get("depth_alpha_threshold") != expected or (expected is not None and not spec.get("camera_passes")):
++        raise ValueError("capture does not match the view layer depth cutoff")
++
++
+ def input_passes(tree):
+     """Resolve the actual supported Render Layers connections, including optional passes."""
+     supported = PASS_INDEX
+diff --git a/bench/integrated/test_release_policy.py b/bench/integrated/test_release_policy.py
+index 58847c5d..795787a1 100644
+--- a/bench/integrated/test_release_policy.py
++++ b/bench/integrated/test_release_policy.py
+@@ -4,6 +4,18 @@ import release_policy as policy
+ 
+ 
+ class ReleasePolicy(unittest.TestCase):
++    def test_depth_must_use_the_connected_layer_cutoff(self):
++        depth = policy.PASS_INDEX["Depth"]
++        for alpha in (0., 0.5, 1.):
++            layer = SimpleNamespace(pass_alpha_threshold=alpha)
++            saved = dict(depth_alpha_threshold=alpha, camera_passes=[0, 1, 1, 0])
++            policy.verify_depth_source({0, depth}, saved, layer)
++            policy.verify_depth_source({0}, {}, layer)
++            for passes, spec in (({0}, saved), ({depth}, {}), ({depth}, dict(saved, camera_passes=None)),
++                                 ({depth}, dict(saved, depth_alpha_threshold=(alpha + .25) % 1.))):
++                with self.assertRaisesRegex(ValueError, "depth cutoff"):
++                    policy.verify_depth_source(passes, spec, layer)
++
+     def test_pin_only_the_scenes_comparison_seed(self):
+         from types import SimpleNamespace as Item
+ 
+diff --git a/crates/neoblender-render/src/huge/instanced.metal b/crates/neoblender-render/src/huge/instanced.metal
+index c047328e..37b9429a 100644
+--- a/crates/neoblender-render/src/huge/instanced.metal
++++ b/crates/neoblender-render/src/huge/instanced.metal
+@@ -1467,6 +1467,11 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+         seed=hash_u32(pixel^hash_u32(sid+1u));
+         float4 cameraSample=next4(stream,net);
+         float2 jitter=cameraSample.xy;
++#if defined(NB_CAMERA_DEPTH) && NB_ADAPTIVE
++        // In the adaptive film sample zero owns the single-sample Z pass.
++        // Use Cycles' centre filter draw, retaining the sampled lens position.
++        if(!sid)jitter=float2(.5f);
++#endif
+ #if NB_FOOTPRINT && !NB_ADAPTIVE
+         device const float4 *cdf=reinterpret_cast<device const float4 *>(filter);
+         float4 fx=camera_cell(cdf,jitter.x,cell.x,batch.w);
+@@ -1702,6 +1707,13 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+ #endif
+         float4 tr=0.f;
+         if(mesh.flags&1u)tr=transparency(g,leaf,regs);
++#ifdef NB_CAMERA_DEPTH
++        // As in film_write_data_passes(), a surface writes its depth first.
++        // Below the cutoff this write is provisional. Only an actual camera
++        // continuation can replace it. Never reopen an earlier opaque hit.
++        bool provisionalDepth=camera && !sid && sum.emit.w==1.e10f &&
++            avg3(saturate(1.f-tr.xyz))<cam[13].x;
++#endif
+ #if NB_CAMERA_PASSES
+         if(camera){
+             // Mist depends on distance, whereas perspective Z is the
+@@ -1777,6 +1789,10 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+ #endif
+             if(decision<prob){
+                 if(++info.transparent>uint(cam[7].x))break;
++#ifdef NB_CAMERA_DEPTH
++                // A miss after this transparent step must yield background Z.
++                if(provisionalDepth)sum.emit.w=1.e10f;
++#endif
+                 tp*=tr.xyz/prob;
+                 medium=across;glow=acrossGlow;
+                 r=ray(surface_offset(p,ng,r.direction),r.direction,0.f,INFINITY);
+diff --git a/crates/neoblender-render/src/huge/instanced.rs b/crates/neoblender-render/src/huge/instanced.rs
+index c3966b55..0de74578 100644
+--- a/crates/neoblender-render/src/huge/instanced.rs
++++ b/crates/neoblender-render/src/huge/instanced.rs
+@@ -100,6 +100,15 @@ impl Layouts {
+     }
+ }
+ 
++fn depth_pass(has_passes: bool, threshold: Option<f32>) -> Result<Option<f32>> {
++    if let Some(alpha) = threshold {
++        if !has_passes || !(0.0..=1.0).contains(&alpha) {
++            return Err("invalid view layer depth alpha threshold".into());
++        }
++    }
++    Ok(threshold)
++}
++
+ #[derive(Deserialize)]
+ struct Spec {
+     basis: String,
+@@ -113,6 +122,9 @@ struct Spec {
+     environment: Option<[u32; 2]>,
+     #[serde(default)]
+     camera_passes: Option<[f32; 4]>,
++    /// A connected Depth socket uses the evaluated layer's alpha cutoff.
++    #[serde(default)]
++    depth_alpha_threshold: Option<f32>,
+     #[serde(default)]
+     pixel_filter: footprint::Filter,
+     lamps: Vec<[[f32; 4]; 6]>,
+@@ -666,6 +678,12 @@ fn render_inner<'scope>(
+         u8::from(spec.environment.is_some()),
+         u8::from(extended_film)
+     );
++    let depth_cutoff = depth_pass(spec.camera_passes.is_some(), spec.depth_alpha_threshold)?;
++    let debug = if extended_film && depth_cutoff.is_some() {
++        format!("{debug}#define NB_CAMERA_DEPTH 1\n")
++    } else {
++        debug
++    };
+     let light_code = lamp_defines(&spec.lamps);
+     let debug = format!("{debug}{light_code}");
+     let ranged = !spec.lamp_ranges.is_empty();
+@@ -979,6 +997,9 @@ fn render_inner<'scope>(
+     camera.push([left as f32, top as f32, full.0 as f32, full.1 as f32]);
+     camera.push(world);
+     camera.push(spec.camera_passes.unwrap_or_default());
++    if let Some(cutoff) = depth_cutoff {
++        camera.push([cutoff, 0., 0., 0.]);
++    }
+     let mut cam = buf_with(d, &camera).ok_or("camera")?;
+     let output_size = (w * h) as usize * if extended_film { 64 } else { 48 };
+     let film = d
+@@ -2018,6 +2039,7 @@ fn render_inner<'scope>(
+     report["lamp_defines"] = json!(light_code);
+     report["distance_lights"] = json!(spec.lamp_ranges.iter().filter(|r| r[1] != 0.).count());
+     report["camera_passes"] = json!(spec.camera_passes);
++    report["depth_alpha_threshold"] = json!(depth_cutoff);
+     report["material_queries"] = json!(features.queries);
+     if updates.is_some() {
+         report["frame_updates"] = Value::Array(frame_updates);
+@@ -2283,12 +2305,26 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn depth_cutoff_belongs_to_an_extended_film() {
++        for alpha in [0., 0.5, 1.] {
++            assert_eq!(depth_pass(true, Some(alpha)).unwrap(), Some(alpha));
++            assert!(depth_pass(false, Some(alpha)).is_err());
++        }
++        for alpha in [-0.01, 1.01, f32::NAN, f32::INFINITY] {
++            assert!(depth_pass(true, Some(alpha)).is_err());
++        }
++        assert_eq!(depth_pass(false, None).unwrap(), None);
++        assert_eq!(depth_pass(true, None).unwrap(), None);
++    }
++
+     #[test]
+     fn delta_must_preserve_bindings_and_indices() {
+         let m = material(0);
+         let mut spec = Spec {
+             environment: None,
+             camera_passes: None,
++            depth_alpha_threshold: None,
+             pixel_filter: Default::default(),
+             basis: "catmull_rom".into(),
+             width: 16,

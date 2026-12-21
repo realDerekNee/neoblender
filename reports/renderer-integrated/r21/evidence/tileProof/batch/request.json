@@ -1,0 +1,33 @@
+{
+  "command": [
+    "/Applications/Blender.app/Contents/MacOS/Blender",
+    "-b",
+    "--factory-startup",
+    "-Y",
+    "-t",
+    "4",
+    "--python-exit-code",
+    "2",
+    "--python-expr",
+    "import bpy; s=bpy.context.scene; s.render.engine='CYCLES'; s.render.resolution_x=1920; s.render.resolution_y=1080; s.cycles.use_denoising=False; bpy.ops.wm.save_as_mainfile(filepath='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr21/tmp/tileProof-3ti8k2ot/fixture.blend')",
+    "-P",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr15/seed14.py",
+    "-P",
+    "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r21/native_tiles21.py",
+    "--",
+    "{\"scene\": \"fixture\", \"blend\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr21/tmp/tileProof-3ti8k2ot/fixture.blend\", \"src\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr21/tmp/tileProof-3ti8k2ot/fixture.blend\", \"profile\": \"scene\", \"height\": 1080, \"backend\": \"cycles\", \"cycles_control\": true, \"rigs\": false, \"debug\": false, \"compositor\": \"project\", \"dest\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr21/tmp/tileProof-3ti8k2ot/batch\", \"sweep\": \"2:233:1,2:9941:1\"}"
+  ],
+  "owner": "75556",
+  "head": "7151916dcb675529bb5eba51651d5e4e4fed527d",
+  "exclusive_preflight": true,
+  "flags": {
+    "R21_CAMERA": "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr21/src/bench/huge/project.py",
+    "R21_CAMERA_HASH": "163311ab120bac68853021873218431a97408688916b268590a3fcfdff2307ff",
+    "INTEGRATED_FOOTPRINT": 1,
+    "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+    "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1,
+    "NB_STILL_EXACT_GUIDES": "0",
+    "HB_STILL_EXACT_GUIDES": "0"
+  },
+  "program": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+}

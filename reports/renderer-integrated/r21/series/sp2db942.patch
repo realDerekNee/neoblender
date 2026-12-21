@@ -1,0 +1,242 @@
+diff --git a/bench/integrated/energy.py b/bench/integrated/energy.py
+index 8bdcf93e..77e65462 100644
+--- a/bench/integrated/energy.py
++++ b/bench/integrated/energy.py
+@@ -10,6 +10,7 @@ from pathlib import Path
+ import numpy as np
+ from locked import REPORT, ROOT, locked
+ from physical import WORK, binary
++from release_policy import require_fresh_guides
+ from PIL import Image
+ from scipy.ndimage import convolve, median_filter
+ from stills import digest, reference
+@@ -87,6 +88,7 @@ def stills(only=None):
+         name = r["scene"]
+         if only is not None and name != only:
+             continue
++        require_fresh_guides(item["flags"])
+         # A single new draw. The probe writes the beauty immediately before display.
+         cmd = list(item["command"])
+         cmd[0] = PROBES / "gpu_bench"
+diff --git a/bench/integrated/equal_noise.py b/bench/integrated/equal_noise.py
+index 169ec975..cc770f3c 100644
+--- a/bench/integrated/equal_noise.py
++++ b/bench/integrated/equal_noise.py
+@@ -7,6 +7,11 @@ from statistics import geometric_mean, median
+ import numpy as np
+ from PIL import Image
+ 
++if __package__:
++    from .release_policy import require_fresh_guides
++else:
++    from release_policy import require_fresh_guides
++
+ 
+ SUITE = ("phone_dark", "perfume_glass", "speaker_light", "classroom", "monster",
+          "volume", "water", "film", "spring", "junk")
+@@ -70,6 +75,16 @@ def passes(neo, cycles):
+     return valid_energy(neo) and valid_energy(cycles) and neo["noise_pct"] <= cycles["noise_pct"]
+ 
+ 
++def _fresh_guides(record):
++    # Some receipts store the request on the envelope and the observed hits
++    # on the result. Neither can contradict a clean comparison.
++    try:
++        require_fresh_guides(record.get("flags", {}))
++    except ValueError:
++        return False
++    return record.get("guide_hits", 0) in (0, "0")
++
++
+ def time_of(rows, seeds, control):
+     """Compare every required seed of one signed-off recipe to the measured control."""
+     if not isinstance(control, dict) or not rows or not seeds or len(rows) != len(seeds):
+@@ -78,6 +93,8 @@ def time_of(rows, seeds, control):
+     for r in pair:
+         if not isinstance(r, dict) or r.get("clean") is not True or not isinstance(r.get("row"), dict):
+             return None
++        if not _fresh_guides(r) or not _fresh_guides(r["row"]):
++            return None
+         ms = r["row"].get("warm_ms")
+         if not _finite(ms) or ms <= 0 or not valid_energy(r.get("linear")):
+             return None
+@@ -108,7 +125,7 @@ def summarize(rows):
+             return None
+     rates = {}
+     for row in rows:
+-        if row.get("certified") is not True or row.get("physical") is not True:
++        if not _fresh_guides(row) or row.get("certified") is not True or row.get("physical") is not True:
+             return None
+         if row["scene"] == "perfume_glass" and row.get("detail_200pct") is not True:
+             return None
+diff --git a/bench/integrated/locked.py b/bench/integrated/locked.py
+index 481201d6..c570dff3 100644
+--- a/bench/integrated/locked.py
++++ b/bench/integrated/locked.py
+@@ -101,7 +101,10 @@ def inside(args, owner=None):
+             os.environ["NB_BENCH_LAUNCH_NS"] = str(time.time_ns())
+         with subprocess.Popen(
+             args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+-            env=dict(os.environ, NB_BENCH_STOP_ON_RESET="1"), start_new_session=True,
++            # Production measurements can inherit an editing shell. Override
++            # both spellings through the primary flag only in the child.
++            env=dict(os.environ, NB_BENCH_STOP_ON_RESET="1", NB_STILL_EXACT_GUIDES="0"),
++            start_new_session=True,
+         ) as job:
+             collisions = set()
+             try:
+diff --git a/bench/integrated/measure.py b/bench/integrated/measure.py
+index 1882aacf..27d47194 100644
+--- a/bench/integrated/measure.py
++++ b/bench/integrated/measure.py
+@@ -6,6 +6,7 @@ import statistics as stats
+ import sys
+ 
+ from locked import REPORT, ROOT
++from release_policy import require_fresh_guides
+ from stills import SCENES, digest, reference
+ 
+ 
+@@ -25,6 +26,7 @@ def load(file):
+ def result(p, ref):
+     from scene_profile import flag, from_file
+     record = load(p)
++    require_fresh_guides(record["flags"])
+     if record["head"] != (folder / "revision.txt").read_text().strip():
+         raise ValueError("mixed revision")
+     if record["flags"] and (record["flags"].get("NB_PHYSICS_REFERENCE") != 0
+diff --git a/bench/integrated/release_policy.py b/bench/integrated/release_policy.py
+index 13e78c15..4ca9b1ac 100644
+--- a/bench/integrated/release_policy.py
++++ b/bench/integrated/release_policy.py
+@@ -23,7 +23,19 @@ def select_backend(path, *, sequence=False):
+     raise ValueError("unsupported release input")
+ 
+ 
++def require_fresh_guides(flags):
++    """Cross-renderer timings always include the current frame's prefilters."""
++    if not isinstance(flags, dict):
++        raise ValueError("invalid prefilter flags")
++    # Historical trials scrub both prefixes before applying flags. The default
++    # is off. Match the renderer's NB_ precedence over the legacy HB_ spelling.
++    value = flags.get("NB_STILL_EXACT_GUIDES", flags.get("HB_STILL_EXACT_GUIDES", 0))
++    if str(value) != "0":
++        raise ValueError("guide reuse belongs in a separate editing trial")
++
++
+ def validate_product(flags, width, height, cap, seed):
++    require_fresh_guides(flags)
+     # The R8 explicit-core 1080p control crashed before completing its sample batch.
+     # Keep product stills on the non-explicit route, not just a different seed.
+     if str(flags.get("NB_RENDER_CORE")) != "0" or str(flags.get("NB_CORE_TRACE", 0)) != "0":
+diff --git a/bench/integrated/stills.py b/bench/integrated/stills.py
+index 43b06b71..e55f0fcb 100644
+--- a/bench/integrated/stills.py
++++ b/bench/integrated/stills.py
+@@ -10,6 +10,7 @@ from pathlib import Path
+ 
+ from scene_profile import flag, from_file, require_effective
+ from locked import REPORT, ROOT, WORK, locked
++from release_policy import require_fresh_guides
+ 
+ BLENDER = "/Applications/Blender.app/Contents/MacOS/Blender"
+ SCENES = ["phone_dark", "perfume_glass", "speaker_light"]
+@@ -21,6 +22,7 @@ FLAGS = {
+     "NB_WAVEFRONT": 1,
+     "NB_RENDER_CORE": 1,
+     "NB_DENOISER": "quality",
++    "NB_STILL_EXACT_GUIDES": 0,
+     "NB_CORE_DIFFUSE": 0,
+     "BENCH_REQUIRE_GPU": 1,
+     "BENCH_DEVICE": "gpu",
+@@ -107,6 +109,7 @@ def prepare_reference(dest, name):
+ 
+ 
+ def run(folder, cmd, flags, prefix, scene, input_file, ref_file):
++    require_fresh_guides(flags)
+     folder.mkdir(exist_ok=True, parents=True)
+     result = folder / "result.json"
+     env = {k: v for k, v in os.environ.items() if not k.startswith(("NB_", "HB_", "BENCH_"))}
+diff --git a/bench/integrated/test_equal_noise.py b/bench/integrated/test_equal_noise.py
+index 0f79cb0c..2307e2c9 100644
+--- a/bench/integrated/test_equal_noise.py
++++ b/bench/integrated/test_equal_noise.py
+@@ -50,6 +50,20 @@ class EqualNoise(unittest.TestCase):
+             a[1][k] = value
+             self.assertIsNone(e.time_of(a, seeds, c))
+ 
++    def test_no_editing_receipts_in_linear_or_suite_results(self):
++        c = dict(clean=True, head="7", scene="s", owner="33", reference="digest", tag="cycles",
++                 cap=32, seed=0, row=dict(warm_ms=10.), linear=self.c)
++        neo = dict(c, tag="auto", cap=80, seed=7, flags={"NB_STILL_EXACT_GUIDES": 0}, guide_hits=0)
++        self.assertEqual(e.time_of([neo], [7], c), 10.)
++        for bad in (dict(flags={"NB_STILL_EXACT_GUIDES": 1}), dict(flags={"HB_STILL_EXACT_GUIDES": "1"}),
++                    dict(flags=None), dict(guide_hits=1)):
++            self.assertIsNone(e.time_of([{**neo, **bad}], [7], c))
++            self.assertIsNone(e.time_of([dict(neo, row={**neo["row"], **bad})], [7], c))
++        rows = [dict(scene=k, head="h", machine="m", blender="b", certified=True, physical=True,
++                     temporal=True, detail_200pct=True, cycles_ms=2., neo_ms=1.) for k in e.SUITE]
++        rows[0]["guide_hits"] = 1
++        self.assertIsNone(e.summarize(rows))
++
+     def test_no_partial_leaderboard(self):
+         rows = [dict(scene=k, head="h", machine="m", blender="b", certified=True, physical=True,
+                      temporal=True, detail_200pct=True, cycles_ms=2., neo_ms=1.) for k in e.SUITE]
+diff --git a/bench/integrated/test_fifo.py b/bench/integrated/test_fifo.py
+index bc03154b..f593b4c5 100644
+--- a/bench/integrated/test_fifo.py
++++ b/bench/integrated/test_fifo.py
+@@ -124,6 +124,32 @@ class QueueClient(unittest.TestCase):
+         check = "import os; assert os.environ['NB_BENCH_STOP_ON_RESET']=='1'"
+         self.assertEqual(locked.inside([sys.executable, "-c", check]), 0)
+ 
++    def test_editing_shell_does_not_enable_guide_reuse_in_a_timed_child(self):
++        check = "import os; assert os.environ['NB_STILL_EXACT_GUIDES']=='0'"
++        with patch.dict(os.environ, NB_STILL_EXACT_GUIDES="1", HB_STILL_EXACT_GUIDES="1"):
++            self.assertEqual(locked.inside([sys.executable, "-c", check]), 0)
++            self.assertEqual(os.environ["NB_STILL_EXACT_GUIDES"], "1")
++
++    def test_no_guide_reuse_on_launch_scoring_or_replay(self):
++        import energy
++        import measure
++        import stills
++
++        self.assertEqual(stills.FLAGS["NB_STILL_EXACT_GUIDES"], 0)
++        sample = self.tmp / "stills/sample"
++        flags = dict(stills.FLAGS, NB_STILL_EXACT_GUIDES=1)
++        with patch.object(stills, "locked") as start, self.assertRaisesRegex(ValueError, "guide reuse"):
++            stills.run(sample, [], flags, "", "sample", None, None)
++        start.assert_not_called()
++        self.assertFalse(sample.exists())
++        sample.mkdir(parents=True)
++        old = sample / "result.json"
++        old.write_text('{"flags":{"HB_STILL_EXACT_GUIDES":"1"},"row":{"scene":"sample"}}')
++        with self.assertRaisesRegex(ValueError, "guide reuse"):
++            measure.result(old, None)
++        with patch.object(energy, "dest", self.tmp, create=True), self.assertRaisesRegex(ValueError, "guide reuse"):
++            energy.stills(only="sample")
++
+     def test_competition_after_launch_must_not_auto_repeat(self):
+         with patch.object(locked, "competitors", return_value=[("1234", "ffmpeg")]):
+             self.assertEqual(locked.inside([sys.executable, "-c", "pass"]), 76)
+diff --git a/bench/integrated/test_release_policy.py b/bench/integrated/test_release_policy.py
+index 37647bd8..58847c5d 100644
+--- a/bench/integrated/test_release_policy.py
++++ b/bench/integrated/test_release_policy.py
+@@ -66,6 +66,16 @@ class ReleasePolicy(unittest.TestCase):
+         with self.assertRaises(ValueError):
+             policy.validate_product(dict(flags, NB_RENDER_CORE=1), 1920, 1080, 64, 42)
+ 
++    def test_exact_guide_flag_follows_renderer_precedence(self):
++        base = dict(NB_RENDER_CORE=0, NB_WAVEFRONT=1)
++        for key in ("NB_STILL_EXACT_GUIDES", "HB_STILL_EXACT_GUIDES"):
++            for value in ("1", 1):
++                with self.assertRaisesRegex(ValueError, "guide reuse"):
++                    policy.validate_product({**base, key: value}, 1280, 720, 80, 1)
++            for value in ("0", 0):
++                policy.require_fresh_guides({key: value})
++        policy.require_fresh_guides(dict(NB_STILL_EXACT_GUIDES=0, HB_STILL_EXACT_GUIDES=1))
++
+     def test_compositor_from_project(self):
+         def tree(names):
+             return SimpleNamespace(links=[SimpleNamespace(from_node=SimpleNamespace(type="R_LAYERS"),

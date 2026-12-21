@@ -1,0 +1,36 @@
+"""Monitor all non-owned load and include only verified Blender child renderer memory."""
+from pathlib import Path
+import atexit,ctypes as ct,os,sys,subprocess as sp,shutil
+
+def install(api):
+    api.quiet.ALLOWED.update({'instanced','physics_probe','volume_frames','volume_ir','production'})
+    previous=api.competitors
+    expected=os.getenv('R17_OWN_INSTANCED')
+    footprint=os.getenv('INTEGRATED_FOOTPRINT')=='1'
+    peaks=[0,0,0]
+    lib=ct.CDLL(None)
+    def sample(pid):
+        x=(ct.c_uint64*64)()
+        return 0 if lib.proc_pid_rusage(int(pid),4,x) else max(x[9],x[30])
+    def watch(job,counters):
+        busy=previous(job,counters)
+        if not footprint:return busy
+        data=sp.check_output(['ps','-ax','-o','pid=,ppid=,rss=,comm='],text=True)
+        own=set()
+        sizes=[sample(job.pid),0,0]
+        for s in data.splitlines():
+            pid,parent,rss,command=s.split(None,3)
+            name=Path(command).name
+            if name=='MTLCompilerService':
+                sizes[2]+=max(int(rss)*1024,sample(pid))
+            elif expected and name=='instanced' and parent==str(job.pid) and Path(command).resolve()==Path(expected).resolve() and Path(job.args[0]).name=='Blender':
+                sizes[1]+=max(int(rss)*1024,sample(pid))
+                own.add(pid)
+        if len(own)>1:raise RuntimeError('multiple instance jobs')
+        used=sizes[0]+sizes[1]
+        peaks[:]=[max(used,peaks[0]),max(sum(sizes),peaks[1]),max(sizes[1],peaks[2])]
+        if peaks[0]>26*2**30 or peaks[1]>27*2**30 or shutil.disk_usage(Path.cwd()).free<650*2**20:
+            raise RuntimeError('DISCARD device memory plus RAM staging, or free storage')
+        return [(pid,n) for pid,n in busy if not(n=='instanced' and pid in own)]
+    if footprint:atexit.register(lambda:print('MEMORY_BYTES',*peaks,file=sys.stderr))
+    api.competitors=watch
