@@ -131,6 +131,17 @@ inline float4 quad_sample(thread uint &s){
     float2 a=pair_sample(s);return float4(a,pair_sample(s));
 }
 inline float2 polar(float2 u){return float2(cos(TAU_F*u.y),sin(TAU_F*u.y))*sqrt(u.x);}
+#if NB_OPTICAL_TREE
+// Match the packed vertex normal precision before (not after) barycentric
+// interpolation. The discrepancy is visible after several smooth interfaces.
+inline float3 optical_corner(float3 n){
+    float2 uv=n.xy/(dot(abs(n),float3(1.f))+1.e-6f);
+    if(n.z<0.f)uv=copysign(1.f-abs(uv.yx),uv);
+    uv=floor(clamp(uv*32767.5f+32768.f,0.f,65535.f))*(2.f/65535.f)-1.f;
+    float z=1.f-abs(uv.x)-abs(uv.y);
+    return normalize(float3(uv-copysign(float2(max(0.f,-z)),uv),z));
+}
+#endif
 inline float3 surface_offset(float3 p,float3 n,float3 v){
     return p+copysign(1.f,dot(n,v))*n*max(2.e-6f,2.e-6f*maxc(abs(p)));
 }
@@ -206,7 +217,11 @@ __attribute__((always_inline)) inline NodePoint project_point(thread const Scene
     q.ng=safe_normalize(cross(x,y));
     if(dot(cross(model[0],model[1]),model[2])<0.f)q.ng=-q.ng;
     q.back=dot(q.ng,q.wi)<0.f;
+#if NB_OPTICAL_TREE
+    q.local_n=safe_normalize(optical_corner(a.n)*weights.x+optical_corner(c.n)*weights.y+optical_corner(d.n)*weights.z);
+#else
     q.local_n=safe_normalize(float3(a.n)*weights.x+float3(c.n)*weights.y+float3(d.n)*weights.z);
+#endif
     if(q.back){q.ng=-q.ng;q.local_n=-q.local_n;}
     q.n=safe_normalize(q.normalToWorld*q.local_n);
     q.uv=weights.x*a.uv+weights.y*c.uv+weights.z*d.uv;
@@ -1566,6 +1581,7 @@ struct WalkState {
 static_assert(sizeof(WalkState)<=384, "walk buffer stride");
 #endif
 
+// NB_OPTICAL_LIBRARY
 kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buffer(1)]],
         constant float4 *cam [[buffer(2)]],constant LampData *lamps [[buffer(3)]],
         device const ProjectMesh *geo [[buffer(4)]],device const ProjectPlacement *instances [[buffer(5)]],
@@ -1585,7 +1601,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         device PendingLight *pending [[buffer(17)]],
         device WalkState *walk [[buffer(26)]],device atomic_uint *more [[buffer(27)]],
 #endif
-#if NB_WAVE
+#if NB_WAVE && !NB_OPTICAL_TREE
         device atomic_uint *active [[buffer(19)]],device const Continuation *prev [[buffer(20)]],device Continuation *next [[buffer(21)]],
         device uint *rank_and_bin [[buffer(22)]],device const uint *order [[buffer(23)]],
 #endif
@@ -1602,10 +1618,21 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
     uint localPath=xy.y*batch.w+xy.x;
     if(batch.pad1 && !walk[localPath].step)return;
 #endif
+#if NB_OPTICAL_TREE
+    xy.y+=batch.firstRow; // each stack lane is independently scheduled
+#else
     if(NB_DEFER || !batch.pad1)xy.y+=batch.firstRow*NB_GROUP;
+#endif
     uint work_id=xy.y*batch.w+xy.x;
+#if NB_OPTICAL_TREE
+    // Adjacent SIMD lanes handle the same hit neighborhood even on a
+    // partial row. No queue or lane permutation changes a sample address.
+    uint lane=work_id%NB_GROUP;
+    xy=uint2((work_id/NB_GROUP)%batch.w,work_id/(NB_GROUP*batch.w));
+#else
     uint lane=xy.y%NB_GROUP;
     xy.y/=NB_GROUP;
+#endif
     uint index=xy.y*batch.w+xy.x;
     uint sid=batch.sample+lane;
 #if NB_ADAPTIVE
@@ -1617,7 +1644,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
     b.counts[0]=0u;
 #endif
     uint first=0;
-#if NB_WAVE
+#if NB_WAVE && !NB_OPTICAL_TREE
     uint stage=batch.pad1,tid=work_id;
     if(stage){
         if(tid>=atomic_load_explicit(active+stage,memory_order_relaxed))return;
@@ -1674,7 +1701,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
     float3 glow=0,previousP=0;
     float previousTotal=0,previousPdf=0;
     uint medium=0xffffffffu,scatters=0u;
-#if NB_WAVE
+#if NB_WAVE && !NB_OPTICAL_TREE
     if(stage){
         Continuation task=prev[tid];
         r=ray(float3(task.origin),float3(task.direction),0.f,INFINITY);
@@ -1723,7 +1750,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
     }
 #if NB_CAMERA_PASSES
     uint filmSlot=index+lane*batch.w*batch.h;
-#if NB_WAVE
+#if NB_WAVE && !NB_OPTICAL_TREE
     if(stage){
         sum.skyMist=film[filmSlot].skyMist;
         sum.emit.w=film[filmSlot].emit.w;
@@ -1764,6 +1791,10 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
     walk[localPath].step=0u;
 #endif
     float4 regs[NB_PROJECT_REGS];
+#if NB_OPTICAL_TREE
+    OpticalTree tree;tree.count=tree.spawned=0u;
+    for(;;){
+#endif
     // A zero-length boundary can leave both the ray and its mask
     // unchanged. Allow one retry, then report failure instead of
     // silently returning a biased pixel or waiting for a device reset.
@@ -1804,7 +1835,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         float limit=NB_UNCLAMPED?0.f:rouletteScale*(info.depth.x?cam[8].y:cam[8].x);
         float hitLimit=NB_UNCLAMPED?0.f:rouletteScale*(info.depth.x>1u?cam[8].y:cam[8].x);
         ProjectHit h={};
-#if NB_WAVE
+#if NB_WAVE && !NB_OPTICAL_TREE
         if(stage && step==first){
             h.instance_id=prev[tid].instance;
             h.primitive_id=prev[tid].primitive;
@@ -1825,7 +1856,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                 uint(h.type==intersection_type::curve),info.flags};
         }
 #endif
-#if NB_WAVE
+#if NB_WAVE && !NB_OPTICAL_TREE
         // Shade coherent camera hits immediately. Regroup indirect paths.
         if(!terminal && stage<NB_QUEUE_DEPTH && stage+1u==info.depth.x && h.type!=intersection_type::none && !(shape(b,h).flags&34u)){
 #if NB_SCATTERING
@@ -2081,6 +2112,17 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         // through another surface, the first roulette check is at bounce two.
         // Compensate the surviving path before next-event estimation, so its
         // probability also enters the indirect clamp.
+#if NB_OPTICAL_TREE
+        // Integrate survival instead of killing a visible branch. On a
+        // branch of probability p, p*clip(beta/p,L) == clip(beta,p*L).
+        if(info.depth.x>1u && maxc(tp)>split_weight){
+            float survival=min(1.f,sqrt(maxc(tp)/rouletteScale));
+            rouletteScale*=survival;
+            // The lamp-hit test preceded this roulette. Direct lighting
+            // below, like continuation work, sees only surviving paths.
+            limit*=survival;
+        }else
+#endif
         if(info.depth.x>1u){
             float survive=min(1.f,sqrt(maxc(tp)/rouletteScale));
 #if NB_ADAPTIVE
@@ -2168,6 +2210,14 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         }
         if(maxc(tp)<=0.f||cl.sw_sum<=0.f)break;
         previousSpatialMis=entrySpatialMis;
+#if NB_OPTICAL_TREE
+        // A delta dielectric has only the outgoing lamp-hit estimator.
+        // A positive total requests that test with no competing PDF.
+        if(cl.n==1u && cl.lobes[0].kind==K_GLASS && cl.lobes[0].alpha==0.f){
+            ++stream.group;
+            lamp.total=1.f;
+        }else
+#endif
         if(!lit_entry){
             bool ribbon=h.type==intersection_type::curve;
             receiver=ribbon?0u:encode_receiver(n);
@@ -2270,8 +2320,15 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
 #endif
         float3 wo,f;uint label;float pdf;
         float4 u=next4(stream,net);
+#if NB_OPTICAL_TREE
+        bool divided=tree.split(ctx,cl,as,b,net,stream,wi,p,ng,info.depth,min_pdf,lamp.total,receiver,u,tp,rouletteScale);
+#endif
         if(!sample_closure(ctx,cl,wi,u,p,float4(0),wo,f,pdf,label))break;
         previousPdf=lamp_hit_pdf(label,pdf*surface_prob);previousP=p;previousTotal=lamp.total;
+#if NB_OPTICAL_TREE
+        if(divided){tp*=f;rouletteScale*=pdf;}
+        else
+#endif
         tp*=f/pdf;
         if(!all(isfinite(tp))||maxc(tp)<=0.f)break;
         if(previousPdf>0.f)min_pdf=min(previousPdf,min_pdf);
@@ -2289,7 +2346,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             tp/=chance;
             rouletteScale/=chance;
         }
-#elif NB_WAVE && !NB_SCATTERING
+#elif NB_WAVE && !NB_SCATTERING && !NB_OPTICAL_TREE
         // A sole weak glossy lobe can spend most of the work on
         // continuations carrying very little energy. Sample only after
         // evaluating emission, the direct estimator and the full BSDF.
@@ -2326,6 +2383,19 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         r=ray(surface_offset(p,ng,wo),wo,0.f,INFINITY);
     }
     if(step==NB_WALK_LIMIT){reject_walk(b,NB_WALK_EXHAUSTED);return;}
+#if NB_OPTICAL_TREE
+        if(tree.count==0u)break;
+        OpticalRay child=tree.pending[--tree.count];
+        r=ray(float3(child.origin),float3(child.direction),0.f,INFINITY);
+        tp=child.weight;rouletteScale=child.probability;
+        info.depth=child.depth;first=info.depth.x;
+        mask=child.pdf>0.f?4u:8u;
+        info.flags=mask==4u?40u:64u;
+        stream.group=child.group;stream.sample_index=child.index;
+        min_pdf=child.minPdf;previousP=child.p;previousTotal=child.total;
+        previousPdf=child.pdf;receiver=child.receiver;previousSpatialMis=false;
+    }
+#endif
     if(all(isfinite(L)))sum.rgb+=float4(L,alpha);
 #if NB_CAMERA_PASSES
     sum.emit.xyz+=emission;

@@ -10,7 +10,7 @@ type Plane = Vec<[f32; 3]>;
 #[derive(Clone, Copy, Default)]
 pub(super) struct PathStats {
     peak_share: f32,
-    variance: f32,
+    pub(super) variance: f32,
     weight_squared: f32,
     primary_share: f32,
 }

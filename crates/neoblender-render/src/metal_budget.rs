@@ -137,6 +137,20 @@ impl Bands {
         bands
     }
 
+    // An optical work row represents one lane, not a whole sample group.
+    // Budget by expanded paths, including when the film is almost empty.
+    pub(crate) fn optical_capacity(width: u32, lanes: u32) -> u32 {
+        ((1 << 13) / width).clamp(1, lanes)
+    }
+
+    pub(crate) fn optical(lanes: u32, width: u32) -> Self {
+        Self {
+            rate: Budget::new(1 << 11, 1 << 13, 9.),
+            stride: width as usize,
+            history: vec![0.; lanes as usize],
+        }
+    }
+
     pub(crate) fn start_group(&mut self, height: u32, packed: bool) {
         // A packed rectangle is dense again. Its job rows no longer
         // correspond to the same locations in the camera's cost map.
@@ -179,6 +193,26 @@ impl Bands {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn optical_work_splits_lane_rows_without_losing_samples() {
+        for (w, h, group) in [(1, 1, 2), (481, 79, 4), (1920, 1080, 4), (8192, 3, 1)] {
+            let total = h * group;
+            let capacity = Bands::optical_capacity(w, total);
+            let mut bands = Bands::optical(total, w);
+            let mut i = 0;
+            while i < total {
+                let n = bands.next(i, total - i);
+                assert!(n >= 1 && n <= capacity && n * w <= 8192.max(w));
+                if i == 0 {
+                    assert!(n * w <= 2048.max(w));
+                }
+                bands.record(i, n, if i % 2 == 0 { 27. } else { 1. });
+                i += n;
+            }
+            assert_eq!(i, total);
+        }
+    }
 
     #[test]
     fn feedback_does_not_grow_on_partial_or_invalid_samples() {
