@@ -1,0 +1,818 @@
+[
+  {
+    "tag": "startup-speaker_light-00-base",
+    "scene": "speaker_light",
+    "label": "base",
+    "owner": 44188,
+    "seed": 365,
+    "first": 2206.819167,
+    "warm": 412.642833,
+    "raw": "dd17bcaf5152f13960d4f561ac9a97f0d3b1cf5e54dc8d43f6145a720d00b4fb",
+    "png": "ad78e59c01816853bbb6f079ba79694cbc3d5aa2fab9f24085863b3684325b83",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.3"
+      ],
+      [
+        "48",
+        "83.5"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 1101.25,
+    "metal_init": 1141.49,
+    "gpu_kernel": 370.01,
+    "gpu_render": 545.77,
+    "metal-nn_init": 4.45
+  },
+  {
+    "tag": "startup-speaker_light-00-guard",
+    "scene": "speaker_light",
+    "label": "guard",
+    "owner": 44188,
+    "seed": 365,
+    "first": 2064.08375,
+    "warm": 416.652292,
+    "raw": "dd17bcaf5152f13960d4f561ac9a97f0d3b1cf5e54dc8d43f6145a720d00b4fb",
+    "png": "ad78e59c01816853bbb6f079ba79694cbc3d5aa2fab9f24085863b3684325b83",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.3"
+      ],
+      [
+        "48",
+        "83.5"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 1010.83,
+    "metal_init": 1050.7,
+    "gpu_kernel": 368.35,
+    "gpu_render": 540.04,
+    "metal-nn_init": 4.12
+  },
+  {
+    "tag": "startup-speaker_light-01-guard",
+    "scene": "speaker_light",
+    "label": "guard",
+    "owner": 44188,
+    "seed": 365,
+    "first": 902.9975000000001,
+    "warm": 415.4295,
+    "raw": "dd17bcaf5152f13960d4f561ac9a97f0d3b1cf5e54dc8d43f6145a720d00b4fb",
+    "png": "ad78e59c01816853bbb6f079ba79694cbc3d5aa2fab9f24085863b3684325b83",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.3"
+      ],
+      [
+        "48",
+        "83.5"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 4.73,
+    "metal_init": 45.59,
+    "gpu_kernel": 365.33,
+    "gpu_render": 392.71,
+    "metal-nn_init": 4.44
+  },
+  {
+    "tag": "startup-speaker_light-01-base",
+    "scene": "speaker_light",
+    "label": "base",
+    "owner": 44188,
+    "seed": 365,
+    "first": 2123.0906250000003,
+    "warm": 414.261833,
+    "raw": "dd17bcaf5152f13960d4f561ac9a97f0d3b1cf5e54dc8d43f6145a720d00b4fb",
+    "png": "ad78e59c01816853bbb6f079ba79694cbc3d5aa2fab9f24085863b3684325b83",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.3"
+      ],
+      [
+        "48",
+        "83.5"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 1011.62,
+    "metal_init": 1052.59,
+    "gpu_kernel": 413.65,
+    "gpu_render": 580.55,
+    "metal-nn_init": 4.79
+  },
+  {
+    "tag": "startup-speaker_light-02-base",
+    "scene": "speaker_light",
+    "label": "base",
+    "owner": 44188,
+    "seed": 2027,
+    "first": 915.5255,
+    "warm": 413.303,
+    "raw": "4be701ce3db260d72641a25db2fa94513e57384840b4efd47885346fce0e115d",
+    "png": "be033bab11e0fb2f8a756bd8c52f4d205cd44caa0435db5e63bc109d79bbcb2c",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.5"
+      ],
+      [
+        "48",
+        "83.6"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 5.0,
+    "metal_init": 46.61,
+    "gpu_kernel": 359.92,
+    "gpu_render": 387.98,
+    "metal-nn_init": 4.53
+  },
+  {
+    "tag": "startup-speaker_light-02-guard",
+    "scene": "speaker_light",
+    "label": "guard",
+    "owner": 44188,
+    "seed": 2027,
+    "first": 2066.889041,
+    "warm": 415.957625,
+    "raw": "4be701ce3db260d72641a25db2fa94513e57384840b4efd47885346fce0e115d",
+    "png": "be033bab11e0fb2f8a756bd8c52f4d205cd44caa0435db5e63bc109d79bbcb2c",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.5"
+      ],
+      [
+        "48",
+        "83.6"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 1015.79,
+    "metal_init": 1054.07,
+    "gpu_kernel": 370.63,
+    "gpu_render": 540.29,
+    "metal-nn_init": 4.29
+  },
+  {
+    "tag": "startup-speaker_light-03-guard",
+    "scene": "speaker_light",
+    "label": "guard",
+    "owner": 44188,
+    "seed": 2027,
+    "first": 914.157583,
+    "warm": 415.807333,
+    "raw": "4be701ce3db260d72641a25db2fa94513e57384840b4efd47885346fce0e115d",
+    "png": "be033bab11e0fb2f8a756bd8c52f4d205cd44caa0435db5e63bc109d79bbcb2c",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.5"
+      ],
+      [
+        "48",
+        "83.6"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 4.53,
+    "metal_init": 45.28,
+    "gpu_kernel": 361.23,
+    "gpu_render": 388.95,
+    "metal-nn_init": 4.34
+  },
+  {
+    "tag": "startup-speaker_light-03-base",
+    "scene": "speaker_light",
+    "label": "base",
+    "owner": 44188,
+    "seed": 2027,
+    "first": 2066.200334,
+    "warm": 417.951,
+    "raw": "4be701ce3db260d72641a25db2fa94513e57384840b4efd47885346fce0e115d",
+    "png": "be033bab11e0fb2f8a756bd8c52f4d205cd44caa0435db5e63bc109d79bbcb2c",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.5"
+      ],
+      [
+        "48",
+        "83.6"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 1011.25,
+    "metal_init": 1052.78,
+    "gpu_kernel": 366.7,
+    "gpu_render": 537.25,
+    "metal-nn_init": 3.99
+  },
+  {
+    "tag": "startup-speaker_light-04-base",
+    "scene": "speaker_light",
+    "label": "base",
+    "owner": 44188,
+    "seed": 365,
+    "first": 927.967,
+    "warm": 413.918833,
+    "raw": "dd17bcaf5152f13960d4f561ac9a97f0d3b1cf5e54dc8d43f6145a720d00b4fb",
+    "png": "ad78e59c01816853bbb6f079ba79694cbc3d5aa2fab9f24085863b3684325b83",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.3"
+      ],
+      [
+        "48",
+        "83.5"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 4.76,
+    "metal_init": 50.47,
+    "gpu_kernel": 361.51,
+    "gpu_render": 388.96,
+    "metal-nn_init": 4.11
+  },
+  {
+    "tag": "startup-speaker_light-04-guard",
+    "scene": "speaker_light",
+    "label": "guard",
+    "owner": 44188,
+    "seed": 365,
+    "first": 2104.0454999999997,
+    "warm": 420.243625,
+    "raw": "dd17bcaf5152f13960d4f561ac9a97f0d3b1cf5e54dc8d43f6145a720d00b4fb",
+    "png": "ad78e59c01816853bbb6f079ba79694cbc3d5aa2fab9f24085863b3684325b83",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.3"
+      ],
+      [
+        "48",
+        "83.5"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 1038.9,
+    "metal_init": 1081.14,
+    "gpu_kernel": 370.14,
+    "gpu_render": 541.94,
+    "metal-nn_init": 4.35
+  },
+  {
+    "tag": "startup-speaker_light-05-guard",
+    "scene": "speaker_light",
+    "label": "guard",
+    "owner": 44188,
+    "seed": 365,
+    "first": 927.154041,
+    "warm": 415.83529200000004,
+    "raw": "dd17bcaf5152f13960d4f561ac9a97f0d3b1cf5e54dc8d43f6145a720d00b4fb",
+    "png": "ad78e59c01816853bbb6f079ba79694cbc3d5aa2fab9f24085863b3684325b83",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.3"
+      ],
+      [
+        "48",
+        "83.5"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 4.44,
+    "metal_init": 45.56,
+    "gpu_kernel": 362.31,
+    "gpu_render": 389.34,
+    "metal-nn_init": 4.12
+  },
+  {
+    "tag": "startup-speaker_light-05-base",
+    "scene": "speaker_light",
+    "label": "base",
+    "owner": 44188,
+    "seed": 365,
+    "first": 2026.2478750000002,
+    "warm": 411.365042,
+    "raw": "dd17bcaf5152f13960d4f561ac9a97f0d3b1cf5e54dc8d43f6145a720d00b4fb",
+    "png": "ad78e59c01816853bbb6f079ba79694cbc3d5aa2fab9f24085863b3684325b83",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.3"
+      ],
+      [
+        "48",
+        "83.5"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 992.52,
+    "metal_init": 1033.7,
+    "gpu_kernel": 366.62,
+    "gpu_render": 536.63,
+    "metal-nn_init": 3.97
+  },
+  {
+    "tag": "startup-speaker_light-06-base",
+    "scene": "speaker_light",
+    "label": "base",
+    "owner": 44188,
+    "seed": 2027,
+    "first": 867.2152910000001,
+    "warm": 411.47104099999996,
+    "raw": "4be701ce3db260d72641a25db2fa94513e57384840b4efd47885346fce0e115d",
+    "png": "be033bab11e0fb2f8a756bd8c52f4d205cd44caa0435db5e63bc109d79bbcb2c",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.5"
+      ],
+      [
+        "48",
+        "83.6"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 4.7,
+    "metal_init": 40.61,
+    "gpu_kernel": 358.88,
+    "gpu_render": 385.2,
+    "metal-nn_init": 4.25
+  },
+  {
+    "tag": "startup-speaker_light-06-guard",
+    "scene": "speaker_light",
+    "label": "guard",
+    "owner": 44188,
+    "seed": 2027,
+    "first": 2040.199375,
+    "warm": 412.72170800000004,
+    "raw": "4be701ce3db260d72641a25db2fa94513e57384840b4efd47885346fce0e115d",
+    "png": "be033bab11e0fb2f8a756bd8c52f4d205cd44caa0435db5e63bc109d79bbcb2c",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.5"
+      ],
+      [
+        "48",
+        "83.6"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 1006.89,
+    "metal_init": 1047.19,
+    "gpu_kernel": 370.69,
+    "gpu_render": 541.94,
+    "metal-nn_init": 3.81
+  },
+  {
+    "tag": "startup-speaker_light-07-guard",
+    "scene": "speaker_light",
+    "label": "guard",
+    "owner": 44188,
+    "seed": 2027,
+    "first": 870.8412500000001,
+    "warm": 413.344459,
+    "raw": "4be701ce3db260d72641a25db2fa94513e57384840b4efd47885346fce0e115d",
+    "png": "be033bab11e0fb2f8a756bd8c52f4d205cd44caa0435db5e63bc109d79bbcb2c",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.5"
+      ],
+      [
+        "48",
+        "83.6"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 4.25,
+    "metal_init": 43.97,
+    "gpu_kernel": 359.42,
+    "gpu_render": 386.27,
+    "metal-nn_init": 3.81
+  },
+  {
+    "tag": "startup-speaker_light-07-base",
+    "scene": "speaker_light",
+    "label": "base",
+    "owner": 44188,
+    "seed": 2027,
+    "first": 2016.8591669999998,
+    "warm": 413.270875,
+    "raw": "4be701ce3db260d72641a25db2fa94513e57384840b4efd47885346fce0e115d",
+    "png": "be033bab11e0fb2f8a756bd8c52f4d205cd44caa0435db5e63bc109d79bbcb2c",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.5"
+      ],
+      [
+        "48",
+        "83.6"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 971.33,
+    "metal_init": 1008.85,
+    "gpu_kernel": 367.22,
+    "gpu_render": 536.78,
+    "metal-nn_init": 4.58
+  },
+  {
+    "tag": "startup-speaker_light-08-base",
+    "scene": "speaker_light",
+    "label": "base",
+    "owner": 44188,
+    "seed": 365,
+    "first": 917.1867080000001,
+    "warm": 413.513667,
+    "raw": "dd17bcaf5152f13960d4f561ac9a97f0d3b1cf5e54dc8d43f6145a720d00b4fb",
+    "png": "ad78e59c01816853bbb6f079ba79694cbc3d5aa2fab9f24085863b3684325b83",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.3"
+      ],
+      [
+        "48",
+        "83.5"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 4.65,
+    "metal_init": 46.26,
+    "gpu_kernel": 362.32,
+    "gpu_render": 389.78,
+    "metal-nn_init": 3.75
+  },
+  {
+    "tag": "startup-speaker_light-08-guard",
+    "scene": "speaker_light",
+    "label": "guard",
+    "owner": 44188,
+    "seed": 365,
+    "first": 2104.855875,
+    "warm": 417.697833,
+    "raw": "dd17bcaf5152f13960d4f561ac9a97f0d3b1cf5e54dc8d43f6145a720d00b4fb",
+    "png": "ad78e59c01816853bbb6f079ba79694cbc3d5aa2fab9f24085863b3684325b83",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.3"
+      ],
+      [
+        "48",
+        "83.5"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 1002.68,
+    "metal_init": 1039.38,
+    "gpu_kernel": 416.58,
+    "gpu_render": 584.88,
+    "metal-nn_init": 4.1
+  },
+  {
+    "tag": "startup-speaker_light-09-guard",
+    "scene": "speaker_light",
+    "label": "guard",
+    "owner": 44188,
+    "seed": 365,
+    "first": 901.7145840000001,
+    "warm": 418.72925,
+    "raw": "dd17bcaf5152f13960d4f561ac9a97f0d3b1cf5e54dc8d43f6145a720d00b4fb",
+    "png": "ad78e59c01816853bbb6f079ba79694cbc3d5aa2fab9f24085863b3684325b83",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.3"
+      ],
+      [
+        "48",
+        "83.5"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 5.01,
+    "metal_init": 43.44,
+    "gpu_kernel": 364.37,
+    "gpu_render": 392.77,
+    "metal-nn_init": 4.93
+  },
+  {
+    "tag": "startup-speaker_light-09-base",
+    "scene": "speaker_light",
+    "label": "base",
+    "owner": 44188,
+    "seed": 365,
+    "first": 2040.7766669999999,
+    "warm": 413.723292,
+    "raw": "dd17bcaf5152f13960d4f561ac9a97f0d3b1cf5e54dc8d43f6145a720d00b4fb",
+    "png": "ad78e59c01816853bbb6f079ba79694cbc3d5aa2fab9f24085863b3684325b83",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.3"
+      ],
+      [
+        "48",
+        "83.5"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 1004.5,
+    "metal_init": 1042.42,
+    "gpu_kernel": 367.09,
+    "gpu_render": 536.93,
+    "metal-nn_init": 4.04
+  },
+  {
+    "tag": "startup-speaker_light-10-base",
+    "scene": "speaker_light",
+    "label": "base",
+    "owner": 44188,
+    "seed": 2027,
+    "first": 899.6486249999999,
+    "warm": 416.049042,
+    "raw": "4be701ce3db260d72641a25db2fa94513e57384840b4efd47885346fce0e115d",
+    "png": "be033bab11e0fb2f8a756bd8c52f4d205cd44caa0435db5e63bc109d79bbcb2c",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.5"
+      ],
+      [
+        "48",
+        "83.6"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 4.63,
+    "metal_init": 46.64,
+    "gpu_kernel": 360.78,
+    "gpu_render": 388.47,
+    "metal-nn_init": 3.87
+  },
+  {
+    "tag": "startup-speaker_light-10-guard",
+    "scene": "speaker_light",
+    "label": "guard",
+    "owner": 44188,
+    "seed": 2027,
+    "first": 2106.776917,
+    "warm": 414.273542,
+    "raw": "4be701ce3db260d72641a25db2fa94513e57384840b4efd47885346fce0e115d",
+    "png": "be033bab11e0fb2f8a756bd8c52f4d205cd44caa0435db5e63bc109d79bbcb2c",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.5"
+      ],
+      [
+        "48",
+        "83.6"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 1017.34,
+    "metal_init": 1059.08,
+    "gpu_kernel": 413.28,
+    "gpu_render": 582.62,
+    "metal-nn_init": 4.2
+  },
+  {
+    "tag": "startup-speaker_light-11-guard",
+    "scene": "speaker_light",
+    "label": "guard",
+    "owner": 44188,
+    "seed": 2027,
+    "first": 899.101917,
+    "warm": 415.83075,
+    "raw": "4be701ce3db260d72641a25db2fa94513e57384840b4efd47885346fce0e115d",
+    "png": "be033bab11e0fb2f8a756bd8c52f4d205cd44caa0435db5e63bc109d79bbcb2c",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.5"
+      ],
+      [
+        "48",
+        "83.6"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 4.41,
+    "metal_init": 46.34,
+    "gpu_kernel": 360.65,
+    "gpu_render": 387.6,
+    "metal-nn_init": 4.46
+  },
+  {
+    "tag": "startup-speaker_light-11-base",
+    "scene": "speaker_light",
+    "label": "base",
+    "owner": 44188,
+    "seed": 2027,
+    "first": 2076.722584,
+    "warm": 414.100875,
+    "raw": "4be701ce3db260d72641a25db2fa94513e57384840b4efd47885346fce0e115d",
+    "png": "be033bab11e0fb2f8a756bd8c52f4d205cd44caa0435db5e63bc109d79bbcb2c",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.5"
+      ],
+      [
+        "48",
+        "83.6"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 1002.16,
+    "metal_init": 1041.35,
+    "gpu_kernel": 370.37,
+    "gpu_render": 544.13,
+    "metal-nn_init": 4.02
+  }
+]

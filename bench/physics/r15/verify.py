@@ -214,6 +214,28 @@ def check_controls():
         rows = [r for r in rep if r["pair"]==kind]
         assert len(rows)==n and max(r["peak"] for r in rows)==1 and max(r["pixels"] for r in rows)==5054
 
+def check_startup():
+    original = read("startup-first")
+    control = {r["tag"]:r for group in ("physics","products") for r in read(group)}
+    assert len(original)==len(control)==64
+    for r in original:
+        rec = control[r["tag"]]
+        for k in ("warm","scene","label","raw","png","owner","active"):
+            assert r[k]==rec[k]
+        close(r["first"],rec["row"]["first_ms"])
+    for name in ("plane","opaque","phone_dark","speaker_light"):
+        group = read("startup-"+name)
+        assert len(group)==24 and len({r["owner"] for r in group})==1
+        for i in range(12):
+            a,b = group[2*i:2*i+2]
+            assert [a["label"],b["label"]]==(["guard","base"] if i%2 else ["base","guard"])
+            assert a["scene"]==b["scene"]==name and a["seed"]==b["seed"]==SEEDS[(i//2)%2]
+            assert a["active"]==b["active"]
+            for r in (a,b):
+                assert r["first"]>r["gpu_kernel"]>0 and r["metal_init"]>0
+        print("first",name,"%.2f -> %.2f ms" % tuple(median(
+            r["first"] for r in group if r["label"]==k) for k in ("base","guard")))
+
 def check_tests(signed):
     reg = read("regression")
     assert [(r["label"],len(r["tests"]),r["exit"]) for r in reg]==[("base",1,101),("guard",1,0),("guard",7,0)]
@@ -248,8 +270,9 @@ def main():
         check_boards(z)
         check_raw(z,signed)
     check_controls()
+    check_startup()
     check_tests(signed)
-    print("OK | 34 frames, 159 crops, 17 raw/post pairs, 32 control pairs, 6 black films, regression and stack")
+    print("OK | 34 frames, 159 crops, 17 raw/post pairs, 32 control pairs, 48 startup pairs, 6 black films, regression and stack")
 
 if __name__=="__main__":
     main()

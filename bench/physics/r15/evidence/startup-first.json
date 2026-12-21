@@ -1,0 +1,2034 @@
+[
+  {
+    "tag": "physics-00-base-365",
+    "scene": "opaque",
+    "label": "base",
+    "owner": 29551,
+    "seed": 365,
+    "first": 1427.976792,
+    "warm": 111.25725,
+    "raw": "06357313ab669f0273543f11965af472bab6be80d62c63f3c1b5fe775ea97c27",
+    "png": "23232a35f4abe9f04c1460842fd2f301a2ccc2bb66ec0bbdcc1ef1072efbd2ca",
+    "active": [],
+    "metal_library": 1086.84,
+    "metal_init": 1124.41,
+    "gpu_kernel": 106.22,
+    "gpu_render": 282.25,
+    "metal-nn_init": 288.17
+  },
+  {
+    "tag": "physics-01-guard-365",
+    "scene": "opaque",
+    "label": "guard",
+    "owner": 29551,
+    "seed": 365,
+    "first": 1510.536209,
+    "warm": 110.800709,
+    "raw": "06357313ab669f0273543f11965af472bab6be80d62c63f3c1b5fe775ea97c27",
+    "png": "23232a35f4abe9f04c1460842fd2f301a2ccc2bb66ec0bbdcc1ef1072efbd2ca",
+    "active": [],
+    "metal_library": 1161.06,
+    "metal_init": 1200.01,
+    "gpu_kernel": 113.26,
+    "gpu_render": 287.07,
+    "metal-nn_init": 296.82
+  },
+  {
+    "tag": "physics-02-guard-365",
+    "scene": "plane",
+    "label": "guard",
+    "owner": 29551,
+    "seed": 365,
+    "first": 267.16525,
+    "warm": 13.207625,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 4.8,
+    "metal_init": 45.66,
+    "gpu_kernel": 10.67,
+    "gpu_render": 209.48,
+    "metal-nn_init": 4.51
+  },
+  {
+    "tag": "physics-03-base-365",
+    "scene": "plane",
+    "label": "base",
+    "owner": 29551,
+    "seed": 365,
+    "first": 1326.002333,
+    "warm": 13.980333,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 1069.32,
+    "metal_init": 1107.23,
+    "gpu_kernel": 15.58,
+    "gpu_render": 205.65,
+    "metal-nn_init": null
+  },
+  {
+    "tag": "physics-04-guard-365",
+    "scene": "opaque",
+    "label": "guard",
+    "owner": 29551,
+    "seed": 365,
+    "first": 1500.3550420000001,
+    "warm": 110.8145,
+    "raw": "06357313ab669f0273543f11965af472bab6be80d62c63f3c1b5fe775ea97c27",
+    "png": "23232a35f4abe9f04c1460842fd2f301a2ccc2bb66ec0bbdcc1ef1072efbd2ca",
+    "active": [],
+    "metal_library": 1154.6,
+    "metal_init": 1193.57,
+    "gpu_kernel": 112.37,
+    "gpu_render": 284.37,
+    "metal-nn_init": 280.97
+  },
+  {
+    "tag": "physics-05-base-365",
+    "scene": "opaque",
+    "label": "base",
+    "owner": 29551,
+    "seed": 365,
+    "first": 1398.9959999999999,
+    "warm": 112.46625,
+    "raw": "06357313ab669f0273543f11965af472bab6be80d62c63f3c1b5fe775ea97c27",
+    "png": "23232a35f4abe9f04c1460842fd2f301a2ccc2bb66ec0bbdcc1ef1072efbd2ca",
+    "active": [],
+    "metal_library": 1054.22,
+    "metal_init": 1090.2,
+    "gpu_kernel": 115.16,
+    "gpu_render": 286.15,
+    "metal-nn_init": 308.66
+  },
+  {
+    "tag": "physics-06-base-365",
+    "scene": "plane",
+    "label": "base",
+    "owner": 29551,
+    "seed": 365,
+    "first": 284.894834,
+    "warm": 13.293792,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 5.26,
+    "metal_init": 48.48,
+    "gpu_kernel": 10.51,
+    "gpu_render": 222.93,
+    "metal-nn_init": 6.94
+  },
+  {
+    "tag": "physics-07-guard-365",
+    "scene": "plane",
+    "label": "guard",
+    "owner": 29551,
+    "seed": 365,
+    "first": 1218.08575,
+    "warm": 13.5305,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 1105.98,
+    "metal_init": 1147.26,
+    "gpu_kernel": 17.03,
+    "gpu_render": 58.67,
+    "metal-nn_init": null
+  },
+  {
+    "tag": "physics-08-base-2027",
+    "scene": "opaque",
+    "label": "base",
+    "owner": 29551,
+    "seed": 2027,
+    "first": 1439.4069169999998,
+    "warm": 111.104,
+    "raw": "261686f9b8ebcc2ae507c95cb3e1363d84bfbc4ab93e9b41b3257e095084e406",
+    "png": "ea59d9994c76db4cee7183c621e82beea09763a9a9d31ab9c911fb0f5fded92e",
+    "active": [],
+    "metal_library": 1083.62,
+    "metal_init": 1122.1,
+    "gpu_kernel": 114.2,
+    "gpu_render": 293.27,
+    "metal-nn_init": 307.65
+  },
+  {
+    "tag": "physics-09-guard-2027",
+    "scene": "opaque",
+    "label": "guard",
+    "owner": 29551,
+    "seed": 2027,
+    "first": 1427.061584,
+    "warm": 110.848917,
+    "raw": "261686f9b8ebcc2ae507c95cb3e1363d84bfbc4ab93e9b41b3257e095084e406",
+    "png": "ea59d9994c76db4cee7183c621e82beea09763a9a9d31ab9c911fb0f5fded92e",
+    "active": [],
+    "metal_library": 1072.84,
+    "metal_init": 1116.96,
+    "gpu_kernel": 114.4,
+    "gpu_render": 286.77,
+    "metal-nn_init": 278.6
+  },
+  {
+    "tag": "physics-10-guard-2027",
+    "scene": "plane",
+    "label": "guard",
+    "owner": 29551,
+    "seed": 2027,
+    "first": 126.46595799999999,
+    "warm": 12.8775,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 4.67,
+    "metal_init": 45.47,
+    "gpu_kernel": 10.83,
+    "gpu_render": 69.12,
+    "metal-nn_init": 4.76
+  },
+  {
+    "tag": "physics-11-base-2027",
+    "scene": "plane",
+    "label": "base",
+    "owner": 29551,
+    "seed": 2027,
+    "first": 1313.685709,
+    "warm": 13.200792,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 1068.08,
+    "metal_init": 1109.2,
+    "gpu_kernel": 13.93,
+    "gpu_render": 193.2,
+    "metal-nn_init": null
+  },
+  {
+    "tag": "physics-12-guard-2027",
+    "scene": "opaque",
+    "label": "guard",
+    "owner": 29551,
+    "seed": 2027,
+    "first": 1343.106375,
+    "warm": 110.437375,
+    "raw": "261686f9b8ebcc2ae507c95cb3e1363d84bfbc4ab93e9b41b3257e095084e406",
+    "png": "ea59d9994c76db4cee7183c621e82beea09763a9a9d31ab9c911fb0f5fded92e",
+    "active": [],
+    "metal_library": 1002.41,
+    "metal_init": 1040.06,
+    "gpu_kernel": 114.15,
+    "gpu_render": 281.43,
+    "metal-nn_init": 259.44
+  },
+  {
+    "tag": "physics-13-base-2027",
+    "scene": "opaque",
+    "label": "base",
+    "owner": 29551,
+    "seed": 2027,
+    "first": 1425.943791,
+    "warm": 111.105792,
+    "raw": "261686f9b8ebcc2ae507c95cb3e1363d84bfbc4ab93e9b41b3257e095084e406",
+    "png": "ea59d9994c76db4cee7183c621e82beea09763a9a9d31ab9c911fb0f5fded92e",
+    "active": [],
+    "metal_library": 1075.1,
+    "metal_init": 1113.66,
+    "gpu_kernel": 114.16,
+    "gpu_render": 291.41,
+    "metal-nn_init": 286.46
+  },
+  {
+    "tag": "physics-14-base-2027",
+    "scene": "plane",
+    "label": "base",
+    "owner": 29551,
+    "seed": 2027,
+    "first": 252.873334,
+    "warm": 12.847124999999998,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 4.94,
+    "metal_init": 40.35,
+    "gpu_kernel": 11.17,
+    "gpu_render": 202.25,
+    "metal-nn_init": 3.85
+  },
+  {
+    "tag": "physics-15-guard-2027",
+    "scene": "plane",
+    "label": "guard",
+    "owner": 29551,
+    "seed": 2027,
+    "first": 253.98979100000003,
+    "warm": 12.713375000000001,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 4.37,
+    "metal_init": 43.53,
+    "gpu_kernel": 10.99,
+    "gpu_render": 198.91,
+    "metal-nn_init": 4.13
+  },
+  {
+    "tag": "physics-16-base-365",
+    "scene": "opaque",
+    "label": "base",
+    "owner": 29551,
+    "seed": 365,
+    "first": 348.532083,
+    "warm": 110.385708,
+    "raw": "06357313ab669f0273543f11965af472bab6be80d62c63f3c1b5fe775ea97c27",
+    "png": "23232a35f4abe9f04c1460842fd2f301a2ccc2bb66ec0bbdcc1ef1072efbd2ca",
+    "active": [],
+    "metal_library": 4.46,
+    "metal_init": 39.09,
+    "gpu_kernel": 109.02,
+    "gpu_render": 290.93,
+    "metal-nn_init": 4.03
+  },
+  {
+    "tag": "physics-17-guard-365",
+    "scene": "opaque",
+    "label": "guard",
+    "owner": 29551,
+    "seed": 365,
+    "first": 347.680875,
+    "warm": 109.995833,
+    "raw": "06357313ab669f0273543f11965af472bab6be80d62c63f3c1b5fe775ea97c27",
+    "png": "23232a35f4abe9f04c1460842fd2f301a2ccc2bb66ec0bbdcc1ef1072efbd2ca",
+    "active": [],
+    "metal_library": 4.38,
+    "metal_init": 40.63,
+    "gpu_kernel": 106.25,
+    "gpu_render": 288.14,
+    "metal-nn_init": 3.96
+  },
+  {
+    "tag": "physics-18-guard-365",
+    "scene": "plane",
+    "label": "guard",
+    "owner": 29551,
+    "seed": 365,
+    "first": 247.41116599999998,
+    "warm": 12.520708,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 4.62,
+    "metal_init": 40.87,
+    "gpu_kernel": 10.39,
+    "gpu_render": 196.24,
+    "metal-nn_init": 3.93
+  },
+  {
+    "tag": "physics-19-base-365",
+    "scene": "plane",
+    "label": "base",
+    "owner": 29551,
+    "seed": 365,
+    "first": 90.800125,
+    "warm": 12.393540999999999,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 4.73,
+    "metal_init": 40.14,
+    "gpu_kernel": 10.38,
+    "gpu_render": 40.52,
+    "metal-nn_init": 3.78
+  },
+  {
+    "tag": "physics-20-guard-365",
+    "scene": "opaque",
+    "label": "guard",
+    "owner": 29551,
+    "seed": 365,
+    "first": 356.409334,
+    "warm": 109.98558299999999,
+    "raw": "06357313ab669f0273543f11965af472bab6be80d62c63f3c1b5fe775ea97c27",
+    "png": "23232a35f4abe9f04c1460842fd2f301a2ccc2bb66ec0bbdcc1ef1072efbd2ca",
+    "active": [],
+    "metal_library": 5.15,
+    "metal_init": 39.05,
+    "gpu_kernel": 120.0,
+    "gpu_render": 299.61,
+    "metal-nn_init": 3.85
+  },
+  {
+    "tag": "physics-21-base-365",
+    "scene": "opaque",
+    "label": "base",
+    "owner": 29551,
+    "seed": 365,
+    "first": 359.06937500000004,
+    "warm": 110.44475,
+    "raw": "06357313ab669f0273543f11965af472bab6be80d62c63f3c1b5fe775ea97c27",
+    "png": "23232a35f4abe9f04c1460842fd2f301a2ccc2bb66ec0bbdcc1ef1072efbd2ca",
+    "active": [],
+    "metal_library": 5.29,
+    "metal_init": 48.16,
+    "gpu_kernel": 105.56,
+    "gpu_render": 288.99,
+    "metal-nn_init": 5.83
+  },
+  {
+    "tag": "physics-22-base-365",
+    "scene": "plane",
+    "label": "base",
+    "owner": 29551,
+    "seed": 365,
+    "first": 97.486125,
+    "warm": 12.834792,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 5.0,
+    "metal_init": 42.73,
+    "gpu_kernel": 10.66,
+    "gpu_render": 42.72,
+    "metal-nn_init": 4.77
+  },
+  {
+    "tag": "physics-23-guard-365",
+    "scene": "plane",
+    "label": "guard",
+    "owner": 29551,
+    "seed": 365,
+    "first": 259.41912499999995,
+    "warm": 12.951458,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 5.51,
+    "metal_init": 43.68,
+    "gpu_kernel": 10.38,
+    "gpu_render": 203.7,
+    "metal-nn_init": 5.3
+  },
+  {
+    "tag": "physics-24-base-2027",
+    "scene": "opaque",
+    "label": "base",
+    "owner": 29551,
+    "seed": 2027,
+    "first": 356.821125,
+    "warm": 110.10725000000001,
+    "raw": "261686f9b8ebcc2ae507c95cb3e1363d84bfbc4ab93e9b41b3257e095084e406",
+    "png": "ea59d9994c76db4cee7183c621e82beea09763a9a9d31ab9c911fb0f5fded92e",
+    "active": [],
+    "metal_library": 4.47,
+    "metal_init": 42.01,
+    "gpu_kernel": 110.82,
+    "gpu_render": 295.79,
+    "metal-nn_init": 4.05
+  },
+  {
+    "tag": "physics-25-guard-2027",
+    "scene": "opaque",
+    "label": "guard",
+    "owner": 29551,
+    "seed": 2027,
+    "first": 349.245833,
+    "warm": 109.93733399999999,
+    "raw": "261686f9b8ebcc2ae507c95cb3e1363d84bfbc4ab93e9b41b3257e095084e406",
+    "png": "ea59d9994c76db4cee7183c621e82beea09763a9a9d31ab9c911fb0f5fded92e",
+    "active": [],
+    "metal_library": 5.17,
+    "metal_init": 40.69,
+    "gpu_kernel": 105.31,
+    "gpu_render": 289.88,
+    "metal-nn_init": 4.59
+  },
+  {
+    "tag": "physics-26-guard-2027",
+    "scene": "plane",
+    "label": "guard",
+    "owner": 29551,
+    "seed": 2027,
+    "first": 253.783541,
+    "warm": 12.950291,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 4.28,
+    "metal_init": 43.28,
+    "gpu_kernel": 10.38,
+    "gpu_render": 199.52,
+    "metal-nn_init": 3.77
+  },
+  {
+    "tag": "physics-27-base-2027",
+    "scene": "plane",
+    "label": "base",
+    "owner": 29551,
+    "seed": 2027,
+    "first": 95.437125,
+    "warm": 13.090666,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 4.7,
+    "metal_init": 43.41,
+    "gpu_kernel": 10.64,
+    "gpu_render": 40.78,
+    "metal-nn_init": 4.86
+  },
+  {
+    "tag": "physics-28-guard-2027",
+    "scene": "opaque",
+    "label": "guard",
+    "owner": 29551,
+    "seed": 2027,
+    "first": 353.469833,
+    "warm": 110.17575000000001,
+    "raw": "261686f9b8ebcc2ae507c95cb3e1363d84bfbc4ab93e9b41b3257e095084e406",
+    "png": "ea59d9994c76db4cee7183c621e82beea09763a9a9d31ab9c911fb0f5fded92e",
+    "active": [],
+    "metal_library": 5.13,
+    "metal_init": 38.05,
+    "gpu_kernel": 114.34,
+    "gpu_render": 296.99,
+    "metal-nn_init": 4.87
+  },
+  {
+    "tag": "physics-29-base-2027",
+    "scene": "opaque",
+    "label": "base",
+    "owner": 29551,
+    "seed": 2027,
+    "first": 360.16479200000003,
+    "warm": 109.986584,
+    "raw": "261686f9b8ebcc2ae507c95cb3e1363d84bfbc4ab93e9b41b3257e095084e406",
+    "png": "ea59d9994c76db4cee7183c621e82beea09763a9a9d31ab9c911fb0f5fded92e",
+    "active": [],
+    "metal_library": 4.44,
+    "metal_init": 37.42,
+    "gpu_kernel": 105.58,
+    "gpu_render": 303.57,
+    "metal-nn_init": 4.37
+  },
+  {
+    "tag": "physics-30-base-2027",
+    "scene": "plane",
+    "label": "base",
+    "owner": 29551,
+    "seed": 2027,
+    "first": 99.843125,
+    "warm": 12.983333,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 5.74,
+    "metal_init": 46.21,
+    "gpu_kernel": 10.46,
+    "gpu_render": 42.72,
+    "metal-nn_init": 3.89
+  },
+  {
+    "tag": "physics-31-guard-2027",
+    "scene": "plane",
+    "label": "guard",
+    "owner": 29551,
+    "seed": 2027,
+    "first": 251.97941699999998,
+    "warm": 12.907416,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 5.14,
+    "metal_init": 41.92,
+    "gpu_kernel": 10.7,
+    "gpu_render": 199.66,
+    "metal-nn_init": 3.8
+  },
+  {
+    "tag": "products-00-base-365",
+    "scene": "phone_dark",
+    "label": "base",
+    "owner": 29545,
+    "seed": 365,
+    "first": 1015.125375,
+    "warm": 235.49758300000002,
+    "raw": "b2a3570f295606ab1dd9f2594faf9ca0108de155a36c309cf9bc757c1764683b",
+    "png": "405b16c2ab19e3e1ee2c60389b5e57cdb9539ebdf566e09f19cbbd7116409cae",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.5"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "metal_library": 4.82,
+    "metal_init": 50.25,
+    "gpu_kernel": 181.43,
+    "gpu_render": 376.16,
+    "metal-nn_init": 379.67
+  },
+  {
+    "tag": "products-01-guard-365",
+    "scene": "phone_dark",
+    "label": "guard",
+    "owner": 29545,
+    "seed": 365,
+    "first": 2314.739208,
+    "warm": 235.936541,
+    "raw": "c8b97e2b69c0f9f0e3485fac6d87920571c456c84f8e359fc6790cb680c71057",
+    "png": "bea0833c532752831caf040369652d91e00c05fc6c6b0408625e00c4a8a4a649",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.5"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "metal_library": 1310.26,
+    "metal_init": 1351.6,
+    "gpu_kernel": 181.83,
+    "gpu_render": 370.28,
+    "metal-nn_init": 526.6
+  },
+  {
+    "tag": "products-02-guard-365",
+    "scene": "speaker_light",
+    "label": "guard",
+    "owner": 29545,
+    "seed": 365,
+    "first": 1021.1358749999999,
+    "warm": 428.799375,
+    "raw": "dd17bcaf5152f13960d4f561ac9a97f0d3b1cf5e54dc8d43f6145a720d00b4fb",
+    "png": "ad78e59c01816853bbb6f079ba79694cbc3d5aa2fab9f24085863b3684325b83",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.3"
+      ],
+      [
+        "48",
+        "83.5"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 5.26,
+    "metal_init": 48.43,
+    "gpu_kernel": 368.0,
+    "gpu_render": 398.78,
+    "metal-nn_init": 4.48
+  },
+  {
+    "tag": "products-03-base-365",
+    "scene": "speaker_light",
+    "label": "base",
+    "owner": 29545,
+    "seed": 365,
+    "first": 1023.5832090000001,
+    "warm": 426.984708,
+    "raw": "dd17bcaf5152f13960d4f561ac9a97f0d3b1cf5e54dc8d43f6145a720d00b4fb",
+    "png": "ad78e59c01816853bbb6f079ba79694cbc3d5aa2fab9f24085863b3684325b83",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.3"
+      ],
+      [
+        "48",
+        "83.5"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 4.82,
+    "metal_init": 50.64,
+    "gpu_kernel": 366.48,
+    "gpu_render": 396.66,
+    "metal-nn_init": 4.94
+  },
+  {
+    "tag": "products-04-guard-365",
+    "scene": "phone_dark",
+    "label": "guard",
+    "owner": 29545,
+    "seed": 365,
+    "first": 829.2275420000001,
+    "warm": 234.4855,
+    "raw": "c8b97e2b69c0f9f0e3485fac6d87920571c456c84f8e359fc6790cb680c71057",
+    "png": "bea0833c532752831caf040369652d91e00c05fc6c6b0408625e00c4a8a4a649",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.5"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "metal_library": 4.92,
+    "metal_init": 47.41,
+    "gpu_kernel": 172.26,
+    "gpu_render": 202.52,
+    "metal-nn_init": 4.38
+  },
+  {
+    "tag": "products-05-base-365",
+    "scene": "phone_dark",
+    "label": "base",
+    "owner": 29545,
+    "seed": 365,
+    "first": 776.982959,
+    "warm": 230.6215,
+    "raw": "b2a3570f295606ab1dd9f2594faf9ca0108de155a36c309cf9bc757c1764683b",
+    "png": "405b16c2ab19e3e1ee2c60389b5e57cdb9539ebdf566e09f19cbbd7116409cae",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.5"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "metal_library": 4.61,
+    "metal_init": 46.86,
+    "gpu_kernel": 172.1,
+    "gpu_render": 201.87,
+    "metal-nn_init": 4.5
+  },
+  {
+    "tag": "products-06-base-365",
+    "scene": "speaker_light",
+    "label": "base",
+    "owner": 29545,
+    "seed": 365,
+    "first": 1026.742666,
+    "warm": 417.444125,
+    "raw": "dd17bcaf5152f13960d4f561ac9a97f0d3b1cf5e54dc8d43f6145a720d00b4fb",
+    "png": "ad78e59c01816853bbb6f079ba79694cbc3d5aa2fab9f24085863b3684325b83",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.3"
+      ],
+      [
+        "48",
+        "83.5"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 4.42,
+    "metal_init": 45.61,
+    "gpu_kernel": 364.81,
+    "gpu_render": 413.66,
+    "metal-nn_init": 6.04
+  },
+  {
+    "tag": "products-07-guard-365",
+    "scene": "speaker_light",
+    "label": "guard",
+    "owner": 29545,
+    "seed": 365,
+    "first": 982.180709,
+    "warm": 423.183792,
+    "raw": "dd17bcaf5152f13960d4f561ac9a97f0d3b1cf5e54dc8d43f6145a720d00b4fb",
+    "png": "ad78e59c01816853bbb6f079ba79694cbc3d5aa2fab9f24085863b3684325b83",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.3"
+      ],
+      [
+        "48",
+        "83.5"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 4.77,
+    "metal_init": 46.83,
+    "gpu_kernel": 365.3,
+    "gpu_render": 394.25,
+    "metal-nn_init": 5.66
+  },
+  {
+    "tag": "products-08-base-2027",
+    "scene": "phone_dark",
+    "label": "base",
+    "owner": 29545,
+    "seed": 2027,
+    "first": 768.772958,
+    "warm": 233.532708,
+    "raw": "6c10a8bc751dea395fdabfca4907ab1e0d24ef5f8b76fb926be54a3b2cf4754e",
+    "png": "2bd947b520dc7f78483521acbceeb0f6fdffee4f1a026ac543c4e26dafad102e",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.6"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "metal_library": 4.78,
+    "metal_init": 44.98,
+    "gpu_kernel": 173.05,
+    "gpu_render": 204.78,
+    "metal-nn_init": 5.18
+  },
+  {
+    "tag": "products-09-guard-2027",
+    "scene": "phone_dark",
+    "label": "guard",
+    "owner": 29545,
+    "seed": 2027,
+    "first": 788.453042,
+    "warm": 234.341709,
+    "raw": "85591e89888544078aab24e2e0f0de618696a25cf2f2ca75a702e441ae70d889",
+    "png": "3cf9501032540771ab5b967bdfa3b75771858dc652a8fad39e11a6d27418e9ab",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.6"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "metal_library": 4.67,
+    "metal_init": 47.68,
+    "gpu_kernel": 172.18,
+    "gpu_render": 202.28,
+    "metal-nn_init": 4.12
+  },
+  {
+    "tag": "products-10-guard-2027",
+    "scene": "speaker_light",
+    "label": "guard",
+    "owner": 29545,
+    "seed": 2027,
+    "first": 1020.79075,
+    "warm": 421.556292,
+    "raw": "4be701ce3db260d72641a25db2fa94513e57384840b4efd47885346fce0e115d",
+    "png": "be033bab11e0fb2f8a756bd8c52f4d205cd44caa0435db5e63bc109d79bbcb2c",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.5"
+      ],
+      [
+        "48",
+        "83.6"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 4.62,
+    "metal_init": 48.18,
+    "gpu_kernel": 367.52,
+    "gpu_render": 398.56,
+    "metal-nn_init": 6.25
+  },
+  {
+    "tag": "products-11-base-2027",
+    "scene": "speaker_light",
+    "label": "base",
+    "owner": 29545,
+    "seed": 2027,
+    "first": 961.8971250000001,
+    "warm": 419.787417,
+    "raw": "4be701ce3db260d72641a25db2fa94513e57384840b4efd47885346fce0e115d",
+    "png": "be033bab11e0fb2f8a756bd8c52f4d205cd44caa0435db5e63bc109d79bbcb2c",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.5"
+      ],
+      [
+        "48",
+        "83.6"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 4.78,
+    "metal_init": 44.73,
+    "gpu_kernel": 364.64,
+    "gpu_render": 396.21,
+    "metal-nn_init": 4.6
+  },
+  {
+    "tag": "products-12-guard-2027",
+    "scene": "phone_dark",
+    "label": "guard",
+    "owner": 29545,
+    "seed": 2027,
+    "first": 789.034542,
+    "warm": 231.058083,
+    "raw": "6c10a8bc751dea395fdabfca4907ab1e0d24ef5f8b76fb926be54a3b2cf4754e",
+    "png": "2bd947b520dc7f78483521acbceeb0f6fdffee4f1a026ac543c4e26dafad102e",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.6"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "metal_library": 5.55,
+    "metal_init": 51.0,
+    "gpu_kernel": 174.42,
+    "gpu_render": 204.32,
+    "metal-nn_init": 5.52
+  },
+  {
+    "tag": "products-13-base-2027",
+    "scene": "phone_dark",
+    "label": "base",
+    "owner": 29545,
+    "seed": 2027,
+    "first": 789.255084,
+    "warm": 232.01583300000001,
+    "raw": "85591e89888544078aab24e2e0f0de618696a25cf2f2ca75a702e441ae70d889",
+    "png": "3cf9501032540771ab5b967bdfa3b75771858dc652a8fad39e11a6d27418e9ab",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.6"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "metal_library": 4.61,
+    "metal_init": 42.98,
+    "gpu_kernel": 172.18,
+    "gpu_render": 203.35,
+    "metal-nn_init": 5.08
+  },
+  {
+    "tag": "products-14-base-2027",
+    "scene": "speaker_light",
+    "label": "base",
+    "owner": 29545,
+    "seed": 2027,
+    "first": 922.156875,
+    "warm": 419.392875,
+    "raw": "4be701ce3db260d72641a25db2fa94513e57384840b4efd47885346fce0e115d",
+    "png": "be033bab11e0fb2f8a756bd8c52f4d205cd44caa0435db5e63bc109d79bbcb2c",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.5"
+      ],
+      [
+        "48",
+        "83.6"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 4.7,
+    "metal_init": 46.56,
+    "gpu_kernel": 364.91,
+    "gpu_render": 392.03,
+    "metal-nn_init": 5.08
+  },
+  {
+    "tag": "products-15-guard-2027",
+    "scene": "speaker_light",
+    "label": "guard",
+    "owner": 29545,
+    "seed": 2027,
+    "first": 933.565875,
+    "warm": 420.055166,
+    "raw": "4be701ce3db260d72641a25db2fa94513e57384840b4efd47885346fce0e115d",
+    "png": "be033bab11e0fb2f8a756bd8c52f4d205cd44caa0435db5e63bc109d79bbcb2c",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.5"
+      ],
+      [
+        "48",
+        "83.6"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 4.8,
+    "metal_init": 45.52,
+    "gpu_kernel": 366.45,
+    "gpu_render": 396.03,
+    "metal-nn_init": 4.45
+  },
+  {
+    "tag": "products-16-base-365",
+    "scene": "phone_dark",
+    "label": "base",
+    "owner": 29545,
+    "seed": 365,
+    "first": 802.1653749999999,
+    "warm": 229.221917,
+    "raw": "c8b97e2b69c0f9f0e3485fac6d87920571c456c84f8e359fc6790cb680c71057",
+    "png": "bea0833c532752831caf040369652d91e00c05fc6c6b0408625e00c4a8a4a649",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.5"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "metal_library": 5.15,
+    "metal_init": 42.27,
+    "gpu_kernel": 171.88,
+    "gpu_render": 201.65,
+    "metal-nn_init": 3.96
+  },
+  {
+    "tag": "products-17-guard-365",
+    "scene": "phone_dark",
+    "label": "guard",
+    "owner": 29545,
+    "seed": 365,
+    "first": 742.704375,
+    "warm": 229.032958,
+    "raw": "c8b97e2b69c0f9f0e3485fac6d87920571c456c84f8e359fc6790cb680c71057",
+    "png": "bea0833c532752831caf040369652d91e00c05fc6c6b0408625e00c4a8a4a649",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.5"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "metal_library": 4.76,
+    "metal_init": 43.14,
+    "gpu_kernel": 171.72,
+    "gpu_render": 200.09,
+    "metal-nn_init": 5.3
+  },
+  {
+    "tag": "products-18-guard-365",
+    "scene": "speaker_light",
+    "label": "guard",
+    "owner": 29545,
+    "seed": 365,
+    "first": 983.334041,
+    "warm": 420.106583,
+    "raw": "dd17bcaf5152f13960d4f561ac9a97f0d3b1cf5e54dc8d43f6145a720d00b4fb",
+    "png": "ad78e59c01816853bbb6f079ba79694cbc3d5aa2fab9f24085863b3684325b83",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.3"
+      ],
+      [
+        "48",
+        "83.5"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 4.99,
+    "metal_init": 44.52,
+    "gpu_kernel": 363.04,
+    "gpu_render": 391.83,
+    "metal-nn_init": 4.97
+  },
+  {
+    "tag": "products-19-base-365",
+    "scene": "speaker_light",
+    "label": "base",
+    "owner": 29545,
+    "seed": 365,
+    "first": 980.8725830000001,
+    "warm": 421.893125,
+    "raw": "dd17bcaf5152f13960d4f561ac9a97f0d3b1cf5e54dc8d43f6145a720d00b4fb",
+    "png": "ad78e59c01816853bbb6f079ba79694cbc3d5aa2fab9f24085863b3684325b83",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.3"
+      ],
+      [
+        "48",
+        "83.5"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 4.97,
+    "metal_init": 45.9,
+    "gpu_kernel": 362.96,
+    "gpu_render": 391.74,
+    "metal-nn_init": 5.29
+  },
+  {
+    "tag": "products-20-guard-365",
+    "scene": "phone_dark",
+    "label": "guard",
+    "owner": 29545,
+    "seed": 365,
+    "first": 755.3747920000001,
+    "warm": 229.663917,
+    "raw": "b2a3570f295606ab1dd9f2594faf9ca0108de155a36c309cf9bc757c1764683b",
+    "png": "405b16c2ab19e3e1ee2c60389b5e57cdb9539ebdf566e09f19cbbd7116409cae",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.5"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "metal_library": 4.84,
+    "metal_init": 43.74,
+    "gpu_kernel": 170.9,
+    "gpu_render": 201.49,
+    "metal-nn_init": 4.7
+  },
+  {
+    "tag": "products-21-base-365",
+    "scene": "phone_dark",
+    "label": "base",
+    "owner": 29545,
+    "seed": 365,
+    "first": 775.57175,
+    "warm": 231.27383400000002,
+    "raw": "c8b97e2b69c0f9f0e3485fac6d87920571c456c84f8e359fc6790cb680c71057",
+    "png": "bea0833c532752831caf040369652d91e00c05fc6c6b0408625e00c4a8a4a649",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.5"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "metal_library": 4.7,
+    "metal_init": 44.51,
+    "gpu_kernel": 171.9,
+    "gpu_render": 200.41,
+    "metal-nn_init": 3.4
+  },
+  {
+    "tag": "products-22-base-365",
+    "scene": "speaker_light",
+    "label": "base",
+    "owner": 29545,
+    "seed": 365,
+    "first": 966.219,
+    "warm": 420.58170900000005,
+    "raw": "dd17bcaf5152f13960d4f561ac9a97f0d3b1cf5e54dc8d43f6145a720d00b4fb",
+    "png": "ad78e59c01816853bbb6f079ba79694cbc3d5aa2fab9f24085863b3684325b83",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.3"
+      ],
+      [
+        "48",
+        "83.5"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 5.01,
+    "metal_init": 42.64,
+    "gpu_kernel": 360.15,
+    "gpu_render": 389.71,
+    "metal-nn_init": 4.48
+  },
+  {
+    "tag": "products-23-guard-365",
+    "scene": "speaker_light",
+    "label": "guard",
+    "owner": 29545,
+    "seed": 365,
+    "first": 958.560875,
+    "warm": 417.897792,
+    "raw": "dd17bcaf5152f13960d4f561ac9a97f0d3b1cf5e54dc8d43f6145a720d00b4fb",
+    "png": "ad78e59c01816853bbb6f079ba79694cbc3d5aa2fab9f24085863b3684325b83",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.3"
+      ],
+      [
+        "48",
+        "83.5"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 4.86,
+    "metal_init": 44.38,
+    "gpu_kernel": 364.31,
+    "gpu_render": 394.13,
+    "metal-nn_init": 5.36
+  },
+  {
+    "tag": "products-24-base-2027",
+    "scene": "phone_dark",
+    "label": "base",
+    "owner": 29545,
+    "seed": 2027,
+    "first": 727.0561250000001,
+    "warm": 231.99675,
+    "raw": "6c10a8bc751dea395fdabfca4907ab1e0d24ef5f8b76fb926be54a3b2cf4754e",
+    "png": "2bd947b520dc7f78483521acbceeb0f6fdffee4f1a026ac543c4e26dafad102e",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.6"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "metal_library": 4.64,
+    "metal_init": 41.87,
+    "gpu_kernel": 169.86,
+    "gpu_render": 199.75,
+    "metal-nn_init": 4.26
+  },
+  {
+    "tag": "products-25-guard-2027",
+    "scene": "phone_dark",
+    "label": "guard",
+    "owner": 29545,
+    "seed": 2027,
+    "first": 765.043375,
+    "warm": 230.47925,
+    "raw": "644b94d38e694560bd4cab445eaddc20bc5d545d4c3238ee535e0231cd2e1d8a",
+    "png": "67ed389dbf1954a34a06992f66bccfc56d1ee45aa86b84d1404266ae5dcdb41b",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.6"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "metal_library": 5.42,
+    "metal_init": 46.56,
+    "gpu_kernel": 173.04,
+    "gpu_render": 204.28,
+    "metal-nn_init": 6.14
+  },
+  {
+    "tag": "products-26-guard-2027",
+    "scene": "speaker_light",
+    "label": "guard",
+    "owner": 29545,
+    "seed": 2027,
+    "first": 943.149625,
+    "warm": 419.808084,
+    "raw": "4be701ce3db260d72641a25db2fa94513e57384840b4efd47885346fce0e115d",
+    "png": "be033bab11e0fb2f8a756bd8c52f4d205cd44caa0435db5e63bc109d79bbcb2c",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.5"
+      ],
+      [
+        "48",
+        "83.6"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 4.84,
+    "metal_init": 44.6,
+    "gpu_kernel": 363.92,
+    "gpu_render": 392.28,
+    "metal-nn_init": 4.89
+  },
+  {
+    "tag": "products-27-base-2027",
+    "scene": "speaker_light",
+    "label": "base",
+    "owner": 29545,
+    "seed": 2027,
+    "first": 973.7587920000001,
+    "warm": 417.952291,
+    "raw": "4be701ce3db260d72641a25db2fa94513e57384840b4efd47885346fce0e115d",
+    "png": "be033bab11e0fb2f8a756bd8c52f4d205cd44caa0435db5e63bc109d79bbcb2c",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.5"
+      ],
+      [
+        "48",
+        "83.6"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 4.62,
+    "metal_init": 46.07,
+    "gpu_kernel": 364.19,
+    "gpu_render": 393.05,
+    "metal-nn_init": 5.49
+  },
+  {
+    "tag": "products-28-guard-2027",
+    "scene": "phone_dark",
+    "label": "guard",
+    "owner": 29545,
+    "seed": 2027,
+    "first": 771.420958,
+    "warm": 234.17587500000002,
+    "raw": "644b94d38e694560bd4cab445eaddc20bc5d545d4c3238ee535e0231cd2e1d8a",
+    "png": "67ed389dbf1954a34a06992f66bccfc56d1ee45aa86b84d1404266ae5dcdb41b",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.6"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "metal_library": 5.4,
+    "metal_init": 43.38,
+    "gpu_kernel": 173.44,
+    "gpu_render": 204.22,
+    "metal-nn_init": 4.26
+  },
+  {
+    "tag": "products-29-base-2027",
+    "scene": "phone_dark",
+    "label": "base",
+    "owner": 29545,
+    "seed": 2027,
+    "first": 734.9607080000001,
+    "warm": 231.747958,
+    "raw": "14f69fe40e3308ce84d44a63bf2c61cb0e2695b9f8f533dec2ec1ff857f75102",
+    "png": "5c716efa106188b525e75a85f59f854359796246fb879b37b834b8711d29d631",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.6"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "metal_library": 4.66,
+    "metal_init": 41.37,
+    "gpu_kernel": 169.8,
+    "gpu_render": 198.65,
+    "metal-nn_init": 3.81
+  },
+  {
+    "tag": "products-30-base-2027",
+    "scene": "speaker_light",
+    "label": "base",
+    "owner": 29545,
+    "seed": 2027,
+    "first": 970.503042,
+    "warm": 419.189916,
+    "raw": "4be701ce3db260d72641a25db2fa94513e57384840b4efd47885346fce0e115d",
+    "png": "be033bab11e0fb2f8a756bd8c52f4d205cd44caa0435db5e63bc109d79bbcb2c",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.5"
+      ],
+      [
+        "48",
+        "83.6"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 4.69,
+    "metal_init": 47.06,
+    "gpu_kernel": 365.98,
+    "gpu_render": 398.3,
+    "metal-nn_init": 4.72
+  },
+  {
+    "tag": "products-31-guard-2027",
+    "scene": "speaker_light",
+    "label": "guard",
+    "owner": 29545,
+    "seed": 2027,
+    "first": 982.464209,
+    "warm": 419.654417,
+    "raw": "4be701ce3db260d72641a25db2fa94513e57384840b4efd47885346fce0e115d",
+    "png": "be033bab11e0fb2f8a756bd8c52f4d205cd44caa0435db5e63bc109d79bbcb2c",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.5"
+      ],
+      [
+        "48",
+        "83.6"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "metal_library": 4.8,
+    "metal_init": 44.75,
+    "gpu_kernel": 364.97,
+    "gpu_render": 393.89,
+    "metal-nn_init": 4.55
+  }
+]

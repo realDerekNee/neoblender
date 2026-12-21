@@ -1,0 +1,626 @@
+[
+  {
+    "tag": "startup-plane-00-base",
+    "scene": "plane",
+    "label": "base",
+    "owner": 42557,
+    "seed": 365,
+    "first": 1212.242,
+    "warm": 12.867583999999999,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 972.44,
+    "metal_init": 1011.31,
+    "gpu_kernel": 16.81,
+    "gpu_render": 189.86,
+    "metal-nn_init": null
+  },
+  {
+    "tag": "startup-plane-00-guard",
+    "scene": "plane",
+    "label": "guard",
+    "owner": 42557,
+    "seed": 365,
+    "first": 1188.380958,
+    "warm": 13.046000000000001,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 949.34,
+    "metal_init": 988.57,
+    "gpu_kernel": 16.9,
+    "gpu_render": 188.85,
+    "metal-nn_init": null
+  },
+  {
+    "tag": "startup-plane-01-guard",
+    "scene": "plane",
+    "label": "guard",
+    "owner": 42557,
+    "seed": 365,
+    "first": 95.20774999999999,
+    "warm": 12.851625,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 4.53,
+    "metal_init": 42.31,
+    "gpu_kernel": 10.55,
+    "gpu_render": 42.01,
+    "metal-nn_init": null
+  },
+  {
+    "tag": "startup-plane-01-base",
+    "scene": "plane",
+    "label": "base",
+    "owner": 42557,
+    "seed": 365,
+    "first": 256.395875,
+    "warm": 25.972417,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 4.67,
+    "metal_init": 40.82,
+    "gpu_kernel": 25.76,
+    "gpu_render": 204.89,
+    "metal-nn_init": null
+  },
+  {
+    "tag": "startup-plane-02-base",
+    "scene": "plane",
+    "label": "base",
+    "owner": 42557,
+    "seed": 2027,
+    "first": 106.28770899999999,
+    "warm": 22.751459,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 4.48,
+    "metal_init": 43.17,
+    "gpu_kernel": 19.97,
+    "gpu_render": 52.38,
+    "metal-nn_init": null
+  },
+  {
+    "tag": "startup-plane-02-guard",
+    "scene": "plane",
+    "label": "guard",
+    "owner": 42557,
+    "seed": 2027,
+    "first": 105.286083,
+    "warm": 23.288084,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 4.48,
+    "metal_init": 40.25,
+    "gpu_kernel": 21.46,
+    "gpu_render": 54.12,
+    "metal-nn_init": null
+  },
+  {
+    "tag": "startup-plane-03-guard",
+    "scene": "plane",
+    "label": "guard",
+    "owner": 42557,
+    "seed": 2027,
+    "first": 107.587542,
+    "warm": 23.957584,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 4.66,
+    "metal_init": 42.6,
+    "gpu_kernel": 22.34,
+    "gpu_render": 54.11,
+    "metal-nn_init": null
+  },
+  {
+    "tag": "startup-plane-03-base",
+    "scene": "plane",
+    "label": "base",
+    "owner": 42557,
+    "seed": 2027,
+    "first": 110.009833,
+    "warm": 24.269833000000002,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 4.61,
+    "metal_init": 43.32,
+    "gpu_kernel": 23.02,
+    "gpu_render": 56.05,
+    "metal-nn_init": null
+  },
+  {
+    "tag": "startup-plane-04-base",
+    "scene": "plane",
+    "label": "base",
+    "owner": 42557,
+    "seed": 365,
+    "first": 111.813167,
+    "warm": 24.3195,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 4.46,
+    "metal_init": 42.23,
+    "gpu_kernel": 26.52,
+    "gpu_render": 58.46,
+    "metal-nn_init": null
+  },
+  {
+    "tag": "startup-plane-04-guard",
+    "scene": "plane",
+    "label": "guard",
+    "owner": 42557,
+    "seed": 365,
+    "first": 107.645167,
+    "warm": 22.645959,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 4.36,
+    "metal_init": 43.1,
+    "gpu_kernel": 20.82,
+    "gpu_render": 53.63,
+    "metal-nn_init": null
+  },
+  {
+    "tag": "startup-plane-05-guard",
+    "scene": "plane",
+    "label": "guard",
+    "owner": 42557,
+    "seed": 365,
+    "first": 108.8305,
+    "warm": 21.792208,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 4.41,
+    "metal_init": 45.62,
+    "gpu_kernel": 19.95,
+    "gpu_render": 51.96,
+    "metal-nn_init": null
+  },
+  {
+    "tag": "startup-plane-05-base",
+    "scene": "plane",
+    "label": "base",
+    "owner": 42557,
+    "seed": 365,
+    "first": 107.385667,
+    "warm": 21.189458000000002,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 4.42,
+    "metal_init": 43.8,
+    "gpu_kernel": 19.17,
+    "gpu_render": 52.3,
+    "metal-nn_init": null
+  },
+  {
+    "tag": "startup-plane-06-base",
+    "scene": "plane",
+    "label": "base",
+    "owner": 42557,
+    "seed": 2027,
+    "first": 107.992916,
+    "warm": 22.267875,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 4.58,
+    "metal_init": 44.55,
+    "gpu_kernel": 20.94,
+    "gpu_render": 52.74,
+    "metal-nn_init": null
+  },
+  {
+    "tag": "startup-plane-06-guard",
+    "scene": "plane",
+    "label": "guard",
+    "owner": 42557,
+    "seed": 2027,
+    "first": 111.42075,
+    "warm": 22.806875,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 4.87,
+    "metal_init": 45.45,
+    "gpu_kernel": 22.86,
+    "gpu_render": 55.07,
+    "metal-nn_init": null
+  },
+  {
+    "tag": "startup-plane-07-guard",
+    "scene": "plane",
+    "label": "guard",
+    "owner": 42557,
+    "seed": 2027,
+    "first": 105.323666,
+    "warm": 12.85525,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 4.89,
+    "metal_init": 44.64,
+    "gpu_kernel": 16.37,
+    "gpu_render": 49.62,
+    "metal-nn_init": null
+  },
+  {
+    "tag": "startup-plane-07-base",
+    "scene": "plane",
+    "label": "base",
+    "owner": 42557,
+    "seed": 2027,
+    "first": 96.998375,
+    "warm": 12.736416,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 4.59,
+    "metal_init": 42.46,
+    "gpu_kernel": 10.33,
+    "gpu_render": 43.51,
+    "metal-nn_init": null
+  },
+  {
+    "tag": "startup-plane-08-base",
+    "scene": "plane",
+    "label": "base",
+    "owner": 42557,
+    "seed": 365,
+    "first": 100.07904199999999,
+    "warm": 14.614834,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 4.87,
+    "metal_init": 45.4,
+    "gpu_kernel": 11.61,
+    "gpu_render": 43.6,
+    "metal-nn_init": null
+  },
+  {
+    "tag": "startup-plane-08-guard",
+    "scene": "plane",
+    "label": "guard",
+    "owner": 42557,
+    "seed": 365,
+    "first": 113.303958,
+    "warm": 24.660958,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 4.44,
+    "metal_init": 45.5,
+    "gpu_kernel": 24.19,
+    "gpu_render": 56.45,
+    "metal-nn_init": null
+  },
+  {
+    "tag": "startup-plane-09-guard",
+    "scene": "plane",
+    "label": "guard",
+    "owner": 42557,
+    "seed": 365,
+    "first": 102.538125,
+    "warm": 13.287375,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 4.59,
+    "metal_init": 42.58,
+    "gpu_kernel": 16.53,
+    "gpu_render": 48.91,
+    "metal-nn_init": null
+  },
+  {
+    "tag": "startup-plane-09-base",
+    "scene": "plane",
+    "label": "base",
+    "owner": 42557,
+    "seed": 365,
+    "first": 98.43829199999999,
+    "warm": 12.897084,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 4.5,
+    "metal_init": 44.7,
+    "gpu_kernel": 10.81,
+    "gpu_render": 42.97,
+    "metal-nn_init": null
+  },
+  {
+    "tag": "startup-plane-10-base",
+    "scene": "plane",
+    "label": "base",
+    "owner": 42557,
+    "seed": 2027,
+    "first": 96.627375,
+    "warm": 13.911959,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 4.6,
+    "metal_init": 42.69,
+    "gpu_kernel": 10.97,
+    "gpu_render": 42.9,
+    "metal-nn_init": null
+  },
+  {
+    "tag": "startup-plane-10-guard",
+    "scene": "plane",
+    "label": "guard",
+    "owner": 42557,
+    "seed": 2027,
+    "first": 105.53008299999999,
+    "warm": 22.828875,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 4.46,
+    "metal_init": 42.37,
+    "gpu_kernel": 19.07,
+    "gpu_render": 52.12,
+    "metal-nn_init": null
+  },
+  {
+    "tag": "startup-plane-11-guard",
+    "scene": "plane",
+    "label": "guard",
+    "owner": 42557,
+    "seed": 2027,
+    "first": 104.41925,
+    "warm": 12.696541,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 4.82,
+    "metal_init": 45.85,
+    "gpu_kernel": 15.52,
+    "gpu_render": 47.57,
+    "metal-nn_init": null
+  },
+  {
+    "tag": "startup-plane-11-base",
+    "scene": "plane",
+    "label": "base",
+    "owner": 42557,
+    "seed": 2027,
+    "first": 98.7565,
+    "warm": 13.238375,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "metal_library": 4.69,
+    "metal_init": 44.17,
+    "gpu_kernel": 10.46,
+    "gpu_render": 44.08,
+    "metal-nn_init": null
+  }
+]
