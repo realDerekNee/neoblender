@@ -1,0 +1,10 @@
+verified idle Studio worker 72020 (602, 59056, 28971, 216175, 44, 11193350291, 1149945082530958, 4)
+2026-12-20T16:04:56 lock 51535 Blender NB_PHYSICS_REFERENCE 0
+2026-12-20T16:04:57 end 51535 0
+
+00:00.270  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/tmpznw05n_a/tiles0.tga'
+Atlas RGB [(0, 223, 0), (0, 223, 0), (0, 223, 0), (223, 223, 223)] expected [(192, 192, 192), (192, 192, 192), (0, 223, 0), (223, 223, 223)]
+EXPECTED_BASELINE_FAILURE
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

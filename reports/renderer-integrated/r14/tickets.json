@@ -64,5 +64,49 @@
     "TAKE": "2026-12-20T15:34:22",
     "END": "2026-12-20T15:34:23",
     "RETURN": "2026-12-20T15:34:25"
+  },
+  "supplement": {
+    "ticket": "supplement",
+    "owner": "37951",
+    "status": 0,
+    "wait_s": 171,
+    "hold_s": 54,
+    "REQUEST": "2026-12-20T15:34:37",
+    "TAKE": "2026-12-20T15:37:28",
+    "END": "2026-12-20T15:38:22",
+    "RETURN": "2026-12-20T15:38:22"
+  },
+  "speaker_light": {
+    "ticket": "speaker_light",
+    "owner": "39956",
+    "status": 1,
+    "wait_s": 185,
+    "hold_s": 35,
+    "REQUEST": "2026-12-20T15:38:27",
+    "TAKE": "2026-12-20T15:41:32",
+    "END": "2026-12-20T15:42:07",
+    "RETURN": "2026-12-20T15:42:08"
+  },
+  "phone_144": {
+    "ticket": "phone_144",
+    "owner": "42707",
+    "status": 76,
+    "wait_s": 170,
+    "hold_s": 27,
+    "REQUEST": "2026-12-20T15:42:29",
+    "TAKE": "2026-12-20T15:45:19",
+    "END": "2026-12-20T15:45:46",
+    "RETURN": "2026-12-20T15:45:46"
+  },
+  "speaker_pixels": {
+    "ticket": "speaker_pixels",
+    "owner": "45090",
+    "status": 0,
+    "wait_s": 266,
+    "hold_s": 45,
+    "REQUEST": "2026-12-20T15:46:10",
+    "TAKE": "2026-12-20T15:50:36",
+    "END": "2026-12-20T15:51:21",
+    "RETURN": "2026-12-20T15:51:22"
   }
 }

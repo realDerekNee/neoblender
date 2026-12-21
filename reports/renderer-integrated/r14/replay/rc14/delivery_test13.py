@@ -49,18 +49,32 @@ class Delivery(unittest.TestCase):
         with self.assertRaises(ValueError):choose(dict(inputs,world_input=True,compositor=True))
 
     def test_blind_and_pilot_caps(self):
-        from delivery_large13 import extra_caps
-        self.assertEqual(extra_caps(True,False),(12,))
-        self.assertEqual(extra_caps(False,False),())
-        self.assertEqual(extra_caps(True,True),())
-        self.assertEqual(extra_caps(False,True),())
+        from delivery_large13 import primary_cap, extra_caps
+        for backend in ('production','instanced'):
+            self.assertEqual(primary_cap(backend,False),32)
+            self.assertEqual(primary_cap(backend,True),12 if backend=='instanced' else 32)
+            for final in (True,False):
+                self.assertEqual(extra_caps(final,True,backend),())
+                self.assertEqual(extra_caps(final,False,backend),(12,) if final and backend=='production' else ())
+        with self.assertRaises(ValueError):primary_cap('unknown',True)
+
+    def test_no_retired_glass_or_caustics(self):
+        from risk14 import glass_guard,water_guard,WATER_SEEDS
+        for cap in (160,192):
+            with self.assertRaises(ValueError):glass_guard('perfume_glass',cap)
+        for cap in (240,320,512):glass_guard('perfume_glass',cap)
+        flags=dict(NB_RENDER_CORE=0,NB_CORE_TRACE=0,NB_WAVEFRONT=1,NB_CORE_DIFFUSE=0,NB_ADAPTIVE=.005,
+                   NB_OIDN_PREFILTER='accurate',NB_OIDN_DEVICE='metal',DENOISE=1)
+        for seed in WATER_SEEDS:water_guard(dict(flags,SEED=seed),256,seed)
+        for cap,seed,extra in ((3072,42,{}),(256,42,{}),(3072,171,{}),(256,171,{'NB_CAUSTICS_TRANSPORT':'cascade'}),(256,353,{'NB_RENDER_CORE':1})):
+            with self.assertRaises(ValueError):water_guard(dict(flags,SEED=seed,**extra),cap,seed)
 
     def test_no_hang_replays(self):
         from risk14 import project_guard
         flags=dict(NB_BENCH_STOP_ON_RESET='1',NB_RENDER_CORE=0,NB_CORE_TRACE=0)
-        args=['target/int14/instanced','scratch',32,17431,3,'trial']
+        args=['target/int14/instanced','scratch',12,17431,3,'trial']
         project_guard('target/int14',args,flags)
-        for q in [args[:2]+[8,26713,3,'A'],['other/instanced']+args[1:]]:
+        for q in [args[:2]+[32,17431,3,'trial'],args[:2]+[8,26713,3,'A'],['other/instanced']+args[1:]]:
             with self.assertRaises(ValueError):project_guard('target/int14',q,flags)
         with self.assertRaises(ValueError):project_guard('target/int14',args,dict(flags,NB_TRIAL_VECTOR_SUPPORT=0))
         for h,cap,seed in [(360,128,42),(360,128,4523),(1080,152,17431),(1080,352,17431)]:
@@ -68,6 +82,23 @@ class Delivery(unittest.TestCase):
             with self.assertRaises(ValueError):project_guard('target/int14',['target/int14/production',json.dumps(job)],flags)
         job=dict(profile='scene',spp=32,seed=17431,runs=3,height=1080)
         project_guard('target/int14',['target/int14/production',json.dumps(job)],flags)
+
+    def test_animated_seed_isolation(self):
+        from types import SimpleNamespace as Obj
+        from seed14 import bind_seed,verify
+        channels=[Obj(data_path=k,mute=False) for k in ('cycles.seed','cycles.blur_glossy','frame_start')]
+        layer=Obj(strips=[Obj(channelbags=[Obj(fcurves=channels)])])
+        sc=Obj(name='main',frame_current=1,update_tag=lambda:None,animation_data=Obj(action=Obj(layers=[layer])))
+        r=bind_seed(sc)
+        self.assertEqual([c.mute for c in channels],[True,False,False])
+        self.assertEqual(bind_seed(sc)['muted'],[])
+        config=dict(sweep='256:233:1,256:9941:1')
+        st=dict(scene='main',frame=1)
+        r.update(job=config['sweep'],actual=[[256,233,1],[256,9941,1]])
+        verify([r],config,st)
+        r['actual'][1][1]=1
+        with self.assertRaises(AssertionError):verify([r],config,st)
+        with self.assertRaises(AssertionError):verify([],config,st)
 
     def test_dedicated_interval(self):
         for stamp in (d.START-1,d.STOP,d.STOP+20):

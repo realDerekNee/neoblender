@@ -1,0 +1,241 @@
+test_controls (unittest.loader._FailedTest.test_controls) ... ERROR
+test_bad_films (test_cross_reference.CrossReference.test_bad_films) ... ok
+test_full_gate_uses_raw_film_and_checks_development (test_cross_reference.CrossReference.test_full_gate_uses_raw_film_and_checks_development) ... ok
+test_raw_1080 (test_cross_reference.CrossReference.test_raw_1080) ... ok
+test_reference_gate (test_cross_reference.CrossReference.test_reference_gate) ... ok
+test_repeat_must_be_independent (test_cross_reference.CrossReference.test_repeat_must_be_independent) ... ok
+test_block_size (test_decompose.SplitTests.test_block_size) ... ok
+test_independent_errors (test_decompose.SplitTests.test_independent_errors) ... ok
+test_no_clipping (test_decompose.SplitTests.test_no_clipping) ... ok
+test_reject_duplicate_half_and_invalid_input (test_decompose.SplitTests.test_reject_duplicate_half_and_invalid_input) ... ok
+test_bump_only_mapped_image (test_height_fields.HeightFields.test_bump_only_mapped_image) ... ok
+test_encoded_mip_uses_pair_rounding_and_drops_odd_edge_before_flip (test_height_fields.HeightFields.test_encoded_mip_uses_pair_rounding_and_drops_odd_edge_before_flip) ... ok
+test_height_storage (test_height_fields.HeightFields.test_height_storage) ... ok
+test_invalid (test_height_fields.HeightFields.test_invalid) ... ok
+test_mix_before_luminance_and_wrap (test_height_fields.HeightFields.test_mix_before_luminance_and_wrap) ... ok
+test_native_product_preserves_grids_and_rejects_colored_masks (test_height_fields.HeightFields.test_native_product_preserves_grids_and_rejects_colored_masks) ... ok
+test_nested_mix_reuses_only_an_identical_unscaled_base (test_height_fields.HeightFields.test_nested_mix_reuses_only_an_identical_unscaled_base) ... ok
+test_nested_mix_shared_tile (test_height_fields.HeightFields.test_nested_mix_shared_tile) ... ok
+test_no_geometry_displacement_or_disabled_masking (test_height_fields.HeightFields.test_no_geometry_displacement_or_disabled_masking) ... ok
+test_shared_blue_displacement_and_modulated_bump (test_height_fields.HeightFields.test_shared_blue_displacement_and_modulated_bump) ... ok
+test_tangent_height_is_independent_of_rgb (test_height_fields.HeightFields.test_tangent_height_is_independent_of_rgb) ... ok
+test_y_and_transfer (test_height_fields.HeightFields.test_y_and_transfer) ... ok
+test_guide_ab_requires_same_beauty (test_noise_bands.NoiseBandsTests.test_guide_ab_requires_same_beauty) ... ok
+test_offline_guides_have_no_timing_and_preserve_each_source (test_noise_bands.NoiseBandsTests.test_offline_guides_have_no_timing_and_preserve_each_source) ... ok
+test_partition_with_nonlinear_display (test_noise_bands.NoiseBandsTests.test_partition_with_nonlinear_display) ... ok
+test_probe_cannot_relabel_one_radiance_as_two_seeds (test_noise_bands.NoiseBandsTests.test_probe_cannot_relabel_one_radiance_as_two_seeds) ... ok
+test_reject_empty_masks (test_noise_bands.NoiseBandsTests.test_reject_empty_masks) ... ok
+test_variance_is_ranked_by_pixel (test_noise_bands.NoiseBandsTests.test_variance_is_ranked_by_pixel) ... ok
+test_reference_ladder (unittest.loader._FailedTest.test_reference_ladder) ... ERROR
+test_detail_region (test_score.ReferenceTests.test_detail_region) ... ok
+test_gate (test_score.ReferenceTests.test_gate) ... ok
+test_independent_error (test_score.ReferenceTests.test_independent_error) ... ok
+test_no_resize (test_score.ReferenceTests.test_no_resize) ... ok
+test_reference_noise (test_score.ReferenceTests.test_reference_noise) ... ok
+test_same_blank_is_not_fidelity (test_score.ReferenceTests.test_same_blank_is_not_fidelity) ... ok
+test_corner_attribute_is_required_and_verified (test_snapshot.TestSnapshot.test_corner_attribute_is_required_and_verified) ... ERROR
+test_existing_target (test_snapshot.TestSnapshot.test_existing_target) ... ERROR
+test_fast_gi_uses_render_bounces_and_world_settings (test_snapshot.TestSnapshot.test_fast_gi_uses_render_bounces_and_world_settings) ... ERROR
+test_inputs_only (test_snapshot.TestSnapshot.test_inputs_only) ... ERROR
+test_malformed (test_snapshot.TestSnapshot.test_malformed) ... ERROR
+test_missing_capture (test_snapshot.TestSnapshot.test_missing_capture) ... ERROR
+test_only_exact_duplicate_interfaces (test_snapshot.TestSnapshot.test_only_exact_duplicate_interfaces) ... ERROR
+test_sources (test_snapshot.TestSnapshot.test_sources) ... ERROR
+test_mix_preserves_literal_precision_and_clamp_order (test_source_colors.SourceColorTests.test_mix_preserves_literal_precision_and_clamp_order) ... ok
+test_uv_image_keeps_original_grid_and_byte_space_mip (test_source_colors.SourceColorTests.test_uv_image_keeps_original_grid_and_byte_space_mip) ... ok
+test_ramp_endpoints_and_root_noise (test_strand_colors.StrandColors.test_ramp_endpoints_and_root_noise) ... ok
+test_reject_different_parameters (test_strand_colors.StrandColors.test_reject_different_parameters) ... ok
+test_box_handedness_and_unwrapped_corners (test_surface_maps.SurfaceMaps.test_box_handedness_and_unwrapped_corners) ... ok
+test_box_interpolation_and_displacement (test_surface_maps.SurfaceMaps.test_box_interpolation_and_displacement) ... ok
+test_box_longitude_seam_and_poles (test_surface_maps.SurfaceMaps.test_box_longitude_seam_and_poles) ... ok
+test_box_transforms_are_instance_specific (test_surface_maps.SurfaceMaps.test_box_transforms_are_instance_specific) ... ok
+test_box_without_uv_has_a_separate_tangent_chart (test_surface_maps.SurfaceMaps.test_box_without_uv_has_a_separate_tangent_chart) ... ok
+test_camera_dependency_rejected (test_surface_maps.SurfaceMaps.test_camera_dependency_rejected) ... ok
+test_color_gain_only_folds_a_constant_linear_hsv_value (test_surface_maps.SurfaceMaps.test_color_gain_only_folds_a_constant_linear_hsv_value) ... ok
+test_cutout_filter_input (test_surface_maps.SurfaceMaps.test_cutout_filter_input) ... ok
+test_data_maps_survive_shared_slots (test_surface_maps.SurfaceMaps.test_data_maps_survive_shared_slots) ... ok
+test_display_curve_roundtrip (test_surface_maps.SurfaceMaps.test_display_curve_roundtrip) ... ok
+test_fold_only_uniform_attributes_common_to_all_instances (test_surface_maps.SurfaceMaps.test_fold_only_uniform_attributes_common_to_all_instances) ... ok
+test_generated_requires_matching_vertices_in_every_layer (test_surface_maps.SurfaceMaps.test_generated_requires_matching_vertices_in_every_layer) ... ok
+test_generated_uses_original_texspace_not_solidified_depth (test_surface_maps.SurfaceMaps.test_generated_uses_original_texspace_not_solidified_depth) ... ok
+test_plane_rejects_view_dependent_coordinates_without_replacing_tiles (test_surface_maps.SurfaceMaps.test_plane_rejects_view_dependent_coordinates_without_replacing_tiles) ... ok
+test_quadratic_emitter_is_not_an_area_mean (test_surface_maps.SurfaceMaps.test_quadratic_emitter_is_not_an_area_mean) ... ok
+test_repeated_bump_keeps_original_texture_sizes (test_surface_maps.SurfaceMaps.test_repeated_bump_keeps_original_texture_sizes) ... ok
+test_solidify_retains_distinct_generated_depths_and_side_material (test_surface_maps.SurfaceMaps.test_solidify_retains_distinct_generated_depths_and_side_material) ... ok
+test_texture_mode_scales_inverse_uv_without_translating (test_surface_maps.SurfaceMaps.test_texture_mode_scales_inverse_uv_without_translating) ... ok
+test_trace_paths (unittest.loader._FailedTest.test_trace_paths) ... ERROR
+
+======================================================================
+ERROR: test_controls (unittest.loader._FailedTest.test_controls)
+----------------------------------------------------------------------
+ImportError: Failed to import test module: test_controls
+Traceback (most recent call last):
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/unittest/loader.py", line 396, in _find_test_path
+    module = self._get_module_from_name(name)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/unittest/loader.py", line 339, in _get_module_from_name
+    __import__(name)
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/candidate-prod14/bench/production/test_controls.py", line 12, in <module>
+    from run import light_proposal, require_panoramas, sampling_environment, scene_transport
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/candidate-prod14/bench/production/run.py", line 12, in <module>
+    import quiet
+ModuleNotFoundError: No module named 'quiet'
+
+
+======================================================================
+ERROR: test_reference_ladder (unittest.loader._FailedTest.test_reference_ladder)
+----------------------------------------------------------------------
+ImportError: Failed to import test module: test_reference_ladder
+Traceback (most recent call last):
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/unittest/loader.py", line 396, in _find_test_path
+    module = self._get_module_from_name(name)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/unittest/loader.py", line 339, in _get_module_from_name
+    __import__(name)
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/candidate-prod14/bench/production/test_reference_ladder.py", line 8, in <module>
+    from certify import check_repeat, error_stats, timed_job
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/candidate-prod14/bench/production/certify.py", line 15, in <module>
+    from reference_ladder import digest, inputs, status
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/candidate-prod14/bench/production/reference_ladder.py", line 16, in <module>
+    from run import BLENDER, ROOT, SCENES, quiet
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/candidate-prod14/bench/production/run.py", line 12, in <module>
+    import quiet
+ModuleNotFoundError: No module named 'quiet'
+
+
+======================================================================
+ERROR: test_corner_attribute_is_required_and_verified (test_snapshot.TestSnapshot.test_corner_attribute_is_required_and_verified)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/candidate-prod14/bench/production/test_snapshot.py", line 51, in setUp
+    tmp = tempfile.TemporaryDirectory(dir=Path("target"))
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/tempfile.py", line 886, in __init__
+    self.name = mkdtemp(suffix, prefix, dir)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/tempfile.py", line 384, in mkdtemp
+    _os.mkdir(file, 0o700)
+FileNotFoundError: [Errno 2] No such file or directory: 'target/tmpey1wjepm'
+
+======================================================================
+ERROR: test_existing_target (test_snapshot.TestSnapshot.test_existing_target)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/candidate-prod14/bench/production/test_snapshot.py", line 51, in setUp
+    tmp = tempfile.TemporaryDirectory(dir=Path("target"))
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/tempfile.py", line 886, in __init__
+    self.name = mkdtemp(suffix, prefix, dir)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/tempfile.py", line 384, in mkdtemp
+    _os.mkdir(file, 0o700)
+FileNotFoundError: [Errno 2] No such file or directory: 'target/tmpjfq8jqf3'
+
+======================================================================
+ERROR: test_fast_gi_uses_render_bounces_and_world_settings (test_snapshot.TestSnapshot.test_fast_gi_uses_render_bounces_and_world_settings)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/candidate-prod14/bench/production/test_snapshot.py", line 51, in setUp
+    tmp = tempfile.TemporaryDirectory(dir=Path("target"))
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/tempfile.py", line 886, in __init__
+    self.name = mkdtemp(suffix, prefix, dir)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/tempfile.py", line 384, in mkdtemp
+    _os.mkdir(file, 0o700)
+FileNotFoundError: [Errno 2] No such file or directory: 'target/tmphbeygj34'
+
+======================================================================
+ERROR: test_inputs_only (test_snapshot.TestSnapshot.test_inputs_only)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/candidate-prod14/bench/production/test_snapshot.py", line 51, in setUp
+    tmp = tempfile.TemporaryDirectory(dir=Path("target"))
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/tempfile.py", line 886, in __init__
+    self.name = mkdtemp(suffix, prefix, dir)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/tempfile.py", line 384, in mkdtemp
+    _os.mkdir(file, 0o700)
+FileNotFoundError: [Errno 2] No such file or directory: 'target/tmp_plcebyu'
+
+======================================================================
+ERROR: test_malformed (test_snapshot.TestSnapshot.test_malformed)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/candidate-prod14/bench/production/test_snapshot.py", line 51, in setUp
+    tmp = tempfile.TemporaryDirectory(dir=Path("target"))
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/tempfile.py", line 886, in __init__
+    self.name = mkdtemp(suffix, prefix, dir)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/tempfile.py", line 384, in mkdtemp
+    _os.mkdir(file, 0o700)
+FileNotFoundError: [Errno 2] No such file or directory: 'target/tmpbwm26701'
+
+======================================================================
+ERROR: test_missing_capture (test_snapshot.TestSnapshot.test_missing_capture)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/candidate-prod14/bench/production/test_snapshot.py", line 51, in setUp
+    tmp = tempfile.TemporaryDirectory(dir=Path("target"))
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/tempfile.py", line 886, in __init__
+    self.name = mkdtemp(suffix, prefix, dir)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/tempfile.py", line 384, in mkdtemp
+    _os.mkdir(file, 0o700)
+FileNotFoundError: [Errno 2] No such file or directory: 'target/tmpos_mta8j'
+
+======================================================================
+ERROR: test_only_exact_duplicate_interfaces (test_snapshot.TestSnapshot.test_only_exact_duplicate_interfaces)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/candidate-prod14/bench/production/test_snapshot.py", line 51, in setUp
+    tmp = tempfile.TemporaryDirectory(dir=Path("target"))
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/tempfile.py", line 886, in __init__
+    self.name = mkdtemp(suffix, prefix, dir)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/tempfile.py", line 384, in mkdtemp
+    _os.mkdir(file, 0o700)
+FileNotFoundError: [Errno 2] No such file or directory: 'target/tmpirusgs2d'
+
+======================================================================
+ERROR: test_sources (test_snapshot.TestSnapshot.test_sources)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/candidate-prod14/bench/production/test_snapshot.py", line 51, in setUp
+    tmp = tempfile.TemporaryDirectory(dir=Path("target"))
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/tempfile.py", line 886, in __init__
+    self.name = mkdtemp(suffix, prefix, dir)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/tempfile.py", line 384, in mkdtemp
+    _os.mkdir(file, 0o700)
+FileNotFoundError: [Errno 2] No such file or directory: 'target/tmpxl0pvv3p'
+
+======================================================================
+ERROR: test_trace_paths (unittest.loader._FailedTest.test_trace_paths)
+----------------------------------------------------------------------
+ImportError: Failed to import test module: test_trace_paths
+Traceback (most recent call last):
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/unittest/loader.py", line 396, in _find_test_path
+    module = self._get_module_from_name(name)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/unittest/loader.py", line 339, in _get_module_from_name
+    __import__(name)
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/candidate-prod14/bench/production/test_trace_paths.py", line 7, in <module>
+    from trace_paths import decode, interface_rehits, peaks
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/candidate-prod14/bench/production/trace_paths.py", line 11, in <module>
+    from run import quiet, require_panoramas, require_scene_transport
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/candidate-prod14/bench/production/run.py", line 12, in <module>
+    import quiet
+ModuleNotFoundError: No module named 'quiet'
+
+
+----------------------------------------------------------------------
+Ran 66 tests in 0.080s
+
+FAILED (errors=11)
+/var/folders/m0/tb_fmflx097gbljkw55mf3z40000gn/T/tmpl4dvbkf_/pair source RGB pixels differing per seed [6, 6]

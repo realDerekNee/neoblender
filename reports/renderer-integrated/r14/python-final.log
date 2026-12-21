@@ -1,0 +1,430 @@
+bench/core
+..tmpcn0hr2nk 2 groups, affected []
+tmpcn0hr2nk 2 groups, affected []
+tmpcn0hr2nk 2 groups, affected ['img', 'scene_cyclecontrol']
+..nbref q01_glass_transmission 1000
+nbref q01_glass_transmission 1000
+nbref q01_glass_transmission 1000
+nbref q01_glass_transmission 1000
+nbref q01_glass_transmission 1000
+................DISCARD low disk space before launch
+clear / flock + PID 39649 2026-12-20T15:38:00
+DISCARD low disk space
+....renderer-core / FIFO 39649 2026-12-20T15:38:00
+nb: Metal retry 1/1, restarting at sample 13
+DISCARD Metal retry nb: Metal retry 1/1, restarting at sample 13
+.......renderer-core / FIFO 39649 2026-12-20T15:38:00
+DISCARD lost lock
+.renderer-core / FIFO 39649 2026-12-20T15:38:00
+...renderer-core / FIFO 39649 2026-12-20T15:38:00
+...renderer-core / FIFO 39649 2026-12-20T15:38:00
+nb: Metal retry 1/1, restarting at sample 13
+DISCARD Metal retry nb: Metal retry 1/1, restarting at sample 13
+.renderer-core / FIFO 39649 2026-12-20T15:38:00
+.renderer-core / FIFO 39649 2026-12-20T15:38:00
+DISCARD child timeout
+..DISCARD collision or lost lock before launch
+DISCARD collision or lost lock before launch
+....DISCARD low memory before launch
+clear / flock + PID 39649 2026-12-20T15:38:00
+DISCARD low memory
+...........
+----------------------------------------------------------------------
+Ran 57 tests in 0.107s
+
+OK
+bench/caustics
+....................................End of single GPU round
+......
+----------------------------------------------------------------------
+Ran 42 tests in 0.156s
+
+OK
+bench/production
+............................../var/folders/m0/tb_fmflx097gbljkw55mf3z40000gn/T/tmpg2axtdnk/pair source RGB pixels differing per seed [6, 6]
+.....................................................
+----------------------------------------------------------------------
+Ran 83 tests in 0.161s
+
+OK
+bench/volume/v5
+....
+----------------------------------------------------------------------
+Ran 4 tests in 0.037s
+
+OK
+bench/video_denoise
+.......................................
+----------------------------------------------------------------------
+Ran 39 tests in 1.567s
+
+OK
+bench/eval/tests
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/score.py:30: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/tasks/hs04_vase_revolve/task.json' mode='r' encoding='UTF-8'>
+  t = json.load(open(os.path.join(d, "task.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/prompts.py:19: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/prompts/system_hb.md' mode='r' encoding='UTF-8'>
+  return open(os.path.join(PROMPTS, name)).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/prompts.py:24: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/SKILL.md' mode='r' encoding='UTF-8'>
+  return _read("system_hb.md").replace("{{SKILL_MD}}", open(SKILL_MD).read().strip())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/prompts.py:19: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/prompts/user.md' mode='r' encoding='UTF-8'>
+  return open(os.path.join(PROMPTS, name)).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/score.py:51: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/tasks/hs04_vase_revolve/ref.hb' mode='r' encoding='UTF-8'>
+  return open(os.path.join(task["dir"], REF_FILES[tool])).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+./Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/estimate.py:33: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/config/prices.json' mode='r' encoding='UTF-8'>
+  return json.load(open(PRICES_PATH))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/prompts.py:19: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/prompts/system_bpy.md' mode='r' encoding='UTF-8'>
+  return open(os.path.join(PROMPTS, name)).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/score.py:51: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/tasks/hs04_vase_revolve/ref_bpy.py' mode='r' encoding='UTF-8'>
+  return open(os.path.join(task["dir"], REF_FILES[tool])).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+plan: 3 model(s) x 1 tasks x 2 tracks x 1 samples = 6 attempts
+  anthropic:claude-opus-5-5          hb   est. cost low $0.08  mid $0.14  high $0.3  hard cap $0.37
+  anthropic:claude-opus-5-5          bpy  est. cost low $0.04  mid $0.1  high $0.27  hard cap $0.32
+  openai:gpt-6.2-astra               hb   est. cost low $0.12  mid $0.24  high $0.56  hard cap $0.71
+  openai:gpt-6.2-astra               bpy  est. cost low $0.06  mid $0.19  high $0.52  hard cap $0.64
+  google:gemini-4-carbon             hb   est. cost low $0.06  mid $0.12  high $0.29  hard cap $0.36
+  google:gemini-4-carbon             bpy  est. cost low $0.03  mid $0.1  high $0.26  hard cap $0.32
+  total estimate: mid $0.89, high $2.20, hard cap $2.72
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/prompts.py:19: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/prompts/system_hb.md' mode='r' encoding='UTF-8'>
+  return open(os.path.join(PROMPTS, name)).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/prompts.py:24: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/SKILL.md' mode='r' encoding='UTF-8'>
+  return _read("system_hb.md").replace("{{SKILL_MD}}", open(SKILL_MD).read().strip())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/prompts.py:19: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/prompts/system_bpy.md' mode='r' encoding='UTF-8'>
+  return open(os.path.join(PROMPTS, name)).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/run_eval.py:246: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/results/_test_mock_e2e/run.json' mode='w' encoding='UTF-8'>
+  json.dump(meta, open(os.path.join(run_dir, "run.json"), "w"), indent=1)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+preparing references ...
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/score.py:30: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/tasks/hs04_vase_revolve/task.json' mode='r' encoding='UTF-8'>
+  t = json.load(open(os.path.join(d, "task.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/score.py:51: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/tasks/hs04_vase_revolve/ref.hb' mode='r' encoding='UTF-8'>
+  return open(os.path.join(task["dir"], REF_FILES[tool])).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/score.py:61: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/.cache/refs/hs04_vase_revolve/hb/source.txt' mode='r' encoding='UTF-8'>
+  fresh = (not force and os.path.exists(stamp) and open(stamp).read() == src + repr(task["frames"])
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/score.py:69: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/.cache/refs/hs04_vase_revolve/hb/result.json' mode='r' encoding='UTF-8'>
+  res = json.load(open(os.path.join(wd, "result.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/facts.py:50: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/.cache/refs/hs04_vase_revolve/hb/facts.json' mode='r' encoding='UTF-8'>
+  d = json.load(open(path))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/score.py:51: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/tasks/hs04_vase_revolve/ref_bpy.py' mode='r' encoding='UTF-8'>
+  return open(os.path.join(task["dir"], REF_FILES[tool])).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/score.py:61: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/.cache/refs/hs04_vase_revolve/bpy/source.txt' mode='r' encoding='UTF-8'>
+  fresh = (not force and os.path.exists(stamp) and open(stamp).read() == src + repr(task["frames"])
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/score.py:69: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/.cache/refs/hs04_vase_revolve/bpy/result.json' mode='r' encoding='UTF-8'>
+  res = json.load(open(os.path.join(wd, "result.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/facts.py:104: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/.cache/refs/hs04_vase_revolve/bpy/facts.json' mode='r' encoding='UTF-8'>
+  d = json.load(open(path))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+running 6 attempt(s) (0 already done) with 3 job(s) ...
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/prompts.py:19: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/prompts/user.md' mode='r' encoding='UTF-8'>
+  return open(os.path.join(PROMPTS, name)).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/facts.py:50: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/results/_test_mock_e2e/work/openai_gpt-6.2-astra/hs04_vase_revolve/hb/s0/t0/facts.json' mode='r' encoding='UTF-8'>
+  d = json.load(open(path))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/facts.py:50: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/results/_test_mock_e2e/work/anthropic_claude-opus-5-5/hs04_vase_revolve/hb/s0/t0/facts.json' mode='r' encoding='UTF-8'>
+  d = json.load(open(path))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/execute.py:121: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/results/_test_mock_e2e/work/anthropic_claude-opus-5-5/hs04_vase_revolve/bpy/s0/t0/facts.json' mode='r' encoding='UTF-8'>
+  fj = json.load(open(facts))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/facts.py:104: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/results/_test_mock_e2e/work/anthropic_claude-opus-5-5/hs04_vase_revolve/bpy/s0/t0/facts.json' mode='r' encoding='UTF-8'>
+  d = json.load(open(path))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+[1/6] anthropic:claude-opus-5-5    hb  hs04_vase_revolve      s0 PASS   iou=1.0  $0.0449
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/facts.py:50: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/results/_test_mock_e2e/work/google_gemini-4-carbon/hs04_vase_revolve/hb/s0/t0/facts.json' mode='r' encoding='UTF-8'>
+  d = json.load(open(path))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+[2/6] anthropic:claude-opus-5-5    bpy hs04_vase_revolve      s0 PASS   iou=1.0  $0.0449
+[3/6] openai:gpt-6.2-astra         hb  hs04_vase_revolve      s0 PASS   iou=1.0  $0.1272
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/execute.py:121: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/results/_test_mock_e2e/work/openai_gpt-6.2-astra/hs04_vase_revolve/bpy/s0/t0/facts.json' mode='r' encoding='UTF-8'>
+  fj = json.load(open(facts))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/facts.py:104: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/results/_test_mock_e2e/work/openai_gpt-6.2-astra/hs04_vase_revolve/bpy/s0/t0/facts.json' mode='r' encoding='UTF-8'>
+  d = json.load(open(path))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/execute.py:121: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/results/_test_mock_e2e/work/google_gemini-4-carbon/hs04_vase_revolve/bpy/s0/t0/facts.json' mode='r' encoding='UTF-8'>
+  fj = json.load(open(facts))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/facts.py:104: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/results/_test_mock_e2e/work/google_gemini-4-carbon/hs04_vase_revolve/bpy/s0/t0/facts.json' mode='r' encoding='UTF-8'>
+  d = json.load(open(path))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+[4/6] openai:gpt-6.2-astra         bpy hs04_vase_revolve      s0 PASS   iou=1.0  $0.1272
+[5/6] google:gemini-4-carbon       hb  hs04_vase_revolve      s0 PASS   iou=1.0  $0.0440
+[6/6] google:gemini-4-carbon       bpy hs04_vase_revolve      s0 PASS   iou=1.0  $0.0440
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/run_eval.py:296: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/results/_test_mock_e2e/run.json' mode='w' encoding='UTF-8'>
+  json.dump(meta, open(os.path.join(run_dir, "run.json"), "w"), indent=1)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/report.py:17: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/results/_test_mock_e2e/attempts.jsonl' mode='r' encoding='UTF-8'>
+  for ln in open(path):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/report.py:130: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/results/_test_mock_e2e/summary.json' mode='w' encoding='UTF-8'>
+  json.dump(out, open(os.path.join(run_dir, "summary.json"), "w"), indent=1)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/report.py:131: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/results/_test_mock_e2e/summary.md' mode='w' encoding='UTF-8'>
+  open(os.path.join(run_dir, "summary.md"), "w").write(to_markdown(out, repair))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/run_eval.py:298: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/results/_test_mock_e2e/summary.md' mode='r' encoding='UTF-8'>
+  print(open(os.path.join(run_dir, "summary.md")).read())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+# Eval run `_test_mock_e2e`
+
+- started 2026-12-20T15:38:04, git `b01d63c0`, tasks 1, samples 1, repair off, max_tokens 16000, effort provider default, bpy prompt `bpy`, IoU threshold 0.85
+- prices verified: True
+
+## Overall
+
+| model | track | n | Pass@1 (95% CI) | Pass@1+repair | ran@1 | contract | IoU mean | IoU med (ran) | checks (ran) | hb lint err | in tok | out tok | code tok | cost $ | $/pass | latency s | exec s |
+|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| anthropic:claude-opus-5-5 | bpy | 1 | 100.0% (20.7%–100.0%) | – | 100.0% | 100.0% | 1.000 | 1.000 | – | – | 1234 | 2000 | 367 | 0.04 | 0.0449 | 0.0 | 0.74 |
+| anthropic:claude-opus-5-5 | hb | 1 | 100.0% (20.7%–100.0%) | – | 100.0% | 100.0% | 1.000 | 1.000 | – | 0.00 | 1234 | 2000 | 84 | 0.04 | 0.0449 | 0.0 | 0.28 |
+| google:gemini-4-carbon | bpy | 1 | 100.0% (20.7%–100.0%) | – | 100.0% | 100.0% | 1.000 | 1.000 | – | – | 1000 | 2000 | 367 | 0.04 | 0.0440 | 0.0 | 0.73 |
+| google:gemini-4-carbon | hb | 1 | 100.0% (20.7%–100.0%) | – | 100.0% | 100.0% | 1.000 | 1.000 | – | 0.00 | 1000 | 2000 | 84 | 0.04 | 0.0440 | 0.0 | 0.01 |
+| openai:gpt-6.2-astra | bpy | 1 | 100.0% (20.7%–100.0%) | – | 100.0% | 100.0% | 1.000 | 1.000 | – | – | 900 | 3000 | 367 | 0.13 | 0.1272 | 0.0 | 0.74 |
+| openai:gpt-6.2-astra | hb | 1 | 100.0% (20.7%–100.0%) | – | 100.0% | 100.0% | 1.000 | 1.000 | – | 0.00 | 900 | 3000 | 84 | 0.13 | 0.1272 | 0.0 | 0.28 |
+
+Fail reasons at first attempt:
+
+
+## hb vs bpy (paired by task, Pass@1)
+
+| model | tasks | hb better | bpy better | tied | mean Δ (hb − bpy) |
+|---|--:|--:|--:|--:|--:|
+| anthropic:claude-opus-5-5 | 1 | 0 | 0 | 1 | 0.0% |
+| google:gemini-4-carbon | 1 | 0 | 0 | 1 | 0.0% |
+| openai:gpt-6.2-astra | 1 | 0 | 0 | 1 | 0.0% |
+
+## By category (Pass@1)
+
+| category | anthropic:claude-opus-5-5 bpy | anthropic:claude-opus-5-5 hb | google:gemini-4-carbon bpy | google:gemini-4-carbon hb | openai:gpt-6.2-astra bpy | openai:gpt-6.2-astra hb |
+|---|--:|--:|--:|--:|--:|--:|
+| hard_surface | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% |
+
+## By task (passes / samples; `+r` = after repair)
+
+| task | anthropic:claude-opus-5-5 bpy | anthropic:claude-opus-5-5 hb | google:gemini-4-carbon bpy | google:gemini-4-carbon hb | openai:gpt-6.2-astra bpy | openai:gpt-6.2-astra hb |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|
+| hs04_vase_revolve | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 |
+
+results: bench/eval/results/_test_mock_e2e  (spent $0.43)
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/tests/test_offline.py:162: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/results/_test_mock_e2e/attempts.jsonl' mode='r' encoding='UTF-8'>
+  recs = [json.loads(l) for l in open(os.path.join(d, "attempts.jsonl"))]
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/tests/test_offline.py:168: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/results/_test_mock_e2e/summary.json' mode='r' encoding='UTF-8'>
+  s = json.load(open(os.path.join(d, "summary.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/estimate.py:33: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/config/prices.json' mode='r' encoding='UTF-8'>
+  return json.load(open(PRICES_PATH))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/score.py:30: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/tasks/hs05_loft_tower/task.json' mode='r' encoding='UTF-8'>
+  t = json.load(open(os.path.join(d, "task.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/score.py:51: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/tasks/hs05_loft_tower/ref.hb' mode='r' encoding='UTF-8'>
+  return open(os.path.join(task["dir"], REF_FILES[tool])).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/score.py:51: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/tasks/hs05_loft_tower/ref_bpy.py' mode='r' encoding='UTF-8'>
+  return open(os.path.join(task["dir"], REF_FILES[tool])).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+plan: 1 model(s) x 2 tasks x 2 tracks x 1 samples = 4 attempts
+  anthropic:claude-opus-5-5          hb   est. cost low $0.16  mid $0.28  high $0.61  hard cap $0.75
+  anthropic:claude-opus-5-5          bpy  est. cost low $0.07  mid $0.2  high $0.54  hard cap $0.65
+  total estimate: mid $0.48, high $1.15, hard cap $1.40
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/prompts.py:19: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/prompts/system_hb.md' mode='r' encoding='UTF-8'>
+  return open(os.path.join(PROMPTS, name)).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/prompts.py:24: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/SKILL.md' mode='r' encoding='UTF-8'>
+  return _read("system_hb.md").replace("{{SKILL_MD}}", open(SKILL_MD).read().strip())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/prompts.py:19: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/prompts/system_bpy.md' mode='r' encoding='UTF-8'>
+  return open(os.path.join(PROMPTS, name)).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/run_eval.py:246: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/results/_test_mock_e2e/run.json' mode='w' encoding='UTF-8'>
+  json.dump(meta, open(os.path.join(run_dir, "run.json"), "w"), indent=1)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+preparing references ...
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/score.py:30: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/tasks/hs04_vase_revolve/task.json' mode='r' encoding='UTF-8'>
+  t = json.load(open(os.path.join(d, "task.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/score.py:30: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/tasks/hs05_loft_tower/task.json' mode='r' encoding='UTF-8'>
+  t = json.load(open(os.path.join(d, "task.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/score.py:51: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/tasks/hs04_vase_revolve/ref.hb' mode='r' encoding='UTF-8'>
+  return open(os.path.join(task["dir"], REF_FILES[tool])).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/score.py:61: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/.cache/refs/hs04_vase_revolve/hb/source.txt' mode='r' encoding='UTF-8'>
+  fresh = (not force and os.path.exists(stamp) and open(stamp).read() == src + repr(task["frames"])
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/score.py:69: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/.cache/refs/hs04_vase_revolve/hb/result.json' mode='r' encoding='UTF-8'>
+  res = json.load(open(os.path.join(wd, "result.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/facts.py:50: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/.cache/refs/hs04_vase_revolve/hb/facts.json' mode='r' encoding='UTF-8'>
+  d = json.load(open(path))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/score.py:51: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/tasks/hs04_vase_revolve/ref_bpy.py' mode='r' encoding='UTF-8'>
+  return open(os.path.join(task["dir"], REF_FILES[tool])).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/score.py:61: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/.cache/refs/hs04_vase_revolve/bpy/source.txt' mode='r' encoding='UTF-8'>
+  fresh = (not force and os.path.exists(stamp) and open(stamp).read() == src + repr(task["frames"])
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/score.py:69: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/.cache/refs/hs04_vase_revolve/bpy/result.json' mode='r' encoding='UTF-8'>
+  res = json.load(open(os.path.join(wd, "result.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/facts.py:104: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/.cache/refs/hs04_vase_revolve/bpy/facts.json' mode='r' encoding='UTF-8'>
+  d = json.load(open(path))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/score.py:51: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/tasks/hs05_loft_tower/ref.hb' mode='r' encoding='UTF-8'>
+  return open(os.path.join(task["dir"], REF_FILES[tool])).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/score.py:61: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/.cache/refs/hs05_loft_tower/hb/source.txt' mode='r' encoding='UTF-8'>
+  fresh = (not force and os.path.exists(stamp) and open(stamp).read() == src + repr(task["frames"])
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/score.py:69: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/.cache/refs/hs05_loft_tower/hb/result.json' mode='r' encoding='UTF-8'>
+  res = json.load(open(os.path.join(wd, "result.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/facts.py:50: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/.cache/refs/hs05_loft_tower/hb/facts.json' mode='r' encoding='UTF-8'>
+  d = json.load(open(path))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/score.py:51: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/tasks/hs05_loft_tower/ref_bpy.py' mode='r' encoding='UTF-8'>
+  return open(os.path.join(task["dir"], REF_FILES[tool])).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/score.py:61: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/.cache/refs/hs05_loft_tower/bpy/source.txt' mode='r' encoding='UTF-8'>
+  fresh = (not force and os.path.exists(stamp) and open(stamp).read() == src + repr(task["frames"])
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/score.py:69: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/.cache/refs/hs05_loft_tower/bpy/result.json' mode='r' encoding='UTF-8'>
+  res = json.load(open(os.path.join(wd, "result.json")))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/facts.py:104: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/.cache/refs/hs05_loft_tower/bpy/facts.json' mode='r' encoding='UTF-8'>
+  d = json.load(open(path))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+running 4 attempt(s) (0 already done) with 1 job(s) ...
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/prompts.py:19: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/prompts/user.md' mode='r' encoding='UTF-8'>
+  return open(os.path.join(PROMPTS, name)).read()
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/facts.py:50: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/results/_test_mock_e2e/work/anthropic_claude-opus-5-5/hs04_vase_revolve/hb/s0/t0/facts.json' mode='r' encoding='UTF-8'>
+  d = json.load(open(path))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+[1/4] anthropic:claude-opus-5-5    hb  hs04_vase_revolve      s0 PASS   iou=1.0  $0.0449
+[2/4] anthropic:claude-opus-5-5    bpy hs04_vase_revolve      s0 skipped_budget iou=None  $0.0000
+[3/4] anthropic:claude-opus-5-5    hb  hs05_loft_tower        s0 skipped_budget iou=None  $0.0000
+[4/4] anthropic:claude-opus-5-5    bpy hs05_loft_tower        s0 skipped_budget iou=None  $0.0000
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/run_eval.py:296: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/results/_test_mock_e2e/run.json' mode='w' encoding='UTF-8'>
+  json.dump(meta, open(os.path.join(run_dir, "run.json"), "w"), indent=1)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/report.py:17: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/results/_test_mock_e2e/attempts.jsonl' mode='r' encoding='UTF-8'>
+  for ln in open(path):
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/report.py:130: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/results/_test_mock_e2e/summary.json' mode='w' encoding='UTF-8'>
+  json.dump(out, open(os.path.join(run_dir, "summary.json"), "w"), indent=1)
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/report.py:131: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/results/_test_mock_e2e/summary.md' mode='w' encoding='UTF-8'>
+  open(os.path.join(run_dir, "summary.md"), "w").write(to_markdown(out, repair))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/run_eval.py:298: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/results/_test_mock_e2e/summary.md' mode='r' encoding='UTF-8'>
+  print(open(os.path.join(run_dir, "summary.md")).read())
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+# Eval run `_test_mock_e2e`
+
+- started 2026-12-20T15:38:07, git `b01d63c0`, tasks 2, samples 1, repair off, max_tokens 16000, effort provider default, bpy prompt `bpy`, IoU threshold 0.85
+- prices verified: True
+
+## Overall
+
+| model | track | n | Pass@1 (95% CI) | Pass@1+repair | ran@1 | contract | IoU mean | IoU med (ran) | checks (ran) | hb lint err | in tok | out tok | code tok | cost $ | $/pass | latency s | exec s |
+|---|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| anthropic:claude-opus-5-5 | bpy | 0 | – | – | – | – | – | – | – | – | – | – | – | – | – | – | – |
+| anthropic:claude-opus-5-5 | hb | 1 | 100.0% (20.7%–100.0%) | – | 100.0% | 100.0% | 1.000 | 1.000 | – | 0.00 | 1234 | 2000 | 84 | 0.04 | 0.0449 | 0.0 | 0.01 |
+
+API errors / budget skips (excluded from rates): anthropic:claude-opus-5-5/bpy: 0 err, 2 skipped, anthropic:claude-opus-5-5/hb: 0 err, 1 skipped
+
+Fail reasons at first attempt:
+
+
+## By category (Pass@1)
+
+| category | anthropic:claude-opus-5-5 bpy | anthropic:claude-opus-5-5 hb |
+|---|--:|--:|
+| hard_surface | – | 100.0% |
+
+## By task (passes / samples; `+r` = after repair)
+
+| task | anthropic:claude-opus-5-5 bpy | anthropic:claude-opus-5-5 hb |
+|---|:-:|:-:|
+| hs04_vase_revolve | – | 1/1 |
+| hs05_loft_tower | – | – |
+
+results: bench/eval/results/_test_mock_e2e  (spent $0.04)
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/tests/test_offline.py:174: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/results/_test_mock_e2e/attempts.jsonl' mode='r' encoding='UTF-8'>
+  recs = [json.loads(l) for l in open(os.path.join(d, "attempts.jsonl"))]
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+...../Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/lib/estimate.py:33: ResourceWarning: unclosed file <_io.TextIOWrapper name='/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/eval/config/prices.json' mode='r' encoding='UTF-8'>
+  return json.load(open(PRICES_PATH))
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+plan: 1 model(s) x 1 tasks x 2 tracks x 1 samples = 2 attempts
+  anthropic:claude-opus-5-5          hb   est. cost low $0.08  mid $0.14  high $0.3  hard cap $0.37
+  anthropic:claude-opus-5-5          bpy  est. cost low $0.04  mid $0.1  high $0.27  hard cap $0.32
+  total estimate: mid $0.24, high $0.57, hard cap $0.69
+REFUSING: paid models requested without --approve-spend USD (DK approval required before spending).
+plan: 1 model(s) x 1 tasks x 2 tracks x 1 samples = 2 attempts
+  anthropic:claude-opus-5-5          hb   est. cost low $0.08  mid $0.14  high $0.3  hard cap $0.37
+  anthropic:claude-opus-5-5          bpy  est. cost low $0.04  mid $0.1  high $0.27  hard cap $0.32
+  total estimate: mid $0.24, high $0.57, hard cap $0.69
+REFUSING: mid estimate exceeds approved $0.00 (use --force-budget to start anyway; the run still stops at the budget).
+.
+----------------------------------------------------------------------
+Ran 7 tests in 5.473s
+
+OK
+reports/video-10x/round3
+....
+----------------------------------------------------------------------
+Ran 4 tests in 0.006s
+
+OK
+reports/video-10x/round10
+....
+----------------------------------------------------------------------
+Ran 4 tests in 0.423s
+
+OK
+reports/video-10x/round12
+.110.0 Yield GPU to other teams before first 31.0
+151.0 Yield GPU to other teams before next 31.0
+....
+----------------------------------------------------------------------
+Ran 5 tests in 0.049s
+
+OK
+reports/video-10x/round13
+....
+----------------------------------------------------------------------
+Ran 4 tests in 0.000s
+
+OK
+bench/integrated
+....................................................................
+----------------------------------------------------------------------
+Ran 68 tests in 0.300s
+
+OK
+.
+----------------------------------------------------------------------
+Ran 1 test in 0.091s
+
+OK

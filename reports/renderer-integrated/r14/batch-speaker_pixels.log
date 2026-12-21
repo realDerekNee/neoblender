@@ -1,0 +1,29 @@
+Sun Dec 20 15:50:36 PST 2026 TAKE speaker_pixels 45090
+target/int14/gpu_bench: OK
+target/int14/instanced: OK
+target/int14/libnbmesh.dylib: OK
+target/int14/neoblender: OK
+target/int14/production: OK
+target/int14/volume_frames: OK
+target/int14/volume_ir: OK
+VERIFIED 1458ecdc802da8571b0c753793793767eefe1b62 HEAD b01d63c0f4e8ca4da93e9744a49aa64746971833
+verified idle Studio worker 72020 (602, 58919, 28911, 215734, 44, 11104809250, 1149086240760250, 4)
+verified idle Studio worker 72020 (602, 58919, 28911, 215734, 44, 11104930583, 1149087291874291, 4)
+verified idle Studio worker 72020 (602, 58919, 28911, 215734, 44, 11105045958, 1149088349300083, 4)
+verified idle Studio worker 72020 (602, 58919, 28911, 215734, 44, 11105208166, 1149089407371333, 4)
+verified idle Studio worker 72020 (602, 58919, 28911, 215734, 44, 11105358583, 1149090447160708, 4)
+verified idle Studio worker 72020 (602, 58919, 28911, 215734, 44, 11105645875, 1149091507706583, 4)
+verified idle Studio worker 72020 (602, 58919, 28911, 215734, 44, 11105787083, 1149092561489291, 4)
+verified idle Studio worker 72020 (602, 58919, 28911, 215734, 44, 11105919458, 1149093610431291, 4)
+verified idle Studio worker 72020 (602, 58919, 28911, 215734, 44, 11106077208, 1149094671098625, 4)
+Sun Dec 20 15:50:46 2026 start combine-pixels 320 remaining
+Sun Dec 20 15:50:51 2026 start cycles 315 remaining
+Sun Dec 20 15:50:58 2026 result cycles 0 32 992.33 OPENIMAGEDENOISE 0.7586 -0.078
+Sun Dec 20 15:50:58 2026 start auto0.05-48-365 309 remaining
+Sun Dec 20 15:51:03 2026 result auto0.05 365 48 753.64 oidn-quality-metal 0.7955 -0.068
+Sun Dec 20 15:51:03 2026 start auto0.03-80-365 303 remaining
+Sun Dec 20 15:51:09 2026 result auto0.03 365 80 1175.56 oidn-quality-metal 0.7118 -0.015
+Sun Dec 20 15:51:09 2026 start auto0.03-80-2027 297 remaining
+Sun Dec 20 15:51:15 2026 result auto0.03 2027 80 1175.0 oidn-quality-metal 0.7116 -0.01
+Sun Dec 20 15:51:15 2026 start auto0.03-80-7919 292 remaining
+Sun Dec 20 15:51:21 2026 result auto0.03 7919 80 1173.57 oidn-quality-metal 0.6923 -0.013

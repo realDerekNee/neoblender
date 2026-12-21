@@ -1,0 +1,62 @@
+BPY: native NeoBlender kernel
+EXPORT /Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/ci-check14/native.glb: Exported GLB (2800 bytes) to /Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/ci-check14/native.glb
+SCENE: objs=1 meshes=1 tris=12 rigs=0 tracks=1 frames=1..10@24fps bounds=(0.40,-0.40,0.00)..(1.60,0.40,1.00)
+  Blue Box [mat=Blue tris=12 wt=ok] center=(1.00,0.00,0.50) size=(1.20,0.80,1.00)
+DONE: eval=0.02ms total=0.38ms
+LINT: CLEAN
+EXPECT: all 1 passed
+SCENE: objs=7 meshes=4 tris=4932 rigs=0 tracks=0 frames=0..0@30fps bounds=(-3.00,-3.00,-0.02)..(3.00,3.00,0.30)
+  bolt_1_0 [mat=gold tris=276 wt=ok] center=(-0.42,-0.20,0.10) size=(0.15,0.13,0.17)
+  bolt_1_1 [mat=gold tris=276 wt=ok] center=(-0.42,0.20,0.10) size=(0.15,0.13,0.17)
+  bolt_1_2 [mat=gold tris=276 wt=ok] center=(0.42,-0.20,0.10) size=(0.15,0.13,0.17)
+  bolt_1_3 [mat=gold tris=276 wt=ok] center=(0.42,0.20,0.10) size=(0.15,0.13,0.17)
+  collar [mat=brushed_aluminum tris=1304 wt=ok] center=(0.00,0.00,0.22) size=(0.56,0.56,0.16)
+  flange [mat=brushed_steel tris=2512 wt=ok] center=(0.00,0.00,0.07) size=(1.20,0.72,0.14)
+  floor [mat=checker_1 tris=12 wt=ok] center=(0.00,0.00,-0.01) size=(6.00,6.00,0.02)
+DONE: eval=6.35ms total=17.81ms
+LINT: CLEAN
+SCENE: objs=7 meshes=7 tris=4580 rigs=0 tracks=4 frames=0..60@30fps bounds=(-5.00,-5.00,-0.02)..(5.00,5.00,1.19)
+  accent_a [mat=car_paint_5 tris=576 wt=ok] center=(0.62,0.00,0.50) size=(0.16,0.16,0.55)
+  accent_b [mat=chrome tris=156 wt=ok] center=(-0.62,0.15,0.40) size=(0.24,0.24,0.36)
+  core_orb [mat=gold_4 tris=1216 wt=ok] center=(0.00,0.00,0.62) size=(0.36,0.36,0.36)
+  floor [mat=marble_1 tris=12 wt=ok] center=(0.00,0.00,-0.01) size=(10.00,10.00,0.02)
+  neon_ring [mat=emissive_cyan_2 tris=1344 wt=ok] center=(0.00,0.00,0.24) size=(1.76,1.76,0.04)
+  plinth [mat=walnut tris=476 wt=ok] center=(0.00,0.00,0.11) size=(1.90,1.90,0.22)
+  vessel [mat=clear_glass_3 tris=800 wt=ok] center=(0.00,0.00,0.70) size=(0.92,0.92,0.97)
+DONE: eval=1.23ms total=2.97ms
+LINT:
+INTERSECT[forearm_link <-> gripper]: depth=0.0850m
+INTERSECT[forearm_link <-> joint_elbow]: depth=0.1400m
+INTERSECT[forearm_link <-> upper_arm]: depth=0.1150m
+INTERSECT[joint_elbow <-> upper_arm]: depth=0.1550m
+SCENE: objs=8 meshes=8 tris=1944 rigs=1 tracks=1 frames=0..60@30fps bounds=(-4.00,-4.00,-0.02)..(4.00,4.00,1.36)
+  floor [mat=concrete_1 tris=12 wt=ok] center=(0.00,0.00,-0.01) size=(8.00,8.00,0.02)
+  forearm_link [mat=brushed_aluminum tris=400 wt=ok] center=(0.00,0.33,1.25) size=(0.15,0.70,0.15)
+  gripper [mat=emissive_cyan_3 tris=108 wt=ok] center=(0.00,0.68,1.25) size=(0.14,0.18,0.10)
+  joint_elbow [mat=chrome tris=520 wt=ok] center=(0.00,0.00,1.25) size=(0.23,0.23,0.23)
+  pedestal [mat=matte_black tris=284 wt=ok] center=(0.00,0.00,0.09) size=(0.84,0.84,0.18)
+  target_crate [mat=oak_wood tris=108 wt=ok] center=(0.55,0.65,0.14) size=(0.28,0.28,0.28)
+  turret [mat=titanium tris=112 wt=ok] center=(0.00,0.00,0.36) size=(0.40,0.40,0.37)
+  upper_arm [mat=car_paint_2 tris=400 wt=ok] center=(0.00,0.00,0.90) size=(0.19,0.19,0.78)
+DONE: eval=0.81ms total=2.39ms
+LINT: CLEAN
+SCENE: objs=12 meshes=5 tris=2948 rigs=0 tracks=3 frames=0..60@30fps bounds=(-8.00,-8.00,-0.02)..(8.00,8.00,3.10)
+  col_1_0 [mat=matte_white tris=188 wt=ok] center=(-2.40,-1.60,1.54) size=(0.36,0.36,2.60)
+  col_1_1 [mat=matte_white tris=188 wt=ok] center=(-0.80,-1.60,1.54) size=(0.36,0.36,2.60)
+  col_1_2 [mat=matte_white tris=188 wt=ok] center=(0.80,-1.60,1.54) size=(0.36,0.36,2.60)
+  col_1_3 [mat=matte_white tris=188 wt=ok] center=(2.40,-1.60,1.54) size=(0.36,0.36,2.60)
+  col_1_4 [mat=matte_white tris=188 wt=ok] center=(-2.40,1.60,1.54) size=(0.36,0.36,2.60)
+  col_1_5 [mat=matte_white tris=188 wt=ok] center=(-0.80,1.60,1.54) size=(0.36,0.36,2.60)
+  col_1_6 [mat=matte_white tris=188 wt=ok] center=(0.80,1.60,1.54) size=(0.36,0.36,2.60)
+  col_1_7 [mat=matte_white tris=188 wt=ok] center=(2.40,1.60,1.54) size=(0.36,0.36,2.60)
+  ground_slab [mat=concrete_1 tris=12 wt=ok] center=(0.00,0.00,-0.01) size=(16.00,16.00,0.02)
+  plaza [mat=marble_2 tris=28 wt=ok] center=(0.00,0.00,0.12) size=(6.00,4.40,0.24)
+  roof [mat=walnut tris=108 wt=ok] center=(0.00,0.00,2.97) size=(6.60,5.00,0.26)
+  sculpture [mat=gold_3 tris=1296 wt=ok] center=(0.00,0.00,1.25) size=(1.52,1.06,1.50)
+DONE: eval=0.83ms total=1.42ms
+
+> neoblender-three-interop@0.1.0 test
+> node test.mjs
+
+three capture: deterministic rigid animation, sampled skinning, texture channels, outline handling, bounded points and HDR environment diagnostics OK
+Three.js CLI roundtrip passed

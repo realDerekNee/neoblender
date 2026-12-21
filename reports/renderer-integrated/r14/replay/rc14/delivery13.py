@@ -33,7 +33,7 @@ def verify():
 
 def registry():
     return dict(head=f.FROZEN,machine='Mac mini M4 Pro 20 GPU 64 GiB',blender='5.3.0 02f0899d78e3',
-        start=START,stop=STOP,suite=list(FIRST),untuned=list(BLIND),blind_spp=32,
+        start=START,stop=STOP,suite=list(FIRST),untuned=list(BLIND),blind_spp=dict(cycles=32,production=32,instanced=12),
         runner=l.digest(MARK/'delivery.sha256'),runtime=l.digest(MARK/'runtime.sha256'),
         renderer=l.digest(MARK/'bench.sha256'))
 
@@ -137,7 +137,7 @@ def product(key,*,next_metal=False):
     l.disp=l.load(l.ref_path/'common.png')
     if next_metal and (l.o!=MARK or key!='phone_dark'):
         raise ValueError('new Metal pilot is not part of the frozen recipes')
-    l.base=l.o/'stills'/('phone_metal' if next_metal else key)
+    l.base=l.o/'stills'/('phone_144' if next_metal=='144' else 'phone_metal' if next_metal else key)
     l.cycap=RENDERERS[key]
     ctrl=l.cycles()
     # Never load the R8 explicit-core recipe. Use the same safe route in every product.
@@ -145,8 +145,12 @@ def product(key,*,next_metal=False):
     plan=l.read(MARK/'recipes.json')[key]
     if next_metal:
         # Start at the next untested tier. No imports from the interrupted CPU-denoiser process.
-        plan=plan[2:]
-        assert plan[0]==[128,.015]
+        if next_metal=='144':
+            plan=plan[3:]
+            assert plan[0]==[144,.017]
+        else:
+            plan=plan[2:]
+            assert plan[0]==[128,.015]
     for cap,s in plan:
         complete=True
         for seed in (365,2027,7919):

@@ -1,0 +1,9 @@
+verified idle Studio worker 72020 (602, 59077, 28980, 216244, 44, 11194720166, 1149949792080541, 4)
+2026-12-20T16:05:01 lock 51535 Blender NB_PHYSICS_REFERENCE 0
+2026-12-20T16:05:02 end 51535 0
+
+00:00.217  blend            | Read blend: "/Users/dereknee/Documents/flowith/.scene-library/dl/spring/blender-2-87fa4cd2c41b4fac82ea2780d98c105d.blend"
+PROBE_FEATURES {"route": "instanced", "state": {"light_inputs": [], "world_input": false, "compositor": true, "camera": "Camera", "frame": 5}, "film_exposure": 1.0, "view_exposure": 0.0, "linked": 13, "rgba": [["autumn_body.002", "BSDF_PRINCIPLED", "Roughness", "VALTORGB"], ["autumn_body_mouth.003", "BSDF_PRINCIPLED", "Roughness", "VALTORGB"], ["autumn_body_mouth.003", "GROUP", "Roughness", "VALTORGB"], ["MAT_spring.boots", "BSDF_PRINCIPLED", "Roughness", "REROUTE"], ["MAT_spring.boots_hair", "BSDF_PRINCIPLED", "Roughness", "REROUTE"], ["MAT_spring.gums", "BSDF_PRINCIPLED", "Roughness", "VALTORGB"], ["MAT_spring.hands", "BSDF_PRINCIPLED", "Roughness", "REROUTE"], ["MAT_spring.head", "BSDF_PRINCIPLED", "Roughness", "REROUTE"], ["MAT_spring.head.mouth_inside", "BSDF_PRINCIPLED", "Roughness", "REROUTE"], ["MAT_spring.jacket", "BSDF_PRINCIPLED", "Roughness", "REROUTE"], ["MAT_spring.pants", "BSDF_PRINCIPLED", "Roughness", "REROUTE"], ["MAT_spring.pullover", "BSDF_PRINCIPLED", "Roughness", "REROUTE"], ["MAT_spring.scarf", "BSDF_PRINCIPLED", "Roughness", "REROUTE"]]}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

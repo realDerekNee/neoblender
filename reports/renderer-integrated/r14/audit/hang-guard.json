@@ -1,0 +1,46 @@
+{
+  "offline_only": true,
+  "source_sha": "90af49d119964920274b889732defc696fb53106912bd172ce6554a43ce87542",
+  "instanced_sha": "061a98dc55c063d9edaf8801def1aa6afbd8822db9dbb83ccf4c6781b82d1f43",
+  "retired_32": true,
+  "active_caps": {
+    "instanced": [
+      12
+    ],
+    "production": [
+      32,
+      12
+    ]
+  },
+  "holdout_caps": {
+    "instanced": [
+      12
+    ],
+    "production": [
+      32
+    ]
+  },
+  "cycles_cap": 32,
+  "explicit_phone": false,
+  "water_seeds": [
+    171,
+    353,
+    7919
+  ],
+  "water_cap": 256,
+  "water_experimental": false,
+  "perfume": [
+    [
+      240,
+      0.006
+    ],
+    [
+      320,
+      0.003
+    ],
+    [
+      512,
+      0.001
+    ]
+  ]
+}

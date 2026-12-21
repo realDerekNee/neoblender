@@ -1,0 +1,63 @@
+{
+  "result": {
+    "agx_exact": true,
+    "applied_profile": "scene",
+    "controls": [
+      0.0,
+      10.0,
+      1.0
+    ],
+    "denoise_ms": [
+      479.242625,
+      269.896583,
+      266.762334
+    ],
+    "denoiser": "oidn-quality-metal",
+    "device": "metal",
+    "exposure": 0.30000001192092896,
+    "film_exposure": 1.0,
+    "film_height": 1080,
+    "film_width": 1080,
+    "height": 1080,
+    "launch_to_png_ms": 5439.219,
+    "load_ms": 42.992209,
+    "ms": [
+      5380.531875,
+      3532.080875,
+      3552.748791
+    ],
+    "path_limits": [
+      18,
+      6,
+      6,
+      18,
+      0,
+      12
+    ],
+    "seeds": [
+      17431,
+      17431,
+      17431
+    ],
+    "source_controls": [
+      0.0,
+      10.0,
+      1.0
+    ],
+    "trace_ms": [
+      3499.771709,
+      3254.394375,
+      3278.138625
+    ],
+    "transport_depth": [
+      18,
+      6
+    ],
+    "width": 1080
+  },
+  "peak": [
+    6810817312,
+    6989682592
+  ],
+  "wall": 20.18637349992059
+}

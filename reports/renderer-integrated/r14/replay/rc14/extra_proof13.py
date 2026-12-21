@@ -28,24 +28,28 @@ def combined_hash(rows):
 
 def large(s,lease,verify,*,untuned=False):
     from delivery13 import BLIND,DEST
-    from delivery_large13 import extra_caps
+    from delivery_large13 import extra_caps,primary_cap
     root=l.o/'huge'/lease['scene']
     assert untuned==(s in BLIND)
-    caps=extra_caps(l.o==DEST,untuned)
+    final=l.o==DEST
+    if final and not (root/'route.json').is_file():return [],()
+    mode=l.read(root/'route.json')['backend'] if final else 'instanced'
+    primary=primary_cap(mode,final)
+    caps=extra_caps(final,untuned,mode)
     allowed={'quality.json',*(f'quality-{cap}.json' for cap in caps)}
     assert not any(q.name not in allowed for q in root.glob('quality*.json'))
-    rows,seeds=large_tier(s,lease,verify,32,untuned=untuned)
+    rows,seeds=large_tier(s,lease,verify,primary,primary,untuned=untuned)
     if not rows:return rows,seeds
     for count in caps:
         if not (root/f'quality-{count}.json').exists():continue
-        tier,group=large_tier(s,lease,verify,count,untuned=untuned)
+        tier,group=large_tier(s,lease,verify,count,primary,untuned=untuned)
         assert group==seeds and tier[0]==rows[0] and len(tier)==2
         rows.append(tier[1])
     return rows,seeds
 
-def large_tier(s,lease,verify,spp,*,untuned=False):
-    suffix='' if spp==32 else '-'+str(spp)
-    assert spp==32 or (not untuned and spp == 12)
+def large_tier(s,lease,verify,spp,primary,*,untuned=False):
+    suffix='' if spp==primary else '-'+str(spp)
+    assert spp==primary or (not untuned and spp==12 and primary==32)
     from delivery_large13 import source
     from delivery13 import BLIND
     assert (s in BLIND)==untuned
@@ -72,6 +76,9 @@ def large_tier(s,lease,verify,spp,*,untuned=False):
         req,log=verify(folder,lease)
         if tag=='trace':
             assert req['program']==l.digest(l.binary.parent/mode)
+            if l.o.name=='final':
+                from risk14 import project_guard
+                project_guard(l.binary.parent,req['command'],dict(req['flags'],NB_BENCH_STOP_ON_RESET=1))
             if mode=='production':assert json.loads(req['command'][-1])['spp']==spp
             else:
                 assert req['command'][2:]==[str(spp),'17431','3','trial']
@@ -83,6 +90,11 @@ def large_tier(s,lease,verify,spp,*,untuned=False):
         assert p['peak'][0]>0
         z,=[json.loads(a[7:]) for a in log.splitlines() if a.startswith('RESULT ')]
         assert z==p['result']
+        if tag in ('cycles','ref') and l.o.name=='final':
+            from seed14 import verify as verify_seeds
+            assert req['command'][-6:-2]==['-P','.integrate/rc14/seed14.py','-P','bench/huge/project.py']
+            verify_seeds([json.loads(x.split(' ',1)[1]) for x in log.splitlines() if x.startswith('INTEGRATED_SEED_END ')],
+                         json.loads(req['command'][-1]),z['transport'])
         if tag!='trace':assert str(src) in req['command'][-1] or str(src) in req['command']
         return z
     cy,n,cap,high=map(data,('cycles','trace','capture','ref'))
@@ -176,7 +188,8 @@ def media(s,lease,verify):
         refhash=l.digest(d/'raw/linear.npy')
         cy=e.load(d/'cycles/water.f32',ref.shape)
         raw=l.digest(d/'cycles/water.f32')
-        seed,cap,probes=42,8192,(42,171,353)
+        from risk14 import WATER_SEEDS
+        seed,cap,probes=42,8192,WATER_SEEDS
     c=e.score(cy,ref)
     same(c,proof['cycles'])
     assert ms==proof['cy_ms']
@@ -196,6 +209,11 @@ def media(s,lease,verify):
         assert l.digest(p)==t['raw']
         n=e.score(e.load(p,ref.shape),ref)
         if s=='water':
+            from risk14 import water_guard
+            assert req['program']==l.digest(l.binary) and req['command'][1]=='still'
+            assert req['command'][3:7]==['640','360','256','3']
+            assert t['hot']['cap']==t['row']['spp']==256
+            water_guard(req['flags'],t['row']['spp'],seed)
             item,=[r for r in proof['rows'] if r['seed']==seed]
             same(n,item['linear'])
         else:same(n,proof['neo'])

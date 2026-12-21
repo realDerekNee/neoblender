@@ -42,6 +42,8 @@ for key in e.SUITE:
     row=dict(scene=key,head=l.head,ticket=None,cycles_ms=None,neo_ms=None,noise_cycles=None,noise_neo=None,ratio=None,decision='未预跑',note=None)
     summary.append(row)
     label='phone_metal' if key=='phone_dark' and 'phone_metal' in by else key
+    if key=='phone_dark' and 'phone_144' in by:label='phone_144'
+    if key=='speaker_light' and 'speaker_pixels' in by:label='speaker_pixels'
     if key=='monster' and 'monster_graph' in by:label='monster_graph'
     if label not in by:continue
     q=by[label]

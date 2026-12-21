@@ -10,6 +10,9 @@ def neo(l,base,scene,src,w,h,spp,seed,flags,runs,caption):
               NB_RENDER_CORE=1,NB_DENOISER='quality',NB_OIDN_DEVICE='metal',BENCH_REQUIRE_GPU=1,BENCH_DEVICE='gpu',DENOISE=1,SEED=seed,RAYON_NUM_THREADS=4)
     opts.update(flags)
     assert all(x not in opts for x in ('NB_CLAMP_INDIRECT','NB_PHYSICS_UNCLAMPED'))
+    if scene=='water':
+        from risk14 import water_guard
+        water_guard(opts,spp,seed)
     q=l.launch(f,[l.binary,'still',src,w,h,spp,runs,f],opts)
     l.require_effective(q.stderr,caption)
     t,=[json.loads(k) for k in q.stdout.splitlines() if k.startswith('{')]
@@ -22,7 +25,7 @@ def neo(l,base,scene,src,w,h,spp,seed,flags,runs,caption):
     l.log(scene,'neo',seed,t['warm_ms'],t['denoiser'])
     return l.load(raw,(h,w,3)),t
 def water(l):
-    from stills import WATER
+    from risk14 import WATER_SEEDS
     f=l.o/'water';f.mkdir(exist_ok=False)
     src=l.from_file(l.o,'water')
     assert l.digest(src['path'])==src['sha256']
@@ -41,18 +44,18 @@ def water(l):
     c=cy('raw')
     assert c['spp']==8192 and min(c['ms'])>0 and not c['adaptive'] and c['denoiser']=='none'
     l.log('water','cycles',c['warm_ms'])
-    flags=dict(WATER,NB_WAVEFRONT=1,NB_CORE_DIFFUSE=0)
-    n,t=neo(l,f,'water',l.root/'bench/caustics/water.nb',640,360,3072,42,flags,3,src)
+    flags=dict(NB_WAVEFRONT=1,NB_CORE_DIFFUSE=0,NB_RENDER_CORE=0,NB_CORE_TRACE=0,NB_ADAPTIVE=.005,NB_OIDN_PREFILTER='accurate',NB_DEBUG=1,RAYON_NUM_THREADS=5)
+    n,t=neo(l,f,'water',l.root/'bench/caustics/water.nb',640,360,256,WATER_SEEDS[0],flags,3,src)
     for stage in ['chunk0','chunk2048','chunk4096','chunk6144','combine']:
         l.require_budget(20)
         cy(stage)
     ref=l.load(f/'raw/linear.npy')
     cs=l.score(l.load(f/'cycles/water.f32',ref.shape),ref)
     scores=[]
-    for seed in [42,171,353]:
-        if seed!=42:
+    for seed in WATER_SEEDS:
+        if seed!=WATER_SEEDS[0]:
             l.require_budget(33)
-            n,t=neo(l,f,'water',l.root/'bench/caustics/water.nb',640,360,3072,seed,flags,3,src)
+            n,t=neo(l,f,'water',l.root/'bench/caustics/water.nb',640,360,256,seed,flags,3,src)
         scores.append(dict(seed=seed,ms=t['warm_ms'],linear=l.score(n,ref)))
         l.write(dict(owner=l.owner,head=l.head,clean=l.eligible,cycles=cs,cy_ms=c['warm_ms'],rows=scores),f/'quality.json')
 def volume(l):

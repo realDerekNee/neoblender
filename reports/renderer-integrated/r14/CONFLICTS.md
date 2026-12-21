@@ -45,3 +45,18 @@
 - Junk Shop 75433 为基于 84a1fb14 另打两份补丁的 bounded-v2，2160 × 1080，8 样本，26713，A 组换序再运行，36 段行偏移，两项实验均关。本版没有该行偏移补丁和 NB_TRIAL_VECTOR_SUPPORT。实例程序只准本机 target/int14 下的受核验版本，种子固定 17431，统一取消先前计划的 8 档，保留 32 和可选 12。原始导出相同，预跑 76247 已走过三帧，但仍共享部分追踪代码，不能据一次成功断言风险为零。
 - Monster 57564 和 Classroom 42086 来自 production160，分别为 360²、种子 42 和 640 × 360、种子 4523，都是 128 样本、显式核心。新入口只准本机 target/int14/production，高 1080，关闭显式核心，禁用试验调度，拒绝上述种子、档位和 152、352 探索档。R8 手机显式对照和雾中限幅不运行。
 - 出现 Hang、Metal 恢复、回退、重试或外部作业就保留证据，跳过该票，绝不借用旧时间。
+
+## 参考图去重
+
+工作区入口保留原采集脚本、已渲染的 EXR 和失败票据。音箱在 R14 的合成入口用[像素复核](replay/rc14/pixels14.py)，来解决不同分块的单精度全图均值恰好相等的问题。额外核验不同偏移、原始文件和解码后线性 RGB，单精度与双精度两道离群检查必须同时通过。相同像素只改 alpha、缺段、重叠、非有限数、异常暗帧仍被[测试](references/speaker_light/reducer-test.log)拒绝。供制作参考图的分支复用。
+
+## 08:00 后冻结检查
+
+| 发生分歧的位置 | 复核 | 决定 |
+|---|---|---|
+| 集成首档和焦散线 3981e353 的事故记录 | [Spring 请求](audit/spring-request.json)与本机实例程序 SHA 完全一致，输入也与[工程快照](audit/spring-control.json)一致。第 5 帧，2164 × 1080，32 样本，种子 17431，三次，PID 38114。[故障](audit/spring-hang.log)出现在原版。 | 禁止所有实例工程派发该档，已知和留出统一 12，Cycles 仍为 32。production 未触发此故障，在相同入口规则下使用 32。停用双向审验写入[离线断言](audit/hang-guard.json)。 |
+| 水景与香水 | [水景](audit/water-request.json)为 g14a，3072、42、级联；[香水](audit/perfume-request.json)为 g14c，160、0.010、2027。[四个事件](audit/caustics3981.md)分别归档。 | 两个实验程序均未合入。连同潜在风险一起移出定稿配方。香水从 240 试起，三颗种子和 200% 不变。水景保留光路和 Cycles 8192 原档，Neo 普通波前 256，171、353、7919。换种子是为了避开旧组合，不能与旧档直接对比。 |
+| 真实场景五笔与 R10 | [5603fd1e](candidates/explore-production-r29-integrated-5603fd1e/inspection.csv)直接基于 b01d63c0，无冲突。依次核对 ef3aa97d 法线、a28834e1 光滑玻璃出口轮盘、80946530 原图纹理和椭圆灯、35466ba1 凹凸蓝通道、5603fd1e 次表面直接光。 | 首轮隔离目录缺 quiet，补上后缺 target。补齐目录后[单独 86/86](candidates/explore-production-r29-integrated-5603fd1e/complete.log)，再叠首帧两项也[86/86](candidates/explore-production-r29-integrated-5603fd1e/plus-first-frame.log)。没有该组物理审查与本机十项完整回归，五笔暂缓，未默认启用。 |
+| 教室随机种子和现有计时入口 | 首帧线 50287 在渲染后遇到 settings changed，原日志无法区分种子、采样和其他设置。production/cycles.py 已记录种子动画；huge/project.py 没做同样处理。 | 新[种子检查](replay/rc14/seed14.py)在加载后仅静音 cycles.seed 的动画曲线，保留场景的其余动画。计时、两个独立参考都要留下逐帧的样本数、种子、帧号。继续执行原先的前后设置比较，不放松任何光路验收。 |
+
+首帧两项可以干净试套到 b01d63c0，也能在真实场景五笔之后试套。[本机完整分析](CANDIDATES.md)包括原版自身波动和慢项。单独 CPU 通过和同分支改动不涉及某个入口，都不能抵扣十项实测要求。

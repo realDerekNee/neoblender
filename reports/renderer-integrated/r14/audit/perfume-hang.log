@@ -1,0 +1,82 @@
+verified idle Studio worker 72020 (602, 58933, 28917, 215780, 44, 11111741833, 1149145457010875, 4)
+2026-12-20T15:51:37 lock 46382 gpu_bench NB_PHYSICS_REFERENCE 0
+hb: bvh               2.13 ms
+hb: mats+env          0.04 ms
+NB_SCENE_EFFECTIVE 0.0,10.0,1.0,12,4,4,12,0,8
+hb: lights+tables     0.11 ms
+hb: metal library 5.06 ms
+hb: metal init       50.40 ms
+hb: metal-nn init    3.20 ms (shader compile 0.40 ms, 13 pipelines)
+nb: Metal core=false source_query=false refittable=false lights=5 selection=0
+hb: upload            9.59 ms
+nb: glass sampling transmission=true wf=true survival=true confidence=true
+nb: trace preset=false fixed=false sort_hits=false materials=false
+nb: transport reference=false reciprocal=true unclamped=false filter_glossy=true
+hb: metal wf    shade_tg 1024 tris 9162 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.050, cache_hit false)
+hb: adaptive after    4 spp:  32.5% of pixels still active
+nb: active 299080/921600 after 4
+hb: adaptive after    8 spp:  29.0% of pixels still active
+nb: active 267564/921600 after 8
+hb: adaptive after   16 spp:  15.9% of pixels still active
+nb: active 146711/921600 after 16
+hb: adaptive after   32 spp:  13.8% of pixels still active
+nb: active 127123/921600 after 32
+hb: adaptive after   48 spp:  12.7% of pixels still active
+nb: active 116827/921600 after 48
+hb: adaptive after   64 spp:  12.0% of pixels still active
+nb: active 110240/921600 after 64
+hb: adaptive after   80 spp:  11.5% of pixels still active
+nb: active 105893/921600 after 80
+hb: adaptive after   96 spp:  11.2% of pixels still active
+nb: active 102832/921600 after 96
+hb: adaptive after  112 spp:  10.9% of pixels still active
+nb: active 100730/921600 after 112
+hb: adaptive after  128 spp:  10.8% of pixels still active
+nb: active 99193/921600 after 128
+hb: adaptive after  144 spp:  10.6% of pixels still active
+nb: active 98040/921600 after 144
+nb: commands n=35 p50=25.2839 p99=32.5438 max=44.6914 span=44.6914 ms
+nb: guide commands=29 pixel_cap=32768 max_ms=1.7292
+hb: gpu guide      18.65 ms (auxiliary, included in kernel total)
+hb: gpu AS build    3.10 ms
+hb: gpu kernel    697.32 ms (64 command buffers, 4 spp each)
+hb: gpu render      721.36 ms
+hb: readback          4.29 ms
+nb: ray limits traversal=0 shadow=0 bounce=0
+hb: haze+sun          0.00 ms
+hb: bvh               1.03 ms
+hb: mats+env          0.01 ms
+hb: lights+tables     0.02 ms
+hb: metal init        0.00 ms
+nb: Metal core=false source_query=false refittable=false lights=5 selection=0
+hb: upload            0.22 ms
+nb: glass sampling transmission=true wf=true survival=true confidence=true
+nb: trace preset=false fixed=false sort_hits=false materials=false
+nb: transport reference=false reciprocal=true unclamped=false filter_glossy=true
+hb: metal wf    shade_tg 1024 tris 9162 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.050, cache_hit true)
+hb: adaptive after    4 spp:  32.5% of pixels still active
+nb: active 299080/921600 after 4
+hb: adaptive after    8 spp:  29.0% of pixels still active
+nb: active 267564/921600 after 8
+hb: adaptive after   16 spp:  15.9% of pixels still active
+nb: active 146711/921600 after 16
+hb: adaptive after   32 spp:  13.8% of pixels still active
+nb: active 127123/921600 after 32
+hb: adaptive after   48 spp:  12.7% of pixels still active
+nb: active 116827/921600 after 48
+hb: adaptive after   64 spp:  12.0% of pixels still active
+nb: active 110240/921600 after 64
+hb: adaptive after   80 spp:  11.5% of pixels still active
+nb: active 105893/921600 after 80
+hb: adaptive after   96 spp:  11.2% of pixels still active
+nb: active 102832/921600 after 96
+hb: adaptive after  112 spp:  10.9% of pixels still active
+nb: active 100730/921600 after 112
+hb: adaptive after  128 spp:  10.8% of pixels still active
+nb: active 99193/921600 after 128
+hb: adaptive after  144 spp:  10.6% of pixels still active
+nb: active 98040/921600 after 144
+nb: commands n=35 p50=27.0615 p99=32.4245 max=43.5754 span=43.5754 ms
+GPU benchmark failed before CPU fallback (Metal trace command 57 failed (2) [ideal guide 0+525 1280x25]: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang) | Metal trace command 58 failed (1) [ideal guide 0+550 1280x25]: Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim) | Metal trace command 59 failed (1) [ideal guide 0+575 1280x25]: Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim) | Metal trace command 60 failed (1) [ideal guide 0+600 1280x25]: Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim) | Metal trace command 61 failed (1) [ideal guide 0+625 1280x25]: Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim) | Metal trace command 62 failed (1) [ideal guide 0+650 1280x25]: Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim) | Metal trace command 63 failed (1) [ideal guide 0+675 1280x25]: Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim) | Metal trace command 64 failed (1) [ideal guide 0+700 1280x20]: Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim))
+2026-12-20T15:51:39 end 46382 1
+DISCARD set() Metal command buffer error

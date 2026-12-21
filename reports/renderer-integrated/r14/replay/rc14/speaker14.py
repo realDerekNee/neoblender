@@ -52,36 +52,41 @@ def previous():
     return out
 
 def prepare():
+    """Complete only the pixel reduction. All render work finished under the earlier lease."""
     assert not (f/'receipt.json').exists()
     accepted=previous()
     work=f/'chunks'
     raw=f/f'part-{new:05}'
-    assert not raw.exists()
     png=f/'common.png'
-    args=dict(integration_audit=True,out=str(png),w=1280,h=720,spp=8192,chunk=512,
-              device='METAL',work=str(work),source_script=str(script),original_hash=l.digest(script))
-    def go(folder,opts):
-        l.require_budget(35)
-        return l.launch(folder,[l.blender,'-b','--factory-startup','-Y','-t','4',src['path'],'--python-exit-code','1','-P',worker,'--',json.dumps(opts)],
-                        dict(CYCLES_METAL_SPECIALIZATION_LEVEL=0,CYCLES_METAL_DISABLE_BINARY_ARCHIVES=1))
-    q=go(f/f'raw-{new:05}',dict(args,start=new,work=str(raw),spp=16384))
-    z,=[json.loads(k.split(' ',1)[1]) for k in q.stdout.splitlines() if k.startswith('BLOCKS_OK ')]
-    z.update(head=l.head,source=src['sha256'],script=l.digest(script),worker=l.digest(worker),hashes={p.name:l.digest(p) for p in raw.glob('*.exr')})
-    assert z['start']==new and z['end']==new+1024 and z['seconds']>0
-    assert z['transport']==accepted[0]['transport']
-    l.write(z,raw.with_suffix('.json'))
-    for key,h in z['hashes'].items():
-        os.link(raw/key,work/key)
-        assert l.digest(work/key)==h
+    z=l.read(raw.with_suffix('.json'))
+    info=l.read(f/'raw-12288/request.json')
+    log=(f/'raw-12288/run.log').read_text()
+    lease=l.read(OUT/'lease-speaker_light.json')
+    assert lease['owner']==info['owner']=='39956' and lease['exclusive'] and info['exclusive_preflight']
+    assert info['head']==lease['head']==z['head']==(OUT/'pilot-revision.txt').read_text().strip()
+    assert ' lock 39956 ' in log and ' end 39956 0' in log and not any(k in log for k in ('DISCARD','CPU fallback','kIOGPU','GPU Hang','Metal retry'))
+    assert info['program']==l.digest(l.blender)
+    assert z['source']==src['sha256'] and z['script']==l.digest(script) and z['worker']==l.digest(worker)
+    assert z['start']==new and z['end']==new+1024 and z['seconds']>0 and z['transport']==accepted[0]['transport']
+    for key,h in z['hashes'].items():assert l.digest(raw/key)==l.digest(work/key)==h
     accepted.append(z)
     offsets=[off for b in accepted for off in (b['start'],b['start']+512)]
     assert len(set(offsets))==16 and not {5120,5632}.intersection(offsets)
     chunks={k:v for b in accepted for k,v in b['hashes'].items()}
     assert len(chunks)==len(set(chunks.values()))==16
-    q=go(f/'combine-final',dict(args,accepted=offsets))
+    check=list(csv.DictReader((f/'pixels.csv').open()))
+    assert [int(r['offset']) for r in check]==offsets and all(r['consistent']=='True' for r in check)
+    expected=(f/'exr-validation.log').read_text().split('expected RGB ')[1].split()[0]
+    args=dict(integration_audit=True,out=str(png),w=1280,h=720,spp=8192,chunk=512,
+              device='METAL',work=str(work),source_script=str(script),original_hash=l.digest(script),
+              accepted=offsets,sha=chunks,expected_pixels=[r['pixels'] for r in check],expected_mean=expected)
+    tool=Path(__file__).with_name('pixels14.py')
+    l.require_budget(15)
+    folder=f/('combine-pixels' if l.o==OUT else 'combine-delivery')
+    q=l.launch(folder,[l.blender,'-b','--factory-startup','-Y','-t','3',src['path'],'--python-exit-code','1','-P',tool,'--',json.dumps(args)])
     row,=[json.loads(k[11:]) for k in q.stdout.splitlines() if k.startswith('CYCLESJSON ')]
     assert row['transport']==z['transport'] and len(set(row['chunk_means']))==16
-    row.update(untimed_reference=True)
+    assert len(set(t['pixels'] for t in row['decoded']))==16
     l.write(dict(head=l.head,source=src['sha256'],png=l.digest(png),linear=l.digest(png.with_suffix('.npy')),
                  args=args,row=row,chunks=chunks,source_script=l.digest(script),worker=l.digest(worker),
-                 independent_parts_s=[b['seconds'] for b in accepted],offsets=offsets,specialization=0),f/'receipt.json')
+                 reducer=l.digest(tool),independent_parts_s=[b['seconds'] for b in accepted],offsets=offsets,specialization=0),f/'receipt.json')

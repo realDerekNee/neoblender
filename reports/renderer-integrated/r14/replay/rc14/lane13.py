@@ -74,6 +74,12 @@ def reference(name):
     assert r['row']['blender']==src['blender']
     check(r['row']['transport'],src)
     assert all(digest(base/'chunks'/k)==h for k,h in r['chunks'].items())
+    if name=='speaker_light':
+        assert r['reducer']==digest(Path(__file__).with_name('pixels14.py'))
+        assert [x['offset'] for x in r['row']['decoded']]==r['offsets']
+        assert [x['pixels'] for x in r['row']['decoded']]==r['args']['expected_pixels']
+        assert len(set(r['args']['expected_pixels']))==16 and r['row']['untimed_reference']
+        assert hashlib.sha256(np.load(base/'common.npy')).hexdigest()==r['args']['expected_mean']
     assert digest(base/'common.npy')==r['linear'] and digest(base/'common.png')==r['png']
     return base
 def compare_record(folder,timed,tag,flags,raw,png,source,cap,seed):
@@ -109,7 +115,8 @@ def neo(tag,cap,seed,options):
     src=report/'round1/scenes'/f'{name}.nb'
     folder=base/f'{tag}-{cap}-{seed}'
     if name=='speaker_light' and cap==128 and seed in (233,2027):raise ValueError('retired')
-    if name=='perfume_glass' and cap==192 and seed==233:raise ValueError('retired')
+    from risk14 import glass_guard
+    glass_guard(name,cap)
     flags=dict(NB_DEVICE='gpu',BENCH_REQUIRE_GPU=1,BENCH_DEVICE='gpu',DENOISE=1,NB_BENCH_LINEAR=1,
                NB_WAVEFRONT=1,NB_RENDER_CORE=1,NB_DENOISER='quality',NB_OIDN_DEVICE='metal',NB_PHYSICS_REFERENCE=0,
                NB_CORE_DIFFUSE=0,NB_DEBUG=1,RAYON_NUM_THREADS=5,NB_OIDN_PREFILTER='accurate')

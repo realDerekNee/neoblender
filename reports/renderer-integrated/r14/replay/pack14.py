@@ -9,6 +9,9 @@ def copy(p,target):
     raw=p.read_bytes()
     if target.suffix in ['.md','.py','.sh','.log','.csv','.txt','.json','.jsonl','.sha256']:
         raw=raw.replace(b'\r\n',b'\n')
+        # Preserve the local signed pilot input. Only the public excerpt drops its terminal blank line.
+        if target.as_posix().endswith('/candidates/bistro/classroom14.py') and raw.endswith(b'\n\n'):
+            raw=raw[:-1]
         if target.suffix in ['.log','.txt'] and raw:
             raw=b'\n'.join(line.rstrip(b' \t') for line in raw.split(b'\n')).rstrip(b'\n')+b'\n'
         if b'\0' in raw:raise ValueError(str(p))

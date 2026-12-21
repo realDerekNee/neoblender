@@ -1,7 +1,7 @@
 scene,head,ticket,cycles_ms,neo_ms,noise_cycles,noise_neo,ratio,decision,note
-phone_dark,1458ecdc802da8571b0c753793793767eefe1b62,11874,,,,,,弃票 75,
+phone_dark,1458ecdc802da8571b0c753793793767eefe1b62,42707,,,,,,弃票 76,
 perfume_glass,1458ecdc802da8571b0c753793793767eefe1b62,,,,,,,未预跑,
-speaker_light,1458ecdc802da8571b0c753793793767eefe1b62,,,,,,,未预跑,
+speaker_light,1458ecdc802da8571b0c753793793767eefe1b62,45090,992.3261671792716,1174.9955420000001,0.758568481052847,0.7117667224081894,0.8445361124436261,预跑通过,speaker_pixels-trials.csv
 classroom,1458ecdc802da8571b0c753793793767eefe1b62,,,,,,,未预跑,
 monster,1458ecdc802da8571b0c753793793767eefe1b62,23853,,,,,,弃票 75,
 volume,1458ecdc802da8571b0c753793793767eefe1b62,,,,,,,未预跑,

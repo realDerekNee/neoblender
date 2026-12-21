@@ -23,3 +23,18 @@ Sun Dec 20 15:34:22 PST 2026 TAKE monster_graph 23853
 Sun Dec 20 15:34:23 PST 2026 END monster_graph 23853
 Sun Dec 20 15:34:25 PST 2026 RETURN monster_graph 75
 Sun Dec 20 15:34:37 PST 2026 REQUEST supplement
+Sun Dec 20 15:37:28 PST 2026 TAKE supplement 37951
+Sun Dec 20 15:38:22 PST 2026 END supplement 37951
+Sun Dec 20 15:38:22 PST 2026 RETURN supplement 0
+Sun Dec 20 15:38:27 PST 2026 REQUEST speaker_light
+Sun Dec 20 15:41:32 PST 2026 TAKE speaker_light 39956
+Sun Dec 20 15:42:07 PST 2026 END speaker_light 39956
+Sun Dec 20 15:42:08 PST 2026 RETURN speaker_light 1
+Sun Dec 20 15:42:29 PST 2026 REQUEST phone_144
+Sun Dec 20 15:45:19 PST 2026 TAKE phone_144 42707
+Sun Dec 20 15:45:46 PST 2026 END phone_144 42707
+Sun Dec 20 15:45:46 PST 2026 RETURN phone_144 76
+Sun Dec 20 15:46:10 PST 2026 REQUEST speaker_pixels
+Sun Dec 20 15:50:36 PST 2026 TAKE speaker_pixels 45090
+Sun Dec 20 15:51:21 PST 2026 END speaker_pixels 45090
+Sun Dec 20 15:51:22 PST 2026 RETURN speaker_pixels 0

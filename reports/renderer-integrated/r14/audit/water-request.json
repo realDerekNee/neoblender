@@ -1,0 +1,41 @@
+{
+  "start": "2026-12-21T06:32:58+08:00",
+  "owner": 57315,
+  "command": [
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/g14a/gpu_bench",
+    "still",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/bench/caustics/water.nb",
+    "640",
+    "360",
+    "3072",
+    "3",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t01/water-42-3-ba/g14a"
+  ],
+  "flags": {
+    "NB_DEVICE": "gpu",
+    "BENCH_REQUIRE_GPU": 1,
+    "BENCH_DEVICE": "gpu",
+    "DENOISE": 1,
+    "NB_BENCH_LINEAR": 1,
+    "NB_PHYSICS_REFERENCE": 0,
+    "NB_DENOISER": "quality",
+    "NB_DEBUG": 1,
+    "NB_RENDER_CORE": 1,
+    "NB_WAVEFRONT": 1,
+    "NB_CORE_DIFFUSE": 0,
+    "RAYON_NUM_THREADS": 4,
+    "NB_CORE_AUX": "selective",
+    "NB_CAUSTICS_SHARP": 0,
+    "NB_CAUSTICS_ADAPT": 2,
+    "NB_CAUSTICS_ADJOINT": 1,
+    "NB_CAUSTICS_TRANSPORT": "cascade",
+    "NB_CAUSTICS_FUSED": 1,
+    "NB_CAUSTICS_K": 32768,
+    "NB_CAUSTICS_GRID": 704,
+    "NB_CAUSTICS_SIGMA": 5,
+    "NB_ADAPTIVE": 0.005,
+    "SEED": 42,
+    "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+  },
+  "binary": "55944195ae8d9f602395a0cc59dda8ce292af4f993897eee850135171e1a3904"
+}

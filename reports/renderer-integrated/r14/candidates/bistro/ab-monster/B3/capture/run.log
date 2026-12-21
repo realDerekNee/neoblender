@@ -1,0 +1,17 @@
+verified idle Studio worker 72020 (602, 59042, 28965, 216129, 44, 11186421916, 1149870920367625, 4)
+2026-12-20T16:03:42 lock 51535 Blender NB_PHYSICS_REFERENCE 0
+2026-12-20T16:03:54 end 51535 0
+MEMORY_BYTES 2345143248 2524008528
+
+00:00.218  blend            | Read blend: "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/monster_under_the_bed_sss_demo_by_metin_seven.blend"
+00:01.899  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/port-ab-fjd042vk/surface-inputs.exr'
+00:02.540  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/port-ab-fjd042vk/surface-inputs.exr'
+00:11.113  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/port-ab-fjd042vk/tiles0.tga'
+00:11.192  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/port-ab-fjd042vk/tiles1.tga'
+00:11.272  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/port-ab-fjd042vk/tiles2.tga'
+00:11.341  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/bistro14/port-ab-fjd042vk/tiles3.tga'
+MESH_EXPORT_SECONDS 0.6309040000196546
+RESULT {"atlas_side": 4, "startup_ms": 770.003, "world_ms": 2.6694999542087317, "geometry_ms": 871.6494170948863, "material_ms": 10043.964999960735, "triangles": 1659166, "curves": 0, "lights": 9, "materials": 32, "tiles": 51, "seconds": 10.919276375090703, "launch_ns": 1797811422497394000}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

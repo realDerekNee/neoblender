@@ -1,0 +1,46 @@
+[
+  {
+    "seed": 365,
+    "valid_timing": false,
+    "diagnostic_only": true,
+    "linear": {
+      "noise_pct": 4.0172276293769995,
+      "nrmse_pct": 4.017528237521188,
+      "bias_pct": -0.15997043228993624,
+      "rgb_pct": [
+        -0.09900813217952843,
+        0.02735145229041995,
+        -0.3776209594485973
+      ],
+      "worst_pct": 0.3776209594485973,
+      "negative": 0,
+      "psnr": 39.3332414099863
+    },
+    "spp": 38.34935763888889,
+    "sha": "923b97ef9aaba8562894cb44cc5784e47a07cb8f9cf06bccbcc293b58bebb39a",
+    "discard": "ffmpeg competition in 42707",
+    "cap": 144
+  },
+  {
+    "seed": 2027,
+    "valid_timing": false,
+    "diagnostic_only": true,
+    "linear": {
+      "noise_pct": 4.064467015216883,
+      "nrmse_pct": 4.0648931719306125,
+      "bias_pct": -0.22639383509451896,
+      "rgb_pct": [
+        -0.17657028492782437,
+        -0.03442532869062043,
+        -0.43895648616987676
+      ],
+      "worst_pct": 0.43895648616987676,
+      "negative": 0,
+      "psnr": 39.23143743768255
+    },
+    "spp": 38.37236111111111,
+    "sha": "5961a29cb0a32ba6b70e000587043e7fecb2aca7c2b56b46c76afc416cd25f63",
+    "discard": "ffmpeg competition in 42707",
+    "cap": 144
+  }
+]

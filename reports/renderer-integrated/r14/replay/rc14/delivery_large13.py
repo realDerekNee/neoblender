@@ -2,8 +2,14 @@
 import sys,json,sysconfig,shutil,statistics,os,subprocess as sp,time,ctypes as ct
 import numpy as np
 from pathlib import Path
-def extra_caps(final,untuned):
-    return (12,) if final and not untuned else ()
+def primary_cap(mode,final):
+    # The archived preflight pair used 32. The Spring 32/17431 baseline hung.
+    # Before any held-out project is inspected, pin every instanced project to 12.
+    if mode not in ('production','instanced'):raise ValueError('invalid project route')
+    return 12 if final and mode=='instanced' else 32
+
+def extra_caps(final,untuned,mode):
+    return (12,) if final and not untuned and mode=='production' else ()
 
 def source(l,key):
     if key in ('monster','classroom'):
@@ -67,11 +73,15 @@ def run(l,key,*,pilot=None):
         entry=f'bench/huge/{script}.py'
         if script=='composite' and not cfg.pop('has_compositor'):
             entry='.integrate/rc14/plain_output13.py'
-        return job(label,[l.blender,'-b','--factory-startup','-Y','-t','6','--python-exit-code','1','-P',entry,'--',json.dumps(cfg)])
+        hooks=['-P','.integrate/rc14/seed14.py'] if script=='project' else []
+        return job(label,[l.blender,'-b','--factory-startup','-Y','-t','6','--python-exit-code','1',*hooks,'-P',entry,'--',json.dumps(cfg)])
     def cy(label,sweep):
         conf=dict(dest=str(base/label),scene=key,src=str(src),backend='cycles',rigs=False,debug=False,compositor='project',profile='scene',sweep=sweep)
         q=blend(label,'project',conf)
         st=q['transport']
+        from seed14 import verify as verify_seeds
+        records=[json.loads(r.split(' ',1)[1]) for r in (base/label/'run.log').read_text().splitlines() if r.startswith('INTEGRATED_SEED_END ')]
+        verify_seeds(records,conf,st)
         assert st['backend']=='GPU' and st['rt']=='ON' and len(st['devices'])==1 and 'Apple M4 Pro' in st['devices'][0]
         assert q['version']=='02f0899d78e3' and q['persistent'] and q['configured']==q['project_device']
         for z in q['rows']:
@@ -108,8 +118,10 @@ def run(l,key,*,pilot=None):
             assert camera[6:9]==controls and spec['frame']==st['frame'] and spec['stats']==cap['stats']
             for name in ('controls.json','programs.json'):
                 if (scratch/name).exists():shutil.copyfile(scratch/name,base/'capture'/name)
+        from delivery13 import BLIND,DEST
+        primary=primary_cap(mode,l.o==DEST)
         def trial(spp):
-            suffix='' if spp==32 else '-'+str(spp)
+            suffix='' if spp==primary else '-'+str(spp)
             l.require_budget(25)
             if mode=='production':
                 ms=draw_regular(spp,suffix)
@@ -134,7 +146,7 @@ def run(l,key,*,pilot=None):
             pair=dict(backend=mode,scene=key,cap=spp,seed=17431,owner=l.owner,head=l.head,clean=l.eligible,source=entry,cy_ms=cy_ms,ms=ms,preflight_only=(l.o.name!='final'))
             l.write(pair,base/('timed'+suffix+'.json'))
             return pair
-        first=trial(32)
+        first=trial(primary)
         l.require_budget(25)
         raw=cy('ref','256:233:1,256:9941:1')
         assert raw['transport']==st
@@ -146,14 +158,13 @@ def run(l,key,*,pilot=None):
         assert not np.array_equal(a,b)
         ref=(a+b)/2
         def compare(pair):
-            suffix='' if pair['cap']==32 else '-'+str(pair['cap'])
+            suffix='' if pair['cap']==primary else '-'+str(pair['cap'])
             l.write(dict(pair=pair,split=l.score(a,b),neo=l.score(rgb(base/('post'+suffix)/'2.rgb'),ref),
                          cycles=l.score(rgb(base/'cycles/32-17431.rgb'),ref)),base/('quality'+suffix+'.json'))
         compare(first)
         # Never change samples by name or after looking at held-out results.
-        from delivery13 import BLIND,DEST
-        for count in extra_caps(l.o==DEST,key in BLIND):
-            # Preserve the mandatory 32 vs 32 observation if a supplementary tier won't fit.
+        for count in extra_caps(l.o==DEST,key in BLIND,mode):
+            # Preserve the mandatory first observation if a supplementary tier won't fit.
             if l.timeleft()<85 or shutil.disk_usage(base).free<1300*2**20:
                 l.log('bounded sweep ends before tier',count)
                 break

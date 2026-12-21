@@ -73,7 +73,7 @@ def one(s,action,rows,seeds):
         cy_bias=cy['linear']['bias_pct'],cy_worst=cy['linear']['worst_pct'],evidence=action+'-trials.csv',seeds=list(seeds))
 def still(s,action,a,*,visual=None):
     folder=out/'stills'/(s+'-qualify' if action=='optical' else s+'-next' if action=='direction' else s+'-fine' if action=='phonefine' else s)
-    if action=='phone_metal':
+    if action in ('phone_metal','phone_144'):
         assert s=='phone_dark' and out.name=='r14'
         folder=out/'stills'/action
     ref=l.reference(s)
@@ -102,6 +102,8 @@ def still(s,action,a,*,visual=None):
                 assert r['flags']['NB_SCENE_TRANSPORT']==l.flag(src) and t['denoiser']=='oidn-quality-metal'
                 assert str(r['flags']['NB_PHYSICS_REFERENCE'])=='0' and r['flags'].get('NB_CORE_NET')!='joint'
                 from release_policy import validate_product
+                from risk14 import glass_guard
+                glass_guard(s,cap)
                 validate_product(r['flags'],1280,720,cap,r['seed'])
                 l.require_metal_filter(r['flags'],t)
                 assert float(r['flags']['NB_ADAPTIVE'])>0

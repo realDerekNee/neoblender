@@ -1,0 +1,412 @@
+{
+  "route": "instanced",
+  "state": {
+    "light_inputs": [],
+    "world_input": false,
+    "compositor": false,
+    "camera": "SplashScreen Camera",
+    "frame": 1
+  },
+  "film_exposure": 1.0,
+  "view_exposure": 0.0,
+  "linked": 66,
+  "rgba": [
+    [
+      "Ads",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "Ads",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "Background Cube",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "Background Cube",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "Background Cylinders",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "Background Cylinders",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "Background Pipes",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "Background Pipes",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "Background Pipes Closer",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "Background Pipes Closer",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "Background Wall",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "Background Wall",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "Body",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "Body",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "Cat Helmet",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "Cat Helmet",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "Ceiling",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "Ceiling",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "Cloth Pipes",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "Cloth Pipes",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "Cristal",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "VALTORGB"
+    ],
+    [
+      "Eyes",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "Face",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "Face",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "Floor Background",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "Floor Background",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "Floor Front",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "Floor Front",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "Front Pipes.001",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "Front Pipes.001",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "Furniture",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "Furniture",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "Gears",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "Gears",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "Gloves",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "Gloves",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "Hat",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "Hat",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "MrCatPC",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "MrCatPC",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "Old Robots",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "Old Robots",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "POBox",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "POBox",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "Props",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "Props",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "RadioNes",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "RadioNes",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "Stoplight",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "Stoplight",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "Store Wall",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "Store Wall",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "Table",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "Table",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "Table cloth",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "VALTORGB"
+    ],
+    [
+      "Table cloth",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "Tickets",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "Tickets",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "Tools",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "Tools",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "Vest",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "Vest",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "Weigth",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "Weigth",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ],
+    [
+      "Wheel Robot",
+      "BSDF_PRINCIPLED",
+      "Roughness",
+      "TEX_IMAGE"
+    ],
+    [
+      "Wheel Robot",
+      "BSDF_PRINCIPLED",
+      "Metallic",
+      "TEX_IMAGE"
+    ]
+  ],
+  "source": "197988106ac3232219cf62d2b26de9541a8326fde960abd0718e043049467afb"
+}

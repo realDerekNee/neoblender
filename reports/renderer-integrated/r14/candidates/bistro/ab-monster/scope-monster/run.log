@@ -1,0 +1,9 @@
+verified idle Studio worker 72020 (602, 59007, 28950, 216014, 44, 11176726875, 1149780577209666, 4)
+2026-12-20T16:02:12 lock 51535 Blender NB_PHYSICS_REFERENCE 0
+2026-12-20T16:02:12 end 51535 0
+
+00:00.220  blend            | Read blend: "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/monster_under_the_bed_sss_demo_by_metin_seven.blend"
+PROBE_FEATURES {"route": "production", "state": {"light_inputs": ["MIX_SHADER", "MIX_SHADER", "MIX_SHADER", "MIX_SHADER", "MIX_SHADER", "MIX_SHADER", "MIX_SHADER", "MIX_SHADER", "MIX_SHADER"], "world_input": false, "compositor": false, "camera": "Camera", "frame": 1}, "film_exposure": 1.0, "view_exposure": 0.30000001192092896, "linked": 16, "rgba": [["Fabric bandages", "BSDF_PRINCIPLED", "Roughness", "TEX_IMAGE"], ["Fabric mattress", "BSDF_PRINCIPLED", "Roughness", "TEX_IMAGE"], ["Fabric pyjamas", "BSDF_PRINCIPLED", "Roughness", "TEX_IMAGE"], ["Fabric sheet", "BSDF_PRINCIPLED", "Roughness", "TEX_IMAGE"], ["Fur 01", "BSDF_PRINCIPLED", "Roughness", "CURVE_RGB"], ["Metal scratched", "BSDF_PRINCIPLED", "Roughness", "TEX_IMAGE"], ["Metal scratched", "BSDF_PRINCIPLED", "Metallic", "TEX_IMAGE"], ["monster", "BSDF_PRINCIPLED", "Roughness", "MIX"], ["Old white plastic", "BSDF_PRINCIPLED", "Roughness", "TEX_IMAGE"], ["Old white plastic", "BSDF_PRINCIPLED", "Metallic", "TEX_IMAGE"], ["wall", "BSDF_PRINCIPLED", "Roughness", "INVERT"], ["Wood", "BSDF_PRINCIPLED", "Roughness", "TEX_IMAGE"], ["Wood plinth", "BSDF_PRINCIPLED", "Roughness", "TEX_IMAGE"], ["Wood rotated", "BSDF_PRINCIPLED", "Roughness", "TEX_IMAGE"], ["Wood rotated 2", "BSDF_PRINCIPLED", "Roughness", "TEX_IMAGE"], ["Wood rotated 3", "BSDF_PRINCIPLED", "Roughness", "TEX_IMAGE"]]}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit
