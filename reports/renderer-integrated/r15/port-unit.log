@@ -1,0 +1,7 @@
+16 conflicts. Unit test only. No renderer path enabled.
+Isolated transport source SHA256 bb14ab12629fa2b0e84636d496c913c0321db67cd26c9b8848df71eede060cab
+
+running 1 test
+test transport::direct_light_coverage_precedes_the_sample_clamp ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

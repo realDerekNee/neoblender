@@ -1,0 +1,9 @@
+
+running 5 tests
+test huge::tests::flat_furnace_and_point_power ... ignored, requires Metal RT and the shared GPU lease
+test light_grid::glass_tests::core_glass_guide_preserves_furnace_and_gradient ... ok
+test lightmix::tests::core_furnace_energy ... ok
+test pathtracer::physics_reference_tests::physics_coat_furnace_smooth_over_rough ... ignored, NB_PHYSICS_REFERENCE=1
+test pathtracer::physics_reference_tests::physics_furnace_sample_measure ... ignored, NB_PHYSICS_REFERENCE=1
+
+test result: ok. 2 passed; 0 failed; 3 ignored; 0 measured; 443 filtered out; finished in 0.03s

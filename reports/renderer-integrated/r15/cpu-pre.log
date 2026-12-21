@@ -1,0 +1,36 @@
+
+running 1 test
+test pathtracer::replay_test::consume_forward_rays ... FROZEN "forward" 6397
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 447 filtered out; finished in 0.00s
+
+
+running 1 test
+test pathtracer::replay_test::forward_boundaries ... FORWARD /Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/volume/v3/flask.nb 5432 589824
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 447 filtered out; finished in 0.93s
+
+
+running 1 test
+test pathtracer::replay_test::consume_forward_rays ... FROZEN "forward" 5432
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 447 filtered out; finished in 0.00s
+
+
+running 1 test
+test pathtracer::infinity_test::infinite_render_probe ... CHECK background 1 0 0
+CHECK flight 1.0015733506944444 0 0
+CHECK sun 0.48041279970978695 0 0
+CHECK no_fog 0.48041279970978695 0.46119627159916693 0.4323715070883433
+CHECK local 1 0.6014882689341903 0.3617981686256826
+CHECK opaque 0 0 0
+CHECK two_clear 1 0 1
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 447 filtered out; finished in 0.05s
+
+frozen 6397 replayed, finite RGB
+new 5432 replayed, finite RGB

@@ -1,0 +1,28 @@
+{
+  "workspace": [
+    741,
+    1,
+    53
+  ],
+  "workspace_failed": [
+    "tests::gpu_matches_cpu_in_a_window"
+  ],
+  "supplements": 53,
+  "missing": [],
+  "python": {
+    "python-final": 318,
+    "python-volume9-recheck": 5,
+    "compat-tests": 6,
+    "delivery-recheck": 14
+  },
+  "physics": {
+    "cpu-product-common": 45,
+    "cpu-product-needle": 6,
+    "cpu-physics-common": 45,
+    "cpu-physics-needle": 6,
+    "metal-product-common": 45,
+    "metal-product-needle": 6,
+    "metal-physics-common": 45,
+    "metal-physics-needle": 6
+  }
+}

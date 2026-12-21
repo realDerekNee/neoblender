@@ -1,0 +1,40 @@
+....E.E.......
+======================================================================
+ERROR: test_manifest_omits_wrong_version (__main__.Delivery.test_manifest_omits_wrong_version)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr15/delivery_test13.py", line 134, in test_manifest_omits_wrong_version
+    l.write(dict(d.registry(),head='other'),self.temp/'registry.json')
+                 ^^^^^^^^^^^^
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr15/delivery13.py", line 37, in registry
+    runner=l.digest(MARK/'delivery.sha256'),runtime=l.digest(MARK/'runtime.sha256'),
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr15/lane13.py", line 24, in digest
+    with open(p,'rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+         ^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/delivery.sha256'
+
+======================================================================
+ERROR: test_no_false_delivery (__main__.Delivery.test_no_false_delivery)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/unittest/mock.py", line 1396, in patched
+    return func(*newargs, **newkeywargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr15/delivery_test13.py", line 155, in test_no_false_delivery
+    r.render()
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr15/delivery_report13.py", line 61, in render
+    reg=a.registry()
+        ^^^^^^^^^^^^
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr15/delivery13.py", line 37, in registry
+    runner=l.digest(MARK/'delivery.sha256'),runtime=l.digest(MARK/'runtime.sha256'),
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr15/lane13.py", line 24, in digest
+    with open(p,'rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+         ^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/delivery.sha256'
+
+----------------------------------------------------------------------
+Ran 14 tests in 0.009s
+
+FAILED (errors=2)

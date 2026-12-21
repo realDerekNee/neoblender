@@ -1,0 +1,6 @@
+..............
+----------------------------------------------------------------------
+Ran 14 tests in 0.010s
+
+OK
+[["junkshop", "缺测", null], ["spring", "缺测", null], ["monster", "缺测", null], ["classroom", "缺测", null], ["phone", "缺测", null], ["perfume", "缺测", null], ["speaker", "缺测", null], ["water", "缺测", null], ["volume", "缺测", null], ["film", "缺测", null], ["barcelona-pavilion", "封存", null], ["lone-monk", "封存", null], ["racing-car", "封存", null], ["scanlands", "封存", null]]

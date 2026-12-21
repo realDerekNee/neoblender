@@ -1,0 +1,7 @@
+
+running 1 test
+test pathtracer::volume_branch::volume_branch_window ... BRANCH /Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/volr15/branch-r16/top 512
+BRANCH /Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/volr15/branch-r16/lower 512
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 447 filtered out; finished in 0.70s

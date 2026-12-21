@@ -1,0 +1,45 @@
+
+running 1 test
+SIMD {"coherent":true,"n":4096,"near_ms":11.30325,"neon":false,"rays":32768,"shadow_ms":9.270499999999998,"step":1}
+SIMD {"coherent":true,"n":4096,"near_ms":11.3255,"neon":true,"rays":32768,"shadow_ms":9.442375,"step":1}
+SIMD {"coherent":true,"n":4096,"near_ms":11.3215,"neon":true,"rays":32768,"shadow_ms":8.926666999999998,"step":2}
+SIMD {"coherent":true,"n":4096,"near_ms":11.632708000000001,"neon":false,"rays":32768,"shadow_ms":9.735208,"step":2}
+SIMD {"coherent":true,"n":4096,"near_ms":11.1365,"neon":false,"rays":32768,"shadow_ms":9.715917,"step":3}
+SIMD {"coherent":true,"n":4096,"near_ms":11.329042,"neon":true,"rays":32768,"shadow_ms":9.438541,"step":3}
+SIMD {"coherent":true,"n":4096,"near_ms":11.339584,"neon":true,"rays":32768,"shadow_ms":8.968542,"step":4}
+SIMD {"coherent":true,"n":4096,"near_ms":11.362209,"neon":false,"rays":32768,"shadow_ms":9.817167,"step":4}
+SIMD {"coherent":true,"n":4096,"near_ms":11.411791,"neon":false,"rays":32768,"shadow_ms":9.579209,"step":5}
+SIMD {"coherent":true,"n":4096,"near_ms":11.507417,"neon":true,"rays":32768,"shadow_ms":9.303333,"step":5}
+SIMD {"coherent":false,"n":4096,"near_ms":13.150875,"neon":false,"rays":32768,"shadow_ms":11.587334,"step":1}
+SIMD {"coherent":false,"n":4096,"near_ms":12.797416,"neon":true,"rays":32768,"shadow_ms":11.131709,"step":1}
+SIMD {"coherent":false,"n":4096,"near_ms":12.906542,"neon":true,"rays":32768,"shadow_ms":11.046,"step":2}
+SIMD {"coherent":false,"n":4096,"near_ms":13.233082999999999,"neon":false,"rays":32768,"shadow_ms":11.730542,"step":2}
+SIMD {"coherent":false,"n":4096,"near_ms":12.985750000000001,"neon":false,"rays":32768,"shadow_ms":11.707165999999999,"step":3}
+SIMD {"coherent":false,"n":4096,"near_ms":12.899291999999999,"neon":true,"rays":32768,"shadow_ms":11.161917,"step":3}
+SIMD {"coherent":false,"n":4096,"near_ms":12.726041,"neon":true,"rays":32768,"shadow_ms":10.981124999999999,"step":4}
+SIMD {"coherent":false,"n":4096,"near_ms":13.169709,"neon":false,"rays":32768,"shadow_ms":11.719667,"step":4}
+SIMD {"coherent":false,"n":4096,"near_ms":13.135958,"neon":false,"rays":32768,"shadow_ms":11.49925,"step":5}
+SIMD {"coherent":false,"n":4096,"near_ms":12.821667,"neon":true,"rays":32768,"shadow_ms":11.184083,"step":5}
+SIMD {"coherent":true,"n":65536,"near_ms":18.52825,"neon":false,"rays":32768,"shadow_ms":10.798292,"step":1}
+SIMD {"coherent":true,"n":65536,"near_ms":18.725790999999997,"neon":true,"rays":32768,"shadow_ms":10.469625,"step":1}
+SIMD {"coherent":true,"n":65536,"near_ms":18.590374999999998,"neon":true,"rays":32768,"shadow_ms":10.174834,"step":2}
+SIMD {"coherent":true,"n":65536,"near_ms":18.814,"neon":false,"rays":32768,"shadow_ms":10.742917,"step":2}
+SIMD {"coherent":true,"n":65536,"near_ms":18.869375,"neon":false,"rays":32768,"shadow_ms":10.679292,"step":3}
+SIMD {"coherent":true,"n":65536,"near_ms":18.680417000000002,"neon":true,"rays":32768,"shadow_ms":10.53025,"step":3}
+SIMD {"coherent":true,"n":65536,"near_ms":18.565292,"neon":true,"rays":32768,"shadow_ms":10.110083000000001,"step":4}
+SIMD {"coherent":true,"n":65536,"near_ms":18.992667,"neon":false,"rays":32768,"shadow_ms":10.905458,"step":4}
+SIMD {"coherent":true,"n":65536,"near_ms":19.028,"neon":false,"rays":32768,"shadow_ms":10.753499999999999,"step":5}
+SIMD {"coherent":true,"n":65536,"near_ms":18.541167,"neon":true,"rays":32768,"shadow_ms":10.383958,"step":5}
+SIMD {"coherent":false,"n":65536,"near_ms":21.475583999999998,"neon":false,"rays":32768,"shadow_ms":15.944417,"step":1}
+SIMD {"coherent":false,"n":65536,"near_ms":21.105,"neon":true,"rays":32768,"shadow_ms":15.337125,"step":1}
+SIMD {"coherent":false,"n":65536,"near_ms":20.884375,"neon":true,"rays":32768,"shadow_ms":15.231,"step":2}
+SIMD {"coherent":false,"n":65536,"near_ms":21.50575,"neon":false,"rays":32768,"shadow_ms":15.930459,"step":2}
+SIMD {"coherent":false,"n":65536,"near_ms":21.492625,"neon":false,"rays":32768,"shadow_ms":15.973500000000001,"step":3}
+SIMD {"coherent":false,"n":65536,"near_ms":20.960124999999998,"neon":true,"rays":32768,"shadow_ms":15.214042000000001,"step":3}
+SIMD {"coherent":false,"n":65536,"near_ms":21.047666,"neon":true,"rays":32768,"shadow_ms":15.2735,"step":4}
+SIMD {"coherent":false,"n":65536,"near_ms":21.603209000000003,"neon":false,"rays":32768,"shadow_ms":16.038417,"step":4}
+SIMD {"coherent":false,"n":65536,"near_ms":21.563083,"neon":false,"rays":32768,"shadow_ms":15.961208000000001,"step":5}
+SIMD {"coherent":false,"n":65536,"near_ms":20.991667,"neon":true,"rays":32768,"shadow_ms":15.205667,"step":5}
+test bvh4::tests::core_simd_paired ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 447 filtered out; finished in 1.36s

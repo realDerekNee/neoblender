@@ -1,0 +1,9 @@
+target/r15bench/gpu_bench: OK
+target/r15bench/instanced: OK
+target/r15bench/libnbmesh.dylib: OK
+target/r15bench/neoblender: OK
+target/r15bench/production: OK
+target/r15bench/volume_frames: OK
+target/r15bench/volume_ir: OK
+VERIFIED 730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b HEAD 730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b
+{'head': '730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b', 'machine': 'Mac mini M4 Pro 20 GPU 64 GiB', 'blender': '5.3.0 02f0899d78e3', 'start': 1797828120, 'stop': 1797837300, 'suite': ['junk', 'spring', 'monster', 'classroom', 'phone_dark', 'perfume_glass', 'speaker_light', 'water', 'volume', 'film'], 'untuned': ['barcelona-pavilion', 'lone-monk', 'racing-car', 'scanlands'], 'blind_spp': {'cycles': 32, 'production': 32, 'instanced': 12}, 'runner': 'c1aac9b3e11706eb526371aead6b8c7d77c518526a576b6be29821ffa2af0fef', 'runtime': '48ca70034e6aaa4ded272b313a3f718b37703bcd99184d6c0ce7c2f5155b41ed', 'renderer': '1526a897da93a9579983ab5405da86604fc55118d0b9b3d8483fa401efe4e395'}
