@@ -10,6 +10,8 @@
 //! their pass-through fraction, like `Bvh4::transmittance`).
 
 mod stable;
+#[cfg(feature = "still-metallib")]
+mod offline;
 pub(crate) mod transport;
 
 use std::ffi::c_void;
@@ -2068,6 +2070,12 @@ impl Gpu {
                 (&self.packed_lib, "#define NB_PACKED_LOBES 1\n")
             };
             slot.get_or_init(|| {
+                #[cfg(feature = "still-metallib")]
+                if shade.lobe_limit != 0 {
+                    if let Some(lib) = offline::load(&self.dev, &self.shader_defines, self.safe_math, true) {
+                        return Ok(lib);
+                    }
+                }
                 let src = format!("{}#define NB_STILL_EXTRAS 1\n{packed}{SRC}", self.shader_defines);
                 compile_still_library(&self.dev, &src, self.safe_math)
             }).as_ref().map_err(Clone::clone)?
@@ -2502,7 +2510,14 @@ fn init() -> Result<Gpu, String> {
         }
         src
     };
-    let lib = if let Some(lib) = (path_log.is_none() && stage.is_none()).then(|| load_precompiled_library(&dev)).flatten() {
+    let prebuilt = || {
+        #[cfg(feature = "still-metallib")]
+        if let Some(lib) = offline::load(&dev, &shader_defines, safe_math, false) {
+            return Some(lib);
+        }
+        load_precompiled_library(&dev)
+    };
+    let lib = if let Some(lib) = (path_log.is_none() && stage.is_none()).then(prebuilt).flatten() {
         lib
     } else {
         compile_still_library(&dev, &generic_still_source(&shader_defines), safe_math)?
