@@ -65,6 +65,7 @@ impl Frame {
         camera: &mut Buffer,
         placements: &mut Buffer,
         instances: &mut Buffer,
+        copies: &[(u32, u32)],
     ) -> Result<()> {
         for (dst, x) in region(camera, 0, 4, 16)?
             .chunks_exact_mut(4)
@@ -75,7 +76,10 @@ impl Frame {
         type Descriptor = MTLAccelerationStructureInstanceDescriptor;
         const OFFSET: usize = std::mem::offset_of!(Descriptor, transformationMatrix);
         const _: () = assert!(std::mem::size_of::<MTLPackedFloat4x3>() == 48);
-        for (&slot, v) in &self.placements {
+        let extra = copies
+            .iter()
+            .filter_map(|&(src, dst)| self.placements.get(&src).map(|v| (dst, v)));
+        for (slot, v) in self.placements.iter().map(|(&slot, v)| (slot, v)).chain(extra) {
             // Update both representations. Preserve material binding, mask,
             // random ID, descriptor options and acceleration structure index.
             let record = region(placements, slot, 1, 64)?;

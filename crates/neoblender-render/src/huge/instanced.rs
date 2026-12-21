@@ -16,6 +16,7 @@ mod motion;
 mod optics;
 mod pipeline;
 mod registers;
+mod ribbons;
 mod shared;
 mod world;
 
@@ -197,7 +198,7 @@ impl Delta {
         Ok(self.locations)
     }
 }
-#[derive(Deserialize)]
+#[derive(Clone, Copy, Deserialize)]
 struct Shape {
     base: u32,
     count: u32,
@@ -965,9 +966,9 @@ fn render_inner<'scope>(
     let geometry_wait_ms = pending_geometry.elapsed().as_secs_f64() * 1e3;
     let stream = |name, count, stride| read_stream(d, dir, name, count, stride);
     let mut corners = stream("corners.bin", c.corners, 32)?;
-    let points = stream("points.bin", c.points, 16)?;
-    let roots = stream("roots.bin", c.strands, 32)?;
-    let arcs = stream("arcs.bin", c.points, 4)?;
+    let mut points = stream("points.bin", c.points, 16)?;
+    let mut roots = stream("roots.bin", c.strands, 32)?;
+    let mut arcs = stream("arcs.bin", c.points, 4)?;
     let mut channels = stream("channels.bin", c.extra, 16)?;
     let mut placements = stream("instances.bin", c.placements, 64)?;
     let mut emitter_area = 0.;
@@ -1009,6 +1010,14 @@ fn render_inner<'scope>(
             }
         }
     }
+    let parts = ribbons::partition(&mut spec.assets)?;
+    let mut copies = Vec::new();
+    if !parts.is_empty() {
+        ribbons::cluster(&spec.assets, &parts, &mut points, &mut arcs, &mut roots)?;
+        let expanded = ribbons::expand(&parts, &mut descriptors, data, &mut copies)?;
+        placements = buf_with(d, &expanded).ok_or("curve placements")?;
+    }
+    let instance_count = descriptors.len();
     let mut instances = buf_with(d, &descriptors).ok_or("instances")?;
     drop(descriptors);
     let mut meta = vec![];
@@ -1188,6 +1197,7 @@ fn render_inner<'scope>(
     // but never overlap their scratch buffers.
     let mut batch = Vec::new();
     let mut transient = 0;
+    let mut segments = 0;
     let mut submit = |batch: &mut Vec<(Retained<MTLPrimitiveAccelerationStructureDescriptor>, usize, usize)>,
                       blas: &mut Vec<As>,
                       peak: &mut usize|
@@ -1212,6 +1222,13 @@ fn render_inner<'scope>(
         })
     };
     for (s, g) in spec.assets.iter().zip(&meta) {
+        let n = s.stride.saturating_sub(3) * s.count;
+        if segments + n > ribbons::BUILD_SEGMENTS && !batch.is_empty() {
+            submit(&mut batch, &mut blas, &mut peak)?;
+            transient = 0;
+            segments = 0;
+        }
+        segments += n;
         let geo: Retained<MTLAccelerationStructureGeometryDescriptor> = if s.stride == 0 {
             let tri = MTLAccelerationStructureTriangleGeometryDescriptor::descriptor();
             tri.setVertexBuffer(Some(&corners));
@@ -1260,6 +1277,7 @@ fn render_inner<'scope>(
         if transient > 96 << 20 || batch.len() >= 64 {
             submit(&mut batch, &mut blas, &mut peak)?;
             transient = 0;
+            segments = 0;
         }
     }
     if !batch.is_empty() {
@@ -1268,7 +1286,7 @@ fn render_inner<'scope>(
     let desc = MTLInstanceAccelerationStructureDescriptor::descriptor();
     desc.setInstancedAccelerationStructures(Some(&NSArray::from_retained_slice(&blas)));
     desc.setInstanceDescriptorBuffer(Some(&instances));
-    desc.setInstanceCount(c.placements as usize);
+    desc.setInstanceCount(instance_count);
     desc.setUsage(MTLAccelerationStructureUsage::PreferFastBuild);
     let sizes = d.accelerationStructureSizesWithDescriptor(&desc);
     let top = d
@@ -1563,7 +1581,7 @@ fn render_inner<'scope>(
         // handoff. Only change shared storage inside this quiescent interval.
         if let Some(path) = updates.as_deref() {
             let frame = motion::Frame::load(path, i, &spec)?;
-            frame.pose(&spec, &mut cam, &mut placements, &mut instances)?;
+            frame.pose(&spec, &mut cam, &mut placements, &mut instances, &copies)?;
             let mut build = Vec::new();
             for &id in &frame.meshes {
                 motion::patch(path, i, id, &spec, &mut corners, &mut channels)?;
