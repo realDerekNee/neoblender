@@ -60,6 +60,19 @@ def input_passes(tree):
     return channels
 
 
+def camera_plan(controls):
+    """One camera budget and guide policy for all live instanced film inputs.
+
+    All live camera films provide both auxiliary buffers. Layer overrides are
+    applied separately by layer_samples, including project BOUNDED and IGNORE.
+    No output pixels, scene names or benchmark data are inputs to the plan.
+    """
+    width, height = controls["res"]
+    if width < 1 or height < 1 or not any(active for _, active, _ in controls["layers"]):
+        raise ValueError("missing live camera input")
+    return 12, True
+
+
 def layer_samples(mode, requested, override):
     """Apply the project's per-view-layer sample policy on both sides."""
     if mode not in ("USE", "IGNORE", "BOUNDED") or requested < 1 or override < 0:

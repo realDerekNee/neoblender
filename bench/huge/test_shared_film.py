@@ -50,6 +50,7 @@ class SharedFilmTests(unittest.TestCase):
             worker = LiveFilm.__new__(LiveFilm)
             worker.w = worker.h = 2
             worker.clean = fd
+            worker.clean_ao = None
             planes = {i: np.full((2, 2, 4), 0.5, np.float32) for i in (0, 3, 4, 6)}
             worker.combined(planes)
             np.testing.assert_array_equal(planes[0][:, :, :3], values[::-1])
@@ -57,6 +58,26 @@ class SharedFilmTests(unittest.TestCase):
             for i in (3, 4, 6):
                 np.testing.assert_array_equal(planes[i], 0.5)
             worker.combined({6: planes[6]})
+
+    @unittest.skipUnless(sys.platform == "darwin", "POSIX shm on the Metal host")
+    def test_filtered_ao_uses_its_own_slot(self):
+        import numpy as np
+        from live_film import LiveFilm
+
+        spec = dict(width=2, height=2, camera_passes=[0, 1, 1, 1])
+        with film.allocate(None, 1, spec, clean=True) as color, film.allocate(None, 1, spec, clean=True) as ao:
+            worker = LiveFilm.__new__(LiveFilm)
+            worker.w = worker.h = 2
+            worker.clean, worker.clean_ao = color, ao
+            planes = {i: np.full((2, 2, 4), .25, np.float32) for i in (0, 2, 6)}
+            for fd, value in ((color, .75), (ao, .5)):
+                with mmap.mmap(fd, 48) as buf:
+                    buf[:] = np.full((2, 2, 3), value, "<f4").tobytes()
+            worker.combined(planes)
+            np.testing.assert_array_equal(planes[0][:, :, :3], .75)
+            np.testing.assert_array_equal(planes[2][:, :, :3], .5)
+            np.testing.assert_array_equal(planes[2][:, :, 3], .25)
+            np.testing.assert_array_equal(planes[6], .25)
 
     def test_guides_need_a_filtered_target(self):
         from live_film import LiveFilm

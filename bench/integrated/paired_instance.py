@@ -16,7 +16,7 @@ from pathlib import Path
 import numpy as np
 
 from equal_noise import load, passes, score
-from release_policy import layer_samples
+from release_policy import camera_plan, layer_samples
 
 ROOT = Path(__file__).resolve().parents[2]
 HUGE = ROOT / "bench/huge"
@@ -90,8 +90,16 @@ def run(args):
     blend = args.blend.resolve(strict=True)
     base = args.work.resolve()
     phase = args.action
+    uniform = getattr(args, "uniform", False)
+    if uniform:
+        if phase != "pair" or args.spp is not None or args.metal_oidn or args.metal_guides:
+            raise ValueError("--uniform is a complete pair policy and cannot be overridden")
+        settings = json.loads((base / "reference/cycles.json").read_text())["transport"]
+        args.spp, args.metal_guides = camera_plan(settings)
+    elif args.spp is None:
+        args.spp = 12
     denoise = args.metal_oidn or args.metal_guides
-    suffix = "-guided" if args.metal_guides else "-oidn" if denoise else ""
+    suffix = "-uniform" if uniform else "-guided" if args.metal_guides else "-oidn" if denoise else ""
     dest = base / (f"pair-{args.seed}-{args.spp}{suffix}" if phase == "pair" else phase)
     dest.mkdir(parents=True, exist_ok=False)
     source = digest(blend)
@@ -171,7 +179,7 @@ def run(args):
     neo = score(read(dest / "2.rgb", target.shape, post["rows"][-1]["sha"]), target)
     cy = score(read(dest / f"32-{args.seed}.rgb", target.shape, cr["rgb_sha256"]), target)
     wall = [r["ms"] for r in post["rows"]]
-    result = dict(source_sha256=source, ref=hashlib.sha256(target).hexdigest(), seed=args.seed,
+    result = dict(uniform=uniform, source_sha256=source, ref=hashlib.sha256(target).hexdigest(), seed=args.seed,
                   cap=args.spp, metal_oidn=denoise, guides=args.metal_guides, neo=neo, cycles=cy,
                   wall=wall, cy_ms=cr["ms"], neo_warm_ms=neo_ms,
                   cycles_warm_ms=cy_ms, quality=passes(neo, cy), time=neo_ms <= cy_ms,
@@ -191,5 +199,6 @@ if __name__ == "__main__":
     p.add_argument("--pack-geometry", action="store_true", help="gzip large exported streams after capture")
     p.add_argument("--metal-oidn", action="store_true", help="denoise Image inside the measured frame")
     p.add_argument("--metal-guides", action="store_true", help="use Metal OIDN with camera albedo and normals")
-    p.add_argument("--spp", type=int, default=12)
+    p.add_argument("--spp", type=int)
+    p.add_argument("--uniform", action="store_true", help="use the same live camera policy for every project")
     print(json.dumps(run(p.parse_args()), indent=2))

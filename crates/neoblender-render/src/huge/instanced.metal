@@ -1485,11 +1485,6 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         Closure cl=node_surface(caustics,ctx,q,g,leaf,regs,wi,blur,wantGuides && camera,guides,base,rough,ior,n,scatter,profile,info);
         if(camera){
             emission+=tp*cl.emission;
-#if NB_CAMERA_PASSES
-            bool ambient=cam[12].w>0.f;
-#else
-            bool ambient=cam[5].w>0.f;
-#endif
             float3 opacity=saturate(1.f-tr.xyz);
 #if NB_CAMERA_GUIDES
             float3 alb=guides.diff_alb+guides.spec_alb;
@@ -1500,15 +1495,27 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             current.normal=packed_float3(float3(current.normal)+local*saturate(avg3(tp*opacity)));
             features[guideIndex]=current;
 #endif
-            if(ambient && any(opacity>0.f)){
+#if NB_FILM_AO
+            if(any(opacity>0.f)){
+                // Cycles surface_shader_ao uses the weighted diffuse normals,
+                // falling back to the surface normal, never a final glossy bump.
+                float3 diffuseN=0.f;
+                for(uint i=0;i<cl.n;i++){
+                    Lobe l=cl.lobes[i];
+                    if(l.kind==K_DIFFUSE || l.kind==K_TRANSLUCENT || l.kind==K_SHEEN ||
+                       (l.kind==K_TOON && l.spec.x==0.f))
+                        diffuseN+=abs(avg3(l.weight))*l.n;
+                }
+                float3 aoN=is_zero(diffuseN)?q.n:normalize(diffuseN);
                 float2 u=next4(stream,net).xy;
-                float3 x,y;make_frame(n,x,y);
-                float3 dir=to_world(sample_cos_hemisphere(u.x,u.y),x,y,n);
+                float3 x,y;make_frame(aoN,x,y);
+                float3 dir=to_world(sample_cos_hemisphere(u.x,u.y),x,y,aoN);
                 float3 visible=transmit_scene(as,b,ray(surface_offset(p,ng,dir),dir,0.f,cam[9].x),window,medium);
                 // Match Cycles' integrate_surface_ao: incoming path weight
                 // times surface alpha, before the transparent branch draw.
                 ao+=tp*opacity*visible;
             }
+#endif
         }
         L+=clipped(tp*cl.emission,hitLimit);
         if(mesh.flags&1u){

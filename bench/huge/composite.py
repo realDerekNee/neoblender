@@ -157,7 +157,7 @@ if job.get("live"):
         spec = json.loads((folder / "native.json").read_text())
         if spec.get("view_layer", layer) != layer:
             raise ValueError("incorrect view layer capture")
-        live[layer] = LiveFilm(dict(job, source=str(folder), spp=budgets[layer]), spec)
+        live[layer] = LiveFilm(dict(job, source=str(folder), spp=budgets[layer], requested_passes=set(images[layer])), spec)
         atexit.register(live[layer].close)
 rows = []
 for i in range(job["count"]):
