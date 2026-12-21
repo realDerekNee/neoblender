@@ -1,0 +1,74 @@
+{
+  "frozen": {
+    "label": "556902f7f6995a235da414600b6c153308e971a6",
+    "binary": "20c851b6fb785222c0e4e7e2d11d1ca8bd0ce76e478460f64e712a28785ad75c",
+    "tests": {
+      "rear_dark": false,
+      "diffuse_boundary": false,
+      "dielectric_boundary": false,
+      "height_dark": true,
+      "height_unchanged": true,
+      "fixed_independent": true,
+      "tinted_independent": true,
+      "tint_effective": true
+    },
+    "rear": [
+      0.06820129091728531,
+      0.06820129091728531,
+      0.07351870346529822,
+      0.07351870346529822
+    ],
+    "diffuse": [
+      0.09836803349403285,
+      0.09836803349403285
+    ],
+    "dielectric": [
+      0.10644561588479622,
+      0.10644561588479622
+    ],
+    "cloth_dark": [
+      0.0,
+      0.0
+    ],
+    "cloth_lit": [
+      0.0024838529108837707,
+      0.0024838529108837707
+    ]
+  },
+  "candidate": {
+    "label": "5603fd1edb9ee3cc39499d24c6b62b6f155e446a",
+    "binary": "83b6dab4029aa2c87093d357beb079e556b7734bcbb5e89d7415f6720c2f2993",
+    "tests": {
+      "rear_dark": true,
+      "diffuse_boundary": true,
+      "dielectric_boundary": true,
+      "height_dark": true,
+      "height_unchanged": true,
+      "fixed_independent": true,
+      "tinted_independent": true,
+      "tint_effective": true
+    },
+    "rear": [
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "diffuse": [
+      0.08279664262900716,
+      0.09836803349403285
+    ],
+    "dielectric": [
+      0.09143293224796827,
+      0.10644561588479622
+    ],
+    "cloth_dark": [
+      0.0,
+      0.0
+    ],
+    "cloth_lit": [
+      0.0024838529108837707,
+      0.0024838529108837707
+    ]
+  }
+}

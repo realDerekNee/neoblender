@@ -1,0 +1,31 @@
+{
+  "source": "NeoBlender-production/round30",
+  "commit": "556902f7f6995a235da414600b6c153308e971a6",
+  "comparison": "paired RGB from matching production input trees, no timing claims",
+  "reference_sha256": [
+    "2aac1dcec99c2d779a9a5b49c9ec0454db1f5fc36f9c98e34df6509ba1bf7061",
+    "d7029b8b4669f8e5522a0acefdcc40c8399693b91c83d2b79c8ce82d95d6bd76"
+  ],
+  "mask_sha256": "391d7d01eb1c6c40af6669bc001c395e34c981e655638ca06d8523ec38788b52",
+  "pixels": {
+    "sheet": 47118,
+    "iris_glint": 1092,
+    "skin_rest": 200801,
+    "contact": 3774
+  },
+  "size": [
+    1080,
+    1080
+  ],
+  "spp": 32,
+  "seeds": [
+    42,
+    83
+  ],
+  "source_files": {
+    "revision-map.csv": "deed2e0bd3bd58fc3783987e3349ae1650dd0a39873ce8f9f0f31f29f99cad7e",
+    "regions.csv": "0418f8613fe65a68736dd3f963ecea4d05dbd7831ff34f31f4cd64c04a59c614",
+    "steps.csv": "48309f767d51de6ea7933bce4908a4c532bd7891cd0a7d83811e288495e0ee2f",
+    "runs.csv": "d5a4597e45cd3918452ad5f45fc0dbc5bbecadefdef63a6bd5f61a4f43891909"
+  }
+}

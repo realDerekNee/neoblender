@@ -1,0 +1,99 @@
+{
+  "r5": {
+    "baseline": {
+      "commit": "5af3ee1b04b21e3bf04e7808090040399c672eba",
+      "same_build_inputs": true,
+      "reference_table": "54ad77c25cb44db9abbb25f417750b1e2669483fe4f7f78efd7b837236effa0c",
+      "matching_cycles": 1000,
+      "matching_neo": 956,
+      "changed_from_frozen": {},
+      "largest_score_changes": {
+        "delta_pct": {
+          "case": "r1909",
+          "absolute_pp": 2.0750046125783683e-08
+        },
+        "nrmse_pct": {
+          "case": "r10265",
+          "absolute_pp": 4.9079185160394445e-08
+        },
+        "clip_gap_pp": {
+          "case": "r9420",
+          "absolute_pp": 2.1817891937558898e-08
+        }
+      }
+    },
+    "production": {
+      "commit": "5603fd1edb9ee3cc39499d24c6b62b6f155e446a",
+      "same_build_inputs": false,
+      "reference_table": "6f02e0dc866dfa7584e56053fcc62f01f5bbc6cc9d9bf9f2bc76e2c13df53080",
+      "matching_cycles": 1000,
+      "matching_neo": 921,
+      "changed_from_frozen": {},
+      "largest_score_changes": {
+        "delta_pct": {
+          "case": "r57",
+          "absolute_pp": 4.6893411376203176e-08
+        },
+        "nrmse_pct": {
+          "case": "r9420",
+          "absolute_pp": 5.636180100410115e-08
+        },
+        "clip_gap_pp": {
+          "case": "r4722",
+          "absolute_pp": 0.15266529598900735
+        }
+      }
+    }
+  },
+  "r6": {
+    "baseline": {
+      "commit": "5af3ee1b04b21e3bf04e7808090040399c672eba",
+      "same_build_inputs": true,
+      "reference_table": "97f84fb84b6d8af286c36f040ef20df7c95e8dc48251f0b885e2521bf41ae045",
+      "matching_cycles": 1000,
+      "matching_neo": 959,
+      "changed_from_frozen": {},
+      "largest_score_changes": {
+        "delta_pct": {
+          "case": "r374",
+          "absolute_pp": 2.4088797623278424e-08
+        },
+        "nrmse_pct": {
+          "case": "r384",
+          "absolute_pp": 5.830821647734297e-08
+        },
+        "clip_gap_pp": {
+          "case": "r57",
+          "absolute_pp": 3.521631875003095e-08
+        }
+      }
+    },
+    "production": {
+      "commit": "5603fd1edb9ee3cc39499d24c6b62b6f155e446a",
+      "same_build_inputs": false,
+      "reference_table": "d12ce99b8a74e6bdf023be2199fa58c97e8038ffbb8e1cef65fb8275bc0ab1c4",
+      "matching_cycles": 1000,
+      "matching_neo": 921,
+      "changed_from_frozen": {
+        "r4722": [
+          "resample",
+          "pass"
+        ]
+      },
+      "largest_score_changes": {
+        "delta_pct": {
+          "case": "r1093",
+          "absolute_pp": 5.5703663293631855
+        },
+        "nrmse_pct": {
+          "case": "r1093",
+          "absolute_pp": 25.97634616639241
+        },
+        "clip_gap_pp": {
+          "case": "r9420",
+          "absolute_pp": 3.6891156796059477e-08
+        }
+      }
+    }
+  }
+}

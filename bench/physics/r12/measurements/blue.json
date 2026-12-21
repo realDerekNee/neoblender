@@ -1,0 +1,20 @@
+{
+  "stock": {
+    "source": "fab54234dcce853c08bb79efda41c089990d64561275fa026339081d06c321ad",
+    "mode": 1,
+    "samples": 5187,
+    "du": 0.00625,
+    "height_rms": 0.09673044207523734,
+    "slope_rms": 0.02070846529739365,
+    "displacement_max": 0.0
+  },
+  "next": {
+    "source": "14f38aa69506a9ad9a3c87fe1f3dc1dd9e5af09ddc78f3a3ac10b9bff9bf329e",
+    "mode": 5,
+    "samples": 5187,
+    "du": 0.00625,
+    "height_rms": 1.3548816155742288e-17,
+    "slope_rms": 1.9909777259042535e-17,
+    "displacement_max": 0.0
+  }
+}

@@ -1,0 +1,80 @@
+{
+  "frozen": {
+    "binary": "20c851b6fb785222c0e4e7e2d11d1ca8bd0ce76e478460f64e712a28785ad75c",
+    "normal": [
+      {
+        "hard": 0.16530538784960905,
+        "soft": 0.1759278898437818,
+        "rear": 0.11470299574236074,
+        "rear_hard": 0.12190454720209042,
+        "passed": false
+      }
+    ],
+    "normal_test_status": 1,
+    "lamp": {
+      "disk": {
+        "center": 0.31830981373786926,
+        "inside": 0.972719403822126,
+        "outside": 1.0000000936267783,
+        "area": 3.985751749533387,
+        "expected": 3.9760782021995817,
+        "passed": false
+      },
+      "ellipse": {
+        "center": 0.31830981373786926,
+        "inside": 0.9997550723477523,
+        "outside": 1.0000000936267783,
+        "area": 2.357489991531457,
+        "expected": 2.356194490192345,
+        "passed": false
+      },
+      "rectangle": {
+        "center": 0.31830981373786926,
+        "inside": 1.0,
+        "outside": 0.0,
+        "area": 2.9999706760930103,
+        "expected": 3.0,
+        "passed": true
+      }
+    },
+    "lamp_test_status": 1
+  },
+  "candidate": {
+    "binary": "83b6dab4029aa2c87093d357beb079e556b7734bcbb5e89d7415f6720c2f2993",
+    "normal": [
+      {
+        "hard": 0.16530538784960905,
+        "soft": 0.1478809304535389,
+        "rear": 0.0,
+        "rear_hard": 0.0,
+        "passed": true
+      }
+    ],
+    "lamp": {
+      "disk": {
+        "center": 0.31830981373786926,
+        "inside": 0.9999999063732217,
+        "outside": 0.0,
+        "area": 3.976787431166762,
+        "expected": 3.9760782021995817,
+        "passed": true
+      },
+      "ellipse": {
+        "center": 0.31830981373786926,
+        "inside": 1.0,
+        "outside": 0.0,
+        "area": 2.3567871278160006,
+        "expected": 2.356194490192345,
+        "passed": true
+      },
+      "rectangle": {
+        "center": 0.31830981373786926,
+        "inside": 1.0,
+        "outside": 0.0,
+        "area": 2.9999706760930103,
+        "expected": 3.0,
+        "passed": true
+      }
+    }
+  }
+}

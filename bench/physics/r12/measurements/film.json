@@ -1,0 +1,71 @@
+{
+  "commit": "556902f7f6995a235da414600b6c153308e971a6",
+  "cycles": {
+    "version": "5.3.0",
+    "device": "CPU",
+    "seed": 42,
+    "spp": 8,
+    "minimum": 0.0,
+    "results": [
+      {
+        "mean": 0.0665265125071528,
+        "peak": 0.49049586057662964,
+        "film": 1.0,
+        "maximum_error": 0.0,
+        "view": 0.0
+      },
+      {
+        "mean": 0.3326325724920025,
+        "peak": 2.452479362487793,
+        "film": 5.0,
+        "maximum_error": 0.0,
+        "view": 0.0
+      },
+      {
+        "mean": 0.0166316281267882,
+        "peak": 0.12262396514415741,
+        "film": 0.25,
+        "maximum_error": 0.0,
+        "view": 0.0
+      },
+      {
+        "mean": 0.0,
+        "peak": 0.0,
+        "film": 0.0,
+        "maximum_error": 0.0,
+        "view": 0.0
+      }
+    ]
+  },
+  "blend_sha256": "00002121defdbd166c6335a6e56ad456087d62713ed7f8bec8e9f151ff73119f",
+  "binary": "20c851b6fb785222c0e4e7e2d11d1ca8bd0ce76e478460f64e712a28785ad75c",
+  "stock": {
+    "actual_gain": null,
+    "view": 0.0,
+    "triangles": 12,
+    "capture_script": "3f59bb838e2a29f4c632a0e86c83325322a7daa8e7900820216b3dec1da91ffa",
+    "frozen_production": [
+      {
+        "input": null,
+        "mean": 0.0666689171548569,
+        "digest": "1293618944785c5309880169a1614d4dda50cd9d5e2f01ef70bd0abb4610b6d5"
+      },
+      {
+        "input": 1,
+        "mean": 0.0666689171548569,
+        "digest": "1293618944785c5309880169a1614d4dda50cd9d5e2f01ef70bd0abb4610b6d5"
+      },
+      {
+        "input": 5,
+        "mean": 0.0666689171548569,
+        "digest": "1293618944785c5309880169a1614d4dda50cd9d5e2f01ef70bd0abb4610b6d5"
+      }
+    ]
+  },
+  "sockets": {
+    "actual_gain": 5.0,
+    "view": 0.0,
+    "triangles": 12,
+    "capture_script": "f3a0ee381bd9246e756306dcdcd82914dd7a541ea11037676c1ad8081a254c76"
+  }
+}
