@@ -5,6 +5,8 @@ Use the same capture and trace entry points for each file. At fixed seed, both
 changes must affect the film and each cube trace must report material_queries.
 The independent alpha fixture should yield exactly 1/4 on the camera AO,
 alpha and red emission planes at every interior pixel, even at one sample.
+The other pairs isolate diffuse versus specular normals, SSS weights,
+transparent path depth and the world scale of a procedural bump map.
 """
 import sys
 from pathlib import Path
@@ -201,9 +203,50 @@ def create_shadow_budget(folder):
             raise RuntimeError(str(dest))
 
 
+def create_scaled_bump(folder):
+    """World units change, but a pixel covers exactly the same texture domain."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    scene.render.resolution_x, scene.render.resolution_y = 320, 180
+    scene.render.resolution_percentage = 100
+    scene.cycles.max_bounces = 1
+    scene.world = bpy.data.worlds.new("Black")
+    scene.world.use_nodes = True
+    scene.world.node_tree.nodes.get("Background").inputs["Strength"].default_value = 0
+    bpy.ops.object.camera_add(location=(0, 0, 5))
+    scene.camera = bpy.context.object
+    bpy.ops.object.light_add(type="SUN", location=(0, 0, 3))
+    bpy.context.object.rotation_euler.y = 0.7
+    bpy.context.object.data.energy = 3
+    bpy.ops.mesh.primitive_plane_add(size=8)
+    plane = bpy.context.object
+    mat = bpy.data.materials.new("Bumped diffuse")
+    mat.use_nodes = True
+    plane.data.materials.append(mat)
+    tree = mat.node_tree
+    coord = tree.nodes.new("ShaderNodeTexCoord")
+    noise = tree.nodes.new("ShaderNodeTexNoise")
+    noise.inputs["Scale"].default_value = 100
+    bump = tree.nodes.new("ShaderNodeBump")
+    diffuse = tree.nodes.new("ShaderNodeBsdfDiffuse")
+    tree.links.new(coord.outputs["Generated"], noise.inputs["Vector"])
+    tree.links.new(noise.outputs["Fac"], bump.inputs["Height"])
+    tree.links.new(bump.outputs["Normal"], diffuse.inputs["Normal"])
+    tree.links.new(diffuse.outputs[0], tree.nodes.get("Material Output").inputs["Surface"])
+    for scale in (1, 4):
+        plane.scale = (scale,) * 3
+        scene.camera.location.z = 5 * scale
+        bump.inputs["Distance"].default_value = 0.04 * scale
+        dest = folder / f"bump{scale}.blend"
+        if bpy.ops.wm.save_as_mainfile(filepath=str(dest), copy=True) != {"FINISHED"}:
+            raise RuntimeError(str(dest))
+
+
 if __name__ == "__main__":
     path = Path(sys.argv[-1]).resolve()
     create(path)
     create_alpha(path)
     create_mixed(path)
     create_shadow_budget(path)
+    create_scaled_bump(path)

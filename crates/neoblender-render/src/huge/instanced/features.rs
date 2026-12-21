@@ -9,13 +9,21 @@ pub(super) struct Features {
     pub(super) emitter: bool,
     pub(super) queries: bool,
     pub(super) mixed: bool,
+    pub(super) bump: bool,
     pub(super) generated_shift: bool,
     pub(super) lobes: usize,
+}
+
+pub(super) fn uses_bump(material: &Value) -> bool {
+    material["node_graph"]["ops"]
+        .as_array()
+        .is_some_and(|ops| ops.iter().any(|op| op[0] == "bump"))
 }
 
 impl Features {
     pub(super) fn observe(&mut self, material: &Value) {
         self.mixed |= material.get("medium_index").is_some();
+        self.bump |= uses_bump(material);
         let graph = &material["node_graph"];
         if graph["version"] != 2 {
             self.extended = true;
@@ -104,6 +112,20 @@ mod tests {
         json!({"node_graph":{"version":2,"ops":[["constant",0,[],[[0,0,0,0]]],
             ["coord",0,[],[]],["constant",0,[],[[5,5,5,5]]],["combine",0,[2,0,0],[]]],
             "leaves":[[0,1,sockets],[14,1,vec![0;28]],[14,0,vec![0;28]]]}})
+    }
+
+    #[test]
+    fn camera_bump_is_independent_of_volume_boundaries() {
+        let mut m = program();
+        let mut f = Features::default();
+        f.observe(&m);
+        assert!(!f.bump);
+        m["node_graph"]["ops"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!(["bump", 0, [0, 1, 2, 1, 2, 2], []]));
+        f.observe(&m);
+        assert!(f.bump && !f.mixed);
     }
 
     #[test]

@@ -158,7 +158,7 @@ __attribute__((always_inline)) inline NodePoint project_point(thread const Scene
     }
     float3x3 model=float3x3(float3(inst.x),float3(inst.y),float3(inst.z));
     q.normalToWorld=covectors(model);
-#if NB_MIXED_BOUNDARY
+#if NB_CAMERA_BUMP
     q.bumpStep=bumpStep;
 #endif
     uint k=mesh.base+h.primitive_id*3u;
@@ -194,7 +194,7 @@ __attribute__((always_inline)) inline NodePoint project_point(thread const Scene
     float3 face=cross(x,y);
     float3 tx=q.t,ty=q.b;
     float distance=NODE_STEP_SIZE;
-#if NB_MIXED_BOUNDARY
+#if NB_CAMERA_BUMP
     if(bumpStep>0.f){
         tx=bump_axis(q.ng);ty=cross(q.ng,tx);
         distance=bumpStep;
@@ -1412,11 +1412,11 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         // The material can still transmit, bound a volume or emit.
         if(terminal && !(mesh.flags & (1u|2u|64u)))break;
         float bumpStep=0.f;
-#if NB_MIXED_BOUNDARY
-        // At a camera-visible interface, differentiate the normalized
+#if NB_CAMERA_BUMP
+        // At a camera-visible bump, differentiate the normalized
         // perspective ray by one pixel. Transparent crossings keep the
         // accumulated footprint, even when the ray origin was advanced.
-        if(camera && (mesh.flags&256u)){
+        if(camera && (mesh.flags&1024u)){
             float3 center=cam[1].xyz+plane.x*cam[2].xyz+plane.y*cam[3].xyz;
             float2 spacing=(cam[4].zw-cam[4].xy)/float2(film_size);
             float3 front=normalize(center);

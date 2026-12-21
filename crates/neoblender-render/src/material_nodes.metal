@@ -406,7 +406,7 @@ struct NodePoint {
     float4 strand, strandColor;
     float random;
     float3x3 normalToWorld;
-#if NB_MIXED_BOUNDARY
+#if NB_CAMERA_BUMP
     float bumpStep;
 #endif
     device const float4 *channels;
@@ -461,7 +461,7 @@ inline NodePoint node_point(thread const Ctx &ctx, uint tri, float u, float v, f
     return q;
 }
 constant float NODE_STEP_SIZE = .0005f;
-#if NB_MIXED_BOUNDARY
+#if NB_CAMERA_BUMP
 // Rebuild the two compact ray differentials in the geometric tangent
 // plane. Shading tangents used by normal maps retain their UV orientation.
 inline float3 bump_axis(float3 ng) {
@@ -471,7 +471,7 @@ inline float3 bump_axis(float3 ng) {
 #endif
 inline float3 node_coordinate(thread const NodePoint &q, device const float4 *g, uint mode) {
     float3 delta = mode < 32u ? float3(0) : NODE_STEP_SIZE * (mode < 64u ? q.t : q.b);
-#if NB_MIXED_BOUNDARY
+#if NB_CAMERA_BUMP
     if (mode >= 32u && q.bumpStep > 0.f) {
         float3 t = bump_axis(q.ng);
         delta = q.bumpStep * (mode < 64u ? t : cross(q.ng, t));
@@ -480,7 +480,7 @@ inline float3 node_coordinate(thread const NodePoint &q, device const float4 *g,
     float4 p = float4(q.p + delta, 1.);
     float3 local = float3(dot(g[0], p), dot(g[1], p), dot(g[2], p));
 #ifdef NB_INSTANCED
-#if NB_MIXED_BOUNDARY
+#if NB_CAMERA_BUMP
     // Object and Generated coordinates live in the placement's local
     // frame. World and UV coordinates still use the world differential.
     local = q.localPosition + (q.bumpStep > 0.f ? transpose(q.normalToWorld) * delta : delta);
@@ -645,7 +645,7 @@ __attribute__((always_inline)) inline void node_op(device const float4 *g,thread
         }
         case 13: {
             float3 grad = (q.t * (b.x - a.x) + q.b * (c.x - a.x)) / NODE_STEP_SIZE;
-#if NB_MIXED_BOUNDARY
+#if NB_CAMERA_BUMP
             if (q.bumpStep > 0.f) {
                 float3 t = bump_axis(q.ng), bt = cross(q.ng, t);
                 float3 rx = cross(bt, d), ry = cross(d, t);

@@ -672,6 +672,7 @@ fn render_inner<'scope>(
             u32::from(program.medium) * 2
                 + u32::from(program.transparent)
                 + 128 * u32::from(program.queries)
+                + 1024 * u32::from(features::uses_bump(m))
                 + shadows.add(m, &mut program)
                 + 64 * u32::from(may_emit(m))
                 + 32 * u32::from(
