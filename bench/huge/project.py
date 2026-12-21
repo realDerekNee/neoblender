@@ -234,6 +234,13 @@ def render():
 
     import numpy as np
 
+    saved_engine = sc.render.engine
+    # Like bench/cycles_gpu_bench.py, request the Cycles comparator in this
+    # process only. Never substitute a camera, edit the source or run the
+    # Neo path through a different engine. Keep strict inspection by default.
+    if (saved_engine != "CYCLES" and job.get("cycles_control") and job["backend"] == "cycles"
+            and job.get("profile") == "scene" and sc.camera):
+        sc.render.engine = "CYCLES"
     if sc.render.engine != "CYCLES" or not sc.camera:
         raise ValueError("Requires the existing Cycles camera")
     if bpy.app.autoexec_fail:
@@ -495,6 +502,7 @@ def render():
                 "cpu_threads": [r.threads_mode, r.threads],
                 "configured": configured,
                 "project_device": project_device,
+                "saved_engine": saved_engine,
                 "project": describe(),
                 "rows": rows,
                 "blender": bpy.app.version_string,
