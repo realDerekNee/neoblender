@@ -28,3 +28,9 @@ ticket,activity,start,end,held_seconds,other_start,other_during,other_end,outcom
 75830-0,ab firm h emit+e limited+e+limit 3,2026-12-21T19:01:36.794+08:00,2026-12-21T19:03:15.434+08:00,98.73,[],[],[],accepted,True
 78372-0,media firm p bound limited+e+limit+detail 3,2026-12-21T19:09:29.326+08:00,2026-12-21T19:11:18.172+08:00,108.97,[],[],[],accepted,True
 78385-0,media firm w orig limited+e+limit+detail 3,2026-12-21T19:11:18.271+08:00,2026-12-21T19:17:04.504+08:00,346.32,[],[],[],accepted,True
+93876-0,checks lazy,2026-12-21T20:02:47.013+08:00,2026-12-21T20:03:02.184+08:00,15.25,[],[],[],rejected,False
+93912-0,"ab library h limited+e lazy+e 3 {""C"":""bare""}",2026-12-21T20:03:02.268+08:00,2026-12-21T20:03:02.505+08:00,0.32,[],[],[],rejected,False
+96294-0,checks safe,2026-12-21T20:03:02.589+08:00,2026-12-21T20:03:07.030+08:00,4.52,[],[],[],rejected,False
+96644-0,emitter smoke s safe,2026-12-21T20:03:07.110+08:00,2026-12-21T20:03:07.279+08:00,0.24,[],[],[],rejected,False
+99434-0,"media corner p bound lazy+limit 3 {""C"":""lazy+limit+detail""}",2026-12-21T20:03:07.362+08:00,2026-12-21T20:03:07.550+08:00,0.26,[],[],[],rejected,False
+469-0,perf archived p agx,2026-12-21T20:03:07.631+08:00,2026-12-21T20:03:09.812+08:00,2.26,[],[],[],accepted,False

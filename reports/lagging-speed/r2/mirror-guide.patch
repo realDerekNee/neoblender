@@ -1,0 +1,12 @@
+--- a/crates/neoblender-render/src/metal_pt.metal
++++ b/crates/neoblender-render/src/metal_pt.metal
+@@ -3977,3 +3977,8 @@
+ inline bool wants_ideal_guide(device const MatG &m) {
+-    return m.base.w <= GUIDE_ROUGHNESS && (m.p1.x > 0.5f || m.p1.z > 0.5f);
++    if (m.base.w > GUIDE_ROUGHNESS) return false;
++    if (m.p1.x > 0.5f || m.p1.z > 0.5f) return true;
++    // Diagnostic: the closure walker already requires >=75% specular weight.
++    // Include smooth nonprocedural dielectrics with a weak diffuse component.
++    float f0 = f0_from_ior(max(m.p1.y, 1e-5f));
++    return m.proc == 0u && f0 > WEIGHT_CUTOFF && 3.f * avg3(max(m.base.xyz, float3(0))) <= f0;
+ }

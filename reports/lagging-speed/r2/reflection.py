@@ -7,7 +7,7 @@ from review_aov import read_film, read_aov, detail, rms
 
 R = Path(__file__).resolve().parent
 D = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else R
-I = D.parents[1] / '.neoblender-context/r17-integrated'
+I = R
 old = D.parent / '.lag'
 seeds = (73, 389, 607)
 full_seeds = (365, 2027, 7919)
@@ -42,19 +42,19 @@ def describe(scale, part, trial, x, ref, other=None):
     rows.append(row)
 
 
-with (I/'perfume-reflection-parts.csv').open() as f:
+with (I/'r17-reflection-parts.csv').open() as f:
     source = list(csv.DictReader(f))
 boxes = {r['part']: tuple(int(r[k]) for k in ('x','y','u','v')) for r in source}
 assert len(boxes) == 4
 boxes.update(corner=(710,525,745,570), band=(710,570,745,720), all=(495,525,785,720))
-panel = png(I/'perfume-reflection.png')
+panel = png(I/'r17-reflection.png')
 tiles = []
 for x, y in [(8,33), (598,33), (8,460), (598,460), (8,887)]:
     tile = panel[y:y+390, x:x+580]
     rgb = tile[::2, ::2]
     assert np.array_equal(tile, rgb.repeat(2,0).repeat(2,1))
     tiles.append(rgb)
-with (I/'perfume-regions.csv').open() as f:
+with (I/'r17-regions.csv').open() as f:
     recorded = {r['name']: r['input_sha'] for r in csv.DictReader(f)}
 assert np.array_equal(png(old/'perfume_glass.png')[525:720,495:785], tiles[0])
 for seed,tile in zip(full_seeds, tiles[2:]):
@@ -74,8 +74,8 @@ aov = {k:np.stack([read_aov(p) for p in pp]) for k,pp in paths.items()}
 assert np.array_equal(aov['full'][:,0], aov['integrated'][:,0])
 linear = {k:np.stack([read_film(p) for p in pp]) for k,pp in paths.items()}
 linear['raw'] = aov['full'][:,0]
-def arm(k,seed):
-    f = sorted((D/'firm/p').glob(f'{k}??-{seed}'))
+def arm(k,seed,batch="firm"):
+    f = sorted((D/batch/'p').glob(f'{k}??-{seed}'))
     assert len(f)==2 and digest(next(f[0].glob('*.f32')))==digest(next(f[1].glob('*.f32')))
     return f[0]
 display = {}
@@ -85,6 +85,14 @@ for k in 'ACBD':
     display[k]=np.stack([png(next(p.glob('*.png'))) for p in runs])
 linear['cycles']=read_film(D/'firm/p/cy')[None]
 display['cycles']=png(next((D/'firm/p/cy').glob('*.png')))[None]
+if (D/'corner/p/cy').is_dir():
+    for k in 'ABC':
+        runs = [arm(k, s, 'corner') for s in seeds]
+        key = 'corner-'+k
+        linear[key] = np.stack([read_film(p) for p in runs])
+        display[key] = np.stack([png(next(p.glob('*.png'))) for p in runs])
+    linear['corner-cycles'] = read_film(D/'corner/p/cy')[None]
+    display['corner-cycles'] = png(next((D/'corner/p/cy').glob('*.png')))[None]
 display_ref=png(D/'mixed/p/display/ref8192.png')
 for part,(a,b,c,d) in boxes.items():
     block=np.stack(tiles)[:,b-525:d-525,a-495:c-495]

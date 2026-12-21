@@ -31,3 +31,9 @@ R2_DATA=/path/to/flowith-space/.worktrees/.lag2 R2_OUT=/path/to/flowith-space/.w
 先查两端实际计时帧的逐种子噪声、整图及各通道偏差，再比热帧与首帧。对香水同时检查 200% 瓶内、右缘内侧和倒影。水景应保持普通路径，无额外焦散提案。桌面 MacBook 不重放已导致设备恢复的全尺寸组合。出现设备恢复直接停测，整票隔离。
 
 [实验安排](METHOD.md) · [回到报告](REPORT.md)
+
+## 对照显示流程与辅助图
+
+[显示读回](audit_agx.py)只读 R1 存档。保留工程里的 AgX，按原有 8 位 PNG、零抖动，在队列内用 Blender 后台运行脚本，末参数为已创建的 R2 临时目录下 `archived/p/display`。R1 与 R2 的临时目录为同级的 `.lag` 与 `.lag2`。安装 NumPy 和 Pillow 后，给 [view_check.py](view_check.py) 传 R2 临时目录，它会对照参考图和三颗实际 PNG 的指纹与分数，并写出归因用的表。没有任何一行显示诊断进入速度表。
+
+[辅助图对照](guide_effect.py) 读取同一临时目录的 `pairedguide/p`。先比每个原始辐射像素和活动列表，确认一致后统计两个辅助图差异。另有[仅供诊断的补丁](mirror-guide.patch)，用于在隔离副本中给第一层低粗糙度非金属反射面生成不同的辅助图。它只改变初次筛选，不改光路和原始颜色。原工程和默认着色库都不装此补丁。

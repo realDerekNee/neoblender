@@ -70,3 +70,4 @@ if __name__=='__main__':
     panel('guides','detail',[('Ref 8192','ref'),('Raw','raw'),('Ideal','full'),('Traced','integrated')])
     panel('variants','detail',[('Ref 8192','ref'),('Cycles 512','cy'),('Neo','A'),('Guides','B'),('Detail','C'),('Both','D')])
     if len(sys.argv)>1:panel('final',sys.argv[1],[('Ref 8192','ref'),('Cycles 512','cy'),('Neo 192','A'),('Speed','C'),('Detail 192','B'),('Detail 384','D')])
+    if len(sys.argv)>2:panel('corner',sys.argv[2],[('Ref 8192','ref'),('Cycles 512','cy'),('Neo 320','A'),('Speed 320','B'),('Detail 320','C')])
