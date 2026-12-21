@@ -6631,10 +6631,19 @@ fn finish_render(
     if let Some(variance) = variance.filter(|_| stats.denoiser == "oidn-quality-metal") {
         let start = Instant::now();
         let detail = neoblender_ir::envvar::var("STILL_GLASS_DETAIL");
-        if matches!(detail.as_deref(), Ok("edge" | "rgb")) {
+        let (line, chroma) = match detail.as_deref() {
+            Ok("tangent") => (true, false),
+            Ok("contrast") => (false, true),
+            Ok("full") => (true, true),
+            _ => (false, false),
+        };
+        if line || chroma || matches!(detail.as_deref(), Ok("edge" | "rgb")) {
             crate::metal_still::edge_detail(w as usize, &color, &variance, &mut final_hdr);
-            if detail.as_deref() == Ok("rgb") {
+            if line || chroma || detail.as_deref() == Ok("rgb") {
                 crate::metal_still::reduce_ringing(w as usize, &color, &variance, &mut final_hdr);
+            }
+            if line || chroma {
+                crate::metal_still::glass_residuals(w as usize, &color, &variance, &mut final_hdr, line, chroma);
             }
         } else {
             crate::metal_still::glass_detail(w as usize, &color, &variance, &mut final_hdr);
