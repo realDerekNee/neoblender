@@ -23,6 +23,9 @@ def run(label,tests,seeds,spp,script="cpu.py"):
     for item,p in zip(inputs,files):
         imgs={n.name.split(".exr.")[1][:-4]:np.fromfile(n,"<f4").reshape(69,59,3)
                 for n in tmp.glob(p.name+".*.f32")}
+        short={"Diffuse":"Diff","Glossy":"Gloss","Transmission":"Trans","Direct":"Dir",
+               "Indirect":"Ind","Color":"Col","Emission":"Emit","Environment":"Env","Combined":"Combined"}
+        imgs={"".join(short[t] for t in name.split()):x for name,x in imgs.items()}
         assert "Combined" in imgs,imgs.keys()
         for k in ("Diff","Gloss","Trans"):
             for how in ("Dir","Ind"):
@@ -48,3 +51,9 @@ if __name__=="__main__":
                  noreflect=dict(caustics_reflective=False),norefract=dict(caustics_refractive=False),
                  unclamped=dict(sample_clamp_indirect=0),noblur=dict(blur_glossy=0))
         run("cycles-depth",tests,[365,2027],1024)
+    if label=="mask":
+        tests={"stock":{}}
+        for how in "dummy dummyexit always back tir outertir innertir exit outerexit innerexit subcritical".split():
+            tests[how]={"mask":how}
+        tests["stockend"]={}
+        run("cycles-mask",tests,[365,2027],2048)

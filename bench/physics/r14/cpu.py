@@ -2,6 +2,8 @@
 from pathlib import Path
 import sys,json
 import bpy
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from mask import mask,restore
 
 d=Path(sys.argv[-1])
 job=json.loads((d/"input.json").read_text())
@@ -47,11 +49,16 @@ original=profile()
 assert c.device=="CPU" and c.sample_clamp_indirect==10 and c.transmission_bounces==12
 for case in job:
     for name,val in original.items():setattr(c,name,val)
-    for name,val in case["set"].items():setattr(c,name,val)
+    actions=case["set"].copy()
+    mode=actions.pop("mask","")
+    touched=mask(mode)
+    for name,val in actions.items():setattr(c,name,val)
     c.seed=case["seed"]
     c.samples=case["spp"]
     assert not c.use_denoising and not c.use_adaptive_sampling and c.device=="CPU"
     r.filepath=str(d/(case["id"]+".exr"))
     assert bpy.ops.render.render(write_still=True,layer=v.name)=={"FINISHED"}
+    restore(touched)
     meta["cases"][case["id"]]=dict(settings=profile(),seed=c.seed,spp=c.samples)
+    if mode:meta["cases"][case["id"]]["mask"]=mode
     (d/"meta.json").write_text(json.dumps(meta,indent=2))

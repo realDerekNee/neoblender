@@ -1,0 +1,46 @@
+{
+  "source": "integrated/r14/final/discarded-perfume/REPORT.md",
+  "regions": "integrated/r14/final/discarded-perfume/regions.csv",
+  "example": "integrated/r14/final/stills/perfume_glass/auto0.003-320-365/request.json",
+  "owner": "72645",
+  "head": "556902f7f6995a235da414600b6c153308e971a6",
+  "flags": {
+    "NB_DEVICE": "gpu",
+    "BENCH_REQUIRE_GPU": 1,
+    "BENCH_DEVICE": "gpu",
+    "DENOISE": 1,
+    "NB_BENCH_LINEAR": 1,
+    "NB_WAVEFRONT": 1,
+    "NB_RENDER_CORE": 0,
+    "NB_DENOISER": "quality",
+    "NB_OIDN_DEVICE": "metal",
+    "NB_PHYSICS_REFERENCE": 0,
+    "NB_CORE_DIFFUSE": 0,
+    "NB_DEBUG": 1,
+    "RAYON_NUM_THREADS": 5,
+    "NB_OIDN_PREFILTER": "accurate",
+    "NB_CORE_TRACE": 0,
+    "NB_ADAPTIVE_MIN": 1,
+    "NB_ADAPTIVE": 0.003,
+    "SEED": 365,
+    "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+  },
+  "program": "d014041810705f565b2c85262efb8270044542c398c6beb29b5d4b93dcfd9764",
+  "eligible": false,
+  "dimensions": [
+    1280,
+    720
+  ],
+  "roi": [
+    619,
+    393,
+    678,
+    462
+  ],
+  "scene": "round1/scenes/perfume_glass.nb",
+  "blend": "round1/eq5/blend/perfume_glass.blend",
+  "blend_sha256": "d86ac79332ed7d5e20140cff4f6c65759f38652d07866ca91618e980af4a794c",
+  "reference": "integrated/r11/references/perfume_glass/common.npy",
+  "ref_sha256": "d5cd45662fdf1823ca7aee638c0a468ce99ffb73bb474b3a6ac928b939a2c94e",
+  "spp": 8192
+}
