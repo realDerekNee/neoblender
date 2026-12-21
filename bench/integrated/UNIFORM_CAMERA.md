@@ -26,12 +26,28 @@ For an integrated runner that supplies its own device settings and clocks,
 call `release_policy.camera_plan(transport)` once for the active camera.
 Forward the returned budget as `spp` and the guide flag as both `denoise`
 and `guides`. Pass `uniform=True`, `live=True` and `live_shared=True` to
-the existing project compositor or plain film job as appropriate.
+the existing project compositor or plain film job as appropriate. Forward
+the same request as `sampling_profile=transport` so that the plan and the
+actual tracer agree. Check the goal and ceiling on each view layer.
 
 The uniform policy starts with four samples, rounded up to a whole GPU
 group and capped by the layer budget. At each source pixel it estimates
-variance of the square root of mean linear RGB before reconstruction. The maximum is 48 camera samples. All scenes and layers share the same
-relative standard error target of 0.17. The allocator takes these steps.
+variance of the square root of mean linear RGB before reconstruction.
+The active camera request supplies the error controls before timing.
+
+- Fixed requests use the existing 48 sample budget and 0.17 target.
+- For a relative error request with threshold e, set a hard ceiling of 144
+  and use `min(0.17, max(0.17 / 6, e / 2))`. This is a heuristic in
+  square-root light. The small-error approximation relates the relative
+  standard deviation here to half the linear relative deviation. The
+  estimator cannot guarantee a post-denoising RGB error.
+- `camera_precision` reads only the active adaptive switch and threshold.
+  A benchmark that overrides the saved controls must pass the same
+  effective request to both engines. Record the original and the override.
+  Neither the comparison sample count nor the measured render enters this
+  policy.
+
+The allocator takes these steps.
 
 1. Compute the average variance per 8 by 8 tile, using unbiased sample
    variance per pixel. Let D be the whole frame's mean pilot intensity
@@ -43,12 +59,19 @@ relative standard error target of 0.17. The allocator takes these steps.
    at 1 yields f. Use D / sqrt(f) as the adjusted variance target, with
    finite lower bounds on D and f. This balances the frame mean and the
    mean over the lit area when a bright subject has a dark surround.
-3. For tiles between the pilot and cap, pool variance with adjacent tiles
+3. If the requested cap exceeds 48 and the goal is below 0.17, forecast
+   each tile's work using its pilot variance divided by the adjusted
+   target. Round up to a sample group, within the pilot and 48. Let M be
+   the area-weighted mean of these costs. Limit each tile to 48 squared
+   divided by M, rounded down to a sample group, clamped between 48 and
+   the requested cap. This allows sparse inputs to spend unused paths.
+   Counts in the receipt still reflect actual work and the requested cap.
+4. For tiles between the pilot and cap, pool variance with adjacent tiles
    above the stopping floor and within a factor of four of the local
    variance. Use the unmodified pilot statistics for every neighbor. This
    reduces coupling between a tile's noisy early measurements and its
    stopping decision. Color and guides are never averaged across tiles.
-4. Divide the resulting variance by the adjusted target. Round up to the
+5. Divide the resulting variance by the adjusted target. Round up to the
    next whole sample group and enforce both limits.
 
 Layer caps follow the original USE, BOUNDED or IGNORE settings. Keep
@@ -176,3 +199,18 @@ apply the original sample-confidence blend. The entire operation is within
 the frame and denoising clocks. No previously rendered frame, external image
 or display-space processing enters this estimator. AO and Noisy Image
 remain separate planes.
+
+
+## Unified native runner
+
+The integration branch owns the native runner. For 141cb153, take the
+camera changes from f206a694, f59db0ae and 7da8e43b in order, then apply
+`bench/integrated/compat/r23-relative-camera.patch` exactly once. The
+R22 adapter is for 028641c3 only. A combined patch made directly against
+the integration base already includes both the camera and its adapter.
+
+Keep the measured detail option off during native verification. Confirm
+the original camera request in the three camera receipts. Verify the
+independent source witness separately against both linear data and PNG
+under the existing strict comparisons. A failed replay invalidates that
+result even if the time and whole-frame noise look favorable.
