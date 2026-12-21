@@ -27,9 +27,10 @@ def crop_results(boxes, neo, cy, ref, panel=None, zoom=1):
         da,db=(v.astype(np.int32)-r for v in (a,b))
         n,c=(int((v*v).sum(dtype=np.int64)) for v in (da,db))
         edges=sharpness(a,b,r)
-        rows.append(dict(index=i,box=[title,x,y,w,h],neo_sse=n,cycles_sse=c,neo_rmse=math.sqrt(n/r.size),
+        flat_exact=edges["reference_dot"]==0 and n==0
+        rows.append(dict(index=i,flat_exact=flat_exact,box=[title,x,y,w,h],neo_sse=n,cycles_sse=c,neo_rmse=math.sqrt(n/r.size),
                          cycles_rmse=math.sqrt(c/r.size),neo_mae=float(abs(da).mean()),cycles_mae=float(abs(db).mean()),
-                         **edges,rmse_pass=n<=c,passed=n<=c and edges["sharpness_pass"] is True))
+                         **edges,rmse_pass=n<=c,passed=n<=c and (flat_exact or edges["sharpness_pass"] is True)))
         if panel:
             draw.text((4,top+1),f"{i+1}. {title}   x{x} y{y}  {w} x {h}",fill="white")
             for j,(label,arr) in enumerate([("Reference",r),("Cycles",b),("Neo",a),
@@ -89,7 +90,8 @@ def qualifies(row,motion):
         return False
     for box in row["crops"]:
         n,c,e=box["neo_dot"],box["cycles_dot"],box["reference_dot"]
-        if edge_pass(n,c,e) is not True or box["neo_sse"]>box["cycles_sse"]:
+        flat=e==0 and box["neo_sse"]==0
+        if box.get("flat_exact")!=flat or (not flat and edge_pass(n,c,e) is not True) or box["neo_sse"]>box["cycles_sse"]:
             return False
     if motion:
         m=row["temporal"]["errors"]

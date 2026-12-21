@@ -67,6 +67,7 @@ def sharpness(neo, cycles, reference):
     return dict(neo_dot=n, cycles_dot=c, reference_dot=energy,
                 neo_projection=n / energy if energy else None,
                 cycles_projection=c / energy if energy else None,
+                projection_threshold=min(0.9, c / energy - 0.02) if energy else None,
                 sharpness_pass=edge_pass(n, c, energy))
 
 
@@ -92,10 +93,12 @@ def compare(source, size, seed, neo, cycles, reference, sheet=None):
         a, b, ref = [np.asarray(im.crop(xy), np.int32) for im in images]
         n, c = [int(np.square(rgb - ref).sum(dtype=np.int64)) for rgb in (a, b)]
         edges = sharpness(a, b, ref)
+        # No edges to retain in an exactly reproduced constant patch.
+        flat_exact = edges["reference_dot"] == 0 and n == 0
         boxes.append(dict(title=title, xyxy=xy, neo_sse=n, cycles_sse=c,
                           neo_rmse=math.sqrt(n / ref.size), cycles_rmse=math.sqrt(c / ref.size),
-                          rmse_pass=n <= c, **edges,
-                          passed=n <= c and edges["sharpness_pass"] is True))
+                          rmse_pass=n <= c, flat_exact=flat_exact, **edges,
+                          passed=n <= c and (flat_exact or edges["sharpness_pass"] is True)))
     if sheet is not None:
         x, y, x1, y1 = rects[0][1]
         w, h = x1 - x, y1 - y
@@ -111,7 +114,8 @@ def compare(source, size, seed, neo, cycles, reference, sheet=None):
                 result.paste(im.crop(row["xyxy"]), (j * (w + 4), pos + 26))
         result.save(sheet)
     return dict(passed=all(r["passed"] for r in boxes), boxes=boxes, png_sha256=hashes,
-                metric="rgb8-adjacent-projection-v2", absolute_pass=0.9, cycles_margin=0.02,
+                metric="rgb8-adjacent-projection-v2", projection_margin=0.02,
+                absolute_projection=0.9, flat_policy="exact-match",
                 plan_sha256=PLAN_SHA256, extra_sha256=EXTRA_SHA256, seed=seed, source=source)
 
 

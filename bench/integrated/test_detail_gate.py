@@ -53,6 +53,10 @@ class Details(unittest.TestCase):
             self.assertEqual(result["boxes"][2]["cycles_sse"], 255**2 * 256 * 192 * 3)
             self.assertIsNone(result["boxes"][2]["sharpness_pass"])
             self.assertTrue(result["boxes"][2]["rmse_pass"])
+            self.assertTrue(result["boxes"][2]["flat_exact"])
+            self.assertTrue(result["boxes"][2]["passed"])
+            self.assertFalse(result["boxes"][0]["flat_exact"])
+            self.assertFalse(result["boxes"][0]["passed"])
             self.assertFalse(gate.compare(*self.args, cy, cy, ref)["passed"])
             with Image.open(sheet) as board:
                 self.assertEqual(board.getpixel((0, 26)), (0, 0, 1))
@@ -73,19 +77,27 @@ class Details(unittest.TestCase):
         self.assertFalse(gate.sharpness(np.minimum(ref, 179), ref, ref)["sharpness_pass"])
         self.assertIsNone(gate.sharpness(ref, cy, ref * 0)["neo_projection"])
 
+    def test_relative_floor_in_percentage_points_and_absolute_alternative(self):
+        ref = np.array([[[0], [200]]], dtype=np.uint8)
+
+        def edge(n, c):
+            return gate.sharpness(np.minimum(ref, n), np.minimum(ref, c), ref)
+
+        for n, c in ((88, 92), (178, 182), (180, 200)):
+            self.assertTrue(edge(n, c)["sharpness_pass"])
+            self.assertFalse(edge(n - 1, c)["sharpness_pass"])
+        self.assertIsNone(gate.sharpness(ref, ref, ref * 0)["projection_threshold"])
+
     def test_rmse_win_cannot_hide_one_soft_box(self):
         with tempfile.TemporaryDirectory() as directory:
             ref, cy, neo = [Path(directory) / f"{k}.png" for k in ("ref", "cy", "neo")]
             image = Image.new("RGB", tuple(self.args[1]))
             boxes = gate.registered(*self.args)
             for _, (x, y, _, y1) in boxes:
-                image.paste((100, 50, 200), (x, y, x + 128, y1))
+                image.paste((60, 25, 75), (x, y, x + 128, y1))
             image.save(ref)
             image.save(neo)
-            calibration = Image.new("RGB", image.size, (170, 200, 90))
-            for _, (x, y, _, y1) in boxes:
-                calibration.paste((255, 245, 255), (x, y, x + 128, y1))
-            calibration.save(cy)
+            Image.eval(image, lambda v: v + 100).save(cy)
             self.assertTrue(gate.compare(*self.args, neo, cy, ref)["passed"])
             image.paste((0, 0, 0), boxes[-1][1])
             image.save(neo)

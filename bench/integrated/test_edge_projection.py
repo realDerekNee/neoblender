@@ -12,18 +12,21 @@ class EdgeProjection(unittest.TestCase):
             self.assertEqual(got["neo_gain"], gain)
             self.assertEqual(got["sharp"], gain >= 0.9)
 
-    def test_absolute_escape_and_relative_boundary(self):
+    def test_two_points_or_ninety_percent_per_pair(self):
         ref = np.zeros((2, 2, 3), np.uint8)
         ref[1, :, 2] = 100
-        for value, calibration, result in ((89,100,False), (90,100,True), (74,76,True), (73,76,False), (89,91,True)):
-            test = ref.copy()
-            test[1, :, 2] = value
-            cycles = ref.copy()
-            cycles[1, :, 2] = calibration
-            got = edge_check(test, cycles, ref)
-            self.assertEqual(got["cycles_gain"], calibration/100)
-            self.assertEqual(got["sharp"], result)
-            self.assertEqual(got["ref_energy"], 20000)
+        for cycles, value, passed in [(72, 70, True), (72, 69, False),
+                                      (0, 0, True), (100, 89, False),
+                                      (120, 90, True), (120, 89, False)]:
+            with self.subTest(cycles=cycles, value=value):
+                test = ref.copy()
+                test[1, :, 2] = value
+                cy = ref.copy()
+                cy[1, :, 2] = cycles
+                got = edge_check(test, cy, ref)
+                self.assertEqual(got["cycles_gain"], cycles / 100)
+                self.assertEqual(got["sharp"], passed)
+                self.assertEqual(got["ref_energy"], 20000)
 
     def test_reject_flat_or_invalid(self):
         img = np.zeros((5, 5, 3), np.uint8)

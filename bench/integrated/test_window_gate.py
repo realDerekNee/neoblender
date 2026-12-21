@@ -34,6 +34,16 @@ class DetailGate(unittest.TestCase):
         self.assertGreater(row["neo_rmse"], row["cycles_rmse"])
         self.assertFalse(row["passed"])
 
+    def test_flat_reference_accepts_only_an_exact_copy(self):
+        self.ref.fill(128)
+        self.neo.fill(128)
+        rows = compare(self.spec, self.ref, self.neo, self.cycles)
+        self.assertTrue(all(v["passed"] and v["flat_exact"] for v in rows.values()))
+        self.neo[0, 1, 0] = 129
+        top = compare(self.spec, self.ref, self.neo, self.cycles)["top"]
+        self.assertIsNone(top["sharpness_pass"])
+        self.assertFalse(top["passed"])
+
     def test_equal_absolute_errors_pass(self):
         self.ref.fill(127)
         self.neo.fill(0)

@@ -80,7 +80,11 @@ class Studio(unittest.TestCase):
             row,=quality.crop_results([("test",0,0,10,8)],rgb(n),rgb(c,35 if c in (76,105) else bias),rgb(100))
             self.assertEqual(row["passed"],expect)
         row,=quality.crop_results([("flat",0,0,10,8)],rgb(0),rgb(0),rgb(0))
-        self.assertFalse(row["passed"])
+        self.assertTrue(row["passed"] and row["flat_exact"])
+        self.assertIsNone(row["neo_projection"])
+        row,=quality.crop_results([("flat",0,0,10,8)],rgb(0,1),rgb(0,3),rgb(0))
+        self.assertTrue(row["rmse_pass"])
+        self.assertFalse(row["passed"] or row["flat_exact"])
 
     def test_motion_and_order(self):
         a=np.zeros((6,8,3),np.uint8)

@@ -44,13 +44,15 @@ def compare(spec, target, neo, cycles):
         u, v = (int(np.square(delta).sum(dtype=np.int64)) for delta in differences)
         count = 3 * w * h
         edges = sharpness(neo[window], cycles[window], reference)
+        flat_exact = edges["reference_dot"] == 0 and u == 0
         rows[name] = {
             **edges,
             "neo_mae": a / count,
             "cycles_mae": b / count,
             "neo_rmse": math.sqrt(u / count),
             "cycles_rmse": math.sqrt(v / count),
-            "passed": a <= b and u <= v and edges["sharpness_pass"] is True,
+            "flat_exact": flat_exact,
+            "passed": a <= b and u <= v and (flat_exact or edges["sharpness_pass"] is True),
         }
     if not rows:
         raise ValueError("missing windows")
