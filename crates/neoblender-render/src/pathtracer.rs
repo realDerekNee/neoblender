@@ -33,6 +33,7 @@ use std::sync::OnceLock;
 
 pub(crate) mod transport;
 mod nested_faces;
+mod guided_chroma;
 use transport::Transport;
 pub(crate) mod coat;
 pub(crate) mod conductor;
@@ -6533,6 +6534,19 @@ fn finish_hdr(
                     v
                 };
                 let mut v = v;
+                if output == Output::Still
+                    && !transmissive
+                    && choice == Denoiser::OidnQuality
+                    && win.w == win.film_w
+                    && win.h == win.film_h
+                    && neoblender_ir::envvar::var("STILL_GUIDED_CHROMA").as_deref() == Ok("1")
+                {
+                    let start = Instant::now();
+                    guided_chroma::apply(wu, &color, &albedo, &mut v);
+                    if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+                        eprintln!("nb: guided chroma {:.2} ms", start.elapsed().as_secs_f64() * 1e3);
+                    }
+                }
                 if output == Output::Still
                     && transmissive
                     && choice == Denoiser::OidnQuality
