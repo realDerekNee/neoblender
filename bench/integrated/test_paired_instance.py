@@ -1,0 +1,57 @@
+import copy
+import unittest
+
+from paired_instance import CONTROLS, check_pair
+
+
+class PairedFrameTests(unittest.TestCase):
+    def setUp(self):
+        view = dict(camera="Cam", frame=7, view="Standard", look="None", exposure=0, gamma=1)
+        cfg = dict(version="abc", configured=["GPU", "AUTO"], project_device=["GPU", "AUTO"])
+        transport = dict(**view, pixel_filter_type="GAUSSIAN", res=[320, 180],
+                         compositor=True, layers=[["main", True, 0], ["edge", True, 70], ["off", False, 0]])
+        for i, key in enumerate(k for group in CONTROLS for k in group):
+            transport[key] = i
+        self.control = dict(**cfg, transport=transport, rows=[dict(ms=[50, 6, 8], seed=7, spp=32)])
+        trace = dict(metal_rt=True, seed=7, width=320, height=180, pixel_filter="GAUSSIAN",
+                     effective_controls=[[transport[k] for k in row] for row in CONTROLS],
+                     trace_ms=[8, 3, 1])
+        self.post = dict(**view, **cfg, rows=[dict(ms=x) for x in (30, 8, 4)], layer_mode="USE",
+                         layer_samples={"main": 12, "edge": 70}, layer_passes={"main": [0, 2], "edge": [0]},
+                         layer_traces={"main": dict(trace, spp=12), "edge": dict(trace, spp=70)})
+
+    def test_uses_complete_clocks_and_saved_layer_budgets(self):
+        self.assertEqual(check_pair(self.control, self.post, 12, 7), (6, 7))
+        self.post["layer_mode"] = "BOUNDED"
+        with self.assertRaises(ValueError):
+            check_pair(self.control, self.post, 12, 7)
+        self.post["layer_samples"]["edge"] = self.post["layer_traces"]["edge"]["spp"] = 12
+        self.assertEqual(check_pair(self.control, self.post, 12, 7), (6, 7))
+
+    def test_cannot_drop_an_enabled_layer(self):
+        for key in ("layer_passes", "layer_samples", "layer_traces"):
+            post = copy.deepcopy(self.post)
+            del post[key]["edge"]
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "coverage"):
+                check_pair(self.control, post, 12, 7)
+
+    def test_guides_and_clocks_checked_for_every_trace(self):
+        for trace in self.post["layer_traces"].values():
+            trace.update(denoiser="metal_oidn", denoise_ms=[1, 1, 1], denoise_guides=True)
+        self.assertEqual(check_pair(self.control, self.post, 12, 7, True, True), (6, 7))
+        for k, v in (("denoise_guides", False), ("denoise_ms", [1, 1]),
+                     ("trace_ms", [2, 1, float("nan")]), ("spp", 12), ("seed", 11)):
+            post = copy.deepcopy(self.post)
+            post["layer_traces"]["edge"][k] = v
+            with self.subTest(key=k), self.assertRaises(ValueError):
+                check_pair(self.control, post, 12, 7, True, True)
+
+    def test_check_plain_single_layer_and_control(self):
+        self.control["transport"].update(compositor=False, layers=[["main", True, 0]])
+        self.post["trace"] = self.post.pop("layer_traces")["main"]
+        self.assertEqual(check_pair(self.control, self.post, 12, 7), (6, 7))
+        for k, v in (("ms", [10, 7]), ("seed", 8), ("spp", 1)):
+            control = copy.deepcopy(self.control)
+            control["rows"][0][k] = v
+            with self.subTest(key=k), self.assertRaises(ValueError):
+                check_pair(control, self.post, 12, 7)

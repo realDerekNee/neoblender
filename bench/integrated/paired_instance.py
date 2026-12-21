@@ -54,6 +54,38 @@ def warm(frames):
     return statistics.median(frames[1:])
 
 
+def check_pair(control, post, spp, seed, denoise=False, guides=False):
+    """Validate both sides and all layer clocks before reading a scored frame."""
+    controls = control["transport"]
+    cr, = control["rows"]
+    if (cr["seed"], cr["spp"]) != (seed, 32) or seed in (233, 9941):
+        raise ValueError("wrong Cycles timing seed or sample budget")
+    if any(post[k] != control[k] for k in ("configured", "project_device", "version")):
+        raise ValueError("changed compositor or Blender build")
+    if any(post[k] != controls[k] for k in ("camera", "frame", "view", "look", "exposure", "gamma")):
+        raise ValueError("changed camera or display controls")
+    overrides = {name: count for name, active, count in controls["layers"] if active}
+    if controls["compositor"]:
+        traces = post["layer_traces"]
+        required = overrides.keys()
+        if not required or any(post[key].keys() != required for key in ("layer_traces", "layer_passes", "layer_samples")):
+            raise ValueError("incomplete layer coverage")
+    else:
+        name, = overrides
+        traces = {name: post["trace"]}
+    for name, trace in traces.items():
+        budget = layer_samples(post.get("layer_mode", "USE"), spp, overrides[name])
+        if controls["compositor"] and post["layer_samples"][name] != budget:
+            raise ValueError("different sample budgets at normalization and trace")
+        check_trace(trace, controls, budget, seed)
+        if trace.get("denoiser") != ("metal_oidn" if denoise else None) or bool(trace.get("denoise_guides")) != guides:
+            raise ValueError("different denoising policy")
+        warm(trace["trace_ms"])
+        if denoise:
+            warm(trace["denoise_ms"])
+    return warm([r["ms"] for r in post["rows"]]), warm(cr["ms"])
+
+
 def run(args):
     blend = args.blend.resolve(strict=True)
     base = args.work.resolve()
@@ -134,19 +166,11 @@ def run(args):
                         use_denoising=controls["use_denoising"], seed=args.seed, width=w, spp=args.spp, count=3,
                         layer_sources=folders, source=folders[layers[0]], out=str(dest), compositor="project"),
                    "compositor_entry.py" if active else None)
-    if any(post[k] != control[k] for k in ("configured", "project_device", "version")):
-        raise ValueError("changed compositor or Blender build")
-    if any(post[k] != controls[k] for k in ("camera", "frame", "view", "look", "exposure", "gamma")):
-        raise ValueError("changed camera or display controls")
-    for name, trace in post.get("layer_traces", {layers[0]: post["trace"]}).items():
-        override, = [samples for layer, enabled, samples in controls["layers"] if layer == name and enabled]
-        budget = layer_samples(post.get("layer_mode", "USE"), args.spp, override)
-        check_trace(trace, controls, budget, args.seed)
+    neo_ms, cy_ms = check_pair(control, post, args.spp, args.seed, denoise, args.metal_guides)
     cr, = control["rows"]
     neo = score(read(dest / "2.rgb", target.shape, post["rows"][-1]["sha"]), target)
     cy = score(read(dest / f"32-{args.seed}.rgb", target.shape, cr["rgb_sha256"]), target)
     wall = [r["ms"] for r in post["rows"]]
-    neo_ms, cy_ms = warm(wall), warm(cr["ms"])
     result = dict(source_sha256=source, ref=hashlib.sha256(target).hexdigest(), seed=args.seed,
                   cap=args.spp, metal_oidn=denoise, guides=args.metal_guides, neo=neo, cycles=cy,
                   wall=wall, cy_ms=cr["ms"], neo_warm_ms=neo_ms,
