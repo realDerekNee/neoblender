@@ -1,0 +1,23 @@
+{
+  "commit": "0b6148a98c530ce3e41fa5eba7e99609e4b1c4a4",
+  "subject": "Filter nested bump blue on its original encoded base grid",
+  "objects": {
+    "crates": "5a19f2dcfb7ab04698460c86d7c60ad25887e1d2",
+    "Cargo.toml": "7d8e0a53ae97d9e38bfd1fb6771c7c4b2de50412",
+    "Cargo.lock": "a6aa9343de3f4d974cd9017f1310cefe2f22b057",
+    "bench/core/dial.nb": "f4b160bfe1fec80e732bfd73fad1cfb743be05a6",
+    "bench/core/panels.nb": "1fddc26c2783faf3664132dcec61c856258e154c",
+    "bench/core/precision.nb": "48903ea47644e8ab3d506914731d2a1c2cb1ea70",
+    "bench/core/precision_m.nb": "001cc28735533e6162e4d8a7b05f0f534cddb88a",
+    "bench/scenes/q02_caustics.nb": "f27652ee79e40665fd682a08285c8596f78835f4"
+  },
+  "metallib_sha256": "df246f3e3305f0c1a55bacaa1699901ed3b853786e8e62b781c7b93bd19a9399",
+  "metallib_bytes": 1546520,
+  "adapter": "68819a0f1c74f4f4e5d454252a253e5c5c5358ec31ccc2612be272293feed2b8",
+  "binaries": {
+    "libtests": "d8b1e3bb34ce4824374a8659f19201b25a21a34ea971db49a6923e7486a11fec",
+    "p0b6148a98c": "2ee391976b6b2b8de6900a4165f508c654c886d3cb3d9fe4da638447e8a76827",
+    "p0b6148a98c.sha": "4fd985f154c0b3148264efc1671b97ef75955432d83ce5972c3a5243c3eaa7ac"
+  },
+  "working_bytes": 1141604352
+}

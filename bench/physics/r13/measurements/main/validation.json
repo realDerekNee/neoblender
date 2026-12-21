@@ -1,0 +1,181 @@
+{
+  "commit": "e26e840a11b218a58f54018e180b7b4fcf157e05",
+  "base": "556902f7f6995a235da414600b6c153308e971a6",
+  "five": "5603fd1edb9ee3cc39499d24c6b62b6f155e446a",
+  "gates": {
+    "white": 9,
+    "physics": {
+      "common_failed": [],
+      "stress_failed": [],
+      "mean_failed": [],
+      "spatial_failed": [
+        "port2"
+      ]
+    },
+    "product": {
+      "common_failed": [],
+      "stress_failed": [],
+      "mean_failed": [],
+      "spatial_failed": [
+        "port2"
+      ]
+    },
+    "legacy26": {
+      "passed": 21,
+      "energy_failed": [],
+      "failed": [
+        "r8446",
+        "r257",
+        "r4324",
+        "r8136",
+        "r10265"
+      ]
+    },
+    "roughness104": {
+      "passed": 104,
+      "energy_failed": [],
+      "failed": []
+    },
+    "nodes89": {
+      "failed": [],
+      "identical_to_R9": 11
+    }
+  },
+  "r5": {
+    "screen": {
+      "n": 1000,
+      "usable": 987,
+      "passed": 643,
+      "near_noise": 344,
+      "strong": 0,
+      "black_both": 13,
+      "black_one": 0,
+      "rate_pct": 65.1469098277609
+    },
+    "final": {
+      "n": 1000,
+      "usable": 987,
+      "passed": 979,
+      "near_noise": 8,
+      "strong": 0,
+      "black_both": 13,
+      "black_one": 0,
+      "rate_pct": 99.18946301925025
+    },
+    "retries": 357,
+    "screen_Cycles_matches_R9": 1000,
+    "freeze": {
+      "commit": "556902f7f6995a235da414600b6c153308e971a6",
+      "same_budget_Cycles": 1000,
+      "same_budget_and_neo_hash": 921,
+      "lost": [],
+      "gained": [],
+      "black_changed": [],
+      "severity": []
+    },
+    "five": {
+      "commit": "5603fd1edb9ee3cc39499d24c6b62b6f155e446a",
+      "same_budget_Cycles": 1000,
+      "same_budget_and_neo_hash": 956,
+      "lost": [],
+      "gained": [],
+      "black_changed": [],
+      "severity": []
+    },
+    "R9": {
+      "commit": "9536ff2de708c64cb764219a4c589afef4f9a85a",
+      "same_budget_Cycles": 1000,
+      "same_budget_and_neo_hash": 13,
+      "lost": [],
+      "gained": [],
+      "black_changed": [],
+      "severity": []
+    },
+    "R10_repaired": {
+      "commit": "9256147e26e8bb8ac96339cf61a170d17d83a148",
+      "same_budget_Cycles": 1000,
+      "same_budget_and_neo_hash": 920,
+      "lost": [],
+      "gained": [],
+      "black_changed": [],
+      "severity": []
+    },
+    "input_csv": {
+      "freeze": "ac42eeb60283f469e4d90b551a5aa61f6cbecea188ff4f931f46c0e19322d96a",
+      "five": "6f02e0dc866dfa7584e56053fcc62f01f5bbc6cc9d9bf9f2bc76e2c13df53080"
+    }
+  },
+  "r6": {
+    "screen": {
+      "n": 1000,
+      "usable": 987,
+      "passed": 555,
+      "near_noise": 430,
+      "strong": 2,
+      "black_both": 13,
+      "black_one": 0,
+      "rate_pct": 56.23100303951368
+    },
+    "final": {
+      "n": 1000,
+      "usable": 987,
+      "passed": 930,
+      "near_noise": 57,
+      "strong": 0,
+      "black_both": 13,
+      "black_one": 0,
+      "rate_pct": 94.22492401215806
+    },
+    "retries": 445,
+    "screen_Cycles_matches_R9": 1000,
+    "freeze": {
+      "commit": "556902f7f6995a235da414600b6c153308e971a6",
+      "same_budget_Cycles": 1000,
+      "same_budget_and_neo_hash": 920,
+      "lost": [],
+      "gained": [
+        "r4722"
+      ],
+      "black_changed": [],
+      "severity": []
+    },
+    "five": {
+      "commit": "5603fd1edb9ee3cc39499d24c6b62b6f155e446a",
+      "same_budget_Cycles": 1000,
+      "same_budget_and_neo_hash": 957,
+      "lost": [],
+      "gained": [],
+      "black_changed": [],
+      "severity": []
+    },
+    "R9": {
+      "commit": "9536ff2de708c64cb764219a4c589afef4f9a85a",
+      "same_budget_Cycles": 1000,
+      "same_budget_and_neo_hash": 13,
+      "lost": [
+        "r4324"
+      ],
+      "gained": [
+        "r4722",
+        "r3578"
+      ],
+      "black_changed": [],
+      "severity": []
+    },
+    "R10_repaired": {
+      "commit": "9256147e26e8bb8ac96339cf61a170d17d83a148",
+      "same_budget_Cycles": 1000,
+      "same_budget_and_neo_hash": 919,
+      "lost": [],
+      "gained": [
+        "r4722"
+      ],
+      "black_changed": [],
+      "severity": []
+    },
+    "input_csv": {
+      "freeze": "a90fcaedaed89358b03226ab538a08a622dde2effa68972ad94427880f68bea2",
+      "five": "d12ce99b8a74e6bdf023be2199fa58c97e8038ffbb8e1cef65fb8275bc0ab1c4"
+    }
+  }
+}

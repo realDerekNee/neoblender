@@ -1,0 +1,23 @@
+{
+  "commit": "61e2b953fac6d8e85ad06763231461cc44e47b89",
+  "subject": "Keep source UV texels, compact bump differentials and elliptic light footprints",
+  "objects": {
+    "crates": "ac4728fce2c3c00b7a0d86aefb293cc3a10a8032",
+    "Cargo.toml": "7d8e0a53ae97d9e38bfd1fb6771c7c4b2de50412",
+    "Cargo.lock": "a6aa9343de3f4d974cd9017f1310cefe2f22b057",
+    "bench/core/dial.nb": "f4b160bfe1fec80e732bfd73fad1cfb743be05a6",
+    "bench/core/panels.nb": "1fddc26c2783faf3664132dcec61c856258e154c",
+    "bench/core/precision.nb": "48903ea47644e8ab3d506914731d2a1c2cb1ea70",
+    "bench/core/precision_m.nb": "001cc28735533e6162e4d8a7b05f0f534cddb88a",
+    "bench/scenes/q02_caustics.nb": "f27652ee79e40665fd682a08285c8596f78835f4"
+  },
+  "metallib_sha256": "fdcf57ddf70b289a83d350b47c2f32f2fe19e3ecf33df96b6c53662904597713",
+  "metallib_bytes": 1545560,
+  "adapter": "68819a0f1c74f4f4e5d454252a253e5c5c5358ec31ccc2612be272293feed2b8",
+  "binaries": {
+    "p61e2b953fa.sha": "c06f59051b01d9cb30ee8de3e67fea63514003512c2d41b660d061308f4262f9",
+    "libtests": "eafdf28f8ae85e27eab1cf55f1d066055ec54d5d37364ad2af6b332a407bfcfb",
+    "p61e2b953fa": "fc9101e6657d47aa8c2079b9065e5e7ed19b0c913a8d8243eca8390f42e018bb"
+  },
+  "working_bytes": 1100673024
+}

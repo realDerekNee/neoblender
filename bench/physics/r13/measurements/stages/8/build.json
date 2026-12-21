@@ -1,0 +1,24 @@
+{
+  "commit": "02a2322edca814db2dafd575682478d4c989eee7",
+  "subject": "Compare linear chunks before applying a possibly zero film gain",
+  "objects": {
+    "crates": "6e10c529d41d7a091cf9311ca3c3f8a85360b376",
+    "Cargo.toml": "7d8e0a53ae97d9e38bfd1fb6771c7c4b2de50412",
+    "Cargo.lock": "a6aa9343de3f4d974cd9017f1310cefe2f22b057",
+    "bench/core/dial.nb": "f4b160bfe1fec80e732bfd73fad1cfb743be05a6",
+    "bench/core/panels.nb": "1fddc26c2783faf3664132dcec61c856258e154c",
+    "bench/core/precision.nb": "48903ea47644e8ab3d506914731d2a1c2cb1ea70",
+    "bench/core/precision_m.nb": "001cc28735533e6162e4d8a7b05f0f534cddb88a",
+    "bench/scenes/q02_caustics.nb": "f27652ee79e40665fd682a08285c8596f78835f4"
+  },
+  "metallib_sha256": "4a4dfc4b2494893396090899cdb08dcec205ea2be0692b4ce84acaec7807d4a3",
+  "metallib_bytes": 1546808,
+  "adapter": "68819a0f1c74f4f4e5d454252a253e5c5c5358ec31ccc2612be272293feed2b8",
+  "binaries": {
+    "libtests": "a720d242581075ee7c5e04b4ddd39407e087754590076ef425c6aa1bd8ac19ea",
+    "p02a2322edc": "c5050c80ce40d74542f063e9d9cabd4ded6e8570c0f5139b3453ed6e6b2b7e00",
+    "p02a2322edc.sha": "38c49c3ba4d3784a836dd41d23d7ec90009c795ae42698340f7e63771ea30649",
+    "production": "a0bd95e3356a07a3a20a02b37950d6570440a1b9e7ee0c8699b7347813e581de"
+  },
+  "working_bytes": 1257402368
+}

@@ -1,0 +1,23 @@
+{
+  "commit": "e89f5b49d5e9d8977a80488b17a737793d3fbe73",
+  "subject": "Defer roulette at smooth glass exits on unclamped paths",
+  "objects": {
+    "crates": "7b728166420e4ec360ace53fc5f0cd1a88e0bd7a",
+    "Cargo.toml": "7d8e0a53ae97d9e38bfd1fb6771c7c4b2de50412",
+    "Cargo.lock": "a6aa9343de3f4d974cd9017f1310cefe2f22b057",
+    "bench/core/dial.nb": "f4b160bfe1fec80e732bfd73fad1cfb743be05a6",
+    "bench/core/panels.nb": "1fddc26c2783faf3664132dcec61c856258e154c",
+    "bench/core/precision.nb": "48903ea47644e8ab3d506914731d2a1c2cb1ea70",
+    "bench/core/precision_m.nb": "001cc28735533e6162e4d8a7b05f0f534cddb88a",
+    "bench/scenes/q02_caustics.nb": "f27652ee79e40665fd682a08285c8596f78835f4"
+  },
+  "metallib_sha256": "4d94fc7df4faaab6afb8ad35444955c204698e8145091789e0cf89dc72c28a7e",
+  "metallib_bytes": 1540920,
+  "adapter": "68819a0f1c74f4f4e5d454252a253e5c5c5358ec31ccc2612be272293feed2b8",
+  "binaries": {
+    "pe89f5b49d5.sha": "97d16cfff83a3f31de3afb5b6012aa6101d3de4f94ddfb736f4c82ce516df433",
+    "libtests": "4eb6ca12e3879c375d1e08dc11ccb869edca1dc185f0acde61ae815bc020f2a5",
+    "pe89f5b49d5": "e67e7c10f8635844197ea96865079cf06db9ef9854271b67307d5902f85f0a1a"
+  },
+  "working_bytes": 1070592000
+}

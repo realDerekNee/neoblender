@@ -1,0 +1,24 @@
+{
+  "commit": "106807c4d60a99938cdf3f47dd421657cb1985db",
+  "subject": "Preserve Cycles film exposure in the production capture and linear film",
+  "objects": {
+    "crates": "3ec29caa50b2bf610ca44983db7077457aefedce",
+    "Cargo.toml": "7d8e0a53ae97d9e38bfd1fb6771c7c4b2de50412",
+    "Cargo.lock": "a6aa9343de3f4d974cd9017f1310cefe2f22b057",
+    "bench/core/dial.nb": "f4b160bfe1fec80e732bfd73fad1cfb743be05a6",
+    "bench/core/panels.nb": "1fddc26c2783faf3664132dcec61c856258e154c",
+    "bench/core/precision.nb": "48903ea47644e8ab3d506914731d2a1c2cb1ea70",
+    "bench/core/precision_m.nb": "001cc28735533e6162e4d8a7b05f0f534cddb88a",
+    "bench/scenes/q02_caustics.nb": "f27652ee79e40665fd682a08285c8596f78835f4"
+  },
+  "metallib_sha256": "4a4dfc4b2494893396090899cdb08dcec205ea2be0692b4ce84acaec7807d4a3",
+  "metallib_bytes": 1546808,
+  "adapter": "68819a0f1c74f4f4e5d454252a253e5c5c5358ec31ccc2612be272293feed2b8",
+  "binaries": {
+    "p106807c4d6": "c5050c80ce40d74542f063e9d9cabd4ded6e8570c0f5139b3453ed6e6b2b7e00",
+    "libtests": "9a9b74bcaa736a968f5f946e24580024c56654171e35ce82055cf5feef83150d",
+    "p106807c4d6.sha": "08455b9bed0690994061851f1d2f7bf3cc42185d743f8d08c82eeca264e2ee95",
+    "production": "c95034ef1d17e36176256218af0c45c6acd5d2f28ec0e6e065eac1f9e3a3b29e"
+  },
+  "working_bytes": 1192169472
+}

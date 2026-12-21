@@ -1,0 +1,23 @@
+{
+  "commit": "a993c29e2993f7c326bd18b6eac5bb07b13adf89",
+  "subject": "Bound resolved Cycles normal maps without reinterpreting baked bump charts",
+  "objects": {
+    "crates": "834363b13e30c6457ab6552cd5dcc930c7d98374",
+    "Cargo.toml": "7d8e0a53ae97d9e38bfd1fb6771c7c4b2de50412",
+    "Cargo.lock": "a6aa9343de3f4d974cd9017f1310cefe2f22b057",
+    "bench/core/dial.nb": "f4b160bfe1fec80e732bfd73fad1cfb743be05a6",
+    "bench/core/panels.nb": "1fddc26c2783faf3664132dcec61c856258e154c",
+    "bench/core/precision.nb": "48903ea47644e8ab3d506914731d2a1c2cb1ea70",
+    "bench/core/precision_m.nb": "001cc28735533e6162e4d8a7b05f0f534cddb88a",
+    "bench/scenes/q02_caustics.nb": "f27652ee79e40665fd682a08285c8596f78835f4"
+  },
+  "metallib_sha256": "f29306574ad69c7d436a54a152c00bbfa54937ac7ffa29f2534447fba87b874a",
+  "metallib_bytes": 1538424,
+  "adapter": "68819a0f1c74f4f4e5d454252a253e5c5c5358ec31ccc2612be272293feed2b8",
+  "binaries": {
+    "pa993c29e29": "3b3f0945539d0534deca0511e7d72e26d4201f70b2f1e62915b5c2457e38a177",
+    "pa993c29e29.sha": "d88fdfb9cea96601ee71a5da7b2eb4adfe82a275c1ed4a1c0dee8c33fb10c54c",
+    "libtests": "5402096af1622915e30f63655df4e6b04cbf767252bf57047129d26be471d1b5"
+  },
+  "working_bytes": 1036623872
+}
