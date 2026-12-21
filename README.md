@@ -1,27 +1,35 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/banner-dark.jpg">
-  <img src="docs/images/readme/banner-light.jpg" width="100%" alt="NeoBlender: Cycles-quality renders, up to 8× faster. The 3D engine built for AI agents.">
-</picture>
-
-Model, animate and path-trace from code or from the `bpy` scripts you already have, on Apple Metal, NVIDIA OptiX or the CPU, without opening Blender.
-
-[简体中文](README.zh-CN.md) · [Quickstart](#quickstart) · [Benchmarks](#benchmarks) · [Features](#features) · [Limitations](#limitations) · [Agent skill](SKILL.md) · [Architecture](docs/ARCHITECTURE.md)
-
+<!-- results:hero -->
 <p align="center">
-  <img src="docs/images/readme/race-turntable.gif" width="100%"
-       alt="NeoBlender and Blender Cycles render the same glass product scene on the same Mac. At every moment each side shows the best image it has finished. NeoBlender reaches high quality in 2.0 s; Cycles needs 5.5 s.">
+  <img src="docs/images/readme/hero-en.jpg" width="100%" alt="NeoBlender matches Cycles quality at up to 3.7× the speed. Spring (Blender Studio), frame 5, 2164×1080. NeoBlender on the left took 3.5 s, Cycles on the right took 12.8 s.">
 </p>
-<p align="center"><sub>Same Mac mini (M4 Pro), same scene, same clock, played in real time. Each side shows the best image it
-has finished so far, from the measured sweep (re-run 12-16 with the scene's current camera). Not a mock-up: <a href="docs/images/readme/src/make_race.py">how this GIF is built</a>.</sub></p>
 
+<p align="center">We applied the same denoising to both sides after timing. <a href="docs/images/readme/compare-en.jpg">View before denoising</a></p>
+<!-- /results:hero -->
+
+<h3 align="center">A path tracer for AI agents, timed scene by scene against Blender Cycles.</h3>
+
+<p align="center"><a href="README.zh-CN.md">简体中文</a> · <a href="#quickstart">Quickstart</a> · <a href="#benchmarks">Benchmarks</a> · <a href="#features">Features</a> · <a href="SKILL.md">Agent skill</a> · <a href="docs/ARCHITECTURE.md">Architecture</a></p>
+
+<!-- results:scoreboard -->
 <picture>
-  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/readme/stats-narrow-dark.svg">
-  <source media="(max-width: 600px)" srcset="docs/images/readme/stats-narrow-light.svg">
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/stats-dark.svg">
-  <img src="docs/images/readme/stats-light.svg" width="100%" alt="3.2–5.7× faster than Cycles at high quality on an RTX PRO 6000; 5.3–7.4× at preview quality on an Apple M4 Pro (1.3–2.7× at high quality); 7.5× faster path-traced animation; 2.1 s first render on a fresh NVIDIA machine (was 10.5 s); 346 of 363 agent-written bpy scripts run natively; agents right on the first try 98.6–100% with the DSL vs 90.3–94.4% with bpy.">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/scoreboard-en-dark.svg">
+  <img src="docs/images/readme/scoreboard-en-light.svg" width="100%" alt="Faster than Blender Cycles at equal image quality. Spring 3.68×; Phone 2.12×; Classroom 1.24×; Monster 1.24×; Junk Shop 1.04×.">
 </picture>
+<!-- /results:scoreboard -->
 
-Every number on this page comes from a report you can rerun; see [How the timing is kept fair](#how-the-timing-is-kept-fair).
+<!-- results:compare -->
+<!-- /results:compare -->
+
+<!-- results:records -->
+<!-- /results:records -->
+
+<!-- results:firstframe -->
+<!-- /results:firstframe -->
+
+<!-- results:film -->
+<!-- /results:film -->
+
+<p align="center"><a href="#how-this-build-was-measured">How we measure →</a></p>
 
 ## What it is
 
@@ -44,16 +52,15 @@ NeoBlender is one ~4.5 MB Rust binary: a command-line tool, an MCP server and an
 
 <table>
   <tr>
-    <td width="50%" align="center"><img src="docs/images/readme/work-perfume.jpg" alt="A glass perfume bottle with sage liquid and a black cap on a plaster plinth, two glass spheres casting caustics."><br><sub><b>Perfume bottle: glass, liquid, caustics</b><br>1600×1000, 256 spp · <b>4.1 s</b> on an M4 Pro</sub></td>
     <td width="50%" align="center"><img src="docs/images/readme/work-product.jpg" alt="A cream jar, a frosted dropper bottle and a sage tube on stone and plaster podiums, crossed by a slice of window light."><br><sub><b>Skincare still life in window light</b><br>1600×1000, 256 spp · <b>5.5 s</b> on an M4 Pro</sub></td>
-  </tr>
-  <tr>
     <td width="50%" align="center"><img src="docs/images/readme/work-interior.jpg" alt="A minimal living room with a sofa, floor lamp and round table; low sun through a tall window throws light patches on the oak floor and wall."><br><sub><b>Sunlit living room</b><br>1600×1000, 64 spp · <b>1.9 s</b> on an M4 Pro</sub></td>
-    <td width="50%" align="center"><img src="docs/images/readme/work-machine.jpg" alt="An open planetary gearbox in brushed aluminium on a dark plate, with a lime accent ring on the sun gear and the lid set aside."><br><sub><b>Planetary gearbox, brushed aluminium</b><br>1600×1000, 64 spp · <b>0.9 s</b> on an M4 Pro</sub></td>
   </tr>
   <tr>
+    <td width="50%" align="center"><img src="docs/images/readme/work-machine.jpg" alt="An open planetary gearbox in brushed aluminium on a dark plate, with a lime accent ring on the sun gear and the lid set aside."><br><sub><b>Planetary gearbox, brushed aluminium</b><br>1600×1000, 64 spp · <b>0.9 s</b> on an M4 Pro</sub></td>
     <td width="50%" align="center"><img src="docs/images/readme/work-robot.jpg" alt="A white industrial robot arm on a graphite base reaching into a fixture of glass blocks, dark studio."><br><sub><b>Industrial robot arm, Blender-matched IK</b><br>1600×1000, 64 spp · <b>2.4 s</b> on an M4 Pro</sub></td>
-    <td width="50%" align="center"><img src="docs/images/readme/work-arch.jpg" alt="A flat-roofed glass pavilion with a wooden core, mirrored in a reflecting pool under a dusk sky."><br><sub><b>Glass pavilion at dusk</b><br>1600×1000, 64 spp · <b>2.3 s</b> on an M4 Pro</sub></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><img width="50%" src="docs/images/readme/work-arch.jpg" alt="A flat-roofed glass pavilion with a wooden core, mirrored in a reflecting pool under a dusk sky."><br><sub><b>Glass pavilion at dusk</b><br>1600×1000, 64 spp · <b>2.3 s</b> on an M4 Pro</sub></td>
   </tr>
 </table>
 
@@ -63,7 +70,7 @@ Each image is one `neoblender eval` command; the time is the whole command (proc
 
 | | Headless Blender | NeoBlender |
 |---|---|---|
-| **Render time at equal quality** | Cycles = 1× | 3.2–5.7× faster at high quality on RTX PRO 6000; 1.2–8.2× on a Mac depending on quality ([charts](#benchmarks)) |
+| **Render time at equal quality** | Cycles = 1× | <!-- results:why-inline -->up to 3.7× faster at equal quality ([benchmarks](#benchmarks))<!-- /results:why-inline --> |
 | **Start-up** | a Blender process per job, or a daemon you manage | a 4.5 MB binary; `neoblender daemon` keeps the GPU warm (flange render 82.0 → 50.6 ms) |
 | **Output for an agent** | text logs | one JSON document per command: artifacts with paths and sizes, lint, error code and repair hint |
 | **Agent interfaces** | your own wrapper around `blender -b --python` | CLI `--json`, MCP server (5 tools, about 1,150 schema tokens), HTTP worker, [SKILL.md](SKILL.md), [GBNF grammar](grammar/neoblender.gbnf) |
@@ -176,6 +183,47 @@ neoblender daemon start
 The MCP server exposes five tools: `nb_eval` (build, lint, preview and export in one call), `nb_observe` (scene diff, one part's topology/contact/framing, export checks, measurements, comparison with a reference picture), `nb_render` (preview, filmstrip, path trace, Cycles/EEVEE, MP4), `nb_blend` (inspect or write `.blend`, guarded bpy) and `nb_tx` (snapshot / rollback). All the commands above were run on a Mac mini M4 Pro for this page.
 
 ## Benchmarks
+
+### Selected scenes from one build
+
+<!-- results:suite-table -->
+| Scene | Cycles | NeoBlender | Speed-up at equal quality |
+|---|---:|---:|---|
+| Spring (Blender Studio production scene) | 12.8 s | 3.5 s | **3.68×** |
+| Phone (Product lighting and highlights) | 1,507 ms | 712 ms | **2.12×** |
+| Classroom (Indirect indoor light) | 3.0 s | 2.4 s | **1.24×** |
+| Monster (Fur and scene lighting) | 1,917 ms | 1,550 ms | **1.24×** |
+| Junk Shop (Blender Studio production scene) | 2.4 s | 2.3 s | **1.04×** |
+
+**Machine**: Mac mini M4 Pro (20-core GPU, 64 GB). **Engines**: NeoBlender Metal vs Cycles Metal, Blender 5.3.0. **Equal-quality bar**: same high-sample Cycles reference; noise no higher than Cycles, bias ≤2% (≤3% per channel). **Build**: FREEZE-2 `9ef956ac45db03830974ec944cadf104a9fc4a34` (`explore/renderer-integrated`), every scene on the same machine in the same batch.
+<!-- /results:suite-table -->
+
+<!-- results:scene-credits -->
+**Scene credits and licences**
+
+- Spring: © Blender Foundation | cloud.blender.org/spring, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), [source](https://studio.blender.org/projects/spring/pages/about/)
+- Classroom: by Christophe Seux, [CC0](https://creativecommons.org/publicdomain/zero/1.0/), [source](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
+- Monster: Monster Under the Bed by Metin Seven, based on 2D concept art by Blake Stevenson, CC BY, [source](https://web.archive.org/web/20250529132156/https://www.blender.org/download/demo-files/)
+- Junk Shop: The Junk Shop by Alex Treviño, original concept by Anaïs Maamar, CC BY, [source](https://download.blender.org/archive/gallery/blender-splash-screens/blender-2-81/)
+
+We cropped, denoised, combined and labelled two renders of the same Spring frame for the banner. We measured image quality before this processing.
+<!-- /results:scene-credits -->
+
+### How this build was measured
+
+- **Same machine, same batch, one build.** FREEZE-2 `9ef956ac` on a Mac mini M4 Pro, timed 2026-12-21 between 10:18 and 10:57 Taipei, every run through one FIFO GPU queue. Each side three runs, first dropped, median of the two warm frames.
+- **Equal quality, not equal samples.** Both sides are scored against the same high-sample Cycles reference: NeoBlender's noise may be no higher than Cycles', whole-image bias at most 2 % and at most 3 % per channel.
+- **Physics.** FREEZE-2 itself re-ran the physics suite: CPU and Metal, product and strict tiers, 45/45 each, small lights 6/6 each. The fuller audit ran on the previous freeze, FREEZE `556902f7`: 1,000 random scenes against Cycles 5.3 CPU, 979/987 (99.19 %) pass with indirect clamping on (R5 settings) and 929/987 (94.12 %) with clamping off (R6); white furnace 9/9; the fixed-budget spatial check is 7/9 (two refraction images still over the limit).
+
+Reports: `neoblender-renderer/integrated/r14/final2/` (README-DATA.md, TESTS.md) and `explore/physics-audit` `bench/physics/r12/REPORT.md`.
+
+<!-- results:records-table -->
+<!-- /results:records-table -->
+
+<!-- results:records-note -->
+<!-- /results:records-note -->
+
+### Earlier engine (v0.2-dev): three quality tiers, Apple and NVIDIA
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/chart-speed-dark.svg">
