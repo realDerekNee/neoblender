@@ -110,6 +110,20 @@ mod tests {
     }
 
     #[test]
+    fn camera_bump_is_independent_of_volume_boundaries() {
+        let mut m = program();
+        let mut f = Features::default();
+        f.observe(&m);
+        assert!(!f.bump);
+        m["node_graph"]["ops"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!(["bump", 0, [0, 1, 2, 1, 2, 2], []]));
+        f.observe(&m);
+        assert!(f.bump && !f.mixed);
+    }
+
+    #[test]
     fn classify_emitting_groups_without_treating_black_as_light() {
         let mut m = program();
         let sockets = &mut m["node_graph"]["leaves"][0][2];

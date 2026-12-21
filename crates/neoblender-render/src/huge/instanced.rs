@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use std::io::Write;
 
 mod archive;
+mod bands;
 mod features;
 mod footprint;
 mod guides;
@@ -269,7 +270,7 @@ fn may_emit(m: &Value) -> bool {
 
 // Emit only the dependencies of the shadow transmission. All numeric data
 // (including colours, texture IDs, ramp knots) stays in the validated buffer.
-// A nontrivial Principled alpha or an unbounded program keeps the full VM.
+// Keep the full interpreter when the live opacity subgraph is too large.
 #[derive(Default)]
 struct Shadows {
     bodies: Vec<String>,
@@ -418,7 +419,7 @@ impl Shadows {
 /// primary paths (including simultaneous sample lanes) per wave submission.
 /// Each path can enqueue at most one continuation at each subsequent depth.
 fn wave_rows(w: u32, h: u32, lanes: u32, expensive: bool) -> u32 {
-    let budget = if expensive { 1 << 18 } else { 1 << 20 };
+    let budget = if expensive { 1 << 19 } else { 1 << 21 };
     (budget / w / lanes).clamp(1, h)
 }
 
@@ -631,6 +632,7 @@ fn render_inner<'scope>(
     if with_guides && (profile || staged || std::env::var_os("NB_DENOISED_FD").is_none()) {
         return Err("camera guides require in-frame denoising".into());
     }
+    let live = std::env::var("NB_LIVE_FILM").as_deref() == Ok("1");
     let noisy_guides = std::env::var("NB_INSTANCED_NOISY_GUIDES").as_deref() == Ok("1");
     if noisy_guides
         && (!with_guides
@@ -640,9 +642,7 @@ fn render_inner<'scope>(
         return Err("single-pass OIDN requires noisy camera guides and the high quality network".into());
     }
     let debug = format!("{debug}#define NB_CAMERA_GUIDES {}\n", u8::from(with_guides));
-    let live = std::env::var("NB_LIVE_FILM").as_deref() == Ok("1");
-            let combined_only = live && !ao_pass;
-            let debug = format!(
+    let debug = format!(
         "{debug}#define NB_WORLD {}\n#define NB_CAMERA_PASSES {}\n",
         u8::from(spec.environment.is_some()),
         u8::from(extended_film)
@@ -1141,16 +1141,14 @@ fn render_inner<'scope>(
     let mut pipe = |name: &str| pipes.remove(name).ok_or_else(|| format!("missing pipeline {name}"));
     let pso = pipe("trace_instanced")?;
     eprintln!("Pipeline {pipeline_ms:.1} ms, acceleration structures {bvh_done:.1} ms");
-    let split = std::env::var_os("NB_INSTANCED_TIMESTAMPS").is_some();
     let rows = if wave {
         wave_rows(w, h, group, shadows.scattering || features.queries)
-    } else if !profile && !split {
-        // One ray may run the entire path in a single kernel invocation.
-        (65_536u32 / w / group).clamp(1, h)
     } else {
         h
     };
-    let bands = h.div_ceil(rows);
+    let mut scheduler = wave.then(|| bands::Scheduler::new(rows, w * group));
+    let mut rows_per_band = Vec::new();
+    let mut bands_per_group = Vec::new();
     // Queue entries keep an absolute film address. Ranks and path records
     // are local to a band, so only their peak live span needs storage.
     let continuations = if wave {
@@ -1197,6 +1195,14 @@ fn render_inner<'scope>(
         with_guides && clean.is_some() && ao_pass,
     )?;
     let mut denoise_ms = Vec::new();
+    let path_stats = if with_guides && reconstruct {
+        Some(
+            d.newBufferWithLength_options((w * h) as usize * 12, MTLResourceOptions::StorageModeShared)
+                .ok_or("camera path statistics")?,
+        )
+    } else {
+        None
+    };
     let reconstruction = if reconstruct {
         let weights = d
             .newBufferWithLength_options((w * h * group) as usize * 8, MTLResourceOptions::StorageModePrivate)
@@ -1258,6 +1264,7 @@ fn render_inner<'scope>(
     // Optional diagnostic. Force independent GPU timestamps around the
     // queue scan / permutation, each path stage and the final film filter.
     // Separate command buffers add overhead; never mix these with timings.
+    let split = std::env::var_os("NB_INSTANCED_TIMESTAMPS").is_some();
     let mut timestamps = Vec::new();
     let mut frame_updates = Vec::new();
     // Optional lockstep benchmark. The compositor owns the wall clock,
@@ -1318,11 +1325,20 @@ fn render_inner<'scope>(
             // instead owns one band through every bounce, reusing the queues
             // only after the preceding command completed successfully.
             let mut counts_by_depth = vec![0u32; stages - 1];
-            for command in 0..bands + u32::from(deferred) {
-                let phase = usize::from(command == bands);
-                let first_row = if phase == 0 { command * rows } else { 0 };
-                let height = if phase == 0 { rows.min(h - first_row) } else { h };
-                let last = command + 1 == bands + u32::from(deferred);
+            let mut next_row = 0;
+            let mut pending = deferred;
+            let mut bands = 0u32;
+            while next_row < h || pending {
+                let phase = usize::from(next_row == h);
+                let first_row = if phase == 0 { next_row } else { 0 };
+                let height = scheduler.as_ref().map_or(h, |s| s.next_rows(h - first_row));
+                if phase == 0 {
+                    next_row += height;
+                    bands += 1;
+                } else {
+                    pending = false;
+                }
+                let last = next_row == h && !pending;
                 if let Some((active, ..)) = &continuations {
                     unsafe {
                         active.contents().as_ptr().cast::<u8>().write_bytes(0, 4096);
@@ -1340,7 +1356,7 @@ fn render_inner<'scope>(
                         Ok(())
                     };
                     for stage in 0..if phase == 0 { stages } else { 1 } {
-                        let offset = if profile { mode } else { first_row };
+                        let offset = if wave { first_row } else { mode };
                         let params = [w, h, sample, spp, seed, nlights, offset, stage as u32];
                         if stage > 0 {
                             let (active, _, ranks, order, sort, scan, args) = continuations.as_ref().unwrap();
@@ -1484,6 +1500,9 @@ fn render_inner<'scope>(
                                 enc.setBuffer_offset_atIndex(Some(raw), 0, 17);
                                 enc.setBuffer_offset_atIndex(Some(out), 0, 18);
                             }
+                            if let Some(stats) = &path_stats {
+                                enc.setBuffer_offset_atIndex(Some(stats), 0, 19);
+                            }
                         }
                         enc.dispatchThreads_threadsPerThreadgroup(
                             MTLSize {
@@ -1547,6 +1566,10 @@ fn render_inner<'scope>(
                 busy += measured;
                 if !split && !profile {
                     submission_ms.push(measured);
+                    if let Some(scheduler) = &mut scheduler {
+                        rows_per_band.push(height);
+                        scheduler.observe(height, measured);
+                    }
                 }
                 if phase == 1 {
                     shadow += measured;
@@ -1560,6 +1583,9 @@ fn render_inner<'scope>(
                         *count += alive;
                     }
                 }
+            }
+            if wave && !split && !profile {
+                bands_per_group.push(bands);
             }
             if wave && sample == 0 {
                 stream_counts.push(counts_by_depth);
@@ -1625,22 +1651,34 @@ fn render_inner<'scope>(
                         })
                     })
                     .collect();
-                let (mut rgb, device) = if noisy_guides {
-                            let (albedo, normal) = aux.as_ref().ok_or("missing noisy camera guides")?;
-                            crate::oidn::denoise_camera_film(w as usize, h as usize, &color, albedo, normal)
-                        } else {
-                            crate::oidn::denoise_on_profile(
-                                w as usize, h as usize, &color,
-                                aux.as_ref().map(|a| a.0.as_slice()),
-                                aux.as_ref().map(|a| a.1.as_slice()),
-                                spp, true, true,
-                            )
-                        }
-                        .ok_or("failed to denoise film pass")?;
-                if offset == 0 && with_guides && extended_film {
-                    guides::match_radiance(&color, &mut rgb)?;
-                        }
-                        if device != "metal" || rgb.len() != (w * h) as usize || !rgb.iter().flatten().all(|v| v.is_finite()) {
+                let (mut rgb, device) = crate::oidn::denoise_on_profile(
+                    w as usize,
+                    h as usize,
+                    &color,
+                    aux.as_ref().map(|a| a.0.as_slice()),
+                    aux.as_ref().map(|a| a.1.as_slice()),
+                    spp,
+                    true,
+                    // The uniform path selects the same high quality network
+                    // but passes unfiltered auxiliaries as noisy inputs. The
+                    // original accurate path separately filters each guide.
+                    !noisy_guides,
+                )
+                .ok_or("failed to denoise film pass")?;
+                if offset == 0 {
+                    if let Some(stats) = &path_stats {
+                        // Reconstruct wrote one packed float3 per pixel before the frame fence.
+                        let stats = unsafe {
+                            std::slice::from_raw_parts(stats.contents().as_ptr().cast::<[f32; 3]>(), color.len())
+                        };
+                        guides::filter_isolated(w as usize, &color, &mut rgb, stats)?;
+                        guides::reduce_residual(w as usize, &mut rgb, stats);
+                    }
+                    if with_guides && extended_film {
+                        guides::match_radiance(&color, &mut rgb)?;
+                    }
+                }
+                if device != "metal" || rgb.len() != (w * h) as usize || !rgb.iter().flatten().all(|v| v.is_finite()) {
                     return Err("invalid Metal OIDN output".into());
                 }
                 // Each unlinked mapping is exactly one RGB frame. Its consumer
@@ -1682,11 +1720,17 @@ fn render_inner<'scope>(
         Value::Null
     };
     let mut report = json!({"geometry_wait_ms":geometry_wait_ms,"bootstrap_ms":bootstrap_ms,"setup_ms":setup_ms,"timestamps":timestamps,"archive":cache,"staged":staged,"attribute_wait_ms":wait_ms,"texture_ms":texture_ms,"shared_filter":reconstruct,"effective_controls":effective,"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs});
-    report["film_ao"] = json!(ao_pass);
-    report["wave_bands"] = json!(bands);
-    report["deferred"] = json!(deferred);
-    report["combined_only"] = json!(combined_only);
+    // The scalar reports the peak. Exact per-pass boundaries are recorded
+    // alongside the command timestamps, in frame, sample and row order.
+    report["wave_bands"] = json!(bands_per_group.iter().max().copied().unwrap_or(h.div_ceil(rows)));
+    if wave && !split && !profile {
+        report["wave_target_ms"] = json!(bands::TARGET_MS);
+        report["wave_capacity_rows"] = json!(rows);
+        report["wave_bands_per_group"] = json!(bands_per_group);
+        report["wave_rows"] = json!(rows_per_band);
+    }
     report["submission_ms"] = json!(submission_ms);
+    report["film_ao"] = json!(ao_pass);
     if clean.is_some() {
         report["denoise_ao"] = json!(clean_ao.is_some());
         report["denoise_ms"] = json!(denoise_ms);
@@ -1694,8 +1738,9 @@ fn render_inner<'scope>(
         report["denoise_guides"] = json!(with_guides);
         report["noisy_guides"] = json!(noisy_guides);
         report["reconstructed_guides"] = json!(filtered_guides.is_some());
-        if with_guides && noisy_guides {
-            report["guide_filter"] = json!("oidn_high_noisy_aux");
+        if with_guides {
+            report["filter_isolated"] = json!(path_stats.is_some());
+            report["variance_filter"] = json!(path_stats.is_some());
         }
     }
     report["pixel_filter"] = json!(spec.pixel_filter);
@@ -1732,7 +1777,7 @@ mod tests {
         for (w, h, lanes) in [(23, 17, 1), (2560, 1081, 2), (1920, 1080, 4), (4096, 63, 3)] {
             for expensive in [false, true] {
                 let rows = wave_rows(w, h, lanes, expensive);
-                let budget = if expensive { 1 << 18 } else { 1 << 20 };
+                let budget = if expensive { 1 << 19 } else { 1 << 21 };
                 assert!(rows * w * lanes <= budget);
                 let covered = (0..h.div_ceil(rows)).flat_map(|band| band * rows..((band + 1) * rows).min(h));
                 assert!(covered.eq(0..h));
@@ -1868,6 +1913,33 @@ mod tests {
         assert!(!shaders.fallback);
         assert!(shaders.bodies[1].contains("1.f-saturate("));
         assert_eq!(shaders.bodies[1].matches("node_op(").count(), 2);
+        assert_eq!(shaders.ray_dependent, (1 << 1) | (1 << 2));
+    }
+
+    #[test]
+    fn oversized_principled_alpha_keeps_the_shadow_interpreter() {
+        let mut m = material(0);
+        let ops = m["node_graph"]["ops"].as_array_mut().unwrap();
+        for input in 3..35 {
+            ops.push(json!(["weight", 1, [1, input], []]));
+        }
+        m["node_graph"]["leaves"][0][2][7] = json!(35);
+        let mut program = Program::read_instanced(Path::new("."), &m, &mut Atlas::default()).unwrap();
+        let mut shadows = Shadows::default();
+        assert_eq!(shadows.add(&m, &mut program), 0);
+        assert!(shadows.fallback);
+        assert!(shadows.bodies.is_empty());
+    }
+
+    #[test]
+    fn transparent_depth_needs_ordered_shadow_hits() {
+        let mut m = material(6);
+        m["node_graph"]["ops"][2][1] = json!(12);
+        m["node_graph"]["leaves"][0][2][0] = json!(3);
+        let mut p = Program::read_instanced(Path::new("."), &m, &mut Atlas::default()).unwrap();
+        let mut shadows = Shadows::default();
+        assert_eq!(shadows.add(&m, &mut p), 0);
+        assert!(shadows.fallback);
     }
 
     #[test]
