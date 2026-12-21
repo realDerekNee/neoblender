@@ -1,0 +1,23 @@
+verified idle Studio worker 72020 (602, 60208, 29472, 219969, 44, 12633314500, 1160195699211875, 4)
+2026-12-20T18:55:47 lock 6995 Blender NB_PHYSICS_REFERENCE 0
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/huge/composite.py:68: DeprecationWarning: 'Scene.compositing_node_group' is expected to be removed in Blender 6.0
+  tree = sc.compositing_node_group
+Traceback (most recent call last):
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/huge/composite.py", line 141, in <module>
+    planes = unpack(source, w, h, job["spp"], images)
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/huge/film_planes.py", line 37, in unpack
+    raise ValueError("invalid native film configuration")
+ValueError: invalid native film configuration
+
+Error: script failed, file: 'bench/huge/composite.py', exiting.
+2026-12-20T18:55:53 end 6995 1
+MEMORY_BYTES 2317454336 2496319616
+
+00:00.244  blend            | Read blend: "/Users/dereknee/Documents/flowith/.scene-library/dl/racing-car/x/splash-pokedstudio.blend"
+00:00.268  blend.doversion  | WARNING Region type 4 missing in space type "Info" (id: 7) - removing region
+00:00.277  color_management | WARNING scene look "Agfa Agfacolor Vista 400" not found, setting default "None".
+COMPAT_WARNING multiple view layers share the evaluated Combined input
+COMPAT_WARNING Mist uses coarse camera visibility, no transparency or motion
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

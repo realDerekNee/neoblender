@@ -1,0 +1,14 @@
+verified idle Studio worker 72020 (602, 60138, 29442, 219739, 44, 12610121750, 1159956084199500, 4)
+2026-12-20T18:51:47 lock 5247 Blender NB_PHYSICS_REFERENCE 0
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/huge/composite.py:68: DeprecationWarning: 'Scene.compositing_node_group' is expected to be removed in Blender 6.0
+  tree = sc.compositing_node_group
+2026-12-20T18:51:55 end 5247 0
+MEMORY_BYTES 1539115696 1760137008
+
+00:00.240  blend            | Read blend: "/Users/dereknee/Documents/flowith/.scene-library/dl/lone-monk/lone-monk_cycles_and_exposure-node_demo.blend"
+COMPAT_WARNING Mist uses coarse camera visibility, no transparency or motion
+COMPAT_WARNING Noisy Image uses instance Combined before project compositing
+RESULT {"rows": [{"phases_ms": {"read": 7.250999798998237, "normalize": 5.198083119466901, "nodes": 0.37720799446105957, "blender": 450.4892500117421}, "ms": 463.3155409246683, "sha": "a3e8f7f0bdbecfc670858c84cff22552250bc29034064977de297746a4662cff"}, {"phases_ms": {"read": 14.960416126996279, "normalize": 4.729291889816523, "nodes": 0.3868329804390669, "blender": 268.212917027995}, "ms": 288.28945802524686, "sha": "a3e8f7f0bdbecfc670858c84cff22552250bc29034064977de297746a4662cff"}, {"phases_ms": {"read": 10.871374979615211, "normalize": 4.909750074148178, "nodes": 0.41058287024497986, "blender": 269.2303750663996}, "ms": 285.42208299040794, "sha": "a3e8f7f0bdbecfc670858c84cff22552250bc29034064977de297746a4662cff"}], "constant": {"saved": [], "zero_factors": 0, "ms": 0.01300009898841381}, "project_device": ["GPU", "AUTO"], "configured": ["GPU", "AUTO"], "cpu_threads": ["FIXED", 6], "requested": "project", "prep_ms": 4819.045084062964, "passes": [0], "view": "Filmic", "look": "Medium Contrast"}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

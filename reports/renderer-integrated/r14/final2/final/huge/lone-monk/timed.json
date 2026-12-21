@@ -1,0 +1,25 @@
+{
+  "backend": "instanced",
+  "scene": "lone-monk",
+  "cap": 12,
+  "seed": 17431,
+  "owner": "5247",
+  "head": "9ef956ac45db03830974ec944cadf104a9fc4a34",
+  "clean": true,
+  "source": {
+    "source": "lone-monk/lone-monk_cycles_and_exposure-node_demo.blend",
+    "sha256": "eea2bbfb3f9271050f523c8351fca40f2f559ce84b42b0143e949ecdb4594c3b",
+    "size": 33452252
+  },
+  "cy_ms": [
+    3486.012167064473,
+    2472.7368329185992,
+    2472.1822910942137
+  ],
+  "ms": [
+    3632.0779169246684,
+    3421.0152090252463,
+    3442.2399989904084
+  ],
+  "preflight_only": false
+}

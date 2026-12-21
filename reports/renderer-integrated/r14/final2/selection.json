@@ -1,21 +1,53 @@
 {
-  "freeze": "556902f7f6995a235da414600b6c153308e971a6",
-  "source": "reports/renderer-integrated/r14/final/results.json",
-  "unchanged_since": "5118865f",
+  "freeze": "9ef956ac45db03830974ec944cadf104a9fc4a34",
+  "source": "reports/renderer-integrated/r14/final2/final/results.json",
+  "selection": "DK",
+  "attempt": 2,
   "sha256": {
-    "results.json": "9d0c8a523df3ac9910a100add807ef591cb4221b926b00fd1bca5185f26ef219",
-    "readme-scenes.csv": "53e3f6c12bb2abd1bb2ad11e266f1e6ae68486f0b37be5055660a9ff8e9e8d4d",
-    "summary.csv": "969d41572466307aa87c36739689ab0fdd8e19f7b3380ee4de9d45e1971933ac",
-    "verified.json": "9db63bc91d1a2d9d23d1005ac76941132673b9d9f8ed3a1fc1e9100e61a6aff3",
-    "README-DATA.md": "6367158c8113b58260c512369290aba8f24dc96c618db1aa7bcaf0c435de199e",
-    "holdout.csv": "ff7c26fc4f4ad21464ad1ee026c3396defd533e6a5a03a22b126214d9339a4b9",
-    "tickets.csv": "0790b03d00c72a5eba30f8ba0b1813641a6cae6d9180396714e83d8499ee63d2",
-    "queue.log": "eedcb922f25e065dcf5be75d9c34ead710cd907240ef90fc9f9629bbca85bd5e"
+    "results.json": "deb383afc70185bbe585ff1ebfed93040ce61ce07141f1ad2a3b0a73e27347bf",
+    "summary.csv": "cdb08c1f3478467f0c4f137e1b3178682bde536937f875cd2e5b9bbef3f163a3",
+    "tickets.csv": "3a2302f8d9c6a28eefb9a36d2cb6bcdbd7851752030af322824da6da1bf81044",
+    "holdout.csv": "d6dcebd559fffe9a75ae9de5f9cfa70b3fb19be71622d8e85240e36dd2e1a760",
+    "holdout-audit.json": "8150f56d23d4d485f7c1a827eb1c907260a095b90253ccaf1afaa2814434d911",
+    "readme-scenes.csv": "ee3e731ad6c02996e9f23618f80602ce6b6d89a8ee3bb3ead5d8be4c699f6789",
+    "verified.json": "ada2b481eed18a2f88bc9b48ccbd12cb970d420d3a72e9cd3b7e652ff287dff0",
+    "certified.csv": "7b03b6d2e798bc7b116492c28b74542f5e19c7c1935390dc985230651457d721",
+    "controls.csv": "291143dabaccf01c82e02a2a4c449f026805bbf4c59fa8a6619711992a0d0652",
+    "projects.csv": "a018897a49fcc648a7d981d4bab4bbc946a74053554707d8d596d845bafb0d3e",
+    "paired-png.csv": "bf479c46f774f8c80317f0ea77d6e87e0a05b6fe18336d8b69344bd6d496f457",
+    "product-png.csv": "54971727185b5ea39366d54274629f4f1ef0a86f9f51e0111f92fb1d8fed47cb",
+    "HOLDOUT.md": "656742f25d75f51cc6d2d77fd10678e91b884dd9b945521b74cb2bcbde3ea4a0"
+  },
+  "archived_first": {
+    "freeze": "556902f7f6995a235da414600b6c153308e971a6",
+    "unchanged_since": "5118865f",
+    "sha256": {
+      "results.json": "9d0c8a523df3ac9910a100add807ef591cb4221b926b00fd1bca5185f26ef219",
+      "readme-scenes.csv": "53e3f6c12bb2abd1bb2ad11e266f1e6ae68486f0b37be5055660a9ff8e9e8d4d",
+      "summary.csv": "969d41572466307aa87c36739689ab0fdd8e19f7b3380ee4de9d45e1971933ac",
+      "verified.json": "9db63bc91d1a2d9d23d1005ac76941132673b9d9f8ed3a1fc1e9100e61a6aff3",
+      "README-DATA.md": "6367158c8113b58260c512369290aba8f24dc96c618db1aa7bcaf0c435de199e",
+      "holdout.csv": "ff7c26fc4f4ad21464ad1ee026c3396defd533e6a5a03a22b126214d9339a4b9",
+      "tickets.csv": "0790b03d00c72a5eba30f8ba0b1813641a6cae6d9180396714e83d8499ee63d2",
+      "queue.log": "eedcb922f25e065dcf5be75d9c34ead710cd907240ef90fc9f9629bbca85bd5e"
+    }
+  },
+  "internal": {
+    "rows": 10,
+    "certified": 6,
+    "faster": 5
   },
   "readme_rows": 10,
   "certified": 5,
-  "faster": 4,
-  "holdout_pairs": 0,
+  "faster": 5,
+  "holdout_pairs": 2,
+  "holdout_unfinished": [
+    "racing-car",
+    "scanlands"
+  ],
+  "holdout_certified": 0,
+  "holdout_win": false,
+  "stopped": "2026-12-21T10:57:36+08:00",
   "status": "incomplete",
   "combined_ratio": null
 }

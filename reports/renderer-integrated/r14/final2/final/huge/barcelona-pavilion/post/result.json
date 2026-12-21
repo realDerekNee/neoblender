@@ -1,0 +1,69 @@
+{
+  "result": {
+    "rows": [
+      {
+        "phases_ms": {
+          "read": 9.275124873965979,
+          "normalize": 6.195666966959834,
+          "nodes": 0.5218749865889549,
+          "blender": 159.05883302912116
+        },
+        "ms": 175.05149985663593,
+        "sha": "c1705972ce07b2810572a5a646a71b1f5942eef5d6570b96385c537a7b3fa2b2"
+      },
+      {
+        "phases_ms": {
+          "read": 15.100374817848206,
+          "normalize": 6.007875083014369,
+          "nodes": 0.5021670367568731,
+          "blender": 99.17183290235698
+        },
+        "ms": 120.78224983997643,
+        "sha": "c1705972ce07b2810572a5a646a71b1f5942eef5d6570b96385c537a7b3fa2b2"
+      },
+      {
+        "phases_ms": {
+          "read": 17.031083116307855,
+          "normalize": 6.057583959773183,
+          "nodes": 0.5015409551560879,
+          "blender": 97.72216714918613
+        },
+        "ms": 121.31237518042326,
+        "sha": "c1705972ce07b2810572a5a646a71b1f5942eef5d6570b96385c537a7b3fa2b2"
+      }
+    ],
+    "constant": {
+      "saved": [],
+      "zero_factors": 0,
+      "ms": 0.020167091861367226
+    },
+    "project_device": [
+      "CPU",
+      "AUTO"
+    ],
+    "configured": [
+      "CPU",
+      "AUTO"
+    ],
+    "cpu_threads": [
+      "FIXED",
+      6
+    ],
+    "requested": "project",
+    "prep_ms": 12385.290957987309,
+    "passes": [
+      0
+    ],
+    "view": "Standard",
+    "look": "None"
+  },
+  "peak": [
+    1003554784,
+    1182420064
+  ],
+  "after": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1430608.\nPages active:                                1088158.\nPages inactive:                              1238513.\nPages speculative:                             17567.\nPages throttled:                                   0.\nPages wired down:                             245447.\nPages purgeable:                                8429.\n\"Translation faults\":                    23602910595.\nPages copy-on-write:                      1579186548.\nPages zero filled:                       25479408171.\nPages reactivated:                          35047397.\nPages purged:                               10224225.\nFile-backed pages:                           1102934.\nAnonymous pages:                             1241304.\nPages stored in compressor:                   258300.\nPages occupied by compressor:                 127372.\nDecompressions:                             15434039.\nCompressions:                              250886728.\nPageins:                                   109627429.\nPageouts:                                       2092.\nSwapins:                                       49805.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 90%"
+  }
+}

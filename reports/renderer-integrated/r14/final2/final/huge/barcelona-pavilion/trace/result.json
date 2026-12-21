@@ -1,0 +1,142 @@
+{
+  "result": {
+    "apple9": true,
+    "archive": {
+      "bytes": 1324880,
+      "entries": [
+        "trace_instanced",
+        "order_paths",
+        "dispatch_paths",
+        "reconstruct_instanced"
+      ],
+      "errors": [],
+      "fallback": false,
+      "ir_ms": 458.131042,
+      "key": "00000001000003ff-a4c36525543e33e715090745b4db77a0",
+      "matched_preview": false,
+      "status": "empty",
+      "total_ms": 2222.402667,
+      "write_ms": 9.963416999999481
+    },
+    "attribute_wait_ms": 0.0,
+    "bootstrap_ms": 0.0,
+    "border": null,
+    "bvh_ready_ms": 82.002583,
+    "compact": true,
+    "continuations": [
+      [
+        5136130,
+        4446347,
+        2579555,
+        663358,
+        218005
+      ],
+      [
+        5136130,
+        4446347,
+        2579555,
+        663358,
+        218005
+      ],
+      [
+        5136130,
+        4446347,
+        2579555,
+        663358,
+        218005
+      ]
+    ],
+    "cycles_directional": true,
+    "device": "Apple M4 Pro",
+    "effective_controls": [
+      [
+        5.0,
+        3.0,
+        2.0,
+        3.0
+      ],
+      [
+        4.0,
+        1.0,
+        5.0,
+        1.5
+      ],
+      [
+        1.0,
+        1.0,
+        1.0,
+        1.0
+      ]
+    ],
+    "geometry_wait_ms": 0.000167,
+    "handoff_ms": [
+      18.172667,
+      18.009207999999997,
+      31.470458999999998
+    ],
+    "height": 1080,
+    "intervals": [
+      [
+        1160032.4676960418,
+        1160032.4700324167
+      ],
+      [
+        1160032.47356825,
+        1160032.4835365
+      ],
+      [
+        1160032.4858297918,
+        1160032.487144625
+      ]
+    ],
+    "load_ms": 2275.005625,
+    "lobe_slots": 3,
+    "max_registers": 19,
+    "metal": 3928621056,
+    "metal_rt": true,
+    "ms": [
+      2560.784417,
+      2462.291125,
+      2463.433083
+    ],
+    "pipeline_ready_ms": 2274.7922909999998,
+    "prep_ms": 57.529583,
+    "query": true,
+    "replay": null,
+    "resolve_ms": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "ribbon": false,
+    "sample_group": 4,
+    "scattering": false,
+    "seed": 17431,
+    "setup_ms": 47.516041,
+    "shadow_variants": 2,
+    "shadow_vm": false,
+    "shared_film": false,
+    "shared_filter": true,
+    "specialized_layouts": 18,
+    "spp": 12,
+    "staged": false,
+    "stages": 6,
+    "texture_ms": 3.47375,
+    "timestamps": [],
+    "trace_ms": [
+      2473.499958170578,
+      2460.9677917324007,
+      2462.3915830161422
+    ],
+    "width": 1920
+  },
+  "peak": [
+    4603544392,
+    6440519576
+  ],
+  "after": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1437202.\nPages active:                                1086659.\nPages inactive:                              1232699.\nPages speculative:                             18097.\nPages throttled:                                   0.\nPages wired down:                             245636.\nPages purgeable:                                7156.\n\"Translation faults\":                    23602383815.\nPages copy-on-write:                      1579168469.\nPages zero filled:                       25478978684.\nPages reactivated:                          35047391.\nPages purged:                               10224147.\nFile-backed pages:                           1097530.\nAnonymous pages:                             1239925.\nPages stored in compressor:                   258300.\nPages occupied by compressor:                 127372.\nDecompressions:                             15434027.\nCompressions:                              250886728.\nPageins:                                   109626454.\nPageouts:                                       2092.\nSwapins:                                       49805.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 90%"
+  }
+}

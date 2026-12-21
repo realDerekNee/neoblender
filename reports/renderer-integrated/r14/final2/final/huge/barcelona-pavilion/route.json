@@ -1,0 +1,11 @@
+{
+  "backend": "instanced",
+  "features": {
+    "light_inputs": [],
+    "world_input": true,
+    "compositor": true,
+    "camera": "Camera",
+    "frame": 1
+  },
+  "source": "92162db8cabcd03641c53df95554b604b494ba74a76a099c7e06637e9379120a"
+}

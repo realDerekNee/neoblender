@@ -1,0 +1,25 @@
+{
+  "backend": "instanced",
+  "scene": "barcelona-pavilion",
+  "cap": 12,
+  "seed": 17431,
+  "owner": "6036",
+  "head": "9ef956ac45db03830974ec944cadf104a9fc4a34",
+  "clean": true,
+  "source": {
+    "source": "barcelona-pavilion/x/3d/pavillon_barcelone_v1.2.blend",
+    "sha256": "92162db8cabcd03641c53df95554b604b494ba74a76a099c7e06637e9379120a",
+    "size": 8485449
+  },
+  "cy_ms": [
+    4153.064083075151,
+    3117.312666028738,
+    3082.2213750798255
+  ],
+  "ms": [
+    2754.0085838566356,
+    2601.0825828399766,
+    2616.2159171804233
+  ],
+  "preflight_only": false
+}

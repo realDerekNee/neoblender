@@ -1,0 +1,8 @@
+verified idle Studio worker 72020 (602, 60236, 29484, 220061, 44, 12645442125, 1160302965052000, 4)
+2026-12-20T18:57:34 lock 7937 instanced NB_PHYSICS_REFERENCE 0
+
+thread 'main' (46835431) panicked at crates/neoblender-render/examples/instanced.rs:19:107:
+called `Result::unwrap()` on an `Err` value: "AO/bevel node query on instanced geometry not supported"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+2026-12-20T18:57:34 end 7937 -6
+MEMORY_BYTES 0 178865280

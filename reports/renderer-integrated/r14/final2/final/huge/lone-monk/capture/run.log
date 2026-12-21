@@ -1,0 +1,623 @@
+verified idle Studio worker 72020 (602, 60131, 29439, 219716, 44, 12608269083, 1159937917972750, 4)
+2026-12-20T18:51:29 lock 5247 Blender NB_PHYSICS_REFERENCE 0
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/integrated/compat/instance_entry.py:88: DeprecationWarning: 'Material.use_nodes' is expected to be removed in Blender 6.0
+  default.use_nodes = True
+2026-12-20T18:51:34 end 5247 0
+MEMORY_BYTES 902563832 2812922976
+
+00:00.261  blend            | Read blend: "/Users/dereknee/Documents/flowith/.scene-library/dl/lone-monk/lone-monk_cycles_and_exposure-node_demo.blend"
+MATERIAL stone pavement 20 [0] []
+MATERIAL grass - ground 21 [0] []
+MATERIAL plaster old 19 [0] []
+TANGENT blk_wall.001 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL plaster med old 32 [0] []
+TANGENT blk_wall.001 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL plaster - white 31 [0] []
+MATERIAL dark 6 [1] []
+MATERIAL outdoor pavement 21 [0] []
+TANGENT Circle Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Circle Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL brick clay 33 [0] []
+TANGENT Circle Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT blk_wall.004 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL wood - chair 20 [0] []
+TANGENT blk_wall.004 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL column marble 42 [0] []
+TANGENT Circle.001 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL brick pavement 19 [0] []
+TANGENT Circle.002 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL church brick 29 [0] []
+TANGENT blk_wall.008 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL iron_nail 31 [0] []
+MATERIAL glass far 30 [6, 6, 2] []
+MATERIAL brick marble 33 [0] []
+TANGENT Plane.013 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Circle.021 Error: Tangent space can only be computed for tris/quads, aborting
+
+COMPAT_WARNING leather - book - cover 1 needs compatibility lowering (PARTICLE_INFO.Random)
+COMPAT_WARNING object and particle random share one placement lane, using parent particle
+MATERIAL leather - book - cover 1 31 [0] []
+TANGENT Cube.005 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL paper - book 30 [0] []
+TANGENT Cube.040 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL leather - book - cover 2 47 [0, 0] [('uv', 'decal')]
+TANGENT Cube.044 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL leather - book - cover 3 40 [0] [('uv', 'UVMap')]
+TANGENT Cube.045 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.047 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.048 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL paper - page 13 [0] []
+TANGENT Cube.005 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.040 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.044 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.045 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.047 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.005 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.040 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.044 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.045 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.047 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.040 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.005 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.040 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.044 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.045 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.047 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.040 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.005 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.045 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.047 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.005 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.040 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.044 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.045 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.047 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.040 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.005 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.045 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.047 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.005 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.040 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.044 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.045 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.047 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.040 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.005 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.047 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.040 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.005 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.047 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.040 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.005 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.047 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.047 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.040 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.040 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.040 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.040 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.040 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.044 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.045 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.005 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.047 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.040 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.044 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.047 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.040 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.047 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.040 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.005 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.040 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.044 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.045 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.047 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.005 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.040 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.047 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.042 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.048 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.048 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.040 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.044 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.045 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.040 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.044 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.045 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.040 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.041 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.044 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.045 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.046 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.040 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.040 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.040 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.044 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.044 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.044 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.044 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.044 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.043 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.006 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL wood - table 22 [0] []
+MATERIAL ink bottle 32 [0] []
+TANGENT Plane.019 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL pen 28 [6, 0] []
+COMPAT_WARNING terracotta needs compatibility lowering (unsupported RandomPerIsland)
+COMPAT_WARNING Random per Island approximated by stable instance random
+MATERIAL terracotta 25 [0] []
+TANGENT blk_wall.006 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT blk_wall.005 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT blk_wall.007 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT blk_wall.009 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Circle.009 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Circle.010 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL plaster no brick 19 [0] []
+TANGENT Circle.007 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Circle.007 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Circle.007 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Circle.007 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Circle.013 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Circle.013 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Circle.013 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Circle.013 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Circle.013 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Circle.013 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Circle.013 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Circle.013 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Circle.008 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Circle.008 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL brick marble smooth 34 [0] []
+TANGENT Plane.024 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Plane.028 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Circle.027 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Circle.027 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Plane.029 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Plane.030 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Plane.031 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Plane.031 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Plane.032 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Plane.033 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Plane.034 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Plane.035 Error: Tangent space can only be computed for tris/quads, aborting
+
+COMPAT_WARNING ink needs compatibility lowering (non-3D fBM)
+COMPAT_WARNING 2D FBM projected to 3D fBM
+MATERIAL ink 36 [6, 0] []
+MATERIAL wood - charcoal 22 [0] []
+TANGENT Circle.022 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Circle.024 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Circle.022 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Plane.015 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL copper pipe 33 [0] []
+COMPAT_WARNING roof needs compatibility lowering (unsupported RandomPerIsland)
+MATERIAL roof 22 [0] []
+COMPAT_WARNING grass blade needs compatibility lowering (PARTICLE_INFO.Random)
+MATERIAL grass blade 18 [0] []
+COMPAT_WARNING bush needs compatibility lowering (PARTICLE_INFO.Random)
+MATERIAL bush 26 [6, 0] []
+MATERIAL sky1 9 [7] []
+MATERIAL Greenleaf Treeline 003 11 [6, 7] []
+RESULT {"stats": {"degenerate": 0, "points": 0, "corners": 5407548, "extra": 125964, "strands": 0, "triangles": 1802516, "expanded": 6116686, "placements": 87800, "mesh_records": 87534, "legacy_containers": 9}, "atlas": {"hits": 0, "saved": 0, "written": 182239456, "read": 0.014240211341530085, "pack": 0.16842012526467443, "write": 0.06490100058726966, "pngs": 0}, "before_evaluation": false, "restored": null, "started_at": 1159938.519713416, "manifest_ms": null, "geometry_ms": null, "layout_ms": null, "published_ms": null, "parts": {"triangulate_ms": 7.389329373836517, "write_ms": 31.374167185276747, "tangents_ms": 2257.5281786266714, "depsgraph": 0.1358397079166025, "bulk_meshes": 348, "bulk_instances": 1273, "bulk_triangles": 1802516, "borrowed_bytes": 119295716, "copied_bytes": 96, "bulk_read_ms": 95.53596656769514, "bulk_expand_ms": 31.374167185276747, "program": 0.5303175568114966, "mesh_object": 2.9700711676850915, "place": 0.19812291557900608, "tangent_fallbacks": 284, "paths": 5.212612450122833e-05}, "seconds": 4.1806362920906395, "open_ms": 124.95620897971094, "notes": [], "channel_bindings": [["blk_wall.004", "attr", "Col", "absent", "black"], ["Plane.028", "attr", "Col", "absent", "black"], ["Circle.027", "attr", "Col", "absent", "black"], ["Circle.027", "attr", "Col", "absent", "black"], ["Plane.030", "attr", "Col", "absent", "black"], ["Plane.033", "attr", "Col", "absent", "black"]], "external": null}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

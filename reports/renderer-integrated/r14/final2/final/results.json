@@ -113,7 +113,7 @@
       {
         "id": "barcelona-pavilion",
         "untuned": true,
-        "result": "封存",
+        "result": "无合格全种子配对",
         "source": "reports/renderer-integrated/r14/final2/final/summary.csv:12",
         "build": "9ef956ac45db03830974ec944cadf104a9fc4a34",
         "en": "Barcelona Pavilion",
@@ -127,7 +127,7 @@
       {
         "id": "lone-monk",
         "untuned": true,
-        "result": "封存",
+        "result": "无合格全种子配对",
         "source": "reports/renderer-integrated/r14/final2/final/summary.csv:13",
         "build": "9ef956ac45db03830974ec944cadf104a9fc4a34",
         "en": "Lone Monk",
@@ -141,7 +141,7 @@
       {
         "id": "racing-car",
         "untuned": true,
-        "result": "封存",
+        "result": "未完整结束或未独占",
         "source": "reports/renderer-integrated/r14/final2/final/summary.csv:14",
         "build": "9ef956ac45db03830974ec944cadf104a9fc4a34",
         "en": "Racing car",
@@ -155,7 +155,7 @@
       {
         "id": "scanlands",
         "untuned": true,
-        "result": "封存",
+        "result": "未完整结束或未独占",
         "source": "reports/renderer-integrated/r14/final2/final/summary.csv:15",
         "build": "9ef956ac45db03830974ec944cadf104a9fc4a34",
         "en": "Scanlands",

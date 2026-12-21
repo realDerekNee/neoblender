@@ -1,0 +1,6 @@
+GRAPH racing-car
+00:00.390  blend            | Read blend: "/Users/dereknee/Documents/flowith/.scene-library/dl/racing-car/x/splash-pokedstudio.blend"
+00:00.413  blend.doversion  | WARNING Region type 4 missing in space type "Info" (id: 7) - removing region
+00:00.435  color_management | WARNING scene look "Agfa Agfacolor Vista 400" not found, setting default "None".
+PASS scene [('Image', ['MIX']), ('Mist', ['MATH']), ('Ambient Occlusion', ['CURVE_RGB'])]
+PASS rim [('Image', ['CURVE_RGB'])]

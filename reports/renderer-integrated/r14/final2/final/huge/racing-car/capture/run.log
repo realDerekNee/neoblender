@@ -1,0 +1,114 @@
+verified idle Studio worker 72020 (602, 60201, 29469, 219946, 44, 12630062583, 1160157197168791, 4)
+2026-12-20T18:55:08 lock 6995 Blender NB_PHYSICS_REFERENCE 0
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/integrated/compat/instance_entry.py:88: DeprecationWarning: 'Material.use_nodes' is expected to be removed in Blender 6.0
+  default.use_nodes = True
+2026-12-20T18:55:27 end 6995 0
+MEMORY_BYTES 4657190792 6685856256
+
+00:00.273  blend            | Read blend: "/Users/dereknee/Documents/flowith/.scene-library/dl/racing-car/x/splash-pokedstudio.blend"
+00:00.299  blend.doversion  | WARNING Region type 4 missing in space type "Info" (id: 7) - removing region
+00:00.308  color_management | WARNING scene look "Agfa Agfacolor Vista 400" not found, setting default "None".
+MATERIAL blue 45 [1, 1, 2, 2] [('attr', 'Col')]
+COMPAT_WARNING red.004 needs compatibility lowering (unsupported SUBSURFACE_SCATTERING)
+COMPAT_WARNING standalone RANDOM_WALK_LEGACY via instanced subsurface profile, no dielectric highlight
+MATERIAL red.004 47 [1, 1, 0, 2] []
+MATERIAL white.001 39 [1, 2, 1] []
+COMPAT_WARNING Material.030 needs compatibility lowering (unsupported SUBSURFACE_SCATTERING)
+COMPAT_WARNING multi-closure displacement uses local bump differentials
+MATERIAL Material.030 85 [0, 2, 1, 2, 2] [('attr', 'Col')]
+MATERIAL Material.003 7 [7] []
+MATERIAL Material.004 7 [7] []
+MATERIAL Material.046 7 [7] []
+COMPAT_WARNING blue-icecream needs compatibility lowering (unsupported SUBSURFACE_SCATTERING)
+MATERIAL blue-icecream 85 [0, 2, 1, 2, 2] [('attr', 'Col')]
+COMPAT_WARNING red needs compatibility lowering (unsupported SUBSURFACE_SCATTERING)
+MATERIAL red 47 [1, 1, 0, 2] []
+MATERIAL shell 20 [1, 2] []
+MATERIAL yolk 14 [1, 2] []
+MATERIAL Material.002 6 [1] []
+MATERIAL bender.002 74 [1, 1, 1, 2, 2] [('attr', 'Col')]
+COMPAT_WARNING glass.005 needs compatibility lowering (non-GGX microfacet)
+COMPAT_WARNING BSDF_REFRACTION BECKMANN approximated with GGX, retaining roughness and IOR
+MATERIAL glass.005 18 [4, 6, 2] []
+MATERIAL Material.034 7 [7] []
+MATERIAL bender.005 74 [1, 1, 1, 2, 2] [('attr', 'Col')]
+COMPAT_WARNING glass.002 needs compatibility lowering (non-GGX microfacet)
+MATERIAL glass.002 18 [4, 6, 2] []
+MATERIAL Material.032 7 [7] []
+MATERIAL blue.007 45 [1, 1, 2, 2] [('attr', 'Col')]
+COMPAT_WARNING red.003 needs compatibility lowering (unsupported SUBSURFACE_SCATTERING)
+MATERIAL red.003 47 [1, 1, 0, 2] []
+COMPAT_WARNING empty material slot uses Blender default surface
+MATERIAL Default surface 7 [0] []
+MATERIAL gloss-metal-straight.000 71 [1, 1, 1, 1, 2, 2] [('attr', 'Col')]
+MATERIAL blue.002 48 [1, 1, 2, 2] [('attr', 'Col')]
+COMPAT_WARNING biscuit needs compatibility lowering (unsupported material displacement)
+MATERIAL biscuit 58 [1, 2, 1] []
+MATERIAL random.002 63 [1, 1, 2, 2] []
+MATERIAL random 63 [1, 1, 2, 2] []
+MATERIAL random.001 61 [1, 1, 2, 2] []
+MATERIAL Material.042 6 [1] []
+MATERIAL Material.044 6 [1] []
+MATERIAL Material.047 6 [1] []
+MATERIAL Material.043 6 [1] []
+MATERIAL Material.040 6 [1] []
+MATERIAL Material.039 6 [1] []
+MATERIAL bender 74 [1, 1, 1, 2, 2] [('attr', 'Col')]
+MATERIAL Material.028 7 [7] []
+COMPAT_WARNING blue.004 needs compatibility lowering (unsupported SUBSURFACE_SCATTERING)
+MATERIAL blue.004 67 [1, 1, 0, 2, 2] []
+MATERIAL Material.011 6 [1] []
+COMPAT_WARNING red.002 needs compatibility lowering (unsupported SUBSURFACE_SCATTERING)
+MATERIAL red.002 47 [1, 1, 0, 2] []
+MATERIAL black-rubber.tyre 69 [1, 1, 2, 1] [('attr', 'Col')]
+MATERIAL white 39 [1, 2, 1] []
+MATERIAL Material.023 7 [7] []
+MATERIAL lazer.001 30 [7, 6, 6] []
+MATERIAL Material.024 7 [7] []
+MATERIAL Material.022 7 [7] []
+MATERIAL black-rubber.tyre.001 69 [1, 1, 2, 1] [('attr', 'Col')]
+MATERIAL gloss-metal-straight.004 71 [1, 1, 1, 1, 2, 2] [('attr', 'Col')]
+MATERIAL black-rubber.tyre.003 69 [1, 1, 2, 1] [('attr', 'Col')]
+MATERIAL gloss-metal-straight.006 71 [1, 1, 1, 1, 2, 2] [('attr', 'Col')]
+MATERIAL black-rubber.tyre.002 69 [1, 1, 2, 1] [('attr', 'Col')]
+MATERIAL gloss-metal-straight.005 71 [1, 1, 1, 1, 2, 2] [('attr', 'Col')]
+MATERIAL gloss-metal-straight.002 71 [1, 1, 1, 1, 2, 2] [('attr', 'Col')]
+MATERIAL Material.001 6 [1] []
+MATERIAL bender.001 24 [1, 2, 2] []
+MATERIAL bender.003 74 [1, 1, 1, 2, 2] [('attr', 'Col')]
+MATERIAL Material.009 7 [2] []
+MATERIAL Material.010 7 [7] []
+MATERIAL gloss-metal-straight.007 71 [1, 1, 1, 1, 2, 2] [('attr', 'Col')]
+MATERIAL blue-dark 45 [1, 1, 2, 2] [('attr', 'Col')]
+COMPAT_WARNING blue.001 needs compatibility lowering (unsupported SUBSURFACE_SCATTERING)
+MATERIAL blue.001 67 [1, 1, 0, 2, 2] []
+COMPAT_WARNING chocolate needs compatibility lowering (unsupported material displacement)
+MATERIAL chocolate 52 [1, 2, 1] []
+MATERIAL Material.025 6 [1] []
+MATERIAL Material.027 6 [1] []
+MATERIAL Material.026 6 [1] []
+MATERIAL wood-direction.003 55 [1, 1, 1, 1, 2, 1] [('attr', 'Col')]
+COMPAT_WARNING cone needs compatibility lowering (unsupported material displacement)
+MATERIAL cone 71 [1, 1, 1, 2, 2] [('attr', 'Col')]
+MATERIAL orange 14 [1, 2] []
+MATERIAL blue.006 14 [1, 2] []
+MATERIAL Material.031 6 [1] []
+MATERIAL brown 14 [1, 2] []
+COMPAT_WARNING chocolate.001 needs compatibility lowering (unsupported material displacement)
+MATERIAL chocolate.001 52 [1, 2, 1] []
+COMPAT_WARNING chocolate.002 needs compatibility lowering (unsupported material displacement)
+MATERIAL chocolate.002 52 [1, 2, 1] []
+COMPAT_WARNING biscuit.001 needs compatibility lowering (unsupported material displacement)
+MATERIAL biscuit.001 58 [1, 2, 1] []
+COMPAT_WARNING red.006 needs compatibility lowering (unsupported SUBSURFACE_SCATTERING)
+MATERIAL red.006 47 [1, 1, 0, 2] []
+COMPAT_WARNING biscuit.002 needs compatibility lowering (missing shader branch)
+COMPAT_WARNING unconnected shader branch contributes zero closure weight
+MATERIAL biscuit.002 71 [1, 2, 1, 1, 2] [('attr', 'Col')]
+MATERIAL Material.045 6 [1] []
+MATERIAL rainbow.001 23 [6, 7, 6] []
+MATERIAL rainbow.000 20 [6, 7] []
+RESULT {"stats": {"degenerate": 0, "points": 0, "corners": 45256668, "extra": 41130600, "strands": 0, "triangles": 15085556, "expanded": 32434152, "placements": 7764, "mesh_records": 7616, "legacy_containers": 76}, "atlas": {"hits": 0, "saved": 0, "written": 0, "read": 0, "pack": 0, "write": 0, "pngs": 0}, "before_evaluation": false, "restored": null, "started_at": 1160157.815859666, "manifest_ms": null, "geometry_ms": null, "layout_ms": null, "published_ms": null, "parts": {"triangulate_ms": 11.917339405044913, "write_ms": 149.92587501183152, "tangents_ms": 0.0, "depsgraph": 15.257472374942154, "bulk_meshes": 0, "bulk_instances": 0, "bulk_triangles": 0, "borrowed_bytes": 0, "copied_bytes": 0, "bulk_read_ms": 0.0, "bulk_expand_ms": 0.0, "program": 0.10264563327655196, "mesh_object": 13.833720547147095, "place": 0.014331641839817166, "paths": 0.00027950177900493145}, "seconds": 17.528500834014267, "open_ms": 136.39825000427663, "notes": [], "channel_bindings": [["Bolt.034", "attr", "Col", "absent", "black"], ["Cylinder.454", "attr", "Col", "absent", "black"], ["BezierCurve.018", "attr", "Col", "absent", "black"], ["BezierCircle.018", "attr", "Col", "absent", "black"], ["BezierCircle.017", "attr", "Col", "absent", "black"], ["BezierCircle.016", "attr", "Col", "absent", "black"], ["BezierCircle.015", "attr", "Col", "absent", "black"], ["BezierCircle.013", "attr", "Col", "absent", "black"], ["Bolt.006", "attr", "Col", "absent", "black"], ["Bolt.005", "attr", "Col", "absent", "black"], ["BezierCircle", "attr", "Col", "absent", "black"], ["Bolt.033", "attr", "Col", "absent", "black"], ["BezierCurve.015", "attr", "Col", "absent", "black"], ["Cube.056", "attr", "Col", "absent", "black"], ["Cube.055", "attr", "Col", "absent", "black"], ["BezierCurve.014", "attr", "Col", "absent", "black"], ["Bolt.032", "attr", "Col", "absent", "black"], ["Cube.050", "attr", "Col", "absent", "black"], ["Cylinder.057", "attr", "Col", "absent", "black"], ["Cylinder.056", "attr", "Col", "absent", "black"], ["Cylinder.055", "attr", "Col", "absent", "black"], ["Cylinder.054", "attr", "Col", "absent", "black"], ["Cylinder.053", "attr", "Col", "absent", "black"], ["Cylinder.052", "attr", "Col", "absent", "black"], ["Cylinder.049", "attr", "Col", "absent", "black"], ["Cylinder.047", "attr", "Col", "absent", "black"], ["Bolt.029", "attr", "Col", "absent", "black"], ["Bolt.028", "attr", "Col", "absent", "black"], ["Bolt.027", "attr", "Col", "absent", "black"], ["Bolt.026", "attr", "Col", "absent", "black"], ["Bolt.025", "attr", "Col", "absent", "black"], ["Bolt.024", "attr", "Col", "absent", "black"], ["Bolt.023", "attr", "Col", "absent", "black"], ["Bolt.022", "attr", "Col", "absent", "black"], ["Bolt.021", "attr", "Col", "absent", "black"], ["Torus.021", "attr", "Col", "absent", "black"], ["Cylinder.042", "attr", "Col", "absent", "black"], ["BezierCurve.012", "attr", "Col", "absent", "black"], ["BezierCurve.011", "attr", "Col", "absent", "black"], ["Torus.016", "attr", "Col", "absent", "black"], ["Torus.015", "attr", "Col", "absent", "black"], ["Cylinder.027", "attr", "Col", "absent", "black"], ["Cylinder.027", "attr", "Col", "absent", "black"], ["BezierCurve.010", "attr", "Col", "absent", "black"], ["Cylinder.023", "attr", "Col", "absent", "black"], ["Cylinder.024", "attr", "Col", "absent", "black"], ["Cylinder.023", "attr", "Col", "absent", "black"], ["Cylinder.023", "attr", "Col", "absent", "black"], ["Cylinder.021", "attr", "Col", "absent", "black"], ["Cylinder.019", "attr", "Col", "absent", "black"], ["Cylinder.023", "attr", "Col", "absent", "black"], ["Bolt.018", "attr", "Col", "absent", "black"], ["Bolt.017", "attr", "Col", "absent", "black"], ["Bolt.016", "attr", "Col", "absent", "black"], ["Bolt.015", "attr", "Col", "absent", "black"], ["Bolt.014", "attr", "Col", "absent", "black"], ["Bolt.013", "attr", "Col", "absent", "black"], ["Nut.009", "attr", "Col", "absent", "black"], ["Nut.008", "attr", "Col", "absent", "black"], ["Nut.007", "attr", "Col", "absent", "black"], ["Nut.006", "attr", "Col", "absent", "black"], ["Bolt.010", "attr", "Col", "absent", "black"], ["Bolt.004", "attr", "Col", "absent", "black"], ["BezierCurve.008", "attr", "Col", "absent", "black"], ["Cube.010", "attr", "Col", "absent", "black"], ["BezierCurve.007", "attr", "Col", "absent", "black"], ["BezierCurve.006", "attr", "Col", "absent", "black"], ["Cylinder.006", "attr", "Col", "absent", "black"], ["Cylinder.006", "attr", "Col", "absent", "black"], ["Cylinder.006", "attr", "Col", "absent", "black"], ["Cylinder.006", "attr", "Col", "absent", "black"], ["Spiral.004", "attr", "Col", "absent", "black"], ["Spiral.003", "attr", "Col", "absent", "black"], ["Spiral.001", "attr", "Col", "absent", "black"], ["Spiral.001", "attr", "Col", "absent", "black"], ["BezierCurve.003", "attr", "Col", "absent", "black"], ["BezierCurve.002", "attr", "Col", "absent", "black"], ["BezierCurve.001", "attr", "Col", "absent", "black"], ["BezierCurve", "attr", "Col", "absent", "black"], ["Cylinder.001", "attr", "Col", "absent", "black"], ["Cylinder.001", "attr", "Col", "absent", "black"], ["Cylinder.001", "attr", "Col", "absent", "black"], ["Cylinder.001", "attr", "Col", "absent", "black"], ["Nut.011", "attr", "Col", "absent", "black"], ["Bolt.020", "attr", "Col", "absent", "black"], ["Bolt.003", "attr", "Col", "absent", "black"], ["Nut.003", "attr", "Col", "absent", "black"], ["Nut.002", "attr", "Col", "absent", "black"], ["Bolt.002", "attr", "Col", "absent", "black"], ["Bolt.001", "attr", "Col", "absent", "black"], ["Nut.001", "attr", "Col", "absent", "black"], ["Nut", "attr", "Col", "absent", "black"], ["Bolt", "attr", "Col", "absent", "black"], ["Nut.005", "attr", "Col", "absent", "black"], ["Nut.004", "attr", "Col", "absent", "black"], ["Torus.003", "attr", "Col", "absent", "black"], ["Mesh.006", "attr", "Col", "absent", "black"], ["BezierCurve.025", "attr", "Col", "absent", "black"], ["Plane.001", "attr", "Col", "absent", "black"], ["Plane", "attr", "Col", "absent", "black"], ["Cylinder.483", "attr", "Col", "absent", "black"], ["Cylinder.482", "attr", "Col", "absent", "black"], ["Cylinder.481", "attr", "Col", "absent", "black"], ["Cylinder.480", "attr", "Col", "absent", "black"], ["Cylinder.466", "attr", "Col", "absent", "black"], ["Cylinder.460", "attr", "Col", "absent", "black"], ["Cylinder.048", "attr", "Col", "absent", "black"], ["Cylinder.018", "attr", "Col", "absent", "black"], ["Cylinder.026", "attr", "Col", "absent", "black"], ["BezierCurve.004", "attr", "Col", "absent", "black"]], "external": null}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

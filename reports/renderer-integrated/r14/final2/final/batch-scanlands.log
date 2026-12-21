@@ -1,0 +1,26 @@
+1797821769 TAKE scanlands 7937
+VERIFIED 9ef956ac45db03830974ec944cadf104a9fc4a34 HEAD 16bb1c08eecb0ac5f4970e1f0d184a47fda6cdf8
+VERIFIED 9ef956ac45db03830974ec944cadf104a9fc4a34 HEAD 16bb1c08eecb0ac5f4970e1f0d184a47fda6cdf8
+VERIFIED 9ef956ac45db03830974ec944cadf104a9fc4a34 HEAD 16bb1c08eecb0ac5f4970e1f0d184a47fda6cdf8
+verified idle Studio worker 72020 (602, 60215, 29475, 219992, 44, 12636400041, 1160220104550166, 4)
+verified idle Studio worker 72020 (602, 60215, 29475, 219992, 44, 12636536791, 1160221164568500, 4)
+verified idle Studio worker 72020 (602, 60215, 29475, 219992, 44, 12636723250, 1160222215081083, 4)
+verified idle Studio worker 72020 (602, 60215, 29475, 219992, 44, 12636875833, 1160223274396208, 4)
+verified idle Studio worker 72020 (602, 60215, 29475, 219992, 44, 12637056166, 1160224318022291, 4)
+verified idle Studio worker 72020 (602, 60215, 29475, 219992, 44, 12637248583, 1160225377133833, 4)
+verified idle Studio worker 72020 (602, 60215, 29475, 219992, 44, 12637418458, 1160226426333750, 4)
+verified idle Studio worker 72020 (602, 60215, 29475, 219992, 44, 12637617333, 1160227478883416, 4)
+verified idle Studio worker 72020 (602, 60215, 29475, 219992, 44, 12637812041, 1160228531347375, 4)
+Sun Dec 20 18:56:20 2026 same build .blend profile=scene
+Sun Dec 20 18:56:20 2026 start route 520 remaining
+Sun Dec 20 18:56:21 2026 project graph {'light_inputs': [], 'world_input': False, 'compositor': False, 'camera': 'Camera', 'frame': 0} -> instanced
+Sun Dec 20 18:56:22 2026 start cycles 518 remaining
+Sun Dec 20 18:57:17 2026 Cycles [2538, 1080] [19830.532792024314, 16738.17770788446, 16409.24704191275]
+Sun Dec 20 18:57:17 2026 start capture 462 remaining
+Sun Dec 20 18:57:33 2026 start trace 446 remaining
+Sun Dec 20 18:57:34 2026 EXCLUDED trace 250 verified idle Studio worker 72020 (602, 60236, 29484, 220061, 44, 12645442125, 1160302965052000, 4)
+2026-12-20T18:57:34 lock 793 instanced.rs:19:107:
+called `Result::unwrap()` on an `Err` value: "AO/bevel node query on instanced geometry not supported"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+2026-12-20T18:57:34 end 7937 -6
+MEMORY_BYTES 0 178865280

@@ -18,3 +18,11 @@
 2026-12-20 18:33:54  free   nb-integrated-r4       pid 98649  拿了 1m15s     /bin/zsh .integrate/rc15/delivery_start13.sh volume
 2026-12-20 18:34:23  take   nb-integrated-r4       pid 99357  等了 0s        /bin/zsh .integrate/rc15/delivery_start13.sh film
 2026-12-20 18:42:31  free   nb-integrated-r4       pid 99357  拿了 8m08s     /bin/zsh .integrate/rc15/delivery_start13.sh film
+2026-12-20 18:51:06  take   nb-integrated-r4       pid 5247   等了 0s        /bin/zsh ../../neoblender-renderer/integrated/r14/final2/final/dk_start15.sh lone-monk
+2026-12-20 18:52:34  free   nb-integrated-r4       pid 5247   拿了 1m27s     /bin/zsh ../../neoblender-renderer/integrated/r14/final2/final/dk_start15.sh lone-monk
+2026-12-20 18:52:34  take   nb-integrated-r4       pid 6036   等了 0s        /bin/zsh ../../neoblender-renderer/integrated/r14/final2/final/dk_start15.sh barcelona-pavilion
+2026-12-20 18:54:20  free   nb-integrated-r4       pid 6036   拿了 1m45s     /bin/zsh ../../neoblender-renderer/integrated/r14/final2/final/dk_start15.sh barcelona-pavilion
+2026-12-20 18:54:21  take   nb-integrated-r4       pid 6995   等了 0s        /bin/zsh ../../neoblender-renderer/integrated/r14/final2/final/dk_start15.sh racing-car
+2026-12-20 18:55:54  free   nb-integrated-r4       pid 6995   拿了 1m32s     /bin/zsh ../../neoblender-renderer/integrated/r14/final2/final/dk_start15.sh racing-car
+2026-12-20 18:56:09  take   nb-integrated-r4       pid 7937   等了 0s        /bin/zsh ../../neoblender-renderer/integrated/r14/final2/final/dk_start15.sh scanlands
+2026-12-20 18:57:34  free   nb-integrated-r4       pid 7937   拿了 1m25s     /bin/zsh ../../neoblender-renderer/integrated/r14/final2/final/dk_start15.sh scanlands
