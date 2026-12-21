@@ -1,0 +1,25 @@
+{
+  "result": {
+    "atlas_side": 4,
+    "startup_ms": 791.697,
+    "world_ms": 2.4483329616487026,
+    "geometry_ms": 897.641042014584,
+    "material_ms": 10548.741375096142,
+    "triangles": 1659166,
+    "curves": 0,
+    "lights": 9,
+    "materials": 32,
+    "tiles": 51,
+    "seconds": 11.4497849161271,
+    "launch_ns": 1797829394959141000
+  },
+  "peak": [
+    2359856080,
+    4076687320
+  ],
+  "after": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1600355.\nPages active:                                1069994.\nPages inactive:                              1092062.\nPages speculative:                             16827.\nPages throttled:                                   0.\nPages wired down:                             242494.\nPages purgeable:                               10097.\n\"Translation faults\":                    23789748066.\nPages copy-on-write:                      1581564875.\nPages zero filled:                       25657130902.\nPages reactivated:                          35084293.\nPages purged:                               10270138.\nFile-backed pages:                            943590.\nAnonymous pages:                             1235293.\nPages stored in compressor:                   252625.\nPages occupied by compressor:                 125933.\nDecompressions:                             15446931.\nCompressions:                              250887537.\nPageins:                                   110832783.\nPageouts:                                       2092.\nSwapins:                                       49841.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 91%"
+  }
+}

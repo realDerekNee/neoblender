@@ -1,0 +1,65 @@
+{
+  "auto0.001-512-2027": {
+    "sha": "91432af90c8652c9a83abdc3f42d8884453e3c595d3197d6191021be0682b8b9",
+    "dark": false,
+    "right": false,
+    "reflection": false,
+    "comment": "瓶内褐色底被大片黑色替代。右侧竖向光线被切断，倒影主体较平滑，瓶角交界仍有缺口。"
+  },
+  "auto0.001-512-365": {
+    "sha": "56624545a1dd57a30dc05dd3780959ba831a07208a7cdcc76c3ad8849db72db1",
+    "dark": false,
+    "right": false,
+    "reflection": false,
+    "comment": "暗部整体过黑且亮斑细碎。右边缘仍有断线。倒影纵向过渡明显改善，右上仍可见不规则暗块。"
+  },
+  "auto0.001-512-7919": {
+    "sha": "8ad4c0ef4c604b7a7f25f4af86d8ce6f2e38a0127894cc2f7b7674195be443bf",
+    "dark": false,
+    "right": false,
+    "reflection": false,
+    "comment": "瓶内中央亮点成团，右边框中间缺失，倒影比低档平滑但右上转折仍粗糙。"
+  },
+  "auto0.003-320-2027": {
+    "sha": "e1b4e5ffaf0cd82c0fd67d5f20ad738817fe440034131664f31175457ae1b800",
+    "dark": false,
+    "right": false,
+    "reflection": false,
+    "comment": "暗部没有连续的棕色过渡。右侧竖线间断，倒影右上角仍有黑斑。"
+  },
+  "auto0.003-320-365": {
+    "sha": "d1f7c56769a382b3b8a12275f28defbdd0136b47641aac3a2243248e4b238ca4",
+    "dark": false,
+    "right": false,
+    "reflection": false,
+    "comment": "瓶内中央仍有虫纹状亮斑。右侧亮条下半段是短线，倒影右上角残留斑块。"
+  },
+  "auto0.003-320-7919": {
+    "sha": "d29bce6d0a13cd8970f2e2d40d839de1582b6aecc5d85ab394a0f33e5418ff11",
+    "dark": false,
+    "right": false,
+    "reflection": false,
+    "comment": "瓶内下端还有亮点和暗洞。右侧高光断续，倒影右缘上段有颗粒带。"
+  },
+  "auto0.006-240-2027": {
+    "sha": "b075c1a219968979ca69c1f0ed9ab2753fe6bf83c6fd5b041ed6b9f5e99ee1c4",
+    "dark": false,
+    "right": false,
+    "reflection": false,
+    "comment": "瓶内底色近黑，橙斑分散。右侧银线中断，倒影上端和右沿可见点块。"
+  },
+  "auto0.006-240-365": {
+    "sha": "dd378b3e18a9570022983a3a9faa270d626104c15a04236d921f5f7029875b46",
+    "dark": false,
+    "right": false,
+    "reflection": false,
+    "comment": "瓶内中下段有成片短橙线。右边框反射断成数截，倒影右缘遍布黑色毛刺。"
+  },
+  "auto0.006-240-7919": {
+    "sha": "9071d80faae0adadc9888c3439c6054f754187daaf8e69f5b4e2347f2b6ae97d",
+    "dark": false,
+    "right": false,
+    "reflection": false,
+    "comment": "暗部有从上到下的斑块。右边框有黑色横孔，倒影右上角明显有颗粒。"
+  }
+}

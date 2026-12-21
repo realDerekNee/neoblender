@@ -1,0 +1,42 @@
+verified idle Studio worker 72020 (602, 60436, 29574, 220719, 44, 14015504000, 1167935238583125, 4)
+2026-12-20T21:04:46 lock 28571 Blender NB_PHYSICS_REFERENCE 0
+2026-12-20T21:04:47 end 28571 0
+MEMORY_BYTES 175736056 339249528
+
+00:00.216  blend            | Read blend: "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/classroom/classroom.blend"
+00:00.224  lib.main_namemap | WARNING ID name 'LIlib' (from library '<None>') is found more than once
+00:00.224  lib.main_namemap | WARNING 	ID has been renamed to 'LIlib.001'
+00:00.224  lib.main_namemap | WARNING ID name 'LIlib' (from library '<None>') is found more than once
+00:00.224  lib.main_namemap | WARNING 	ID has been renamed to 'LIlib.002'
+00:00.224  lib.main_namemap | WARNING ID name 'LIlib' (from library '<None>') is found more than once
+00:00.224  lib.main_namemap | WARNING 	ID has been renamed to 'LIlib.003'
+00:00.224  lib.main_namemap | WARNING ID name 'LIlib' (from library '<None>') is found more than once
+00:00.224  lib.main_namemap | WARNING 	ID has been renamed to 'LIlib.004'
+00:00.224  lib.main_namemap | WARNING ID name 'LIlib' (from library '<None>') is found more than once
+00:00.224  lib.main_namemap | WARNING 	ID has been renamed to 'LIlib.005'
+00:00.224  lib.main_namemap | WARNING ID name 'LIlib' (from library '<None>') is found more than once
+00:00.224  lib.main_namemap | WARNING 	ID has been renamed to 'LIlib.006'
+00:00.224  lib.main_namemap | WARNING ID name 'LIlib' (from library '<None>') is found more than once
+00:00.224  lib.main_namemap | WARNING 	ID has been renamed to 'LIlib.007'
+00:00.224  lib.main_namemap | WARNING ID name 'LIlib' (from library '<None>') is found more than once
+00:00.224  lib.main_namemap | WARNING 	ID has been renamed to 'LIlib.008'
+00:00.224  lib.main_namemap | WARNING ID name 'LIlib' (from library '<None>') is found more than once
+00:00.224  lib.main_namemap | WARNING 	ID has been renamed to 'LIlib.009'
+00:00.224  lib.main_namemap | WARNING ID name 'LIlib' (from library '<None>') is found more than once
+00:00.224  lib.main_namemap | WARNING 	ID has been renamed to 'LIlib.010'
+00:00.226  reports          | Read library: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/classroom/assets/lamps/lamps.blend', '//assets/lamps/lamps.blend', parent '<direct>'
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+00:00.236  reports          | Read library: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/classroom/assets/chairs/chairs.blend', '//assets/chairs/chairs.blend', parent '<direct>'
+00:00.242  reports          | Read library: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/classroom/assets/coatStand/coatStand.blend', '//assets/coatStand/coatStand.blend', parent '<direct>'
+00:00.248  reports          | Read library: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/classroom/assets/desks/desks.blend', '//assets/desks/desks.blend', parent '<direct>'
+00:00.255  reports          | Read library: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/classroom/assets/dustBin/dustBin.blend', '//assets/dustBin/dustBin.blend', parent '<direct>'
+00:00.261  reports          | Read library: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/classroom/assets/radiator/radiator.blend', '//assets/radiator/radiator.blend', parent '<direct>'
+00:00.269  reports          | Read library: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/classroom/assets/suitcase/suitcase.blend', '//assets/suitcase/suitcase.blend', parent '<direct>'
+00:00.279  reports          | Read library: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/classroom/assets/wallClock/wallClock.blend', '//assets/wallClock/wallClock.blend', parent '<direct>'
+00:00.285  reports          | Read library: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/classroom/assets/wastes/wastes.blend', '//assets/wastes/wastes.blend', parent '<direct>'
+00:00.290  reports          | Read library: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/classroom/assets/books/books.blend', '//assets/books/books.blend', parent '<direct>'
+00:00.295  reports          | Read library: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/classroom/assets/officeSupplies/officeSupplies.blend', '//assets/officeSupplies/officeSupplies.blend', parent '<direct>'
+00:00.309  blend.doversion  | WARNING Region type 4 missing in space type "Info" (id: 7) - removing region
+PROJECT_INPUTS {"light_inputs": ["LIGHT_FALLOFF"], "world_input": false, "compositor": false, "camera": "renderCam", "frame": 1}
+
+Blender quit

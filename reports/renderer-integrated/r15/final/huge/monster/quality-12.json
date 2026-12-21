@@ -1,0 +1,66 @@
+{
+  "pair": {
+    "backend": "production",
+    "scene": "monster",
+    "cap": 12,
+    "seed": 17431,
+    "owner": "27739",
+    "head": "730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b",
+    "clean": true,
+    "source": {
+      "source": "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/monster_under_the_bed_sss_demo_by_metin_seven.blend",
+      "sha256": "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d",
+      "size": 78093208
+    },
+    "cy_ms": [
+      2859.2769999522716,
+      1921.6081670019776,
+      1927.8050418943167
+    ],
+    "ms": [
+      3459.047625,
+      1553.356,
+      1563.652917
+    ],
+    "preflight_only": false
+  },
+  "split": {
+    "noise_pct": 16.782472388131627,
+    "nrmse_pct": 16.782488925522035,
+    "bias_pct": 0.020312504288639812,
+    "rgb_pct": [
+      0.03783354685098167,
+      0.008654425693599305,
+      -0.01560577948746847
+    ],
+    "worst_pct": 0.03783354685098167,
+    "negative": 0,
+    "psnr": 32.47597257409999
+  },
+  "neo": {
+    "noise_pct": 12.189742469514858,
+    "nrmse_pct": 12.198059653709668,
+    "bias_pct": -0.5567859113869574,
+    "rgb_pct": [
+      -0.5762953726098531,
+      0.05039224907196117,
+      -1.338253393648946
+    ],
+    "worst_pct": 1.338253393648946,
+    "negative": 0,
+    "psnr": 35.2735948380404
+  },
+  "cycles": {
+    "noise_pct": 36.32244503260799,
+    "nrmse_pct": 36.32245559573644,
+    "bias_pct": 0.03361761533423936,
+    "rgb_pct": [
+      0.043298798529819604,
+      0.020820513125406913,
+      0.022550930824170094
+    ],
+    "worst_pct": 0.043298798529819604,
+    "negative": 0,
+    "psnr": 25.795905866023094
+  }
+}

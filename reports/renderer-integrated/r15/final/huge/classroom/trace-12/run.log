@@ -1,0 +1,6 @@
+verified idle Studio worker 72020 (602, 60464, 29586, 220811, 44, 14025938791, 1168038159550875, 4)
+2026-12-20T21:06:29 lock 28571 production NB_PHYSICS_REFERENCE 0
+2026-12-20T21:06:42 end 28571 0
+MEMORY_BYTES 7688490776 11704980328
+
+RESULT {"agx_exact":true,"applied_profile":"scene","controls":[5.5,3.0,1.2000000476837158],"denoise_ms":[679.848792,466.659917,484.855333],"denoiser":"oidn-quality-metal","device":"metal","exposure":0.0,"film_height":1080,"film_width":1920,"height":1080,"launch_to_png_ms":3455.065,"load_ms":27.729958,"ms":[3411.915542,2503.335334,2467.340958],"path_limits":[8,3,2,6,1,8],"seeds":[17431,17431,17431],"source_controls":[5.5,3.0,1.2000000476837158],"trace_ms":[2115.73525,2001.731416,1967.6105000000002],"transport_depth":[8,3],"width":1920}

@@ -1,0 +1,15 @@
+verified idle Studio worker 72020 (602, 60345, 29534, 220416, 44, 13950758458, 1167424496481208, 4)
+2026-12-20T20:56:16 lock 24948 instanced NB_PHYSICS_REFERENCE 0
+Ready for build 1125.0 MiB
+Pipeline 697.0 ms, acceleration structures 439.1 ms
+Ready to trace at 697.2 ms
+samples 4 GPU 684.8 ms
+samples 8 GPU 1388.4 ms
+samples 4 GPU 702.2 ms
+samples 8 GPU 1408.5 ms
+samples 4 GPU 704.4 ms
+samples 8 GPU 1408.8 ms
+2026-12-20T20:56:23 end 24948 0
+MEMORY_BYTES 11092725984 11335947616
+
+RESULT {"apple9":true,"archive":{"bytes":1323536,"entries":["trace_instanced","order_paths","dispatch_paths","reconstruct_instanced"],"errors":[],"fallback":false,"ir_ms":543.544333,"key":"00000001000003ff-4ea60e4b1064d7628b4347b7c3375b92","matched_preview":false,"status":"hit","total_ms":552.81225,"write_ms":0.0},"attribute_wait_ms":0.0,"bootstrap_ms":0.0,"border":null,"bvh_ready_ms":439.131417,"compact":true,"continuations":[[4366433,2595516,1705164,144656],[4366433,2595516,1705164,144656],[4366433,2595516,1705164,144656]],"cycles_directional":true,"device":"Apple M4 Pro","effective_controls":[[4.0,4.0,6.0,12.0],[8.0,1.0,0.5,1.5],[0.0,0.0,1.0,1.0]],"geometry_wait_ms":0.0,"handoff_ms":[29.701834,19.253708,22.961417],"height":1080,"intervals":[[1167424.7865017501,1167424.962675625],[1167424.9669368751,1167424.9786114166],[1167424.9790416667,1167424.9792628752]],"load_ms":697.171708,"lobe_slots":4,"max_registers":15,"metal":9728262144,"metal_rt":true,"ms":[2236.039291,2115.904792,2115.833334],"pipeline_ready_ms":696.996833,"prep_ms":206.649583,"query":true,"replay":null,"resolve_ms":[0.0,0.0,0.0],"ribbon":true,"sample_group":4,"scattering":false,"seed":17431,"setup_ms":47.734208,"shadow_variants":1,"shadow_vm":false,"shared_film":false,"shared_filter":true,"specialized_layouts":15,"spp":12,"staged":false,"stages":5,"texture_ms":209.968416,"timestamps":[],"trace_ms":[2094.261708203703,2114.4830835983157,2114.804291399196],"width":2160}

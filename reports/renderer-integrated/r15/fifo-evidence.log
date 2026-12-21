@@ -1,0 +1,23 @@
+2026-12-20 20:48:51  take   nb-integrated-r4       pid 21347  等了 0s        /bin/zsh .integrate/rr15/start14.sh audit
+2026-12-20 20:50:18  free   nb-integrated-r4       pid 21347  拿了 1m26s     /bin/zsh .integrate/rr15/start14.sh audit
+2026-12-20 20:55:39  take   nb-integrated-r4       pid 24948  等了 0s        /bin/zsh .integrate/rr15/delivery_start13.sh junk
+2026-12-20 20:57:09  free   nb-integrated-r4       pid 24948  拿了 1m30s     /bin/zsh .integrate/rr15/delivery_start13.sh junk
+2026-12-20 20:57:09  take   nb-integrated-r4       pid 25761  等了 0s        /bin/zsh .integrate/rr15/delivery_start13.sh spring
+2026-12-20 20:58:06  free   nb-integrated-r4       pid 25761  拿了 56s       /bin/zsh .integrate/rr15/delivery_start13.sh spring
+2026-12-20 20:59:35  take   nb-integrated-r4       pid 26385  等了 0s        /bin/zsh .integrate/rr15/delivery_start13.sh volume
+2026-12-20 21:02:08  free   nb-integrated-r4       pid 26385  拿了 2m33s     /bin/zsh .integrate/rr15/delivery_start13.sh volume
+2026-12-20 21:02:53  take   nb-integrated-r4       pid 27739  等了 0s        /bin/zsh .integrate/rr15/delivery_start13.sh monster
+2026-12-20 21:04:35  free   nb-integrated-r4       pid 27739  拿了 1m41s     /bin/zsh .integrate/rr15/delivery_start13.sh monster
+2026-12-20 21:04:35  take   nb-integrated-r4       pid 28571  等了 0s        /bin/zsh .integrate/rr15/delivery_start13.sh classroom
+2026-12-20 21:06:42  free   nb-integrated-r4       pid 28571  拿了 2m06s     /bin/zsh .integrate/rr15/delivery_start13.sh classroom
+2026-12-20 21:06:44  take   nb-integrated-r4       pid 29709  等了 0s        /bin/zsh .integrate/rr15/delivery_start13.sh phone_dark
+2026-12-20 21:07:40  free   nb-integrated-r4       pid 29709  拿了 55s       /bin/zsh .integrate/rr15/delivery_start13.sh phone_dark
+2026-12-20 21:07:41  take   nb-integrated-r4       pid 30131  等了 0s        /bin/zsh .integrate/rr15/delivery_start13.sh perfume_glass
+2026-12-20 21:09:33  free   nb-integrated-r4       pid 30131  拿了 1m52s     /bin/zsh .integrate/rr15/delivery_start13.sh perfume_glass
+2026-12-20 21:09:35  take   nb-integrated-r4       pid 30914  等了 0s        /bin/zsh .integrate/rr15/delivery_start13.sh speaker_light
+2026-12-20 21:10:14  free   nb-integrated-r4       pid 30914  拿了 39s       /bin/zsh .integrate/rr15/delivery_start13.sh speaker_light
+2026-12-20 21:10:16  take   nb-integrated-r4       pid 31231  等了 0s        /bin/zsh .integrate/rr15/delivery_start13.sh water
+2026-12-20 21:13:41  stale  nb-integrated-r4       pid 31231  拿了 3m25s     /bin/zsh .integrate/rr15/delivery_start13.sh water   锁的主人进程已不在，清掉
+2026-12-20 21:13:41  take   nb-integrated-r4       pid 33594  等了 0s        /bin/zsh .integrate/rr15/delivery_start13.sh film
+2026-12-20 21:18:05  free   nb-integrated-r4       pid 33594  拿了 4m23s     /bin/zsh .integrate/rr15/delivery_start13.sh film
+2026-12-20 21:18:08  take   nb-integrated-r4       pid 35666  等了 0s        /bin/zsh .integrate/rr15/delivery_start13.sh filmseq1

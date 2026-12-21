@@ -1,0 +1,28 @@
+{
+  "command": [
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/r15bench/production",
+    "{\"out\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr15/delivery-classroom\", \"name\": \"classroom\", \"height\": 1080, \"runs\": 3, \"chunks\": 1, \"ref\": false, \"seed\": 17431, \"part\": 0, \"parts\": 1, \"spp\": 12, \"tag\": \"neo_12\", \"profile\": \"scene\", \"capture_linear\": true, \"smooth_falloff\": true, \"sun_sampling\": \"split\", \"light_sampling\": \"auto\"}"
+  ],
+  "owner": "28571",
+  "head": "730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_MATERIAL_NODES": 1,
+    "NB_PACK_IMAGES": 1,
+    "NB_LARGE_ATLAS": 1,
+    "NB_CLAMP_INDIRECT": 1,
+    "NB_PHYSICS_REFERENCE": 0,
+    "INTEGRATED_FOOTPRINT": "1",
+    "NB_BENCH_MEASURE_LAUNCH": 1,
+    "NB_BENCH_TIMEOUT_S": 180,
+    "NB_RENDER_CORE": 0,
+    "NB_CORE_TRACE": 0,
+    "NB_ADAPTIVE": 0,
+    "RAYON_NUM_THREADS": 5,
+    "NB_FILTER_GLOSSY": 1,
+    "NB_OIDN_DEVICE": "metal",
+    "NB_DENOISER": "quality",
+    "NB_OIDN_PREFILTER": "accurate"
+  },
+  "program": "166eacc75dfd06eee6fe576aa538dc87e84cc776c61937fd6ac4109c316113ed"
+}

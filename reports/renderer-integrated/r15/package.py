@@ -23,14 +23,27 @@ def save(p):
     out.parent.mkdir(parents=True,exist_ok=True)
     if not out.is_file() or out.read_bytes()!=data:out.write_bytes(data)
 for p in src.iterdir():
-    if p.is_file() and p.name!='cache-copies.json' and p.suffix in ('.log','.py','.md','.txt','.csv','.json','.sha256'):save(p)
+    if p.is_file() and p.name!='cache-copies.json' and p.suffix in ('.log','.py','.sh','.md','.txt','.csv','.json','.sha256'):save(p)
 for p in (src/'post-r10').iterdir():
     if p.is_file() and p.suffix in ('.csv','.json','.log','.txt','.ok'):save(p)
 save(src/'v13/source.json')
-if '--complete' in sys.argv:
-    folder=src/'final'
-    assert {line.split()[2] for line in (folder/'queue.log').read_text().splitlines() if ' RETURN ' in line}>=set(json.loads((folder/'registry.json').read_text())['suite'])
+
+def evidence(folder,include=None):
     for p in folder.rglob('*'):
         if not p.is_file() or p.is_symlink() or p.name in {'results.json'}:continue
-        if p.suffix in ('.csv','.json','.py','.md','.log','.txt','.sha256') or p.suffix=='.png' and p.parent.name=='review':save(p)
+        if include and p.relative_to(folder).parts[0] not in include:continue
+        if p==src/'final/volume/scene.json':
+            assert hashlib.sha256(p.read_bytes()).hexdigest()==(src/'volume-input.sha256').read_text().split()[0]
+            continue
+        if p.suffix in ('.csv','.json','.py','.md','.log','.txt','.sha256','.rs','.sh') or p.suffix=='.png' and p.parent.name=='review':save(p)
+
+if '--stills' in sys.argv:
+    evidence(src/'final',{'stills','review','bottle','huge','controls.csv','products.csv','projects.csv','repeats.csv','paired-png.csv','certified.csv','budget.csv','previous.csv','perfume-complete.csv','product-png.csv','phone_dark-trials.csv','perfume_glass-trials.csv','speaker_light-trials.csv','monster-trials.csv','classroom-trials.csv','junk-trials.csv','registry.json','compare_runs.py','product_rows.py','glass_spread.py','projects.py','reconcile.py','region_diagnostic.py'})
+
+if '--complete' in sys.argv:
+    subprocess.run([sys.executable,'-B',src/'verify-queue.py','--complete'],check=True)
+    save(src/'all-tickets.csv')
+    save(src/'fifo-evidence.log')
+    for folder in ['final','water-fresh','motion']:
+        if (src/folder).is_dir():evidence(src/folder)
 print('Evidence files',len([p for p in dst.rglob('*') if p.is_file()]))

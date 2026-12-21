@@ -1,0 +1,10 @@
+verified idle Studio worker 72020 (602, 60345, 29534, 220416, 44, 13951608916, 1167432736191208, 4)
+2026-12-20T20:56:24 lock 24948 Blender NB_PHYSICS_REFERENCE 0
+2026-12-20T20:56:26 end 24948 0
+MEMORY_BYTES 928450456 1091963928
+
+00:00.241  blend            | Read blend: "/Users/dereknee/Documents/flowith/.scene-library/dl/junk-shop/x/junkshop/main.blend"
+RESULT {"rows": [{"ms": 17.920334124937654, "phases_ms": {"read": 8.761125151067972, "normalize": 8.569166995584965, "blender": 0.5900419782847166}, "sha": "0a15804c85b7077af17fe3bef5552fab305e903d7631a940d58dfdad053d44b1"}, {"ms": 17.74316607043147, "phases_ms": {"read": 7.918749935925007, "normalize": 9.17774997651577, "blender": 0.646666157990694}, "sha": "0a15804c85b7077af17fe3bef5552fab305e903d7631a940d58dfdad053d44b1"}, {"ms": 19.40604206174612, "phases_ms": {"read": 11.199249885976315, "normalize": 7.656875066459179, "blender": 0.549917109310627}, "sha": "0a15804c85b7077af17fe3bef5552fab305e903d7631a940d58dfdad053d44b1"}], "compositor": false, "configured": ["CPU", "AUTO"], "project_device": ["CPU", "AUTO"], "prep_ms": 189.3678749911487, "passes": [0], "view": "Filmic", "look": "Medium High Contrast", "exposure": 0.0, "gamma": 1.0, "camera": "SplashScreen Camera", "frame": 1, "version": "02f0899d78e3"}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

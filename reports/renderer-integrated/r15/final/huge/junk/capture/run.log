@@ -1,0 +1,64 @@
+verified idle Studio worker 72020 (602, 60338, 29531, 220393, 44, 13949708708, 1167412928531583, 4)
+2026-12-20T20:56:04 lock 24948 Blender NB_PHYSICS_REFERENCE 0
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/integrated/compat/instance_entry.py:88: DeprecationWarning: 'Material.use_nodes' is expected to be removed in Blender 6.0
+  default.use_nodes = True
+2026-12-20T20:56:15 end 24948 0
+MEMORY_BYTES 6451518352 6615031824
+
+00:00.242  blend            | Read blend: "/Users/dereknee/Documents/flowith/.scene-library/dl/junk-shop/x/junkshop/main.blend"
+MATERIAL Background Pipes 17 [0] []
+MATERIAL Background Pipes Closer 17 [0] []
+MATERIAL Background Wall 17 [0] []
+MATERIAL Background Cylinders 17 [0] []
+MATERIAL Background Cube 17 [0] []
+MATERIAL Gears 17 [0] []
+MATERIAL Floor Background 17 [0] []
+MATERIAL POBox 17 [0] []
+MATERIAL Store Wall 17 [0] []
+MATERIAL Ceiling 17 [0] []
+MATERIAL Furniture 31 [0] []
+TANGENT Furniture Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL Table cloth 24 [0] []
+MATERIAL Tools 17 [0] []
+TANGENT Tools Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL Ads 20 [0] []
+TANGENT Ads Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL Floor Front 17 [0] []
+MATERIAL Front Pipes.001 17 [0] []
+MATERIAL Props 17 [0] []
+MATERIAL Stoplight 19 [0, 7] []
+MATERIAL Table 17 [0] []
+MATERIAL Tickets 17 [0] []
+MATERIAL Hair 16 [0, 14, 14] []
+HAIR Face ParticleSettings.002 8 1600 1025
+BULK ParticleSettings.002 True
+HAIR Face ParticleSettings.006 8 1600 1025
+BULK ParticleSettings.006 True
+MATERIAL Face 26 [0] []
+MATERIAL Eyes 17 [0] []
+MATERIAL Hat 17 [0] []
+TANGENT Hat Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL Body 26 [0] []
+MATERIAL Vest 17 [0] []
+MATERIAL Gloves 17 [0] []
+MATERIAL Old Robots 19 [0, 7] []
+MATERIAL RadioNes 20 [0, 7] []
+MATERIAL Cristal 22 [0, 6] []
+MATERIAL Weigth 17 [0] []
+MATERIAL MrCatPC 20 [0, 7] []
+TANGENT MrCatPC Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL Cloth Pipes 17 [0] []
+TANGENT Cloth Pipes Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL Wheel Robot 20 [0, 7] []
+MATERIAL Cat Helmet 17 [0] []
+MATERIAL Light Block 6 [1] []
+RESULT {"stats": {"degenerate": 0, "points": 3286400, "corners": 20368320, "extra": 0, "strands": 3200, "triangles": 6789440, "expanded": 6789440, "placements": 38, "mesh_records": 36}, "atlas": {"hits": 0, "saved": 0, "written": 3170893824, "read": 0.1721677037421614, "pack": 2.2302463427186012, "write": 0.29638774413615465, "pngs": 0}, "before_evaluation": false, "restored": null, "started_at": 1167413.50511475, "manifest_ms": null, "geometry_ms": null, "layout_ms": null, "published_ms": null, "parts": {"triangulate_ms": 5.227835383266211, "write_ms": 143.90049991197884, "tangents_ms": 1905.370751162991, "depsgraph": 0.14823383395560086, "bulk_meshes": 36, "bulk_instances": 36, "bulk_triangles": 6789440, "borrowed_bytes": 448220524, "copied_bytes": 0, "bulk_read_ms": 45.99316930398345, "bulk_expand_ms": 143.90049991197884, "program": 6.980575376655906, "mesh_object": 8.939420711714774, "place": 0.0006767078302800655, "tangent_fallbacks": 6, "bulk_keys": 3280000, "paths": 0.03985791699960828}, "seconds": 10.074380791047588, "open_ms": 181.4871660899371, "notes": [], "channel_bindings": [], "external": null}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

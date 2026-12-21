@@ -1,0 +1,135 @@
+{
+  "head": "730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b",
+  "owner": "29709",
+  "clean": true,
+  "tag": "auto0.017",
+  "seed": 2027,
+  "cap": 128,
+  "scene": "phone_dark",
+  "input": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+  "reference": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+  "raw": "c3712f5a8d3e8c0a012981d657c3cf53c877d0939a0e31f23788492417c26988",
+  "display": "efe950621f0e20fb378dc604b280a2c780b5ee008aa4911bf6e13a85b8ab6f8d",
+  "linear": {
+    "noise_pct": 4.166581059333499,
+    "nrmse_pct": 4.167028860098843,
+    "bias_pct": -0.24484775893339294,
+    "rgb_pct": [
+      -0.1954434379784478,
+      -0.0608535524706688,
+      -0.44994872973486894
+    ],
+    "worst_pct": 0.44994872973486894,
+    "negative": 0,
+    "psnr": 39.01589000210755
+  },
+  "image": {
+    "noise_pct": 1.5142480447087052,
+    "nrmse_pct": 1.5199163250162904,
+    "bias_pct": -0.2645381793929715,
+    "rgb_pct": [
+      -0.2322871920038324,
+      -0.16508899998556525,
+      -0.38239876642384635
+    ],
+    "worst_pct": 0.38239876642384635,
+    "negative": 0,
+    "psnr": 50.017333539275974
+  },
+  "flags": {
+    "NB_DEVICE": "gpu",
+    "BENCH_REQUIRE_GPU": 1,
+    "BENCH_DEVICE": "gpu",
+    "DENOISE": 1,
+    "NB_BENCH_LINEAR": 1,
+    "NB_WAVEFRONT": 1,
+    "NB_RENDER_CORE": 0,
+    "NB_DENOISER": "quality",
+    "NB_OIDN_DEVICE": "metal",
+    "NB_PHYSICS_REFERENCE": 0,
+    "NB_CORE_DIFFUSE": 0,
+    "NB_DEBUG": 1,
+    "RAYON_NUM_THREADS": 5,
+    "NB_OIDN_PREFILTER": "accurate",
+    "NB_CORE_TRACE": 0,
+    "NB_ADAPTIVE_MIN": 1,
+    "NB_ADAPTIVE": 0.017,
+    "SEED": 2027,
+    "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+  },
+  "row": {
+    "denoise": true,
+    "denoise_ms": 206.00225,
+    "denoiser": "oidn-quality-metal",
+    "device": "metal",
+    "eval_ms": 8.863583,
+    "first_denoise_ms": 443.92054199999995,
+    "first_ms": 998.431917,
+    "first_trace_ms": 544.449375,
+    "h": 720,
+    "mode": "still",
+    "png": "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/stills/phone_dark/auto0.017-128-2027/phone_dark_128spp.png",
+    "scene": "phone_dark",
+    "spp": 128,
+    "trace_ms": 458.169583,
+    "w": 1280,
+    "warm_ms": 674.185417,
+    "steps": {
+      "cap": 128,
+      "denoise": [
+        213.397958,
+        206.00225,
+        205.18904099999997
+      ],
+      "ms": [
+        697.928042,
+        674.185417,
+        669.064375
+      ],
+      "seed": 2027,
+      "trace": [
+        458.169583,
+        458.753666,
+        454.495833
+      ]
+    },
+    "active": [
+      [
+        16,
+        177165,
+        921600
+      ],
+      [
+        32,
+        174593,
+        921600
+      ],
+      [
+        48,
+        172170,
+        921600
+      ],
+      [
+        64,
+        167977,
+        921600
+      ],
+      [
+        80,
+        161821,
+        921600
+      ],
+      [
+        96,
+        153882,
+        921600
+      ],
+      [
+        112,
+        144951,
+        921600
+      ]
+    ],
+    "avg_spp": 36.00970486111111
+  }
+}

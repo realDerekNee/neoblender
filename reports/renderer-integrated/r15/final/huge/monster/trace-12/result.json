@@ -1,0 +1,66 @@
+{
+  "result": {
+    "agx_exact": true,
+    "applied_profile": "scene",
+    "controls": [
+      0.0,
+      10.0,
+      1.0
+    ],
+    "denoise_ms": [
+      520.983792,
+      277.47670800000003,
+      266.648042
+    ],
+    "denoiser": "oidn-quality-metal",
+    "device": "metal",
+    "exposure": 0.30000001192092896,
+    "film_height": 1080,
+    "film_width": 1080,
+    "height": 1080,
+    "launch_to_png_ms": 3501.813,
+    "load_ms": 32.028458,
+    "ms": [
+      3459.047625,
+      1553.356,
+      1563.652917
+    ],
+    "path_limits": [
+      18,
+      6,
+      6,
+      18,
+      0,
+      12
+    ],
+    "seeds": [
+      17431,
+      17431,
+      17431
+    ],
+    "source_controls": [
+      0.0,
+      10.0,
+      1.0
+    ],
+    "trace_ms": [
+      1519.890583,
+      1262.735541,
+      1281.397833
+    ],
+    "transport_depth": [
+      18,
+      6
+    ],
+    "width": 1080
+  },
+  "peak": [
+    6836196128,
+    9120618400
+  ],
+  "after": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1595668.\nPages active:                                1076685.\nPages inactive:                              1090372.\nPages speculative:                             16927.\nPages throttled:                                   0.\nPages wired down:                             242094.\nPages purgeable:                                8046.\n\"Translation faults\":                    23792783238.\nPages copy-on-write:                      1581628074.\nPages zero filled:                       25660424187.\nPages reactivated:                          35084592.\nPages purged:                               10270636.\nFile-backed pages:                            938850.\nAnonymous pages:                             1245134.\nPages stored in compressor:                   252595.\nPages occupied by compressor:                 125919.\nDecompressions:                             15447013.\nCompressions:                              250887537.\nPageins:                                   110838863.\nPageouts:                                       2092.\nSwapins:                                       49841.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 91%"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "command": [
+    "/Applications/Blender.app/Contents/MacOS/Blender",
+    "-b",
+    "--factory-startup",
+    "-Y",
+    "--disable-depsgraph-on-file-load",
+    "-t",
+    "4",
+    "/Users/dereknee/Documents/flowith/.scene-library/dl/junk-shop/x/junkshop/main.blend",
+    "--python-exit-code",
+    "1",
+    "-P",
+    ".integrate/rr15/project_mode14.py"
+  ],
+  "owner": "24948",
+  "head": "730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b",
+  "exclusive_preflight": true,
+  "flags": {
+    "INTEGRATED_FOOTPRINT": "1"
+  },
+  "program": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+}

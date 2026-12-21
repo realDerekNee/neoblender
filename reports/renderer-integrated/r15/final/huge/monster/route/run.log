@@ -1,0 +1,12 @@
+verified idle Studio worker 72020 (602, 60408, 29562, 220627, 44, 14005018125, 1167832760597500, 4)
+2026-12-20T21:03:04 lock 27739 Blender NB_PHYSICS_REFERENCE 0
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr15/project_mode14.py:24: DeprecationWarning: 'Scene.compositing_node_group' is expected to be removed in Blender 6.0
+  compositor=bool(sc.render.use_compositing and sc.compositing_node_group is not None),
+2026-12-20T21:03:05 end 27739 0
+MEMORY_BYTES 169968912 333482384
+
+00:00.217  blend            | Read blend: "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/scenes/monster_under_the_bed_sss_demo_by_metin_seven.blend"
+PROJECT_INPUTS {"light_inputs": ["MIX_SHADER", "MIX_SHADER", "MIX_SHADER", "MIX_SHADER", "MIX_SHADER", "MIX_SHADER", "MIX_SHADER", "MIX_SHADER", "MIX_SHADER"], "world_input": false, "compositor": false, "camera": "Camera", "frame": 1}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit
