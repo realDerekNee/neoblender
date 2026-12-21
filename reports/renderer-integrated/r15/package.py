@@ -35,7 +35,7 @@ def evidence(folder,include=None):
         if p==src/'final/volume/scene.json':
             assert hashlib.sha256(p.read_bytes()).hexdigest()==(src/'volume-input.sha256').read_text().split()[0]
             continue
-        if p.suffix in ('.csv','.json','.py','.md','.log','.txt','.sha256','.rs','.sh') or p.suffix=='.png' and p.parent.name=='review':save(p)
+        if p.suffix in ('.csv','.json','.py','.md','.log','.txt','.sha256','.rs','.sh','.patch') or p.suffix=='.png' and p.parent.name=='review':save(p)
 
 if '--stills' in sys.argv:
     evidence(src/'final',{'stills','review','bottle','huge','controls.csv','products.csv','projects.csv','repeats.csv','paired-png.csv','certified.csv','budget.csv','previous.csv','perfume-complete.csv','product-png.csv','phone_dark-trials.csv','perfume_glass-trials.csv','speaker_light-trials.csv','monster-trials.csv','classroom-trials.csv','junk-trials.csv','registry.json','compare_runs.py','product_rows.py','glass_spread.py','projects.py','reconcile.py','region_diagnostic.py'})
@@ -44,6 +44,6 @@ if '--complete' in sys.argv:
     subprocess.run([sys.executable,'-B',src/'verify-queue.py','--complete'],check=True)
     save(src/'all-tickets.csv')
     save(src/'fifo-evidence.log')
-    for folder in ['final','water-fresh','motion']:
+    for folder in ['final','water-fresh','motion','candidate','window','qa-crop','rendercheck','library']:
         if (src/folder).is_dir():evidence(src/folder)
 print('Evidence files',len([p for p in dst.rglob('*') if p.is_file()]))

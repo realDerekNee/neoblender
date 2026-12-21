@@ -1,0 +1,19 @@
+1797831049 TAKE water 40588
+VERIFIED 730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b HEAD 13e815ec4b5e99d29ab4a0136f86ff4dbb5f1f44
+VERIFIED 730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b HEAD 13e815ec4b5e99d29ab4a0136f86ff4dbb5f1f44
+verified idle Studio worker 72020 (602, 60548, 29623, 221090, 43, 14192382125, 1169499724411750, 4)
+verified idle Studio worker 72020 (602, 60548, 29623, 221090, 43, 14192619375, 1169500798711041, 4)
+verified idle Studio worker 72020 (602, 60548, 29623, 221090, 43, 14192800000, 1169501872381958, 4)
+verified idle Studio worker 72020 (602, 60548, 29623, 221090, 43, 14193060791, 1169502946524750, 4)
+verified idle Studio worker 72020 (602, 60548, 29623, 221090, 43, 14193298833, 1169504018286500, 4)
+verified idle Studio worker 72020 (602, 60548, 29623, 221090, 43, 14193465458, 1169505093729833, 4)
+verified idle Studio worker 72020 (602, 60548, 29623, 221090, 43, 14193645208, 1169506159129000, 4)
+verified idle Studio worker 72020 (602, 60548, 29623, 221090, 43, 14193851500, 1169507193495125, 4)
+verified idle Studio worker 72020 (602, 60548, 29623, 221090, 43, 14194056208, 1169508264066583, 4)
+Sun Dec 20 21:30:59 2026 start job-raw 410 remaining
+Sun Dec 20 21:31:11 2026 EXCLUDED job-raw 76 verified idle Studio worker 72020 (602, 60548, 29623, 221090, 43, 14194189041, 1169509114869166, 4)
+2026-12-20T21:31:00 lock 405 ed (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim), NSUnderlyingError=0x78c5ddacd0 {Error Domain=IOGPUCommandQueueErrorDomain Code=5 "(null)"}}
+
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

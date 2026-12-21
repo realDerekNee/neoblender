@@ -1,0 +1,28 @@
+1797831909 TAKE library 45759
+VERIFIED 730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b HEAD 13e815ec4b5e99d29ab4a0136f86ff4dbb5f1f44
+VERIFIED 730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b HEAD 13e815ec4b5e99d29ab4a0136f86ff4dbb5f1f44
+verified idle Studio worker 72020 (602, 60576, 29635, 221183, 44, 14310202333, 1170359428700541, 4)
+verified idle Studio worker 72020 (602, 60576, 29635, 221183, 44, 14310371125, 1170360503776791, 4)
+verified idle Studio worker 72020 (602, 60576, 29635, 221183, 44, 14310579708, 1170361577499083, 4)
+verified idle Studio worker 72020 (602, 60576, 29635, 221183, 44, 14310814000, 1170362648266416, 4)
+verified idle Studio worker 72020 (602, 60576, 29635, 221183, 44, 14311006708, 1170363724344208, 4)
+verified idle Studio worker 72020 (602, 60576, 29635, 221183, 44, 14311198291, 1170364796417916, 4)
+verified idle Studio worker 72020 (602, 60576, 29635, 221183, 44, 14311384708, 1170365868973916, 4)
+verified idle Studio worker 72020 (602, 60576, 29635, 221183, 44, 14311547625, 1170366944817833, 4)
+verified idle Studio worker 72020 (602, 60576, 29635, 221183, 44, 14311806125, 1170368015556916, 4)
+Sun Dec 20 21:45:19 2026 start unit-tests 150 remaining
+{
+  "scene": "library",
+  "head": "730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b",
+  "owner": "45759",
+  "exclusive": true,
+  "limit": 160,
+  "unfiltered": 448,
+  "passed": 397,
+  "ignored": 51,
+  "changes": [
+    "tests::gpu_matches_cpu_in_a_window"
+  ],
+  "patch": "fb32d2dafd9c63b100829f6e70db5d57cb0a807b020a1679ae630c3cb40d3690",
+  "program": "f844ce4ad4dfec0a119b2bc79d54596b17c90d378d5b2acc3544ca93cbc0ff1e"
+}

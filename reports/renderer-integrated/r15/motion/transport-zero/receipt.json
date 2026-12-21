@@ -1,0 +1,14 @@
+{
+  "scene": "motion",
+  "head": "730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b",
+  "owner": "41785",
+  "exclusive": true,
+  "limit": 160,
+  "candidate": "f5daf6c4258d3b89cc1cffd1d619b8fe9d9999a9681d159619dda5ea76156537",
+  "reference": "861238cea67b1735c376d823ef0d9efd36af45a27d8a6deb4cf5a3454def3316",
+  "still": "b27a1198869106cd1c0e0b377e8818111d9450f65b7f40a72f636dfa9662602d",
+  "scene_sha": "6c3100722fdd654b2ba853f5780cd6b066f6581f956df152a86d70111aeef84a",
+  "program": "956e0f68743cf9f8c35f7045aa050e3c4e68ab5ec0e0749addda0998be5a2773",
+  "radius": 0,
+  "mode": "transport"
+}

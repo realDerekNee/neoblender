@@ -1,0 +1,9 @@
+verified idle Studio worker 72020 (602, 60387, 29553, 220558, 43, 13985913250, 1167678480176541, 4)
+2026-12-20T21:00:30 lock 26385 Blender NB_PHYSICS_REFERENCE 0
+2026-12-20T21:00:50 end 26385 0
+
+VOLUME_PROFILE 0.0,10.0,1.0,12,4,4,12,0,8
+V2JSON {"ms": 19934.80741698295, "seed": 33269, "transport": {"sample_clamp_direct": 0.0, "sample_clamp_indirect": 10.0, "blur_glossy": 1.0, "max_bounces": 12, "glossy_bounces": 4, "diffuse_bounces": 4, "transmission_bounces": 12, "volume_bounces": 0, "transparent_max_bounces": 8, "caustics_reflective": true, "caustics_refractive": true, "min_light_bounces": 0, "min_transparent_bounces": 0}, "device": ["Apple M4 Pro (GPU - 20 cores)"], "version": "02f0899d78e3", "view": "AgX"}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

@@ -1,0 +1,15 @@
+{
+  "scene": "library",
+  "head": "730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b",
+  "owner": "45759",
+  "exclusive": true,
+  "limit": 160,
+  "unfiltered": 448,
+  "passed": 397,
+  "ignored": 51,
+  "changes": [
+    "tests::gpu_matches_cpu_in_a_window"
+  ],
+  "patch": "fb32d2dafd9c63b100829f6e70db5d57cb0a807b020a1679ae630c3cb40d3690",
+  "program": "f844ce4ad4dfec0a119b2bc79d54596b17c90d378d5b2acc3544ca93cbc0ff1e"
+}

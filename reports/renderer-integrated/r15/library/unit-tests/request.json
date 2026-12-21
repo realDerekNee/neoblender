@@ -1,0 +1,13 @@
+{
+  "command": [
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr15/motion-r1/target/release/deps/neoblender_render-539e8d8e4209f068",
+    "--test-threads=1"
+  ],
+  "owner": "45759",
+  "head": "730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b",
+  "exclusive_preflight": true,
+  "flags": {
+    "RAYON_NUM_THREADS": "4"
+  },
+  "program": "f844ce4ad4dfec0a119b2bc79d54596b17c90d378d5b2acc3544ca93cbc0ff1e"
+}

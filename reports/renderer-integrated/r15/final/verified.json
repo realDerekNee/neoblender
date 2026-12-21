@@ -1,0 +1,101 @@
+{
+  "junk": {
+    "scene": "junk",
+    "tag": "instanced",
+    "cap": 12,
+    "owner": "24948",
+    "cycles_ms": 2423.330104444176,
+    "neo_ms": 2155.5512295660888,
+    "head": "730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b",
+    "cy_noise": 30.563498092941565,
+    "neo_noise": 26.89417994370194,
+    "neo_bias": 0.4776664543066231,
+    "neo_worst": 0.5956637273100993,
+    "cy_bias": 0.009241435658514062,
+    "cy_worst": 0.014534998083030012,
+    "evidence": "junk-trials.csv",
+    "seeds": [
+      17431
+    ]
+  },
+  "monster": {
+    "scene": "monster",
+    "tag": "production",
+    "cap": 12,
+    "owner": "27739",
+    "cycles_ms": 1924.7066044481471,
+    "neo_ms": 1558.5044585,
+    "head": "730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b",
+    "cy_noise": 36.3224450326082,
+    "neo_noise": 12.189742469514963,
+    "neo_bias": 0.5567859113869574,
+    "neo_worst": 1.338253393648946,
+    "cy_bias": 0.03361761533423936,
+    "cy_worst": 0.043298798529819604,
+    "evidence": "monster-trials.csv",
+    "seeds": [
+      17431
+    ]
+  },
+  "classroom": {
+    "scene": "classroom",
+    "tag": "production",
+    "cap": 12,
+    "owner": "28571",
+    "cycles_ms": 3035.7665000483394,
+    "neo_ms": 2485.338146,
+    "head": "730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b",
+    "cy_noise": 17.035045972832876,
+    "neo_noise": 7.6978977394116495,
+    "neo_bias": 0.1392648834994687,
+    "neo_worst": 0.22456442842056112,
+    "cy_bias": 0.0014409545260896113,
+    "cy_worst": 0.0036795201893893075,
+    "evidence": "classroom-trials.csv",
+    "seeds": [
+      17431
+    ]
+  },
+  "phone_dark": {
+    "scene": "phone_dark",
+    "tag": "auto0.017",
+    "cap": 144,
+    "owner": "29709",
+    "cycles_ms": 1511.4683751016855,
+    "neo_ms": 713.8793340000001,
+    "head": "730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b",
+    "cy_noise": 4.114957977972134,
+    "neo_noise": 4.062838186817062,
+    "neo_bias": 0.22502057641586257,
+    "neo_worst": 0.43727470744189784,
+    "cy_bias": -0.28037724137043096,
+    "cy_worst": 0.509609960337094,
+    "evidence": "phone_dark-trials.csv",
+    "seeds": [
+      365,
+      2027,
+      7919
+    ]
+  },
+  "speaker_light": {
+    "scene": "speaker_light",
+    "tag": "auto0.03",
+    "cap": 80,
+    "owner": "30914",
+    "cycles_ms": 1024.2498761508614,
+    "neo_ms": 1173.291333,
+    "head": "730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b",
+    "cy_noise": 0.7591133635201928,
+    "neo_noise": 0.7117667224081894,
+    "neo_bias": 0.015244343687996579,
+    "neo_worst": 0.11250998939894728,
+    "cy_bias": -0.0784662422163573,
+    "cy_worst": 0.12753909951145678,
+    "evidence": "speaker_light-trials.csv",
+    "seeds": [
+      365,
+      2027,
+      7919
+    ]
+  }
+}

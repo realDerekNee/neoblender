@@ -1,0 +1,7 @@
+run,branch,check,value,limit,unit,passed,note
+cpu-product,cpu-candidate,nonfinite,0.0,0,channels,True,
+cpu-product,cpu-candidate,negative,0.0,0,channels,True,
+cpu-product,cpu-candidate,isolated,0.0,0,pixels,True,
+cpu-product,cpu-candidate,tinyvirtual_17431,0.027779423058760244,5,%,True,
+cpu-product,cpu-candidate,tinyvirtual_69061,-0.007906660334955351,5,%,True,
+cpu-product,cpu-candidate,tinyvirtual_91387,0.0678846462146998,5,%,True,

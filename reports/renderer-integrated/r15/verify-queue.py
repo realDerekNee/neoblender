@@ -13,7 +13,7 @@ def iso(t):return datetime.fromtimestamp(t,zone).isoformat() if t else ''
 def clock(s):return int(datetime.strptime(s,'%Y-%m-%d %H:%M:%S').replace(tzinfo=local).timestamp())
 fifo=(r.parents[2]/'.gpu-queue/log.txt').read_text().splitlines()
 records=[];excerpt=[];waiting=[]
-for folder,entry in [('audit','.integrate/rr15/start14.sh audit'),('final','.integrate/rr15/delivery_start13.sh '),('water-fresh','integrated/r15/water-ticket.sh inside'),('motion','integrated/r15/motion/start.sh inside')]:
+for folder,entry in [('audit','.integrate/rr15/start14.sh audit'),('final','.integrate/rr15/delivery_start13.sh '),('water-fresh','integrated/r15/water-ticket.sh inside'),('motion','integrated/r15/motion/start.sh inside'),('candidate','integrated/r15/candidate/start.sh inside'),('window','integrated/r15/window/start.sh inside'),('qa-crop','integrated/r15/qa-crop/start.sh inside'),('rendercheck','integrated/r15/rendercheck/start.sh inside'),('library','integrated/r15/library/start.sh inside')]:
     path=r if folder=='audit' else r/folder
     if not (path/'queue.log').exists():continue
     ledger={}
@@ -25,7 +25,7 @@ for folder,entry in [('audit','.integrate/rr15/start14.sh audit'),('final','.int
             stamp,ev,label,*data=line.split()
             stamp=int(stamp)
         if folder=='final':assert label in g['suite'] or re.fullmatch('film(seq|ref)[1-9][0-9]*',label)
-        else:assert label=={'audit':'audit','motion':'motion','water-fresh':'water'}[folder]
+        else:assert label=={'audit':'audit','motion':'motion','water-fresh':'water','candidate':'candidate','window':'window','qa-crop':'qa-crop','rendercheck':'rendercheck','library':'library'}[folder]
         e=ledger.setdefault(label,{})
         assert g['start']<=stamp<=g['stop']+15 and ev not in e
         if ev=='TAKE':e['pid']=data[0]
@@ -67,7 +67,7 @@ for folder,entry in [('audit','.integrate/rr15/start14.sh audit'),('final','.int
                 v=read(receipt)
                 assert v['owner']==pid and v['scene']==k and v['head']==g['head']
                 if good:assert v['exclusive'] and 0<e['END']-e['TAKE']<=min(569,v['limit']+2)
-        records.append(dict(folder=folder,key=k,pid=pid,requested=iso(e['REQUEST']),taken=iso(seen['take']),released=iso(seen.get('free')),stale_removed=iso(seen.get('stale')),returned=iso(e.get('RETURN')),status=e.get('rc','interrupted'),complete_clean=good,wait_s=e['TAKE']-e['REQUEST'],fifo_held_s=seen['free']-seen['take'] if 'free' in seen else None,head=g['head'] if folder!='audit' else (r/'base.txt').read_text().strip()))
+        records.append(dict(folder=folder,key=k,pid=pid,purpose={'rendercheck':'preflight only','library':'isolated CPU fix library','qa-crop':'isolated CPU fix workspace','window':'isolated crop QA','candidate':'isolated patch QA','motion':'isolated motion QA','audit':'pre-freeze QA','final':'frozen suite','water-fresh':'fresh isolated capture'}[folder],requested=iso(e['REQUEST']),taken=iso(seen['take']),released=iso(seen.get('free')),stale_removed=iso(seen.get('stale')),returned=iso(e.get('RETURN')),status=e.get('rc','interrupted'),complete_clean=good,wait_s=e['TAKE']-e['REQUEST'],fifo_held_s=seen['free']-seen['take'] if 'free' in seen else None,head=g['head'] if folder!='audit' else (r/'base.txt').read_text().strip()))
 records.sort(key=lambda item:item['taken'])
 assert all(x['taken']>=(y['released'] or y['stale_removed']) for y,x in zip(records,records[1:]))
 if '--complete' in sys.argv:

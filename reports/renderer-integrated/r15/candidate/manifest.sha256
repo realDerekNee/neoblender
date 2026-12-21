@@ -1,0 +1,12 @@
+4a2853eb1a8bf774ccbacde5467396b2f20e2e649647c981be437f743035f507  .integrate/rr15/test-tools/sheet-before
+91376dc12b72177c30704a9d35cdc118dcc919b56470ceef24e506026138caa7  .integrate/rr15/test-tools/sheet-after
+2a41ed93553bb6f3b7c6bc3fbe068d339e3698c89ee5eb732a8f4129b7bed664  .integrate/rr15/sheets/0-0.125.nb
+e99864fa5d9763b4917b0cfeb511f3794c4bd4be50cd558bf4b3034ffb253825  .integrate/rr15/sheets/0-0.5.nb
+69652be7437e8c06bf85ec6861311a72f8b0ad75e7fca6ff277b08b21cc6e22b  .integrate/rr15/sheets/0-1.0.nb
+9f22f937f6566bf687d9a72732f3d30fd373e575f05d64029bcf9a4682653bff  .integrate/rr15/sheets/1-0.125.nb
+065aa14f59f728f0cab0329188e18c13a05743c0bc656d757f4fe7cbae664b39  .integrate/rr15/sheets/1-0.5.nb
+b62b00f9d7ddbf6134e8e9bcfb1cd4bd9c8d70363bd835910a87006849dd568f  .integrate/rr15/sheets/1-1.0.nb
+163f33869f44ddd379592982e6b09aa97df7e1a21ed3979ecc6d92ee130c3082  .integrate/rr15/sheets/mirror.obj
+60e07160323e3e5e24543e891a4de3db40bdde9232874f3d72b494806f03d08f  .integrate/rr15/sheets/receiver.obj
+a833db88ed5215af7bed62f8c2938c235ff49cdc4331904a4c4429c4fea79077  ../../neoblender-renderer/integrated/r15/candidate/sheet.rs
+ee8079e32278f6b76d8eeccf8c74417be69779aba759cda4fb206785615c1081  ../../neoblender-renderer/integrated/r15/candidate/native-coverage.patch

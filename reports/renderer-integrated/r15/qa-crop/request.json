@@ -1,0 +1,23 @@
+{
+  "scene": "qa-crop",
+  "head": "730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b",
+  "owner": "44702",
+  "exclusive": true,
+  "limit": 240,
+  "cmd": [
+    "/opt/homebrew/bin/cargo",
+    "test",
+    "--release",
+    "--workspace",
+    "--features",
+    "neoblender-render/huge-scenes,neoblender-render/bench-linear",
+    "--locked",
+    "--offline",
+    "--no-fail-fast",
+    "-j3",
+    "--",
+    "--test-threads=1"
+  ],
+  "cwd": "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr15/qa-crop",
+  "patch": "fb32d2dafd9c63b100829f6e70db5d57cb0a807b020a1679ae630c3cb40d3690"
+}

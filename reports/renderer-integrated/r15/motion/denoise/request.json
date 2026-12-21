@@ -1,0 +1,20 @@
+{
+  "command": [
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr15/test-tools/motion_r1",
+    "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/motion/input.json",
+    "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/motion/denoise"
+  ],
+  "owner": "41785",
+  "head": "730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_PHYSICS_REFERENCE": 1,
+    "PHYS_SPEC": "16,queue1",
+    "NB_VIDEO_DENOISE": "temporal",
+    "NB_VIDEO_RGB": 1,
+    "NB_ANIM_TRANSPORT_TIMINGS": 1,
+    "NB_ANIM_TRANSPORT_RIGID": 1,
+    "MOTION_RENDER": "denoise"
+  },
+  "program": "956e0f68743cf9f8c35f7045aa050e3c4e68ab5ec0e0749addda0998be5a2773"
+}

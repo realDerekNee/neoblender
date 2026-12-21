@@ -1,0 +1,41 @@
+{
+  "head": "730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b",
+  "owner": "31231",
+  "scene": "water",
+  "clean": true,
+  "row": {
+    "denoise": true,
+    "denoise_ms": 76.356583,
+    "denoiser": "oidn-quality-metal",
+    "device": "metal",
+    "eval_ms": 2.733542,
+    "first_denoise_ms": 393.24733299999997,
+    "first_ms": 1534.3432080000002,
+    "first_trace_ms": 1139.258541,
+    "h": 360,
+    "mode": "still",
+    "png": "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/water/neo-171/water_256spp.png",
+    "scene": "water",
+    "spp": 256,
+    "trace_ms": 1038.288833,
+    "w": 640,
+    "warm_ms": 1124.888416
+  },
+  "hot": {
+    "cap": 256,
+    "denoise": [
+      68.172292,
+      76.356583
+    ],
+    "ms": [
+      1118.09525,
+      1124.888416
+    ],
+    "seed": 171,
+    "trace": [
+      1037.3817080000001,
+      1038.288833
+    ]
+  },
+  "raw": "b1d4b4b5e29b724b53ecd3893d35aaf26fd6f885e1451d4fc94903a832d3b419"
+}

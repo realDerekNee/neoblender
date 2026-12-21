@@ -1,0 +1,72 @@
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling smallvec v1.16.7
+   Compiling version_check v0.9.5
+   Compiling stable_deref_trait v1.2.1
+   Compiling syn v3.0.10
+   Compiling arrayvec v0.7.9
+   Compiling slotmap v1.1.1
+   Compiling float-cmp v0.9.0
+   Compiling once_cell v1.21.4
+   Compiling filtra_types v0.1.1
+   Compiling log v0.4.35
+   Compiling foldhash v0.2.0
+   Compiling strict-num v0.1.1
+   Compiling synstructure v0.14.0
+   Compiling polycool v0.4.0
+   Compiling bytemuck_derive v1.12.1
+   Compiling zerofrom-derive v0.1.8
+   Compiling bytemuck v1.25.2
+   Compiling yoke-derive v0.8.4
+   Compiling zerofrom v0.1.8
+   Compiling font-types v0.12.7
+   Compiling yoke v0.8.4
+   Compiling serde_derive v1.0.229
+   Compiling read-fonts v0.47.0
+   Compiling serde v1.0.229
+   Compiling arrayref v0.3.9
+   Compiling tiny-skia-path v0.12.0
+   Compiling neoblender-ir v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr15/sheet-before/crates/neoblender-ir)
+   Compiling kurbo v0.13.2
+   Compiling filtra_core v0.1.1
+   Compiling memmap2 v0.9.12
+   Compiling fearless_simd v1.3.0
+   Compiling siphasher v1.0.5
+   Compiling tinyvec v1.13.3
+   Compiling fontdb v0.24.0
+   Compiling svgtypes v0.16.2
+   Compiling filtra_kernels v0.1.1
+   Compiling skrifa v0.50.0
+   Compiling harfrust v0.16.2
+   Compiling simplecss v0.2.2
+   Compiling png v0.18.1
+   Compiling roxmltree v0.21.3
+   Compiling zune-core v0.5.5
+   Compiling weezl v0.1.12
+   Compiling unicode-vo v0.1.0
+   Compiling xmlwriter v0.1.0
+   Compiling quick-error v2.0.1
+   Compiling base64 v0.23.1
+   Compiling unicode-script v0.5.9
+   Compiling color_quant v1.1.0
+   Compiling unicode-bidi v0.3.18
+   Compiling data-url v0.3.2
+   Compiling byteorder-lite v0.1.0
+   Compiling pico-args v0.5.0
+   Compiling imagesize v0.15.0
+   Compiling image-webp v0.2.5
+   Compiling usvg v0.51.0
+   Compiling gif v0.14.2
+   Compiling zune-jpeg v0.5.17
+   Compiling tiny-skia v0.12.0
+   Compiling filtra v0.1.1
+   Compiling rgb v0.8.53
+   Compiling base64 v0.22.1
+   Compiling neoblender-render v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr15/sheet-before/crates/neoblender-render)
+   Compiling neoblender-export v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr15/sheet-before/crates/neoblender-export)
+   Compiling resvg v0.51.0
+   Compiling neoblender-kernel v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr15/sheet-before/crates/neoblender-kernel)
+   Compiling neoblender-dsl v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr15/sheet-before/crates/neoblender-dsl)
+    Finished `release` profile [optimized] target(s) in 58.24s
+   Compiling neoblender-render v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr15/sheet-after/crates/neoblender-render)
+    Finished `release` profile [optimized] target(s) in 17.84s

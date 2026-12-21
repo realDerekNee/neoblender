@@ -1,0 +1,17 @@
+1797831392 TAKE window 42661
+VERIFIED 730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b HEAD 13e815ec4b5e99d29ab4a0136f86ff4dbb5f1f44
+VERIFIED 730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b HEAD 13e815ec4b5e99d29ab4a0136f86ff4dbb5f1f44
+../../neoblender-renderer/integrated/r15/window/probe.rs: OK
+.integrate/rr15/test-tools/test_window: OK
+crates/neoblender-render/src/lib.rs: OK
+verified idle Studio worker 72020 (602, 60555, 29626, 221114, 43, 14236554416, 1169842479884500, 4)
+verified idle Studio worker 72020 (602, 60555, 29626, 221114, 43, 14236714666, 1169843545617458, 4)
+verified idle Studio worker 72020 (602, 60555, 29626, 221114, 43, 14236893083, 1169844616933833, 4)
+verified idle Studio worker 72020 (602, 60555, 29626, 221114, 43, 14237112083, 1169845689234875, 4)
+verified idle Studio worker 72020 (602, 60555, 29626, 221114, 43, 14237344791, 1169846764509500, 4)
+verified idle Studio worker 72020 (602, 60555, 29626, 221114, 43, 14237539125, 1169847836182791, 4)
+verified idle Studio worker 72020 (602, 60555, 29626, 221114, 43, 14237769750, 1169848910859125, 4)
+verified idle Studio worker 72020 (602, 60555, 29626, 221114, 43, 14237939500, 1169849982524291, 4)
+verified idle Studio worker 72020 (602, 60555, 29626, 221114, 43, 14238149500, 1169851052888458, 4)
+Sun Dec 20 21:36:42 2026 start pairs 150 remaining
+23 matched variants, 46 images and 46 linear buffers

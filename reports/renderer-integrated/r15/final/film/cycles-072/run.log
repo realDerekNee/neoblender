@@ -1,0 +1,105 @@
+verified idle Studio worker 72020 (602, 60534, 29616, 221041, 44, 14128343375, 1168955648743166, 4)
+2026-12-20T21:21:47 lock 37225 Blender NB_PHYSICS_REFERENCE 0
+2026-12-20T21:25:15 end 37225 0
+
+00:00.216  blend            | Read blend: "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/v13/film.blend"
+00:04.903  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 72 4.665088874986395
+00:09.100  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 73 4.1915385839529335
+00:13.267  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 74 4.15618083300069
+00:17.454  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 75 4.184210957959294
+00:21.629  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 76 4.172213500132784
+00:25.830  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 77 4.197962374892086
+00:30.058  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 78 4.226416082819924
+00:34.291  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 79 4.230869541876018
+00:38.530  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 80 4.236656999913976
+00:42.776  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 81 4.244129915954545
+00:46.997  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 82 4.2187865420710295
+00:51.223  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 83 4.22129908320494
+00:55.476  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 84 4.2491287919692695
+00:59.722  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 85 4.242374292109162
+01:03.969  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 86 4.2442963749635965
+01:08.222  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 87 4.25055941590108
+01:12.479  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 88 4.252199708018452
+01:16.756  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 89 4.273241583025083
+01:21.020  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 90 4.261214999947697
+01:25.305  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 91 4.280573958065361
+01:29.598  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 92 4.290919417049736
+01:33.895  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 93 4.294197124894708
+01:38.188  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 94 4.28929949994199
+01:42.503  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 95 4.310467582894489
+01:46.832  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 96 4.325436833081767
+01:51.190  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 97 4.355197875062004
+01:55.532  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 98 4.339794292114675
+01:59.897  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 99 4.362119958968833
+02:04.233  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 100 4.331607750151306
+02:08.566  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 101 4.328388915862888
+02:12.925  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 102 4.356753542087972
+02:17.294  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 103 4.366564916912466
+02:21.692  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 104 4.39587491704151
+02:26.084  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 105 4.38824374997057
+02:30.465  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 106 4.378260999917984
+02:34.876  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 107 4.4082084170077
+02:39.307  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 108 4.428418125025928
+02:43.736  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 109 4.424585999920964
+02:48.177  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 110 4.437226624926552
+02:52.584  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 111 4.403618624899536
+02:57.012  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 112 4.425342542119324
+03:01.464  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 113 4.4488165830262005
+03:05.907  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 114 4.4409530002158135
+03:10.372  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 115 4.461931874975562
+03:14.840  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 116 4.465517333010212
+03:19.286  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 117 4.441214916994795
+03:23.742  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 118 4.452180209103972
+03:28.228  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/frame-37326.png'
+FRAME 119 4.4826104999519885
+FILMJSON {"first": 72, "stop": 120, "times": [4.665088874986395, 4.1915385839529335, 4.15618083300069, 4.184210957959294, 4.172213500132784, 4.197962374892086, 4.226416082819924, 4.230869541876018, 4.236656999913976, 4.244129915954545, 4.2187865420710295, 4.22129908320494, 4.2491287919692695, 4.242374292109162, 4.2442963749635965, 4.25055941590108, 4.252199708018452, 4.273241583025083, 4.261214999947697, 4.280573958065361, 4.290919417049736, 4.294197124894708, 4.28929949994199, 4.310467582894489, 4.325436833081767, 4.355197875062004, 4.339794292114675, 4.362119958968833, 4.331607750151306, 4.328388915862888, 4.356753542087972, 4.366564916912466, 4.39587491704151, 4.38824374997057, 4.378260999917984, 4.4082084170077, 4.428418125025928, 4.424585999920964, 4.437226624926552, 4.403618624899536, 4.425342542119324, 4.4488165830262005, 4.4409530002158135, 4.461931874975562, 4.465517333010212, 4.441214916994795, 4.452180209103972, 4.4826104999519885], "seconds": 208.04411741602235, "render": 207.83269454189576, "transport": {"controls": [0.0, 30.0, 1.0], "depth": [12, 4, 4, 12, 0, 8], "source": {"sample_clamp_direct": 0.0, "sample_clamp_indirect": 30.0, "blur_glossy": 1.0, "max_bounces": 12, "glossy_bounces": 4, "diffuse_bounces": 4, "transmission_bounces": 12, "volume_bounces": 0, "transparent_max_bounces": 8}, "device": "GPU", "metal": ["Apple M4 Pro (GPU - 20 cores)"], "seed": 0, "minimum": [0, 0], "caustics": [true, true], "frame": 0, "view": "AgX", "dither": 0.0}, "device": ["Apple M4 Pro (GPU - 20 cores)"], "blender": "5.3.0", "spp": 96, "source": "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/v13/film.blend", "movie": "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/film/cycles96-072-119.mp4"}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

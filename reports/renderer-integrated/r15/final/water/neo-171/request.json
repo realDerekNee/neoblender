@@ -1,0 +1,36 @@
+{
+  "command": [
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/r15bench/gpu_bench",
+    "still",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/caustics/water.nb",
+    "640",
+    "360",
+    "256",
+    "3",
+    "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/water/neo-171"
+  ],
+  "owner": "31231",
+  "head": "730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_DEVICE": "gpu",
+    "NB_BENCH_LINEAR": 1,
+    "NB_PHYSICS_REFERENCE": 0,
+    "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+    "NB_RENDER_CORE": 0,
+    "NB_DENOISER": "quality",
+    "NB_OIDN_DEVICE": "metal",
+    "BENCH_REQUIRE_GPU": 1,
+    "BENCH_DEVICE": "gpu",
+    "DENOISE": 1,
+    "SEED": 171,
+    "RAYON_NUM_THREADS": 5,
+    "NB_WAVEFRONT": 1,
+    "NB_CORE_DIFFUSE": 0,
+    "NB_CORE_TRACE": 0,
+    "NB_ADAPTIVE": 0.005,
+    "NB_OIDN_PREFILTER": "accurate",
+    "NB_DEBUG": 1
+  },
+  "program": "8249fd9a89deb9e00ce1ad384d3783f1e97295b7a6f09655fea3adde25b57cec"
+}

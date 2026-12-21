@@ -1,0 +1,14 @@
+{
+  "command": [
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr15/test-tools/test_window",
+    "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/window/pairs"
+  ],
+  "owner": "42661",
+  "head": "730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_BENCH_LINEAR": 1,
+    "RAYON_NUM_THREADS": 3
+  },
+  "program": "2010f9d05493515c9e4ced38c94f46676076ed794f04644ef5f3b8049b0409a9"
+}

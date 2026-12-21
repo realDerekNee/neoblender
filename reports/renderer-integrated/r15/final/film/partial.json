@@ -1,0 +1,15 @@
+{
+  "head": "730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b",
+  "neo_frames": 181,
+  "neo_artifact_ms": 148602.546458,
+  "neo_process_ms": 148754.89525,
+  "neo_history_pixel_fraction": 0.6884875424169565,
+  "observation_paths_per_pixel": 7.224826005217925,
+  "guide_paths_per_pixel": 0.6111111111111112,
+  "cycles_ok_frames": 120,
+  "cycles_partial_seconds": 500.3291399590671,
+  "excluded_from_frame": 120,
+  "reason": "Cycles Metal device recovery, no full reference",
+  "certified": false,
+  "ratio": null
+}

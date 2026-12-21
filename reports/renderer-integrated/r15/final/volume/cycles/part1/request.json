@@ -1,0 +1,30 @@
+{
+  "command": [
+    "/Applications/Blender.app/Contents/MacOS/Blender",
+    "-b",
+    "--factory-startup",
+    "-Y",
+    "-t",
+    "4",
+    "--python-exit-code",
+    "1",
+    "-P",
+    ".integrate/rr15/volume-cy13.py",
+    "--",
+    "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/volume/scene.json",
+    "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/volume/cycles",
+    "1920",
+    "256",
+    "1",
+    "4"
+  ],
+  "owner": "26385",
+  "head": "730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_VOLUME_PROFILE": "scene",
+    "INTEGRATED_VOLUME_SETTINGS": "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/final/volume-controls.json",
+    "INTEGRATED_VOLUME_TIMED": 1
+  },
+  "program": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+}

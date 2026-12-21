@@ -1,0 +1,36 @@
+1797831255 TAKE candidate 42108
+VERIFIED 730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b HEAD 13e815ec4b5e99d29ab4a0136f86ff4dbb5f1f44
+VERIFIED 730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b HEAD 13e815ec4b5e99d29ab4a0136f86ff4dbb5f1f44
+.integrate/rr15/test-tools/sheet-before: OK
+.integrate/rr15/test-tools/sheet-after: OK
+.integrate/rr15/sheets/0-0.125.nb: OK
+.integrate/rr15/sheets/0-0.5.nb: OK
+.integrate/rr15/sheets/0-1.0.nb: OK
+.integrate/rr15/sheets/1-0.125.nb: OK
+.integrate/rr15/sheets/1-0.5.nb: OK
+.integrate/rr15/sheets/1-1.0.nb: OK
+.integrate/rr15/sheets/mirror.obj: OK
+.integrate/rr15/sheets/receiver.obj: OK
+../../neoblender-renderer/integrated/r15/candidate/sheet.rs: OK
+../../neoblender-renderer/integrated/r15/candidate/native-coverage.patch: OK
+verified idle Studio worker 72020 (602, 60555, 29626, 221114, 43, 14215125541, 1169705372210416, 4)
+verified idle Studio worker 72020 (602, 60555, 29626, 221114, 43, 14215306625, 1169706440073416, 4)
+verified idle Studio worker 72020 (602, 60555, 29626, 221114, 43, 14215553541, 1169707506704416, 4)
+verified idle Studio worker 72020 (602, 60555, 29626, 221114, 43, 14215738083, 1169708580641625, 4)
+verified idle Studio worker 72020 (602, 60555, 29626, 221114, 43, 14215913750, 1169709653651625, 4)
+verified idle Studio worker 72020 (602, 60555, 29626, 221114, 43, 14216185541, 1169710727986750, 4)
+verified idle Studio worker 72020 (602, 60555, 29626, 221114, 43, 14216306208, 1169711798739208, 4)
+verified idle Studio worker 72020 (602, 60555, 29626, 221114, 43, 14216488833, 1169712865358291, 4)
+verified idle Studio worker 72020 (602, 60555, 29626, 221114, 43, 14216707916, 1169713932248583, 4)
+Sun Dec 20 21:34:25 2026 start before-cpu 230 remaining
+before cpu 12 frames verified
+Sun Dec 20 21:34:26 2026 start after-cpu 229 remaining
+after cpu 12 frames verified
+Sun Dec 20 21:34:28 2026 start before-wave 227 remaining
+before wave 12 frames verified
+Sun Dec 20 21:34:31 2026 start after-wave 224 remaining
+after wave 12 frames verified
+Sun Dec 20 21:34:35 2026 start before-fused 220 remaining
+before fused 12 frames verified
+Sun Dec 20 21:34:37 2026 start after-fused 218 remaining
+after fused 12 frames verified

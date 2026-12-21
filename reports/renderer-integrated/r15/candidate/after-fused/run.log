@@ -1,0 +1,28 @@
+verified idle Studio worker 72020 (602, 60555, 29626, 221114, 43, 14217963666, 1169726641061041, 4)
+2026-12-20T21:34:38 lock 42108 sheet-after NB_PHYSICS_REFERENCE 0
+R15_SHEET wave=false
+R15_SHEET wave=false
+R15_SHEET wave=false
+R15_SHEET wave=false
+R15_SHEET wave=false
+R15_SHEET wave=false
+R15_SHEET wave=false
+R15_SHEET wave=false
+R15_SHEET wave=false
+R15_SHEET wave=false
+R15_SHEET wave=false
+R15_SHEET wave=false
+2026-12-20T21:34:42 end 42108 0
+
+SHEET metal 0 0 0.125
+SHEET metal 0 0 0.5
+SHEET metal 0 0 1.0
+SHEET metal 0 1 0.125
+SHEET metal 0 1 0.5
+SHEET metal 0 1 1.0
+SHEET metal 1 0 0.125
+SHEET metal 1 0 0.5
+SHEET metal 1 0 1.0
+SHEET metal 1 1 0.125
+SHEET metal 1 1 0.5
+SHEET metal 1 1 1.0

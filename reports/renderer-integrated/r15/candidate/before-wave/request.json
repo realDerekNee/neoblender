@@ -1,0 +1,23 @@
+{
+  "command": [
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr15/test-tools/sheet-before",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr15/sheets",
+    "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r15/candidate/before-wave",
+    "wave"
+  ],
+  "owner": "42108",
+  "head": "730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_WAVEFRONT": 1,
+    "NB_BENCH_LINEAR": 1,
+    "NB_ADAPTIVE": "off",
+    "NB_CORE_TRACE": 0,
+    "NB_RENDER_CORE": 0,
+    "NB_CORE_DIFFUSE": 0,
+    "BENCH_REQUIRE_GPU": 1,
+    "DENOISE": 0,
+    "RAYON_NUM_THREADS": 3
+  },
+  "program": "4a2853eb1a8bf774ccbacde5467396b2f20e2e649647c981be437f743035f507"
+}

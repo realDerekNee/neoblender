@@ -1,0 +1,19 @@
+1797831877 TAKE rendercheck 45597
+VERIFIED 730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b HEAD 13e815ec4b5e99d29ab4a0136f86ff4dbb5f1f44
+VERIFIED 730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b HEAD 13e815ec4b5e99d29ab4a0136f86ff4dbb5f1f44
+verified idle Studio worker 72020 (602, 60576, 29635, 221183, 44, 14304248375, 1170327542721375, 4)
+verified idle Studio worker 72020 (602, 60576, 29635, 221183, 44, 14304483958, 1170328612123625, 4)
+verified idle Studio worker 72020 (602, 60576, 29635, 221183, 44, 14304667625, 1170329685656708, 4)
+verified idle Studio worker 72020 (602, 60576, 29635, 221183, 44, 14304852750, 1170330760099625, 4)
+verified idle Studio worker 72020 (602, 60576, 29635, 221183, 44, 14305044708, 1170331833749166, 4)
+verified idle Studio worker 72020 (602, 60576, 29635, 221183, 44, 14305216666, 1170332907824208, 4)
+verified idle Studio worker 72020 (602, 60576, 29635, 221183, 44, 14305379500, 1170333982165125, 4)
+verified idle Studio worker 72020 (602, 60576, 29635, 221183, 44, 14305682333, 1170335055710958, 4)
+verified idle Studio worker 72020 (602, 60576, 29635, 221183, 44, 14305864375, 1170336129518916, 4)
+Traceback (most recent call last):
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/../../neoblender-renderer/integrated/r15/rendercheck/run.py", line 23, in <module>
+    l.launch(dest,[binary,'--test-threads=1'],dict(RAYON_NUM_THREADS='4'))
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr15/lane13.py", line 55, in launch
+    info=dict(command=args,owner=owner,head=head,exclusive_preflight=eligible,flags=env or {},program=digest(cmd[0]))
+                                                                     ^^^^^^^^
+NameError: name 'eligible' is not defined

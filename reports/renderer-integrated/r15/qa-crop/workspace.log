@@ -1,0 +1,7 @@
+    Finished `release` profile [optimized] target(s) in 0.08s
+     Running unittests src/lib.rs (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr15/motion-r1/target/release/deps/neoblender_bridge-20269e97de6f2af3)
+
+running 6 tests
+test tests::blender_transport_bakes_every_native_pose ... ok
+test tests::full_blender_daemon_integration ... ok
+test tests::oneshot_bridge_exports_and_inspects_without_a_socket ...

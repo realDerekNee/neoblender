@@ -1,0 +1,26 @@
+Source c6dbacfc36027277346ef365977dca657cbfe2ca21160e38b815f32cc1b6c267
+   Compiling neoblender-render v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr15/crop-cpu/crates/neoblender-render)
+    Finished `release` profile [optimized] target(s) in 17.56s
+WINDOW base cpu 16 12
+WINDOW depth1 cpu 16 1
+WINDOW depth2 cpu 16 2
+WINDOW depth3 cpu 16 3
+WINDOW depth4 cpu 16 4
+WINDOW depth5 cpu 16 5
+WINDOW depth6 cpu 16 6
+WINDOW depth8 cpu 16 8
+WINDOW source cpu 16 12
+WINDOW diffuse-glass cpu 16 12
+WINDOW no-glass cpu 16 12
+WINDOW diffuse-gold cpu 16 12
+WINDOW no-gold cpu 16 12
+WINDOW no-wood cpu 16 12
+WINDOW flat-floor cpu 16 12
+WINDOW flat-all cpu 16 12
+WINDOW no-neon cpu 16 12
+WINDOW no-env cpu 16 12
+WINDOW no-sun cpu 16 12
+WINDOW no-area cpu 16 12
+WINDOW no-point cpu 16 12
+WINDOW fixed64 cpu 64 12
+WINDOW fixed256 cpu 256 12

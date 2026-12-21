@@ -1,0 +1,18 @@
+1797831210 TAKE motion 41785
+VERIFIED 730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b HEAD 13e815ec4b5e99d29ab4a0136f86ff4dbb5f1f44
+VERIFIED 730e21b470ff72d2b7300ad3cab7bb2e7bd7b24b HEAD 13e815ec4b5e99d29ab4a0136f86ff4dbb5f1f44
+../../neoblender-renderer/integrated/r15/motion/motion_r1.rs: OK
+../../neoblender-renderer/integrated/r15/motion/input.json: OK
+.integrate/rr15/test-tools/motion_r1: OK
+verified idle Studio worker 72020 (602, 60555, 29626, 221114, 43, 14208704375, 1169660580525458, 4)
+verified idle Studio worker 72020 (602, 60555, 29626, 221114, 43, 14208860000, 1169661651321833, 4)
+verified idle Studio worker 72020 (602, 60555, 29626, 221114, 43, 14209098625, 1169662723278333, 4)
+verified idle Studio worker 72020 (602, 60555, 29626, 221114, 43, 14209278958, 1169663792277291, 4)
+verified idle Studio worker 72020 (602, 60555, 29626, 221114, 43, 14209458500, 1169664864399958, 4)
+verified idle Studio worker 72020 (602, 60555, 29626, 221114, 43, 14209702916, 1169665938102750, 4)
+verified idle Studio worker 72020 (602, 60555, 29626, 221114, 43, 14209824041, 1169666992327041, 4)
+verified idle Studio worker 72020 (602, 60555, 29626, 221114, 43, 14210054041, 1169668065449916, 4)
+verified idle Studio worker 72020 (602, 60555, 29626, 221114, 43, 14210298833, 1169669133032083, 4)
+Sun Dec 20 21:33:40 2026 start transport 150 remaining
+Sun Dec 20 21:33:54 2026 start denoise 136 remaining
+Sun Dec 20 21:33:58 2026 start transport-zero 132 remaining

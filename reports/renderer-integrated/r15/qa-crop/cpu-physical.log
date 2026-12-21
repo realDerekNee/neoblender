@@ -1,0 +1,59 @@
+   Compiling proc-macro2 v1.0.107
+   Compiling objc2 v0.6.5
+   Compiling unicode-ident v1.0.27
+   Compiling objc2-encode v4.1.0
+   Compiling crossbeam-utils v0.8.23
+   Compiling quote v1.0.47
+   Compiling serde_core v1.0.229
+   Compiling simd-adler32 v0.3.10
+   Compiling crossbeam-epoch v0.9.21
+   Compiling adler2 v2.0.1
+   Compiling bitflags v2.13.2
+   Compiling libc v0.2.191
+   Compiling crossbeam-deque v0.8.8
+   Compiling crc32fast v1.5.6
+   Compiling syn v3.0.10
+   Compiling zmij v1.0.23
+   Compiling serde v1.0.229
+   Compiling cfg-if v1.0.5
+   Compiling rayon-core v1.13.0
+   Compiling serde_derive v1.0.229
+   Compiling objc2-core-foundation v0.3.2
+   Compiling miniz_oxide v0.9.1
+   Compiling block2 v0.6.2
+   Compiling serde_json v1.0.154
+   Compiling objc2-foundation v0.3.2
+   Compiling flate2 v1.1.11
+   Compiling dispatch2 v0.3.1
+   Compiling miniz_oxide v0.8.9
+   Compiling fdeflate v0.3.7
+   Compiling neoblender-render v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr15/cpu-qa-physics/crates/neoblender-render)
+   Compiling itoa v1.0.19
+   Compiling either v1.19.0
+   Compiling bitflags v1.3.2
+   Compiling memchr v2.8.3
+   Compiling png v0.17.16
+   Compiling rayon v1.12.0
+   Compiling neoblender-ir v0.1.0 (/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr15/cpu-qa-physics/crates/neoblender-ir)
+   Compiling jpeg-decoder v0.3.2
+   Compiling objc2-metal v0.3.2
+    Finished `release` profile [optimized] target(s) in 26.39s
+Traceback (most recent call last):
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/../../neoblender-renderer/integrated/r15/qa-crop/physical.py", line 32, in <module>
+    meta=dict(base=head,binary=digest(binary),patch=digest(patch),src=digest(src/altered),applied=digest(tree/altered),gate=digest(pkg/'score.py'),profiles={})
+                               ^^^^^^^^^^^^^^
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/../../neoblender-renderer/integrated/r15/qa-crop/physical.py", line 11, in digest
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+                          ^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/pathlib.py", line 1019, in read_bytes
+    with self.open(mode='rb') as f:
+         ^^^^^^^^^^^^^^^^^^^^
+  File "/opt/homebrew/Cellar/python@3.12/3.12.11/Frameworks/Python.framework/Versions/3.12/lib/python3.12/pathlib.py", line 1013, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: '.integrate/rr15/cpu-check-target/release/physics_probe'
+    Finished `release` profile [optimized] target(s) in 0.02s
+cpu-product common 45 / 45 changed raw []
+cpu-product needle 6 / 6 changed raw []
+cpu-physics common 45 / 45 changed raw []
+cpu-physics needle 6 / 6 changed raw []

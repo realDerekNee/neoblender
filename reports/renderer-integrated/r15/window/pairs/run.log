@@ -1,0 +1,50 @@
+verified idle Studio worker 72020 (602, 60555, 29626, 221114, 43, 14238362708, 1169851830430375, 4)
+2026-12-20T21:36:43 lock 42661 test_window NB_PHYSICS_REFERENCE 0
+2026-12-20T21:36:46 end 42661 0
+
+WINDOW base cpu 16 12
+WINDOW base metal 16 12
+WINDOW depth1 cpu 16 1
+WINDOW depth1 metal 16 1
+WINDOW depth2 cpu 16 2
+WINDOW depth2 metal 16 2
+WINDOW depth3 cpu 16 3
+WINDOW depth3 metal 16 3
+WINDOW depth4 cpu 16 4
+WINDOW depth4 metal 16 4
+WINDOW depth5 cpu 16 5
+WINDOW depth5 metal 16 5
+WINDOW depth6 cpu 16 6
+WINDOW depth6 metal 16 6
+WINDOW depth8 cpu 16 8
+WINDOW depth8 metal 16 8
+WINDOW source cpu 16 12
+WINDOW source metal 16 12
+WINDOW diffuse-glass cpu 16 12
+WINDOW diffuse-glass metal 16 12
+WINDOW no-glass cpu 16 12
+WINDOW no-glass metal 16 12
+WINDOW diffuse-gold cpu 16 12
+WINDOW diffuse-gold metal 16 12
+WINDOW no-gold cpu 16 12
+WINDOW no-gold metal 16 12
+WINDOW no-wood cpu 16 12
+WINDOW no-wood metal 16 12
+WINDOW flat-floor cpu 16 12
+WINDOW flat-floor metal 16 12
+WINDOW flat-all cpu 16 12
+WINDOW flat-all metal 16 12
+WINDOW no-neon cpu 16 12
+WINDOW no-neon metal 16 12
+WINDOW no-env cpu 16 12
+WINDOW no-env metal 16 12
+WINDOW no-sun cpu 16 12
+WINDOW no-sun metal 16 12
+WINDOW no-area cpu 16 12
+WINDOW no-area metal 16 12
+WINDOW no-point cpu 16 12
+WINDOW no-point metal 16 12
+WINDOW fixed64 cpu 64 12
+WINDOW fixed64 metal 64 12
+WINDOW fixed256 cpu 256 12
+WINDOW fixed256 metal 256 12
