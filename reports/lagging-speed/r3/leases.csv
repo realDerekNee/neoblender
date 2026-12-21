@@ -46,3 +46,5 @@ ticket,activity,start,end,held_seconds,other_start,other_during,other_end,outcom
 54570-0,checks r3c,2026-12-21T22:42:57.388+08:00,2026-12-21T22:44:24.733+08:00,87.43,[],[],[],accepted,False
 54803-0,"media ring p r3c+limit+both1024+edge r3c+limit+both1024+lines 3 {""C"":""r3c+limit+reflect1024+lines"",""D"":""r3c+li",2026-12-21T22:44:24.828+08:00,2026-12-21T22:46:17.128+08:00,112.39,[],[],[],accepted,True
 58026-0,"ab grid c trialtile+reuse+8x8 trialtile+reuse+8x4 2 {""C"":""trialtile+reuse+4x8"",""D"":""trialtile+reuse+8x16""}",2026-12-21T22:46:17.219+08:00,2026-12-21T22:49:22.032+08:00,184.9,[],[],[],accepted,True
+69822-0,checks r3d,2026-12-21T22:51:32.997+08:00,2026-12-21T22:53:01.125+08:00,88.21,[],[],[],accepted,False
+69917-0,"media color p r3d+limit+both1024+edge r3d+limit+both1024+rgb 3 {""C"":""r3d+limit+reflect1536+rgb"",""D"":""r3d+limit",2026-12-21T22:53:01.221+08:00,2026-12-21T22:56:20.038+08:00,198.91,[],[],[],accepted,True
