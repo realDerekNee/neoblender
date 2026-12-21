@@ -98,7 +98,7 @@ inline float2 polar(float2 u){return float2(cos(TAU_F*u.y),sin(TAU_F*u.y))*sqrt(
 inline float3 surface_offset(float3 p,float3 n,float3 v){
     return p+copysign(1.f,dot(n,v))*n*max(2.e-6f,2.e-6f*maxc(abs(p)));
 }
-__attribute__((always_inline)) inline NodePoint project_point(thread const SceneBuffers &b,ProjectHit h,ray r,NodeRay info,float2 window){
+__attribute__((always_inline)) inline NodePoint project_point(thread const SceneBuffers &b,ProjectHit h,ray r,NodeRay info,float2 window,float bumpStep=0.f){
     NodePoint q={};
     ProjectPlacement inst=b.places[h.instance_id];
     ProjectMesh mesh=b.mesh[uint(inst.mesh)];
@@ -158,6 +158,9 @@ __attribute__((always_inline)) inline NodePoint project_point(thread const Scene
     }
     float3x3 model=float3x3(float3(inst.x),float3(inst.y),float3(inst.z));
     q.normalToWorld=covectors(model);
+#if NB_MIXED_BOUNDARY
+    q.bumpStep=bumpStep;
+#endif
     uint k=mesh.base+h.primitive_id*3u;
     Corner a=b.corners[k],c=b.corners[k+1],d=b.corners[k+2];
     float2 uv=h.triangle_barycentric_coord;
@@ -189,9 +192,17 @@ __attribute__((always_inline)) inline NodePoint project_point(thread const Scene
     // Differentiate interpolated rest positions in the *deformed* tangent
     // plane. This also covers a non-uniform scale or a mirrored instance.
     float3 face=cross(x,y);
-    float inv=NODE_STEP_SIZE/max(dot(face,face),1.e-30f);
+    float3 tx=q.t,ty=q.b;
+    float distance=NODE_STEP_SIZE;
+#if NB_MIXED_BOUNDARY
+    if(bumpStep>0.f){
+        tx=bump_axis(q.ng);ty=cross(q.ng,tx);
+        distance=bumpStep;
+    }
+#endif
+    float inv=distance/max(dot(face,face),1.e-30f);
     float3 du=cross(y,face)*inv,dv=cross(face,x)*inv;
-    q.restStep=float4(dot(q.t,du),dot(q.t,dv),dot(q.b,du),dot(q.b,dv));
+    q.restStep=float4(dot(tx,du),dot(tx,dv),dot(ty,du),dot(ty,dv));
 #endif
     q.axis=q.t;
     return q;
@@ -227,15 +238,13 @@ inline float3 extinction(device const float4 *l,thread const float4 *reg){
     float3 absorption=max(0.f,1.f-color)*(1.f-sqrt(saturate(reg[uint(l[2].y)].xyz)));
     return density*(color+absorption);
 }
-#if NB_SCATTERING
+#if NB_SCATTERING || NB_MIXED_BOUNDARY
 __attribute__((always_inline)) inline device const float4 *medium_eval(
         device const float4 *g,thread const NodePoint &q,thread float4 *r){
-#ifdef NB_UNROLLED
     // NB_MEDIUM_GRAPH
-#else
-    return node_eval(g,q,r);
-#endif
 }
+#endif
+#if NB_SCATTERING
 struct MediumSpan{
     float3 T,weight;
     float t,g;
@@ -1391,7 +1400,22 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         if(any(glow!=0.f))L+=clipped(tp*glow*h.distance,hitLimit);
         // The material can still transmit, bound a volume or emit.
         if(terminal && !(mesh.flags & (1u|2u|64u)))break;
-        auto q=project_point(b,h,r,info,window);
+        float bumpStep=0.f;
+#if NB_MIXED_BOUNDARY
+        // At a camera-visible interface, differentiate the normalized
+        // perspective ray by one pixel. Transparent crossings keep the
+        // accumulated footprint, even when the ray origin was advanced.
+        if(camera && (mesh.flags&256u)){
+            float3 center=cam[1].xyz+plane.x*cam[2].xyz+plane.y*cam[3].xyz;
+            float2 spacing=(cam[4].zw-cam[4].xy)/float2(film_size);
+            float3 front=normalize(center);
+            float dx=length(normalize(center+spacing.x*cam[2].xyz)-front);
+            float dy=length(normalize(center+spacing.y*cam[3].xyz)-front);
+            float distance=length((r.origin-cam[0].xyz-delta)+r.direction*h.distance);
+            bumpStep=.5f*(dx+dy)*distance;
+        }
+#endif
+        auto q=project_point(b,h,r,info,window,bumpStep);
         q.allowCaustics=mask==2u?cam[8].zw:float2(1);
 #if NB_SCATTERING
         if(medium!=0xffffffffu){
@@ -1463,7 +1487,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         if(mesh.flags&256u){
             across=q.back?0xffffffffu:h.instance_id;
             float4 interior[NB_PROJECT_REGS];
-            device const float4 *inner=node_eval(programs+mesh.rootOrVolume,q,interior);
+            device const float4 *inner=medium_eval(programs+mesh.rootOrVolume,q,interior);
             float3 add=interior[uint(inner[6].w)].xyz*interior[uint(inner[7].x)].x;
             acrossGlow=max(0.f,glow+(q.back?-add:add));
         }

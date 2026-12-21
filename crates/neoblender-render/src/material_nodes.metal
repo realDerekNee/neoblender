@@ -406,6 +406,9 @@ struct NodePoint {
     float4 strand, strandColor;
     float random;
     float3x3 normalToWorld;
+#if NB_MIXED_BOUNDARY
+    float bumpStep;
+#endif
     device const float4 *channels;
     uint channelStride;
 #if NB_GENERATED_SHIFT
@@ -458,12 +461,32 @@ inline NodePoint node_point(thread const Ctx &ctx, uint tri, float u, float v, f
     return q;
 }
 constant float NODE_STEP_SIZE = .0005f;
+#if NB_MIXED_BOUNDARY
+// Rebuild the two compact ray differentials in the geometric tangent
+// plane. Shading tangents used by normal maps retain their UV orientation.
+inline float3 bump_axis(float3 ng) {
+    float3 basis = ng.x == ng.y && ng.x == ng.z ? float3(-1, 1, 1) : float3(1);
+    return normalize(cross(basis, ng));
+}
+#endif
 inline float3 node_coordinate(thread const NodePoint &q, device const float4 *g, uint mode) {
     float3 delta = mode < 32u ? float3(0) : NODE_STEP_SIZE * (mode < 64u ? q.t : q.b);
+#if NB_MIXED_BOUNDARY
+    if (mode >= 32u && q.bumpStep > 0.f) {
+        float3 t = bump_axis(q.ng);
+        delta = q.bumpStep * (mode < 64u ? t : cross(q.ng, t));
+    }
+#endif
     float4 p = float4(q.p + delta, 1.);
     float3 local = float3(dot(g[0], p), dot(g[1], p), dot(g[2], p));
 #ifdef NB_INSTANCED
+#if NB_MIXED_BOUNDARY
+    // Object and Generated coordinates live in the placement's local
+    // frame. World and UV coordinates still use the world differential.
+    local = q.localPosition + (q.bumpStep > 0.f ? transpose(q.normalToWorld) * delta : delta);
+#else
     local=q.localPosition+delta;
+#endif
     if(mode%32u==15u) return float3(q.random);
     if(mode%32u==10u) return q.emitter;
 #endif
@@ -622,6 +645,14 @@ __attribute__((always_inline)) inline void node_op(device const float4 *g,thread
         }
         case 13: {
             float3 grad = (q.t * (b.x - a.x) + q.b * (c.x - a.x)) / NODE_STEP_SIZE;
+#if NB_MIXED_BOUNDARY
+            if (q.bumpStep > 0.f) {
+                float3 t = bump_axis(q.ng), bt = cross(q.ng, t);
+                float3 rx = cross(bt, d), ry = cross(d, t);
+                float det = dot(t, rx);
+                grad = abs(det) < 1.e-7f ? float3(0) : (rx * (b.x - a.x) + ry * (c.x - a.x)) / (q.bumpStep * det);
+            }
+#endif
             float amount = r[k.y].x * ((mode & 1u) ? -1.f : 1.f);
             if (mode & 2u)
                 amount *= length(float3(dot(g[8].xyz, q.n), dot(g[9].xyz, q.n), dot(g[10].xyz, q.n)));

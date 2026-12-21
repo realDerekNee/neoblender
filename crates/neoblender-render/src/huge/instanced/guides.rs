@@ -19,7 +19,7 @@ pub(super) fn fold(samples: &[[f32; 6]], n: usize, spp: u32) -> Result<(Plane, P
         }
     }
     // Keep subpixel coverage in the length of a mixed foreground/background
-    // normal. OIDN prefilters both noisy guides before using them.
+    // normal. The renderer passes these noisy guides directly to OIDN.
     let inv = 1. / spp as f32;
     for (a, b) in albedo.iter_mut().zip(&mut normal) {
         for j in 0..3 {

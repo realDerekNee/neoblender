@@ -66,10 +66,16 @@ impl Layouts {
     // surface shaders in every path and shadow step. Share the original
     // slot numbering, leaf offsets, register operands and runtime data.
     fn medium_source(&self) -> String {
-        if self.fallback || self.media == 0 {
+        if self.media == 0 {
             return "return node_eval(g,q,r);".into();
         }
-        self.graph(self.media)
+        let mut code = self.graph(self.media);
+        // A large unrelated surface program must not force every medium
+        // step through the interpreter. Only unknown layouts fall through.
+        if self.fallback {
+            code.push_str("return node_eval(g,q,r);");
+        }
+        code
     }
     fn graph(&self, mask: u32) -> String {
         let mut code = String::from("switch(uint(g[8].w)){\n");
@@ -261,7 +267,7 @@ fn may_emit(m: &Value) -> bool {
 
 // Emit only the dependencies of the shadow transmission. All numeric data
 // (including colours, texture IDs, ramp knots) stays in the validated buffer.
-// A nontrivial Principled alpha or an unbounded program keeps the full VM.
+// Keep the full interpreter when the live opacity subgraph is too large.
 #[derive(Default)]
 struct Shadows {
     bodies: Vec<String>,
@@ -315,12 +321,14 @@ impl Shadows {
                 6 => {
                     live[reg(0)] = true;
                     live[reg(1)] = true;
-                    terms.push((reg(0), reg(1)));
+                    terms.push((reg(0), reg(1), false));
                 }
                 0 => {
                     let alpha = &ops[reg(7)];
                     if alpha[0] != "constant" || alpha[3][0][0].as_f64() != Some(1.) {
-                        return None;
+                        live[reg(0)] = true;
+                        live[reg(7)] = true;
+                        terms.push((reg(0), reg(7), true));
                     }
                 }
                 11..=13 => return None,
@@ -362,8 +370,14 @@ impl Shadows {
             }
             pos = data + len;
         }
-        for (w, color) in terms {
-            writeln!(out, "t+=r[{}].x*max(r[{}].xyz,0.f);", slots[w], slots[color]).ok()?;
+        for (weight, value, alpha) in terms {
+            let (w, v) = (slots[weight], slots[value]);
+            if alpha {
+                // The same scalar opacity and closure weight as transparency().
+                writeln!(out, "t+=r[{w}].x*(1.f-saturate(r[{v}].x));").ok()?;
+            } else {
+                writeln!(out, "t+=r[{w}].x*max(r[{v}].xyz,0.f);").ok()?;
+            }
         }
         out.push_str("return max(t,0.f);");
         Some((out, ray_dependent))
@@ -393,7 +407,7 @@ impl Shadows {
 /// primary paths (including simultaneous sample lanes) per wave submission.
 /// Each path can enqueue at most one continuation at each subsequent depth.
 fn wave_rows(w: u32, h: u32, lanes: u32, expensive: bool) -> u32 {
-    let budget = if expensive { 1 << 18 } else { 1 << 20 };
+    let budget = if expensive { 1 << 19 } else { 1 << 21 };
     (budget / w / lanes).clamp(1, h)
 }
 
@@ -1582,7 +1596,7 @@ mod tests {
         for (w, h, lanes) in [(23, 17, 1), (2560, 1081, 2), (1920, 1080, 4), (4096, 63, 3)] {
             for expensive in [false, true] {
                 let rows = wave_rows(w, h, lanes, expensive);
-                let budget = if expensive { 1 << 18 } else { 1 << 20 };
+                let budget = if expensive { 1 << 19 } else { 1 << 21 };
                 assert!(rows * w * lanes <= budget);
                 let covered = (0..h.div_ceil(rows))
                     .flat_map(|band| band * rows..((band + 1) * rows).min(h));
@@ -1670,6 +1684,7 @@ mod tests {
         p.rows[11][0] = 45.;
         layouts.observe(&mut p);
         assert!(layouts.medium_source().contains("node_eval"));
+        assert_eq!(layouts.medium_source().matches("case ").count(), 2);
     }
 
     #[test]
@@ -1689,8 +1704,26 @@ mod tests {
         let mut m = material(0);
         m["node_graph"]["leaves"][0][2][7] = json!(2);
         let mut p = Program::read_instanced(Path::new("."), &m, &mut Atlas::default()).unwrap();
-        assert_eq!(shaders.add(&m, &mut p), 0);
-        assert!(shaders.fallback);
+        assert_eq!(shaders.add(&m, &mut p), 16);
+        assert!(!shaders.fallback);
+        assert!(shaders.bodies[1].contains("1.f-saturate("));
+        assert_eq!(shaders.bodies[1].matches("node_op(").count(), 2);
+        assert_eq!(shaders.ray_dependent, (1 << 1) | (1 << 2));
+    }
+
+    #[test]
+    fn oversized_principled_alpha_keeps_the_shadow_interpreter() {
+        let mut m = material(0);
+        let ops = m["node_graph"]["ops"].as_array_mut().unwrap();
+        for input in 3..35 {
+            ops.push(json!(["weight", 1, [1, input], []]));
+        }
+        m["node_graph"]["leaves"][0][2][7] = json!(35);
+        let mut program = Program::read_instanced(Path::new("."), &m, &mut Atlas::default()).unwrap();
+        let mut shadows = Shadows::default();
+        assert_eq!(shadows.add(&m, &mut program), 0);
+        assert!(shadows.fallback);
+        assert!(shadows.bodies.is_empty());
     }
 
     #[test]
