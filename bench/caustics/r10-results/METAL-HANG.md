@@ -1,4 +1,8 @@
-# R9 手机 Metal Hang 停用记录
+# 集成线交接 · 需避开的五组 Metal 命令
+
+**R14 原版直接相关的两项为 Spring 和 Junk Shop。** 均为同一份 `instanced`，同一组 `32 17431 3 trial` 参数。两项分别见 [Spring 命令](spring-request.json) 和 [Junk Shop 命令](junk-request.json)。本页记录出错时运行的版本和调用，不推断哪个改动导致错误。
+
+## R9 手机 Metal Hang 停用记录
 
 **请避开下列整组参数。** 2026-12-21 05:17:09–05:17:11 台北时间（Mac mini 本地 12-20 13:17:09–11 PST），队列 PID 57259。R9 队列清单 `r9_phase4.txt` 的最后一项 `core:r9d:1` 在执行改前对照时退出 76。命中的是归档 R8 `r8scene/nine_defaults`。当时还没有进入配对的 R9d 手机渲染。集成版请避开同一配置，未对故障作复现或因果推断。
 
@@ -7,7 +11,7 @@
 - 程序 SHA-256 `9a130a0b35ec505a7fc1d22e0c27fc898c69579b1e99a8ad93b1cdc168665565`。输入 SHA-256 `ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000`。
 - `phone_dark.nb`，1920 × 1080，固定 64 spp，种子 42，降噪开，连续 3 帧的请求，显式 `NB_RENDER_CORE=1`，无 `NB_CAUSTICS_*` 和 `NB_WAVEFRONT`。日志有 `adapt 0.000`。禁止复跑此组合。
 
-## 故障子进程命令归档，请勿执行
+### 故障子进程命令归档，请勿执行
 
 工作目录为 `/Users/dereknee/Documents/flowith/.worktrees/nb-caustics`。以下记录 FIFO 监控器内的 argv 和影响渲染的环境。监控器另有按剩余票时动态计算的超时。
 

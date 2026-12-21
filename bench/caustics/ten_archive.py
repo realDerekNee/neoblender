@@ -148,7 +148,50 @@ def main(args):
         )
         writer.writeheader()
         writer.writerows(data)
-    for name in ("builds.json", "evidence.json", "metrics.csv"):
+    with (RECORDS / "queue.csv").open("w") as fp:
+        writer = csv.writer(fp, lineterminator="\n")
+        writer.writerow(
+            [
+                "ticket",
+                "pid",
+                "joined_utc8",
+                "acquired_utc8",
+                "finished_utc8",
+                "held_s",
+                "build",
+                "timing",
+                "events",
+            ]
+        )
+        for tag, batch in evidence.items():
+            meta = batch["ticket"]
+            events = []
+            for path, job in batch["jobs"].items():
+                log = "\n".join(job["events"])
+                reason = None
+                if "GPU Hang" in log:
+                    reason = "Metal Hang"
+                elif "node_graph.Unsupported" in log or "linked light Light controlled falloff" in log:
+                    reason = "export rejected"
+                elif "DISCARD" in log or "Discard:" in log:
+                    reject = "\n".join(s for s in job["events"] if s.startswith(("DISCARD", "Discard:")))
+                    reason = "competition " + ",".join(
+                        sorted(set(re.findall("ffmpeg|Blender|build-script-build", reject)))
+                    )
+                if reason:
+                    events.append(path + " " + reason)
+            status = (
+                "excluded" if batch["excluded"] else ("reference only" if tag == "t11" else "initial only")
+            )
+            writer.writerow(
+                [
+                    tag,
+                    *[meta[k] for k in ("pid", "joined", "acquired", "finished", "held", "build")],
+                    status,
+                    " | ".join(events),
+                ]
+            )
+    for name in ("builds.json", "evidence.json", "metrics.csv", "queue.csv"):
         shutil.copyfile(RECORDS / name, PUBLIC / name)
     print(
         "receipts",

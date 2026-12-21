@@ -69,6 +69,9 @@ def verify(folder):
     with (folder / "metrics.csv").open() as fp:
         rows = list(csv.DictReader(fp))
     batches = json.loads((folder / "evidence.json").read_text())
+    with (folder / "queue.csv").open() as fp:
+        queue = {r["ticket"]: r for r in csv.DictReader(fp)}
+    assert queue.keys() == batches.keys()
     keys = set()
     previous = None
     for key, batch in batches.items():
@@ -76,6 +79,9 @@ def verify(folder):
         jobs = batch["jobs"]
         pid = ticket["pid"]
         assert 0 < ticket["held"] < 300
+        assert float(queue[key]["held_s"]) == ticket["held"] and int(queue[key]["pid"]) == pid
+        assert (queue[key]["timing"] == "excluded") == batch["excluded"]
+        assert all(queue[key][k + "_utc8"] == ticket[k] for k in ("joined", "acquired", "finished"))
         joined, start, end = [datetime.fromisoformat(ticket[k]) for k in ("joined", "acquired", "finished")]
         assert joined <= start <= end and (not previous or previous <= joined)
         assert abs((end - start).total_seconds() - ticket["held"]) <= 1.01
@@ -148,7 +154,7 @@ def verify(folder):
             label = (
                 "%.2f%%" % ((float(b["ms"]) / float(a["ms"]) - 1) * 100) if b.get("ms") else "identity only"
             )
-            print(key, tag, b["scope"], "equal=" + b["same_raw"], label)
+            print(key, tag, b["scope"], "equal=" + b["same_raw"], "excluded" if batch["excluded"] else label)
     assert len(keys) == len(rows)
     diagnostics(folder, batches)
     print("verified", len(batches), "tickets", len(rows) // 2, "pairs")
