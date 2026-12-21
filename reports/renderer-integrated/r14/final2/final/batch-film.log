@@ -1,0 +1,24 @@
+1797820463 TAKE film 99357
+VERIFIED 9ef956ac45db03830974ec944cadf104a9fc4a34 HEAD dcd96a31f25ae48898c1e7018513e68daf00f94c
+VERIFIED 9ef956ac45db03830974ec944cadf104a9fc4a34 HEAD dcd96a31f25ae48898c1e7018513e68daf00f94c
+verified idle Studio worker 72020 (602, 60096, 29421, 219595, 43, 12469225041, 1158913695244375, 4)
+verified idle Studio worker 72020 (602, 60096, 29421, 219595, 43, 12469382041, 1158914755745208, 4)
+verified idle Studio worker 72020 (602, 60096, 29421, 219595, 43, 12469563333, 1158915811127208, 4)
+verified idle Studio worker 72020 (602, 60096, 29421, 219595, 43, 12469717000, 1158916867330083, 4)
+verified idle Studio worker 72020 (602, 60096, 29421, 219595, 43, 12469878458, 1158917906705791, 4)
+verified idle Studio worker 72020 (602, 60096, 29421, 219595, 43, 12469978583, 1158918966376458, 4)
+verified idle Studio worker 72020 (602, 60096, 29421, 219595, 43, 12470251708, 1158920026860875, 4)
+verified idle Studio worker 72020 (602, 60096, 29421, 219595, 43, 12470405750, 1158921086194791, 4)
+verified idle Studio worker 72020 (602, 60096, 29421, 219595, 43, 12470581125, 1158922142611333, 4)
+Sun Dec 20 18:34:33 2026 start export 543 remaining
+Sun Dec 20 18:34:35 2026 start cycles-000 541 remaining
+Sun Dec 20 18:35:15 2026 cycles 0 8 38.26316933403723
+Sun Dec 20 18:35:15 2026 start neo 501 remaining
+Sun Dec 20 18:37:43 2026 movie finished 146977.104583
+Sun Dec 20 18:37:43 2026 start cycles-008 353 remaining
+Sun Dec 20 18:42:31 2026 EXCLUDED cycles-008 76 verified idle Studio worker 72020 (602, 60110, 29429, 219645, 43, 12488593500, 1159112682374291, 4)
+2026-12-20T18:37:44 lock 993 ed (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim), NSUnderlyingError=0x7ae1663930 {Error Domain=IOGPUCommandQueueErrorDomain Code=5 "(null)"}}
+
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

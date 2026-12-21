@@ -1,0 +1,31 @@
+{
+  "command": [
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/target/int15/neoblender",
+    "eval",
+    "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/v13/film.nb",
+    "--width",
+    "1920",
+    "--height",
+    "1080",
+    "--samples",
+    "64",
+    "--mp4-pathtrace",
+    "--mp4",
+    "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/film/temporal.mp4",
+    "--json"
+  ],
+  "owner": "99357",
+  "head": "9ef956ac45db03830974ec944cadf104a9fc4a34",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_RENDER_CORE": 0,
+    "NB_CORE_TRACE": 0,
+    "NB_OIDN_DEVICE": "metal",
+    "NB_PHYSICS_REFERENCE": 0,
+    "NB_SCENE_TRANSPORT": "0.0,30.0,1.0,12,4,4,12,0,8",
+    "NB_WAVEFRONT": 1,
+    "NB_VIDEO_DENOISE": "temporal",
+    "NB_VIDEO_RGB": 1
+  },
+  "program": "25373d06ad7801775e6a9a70f15dd262d56be4f858d3e01402d221428a63c624"
+}

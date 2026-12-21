@@ -1,0 +1,23 @@
+{
+  "command": [
+    "/Applications/Blender.app/Contents/MacOS/Blender",
+    "-b",
+    "--factory-startup",
+    "-Y",
+    "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/v13/film.blend",
+    "--python-exit-code",
+    "2",
+    "-P",
+    ".integrate/rc15/film13/film_control.py",
+    "--",
+    "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/film",
+    "96",
+    "8",
+    "181"
+  ],
+  "owner": "99357",
+  "head": "9ef956ac45db03830974ec944cadf104a9fc4a34",
+  "exclusive_preflight": true,
+  "flags": {},
+  "program": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+}

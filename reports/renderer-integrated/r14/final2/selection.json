@@ -1,0 +1,21 @@
+{
+  "freeze": "556902f7f6995a235da414600b6c153308e971a6",
+  "source": "reports/renderer-integrated/r14/final/results.json",
+  "unchanged_since": "5118865f",
+  "sha256": {
+    "results.json": "9d0c8a523df3ac9910a100add807ef591cb4221b926b00fd1bca5185f26ef219",
+    "readme-scenes.csv": "53e3f6c12bb2abd1bb2ad11e266f1e6ae68486f0b37be5055660a9ff8e9e8d4d",
+    "summary.csv": "969d41572466307aa87c36739689ab0fdd8e19f7b3380ee4de9d45e1971933ac",
+    "verified.json": "9db63bc91d1a2d9d23d1005ac76941132673b9d9f8ed3a1fc1e9100e61a6aff3",
+    "README-DATA.md": "6367158c8113b58260c512369290aba8f24dc96c618db1aa7bcaf0c435de199e",
+    "holdout.csv": "ff7c26fc4f4ad21464ad1ee026c3396defd533e6a5a03a22b126214d9339a4b9",
+    "tickets.csv": "0790b03d00c72a5eba30f8ba0b1813641a6cae6d9180396714e83d8499ee63d2",
+    "queue.log": "eedcb922f25e065dcf5be75d9c34ead710cd907240ef90fc9f9629bbca85bd5e"
+  },
+  "readme_rows": 10,
+  "certified": 5,
+  "faster": 4,
+  "holdout_pairs": 0,
+  "status": "incomplete",
+  "combined_ratio": null
+}

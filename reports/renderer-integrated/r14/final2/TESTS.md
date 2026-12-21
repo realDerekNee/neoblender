@@ -29,4 +29,4 @@
 | Racing car | 独立非 Burley 次表面 | [346](confirm-racing-car.log) |
 | Scanlands | 表面和介质同时连接 | [787](confirm-scanlands.log) |
 
-[校验程序](verify-tests.py)以原始日志重建[计数](tests.json)，逐项核对 53 项专项和八组物理门。首轮与第二轮测量数据各自独立。新增兼容能力的边界详见[实现说明](../../../../bench/integrated/compat/README.md)。
+[校验程序](verify-tests.py)以原始日志重建[计数](tests.json)，逐项核对 53 项专项和八组物理门。首轮与第二轮测量数据各自独立。新增兼容能力的边界详见[实现说明](COMPAT-SOURCE.md)。

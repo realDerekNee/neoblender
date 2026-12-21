@@ -1,0 +1,33 @@
+{
+  "head": "9ef956ac45db03830974ec944cadf104a9fc4a34",
+  "machine": "Mac mini M4 Pro 20 GPU 64 GiB",
+  "blender": "5.3.0 02f0899d78e3",
+  "start": 1797814800,
+  "stop": 1797822960,
+  "suite": [
+    "junk",
+    "spring",
+    "monster",
+    "classroom",
+    "phone_dark",
+    "perfume_glass",
+    "speaker_light",
+    "water",
+    "volume",
+    "film"
+  ],
+  "untuned": [
+    "barcelona-pavilion",
+    "lone-monk",
+    "racing-car",
+    "scanlands"
+  ],
+  "blind_spp": {
+    "cycles": 32,
+    "production": 32,
+    "instanced": 12
+  },
+  "runner": "5a48017fa5daa852e026b6db29d474fb1f24824b635f1bb1f54011333bd0c634",
+  "runtime": "1927443e4df04119eed289e4087ff5a3eae88aa0d727b4f4a8871bfc87ff3d94",
+  "renderer": "38c4285895daa25c423b3265d1ebc64e962faa8ab17c48641ba9a79a7bd7c6a3"
+}

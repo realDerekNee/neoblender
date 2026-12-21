@@ -1,0 +1,25 @@
+verified idle Studio worker 72020 (602, 60103, 29424, 219618, 43, 12471177333, 1158924850791750, 4)
+2026-12-20T18:34:36 lock 99357 Blender NB_PHYSICS_REFERENCE 0
+2026-12-20T18:35:15 end 99357 0
+
+00:00.217  blend            | Read blend: "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/v13/film.blend"
+00:05.450  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/film/frame-99501.png'
+FRAME 0 5.210892792092636
+00:10.157  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/film/frame-99501.png'
+FRAME 1 4.702731250086799
+00:14.864  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/film/frame-99501.png'
+FRAME 2 4.696489832829684
+00:19.590  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/film/frame-99501.png'
+FRAME 3 4.7220056660007685
+00:24.310  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/film/frame-99501.png'
+FRAME 4 4.715717833023518
+00:29.031  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/film/frame-99501.png'
+FRAME 5 4.71786416717805
+00:33.748  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/film/frame-99501.png'
+FRAME 6 4.7118093750905246
+00:38.471  render           | Saved: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/film/frame-99501.png'
+FRAME 7 4.718708958942443
+FILMJSON {"first": 0, "stop": 8, "times": [5.210892792092636, 4.702731250086799, 4.696489832829684, 4.7220056660007685, 4.715717833023518, 4.71786416717805, 4.7118093750905246, 4.718708958942443], "seconds": 38.26316933403723, "render": 38.196219875244424, "transport": {"controls": [0.0, 30.0, 1.0], "depth": [12, 4, 4, 12, 0, 8], "source": {"sample_clamp_direct": 0.0, "sample_clamp_indirect": 30.0, "blur_glossy": 1.0, "max_bounces": 12, "glossy_bounces": 4, "diffuse_bounces": 4, "transmission_bounces": 12, "volume_bounces": 0, "transparent_max_bounces": 8}, "device": "GPU", "metal": ["Apple M4 Pro (GPU - 20 cores)"], "seed": 0, "minimum": [0, 0], "caustics": [true, true], "frame": 0, "view": "AgX", "dither": 0.0}, "device": ["Apple M4 Pro (GPU - 20 cores)"], "blender": "5.3.0", "spp": 96, "source": "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/v13/film.blend", "movie": "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/film/cycles96-000-007.mp4"}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

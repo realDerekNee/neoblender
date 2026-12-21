@@ -1,0 +1,179 @@
+{
+  "status": "incomplete",
+  "final_build": {
+    "commit": "9ef956ac45db03830974ec944cadf104a9fc4a34",
+    "machine": "Mac mini M4 Pro 20 GPU 64 GiB",
+    "blender": "5.3.0 02f0899d78e3",
+    "threshold": "共用高样本 Cycles 参考，计时各种子线性噪声不高于 Cycles，整图偏差 ≤2%、每通道 ≤3%，物理、适用的时序及香水 200% 复核通过。",
+    "branch": "explore/renderer-integrated"
+  },
+  "holdout_win": false,
+  "updated": "2026-12-21",
+  "suite": {
+    "build": "9ef956ac45db03830974ec944cadf104a9fc4a34",
+    "machine": {
+      "en": "Mac mini M4 Pro 20 GPU 64 GiB",
+      "zh": "Mac mini M4 Pro 20 GPU 64 GiB"
+    },
+    "engines": {
+      "en": "NeoBlender Metal vs Blender Cycles Metal, 5.3.0 02f0899d78e3",
+      "zh": "NeoBlender Metal 对 Blender Cycles Metal，5.3.0 02f0899d78e3"
+    },
+    "quality": {
+      "zh": "共用高样本 Cycles 参考，计时各种子线性噪声不高于 Cycles，整图偏差 ≤2%、每通道 ≤3%，物理、适用的时序及香水 200% 复核通过。",
+      "en": "Every measured seed must match Cycles linear noise against a common reference, with 2% full-image and 3% channel bias limits. Physical, temporal and 200% glass inspection checks also apply."
+    },
+    "resolution": "720p / 1080p",
+    "source": "reports/renderer-integrated/r14/final2/final/summary.csv",
+    "scenes": [
+      {
+        "id": "monster",
+        "untuned": false,
+        "result": "通过",
+        "source": "reports/renderer-integrated/r14/final2/final/summary.csv:4",
+        "build": "9ef956ac45db03830974ec944cadf104a9fc4a34",
+        "en": "Monster",
+        "zh": "怪兽",
+        "detail_en": "Fur and scene lighting",
+        "detail_zh": "毛发与场景照明",
+        "cycles_s": 1.9169235624140128,
+        "neo_s": 1.5495941874999999,
+        "x": 1.2370487562983408
+      },
+      {
+        "id": "classroom",
+        "untuned": false,
+        "result": "通过",
+        "source": "reports/renderer-integrated/r14/final2/final/summary.csv:5",
+        "build": "9ef956ac45db03830974ec944cadf104a9fc4a34",
+        "en": "Classroom",
+        "zh": "教室",
+        "detail_en": "Indirect indoor light",
+        "detail_zh": "室内间接光",
+        "cycles_s": 3.030342958518304,
+        "neo_s": 2.445545583,
+        "x": 1.2391275711986203
+      },
+      {
+        "id": "spring",
+        "untuned": false,
+        "result": "通过",
+        "source": "reports/renderer-integrated/r14/final2/final/summary.csv:3",
+        "build": "9ef956ac45db03830974ec944cadf104a9fc4a34",
+        "en": "Spring",
+        "zh": "春天",
+        "detail_en": "Blender Studio production scene",
+        "detail_zh": "Blender Studio 制作场景",
+        "cycles_s": 12.766986457863823,
+        "neo_s": 3.467540271994592,
+        "x": 3.681856721600531
+      },
+      {
+        "id": "junkshop",
+        "untuned": false,
+        "result": "通过",
+        "source": "reports/renderer-integrated/r14/final2/final/summary.csv:2",
+        "build": "9ef956ac45db03830974ec944cadf104a9fc4a34",
+        "en": "Junk Shop",
+        "zh": "杂货店",
+        "detail_en": "Blender Studio production scene",
+        "detail_zh": "Blender Studio 制作场景",
+        "cycles_s": 2.3956040834309533,
+        "neo_s": 2.2968835414735707,
+        "x": 1.04298021217656
+      },
+      {
+        "id": "perfume",
+        "untuned": false,
+        "result": "缺 200% 三处复核或数值未过",
+        "source": "reports/renderer-integrated/r14/final2/final/summary.csv:7",
+        "build": "9ef956ac45db03830974ec944cadf104a9fc4a34",
+        "en": "Perfume",
+        "zh": "香水",
+        "detail_en": "Glass, shadows and reflections",
+        "detail_zh": "玻璃、暗部与倒影",
+        "cycles_s": null,
+        "neo_s": null,
+        "x": null
+      },
+      {
+        "id": "phone",
+        "untuned": false,
+        "result": "通过",
+        "source": "reports/renderer-integrated/r14/final2/final/summary.csv:6",
+        "build": "9ef956ac45db03830974ec944cadf104a9fc4a34",
+        "en": "Phone",
+        "zh": "手机",
+        "detail_en": "Product lighting and highlights",
+        "detail_zh": "产品布光与高光",
+        "cycles_s": 1.5069910818710923,
+        "neo_s": 0.712297625,
+        "x": 2.1156761288809465
+      },
+      {
+        "id": "barcelona-pavilion",
+        "untuned": true,
+        "result": "封存",
+        "source": "reports/renderer-integrated/r14/final2/final/summary.csv:12",
+        "build": "9ef956ac45db03830974ec944cadf104a9fc4a34",
+        "en": "Barcelona Pavilion",
+        "zh": "巴塞罗那馆",
+        "detail_en": "Architecture, daylight and glass",
+        "detail_zh": "建筑、阳光与玻璃",
+        "cycles_s": null,
+        "neo_s": null,
+        "x": null
+      },
+      {
+        "id": "lone-monk",
+        "untuned": true,
+        "result": "封存",
+        "source": "reports/renderer-integrated/r14/final2/final/summary.csv:13",
+        "build": "9ef956ac45db03830974ec944cadf104a9fc4a34",
+        "en": "Lone Monk",
+        "zh": "独行僧",
+        "detail_en": "Interior and exterior exposure",
+        "detail_zh": "室内外与曝光",
+        "cycles_s": null,
+        "neo_s": null,
+        "x": null
+      },
+      {
+        "id": "racing-car",
+        "untuned": true,
+        "result": "封存",
+        "source": "reports/renderer-integrated/r14/final2/final/summary.csv:14",
+        "build": "9ef956ac45db03830974ec944cadf104a9fc4a34",
+        "en": "Racing car",
+        "zh": "赛车",
+        "detail_en": "Automotive paint and reflections",
+        "detail_zh": "车漆与反射",
+        "cycles_s": null,
+        "neo_s": null,
+        "x": null
+      },
+      {
+        "id": "scanlands",
+        "untuned": true,
+        "result": "封存",
+        "source": "reports/renderer-integrated/r14/final2/final/summary.csv:15",
+        "build": "9ef956ac45db03830974ec944cadf104a9fc4a34",
+        "en": "Scanlands",
+        "zh": "扫描地貌",
+        "detail_en": "Landscape and terrain",
+        "detail_zh": "风景与地貌",
+        "cycles_s": null,
+        "neo_s": null,
+        "x": null
+      }
+    ]
+  },
+  "highlights": {
+    "items": []
+  },
+  "video": {
+    "items": []
+  },
+  "first_frame": null,
+  "compare": null
+}

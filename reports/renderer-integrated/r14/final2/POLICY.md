@@ -4,7 +4,7 @@
 
 ## 来源与取舍
 
-- 兼容层为 `5e3902eb`，只新增 [七个文件](../../../../bench/integrated/compat/README.md)。材质节点线 `5a70da06` 提供父粒子索引与哈希语义。检查过 huge-scenes `e8a0a1de`、volume-light `291701b2`、production-scenes `d34aef69`，其余三处未找到可直接移植的完整支持。导出预检不读参考或比较画质。组合测试另用 Blender 自带几何经过 Metal 和合成器。
+- 兼容层为 `5e3902eb`，只新增 [七个文件](COMPAT-SOURCE.md)。材质节点线 `5a70da06` 提供父粒子索引与哈希语义。检查过 huge-scenes `e8a0a1de`、volume-light `291701b2`、production-scenes `d34aef69`，其余三处未找到可直接移植的完整支持。导出预检不读参考或比较画质。组合测试另用 Blender 自带几何经过 Metal 和合成器。
 - 超大场景线 `7591f2f1` 基于第一次冻结，已干净摘到 `a99fcadb`。两文件直接应用，无冲突。原生源码与上游这笔完全相同。除 DK 专门指定的这两处原生改动，原有渲染、导出和计分源码未动。
 - 读取 `explore/huge-junk-r16` 的 [CROSS.md](CROSS.md) 后，DK 明确决定接入这笔。上游报告的 Junk Shop Metal 峰值增加 640.75 MiB，噪声、整图和最差通道偏差的增量分别为 0.000193、0.000074、0.000236 个百分点。此处只是 Mac Studio 的取舍依据。Mac mini 的速度、画质与内存独立实测，不使用 Studio 时间。
 - 继续用原来的世界与灯光输入分流。只为原先会中止的世界输入与合成器并用情形提供实例路径。原生支持的分流全部委托原选择器。Cycles 32、实例 12、production 32，已知项目原有的附加档、产品配方、种子、实时控制项及评分均不变。四个留出禁止追加档。

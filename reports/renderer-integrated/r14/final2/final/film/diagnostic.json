@@ -1,0 +1,66 @@
+{
+  "head": "9ef956ac45db03830974ec944cadf104a9fc4a34",
+  "neo": {
+    "file": "temporal.mp4",
+    "sha256": "53dd4bddcf7b908d1d8b2ebf16adc7f3d581f6b79d0f9c3f39fac2c085673805",
+    "codec": "h264",
+    "decoded": 181,
+    "start_pts": 0,
+    "last_pts": 6.0,
+    "contiguous_30fps": true,
+    "seconds": 146.977104583,
+    "owner": "99357",
+    "temporal_keys": 181,
+    "temporal_interiors": 0,
+    "reused": 0,
+    "cpu_frames": 0
+  },
+  "cycles": [
+    {
+      "file": "cycles96-000-007.mp4",
+      "sha256": "ee0e3a7a1ab269a9332d1ce6478dcd083fce611fab8649327227b87ab3798eb6",
+      "codec": "h264",
+      "decoded": 8,
+      "start_pts": 0,
+      "last_pts": 0.23333333333333334,
+      "contiguous_30fps": true,
+      "start": 0,
+      "stop_exclusive": 8,
+      "seconds": 38.26316933403723,
+      "owner": "99357",
+      "receipt": "cycles-000.json"
+    }
+  ],
+  "cycles_frames": 8,
+  "expected": 181,
+  "clean_tickets": false,
+  "tickets": [
+    {
+      "scene": "film",
+      "owner": "99357",
+      "return_code": 76,
+      "exclusive": false
+    }
+  ],
+  "full_movies": false,
+  "reference_frames": [],
+  "linear_light": false,
+  "certified": false,
+  "ratio": null,
+  "discarded_part": {
+    "file": "cycles96-008-180.mp4",
+    "sha256": "a63e7ae45cc28370620167abf96ced757b9eda2e024714b0227218195863e2d9",
+    "codec": "h264",
+    "decoded": 69,
+    "start_pts": 0,
+    "last_pts": 2.2666666666666666,
+    "contiguous_30fps": true,
+    "first": 8,
+    "last": 76,
+    "error": "kIOGPUCommandBufferCallbackErrorInnocentVictim",
+    "worker_changed": true,
+    "accepted": false,
+    "seconds": null,
+    "log": "cycles-008/run.log"
+  }
+}

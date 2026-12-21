@@ -1,0 +1,10 @@
+verified idle Studio worker 72020 (602, 60096, 29421, 219595, 43, 12470783916, 1158923005995416, 4)
+2026-12-20T18:34:34 lock 99357 Blender NB_PHYSICS_REFERENCE 0
+2026-12-20T18:34:35 end 99357 0
+
+00:00.552  blend            | Read blend: "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/v13/film.blend"
+Info: Saved as "film.blend"
+V13 0.0,30.0,1.0,12,4,4,12,0,8
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

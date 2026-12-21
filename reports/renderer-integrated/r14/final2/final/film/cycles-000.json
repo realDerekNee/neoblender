@@ -1,0 +1,70 @@
+{
+  "first": 0,
+  "stop": 8,
+  "times": [
+    5.210892792092636,
+    4.702731250086799,
+    4.696489832829684,
+    4.7220056660007685,
+    4.715717833023518,
+    4.71786416717805,
+    4.7118093750905246,
+    4.718708958942443
+  ],
+  "seconds": 38.26316933403723,
+  "render": 38.196219875244424,
+  "transport": {
+    "controls": [
+      0.0,
+      30.0,
+      1.0
+    ],
+    "depth": [
+      12,
+      4,
+      4,
+      12,
+      0,
+      8
+    ],
+    "source": {
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 30.0,
+      "blur_glossy": 1.0,
+      "max_bounces": 12,
+      "glossy_bounces": 4,
+      "diffuse_bounces": 4,
+      "transmission_bounces": 12,
+      "volume_bounces": 0,
+      "transparent_max_bounces": 8
+    },
+    "device": "GPU",
+    "metal": [
+      "Apple M4 Pro (GPU - 20 cores)"
+    ],
+    "seed": 0,
+    "minimum": [
+      0,
+      0
+    ],
+    "caustics": [
+      true,
+      true
+    ],
+    "frame": 0,
+    "view": "AgX",
+    "dither": 0.0
+  },
+  "device": [
+    "Apple M4 Pro (GPU - 20 cores)"
+  ],
+  "blender": "5.3.0",
+  "spp": 96,
+  "source": "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/v13/film.blend",
+  "movie": "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final2/final/film/cycles96-000-007.mp4",
+  "head": "9ef956ac45db03830974ec944cadf104a9fc4a34",
+  "input_sha256": "39e777539a69bee405e15fc3f26e7fa7fbbcf840da40f541a122a75a695cd184",
+  "clean": true,
+  "owner": "99357",
+  "movie_sha": "ee0e3a7a1ab269a9332d1ce6478dcd083fce611fab8649327227b87ab3798eb6"
+}
