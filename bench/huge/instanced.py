@@ -758,6 +758,7 @@ def lamp(o, m):
 
 environment = None
 camera_passes = None
+depth_pass = False
 
 
 def camera(o):
@@ -940,6 +941,7 @@ class Export(bpy.types.RenderEngine):
                     "pixel_filter": sc.cycles.pixel_filter_type,
                     "environment": environment,
                     "camera_passes": camera_passes,
+                    "depth_alpha_threshold": dg.view_layer.pass_alpha_threshold if depth_pass else None,
                     "view_layer": dg.view_layer.name,
                     "notes": warnings,
                     "channel_bindings": channel_bindings,

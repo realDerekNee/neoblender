@@ -6,7 +6,7 @@ point preserves its existing behavior.
 
 Run every invocation under the local GPU queue. Use a fresh work directory
 per source file and build. Regenerate exports when node schemas or light controls change.
-The per-light MIS switch and bounce limit require a fresh capture.
+The per-light MIS switch, bounce limit and connected Depth pass require a fresh capture.
 The reference and export steps are outside the frame clock.
 
 ```bash
@@ -60,6 +60,22 @@ scene action or driver would otherwise replace it. The process reports the
 number of affected channels. It checks samples, seed, view and transport
 after every render. Preserve the integration host's resource limits, thread
 settings, device recovery checks and admission requirements separately.
+
+## Camera depth
+
+A compositor link from a view layer's Depth socket records that layer's
+`pass_alpha_threshold` in the capture. A uniform frame verifies the value
+before starting any clocks. Capture again after changing the link or cutoff.
+Missing depth metadata on a connected layer is an error. Layers without a
+Depth consumer keep their previous sampling path.
+
+On the adaptive path, the first draw uses the centre of the camera filter
+for single-sample depth. Lens sampling stays active. Write the first hit's
+camera-axis distance. When its surface opacity is below the layer threshold,
+a transparent continuation may replace that distance with the next hit or
+background depth. Keep earlier qualifying hits locked. A zero threshold
+retains the first surface, including a completely transparent surface.
+A background miss is represented by 1e10 in the output plane.
 
 ## Native-resolution detail gate
 

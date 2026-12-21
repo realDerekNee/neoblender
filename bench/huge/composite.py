@@ -11,7 +11,7 @@ import bpy
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrated"))
-from release_policy import PASS_INDEX, input_passes, layer_samples
+from release_policy import PASS_INDEX, input_passes, layer_samples, verify_depth_source
 
 start = time.perf_counter()
 job = json.loads(sys.argv[-1])
@@ -157,6 +157,8 @@ if job.get("live"):
         spec = json.loads((folder / "native.json").read_text())
         if spec.get("view_layer", layer) != layer:
             raise ValueError("incorrect view layer capture")
+        if job.get("uniform"):
+            verify_depth_source(images[layer], spec, sc.view_layers[layer])
         live[layer] = LiveFilm(dict(job, source=str(folder), spp=budgets[layer], requested_passes=set(images[layer])), spec)
         atexit.register(live[layer].close)
 rows = []

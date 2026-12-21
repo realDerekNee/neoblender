@@ -1410,6 +1410,11 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         seed=hash_u32(pixel^hash_u32(sid+1u));
         float4 cameraSample=next4(stream,net);
         float2 jitter=cameraSample.xy;
+#if defined(NB_CAMERA_DEPTH) && NB_ADAPTIVE
+        // In the adaptive film sample zero owns the single-sample Z pass.
+        // Use Cycles' centre filter draw, retaining the sampled lens position.
+        if(!sid)jitter=float2(.5f);
+#endif
 #if NB_FOOTPRINT && !NB_ADAPTIVE
         device const float4 *cdf=reinterpret_cast<device const float4 *>(filter);
         float4 fx=camera_cell(cdf,jitter.x,cell.x,batch.w);
@@ -1625,6 +1630,13 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
 #endif
         float4 tr=0.f;
         if(mesh.flags&1u)tr=transparency(g,leaf,regs);
+#ifdef NB_CAMERA_DEPTH
+        // As in film_write_data_passes(), a surface writes its depth first.
+        // Below the cutoff this write is provisional. Only an actual camera
+        // continuation can replace it. Never reopen an earlier opaque hit.
+        bool provisionalDepth=camera && !sid && sum.emit.w==1.e10f &&
+            avg3(saturate(1.f-tr.xyz))<cam[13].x;
+#endif
 #if NB_CAMERA_PASSES
         if(camera){
             // Mist depends on distance, whereas perspective Z is the
@@ -1682,6 +1694,10 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             float prob=avg3(tr.xyz)/max(1.e-10f,avg3(tr.xyz)+tr.w);
             if(random_f(seed)<prob){
                 if(++info.transparent>uint(cam[7].x))break;
+#ifdef NB_CAMERA_DEPTH
+                // A miss after this transparent step must yield background Z.
+                if(provisionalDepth)sum.emit.w=1.e10f;
+#endif
                 tp*=tr.xyz/prob;
                 medium=across;glow=acrossGlow;
                 r=ray(surface_offset(p,ng,r.direction),r.direction,0.f,INFINITY);

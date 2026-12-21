@@ -68,6 +68,12 @@ PASS_INDEX = {"Image": 0, "Emission": 1, "Ambient Occlusion": 2, "Environment": 
               "Mist": 4, "Depth": 5, "Noisy Image": 6, "Alpha": 7}
 
 
+def verify_depth_source(passes, spec, layer):
+    expected = layer.pass_alpha_threshold if PASS_INDEX["Depth"] in passes else None
+    if spec.get("depth_alpha_threshold") != expected or (expected is not None and not spec.get("camera_passes")):
+        raise ValueError("capture does not match the view layer depth cutoff")
+
+
 def input_passes(tree):
     """Resolve the actual supported Render Layers connections, including optional passes."""
     supported = PASS_INDEX

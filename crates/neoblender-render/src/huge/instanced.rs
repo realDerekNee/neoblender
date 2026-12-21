@@ -99,6 +99,15 @@ impl Layouts {
     }
 }
 
+fn depth_pass(has_passes: bool, threshold: Option<f32>) -> Result<Option<f32>> {
+    if let Some(alpha) = threshold {
+        if !has_passes || !(0.0..=1.0).contains(&alpha) {
+            return Err("invalid view layer depth alpha threshold".into());
+        }
+    }
+    Ok(threshold)
+}
+
 #[derive(Deserialize)]
 struct Spec {
     basis: String,
@@ -112,6 +121,9 @@ struct Spec {
     environment: Option<[u32; 2]>,
     #[serde(default)]
     camera_passes: Option<[f32; 4]>,
+    /// A connected Depth socket uses the evaluated layer's alpha cutoff.
+    #[serde(default)]
+    depth_alpha_threshold: Option<f32>,
     #[serde(default)]
     pixel_filter: footprint::Filter,
     lamps: Vec<[[f32; 4]; 6]>,
@@ -633,6 +645,12 @@ fn render_inner<'scope>(
         u8::from(spec.environment.is_some()),
         u8::from(extended_film)
     );
+    let depth_cutoff = depth_pass(spec.camera_passes.is_some(), spec.depth_alpha_threshold)?;
+    let debug = if extended_film && depth_cutoff.is_some() {
+        format!("{debug}#define NB_CAMERA_DEPTH 1\n")
+    } else {
+        debug
+    };
     let light_code = lamp_defines(&spec.lamps);
     let debug = format!("{debug}{light_code}");
     let ranged = !spec.lamp_ranges.is_empty();
@@ -946,6 +964,9 @@ fn render_inner<'scope>(
     camera.push([left as f32, top as f32, full.0 as f32, full.1 as f32]);
     camera.push(world);
     camera.push(spec.camera_passes.unwrap_or_default());
+    if let Some(cutoff) = depth_cutoff {
+        camera.push([cutoff, 0., 0., 0.]);
+    }
     let mut cam = buf_with(d, &camera).ok_or("camera")?;
     let output_size = (w * h) as usize * if extended_film { 64 } else { 48 };
     let film = d
@@ -1795,6 +1816,7 @@ fn render_inner<'scope>(
     report["lamp_defines"] = json!(light_code);
     report["distance_lights"] = json!(spec.lamp_ranges.iter().filter(|r| r[1] != 0.).count());
     report["camera_passes"] = json!(spec.camera_passes);
+    report["depth_alpha_threshold"] = json!(depth_cutoff);
     report["material_queries"] = json!(features.queries);
     if updates.is_some() {
         report["frame_updates"] = Value::Array(frame_updates);
@@ -1988,11 +2010,25 @@ mod tests {
     }
 
     #[test]
+    fn depth_cutoff_belongs_to_an_extended_film() {
+        for alpha in [0., 0.5, 1.] {
+            assert_eq!(depth_pass(true, Some(alpha)).unwrap(), Some(alpha));
+            assert!(depth_pass(false, Some(alpha)).is_err());
+        }
+        for alpha in [-0.01, 1.01, f32::NAN, f32::INFINITY] {
+            assert!(depth_pass(true, Some(alpha)).is_err());
+        }
+        assert_eq!(depth_pass(false, None).unwrap(), None);
+        assert_eq!(depth_pass(true, None).unwrap(), None);
+    }
+
+    #[test]
     fn delta_must_preserve_bindings_and_indices() {
         let m = material(0);
         let mut spec = Spec {
             environment: None,
             camera_passes: None,
+            depth_alpha_threshold: None,
             pixel_filter: Default::default(),
             basis: "catmull_rom".into(),
             width: 16,
