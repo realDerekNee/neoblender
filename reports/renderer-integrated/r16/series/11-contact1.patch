@@ -1,0 +1,194 @@
+diff --git a/bench/production/contact_probe.py b/bench/production/contact_probe.py
+new file mode 100644
+index 00000000..dfd86470
+--- /dev/null
++++ b/bench/production/contact_probe.py
+@@ -0,0 +1,112 @@
++"""Check transport through a gap smaller than the generic numerical offset.
++
++A closed translucent slab and a matte box see a uniform sky. Lowering the
++box by half a millimeter should not significantly alter the center of the
++slab. A black backing isolates light that never visits the gap. Run inside
++the benchmark FIFO after building the production example.
++"""
++import argparse
++import json
++import os
++import sys
++from pathlib import Path
++
++import numpy as np
++
++SIZE = 64
++GAPS = {"near": 4e-6, "far": 5e-4}
++
++
++def box(r, bottom, top):
++    vertices = []
++    for axis in range(3):
++        for sign in (1, -1):
++            normal = np.eye(3)[axis] * sign
++            axes = np.array([[1, 0, 0], [0, 1, 0], [0, 0, 1]])
++            a = axes[(axis + 1) % 3]
++            b = axes[(axis + 2) % 3] * sign
++            for u, v in [(0, 0), (1, 0), (1, 1), (0, 0), (1, 1), (0, 1)]:
++                x, y, z = normal + a * (2 * u - 1) + b * (2 * v - 1)
++                vertices.append([x * r, y * r, top if z > 0 else bottom, *normal, u, v])
++    return np.asarray(vertices, dtype="<f4")
++
++
++def scene(folder, gap, backing):
++    folder.mkdir(parents=True, exist_ok=False)
++    slab = box(4, 0, 0.03)
++    floor = box(8, -0.2, -gap)
++    np.concatenate([slab, floor]).tofile(folder / "geometry.bin")
++    spec = {
++        "width": SIZE, "height": SIZE, "exposure": 0, "bounces": 9,
++        "limits": {"bounces": [8, 8, 8], "clamp": [0, 0], "width": 1, "blur": 0},
++        "camera": {
++            "id": "cam", "position": [0, 0, 2.5], "target": [0, 0, 0],
++            "up": [0, 1, 0], "lens_mm": 50, "sensor_width_mm": 36,
++            "dof_fstop": None, "dof_focus_dist": 2.5,
++        },
++        "near": 0.01, "shift": [0, 0], "lights": [], "profiles": [], "portals": [],
++        "environment": {"bg_color": [1, 1, 1], "strength": 1},
++        "materials": {
++            "slab": {
++                "base_color": [0.7, 0.55, 0.45], "ior": 1.3, "roughness": 0.3,
++                "subsurface_weight": 1, "subsurface_radius": [2.5, 0.45, 0.2],
++                "refract_entry": True,
++            },
++            "floor": {"base_color": [backing] * 3, "roughness": 1, "ior": 1},
++        },
++        "blocks": [["slab", 12], ["floor", 12]],
++    }
++    (folder / "scene.json").write_text(json.dumps(spec, indent=2))
++
++
++def measure(path):
++    with path.open("rb") as f:
++        assert tuple(np.fromfile(f, dtype="<u4", count=2)) == (SIZE, SIZE)
++        rgb = np.fromfile(f, dtype="<f4").reshape(3, SIZE, SIZE, 3)[0]
++    assert np.isfinite(rgb).all()
++    return rgb.mean(axis=(0, 1), dtype="d")
++
++
++def compare(samples):
++    wall = samples["white_far"] - samples["black_far"]
++    close = samples["white_near"] - samples["black_near"]
++    drift = abs(samples["black_near"] - samples["black_far"])
++    passed = wall[0] > 0.08 and abs(close[0] - wall[0]) < 0.02 * wall[0] and drift.max() < 0.004
++    return dict(far=wall.tolist(), near=close.tolist(), black_error=drift.tolist(), passed=bool(passed))
++
++
++def run(root, binary, launch):
++    root.mkdir(parents=True, exist_ok=False)
++    samples = {}
++    for color, albedo in (("black", 0), ("white", 0.8)):
++        for name, gap in GAPS.items():
++            tag = f"{color}_{name}"
++            folder = root / tag
++            scene(folder, gap, albedo)
++            job = dict(out=str(folder), name="gap", height=SIZE, ref=True, probe=True,
++                       runs=2, spp=256, seed=107, tag="gap", profile="scene")
++            os.environ.update(
++                NB_RENDER_CORE="1", NB_DUMP_AOV=str(folder / "probe"), NB_ADAPTIVE="0",
++                NB_CLAMP_INDIRECT="0", NB_FILTER_GLOSSY="0", NB_BENCH_STOP_ON_RESET="1",
++            )
++            code = launch([str(binary), json.dumps(job)], worker_nice=12)
++            if code:
++                return code
++            samples[tag] = np.mean([measure(folder / f"gap-{i}.aov") for i in range(2)], axis=0)
++    result = compare(samples)
++    result["linear"] = {k: v.tolist() for k, v in samples.items()}
++    (root / "results.json").write_text(json.dumps(result, indent=2))
++    print(result)
++    return 0 if result["passed"] else 1
++
++
++if __name__ == "__main__":
++    sys.path.insert(0, str(Path("bench/core").resolve()))
++    import quiet
++
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("out", type=Path)
++    parser.add_argument("--binary", type=Path, default=Path("target/release/examples/production"))
++    args = parser.parse_args()
++    quiet.ALLOWED.add("production")
++    sys.exit(run(args.out.resolve(), args.binary, quiet.main))
+diff --git a/crates/neoblender-render/src/metal_pt.metal b/crates/neoblender-render/src/metal_pt.metal
+index ee062971..ce499392 100644
+--- a/crates/neoblender-render/src/metal_pt.metal
++++ b/crates/neoblender-render/src/metal_pt.metal
+@@ -3391,7 +3391,9 @@ inline bool possible_pair_uv(TriV tv,float2 uv) {
+ // substrate ahead of the dielectric. Only the beauty ray path uses this
+ // ordering helper (guide kernels have separate buffer layouts).
+ inline HitG beauty_hit(thread const Accels &A, thread const Ctx &c, float3 o, float3 d, uint skip, thread uint &left) {
+-    bool check_source = FC_SOURCE_QUERY && c.P->precise_hit && departing(skip);
++    // A walk can leave an opaque object within one origin offset of its
++    // neighbor. Only a hit on the source face needs a filtered retrace.
++    bool check_source = ((FC_SOURCE_QUERY && c.P->precise_hit) || (FC_PATH_FEATURES & 1u)) && departing(skip);
+     HitG h=closest_hit(A,c,o,d,check_source ? 0xffffffffu : skip, left);
+     if (check_source && h.hit && h.tri == (skip & SURFACE_TRI_MASK))
+         h=other_face(A,c,o,d,h.tri,INFINITY,false, left);
+@@ -3976,7 +3978,7 @@ struct PathState {
+     float mis_pdf, min_ray_pdf, path_len, mis_distance, prim_depth, raster_depth;
+     float ray_spread, footprint;
+     uint bounce, n_diff, n_gloss, n_trans, n_transp, n_vol, guard, skip_tri;
+-    bool camera_ray, terminate_next, aov_open, glossy_ray, diffuse_ray;
++    bool camera_ray, terminate_next, aov_open, glossy_ray, diffuse_ray, walk_contact;
+     // Only the experimental path sampler consumes these at the first real hit.
+     float3 surface_n;
+     float surface_rough, surface_distance, guide_distance;
+@@ -4001,6 +4003,7 @@ inline void path_init(thread PathState &st, constant Params &P, float3 o, float3
+     st.mis_pdf = 0.0f; st.min_ray_pdf = FLT_MAX; st.path_len = 0.0f; st.mis_distance = 0.0f; st.prim_depth = 65000.0f; st.raster_depth=-1.f;
+     st.bounce = 0; st.n_diff = 0; st.n_gloss = 0; st.n_trans = 0; st.n_transp = 0; st.n_vol = 0; st.guard = 0;
+     st.skip_tri = 0xffffffffu;
++    st.walk_contact = false;
+     st.rtype = RV_CAMERA;
+     st.camera_ray = true; st.glossy_ray=false; st.diffuse_ray=false; st.terminate_next = false; st.aov_open = true;
+     st.surface_distance=65000.f; st.guide_distance=65000.f;
+@@ -5066,6 +5069,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
+     float3 o = st.o, d = st.d;
+     {
+         uint incoming_skip = st.skip_tri;
++        bool from_walk = st.walk_contact;
++        st.walk_contact = false;
+         uint left = QUERY_LIMIT;
+         HitG h = beauty_hit(accel, c, o, d, incoming_skip, left);
+         if (!left) { record_limit(limits, 0u); return false; }
+@@ -5526,6 +5531,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
+             }
+         }
+
++        bool walk_exit = false;
+         // Split the diffuse lobe after computing surface Fresnel and the
+         // denoising guides. A walk exits at a new surface with its own NEE,
+         // shadow test and indirect continuation. Coat/specular stay at entry.
+@@ -5556,6 +5562,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
+                     entry = to_world(sample_cos_hemisphere(u.y,u.z),t,b,-ng);
+                 }
+                 if (!random_walk(accel,c,tri.mat,m.color2.xyz,base,ng,u,entry,p,h,gain,seed,s,limits)) return false;
++                walk_exit = true;
+                 tri = c.tris[h.tri];
+                 // As in Cycles the exiting segment is reversed before
+                 // shading. Its original direction is now the incoming Wi.
+@@ -5755,6 +5762,18 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
+         } else {
+             st.o = offset_ray(p, dot(ng, wo) >= 0.0f ? ng : -ng);
+             st.skip_tri = departure_id(P, h.tri);
++            // A transmitted path can cross a gap twice, first at the walk
++            // exit and again after reflecting from the adjacent surface.
++            // Keep its true origin while the previous point is within the
++            // normal displacement of this offset. Preserve the edge guard
++            // and both special glass cases above.
++            if ((FC_PATH_FEATURES & 1u) && (walk_exit || from_walk) && h.tri < SURFACE_TRI_MASK &&
++                min(1.f - h.u - h.v, min(h.u,h.v)) > 2.e-7f &&
++                (walk_exit || abs(dot(ng,d))*h.t <= abs(dot(ng,st.o-p)))) {
++                st.o = p;
++                st.skip_tri = h.tri | SOURCE_ALPHA_BIT;
++                st.walk_contact = true;
++            }
+         }
+         st.d = wo;
+     }

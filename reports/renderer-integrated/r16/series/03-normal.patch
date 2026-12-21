@@ -1,0 +1,318 @@
+diff --git a/bench/production/materials.py b/bench/production/materials.py
+index 4b74eb20..743bb51b 100644
+--- a/bench/production/materials.py
++++ b/bench/production/materials.py
+@@ -1005,6 +1005,10 @@ class Materials:
+                 issues.append("object fBM with compact ray differential")
+             else:
+                 issues.append("bump omitted")
++        # Cycles always blocks reflection across the original smooth
++        # normal. Only the extra softening is optional (on by default).
++        if "normal_tile" in rec and not getattr(getattr(mat, "cycles", None), "use_bump_map_correction", True):
++            rec["use_bump_map_correction"] = False
+         if any(
+             a.type == "OUTPUT_MATERIAL" and a.is_active_output and a.inputs["Displacement"].is_linked
+             for a in mat.node_tree.nodes
+diff --git a/bench/production/normal_boundary_probe.py b/bench/production/normal_boundary_probe.py
+new file mode 100644
+index 00000000..f207dc5d
+--- /dev/null
++++ b/bench/production/normal_boundary_probe.py
+@@ -0,0 +1,84 @@
++"""Check the smooth-normal boundary of a resolved tangent-space map.
++
++Four coplanar strips use the same normal texture. The first two strips
++face away from a grazing lamp before applying the map. They must remain
++dark, even when softening is disabled. The other two strips share an
++upward normal and isolate the optional GGX smoothing term.
++"""
++import argparse
++import json
++import os
++from pathlib import Path
++import struct
++import sys
++
++import numpy as np
++from PIL import Image
++
++import cloth_side_probe
++
++
++def scene(folder):
++    cloth_side_probe.scene(folder)
++    spec = json.loads((folder / "scene.json").read_text())
++    spec["materials"].clear()
++    spec["blocks"].clear()
++    Image.new("RGB", (8, 8), (230, 128, 204)).save(folder / "map0.png")
++    with (folder / "geometry.bin").open("wb") as f:
++        for i, name in enumerate(("rear", "rear_hard", "soft", "hard")):
++            nx, nz = (-0.6, 0.8) if i < 2 else (0, 1)
++            spec["materials"][name] = dict(
++                base_color=[0.8] * 3,
++                metallic=0,
++                roughness=0.6,
++                ior=1,
++                normal_tile=0,
++                data_normal=True,
++                use_bump_map_correction=not name.endswith("hard"),
++            )
++            spec["blocks"].append([name, 2])
++            for u, v in [(0, 0), (1, 0), (1, 1), (0, 0), (1, 1), (0, 1)]:
++                f.write(struct.pack("<8f", 2 * u - 1, (i + v) * 0.5 - 1, 0, nx, 0, nz, u, v))
++    (folder / "scene.json").write_text(json.dumps(spec, indent=2))
++
++
++def run(folder, binary, launch):
++    scene(folder)
++    job = dict(
++        out=str(folder), name="normal", height=96, ref=True, probe=True,
++        runs=1, spp=8, seed=42, tag="normal", profile="scene",
++    )
++    os.environ.update(
++        NB_RENDER_CORE="1", NB_DUMP_AOV=str(folder / "probe"), NB_ADAPTIVE="0",
++        NB_CLAMP_INDIRECT="0", NB_FILTER_GLOSSY="0", NB_BENCH_STOP_ON_RESET="1",
++    )
++    result = launch([str(binary), json.dumps(job)], worker_nice=12)
++    if result:
++        return result
++    rows = []
++    for i in range(job["runs"]):
++        with (folder / f"normal-{i}.aov").open("rb") as f:
++            assert struct.unpack("<II", f.read(8)) == (96, 96)
++            rgb = np.fromfile(f, dtype="<f4").reshape(3, 96, 96, 3)[0]
++        assert np.isfinite(rgb).all()
++        # Camera looks along -Z. Compare identical X coordinates on each strip.
++        hard, soft, rear_hard, rear = (
++            float(rgb[y - 5:y + 5, 42:54].mean(dtype="d")) for y in (9, 35, 61, 87)
++        )
++        passed = max(abs(rear), abs(rear_hard)) < 1e-7 and 0.001 < soft < hard
++        rows.append(dict(hard=hard, soft=soft, rear=rear, rear_hard=rear_hard, passed=passed))
++    (folder / "results.json").write_text(json.dumps(rows, indent=2))
++    print(rows)
++    return 0 if all(v["passed"] for v in rows) else 1
++
++
++if __name__ == "__main__":
++    sys.path.insert(0, str(Path("bench/core").resolve()))
++    import quiet
++
++    p = argparse.ArgumentParser(description=__doc__)
++    p.add_argument("out", type=Path)
++    p.add_argument("--binary", type=Path, default=Path("target/release/examples/production"))
++    args = p.parse_args()
++    quiet.ALLOWED.add("production")
++    sys.exit(run(args.out.resolve(), args.binary, quiet.main))
+diff --git a/crates/neoblender-render/examples/production.rs b/crates/neoblender-render/examples/production.rs
+index f0b482bf..00a52417 100644
+--- a/crates/neoblender-render/examples/production.rs
++++ b/crates/neoblender-render/examples/production.rs
+@@ -326,8 +326,12 @@ fn main() {
+     let mut levels = std::collections::BTreeMap::new();
+     let mut fresnel = std::collections::BTreeMap::new();
+     let mut fields = std::collections::BTreeMap::new();
++    let mut hard_normal_boundaries = std::collections::BTreeSet::new();
+     let mut noise = std::collections::BTreeMap::new();
+     for (name, mat) in spec["materials"].as_object().unwrap() {
++        if mat["use_bump_map_correction"] == false {
++            hard_normal_boundaries.insert(name.clone());
++        }
+         if let Some(curve) = mat.get("facing_table") {
+             facing.insert(name.clone(), serde_json::from_value(curve.clone()).unwrap());
+         }
+@@ -591,6 +595,7 @@ fn main() {
+                 .with_glossy(&glossy)
+                 .with_beckmann(&beckmann)
+                 .without_shadows(&no_shadow)
++                .with_hard_normal_boundaries(&hard_normal_boundaries)
+                 .with_filtered_bump(&filtered)
+                 .with_height_fields(&heights)
+                 .unwrap()
+diff --git a/crates/neoblender-render/src/metal_pt.metal b/crates/neoblender-render/src/metal_pt.metal
+index 5c78dea6..bea390a8 100644
+--- a/crates/neoblender-render/src/metal_pt.metal
++++ b/crates/neoblender-render/src/metal_pt.metal
+@@ -11,6 +11,8 @@ using namespace raytracing;
+ #define MATERIAL_TINTED_GLOSS (1u << 29)
+ #define MATERIAL_NOISE_BUMP (1u << 30)
+ #define TEXTURE_ALPHA_GLOSS (1u << 3)
++#define TEXTURE_HARD_BOUNDARY (1u << 4)
++#define TEXTURE_TANGENT_DATA (1u << 5)
+ #define PI_F 3.14159265358979323846f
+ #define TAU_F 6.28318530717958647692f
+ #define INV_PI_F 0.31830988618379067154f
+@@ -1489,11 +1491,11 @@ inline float3 fiber_sample(thread const Lobe &l,float3 wi,float4 u, thread uint
+ }
+
+ // returns f*cos in xyz, pdf in w
+-inline float bump_visibility(float3 reference,float3 normal,float3 wo) {
++inline float bump_visibility(float3 reference,float3 normal,float3 wo,bool smooth=true) {
+     if (is_zero(reference)) return 1.f;
+     float z=dot(reference,wo), alignment=dot(reference,normal);
+     if (z*alignment<0.f) return 0.f;
+-    if (abs(alignment)>=1.f || abs(z)>=1.f) return 1.f;
++    if (!smooth || abs(alignment)>=1.f || abs(z)>=1.f) return 1.f;
+     if (abs(z)<1.e-6f) return 0.f;
+     float a2=saturate(.125f*(1.f/max(1.e-12f,alignment*alignment)-1.f));
+     return 1.f/(1.f+ggx_lambda(z,a2));
+@@ -1538,7 +1540,9 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
+         float c = dot(n, wo);
+         if (c <= 0.0f) return float4(0);
+         // GGX masking changes the value, never the proposal density.
+-        float shadow=l.eta==0.f ? bump_visibility(l.tint,n,wo) : 1.f;
++        // Diffuse has no IOR. Zero encodes a smoothed bump boundary,
++        // negative a hard one, and positive an ordinary unperturbed lobe.
++        float shadow=l.eta<=0.f ? bump_visibility(l.tint,n,wo,l.eta==0.f) : 1.f;
+         if (shadow==0.f) return float4(0);
+         return float4(l.weight * (c * INV_PI_F*shadow), c * INV_PI_F);
+     }
+@@ -1749,6 +1753,23 @@ inline void add_lobe(thread const Lobe &l, float3 wi, float3 wo, bool trans,
+     }
+ }
+
++// A tangent normal may point towards light below the original smooth
++// surface. Keep the face-forward, pre-map normal for Cycles' visibility
++// test. Do this before merging the independent second Principled shader.
++// The glossy test belongs only to evaluation, see eval_closure().
++inline void bound_mapped_lobes(thread Closure &cl, float3 smooth_n, bool soften) {
++    for (uint i=0; i<(FC_FIXED_LOBES ? MAX_LOBES : cl.n); ++i) {
++        thread Lobe &l=cl.lobes[i];
++        if (l.sw<=0.f) continue;
++        if (l.kind==K_DIFFUSE) {
++            l.eta=soften ? 0.f : -1.f;
++            l.tint=smooth_n;
++        } else if (l.kind==K_SPEC) {
++            l.tint=smooth_n;
++        }
++    }
++}
++
+ inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo, uint sampled=0xffffffffu,
+                            thread float *diffuse_share=nullptr, uint hidden=0u) {
+     bool geo_trans = dot(c.ng, wo) < 0.0f;
+@@ -5388,6 +5409,12 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
+             pair_mix = next1(s)<pair_mix ? 1.f : 0.f;
+         float reflection = bypass ? 1.f : (pane ? angle.w : 0.f);
+         Closure cl = build_closure(P.transport.directional != 0, st.diffuse_ray ? P.transport.caustics : 3u, m, c.tab, base, rough, coat_roughness, surface_ior, n, ng, wi, backfacing, blur, st.aov_open, aov, metal, emission, unlit, sheen_n, backfacing ? -coat_n : coat_n,1.f-pair_mix-reflection);
++        // Height fields carry their own reference. Cone-filtered maps
++        // represent a distribution, not a single resolved tangent normal.
++        if (FC_HAS_TEXTURE && use_directional(cl) && !fiber && !(m.flags & (64u|524288u)) &&
++            (c.texmats[tri.mat].ids1.w & TEXTURE_TANGENT_DATA)) {
++            bound_mapped_lobes(cl, backfacing ? -smooth_n : smooth_n, !(c.texmats[tri.mat].ids1.w & TEXTURE_HARD_BOUNDARY));
++        }
+         if (reflection>0.f) {
+             float alpha=m.color2.y*m.color2.y;
+             float3 tint=angle.xyz*reflection;
+diff --git a/crates/neoblender-render/src/metal_pt.rs b/crates/neoblender-render/src/metal_pt.rs
+index 770a8739..4db48b60 100644
+--- a/crates/neoblender-render/src/metal_pt.rs
++++ b/crates/neoblender-render/src/metal_pt.rs
+@@ -681,12 +681,16 @@ struct TextureBuffers {
+ const MATERIAL_TINTED_GLOSS: u32 = 1 << 29;
+ const MATERIAL_NOISE_BUMP: u32 = 1 << 30;
+ const TEXTURE_ALPHA_GLOSS: u32 = 1 << 3;
++// Use texture flags: all upper material bits are allocated, including tinted gloss at 29.
++const TEXTURE_HARD_BOUNDARY: u32 = 1 << 4;
++const TEXTURE_TANGENT_DATA: u32 = 1 << 5;
+
+ fn texture_buffers(
+     dev: &ProtocolObject<dyn MTLDevice>,
+     ctx: &crate::pathtracer::Ctx,
+     levels: Option<&std::collections::BTreeMap<usize, crate::textures::LoadedMap>>,
+     alpha_gloss: &[usize],
++    hard_boundaries: &[usize],
+ ) -> Result<TextureBuffers, String> {
+     use crate::textures::LoadedMap;
+     let mut pixels = Vec::<u32>::new();
+@@ -747,6 +751,12 @@ fn texture_buffers(
+                 add(m.ao.as_ref())?,
+                 1 | ((m.transparent as u32) << 1) | ((m.unlit as u32) << 2),
+             ];
++            // Capture marks resolved tangent maps as data. A color-managed
++            // chart is a baked approximation that can also encode a Bump
++            // node. It has no source tangent normal to constrain here.
++            if m.normal.as_ref().is_some_and(|normal| !normal.spec.srgb) {
++                tm.ids1[3] |= TEXTURE_TANGENT_DATA;
++            }
+             tm.factors = [m.scale[0], m.scale[1], m.ao_strength, m.alpha_test];
+         }
+         if let Some(map) = levels.and_then(|l| l.get(&mats.len())) {
+@@ -760,6 +770,9 @@ fn texture_buffers(
+         if alpha_gloss.contains(&mats.len()) {
+             tm.ids1[3] |= TEXTURE_ALPHA_GLOSS;
+         }
++        if hard_boundaries.contains(&mats.len()) && tm.ids1[1] != u32::MAX {
++            tm.ids1[3] |= TEXTURE_HARD_BOUNDARY;
++        }
+         mats.push(tm);
+     }
+     let bg = add(ctx.camera_background_map.as_ref())?;
+@@ -3531,6 +3544,7 @@ pub(crate) struct StillBuffers {
+     pub(crate) node_images: crate::material_nodes::Atlas,
+     pub(crate) nodes: Vec<(usize, crate::material_nodes::Program)>,
+     no_shadow: Vec<usize>,
++    hard_normal_boundaries: Vec<usize>,
+     pub(crate) lamp_flags: Vec<(bool, bool, Option<u32>)>,
+     pub(crate) glossy: Vec<usize>,
+     pub(crate) ramps: Vec<(usize, Vec<[f32; 4]>, Option<[f32; 2]>)>,
+@@ -3570,6 +3584,10 @@ impl StillBuffers {
+         self.geometry = None;
+         Ok(())
+     }
++    pub(crate) fn set_hard_normal_boundaries(&mut self, materials: Vec<usize>) {
++        self.hard_normal_boundaries = materials;
++        self.textures = None;
++    }
+     pub(crate) fn clear_ramps(&mut self) {
+         self.ramps.clear();
+         self.geometry = None;
+@@ -4691,11 +4709,13 @@ fn render_attempt(
+         None
+     } else if let Some(state) = still {
+         if state.textures.is_none() {
+-            state.textures = Some(texture_buffers(dev, ctx, Some(&state.spec_levels), &state.alpha_gloss)?);
++            state.textures = Some(texture_buffers(
++                dev, ctx, Some(&state.spec_levels), &state.alpha_gloss, &state.hard_normal_boundaries,
++            )?);
+         }
+         state.textures.as_ref()
+     } else {
+-        transient = texture_buffers(dev, ctx, None, &[])?;
++        transient = texture_buffers(dev, ctx, None, &[], &[])?;
+         Some(&transient)
+     };
+     let raster = params.raster_lighting.iter().any(|x| *x != 0.);
+@@ -7993,7 +8013,7 @@ impl GpuAnimSession {
+                 || ctx.camera_background_map.is_some()
+                 || ctx.raster_fog.is_some()
+             {
+-                Some(texture_buffers(dev, ctx, None, &[])?)
++                Some(texture_buffers(dev, ctx, None, &[], &[])?)
+             } else {
+                 None
+             },
+diff --git a/crates/neoblender-render/src/pathtracer/prepared.rs b/crates/neoblender-render/src/pathtracer/prepared.rs
+index 09bdb9d4..f4e2438e 100644
+--- a/crates/neoblender-render/src/pathtracer/prepared.rs
++++ b/crates/neoblender-render/src/pathtracer/prepared.rs
+@@ -629,6 +629,20 @@ impl<'a> PreparedMetalStill<'a> {
+         Ok(self)
+     }
+
++    /// Disable diffuse bump smoothing for the named tangent-space maps.
++    /// The unperturbed surface still bounds reflection on both settings.
++    pub fn with_hard_normal_boundaries(mut self, names: &std::collections::BTreeSet<String>) -> Self {
++        self.buffers.set_hard_normal_boundaries(
++            self.ctx
++                .mats
++                .iter()
++                .enumerate()
++                .filter_map(|(i, mi)| names.contains(&mi.m.name).then_some(i))
++                .collect(),
++        );
++        self
++    }
++
+     /// For subpixel displacement the averaged normal can approach zero.
+     /// Treat the first moment of an isotropic chart as a cone inclination.
+     /// Keep ordinary coherent maps, including seams and macro normals, intact.

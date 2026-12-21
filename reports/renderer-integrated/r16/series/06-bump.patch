@@ -1,0 +1,189 @@
+diff --git a/bench/production/height_fields.py b/bench/production/height_fields.py
+index cce5b813..40a6e7d0 100644
+--- a/bench/production/height_fields.py
++++ b/bench/production/height_fields.py
+@@ -353,7 +353,7 @@ def pack(a, b):
+     return np.rint(xy.clip(0, 1) * 65535).astype(">u2").view(np.uint8)
+
+
+-def stage(out, index, inputs, limit=None):
++def stage(out, index, inputs, limit=None, *, pending_blue=None):
+     params, primary, secondary, disp = inputs
+     if isinstance(secondary, ModulatedBlue):
+         # Preserve both height derivatives on the original displacement
+@@ -388,7 +388,11 @@ def stage(out, index, inputs, limit=None):
+         if not disp:
+             a = shrink(a, limit)
+     b = pixels(disp, 2) if disp else np.zeros_like(a)
+-    if secondary:
++    if secondary and params[3] == 1 and pending_blue is not None:
++        # The base color pass may retain this exact image as encoded bytes.
++        # Delay both decoding and resampling until we know the final layout.
++        pending_blue[index] = secondary
++    elif secondary:
+         # Mixed height sockets may have different image resolutions.
+         np.save(
+             out / f"field{index}-blue.npy", pixels(secondary, 2), allow_pickle=False
+@@ -397,6 +401,21 @@ def stage(out, index, inputs, limit=None):
+     return params
+
+
++def resolve_blue(out, rec, image, base_image):
++    """Reuse the unmodulated sRGB base only when both lookups have identical UVs."""
++    params = rec["height_field"]
++    if (
++        params[3] == 1
++        and base_image is not None
++        and base_image == image
++        and rec.get("encoded_base")
++        and not any(rec.get(k) for k in ("base_repeat", "normal_repeat", "uv_repeat"))
++    ):
++        params[3] = 5
++    else:
++        np.save(out / f"field{rec['normal_tile']}-blue.npy", pixels(image, 2), allow_pickle=False)
++
++
+ def finish(out, table):
+     from PIL import Image
+
+diff --git a/bench/production/materials.py b/bench/production/materials.py
+index 16559376..499c3e15 100644
+--- a/bench/production/materials.py
++++ b/bench/production/materials.py
+@@ -1096,7 +1096,7 @@ class Materials:
+             self.audit[key]["approximations"].remove("quadratic emission area mean")
+
+     def bake(self, source_scene, size=384):
+-        from height_fields import plan, stage, stage_product
++        from height_fields import plan, product_inputs, resolve_blue, stage, stage_product
+         from surface_maps import stage_bump, stage_cutout, stage_direct_uv, stage_pair, stage_plane, stage_two_scales
+
+         limit = source_scene.cycles.texture_limit_render if source_scene.render.use_simplify else "OFF"
+@@ -1115,6 +1115,7 @@ class Materials:
+             info["original_texture_space"] = [list(plane[2]), list(plane[3]), plane[4]]
+             for block in blocks:
+                 block[0] = variant
++        pending_blue = {}
+         for key, rec in self.table.items():
+             stage_pair(out, rec, self.tiles, limit)
+             if stage_cutout(out, rec, self.tiles, limit):
+@@ -1131,7 +1132,9 @@ class Materials:
+             ):
+                 mat = self.tiles[rec["normal_tile"]][0]
+                 fields = plan(mat, rec.get("uv_repeat") or rec.get("normal_repeat"))
+-                if fields and (params := stage(out, rec["normal_tile"], fields, limit)) is not None:
++                if fields and (params := stage(
++                    out, rec["normal_tile"], fields, limit, pending_blue=pending_blue
++                )) is not None:
+                     rec["height_field"] = params
+                     issues = self.audit[key]["approximations"]
+                     issues[:] = [
+@@ -1171,6 +1174,7 @@ class Materials:
+         # A multiply of a native sRGB image by a grayscale data texture
+         # cannot be collapsed before filtering. Keep each texture grid.
+         # Reserve ordinary map slots so snapshot validation covers both.
++        base_images = {}
+         for rec in self.table.values():
+             base = rec.get("base_tile")
+             if (
+@@ -1192,10 +1196,13 @@ class Materials:
+             factor = stage_product(out, base, mask, socket, limit)
+             if factor is not None:
+                 rec.update(encoded_base=True, multiplier_tile=mask, multiplier_strength=factor)
++                base_images[base] = product_inputs(socket, None)[0]
+                 self.tiles[base] = (mat, node, index, "Native")
+                 self.tiles.append(self.tiles[base])
+         for rec in self.table.values():
+             base = rec.get("base_tile")
++            if "height_field" in rec and rec["normal_tile"] in pending_blue:
++                resolve_blue(out, rec, pending_blue.pop(rec["normal_tile"]), base_images.get(base))
+             if base is not None and sum(m.get("base_tile") == base for m in self.table.values()) == 1:
+                 stage_direct_uv(out, rec, self.tiles, limit)
+         self.stage_emitters(limit)
+diff --git a/bench/production/test_height_fields.py b/bench/production/test_height_fields.py
+index 9eba453a..da68f93f 100644
+--- a/bench/production/test_height_fields.py
++++ b/bench/production/test_height_fields.py
+@@ -14,6 +14,7 @@ from height_fields import (
+     pixels,
+     plan,
+     product_pixels,
++    resolve_blue,
+     shrink,
+     stage,
+     stage_product,
+@@ -276,6 +277,37 @@ class HeightFields(unittest.TestCase):
+             x, [[0.25 * 0.7152, 0.25 * 0.7152, 0.75 * 0.7152, 0.75 * 0.7152]], rtol=1e-6
+         )
+
++    def test_nested_mix_reuses_only_an_identical_unscaled_base(self):
++        a = self.byte_image([[[36] * 3, [122] * 3]], "Non-Color")
++        base = self.byte_image([[[45, 60, 255]], [[23, 0, 0]], [[32, 10, 124]]])
++        other = self.byte_image([[[45, 60, 21]]])
++        for target, repeat, encoded, expected in [
++            (base, None, True, 5),
++            (other, None, True, 1),
++            (base, 2, True, 1),
++            (base, None, False, 1),
++        ]:
++            with tempfile.TemporaryDirectory() as p:
++                folder = Path(p)
++                delayed = {}
++                args = ([0.2, 1, 1, 1], a, base, a)
++                params = stage(folder, 4, args, 2, pending_blue=delayed)
++                self.assertEqual(list(delayed), [4])
++                self.assertFalse((folder / "field4-blue.npy").exists())
++                mat = dict(normal_tile=4, height_field=params, base_tile=0,
++                           encoded_base=encoded, normal_repeat=repeat)
++                resolve_blue(folder, mat, delayed[4], target)
++                self.assertEqual(params[3], expected)
++                finish(folder, {"A": mat, "shadow": mat.copy()})
++                self.assertFalse(list(folder.glob("*.npy")))
++                with Image.open(folder / "map4.png") as im:
++                    fields = np.asarray(im).view(">u2").astype("f") / 65535.0
++                np.testing.assert_allclose(fields[..., 1], pixels(a, 2), atol=1 / 65535)
++                if expected == 5:
++                    np.testing.assert_allclose(fields[..., 0], pixels(a), atol=1 / 65535)
++                else:
++                    self.assertGreater(np.max(abs(fields[..., 0] - pixels(a))), 0.1)
++
+     def test_nested_mix_shared_tile(self):
+         a = np.array([[0.5, 0.2], [0.4, 0.1]], "f")
+         with tempfile.TemporaryDirectory() as p:
+diff --git a/crates/neoblender-render/src/metal_pt.metal b/crates/neoblender-render/src/metal_pt.metal
+index 1c7bb387..032b50d3 100644
+--- a/crates/neoblender-render/src/metal_pt.metal
++++ b/crates/neoblender-render/src/metal_pt.metal
+@@ -4990,8 +4990,17 @@ inline float3 height_normal(thread const Ctx &c,uint tri,float u,float v,float3
+     float2 b=surface_heights(c,id,uv+dx);
+     float2 d=surface_heights(c,id,uv+dy);
+     float2 heights=float2(b.x,d.x)-a.x;
++    // A nested RGB mix can read Blue from the original sRGB base.
++    // Filter the bytes on their own grid, then decode, then mix heights.
++    if (params.w==5.f) {
++        uint color=c.texmats[c.tris[tri].mat].ids0.x;
++        float center=decode_byte_color(sample_image(c,color,uv).xyz).b;
++        float2 other=float2(decode_byte_color(sample_image(c,color,uv+dx).xyz).b,
++                            decode_byte_color(sample_image(c,color,uv+dy).xyz).b);
++        heights=.5f*(heights+(other-center));
++    }
+     float3 displaced=n;
+-    if(params.w==1.f) {
++    if(params.w==1.f || params.w==5.f) {
+         // Nested Bump is bypassed while Cycles builds the displacement
+         // derivative. Its Normal-to-Value conversion sees the input normal.
+         gain*=avg3(n);
+diff --git a/crates/neoblender-render/src/pathtracer/prepared.rs b/crates/neoblender-render/src/pathtracer/prepared.rs
+index 8c51a0d0..550d9861 100644
+--- a/crates/neoblender-render/src/pathtracer/prepared.rs
++++ b/crates/neoblender-render/src/pathtracer/prepared.rs
+@@ -553,7 +553,8 @@ impl<'a> PreparedMetalStill<'a> {
+                     || mi.maps.as_ref().and_then(|m| m.normal.as_ref()).is_none()
+                     || !params.iter().all(|v| v.is_finite())
+                     || params[0] < 0.
+-                    || !matches!(params[3], 1.0 | 2.0 | 3.0 | 4.0)
++                    || !matches!(params[3], 1.0 | 2.0 | 3.0 | 4.0 | 5.0)
++                    || (params[3] == 5. && !mi.maps.as_ref().is_some_and(|m| m.base.is_some()))
+                     || (params[3] == 4.
+                         && (params[2] <= 0.
+                             || !mi.maps.as_ref().is_some_and(|m| {

@@ -1,0 +1,35 @@
+diff --git a/crates/neoblender-render/src/metal_pt.metal b/crates/neoblender-render/src/metal_pt.metal
+index ce499392..c7974a63 100644
+--- a/crates/neoblender-render/src/metal_pt.metal
++++ b/crates/neoblender-render/src/metal_pt.metal
+@@ -5764,15 +5764,24 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
+             st.skip_tri = departure_id(P, h.tri);
+             // A transmitted path can cross a gap twice, first at the walk
+             // exit and again after reflecting from the adjacent surface.
+-            // Keep its true origin while the previous point is within the
+-            // normal displacement of this offset. Preserve the edge guard
+-            // and both special glass cases above.
++            // Only override the origin if the actual offset segment hits
++            // another primitive. Keep ordinary non-contact walk paths,
++            // edge offsets and both special glass cases unchanged.
+             if ((FC_PATH_FEATURES & 1u) && (walk_exit || from_walk) && h.tri < SURFACE_TRI_MASK &&
+                 min(1.f - h.u - h.v, min(h.u,h.v)) > 2.e-7f &&
+                 (walk_exit || abs(dot(ng,d))*h.t <= abs(dot(ng,st.o-p)))) {
+-                st.o = p;
+-                st.skip_tri = h.tri | SOURCE_ALPHA_BIT;
+-                st.walk_contact = true;
++                float3 displacement = st.o - p;
++                float width = length(displacement);
++                if (width > 0.f) {
++                    bool contact = other_face(accel, c, p, displacement / width, h.tri,
++                                              width, false, left).hit;
++                    if (!left) { record_limit(limits, 0u); return false; }
++                    if (contact) {
++                        st.o = p;
++                        st.skip_tri = h.tri | SOURCE_ALPHA_BIT;
++                        st.walk_contact = true;
++                    }
++                }
+             }
+         }
+         st.d = wo;

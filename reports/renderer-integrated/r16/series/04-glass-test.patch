@@ -1,0 +1,116 @@
+diff --git a/crates/neoblender-render/src/metal_pt.metal b/crates/neoblender-render/src/metal_pt.metal
+index bea390a8..d8700522 100644
+--- a/crates/neoblender-render/src/metal_pt.metal
++++ b/crates/neoblender-render/src/metal_pt.metal
+@@ -1928,6 +1928,18 @@ inline Lobe pick_lobe(thread const Closure &c, float target, thread uint &li) {
+     return l;
+ }
+
++// At a smooth glass exit, roulette can discard a dark path just before
++// it reaches the emitter. Carry its original weight through this interface.
++// Changing roulette before a nonlinear clamp would alter the mean, so
++// keep the source policy on clamped paths, including prepared stills.
++inline bool defer_glass_rr(constant Params &params, thread const Closure &cl, bool back, uint transmitted) {
++    float limit = params.limits.w ? params.controls.y : params.transport.indirect;
++    return FC_HAS_TRANSMISSION && back && transmitted > 0u && cl.n == 1u &&
++           cl.lobes[FC_FIXED_LOBES ? K_GLASS : 0u].kind == K_GLASS &&
++           cl.lobes[FC_FIXED_LOBES ? K_GLASS : 0u].alpha == 0.f &&
++           (NB_UNCLAMPED || limit == 0.f);
++}
++
+ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float3 wi, float4 u, float3 p, float4 guide, thread float3 &wo, thread float3 &f, thread float &pdf, thread uint &label) {
+     if (c.n == 0 || c.sw_sum <= 0.0f) return false;
+     float target = u.x * c.sw_sum;
+@@ -5290,7 +5302,10 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
+         if (P.limits.w && !FC_HAS_VOLUME && !FC_HAS_RASTER && !fiber &&
+             !st.camera_ray && !st.aov_open && is_zero(m.emis.xyz)) {
+             if (st.terminate_next) return false;
+-            if (rr && !(m.flags & 4u)) {
++            // A possible glass exit needs its final closure before deciding.
++            bool check_exit = FC_HAS_TRANSMISSION && backfacing && st.n_trans > 0u &&
++                              (NB_UNCLAMPED || P.controls.y == 0.f) && m.p1.z > WEIGHT_CUTOFF;
++            if (rr && !(m.flags & 4u) && !check_exit) {
+                 if (!survive_surface(st.tp, s, interval_mass)) {
+ #ifdef NB_STAGE_HIST
+                     atomic_fetch_add_explicit(hist + 96u + hop, 1u, memory_order_relaxed);
+@@ -5572,7 +5587,9 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
+
+         if (st.terminate_next) return false;
+
+-        if (rr && !survive_surface(st.tp, s, interval_mass)) {
++        // A volume flight may already have fixed the joint survival mass.
++        if (rr && (interval_mass >= 0.f || !defer_glass_rr(P,cl,backfacing,st.n_trans)) &&
++            !survive_surface(st.tp, s, interval_mass)) {
+ #ifdef NB_STAGE_HIST
+             atomic_fetch_add_explicit(hist + 96u + hop, 1u, memory_order_relaxed);
+ #endif
+@@ -9061,7 +9078,8 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
+
+             if (terminate_next) break;
+
+-            if (rr && !survive_surface(tp, s, interval_mass)) break;
++            if (rr && (interval_mass >= 0.f || !defer_glass_rr(P,cl,backfacing,n_trans)) &&
++                !survive_surface(tp, s, interval_mass)) break;
+
+             if (cl.n == 0) break;
+
+diff --git a/crates/neoblender-render/src/pathtracer.rs b/crates/neoblender-render/src/pathtracer.rs
+index 1e9f9b36..9d927926 100644
+--- a/crates/neoblender-render/src/pathtracer.rs
++++ b/crates/neoblender-render/src/pathtracer.rs
+@@ -1837,7 +1837,42 @@ const EMPTY_LOBE: Lobe = Lobe {
+     aniso: None,
+ };
+
++#[test]
++fn glass_exit_roulette_preserves_clamps_and_rough_interfaces() {
++    let mut c = Closure {
++        directional: true,
++        caustics: 3,
++        lobes: [EMPTY_LOBE; MAX_LOBES],
++        n: 0,
++        sw_sum: 0.0,
++        emission: [0.0; 3],
++        ng: [0.0, 0.0, 1.0],
++    };
++    let pane = Lobe { kind: LobeKind::Glass, sw: 1.0, ..EMPTY_LOBE };
++    assert!(!c.defer_glass_rr(true, 1, 0.0));
++    c.push(pane);
++    assert!(c.defer_glass_rr(true, 1, 0.0));
++    assert!(!c.defer_glass_rr(false, 1, 0.0));
++    assert!(!c.defer_glass_rr(true, 0, 0.0));
++    assert!(!c.defer_glass_rr(true, 1, 0.01));
++    c.lobes[0].alpha = 0.05;
++    assert!(!c.defer_glass_rr(true, 1, 0.0));
++    c.lobes[0].alpha = 0.0;
++    c.push(pane);
++    assert!(!c.defer_glass_rr(true, 1, 0.0));
++}
++
+ impl Closure {
++    // Match the Metal kernels. The ordinary depth test still applies and
++    // the next scattering event can use roulette as usual.
++    fn defer_glass_rr(&self, back: bool, transmitted: u32, indirect_limit: f32) -> bool {
++        back && transmitted > 0
++            && indirect_limit == 0.0
++            && self.n == 1
++            && self.lobes[0].kind == LobeKind::Glass
++            && self.lobes[0].alpha == 0.0
++    }
++
+     fn push(&mut self, l: Lobe) {
+         if self.n < MAX_LOBES && l.sw > 0.0 {
+             self.lobes[self.n] = l;
+@@ -4503,7 +4538,10 @@ fn trace_path<const SPLIT: bool>(
+         }
+
+         // Russian roulette (Cycles: after min_bounce = 1)
+-        if rr && !survive_surface(&mut tp, s, interval_mass) {
++        if rr
++            && (interval_mass.is_some() || !cl.defer_glass_rr(backfacing, n_trans, ctx.transport.indirect))
++            && !survive_surface(&mut tp, s, interval_mass)
++        {
+             break;
+         }
+
+# End of patch

@@ -1,0 +1,455 @@
+diff --git a/crates/neoblender-render/src/metal_pt.metal b/crates/neoblender-render/src/metal_pt.metal
+index 74967f16..aa4a5782 100644
+--- a/crates/neoblender-render/src/metal_pt.metal
++++ b/crates/neoblender-render/src/metal_pt.metal
+@@ -3563,6 +3563,14 @@ inline bool survive_surface(thread float3 &tp, thread Sampler &s, float mass) {
+
+ // Bit 9 in stills only. Match Cycles blur_glossy = sample_clamp_indirect = 0.
+ inline bool sharp_caustics(constant Params &P) { return (P.guide_mode & 0x200u) != 0u; }
++// Match Transport::nee_coverage only on native surfaces with an active clamp.
++// Prepared paths have separate controls and may run a second direct proposal.
++inline float nee_coverage(constant Params &P, float pass, uint bounce) {
++    if (NB_UNCLAMPED || P.limits.w || (sharp_caustics(P) && !P.transport.directional)) return 1.f;
++    float cap = bounce > 0u ? P.transport.indirect : P.transport.direct;
++    return cap > 0.f && pass > 0.f && pass < 1.f ? 1.f-pass : 1.f;
++}
++
+ inline float3 add_clamped(constant Params &P, thread float3 &L, float3 cc, int bounce_for_clamp) {
+     if (!(isfinite(cc.x) && isfinite(cc.y) && isfinite(cc.z))) return float3(0.f);
+     if (!NB_UNCLAMPED && (!sharp_caustics(P) || P.transport.directional)) {
+@@ -5293,11 +5301,16 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
+         float4 angle=float4(0);
+         if (m.flags&(131072u|262144u)) angle=facing_response(c,m,dot(wi,n));
+         bool bypass=pane && st.diffuse_ray;
++        bool shadow_only=false;
++        float coverage=1.f;
+         if (FC_HAS_TRANSPARENT) {
+             bool skip_pane = (m.flags & 16u) && !st.camera_ray && !st.glossy_ray;
+             float transparency = skip_pane ? 1.f : texture_alpha(c,h.tri,h.u,h.v);
+             if (bypass) transparency=1.f-angle.w;
+             if (mat_hidden(m) & st.rtype) transparency = 1.f;
++            // Preserve independent random walks, stochastic mixtures and thin pane events.
++            if (!pane && !fiber && !(m.flags & (4u|65536u)))
++                coverage=nee_coverage(P, transparency, st.bounce);
+             if (transparency > 0.0f) {
+                 float ua = next1(s);
+                 if (ua < transparency) {
+@@ -5307,11 +5320,12 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
+ #endif
+                         return false;
+                     }
++                    shadow_only=coverage<1.f && !st.terminate_next;
+                     if (bypass) st.tp*=m.color2.x;
+                     // A surface invisible to the current ray is not a shader
+                     // event. Count only real transparent bounces in new snapshots.
+                     if (!skip_pane || !P.transparency.y) {
+-                        if (remaining == 0u) return false;
++                        if (!shadow_only && remaining == 0u) return false;
+                         st.n_transp += 1;
+                         // Unlike the other five kernel caps, Cycles stores
+                         // transparent_max_bounce verbatim, without adding one.
+@@ -5323,7 +5337,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
+                         st.o=tv.v0.xyz+h.u*tv.e1.xyz+h.v*tv.e2.xyz;
+                         st.skip_tri=h.tri|EXACT_SURFACE_BIT|SOURCE_ALPHA_BIT;
+                     } else {st.o = p;st.skip_tri = h.tri;}
+-                    return true;
++                    if (!shadow_only) return true;
+                 }
+             }
+         }
+@@ -5350,7 +5364,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
+         }
+ #endif
+
+-        if (FC_HAS_TEXTURE && st.camera_ray && st.raster_depth<0.f && c.texscene->fog.w>0.f) st.raster_depth=st.path_len*dot(d,P.fwd.xyz);
++        if (!shadow_only && FC_HAS_TEXTURE && st.camera_ray && st.raster_depth<0.f && c.texscene->fog.w>0.f) st.raster_depth=st.path_len*dot(d,P.fwd.xyz);
+         float3 smooth_n = n;
+         float3 base = (m.flags&262144u) ? angle.xyz : m.base.xyz;
+         float rough = m.base.w;
+@@ -5428,7 +5442,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
+
+         Aov aov; aov.weighted=P.limits.w && !P.curves.x && !(P.guide_mode&64u);
+         aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
+-        if (st.camera_ray) {
++        if (!shadow_only && st.camera_ray) {
+             st.surface_n=n;
+             st.surface_distance=min(st.path_len,65000.f);
+             st.surface_id=tri.mat+1u;
+@@ -5506,7 +5520,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
+         }
+         // Commit entry guides even when absorption or roulette kills the
+         // walk. Its throughput must not affect the surface features.
+-        if (st.aov_open) {
++        if (!shadow_only && st.aov_open) {
+             if (aov.weighted) {
+                 float inv = aov.sum_w>0.f ? 1.f/aov.sum_w : 0.f;
+                 float here = smoothstep(0.f,.5f,aov.nonspec_w*inv);
+@@ -5602,9 +5616,9 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
+             }
+         }
+
+-        if(FC_HAS_RASTER && st.camera_ray && !is_zero(P.raster_lighting.xyz) && !unlit)
++        if(!shadow_only && FC_HAS_RASTER && st.camera_ray && !is_zero(P.raster_lighting.xyz) && !unlit)
+             accumulate(c, 0u, st.L, st.tp*P.raster_lighting.xyz*base*(1.f-metal)*(1.f-m.p1.z),int(st.bounce)-1);
+-        if (!is_zero(cl.emission) && (!FC_HAS_RASTER || (uint(P.raster_lighting.w)&1u)==0u || st.camera_ray)) {
++        if (!shadow_only && !is_zero(cl.emission) && (!FC_HAS_RASTER || (uint(P.raster_lighting.w)&1u)==0u || st.camera_ray)) {
+             float w = 1.0f;
+             if (!st.camera_ray && st.mis_pdf != 0.0f && P.mesh_entry >= 0) {
+                 uint mli = c.tri_to_mesh[h.tri];
+@@ -5622,22 +5636,26 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
+             PATH_ROW(17,float4(cl.emission,2.f));
+         }
+
+-        if (st.terminate_next) return false;
++        if (!shadow_only && st.terminate_next) return false;
+
+-        if (rr && !survive_surface(st.tp, s, interval_mass)) {
++        if (!shadow_only && rr && !survive_surface(st.tp, s, interval_mass)) {
+ #ifdef NB_STAGE_HIST
+             atomic_fetch_add_explicit(hist + 96u + hop, 1u, memory_order_relaxed);
+ #endif
+             return false;
+         }
+
+-        if (cl.n == 0) return false;
++        if (cl.n == 0) return shadow_only && remaining>0u;
+         PATH_ROW(8,float4(st.tp,cl.sw_sum));
+
+         bool direct_only=FC_HAS_RASTER && (uint(P.raster_lighting.w)&2u) && rough>0.075f && m.p1.z<=WEIGHT_CUTOFF;
+         bool delta = delta_glass(P, cl);
+-        float4 u_light = next4(s, c.sobol);
+-        float4 u_bsdf = next4(s, c.sobol);
++        Sampler light_rng = s;
++        float3 direct_tp = st.tp;
++        if (shadow_only && !FC_HAS_VOLUME && rr && !survive_surface(direct_tp, light_rng, interval_mass))
++            return remaining>0u;
++        float4 u_light = next4(light_rng, c.sobol);
++        float4 u_bsdf = next4(light_rng, c.sobol);
+
+         // Two antithetic estimates of the same conditional integral.
+         // Both retain the single-proposal PDF used on emitter hits.
+@@ -5661,9 +5679,9 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
+             if (delta) break;
+             bool dedicated = split_sun && k == 1u;
+             bool valid = dedicated ? sample_emitter(c,p,u_light,sun-1u,1.f,ls)
+-                                   : sample_light(c,p,draw,ls,n,s,st.camera_ray,GuideLobe{wi,rough,metal});
++                                   : sample_light(c,p,draw,ls,n,light_rng,st.camera_ray,GuideLobe{wi,rough,metal});
+             if (valid && (dedicated || !split_sun || ls.emitter+1u != sun) && lamp_visible_at(c,ls.emitter,st.bounce)) {
+-                if (ls.pdf > 0.0f && !is_zero(ls.le)) {
++                if ((!shadow_only || !ls.mis) && ls.pdf > 0.0f && !is_zero(ls.le)) {
+                     bool background=P.fast_gi.z>=10.f && int(ls.emitter)==P.env_entry;
+                     // A diffuse sample spends exactly one AO bounce. Predict
+                     // its terminal state before choosing a continuation lobe.
+@@ -5671,6 +5689,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
+                     float diffuse=0.f;
+                     float4 fe = eval_closure(cl, wi, ls.dir,0xffffffffu,
+                                              background && P.fast_gi.z==11.f && !diffuse_ao ? &diffuse : nullptr, ls.hidden);
++                    if (!ls.mis) fe.xyz *= coverage;
+                     if (!is_zero(fe.xyz)) {
+                         float3 so = offset_ray(p, dot(ng, ls.dir) >= 0.0f ? ng : -ng);
+                         if (fiber) so = m.color2.z > 0.f ? p : fiber_origin(center,tangent,radius,ls.dir);
+@@ -5690,7 +5709,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
+                                     if (background && diffuse<1.f)
+                                         w=mix(still_mis(P,portal_mis_density(c,p,ls.dir),fe.w,true),w,diffuse);
+                                 }
+-                                accumulate(c, ls.group, st.L, st.tp * tr_med * fe.xyz * ls.le * (vis * w / (ls.pdf*correction)), int(st.bounce), correction*(paired_nee ? .5f : 1.f));
++                                accumulate(c, ls.group, st.L, direct_tp * tr_med * fe.xyz * ls.le * (vis * w / (ls.pdf*correction)), int(st.bounce), correction*(paired_nee ? .5f : 1.f));
+ #ifdef NB_PATH_LOG
+                                 uint light_id=0u;float select_pdf=0.f;
+                                 if (dedicated) { light_id=sun-1u; select_pdf=1.f; }
+@@ -5708,6 +5727,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
+             }
+         }
+
++        if (shadow_only) return remaining>0u;
++        s = light_rng;
+         if (direct_only)return false;
+         float3 wo, f; float pdf; uint label;
+         float4 proposal = !NB_REF && st.camera_ray && incident.w<0.f ? incident : P.glass_guide;
+@@ -9063,22 +9084,27 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
+             float3 n = nl > 1e-7f ? nraw / nl : gn;
+
+             bool rr = roulette_depth(bounce, n_transp, mis_distance);
++            uint shadow_depth=n_transp;
++            bool shadow_only=false;
++            float coverage=1.f;
+             if (FC_HAS_TRANSPARENT) {
+                 float transparency = (mat_hidden(m) & rtype) != 0u ? 1.0f : m.p2.y;
++                coverage=nee_coverage(P, transparency, bounce);
+                 if (transparency > 0.0f) {
+                     float ua = next1(s);
+                     if (ua < transparency) {
+                         if (FC_HAS_VOLUME && rr && !survive_surface(tp, s, interval_mass)) break;
+                         n_transp += 1u;
+-                        if (n_transp > P.transport.transparent) break;
++                        shadow_only=coverage<1.f && !terminate_next;
++                        if (!shadow_only && n_transp > P.transport.transparent) break;
+                         mis_distance += wh.x;
+                         if (FC_HAS_TRANSMISSION && tri.gn.w>1.5f) {
+                             TriV tv=c.triv[htri];
+                             o=tv.v0.xyz+wh.y*tv.e1.xyz+wh.z*tv.e2.xyz;
+                             next_skip=htri|EXACT_SURFACE_BIT|SOURCE_ALPHA_BIT;
+                         } else {o=p;next_skip=htri;}
+-                        alive = true;
+-                        break;
++                        alive = n_transp <= P.transport.transparent;
++                        if (!shadow_only) break;
+                     }
+                 }
+             }
+@@ -9109,9 +9135,9 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
+             aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
+             Closure cl = build_closure(P.transport.directional != 0, diffuse_ray ? P.transport.caustics : 3u, m, tab, base, rough, m.p2.x, m.p1.y, n, ng, wi, backfacing, blur, aov_open, aov, m.p1.x, m.emis.xyz, false, n, n);
+
+-            if(FC_HAS_RASTER && camera_ray && !is_zero(P.raster_lighting.xyz))
++            if(!shadow_only && FC_HAS_RASTER && camera_ray && !is_zero(P.raster_lighting.xyz))
+                 add_clamped(P, L_add,tp*P.raster_lighting.xyz*base*(1.f-m.p1.x)*(1.f-m.p1.z),int(bounce)-1);
+-            if (!is_zero(cl.emission) && (!FC_HAS_RASTER || (uint(P.raster_lighting.w)&1u)==0u || camera_ray)) {
++            if (!shadow_only && !is_zero(cl.emission) && (!FC_HAS_RASTER || (uint(P.raster_lighting.w)&1u)==0u || camera_ray)) {
+                 float w = 1.0f;
+                 if (!camera_ray && mis_pdf != 0.0f && P.mesh_entry >= 0) {
+                     uint mli = tri_to_mesh[htri];
+@@ -9127,7 +9153,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
+                 add_clamped(P, L_add, tp * cl.emission * w, int(bounce) - 1);
+             }
+
+-            if (aov_open) {
++            if (!shadow_only && aov_open) {
+                 if (aov.sum_w == 0.0f || aov.nonspec_w * 4.0f > aov.sum_w || maxc(cl.emission) > 0.0f) {
+                     outs[pid].alb = wf_path_guide(P, aov_tp, aov.diff_alb + cl.emission);
+                     outs[pid].nrm.xyz = half3(safe_normalize(dot(aov.nsum, aov.nsum) > 0.0f ? aov.nsum : n));
+@@ -9139,32 +9165,36 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
+
+             if (terminate_next) break;
+
+-            if (rr && !survive_surface(tp, s, interval_mass)) break;
++            if (!shadow_only && rr && !survive_surface(tp, s, interval_mass)) break;
+
+             if (cl.n == 0) break;
+
+             bool direct_only=FC_HAS_RASTER && (uint(P.raster_lighting.w)&2u) && rough>0.075f && m.p1.z<=WEIGHT_CUTOFF;
+             bool delta = delta_glass(P, cl);
+             bool single = FC_TABLE && (P.guide_mode&2u) && !delta && cl.n==1u && cl.lobes[0].kind==K_GLASS;
+-            float4 u_light = next4(s, sobol_t);
+-            float4 u_bsdf = next4(s, sobol_t);
++            Sampler light_rng=s;
++            float3 direct_tp=tp;
++            if (shadow_only && !FC_HAS_VOLUME && rr && !survive_surface(direct_tp, light_rng, interval_mass)) break;
++            float4 u_light = next4(light_rng, sobol_t);
++            float4 u_bsdf = next4(light_rng, sobol_t);
+
+             LightSample ls;
+-            if (!single && !delta && sample_light(c, p, u_light, ls, n, s,camera_ray,GuideLobe{wi,rough,m.p1.x}) &&
++            if (!single && !delta && sample_light(c, p, u_light, ls, n, light_rng,camera_ray,GuideLobe{wi,rough,m.p1.x}) &&
+                 !(mapped && bounce-start<cap && m.p1.z>0.f && isfinite(ls.dist))) {
+-                if (ls.pdf > 0.0f && !is_zero(ls.le)) {
++                if ((!shadow_only || !ls.mis) && ls.pdf > 0.0f && !is_zero(ls.le)) {
+                     float4 fe = eval_closure(cl, wi, ls.dir, 0xffffffffu, nullptr, ls.hidden);
++                    if (!ls.mis) fe.xyz *= coverage;
+                     if (!is_zero(fe.xyz)) {
+                         float3 tr_med = has_vol ? fog_tr(c,sigma_t,p,ls.dir,ls.dist) : float3(1.0f);
+                         if (maxc(tr_med) > 1e-6f) {
+                             float w = ls.mis && !direct_only ? power_heuristic(ls.pdf, fe.w) : 1.0f;
+-                            float3 contrib = tp * tr_med * fe.xyz * ls.le * (w / ls.pdf);
++                            float3 contrib = direct_tp * tr_med * fe.xyz * ls.le * (w / ls.pdf);
+                             if (maxc(contrib) > 1e-6f) {
+                                 float3 so = offset_ray(p, dot(ng, ls.dir) >= 0.0f ? ng : -ng);
+                                 float tmax = isfinite(ls.dist) ? ls.dist * (1.0f - 1e-4f) : INFINITY;
+                                 sh.so_tmax = float4(so, tmax);
+                                 sh.d_pid = float4(ls.dir, as_type<float>(pid));
+-                                sh.c_bclamp = float4(contrib, as_type<float>((bounce & 0xffu) | (n_transp << 8)));
++                                sh.c_bclamp = float4(contrib, as_type<float>((bounce & 0xffu) | (shadow_depth << 8)));
+                                 sh_p = float4(p, as_type<float>(htri));
+                                 emit_shadow = true;
+                             }
+@@ -9173,6 +9203,8 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
+                 }
+             }
+
++            if (shadow_only) break;
++            s = light_rng;
+             if (direct_only)break;
+             float3 wo, f; float pdf; uint label;
+             if (FC_TABLE && (P.guide_mode & 0x10u) && cl.n==1u && cl.lobes[0].kind==K_DIFFUSE) {
+diff --git a/crates/neoblender-render/src/pathtracer.rs b/crates/neoblender-render/src/pathtracer.rs
+index 747a6263..7e8b9ec5 100644
+--- a/crates/neoblender-render/src/pathtracer.rs
++++ b/crates/neoblender-render/src/pathtracer.rs
+@@ -4292,6 +4292,15 @@ fn trace_path<const SPLIT: bool>(
+         // Alpha: stochastic transparent pass-through (keeps ray type and MIS state, like Cycles); a surface this ray
+         // type does not see (ray visibility) passes it always.
+         let pass = if mi.m.ray_hidden & rtype != 0 { 1.0 } else { mi.alpha_pass(tri, Some([h.u, h.v])) };
++        // Only an unpaired, clamped NEE estimate may replace its Bernoulli coverage.
++        // The zero-thickness sheet below has its own reflection/transmission choice.
++        let shadow_depth = n_transp;
++        let coverage = if mi.m.thickness == Some(0.) {
++            1.
++        } else {
++            ctx.transport.nee_coverage(pass, bounce)
++        };
++        let mut shadow_only = false;
+         if pass > 0.0 {
+             let ua = s.next1();
+             if ua < pass {
+@@ -4300,7 +4309,8 @@ fn trace_path<const SPLIT: bool>(
+                 }
+                 prev_alpha = true;
+                 n_transp += 1;
+-                if n_transp > ctx.transport.transparent {
++                shadow_only = coverage < 1. && !terminate_next;
++                if !shadow_only && n_transp > ctx.transport.transparent {
+                     break;
+                 }
+                 if contact_flag > 1.5 {
+@@ -4314,11 +4324,13 @@ fn trace_path<const SPLIT: bool>(
+                     o = p;
+                 }
+                 skip = h.tri;
+-                continue;
++                if !shadow_only {
++                    continue;
++                }
+             }
+         }
+
+-        if camera_ray && ctx.raster_fog.is_some() && raster_depth.is_none() {
++        if !shadow_only && camera_ray && ctx.raster_fog.is_some() && raster_depth.is_none() {
+             raster_depth = Some(path_len * ctx.camera_basis.map_or(1., |b| dot(d, b.0)));
+         }
+         // Textures in object space + bump. Bump is skipped once the path has scattered diffusely
+@@ -4427,7 +4439,7 @@ fn trace_path<const SPLIT: bool>(
+
+         // Source raster ambient is not a specular environment. Preserve its
+         // diffuse term on camera-visible surfaces without injecting a GI source.
+-        if camera_ray && !is_zero(ctx.raster_ambient) && !mi.maps.as_ref().is_some_and(|m| m.unlit) {
++        if !shadow_only && camera_ray && !is_zero(ctx.raster_ambient) && !mi.maps.as_ref().is_some_and(|m| m.unlit) {
+             add_path_contribution::<SPLIT>(ctx.transport,
+                 &mut out,
+                 split.branch,
+@@ -4443,7 +4455,7 @@ fn trace_path<const SPLIT: bool>(
+             );
+         }
+         // Emission (surface hit)
+-        if !is_zero(cl.emission) && (!ctx.raster_emission_visible || camera_ray) {
++        if !shadow_only && !is_zero(cl.emission) && (!ctx.raster_emission_visible || camera_ray) {
+             let w = if camera_ray || mis_pdf == 0.0 {
+                 1.0
+             } else if let (Some(me), Some(&mli)) = (ctx.lights.mesh_entry, ctx.lights.tri_to_mesh.get(h.tri as usize)) {
+@@ -4475,7 +4487,7 @@ fn trace_path<const SPLIT: bool>(
+         // GGX alpha (perceptual roughness squared), not perceptual roughness.
+         // Comparing it to 0.075 directly incorrectly classified roughness up
+         // to sqrt(0.075) as a perfect mirror, including softly reflecting metals.
+-        if aov_open {
++        if !shadow_only && aov_open {
+             let mut diff_alb = [0.0f32; 3];
+             let mut spec_alb = [0.0f32; 3];
+             let mut sum_w = 0.0f32;
+@@ -4505,17 +4517,24 @@ fn trace_path<const SPLIT: bool>(
+         }
+
+         // Russian roulette (Cycles: after min_bounce = 1)
+-        if rr && !survive_surface(&mut tp, s, interval_mass) {
++        if !shadow_only && rr && !survive_surface(&mut tp, s, interval_mass) {
+             break;
+         }
+
+         if cl.n == 0 {
++            if shadow_only && n_transp <= ctx.transport.transparent { continue; }
+             break;
+         }
+
+         let direct_only = ctx.raster_direct_rough && surf.rough > GUIDE_ROUGHNESS && mi.m.transmission <= WEIGHT_CUTOFF;
+-        let u_light = s.next4();
+-        let u_bsdf = s.next4();
++        let mut draw = *s;
++        let mut direct_tp = tp;
++        if shadow_only && !has_vol && rr && !survive_surface(&mut direct_tp, &mut draw, interval_mass) {
++            if n_transp > ctx.transport.transparent { break; }
++            continue;
++        }
++        let u_light = draw.next4();
++        let u_bsdf = draw.next4();
+
+         let delta = ctx.delta_glass
+             && cl.n == 1
+@@ -4529,7 +4548,7 @@ fn trace_path<const SPLIT: bool>(
+             sample_light(&ctx.lights, &ctx.env, ctx.cpu_tris(), p, u_light)
+         };
+         if let Some(ls) = light {
+-            if ls.pdf > 0.0 && !is_zero(ls.le) {
++            if (!shadow_only || !ls.mis) && ls.pdf > 0.0 && !is_zero(ls.le) {
+                 let (f, bpdf) = if ls.hidden == 0 {
+                     eval_closure(&cl, wi, ls.dir)
+                 } else {
+@@ -4558,7 +4577,7 @@ fn trace_path<const SPLIT: bool>(
+                             tmax,
+                             h.tri,
+                             ls.skip_tri,
+-                            n_transp,
++                            shadow_depth,
+                             ctx.transport.transparent,
+                         );
+                         if vis > 0.0 {
+@@ -4567,7 +4586,8 @@ fn trace_path<const SPLIT: bool>(
+                             } else {
+                                 1.0
+                             };
+-                            let c = scale(mul(mul(mul(tp, tr_med), f), ls.le), vis * w / ls.pdf);
++                            let fraction = if ls.mis { 1. } else { coverage };
++                            let c = scale(mul(mul(mul(direct_tp, tr_med), f), ls.le), fraction * (vis * w / ls.pdf));
+                             let branch = if SPLIT {
+                                 split.branch.at_hit(
+                                     camera_ray,
+@@ -4584,6 +4604,11 @@ fn trace_path<const SPLIT: bool>(
+             }
+         }
+
++        if shadow_only {
++            if n_transp > ctx.transport.transparent { break; }
++            continue;
++        }
++        *s = draw;
+         if direct_only {
+             break;
+         }
+diff --git a/crates/neoblender-render/src/pathtracer/transport.rs b/crates/neoblender-render/src/pathtracer/transport.rs
+index 0ca8cc10..df8cd73d 100644
+--- a/crates/neoblender-render/src/pathtracer/transport.rs
++++ b/crates/neoblender-render/src/pathtracer/transport.rs
+@@ -75,6 +75,15 @@ impl Transport {
+         }
+     }
+
++    // A partial coverage draw is a continuation decision. For an emitter
++    // sampled only by NEE, integrate that decision BEFORE the nonlinear clamp.
++    // A unit return retains the old stochastic estimator when the cap is off.
++    #[inline]
++    pub(super) fn nee_coverage(self, pass: f32, bounce: u32) -> f32 {
++        let cap = if bounce > 0 { self.indirect } else { self.direct };
++        if cap > 0. && pass > 0. && pass < 1. { 1. - pass } else { 1. }
++    }
++
+     pub fn clamp(self, rgb: [f32; 3], bounce: i32) -> [f32; 3] {
+         let limit = if bounce > 0 { self.indirect } else { self.direct };
+         let sum = rgb[0].abs() + rgb[1].abs() + rgb[2].abs();
+@@ -144,6 +153,20 @@ mod tests {
+         }
+     }
+
++    #[test]
++    fn direct_light_coverage_precedes_the_sample_clamp() {
++        let t = Transport { direct: 3., indirect: 12., ..Default::default() };
++        // White radiance 3, opacity 1/8. Clamping the selected full hit first
++        // would yield 1/8 instead of 3/8, even with infinitely many samples.
++        for (bounce, pass, expected) in [(0, 0.875, 0.375), (0, 0.5, 1.), (1, 0.5, 1.5)] {
++            let a = t.nee_coverage(pass, bounce);
++            assert_eq!(t.clamp([a * 3.; 3], bounce as i32), [expected; 3]);
++        }
++        assert_eq!(t.nee_coverage(0., 0), 1.);
++        assert_eq!(t.nee_coverage(1., 0), 1.);
++        assert_eq!(Transport::default().nee_coverage(0.875, 1), 1.);
++    }
++
+     #[test]
+     fn r8_light_selection_is_per_scene_and_never_overrides_reference() {
+         let legacy: CyclesSettings = serde_json::from_str(r#"{"use_light_tree":false}"#).unwrap();

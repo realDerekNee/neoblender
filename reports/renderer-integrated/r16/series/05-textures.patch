@@ -1,0 +1,533 @@
+diff --git a/bench/production/capture.py b/bench/production/capture.py
+index 1a12cad3..23d3f3d2 100644
+--- a/bench/production/capture.py
++++ b/bench/production/capture.py
+@@ -187,15 +187,17 @@ def lamp(o, m):
+         sx = l.size * m.col[0].xyz.length
+         sy = (l.size_y if l.shape in ("RECTANGLE", "ELLIPSE") else l.size) * m.col[1].xyz.length
+         if l.shape in ("DISK", "ELLIPSE"):
++            # Keep area and radiance in the ordinary light profile. The
++            # shape flag restores both diameters for direct and reverse rays.
+             sx *= math.sqrt(math.pi / 4)
+             sy *= math.sqrt(math.pi / 4)
+-            notes.append([o.name, "disk as equal-area rectangle"])
+         k.update(position=list(p), target=list(p + d), size=[sx, sy])
+     profiles.append(
+         dict(
+             axis=list(m.col[0].xyz.normalized()),
+             reach=reach,
+             smooth=smooth,
++            ellipse=l.type == "AREA" and l.shape in ("DISK", "ELLIPSE"),
+             falloff_smooth=falloff_smooth,
+             cast_shadow=l.use_shadow,
+             mis=l.cycles.use_multiple_importance_sampling,
+diff --git a/bench/production/lamp_shape_probe.py b/bench/production/lamp_shape_probe.py
+new file mode 100644
+index 00000000..55f17526
+--- /dev/null
++++ b/bench/production/lamp_shape_probe.py
+@@ -0,0 +1,91 @@
++"""A planar mirror projects the physical outline of a rotated area lamp.
++
++The disk, ellipse and rectangle have equal flux per unit area. Validate
++the outline away from pixel-filter edges, and check the integrated area.
++Use the production binary in the same guarded slot as other still probes.
++"""
++import argparse
++import json
++import math
++import os
++from pathlib import Path
++import struct
++import sys
++
++import numpy as np
++
++import cloth_side_probe
++
++
++def setup(folder, ellipse, diameters, angle):
++    cloth_side_probe.scene(folder)
++    spec = json.loads((folder / "scene.json").read_text())
++    spec["bounces"] = 2
++    spec["materials"]["cloth"] = dict(base_color=[1.0] * 3, roughness=0.0, metallic=1, ior=1.5)
++    sizes = [d * (math.sqrt(math.pi / 4) if ellipse else 1) for d in diameters]
++    spec["lights"][0].update(
++        kind=dict(type="area", position=[0, 0, 2.5], target=[0, 0, 0], size=sizes),
++        energy=math.prod(sizes),
++    )
++    spec["profiles"][0].update(axis=[math.cos(angle), math.sin(angle), 0], ellipse=ellipse, mis=True)
++    (folder / "scene.json").write_text(json.dumps(spec, indent=2))
++
++
++def measure(rgb, ellipse, diameters, angle):
++    # The virtual emitter is 5 units from the camera. The horizontal
++    # sensor spans 36 mm on a 50 mm lens and the film is square.
++    size = rgb.shape[0]
++    dx = 5.0 * 36 / 50 / size
++    y, x = (np.indices((size, size)) + 0.5 - size / 2) * dx
++    a = (x * math.cos(angle) - y * math.sin(angle)) * (2 / diameters[0])
++    b = (x * math.sin(angle) + y * math.cos(angle)) * (2 / diameters[1])
++    r = np.hypot(a, b) if ellipse else np.maximum(np.abs(a), np.abs(b))
++    margin = 4 * dx / min(diameters)
++    center = float(rgb[r < 0.4].mean())
++    if center <= 0 or not np.isfinite(rgb).all():
++        raise ValueError("invalid mirror image")
++    inside = float(rgb[r < 1 - margin].mean()) / center
++    outside = float(rgb[r > 1 + margin].max()) / center
++    area = float(rgb.mean()) * (size * dx) ** 2 / center
++    target = math.prod(diameters) * (math.pi / 4 if ellipse else 1)
++    return dict(
++        center=center, inside=inside, outside=outside, area=area, expected=target,
++        passed=abs(inside - 1) < 0.02 and outside < 0.01 and abs(area / target - 1) < 0.02,
++    )
++
++
++def run(folder, exe, launch):
++    rows = {}
++    for case, shape, dims, angle in [
++        ("disk", True, (2.25, 2.25), 0),
++        ("ellipse", True, (2.5, 1.2), 0.6),
++        ("rectangle", False, (2.5, 1.2), 0.6),
++    ]:
++        dest = folder / case
++        setup(dest, shape, dims, angle)
++        job = dict(out=str(dest), name="lamp", height=96, ref=True, probe=True,
++                   runs=1, spp=16, seed=42, tag="lamp", profile="scene")
++        os.environ.update(NB_DUMP_AOV=str(dest / "probe"), NB_ADAPTIVE="0", NB_RENDER_CORE="1",
++                          NB_FILTER_GLOSSY="0", NB_CLAMP_INDIRECT="0", NB_BENCH_STOP_ON_RESET="1")
++        status = launch([str(exe), json.dumps(job)], worker_nice=12)
++        if status:
++            return status
++        with (dest / "lamp-0.aov").open("rb") as f:
++            assert struct.unpack("<II", f.read(8)) == (96, 96)
++            rgb = np.fromfile(f, dtype="<f4").reshape(3, 96, 96, 3)[0]
++        rows[case] = measure(rgb, shape, dims, angle)
++    (folder / "results.json").write_text(json.dumps(rows, indent=2))
++    print(rows)
++    return 0 if all(r["passed"] for r in rows.values()) else 1
++
++
++if __name__ == "__main__":
++    sys.path.insert(0, str(Path("bench/core").resolve()))
++    import quiet
++
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("out", type=Path)
++    parser.add_argument("--binary", type=Path, default=Path("target/release/examples/production"))
++    args = parser.parse_args()
++    quiet.ALLOWED.add("production")
++    sys.exit(run(args.out.resolve(), args.binary, quiet.main))
+diff --git a/bench/production/materials.py b/bench/production/materials.py
+index 743bb51b..16559376 100644
+--- a/bench/production/materials.py
++++ b/bench/production/materials.py
+@@ -971,9 +971,13 @@ class Materials:
+             issues.append("unsupported closure " + n.type)
+         s = n.inputs.get("Base Color") or n.inputs.get("Color")
+         if s and s.type == "RGBA":
+-            rec["base_color"] = color(s)
++            from surface_maps import exact_mix_color
++
++            constant = exact_mix_color(s)
++            rec["base_color"] = constant if constant is not None else color(s)
+             if (
+-                s.is_linked
++                constant is None
++                and s.is_linked
+                 and "facing_table" not in rec
+                 and "strand_colors" not in rec
+                 and "base_tile" not in rec
+@@ -1093,7 +1097,7 @@ class Materials:
+
+     def bake(self, source_scene, size=384):
+         from height_fields import plan, stage, stage_product
+-        from surface_maps import stage_bump, stage_cutout, stage_pair, stage_plane, stage_two_scales
++        from surface_maps import stage_bump, stage_cutout, stage_direct_uv, stage_pair, stage_plane, stage_two_scales
+
+         limit = source_scene.cycles.texture_limit_render if source_scene.render.use_simplify else "OFF"
+         limit = int(limit) if limit.isdecimal() else None
+@@ -1190,6 +1194,10 @@ class Materials:
+                 rec.update(encoded_base=True, multiplier_tile=mask, multiplier_strength=factor)
+                 self.tiles[base] = (mat, node, index, "Native")
+                 self.tiles.append(self.tiles[base])
++        for rec in self.table.values():
++            base = rec.get("base_tile")
++            if base is not None and sum(m.get("base_tile") == base for m in self.table.values()) == 1:
++                stage_direct_uv(out, rec, self.tiles, limit)
+         self.stage_emitters(limit)
+         for rec in self.table.values():
+             if parent := rec.pop("shadow_source", None):
+diff --git a/bench/production/surface_maps.py b/bench/production/surface_maps.py
+index b876e146..ba9939e8 100644
+--- a/bench/production/surface_maps.py
++++ b/bench/production/surface_maps.py
+@@ -423,6 +423,68 @@ def source_image(node, space, projection):
+         return node.image
+
+
++def exact_mix_color(socket):
++    """Evaluate a Mix of literal RGB inputs without an 8-bit atlas round trip."""
++    mix = linked(socket, "MIX", "Result")
++    if not mix or mix.data_type != "RGBA" or mix.blend_type != "MIX":
++        return
++    enabled = [i for i in mix.inputs if i.enabled]
++    if len(enabled) != 3 or enabled[0].is_linked:
++        return
++    f = enabled[0].default_value
++    if not math.isfinite(f):
++        return
++    if mix.clamp_factor:
++        f = min(max(f, 0.0), 1.0)
++    rgb = []
++    for i in enabled[1:]:
++        if i.is_linked:
++            node = linked(i, "RGB", "Color")
++            if not node:
++                return
++            value = node.outputs[0].default_value
++        else:
++            value = i.default_value
++        rgb.append(value[:3])
++    result = [(1 - f) * a + f * b for a, b in zip(*rgb, strict=True)]
++    if not all(map(math.isfinite, result)):
++        return
++    if mix.clamp_result:
++        result = [min(max(x, 0.0), 1.0) for x in result]
++    if min(result) >= 0 and max(result) <= 1:
++        return result
++
++
++def stage_direct_uv(out, rec, tiles, limit):
++    """Keep byte-space bilinear filtering on a directly connected UV color.
++
++    Procedural normal/roughness inputs can still use a separate baked chart.
++    The caller checks tile ownership. Exclude remapped or shared UV domains.
++    """
++    if any(k in rec for k in (
++        "object_box", "base_repeat", "uv_repeat", "overlay", "shadow_source",
++        "principled_pair", "dielectric_pair", "height_field", "native_tiles",
++        "displacement_bump", "alpha_gloss", "encoded_base", "emission_tile",
++    )):
++        return
++    i = rec.get("base_tile")
++    if i is None or "normal_tile" not in rec:
++        return
++    mat, node, index, field = tiles[i]
++    n = mat.node_tree.nodes[node]
++    if field != "Color" or n.type != "BSDF_PRINCIPLED" or n.inputs[index].name != "Base Color":
++        return
++    tex = linked(n.inputs[index], "TEX_IMAGE", "Color")
++    im = source_image(tex, "sRGB", "FLAT")
++    if not im or im.is_float or im.depth != 24 or not linked(tex.inputs["Vector"], "TEX_COORD", "UV"):
++        return
++    raw = image_bytes(im, limit)
++    if raw is not None:
++        native(out, rec, i, raw)
++        rec["encoded_base"] = True
++        tiles[i] = (mat, node, index, "Native")
++
++
+ def associated_rgba(data, linear):
+     """Blender float buffers already associate RGB with alpha, byte ones don't."""
+     x = np.clip(data, 0.0, 1.0)
+diff --git a/bench/production/test_source_colors.py b/bench/production/test_source_colors.py
+new file mode 100644
+index 00000000..820eaf3a
+--- /dev/null
++++ b/bench/production/test_source_colors.py
+@@ -0,0 +1,66 @@
++"""Material graph inputs retained exactly at the production capture boundary."""
++from pathlib import Path
++from tempfile import TemporaryDirectory
++from types import SimpleNamespace as NS
++import unittest
++
++import numpy as np
++
++from surface_maps import exact_mix_color, stage_direct_uv
++
++
++def link(kind, output, **options):
++    node = NS(type=kind, mute=False, **options)
++    return NS(enabled=True, is_linked=True, links=[NS(from_node=node, from_socket=NS(name=output))])
++
++
++class SourceColorTests(unittest.TestCase):
++    def test_mix_preserves_literal_precision_and_clamp_order(self):
++        a = link("RGB", "Color", outputs=[NS(default_value=[0.75, 1, 0, 1])])
++        b = NS(enabled=True, is_linked=False, default_value=[0.352, 0.24, 0.8, 1])
++        factor = NS(enabled=True, is_linked=False, default_value=3.0)
++        c = link("MIX", "Result", data_type="RGBA", blend_type="MIX", inputs=[factor, a, b],
++                 clamp_factor=True, clamp_result=False)
++        self.assertEqual(exact_mix_color(c), b.default_value[:3])
++        n = c.links[0].from_node
++        n.clamp_factor = False
++        self.assertIsNone(exact_mix_color(c))
++        n.clamp_result = True
++        self.assertEqual(exact_mix_color(c), [0, 0, 1])
++        factor.default_value = 0.5
++        np.testing.assert_allclose(exact_mix_color(c), [0.551, 0.62, 0.4])
++        factor.is_linked = True
++        self.assertIsNone(exact_mix_color(c))
++        factor.is_linked = False
++        n.blend_type = "MULTIPLY"
++        self.assertIsNone(exact_mix_color(c))
++        n.blend_type = "MIX"
++        a.links[0].from_node.type = "TEX_IMAGE"
++        self.assertIsNone(exact_mix_color(c))
++
++    def test_uv_image_keeps_original_grid_and_byte_space_mip(self):
++        data = np.arange(6 * 4 * 4, dtype=np.float32) / 255
++        image = NS(source="FILE", depth=24, alpha_mode="STRAIGHT", size=(6, 4), is_float=False,
++                   colorspace_settings=NS(name="sRGB"), pixels=NS(foreach_get=lambda x: np.copyto(x, data)))
++        vector = link("TEX_COORD", "UV")
++        base = link("TEX_IMAGE", "Color", inputs={"Vector": vector}, image=image,
++                    projection="FLAT", interpolation="Linear", extension="REPEAT")
++        base.name = "Base Color"
++        m = NS(node_tree=NS(nodes={"layer": NS(type="BSDF_PRINCIPLED", inputs=[base])}))
++        with TemporaryDirectory() as temp:
++            dest = Path(temp)
++            tiles = [(m, "layer", 0, "Color")]
++            rec = dict(base_tile=0, normal_tile=1)
++            stage_direct_uv(dest, dict(rec, uv_repeat=2), tiles, None)
++            self.assertFalse((dest / "native0.npy").exists())
++            vector.links[0].from_socket.name = "Generated"
++            stage_direct_uv(dest, rec, tiles, None)
++            self.assertFalse((dest / "native0.npy").exists())
++            vector.links[0].from_socket.name = "UV"
++            stage_direct_uv(dest, rec, tiles, 4)
++            self.assertEqual(tiles[0][3], "Native")
++            self.assertTrue(rec["encoded_base"])
++            self.assertEqual(rec["native_tiles"], [0])
++            raw = np.load(dest / "native0.npy", allow_pickle=False)
++            self.assertEqual(raw.shape, (2, 3, 3))
++            np.testing.assert_array_equal(raw[1, 0], [14, 15, 16])
+diff --git a/crates/neoblender-render/examples/production.rs b/crates/neoblender-render/examples/production.rs
+index 00a52417..8c38fab7 100644
+--- a/crates/neoblender-render/examples/production.rs
++++ b/crates/neoblender-render/examples/production.rs
+@@ -290,6 +290,13 @@ fn main() {
+
+     neoblender_render::prepare_persistent();
+     use neoblender_render::pathtracer::{AreaProfile, PreparedMetalStill};
++    let area_ellipses: Vec<_> = scene
++        .lights
++        .iter()
++        .zip(spec["profiles"].as_array().unwrap())
++        .filter(|(light, _)| light.energy > 0.)
++        .map(|(_, profile)| profile["ellipse"] == true)
++        .collect();
+     let profiles: Vec<_> = spec["profiles"]
+         .as_array()
+         .unwrap()
+@@ -581,6 +588,8 @@ fn main() {
+                     &profiles,
+                 )
+                 .unwrap()
++                .with_area_ellipses(&area_ellipses)
++                .unwrap()
+                 .with_pixel_filter(match spec["limits"]["source_filter"].as_str() {
+                     Some("GAUSSIAN") => neoblender_render::pathtracer::StillFilter::Gaussian,
+                     Some("BOX") => neoblender_render::pathtracer::StillFilter::Box,
+diff --git a/crates/neoblender-render/src/metal_pt.metal b/crates/neoblender-render/src/metal_pt.metal
+index bea390a8..1c7bb387 100644
+--- a/crates/neoblender-render/src/metal_pt.metal
++++ b/crates/neoblender-render/src/metal_pt.metal
+@@ -2298,6 +2298,35 @@ inline bool rect_intersect(float3 o, float3 d, float3 cc, float3 u, float3 v, fl
+     return fabs(dot(q, u)) <= lu * 0.5f && fabs(dot(q, v)) <= lv * 0.5f;
+ }
+
++// Area profiles store equal-area widths so flux, falloff, and the light
++// selection table keep their meaning. The actual ellipse has semiaxes
++// (width, height) / sqrt(pi). Use its projected density on both MIS paths.
++constant uint AREA_ELLIPSE = 1u << 31;
++inline bool area_ellipse(LightG l) {
++    return (l.has_spot & AREA_ELLIPSE) != 0u;
++}
++inline float ellipse_density(LightG l, float3 origin, float3 q) {
++    float projected=dot(origin-l.a.xyz,l.d.xyz);
++    float dist=length(q-origin);
++    float denom=l.a.w*l.b.w*projected;
++    return denom>0.f ? dist*dist*dist/denom : 0.f;
++}
++inline bool area_intersect(LightG l, float3 o, float3 d, thread float &t) {
++    if (!area_ellipse(l))
++        return rect_intersect(o,d,l.a.xyz,l.b.xyz,l.c.xyz,l.a.w,l.b.w,l.d.xyz,t);
++    float dn=dot(d,l.d.xyz);
++    if (dn>=0.f || l.a.w<=0.f || l.b.w<=0.f) return false;
++    t=dot(l.a.xyz-o,l.d.xyz)/dn;
++    if (!(t>0.f)) return false;
++    float3 q=o+d*t-l.a.xyz;
++    float2 xy=float2(dot(q,l.b.xyz)/l.a.w,dot(q,l.c.xyz)/l.b.w);
++    return dot(xy,xy)<=INV_PI_F;
++}
++inline float area_density(LightG l, float3 p, float3 q) {
++    if (area_ellipse(l)) return ellipse_density(l,p,q);
++    return rect_sample(p,l.a.xyz,l.b.xyz,l.a.w,l.c.xyz,l.b.w,false,0.f,0.f,q);
++}
++
+ // Same MIS domain as the CPU. pdf excludes discrete light selection.
+ struct AnalyticHit { float dist; float3 le; float pdf; };
+
+@@ -2794,7 +2823,7 @@ inline uint grid_light(thread const Ctx &c,float3 p,float3 normal,float u,uint s
+ // without redistributing its probability to the remaining emitters.
+ inline bool lamp_visible_at(thread const Ctx &c,uint idx,uint bounce) {
+     if (idx>=c.P->n_lights) return true;
+-    uint stop=c.lights[idx].has_spot>>3u;
++    uint stop=(c.lights[idx].has_spot & ~AREA_ELLIPSE)>>3u;
+     return !stop || bounce<stop;
+ }
+
+@@ -2864,7 +2893,14 @@ inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, fl
+         float lu = l.a.w, lv = l.b.w;
+         if (dot(p - cc, ln) <= 0.0f) return false;
+         float3 q;
+-        float pdf = rect_sample(p, cc, au, lu, av, lv, true, u.y, u.z, q);
++        float pdf;
++        if (area_ellipse(l)) {
++            float2 xy=sample_disk(u.y,u.z)*sqrt(INV_PI_F);
++            q=cc+au*(lu*xy.x)+av*(lv*xy.y);
++            pdf=ellipse_density(l,p,q);
++        } else {
++            pdf=rect_sample(p,cc,au,lu,av,lv,true,u.y,u.z,q);
++        }
+         if (pdf <= 0.0f) return false;
+         float3 to = q - p;
+         float dist = length(to);
+@@ -3774,7 +3810,7 @@ inline void specular_guide(thread const Accels &A, thread const Ctx &c,
+                 LightG l = c.lights[li];
+                 if (l.kind == 0u) {
+                     float t;
+-                    if (!rect_intersect(o, d, l.a.xyz, l.b.xyz, l.c.xyz, l.a.w, l.b.w, l.d.xyz, t) || t >= t_lt) continue;
++                    if (!area_intersect(l,o,d,t) || t >= t_lt) continue;
+                     hit = AnalyticHit{t, l.le.xyz, 0.0f};
+                 } else if (!round_light_hit(l, o, d, o, t_lt, hit)) continue;
+                 t_lt = hit.dist;
+@@ -4858,23 +4894,20 @@ inline float layer_ior(float ior,float mu,float blend,float gain) {
+     return (1.f+root)/(1.f-root);
+ }
+
+-// Use per-pixel secants across Voronoi cell boundaries. The analytic
+-// gradient is discontinuous there. Retain it for indirect rays.
+-inline float3 cell_gradient(thread const Ctx &c,uint slot,float3 p,float3 n,float3 d,float scale,float4 field,bool camera) {
+-    if (camera) {
+-        float depth=dot(p-c.P->eye.xyz,c.P->fwd.xyz);
+-        float step=depth*(2.f*c.P->half_w/film_size(*c.P).x);
+-        float dn=dot(d,n);
+-        if (abs(dn)>1.e-4f && step>1.e-7f) {
+-            float3 u=c.P->right.xyz,v=c.P->up.xyz;
+-            float3 x=(u-d*(dot(n,u)/dn))*step, y=(v-d*(dot(n,v)/dn))*step;
+-            float3 rx=cross(y,n),ry=cross(n,x);
+-            float det=dot(x,rx);
+-            if(abs(det)>1.e-15f) {
+-                float hx=cell_f1(xform_point(c,slot,p+x)*scale).x-field.x;
+-                float hy=cell_f1(xform_point(c,slot,p+y)*scale).x-field.x;
+-                return (hx*rx+hy*ry)/det;
+-            }
++// Object-space bump offsets are taken in the compact differential frame
++// at the hit. Camera right/up and projected screen-space rays cross
++// different cell boundaries, especially at grazing angles.
++inline float3 cell_gradient(thread const Ctx &c,uint slot,float3 p,float3 n,float3 ng,float scale,float4 field,float step) {
++    if (step>1.e-8f) {
++        float3 axis=cross(float3(1),ng);
++        if (dot(axis,axis)<1.e-12f) axis=cross(float3(-1,1,1),ng);
++        float3 x=safe_normalize(axis)*step, y=cross(ng,x);
++        float3 rx=cross(y,n),ry=cross(n,x);
++        float det=dot(x,rx);
++        if (abs(det)>1.e-16f) {
++            float hx=cell_f1(xform_point(c,slot,p+x)*scale).x-field.x;
++            float hy=cell_f1(xform_point(c,slot,p+y)*scale).x-field.x;
++            return (hx*rx+hy*ry)/det;
+         }
+     }
+     float3 grad=xform_grad(c,slot,field.yzw*scale);
+@@ -5076,11 +5109,11 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
+                 if (l.kind != 0u) {
+                     if (l.kind == 2u && !FC_LIGHTMIX && P.limits.w && li + 1u == P.group_count) continue;
+                     if (!round_light_hit(l, o, d, o - d * st.mis_distance, t_geo, hit)) continue;
+-                } else if (rect_intersect(o, d, l.a.xyz, l.b.xyz, l.c.xyz, l.a.w, l.b.w, l.d.xyz, t) && t < t_geo) {
++                } else if (area_intersect(l,o,d,t) && t < t_geo) {
+                     float3 dummy;
+                     float3 mis_o = o - d * st.mis_distance;
+                     dummy = o + d * t;
+-                    float pdf_sa = rect_sample(mis_o, l.a.xyz, l.b.xyz, l.a.w, l.c.xyz, l.b.w, false, 0.0f, 0.0f, dummy);
++                    float pdf_sa = area_density(l,mis_o,dummy);
+                     hit = AnalyticHit{t, rect_radiance(l, t), pdf_sa};
+                 } else continue;
+                 float lp = hit.pdf * hit_selection(c,st.bounce,li,light_sel_pdf(c, (o - d * st.mis_distance), li,st.mis_n));
+@@ -5361,7 +5394,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
+             rough=f.x*curves.x+curves.y;
+             coat_roughness=f.x*curves.z+curves.w;
+             if(gain>0.f) surface_ior=layer_ior(surface_ior,dot(wi,n),params.w,gain);
+-            float3 grad=cell_gradient(c,slot,p,n,d,params.x,f,st.camera_ray);
++            float3 grad=cell_gradient(c,slot,p,n,ng,params.x,f,st.footprint);
+             float3 bumped=safe_normalize(n-params.z*grad);
+             n=safe_normalize(mix(n,bumped,saturate(params.y)));
+         }
+@@ -8833,11 +8866,11 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
+                     AnalyticHit hit;
+                     if (FC_RECT_ENTRIES == 0u && l.kind != 0u) {
+                         if (!round_light_hit(l, o, d, o - d * mis_distance, t_geo, hit)) continue;
+-                    } else if (rect_intersect(o, d, l.a.xyz, l.b.xyz, l.c.xyz, l.a.w, l.b.w, l.d.xyz, t) && t < t_geo) {
++                    } else if (area_intersect(l,o,d,t) && t < t_geo) {
+                         float3 dummy;
+                         float3 mis_o = o - d * mis_distance;
+                         dummy = o + d * t;
+-                        float pdf_sa = rect_sample(mis_o, l.a.xyz, l.b.xyz, l.a.w, l.c.xyz, l.b.w, false, 0.0f, 0.0f, dummy);
++                        float pdf_sa = area_density(l,mis_o,dummy);
+                         hit = AnalyticHit{t, rect_radiance(l, t), pdf_sa};
+                     } else continue;
+                     float lp = hit.pdf * light_sel_pdf(c, (o - d * mis_distance), li);
+diff --git a/crates/neoblender-render/src/metal_pt.rs b/crates/neoblender-render/src/metal_pt.rs
+index 4db48b60..d43d3ac0 100644
+--- a/crates/neoblender-render/src/metal_pt.rs
++++ b/crates/neoblender-render/src/metal_pt.rs
+@@ -3545,6 +3545,7 @@ pub(crate) struct StillBuffers {
+     pub(crate) nodes: Vec<(usize, crate::material_nodes::Program)>,
+     no_shadow: Vec<usize>,
+     hard_normal_boundaries: Vec<usize>,
++    pub(crate) area_ellipses: Vec<bool>,
+     pub(crate) lamp_flags: Vec<(bool, bool, Option<u32>)>,
+     pub(crate) glossy: Vec<usize>,
+     pub(crate) ramps: Vec<(usize, Vec<[f32; 4]>, Option<[f32; 2]>)>,
+@@ -3993,9 +3994,16 @@ fn render_attempt(
+     let ls = &ctx.lights;
+     let mut lights: Vec<LightG> = ls.analytic.iter().map(light_g).collect();
+     if let Some(state) = &still {
++        // The top bit is only meaningful for finite area lights. Preserve
++        // equal-area widths for light selection, including legacy profiles.
++        for (light, &ellipse) in lights.iter_mut().zip(&state.area_ellipses) {
++            if ellipse && light.kind == 0 {
++                light.has_spot |= 1 << 31;
++            }
++        }
+         // Keep bit zero for the spot cone. The card mask is stored separately.
+         for (light, &(no_shadow, no_mis, limit)) in lights.iter_mut().zip(&state.lamp_flags) {
+-            // Bits 3..31 store the first excluded depth. Zero denotes no limit.
++            // Bits 3..30 store the first excluded depth. Zero denotes no limit.
+             // The path guard itself stops at 64, so larger limits never bind.
+             let stop = limit.filter(|&n| n < 64).map_or(0, |n| n + 1);
+             light.has_spot |= (u32::from(no_shadow) << 1) | (u32::from(no_mis) << 2) | (stop << 3);
+diff --git a/crates/neoblender-render/src/pathtracer/prepared.rs b/crates/neoblender-render/src/pathtracer/prepared.rs
+index f4e2438e..8c51a0d0 100644
+--- a/crates/neoblender-render/src/pathtracer/prepared.rs
++++ b/crates/neoblender-render/src/pathtracer/prepared.rs
+@@ -643,6 +643,17 @@ impl<'a> PreparedMetalStill<'a> {
+         self
+     }
+
++    /// Mark elliptic area emitters in enabled-light order. The axes in
++    /// the input profile are diameters scaled by
++    /// sqrt(pi/4). Missing metadata keeps old rectangles unchanged.
++    pub fn with_area_ellipses(mut self, flags: &[bool]) -> Result<Self, String> {
++        if !flags.is_empty() && flags.len() != self.ctx.lights.analytic.len() {
++            return Err("area shape flags do not match enabled lights".into());
++        }
++        self.buffers.area_ellipses = flags.to_vec();
++        Ok(self)
++    }
++
+     /// For subpixel displacement the averaged normal can approach zero.
+     /// Treat the first moment of an isotropic chart as a cone inclination.
+     /// Keep ordinary coherent maps, including seams and macro normals, intact.

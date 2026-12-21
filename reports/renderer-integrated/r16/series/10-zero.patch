@@ -1,0 +1,19 @@
+diff --git a/crates/neoblender-render/examples/production.rs b/crates/neoblender-render/examples/production.rs
+index 1be67d7e..0504610b 100644
+--- a/crates/neoblender-render/examples/production.rs
++++ b/crates/neoblender-render/examples/production.rs
+@@ -737,12 +737,13 @@ fn main() {
+             let path = out.join("sample.aov");
+             let mut bytes = fs::read(&path).unwrap();
+             fs::remove_file(path).unwrap();
+-            film.develop(&mut bytes);
+             assert_eq!(bytes.len(), 8 + 36 * sum.len());
+             assert!(
+                 seen.insert(bytes[8..8 + 12 * sum.len()].to_vec()),
+                 "duplicate linear sample chunk"
+             );
++            // Compare raw draws before zero film gain can make different samples identical.
++            film.develop(&mut bytes);
+             for (px, rgb) in sum.iter_mut().zip(bytes[8..].chunks_exact(12)) {
+                 for (c, f) in px.iter_mut().zip(rgb.chunks_exact(4)) {
+                     *c += f32::from_le_bytes(f.try_into().unwrap()) as f64;
