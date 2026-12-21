@@ -609,6 +609,10 @@ class Compiler:
             if t == "TEX_WHITE_NOISE":
                 require(n.noise_dimensions == "3D", "white noise dimension")
                 return self.emit("white", [uv], color)
+            # A sky texture, for example, needs a directional evaluation.
+            # Keep the node type in the rejection and do not substitute its
+            # default socket color through the compatibility exporter.
+            require(n.inputs.get("Scale") is not None, f"{t} requires a dedicated texture evaluator")
             scale = get("Scale")
             if t == "TEX_CHECKER":
                 return self.emit("checker", [uv, scale, get(1), get(2)], color)
