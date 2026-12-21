@@ -1093,7 +1093,7 @@ static_assert(sizeof(Continuation)==192,"continuation stride");
 // The queue shrinks after each bounce. One SIMD group turns 64 bin counts
 // into offsets and emits the dispatch size for both following kernels.
 enum : uint { NB_BIN_PREFIX = 1024u - 64u };
-static_assert(16u+13u*64u<=NB_BIN_PREFIX,"prefix overlaps deep path counts");
+static_assert(NB_QUEUE_DEPTH+1u<16u && 16u+(NB_QUEUE_DEPTH+1u)*64u<=NB_BIN_PREFIX,"prefix overlaps deep path counts");
 kernel void dispatch_paths(constant Batch &batch [[buffer(1)]],device uint *active [[buffer(19)]],
         device uint *groups [[buffer(24)]],uint lane [[thread_index_in_threadgroup]],
         uint width [[threads_per_simdgroup]]){
@@ -1463,7 +1463,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
 #endif
 #if NB_WAVE
         // Shade coherent camera hits immediately. Regroup indirect paths.
-        if(!terminal && stage+1u==info.depth.x && h.type!=intersection_type::none && !(shape(b,h).flags&34u)){
+        if(!terminal && stage<NB_QUEUE_DEPTH && stage+1u==info.depth.x && h.type!=intersection_type::none && !(shape(b,h).flags&34u)){
         uint bin=hash_u32(shape(b,h).program)&63u;
         uint lanes=simd_sum(1u),offset=simd_prefix_exclusive_sum(1u);
         uint dest=0;

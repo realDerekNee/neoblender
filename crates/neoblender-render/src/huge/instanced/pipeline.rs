@@ -2,6 +2,10 @@
 //! any shader used without a byte-for-byte check against the final graph.
 use super::*;
 
+// Only the first twelve indirect hits need queues. A path that still
+// carries energy at that point finishes in the last kernel invocation.
+pub(super) const MAX_QUEUED_DEPTH: usize = 12;
+
 #[derive(Deserialize)]
 pub(super) struct Inputs {
     pub w: u32,
@@ -104,7 +108,7 @@ impl Generator<'_> {
         let surface_wave = !profile
             && !shadows.scattering
             && within_budget
-            && (4.0..=12.).contains(&depth)
+            && depth >= 4.0
             && depth.fract() == 0.
             && (!layouts.fallback || !deferred)
             && !layouts.bodies.is_empty()
@@ -144,7 +148,7 @@ impl Generator<'_> {
         let debug = format!("{debug}#define NB_QUERY {}\n", u8::from(query));
         let group = sample_group(w * h, spp, deferred.then_some(pending_size), wave);
         let debug = format!(
-            "{debug}#define NB_GROUP {group}u\n#define NB_WAVE {}\n{}",
+            "{debug}#define NB_GROUP {group}u\n#define NB_QUEUE_DEPTH {MAX_QUEUED_DEPTH}u\n#define NB_WAVE {}\n{}",
             u8::from(wave),
             features.defines()
         );
@@ -322,12 +326,14 @@ mod tests {
         assert!(!surface.entries.contains(&"resolve_instanced"));
         assert!(surface.source.contains("#define NB_SCATTERING 0"));
         assert_eq!(surface.group, 4);
-        for depth in [8., 12.] {
+        for depth in [8., 12., 13., 18., 32.] {
             let long = plan(depth, 1440, false, false, 0, true, false);
             assert!(long.wave && long.specialize && !long.deferred);
             assert!(long.pending_size > 768 << 20);
         }
-        assert!(!plan(13., 1440, false, false, 0, false, false).wave);
+        let deep = plan(18., 1440, false, false, 0, false, false);
+        assert!(deep.wave && deep.source.contains("#define NB_QUEUE_DEPTH 12u"));
+        assert!(!plan(18.5, 1440, false, false, 0, false, false).wave);
         for p in [
             plan(3., 1920, false, false, 0, false, false),
             plan(4., 1920, false, true, 2, false, false),

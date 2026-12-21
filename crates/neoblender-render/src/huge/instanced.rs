@@ -973,7 +973,11 @@ fn render_inner<'scope>(
     } else {
         None
     };
-    let stages = if wave { depth as usize + 1 } else { 1 };
+    let stages = if wave {
+        (depth as usize).min(pipeline::MAX_QUEUED_DEPTH) + 1
+    } else {
+        1
+    };
     let mut peak = d.currentAllocatedSize();
     eprintln!("Ready for build {:.1} MiB", peak as f64 / 1048576.);
     let prep = start.elapsed().as_secs_f64() * 1e3;
