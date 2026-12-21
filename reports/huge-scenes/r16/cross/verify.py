@@ -1,4 +1,4 @@
-"""Validate R16 cross receipts using Python 3.11+. --pixels also checks the Studio RGB files."""
+"""Validate R16 cross receipts using Python 3.9+. --pixels additionally requires NumPy and the Studio RGB files."""
 import argparse
 import hashlib
 import json
@@ -16,6 +16,11 @@ def read(path):
     return json.loads((ROOT / path).read_text())
 
 
+def pairs(xs, ys):
+    assert len(xs) == len(ys), (len(xs), len(ys))
+    return zip(xs, ys)
+
+
 def close(x, y):
     assert math.isclose(x, y, rel_tol=1e-10, abs_tol=1e-11), (x, y)
 
@@ -26,8 +31,11 @@ def verify_pixels(base, data, ref_rows):
     w, h = data['shape']
 
     def load(path, sha):
+        digest = hashlib.sha256()
         with path.open('rb') as f:
-            assert hashlib.file_digest(f, 'sha256').hexdigest() == sha
+            for chunk in iter(lambda: f.read(1 << 20), b''):
+                digest.update(chunk)
+        assert digest.hexdigest() == sha
         x = np.fromfile(path, '<f4').reshape((h, w, 3)).astype(float)
         assert np.isfinite(x).all()
         return x
@@ -44,7 +52,7 @@ def verify_pixels(base, data, ref_rows):
         close(s['noise_pct'], 100*noise)
         close(s['bias_pct'], 100*d.mean()/ref.mean())
         close(s['worst_pct'], max(abs(100*offset/mean)))
-        for a, b in zip(s['rgb_pct'], 100*offset/mean, strict=True):
+        for a, b in pairs(s['rgb_pct'], 100*offset/mean):
             close(a, b)
 
     c = data['cycles']
@@ -114,8 +122,8 @@ def verify(name, pixels):
         assert n['cycles_directional'] and not n['scattering']
         assert n['archive']['status'] == ('empty' if k[1]=='1' else 'hit')
         assert not n['archive']['fallback']
-        for actual, expected in zip(n['effective_controls'], scene['expected'], strict=True):
-            for x,y in zip(actual,expected,strict=True):
+        for actual, expected in pairs(n['effective_controls'], scene['expected']):
+            for x,y in pairs(actual, expected):
                 assert math.isclose(x,y,rel_tol=1.e-6,abs_tol=1.e-7)
         assert n['device'] == 'Apple M5 Max' and n['sample_group'] == 4
         assert n['stages'] == (5 if name == 'benchmark' and k[0]=='B' else 1)

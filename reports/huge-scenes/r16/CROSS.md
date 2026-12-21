@@ -59,4 +59,4 @@ Mac Studio，M5 Max 40 核 GPU，64 GiB，Blender 5.3.0 `02f0899d78e3`。2026-12
 
 ## 复核
 
-分支内运行 `python3 reports/huge-scenes/r16/cross/verify.py`。同目录的两份 `analysis.json` 记录共同参考散列、各帧线性图散列、未舍入分数及差值。`measure.json` 给出连续时钟起止、GPU 数据和合成结果，`bridge.py` 是计时钩子。Studio 原始线性图在 `/Users/derek/Documents/neoblender-huge-scenes/r16/cross/`，可在该目录运行 `python3 verify.py --pixels` 复算。本轮新增目录的抽样高点 2.53 GB。已回收新建的工程导出、可执行文件、Metal 归档和临时渲染分片。
+分支内运行 `python3 reports/huge-scenes/r16/cross/verify.py`。同目录的两份 `analysis.json` 记录共同参考散列、各帧线性图散列、未舍入分数及差值。`measure.json` 给出连续时钟起止、GPU 数据和合成结果，`bridge.py` 是计时钩子。Studio 原始线性图在 `/Users/derek/Documents/neoblender-huge-scenes/r16/cross/`，可在该目录用带 NumPy 的渲染环境运行 `/Users/derek/Documents/.worktrees/neoblender-huge-scenes/.venv-bpy/bin/python verify.py --pixels` 复算。普通记录核验只需 Python 3.9 或更高版本的标准库。本轮新增目录的抽样高点 2.53 GB。已回收新建的工程导出、可执行文件、Metal 归档和临时渲染分片。
