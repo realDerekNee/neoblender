@@ -1815,7 +1815,10 @@ fn render_inner<'scope>(
                 if offset == 0 {
                     if let Some(stats) = stats {
                         guides::filter_isolated(w as usize, &color, &mut rgb, stats)?;
-                        if !primary_match {
+                        if primary_match {
+                            let aux = aux.as_ref().ok_or("missing camera guides")?;
+                            guides::restore_contrast(w as usize, &color, &mut rgb, stats, aux);
+                        } else {
                             guides::reduce_residual(w as usize, &mut rgb, stats);
                         }
                     }
@@ -1899,6 +1902,7 @@ fn render_inner<'scope>(
             report["variance_filter"] = json!(path_stats.is_some() && !primary_match);
             report["scattered_filter"] = json!(shared_scatter);
             report["primary_match"] = json!(primary_match);
+            report["guide_contrast"] = json!(primary_match);
         }
     }
     if let Some(goal) = noise_target {

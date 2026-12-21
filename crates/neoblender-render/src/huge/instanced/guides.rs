@@ -44,6 +44,63 @@ pub(super) fn fold(samples: &[[f32; 6]], n: usize, spp: u32) -> Result<(Plane, P
     Ok((albedo, normal))
 }
 
+/// Restore a measured edge where the color network lost local contrast.
+/// A single gain preserves chromaticity. Work from an immutable snapshot
+/// so that neither scan direction nor neighboring corrections feed back.
+pub(super) fn restore_contrast(
+    width: usize,
+    raw: &[[f32; 3]],
+    clean: &mut [[f32; 3]],
+    stats: &[PathStats],
+    guides: &(Plane, Plane),
+) {
+    let (albedo, normal) = guides;
+    if width < 3 || clean.len() / width < 3 {
+        return;
+    }
+    let energy = |[r, g, b]: [f32; 3]| (r + g + b).max(0.);
+    let original: Vec<_> = clean.iter().copied().map(energy).collect();
+    let rows = clean.len() / width;
+    for y in 1..rows - 1 {
+        for x in 1..width - 1 {
+            let i = y * width + x;
+            let center = original[i];
+            let measured = energy(raw[i]);
+            let ring = |p: &[f32]| (p[i - 1] + p[i + 1] + p[i - width] + p[i + width]) * 0.25;
+            let around = ring(&original);
+            if center <= 0. || (center - around) * (measured - center) <= 0. {
+                continue;
+            }
+            // Do not bring back a bright isolated path. The guide may
+            // itself carry the same sample and cannot count as evidence.
+            if center > around && stats[i].peak_share - stats[i].primary_share > 0.5 {
+                continue;
+            }
+            let variation = |p: &Plane| {
+                let mut sum = 0.;
+                for j in 0..3 {
+                    let mean = (p[i - 1][j] + p[i + 1][j] + p[i - width][j] + p[i + width][j]) * 0.25;
+                    sum += (p[i][j] - mean).powi(2);
+                }
+                sum
+            };
+            let edge = variation(albedo) + variation(normal);
+            // Geometry and reflectance give extra support. A reflection
+            // or cast shadow can have neither. Fade at hard steps, bound
+            // the gain to half a pixel's energy and never pass the raw value.
+            // Start at one third. The transition scale is squared
+            // distance in the two bounded RGB guides, not radiance.
+            let support = (edge + 0.008) / (edge + 0.024);
+            let d = (center - around) / (center + around);
+            let bound = support * 4. * d.abs() / (1. + 16. * d * d);
+            let gain = 1. + ((measured - center) / center).clamp(-bound, bound);
+            for v in &mut clean[i] {
+                *v *= gain;
+            }
+        }
+    }
+}
+
 /// OIDN can leave an isolated HDR spike when one path carries most of a
 /// pixel. Require agreement of the noisy and filtered images, and use the
 /// brighter of their neighborhoods as support. Shrink only half the excess
@@ -275,6 +332,49 @@ pub(super) fn match_radiance(raw: &[[f32; 3]], clean: &mut [[f32; 3]], primary: 
 #[cfg(test)]
 mod tests {
     use super::{filter_isolated, fold, match_radiance, reduce_residual, reduce_scattered, PathStats};
+
+    #[test]
+    fn contrast_needs_a_measured_edge_and_protects_indirect_spikes() {
+        let run = |measured: f32, feature: f32, indirect: f32| {
+            let mut image = vec![[1., 2., 3.]; 9];
+            image[4] = [1.25, 2.5, 3.75];
+            let mut raw = image.clone();
+            raw[4] = [measured, 2. * measured, 3. * measured];
+            let mut guides = (vec![[0.; 3]; 9], vec![[0.; 3]; 9]);
+            guides.0[4] = [feature; 3];
+            let mut stats = [PathStats::default(); 9];
+            stats[4].peak_share = indirect;
+            super::restore_contrast(3, &raw, &mut image, &stats, &guides);
+            assert_eq!(image[0], [1., 2., 3.]);
+            assert_eq!(image[4][1], 2. * image[4][0]);
+            image[4][0]
+        };
+        assert_eq!(run(0.75, 1., 0.), 1.25);
+        assert_eq!(run(10., 1., 0.95), 1.25);
+        assert_eq!(run(1.3, 1., 0.), 1.3);
+        let supported = run(10., 1., 0.);
+        assert!(1.25 < run(10., 0., 0.) && run(10., 0., 0.) < supported);
+        assert!(supported <= 1.5 * 1.25);
+    }
+
+    #[test]
+    fn contrast_is_exposure_invariant_and_skips_flat_and_tiny_images() {
+        let run = |scale: f32| {
+            let mut image = vec![[scale; 3]; 16];
+            let mut raw = image.clone();
+            image[5] = [scale * 0.8; 3];
+            raw[5] = [0.; 3];
+            let guides = (vec![[1.; 3]; 16], vec![[0.; 3]; 16]);
+            let stats = [PathStats::default(); 16];
+            super::restore_contrast(2, &raw, &mut image, &stats, &guides);
+            assert_eq!(image[5][0], scale * 0.8);
+            super::restore_contrast(4, &raw, &mut image, &stats, &guides);
+            assert_eq!(image[10], [scale; 3]);
+            assert!(image[5][0] < scale * 0.8);
+            image[5][0] / scale
+        };
+        assert_eq!(run(0.03125), run(1024.));
+    }
 
     #[test]
     fn single_path_hdr_spike_needs_both_neighborhoods_to_be_isolated() {

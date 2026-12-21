@@ -24,3 +24,22 @@ product. Report amplitude relative to 100%, along with the baseline and
 the controls. Inspect full-size and 200% comparisons for blur, false edges,
 bright outliers and noise. No additional numerical pass threshold is
 implied by that diagnostic.
+
+## Reproduce the gate
+
+Use the same Blender build as the pair. Run the Blender reference step
+under the GPU queue. Set `manifest` to the precommitted JSON, `blend` to
+the project and `work` to the directory used for both uniform pairs.
+
+```sh
+cd bench/integrated
+blender -b --factory-startup -Y --python-exit-code 1 -P detail_reference.py -- \
+    "$manifest" "$blend" "$work/reference" "$work/mean.png"
+python3 detail_gate.py "$manifest" "$work/mean.png" "$work"/pair-*-uniform
+```
+
+The second command needs NumPy and Pillow. It verifies the source and
+linear reference identities, the paired controls and the linear checksums.
+Keep the original display PNGs with the pair. The gate records their hashes
+and reports `detail` separately from `paired`. A successful exit requires
+both on every seed. The structure diagnostic is separate from this test.
