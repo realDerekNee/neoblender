@@ -10,7 +10,7 @@ import bpy
 
 root = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(root / "bench/integrated"))
-from release_policy import compositor_active
+from release_policy import compositor_active, pin_timing_seed
 job = json.loads(sys.argv[-1])
 dest = Path(job["dest"])
 
@@ -281,6 +281,9 @@ def render():
         for view in sc.view_layers:
             if view.use:
                 view.cycles.denoising_store_passes = True
+    # The timing seed, like the sample budget, is supplied by the sweep.
+    # Animated seeds can otherwise collapse independent references to one.
+    seed_channels = pin_timing_seed(sc) if job.get("cycles_control") and job["backend"] == "cycles" else 0
     c.use_adaptive_sampling = False
     c.use_denoising = False
     c.time_limit = 0
@@ -447,10 +450,13 @@ def render():
             print("FRAME", spp, seed, elapsed, flush=True)
             if [r.compositor_device, r.compositor_precision] != configured:
                 raise ValueError("compositor changed during render")
-            if (c.samples, c.seed) != (spp, seed) or dict(
-                settings, frame=STEPS[step] if take is not None else settings["frame"]
-            ) != transport():
-                raise ValueError("settings changed during render")
+            if (c.samples, c.seed) != (spp, seed):
+                raise ValueError(f"requested samples/seed {(spp, seed)}, rendered {(c.samples, c.seed)}")
+            wanted = dict(settings, frame=STEPS[step] if take is not None else settings["frame"])
+            actual = transport()
+            if wanted != actual:
+                changed = {key: (v, actual[key]) for key, v in wanted.items() if actual[key] != v}
+                raise ValueError(f"settings changed during render {changed}")
             if not rows and len(times) == 1:
                 if observer:
                     metal = observer.stop_probe()
@@ -503,6 +509,7 @@ def render():
                 "configured": configured,
                 "project_device": project_device,
                 "saved_engine": saved_engine,
+                "pinned_seed_channels": seed_channels,
                 "project": describe(),
                 "rows": rows,
                 "blender": bpy.app.version_string,

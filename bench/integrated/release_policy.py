@@ -36,6 +36,30 @@ def validate_product(flags, width, height, cap, seed):
         raise ValueError("unvalidated joint prefilter")
 
 
+def pin_timing_seed(scene):
+    """Keep the requested comparison seed across dependency graph updates.
+
+    Only used in a disposable Cycles benchmark process. Animation on other
+    slots, camera transforms, render controls and node graphs stays active.
+    """
+    animation = scene.animation_data
+    if not animation:
+        return 0
+    channels = list(animation.drivers)
+    if animation.action and animation.action_slot:
+        for layer in animation.action.layers:
+            for strip in layer.strips:
+                bag = strip.channelbag(animation.action_slot)
+                if bag:
+                    channels.extend(bag.fcurves)
+    count = 0
+    for channel in channels:
+        if channel.data_path == "cycles.seed" and not channel.mute:
+            channel.mute = True
+            count += 1
+    return count
+
+
 def compositor_active(scene):
     return bool(scene.render.use_compositing and scene.compositing_node_group is not None)
 
