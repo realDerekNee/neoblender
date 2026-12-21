@@ -1022,15 +1022,6 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
     uint priorMask=mask,stalled=0;
     uint step=first;
     for(;step<NB_WALK_LIMIT;++step){
-#if NB_DEFER
-        if(step==first+2u){
-            walk[localPath]=WalkState{float4(r.origin,r.min_distance),float4(r.direction,r.max_distance),
-                tp,L,emission,ao,glow,previousP,window,alpha,min_pdf,rouletteScale,previousTotal,previousPdf,
-                mask,receiver,medium,scatters,queued,seed,step,uint(layered),uint(previousSpatialMis),stream,info,sum};
-            atomic_store_explicit(more,1u,memory_order_relaxed);
-            return;
-        }
-#endif
         if(!all(isfinite(r.origin)) || !all(isfinite(r.direction)) ||
            !any(r.direction!=0.f) || !(r.min_distance>=0.f && r.max_distance>=r.min_distance)){
             reject_walk(b,NB_BAD_RAY);return;
@@ -1040,6 +1031,17 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             prior.max_distance==r.max_distance;
         stalled=same?stalled+1u:0u;
         if(stalled>=2u){reject_walk(b,NB_BAD_RAY);return;}
+        // Validate the third ray before yielding. Otherwise resetting
+        // the retry counter on resume would miss every deferred stall.
+#if NB_DEFER
+        if(step==first+2u){
+            walk[localPath]=WalkState{float4(r.origin,r.min_distance),float4(r.direction,r.max_distance),
+                tp,L,emission,ao,glow,previousP,window,alpha,min_pdf,rouletteScale,previousTotal,previousPdf,
+                mask,receiver,medium,scatters,queued,seed,step,uint(layered),uint(previousSpatialMis),stream,info,sum};
+            atomic_store_explicit(more,1u,memory_order_relaxed);
+            return;
+        }
+#endif
         prior=r;priorMask=mask;
         // The BSDF direction at the last vertex is still a direct-light
         // sample. It can reach a lamp, environment or emissive surface, but
