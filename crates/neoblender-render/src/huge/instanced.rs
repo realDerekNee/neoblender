@@ -1698,7 +1698,7 @@ fn render_inner<'scope>(
                         })
                     })
                     .collect();
-                let (rgb, device) = crate::oidn::denoise_on_profile(
+                let (mut rgb, device) = crate::oidn::denoise_on_profile(
                     w as usize,
                     h as usize,
                     &color,
@@ -1714,6 +1714,13 @@ fn render_inner<'scope>(
                 .ok_or("failed to denoise film pass")?;
                 if device != "metal" || rgb.len() != (w * h) as usize || !rgb.iter().flatten().all(|v| v.is_finite()) {
                     return Err("invalid Metal OIDN output".into());
+                }
+                if let (0, Some((map, ..))) = (offset, &estimate) {
+                    // The same validated map remains immutable until the next frame.
+                    let budgets = unsafe {
+                        std::slice::from_raw_parts(map.contents().as_ptr().cast::<u32>(), adaptive::tile_count(w, h))
+                    };
+                    adaptive::retain_detail(w as usize, budgets, &color, &mut rgb);
                 }
                 // Each unlinked mapping is exactly one RGB frame. Its consumer
                 // cannot resume until FILM and finishes reading before the next FRAME.
@@ -1764,8 +1771,7 @@ fn render_inner<'scope>(
         report["reconstructed_guides"] = json!(filtered_guides.is_some());
     }
     if let Some(goal) = noise_target {
-        report["adaptive"] =
-            json!({"filter":"inverse_cdf", "target":goal, "pilot":pilot, "tile":8, "frames":sample_maps});
+        report["adaptive"] = json!({"detail":"sample_confidence", "filter":"inverse_cdf", "target":goal, "pilot":pilot, "tile":8, "frames":sample_maps});
     }
     report["pixel_filter"] = json!(spec.pixel_filter);
     report["environment"] = json!(spec.environment);
