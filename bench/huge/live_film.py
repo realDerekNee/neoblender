@@ -29,6 +29,7 @@ class LiveFilm:
         env.pop("NB_DENOISED_FD", None)
         env.pop("NB_INSTANCED_GUIDES", None)
         env.pop("NB_INSTANCED_NOISY_GUIDES", None)
+        env.pop("NB_INSTANCED_NOISE", None)
         env.pop("NB_DENOISED_AO_FD", None)
         env.pop("NB_INSTANCED_AO", None)
         # Preserve legacy callers that do not declare a pass set.
@@ -40,6 +41,8 @@ class LiveFilm:
         if self.noisy_guides:
             if not self.guides:
                 raise ValueError("uniform film requires albedo and normal guides")
+            from release_policy import NOISE_TARGET
+            env["NB_INSTANCED_NOISE"] = str(NOISE_TARGET)
             env.update(NB_INSTANCED_NOISY_GUIDES="1", NB_OIDN_PREFILTER="none", NB_OIDN_QUALITY="high")
         if self.guides and not job.get("denoise"):
             raise ValueError("camera guides require Metal OIDN")
@@ -49,7 +52,7 @@ class LiveFilm:
             if job.get("live_shared", True):
                 if spec is None:
                     spec = json.loads((self.folder / "native.json").read_text())
-                self.distance_lights = sum(v[1] > 0 for v in spec.get("lamp_ranges", []))
+                self.distance_lights = sum(v[1] != 0 for v in spec.get("lamp_ranges", []))
                 self.pixel_bytes = 64 if spec.get("camera_passes") else 48
                 if (self.w, self.h) != (spec["width"], spec["height"]):
                     raise ValueError("live film dimensions")

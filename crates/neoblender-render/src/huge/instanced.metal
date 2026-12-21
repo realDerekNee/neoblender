@@ -20,6 +20,11 @@ struct LampData{
 inline float lamp_range(constant LampData &l,float distance){
     float4 m=l.range;
     if(m.y==0.f)return 1.f;
+    if(m.y<0.f){
+        float d2=distance*distance;
+        float gain=m.y==-1.f?1.f:m.y==-2.f?distance:d2;
+        return m.x>0.f ? gain*(d2/(m.x+d2)) : gain;
+    }
     float t=saturate((distance-m.x)*m.y);
     float f=t*t*t*(t*(6.f*t-15.f)+10.f);
     return saturate(mix(m.z,m.w,f));
@@ -865,6 +870,7 @@ inline float4 camera_cell(device const float4 *table, float u, uint cell, uint w
     return mirror?float4(-a.x,a.wzy):a;
 #endif
 }
+// NB_ADAPTIVE_LIBRARY
 kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
     constant float4 *cam [[buffer(2)]],
     device const Frame *paths [[buffer(13)]],device const half4 *weights [[buffer(15)]],
@@ -872,7 +878,15 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
     device const CameraFeatures *samples [[buffer(17)]],device CameraFeatures *camera [[buffer(18)]],
     device float4 *statistics [[buffer(19)]],
 #endif
+#if NB_ADAPTIVE
+    device const uint *budgets [[buffer(25)]],
+#endif
     device Frame *accum [[buffer(16)]],uint2 xy [[thread_position_in_grid]]){
+    uint end=batch.spp;
+#if NB_ADAPTIVE
+    if(batch.sample+NB_GROUP>=min(pilot_count,batch.spp))end=budgets[tile_address(xy,batch.w)];
+    if(batch.sample>=end)return;
+#endif
     uint i=xy.y*batch.w+xy.x;
 #if NB_CAMERA_GUIDES
     // The beauty film is untouched. Track the peak, weighted second
@@ -943,7 +957,9 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
         }
     }
 #if NB_CAMERA_GUIDES
-    if(batch.sample+NB_GROUP==batch.spp){
+    // Statistics and film own the same per-pixel sample prefix. This can
+    // end before the last group of the frame.
+    if(batch.sample+NB_GROUP==end){
         // Divide the population variance by effective sample count minus
         // one to estimate variance of the mean for unequal filter weights.
         float total=max(sum.ao.w,1.e-20f);
@@ -959,7 +975,7 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
 #endif
     // Filter all signals with the same realized normalization. In
     // particular a constant transparent plate must have constant alpha.
-    if(batch.sample+NB_GROUP==batch.spp){
+    if(batch.sample+NB_GROUP==end){
         float factor=float(batch.spp)/max(sum.ao.w,1.e-20f);
         sum.rgb*=factor;
 #if NB_CAMERA_GUIDES
@@ -1001,11 +1017,17 @@ kernel void resolve_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[b
         device const float4 *roots [[buffer(8)]],device const float *arcs [[buffer(9)]],
         device const float4 *channels [[buffer(10)]],device const float4 *programs [[buffer(11)]],
         device const float *tables [[buffer(12)]],device Frame *film [[buffer(13)]],
+#if NB_ADAPTIVE
+        device const uint *budgets [[buffer(25)]],
+#endif
         device const PendingLight *pending [[buffer(17)]],uint2 xy [[thread_position_in_grid]]){
     SceneBuffers b={cam,lamps,geo,instances,corners,points,roots,arcs,channels,programs,tables};
 #if NB_FOOTPRINT
     uint lane=xy.y%NB_GROUP;
     xy.y/=NB_GROUP;
+#if NB_ADAPTIVE
+    if(!needs_camera(xy,batch,budgets))return;
+#endif
     uint index=xy.y*batch.w+xy.x;
     uint pixels=batch.w*batch.h;
     uint slot=index+lane*pixels;
@@ -1276,6 +1298,9 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
 #if NB_CAMERA_GUIDES
         device CameraFeatures *features [[buffer(24)]],
 #endif
+#if NB_ADAPTIVE
+        device const uint *budgets [[buffer(25)]],
+#endif
         constant uint *net [[buffer(14)]],device const float *filter [[buffer(18)]],
 #if NB_DEFER
         device PendingLight *pending [[buffer(17)]],
@@ -1302,6 +1327,9 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
     xy.y/=NB_GROUP;
     uint index=xy.y*batch.w+xy.x;
     uint sid=batch.sample+lane;
+#if NB_ADAPTIVE
+    if(!batch.pad1 && !needs_camera(xy,batch,budgets))return;
+#endif
 #ifdef NB_REPLAY
     b.variant=batch.pad0;
     b.counts=counts+index;
@@ -1739,12 +1767,21 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             // complete sample budget (including non-powers of two).
             if(camera && !layered){
                 uint shift=hash_u32(pixel^0xdacaf7b3u);
+#if NB_ADAPTIVE
+                // A cap is not the sample count. Use a progressive digital
+                // sequence so every power-of-two prefix covers the full CDF.
+                lu.x=to_unit(reverse_bits(sid)^shift);
+#if NB_WORLD
+                skyColumn=lu.w;
+#endif
+#else
                 lu.x=fract(to_unit(shift)+float(sid)/float(batch.spp));
 #if NB_WORLD
                 // Scrambled Hammersley pair for the marginal row and
                 // conditional column. Keep the independent Sobol coordinates
                 // for analytic emitters and all later bounces.
                 skyColumn=to_unit(reverse_bits(sid)^hash_u32(pixel^0x85ebca6bu));
+#endif
 #endif
             }
             lamp=draw_lamp(b,batch.lights,p,lu.xyz,previousSpatialMis,receiver,true,skyColumn);

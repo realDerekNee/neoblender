@@ -84,6 +84,11 @@ def input_passes(tree):
     return channels
 
 
+# Standard error on sqrt of scene-linear intensity, measured before filtering.
+NOISE_TARGET = 0.08
+CAMERA_CAP = 32
+
+
 def camera_plan(controls):
     """One camera budget and guide policy for all live instanced film inputs.
 
@@ -94,7 +99,7 @@ def camera_plan(controls):
     width, height = controls["res"]
     if width < 1 or height < 1 or not any(active for _, active, _ in controls["layers"]):
         raise ValueError("missing live camera input")
-    return 12, True
+    return CAMERA_CAP, True
 
 
 def layer_samples(mode, requested, override):

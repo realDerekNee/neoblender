@@ -885,6 +885,26 @@ __attribute__((always_inline)) inline void node_op(device const float4 *g,thread
 #ifdef NB_INSTANCED
         case 40: val=mode==4u?q.n:float3(mode==5u?q.strand.w:mode==0u?float(q.channelStride==0u):q.strand[mode-1u]); break;
         case 41: val=float3(q.window,0);break;
+#ifdef NB_HOSEK
+        case 43: {
+            // Hosek-Wilkie XYZ, evaluated at the linked direction. Clamp the
+            // zenith term at the horizon *after* computing the solar angle.
+            float3 dir = safe_normalize(a);
+            float ct = max(dir.z, .001f);
+            float cg = clamp(dot(dir, rows[0].xyz), -1.f, 1.f);
+            float3 g = rows[9].xyz;
+            float3 den = max(1.f + g*g - 2.f*g*cg, 1.e-8f);
+            float3 mie = (1.f + cg*cg) / (den * sqrt(den));
+            float3 grad = 1.f + rows[1].xyz * exp(rows[2].xyz / (ct + .01f));
+            float3 xyz = grad * rows[10].xyz *
+                (rows[3].xyz + rows[4].xyz * exp(rows[5].xyz * acos(cg)) +
+                 rows[6].xyz * (cg*cg) + rows[7].xyz * mie + rows[8].xyz * sqrt(ct));
+            val = max(float3(dot(xyz, float3(3.240970f, -1.537383f, -.498611f)),
+                             dot(xyz, float3(-.969244f, 1.875968f, .041555f)),
+                             dot(xyz, float3(.055630f, -.203977f, 1.056972f))), 0.f);
+            break;
+        }
+#endif
         case 42: {
             float4 value=q.strandColor;
             if(q.channelStride!=0u){

@@ -61,6 +61,29 @@ class TestSurface(unittest.TestCase):
         with self.assertRaisesRegex(Unsupported, "^TEX_SKY requires a dedicated texture evaluator"):
             self.surface().output(Box(node=sky, name="Color"), 0)
 
+    def test_sky_material_preserves_direction_and_interpolates_xyz(self):
+        sky = Box(type="TEX_SKY", mute=False, sky_type="HOSEK_WILKIE",
+                  inputs={"Vector": Box(is_linked=False)}, sun_direction=[1, 0, 0],
+                  ground_albedo=0.0, turbidity=1.0)
+        def coefficients():
+            c = self.surface()
+            i = c.output(Box(node=sky, name="Color"), 0)
+            op, mode, inputs, rows = c.ops[i]
+            self.assertEqual((op, mode, len(rows)), ("hosek_sky", 0, 11))
+            self.assertEqual(c.ops[inputs[0]][:2], ["coord", 0])
+            return rows
+        first = coefficients()
+        self.assertEqual(first[0], (1., 0., 0., 0.))
+        self.assertAlmostEqual(first[1][0], -1.117001)
+        self.assertAlmostEqual(first[10][0], 1.560219 * 6.2831853 / 683)
+        sky.turbidity = 2.
+        second = coefficients()
+        sky.turbidity = 1.25
+        for a, b, c in zip(first, second, coefficients()):
+            self.assertAlmostEqual(.75 * a[1] + .25 * b[1], c[1])
+        sky.sun_direction, sky.turbidity, sky.ground_albedo = [0, 0, 1], 10., 1.
+        self.assertEqual(coefficients()[0], (0., 0., 1., 0.))
+
     def test_nested_bump_translates_height_samples_before_texture_evaluation(self):
         c = self.surface()
         def value(v):

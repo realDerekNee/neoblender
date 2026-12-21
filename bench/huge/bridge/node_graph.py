@@ -9,6 +9,8 @@ import shutil
 
 import numpy as np
 
+from hosek import sky_rows
+
 
 class Unsupported(ValueError):
     pass
@@ -595,6 +597,8 @@ class Compiler:
                 if n.inputs["Vector"].is_linked
                 else self.coord("UV" if t == "TEX_IMAGE" else "Generated", shift)
             )
+            if self.instanced and t == "TEX_SKY" and getattr(n, "sky_type", None) == "HOSEK_WILKIE":
+                return self.emit("hosek_sky", [uv], rows=sky_rows(n))
             if t == "TEX_IMAGE":
                 return self.image(n, uv, int(out.name == "Alpha"))
             if t == "TEX_GRADIENT":
@@ -996,7 +1000,7 @@ class Compiler:
         # Cycles generates ORCO on the undisplaced surface. Evaluating it
         # from the displaced hit position makes textures slide on animation.
         original_coordinates = bool(disp and mat.displacement_method != "BUMP" and "Generated" in self.needs)
-        if original_coordinates:
+        if original_coordinates and not self.instanced:
             require(not self.attribute, "generated coordinates and attribute after displacement")
             for op in self.ops:
                 if op[0] == "coord" and op[1] % 32 == 0:
