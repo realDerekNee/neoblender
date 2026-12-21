@@ -9,13 +9,17 @@ from measure import body
 import numpy as np
 
 
-def run_limits():
+def run_limits(resume=False):
     cfg = json.loads(rna.read_text())
     cfg["cycles"]["sample_clamp_indirect"] = 0
     no_cap = root / "limit.json"
     no_cap.write_text(json.dumps(cfg))
-    with ticket("limits", 145) as r:
-        batch("muted", r)
+    with ticket("limits-resume" if resume else "limits", 145) as r:
+        if resume:
+            assert len(list(refs.glob("muted-*.npz"))) == 16
+            assert (root / "log/cy-muted.out").read_text().count("MUTED p108 0.0") == 16
+        else:
+            batch("muted", r)
         rows = [[36, f"n-{s}", 1024, s, 806, 717, 12, 12] for s in (61001 + 1031 * i for i in range(32))]
         launch(r, "uncapped", rows, build="amounts", NB_BRANCH_LEDGER=1, NB_PROBE_CYCLES_JSON=no_cap)
         jobs = [
@@ -27,6 +31,15 @@ def run_limits():
             [36, *body, 256, s, refs / f"bodyfree-{s}.npz"] for s in (240713 + i * 1483 for i in range(6))
         ]
         reference("cy-bodyfree", jobs, control="unlimited", runner=r)
+        jobs = [
+            [36, 796, 707, 32, 32, 1024, s, refs / f"groups-{s}.npz"]
+            for s in (141211 + 1193 * i for i in range(32))
+        ]
+        reference("cy-groups", jobs, control="groups", runner=r)
+        jobs = [
+            [36, *body, 256, s, refs / f"widegroups-{s}.npz"] for s in (240713 + i * 1483 for i in range(6))
+        ]
+        reference("cy-widegroups", jobs, control="groups", runner=r)
 
 
 def score():
@@ -92,4 +105,6 @@ def score():
 if __name__ == "__main__":
     if sys.argv[1] == "run":
         run_limits()
+    if sys.argv[1] == "resume":
+        run_limits(resume=True)
     score()

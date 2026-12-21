@@ -126,7 +126,28 @@ if plan.get("inspect"):
 # Counterfactuals affect a disposable copy in memory only. Never alter the
 # renderer profile or save a .blend. Keep extinction fixed for absorption.
 control = plan.get("control", "normal")
-assert control in ("normal", "absorber", "opaque-alpha", "muted", "no-outer", "scatter-off", "unlimited")
+assert control in (
+    "normal",
+    "absorber",
+    "opaque-alpha",
+    "muted",
+    "no-outer",
+    "scatter-off",
+    "unlimited",
+    "groups",
+)
+if control in {"groups", "unlimited"}:
+    layer = sc.view_layers[0]
+    lights = [ob for ob in sc.objects if ob.type == "LIGHT"]
+    assert len(lights) == 9 and not len(layer.lightgroups)
+    for tag in ["Spot", "Area", "Key"]:
+        group = layer.lightgroups.add(name=tag)
+        assert group.name == tag
+    for ob in lights:
+        tag = "Spot" if ob.data.type == "SPOT" else ("Key" if ob.name == "p108" else "Area")
+        ob.lightgroup = tag
+        assert ob.lightgroup == tag
+    print("LIGHTGROUPS", [(ob.name, ob.lightgroup) for ob in lights], flush=True)
 if control == "absorber":
     tree = bpy.data.materials["Fog medium"].node_tree
     scatter = next(n for n in tree.nodes if n.type == "VOLUME_SCATTER")

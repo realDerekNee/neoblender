@@ -1,0 +1,13 @@
+threshold,unit,A,B,full,common,union,both_and_full
+150,pixels,18,24,27,4,38,4
+150,columns,15,19,24,6,28,6
+165,pixels,14,14,26,1,27,1
+165,columns,14,14,24,3,25,3
+180,pixels,13,14,26,1,26,1
+180,columns,13,14,24,3,24,3
+195,pixels,13,14,8,1,26,1
+195,columns,13,14,7,3,24,2
+210,pixels,7,7,2,0,14,0
+210,columns,7,7,2,1,13,0
+225,pixels,2,0,0,0,2,0
+225,columns,2,0,0,0,2,0
