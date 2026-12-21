@@ -63,7 +63,7 @@ pub(super) fn filter_isolated(
     }
     let mean = |v: [f32; 3]| (v[0] + v[1] + v[2]) / 3.;
     for i in width..raw.len() - width {
-        if stats[i].peak_share <= 0.5 || i % width == 0 || i % width == width - 1 {
+        if stats[i].peak_share - stats[i].primary_share <= 0.5 || i % width == 0 || i % width == width - 1 {
             continue;
         }
         let center = mean(clean[i]);
@@ -133,20 +133,23 @@ pub(super) fn reduce_residual(width: usize, clean: &mut Plane, stats: &[PathStat
 }
 
 /// A single noisy path can occupy several adjacent pixels after camera
-/// reconstruction and OIDN. Exchange only as much as the brighter side's
+/// reconstruction. Before OIDN, exchange as much as the brighter side's
 /// uncertainty permits, using material and normal guides to limit leakage.
 /// Rates are ratios: a change in exposure leaves all decisions unchanged.
 pub(super) fn reduce_scattered(
     width: usize,
     raw: &[[f32; 3]],
-    clean: &mut Plane,
     stats: &[PathStats],
     albedo: &[[f32; 3]],
     normal: &[[f32; 3]],
-) {
+) -> Plane {
     use rayon::prelude::*;
 
-    let height = clean.len() / width;
+    debug_assert!(width > 0 && raw.len() % width == 0);
+    debug_assert_eq!(raw.len(), stats.len());
+    debug_assert_eq!(raw.len(), albedo.len());
+    debug_assert_eq!(raw.len(), normal.len());
+    let height = raw.len() / width;
     let sum = |c: [f32; 3]| c[0] + c[1] + c[2];
     let rates: Vec<_> = stats
         .par_iter()
@@ -154,14 +157,20 @@ pub(super) fn reduce_scattered(
         .map(|(s, &color)| {
             let mean = sum(color) / 3.;
             if !(s.variance > 0. && s.variance.is_finite() && mean > 0.) {
-                return 0.;
+                return (0., 1.);
             }
             // Require both a large individual contribution and a noisy
             // estimate of the mean. Protect light already present before
             // the first BSDF bounce, including thin specular highlights.
             let risk = (s.variance.sqrt() / mean).min(4. / 3. * s.peak_share);
             let t = ((risk - 0.1) / 0.35).clamp(0., 1.);
-            t * t * (3. - 2. * t) * (1. - s.primary_share).powi(2)
+            // Even assigning all primary illumination to the peak path
+            // leaves at least this much energy from later bounces. Once
+            // one such path supplies a majority, its color contrast is
+            // unreliable evidence of a geometric edge.
+            let indirect = (2. * (s.peak_share - s.primary_share)).clamp(0., 1.).powi(2);
+            let amount = t * t * (3. - 2. * t) * (1. - s.primary_share).powi(2).max(indirect);
+            (amount, 1. - 0.75 * indirect)
         })
         .collect();
 
@@ -170,6 +179,7 @@ pub(super) fn reduce_scattered(
         let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
         dot(d, d)
     };
+    let mut clean = raw.to_vec();
     let mut next = vec![[0.; 3]; clean.len()];
     // Evaluate both directions of each edge from the same immutable
     // input. Each edge carries equal and opposite flux. The eight weights
@@ -191,21 +201,24 @@ pub(super) fn reduce_scattered(
                         }
                         let j = yy * width + xx;
                         let b = clean[j];
-                        let rate = if sum(a) > sum(b) {
+                        let (rate, trust) = if sum(a) > sum(b) {
                             rates[i]
                         } else if sum(a) < sum(b) {
                             rates[j]
                         } else {
-                            rates[i].min(rates[j])
+                            (rates[i].0.min(rates[j].0), rates[i].1.max(rates[j].1))
                         };
                         if rate == 0. || dot(a, b) <= 0. {
                             continue;
                         }
                         let scale = dot(albedo[i], albedo[i]) + dot(albedo[j], albedo[j]);
                         let color_edge = dist(albedo[i], albedo[j]) / (scale + 0.01);
-                        let contrast = (sum(a) - sum(b)) / (sum(a) + sum(b));
-                        let edge =
-                            1. + 5. * color_edge + 4. * dist(normal[i], normal[j]) + step as f32 * contrast * contrast;
+                        let contrast = (sum(a) - sum(b)) / (sum(a).abs() + sum(b).abs()).max(f32::MIN_POSITIVE);
+                        let edge = 1.
+                            + trust
+                                * (5. * color_edge
+                                    + 4. * dist(normal[i], normal[j])
+                                    + step as f32 * contrast * contrast);
                         let w = rate / (9. * edge);
                         for c in 0..3 {
                             out[c] += w * (b[c] - a[c]);
@@ -214,8 +227,9 @@ pub(super) fn reduce_scattered(
                 }
             }
         });
-        std::mem::swap(&mut next, clean);
+        std::mem::swap(&mut next, &mut clean);
     }
+    clean
 }
 
 /// Keep a filtered beauty layer on the same linear scale as the raw passes
@@ -346,8 +360,7 @@ mod tests {
                 };
             }
             raw[10] = [0.; 3];
-            let mut out = raw.clone();
-            reduce_scattered(7, &raw, &mut out, &stats, &[[0.4; 3]; 35], &[[0., 0., 1.]; 35]);
+            let out = reduce_scattered(7, &raw, &stats, &[[0.4; 3]; 35], &[[0., 0., 1.]; 35]);
             assert_eq!(out[10], raw[10]);
             for c in 0..3 {
                 let sum = |x: &[[f32; 3]]| x.iter().map(|v| v[c]).sum::<f32>();
@@ -365,6 +378,28 @@ mod tests {
         for (a, b) in dim.iter().zip(&filtered) {
             assert_eq!(a.map(|c| c * 32.), *b);
         }
+    }
+
+    #[test]
+    fn only_a_dominant_indirect_contribution_can_relax_an_edge() {
+        let mut raw = vec![[1.; 3]; 9];
+        raw[4] = [8.; 3];
+        let mut normals = [[0., 0., 1.]; 9];
+        normals[4] = [1., 0., 0.];
+        let filtered = |peak, primary| {
+            let mut stats = [PathStats::default(); 9];
+            stats[4] = PathStats {
+                peak_share: peak,
+                primary_share: primary,
+                variance: 36.,
+                ..Default::default()
+            };
+            let mut plane = reduce_scattered(3, &raw, &stats, &[[0.5; 3]; 9], &normals);
+            filter_isolated(3, &raw, &mut plane, &stats).unwrap();
+            plane[4][0]
+        };
+        assert_eq!(filtered(1., 1.), 8.);
+        assert!(filtered(0.9, 0.35) < filtered(0.6, 0.35));
     }
 
     #[test]

@@ -1741,9 +1741,7 @@ fn render_inner<'scope>(
                 let mut guided = None;
                 if let Some(stats) = stats.filter(|_| wave && shadows.scattering) {
                     let (albedo, normal) = aux.as_ref().ok_or("missing camera guides")?;
-                    let mut temp = color.clone();
-                    guides::reduce_scattered(w as usize, &color, &mut temp, stats, albedo, normal);
-                    guided = Some(temp);
+                    guided = Some(guides::reduce_scattered(w as usize, &color, stats, albedo, normal));
                 }
                 let (mut rgb, device) = crate::oidn::denoise_on_profile(
                     w as usize,
