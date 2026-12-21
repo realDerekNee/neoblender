@@ -1,0 +1,19 @@
+{
+  "head": "a99fcadb3135e92393e8c73439eca05cff0c57c1",
+  "inputs": {
+    ".integrate/rc15/film13/scene.json": "6e680a13d42679a483ca2d903f981fdd2022984afe81f46f0312209b2fd2c422",
+    "../../neoblender-renderer/integrated/r14/final2/v13/film.nb": "3028b47754e6e1baf8d6be4f194ff59c49f8cd821cfe52c58a59b9ed3701240c",
+    "../../neoblender-renderer/round1/film2/neoblender_lineup_v13_1080p.mp4": "96de34c9d9d682d8c8e228dcec4ba4ee0fbd06e2980718563253a8c7be95bf9b",
+    "neoblender_bridge/compiler.py": "cff71c65516864711263c464dbca2c2c66b8c675386261ebde09012c491f5996"
+  },
+  "studio": "round1/film2/film36.nb",
+  "settings": {
+    "clamp_indirect": 30.0,
+    "filter_glossy": 1.0
+  },
+  "timeline": {
+    "fps": 30.0,
+    "start_frame": 0,
+    "end_frame": 180
+  }
+}
