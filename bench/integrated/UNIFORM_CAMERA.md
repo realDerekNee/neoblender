@@ -30,8 +30,14 @@ the existing project compositor or plain film job as appropriate.
 
 The uniform policy starts with four samples, rounded up to a whole GPU
 group and capped by the layer budget. At each source pixel it estimates
-variance of the square root of mean linear RGB before reconstruction. The maximum is 48 camera samples. All scenes and layers share the same
-relative standard error target of 0.17. The allocator takes these steps.
+variance of the square root of mean linear RGB before reconstruction. The T allocator uses the measured camera request. With adaptive sampling
+enabled and relative threshold e, the target is `min(0.17, max(0.17/6, e/2))`.
+The initial budget is 48. Let A be the area-weighted mean demand within
+that budget. The difficult-tile limit is `48²/A` rounded down to the sample
+group and clamped to [48, 144]. A fixed request retains 48 and 0.17.
+R23 timed Cycles uses the Blender 5.3 default e = 0.01 and Accurate OIDN
+with albedo and normal. Both 256-sample references remain raw and fixed.
+The allocator takes these steps.
 
 1. Compute the average variance per 8 by 8 tile, using unbiased sample
    variance per pixel. Let D be the whole frame's mean pilot intensity
@@ -68,7 +74,7 @@ outliers without changing the original AO or Noisy Image planes.
 Verify the full set of layer traces with
 `paired_instance.check_pair(control, post, spp, seed, guides, guides, uniform=True)`.
 All guided layers must report Metal OIDN, camera albedo and normals,
-`noisy_guides=true` and three denoise clocks. The network operates on the
+`noisy_guides=false`, `guide_prefilter=accurate`, forward-positive camera Z and three denoise clocks. The network operates on the
 combined image and any requested AO plane before compositing. Noisy Image,
 alpha, depth, environment and mist remain independent.
 
@@ -155,7 +161,7 @@ Repeat with seed 7927. Omit the variable or set it to 0 to measure
 the prior camera. The trace must say `adaptive.detail=measured_edges` on
 every layer when enabled and `sample_confidence` otherwise. Both policies
 use the same adaptive target, caps, project filter and high quality Metal
-OIDN with noisy guides. Compare actual timed frames with the same reference.
+OIDN with freshly prefiltered albedo and normals. Compare actual timed frames with the same reference.
 Keep any crops used in diagnosis separate from full-frame acceptance.
 
 The opt-in policy gives each tile a second, local relative-error check.

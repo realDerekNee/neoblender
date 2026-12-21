@@ -1,13 +1,15 @@
 # NeoBlender R23 · Mac Studio 回归
 
-**当前为离线准备阶段。** 下列启动命令供 R23 正式打包后使用。等统一采样和锐度修补到齐后再打包。旧版交付及其成绩保持原样。
+**R23 第二阶段必须新建运行目录。禁止混用 R22 的 Cycles 计时、评分和相机回执。**
+
+旧版实例入口的固定 32 样本原色便于与此前各轮直接比较。将原色和降噪成片对比，会让锐度判断偏向 Cycles、噪声判断偏向 Neo，也会漏掉 Cycles 自适应节约的时间。本轮两端均交付降噪成片，计时包含各自的降噪。独立参考仍用原色。
 
 本包用于在同一台 Mac Studio 上重测十四个调优场景和四个冻结留出。源码版本取解压目录中 `KIT.json` 的 `revision`。同一测量目录固定源码、二进制、输入、机器、Blender、场景顺序和门槛。旧成绩不参与计算。
 
 ## 文件和环境
 
-- 交接目录为 `/Users/derek/Documents/.neoblender-context`。`R23-Studio.zip` 含源码、采集器、评分器、物理小场景和脚本。`R23-inputs.zip` 含 90 个开发输入文件。`R23-SHA256SUMS` 用来校验两个包。避免用 Finder 自动改名或展平贴图目录。
-- 原生 arm64 macOS，Mac Studio，64 GiB 或更多统一内存。建议保留至少 60 GiB 磁盘空间，每帧开始前须有 24 GiB。Blender 5.3.0 `02f0899d78e3` 安装在 `/Applications/Blender.app`，含 Metal RT 和随附 Open Image Denoise。使用 Rust stable、Cargo、Xcode 命令行工具及 Python 3.12。离线构建需事先备好 Cargo.lock 对应的依赖和 Python 包。在实际运行回归的 Studio 上安装 Xcode Metal Toolchain，确认 `xcrun --no-cache -sdk macosx metal --version` 成功。不能从其他 Mac 拷贝 `target` 或 Metal 库。
+- 交接目录为 `/Users/derek/Documents/.neoblender-context`。`R23-Studio.zip` 含源码、采集器、评分器、物理小场景和脚本。沿用 `R22-inputs.zip` 中 90 个未改动的开发输入文件。该包只含源素材。`R23-SHA256SUMS` 用来校验两个包。避免用 Finder 自动改名或展平贴图目录。
+- 原生 arm64 macOS，Mac Studio，64 GiB 或更多统一内存。建议保留 60 GiB 磁盘空间。沿用 Studio 的磁盘检查，开始采集前至少 30 GiB，每次取票前和获锁后至少 15 GiB。Blender 5.3.0 `02f0899d78e3` 安装在 `/Applications/Blender.app`，含 Metal RT 和随附 Open Image Denoise。使用 Rust stable、Cargo、Xcode 命令行工具及 Python 3.12。离线构建需事先备好 Cargo.lock 对应的依赖和 Python 包。在实际运行回归的 Studio 上安装 Xcode Metal Toolchain，确认 `xcrun --no-cache -sdk macosx metal --version` 成功。不能从其他 Mac 拷贝 `target` 或 Metal 库。
 - 使用现有 `/Users/derek/Documents/.gpu-queue` 和 `/Users/derek/Documents/.gpu-bench.lock`。不手工删锁、清票或停止桌面应用。采集器自己排队，不要再用外层锁包一遍。`plan`、`verify`、`summary` 均不渲染。`verify` 用主机查询命令读取构建标识，无需创建 Metal 设备。
 - 正式计时只允许在 Studio 上运行。源码包没有预设一台机器的编译产物。所有原生工程由包内脚本编译，实例输入重新导出各可见层，保留 Depth 和发光采样信息。
 
@@ -23,7 +25,7 @@ shasum -a 256 -c R23-SHA256SUMS
 LAB=$(mktemp -d "$DROP/.R23.XXXXXXXX")
 unzip -q R23-Studio.zip -d "$LAB"
 cd "$LAB"/NeoBlender-*
-unzip -q "$DROP/R23-inputs.zip"
+unzip -q "$DROP/R22-inputs.zip"
 python3.12 -m venv .venv
 . .venv/bin/activate
 python3 -m pip install numpy Pillow scipy
@@ -71,13 +73,30 @@ python3 -B bench/unified/run.py summary --output "$OUT"
 ## 采集和复判
 
 1. 先在 Metal 上分别验证产品档和严格物理档，各 45 项及 6 项小灯。该诊断使用物理审查的固定探针、Cornell 双种子线性均值和 port60 校准常数。它们不进入任何计时对照或场景参考。
-2. 每个实例工程使用同一份源文件、场景设置和分层控制，Cycles 32 样本，两张独立 256 样本线性参考取均值。原生场景用成对登记的 `.nb` 和 `.blend` 或等价 IR。原生参考按不重叠的样本区间逐段释放锁，按样本数加权。拒绝重复参考、区间缺失、版本漂移和非有限值。
-3. 同一张票先 Cycles 再 Neo。双方各一帧冷启动和两帧驻留热帧，冷热均按完整帧计时。输入导出、参考、磁盘输出及评分不计入渲染时钟。体积的每个 1024 样本计时帧只调一次 Cycles。计时不拼段。热帧取两次中位数，评分读最后一张实际热帧。静帧跨种子再取中位数。所有票同时设 `NB_STILL_EXACT_GUIDES=0` 和 `HB_STILL_EXACT_GUIDES=0`。
-4. 统一相机采用 `680190ef`，目标 0.17，初始 4 样本，按 GPU 样本组对齐，通常上限 48，保留源工程视图层的样本约束。实际样本写入直方图。实例和波前共用同一份 `adaptive.metal`，依输入类型选后端。场景标识、固定框和像素坐标不参与采样策略选择。旧的单景长预算与联合预滤未开启。原生静帧默认开启 `NB_STILL_SIMPLE_DIFFUSE=1` 和 `still-metallib`，保留原有材质适用条件。嵌套面、凹凸遮挡、色度恢复和实例细节均显式为 0。独立光学诊断关闭。
+2. 所有场景的 Cycles 都开启渲染降噪，使用 Open Image Denoise、High、Accurate、颜色、反照率和法线。每个启用的视图层参与。用 Blender 5.3 的 RNA 默认自适应阈值 0.01、最小样本自动。渲染前后逐项核验。保留原工程相机、反弹、限幅、滤镜、合成和视图层约束。计时上限保持不变。
+
+   |对象|Cycles 样本上限|
+   |---|---:|
+   |所有实例工程含冻结后的四个留出、原生音箱|32|
+   |手机|256|
+   |香水|4096|
+   |体积|1024|
+   |水和焦散|8192|
+   |六秒片每帧|96|
+
+3. 同一张票先 Cycles 再 Neo。双方各一帧冷启动和两帧驻留热帧，冷热均按完整帧计时。输入导出、参考、磁盘输出及评分不计入渲染时钟。体积计时每帧只调一次 Cycles，上限 1024。计时不拼段。热帧取两次中位数，评分读最后一张实际热帧。静帧跨种子再取中位数。所有票同时设 `NB_STILL_EXACT_GUIDES=0` 和 `HB_STILL_EXACT_GUIDES=0`。
+4. 两个 Neo 后端均采用四景线 T `7da8e43b`，按同一计时相机请求分配样本。初始 4 个，按组对齐，目标 `min(0.17, max(0.17/6, e/2))`，此处 e 为 0.01。按原 48 的预算计算面积加权需求 A，再按 `48²/A` 取组对齐的难块上限，范围 48 至 144，保留视图层约束。实际分配写入直方图。相机规则不使用工程名、坐标或对比结果。实例和原生波前均以相机前方为正 Z，每帧先独立预滤反照率和法线，再以 `cleanAux=true` 运行高质量颜色降噪。每次都校验执行记录。`NB_INSTANCED_DETAIL=0`，单漫反射和本机 `still-metallib` 开启，嵌套面、凹凸遮挡、色度恢复和独立光学诊断保持关闭。
 5. 每颗种子分别对同一高样本线性参考计算残差。去除每通道常量偏差后，Neo 的噪声不得超过同票 Cycles。两端各自整图偏差绝对值 ≤2%，最差通道 ≤3%。显示误差按同一 Blender 视图变换下原尺寸 RGB8 逐框比较，Neo RMSE ≤ Cycles。水平方向和垂直方向的一像素有符号 RGB 差分对参考差分投影，每框每颗种子满足 **Neo ≥ Cycles − 0.02 或 Neo ≥ 0.90**。用未舍入的整数内积判定。参考完全恒定时投影记空，只有 Neo 全框每个 RGB 值逐一相同才记为 flat_exact 通过。每张表同时列出两端投影，MAE 另记。
 6. 沿用现有登记框。没有历史框时，在出计时图前仅对参考图按四象限、16 像素步长、梯度能量最大选定 128×96 框，平局选靠上、靠左。视频以首帧登记并固定到第 180 帧。四列图依次为参考、Cycles、Neo、Neo 绝对误差放大 4 倍。香水按像素重复显示 200%，其余 100%。
 7. 六秒片用 v13 的 F000–180，逐帧成对并比较全图、中心区、运动掩码和相邻帧残差。首帧报告 F000 冷帧。热帧栏是 181 个逐帧热耗时之和，未包含视频编码和跨帧驻留带来的变化。不能将这个数宣传为成片导出加速。
 8. 每张票最多 570 秒，排队时间独立。采集器拦截外部渲染或编译竞争、GPU 恢复、Metal retry 和 CPU 回退。连续两票出现设备故障会写 `STOP.json` 并停止采集，不重启机器。单项报错保留 `failure.json` 并继续，已终结的票不自动重跑。遇到被中断的未结束目录时先核查日志，不覆盖历史。原始浮点和实例缓冲放在各帧的私有临时目录，正常完成或异常退出时由上下文清理。
+
+## 原色参考和缓存
+
+- 每景每帧独立两次 256 样本，关闭自适应和降噪。使用完整线性 RGB 等权平均，双方共用。第一颗种子通常为 233，水景为 117，六秒片为 587，第二颗统一为 9941。参考和计时种子分离。某些原生项目的计时上限高于 512，解释误差时须考虑参考本身的噪声。
+- 自动只读 `/Users/derek/Documents/.neoblender-context/cycles-references-v1`。逐项核对原始输入、脚本、Blender 和 OIDN 文件摘要、种子、区间、传输控制、原色票及均值。没有兼容缓存时重新渲染原色。命中后校验失败就拒收，禁止用旧时钟、旧对比图或旧分数补齐。
+- Studio 的八个实例开发项目可复用完整两张的均值。六秒片能复用每帧第一颗种子，须补 9941 后再平均。其余五个原生场景旧参考样本总数不同，全部重做。每次都重新生成显示图和登记框，重新测量双方。命中的帧保存 `cache.json`。留出阶段不用旧缓存。
+- 只从 `bench/unified/run.py` 启动，勿套用 R22 的外部采集包装器。R23 包内已处理全幅渲染边框，并包含真实位移导出依赖。
 
 ## 预编译与源码逐字节复核
 
