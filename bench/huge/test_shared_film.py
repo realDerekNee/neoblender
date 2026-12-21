@@ -58,6 +58,13 @@ class SharedFilmTests(unittest.TestCase):
                 np.testing.assert_array_equal(planes[i], 0.5)
             worker.combined({6: planes[6]})
 
+    def test_guides_need_a_filtered_target(self):
+        from live_film import LiveFilm
+
+        job = dict(width=2, height=2, source=".", count=1, guides=True)
+        with self.assertRaisesRegex(ValueError, "guides require Metal OIDN"):
+            LiveFilm(job)
+
     def test_full_take_budget(self):
         self.assertEqual(film.size(2164, 1080, 25), 25 * film.stride(2164, 1080))
 

@@ -2,7 +2,9 @@
 
 Run with Blender -b --factory-startup -P instance_query_fixture.py -- <empty-dir>.
 Use the same capture and trace entry points for each file. At fixed seed, both
-changes must affect the film and each trace must report material_queries.
+changes must affect the film and each cube trace must report material_queries.
+The independent alpha fixture should yield exactly 1/4 on the camera AO,
+alpha and red emission planes at every interior pixel, even at one sample.
 """
 import sys
 from pathlib import Path
@@ -64,5 +66,39 @@ def create(folder):
             raise RuntimeError(str(dest))
 
 
+def create_alpha(folder):
+    """Unoccluded, emissive front layer on a transparent film."""
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    scene.render.film_transparent = True
+    scene.render.resolution_x = 320
+    scene.render.resolution_y = 180
+    scene.render.resolution_percentage = 100
+    scene.cycles.max_bounces = 3
+    scene.world = bpy.data.worlds.new("Black")
+    scene.world.color = (0, 0, 0)
+    bpy.ops.object.camera_add(location=(0, 0, 5))
+    scene.camera = bpy.context.object
+    bpy.ops.mesh.primitive_plane_add(size=20)
+    mat = bpy.data.materials.new("Quarter coverage")
+    mat.use_nodes = True
+    bpy.context.object.data.materials.append(mat)
+    tree = mat.node_tree
+    em = tree.nodes.new("ShaderNodeEmission")
+    em.inputs["Color"].default_value = (1, 0, 0, 1)
+    tr = tree.nodes.new("ShaderNodeBsdfTransparent")
+    mix = tree.nodes.new("ShaderNodeMixShader")
+    mix.inputs[0].default_value = 0.25
+    tree.links.new(tr.outputs[0], mix.inputs[1])
+    tree.links.new(em.outputs[0], mix.inputs[2])
+    tree.links.new(mix.outputs[0], tree.nodes.get("Material Output").inputs["Surface"])
+    dest = folder / "alpha.blend"
+    if bpy.ops.wm.save_as_mainfile(filepath=str(dest), copy=True) != {"FINISHED"}:
+        raise RuntimeError(str(dest))
+
+
 if __name__ == "__main__":
-    create(Path(sys.argv[-1]).resolve())
+    path = Path(sys.argv[-1]).resolve()
+    create(path)
+    create_alpha(path)

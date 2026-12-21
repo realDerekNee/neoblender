@@ -58,7 +58,8 @@ def run(args):
     blend = args.blend.resolve(strict=True)
     base = args.work.resolve()
     phase = args.action
-    suffix = "-oidn" if args.metal_oidn else ""
+    denoise = args.metal_oidn or args.metal_guides
+    suffix = "-guided" if args.metal_guides else "-oidn" if denoise else ""
     dest = base / (f"pair-{args.seed}-{args.spp}{suffix}" if phase == "pair" else phase)
     dest.mkdir(parents=True, exist_ok=False)
     source = digest(blend)
@@ -129,7 +130,8 @@ def run(args):
     if not active and len(layers) != 1:
         raise ValueError("an inactive compositor needs one output layer")
     post = blender("post", "composite.py" if active else "plain_output.py",
-                   dict(cfg, live=True, denoise=args.metal_oidn, use_denoising=controls["use_denoising"], seed=args.seed, width=w, spp=args.spp, count=3,
+                   dict(cfg, live=True, denoise=denoise, guides=args.metal_guides,
+                        use_denoising=controls["use_denoising"], seed=args.seed, width=w, spp=args.spp, count=3,
                         layer_sources=folders, source=folders[layers[0]], out=str(dest), compositor="project"),
                    "compositor_entry.py" if active else None)
     if any(post[k] != control[k] for k in ("configured", "project_device", "version")):
@@ -146,7 +148,8 @@ def run(args):
     wall = [r["ms"] for r in post["rows"]]
     neo_ms, cy_ms = warm(wall), warm(cr["ms"])
     result = dict(source_sha256=source, ref=hashlib.sha256(target).hexdigest(), seed=args.seed,
-                  cap=args.spp, metal_oidn=args.metal_oidn, neo=neo, cycles=cy, wall=wall, cy_ms=cr["ms"], neo_warm_ms=neo_ms,
+                  cap=args.spp, metal_oidn=denoise, guides=args.metal_guides, neo=neo, cycles=cy,
+                  wall=wall, cy_ms=cr["ms"], neo_warm_ms=neo_ms,
                   cycles_warm_ms=cy_ms, quality=passes(neo, cy), time=neo_ms <= cy_ms,
                   passed=passes(neo, cy) and neo_ms <= cy_ms)
     (dest / "score.json").write_text(json.dumps(result, indent=2))
@@ -163,5 +166,6 @@ if __name__ == "__main__":
     p.add_argument("--seed", type=int, default=17431)
     p.add_argument("--pack-geometry", action="store_true", help="gzip large exported streams after capture")
     p.add_argument("--metal-oidn", action="store_true", help="denoise Image inside the measured frame")
+    p.add_argument("--metal-guides", action="store_true", help="use Metal OIDN with camera albedo and normals")
     p.add_argument("--spp", type=int, default=12)
     print(json.dumps(run(p.parse_args()), indent=2))
