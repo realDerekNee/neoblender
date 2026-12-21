@@ -1,0 +1,2 @@
+scene,passed,strict_psnr,strict_all,base,wall,speed,avg_spp,motion_safe_groups,continuous,global_gate,edge_gate,areas,center,main_psnr,main_ssim,main_tmae,extra_psnr,extra_ssim,extra_tmae
+cloister,True,True,True,1050.15871249279,749.3412317605689,1.4014425844757719,65.89418035863555,0,True,True,True,plinth=True,-0.045140586034682295,0.5414765864457323,0.0011335658287230377,0.9698364649458827,0.5636739882316775,0.0012374172827421814,0.9648126963718451

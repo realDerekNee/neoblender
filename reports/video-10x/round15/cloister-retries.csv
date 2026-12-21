@@ -1,0 +1,7 @@
+scene,stream,log,first,action,frame,attempt_sample,failed_process_s,discarded_readbacks,reason
+cloister,base,020/stock-020-0.log,20,restart_frame,32,52,,,"nb: retrying Metal shutter from sample zero at sample 52 (shutter replay mismatch at (63, 55))"
+cloister,base,060/stock-060-0.log,60,restart_frame,70,59,,,"nb: retrying Metal shutter from sample zero at sample 59 (shutter replay mismatch at (63, 55))"
+cloister,base,140/stock-140-0.log,140,restart_frame,143,55,,,nb: retrying Metal shutter from sample zero at sample 55 (Metal animation render failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang))
+cloister,base,160/stock-160-0.log,160,restart_frame,170,30,,,nb: retrying Metal shutter from sample zero at sample 30 (Metal animation render failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang))
+cloister,base,180/stock-180-0.log,180,restart_frame,195,62,,,"nb: retrying Metal shutter from sample zero at sample 62 (shutter replay mismatch at (63, 55))"
+cloister,new,020/take-0.log,20,restart_group,,,6.995165500091389,230400,"thread 'main' (46063620) panicked at crates/neoblender-cli/examples/film.rs:216:87: called `Result::unwrap()` on an `Err` value: ""Metal animation trace failed: Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)"""

@@ -1,0 +1,2 @@
+scene,base,wall,speed,base_render,render,base_retries,retries,valid_paths,observed,guide,geometry_queries,avg_spp,path_ratio,counts_ok,continuous,distribution,main,extra,gate,accepted,ten_x,worst
+cloister,1050.15871249279,749.3412317605689,1.4014425844757719,1046.2224052906968,747.6179330816958,5,1,32793161374,32737865374,55296000,497664000,65.89418035863555,0.9712542086671951,True,True,10=81154343 16=13225767 32=190566517 72=69648897 144=143068476,True,True,True,True,False,140

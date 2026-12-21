@@ -1,0 +1,89 @@
+{
+  "sha": "d66a2a85d67c4a726b75d21deeb3e674e7d12c4d2b3d7c8864a43a0502292b83",
+  "movie": "cloister-slow.mp4",
+  "crop": [
+    1064,
+    775,
+    1528,
+    936
+  ],
+  "probe": {
+    "width": 1920,
+    "height": 1080,
+    "r_frame_rate": "24/1",
+    "duration": "40.000000",
+    "nb_read_frames": "960"
+  },
+  "stills": [
+    {
+      "reason": "space",
+      "frame": 60,
+      "score": "+0.222 dB",
+      "crop": [
+        1336,
+        497,
+        1640,
+        674
+      ],
+      "center": [
+        1488,
+        585
+      ],
+      "file": "cloister-space-F060-200.png",
+      "sha": "33391d9360683041b7b26edc29d75ae47a24f216e5b82ff3cf5de1dc71ff08a9"
+    },
+    {
+      "reason": "plinth",
+      "frame": 60,
+      "score": "+0.222 dB",
+      "crop": [
+        1144,
+        767,
+        1448,
+        944
+      ],
+      "center": [
+        1296,
+        855
+      ],
+      "file": "cloister-plinth-F060-200.png",
+      "sha": "06c93ee6a99fd822812a39231961324a6ceaf51eb71653061258c83a9ac2e9c4"
+    },
+    {
+      "reason": "time",
+      "frame": 104,
+      "score": "0.991x",
+      "crop": [
+        0,
+        407,
+        304,
+        584
+      ],
+      "center": [
+        144,
+        495
+      ],
+      "file": "cloister-time-F104-200.png",
+      "sha": "77bbc9e36be9362c8e05817bff3c545b381a720706c89aa74f7137c84dccc7b1"
+    },
+    {
+      "reason": "motion",
+      "frame": 140,
+      "score": "1.2806 levels",
+      "crop": [
+        0,
+        137,
+        304,
+        314
+      ],
+      "center": [
+        48,
+        225
+      ],
+      "file": "cloister-motion-F140-200.png",
+      "sha": "6ea3cf3b9f7889f710a5211fd7b5a4262eab46949adf7aecf17ddf5d2ea25ed0"
+    }
+  ],
+  "base": "9ae3e3371664835b0a986fef33acf93a0d32f96042413f77d6006de3c9f39fcf",
+  "test": "2f17959a3baeb49a8e436f75eca1d0692e0aae91993ab50c8a5411e2e87eb14c"
+}
