@@ -5057,6 +5057,8 @@ fn try_trace(
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut volume_focus = None;
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut variance = None;
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut pre_denoised: Option<PreDenoised> = None;
     #[cfg(target_os = "macos")]
     if device != RenderDevice::Cpu {
@@ -5099,6 +5101,7 @@ fn try_trace(
                     scale: g.denoise_scale,
                 });
                 volume_focus = g.volume_focus;
+                variance = g.variance;
                 gpu_out = Some((g.color, g.albedo, g.normal));
             }
             Err(e) => {
@@ -5233,6 +5236,7 @@ fn try_trace(
         transmissive,
         scene.environment.fog_box.as_ref(),
         volume_focus,
+        variance,
         scene.environment.bloom.as_ref(),
         post.as_ref(),
         accumulator,
@@ -6603,6 +6607,7 @@ fn finish_render(
     transmissive: bool,
     fog: Option<&neoblender_ir::FogBox>,
     volume_focus: Option<(u32, Vec<u16>)>,
+    variance: Option<Vec<f32>>,
     bloom: Option<&neoblender_ir::BloomSettings>,
     post: Option<&crate::haze::CameraPost>,
     accumulator: Option<&mut FilmMean>,
@@ -6621,6 +6626,14 @@ fn finish_render(
         transmissive,
     );
     let (w, h) = (win.w, win.h);
+    #[cfg(target_os = "macos")]
+    if let Some(variance) = variance.filter(|_| stats.denoiser == "oidn-quality-metal") {
+        let start = Instant::now();
+        crate::metal_still::glass_detail(w as usize, &color, &variance, &mut final_hdr);
+        stats.denoise_ms += start.elapsed().as_secs_f64() * 1e3;
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = variance;
     if let Some(medium) =
         fog.filter(|_| crate::renderer_core_enabled() && stats.denoiser.starts_with("oidn-quality") && spp >= 64)
     {
