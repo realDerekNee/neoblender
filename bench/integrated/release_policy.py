@@ -86,7 +86,7 @@ def input_passes(tree):
 
 # Relative standard error on sqrt of scene-linear intensity, measured before filtering.
 NOISE_TARGET = 0.17
-CAMERA_CAP = 32
+CAMERA_CAP = 48
 
 
 def camera_plan(controls):
