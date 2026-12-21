@@ -2011,7 +2011,12 @@ impl Gpu {
             let (slot, packed) = if shade.lobe_limit == 0 {
                 (&self.still_lib, "")
             } else {
-                (&self.packed_lib, "#define NB_PACKED_LOBES 1\n")
+                // A separate, process-wide opt-in, only in the packed library.
+                let flags = match neoblender_ir::envvar::var("STILL_SIMPLE_DIFFUSE").as_deref() {
+                    Ok("1") => "#define NB_PACKED_LOBES 1\n#define NB_STILL_SIMPLE_DIFFUSE 1\n",
+                    _ => "#define NB_PACKED_LOBES 1\n",
+                };
+                (&self.packed_lib, flags)
             };
             slot.get_or_init(|| {
                 let src = format!("{}#define NB_STILL_EXTRAS 1\n{packed}{SRC}", self.shader_defines);

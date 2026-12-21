@@ -60,7 +60,7 @@ fn generic_still_source() -> PathBuf {
     for line in src.split_inclusive('\n') {
         let next = offset + line.len();
         match line.trim() {
-            "#ifdef NB_STILL_EXTRAS" | "#ifdef NB_PACKED_LOBES" => {
+            "#ifdef NB_STILL_EXTRAS" | "#ifdef NB_PACKED_LOBES" | "#ifdef NB_STILL_SIMPLE_DIFFUSE" => {
                 assert!(!optional, "nested optional still block");
                 ranges.push((start, offset));
                 optional = true;
