@@ -1,0 +1,4 @@
+branch,prior,sha,subject
+explore/lagging-speed,4a2dc6ab7e9af67b2ca835e1b8fc2bbcc3d21cf4,e1604112ea3a8427410d0cb74c94677478740901,Hand the current glass work and timed image checks to Mac Studio
+explore/lagging-scenes,e9c27808d4a29da53eca0cb93edf1452c83bac56,535ac6ecb7a50957efda76a48ac9983d13504105,Gate uniform camera detail on signed RGB edge retention against the high-sample reference
+explore/lagging-scenes-hard,3b7c67c73ffe75f5b323d7a73de6b4f8f6df328f,7d92a852601b65efeccfe12e92f49abc138159f2,Integrate bounded fog lighting with the shared adaptive camera

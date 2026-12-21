@@ -1,0 +1,37 @@
+verified idle Studio worker 72020 ((602, 66438, 32177, 240461, 44, 19709834083, 1212084588978625, 4), (3, 0, 0, 0))
+2026-12-21T09:20:36 lock 78457 Blender NB_PHYSICS_REFERENCE 0
+Traceback (most recent call last):
+  File "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r21/cy_once21.py", line 20, in <module>
+    if bpy.ops.render.render()!={'FINISHED'}:raise RuntimeError('incomplete render')
+       ~~~~~~~~~~~~~~~~~~~~~^^
+RuntimeError: Error: Command buffer not completed. status = 5. (PSO_GENERIC.integrator_queued_paths_array):
+Error Domain=MTLCommandBufferErrorDomain Code=1 "Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)" UserInfo={NSLocalizedDescription=Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim), NSUnderlyingError=0x7a1150b5a0 {Error Domain=IOGPUCommandQueueErrorDomain Code=5 "(null)"}}
+
+Error: Command buffer not completed. status = 5. (PSO_GENERIC.integrator_queued_paths_array):
+Error Domain=MTLCommandBufferErrorDomain Code=1 "Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)" UserInfo={NSLocalizedDescription=Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim), NSUnderlyingError=0x7a1150b5a0 {Error Domain=IOGPUCommandQueueErrorDomain Code=5 "(null)"}}
+
+
+
+Error: script failed, file: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r21/cy_once21.py', exiting.
+2026-12-21T09:20:58 end 78457 1
+DISCARD set() Metal command buffer error
+
+00:21.939  cycles           | ERROR Command buffer not completed. status = 5. (PSO_GENERIC.integrator_queued_paths_array):
+                            | Error Domain=MTLCommandBufferErrorDomain Code=1 "Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)" UserInfo={NSLocalizedDescription=Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim), NSUnderlyingError=0x7a1150b5a0 {Error Domain=IOGPUCommandQueueErrorDomain Code=5 "(null)"}}
+                            | 
+00:21.939  cycles           | ERROR Refer to the Cycles GPU rendering documentation for possible solutions:
+                            | https://docs.blender.org/manual/en/latest/render/cycles/gpu_rendering.html
+                            | 
+00:21.939  cycles           | ERROR Command buffer not completed. status = 5. (PSO_SPECIALIZED_INTERSECT.integrator_intersect_closest):
+                            | Error Domain=MTLCommandBufferErrorDomain Code=1 "Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)" UserInfo={NSLocalizedDescription=Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim), NSUnderlyingError=0x7a1150b5a0 {Error Domain=IOGPUCommandQueueErrorDomain Code=5 "(null)"}}
+                            | 
+VOLUME_PROFILE 0.0,10.0,1.0,12,4,4,12,0,8
+Error: Command buffer not completed. status = 5. (PSO_GENERIC.integrator_queued_paths_array):
+Error Domain=MTLCommandBufferErrorDomain Code=1 "Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)" UserInfo={NSLocalizedDescription=Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim), NSUnderlyingError=0x7a1150b5a0 {Error Domain=IOGPUCommandQueueErrorDomain Code=5 "(null)"}}
+
+Error: Command buffer not completed. status = 5. (PSO_GENERIC.integrator_queued_paths_array):
+Error Domain=MTLCommandBufferErrorDomain Code=1 "Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)" UserInfo={NSLocalizedDescription=Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim), NSUnderlyingError=0x7a1150b5a0 {Error Domain=IOGPUCommandQueueErrorDomain Code=5 "(null)"}}
+
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

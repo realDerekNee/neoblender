@@ -11,7 +11,7 @@ from seed14 import verify as verify_seeds
 label,_,key,stage,*seeds=sys.argv[1:]
 assert key in ('lone-monk','barcelona-pavilion','racing-car','scanlands','junk','spring','classroom','monster')
 assert (w/'current').read_text().strip()==stages[stage]
-assert key in ('lone-monk','barcelona-pavilion') and stage=='candidate' and seeds==['17431','7927']
+assert key in ('lone-monk','barcelona-pavilion','junk','monster','classroom') and stage=='candidate' and seeds==['17431','7927']
 assert stage in ('candidate','density','serial','progress','prior','sce6d29c','hard3fab6d','hard2872fd')
 assert key not in ('scanlands','racing-car') or stage in ('serial','progress')
 assert key!='spring' or stage=='serial'
@@ -193,7 +193,7 @@ try:
                 if spec.exists():
                     detail=l.read(spec)
                     l.write([dict(name=z.get('name'),graph=(z.get('node_graph') or {}).get('issues'),ops=[u[0] for u in (z.get('node_graph') or {}).get('ops',[])]) for z in detail.get('materials',[])],out/f'{num}-capture{i}/graphs.json')
-                    l.write({k:detail.get(k) for k in ('lamps','lamp_curves','lamp_ranges','light_tree','stats','camera','width','height')},out/f'{num}-capture{i}/features.json')
+                    l.write({k:detail.get(k) for k in ('lamps','lamp_curves','lamp_ranges','light_tree','stats','camera','width','height','depth_alpha_threshold','camera_passes')},out/f'{num}-capture{i}/features.json')
             active=st['compositor']
             spp,guides=camera_plan(st)
             assert (spp,guides)==(48,True)
@@ -222,10 +222,7 @@ try:
                 if i<2:retire(f)
 
         old=cached_reference(c)
-        if old is None and num==1:
-            if l.timeleft() < 65:raise RuntimeError('insufficient time for a full reference')
-            old=cycles('ref','256:233:1,256:9941:1',out/'ref'),out/'ref',l.owner
-        if old is None:old=prior_ref
+        assert old is not None, 'no verified same-machine linear reference'
         score(*old)
         prior_ref=old
         retire(out/ctag/f'32-{seed}.rgb')

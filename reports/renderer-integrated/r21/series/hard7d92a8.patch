@@ -1,0 +1,2034 @@
+diff --git a/bench/integrated/test_integration.py b/bench/integrated/test_integration.py
+index 08fd1d25..968103e0 100644
+--- a/bench/integrated/test_integration.py
++++ b/bench/integrated/test_integration.py
+@@ -30,7 +30,11 @@ class Integration(unittest.TestCase):
+         self.assertNotIn("m.flags & (1u << 27)", metal)
+         self.assertIn("strand_colors_start = objinv.len() as u32 + 1", host)
+         self.assertIn("P.strand_colors_start - 1u", metal)
+-        self.assertIn("FC_FOG_MODE [[function_constant(18)]]", metal)
++        self.assertIn("FC_FOG_VARIANT [[function_constant(18)]]", metal)
++        self.assertIn("FC_FOG_MODE = FC_RIG_FOG ? 1u : FC_FOG_VARIANT", metal)
++        self.assertIn("let fog_mode = variant & 3;", host)
++        self.assertIn("if variant == RIG_FOG", host)
++        self.assertIn("self.wf_rig[bank].get_or_init", host)
+         self.assertIn("NonNull::from(&fog_mode).cast(), MTLDataType::UInt, 18", host)
+         # Now two fog bits are part of each shade group. Verify the address layout,
+         # not the former spelling of the outer allocation multiplier.
+diff --git a/bench/integrated/test_volume_camera.py b/bench/integrated/test_volume_camera.py
+new file mode 100644
+index 00000000..05eb1fe3
+--- /dev/null
++++ b/bench/integrated/test_volume_camera.py
+@@ -0,0 +1,61 @@
++import unittest
++from unittest.mock import patch
++
++import numpy as np
++import release_policy
++from scene_profile import CONTROLS, LIMITS
++from volume_camera import request, verify, windows
++
++
++class VolumeCamera(unittest.TestCase):
++    def test_native_request_follows_release_plan(self):
++        saved = dict.fromkeys(CONTROLS + LIMITS, 0)
++        saved.update(
++            caustics_reflective=True,
++            caustics_refractive=True,
++            min_light_bounces=0,
++            min_transparent_bounces=0,
++        )
++        with (
++            patch.object(release_policy, "NOISE_TARGET", 0.13),
++            patch.object(release_policy, "CAMERA_CAP", 16),
++        ):
++            cap, env = request(8, 8, saved)
++            self.assertEqual(cap, 16)
++            self.assertEqual(env["NB_INSTANCED_NOISE"], 0.13)
++            for k in ("NB_ADAPTIVE", "NB_STILL_EXACT_GUIDES", "HB_STILL_EXACT_GUIDES"):
++                self.assertEqual(env[k], 0)
++            receipt = {
++                "cap": cap,
++                "target": 0.13,
++                "pilot": 4,
++                "histogram": [0] * 4 + [64] + [0] * 12,
++            }
++            self.assertEqual(verify(receipt, 8, 8, cap), 4)
++            for bad in (
++                {"cap": 8},
++                {"target": 0.4},
++                {"histogram": [64] + [0] * 16},
++                {"histogram": [0] * 17},
++            ):
++                with self.assertRaises(ValueError):
++                    verify(dict(receipt, **bad), 8, 8, cap)
++
++    def test_rejects_local_errors_even_if_one_metric_improves(self):
++        plan = {
++            "width": 4,
++            "height": 3,
++            "windows": [["edge", 0, 0, 2, 1], ["fog", 2, 2, 2, 1]],
++        }
++        ref = np.zeros((3, 4, 3), np.uint8)
++        a, b = ref.copy(), ref.copy()
++        a[0, 0, 0] = 255
++        b[0, :2, 0] = 128
++        a[2, 2:, 0] = 128
++        b[2, 2, 0] = 255
++        self.assertEqual(
++            [r["passed"] for r in windows(plan, a, b, ref)], [False, False]
++        )
++        self.assertTrue(all(r["passed"] for r in windows(plan, b, b, ref)))
++        with self.assertRaises(ValueError):
++            windows(plan, a[::2], b, ref)
+diff --git a/bench/integrated/volume_camera.py b/bench/integrated/volume_camera.py
+new file mode 100644
+index 00000000..9b2a8fd5
+--- /dev/null
++++ b/bench/integrated/volume_camera.py
+@@ -0,0 +1,86 @@
++"""Native volume stills use the release camera plan and the saved scene controls."""
++
++import numpy as np
++import release_policy
++from scene_profile import flag
++
++
++def request(width, height, saved):
++    """Return the gpu_bench ceiling and overrides for a single native film.
++
++    The caller supplies the seed and the input path. The native exporter has one
++    active Combined film, no per-view-layer sample overrides.
++    """
++    cap, guides = release_policy.camera_plan(
++        {"res": [width, height], "layers": [["Combined", True, 0]]}
++    )
++    return cap, {
++        "NB_DEVICE": "gpu",
++        "NB_PHYSICS_REFERENCE": 0,
++        "NB_DENOISER": "quality",
++        "NB_OIDN_DEVICE": "metal",
++        "BENCH_REQUIRE_GPU": 1,
++        "BENCH_DEVICE": "gpu",
++        "NB_RENDER_CORE": 0,
++        "NB_CORE_TRACE": 0,
++        "NB_WAVEFRONT": 1,
++        "NB_ADAPTIVE": 0,
++        "NB_INSTANCED_NOISE": release_policy.NOISE_TARGET,
++        "NB_VOLUME_PROFILE": "scene",
++        "NB_SCENE_TRANSPORT": flag(saved),
++        "NB_STILL_EXACT_GUIDES": 0,
++        "HB_STILL_EXACT_GUIDES": 0,
++        "NB_BENCH_LINEAR": 1,
++        "NB_DEBUG": 1,
++        "DENOISE": int(guides),
++    }
++
++
++def verify(receipt, width, height, cap):
++    counts = receipt.get("histogram", [])
++    pilot = receipt.get("pilot", 0)
++    if (
++        np.float32(receipt.get("target")) != np.float32(release_policy.NOISE_TARGET)
++        or receipt.get("cap") != cap
++        or not isinstance(pilot, int)
++        or not 0 < pilot <= cap
++        or len(counts) != cap + 1
++        or any(type(n) is not int or n < 0 for n in counts)
++        or any(counts[:pilot])
++        or sum(counts) != width * height
++    ):
++        raise ValueError("missing or inconsistent adaptive camera receipt")
++    return sum(i * n for i, n in enumerate(counts)) / (width * height)
++
++
++def windows(plan, candidate, cycles, reference):
++    """Exact integer gate on native RGB8 displayed with the same view."""
++    shape = plan["height"], plan["width"], 3
++    for frame in (candidate, cycles, reference):
++        if frame.shape != shape or frame.dtype != np.uint8:
++            raise ValueError("expected native RGB8 film")
++
++    def errors(frame, box, ref):
++        d = frame[box] - ref
++        return int(np.abs(d).sum(dtype=np.int64)), int((d * d).sum(dtype=np.int64))
++
++    results = []
++    for label, x, y, w, h in plan["windows"]:
++        if min(x, y) < 0 or min(w, h) <= 0 or x + w > shape[1] or y + h > shape[0]:
++            raise ValueError("crop outside film")
++        box = np.s_[y : y + h, x : x + w]
++        ref = reference[box].astype(np.int32)
++
++        a, b = errors(candidate, box, ref), errors(cycles, box, ref)
++        results.append(
++            {
++                "window": label,
++                "values": ref.size,
++                "neo": a,
++                "cycles": b,
++                "passed": a[0] <= b[0] and a[1] <= b[1],
++            }
++        )
++    if not results:
++        raise ValueError("no registered windows")
++    return results
+diff --git a/crates/neoblender-render/src/metal_pt.metal b/crates/neoblender-render/src/metal_pt.metal
+index 84713592..873f57cc 100644
+--- a/crates/neoblender-render/src/metal_pt.metal
++++ b/crates/neoblender-render/src/metal_pt.metal
+@@ -118,7 +118,16 @@ constant bool FC_INLINE_RAYS [[function_constant(17)]];
+ #endif
+ // 0 = general. Bounded single scattering uses 1 for uniform density,
+ // 2 for trilinear buffer reads or 3 for the hardware 3D sampler.
+-constant uint FC_FOG_MODE [[function_constant(18)]];
++// 4 specializes homogeneous fog for a short, opaque analytic light list.
++// All distance and transmittance calculations still use the uniform field.
++constant uint FC_FOG_VARIANT [[function_constant(18)]];
++constant bool FC_RIG_FOG = FC_FOG_VARIANT == 4u;
++constant uint FC_FOG_MODE = FC_RIG_FOG ? 1u : FC_FOG_VARIANT;
++#if NB_INLINE_OPAQUE
++constant bool FC_SHADE_RAYS = FC_INLINE_RAYS || FC_RIG_FOG;
++#else
++constant bool FC_SHADE_RAYS = FC_RIG_FOG;
++#endif
+ #ifdef NB_STILL_EXTRAS
+ // Only the ordinary still wavefront sets this bit, from the current
+ // scene's Transport. Unrelated kernels retain the dynamic choice.
+@@ -4615,24 +4624,25 @@ inline bool near_panel_distance(LightG l, float3 q, float3 d, float2 seg, float
+ // Uniform theta cancels the inverse-square term. Keep the soft edge in le.
+ inline bool volume_nee(thread const Ctx &c, float3 o, float3 d, float t_geo,
+                        float u0, float u1, float4 u, thread const Sampler &s, thread float3 &pv,
+-                       thread float3 &weight, thread LightSample &ls, thread float &phase_g) {
++                       thread float3 &weight, thread LightSample &ls, thread float &phase_g, int forced = -1) {
+     constant Params &P = *c.P;
+     phase_g=P.fog_anisotropy;
+     if (P.n_sel == 0u || t_geo <= 0.0f) return false;
+     // Select the emitter first. Uniform selection gives every lamp support,
+     // including a tight spot with low integrated power. Keep the legacy
+     // point-dependent selector for mesh emitters, environment and large rigs.
+-    // Only core requests emitter-first sampling. Bit 1 is for precise
+-    // geometry at large coordinates and must not change the estimator.
+-    bool paired = (P.precise_hit & 1u) != 0u && P.n_sel == P.n_lights && P.n_sel <= MAX_LOCAL_LIGHTS;
+-    uint idx = min(uint(u.x * float(P.n_sel)), P.n_sel-1u);
++    // The core samples one emitter. Enumerating a small rig instead
++    // conditions on a given emitter, so the selection PDF is one and
++    // the stratum already supplies its own conditional angle variate.
++    bool paired = ((P.precise_hit & 1u) != 0u || forced >= 0) && P.n_sel == P.n_lights && P.n_sel <= MAX_LOCAL_LIGHTS;
++    uint idx = forced >= 0 ? uint(forced) : min(uint(u.x * float(P.n_sel)), P.n_sel-1u);
+     // In a uniform analytic rig the fractional part of the light selector
+     // is uniform conditional on the selected light. Use the same scrambled
+     // Sobol dimension for the angle or length. In particular, the samples
+     // for a narrow spot continue to stratify its entire clipped interval.
+     // Area shape coordinates still use independent y,z. Keep all other
+     // sample groups aligned, including fallback and mesh-light selection.
+-    if (paired && (FC_FOG_MODE!=0u || P.grid_steps>0u || P.liquid_extent.w>0.f))
++    if (forced < 0 && paired && (FC_FOG_MODE!=0u || P.grid_steps>0u || P.liquid_extent.w>0.f))
+         u1=min(0.99999994f,u.x*float(P.n_sel)-float(idx));
+     bool bounded=FC_FOG_MODE!=0u || local_fog(P);
+     float2 seg = bounded ? fog_segment(P,o,d,t_geo) : float2(0.f,t_geo);
+@@ -4667,7 +4677,7 @@ inline bool volume_nee(thread const Ctx &c, float3 o, float3 d, float t_geo,
+     // FC_GRID controls selection among 17+ lights. The density field
+     // of a participating medium is independently present in small rigs.
+     if (paired && c.lights[idx].kind == 0u &&
+-        (FC_FOG_MODE>=2u || (FC_FOG_MODE==0u && (!bounded || P.grid_steps>0u || (P.liquid_extent.w>0.f && u0<0.5f))))) {
++        (forced >= 0 || FC_FOG_MODE>=2u || (FC_FOG_MODE==0u && (!bounded || P.grid_steps>0u || (P.liquid_extent.w>0.f && u0<0.5f))))) {
+         LightG l = c.lights[idx];
+         float3 q = l.a.xyz - o;
+         if (P.grid_steps > 0u && !near_panel_distance(l,q,d,seg,u1,t,inv_pdf)) return false;
+@@ -4727,10 +4737,34 @@ inline bool volume_nee(thread const Ctx &c, float3 o, float3 d, float t_geo,
+         }
+     } else if (!sample_vol_distance(c,o,d,t_geo,u0,u1,t,weight)) return false;
+     pv = o + d*t;
+-    if (paired) return sample_emitter(c,pv,u,idx,1.f/float(P.n_sel),ls);
++    if (paired) return sample_emitter(c,pv,u,idx,forced >= 0 ? 1.f : 1.f/float(P.n_sel),ls);
+     return sample_light(c,pv,u,ls,float3(0.f),s,false,GuideLobe{float3(0.f),1.f,0.f});
+ }
+ 
++// Integrate each light over the illuminated part of the segment.
++// Stratify the angular coordinate, randomize a rank-1 lattice for the
++// finite source, and test visibility at the sampled scattering vertex.
++inline float3 fog_integral(thread const Accels &A, thread const Ctx &c, float3 o, float3 d,
++                           float t_geo,float3 tp,float u0,float4 u,thread const Sampler &s,uint bounce) {
++    constant Params &P=*c.P;
++    float3 sigma=P.fog_color_density.xyz*P.fog_color_density.w;
++    float3 sum=0.f;
++    const uint strata=4u;
++    float3 shift=0.f;
++    for(uint i=0;i<P.n_lights*strata;i++) {
++        uint k=i/strata;
++        float4 q=float4(fract(u.xyz+shift),u.w);
++        q.x=(q.x+float(i%strata))/float(strata);
++        shift+=float3(.358898944f,.618033989f,.414213562f);
++        float3 x,w;LightSample ls;float g;
++        if(!volume_nee(c,o,d,t_geo,u0,q.x,q,s,x,w,ls,g,int(k)) || !(ls.pdf>0.f))continue;
++        if(shadow_tr(A,c,x,x,ls.dir,ls.dist*(1.f-1.e-4f),0xffffffffu,0u,nullptr)==0.f)continue;
++        float3 value=w*ls.le*fog_tr(c,sigma,x,ls.dir,ls.dist)*(hg_phase(dot(d,ls.dir),g)/ls.pdf);
++        add_clamped(P,sum,tp*value*float(P.n_lights),int(bounce));
++    }
++    return sum/float(P.n_lights*strata);
++}
++
+ inline void atomic_add_f32(device float *addr, float val) {
+     if (val == 0.0f || !isfinite(val)) return;
+     device atomic_uint *uaddr = (device atomic_uint *)addr;
+@@ -8672,6 +8706,10 @@ inline float caustic_sample(device atomic_uint *tile, thread float4 &u) {
+     return 1.f / ((1.f - mix_p) + mix_p * (1024.f * float(w) / float(total)));
+ }
+ 
++inline bool varying_normal(TriG tri){
++    float3 d=abs(float3(tri.n1.xyz)-float3(tri.n0.xyz))+abs(float3(tri.n2.xyz)-float3(tri.n0.xyz));
++    return maxc(d)>.001f;
++}
+ kernel void wf_shade(constant Params &P [[buffer(0)]],
+                      device const TriG *tris [[buffer(1)]],
+                      device const TriV *triv [[buffer(2)]],
+@@ -8697,12 +8735,10 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
+                      device uint *q_out [[buffer(22)]],
+                      device atomic_uint *ctrl [[buffer(23)]],
+                      device float4 *shadows_p [[buffer(24)]],
+-#if NB_INLINE_OPAQUE
+-                     primitive_acceleration_structure accel [[buffer(25),function_constant(FC_INLINE_RAYS)]],
+-                     device const uint *prim_to_tri [[buffer(26),function_constant(FC_INLINE_RAYS)]],
++                     primitive_acceleration_structure accel [[buffer(25),function_constant(FC_SHADE_RAYS)]],
++                     device const uint *prim_to_tri [[buffer(26),function_constant(FC_SHADE_RAYS)]],
+ #if NB_GLASS_WALK
+                      device const uint *walk_partners [[buffer(27),function_constant(FC_INLINE_RAYS)]],
+-#endif
+ #endif
+                      texture3d<float> density [[texture(0)]],
+                      uint simd_width [[threads_per_simdgroup]],
+@@ -8788,6 +8824,16 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
+         float3 aov_tp = ws.aov_minpdf.xyz;
+         float min_ray_pdf = ws.aov_minpdf.w;
+ 
++        // The opaque rig uses the otherwise unbound flight-history slot for
++        // the projection film followed by one coverage flag per triangle.
++        // Exclude both halves of an MIS pair for projected connections.
++        bool projecting = FC_RIG_FOG && P.group_count != 0u;
++        uint lamp = P.group_count - 1u;
++        uint previous = as_type<uint>(wr.o_skip.w);
++        uint source = previous & SURFACE_TRI_MASK;
++        bool projected_parent = projecting && bounce == 1u && departing(previous) &&
++                                source < P.n_opaque && flight_history[P.width*P.height + source].x > 0.f;
++        bool reflect_all = projected_parent && varying_normal(tris[source]);
+         float3 L_add = float3(0.0f);
+         uint next_skip = 0xffffffffu;
+ 
+@@ -8869,7 +8915,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
+                 uint max_refl=cascade ? cascade_gloss(P,layer) : 3u;
+                 mapped=mapped && n_gloss<=(marker>>8u)+max_refl;
+             }
+-            if (!camera_ray && mis_pdf >= 0.f && !(mapped && bounce>start && bounce-start<=cap)) {
++            if (!camera_ray && !projected_parent && mis_pdf >= 0.f && !(mapped && bounce>start && bounce-start<=cap)) {
+                 for (uint li = 0u; li < emitter_end(P); li++) {
+                     LightG l = lights[li];
+                     if ((l.group >> 24u) & rtype) continue;
+@@ -8914,7 +8960,13 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
+                     float u1 = next1(s);
+                     float4 u_light = next4(s, sobol_t);
+                     float3 pv, vol_w; LightSample ls; float phase_g;
+-                    if (volume_nee(c,o,d,t_geo,u0,u1,u_light,s,pv,vol_w,ls,phase_g)) {
++                    if (FC_RIG_FOG) {
++                        Accels rig;
++                        rig.opaque = accel;
++                        rig.transp = accel;
++                        c.prim_to_tri = prim_to_tri;
++                        L_add += fog_integral(rig,c,o,d,t_geo,tp,u0,u_light,s,bounce);
++                    } else if (volume_nee(c,o,d,t_geo,u0,u1,u_light,s,pv,vol_w,ls,phase_g)) {
+                         if (ls.pdf > 0.0f && !is_zero(ls.le)) {
+                             float3 tr_med = fog_tr(c,sigma_t,pv,ls.dir,ls.dist);
+                             if (maxc(tr_med) > 1e-6f) {
+@@ -9116,7 +9168,13 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
+             }
+ 
+             if (aov_open) {
+-                if (aov.sum_w == 0.0f || aov.nonspec_w * 4.0f > aov.sum_w || maxc(cl.emission) > 0.0f) {
++                if (projecting && camera_ray) {
++                    // The residual includes scatter up to the first surface.
++                    // Following a glossy lobe here would blur its silhouette.
++                    outs[pid].alb = wf_path_guide(P, aov_tp, aov.diff_alb + aov.spec_alb + cl.emission);
++                    outs[pid].nrm.xyz = half3(n);
++                    aov_open = false;
++                } else if (aov.sum_w == 0.0f || aov.nonspec_w * 4.0f > aov.sum_w || maxc(cl.emission) > 0.0f) {
+                     outs[pid].alb = wf_path_guide(P, aov_tp, aov.diff_alb + cl.emission);
+                     outs[pid].nrm.xyz = half3(safe_normalize(dot(aov.nsum, aov.nsum) > 0.0f ? aov.nsum : n));
+                     aov_open = false;
+@@ -9138,8 +9196,10 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
+             float4 u_bsdf = next4(s, sobol_t);
+ 
+             LightSample ls;
+-            if (!single && !delta && sample_light(c, p, u_light, ls, n, s,camera_ray,GuideLobe{wi,rough,m.p1.x}) &&
+-                !(mapped && bounce-start<cap && m.p1.z>0.f && isfinite(ls.dist))) {
++            bool separate = projecting && camera_ray && flight_history[P.width*P.height + htri].x > 0.f;
++            if (!single && !delta && !separate &&
++                sample_light(c, p, u_light, ls, n, s,camera_ray,GuideLobe{wi,rough,m.p1.x}) &&
++                !reflect_all && !(projected_parent && ls.emitter == lamp) && !(mapped && bounce-start<cap && m.p1.z>0.f && isfinite(ls.dist))) {
+                 if (ls.pdf > 0.0f && !is_zero(ls.le)) {
+                     float4 fe = eval_closure(cl, wi, ls.dir, 0xffffffffu, nullptr, ls.hidden);
+                     if (!is_zero(fe.xyz)) {
+@@ -9217,6 +9277,8 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
+             else if (label == L_GLOSSY || label == L_MIRROR) { n_gloss += 1u; if (!NB_REF && n_gloss > P.transport.glossy) terminate_next = true; }
+             else { n_trans += 1u; if (n_trans > P.transport.transmission) terminate_next = true; }
+             mis_pdf = (single || delta || label == L_STRAIGHT || label == L_REFRACT || label == L_MIRROR) ? 0.f : pdf;
++            // The next analytic light hit is already in the reflected integral.
++            if (reflect_all) mis_pdf = -1.f;
+             mis_distance = 0.0f;
+             if (!delta && label != L_STRAIGHT && label != L_REFRACT && label != L_MIRROR) min_ray_pdf = min(min_ray_pdf, pdf);
+             diffuse_ray = label == L_DIFFUSE;
+@@ -11385,3 +11447,222 @@ kernel void stable_merge(device float4 *C [[buffer(0)]], device float4 *A [[buff
+     N[i]=n*64.f;
+     if(primary) mark[i]=1;
+ }
++
++// Camera visibility was clipped on the CPU. A three-node triangle rule
++// integrates projected area, including the Blackman-Harris sensor response.
++// Light-space visibility and optical length are evaluated at each node.
++struct BeamNode { packed_float3 flux; half2 offset; };
++static_assert(sizeof(BeamNode)==16, "Beam node layout");
++struct BeamPatch { float2 uv[3]; uint index,cell; };
++inline float2 sensor(constant Params &p,float3 x){
++    float3 q=x-p.eye.xyz;
++    float2 xy=float2(dot(q,p.right.xyz)/p.half_w,-dot(q,p.up.xyz)/p.half_h)/dot(q,p.fwd.xyz);
++    return .5f*float2(p.width,p.height)*(1.f+xy);
++}
++inline float beam_filter(float x) {
++    // Blackman-Harris, integral over the full three-pixel support.
++    float cs=cos((TAU_F/3.f)*x);
++    return (.35875f+.48829f*cs+.14128f*(2.f*cs*cs-1.f)+.01168f*cs*(4.f*cs*cs-3.f))/(3.f*.35875f);
++}
++// Integrate a rectangular source using a truncated Cauchy in each
++// tangent direction about the mirror reflection. Include the exact density
++// and the area-to-solid-angle Jacobian. Fall back to area at grazing angles.
++inline bool incident_panel(LightG l,float3 p,float3 wi,float3 n,float rough,float2 u, thread LightSample &ls){
++    float3 center=l.a.xyz-p;
++    float distance=-dot(center,l.d.xyz);
++    if(distance<=0.f)return false;
++    float3 axis=reflect(-wi,n);
++    float cos_o=-dot(axis,l.d.xyz);
++    float2 size=float2(l.a.w,l.b.w);
++    float2 xy=(u-.5f)*size;
++    float pdf=1.f/(size.x*size.y);
++    if(cos_o>.05f) {
++        float z=distance/cos_o;
++        float2 c=float2(dot(axis*z-center,l.b.xyz),dot(axis*z-center,l.c.xyz));
++        float2 tilt=float2(dot(axis,l.b.xyz),dot(axis,l.c.xyz))/cos_o;
++        float2 r=max(2.f*rough*rough,.001f)*z*sqrt(1.f+tilt*tilt);
++        float2 lo=atan((-.5f*size-c)/r);
++        float2 width=atan((.5f*size-c)/r)-lo;
++        if(all(width>1.e-3f)) {
++            float2 d=tan(lo+u*width);
++            xy=clamp(c+r*d,-.5f*size,.5f*size);
++            float2 density=1.f/(width*r*(1.f+d*d));
++            pdf=density.x*density.y;
++        }
++    }
++    float3 v=center+l.b.xyz*xy.x+l.c.xyz*xy.y;
++    float t=length(v);
++    ls.le=rect_radiance(l,t);
++    ls.dir=v/t;ls.dist=t;ls.pdf=pdf*t*t*t/distance;ls.hidden=l.group>>24u;
++    return ls.pdf>0.f;
++}
++
++// On flat receivers only the dominant punctual source is split out.
++// On varying normals integrate all lights on the first reflection to
++// resolve thin highlights. Deeper paths and all fog remain on the camera.
++inline float3 reflected_light(thread const Accels &A,thread const Ctx &c,thread const Closure &cl,
++                             float3 p,float3 wi,float3 ng,float3 tr,uint source,uint lamp,float4 u,uint key) {
++    constant Params &P=*c.P;
++    float3 wo,f;float pdf;uint label;
++    if(!sample_closure(c,cl,wi,u,p,P.glass_guide,wo,f,pdf,label) || !(pdf>0.f))return 0.f;
++    bool diffuse=label==L_DIFFUSE;
++    if(diffuse?P.transport.diffuse==0u:P.transport.glossy==0u)return 0.f;
++    float3 o=offset_ray(p,dot(ng,wo)>=0.f?ng:-ng);
++    uint left=QUERY_LIMIT;
++    HitG h=beauty_hit(A,c,o,wo,departure_id(P,source),left);
++    if(!h.hit)return 0.f;
++    float3 q=surface_point(c,o,wo,h.t,h.tri,h.u,h.v);
++    TriG tri=c.tris[h.tri];
++    device const MatG &m=c.mats[tri.mat];
++    bool back=dot(wo,tri.gn.xyz)>0.f;
++    float3 g=back?-tri.gn.xyz:tri.gn.xyz;
++    float3 normal=(1.f-h.u-h.v)*float3(tri.n0.xyz)+h.u*float3(tri.n1.xyz)+h.v*float3(tri.n2.xyz);
++    float3 n=length(normal)>1.e-7f?(back?-1.f:1.f)*normalize(normal):g;
++    float bp=P.transport.inv_blur*pdf;
++    float blur=NB_BLUR && P.transport.inv_blur>0.f && (P.transport.directional||!sharp_caustics(P)) && bp<1.f ? sqrt(1.f-bp)*.5f:0.f;
++    Aov aux={};
++    Closure second=build_closure(P.transport.directional!=0u,diffuse?P.transport.caustics:3u,m,c.tab,m.base.xyz,m.base.w,m.p2.x,m.p1.y,n,g,-wo,back,blur,false,aux,m.p1.x,m.emis.xyz,false,n,n);
++    float3 sum=0.f;
++    float3 sigma=P.fog_color_density.xyz*P.fog_color_density.w;
++    float3 w=tr*f*exp(-sigma*span_length(fog_segment(P,o,wo,h.t)))/pdf;
++    for(uint i=0;i<P.n_lights;i++) {
++        if(i!=lamp && !varying_normal(c.tris[source]))continue;
++        float sel=light_sel_pdf(c,q,i,n);
++        if(!(sel>0.f))continue;
++        LightSample ls;
++        float2 z=float2(to_unit(hash_u32(key+4u+2u*i)),to_unit(hash_u32(key+5u+2u*i)));
++        if(!sample_emitter(c,q,float4(0.f,z,0.f),i,1.f,ls)||!(ls.pdf>0.f))continue;
++        float3 bsdf=eval_closure(second,-wo,ls.dir,0xffffffffu,nullptr,ls.hidden).xyz;
++        if(is_zero(bsdf))continue;
++        float3 so=offset_ray(q,dot(g,ls.dir)>=0.f?g:-g);
++        if(shadow_tr(A,c,q,so,ls.dir,ls.dist*(1.f-1e-4f),h.tri,0u,nullptr)==0.f)continue;
++        float3 col=w*bsdf*ls.le*exp(-sigma*span_length(fog_segment(P,q,ls.dir,ls.dist)))/ls.pdf;
++        // Clamp the conditional contribution at the original light
++        // selection mass, before summing over the enumerated sources.
++        float3 r=0.f;
++        add_clamped(P,r,col/sel,1);
++        sum+=r*sel;
++    }
++    return sum;
++}
++
++kernel void beam_integral(constant Params &P [[buffer(0)]],
++                          device const TriG *tris [[buffer(1)]],
++                          device const TriV *triv [[buffer(2)]],
++                          device const MatG *mats [[buffer(3)]],
++                          constant LightG *lights [[buffer(4)]],
++                          device const float *tab [[buffer(5)]],
++                          device const BeamPatch *pieces [[buffer(6)]],
++                          device BeamNode *film [[buffer(7)]],
++                          primitive_acceleration_structure accel [[buffer(8)]],
++                          device const uint *mapping [[buffer(9)]],
++                          constant uint &first [[buffer(10)]],
++                          uint tid [[thread_position_in_grid]]) {
++    uint id=tid+first;
++    Accels A;
++    A.opaque=accel;A.transp=accel;
++    Ctx c;
++    c.P=&P;c.lights=lights;c.tab=tab;c.prim_to_tri=mapping;c.triv=triv;c.tris=tris;c.mats=mats;
++    uint li=(P.group_count&0x7fffffffu)-1u;
++    for(uint j=0u;j<3u;j++) film[3u*id+j]=BeamNode{};
++    BeamPatch patch=pieces[id];
++    TriV t=triv[patch.index];
++    TriG tri=tris[patch.index];
++    device const MatG &m=mats[tri.mat];
++    float2 a=patch.uv[0], b=patch.uv[1], e=patch.uv[2];
++    float2 pa=sensor(P,t.v0.xyz+t.e1.xyz*a.x+t.e2.xyz*a.y);
++    float2 pb=sensor(P,t.v0.xyz+t.e1.xyz*b.x+t.e2.xyz*b.y)-pa;
++    float2 pe=sensor(P,t.v0.xyz+t.e1.xyz*e.x+t.e2.xyz*e.y)-pa;
++    float area=.5f*fabs(pb.x*pe.y-pb.y*pe.x);
++    if(!(area>0.f))return;
++    float3 sigma=P.fog_color_density.xyz*P.fog_color_density.w;
++    for(uint j=0u;j<3u;j++) {
++        float2 uv=(a+b+e)*(1.f/6.f)+patch.uv[j]*.5f;
++        float3 p=t.v0.xyz+t.e1.xyz*uv.x+t.e2.xyz*uv.y;
++        LightSample ls;
++
++        float3 wi=safe_normalize(P.eye.xyz-p);
++        bool back=dot(wi,tri.gn.xyz)<0.f;
++        float3 ng=back?-tri.gn.xyz:tri.gn.xyz;
++        float3 normal=(1.f-uv.x-uv.y)*float3(tri.n0.xyz)+uv.x*float3(tri.n1.xyz)+uv.y*float3(tri.n2.xyz);
++        float3 n=length(normal)>1.e-7f?(back?-1.f:1.f)*normalize(normal):ng;
++        Aov aux={};
++        Closure cl=build_closure(P.transport.directional!=0u,3u,m,tab,m.base.xyz,m.base.w,m.p2.x,m.p1.y,n,ng,wi,back,0.f,false,aux,m.p1.x,m.emis.xyz,false,n,n);
++        float tr_eye=span_length(fog_segment(P,p,wi,length(P.eye.xyz-p)));
++        float3 flux=0.f;
++        for(uint k=0u;k<P.n_lights;k++){
++            LightG l=lights[k];
++            if(l.kind!=1u || !sample_emitter(c,p,float4(0.f),k,1.f,ls)||!(ls.pdf>0.f))continue;
++            float3 f=eval_closure(cl,wi,ls.dir,0xffffffffu,nullptr,ls.hidden).xyz;
++            if(is_zero(f))continue;
++            float3 so=offset_ray(p,dot(ng,ls.dir)>=0.f?ng:-ng);
++            if(shadow_tr(A,c,p,so,ls.dir,ls.dist*(1.f-1e-4f),patch.index,0u,nullptr)==0.f)continue;
++            float dist=span_length(fog_segment(P,p,ls.dir,ls.dist));
++            flux+=f*ls.le*exp(-sigma*dist)/ls.pdf;
++        }
++        for(uint k=0u;k<P.n_lights;k++){
++            LightG l=lights[k];
++            if(l.kind!=0u)continue;
++            uint seq=3u*id+j;
++            uint seed=hash_u32(P.seed^k);
++            float2 shift=float2(to_unit(seq*3242174889u+seed),to_unit(seq*2447445414u+hash_u32(seed)));
++            float3 integral=0.f;
++            // Fibonacci lattice (13/34) with a per-node shift.
++            const uint num=34u;
++            #pragma clang loop unroll(disable)
++            for(uint elem=0;elem<num;elem++){
++                float2 u=fract(shift+float2(1.f,13.f)*(float(elem)/float(num)));
++                float width = m.p1.w > 0.f ? sqrt(m.base.w*m.p2.x) : m.base.w;
++                if(!incident_panel(l,p,wi,n,width,u,ls))continue;
++                float3 f=eval_closure(cl,wi,ls.dir,0xffffffffu,nullptr,ls.hidden).xyz;
++                if(is_zero(f))continue;
++                float3 so=offset_ray(p,dot(ng,ls.dir)>=0.f?ng:-ng);
++                if(shadow_tr(A,c,p,so,ls.dir,ls.dist*(1.f-1e-4f),patch.index,0u,nullptr)==0.f)continue;
++                float dist=span_length(fog_segment(P,p,ls.dir,ls.dist));
++                float3 df=f*ls.le*exp(-sigma*dist)/ls.pdf;
++                if(all(isfinite(df)))integral+=df;
++            }
++            flux+=integral/float(num);
++        }
++        float3 tr=exp(-sigma*tr_eye);
++        uint seq=3u*id+j;
++        uint key=hash_u32(P.seed^patch.index);
++        float3 outgoing=0.f;
++        // A shifted prime lattice for the BSDF variables. There is no
++        // change to the shared camera pilot or its continuation budget.
++        uint count=varying_normal(tri) ? 31u:1u;
++        float4 rot=float4(to_unit(hash_u32(seq+key)),to_unit(hash_u32(3u*seq+1u+key)),to_unit(hash_u32(13u*seq+2u+key)),to_unit(hash_u32(23u*seq+3u+key)));
++        for(uint k=0;k<count;k++){
++            float4 u=fract(rot+float(k)*float4(1,12,9,14)/float(count));
++            outgoing+=reflected_light(A,c,cl,p,wi,ng,tr,patch.index,li,u,hash_u32(seq+key+38193u*k));
++        }
++        flux=(flux*tr+outgoing/float(count))*(area/3.f);
++        if(is_zero(flux)||!all(isfinite(flux)))continue;
++        float2 xy=sensor(P,p);
++        float2 center=float2(patch.cell%P.width,patch.cell/P.width)+.5f;
++        film[3u*id+j]=BeamNode{packed_float3(flux),half2(xy-center)};
++    }
++}
++
++kernel void beam_resolve(constant uint *shape [[buffer(0)]],
++                         device const uint *cells [[buffer(1)]],
++                         device const BeamNode *values [[buffer(2)]],
++                         device float4 *film [[buffer(3)]],
++                         uint tid [[thread_position_in_grid]]){
++    uint w=shape[0],h=shape[1],idx=tid+shape[2];
++    int2 xy=int2(idx%w,idx/w);
++    float3 rgb=0.f;
++    for(int dy=-2;dy<=2;dy++)for(int dx=-2;dx<=2;dx++) {
++        int2 q=xy+int2(dx,dy);
++        if(any(q<0)||q.x>=int(w)||q.y>=int(h))continue;
++        for(uint k=cells[q.y*w+q.x];k!=0xffffffffu;k=cells[w*h+k]){
++            for(uint j=0u;j<3u;j++){
++                BeamNode node=values[k*3u+j];
++                float2 delta=float2(node.offset)+float2(dx,dy);
++                if(any(abs(delta)>1.5f))continue;
++                rgb+=float3(node.flux)*(beam_filter(delta.x)*beam_filter(delta.y));
++            }
++        }
++    }
++    film[idx]=float4(rgb,0.f);
++}
+diff --git a/crates/neoblender-render/src/metal_pt.rs b/crates/neoblender-render/src/metal_pt.rs
+index dd9c9e65..81566d00 100644
+--- a/crates/neoblender-render/src/metal_pt.rs
++++ b/crates/neoblender-render/src/metal_pt.rs
+@@ -9,8 +9,10 @@
+ //! material has alpha transparency (non-opaque, so shadow rays can see them as candidates and multiply
+ //! their pass-through fraction, like `Bvh4::transmittance`).
+ 
++mod beam;
+ mod stable;
+ pub(crate) mod transport;
++mod volume_camera;
+ 
+ use std::ffi::c_void;
+ use std::ptr::NonNull;
+@@ -462,6 +464,8 @@ fn anim_wf_batch(npx: usize, pass1: u32, refine: u32, adaptive_threshold: f32) -
+ pub(crate) struct GpuImage {
+     /// Per-pixel variance estimate for the mean of a complete adaptive still.
+     pub variance: Option<Vec<f32>>,
++    /// Projected radiance to add after filtering the path residual.
++    pub beam: Option<Vec<[f32; 3]>>,
+     /// Completed one-check volume film. Counts use the actual pilot
+     /// schedule, never an estimate from the requested sample ceiling.
+     pub volume_focus: Option<(u32, Vec<u16>)>,
+@@ -1366,6 +1370,8 @@ struct WfCommonPsos {
+     resolve: Pso,
+     resolve_refine: Pso,
+     flight: OnceLock<Result<[Pso; 2], String>>,
++    beam: OnceLock<Result<(Pso, Pso), String>>,
++    camera: OnceLock<Result<volume_camera::Kernels, String>>,
+ }
+ 
+ // Slots with 1..=8 entries have the same ordered local MIS distribution
+@@ -1773,6 +1779,7 @@ fn still_blocks_track_in_place_edits_order_and_material_class() {
+ // Specialize the short selection loop only for small animation light sets.
+ // Slot zero retains the run-time count and the complete large-panel MIS path.
+ const FIXED_LIGHTS: usize = 4;
++const RIG_FOG: u32 = 4;
+ const WF_BASE_GROUPS: usize = 2 * (1 + 2 * MAX_RECT_ENTRIES as usize + FIXED_LIGHTS);
+ const WF_GROUPS: usize = WF_BASE_GROUPS + 1 + MAX_RECT_ENTRIES as usize;
+ // Six scene bits, two transport bits and two fog bits per shade layout.
+@@ -1828,6 +1835,7 @@ struct Gpu {
+     wf_emitters: OnceLock<WfSlots>,
+     /// Two packed layouts. Don't allocate new slots for ordinary materials.
+     wf_packed: OnceLock<WfSlots>,
++    wf_rig: [OnceLock<WfSlots>; 3],
+     /// Static lookup tables (identical for every render).
+     tab: Buffer,
+     sobol: Buffer,
+@@ -2220,6 +2228,8 @@ impl Gpu {
+                     resolve: self.make_plain_pso("wf_resolve")?,
+                     resolve_refine: self.make_plain_pso("wf_resolve_refine")?,
+                     flight: OnceLock::new(),
++                    beam: OnceLock::new(),
++                    camera: OnceLock::new(),
+                 })
+             })
+             .as_ref()
+@@ -2239,6 +2249,9 @@ impl Gpu {
+         mesh_volume: bool,
+         fog_mode: u32,
+     ) -> Result<&WfSpecPsos, String> {
++        let variant = fog_mode;
++        if variant > RIG_FOG { return Err("unrecognized wavefront fog mode".into()); }
++        let fog_mode = variant & 3;
+         let idx = (has_transparent as usize)
+             | ((has_volume as usize) << 1)
+             | ((has_transmission as usize) << 2)
+@@ -2246,7 +2259,15 @@ impl Gpu {
+             | ((grid as usize) << 4)
+             | ((source_query as usize) << 5)
+             | (((((shade.cache_group() << 2) | fog_mode as usize) << 2) | ((mesh_volume as usize) << 1) | transport as usize) << 6);
+-        let slots = if shade.lobe_limit != 0 {
++        let slots = if variant == RIG_FOG {
++            // Different shader even when its density field is homogeneous.
++            let (bank, n) = if shade.lobe_limit != 0 {
++                (2, 3 << 10)
++            } else {
++                (usize::from(shade.emitters), self.wf_spec.len())
++            };
++            self.wf_rig[bank].get_or_init(|| (0..n).map(|_| OnceLock::new()).collect())
++        } else if shade.lobe_limit != 0 {
+             debug_assert!(shade.lobe_limit <= 3 && (!has_transmission || shade.lobe_limit <= 2));
+             self.wf_packed
+                 .get_or_init(|| (0..(3 << 10)).map(|_| OnceLock::new()).collect())
+@@ -2275,7 +2296,7 @@ impl Gpu {
+                         mesh_volume,
+                         0,
+                         0,
+-                        fog_mode,
++                        variant,
+                     )
+                 };
+                 Ok(WfSpecPsos {
+@@ -2297,7 +2318,7 @@ impl Gpu {
+                         mesh_volume,
+                         0,
+                         0,
+-                        fog_mode,
++                        variant,
+                     )?,
+                     shadow: specialize("wf_shadow")?,
+                 })
+@@ -2589,6 +2610,7 @@ fn init() -> Result<Gpu, String> {
+         wf_spec: (0..(WF_VARIANTS * if inline_mode()==0 { 1 } else { 2 })).map(|_| OnceLock::new()).collect(),
+         wf_emitters: OnceLock::new(),
+         wf_packed: OnceLock::new(),
++        wf_rig: Default::default(),
+         tab,
+         sobol,
+         ftab,
+@@ -5222,6 +5244,7 @@ fn render_attempt(
+         || ctx.mats.iter().any(|m| m.maps.is_some())
+         || ctx.camera_background_map.is_some()
+         || ctx.raster_fog.is_some();
++    let native_input = still.is_none();
+     let transient;
+     let texture_data = if !textured {
+         None
+@@ -5412,7 +5435,37 @@ fn render_attempt(
+         crate::metal_still::short_pilot(spp, neoblender_ir::envvar::var("ADAPTIVE").as_deref().ok())
+     });
+     let prefix = prefix.filter(|_| adaptive.is_some());
+-    let adaptive_threshold = adaptive.map_or(0., |a| a.threshold);
++    // A native full-frame volume can use the same pilot, tile statistics
++    // and allocation as the instanced film. Never combine the two stop rules.
++    let camera = if has_volume && native_input {
++        neoblender_ir::envvar::var("INSTANCED_NOISE").ok().map(|value| {
++            if core || !use_wf || adaptive.is_some() || progress.stride != 0 || progress.start != 0
++                || win != crate::pathtracer::Window::full(w, h) {
++                return Err("shared volume camera needs a full native wavefront film without legacy adaptation".into());
++            }
++            let goal = value.parse::<f32>().map_err(|_| "invalid camera target")?;
++            volume_camera::Camera::new(g, w, h, spp, goal)
++        }).transpose()?
++    } else {
++        None
++    };
++    let rig = camera.is_some() && !has_transparent && !has_transmission && !raster && di == 0
++        && params.curves[0] == 0 && beam::small_rig(&params, &lights[..source_count]);
++    let beam = if rig {
++        beam::Beam::prepare(g, &params, tris, &mats, &lights[..source_count])?
++    } else {
++        None
++    };
++    // In an opaque, native Wavefront film there is no LightMix storage.
++    // The 1-based emitter id also tells the shader when projection is active.
++    if rig {
++        params.pad_g[1] = beam.as_ref().map_or(0, |b| b.light);
++    }
++    // Carry the source triangle to the first continuation, including for
++    // small-coordinate scenes which do not otherwise need a source query.
++    let source_query = source_query || beam.is_some();
++    params.precise_hit = hit_modes(core, source_query);
++    let adaptive_threshold = camera.as_ref().map_or_else(|| adaptive.map_or(0., |a| a.threshold), |c| c.goal);
+     params.adaptive_threshold = adaptive_threshold;
+     params.adaptive_min_spp = adaptive.map_or(0, |a| a.first_check());
+     #[cfg(test)]
+@@ -5664,7 +5717,7 @@ fn render_attempt(
+     #[cfg(test)]
+     let compact = compact && !crate::metal_still::TEST_DENSE.get();
+     let specular_budget = specular_budget.filter(|_| compact);
+-    let mut adaptive_gpu = adaptive.map(|_| {
++    let mut adaptive_gpu = (adaptive.is_some() || camera.is_some()).then(|| {
+         if sparse && compact {
+             if dbg {
+                 eprintln!("nb: compact opaque still with cached adaptive pipelines");
+@@ -6137,7 +6190,7 @@ fn render_attempt(
+                 shade,
+                 transport.is_some(),
+                 params.medium.liquid_offset != 0,
+-                if field.is_some() { 3 } else { params.single_fog_mode() },
++                if rig { RIG_FOG } else if field.is_some() { 3 } else { params.single_fog_mode() },
+             )?)
+         };
+         if dbg && eye.is_some() {
+@@ -6516,6 +6569,9 @@ fn render_attempt(
+                 until = until.min((s0 + 1).next_power_of_two().max(pilot));
+             }
+             params.sample_count = samples.min(until - s0);
++            if let Some(c) = &camera {
++                params.sample_count = c.limit(s0, params.sample_count);
++            }
+             // The guide is read-only after the pilot. Never read bins
+             // still being updated by another lane in the same dispatch.
+             if train && s0 < 32 {
+@@ -6626,6 +6682,32 @@ fn render_attempt(
+             // persistent per-path record is the ordinary WfOut.
+             if !studio {
+                 let wfc = wfc.unwrap();
++                if s0 == 0 && first_row == 0 {
++                    if let Some(b) = &beam {
++                        for start in (0..b.count).step_by(b.batch) {
++                            b.encode(
++                                &enc, &params, [b_tris, b_triv, b_mats, b_lights, &g.tab], as_opaque, b_p2t, start,
++                            );
++                            enc.endEncoding();
++                            passes.before_commit();
++                            cb.commit();
++                            passes.submitted(cb)?;
++                            if profile_passes { pass_labels.push(2); }
++                            cb = new_command()?;
++                            enc = new_encoder(&cb)?;
++                        }
++                        for first in (0..npx).step_by(beam::RESOLVE_BATCH) {
++                            b.resolve(&enc, &params, first, npx);
++                            enc.endEncoding();
++                            passes.before_commit();
++                            cb.commit();
++                            passes.submitted(cb)?;
++                            if profile_passes { pass_labels.push(2); }
++                            cb = new_command()?;
++                            enc = new_encoder(&cb)?;
++                        }
++                    }
++                }
+                 // 1. wf_init
+                 enc.setComputePipelineState(&wfc.init);
+                 unsafe {
+@@ -6716,7 +6798,7 @@ fn render_attempt(
+                     (b_t2m, 10),
+                     (&b_env, 11),
+                     (&b_env_alias, 12),
+-                    (flight_history.as_ref().unwrap_or(&acc_c), 13),
++                    (beam.as_ref().map(|b| &b.film).or(flight_history.as_ref()).unwrap_or(&acc_c), 13),
+                     (&g.tab, 14),
+                     (&g.sobol, 15),
+                     (&wf.rays, 16),
+@@ -6892,7 +6974,7 @@ fn render_attempt(
+                     if let Some(tex) = &field {
+                         enc.setTexture_atIndex(Some(tex), 0);
+                     }
+-                    if shade.inline_rays {
++                    if shade.inline_rays || rig {
+                         enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 25);
+                         enc.setBuffer_offset_atIndex(Some(&b_p2t), 0, 26);
+                         if walk {
+@@ -6964,6 +7046,9 @@ fn render_attempt(
+                 },
+                 if coherent { strip } else { tg8 },
+             );
++            if let Some(c) = &camera {
++                c.encode(&enc, &params, rows, &wf.outs, mask, beam.as_ref().map(|b| &b.film));
++            }
+             if (pilot..=history_stop).contains(&s0)
+                 && (s0.is_power_of_two() || s0 == history_stop)
+                 && s0 < spp
+@@ -7434,6 +7519,11 @@ fn render_attempt(
+     };
+     // Reject a failed trace before downstream work acquires the shared NN plan.
+     passes.finish()?;
++    if dbg {
++        if let Some(c) = &camera {
++            c.verify(&params, &acc_a)?;
++        }
++    }
+     progress.collect_limits(&controls, offset)?;
+     if histogram {
+         // SAFETY: all encoders completed. The exclusive shared tail after
+@@ -7600,6 +7690,9 @@ fn render_attempt(
+     };
+     // The raw AOVs are only needed without a denoised image (or to dump them).
+     let need = plan.is_some() || denoised.is_none() || neoblender_ir::envvar::var_os("DUMP_AOV").is_some();
++    // The queue has drained. The tail of this buffer is a per-triangle
++    // coverage table and must never be copied to the display film.
++    let direct = beam.map(|b| b.download(npx));
+     let out = if need {
+         GpuImage {
+             variance: glass_detail
+@@ -7610,6 +7703,7 @@ fn render_attempt(
+                     let a = unsafe { std::slice::from_raw_parts(acc_a.contents().as_ptr().cast::<[f32; 4]>(), npx) };
+                     c.iter().zip(a).map(|(v, n)| crate::metal_still::mean_variance(*v, n[3])).collect()
+                 }),
++            beam: direct,
+             volume_focus: prefix.filter(|_| has_volume).map(|base| {
+                 // The GPU has finished. The same float4 is read below for
+                 // normalization. Keep the count only for focused volumes.
+@@ -7659,6 +7753,7 @@ fn render_attempt(
+     } else {
+         GpuImage {
+             variance: None,
++            beam: direct,
+             volume_focus: None,
+             groups: vec![],
+             depth: vec![],
+diff --git a/crates/neoblender-render/src/metal_pt/beam.rs b/crates/neoblender-render/src/metal_pt/beam.rs
+new file mode 100644
+index 00000000..c5acc40a
+--- /dev/null
++++ b/crates/neoblender-render/src/metal_pt/beam.rs
+@@ -0,0 +1,794 @@
++//! Projected light integration for small analytic rigs in bounded homogeneous fog.
++//!
++//! Subtract camera occluders in barycentric space, before resolving the
++//! sensor filter. Never trace extra camera paths. Each surviving patch owns
++//! direct lighting and selected connections on the first reflection. The
++//! GPU tests shadows and evaluates both optical lengths at quadrature nodes.
++//! A face outside the supported projection stays on the ordinary path. If
++//! the working set would be excessive, abandon projection for the whole film.
++use super::*;
++use crate::bvh::PackedTri;
++use rayon::prelude::*;
++use std::sync::atomic::{AtomicUsize, Ordering};
++
++type V = [f64; 3];
++type Triangle = [V; 3];
++type Polygon = Vec<V>;
++fn add(a: V, b: V) -> V {
++    std::array::from_fn(|k| a[k] + b[k])
++}
++fn sub(a: V, b: V) -> V {
++    std::array::from_fn(|k| a[k] - b[k])
++}
++fn mul(a: V, k: f64) -> V {
++    a.map(|x| x * k)
++}
++fn dot(a: V, b: V) -> f64 {
++    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
++}
++fn cross(a: V, b: V) -> V {
++    [
++        a[1] * b[2] - a[2] * b[1],
++        a[2] * b[0] - a[0] * b[2],
++        a[0] * b[1] - a[1] * b[0],
++    ]
++}
++fn len(a: V) -> f64 {
++    dot(a, a).sqrt()
++}
++fn unit(a: V) -> V {
++    mul(a, 1. / len(a).max(1e-24))
++}
++fn xyz(a: [f32; 4]) -> V {
++    std::array::from_fn(|k| f64::from(a[k]))
++}
++fn vertices(t: &PackedTri) -> Triangle {
++    let a = t.v0.map(f64::from);
++    [a, add(a, t.e1.map(f64::from)), add(a, t.e2.map(f64::from))]
++}
++
++fn partition(p: &[V], plane: V) -> (Polygon, Polygon) {
++    let mut inside = Vec::with_capacity(p.len() + 1);
++    let mut outside = Vec::with_capacity(p.len() + 1);
++    let mut a = *p.last().unwrap();
++    let mut da = dot(plane, a);
++    for &b in p {
++        let db = dot(plane, b);
++        if (da < 0.) != (db < 0.) {
++            let m = add(a, mul(sub(b, a), da / (da - db)));
++            inside.push(m);
++            outside.push(m);
++        }
++        if db >= 0. {
++            inside.push(b)
++        } else {
++            outside.push(b)
++        }
++        a = b;
++        da = db;
++    }
++    (inside, outside)
++}
++const SIDE: usize = 128;
++pub(super) const RESOLVE_BATCH: usize = 65536;
++const MAX_PATCHES: usize = 12_000_000;
++const CHUNK: usize = 64;
++
++// Reserve small blocks instead of an atomic for every quadrature node.
++// The parallel pass is all-or-nothing on exhaustion, so neither scheduling
++// nor thread count influences which receivers are projected.
++struct Budget {
++    reserved: AtomicUsize,
++    limit: usize,
++}
++impl Budget {
++    fn new(limit: usize) -> Self {
++        Self {
++            reserved: AtomicUsize::new(0),
++            limit,
++        }
++    }
++    fn full(&self) -> bool {
++        self.reserved.load(Ordering::Relaxed) > self.limit
++    }
++    fn reserve(&self) -> bool {
++        self.reserved.fetch_add(CHUNK, Ordering::Relaxed) + CHUNK <= self.limit
++    }
++}
++
++#[derive(Clone, Copy)]
++struct View {
++    origin: V,
++    axis: V,
++    right: V,
++    up: V,
++}
++#[derive(Clone, Copy)]
++struct Cone {
++    planes: [V; 4],
++    depth: f64,
++}
++impl Cone {
++    fn new(origin: V, t: Triangle) -> Self {
++        let [a, b, c] = t.map(|v| sub(v, origin));
++        let mut n = unit(cross(sub(b, a), sub(c, a)));
++        let flip = dot(n, a).signum();
++        n = mul(n, flip);
++        let edge = |a, b| mul(unit(cross(a, b)), flip);
++        Self {
++            planes: [n, edge(a, b), edge(b, c), edge(c, a)],
++            depth: dot(n, a),
++        }
++    }
++    // Positive values are behind the blocker. Subtract the intersection
++    // of all four half-spaces, retaining the disjoint outside pieces.
++    fn cut(&self, origin: V, vertices: Triangle, polys: &mut Vec<Polygon>) {
++        let tol = 2e-7 * self.depth.max(1.);
++        if self.depth <= tol {
++            return;
++        }
++        let mut planes = [[0.; 3]; 4];
++        for (i, n) in self.planes.iter().enumerate() {
++            let offset = if i == 0 { self.depth + tol } else { 0. };
++            let d = vertices.map(|x| dot(*n, sub(x, origin)) - offset);
++            if d.iter().all(|&x| x <= 0.) {
++                return;
++            }
++            planes[i] = d;
++        }
++        for i in (0..polys.len()).rev() {
++            if planes.iter().any(|&q| polys[i].iter().all(|&v| dot(q, v) <= 0.)) {
++                continue;
++            }
++            let orig = polys.swap_remove(i);
++            let base = polys.len();
++            let mut p = orig.clone();
++            for plane in planes {
++                if p.len() < 3 {
++                    break;
++                }
++                if p.iter().all(|&v| dot(plane, v) >= 0.) {
++                    continue;
++                }
++                let (inside, outside) = partition(&p, plane);
++                if outside.len() >= 3 {
++                    polys.push(outside);
++                }
++                p = inside;
++            }
++            if p.len() < 3 {
++                polys.truncate(base);
++                polys.push(orig);
++            }
++        }
++    }
++}
++#[derive(Clone, Copy)]
++struct Rect {
++    x0: usize,
++    y0: usize,
++    x1: usize,
++    y1: usize,
++}
++impl View {
++    fn project(&self, v: V) -> V {
++        let a = sub(v, self.origin);
++        let z = dot(a, self.axis);
++        [dot(a, self.right) / z, dot(a, self.up) / z, z]
++    }
++    fn rect(&self, t: Triangle) -> Option<Rect> {
++        let p = t.map(|v| self.project(v));
++        if p.iter().all(|v| v[2] <= 0.) {
++            return None;
++        }
++        if p.iter().any(|v| v[2] <= 0.) {
++            return Some(Rect {
++                x0: 0,
++                y0: 0,
++                x1: SIDE - 1,
++                y1: SIDE - 1,
++            });
++        }
++        let bounds = |i: usize| {
++            let x = p.map(|v| v[i]);
++            let a = x.into_iter().fold(f64::INFINITY, f64::min);
++            let b = x.into_iter().fold(f64::NEG_INFINITY, f64::max);
++            let bin = |x: f64| (((x + 1.) * (SIDE as f64 * 0.5)) as usize).min(SIDE - 1);
++            (a <= 1. && b >= -1.).then(|| (bin(a), bin(b)))
++        };
++        let (x0, x1) = bounds(0)?;
++        let (y0, y1) = bounds(1)?;
++        Some(Rect { x0, x1, y0, y1 })
++    }
++}
++struct Grid {
++    view: View,
++    bins: Vec<Vec<usize>>,
++    cones: Vec<Cone>,
++}
++impl Grid {
++    fn new(view: View, tris: &[PackedTri]) -> Option<Self> {
++        let mut bins = vec![Vec::new(); SIDE * SIDE];
++        let mut cones = Vec::with_capacity(tris.len());
++        let mut total = 0;
++        for (i, t) in tris.iter().enumerate() {
++            let v = vertices(t);
++            cones.push(Cone::new(view.origin, v));
++            if let Some(r) = view.rect(v) {
++                total += (r.x1 + 1 - r.x0) * (r.y1 + 1 - r.y0);
++                if total > 4_000_000 {
++                    return None;
++                }
++                for y in r.y0..=r.y1 {
++                    for x in r.x0..=r.x1 {
++                        bins[y * SIDE + x].push(i);
++                    }
++                }
++            }
++        }
++        for b in &mut bins {
++            b.sort_unstable_by(|a, b| cones[*a].depth.total_cmp(&cones[*b].depth));
++        }
++        Some(Self { view, bins, cones })
++    }
++    fn clip(&self, index: usize, t: Triangle, r: Rect, polys: &mut Vec<Polygon>) -> Option<()> {
++        let mut ids = Vec::new();
++        for y in r.y0..=r.y1 {
++            for x in r.x0..=r.x1 {
++                ids.extend_from_slice(&self.bins[y * SIDE + x]);
++                if ids.len() > 131072 {
++                    return None;
++                }
++            }
++        }
++        if r.x0 != r.x1 || r.y0 != r.y1 {
++            ids.sort_unstable();
++            ids.dedup();
++        }
++        for i in ids {
++            if i == index {
++                continue;
++            }
++            self.cones[i].cut(self.view.origin, t, polys);
++            if polys.len() > 1024 {
++                return None;
++            }
++            if polys.is_empty() {
++                break;
++            }
++        }
++        Some(())
++    }
++}
++
++#[repr(C)]
++#[derive(Clone, Copy)]
++struct Patch {
++    uv: [[f32; 2]; 3],
++    index: u32,
++    cell: u32,
++}
++#[derive(Clone, Copy)]
++struct Vertex {
++    b: V,
++    screen: V,
++    slope: V,
++}
++struct Face<'a> {
++    budget: &'a Budget,
++    view: &'a View,
++    light: V,
++    t: &'a PackedTri,
++    size: V,
++    alpha: f64,
++    index: u32,
++}
++impl Face<'_> {
++    fn vertex(&self, b: V) -> Vertex {
++        let i = self.t;
++        let p = add(
++            i.v0.map(f64::from),
++            add(mul(i.e1.map(f64::from), b[1]), mul(i.e2.map(f64::from), b[2])),
++        );
++        let n = unit(add(
++            mul(i.n0.map(f64::from), b[0]),
++            add(mul(i.n1.map(f64::from), b[1]), mul(i.n2.map(f64::from), b[2])),
++        ));
++        let h = unit(add(unit(sub(self.light, p)), unit(sub(self.view.origin, p))));
++        let s = self.view.project(p);
++        Vertex {
++            b,
++            screen: [self.size[0] * s[0], self.size[1] * s[1], 0.],
++            slope: cross(n, h),
++        }
++    }
++    fn tile(&self, eye: &Grid, p: Polygon, out: &mut Vec<Patch>, depth: u32) -> Option<()> {
++        if p.len() < 3 {
++            return Some(());
++        }
++        if self.budget.full() || depth > 30 || out.len() > 2500000 {
++            return None;
++        }
++        let t = vertices(self.t);
++        let pr = t.map(|v| self.view.project(v));
++        let mut lo = [f64::INFINITY; 2];
++        let mut hi = [f64::NEG_INFINITY; 2];
++        for &b in &p {
++            let z = dot(pr.map(|v| v[2]), b);
++            for k in 0..2 {
++                let v = dot(pr.map(|v| v[k] * v[2]), b) / z;
++                lo[k] = lo[k].min(v);
++                hi[k] = hi[k].max(v);
++            }
++        }
++        let size = [(hi[0] - lo[0]) * self.size[0], (hi[1] - lo[1]) * self.size[1]];
++        let k = usize::from(size[1] > size[0]);
++        let plane = |k: usize, offset: f64| pr.map(|v| v[2] * (v[k] - offset));
++        if size[k] > 12. {
++            let (a, b) = partition(&p, plane(k, 0.5 * (hi[k] + lo[k])));
++            self.tile(eye, a, out, depth + 1)?;
++            return self.tile(eye, b, out, depth + 1);
++        }
++        let bin = |x: f64| (((x + 1.) * (SIDE as f64 * 0.5)) as usize).min(SIDE - 1);
++        let r = Rect {
++            x0: bin(lo[0]),
++            x1: bin(hi[0]),
++            y0: bin(lo[1]),
++            y1: bin(hi[1]),
++        };
++        let mut polys = vec![p];
++        eye.clip(self.index as usize, t, r, &mut polys)?;
++        for q in polys {
++            if size[k] < 2. {
++                let a = self.vertex(q[0]);
++                for pair in q[1..].windows(2) {
++                    self.facet([a, self.vertex(pair[0]), self.vertex(pair[1])], out, 0)?;
++                }
++                continue;
++            }
++            // Subdivide broad faces in screen-aligned strips so skinny
++            // triangles do not create long sequences of longest-edge splits.
++            let step = 0.5;
++            let mut strips = vec![q];
++            for c in 0..2 {
++                let mut next = Vec::new();
++                for mut strip in strips {
++                    for j in
++                        (lo[c] * self.size[c] / step).floor() as i32 + 1..(hi[c] * self.size[c] / step).ceil() as i32
++                    {
++                        let (a, b) = partition(&strip, plane(c, (j as f64) * step / self.size[c]));
++                        if b.len() >= 3 {
++                            next.push(b);
++                        }
++                        strip = a;
++                        if strip.len() < 3 {
++                            break;
++                        }
++                    }
++                    if strip.len() >= 3 {
++                        next.push(strip);
++                    }
++                }
++                strips = next;
++            }
++            for sub in strips {
++                let a = self.vertex(sub[0]);
++                for pair in sub[1..].windows(2) {
++                    self.facet([a, self.vertex(pair[0]), self.vertex(pair[1])], out, 0)?;
++                }
++            }
++        }
++        Some(())
++    }
++    // Tessellate in the two natural domains of the integrand: the support of
++    // the camera filter and the angular width of the GGX peak. No film values.
++    fn facet(&self, v: [Vertex; 3], out: &mut Vec<Patch>, depth: usize) -> Option<()> {
++        if depth >= 40 || out.len() > 2500000 {
++            return None;
++        }
++        let area = len(cross(sub(v[1].screen, v[0].screen), sub(v[2].screen, v[0].screen)));
++        if area < 1e-10 {
++            return Some(());
++        }
++        let span = |i: usize| len(sub(v[i].slope, v[(i + 1) % 3].slope));
++        let width = span(0).max(span(1)).max(span(2));
++        let gap = v.iter().map(|q| len(q.slope)).fold(f64::INFINITY, f64::min);
++        let angular = (gap - width).max(self.alpha);
++        // Half a pixel is sufficient on smooth receivers. Tighten the
++        // screen bound if the half-vector drifts across the patch.
++        let pixel_span = if width > 0.003 { 0.4 } else { 0.7 };
++        let mut longest = 1.;
++        let mut edge = 0;
++        for i in 0..3 {
++            let ratio = (len(sub(v[i].screen, v[(i + 1) % 3].screen)) / pixel_span).max(span(i) / (angular * 0.35));
++            if ratio > longest {
++                longest = ratio;
++                edge = i;
++            }
++        }
++        if longest > 1. {
++            let (a, b, c) = (v[edge], v[(edge + 1) % 3], v[(edge + 2) % 3]);
++            let m = self.vertex(mul(add(a.b, b.b), 0.5));
++            self.facet([a, m, c], out, depth + 1)?;
++            self.facet([m, b, c], out, depth + 1)?;
++        } else {
++            let center = mul(add(add(v[0].screen, v[1].screen), v[2].screen), 1. / 3.);
++            let w = (2. * self.size[0]) as u32;
++            let h = (2. * self.size[1]) as u32;
++            let cell =
++                ((self.size[1] - center[1]) as u32).min(h - 1) * w + ((self.size[0] + center[0]) as u32).min(w - 1);
++            if out.len() % CHUNK == 0 && !self.budget.reserve() {
++                return None;
++            }
++            out.push(Patch {
++                uv: v.map(|w| [w.b[1] as f32, w.b[2] as f32]),
++                index: self.index,
++                cell,
++            });
++        }
++        Some(())
++    }
++}
++
++pub(super) fn small_rig(p: &Params, lights: &[LightG]) -> bool {
++    p.single_fog_mode() == 1
++        && !lights.is_empty()
++        && lights.len() <= 8
++        && lights.len() == p.n_lights as usize
++        && p.n_lights == p.n_sel
++        && p.env_entry < 0
++        && p.mesh_entry < 0
++        && lights.iter().all(|l| {
++            l.group >> 24 == 0
++                && ((l.kind == 0 && l.has_spot == 0 && l.a[3] > 0. && l.b[3] > 0.)
++                    || (l.kind == 1 && l.a[3] == 0. && l.has_spot <= 1))
++        })
++}
++
++fn projected_source(p: &Params, materials: &[MatG], lights: &[LightG]) -> Option<usize> {
++    // A direct clamp would have to see the combined, sampled estimator.
++    // Every secondary receiver must also admit the same constant BSDF.
++    if !small_rig(p, lights)
++        || p.transport.direct > 0.
++        || p.has_cam_motion != 0
++        || p.aperture > 0.
++        || p.max_bounce == 0
++        || p.half_w <= 0.
++        || p.half_h <= 0.
++        || p.fast_gi[2] != 0.
++        || p.limits[3] != 0
++        || p.transport.flat_lights != 0
++        || p.medium.liquid_offset != 0
++        || materials.iter().any(|m| m.proc_ != 0 || m.p1[2] > 0. || m.p2[1] > 0.)
++    {
++        return None;
++    }
++    let power = |l: &LightG| l.le[..3].iter().sum::<f32>();
++    lights
++        .iter()
++        .enumerate()
++        .filter(|(_, l)| l.kind == 1 && l.has_spot == 1 && l.b[3] > 0. && l.b[3] < 1.)
++        .max_by(|a, b| power(a.1).total_cmp(&power(b.1)))
++        .map(|(i, _)| i)
++}
++
++pub(super) struct Beam {
++    pub(super) batch: usize,
++    pso: Pso,
++    gather: Pso,
++    cells: Buffer,
++    values: Buffer,
++    patches: Buffer,
++    pub(super) count: usize,
++    pub(super) film: Buffer,
++    pub(super) light: u32,
++}
++impl Beam {
++    pub(super) fn prepare(
++        g: &Gpu,
++        p: &Params,
++        tris: &[PackedTri],
++        materials: &[MatG],
++        lights: &[LightG],
++    ) -> Result<Option<Self>, String> {
++        let Some(index) = projected_source(p, materials, lights) else {
++            return Ok(None);
++        };
++        if tris.is_empty() || tris.len() > 200_000 || (p.n_opaque as usize) != tris.len() {
++            return Ok(None);
++        }
++        let l = &lights[index];
++        let n = p.width as usize * p.height as usize;
++        // Includes CPU staging vectors, three Metal nodes, and indexing.
++        let memory = (g.dev.recommendedMaxWorkingSetSize() as usize / 6).saturating_sub(n * 48);
++        let budget = Budget::new((memory / 192).min(MAX_PATCHES));
++        if budget.limit < n {
++            return Ok(None);
++        }
++        let camera = View {
++            origin: xyz(p.eye),
++            axis: xyz(p.fwd),
++            right: mul(xyz(p.right), 1. / p.half_w as f64),
++            up: mul(xyz(p.up), 1. / p.half_h as f64),
++        };
++        let Some(eye) = Grid::new(camera, tris) else {
++            return Ok(None);
++        };
++
++        let size = [p.width as f64 * 0.5, p.height as f64 * 0.5, 0.];
++        let parts: Vec<_> = tris
++            .par_iter()
++            .enumerate()
++            .map(|(i, t)| {
++                let m = materials[t.mat_idx as usize];
++
++                let v = vertices(t);
++                let projected = v.map(|x| camera.project(x));
++                if projected
++                    .iter()
++                    .any(|s| !s.iter().all(|x| x.is_finite()) || s[2] <= 0. || s[0].abs() > 1. || s[1].abs() > 1.)
++                {
++                    return None;
++                }
++                let mut patches = Vec::new();
++                let rough = if m.p1[3] > 0. {
++                    m.base[3].min(m.p2[0])
++                } else {
++                    m.base[3]
++                };
++                if rough < 0.05 || budget.full() {
++                    return None;
++                }
++                let face = Face {
++                    budget: &budget,
++                    view: &camera,
++                    light: xyz(l.a),
++                    t,
++                    size,
++                    alpha: f64::from(rough * rough),
++                    index: i as u32,
++                };
++                face.tile(&eye, vec![[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]], &mut patches, 0)?;
++                Some(patches)
++            })
++            .collect();
++        if budget.full() {
++            return Ok(None);
++        }
++        let count = parts.iter().flatten().map(Vec::len).sum::<usize>();
++        let accepted = parts.iter().flatten().count();
++        if neoblender_ir::envvar::var_os("DEBUG").is_some() {
++            eprintln!("BEAM triangles={accepted}/{} patches={count} light={index}", tris.len());
++        }
++        if count == 0 || count > budget.limit {
++            return Ok(None);
++        }
++        let mut film = vec![[0f32; 4]; n + tris.len()];
++        let mut patches = Vec::with_capacity(count);
++        for (i, x) in parts.into_iter().enumerate() {
++            if let Some(v) = x {
++                film[n + i][0] = 1.;
++                patches.extend(v);
++            }
++        }
++        let mut cells = vec![u32::MAX; n + count];
++        // Limit long lists as well as total work. Gather visits 5x5 cells.
++        let mut loads = vec![0u16; n];
++        for (k, patch) in patches.iter().enumerate() {
++            let index = patch.cell as usize;
++            loads[index] += 1;
++            if loads[index] > 2048 {
++                return Ok(None);
++            }
++            cells[n + k] = cells[index];
++            cells[index] = k as u32;
++        }
++        let values = g
++            .dev
++            .newBufferWithLength_options(count * 48, MTLResourceOptions::StorageModePrivate)
++            .ok_or("beam nodes")?;
++        let (pso, gather) = g
++            .wf_common()?
++            .beam
++            .get_or_init(|| {
++                Ok((
++                    g.specialize(
++                        "beam_integral",
++                        false,
++                        true,
++                        false,
++                        false,
++                        false,
++                        false,
++                        false,
++                        false,
++                        true,
++                        ShadeSpec::default(),
++                        false,
++                        false,
++                        0,
++                        0,
++                        1,
++                    )?,
++                    g.make_plain_pso("beam_resolve")?,
++                ))
++            })
++            .as_ref()
++            .map_err(Clone::clone)?
++            .clone();
++        // Bound each command by the number of finite-light evaluations.
++        let batch = (65536 / lights.len()).min(16384);
++        Ok(Some(Self {
++            batch,
++            cells: buf_with(&g.dev, &cells).ok_or("beam cells")?,
++            values,
++            gather,
++            film: buf_with(&g.dev, &film).ok_or("beam film")?,
++            patches: buf_with(&g.dev, &patches).ok_or("beam patches")?,
++            count,
++            pso,
++            light: index as u32 + 1,
++        }))
++    }
++    pub(super) fn download(self, n: usize) -> Vec<[f32; 3]> {
++        // SAFETY: Passes::finish has completed all GPU writes. The shared
++        // film allocation contains n float4 values followed by triangle flags.
++        assert!(n * 16 <= self.film.length());
++        let rgb = unsafe { std::slice::from_raw_parts(self.film.contents().as_ptr().cast::<[f32; 4]>(), n) };
++        rgb.iter().map(|q| [q[0], q[1], q[2]]).collect()
++    }
++    pub(super) fn encode(
++        &self,
++        enc: &ProtocolObject<dyn MTLComputeCommandEncoder>,
++        p: &Params,
++        src: [&Buffer; 5],
++        accel: &ProtocolObject<dyn MTLAccelerationStructure>,
++        mapping: &Buffer,
++        start: usize,
++    ) {
++        enc.setComputePipelineState(&self.pso);
++        // SAFETY: buffer slots match the kernel signature. Metal copies the constants.
++        unsafe {
++            enc.setBytes_length_atIndex(NonNull::from(p).cast(), std::mem::size_of_val(p), 0);
++            enc.setAccelerationStructure_atBufferIndex(Some(accel), 8);
++            enc.setBuffer_offset_atIndex(Some(mapping), 0, 9);
++            let first = start as u32;
++            enc.setBytes_length_atIndex(NonNull::from(&first).cast(), 4, 10);
++            for (i, b) in src.into_iter().chain([&self.patches, &self.values]).enumerate() {
++                enc.setBuffer_offset_atIndex(Some(b), 0, i + 1);
++            }
++        }
++        let size = |width| MTLSize {
++            width,
++            height: 1,
++            depth: 1,
++        };
++        enc.dispatchThreads_threadsPerThreadgroup(size((self.count - start).min(self.batch)), size(64));
++    }
++
++    pub(super) fn resolve(
++        &self,
++        enc: &ProtocolObject<dyn MTLComputeCommandEncoder>,
++        p: &Params,
++        start: usize,
++        n: usize,
++    ) {
++        enc.setComputePipelineState(&self.gather);
++        let shape = [p.width, p.height, start as u32];
++        // SAFETY: buffer slots match the kernel signature. Metal copies the constants.
++        unsafe {
++            enc.setBytes_length_atIndex(NonNull::from(&shape).cast(), 12, 0);
++            for (i, b) in [&self.cells, &self.values, &self.film].into_iter().enumerate() {
++                enc.setBuffer_offset_atIndex(Some(b), 0, i + 1);
++            }
++        }
++        let size = |width| MTLSize {
++            width,
++            height: 1,
++            depth: 1,
++        };
++        enc.dispatchThreads_threadsPerThreadgroup(size((n - start).min(RESOLVE_BATCH)), size(64));
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const BARY: Triangle = [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]];
++    const RECEIVER: Triangle = [[0., 0., 2.], [2., 0., 2.], [0., 2., 2.]];
++
++    fn area(pieces: &[Polygon]) -> f64 {
++        pieces
++            .iter()
++            .map(|p| {
++                p[1..]
++                    .windows(2)
++                    .map(|v| cross(sub(v[0], p[0]), sub(v[1], p[0]))[0].abs())
++                    .sum::<f64>()
++            })
++            .sum()
++    }
++
++    #[test]
++    fn blocker_subtraction_preserves_area_and_is_idempotent() {
++        for vertices in [
++            [[0., 0., 1.], [1., 0., 1.], [0., 0.5, 1.]],
++            [[0., 0., 1.], [0., 0.5, 1.], [1., 0., 1.]],
++        ] {
++            let blocker = Cone::new([0.; 3], vertices);
++            let mut pieces = vec![BARY.to_vec()];
++            for _ in 0..2 {
++                blocker.cut([0.; 3], RECEIVER, &mut pieces);
++                assert!((area(&pieces) - 0.5).abs() < 1e-10);
++            }
++            Cone::new([0.; 3], RECEIVER.map(|p| mul(p, 0.5))).cut([0.; 3], RECEIVER, &mut pieces);
++            assert!(area(&pieces) < 1e-10);
++        }
++    }
++
++    #[test]
++    fn behind_off_axis_coplanar_and_degenerate_blockers_do_not_capture_the_face() {
++        for t in [
++            RECEIVER,
++            RECEIVER.map(|v| mul(v, 2.)),
++            [[0.; 3]; 3],
++            [[1., 1., 1.], [2., 1., 1.], [1., 2., 1.]],
++        ] {
++            let mut pieces = vec![BARY.to_vec()];
++            Cone::new([0.; 3], t).cut([0.; 3], RECEIVER, &mut pieces);
++            assert!((area(&pieces) - 1.).abs() < 1e-10);
++        }
++    }
++
++    #[test]
++    fn projection_budget_is_a_whole_film_limit() {
++        let b = Budget::new(2 * CHUNK);
++        assert!(b.reserve() && b.reserve() && !b.full());
++        assert!(!b.reserve() && b.full());
++        assert_eq!(std::mem::size_of::<Patch>(), 32);
++    }
++
++    #[test]
++    fn only_eligible_transport_and_emitters_own_a_projected_connection() {
++        let mut p = Params {
++            n_sel: 2,
++            n_lights: 2,
++            mesh_entry: -1,
++            env_entry: -1,
++            half_w: 1.,
++            half_h: 1.,
++            max_bounce: 3,
++            ..Default::default()
++        };
++        p.fog_box[1][0] = 1.;
++        let mut l = LightG {
++            kind: 1,
++            has_spot: 1,
++            ..Default::default()
++        };
++        l.b[3] = 0.9;
++        l.le[2] = 1.;
++        let mut lights = [l, l];
++        lights[1].le[2] = 2.;
++        assert_eq!(projected_source(&p, &[], &lights), Some(1));
++        lights.reverse();
++        assert_eq!(projected_source(&p, &[], &lights), Some(0));
++        p.aperture = 0.1;
++        assert_eq!(projected_source(&p, &[], &lights), None);
++        assert!(small_rig(&p, &lights));
++        p.aperture = 0.;
++        p.transport.direct = 1.;
++        assert_eq!(projected_source(&p, &[], &lights), None);
++        p.transport.direct = 0.;
++        p.volume_bounces = 1;
++        assert!(!small_rig(&p, &lights));
++        p.volume_bounces = 0;
++        lights[1].a[3] = 0.05;
++        assert!(!small_rig(&p, &lights));
++        lights[1] = l;
++        p.n_sel = 3;
++        p.env_entry = 2;
++        assert!(!small_rig(&p, &lights));
++    }
++}
+diff --git a/crates/neoblender-render/src/metal_pt/volume_camera.rs b/crates/neoblender-render/src/metal_pt/volume_camera.rs
+new file mode 100644
+index 00000000..caf31457
+--- /dev/null
++++ b/crates/neoblender-render/src/metal_pt/volume_camera.rs
+@@ -0,0 +1,275 @@
++//! Bind the instanced camera's pilot and allocation kernels to native
++//! wavefront paths. There is no second estimator or CPU allocation rule.
++//! The camera plans four lanes at a time even if the native queue can
++//! trace only one of them per dispatch. A pilot belongs to exactly one film.
++use super::*;
++
++const LANES: u32 = 4;
++const HEADER: &str = r#"
++#include <metal_stdlib>
++using namespace metal;
++struct Batch { uint w,h,spp,sample,first,count,hasBeam; };
++struct Frame { float4 rgb; };
++struct Output { float4 radiance; half4 albedo, normal; };
++static_assert(sizeof(Output)==32,"WfOut stride");
++inline float avg3(float3 a) { return (a.x+a.y+a.z)*(1.f/3.f); }
++"#;
++const BINDINGS: &str = r#"
++kernel void gather_camera(constant Batch &b [[buffer(1)]], device const Output *paths [[buffer(0)]],
++                          device Frame *dst [[buffer(13)]], device const float4 *direct [[buffer(3)]], uint2 xy [[thread_position_in_grid]]){
++    uint n=b.w*b.h;
++    uint i=(b.first+xy.y)*b.w+xy.x;
++    for(uint k=0;k<b.count;k++)dst[(b.sample+k)*n+i].rgb=paths[k*n+i].radiance+(b.hasBeam?direct[i]:float4(0.f));
++}
++kernel void expand_camera(constant Batch &b [[buffer(1)]], device const uint *budgets [[buffer(25)]],
++                          device uint *mask [[buffer(0)]], uint2 xy [[thread_position_in_grid]]){
++    mask[xy.y*b.w+xy.x]=uint(needs_camera(xy,b,budgets));
++}
++"#;
++pub(super) struct Kernels {
++    gather: Pso,
++    estimate: Pso,
++    allocate: Pso,
++    expand: Pso,
++}
++impl Kernels {
++    fn compile(g: &Gpu) -> Result<Self, String> {
++        let source = format!(
++            "#define NB_GROUP {LANES}u\n{HEADER}\n{}\n{BINDINGS}",
++            include_str!("../huge/instanced/adaptive.metal")
++        );
++        let lib = g
++            .dev
++            .newLibraryWithSource_options_error(&NSString::from_str(&source), None)
++            .map_err(|e| format!("shared camera source: {}", e.localizedDescription()))?;
++        let make = |name: &str| -> Result<Pso, String> {
++            let f = lib
++                .newFunctionWithName(&NSString::from_str(name))
++                .ok_or_else(|| format!("missing {name}"))?;
++            g.dev
++                .newComputePipelineStateWithFunction_error(&f)
++                .map_err(|e| format!("{name}: {}", e.localizedDescription()))
++        };
++        Ok(Self {
++            gather: make("gather_camera")?,
++            estimate: make("estimate_instanced")?,
++            allocate: make("allocate_instanced")?,
++            expand: make("expand_camera")?,
++        })
++    }
++}
++pub(super) struct Camera<'a> {
++    kernels: &'a Kernels,
++    paths: Buffer,
++    stats: Buffer,
++    budgets: Buffer,
++    pub(super) goal: f32,
++    spp: u32,
++}
++impl<'a> Camera<'a> {
++    pub(super) fn new(g: &'a Gpu, w: u32, h: u32, spp: u32, goal: f32) -> Result<Self, String> {
++        if w == 0
++            || h == 0
++            || w.saturating_mul(h) > u32::MAX / LANES
++            || spp < LANES
++            || spp % LANES != 0
++            || !goal.is_finite()
++            || !(1.0e-6..=1.).contains(&goal)
++        {
++            return Err("invalid adaptive camera parameters".into());
++        }
++        let kernels = g
++            .wf_common()?
++            .camera
++            .get_or_init(|| Kernels::compile(g))
++            .as_ref()
++            .map_err(Clone::clone)?;
++        let tiles = (w.div_ceil(8) * h.div_ceil(8)) as usize;
++        let paths = g
++            .dev
++            .newBufferWithLength_options(
++                w as usize * h as usize * LANES as usize * 16,
++                MTLResourceOptions::StorageModePrivate,
++            )
++            .ok_or("camera pilot")?;
++        let buffer = |bytes| {
++            g.dev
++                .newBufferWithLength_options(bytes, MTLResourceOptions::StorageModeShared)
++                .ok_or("camera statistics")
++        };
++        Ok(Self {
++            kernels,
++            paths,
++            stats: buffer(tiles * 8)?,
++            budgets: buffer(tiles * 4)?,
++            goal,
++            spp,
++        })
++    }
++    pub(super) fn limit(&self, start: u32, count: u32) -> u32 {
++        count.min(LANES - start % LANES)
++    }
++    pub(super) fn encode(
++        &self,
++        enc: &ProtocolObject<dyn MTLComputeCommandEncoder>,
++        p: &Params,
++        rows: usize,
++        outputs: &Buffer,
++        active: &Buffer,
++        beam: Option<&Buffer>,
++    ) {
++        let end = p.sample_start + p.sample_count;
++        let complete = p.replay_offset as usize + rows == p.height as usize;
++        let update = complete && end % LANES == 0 && end < self.spp;
++        if p.sample_start >= LANES && !update {
++            return;
++        }
++        let bind = |sample: u32| {
++            let values = [
++                p.width,
++                p.height,
++                self.spp,
++                sample,
++                p.replay_offset,
++                p.sample_count,
++                u32::from(beam.is_some()),
++            ];
++            // Metal copies the seven u32 values immediately.
++            unsafe {
++                enc.setBytes_length_atIndex(NonNull::from(&values).cast(), std::mem::size_of_val(&values), 1);
++            }
++        };
++        let size = |width, height| MTLSize {
++            width,
++            height,
++            depth: 1,
++        };
++        let tg = size(8, 8);
++        let w = p.width as usize;
++        let h = p.height as usize;
++        if p.sample_start < LANES {
++            enc.setComputePipelineState(&self.kernels.gather);
++            bind(p.sample_start);
++            unsafe {
++                enc.setBuffer_offset_atIndex(Some(outputs), 0, 0);
++                enc.setBuffer_offset_atIndex(Some(beam.unwrap_or(outputs)), 0, 3);
++                enc.setBuffer_offset_atIndex(Some(&self.paths), 0, 13);
++            }
++            enc.dispatchThreads_threadsPerThreadgroup(size(w, rows), tg);
++            if !complete || end < LANES {
++                return;
++            }
++            enc.setComputePipelineState(&self.kernels.estimate);
++            bind(0);
++            unsafe {
++                enc.setBuffer_offset_atIndex(Some(&self.stats), 0, 14);
++            }
++            enc.dispatchThreadgroups_threadsPerThreadgroup(size(w.div_ceil(8), h.div_ceil(8)), tg);
++            enc.setComputePipelineState(&self.kernels.allocate);
++            unsafe {
++                enc.setBytes_length_atIndex(NonNull::from(&self.goal).cast(), 4, 2);
++                enc.setBuffer_offset_atIndex(Some(&self.budgets), 0, 25);
++            }
++            enc.dispatchThreadgroups_threadsPerThreadgroup(size(1, 1), size(256, 1));
++        }
++        if update {
++            enc.setComputePipelineState(&self.kernels.expand);
++            bind(end);
++            unsafe {
++                enc.setBuffer_offset_atIndex(Some(active), 0, 0);
++                enc.setBuffer_offset_atIndex(Some(&self.budgets), 0, 25);
++            }
++            enc.dispatchThreads_threadsPerThreadgroup(size(w, h), tg);
++        }
++    }
++    pub(super) fn verify(&self, p: &Params, counts: &Buffer) -> Result<(), String> {
++        let (w, h) = (p.width as usize, p.height as usize);
++        let tiles = w.div_ceil(8) * h.div_ceil(8);
++        // Read only after the command queue has completed all film writes.
++        let expected = unsafe { std::slice::from_raw_parts(self.budgets.contents().as_ptr().cast::<u32>(), tiles) };
++        let actual = unsafe { std::slice::from_raw_parts(counts.contents().as_ptr().cast::<[f32; 4]>(), w * h) };
++        if let Some(path) = neoblender_ir::envvar::var_os("DUMP_AOV") {
++            let path = std::path::PathBuf::from(path);
++            let values =
++                unsafe { std::slice::from_raw_parts(self.stats.contents().as_ptr().cast::<[f32; 2]>(), tiles) };
++            let diagnostic = serde_json::json!({"budgets":expected,"pilot":values});
++            std::fs::write(path.with_extension("tiles.json"), diagnostic.to_string()).map_err(|e| e.to_string())?;
++        }
++        let mut histogram = vec![0u32; self.spp as usize + 1];
++        for (i, a) in actual.iter().enumerate() {
++            let n = expected[(i / w / 8) * w.div_ceil(8) + (i % w) / 8];
++            if n < LANES || n > self.spp || a[3] != n as f32 {
++                return Err(format!("camera pixel {i} got {} paths, expected {n}", a[3]));
++            }
++            histogram[n as usize] += 1;
++        }
++        eprintln!(
++            "CAMERA_RECEIPT {}",
++            serde_json::json!({"target":self.goal,"pilot":LANES,"cap":self.spp,"histogram":histogram})
++        );
++        Ok(())
++    }
++}
++
++#[cfg(test)]
++#[test]
++#[ignore = "requires an idle Metal ray-tracing GPU"]
++fn volume_camera_uses_the_same_partial_tiles_for_split_and_full_pilots() {
++    objc2::rc::autoreleasepool(|_| {
++        let g = gpu().unwrap();
++        let (w, h) = (9u32, 11u32);
++        let n = (w * h) as usize;
++        for lanes in [1, 2, 4] {
++            let camera = Camera::new(g, w, h, 12, 0.17).unwrap();
++            let active = buf_with(&g.dev, &vec![u32::MAX; n]).unwrap();
++            let fixed = buf_with(&g.dev, &vec![[0.01f32; 4]; n]).unwrap();
++            // Exactly one column is noisy. It belongs to two partial
++            // 8x8 tiles. Other tiles only contain a spatial gradient.
++            let mut sources = Vec::new();
++            let cb = g.queue.commandBuffer().unwrap();
++            let enc = cb.computeCommandEncoder().unwrap();
++            for start in (0..LANES).step_by(lanes as usize) {
++                let mut outputs = Vec::<[f32; 8]>::new();
++                for sample in start..start + lanes {
++                    for i in 0..n {
++                        let value = if i % 9 == 8 {
++                            if sample == 0 {
++                                16.
++                            } else {
++                                0.
++                            }
++                        } else {
++                            (i % 8) as f32
++                        };
++                        outputs.push([value, value, value, 1., 0., 0., 0., 0.]);
++                    }
++                }
++                let src = buf_with(&g.dev, &outputs).unwrap();
++                for (first, rows) in [(0, 5), (5, 6)] {
++                    let p = Params {
++                        width: w,
++                        height: h,
++                        sample_start: start,
++                        sample_count: lanes,
++                        replay_offset: first,
++                        ..Default::default()
++                    };
++                    camera.encode(&enc, &p, rows, &src, &active, Some(&fixed));
++                }
++                sources.push(src);
++            }
++            enc.endEncoding();
++            cb.commit();
++            cb.waitUntilCompleted();
++            assert_eq!(cb.status(), MTLCommandBufferStatus::Completed);
++            // SAFETY: the single command completed. The mask and four
++            // budget entries are shared allocations owned by the test.
++            let mask = unsafe { std::slice::from_raw_parts(active.contents().as_ptr().cast::<u32>(), n) };
++            let budgets = unsafe { std::slice::from_raw_parts(camera.budgets.contents().as_ptr().cast::<u32>(), 4) };
++            assert_eq!(budgets, [4, 12, 4, 12]);
++            for (i, &m) in mask.iter().enumerate() {
++                assert_eq!(m, u32::from(i % 9 == 8));
++            }
++        }
++    });
++}
+diff --git a/crates/neoblender-render/src/pathtracer.rs b/crates/neoblender-render/src/pathtracer.rs
+index 2dc13f2b..5b6fcc9b 100644
+--- a/crates/neoblender-render/src/pathtracer.rs
++++ b/crates/neoblender-render/src/pathtracer.rs
+@@ -5061,6 +5061,8 @@ fn try_trace(
+     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+     let mut variance = None;
+     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
++    let mut direct_beam = None;
++    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+     let mut pre_denoised: Option<PreDenoised> = None;
+     #[cfg(target_os = "macos")]
+     if device != RenderDevice::Cpu {
+@@ -5104,6 +5106,7 @@ fn try_trace(
+                 });
+                 volume_focus = g.volume_focus;
+                 variance = g.variance;
++                direct_beam = g.beam;
+                 gpu_out = Some((g.color, g.albedo, g.normal));
+             }
+             Err(e) => {
+@@ -5239,6 +5242,7 @@ fn try_trace(
+         scene.environment.fog_box.as_ref(),
+         volume_focus,
+         variance,
++        direct_beam,
+         scene.environment.bloom.as_ref(),
+         post.as_ref(),
+         accumulator,
+@@ -6611,6 +6615,7 @@ fn finish_render(
+     fog: Option<&neoblender_ir::FogBox>,
+     volume_focus: Option<(u32, Vec<u16>)>,
+     variance: Option<Vec<f32>>,
++    direct_beam: Option<Vec<[f32; 3]>>,
+     bloom: Option<&neoblender_ir::BloomSettings>,
+     post: Option<&crate::haze::CameraPost>,
+     accumulator: Option<&mut FilmMean>,
+@@ -6671,6 +6676,16 @@ fn finish_render(
+         volume::refine(&mut final_hdr, &color, medium, base, w as usize, &counts);
+         stats.denoise_ms += start.elapsed().as_secs_f64() * 1000.;
+     }
++    // Keep resolved highlights out of the residual denoiser. Recombine
++    // in scene linear, before camera effects, exposure and bloom.
++    if let Some(beam) = direct_beam {
++        debug_assert_eq!(beam.len(), final_hdr.len());
++        for (c, src) in final_hdr.iter_mut().zip(beam) {
++            for k in 0..3 {
++                c[k] += src[k];
++            }
++        }
++    }
+     if let Some(post) = post {
+         post.apply(&mut final_hdr);
+     }
+diff --git a/crates/neoblender-render/src/pathtracer/prepared.rs b/crates/neoblender-render/src/pathtracer/prepared.rs
+index 67da5936..3705de14 100644
+--- a/crates/neoblender-render/src/pathtracer/prepared.rs
++++ b/crates/neoblender-render/src/pathtracer/prepared.rs
+@@ -990,6 +990,7 @@ impl<'a> PreparedMetalStill<'a> {
+             self.scene.environment.fog_box.as_ref(),
+             g.volume_focus,
+             g.variance,
++            g.beam,
+             self.scene.environment.bloom.as_ref(),
+             None,
+             None, // Prepared renders never join independent caustic films.

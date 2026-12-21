@@ -13,7 +13,8 @@ if out.resolve()!=r:
         if path.parts[0]=='evidence':
             if not (r/'evidence'/path.parts[1]/'manifest.json').exists():continue
             if f.name in ('inputs.json','data.jsonl','settings.json','native.json','programs.json'):continue
-            if f.suffix in ('.txt','.jsonl','.log') and path.as_posix() not in ('evidence/scanNeo/post1/run.log','evidence/scanRefTiles/ref/run.log','evidence/raceC/ref/run.log','evidence/raceC/post1/run.log','evidence/springNeo/post1/run.log','evidence/springNeo/post2/run.log','evidence/allC/qa/workspace.log','evidence/testVis/qa/workspace.log','evidence/testFresh/qa/guide-proof.log'):continue
+            if f.suffix in ('.txt','.jsonl'):continue
+        if path.parts[0]=='physics-cpu' and f.suffix in {'.json','.jsonl'}:continue
         if f.stat().st_size>(18000000 if plot else 900000):continue
         dst=out/path
         assert out.resolve() in dst.resolve().parents

@@ -95,6 +95,17 @@ def volume(l):
         n,t=neo(l,base/name,'volume',src,1920,1080,budget,42,
                 dict(v,NB_WAVEFRONT=1,NB_ADAPTIVE=goal,NB_DEBUG=1),3,settings)
         l.write(dict(owner=l.owner,head=l.head,clean=l.eligible,seed=42,cap=budget,adaptive=goal,cycles=cs,cy_ms=ms,neo=l.score(n,ref),ms=t['warm_ms'],reference=reference),base/name/'quality.json')
+        display=base/'views'
+        display.mkdir()
+        for kind,img in [('reference',ref),('cycles',c),('neo',n)]:np.save(display/(kind+'.npy'),img)
+        q=l.launch(base/'display',[l.blender,'-b','--factory-startup','-Y','-t',3,'--python-exit-code',2,'-P',r/'volume_view21.py','--',display])
+        meta=[json.loads(line[6:]) for line in q.stdout.splitlines() if line.startswith('AGX21 ')]
+        assert [m['key'] for m in meta]==['reference','cycles','neo'] and meta[0]['input']==reference
+        for item in meta:
+            j=item['key']
+            assert item['png']==l.digest(display/(j+'.png'))
+            retire(display/(j+'.npy'))
+        l.write(meta,display/'receipt.json')
         for path in (base/name/'neo-42').glob('*.f32'):retire(path)
 
 volume(l)

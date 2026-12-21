@@ -1,0 +1,15 @@
+{
+  "seed": 17431,
+  "neo": [
+    21993.294958025217,
+    21626.648582983762,
+    21573.06208414957
+  ],
+  "cycles": null,
+  "owner": "81163",
+  "stage": "record",
+  "budgets": {
+    "ViewLayer": 48
+  },
+  "scorable": false
+}

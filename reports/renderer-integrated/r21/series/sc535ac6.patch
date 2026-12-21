@@ -1,0 +1,139 @@
+diff --git a/bench/integrated/UNIFORM_CAMERA.md b/bench/integrated/UNIFORM_CAMERA.md
+index 97bf5412..150cc0f3 100644
+--- a/bench/integrated/UNIFORM_CAMERA.md
++++ b/bench/integrated/UNIFORM_CAMERA.md
+@@ -107,3 +107,16 @@ Search on an eight-pixel raster, exclude all intersections with the three
+ existing boxes and resolve ties in row-major order. The coordinates are
+ frozen across devices. Earlier measurements of the fourth crop are
+ retrospective checks.
++
++## Edge retention (R4)
++
++For every box and seed, take adjacent signed RGB8 differences horizontally
++and vertically, entirely inside the box. Let R denote the reference
++difference vector, N the candidate, and C the same-ticket Cycles frame.
++Report both dot(N,R)/dot(R,R) and dot(C,R)/dot(R,R). Require
++10 dot(N,R) >= 9 dot(R,R) using the integer sums, in addition to the
++squared-error gate. Do not divide by Cycles or clip negative gradients.
++A zero reference energy has no measurable edges. Report null for both
++projections and the sharpness test, retain the squared error, and withhold
++a pass for that box. Timed pixels, coordinates and image transforms stay
++unchanged. The unscaled sheet lists display RMSE and edge retention.
+diff --git a/bench/integrated/detail_gate.py b/bench/integrated/detail_gate.py
+index 8164db62..9177c3ce 100644
+--- a/bench/integrated/detail_gate.py
++++ b/bench/integrated/detail_gate.py
+@@ -47,6 +47,26 @@ def registered(source, size, seed):
+     return rects
+ 
+ 
++def sharpness(neo, cycles, reference):
++    """Project signed, one-pixel RGB differences onto the same reference edges."""
++    n = c = energy = 0
++    for axis in (0, 1):
++        dn, dc, dr = (np.diff(img.astype(np.int32, copy=False), axis=axis)
++                      for img in (neo, cycles, reference))
++        n += int((dn * dr).sum(dtype=np.int64))
++        c += int((dc * dr).sum(dtype=np.int64))
++        energy += int((dr * dr).sum(dtype=np.int64))
++    # A flat target cannot certify retention. Never award a perfect score for 0/0.
++    return dict(neo_dot=n, cycles_dot=c, reference_dot=energy,
++                neo_projection=n / energy if energy else None,
++                cycles_projection=c / energy if energy else None,
++                sharpness_pass=10 * n >= 9 * energy if energy else None)
++
++
++def projection_label(value):
++    return "n/a" if value is None else f"{100 * value:.2f}%"
++
++
+ def compare(source, size, seed, neo, cycles, reference, sheet=None):
+     """Score each box separately. Compare integer sums of squares before rounding."""
+     rects = registered(source, size, seed)
+@@ -64,9 +84,11 @@ def compare(source, size, seed, neo, cycles, reference, sheet=None):
+     for title, xy in rects:
+         a, b, ref = [np.asarray(im.crop(xy), np.int32) for im in images]
+         n, c = [int(np.square(rgb - ref).sum(dtype=np.int64)) for rgb in (a, b)]
++        edges = sharpness(a, b, ref)
+         boxes.append(dict(title=title, xyxy=xy, neo_sse=n, cycles_sse=c,
+                           neo_rmse=math.sqrt(n / ref.size), cycles_rmse=math.sqrt(c / ref.size),
+-                          passed=n <= c))
++                          rmse_pass=n <= c, **edges,
++                          passed=n <= c and edges["sharpness_pass"] is True))
+     if sheet is not None:
+         x, y, x1, y1 = rects[0][1]
+         w, h = x1 - x, y1 - y
+@@ -74,13 +96,15 @@ def compare(source, size, seed, neo, cycles, reference, sheet=None):
+         text = ImageDraw.Draw(result)
+         for i, row in enumerate(boxes):
+             pos = i * (h + 26)
+-            labels = [f"Neo {row['neo_rmse']:.4f}", f"Cycles {row['cycles_rmse']:.4f}",
++            labels = [f"Neo {row['neo_rmse']:.4f}   {projection_label(row['neo_projection'])}",
++                      f"Cycles {row['cycles_rmse']:.4f}   {projection_label(row['cycles_projection'])}",
+                       f"Reference    seed {seed}    box {i+1}"]
+             for j, (im, label) in enumerate(zip(images, labels)):
+                 text.text((j * (w + 4) + 4, pos + 5), label, fill="white")
+                 result.paste(im.crop(row["xyxy"]), (j * (w + 4), pos + 26))
+         result.save(sheet)
+     return dict(passed=all(r["passed"] for r in boxes), boxes=boxes, png_sha256=hashes,
++                metric="rgb8-adjacent-projection-v1", min_projection=0.9,
+                 plan_sha256=PLAN_SHA256, extra_sha256=EXTRA_SHA256, seed=seed, source=source)
+ 
+ 
+diff --git a/bench/integrated/test_detail_gate.py b/bench/integrated/test_detail_gate.py
+index 78a042f9..78aae6c5 100644
+--- a/bench/integrated/test_detail_gate.py
++++ b/bench/integrated/test_detail_gate.py
+@@ -4,6 +4,7 @@ import unittest
+ from pathlib import Path
+ from unittest.mock import patch
+ 
++import numpy as np
+ from PIL import Image
+ 
+ import detail_gate as gate
+@@ -50,9 +51,43 @@ class Details(unittest.TestCase):
+             self.assertFalse(result["passed"])
+             self.assertEqual(result["boxes"][0]["neo_sse"], 1)
+             self.assertEqual(result["boxes"][2]["cycles_sse"], 255**2 * 256 * 192 * 3)
+-            self.assertTrue(gate.compare(*self.args, cy, cy, ref)["passed"])
++            self.assertIsNone(result["boxes"][2]["sharpness_pass"])
++            self.assertTrue(result["boxes"][2]["rmse_pass"])
++            self.assertFalse(gate.compare(*self.args, cy, cy, ref)["passed"])
+             with Image.open(sheet) as board:
+                 self.assertEqual(board.getpixel((0, 26)), (0, 0, 1))
+             clean.crop(first[1]).save(neo)
+             with self.assertRaises(ValueError):
+                 gate.compare(*self.args, neo, cy, ref)
++
++    def test_projection_threshold_and_signed_gradients(self):
++        # 3 channels, both axes, rising and falling edges, energy beyond int32.
++        v = ((np.indices((192, 256)).sum(axis=0) % 2) * 200).astype(np.uint8)
++        ref = np.repeat(v[:, :, None], 3, axis=2)
++        cy = 200 - ref
++        at = gate.sharpness(np.minimum(ref, 180), cy, ref)
++        self.assertTrue(at["sharpness_pass"])
++        self.assertGreater(at["reference_dot"], 2**31)
++        self.assertEqual(at["neo_projection"], 0.9)
++        self.assertEqual(at["cycles_projection"], -1.0)
++        self.assertFalse(gate.sharpness(np.minimum(ref, 179), ref, ref)["sharpness_pass"])
++        self.assertIsNone(gate.sharpness(ref, cy, ref * 0)["neo_projection"])
++
++    def test_rmse_win_cannot_hide_one_soft_box(self):
++        with tempfile.TemporaryDirectory() as directory:
++            ref, cy, neo = [Path(directory) / f"{k}.png" for k in ("ref", "cy", "neo")]
++            image = Image.new("RGB", tuple(self.args[1]))
++            boxes = gate.registered(*self.args)
++            for _, (x, y, _, y1) in boxes:
++                image.paste((100, 50, 200), (x, y, x + 128, y1))
++            image.save(ref)
++            image.save(neo)
++            Image.new("RGB", image.size, "white").save(cy)
++            self.assertTrue(gate.compare(*self.args, neo, cy, ref)["passed"])
++            image.paste((0, 0, 0), boxes[-1][1])
++            image.save(neo)
++            result = gate.compare(*self.args, neo, cy, ref)
++            self.assertFalse(result["passed"])
++            self.assertEqual([b["passed"] for b in result["boxes"]], [True] * 3 + [False])
++            self.assertTrue(all(b["rmse_pass"] for b in result["boxes"]))
++            self.assertEqual(result["boxes"][-1]["neo_projection"], 0)

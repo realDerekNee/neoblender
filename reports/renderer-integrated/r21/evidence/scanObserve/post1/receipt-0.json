@@ -1,0 +1,32 @@
+[
+  {
+    "frame": 0,
+    "submissions": 666,
+    "longest": 67.25141662172973,
+    "gpu": 21399.84970842488,
+    "groups": 24,
+    "packed": 0,
+    "actual": 12.40268511222018,
+    "peak": 48
+  },
+  {
+    "frame": 1,
+    "submissions": 652,
+    "longest": 81.24254178255796,
+    "gpu": 21162.01895941049,
+    "groups": 24,
+    "packed": 0,
+    "actual": 12.40268511222018,
+    "peak": 48
+  },
+  {
+    "frame": 2,
+    "submissions": 649,
+    "longest": 81.25120820477605,
+    "gpu": 21113.250751281157,
+    "groups": 24,
+    "packed": 0,
+    "actual": 12.40268511222018,
+    "peak": 48
+  }
+]

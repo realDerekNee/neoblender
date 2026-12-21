@@ -1,0 +1,17 @@
+{
+  "source": {
+    "source": "scanlands/blender-3.3-splash.blend",
+    "sha256": "22aa5b6cc69ea9689e40dbeba9fe0aa29536cb682401fb6006573fc628e89cb6",
+    "size": 84857521
+  },
+  "scene": "scanlands",
+  "owner": "80142",
+  "tree": "7151916dcb675529bb5eba51651d5e4e4fed527d",
+  "binary": "dc3e52edac5abff65dd9804eb33308a48ac0498f2f49e1b41ca805d44dff448f",
+  "machine": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 888.19M  free = 1159.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1753950.\nPages active:                                 946457.\nPages inactive:                              1099045.\nPages speculative:                             17293.\nPages throttled:                                   0.\nPages wired down:                             241400.\nPages purgeable:                               17766.\n\"Translation faults\":                    25331839353.\nPages copy-on-write:                      1625134365.\nPages zero filled:                       27402791450.\nPages reactivated:                          35346598.\nPages purged:                               10558864.\nFile-backed pages:                           1065210.\nAnonymous pages:                              997585.\nPages stored in compressor:                   182882.\nPages occupied by compressor:                  89520.\nDecompressions:                             15502522.\nCompressions:                              250893094.\nPageins:                                   123406865.\nPageouts:                                       2092.\nSwapins:                                       50221.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 91%"
+  },
+  "stage": "candidate"
+}

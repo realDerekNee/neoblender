@@ -1,0 +1,246 @@
+{
+  "result": {
+    "transport": {
+      "backend": "GPU",
+      "rt": "ON",
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "optimization": "FULL",
+      "res": [
+        1920,
+        1080
+      ],
+      "max_bounces": 5,
+      "diffuse_bounces": 3,
+      "glossy_bounces": 2,
+      "transmission_bounces": 3,
+      "transparent_max_bounces": 4,
+      "volume_bounces": 1,
+      "blur_glossy": 5.0,
+      "sample_clamp_direct": 1.0,
+      "sample_clamp_indirect": 1.0,
+      "pixel_filter_type": "GAUSSIAN",
+      "filter_width": 1.5,
+      "use_denoising": false,
+      "use_adaptive_sampling": false,
+      "use_light_tree": false,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "sampling_pattern": "TABULATED_SOBOL",
+      "scene": "2- time: sunset",
+      "camera": "Camera",
+      "frame": 1,
+      "view": "Standard",
+      "look": "None",
+      "exposure": 0.0,
+      "gamma": 1.0,
+      "compositor": true,
+      "layers": [
+        [
+          "RenderLayer",
+          true,
+          0
+        ],
+        [
+          "RenderLayer.001",
+          false,
+          0
+        ]
+      ]
+    },
+    "persistent": true,
+    "cpu_threads": [
+      "FIXED",
+      4
+    ],
+    "configured": [
+      "CPU",
+      "AUTO"
+    ],
+    "project_device": [
+      "CPU",
+      "AUTO"
+    ],
+    "saved_engine": "CYCLES",
+    "pinned_seed_channels": 0,
+    "project": {
+      "name": "2- time: sunset",
+      "scenes": [
+        "1- time: midday",
+        "2- time: sunset",
+        "3- time: night",
+        "assets",
+        "CPU Benchmark",
+        "GPU Benchmark"
+      ],
+      "version": [
+        2,
+        66,
+        6
+      ],
+      "camera": "Camera",
+      "frame": 1,
+      "engine": "CYCLES",
+      "resolution": [
+        1920,
+        1080,
+        100
+      ],
+      "layers": [
+        [
+          "RenderLayer",
+          true
+        ],
+        [
+          "RenderLayer.001",
+          false
+        ]
+      ],
+      "objects": 102,
+      "materials": 24,
+      "trees": 30,
+      "nodes": {
+        "ShaderNodeBsdfDiffuse": 18,
+        "ShaderNodeOutputMaterial": 24,
+        "ShaderNodeBsdfAnisotropic": 21,
+        "ShaderNodeMixShader": 20,
+        "ShaderNodeTexCoord": 4,
+        "ShaderNodeBsdfTransparent": 3,
+        "ShaderNodeEmission": 2,
+        "ShaderNodeTexImage": 11,
+        "ShaderNodeRGBCurve": 3,
+        "ShaderNodeLayerWeight": 10,
+        "ShaderNodeAddShader": 5,
+        "ShaderNodeTexNoise": 3,
+        "ShaderNodeBump": 4,
+        "ShaderNodeDisplacement": 2,
+        "NodeFrame": 9,
+        "ShaderNodeMix": 22,
+        "ShaderNodeBsdfTranslucent": 5,
+        "ShaderNodeObjectInfo": 3,
+        "ShaderNodeValToRGB": 7,
+        "ShaderNodeGroup": 1,
+        "ShaderNodeBsdfGlass": 1,
+        "ShaderNodeRGB": 1,
+        "CompositorNodeRLayers": 5,
+        "CompositorNodeFilter": 5,
+        "CompositorNodeColorMatte": 4,
+        "CompositorNodeLensdist": 6,
+        "CompositorNodeColorBalance": 5,
+        "CompositorNodeViewer": 41,
+        "CompositorNodeGlare": 5,
+        "CompositorNodeImage": 4,
+        "CompositorNodeScale": 5,
+        "CompositorNodeCurveRGB": 5,
+        "CompositorNodeSetAlpha": 13,
+        "ShaderNodeMath": 16,
+        "ShaderNodeGamma": 10,
+        "CompositorNodeSeparateColor": 8,
+        "NodeGroupOutput": 6,
+        "NodeGroupInput": 1
+      },
+      "glass": [
+        0.054772257804870605
+      ],
+      "images": 18,
+      "missing": [
+        "Mies-BCN_M11.jpg"
+      ],
+      "particles": [],
+      "texts": [
+        [
+          "notes",
+          false
+        ]
+      ],
+      "script_fail": false,
+      "script_reason": "",
+      "linked": [],
+      "compositor": [
+        "ShaderNodeValToRGB",
+        "CompositorNodeScale",
+        "CompositorNodeImage",
+        "CompositorNodeRLayers",
+        "CompositorNodeGlare",
+        "ShaderNodeMix",
+        "ShaderNodeMix",
+        "CompositorNodeViewer",
+        "CompositorNodeViewer",
+        "ShaderNodeMix",
+        "ShaderNodeMix",
+        "CompositorNodeColorBalance",
+        "CompositorNodeFilter",
+        "CompositorNodeColorMatte",
+        "CompositorNodeViewer",
+        "CompositorNodeViewer",
+        "CompositorNodeLensdist",
+        "CompositorNodeViewer",
+        "CompositorNodeViewer",
+        "CompositorNodeViewer",
+        "CompositorNodeViewer",
+        "CompositorNodeCurveRGB",
+        "CompositorNodeViewer",
+        "CompositorNodeSetAlpha",
+        "NodeFrame",
+        "ShaderNodeMath",
+        "ShaderNodeMath",
+        "NodeFrame",
+        "ShaderNodeMath",
+        "ShaderNodeMath",
+        "ShaderNodeGamma",
+        "ShaderNodeGamma",
+        "CompositorNodeSeparateColor",
+        "CompositorNodeSetAlpha",
+        "CompositorNodeSeparateColor",
+        "CompositorNodeSetAlpha",
+        "NodeGroupOutput"
+      ],
+      "original": {
+        "samples": 32,
+        "max_bounces": 5,
+        "diffuse_bounces": 3,
+        "glossy_bounces": 2,
+        "transmission_bounces": 3,
+        "transparent_max_bounces": 4,
+        "volume_bounces": 1,
+        "blur_glossy": 5.0,
+        "sample_clamp_direct": 1.0,
+        "sample_clamp_indirect": 1.0,
+        "pixel_filter_type": "GAUSSIAN",
+        "filter_width": 1.5,
+        "use_denoising": false,
+        "use_adaptive_sampling": false
+      }
+    },
+    "rows": [
+      {
+        "ms": [
+          3871.9009589403868,
+          3233.432374894619,
+          3239.227917045355
+        ],
+        "seed": 17431,
+        "spp": 32,
+        "rgb_sha256": "7e712239b008e84310de17deef844e88ed97d29cb3de4c85e1f18a1f43e5b023"
+      }
+    ],
+    "blender": "5.3.0",
+    "version": "02f0899d78e3",
+    "open_ms": 73.93499999307096,
+    "prep_ms": 101.18408291600645,
+    "first_footprint": 8739179016,
+    "build_queries": null,
+    "metal": null
+  },
+  "peak": [
+    8762903048,
+    8942423688,
+    0
+  ],
+  "after": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 888.19M  free = 1159.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1751861.\nPages active:                                 956644.\nPages inactive:                              1091489.\nPages speculative:                             16498.\nPages throttled:                                   0.\nPages wired down:                             241637.\nPages purgeable:                               18073.\n\"Translation faults\":                    25321757228.\nPages copy-on-write:                      1624801842.\nPages zero filled:                       27388968368.\nPages reactivated:                          35344994.\nPages purged:                               10557594.\nFile-backed pages:                           1056110.\nAnonymous pages:                             1008521.\nPages stored in compressor:                   182975.\nPages occupied by compressor:                  89536.\nDecompressions:                             15502168.\nCompressions:                              250893094.\nPageins:                                   123363957.\nPageouts:                                       2092.\nSwapins:                                       50221.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 91%"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "label": "scanCheck",
+  "task": "stripe_check21",
+  "owner": "80142",
+  "rc": 76,
+  "files": [
+    [
+      "idle.json",
+      2689,
+      "579579a4595f9f422765977fcd47164d18fe5740ce68221ef040f7cf73fbc189"
+    ],
+    [
+      "input.json",
+      1904,
+      "c61ca35b0964266ebf8af19f33a6cf69bb6af142c946ab4e0cad04a59a4809d2"
+    ],
+    [
+      "ref/request.json",
+      1684,
+      "e55aa1fa1ef48764cd77aac922ab0d77a67ea1c93e4246069f8467c1102ff33b"
+    ],
+    [
+      "ref/run.log",
+      6067,
+      "3f768a3f7790c3a3a386ab1c0a96f4dc280035af87beee85811325b3a778d3bd"
+    ]
+  ]
+}

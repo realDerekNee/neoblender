@@ -1,0 +1,28 @@
+{
+  "label": "raceTiny1",
+  "task": "stripe21",
+  "owner": "77072",
+  "rc": 76,
+  "files": [
+    [
+      "idle.json",
+      2687,
+      "6216be8c637f9d9a3bb4162b78aedcda33b8cd03d69b017818a8a6908e56fca9"
+    ],
+    [
+      "input.json",
+      1908,
+      "bcbb8079f840b5a743b901e3902842ad3b1e2809299ab5c4658e861e094f79c8"
+    ],
+    [
+      "ref/request.json",
+      1593,
+      "1f4cd394782f20088e2fc4e5c1b44d523e95c08bcf788ed69dfb71254f2727e0"
+    ],
+    [
+      "ref/run.log",
+      6061,
+      "fa872c3f49aac30b559691a66562b036c41ad651930aecdf98169d2636e9a62f"
+    ]
+  ]
+}

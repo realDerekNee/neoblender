@@ -1,0 +1,16 @@
+{
+  "REQUEST": 1797873428,
+  "TAKE": 1797873428,
+  "pid": 77072,
+  "END": 1797873448,
+  "RETURN": 1797873450,
+  "rc": 76,
+  "local": "2026-12-21 09:17:08",
+  "lease": "raceTiny1",
+  "device": true,
+  "logs": [
+    "job-raceTiny1.log",
+    "evidence/raceTiny1/ref/run.log"
+  ],
+  "errors": 5
+}

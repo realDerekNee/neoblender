@@ -1,0 +1,17 @@
+{
+  "label": "fixedBarca",
+  "scene": "barcelona-pavilion",
+  "ref": "374386bf7f2961c423d6de049502bcdc890117b78307caf3f61667d12bf29632",
+  "source": "92162db8cabcd03641c53df95554b604b494ba74a76a099c7e06637e9379120a",
+  "tree": "7151916dcb675529bb5eba51651d5e4e4fed527d",
+  "owner": "78902",
+  "error_pass": 16,
+  "gradient_pass": 0,
+  "local_pass": 0,
+  "expected": 16,
+  "count": 16,
+  "complete": true,
+  "gate": false,
+  "png": "223fce0f73830891595b2cf76061342031972ddba5f8f0440705fb0485cd1f2d",
+  "data": "fde058eacdcb760c35d4a72118c48882a109eeae5b848e86980516c77f1520d8"
+}

@@ -1,0 +1,25 @@
+verified idle Studio worker 72020 ((602, 66361, 32143, 240204, 44, 19628097708, 1211585186868083, 4), (3, 0, 0, 0))
+2026-12-21T09:12:16 lock 75556 Blender NB_PHYSICS_REFERENCE 0
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr21/src/bench/huge/project.py:308: DeprecationWarning: 'Scene.compositing_node_group' is expected to be removed in Blender 6.0
+  if node.type == "OUTPUT_FILE":
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr21/src/bench/huge/project.py:67: DeprecationWarning: 'Scene.compositing_node_group' is expected to be removed in Blender 6.0
+  n.bl_idname for n in getattr(sc.compositing_node_group, "nodes", [])
+2026-12-21T09:12:18 end 75556 0
+MEMORY_BYTES 7168837384 7348358024 0
+
+Info: Saved as "fixture.blend"
+00:00.254  blend            | Read blend: "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr21/tmp/tileProof-3ti8k2ot/fixture.blend"
+INTEGRATED_SEED_START {"scene": "Scene", "frame": 1, "muted": [], "job": "2:233:1,2:9941:1", "actual": []}
+R21_NATIVE_LIMIT {"original": 2048, "auto": true, "tile": 256}
+TRANSPORT {"backend": "GPU", "rt": "ON", "devices": ["Apple M4 Pro (GPU - 20 cores)"], "optimization": "FULL", "res": [1920, 1080], "max_bounces": 12, "diffuse_bounces": 4, "glossy_bounces": 4, "transmission_bounces": 12, "transparent_max_bounces": 8, "volume_bounces": 0, "blur_glossy": 1.0, "sample_clamp_direct": 0.0, "sample_clamp_indirect": 10.0, "pixel_filter_type": "BLACKMAN_HARRIS", "filter_width": 1.5, "use_denoising": false, "use_adaptive_sampling": false, "use_light_tree": true, "caustics_reflective": true, "caustics_refractive": true, "sampling_pattern": "AUTOMATIC", "scene": "Scene", "camera": "Camera", "frame": 1, "view": "AgX", "look": "None", "exposure": 0.0, "gamma": 1.0, "compositor": false, "layers": [["ViewLayer", true, 0]]}
+R21_NATIVE_TILE ["start", 256, 2, 233]
+FRAME 2 233 631.0543338768184
+R21_NATIVE_TILE ["done", 256, 2, 233]
+R21_NATIVE_TILE ["start", 256, 2, 9941]
+INTEGRATED_SEED_END {"scene": "Scene", "frame": 1, "muted": [], "job": "2:233:1,2:9941:1", "actual": [[2, 233, 1], [2, 9941, 1]]}
+FRAME 2 9941 214.44712509401143
+R21_NATIVE_TILE ["done", 256, 2, 9941]
+RESULT {"transport": {"backend": "GPU", "rt": "ON", "devices": ["Apple M4 Pro (GPU - 20 cores)"], "optimization": "FULL", "res": [1920, 1080], "max_bounces": 12, "diffuse_bounces": 4, "glossy_bounces": 4, "transmission_bounces": 12, "transparent_max_bounces": 8, "volume_bounces": 0, "blur_glossy": 1.0, "sample_clamp_direct": 0.0, "sample_clamp_indirect": 10.0, "pixel_filter_type": "BLACKMAN_HARRIS", "filter_width": 1.5, "use_denoising": false, "use_adaptive_sampling": false, "use_light_tree": true, "caustics_reflective": true, "caustics_refractive": true, "sampling_pattern": "AUTOMATIC", "scene": "Scene", "camera": "Camera", "frame": 1, "view": "AgX", "look": "None", "exposure": 0.0, "gamma": 1.0, "compositor": false, "layers": [["ViewLayer", true, 0]]}, "persistent": true, "cpu_threads": ["FIXED", 4], "configured": ["GPU", "AUTO"], "project_device": ["GPU", "AUTO"], "saved_engine": "CYCLES", "pinned_seed_channels": 0, "project": {"name": "Scene", "scenes": ["Scene"], "version": [5, 3, 31], "camera": "Camera", "frame": 1, "engine": "CYCLES", "resolution": [1920, 1080, 100], "layers": [["ViewLayer", true]], "objects": 3, "materials": 1, "trees": 1, "nodes": {"ShaderNodeOutputMaterial": 1, "ShaderNodeBsdfPrincipled": 1}, "glass": [], "images": 2, "missing": [], "particles": [], "texts": [], "script_fail": false, "script_reason": "", "linked": [], "compositor": [], "original": {"samples": 2, "max_bounces": 12, "diffuse_bounces": 4, "glossy_bounces": 4, "transmission_bounces": 12, "transparent_max_bounces": 8, "volume_bounces": 0, "blur_glossy": 1.0, "sample_clamp_direct": 0.0, "sample_clamp_indirect": 10.0, "pixel_filter_type": "BLACKMAN_HARRIS", "filter_width": 1.5, "use_denoising": false, "use_adaptive_sampling": false}}, "rows": [{"ms": [631.0543338768184], "seed": 233, "spp": 2, "rgb_sha256": "93ced3e2187ac310c636be125bc5eb3e33f96d5884359fa68d03e6da3274887b"}, {"ms": [214.44712509401143], "seed": 9941, "spp": 2, "rgb_sha256": "107897e9b905f1378c3420f59ca64c537caaba8f176633509e2df14e4233fe32"}], "blender": "5.3.0", "version": "02f0899d78e3", "open_ms": 3.548916894942522, "prep_ms": 30.343750026077032, "first_footprint": 7109412568, "build_queries": null, "metal": null}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

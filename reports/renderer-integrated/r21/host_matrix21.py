@@ -18,7 +18,7 @@ if len(sys.argv)>1:
     suites=['integrated','huge']
     sys.path[:0]=[str(d/f) for f in suites]+[str(d)]
     names=['integrated/test_'+a for a in ['detail_gate','window_gate','release_policy','paired_instance','guide_validation','equal_noise','product_controls','scene_profile']]
-    names+=['huge/test_light_range']
+    names+=['huge/test_light_range','integrated/test_volume_camera']
     cases={}
     for name in names:
         p=(d/name).with_suffix('.py')
@@ -36,7 +36,7 @@ if len(sys.argv)>1:
 assert __debug__ and shutil.disk_usage(w).free>8*2**30
 assert subprocess.check_output(['git','branch','--show-current']).strip()==b'explore/renderer-integrated'
 sources=dict(x.split() for x in (r/'real-bridges.txt').read_text().splitlines())
-assert len(sources)==29
+assert sources=={a['name']:a['tree'] for a in csv.DictReader((r/'stages.csv').open()) if a['name']!='aux'}
 rows=[];bad={}
 for name,tree in sources.items():
     assert json.loads((r/'builds'/(name+'.json')).read_text())['tree']==tree

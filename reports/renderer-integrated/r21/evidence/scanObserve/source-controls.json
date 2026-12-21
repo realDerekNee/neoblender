@@ -1,0 +1,44 @@
+{
+  "backend": "GPU",
+  "rt": "ON",
+  "devices": [
+    "Apple M4 Pro (GPU - 20 cores)"
+  ],
+  "optimization": "FULL",
+  "res": [
+    2538,
+    1080
+  ],
+  "max_bounces": 12,
+  "diffuse_bounces": 4,
+  "glossy_bounces": 4,
+  "transmission_bounces": 12,
+  "transparent_max_bounces": 8,
+  "volume_bounces": 0,
+  "blur_glossy": 1.0,
+  "sample_clamp_direct": 0.0,
+  "sample_clamp_indirect": 10.0,
+  "pixel_filter_type": "BLACKMAN_HARRIS",
+  "filter_width": 1.5,
+  "use_denoising": false,
+  "use_adaptive_sampling": false,
+  "use_light_tree": false,
+  "caustics_reflective": true,
+  "caustics_refractive": true,
+  "sampling_pattern": "TABULATED_SOBOL",
+  "scene": "Scene",
+  "camera": "Camera",
+  "frame": 0,
+  "view": "Filmic",
+  "look": "None",
+  "exposure": 0.4000000059604645,
+  "gamma": 1.0,
+  "compositor": false,
+  "layers": [
+    [
+      "ViewLayer",
+      true,
+      0
+    ]
+  ]
+}

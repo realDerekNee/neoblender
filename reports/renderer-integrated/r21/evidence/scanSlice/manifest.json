@@ -1,0 +1,33 @@
+{
+  "label": "scanSlice",
+  "task": "stripe21",
+  "owner": "79894",
+  "rc": 0,
+  "files": [
+    [
+      "idle.json",
+      2689,
+      "04b20da1daec54edefe44c45cd522036b75bac0fe59372308182b21365d1c6a6"
+    ],
+    [
+      "input.json",
+      1904,
+      "436177d955a44c0117fdd9273d28ec67e0f74f5d5ec44d766e6cfd0550745178"
+    ],
+    [
+      "ref/request.json",
+      1587,
+      "23f317a608847435bdd12d487b939f946053a1ffda783e04499ce34b0d0008a6"
+    ],
+    [
+      "ref/result.json",
+      7756,
+      "66a8a0df77c14cf79a523280448b56795c4317ded4a2dda0c2cabab32664473a"
+    ],
+    [
+      "ref/run.log",
+      6300,
+      "5e88a202bf8aadc6704c46265a8f859ba35a350fa36e57489813145535b8f502"
+    ]
+  ]
+}

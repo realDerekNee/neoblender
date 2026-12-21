@@ -1,0 +1,54 @@
+verified idle Studio worker 72020 ((602, 66480, 32195, 240599, 44, 19728714875, 1212219708953458, 4), (3, 0, 0, 0))
+2026-12-21T09:22:51 lock 78902 Blender NB_PHYSICS_REFERENCE 0
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr21/src/bench/integrated/compat/instance_entry.py:27: DeprecationWarning: 'Material.use_nodes' is expected to be removed in Blender 6.0
+  default.use_nodes = True
+2026-12-21T09:22:52 end 78902 0
+MEMORY_BYTES 7043680152 7223200792 0
+
+00:00.248  blend            | Read blend: "/Users/dereknee/Documents/flowith/.scene-library/dl/barcelona-pavilion/x/3d/pavillon_barcelone_v1.2.blend"
+00:00.744  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr21/tmp/fixedBarca-o4h4sdgj/tmptmln_19u/layer0/project_environment.exr'
+COMPAT_WARNING pavet needs compatibility lowering (non-GGX microfacet)
+COMPAT_WARNING BSDF_GLOSSY BECKMANN approximated with GGX, retaining roughness and IOR
+MATERIAL pavet 32 [1, 2, 2] []
+COMPAT_WARNING metal needs compatibility lowering (non-GGX microfacet)
+MATERIAL metal 6 [2] []
+COMPAT_WARNING glass_architectural needs compatibility lowering (non-GGX microfacet)
+MATERIAL glass_architectural 23 [6, 2, 2] []
+MATERIAL white_mat 6 [1] []
+COMPAT_WARNING black_glossy needs compatibility lowering (non-GGX microfacet)
+MATERIAL black_glossy 10 [1, 2] []
+MATERIAL pebbles.ground 7 [1] []
+COMPAT_WARNING concrete needs compatibility lowering (non-GGX microfacet)
+MATERIAL concrete 15 [1, 2] []
+COMPAT_WARNING empty material slot uses Blender default surface
+MATERIAL Default surface 7 [0] []
+COMPAT_WARNING marble needs compatibility lowering (non-GGX microfacet)
+MATERIAL marble 17 [1, 2, 2] []
+MATERIAL marmol verde 7 [1] []
+MATERIAL Material 6 [1] []
+COMPAT_WARNING wax needs compatibility lowering (non-GGX microfacet)
+MATERIAL wax 9 [5, 2] []
+MATERIAL candle_flame 11 [6, 7] []
+COMPAT_WARNING wood needs compatibility lowering (non-GGX microfacet)
+MATERIAL wood 13 [1, 2] []
+COMPAT_WARNING leather_white needs compatibility lowering (non-GGX microfacet)
+MATERIAL leather_white 11 [1, 2] []
+COMPAT_WARNING white_lotus_leafs needs compatibility lowering (mixed volume and surface)
+COMPAT_WARNING surface-only BSDF produces no extinction on a Volume socket
+MATERIAL white_lotus_leafs 29 [1, 5, 2] []
+COMPAT_WARNING white_lotus needs compatibility lowering (non-GGX microfacet)
+MATERIAL white_lotus 11 [1, 5, 2] []
+MATERIAL white_lotus_orange 7 [1, 5] []
+MATERIAL water 20 [3] []
+COMPAT_WARNING pebbles needs compatibility lowering (non-GGX microfacet)
+MATERIAL pebbles 22 [1, 2, 2] []
+COMPAT_WARNING grass needs compatibility lowering (non-GGX microfacet)
+COMPAT_WARNING multi-closure displacement uses local bump differentials
+MATERIAL grass 26 [1, 2, 2] []
+MATERIAL trunk 6 [1] []
+COMPAT_WARNING leafs needs compatibility lowering (non-GGX microfacet)
+MATERIAL leafs 37 [6, 1, 5, 2] []
+RESULT {"stats": {"degenerate": 0, "points": 0, "corners": 845217, "extra": 0, "strands": 0, "triangles": 281739, "expanded": 54966529, "placements": 21129, "mesh_records": 20726}, "atlas": {"hits": 0, "saved": 0, "written": 38118256, "read": 0.0020593744702637196, "pack": 0.03843137575313449, "write": 0.005096876062452793, "pngs": 0}, "before_evaluation": false, "restored": null, "started_at": 1212220.306186208, "manifest_ms": null, "geometry_ms": null, "layout_ms": null, "published_ms": null, "parts": {"triangulate_ms": 1.0808694642037153, "write_ms": 11.999750044196844, "tangents_ms": 0.0, "depsgraph": 0.46118037519045174, "bulk_meshes": 96, "bulk_instances": 100, "bulk_triangles": 281739, "borrowed_bytes": 22164352, "copied_bytes": 48, "bulk_read_ms": 23.359791142866015, "bulk_expand_ms": 11.999750044196844, "program": 0.11562742758542299, "mesh_object": 0.14263345580548048, "place": 0.041701891692355275, "paths": 3.6250101402401924e-05}, "seconds": 1.0342367498669773, "open_ms": 79.91141686215997, "notes": [], "channel_bindings": [], "external": null}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

@@ -1,0 +1,320 @@
+verified idle Studio worker 72020 ((602, 66508, 32207, 240691, 44, 19801417625, 1212642054390333, 4), (3, 0, 0, 0))
+2026-12-21T09:29:53 lock 81163 Blender NB_PHYSICS_REFERENCE 0
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr21/bridges/record/bench/integrated/compat/instance_entry.py:27: DeprecationWarning: 'Material.use_nodes' is expected to be removed in Blender 6.0
+  default.use_nodes = True
+2026-12-21T09:30:08 end 81163 0
+MEMORY_BYTES 8156793424 8336314064 0
+
+00:00.244  blend            | Read blend: "/Users/dereknee/Documents/flowith/.scene-library/dl/scanlands/blender-3.3-splash.blend"
+00:01.259  render           | Saved: '/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr21/tmp/scanObserve-u4p0412a/tmpke9_ew8v/layer0/project_environment.exr'
+MATERIAL Material 10 [0] []
+COMPAT_WARNING water.001 needs compatibility lowering (mixed volume or blackbody volume)
+MATERIAL water.001 47 [0, 6] []
+MATERIAL Material.024 10 [0] []
+MATERIAL birds1.001 13 [0] []
+MATERIAL birds2 15 [0] []
+MATERIAL Material.017 10 [0] []
+MATERIAL Material.020 17 [0] []
+MATERIAL Material.056 28 [0] []
+MATERIAL Material.057 17 [0] []
+MATERIAL Material.058 12 [0] []
+MATERIAL Material.059 13 [0] []
+MATERIAL Material.060 12 [0] []
+MATERIAL Material.061 9 [0] []
+MATERIAL Material.062 23 [0, 0] []
+MATERIAL Material.063 9 [0] []
+MATERIAL castle.006 44 [0, 0, 0, 0] []
+TANGENT Mesh.013 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL Material.089 9 [0] []
+MATERIAL Material.075 13 [0] []
+MATERIAL Material.091 12 [0] []
+MATERIAL Material.092 15 [0] []
+MATERIAL Material.093 9 [0] []
+MATERIAL Material.085 9 [0] []
+MATERIAL Material.087 12 [0] []
+TANGENT Mesh.013 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Mesh.016 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Mesh.013 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL Material.044 9 [0] []
+MATERIAL Material.045 13 [0] []
+MATERIAL Material.046 12 [0] []
+MATERIAL Material.088 9 [0] []
+MATERIAL Material.047 9 [0] []
+MATERIAL Material.090 13 [0] []
+MATERIAL Material.049 15 [0] []
+MATERIAL Material.050 9 [0] []
+MATERIAL Material.048 12 [0] []
+TANGENT Mesh.017 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Mesh.018 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL Material.055 29 [0, 0, 0] []
+MATERIAL Material.054 11 [0] []
+MATERIAL branch_1.001 13 [0, 5] []
+MATERIAL Material.052 28 [0, 0, 0] []
+MATERIAL Material.008 16 [0] []
+MATERIAL Material.015 14 [0] []
+MATERIAL Material.014 14 [0] []
+MATERIAL underwater 13 [0] []
+COMPAT_WARNING water needs compatibility lowering (mixed volume or blackbody volume)
+MATERIAL water 47 [0, 6] []
+COMPAT_WARNING water.002 needs compatibility lowering (mixed volume or blackbody volume)
+MATERIAL water.002 47 [0, 6] []
+MATERIAL Material.068 28 [0] []
+MATERIAL Material.064 11 [0] []
+MATERIAL branch_1.002 13 [0, 5] []
+COMPAT_WARNING empty material slot uses Blender default surface
+MATERIAL Default surface 7 [0] []
+MATERIAL Material.066 14 [0] []
+MATERIAL Material.053 11 [0] []
+MATERIAL branch_1 13 [0, 5] []
+MATERIAL Material.065 11 [0] []
+MATERIAL branch_1.003 13 [0, 5] []
+MATERIAL castle 44 [0, 0, 0, 0] []
+TANGENT mesh.019 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.019 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.019 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.001 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL castle.001 44 [0, 0, 0, 0] []
+TANGENT mesh.023 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL castle.002 44 [0, 0, 0, 0] []
+TANGENT mesh.003 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.002 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.002 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL castle.004 44 [0, 0, 0, 0] []
+TANGENT mesh.005 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.005 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.012 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.006 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.007 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.002 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.002 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.010 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.002 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.008 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.009 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.005 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.005 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.005 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.005 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL castle.005 45 [0, 0, 0, 0] []
+TANGENT mesh.024 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.024 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.011 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.001 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.006 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.006 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.006 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.006 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.005 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.005 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.005 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.024 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.024 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.024 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.002 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.002 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.002 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.005 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.005 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.006 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.013 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.013 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.005 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.005 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.005 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT mesh.006 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL castle.027 16 [0] []
+MATERIAL Material.033 12 [0] []
+MATERIAL castle.014 45 [0, 0, 0, 0] []
+TANGENT Cube.064 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL Material.034 16 [0] []
+TANGENT Cube.064 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.064 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL castle.025 25 [0, 0] []
+MATERIAL castle.026 26 [0, 0] []
+MATERIAL Material.027 17 [0] []
+MATERIAL castle.020 36 [0, 0, 0] []
+TANGENT Cylinder.009 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cylinder.009 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cylinder.009 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cylinder.009 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cylinder.009 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cylinder.009 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cylinder.009 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cylinder.009 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cylinder.009 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL Material.067 13 [0] []
+MATERIAL castle.010 49 [0, 0, 0, 0] []
+TANGENT Cube.004 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL Material.031 14 [0] []
+MATERIAL castle.011 44 [0, 0, 0, 0] []
+TANGENT Cube.004 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL castle.012 49 [0, 0, 0, 0] []
+TANGENT Cube.004 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.004 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.004 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.004 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.004 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.004 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.004 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL Material.035 12 [0] []
+MATERIAL castle.015 45 [0, 0, 0, 0] []
+TANGENT Cube.068 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL Material.051 15 [0] []
+MATERIAL castle.016 36 [0, 0, 0] []
+TANGENT Cube.015 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL castle.017 35 [0, 0, 0] []
+TANGENT Cube.015 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL castle.013 49 [0, 0, 0, 0] []
+TANGENT Cube.012 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.012 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.012 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.004 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.004 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.004 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.064 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.064 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.064 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.015 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.015 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.068 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.015 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.015 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.064 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL Material.002 12 [0] []
+TANGENT Cube.033 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL Material.009 28 [0] []
+TANGENT Cube.033 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.033 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.033 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.033 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.033 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL Material.006 12 [0] []
+MATERIAL Material.037 16 [0] []
+MATERIAL Material.042 23 [0, 0] []
+TANGENT Cube.004 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.004 Error: Tangent space can only be computed for tris/quads, aborting
+
+TANGENT Cube.004 Error: Tangent space can only be computed for tris/quads, aborting
+
+MATERIAL Material.069 14 [0] []
+MATERIAL Material.070 16 [0] []
+MATERIAL Material.071 17 [0] []
+MATERIAL Material.072 14 [0] []
+MATERIAL Material.078 14 [0] []
+MATERIAL Material.079 9 [0] []
+MATERIAL Material.080 14 [0] []
+MATERIAL Material.081 9 [0] []
+MATERIAL Material.098 14 [0] []
+MATERIAL Material.099 16 [0] []
+MATERIAL Material.082 14 [0] []
+MATERIAL Material.083 16 [0] []
+MATERIAL Material.084 9 [0] []
+MATERIAL Material.086 14 [0] []
+MATERIAL Material.094 14 [0] []
+MATERIAL Material.095 16 [0] []
+MATERIAL Material.096 9 [0] []
+RESULT {"stats": {"degenerate": 0, "points": 0, "corners": 25235082, "extra": 10705929, "strands": 0, "triangles": 8411694, "expanded": 358959139, "placements": 374734, "mesh_records": 187851, "generated_rest": 65}, "atlas": {"hits": 0, "saved": 0, "written": 90460320, "read": 0.00658245594240725, "pack": 0.12544833170250058, "write": 0.015534297097474337, "pngs": 0}, "before_evaluation": false, "restored": null, "started_at": 1212642.624357083, "manifest_ms": null, "geometry_ms": null, "layout_ms": null, "published_ms": null, "parts": {"triangulate_ms": 8.679961320012808, "write_ms": 86.62529196590185, "tangents_ms": 11377.18908325769, "depsgraph": 0.8779125411529094, "bulk_meshes": 169, "bulk_instances": 351, "bulk_triangles": 8411694, "borrowed_bytes": 388374104, "copied_bytes": 96, "bulk_read_ms": 136.07940776273608, "bulk_expand_ms": 86.62529196590185, "program": 0.3590362793765962, "mesh_object": 12.034995713504031, "place": 0.46023005340248346, "tangent_fallbacks": 103, "paths": 0.00028520659543573856}, "seconds": 14.474056457867846, "open_ms": 436.33554177358747, "notes": [], "channel_bindings": [], "external": null}
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit

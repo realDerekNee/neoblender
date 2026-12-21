@@ -1,0 +1,33 @@
+{
+  "label": "racePass",
+  "task": "stripe21",
+  "owner": "76765",
+  "rc": 0,
+  "files": [
+    [
+      "idle.json",
+      2691,
+      "7e58b5749775ffc6916285892067c5f9f763f358aee6f2f850e5515712cdd251"
+    ],
+    [
+      "input.json",
+      1908,
+      "69f0c6b7149dd3c2003487f529086cc120c9927b590a7630e39b6002cf4c7bec"
+    ],
+    [
+      "ref/request.json",
+      1590,
+      "cf383b960e687d24747114ba647e957be47ab4ab610b6b4f555db5df9b8f1c40"
+    ],
+    [
+      "ref/result.json",
+      8237,
+      "fd59a6d0cd9a4309dcdcb4a878df8ac20abced2734931518094be8317a3a57d6"
+    ],
+    [
+      "ref/run.log",
+      7192,
+      "c3b1a3c36d7019a0ad8a15e784eba69274c0877b86d478a6e9bad41f0daa9c0b"
+    ]
+  ]
+}

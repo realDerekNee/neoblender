@@ -1,0 +1,3 @@
+filename,bytes,sha256,reason
+racePass.npz,25443700,58fc648d148b8b9f6c7891e5e5285215cf7cd20d818b8637698a2fec8d600c56,aborted validation after adjacent stripe failure
+scanSlice.npz,3655830,375e3af5a3f5beaef88a753dd2fe9097aed6f3726ea47fdf8a2bf785d53cb371,aborted after full-frame comparison device failure

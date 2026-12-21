@@ -1,0 +1,15 @@
+{
+  "REQUEST": 1797874179,
+  "TAKE": 1797874179,
+  "pid": 81163,
+  "END": 1797874330,
+  "RETURN": 1797874332,
+  "rc": 76,
+  "local": "2026-12-21 09:29:39",
+  "lease": "scanObserve",
+  "device": true,
+  "logs": [
+    "evidence/scanObserve/post2/run.log"
+  ],
+  "errors": 3
+}

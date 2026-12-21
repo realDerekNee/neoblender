@@ -1,0 +1,4 @@
+seed,frame,group,stage,pid,start,count,wanted,by_cost,previous_row_cost_ms,known_size,ms,completed
+7927,0,3,0,82741,211,28,45,28,43.78774,True,26.751083,True
+7927,0,3,0,82741,239,27,45,27,43.848871,True,29.116542,True
+7927,1,3,0,82741,214,28,40,28,43.947308,True,,False

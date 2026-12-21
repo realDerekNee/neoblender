@@ -1,0 +1,16 @@
+{
+  "REQUEST": 1797873621,
+  "TAKE": 1797873622,
+  "pid": 78457,
+  "END": 1797873658,
+  "RETURN": 1797873660,
+  "rc": 76,
+  "local": "2026-12-21 09:20:22",
+  "lease": "volumeOnce",
+  "device": true,
+  "logs": [
+    "job-volumeOnce.log",
+    "evidence/volumeOnce/volume/cycles/single/run.log"
+  ],
+  "errors": 5
+}

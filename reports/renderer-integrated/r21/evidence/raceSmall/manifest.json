@@ -1,0 +1,28 @@
+{
+  "label": "raceSmall",
+  "task": "stripe21",
+  "owner": "76457",
+  "rc": 1,
+  "files": [
+    [
+      "idle.json",
+      2691,
+      "9c3d8d245933562b77bbf65256b1e9472e8bbf16128cf8df0fe376148a3f4204"
+    ],
+    [
+      "input.json",
+      1908,
+      "7724217117cc2cdff9894106b7009842cbe54174b610261e1314ac5c3a5ed548"
+    ],
+    [
+      "ref/request.json",
+      1591,
+      "08df110d45456748b76e78cd2949319cc085fe7d255577b259119ddbab32a7d8"
+    ],
+    [
+      "ref/run.log",
+      3220,
+      "a6d00af9dff92bc21bdaf5777c90080115e3e6bfd7ad81e631a5d1b7c997bd18"
+    ]
+  ]
+}

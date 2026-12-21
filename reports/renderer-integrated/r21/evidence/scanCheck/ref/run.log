@@ -1,0 +1,50 @@
+verified idle Studio worker 72020 ((602, 66501, 32204, 240668, 44, 19743050916, 1212310400145250, 4), (3, 0, 0, 0))
+2026-12-21T09:24:21 lock 80142 Blender NB_PHYSICS_REFERENCE 0
+/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr21/src/bench/huge/project.py:308: DeprecationWarning: 'Scene.compositing_node_group' is expected to be removed in Blender 6.0
+  if node.type == "OUTPUT_FILE":
+Traceback (most recent call last):
+  File "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r21/narrow21.py", line 27, in <module>
+    exec(compile(source,str(script),'exec'),dict(__name__='__main__',__file__=str(script),install_limit=install_limit,record=record))
+    ~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr21/src/bench/huge/project.py", line 537, in <module>
+  File "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr21/src/bench/huge/project.py", line 445, in render
+    elapsed = (time.perf_counter() - t) * 1000
+       ^^^^^^^^^^^^^^^^^^^^^^^
+RuntimeError: Error: Command buffer not completed. status = 5. (PSO_GENERIC.integrator_queued_shadow_paths_array):
+Error Domain=MTLCommandBufferErrorDomain Code=1 "Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)" UserInfo={NSLocalizedDescription=Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim), NSUnderlyingError=0x74f2660210 {Error Domain=IOGPUCommandQueueErrorDomain Code=5 "(null)"}}
+
+Error: Command buffer not completed. status = 5. (PSO_GENERIC.integrator_queued_shadow_paths_array):
+Error Domain=MTLCommandBufferErrorDomain Code=1 "Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)" UserInfo={NSLocalizedDescription=Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim), NSUnderlyingError=0x74f2660210 {Error Domain=IOGPUCommandQueueErrorDomain Code=5 "(null)"}}
+
+
+
+Error: script failed, file: '/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r21/narrow21.py', exiting.
+2026-12-21T09:24:25 end 80142 1
+DISCARD set() Metal command buffer error
+MEMORY_BYTES 15747453728 15926974368 0
+
+00:00.215  blend            | Read blend: "/Users/dereknee/Documents/flowith/.scene-library/dl/scanlands/blender-3.3-splash.blend"
+INTEGRATED_SEED_START {"scene": "Scene", "frame": 0, "muted": [], "job": "4:233:1", "actual": []}
+R21_NATIVE_LIMIT {"original": 8192, "auto": true, "tile": 128}
+TRANSPORT {"backend": "GPU", "rt": "ON", "devices": ["Apple M4 Pro (GPU - 20 cores)"], "optimization": "FULL", "res": [2538, 1080], "max_bounces": 12, "diffuse_bounces": 4, "glossy_bounces": 4, "transmission_bounces": 12, "transparent_max_bounces": 8, "volume_bounces": 0, "blur_glossy": 1.0, "sample_clamp_direct": 0.0, "sample_clamp_indirect": 10.0, "pixel_filter_type": "BLACKMAN_HARRIS", "filter_width": 1.5, "use_denoising": false, "use_adaptive_sampling": false, "use_light_tree": false, "caustics_reflective": true, "caustics_refractive": true, "sampling_pattern": "TABULATED_SOBOL", "scene": "Scene", "camera": "Camera", "frame": 0, "view": "Filmic", "look": "None", "exposure": 0.4000000059604645, "gamma": 1.0, "compositor": false, "layers": [["ViewLayer", true, 0]]}
+R21_NATIVE_TILE ["start", 128, 4, 233]
+INTEGRATED_SEED_END {"scene": "Scene", "frame": 0, "muted": [], "job": "4:233:1", "actual": [[4, 233, 0]]}
+00:01.340  cycles           | WARNING Maximum number of closures exceeded: 77 > 64
+00:03.538  cycles           | ERROR Command buffer not completed. status = 5. (PSO_GENERIC.integrator_queued_shadow_paths_array):
+                            | Error Domain=MTLCommandBufferErrorDomain Code=1 "Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)" UserInfo={NSLocalizedDescription=Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim), NSUnderlyingError=0x74f2660210 {Error Domain=IOGPUCommandQueueErrorDomain Code=5 "(null)"}}
+                            | 
+00:03.538  cycles           | ERROR Refer to the Cycles GPU rendering documentation for possible solutions:
+                            | https://docs.blender.org/manual/en/latest/render/cycles/gpu_rendering.html
+                            | 
+00:03.538  cycles           | ERROR Command buffer not completed. status = 5. (PSO_GENERIC.integrator_intersect_shadow):
+                            | Error Domain=MTLCommandBufferErrorDomain Code=1 "Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)" UserInfo={NSLocalizedDescription=Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim), NSUnderlyingError=0x74f2660210 {Error Domain=IOGPUCommandQueueErrorDomain Code=5 "(null)"}}
+                            | 
+Error: Command buffer not completed. status = 5. (PSO_GENERIC.integrator_queued_shadow_paths_array):
+Error Domain=MTLCommandBufferErrorDomain Code=1 "Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)" UserInfo={NSLocalizedDescription=Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim), NSUnderlyingError=0x74f2660210 {Error Domain=IOGPUCommandQueueErrorDomain Code=5 "(null)"}}
+
+Error: Command buffer not completed. status = 5. (PSO_GENERIC.integrator_queued_shadow_paths_array):
+Error Domain=MTLCommandBufferErrorDomain Code=1 "Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)" UserInfo={NSLocalizedDescription=Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim), NSUnderlyingError=0x74f2660210 {Error Domain=IOGPUCommandQueueErrorDomain Code=5 "(null)"}}
+
+Blender 5.3.0 (hash 02f0899d78e3 built 2026-11-10 01:31:21)
+
+Blender quit
