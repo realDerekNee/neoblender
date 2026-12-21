@@ -1,0 +1,31 @@
+{
+  "files_A": 630,
+  "files_B": 631,
+  "changed": [
+    {
+      "file": "bench/production/capture.py",
+      "A": "3f59bb838e2a29f4c632a0e86c83325322a7daa8e7900820216b3dec1da91ffa",
+      "B": "f3a0ee381bd9246e756306dcdcd82914dd7a541ea11037676c1ad8081a254c76"
+    },
+    {
+      "file": "bench/production/cycles.py",
+      "A": "ab83bf95b47f47ba0304821d8292cf23606a989dac700405319b54b6f9ce4132",
+      "B": "59575cf4b32d1febe823eb4ca28ff1545b2466e8a8d5b8c3c783396cf3de1cbb"
+    },
+    {
+      "file": "bench/production/materials.py",
+      "A": "e171b7b6720d3dd726a3eb6ca378f74430d3b14f8d6a0db1c522499b0c2d74db",
+      "B": "3c5b9eaa6cb054eb538085545666e97453b62d1d1519eb8ff351004f2ddf3b4a"
+    },
+    {
+      "file": "crates/neoblender-render/examples/production.rs",
+      "A": "10e1741d63408d06f2c16d9859be1652c45ec0ebbfeb1a6a4dd9a2a45e2685fb",
+      "B": "0bd6ce6c21ee879e739f801725bf13f5cfcc8ec0c60a241d70dca3c4bfae1260"
+    },
+    {
+      "file": "crates/neoblender-render/examples/production/film.rs",
+      "A": null,
+      "B": "b04b9cb5c72abe42f84ca352b9cda632e9a23974a24b03a24f22a481c58d9880"
+    }
+  ]
+}
