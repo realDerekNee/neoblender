@@ -119,6 +119,10 @@ constant bool FC_INLINE_RAYS [[function_constant(17)]];
 // 0 = general. Bounded single scattering uses 1 for uniform density,
 // 2 for trilinear buffer reads or 3 for the hardware 3D sampler.
 constant uint FC_FOG_MODE [[function_constant(18)]];
+// Only the ordinary still wavefront sets this bit, from the current
+// scene's Transport. Unrelated kernels retain the dynamic choice.
+constant bool FC_WF_DIRECTIONAL [[function_constant(19)]];
+constant bool WF_DIRECTIONAL = is_function_constant_defined(FC_WF_DIRECTIONAL) && FC_WF_DIRECTIONAL;
 
 // Keep scalar alignment and member order in sync with pathtracer/transport.rs.
 struct Transport {
@@ -1066,7 +1070,7 @@ inline bool use_directional(thread const Closure &c) {
 #if NB_REF
     return false;
 #else
-    return c.directional;
+    return WF_DIRECTIONAL || c.directional;
 #endif
 }
 inline uint allowed_caustics(thread const Closure &c) {
@@ -1239,6 +1243,7 @@ inline Closure build_closure(bool directional, uint caustics, device const MatG 
     // settings. Remove both per-closure fields on this shader variant.
     directional = false;
 #else
+    directional = WF_DIRECTIONAL || directional;
     c.directional = directional;
     c.caustics = caustics;
 #endif
@@ -1725,19 +1730,17 @@ inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, fl
     return r;
 }
 
-#if NB_FIXED_REF
 // Fixed slots share exactly the reciprocal exit factors of the generic loop.
 template<uint K>
 inline void add_fixed_ref(thread const Closure &c, float3 wi, float3 wo, bool trans,
-                          thread float3 &f, thread float &pdf) {
+                          thread float3 &f, thread float &pdf, uint hidden=0u) {
     Lobe l = c.lobes[K];
-    if (l.sw <= 0.f) return;
+    if (l.sw <= 0.f || (lobe_ray(K, trans) & hidden) != 0u) return;
     l.kind = K; // push_lobe's fixed-slot invariant
     float4 r = compensated_lobe(c, l, wi, wo, trans);
     f += r.xyz * exit_layer(c, K, wo);
     pdf += l.sw * r.w;
 }
-#endif
 #endif
 
 inline void add_lobe(thread const Lobe &l, float3 wi, float3 wo, bool trans,
@@ -1758,6 +1761,15 @@ inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo, uint s
     bool behind_spec = FC_FIXED_LOBES && c.lobes[K_SPEC].sw>0.f && sampled!=K_SPEC &&
         dot(c.lobes[K_SPEC].tint,wo)*dot(c.lobes[K_SPEC].tint,c.lobes[K_SPEC].n)<0.f;
 #if NB_RECIPROCAL
+    if (WF_DIRECTIONAL && FC_FIXED_LOBES && !diffuse_share) {
+        // Match the packed closure's insertion order for both NEE and
+        // the sampled direction. Respect each light's visibility mask.
+        add_fixed_ref<K_COAT>(c, wi, wo, geo_trans, f, pdf, hidden);
+        add_fixed_ref<K_METAL>(c, wi, wo, geo_trans, f, pdf, hidden);
+        if (FC_HAS_TRANSMISSION) add_fixed_ref<K_GLASS>(c, wi, wo, geo_trans, f, pdf, hidden);
+        if (!behind_spec) add_fixed_ref<K_SPEC>(c, wi, wo, geo_trans, f, pdf, hidden);
+        add_fixed_ref<K_DIFFUSE>(c, wi, wo, geo_trans, f, pdf, hidden);
+    } else
 #if NB_FIXED_REF
     if (FC_FIXED_LOBES && !diffuse_share && !hidden) {
         // Same numeric slot order as the physical loop below.
