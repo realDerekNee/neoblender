@@ -46,6 +46,7 @@ for action in gates r5 r6; do
   bash "$J/lease.sh" "stack13-$action" "$J/drive.py" "$action" "$H" full
 done
 "$PY" -B "$J3/collect.py"
+"$PY" -B "$J3/glass_inputs.py"
 bash "$J/lease.sh" stack13-integrate "$J3/integration.py"
 bash "$J/lease.sh" stack13-stages012 "$J3/staged_gates.py" 0 1 2
 bash "$J/lease.sh" stack13-stages3456 "$J3/staged_gates.py" 3 4 5 6

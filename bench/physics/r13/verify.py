@@ -524,6 +524,24 @@ def check_unit():
     return counts
 
 
+def glass_inventory():
+    inventory=table("glass-inputs")
+    raw=table("main/r6")
+    assert len(inventory)==len({r["scene_sha256"] for r in inventory})==len(raw)
+    smooth={}
+    for r,a in zip(inventory,raw):
+        assert (r["case"],r["hero"],r["side"])==(a["case"],a["node"],a["side"])
+        assert int(r["usable"])==int(a["status"]!="black-both")
+        for name in ("hero","side"):
+            assert bool(r[name+"_glass"])==(r[name]=="glass")
+        if r["hero"]=="glass":matches(r["hero_glass"],a["roughness"])
+        obs=[n for n in ("hero","side") if r[n+"_glass"] and not float(r[n+"_glass"])]
+        assert obs==r["smooth"].split()
+        if obs and int(r["usable"]):smooth[r["case"]]=r["smooth"]
+    assert Counter(smooth.values())=={"hero":23,"side":16}
+    return smooth
+
+
 def summarize():
     builds,commits=sources()
     base=js("main/build")
@@ -531,6 +549,7 @@ def summarize():
     assert all(all(x[k]==y[k] for k in FIELDS) for x,y in zip(table("main/r5"),table("main/r6")))
     out=dict(freeze=FREEZE,seven=HEAD,guard=GUARD,builds=builds,fixed=check_fixed(),
              production=production(commits),chunks=check_chunks(commits),unit=check_unit())
+    out["smooth_glass"]=glass_inventory()
     rows=[]
     for key in ("r5","r6"):
         data=out[key]=cohort(key,base)
@@ -546,7 +565,10 @@ def summarize():
         data["screen_moves"]=counts(startup)
         assert set(extra)==set(data["deltas"]["changed"])
         assert all("glass" in (pairs[k][0]["node"],pairs[k][0]["side"]) for k in extra)
-        data["glass_primary"]=sum(pairs[k][0]["node"]=="glass" for k in extra)
+        assert set(extra)==(set(out["smooth_glass"])-({"r5857"} if key=="r5" else set()))
+        data["glass_primary"]=sum(out["smooth_glass"][k]=="hero" for k in extra)
+        data["small_only_worse"]=sum(not r["step"] and any(r[f+"_abs_change_pp"]>0 for f in METRICS) for r in changes)
+        data["fresh_failed"]={stage:[k for k,v in extra.items() if bad(v[stage])] for stage in ("fresh0","fresh7")}
         data["unaffected_failures"]=sum(k not in extra and y["status"]!="pass" for k,(x,y) in pairs.items())
         data["worse_still_passing"]=sum(pairs[k][0]["status"]==pairs[k][1]["status"]=="pass"
                                          for k in data["deltas"]["worse"])
