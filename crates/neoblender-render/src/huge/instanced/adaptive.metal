@@ -59,8 +59,48 @@ kernel void allocate_instanced(constant Batch &batch [[buffer(1)]], constant flo
     threadgroup_barrier(mem_flags::mem_threadgroup);
     float mean=totals[0]/float(batch.w*batch.h);
     float denominator=max(mean*target*target,1.e-20f);
+    // The energy of a small subject can be diluted by a dark surround.
+    // Measure how much of the image contributes signal above the pilot
+    // variance floor. Use a continuous weight on partial and dim tiles.
+    float support=0.f;
+    uint columns=(batch.w+7u)/8u;
     for(uint i=tid;i<count;i+=256u){
-        float wanted=min(stats[i].x/denominator,float(batch.spp));
+        uint area=min(8u,batch.w-8u*(i%columns))*min(8u,batch.h-8u*(i/columns));
+        support+=min(float(area),stats[i].y/denominator);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    totals[tid]=support;
+    for(uint stride=128u;stride;stride>>=1u){
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if(tid<stride)totals[tid]+=totals[tid+stride];
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    float coverage=saturate(totals[0]/float(batch.w*batch.h));
+    // Keep the original exposure when the uncovered fraction is within
+    // the specified error tolerance. Fade continuously for sparse films.
+    float fraction=min(1.f,coverage/max(1.f-target,1.e-6f));
+    denominator/=sqrt(max(fraction,1.e-6f));
+    for(uint i=tid;i<count;i+=256u){
+        // The pilot contributes to the final average. Reusing a noisy
+        // variance from just this tile makes low outliers stop early.
+        // Pool similar, unconverged neighbors. Keep the local estimate on
+        // flat tiles and at strong transitions in sampling demand.
+        float v=stats[i].x;
+        float base=denominator*float(pilot_count);
+        if(v>base && v<denominator*float(batch.spp)){
+            uint stride=(batch.w+7u)/8u;
+            uint2 p=uint2(i%stride,i/stride);
+            float total=v;
+            uint num=1;
+            for(int dy=-1;dy<=1;++dy)for(int dx=-1;dx<=1;++dx){
+                uint2 q=uint2(int2(p)+int2(dx,dy));
+                if(q.x>=stride || q.y>=(batch.h+7u)/8u || (!dx && !dy))continue;
+                float other=stats[q.x+stride*q.y].x;
+                if(other>base && other>=v*.25f && other<=v*4.f){ total+=other;++num; }
+            }
+            v=total/float(num);
+        }
+        float wanted=min(v/denominator,float(batch.spp));
         uint groups=uint(ceil(wanted/float(NB_GROUP)));
         budgets[i]=min(batch.spp,max(pilot_count,groups*NB_GROUP));
     }
