@@ -61,7 +61,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 if req.get("pillow"):
     sys.path.append(req["pillow"])
 from atlas_surface import Surface
-from light_range import emission_profile, light_strength
+from light_range import emission_profile, lamp_flags, light_strength
 from mesh_displacement import displace_mesh, needs_displacement
 from generated_coords import bind_generated, from_rest, request_rest_positions
 from export_cache import (
@@ -745,7 +745,7 @@ def lamp(o, m):
                 [*axis.normalized(), x],
                 [*other.normalized(), y],
                 [*-m.col[2].xyz.normalized(), float(light.use_shadow)],
-                [*rgb.tolist(), visibility(o)],
+                [*rgb.tolist(), lamp_flags(visibility(o), light.cycles)],
                 [
                     light.diffuse_factor,
                     light.specular_factor,

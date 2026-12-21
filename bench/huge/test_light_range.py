@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace as Node
 
-from light_range import emission_profile, light_strength
+from light_range import emission_profile, lamp_flags, light_strength
 
 
 def value(x):
@@ -13,6 +13,18 @@ def link(node, name="Value"):
 
 
 class LightRangeTests(unittest.TestCase):
+    def test_lamp_controls_keep_all_six_visibility_bits(self):
+        for mask in (0, 1, 2, 4, 8, 16, 32, 62, 63):
+            for mis in (False, True):
+                for cap in (0, 1, 2, 290, 1023, 1024):
+                    bits = lamp_flags(mask, Node(max_bounces=cap, use_multiple_importance_sampling=mis))
+                    self.assertEqual(bits & 63, mask)
+                    self.assertEqual(bits & 64 == 0, mis)
+                    self.assertEqual((bits >> 7) - 1 if bits >> 7 else 1024, cap)
+                    self.assertLess(bits, 2**24)
+                    if mis and cap == 1024:
+                        self.assertEqual(bits, mask)
+
     def setUp(self):
         self.em = Node(type="EMISSION", mute=False)
         length = link(Node(type="LIGHT_PATH", mute=False), "Ray Length")

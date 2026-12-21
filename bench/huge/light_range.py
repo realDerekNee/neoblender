@@ -3,6 +3,16 @@
 import math
 
 
+def lamp_flags(mask, cycles):
+    """Pack the Cycles light controls with the six visibility bits, exactly in a float."""
+    cap = cycles.max_bounces
+    if not (0 <= mask < 64 and 0 <= cap <= 1024):
+        raise ValueError("unsupported lamp visibility or bounce limit")
+    # A zero upper field keeps existing captures equivalent to the unlimited default.
+    limit = 0 if cap == 1024 else cap + 1
+    return mask | (int(not cycles.use_multiple_importance_sampling) << 6) | (limit << 7)
+
+
 def _link(socket, node_type, output=None):
     if not socket.is_linked:
         raise ValueError("unlinked distance graph")
