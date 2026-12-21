@@ -14,7 +14,11 @@
   "trialblock": "a4e85ec1",
   "trialproduct": "a4e85ec1",
   "r4q": "a4e85ec1",
-  "r4k": "ef547c17"
+  "r4k": "ef547c17",
+  "meterk": "ef547c17",
+  "r4m": "95907607",
+  "r4r": "a4e85ec1",
+  "r4n": "ef547c17"
  },
  "changes": {
   "91b30d7ef318eeeaa3cfe53d1f0a92cd5e5dceaeab2b75e4832e9d09dc88cce6-8f9625a8b1738735ff5fc151268124d18c1c33f6bb236c0dd907ee27f95aa2ca": [
@@ -457,6 +461,390 @@
     1564,
     "",
     "}\n\n#[test]\nfn specular_recheck_keeps_the_pilot_and_caps_the_extension() {\n    let a = crate::adaptive::Adaptive::new(1536, 0.003, 16).unwrap();\n    let original = SpecularBudget::new(a, 1536, \"320\", \"both\", false).unwrap();\n    let check = original.recheck_after_doubling(a);\n    assert_eq!(check.word(), original.word());\n    assert_eq!(check.next_stop(304, 336, 1536), 320);\n    assert_eq!(check.next_stop(320, 336, 1536), 640);\n    assert!(check.check(640) && !original.check(640));\n    assert!(!check.check(656));\n    assert_eq!(check.next_stop(640, 656, 1536), 1536);\n    let short = SpecularBudget::new(a, 512, \"320\", \"both\", false).unwrap();\n    assert_eq!(short.recheck_after_doubling(a), short);\n"
+   ]
+  ],
+  "ccb672c8b6c8b9b2f53d71eec5380287e2f63b0324fdc32aadd9cdf74000681d-551121eb0ee5af6028693ffc1f168a913162c6fc0bec040c53847fded62da611": [
+   [
+    7051,
+    7051,
+    "",
+    "    if (tid == 0u && (P.packed_refine >> 2) == 22u)\n        atomic_fetch_add_explicit(ctrl + 20, n_act, memory_order_relaxed);\n"
+   ],
+   [
+    9413,
+    9413,
+    "",
+    "    if (tid == 0u && (P.packed_refine >> 2) == 22u)\n        atomic_fetch_add_explicit(ctrl + 21, atomic_load_explicit(ctrl + 1, memory_order_relaxed), memory_order_relaxed);\n"
+   ]
+  ],
+  "020e0c2f19fa8261fef1c5eb0dc0975907c5f42ae56c07344febad9997211fce-670de079cf00733fc1b377a2195f9eaa7468303112e98d1d8a519b8f0a91346d": [
+   [
+    12,
+    12,
+    "",
+    "#[path = \"meter.rs\"]\nmod meter;\n"
+   ],
+   [
+    1253,
+    1254,
+    "        let enc = cb.computeCommandEncoder().ok_or(\"adaptive encoder\")?;\n",
+    "        let enc = meter::encoder(&cb, \"adaptive\")?;\n"
+   ],
+   [
+    1291,
+    1292,
+    "        let enc = cb.computeCommandEncoder().ok_or(\"adaptive dilate encoder\")?;\n",
+    "        let enc = meter::encoder(&cb, \"dilate\")?;\n"
+   ],
+   [
+    2053,
+    2053,
+    "",
+    "            eprintln!(\"LAB constants {name} 0..18={ht},{hv},{hs},{textured},{raster},{adaptive},{lightmix},{grid},{source_query},{},{},{mesh_volume},{},{path_features},{mask},{transport},{},{:?},{fog_mode} extra={}\",\n                shade.fixed_lobes, shade.rect_entries, shade.projected, shade.animation_lights, (inline_mode()!=0).then_some(shade.inline_rays), extras);\n"
+   ],
+   [
+    2081,
+    2081,
+    "",
+    "            .inspect(|p|meter::pso(name,p))\n"
+   ],
+   [
+    2091,
+    2091,
+    "",
+    "            .inspect(|p|meter::pso(name,p))\n"
+   ],
+   [
+    2863,
+    2864,
+    "        let enc = cb.computeCommandEncoder().ok_or(\"guide encoder\")?;\n",
+    "        let enc = meter::encoder(&cb, \"guide\")?;\n"
+   ],
+   [
+    5749,
+    5750,
+    "    let stage_encoders = use_wf && !profile_passes && diagnostic.as_deref() == Some(\"encoders\");\n",
+    "    let stage_encoders = use_wf && !profile_passes && std::env::var_os(\"LAB_WHOLE\").is_none();\n"
+   ],
+   [
+    5802,
+    5802,
+    "",
+    "    meter::begin(&g.dev)?;\n"
+   ],
+   [
+    6253,
+    6253,
+    "",
+    "        meter::buffer(\"acc_c\", &acc_c);\n        meter::buffer(\"acc_a\", &acc_a);\n        meter::buffer(\"acc_n\", &acc_n);\n        meter::buffer(\"b_tris\", &b_tris);\n        meter::buffer(\"b_mats\", &b_mats);\n        meter::buffer(\"b_p2t\", &b_p2t);\n        meter::buffer(\"b_triv\", &b_triv);\n        meter::buffer(\"b_lights\", &b_lights);\n        meter::buffer(\"wf.rays\", &wf.rays);\n        meter::buffer(\"wf.hits\", &wf.hits);\n        meter::buffer(\"wf.states\", &wf.states);\n        meter::buffer(\"wf.outs\", &wf.outs);\n        meter::buffer(\"wf.q_a\", &wf.q_a);\n        meter::buffer(\"wf.q_b\", &wf.q_b);\n        meter::buffer(\"wf.q_exact\", &wf.q_exact);\n        meter::buffer(\"wf.shadows\", &wf.shadows);\n        meter::buffer(\"wf.shadows_p\", &wf.shadows_p);\n        meter::buffer(\"wf.ctrl\", &wf.ctrl);\n"
+   ],
+   [
+    6314,
+    6315,
+    "            buf_with(dev, &[0u32; 24]).ok_or(\"still controls\")?\n",
+    "            buf_with(dev, &[0u32; 26]).ok_or(\"still controls\")?\n"
+   ],
+   [
+    6318,
+    6318,
+    "",
+    "        meter::buffer(\"ctrl\", &ctrl);\n"
+   ],
+   [
+    6574,
+    6575,
+    "                let enc = cb.computeCommandEncoder().ok_or(\"compute encoder\")?;\n",
+    "                let enc = meter::encoder(&cb, \"resolve\")?;\n"
+   ],
+   [
+    6586,
+    6586,
+    "",
+    "            eprintln!(\"LAB grid start={s0} width={w} rows={rows} spp={depth} lanes={lanes} packed={packed}\");\n"
+   ],
+   [
+    6597,
+    6597,
+    "",
+    "                            meter::tag(stage);\n"
+   ],
+   [
+    6686,
+    6686,
+    "",
+    "            if s0==0 && first_row==0 {eprintln!(\"LAB threadgroups raygen={}x{} indirect=16,32 params={params_len}\",tg8.width,tg8.height);}\n"
+   ],
+   [
+    6704,
+    6704,
+    "",
+    "            if s0==0 && first_row==0 {eprintln!(\"LAB wf_tg {}\",wf_tg.width);}\n"
+   ],
+   [
+    7224,
+    7224,
+    "",
+    "                eprintln!(\"LAB grid start={} width={w} rows={rows} spp={} lanes={} packed={packed} tg={tg_w}x{tg_h} params={}\",params.sample_start,params.sample_count,live,std::mem::size_of::<Params>());\n"
+   ],
+   [
+    7233,
+    7234,
+    "                let enc = cb.computeCommandEncoder().ok_or(\"compute encoder\")?;\n",
+    "                let enc = meter::encoder(&cb, \"fused\")?;\n"
+   ],
+   [
+    7268,
+    7269,
+    "                        enc.setBuffer_offset_atIndex(Some(b), 0, i);\n",
+    "                        if first==0 && params.sample_start==0 {meter::buffer(&format!(\"slot{i}\"), b);} enc.setBuffer_offset_atIndex(Some(b), 0, i);\n"
+   ],
+   [
+    7280,
+    7281,
+    "                            enc.setBuffer_offset_atIndex(Some(b), 0, 23 + i);\n",
+    "                            if first==0 && params.sample_start==0 {meter::buffer(&format!(\"slot{}\",23+i), b);} enc.setBuffer_offset_atIndex(Some(b), 0, 23 + i);\n"
+   ],
+   [
+    7283,
+    7284,
+    "                    enc.setBuffer_offset_atIndex(Some(&b_partners), 0, 30);\n",
+    "                    if first==0 && params.sample_start==0 {meter::buffer(\"slot30\", &b_partners);} enc.setBuffer_offset_atIndex(Some(&b_partners), 0, 30);\n"
+   ],
+   [
+    7436,
+    7436,
+    "",
+    "    meter::finish()?;\n    // Two dedicated words between dispatch state [0,20) and fault counters [22,26).\n    if controls.length() != 26*4 || offset != 22*4 || !use_wf || spp != 80\n        || npx != 1280*720 || controls.storageMode() != MTLStorageMode::Shared {\n        return Err(\"unexpected layout for diagnostic ray counts\".into());\n    }\n    let ns = unsafe { std::slice::from_raw_parts(controls.contents().as_ptr().cast::<u32>().add(20),2) };\n    eprintln!(\"LAB rays main={} shadow={}\",ns[0],ns[1]);\n    if let Some(root)=std::env::var_os(\"LAB_FILM\") {\n        let root=std::path::PathBuf::from(root);\n        if adaptive_gpu.is_some() {\n            for (file,buf) in [(\"a.bin\",&acc_a)] {\n                if buf.storageMode()==MTLStorageMode::Shared && buf.length()>=npx*16 {\n                    let data=unsafe {std::slice::from_raw_parts(buf.contents().as_ptr().cast::<u8>(),npx*16)};\n                    std::fs::write(root.join(file),data).map_err(|e|e.to_string())?;\n                }\n            }\n        }\n    }\n\n"
+   ]
+  ],
+  "b71d3f2686466f238ae2943924d98341d4be5c689e9b622930980496387b1155-216bb3e40732f560cd1693bb69aafa7f1b9dd7d2ce945e87edf0b9dba397c348": [
+   [
+    133,
+    133,
+    "",
+    "// opaque_lobe_limit admits only a coat over a conductor or dielectric.\n// Procedural base, roughness and bump do not change the lobe kinds.\n// The other packed pipeline has its own material contract.\nconstant bool WF_PLAIN_OPAQUE = WF_LOBE_LIMIT != 0u && !FC_HAS_TRANSMISSION;\n"
+   ],
+   [
+    1105,
+    1106,
+    "            else c.lobes[1] = l;\n",
+    "            else if (WF_LOBE_LIMIT == 2u || c.n == 1u) c.lobes[1] = l;\n            else c.lobes[2] = l;\n"
+   ],
+   [
+    1282,
+    1282,
+    "",
+    "#ifdef NB_PACKED_LOBES\n    if (!WF_PLAIN_OPAQUE && ((m.flags & 256u) || (second && sheen_layer.w > 0.f))) {\n#else\n"
+   ],
+   [
+    1283,
+    1283,
+    "",
+    "#endif\n"
+   ],
+   [
+    1325,
+    1325,
+    "",
+    "#ifdef NB_PACKED_LOBES\n    if (!WF_PLAIN_OPAQUE && (m.flags & 512u)) {\n#else\n"
+   ],
+   [
+    1326,
+    1326,
+    "",
+    "#endif\n"
+   ],
+   [
+    1336,
+    1336,
+    "",
+    "#ifdef NB_PACKED_LOBES\n    if (!WF_PLAIN_OPAQUE && (m.flags & 4096u)) {\n#else\n"
+   ],
+   [
+    1337,
+    1337,
+    "",
+    "#endif\n"
+   ],
+   [
+    1354,
+    1354,
+    "",
+    "#ifdef NB_PACKED_LOBES\n        if (!WF_PLAIN_OPAQUE && (m.flags & 32u)) {\n#else\n"
+   ],
+   [
+    1355,
+    1355,
+    "",
+    "#endif\n"
+   ],
+   [
+    1533,
+    1533,
+    "",
+    "#ifdef NB_PACKED_LOBES\n    if (!WF_PLAIN_OPAQUE) {\n#endif\n"
+   ],
+   [
+    1565,
+    1565,
+    "",
+    "#ifdef NB_PACKED_LOBES\n    }\n#endif\n"
+   ],
+   [
+    1923,
+    1924,
+    "    if (WF_LOBE_LIMIT == 2u) {\n",
+    "    if (WF_LOBE_LIMIT == 2u || WF_LOBE_LIMIT == 3u) {\n"
+   ],
+   [
+    1925,
+    1925,
+    "",
+    "        if (WF_LOBE_LIMIT == 3u && c.n == 3u && !(target < c.lobes[0].sw + c.lobes[1].sw)) {\n            li = 2u;\n            return c.lobes[2];\n        }\n"
+   ],
+   [
+    2036,
+    2036,
+    "",
+    "#ifdef NB_PACKED_LOBES\n    if (!WF_PLAIN_OPAQUE && l.kind == K_FIBER) {\n#else\n"
+   ],
+   [
+    2037,
+    2037,
+    "",
+    "#endif\n"
+   ],
+   [
+    2038,
+    2038,
+    "",
+    "#ifdef NB_PACKED_LOBES\n    } else if (!WF_PLAIN_OPAQUE && l.kind == K_TRANSLUCENT) {\n#else\n"
+   ],
+   [
+    2039,
+    2039,
+    "",
+    "#endif\n"
+   ],
+   [
+    2041,
+    2041,
+    "",
+    "#ifdef NB_PACKED_LOBES\n    } else if (!WF_PLAIN_OPAQUE && l.kind == K_SHEEN) {\n#else\n"
+   ],
+   [
+    2042,
+    2042,
+    "",
+    "#endif\n"
+   ],
+   [
+    2047,
+    2047,
+    "",
+    "#ifdef NB_PACKED_LOBES\n    } else if(!WF_PLAIN_OPAQUE && l.kind==K_CONE){\n#else\n"
+   ],
+   [
+    2048,
+    2048,
+    "",
+    "#endif\n"
+   ]
+  ],
+  "b8c58b3b635e56937f4005bdac9fa2ddbb9dfeba2bf3ee448217fc0ea43b2284-24b2c1ad6c91a03ee2192ada759550e55ebb4a41d8897caf4f8507057c8afbef": [
+   [
+    1392,
+    1393,
+    "            debug_assert!(self.lobe_limit <= 2 && self.rect_entries == 0 && self.animation_lights == 0);\n",
+    "            debug_assert!(self.lobe_limit <= 3 && self.rect_entries == 0 && self.animation_lights == 0);\n"
+   ],
+   [
+    2187,
+    2188,
+    "            debug_assert!(has_transmission);\n",
+    "            debug_assert!(shade.lobe_limit <= 3 && (!has_transmission || shade.lobe_limit <= 2));\n"
+   ],
+   [
+    2189,
+    2190,
+    "                .get_or_init(|| (0..(2 << 10)).map(|_| OnceLock::new()).collect())\n",
+    "                .get_or_init(|| (0..(3 << 10)).map(|_| OnceLock::new()).collect())\n"
+   ],
+   [
+    3319,
+    3320,
+    "    for lobe_limit in [1, 2] {\n",
+    "    for lobe_limit in [1, 2, 3] {\n"
+   ],
+   [
+    3596,
+    3596,
+    "",
+    "}\n\n// In the map-free opaque wavefront, procedural inputs only change base,\n// roughness and normal. The coat is additive. A full metal absorbs the\n// substrate, otherwise both specular and diffuse must fit. Leave mixed\n// conductors and all graph closures on their original shader.\nfn opaque_lobe_limit(mats: impl Iterator<Item = ([f32; 4], u32, u32)>) -> u32 {\n    let mut limit = 0;\n    for ([metal, ior, transmission, coat], flags, proc_id) in mats {\n        if flags & !1 != 0 || proc_id > 6 || transmission != 0. || !ior.is_finite() || ior <= 0.\n            || !coat.is_finite() || !(0.0..=1.0).contains(&coat) || !(metal == 0. || metal == 1.)\n        {\n            return 0;\n        }\n        let substrate = if metal == 1. || ior == 1. { 1 } else { 2 };\n        limit = limit.max(substrate + u32::from(coat > 0.));\n    }\n    limit\n}\n\n#[test]\nfn opaque_bound_counts_coating_and_keeps_procedural_surfaces() {\n    let fabric = ([0., 1.5, 0., 0.], 1, 1);\n    let coat = ([0., 1.5, 0., 1.], 0, 0);\n    let alloy = ([1., 1.5, 0., 0.5], 0, 5);\n    assert_eq!(opaque_lobe_limit([].into_iter()), 0);\n    assert_eq!(opaque_lobe_limit([fabric, alloy].into_iter()), 2);\n    assert_eq!(opaque_lobe_limit([coat, alloy, fabric].into_iter()), 3);\n    for bad in [\n        ([0.5, 1.5, 0., 1.], 0, 0),\n        ([0., 1.5, 0.01, 0.], 0, 0),\n        ([0., 1.5, 0., f32::NAN], 0, 0),\n        ([0., f32::INFINITY, 0., 0.], 0, 0),\n        (fabric.0, 2, 0),\n        (fabric.0, 256, 1),\n        (fabric.0, 0, 7),\n    ] {\n        assert_eq!(opaque_lobe_limit([fabric, bad].into_iter()), 0);\n    }\n"
+   ],
+   [
+    5950,
+    5950,
+    "",
+    "        } else if can_specialize && !has_transmission && !directional && !track_emitters && !walk\n            && !crate::pathtracer::physics_reference() && progress.stride == 0 && !attempt.recovering()\n            && !lean && !preset && flat_end == 0\n            && neoblender_ir::envvar::var(\"STILL_OPAQUE_LOBES\").as_deref() == Ok(\"1\")\n            && !matches!(neoblender_ir::envvar::var(\"CORE_RECT\").as_deref(), Ok(\"1\" | \"2\"))\n        {\n            opaque_lobe_limit(mats.iter().map(|m| (m.p1, m.flags, m.proc_)))\n"
+   ],
+   [
+    10515,
+    10515,
+    "",
+    "        let opaque = |lobe_limit| {\n            let shade = ShadeSpec { directional: true, lobe_limit, ..Default::default() };\n            g.wf_spec(false, false, false, false, false, false, shade, false, false, 0).unwrap()\n        };\n        let triple = opaque(3);\n        assert!(!std::ptr::eq(triple, layered));\n        for n in [1, 2] {\n            let plain = opaque(n);\n            assert!(!std::ptr::eq(plain, transmission(n)));\n            assert!(!std::ptr::eq(plain, triple));\n            assert!(std::ptr::eq(plain, opaque(n)));\n        }\n        assert!(std::ptr::eq(triple, opaque(3)));\n"
+   ]
+  ],
+  "020e0c2f19fa8261fef1c5eb0dc0975907c5f42ae56c07344febad9997211fce-8f8b8321958b6cbf00f25f2743fadba4e990f65dc462d34ec89d114fa5a9f499": [
+   [
+    1408,
+    1409,
+    "            debug_assert!(self.lobe_limit <= 3 && self.rect_entries == 0 && self.animation_lights == 0);\n",
+    "            debug_assert!(self.lobe_limit <= 3 && self.rect_entries <= MAX_RECT_ENTRIES && self.animation_lights == 0);\n"
+   ],
+   [
+    1828,
+    1829,
+    "    /// Two packed layouts. Don't allocate new slots for ordinary materials.\n",
+    "    /// Packed loops share a slot layout. Only allocate a bank on first use.\n"
+   ],
+   [
+    1830,
+    1830,
+    "",
+    "    wf_packed_rect: [OnceLock<WfSlots>; MAX_RECT_ENTRIES as usize],\n"
+   ],
+   [
+    2248,
+    2249,
+    "        let slots = if shade.lobe_limit != 0 {\n",
+    "        let slots = if shade.lobe_limit != 0 && shade.rect_entries != 0 {\n            // Keep the dynamic-light entry and each exact selection count\n            // disjoint across consecutive scenes on the same Metal device.\n            debug_assert!(!has_transmission && !shade.projected && shade.lobe_limit <= 3);\n            self.wf_packed_rect[shade.rect_entries as usize - 1]\n                .get_or_init(|| (0..(3 << 10)).map(|_| OnceLock::new()).collect())\n        } else if shade.lobe_limit != 0 {\n"
+   ],
+   [
+    2591,
+    2591,
+    "",
+    "        wf_packed_rect: std::array::from_fn(|_| OnceLock::new()),\n"
+   ],
+   [
+    6076,
+    6076,
+    "",
+    "                Err(_) if lobe_limit != 0 && !has_transmission\n                    && neoblender_ir::envvar::var(\"STILL_OPAQUE_RECT\").as_deref() == Ok(\"1\") => 1,\n"
+   ],
+   [
+    10661,
+    10661,
+    "",
+    "        let rect = |rect_entries| {\n            let shade = ShadeSpec { directional: true, lobe_limit: 3, rect_entries, ..Default::default() };\n            g.wf_spec(false, false, false, false, false, false, shade, false, false, 0).unwrap()\n        };\n        let small = rect(1);\n        let large = rect(MAX_RECT_ENTRIES);\n        assert!(!std::ptr::eq(triple, small));\n        assert!(!std::ptr::eq(small, large));\n        assert!(!std::ptr::eq(triple, large));\n        assert!(std::ptr::eq(small, rect(1)));\n        assert!(std::ptr::eq(large, rect(MAX_RECT_ENTRIES)));\n"
+   ]
+  ],
+  "ccb672c8b6c8b9b2f53d71eec5380287e2f63b0324fdc32aadd9cdf74000681d-41a0b7827b19b752082e003af258cca091a23a4f6ee4710e13d2d2c1f3873e92": [
+   [
+    1824,
+    1824,
+    "",
+    "#ifdef NB_PACKED_LOBES\n    // Every eligible lobe evaluates to zero across the surface. The sole\n    // diffuse case has unit exit attenuation and still uses its actual\n    // proposal weight. Keep multiply/divide order and light visibility.\n    if (WF_PLAIN_OPAQUE && !diffuse_share) {\n        if (geo_trans) return float4(0);\n        if (c.n == 1u && c.lobes[0].kind == K_DIFFUSE) {\n            if (hidden & RV_DIFFUSE) return float4(0);\n            Lobe l = c.lobes[0];\n            l.kind = K_DIFFUSE;\n            float4 r = eval_lobe(l, wi, wo, false, true);\n            return float4(r.xyz, c.sw_sum > 0.f ? (l.sw * r.w) / c.sw_sum : 0.f);\n        }\n    }\n#endif\n"
    ]
   ]
  }

@@ -54,3 +54,18 @@ python3 -B "$report/check_panels.py"
 [测试日志](integration-tests.txt) · [各实测程序的渲染测试](checks.csv)
 
 r4z 对应 `a4e85ec1`。trialproduct 和 trialblock 各自只为连续换种子和诊断调整示例入口。r4z 共 164 项不同的渲染测试，执行 166 次，其中 3 个测试记录了 Metal API 校验开启。没有在本机验证 M4 Pro 的设备恢复问题。追加验证的音箱与香水使用 1709、8867、3209，另有本轮前三种子的正反序对照。
+
+## 音箱集成复验
+
+1. 最小取用顺序是 `95907607` 的渲染基础上叠 `52e51b2a` 和 `ef547c17`。本轮只取这两笔的测试程序记为 r4m。本支完整候选记为 r4k。旧的阈值试验 `72aac8f5` 不在最小取用范围内。计时入口的复用检查单独在 `2db9423f`。
+2. [公共参数](opaque-flags.json)来自两票 12 个 r4k 子进程。每项都核对过实际测量记录，并经 `release_policy.validate_product` 检查。执行器会清空父进程的 `NB_` 和 `HB_`，须将参数放进子进程的 flags。保持工程自己的 `NB_SCENE_TRANSPORT` 和种子注入。旧的 `stills.product` 路径预置的 64 上限和显式 core 不适用。保持原有设备恢复停机和命令时长策略。
+3. 1280 × 720、上限 80、每个进程 4 次完整调用，用最后一次输出做线性评分。额外的参数和种子均写入实际请求。每帧核实 `nb: packed directional lobe limit=3`、四次自适应检查和 OIDN 执行。没有这个日志就不能据此判定此项优化生效。验证基线时移除 `NB_STILL_OPAQUE_LOBES`，其余相同。
+4. 同票重新测 Cycles 原 32 样本对照。相同的高样本参考和 365、2027、7919 三种子正反交替，再对 1709、8867、3209 单开一张完整票。各自计首帧、热帧和评分图对应的最后一帧。集成分支如已有稳定性策略，必须在新旧版本两端保持一致。
+
+诊断票的额外改动只存在于独立构建。先在 `ef547c17` 的副本使用 `reports/lagging-speed/r3/probe/instrument.py`，再用 [count_rays.py](probe/count_rays.py) 增加两个计数字。仪器模块为 R3 的 `probe/meter.rs`，独立构建名为 meterk。诊断结果和正式计时不共用任何一帧。
+
+```sh
+report=reports/lagging-speed/r4
+python3 -B "$report/probe/ray_stats.py" "$report"
+python3 -B "$report/probe/sound_check.py" "$report" kernel4/AC holdkernel/AC kernel4/BC holdkernel/BC
+```

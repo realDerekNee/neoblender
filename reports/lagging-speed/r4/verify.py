@@ -61,6 +61,9 @@ def check_run(row,base=None):
     if code=='s':
         assert int(row['seed']) in ((1709,8867,3209) if row['batch'].startswith('hold') else (365,2027,7919))
         assert int(row['cap'])==80 and opts['NB_ADAPTIVE']==.03
+        if row['program']=='r4k' and row['batch'] in ('kernel4','holdkernel'):
+            common=json.loads((ROOT/'opaque-flags.json').read_text())
+            assert opts==dict(common,SEED=int(row['seed']))
         if row['batch'] in ('kernel4','holdkernel','rect4','short4','late4','holdshort','plain4','holdplain','holdrect','cost4','holdcost'):
             assert not opts.get('NB_STILL_PRECISION')
             assert [a[0] for a in active]==[16,32,48,64] and row['compact']=='False'
@@ -128,6 +131,7 @@ def main(base=None):
     for ticket,group in sets.items():
         lease=leases[ticket]
         assert lease['outcome']=='accepted'
+        assert lease['worker_receipt']=='exit 0 during [] end []'
         for field in ['other_start','other_during','other_end']:assert json.loads(lease[field])==[]
         assert len({(z['reference_sha'],z['batch'],z['code']) for z in group})==1
         c,=[z for z in group if z['arm']=='Cycles']
