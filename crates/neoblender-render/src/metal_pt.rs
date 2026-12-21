@@ -7376,7 +7376,7 @@ fn render_attempt(
     let glass_detail = has_guides && !core && use_wf && !nodes && !raster && !nn
         && !has_volume && !has_transparent && has_transmission && !crate::pathtracer::physics_reference()
         && npx == film_npx && progress.stride == 0 && adaptive.is_some() && spp >= 64
-        && matches!(neoblender_ir::envvar::var("STILL_GLASS_DETAIL").as_deref(), Ok("1" | "edge" | "rgb"))
+        && matches!(neoblender_ir::envvar::var("STILL_GLASS_DETAIL").as_deref(), Ok("1" | "edge" | "rgb" | "tangent" | "contrast" | "full"))
         && mats.iter().any(|m| m.p1[2] > 0.5 && m.base[3] == 0.);
     if glass_detail && dbg {
         eprintln!("nb: variance-aware glass detail");
