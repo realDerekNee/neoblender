@@ -126,7 +126,7 @@ def run(args):
     def cycles(sweep):
         row = blender("cycles", "project.py",
                       dict(cfg, src=str(blend), backend="cycles", rigs=False, debug=False,
-                           dest=str(dest), compositor="project", sweep=sweep))
+                           dest=str(dest), compositor="project", sweep=sweep, cycles_control=True))
         if not (row["persistent"] and row["transport"]["rt"] == "ON"
                 and row["transport"]["backend"] == "GPU"):
             raise RuntimeError("expected resident Cycles Metal RT")
