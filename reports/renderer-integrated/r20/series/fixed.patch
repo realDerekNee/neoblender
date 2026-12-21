@@ -1,0 +1,34 @@
+diff --git a/crates/neoblender-render/src/huge/instanced/bands.rs b/crates/neoblender-render/src/huge/instanced/bands.rs
+index 8cb8dfd7..3e36c6a3 100644
+--- a/crates/neoblender-render/src/huge/instanced/bands.rs
++++ b/crates/neoblender-render/src/huge/instanced/bands.rs
+@@ -12,8 +12,8 @@ impl Scheduler {
+     pub(super) fn new(capacity: u32, paths_per_row: u32) -> Self {
+         // Start small before the device has supplied any timing evidence.
+         // The first submission is real work, including on a cold frame.
+-        let rows = ((1 << 17) / paths_per_row).clamp(1, capacity);
+-        Self { capacity, rows }
++        let _ = paths_per_row;
++        Self { capacity, rows:capacity }
+     }
+ 
+     pub(super) fn next_rows(&self, remaining: u32) -> u32 {
+@@ -21,16 +21,8 @@ impl Scheduler {
+     }
+ 
+     pub(super) fn observe(&mut self, rows: u32, gpu_ms: f64) {
+-        if !gpu_ms.is_finite() || gpu_ms <= 0. {
+-            return;
+-        }
+-        // Shrink immediately on a slow band. Only grow on a full band,
+-        // at most twofold. The short tail also pays the full-frame resolve,
+-        // so never extrapolate a throughput increase from it.
+-        if gpu_ms > 1.25 * TARGET_MS || (gpu_ms < 0.75 * TARGET_MS && rows == self.rows) {
+-            let estimate = (rows as f64 * TARGET_MS / gpu_ms) as u32;
+-            self.rows = estimate.clamp(1, self.capacity.min(self.rows * 2));
+-        }
++        let _ = (rows,gpu_ms);
++
+     }
+ }
+ 

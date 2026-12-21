@@ -1,0 +1,10 @@
+name,commit,tree
+older,R19-older,17a1ed98f89499cb87f0c54cd1f17a671311c33c
+aux,R19-aux,22bb78e2b48de9ff2caa7a69f3f8e50f0a087e8b
+s79,R19-s79,41ec8db5aeb417e0a2495f88fbb968e288d975bb
+s2a,R19-s2a,33100e7c89ddbcfe68b8e8ef8a0f3b5ea9446fe5
+prior,R19-candidate,1c1f9b580dd9c610f61085f1f0be0b73036fe41b
+oldVis,R19-visibleSerial,8c43be7eb35ad4fedba168adaef55f78c16bab9f
+oldDensity,R19-density,e2357a441336d713388282e1f8f3dd59599ebb09
+oldExact,R19-exactOff,9da229c230da647afe5a57e45dbe56c12aba79a0
+fixed,local-prior,b079731b452a6b8d671b8073ae9645512734dc03

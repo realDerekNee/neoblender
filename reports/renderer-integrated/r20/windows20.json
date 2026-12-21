@@ -1,0 +1,173 @@
+{
+  "metric": "mean(abs(uint8_display_as_float_RGB - (ref233+ref9941)/2))",
+  "gate": "every ROI every seed Neo<=Cycles32, missing fails",
+  "xywh": "top left inclusive native pixels",
+  "seeds": [
+    17431,
+    7927
+  ],
+  "columns": [
+    "256:233",
+    "256:9941",
+    "32:timed",
+    "12:guided"
+  ],
+  "rois": {
+    "raceC": {
+      "scene": "Racing car",
+      "size": [
+        1963,
+        1080
+      ],
+      "location_only": "r18/evidence/raceC/ref/256-233.png",
+      "sha256": "54d085e47467564e04f98255c955d6f5e5f45dfcc269e4876fe7273bdea9fe1c",
+      "boxes": [
+        [
+          "instruments",
+          624,
+          440,
+          288,
+          144
+        ],
+        [
+          "treads",
+          1064,
+          602,
+          288,
+          144
+        ],
+        [
+          "chassis",
+          684,
+          690,
+          288,
+          144
+        ],
+        [
+          "hose",
+          1188,
+          350,
+          288,
+          144
+        ]
+      ]
+    },
+    "barcaC": {
+      "scene": "Barcelona Pavilion",
+      "size": [
+        1920,
+        1080
+      ],
+      "location_only": "r14/final2/final/huge/barcelona-pavilion/ref/256-233.png",
+      "sha256": "21771debc02b5f9cfd222aa3d05fba9bc9990fd2d9ddbef1ea6060ec57806e8c",
+      "boxes": [
+        [
+          "foliage",
+          548,
+          398,
+          288,
+          144
+        ],
+        [
+          "glass",
+          922,
+          382,
+          288,
+          144
+        ],
+        [
+          "chairs",
+          1354,
+          446,
+          288,
+          144
+        ],
+        [
+          "water lilies",
+          1024,
+          832,
+          288,
+          144
+        ]
+      ]
+    },
+    "loneC": {
+      "scene": "Lone Monk",
+      "size": [
+        1440,
+        1080
+      ],
+      "location_only": "r14/final2/final/huge/lone-monk/ref/256-233.png",
+      "sha256": "8c04895af5adf7799def0f5d2ba6c4bb92558e26d63f1a10c6dc5b09e73c5bcb",
+      "boxes": [
+        [
+          "clerestory",
+          494,
+          191,
+          288,
+          144
+        ],
+        [
+          "tiles",
+          740,
+          389,
+          288,
+          144
+        ],
+        [
+          "portal",
+          578,
+          493,
+          288,
+          144
+        ],
+        [
+          "cart",
+          0,
+          688,
+          288,
+          144
+        ]
+      ]
+    },
+    "scanlands": {
+      "scene": "Scanlands",
+      "size": [
+        2538,
+        1080
+      ],
+      "location_only": "r17/scan/cycles/32-17431.png",
+      "sha256": "eb625150f4b6bedf247c3b9022ccdc8b024bf42e846e9dc5eaa82b4779a6eff3",
+      "boxes": [
+        [
+          "roofs",
+          1520,
+          283,
+          288,
+          144
+        ],
+        [
+          "ramparts",
+          1764,
+          430,
+          288,
+          144
+        ],
+        [
+          "trees",
+          585,
+          71,
+          288,
+          144
+        ],
+        [
+          "wake",
+          293,
+          438,
+          288,
+          144
+        ]
+      ]
+    }
+  }
+}
