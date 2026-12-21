@@ -40,6 +40,23 @@ class Integration(unittest.TestCase):
         for kind in ("K_FIBER", "K_TRANSLUCENT", "K_SHEEN", "K_CONE"):
             self.assertRegex(metal, rf"!WF_PLAIN_OPAQUE && l\.kind\s*==\s*{kind}\b")
 
+    def test_packed_diffuse_eval_preserves_visibility_and_pdf(self):
+        # Slot zero holds the sole lobe in the packed layout. A caller
+        # requesting the diffuse posterior must reach the full loop.
+        self.assertIn("self.directional && !self.fixed_lobes && !self.inline_rays", host)
+        body = metal.split("inline float4 eval_closure(", 1)[1]
+        fast = body.split("#ifdef NB_PACKED_LOBES", 1)[1].split("#endif", 1)[0]
+        checks = (
+            "if (WF_PLAIN_OPAQUE && !diffuse_share)",
+            "if (geo_trans) return float4(0);",
+            "if (c.n == 1u && c.lobes[0].kind == K_DIFFUSE)",
+            "if (hidden & RV_DIFFUSE) return float4(0);",
+            "eval_lobe(l, wi, wo, false, true)",
+            "(l.sw * r.w) / c.sw_sum",
+        )
+        offsets = [fast.index(s) for s in checks]
+        self.assertEqual(offsets, sorted(offsets))
+
     def test_curve_and_fog_features_have_independent_storage(self):
         self.assertNotIn("m.flags |= 1 << 27", host)
         self.assertNotIn("m.flags & (1u << 27)", metal)

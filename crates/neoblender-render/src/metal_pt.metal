@@ -1822,6 +1822,21 @@ inline void add_lobe(thread const Lobe &l, float3 wi, float3 wo, bool trans,
 inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo, uint sampled=0xffffffffu,
                            thread float *diffuse_share=nullptr, uint hidden=0u) {
     bool geo_trans = dot(c.ng, wo) < 0.0f;
+#ifdef NB_PACKED_LOBES
+    // Every eligible lobe evaluates to zero across the surface. The sole
+    // diffuse case has unit exit attenuation and still uses its actual
+    // proposal weight. Keep multiply/divide order and light visibility.
+    if (WF_PLAIN_OPAQUE && !diffuse_share) {
+        if (geo_trans) return float4(0);
+        if (c.n == 1u && c.lobes[0].kind == K_DIFFUSE) {
+            if (hidden & RV_DIFFUSE) return float4(0);
+            Lobe l = c.lobes[0];
+            l.kind = K_DIFFUSE;
+            float4 r = eval_lobe(l, wi, wo, false, true);
+            return float4(r.xyz, c.sw_sum > 0.f ? (l.sw * r.w) / c.sw_sum : 0.f);
+        }
+    }
+#endif
     float3 f = float3(0);
     float pdf = 0.0f;
     float diffuse_pdf = 0.f;
