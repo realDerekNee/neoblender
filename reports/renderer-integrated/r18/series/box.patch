@@ -1,0 +1,62 @@
+diff --git a/bench/huge/instanced.py b/bench/huge/instanced.py
+index 9b533865..607d64a8 100644
+--- a/bench/huge/instanced.py
++++ b/bench/huge/instanced.py
+@@ -414,6 +414,25 @@ def write_tangents(mesh, name, idx, index, fallback=None):
+ 
+ 
+ @timed
++def scalar_vertices(mat, mesh, positions):
++    # Share the static non-color scalar BOX validator and sampler with
++    # production. Never change the evaluated mesh (it may back other instances).
++    production = str(Path(__file__).resolve().parents[1] / "production")
++    sys.path.insert(0, production)
++    try:
++        from surface_maps import displaced_points, displacement_graph
++    finally:
++        sys.path.pop(0)
++    field = displacement_graph(mat, None)
++    if field is None:
++        raise ValueError("unevaluated true displacement " + mat.name)
++    local = displaced_points(positions, data(mesh.vertices, "normal", 3), field)
++    if local.shape != positions.shape or not np.isfinite(local).all():
++        raise ValueError("invalid BOX vertex displacement")
++    stats["scalar_box"] = stats.get("scalar_box", 0) + len(local)
++    return np.ascontiguousarray(local, dtype="<f4")
++
++
+ def mesh_object(o, mesh):
+     if batch:
+         record = batch.get(mesh)
+@@ -438,6 +457,7 @@ def mesh_object(o, mesh):
+         mat = material_override or o.material_slots[slot].material
+         m = bind(mat, lo, hi, o)
+         graph = m["node_graph"]
++        local = p
+         rest = from_rest(getattr(o, "original", None), mesh, graph)
+         if rest is not None:
+             bind_generated(m)
+@@ -450,7 +470,9 @@ def mesh_object(o, mesh):
+                 for n in mat.node_tree.nodes
+             )
+         ):
+-            raise ValueError("unevaluated true displacement " + mat.name)
++            if graph.get("original_coordinates") and rest is None:
++                raise ValueError("missing undeformed coordinates")
++            local = scalar_vertices(mat, mesh, p)
+         idx = loops.ravel()
+         n = len(idx)
+         uv = (
+@@ -503,9 +525,10 @@ def mesh_object(o, mesh):
+             rgba[:, : v.shape[1]] = v
+             rgba.tofile(extra)
+         if batch:
+-            batch.submit(record, loops, None, None, False, tex, local=True)
++            span = record if local is p else (local, *record[1:])
++            batch.submit(span, loops, None, None, False, tex, local=True)
+         else:
+-            np.column_stack([p[cn[idx]], normals[idx], tex]).astype(
++            np.column_stack([local[cn[idx]], normals[idx], tex]).astype(
+                 "<f4", copy=False
+             ).tofile(geom)
+         ids.append(len(assets))

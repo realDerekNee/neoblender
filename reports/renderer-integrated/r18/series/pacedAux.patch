@@ -1,0 +1,325 @@
+diff --git a/crates/neoblender-render/src/huge/instanced.metal b/crates/neoblender-render/src/huge/instanced.metal
+index abf35a01..eaf3a12b 100644
+--- a/crates/neoblender-render/src/huge/instanced.metal
++++ b/crates/neoblender-render/src/huge/instanced.metal
+@@ -2,7 +2,7 @@
+ // Submissions write a fresh sample of Combined, Emit and AO at every pixel.
+ using SceneAS=instance_acceleration_structure;
+ using ProjectHit=intersection_result<triangle_data,instancing,curve_data>;
+-struct Batch{uint w,h,sample,spp,seed,lights,pad0,pad1;};
++struct Batch{uint w,h,sample,spp,seed,lights,pad0,pad1,offset;};
+ // Last lane is a root UV flag for curves, or the linked interior program
+ // offset for triangles with a combined surface/volume boundary.
+ struct ProjectMesh{uint base,count,stride,channel,program,flags,indices,rootOrVolume;};
+@@ -864,6 +864,7 @@ kernel void resolve_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[b
+         device const float4 *channels [[buffer(10)]],device const float4 *programs [[buffer(11)]],
+         device const float *tables [[buffer(12)]],device Frame *film [[buffer(13)]],
+         device const PendingLight *pending [[buffer(17)]],uint2 xy [[thread_position_in_grid]]){
++    xy.y+=batch.offset;
+     SceneBuffers b={cam,lamps,geo,instances,corners,points,roots,arcs,channels,programs,tables};
+ #if NB_FOOTPRINT
+     uint lane=xy.y%NB_GROUP;
+@@ -1134,6 +1135,8 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+ #endif
+         uint2 xy [[thread_position_in_grid]]){
+     SceneBuffers b={cam,lamps,geo,instances,corners,points,roots,arcs,channels,programs,tables};
++    // Primary and resolve offsets count rows including the per-pixel sample lanes.
++    if(!batch.pad1)xy.y+=batch.offset;
+     uint work_id=xy.y*batch.w+xy.x;
+     uint lane=xy.y%NB_GROUP;
+     xy.y/=NB_GROUP;
+@@ -1146,7 +1149,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
+ #endif
+     uint first=0;
+ #if NB_WAVE
+-    uint stage=batch.pad1,tid=work_id;
++    uint stage=batch.pad1,tid=work_id+(stage?batch.offset:0u);
+     if(stage){
+         if(tid>=atomic_load_explicit(active+stage,memory_order_relaxed))return;
+         tid=order[tid];
+diff --git a/crates/neoblender-render/src/huge/instanced.rs b/crates/neoblender-render/src/huge/instanced.rs
+index dfc4fa64..76fd6a42 100644
+--- a/crates/neoblender-render/src/huge/instanced.rs
++++ b/crates/neoblender-render/src/huge/instanced.rs
+@@ -1129,6 +1129,11 @@ fn render_inner<'scope>(
+     // Separate command buffers add overhead; never mix these with timings.
+     let split = std::env::var_os("NB_INSTANCED_TIMESTAMPS").is_some();
+     let mut timestamps = Vec::new();
++    // Bound the ray work per command. Preserve pixel, sample, continuation and RNG indices.
++    let limit = if wave || deferred { 262_144_u32 } else { 65_536_u32 };
++    let bounded = !profile && u64::from(w) * u64::from(h) * u64::from(group) > u64::from(limit);
++    let mut dispatch_count = 0_u64;
++    let mut max_dispatch_ms = 0_f64;
+     let mut frame_updates = Vec::new();
+     // Optional lockstep benchmark. The compositor owns the wall clock,
+     // starts each frame and waits for its fully published film before reading it.
+@@ -1196,19 +1201,39 @@ fn render_inner<'scope>(
+                     let mut boundary = |cb: &mut Obj<dyn MTLCommandBuffer>, name: &str, stage: usize| -> Result<()> {
+                         let span = complete(cb)?;
+                         let ms = (span[1] - span[0]) * 1000.;
+-                        timestamps.push(json!([i, pass, phase, stage, name, ms]));
++                        dispatch_count += 1;
++                        max_dispatch_ms = max_dispatch_ms.max(ms);
++                        if split {
++                            timestamps.push(json!([i, pass, phase, stage, name, ms]));
++                        }
+                         subtotal += ms;
+                         *cb = queue.commandBuffer().ok_or("timestamp")?;
+                         Ok(())
+                     };
+                     for stage in 0..if phase == 0 { stages } else { 1 } {
+-                        let params = [w, h, sample, spp, seed, nlights, mode, stage as u32];
++                        let mut params = [w, h, sample, spp, seed, nlights, mode, stage as u32, 0];
++                        // Every tile of the producer stage has completed before reading its
++                        // shared counter. Sort the full queue once, then visit disjoint slices.
++                        let extent = if stage == 0 {
++                            if phase == 0 || reconstruct { h * group } else { h }
++                        } else if bounded {
++                            let counters = &continuations.as_ref().unwrap().0;
++                            let live = unsafe { counters.contents().as_ptr().cast::<u32>().add(stage).read() };
++                            if live > w * h * group {
++                                return Err("invalid continuation count".into());
++                            }
++                            if live == 0 { break; }
++                            live
++                        } else {
++                            1 // GPU indirect dispatch
++                        };
++                        let step = if !bounded { extent } else if stage > 0 { limit } else { (limit / w).max(1) };
+                         if stage > 0 {
+                             let (active, _, ranks, order, sort, scan, args) = continuations.as_ref().unwrap();
+                             let e = cb.computeCommandEncoder().ok_or("queue length")?;
+                             e.setComputePipelineState(scan);
+                             unsafe {
+-                                e.setBytes_length_atIndex(NonNull::from(&params).cast(), 32, 1);
++                                e.setBytes_length_atIndex(NonNull::from(&params).cast(), std::mem::size_of_val(&params), 1);
+                                 e.setBuffer_offset_atIndex(Some(active), 0, 19);
+                                 e.setBuffer_offset_atIndex(Some(args), 0, 24);
+                             }
+@@ -1222,7 +1247,7 @@ fn render_inner<'scope>(
+                             let e = cb.computeCommandEncoder().ok_or("reorder")?;
+                             e.setComputePipelineState(sort);
+                             unsafe {
+-                                e.setBytes_length_atIndex(NonNull::from(&params).cast(), 32, 1);
++                                e.setBytes_length_atIndex(NonNull::from(&params).cast(), std::mem::size_of_val(&params), 1);
+                                 e.setBuffer_offset_atIndex(Some(active), 0, 19);
+                                 e.setBuffer_offset_atIndex(Some(ranks), 0, 22);
+                                 e.setBuffer_offset_atIndex(Some(order), 0, 23);
+@@ -1237,107 +1262,112 @@ fn render_inner<'scope>(
+                                 boundary(&mut cb, "order", stage)?;
+                             }
+                         }
+-                        let enc = cb.computeCommandEncoder().ok_or("encode")?;
+-                        enc.setComputePipelineState(if phase == 1 {
+-                            &resolve.as_ref().unwrap().1
+-                        } else if mode == 0 || mode > 5 {
+-                            &pso
+-                        } else {
+-                            &replay.as_ref().unwrap().2
+-                        });
+-                        for b in &blas {
+-                            enc.useResource_usage(ProtocolObject::from_ref(&**b), MTLResourceUsage::Read);
+-                        }
+-                        unsafe {
+-                            if let Some((active, queues, ranks, order, ..)) = &continuations {
+-                                enc.setBuffer_offset_atIndex(Some(ranks), 0, 22);
+-                                enc.setBuffer_offset_atIndex(Some(order), 0, 23);
+-                                enc.setBuffer_offset_atIndex(Some(active), 0, 19);
+-                                enc.setBuffer_offset_atIndex(Some(&queues[stage % 2]), 0, 20);
+-                                enc.setBuffer_offset_atIndex(Some(&queues[(stage + 1) % 2]), 0, 21);
++                        for first in (0..extent).step_by(step as usize) {
++                            params[8] = first;
++                            let chunk = step.min(extent - first);
++                            let enc = cb.computeCommandEncoder().ok_or("encode")?;
++                            enc.setComputePipelineState(if phase == 1 {
++                                &resolve.as_ref().unwrap().1
++                            } else if mode == 0 || mode > 5 {
++                                &pso
++                            } else {
++                                &replay.as_ref().unwrap().2
++                            });
++                            for b in &blas {
++                                enc.useResource_usage(ProtocolObject::from_ref(&**b), MTLResourceUsage::Read);
+                             }
+-                            if let Some(g) = &camera_guides {
+-                                enc.setBuffer_offset_atIndex(Some(g), 0, 24);
+-                            }
+-                            if let Some((weights, ..)) = &reconstruction {
+-                                enc.setBuffer_offset_atIndex(Some(weights), 0, 15);
+-                            }
+-                            if let Some((ticket, _)) = &resolve {
+-                                enc.setBuffer_offset_atIndex(Some(ticket), 0, 17);
+-                            }
+-                            if let Some((bank, result, _)) = &replay {
+-                                enc.setBuffer_offset_atIndex(Some(bank), 0, 15);
+-                                enc.setBuffer_offset_atIndex(Some(result), 0, 16);
+-                            }
+-                            enc.setAccelerationStructure_atBufferIndex(Some(&top), 0);
+-                            enc.setBuffer_offset_atIndex(Some(&filter), 0, 18);
+-                            enc.setBytes_length_atIndex(NonNull::from(&params).cast(), 32, 1);
+-                            for (j, b) in [
+-                                &cam,
+-                                &lamps,
+-                                &meta_buffer,
+-                                &placements,
+-                                &corners,
+-                                &points,
+-                                &roots,
+-                                &arcs,
+-                                &channels,
+-                                &program_buffer,
+-                                &tables,
+-                                &film,
+-                                &sobol,
+-                            ]
+-                            .iter()
+-                            .enumerate()
+-                            {
+-                                enc.setBuffer_offset_atIndex(Some(*b), 0, j + 2);
+-                            }
+-                        }
+-                        if stage > 0 {
+-                            let args = &continuations.as_ref().unwrap().6;
+                             unsafe {
+-                                enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+-                                    args,
+-                                    0,
++                                if let Some((active, queues, ranks, order, ..)) = &continuations {
++                                    enc.setBuffer_offset_atIndex(Some(ranks), 0, 22);
++                                    enc.setBuffer_offset_atIndex(Some(order), 0, 23);
++                                    enc.setBuffer_offset_atIndex(Some(active), 0, 19);
++                                    enc.setBuffer_offset_atIndex(Some(&queues[stage % 2]), 0, 20);
++                                    enc.setBuffer_offset_atIndex(Some(&queues[(stage + 1) % 2]), 0, 21);
++                                }
++                                if let Some(g) = &camera_guides {
++                                    enc.setBuffer_offset_atIndex(Some(g), 0, 24);
++                                }
++                                if let Some((weights, ..)) = &reconstruction {
++                                    enc.setBuffer_offset_atIndex(Some(weights), 0, 15);
++                                }
++                                if let Some((ticket, _)) = &resolve {
++                                    enc.setBuffer_offset_atIndex(Some(ticket), 0, 17);
++                                }
++                                if let Some((bank, result, _)) = &replay {
++                                    enc.setBuffer_offset_atIndex(Some(bank), 0, 15);
++                                    enc.setBuffer_offset_atIndex(Some(result), 0, 16);
++                                }
++                                enc.setAccelerationStructure_atBufferIndex(Some(&top), 0);
++                                enc.setBuffer_offset_atIndex(Some(&filter), 0, 18);
++                                enc.setBytes_length_atIndex(NonNull::from(&params).cast(), std::mem::size_of_val(&params), 1);
++                                for (j, b) in [
++                                    &cam,
++                                    &lamps,
++                                    &meta_buffer,
++                                    &placements,
++                                    &corners,
++                                    &points,
++                                    &roots,
++                                    &arcs,
++                                    &channels,
++                                    &program_buffer,
++                                    &tables,
++                                    &film,
++                                    &sobol,
++                                ]
++                                .iter()
++                                .enumerate()
++                                {
++                                    enc.setBuffer_offset_atIndex(Some(*b), 0, j + 2);
++                                }
++                            }
++                            if stage > 0 && bounded {
++                                enc.dispatchThreads_threadsPerThreadgroup(
++                                    MTLSize { width: chunk as usize, height: 1, depth: 1 },
++                                    MTLSize { width: 32, height: 1, depth: 1 },
++                                );
++                            } else if stage > 0 {
++                                let args = &continuations.as_ref().unwrap().6;
++                                unsafe {
++                                    enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
++                                        args,
++                                        0,
++                                        MTLSize {
++                                            width: 32,
++                                            height: 1,
++                                            depth: 1,
++                                        },
++                                    );
++                                }
++                            } else {
++                                enc.dispatchThreads_threadsPerThreadgroup(
+                                     MTLSize {
+-                                        width: 32,
+-                                        height: 1,
++                                        width: w as usize,
++                                        height: chunk as usize,
++                                        depth: 1,
++                                    },
++                                    MTLSize {
++                                        width: if phase == 1 { 16 } else { 8 },
++                                        height: if phase == 1 { 8 } else { 4 },
+                                         depth: 1,
+                                     },
+                                 );
+                             }
+-                        } else {
+-                            enc.dispatchThreads_threadsPerThreadgroup(
+-                                MTLSize {
+-                                    width: w as usize,
+-                                    height: if phase == 0 || reconstruct {
+-                                        (h * group) as usize
+-                                    } else {
+-                                        h as usize
+-                                    },
+-                                    depth: 1,
+-                                },
+-                                MTLSize {
+-                                    width: if phase == 1 { 16 } else { 8 },
+-                                    height: if phase == 1 { 8 } else { 4 },
+-                                    depth: 1,
+-                                },
+-                            );
+-                        }
+-                        enc.endEncoding();
+-                        if split {
+-                            boundary(&mut cb, if phase == 1 { "visibility" } else { "trace_shade" }, stage)?;
++                            enc.endEncoding();
++                            if split || bounded {
++                                boundary(&mut cb, if phase == 1 { "visibility" } else { "trace_shade" }, stage)?;
++                            }
+                         }
+                     }
+                     // Run once, after the last continuation or the deferred visibility pass.
+                     if let (true, Some((weights, accumulated, kernel))) =
+                         (phase == usize::from(deferred), &reconstruction)
+                     {
+-                        let params = [w, h, sample, spp, seed, nlights, 0, 0];
++                        let params = [w, h, sample, spp, seed, nlights, 0, 0, 0];
+                         let enc = cb.computeCommandEncoder().ok_or("reconstruct")?;
+                         enc.setComputePipelineState(kernel);
+                         unsafe {
+-                            enc.setBytes_length_atIndex(NonNull::from(&params).cast(), 32, 1);
++                            enc.setBytes_length_atIndex(NonNull::from(&params).cast(), std::mem::size_of_val(&params), 1);
+                             enc.setBuffer_offset_atIndex(Some(&cam), 0, 2);
+                             enc.setBuffer_offset_atIndex(Some(&film), 0, 13);
+                             enc.setBuffer_offset_atIndex(Some(weights), 0, 15);
+@@ -1380,6 +1410,9 @@ fn render_inner<'scope>(
+                         enc.endEncoding();
+                     }
+                     peak = peak.max(d.currentAllocatedSize());
++                    if bounded && !(phase == usize::from(deferred) && reconstruct) && fold.is_none() {
++                        return Ok(subtotal);
++                    }
+                     let span = complete(&cb)?;
+                     let ms = (span[1] - span[0]) * 1000.;
+                     if split {
+@@ -1515,6 +1548,9 @@ fn render_inner<'scope>(
+         Value::Null
+     };
+     let mut report = json!({"geometry_wait_ms":geometry_wait_ms,"bootstrap_ms":bootstrap_ms,"setup_ms":setup_ms,"timestamps":timestamps,"archive":cache,"staged":staged,"attribute_wait_ms":wait_ms,"texture_ms":texture_ms,"shared_filter":reconstruct,"effective_controls":effective,"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs});
++    report["bounded"] = json!(bounded);
++    report["tile_count"] = json!(dispatch_count);
++    report["max_tile_ms"] = json!(max_dispatch_ms);
+     if clean.is_some() {
+         report["denoise_ms"] = json!(denoise_ms);
+         report["denoiser"] = json!("metal_oidn");

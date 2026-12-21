@@ -1,0 +1,94 @@
+diff --git a/bench/huge/instanced.py b/bench/huge/instanced.py
+index 607d64a8..bbe42ee9 100644
+--- a/bench/huge/instanced.py
++++ b/bench/huge/instanced.py
+@@ -753,16 +753,33 @@ def distance_source(em):
+     return first or second, [float(reach), float(modes[ramp.interpolation_type]), float(first is not None), 0.0]
+ 
+ 
++def emission_law(light):
++    em, curve = distance_source(active(light.node_tree, "OUTPUT_LIGHT"))
++    strength = 1.0
++    if em:
++        if em.type != "EMISSION" or em.mute:
++            raise ValueError("unsupported light closure " + light.name)
++        socket = em.inputs[1]
++        law = source(socket)
++        if law is None:
++            strength = socket.default_value
++        elif (law.type == "LIGHT_FALLOFF" and not law.mute and socket.links[0].from_socket.name == "Quadratic"
++              and not any(law.inputs[k].is_linked for k in ("Strength", "Smooth"))):
++            strength = law.inputs["Strength"].default_value
++            curve[3] = max(0.0, law.inputs["Smooth"].default_value)
++        else:
++            raise ValueError("unsupported light strength " + light.name)
++    return em, curve, strength
++
++
+ def lamp(o, m):
+     light = o.data
+-    em, curve = distance_source(active(light.node_tree, "OUTPUT_LIGHT"))
++    em, curve, strength = emission_law(light)
+     if curve[0] and light.type == "SUN":
+         raise ValueError("unbounded sun ray distance")
+     rgb = np.array(light.color) * light.energy * 2**light.exposure
+     if em:
+-        if em.type != "EMISSION" or em.inputs[1].is_linked:
+-            raise ValueError("linked light " + o.name)
+-        rgb *= np.array(color(em.inputs[0])) * em.inputs[1].default_value
++        rgb *= np.array(color(em.inputs[0])) * strength
+     k = ["AREA", "POINT", "SUN", "SPOT"].index(light.type)
+     axis = m.col[0].xyz
+     other = m.col[1].xyz
+@@ -870,7 +887,8 @@ def publish_programs(dg, cam):
+     for instance in dg.object_instances:
+         o = instance.object
+         if instance.show_self and o.type == "LIGHT":
+-            curved |= bool(distance_source(active(o.data.node_tree, "OUTPUT_LIGHT"))[1][0])
++            _, curve, _ = emission_law(o.data)
++            curved |= bool(curve[0] or curve[3])
+             separate_channels |= bool(o.visible_diffuse) != bool(o.visible_glossy)
+         if instance.show_particles:
+             for ps in o.particle_systems:
+@@ -975,7 +993,7 @@ class Export(bpy.types.RenderEngine):
+                     "assets": assets,
+                     "materials": materials,
+                     "lamps": lamps,
+-                    **({"lamp_curves": lamp_curves} if any(c[0] for c in lamp_curves) else {}),
++                    **({"lamp_curves": lamp_curves} if any(c[0] or c[3] for c in lamp_curves) else {}),
+                     "light_tree": bool(sc.cycles.use_light_tree),
+                     "stats": stats,
+                     "camera": cam,
+diff --git a/crates/neoblender-render/src/huge/instanced.metal b/crates/neoblender-render/src/huge/instanced.metal
+index c31d62dd..0e30cfb2 100644
+--- a/crates/neoblender-render/src/huge/instanced.metal
++++ b/crates/neoblender-render/src/huge/instanced.metal
+@@ -11,11 +11,13 @@ struct Corner{packed_float3 p,n;float2 uv;};
+ #if NB_LAMP_RAMP
+ struct LampData{float4 center,x,y,z,power,weights,ramp;};
+ inline float ray_falloff(float4 ramp,float distance){
+-    if(ramp.x==0.f)return 1.f;
++    float r2=distance*distance;
++    float smoothWeight=ramp.w>0.f?r2/(r2+ramp.w):1.f;
++    if(ramp.x==0.f)return smoothWeight;
+     float u=saturate(distance/ramp.x);
+     if(ramp.y==3.f)u=u*u*u*(10.f+u*(6.f*u-15.f));
+     else if(ramp.y==2.f)u=u*u*(3.f-2.f*u);
+-    return saturate(ramp.z>0.f?1.f-u:u);
++    return smoothWeight*saturate(ramp.z>0.f?1.f-u:u);
+ }
+ #else
+ struct LampData{float4 center,x,y,z,power,weights;};
+diff --git a/crates/neoblender-render/src/huge/instanced.rs b/crates/neoblender-render/src/huge/instanced.rs
+index bcc6f876..d00fcd8a 100644
+--- a/crates/neoblender-render/src/huge/instanced.rs
++++ b/crates/neoblender-render/src/huge/instanced.rs
+@@ -888,7 +888,7 @@ fn render_inner<'scope>(
+         }
+         let mut rows = Vec::with_capacity(lights.len() * 7);
+         for (light, curve) in lights.iter().zip(&spec.lamp_curves) {
+-            if !curve.iter().all(|x| x.is_finite()) || curve[0] < 0.
++            if !curve.iter().all(|x| x.is_finite()) || curve[0] < 0. || curve[3] < 0.
+                 || (curve[0] > 0. && ![1., 2., 3.].contains(&curve[1]))
+                 || ![0., 1.].contains(&curve[2])
+             {

@@ -1,0 +1,66 @@
+diff --git a/bench/huge/bridge/node_graph.py b/bench/huge/bridge/node_graph.py
+index df94b17f..a2c8fc5e 100644
+--- a/bench/huge/bridge/node_graph.py
++++ b/bench/huge/bridge/node_graph.py
+@@ -157,6 +157,7 @@ class Compiler:
+         self.ops, self.leaves = [], []
+         # Automatic displacement uses a tenth of a ray differential.
+         self.bump_width = 0.1
++        self._auto_height = False
+         self.emitted = {}
+         self.seen, self.const = {}, {}
+         self.channels = []
+@@ -199,11 +200,21 @@ class Compiler:
+             self.const[v] = self.emit("constant", rows=[v])
+         return self.const[v]
+ 
++    def displacement_heights(self, socket):
++        # Cycles uses the input normal of Bump while differentiating the
++        # displacement graph. Do not leak that bypass to a shared surface input.
++        previous = self._auto_height
++        try:
++            self._auto_height = self.instanced
++            return [self.input(socket, shift) for shift in range(3)]
++        finally:
++            self._auto_height = previous
++
+     def input(self, socket, shift=0):
+         if not socket.is_linked:
+             return self.literal(socket.default_value)
+         out = socket.links[0].from_socket
+-        key = (out.as_pointer(), shift, self.bump_width if shift else None, tuple(x.as_pointer() for x in self.groups))
++        key = (out.as_pointer(), shift, self._auto_height, self.bump_width if shift else None, tuple(x.as_pointer() for x in self.groups))
+         if key not in self.seen:
+             self.seen[key] = self.output(out, shift)
+         i = self.seen[key]
+@@ -552,6 +563,8 @@ class Compiler:
+                 self.needs.add("MikkTSpace")
+             return self.emit("normal", [get("Color"), get("Strength")], enum(n.space, "TANGENT WORLD OBJECT"))
+         if t == "BUMP":
++            if self._auto_height:
++                return normal()
+             require(not shift, "nested bump")
+             width = n.inputs.get("Filter Width") if self.instanced else None
+             previous = self.bump_width
+@@ -960,7 +973,7 @@ class Compiler:
+                 "unsupported material displacement",
+             )
+             args = self.leaves[0][2]
+-            heights = [self.input(disp.inputs["Height"], shift) for shift in range(3)]
++            heights = self.displacement_heights(disp.inputs["Height"])
+             normal = args[2] if args[2] != self.zero else self.coord("Normal")
+             args[2] = self.emit(
+                 "bump",
+diff --git a/bench/integrated/compat/compat_surface.py b/bench/integrated/compat/compat_surface.py
+index a45e07d3..4c0cef5e 100644
+--- a/bench/integrated/compat/compat_surface.py
++++ b/bench/integrated/compat/compat_surface.py
+@@ -52,7 +52,7 @@ class Extended(Surface):
+         if displacement.type != "DISPLACEMENT":
+             self.note("non-scalar displacement retained as original shading normals")
+         else:
+-            heights = [self.input(displacement.inputs["Height"], k) for k in range(3)]
++            heights = self.displacement_heights(displacement.inputs["Height"])
+             scale = self.input(displacement.inputs["Scale"])
+             normal = displacement.inputs["Normal"]
+             for kind, _, a in self.leaves:

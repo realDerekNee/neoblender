@@ -1,0 +1,48 @@
+{
+  "label": "classSky",
+  "task": "project18",
+  "owner": "5465",
+  "rc": 1,
+  "files": [
+    [
+      "1-capture0/request.json",
+      1432,
+      "995cb3129cd1e36c41131fe5ae36eef9d6da7882a3f59995417cb290cc9b8add"
+    ],
+    [
+      "1-capture0/run.log",
+      12162,
+      "bc34bd89830745d4660e411cdc7be0b71ae055445e0e7b78fcd5eb5788d4c93d"
+    ],
+    [
+      "continuous.json",
+      7992,
+      "af16a275b478710421c7daad1ee84fb5b190c18cdd12dd86d1a3a0c1bcef7eec"
+    ],
+    [
+      "cycles1/32-17431.png",
+      4744727,
+      "f0125ab49f8258c24db7c3de68db568313596c6d3871cf38df65b392443f5afc"
+    ],
+    [
+      "cycles1/request.json",
+      1465,
+      "74cb805c3a5655fc6f8c7fee3e415ab9952cb2bf62656333f87257f630bafd7c"
+    ],
+    [
+      "cycles1/result.json",
+      10302,
+      "bb6743987d3b084210822d20a701fb0a65a0c0974c95058b7e7b38c9184354d7"
+    ],
+    [
+      "cycles1/run.log",
+      12562,
+      "ef515d2f2be44c8bae5c476717eed518bdea4cc234b8e0f3dd234770abd93249"
+    ],
+    [
+      "input.json",
+      1977,
+      "94f08a748ef7e98f8ceb434f9c1900cd27103ebaa374341d39820889b7ecf604"
+    ]
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "label": "inspectClassZip",
+  "task": "inspector18",
+  "owner": "98003",
+  "rc": 0,
+  "files": [
+    [
+      "inspect/request.json",
+      608,
+      "6069d005477877e1434338cdb0711ba7a5e101501accc113d4744604524ea308"
+    ],
+    [
+      "inspect/run.log",
+      7056,
+      "4f2da1f721fcb4399cda7b21ac0cef89cfe1bc6e8ae138a18d997df8c9601c27"
+    ]
+  ]
+}

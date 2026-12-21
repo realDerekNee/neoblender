@@ -1,0 +1,17 @@
+{
+  "source": {
+    "source": "junk-shop/x/junkshop/main.blend",
+    "sha256": "197988106ac3232219cf62d2b26de9541a8326fde960abd0718e043049467afb",
+    "size": 403887400
+  },
+  "scene": "junk",
+  "owner": "96702",
+  "tree": "22bb78e2b48de9ff2caa7a69f3f8e50f0a087e8b",
+  "binary": "f6a765fcf55a3a02c7fa69c7b199d110e3a2026340bc36430ab4bfa3404fcd83",
+  "machine": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                   903048.\nPages active:                                 886758.\nPages inactive:                              2000220.\nPages speculative:                              1907.\nPages throttled:                                   0.\nPages wired down:                             257649.\nPages purgeable:                               18519.\n\"Translation faults\":                    24552089657.\nPages copy-on-write:                      1602410240.\nPages zero filled:                       26511573774.\nPages reactivated:                          35253116.\nPages purged:                               10431458.\nFile-backed pages:                           1922598.\nAnonymous pages:                              966287.\nPages stored in compressor:                   199635.\nPages occupied by compressor:                  98083.\nDecompressions:                             15474152.\nCompressions:                              250887537.\nPageins:                                   117774622.\nPageouts:                                       2092.\nSwapins:                                       49889.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 91%"
+  },
+  "stage": "aux"
+}

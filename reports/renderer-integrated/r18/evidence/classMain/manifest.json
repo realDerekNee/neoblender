@@ -1,0 +1,48 @@
+{
+  "label": "classMain",
+  "task": "project18",
+  "owner": "3437",
+  "rc": 1,
+  "files": [
+    [
+      "1-capture0/request.json",
+      1433,
+      "ac2776be4dc95910726cbfca86c766a52fd85eb834c86203943dcddeb9626429"
+    ],
+    [
+      "1-capture0/run.log",
+      15092,
+      "9adb0abb90c47f1ec171ca458dce7a83428f5f0373f5cbed7af556db9bccdfa8"
+    ],
+    [
+      "continuous.json",
+      7989,
+      "e3864ffb1f6a1667d21c55ae5fddbb195238b17833c6b5690744b1d153106257"
+    ],
+    [
+      "cycles1/32-17431.png",
+      4744734,
+      "572d21f83469e9e9b567502c3d3b92a0d9b12bc504f90b6ca98d9faf716ee043"
+    ],
+    [
+      "cycles1/request.json",
+      1466,
+      "f699ab8b428edf1748b41879d72f04335cb5137c48562ed835fb4ea853ed2ce0"
+    ],
+    [
+      "cycles1/result.json",
+      10300,
+      "8a2a5f7a927624bb1d73fb15e0120f75487e62c77636fbb6fdc4b9ddc8b90eae"
+    ],
+    [
+      "cycles1/run.log",
+      12559,
+      "d3a88d4193384895660e5d9d59e51bb8f1f59419555088b6d9e53ad56adc2d54"
+    ],
+    [
+      "input.json",
+      1976,
+      "ee84cc0c3726412b335d4dab4c7c819fd640cb0a5ff7a31703677922bd804474"
+    ]
+  ]
+}

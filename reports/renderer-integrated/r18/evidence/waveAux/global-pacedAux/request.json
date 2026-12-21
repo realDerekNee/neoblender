@@ -1,0 +1,22 @@
+{
+  "command": [
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/bin/pacedAux/instanced",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/tmp/waveAux-n8ywxquf/global",
+    "12",
+    "17431",
+    "3",
+    "trial"
+  ],
+  "owner": "1702",
+  "head": "df44a88d5a6d3ce8238086c718b6e59df44ed94a",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_MATERIAL_NODES": 1,
+    "NB_PACK_IMAGES": 1,
+    "NB_LARGE_ATLAS": 1,
+    "NB_CLAMP_INDIRECT": 1,
+    "NB_PHYSICS_REFERENCE": 0,
+    "INTEGRATED_FOOTPRINT": 1
+  },
+  "program": "80113536b57325662f46382b596147cfbfca81e686025252f3761a24e3c98e16"
+}

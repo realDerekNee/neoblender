@@ -1,0 +1,78 @@
+{
+  "label": "guardNew",
+  "task": "wavesafety18",
+  "owner": "3225",
+  "rc": 0,
+  "files": [
+    [
+      "buffers.csv",
+      564,
+      "0d735de377fc6825ef6bebbee21078487131dbef17228bcbd1c288bca945db6a"
+    ],
+    [
+      "build/request.json",
+      795,
+      "3e0757fb43353f45c4a5bc6c5daab37e9d4277d8d449f9056433be3d3ec41e71"
+    ],
+    [
+      "build/run.log",
+      1355,
+      "6685508e200371d0cde3489207a0377bccddc203070fdc586789e0deae1dde3e"
+    ],
+    [
+      "global/controls.json",
+      2173,
+      "bbc2555c9b452ba97f77c75409876a9732103a6259c4ca9085f508c2357a58e8"
+    ],
+    [
+      "global/images.json",
+      2,
+      "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    ],
+    [
+      "global/native.json",
+      5337,
+      "c138993cc7b34e92eaae05d297deb0700c9d942ef2b47c696ca5df886af1a29d"
+    ],
+    [
+      "global-capture/request.json",
+      1336,
+      "aaa102082580ec5cfb96d2fd5a94eb85c507a0998e539ecd3a164eea0d2f8a0c"
+    ],
+    [
+      "global-capture/run.log",
+      1720,
+      "beaafaf2e275284eccd9e2d08347cdde5a917c71d77253bedbcfecd51917a260"
+    ],
+    [
+      "global-falloff/request.json",
+      658,
+      "4c197f9df8e336a80b4db8e8e079310f4b03b6b3ad30638f14425e905ae6cc29"
+    ],
+    [
+      "global-falloff/run.log",
+      2130,
+      "66b7692186096bce0c5d9ad35eb5662199d8f9bd21a56a04363bc71581c6a96d"
+    ],
+    [
+      "global-falloff.json",
+      2933,
+      "05786de821fdf5744228f3fbd14bbb53948eef5fbed2bec44c1e8028e2cca203"
+    ],
+    [
+      "global-seeds/request.json",
+      656,
+      "9961a237b6f90ce3a34fdecf3dd938134de386017d7cadba5e715bdeb9f723dc"
+    ],
+    [
+      "global-seeds/run.log",
+      2044,
+      "4d2178357ffe458fd06276136ef288b64565f89208da01d231bc4def84c55b43"
+    ],
+    [
+      "global-test.json",
+      6348,
+      "e4fd6a0690c8e0fc20b4f7b8c72d7100c8bf8433c527dcdc14b8cf5aafc6e2e7"
+    ]
+  ]
+}

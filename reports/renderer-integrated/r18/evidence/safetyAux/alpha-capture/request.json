@@ -1,0 +1,30 @@
+{
+  "command": [
+    "/Applications/Blender.app/Contents/MacOS/Blender",
+    "-b",
+    "--factory-startup",
+    "-Y",
+    "-t",
+    "4",
+    "--python-exit-code",
+    "1",
+    "-P",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/src/bench/integrated/compat/instance_entry.py",
+    "-P",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/src/bench/huge/instanced.py",
+    "--",
+    "{\"scene\": \"alpha\", \"blend\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/tmp/safetyAux-ajtjv15k/inputs/alpha.blend\", \"height\": 405, \"out\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/tmp/safetyAux-ajtjv15k/alpha\", \"profile\": \"scene\", \"view_layer\": \"ViewLayer\", \"bulk_mesh\": true, \"edits\": null, \"seal\": false, \"pillow\": \"/Users/dereknee/Documents/flowith/.worktrees/.nb-venv/lib/python3.12/site-packages\"}"
+  ],
+  "owner": "1307",
+  "head": "df44a88d5a6d3ce8238086c718b6e59df44ed94a",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_MATERIAL_NODES": 1,
+    "NB_PACK_IMAGES": 1,
+    "NB_LARGE_ATLAS": 1,
+    "NB_CLAMP_INDIRECT": 1,
+    "NB_PHYSICS_REFERENCE": 0,
+    "INTEGRATED_FOOTPRINT": 1
+  },
+  "program": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+}

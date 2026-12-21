@@ -1,0 +1,255 @@
+diff --git a/bench/huge/instanced.py b/bench/huge/instanced.py
+index c02e3d79..9b533865 100644
+--- a/bench/huge/instanced.py
++++ b/bench/huge/instanced.py
+@@ -142,6 +142,7 @@ programs = {}
+ materials = []
+ assets = []
+ lamps = []
++lamp_curves = []
+ warnings = []
+ channel_bindings = []
+ stats = {
+@@ -238,6 +239,8 @@ def update_snapshot(dg, cam):
+     if locations.keys() != moved.keys():
+         raise ValueError("missing moved object")
+     if edits.get("lights"):
++        if lamp_curves != snapshot.get("lamp_curves", [[0.0] * 4] * len(lamps)):
++            raise ValueError("distance falloff changed, full capture required")
+         if [a[0] for a in controls["lights"]] != [a[0] for a in previous["lights"]]:
+             raise ValueError("lamp order changed")
+     else:
+@@ -699,9 +702,39 @@ def flush():
+         records.clear()
+ 
+ 
++def distance_source(em):
++    """Recognize a clamped scalar distance ramp mixing emission with an empty socket."""
++    plain = [0.0] * 4
++    if not em or em.type != "MIX_SHADER" or em.mute:
++        return em, plain
++    first, second = (source(em.inputs[i]) for i in (1, 2))
++    if bool(first) == bool(second):
++        return em, plain
++    ramp = source(em.inputs[0])
++    modes = {"LINEAR": 1, "SMOOTHSTEP": 2, "SMOOTHERSTEP": 3}
++    if not (ramp and not ramp.mute and ramp.type == "MAP_RANGE" and ramp.data_type == "FLOAT"
++            and ramp.interpolation_type in modes and ramp.clamp):
++        return em, plain
++    for name, value in (("From Min", 0), ("From Max", 1), ("To Min", 0), ("To Max", 1)):
++        if ramp.inputs[name].is_linked or ramp.inputs[name].default_value != value:
++            return em, plain
++    div = source(ramp.inputs[0])
++    if not (div and not div.mute and div.type == "MATH" and div.operation == "DIVIDE"
++            and not div.inputs[1].is_linked and div.inputs[0].is_linked):
++        return em, plain
++    link = div.inputs[0].links[0]
++    reach = div.inputs[1].default_value
++    if (link.from_node.type != "LIGHT_PATH" or link.from_node.mute or link.from_socket.name != "Ray Length"
++            or not np.isfinite(reach) or reach <= 0):
++        return em, plain
++    return first or second, [float(reach), float(modes[ramp.interpolation_type]), float(first is not None), 0.0]
++
++
+ def lamp(o, m):
+     light = o.data
+-    em = active(light.node_tree, "OUTPUT_LIGHT")
++    em, curve = distance_source(active(light.node_tree, "OUTPUT_LIGHT"))
++    if curve[0] and light.type == "SUN":
++        raise ValueError("unbounded sun ray distance")
+     rgb = np.array(light.color) * light.energy * 2**light.exposure
+     if em:
+         if em.type != "EMISSION" or em.inputs[1].is_linked:
+@@ -721,6 +754,7 @@ def lamp(o, m):
+         k = 4
+     if max(rgb) > 0:
+         controls["lights"].append([light.name_full, light.energy])
++        lamp_curves.append(curve)
+         lamps.append(
+             [
+                 [*m.translation, k],
+@@ -809,9 +843,11 @@ def publish_programs(dg, cam):
+     seen_meshes = set()
+     round_curves = False
+     separate_channels = False
++    curved = False
+     for instance in dg.object_instances:
+         o = instance.object
+         if instance.show_self and o.type == "LIGHT":
++            curved |= bool(distance_source(active(o.data.node_tree, "OUTPUT_LIGHT"))[1][0])
+             separate_channels |= bool(o.visible_diffuse) != bool(o.visible_glossy)
+         if instance.show_particles:
+             for ps in o.particle_systems:
+@@ -837,6 +873,7 @@ def publish_programs(dg, cam):
+             "w": sc.render.resolution_x,
+             "h": sc.render.resolution_y,
+             "round": round_curves,
++            "curved": curved,
+             "separate_channels": separate_channels and not sc.cycles.use_light_tree,
+         },
+         "programs": list(programs.values()),
+@@ -915,6 +952,7 @@ class Export(bpy.types.RenderEngine):
+                     "assets": assets,
+                     "materials": materials,
+                     "lamps": lamps,
++                    **({"lamp_curves": lamp_curves} if any(c[0] for c in lamp_curves) else {}),
+                     "light_tree": bool(sc.cycles.use_light_tree),
+                     "stats": stats,
+                     "camera": cam,
+diff --git a/crates/neoblender-render/src/huge/instanced.metal b/crates/neoblender-render/src/huge/instanced.metal
+index c492e4e2..c31d62dd 100644
+--- a/crates/neoblender-render/src/huge/instanced.metal
++++ b/crates/neoblender-render/src/huge/instanced.metal
+@@ -8,7 +8,18 @@ struct Batch{uint w,h,sample,spp,seed,lights,pad0,pad1,offset;};
+ struct ProjectMesh{uint base,count,stride,channel,program,flags,indices,rootOrVolume;};
+ struct ProjectPlacement{packed_float3 x,y,z,offset;float mesh,mask,random,objectID;};
+ struct Corner{packed_float3 p,n;float2 uv;};
++#if NB_LAMP_RAMP
++struct LampData{float4 center,x,y,z,power,weights,ramp;};
++inline float ray_falloff(float4 ramp,float distance){
++    if(ramp.x==0.f)return 1.f;
++    float u=saturate(distance/ramp.x);
++    if(ramp.y==3.f)u=u*u*u*(10.f+u*(6.f*u-15.f));
++    else if(ramp.y==2.f)u=u*u*(3.f-2.f*u);
++    return saturate(ramp.z>0.f?1.f-u:u);
++}
++#else
+ struct LampData{float4 center,x,y,z,power,weights;};
++#endif
+ struct Frame{
+     float4 rgb,emit,ao;
+ #if NB_CAMERA_PASSES
+@@ -606,6 +617,9 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
+                 v.misPdf=a/max(1.e-20f,total*jac*area);
+             }
+             v.dist=length(delta);v.dir=delta/max(1.e-9f,v.dist);
++#if NB_LAMP_RAMP
++            v.le*=ray_falloff(l.ramp,v.dist);
++#endif
+         }
+         if(reference_lamp(v.shadow,spatialMis,v.mask))v.misPdf*=restricted_probability(count)*total/a;
+ #if NB_PAIR_VISIBILITY
+@@ -662,6 +676,9 @@ inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,floa
+                 area=l.x.w*l.y.w*(kind==4u?.25f*PI_F:1.f);
+             }
+             jac=cosine/(t*t);
++#if NB_LAMP_RAMP
++            scale*=ray_falloff(l.ramp,t);
++#endif
+         }
+         float other=reference_lamp(l.z.w>0.f,spatialMis,uint(l.power.w))?restricted_probability(count)/(area*jac):
+                     light_importance(l,p,receiver)/(total*area*jac);
+diff --git a/crates/neoblender-render/src/huge/instanced.rs b/crates/neoblender-render/src/huge/instanced.rs
+index 3435400c..bcc6f876 100644
+--- a/crates/neoblender-render/src/huge/instanced.rs
++++ b/crates/neoblender-render/src/huge/instanced.rs
+@@ -115,6 +115,8 @@ struct Spec {
+     pixel_filter: footprint::Filter,
+     lamps: Vec<[[f32; 4]; 6]>,
+     #[serde(default)]
++    lamp_curves: Vec<[f32; 4]>,
++    #[serde(default)]
+     light_tree: bool,
+     materials: Vec<Value>,
+     assets: Vec<Shape>,
+@@ -877,7 +879,26 @@ fn render_inner<'scope>(
+     if lights.is_empty() {
+         lights.push([[0.; 4]; 6]);
+     }
+-    let lamps = buf_with(d, &lights).ok_or("lamps")?;
++    // Preserve the original six-vector stride for graphs with no linked falloff.
++    let lamps = if spec.lamp_curves.is_empty() {
++        buf_with(d, &lights)
++    } else {
++        if spec.lamp_curves.len() != nlights as usize {
++            return Err("lamp curve count mismatch".into());
++        }
++        let mut rows = Vec::with_capacity(lights.len() * 7);
++        for (light, curve) in lights.iter().zip(&spec.lamp_curves) {
++            if !curve.iter().all(|x| x.is_finite()) || curve[0] < 0.
++                || (curve[0] > 0. && ![1., 2., 3.].contains(&curve[1]))
++                || ![0., 1.].contains(&curve[2])
++            {
++                return Err("invalid lamp curve".into());
++            }
++            rows.extend_from_slice(light);
++            rows.push(*curve);
++        }
++        buf_with(d, &rows)
++    }.ok_or("lamps")?;
+     let mut camera = spec.camera.to_vec();
+     camera.push([left as f32, top as f32, full.0 as f32, full.1 as f32]);
+     camera.push(world);
+@@ -1788,6 +1809,7 @@ mod tests {
+             border: None,
+             camera: [[0.; 4]; 10],
+             lamps: vec![],
++            lamp_curves: vec![],
+             light_tree: false,
+             materials: vec![m.clone()],
+             assets: vec![],
+diff --git a/crates/neoblender-render/src/huge/instanced/pipeline.rs b/crates/neoblender-render/src/huge/instanced/pipeline.rs
+index edb6f619..4a4ef9fc 100644
+--- a/crates/neoblender-render/src/huge/instanced/pipeline.rs
++++ b/crates/neoblender-render/src/huge/instanced/pipeline.rs
+@@ -13,6 +13,8 @@ pub(super) struct Inputs {
+     pub separate_channels: bool,
+     #[serde(default)]
+     pub pixel_filter: footprint::Filter,
++    #[serde(default)]
++    pub curved: bool,
+ }
+ 
+ impl Inputs {
+@@ -23,6 +25,7 @@ impl Inputs {
+             depth: spec.camera[6][0],
+             radius: spec.camera[7][3],
+             pixel_filter: spec.pixel_filter,
++            curved: !spec.lamp_curves.is_empty(),
+             round: spec.stats.strands > 0,
+             separate_channels: !spec.light_tree && spec.lamps.iter().any(|l| matches!(l[4][3] as u32 & 6, 2 | 4)),
+         }
+@@ -75,6 +78,7 @@ impl Generator<'_> {
+             round,
+             separate_channels,
+             pixel_filter,
++            curved,
+         } = inputs;
+         let Generator {
+             layer_offset,
+@@ -144,7 +148,10 @@ impl Generator<'_> {
+             u8::from(features.generated_shift)
+         );
+         let debug = format!("{debug}#define NB_MIXED_BOUNDARY {}\n", u8::from(features.mixed));
+-        let debug = format!("{debug}#define NB_NODE_QUERIES {}\n", u8::from(features.queries));
++        let mut debug = format!("{debug}#define NB_NODE_QUERIES {}\n", u8::from(features.queries));
++        if curved {
++            debug.push_str("#define NB_LAMP_RAMP 1\n");
++        }
+         let reference = crate::pathtracer::physics_reference();
+         let unclamped = crate::pathtracer::physics_unclamped();
+         let debug = format!("{debug}#define NB_LAYER_BASE {layer_offset}u\n");
+@@ -285,6 +292,7 @@ mod tests {
+                     radius: 1.5,
+                     round: false,
+                     separate_channels: split,
++                    curved: false,
+                     pixel_filter: Default::default(),
+                 },
+                 8,
+@@ -342,6 +350,7 @@ mod tests {
+             radius: 1.5,
+             round: false,
+             separate_channels: false,
++            curved: false,
+             pixel_filter: Default::default(),
+         };
+         for (width, materials) in [(0, 1), (2160, 0), (u32::MAX, 1)] {
+@@ -379,6 +388,7 @@ mod tests {
+                     radius: 1.5,
+                     round: strands,
+                     separate_channels,
++                    curved: false,
+                     pixel_filter: Default::default(),
+                 },
+                 registers,

@@ -1,0 +1,17 @@
+{
+  "source": {
+    "source": "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/input/classroom/classroom.blend",
+    "sha256": "5c526ea3f280566e80253673c9955640527cd0f247ea41b1742620b5bc39f7a4",
+    "size": 32045332
+  },
+  "scene": "classroom",
+  "owner": "5465",
+  "tree": "f2e9102ac72b4bc3ec012c1fdcf416c40d7e1d5a",
+  "binary": "18e21fc7f95238e28dd4442e626720d1113964d57f67ac2e86f03a129bbc9e8d",
+  "machine": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  2038453.\nPages active:                                 870601.\nPages inactive:                               876902.\nPages speculative:                              7329.\nPages throttled:                                   0.\nPages wired down:                             256298.\nPages purgeable:                               12238.\n\"Translation faults\":                    24597610345.\nPages copy-on-write:                      1603379530.\nPages zero filled:                       26559169506.\nPages reactivated:                          35260881.\nPages purged:                               10438637.\nFile-backed pages:                            796191.\nAnonymous pages:                              958641.\nPages stored in compressor:                   199629.\nPages occupied by compressor:                  98082.\nDecompressions:                             15475233.\nCompressions:                              250887537.\nPageins:                                   118111410.\nPageouts:                                       2092.\nSwapins:                                       49889.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 91%"
+  },
+  "stage": "daylight"
+}

@@ -1,0 +1,22 @@
+{
+  "command": [
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/bin/aux/instanced",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/tmp/safetyAux-ajtjv15k/alpha",
+    "12",
+    "17431",
+    "3",
+    "trial"
+  ],
+  "owner": "1307",
+  "head": "22bb78e2b48de9ff2caa7a69f3f8e50f0a087e8b",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_MATERIAL_NODES": 1,
+    "NB_PACK_IMAGES": 1,
+    "NB_LARGE_ATLAS": 1,
+    "NB_CLAMP_INDIRECT": 1,
+    "NB_PHYSICS_REFERENCE": 0,
+    "INTEGRATED_FOOTPRINT": 1
+  },
+  "program": "f6a765fcf55a3a02c7fa69c7b199d110e3a2026340bc36430ab4bfa3404fcd83"
+}

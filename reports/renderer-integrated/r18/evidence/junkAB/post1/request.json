@@ -1,0 +1,31 @@
+{
+  "command": [
+    "/Applications/Blender.app/Contents/MacOS/Blender",
+    "-b",
+    "--factory-startup",
+    "-Y",
+    "-t",
+    "4",
+    "--python-exit-code",
+    "1",
+    "-P",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/baseline/bench/huge/plain_output.py",
+    "--",
+    "{\"scene\": \"main\", \"blend\": \"/Users/dereknee/Documents/flowith/.scene-library/dl/junk-shop/x/junkshop/main.blend\", \"height\": 1080, \"profile\": \"scene\", \"live\": true, \"denoise\": false, \"guides\": false, \"use_denoising\": false, \"seed\": 17431, \"width\": 2160, \"spp\": 12, \"count\": 3, \"layer_sources\": {\"Completo\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/tmp/junkAB-9g2kdd4o/tmpsfzmn3u3/layer0\"}, \"source\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/tmp/junkAB-9g2kdd4o/tmpsfzmn3u3/layer0\", \"out\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/tmp/junkAB-9g2kdd4o/post1\", \"compositor\": \"project\"}"
+  ],
+  "owner": "96702",
+  "head": "22bb78e2b48de9ff2caa7a69f3f8e50f0a087e8b",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_MATERIAL_NODES": 1,
+    "NB_PACK_IMAGES": 1,
+    "NB_LARGE_ATLAS": 1,
+    "NB_CLAMP_INDIRECT": 1,
+    "NB_PHYSICS_REFERENCE": 0,
+    "INTEGRATED_FOOTPRINT": 1,
+    "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+    "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1,
+    "R17_OWN_INSTANCED": "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/bin/aux/instanced"
+  },
+  "program": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+}

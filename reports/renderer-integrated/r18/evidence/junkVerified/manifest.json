@@ -1,0 +1,63 @@
+{
+  "label": "junkVerified",
+  "task": "alternating18",
+  "owner": "98085",
+  "rc": 76,
+  "files": [
+    [
+      "1-capture0/request.json",
+      1416,
+      "21c5069d5c3a671a9463d07d378617c25da72ba19e910062e21541d781882b0c"
+    ],
+    [
+      "1-capture0/result.json",
+      2992,
+      "36350ce231910383ba92abaa6dfddc73e4cfc86eaac1e3af30c685d6320bef8b"
+    ],
+    [
+      "1-capture0/run.log",
+      3718,
+      "ee52e0c966f1737cd51fd180c84b1900df2698fba872a685f8b3f50900fbd63b"
+    ],
+    [
+      "continuous.json",
+      17420,
+      "36754225c584be4ba449f380ee33c2a0523c4c2a7304ea8b28a12b172fedb98f"
+    ],
+    [
+      "cycles1/32-17431.png",
+      7011729,
+      "1b89beb91d2560e47d985ce5bb3daa26b6f55ba622e0a13ee238fa4b5e05341c"
+    ],
+    [
+      "cycles1/request.json",
+      1392,
+      "fdbc74b5c40a548d4722990cd63f71334da9bc7785d5682a67da22169e821701"
+    ],
+    [
+      "cycles1/result.json",
+      6514,
+      "a94404da14c6828dabf7ed1187feca10cc588fa8cdf8f119d26e2c45efe9a537"
+    ],
+    [
+      "cycles1/run.log",
+      5588,
+      "e8f58cb3b5cba7e5202362d6a3aa82854393ba23b5a1a17ac512b684882c9a00"
+    ],
+    [
+      "input.json",
+      1891,
+      "18e944bc5b23d482a30470c73944ebf674bfad2d72b797f5006b0ac0542d1e02"
+    ],
+    [
+      "post1/request.json",
+      1673,
+      "318792e86b9241440291b1d8d33aab75d5f4758d2ea13065f05a99ecdf96ef18"
+    ],
+    [
+      "post1/run.log",
+      2251,
+      "2474d55ca421770f454d33e73d881a520ddfc816d7945be2b9c93a88dce4804e"
+    ]
+  ]
+}

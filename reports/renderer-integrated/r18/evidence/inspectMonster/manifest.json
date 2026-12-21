@@ -1,0 +1,18 @@
+{
+  "label": "inspectMonster",
+  "task": "inspector18",
+  "owner": "97659",
+  "rc": 0,
+  "files": [
+    [
+      "inspect/request.json",
+      626,
+      "dac51f43b0f6109391f408af64f4336556473e0fac5b456e89956c16449ccd8d"
+    ],
+    [
+      "inspect/run.log",
+      3479,
+      "d37a89247cfdbfaa74f0d341ce5cdee162fb0055688588b497fb31e75fa79ad8"
+    ]
+  ]
+}

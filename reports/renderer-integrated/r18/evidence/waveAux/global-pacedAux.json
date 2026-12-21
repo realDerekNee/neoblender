@@ -1,0 +1,146 @@
+{
+  "trace": {
+    "apple9": true,
+    "archive": {
+      "bytes": 1125392,
+      "entries": [
+        "trace_instanced",
+        "order_paths",
+        "dispatch_paths",
+        "reconstruct_instanced"
+      ],
+      "errors": [],
+      "fallback": false,
+      "ir_ms": 328.025417,
+      "key": "00000001000003ff-ca10d53b5c5d8c941a25fee5af4b7ffb",
+      "matched_preview": false,
+      "status": "empty",
+      "total_ms": 1751.297083,
+      "write_ms": 8.162291999999752
+    },
+    "attribute_wait_ms": 4.2e-05,
+    "bootstrap_ms": 0.0,
+    "border": null,
+    "bounded": true,
+    "bvh_ready_ms": 56.302,
+    "camera_passes": null,
+    "compact": true,
+    "continuations": [
+      [
+        189041,
+        52437,
+        17151,
+        2704,
+        151,
+        6
+      ],
+      [
+        189041,
+        52437,
+        17151,
+        2704,
+        151,
+        6
+      ],
+      [
+        189041,
+        52437,
+        17151,
+        2704,
+        151,
+        6
+      ]
+    ],
+    "cycles_directional": true,
+    "device": "Apple M4 Pro",
+    "effective_controls": [
+      [
+        6.0,
+        4.0,
+        4.0,
+        12.0
+      ],
+      [
+        8.0,
+        0.0,
+        1.0,
+        1.5
+      ],
+      [
+        0.0,
+        10.0,
+        1.0,
+        1.0
+      ]
+    ],
+    "environment": null,
+    "geometry_wait_ms": 4.1e-05,
+    "handoff_ms": [
+      1.920541,
+      1.836958,
+      1.773625
+    ],
+    "height": 405,
+    "intervals": [
+      [
+        1190423.57811725,
+        1190423.578289875
+      ],
+      [
+        1190423.5801349168,
+        1190423.580329
+      ]
+    ],
+    "load_ms": 1801.657875,
+    "lobe_slots": 2,
+    "material_queries": true,
+    "max_registers": 8,
+    "max_tile_ms": 10.520375100895762,
+    "metal": 544899072,
+    "metal_rt": true,
+    "ms": [
+      107.56737500000001,
+      84.119833,
+      82.980917
+    ],
+    "pipeline_ready_ms": 1801.557041,
+    "pixel_filter": "BLACKMAN_HARRIS",
+    "prep_ms": 50.753750000000004,
+    "query": true,
+    "replay": null,
+    "resolve_ms": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "ribbon": false,
+    "sample_group": 4,
+    "scattering": false,
+    "seed": 17431,
+    "setup_ms": 49.274708000000004,
+    "shadow_variants": 0,
+    "shadow_vm": false,
+    "shared_film": false,
+    "shared_filter": true,
+    "specialized_layouts": 2,
+    "spp": 12,
+    "staged": false,
+    "stages": 7,
+    "texture_ms": 0.02075,
+    "tile_count": 99,
+    "timestamps": [],
+    "trace_ms": [
+      81.27558417618275,
+      75.38720825687051,
+      74.79529152624309
+    ],
+    "width": 720
+  },
+  "hashes": [
+    "0fc821be74091535efd1b752dd3acd2bf1791c8c6a0e06dca8061ecf6981b041",
+    "0fc821be74091535efd1b752dd3acd2bf1791c8c6a0e06dca8061ecf6981b041",
+    "0fc821be74091535efd1b752dd3acd2bf1791c8c6a0e06dca8061ecf6981b041"
+  ],
+  "tree": "df44a88d5a6d3ce8238086c718b6e59df44ed94a",
+  "max_diff": 0.0
+}

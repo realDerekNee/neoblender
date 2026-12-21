@@ -1,0 +1,18 @@
+{
+  "label": "textureC",
+  "task": "tex18",
+  "owner": "3979",
+  "rc": 0,
+  "files": [
+    [
+      "inspect/request.json",
+      606,
+      "c36a6466394677fbb7b526007a8ba79759a4a1d8ac99445fca39baba24e20207"
+    ],
+    [
+      "inspect/run.log",
+      4681,
+      "bf098974f293848667e9bc70907eb7e28cf75f3e56d420754860f5c337fc8406"
+    ]
+  ]
+}
