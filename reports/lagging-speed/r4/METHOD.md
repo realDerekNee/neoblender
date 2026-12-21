@@ -69,3 +69,16 @@ report=reports/lagging-speed/r4
 python3 -B "$report/probe/ray_stats.py" "$report"
 python3 -B "$report/probe/sound_check.py" "$report" kernel4/AC holdkernel/AC kernel4/BC holdkernel/BC
 ```
+
+## 独立摘取验证
+
+在 `95907607` 基线上按顺序追加，使用独立目录里的原始测试文件。先核对了 249 个 Python 文件和对应的 Git 对象，两个渲染源文件与 r4m 实测快照逐字节相同。用 `python3 -B -m unittest discover -s "$dir/bench/integrated" -p 'test_*.py' -v` 跑四轮，结果可见[分步用例记录](pick-tests.txt)。
+
+| 已取的增量 | 离线通过 | 影响 |
+|---|---:|---|
+| 原始 `95907607` | 75/76 | 老测试还要求缓存数组出现 `WF_VARIANTS * 4` |
+| 加 `52e51b2a`、`ef547c17` | 76/77 | 仍只有相同的老断言失败，新增的材质分支隔离测试通过 |
+| 再加 `41482172` | 77/77 | 只修正旧的静态断言，未改变渲染代码 |
+| 再加 `2db9423f` | 81/81 | 计时入口防误用和相应测试 |
+
+取用本线两笔着色改动时，若集成基线还留有旧断言，应一并取测试修正。下一轮计时仍须显式关闭复用，已在集成线固定这一条件时不必重复应用入口改动。
