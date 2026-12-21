@@ -11,6 +11,8 @@ pub(super) struct Inputs {
     pub round: bool,
     #[serde(default)]
     pub separate_channels: bool,
+    #[serde(default)]
+    pub pixel_filter: footprint::Filter,
 }
 
 impl Inputs {
@@ -20,6 +22,7 @@ impl Inputs {
             h,
             depth: spec.camera[6][0],
             radius: spec.camera[7][3],
+            pixel_filter: spec.pixel_filter,
             round: spec.stats.strands > 0,
             separate_channels: !spec.light_tree && spec.lamps.iter().any(|l| matches!(l[4][3] as u32 & 6, 2 | 4)),
         }
@@ -71,6 +74,7 @@ impl Generator<'_> {
             radius,
             round,
             separate_channels,
+            pixel_filter,
         } = inputs;
         let Generator {
             layer_offset,
@@ -103,7 +107,13 @@ impl Generator<'_> {
         let wave = surface_wave
             || (!profile && shadows.scattering && (1.0..=8.).contains(&depth) && depth.fract() == 0. && within_budget);
 
-        let reconstruct = (deferred || wave) && w >= 2 && h >= 2 && (0.5..=1.5).contains(&radius);
+        // The gather is independent of the continuation and shadow queues.
+        // The 3x3 footprint is only valid for the bounded Harris window.
+        let reconstruct = !profile
+            && pixel_filter == footprint::Filter::BlackmanHarris
+            && w >= 2
+            && h >= 2
+            && (0.5..=1.5).contains(&radius);
         let debug = format!("{debug}#define NB_FOOTPRINT {}\n", u8::from(reconstruct));
 
         let debug = format!(
@@ -257,6 +267,7 @@ mod tests {
                     radius: 1.5,
                     round: false,
                     separate_channels: split,
+                    pixel_filter: Default::default(),
                 },
                 8,
                 &features::Features::default(),
@@ -307,6 +318,7 @@ mod tests {
             radius: 1.5,
             round: false,
             separate_channels: false,
+            pixel_filter: Default::default(),
         };
         for (width, materials) in [(0, 1), (2160, 0), (u32::MAX, 1)] {
             let hint = Hint {
@@ -343,6 +355,7 @@ mod tests {
                     radius: 1.5,
                     round: strands,
                     separate_channels,
+                    pixel_filter: Default::default(),
                 },
                 registers,
                 &features::Features {

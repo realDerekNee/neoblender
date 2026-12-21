@@ -11,7 +11,7 @@ import bpy
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrated"))
-from release_policy import PASS_INDEX, input_passes
+from release_policy import PASS_INDEX, input_passes, layer_samples
 
 start = time.perf_counter()
 job = json.loads(sys.argv[-1])
@@ -70,7 +70,15 @@ if any(n.type == "OUTPUT_FILE" for n in tree.nodes):
     raise ValueError("unexpected output path")
 # Only the source sockets are replaced. The original nodes, groups, masks,
 # socket defaults, OCIO view and output settings stay inside this .blend.
+# Read pass availability with the same transport as the measured control.
+# In particular Blender registers Noisy Image only when both the scene and
+# layer use denoising. A saved link can still exist on an unavailable output.
+if "use_denoising" in job:
+    sc.cycles.use_denoising = job["use_denoising"]
+    for layer in sc.view_layers:
+        layer.update_render_passes()
 expected_passes = input_passes(tree)
+unavailable = []
 images = {}
 for link in list(tree.links):
     if link.from_node.type != "R_LAYERS":
@@ -80,6 +88,11 @@ for link in list(tree.links):
     if link.from_node.scene and link.from_node.scene != sc:
         raise ValueError("cross-scene Render Layers require separate scene captures")
     layer = link.from_node.layer
+    if name == "Noisy Image" and not (sc.cycles.use_denoising and sc.view_layers[layer].cycles.use_denoising):
+        # Leave the original unavailable socket and its consumer untouched.
+        # Blender resolves the inactive link according to the node defaults.
+        unavailable.append((layer, name))
+        continue
     group = images.setdefault(layer, {})
     if index not in group:
         node = tree.nodes.new("CompositorNodeImage")
@@ -89,7 +102,8 @@ for link in list(tree.links):
         node.image.alpha_mode = "PREMUL"
         group[index] = node
     tree.links.new(group[index].outputs["Image"], link.to_socket)
-if {i for group in images.values() for i in group} != expected_passes:
+supplied = {i for group in images.values() for i in group}
+if not images or supplied | {PASS_INDEX[name] for _, name in unavailable} != expected_passes:
     raise ValueError("missing original pass")
 
 # The in-memory image nodes now supply every pass. Even when disconnected,
@@ -131,6 +145,11 @@ if not sources:
 if not images.keys() <= sources.keys():
     raise ValueError("missing view layer source")
 live = {}
+layer_mode = getattr(sc.cycles, "use_layer_samples", "USE")
+budgets = {
+    name: layer_samples(layer_mode, job["spp"], sc.view_layers[name].samples)
+    if job.get("live") else job["spp"] for name in images
+}
 if job.get("live"):
     import atexit
     for layer in images:
@@ -138,7 +157,7 @@ if job.get("live"):
         spec = json.loads((folder / "native.json").read_text())
         if spec.get("view_layer", layer) != layer:
             raise ValueError("incorrect view layer capture")
-        live[layer] = LiveFilm(dict(job, source=str(folder)))
+        live[layer] = LiveFilm(dict(job, source=str(folder), spp=budgets[layer]))
         atexit.register(live[layer].close)
 rows = []
 for i in range(job["count"]):
@@ -165,7 +184,7 @@ for i in range(job["count"]):
             else open_film(paths[layer] if live else Path(sources[layer]) / f"{i}.film", w, h)
         )
         with handle as source:
-            planes[layer] = unpack(source, w, h, job["spp"], group)
+            planes[layer] = unpack(source, w, h, budgets[layer], group)
     normalized = time.perf_counter()
     for layer, group in images.items():
         for j, node in group.items():
@@ -235,7 +254,10 @@ print(
             "cpu_threads": [r.threads_mode, r.threads],
             "requested": requested,
             "prep_ms": prep_ms,
-            "passes": sorted(expected_passes),
+            "passes": sorted(supplied),
+            "unavailable": unavailable,
+            "layer_samples": budgets,
+            "layer_mode": layer_mode,
             "layer_passes": {k: sorted(group) for k, group in images.items()},
             "view": sc.view_settings.view_transform,
             "look": sc.view_settings.look,

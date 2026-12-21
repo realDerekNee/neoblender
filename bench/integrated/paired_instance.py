@@ -1,0 +1,159 @@
+"""Resident instanced path versus Cycles. Run each invocation under the GPU FIFO.
+
+Use a fresh work directory for each input .blend. Run 'reference' and 'capture'
+once, then 'pair' per seed. Only a high-sample reference and scene buffers may
+be reused. Neither the timing nor an image from a previous pair is an input.
+"""
+import argparse
+import hashlib
+import json
+import os
+import statistics
+import subprocess
+import sysconfig
+from pathlib import Path
+
+import numpy as np
+
+from equal_noise import load, passes, score
+from release_policy import layer_samples
+
+ROOT = Path(__file__).resolve().parents[2]
+HUGE = ROOT / "bench/huge"
+COMPAT = ROOT / "bench/integrated/compat"
+CONTROLS = (
+    ("max_bounces", "diffuse_bounces", "glossy_bounces", "transmission_bounces"),
+    ("transparent_max_bounces", "volume_bounces", "blur_glossy", "filter_width"),
+    ("sample_clamp_direct", "sample_clamp_indirect", "caustics_reflective", "caustics_refractive"),
+)
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def read(path, shape, expected):
+    if digest(path) != expected:
+        raise ValueError(f"changed pixels: {path}")
+    return load(path, shape)
+
+
+def check_trace(data, controls, spp, seed):
+    expected = np.array([[controls[k] for k in row] for row in CONTROLS], np.float32)
+    if not (data["metal_rt"] and data["seed"] == seed and data["spp"] == spp
+            and data["pixel_filter"] == controls["pixel_filter_type"]
+            and [data["width"], data["height"]] == controls["res"]
+            and np.array_equal(np.array(data["effective_controls"], np.float32), expected)):
+        raise ValueError("instanced camera, sample budget or transport mismatch")
+
+
+def warm(frames):
+    if len(frames) != 3 or not all(np.isfinite(x) and x > 0 for x in frames):
+        raise ValueError("expected one cold and two complete resident frames")
+    return statistics.median(frames[1:])
+
+
+def run(args):
+    blend = args.blend.resolve(strict=True)
+    base = args.work.resolve()
+    phase = args.action
+    dest = base / (f"pair-{args.seed}-{args.spp}" if phase == "pair" else phase)
+    dest.mkdir(parents=True, exist_ok=False)
+    source = digest(blend)
+    cfg = dict(scene=blend.stem, blend=str(blend), height=1080, profile=args.profile)
+    env = dict(os.environ, NB_MATERIAL_NODES="1", NB_PACK_IMAGES="1", NB_LARGE_ATLAS="1",
+               NB_CLAMP_INDIRECT="1", NB_PHYSICS_REFERENCE="0", INTEGRATED_FOOTPRINT="1")
+
+    def blender(name, script, job, hook=None):
+        cmd = [args.blender, "-b", "--factory-startup", "-Y", "-t", "6", "--python-exit-code", "1"]
+        if hook:
+            cmd.extend(["-P", COMPAT / hook])
+        cmd.extend(["-P", HUGE / script, "--", json.dumps(job)])
+        path = dest / (name + ".log")
+        with path.open("x") as f:
+            subprocess.run(cmd, cwd=ROOT, env=env, stdout=f, stderr=subprocess.STDOUT, check=True)
+        log = path.read_text()
+        if "Metal retry" in log or "GPU Hang" in log:
+            raise RuntimeError("GPU retry")
+        row, = [json.loads(s[7:]) for s in log.splitlines() if s.startswith("RESULT ")]
+        row["source_sha256"] = source
+        (dest / (name + ".json")).write_text(json.dumps(row, indent=2))
+        return row
+
+    def cycles(sweep):
+        row = blender("cycles", "project.py",
+                      dict(cfg, src=str(blend), backend="cycles", rigs=False, debug=False,
+                           dest=str(dest), compositor="project", sweep=sweep))
+        if not (row["persistent"] and row["transport"]["rt"] == "ON"
+                and row["transport"]["backend"] == "GPU"):
+            raise RuntimeError("expected resident Cycles Metal RT")
+        return row
+
+    if phase == "reference":
+        return cycles("256:233:1,256:9941:1")["rows"]
+    ref = base / "reference"
+    refrow = json.loads((ref / "cycles.json").read_text())
+    if source != refrow["source_sha256"] or [(r["spp"], r["seed"]) for r in refrow["rows"]] != [(256, 233), (256, 9941)]:
+        raise ValueError("wrong reference or source project")
+    controls = refrow["transport"]
+    w, h = controls["res"]
+    layers = [name for name, active, _ in controls["layers"] if active]
+    folders = {name: str(base / "capture" / f"layer{i}") for i, name in enumerate(layers)}
+    if phase == "capture":
+        for i, name in enumerate(layers):
+            Path(folders[name]).mkdir()
+            blender(f"capture{i}", "instanced.py",
+                    dict(cfg, view_layer=name, out=folders[name], bulk_mesh=True, edits=None,
+                         seal=False, pillow=sysconfig.get_paths()["purelib"]), "instance_entry.py")
+        return folders
+    if args.seed in (233, 9941):
+        raise ValueError("test seed overlaps reference")
+    for i in range(len(layers)):
+        info = json.loads((base / f"capture/capture{i}.json").read_text())
+        if info["source_sha256"] != source:
+            raise ValueError("wrong scene export")
+    a, b = [read(ref / f"{r['spp']}-{r['seed']}.rgb", (h, w, 3), r["rgb_sha256"]) for r in refrow["rows"]]
+    if np.array_equal(a, b):
+        raise ValueError("reference seeds produced identical frames")
+    target = (a + b) * 0.5
+    del a, b
+    control = cycles(f"32:{args.seed}:3")
+    if any(control[k] != refrow[k] for k in ("transport", "version", "configured", "project_device")):
+        raise ValueError("changed Cycles controls")
+    active = controls["compositor"]
+    if not active and len(layers) != 1:
+        raise ValueError("an inactive compositor needs one output layer")
+    post = blender("post", "composite.py" if active else "plain_output.py",
+                   dict(cfg, live=True, use_denoising=controls["use_denoising"], seed=args.seed, width=w, spp=args.spp, count=3,
+                        layer_sources=folders, source=folders[layers[0]], out=str(dest), compositor="project"),
+                   "compositor_entry.py" if active else None)
+    if any(post[k] != control[k] for k in ("configured", "project_device")):
+        raise ValueError("changed compositor")
+    for name, trace in post.get("layer_traces", {layers[0]: post["trace"]}).items():
+        override, = [samples for layer, enabled, samples in controls["layers"] if layer == name and enabled]
+        budget = layer_samples(post.get("layer_mode", "USE"), args.spp, override)
+        check_trace(trace, controls, budget, args.seed)
+    cr, = control["rows"]
+    neo = score(read(dest / "2.rgb", target.shape, post["rows"][-1]["sha"]), target)
+    cy = score(read(dest / f"32-{args.seed}.rgb", target.shape, cr["rgb_sha256"]), target)
+    wall = [r["ms"] for r in post["rows"]]
+    neo_ms, cy_ms = warm(wall), warm(cr["ms"])
+    result = dict(source_sha256=source, ref=hashlib.sha256(target).hexdigest(), seed=args.seed,
+                  cap=args.spp, neo=neo, cycles=cy, wall=wall, cy_ms=cr["ms"], neo_warm_ms=neo_ms,
+                  cycles_warm_ms=cy_ms, quality=passes(neo, cy), time=neo_ms <= cy_ms,
+                  passed=passes(neo, cy) and neo_ms <= cy_ms)
+    (dest / "score.json").write_text(json.dumps(result, indent=2))
+    return result
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("action", choices=["reference", "capture", "pair"])
+    p.add_argument("blend", type=Path)
+    p.add_argument("work", type=Path)
+    p.add_argument("--blender", default="/Applications/Blender.app/Contents/MacOS/Blender")
+    p.add_argument("--profile", choices=["scene"], required=True)
+    p.add_argument("--seed", type=int, default=17431)
+    p.add_argument("--spp", type=int, default=12)
+    print(json.dumps(run(p.parse_args()), indent=2))

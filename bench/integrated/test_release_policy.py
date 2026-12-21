@@ -4,6 +4,15 @@ import release_policy as policy
 
 
 class ReleasePolicy(unittest.TestCase):
+    def test_layer_budgets(self):
+        self.assertEqual(policy.layer_samples("USE", 12, 70), 70)
+        self.assertEqual(policy.layer_samples("IGNORE", 12, 70), 12)
+        self.assertEqual(policy.layer_samples("BOUNDED", 12, 70), 12)
+        self.assertEqual(policy.layer_samples("BOUNDED", 12, 6), 6)
+        self.assertEqual(policy.layer_samples("USE", 12, 0), 12)
+        with self.assertRaises(ValueError):
+            policy.layer_samples("invalid", 12, 70)
+
     def test_same_path_after_renaming(self):
         for name in ("unknown", "export", "another-2026", "project.123"):
             self.assertEqual(policy.select_backend(name + ".blend"), "instanced")

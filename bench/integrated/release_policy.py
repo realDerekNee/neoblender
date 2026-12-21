@@ -58,3 +58,12 @@ def input_passes(tree):
     if not channels:
         raise ValueError("missing render passes")
     return channels
+
+
+def layer_samples(mode, requested, override):
+    """Apply the project's per-view-layer sample policy on both sides."""
+    if mode not in ("USE", "IGNORE", "BOUNDED") or requested < 1 or override < 0:
+        raise ValueError("invalid layer sample policy")
+    if not override or mode == "IGNORE":
+        return requested
+    return min(requested, override) if mode == "BOUNDED" else override

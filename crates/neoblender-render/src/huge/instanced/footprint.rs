@@ -2,6 +2,51 @@
 //! cell. A path contributes to each pixel under its actual Blackman-Harris
 //! footprint. No radiance, history, depth or neighbouring pixel estimates
 //! enter the proposal.
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub(super) enum Filter {
+    #[default]
+    BlackmanHarris,
+    Gaussian,
+    Box,
+}
+
+impl Filter {
+    /// Sample the project filter at the reference UI width 1.5. The camera
+    /// shader scales the resulting offsets to the saved width. Gaussian has
+    /// sigma = width / 4 and support out to six sigma on either side.
+    pub(super) fn inverse(self) -> Vec<f32> {
+        if self == Self::BlackmanHarris {
+            return crate::pathtracer::filter_table().to_vec();
+        }
+        let radius = if self == Self::Box { 0.75 } else { 2.25 };
+        let step = 2. * radius / N as f64;
+        let mut cdf = vec![0.; N + 1];
+        for i in 0..N {
+            let x = (i as f64 + 0.5) * step - radius;
+            let y = if self == Self::Box {
+                1.
+            } else {
+                (-0.5 * (x / 0.375).powi(2)).exp()
+            };
+            cdf[i + 1] = cdf[i] + y;
+        }
+        let mut bin = 0;
+        (0..1024)
+            .map(|i| {
+                let target = (i as f64 + 0.5) * cdf[N] / 1024.;
+                while bin < N - 1 && cdf[bin + 1] < target {
+                    bin += 1;
+                }
+                let t = (target - cdf[bin]) / (cdf[bin + 1] - cdf[bin]);
+                ((bin as f64 + t) * step - radius) as f32
+            })
+            .collect()
+    }
+}
+
 const N: usize = 4096;
 const QUANTILES: usize = 2048;
 
@@ -54,6 +99,18 @@ pub(super) fn table(radius: f32) -> Vec<[f32; 4]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_filters_keep_their_bandwidth() {
+        for (kind, sigma) in [(Filter::Box, 1.5 / 12f32.sqrt()), (Filter::Gaussian, 0.375)] {
+            let offsets = kind.inverse();
+            assert_eq!(offsets.len(), 1024);
+            assert!(offsets.windows(2).all(|pair| pair[0] < pair[1]));
+            let variance = offsets.iter().map(|x| x * x).sum::<f32>() / 1024.;
+            assert!(offsets.iter().sum::<f32>().abs() < 0.001);
+            assert!((variance.sqrt() - sigma).abs() < 0.001);
+        }
+    }
 
     #[test]
     fn same_energy_centroid_and_bandwidth_at_frame_edges() {
