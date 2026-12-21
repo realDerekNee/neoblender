@@ -27,11 +27,11 @@ def audit(k,t):
         assert 'metal_still && key.2 == 6' in oidn and 'd.kind == "metal"' in oidn
     else:
         assert '.filter(|_| edit && key.3 == Guides::Prefilter' in oidn
-    assert feature==(k in ('exactOff','e07d71f8','speed-late')),(k,feature)
+    assert feature==(k in ('exactOff','e07d71f8','speed-late','speed-close')),(k,feature)
     return dict(stage=k,tree=t,oidn_sha=hashlib.sha256(oidn.encode()).hexdigest(),
                 pathtracer_sha=hashlib.sha256(pt.encode()).hexdigest(),still_opt_in=feature,edit_only=not feature)
 checks=[audit(z['name'],z['tree']) for z in records]
-for key,rev in [('e07d71f8',tip),('speed-late','9186ce65'),('scenes-late','f3d4cd6f'),('studio-late','aed8f560')]:
+for key,rev in [('e07d71f8',tip),('speed-late','9186ce65'),('scenes-late','f3d4cd6f'),('studio-late','aed8f560'),('speed-close','06926bca'),('scenes-close','e6d29c43'),('studio-close','3f66edd5')]:
     checks.append(audit(key,git('rev-parse',rev).decode().strip()))
 by_tree={z['tree']:z for z in checks}
 reqs=[]
