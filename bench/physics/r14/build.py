@@ -8,7 +8,7 @@ D=J/"evidence"
 def read(p):return json.loads(p.read_text())
 def dump(p,v):p.write_text(json.dumps(v,indent=2,ensure_ascii=False,allow_nan=False)+"\n")
 def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
-steps=read(J.parent/"r13/measurements/stages.json")["commits"]
+steps=read(D/"stages.json")
 def state():
     n=sum(int(sp.check_output(["du","-sk",p],text=True).split()[0])*1024 for p in [U,J])
     print("checkpoint",n,flush=True)
@@ -19,7 +19,7 @@ def build(label,source=None):
     i=int(label) if source is None else 0
     c=steps[i]
     folder=(U/("base" if not i else str(i))) if source is None else source
-    if source is None and i: project.snapshot(folder,c["commit"])
+    if source is None: project.snapshot(folder,c["commit"])
     render=folder/"crates/neoblender-render"
     for k in ("build.rs","src/lib.rs","src/metal_pt.metal"):
         (render/k).touch(exist_ok=True)
