@@ -1,0 +1,75 @@
+{
+  "freeze": "556902f7f6995a235da414600b6c153308e971a6",
+  "head": "9c420492b083898ca3bb06f63045cc226bc0a559",
+  "report": "reports/renderer-integrated/r14/CANDIDATES.md",
+  "report_sha256": "fa52dd3bc42494af4b76001185caef256b323897462233877a25d5474c0d5399",
+  "patch": "76a305d3a87d1e455ab196dcfd1eb6aea66832396014c95d3d06aef56269704b",
+  "applied": false,
+  "trees_unchanged_from": "b01d63c0f4e8ca4da93e9744a49aa64746971833",
+  "checked_paths": [
+    "Cargo.lock",
+    "Cargo.toml",
+    "crates",
+    "bench"
+  ],
+  "source": "Integrated R14. Separate diagnostics, excluded from all our timings, pair totals and comparisons.",
+  "scope": {
+    "monster": {
+      "proof": "candidates/bistro/ab-monster/scope-monster.json",
+      "proof_hash": "f99a2c03b671d285a48ce5ef8c44b13d72d250fb058167b4209aca1bd4972296",
+      "source": "9463082f8d365ad8ae19c1ba86429deb3b532c5a2d0db0b9492c3c759f64d28d",
+      "film_exposure": 1.0,
+      "linked": 16,
+      "route": "production"
+    },
+    "classroom": {
+      "proof": "candidates/bistro/ab-classroom/scope-classroom.json",
+      "proof_hash": "6c17b260b82cef7fdd66dee737b069df7c7046bdba680998c4cb3ac5407ddbdd",
+      "source": "5c526ea3f280566e80253673c9955640527cd0f247ea41b1742620b5bc39f7a4",
+      "film_exposure": 1.0,
+      "linked": 0,
+      "route": "production"
+    },
+    "spring": {
+      "proof": "candidates/bistro/ab-monster/scope-spring.json",
+      "proof_hash": "ab8bb951cacf4869d15fbd9e0bda6a32a3f927d8e3210845e56f40ee25e34d80",
+      "source": "90af49d119964920274b889732defc696fb53106912bd172ce6554a43ce87542",
+      "film_exposure": 1.0,
+      "linked": 13,
+      "route": "instanced"
+    },
+    "junk": {
+      "proof": "candidates/bistro/ab-monster/scope-junk.json",
+      "proof_hash": "7c3647b29cf86f616e500e0851b8167bb24d614562429bfd746a49a6e8346bba",
+      "source": "197988106ac3232219cf62d2b26de9541a8326fde960abd0718e043049467afb",
+      "film_exposure": 1.0,
+      "linked": 66,
+      "route": "instanced"
+    }
+  },
+  "classroom_diagnostic": {
+    "timing_eligible": false,
+    "reason": "external ffmpeg during B3",
+    "proof": "candidates/bistro/ab-classroom/untimed.json",
+    "proof_hash": "bfdd9d74a115ab27ebd151dd26435ed83397aa68dc1ddaf218ea3dc5f3c8839e",
+    "raw_hash": "56fa989d9456c6a04f3dfe6f1b335dbef99dec4231e1ee3ed7008a051b0ae106",
+    "decoded_rgb_hash": "4f11a671fa9d40de7cc3a2a20e6da611c5297d2ca7c827f4dceb38060421650d",
+    "changed_pixels_raw": 0,
+    "changed_pixels_png": 0,
+    "cycles_reference": "a19a82d482b952b1391770f6d232586faa115b199a948165ce8076f5fc1c7160",
+    "cycles_spp": 512,
+    "metrics_both": {
+      "noise_pct": 6.58204131836946,
+      "nrmse_pct": 6.582180513402047,
+      "bias_pct": 0.04697951623582225,
+      "rgb_pct": [
+        -0.03320069616222698,
+        0.12404761271046866,
+        0.07712523732547756
+      ],
+      "worst_pct": 0.12404761271046866,
+      "negative": 0,
+      "psnr": 30.959836690937635
+    }
+  }
+}

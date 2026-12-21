@@ -38,6 +38,12 @@ def main():
     for program, hashes in builds["programs"].items():
         assert hashes["A"] == hashes["integrated"]
         assert (hashes["A"] != hashes["B"]) == (program == "production")
+    freeze = json.loads((ROOT / "freeze.json").read_text())
+    assert freeze["patch"] == builds["patch"] and not freeze["applied"]
+    assert freeze["trees_unchanged_from"] == builds["base"]
+    classroom = freeze["classroom_diagnostic"]
+    assert not classroom["timing_eligible"]
+    assert classroom["changed_pixels_raw"] == classroom["changed_pixels_png"] == 0
     leases = read_rows("leases.csv")
     assert len(set(r["scene"] for r in leases)) == len(leases)
     assert len(set(r["owner"] for r in leases)) == len(leases)
