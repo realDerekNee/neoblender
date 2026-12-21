@@ -193,8 +193,8 @@ def main():
                     ('sample_clamp_direct','sample_clamp_indirect','caustics_reflective','caustics_refractive')]]
                 l.write(dict(camera=camera,expected=controls,stats=spec['stats'],frame=spec['frame'],native_sha=l.digest(scratch/'native.json')),base/'controls.json')
                 assert camera[6:9]==controls and spec['frame']==st['frame'] and spec['stats']==cap['stats']
-                for name in ('controls.json','programs.json'):
-                    if (scratch/name).exists():shutil.copyfile(scratch/name,base/'capture'/name)
+                for item in ('controls.json','programs.json'):
+                    if (scratch/item).exists():shutil.copyfile(scratch/item,base/'capture'/item)
         l.write(dict(from_stage=origin,tree=stages[name],exporter=exporter,controls=l.digest(root/origin/'controls.json')),base/'export.json')
         primary=12
         def trial(spp):

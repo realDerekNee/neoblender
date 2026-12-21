@@ -7,7 +7,7 @@ w=root/'.integrate/rr16'
 sys.path.insert(0,str(v))
 sys.path.insert(0,str(w))
 import lane16 as l
-stages={z['name']:z['tree'] for f in ('stages.csv','features.csv') if (r/f).exists() for z in csv.DictReader((r/f).open())}
+stages={z['name']:z['tree'] for f in ('stages.csv',) if (r/f).exists() for z in csv.DictReader((r/f).open())}
 def bind(name,engine):
     assert name in stages
     l.binary=w/'bin'/name/'gpu_bench'
