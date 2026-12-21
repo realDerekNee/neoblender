@@ -111,7 +111,9 @@ def check_pair(control, post, spp, seed, denoise=False, guides=False, uniform=Fa
         check_trace(trace, controls, budget, seed)
         if trace.get("denoiser") != ("metal_oidn" if denoise else None) or bool(trace.get("denoise_guides")) != guides:
             raise ValueError("different denoising policy")
-        if uniform and not (denoise and guides and trace.get("noisy_guides")):
+        if uniform and not (denoise and guides and trace.get("noisy_guides") is False
+                            and trace.get("guide_prefilter") == "accurate"
+                            and trace.get("guide_normal") == "camera_forward_z"):
             raise ValueError("missing uniform camera guides")
         if uniform:
             check_sampling(trace, budget, controls)

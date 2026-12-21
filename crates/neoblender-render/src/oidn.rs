@@ -868,6 +868,16 @@ unsafe fn execute_plan(
     // entire plan, including any newly cached guide inputs.
     let first = if reuse { plan.filters.len() - 1 } else { 0 };
     let filters = &plan.filters[first..];
+    if neoblender_ir::envvar::var("OIDN_VERIFY_GUIDES").as_deref() == Ok("1") {
+        // Check the actual execution plan, not just the caller's selected mode.
+        if !matches!(key, (_, _, 6, Guides::Prefilter, true, true, _))
+            || d.kind != "metal" || filters.len() != 3 || reuse || retain
+        {
+            eprintln!("nb: invalid measured OIDN plan");
+            return None;
+        }
+        eprintln!("nb: OIDN Metal high accurate cleanAux albedo normal fresh");
+    }
     let queued = api.queued_filters.filter(|_| {
         !edit
             && d.kind == "metal"
@@ -969,9 +979,7 @@ pub fn denoise_on(
     denoise_on_profile(w, h, color, albedo, normal, spp, gpu_ok, false)
 }
 
-/// A resident instance film supplies two fresh, noisy camera guides on
-/// each frame. Use the high-quality RT network's noisy-auxiliary path
-/// directly, without two separate auxiliary prefilters or a device change.
+/// Prefilter both fresh camera guides before the high-quality colour pass.
 #[cfg(feature = "huge-scenes")]
 pub(crate) fn denoise_camera_film(
     w: usize,
@@ -985,7 +993,7 @@ pub(crate) fn denoise_camera_film(
         return None;
     }
     let mut d = device()?.lock().ok()?;
-    let key = (w, h, 6, Guides::Noisy, true, true, None);
+    let key = (w, h, 6, Guides::Prefilter, true, true, None);
     let rgb = unsafe { run(&mut d, false, key, color, Some(albedo), Some(normal), None) }?;
     Some((rgb, d.kind))
 }

@@ -74,7 +74,7 @@ class PairedFrameTests(unittest.TestCase):
             counts = [0] * (t["spp"] + 1)
             counts[4] = counts[8] = 320 * 90
             receipt = dict(min=4, max=8, mean=6, histogram=counts)
-            t.update(denoiser="metal_oidn", denoise_ms=[5, 2, 2], denoise_guides=True, noisy_guides=True,
+            t.update(denoiser="metal_oidn", denoise_ms=[5, 2, 2], denoise_guides=True, noisy_guides=False, guide_prefilter="accurate", guide_normal="camera_forward_z",
                      sample_group=2, shared_filter=False, reconstructed_guides=True,
                      adaptive=dict(filter="inverse_cdf", detail="sample_confidence",
                      target=NOISE_TARGET, tile=8, pilot=4, frames=[receipt] * 3))
@@ -105,6 +105,11 @@ class PairedFrameTests(unittest.TestCase):
         bad["layer_traces"]["main"]["adaptive"]["frames"][2]["histogram"][4] -= 1
         with self.assertRaisesRegex(ValueError, "incomplete adaptive"):
             check_pair(self.control, bad, CAMERA_CAP, 7, True, True, True)
+        for field, wrong in (("guide_prefilter", "none"), ("guide_normal", "backward_z"), ("noisy_guides", True)):
+            bad = copy.deepcopy(self.post)
+            bad["layer_traces"]["edge"][field] = wrong
+            with self.assertRaisesRegex(ValueError, "missing uniform"):
+                check_pair(self.control, bad, CAMERA_CAP, 7, True, True, True)
         self.post["layer_traces"]["edge"].pop("noisy_guides")
         with self.assertRaisesRegex(ValueError, "missing uniform"):
             check_pair(self.control, self.post, CAMERA_CAP, 7, True, True, True)

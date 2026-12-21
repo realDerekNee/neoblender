@@ -198,7 +198,7 @@ class Studio(unittest.TestCase):
             hist=[0]*(trace["spp"]+1)
             hist[4]=hist[8]=320*90
             receipt=dict(min=4,max=8,mean=6,histogram=hist)
-            trace.update(denoiser="metal_oidn",denoise_ms=[5,2,2],denoise_guides=True,noisy_guides=True,
+            trace.update(denoiser="metal_oidn",denoise_ms=[5,2,2],denoise_guides=True,noisy_guides=False, guide_prefilter="accurate", guide_normal="camera_forward_z",
                          sample_group=2,shared_filter=False,reconstructed_guides=True,
                          adaptive=dict(filter="inverse_cdf",detail="sample_confidence",
                                        target=plan.NOISE_TARGET,tile=8,pilot=4,frames=[receipt]*3))
@@ -236,6 +236,8 @@ class Studio(unittest.TestCase):
         self.assertIsNone(edge_pass(0,0,0))
 
     def test_still_shader_parity(self):
+        with self.assertRaisesRegex(ValueError,"Accurate"):
+            still_parity.oidn((still_parity.OIDN+"\n")*2)
         base="nb: embedded still base bytes=987 ok=true ms=1.200\n"
         runtime="hb: metal library 225.40 ms\n"
         source="nb: source still base cause=settings\n"
@@ -289,7 +291,7 @@ class Studio(unittest.TestCase):
                     self.assertFalse(replay)
                     receipt_log="nb: source still base cause=settings\nhb: metal library 27 ms\n"
                 hot=dict(seed=int(env["SEED"]),cap=48,ms=[502,998] if replay else [4,6])
-                log=(receipt_log+"NB_SCENE_EFFECTIVE "+env["NB_SCENE_TRANSPORT"]+"\n"+
+                log=((still_parity.OIDN+"\n")*3+receipt_log+"NB_SCENE_EFFECTIVE "+env["NB_SCENE_TRANSPORT"]+"\n"+
                      ("CAMERA_RECEIPT "+json.dumps(receipt)+"\n")*3+
                      "BENCH_HOT "+json.dumps(hot)+"\n"+json.dumps(row))
                 (t.path/"native.log").write_text(log)

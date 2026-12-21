@@ -37,14 +37,15 @@ class LiveFilm:
         if passes is not None:
             env["NB_INSTANCED_AO"] = str(int(2 in passes))
         self.guides = bool(job.get("guides"))
-        self.noisy_guides = bool(job.get("uniform"))
-        if self.noisy_guides:
+        if self.guides:
+            env.update(NB_OIDN_PREFILTER="accurate", NB_OIDN_QUALITY="high")
+        if job.get("uniform"):
             if not self.guides:
                 raise ValueError("uniform film requires albedo and normal guides")
             from release_policy import camera_precision
             _, goal = camera_precision(job.get("sampling_profile", {}))
             env["NB_INSTANCED_NOISE"] = str(goal)
-            env.update(NB_INSTANCED_NOISY_GUIDES="1", NB_OIDN_PREFILTER="none", NB_OIDN_QUALITY="high")
+            env.update(NB_OIDN_VERIFY_GUIDES="1", NB_STILL_EXACT_GUIDES="0", HB_STILL_EXACT_GUIDES="0")
         if self.guides and not job.get("denoise"):
             raise ValueError("camera guides require Metal OIDN")
         if job.get("denoise") and not job.get("live_shared", True):
@@ -116,7 +117,9 @@ class LiveFilm:
             raise ValueError("missing Metal OIDN frame data")
         if bool(result.get("denoise_guides")) != self.guides:
             raise ValueError("mismatched OIDN guide policy")
-        if bool(result.get("noisy_guides")) != self.noisy_guides:
+        if self.guides and (result.get("noisy_guides") is not False
+                            or result.get("guide_prefilter") != "accurate"
+                            or result.get("guide_normal") != "camera_forward_z"):
             raise ValueError("mismatched camera guide prefilter policy")
         if bool(result.get("denoise_ao")) != (self.clean_ao is not None):
             raise ValueError("mismatched AO denoising policy")

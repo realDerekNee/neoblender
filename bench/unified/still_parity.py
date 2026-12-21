@@ -4,6 +4,9 @@ import re
 from plan import check, data, read
 
 DEFAULTS = {
+    "NB_OIDN_QUALITY": "high",
+    "NB_OIDN_PREFILTER": "accurate",
+    "NB_OIDN_VERIFY_GUIDES": "1",
     "NB_STILL_SIMPLE_DIFFUSE": "1",
     "NB_STILL_OPAQUE_LOBES": "1",
     "NB_STILL_LOBE_LIMIT": "1",
@@ -12,6 +15,14 @@ DEFAULTS = {
     "NB_STILL_GUIDED_CHROMA": "0",
     "NB_INSTANCED_DETAIL": "0",
 }
+
+
+OIDN = "nb: OIDN Metal high accurate cleanAux albedo normal fresh"
+
+
+def oidn(log, count=3):
+    check(log.splitlines().count(OIDN) == count and "invalid measured OIDN plan" not in log,
+          "missing fresh Accurate albedo and normal prefilters")
 
 
 def route(log, witness):
@@ -65,7 +76,9 @@ def verify(out, ticket, row, inspect):
         check(env.get("NB_STILL_METALLIB") == ("0" if witness else "1")
               and all(env.get(k) == v for k,v in DEFAULTS.items()), "wrong native feature selection")
         doc = data(folder / "native.json")
-        check(doc["route"] == route(read(folder / "native.log"),witness)
+        log = read(folder / "native.log")
+        oidn(log)
+        check(doc["route"] == route(log,witness)
               and doc["hot"]["seed"] == row["seed"] and doc["frame_index"] == row["frame"] and env.get("SEED")==str(row["seed"]),
               "native receipt is not from this seed and frame")
         return doc, cmd

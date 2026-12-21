@@ -714,13 +714,8 @@ fn render_inner<'scope>(
         return Err("camera guides require in-frame denoising".into());
     }
     let live = std::env::var("NB_LIVE_FILM").as_deref() == Ok("1");
-    let noisy_guides = std::env::var("NB_INSTANCED_NOISY_GUIDES").as_deref() == Ok("1");
-    if noisy_guides
-        && (!with_guides
-            || neoblender_ir::envvar::var("OIDN_PREFILTER").as_deref() != Ok("none")
-            || neoblender_ir::envvar::var("OIDN_QUALITY").as_deref() != Ok("high"))
-    {
-        return Err("single-pass OIDN requires noisy camera guides and the high quality network".into());
+    if with_guides && std::env::var("NB_INSTANCED_NOISY_GUIDES").as_deref() == Ok("1") {
+        return Err("guided films require accurate OIDN prefiltering".into());
     }
     let debug = format!("{debug}#define NB_CAMERA_GUIDES {}\n", u8::from(with_guides));
     let detail = match std::env::var("NB_INSTANCED_DETAIL").as_deref() {
@@ -874,7 +869,7 @@ fn render_inner<'scope>(
     if detail && noise_target.is_none() {
         return Err("measured edges require the uniform adaptive camera".into());
     }
-    if noise_target.is_some() && (profile || !noisy_guides) {
+    if noise_target.is_some() && (profile || !with_guides) {
         return Err("adaptive trace requires the guided camera path".into());
     }
     let generator = pipeline::Generator {
@@ -2117,10 +2112,8 @@ fn render_inner<'scope>(
                     aux.as_ref().map(|a| a.1.as_slice()),
                     spp,
                     true,
-                    // The uniform path selects the same high quality network
-                    // but passes unfiltered auxiliaries as noisy inputs. The
-                    // original accurate path separately filters each guide.
-                    !noisy_guides,
+                    // Prefilter albedo and camera normal separately before the cleanAux colour pass.
+                    true,
                 )
                 .ok_or("failed to denoise film pass")?;
                 if device != "metal"
@@ -2234,7 +2227,11 @@ fn render_inner<'scope>(
         report["denoise_ms"] = json!(denoise_ms);
         report["denoiser"] = json!("metal_oidn");
         report["denoise_guides"] = json!(with_guides);
-        report["noisy_guides"] = json!(noisy_guides);
+        report["noisy_guides"] = json!(false);
+        if with_guides {
+            report["guide_prefilter"] = json!("accurate");
+            report["guide_normal"] = json!("camera_forward_z");
+        }
         report["reconstructed_guides"] = json!(filtered_guides.is_some());
         if with_guides {
             report["filter_isolated"] = json!(path_stats.is_some() && !optical_tree);

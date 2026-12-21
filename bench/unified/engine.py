@@ -34,7 +34,7 @@ def flags(scratch):
     return dict(base, NB_MATERIAL_NODES="1", NB_PACK_IMAGES="1", NB_LARGE_ATLAS="1",
                 NB_CLAMP_INDIRECT="1", NB_PHYSICS_REFERENCE="0", INTEGRATED_FOOTPRINT="1",
                 **still_parity.DEFAULTS,
-                NB_GUIDE_BOUNDED="1", NB_GUIDE_COMPACT="4", NB_OIDN_PREFILTER="accurate",
+                NB_GUIDE_BOUNDED="1", NB_GUIDE_COMPACT="4",
                 TMPDIR=str(scratch))
 
 
@@ -216,6 +216,7 @@ class Frame:
         env["NB_STILL_METALLIB"]="0" if witness else "1"
         args=[ROOT/"target/release/examples/gpu_bench","still",self.source,self.w,self.h,cap,3,dest]
         log=t.call("native",args,env)
+        still_parity.oidn(log)
         require_effective(log,self.cfg["saved"])
         rows=jsonlines(log,"CAMERA_RECEIPT ")
         means=[volume_camera.verify(r,self.w,self.h,cap,sampling=profile) for r in rows]
