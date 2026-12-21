@@ -548,7 +548,7 @@ def summarize():
     assert js("main/r5")["signature"]==js("main/r6")["signature"]
     assert all(all(x[k]==y[k] for k in FIELDS) for x,y in zip(table("main/r5"),table("main/r6")))
     out=dict(freeze=FREEZE,seven=HEAD,guard=GUARD,builds=builds,fixed=check_fixed(),
-             production=production(commits),chunks=check_chunks(commits),unit=check_unit())
+             production=production(commits),unit=check_unit())
     out["smooth_glass"]=glass_inventory()
     rows=[]
     for key in ("r5","r6"):
@@ -600,6 +600,7 @@ def main():
             path=(HERE/name).resolve()
             assert HERE in path.parents and sha(path)==digest,name
     out,rows=summarize()
+    out["chunks"]=check_chunks(js("stages")["commits"])
     stream=io.StringIO()
     writer=csv.DictWriter(stream,fieldnames=list(rows[0]),lineterminator="\n")
     writer.writeheader()

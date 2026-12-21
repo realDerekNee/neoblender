@@ -1,0 +1,186 @@
+{
+  "candidate": "e26e840a11b218a58f54018e180b7b4fcf157e05",
+  "model": "Mac17,14",
+  "chip": "Apple M5 Max",
+  "ram_bytes": 68719476736,
+  "platform": "27.0.1",
+  "architecture": "arm64",
+  "timezone": "Asia/Taipei",
+  "lease": "bench/physics/r11/lease.sh and gpu_fifo.py for Cycles CPU and Metal",
+  "checkpoint_scope": "target/r11 + bench/physics/r11, including the build cache",
+  "checkpoints": "Log timestamps reflect first reported checkpoint and last log write, excluding queueing.",
+  "jobs": {
+    "gates": {
+      "last_write": "2026-12-21T09:03:37+08:00",
+      "first_checkpoint": "2026-12-21T09:02:23+08:00",
+      "working_bytes": [
+        1035517952,
+        1106776064
+      ],
+      "available_bytes": [
+        25191772160,
+        24761720832
+      ]
+    },
+    "r5": {
+      "last_write": "2026-12-21T09:06:17+08:00",
+      "first_checkpoint": "2026-12-21T09:03:37+08:00",
+      "working_bytes": [
+        1106776064,
+        1168797696
+      ],
+      "available_bytes": [
+        24744919040,
+        24971972608
+      ]
+    },
+    "r6": {
+      "last_write": "2026-12-21T09:10:37+08:00",
+      "first_checkpoint": "2026-12-21T09:07:11+08:00",
+      "working_bytes": [
+        1186340864,
+        1271701504
+      ],
+      "available_bytes": [
+        24645603328,
+        25091092480
+      ]
+    },
+    "integrate": {
+      "last_write": "2026-12-21T09:14:48+08:00",
+      "first_checkpoint": "2026-12-21T09:14:17+08:00",
+      "working_bytes": [
+        1271705600,
+        1272852480
+      ],
+      "available_bytes": [
+        28155854848,
+        28156518400
+      ]
+    },
+    "stages012": {
+      "last_write": "2026-12-21T09:17:34+08:00",
+      "first_checkpoint": "2026-12-21T09:15:43+08:00",
+      "working_bytes": [
+        1246756864,
+        1306800128
+      ],
+      "available_bytes": [
+        28109070336,
+        28033912832
+      ]
+    },
+    "stages3456": {
+      "last_write": "2026-12-21T09:19:24+08:00",
+      "first_checkpoint": "2026-12-21T09:17:34+08:00",
+      "working_bytes": [
+        1306918912,
+        1335500800
+      ],
+      "available_bytes": [
+        28033826816,
+        28000382976
+      ]
+    },
+    "guard-gates": {
+      "last_write": "2026-12-21T09:24:19+08:00",
+      "first_checkpoint": "2026-12-21T09:23:11+08:00",
+      "working_bytes": [
+        1335508992,
+        1340067840
+      ],
+      "available_bytes": [
+        26162089984,
+        26115039232
+      ]
+    },
+    "unit": {
+      "last_write": "2026-12-21T09:25:02+08:00"
+    },
+    "chunk-steps": {
+      "last_write": "2026-12-21T09:34:20+08:00",
+      "first_checkpoint": "2026-12-21T09:34:20+08:00",
+      "working_bytes": [
+        1340092416
+      ],
+      "available_bytes": [
+        25761226752
+      ]
+    },
+    "r5-screen": {
+      "last_write": "2026-12-21T09:21:12+08:00",
+      "first_checkpoint": "2026-12-21T09:20:40+08:00",
+      "working_bytes": [
+        1335500800,
+        1335504896
+      ],
+      "available_bytes": [
+        26202435584,
+        26193797120
+      ]
+    },
+    "r5-final": {
+      "last_write": "2026-12-21T09:22:45+08:00",
+      "first_checkpoint": "2026-12-21T09:21:12+08:00",
+      "working_bytes": [
+        1335504896,
+        1335508992
+      ],
+      "available_bytes": [
+        26193776640,
+        26180210688
+      ]
+    },
+    "r5-seeds": {
+      "last_write": "2026-12-21T09:25:02+08:00",
+      "first_checkpoint": "2026-12-21T09:24:19+08:00",
+      "working_bytes": [
+        1340067840,
+        1340071936
+      ],
+      "available_bytes": [
+        26115026944,
+        26112491520
+      ]
+    },
+    "r6-screen": {
+      "last_write": "2026-12-21T09:25:43+08:00",
+      "first_checkpoint": "2026-12-21T09:25:21+08:00",
+      "working_bytes": [
+        1340076032,
+        1340080128
+      ],
+      "available_bytes": [
+        26104074240,
+        26103963648
+      ]
+    },
+    "r6-final": {
+      "last_write": "2026-12-21T09:26:38+08:00",
+      "first_checkpoint": "2026-12-21T09:25:43+08:00",
+      "working_bytes": [
+        1340080128,
+        1340084224
+      ],
+      "available_bytes": [
+        26103894016,
+        26101207040
+      ]
+    },
+    "r6-seeds": {
+      "last_write": "2026-12-21T09:27:20+08:00",
+      "first_checkpoint": "2026-12-21T09:26:38+08:00",
+      "working_bytes": [
+        1340084224,
+        1340088320
+      ],
+      "available_bytes": [
+        26101190656,
+        26105028608
+      ]
+    }
+  },
+  "max_checkpoint_bytes": 1340092416,
+  "audit_tables_bytes": 4468736,
+  "isolated_checkout_bytes": 1642496
+}
