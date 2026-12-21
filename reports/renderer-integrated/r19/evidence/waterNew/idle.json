@@ -1,0 +1,154 @@
+{
+  "ok": true,
+  "median": 0,
+  "window_median": 42.9,
+  "device": [
+    0,
+    0,
+    8,
+    0,
+    8
+  ],
+  "samples": [
+    {
+      "at": 1797862644.95857,
+      "gpu": {
+        "Tiler": 0,
+        "Renderer": 0,
+        "Device": 0
+      },
+      "process": [
+        {
+          "pid": 671,
+          "ppid": 1,
+          "cpu": 40.7,
+          "name": "WindowServer"
+        },
+        {
+          "pid": 72020,
+          "ppid": 1,
+          "cpu": 0.0,
+          "name": "Blender"
+        },
+        {
+          "pid": 87628,
+          "ppid": 940,
+          "cpu": 15.5,
+          "name": "Arc GPU"
+        }
+      ]
+    },
+    {
+      "at": 1797862645.860826,
+      "gpu": {
+        "Tiler": 0,
+        "Renderer": 0,
+        "Device": 0
+      },
+      "process": [
+        {
+          "pid": 671,
+          "ppid": 1,
+          "cpu": 44.3,
+          "name": "WindowServer"
+        },
+        {
+          "pid": 72020,
+          "ppid": 1,
+          "cpu": 0.0,
+          "name": "Blender"
+        },
+        {
+          "pid": 87628,
+          "ppid": 940,
+          "cpu": 19.6,
+          "name": "Arc GPU"
+        }
+      ]
+    },
+    {
+      "at": 1797862646.758945,
+      "gpu": {
+        "Tiler": 5,
+        "Renderer": 8,
+        "Device": 8
+      },
+      "process": [
+        {
+          "pid": 671,
+          "ppid": 1,
+          "cpu": 42.2,
+          "name": "WindowServer"
+        },
+        {
+          "pid": 72020,
+          "ppid": 1,
+          "cpu": 0.0,
+          "name": "Blender"
+        },
+        {
+          "pid": 87628,
+          "ppid": 940,
+          "cpu": 19.2,
+          "name": "Arc GPU"
+        }
+      ]
+    },
+    {
+      "at": 1797862647.661101,
+      "gpu": {
+        "Tiler": 0,
+        "Renderer": 0,
+        "Device": 0
+      },
+      "process": [
+        {
+          "pid": 671,
+          "ppid": 1,
+          "cpu": 42.9,
+          "name": "WindowServer"
+        },
+        {
+          "pid": 72020,
+          "ppid": 1,
+          "cpu": 0.0,
+          "name": "Blender"
+        },
+        {
+          "pid": 87628,
+          "ppid": 940,
+          "cpu": 19.2,
+          "name": "Arc GPU"
+        }
+      ]
+    },
+    {
+      "at": 1797862648.5632472,
+      "gpu": {
+        "Tiler": 5,
+        "Renderer": 8,
+        "Device": 8
+      },
+      "process": [
+        {
+          "pid": 671,
+          "ppid": 1,
+          "cpu": 44.1,
+          "name": "WindowServer"
+        },
+        {
+          "pid": 72020,
+          "ppid": 1,
+          "cpu": 0.0,
+          "name": "Blender"
+        },
+        {
+          "pid": 87628,
+          "ppid": 940,
+          "cpu": 16.9,
+          "name": "Arc GPU"
+        }
+      ]
+    }
+  ]
+}

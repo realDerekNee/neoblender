@@ -1,0 +1,16 @@
+{
+  "source": "d86ac79332ed7d5e20140cff4f6c65759f38652d07866ca91618e980af4a794c",
+  "owner": "93953",
+  "version": "02f0899d78e3",
+  "cached": false,
+  "path": "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr19/tmp/perfumeInst-0glk6w_l/ref",
+  "seed": [
+    233,
+    9941
+  ],
+  "hashes": [
+    "bdbea309fdd94ba75df1d5c75e55f3e13acdadf9b95dd32fcc9faf90ffe26df9",
+    "af8d9f0f0153a81b72cf644ffd9ba4a9e377f47c51f932bfab3d70be0138b86b"
+  ],
+  "target": "97330a2d49ee88cd0a422ec177b6eb0cbb765bb38ae5985304b1ad47922e938f"
+}

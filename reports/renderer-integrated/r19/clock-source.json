@@ -1,0 +1,27 @@
+{
+  "aux": {
+    "tree": "22bb78e2b48de9ff2caa7a69f3f8e50f0a087e8b",
+    "bridge": "bench/cycles_gpu_bench.py",
+    "sha256": "0ee04fcb973f7b03c9afabb064ce4d53e03108d0f5a75e51f01155b605b5fc07",
+    "blob": "9798c5196b2c99233353e6d6df6dd0af4b4fe496"
+  },
+  "emitter": {
+    "tree": "5eaa13f6e636d905eb67d0c3de0fb76fdbe32a5b",
+    "bridge": "bench/cycles_gpu_bench.py",
+    "sha256": "0ee04fcb973f7b03c9afabb064ce4d53e03108d0f5a75e51f01155b605b5fc07",
+    "blob": "9798c5196b2c99233353e6d6df6dd0af4b4fe496"
+  },
+  "compiler": {
+    "tree": "d0bbe80c23a483e6a9a7e6c423f1a80487d8caf7",
+    "bridge": "bench/cycles_gpu_bench.py",
+    "sha256": "0ee04fcb973f7b03c9afabb064ce4d53e03108d0f5a75e51f01155b605b5fc07",
+    "blob": "9798c5196b2c99233353e6d6df6dd0af4b4fe496"
+  },
+  "candidate": {
+    "tree": "1c1f9b580dd9c610f61085f1f0be0b73036fe41b",
+    "bridge": "bench/cycles_gpu_bench.py",
+    "sha256": "0ee04fcb973f7b03c9afabb064ce4d53e03108d0f5a75e51f01155b605b5fc07",
+    "blob": "9798c5196b2c99233353e6d6df6dd0af4b4fe496"
+  },
+  "blender": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+}

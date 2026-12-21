@@ -1,0 +1,62 @@
+{
+  "result": {
+    "stats": {
+      "degenerate": 0,
+      "points": 0,
+      "corners": 27486,
+      "extra": 0,
+      "strands": 0,
+      "triangles": 9162,
+      "expanded": 9162,
+      "placements": 5,
+      "mesh_records": 5
+    },
+    "atlas": {
+      "hits": 0,
+      "saved": 0,
+      "written": 0,
+      "read": 0,
+      "pack": 0,
+      "write": 0,
+      "pngs": 0
+    },
+    "before_evaluation": false,
+    "restored": null,
+    "started_at": 1201431.564888791,
+    "manifest_ms": null,
+    "geometry_ms": null,
+    "layout_ms": null,
+    "published_ms": null,
+    "parts": {
+      "triangulate_ms": 0.06212480366230011,
+      "write_ms": 14.221457997336984,
+      "tangents_ms": 0.0,
+      "depsgraph": 0.007196957943961024,
+      "bulk_meshes": 5,
+      "bulk_instances": 5,
+      "bulk_triangles": 9162,
+      "borrowed_bytes": 824700,
+      "copied_bytes": 0,
+      "bulk_read_ms": 0.8389600552618504,
+      "bulk_expand_ms": 14.221457997336984,
+      "program": 0.0005079151596873999,
+      "mesh_object": 0.0015864588785916567,
+      "place": 3.770715557038784e-05
+    },
+    "seconds": 0.031160792103037238,
+    "open_ms": 5.812542047351599,
+    "notes": [],
+    "channel_bindings": [],
+    "external": null
+  },
+  "peak": [
+    128091360,
+    307612000,
+    0
+  ],
+  "after": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1615488.\nPages active:                                 915556.\nPages inactive:                              1258492.\nPages speculative:                              7632.\nPages throttled:                                   0.\nPages wired down:                             252266.\nPages purgeable:                               18863.\n\"Translation faults\":                    24968877498.\nPages copy-on-write:                      1614774568.\nPages zero filled:                       26989515032.\nPages reactivated:                          35305199.\nPages purged:                               10500518.\nFile-backed pages:                           1205242.\nAnonymous pages:                              976438.\nPages stored in compressor:                   200142.\nPages occupied by compressor:                  98231.\nDecompressions:                             15485272.\nCompressions:                              250889654.\nPageins:                                   121073039.\nPageouts:                                       2092.\nSwapins:                                       49909.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 91%"
+  }
+}

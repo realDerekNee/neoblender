@@ -1,0 +1,12 @@
+workspace [771, 0, 56, 0, 1]
+metalC physics common 45
+metalC physics needle 6
+metalC product common 45
+metalC product needle 6
+cpuC physics common 45
+cpuC physics needle 6
+cpuC product common 45
+cpuC product needle 6
+drain [1, 0, 0, 0, 480]
+host sets 15 480 skip 0 bridge 2
+bounded 8

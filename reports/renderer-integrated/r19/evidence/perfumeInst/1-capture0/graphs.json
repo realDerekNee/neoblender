@@ -1,0 +1,77 @@
+[
+  {
+    "name": "optical_glass",
+    "graph": null,
+    "ops": [
+      "constant",
+      "constant",
+      "constant",
+      "constant",
+      "constant",
+      "constant",
+      "constant",
+      "constant"
+    ]
+  },
+  {
+    "name": "polished_gold_2",
+    "graph": null,
+    "ops": [
+      "constant",
+      "constant",
+      "constant",
+      "constant",
+      "constant",
+      "constant",
+      "constant",
+      "constant",
+      "constant",
+      "constant"
+    ]
+  },
+  {
+    "name": "optical_glass_1",
+    "graph": null,
+    "ops": [
+      "constant",
+      "constant",
+      "constant",
+      "constant",
+      "constant",
+      "constant",
+      "constant",
+      "constant",
+      "constant"
+    ]
+  },
+  {
+    "name": "polished_gold",
+    "graph": null,
+    "ops": [
+      "constant",
+      "constant",
+      "constant",
+      "constant",
+      "constant",
+      "constant",
+      "constant",
+      "constant",
+      "constant",
+      "constant"
+    ]
+  },
+  {
+    "name": "shot_backdrop",
+    "graph": null,
+    "ops": [
+      "constant",
+      "constant",
+      "constant",
+      "constant",
+      "constant",
+      "constant",
+      "constant",
+      "constant"
+    ]
+  }
+]

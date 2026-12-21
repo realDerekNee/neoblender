@@ -1,0 +1,2 @@
+scene,label,ticket,tree,neo_ms,cycles_ms,difference_ms,n,noise_neo,noise_cycles,abs_neo,abs_cycles,rgb_neo,rgb_cycles,linear_ok,complete,speedup,remark
+perfume,perfumeInst,93953,1c1f9b580dd9c610f61085f1f0be0b73036fe41b,970.2067710459232,1087.0743124978617,-116.86754145193845,2,12.348827636061541,7.894675695926592,5.106058173248526,0.013502042991281521,5.320056327507821,0.024232508962409215,False,False,,"instance diagnostic only, no product score"

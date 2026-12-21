@@ -1,0 +1,102 @@
+[
+  {
+    "ms": 19932.069916045293,
+    "seed": 17431,
+    "transport": {
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "blur_glossy": 1.0,
+      "max_bounces": 12,
+      "glossy_bounces": 4,
+      "diffuse_bounces": 4,
+      "transmission_bounces": 12,
+      "volume_bounces": 0,
+      "transparent_max_bounces": 8,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "min_light_bounces": 0,
+      "min_transparent_bounces": 0
+    },
+    "device": [
+      "Apple M4 Pro (GPU - 20 cores)"
+    ],
+    "version": "02f0899d78e3",
+    "view": "AgX",
+    "linear": "d6697f85065db1cc4cff781b59f8e7ec15b83f1aa14f6994385beec0bea9cac4"
+  },
+  {
+    "ms": 19919.989292044193,
+    "seed": 25350,
+    "transport": {
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "blur_glossy": 1.0,
+      "max_bounces": 12,
+      "glossy_bounces": 4,
+      "diffuse_bounces": 4,
+      "transmission_bounces": 12,
+      "volume_bounces": 0,
+      "transparent_max_bounces": 8,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "min_light_bounces": 0,
+      "min_transparent_bounces": 0
+    },
+    "device": [
+      "Apple M4 Pro (GPU - 20 cores)"
+    ],
+    "version": "02f0899d78e3",
+    "view": "AgX",
+    "linear": "5c71114d07f57a140930e39ba49c673de739bc013f477f9694452a1dc7f1d33f"
+  },
+  {
+    "ms": 19960.527791874483,
+    "seed": 33269,
+    "transport": {
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "blur_glossy": 1.0,
+      "max_bounces": 12,
+      "glossy_bounces": 4,
+      "diffuse_bounces": 4,
+      "transmission_bounces": 12,
+      "volume_bounces": 0,
+      "transparent_max_bounces": 8,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "min_light_bounces": 0,
+      "min_transparent_bounces": 0
+    },
+    "device": [
+      "Apple M4 Pro (GPU - 20 cores)"
+    ],
+    "version": "02f0899d78e3",
+    "view": "AgX",
+    "linear": "1afd014f27881cc3f749ef90408c9759d8f6cf9e0cc53b6aa9cc057f3d025180"
+  },
+  {
+    "ms": 19982.28650004603,
+    "seed": 41188,
+    "transport": {
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "blur_glossy": 1.0,
+      "max_bounces": 12,
+      "glossy_bounces": 4,
+      "diffuse_bounces": 4,
+      "transmission_bounces": 12,
+      "volume_bounces": 0,
+      "transparent_max_bounces": 8,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "min_light_bounces": 0,
+      "min_transparent_bounces": 0
+    },
+    "device": [
+      "Apple M4 Pro (GPU - 20 cores)"
+    ],
+    "version": "02f0899d78e3",
+    "view": "AgX",
+    "linear": "77b6d7d442fca58d514a78c2dceb818c60bb6da427578fc72f85401702d63af1"
+  }
+]

@@ -1,0 +1,1 @@
+{"at": 1797862468.9817889, "gpu": {"Tiler": 3, "Renderer": 54, "Device": 63}, "process": [{"pid": 671, "ppid": 1, "cpu": 44.5, "name": "WindowServer"}, {"pid": 72020, "ppid": 1, "cpu": 0.0, "name": "Blender"}, {"pid": 87628, "ppid": 940, "cpu": 16.4, "name": "Arc GPU"}], "queued": false}

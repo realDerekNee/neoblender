@@ -1,0 +1,35 @@
+{
+  "folder": "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r14/final/volume/reference",
+  "owner": "75264",
+  "source": "4e252d9965466be57885076948523229308cba0c88f8ead778611248faa7d79f",
+  "ir": "a8caaa86077fcfa4dfcddaf92e0461a1e87e8152755d1b0126eb1e2d7cf8e4d7",
+  "ref": "529f9b1f5b705e20ae83159754eba18ea42b8aa0c5a805020535740e8e3cff39",
+  "files": [
+    "944fdd54e66db05d8ba19fdfca4178400ff79215b79f67b0cff8ee614a3ede21",
+    "13f0cd4b9736cde14b311847a49f7421506062eb6dec60cb82c9641272bde207",
+    "1fb43003c014e2e1d701e423f61df956f8b7c616069ac1dbf3ceb36e230f0258",
+    "f530002b142842381b553e6f62dc81ea8f08effd207c5aaf8ad1755a87a2ff8a",
+    "a4fce45246b4c567ccf449b5257a32cd911d43b334c357213f1a95909cdd9109",
+    "35d5c4762cda5a003c9e4e59ce9c3212aa94d0cdfe5b6a02e28f06095ab93c75",
+    "bc0fc061001916188bb6d62a03f8328e3a6113b396bb1cb94c42b3646a037529",
+    "24ec32c929811b0c9d053b41ffd156baf0f4a9a53bcf69d06b5c50e625041de0"
+  ],
+  "transport": {
+    "sample_clamp_direct": 0.0,
+    "sample_clamp_indirect": 10.0,
+    "blur_glossy": 1.0,
+    "max_bounces": 12,
+    "glossy_bounces": 4,
+    "diffuse_bounces": 4,
+    "transmission_bounces": 12,
+    "volume_bounces": 0,
+    "transparent_max_bounces": 8,
+    "caustics_reflective": true,
+    "caustics_refractive": true,
+    "min_light_bounces": 0,
+    "min_transparent_bounces": 0
+  },
+  "device": [
+    "Apple M4 Pro (GPU - 20 cores)"
+  ]
+}
