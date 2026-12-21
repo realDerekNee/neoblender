@@ -919,20 +919,22 @@ struct Continuation {
 static_assert(sizeof(Continuation)==192,"continuation stride");
 // The queue shrinks after each bounce. One SIMD group turns 64 bin counts
 // into offsets and emits the dispatch size for both following kernels.
+enum : uint { NB_BIN_PREFIX = 1024u - 64u };
+static_assert(16u+13u*64u<=NB_BIN_PREFIX,"prefix overlaps deep path counts");
 kernel void dispatch_paths(constant Batch &batch [[buffer(1)]],device uint *active [[buffer(19)]],
         device uint *groups [[buffer(24)]],uint lane [[thread_index_in_threadgroup]],
         uint width [[threads_per_simdgroup]]){
-    // Counts use at most words 0..655 (8 bounces plus the terminal stage).
-    // The next 64 scratch offsets live in the same 4 KiB counter buffer.
+    // 16 path counts and 13 x 64 bins. Only the final 64 words of the
+    // 4 KiB counter buffer are scratch, including at depths 11 and 12.
     uint base=16u+batch.pad1*64u;
     if(width==32u){
         uint lo=active[base+lane],hi=active[base+32u+lane];
-        active[768u+lane]=simd_prefix_exclusive_sum(lo);
-        active[800u+lane]=simd_sum(lo)+simd_prefix_exclusive_sum(hi);
+        active[NB_BIN_PREFIX+lane]=simd_prefix_exclusive_sum(lo);
+        active[NB_BIN_PREFIX+32u+lane]=simd_sum(lo)+simd_prefix_exclusive_sum(hi);
     }else if(lane==0){
         uint sum=0;
         for(uint i=0;i<64u;++i){
-            active[768u+i]=sum;
+            active[NB_BIN_PREFIX+i]=sum;
             sum+=active[base+i];
         }
     }
@@ -947,7 +949,7 @@ kernel void order_paths(constant Batch &batch [[buffer(1)]],device const uint *a
         device const uint *rank_and_bin [[buffer(22)]],device uint *order [[buffer(23)]],uint tid [[thread_position_in_grid]]){
     if(tid>=active[batch.pad1])return;
     uint word=rank_and_bin[tid],slot=word>>6u;
-    slot+=active[768u+(word&63u)];
+    slot+=active[NB_BIN_PREFIX+(word&63u)];
     order[slot]=tid;
 }
 #endif
