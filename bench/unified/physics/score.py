@@ -148,5 +148,7 @@ def metrics(path, *, selected=None, cornell_pair=None, port_control=None):
     return out
 
 def save(path,rows):
-    with open(path,'w') as f:
-        w=csv.DictWriter(f,fieldnames=rows[0].keys()); w.writeheader(); w.writerows(rows)
+    with open(path, 'w', newline='') as f:
+        w = csv.DictWriter(f, fieldnames=rows[0].keys(), lineterminator='\n')
+        w.writeheader()
+        w.writerows(rows)

@@ -65,7 +65,7 @@ def run(exe, output, identity, queue=None):
             for key,total,values in groups:
                 check(len(values)==len({v["check"] for v in values})==total,"incomplete "+key)
                 for v in values:
-                    v.update(run="R22-"+device,branch=name)
+                    v.update(run="R23-"+device,branch=name)
                 csvfile=output/f"{name}-{key}.csv"
                 save(csvfile,values)
                 score=sum(bool(x["passed"]) for x in values)
