@@ -13,3 +13,27 @@ ticket,activity,start,end,held_seconds,other_start,other_during,other_end,outcom
 80527-0,edit_only lights c 2,2026-12-21T23:56:58.745+08:00,2026-12-21T23:56:59.177+08:00,0.52,[],[],[],rejected,False
 81120-0,checks r4c,2026-12-21T23:56:59.266+08:00,2026-12-21T23:58:09.644+08:00,70.46,[],[],[],accepted,False
 81133-0,"ab precision s r3d r4c+stable 3 {""C"":""r4c+wide"",""D"":""r4c+precise+wide""}",2026-12-21T23:58:09.739+08:00,2026-12-22T00:00:45.493+08:00,155.84,[],[],[],accepted,True
+90640-0,checks r4x,2026-12-22T00:20:49.101+08:00,2026-12-22T00:22:03.444+08:00,74.44,[],[],[],accepted,False
+90653-0,"ab combined s r3d r4x+opaque 3 {""C"":""r4x+opaque+stable"",""D"":""r4x+opaque+wide"",""E"":""r4x+opaque+wide+queue""}",2026-12-22T00:22:03.540+08:00,2026-12-22T00:24:55.513+08:00,172.06,[],[],[],accepted,True
+93379-0,ab switchseed c trialedit trialseed 2,2026-12-22T00:24:55.606+08:00,2026-12-22T00:26:41.694+08:00,106.17,[],[],[],accepted,True
+93642-0,checks r4d,2026-12-22T00:26:41.787+08:00,2026-12-22T00:27:12.478+08:00,30.78,[],[],[],rejected,False
+93658-0,"media glass p r3d+limit+both1536+rgb r4d+limit+both1536+tangent 3 {""C"":""r4d+limit+both1536+contrast"",""D"":""r4d+",2026-12-22T00:27:12.572+08:00,2026-12-22T00:27:12.764+08:00,0.28,[],[],[],rejected,False
+93672-0,media hold p r3d+limit+both1536+rgb r4d+limit+both1536+full 3,2026-12-22T00:27:12.860+08:00,2026-12-22T00:27:13.050+08:00,0.28,[],[],[],rejected,False
+93686-0,edit_only change h 3,2026-12-22T00:27:13.147+08:00,2026-12-22T00:28:02.670+08:00,49.61,[],[],[],accepted,False
+93704-0,edit_only change c 2,2026-12-22T00:28:02.761+08:00,2026-12-22T00:29:25.729+08:00,83.05,[],[],[],accepted,False
+93719-0,edit_only lights c 2,2026-12-22T00:29:25.821+08:00,2026-12-22T00:31:17.465+08:00,111.73,[],[],[],accepted,False
+94925-0,checks r4y,2026-12-22T00:31:17.557+08:00,2026-12-22T00:32:27.734+08:00,70.26,[],[],[],accepted,False
+94939-0,"ab local4 s r3d r4y+opaque 3 {""C"":""r4y+opaque+stable"",""D"":""r4y+opaque+wide""}",2026-12-22T00:32:27.827+08:00,2026-12-22T00:34:38.747+08:00,131.01,[],[],[],accepted,True
+95066-0,"ab confirm4 h r3d r4y+sparse 3 {""C"":""r4y+sparse+opaque""}",2026-12-22T00:34:38.841+08:00,2026-12-22T00:35:54.542+08:00,75.79,[],[],[],accepted,True
+95079-0,ab confirm4 c r3d r4y 2,2026-12-22T00:35:54.636+08:00,2026-12-22T00:37:42.016+08:00,107.47,[],[],[],accepted,True
+3754-0,checks r4d,2026-12-22T00:37:47.683+08:00,2026-12-22T00:38:58.377+08:00,70.78,[],[],[],accepted,False
+3767-0,"media glass p r3d+limit+both1536+rgb r4d+limit+both1536+tangent 3 {""C"":""r4d+limit+both1536+contrast"",""D"":""r4d+",2026-12-22T00:38:58.472+08:00,2026-12-22T00:41:44.034+08:00,165.65,[],[],[],accepted,True
+3782-0,media hold p r3d+limit+both1536+rgb r4d+limit+both1536+full 3,2026-12-22T00:41:44.133+08:00,2026-12-22T00:43:12.737+08:00,88.7,[],[],[],accepted,True
+5321-0,checks r4z,2026-12-22T00:43:12.831+08:00,2026-12-22T00:44:23.412+08:00,70.67,[],[],[],accepted,False
+5336-0,build trialblock,2026-12-22T00:44:23.503+08:00,2026-12-22T00:44:48.899+08:00,25.48,[],[],[],accepted,False
+5354-0,"ab scan4 c trialedit+debug trialblock+debug 3 {""C"":""trialblock+debug+blocks""}",2026-12-22T00:44:48.993+08:00,2026-12-22T00:48:23.361+08:00,214.45,[],[],[],accepted,True
+5367-0,"ab blocks4 c r3d+debug r4z+debug 3 {""C"":""r4z+debug+blocks""}",2026-12-22T00:48:23.453+08:00,2026-12-22T00:51:54.212+08:00,210.85,[],[],[],accepted,True
+5923-0,edit_only lights ml03 2,2026-12-22T00:51:54.306+08:00,2026-12-22T00:52:07.912+08:00,13.69,[],[],[],accepted,False
+6733-0,"ab conserve4 s r3d r4z+opaque 3 {""C"":""r4z+opaque+guarded"",""D"":""r4z+opaque+stable""}",2026-12-22T00:52:08.003+08:00,2026-12-22T00:54:23.300+08:00,135.38,[],[],[],accepted,True
+7410-0,build trialproduct,2026-12-22T00:54:23.390+08:00,2026-12-22T00:54:48.897+08:00,25.59,[],[],[],accepted,False
+7428-0,"ab crossseed h trialedit trialproduct+sparse 3 {""C"":""trialproduct+sparse+opaque""}",2026-12-22T00:54:48.986+08:00,2026-12-22T00:56:21.688+08:00,92.79,[],[],[],accepted,True

@@ -59,6 +59,7 @@ def check_run(row,base=None):
             spp=active[0][0]+sum((r[0]-l[0])*l[1]/l[2] for l,r in zip(active,active[1:]+[[int(row['cap'])]]))
             close(row['avg_spp'],spp)
     if code=='s':
+        assert int(row['seed']) in ((1709,8867,3209) if row['batch']=='holdspeaker' else (365,2027,7919))
         assert int(row['cap'])==80 and opts['NB_ADAPTIVE']==.03
         assert not any(k.startswith('NB_STILL_EMITTER') for k in opts)
     if code=='h':
@@ -71,14 +72,19 @@ def check_run(row,base=None):
         if opts.get('NB_STILL_RESERVE'):
             assert row['reserve']=='True'
             assert opts['NB_STILL_RESERVE_FROM']==(320 if code=='p' else 256)
+        if opts.get('NB_STILL_THIN'):
+            assert row['batch'] in ('refresh','holdrefresh')
+            assert active[-2][0]==320 and active[-1][0]==(640 if opts['NB_STILL_THIN']=='early' else 1280)
         if opts.get('NB_STILL_GLASS_DETAIL'):
             assert row['detail']=='True'
+    if opts.get('NB_STILL_SCENE_BLOCKS'):
+        assert row['batch'] in ('scan4','blocks4') and code=='c' and row['arm']=='C'
     if opts.get('NB_STILL_SPARSE'):
         assert row['sparse']=='True'
     calls=len(json.loads(row['series']))+1
     assert int(row['oidn_frames'])==calls, row['run']
     assert int(row['ordered_calls'])==(calls if opts.get('NB_STILL_OIDN_BATCH') else 0)
-    if opts.get('NB_STILL_OPAQUE_LOBES') and (code=='s' or row['lobe']):
+    if opts.get('NB_STILL_OPAQUE_LOBES'):
         assert int(row['lobe']) in (1,2,3)
     if opts.get('NB_STILL_PRECISION'):
         assert row['compact']=='False' and [a[0] for a in active]==[16,32,48,64]
@@ -89,6 +95,10 @@ def check_run(row,base=None):
         if opts.get('NB_STILL_PRECISION'):
             assert log.count('nb: dense opaque precision '+opts['NB_STILL_PRECISION'])==calls
         assert 'reuse=true' not in log and 'tracking camera-visible emitters' not in log
+        if opts.get('NB_STILL_OPAQUE_LOBES'):
+            assert log.count('nb: packed directional lobe limit='+str(row['lobe']))==calls
+        if row['batch'] in ('blocks4','scan4'):
+            assert log.count('nb: parallel still geometry scan')==(calls if opts.get('NB_STILL_SCENE_BLOCKS') else 0)
         if row['program'].startswith('trial') and code=='c':
             assert json.loads((folder/'stats.json').read_text())['raw']['seeds']==[17513,17472,17431]
         assert {k:v for k,v in request['flags'].items() if k not in {'NB_SCENE_TRANSPORT','NB_DUMP_AOV'}}==opts
