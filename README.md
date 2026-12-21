@@ -1,6 +1,6 @@
 <!-- results:hero -->
 <p align="center">
-  <img src="docs/images/readme/hero-en.webp" width="100%" alt="NeoBlender: Path tracing built for agents. Matches Cycles on 45 of 45 physics checks. Four phones path-traced by NeoBlender, a strip of light sweeping across their backs.">
+  <img src="docs/images/readme/hero-en.webp" width="100%" alt="NeoBlender: Faster than Cycles on 5 known scenes at the same image quality; new, untuned projects are still catching up. Four phones path-traced by NeoBlender, a strip of light sweeping across their backs.">
 </p>
 <!-- /results:hero -->
 
