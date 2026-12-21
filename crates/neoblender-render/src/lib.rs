@@ -37,6 +37,8 @@ mod lightmix;
 pub use lightmix::{render_hdr, render_hdr_grouped, HdrFrame};
 pub mod look;
 #[cfg(target_os = "macos")]
+mod metal_budget;
+#[cfg(target_os = "macos")]
 mod metal_nn;
 #[cfg(target_os = "macos")]
 mod metal_post;

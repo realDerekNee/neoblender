@@ -352,6 +352,15 @@ impl Shadows {
     }
 }
 
+/// Separate storage batching from scheduling. Expensive visibility queries
+/// and participating media add work at each vertex. Bound the number of
+/// primary paths (including simultaneous sample lanes) per wave submission.
+/// Each path can enqueue at most one continuation at each subsequent depth.
+fn wave_rows(w: u32, h: u32, lanes: u32, expensive: bool) -> u32 {
+    let budget = if expensive { 1 << 18 } else { 1 << 20 };
+    (budget / w / lanes).clamp(1, h)
+}
+
 /// Bound simultaneous sample storage. Batches keep independent path state,
 /// never borrow a sample from another pixel, and preserve summation order.
 fn sample_group(pixels: u32, spp: u32, visibility: Option<usize>, wave: bool) -> u32 {
@@ -868,7 +877,7 @@ fn render_inner<'scope>(
             geometry.push((desc.clone(), sizes.buildScratchBufferSize));
         }
         batch.push((desc, sizes.accelerationStructureSize, sizes.buildScratchBufferSize));
-        if transient > 384 << 20 || batch.len() >= 64 {
+        if transient > 96 << 20 || batch.len() >= 64 {
             submit(&mut batch, &mut blas, &mut peak)?;
             transient = 0;
         }
@@ -946,16 +955,25 @@ fn render_inner<'scope>(
     let mut pipe = |name: &str| pipes.remove(name).ok_or_else(|| format!("missing pipeline {name}"));
     let pso = pipe("trace_instanced")?;
     eprintln!("Pipeline {pipeline_ms:.1} ms, acceleration structures {bvh_done:.1} ms");
+    let rows = if wave {
+        wave_rows(w, h, group, shadows.scattering || round)
+    } else {
+        h
+    };
+    let mut bands_per_group = Vec::new();
+    // Queue entries keep an absolute film address. Ranks and path records
+    // are local to a band, so only their peak live span needs storage.
     let continuations = if wave {
+        let capacity = (w * rows * group) as usize;
         let paths = || {
-            d.newBufferWithLength_options((w * h * group) as usize * 192, MTLResourceOptions::StorageModePrivate)
+            d.newBufferWithLength_options(capacity * 192, MTLResourceOptions::StorageModePrivate)
                 .ok_or("continuation")
         };
         let counters = d
             .newBufferWithLength_options(4096, MTLResourceOptions::StorageModeShared)
             .ok_or("counts")?;
         let rank = || {
-            d.newBufferWithLength_options((w * h * group) as usize * 4, MTLResourceOptions::StorageModePrivate)
+            d.newBufferWithLength_options(capacity * 4, MTLResourceOptions::StorageModePrivate)
                 .ok_or("ranks")
         };
         let p = pipe("order_paths")?;
@@ -993,6 +1011,20 @@ fn render_inner<'scope>(
     } else {
         None
     };
+    // Only one camera strip owns these slots. A deferred walk can
+    // outlive a submission, even when a full strip is just one row.
+    let walks = if deferred {
+        let capacity = crate::metal_budget::SERIAL_PATHS.max((w * group) as usize);
+        let slots = d
+            .newBufferWithLength_options(capacity * 384, MTLResourceOptions::StorageModePrivate)
+            .ok_or("walk checkpoints")?;
+        let pending = d
+            .newBufferWithLength_options(4, MTLResourceOptions::StorageModeShared)
+            .ok_or("walk status")?;
+        Some((slots, pending))
+    } else {
+        None
+    };
     let resolve = if deferred {
         let b = d
             .newBufferWithLength_options(pending_size * group as usize, MTLResourceOptions::StorageModePrivate)
@@ -1027,9 +1059,14 @@ fn render_inner<'scope>(
     peak = peak.max(d.currentAllocatedSize());
     let ready = start.elapsed().as_secs_f64() * 1e3;
     eprintln!("Ready to trace at {ready:.1} ms");
+    let resources: Vec<NonNull<ProtocolObject<dyn MTLResource>>> = blas
+        .iter()
+        .map(|b| NonNull::from(ProtocolObject::from_ref(&**b)))
+        .collect();
     let mut times = vec![];
     let mut gpu = vec![];
     let mut stream_counts = vec![];
+    let mut submissions = Vec::new();
     let mut handoff = vec![];
     let mut probes = vec![];
     let mut shadows_ms = vec![];
@@ -1043,6 +1080,13 @@ fn render_inner<'scope>(
     let mut frame_updates = Vec::new();
     for i in 0..runs {
         let begin = Instant::now();
+        // The dense pilot must not inherit a sparse tail's units. The
+        // visibility grid has its own ray cost and is also addressable.
+        // More than 8 MiB of 64-byte instance records can also make a
+        // camera wave expensive, even without material queries or fog.
+        let mut camera =
+            crate::metal_budget::Bands::new(h, w * group, wave, shadows.scattering || c.placements > 131_072, false);
+        let mut visibility = crate::metal_budget::Bands::new(h, w * group, false, false, true);
         // Every command from frame i-1 has completed, including resolve and
         // handoff. Only change shared storage inside this quiescent interval.
         if let Some(path) = updates.as_deref() {
@@ -1083,116 +1127,177 @@ fn render_inner<'scope>(
                 0
             };
             let sample = if profile { 0 } else { pass * group };
-            if let Some((active, ..)) = &continuations {
-                unsafe {
-                    active.contents().as_ptr().cast::<u8>().write_bytes(0, 4096);
+            // Complete all camera rows before resolving any deferred shadows.
+            // A wave owns its bounded queues through the last bounce.
+            let mut counts_by_depth = vec![0u32; stages - 1];
+            let dispatch_rows = h;
+            camera.start_group(dispatch_rows, false);
+            let mut next_row = 0;
+            let mut next_shadow = if deferred { 0 } else { h };
+            let mut bands = 0u32;
+            while next_row < dispatch_rows || next_shadow < h {
+                let phase = usize::from(next_row == dispatch_rows);
+                let (cursor, end, scheduler) = if phase == 0 {
+                    (&mut next_row, dispatch_rows, &mut camera)
+                } else {
+                    (&mut next_shadow, h, &mut visibility)
+                };
+                let first_row = *cursor;
+                let wanted = if profile {
+                    end
+                } else {
+                    scheduler.next(first_row, end - first_row)
+                };
+                let height = wanted.min(rows);
+                *cursor += height;
+                bands += u32::from(phase == 0);
+                let last = next_row == dispatch_rows && next_shadow == h;
+                if let Some((active, ..)) = &continuations {
+                    unsafe {
+                        active.contents().as_ptr().cast::<u8>().write_bytes(0, 4096);
+                    }
                 }
-            }
-            for phase in 0..=usize::from(deferred) {
-                let measured = autoreleasepool(|_| -> Result<f64> {
-                    let mut cb = queue.commandBuffer().ok_or("frame")?;
-                    let mut subtotal = 0.;
-                    let mut boundary = |cb: &mut Obj<dyn MTLCommandBuffer>, name: &str, stage: usize| -> Result<()> {
-                        let span = complete(cb)?;
-                        let ms = (span[1] - span[0]) * 1000.;
-                        timestamps.push(json!([i, pass, phase, stage, name, ms]));
-                        subtotal += ms;
-                        *cb = queue.commandBuffer().ok_or("timestamp")?;
-                        Ok(())
-                    };
-                    for stage in 0..if phase == 0 { stages } else { 1 } {
-                        let params = [w, h, sample, spp, seed, nlights, mode, stage as u32];
-                        if stage > 0 {
-                            let (active, _, ranks, order, sort, scan, args) = continuations.as_ref().unwrap();
-                            let e = cb.computeCommandEncoder().ok_or("queue length")?;
-                            e.setComputePipelineState(scan);
-                            unsafe {
-                                e.setBytes_length_atIndex(NonNull::from(&params).cast(), 32, 1);
-                                e.setBuffer_offset_atIndex(Some(active), 0, 19);
-                                e.setBuffer_offset_atIndex(Some(args), 0, 24);
-                            }
-                            let simd = MTLSize {
-                                width: 32,
-                                height: 1,
-                                depth: 1,
+                let walk = walks.as_ref().filter(|_| phase == 0);
+                let mut submit = |segment: u32| {
+                    autoreleasepool(|_| -> Result<f64> {
+                        let mut cb = queue.commandBuffer().ok_or("frame")?;
+                        let mut subtotal = 0.;
+                        let mut boundary =
+                            |cb: &mut Obj<dyn MTLCommandBuffer>, name: &str, stage: usize| -> Result<()> {
+                                let span = complete(cb)?;
+                                let ms = (span[1] - span[0]) * 1000.;
+                                timestamps.push(json!([i, pass, phase, stage, name, ms]));
+                                subtotal += ms;
+                                *cb = queue.commandBuffer().ok_or("timestamp")?;
+                                Ok(())
                             };
-                            e.dispatchThreads_threadsPerThreadgroup(simd, simd);
-                            e.endEncoding();
-                            let e = cb.computeCommandEncoder().ok_or("reorder")?;
-                            e.setComputePipelineState(sort);
-                            unsafe {
-                                e.setBytes_length_atIndex(NonNull::from(&params).cast(), 32, 1);
-                                e.setBuffer_offset_atIndex(Some(active), 0, 19);
-                                e.setBuffer_offset_atIndex(Some(ranks), 0, 22);
-                                e.setBuffer_offset_atIndex(Some(order), 0, 23);
-                            }
-                            unsafe {
-                                e.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                        for stage in 0..if phase == 0 { stages } else { 1 } {
+                            let params = [
+                                w,
+                                h,
+                                sample,
+                                spp,
+                                seed,
+                                nlights,
+                                mode,
+                                (stage as u32).max(segment),
+                                first_row,
+                            ];
+                            if stage > 0 {
+                                let (active, _, ranks, order, sort, scan, args) = continuations.as_ref().unwrap();
+                                let e = cb.computeCommandEncoder().ok_or("queue length")?;
+                                e.setComputePipelineState(scan);
+                                unsafe {
+                                    e.setBytes_length_atIndex(
+                                        NonNull::from(&params).cast(),
+                                        std::mem::size_of_val(&params),
+                                        1,
+                                    );
+                                    e.setBuffer_offset_atIndex(Some(active), 0, 19);
+                                    e.setBuffer_offset_atIndex(Some(args), 0, 24);
+                                }
+                                let simd = MTLSize {
+                                    width: 32,
+                                    height: 1,
+                                    depth: 1,
+                                };
+                                e.dispatchThreads_threadsPerThreadgroup(simd, simd);
+                                e.endEncoding();
+                                let e = cb.computeCommandEncoder().ok_or("reorder")?;
+                                e.setComputePipelineState(sort);
+                                unsafe {
+                                    e.setBytes_length_atIndex(
+                                        NonNull::from(&params).cast(),
+                                        std::mem::size_of_val(&params),
+                                        1,
+                                    );
+                                    e.setBuffer_offset_atIndex(Some(active), 0, 19);
+                                    e.setBuffer_offset_atIndex(Some(ranks), 0, 22);
+                                    e.setBuffer_offset_atIndex(Some(order), 0, 23);
+                                }
+                                unsafe {
+                                    e.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
                                     args, 0, simd,
                                 );
+                                }
+                                e.endEncoding();
+                                if split {
+                                    boundary(&mut cb, "order", stage)?;
+                                }
                             }
-                            e.endEncoding();
-                            if split {
-                                boundary(&mut cb, "order", stage)?;
+                            let enc = cb.computeCommandEncoder().ok_or("encode")?;
+                            enc.setComputePipelineState(if phase == 1 {
+                                &resolve.as_ref().unwrap().1
+                            } else if mode == 0 || mode > 5 {
+                                &pso
+                            } else {
+                                &replay.as_ref().unwrap().2
+                            });
+                            // The indirectly referenced BLAS objects stay alive through
+                            // completion. Declare the entire read set with one Metal call.
+                            if let Some(first) = resources.first() {
+                                unsafe {
+                                    enc.useResources_count_usage(
+                                        NonNull::from(first),
+                                        resources.len(),
+                                        MTLResourceUsage::Read,
+                                    );
+                                }
                             }
-                        }
-                        let enc = cb.computeCommandEncoder().ok_or("encode")?;
-                        enc.setComputePipelineState(if phase == 1 {
-                            &resolve.as_ref().unwrap().1
-                        } else if mode == 0 || mode > 5 {
-                            &pso
-                        } else {
-                            &replay.as_ref().unwrap().2
-                        });
-                        for b in &blas {
-                            enc.useResource_usage(ProtocolObject::from_ref(&**b), MTLResourceUsage::Read);
-                        }
-                        unsafe {
-                            if let Some((active, queues, ranks, order, ..)) = &continuations {
-                                enc.setBuffer_offset_atIndex(Some(ranks), 0, 22);
-                                enc.setBuffer_offset_atIndex(Some(order), 0, 23);
-                                enc.setBuffer_offset_atIndex(Some(active), 0, 19);
-                                enc.setBuffer_offset_atIndex(Some(&queues[stage % 2]), 0, 20);
-                                enc.setBuffer_offset_atIndex(Some(&queues[(stage + 1) % 2]), 0, 21);
-                            }
-                            if let Some((weights, ..)) = &reconstruction {
-                                enc.setBuffer_offset_atIndex(Some(weights), 0, 15);
-                            }
-                            if let Some((ticket, _)) = &resolve {
-                                enc.setBuffer_offset_atIndex(Some(ticket), 0, 17);
-                            }
-                            if let Some((bank, result, _)) = &replay {
-                                enc.setBuffer_offset_atIndex(Some(bank), 0, 15);
-                                enc.setBuffer_offset_atIndex(Some(result), 0, 16);
-                            }
-                            enc.setAccelerationStructure_atBufferIndex(Some(&top), 0);
-                            enc.setBuffer_offset_atIndex(Some(&filter), 0, 18);
-                            enc.setBytes_length_atIndex(NonNull::from(&params).cast(), 32, 1);
-                            for (j, b) in [
-                                &cam,
-                                &lamps,
-                                &meta_buffer,
-                                &placements,
-                                &corners,
-                                &points,
-                                &roots,
-                                &arcs,
-                                &channels,
-                                &program_buffer,
-                                &tables,
-                                &film,
-                                &sobol,
-                            ]
-                            .iter()
-                            .enumerate()
-                            {
-                                enc.setBuffer_offset_atIndex(Some(*b), 0, j + 2);
-                            }
-                        }
-                        if stage > 0 {
-                            let args = &continuations.as_ref().unwrap().6;
                             unsafe {
-                                enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                                if let Some((active, queues, ranks, order, ..)) = &continuations {
+                                    enc.setBuffer_offset_atIndex(Some(ranks), 0, 22);
+                                    enc.setBuffer_offset_atIndex(Some(order), 0, 23);
+                                    enc.setBuffer_offset_atIndex(Some(active), 0, 19);
+                                    enc.setBuffer_offset_atIndex(Some(&queues[stage % 2]), 0, 20);
+                                    enc.setBuffer_offset_atIndex(Some(&queues[(stage + 1) % 2]), 0, 21);
+                                }
+                                if let Some((weights, ..)) = &reconstruction {
+                                    enc.setBuffer_offset_atIndex(Some(weights), 0, 15);
+                                }
+                                if let Some((state, pending)) = walk {
+                                    enc.setBuffer_offset_atIndex(Some(state), 0, 26);
+                                    enc.setBuffer_offset_atIndex(Some(pending), 0, 27);
+                                }
+                                if let Some((ticket, _)) = &resolve {
+                                    enc.setBuffer_offset_atIndex(Some(ticket), 0, 17);
+                                }
+                                if let Some((bank, result, _)) = &replay {
+                                    enc.setBuffer_offset_atIndex(Some(bank), 0, 15);
+                                    enc.setBuffer_offset_atIndex(Some(result), 0, 16);
+                                }
+                                enc.setAccelerationStructure_atBufferIndex(Some(&top), 0);
+                                enc.setBuffer_offset_atIndex(Some(&filter), 0, 18);
+                                enc.setBytes_length_atIndex(
+                                    NonNull::from(&params).cast(),
+                                    std::mem::size_of_val(&params),
+                                    1,
+                                );
+                                for (j, b) in [
+                                    &cam,
+                                    &lamps,
+                                    &meta_buffer,
+                                    &placements,
+                                    &corners,
+                                    &points,
+                                    &roots,
+                                    &arcs,
+                                    &channels,
+                                    &program_buffer,
+                                    &tables,
+                                    &film,
+                                    &sobol,
+                                ]
+                                .iter()
+                                .enumerate()
+                                {
+                                    enc.setBuffer_offset_atIndex(Some(*b), 0, j + 2);
+                                }
+                            }
+                            if stage > 0 {
+                                let args = &continuations.as_ref().unwrap().6;
+                                unsafe {
+                                    enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
                                     args,
                                     0,
                                     MTLSize {
@@ -1201,87 +1306,113 @@ fn render_inner<'scope>(
                                         depth: 1,
                                     },
                                 );
+                                }
+                            } else {
+                                enc.dispatchThreads_threadsPerThreadgroup(
+                                    MTLSize {
+                                        width: w as usize,
+                                        height: if phase == 0 || reconstruct {
+                                            (height * group) as usize
+                                        } else {
+                                            height as usize
+                                        },
+                                        depth: 1,
+                                    },
+                                    MTLSize {
+                                        width: if phase == 1 { 16 } else { 8 },
+                                        height: if phase == 1 { 8 } else { 4 },
+                                        depth: 1,
+                                    },
+                                );
                             }
-                        } else {
+                            enc.endEncoding();
+                            if split {
+                                boundary(&mut cb, if phase == 1 { "visibility" } else { "trace_shade" }, stage)?;
+                            }
+                        }
+                        // Neighbouring filter footprints can straddle a band edge.
+                        // Reconstruct exactly once from the complete sample group.
+                        if let (true, Some((weights, accumulated, kernel))) = (last, &reconstruction) {
+                            let params = [w, h, sample, spp, seed, nlights, 0, 0, 0];
+                            let enc = cb.computeCommandEncoder().ok_or("reconstruct")?;
+                            enc.setComputePipelineState(kernel);
+                            unsafe {
+                                enc.setBytes_length_atIndex(
+                                    NonNull::from(&params).cast(),
+                                    std::mem::size_of_val(&params),
+                                    1,
+                                );
+                                enc.setBuffer_offset_atIndex(Some(&film), 0, 13);
+                                enc.setBuffer_offset_atIndex(Some(weights), 0, 15);
+                                enc.setBuffer_offset_atIndex(Some(shared_output.unwrap_or(accumulated)), 0, 16);
+                            }
                             enc.dispatchThreads_threadsPerThreadgroup(
                                 MTLSize {
                                     width: w as usize,
-                                    height: if phase == 0 || reconstruct {
-                                        (h * group) as usize
-                                    } else {
-                                        h as usize
-                                    },
+                                    height: h as usize,
                                     depth: 1,
                                 },
                                 MTLSize {
-                                    width: if phase == 1 { 16 } else { 8 },
-                                    height: if phase == 1 { 8 } else { 4 },
+                                    width: 16,
+                                    height: 8,
                                     depth: 1,
                                 },
                             );
+                            enc.endEncoding();
                         }
-                        enc.endEncoding();
+                        if let (true, Some(pipeline)) = (last, &fold) {
+                            let pixels = w * h;
+                            let enc = cb.computeCommandEncoder().ok_or("fold")?;
+                            enc.setComputePipelineState(pipeline);
+                            unsafe {
+                                enc.setBuffer_offset_atIndex(Some(&film), 0, 0);
+                                enc.setBytes_length_atIndex(NonNull::from(&pixels).cast(), 4, 1);
+                            }
+                            enc.dispatchThreads_threadsPerThreadgroup(
+                                MTLSize {
+                                    width: pixels as usize,
+                                    height: 1,
+                                    depth: 1,
+                                },
+                                MTLSize {
+                                    width: 64,
+                                    height: 1,
+                                    depth: 1,
+                                },
+                            );
+                            enc.endEncoding();
+                        }
+                        peak = peak.max(d.currentAllocatedSize());
+                        let span = complete(&cb)?;
+                        let ms = (span[1] - span[0]) * 1000.;
                         if split {
-                            boundary(&mut cb, if phase == 1 { "visibility" } else { "trace_shade" }, stage)?;
+                            timestamps.push(json!([i, pass, phase, stages, "film", ms]));
                         }
+                        Ok(subtotal + ms)
+                    })
+                };
+                let mut measured = 0.;
+                let mut segment = 0;
+                loop {
+                    if let Some((_, pending)) = walk {
+                        // SAFETY: the sole previous writer has completed.
+                        unsafe { pending.contents().as_ptr().cast::<u32>().write(0) };
                     }
-                    // Run once, after the last continuation or the deferred visibility pass.
-                    if let (true, Some((weights, accumulated, kernel))) =
-                        (phase == usize::from(deferred), &reconstruction)
-                    {
-                        let params = [w, h, sample, spp, seed, nlights, 0, 0];
-                        let enc = cb.computeCommandEncoder().ok_or("reconstruct")?;
-                        enc.setComputePipelineState(kernel);
-                        unsafe {
-                            enc.setBytes_length_atIndex(NonNull::from(&params).cast(), 32, 1);
-                            enc.setBuffer_offset_atIndex(Some(&film), 0, 13);
-                            enc.setBuffer_offset_atIndex(Some(weights), 0, 15);
-                            enc.setBuffer_offset_atIndex(Some(shared_output.unwrap_or(accumulated)), 0, 16);
-                        }
-                        enc.dispatchThreads_threadsPerThreadgroup(
-                            MTLSize {
-                                width: w as usize,
-                                height: h as usize,
-                                depth: 1,
-                            },
-                            MTLSize {
-                                width: 16,
-                                height: 8,
-                                depth: 1,
-                            },
-                        );
-                        enc.endEncoding();
+                    let ms = submit(segment)?;
+                    measured += ms;
+                    if !split && !profile {
+                        submissions.push((i, pass, phase, first_row, height, segment, ms));
                     }
-                    if let Some(pipeline) = &fold {
-                        let pixels = w * h;
-                        let enc = cb.computeCommandEncoder().ok_or("fold")?;
-                        enc.setComputePipelineState(pipeline);
-                        unsafe {
-                            enc.setBuffer_offset_atIndex(Some(&film), 0, 0);
-                            enc.setBytes_length_atIndex(NonNull::from(&pixels).cast(), 4, 1);
-                        }
-                        enc.dispatchThreads_threadsPerThreadgroup(
-                            MTLSize {
-                                width: pixels as usize,
-                                height: 1,
-                                depth: 1,
-                            },
-                            MTLSize {
-                                width: 64,
-                                height: 1,
-                                depth: 1,
-                            },
-                        );
-                        enc.endEncoding();
+                    let Some((_, pending)) = walk else { break };
+                    // SAFETY: submit fences this shared word before returning.
+                    if unsafe { pending.contents().as_ptr().cast::<u32>().read() } == 0 {
+                        break;
                     }
-                    peak = peak.max(d.currentAllocatedSize());
-                    let span = complete(&cb)?;
-                    let ms = (span[1] - span[0]) * 1000.;
-                    if split {
-                        timestamps.push(json!([i, pass, phase, stages, "film", ms]));
+                    segment += 1;
+                    if segment >= 48 {
+                        return Err("deferred walk exceeded 96 steps".into());
                     }
-                    Ok(subtotal + ms)
-                })?;
+                }
                 if mode != 0 {
                     probes.push(measured);
                     continue;
@@ -1298,20 +1429,25 @@ fn render_inner<'scope>(
                     }
                 }
                 busy += measured;
+                if !profile {
+                    scheduler.record(first_row, height, measured);
+                }
                 if phase == 1 {
                     shadow += measured;
                 }
-            }
-            if sample == 0 && mode == 0 {
                 if let Some((active, ..)) = &continuations {
-                    // The command buffer has completed. Each stage can only
-                    // enqueue one task per surviving path.
                     let n = unsafe { std::slice::from_raw_parts(active.contents().as_ptr().cast::<u32>(), stages + 1) };
-                    if n[stages] != 0 || n[1..].windows(2).any(|p| p[0] < p[1]) || n[1] > w * h * group {
+                    if n[stages] != 0 || n[1..].windows(2).any(|p| p[0] < p[1]) || n[1] > w * height * group {
                         return Err("invalid continuation counts".into());
                     }
-                    stream_counts.push(n[1..stages].to_vec());
+                    for (count, alive) in counts_by_depth.iter_mut().zip(&n[1..stages]) {
+                        *count += alive;
+                    }
                 }
+            }
+            bands_per_group.push(bands);
+            if wave && sample == 0 {
+                stream_counts.push(counts_by_depth);
             }
             if sample == 0 || (sample + group) % 8 == 0 {
                 eprintln!("samples {} GPU {busy:.1} ms", sample + group);
@@ -1356,6 +1492,8 @@ fn render_inner<'scope>(
         Value::Null
     };
     let mut report = json!({"geometry_wait_ms":geometry_wait_ms,"bootstrap_ms":bootstrap_ms,"setup_ms":setup_ms,"timestamps":timestamps,"archive":cache,"staged":staged,"attribute_wait_ms":wait_ms,"texture_ms":texture_ms,"shared_filter":reconstruct,"effective_controls":effective,"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs});
+    report["bands_per_group"] = json!(bands_per_group);
+    report["submissions"] = json!(submissions);
     if updates.is_some() {
         report["frame_updates"] = Value::Array(frame_updates);
     }
@@ -1367,6 +1505,21 @@ fn render_inner<'scope>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wave_commands_bound_all_sample_lanes_even_on_the_last_band() {
+        for (w, h, lanes) in [(23, 17, 1), (2560, 1081, 2), (1920, 1080, 4), (4096, 63, 3)] {
+            for expensive in [false, true] {
+                let rows = wave_rows(w, h, lanes, expensive);
+                let budget = if expensive { 1 << 18 } else { 1 << 20 };
+                assert!(rows * w * lanes <= budget);
+                let covered = (0..h.div_ceil(rows)).flat_map(|band| band * rows..((band + 1) * rows).min(h));
+                assert!(covered.eq(0..h));
+            }
+        }
+        assert_eq!(wave_rows(1 << 19, 4, 1, true), 1);
+        assert_eq!(wave_rows(320, 180, 1, true), 180);
+    }
 
     #[test]
     fn batching_respects_the_sampling_budget_and_working_set() {

@@ -2,7 +2,7 @@
 // Submissions write a fresh sample of Combined, Emit and AO at every pixel.
 using SceneAS=instance_acceleration_structure;
 using ProjectHit=intersection_result<triangle_data,instancing,curve_data>;
-struct Batch{uint w,h,sample,spp,seed,lights,pad0,pad1;};
+struct Batch{uint w,h,sample,spp,seed,lights,pad0,pad1,firstRow;};
 struct ProjectMesh{uint base,count,stride,channel,program,flags,indices,rootUV;};
 struct ProjectPlacement{packed_float3 x,y,z,offset;float mesh,mask,random,pad;};
 struct Corner{packed_float3 p,n;float2 uv;};
@@ -730,6 +730,7 @@ kernel void resolve_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[b
         device const PendingLight *pending [[buffer(17)]],uint2 xy [[thread_position_in_grid]]){
     SceneBuffers b={cam,lamps,geo,instances,corners,points,roots,arcs,channels,programs,tables};
 #if NB_FOOTPRINT
+    xy.y+=batch.firstRow*NB_GROUP;
     uint lane=xy.y%NB_GROUP;
     xy.y/=NB_GROUP;
     uint index=xy.y*batch.w+xy.x;
@@ -744,6 +745,7 @@ kernel void resolve_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[b
     }
     film[slot]=sum;
 #else
+    xy.y+=batch.firstRow;
     uint index=xy.y*batch.w+xy.x;
     uint pixels=batch.w*batch.h;
     Frame sum=film[index];
@@ -835,6 +837,24 @@ kernel void order_paths(constant Batch &batch [[buffer(1)]],device const uint *a
     order[slot]=tid;
 }
 #endif
+#if NB_DEFER
+// Dense lane-local checkpoints for divergent camera walks. A finished
+// lane writes zero and commits its film value just once. The shadow
+// queue, guide buffers and film itself retain their absolute addresses.
+struct WalkState {
+    float4 origin, direction;
+    float3 weight, radiance, emission, ao, glow, previous;
+    float2 window;
+    float alpha, minPdf, scale, total, pdf;
+    uint mask, receiver, medium, scatters, queued, seed, step;
+    uint layered, spatial;
+    Sampler stream;
+    NodeRay info;
+    Frame sum;
+};
+static_assert(sizeof(WalkState)<=384, "walk buffer stride");
+#endif
+
 kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buffer(1)]],
         constant float4 *cam [[buffer(2)]],constant LampData *lamps [[buffer(3)]],
         device const ProjectMesh *geo [[buffer(4)]],device const ProjectPlacement *instances [[buffer(5)]],
@@ -845,6 +865,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         constant uint *net [[buffer(14)]],device const float *filter [[buffer(18)]],
 #if NB_DEFER
         device PendingLight *pending [[buffer(17)]],
+        device WalkState *walk [[buffer(26)]],device atomic_uint *more [[buffer(27)]],
 #endif
 #if NB_WAVE
         device atomic_uint *active [[buffer(19)]],device const Continuation *prev [[buffer(20)]],device Continuation *next [[buffer(21)]],
@@ -858,6 +879,12 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
 #endif
         uint2 xy [[thread_position_in_grid]]){
     SceneBuffers b={cam,lamps,geo,instances,corners,points,roots,arcs,channels,programs,tables};
+    // Only camera launches are local. Continuations recover absolute IDs.
+#if NB_DEFER
+    uint localPath=xy.y*batch.w+xy.x;
+    if(batch.pad1 && !walk[localPath].step)return;
+#endif
+    if(NB_DEFER || !batch.pad1)xy.y+=batch.firstRow*NB_GROUP;
     uint work_id=xy.y*batch.w+xy.x;
     uint lane=xy.y%NB_GROUP;
     xy.y/=NB_GROUP;
@@ -948,8 +975,31 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         scatters=task.scatters;
     }
 #endif
+#if NB_DEFER
+    if(batch.pad1){
+        WalkState state=walk[localPath];
+        r=ray(state.origin.xyz,state.direction.xyz,state.origin.w,state.direction.w);
+        tp=state.weight;L=state.radiance;emission=state.emission;ao=state.ao;
+        glow=state.glow;previousP=state.previous;window=state.window;
+        alpha=state.alpha;min_pdf=state.minPdf;rouletteScale=state.scale;
+        previousTotal=state.total;previousPdf=state.pdf;mask=state.mask;
+        receiver=state.receiver;medium=state.medium;scatters=state.scatters;
+        queued=state.queued;seed=state.seed;first=state.step;layered=bool(state.layered);
+        previousSpatialMis=bool(state.spatial);stream=state.stream;info=state.info;sum=state.sum;
+    }
+    walk[localPath].step=0u;
+#endif
     float4 regs[NB_PROJECT_REGS];
     for(uint step=first;step<96u;++step){
+#if NB_DEFER
+        if(step==first+2u){
+            walk[localPath]=WalkState{float4(r.origin,r.min_distance),float4(r.direction,r.max_distance),
+                tp,L,emission,ao,glow,previousP,window,alpha,min_pdf,rouletteScale,previousTotal,previousPdf,
+                mask,receiver,medium,scatters,queued,seed,step,uint(layered),uint(previousSpatialMis),stream,info,sum};
+            atomic_store_explicit(more,1u,memory_order_relaxed);
+            return;
+        }
+#endif
         // The BSDF direction at the last vertex is still a direct-light
         // sample. It can reach a lamp, environment or emissive surface, but
         // must never spawn a new scattering event beyond the bounce budget.

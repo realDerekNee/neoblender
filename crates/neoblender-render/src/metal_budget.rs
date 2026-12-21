@@ -1,0 +1,234 @@
+//! GPU work in **expanded paths**, independent of sample selection. Metal
+//! cannot revoke a committed buffer. Bound its grid before submission, then
+//! use the untrimmed GPU interval (never CPU wait time) to size the next one.
+//! The 100 ms interaction threshold is an audit limit, not a watchdog value.
+
+#[cfg(any(feature = "huge-scenes", test))]
+pub(crate) const SERIAL_PATHS: usize = 1 << 16;
+pub(crate) const LIMIT_MS: f64 = 100.0;
+
+pub(crate) struct Budget {
+    cap: usize,
+    goal: f64,
+    next: usize,
+    // Recovery and emitter queues already have tighter limits. Respect
+    // their four-full-bands growth gate and latch a stall until frame end.
+    guarded: bool,
+    grow: bool,
+    fast: u8,
+}
+
+impl Budget {
+    fn new(start: usize, cap: usize, goal: f64) -> Self {
+        Self {
+            next: start.min(cap),
+            cap,
+            goal,
+            guarded: false,
+            grow: true,
+            fast: 0,
+        }
+    }
+
+    pub(crate) fn guarded(cap: usize, grow: bool) -> Self {
+        Self {
+            guarded: true,
+            grow,
+            ..Self::new(cap, cap, 4.)
+        }
+    }
+
+    pub(crate) fn wave(transmission: bool) -> Self {
+        // Legacy stills often run 4 samples over a full HD queue. Keep the
+        // film reduction group intact even when a single pass needs strips.
+        if transmission {
+            Self::new(1 << 18, 1 << 20, 18.)
+        } else {
+            Self::new(1 << 20, 1 << 22, 32.)
+        }
+    }
+
+    pub(crate) fn fused() -> Self {
+        Self::new(1 << 16, 1 << 19, 20.)
+    }
+
+    pub(crate) fn paths(&self, stride: usize) -> usize {
+        self.next.max(stride)
+    }
+
+    pub(crate) fn restrict(&mut self, cap: usize) {
+        self.next = self.next.min(cap);
+    }
+
+    pub(crate) fn after(&mut self, current: usize, row: usize, paths: usize, ms: f64) -> usize {
+        self.restrict(current);
+        self.observe(paths, ms);
+        self.paths(row)
+    }
+
+    pub(crate) fn observe(&mut self, paths: usize, ms: f64) {
+        if !ms.is_finite() || ms <= 0. || paths == 0 {
+            self.next = self.next.min(1 << 15);
+            self.fast = 0;
+            self.grow = false;
+            return;
+        }
+        let fit = (paths as f64 * self.goal / ms) as usize;
+        if self.guarded {
+            if ms > 6. {
+                self.fast = 0;
+                self.grow &= ms < 10.;
+                self.restrict((self.next / 2).max(32_768));
+            } else if self.grow && self.next < self.cap && paths * 4 >= self.next * 3 && ms <= 2.5 {
+                self.fast += 1;
+                if self.fast == 4 {
+                    self.fast = 0;
+                    self.next = (self.next + self.next / 4).min(self.cap);
+                }
+            } else {
+                self.fast = 0;
+            }
+        } else if ms > self.goal * 1.12 {
+            self.next = fit.max(1).min(self.next);
+        } else if self.grow && ms < self.goal * 0.82 && paths >= self.next * 3 / 4 {
+            // A partial tail and an almost empty active list never provide
+            // evidence to double the size of a full command.
+            self.next = fit.clamp(self.next, self.next.saturating_mul(2).min(self.cap));
+        }
+    }
+}
+
+/// One predictor per phase. The previous sample group's row map sees a
+/// boundary *before* the current group's traversal arrives there. Keep
+/// storage capacity and launch size independent, even for sparse work.
+#[cfg(any(feature = "huge-scenes", test))]
+pub(crate) struct Bands {
+    rate: Budget,
+    stride: usize,
+    history: Vec<f32>,
+}
+
+#[cfg(any(feature = "huge-scenes", test))]
+impl Bands {
+    pub(crate) fn new(height: u32, stride: u32, wave: bool, costly: bool, visibility: bool) -> Self {
+        let rate = if visibility {
+            Budget::new(1 << 16, 1 << 20, 20.)
+        } else if !wave {
+            Budget::new(1 << 14, SERIAL_PATHS, 12.)
+        } else if costly {
+            Budget::new(1 << 14, 1 << 15, 12.)
+        } else {
+            Budget::new(1 << 16, 3 << 18, 40.)
+        };
+        Self {
+            rate,
+            stride: stride as usize,
+            history: vec![0.; height as usize],
+        }
+    }
+
+    pub(crate) fn start_group(&mut self, height: u32, packed: bool) {
+        // A packed rectangle is dense again. Its job rows no longer
+        // correspond to the same locations in the camera's cost map.
+        if packed {
+            self.rate.restrict(1 << 16);
+            self.history.clear();
+        }
+        self.history.resize(height as usize, 0.);
+    }
+
+    pub(crate) fn target(&self) -> f64 {
+        self.rate.goal
+    }
+
+    pub(crate) fn next(&self, first: u32, remaining: u32) -> u32 {
+        let max_rows = remaining.min((self.rate.paths(self.stride) / self.stride) as u32);
+        let mut predicted = 0.;
+        for i in 0..max_rows {
+            predicted += f64::from(self.history[(first + i) as usize]);
+            if predicted > self.target() * 1.1 {
+                return i.max(1);
+            }
+        }
+        max_rows
+    }
+
+    pub(crate) fn record(&mut self, first: u32, rows: u32, ms: f64) {
+        let cost = if ms.is_finite() && ms > 0. { ms } else { LIMIT_MS };
+        self.history[first as usize..(first + rows) as usize].fill((cost / rows as f64) as f32);
+        self.rate.observe(rows as usize * self.stride, ms);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn feedback_does_not_grow_on_partial_or_invalid_samples() {
+        let mut b = Budget::wave(false);
+        let start = b.paths(100);
+        b.observe(10, 0.02);
+        assert_eq!(b.paths(100), start);
+        b.observe(start, 3.);
+        assert_eq!(b.paths(100), 2 * start);
+        b.observe(2 * start, 90.);
+        assert!(b.paths(100) < start);
+        for bad in [0., -1., f64::NAN, f64::INFINITY] {
+            b.observe(start, bad);
+            assert_eq!(b.paths(100), 1 << 15);
+        }
+    }
+
+    #[test]
+    fn costly_rows_are_seen_in_advance_and_reset_on_a_new_frame() {
+        let mut s = Bands::new(100, 1024, true, false, false);
+        s.record(32, 8, 80.);
+        for _ in 0..6 {
+            s.record(0, 32, 2.);
+        }
+        assert!(s.next(26, 74) <= 10);
+        assert!(Bands::new(100, 1024, true, false, false).next(26, 74) > 10);
+    }
+
+    #[test]
+    fn dense_packed_jobs_forget_sparse_camera_positions() {
+        let mut b = Bands::new(1080, 4096, true, false, false);
+        for _ in 0..5 {
+            let rows = b.next(0, 1080);
+            b.record(0, rows, 1.);
+        }
+        assert!(b.next(0, 1080) > 16);
+        b.start_group(1088, true);
+        assert_eq!(b.next(0, 1088), 16);
+        assert_eq!(b.next(1081, 7), 7);
+        b.record(0, 16, 80.);
+        let limit = b.next(0, 1088);
+        b.start_group(128, true);
+        assert!(b.next(0, 128) <= limit);
+    }
+
+    #[test]
+    fn strip_bounds_cover_ragged_frames_and_every_sample_group() {
+        for (wave, costly, visibility) in [
+            (true, false, false),
+            (true, true, false),
+            (false, false, false),
+            (false, false, true),
+        ] {
+            for stride in [1, 141, 7680, 1 << 20] {
+                let mut s = Bands::new(1081, stride, wave, costly, visibility);
+                for _ in 0..3 {
+                    let mut y = 0;
+                    while y < 1081 {
+                        let n = s.next(y, 1081 - y);
+                        assert!(n >= 1 && n * stride <= (s.rate.cap as u32).max(stride));
+                        s.record(y, n, n as f64 * if y < 330 { 0.05 } else { 2. });
+                        y += n;
+                    }
+                    assert_eq!(y, 1081);
+                }
+            }
+        }
+    }
+}
