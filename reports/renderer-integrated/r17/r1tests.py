@@ -2,6 +2,7 @@
 from r1common import *
 import subprocess as sp,re
 label,_,=sys.argv[1:]
+raise SystemExit('Archived. Long socket path. Use the short-directory QA client.')
 space()
 start(label)
 here=ram/'auxR1/src'

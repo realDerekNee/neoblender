@@ -33,3 +33,26 @@ def split_pick(tag,exe='gpu_bench'):
     assert l.digest(l.binary.parent/exe)==b['sha256'][exe]
     l.head=b['tree']
     return l.binary.parent/exe
+
+def factor_pick(tag,exe='gpu_bench'):
+    assert tag in ('clock','directional','hostOnly','shaderOnly')
+    if tag in ('clock','directional'):return bind(tag,exe)
+    assert ram.is_mount() and str(ram)==l.read(w/'ram.json')['path']
+    b=l.read(r/'builds'/(tag+'.json'))
+    assert b['diagnostic_only'] and b['parent']==stages['clock'] and b['source']==stages['directional']
+    l.head=b['tree']
+    l.binary=ram/tag/'bin'/'gpu_bench'
+    assert l.digest(l.binary.parent/exe)==b['sha256'][exe]
+    return l.binary.parent/exe
+
+def lazy_pick(tag,exe='gpu_bench'):
+    if tag!='lazy':return split_pick(tag,exe)
+    assert ram.is_mount() and str(ram)==l.read(w/'ram.json')['path']
+    x=l.read(r/'lazy-tree.json')
+    b=l.read(r/'builds/lazy.json')
+    assert b['tree']==x['tree'] and b['parent']==l.read(r/'builds/speedFc.json')['tree']
+    assert b['patch_sha256']==x['hash']==l.digest(r/'lazy-still.patch')
+    l.binary=ram/tag/'bin'/'gpu_bench'
+    l.head=b['tree']
+    assert l.digest(l.binary.parent/exe)==b['sha256'][exe]
+    return l.binary.parent/exe

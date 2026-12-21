@@ -1,0 +1,258 @@
+diff --git a/crates/neoblender-render/src/metal_pt.metal b/crates/neoblender-render/src/metal_pt.metal
+index ac90f75d..1bf258a1 100644
+--- a/crates/neoblender-render/src/metal_pt.metal
++++ b/crates/neoblender-render/src/metal_pt.metal
+@@ -119,12 +119,17 @@ constant bool FC_INLINE_RAYS [[function_constant(17)]];
+ // 0 = general. Bounded single scattering uses 1 for uniform density,
+ // 2 for trilinear buffer reads or 3 for the hardware 3D sampler.
+ constant uint FC_FOG_MODE [[function_constant(18)]];
++#ifndef NB_STILL_EXTRAS
++#define NB_STILL_EXTRAS 0
++#endif
++#if NB_STILL_EXTRAS
+ // Only the ordinary still wavefront sets this bit, from the current
+ // scene's Transport. Unrelated kernels retain the dynamic choice.
+ constant bool FC_WF_DIRECTIONAL [[function_constant(19)]];
+ constant bool WF_DIRECTIONAL = is_function_constant_defined(FC_WF_DIRECTIONAL) && FC_WF_DIRECTIONAL;
+ // Only the eligible still wf_shade pipeline needs the primary-emitter tag.
+ constant bool FC_WF_EMITTERS [[function_constant(20)]];
++#endif
+ 
+ // Keep scalar alignment and member order in sync with pathtracer/transport.rs.
+ struct Transport {
+@@ -1072,7 +1077,11 @@ inline bool use_directional(thread const Closure &c) {
+ #if NB_REF
+     return false;
+ #else
++#if NB_STILL_EXTRAS
+     return WF_DIRECTIONAL || c.directional;
++#else
++    return c.directional;
++#endif
+ #endif
+ }
+ inline uint allowed_caustics(thread const Closure &c) {
+@@ -1245,7 +1254,9 @@ inline Closure build_closure(bool directional, uint caustics, device const MatG
+     // settings. Remove both per-closure fields on this shader variant.
+     directional = false;
+ #else
++#if NB_STILL_EXTRAS
+     directional = WF_DIRECTIONAL || directional;
++#endif
+     c.directional = directional;
+     c.caustics = caustics;
+ #endif
+@@ -1732,6 +1743,7 @@ inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, fl
+     return r;
+ }
+ 
++#if NB_FIXED_REF || NB_STILL_EXTRAS
+ // Fixed slots share exactly the reciprocal exit factors of the generic loop.
+ template<uint K>
+ inline void add_fixed_ref(thread const Closure &c, float3 wi, float3 wo, bool trans,
+@@ -1744,6 +1756,7 @@ inline void add_fixed_ref(thread const Closure &c, float3 wi, float3 wo, bool tr
+     pdf += l.sw * r.w;
+ }
+ #endif
++#endif
+ 
+ inline void add_lobe(thread const Lobe &l, float3 wi, float3 wo, bool trans,
+                      thread float3 &f, thread float &pdf) {
+@@ -1763,6 +1776,7 @@ inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo, uint s
+     bool behind_spec = FC_FIXED_LOBES && c.lobes[K_SPEC].sw>0.f && sampled!=K_SPEC &&
+         dot(c.lobes[K_SPEC].tint,wo)*dot(c.lobes[K_SPEC].tint,c.lobes[K_SPEC].n)<0.f;
+ #if NB_RECIPROCAL
++#if NB_STILL_EXTRAS
+     if (WF_DIRECTIONAL && FC_FIXED_LOBES && !diffuse_share) {
+         // Match the packed closure's insertion order for both NEE and
+         // the sampled direction. Respect each light's visibility mask.
+@@ -1772,6 +1786,7 @@ inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo, uint s
+         if (!behind_spec) add_fixed_ref<K_SPEC>(c, wi, wo, geo_trans, f, pdf, hidden);
+         add_fixed_ref<K_DIFFUSE>(c, wi, wo, geo_trans, f, pdf, hidden);
+     } else
++#endif
+ #if NB_FIXED_REF
+     if (FC_FIXED_LOBES && !diffuse_share && !hidden) {
+         // Same numeric slot order as the physical loop below.
+@@ -9021,6 +9036,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
+             if(FC_HAS_RASTER && camera_ray && !is_zero(P.raster_lighting.xyz))
+                 add_clamped(P, L_add,tp*P.raster_lighting.xyz*base*(1.f-m.p1.x)*(1.f-m.p1.z),int(bounce)-1);
+             if (!is_zero(cl.emission) && (!FC_HAS_RASTER || (uint(P.raster_lighting.w)&1u)==0u || camera_ray)) {
++#if NB_STILL_EXTRAS
+                 // Two agreeing halves can still miss subpixel emitter edges.
+                 // Keep an observed primary hit and its regular dilation ring
+                 // active. Do not classify reflected or indirect contributions.
+@@ -9028,6 +9044,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
+                     !FC_HAS_VOLUME && !FC_HAS_TRANSMISSION && !FC_HAS_TRANSPARENT &&
+                     !NB_REF && layered_coverage_pass(P))
+                     outs[pid].L.w = 2.f;
++#endif
+                 float w = 1.0f;
+                 if (!camera_ray && mis_pdf != 0.0f && P.mesh_entry >= 0) {
+                     uint mli = tri_to_mesh[htri];
+diff --git a/crates/neoblender-render/src/metal_pt.rs b/crates/neoblender-render/src/metal_pt.rs
+index d1912d5d..6093f881 100644
+--- a/crates/neoblender-render/src/metal_pt.rs
++++ b/crates/neoblender-render/src/metal_pt.rs
+@@ -1654,6 +1654,10 @@ struct Gpu {
+     dev: Device,
+     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+     lib: Retained<ProtocolObject<dyn MTLLibrary>>,
++    // Keep optional still paths out of generic shader IR. Capture the same scene
++    // definitions and math mode even if the optional library is built much later.
++    source: ShaderSource,
++    still_lib: OnceLock<Result<Retained<ProtocolObject<dyn MTLLibrary>>, String>>,
+     /// Lazy fused pipelines keyed by all function constants, including prepared path features.
+     psos: Box<[OnceLock<Result<Pso, String>>]>,
+     uniform_psos: [OnceLock<Result<Pso, String>>; 16],
+@@ -1900,13 +1904,22 @@ impl Gpu {
+                 );
+             }
+             fc.setConstantValue_type_atIndex(NonNull::from(&fog_mode).cast(), MTLDataType::UInt, 18);
+-            fc.setConstantValue_type_atIndex(NonNull::from(&shade.directional).cast(), MTLDataType::Bool, 19);
+-            if name == "wf_shade" {
+-                fc.setConstantValue_type_atIndex(NonNull::from(&shade.emitters).cast(), MTLDataType::Bool, 20);
++            if shade.directional || shade.emitters {
++                fc.setConstantValue_type_atIndex(NonNull::from(&shade.directional).cast(), MTLDataType::Bool, 19);
++                if name == "wf_shade" {
++                    fc.setConstantValue_type_atIndex(NonNull::from(&shade.emitters).cast(), MTLDataType::Bool, 20);
++                }
+             }
+         }
+-        let func = self
+-            .lib
++        let lib = if shade.directional || shade.emitters {
++            self.still_lib
++                .get_or_init(|| self.source.compile(&self.dev, true))
++                .as_ref()
++                .map_err(Clone::clone)?
++        } else {
++            &self.lib
++        };
++        let func = lib
+             .newFunctionWithName_constantValues_error(&NSString::from_str(name), &fc)
+             .map_err(|e| format!("Metal function {name} specialize failed: {}", e.localizedDescription()))?;
+         self.dev
+@@ -2236,23 +2249,13 @@ fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retai
+     dev.newLibraryWithURL_error(&url).ok()
+ }
+ 
+-fn init() -> Result<Gpu, String> {
+-    let dev = system_default_device().ok_or("no Metal device")?;
+-    if !dev.supportsRaytracing() {
+-        return Err(format!("{} has no ray-tracing support", dev.name()));
+-    }
+-    let path_log = std::env::var_os("NB_STILL_PATHS").map(std::path::PathBuf::from);
+-    let stage = std::env::var("NB_STILL_STAGE_PROBE").ok();
+-    let lib = if let Some(lib) = (path_log.is_none() && stage.is_none()).then(|| load_precompiled_library(&dev)).flatten() {
+-        lib
+-    } else {
+-        let opts = MTLCompileOptions::new();
+-        // Fast math gives ~1.6-2x GPU throughput with >60 dB parity vs CPU; HB_METAL_SAFE_MATH=1 restores strict mode.
+-        if neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some() {
+-            opts.setMathMode(MTLMathMode::Safe);
+-        } else {
+-            opts.setMathMode(MTLMathMode::Fast);
+-        }
++struct ShaderSource {
++    prefix: String,
++    safe_math: bool,
++}
++
++impl ShaderSource {
++    fn capture(log_paths: bool, stage: Option<&str>) -> Result<Self, String> {
+         // A scene's pinned clamp / glossy filter values (render_settings) replace the shader's built-in constants.
+         let pinned = format!(
+             "{}{}",
+@@ -2263,7 +2266,7 @@ fn init() -> Result<Gpu, String> {
+         );
+         let pinned = if crate::pathtracer::source().is_some() { String::new() } else { pinned };
+         let mut src = format!(
+-            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n#define NB_MATERIALS {}\n#define NB_CURVES {}\n#define NB_INLINE_OPAQUE {}\n#define NB_GLASS_WALK {}\n#define NB_GLOSSY_LIMIT {}u\n#define NB_FLIGHT_PILOT {}u\n#define NB_MESH_FLIGHT_PILOT {}u\n{pinned}{SRC}",
++            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n#define NB_RECIPROCAL {}\n#define NB_BLUR {}\n#define NB_LAYER_MEAN {}\n#define NB_FIXED_REF {}\n#define NB_MATERIALS {}\n#define NB_CURVES {}\n#define NB_INLINE_OPAQUE {}\n#define NB_GLASS_WALK {}\n#define NB_GLOSSY_LIMIT {}u\n#define NB_FLIGHT_PILOT {}u\n#define NB_MESH_FLIGHT_PILOT {}u\n{pinned}",
+             u8::from(crate::pathtracer::physics_reference()),
+             u8::from(crate::pathtracer::physics_unclamped()),
+             u8::from(crate::pathtracer::reciprocal_bsdf()),
+@@ -2281,13 +2284,13 @@ fn init() -> Result<Gpu, String> {
+         if let Some(profile) = crate::pathtracer::source() {
+             src.insert_str(0, &profile.definitions());
+         }
+-        if path_log.is_some() {
++        if log_paths {
+             src.insert_str(0, "#define NB_PATH_LOG 1\n");
+         }
+         // Nested cost probes apply only to prepared stills. The normal
+         // compiled program contains no diagnostic branches or counters.
+         if let Some(stage) = stage {
+-            let flags = match stage.as_str() {
++            let flags = match stage {
+                 "histogram" => "#define NB_STAGE_HIST 1\n",
+                 "hit" => "#define NB_STAGE_HIT 1\n",
+                 "primary" => "#define NB_STAGE_PRIMARY 1\n#define NB_STAGE_NO_SHADOW 1\n",
+@@ -2297,14 +2300,44 @@ fn init() -> Result<Gpu, String> {
+             eprintln!("nb: diagnostic stage={stage}");
+             src.insert_str(0, flags);
+         }
++        Ok(Self {
++            prefix: src,
++            safe_math: neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some(),
++        })
++    }
++
++    fn compile(
++        &self,
++        dev: &ProtocolObject<dyn MTLDevice>,
++        extras: bool,
++    ) -> Result<Retained<ProtocolObject<dyn MTLLibrary>>, String> {
++        let opts = MTLCompileOptions::new();
++        opts.setMathMode(if self.safe_math { MTLMathMode::Safe } else { MTLMathMode::Fast });
++        let features = if extras { "#define NB_STILL_EXTRAS 1\n" } else { "" };
++        let src = format!("{}{features}{SRC}", self.prefix);
+         let compile_time = std::time::Instant::now();
+         let lib = dev
+             .newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
+             .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?;
+         if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+-            eprintln!("hb: metal library {:.2} ms", compile_time.elapsed().as_secs_f64() * 1e3);
++            eprintln!("hb: metal library {:.2} ms extras={extras}", compile_time.elapsed().as_secs_f64() * 1e3);
+         }
++        Ok(lib)
++    }
++}
++
++fn init() -> Result<Gpu, String> {
++    let dev = system_default_device().ok_or("no Metal device")?;
++    if !dev.supportsRaytracing() {
++        return Err(format!("{} has no ray-tracing support", dev.name()));
++    }
++    let path_log = std::env::var_os("NB_STILL_PATHS").map(std::path::PathBuf::from);
++    let stage = std::env::var("NB_STILL_STAGE_PROBE").ok();
++    let source = ShaderSource::capture(path_log.is_some(), stage.as_deref())?;
++    let lib = if let Some(lib) = (path_log.is_none() && stage.is_none()).then(|| load_precompiled_library(&dev)).flatten() {
+         lib
++    } else {
++        source.compile(&dev, false)?
+     };
+     let queue = dev.newCommandQueue().ok_or("no command queue")?;
+ 
+@@ -2360,6 +2393,8 @@ fn init() -> Result<Gpu, String> {
+         dev,
+         queue,
+         lib,
++        source,
++        still_lib: OnceLock::new(),
+         // Three prepared-only shader features. Allocate lazy slots off the stack.
+         psos: (0..(1024 * 8)).map(|_| OnceLock::new()).collect(),
+         uniform_psos: std::array::from_fn(|_| OnceLock::new()),
+@@ -10117,8 +10152,11 @@ fn core_metal_emitter_pipelines_do_not_leak_across_stills() {
+                 g.wf_spec(false, false, false, false, false, false, shade, false, false, 0)
+                     .unwrap()
+             };
++            let loaded = g.still_lib.get().is_some();
+             let off = lookup(false);
++            assert_eq!(g.still_lib.get().is_some(), loaded || directional);
+             let on = lookup(true);
++            assert!(matches!(g.still_lib.get(), Some(Ok(_))));
+             assert!(!std::ptr::eq(off, on));
+             assert!(std::ptr::eq(off, lookup(false)));
+             assert!(std::ptr::eq(on, lookup(true)));

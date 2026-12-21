@@ -28,10 +28,15 @@ r1-clean-workspace,7fef5f0b55798d339859e4c32be6ff17d6953eabca59f023402dc92e9bf8a
 r1-cpu-complete,9fb01e67feb6e9e845aea537d7dcbc29111ffc3894dc31eb20618510e74427c6,True,"[751, 0, 55, 0]","[0, 0]",
 r1-cpu-workspace,c8694c1ec911ee97744ab15066eedfc763e3e48a462c0a3c189a4e34ad5445ca,False,"[747, 4, 55, 0]","[0, 0]",
 r1-drain,28d35942237c3b4a32fadd92254e7db47216e3906c608e496268e1d0199773bf,True,"[1, 0, 0, 458]","[0, 0]",
+r1-lazy-cache,813485d2c48f8b96c116c49c4edc1efe2d851fe827d2f34f12f7589f24b52375,True,"[1, 0, 0, 452]","[0, 0]",
+r1-lazy-cpu-workspace,0e96019c6ed3a17720670b5344d4635421417c4f3c26c9bae7062d618a0dc102,True,"[744, 0, 56, 0]","[0, 0]",
+r1-lazy-workspace,6cced183ec5af0fe9b11c0bff203c23700ca1823bd073dbe1fe6af9ac547f28f,False,"[743, 1, 56, 0]","[0, 0]",GPU window diverges from the CPU window: 36.8 dB
 r1-owned-workspace,b6bf47d438dc3e1b054f9b278aecbc1a60138291194d26fdbbce4229b0283c13,False,[],"[0, 0]",
 r1-python,120fcf1e1b1ef6883b716f1b33b4fbea79c7089f1d1ff950e98c9608d82abb42,True,[],"[4, 0]",
 r1-session-workspace,cbf45f8ed4a66875f58a89a2f5ba9c97bae69a22e3220c10cc7e8753c12c74cc,False,"[126, 0, 1, 0]","[0, 0]",
 r1-short-workspace,ededcb40ae9f9039928bb8dc36d3170c128ef2e61e953391038ed8b5e59a5a88,False,[],"[0, 0]",
+r1-specialization-cache,b8ca8f3bde339ec6333ab855f4c6a7ad467818a56d96120cfeb03881e0e60911,True,"[1, 0, 0, 452]","[0, 0]",
+r1-specialization-workspace,51966ec91e89152ec52711db2a35f68bfcd8c1c9722a2a410b0dc7eb6622a917,False,"[743, 1, 56, 0]","[0, 0]",GPU window diverges from the CPU window: 36.8 dB
 r1-workspace,fd5042ddd5656723988caab5a719d10b000b2dc26b5e02f064a4a1012931f988,False,"[741, 10, 55, 0]","[0, 0]",GPU window diverges from the CPU window: 36.8 dB
 render-cpucheck,47efb285de73bd53c9c7be6475b91c638371df1ce6c6f724a90b73c0343a3b80,True,"[405, 0, 52, 0]","[0, 0]",
 switch-0,6c8b8adb7fbe1c84c1ba1fadad828e297bc427c5ceab777b50b29d08513bdd33,True,"[1, 0, 0, 456]","[0, 0]",

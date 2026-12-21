@@ -1,0 +1,60 @@
+{
+  "stage": "hostOnly",
+  "tree": "cefa4677089ab45a7ea05750d98f7c3ab290146a",
+  "parent": "4264fd74a167caabfae9da39515a1f1b0e86c2b6",
+  "source": "7ee6c88a638b951c67ee95adbedc16ef176e6c86",
+  "diagnostic_only": true,
+  "cmd": [
+    "cargo",
+    "build",
+    "--release",
+    "--workspace",
+    "--locked",
+    "--offline",
+    "-j3",
+    "--features",
+    "neoblender-render/huge-scenes,neoblender-render/bench-linear",
+    "--bins",
+    "--example",
+    "production",
+    "--example",
+    "gpu_bench",
+    "--example",
+    "volume_ir",
+    "--example",
+    "volume_frames",
+    "--example",
+    "instanced",
+    "--message-format=json"
+  ],
+  "sha256": {
+    "production": "005388517e1ff597e928ad4f8e546835e22059a3d54d300751fb0ea112820487",
+    "gpu_bench": "f179c1300092b3f4df8059ff1e35d4316a8e3d14c2b313302ce48cf44cfac4bf",
+    "instanced": "d992e35215d72c6fad305a8fcbdb98acbdbd8d239ad16b4c12eb56965aa4b644",
+    "volume_ir": "761d306b23ebd24c5729cb1394db2b6aa3e307f001b39b7d859573f3aea11842",
+    "volume_frames": "2f3cd47cea2ba8f5cb1aada93f5447d6d2e8b772b46fe91cd2827544fa395bc5"
+  },
+  "features": {
+    "instanced": [
+      "bench-linear",
+      "huge-scenes"
+    ],
+    "volume_frames": [
+      "bench-linear",
+      "huge-scenes"
+    ],
+    "volume_ir": [
+      "bench-linear",
+      "huge-scenes"
+    ],
+    "gpu_bench": [
+      "bench-linear",
+      "huge-scenes"
+    ],
+    "production": [
+      "bench-linear",
+      "huge-scenes"
+    ]
+  },
+  "patch_sha256": "c285df6e7e8f9d1767b644439fb1c6459759a49436cfca3bc0e6ebc34d814203"
+}

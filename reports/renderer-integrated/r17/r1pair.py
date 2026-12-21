@@ -3,6 +3,7 @@ from r1common import *
 import numpy as np
 label,_,key=sys.argv[1:]
 assert key in ('speaker_light','phone_dark')
+if key=='speaker_light':raise SystemExit('Archived. R1 unbounded emitter trace caused Metal recovery on seed 2027.')
 space()
 start(label)
 speaker=key=='speaker_light'

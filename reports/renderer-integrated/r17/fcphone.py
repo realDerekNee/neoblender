@@ -1,4 +1,4 @@
-"""Fresh R1 speaker pairing and independent A/B placebo tests. Measurements only with a complete exclusive lease."""
+"""Phone only, without explicit core or directional specialization. Separate from promotion."""
 from r1common import *
 import numpy as np
 label,_,key=sys.argv[1:]
@@ -34,7 +34,7 @@ def review(folder,z,stage):
 review(l.base/'cycles',ctrl,'cycles')
 seeds=[365,2027,7919]
 for i,s in enumerate(seeds):
-    runs=[('baseline','tests',1,None),('r1off','speedR1',1,None),('r1on','speedR1',1,1),
+    runs=[('baseline','tests',1,None),('before','directional',1,None),('off','emit',1,None),('r1off','speedR1',1,None),('r1on','speedR1',1,1),
           ('fcoff','speedFc',1,None),('fcon','speedFc',1,1)]
     for tag,stage,n,enabled in (runs if i%2==0 else runs[::-1]):
         space(730)

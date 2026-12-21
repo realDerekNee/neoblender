@@ -2,13 +2,14 @@
 from r1common import *
 import subprocess as sp,re,tempfile,atexit
 label,_,part=sys.argv[1:]
-assert part in ("cargo","drain","cpu","cpuComplete","specialization")
+assert part in ("cargo","drain","cpu","cpuComplete","specialization","lazy","lazyCpu")
 space()
 start(label)
-fc=part=='specialization'
+fc=part in ('specialization','lazy','lazyCpu')
 cargo_dir=ram/('fcbuild' if fc else 'r1build')
-here=ram/('speedFc' if fc else 'auxR1')/'src'
-split_pick('speedFc' if fc else 'auxR1')
+tag='lazy' if part in ('lazy','lazyCpu') else 'speedFc' if fc else 'auxR1'
+here=ram/tag/'src'
+lazy_pick(tag)
 assert not any(key.startswith(('NB_CORE_PACED','NB_RENDER_CORE','MTL_')) for key in os.environ)
 assert (here/'Cargo.lock').exists() and shutil.disk_usage(ram).free>=1500*2**20
 assert Path.cwd().parent.name=='.worktrees'
@@ -88,40 +89,42 @@ def test(label,cmd,sec):
     l.log(label,'rc',rc,'sha256',l.digest(path))
     return text,rc
 base=['cargo','test','--release','--locked','--offline','--features','neoblender-render/huge-scenes,neoblender-render/bench-linear','-j3']
-if fc:
+if fc and part!='lazyCpu':
     # Pipeline identity only. This test never renders a speaker, launches a film, or issues scene-specific work.
-    single,status=test('specialization-cache',base+['-p','neoblender-render','--lib','core_metal_emitter_pipelines_do_not_leak_across_stills','--','--ignored','--test-threads=1'],220)
+    single,status=test(part+'-cache',base+['-p','neoblender-render','--lib','core_metal_emitter_pipelines_do_not_leak_across_stills','--','--ignored','--test-threads=1'],220)
     assert status==0 and '1 passed; 0 failed' in single
-    whole,status=test('specialization-workspace',base+['--workspace','--no-fail-fast','--','--test-threads=1'],225)
+    whole,status=test(part+'-workspace',base+['--workspace','--no-fail-fast','--','--test-threads=1'],225)
     assert 'bounded_guide_tiles_cover_every_lane_once ... ok' in whole
     raise SystemExit(status)
-if part=='cpu':
+if part in ('cpu','lazyCpu'):
+    cpu_name='lazyCpu' if part=='lazyCpu' else 'r1cpu'
     patch=r.parent/'r16/series/14-cpu.patch'
     assert l.digest(patch)=='3335f72d0c117e1a452a356d2eab30299d9987cfa1094072cb2aa3807eea5013'
-    g=dict(os.environ,GIT_INDEX_FILE=str(ram/'cpuR1.index'))
+    g=dict(os.environ,GIT_INDEX_FILE=str(ram/(cpu_name+'.index')))
     def git(*args):return sp.check_output(['git',*args],env=g)
     git('read-tree',l.head)
     git('apply','--cached',patch)
     compiled=git('write-tree').decode().strip()
     assert set(git('diff','--name-only',l.head,compiled).decode().splitlines())<={'crates/neoblender-render/src/pathtracer.rs','crates/neoblender-render/src/pathtracer/prepared.rs'}
-    here=ram/'r1cpu'
+    here=ram/cpu_name
     here.mkdir()
-    sp.run(['tar','-x','-C',here],input=git('archive',compiled,'Cargo.toml','Cargo.lock','crates','bench','examples','profiles','interop','blender_bridge','neoblender_bridge','docs','README.md','SKILL.md','grammar'),check=True)
-    l.write(dict(parent=l.head,tree=compiled,patch=l.digest(patch)),r/'r1cpu.json')
+    sp.run(['tar','-x','-C',here],input=git('archive',compiled,'Cargo.toml','Cargo.lock','crates','bench','examples','profiles','interop','blender_bridge','neoblender_bridge','docs','README.md','README.zh-CN.md','llms.txt','SKILL.md','grammar'),check=True)
+    l.write(dict(parent=l.head,tree=compiled,patch=l.digest(patch)),r/(cpu_name+'.json'))
 if part=='cpuComplete':
     from hashlib import sha1
     info=l.read(r/'r1cpu.json')
     assert info['parent']==l.head
     here=ram/'r1cpu'
     for item in ('llms.txt','README.zh-CN.md'):
-        assert not (here/item).exists()
-        (here/item).write_bytes(sp.check_output(['git','show',info['tree']+':'+item]))
+        content=sp.check_output(['git','show',info['tree']+':'+item])
+        if not (here/item).exists():(here/item).write_bytes(content)
+        assert (here/item).read_bytes()==content
     for pair in sp.check_output(['git','ls-tree','-r',info['tree'],'--','crates','llms.txt','README.md','README.zh-CN.md','SKILL.md','Cargo.toml','Cargo.lock']).decode().splitlines():
         metadata,item=pair.split('\t',1)
         blob=(here/item).read_bytes()
         assert sha1(b'blob '+str(len(blob)).encode()+b'\0'+blob).hexdigest()==metadata.split()[-1]
-if part in ('cargo','cpu','cpuComplete'):
-    whole,status=test({'cargo':'clean-workspace','cpu':'cpu-workspace','cpuComplete':'cpu-complete'}[part],base+['--workspace','--no-fail-fast','--','--test-threads=1'],210)
+if part in ('cargo','cpu','cpuComplete','lazyCpu'):
+    whole,status=test({'cargo':'clean-workspace','cpu':'cpu-workspace','cpuComplete':'cpu-complete','lazyCpu':'lazy-cpu-workspace'}[part],base+['--workspace','--no-fail-fast','--','--test-threads=1'],210)
     assert 'bounded_guide_tiles_cover_every_lane_once ... ok' in whole
     raise SystemExit(status)
 tiny,res=test('drain',base+['-p','neoblender-render','--lib','core_metal_bounded_guide_drains_and_never_replays','--','--ignored','--test-threads=1'],100)

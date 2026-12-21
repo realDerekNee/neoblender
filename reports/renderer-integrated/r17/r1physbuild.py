@@ -1,10 +1,14 @@
 """Use the physics team's HDR adapter without changing any integrated source."""
 from r1common import *
 space(934)
-stages={tag:l.read(r/'builds'/(tag+'.json'))['tree'] for tag in ('auxR1','speedR1')}
+stages={tag:l.read(r/'builds'/(tag+'.json'))['tree'] for tag in ('auxR1','speedR1','speedFc','lazy') if (r/'builds'/(tag+'.json')).is_file()}
 cpu=l.read(r/'r1cpu.json')
 assert stages['auxR1']==cpu['parent']
 stages['cpuR1']=cpu['tree']
+if (r/'lazyCpu.json').exists():
+    info=l.read(r/'lazyCpu.json')
+    assert info['parent']==stages['lazy'] and info['patch']==cpu['patch']
+    stages['lazyCpu']=info['tree']
 binroot=ram/'probe-build'/'ready'
 binroot.mkdir(parents=True,exist_ok=True)
 

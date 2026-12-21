@@ -9,6 +9,7 @@ from scene_profile import require_saved
 import subprocess as sp
 label,_,key,failure,*names=sys.argv[1:]
 assert key in ('classroom','monster') and names==['split'] and label in ('splitClass','splitMonster')
+raise SystemExit('Archived after ImpactingInteractivity on R1 reverse-order production. Do not replay.')
 switched=True
 if switched:
     from r1common import space,split_pick as pick
@@ -189,7 +190,7 @@ with tempfile.TemporaryDirectory(dir=ram) as temp:
     base=out
     draw=capture(l,key,src,out,Path(temp),st,job,env)
     if switched:
-        cases=[('baseline','tests',0),('r1off','speedR1',0),('r1on','speedR1',1),
+        cases=[('baseline','tests',0),('before','directional',0),('off','emit',0),('r1off','speedR1',0),('r1on','speedR1',1),
                ('fcoff','speedFc',0),('fcon','speedFc',1)]
         plan=[(code+str(i),tag,flag) for i,order in enumerate((cases,cases[::-1])) for code,tag,flag in order]
     else:plan=[(tag,tag,0) for tag in names]

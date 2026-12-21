@@ -3,6 +3,7 @@ from r1common import *
 import re
 label,_,key=sys.argv[1:]
 assert key=='speaker_light'
+raise SystemExit('Archived. A serial emitter trace caused Metal recovery on command 390. No further dispatch.')
 space()
 start(label)
 l.name=key

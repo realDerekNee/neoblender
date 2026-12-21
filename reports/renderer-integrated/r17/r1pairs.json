@@ -4313,5 +4313,3221 @@
       "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
       "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
     }
+  },
+  {
+    "label": "splitPhone",
+    "owner": "68317",
+    "scene": "phone_dark",
+    "tag": "r1on",
+    "seed": 365,
+    "stage": "speedR1",
+    "program": "137338731442e3cba9f1643d6f38e8f1b4efff32d7dd9f78b9b3bb9603d9f852",
+    "tree": "4d34d222de017684f93b193904b9a5b8ebc547f0",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.34935763888889,
+    "first": 16,
+    "score": {
+      "noise_pct": 4.0172276293769995,
+      "nrmse_pct": 4.017528237521188,
+      "bias_pct": -0.15997043228993624,
+      "rgb_pct": [
+        -0.09900813217952843,
+        0.02735145229041995,
+        -0.3776209594485973
+      ],
+      "worst_pct": 0.3776209594485973,
+      "negative": 0,
+      "psnr": 39.3332414099863
+    },
+    "raw": "923b97ef9aaba8562894cb44cc5784e47a07cb8f9cf06bccbcc293b58bebb39a",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "NB_STILL_EMITTER_COVERAGE": 1,
+      "SEED": 365,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      733.375833,
+      732.029666,
+      733.788
+    ],
+    "ms": 733.375833,
+    "trace": 519.165833,
+    "denoise": 204.451958,
+    "cy": {
+      "noise_pct": 4.116995889825366,
+      "nrmse_pct": 4.117569173652244,
+      "bias_pct": -0.27931383062200776,
+      "rgb_pct": [
+        -0.20146530442483587,
+        -0.09550734584184636,
+        -0.5078257221912804
+      ],
+      "worst_pct": 0.5078257221912804,
+      "negative": 0,
+      "psnr": 39.1196020905618
+    },
+    "cy_times": [
+      1508.7792500853539,
+      1508.2886249292642,
+      1485.9170839190483
+    ],
+    "cy_ms": 1508.2886249292642,
+    "cy_spp": 256,
+    "cy_raw": "e1ac0bbebe844c00b822f4301e67bb27707d9821a8109ec2ef1b73cd20d988a5",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "splitPhone",
+    "owner": "68317",
+    "scene": "phone_dark",
+    "tag": "off",
+    "seed": 365,
+    "stage": "emit",
+    "program": "9c8e90043738c1db605f49947e2ed1eedc3ecfeb6212e7300759598e7b0fceae",
+    "tree": "b5f4189ba55d14805ede3666cd6008ea0876ba30",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.34935763888889,
+    "first": 16,
+    "score": {
+      "noise_pct": 4.0164072458041185,
+      "nrmse_pct": 4.01670581718104,
+      "bias_pct": -0.15902517370372152,
+      "rgb_pct": [
+        -0.09726520399212724,
+        0.027405855291236,
+        -0.376542151962126
+      ],
+      "worst_pct": 0.376542151962126,
+      "negative": 0,
+      "psnr": 39.33501966346683
+    },
+    "raw": "46ea643feb2a064bb477dd34d41b0fd987402972b79c20d342574d31dcee2d95",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "SEED": 365,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      734.263208,
+      734.888417,
+      733.943208
+    ],
+    "ms": 734.263208,
+    "trace": 520.438709,
+    "denoise": 204.08725,
+    "cy": {
+      "noise_pct": 4.116995889825366,
+      "nrmse_pct": 4.117569173652244,
+      "bias_pct": -0.27931383062200776,
+      "rgb_pct": [
+        -0.20146530442483587,
+        -0.09550734584184636,
+        -0.5078257221912804
+      ],
+      "worst_pct": 0.5078257221912804,
+      "negative": 0,
+      "psnr": 39.1196020905618
+    },
+    "cy_times": [
+      1508.7792500853539,
+      1508.2886249292642,
+      1485.9170839190483
+    ],
+    "cy_ms": 1508.2886249292642,
+    "cy_spp": 256,
+    "cy_raw": "e1ac0bbebe844c00b822f4301e67bb27707d9821a8109ec2ef1b73cd20d988a5",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "splitPhone",
+    "owner": "68317",
+    "scene": "phone_dark",
+    "tag": "fcon",
+    "seed": 365,
+    "stage": "speedFc",
+    "program": "8ffcaa44bbce3c0af665702f17fd32bf4dd82829a2ee349a22aa6358e6d20dd0",
+    "tree": "e7377a9da5a8980ebc2eda0812e364ae8388429c",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.34935763888889,
+    "first": 16,
+    "score": {
+      "noise_pct": 4.016177802799527,
+      "nrmse_pct": 4.0164803233994455,
+      "bias_pct": -0.159987877731842,
+      "rgb_pct": [
+        -0.09848963350551065,
+        0.028218838064941472,
+        -0.37887205817156777
+      ],
+      "worst_pct": 0.37887205817156777,
+      "negative": 0,
+      "psnr": 39.33550729416958
+    },
+    "raw": "688991d6224f1a7f9386fbaca8b098b9cd4a14051953b0dc6dcce3c1c4015a3a",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "NB_STILL_EMITTER_COVERAGE": 1,
+      "SEED": 365,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      726.63175,
+      728.3307500000001,
+      727.543875
+    ],
+    "ms": 727.543875,
+    "trace": 513.251333,
+    "denoise": 204.588834,
+    "cy": {
+      "noise_pct": 4.116995889825366,
+      "nrmse_pct": 4.117569173652244,
+      "bias_pct": -0.27931383062200776,
+      "rgb_pct": [
+        -0.20146530442483587,
+        -0.09550734584184636,
+        -0.5078257221912804
+      ],
+      "worst_pct": 0.5078257221912804,
+      "negative": 0,
+      "psnr": 39.1196020905618
+    },
+    "cy_times": [
+      1508.7792500853539,
+      1508.2886249292642,
+      1485.9170839190483
+    ],
+    "cy_ms": 1508.2886249292642,
+    "cy_spp": 256,
+    "cy_raw": "e1ac0bbebe844c00b822f4301e67bb27707d9821a8109ec2ef1b73cd20d988a5",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "splitPhone",
+    "owner": "68317",
+    "scene": "phone_dark",
+    "tag": "r1off",
+    "seed": 365,
+    "stage": "speedR1",
+    "program": "137338731442e3cba9f1643d6f38e8f1b4efff32d7dd9f78b9b3bb9603d9f852",
+    "tree": "4d34d222de017684f93b193904b9a5b8ebc547f0",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.34935763888889,
+    "first": 16,
+    "score": {
+      "noise_pct": 4.01652861089382,
+      "nrmse_pct": 4.016828503135787,
+      "bias_pct": -0.1592730934154562,
+      "rgb_pct": [
+        -0.09817365562755873,
+        0.02824341922778045,
+        -0.37721093364011327
+      ],
+      "worst_pct": 0.37721093364011327,
+      "negative": 0,
+      "psnr": 39.334754366370774
+    },
+    "raw": "e69b7cf6a1a6dd0591159cab0c55e9085d1fe8836b6d23a52a124c0d027c8ae0",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "SEED": 365,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      732.249792,
+      731.4691250000001,
+      735.0171250000001
+    ],
+    "ms": 732.249792,
+    "trace": 518.217166,
+    "denoise": 204.50650000000002,
+    "cy": {
+      "noise_pct": 4.116995889825366,
+      "nrmse_pct": 4.117569173652244,
+      "bias_pct": -0.27931383062200776,
+      "rgb_pct": [
+        -0.20146530442483587,
+        -0.09550734584184636,
+        -0.5078257221912804
+      ],
+      "worst_pct": 0.5078257221912804,
+      "negative": 0,
+      "psnr": 39.1196020905618
+    },
+    "cy_times": [
+      1508.7792500853539,
+      1508.2886249292642,
+      1485.9170839190483
+    ],
+    "cy_ms": 1508.2886249292642,
+    "cy_spp": 256,
+    "cy_raw": "e1ac0bbebe844c00b822f4301e67bb27707d9821a8109ec2ef1b73cd20d988a5",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "splitPhone",
+    "owner": "68317",
+    "scene": "phone_dark",
+    "tag": "before",
+    "seed": 365,
+    "stage": "directional",
+    "program": "b507e024c73f92d71766d52152737754170bdced7e957b6831b4d427f283b022",
+    "tree": "7ee6c88a638b951c67ee95adbedc16ef176e6c86",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.34935763888889,
+    "first": 16,
+    "score": {
+      "noise_pct": 4.017281816445635,
+      "nrmse_pct": 4.017583286371843,
+      "bias_pct": -0.15913256078910532,
+      "rgb_pct": [
+        -0.09726894465939825,
+        0.029158591468922957,
+        -0.37839493962360254
+      ],
+      "worst_pct": 0.37839493962360254,
+      "negative": 0,
+      "psnr": 39.333122395274415
+    },
+    "raw": "4f0a8050db64643bcd516c62b928cff6359daa4f1bc277d7c9ba8b27c7648ed6",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "SEED": 365,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      733.274291,
+      731.420667,
+      729.446167
+    ],
+    "ms": 731.420667,
+    "trace": 517.391167,
+    "denoise": 204.482917,
+    "cy": {
+      "noise_pct": 4.116995889825366,
+      "nrmse_pct": 4.117569173652244,
+      "bias_pct": -0.27931383062200776,
+      "rgb_pct": [
+        -0.20146530442483587,
+        -0.09550734584184636,
+        -0.5078257221912804
+      ],
+      "worst_pct": 0.5078257221912804,
+      "negative": 0,
+      "psnr": 39.1196020905618
+    },
+    "cy_times": [
+      1508.7792500853539,
+      1508.2886249292642,
+      1485.9170839190483
+    ],
+    "cy_ms": 1508.2886249292642,
+    "cy_spp": 256,
+    "cy_raw": "e1ac0bbebe844c00b822f4301e67bb27707d9821a8109ec2ef1b73cd20d988a5",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "splitPhone",
+    "owner": "68317",
+    "scene": "phone_dark",
+    "tag": "fcoff",
+    "seed": 365,
+    "stage": "speedFc",
+    "program": "8ffcaa44bbce3c0af665702f17fd32bf4dd82829a2ee349a22aa6358e6d20dd0",
+    "tree": "e7377a9da5a8980ebc2eda0812e364ae8388429c",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.34935763888889,
+    "first": 16,
+    "score": {
+      "noise_pct": 4.0172276293769995,
+      "nrmse_pct": 4.017528237521188,
+      "bias_pct": -0.15997043228993624,
+      "rgb_pct": [
+        -0.09900813217952843,
+        0.02735145229041995,
+        -0.3776209594485973
+      ],
+      "worst_pct": 0.3776209594485973,
+      "negative": 0,
+      "psnr": 39.3332414099863
+    },
+    "raw": "923b97ef9aaba8562894cb44cc5784e47a07cb8f9cf06bccbcc293b58bebb39a",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "SEED": 365,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      728.779583,
+      729.1507499999999,
+      733.150917
+    ],
+    "ms": 729.1507499999999,
+    "trace": 515.435458,
+    "denoise": 204.64404199999998,
+    "cy": {
+      "noise_pct": 4.116995889825366,
+      "nrmse_pct": 4.117569173652244,
+      "bias_pct": -0.27931383062200776,
+      "rgb_pct": [
+        -0.20146530442483587,
+        -0.09550734584184636,
+        -0.5078257221912804
+      ],
+      "worst_pct": 0.5078257221912804,
+      "negative": 0,
+      "psnr": 39.1196020905618
+    },
+    "cy_times": [
+      1508.7792500853539,
+      1508.2886249292642,
+      1485.9170839190483
+    ],
+    "cy_ms": 1508.2886249292642,
+    "cy_spp": 256,
+    "cy_raw": "e1ac0bbebe844c00b822f4301e67bb27707d9821a8109ec2ef1b73cd20d988a5",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "splitPhone",
+    "owner": "68317",
+    "scene": "phone_dark",
+    "tag": "baseline",
+    "seed": 365,
+    "stage": "tests",
+    "program": "b2575952f52b7ef2ecc269dc714cbe2b3d9c18f3856434126a836a561ad91117",
+    "tree": "70f153df8a09e45426821055f42b2e1ef7079e07",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.34935763888889,
+    "first": 16,
+    "score": {
+      "noise_pct": 4.01652861089382,
+      "nrmse_pct": 4.016828503135787,
+      "bias_pct": -0.1592730934154562,
+      "rgb_pct": [
+        -0.09817365562755873,
+        0.02824341922778045,
+        -0.37721093364011327
+      ],
+      "worst_pct": 0.37721093364011327,
+      "negative": 0,
+      "psnr": 39.334754366370774
+    },
+    "raw": "e69b7cf6a1a6dd0591159cab0c55e9085d1fe8836b6d23a52a124c0d027c8ae0",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "SEED": 365,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      709.770875,
+      710.1403339999999,
+      710.108125
+    ],
+    "ms": 710.108125,
+    "trace": 496.022417,
+    "denoise": 204.433208,
+    "cy": {
+      "noise_pct": 4.116995889825366,
+      "nrmse_pct": 4.117569173652244,
+      "bias_pct": -0.27931383062200776,
+      "rgb_pct": [
+        -0.20146530442483587,
+        -0.09550734584184636,
+        -0.5078257221912804
+      ],
+      "worst_pct": 0.5078257221912804,
+      "negative": 0,
+      "psnr": 39.1196020905618
+    },
+    "cy_times": [
+      1508.7792500853539,
+      1508.2886249292642,
+      1485.9170839190483
+    ],
+    "cy_ms": 1508.2886249292642,
+    "cy_spp": 256,
+    "cy_raw": "e1ac0bbebe844c00b822f4301e67bb27707d9821a8109ec2ef1b73cd20d988a5",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "splitPhone",
+    "owner": "68317",
+    "scene": "phone_dark",
+    "tag": "r1off",
+    "seed": 2027,
+    "stage": "speedR1",
+    "program": "137338731442e3cba9f1643d6f38e8f1b4efff32d7dd9f78b9b3bb9603d9f852",
+    "tree": "4d34d222de017684f93b193904b9a5b8ebc547f0",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "first": 16,
+    "score": {
+      "noise_pct": 4.065464061655772,
+      "nrmse_pct": 4.065888803585626,
+      "bias_pct": -0.2254021889688556,
+      "rgb_pct": [
+        -0.1757469534966751,
+        -0.03263386467924204,
+        -0.4385388651024149
+      ],
+      "worst_pct": 0.4385388651024149,
+      "negative": 0,
+      "psnr": 39.22931022611917
+    },
+    "raw": "4b0ae4836026207d9b17b10ea45463d0c02841b907d03928e58cdd73e58f5b8f",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "SEED": 2027,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      731.531125,
+      733.043667,
+      731.072625
+    ],
+    "ms": 731.531125,
+    "trace": 517.776458,
+    "denoise": 204.550916,
+    "cy": {
+      "noise_pct": 4.116995889825366,
+      "nrmse_pct": 4.117569173652244,
+      "bias_pct": -0.27931383062200776,
+      "rgb_pct": [
+        -0.20146530442483587,
+        -0.09550734584184636,
+        -0.5078257221912804
+      ],
+      "worst_pct": 0.5078257221912804,
+      "negative": 0,
+      "psnr": 39.1196020905618
+    },
+    "cy_times": [
+      1508.7792500853539,
+      1508.2886249292642,
+      1485.9170839190483
+    ],
+    "cy_ms": 1508.2886249292642,
+    "cy_spp": 256,
+    "cy_raw": "e1ac0bbebe844c00b822f4301e67bb27707d9821a8109ec2ef1b73cd20d988a5",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "splitPhone",
+    "owner": "68317",
+    "scene": "phone_dark",
+    "tag": "r1on",
+    "seed": 2027,
+    "stage": "speedR1",
+    "program": "137338731442e3cba9f1643d6f38e8f1b4efff32d7dd9f78b9b3bb9603d9f852",
+    "tree": "4d34d222de017684f93b193904b9a5b8ebc547f0",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "first": 16,
+    "score": {
+      "noise_pct": 4.0639279215545745,
+      "nrmse_pct": 4.064354989782988,
+      "bias_pct": -0.2267873680979839,
+      "rgb_pct": [
+        -0.17750437446430484,
+        -0.034502527437447965,
+        -0.4391841464384337
+      ],
+      "worst_pct": 0.4391841464384337,
+      "negative": 0,
+      "psnr": 39.23258750486055
+    },
+    "raw": "8d746a23c4df92744ad3f8e2f3ba97d50dfd1e68d8f3e780e138152ed3d05e59",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "NB_STILL_EMITTER_COVERAGE": 1,
+      "SEED": 2027,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      735.1977499999999,
+      733.5443339999999,
+      734.516708
+    ],
+    "ms": 734.516708,
+    "trace": 520.202084,
+    "denoise": 204.826667,
+    "cy": {
+      "noise_pct": 4.116995889825366,
+      "nrmse_pct": 4.117569173652244,
+      "bias_pct": -0.27931383062200776,
+      "rgb_pct": [
+        -0.20146530442483587,
+        -0.09550734584184636,
+        -0.5078257221912804
+      ],
+      "worst_pct": 0.5078257221912804,
+      "negative": 0,
+      "psnr": 39.1196020905618
+    },
+    "cy_times": [
+      1508.7792500853539,
+      1508.2886249292642,
+      1485.9170839190483
+    ],
+    "cy_ms": 1508.2886249292642,
+    "cy_spp": 256,
+    "cy_raw": "e1ac0bbebe844c00b822f4301e67bb27707d9821a8109ec2ef1b73cd20d988a5",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "splitPhone",
+    "owner": "68317",
+    "scene": "phone_dark",
+    "tag": "fcoff",
+    "seed": 2027,
+    "stage": "speedFc",
+    "program": "8ffcaa44bbce3c0af665702f17fd32bf4dd82829a2ee349a22aa6358e6d20dd0",
+    "tree": "e7377a9da5a8980ebc2eda0812e364ae8388429c",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "first": 16,
+    "score": {
+      "noise_pct": 4.064467015216883,
+      "nrmse_pct": 4.0648931719306125,
+      "bias_pct": -0.22639383509451896,
+      "rgb_pct": [
+        -0.17657028492782437,
+        -0.03442532869062043,
+        -0.43895648616987676
+      ],
+      "worst_pct": 0.43895648616987676,
+      "negative": 0,
+      "psnr": 39.23143743768255
+    },
+    "raw": "5961a29cb0a32ba6b70e000587043e7fecb2aca7c2b56b46c76afc416cd25f63",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "SEED": 2027,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      729.48175,
+      730.0575,
+      730.158125
+    ],
+    "ms": 730.0575,
+    "trace": 516.038208,
+    "denoise": 204.782875,
+    "cy": {
+      "noise_pct": 4.116995889825366,
+      "nrmse_pct": 4.117569173652244,
+      "bias_pct": -0.27931383062200776,
+      "rgb_pct": [
+        -0.20146530442483587,
+        -0.09550734584184636,
+        -0.5078257221912804
+      ],
+      "worst_pct": 0.5078257221912804,
+      "negative": 0,
+      "psnr": 39.1196020905618
+    },
+    "cy_times": [
+      1508.7792500853539,
+      1508.2886249292642,
+      1485.9170839190483
+    ],
+    "cy_ms": 1508.2886249292642,
+    "cy_spp": 256,
+    "cy_raw": "e1ac0bbebe844c00b822f4301e67bb27707d9821a8109ec2ef1b73cd20d988a5",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "splitPhone",
+    "owner": "68317",
+    "scene": "phone_dark",
+    "tag": "fcon",
+    "seed": 2027,
+    "stage": "speedFc",
+    "program": "8ffcaa44bbce3c0af665702f17fd32bf4dd82829a2ee349a22aa6358e6d20dd0",
+    "tree": "e7377a9da5a8980ebc2eda0812e364ae8388429c",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "first": 16,
+    "score": {
+      "noise_pct": 4.063590042667785,
+      "nrmse_pct": 4.064015093320973,
+      "bias_pct": -0.225338112457944,
+      "rgb_pct": [
+        -0.17599325520097317,
+        -0.03218316367013944,
+        -0.4385624272077728
+      ],
+      "worst_pct": 0.4385624272077728,
+      "negative": 0,
+      "psnr": 39.23331392433431
+    },
+    "raw": "947bb0559b8b5516d1251e73c124bf900161c2664c8a575c0714d783a850f285",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "NB_STILL_EMITTER_COVERAGE": 1,
+      "SEED": 2027,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      730.502875,
+      727.737708,
+      728.534375
+    ],
+    "ms": 728.534375,
+    "trace": 514.458083,
+    "denoise": 204.62975,
+    "cy": {
+      "noise_pct": 4.116995889825366,
+      "nrmse_pct": 4.117569173652244,
+      "bias_pct": -0.27931383062200776,
+      "rgb_pct": [
+        -0.20146530442483587,
+        -0.09550734584184636,
+        -0.5078257221912804
+      ],
+      "worst_pct": 0.5078257221912804,
+      "negative": 0,
+      "psnr": 39.1196020905618
+    },
+    "cy_times": [
+      1508.7792500853539,
+      1508.2886249292642,
+      1485.9170839190483
+    ],
+    "cy_ms": 1508.2886249292642,
+    "cy_spp": 256,
+    "cy_raw": "e1ac0bbebe844c00b822f4301e67bb27707d9821a8109ec2ef1b73cd20d988a5",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "splitPhone",
+    "owner": "68317",
+    "scene": "phone_dark",
+    "tag": "off",
+    "seed": 2027,
+    "stage": "emit",
+    "program": "9c8e90043738c1db605f49947e2ed1eedc3ecfeb6212e7300759598e7b0fceae",
+    "tree": "b5f4189ba55d14805ede3666cd6008ea0876ba30",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "first": 16,
+    "score": {
+      "noise_pct": 4.065464061655772,
+      "nrmse_pct": 4.065888803585626,
+      "bias_pct": -0.2254021889688556,
+      "rgb_pct": [
+        -0.1757469534966751,
+        -0.03263386467924204,
+        -0.4385388651024149
+      ],
+      "worst_pct": 0.4385388651024149,
+      "negative": 0,
+      "psnr": 39.22931022611917
+    },
+    "raw": "4b0ae4836026207d9b17b10ea45463d0c02841b907d03928e58cdd73e58f5b8f",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "SEED": 2027,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      732.549709,
+      732.749708,
+      732.63025
+    ],
+    "ms": 732.63025,
+    "trace": 518.706292,
+    "denoise": 204.75479099999998,
+    "cy": {
+      "noise_pct": 4.116995889825366,
+      "nrmse_pct": 4.117569173652244,
+      "bias_pct": -0.27931383062200776,
+      "rgb_pct": [
+        -0.20146530442483587,
+        -0.09550734584184636,
+        -0.5078257221912804
+      ],
+      "worst_pct": 0.5078257221912804,
+      "negative": 0,
+      "psnr": 39.1196020905618
+    },
+    "cy_times": [
+      1508.7792500853539,
+      1508.2886249292642,
+      1485.9170839190483
+    ],
+    "cy_ms": 1508.2886249292642,
+    "cy_spp": 256,
+    "cy_raw": "e1ac0bbebe844c00b822f4301e67bb27707d9821a8109ec2ef1b73cd20d988a5",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "splitPhone",
+    "owner": "68317",
+    "scene": "phone_dark",
+    "tag": "before",
+    "seed": 2027,
+    "stage": "directional",
+    "program": "b507e024c73f92d71766d52152737754170bdced7e957b6831b4d427f283b022",
+    "tree": "7ee6c88a638b951c67ee95adbedc16ef176e6c86",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "first": 16,
+    "score": {
+      "noise_pct": 4.0639279215545745,
+      "nrmse_pct": 4.064354989782988,
+      "bias_pct": -0.2267873680979839,
+      "rgb_pct": [
+        -0.17750437446430484,
+        -0.034502527437447965,
+        -0.4391841464384337
+      ],
+      "worst_pct": 0.4391841464384337,
+      "negative": 0,
+      "psnr": 39.23258750486055
+    },
+    "raw": "8d746a23c4df92744ad3f8e2f3ba97d50dfd1e68d8f3e780e138152ed3d05e59",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "SEED": 2027,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      728.726333,
+      729.9948750000001,
+      728.0932919999999
+    ],
+    "ms": 728.726333,
+    "trace": 514.540792,
+    "denoise": 204.65725,
+    "cy": {
+      "noise_pct": 4.116995889825366,
+      "nrmse_pct": 4.117569173652244,
+      "bias_pct": -0.27931383062200776,
+      "rgb_pct": [
+        -0.20146530442483587,
+        -0.09550734584184636,
+        -0.5078257221912804
+      ],
+      "worst_pct": 0.5078257221912804,
+      "negative": 0,
+      "psnr": 39.1196020905618
+    },
+    "cy_times": [
+      1508.7792500853539,
+      1508.2886249292642,
+      1485.9170839190483
+    ],
+    "cy_ms": 1508.2886249292642,
+    "cy_spp": 256,
+    "cy_raw": "e1ac0bbebe844c00b822f4301e67bb27707d9821a8109ec2ef1b73cd20d988a5",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "splitPhone",
+    "owner": "68317",
+    "scene": "phone_dark",
+    "tag": "baseline",
+    "seed": 2027,
+    "stage": "tests",
+    "program": "b2575952f52b7ef2ecc269dc714cbe2b3d9c18f3856434126a836a561ad91117",
+    "tree": "70f153df8a09e45426821055f42b2e1ef7079e07",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "first": 16,
+    "score": {
+      "noise_pct": 4.0639279215545745,
+      "nrmse_pct": 4.064354989782988,
+      "bias_pct": -0.2267873680979839,
+      "rgb_pct": [
+        -0.17750437446430484,
+        -0.034502527437447965,
+        -0.4391841464384337
+      ],
+      "worst_pct": 0.4391841464384337,
+      "negative": 0,
+      "psnr": 39.23258750486055
+    },
+    "raw": "8d746a23c4df92744ad3f8e2f3ba97d50dfd1e68d8f3e780e138152ed3d05e59",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "SEED": 2027,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      710.097292,
+      709.333334,
+      708.922958
+    ],
+    "ms": 709.333334,
+    "trace": 495.542708,
+    "denoise": 204.484792,
+    "cy": {
+      "noise_pct": 4.116995889825366,
+      "nrmse_pct": 4.117569173652244,
+      "bias_pct": -0.27931383062200776,
+      "rgb_pct": [
+        -0.20146530442483587,
+        -0.09550734584184636,
+        -0.5078257221912804
+      ],
+      "worst_pct": 0.5078257221912804,
+      "negative": 0,
+      "psnr": 39.1196020905618
+    },
+    "cy_times": [
+      1508.7792500853539,
+      1508.2886249292642,
+      1485.9170839190483
+    ],
+    "cy_ms": 1508.2886249292642,
+    "cy_spp": 256,
+    "cy_raw": "e1ac0bbebe844c00b822f4301e67bb27707d9821a8109ec2ef1b73cd20d988a5",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "splitPhone",
+    "owner": "68317",
+    "scene": "phone_dark",
+    "tag": "before",
+    "seed": 7919,
+    "stage": "directional",
+    "program": "b507e024c73f92d71766d52152737754170bdced7e957b6831b4d427f283b022",
+    "tree": "7ee6c88a638b951c67ee95adbedc16ef176e6c86",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "first": 16,
+    "score": {
+      "noise_pct": 3.9565562474509894,
+      "nrmse_pct": 3.9568573662030113,
+      "bias_pct": -0.15179083145157465,
+      "rgb_pct": [
+        -0.08517187485499901,
+        0.03821142604516588,
+        -0.37652161789901545
+      ],
+      "worst_pct": 0.37652161789901545,
+      "negative": 0,
+      "psnr": 39.46541225979063
+    },
+    "raw": "aa9da8c152aff7ea326d820803123b1361a243d30e4b63b160bf963c813d1cf4",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "SEED": 7919,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      731.2145,
+      729.931708,
+      730.497375
+    ],
+    "ms": 730.497375,
+    "trace": 516.743875,
+    "denoise": 204.471833,
+    "cy": {
+      "noise_pct": 4.116995889825366,
+      "nrmse_pct": 4.117569173652244,
+      "bias_pct": -0.27931383062200776,
+      "rgb_pct": [
+        -0.20146530442483587,
+        -0.09550734584184636,
+        -0.5078257221912804
+      ],
+      "worst_pct": 0.5078257221912804,
+      "negative": 0,
+      "psnr": 39.1196020905618
+    },
+    "cy_times": [
+      1508.7792500853539,
+      1508.2886249292642,
+      1485.9170839190483
+    ],
+    "cy_ms": 1508.2886249292642,
+    "cy_spp": 256,
+    "cy_raw": "e1ac0bbebe844c00b822f4301e67bb27707d9821a8109ec2ef1b73cd20d988a5",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "splitPhone",
+    "owner": "68317",
+    "scene": "phone_dark",
+    "tag": "off",
+    "seed": 7919,
+    "stage": "emit",
+    "program": "9c8e90043738c1db605f49947e2ed1eedc3ecfeb6212e7300759598e7b0fceae",
+    "tree": "b5f4189ba55d14805ede3666cd6008ea0876ba30",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "first": 16,
+    "score": {
+      "noise_pct": 3.9559788285663484,
+      "nrmse_pct": 3.9562781669399776,
+      "bias_pct": -0.15022370274356892,
+      "rgb_pct": [
+        -0.08352563383038014,
+        0.040223177244504305,
+        -0.37541673224397903
+      ],
+      "worst_pct": 0.37541673224397903,
+      "negative": 0,
+      "psnr": 39.46668378126655
+    },
+    "raw": "c93a5bf11cb784809abac5b363e8fa12453b9b5e5e1710acf48b7c47d18ca041",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "SEED": 7919,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      732.727291,
+      735.195,
+      732.769916
+    ],
+    "ms": 732.769916,
+    "trace": 518.9692500000001,
+    "denoise": 204.444291,
+    "cy": {
+      "noise_pct": 4.116995889825366,
+      "nrmse_pct": 4.117569173652244,
+      "bias_pct": -0.27931383062200776,
+      "rgb_pct": [
+        -0.20146530442483587,
+        -0.09550734584184636,
+        -0.5078257221912804
+      ],
+      "worst_pct": 0.5078257221912804,
+      "negative": 0,
+      "psnr": 39.1196020905618
+    },
+    "cy_times": [
+      1508.7792500853539,
+      1508.2886249292642,
+      1485.9170839190483
+    ],
+    "cy_ms": 1508.2886249292642,
+    "cy_spp": 256,
+    "cy_raw": "e1ac0bbebe844c00b822f4301e67bb27707d9821a8109ec2ef1b73cd20d988a5",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "splitPhone",
+    "owner": "68317",
+    "scene": "phone_dark",
+    "tag": "fcon",
+    "seed": 7919,
+    "stage": "speedFc",
+    "program": "8ffcaa44bbce3c0af665702f17fd32bf4dd82829a2ee349a22aa6358e6d20dd0",
+    "tree": "e7377a9da5a8980ebc2eda0812e364ae8388429c",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "first": 16,
+    "score": {
+      "noise_pct": 3.9559788285663484,
+      "nrmse_pct": 3.9562781669399776,
+      "bias_pct": -0.15022370274356892,
+      "rgb_pct": [
+        -0.08352563383038014,
+        0.040223177244504305,
+        -0.37541673224397903
+      ],
+      "worst_pct": 0.37541673224397903,
+      "negative": 0,
+      "psnr": 39.46668378126655
+    },
+    "raw": "c93a5bf11cb784809abac5b363e8fa12453b9b5e5e1710acf48b7c47d18ca041",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "NB_STILL_EMITTER_COVERAGE": 1,
+      "SEED": 7919,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      731.3213750000001,
+      729.735583,
+      730.204292
+    ],
+    "ms": 730.204292,
+    "trace": 516.1812500000001,
+    "denoise": 204.54037499999998,
+    "cy": {
+      "noise_pct": 4.116995889825366,
+      "nrmse_pct": 4.117569173652244,
+      "bias_pct": -0.27931383062200776,
+      "rgb_pct": [
+        -0.20146530442483587,
+        -0.09550734584184636,
+        -0.5078257221912804
+      ],
+      "worst_pct": 0.5078257221912804,
+      "negative": 0,
+      "psnr": 39.1196020905618
+    },
+    "cy_times": [
+      1508.7792500853539,
+      1508.2886249292642,
+      1485.9170839190483
+    ],
+    "cy_ms": 1508.2886249292642,
+    "cy_spp": 256,
+    "cy_raw": "e1ac0bbebe844c00b822f4301e67bb27707d9821a8109ec2ef1b73cd20d988a5",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "splitPhone",
+    "owner": "68317",
+    "scene": "phone_dark",
+    "tag": "r1on",
+    "seed": 7919,
+    "stage": "speedR1",
+    "program": "137338731442e3cba9f1643d6f38e8f1b4efff32d7dd9f78b9b3bb9603d9f852",
+    "tree": "4d34d222de017684f93b193904b9a5b8ebc547f0",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "first": 16,
+    "score": {
+      "noise_pct": 3.9548822576070166,
+      "nrmse_pct": 3.9551839732075087,
+      "bias_pct": -0.15168044583893472,
+      "rgb_pct": [
+        -0.0850503531539594,
+        0.038750197956569046,
+        -0.37680264256684365
+      ],
+      "worst_pct": 0.37680264256684365,
+      "negative": 0,
+      "psnr": 39.46908638293364
+    },
+    "raw": "094af07434d0835e103544c985e66b6a5098ff261fe2bfc1c81ae9b173179aee",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "NB_STILL_EMITTER_COVERAGE": 1,
+      "SEED": 7919,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      733.2697919999999,
+      732.1335,
+      733.3425
+    ],
+    "ms": 733.2697919999999,
+    "trace": 518.339917,
+    "denoise": 204.90075,
+    "cy": {
+      "noise_pct": 4.116995889825366,
+      "nrmse_pct": 4.117569173652244,
+      "bias_pct": -0.27931383062200776,
+      "rgb_pct": [
+        -0.20146530442483587,
+        -0.09550734584184636,
+        -0.5078257221912804
+      ],
+      "worst_pct": 0.5078257221912804,
+      "negative": 0,
+      "psnr": 39.1196020905618
+    },
+    "cy_times": [
+      1508.7792500853539,
+      1508.2886249292642,
+      1485.9170839190483
+    ],
+    "cy_ms": 1508.2886249292642,
+    "cy_spp": 256,
+    "cy_raw": "e1ac0bbebe844c00b822f4301e67bb27707d9821a8109ec2ef1b73cd20d988a5",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "splitPhone",
+    "owner": "68317",
+    "scene": "phone_dark",
+    "tag": "fcoff",
+    "seed": 7919,
+    "stage": "speedFc",
+    "program": "8ffcaa44bbce3c0af665702f17fd32bf4dd82829a2ee349a22aa6358e6d20dd0",
+    "tree": "e7377a9da5a8980ebc2eda0812e364ae8388429c",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "first": 16,
+    "score": {
+      "noise_pct": 3.9559788285663484,
+      "nrmse_pct": 3.9562781669399776,
+      "bias_pct": -0.15022370274356892,
+      "rgb_pct": [
+        -0.08352563383038014,
+        0.040223177244504305,
+        -0.37541673224397903
+      ],
+      "worst_pct": 0.37541673224397903,
+      "negative": 0,
+      "psnr": 39.46668378126655
+    },
+    "raw": "c93a5bf11cb784809abac5b363e8fa12453b9b5e5e1710acf48b7c47d18ca041",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "SEED": 7919,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      731.1471670000001,
+      729.778292,
+      731.980459
+    ],
+    "ms": 731.1471670000001,
+    "trace": 517.3317910000001,
+    "denoise": 204.343166,
+    "cy": {
+      "noise_pct": 4.116995889825366,
+      "nrmse_pct": 4.117569173652244,
+      "bias_pct": -0.27931383062200776,
+      "rgb_pct": [
+        -0.20146530442483587,
+        -0.09550734584184636,
+        -0.5078257221912804
+      ],
+      "worst_pct": 0.5078257221912804,
+      "negative": 0,
+      "psnr": 39.1196020905618
+    },
+    "cy_times": [
+      1508.7792500853539,
+      1508.2886249292642,
+      1485.9170839190483
+    ],
+    "cy_ms": 1508.2886249292642,
+    "cy_spp": 256,
+    "cy_raw": "e1ac0bbebe844c00b822f4301e67bb27707d9821a8109ec2ef1b73cd20d988a5",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "splitPhone",
+    "owner": "68317",
+    "scene": "phone_dark",
+    "tag": "r1off",
+    "seed": 7919,
+    "stage": "speedR1",
+    "program": "137338731442e3cba9f1643d6f38e8f1b4efff32d7dd9f78b9b3bb9603d9f852",
+    "tree": "4d34d222de017684f93b193904b9a5b8ebc547f0",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "first": 16,
+    "score": {
+      "noise_pct": 3.9557496251970603,
+      "nrmse_pct": 3.956051547629243,
+      "bias_pct": -0.15153706559160868,
+      "rgb_pct": [
+        -0.08470922450183646,
+        0.03909712525218582,
+        -0.3770047746874279
+      ],
+      "worst_pct": 0.3770047746874279,
+      "negative": 0,
+      "psnr": 39.46718133139261
+    },
+    "raw": "a508fec92f3dc4ef654fda4a87c8221c8e37706dbcc538d80c64cb485acc0507",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "SEED": 7919,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      735.756125,
+      732.932625,
+      732.663625
+    ],
+    "ms": 732.932625,
+    "trace": 518.539292,
+    "denoise": 205.285708,
+    "cy": {
+      "noise_pct": 4.116995889825366,
+      "nrmse_pct": 4.117569173652244,
+      "bias_pct": -0.27931383062200776,
+      "rgb_pct": [
+        -0.20146530442483587,
+        -0.09550734584184636,
+        -0.5078257221912804
+      ],
+      "worst_pct": 0.5078257221912804,
+      "negative": 0,
+      "psnr": 39.1196020905618
+    },
+    "cy_times": [
+      1508.7792500853539,
+      1508.2886249292642,
+      1485.9170839190483
+    ],
+    "cy_ms": 1508.2886249292642,
+    "cy_spp": 256,
+    "cy_raw": "e1ac0bbebe844c00b822f4301e67bb27707d9821a8109ec2ef1b73cd20d988a5",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "splitPhone",
+    "owner": "68317",
+    "scene": "phone_dark",
+    "tag": "baseline",
+    "seed": 7919,
+    "stage": "tests",
+    "program": "b2575952f52b7ef2ecc269dc714cbe2b3d9c18f3856434126a836a561ad91117",
+    "tree": "70f153df8a09e45426821055f42b2e1ef7079e07",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "first": 16,
+    "score": {
+      "noise_pct": 3.9557496251970603,
+      "nrmse_pct": 3.956051547629243,
+      "bias_pct": -0.15153706559160868,
+      "rgb_pct": [
+        -0.08470922450183646,
+        0.03909712525218582,
+        -0.3770047746874279
+      ],
+      "worst_pct": 0.3770047746874279,
+      "negative": 0,
+      "psnr": 39.46718133139261
+    },
+    "raw": "a508fec92f3dc4ef654fda4a87c8221c8e37706dbcc538d80c64cb485acc0507",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "SEED": 7919,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      708.781416,
+      708.126042,
+      707.185917
+    ],
+    "ms": 708.126042,
+    "trace": 494.309792,
+    "denoise": 204.333333,
+    "cy": {
+      "noise_pct": 4.116995889825366,
+      "nrmse_pct": 4.117569173652244,
+      "bias_pct": -0.27931383062200776,
+      "rgb_pct": [
+        -0.20146530442483587,
+        -0.09550734584184636,
+        -0.5078257221912804
+      ],
+      "worst_pct": 0.5078257221912804,
+      "negative": 0,
+      "psnr": 39.1196020905618
+    },
+    "cy_times": [
+      1508.7792500853539,
+      1508.2886249292642,
+      1485.9170839190483
+    ],
+    "cy_ms": 1508.2886249292642,
+    "cy_spp": 256,
+    "cy_raw": "e1ac0bbebe844c00b822f4301e67bb27707d9821a8109ec2ef1b73cd20d988a5",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "factorPhone",
+    "owner": "75326",
+    "scene": "phone_dark",
+    "tag": "shaderOnly",
+    "seed": 365,
+    "stage": "shaderOnly",
+    "program": "e58e2b5e144d69d561117e0011b2f18dad6597315c04e4dd9f58636696fc9ec6",
+    "tree": "36ba366903a58a10a95bdae6bc308e80003e34ef",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.34935763888889,
+    "first": 16,
+    "score": {
+      "noise_pct": 4.017303682202837,
+      "nrmse_pct": 4.017603729134532,
+      "bias_pct": -0.1584367307980591,
+      "rgb_pct": [
+        -0.09636066805442942,
+        0.029538684922889222,
+        -0.3775935338548393
+      ],
+      "worst_pct": 0.3775935338548393,
+      "negative": 0,
+      "psnr": 39.33307819877214
+    },
+    "raw": "61c4c29225ece95e6c5351cf04c5c607a969d979178e787495698f37372fcaab",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "SEED": 365,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      729.311625,
+      728.9824169999999,
+      729.4187079999999
+    ],
+    "ms": 729.311625,
+    "trace": 515.536083,
+    "denoise": 204.54791699999998,
+    "cy": {
+      "noise_pct": 4.116846939866712,
+      "nrmse_pct": 4.11742223204555,
+      "bias_pct": -0.2793551585502166,
+      "rgb_pct": [
+        -0.2014356907043284,
+        -0.09433692939988503,
+        -0.5090068978905761
+      ],
+      "worst_pct": 0.5090068978905761,
+      "negative": 0,
+      "psnr": 39.1199120650393
+    },
+    "cy_times": [
+      1507.2826670948416,
+      1506.2722919974476,
+      1508.860541973263
+    ],
+    "cy_ms": 1507.2826670948416,
+    "cy_spp": 256,
+    "cy_raw": "7d14277ce8734ac36ffe94a5dc1d4a01f6a46cccee03415e3dd4547a53bef895",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "factorPhone",
+    "owner": "75326",
+    "scene": "phone_dark",
+    "tag": "hostOnly",
+    "seed": 365,
+    "stage": "hostOnly",
+    "program": "f179c1300092b3f4df8059ff1e35d4316a8e3d14c2b313302ce48cf44cfac4bf",
+    "tree": "cefa4677089ab45a7ea05750d98f7c3ab290146a",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.34935763888889,
+    "first": 16,
+    "score": {
+      "noise_pct": 4.017303682202837,
+      "nrmse_pct": 4.017603729134532,
+      "bias_pct": -0.1584367307980591,
+      "rgb_pct": [
+        -0.09636066805442942,
+        0.029538684922889222,
+        -0.3775935338548393
+      ],
+      "worst_pct": 0.3775935338548393,
+      "negative": 0,
+      "psnr": 39.33307819877214
+    },
+    "raw": "61c4c29225ece95e6c5351cf04c5c607a969d979178e787495698f37372fcaab",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "SEED": 365,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      711.215667,
+      709.896625,
+      710.048042
+    ],
+    "ms": 710.048042,
+    "trace": 495.71549999999996,
+    "denoise": 204.800333,
+    "cy": {
+      "noise_pct": 4.116846939866712,
+      "nrmse_pct": 4.11742223204555,
+      "bias_pct": -0.2793551585502166,
+      "rgb_pct": [
+        -0.2014356907043284,
+        -0.09433692939988503,
+        -0.5090068978905761
+      ],
+      "worst_pct": 0.5090068978905761,
+      "negative": 0,
+      "psnr": 39.1199120650393
+    },
+    "cy_times": [
+      1507.2826670948416,
+      1506.2722919974476,
+      1508.860541973263
+    ],
+    "cy_ms": 1507.2826670948416,
+    "cy_spp": 256,
+    "cy_raw": "7d14277ce8734ac36ffe94a5dc1d4a01f6a46cccee03415e3dd4547a53bef895",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "factorPhone",
+    "owner": "75326",
+    "scene": "phone_dark",
+    "tag": "directional",
+    "seed": 365,
+    "stage": "directional",
+    "program": "b507e024c73f92d71766d52152737754170bdced7e957b6831b4d427f283b022",
+    "tree": "7ee6c88a638b951c67ee95adbedc16ef176e6c86",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.34935763888889,
+    "first": 16,
+    "score": {
+      "noise_pct": 4.017929973800973,
+      "nrmse_pct": 4.018229277770575,
+      "bias_pct": -0.15878138442855042,
+      "rgb_pct": [
+        -0.09784666821316684,
+        0.029088812668248493,
+        -0.37689821611630814
+      ],
+      "worst_pct": 0.37689821611630814,
+      "negative": 0,
+      "psnr": 39.33172589430732
+    },
+    "raw": "1064f9e5b80c4cf76b5d6672838735f35f901c1d147dfd45f6376e1717137835",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "SEED": 365,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      728.7431250000001,
+      727.740875,
+      731.415708
+    ],
+    "ms": 728.7431250000001,
+    "trace": 514.5460830000001,
+    "denoise": 204.900208,
+    "cy": {
+      "noise_pct": 4.116846939866712,
+      "nrmse_pct": 4.11742223204555,
+      "bias_pct": -0.2793551585502166,
+      "rgb_pct": [
+        -0.2014356907043284,
+        -0.09433692939988503,
+        -0.5090068978905761
+      ],
+      "worst_pct": 0.5090068978905761,
+      "negative": 0,
+      "psnr": 39.1199120650393
+    },
+    "cy_times": [
+      1507.2826670948416,
+      1506.2722919974476,
+      1508.860541973263
+    ],
+    "cy_ms": 1507.2826670948416,
+    "cy_spp": 256,
+    "cy_raw": "7d14277ce8734ac36ffe94a5dc1d4a01f6a46cccee03415e3dd4547a53bef895",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "factorPhone",
+    "owner": "75326",
+    "scene": "phone_dark",
+    "tag": "clock",
+    "seed": 365,
+    "stage": "clock",
+    "program": "b2575952f52b7ef2ecc269dc714cbe2b3d9c18f3856434126a836a561ad91117",
+    "tree": "4264fd74a167caabfae9da39515a1f1b0e86c2b6",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.34935763888889,
+    "first": 16,
+    "score": {
+      "noise_pct": 4.0172276293769995,
+      "nrmse_pct": 4.017528237521188,
+      "bias_pct": -0.15997043228993624,
+      "rgb_pct": [
+        -0.09900813217952843,
+        0.02735145229041995,
+        -0.3776209594485973
+      ],
+      "worst_pct": 0.3776209594485973,
+      "negative": 0,
+      "psnr": 39.3332414099863
+    },
+    "raw": "923b97ef9aaba8562894cb44cc5784e47a07cb8f9cf06bccbcc293b58bebb39a",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "SEED": 365,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      709.98925,
+      710.333125,
+      707.8701659999999
+    ],
+    "ms": 709.98925,
+    "trace": 494.809791,
+    "denoise": 205.32500000000002,
+    "cy": {
+      "noise_pct": 4.116846939866712,
+      "nrmse_pct": 4.11742223204555,
+      "bias_pct": -0.2793551585502166,
+      "rgb_pct": [
+        -0.2014356907043284,
+        -0.09433692939988503,
+        -0.5090068978905761
+      ],
+      "worst_pct": 0.5090068978905761,
+      "negative": 0,
+      "psnr": 39.1199120650393
+    },
+    "cy_times": [
+      1507.2826670948416,
+      1506.2722919974476,
+      1508.860541973263
+    ],
+    "cy_ms": 1507.2826670948416,
+    "cy_spp": 256,
+    "cy_raw": "7d14277ce8734ac36ffe94a5dc1d4a01f6a46cccee03415e3dd4547a53bef895",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "factorPhone",
+    "owner": "75326",
+    "scene": "phone_dark",
+    "tag": "clock",
+    "seed": 2027,
+    "stage": "clock",
+    "program": "b2575952f52b7ef2ecc269dc714cbe2b3d9c18f3856434126a836a561ad91117",
+    "tree": "4264fd74a167caabfae9da39515a1f1b0e86c2b6",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "first": 16,
+    "score": {
+      "noise_pct": 4.0639279215545745,
+      "nrmse_pct": 4.064354989782988,
+      "bias_pct": -0.2267873680979839,
+      "rgb_pct": [
+        -0.17750437446430484,
+        -0.034502527437447965,
+        -0.4391841464384337
+      ],
+      "worst_pct": 0.4391841464384337,
+      "negative": 0,
+      "psnr": 39.23258750486055
+    },
+    "raw": "8d746a23c4df92744ad3f8e2f3ba97d50dfd1e68d8f3e780e138152ed3d05e59",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "SEED": 2027,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      709.701625,
+      709.893208,
+      709.2950420000001
+    ],
+    "ms": 709.701625,
+    "trace": 495.546041,
+    "denoise": 204.771208,
+    "cy": {
+      "noise_pct": 4.116846939866712,
+      "nrmse_pct": 4.11742223204555,
+      "bias_pct": -0.2793551585502166,
+      "rgb_pct": [
+        -0.2014356907043284,
+        -0.09433692939988503,
+        -0.5090068978905761
+      ],
+      "worst_pct": 0.5090068978905761,
+      "negative": 0,
+      "psnr": 39.1199120650393
+    },
+    "cy_times": [
+      1507.2826670948416,
+      1506.2722919974476,
+      1508.860541973263
+    ],
+    "cy_ms": 1507.2826670948416,
+    "cy_spp": 256,
+    "cy_raw": "7d14277ce8734ac36ffe94a5dc1d4a01f6a46cccee03415e3dd4547a53bef895",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "factorPhone",
+    "owner": "75326",
+    "scene": "phone_dark",
+    "tag": "hostOnly",
+    "seed": 2027,
+    "stage": "hostOnly",
+    "program": "f179c1300092b3f4df8059ff1e35d4316a8e3d14c2b313302ce48cf44cfac4bf",
+    "tree": "cefa4677089ab45a7ea05750d98f7c3ab290146a",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "first": 16,
+    "score": {
+      "noise_pct": 4.0639279215545745,
+      "nrmse_pct": 4.064354989782988,
+      "bias_pct": -0.2267873680979839,
+      "rgb_pct": [
+        -0.17750437446430484,
+        -0.034502527437447965,
+        -0.4391841464384337
+      ],
+      "worst_pct": 0.4391841464384337,
+      "negative": 0,
+      "psnr": 39.23258750486055
+    },
+    "raw": "8d746a23c4df92744ad3f8e2f3ba97d50dfd1e68d8f3e780e138152ed3d05e59",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "SEED": 2027,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      709.877208,
+      720.367042,
+      711.099375
+    ],
+    "ms": 711.099375,
+    "trace": 496.017792,
+    "denoise": 204.558083,
+    "cy": {
+      "noise_pct": 4.116846939866712,
+      "nrmse_pct": 4.11742223204555,
+      "bias_pct": -0.2793551585502166,
+      "rgb_pct": [
+        -0.2014356907043284,
+        -0.09433692939988503,
+        -0.5090068978905761
+      ],
+      "worst_pct": 0.5090068978905761,
+      "negative": 0,
+      "psnr": 39.1199120650393
+    },
+    "cy_times": [
+      1507.2826670948416,
+      1506.2722919974476,
+      1508.860541973263
+    ],
+    "cy_ms": 1507.2826670948416,
+    "cy_spp": 256,
+    "cy_raw": "7d14277ce8734ac36ffe94a5dc1d4a01f6a46cccee03415e3dd4547a53bef895",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "factorPhone",
+    "owner": "75326",
+    "scene": "phone_dark",
+    "tag": "directional",
+    "seed": 2027,
+    "stage": "directional",
+    "program": "b507e024c73f92d71766d52152737754170bdced7e957b6831b4d427f283b022",
+    "tree": "7ee6c88a638b951c67ee95adbedc16ef176e6c86",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "first": 16,
+    "score": {
+      "noise_pct": 4.0639279215545745,
+      "nrmse_pct": 4.064354989782988,
+      "bias_pct": -0.2267873680979839,
+      "rgb_pct": [
+        -0.17750437446430484,
+        -0.034502527437447965,
+        -0.4391841464384337
+      ],
+      "worst_pct": 0.4391841464384337,
+      "negative": 0,
+      "psnr": 39.23258750486055
+    },
+    "raw": "8d746a23c4df92744ad3f8e2f3ba97d50dfd1e68d8f3e780e138152ed3d05e59",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "SEED": 2027,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      730.6740000000001,
+      730.151791,
+      728.750459
+    ],
+    "ms": 730.151791,
+    "trace": 515.8954580000001,
+    "denoise": 204.573583,
+    "cy": {
+      "noise_pct": 4.116846939866712,
+      "nrmse_pct": 4.11742223204555,
+      "bias_pct": -0.2793551585502166,
+      "rgb_pct": [
+        -0.2014356907043284,
+        -0.09433692939988503,
+        -0.5090068978905761
+      ],
+      "worst_pct": 0.5090068978905761,
+      "negative": 0,
+      "psnr": 39.1199120650393
+    },
+    "cy_times": [
+      1507.2826670948416,
+      1506.2722919974476,
+      1508.860541973263
+    ],
+    "cy_ms": 1507.2826670948416,
+    "cy_spp": 256,
+    "cy_raw": "7d14277ce8734ac36ffe94a5dc1d4a01f6a46cccee03415e3dd4547a53bef895",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "factorPhone",
+    "owner": "75326",
+    "scene": "phone_dark",
+    "tag": "shaderOnly",
+    "seed": 2027,
+    "stage": "shaderOnly",
+    "program": "e58e2b5e144d69d561117e0011b2f18dad6597315c04e4dd9f58636696fc9ec6",
+    "tree": "36ba366903a58a10a95bdae6bc308e80003e34ef",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.37236111111111,
+    "first": 16,
+    "score": {
+      "noise_pct": 4.065464061655772,
+      "nrmse_pct": 4.065888803585626,
+      "bias_pct": -0.2254021889688556,
+      "rgb_pct": [
+        -0.1757469534966751,
+        -0.03263386467924204,
+        -0.4385388651024149
+      ],
+      "worst_pct": 0.4385388651024149,
+      "negative": 0,
+      "psnr": 39.22931022611917
+    },
+    "raw": "4b0ae4836026207d9b17b10ea45463d0c02841b907d03928e58cdd73e58f5b8f",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "SEED": 2027,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      726.977417,
+      728.2564580000001,
+      727.556875
+    ],
+    "ms": 727.556875,
+    "trace": 513.4935,
+    "denoise": 204.67450000000002,
+    "cy": {
+      "noise_pct": 4.116846939866712,
+      "nrmse_pct": 4.11742223204555,
+      "bias_pct": -0.2793551585502166,
+      "rgb_pct": [
+        -0.2014356907043284,
+        -0.09433692939988503,
+        -0.5090068978905761
+      ],
+      "worst_pct": 0.5090068978905761,
+      "negative": 0,
+      "psnr": 39.1199120650393
+    },
+    "cy_times": [
+      1507.2826670948416,
+      1506.2722919974476,
+      1508.860541973263
+    ],
+    "cy_ms": 1507.2826670948416,
+    "cy_spp": 256,
+    "cy_raw": "7d14277ce8734ac36ffe94a5dc1d4a01f6a46cccee03415e3dd4547a53bef895",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "factorPhone",
+    "owner": "75326",
+    "scene": "phone_dark",
+    "tag": "clock",
+    "seed": 7919,
+    "stage": "clock",
+    "program": "b2575952f52b7ef2ecc269dc714cbe2b3d9c18f3856434126a836a561ad91117",
+    "tree": "4264fd74a167caabfae9da39515a1f1b0e86c2b6",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "first": 16,
+    "score": {
+      "noise_pct": 3.9559788285663484,
+      "nrmse_pct": 3.9562781669399776,
+      "bias_pct": -0.15022370274356892,
+      "rgb_pct": [
+        -0.08352563383038014,
+        0.040223177244504305,
+        -0.37541673224397903
+      ],
+      "worst_pct": 0.37541673224397903,
+      "negative": 0,
+      "psnr": 39.46668378126655
+    },
+    "raw": "c93a5bf11cb784809abac5b363e8fa12453b9b5e5e1710acf48b7c47d18ca041",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "SEED": 7919,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      710.359042,
+      710.119875,
+      710.3702499999999
+    ],
+    "ms": 710.359042,
+    "trace": 495.717625,
+    "denoise": 204.946875,
+    "cy": {
+      "noise_pct": 4.116846939866712,
+      "nrmse_pct": 4.11742223204555,
+      "bias_pct": -0.2793551585502166,
+      "rgb_pct": [
+        -0.2014356907043284,
+        -0.09433692939988503,
+        -0.5090068978905761
+      ],
+      "worst_pct": 0.5090068978905761,
+      "negative": 0,
+      "psnr": 39.1199120650393
+    },
+    "cy_times": [
+      1507.2826670948416,
+      1506.2722919974476,
+      1508.860541973263
+    ],
+    "cy_ms": 1507.2826670948416,
+    "cy_spp": 256,
+    "cy_raw": "7d14277ce8734ac36ffe94a5dc1d4a01f6a46cccee03415e3dd4547a53bef895",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "factorPhone",
+    "owner": "75326",
+    "scene": "phone_dark",
+    "tag": "shaderOnly",
+    "seed": 7919,
+    "stage": "shaderOnly",
+    "program": "e58e2b5e144d69d561117e0011b2f18dad6597315c04e4dd9f58636696fc9ec6",
+    "tree": "36ba366903a58a10a95bdae6bc308e80003e34ef",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "first": 16,
+    "score": {
+      "noise_pct": 3.9557496251970603,
+      "nrmse_pct": 3.956051547629243,
+      "bias_pct": -0.15153706559160868,
+      "rgb_pct": [
+        -0.08470922450183646,
+        0.03909712525218582,
+        -0.3770047746874279
+      ],
+      "worst_pct": 0.3770047746874279,
+      "negative": 0,
+      "psnr": 39.46718133139261
+    },
+    "raw": "a508fec92f3dc4ef654fda4a87c8221c8e37706dbcc538d80c64cb485acc0507",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "SEED": 7919,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      736.905958,
+      733.9288750000001,
+      732.190333
+    ],
+    "ms": 733.9288750000001,
+    "trace": 518.9805,
+    "denoise": 205.036834,
+    "cy": {
+      "noise_pct": 4.116846939866712,
+      "nrmse_pct": 4.11742223204555,
+      "bias_pct": -0.2793551585502166,
+      "rgb_pct": [
+        -0.2014356907043284,
+        -0.09433692939988503,
+        -0.5090068978905761
+      ],
+      "worst_pct": 0.5090068978905761,
+      "negative": 0,
+      "psnr": 39.1199120650393
+    },
+    "cy_times": [
+      1507.2826670948416,
+      1506.2722919974476,
+      1508.860541973263
+    ],
+    "cy_ms": 1507.2826670948416,
+    "cy_spp": 256,
+    "cy_raw": "7d14277ce8734ac36ffe94a5dc1d4a01f6a46cccee03415e3dd4547a53bef895",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "factorPhone",
+    "owner": "75326",
+    "scene": "phone_dark",
+    "tag": "directional",
+    "seed": 7919,
+    "stage": "directional",
+    "program": "b507e024c73f92d71766d52152737754170bdced7e957b6831b4d427f283b022",
+    "tree": "7ee6c88a638b951c67ee95adbedc16ef176e6c86",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "first": 16,
+    "score": {
+      "noise_pct": 3.955519780321303,
+      "nrmse_pct": 3.9558211065019977,
+      "bias_pct": -0.15133340630282957,
+      "rgb_pct": [
+        -0.08459773071394826,
+        0.0391781389855458,
+        -0.3766152995839447
+      ],
+      "worst_pct": 0.3766152995839447,
+      "negative": 0,
+      "psnr": 39.467687301669784
+    },
+    "raw": "2f8810b2b16964c3b068c927ef75c94f0ef082fcc7b2658cb2cd7f80e9fe23ef",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "SEED": 7919,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      735.1297079999999,
+      734.594292,
+      733.15275
+    ],
+    "ms": 734.594292,
+    "trace": 519.8493749999999,
+    "denoise": 205.013417,
+    "cy": {
+      "noise_pct": 4.116846939866712,
+      "nrmse_pct": 4.11742223204555,
+      "bias_pct": -0.2793551585502166,
+      "rgb_pct": [
+        -0.2014356907043284,
+        -0.09433692939988503,
+        -0.5090068978905761
+      ],
+      "worst_pct": 0.5090068978905761,
+      "negative": 0,
+      "psnr": 39.1199120650393
+    },
+    "cy_times": [
+      1507.2826670948416,
+      1506.2722919974476,
+      1508.860541973263
+    ],
+    "cy_ms": 1507.2826670948416,
+    "cy_spp": 256,
+    "cy_raw": "7d14277ce8734ac36ffe94a5dc1d4a01f6a46cccee03415e3dd4547a53bef895",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "factorPhone",
+    "owner": "75326",
+    "scene": "phone_dark",
+    "tag": "hostOnly",
+    "seed": 7919,
+    "stage": "hostOnly",
+    "program": "f179c1300092b3f4df8059ff1e35d4316a8e3d14c2b313302ce48cf44cfac4bf",
+    "tree": "cefa4677089ab45a7ea05750d98f7c3ab290146a",
+    "metal": true,
+    "profile": "scene",
+    "cap": 144,
+    "actual": 38.37121527777778,
+    "first": 16,
+    "score": {
+      "noise_pct": 3.9572825284154103,
+      "nrmse_pct": 3.9575850694406065,
+      "bias_pct": -0.15234748230690925,
+      "rgb_pct": [
+        -0.08611752937248662,
+        0.03829832684566668,
+        -0.377329946170422
+      ],
+      "worst_pct": 0.377329946170422,
+      "negative": 0,
+      "psnr": 39.46381498996898
+    },
+    "raw": "674f783e5703a5b907b763e42c7922cce74971de1e219108be7e1834a8407f6b",
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "ref": "175ded4342f3dce9dd7043e3cf89199b639af0a0e1d547bcb6d1db5dbb47ff60",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.017,
+      "SEED": 7919,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": false,
+    "times": [
+      712.771041,
+      712.053042,
+      712.7096670000001
+    ],
+    "ms": 712.7096670000001,
+    "trace": 498.235833,
+    "denoise": 205.020291,
+    "cy": {
+      "noise_pct": 4.116846939866712,
+      "nrmse_pct": 4.11742223204555,
+      "bias_pct": -0.2793551585502166,
+      "rgb_pct": [
+        -0.2014356907043284,
+        -0.09433692939988503,
+        -0.5090068978905761
+      ],
+      "worst_pct": 0.5090068978905761,
+      "negative": 0,
+      "psnr": 39.1199120650393
+    },
+    "cy_times": [
+      1507.2826670948416,
+      1506.2722919974476,
+      1508.860541973263
+    ],
+    "cy_ms": 1507.2826670948416,
+    "cy_spp": 256,
+    "cy_raw": "7d14277ce8734ac36ffe94a5dc1d4a01f6a46cccee03415e3dd4547a53bef895",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "perfumeSafe",
+    "owner": "94242",
+    "scene": "perfume_glass",
+    "tag": "bounded",
+    "seed": 365,
+    "stage": "auxR1",
+    "program": "d241495e75dfa3a25bab995ba22e39465bbae29f017f1de85ffaea0fdbd6676a",
+    "tree": "4cf32a194899fa117b3d82684ae834c918369a9f",
+    "metal": true,
+    "profile": "scene",
+    "cap": 320,
+    "actual": 86.65916666666666,
+    "first": 16,
+    "score": {
+      "noise_pct": 4.261414868685562,
+      "nrmse_pct": 4.261820890814813,
+      "bias_pct": 0.01195252430253926,
+      "rgb_pct": [
+        0.28906520284333137,
+        -0.24835727146581144,
+        -0.2605447290845282
+      ],
+      "worst_pct": 0.28906520284333137,
+      "negative": 0,
+      "psnr": 22.819033963432375
+    },
+    "raw": "785a7e4e7fe1b9533d0b3ed63add5cd281774d8340a7becd2dbef5173d66fe2f",
+    "source": "fd0f7ccc52c2637bf834dae33becccbefa2a91626498b1242311ec08cc73cb6c",
+    "ref": "d5cd45662fdf1823ca7aee638c0a468ce99ffb73bb474b3a6ac928b939a2c94e",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.003,
+      "NB_GUIDE_BOUNDED": 1,
+      "NB_GUIDE_COMPACT": 4,
+      "SEED": 365,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": true,
+    "times": [
+      2293.5755000000004,
+      2290.287125,
+      2296.094
+    ],
+    "ms": 2293.5755000000004,
+    "trace": 2076.959542,
+    "denoise": 206.82695900000002,
+    "cy": {
+      "noise_pct": 5.920433884252894,
+      "nrmse_pct": 5.922462521552975,
+      "bias_pct": 0.18739094971350784,
+      "rgb_pct": [
+        0.8512547027766434,
+        -0.4029142411111538,
+        -0.5210565767462966
+      ],
+      "worst_pct": 0.8512547027766434,
+      "negative": 0,
+      "psnr": 19.960891419454356
+    },
+    "cy_times": [
+      4376.196167198941,
+      4369.023666949943,
+      4372.714916011319
+    ],
+    "cy_ms": 4372.714916011319,
+    "cy_spp": 512,
+    "cy_raw": "cabccf38fa122a86d0a6356fc5dabd11e248833c64a87f5b1647fccbb443f7c0",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "perfumeSafe",
+    "owner": "94242",
+    "scene": "perfume_glass",
+    "tag": "bounded",
+    "seed": 2027,
+    "stage": "auxR1",
+    "program": "d241495e75dfa3a25bab995ba22e39465bbae29f017f1de85ffaea0fdbd6676a",
+    "tree": "4cf32a194899fa117b3d82684ae834c918369a9f",
+    "metal": true,
+    "profile": "scene",
+    "cap": 320,
+    "actual": 86.58755208333334,
+    "first": 16,
+    "score": {
+      "noise_pct": 4.325650022497583,
+      "nrmse_pct": 4.326172648721865,
+      "bias_pct": 0.04220230802666313,
+      "rgb_pct": [
+        0.34995289193678464,
+        -0.21224362410939301,
+        -0.3183006140127885
+      ],
+      "worst_pct": 0.34995289193678464,
+      "negative": 0,
+      "psnr": 22.688860896486975
+    },
+    "raw": "71abd87364df79b19f9a73afa8bb7b469cdd58cd9e3ab69438b67a284c0e709a",
+    "source": "fd0f7ccc52c2637bf834dae33becccbefa2a91626498b1242311ec08cc73cb6c",
+    "ref": "d5cd45662fdf1823ca7aee638c0a468ce99ffb73bb474b3a6ac928b939a2c94e",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.003,
+      "NB_GUIDE_BOUNDED": 1,
+      "NB_GUIDE_COMPACT": 4,
+      "SEED": 2027,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": true,
+    "times": [
+      2290.888542,
+      2289.1895409999997,
+      2288.6922090000003
+    ],
+    "ms": 2289.1895409999997,
+    "trace": 2072.4445830000004,
+    "denoise": 207.534,
+    "cy": {
+      "noise_pct": 5.920433884252894,
+      "nrmse_pct": 5.922462521552975,
+      "bias_pct": 0.18739094971350784,
+      "rgb_pct": [
+        0.8512547027766434,
+        -0.4029142411111538,
+        -0.5210565767462966
+      ],
+      "worst_pct": 0.8512547027766434,
+      "negative": 0,
+      "psnr": 19.960891419454356
+    },
+    "cy_times": [
+      4376.196167198941,
+      4369.023666949943,
+      4372.714916011319
+    ],
+    "cy_ms": 4372.714916011319,
+    "cy_spp": 512,
+    "cy_raw": "cabccf38fa122a86d0a6356fc5dabd11e248833c64a87f5b1647fccbb443f7c0",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
+  },
+  {
+    "label": "perfumeSafe",
+    "owner": "94242",
+    "scene": "perfume_glass",
+    "tag": "bounded",
+    "seed": 7919,
+    "stage": "auxR1",
+    "program": "d241495e75dfa3a25bab995ba22e39465bbae29f017f1de85ffaea0fdbd6676a",
+    "tree": "4cf32a194899fa117b3d82684ae834c918369a9f",
+    "metal": true,
+    "profile": "scene",
+    "cap": 320,
+    "actual": 86.58840277777777,
+    "first": 16,
+    "score": {
+      "noise_pct": 4.399713379811394,
+      "nrmse_pct": 4.400211729199495,
+      "bias_pct": 0.053403576194356074,
+      "rgb_pct": [
+        0.35075149888299073,
+        -0.20577674718515007,
+        -0.27263502051097716
+      ],
+      "worst_pct": 0.35075149888299073,
+      "negative": 0,
+      "psnr": 22.54146635455031
+    },
+    "raw": "73ff6c289a172c92e5cf15a2078250487f9b76699585c3c4a4c8afbdbbe8c4cc",
+    "source": "fd0f7ccc52c2637bf834dae33becccbefa2a91626498b1242311ec08cc73cb6c",
+    "ref": "d5cd45662fdf1823ca7aee638c0a468ce99ffb73bb474b3a6ac928b939a2c94e",
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": 1,
+      "BENCH_DEVICE": "gpu",
+      "DENOISE": 1,
+      "NB_BENCH_LINEAR": 1,
+      "NB_WAVEFRONT": 1,
+      "NB_RENDER_CORE": 0,
+      "NB_DENOISER": "quality",
+      "NB_OIDN_DEVICE": "metal",
+      "NB_PHYSICS_REFERENCE": 0,
+      "NB_CORE_DIFFUSE": 0,
+      "NB_DEBUG": 1,
+      "RAYON_NUM_THREADS": 5,
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_CORE_TRACE": 0,
+      "NB_ADAPTIVE_MIN": 1,
+      "NB_ADAPTIVE": 0.003,
+      "NB_GUIDE_BOUNDED": 1,
+      "NB_GUIDE_COMPACT": 4,
+      "SEED": 7919,
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "emit": false,
+    "safe_tiles": false,
+    "tiles": [],
+    "guides": true,
+    "times": [
+      2290.390084,
+      2290.7394170000002,
+      2290.165125
+    ],
+    "ms": 2290.390084,
+    "trace": 2073.634459,
+    "denoise": 206.914917,
+    "cy": {
+      "noise_pct": 5.920433884252894,
+      "nrmse_pct": 5.922462521552975,
+      "bias_pct": 0.18739094971350784,
+      "rgb_pct": [
+        0.8512547027766434,
+        -0.4029142411111538,
+        -0.5210565767462966
+      ],
+      "worst_pct": 0.8512547027766434,
+      "negative": 0,
+      "psnr": 19.960891419454356
+    },
+    "cy_times": [
+      4376.196167198941,
+      4369.023666949943,
+      4372.714916011319
+    ],
+    "cy_ms": 4372.714916011319,
+    "cy_spp": 512,
+    "cy_raw": "cabccf38fa122a86d0a6356fc5dabd11e248833c64a87f5b1647fccbb443f7c0",
+    "cel": {
+      "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+      "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+    }
   }
 ]

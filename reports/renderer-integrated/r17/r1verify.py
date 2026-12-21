@@ -15,8 +15,10 @@ def group(rows):
     primary=['baseline','before','off','on','r1off','r1on','joff','jon']
     for key,bunch in itertools.groupby(sorted(rows,key=lambda t:t['label']),key=lambda t:t['label']):
         split=key in ('splitPhone','splitClass','splitMonster')
-        ss=['baseline','r1off','r1on','fcoff','fcon'] if split else primary
-        stages=['tests','speedR1','speedR1','speedFc','speedFc'] if split else ['tests','directional','emit','emit','speedR1','speedR1','auxR1','auxR1']
+        ss=['baseline','before','off','r1off','r1on','fcoff','fcon'] if split else primary
+        stages=['tests','directional','emit','speedR1','speedR1','speedFc','speedFc'] if split else ['tests','directional','emit','emit','speedR1','speedR1','auxR1','auxR1']
+        if key in ('factorPhone','factorClass','factorMonster'):
+            ss=stages=['clock','hostOnly','shaderOnly','directional']
         data=list(bunch)
         first=data[0]
         scene=first['scene']
@@ -49,7 +51,10 @@ def group(rows):
                 chk((f['NB_WAVEFRONT'],f['NB_ADAPTIVE'],f['NB_ADAPTIVE_MIN'],f['NB_STILL_EMITTER_COVERAGE'])==(1,.12,mn,1),'settings')
                 chk(f['NB_CORE_PACED']==1 and f['NB_CORE_TRACE_PATHS']==131072 and z['safe_tiles'],'bounded paths')
             elif glass:
-                chk(z['guides'] and z['flags']['NB_GUIDE_BOUNDED']==1,'bounded guides')
+                f=z['flags']
+                chk(key=='perfumeSafe' and z['stage']=='auxR1' and not z['emit'],'separate perfume route')
+                chk(z['guides'] and f['NB_GUIDE_BOUNDED']==1 and f['NB_GUIDE_COMPACT']==4,'bounded guides')
+                chk((f['NB_WAVEFRONT'],f['NB_ADAPTIVE'],f['NB_ADAPTIVE_MIN'])==(1,.003,1),'perfume sampling')
             else:
                 chk(z['stage']==dict(zip(ss,stages))[z['tag']],'comparison')
                 chk(not z['emit'] and bool(z['flags'].get('NB_STILL_EMITTER_COVERAGE',0))==(z['tag'] in ('on','r1on','jon','fcon')),'inactive branch')
@@ -64,7 +69,7 @@ def group(rows):
                 ms=med('ms'),cycles=first['cy_ms'],avg_spp=med('actual'),trace=med('trace'),denoise=med('denoise'),hot_span=span,
                 order_span=(max(x['ms'] for x in trial)-min(x['ms'] for x in trial)),
                 noise=worst('noise_pct'),c_noise=first['cy']['noise_pct'],bias=worst('bias_pct'),worst=worst('worst_pct'),
-                ratio=first['cy_ms']/med('ms') if passed==len(trial) and not glass else None))
+                ratio=first['cy_ms']/med('ms') if passed==len(trial) and not glass and not key.startswith('factor') else None))
     return out
 if __name__=='__main__':
     data=group(read(r/'r1pairs.json'))

@@ -5,6 +5,8 @@ from common17 import *
 from receipts17 import good,job
 label,_,action=sys.argv[1:]
 assert action in ('first','control','reference')
+if (r/'reel/film/cycles-013/run.log').exists() and 'kIOGPU' in (r/'reel/film/cycles-013/run.log').read_text():
+    raise SystemExit('Stopped on device error. No resumption of this failed sequence.')
 start(label)
 l.budget=410
 prog=bind('aux','neoblender')

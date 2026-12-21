@@ -4,6 +4,10 @@ from datetime import datetime,timezone,timedelta
 import collections
 tz=timezone(timedelta(hours=8))
 reasons={
+ 'lazyPhone':'手机分库特化开，2027 号种子 trace 43、44 作废。系统只标记 gpu_bench 90469 和 WindowServer 671 同为恢复受影响方，触发进程未知。整票撤销，不重试。',
+ 'lazyChecks':'分库缓存专项通过，常规工作区 743 通过、1 失败。CPU 窗口 36.8 dB 低于 38 dB，另加 CPU 修正后全量通过。',
+ 'splitChecks':'管线缓存切换专项通过。提速分支整工作区 743 通过，CPU 窗口差异 36.8 dB，原门槛 38 dB。未进入默认。',
+ 'splitMonster':'回到 R1 关档时 production 73664 第 10 条追踪被系统以影响交互为由终止，整票无效，未重排，未启动同组 Classroom。',
  'abSpring':'R1 叠加版实例引擎 62725 在第二帧触发 GPU Hang，WindowServer 受影响。该补充票不入主表，后续实例对照停止。',
  'guideCpu':'CPU 补丁已使窗口对照通过。测试副本漏带 llms.txt 及中文说明，四项文档测试找不到文件。补同树原文后另跑全量。',
  'movie1':'开始 Cycles 帧 13 时 WindowServer 671 触发 GPU Hang，Blender 56722 为恢复受影响方。未重排，记录首段 13 帧，不作比例。',

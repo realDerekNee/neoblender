@@ -1,0 +1,424 @@
+[
+  {
+    "label": "fullMirror",
+    "owner": "21598",
+    "process": "render-test",
+    "pid": 23460,
+    "taipei": "2026-12-21T16:51:29.330000+08:00",
+    "detail": "dual-slot animation",
+    "kind": "hang",
+    "system": "2026-12-21 00:51:29.330 E  render-test[23460:2d93b9f] (Metal) Execution of the command buffer was aborted due to an error during execution. Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)",
+    "source_sha": "c25c93fc4ac94b7c7ea5fc48e5c9fde298b4e0cbfda992ea9a2d98e35a0b1348",
+    "request": null,
+    "output": [],
+    "eligible": false
+  },
+  {
+    "label": "scan",
+    "owner": "24507",
+    "process": "instanced",
+    "pid": 25133,
+    "taipei": "2026-12-21T16:56:10.972000+08:00",
+    "detail": "first film request",
+    "kind": "interactivity",
+    "system": "2026-12-21 00:56:10.972 E  instanced[25133:2d96de3] (Metal) Execution of the command buffer was aborted due to an error during execution. Impacting Interactivity (0000000e:kIOGPUCommandBufferCallbackErrorImpactingInteractivity)",
+    "source_sha": "e349b4702650b16fb96ae9e6ae84688ebe424cf74ce294fa5faac00dbb9d2abf",
+    "request": {
+      "command": [
+        "/Applications/Blender.app/Contents/MacOS/Blender",
+        "-b",
+        "--factory-startup",
+        "-Y",
+        "-t",
+        "4",
+        "--python-exit-code",
+        "1",
+        "-P",
+        "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr17/src/bench/huge/plain_output.py",
+        "--",
+        "{\"scene\": \"blender-3.3-splash\", \"blend\": \"/Users/dereknee/Documents/flowith/.scene-library/dl/scanlands/blender-3.3-splash.blend\", \"height\": 1080, \"profile\": \"scene\", \"live\": true, \"denoise\": false, \"guides\": false, \"use_denoising\": false, \"seed\": 17431, \"width\": 2538, \"spp\": 12, \"count\": 3, \"layer_sources\": {\"ViewLayer\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr17/ram-input/tmppd_k4jz5/layer0\"}, \"source\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr17/ram-input/tmppd_k4jz5/layer0\", \"out\": \"/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r17/scan/post\", \"compositor\": \"project\"}"
+      ],
+      "owner": "24507",
+      "head": "22bb78e2b48de9ff2caa7a69f3f8e50f0a087e8b",
+      "exclusive_preflight": true,
+      "flags": {
+        "NB_MATERIAL_NODES": 1,
+        "NB_PACK_IMAGES": 1,
+        "NB_LARGE_ATLAS": 1,
+        "NB_CLAMP_INDIRECT": 1,
+        "NB_PHYSICS_REFERENCE": 0,
+        "INTEGRATED_FOOTPRINT": 1,
+        "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+        "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1,
+        "R17_OWN_INSTANCED": "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr17/bin/aux/instanced"
+      },
+      "program": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+    },
+    "output": [
+      "called `Result::unwrap()` on an `Err` value: \"huge Metal command failed: Some(NSError { code: 1, localizedDescription: \\\"Impacting Interactivity (0000000e:kIOGPUCommandBufferCallbackErrorImpactingInteractivity)\\\", domain: \\\"MTLCommandBufferErrorDomain\\\", userInfo: {\\\"NSLocalizedDescription\\\": <__NSCFString: 0x775ec84380>, \\\"NSUnderlyingError\\\": <NSError: 0x775ec408a0>}, .. })\"",
+      "RuntimeError: instanced expected 'FILM 0', got ''",
+      "DISCARD set() Metal command buffer error"
+    ],
+    "eligible": false
+  },
+  {
+    "label": "r1speaker",
+    "owner": "35581",
+    "process": "gpu_bench",
+    "pid": 36110,
+    "taipei": "2026-12-21T17:21:55.424000+08:00",
+    "detail": "32 / seed 2027 / trace command 2",
+    "kind": "hang",
+    "system": "2026-12-21 01:21:55.424 E  gpu_bench[36110:2dab408] (Metal) Execution of the command buffer was aborted due to an error during execution. Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)",
+    "source_sha": "016545cb4efe33696ba72d22891500b794eb8aae33963e6dd1c85e83d9cb1421",
+    "request": {
+      "command": [
+        "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr17/ram-input/speedR1/bin/gpu_bench",
+        "still",
+        "/Users/dereknee/Documents/flowith/neoblender-renderer/round1/scenes/speaker_light.nb",
+        "1280",
+        "720",
+        "192",
+        "4",
+        "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r17/r1speaker/batch/focus-192-2027"
+      ],
+      "owner": "35581",
+      "head": "4d34d222de017684f93b193904b9a5b8ebc547f0",
+      "exclusive_preflight": true,
+      "flags": {
+        "NB_DEVICE": "gpu",
+        "BENCH_REQUIRE_GPU": 1,
+        "BENCH_DEVICE": "gpu",
+        "DENOISE": 1,
+        "NB_BENCH_LINEAR": 1,
+        "NB_WAVEFRONT": 1,
+        "NB_RENDER_CORE": 0,
+        "NB_DENOISER": "quality",
+        "NB_OIDN_DEVICE": "metal",
+        "NB_PHYSICS_REFERENCE": 0,
+        "NB_CORE_DIFFUSE": 0,
+        "NB_DEBUG": 1,
+        "RAYON_NUM_THREADS": 5,
+        "NB_OIDN_PREFILTER": "accurate",
+        "NB_CORE_TRACE": 0,
+        "NB_ADAPTIVE_MIN": 16,
+        "NB_ADAPTIVE": 0.12,
+        "NB_STILL_EMITTER_COVERAGE": 1,
+        "SEED": 2027,
+        "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+      },
+      "program": "137338731442e3cba9f1643d6f38e8f1b4efff32d7dd9f78b9b3bb9603d9f852"
+    },
+    "output": [
+      "GPU benchmark failed before CPU fallback (Metal trace command 2 failed (2): Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang))",
+      "DISCARD set() Metal command buffer error"
+    ],
+    "eligible": false
+  },
+  {
+    "label": "speakerSerial",
+    "owner": "40489",
+    "process": "gpu_bench",
+    "pid": 40587,
+    "taipei": "2026-12-21T17:31:44.943000+08:00",
+    "detail": "48 / seed 365 / trace command 390",
+    "kind": "hang",
+    "system": "2026-12-21 01:31:44.943 E  gpu_bench[40587:2db3752] (Metal) Execution of the command buffer was aborted due to an error during execution. Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)",
+    "source_sha": "0e26c8eec0dcbb4900574f3e271f4f277dc203d310bdba133e18f7b8af793a01",
+    "request": {
+      "command": [
+        "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr17/ram-input/speedR1/bin/gpu_bench",
+        "still",
+        "/Users/dereknee/Documents/flowith/neoblender-renderer/round1/scenes/speaker_light.nb",
+        "1280",
+        "720",
+        "192",
+        "4",
+        "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r17/speakerSerial/batch/fine-192-365"
+      ],
+      "owner": "40489",
+      "head": "4d34d222de017684f93b193904b9a5b8ebc547f0",
+      "exclusive_preflight": true,
+      "flags": {
+        "NB_DEVICE": "gpu",
+        "BENCH_REQUIRE_GPU": 1,
+        "BENCH_DEVICE": "gpu",
+        "DENOISE": 1,
+        "NB_BENCH_LINEAR": 1,
+        "NB_WAVEFRONT": 1,
+        "NB_RENDER_CORE": 0,
+        "NB_DENOISER": "quality",
+        "NB_OIDN_DEVICE": "metal",
+        "NB_PHYSICS_REFERENCE": 0,
+        "NB_CORE_DIFFUSE": 0,
+        "NB_DEBUG": 1,
+        "RAYON_NUM_THREADS": 5,
+        "NB_OIDN_PREFILTER": "accurate",
+        "NB_CORE_TRACE": 0,
+        "NB_ADAPTIVE_MIN": 32,
+        "NB_ADAPTIVE": 0.12,
+        "NB_STILL_EMITTER_COVERAGE": 1,
+        "NB_CORE_PACED": 1,
+        "NB_CORE_TRACE_PATHS": 131072,
+        "SEED": 365,
+        "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+      },
+      "program": "137338731442e3cba9f1643d6f38e8f1b4efff32d7dd9f78b9b3bb9603d9f852"
+    },
+    "output": [
+      "GPU benchmark failed before CPU fallback (Metal trace command 390 failed (2): Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang))",
+      "DISCARD set() Metal command buffer error"
+    ],
+    "eligible": false
+  },
+  {
+    "label": "waterPair",
+    "owner": "51192",
+    "process": "gpu_bench",
+    "pid": 52211,
+    "taipei": "2026-12-21T17:54:23.588000+08:00",
+    "detail": "seed 7919 / ideal guide",
+    "kind": "hang",
+    "system": "2026-12-21 01:54:23.588 E  gpu_bench[52211:2dc67ed] (Metal) Execution of the command buffer was aborted due to an error during execution. Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)",
+    "source_sha": "94f645e267b89f89e4823e2bfb7434c54cafe023cfc6a095a8ae25a3853aa877",
+    "request": {
+      "command": [
+        "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr17/bin/transmission/gpu_bench",
+        "still",
+        "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/bench/caustics/water.nb",
+        "640",
+        "360",
+        "256",
+        "3",
+        "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r17/waterPair/water/transmission/neo-7919"
+      ],
+      "owner": "51192",
+      "head": "49206c773d0df736a38ffbcde98c27b1b20b2e36",
+      "exclusive_preflight": true,
+      "flags": {
+        "NB_DEVICE": "gpu",
+        "NB_BENCH_LINEAR": 1,
+        "NB_PHYSICS_REFERENCE": 0,
+        "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8",
+        "NB_RENDER_CORE": 0,
+        "NB_DENOISER": "quality",
+        "NB_OIDN_DEVICE": "metal",
+        "BENCH_REQUIRE_GPU": 1,
+        "BENCH_DEVICE": "gpu",
+        "DENOISE": 1,
+        "SEED": 7919,
+        "RAYON_NUM_THREADS": 5,
+        "NB_WAVEFRONT": 1,
+        "NB_CORE_DIFFUSE": 0,
+        "NB_CORE_TRACE": 0,
+        "NB_ADAPTIVE": 0.005,
+        "NB_OIDN_PREFILTER": "accurate",
+        "NB_DEBUG": 1
+      },
+      "program": "b2575952f52b7ef2ecc269dc714cbe2b3d9c18f3856434126a836a561ad91117"
+    },
+    "output": [
+      "GPU benchmark failed before CPU fallback (Metal trace command 32 failed (2) [ideal guide 0+255 640x51]: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang) | Metal trace command 33 failed (1) [ideal guide 0+306 640x51]: Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim) | Metal trace command 34 failed (1) [ideal guide 0+357 640x3]: Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim))",
+      "DISCARD set() Metal command buffer error"
+    ],
+    "eligible": false
+  },
+  {
+    "label": "movie1",
+    "owner": "56634",
+    "process": "WindowServer",
+    "pid": 671,
+    "taipei": "2026-12-21T18:06:29.714000+08:00",
+    "detail": "Cycles / frame 13 / Blender 56722 victim",
+    "kind": "hang",
+    "system": "2026-12-21 02:06:29.714 E  WindowServer[671:2dcefda] (Metal) Execution of the command buffer was aborted due to an error during execution. Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)",
+    "source_sha": "f9dd67e68d1bb740a26a2d5f243616203b2056226f5013e6a34c7635cbac6e7e",
+    "request": {
+      "command": [
+        "/Applications/Blender.app/Contents/MacOS/Blender",
+        "-b",
+        "--factory-startup",
+        "-Y",
+        "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r17/reel/v13/film.blend",
+        "-t",
+        "4",
+        "--python-exit-code",
+        "2",
+        "-P",
+        "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr15/film13/film_control.py",
+        "--",
+        "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r17/reel/film",
+        "96",
+        "13",
+        "55"
+      ],
+      "owner": "56634",
+      "head": "22bb78e2b48de9ff2caa7a69f3f8e50f0a087e8b",
+      "exclusive_preflight": true,
+      "flags": {
+        "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+        "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+      },
+      "program": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+    },
+    "output": [
+      "Error Domain=MTLCommandBufferErrorDomain Code=1 \"Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)\" UserInfo={NSLocalizedDescription=Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim), NSUnderlyingError=0x77fdcd21c0 {Error Domain=IOGPUCommandQueueErrorDomain Code=5 \"(null)\"}}",
+      "Error Domain=MTLCommandBufferErrorDomain Code=1 \"Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)\" UserInfo={NSLocalizedDescription=Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim), NSUnderlyingError=0x77fdcd21c0 {Error Domain=IOGPUCommandQueueErrorDomain Code=5 \"(null)\"}}",
+      "DISCARD set() Metal command buffer error",
+      "                            | Error Domain=MTLCommandBufferErrorDomain Code=1 \"Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)\" UserInfo={NSLocalizedDescription=Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim), NSUnderlyingError=0x77fdcd21c0 {Error Domain=IOGPUCommandQueueErrorDomain Code=5 \"(null)\"}}",
+      "                            | Error Domain=MTLCommandBufferErrorDomain Code=1 \"Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)\" UserInfo={NSLocalizedDescription=Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim), NSUnderlyingError=0x77fdcd21c0 {Error Domain=IOGPUCommandQueueErrorDomain Code=5 \"(null)\"}}",
+      "Error Domain=MTLCommandBufferErrorDomain Code=1 \"Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)\" UserInfo={NSLocalizedDescription=Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim), NSUnderlyingError=0x77fdcd21c0 {Error Domain=IOGPUCommandQueueErrorDomain Code=5 \"(null)\"}}"
+    ],
+    "eligible": false
+  },
+  {
+    "label": "abSpring",
+    "owner": "61862",
+    "process": "instanced",
+    "pid": 62725,
+    "taipei": "2026-12-21T18:14:57.476000+08:00",
+    "detail": "R1 / film 1",
+    "kind": "hang",
+    "system": "2026-12-21 02:14:57.476 E  instanced[62725:2dd81d0] (Metal) Execution of the command buffer was aborted due to an error during execution. Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)",
+    "source_sha": "f7d34aa5cbe823615de7c29620cc471b57a07eaa97372f7e3a75ec83988e9068",
+    "request": {
+      "command": [
+        "/Applications/Blender.app/Contents/MacOS/Blender",
+        "-b",
+        "--factory-startup",
+        "-Y",
+        "-t",
+        "4",
+        "--python-exit-code",
+        "1",
+        "-P",
+        "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr17/ram-input/auxR1/src/bench/integrated/compat/compositor_entry.py",
+        "-P",
+        "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr17/ram-input/auxR1/src/bench/huge/composite.py",
+        "--",
+        "{\"scene\": \"blender-2-87fa4cd2c41b4fac82ea2780d98c105d\", \"blend\": \"/Users/dereknee/Documents/flowith/.scene-library/dl/spring/blender-2-87fa4cd2c41b4fac82ea2780d98c105d.blend\", \"height\": 1080, \"profile\": \"scene\", \"live\": true, \"denoise\": false, \"guides\": false, \"use_denoising\": false, \"seed\": 17431, \"width\": 2164, \"spp\": 12, \"count\": 3, \"layer_sources\": {\"View Layer\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr17/ram-input/tmpqxju466g/layer0\"}, \"source\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr17/ram-input/tmpqxju466g/layer0\", \"out\": \"/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r17/abSpring/repeat/post1\", \"compositor\": \"project\"}"
+      ],
+      "owner": "61862",
+      "head": "4cf32a194899fa117b3d82684ae834c918369a9f",
+      "exclusive_preflight": true,
+      "flags": {
+        "NB_MATERIAL_NODES": 1,
+        "NB_PACK_IMAGES": 1,
+        "NB_LARGE_ATLAS": 1,
+        "NB_CLAMP_INDIRECT": 1,
+        "NB_PHYSICS_REFERENCE": 0,
+        "INTEGRATED_FOOTPRINT": 1,
+        "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+        "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1,
+        "R17_OWN_INSTANCED": "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr17/ram-input/auxR1/bin/instanced"
+      },
+      "program": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+    },
+    "output": [
+      "called `Result::unwrap()` on an `Err` value: \"huge Metal command failed: Some(NSError { code: 2, localizedDescription: \\\"Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)\\\", domain: \\\"MTLCommandBufferErrorDomain\\\", userInfo: {\\\"NSLocalizedDescription\\\": <__NSCFString: 0x7bc70c0e40>, \\\"NSUnderlyingError\\\": <NSError: 0x7bc704c930>}, .. })\"",
+      "RuntimeError: instanced expected 'FILM 1', got ''",
+      "DISCARD set() Metal command buffer error"
+    ],
+    "eligible": false
+  },
+  {
+    "label": "splitMonster",
+    "owner": "69647",
+    "process": "production",
+    "pid": 73664,
+    "taipei": "2026-12-21T18:29:25.425000+08:00",
+    "detail": "R1 / emitter off / trace command 10",
+    "kind": "interactivity",
+    "system": "2026-12-21 02:29:25.425 E  production[73664:2de829f] (Metal) Execution of the command buffer was aborted due to an error during execution. Impacting Interactivity (0000000e:kIOGPUCommandBufferCallbackErrorImpactingInteractivity)",
+    "source_sha": "57ca798bc4e43264c7ea6a114ae10751fdb32d08e9106729d93375698b9709ca",
+    "request": {
+      "command": [
+        "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr17/ram-input/speedR1/bin/production",
+        "{\"out\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr17/ram-input/tmpgll7cdo7\", \"name\": \"monster\", \"height\": 1080, \"runs\": 3, \"chunks\": 1, \"ref\": false, \"seed\": 17431, \"part\": 0, \"parts\": 1, \"spp\": 12, \"tag\": \"neo_12\", \"profile\": \"scene\", \"capture_linear\": true, \"smooth_falloff\": true, \"sun_sampling\": \"split\", \"light_sampling\": \"auto\"}"
+      ],
+      "owner": "69647",
+      "head": "4d34d222de017684f93b193904b9a5b8ebc547f0",
+      "exclusive_preflight": true,
+      "flags": {
+        "NB_MATERIAL_NODES": 1,
+        "NB_PACK_IMAGES": 1,
+        "NB_LARGE_ATLAS": 1,
+        "NB_CLAMP_INDIRECT": 1,
+        "NB_PHYSICS_REFERENCE": 0,
+        "INTEGRATED_FOOTPRINT": 1,
+        "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+        "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1,
+        "NB_BENCH_MEASURE_LAUNCH": 1,
+        "NB_BENCH_TIMEOUT_S": 180,
+        "NB_RENDER_CORE": 0,
+        "NB_CORE_TRACE": 0,
+        "NB_ADAPTIVE": 0,
+        "RAYON_NUM_THREADS": 5,
+        "NB_FILTER_GLOSSY": 1,
+        "NB_OIDN_DEVICE": "metal",
+        "NB_DENOISER": "quality",
+        "NB_OIDN_PREFILTER": "accurate"
+      },
+      "program": "92f2cfff80afe81ff121d4d784ef1d8a20345e3ddecc4083fd526350e1b39301"
+    },
+    "output": [
+      "called `Result::unwrap()` on an `Err` value: \"Metal trace command 10 failed (1): Impacting Interactivity (0000000e:kIOGPUCommandBufferCallbackErrorImpactingInteractivity)\"",
+      "DISCARD set() Metal command buffer error"
+    ],
+    "eligible": false
+  },
+  {
+    "label": "lazyPhone",
+    "owner": "89123",
+    "process": "gpu_bench",
+    "pid": 90469,
+    "taipei": "2026-12-21T18:46:07.626000+08:00",
+    "detail": "specialization on / seed 2027 / trace 43 and 44, affected process only",
+    "kind": "victim-only",
+    "system": "2026-12-21 02:46:07.626 E  gpu_bench[90469:2e124fd] (Metal) Execution of the command buffer was aborted due to an error during execution. Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)",
+    "source_sha": "8c78b4be6ecbccbca1be2da7a8b2a5e1b687550edf306256c1ca3d2eba68d463",
+    "request": {
+      "command": [
+        "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr17/ram-input/lazy/bin/gpu_bench",
+        "still",
+        "/Users/dereknee/Documents/flowith/neoblender-renderer/round1/scenes/phone_dark.nb",
+        "1280",
+        "720",
+        "144",
+        "4",
+        "/Users/dereknee/Documents/flowith/neoblender-renderer/integrated/r17/lazyPhone/library/lazyOn-144-2027"
+      ],
+      "owner": "89123",
+      "head": "2db5340b82ebc4405607ae99f3ff5ea269706ffb",
+      "exclusive_preflight": true,
+      "flags": {
+        "NB_DEVICE": "gpu",
+        "BENCH_REQUIRE_GPU": 1,
+        "BENCH_DEVICE": "gpu",
+        "DENOISE": 1,
+        "NB_BENCH_LINEAR": 1,
+        "NB_WAVEFRONT": 1,
+        "NB_RENDER_CORE": 0,
+        "NB_DENOISER": "quality",
+        "NB_OIDN_DEVICE": "metal",
+        "NB_PHYSICS_REFERENCE": 0,
+        "NB_CORE_DIFFUSE": 0,
+        "NB_DEBUG": 1,
+        "RAYON_NUM_THREADS": 5,
+        "NB_OIDN_PREFILTER": "accurate",
+        "NB_ADAPTIVE": 0.017,
+        "NB_STILL_SPECIALIZE": 1,
+        "NB_CORE_TRACE": 0,
+        "NB_ADAPTIVE_MIN": 1,
+        "SEED": 2027,
+        "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+      },
+      "program": "e6697e48aa5039e3880cdf1229b85909e514d94cbce66b101855ed145ce7764a"
+    },
+    "output": [
+      "GPU benchmark failed before CPU fallback (Metal trace command 43 failed (1): Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim) | Metal trace command 44 failed (1): Discarded (victim of GPU error/recovery) (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim))",
+      "DISCARD set() Metal command buffer error"
+    ],
+    "eligible": false
+  }
+]

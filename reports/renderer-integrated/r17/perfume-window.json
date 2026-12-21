@@ -1,0 +1,29 @@
+{
+  "label": "perfumeSafe",
+  "owner": "94242",
+  "ref": "400e940d1179d75544249198d8f04ad3b103e09edda038767c39c10ac8f57457",
+  "scale": 2,
+  "bounds": [
+    490,
+    224,
+    790,
+    720
+  ],
+  "pairs": {
+    "365": {
+      "sha": "d3fb09aeb1692c172b6569a4ceaf148418f50808900bef1a3ce4345042fa03d8",
+      "left": "ff64482aab0d511629ed7095775fc4cf1bb3d93263a8eddabb7d2a918b18c5da",
+      "right": "97dd2cf0a8013989f4d97eebe71e8e44756b84f0f1812c3f5798820931c726a4"
+    },
+    "2027": {
+      "sha": "aa2047f05e4f9434596c53986386a7ef8eaddec6cfaaa2594badc61605f8a90f",
+      "left": "ff64482aab0d511629ed7095775fc4cf1bb3d93263a8eddabb7d2a918b18c5da",
+      "right": "e48dbaad0cc9cb38207970c5bf319949f1e958cca793f7fcb3e9165ee9c9d330"
+    },
+    "7919": {
+      "sha": "6f2623b3aa4a980384c461dece5c04372b71be2fbb40000a989543e70e420699",
+      "left": "ff64482aab0d511629ed7095775fc4cf1bb3d93263a8eddabb7d2a918b18c5da",
+      "right": "62123251feacf15075d4c61bc88c911d2278f98dc16e1e54a51bd1eec407d145"
+    }
+  }
+}

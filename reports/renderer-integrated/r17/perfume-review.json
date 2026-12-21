@@ -1,0 +1,30 @@
+{
+  "tree": "4cf32a194899fa117b3d82684ae834c918369a9f",
+  "owner": "94242",
+  "decisions": {
+    "365": {
+      "sha": "d3fb09aeb1692c172b6569a4ceaf148418f50808900bef1a3ce4345042fa03d8",
+      "dark": true,
+      "right": true,
+      "reflection": false,
+      "comment": "棕色暗区连续。外缘亮线保留。倒影上沿右端转入暗带时发糊，亮暗交界不如 Cycles 清楚。"
+    },
+    "2027": {
+      "sha": "aa2047f05e4f9434596c53986386a7ef8eaddec6cfaaa2594badc61605f8a90f",
+      "dark": true,
+      "right": true,
+      "reflection": false,
+      "comment": "瓶内无碎斑，右边缘连续。倒影上方偏右的拐角仍较软，右侧竖带与亮面交界偏宽。"
+    },
+    "7919": {
+      "sha": "6f2623b3aa4a980384c461dece5c04372b71be2fbb40000a989543e70e420699",
+      "dark": true,
+      "right": true,
+      "reflection": false,
+      "comment": "暗部没有孤立亮点，外侧主竖线连续。倒影右上转角与下方竖带的明暗边界更粗。"
+    }
+  },
+  "visual": false,
+  "ratio": null,
+  "showcase": false
+}
