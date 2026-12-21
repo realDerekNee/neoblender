@@ -1,0 +1,232 @@
+diff --git a/bench/integrated/volume_camera.py b/bench/integrated/volume_camera.py
+--- a/bench/integrated/volume_camera.py
++++ b/bench/integrated/volume_camera.py
+@@ -6,15 +6,15 @@
+ from scene_profile import flag
+
+
+-def request(width, height, saved):
++def request(width, height, saved, *, sampling=None):
+     """Return the gpu_bench ceiling and overrides for a single native film.
+
+     The caller supplies the seed and the input path. The native exporter has one
+     active Combined film, no per-view-layer sample overrides.
+     """
+-    cap, guides = release_policy.camera_plan(
+-        {"res": [width, height], "layers": [["Combined", True, 0]]}
+-    )
++    profile = dict(sampling or {}, res=[width, height], layers=[["Combined", True, 0]])
++    cap, guides = release_policy.camera_plan(profile)
++    _, goal = release_policy.camera_precision(profile)
+     return cap, {
+         "NB_DEVICE": "gpu",
+         "NB_PHYSICS_REFERENCE": 0,
+@@ -27,7 +27,7 @@
+         "NB_WAVEFRONT": 1,
+         "NB_ADAPTIVE": 0,
+         "NB_UNIFORM_CAMERA": 1,
+-        "NB_INSTANCED_NOISE": release_policy.NOISE_TARGET,
++        "NB_INSTANCED_NOISE": goal,
+         "NB_VOLUME_PROFILE": "scene",
+         "NB_SCENE_TRANSPORT": flag(saved),
+         "NB_STILL_EXACT_GUIDES": 0,
+@@ -38,14 +38,15 @@
+     }
+
+
+-def verify(receipt, width, height, cap):
++def verify(receipt, width, height, cap, *, sampling=None):
++    ceiling, goal = release_policy.camera_precision(sampling or {})
+     counts = receipt.get("histogram", [])
+     pilot = receipt.get("pilot", 0)
+     if (
+-        np.float32(receipt.get("target")) != np.float32(release_policy.NOISE_TARGET)
++        np.float32(receipt.get("target")) != np.float32(goal)
+         or receipt.get("cap") != cap
+         or not isinstance(pilot, int)
+-        or pilot != 4 or cap != release_policy.CAMERA_CAP
++        or pilot != 4 or cap != ceiling
+         or len(counts) != cap + 1
+         or any(type(n) is not int or n < 0 for n in counts)
+         or any(counts[:pilot]) or any(n and i % pilot for i, n in enumerate(counts))
+diff --git a/bench/unified/engine.py b/bench/unified/engine.py
+--- a/bench/unified/engine.py
++++ b/bench/unified/engine.py
+@@ -15,6 +15,14 @@
+
+ STAMP = ("import bpy; assert bpy.app.version_string=='5.3.0' and "
+          "bpy.app.build_hash.decode()=='02f0899d78e3'; print('UNIFIED_BLENDER_02f0899d78e3')")
++
++
++def camera_input(cfg):
++    """The same active sampling request passed to the two renderers before timing."""
++    target=cfg["threshold"]
++    if type(target) not in (int,float) or not 0 <= target <= 1:
++        raise ValueError("invalid relative camera error")
++    return dict(use_adaptive_sampling=target>0, adaptive_threshold=target)
+
+
+ def flags(scratch):
+@@ -181,6 +189,7 @@
+         active=self.transport["compositor"]
+         post=self.bg(t,"post",HUGE/("composite.py" if active else "plain_output.py"),
+                      dict(live=True,live_shared=True,denoise=guides,guides=guides,uniform=True,
++                          sampling_profile=self.transport,
+                           use_denoising=self.transport["use_denoising"],seed=seed,width=self.w,spp=cap,
+                           count=3,layer_sources=self.layers,source=next(iter(self.layers.values())),
+                           out=str(self.temp),compositor="project"),"compositor_entry.py" if active else None)
+@@ -196,7 +205,8 @@
+         return self.temp/"2.rgb",post["rows"][-1]["sha"],timings,means
+
+     def native(self,t,seed):
+-        cap,opts=volume_camera.request(self.w,self.h,self.cfg["saved"])
++        profile=camera_input(self.cfg)
++        cap,opts=volume_camera.request(self.w,self.h,self.cfg["saved"],sampling=profile)
+         env=dict(self.env,**{k:str(v) for k,v in opts.items()},SEED=str(seed))
+         if self.job["frames"]>1:
+             env["NB_BENCH_FRAME"]=str(self.frame)
+@@ -204,7 +214,7 @@
+         log=t.call("native",args,env)
+         require_effective(log,self.cfg["saved"])
+         rows=jsonlines(log,"CAMERA_RECEIPT ")
+-        means=[volume_camera.verify(r,self.w,self.h,cap) for r in rows]
++        means=[volume_camera.verify(r,self.w,self.h,cap,sampling=profile) for r in rows]
+         hot,=jsonlines(log,"BENCH_HOT ")
+         result,=[json.loads(s) for s in log.splitlines() if s.startswith("{") and '"first_ms"' in s]
+         check(result["device"]=="metal" and result["denoiser"]=="oidn-quality-metal"
+@@ -214,7 +224,7 @@
+         if self.job["frames"]>1:
+             check(result["frame"]==self.frame,"timeline mismatch")
+         times=[result["first_ms"],*hot["ms"]]
+-        write(t.path/"native.json",dict(result=result,hot=hot,camera=rows))
++        write(t.path/"native.json",dict(result=result,hot=hot,camera=rows,sampling=profile))
+         path=self.temp/f"{self.source.stem}_{cap}spp.f32"
+         return path,digest(path),times,{"Combined":means}
+
+diff --git a/bench/unified/run.py b/bench/unified/run.py
+--- a/bench/unified/run.py
++++ b/bench/unified/run.py
+@@ -17,6 +17,7 @@
+
+ from plan import (HERE, INTEGRATED, ROOT, VERSION, FRESH, CAMERA_CAP, NOISE_TARGET, check, checksum,
+                   data, digest, read, samples, sequence, write, clean_env)
++from release_policy import MAX_CAMERA_CAP
+ import audit
+ from engine import Frame
+ from leases import LOCK, Queue, StopDevice
+@@ -192,7 +193,8 @@
+     os.environ["NB_INSTANCED_DETAIL"]="0"
+     machine=studio_info(options.blender)
+     binding=dict(revision=revision,freeze=options.freeze,suite=checksum(plan),assets=assets,binaries=binaries,
+-                 studio=machine,flags=FRESH,camera=[CAMERA_CAP,NOISE_TARGET])
++                 studio=machine,flags=FRESH,camera=dict(base=CAMERA_CAP,target=NOISE_TARGET,
++                                                        ceiling=MAX_CAMERA_CAP,policy="relative_budget_v1"))
+     if (out/"run.json").exists():
+         run=data(out/"run.json")
+         check({k:run[k] for k in binding}==binding,"mixed hosts, frozen identity, sources or binaries")
+diff --git a/bench/unified/test_studio.py b/bench/unified/test_studio.py
+--- a/bench/unified/test_studio.py
++++ b/bench/unified/test_studio.py
+@@ -54,13 +54,40 @@
+             cfg=engine.config(job,self.tmp,0,self.tmp)
+             self.assertEqual(cfg["scene"],"integrated")
+             if job["backend"]=="native":
+-                cap,opts=engine.volume_camera.request(*job["size"],cfg["saved"])
+-                self.assertEqual((cap,opts["NB_INSTANCED_NOISE"]),(48,.17))
++                profile=engine.camera_input(cfg)
++                cap,opts=engine.volume_camera.request(*job["size"],cfg["saved"],sampling=profile)
++                self.assertEqual((cap,opts["NB_INSTANCED_NOISE"]),
++                                 engine.volume_camera.release_policy.camera_precision(profile))
++                self.assertEqual(profile["use_adaptive_sampling"],job["threshold"]>0)
++                if not job["threshold"]:
++                    self.assertEqual((cap,opts["NB_INSTANCED_NOISE"]),(48,.17))
++                else:
++                    self.assertLess(opts["NB_INSTANCED_NOISE"],.17)
++                    self.assertGreaterEqual(cap,48)
+                 self.assertEqual(opts["NB_UNIFORM_CAMERA"],1)
+                 self.assertEqual(opts["NB_ADAPTIVE"],0)
+             else:
+                 self.assertNotIn("frames",cfg) # the compositor interprets this key as a list
+                 self.assertEqual((cfg["profile"],job["cycles"]),("scene",32))
++
++    def test_camera_request_replay(self):
++        cfg = dict(threshold=.03)
++        profile = engine.camera_input(cfg)
++        self.assertEqual(profile, engine.camera_input(dict(cfg, cycles=1, seed=5, id="new")))
++        for bad in (False, -.1, 2, "0.1", float("nan")):
++            with self.assertRaises(ValueError):
++                engine.camera_input(dict(cfg, threshold=bad))
++        job = next(x for x in self.suite["development"] if x["backend"] == "native")
++        saved = engine.config(job, self.tmp, 0, self.tmp)["saved"]
++        cam = engine.volume_camera
++        cap, opts = cam.request(7, 3, saved, sampling=profile)
++        receipt = dict(cap=cap, target=opts["NB_INSTANCED_NOISE"], pilot=4,
++                       histogram=[0] * 4 + [21] + [0] * (cap - 4))
++        self.assertEqual(cam.verify(receipt, 7, 3, cap, sampling=profile), 4)
++        with self.assertRaises(ValueError):
++            cam.verify(receipt, 7, 3, cap)
++        with self.assertRaises(ValueError):
++            cam.verify(dict(receipt, target=.17), 7, 3, cap, sampling=profile)
+
+     def test_unchanged_registration(self):
+         doc=plan.data(plan.INTEGRATED/"detail_regions.json")
+diff --git a/crates/neoblender-render/src/metal_pt/volume_camera.rs b/crates/neoblender-render/src/metal_pt/volume_camera.rs
+--- a/crates/neoblender-render/src/metal_pt/volume_camera.rs
++++ b/crates/neoblender-render/src/metal_pt/volume_camera.rs
+@@ -273,3 +273,56 @@
+         }
+     });
+ }
++
++#[cfg(test)]
++#[test]
++#[ignore = "requires an idle Metal ray-tracing GPU"]
++fn relative_camera_reclaims_only_unused_work_by_area() {
++    objc2::rc::autoreleasepool(|_| {
++        let g = gpu().unwrap();
++        let (w, h) = (9u32, 11u32);
++        let n = (w * h) as usize;
++        for (pattern, expected) in [
++            (0u32, [4u32; 4]),
++            (1, [4, 144, 4, 144]),
++            // 64 pixels request 48, the other 35 request four. Rounding
++            // 48 squared / (3212 / 99) down to a four-lane group gives 68.
++            (2, [68, 4, 4, 4]),
++            (3, [48; 4]),
++        ] {
++            for intensity in [0.03125, 1., 16.] {
++                let camera = Camera::new(g, w, h, 144, 0.17 / 6.).unwrap();
++                let active = buf_with(&g.dev, &vec![u32::MAX; n]).unwrap();
++                let mut paths = Vec::<[f32; 8]>::new();
++                for sample in 0..LANES {
++                    for i in 0..n {
++                        let varied = match pattern {
++                            0 => false,
++                            1 => i % 9 == 8,
++                            2 => i % 9 < 8 && i / 9 < 8,
++                            _ => true,
++                        };
++                        let v = intensity * if varied {
++                            if sample == 0 { 16. } else { 0. }
++                        } else {
++                            1.
++                        };
++                        paths.push([v, v, v, 1., 0., 0., 0., 0.]);
++                    }
++                }
++                let src = buf_with(&g.dev, &paths).unwrap();
++                let cb = g.queue.commandBuffer().unwrap();
++                let enc = cb.computeCommandEncoder().unwrap();
++                let p = Params { width: w, height: h, sample_count: LANES, ..Default::default() };
++                camera.encode(&enc, &p, h, &src, &active, None);
++                enc.endEncoding();
++                cb.commit();
++                cb.waitUntilCompleted();
++                assert_eq!(cb.status(), MTLCommandBufferStatus::Completed);
++                // SAFETY: the completed command wrote exactly four 8x8 tile budgets.
++                let budgets = unsafe { std::slice::from_raw_parts(camera.budgets.contents().as_ptr().cast::<u32>(), 4) };
++                assert_eq!(budgets, expected, "pattern={pattern}, intensity={intensity}");
++            }
++        }
++    });
++}

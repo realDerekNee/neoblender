@@ -93,6 +93,26 @@ def input_passes(tree):
 # Relative standard error on sqrt of scene-linear intensity, measured before filtering.
 NOISE_TARGET = 0.17
 CAMERA_CAP = 48
+MAX_CAMERA_CAP = 144
+
+
+def camera_precision(controls):
+    """Convert the input camera request to a sqrt-radiance standard error.
+
+    On a relative film, use a three-sigma linear contrast budget. For small
+    errors, sqrt(L) has half the relative variation of L. Thus three standard
+    errors in linear light cost six in sqrt light. Keep the same pilot on
+    all films. Without a relative error request keep the fixed film plan.
+    """
+    active = controls.get("use_adaptive_sampling", False)
+    if type(active) is not bool:
+        raise ValueError("invalid adaptive sampling switch")
+    if not active:
+        return CAMERA_CAP, NOISE_TARGET
+    threshold = controls.get("adaptive_threshold")
+    if type(threshold) not in (float, int) or not 0 <= threshold <= 1:
+        raise ValueError("invalid relative camera error")
+    return MAX_CAMERA_CAP, min(NOISE_TARGET, max(NOISE_TARGET / 6, threshold / 2))
 
 
 def camera_plan(controls):
@@ -105,7 +125,8 @@ def camera_plan(controls):
     width, height = controls["res"]
     if width < 1 or height < 1 or not any(active for _, active, _ in controls["layers"]):
         raise ValueError("missing live camera input")
-    return CAMERA_CAP, True
+    cap, _ = camera_precision(controls)
+    return cap, True
 
 
 def layer_samples(mode, requested, override):

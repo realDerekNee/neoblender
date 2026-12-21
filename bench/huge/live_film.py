@@ -41,8 +41,9 @@ class LiveFilm:
         if self.noisy_guides:
             if not self.guides:
                 raise ValueError("uniform film requires albedo and normal guides")
-            from release_policy import NOISE_TARGET
-            env["NB_INSTANCED_NOISE"] = str(NOISE_TARGET)
+            from release_policy import camera_precision
+            _, goal = camera_precision(job.get("sampling_profile", {}))
+            env["NB_INSTANCED_NOISE"] = str(goal)
             env.update(NB_INSTANCED_NOISY_GUIDES="1", NB_OIDN_PREFILTER="none", NB_OIDN_QUALITY="high")
         if self.guides and not job.get("denoise"):
             raise ValueError("camera guides require Metal OIDN")
