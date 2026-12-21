@@ -20,6 +20,14 @@ class DetailGate(unittest.TestCase):
         self.assertFalse(rows["edge"]["passed"])
         self.assertEqual(rows["edge"]["neo_mae"], 1 / 3)
 
+    def test_single_bright_error_can_fail_rmse_alone(self):
+        self.neo[0, 1, 0] = 245
+        self.cycles[0] = 254
+        row = compare(self.spec, self.ref, self.neo, self.cycles)["top"]
+        self.assertLess(row["neo_mae"], row["cycles_mae"])
+        self.assertGreater(row["neo_rmse"], row["cycles_rmse"])
+        self.assertFalse(row["passed"])
+
     def test_equal_absolute_errors_pass(self):
         self.ref.fill(127)
         self.neo.fill(0)

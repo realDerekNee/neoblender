@@ -1,6 +1,7 @@
 //! Camera features are private to a denoising request. The compositor's
 //! raw Emit, AO and Noisy Image streams keep their original layout.
 use super::Result;
+use rayon::prelude::*;
 
 type Plane = Vec<[f32; 3]>;
 
@@ -21,26 +22,35 @@ pub(super) fn fold(samples: &[[f32; 6]], n: usize, spp: u32) -> Result<(Plane, P
     }
     let mut albedo = vec![[0.; 3]; n];
     let mut normal = vec![[0.; 3]; n];
-    for lane in samples.chunks_exact(n) {
-        for ((a, b), v) in albedo.iter_mut().zip(&mut normal).zip(lane) {
-            for j in 0..3 {
-                a[j] += v[j];
-                b[j] += v[j + 3];
-            }
-        }
-    }
-    // Keep subpixel coverage in the length of a mixed foreground/background
-    // normal. Reconstruction and direct lane sums both use spp units.
+    // Complete each disjoint block before touching the next one. Reduce
+    // lanes in the original order and keep fractional normal coverage.
     let inv = 1. / spp as f32;
-    for (a, b) in albedo.iter_mut().zip(&mut normal) {
-        for j in 0..3 {
-            if !a[j].is_finite() || !b[j].is_finite() {
-                return Err("non-finite camera guide".into());
+    const BLOCK: usize = 4096;
+    albedo
+        .par_chunks_mut(BLOCK)
+        .zip(normal.par_chunks_mut(BLOCK))
+        .enumerate()
+        .try_for_each(|(block, (albedo, normal))| -> Result<()> {
+            let begin = block * BLOCK;
+            for lane in samples.chunks_exact(n) {
+                for ((a, b), v) in albedo.iter_mut().zip(normal.iter_mut()).zip(&lane[begin..]) {
+                    for j in 0..3 {
+                        a[j] += v[j];
+                        b[j] += v[j + 3];
+                    }
+                }
             }
-            a[j] = (a[j] * inv).clamp(0., 1.);
-            b[j] = (b[j] * inv).clamp(-1., 1.);
-        }
-    }
+            for (a, b) in albedo.iter_mut().zip(normal) {
+                for j in 0..3 {
+                    if !a[j].is_finite() || !b[j].is_finite() {
+                        return Err("non-finite camera guide".into());
+                    }
+                    a[j] = (a[j] * inv).clamp(0., 1.);
+                    b[j] = (b[j] * inv).clamp(-1., 1.);
+                }
+            }
+            Ok(())
+        })?;
     Ok((albedo, normal))
 }
 
@@ -540,6 +550,19 @@ mod tests {
         filter_isolated(3, &raw, &mut out, &stats).unwrap();
         assert!(out[4][0] < raw[4][0]);
         assert_eq!(out[0], raw[0]);
+    }
+
+    #[test]
+    fn guide_blocks_do_not_mix_pixels_at_a_partial_boundary() {
+        let n = 4099;
+        let mut lanes = vec![[0.; 6]; n * 2];
+        lanes[4095][1] = 1.;
+        lanes[4096 + n][2] = 1.;
+        lanes[n * 2 - 1][4] = -1.;
+        let (albedo, normal) = fold(&lanes, n, 2).unwrap();
+        assert_eq!(albedo[4095], [0., 0.5, 0.]);
+        assert_eq!(albedo[4096], [0., 0., 0.5]);
+        assert_eq!(normal[n - 1], [0., -0.5, 0.]);
     }
 
     #[test]
