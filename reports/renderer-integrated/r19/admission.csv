@@ -14,6 +14,7 @@ explore/lagging-scenes-hard,2a9e9853,s2a,no,no,"Six Scanlands frames at 12 with 
 explore/lagging-scenes-hard,9987a6d3,fusion,no,no,"Merge against 362d9d26, no cherry-pick of its second parent"
 explore/lagging-scenes-hard,26ebaff4,filter,no,no,Indirect outlier handling on camera statistics
 explore/lagging-scenes-hard,157f149c,candidate,no,no,Includes 455863b0; retain primary fixed-budget rule for comparability
+integrated,-,visibleSerial,no,no,Restore per-object hidden ray mask in incremental BVH. Isolated verification only.
 integrated,-,loose,no,no,Spring non-wave cost isolation only
 integrated,-,density,no,no,Flat lamp MIS on new shader
 integrated,-,sensor,no,no,Single-slot capture for temporal checks

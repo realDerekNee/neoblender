@@ -1,0 +1,143 @@
+{
+  "transport": {
+    "backend": "GPU",
+    "rt": "ON",
+    "devices": [
+      "Apple M4 Pro (GPU - 20 cores)"
+    ],
+    "optimization": "FULL",
+    "res": [
+      1920,
+      1080
+    ],
+    "max_bounces": 12,
+    "diffuse_bounces": 4,
+    "glossy_bounces": 4,
+    "transmission_bounces": 12,
+    "transparent_max_bounces": 8,
+    "volume_bounces": 0,
+    "blur_glossy": 1.0,
+    "sample_clamp_direct": 0.0,
+    "sample_clamp_indirect": 10.0,
+    "pixel_filter_type": "BLACKMAN_HARRIS",
+    "filter_width": 1.5,
+    "use_denoising": false,
+    "use_adaptive_sampling": false,
+    "use_light_tree": true,
+    "caustics_reflective": true,
+    "caustics_refractive": true,
+    "sampling_pattern": "AUTOMATIC",
+    "scene": "Scene",
+    "camera": "Camera",
+    "frame": 1,
+    "view": "AgX",
+    "look": "None",
+    "exposure": 0.0,
+    "gamma": 1.0,
+    "compositor": false,
+    "layers": [
+      [
+        "ViewLayer",
+        true,
+        0
+      ]
+    ]
+  },
+  "persistent": true,
+  "cpu_threads": [
+    "FIXED",
+    4
+  ],
+  "configured": [
+    "GPU",
+    "AUTO"
+  ],
+  "project_device": [
+    "GPU",
+    "AUTO"
+  ],
+  "saved_engine": "CYCLES",
+  "pinned_seed_channels": 0,
+  "project": {
+    "name": "Scene",
+    "scenes": [
+      "Scene"
+    ],
+    "version": [
+      5,
+      3,
+      31
+    ],
+    "camera": "Camera",
+    "frame": 1,
+    "engine": "CYCLES",
+    "resolution": [
+      1920,
+      1080,
+      100
+    ],
+    "layers": [
+      [
+        "ViewLayer",
+        true
+      ]
+    ],
+    "objects": 3,
+    "materials": 1,
+    "trees": 1,
+    "nodes": {
+      "ShaderNodeOutputMaterial": 1,
+      "ShaderNodeBsdfPrincipled": 1
+    },
+    "glass": [],
+    "images": 2,
+    "missing": [],
+    "particles": [],
+    "texts": [],
+    "script_fail": false,
+    "script_reason": "",
+    "linked": [],
+    "compositor": [],
+    "original": {
+      "samples": 2,
+      "max_bounces": 12,
+      "diffuse_bounces": 4,
+      "glossy_bounces": 4,
+      "transmission_bounces": 12,
+      "transparent_max_bounces": 8,
+      "volume_bounces": 0,
+      "blur_glossy": 1.0,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "pixel_filter_type": "BLACKMAN_HARRIS",
+      "filter_width": 1.5,
+      "use_denoising": false,
+      "use_adaptive_sampling": false
+    }
+  },
+  "rows": [
+    {
+      "ms": [
+        516.2680419161916
+      ],
+      "seed": 233,
+      "spp": 2,
+      "rgb_sha256": "5995cc8ecca6b5f6fe592b821fe6ab568a359eeec7a443e466ec891747d26d4e"
+    },
+    {
+      "ms": [
+        142.0827079564333
+      ],
+      "seed": 9941,
+      "spp": 2,
+      "rgb_sha256": "26de3aa32ce6b2f8d7d0246675edb9dd72f07e180791416003fcb8a0af954e1f"
+    }
+  ],
+  "blender": "5.3.0",
+  "version": "02f0899d78e3",
+  "open_ms": 3.582041012123227,
+  "prep_ms": 30.37666599266231,
+  "first_footprint": 7102203584,
+  "build_queries": null,
+  "metal": null
+}

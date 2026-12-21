@@ -1,0 +1,48 @@
+{
+  "label": "tile1080",
+  "task": "guarded19",
+  "owner": "10781",
+  "rc": 0,
+  "files": [
+    [
+      "batch/2-233.png",
+      267907,
+      "3a4d43293ffaf287790b14ab9a9d009d9e91c7d4b57c8701585bfe0187901363"
+    ],
+    [
+      "batch/2-9941.png",
+      267878,
+      "4db830c568792f5cb6e23bab5ed034c16e87ca946875113ab447ae67fad2b8a6"
+    ],
+    [
+      "batch/native-tiles.json",
+      505,
+      "aae799df655e28c790ccfa7382f6e979b1532a9751b27dede8c11dbf50fb843d"
+    ],
+    [
+      "batch/request.json",
+      1865,
+      "37aea95ed04b8f7445b97e6008dc0ee1ab3acacb699895d955d109ddfb41d3b0"
+    ],
+    [
+      "batch/run.log",
+      4492,
+      "411ac379e9b2cae6cc35652b70c4ee8b7f78b435ee10ed39eedce25d28f84edc"
+    ],
+    [
+      "buffers.csv",
+      181,
+      "6af51b8981cdb3577c76844e317f60109dfe831e7a5db95ee7051a1a71bc1f41"
+    ],
+    [
+      "fixture.json",
+      2871,
+      "d3f027b455d455d98ccf6c76a3a4fc9e82176bd406af41725f9881bb306324cb"
+    ],
+    [
+      "idle.json",
+      2691,
+      "66c989d7d44f78f57cc102e5f5449cce4703169eb363ec068aacafc73e06b780"
+    ]
+  ]
+}

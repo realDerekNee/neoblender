@@ -3,6 +3,8 @@ from pathlib import Path
 import csv,json,hashlib,statistics,math,sys,shutil,re
 r=Path(__file__).resolve().parent
 e=r/'evidence'
+from detail_gate19 import verified,subjects
+regions=verified()
 m=statistics.median
 def read(path):return json.loads(path.read_bytes())
 def check(z):
@@ -62,12 +64,18 @@ def valid(k):return k in ledger and not ledger[k]['rc']
 def printrow(key,label,tree,ms,cs,pairs,complete=True,reason=''):
     ok=all(passes(n,c) for n,c in pairs)
     assert ms>0 and cs>0
-    qual=ok and complete
+    local=''
+    if label in subjects or key in ('scanlands','lone-monk','racing-car','barcelona-pavilion'):
+        g=regions[19,label if key!='scanlands' else 'scanlands']
+        assert g['ticket']==owner(label) and g['label']==label and str(ok)==g['linear']
+        local=g['detail_ok']=='True'
+        if not local:reason='Regional display gate failed'
+    qual=ok and complete and local is not False
     row=dict(scene=key,label=label,ticket=owner(label),tree=tree,neo_ms=ms,cycles_ms=cs,difference_ms=ms-cs,
         n=len(pairs),noise_neo=max(n['noise_pct'] for n,c in pairs),noise_cycles=max(c['noise_pct'] for n,c in pairs),
         abs_neo=max(abs(n['bias_pct']) for n,c in pairs),abs_cycles=max(abs(c['bias_pct']) for n,c in pairs),
         rgb_neo=max(n['worst_pct'] for n,c in pairs),rgb_cycles=max(c['worst_pct'] for n,c in pairs),
-        linear_ok=ok,complete=complete,speedup=cs/ms if qual and tree==main else '',remark=reason)
+        linear_ok=ok,detail_ok=local,complete=complete,speedup=cs/ms if qual and tree==main else '',remark=reason)
     return row
 rows=[]; detail=[];costs=[]
 def add(key,label,pairs,stage='candidate',complete=True,reason=''):

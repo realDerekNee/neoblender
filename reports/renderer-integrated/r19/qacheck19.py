@@ -24,6 +24,9 @@ def count(name,f):
     print(name,sums)
 assert __debug__
 count('workspace',validate('allC')/'qa/workspace.log')
+visibility=validate('testVis')/'qa/workspace.log'
+count('workspace',visibility)
+assert all(f'animated_visibility_{test} ... ok' in visibility.read_text() for test in ('default_material_cannot_leak_between_objects','matches_still_for_shared_materials_after_refit'))
 for host in ('metalC','cpuC'):
     path=validate(host)
     for profile in ('physics','product'):

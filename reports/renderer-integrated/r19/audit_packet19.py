@@ -42,7 +42,7 @@ for t in facts['physical']:
 assert len(facts['physical'])==8
 assert not any(s['rc'] or s['skipped'] or s['failures'] for s in load('evidence/qaPass/suites.json'))
 assert sum(s['count'] for s in load('evidence/qaPass/suites.json'))==480
-assert len(table('replay.csv'))==36
+assert len(table('replay.csv'))==38
 for stage,parent,tree,sha in csv.reader((r/'local.csv').open()):
     assert sha==digest('series/'+stage+'.patch')
 spring=table('spring.csv')
@@ -55,6 +55,18 @@ rows=table('matrix.csv')
 assert len(rows)==len({s['scene'] for s in rows})==14
 assert sum(t['suite']=='internal' for t in rows)==10
 assert all(not t['to_10x_ms'] for t in rows if not t['speedup'])
+from detail_gate19 import verified,subjects
+gates=verified()
+reviews=table('r18-review.csv')
+assert len(reviews)==3
+for rec in reviews:
+    g,=[v for k,v in gates.items() if k[0]==18 and v['ticket']==rec['ticket']]
+    assert (rec['result']=='upheld')==(g['eligible']=='True')==bool(rec['speedup'])
+for t in rows:
+    if t['label'] in subjects or t['scene']=='scanlands':
+        k=t['label'] if t['scene']!='scanlands' else 'scanlands'
+        g=gates[19,k]
+        assert t['detail_ok']==g['detail_ok'] and bool(t['speedup'])==(g['eligible']=='True')
 scores=[]
 for x in rows:
     if not x['speedup']:

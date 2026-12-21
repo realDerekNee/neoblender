@@ -28,3 +28,9 @@
 另有票 94664 在 Junk Shop 的带噪辅助图整帧路径遇到 [instanced 触发恢复](junkGuide-recovery.log)，06:24:59.974，等待第二帧，[客户端记录](junkGuide-post1.txt)。此票两配置均弃用。另设的[滤波专项](FILTER.md)在所有追踪完成后才比较同一输入的 OIDN 开销。该配置未复跑。
 
 [调度覆盖检查](test_dispatch19.py)另有六项通过，含末行、分组、解析和日志缺失的反例。构建号与源码树见 [stages.csv](stages.csv)。[39 项祖先关系](ancestry.csv)包含六个审查移植，也覆盖真实场景偏差门和评分复核。主分支源码及默认开关没有改动。
+
+## 后续隔离票
+
+- 视频票 5887 在 06:45:32 采集 256 样本参考时遭遇 [WindowServer 671 挂起](seq008-recovery.log)，Blender 收到 Discarded。该段和后续未完成帧一并排除。没有复跑该组合。
+- 动画可见性修补的 [Rust 回归](evidence/testVis/qa/workspace.log)为 773 通过，0 失败，56 忽略，1 个双槽故障用例仍禁跑。新增两项通过。
+- 分块保护的方块预检 10576 在末端因预期 800 × 450 而失败。原入口强制按 1080 高度渲染，实际输出 1920 × 1080。修正测试前提，票 10781 双种子 1080p 通过，保留 [逐次读取的分块尺寸](evidence/tile1080/batch/native-tiles.json)。

@@ -23,7 +23,7 @@ jobs=[x for x in map(json.loads,data.splitlines()) if x.get('reason')=='compiler
 cli=cargo/'release/neoblender'
 assert sha(cli)==spec['sha256']['neoblender'], 'different CLI after rebuilding, check compiler flags'
 exe=case/('eval-'+stage)
-cmd=['rustc','--edition=2021','--crate-name','pose19',str(r/'pose19.rs'),'-C','opt-level=1','-L','dependency='+str(cargo/'release/deps'),'-o',str(exe)]
+cmd=['rustc','--edition=2021','--crate-name','pose19',str(r/'pose19.rs'),'-C','opt-level=1','-C','panic=abort','-L','dependency='+str(cargo/'release/deps'),'-o',str(exe)]
 artifacts={}
 for lib in ['neoblender_render','neoblender_kernel','neoblender_ir','serde_json']:
     f,=[Path(s) for x in jobs if x['target']['name']==lib for s in x['filenames'] if s.endswith('.rlib')]

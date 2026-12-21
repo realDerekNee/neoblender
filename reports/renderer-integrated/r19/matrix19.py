@@ -19,6 +19,8 @@ blocked={'perfume':('perfumeInst','No safe 720p product run. Instance figures ar
          'movie':('serialC','Separate capture build. See temporal report.'),
          'scanlands':('scan73','Reference and baseline recovered. Dynamic Neo measurements only.'),
          'racing-car':('raceC','GPU Hang during second seed, discard both.')}
+from detail_gate19 import verified,subjects
+regions=verified()
 assert len(keys)==len(set(keys))==14
 cols=list(next(iter(paired.values())))
 rows=[]
@@ -27,6 +29,9 @@ for i,k in enumerate(keys):
         v=paired[k].copy()
         assert k not in blocked and v['tree']==stage and v['ticket']==ledger[v['label']]['ticket']
         assert not int(ledger[v['label']]['rc'])
+        if v['label'] in subjects:
+            gate=regions[19,v['label']]
+            assert v['detail_ok']==gate['detail_ok'] and bool(v['speedup'])==(gate['eligible']=='True')
         if k=='spring':
             v['n']='1'
             assert not v['speedup'] and v['complete']=='False'
@@ -40,7 +45,10 @@ for i,k in enumerate(keys):
             assert int(ledger[label]['rc'])!=0
             v['tree']=stage
     v.update(suite=('internal' if i<10 else 'dev'),disposition='unscored',to_parity_ms='',to_parity_pct='',to_10x_ms='')
+    if k in ('racing-car','scanlands'):
+        v['detail_ok']=regions[19,'raceC' if k=='racing-car' else k]['detail_ok']
     if v['speedup']:
+        assert v['detail_ok']!='False'
         n,c=float(v['neo_ms']),float(v['cycles_ms'])
         assert v['complete']==v['linear_ok']=='True' and math.isclose(c/n,float(v['speedup'])) and min(n,c)>0
         v.update(disposition=('faster' if n<c else 'equal' if n==c else 'slower'),to_parity_ms=max(n-c,0),
