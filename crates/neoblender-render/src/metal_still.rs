@@ -1503,3 +1503,88 @@ fn edge_recovery_stays_on_the_same_rgb_segment() {
     assert!((g - 1. - gain).abs() < 1e-5);
     assert!((b - 3. * gain).abs() < 1e-5);
 }
+
+/// An optional extension of an ordinary (never a raw or reference)
+/// adaptive still. The caller chooses the actual sample cap. The first
+/// budget must be a real full-film convergence boundary below that cap.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub(super) struct SpecularBudget {
+    pub first: u32,
+    pub mask: u32,
+    refresh: u32,
+}
+
+impl SpecularBudget {
+    pub fn new(
+        adaptive: crate::adaptive::Adaptive,
+        cap: u32,
+        from: &str,
+        kind: &str,
+        thin: bool,
+    ) -> Option<Self> {
+        let first = from.parse::<u32>().ok()?;
+        if !(64..cap).contains(&first) || cap > 4096 || !adaptive.is_check(first) {
+            return None;
+        }
+        let mask = match kind {
+            "reflect" => 1,
+            "through" => 2,
+            "both" => 3,
+            _ => return None,
+        };
+        let refresh = if thin && 4 * first < cap && adaptive.is_check(4 * first) {
+            4 * first
+        } else {
+            cap
+        };
+        Some(Self { first, mask, refresh })
+    }
+
+    // The adaptive and compact modes already own the high guide bits.
+    // Only a non-replay wavefront with no HDR path guide can borrow this
+    // otherwise zero word. Never use bits 0 or 1 (HDR / volume history).
+    pub fn word(self) -> u32 {
+        (self.first << 8) | (self.mask << 2)
+    }
+
+    pub fn next_stop(self, start: u32, usual: u32, cap: u32) -> u32 {
+        if start < self.first {
+            usual.min(self.first)
+        } else if start < self.refresh {
+            self.refresh
+        } else {
+            cap
+        }
+    }
+
+    // The caller also checks its original adaptive predicate including
+    // done < cap. No adaptive launch or extra readback at the final cap.
+    pub fn check(self, done: u32) -> bool {
+        done <= self.first || done == self.refresh
+    }
+}
+
+#[test]
+fn specular_budget_respects_original_checks_and_never_extends_the_cap() {
+    let a = crate::adaptive::Adaptive::new(4096, 0.01, 16).unwrap();
+    let b = SpecularBudget::new(a, 4096, "256", "through", true).unwrap();
+    assert_eq!(b.word() >> 8, 256);
+    assert_eq!(b.word() & 255, 8);
+    assert_eq!(b.next_stop(224, 240, 4096), 240);
+    assert_eq!(b.next_stop(240, 272, 4096), 256);
+    assert_eq!(b.next_stop(256, 272, 4096), 1024);
+    assert_eq!(b.next_stop(1024, 1040, 4096), 4096);
+    assert!(b.check(256) && b.check(1024) && !b.check(512));
+    for bad in ["0", "32", "255", "4096", "5000", "4294967295", "off"] {
+        assert!(SpecularBudget::new(a, 4096, bad, "both", false).is_none());
+    }
+    assert!(SpecularBudget::new(a, 4097, "128", "both", false).is_none());
+    assert!(SpecularBudget::new(a, 1024, "128", "", false).is_none());
+    let c = SpecularBudget::new(a, 999, "320", "reflect", false).unwrap();
+    assert_eq!(c.word() & 255, 4);
+    assert_eq!(c.next_stop(320, 336, 999), 999);
+    assert!(!c.check(336));
+    let d = SpecularBudget::new(a, 4096, "256", "both", false).unwrap();
+    assert_eq!(d.word() & 255, 12);
+    assert_eq!(d.next_stop(256, 272, 4096), 4096);
+}

@@ -1098,9 +1098,26 @@ struct AdaptiveGpu {
     own: Buffer,
     count: Buffer,
     check: Pso,
+    specular_tags: Option<Buffer>,
     dilate: Pso,
 }
 impl AdaptiveGpu {
+    // Switch only after the last complete pilot group, for this film.
+    // The packed library must already have supplied the shading pipeline.
+    fn use_specular_budget(&mut self, g: &Gpu, ctrl: &Buffer, npx: usize) -> Result<(), String> {
+        if self.indices.is_none() || ctrl.length() != (24 + npx) * 4 {
+            return Err("invalid specular budget storage".into());
+        }
+        let lib = g.packed_lib.get().ok_or("missing packed library")?.as_ref().map_err(Clone::clone)?;
+        self.check = g.specular_pso.get_or_init(|| {
+            let f = lib.newFunctionWithName(&NSString::from_str("specular_reserve"))
+                .ok_or("missing specular reserve pass")?;
+            g.dev.newComputePipelineStateWithFunction_error(&f).map_err(|e| e.to_string())
+        }).clone()?;
+        self.specular_tags = Some(ctrl.clone());
+        Ok(())
+    }
+
     fn new(g: &Gpu, npx: usize, compact: bool) -> Result<Self, String> {
         Self::with_reuse(g, npx, compact, false)
     }
@@ -1139,6 +1156,7 @@ impl AdaptiveGpu {
             // [live, reverse leftmost, one past rightmost, decision flags]
             count: buf_with(&g.dev, &[0u32; 4]).ok_or("adaptive count")?,
             check,
+            specular_tags: None,
             dilate,
         })
     }
@@ -1229,6 +1247,10 @@ impl AdaptiveGpu {
             );
         };
         enc.setComputePipelineState(&self.check);
+        if let Some(tags) = &self.specular_tags {
+            // SAFETY: retained by the film and sized for the full adaptive grid.
+            unsafe { enc.setBuffer_offset_atIndex(Some(tags), 0, 8) };
+        }
         bind(&enc);
         unsafe {
             for (i, b) in [c, &self.half_sum, a, &self.active, &self.own, normals, &self.count]
@@ -1724,6 +1746,7 @@ struct Gpu {
     /// Wavefront unspecialized helper pipelines.
     wf_common: OnceLock<Result<WfCommonPsos, String>>,
     adaptive_psos: OnceLock<Result<(Pso, Pso), String>>,
+    specular_pso: OnceLock<Result<Pso, String>>,
     opaque_bound: OnceLock<Result<BoundPsos, String>>,
     /// Auxiliary coherent ideal-specular guide pass, with/without alpha transparency.
     guide_psos: [OnceLock<Result<Pso, String>>; 2],
@@ -2487,6 +2510,7 @@ fn init() -> Result<Gpu, String> {
         node_psos: OnceLock::new(),
         wf_common: OnceLock::new(),
         adaptive_psos: OnceLock::new(),
+        specular_pso: OnceLock::new(),
         opaque_bound: OnceLock::new(),
         guide_psos: [OnceLock::new(), OnceLock::new()],
         compact_guide_psos: [OnceLock::new(), OnceLock::new()],
@@ -5494,7 +5518,31 @@ fn render_attempt(
         && !crate::pathtracer::physics_reference() && params.guide_mode == 0 && params.flight_guide == 0
         && progress.stride == 0 && progress.start == 0 && !attempt.recovering() && npx == film_npx
         && neoblender_ir::envvar::var("STILL_SPARSE").as_deref() == Ok("1");
-    let compact = (core || track_emitters || sparse)
+    // Only an opt-in packed, ordinary adaptive film may use the
+    // spare non-replay word and the separate primary material tags.
+    let specular_budget = adaptive.and_then(|a| {
+        if core || !use_wf || !has_transmission || has_volume || has_transparent
+            || raster || nodes || nn || textured || !authored || di != 0 || params.mesh_entry >= 0
+            || params.guide_mode != 0 || params.flight_guide != 0 || params.replay_stride_minus_one != 0
+            || progress.start != 0 || progress.stride != 0 || attempt.recovering()
+            || npx != film_npx || npx > 4_194_304
+        {
+            return None;
+        }
+        let from = neoblender_ir::envvar::var("STILL_RESERVE_FROM").ok()?;
+        let kind = neoblender_ir::envvar::var("STILL_RESERVE").ok()?;
+        if neoblender_ir::envvar::var("STILL_LOBE_LIMIT").as_deref() != Ok("1")
+            || neoblender_ir::envvar::var("STILL_SPECIALIZE").as_deref() == Ok("1")
+            || crate::pathtracer::physics_reference() || !crate::pathtracer::reciprocal_bsdf()
+            || !ordinary_lobes(&mats)
+            || packed_lobe_limit(mats.iter().map(|m| (m.p1, m.flags, m.proc_))) == 0
+        {
+            return None;
+        }
+        let thin = neoblender_ir::envvar::var("STILL_THIN").as_deref() == Ok("1");
+        crate::metal_still::SpecularBudget::new(a, spp, &from, &kind, thin)
+    });
+    let compact = (core || track_emitters || sparse || specular_budget.is_some())
         && (use_wf || prefix.is_some() || pack_prepared || texture_bands)
         // In a bounded medium, the wavefront path queue also has two shadow
         // slots per path. Never compact the fused or unbounded volume path.
@@ -5503,6 +5551,7 @@ fn render_attempt(
         && neoblender_ir::envvar::var("CORE_PACK").as_deref() != Ok("0");
     #[cfg(test)]
     let compact = compact && !crate::metal_still::TEST_DENSE.get();
+    let specular_budget = specular_budget.filter(|_| compact);
     let mut adaptive_gpu = adaptive.map(|_| {
         if sparse && compact {
             if dbg {
@@ -6119,6 +6168,15 @@ fn render_attempt(
         } else if train {
             params.guide_mode |= 0x80;
             buf_with(dev, &vec![0u32; guide_words + 4]).ok_or("caustic guide allocation")?
+        } else if let Some(b) = specular_budget {
+            debug_assert!(lobe_limit != 0 && compact && eye.is_none());
+            params.replay_stride_minus_one = b.word();
+            if dbg {
+                eprintln!("nb: specular reserve from={} mask={} cap={spp}", b.first, b.mask);
+            }
+            // wf_init owns words 0..20. The final four words are always
+            // reserved for the shared fault counters, including short films.
+            buf_with(dev, &vec![0u32; 24 + npx]).ok_or("specular tag allocation")?
         } else {
             buf_with(dev, &[0u32; 24]).ok_or("still controls")?
         };
@@ -6274,13 +6332,18 @@ fn render_attempt(
             if next_row == 0 {
                 pass_cap = budget.min(need_paths);
             }
-            let samples = if track_emitters {
+            let samples = if track_emitters || specular_budget.is_some_and(|b| s0 < b.first) {
                 // Do not combine additional groups at the sparse transition.
                 // The same physical pixels get the same ordered samples.
                 film_batch
             } else if packed {
                 let packed_samples = attempt.packed_batch(need_paths, live, spp, film_batch);
-                if sparse {
+                if specular_budget.is_some() {
+                    // Do not combine groups above one million live paths.
+                    // Keep the original film group and pool capacity limits.
+                    let groups = (1_048_576 / live.max(1) / film_batch as usize).clamp(1, 4);
+                    packed_samples.min(groups as u32 * film_batch)
+                } else if sparse {
                     // Repack at most two complete groups. The original pool
                     // and the next convergence boundary still cap work, and
                     // wf_resolve_range adds each film group separately.
@@ -6312,6 +6375,9 @@ fn render_attempt(
             // A region may fit many film samples into one batch. Do not
             // skip the refresh that would run at this sample in a still.
             let mut until = next_stop(s0);
+            if let Some(b) = specular_budget {
+                until = b.next_stop(s0, until, spp);
+            }
             if update_flight.is_some() && s0 < history_stop {
                 until = until.min((s0 + 1).next_power_of_two().max(pilot));
             }
@@ -6865,9 +6931,13 @@ fn render_attempt(
             next_row = 0;
             params.replay_offset = 0;
             s0 = pass_end;
-            if let Some(a) = adaptive.filter(|_| check_now(s0)) {
+            if let Some(a) = adaptive.filter(|_| check_now(s0) && specular_budget.is_none_or(|b| b.check(s0))) {
                 debug_assert!(a.threshold > 0.);
-                let gpu = adaptive_gpu.as_ref().unwrap();
+                let gpu = adaptive_gpu.as_mut().unwrap();
+                if specular_budget.is_some_and(|b| s0 == b.first) {
+                    debug_assert!(!append_check);
+                    gpu.use_specular_budget(g, &ctrl, npx)?;
+                }
                 let active_count = if append_check {
                     // Serial Passes::submitted has waited for this command.
                     gpu.active_count(&params)?
@@ -6925,6 +6995,9 @@ fn render_attempt(
                 eprintln!("nb: glass refill tiles={n} max_paths={peak} max_ms={ms:.4} stop_ms={stop_ms}");
             }
             eprintln!("nb: trace tiles={tile_count} path_cap={path_cap} final_cap={budget} max_paths={max_paths} max_ms={max_ms:.4} floor={floor} increases={increases}");
+        }
+        if specular_budget.is_some() {
+            params.replay_stride_minus_one = 0;
         }
         _wf_guard_hold = Some(wf_guard);
     } else {
@@ -10482,6 +10555,55 @@ fn layered_transmission_keeps_unlit_samples_and_their_neighbours() {
         }
         // The receiver experiment owns this channel and must retain its own stopping rule.
         assert_eq!(check(0x2000, Some(12), 16), 0);
+    });
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires an idle Metal ray-tracing GPU"]
+fn core_metal_specular_budget_obeys_material_noise_and_pixel_identity() {
+    objc2::rc::autoreleasepool(|_| {
+        let g = gpu().unwrap();
+        let shade = ShadeSpec { directional: true, lobe_limit: 2, ..Default::default() };
+        g.wf_spec(false, false, true, false, false, false, shade, false, false, 0).unwrap();
+        let run = |select: u32, tag: u32, variance: f32, active: bool, index: usize| {
+            let params = Params {
+                width: 5,
+                height: 5,
+                guide_mode: 0x1800,
+                sample_start: 240,
+                sample_count: 16,
+                adaptive_threshold: 0.025,
+                replay_stride_minus_one: (256 << 8) | (select << 2),
+                packed_refine: (20 + 25) * 4,
+                ..Default::default()
+            };
+            let mut control = [0u32; 24 + 25];
+            control[20 + index] = tag;
+            control[20 + 25..].fill(u32::MAX);
+            let ctrl = buf_with(&g.dev, &control).unwrap();
+            let mut gpu = AdaptiveGpu::new(g, 25, true).unwrap();
+            gpu.use_specular_budget(g, &ctrl, 25).unwrap();
+            let mut active_pixels = [1u32; 25];
+            active_pixels[index] = u32::from(active);
+            gpu.active = buf_with(&g.dev, &active_pixels).unwrap();
+            gpu.half_sum = buf_with(&g.dev, &[[12.8f32, 12.8, 12.8, 0.]; 25]).unwrap();
+            let mut color = [[25.6f32, 25.6, 25.6, 2.56]; 25];
+            color[index][3] += 256. * 255. * variance;
+            let color = buf_with(&g.dev, &color).unwrap();
+            let aov = buf_with(&g.dev, &[[0f32, 0., 0., 256.]; 25]).unwrap();
+            let (_, n) = crate::metal_still::run(true, 0, |a| gpu.check(g, &params, &color, &aov, &aov, a)).unwrap();
+            // SAFETY: the check and dilation have completed on this shared allocation.
+            let after = unsafe { std::slice::from_raw_parts(ctrl.contents().as_ptr().cast::<u32>(), control.len()) };
+            assert_eq!(after, control);
+            n
+        };
+        assert_eq!(run(1, 1, 0.001, true, 12), 9);
+        assert_eq!(run(1, 2, 0.001, true, 12), 0);
+        assert_eq!(run(2, 2, 0.001, true, 0), 4);
+        assert_eq!(run(3, 1, 0., true, 12), 0);
+        assert_eq!(run(3, 2, 0.001, false, 12), 0);
+        assert_eq!(run(3, 0, 0.001, true, 12), 0);
     });
 }
 
