@@ -172,15 +172,32 @@ type Device = ProtocolObject<dyn MTLDevice>;
 
 fn read_stream(d: &Device, dir: &Path, name: &str, count: u32, stride: u32) -> Result<Buffer> {
     let n = count as usize * stride as usize;
-    let mut file = File::open(dir.join(name)).map_err(|e| e.to_string())?;
-    if n > 3 << 30 || file.metadata().map_err(|e| e.to_string())?.len() != n as u64 {
+    if n > 3 << 30 {
         return Err(format!("invalid stream {name}"));
     }
+    let mut file: Box<dyn Read> = match File::open(dir.join(name)) {
+        Ok(f) => {
+            if f.metadata().map_err(|e| e.to_string())?.len() != n as u64 {
+                return Err(format!("invalid stream {name}"));
+            }
+            Box::new(f)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let f = File::open(dir.join(format!("{name}.gz"))).map_err(|e| format!("{name}: {e}"))?;
+            Box::new(flate2::read::MultiGzDecoder::new(BufReader::new(f)))
+        }
+        Err(e) => return Err(e.to_string()),
+    };
     let mut b = d
         .newBufferWithLength_options(n.max(16), MTLResourceOptions::StorageModeShared)
         .ok_or("stream allocation")?;
     let bytes = region(&mut b, 0, count, stride as usize)?;
     file.read_exact(bytes).map_err(|e| e.to_string())?;
+    // Force end-of-stream (including gzip trailer verification). Never decode
+    // into an unbounded intermediate even for a corrupt input.
+    if file.read(&mut [0u8]).map_err(|e| e.to_string())? != 0 {
+        return Err(format!("overlong stream {name}"));
+    }
     validate_positions(bytes)?;
     Ok(b)
 }

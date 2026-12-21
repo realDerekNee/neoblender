@@ -102,11 +102,14 @@ def run(args):
     layers = [name for name, active, _ in controls["layers"] if active]
     folders = {name: str(base / "capture" / f"layer{i}") for i, name in enumerate(layers)}
     if phase == "capture":
+        from packed_streams import pack
         for i, name in enumerate(layers):
             Path(folders[name]).mkdir()
             blender(f"capture{i}", "instanced.py",
                     dict(cfg, view_layer=name, out=folders[name], bulk_mesh=True, edits=None,
                          seal=False, pillow=sysconfig.get_paths()["purelib"]), "instance_entry.py")
+            if args.pack_geometry:
+                pack(folders[name])
         return folders
     if args.seed in (233, 9941):
         raise ValueError("test seed overlaps reference")
@@ -158,6 +161,7 @@ if __name__ == "__main__":
     p.add_argument("--blender", default="/Applications/Blender.app/Contents/MacOS/Blender")
     p.add_argument("--profile", choices=["scene"], required=True)
     p.add_argument("--seed", type=int, default=17431)
+    p.add_argument("--pack-geometry", action="store_true", help="gzip large exported streams after capture")
     p.add_argument("--metal-oidn", action="store_true", help="denoise Image inside the measured frame")
     p.add_argument("--spp", type=int, default=12)
     print(json.dumps(run(p.parse_args()), indent=2))
