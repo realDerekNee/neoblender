@@ -23,7 +23,19 @@ def select_backend(path, *, sequence=False):
     raise ValueError("unsupported release input")
 
 
+def require_fresh_guides(flags):
+    """Cross-renderer timings always include the current frame's prefilters."""
+    if not isinstance(flags, dict):
+        raise ValueError("invalid prefilter flags")
+    # Historical trials scrub both prefixes before applying flags. The default
+    # is off. Match the renderer's NB_ precedence over the legacy HB_ spelling.
+    value = flags.get("NB_STILL_EXACT_GUIDES", flags.get("HB_STILL_EXACT_GUIDES", 0))
+    if str(value) != "0":
+        raise ValueError("guide reuse belongs in a separate editing trial")
+
+
 def validate_product(flags, width, height, cap, seed):
+    require_fresh_guides(flags)
     # The R8 explicit-core 1080p control crashed before completing its sample batch.
     # Keep product stills on the non-explicit route, not just a different seed.
     if str(flags.get("NB_RENDER_CORE")) != "0" or str(flags.get("NB_CORE_TRACE", 0)) != "0":

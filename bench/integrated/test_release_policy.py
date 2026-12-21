@@ -78,6 +78,16 @@ class ReleasePolicy(unittest.TestCase):
         with self.assertRaises(ValueError):
             policy.validate_product(dict(flags, NB_RENDER_CORE=1), 1920, 1080, 64, 42)
 
+    def test_exact_guide_flag_follows_renderer_precedence(self):
+        base = dict(NB_RENDER_CORE=0, NB_WAVEFRONT=1)
+        for key in ("NB_STILL_EXACT_GUIDES", "HB_STILL_EXACT_GUIDES"):
+            for value in ("1", 1):
+                with self.assertRaisesRegex(ValueError, "guide reuse"):
+                    policy.validate_product({**base, key: value}, 1280, 720, 80, 1)
+            for value in ("0", 0):
+                policy.require_fresh_guides({key: value})
+        policy.require_fresh_guides(dict(NB_STILL_EXACT_GUIDES=0, HB_STILL_EXACT_GUIDES=1))
+
     def test_compositor_from_project(self):
         def tree(names):
             return SimpleNamespace(links=[SimpleNamespace(from_node=SimpleNamespace(type="R_LAYERS"),
