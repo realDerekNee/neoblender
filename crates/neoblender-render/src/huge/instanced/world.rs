@@ -1,4 +1,4 @@
-//! Linear lat-long sky, followed by a discrete solid-angle alias table.
+//! Linear lat-long sky, followed by row and conditional column CDFs.
 //! Both the light draw and the BSDF miss use the density stored in alpha.
 use super::*;
 
@@ -44,7 +44,7 @@ fn distribution(w: usize, h: usize, bytes: &[u8], table: &mut Vec<f32>) -> Resul
     use std::f64::consts::{PI, TAU};
     let start = table.len();
     let mut weights = Vec::with_capacity(w * h);
-    table.reserve(6 * w * h);
+    table.reserve(6 * w * h + 2 * h);
     for px in bytes.chunks_exact(12) {
         let channel = |i| f32::from_le_bytes(px[i..i + 4].try_into().unwrap());
         let [r, g, b] = [channel(0), channel(4), channel(8)];
@@ -70,7 +70,7 @@ fn distribution(w: usize, h: usize, bytes: &[u8], table: &mut Vec<f32>) -> Resul
             let y = |row: usize| horizontal[row * w + x];
             let mass = (6. * y(j) + y(j.saturating_sub(1)) + y((j + 1).min(h - 1))) * 0.125 + 1e-6;
             let weight = area * f64::from(mass);
-            weights.push(weight as f32);
+            weights.push(weight);
             integral += weight;
             table[start + 4 * (j * w + x) + 3] = mass;
         }
@@ -79,13 +79,52 @@ fn distribution(w: usize, h: usize, bytes: &[u8], table: &mut Vec<f32>) -> Resul
     if !power.is_finite() || power <= 0. {
         return Err("invalid environment power".into());
     }
-    for px in table[start..].chunks_exact_mut(4) {
-        px[3] /= power;
-    }
-    for a in crate::envmap::build_alias_table(&weights) {
-        table.extend([a.prob, a.alias as f32]);
+    // Keep neighbouring samples close in direction. Flattening a shifted
+    // stratum into a power-of-two alias table can repeat the same meridian
+    // for the entire camera budget, even when the energy is nearly uniform.
+    let rows: Vec<f64> = weights.chunks_exact(w).map(|r| r.iter().sum()).collect();
+    let marginal = table.len();
+    append_cdf(&rows, integral, table);
+    for (j, row) in weights.chunks_exact(w).enumerate() {
+        let conditional = table.len();
+        append_cdf(row, rows[j], table);
+        // Use the realized CDF differences, including rounding on narrow
+        // high-energy features, for both NEE and BSDF-hit densities.
+        let area = TAU / w as f64 * ((j as f64 * theta).cos() - ((j + 1) as f64 * theta).cos());
+        let density = f64::from(probability(table, marginal, j)) / area;
+        for i in 0..w {
+            let p = f64::from(probability(table, conditional, i)) * density;
+            table[start + 4 * (j * w + i) + 3] = p as f32;
+        }
     }
     Ok(power)
+}
+
+fn probability(table: &[f32], base: usize, i: usize) -> f32 {
+    table[base + 2 * i] - if i == 0 { 0. } else { table[base + 2 * (i - 1)] }
+}
+
+// For each uniform interval store the first candidate index alongside
+// the upper CDF edge. The next interval bounds an exact binary search.
+fn append_cdf(weights: &[f64], sum: f64, table: &mut Vec<f32>) {
+    let start = table.len();
+    let n = weights.len();
+    let mut accum = 0.;
+    for &weight in weights {
+        accum += weight;
+        table.extend([(accum / sum) as f32, 0.]);
+    }
+    table[start + 2 * (n - 1)] = 1.;
+    let mut lo = 0;
+    for i in 0..n {
+        // Use the rounded float grid used by the sampler. Conservative
+        // bounds are corrected in the kernel on non-power-of-two sizes.
+        let u = i as f32 / n as f32;
+        while lo + 1 < n && table[start + 2 * lo] <= u {
+            lo += 1;
+        }
+        table[start + 2 * i + 1] = lo as f32;
+    }
 }
 
 #[cfg(test)]
@@ -101,28 +140,45 @@ mod tests {
         distribution(4, 4, &bytes, &mut table).unwrap();
         let pdf = |x: usize, y: usize| table[4 * (y * 4 + x) + 3];
         assert!(pdf(0, 0) > pdf(1, 0));
-        assert_eq!(pdf(3, 0), pdf(1, 0));
+        assert!((pdf(3, 0) - pdf(1, 0)).abs() < 1e-6);
         assert!(pdf(3, 1) > 0.001);
         assert!(pdf(0, 3) < 1e-8);
         assert_eq!(table[4 * 3], 0.);
     }
 
     #[test]
-    fn alias_mass_matches_spherical_pdf() {
+    fn conditional_mass_matches_spherical_pdf() {
         let mut table = vec![17.; 5];
         let pixels = [9_f32, 0., 1., 3., 4., 2.];
         let bytes: Vec<_> = pixels.iter().flat_map(|&p| [p; 3]).flat_map(f32::to_le_bytes).collect();
         distribution(2, 3, &bytes, &mut table).unwrap();
-        let mut probability = [0.; 6];
-        for (i, pair) in table[5 + 24..].chunks_exact(2).enumerate() {
-            probability[i] += pair[0] / 6.;
-            probability[pair[1] as usize] += (1. - pair[0]) / 6.;
-        }
-        for (i, &p) in probability.iter().enumerate() {
+        for i in 0..6 {
+            let p = probability(&table, 29, i / 2) * probability(&table, 35 + (i / 2) * 4, i % 2);
             let area = std::f32::consts::PI * if i / 2 == 1 { 1. } else { 0.5 };
             let texel = &table[5 + 4 * i..];
             assert_eq!(texel[0], pixels[i]);
             assert!((texel[3] * area - p).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn lookup_bounds_cover_plateaus_and_narrow_peaks() {
+        let mut table = Vec::new();
+        let weights = [0., 1., 0., 99., 0., 0., 2., 1.];
+        append_cdf(&weights, weights.iter().sum(), &mut table);
+        let n = weights.len();
+        for sample in 0..4096 {
+            let u = sample as f32 / 4096.;
+            let bin = (u * n as f32) as usize;
+            let lo = table[2 * bin + 1] as usize;
+            let hi = if bin + 1 == n {
+                n - 1
+            } else {
+                table[2 * bin + 3] as usize
+            };
+            let k = (0..n).find(|i| table[2 * i] > u).unwrap();
+            assert!((lo..=hi).contains(&k));
+            assert!(probability(&table, 0, k) > 0.);
         }
     }
 }
