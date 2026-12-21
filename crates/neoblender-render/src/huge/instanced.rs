@@ -1153,7 +1153,6 @@ fn render_inner<'scope>(
     } else {
         h
     };
-    let mut scheduler = wave.then(|| bands::Scheduler::new(rows, w * group));
     let mut rows_per_band = Vec::new();
     let mut bands_per_group = Vec::new();
     // Queue entries keep an absolute film address. Ranks and path records
@@ -1310,6 +1309,9 @@ fn render_inner<'scope>(
             }
         }
         let begin = Instant::now();
+        // A sparse adaptive tail can fill the queue cheaply. The next
+        // frame always starts with a dense pilot, even for a static view.
+        let mut scheduler = wave.then(|| bands::Scheduler::for_frame(rows, w * group));
         // Every command from frame i-1 has completed, including resolve and
         // handoff. Only change shared storage inside this quiescent interval.
         if let Some(path) = updates.as_deref() {
