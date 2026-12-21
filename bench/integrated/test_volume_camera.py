@@ -22,6 +22,7 @@ class VolumeCamera(unittest.TestCase):
         ):
             cap, env = request(8, 8, saved)
             self.assertEqual(cap, 16)
+            self.assertEqual(env["NB_UNIFORM_CAMERA"], 1)
             self.assertEqual(env["NB_INSTANCED_NOISE"], 0.13)
             for k in ("NB_ADAPTIVE", "NB_STILL_EXACT_GUIDES", "HB_STILL_EXACT_GUIDES"):
                 self.assertEqual(env[k], 0)
@@ -34,6 +35,8 @@ class VolumeCamera(unittest.TestCase):
             self.assertEqual(verify(receipt, 8, 8, cap), 4)
             for bad in (
                 {"cap": 8},
+                {"pilot": 2},
+                {"histogram": [0] * 5 + [64] + [0] * 11},
                 {"target": 0.4},
                 {"histogram": [64] + [0] * 16},
                 {"histogram": [0] * 17},

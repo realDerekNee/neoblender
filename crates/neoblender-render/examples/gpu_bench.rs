@@ -56,7 +56,17 @@ fn main() {
             let runs: usize = args[6].parse().unwrap();
             let out = Path::new(&args[7]);
             std::fs::create_dir_all(out).unwrap();
-            let ev = neoblender_kernel::evaluate_frame(scene, scene.timeline.start_frame as f64);
+            // Evaluate the requested frame without changing the source
+            // timeline or aliasing every frame to the first still.
+            let frame = match std::env::var("NB_BENCH_FRAME") {
+                Ok(v) => {
+                    let frame: i64 = v.parse().expect("integer frame");
+                    assert!((scene.timeline.start_frame as i64..=scene.timeline.end_frame as i64).contains(&frame));
+                    frame
+                }
+                Err(_) => scene.timeline.start_frame as i64,
+            };
+            let ev = neoblender_kernel::evaluate_frame(scene, frame as f64);
             for spp in spps {
                 let opts = neoblender_render::PathTraceOptions {
                     width: w,
@@ -121,7 +131,7 @@ fn main() {
                 println!(
                     "{}",
                     serde_json::json!({
-                        "mode": "still", "scene": stem, "w": w, "h": h, "spp": spp, "denoise": denoise,
+                        "mode": "still", "frame": frame, "scene": stem, "w": w, "h": h, "spp": spp, "denoise": denoise,
                         "device": st.device, "denoiser": st.denoiser, "first_ms": first,
                         "first_trace_ms": first_trace, "first_denoise_ms": first_den,
                         "warm_ms": median(times), "trace_ms": median(trace), "denoise_ms": median(den),

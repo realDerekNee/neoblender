@@ -5367,13 +5367,17 @@ fn render_attempt(
         crate::metal_still::short_pilot(spp, neoblender_ir::envvar::var("ADAPTIVE").as_deref().ok())
     });
     let prefix = prefix.filter(|_| adaptive.is_some());
-    // A native full-frame volume can use the same pilot, tile statistics
-    // and allocation as the instanced film. Never combine the two stop rules.
-    let camera = if has_volume && native_input {
+    // Every native film in a uniform run submits the same pilot and
+    // tile allocator as the instanced film. Never mix stopping rules.
+    let shared_film = neoblender_ir::envvar::var("UNIFORM_CAMERA").as_deref() == Ok("1");
+    if shared_film && (!native_input || neoblender_ir::envvar::var("INSTANCED_NOISE").is_err()) {
+        return Err("uniform camera requires a native film and an explicit shared target".into());
+    }
+    let camera = if (has_volume || shared_film) && native_input {
         neoblender_ir::envvar::var("INSTANCED_NOISE").ok().map(|value| {
             if core || !use_wf || adaptive.is_some() || progress.stride != 0 || progress.start != 0
                 || win != crate::pathtracer::Window::full(w, h) {
-                return Err("shared volume camera needs a full native wavefront film without legacy adaptation".into());
+                return Err("shared camera needs a full native wavefront film without legacy adaptation".into());
             }
             let goal = value.parse::<f32>().map_err(|_| "invalid camera target")?;
             volume_camera::Camera::new(g, w, h, spp, goal)
@@ -5381,7 +5385,7 @@ fn render_attempt(
     } else {
         None
     };
-    let rig = camera.is_some() && !has_transparent && !has_transmission && !raster && di == 0
+    let rig = has_volume && camera.is_some() && !has_transparent && !has_transmission && !raster && di == 0
         && params.curves[0] == 0 && beam::small_rig(&params, &lights[..source_count]);
     let beam = if rig {
         beam::Beam::prepare(g, &params, tris, &mats, &lights[..source_count])?

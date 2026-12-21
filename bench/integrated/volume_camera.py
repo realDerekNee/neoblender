@@ -26,6 +26,7 @@ def request(width, height, saved):
         "NB_CORE_TRACE": 0,
         "NB_WAVEFRONT": 1,
         "NB_ADAPTIVE": 0,
+        "NB_UNIFORM_CAMERA": 1,
         "NB_INSTANCED_NOISE": release_policy.NOISE_TARGET,
         "NB_VOLUME_PROFILE": "scene",
         "NB_SCENE_TRANSPORT": flag(saved),
@@ -44,10 +45,10 @@ def verify(receipt, width, height, cap):
         np.float32(receipt.get("target")) != np.float32(release_policy.NOISE_TARGET)
         or receipt.get("cap") != cap
         or not isinstance(pilot, int)
-        or not 0 < pilot <= cap
+        or pilot != 4 or cap != release_policy.CAMERA_CAP
         or len(counts) != cap + 1
         or any(type(n) is not int or n < 0 for n in counts)
-        or any(counts[:pilot])
+        or any(counts[:pilot]) or any(n and i % pilot for i, n in enumerate(counts))
         or sum(counts) != width * height
     ):
         raise ValueError("missing or inconsistent adaptive camera receipt")
