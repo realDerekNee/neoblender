@@ -1,0 +1,20 @@
+verified idle Studio worker 72020 (602, 58989, 28941, 215964, 44, 11156411208, 1149565950095333, 4)
+2026-12-20T15:58:37 lock 48689 instanced NB_PHYSICS_REFERENCE 0
+Ready for build 1125.0 MiB
+Pipeline 660.5 ms, acceleration structures 449.7 ms
+Ready to trace at 660.7 ms
+samples 4 GPU 1327.6 ms
+samples 8 GPU 2671.8 ms
+samples 16 GPU 5347.1 ms
+samples 24 GPU 8036.7 ms
+samples 32 GPU 10726.7 ms
+samples 4 GPU 1343.0 ms
+samples 8 GPU 2686.8 ms
+samples 16 GPU 5375.6 ms
+
+thread 'main' (46326391) panicked at crates/neoblender-render/examples/instanced.rs:19:107:
+called `Result::unwrap()` on an `Err` value: "huge Metal command failed: Some(NSError { code: 2, localizedDescription: \"Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)\", domain: \"MTLCommandBufferErrorDomain\", userInfo: {\"NSLocalizedDescription\": <__NSCFString: 0x7526f6e700>, \"NSUnderlyingError\": <NSError: 0x752702cf60>}, .. })"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+2026-12-20T15:58:56 end 48689 -6
+DISCARD set() Metal command buffer error
+

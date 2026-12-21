@@ -59,3 +59,16 @@ NB_MATERIAL_NODES=1 NB_PACK_IMAGES=1 NB_LARGE_ATLAS=1 NB_CLAMP_INDIRECT=1 NB_PHY
 SEED=2027 NB_WAVEFRONT=1 NB_RENDER_CORE=0 NB_CORE_TRACE=0 NB_ADAPTIVE_MIN=1 NB_ADAPTIVE=0.01 [其余参数见原始 JSON]
 target/g14c/gpu_bench still /Users/dereknee/Documents/flowith/neoblender-renderer/round1/scenes/perfume_glass.nb 1280 720 160 4 target/paired/t09/perfume_glass-2027-4-ba/g14c
 ```
+
+## R10 第五处停用 · 集成原版 Junk Shop
+
+**集成最终版请避开这组请求。** 台北时间 2026-12-21 07:58:36–56，FIFO PID 48689，t10。Junk Shop 帧 1，2160 × 1080，32 spp，种子 17431，请求连续 3 次。BA 顺序，候选已完成三次和 Combined 交接，原版第一次完成 32 spp，第二次最后记录到 16 spp，随后报 `Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)`。原版子进程返回 −6，监控器返回 76。整票作废。已停用本线全部实例测试，不重试、不追因。
+
+- 原版渲染代码 `1458ecdc802da8571b0c753793793767eefe1b62`。程序 SHA-256 `061a98dc55c063d9edaf8801def1aa6afbd8822db9dbb83ccf4c6781b82d1f43` 与集成 R14 相同。工作目录 `/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final`。
+- [渲染命令](junk-request.json) · [导出命令](junk-input.json) · [场景和输入散列](junk-control.json) · [日志](junk-hang.log)。原始工程 SHA-256 `197988106ac3232219cf62d2b26de9541a8326fde960abd0718e043049467afb`。导出目录已随本票释放。以下只记录，请勿执行。
+
+```text
+NB_MATERIAL_NODES=1 NB_PACK_IMAGES=1 NB_LARGE_ATLAS=1 NB_CLAMP_INDIRECT=1 NB_PHYSICS_REFERENCE=0 INTEGRATED_FOOTPRINT=1 NB_BENCH_STOP_ON_RESET=1 \
+/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/b14/instanced \
+/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/export-x5via3lv 32 17431 3 trial
+```

@@ -434,3 +434,47 @@ def production(m, name, seed, tag, builds, runs):
             }
             m.write(f / "result.json", row)
             print("legacy", name, b, diag, row["raw"][:15], flush=True)
+
+
+def archived_junk(m):
+    """CPU-only, under the owner ticket. Compare saved images, never saved times."""
+    import numpy as np
+    from equal_noise import score
+
+    original = m.release / "huge/junk"
+    capture = m.target / "paired/t10/junk-17431-3-ba"
+    info = m.read(capture / "capture.json")
+    controls = m.read(original / "controls.json")
+    assert info["native"] == controls["native_sha"] and info["camera"] == controls["camera"]
+    assert info["stats"] == controls["stats"] and info["frame"] == controls["frame"]
+    candidate = m.read(capture / "g14c/result.json")
+    post = m.read(original / "post/result.json")["result"]
+    req = m.read(original / "trace/request.json")["command"]
+    assert req[2:] == ["32", "17431", "3", "trial"]
+    assert m.sha(m.target / m.BASE / "instanced") == m.read(capture / "b14/request.json")["binary"]
+    folder = m.out / "junk_image_only"
+    folder.mkdir()
+    match_streams(m, folder, info, [candidate, {"post": post}])
+    ref = np.load(folder / "reference.npy", allow_pickle=False)
+    data = m.read(folder / "reference.json")
+    data.update(native=info["native"], source=info["src"], frame=info["frame"], spp=32, seed=17431)
+    for key, location, expected in [
+        ("earlier_r14", original, post),
+        ("t10_candidate", capture / "g14c", candidate["post"]),
+    ]:
+        files = [location / "post" / f"{k}.rgb" for k in range(3)]
+        assert [m.sha(p) for p in files] == [z["sha"] for z in expected["rows"]]
+        raw = np.fromfile(files[2], "<f4").reshape(ref.shape)
+        data[key] = {
+            "raw": m.sha(files[2]),
+            "png": m.sha(files[2].with_suffix(".png")),
+            "quality": score(raw, ref),
+        }
+    data["end"] = m.stamp()
+    m.write(folder / "reference.json", data)
+    print(
+        "archived Junk Shop images only",
+        data["earlier_r14"]["quality"]["noise_pct"],
+        data["t10_candidate"]["quality"]["noise_pct"],
+        flush=True,
+    )

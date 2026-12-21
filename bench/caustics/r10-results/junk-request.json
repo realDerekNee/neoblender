@@ -1,0 +1,21 @@
+{
+  "start": "2026-12-21T07:58:36+08:00",
+  "owner": 48689,
+  "command": [
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/b14/instanced",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/export-x5via3lv",
+    "32",
+    "17431",
+    "3",
+    "trial"
+  ],
+  "flags": {
+    "NB_MATERIAL_NODES": 1,
+    "NB_PACK_IMAGES": 1,
+    "NB_LARGE_ATLAS": 1,
+    "NB_CLAMP_INDIRECT": 1,
+    "NB_PHYSICS_REFERENCE": 0,
+    "INTEGRATED_FOOTPRINT": 1
+  },
+  "binary": "061a98dc55c063d9edaf8801def1aa6afbd8822db9dbb83ccf4c6781b82d1f43"
+}

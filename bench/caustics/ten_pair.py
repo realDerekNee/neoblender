@@ -226,8 +226,8 @@ def main(argv):
     assert re.fullmatch("g14[a-z0-9]*", build) and re.fullmatch("t[0-9]+", alias)
     if any(req.split(":")[0] in (*PRODUCT, "water", "volume") for req in requests):
         raise ValueError("Native benchmark retired after the perfume candidate Metal fault, t09")
-    if any(req.split(":")[0] == "spring" for req in requests):
-        raise ValueError("Spring retired after the integrated R14 Metal fault, t06")
+    if any(req.split(":")[0] in BLENDS for req in requests):
+        raise ValueError("Instance rendering retired after Spring and Junk Shop faults, t06/t10")
     if build != "g14c":
         raise ValueError("Only the frozen diagnostic build is allowed, g14a retired after Metal fault")
     assert (
@@ -293,6 +293,8 @@ def main(argv):
                 tag = req.replace(":", "-")
                 if name == "water_ref":
                     assert req == "water_ref:117:1:ab"
+                    if (target / "paired/t10/junk-17431-3-ba/g14c/result.json").is_file():
+                        media.archived_junk(sys.modules[__name__])
                     media.water_reference(sys.modules[__name__])
                 elif name.endswith("_prod"):
                     media.production(sys.modules[__name__], name[:-5], int(seed), tag, pair, int(count))

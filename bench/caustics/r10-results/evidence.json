@@ -3750,5 +3750,432 @@
       }
     },
     "excluded": true
+  },
+  "t10": {
+    "ticket": {
+      "pid": 48689,
+      "build": "g14c",
+      "head": "1458ecdc802da8571b0c753793793767eefe1b62",
+      "requests": [
+        "junk:17431:3:ba"
+      ],
+      "joined": "2026-12-21T07:51:59+08:00",
+      "completed": [],
+      "acquired": "2026-12-21T07:57:32+08:00",
+      "preflight": {
+        "processes": [
+          [
+            "51125",
+            "ffmpeg"
+          ]
+        ],
+        "grace_seconds": 12
+      },
+      "finished": "2026-12-21T07:58:56+08:00",
+      "held": 83.896
+    },
+    "fifo_log_pst": [
+      "2026-12-20 15:57:32  take   nb-caustics-final      pid 48689  \u7b49\u4e86 5m32s     nb-caustics R10 t10",
+      "2026-12-20 15:58:56  free   nb-caustics-final      pid 48689  \u62ff\u4e86 1m23s     nb-caustics R10 t10"
+    ],
+    "details": {
+      "junk-17431-3-ba/capture.json": {
+        "name": "junk",
+        "w": 2160,
+        "h": 1080,
+        "frame": 1,
+        "camera": [
+          [
+            4.496359825134277,
+            -8.036633491516113,
+            0.6349354982376099,
+            0.10000000149011612
+          ],
+          [
+            -0.6173258423805237,
+            0.7602722644805908,
+            0.20222485065460205,
+            8.730000495910645
+          ],
+          [
+            0.7763159275054932,
+            0.630344033241272,
+            3.376346649019979e-05,
+            0.0624300852055835
+          ],
+          [
+            0.12744556367397308,
+            -0.1570112109184265,
+            0.9793391227722168,
+            100.0
+          ],
+          [
+            -0.6407167197070576,
+            -0.3203583598535288,
+            0.6407167197070576,
+            0.3203583598535288
+          ],
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          [
+            4,
+            4,
+            6,
+            12
+          ],
+          [
+            8,
+            1,
+            0.5,
+            1.5
+          ],
+          [
+            0.0,
+            0.0,
+            1.0,
+            1.0
+          ],
+          [
+            10.0,
+            6,
+            1.0,
+            0.0
+          ]
+        ],
+        "src": "197988106ac3232219cf62d2b26de9541a8326fde960abd0718e043049467afb",
+        "native": "a7c75dfe7a8f6142432a0c6d24a62d5a29fc01096c6e256e8c6c8fc1da8b3c50",
+        "stats": {
+          "degenerate": 0,
+          "points": 3286400,
+          "corners": 20368320,
+          "extra": 0,
+          "strands": 3200,
+          "triangles": 6789440,
+          "expanded": 6789440,
+          "placements": 38,
+          "mesh_records": 36
+        },
+        "glass_graphs": 4,
+        "materials": 38,
+        "compositor": false,
+        "notes": []
+      }
+    },
+    "jobs": {
+      "junk-17431-3-ba/b14": {
+        "request": {
+          "start": "2026-12-21T07:58:36+08:00",
+          "owner": 48689,
+          "command": [
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/b14/instanced",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/export-x5via3lv",
+            "32",
+            "17431",
+            "3",
+            "trial"
+          ],
+          "flags": {
+            "NB_MATERIAL_NODES": 1,
+            "NB_PACK_IMAGES": 1,
+            "NB_LARGE_ATLAS": 1,
+            "NB_CLAMP_INDIRECT": 1,
+            "NB_PHYSICS_REFERENCE": 0,
+            "INTEGRATED_FOOTPRINT": 1
+          },
+          "binary": "061a98dc55c063d9edaf8801def1aa6afbd8822db9dbb83ccf4c6781b82d1f43"
+        },
+        "log_sha256": "7344648ecd282e6b57ade7f274a96f1648f75f8279825a61f98c81574b2fad1d",
+        "events": [
+          "2026-12-20T15:58:37 lock 48689 instanced NB_PHYSICS_REFERENCE 0",
+          "thread 'main' (46326391) panicked at crates/neoblender-render/examples/instanced.rs:19:107:",
+          "called `Result::unwrap()` on an `Err` value: \"huge Metal command failed: Some(NSError { code: 2, localizedDescription: \\\"Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)\\\", domain: \\\"MTLCommandBufferErrorDomain\\\", userInfo: {\\\"NSLocalizedDescription\\\": <__NSCFString: 0x7526f6e700>, \\\"NSUnderlyingError\\\": <NSError: 0x752702cf60>}, .. })\"",
+          "DISCARD set() Metal command buffer error"
+        ],
+        "result": null
+      },
+      "junk-17431-3-ba/capture": {
+        "request": {
+          "start": "2026-12-21T07:57:45+08:00",
+          "owner": 48689,
+          "command": [
+            "/Applications/Blender.app/Contents/MacOS/Blender",
+            "-b",
+            "--factory-startup",
+            "-Y",
+            "-t",
+            "6",
+            "--python-exit-code",
+            "1",
+            "-P",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics/bench/caustics/ten_capture.py",
+            "--",
+            "{\"scene\": \"junk\", \"blend\": \"/Users/dereknee/Documents/flowith/.scene-library/dl/junk-shop/x/junkshop/main.blend\", \"height\": 1080, \"out\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/export-x5via3lv\", \"bulk_mesh\": true, \"edits\": null, \"seal\": false, \"pillow\": \"/Users/dereknee/Documents/flowith/.worktrees/.nb-venv/lib/python3.12/site-packages\"}"
+          ],
+          "flags": {
+            "NB_MATERIAL_NODES": 1,
+            "NB_PACK_IMAGES": 1,
+            "NB_LARGE_ATLAS": 1,
+            "NB_CLAMP_INDIRECT": 1,
+            "NB_PHYSICS_REFERENCE": 0,
+            "INTEGRATED_FOOTPRINT": 1
+          },
+          "binary": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+        },
+        "log_sha256": "ec391fcf81a7a95388a5a418e33062f6d2a41da9dabea12d716d995c84353462",
+        "events": [
+          "2026-12-20T15:57:46 lock 48689 Blender NB_PHYSICS_REFERENCE 0"
+        ],
+        "result": null
+      },
+      "junk-17431-3-ba/g14c/post": {
+        "request": {
+          "start": "2026-12-21T07:58:34+08:00",
+          "owner": 48689,
+          "command": [
+            "/Applications/Blender.app/Contents/MacOS/Blender",
+            "-b",
+            "--factory-startup",
+            "-Y",
+            "-t",
+            "6",
+            "--python-exit-code",
+            "1",
+            "-P",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rc14/plain_output13.py",
+            "--",
+            "{\"scene\": \"junk\", \"blend\": \"/Users/dereknee/Documents/flowith/.scene-library/dl/junk-shop/x/junkshop/main.blend\", \"height\": 1080, \"out\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t10/junk-17431-3-ba/g14c/post\", \"compositor\": \"project\", \"source\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/export-x5via3lv\", \"spp\": 32, \"count\": 3, \"width\": 2160, \"auto_threads\": false}"
+          ],
+          "flags": {
+            "NB_MATERIAL_NODES": 1,
+            "NB_PACK_IMAGES": 1,
+            "NB_LARGE_ATLAS": 1,
+            "NB_CLAMP_INDIRECT": 1,
+            "NB_PHYSICS_REFERENCE": 0,
+            "INTEGRATED_FOOTPRINT": 1
+          },
+          "binary": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+        },
+        "log_sha256": "ae6da6e9958e12f126e3863eb9faf43815735e1bc888657e416102ca1433f0cd",
+        "events": [
+          "2026-12-20T15:58:34 lock 48689 Blender NB_PHYSICS_REFERENCE 0"
+        ],
+        "result": null
+      },
+      "junk-17431-3-ba/g14c": {
+        "request": {
+          "start": "2026-12-21T07:57:58+08:00",
+          "owner": 48689,
+          "command": [
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/g14c/instanced",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/export-x5via3lv",
+            "32",
+            "17431",
+            "3",
+            "trial"
+          ],
+          "flags": {
+            "NB_MATERIAL_NODES": 1,
+            "NB_PACK_IMAGES": 1,
+            "NB_LARGE_ATLAS": 1,
+            "NB_CLAMP_INDIRECT": 1,
+            "NB_PHYSICS_REFERENCE": 0,
+            "INTEGRATED_FOOTPRINT": 1
+          },
+          "binary": "bdac6e936f1962263e4b7f2815cad0fc61ee369552d0a588d36e4f3fbac10079"
+        },
+        "log_sha256": "9da07c2751ab38440d147dfbb64de1237d09397612245a0d386e50da165039b2",
+        "events": [
+          "2026-12-20T15:57:59 lock 48689 instanced NB_PHYSICS_REFERENCE 0"
+        ],
+        "result": {
+          "name": "junk",
+          "build": "g14c",
+          "spp": 32,
+          "seed": 17431,
+          "w": 2160,
+          "h": 1080,
+          "raw": "bd6b116ec44c8a7b1b1d423ab2f8cf049b9d637f59916799f5c0f67b991ecfa9",
+          "films": [
+            "bd6b116ec44c8a7b1b1d423ab2f8cf049b9d637f59916799f5c0f67b991ecfa9",
+            "bd6b116ec44c8a7b1b1d423ab2f8cf049b9d637f59916799f5c0f67b991ecfa9",
+            "bd6b116ec44c8a7b1b1d423ab2f8cf049b9d637f59916799f5c0f67b991ecfa9"
+          ],
+          "row": {
+            "apple9": true,
+            "archive": {
+              "bytes": 1129392,
+              "entries": [
+                "trace_instanced",
+                "resolve_instanced",
+                "reconstruct_instanced"
+              ],
+              "errors": [],
+              "fallback": false,
+              "ir_ms": 501.017792,
+              "key": "00000001000003ff-4dcb0b470852e9b3462e6982bc3e3e1c",
+              "matched_preview": false,
+              "status": "empty",
+              "total_ms": 1859.4458750000001,
+              "write_ms": 10.257957999999917
+            },
+            "attribute_wait_ms": 4.2e-05,
+            "bootstrap_ms": 0.0,
+            "border": null,
+            "bvh_ready_ms": 430.179459,
+            "compact": true,
+            "continuations": [],
+            "cycles_directional": true,
+            "device": "Apple M4 Pro",
+            "effective_controls": [
+              [
+                4.0,
+                4.0,
+                6.0,
+                12.0
+              ],
+              [
+                8.0,
+                1.0,
+                0.5,
+                1.5
+              ],
+              [
+                0.0,
+                0.0,
+                1.0,
+                1.0
+              ]
+            ],
+            "geometry_wait_ms": 4.1e-05,
+            "glass_survival": true,
+            "handoff_ms": [
+              46.143084,
+              57.905167,
+              53.672333
+            ],
+            "height": 1080,
+            "intervals": [
+              [
+                1149527.8470852918,
+                1149528.025900125
+              ],
+              [
+                1149528.030120875,
+                1149528.0417773752
+              ],
+              [
+                1149528.0422362918,
+                1149528.042457625
+              ]
+            ],
+            "load_ms": 1990.663542,
+            "lobe_slots": 4,
+            "max_registers": 15,
+            "metal": 9056387072,
+            "metal_rt": true,
+            "ms": [
+              10934.485791000001,
+              10784.764708,
+              10799.683333
+            ],
+            "pipeline_ready_ms": 1990.496542,
+            "prep_ms": 195.628417,
+            "query": true,
+            "replay": null,
+            "resolve_ms": [
+              668.9524163957685,
+              669.1625413950533,
+              671.272833365947
+            ],
+            "ribbon": true,
+            "sample_group": 4,
+            "scattering": false,
+            "seed": 17431,
+            "setup_ms": 31.415417,
+            "shadow_variants": 1,
+            "shadow_vm": false,
+            "shared_film": false,
+            "shared_filter": true,
+            "specialized_layouts": 15,
+            "spp": 32,
+            "staged": false,
+            "stages": 1,
+            "texture_ms": 209.072375,
+            "timestamps": [],
+            "trace_ms": [
+              10779.307124437764,
+              10770.546999759972,
+              10791.77508293651
+            ],
+            "width": 2160
+          },
+          "input": "a7c75dfe7a8f6142432a0c6d24a62d5a29fc01096c6e256e8c6c8fc1da8b3c50",
+          "triggered": true,
+          "post": {
+            "rows": [
+              {
+                "ms": 26.31950005888939,
+                "phases_ms": {
+                  "read": 17.746000085026026,
+                  "normalize": 8.016041945666075,
+                  "blender": 0.5574580281972885
+                },
+                "sha": "19729919fdf44b7b8007644a90efc14a56113b90d86c07cadd55912755652f71"
+              },
+              {
+                "ms": 22.427374962717295,
+                "phases_ms": {
+                  "read": 14.264625031501055,
+                  "normalize": 7.586666848510504,
+                  "blender": 0.5760830827057362
+                },
+                "sha": "19729919fdf44b7b8007644a90efc14a56113b90d86c07cadd55912755652f71"
+              },
+              {
+                "ms": 20.500499987974763,
+                "phases_ms": {
+                  "read": 11.35666691698134,
+                  "normalize": 8.593250066041946,
+                  "blender": 0.550583004951477
+                },
+                "sha": "19729919fdf44b7b8007644a90efc14a56113b90d86c07cadd55912755652f71"
+              }
+            ],
+            "compositor": false,
+            "configured": [
+              "CPU",
+              "AUTO"
+            ],
+            "project_device": [
+              "CPU",
+              "AUTO"
+            ],
+            "prep_ms": 184.67437499202788,
+            "passes": [
+              0
+            ],
+            "view": "Filmic",
+            "look": "Medium High Contrast",
+            "exposure": 0.0,
+            "gamma": 1.0,
+            "camera": "SplashScreen Camera",
+            "frame": 1,
+            "version": "02f0899d78e3"
+          },
+          "ms": [
+            11006.94837505889,
+            10865.097249962719,
+            10873.856165987976
+          ],
+          "linear": "19729919fdf44b7b8007644a90efc14a56113b90d86c07cadd55912755652f71",
+          "png": "e6f22398cf91f1fd7abf8efb8c85b3bd2093a92f63f22e9f89f283e105633d89"
+        }
+      }
+    },
+    "excluded": true
   }
 }
