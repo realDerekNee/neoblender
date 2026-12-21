@@ -17,6 +17,8 @@ import plan
 import quality
 import run
 import still_build
+import still_parity
+from types import SimpleNamespace
 
 
 class Studio(unittest.TestCase):
@@ -206,6 +208,28 @@ class Studio(unittest.TestCase):
                     self.assertEqual(edge_pass(n,c,e),Fraction(n,e)>=min(Fraction(9,10),Fraction(c,e)-Fraction(1,50)))
         self.assertIsNone(edge_pass(0,0,0))
 
+    def test_still_shader_parity(self):
+        base="nb: embedded still base bytes=987 ok=true ms=1.200\n"
+        runtime="hb: metal library 225.40 ms\n"
+        source="nb: source still base cause=settings\n"
+        self.assertEqual(still_parity.route(source+runtime,False)["loaded"],[])
+        for log in ("",runtime,source,source+base,base.replace("true","false"),
+                    base+"nb: packed directional lobe limit=2\n",
+                    base.replace("base","packed"),source.replace("settings","unavailable")+runtime):
+            with self.assertRaises(ValueError):
+                still_parity.route(log,False)
+        with self.assertRaises(ValueError):
+            still_parity.route(base,True)
+        a=dict(route=still_parity.route(base,False),hot=dict(seed=37),camera=[4,8,4],
+               result=dict(frame=7),linear="a"*64,png="b"*64)
+        b=dict(a,route=still_parity.route(runtime,True))
+        still_parity.compare(a,b)
+        for change in (dict(linear="1"*64),dict(png="2"*64),dict(camera=[4,4,4]),
+                       dict(result=dict(frame=8)),dict(hot=dict(seed=85)),
+                       dict(route=still_parity.route(runtime*2,True))):
+            with self.assertRaises(ValueError):
+                still_parity.compare(a,{**b,**change})
+
     def test_synthetic_native_pair_and_replay(self):
         src=self.tmp/"test.nb"
         src.write_text("offline fixture")
@@ -220,17 +244,29 @@ class Studio(unittest.TestCase):
         def fake(t,tag,args,env):
             plan.independent(env)
             t.meta["commands"].append(dict(rc=0,start=t.meta["take"],end=t.meta["take"],
-                                           log=tag+".log",flags=plan.FRESH))
+                                           log=tag+".log",argv=list(map(str,args)),
+                                           flags={k:v for k,v in env.items() if k.startswith(("NB_","HB_")) or k=="SEED"}))
             f=.3+np.indices((24,32))[1][:,:,None]/100+np.arange(3)/10
             if tag=="native":
                 self.assertEqual(args[3:7],[32,24,48,3])
                 self.assertEqual(env["NB_STILL_SIMPLE_DIFFUSE"],"1")
                 f.astype("<f4").tofile(Path(args[-1])/"test_48spp.f32")
                 receipt=dict(target=.17,cap=48,pilot=4,histogram=[0]*4+[768]+[0]*44)
-                row=dict(first_ms=11,w=32,h=24,spp=48,device="metal",denoise=True,denoiser="oidn-quality-metal")
-                return ("NB_SCENE_EFFECTIVE "+env["NB_SCENE_TRANSPORT"]+"\n"+
-                        ("CAMERA_RECEIPT "+json.dumps(receipt)+"\n")*3+
-                        "BENCH_HOT "+json.dumps(dict(seed=int(env["SEED"]),cap=48,ms=[4,6]))+"\n"+json.dumps(row))
+                replay=env["NB_STILL_METALLIB"]=="0"
+                Image.fromarray((f*100).astype(np.uint8)).save(Path(args[-1])/"test_48spp.png")
+                row=dict(first_ms=999 if replay else 11,frame=1,w=32,h=24,spp=48,
+                         device="metal",denoise=True,denoiser="oidn-quality-metal")
+                receipt_log=("hb: metal library 18.00 ms\nnb: source still simple cause=forced\nhb: metal library 42.00 ms\n"
+                             if replay else "nb: embedded still base bytes=80 ok=true ms=1\nnb: embedded still simple bytes=78 ok=true ms=0.9\n")
+                if env["SEED"]=="85":
+                    self.assertFalse(replay)
+                    receipt_log="nb: source still base cause=settings\nhb: metal library 27 ms\n"
+                hot=dict(seed=int(env["SEED"]),cap=48,ms=[502,998] if replay else [4,6])
+                log=(receipt_log+"NB_SCENE_EFFECTIVE "+env["NB_SCENE_TRANSPORT"]+"\n"+
+                     ("CAMERA_RECEIPT "+json.dumps(receipt)+"\n")*3+
+                     "BENCH_HOT "+json.dumps(hot)+"\n"+json.dumps(row))
+                (t.path/"native.log").write_text(log)
+                return log
             cfg=json.loads(args[-1])
             if cfg["task"]=="cycles":
                 first=cfg["range"][2]
@@ -246,10 +282,19 @@ class Studio(unittest.TestCase):
             return "UNIFIED_BLENDER_02f0899d78e3\nRESULT "+json.dumps(row)
         runid={"revision":"offline"}
         with patch("leases.competitors",return_value=[]),patch("leases.device_messages",return_value=[]),\
+             patch("run.shutil.disk_usage",return_value=SimpleNamespace(free=25*run.GIB)), \
              patch.object(leases.Ticket,"call",fake):
             run.run_job(job,self.tmp,self.tmp,q,runid,Path("fake"))
         value=quality.result(job,self.tmp,plan.checksum(runid))
         self.assertEqual(value["ratio"],2)
+        self.assertEqual((value["neo_first"],value["neo_hot"]),(11,5))
+        self.assertEqual((value["verified_metallib_pairs"],value["source_only_pairs"]),(1,1))
+        proof=self.tmp/"tickets/volume-000-pair37-source/native.log"
+        original=proof.read_bytes()
+        proof.write_bytes(original+b"tamper")
+        with self.assertRaisesRegex(ValueError,"changed ticket evidence"):
+            quality.result(job,self.tmp,plan.checksum(runid))
+        proof.write_bytes(original)
         self.assertFalse(list((self.tmp/".scratch").iterdir()))
         with self.assertRaises(ValueError):
             quality.result(job,self.tmp,"other")

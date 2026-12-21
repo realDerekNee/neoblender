@@ -1,4 +1,5 @@
 """Exact same-ticket worker pairs. The file type alone selects the renderer."""
+import filecmp
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,7 @@ from plan import (HERE, ROOT, INTEGRATED, HUGE, VERSION, check, clean_env, compl
 from paired_instance import check_pair, read, warm
 from scene_profile import flag, require_effective
 import volume_camera
+import still_parity
 from release_policy import select_backend
 
 STAMP = ("import bpy; assert bpy.app.version_string=='5.3.0' and "
@@ -23,9 +25,7 @@ def flags(scratch):
         base["NB_OIDN_LIB"]=base.pop("UNIFIED_OIDN_FILE")
     return dict(base, NB_MATERIAL_NODES="1", NB_PACK_IMAGES="1", NB_LARGE_ATLAS="1",
                 NB_CLAMP_INDIRECT="1", NB_PHYSICS_REFERENCE="0", INTEGRATED_FOOTPRINT="1",
-                NB_STILL_OPAQUE_LOBES="1", NB_STILL_LOBE_LIMIT="1", NB_STILL_SIMPLE_DIFFUSE="1",
-                NB_STILL_NESTED_FACES="0", NB_STILL_BUMP_VISIBILITY="0", NB_STILL_GUIDED_CHROMA="0",
-                NB_INSTANCED_DETAIL="0",
+                **still_parity.DEFAULTS,
                 NB_GUIDE_BOUNDED="1", NB_GUIDE_COMPACT="4", NB_OIDN_PREFILTER="accurate",
                 TMPDIR=str(scratch))
 
@@ -195,12 +195,16 @@ class Frame:
         timings=[r["ms"] for r in post["rows"]]
         return self.temp/"2.rgb",post["rows"][-1]["sha"],timings,means
 
-    def native(self,t,seed):
+    def native(self,t,seed,witness=False):
+        # Never accept a stale film from another seed or from the other compiler.
+        dest=self.temp/(f"source-{seed}" if witness else f"embedded-{seed}")
+        dest.mkdir()
         cap,opts=volume_camera.request(self.w,self.h,self.cfg["saved"])
         env=dict(self.env,**{k:str(v) for k,v in opts.items()},SEED=str(seed))
         if self.job["frames"]>1:
             env["NB_BENCH_FRAME"]=str(self.frame)
-        args=[ROOT/"target/release/examples/gpu_bench","still",self.source,self.w,self.h,cap,3,self.temp]
+        env["NB_STILL_METALLIB"]="0" if witness else "1"
+        args=[ROOT/"target/release/examples/gpu_bench","still",self.source,self.w,self.h,cap,3,dest]
         log=t.call("native",args,env)
         require_effective(log,self.cfg["saved"])
         rows=jsonlines(log,"CAMERA_RECEIPT ")
@@ -214,15 +218,30 @@ class Frame:
         if self.job["frames"]>1:
             check(result["frame"]==self.frame,"timeline mismatch")
         times=[result["first_ms"],*hot["ms"]]
-        write(t.path/"native.json",dict(result=result,hot=hot,camera=rows))
-        path=self.temp/f"{self.source.stem}_{cap}spp.f32"
-        return path,digest(path),times,{"Combined":means}
+        path=dest/f"{self.source.stem}_{cap}spp.f32"
+        doc=dict(result=result,hot=hot,camera=rows,frame_index=self.frame,
+                 linear=digest(path),png=digest(path.with_suffix(".png")),
+                 route=still_parity.route(log,witness))
+        write(t.path/"native.json",doc)
+        return path,doc["linear"],times,{"Combined":means},doc
 
     def pair(self,seed):
         label=self.label+f"-pair{seed}"
         with self.queue.take(label) as t:
             control,cr,cp=self.cycles(t,(seed,self.job["cycles"],0,self.job["cycles"]),False)
-            npth,sha,times,means=self.instanced(t,seed,control) if self.instance else self.native(t,seed)
+            native=None
+            if self.instance:
+                npth,sha,times,means=self.instanced(t,seed,control)
+            else:
+                npth,sha,times,means,native=self.native(t,seed)
+        if native and native["route"]["loaded"]:
+            # The witness has its own lease and output directory. Never time it against Cycles.
+            with self.queue.take(label+"-source") as t:
+                other,_,_,_,confirmation=self.native(t,seed,witness=True)
+            still_parity.compare(native,confirmation)
+            for ext in (".f32",".png"):
+                check(filecmp.cmp(npth.with_suffix(ext),other.with_suffix(ext),shallow=False),
+                      "source and embedded films differ in "+ext)
         # Read only the last complete timed films. Do all visual conversion on a separate lease.
         neo=read(npth,self.shape,sha)
         cy=read(cp,self.shape,cr["rgb_sha256"])
@@ -232,4 +251,6 @@ class Frame:
         meta=dict(ticket=label,seed=seed,frame=self.frame,sha256=[sha,cr["rgb_sha256"],self.refhash],
                   samples=means,neo_frames=times,cycles_frames=cr["ms"],
                   neo_ms=warm(times),cycles_ms=warm(cr["ms"]),fresh=True)
+        if native:
+            meta.update(still_route=native["route"],source_match=True if native["route"]["loaded"] else None)
         return neo,cy,meta

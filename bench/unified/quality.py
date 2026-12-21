@@ -10,6 +10,7 @@ from plan import check, checksum, data, digest, write
 from detail_gate import sharpness, edge_pass
 from equal_noise import score, passes
 from paired_instance import warm
+import still_parity
 
 
 def crop_results(boxes, neo, cy, ref, panel=None, zoom=1):
@@ -149,6 +150,8 @@ def result(job,out,identity):
                   row["sha256"][-1]==ref["sha256"] and boxes==[r["box"] for r in row["crops"]],
                   "unbound pair")
             inspect_ticket(out,key,True)
+            if job["backend"]=="native":
+                still_parity.verify(out,key,row,inspect_ticket)
             check(row["linear"]==passes(row["neo"],row["cycles"]),"linear gate changed")
             inspect_ticket(out,key+"-display")
             for f in [f"neo-{seed}.png",f"cycles-{seed}.png","reference.png",f"detail-{seed}.png"]:
@@ -163,6 +166,9 @@ def result(job,out,identity):
                 linear=sum(r["linear"] for r in rows),
                 boxes=sum(len(r["crops"]) for r in rows),
                 joint=sum(c["passed"] for r in rows for c in r["crops"]))
+    if job["backend"]=="native":
+        outrow["verified_metallib_pairs"]=sum(r["source_match"] is True for r in rows)
+        outrow["source_only_pairs"]=sum(r["source_match"] is None for r in rows)
     for side in ("neo","cycles"):
         outrow[side+"_first"]=median(r[side+"_frames"][0] for r in rows if r["frame"]==0)
         outrow[side+"_hot"]=sum(median(r[side+"_ms"] for r in rows if r["frame"]==f) for f in range(frames))
