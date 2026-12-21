@@ -60,3 +60,24 @@ scene action or driver would otherwise replace it. The process reports the
 number of affected channels. It checks samples, seed, view and transport
 after every render. Preserve the integration host's resource limits, thread
 settings, device recovery checks and admission requirements separately.
+
+## Native-resolution detail gate
+
+A uniform pair requires the full-image, time **and** detail gates. Register the
+regions before measuring any new input. The checked-in `detail_regions.json`
+identifies the original nine projects by source digest. Its digest is pinned
+in `detail_gate.py`. The reference digests recorded in the plan describe the
+files used for selection. On a different host, supply its two current
+high-sample frames as usual. The helper verifies their hashes and the hash
+of their linear average against the full-image target. An unknown input can
+be measured but cannot pass the uniform gate without pre-registered regions.
+
+The offline check runs after both clocks stop. Blender applies the original
+view transform once to the mean of the two linear RGB frames. It uses RGB8
+PNG with zero dither, as for the last timed frames. Each of three fixed
+256 by 192 crops compares RGB squared error against this common target.
+All three must be at most the same-seed Cycles error, independently for
+17431 and 7927. The comparison uses integer sums before converting to RMSE.
+The output includes `score.json`, `reference-display.png` and an unscaled
+`details.png` per seed. Coordinates start at the top left. No renderer
+reads the crop plan or reference frames.

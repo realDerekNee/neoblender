@@ -215,6 +215,10 @@ def run(args):
                   wall=wall, cy_ms=cr["ms"], neo_warm_ms=neo_ms,
                   cycles_warm_ms=cy_ms, quality=passes(neo, cy), time=neo_ms <= cy_ms,
                   passed=passes(neo, cy) and neo_ms <= cy_ms)
+    if uniform:
+        from detail_gate import evaluate
+        result["detail"] = evaluate(args.blender, blend, ref, refrow, dest, result)
+        result["passed"] = result["passed"] and result["detail"]["passed"]
     (dest / "score.json").write_text(json.dumps(result, indent=2))
     return result
 
