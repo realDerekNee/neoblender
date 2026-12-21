@@ -388,6 +388,15 @@ impl Shadows {
     }
 }
 
+/// Separate storage batching from scheduling. Expensive visibility queries
+/// and participating media add work at each vertex. Bound the number of
+/// primary paths (including simultaneous sample lanes) per wave submission.
+/// Each path can enqueue at most one continuation at each subsequent depth.
+fn wave_rows(w: u32, h: u32, lanes: u32, expensive: bool) -> u32 {
+    let budget = if expensive { 1 << 18 } else { 1 << 20 };
+    (budget / w / lanes).clamp(1, h)
+}
+
 /// Bound simultaneous sample storage. Batches keep independent path state,
 /// never borrow a sample from another pixel, and preserve summation order.
 fn sample_group(pixels: u32, spp: u32, visibility: Option<usize>, wave: bool) -> u32 {
@@ -1030,16 +1039,25 @@ fn render_inner<'scope>(
     let mut pipe = |name: &str| pipes.remove(name).ok_or_else(|| format!("missing pipeline {name}"));
     let pso = pipe("trace_instanced")?;
     eprintln!("Pipeline {pipeline_ms:.1} ms, acceleration structures {bvh_done:.1} ms");
+    let rows = if wave {
+        wave_rows(w, h, group, shadows.scattering || features.queries)
+    } else {
+        h
+    };
+    let bands = h.div_ceil(rows);
+    // Queue entries keep an absolute film address. Ranks and path records
+    // are local to a band, so only their peak live span needs storage.
     let continuations = if wave {
+        let capacity = (w * rows * group) as usize;
         let paths = || {
-            d.newBufferWithLength_options((w * h * group) as usize * 192, MTLResourceOptions::StorageModePrivate)
+            d.newBufferWithLength_options(capacity * 192, MTLResourceOptions::StorageModePrivate)
                 .ok_or("continuation")
         };
         let counters = d
             .newBufferWithLength_options(4096, MTLResourceOptions::StorageModeShared)
             .ok_or("counts")?;
         let rank = || {
-            d.newBufferWithLength_options((w * h * group) as usize * 4, MTLResourceOptions::StorageModePrivate)
+            d.newBufferWithLength_options(capacity * 4, MTLResourceOptions::StorageModePrivate)
                 .ok_or("ranks")
         };
         let p = pipe("order_paths")?;
@@ -1119,6 +1137,7 @@ fn render_inner<'scope>(
     let mut times = vec![];
     let mut gpu = vec![];
     let mut stream_counts = vec![];
+    let mut submission_ms = Vec::new();
     let mut handoff = vec![];
     let mut probes = vec![];
     let mut shadows_ms = vec![];
@@ -1184,12 +1203,20 @@ fn render_inner<'scope>(
                 0
             };
             let sample = if profile { 0 } else { pass * group };
-            if let Some((active, ..)) = &continuations {
-                unsafe {
-                    active.contents().as_ptr().cast::<u8>().write_bytes(0, 4096);
+            // Deferred visibility uses a separate full-frame command. A wave
+            // instead owns one band through every bounce, reusing the queues
+            // only after the preceding command completed successfully.
+            let mut counts_by_depth = vec![0u32; stages - 1];
+            for command in 0..bands + u32::from(deferred) {
+                let phase = usize::from(command == bands);
+                let first_row = if phase == 0 { command * rows } else { 0 };
+                let height = rows.min(h - first_row);
+                let last = command + 1 == bands + u32::from(deferred);
+                if let Some((active, ..)) = &continuations {
+                    unsafe {
+                        active.contents().as_ptr().cast::<u8>().write_bytes(0, 4096);
+                    }
                 }
-            }
-            for phase in 0..=usize::from(deferred) {
                 let measured = autoreleasepool(|_| -> Result<f64> {
                     let mut cb = queue.commandBuffer().ok_or("frame")?;
                     let mut subtotal = 0.;
@@ -1202,7 +1229,8 @@ fn render_inner<'scope>(
                         Ok(())
                     };
                     for stage in 0..if phase == 0 { stages } else { 1 } {
-                        let params = [w, h, sample, spp, seed, nlights, mode, stage as u32];
+                        let offset = if wave { first_row } else { mode };
+                        let params = [w, h, sample, spp, seed, nlights, offset, stage as u32];
                         if stage > 0 {
                             let (active, _, ranks, order, sort, scan, args) = continuations.as_ref().unwrap();
                             let e = cb.computeCommandEncoder().ok_or("queue length")?;
@@ -1311,7 +1339,7 @@ fn render_inner<'scope>(
                                 MTLSize {
                                     width: w as usize,
                                     height: if phase == 0 || reconstruct {
-                                        (h * group) as usize
+                                        (height * group) as usize
                                     } else {
                                         h as usize
                                     },
@@ -1329,10 +1357,9 @@ fn render_inner<'scope>(
                             boundary(&mut cb, if phase == 1 { "visibility" } else { "trace_shade" }, stage)?;
                         }
                     }
-                    // Run once, after the last continuation or the deferred visibility pass.
-                    if let (true, Some((weights, accumulated, kernel))) =
-                        (phase == usize::from(deferred), &reconstruction)
-                    {
+                    // Neighbouring filter footprints can straddle a band edge.
+                    // Reconstruct exactly once from the complete sample group.
+                    if let (true, Some((weights, accumulated, kernel))) = (last, &reconstruction) {
                         let params = [w, h, sample, spp, seed, nlights, 0, 0];
                         let enc = cb.computeCommandEncoder().ok_or("reconstruct")?;
                         enc.setComputePipelineState(kernel);
@@ -1357,7 +1384,7 @@ fn render_inner<'scope>(
                         );
                         enc.endEncoding();
                     }
-                    if let Some(pipeline) = &fold {
+                    if let (true, Some(pipeline)) = (last, &fold) {
                         let pixels = w * h;
                         let enc = cb.computeCommandEncoder().ok_or("fold")?;
                         enc.setComputePipelineState(pipeline);
@@ -1403,20 +1430,24 @@ fn render_inner<'scope>(
                     }
                 }
                 busy += measured;
+                if !split && !profile {
+                    submission_ms.push(measured);
+                }
                 if phase == 1 {
                     shadow += measured;
                 }
-            }
-            if sample == 0 && mode == 0 {
                 if let Some((active, ..)) = &continuations {
-                    // The command buffer has completed. Each stage can only
-                    // enqueue one task per surviving path.
                     let n = unsafe { std::slice::from_raw_parts(active.contents().as_ptr().cast::<u32>(), stages + 1) };
-                    if n[stages] != 0 || n[1..].windows(2).any(|p| p[0] < p[1]) || n[1] > w * h * group {
+                    if n[stages] != 0 || n[1..].windows(2).any(|p| p[0] < p[1]) || n[1] > w * height * group {
                         return Err("invalid continuation counts".into());
                     }
-                    stream_counts.push(n[1..stages].to_vec());
+                    for (count, alive) in counts_by_depth.iter_mut().zip(&n[1..stages]) {
+                        *count += alive;
+                    }
                 }
+            }
+            if wave && sample == 0 {
+                stream_counts.push(counts_by_depth);
             }
             if sample == 0 || (sample + group) % 8 == 0 {
                 eprintln!("samples {} GPU {busy:.1} ms", sample + group);
@@ -1518,6 +1549,8 @@ fn render_inner<'scope>(
         Value::Null
     };
     let mut report = json!({"geometry_wait_ms":geometry_wait_ms,"bootstrap_ms":bootstrap_ms,"setup_ms":setup_ms,"timestamps":timestamps,"archive":cache,"staged":staged,"attribute_wait_ms":wait_ms,"texture_ms":texture_ms,"shared_filter":reconstruct,"effective_controls":effective,"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs});
+    report["wave_bands"] = json!(bands);
+    report["submission_ms"] = json!(submission_ms);
     if clean.is_some() {
         report["denoise_ms"] = json!(denoise_ms);
         report["denoiser"] = json!("metal_oidn");
@@ -1548,6 +1581,22 @@ mod tests {
             assert!(!homogeneous(&graph));
         }
         assert!(!homogeneous(&json!({})));
+    }
+
+    #[test]
+    fn wave_commands_bound_all_sample_lanes_even_on_the_last_band() {
+        for (w, h, lanes) in [(23, 17, 1), (2560, 1081, 2), (1920, 1080, 4), (4096, 63, 3)] {
+            for expensive in [false, true] {
+                let rows = wave_rows(w, h, lanes, expensive);
+                let budget = if expensive { 1 << 18 } else { 1 << 20 };
+                assert!(rows * w * lanes <= budget);
+                let covered = (0..h.div_ceil(rows))
+                    .flat_map(|band| band * rows..((band + 1) * rows).min(h));
+                assert!(covered.eq(0..h));
+            }
+        }
+        assert_eq!(wave_rows(1 << 19, 4, 1, true), 1);
+        assert_eq!(wave_rows(320, 180, 1, true), 180);
     }
 
     #[test]
