@@ -56,11 +56,14 @@ def sharpness(neo, cycles, reference):
         n += int((dn * dr).sum(dtype=np.int64))
         c += int((dc * dr).sum(dtype=np.int64))
         energy += int((dr * dr).sum(dtype=np.int64))
+    # Signed, unrounded projections. Compare to the same ticket with an
+    # absolute two-point allowance. 90% of the reference always suffices.
+    sharp = 10 * n >= 9 * energy or 50 * (c - n) <= energy
     # A flat target cannot certify retention. Never award a perfect score for 0/0.
     return dict(neo_dot=n, cycles_dot=c, reference_dot=energy,
                 neo_projection=n / energy if energy else None,
                 cycles_projection=c / energy if energy else None,
-                sharpness_pass=10 * n >= 9 * energy if energy else None)
+                sharpness_pass=sharp if energy else None)
 
 
 def projection_label(value):

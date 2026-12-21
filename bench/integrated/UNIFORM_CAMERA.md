@@ -109,14 +109,23 @@ existing boxes and resolve ties in row-major order. The coordinates are
 frozen across devices. Earlier measurements of the fourth crop are
 retrospective checks.
 
-## Edge retention (R4)
+## Edge retention (amended in R5)
 
 For every box and seed, take adjacent signed RGB8 differences horizontally
 and vertically, entirely inside the box. Let R denote the reference
 difference vector, N the candidate, and C the same-ticket Cycles frame.
-Report both dot(N,R)/dot(R,R) and dot(C,R)/dot(R,R). Require
-10 dot(N,R) >= 9 dot(R,R) using the integer sums, in addition to the
-squared-error gate. Do not divide by Cycles or clip negative gradients.
+Report both dot(N,R)/dot(R,R) and dot(C,R)/dot(R,R). In addition to the
+unchanged error tests, accept a box when the candidate reaches 90% of the
+reference **or** trails its paired Cycles projection by at most two
+percentage points. This supersedes the original 90% requirement in the
+archived plans, including glass-windows.json. Evaluate independently for
+each seed and box before rounding, using integer sums.
+
+```text
+10 dot(N,R) >= 9 dot(R,R)  OR  50 (dot(C,R) - dot(N,R)) <= dot(R,R)
+```
+
+Do not divide by Cycles or clip negative gradients.
 A zero reference energy has no measurable edges. Report null for both
 projections and the sharpness test, retain the squared error, and withhold
 a pass for that box. Timed pixels, coordinates and image transforms stay

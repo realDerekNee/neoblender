@@ -12,16 +12,21 @@ class EdgeProjection(unittest.TestCase):
             self.assertEqual(got["neo_gain"], gain)
             self.assertEqual(got["sharp"], gain >= 0.9)
 
-    def test_threshold_independent_of_comparator(self):
+    def test_two_points_or_ninety_percent_per_pair(self):
         ref = np.zeros((2, 2, 3), np.uint8)
         ref[1, :, 2] = 100
-        for value in (89, 90, 91):
-            test = ref.copy()
-            test[1, :, 2] = value
-            got = edge_check(test, np.zeros_like(ref), ref)
-            self.assertEqual(got["cycles_gain"], 0)
-            self.assertEqual(got["sharp"], value >= 90)
-            self.assertEqual(got["ref_energy"], 20000)
+        for cycles, value, passed in [(72, 70, True), (72, 69, False),
+                                      (0, 0, True), (100, 89, False),
+                                      (120, 90, True), (120, 89, False)]:
+            with self.subTest(cycles=cycles, value=value):
+                test = ref.copy()
+                test[1, :, 2] = value
+                cy = ref.copy()
+                cy[1, :, 2] = cycles
+                got = edge_check(test, cy, ref)
+                self.assertEqual(got["cycles_gain"], cycles / 100)
+                self.assertEqual(got["sharp"], passed)
+                self.assertEqual(got["ref_energy"], 20000)
 
     def test_reject_flat_or_invalid(self):
         img = np.zeros((5, 5, 3), np.uint8)

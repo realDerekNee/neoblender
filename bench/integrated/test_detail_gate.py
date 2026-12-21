@@ -60,6 +60,16 @@ class Details(unittest.TestCase):
             with self.assertRaises(ValueError):
                 gate.compare(*self.args, neo, cy, ref)
 
+    def test_same_ticket_margin_is_absolute_and_exact(self):
+        ref = np.array([[[0, 0, 0], [200, 0, 0]]], dtype=np.uint8)
+        cy = np.minimum(ref, 113)
+        for value, expected in [(108, False), (109, True), (110, True)]:
+            row = gate.sharpness(np.minimum(ref, value), cy, ref)
+            self.assertIs(row["sharpness_pass"], expected)
+        # A strong Cycles result cannot raise the independent 90% floor.
+        self.assertTrue(gate.sharpness(np.minimum(ref, 180), ref, ref)["sharpness_pass"])
+        self.assertIsNone(gate.sharpness(cy, ref, ref * 0)["sharpness_pass"])
+
     def test_projection_threshold_and_signed_gradients(self):
         # 3 channels, both axes, rising and falling edges, energy beyond int32.
         v = ((np.indices((192, 256)).sum(axis=0) % 2) * 200).astype(np.uint8)
@@ -82,7 +92,9 @@ class Details(unittest.TestCase):
                 image.paste((100, 50, 200), (x, y, x + 128, y1))
             image.save(ref)
             image.save(neo)
-            Image.new("RGB", image.size, "white").save(cy)
+            # Keep a measurable Cycles edge with high absolute error. A
+            # flat comparator would accept a flat candidate under the margin.
+            image.point(lambda value: 155 + value // 2).save(cy)
             self.assertTrue(gate.compare(*self.args, neo, cy, ref)["passed"])
             image.paste((0, 0, 0), boxes[-1][1])
             image.save(neo)
