@@ -1045,34 +1045,55 @@ inline float3 instance_bevel(SceneAS as,thread const SceneBuffers &b,ProjectHit 
     return node_unit(normal+node_unit(q.back?-sum:sum)-q.n);
 }
 
-inline float instance_ao(SceneAS as,thread const SceneBuffers &b,ProjectHit h,
-        thread const NodePoint &q,float3 n,float radius,uint mode,Sampler probe,constant uint *net){
+inline float2 instance_ao(SceneAS as,thread const SceneBuffers &b,ProjectHit h,
+        thread const NodePoint &q,float3 n,float2 radius,uint mode,Sampler probe,constant uint *net){
     if(mode&4u)n=-n;
     float3 x,y;make_frame(n,x,y);
-    uint samples=(mode>>4u)+1u,visible=0;
+    uint samples=(mode>>4u)+1u;
     uint group=probe.group,first=probe.sample_index*samples;
     probe.pixel_seed=hash_combine(probe.pixel_seed,0x414f5241u);
+    float2 visible=0.f;
+    bool paired=radius.y>0.f;
+    float farthest=max(radius.x,radius.y);
     for(uint j=0;j<samples;j++){
         probe.group=group;probe.sample_index=first+j;
         float2 u=next4(probe,net).xy;
         float3 d=to_world(sample_cos_hemisphere(u.x,u.y),x,y,n);
-        ray segment(surface_offset(q.p,q.ng,d),d,0.f,radius);
-        // Skip self and unrelated objects without committing them. An
-        // unrelated occluder may be closer than a valid local occluder.
+        ray segment(surface_offset(q.p,q.ng,d),d,0.f,farthest);
+#if !NB_ROUND
+        // Global AO needs only a blocker. For paired distances the nearest
+        // blocker answers both queries. Re-query self hits with filtering.
+        if(!(mode&8u)){
+            intersector<triangle_data,instancing,curve_data> tr;
+            tr.force_opacity(forced_opacity::opaque);
+            tr.accept_any_intersection(!paired);
+            auto hit=tr.intersect(segment,as,16u);
+            if(hit.type==intersection_type::none){visible+=1.f;continue;}
+            if(hit.instance_id!=h.instance_id || hit.primitive_id!=h.primitive_id){
+                visible+=select(float2(0),float2(1),radius<hit.distance);
+                continue;
+            }
+        }
+#endif
+        // A rejected self or non-local hit may hide a valid occluder.
         intersection_params ip;
         ip.force_opacity(forced_opacity::non_opaque);
         intersection_query<triangle_data,instancing,curve_data> it;
         it.reset(segment,as,(mode&8u)?63u:16u,ip);
-        bool blocked=false;
+        float nearest=INFINITY;
         while(it.next()){
             uint id=it.get_candidate_instance_id();
             if(id==h.instance_id && it.get_candidate_primitive_id()==h.primitive_id)continue;
             if((mode&8u) && !same_placement(b,h.instance_id,id))continue;
-            blocked=true;break;
+            if(!paired){nearest=0.f;break;}
+            float t=it.get_candidate_intersection_type()==intersection_type::curve?
+                it.get_candidate_curve_distance():it.get_candidate_triangle_distance();
+            nearest=min(nearest,t);
+            if(nearest<=min(radius.x,radius.y))break;
         }
-        visible+=uint(!blocked);
+        visible+=select(float2(0),float2(1),radius<nearest);
     }
-    return float(visible)/float(samples);
+    return visible/float(samples);
 }
 
 // Resolve each query as its instruction executes. Reading compacted
@@ -1081,6 +1102,7 @@ __attribute__((noinline)) device const float4 *eval_queries(SceneAS as,thread co
         thread const NodePoint &q,device const float4 *g,thread float4 *regs,
         Sampler stream,constant uint *net,float min_pdf){
     device const float4 *op=g+12;
+    float pairedAO=1.f;
     for(uint i=0;i<uint(g[11].x);i++){
         uint code=uint(op->x),mode=uint(op->y),len=uint(op->z),slot=uint(op->w);
         uint4 ids=uint4(op[1]);
@@ -1093,7 +1115,13 @@ __attribute__((noinline)) device const float4 *eval_queries(SceneAS as,thread co
                 uint count=uint(clamp(regs[ids.z].x,1.f,128.f));
                 value=radius>0.f && min_pdf>=8.f?instance_bevel(as,b,h,q,normal,radius,count,stream,net):normal;
             }else{
-                float ao=radius>0.f?instance_ao(as,b,h,q,normal,radius,mode,stream,net):1.f;
+                float second=op[3].w;
+                float ao=second<0.f?pairedAO:1.f;
+                if(second>=0.f && radius>0.f){
+                    float2 result=instance_ao(as,b,h,q,normal,float2(radius,second),mode,stream,net);
+                    ao=result.x;
+                    pairedAO=result.y;
+                }
                 value=((mode&1u)?float3(1):regs[ids.z].xyz)*ao;
             }
             regs[slot]=float4(value,1);
