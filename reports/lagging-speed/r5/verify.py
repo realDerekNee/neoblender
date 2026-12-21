@@ -145,6 +145,9 @@ def paired(prefix, *, cold=False, rect=False):
     assert {v["reference"] for v in films} == {read("speaker-source.csv")[0]["reference_raw_rgb_sha"]}
     assert len({v["ref_png"] for v in films}) == 1
     assert len(films) == len(expected_arms) * len(expected_seeds) * (2 if cold else 1)
+    artifacts = {row["variant"]: row for row in read("R22-binaries.csv")
+                 if row["example"] == "gpu_bench"}
+    camera_sha = read("speaker-source.csv")[0]["camera_source_sha"]
     by_pair = defaultdict(list)
     for v in films:
         label = v["arm"]
@@ -156,6 +159,10 @@ def paired(prefix, *, cold=False, rect=False):
         assert (v["rect"] == "1") == (rect and label == "B")
         embedded = rect or (label == "B" if cold else label in ("C", "D"))
         assert v["embedded"] == str(embedded)
+        variant = "r5portrect" if rect else ("r5portlive" if embedded else "r5native")
+        assert v["binary"] == artifacts[variant]["sha"]
+        assert artifacts[variant]["applied_camera"] == camera_sha
+        assert artifacts[variant]["revision"] == "028641c35c841e794cd58a94bfdc1b9d4212fd9b"
         assert bool(v["libs"]) == embedded and bool(v["source"]) != embedded
         for side in ("neo", "cy"):
             first = float(v[side + "_first"])
@@ -197,6 +204,10 @@ def paired(prefix, *, cold=False, rect=False):
         by_pair[seed, v["phase"]].append(v)
     for members in by_pair.values():
         assert {v["arm"] for v in members} == expected_arms and len(members) == len(expected_arms)
+        if not rect:
+            # Shading and precompilation preserve the scored frames.
+            for field in ("neo", "neo_png"):
+                assert len({v[field] for v in members if v["arm"] != "D"}) == 1
         for field in ("cy_first", "cy_saved", "cy_hot", "cycles", "cy_png", "cy_noise", "ticket"):
             assert len({v[field] for v in members}) == 1
     assert len(crops) == len(films) * len(WINDOWS)
@@ -213,12 +224,9 @@ def validate():
     for row in landing:
         assert row["tested"] == expected[row["path"]]
         assert (row["tested"] == row["integrated"]) == (row["identical"] == "True")
-    if (ROOT / "matched.csv").is_file():
-        paired("matched")
-    if (ROOT / "matched-cold.csv").is_file():
-        paired("matched-cold", cold=True)
-    if (ROOT / "matched-rect.csv").is_file():
-        paired("matched-rect", rect=True)
+    paired("matched")
+    paired("matched-cold", cold=True)
+    paired("matched-rect", rect=True)
     draws = set()
     total = 0
     leases = set()

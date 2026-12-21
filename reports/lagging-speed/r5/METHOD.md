@@ -21,3 +21,24 @@
 ## 记录的边界
 
 R4 独立复核、原 80 上限、首轮空缓存以及早期的统一相机诊断保留原始口径，见各表的机型、种子、调用数和开关。切换指示到达时，混合目标诊断票 80143-0 已进入队列。完成在途帧后作废并取消其余待跑的旧配置。没有把该票任何一次调用计入成绩。早期票 76225-0 的目标敏感性排查也未用作统一相机复测。
+
+## 在报告目录复核
+
+只需 Python 3.10 以上即可在已提交的报告目录离线运行下列检查。第一条核对采样直方图、每次墙钟、二进制及相机摘要、候选的相同输出、RGB8 整数点积、线性误差和每框判定。后两条从明细重排表格。未附原图时，离线脚本可以核实记录间的一致性，不能从摘要恢复像素。
+
+```sh
+python3 -B verify.py
+python3 -B boxes_table.py
+python3 -B tables_live.py . matched
+```
+
+如有本机保存的原始计时输出、锁队列记录、工程和参考图，可用 NumPy、Pillow 及统一包对应的 Python 环境从像素重新评分。下例中 INTEGRATED 指向 `028641c3` 的源目录，CAPTURES 指向本机留存的原始采集目录，OUT 指向独立空目录。没有任何渲染调用。
+
+```sh
+python3 -B compare_matched.py "$INTEGRATED" "$CAPTURES" "$OUT" uniformA uniformB
+python3 -B compare_matched.py "$INTEGRATED" "$CAPTURES" "$OUT" coldLive
+python3 -B compare_matched.py "$INTEGRATED" "$CAPTURES" "$OUT" rectA rectB
+python3 -B matched_chart.py "$CAPTURES" "$OUT"
+```
+
+[评分脚本](compare_matched.py)读取两端实际出图、程序校验值和日志，检查 GPU 队列的起止、竞争和接受记录。对应三组文件名前缀为 `matched`、`matched-cold`、`matched-rect`。[并排图程序](matched_chart.py)不重采样，逐块验证与原始裁切一致。原始工程和大体积浮点缓存未放进 Git。

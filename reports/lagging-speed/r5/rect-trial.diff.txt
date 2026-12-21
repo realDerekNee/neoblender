@@ -1,0 +1,66 @@
+--- a/crates/neoblender-render/src/metal_pt.rs
++++ b/crates/neoblender-render/src/metal_pt.rs
+@@ -1398,7 +1398,7 @@
+     fn cache_group(self) -> usize {
+         if self.lobe_limit != 0 {
+             debug_assert!(self.directional && !self.fixed_lobes && !self.inline_rays);
+-            debug_assert!(self.lobe_limit <= 3 && self.rect_entries == 0 && self.animation_lights == 0);
++            debug_assert!(self.lobe_limit <= 3 && self.rect_entries <= MAX_RECT_ENTRIES && self.animation_lights == 0);
+             debug_assert!(!self.emitters && !self.projected);
+             return (self.lobe_limit - 1) as usize;
+         }
+@@ -1775,6 +1775,7 @@
+     wf_emitters: OnceLock<WfSlots>,
+     /// Two packed layouts. Don't allocate new slots for ordinary materials.
+     wf_packed: OnceLock<WfSlots>,
++    wf_packed_rect: [OnceLock<WfSlots>; MAX_RECT_ENTRIES as usize],
+     wf_rig: [OnceLock<WfSlots>; 3],
+     /// Static lookup tables (identical for every render).
+     tab: Buffer,
+@@ -2224,6 +2225,11 @@
+                 (usize::from(shade.emitters), self.wf_spec.len())
+             };
+             self.wf_rig[bank].get_or_init(|| (0..n).map(|_| OnceLock::new()).collect())
++        } else if shade.lobe_limit != 0 && shade.rect_entries != 0 {
++            // Different exact light selection sizes require disjoint pipelines.
++            debug_assert!(!has_volume && !has_transmission && !shade.projected);
++            self.wf_packed_rect[shade.rect_entries as usize - 1]
++                .get_or_init(|| (0..(3 << 10)).map(|_| OnceLock::new()).collect())
+         } else if shade.lobe_limit != 0 {
+             debug_assert!(shade.lobe_limit <= 3 && (!has_transmission || shade.lobe_limit <= 2));
+             self.wf_packed
+@@ -2574,6 +2580,7 @@
+         wf_spec: (0..(WF_VARIANTS * if inline_mode()==0 { 1 } else { 2 })).map(|_| OnceLock::new()).collect(),
+         wf_emitters: OnceLock::new(),
+         wf_packed: OnceLock::new(),
++        wf_packed_rect: std::array::from_fn(|_| OnceLock::new()),
+         wf_rig: Default::default(),
+         tab,
+         sobol,
+@@ -6098,6 +6105,8 @@
+             directional || (core && simple && fixed && ordinary_lobes(&mats)),
+             match neoblender_ir::envvar::var("CORE_RECT").as_deref() {
+                 _ if directional => 1,
++                Err(_) if lobe_limit != 0 && !has_transmission && !has_volume && di == 0
++                    && neoblender_ir::envvar::var("STILL_OPAQUE_RECT").as_deref() == Ok("1") => 1,
+                 Ok("2") if core && di == 0 && !has_transmission && !has_volume => 2,
+                 Ok("1" | "2") if core && di == 0 => 1,
+                 // Constant loop bounds, same light proposals and PDFs.
+@@ -10731,6 +10740,17 @@
+             assert!(!std::ptr::eq(plain, triple));
+             assert!(std::ptr::eq(plain, opaque(n)));
+         }
++        let rect = |rect_entries| {
++            let shade = ShadeSpec { directional: true, lobe_limit: 3, rect_entries, ..Default::default() };
++            g.wf_spec(false, false, false, false, false, false, shade, false, false, 0).unwrap()
++        };
++        let small = rect(1);
++        let large = rect(MAX_RECT_ENTRIES);
++        assert!(!std::ptr::eq(triple, small));
++        assert!(!std::ptr::eq(small, large));
++        assert!(!std::ptr::eq(triple, large));
++        assert!(std::ptr::eq(small, rect(1)));
++        assert!(std::ptr::eq(large, rect(MAX_RECT_ENTRIES)));
+         assert!(std::ptr::eq(triple, opaque(3)));
+     });
+ }
