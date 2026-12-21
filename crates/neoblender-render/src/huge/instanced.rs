@@ -1066,6 +1066,9 @@ fn render_inner<'scope>(
     let mut times = vec![];
     let mut gpu = vec![];
     let mut stream_counts = vec![];
+    // A shader guard trips only on an invalid or exhausted walk.
+    // The frame must fail closed rather than publish incomplete lighting.
+    let fault = buf_with(d, &[0u32]).ok_or("walk status")?;
     let mut submissions = Vec::new();
     let mut handoff = vec![];
     let mut probes = vec![];
@@ -1085,7 +1088,7 @@ fn render_inner<'scope>(
         // More than 8 MiB of 64-byte instance records can also make a
         // camera wave expensive, even without material queries or fog.
         let mut camera =
-            crate::metal_budget::Bands::new(h, w * group, wave, shadows.scattering || c.placements > 131_072, false);
+            crate::metal_budget::Bands::camera(h, w * group, wave, c.placements > 131_072, shadows.scattering);
         let mut visibility = crate::metal_budget::Bands::new(h, w * group, false, false, true);
         // Every command from frame i-1 has completed, including resolve and
         // handoff. Only change shared storage inside this quiescent interval.
@@ -1268,6 +1271,7 @@ fn render_inner<'scope>(
                                 }
                                 enc.setAccelerationStructure_atBufferIndex(Some(&top), 0);
                                 enc.setBuffer_offset_atIndex(Some(&filter), 0, 18);
+                                enc.setBuffer_offset_atIndex(Some(&fault), 0, 28);
                                 enc.setBytes_length_atIndex(
                                     NonNull::from(&params).cast(),
                                     std::mem::size_of_val(&params),
@@ -1399,6 +1403,13 @@ fn render_inner<'scope>(
                         unsafe { pending.contents().as_ptr().cast::<u32>().write(0) };
                     }
                     let ms = submit(segment)?;
+                    // SAFETY: submit waits for all encoders which reference the shared word.
+                    let flags = unsafe { fault.contents().as_ptr().cast::<u32>().read() };
+                    if flags != 0 {
+                        return Err(format!(
+                            "instance walk guard {flags:#x} frame {i} group {pass} phase {phase} rows {first_row}+{height} segment {segment}"
+                        ));
+                    }
                     measured += ms;
                     if !split && !profile {
                         submissions.push((i, pass, phase, first_row, height, segment, ms));

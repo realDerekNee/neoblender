@@ -28,11 +28,25 @@ struct SceneBuffers{
     device const float4 *channels;
     device const float4 *programs;
     device const float *tables;
+    device atomic_uint *fault;
 #ifdef NB_REPLAY
     uint variant;
     device uint4 *counts;
 #endif
 };
+// Count every candidate, including filtered ribbon and non-local hits.
+// The driver owns each individual intersection call. These bounds apply
+// to work issued by the shader, never to the internals of a driver call.
+enum : uint {
+    NB_QUERY_LIMIT=4096u, NB_SHADOW_LIMIT=256u, NB_WALK_LIMIT=96u,
+    NB_BAD_QUERY=1u, NB_BAD_INTERVAL=2u, NB_BAD_RAY=4u, NB_WALK_EXHAUSTED=8u
+};
+inline void reject_walk(thread const SceneBuffers &b,uint reason){
+    atomic_fetch_or_explicit(b.fault,reason,memory_order_relaxed);
+}
+inline bool forward_hit(float prior,float distance,float next){
+    return distance>=prior && next>distance && isfinite(next);
+}
 // Reject self hits using the radius of the candidate strand, even for rays
 // leaving a different strand. A query makes progress through the BVH without
 // restarting an intersection at a rounded copy of the previous hit distance.
@@ -48,7 +62,8 @@ inline ProjectHit intersect_scene(SceneAS as,thread const SceneBuffers &b,ray r,
 #if NB_ROUND
     intersection_query<triangle_data,instancing,curve_data> it;
     it.reset(r,as,mask);
-    while(it.next()){
+    for(uint candidates=0;it.next();++candidates){
+        if(candidates==NB_QUERY_LIMIT){reject_walk(b,NB_BAD_QUERY);return ProjectHit{};}
         if(it.get_candidate_intersection_type()==intersection_type::curve &&
            accept_ribbon(b,it.get_candidate_instance_id(),it.get_candidate_primitive_id(),
                           it.get_candidate_curve_parameter(),it.get_candidate_curve_distance()))
@@ -278,7 +293,8 @@ __attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuf
     float3 diffuse=1;
 #endif
     uint crossed=0u;
-    while(it.next()){
+    for(uint candidates=0;it.next();++candidates){
+        if(candidates==NB_QUERY_LIMIT){reject_walk(b,NB_BAD_QUERY);return 0.f;}
         ProjectHit h={};
         h.type=it.get_candidate_intersection_type();
         h.instance_id=it.get_candidate_instance_id();
@@ -327,7 +343,9 @@ __attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuf
     // A shadow spawned inside a scattering region must traverse the remaining
     // distance in that region even when its very first crossing is an exit.
     float3 vis=1;float at=0;
-    for(uint j=0;j<=uint(b.cam[7].x);++j){
+    uint stop=uint(b.cam[7].x);
+    for(uint j=0;j<=stop;++j){
+        if(j>=NB_SHADOW_LIMIT){reject_walk(b,NB_BAD_QUERY);return 0.f;}
 #ifdef NB_REPLAY
         b.counts[0].y++;
 #endif
@@ -368,7 +386,10 @@ __attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuf
 #endif
         if(maxc(vis)<1.e-6f)return 0.f;
         }
-        at=hit.distance;r.min_distance=at+max(1.e-6f,at*8.f*FLT_EPSILON);
+        at=hit.distance;
+        float next=at+max(1.e-6f,at*8.f*FLT_EPSILON);
+        if(!forward_hit(r.min_distance,at,next)){reject_walk(b,NB_BAD_INTERVAL);return 0.f;}
+        r.min_distance=next;
         if(r.min_distance>=r.max_distance)return vis;
     }
     return 0.f;
@@ -610,7 +631,9 @@ __attribute__((noinline)) bool scatter_disk(SceneAS as,thread const SceneBuffers
     for(uint step=0;step<48u&&test.min_distance<test.max_distance;step++){
         auto h=intersect_scene(as,b,test,63u);
         if(h.type==intersection_type::none)break;
-        test.min_distance=h.distance+max(1.e-7f,h.distance*4.f*FLT_EPSILON);
+        float next=h.distance+max(1.e-7f,h.distance*4.f*FLT_EPSILON);
+        if(!forward_hit(test.min_distance,h.distance,next)){reject_walk(b,NB_BAD_INTERVAL);return false;}
+        test.min_distance=next;
         if(h.instance_id!=owner)continue;
         auto q=project_point(b,h,test,NodeRay{},float2(0));
         float3 jac=abs(float3(.5f*dot(n,q.ng),.25f*dot(x,q.ng),.25f*dot(y,q.ng)));
@@ -726,9 +749,10 @@ kernel void resolve_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[b
         device const Corner *corners [[buffer(6)]],device const float4 *points [[buffer(7)]],
         device const float4 *roots [[buffer(8)]],device const float *arcs [[buffer(9)]],
         device const float4 *channels [[buffer(10)]],device const float4 *programs [[buffer(11)]],
-        device const float *tables [[buffer(12)]],device Frame *film [[buffer(13)]],
+        device const float *tables [[buffer(12)]],device atomic_uint *fault [[buffer(28)]],
+        device Frame *film [[buffer(13)]],
         device const PendingLight *pending [[buffer(17)]],uint2 xy [[thread_position_in_grid]]){
-    SceneBuffers b={cam,lamps,geo,instances,corners,points,roots,arcs,channels,programs,tables};
+    SceneBuffers b={cam,lamps,geo,instances,corners,points,roots,arcs,channels,programs,tables,fault};
 #if NB_FOOTPRINT
     xy.y+=batch.firstRow*NB_GROUP;
     uint lane=xy.y%NB_GROUP;
@@ -861,7 +885,8 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         device const Corner *corners [[buffer(6)]],device const float4 *points [[buffer(7)]],
         device const float4 *roots [[buffer(8)]],device const float *arcs [[buffer(9)]],
         device const float4 *channels [[buffer(10)]],device const float4 *programs [[buffer(11)]],
-        device const float *tables [[buffer(12)]],device Frame *film [[buffer(13)]],
+        device const float *tables [[buffer(12)]],device atomic_uint *fault [[buffer(28)]],
+        device Frame *film [[buffer(13)]],
         constant uint *net [[buffer(14)]],device const float *filter [[buffer(18)]],
 #if NB_DEFER
         device PendingLight *pending [[buffer(17)]],
@@ -878,7 +903,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         device RayRecord *records [[buffer(15)]],device uint4 *counts [[buffer(16)]],
 #endif
         uint2 xy [[thread_position_in_grid]]){
-    SceneBuffers b={cam,lamps,geo,instances,corners,points,roots,arcs,channels,programs,tables};
+    SceneBuffers b={cam,lamps,geo,instances,corners,points,roots,arcs,channels,programs,tables,fault};
     // Only camera launches are local. Continuations recover absolute IDs.
 #if NB_DEFER
     uint localPath=xy.y*batch.w+xy.x;
@@ -990,7 +1015,13 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
     walk[localPath].step=0u;
 #endif
     float4 regs[NB_PROJECT_REGS];
-    for(uint step=first;step<96u;++step){
+    // A zero-length boundary can leave both the ray and its mask
+    // unchanged. Allow one retry, then report failure instead of
+    // silently returning a biased pixel or waiting for a device reset.
+    ray prior=r;
+    uint priorMask=mask,stalled=0;
+    uint step=first;
+    for(;step<NB_WALK_LIMIT;++step){
 #if NB_DEFER
         if(step==first+2u){
             walk[localPath]=WalkState{float4(r.origin,r.min_distance),float4(r.direction,r.max_distance),
@@ -1000,6 +1031,16 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             return;
         }
 #endif
+        if(!all(isfinite(r.origin)) || !all(isfinite(r.direction)) ||
+           !any(r.direction!=0.f) || !(r.min_distance>=0.f && r.max_distance>=r.min_distance)){
+            reject_walk(b,NB_BAD_RAY);return;
+        }
+        bool same=step!=first && mask==priorMask && all(prior.origin==r.origin) &&
+            all(prior.direction==r.direction) && prior.min_distance==r.min_distance &&
+            prior.max_distance==r.max_distance;
+        stalled=same?stalled+1u:0u;
+        if(stalled>=2u){reject_walk(b,NB_BAD_RAY);return;}
+        prior=r;priorMask=mask;
         // The BSDF direction at the last vertex is still a direct-light
         // sample. It can reach a lamp, environment or emissive surface, but
         // must never spawn a new scattering event beyond the bounce budget.
@@ -1334,6 +1375,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         }
         r=ray(surface_offset(p,ng,wo),wo,0.f,INFINITY);
     }
+    if(step==NB_WALK_LIMIT){reject_walk(b,NB_WALK_EXHAUSTED);return;}
     if(all(isfinite(L)))sum.rgb+=float4(L,alpha);
     sum.emit+=float4(emission,1);
     sum.ao+=float4(ao,1);
@@ -1355,9 +1397,10 @@ kernel void replay_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[bu
         device const Corner *corners [[buffer(6)]],device const float4 *points [[buffer(7)]],
         device const float4 *roots [[buffer(8)]],device const float *arcs [[buffer(9)]],
         device const float4 *channels [[buffer(10)]],device const float4 *programs [[buffer(11)]],
-        device const float *tables [[buffer(12)]],device float4 *result [[buffer(16)]],
+        device const float *tables [[buffer(12)]],device atomic_uint *fault [[buffer(28)]],
+        device float4 *result [[buffer(16)]],
         device const RayRecord *records [[buffer(15)]],uint2 xy [[thread_position_in_grid]]){
-    SceneBuffers b={cam,lamps,geo,instances,corners,points,roots,arcs,channels,programs,tables};
+    SceneBuffers b={cam,lamps,geo,instances,corners,points,roots,arcs,channels,programs,tables,fault};
     uint index=xy.y*batch.w+xy.x;
     float4 sum=0;
     uint mode=batch.pad0;

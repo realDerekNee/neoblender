@@ -127,6 +127,16 @@ impl Bands {
         }
     }
 
+    pub(crate) fn camera(height: u32, stride: u32, wave: bool, costly: bool, scattering: bool) -> Self {
+        let mut bands = Self::new(height, stride, wave, costly, false);
+        if wave && !costly && scattering {
+            // Medium segments add work at each crossing. Keep a smaller
+            // ceiling even when the first rows only see the background.
+            bands.rate.cap = 1 << 18;
+        }
+        bands
+    }
+
     pub(crate) fn start_group(&mut self, height: u32, packed: bool) {
         // A packed rectangle is dense again. Its job rows no longer
         // correspond to the same locations in the camera's cost map.
@@ -156,7 +166,13 @@ impl Bands {
     pub(crate) fn record(&mut self, first: u32, rows: u32, ms: f64) {
         let cost = if ms.is_finite() && ms > 0. { ms } else { LIMIT_MS };
         self.history[first as usize..(first + rows) as usize].fill((cost / rows as f64) as f32);
-        self.rate.observe(rows as usize * self.stride, ms);
+        let paths = rows as usize * self.stride;
+        // A wide full row can occupy barely over half of a path budget.
+        // Use the launchable (whole row) budget to judge a full band.
+        if paths <= self.rate.next && self.rate.next - paths < self.stride {
+            self.rate.restrict(paths);
+        }
+        self.rate.observe(paths, ms);
     }
 }
 
@@ -189,6 +205,22 @@ mod tests {
         }
         assert!(s.next(26, 74) <= 10);
         assert!(Bands::new(100, 1024, true, false, false).next(26, 74) > 10);
+    }
+
+    #[test]
+    fn whole_wide_rows_can_grow_but_short_tails_cannot() {
+        let mut s = Bands::new(65, 9000, false, false, false);
+        assert_eq!(s.next(0, 65), 1);
+        s.record(0, 1, 1.);
+        assert_eq!(s.next(1, 64), 2);
+        s.record(64, 1, 0.1);
+        assert_eq!(s.next(1, 64), 2);
+        let mut f = Bands::camera(130, 8192, true, false, true);
+        for _ in 0..6 {
+            let rows = f.next(0, 130);
+            f.record(0, rows, 0.5);
+        }
+        assert_eq!(f.next(0, 130), 32);
     }
 
     #[test]
