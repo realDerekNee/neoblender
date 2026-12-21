@@ -1,0 +1,304 @@
+[
+  {
+    "label": "stack",
+    "warm": 740.7945,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 45.652958,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 1.320875,
+      "first_denoise_ms": 496.943209,
+      "first_ms": 2490.688625,
+      "first_trace_ms": 1982.161542,
+      "h": 720,
+      "mode": "still",
+      "scene": "perfume_glass",
+      "spp": 320,
+      "trace_ms": 684.779042,
+      "w": 1280,
+      "warm_ms": 740.7945
+    },
+    "wall": 4.901519750012085,
+    "raw": "bf4dc51283a97dc5c54982806f308a1dc7f573c434b8d525f2cc8642e2e396f5",
+    "png": "33e76a6f7868b1b424c4d92541c6c5133d8190c95b83ca978eff5df0ade63879",
+    "hot": {
+      "cap": 320,
+      "denoise": [
+        45.652958,
+        45.801083,
+        42.812416999999996
+      ],
+      "ms": [
+        747.850875,
+        740.7945,
+        735.8445
+      ],
+      "seed": 365,
+      "trace": [
+        691.011709,
+        684.779042,
+        684.19175
+      ]
+    },
+    "scene": "perfume_glass",
+    "cap": 320,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.003",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "fd0f7ccc52c2637bf834dae33becccbefa2a91626498b1242311ec08cc73cb6c",
+    "active": [
+      [
+        "16",
+        "32.7"
+      ],
+      [
+        "32",
+        "30.0"
+      ],
+      [
+        "48",
+        "28.1"
+      ],
+      [
+        "64",
+        "26.6"
+      ],
+      [
+        "80",
+        "25.5"
+      ],
+      [
+        "96",
+        "24.6"
+      ],
+      [
+        "112",
+        "23.8"
+      ],
+      [
+        "128",
+        "23.1"
+      ],
+      [
+        "144",
+        "22.5"
+      ],
+      [
+        "160",
+        "22.0"
+      ],
+      [
+        "176",
+        "21.6"
+      ],
+      [
+        "192",
+        "21.2"
+      ],
+      [
+        "208",
+        "20.8"
+      ],
+      [
+        "224",
+        "20.5"
+      ],
+      [
+        "240",
+        "20.2"
+      ],
+      [
+        "256",
+        "19.9"
+      ],
+      [
+        "272",
+        "19.7"
+      ],
+      [
+        "288",
+        "19.4"
+      ],
+      [
+        "304",
+        "19.2"
+      ]
+    ],
+    "tag": "stacked-00-stack-365",
+    "owner": 29560,
+    "dark": 0.026433342009818478,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 9162 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.015, cache_hit false)"
+  },
+  {
+    "label": "guard",
+    "warm": 725.561959,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 42.791166,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 0.94,
+      "first_denoise_ms": 505.83599999999996,
+      "first_ms": 2434.5854170000002,
+      "first_trace_ms": 1918.922958,
+      "h": 720,
+      "mode": "still",
+      "scene": "perfume_glass",
+      "spp": 320,
+      "trace_ms": 673.337125,
+      "w": 1280,
+      "warm_ms": 725.561959
+    },
+    "wall": 4.623708749888465,
+    "raw": "bf4dc51283a97dc5c54982806f308a1dc7f573c434b8d525f2cc8642e2e396f5",
+    "png": "33e76a6f7868b1b424c4d92541c6c5133d8190c95b83ca978eff5df0ade63879",
+    "hot": {
+      "cap": 320,
+      "denoise": [
+        42.256125,
+        42.791166,
+        43.197541
+      ],
+      "ms": [
+        727.54525,
+        720.26375,
+        725.561959
+      ],
+      "seed": 365,
+      "trace": [
+        675.640625,
+        668.084667,
+        673.337125
+      ]
+    },
+    "scene": "perfume_glass",
+    "cap": 320,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.003",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "fd0f7ccc52c2637bf834dae33becccbefa2a91626498b1242311ec08cc73cb6c",
+    "active": [
+      [
+        "16",
+        "32.7"
+      ],
+      [
+        "32",
+        "30.0"
+      ],
+      [
+        "48",
+        "28.1"
+      ],
+      [
+        "64",
+        "26.6"
+      ],
+      [
+        "80",
+        "25.5"
+      ],
+      [
+        "96",
+        "24.6"
+      ],
+      [
+        "112",
+        "23.8"
+      ],
+      [
+        "128",
+        "23.1"
+      ],
+      [
+        "144",
+        "22.5"
+      ],
+      [
+        "160",
+        "22.0"
+      ],
+      [
+        "176",
+        "21.6"
+      ],
+      [
+        "192",
+        "21.2"
+      ],
+      [
+        "208",
+        "20.8"
+      ],
+      [
+        "224",
+        "20.5"
+      ],
+      [
+        "240",
+        "20.2"
+      ],
+      [
+        "256",
+        "19.9"
+      ],
+      [
+        "272",
+        "19.7"
+      ],
+      [
+        "288",
+        "19.4"
+      ],
+      [
+        "304",
+        "19.2"
+      ]
+    ],
+    "tag": "stacked-01-guard-365",
+    "owner": 29560,
+    "dark": 0.026433342009818478,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 9162 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.015, cache_hit false)"
+  }
+]

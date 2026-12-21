@@ -1,0 +1,2666 @@
+[
+  {
+    "label": "base",
+    "warm": 111.25725,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 6.4479999999999995,
+      "first_denoise_ms": 0.0,
+      "first_ms": 1427.976792,
+      "first_trace_ms": 1425.7765,
+      "h": 360,
+      "mode": "still",
+      "scene": "opaque",
+      "spp": 64,
+      "trace_ms": 109.39462499999999,
+      "w": 640,
+      "warm_ms": 111.25725
+    },
+    "wall": 1.8921972091775388,
+    "raw": "06357313ab669f0273543f11965af472bab6be80d62c63f3c1b5fe775ea97c27",
+    "png": "23232a35f4abe9f04c1460842fd2f301a2ccc2bb66ec0bbdcc1ef1072efbd2ca",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        111.814042,
+        110.851833,
+        111.25725,
+        110.907916
+      ],
+      "seed": 365,
+      "trace": [
+        109.6485,
+        109.156542,
+        109.39462499999999,
+        109.12774999999999
+      ]
+    },
+    "scene": "opaque",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0"
+    },
+    "source": "82183df140b1f412d133831c364abe6119453237f32fe6cb5860999c79376fbb",
+    "active": [],
+    "tag": "physics-00-base-365",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 18136 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.000, cache_hit false)"
+  },
+  {
+    "label": "guard",
+    "warm": 110.800709,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 7.117042,
+      "first_denoise_ms": 0.0,
+      "first_ms": 1510.536209,
+      "first_trace_ms": 1507.630917,
+      "h": 360,
+      "mode": "still",
+      "scene": "opaque",
+      "spp": 64,
+      "trace_ms": 109.14500000000001,
+      "w": 640,
+      "warm_ms": 110.800709
+    },
+    "wall": 1.9774211659096181,
+    "raw": "06357313ab669f0273543f11965af472bab6be80d62c63f3c1b5fe775ea97c27",
+    "png": "23232a35f4abe9f04c1460842fd2f301a2ccc2bb66ec0bbdcc1ef1072efbd2ca",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        112.46237500000001,
+        110.75812499999999,
+        110.679583,
+        110.800709
+      ],
+      "seed": 365,
+      "trace": [
+        110.569708,
+        109.03170800000001,
+        109.12008300000001,
+        109.14500000000001
+      ]
+    },
+    "scene": "opaque",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0"
+    },
+    "source": "82183df140b1f412d133831c364abe6119453237f32fe6cb5860999c79376fbb",
+    "active": [],
+    "tag": "physics-01-guard-365",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 18136 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.000, cache_hit false)"
+  },
+  {
+    "label": "guard",
+    "warm": 13.207625,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 0.189333,
+      "first_denoise_ms": 0.0,
+      "first_ms": 267.16525,
+      "first_trace_ms": 264.956167,
+      "h": 360,
+      "mode": "still",
+      "scene": "plane",
+      "spp": 64,
+      "trace_ms": 11.654292,
+      "w": 640,
+      "warm_ms": 13.207625
+    },
+    "wall": 0.3295129160396755,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        13.284208000000001,
+        13.207625,
+        12.761916999999999,
+        12.686625
+      ],
+      "seed": 365,
+      "trace": [
+        11.654292,
+        12.007875,
+        11.608583000000001,
+        11.477083
+      ]
+    },
+    "scene": "plane",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.01"
+    },
+    "source": "0e4dbed7d774970cd056bb67ddde274b2934aaf5b3ce688f46695eb5bde6b187",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "tag": "physics-02-guard-365",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.050, cache_hit false)"
+  },
+  {
+    "label": "base",
+    "warm": 13.980333,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 0.114833,
+      "first_denoise_ms": 0.0,
+      "first_ms": 1326.002333,
+      "first_trace_ms": 1324.0138749999999,
+      "h": 360,
+      "mode": "still",
+      "scene": "plane",
+      "spp": 64,
+      "trace_ms": 12.107834,
+      "w": 640,
+      "warm_ms": 13.980333
+    },
+    "wall": 1.3914721249602735,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        13.980333,
+        14.315125,
+        13.167667,
+        12.953792
+      ],
+      "seed": 365,
+      "trace": [
+        12.107834,
+        12.953959,
+        11.806624999999999,
+        11.658792
+      ]
+    },
+    "scene": "plane",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.01"
+    },
+    "source": "0e4dbed7d774970cd056bb67ddde274b2934aaf5b3ce688f46695eb5bde6b187",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "tag": "physics-03-base-365",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.050, cache_hit false)"
+  },
+  {
+    "label": "guard",
+    "warm": 110.8145,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 6.979833,
+      "first_denoise_ms": 0.0,
+      "first_ms": 1500.3550420000001,
+      "first_trace_ms": 1497.580834,
+      "h": 360,
+      "mode": "still",
+      "scene": "opaque",
+      "spp": 64,
+      "trace_ms": 109.04562499999999,
+      "w": 640,
+      "warm_ms": 110.8145
+    },
+    "wall": 1.9639216251671314,
+    "raw": "06357313ab669f0273543f11965af472bab6be80d62c63f3c1b5fe775ea97c27",
+    "png": "23232a35f4abe9f04c1460842fd2f301a2ccc2bb66ec0bbdcc1ef1072efbd2ca",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        111.66104200000001,
+        110.8145,
+        110.281959,
+        110.571333
+      ],
+      "seed": 365,
+      "trace": [
+        109.756833,
+        109.04562499999999,
+        108.72095800000001,
+        108.900375
+      ]
+    },
+    "scene": "opaque",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0"
+    },
+    "source": "82183df140b1f412d133831c364abe6119453237f32fe6cb5860999c79376fbb",
+    "active": [],
+    "tag": "physics-04-guard-365",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 18136 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.000, cache_hit false)",
+    "same_as": "physics-01-guard-365"
+  },
+  {
+    "label": "base",
+    "warm": 112.46625,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 6.285125,
+      "first_denoise_ms": 0.0,
+      "first_ms": 1398.9959999999999,
+      "first_trace_ms": 1396.401375,
+      "h": 360,
+      "mode": "still",
+      "scene": "opaque",
+      "spp": 64,
+      "trace_ms": 110.61291700000001,
+      "w": 640,
+      "warm_ms": 112.46625
+    },
+    "wall": 1.8866064590401947,
+    "raw": "06357313ab669f0273543f11965af472bab6be80d62c63f3c1b5fe775ea97c27",
+    "png": "23232a35f4abe9f04c1460842fd2f301a2ccc2bb66ec0bbdcc1ef1072efbd2ca",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        133.06895799999998,
+        112.46625,
+        111.75320900000001,
+        111.750792
+      ],
+      "seed": 365,
+      "trace": [
+        122.169208,
+        110.61291700000001,
+        109.883542,
+        110.11883399999999
+      ]
+    },
+    "scene": "opaque",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0"
+    },
+    "source": "82183df140b1f412d133831c364abe6119453237f32fe6cb5860999c79376fbb",
+    "active": [],
+    "tag": "physics-05-base-365",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 18136 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.000, cache_hit false)",
+    "same_as": "physics-00-base-365"
+  },
+  {
+    "label": "base",
+    "warm": 13.293792,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 0.144958,
+      "first_denoise_ms": 0.0,
+      "first_ms": 284.894834,
+      "first_trace_ms": 283.04816700000003,
+      "h": 360,
+      "mode": "still",
+      "scene": "plane",
+      "spp": 64,
+      "trace_ms": 12.013124999999999,
+      "w": 640,
+      "warm_ms": 13.293792
+    },
+    "wall": 0.3487654160708189,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        13.106541,
+        13.348584,
+        13.293792,
+        12.942542
+      ],
+      "seed": 365,
+      "trace": [
+        11.245291,
+        12.04275,
+        12.013124999999999,
+        11.62075
+      ]
+    },
+    "scene": "plane",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.01"
+    },
+    "source": "0e4dbed7d774970cd056bb67ddde274b2934aaf5b3ce688f46695eb5bde6b187",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "tag": "physics-06-base-365",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.050, cache_hit false)",
+    "same_as": "physics-03-base-365"
+  },
+  {
+    "label": "guard",
+    "warm": 13.5305,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 0.14575,
+      "first_denoise_ms": 0.0,
+      "first_ms": 1218.08575,
+      "first_trace_ms": 1215.966792,
+      "h": 360,
+      "mode": "still",
+      "scene": "plane",
+      "spp": 64,
+      "trace_ms": 11.979750000000001,
+      "w": 640,
+      "warm_ms": 13.5305
+    },
+    "wall": 1.284493250073865,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        13.760959,
+        13.23375,
+        13.5305,
+        13.378541
+      ],
+      "seed": 365,
+      "trace": [
+        11.932333,
+        11.844209,
+        12.160625,
+        11.979750000000001
+      ]
+    },
+    "scene": "plane",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.01"
+    },
+    "source": "0e4dbed7d774970cd056bb67ddde274b2934aaf5b3ce688f46695eb5bde6b187",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "tag": "physics-07-guard-365",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.050, cache_hit false)",
+    "same_as": "physics-02-guard-365"
+  },
+  {
+    "label": "base",
+    "warm": 111.104,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 7.1681669999999995,
+      "first_denoise_ms": 0.0,
+      "first_ms": 1439.4069169999998,
+      "first_trace_ms": 1436.9907500000002,
+      "h": 360,
+      "mode": "still",
+      "scene": "opaque",
+      "spp": 64,
+      "trace_ms": 109.286709,
+      "w": 640,
+      "warm_ms": 111.104
+    },
+    "wall": 1.903908333973959,
+    "raw": "261686f9b8ebcc2ae507c95cb3e1363d84bfbc4ab93e9b41b3257e095084e406",
+    "png": "ea59d9994c76db4cee7183c621e82beea09763a9a9d31ab9c911fb0f5fded92e",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        111.08433299999999,
+        111.43662499999999,
+        110.9725,
+        111.104
+      ],
+      "seed": 2027,
+      "trace": [
+        109.004084,
+        109.53112499999999,
+        109.286709,
+        109.216917
+      ]
+    },
+    "scene": "opaque",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0"
+    },
+    "source": "82183df140b1f412d133831c364abe6119453237f32fe6cb5860999c79376fbb",
+    "active": [],
+    "tag": "physics-08-base-2027",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 18136 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.000, cache_hit false)"
+  },
+  {
+    "label": "guard",
+    "warm": 110.848917,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 6.803083,
+      "first_denoise_ms": 0.0,
+      "first_ms": 1427.061584,
+      "first_trace_ms": 1424.366458,
+      "h": 360,
+      "mode": "still",
+      "scene": "opaque",
+      "spp": 64,
+      "trace_ms": 108.898625,
+      "w": 640,
+      "warm_ms": 110.848917
+    },
+    "wall": 1.8910012079868466,
+    "raw": "261686f9b8ebcc2ae507c95cb3e1363d84bfbc4ab93e9b41b3257e095084e406",
+    "png": "ea59d9994c76db4cee7183c621e82beea09763a9a9d31ab9c911fb0f5fded92e",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        110.848917,
+        111.83479200000001,
+        110.32333299999999,
+        110.613709
+      ],
+      "seed": 2027,
+      "trace": [
+        108.898625,
+        110.035875,
+        108.62875,
+        108.796667
+      ]
+    },
+    "scene": "opaque",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0"
+    },
+    "source": "82183df140b1f412d133831c364abe6119453237f32fe6cb5860999c79376fbb",
+    "active": [],
+    "tag": "physics-09-guard-2027",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 18136 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.000, cache_hit false)"
+  },
+  {
+    "label": "guard",
+    "warm": 12.8775,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 0.14525000000000002,
+      "first_denoise_ms": 0.0,
+      "first_ms": 126.46595799999999,
+      "first_trace_ms": 124.641583,
+      "h": 360,
+      "mode": "still",
+      "scene": "plane",
+      "spp": 64,
+      "trace_ms": 11.541875,
+      "w": 640,
+      "warm_ms": 12.8775
+    },
+    "wall": 0.18823662493377924,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        12.916749999999999,
+        12.637,
+        12.8775,
+        12.84225
+      ],
+      "seed": 2027,
+      "trace": [
+        11.458292,
+        11.541875,
+        11.500958,
+        11.565459
+      ]
+    },
+    "scene": "plane",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.01"
+    },
+    "source": "0e4dbed7d774970cd056bb67ddde274b2934aaf5b3ce688f46695eb5bde6b187",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "tag": "physics-10-guard-2027",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.050, cache_hit false)"
+  },
+  {
+    "label": "base",
+    "warm": 13.200792,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 0.199292,
+      "first_denoise_ms": 0.0,
+      "first_ms": 1313.685709,
+      "first_trace_ms": 1311.652917,
+      "h": 360,
+      "mode": "still",
+      "scene": "plane",
+      "spp": 64,
+      "trace_ms": 11.83675,
+      "w": 640,
+      "warm_ms": 13.200792
+    },
+    "wall": 1.3779926251154393,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        13.916,
+        12.911083999999999,
+        13.056750000000001,
+        13.200792
+      ],
+      "seed": 2027,
+      "trace": [
+        12.337333000000001,
+        11.715625000000001,
+        11.476040999999999,
+        11.83675
+      ]
+    },
+    "scene": "plane",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.01"
+    },
+    "source": "0e4dbed7d774970cd056bb67ddde274b2934aaf5b3ce688f46695eb5bde6b187",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "tag": "physics-11-base-2027",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.050, cache_hit false)"
+  },
+  {
+    "label": "guard",
+    "warm": 110.437375,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 6.130375000000001,
+      "first_denoise_ms": 0.0,
+      "first_ms": 1343.106375,
+      "first_trace_ms": 1340.787917,
+      "h": 360,
+      "mode": "still",
+      "scene": "opaque",
+      "spp": 64,
+      "trace_ms": 108.929,
+      "w": 640,
+      "warm_ms": 110.437375
+    },
+    "wall": 1.8034270000644028,
+    "raw": "261686f9b8ebcc2ae507c95cb3e1363d84bfbc4ab93e9b41b3257e095084e406",
+    "png": "ea59d9994c76db4cee7183c621e82beea09763a9a9d31ab9c911fb0f5fded92e",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        110.172042,
+        110.437375,
+        109.947583,
+        110.77991700000001
+      ],
+      "seed": 2027,
+      "trace": [
+        108.258583,
+        108.929,
+        108.47125000000001,
+        109.111375
+      ]
+    },
+    "scene": "opaque",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0"
+    },
+    "source": "82183df140b1f412d133831c364abe6119453237f32fe6cb5860999c79376fbb",
+    "active": [],
+    "tag": "physics-12-guard-2027",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 18136 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.000, cache_hit false)",
+    "same_as": "physics-09-guard-2027"
+  },
+  {
+    "label": "base",
+    "warm": 111.105792,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 6.649666,
+      "first_denoise_ms": 0.0,
+      "first_ms": 1425.943791,
+      "first_trace_ms": 1423.88175,
+      "h": 360,
+      "mode": "still",
+      "scene": "opaque",
+      "spp": 64,
+      "trace_ms": 109.137333,
+      "w": 640,
+      "warm_ms": 111.105792
+    },
+    "wall": 1.8879759169649333,
+    "raw": "261686f9b8ebcc2ae507c95cb3e1363d84bfbc4ab93e9b41b3257e095084e406",
+    "png": "ea59d9994c76db4cee7183c621e82beea09763a9a9d31ab9c911fb0f5fded92e",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        110.170458,
+        110.599208,
+        111.113375,
+        111.105792
+      ],
+      "seed": 2027,
+      "trace": [
+        108.474667,
+        109.137333,
+        109.256292,
+        109.107125
+      ]
+    },
+    "scene": "opaque",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0"
+    },
+    "source": "82183df140b1f412d133831c364abe6119453237f32fe6cb5860999c79376fbb",
+    "active": [],
+    "tag": "physics-13-base-2027",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 18136 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.000, cache_hit false)",
+    "same_as": "physics-08-base-2027"
+  },
+  {
+    "label": "base",
+    "warm": 12.847124999999998,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 0.11433399999999999,
+      "first_denoise_ms": 0.0,
+      "first_ms": 252.873334,
+      "first_trace_ms": 251.25770800000004,
+      "h": 360,
+      "mode": "still",
+      "scene": "plane",
+      "spp": 64,
+      "trace_ms": 11.575958,
+      "w": 640,
+      "warm_ms": 12.847124999999998
+    },
+    "wall": 0.3143389169126749,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        13.225584,
+        12.455582999999999,
+        12.847124999999998,
+        12.674084
+      ],
+      "seed": 2027,
+      "trace": [
+        11.928459,
+        11.416834000000001,
+        11.536792,
+        11.575958
+      ]
+    },
+    "scene": "plane",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.01"
+    },
+    "source": "0e4dbed7d774970cd056bb67ddde274b2934aaf5b3ce688f46695eb5bde6b187",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "tag": "physics-14-base-2027",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.050, cache_hit false)",
+    "same_as": "physics-11-base-2027"
+  },
+  {
+    "label": "guard",
+    "warm": 12.713375000000001,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 0.104583,
+      "first_denoise_ms": 0.0,
+      "first_ms": 253.98979100000003,
+      "first_trace_ms": 252.281208,
+      "h": 360,
+      "mode": "still",
+      "scene": "plane",
+      "spp": 64,
+      "trace_ms": 11.695958,
+      "w": 640,
+      "warm_ms": 12.713375000000001
+    },
+    "wall": 0.31509329192340374,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        14.297291,
+        12.282207999999999,
+        12.713375000000001,
+        12.357334
+      ],
+      "seed": 2027,
+      "trace": [
+        12.609,
+        11.274958,
+        11.695958,
+        11.369459
+      ]
+    },
+    "scene": "plane",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.01"
+    },
+    "source": "0e4dbed7d774970cd056bb67ddde274b2934aaf5b3ce688f46695eb5bde6b187",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "tag": "physics-15-guard-2027",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.050, cache_hit false)",
+    "same_as": "physics-10-guard-2027"
+  },
+  {
+    "label": "base",
+    "warm": 110.385708,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 6.133667,
+      "first_denoise_ms": 0.0,
+      "first_ms": 348.532083,
+      "first_trace_ms": 346.45858400000003,
+      "h": 360,
+      "mode": "still",
+      "scene": "opaque",
+      "spp": 64,
+      "trace_ms": 108.742084,
+      "w": 640,
+      "warm_ms": 110.385708
+    },
+    "wall": 0.8066663749050349,
+    "raw": "06357313ab669f0273543f11965af472bab6be80d62c63f3c1b5fe775ea97c27",
+    "png": "23232a35f4abe9f04c1460842fd2f301a2ccc2bb66ec0bbdcc1ef1072efbd2ca",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        109.692792,
+        110.385708,
+        110.427834,
+        110.005541
+      ],
+      "seed": 365,
+      "trace": [
+        108.0145,
+        108.742084,
+        108.96175,
+        107.98108300000001
+      ]
+    },
+    "scene": "opaque",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0"
+    },
+    "source": "82183df140b1f412d133831c364abe6119453237f32fe6cb5860999c79376fbb",
+    "active": [],
+    "tag": "physics-16-base-365",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 18136 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.000, cache_hit false)",
+    "same_as": "physics-00-base-365"
+  },
+  {
+    "label": "guard",
+    "warm": 109.995833,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 6.341791000000001,
+      "first_denoise_ms": 0.0,
+      "first_ms": 347.680875,
+      "first_trace_ms": 345.62183400000004,
+      "h": 360,
+      "mode": "still",
+      "scene": "opaque",
+      "spp": 64,
+      "trace_ms": 108.361959,
+      "w": 640,
+      "warm_ms": 109.995833
+    },
+    "wall": 0.8055661250837147,
+    "raw": "06357313ab669f0273543f11965af472bab6be80d62c63f3c1b5fe775ea97c27",
+    "png": "23232a35f4abe9f04c1460842fd2f301a2ccc2bb66ec0bbdcc1ef1072efbd2ca",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        109.83775,
+        109.995833,
+        109.86175,
+        110.739417
+      ],
+      "seed": 365,
+      "trace": [
+        108.07870899999999,
+        108.361959,
+        108.34,
+        108.975792
+      ]
+    },
+    "scene": "opaque",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0"
+    },
+    "source": "82183df140b1f412d133831c364abe6119453237f32fe6cb5860999c79376fbb",
+    "active": [],
+    "tag": "physics-17-guard-365",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 18136 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.000, cache_hit false)",
+    "same_as": "physics-01-guard-365"
+  },
+  {
+    "label": "guard",
+    "warm": 12.520708,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 0.109833,
+      "first_denoise_ms": 0.0,
+      "first_ms": 247.41116599999998,
+      "first_trace_ms": 245.787166,
+      "h": 360,
+      "mode": "still",
+      "scene": "plane",
+      "spp": 64,
+      "trace_ms": 11.433959,
+      "w": 640,
+      "warm_ms": 12.520708
+    },
+    "wall": 0.30744112515822053,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        12.466792000000002,
+        12.520708,
+        12.757624999999999,
+        12.25075
+      ],
+      "seed": 365,
+      "trace": [
+        11.2605,
+        11.433959,
+        11.759375,
+        11.217375
+      ]
+    },
+    "scene": "plane",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.01"
+    },
+    "source": "0e4dbed7d774970cd056bb67ddde274b2934aaf5b3ce688f46695eb5bde6b187",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "tag": "physics-18-guard-365",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.050, cache_hit false)",
+    "same_as": "physics-02-guard-365"
+  },
+  {
+    "label": "base",
+    "warm": 12.393540999999999,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 0.110166,
+      "first_denoise_ms": 0.0,
+      "first_ms": 90.800125,
+      "first_trace_ms": 89.216666,
+      "h": 360,
+      "mode": "still",
+      "scene": "plane",
+      "spp": 64,
+      "trace_ms": 11.322000000000001,
+      "w": 640,
+      "warm_ms": 12.393540999999999
+    },
+    "wall": 0.15039720805361867,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        13.027917,
+        12.393540999999999,
+        12.18525,
+        12.332167
+      ],
+      "seed": 365,
+      "trace": [
+        11.87175,
+        11.312625,
+        11.111625,
+        11.322000000000001
+      ]
+    },
+    "scene": "plane",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.01"
+    },
+    "source": "0e4dbed7d774970cd056bb67ddde274b2934aaf5b3ce688f46695eb5bde6b187",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "tag": "physics-19-base-365",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.050, cache_hit false)",
+    "same_as": "physics-03-base-365"
+  },
+  {
+    "label": "guard",
+    "warm": 109.98558299999999,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 6.3088750000000005,
+      "first_denoise_ms": 0.0,
+      "first_ms": 356.409334,
+      "first_trace_ms": 354.298541,
+      "h": 360,
+      "mode": "still",
+      "scene": "opaque",
+      "spp": 64,
+      "trace_ms": 108.271375,
+      "w": 640,
+      "warm_ms": 109.98558299999999
+    },
+    "wall": 0.8159139170311391,
+    "raw": "06357313ab669f0273543f11965af472bab6be80d62c63f3c1b5fe775ea97c27",
+    "png": "23232a35f4abe9f04c1460842fd2f301a2ccc2bb66ec0bbdcc1ef1072efbd2ca",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        112.059083,
+        109.98558299999999,
+        109.7,
+        109.631291
+      ],
+      "seed": 365,
+      "trace": [
+        110.2855,
+        108.271375,
+        108.22191600000001,
+        108.075541
+      ]
+    },
+    "scene": "opaque",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0"
+    },
+    "source": "82183df140b1f412d133831c364abe6119453237f32fe6cb5860999c79376fbb",
+    "active": [],
+    "tag": "physics-20-guard-365",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 18136 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.000, cache_hit false)",
+    "same_as": "physics-01-guard-365"
+  },
+  {
+    "label": "base",
+    "warm": 110.44475,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 6.982375,
+      "first_denoise_ms": 0.0,
+      "first_ms": 359.06937500000004,
+      "first_trace_ms": 356.239084,
+      "h": 360,
+      "mode": "still",
+      "scene": "opaque",
+      "spp": 64,
+      "trace_ms": 108.55991700000001,
+      "w": 640,
+      "warm_ms": 110.44475
+    },
+    "wall": 0.8194125001318753,
+    "raw": "06357313ab669f0273543f11965af472bab6be80d62c63f3c1b5fe775ea97c27",
+    "png": "23232a35f4abe9f04c1460842fd2f301a2ccc2bb66ec0bbdcc1ef1072efbd2ca",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        111.505708,
+        110.01275000000001,
+        110.221708,
+        110.44475
+      ],
+      "seed": 365,
+      "trace": [
+        109.424458,
+        108.363375,
+        108.317416,
+        108.55991700000001
+      ]
+    },
+    "scene": "opaque",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0"
+    },
+    "source": "82183df140b1f412d133831c364abe6119453237f32fe6cb5860999c79376fbb",
+    "active": [],
+    "tag": "physics-21-base-365",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 18136 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.000, cache_hit false)",
+    "same_as": "physics-00-base-365"
+  },
+  {
+    "label": "base",
+    "warm": 12.834792,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 0.145625,
+      "first_denoise_ms": 0.0,
+      "first_ms": 97.486125,
+      "first_trace_ms": 95.07870799999999,
+      "h": 360,
+      "mode": "still",
+      "scene": "plane",
+      "spp": 64,
+      "trace_ms": 11.679667,
+      "w": 640,
+      "warm_ms": 12.834792
+    },
+    "wall": 0.15947599988430738,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        13.191916999999998,
+        12.834792,
+        12.831999999999999,
+        12.528542
+      ],
+      "seed": 365,
+      "trace": [
+        11.679667,
+        11.7485,
+        11.616708,
+        11.449042
+      ]
+    },
+    "scene": "plane",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.01"
+    },
+    "source": "0e4dbed7d774970cd056bb67ddde274b2934aaf5b3ce688f46695eb5bde6b187",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "tag": "physics-22-base-365",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.050, cache_hit false)",
+    "same_as": "physics-03-base-365"
+  },
+  {
+    "label": "guard",
+    "warm": 12.951458,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 0.114417,
+      "first_denoise_ms": 0.0,
+      "first_ms": 259.41912499999995,
+      "first_trace_ms": 257.781083,
+      "h": 360,
+      "mode": "still",
+      "scene": "plane",
+      "spp": 64,
+      "trace_ms": 11.704333,
+      "w": 640,
+      "warm_ms": 12.951458
+    },
+    "wall": 0.32051154086366296,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        12.95,
+        12.951458,
+        12.533458000000001,
+        12.98375
+      ],
+      "seed": 365,
+      "trace": [
+        11.704333,
+        11.886375,
+        11.388209,
+        11.519917
+      ]
+    },
+    "scene": "plane",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.01"
+    },
+    "source": "0e4dbed7d774970cd056bb67ddde274b2934aaf5b3ce688f46695eb5bde6b187",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "tag": "physics-23-guard-365",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.050, cache_hit false)",
+    "same_as": "physics-02-guard-365"
+  },
+  {
+    "label": "base",
+    "warm": 110.10725000000001,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 6.1430419999999994,
+      "first_denoise_ms": 0.0,
+      "first_ms": 356.821125,
+      "first_trace_ms": 354.624792,
+      "h": 360,
+      "mode": "still",
+      "scene": "opaque",
+      "spp": 64,
+      "trace_ms": 108.499041,
+      "w": 640,
+      "warm_ms": 110.10725000000001
+    },
+    "wall": 0.8150301249697804,
+    "raw": "261686f9b8ebcc2ae507c95cb3e1363d84bfbc4ab93e9b41b3257e095084e406",
+    "png": "ea59d9994c76db4cee7183c621e82beea09763a9a9d31ab9c911fb0f5fded92e",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        109.77445800000001,
+        111.047833,
+        110.10725000000001,
+        110.08262500000001
+      ],
+      "seed": 2027,
+      "trace": [
+        108.017583,
+        109.354584,
+        108.01912499999999,
+        108.499041
+      ]
+    },
+    "scene": "opaque",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0"
+    },
+    "source": "82183df140b1f412d133831c364abe6119453237f32fe6cb5860999c79376fbb",
+    "active": [],
+    "tag": "physics-24-base-2027",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 18136 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.000, cache_hit false)",
+    "same_as": "physics-08-base-2027"
+  },
+  {
+    "label": "guard",
+    "warm": 109.93733399999999,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 6.991625,
+      "first_denoise_ms": 0.0,
+      "first_ms": 349.245833,
+      "first_trace_ms": 347.045125,
+      "h": 360,
+      "mode": "still",
+      "scene": "opaque",
+      "spp": 64,
+      "trace_ms": 108.427625,
+      "w": 640,
+      "warm_ms": 109.93733399999999
+    },
+    "wall": 0.807232707971707,
+    "raw": "261686f9b8ebcc2ae507c95cb3e1363d84bfbc4ab93e9b41b3257e095084e406",
+    "png": "ea59d9994c76db4cee7183c621e82beea09763a9a9d31ab9c911fb0f5fded92e",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        109.851458,
+        109.93733399999999,
+        110.496542,
+        109.748
+      ],
+      "seed": 2027,
+      "trace": [
+        108.16983300000001,
+        108.427625,
+        108.476583,
+        108.284208
+      ]
+    },
+    "scene": "opaque",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0"
+    },
+    "source": "82183df140b1f412d133831c364abe6119453237f32fe6cb5860999c79376fbb",
+    "active": [],
+    "tag": "physics-25-guard-2027",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 18136 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.000, cache_hit false)",
+    "same_as": "physics-09-guard-2027"
+  },
+  {
+    "label": "guard",
+    "warm": 12.950291,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 0.106209,
+      "first_denoise_ms": 0.0,
+      "first_ms": 253.783541,
+      "first_trace_ms": 251.646625,
+      "h": 360,
+      "mode": "still",
+      "scene": "plane",
+      "spp": 64,
+      "trace_ms": 11.734584,
+      "w": 640,
+      "warm_ms": 12.950291
+    },
+    "wall": 0.3149005831219256,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        12.950291,
+        13.030042,
+        12.758624999999999,
+        12.50925
+      ],
+      "seed": 2027,
+      "trace": [
+        11.734584,
+        11.960666,
+        11.541708,
+        11.516917
+      ]
+    },
+    "scene": "plane",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.01"
+    },
+    "source": "0e4dbed7d774970cd056bb67ddde274b2934aaf5b3ce688f46695eb5bde6b187",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "tag": "physics-26-guard-2027",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.050, cache_hit false)",
+    "same_as": "physics-10-guard-2027"
+  },
+  {
+    "label": "base",
+    "warm": 13.090666,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 0.12012500000000001,
+      "first_denoise_ms": 0.0,
+      "first_ms": 95.437125,
+      "first_trace_ms": 93.839417,
+      "h": 360,
+      "mode": "still",
+      "scene": "plane",
+      "spp": 64,
+      "trace_ms": 11.872333000000001,
+      "w": 640,
+      "warm_ms": 13.090666
+    },
+    "wall": 0.15723870904184878,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        13.162583,
+        12.874375,
+        12.437625,
+        13.090666
+      ],
+      "seed": 2027,
+      "trace": [
+        11.88925,
+        11.872333000000001,
+        11.383042,
+        11.564542000000001
+      ]
+    },
+    "scene": "plane",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.01"
+    },
+    "source": "0e4dbed7d774970cd056bb67ddde274b2934aaf5b3ce688f46695eb5bde6b187",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "tag": "physics-27-base-2027",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.050, cache_hit false)",
+    "same_as": "physics-11-base-2027"
+  },
+  {
+    "label": "guard",
+    "warm": 110.17575000000001,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 6.220375000000001,
+      "first_denoise_ms": 0.0,
+      "first_ms": 353.469833,
+      "first_trace_ms": 351.376875,
+      "h": 360,
+      "mode": "still",
+      "scene": "opaque",
+      "spp": 64,
+      "trace_ms": 108.59904200000001,
+      "w": 640,
+      "warm_ms": 110.17575000000001
+    },
+    "wall": 0.8124395830091089,
+    "raw": "261686f9b8ebcc2ae507c95cb3e1363d84bfbc4ab93e9b41b3257e095084e406",
+    "png": "ea59d9994c76db4cee7183c621e82beea09763a9a9d31ab9c911fb0f5fded92e",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        110.014792,
+        110.17575000000001,
+        110.143834,
+        110.36791699999999
+      ],
+      "seed": 2027,
+      "trace": [
+        108.350708,
+        108.660791,
+        108.59904200000001,
+        108.512334
+      ]
+    },
+    "scene": "opaque",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0"
+    },
+    "source": "82183df140b1f412d133831c364abe6119453237f32fe6cb5860999c79376fbb",
+    "active": [],
+    "tag": "physics-28-guard-2027",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 18136 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.000, cache_hit false)",
+    "same_as": "physics-09-guard-2027"
+  },
+  {
+    "label": "base",
+    "warm": 109.986584,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 6.068417,
+      "first_denoise_ms": 0.0,
+      "first_ms": 360.16479200000003,
+      "first_trace_ms": 357.865709,
+      "h": 360,
+      "mode": "still",
+      "scene": "opaque",
+      "spp": 64,
+      "trace_ms": 108.381625,
+      "w": 640,
+      "warm_ms": 109.986584
+    },
+    "wall": 0.8177758331876248,
+    "raw": "261686f9b8ebcc2ae507c95cb3e1363d84bfbc4ab93e9b41b3257e095084e406",
+    "png": "ea59d9994c76db4cee7183c621e82beea09763a9a9d31ab9c911fb0f5fded92e",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        110.986333,
+        109.79675,
+        109.366,
+        109.986584
+      ],
+      "seed": 2027,
+      "trace": [
+        109.06883400000001,
+        108.315125,
+        107.50691699999999,
+        108.381625
+      ]
+    },
+    "scene": "opaque",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0"
+    },
+    "source": "82183df140b1f412d133831c364abe6119453237f32fe6cb5860999c79376fbb",
+    "active": [],
+    "tag": "physics-29-base-2027",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 18136 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.000, cache_hit false)",
+    "same_as": "physics-08-base-2027"
+  },
+  {
+    "label": "base",
+    "warm": 12.983333,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 0.1225,
+      "first_denoise_ms": 0.0,
+      "first_ms": 99.843125,
+      "first_trace_ms": 98.080458,
+      "h": 360,
+      "mode": "still",
+      "scene": "plane",
+      "spp": 64,
+      "trace_ms": 11.763917000000001,
+      "w": 640,
+      "warm_ms": 12.983333
+    },
+    "wall": 0.16185125010088086,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        12.478207999999999,
+        13.131834,
+        12.983333,
+        12.622583
+      ],
+      "seed": 2027,
+      "trace": [
+        11.3255,
+        11.787,
+        11.763917000000001,
+        11.60175
+      ]
+    },
+    "scene": "plane",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.01"
+    },
+    "source": "0e4dbed7d774970cd056bb67ddde274b2934aaf5b3ce688f46695eb5bde6b187",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "tag": "physics-30-base-2027",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.050, cache_hit false)",
+    "same_as": "physics-11-base-2027"
+  },
+  {
+    "label": "guard",
+    "warm": 12.907416,
+    "row": {
+      "denoise": false,
+      "denoise_ms": 0.0,
+      "denoiser": "none",
+      "device": "metal",
+      "eval_ms": 0.107958,
+      "first_denoise_ms": 0.0,
+      "first_ms": 251.97941699999998,
+      "first_trace_ms": 250.32824999999997,
+      "h": 360,
+      "mode": "still",
+      "scene": "plane",
+      "spp": 64,
+      "trace_ms": 11.556125,
+      "w": 640,
+      "warm_ms": 12.907416
+    },
+    "wall": 0.31302562495693564,
+    "raw": "100efdaee1df043c168b0f87bf7ac3911758e78a97634a86f0dbc309c0f01192",
+    "png": "2776c0e72c958d78d02916a2947f83a908bea4159641a779e3505e475ffd32db",
+    "hot": {
+      "cap": 64,
+      "denoise": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ms": [
+        12.907416,
+        12.461625,
+        12.639042,
+        12.934792
+      ],
+      "seed": 2027,
+      "trace": [
+        11.556125,
+        11.334583,
+        11.494208,
+        11.84625
+      ]
+    },
+    "scene": "plane",
+    "cap": 64,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "1",
+      "DENOISE": "0",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.01"
+    },
+    "source": "0e4dbed7d774970cd056bb67ddde274b2934aaf5b3ce688f46695eb5bde6b187",
+    "active": [
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ],
+      [
+        "16",
+        "0.0"
+      ]
+    ],
+    "tag": "physics-31-guard-2027",
+    "owner": 29551,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12 (transparent 0, trans false, vol false, steps 14, batch 16, adapt 0.050, cache_hit false)",
+    "same_as": "physics-10-guard-2027"
+  }
+]

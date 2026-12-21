@@ -1,0 +1,10 @@
+{
+  "label": "guard",
+  "program": "gpu_bench",
+  "binary": "dab55bcb37f1a6a06935f0edda3066a7c0c7b670034e9c9308e35760af58726b",
+  "shader": "e8df617354a04ca7331bf192844a1d1007669bb920c519cd06cfb4b0d0a2733e",
+  "host": "59a552d09cf7b74f01a72c30782cbc6bc74950ee6810da16b41b35d06d626601",
+  "example": "91b30d7ef318eeeaa3cfe53d1f0a92cd5e5dceaeab2b75e4832e9d09dc88cce6",
+  "library": "716e60e09bb8f95d32764fc2fb66fa176def03818f33d4628bd6d73a8e90a642",
+  "size": 1536888
+}

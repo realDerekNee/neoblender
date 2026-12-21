@@ -1,0 +1,10 @@
+{
+  "label": "stack",
+  "program": "dark14",
+  "binary": "c304813418b49638edb319bf43819ed57222d873ef2eca78c1ffa87b80dda311",
+  "shader": "ba82c518968dff737aa6c05a5d104260ea2713dd41aecea062c8f9a1070c3443",
+  "host": "7889b4261e31e7914a7413467d480f522c6b5e8724728de83821e3899d4ace47",
+  "example": "d0ab47523f3ea35abfcd045bbfbdc1b44612717d927bf9882ffd620f8aa8ee3b",
+  "library": "b604374cd32e744ae0d3781c62d0b6f18ee8c98498f6fa28a39fb88caca59fe6",
+  "size": 1547176
+}

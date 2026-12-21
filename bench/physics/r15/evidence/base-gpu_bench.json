@@ -1,0 +1,10 @@
+{
+  "label": "base",
+  "program": "gpu_bench",
+  "binary": "e02932386bd0834aa4e55c69e8399ee2dab7e1b72f02d28173299e17cefbfb66",
+  "shader": "1f630d6dd3c3f5c0f21fa0d27f4b9e1827bb8db9754f95bbeeded2c1c3729b67",
+  "host": "59a552d09cf7b74f01a72c30782cbc6bc74950ee6810da16b41b35d06d626601",
+  "example": "91b30d7ef318eeeaa3cfe53d1f0a92cd5e5dceaeab2b75e4832e9d09dc88cce6",
+  "library": "a21102665bc5db57bb7040207957fb9771983ef1f3616769da3813564f2b770d",
+  "size": 1536520
+}

@@ -1,0 +1,3218 @@
+[
+  {
+    "label": "base",
+    "warm": 235.49758300000002,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 43.814458,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 3.444292,
+      "first_denoise_ms": 556.740833,
+      "first_ms": 1015.125375,
+      "first_trace_ms": 447.00374999999997,
+      "h": 720,
+      "mode": "still",
+      "scene": "phone_dark",
+      "spp": 128,
+      "trace_ms": 181.394208,
+      "w": 1280,
+      "warm_ms": 235.49758300000002
+    },
+    "wall": 1.9887797080446035,
+    "raw": "b2a3570f295606ab1dd9f2594faf9ca0108de155a36c309cf9bc757c1764683b",
+    "png": "405b16c2ab19e3e1ee2c60389b5e57cdb9539ebdf566e09f19cbbd7116409cae",
+    "hot": {
+      "cap": 128,
+      "denoise": [
+        44.684333,
+        43.814458,
+        43.803125,
+        43.75175
+      ],
+      "ms": [
+        248.504541,
+        234.06991699999998,
+        234.235208,
+        235.49758300000002
+      ],
+      "seed": 365,
+      "trace": [
+        193.794917,
+        179.964708,
+        179.715834,
+        181.394208
+      ]
+    },
+    "scene": "phone_dark",
+    "cap": 128,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.017",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.5"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "tag": "products-00-base-365",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12590 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.085, cache_hit false)"
+  },
+  {
+    "label": "guard",
+    "warm": 235.936541,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 43.638000000000005,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 3.806167,
+      "first_denoise_ms": 561.777625,
+      "first_ms": 2314.739208,
+      "first_trace_ms": 1742.684125,
+      "h": 720,
+      "mode": "still",
+      "scene": "phone_dark",
+      "spp": 128,
+      "trace_ms": 181.280791,
+      "w": 1280,
+      "warm_ms": 235.936541
+    },
+    "wall": 3.297126250108704,
+    "raw": "c8b97e2b69c0f9f0e3485fac6d87920571c456c84f8e359fc6790cb680c71057",
+    "png": "bea0833c532752831caf040369652d91e00c05fc6c6b0408625e00c4a8a4a649",
+    "hot": {
+      "cap": 128,
+      "denoise": [
+        43.397917,
+        43.638000000000005,
+        43.459291,
+        44.383375
+      ],
+      "ms": [
+        257.061917,
+        234.456625,
+        234.728542,
+        235.936541
+      ],
+      "seed": 365,
+      "trace": [
+        202.744666,
+        180.798708,
+        181.216459,
+        181.280791
+      ]
+    },
+    "scene": "phone_dark",
+    "cap": 128,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.017",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.5"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "tag": "products-01-guard-365",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12590 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.085, cache_hit false)"
+  },
+  {
+    "label": "guard",
+    "warm": 428.799375,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 44.736667000000004,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 1.073459,
+      "first_denoise_ms": 547.5989169999999,
+      "first_ms": 1021.1358749999999,
+      "first_trace_ms": 465.822708,
+      "h": 720,
+      "mode": "still",
+      "scene": "speaker_light",
+      "spp": 80,
+      "trace_ms": 377.773167,
+      "w": 1280,
+      "warm_ms": 428.799375
+    },
+    "wall": 2.755519083002582,
+    "raw": "dd17bcaf5152f13960d4f561ac9a97f0d3b1cf5e54dc8d43f6145a720d00b4fb",
+    "png": "ad78e59c01816853bbb6f079ba79694cbc3d5aa2fab9f24085863b3684325b83",
+    "hot": {
+      "cap": 80,
+      "denoise": [
+        44.607625,
+        44.736667000000004,
+        45.010083,
+        44.21579199999999
+      ],
+      "ms": [
+        428.799375,
+        428.38320899999997,
+        429.930458,
+        426.199375
+      ],
+      "seed": 365,
+      "trace": [
+        377.773167,
+        376.45174999999995,
+        378.086625,
+        375.22866700000003
+      ]
+    },
+    "scene": "speaker_light",
+    "cap": 80,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.03",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.3"
+      ],
+      [
+        "48",
+        "83.5"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "tag": "products-02-guard-365",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12332 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.150, cache_hit false)"
+  },
+  {
+    "label": "base",
+    "warm": 426.984708,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 44.736666,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 1.094584,
+      "first_denoise_ms": 550.7592500000001,
+      "first_ms": 1023.5832090000001,
+      "first_trace_ms": 465.422416,
+      "h": 720,
+      "mode": "still",
+      "scene": "speaker_light",
+      "spp": 80,
+      "trace_ms": 374.832541,
+      "w": 1280,
+      "warm_ms": 426.984708
+    },
+    "wall": 2.745409958064556,
+    "raw": "dd17bcaf5152f13960d4f561ac9a97f0d3b1cf5e54dc8d43f6145a720d00b4fb",
+    "png": "ad78e59c01816853bbb6f079ba79694cbc3d5aa2fab9f24085863b3684325b83",
+    "hot": {
+      "cap": 80,
+      "denoise": [
+        43.930167,
+        43.862625,
+        44.736666,
+        45.35675
+      ],
+      "ms": [
+        427.172792,
+        422.30545800000004,
+        425.35641699999996,
+        426.984708
+      ],
+      "seed": 365,
+      "trace": [
+        376.674625,
+        371.498791,
+        373.563541,
+        374.832541
+      ]
+    },
+    "scene": "speaker_light",
+    "cap": 80,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.03",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.3"
+      ],
+      [
+        "48",
+        "83.5"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "tag": "products-03-base-365",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12332 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.150, cache_hit false)"
+  },
+  {
+    "label": "guard",
+    "warm": 234.4855,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 43.281958,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 3.606666,
+      "first_denoise_ms": 551.0425829999999,
+      "first_ms": 829.2275420000001,
+      "first_trace_ms": 266.453916,
+      "h": 720,
+      "mode": "still",
+      "scene": "phone_dark",
+      "spp": 128,
+      "trace_ms": 182.10858399999998,
+      "w": 1280,
+      "warm_ms": 234.4855
+    },
+    "wall": 1.8038582080043852,
+    "raw": "c8b97e2b69c0f9f0e3485fac6d87920571c456c84f8e359fc6790cb680c71057",
+    "png": "bea0833c532752831caf040369652d91e00c05fc6c6b0408625e00c4a8a4a649",
+    "hot": {
+      "cap": 128,
+      "denoise": [
+        44.164958,
+        43.202334,
+        43.281958,
+        42.985875
+      ],
+      "ms": [
+        253.696959,
+        234.4855,
+        230.968584,
+        231.24225
+      ],
+      "seed": 365,
+      "trace": [
+        199.582333,
+        182.10858399999998,
+        179.06625,
+        178.866583
+      ]
+    },
+    "scene": "phone_dark",
+    "cap": 128,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.017",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.5"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "tag": "products-04-guard-365",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12590 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.085, cache_hit false)",
+    "same_as": "products-01-guard-365"
+  },
+  {
+    "label": "base",
+    "warm": 230.6215,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 43.567584,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 3.627458,
+      "first_denoise_ms": 501.4611249999999,
+      "first_ms": 776.982959,
+      "first_trace_ms": 265.28666699999997,
+      "h": 720,
+      "mode": "still",
+      "scene": "phone_dark",
+      "spp": 128,
+      "trace_ms": 177.732875,
+      "w": 1280,
+      "warm_ms": 230.6215
+    },
+    "wall": 1.7246663749683648,
+    "raw": "b2a3570f295606ab1dd9f2594faf9ca0108de155a36c309cf9bc757c1764683b",
+    "png": "405b16c2ab19e3e1ee2c60389b5e57cdb9539ebdf566e09f19cbbd7116409cae",
+    "hot": {
+      "cap": 128,
+      "denoise": [
+        43.005375,
+        43.567584,
+        43.311707999999996,
+        43.77975
+      ],
+      "ms": [
+        235.535709,
+        230.6215,
+        229.953291,
+        229.883542
+      ],
+      "seed": 365,
+      "trace": [
+        183.071917,
+        177.732875,
+        177.303708,
+        177.312792
+      ]
+    },
+    "scene": "phone_dark",
+    "cap": 128,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.017",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.5"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "tag": "products-05-base-365",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12590 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.085, cache_hit false)",
+    "same_as": "products-00-base-365"
+  },
+  {
+    "label": "base",
+    "warm": 417.444125,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 43.654832999999996,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 1.1846249999999998,
+      "first_denoise_ms": 541.585917,
+      "first_ms": 1026.742666,
+      "first_trace_ms": 478.3225,
+      "h": 720,
+      "mode": "still",
+      "scene": "speaker_light",
+      "spp": 80,
+      "trace_ms": 367.71500000000003,
+      "w": 1280,
+      "warm_ms": 417.444125
+    },
+    "wall": 2.7174015829805285,
+    "raw": "dd17bcaf5152f13960d4f561ac9a97f0d3b1cf5e54dc8d43f6145a720d00b4fb",
+    "png": "ad78e59c01816853bbb6f079ba79694cbc3d5aa2fab9f24085863b3684325b83",
+    "hot": {
+      "cap": 80,
+      "denoise": [
+        43.705665999999994,
+        43.35925,
+        43.123084,
+        43.654832999999996
+      ],
+      "ms": [
+        421.37991600000004,
+        416.814459,
+        417.444125,
+        416.71191699999997
+      ],
+      "seed": 365,
+      "trace": [
+        370.91249999999997,
+        366.904875,
+        367.71500000000003,
+        366.361542
+      ]
+    },
+    "scene": "speaker_light",
+    "cap": 80,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.03",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.3"
+      ],
+      [
+        "48",
+        "83.5"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "tag": "products-06-base-365",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12332 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.150, cache_hit false)",
+    "same_as": "products-03-base-365"
+  },
+  {
+    "label": "guard",
+    "warm": 423.183792,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 43.225916000000005,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 1.005542,
+      "first_denoise_ms": 516.593584,
+      "first_ms": 982.180709,
+      "first_trace_ms": 458.353834,
+      "h": 720,
+      "mode": "still",
+      "scene": "speaker_light",
+      "spp": 80,
+      "trace_ms": 373.755833,
+      "w": 1280,
+      "warm_ms": 423.183792
+    },
+    "wall": 2.689752999925986,
+    "raw": "dd17bcaf5152f13960d4f561ac9a97f0d3b1cf5e54dc8d43f6145a720d00b4fb",
+    "png": "ad78e59c01816853bbb6f079ba79694cbc3d5aa2fab9f24085863b3684325b83",
+    "hot": {
+      "cap": 80,
+      "denoise": [
+        42.945791,
+        43.2355,
+        43.225916000000005,
+        43.039916
+      ],
+      "ms": [
+        423.151292,
+        423.183792,
+        424.163666,
+        419.163167
+      ],
+      "seed": 365,
+      "trace": [
+        373.755833,
+        373.394833,
+        374.230417,
+        369.816834
+      ]
+    },
+    "scene": "speaker_light",
+    "cap": 80,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.03",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.3"
+      ],
+      [
+        "48",
+        "83.5"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "tag": "products-07-guard-365",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12332 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.150, cache_hit false)",
+    "same_as": "products-02-guard-365"
+  },
+  {
+    "label": "base",
+    "warm": 233.532708,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 43.167249999999996,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 4.230542000000001,
+      "first_denoise_ms": 491.496084,
+      "first_ms": 768.772958,
+      "first_trace_ms": 267.15525,
+      "h": 720,
+      "mode": "still",
+      "scene": "phone_dark",
+      "spp": 128,
+      "trace_ms": 180.45879100000002,
+      "w": 1280,
+      "warm_ms": 233.532708
+    },
+    "wall": 1.7180404588580132,
+    "raw": "6c10a8bc751dea395fdabfca4907ab1e0d24ef5f8b76fb926be54a3b2cf4754e",
+    "png": "2bd947b520dc7f78483521acbceeb0f6fdffee4f1a026ac543c4e26dafad102e",
+    "hot": {
+      "cap": 128,
+      "denoise": [
+        43.096167,
+        43.167249999999996,
+        42.8225,
+        43.332042
+      ],
+      "ms": [
+        233.566792,
+        231.985166,
+        233.532708,
+        229.774
+      ],
+      "seed": 2027,
+      "trace": [
+        180.45879100000002,
+        179.09983300000002,
+        181.556208,
+        176.971666
+      ]
+    },
+    "scene": "phone_dark",
+    "cap": 128,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.017",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.6"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "tag": "products-08-base-2027",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12590 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.085, cache_hit false)"
+  },
+  {
+    "label": "guard",
+    "warm": 234.341709,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 43.901,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 3.2906250000000004,
+      "first_denoise_ms": 512.063458,
+      "first_ms": 788.453042,
+      "first_trace_ms": 266.50233299999996,
+      "h": 720,
+      "mode": "still",
+      "scene": "phone_dark",
+      "spp": 128,
+      "trace_ms": 180.696,
+      "w": 1280,
+      "warm_ms": 234.341709
+    },
+    "wall": 1.743084582965821,
+    "raw": "85591e89888544078aab24e2e0f0de618696a25cf2f2ca75a702e441ae70d889",
+    "png": "3cf9501032540771ab5b967bdfa3b75771858dc652a8fad39e11a6d27418e9ab",
+    "hot": {
+      "cap": 128,
+      "denoise": [
+        42.911209,
+        42.981209,
+        44.232875,
+        43.901
+      ],
+      "ms": [
+        236.215917,
+        230.761,
+        234.22125,
+        234.341709
+      ],
+      "seed": 2027,
+      "trace": [
+        183.520625,
+        178.256417,
+        179.546375,
+        180.696
+      ]
+    },
+    "scene": "phone_dark",
+    "cap": 128,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.017",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.6"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "tag": "products-09-guard-2027",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12590 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.085, cache_hit false)"
+  },
+  {
+    "label": "guard",
+    "warm": 421.556292,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 43.008833,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 1.010917,
+      "first_denoise_ms": 547.258709,
+      "first_ms": 1020.79075,
+      "first_trace_ms": 466.579458,
+      "h": 720,
+      "mode": "still",
+      "scene": "speaker_light",
+      "spp": 80,
+      "trace_ms": 372.178292,
+      "w": 1280,
+      "warm_ms": 421.556292
+    },
+    "wall": 2.7208841668907553,
+    "raw": "4be701ce3db260d72641a25db2fa94513e57384840b4efd47885346fce0e115d",
+    "png": "be033bab11e0fb2f8a756bd8c52f4d205cd44caa0435db5e63bc109d79bbcb2c",
+    "hot": {
+      "cap": 80,
+      "denoise": [
+        42.704042,
+        42.919540999999995,
+        43.008833,
+        43.453542
+      ],
+      "ms": [
+        421.556292,
+        418.31645899999995,
+        418.98054099999996,
+        423.358792
+      ],
+      "seed": 2027,
+      "trace": [
+        372.178292,
+        369.119875,
+        369.296917,
+        373.665667
+      ]
+    },
+    "scene": "speaker_light",
+    "cap": 80,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.03",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.5"
+      ],
+      [
+        "48",
+        "83.6"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "tag": "products-10-guard-2027",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12332 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.150, cache_hit false)"
+  },
+  {
+    "label": "base",
+    "warm": 419.787417,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 43.615625,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 1.1867500000000002,
+      "first_denoise_ms": 497.805542,
+      "first_ms": 961.8971250000001,
+      "first_trace_ms": 457.078167,
+      "h": 720,
+      "mode": "still",
+      "scene": "speaker_light",
+      "spp": 80,
+      "trace_ms": 370.15295799999996,
+      "w": 1280,
+      "warm_ms": 419.787417
+    },
+    "wall": 2.664538666140288,
+    "raw": "4be701ce3db260d72641a25db2fa94513e57384840b4efd47885346fce0e115d",
+    "png": "be033bab11e0fb2f8a756bd8c52f4d205cd44caa0435db5e63bc109d79bbcb2c",
+    "hot": {
+      "cap": 80,
+      "denoise": [
+        42.861458999999996,
+        43.615625,
+        43.283916999999995,
+        45.014166
+      ],
+      "ms": [
+        419.122,
+        419.15833299999997,
+        419.787417,
+        424.533083
+      ],
+      "seed": 2027,
+      "trace": [
+        369.785667,
+        368.452292,
+        370.15295799999996,
+        372.681042
+      ]
+    },
+    "scene": "speaker_light",
+    "cap": 80,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.03",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.5"
+      ],
+      [
+        "48",
+        "83.6"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "tag": "products-11-base-2027",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12332 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.150, cache_hit false)"
+  },
+  {
+    "label": "guard",
+    "warm": 231.058083,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 43.090916,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 4.488417,
+      "first_denoise_ms": 505.997875,
+      "first_ms": 789.034542,
+      "first_trace_ms": 272.974375,
+      "h": 720,
+      "mode": "still",
+      "scene": "phone_dark",
+      "spp": 128,
+      "trace_ms": 178.84587499999998,
+      "w": 1280,
+      "warm_ms": 231.058083
+    },
+    "wall": 1.7402504170313478,
+    "raw": "6c10a8bc751dea395fdabfca4907ab1e0d24ef5f8b76fb926be54a3b2cf4754e",
+    "png": "2bd947b520dc7f78483521acbceeb0f6fdffee4f1a026ac543c4e26dafad102e",
+    "hot": {
+      "cap": 128,
+      "denoise": [
+        43.435459,
+        42.776375,
+        42.620916,
+        43.090916
+      ],
+      "ms": [
+        235.28125,
+        231.058083,
+        230.90887500000002,
+        230.963292
+      ],
+      "seed": 2027,
+      "trace": [
+        182.966208,
+        178.487208,
+        178.84587499999998,
+        178.176292
+      ]
+    },
+    "scene": "phone_dark",
+    "cap": 128,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.017",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.6"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "tag": "products-12-guard-2027",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12590 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.085, cache_hit false)"
+  },
+  {
+    "label": "base",
+    "warm": 232.01583300000001,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 43.117999999999995,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 3.6367499999999997,
+      "first_denoise_ms": 515.72675,
+      "first_ms": 789.255084,
+      "first_trace_ms": 263.780625,
+      "h": 720,
+      "mode": "still",
+      "scene": "phone_dark",
+      "spp": 128,
+      "trace_ms": 178.767292,
+      "w": 1280,
+      "warm_ms": 232.01583300000001
+    },
+    "wall": 1.7368550419341773,
+    "raw": "85591e89888544078aab24e2e0f0de618696a25cf2f2ca75a702e441ae70d889",
+    "png": "3cf9501032540771ab5b967bdfa3b75771858dc652a8fad39e11a6d27418e9ab",
+    "hot": {
+      "cap": 128,
+      "denoise": [
+        42.881,
+        43.204834,
+        42.889667,
+        43.117999999999995
+      ],
+      "ms": [
+        235.606666,
+        232.01583300000001,
+        229.70258299999998,
+        230.20766700000001
+      ],
+      "seed": 2027,
+      "trace": [
+        183.985875,
+        178.767292,
+        177.877875,
+        177.458667
+      ]
+    },
+    "scene": "phone_dark",
+    "cap": 128,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.017",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.6"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "tag": "products-13-base-2027",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12590 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.085, cache_hit false)"
+  },
+  {
+    "label": "base",
+    "warm": 419.392875,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 43.589749999999995,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 0.9987920000000001,
+      "first_denoise_ms": 459.947459,
+      "first_ms": 922.156875,
+      "first_trace_ms": 455.128666,
+      "h": 720,
+      "mode": "still",
+      "scene": "speaker_light",
+      "spp": 80,
+      "trace_ms": 369.91675000000004,
+      "w": 1280,
+      "warm_ms": 419.392875
+    },
+    "wall": 2.6121845829766244,
+    "raw": "4be701ce3db260d72641a25db2fa94513e57384840b4efd47885346fce0e115d",
+    "png": "be033bab11e0fb2f8a756bd8c52f4d205cd44caa0435db5e63bc109d79bbcb2c",
+    "hot": {
+      "cap": 80,
+      "denoise": [
+        42.582541,
+        44.29625,
+        42.752875,
+        43.589749999999995
+      ],
+      "ms": [
+        414.215166,
+        416.721042,
+        419.392875,
+        420.35625
+      ],
+      "seed": 2027,
+      "trace": [
+        365.123875,
+        365.713125,
+        370.083583,
+        369.91675000000004
+      ]
+    },
+    "scene": "speaker_light",
+    "cap": 80,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.03",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.5"
+      ],
+      [
+        "48",
+        "83.6"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "tag": "products-14-base-2027",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12332 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.150, cache_hit false)",
+    "same_as": "products-11-base-2027"
+  },
+  {
+    "label": "guard",
+    "warm": 420.055166,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 43.489042,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 1.020375,
+      "first_denoise_ms": 469.364708,
+      "first_ms": 933.565875,
+      "first_trace_ms": 457.486,
+      "h": 720,
+      "mode": "still",
+      "scene": "speaker_light",
+      "spp": 80,
+      "trace_ms": 370.641542,
+      "w": 1280,
+      "warm_ms": 420.055166
+    },
+    "wall": 2.6303557499777526,
+    "raw": "4be701ce3db260d72641a25db2fa94513e57384840b4efd47885346fce0e115d",
+    "png": "be033bab11e0fb2f8a756bd8c52f4d205cd44caa0435db5e63bc109d79bbcb2c",
+    "hot": {
+      "cap": 80,
+      "denoise": [
+        42.716834,
+        43.532459,
+        43.489042,
+        43.336417000000004
+      ],
+      "ms": [
+        416.861709,
+        416.99454099999997,
+        422.045542,
+        420.055166
+      ],
+      "seed": 2027,
+      "trace": [
+        367.925542,
+        367.13929099999996,
+        372.66945899999996,
+        370.641542
+      ]
+    },
+    "scene": "speaker_light",
+    "cap": 80,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.03",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.5"
+      ],
+      [
+        "48",
+        "83.6"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "tag": "products-15-guard-2027",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12332 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.150, cache_hit false)",
+    "same_as": "products-10-guard-2027"
+  },
+  {
+    "label": "base",
+    "warm": 229.221917,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 42.896875,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 3.294416,
+      "first_denoise_ms": 530.588125,
+      "first_ms": 802.1653749999999,
+      "first_trace_ms": 261.35275,
+      "h": 720,
+      "mode": "still",
+      "scene": "phone_dark",
+      "spp": 128,
+      "trace_ms": 177.414667,
+      "w": 1280,
+      "warm_ms": 229.221917
+    },
+    "wall": 1.739353750133887,
+    "raw": "c8b97e2b69c0f9f0e3485fac6d87920571c456c84f8e359fc6790cb680c71057",
+    "png": "bea0833c532752831caf040369652d91e00c05fc6c6b0408625e00c4a8a4a649",
+    "hot": {
+      "cap": 128,
+      "denoise": [
+        42.379875,
+        42.537583,
+        43.144584,
+        42.896875
+      ],
+      "ms": [
+        231.89695799999998,
+        229.221917,
+        228.41441700000001,
+        228.208
+      ],
+      "seed": 365,
+      "trace": [
+        179.931208,
+        177.414667,
+        176.477459,
+        176.61025
+      ]
+    },
+    "scene": "phone_dark",
+    "cap": 128,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.017",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.5"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "tag": "products-16-base-365",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12590 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.085, cache_hit false)"
+  },
+  {
+    "label": "guard",
+    "warm": 229.032958,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 42.413916,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 4.501792,
+      "first_denoise_ms": 473.31591699999996,
+      "first_ms": 742.704375,
+      "first_trace_ms": 259.52799999999996,
+      "h": 720,
+      "mode": "still",
+      "scene": "phone_dark",
+      "spp": 128,
+      "trace_ms": 176.97554200000002,
+      "w": 1280,
+      "warm_ms": 229.032958
+    },
+    "wall": 1.6793464999645948,
+    "raw": "c8b97e2b69c0f9f0e3485fac6d87920571c456c84f8e359fc6790cb680c71057",
+    "png": "bea0833c532752831caf040369652d91e00c05fc6c6b0408625e00c4a8a4a649",
+    "hot": {
+      "cap": 128,
+      "denoise": [
+        42.191167,
+        42.460416,
+        42.147,
+        42.413916
+      ],
+      "ms": [
+        231.470167,
+        229.032958,
+        228.26350000000002,
+        227.51825
+      ],
+      "seed": 365,
+      "trace": [
+        180.337167,
+        176.975042,
+        176.97554200000002,
+        176.250834
+      ]
+    },
+    "scene": "phone_dark",
+    "cap": 128,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.017",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.5"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "tag": "products-17-guard-365",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12590 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.085, cache_hit false)",
+    "same_as": "products-01-guard-365"
+  },
+  {
+    "label": "guard",
+    "warm": 420.106583,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 43.202709,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 1.155334,
+      "first_denoise_ms": 521.616625,
+      "first_ms": 983.334041,
+      "first_trace_ms": 454.53416699999997,
+      "h": 720,
+      "mode": "still",
+      "scene": "speaker_light",
+      "spp": 80,
+      "trace_ms": 370.277709,
+      "w": 1280,
+      "warm_ms": 420.106583
+    },
+    "wall": 2.685336833121255,
+    "raw": "dd17bcaf5152f13960d4f561ac9a97f0d3b1cf5e54dc8d43f6145a720d00b4fb",
+    "png": "ad78e59c01816853bbb6f079ba79694cbc3d5aa2fab9f24085863b3684325b83",
+    "hot": {
+      "cap": 80,
+      "denoise": [
+        43.202709,
+        42.743207999999996,
+        43.700207999999996,
+        43.000875
+      ],
+      "ms": [
+        419.745042,
+        422.345208,
+        420.106583,
+        419.088125
+      ],
+      "seed": 365,
+      "trace": [
+        370.277709,
+        373.58925,
+        370.23216599999995,
+        369.66820900000005
+      ]
+    },
+    "scene": "speaker_light",
+    "cap": 80,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.03",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.3"
+      ],
+      [
+        "48",
+        "83.5"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "tag": "products-18-guard-365",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12332 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.150, cache_hit false)",
+    "same_as": "products-02-guard-365"
+  },
+  {
+    "label": "base",
+    "warm": 421.893125,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 43.229,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 1.025958,
+      "first_denoise_ms": 518.118375,
+      "first_ms": 980.8725830000001,
+      "first_trace_ms": 455.119083,
+      "h": 720,
+      "mode": "still",
+      "scene": "speaker_light",
+      "spp": 80,
+      "trace_ms": 371.784834,
+      "w": 1280,
+      "warm_ms": 421.893125
+    },
+    "wall": 2.680034042103216,
+    "raw": "dd17bcaf5152f13960d4f561ac9a97f0d3b1cf5e54dc8d43f6145a720d00b4fb",
+    "png": "ad78e59c01816853bbb6f079ba79694cbc3d5aa2fab9f24085863b3684325b83",
+    "hot": {
+      "cap": 80,
+      "denoise": [
+        43.229,
+        43.934374999999996,
+        43.073417000000006,
+        42.743916999999996
+      ],
+      "ms": [
+        421.893125,
+        424.098667,
+        420.34225,
+        415.426417
+      ],
+      "seed": 365,
+      "trace": [
+        371.784834,
+        373.436416,
+        371.094584,
+        366.625083
+      ]
+    },
+    "scene": "speaker_light",
+    "cap": 80,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.03",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.3"
+      ],
+      [
+        "48",
+        "83.5"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "tag": "products-19-base-365",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12332 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.150, cache_hit false)",
+    "same_as": "products-03-base-365"
+  },
+  {
+    "label": "guard",
+    "warm": 229.663917,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 42.657458000000005,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 4.166791000000001,
+      "first_denoise_ms": 483.393333,
+      "first_ms": 755.3747920000001,
+      "first_trace_ms": 262.026125,
+      "h": 720,
+      "mode": "still",
+      "scene": "phone_dark",
+      "spp": 128,
+      "trace_ms": 178.12875,
+      "w": 1280,
+      "warm_ms": 229.663917
+    },
+    "wall": 1.6940531670115888,
+    "raw": "b2a3570f295606ab1dd9f2594faf9ca0108de155a36c309cf9bc757c1764683b",
+    "png": "405b16c2ab19e3e1ee2c60389b5e57cdb9539ebdf566e09f19cbbd7116409cae",
+    "hot": {
+      "cap": 128,
+      "denoise": [
+        42.144332999999996,
+        42.501333,
+        43.406208,
+        42.657458000000005
+      ],
+      "ms": [
+        231.301291,
+        229.04174999999998,
+        228.8715,
+        229.663917
+      ],
+      "seed": 365,
+      "trace": [
+        179.72299999999998,
+        177.69662499999998,
+        176.678417,
+        178.12875
+      ]
+    },
+    "scene": "phone_dark",
+    "cap": 128,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.017",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.5"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "tag": "products-20-guard-365",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12590 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.085, cache_hit false)"
+  },
+  {
+    "label": "base",
+    "warm": 231.27383400000002,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 42.850874999999995,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 3.678208,
+      "first_denoise_ms": 502.95466700000003,
+      "first_ms": 775.57175,
+      "first_trace_ms": 261.298416,
+      "h": 720,
+      "mode": "still",
+      "scene": "phone_dark",
+      "spp": 128,
+      "trace_ms": 179.437875,
+      "w": 1280,
+      "warm_ms": 231.27383400000002
+    },
+    "wall": 1.7226696670986712,
+    "raw": "c8b97e2b69c0f9f0e3485fac6d87920571c456c84f8e359fc6790cb680c71057",
+    "png": "bea0833c532752831caf040369652d91e00c05fc6c6b0408625e00c4a8a4a649",
+    "hot": {
+      "cap": 128,
+      "denoise": [
+        42.566916000000006,
+        43.032000000000004,
+        42.581458000000005,
+        42.850874999999995
+      ],
+      "ms": [
+        235.211292,
+        231.27383400000002,
+        229.804291,
+        229.759666
+      ],
+      "seed": 365,
+      "trace": [
+        183.777042,
+        179.437875,
+        178.028958,
+        177.797542
+      ]
+    },
+    "scene": "phone_dark",
+    "cap": 128,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.017",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.5"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "tag": "products-21-base-365",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12590 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.085, cache_hit false)"
+  },
+  {
+    "label": "base",
+    "warm": 420.58170900000005,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 43.873917,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 1.029375,
+      "first_denoise_ms": 510.365792,
+      "first_ms": 966.219,
+      "first_trace_ms": 448.836917,
+      "h": 720,
+      "mode": "still",
+      "scene": "speaker_light",
+      "spp": 80,
+      "trace_ms": 370.31725,
+      "w": 1280,
+      "warm_ms": 420.58170900000005
+    },
+    "wall": 2.6625846659298986,
+    "raw": "dd17bcaf5152f13960d4f561ac9a97f0d3b1cf5e54dc8d43f6145a720d00b4fb",
+    "png": "ad78e59c01816853bbb6f079ba79694cbc3d5aa2fab9f24085863b3684325b83",
+    "hot": {
+      "cap": 80,
+      "denoise": [
+        43.276708,
+        43.873917,
+        43.306042000000005,
+        44.182125
+      ],
+      "ms": [
+        421.6725,
+        420.58170900000005,
+        417.569458,
+        417.71445800000004
+      ],
+      "seed": 365,
+      "trace": [
+        371.43041700000003,
+        370.31725,
+        367.883667,
+        366.876125
+      ]
+    },
+    "scene": "speaker_light",
+    "cap": 80,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.03",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.3"
+      ],
+      [
+        "48",
+        "83.5"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "tag": "products-22-base-365",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12332 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.150, cache_hit false)",
+    "same_as": "products-03-base-365"
+  },
+  {
+    "label": "guard",
+    "warm": 417.897792,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 43.833125,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 1.446167,
+      "first_denoise_ms": 495.58066699999995,
+      "first_ms": 958.560875,
+      "first_trace_ms": 456.010958,
+      "h": 720,
+      "mode": "still",
+      "scene": "speaker_light",
+      "spp": 80,
+      "trace_ms": 367.655167,
+      "w": 1280,
+      "warm_ms": 417.897792
+    },
+    "wall": 2.6508907498791814,
+    "raw": "dd17bcaf5152f13960d4f561ac9a97f0d3b1cf5e54dc8d43f6145a720d00b4fb",
+    "png": "ad78e59c01816853bbb6f079ba79694cbc3d5aa2fab9f24085863b3684325b83",
+    "hot": {
+      "cap": 80,
+      "denoise": [
+        43.833125,
+        43.596667,
+        42.973208,
+        44.535582999999995
+      ],
+      "ms": [
+        422.254916,
+        417.4565,
+        416.51766699999996,
+        417.897792
+      ],
+      "seed": 365,
+      "trace": [
+        372.08387500000003,
+        367.655167,
+        367.410292,
+        367.285875
+      ]
+    },
+    "scene": "speaker_light",
+    "cap": 80,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "365",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.03",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.3"
+      ],
+      [
+        "48",
+        "83.5"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "tag": "products-23-guard-365",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12332 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.150, cache_hit false)",
+    "same_as": "products-02-guard-365"
+  },
+  {
+    "label": "base",
+    "warm": 231.99675,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 42.78275,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 3.3002079999999996,
+      "first_denoise_ms": 459.480417,
+      "first_ms": 727.0561250000001,
+      "first_trace_ms": 257.900916,
+      "h": 720,
+      "mode": "still",
+      "scene": "phone_dark",
+      "spp": 128,
+      "trace_ms": 178.358625,
+      "w": 1280,
+      "warm_ms": 231.99675
+    },
+    "wall": 1.6671136249788105,
+    "raw": "6c10a8bc751dea395fdabfca4907ab1e0d24ef5f8b76fb926be54a3b2cf4754e",
+    "png": "2bd947b520dc7f78483521acbceeb0f6fdffee4f1a026ac543c4e26dafad102e",
+    "hot": {
+      "cap": 128,
+      "denoise": [
+        42.41425,
+        42.78275,
+        44.031458,
+        42.383790999999995
+      ],
+      "ms": [
+        228.122875,
+        231.99675,
+        233.126042,
+        228.042417
+      ],
+      "seed": 2027,
+      "trace": [
+        176.739583,
+        178.358625,
+        179.603667,
+        176.464292
+      ]
+    },
+    "scene": "phone_dark",
+    "cap": 128,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.017",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.6"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "tag": "products-24-base-2027",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12590 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.085, cache_hit false)",
+    "same_as": "products-08-base-2027"
+  },
+  {
+    "label": "guard",
+    "warm": 230.47925,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 43.012208,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 5.034958,
+      "first_denoise_ms": 486.183125,
+      "first_ms": 765.043375,
+      "first_trace_ms": 269.260166,
+      "h": 720,
+      "mode": "still",
+      "scene": "phone_dark",
+      "spp": 128,
+      "trace_ms": 177.88899999999998,
+      "w": 1280,
+      "warm_ms": 230.47925
+    },
+    "wall": 1.7100523749832064,
+    "raw": "644b94d38e694560bd4cab445eaddc20bc5d545d4c3238ee535e0231cd2e1d8a",
+    "png": "67ed389dbf1954a34a06992f66bccfc56d1ee45aa86b84d1404266ae5dcdb41b",
+    "hot": {
+      "cap": 128,
+      "denoise": [
+        42.607541,
+        42.804333,
+        43.012208,
+        43.420874999999995
+      ],
+      "ms": [
+        232.642459,
+        228.173792,
+        229.375625,
+        230.47925
+      ],
+      "seed": 2027,
+      "trace": [
+        181.187375,
+        176.62395899999999,
+        177.88899999999998,
+        177.85941599999998
+      ]
+    },
+    "scene": "phone_dark",
+    "cap": 128,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.017",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.6"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "tag": "products-25-guard-2027",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12590 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.085, cache_hit false)"
+  },
+  {
+    "label": "guard",
+    "warm": 419.808084,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 43.414916,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 1.443375,
+      "first_denoise_ms": 482.89745800000003,
+      "first_ms": 943.149625,
+      "first_trace_ms": 453.419625,
+      "h": 720,
+      "mode": "still",
+      "scene": "speaker_light",
+      "spp": 80,
+      "trace_ms": 369.40475,
+      "w": 1280,
+      "warm_ms": 419.808084
+    },
+    "wall": 2.635875250212848,
+    "raw": "4be701ce3db260d72641a25db2fa94513e57384840b4efd47885346fce0e115d",
+    "png": "be033bab11e0fb2f8a756bd8c52f4d205cd44caa0435db5e63bc109d79bbcb2c",
+    "hot": {
+      "cap": 80,
+      "denoise": [
+        43.414916,
+        42.871125000000006,
+        42.875291000000004,
+        43.948667
+      ],
+      "ms": [
+        421.132583,
+        417.536,
+        417.470208,
+        419.808084
+      ],
+      "seed": 2027,
+      "trace": [
+        371.362542,
+        368.397875,
+        368.529667,
+        369.40475
+      ]
+    },
+    "scene": "speaker_light",
+    "cap": 80,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.03",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.5"
+      ],
+      [
+        "48",
+        "83.6"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "tag": "products-26-guard-2027",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12332 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.150, cache_hit false)",
+    "same_as": "products-10-guard-2027"
+  },
+  {
+    "label": "base",
+    "warm": 417.952291,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 42.886583,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 1.016625,
+      "first_denoise_ms": 510.474375,
+      "first_ms": 973.7587920000001,
+      "first_trace_ms": 456.161167,
+      "h": 720,
+      "mode": "still",
+      "scene": "speaker_light",
+      "spp": 80,
+      "trace_ms": 369.038375,
+      "w": 1280,
+      "warm_ms": 417.952291
+    },
+    "wall": 2.661718500079587,
+    "raw": "4be701ce3db260d72641a25db2fa94513e57384840b4efd47885346fce0e115d",
+    "png": "be033bab11e0fb2f8a756bd8c52f4d205cd44caa0435db5e63bc109d79bbcb2c",
+    "hot": {
+      "cap": 80,
+      "denoise": [
+        42.440417000000004,
+        42.492125,
+        42.886583,
+        43.962042
+      ],
+      "ms": [
+        417.952291,
+        416.211208,
+        416.379,
+        418.937666
+      ],
+      "seed": 2027,
+      "trace": [
+        369.201541,
+        367.580333,
+        367.349334,
+        369.038375
+      ]
+    },
+    "scene": "speaker_light",
+    "cap": 80,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.03",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.5"
+      ],
+      [
+        "48",
+        "83.6"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "tag": "products-27-base-2027",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12332 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.150, cache_hit false)",
+    "same_as": "products-11-base-2027"
+  },
+  {
+    "label": "guard",
+    "warm": 234.17587500000002,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 43.941375,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 3.501417,
+      "first_denoise_ms": 497.681417,
+      "first_ms": 771.420958,
+      "first_trace_ms": 263.929666,
+      "h": 720,
+      "mode": "still",
+      "scene": "phone_dark",
+      "spp": 128,
+      "trace_ms": 180.43641699999998,
+      "w": 1280,
+      "warm_ms": 234.17587500000002
+    },
+    "wall": 1.7268584580160677,
+    "raw": "644b94d38e694560bd4cab445eaddc20bc5d545d4c3238ee535e0231cd2e1d8a",
+    "png": "67ed389dbf1954a34a06992f66bccfc56d1ee45aa86b84d1404266ae5dcdb41b",
+    "hot": {
+      "cap": 128,
+      "denoise": [
+        44.265291,
+        43.941375,
+        43.393458,
+        42.704375000000006
+      ],
+      "ms": [
+        240.02375,
+        234.17587500000002,
+        230.191333,
+        229.796333
+      ],
+      "seed": 2027,
+      "trace": [
+        186.70612500000001,
+        180.43641699999998,
+        177.841792,
+        178.064833
+      ]
+    },
+    "scene": "phone_dark",
+    "cap": 128,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.017",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.6"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "tag": "products-28-guard-2027",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12590 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.085, cache_hit false)"
+  },
+  {
+    "label": "base",
+    "warm": 231.747958,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 42.921375,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 3.3765840000000003,
+      "first_denoise_ms": 470.176584,
+      "first_ms": 734.9607080000001,
+      "first_trace_ms": 255.39745800000003,
+      "h": 720,
+      "mode": "still",
+      "scene": "phone_dark",
+      "spp": 128,
+      "trace_ms": 179.653209,
+      "w": 1280,
+      "warm_ms": 231.747958
+    },
+    "wall": 1.6817616249900311,
+    "raw": "14f69fe40e3308ce84d44a63bf2c61cb0e2695b9f8f533dec2ec1ff857f75102",
+    "png": "5c716efa106188b525e75a85f59f854359796246fb879b37b834b8711d29d631",
+    "hot": {
+      "cap": 128,
+      "denoise": [
+        42.879332999999995,
+        43.147125,
+        42.921375,
+        42.406542
+      ],
+      "ms": [
+        231.747958,
+        231.252208,
+        232.933041,
+        231.55375
+      ],
+      "seed": 2027,
+      "trace": [
+        180.19716699999998,
+        178.09349999999998,
+        179.653209,
+        179.647625
+      ]
+    },
+    "scene": "phone_dark",
+    "cap": 128,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.017",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "ae155bea2c409306143470595f9915d0bde9dd5882abf180d29df6f686476000",
+    "active": [
+      [
+        "16",
+        "19.2"
+      ],
+      [
+        "32",
+        "18.9"
+      ],
+      [
+        "48",
+        "18.7"
+      ],
+      [
+        "64",
+        "18.2"
+      ],
+      [
+        "80",
+        "17.6"
+      ],
+      [
+        "96",
+        "16.7"
+      ],
+      [
+        "112",
+        "15.7"
+      ]
+    ],
+    "tag": "products-29-base-2027",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12590 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.085, cache_hit false)"
+  },
+  {
+    "label": "base",
+    "warm": 419.189916,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 43.353207999999995,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 1.138083,
+      "first_denoise_ms": 500.73224999999996,
+      "first_ms": 970.503042,
+      "first_trace_ms": 462.78037500000005,
+      "h": 720,
+      "mode": "still",
+      "scene": "speaker_light",
+      "spp": 80,
+      "trace_ms": 369.53612499999997,
+      "w": 1280,
+      "warm_ms": 419.189916
+    },
+    "wall": 2.6648687089327723,
+    "raw": "4be701ce3db260d72641a25db2fa94513e57384840b4efd47885346fce0e115d",
+    "png": "be033bab11e0fb2f8a756bd8c52f4d205cd44caa0435db5e63bc109d79bbcb2c",
+    "hot": {
+      "cap": 80,
+      "denoise": [
+        43.920916999999996,
+        43.075250000000004,
+        43.353207999999995,
+        43.076
+      ],
+      "ms": [
+        420.734167,
+        419.189916,
+        417.627584,
+        416.906333
+      ],
+      "seed": 2027,
+      "trace": [
+        370.291917,
+        369.53612499999997,
+        367.74962500000004,
+        367.063084
+      ]
+    },
+    "scene": "speaker_light",
+    "cap": 80,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.03",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.5"
+      ],
+      [
+        "48",
+        "83.6"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "tag": "products-30-base-2027",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12332 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.150, cache_hit false)",
+    "same_as": "products-11-base-2027"
+  },
+  {
+    "label": "guard",
+    "warm": 419.654417,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 43.148416000000005,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 1.061417,
+      "first_denoise_ms": 520.086292,
+      "first_ms": 982.464209,
+      "first_trace_ms": 454.73987500000004,
+      "h": 720,
+      "mode": "still",
+      "scene": "speaker_light",
+      "spp": 80,
+      "trace_ms": 369.64158299999997,
+      "w": 1280,
+      "warm_ms": 419.654417
+    },
+    "wall": 2.676561333006248,
+    "raw": "4be701ce3db260d72641a25db2fa94513e57384840b4efd47885346fce0e115d",
+    "png": "be033bab11e0fb2f8a756bd8c52f4d205cd44caa0435db5e63bc109d79bbcb2c",
+    "hot": {
+      "cap": 80,
+      "denoise": [
+        43.148416000000005,
+        43.097,
+        42.776459,
+        43.596833000000004
+      ],
+      "ms": [
+        420.28062500000004,
+        417.225708,
+        418.264625,
+        419.654417
+      ],
+      "seed": 2027,
+      "trace": [
+        370.691875,
+        367.817166,
+        369.222208,
+        369.64158299999997
+      ]
+    },
+    "scene": "speaker_light",
+    "cap": 80,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "2027",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.03",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "3d498bd4b84a0f20ab0c50deaaab54c5712442d5680433cf267e6d6da42a02ca",
+    "active": [
+      [
+        "16",
+        "99.1"
+      ],
+      [
+        "32",
+        "93.5"
+      ],
+      [
+        "48",
+        "83.6"
+      ],
+      [
+        "64",
+        "72.1"
+      ]
+    ],
+    "tag": "products-31-guard-2027",
+    "owner": 29545,
+    "dark": 0.0,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 12332 (transparent 0, trans false, vol false, steps 10, batch 4, adapt 0.150, cache_hit false)",
+    "same_as": "products-10-guard-2027"
+  }
+]

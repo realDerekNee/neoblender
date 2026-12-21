@@ -1,0 +1,42 @@
+[
+  {
+    "seed": 365,
+    "digest": "54c516d4dfedb3e4de49ba27308da883611a02517d25bf1fcbe67bfb28db7897",
+    "mean": 0.008753334500728085
+  },
+  {
+    "seed": 2027,
+    "digest": "b8a02d7f82bc527c92eb1e5b54eb596fe9a5e5e4779f605d143f329e3deaa4e7",
+    "mean": 0.009342706323553548
+  },
+  {
+    "seed": 4871,
+    "digest": "d29dac90274e2ebc34efda9918e107e45b3f89a8f65fa24675d65f96e2464cfc",
+    "mean": 0.009600433582870434
+  },
+  {
+    "seed": 6827,
+    "digest": "a5bd4812806039d963bdd4e8b51adf047c3ebc0565175e4364857a7c5b246334",
+    "mean": 0.00913800395697184
+  },
+  {
+    "seed": 8699,
+    "digest": "f0a55ec77f7200e004fe9040b0738ab89ecefc4f8d88de38b023b4c9516391ea",
+    "mean": 0.009967027322728089
+  },
+  {
+    "seed": 10247,
+    "digest": "25b64fc85f5d579c7f62657390b3091b733e5d52234995f19c2cfdee936c81b8",
+    "mean": 0.008588231349465826
+  },
+  {
+    "seed": 11699,
+    "digest": "8bfe089aaaf428e76647125d924a41ae468c4a477948577010fc0eec88d8a2bd",
+    "mean": 0.009329918386978032
+  },
+  {
+    "seed": 13109,
+    "digest": "0c82d6018880bbe606d67b3ba482cde726a94ee4453ac6792e7c0e2cb717cf92",
+    "mean": 0.009635863067284632
+  }
+]

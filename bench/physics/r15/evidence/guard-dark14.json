@@ -1,0 +1,10 @@
+{
+  "label": "guard",
+  "program": "dark14",
+  "binary": "678b38c35d569a09784e3d9f27bbfed5716e6af99c47eac8b8462014dcfdf01e",
+  "shader": "e8df617354a04ca7331bf192844a1d1007669bb920c519cd06cfb4b0d0a2733e",
+  "host": "59a552d09cf7b74f01a72c30782cbc6bc74950ee6810da16b41b35d06d626601",
+  "example": "d0ab47523f3ea35abfcd045bbfbdc1b44612717d927bf9882ffd620f8aa8ee3b",
+  "library": "716e60e09bb8f95d32764fc2fb66fa176def03818f33d4628bd6d73a8e90a642",
+  "size": 1536888
+}

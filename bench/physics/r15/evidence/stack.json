@@ -1,0 +1,60 @@
+[
+  {
+    "label": "after",
+    "head": "e26e840a11b218a58f54018e180b7b4fcf157e05",
+    "from_rev": "556902f7f6995a235da414600b6c153308e971a6",
+    "to_rev": "87256bb79a3afaed4cc5c7b6e1ddff22986baf42",
+    "files": [
+      "crates/neoblender-render/src/metal_pt.metal"
+    ],
+    "crates_tree": "9199f5ebd1c9041cb335a63d415ed2d31a9bc3d8",
+    "shader": "ba82c518968dff737aa6c05a5d104260ea2713dd41aecea062c8f9a1070c3443",
+    "delta": "c344db6bdd16b400d2f5c95c800382cddd00e351b937d0c24a4980c4c65badbc"
+  },
+  {
+    "label": "before",
+    "head": "87256bb79a3afaed4cc5c7b6e1ddff22986baf42",
+    "from_rev": "556902f7f6995a235da414600b6c153308e971a6",
+    "to_rev": "e26e840a11b218a58f54018e180b7b4fcf157e05",
+    "files": [
+      "crates/neoblender-render/examples/production.rs",
+      "crates/neoblender-render/examples/production/film.rs",
+      "crates/neoblender-render/src/metal_pt.metal",
+      "crates/neoblender-render/src/metal_pt.rs",
+      "crates/neoblender-render/src/pathtracer.rs",
+      "crates/neoblender-render/src/pathtracer/prepared.rs"
+    ],
+    "crates_tree": "9199f5ebd1c9041cb335a63d415ed2d31a9bc3d8",
+    "shader": "ba82c518968dff737aa6c05a5d104260ea2713dd41aecea062c8f9a1070c3443",
+    "delta": "4b5873ab05b21eab2927141b551a9eb1b0c34f01db4938347e107a230b57d173"
+  },
+  {
+    "label": "after",
+    "head": "02a2322edca814db2dafd575682478d4c989eee7",
+    "from_rev": "556902f7f6995a235da414600b6c153308e971a6",
+    "to_rev": "87256bb79a3afaed4cc5c7b6e1ddff22986baf42",
+    "files": [
+      "crates/neoblender-render/src/metal_pt.metal"
+    ],
+    "crates_tree": "5419906ab12d1977c1edeb566fa4b5af516f2f39",
+    "shader": "ba82c518968dff737aa6c05a5d104260ea2713dd41aecea062c8f9a1070c3443",
+    "delta": "c344db6bdd16b400d2f5c95c800382cddd00e351b937d0c24a4980c4c65badbc"
+  },
+  {
+    "label": "before",
+    "head": "87256bb79a3afaed4cc5c7b6e1ddff22986baf42",
+    "from_rev": "556902f7f6995a235da414600b6c153308e971a6",
+    "to_rev": "02a2322edca814db2dafd575682478d4c989eee7",
+    "files": [
+      "crates/neoblender-render/examples/production.rs",
+      "crates/neoblender-render/examples/production/film.rs",
+      "crates/neoblender-render/src/metal_pt.metal",
+      "crates/neoblender-render/src/metal_pt.rs",
+      "crates/neoblender-render/src/pathtracer.rs",
+      "crates/neoblender-render/src/pathtracer/prepared.rs"
+    ],
+    "crates_tree": "5419906ab12d1977c1edeb566fa4b5af516f2f39",
+    "shader": "ba82c518968dff737aa6c05a5d104260ea2713dd41aecea062c8f9a1070c3443",
+    "delta": "db6271c82f737f598049ce5ef4a22bb47a6d19bcb492251028e90ca79fac755d"
+  }
+]
