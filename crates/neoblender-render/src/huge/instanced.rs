@@ -404,6 +404,27 @@ impl Shadows {
     }
 }
 
+/// Specialize only properties shared by every emitter after live edits.
+/// A variable count avoids unrolling long lists or keying the pipeline
+/// archive by arbitrary scene sizes. Position, color and power stay dynamic.
+fn lamp_defines(lamps: &[[[f32; 4]; 6]]) -> String {
+    let mut code = String::new();
+    if lamps.len() <= 1 {
+        code.push_str(&format!("#define NB_FIXED_LAMP_COUNT {}u\n", lamps.len()));
+    }
+    if let Some(first) = lamps.first() {
+        let kind = first[0][3];
+        if (0.0..=4.0).contains(&kind) && kind.fract() == 0. && lamps.iter().all(|l| l[0][3] == kind) {
+            code.push_str(&format!("#define NB_FIXED_LAMP_KIND {}u\n", kind as u32));
+        }
+    }
+    // The environment is always visible to all three surface components.
+    if lamps.iter().all(|l| l[4][3] as u32 & 14 == 14) {
+        code.push_str("#define NB_FULL_SURFACE_LIGHTS 1\n");
+    }
+    code
+}
+
 /// Bound simultaneous sample storage. Batches keep independent path state,
 /// never borrow a sample from another pixel, and preserve summation order.
 fn sample_group(pixels: u32, spp: u32, visibility: Option<usize>, wave: bool) -> u32 {
@@ -606,6 +627,8 @@ fn render_inner<'scope>(
         u8::from(spec.environment.is_some()),
         u8::from(extended_film)
     );
+    let light_code = lamp_defines(&spec.lamps);
+    let debug = format!("{debug}{light_code}");
     let ranged = !spec.lamp_ranges.is_empty();
     if ranged
         && (spec.lamp_ranges.len() != spec.lamps.len()
@@ -1625,6 +1648,7 @@ fn render_inner<'scope>(
     }
     report["pixel_filter"] = json!(spec.pixel_filter);
     report["environment"] = json!(spec.environment);
+    report["lamp_defines"] = json!(light_code);
     report["distance_lights"] = json!(spec.lamp_ranges.iter().filter(|r| r[1] > 0.).count());
     report["camera_passes"] = json!(spec.camera_passes);
     report["material_queries"] = json!(features.queries);
@@ -1649,6 +1673,30 @@ mod tests {
             assert!(!homogeneous(&graph));
         }
         assert!(!homogeneous(&json!({})));
+    }
+
+    #[test]
+    fn lamp_specialization_requires_uniform_kind_and_complete_visibility() {
+        let mut sun = [[0.; 4]; 6];
+        sun[0][3] = 2.;
+        sun[4][3] = 62.;
+        let mut area = sun;
+        area[0][3] = 0.;
+        assert!(lamp_defines(&[]).contains("NB_FIXED_LAMP_COUNT 0u"));
+        let single = lamp_defines(&[sun]);
+        assert!(single.contains("NB_FIXED_LAMP_COUNT 1u"));
+        assert!(single.contains("NB_FIXED_LAMP_KIND 2u"));
+        assert!(single.contains("NB_FULL_SURFACE_LIGHTS"));
+        let many = lamp_defines(&[area, area]);
+        assert!(!many.contains("NB_FIXED_LAMP_COUNT"));
+        assert!(many.contains("NB_FIXED_LAMP_KIND 0u"));
+        let mixed = lamp_defines(&[sun, area]);
+        assert!(!mixed.contains("NB_FIXED_LAMP_KIND"));
+        assert!(mixed.contains("NB_FULL_SURFACE_LIGHTS"));
+        area[4][3] = 6.;
+        assert!(lamp_defines(&[sun, area]).is_empty());
+        area[0][3] = 1.5;
+        assert!(!lamp_defines(&[area]).contains("NB_FIXED_LAMP_KIND"));
     }
 
     #[test]

@@ -433,6 +433,13 @@ inline float3 receiver_dir(uint k){
     return (float3(uint3(k,k>>8,k>>16)&255u)-128.f)*(1.f/127.f);
 }
 #define NB_SURFACE_PROPOSAL (NB_DEFER || (NB_WAVE && !NB_SCATTERING))
+inline uint lamp_kind(constant LampData &l){
+#ifdef NB_FIXED_LAMP_KIND
+    return NB_FIXED_LAMP_KIND;
+#else
+    return uint(l.center.w);
+#endif
+}
 inline float light_importance(constant LampData &l,float3 p,uint receiver){
 #if NB_SURFACE_PROPOSAL
     // The low 24 bits encode direction. Preserve the lobe restriction in
@@ -450,7 +457,7 @@ inline float light_importance(constant LampData &l,float3 p,uint receiver){
     constexpr float radius=.25f;
     constexpr float floorWeight=.045f;
 #endif
-    uint kind=uint(l.center.w);
+    uint kind=lamp_kind(l);
     if(kind==2u)return power*(receiver?max(.08f,-dot(receiver_dir(receiver),l.z.xyz)):1.f);
     float3 d=l.center.xyz-p;
     float r2=dot(d,d);
@@ -568,6 +575,9 @@ inline float4 sample_world(thread const SceneBuffers &b,float2 u,thread float3 &
 struct SampledLamp{float3 dir,le;float dist,misPdf,total,referencePdf;uint mask;bool shadow;};
 __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBuffers &b,uint count,float3 p,float3 u,bool spatialMis=false,uint receiver=0u,bool surface=true,float skyColumn=-1.f){
     SampledLamp v={};
+#ifdef NB_FIXED_LAMP_COUNT
+    count=NB_FIXED_LAMP_COUNT;
+#endif
     float total=0;
     for(uint i=0;i<count;i++) total+=light_importance(b.lights[i],p,receiver);
 #if NB_WORLD
@@ -594,7 +604,7 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
         if(a<=0.f)continue;
         f-=a;
         if(f>0.f)continue;
-        uint kind=uint(l.center.w);
+        uint kind=lamp_kind(l);
         v.mask=uint(l.power.w);v.shadow=l.z.w>0.f;
         v.le=l.power.xyz*(total/a);
         if(kind==2u){
@@ -653,11 +663,18 @@ inline float lamp_hit_pdf(uint label,float pdf){
 inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,float3 p,float3 dir,
                          float start,float end,uint mask,float pdf,bool spatialMis,uint receiver){
     float3 radiance=0;
+#ifdef NB_FIXED_LAMP_COUNT
+    count=NB_FIXED_LAMP_COUNT;
+#endif
+#if defined(NB_FIXED_LAMP_KIND) && NB_FIXED_LAMP_KIND==2u
+    // No directional emitter can precede a finite surface hit.
+    if(isfinite(end))return radiance;
+#endif
     if(total<=0.f)return radiance;
     for(uint i=0;i<count;i++){
         constant LampData &l=b.lights[i];
         if((uint(l.power.w)&mask)==0u)continue;
-        uint kind=uint(l.center.w);
+        uint kind=lamp_kind(l);
         float3 center=l.center.xyz-p;
         float area,jac,scale=1.f;
         if(kind==2u){
@@ -694,6 +711,9 @@ inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,floa
     return radiance;
 }
 inline float4 visible_bsdf(thread const Closure &cl,float3 wi,float3 wo,uint mask){
+#ifdef NB_FULL_SURFACE_LIGHTS
+    return eval_closure(cl,wi,wo);
+#else
     if((mask&14u)==14u)return eval_closure(cl,wi,wo);
     bool trans=dot(cl.ng,wo)<0.f;
     float4 result=0;
@@ -710,6 +730,7 @@ inline float4 visible_bsdf(thread const Closure &cl,float3 wi,float3 wo,uint mas
     }
     result.w/=cl.sw_sum;
     return result;
+#endif
 }
 
 inline float diffusion_return(float3 tint){
