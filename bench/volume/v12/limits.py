@@ -52,7 +52,18 @@ def score():
             nn = np.array([[m[s, p] for p in PARTS] for s in seeds])
             if size == "tiny":
                 print(key, np.max(np.abs(nn - [b0, b1][i])))
-                assert np.allclose(nn, [b0, b1][i], atol=2e-6)
+                if i == 0:
+                    assert np.allclose(nn, b0, atol=2e-6)
+                else:
+                    # A real rerun changes subsequent camera proposals. Record that
+                    # secondary effect separately from replay on the original paths.
+                    eff += paired(b1 - nn, "unlimited_rerun_minus_replay")
+                    summary += contrast(nn, c1, "tiny_replay")
+                    for s, val in zip(seeds, nn):
+                        rows.append(
+                            dict(size=size, engine="neo", key="replay", seed=s, **dict(zip(PARTS, val)))
+                        )
+                    nn = b1
             elif i == 0:
                 b0 = nn
             else:
@@ -69,7 +80,9 @@ def score():
                 for s, val in zip(ss, vals):
                     rows.append(dict(size=size, engine=engine, key=key, seed=s, **dict(zip(PARTS, val))))
         for tag, z, t in [("capped", b0, c0), ("unlimited", b1, c1), ("extra", b1 - b0, c1 - c0)]:
-            summary += contrast(z, t, size + "_" + tag)
+            summary += contrast(
+                z, t, size + "_" + ("replay" if size == "body" and tag == "unlimited" else tag)
+            )
         eff += paired(b1 - b0, size + "_neo")
         eff += paired(c1 - c0, size + "_cycles")
     for name, data in [("ci", summary), ("seeds", rows), ("effects", eff)]:
