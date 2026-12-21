@@ -7,54 +7,65 @@ inline uint tile_address(uint2 xy, uint width){
     return (xy.y/8u)*((width+7u)/8u)+xy.x/8u;
 }
 
+// The first entries of scratch hold per-tile variance and radiant energy.
+// Smaller lane groups need additional storage for the incomplete pilot.
+inline uint tile_count(constant Batch &batch){
+    return ((batch.w+7u)/8u)*((batch.h+7u)/8u);
+}
 kernel void estimate_instanced(constant Batch &batch [[buffer(1)]],
-        constant float &target [[buffer(2)]], device const Frame *paths [[buffer(13)]],
-        device float2 *moments [[buffer(14)]], device uint *budgets [[buffer(25)]],
+        device const Frame *paths [[buffer(13)]], device float2 *scratch [[buffer(14)]],
         uint2 xy [[thread_position_in_grid]], uint tid [[thread_index_in_threadgroup]]){
     uint i=xy.y*batch.w+xy.x;
+    uint n=min(pilot_count,batch.spp);
     float2 sums=0.f;
     if(xy.x<batch.w && xy.y<batch.h){
-        if(batch.sample) sums=moments[i];
+        uint j=tile_count(batch)+i;
+        if(batch.sample)sums=scratch[j];
         for(uint lane=0;lane<NB_GROUP;lane++){
             float3 rgb=paths[i+lane*batch.w*batch.h].rgb.xyz;
-            float l=sqrt(max(0.f,avg3(rgb)));
-            sums+=float2(l,l*l);
+            float l=max(0.f,avg3(rgb));
+            sums+=float2(sqrt(l),l);
         }
-        if(batch.sample+NB_GROUP<min(pilot_count,batch.spp)) moments[i]=sums;
+        if(batch.sample+NB_GROUP<n)scratch[j]=sums;
     }
-    if(batch.sample+NB_GROUP<min(pilot_count,batch.spp))return;
-    if(batch.spp<=pilot_count){
-        if(!tid)budgets[tile_address(xy,batch.w)]=batch.spp;
-        return;
-    }
-    threadgroup float variance[64];
-    variance[tid]=max(0.f,sums.y-sums.x*sums.x/float(pilot_count))/float(pilot_count-1u);
+    if(batch.sample+NB_GROUP<n)return;
+    threadgroup float2 aggregate[64];
+    float variance=max(0.f,sums.y-sums.x*sums.x/float(n))/max(1.f,float(n)-1.f);
+    aggregate[tid]=float2(variance,sums.y/float(n));
     for(uint stride=32u;stride;stride>>=1u){
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        if(tid<stride)variance[tid]+=variance[tid+stride];
+        if(tid<stride)aggregate[tid]+=aggregate[tid+stride];
     }
     if(tid==0u){
         uint area=min(8u,batch.w-xy.x)*min(8u,batch.h-xy.y);
-        // Estimated standard error of the mean = sigma / sqrt(n).
-        float wanted=variance[0]/(float(area)*target*target);
-        uint groups=uint(ceil(min(wanted,float(batch.spp))/float(NB_GROUP)));
-        budgets[tile_address(xy,batch.w)]=min(batch.spp,max(pilot_count,groups*NB_GROUP));
+        scratch[tile_address(xy,batch.w)]=aggregate[0]/float2(float(area),1.f);
     }
 }
 
-// Each destination owns a complete, equally weighted prefix. A source
-// cell remains active for as long as any filter footprint can still use it.
-// This also prevents loading stale samples from lanes that have stopped.
+// The camera target is relative to the pilot's mean radiance. Scaling a
+// scene's lighting uniformly should not change its sampling effort.
+kernel void allocate_instanced(constant Batch &batch [[buffer(1)]], constant float &target [[buffer(2)]],
+        device const float2 *stats [[buffer(14)]],device uint *budgets [[buffer(25)]],
+        uint tid [[thread_index_in_threadgroup]]){
+    threadgroup float totals[256];
+    float energy=0.f;
+    uint count=tile_count(batch);
+    for(uint i=tid;i<count;i+=256u)energy+=stats[i].y;
+    totals[tid]=energy;
+    for(uint stride=128u;stride;stride>>=1u){
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if(tid<stride)totals[tid]+=totals[tid+stride];
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    float mean=totals[0]/float(batch.w*batch.h);
+    float denominator=max(mean*target*target,1.e-20f);
+    for(uint i=tid;i<count;i+=256u){
+        float wanted=min(stats[i].x/denominator,float(batch.spp));
+        uint groups=uint(ceil(wanted/float(NB_GROUP)));
+        budgets[i]=min(batch.spp,max(pilot_count,groups*NB_GROUP));
+    }
+}
+
 inline bool needs_camera(uint2 xy,constant Batch &batch,device const uint *budgets){
-    if(batch.sample<min(pilot_count,batch.spp))return true;
-    uint tile=tile_address(xy,batch.w);
-    if(batch.sample<budgets[tile])return true;
-    constexpr uint r=NB_FILTER_GAUSS?2u:1u;
-    uint2 lo=max(xy,uint2(r))-r;
-    uint2 hi=min(xy+r,uint2(batch.w,batch.h)-1u);
-    uint2 a=lo/8u,b=hi/8u;
-    if(all(a==b))return false;
-    uint stride=(batch.w+7u)/8u;
-    return batch.sample<max(max(budgets[a.y*stride+a.x],budgets[a.y*stride+b.x]),
-                            max(budgets[b.y*stride+a.x],budgets[b.y*stride+b.x]));
+    return batch.sample<min(pilot_count,batch.spp)||batch.sample<budgets[tile_address(xy,batch.w)];
 }

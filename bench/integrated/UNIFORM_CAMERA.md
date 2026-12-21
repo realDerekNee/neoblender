@@ -31,15 +31,16 @@ The uniform policy starts with four samples, rounded up to a whole GPU
 group and capped by the layer budget. At each source pixel it estimates
 variance of the square root of mean linear RGB before reconstruction. Each
 8 by 8 tile pools these variances and uses the smallest complete group
-count that targets a standard error of 0.08, up to 32 camera samples.
+count that targets a standard error of 0.17 times the square root of the
+frame's mean pilot intensity, up to 32 camera samples.
 Layer caps follow the original USE, BOUNDED or IGNORE settings. Keep
 the same camera policy, guide mode and version for every project and seed.
 
-Reconstruction gathers an equal prefix from each contributing source
-and normalizes at the actual stopping count. Its film scale stays at the
-layer cap for existing consumers. The per-frame adaptive histogram counts
-output pixels by their reconstruction sample count. The trace additionally
-covers source cells at the filter boundary. Both costs are timed.
+Draw each destination's samples directly from the project filter's
+inverse CDF. The color, guides and requested passes share an independent
+sample prefix for each destination. Normalize at the actual stopping
+count and keep the layer cap as the film scale for existing consumers.
+The adaptive receipt includes the filter method and a pixel histogram.
 
 Verify the full set of layer traces with
 `paired_instance.check_pair(control, post, spp, seed, guides, guides, uniform=True)`.

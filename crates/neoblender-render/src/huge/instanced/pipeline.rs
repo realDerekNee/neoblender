@@ -119,9 +119,10 @@ impl Generator<'_> {
         // four standard deviations and we retain the full six-sigma tail.
         let gaussian = pixel_filter == footprint::Filter::Gaussian;
         let reconstruct = !profile
-            && (0.5..=1.5).contains(&radius)
-            && ((gaussian && w >= 5 && h >= 5)
-                || (pixel_filter == footprint::Filter::BlackmanHarris && w >= 2 && h >= 2));
+            && (adaptive
+                || ((0.5..=1.5).contains(&radius)
+                    && ((gaussian && w >= 5 && h >= 5)
+                        || (pixel_filter == footprint::Filter::BlackmanHarris && w >= 2 && h >= 2))));
         let adaptive = adaptive && reconstruct;
         let debug = if adaptive {
             format!("{debug}#define NB_ADAPTIVE 1\n")
@@ -204,7 +205,7 @@ impl Generator<'_> {
         }
         if reconstruct {
             if adaptive {
-                entries.push("estimate_instanced");
+                entries.extend(["estimate_instanced", "allocate_instanced"]);
             }
             entries.push("reconstruct_instanced");
         }

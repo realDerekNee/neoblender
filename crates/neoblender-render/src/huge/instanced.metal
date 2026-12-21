@@ -887,8 +887,11 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
         normal=float3(prior.normal);
     }
 #endif
-    // Deterministic gather on raw independent samples, including all AOVs.
-#if NB_FILTER_GAUSS
+    // With independent inverse-CDF draws the camera filter is already
+    // in the sampling density. All AOVs and guides use the same prefix.
+#if NB_ADAPTIVE
+    constexpr int extent=0;
+#elif NB_FILTER_GAUSS
     constexpr int extent=2;
     float width=cam[7].w;
     float k=-8.f/(width*width);
@@ -903,6 +906,9 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
             if(sx>=batch.w)continue;
             for(uint lane=0;lane<NB_GROUP;lane++){
                 uint a=(lane*batch.h+sy)*batch.w+sx;
+#if NB_ADAPTIVE
+                constexpr float weight=1.f;
+#else
                 float4 w=float4(weights[a]);
 #if NB_FILTER_GAUSS
                 float2 offset=float2(x,y)+w.xy;
@@ -912,6 +918,7 @@ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
                 float wx=x<0?w.y:(x>0?w.x:1.f-w.x-w.y);
                 float wy=y<0?w.w:(y>0?w.z:1.f-w.z-w.w);
                 float weight=wx*wy;
+#endif
 #endif
                 sum.ao.w+=weight;
                 Frame path=paths[a];
@@ -1363,7 +1370,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         seed=hash_u32(pixel^hash_u32(sid+1u));
         float4 cameraSample=next4(stream,net);
         float2 jitter=cameraSample.xy;
-#if NB_FOOTPRINT
+#if NB_FOOTPRINT && !NB_ADAPTIVE
         device const float4 *cdf=reinterpret_cast<device const float4 *>(filter);
         float4 fx=camera_cell(cdf,jitter.x,cell.x,batch.w);
         float4 fy=camera_cell(cdf,jitter.y,cell.y,batch.h);
