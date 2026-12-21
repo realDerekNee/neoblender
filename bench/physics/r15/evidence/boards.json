@@ -601,5 +601,887 @@
         ]
       }
     ]
+  },
+  {
+    "file": "fresh-dark.png",
+    "digest": "210ed828fcd35f34192921e0618a07c5ed8c6a03bfa164dfca9a6ed52da5a635",
+    "boxes": [
+      {
+        "key": "png_ref_dark",
+        "xywh": [
+          134,
+          132,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_fresh-00-cycles-0_dark",
+        "xywh": [
+          310,
+          132,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_fresh-01-base-31415_dark",
+        "xywh": [
+          486,
+          132,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_fresh-02-guard-31415_dark",
+        "xywh": [
+          662,
+          132,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_ref_dark",
+        "xywh": [
+          134,
+          325,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_fresh-00-cycles-0_dark",
+        "xywh": [
+          310,
+          325,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_fresh-04-base-92653_dark",
+        "xywh": [
+          486,
+          325,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_fresh-03-guard-92653_dark",
+        "xywh": [
+          662,
+          325,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_ref_dark",
+        "xywh": [
+          134,
+          518,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_fresh-00-cycles-0_dark",
+        "xywh": [
+          310,
+          518,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_fresh-05-base-58979_dark",
+        "xywh": [
+          486,
+          518,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_fresh-06-guard-58979_dark",
+        "xywh": [
+          662,
+          518,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_ref_dark",
+        "xywh": [
+          134,
+          711,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_fresh-00-cycles-0_dark",
+        "xywh": [
+          310,
+          711,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_fresh-08-base-32384_dark",
+        "xywh": [
+          486,
+          711,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_fresh-07-guard-32384_dark",
+        "xywh": [
+          662,
+          711,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_ref_dark",
+        "xywh": [
+          134,
+          904,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_fresh-00-cycles-0_dark",
+        "xywh": [
+          310,
+          904,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_fresh-09-base-62643_dark",
+        "xywh": [
+          486,
+          904,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_fresh-10-guard-62643_dark",
+        "xywh": [
+          662,
+          904,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_ref_dark",
+        "xywh": [
+          134,
+          1097,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_fresh-00-cycles-0_dark",
+        "xywh": [
+          310,
+          1097,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_fresh-12-base-38327_dark",
+        "xywh": [
+          486,
+          1097,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_fresh-11-guard-38327_dark",
+        "xywh": [
+          662,
+          1097,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_ref_dark",
+        "xywh": [
+          134,
+          1290,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_fresh-00-cycles-0_dark",
+        "xywh": [
+          310,
+          1290,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_fresh-13-base-95028_dark",
+        "xywh": [
+          486,
+          1290,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_fresh-14-guard-95028_dark",
+        "xywh": [
+          662,
+          1290,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_ref_dark",
+        "xywh": [
+          134,
+          1483,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_fresh-00-cycles-0_dark",
+        "xywh": [
+          310,
+          1483,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_fresh-16-base-84197_dark",
+        "xywh": [
+          486,
+          1483,
+          118,
+          138
+        ]
+      },
+      {
+        "key": "png_fresh-15-guard-84197_dark",
+        "xywh": [
+          662,
+          1483,
+          118,
+          138
+        ]
+      }
+    ]
+  },
+  {
+    "file": "fresh-right.png",
+    "digest": "a5d11b28a25c4757742b0812555ecd28778b24d69615ee30dcea37783013ce43",
+    "boxes": [
+      {
+        "key": "png_ref_right",
+        "xywh": [
+          128,
+          132,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_fresh-00-cycles-0_right",
+        "xywh": [
+          304,
+          132,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_fresh-01-base-31415_right",
+        "xywh": [
+          480,
+          132,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_fresh-02-guard-31415_right",
+        "xywh": [
+          656,
+          132,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_ref_right",
+        "xywh": [
+          128,
+          529,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_fresh-00-cycles-0_right",
+        "xywh": [
+          304,
+          529,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_fresh-04-base-92653_right",
+        "xywh": [
+          480,
+          529,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_fresh-03-guard-92653_right",
+        "xywh": [
+          656,
+          529,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_ref_right",
+        "xywh": [
+          128,
+          926,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_fresh-00-cycles-0_right",
+        "xywh": [
+          304,
+          926,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_fresh-05-base-58979_right",
+        "xywh": [
+          480,
+          926,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_fresh-06-guard-58979_right",
+        "xywh": [
+          656,
+          926,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_ref_right",
+        "xywh": [
+          128,
+          1323,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_fresh-00-cycles-0_right",
+        "xywh": [
+          304,
+          1323,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_fresh-08-base-32384_right",
+        "xywh": [
+          480,
+          1323,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_fresh-07-guard-32384_right",
+        "xywh": [
+          656,
+          1323,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_ref_right",
+        "xywh": [
+          128,
+          1720,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_fresh-00-cycles-0_right",
+        "xywh": [
+          304,
+          1720,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_fresh-09-base-62643_right",
+        "xywh": [
+          480,
+          1720,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_fresh-10-guard-62643_right",
+        "xywh": [
+          656,
+          1720,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_ref_right",
+        "xywh": [
+          128,
+          2117,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_fresh-00-cycles-0_right",
+        "xywh": [
+          304,
+          2117,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_fresh-12-base-38327_right",
+        "xywh": [
+          480,
+          2117,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_fresh-11-guard-38327_right",
+        "xywh": [
+          656,
+          2117,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_ref_right",
+        "xywh": [
+          128,
+          2514,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_fresh-00-cycles-0_right",
+        "xywh": [
+          304,
+          2514,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_fresh-13-base-95028_right",
+        "xywh": [
+          480,
+          2514,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_fresh-14-guard-95028_right",
+        "xywh": [
+          656,
+          2514,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_ref_right",
+        "xywh": [
+          128,
+          2911,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_fresh-00-cycles-0_right",
+        "xywh": [
+          304,
+          2911,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_fresh-16-base-84197_right",
+        "xywh": [
+          480,
+          2911,
+          130,
+          342
+        ]
+      },
+      {
+        "key": "png_fresh-15-guard-84197_right",
+        "xywh": [
+          656,
+          2911,
+          130,
+          342
+        ]
+      }
+    ]
+  },
+  {
+    "file": "fresh-reflection.png",
+    "digest": "344950b17ce76b9cf009e3bacae944587b4f158404bc4d7edfc4e936e7addbba",
+    "boxes": [
+      {
+        "key": "png_ref_reflection",
+        "xywh": [
+          113,
+          132,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_fresh-00-cycles-0_reflection",
+        "xywh": [
+          709,
+          132,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_fresh-01-base-31415_reflection",
+        "xywh": [
+          1305,
+          132,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_fresh-02-guard-31415_reflection",
+        "xywh": [
+          1901,
+          132,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_ref_reflection",
+        "xywh": [
+          113,
+          577,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_fresh-00-cycles-0_reflection",
+        "xywh": [
+          709,
+          577,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_fresh-04-base-92653_reflection",
+        "xywh": [
+          1305,
+          577,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_fresh-03-guard-92653_reflection",
+        "xywh": [
+          1901,
+          577,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_ref_reflection",
+        "xywh": [
+          113,
+          1022,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_fresh-00-cycles-0_reflection",
+        "xywh": [
+          709,
+          1022,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_fresh-05-base-58979_reflection",
+        "xywh": [
+          1305,
+          1022,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_fresh-06-guard-58979_reflection",
+        "xywh": [
+          1901,
+          1022,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_ref_reflection",
+        "xywh": [
+          113,
+          1467,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_fresh-00-cycles-0_reflection",
+        "xywh": [
+          709,
+          1467,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_fresh-08-base-32384_reflection",
+        "xywh": [
+          1305,
+          1467,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_fresh-07-guard-32384_reflection",
+        "xywh": [
+          1901,
+          1467,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_ref_reflection",
+        "xywh": [
+          113,
+          1912,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_fresh-00-cycles-0_reflection",
+        "xywh": [
+          709,
+          1912,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_fresh-09-base-62643_reflection",
+        "xywh": [
+          1305,
+          1912,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_fresh-10-guard-62643_reflection",
+        "xywh": [
+          1901,
+          1912,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_ref_reflection",
+        "xywh": [
+          113,
+          2357,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_fresh-00-cycles-0_reflection",
+        "xywh": [
+          709,
+          2357,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_fresh-12-base-38327_reflection",
+        "xywh": [
+          1305,
+          2357,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_fresh-11-guard-38327_reflection",
+        "xywh": [
+          1901,
+          2357,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_ref_reflection",
+        "xywh": [
+          113,
+          2802,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_fresh-00-cycles-0_reflection",
+        "xywh": [
+          709,
+          2802,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_fresh-13-base-95028_reflection",
+        "xywh": [
+          1305,
+          2802,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_fresh-14-guard-95028_reflection",
+        "xywh": [
+          1901,
+          2802,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_ref_reflection",
+        "xywh": [
+          113,
+          3247,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_fresh-00-cycles-0_reflection",
+        "xywh": [
+          709,
+          3247,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_fresh-16-base-84197_reflection",
+        "xywh": [
+          1305,
+          3247,
+          580,
+          390
+        ]
+      },
+      {
+        "key": "png_fresh-15-guard-84197_reflection",
+        "xywh": [
+          1901,
+          3247,
+          580,
+          390
+        ]
+      }
+    ]
   }
 ]

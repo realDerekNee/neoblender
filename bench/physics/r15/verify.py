@@ -12,6 +12,7 @@ if not __debug__:
 ROOT = Path(__file__).resolve().parent
 E = ROOT / "evidence"
 SEEDS = (365, 2027, 4871, 6827, 8699, 10247, 11699, 13109)
+FRESH = (31415,92653,58979,32384,62643,38327,95028,84197)
 RECT = {"dark": (619,393,678,462), "right": (710,304,775,475), "reflection": (495,525,785,720)}
 FIX = "87256bb79a3afaed4cc5c7b6e1ddff22986baf42"
 HEAD = "d97613966dc6b37ad2f67b1f4fbffafd80f6fd4b"
@@ -31,15 +32,16 @@ def image(path):
 def check_frames(z):
     stats = read("moments")
     data = {r["tag"]:r for r in read("results")}
-    assert len(data) == len(read("results")) == 17 and data.keys() == stats["data"].keys()
+    assert len(data) == len(read("results")) == 34 and data.keys() == stats["data"].keys()
     signed = {}
     tags = {"ref":read("display")["png"]}
     assert read("display")["max_err"] == 0
     assert read("display")["source"] == "d5cd45662fdf1823ca7aee638c0a468ce99ffb73bb474b3a6ac928b939a2c94e"
-    for ticket,names,cap in (("primary",["base","guard"],320),("extra",["guard"],320),("high",["guard"],640)):
+    for ticket,names,cap in (("primary",["base","guard"],320),("extra",["guard"],320),("high",["guard"],640),
+                             ("fresh",["base","guard"],320)):
         records = read(ticket)
         assert len({r["owner"] for r in records}) == 1
-        expected = SEEDS[3:] if ticket=="extra" else SEEDS[:3]
+        expected = FRESH if ticket=="fresh" else (SEEDS[3:] if ticket=="extra" else SEEDS[:3])
         assert len(records) == len(names)*len(expected)+1
         assert records[0]["label"] == "cycles"
         assert records[0]["row"]["transport"]["seed"] == 0
@@ -104,19 +106,28 @@ def check_frames(z):
                 m = stats["data"][tag]
                 assert (x.size,x.sum(),np.square(x,dtype="i8").sum(),x.max()) == tuple(
                     m[s] for s in ("display_count","display_sum","display_square","display_max"))
-    assert len(signed)==17
+    assert len(signed)==34
     for name in ("base","guard","cycles"):
         rows = [r for r in data.values() if r["ticket"]=="primary" and r["label"]==name]
         print(name,"dark %.3f%%  noise %.3f%%  warm %.3f ms" % (
             mean(r["dark"]["bias_pct"] for r in rows),mean(r["full"]["noise_pct"] for r in rows),
             median(r["warm"] for r in rows)))
-    rows = [r for r in data.values() if r["label"]=="guard" and r["cap"]==320]
+    rows = [r for r in data.values() if r["ticket"] in ("primary","extra") and r["label"]=="guard" and r["cap"]==320]
     assert [len(rows),sum(r["noise_ok"] for r in rows),sum(abs(r["dark"]["bias_pct"])<=2 for r in rows)] == [8,8,5]
+    for name in ("base","guard","cycles"):
+        rows = [r for r in data.values() if r["ticket"]=="fresh" and r["label"]==name]
+        print("fresh",name,"dark %.3f%%  noise %.3f%%  warm %.3f ms  local %d/%d  full %d/%d" % (
+            mean(r["dark"]["bias_pct"] for r in rows),mean(r["full"]["noise_pct"] for r in rows),
+            median(r["warm"] for r in rows),sum(abs(r["dark"]["bias_pct"])<=2 for r in rows),len(rows),
+            sum(r["noise_ok"] for r in rows),len(rows)))
+        if name=="guard":
+            assert sum(r["noise_ok"] for r in rows)==8
+            assert sum(abs(r["dark"]["bias_pct"])<=2 for r in rows)==4
     return signed
 
 def check_boards(z):
     boards = read("boards")
-    assert {b["file"] for b in boards} == {name+"-"+k+".png" for name in ("primary","high") for k in RECT}
+    assert {b["file"] for b in boards} == {name+"-"+k+".png" for name in ("primary","high","fresh") for k in RECT}
     count = 0
     for b in boards:
         path = ROOT/"comparisons"/b["file"]
@@ -126,7 +137,7 @@ def check_boards(z):
             x,y,w,h = cell["xywh"]
             np.testing.assert_array_equal(im[y:y+h,x:x+w],z[cell["key"]].repeat(2,0).repeat(2,1))
             count+=1
-    assert count==63
+    assert count==159
 
 
 def check_raw(z,signed):
@@ -155,6 +166,21 @@ def check_raw(z,signed):
             close(r["post"],100*(post.mean(dtype="d")/reference-1))
             close(r["post"]-r["before"],r["delta"])
         assert len(read("paired-raw"))==len(pairs.files)==9
+
+    with np.load(E/"confirm-raw.npz",allow_pickle=False) as pairs:
+        records = read("confirm-raw")
+        assert len(pairs.files)==24 and [r["seed"] for r in records]==list(FRESH)
+        assert len({r["owner"] for r in records})==1
+        for r in records:
+            seed,k = r["seed"],r["tag"]
+            assert r["matches_fixed"] and r["matches_measured"]
+            assert r["full"]==signed[k]["raw"] and signed[k]["hot"]["seed"]==seed
+            assert signed[k]["label"]=="guard" and k.startswith("fresh-")
+            np.testing.assert_array_equal(pairs[f"confirm-{seed}"],pairs[f"fixed-{seed}"])
+            np.testing.assert_array_equal(z[k+"_dark"],pairs[f"post-{seed}"])
+            for prefix,field in (("confirm","before"),("fixed","fixed"),("post","post")):
+                close(r[field],100*(pairs[f"{prefix}-{seed}"].mean(dtype="d")/reference-1))
+        print("fresh raw vs fixed: 8/8, mean bias %.4f%%" % mean(r["before"] for r in records))
 
 def check_controls():
     pairs = read("control-pairs")
@@ -223,7 +249,7 @@ def main():
         check_raw(z,signed)
     check_controls()
     check_tests(signed)
-    print("OK | 17 frames, 63 crops, 9 raw/post pairs, 32 control pairs, 6 black films, regression and stack")
+    print("OK | 34 frames, 159 crops, 17 raw/post pairs, 32 control pairs, 6 black films, regression and stack")
 
 if __name__=="__main__":
     main()

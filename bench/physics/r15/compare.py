@@ -10,9 +10,9 @@ def font(size,bold):
 def make(ticket,key):
     a=[r for r in get(E/"results.json") if r["ticket"]==ticket]
     z=np.load(E/"regions.npz",allow_pickle=False)
-    m,keycap=("同预算",320) if ticket=="primary" else ("加样对照",640)
+    m,keycap={"primary":("同预算",320),"fresh":("新种子复验",320),"high":("加样对照",640)}[ticket]
     guards=[r for r in a if r["label"]=="guard"]
-    cols=["参考 · 8192","Cycles · 512"]+(["冻结 · 320"] if ticket=="primary" else [])+["候选 · "+str(keycap)]
+    cols=["参考 · 8192","Cycles · 512"]+(["冻结 · 320"] if ticket!="high" else [])+["候选 · "+str(keycap)]
     region,x1,y1,x2,y2=REGIONS[key]
     w=2*(x2-x1); h=2*(y2-y1)
     cw=max(176,w+16)
@@ -36,7 +36,7 @@ def make(ticket,key):
         seed=guard["seed"]
         put(18,y+h//2,str(seed),16,ink,True)
         targets=[None,a[0]]
-        if ticket=="primary":targets.append(next(i for i in a if i["label"]=="base" and i["seed"]==seed))
+        if ticket!="high":targets.append(next(i for i in a if i["label"]=="base" and i["seed"]==seed))
         targets.append(guard)
         for i,row in enumerate(targets):
             tag=row["tag"] if row else "ref"
@@ -59,4 +59,4 @@ def make(ticket,key):
     return dict(file=path.name,digest=sha(path),boxes=boxes)
 if __name__=="__main__":
     HERE.mkdir(exist_ok=True)
-    save(E/"boards.json",[make(set_,k) for set_ in ("primary","high") for k in REGIONS])
+    save(E/"boards.json",[make(set_,k) for set_ in ("primary","high","fresh") for k in REGIONS])

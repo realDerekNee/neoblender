@@ -1,0 +1,2496 @@
+[
+  {
+    "label": "cycles",
+    "warm": 1767.08387513645,
+    "row": {
+      "device": "METAL",
+      "gpus": [
+        "Apple M5 Max (GPU - 40 cores)"
+      ],
+      "blender": "5.3.0",
+      "threshold": 0.009999999776482582,
+      "sample_cap": 512,
+      "use_light_tree": true,
+      "version": "02f0899d78e3",
+      "denoise_gpu": true,
+      "transport": {
+        "controls": [
+          0.0,
+          10.0,
+          1.0
+        ],
+        "depth": [
+          12,
+          4,
+          4,
+          12,
+          0,
+          8
+        ],
+        "source": {
+          "sample_clamp_direct": 0.0,
+          "sample_clamp_indirect": 10.0,
+          "blur_glossy": 1.0,
+          "max_bounces": 12,
+          "glossy_bounces": 4,
+          "diffuse_bounces": 4,
+          "transmission_bounces": 12,
+          "volume_bounces": 0,
+          "transparent_max_bounces": 8
+        },
+        "device": "GPU",
+        "metal": [
+          "Apple M5 Max (GPU - 40 cores)"
+        ],
+        "seed": 0,
+        "minimum": [
+          0,
+          0
+        ],
+        "caustics": [
+          true,
+          true
+        ],
+        "frame": 0,
+        "view": "AgX",
+        "dither": 0.0
+      },
+      "measured_ms": [
+        1777.2501250728965,
+        1767.08387513645,
+        1766.3000000175089
+      ],
+      "mode": "still",
+      "scene": "perfume_glass",
+      "w": 1280,
+      "h": 720,
+      "spp": 512,
+      "denoiser": "OPENIMAGEDENOISE",
+      "adaptive": true,
+      "first_ms": 2492.4842920154333,
+      "warm_ms": 1767.08387513645
+    },
+    "wall": 8.657958999974653,
+    "raw": "4d52dc2c5de07fd39c6de7cc7950818878860f9be8e750c8d1963f35c91856d3",
+    "png": "35564f38a863d1a2754a882a40d46980889818e36bde3a104127740b1390b534",
+    "tag": "fresh-00-cycles-0",
+    "owner": 39714,
+    "dark": 0.02567776596188634
+  },
+  {
+    "label": "base",
+    "warm": 605.8705,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 42.355458,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 0.823834,
+      "first_denoise_ms": 451.197833,
+      "first_ms": 2116.432375,
+      "first_trace_ms": 1655.609708,
+      "h": 720,
+      "mode": "still",
+      "scene": "perfume_glass",
+      "spp": 320,
+      "trace_ms": 554.434,
+      "w": 1280,
+      "warm_ms": 605.8705
+    },
+    "wall": 3.952876500086859,
+    "raw": "84d129723a82f283edc8f13f65e3e2a301fbbe982bd871d12b0fda2bdc025cf7",
+    "png": "2ac274de8c01bf8a787e13419f74a6cc767587f33a0829f34e5a0bbc53a9f914",
+    "hot": {
+      "cap": 320,
+      "denoise": [
+        42.530333,
+        42.355458,
+        42.241875
+      ],
+      "ms": [
+        605.8705,
+        605.339375,
+        608.729958
+      ],
+      "seed": 31415,
+      "trace": [
+        554.434,
+        554.0633750000001,
+        557.180416
+      ]
+    },
+    "scene": "perfume_glass",
+    "cap": 320,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "31415",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.003",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "fd0f7ccc52c2637bf834dae33becccbefa2a91626498b1242311ec08cc73cb6c",
+    "active": [
+      [
+        "16",
+        "29.3"
+      ],
+      [
+        "32",
+        "26.4"
+      ],
+      [
+        "48",
+        "24.4"
+      ],
+      [
+        "64",
+        "22.9"
+      ],
+      [
+        "80",
+        "21.7"
+      ],
+      [
+        "96",
+        "20.7"
+      ],
+      [
+        "112",
+        "20.0"
+      ],
+      [
+        "128",
+        "19.3"
+      ],
+      [
+        "144",
+        "18.7"
+      ],
+      [
+        "160",
+        "18.2"
+      ],
+      [
+        "176",
+        "17.7"
+      ],
+      [
+        "192",
+        "17.3"
+      ],
+      [
+        "208",
+        "16.9"
+      ],
+      [
+        "224",
+        "16.6"
+      ],
+      [
+        "240",
+        "16.2"
+      ],
+      [
+        "256",
+        "16.0"
+      ],
+      [
+        "272",
+        "15.7"
+      ],
+      [
+        "288",
+        "15.5"
+      ],
+      [
+        "304",
+        "15.2"
+      ]
+    ],
+    "tag": "fresh-01-base-31415",
+    "owner": 39714,
+    "dark": 0.01242689816175324,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 9162 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.015, cache_hit false)"
+  },
+  {
+    "label": "guard",
+    "warm": 715.9522910000001,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 42.507999999999996,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 0.827958,
+      "first_denoise_ms": 421.556916,
+      "first_ms": 2314.417125,
+      "first_trace_ms": 1883.726791,
+      "h": 720,
+      "mode": "still",
+      "scene": "perfume_glass",
+      "spp": 320,
+      "trace_ms": 664.720208,
+      "w": 1280,
+      "warm_ms": 715.9522910000001
+    },
+    "wall": 4.476556415902451,
+    "raw": "e64c3b1cc9883776de7b9bab20af6c2224a1b64082beee006fe97086855eb162",
+    "png": "019066b7f1a543fc7a05fe6d73350939f25b826480a844da4dc5490938c3ce37",
+    "hot": {
+      "cap": 320,
+      "denoise": [
+        42.531459,
+        42.507999999999996,
+        41.974417
+      ],
+      "ms": [
+        716.004542,
+        715.9522910000001,
+        714.5400830000001
+      ],
+      "seed": 31415,
+      "trace": [
+        664.720208,
+        664.845958,
+        663.839917
+      ]
+    },
+    "scene": "perfume_glass",
+    "cap": 320,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "31415",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.003",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "fd0f7ccc52c2637bf834dae33becccbefa2a91626498b1242311ec08cc73cb6c",
+    "active": [
+      [
+        "16",
+        "32.7"
+      ],
+      [
+        "32",
+        "30.0"
+      ],
+      [
+        "48",
+        "28.0"
+      ],
+      [
+        "64",
+        "26.6"
+      ],
+      [
+        "80",
+        "25.5"
+      ],
+      [
+        "96",
+        "24.5"
+      ],
+      [
+        "112",
+        "23.8"
+      ],
+      [
+        "128",
+        "23.2"
+      ],
+      [
+        "144",
+        "22.6"
+      ],
+      [
+        "160",
+        "22.1"
+      ],
+      [
+        "176",
+        "21.6"
+      ],
+      [
+        "192",
+        "21.2"
+      ],
+      [
+        "208",
+        "20.9"
+      ],
+      [
+        "224",
+        "20.5"
+      ],
+      [
+        "240",
+        "20.2"
+      ],
+      [
+        "256",
+        "19.9"
+      ],
+      [
+        "272",
+        "19.7"
+      ],
+      [
+        "288",
+        "19.5"
+      ],
+      [
+        "304",
+        "19.3"
+      ]
+    ],
+    "tag": "fresh-02-guard-31415",
+    "owner": 39714,
+    "dark": 0.026888471638400357,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 9162 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.015, cache_hit false)"
+  },
+  {
+    "label": "guard",
+    "warm": 723.046417,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 42.080959,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 0.816208,
+      "first_denoise_ms": 417.44120899999996,
+      "first_ms": 1176.256083,
+      "first_trace_ms": 749.159625,
+      "h": 720,
+      "mode": "still",
+      "scene": "perfume_glass",
+      "spp": 320,
+      "trace_ms": 672.4154580000001,
+      "w": 1280,
+      "warm_ms": 723.046417
+    },
+    "wall": 3.361638917122036,
+    "raw": "5cd111eab2de2487062c7b8d6c1b1f83acc04ccece7abe03a20aede15a4d3fc8",
+    "png": "cfc9b6ba18e3467cbc3ef3b89a5932287928ef67a85b35836c73c59bff8f61e3",
+    "hot": {
+      "cap": 320,
+      "denoise": [
+        42.552333999999995,
+        42.080959,
+        41.990583
+      ],
+      "ms": [
+        725.430959,
+        721.9075419999999,
+        723.046417
+      ],
+      "seed": 92653,
+      "trace": [
+        674.004292,
+        670.904458,
+        672.4154580000001
+      ]
+    },
+    "scene": "perfume_glass",
+    "cap": 320,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "92653",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.003",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "fd0f7ccc52c2637bf834dae33becccbefa2a91626498b1242311ec08cc73cb6c",
+    "active": [
+      [
+        "16",
+        "32.8"
+      ],
+      [
+        "32",
+        "30.0"
+      ],
+      [
+        "48",
+        "28.1"
+      ],
+      [
+        "64",
+        "26.6"
+      ],
+      [
+        "80",
+        "25.4"
+      ],
+      [
+        "96",
+        "24.5"
+      ],
+      [
+        "112",
+        "23.8"
+      ],
+      [
+        "128",
+        "23.1"
+      ],
+      [
+        "144",
+        "22.5"
+      ],
+      [
+        "160",
+        "22.0"
+      ],
+      [
+        "176",
+        "21.6"
+      ],
+      [
+        "192",
+        "21.2"
+      ],
+      [
+        "208",
+        "20.8"
+      ],
+      [
+        "224",
+        "20.5"
+      ],
+      [
+        "240",
+        "20.2"
+      ],
+      [
+        "256",
+        "19.9"
+      ],
+      [
+        "272",
+        "19.7"
+      ],
+      [
+        "288",
+        "19.5"
+      ],
+      [
+        "304",
+        "19.2"
+      ]
+    ],
+    "tag": "fresh-03-guard-92653",
+    "owner": 39714,
+    "dark": 0.025814283758828556,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 9162 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.015, cache_hit false)"
+  },
+  {
+    "label": "base",
+    "warm": 605.1799159999999,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 42.270500000000006,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 0.8163750000000001,
+      "first_denoise_ms": 431.356167,
+      "first_ms": 2054.1231660000003,
+      "first_trace_ms": 1613.531958,
+      "h": 720,
+      "mode": "still",
+      "scene": "perfume_glass",
+      "spp": 320,
+      "trace_ms": 554.3714170000001,
+      "w": 1280,
+      "warm_ms": 605.1799159999999
+    },
+    "wall": 3.8855210409965366,
+    "raw": "9f075a71640ac18e37dd532952cb9f14773db72945f40e3283cfcab31c1290e1",
+    "png": "e729e13761bc7d1a8c9a2441a38db0719c0ac528d917c83e7c5d4a9fca0606c0",
+    "hot": {
+      "cap": 320,
+      "denoise": [
+        42.095,
+        42.270500000000006,
+        42.3015
+      ],
+      "ms": [
+        604.607542,
+        606.297833,
+        605.1799159999999
+      ],
+      "seed": 92653,
+      "trace": [
+        553.903459,
+        555.239333,
+        554.3714170000001
+      ]
+    },
+    "scene": "perfume_glass",
+    "cap": 320,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "92653",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.003",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "fd0f7ccc52c2637bf834dae33becccbefa2a91626498b1242311ec08cc73cb6c",
+    "active": [
+      [
+        "16",
+        "29.4"
+      ],
+      [
+        "32",
+        "26.5"
+      ],
+      [
+        "48",
+        "24.5"
+      ],
+      [
+        "64",
+        "22.9"
+      ],
+      [
+        "80",
+        "21.7"
+      ],
+      [
+        "96",
+        "20.8"
+      ],
+      [
+        "112",
+        "20.0"
+      ],
+      [
+        "128",
+        "19.3"
+      ],
+      [
+        "144",
+        "18.7"
+      ],
+      [
+        "160",
+        "18.1"
+      ],
+      [
+        "176",
+        "17.7"
+      ],
+      [
+        "192",
+        "17.3"
+      ],
+      [
+        "208",
+        "16.9"
+      ],
+      [
+        "224",
+        "16.6"
+      ],
+      [
+        "240",
+        "16.3"
+      ],
+      [
+        "256",
+        "16.0"
+      ],
+      [
+        "272",
+        "15.7"
+      ],
+      [
+        "288",
+        "15.5"
+      ],
+      [
+        "304",
+        "15.3"
+      ]
+    ],
+    "tag": "fresh-04-base-92653",
+    "owner": 39714,
+    "dark": 0.01245834124464958,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 9162 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.015, cache_hit false)"
+  },
+  {
+    "label": "base",
+    "warm": 608.6442499999999,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 42.458791000000005,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 0.827667,
+      "first_denoise_ms": 434.144458,
+      "first_ms": 1075.9432920000002,
+      "first_trace_ms": 632.345417,
+      "h": 720,
+      "mode": "still",
+      "scene": "perfume_glass",
+      "spp": 320,
+      "trace_ms": 557.246041,
+      "w": 1280,
+      "warm_ms": 608.6442499999999
+    },
+    "wall": 2.9169681249186397,
+    "raw": "ecab67f1e66224ff69e63855abcffb5c6f1d1c25d594cb026ce7150c5be66ad2",
+    "png": "dc56dc5fc57892d65d568c1d422a2fc277ce5fc58569ed038fe741ac62ba3b25",
+    "hot": {
+      "cap": 320,
+      "denoise": [
+        42.254583,
+        42.58775,
+        42.458791000000005
+      ],
+      "ms": [
+        606.901833,
+        610.458125,
+        608.6442499999999
+      ],
+      "seed": 58979,
+      "trace": [
+        555.956834,
+        558.888583,
+        557.246041
+      ]
+    },
+    "scene": "perfume_glass",
+    "cap": 320,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "58979",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.003",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "fd0f7ccc52c2637bf834dae33becccbefa2a91626498b1242311ec08cc73cb6c",
+    "active": [
+      [
+        "16",
+        "29.3"
+      ],
+      [
+        "32",
+        "26.4"
+      ],
+      [
+        "48",
+        "24.4"
+      ],
+      [
+        "64",
+        "22.9"
+      ],
+      [
+        "80",
+        "21.7"
+      ],
+      [
+        "96",
+        "20.7"
+      ],
+      [
+        "112",
+        "19.9"
+      ],
+      [
+        "128",
+        "19.3"
+      ],
+      [
+        "144",
+        "18.6"
+      ],
+      [
+        "160",
+        "18.1"
+      ],
+      [
+        "176",
+        "17.7"
+      ],
+      [
+        "192",
+        "17.2"
+      ],
+      [
+        "208",
+        "16.9"
+      ],
+      [
+        "224",
+        "16.5"
+      ],
+      [
+        "240",
+        "16.2"
+      ],
+      [
+        "256",
+        "15.9"
+      ],
+      [
+        "272",
+        "15.7"
+      ],
+      [
+        "288",
+        "15.4"
+      ],
+      [
+        "304",
+        "15.2"
+      ]
+    ],
+    "tag": "fresh-05-base-58979",
+    "owner": 39714,
+    "dark": 0.01338060839167354,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 9162 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.015, cache_hit false)"
+  },
+  {
+    "label": "guard",
+    "warm": 723.340208,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 42.59225,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 0.803791,
+      "first_denoise_ms": 431.164959,
+      "first_ms": 1343.1105420000001,
+      "first_trace_ms": 902.6080840000001,
+      "h": 720,
+      "mode": "still",
+      "scene": "perfume_glass",
+      "spp": 320,
+      "trace_ms": 671.804541,
+      "w": 1280,
+      "warm_ms": 723.340208
+    },
+    "wall": 3.5274024580139667,
+    "raw": "b7139b6f048445671954a228e1bd1c08ad97499997e254d5eba5d37f084be03d",
+    "png": "4802c051450a5d0157b65f91441cb64f1c03f9746cd8002ef35556f3fa5cd2a0",
+    "hot": {
+      "cap": 320,
+      "denoise": [
+        42.718958,
+        42.3105,
+        42.59225
+      ],
+      "ms": [
+        723.340208,
+        721.683958,
+        724.119584
+      ],
+      "seed": 58979,
+      "trace": [
+        671.804541,
+        670.72425,
+        672.695833
+      ]
+    },
+    "scene": "perfume_glass",
+    "cap": 320,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "58979",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.003",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "fd0f7ccc52c2637bf834dae33becccbefa2a91626498b1242311ec08cc73cb6c",
+    "active": [
+      [
+        "16",
+        "32.7"
+      ],
+      [
+        "32",
+        "30.0"
+      ],
+      [
+        "48",
+        "28.1"
+      ],
+      [
+        "64",
+        "26.6"
+      ],
+      [
+        "80",
+        "25.4"
+      ],
+      [
+        "96",
+        "24.5"
+      ],
+      [
+        "112",
+        "23.8"
+      ],
+      [
+        "128",
+        "23.1"
+      ],
+      [
+        "144",
+        "22.5"
+      ],
+      [
+        "160",
+        "22.1"
+      ],
+      [
+        "176",
+        "21.6"
+      ],
+      [
+        "192",
+        "21.2"
+      ],
+      [
+        "208",
+        "20.8"
+      ],
+      [
+        "224",
+        "20.5"
+      ],
+      [
+        "240",
+        "20.2"
+      ],
+      [
+        "256",
+        "19.9"
+      ],
+      [
+        "272",
+        "19.7"
+      ],
+      [
+        "288",
+        "19.5"
+      ],
+      [
+        "304",
+        "19.2"
+      ]
+    ],
+    "tag": "fresh-06-guard-58979",
+    "owner": 39714,
+    "dark": 0.026433887049295227,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 9162 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.015, cache_hit false)"
+  },
+  {
+    "label": "guard",
+    "warm": 722.474417,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 42.170041999999995,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 0.809,
+      "first_denoise_ms": 421.60716599999995,
+      "first_ms": 1177.591084,
+      "first_trace_ms": 746.663291,
+      "h": 720,
+      "mode": "still",
+      "scene": "perfume_glass",
+      "spp": 320,
+      "trace_ms": 671.6745,
+      "w": 1280,
+      "warm_ms": 722.474417
+    },
+    "wall": 3.360946625005454,
+    "raw": "78a30ce849ac5a346d95386941e79a6f526904a98ba8dc480318ccc8f1c76ad1",
+    "png": "6f37b755e930f8b8ad20c51f9757d8f9028f6ea45351a8d2b1b77b8a718bda53",
+    "hot": {
+      "cap": 320,
+      "denoise": [
+        42.170041999999995,
+        42.077709,
+        42.427166
+      ],
+      "ms": [
+        722.474417,
+        720.9797500000001,
+        724.5330829999999
+      ],
+      "seed": 32384,
+      "trace": [
+        671.6745,
+        670.030833,
+        673.532
+      ]
+    },
+    "scene": "perfume_glass",
+    "cap": 320,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "32384",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.003",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "fd0f7ccc52c2637bf834dae33becccbefa2a91626498b1242311ec08cc73cb6c",
+    "active": [
+      [
+        "16",
+        "32.8"
+      ],
+      [
+        "32",
+        "30.0"
+      ],
+      [
+        "48",
+        "28.1"
+      ],
+      [
+        "64",
+        "26.6"
+      ],
+      [
+        "80",
+        "25.5"
+      ],
+      [
+        "96",
+        "24.6"
+      ],
+      [
+        "112",
+        "23.8"
+      ],
+      [
+        "128",
+        "23.2"
+      ],
+      [
+        "144",
+        "22.6"
+      ],
+      [
+        "160",
+        "22.0"
+      ],
+      [
+        "176",
+        "21.5"
+      ],
+      [
+        "192",
+        "21.1"
+      ],
+      [
+        "208",
+        "20.8"
+      ],
+      [
+        "224",
+        "20.5"
+      ],
+      [
+        "240",
+        "20.2"
+      ],
+      [
+        "256",
+        "19.9"
+      ],
+      [
+        "272",
+        "19.6"
+      ],
+      [
+        "288",
+        "19.4"
+      ],
+      [
+        "304",
+        "19.2"
+      ]
+    ],
+    "tag": "fresh-07-guard-32384",
+    "owner": 39714,
+    "dark": 0.026845057756835912,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 9162 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.015, cache_hit false)"
+  },
+  {
+    "label": "base",
+    "warm": 606.689833,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 42.443916,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 0.859,
+      "first_denoise_ms": 427.342083,
+      "first_ms": 2056.347584,
+      "first_trace_ms": 1619.447125,
+      "h": 720,
+      "mode": "still",
+      "scene": "perfume_glass",
+      "spp": 320,
+      "trace_ms": 554.899583,
+      "w": 1280,
+      "warm_ms": 606.689833
+    },
+    "wall": 3.8897430831566453,
+    "raw": "097999732979924d04109ec4cd47b72b5a0f0a680ac7f3e59605121f68a4ede5",
+    "png": "f7b0a99ff7cc3ffa497a31b29499b21a28a2bced7e691879d53830aac5cabe5d",
+    "hot": {
+      "cap": 320,
+      "denoise": [
+        42.443916,
+        42.281333999999994,
+        42.876584
+      ],
+      "ms": [
+        607.194583,
+        604.179125,
+        606.689833
+      ],
+      "seed": 32384,
+      "trace": [
+        555.843625,
+        553.069292,
+        554.899583
+      ]
+    },
+    "scene": "perfume_glass",
+    "cap": 320,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "32384",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.003",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "fd0f7ccc52c2637bf834dae33becccbefa2a91626498b1242311ec08cc73cb6c",
+    "active": [
+      [
+        "16",
+        "29.4"
+      ],
+      [
+        "32",
+        "26.5"
+      ],
+      [
+        "48",
+        "24.4"
+      ],
+      [
+        "64",
+        "22.9"
+      ],
+      [
+        "80",
+        "21.8"
+      ],
+      [
+        "96",
+        "20.8"
+      ],
+      [
+        "112",
+        "20.0"
+      ],
+      [
+        "128",
+        "19.3"
+      ],
+      [
+        "144",
+        "18.7"
+      ],
+      [
+        "160",
+        "18.1"
+      ],
+      [
+        "176",
+        "17.6"
+      ],
+      [
+        "192",
+        "17.2"
+      ],
+      [
+        "208",
+        "16.9"
+      ],
+      [
+        "224",
+        "16.5"
+      ],
+      [
+        "240",
+        "16.2"
+      ],
+      [
+        "256",
+        "15.9"
+      ],
+      [
+        "272",
+        "15.7"
+      ],
+      [
+        "288",
+        "15.4"
+      ],
+      [
+        "304",
+        "15.2"
+      ]
+    ],
+    "tag": "fresh-08-base-32384",
+    "owner": 39714,
+    "dark": 0.012272225752940789,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 9162 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.015, cache_hit false)"
+  },
+  {
+    "label": "base",
+    "warm": 606.378416,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 42.220042,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 0.780875,
+      "first_denoise_ms": 426.52325,
+      "first_ms": 1067.724375,
+      "first_trace_ms": 632.049083,
+      "h": 720,
+      "mode": "still",
+      "scene": "perfume_glass",
+      "spp": 320,
+      "trace_ms": 555.45025,
+      "w": 1280,
+      "warm_ms": 606.378416
+    },
+    "wall": 2.9017238749656826,
+    "raw": "c4427f2ec65d86f49d51d18522345c0024b159d33e78eb9586a88e563eed99e4",
+    "png": "189620c8ab1ae01370de59d4d50fd7140f654ca50f199ac8775a687ed6f0ea29",
+    "hot": {
+      "cap": 320,
+      "denoise": [
+        42.033750000000005,
+        42.220042,
+        42.338667
+      ],
+      "ms": [
+        606.2267919999999,
+        606.378416,
+        606.390458
+      ],
+      "seed": 62643,
+      "trace": [
+        555.258875,
+        555.715417,
+        555.45025
+      ]
+    },
+    "scene": "perfume_glass",
+    "cap": 320,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "62643",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.003",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "fd0f7ccc52c2637bf834dae33becccbefa2a91626498b1242311ec08cc73cb6c",
+    "active": [
+      [
+        "16",
+        "29.3"
+      ],
+      [
+        "32",
+        "26.4"
+      ],
+      [
+        "48",
+        "24.4"
+      ],
+      [
+        "64",
+        "22.9"
+      ],
+      [
+        "80",
+        "21.7"
+      ],
+      [
+        "96",
+        "20.7"
+      ],
+      [
+        "112",
+        "20.0"
+      ],
+      [
+        "128",
+        "19.3"
+      ],
+      [
+        "144",
+        "18.7"
+      ],
+      [
+        "160",
+        "18.1"
+      ],
+      [
+        "176",
+        "17.6"
+      ],
+      [
+        "192",
+        "17.3"
+      ],
+      [
+        "208",
+        "16.9"
+      ],
+      [
+        "224",
+        "16.6"
+      ],
+      [
+        "240",
+        "16.2"
+      ],
+      [
+        "256",
+        "16.0"
+      ],
+      [
+        "272",
+        "15.7"
+      ],
+      [
+        "288",
+        "15.5"
+      ],
+      [
+        "304",
+        "15.3"
+      ]
+    ],
+    "tag": "fresh-09-base-62643",
+    "owner": 39714,
+    "dark": 0.013092459459488417,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 9162 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.015, cache_hit false)"
+  },
+  {
+    "label": "guard",
+    "warm": 723.91725,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 42.280458,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 0.816708,
+      "first_denoise_ms": 433.187292,
+      "first_ms": 1348.805875,
+      "first_trace_ms": 905.810417,
+      "h": 720,
+      "mode": "still",
+      "scene": "perfume_glass",
+      "spp": 320,
+      "trace_ms": 672.9410409999999,
+      "w": 1280,
+      "warm_ms": 723.91725
+    },
+    "wall": 3.5350521251093596,
+    "raw": "016009e9c1d4e50751bf7fd86afe69a885462e26f2deb8eefc0c0cd35b0a9651",
+    "png": "6b9cee67e9a0370f4853e17df4a3457f7cfb748acefa485be925b0272c12eda4",
+    "hot": {
+      "cap": 320,
+      "denoise": [
+        42.280458,
+        42.490667,
+        41.990208
+      ],
+      "ms": [
+        724.361041,
+        722.497959,
+        723.91725
+      ],
+      "seed": 62643,
+      "trace": [
+        673.362625,
+        671.4579170000001,
+        672.9410409999999
+      ]
+    },
+    "scene": "perfume_glass",
+    "cap": 320,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "62643",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.003",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "fd0f7ccc52c2637bf834dae33becccbefa2a91626498b1242311ec08cc73cb6c",
+    "active": [
+      [
+        "16",
+        "32.7"
+      ],
+      [
+        "32",
+        "30.0"
+      ],
+      [
+        "48",
+        "28.0"
+      ],
+      [
+        "64",
+        "26.6"
+      ],
+      [
+        "80",
+        "25.4"
+      ],
+      [
+        "96",
+        "24.5"
+      ],
+      [
+        "112",
+        "23.8"
+      ],
+      [
+        "128",
+        "23.2"
+      ],
+      [
+        "144",
+        "22.6"
+      ],
+      [
+        "160",
+        "22.0"
+      ],
+      [
+        "176",
+        "21.6"
+      ],
+      [
+        "192",
+        "21.2"
+      ],
+      [
+        "208",
+        "20.9"
+      ],
+      [
+        "224",
+        "20.5"
+      ],
+      [
+        "240",
+        "20.2"
+      ],
+      [
+        "256",
+        "20.0"
+      ],
+      [
+        "272",
+        "19.7"
+      ],
+      [
+        "288",
+        "19.5"
+      ],
+      [
+        "304",
+        "19.3"
+      ]
+    ],
+    "tag": "fresh-10-guard-62643",
+    "owner": 39714,
+    "dark": 0.02802853415688652,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 9162 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.015, cache_hit false)"
+  },
+  {
+    "label": "guard",
+    "warm": 722.920667,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 42.308749999999996,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 0.809791,
+      "first_denoise_ms": 418.68300000000005,
+      "first_ms": 1179.138792,
+      "first_trace_ms": 751.048084,
+      "h": 720,
+      "mode": "still",
+      "scene": "perfume_glass",
+      "spp": 320,
+      "trace_ms": 671.8308750000001,
+      "w": 1280,
+      "warm_ms": 722.920667
+    },
+    "wall": 3.3618438330013305,
+    "raw": "9728552cee852dac16fe833ac42393bb0066a921042280830897df659f187f73",
+    "png": "65972fdd1b56bd5b7a8f7e39db1114c5bc2430c98f232e7cf8e820385eaaf625",
+    "hot": {
+      "cap": 320,
+      "denoise": [
+        42.622708,
+        42.099917,
+        42.308749999999996
+      ],
+      "ms": [
+        723.459292,
+        721.345833,
+        722.920667
+      ],
+      "seed": 38327,
+      "trace": [
+        672.166584,
+        670.585917,
+        671.8308750000001
+      ]
+    },
+    "scene": "perfume_glass",
+    "cap": 320,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "38327",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.003",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "fd0f7ccc52c2637bf834dae33becccbefa2a91626498b1242311ec08cc73cb6c",
+    "active": [
+      [
+        "16",
+        "32.7"
+      ],
+      [
+        "32",
+        "30.0"
+      ],
+      [
+        "48",
+        "28.0"
+      ],
+      [
+        "64",
+        "26.6"
+      ],
+      [
+        "80",
+        "25.4"
+      ],
+      [
+        "96",
+        "24.5"
+      ],
+      [
+        "112",
+        "23.7"
+      ],
+      [
+        "128",
+        "23.1"
+      ],
+      [
+        "144",
+        "22.5"
+      ],
+      [
+        "160",
+        "22.0"
+      ],
+      [
+        "176",
+        "21.5"
+      ],
+      [
+        "192",
+        "21.2"
+      ],
+      [
+        "208",
+        "20.8"
+      ],
+      [
+        "224",
+        "20.5"
+      ],
+      [
+        "240",
+        "20.2"
+      ],
+      [
+        "256",
+        "19.9"
+      ],
+      [
+        "272",
+        "19.6"
+      ],
+      [
+        "288",
+        "19.4"
+      ],
+      [
+        "304",
+        "19.2"
+      ]
+    ],
+    "tag": "fresh-11-guard-38327",
+    "owner": 39714,
+    "dark": 0.026809256777041133,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 9162 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.015, cache_hit false)"
+  },
+  {
+    "label": "base",
+    "warm": 604.273875,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 42.385334,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 0.834708,
+      "first_denoise_ms": 423.949833,
+      "first_ms": 2035.0731670000002,
+      "first_trace_ms": 1601.769,
+      "h": 720,
+      "mode": "still",
+      "scene": "perfume_glass",
+      "spp": 320,
+      "trace_ms": 552.9164589999999,
+      "w": 1280,
+      "warm_ms": 604.273875
+    },
+    "wall": 3.86181183392182,
+    "raw": "ae10de7a6cd1f557231bc900da448efb32efdeef20920c4dd0d2edee67089e86",
+    "png": "016c8e37d7387a11321eb3839c8046ee0e6b83201919bacf0116da1648a5d57b",
+    "hot": {
+      "cap": 320,
+      "denoise": [
+        42.6235,
+        42.385334,
+        42.200416999999995
+      ],
+      "ms": [
+        604.273875,
+        604.3968749999999,
+        602.42975
+      ],
+      "seed": 38327,
+      "trace": [
+        552.9164589999999,
+        553.4327089999999,
+        551.7630839999999
+      ]
+    },
+    "scene": "perfume_glass",
+    "cap": 320,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "38327",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.003",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "fd0f7ccc52c2637bf834dae33becccbefa2a91626498b1242311ec08cc73cb6c",
+    "active": [
+      [
+        "16",
+        "29.3"
+      ],
+      [
+        "32",
+        "26.4"
+      ],
+      [
+        "48",
+        "24.4"
+      ],
+      [
+        "64",
+        "22.9"
+      ],
+      [
+        "80",
+        "21.7"
+      ],
+      [
+        "96",
+        "20.7"
+      ],
+      [
+        "112",
+        "19.9"
+      ],
+      [
+        "128",
+        "19.2"
+      ],
+      [
+        "144",
+        "18.6"
+      ],
+      [
+        "160",
+        "18.1"
+      ],
+      [
+        "176",
+        "17.6"
+      ],
+      [
+        "192",
+        "17.2"
+      ],
+      [
+        "208",
+        "16.9"
+      ],
+      [
+        "224",
+        "16.5"
+      ],
+      [
+        "240",
+        "16.2"
+      ],
+      [
+        "256",
+        "15.9"
+      ],
+      [
+        "272",
+        "15.7"
+      ],
+      [
+        "288",
+        "15.4"
+      ],
+      [
+        "304",
+        "15.2"
+      ]
+    ],
+    "tag": "fresh-12-base-38327",
+    "owner": 39714,
+    "dark": 0.013811087500217466,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 9162 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.015, cache_hit false)"
+  },
+  {
+    "label": "base",
+    "warm": 619.179083,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 43.558667,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 0.794,
+      "first_denoise_ms": 460.395916,
+      "first_ms": 1119.957375,
+      "first_trace_ms": 649.692,
+      "h": 720,
+      "mode": "still",
+      "scene": "perfume_glass",
+      "spp": 320,
+      "trace_ms": 566.5617090000001,
+      "w": 1280,
+      "warm_ms": 619.179083
+    },
+    "wall": 2.99712900002487,
+    "raw": "8a52fdb00c324a8753c734cc9e79fa7231ee5492c332254fcbdafb51f3f361ce",
+    "png": "f2ecb88ca5473d533fabbfb1070acc416f5c2482158e86c3327dfebaf8caed79",
+    "hot": {
+      "cap": 320,
+      "denoise": [
+        42.950792,
+        43.558667,
+        43.563875
+      ],
+      "ms": [
+        617.3497500000001,
+        619.179083,
+        624.2881249999999
+      ],
+      "seed": 95028,
+      "trace": [
+        564.796125,
+        566.5617090000001,
+        569.812041
+      ]
+    },
+    "scene": "perfume_glass",
+    "cap": 320,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "95028",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.003",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "fd0f7ccc52c2637bf834dae33becccbefa2a91626498b1242311ec08cc73cb6c",
+    "active": [
+      [
+        "16",
+        "29.4"
+      ],
+      [
+        "32",
+        "26.5"
+      ],
+      [
+        "48",
+        "24.5"
+      ],
+      [
+        "64",
+        "23.0"
+      ],
+      [
+        "80",
+        "21.8"
+      ],
+      [
+        "96",
+        "20.8"
+      ],
+      [
+        "112",
+        "20.0"
+      ],
+      [
+        "128",
+        "19.3"
+      ],
+      [
+        "144",
+        "18.7"
+      ],
+      [
+        "160",
+        "18.2"
+      ],
+      [
+        "176",
+        "17.7"
+      ],
+      [
+        "192",
+        "17.3"
+      ],
+      [
+        "208",
+        "16.9"
+      ],
+      [
+        "224",
+        "16.6"
+      ],
+      [
+        "240",
+        "16.3"
+      ],
+      [
+        "256",
+        "16.0"
+      ],
+      [
+        "272",
+        "15.7"
+      ],
+      [
+        "288",
+        "15.5"
+      ],
+      [
+        "304",
+        "15.3"
+      ]
+    ],
+    "tag": "fresh-13-base-95028",
+    "owner": 39714,
+    "dark": 0.012874546919669546,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 9162 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.015, cache_hit false)"
+  },
+  {
+    "label": "guard",
+    "warm": 724.9805,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 42.621291,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 0.850583,
+      "first_denoise_ms": 420.13191700000004,
+      "first_ms": 1347.774916,
+      "first_trace_ms": 918.35875,
+      "h": 720,
+      "mode": "still",
+      "scene": "perfume_glass",
+      "spp": 320,
+      "trace_ms": 673.51725,
+      "w": 1280,
+      "warm_ms": 724.9805
+    },
+    "wall": 3.541935124900192,
+    "raw": "3cbe03ed8f46994603b3efe53729fa9b6547e430f95835d4beffdbb365b20f9e",
+    "png": "bb53d8adbe79870b2df48592bc333bcb1fc19d36ad7edaf99062ec4dd6d3af6e",
+    "hot": {
+      "cap": 320,
+      "denoise": [
+        42.615333,
+        42.621291,
+        42.695499999999996
+      ],
+      "ms": [
+        724.483458,
+        724.9805,
+        726.7341250000001
+      ],
+      "seed": 95028,
+      "trace": [
+        672.848083,
+        673.51725,
+        675.425084
+      ]
+    },
+    "scene": "perfume_glass",
+    "cap": 320,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "95028",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.003",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "fd0f7ccc52c2637bf834dae33becccbefa2a91626498b1242311ec08cc73cb6c",
+    "active": [
+      [
+        "16",
+        "32.8"
+      ],
+      [
+        "32",
+        "30.0"
+      ],
+      [
+        "48",
+        "28.1"
+      ],
+      [
+        "64",
+        "26.7"
+      ],
+      [
+        "80",
+        "25.5"
+      ],
+      [
+        "96",
+        "24.6"
+      ],
+      [
+        "112",
+        "23.8"
+      ],
+      [
+        "128",
+        "23.2"
+      ],
+      [
+        "144",
+        "22.6"
+      ],
+      [
+        "160",
+        "22.1"
+      ],
+      [
+        "176",
+        "21.6"
+      ],
+      [
+        "192",
+        "21.2"
+      ],
+      [
+        "208",
+        "20.8"
+      ],
+      [
+        "224",
+        "20.5"
+      ],
+      [
+        "240",
+        "20.2"
+      ],
+      [
+        "256",
+        "19.9"
+      ],
+      [
+        "272",
+        "19.7"
+      ],
+      [
+        "288",
+        "19.5"
+      ],
+      [
+        "304",
+        "19.3"
+      ]
+    ],
+    "tag": "fresh-14-guard-95028",
+    "owner": 39714,
+    "dark": 0.026598137683423995,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 9162 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.015, cache_hit false)"
+  },
+  {
+    "label": "guard",
+    "warm": 722.4225,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 42.521125,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 0.821916,
+      "first_denoise_ms": 414.480792,
+      "first_ms": 1173.82375,
+      "first_trace_ms": 750.008333,
+      "h": 720,
+      "mode": "still",
+      "scene": "perfume_glass",
+      "spp": 320,
+      "trace_ms": 671.258167,
+      "w": 1280,
+      "warm_ms": 722.4225
+    },
+    "wall": 3.3564969170838594,
+    "raw": "3b6dbd6f6c550692dcc54c1576eee5355a7dde354707c003a2ca18924096115a",
+    "png": "e326d1da1b0b8641f486136246f3b5f31b0ea36a2b983e797b659bd388f8d9ea",
+    "hot": {
+      "cap": 320,
+      "denoise": [
+        42.521125,
+        42.194333,
+        42.535792
+      ],
+      "ms": [
+        722.011583,
+        722.4225,
+        722.656666
+      ],
+      "seed": 84197,
+      "trace": [
+        670.808,
+        671.50725,
+        671.258167
+      ]
+    },
+    "scene": "perfume_glass",
+    "cap": 320,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "84197",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.003",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "fd0f7ccc52c2637bf834dae33becccbefa2a91626498b1242311ec08cc73cb6c",
+    "active": [
+      [
+        "16",
+        "32.7"
+      ],
+      [
+        "32",
+        "30.0"
+      ],
+      [
+        "48",
+        "28.1"
+      ],
+      [
+        "64",
+        "26.7"
+      ],
+      [
+        "80",
+        "25.5"
+      ],
+      [
+        "96",
+        "24.6"
+      ],
+      [
+        "112",
+        "23.8"
+      ],
+      [
+        "128",
+        "23.1"
+      ],
+      [
+        "144",
+        "22.5"
+      ],
+      [
+        "160",
+        "22.0"
+      ],
+      [
+        "176",
+        "21.6"
+      ],
+      [
+        "192",
+        "21.2"
+      ],
+      [
+        "208",
+        "20.8"
+      ],
+      [
+        "224",
+        "20.5"
+      ],
+      [
+        "240",
+        "20.2"
+      ],
+      [
+        "256",
+        "20.0"
+      ],
+      [
+        "272",
+        "19.7"
+      ],
+      [
+        "288",
+        "19.5"
+      ],
+      [
+        "304",
+        "19.3"
+      ]
+    ],
+    "tag": "fresh-15-guard-84197",
+    "owner": 39714,
+    "dark": 0.026681120983798032,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 9162 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.015, cache_hit false)"
+  },
+  {
+    "label": "base",
+    "warm": 604.7486250000001,
+    "row": {
+      "denoise": true,
+      "denoise_ms": 42.258834,
+      "denoiser": "oidn-quality-metal",
+      "device": "metal",
+      "eval_ms": 0.805667,
+      "first_denoise_ms": 424.267083,
+      "first_ms": 2047.0426659999998,
+      "first_trace_ms": 1613.589833,
+      "h": 720,
+      "mode": "still",
+      "scene": "perfume_glass",
+      "spp": 320,
+      "trace_ms": 553.9133750000001,
+      "w": 1280,
+      "warm_ms": 604.7486250000001
+    },
+    "wall": 3.8818375000264496,
+    "raw": "a2752f828519ae5465eb77323801477904d027c3bc0738e9f8c4fb030c85b79d",
+    "png": "7539cfb4d871c0ede6d72788b41ae847e2066fb436a44b8ab7e9a8b85fd9dd29",
+    "hot": {
+      "cap": 320,
+      "denoise": [
+        42.258834,
+        42.15325,
+        42.569333
+      ],
+      "ms": [
+        604.7486250000001,
+        604.5145,
+        609.921209
+      ],
+      "seed": 84197,
+      "trace": [
+        553.9133750000001,
+        553.5320419999999,
+        558.395208
+      ]
+    },
+    "scene": "perfume_glass",
+    "cap": 320,
+    "flags": {
+      "NB_DEVICE": "gpu",
+      "BENCH_DEVICE": "gpu",
+      "BENCH_REQUIRE_GPU": "1",
+      "NB_BENCH_LINEAR": "1",
+      "NB_BENCH_STOP_ON_RESET": "1",
+      "NB_DEBUG": "1",
+      "NB_CORE_DIFFUSE": "0",
+      "NB_CORE_TRACE": "0",
+      "NB_WAVEFRONT": "1",
+      "NB_RENDER_CORE": "0",
+      "NB_GUIDE_MODE": "integrated",
+      "NB_DENOISER": "quality",
+      "NB_OIDN_PREFILTER": "accurate",
+      "NB_OIDN_DEVICE": "metal",
+      "RAYON_NUM_THREADS": "5",
+      "NB_PHYSICS_REFERENCE": "0",
+      "DENOISE": "1",
+      "SEED": "84197",
+      "NB_ADAPTIVE_MIN": "1",
+      "NB_ADAPTIVE": "0.003",
+      "NB_SCENE_TRANSPORT": "0.0,10.0,1.0,12,4,4,12,0,8"
+    },
+    "source": "fd0f7ccc52c2637bf834dae33becccbefa2a91626498b1242311ec08cc73cb6c",
+    "active": [
+      [
+        "16",
+        "29.3"
+      ],
+      [
+        "32",
+        "26.5"
+      ],
+      [
+        "48",
+        "24.5"
+      ],
+      [
+        "64",
+        "23.1"
+      ],
+      [
+        "80",
+        "21.8"
+      ],
+      [
+        "96",
+        "20.8"
+      ],
+      [
+        "112",
+        "20.0"
+      ],
+      [
+        "128",
+        "19.3"
+      ],
+      [
+        "144",
+        "18.7"
+      ],
+      [
+        "160",
+        "18.1"
+      ],
+      [
+        "176",
+        "17.7"
+      ],
+      [
+        "192",
+        "17.3"
+      ],
+      [
+        "208",
+        "16.9"
+      ],
+      [
+        "224",
+        "16.6"
+      ],
+      [
+        "240",
+        "16.3"
+      ],
+      [
+        "256",
+        "16.0"
+      ],
+      [
+        "272",
+        "15.8"
+      ],
+      [
+        "288",
+        "15.5"
+      ],
+      [
+        "304",
+        "15.3"
+      ]
+    ],
+    "tag": "fresh-16-base-84197",
+    "owner": 39714,
+    "dark": 0.011543238870461343,
+    "wavefront": "hb: metal wf    shade_tg 1024 tris 9162 (transparent 0, trans true, vol false, steps 14, batch 4, adapt 0.015, cache_hit false)"
+  }
+]

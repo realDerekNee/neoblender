@@ -1,0 +1,90 @@
+[
+  {
+    "seed": 31415,
+    "tag": "fresh-02-guard-31415",
+    "before": -0.06073712828502664,
+    "fixed": -0.06073712828502664,
+    "post": 2.446380936115511,
+    "matches_fixed": true,
+    "matches_measured": true,
+    "full": "e64c3b1cc9883776de7b9bab20af6c2224a1b64082beee006fe97086855eb162",
+    "owner": 40977
+  },
+  {
+    "seed": 92653,
+    "tag": "fresh-03-guard-92653",
+    "before": -2.2250043586197754,
+    "fixed": -2.2250043586197754,
+    "post": -1.6463269792875268,
+    "matches_fixed": true,
+    "matches_measured": true,
+    "full": "5cd111eab2de2487062c7b8d6c1b1f83acc04ccece7abe03a20aede15a4d3fc8",
+    "owner": 40977
+  },
+  {
+    "seed": 58979,
+    "tag": "fresh-06-guard-58979",
+    "before": -0.9966375271261874,
+    "fixed": -0.9966375271261874,
+    "post": 0.7143916059133781,
+    "matches_fixed": true,
+    "matches_measured": true,
+    "full": "b7139b6f048445671954a228e1bd1c08ad97499997e254d5eba5d37f084be03d",
+    "owner": 40977
+  },
+  {
+    "seed": 32384,
+    "tag": "fresh-07-guard-32384",
+    "before": -0.9966392943346003,
+    "fixed": -0.9966392943346003,
+    "post": 2.2809719419384367,
+    "matches_fixed": true,
+    "matches_measured": true,
+    "full": "78a30ce849ac5a346d95386941e79a6f526904a98ba8dc480318ccc8f1c76ad1",
+    "owner": 40977
+  },
+  {
+    "seed": 62643,
+    "tag": "fresh-10-guard-62643",
+    "before": 3.0101771787302,
+    "fixed": 3.0101771787302,
+    "post": 6.79007442046442,
+    "matches_fixed": true,
+    "matches_measured": true,
+    "full": "016009e9c1d4e50751bf7fd86afe69a885462e26f2deb8eefc0c0cd35b0a9651",
+    "owner": 40977
+  },
+  {
+    "seed": 38327,
+    "tag": "fresh-11-guard-38327",
+    "before": 2.53996199625377,
+    "fixed": 2.53996199625377,
+    "post": 2.1445684727020353,
+    "matches_fixed": true,
+    "matches_measured": true,
+    "full": "9728552cee852dac16fe833ac42393bb0066a921042280830897df659f187f73",
+    "owner": 40977
+  },
+  {
+    "seed": 95028,
+    "tag": "fresh-14-guard-95028",
+    "before": 1.3723942149612478,
+    "fixed": 1.3723942149612478,
+    "post": 1.3401944875068184,
+    "matches_fixed": true,
+    "matches_measured": true,
+    "full": "3cbe03ed8f46994603b3efe53729fa9b6547e430f95835d4beffdbb365b20f9e",
+    "owner": 40977
+  },
+  {
+    "seed": 84197,
+    "tag": "fresh-15-guard-84197",
+    "before": 1.5186007489877973,
+    "fixed": 1.5186007489877973,
+    "post": 1.6563648863224145,
+    "matches_fixed": true,
+    "matches_measured": true,
+    "full": "3b6dbd6f6c550692dcc54c1576eee5355a7dde354707c003a2ca18924096115a",
+    "owner": 40977
+  }
+]

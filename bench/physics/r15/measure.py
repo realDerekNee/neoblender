@@ -98,7 +98,7 @@ def collect(groups):
                 chip=roi(x,box)
                 face=roi(img,box)
                 row[region]=metrics(chip,roi(ref,box),face,roi(truth,box))
-                if key in ("primary","high","extra"):
+                if key in ("primary","high","extra","fresh"):
                     archive[r["tag"]+"_"+region]=chip
                     archive["png_"+r["tag"]+"_"+region]=face
             if r["label"]=="cycles":control=row["full"]

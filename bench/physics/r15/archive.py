@@ -19,7 +19,7 @@ def main(out):
     assert sha(INPUT/"common.npy")==get(E/"display.json")["source"]
     copy(U/"display/truth.png","ref",get(E/"display.json")["png"])
     stats=dict(ref_rgb=ref.mean((0,1)).tolist(),ref2=float(np.mean(ref**2)),data={})
-    for ticket in ("primary","extra","high"):
+    for ticket in ("primary","extra","high","fresh"):
         for r in get(E/(ticket+".json")):
             frame=raw(r)
             disp=pic(r)
