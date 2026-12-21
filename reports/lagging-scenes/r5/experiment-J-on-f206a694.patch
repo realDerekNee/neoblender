@@ -1,0 +1,325 @@
+diff --git a/crates/neoblender-render/src/huge/instanced.rs b/crates/neoblender-render/src/huge/instanced.rs
+--- a/crates/neoblender-render/src/huge/instanced.rs
++++ b/crates/neoblender-render/src/huge/instanced.rs
+@@ -1322,13 +1322,22 @@
+         None
+     };
+     let reconstruction = if reconstruct {
+-        let weight_bytes = if estimate.is_some() {
++        // The adaptive film never writes footprint weights. Optional
++        // detail recovery uses this binding for two luminance sums instead.
++        let subfilms = estimate.is_some() && detail;
++        let weight_bytes = if subfilms {
++            (w * h) as usize * 8
++        } else if estimate.is_some() {
+             8
+         } else {
+             (w * h * group) as usize * 8
+         };
+         let weights = d
+-            .newBufferWithLength_options(weight_bytes, MTLResourceOptions::StorageModePrivate)
++            .newBufferWithLength_options(weight_bytes, if subfilms {
++                MTLResourceOptions::StorageModeShared
++            } else {
++                MTLResourceOptions::StorageModePrivate
++            })
+             .ok_or("filter weights")?;
+         let accumulated = if let Some(frames) = &mapped {
+             frames[0].clone()
+@@ -1851,7 +1860,13 @@
+                         std::slice::from_raw_parts(map.contents().as_ptr().cast::<u32>(), adaptive::tile_count(w, h))
+                     };
+                     if detail {
+-                        adaptive::restore(w as usize, &color, &mut rgb);
++                        let (parts, ..) = reconstruction.as_ref().ok_or("missing split film")?;
++                        // SAFETY: The completed adaptive reconstruction initialized
++                        // one shared float2 per pixel. No writer until the next frame.
++                        let halves = unsafe {
++                            std::slice::from_raw_parts(parts.contents().as_ptr().cast::<[f32; 2]>(), (w*h) as usize)
++                        };
++                        adaptive::restore_split(w as usize, budgets, &color, &mut rgb, Some(halves));
+                     }
+                     adaptive::retain_detail(w as usize, budgets, &color, &mut rgb);
+                 }
+diff --git a/crates/neoblender-render/src/huge/instanced.metal b/crates/neoblender-render/src/huge/instanced.metal
+--- a/crates/neoblender-render/src/huge/instanced.metal
++++ b/crates/neoblender-render/src/huge/instanced.metal
+@@ -949,7 +949,12 @@
+ // NB_ADAPTIVE_LIBRARY
+ kernel void reconstruct_instanced(constant Batch &batch [[buffer(1)]],
+     constant float4 *cam [[buffer(2)]],
+-    device const Frame *paths [[buffer(13)]],device const half4 *weights [[buffer(15)]],
++    device const Frame *paths [[buffer(13)]],
++#if NB_ADAPTIVE && defined(NB_MEASURED_EDGES)
++    device float2 *halves [[buffer(15)]],
++#else
++    device const half4 *weights [[buffer(15)]],
++#endif
+ #if NB_CAMERA_GUIDES
+     device const CameraFeatures *samples [[buffer(17)]],device CameraFeatures *camera [[buffer(18)]],
+ #endif
+@@ -965,6 +970,10 @@
+     uint i=xy.y*batch.w+xy.x;
+     Frame sum={};
+     if(batch.sample)sum=accum[i];
++#if NB_ADAPTIVE && defined(NB_MEASURED_EDGES)
++    // A second moment from two subfilms, without changing the camera sum.
++    float2 parts=batch.sample?halves[i]:float2(0.f);
++#endif
+ #if NB_CAMERA_GUIDES
+     float3 albedo=0.f,normal=0.f;
+     if(batch.sample){
+@@ -1020,6 +1029,10 @@
+                 sum.ao.w+=weight;
+                 Frame path=paths[a];
+                 sum.rgb+=weight*path.rgb;
++#if NB_ADAPTIVE && defined(NB_MEASURED_EDGES)
++                // A packed tail uses a lane index over all remaining samples.
++                parts[(batch.sample+lane)&1u]+=max(0.f,avg3(path.rgb.xyz));
++#endif
+ #if NB_CAMERA_GUIDES
+                 // Guide edges must follow the same camera footprints as color.
+                 CameraFeatures aux=samples[a];
+@@ -1060,6 +1073,9 @@
+ #endif
+     }
+     accum[i]=sum;
++#if NB_ADAPTIVE && defined(NB_MEASURED_EDGES)
++    halves[i]=parts;
++#endif
+ #if NB_CAMERA_GUIDES
+     camera[i]=CameraFeatures{packed_float3(albedo),packed_float3(normal)};
+ #endif
+diff --git a/crates/neoblender-render/src/huge/instanced/adaptive.rs b/crates/neoblender-render/src/huge/instanced/adaptive.rs
+--- a/crates/neoblender-render/src/huge/instanced/adaptive.rs
++++ b/crates/neoblender-render/src/huge/instanced/adaptive.rs
+@@ -156,14 +156,21 @@
+ }
+
+ fn light(v: [f32; 3]) -> f32 {
+-    (v[0].max(0.).sqrt() + v[1].max(0.).sqrt() + v[2].max(0.).sqrt()) / 3.
++    ((v[0] + v[1] + v[2]).max(0.) / 3.).sqrt()
+ }
+
+ /// Restore only the part of the measured residual that locally agrees
+ /// with edges in the OIDN estimate. A uniform offset or independent noise
+ /// should not be treated as missing texture. Work in square-root light
+ /// and share a gain across RGB to avoid fitting chromatic speckle.
+-pub(super) fn restore(width: usize, raw: &[[f32; 3]], clean: &mut [[f32; 3]]) {
++pub(super) fn restore_split(
++    width: usize,
++    budgets: &[u32],
++    raw: &[[f32; 3]],
++    clean: &mut [[f32; 3]],
++    parts: Option<&[[f32; 2]]>,
++) {
++    let stride = width.div_ceil(8);
+     let mut signal: Vec<_> = raw
+         .par_iter()
+         .zip(clean.par_iter())
+@@ -175,26 +182,83 @@
+     let mut band = vec![[0.; 2]; signal.len()];
+     let mut scratch = vec![[0.; 2]; signal.len()];
+     local_mean::<2>(width, &signal, &mut band, &mut scratch);
+-    signal.par_iter_mut().zip(&mut band).for_each(|(pair, avg)| {
+-        let h = pair[0] - avg[0];
+-        let error = pair[1] - avg[1];
+-        *avg = [pair[0], h];
+-        *pair = [h * error, h * h];
++    // A local least-squares fit against measured spatial differences. A
++    // constant offset in the noisy film has zero gradient. Use denoised
++    // edges as a direction, never an edge found only in one noisy pixel.
++    band.par_iter_mut().zip(&signal).for_each(|(pair, input)| {
++        *pair = [input[0], input[0] - pair[0]];
+     });
+-    let mut moments = vec![[0.; 2]; signal.len()];
+-    local_mean::<5>(width, &signal, &mut moments, &mut scratch);
++    // Residuals from interleaved samples. The OIDN estimate is common
++    // to both halves, so shared energy is evidence, not an unbiased risk
++    // estimate. Normalize each half by its own count, including odd spp.
++    let halves: Vec<_> = signal
++        .par_iter()
++        .enumerate()
++        .map(|(i, &[s, r])| {
++            let n = budgets[(i / width / 8) * stride + (i % width / 8)];
++            let Some(data) = parts.filter(|_| n >= 2) else {
++                return [r, r];
++            };
++            let [a, b] = data[i];
++            let residual = |v: f32, count: u32| ((v.max(0.) / count as f32).sqrt() - s).min(2. * s);
++            [residual(a, n.div_ceil(2)), residual(b, n / 2)]
++        })
++        .collect();
++    let mut products = vec![[0.; 2]; signal.len()];
++    let mut consistency = vec![[0.; 2]; signal.len()];
++    products
++        .par_iter_mut()
++        .zip(consistency.par_iter_mut())
++        .enumerate()
++        .for_each(|(i, (pair, energy))| {
++            let [s, h] = band[i];
++            let r = signal[i][1];
++            let mut add = |j: usize| {
++                let g = s - band[j][0];
++                pair[0] += g * (r - signal[j][1]);
++                pair[1] += g * (h - band[j][1]);
++                let a = halves[i][0] - halves[j][0];
++                let b = halves[i][1] - halves[j][1];
++                energy[0] += a * b;
++                energy[1] += (a - b) * (a - b) * 0.5;
++            };
++            if i % width + 1 < width {
++                add(i + 1);
++            }
++            if i + width < band.len() {
++                add(i + width);
++            }
++        });
++    drop(halves);
++    local_mean::<5>(width, &products, &mut signal, &mut scratch);
++    local_mean::<5>(width, &consistency, &mut products, &mut scratch);
++    drop(consistency);
++    drop(scratch);
+     clean
+         .par_iter_mut()
+         .zip(band)
+-        .zip(moments)
+-        .for_each(|((p, [s, h]), [cross, power])| {
++        .zip(signal)
++        .zip(products)
++        .enumerate()
++        .for_each(|(i, (((p, [s, h]), [cross, power]), [shared, noise]))| {
+             if cross <= 0. || power <= f32::EPSILON * s * s || s <= 0. {
+                 return;
+             }
+-            let gain = (cross / power).clamp(0., 1.);
++            // The subsequent blend attenuates any correction by at most
++            // the sample confidence. Compensate for that attenuation only
++            // in an observed edge direction. Cap the total amplification.
++            let n = budgets[(i / width / 8) * stride + (i % width / 8)] as f32;
++            let confidence = n / (n + 32.);
++            let atten = (confidence * confidence).min(0.5);
++            // Use the shared component only to support observed directions.
++            // Subtract a noise margin of two inverse window widths. The
++            // correction cannot more than double the measured positive fit.
++            let common = (shared - (2. / 11.) * noise).clamp(0., cross);
++            let slope = ((cross + common) / power).clamp(0., 1.5);
++            let gain = (slope / (1. - atten)).min(2.5);
+             // Do not reverse an edge or allow large excursions on isolated
+             // bright paths. Fall back to the measured sample confidence below.
+-            let delta = (1.25 * gain * h).clamp(-0.4 * s, 0.4 * s);
++            let delta = (gain * h).clamp(-0.4 * s, 0.4 * s);
+             for c in p.iter_mut() {
+                 let value = (c.max(0.).sqrt() + delta).max(0.);
+                 *c = value * value;
+@@ -205,6 +269,29 @@
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    fn restore(w: usize, budgets: &[u32], raw: &[[f32; 3]], out: &mut [[f32; 3]]) {
++        restore_split(w, budgets, raw, out, None);
++    }
++    #[test]
++    fn cross_half_recovery_is_bounded_and_respects_odd_partial_tiles() {
++        let w = 17;
++        let raw: Vec<_> = (0..w * 9).map(|i| [if i % 2 == 0 { 1.44 } else { 0.64 }; 3]).collect();
++        let estimate: Vec<_> = (0..w * 9).map(|i| [if i % 2 == 0 { 1.21 } else { 0.81 }; 3]).collect();
++        let mut shared = estimate.clone();
++        let mut noisy = estimate.clone();
++        let signal: Vec<_> = raw.iter().map(|p| [3. * p[0], 2. * p[0]]).collect();
++        let alternating: Vec<_> = raw
++            .iter()
++            .enumerate()
++            .map(|(i, p)| if i % 2 == 0 { [5. * p[0], 0.] } else { [0., 5. * p[0]] })
++            .collect();
++        restore_split(w, &[5; 6], &raw, &mut shared, Some(&signal));
++        restore_split(w, &[5; 6], &raw, &mut noisy, Some(&alternating));
++        assert!(shared[4][0] > noisy[4][0] && noisy[4][0] > estimate[4][0]);
++        let mut tiny = vec![[1.; 3]];
++        restore_split(1, &[1], &[[1.; 3]], &mut tiny, Some(&[[1., 0.]]));
++        assert_eq!(tiny, [[1.; 3]]);
++    }
+     #[test]
+     fn detail_follows_actual_counts_including_partial_tiles() {
+         let noisy = [[2., 1., 0.]; 81];
+@@ -295,24 +382,54 @@
+         let mut flat = vec![[1.; 3]; 17 * 9];
+         let mut spike = flat.clone();
+         spike[70] = [1.0e10; 3];
+-        restore(17, &spike, &mut flat);
++        restore(17, &[12; 6], &spike, &mut flat);
+         assert_eq!(flat, vec![[1.; 3]; 17 * 9]);
+         let step: Vec<_> = (0..17 * 9).map(|i| [if i % 17 < 8 { 0.25 } else { 1. }; 3]).collect();
+         let mut equal = step.clone();
+-        restore(17, &step, &mut equal);
++        restore(17, &[12; 6], &step, &mut equal);
+         assert_eq!(equal, step);
+         let mut inverse = step.clone();
+-        restore(17, &flat, &mut inverse);
++        restore(17, &[12; 6], &flat, &mut inverse);
+         assert_eq!(inverse, step);
+         let mut soft: Vec<_> = step.iter().map(|p| [0.5 * p[0] + 0.25; 3]).collect();
+         let mut scaled: Vec<_> = soft.iter().map(|p| [4. * p[0]; 3]).collect();
+         let brighter: Vec<_> = step.iter().map(|p| [4. * p[0]; 3]).collect();
+-        restore(17, &step, &mut soft);
+-        restore(17, &brighter, &mut scaled);
++        restore(17, &[12; 6], &step, &mut soft);
++        restore(17, &[12; 6], &brighter, &mut scaled);
+         assert!(soft[8][0] > 0.75 && soft[7][0] < 0.375);
+         for (p, q) in soft.iter().zip(scaled) {
+             assert_eq!(p[0], p[2]);
+             assert!((4. * p[0] - q[0]).abs() < 2.0e-6);
+         }
+     }
+-}
++
++    #[test]
++    fn restoration_tracks_the_budget_and_bounds_each_change() {
++        let high: Vec<_> = (0..11 * 19)
++            .map(|i| [if (i + i / 19) % 2 == 0 { 2. } else { 0. }; 3])
++            .collect();
++        let low: Vec<_> = high.iter().map(|p| [0.45 + 0.05 * p[0]; 3]).collect();
++        let mut sparse = low.clone();
++        let mut dense = low.clone();
++        restore(19, &[4; 6], &high, &mut sparse);
++        restore(19, &[48; 6], &high, &mut dense);
++        assert!(sparse[0][0] > low[0][0] && dense[0][0] > sparse[0][0]);
++        for (x, y) in low.iter().zip(dense) {
++            assert!(y[0].is_finite() && y[0] >= 0.36 * x[0] - 1.0e-6 && y[0] <= 1.96 * x[0] + 1.0e-6);
++        }
++    }
++
++    #[test]
++    fn measured_differences_ignore_a_uniform_offset() {
++        let line: Vec<_> = (0..15).map(|i| if i % 3 == 0 { [1.; 3] } else { [4.; 3] }).collect();
++        let shifted: Vec<_> = line
++            .iter()
++            .map(|c| if c[0] == 1. { [2.25; 3] } else { [6.25; 3] })
++            .collect();
++        for width in [1, 3, 15] {
++            let mut filtered = line.clone();
++            restore(width, &[8; 2], &shifted, &mut filtered);
++            assert_eq!(filtered, line);
++        }
++    }
++}
+diff --git a/crates/neoblender-render/src/huge/instanced/adaptive.metal b/crates/neoblender-render/src/huge/instanced/adaptive.metal
+--- a/crates/neoblender-render/src/huge/instanced/adaptive.metal
++++ b/crates/neoblender-render/src/huge/instanced/adaptive.metal
+@@ -127,16 +127,6 @@
+             v=total/float(num);
+         }
+         float wanted=min(v/denominator,float(limit));
+-#ifdef NB_MEASURED_EDGES
+-        // Give a dim, noisy tile a local relative error floor even when
+-        // isolated specular paths dominate the frame average. Do not pool
+-        // its neighbours here or charge black tiles for their variance.
+-        uint area=min(8u,batch.w-8u*(i%columns))*min(8u,batch.h-8u*(i/columns));
+-        float local=stats[i].y/float(area);
+-        float floor_energy=max(mean*target*target*target*target,1.e-20f);
+-        float relative=stats[i].x/(max(local,floor_energy)*target*target);
+-        wanted=min(float(limit),max(wanted,relative));
+-#endif
+         uint groups=uint(ceil(wanted/float(NB_GROUP)));
+         budgets[i]=min(limit,max(pilot_count,groups*NB_GROUP));
+     }

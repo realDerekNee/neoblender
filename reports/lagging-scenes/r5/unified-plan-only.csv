@@ -1,0 +1,19 @@
+split,ordinal,mode,adaptive,relative_threshold,cap,effective_goal
+development,1,native request,True,0.05,144,0.028333333333333335
+development,2,native request,True,0.01,144,0.028333333333333335
+development,3,native request,True,0.01,144,0.028333333333333335
+development,4,"instance contract, no live transport",False,,48,0.17
+development,5,"instance contract, no live transport",False,,48,0.17
+development,6,"instance contract, no live transport",False,,48,0.17
+development,7,"instance contract, no live transport",False,,48,0.17
+development,8,"instance contract, no live transport",False,,48,0.17
+development,9,"instance contract, no live transport",False,,48,0.17
+development,10,"instance contract, no live transport",False,,48,0.17
+development,11,"instance contract, no live transport",False,,48,0.17
+development,12,native request,False,0,48,0.17
+development,13,native request,False,0,48,0.17
+development,14,native request,False,0,48,0.17
+holdout,1,"instance contract, no live transport",False,,48,0.17
+holdout,2,"instance contract, no live transport",False,,48,0.17
+holdout,3,"instance contract, no live transport",False,,48,0.17
+holdout,4,"instance contract, no live transport",False,,48,0.17

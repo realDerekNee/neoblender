@@ -1,0 +1,201 @@
+diff --git a/bench/huge/live_film.py b/bench/huge/live_film.py
+--- a/bench/huge/live_film.py
++++ b/bench/huge/live_film.py
+@@ -43,7 +43,11 @@
+                 raise ValueError("uniform film requires albedo and normal guides")
+             from release_policy import NOISE_TARGET
+             env["NB_INSTANCED_NOISE"] = str(NOISE_TARGET)
+-            env.update(NB_INSTANCED_NOISY_GUIDES="1", NB_OIDN_PREFILTER="none", NB_OIDN_QUALITY="high")
++            if env.get("NB_INSTANCED_DETAIL", "0") == "1":
++                self.noisy_guides = False
++                env.update(NB_OIDN_PREFILTER="accurate", NB_OIDN_QUALITY="high")
++            else:
++                env.update(NB_INSTANCED_NOISY_GUIDES="1", NB_OIDN_PREFILTER="none", NB_OIDN_QUALITY="high")
+         if self.guides and not job.get("denoise"):
+             raise ValueError("camera guides require Metal OIDN")
+         if job.get("denoise") and not job.get("live_shared", True):
+diff --git a/bench/integrated/paired_instance.py b/bench/integrated/paired_instance.py
+--- a/bench/integrated/paired_instance.py
++++ b/bench/integrated/paired_instance.py
+@@ -111,7 +111,9 @@
+         check_trace(trace, controls, budget, seed)
+         if trace.get("denoiser") != ("metal_oidn" if denoise else None) or bool(trace.get("denoise_guides")) != guides:
+             raise ValueError("different denoising policy")
+-        if uniform and not (denoise and guides and trace.get("noisy_guides")):
++        accurate = os.getenv("NB_INSTANCED_DETAIL", "0") == "1"
++        if uniform and not (denoise and guides and trace.get("noisy_guides") is (not accurate)
++                            and (not accurate or trace.get("camera_prefilter") == "accurate")):
+             raise ValueError("missing uniform camera guides")
+         if uniform:
+             check_sampling(trace, budget)
+diff --git a/bench/integrated/test_paired_instance.py b/bench/integrated/test_paired_instance.py
+--- a/bench/integrated/test_paired_instance.py
++++ b/bench/integrated/test_paired_instance.py
+@@ -85,6 +85,14 @@
+         with self.assertRaisesRegex(ValueError, "uniform adaptive"):
+             check_pair(self.control, candidate, CAMERA_CAP, 7, True, True, True)
+         with patch.dict(os.environ, NB_INSTANCED_DETAIL="1"):
++            with self.assertRaisesRegex(ValueError, "uniform camera guides"):
++                check_pair(self.control, candidate, CAMERA_CAP, 7, True, True, True)
++            for t in candidate["layer_traces"].values():
++                t.update(noisy_guides=False, camera_prefilter="accurate")
++            bad = copy.deepcopy(candidate)
++            bad["layer_traces"]["edge"]["camera_prefilter"] = "none"
++            with self.assertRaisesRegex(ValueError, "uniform camera guides"):
++                check_pair(self.control, bad, CAMERA_CAP, 7, True, True, True)
+             self.assertEqual(check_pair(self.control, candidate, CAMERA_CAP, 7, True, True, True), (6, 7))
+             candidate["layer_traces"]["edge"]["adaptive"]["detail"] = "sample_confidence"
+             with self.assertRaisesRegex(ValueError, "uniform adaptive"):
+diff --git a/crates/neoblender-render/src/huge/instanced.rs b/crates/neoblender-render/src/huge/instanced.rs
+--- a/crates/neoblender-render/src/huge/instanced.rs
++++ b/crates/neoblender-render/src/huge/instanced.rs
+@@ -840,7 +840,12 @@
+     if detail && noise_target.is_none() {
+         return Err("measured edges require the uniform adaptive camera".into());
+     }
+-    if noise_target.is_some() && (profile || !noisy_guides) {
++    let accurate_guides = detail
++        && with_guides
++        && !noisy_guides
++        && neoblender_ir::envvar::var("OIDN_PREFILTER").as_deref() == Ok("accurate")
++        && neoblender_ir::envvar::var("OIDN_QUALITY").as_deref() == Ok("high");
++    if noise_target.is_some() && (profile || (detail && !accurate_guides) || (!detail && !noisy_guides)) {
+         return Err("adaptive trace requires the guided camera path".into());
+     }
+     let generator = pipeline::Generator {
+@@ -1833,9 +1838,8 @@
+                     aux.as_ref().map(|a| a.1.as_slice()),
+                     spp,
+                     true,
+-                    // The uniform path selects the same high quality network
+-                    // but passes unfiltered auxiliaries as noisy inputs. The
+-                    // original accurate path separately filters each guide.
++                    // With the accurate policy both guides are prefiltered
++                    // in this frame before the high quality color network.
+                     !noisy_guides,
+                 )
+                 .ok_or("failed to denoise film pass")?;
+@@ -1851,7 +1855,7 @@
+                         std::slice::from_raw_parts(map.contents().as_ptr().cast::<u32>(), adaptive::tile_count(w, h))
+                     };
+                     if detail {
+-                        adaptive::restore(w as usize, &color, &mut rgb);
++                        adaptive::restore(w as usize, budgets, &color, &mut rgb);
+                     }
+                     adaptive::retain_detail(w as usize, budgets, &color, &mut rgb);
+                 }
+@@ -1901,6 +1905,13 @@
+         report["denoiser"] = json!("metal_oidn");
+         report["denoise_guides"] = json!(with_guides);
+         report["noisy_guides"] = json!(noisy_guides);
++        report["camera_prefilter"] = json!(if accurate_guides {
++            "accurate"
++        } else if noisy_guides {
++            "none"
++        } else {
++            "legacy"
++        });
+         report["reconstructed_guides"] = json!(filtered_guides.is_some());
+     }
+     if let Some(goal) = noise_target {
+diff --git a/crates/neoblender-render/src/huge/instanced/adaptive.metal b/crates/neoblender-render/src/huge/instanced/adaptive.metal
+--- a/crates/neoblender-render/src/huge/instanced/adaptive.metal
++++ b/crates/neoblender-render/src/huge/instanced/adaptive.metal
+@@ -109,7 +109,10 @@
+         float local=stats[i].y/float(area);
+         float floor_energy=max(mean*target*target*target*target,1.e-20f);
+         float relative=stats[i].x/(max(local,floor_energy)*target*target);
+-        wanted=min(float(batch.spp),max(wanted,relative));
++        // Use the local floor in actual shadows. Taper it back to the
++        // camera target for midtones, where it would buy few extra edges.
++        float shadow=saturate((mean*target)/max(local,floor_energy));
++        wanted=min(float(batch.spp),max(wanted,relative*shadow));
+ #endif
+         uint groups=uint(ceil(wanted/float(NB_GROUP)));
+         budgets[i]=min(batch.spp,max(pilot_count,groups*NB_GROUP));
+diff --git a/crates/neoblender-render/src/huge/instanced/adaptive.rs b/crates/neoblender-render/src/huge/instanced/adaptive.rs
+--- a/crates/neoblender-render/src/huge/instanced/adaptive.rs
++++ b/crates/neoblender-render/src/huge/instanced/adaptive.rs
+@@ -163,7 +163,8 @@
+ /// with edges in the OIDN estimate. A uniform offset or independent noise
+ /// should not be treated as missing texture. Work in square-root light
+ /// and share a gain across RGB to avoid fitting chromatic speckle.
+-pub(super) fn restore(width: usize, raw: &[[f32; 3]], clean: &mut [[f32; 3]]) {
++pub(super) fn restore(width: usize, budgets: &[u32], raw: &[[f32; 3]], clean: &mut [[f32; 3]]) {
++    let stride = width.div_ceil(8);
+     let mut signal: Vec<_> = raw
+         .par_iter()
+         .zip(clean.par_iter())
+@@ -187,14 +188,22 @@
+         .par_iter_mut()
+         .zip(band)
+         .zip(moments)
+-        .for_each(|((p, [s, h]), [cross, power])| {
++        .enumerate()
++        .for_each(|(i, ((p, [s, h]), [cross, power]))| {
+             if cross <= 0. || power <= f32::EPSILON * s * s || s <= 0. {
+                 return;
+             }
+-            let gain = (cross / power).clamp(0., 1.);
++            // The subsequent blend attenuates any correction by at most
++            // the sample confidence. Compensate for that attenuation only
++            // in an observed edge direction. Cap the total amplification.
++            let n = budgets[(i / width / 8) * stride + (i % width / 8)] as f32;
++            let confidence = n / (n + 32.);
++            let atten = (confidence * confidence).min(0.5);
++            let slope = (cross / power).clamp(0., 1.25);
++            let gain = (1.25 * slope / (1. - atten)).min(2.);
+             // Do not reverse an edge or allow large excursions on isolated
+             // bright paths. Fall back to the measured sample confidence below.
+-            let delta = (1.25 * gain * h).clamp(-0.4 * s, 0.4 * s);
++            let delta = (gain * h).clamp(-0.4 * s, 0.4 * s);
+             for c in p.iter_mut() {
+                 let value = (c.max(0.).sqrt() + delta).max(0.);
+                 *c = value * value;
+@@ -295,24 +304,40 @@
+         let mut flat = vec![[1.; 3]; 17 * 9];
+         let mut spike = flat.clone();
+         spike[70] = [1.0e10; 3];
+-        restore(17, &spike, &mut flat);
++        restore(17, &[12; 6], &spike, &mut flat);
+         assert_eq!(flat, vec![[1.; 3]; 17 * 9]);
+         let step: Vec<_> = (0..17 * 9).map(|i| [if i % 17 < 8 { 0.25 } else { 1. }; 3]).collect();
+         let mut equal = step.clone();
+-        restore(17, &step, &mut equal);
++        restore(17, &[12; 6], &step, &mut equal);
+         assert_eq!(equal, step);
+         let mut inverse = step.clone();
+-        restore(17, &flat, &mut inverse);
++        restore(17, &[12; 6], &flat, &mut inverse);
+         assert_eq!(inverse, step);
+         let mut soft: Vec<_> = step.iter().map(|p| [0.5 * p[0] + 0.25; 3]).collect();
+         let mut scaled: Vec<_> = soft.iter().map(|p| [4. * p[0]; 3]).collect();
+         let brighter: Vec<_> = step.iter().map(|p| [4. * p[0]; 3]).collect();
+-        restore(17, &step, &mut soft);
+-        restore(17, &brighter, &mut scaled);
++        restore(17, &[12; 6], &step, &mut soft);
++        restore(17, &[12; 6], &brighter, &mut scaled);
+         assert!(soft[8][0] > 0.75 && soft[7][0] < 0.375);
+         for (p, q) in soft.iter().zip(scaled) {
+             assert_eq!(p[0], p[2]);
+             assert!((4. * p[0] - q[0]).abs() < 2.0e-6);
+         }
+     }
+-}
++
++    #[test]
++    fn restoration_tracks_the_budget_and_bounds_each_change() {
++        let high: Vec<_> = (0..11 * 19)
++            .map(|i| [if (i + i / 19) % 2 == 0 { 2. } else { 0. }; 3])
++            .collect();
++        let low: Vec<_> = high.iter().map(|p| [0.45 + 0.05 * p[0]; 3]).collect();
++        let mut sparse = low.clone();
++        let mut dense = low.clone();
++        restore(19, &[4; 6], &high, &mut sparse);
++        restore(19, &[48; 6], &high, &mut dense);
++        assert!(sparse[0][0] > low[0][0] && dense[0][0] > sparse[0][0]);
++        for (x, y) in low.iter().zip(dense) {
++            assert!(y[0].is_finite() && y[0] >= 0.36 * x[0] - 1.0e-6 && y[0] <= 1.96 * x[0] + 1.0e-6);
++        }
++    }
++}

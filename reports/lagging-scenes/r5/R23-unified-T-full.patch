@@ -1,0 +1,469 @@
+diff --git a/bench/integrated/release_policy.py b/bench/integrated/release_policy.py
+--- a/bench/integrated/release_policy.py
++++ b/bench/integrated/release_policy.py
+@@ -105,6 +105,26 @@
+ # Relative standard error on sqrt of scene-linear intensity, measured before filtering.
+ NOISE_TARGET = 0.17
+ CAMERA_CAP = 48
++MAX_CAMERA_CAP = 144
++
++
++def camera_precision(controls):
++    """Convert the input camera request to a sqrt-radiance standard error.
++
++    On a relative film, use a three-sigma linear contrast budget. For small
++    errors, sqrt(L) has half the relative variation of L. Thus three standard
++    errors in linear light cost six in sqrt light. Keep the same pilot on
++    all films. Without a relative error request keep the fixed film plan.
++    """
++    active = controls.get("use_adaptive_sampling", False)
++    if type(active) is not bool:
++        raise ValueError("invalid adaptive sampling switch")
++    if not active:
++        return CAMERA_CAP, NOISE_TARGET
++    threshold = controls.get("adaptive_threshold")
++    if type(threshold) not in (float, int) or not 0 <= threshold <= 1:
++        raise ValueError("invalid relative camera error")
++    return MAX_CAMERA_CAP, min(NOISE_TARGET, max(NOISE_TARGET / 6, threshold / 2))
+
+
+ def camera_plan(controls):
+@@ -117,7 +137,8 @@
+     width, height = controls["res"]
+     if width < 1 or height < 1 or not any(active for _, active, _ in controls["layers"]):
+         raise ValueError("missing live camera input")
+-    return CAMERA_CAP, True
++    cap, _ = camera_precision(controls)
++    return cap, True
+
+
+ def layer_samples(mode, requested, override):
+diff --git a/bench/huge/live_film.py b/bench/huge/live_film.py
+--- a/bench/huge/live_film.py
++++ b/bench/huge/live_film.py
+@@ -41,8 +41,9 @@
+         if self.noisy_guides:
+             if not self.guides:
+                 raise ValueError("uniform film requires albedo and normal guides")
+-            from release_policy import NOISE_TARGET
+-            env["NB_INSTANCED_NOISE"] = str(NOISE_TARGET)
++            from release_policy import camera_precision
++            _, goal = camera_precision(job.get("sampling_profile", {}))
++            env["NB_INSTANCED_NOISE"] = str(goal)
+             env.update(NB_INSTANCED_NOISY_GUIDES="1", NB_OIDN_PREFILTER="none", NB_OIDN_QUALITY="high")
+         if self.guides and not job.get("denoise"):
+             raise ValueError("camera guides require Metal OIDN")
+diff --git a/bench/integrated/paired_instance.py b/bench/integrated/paired_instance.py
+--- a/bench/integrated/paired_instance.py
++++ b/bench/integrated/paired_instance.py
+@@ -16,7 +16,7 @@
+ import numpy as np
+
+ from equal_noise import load, passes, score
+-from release_policy import NOISE_TARGET, camera_plan, layer_samples
++from release_policy import camera_plan, camera_precision, layer_samples
+
+ ROOT = Path(__file__).resolve().parents[2]
+ HUGE = ROOT / "bench/huge"
+@@ -48,7 +48,7 @@
+         raise ValueError("instanced camera, sample budget or transport mismatch")
+
+
+-def check_sampling(trace, cap):
++def check_sampling(trace, cap, controls=None):
+     """Require one complete, area-weighted receipt per timed frame."""
+     receipt = trace.get("adaptive") or {}
+     mode = os.getenv("NB_INSTANCED_DETAIL", "0")
+@@ -59,7 +59,7 @@
+     if (group not in (1, 2, 3, 4) or cap % group or receipt.get("tile") != 8
+             or receipt.get("filter") != "inverse_cdf" or trace.get("shared_filter") is not False
+             or trace.get("reconstructed_guides") is not True or receipt.get("detail") != detail
+-            or np.float32(receipt.get("target")) != np.float32(NOISE_TARGET)
++            or np.float32(receipt.get("target")) != np.float32(camera_precision(controls or {})[1])
+             or receipt.get("pilot") != min(cap, ((4 + group - 1) // group) * group)
+             or len(receipt.get("frames", [])) != 3):
+         raise ValueError("missing uniform adaptive sampling policy")
+@@ -114,7 +114,7 @@
+         if uniform and not (denoise and guides and trace.get("noisy_guides")):
+             raise ValueError("missing uniform camera guides")
+         if uniform:
+-            check_sampling(trace, budget)
++            check_sampling(trace, budget, controls)
+         warm(trace["trace_ms"])
+         if denoise:
+             warm(trace["denoise_ms"])
+@@ -206,6 +206,7 @@
+         raise ValueError("an inactive compositor needs one output layer")
+     post = blender("post", "composite.py" if active else "plain_output.py",
+                    dict(cfg, live=True, denoise=denoise, guides=args.metal_guides, uniform=uniform,
++                        sampling_profile=controls,
+                         use_denoising=controls["use_denoising"], seed=args.seed, width=w, spp=args.spp, count=3,
+                         layer_sources=folders, source=folders[layers[0]], out=str(dest), compositor="project"),
+                    "compositor_entry.py" if active else None)
+diff --git a/bench/integrated/test_camera_precision.py b/bench/integrated/test_camera_precision.py
+new file mode 100644
+--- /dev/null
++++ b/bench/integrated/test_camera_precision.py
+@@ -0,0 +1,60 @@
++"""The film contract is independent of the exporter and the measured result."""
++import math
++import unittest
++from unittest.mock import patch
++
++from paired_instance import check_sampling
++from release_policy import camera_plan, camera_precision
++
++
++class CameraPrecision(unittest.TestCase):
++    def setUp(self):
++        self.film = dict(res=[320, 96], layers=[["Combined", True, 0]])
++        self.adaptive = dict(use_adaptive_sampling=True, adaptive_threshold=.01)
++
++    def test_inactive_fields_do_not_change_fixed_request(self):
++        for controls in ({}, dict(use_adaptive_sampling=False, adaptive_threshold=.01, samples=4096)):
++            self.assertEqual(camera_precision(controls), (48, .17))
++            self.assertEqual(camera_plan(dict(self.film, **controls)), (48, True))
++
++    def test_precision_uses_only_relative_request(self):
++        goal = .17 / 6
++        self.assertEqual(camera_precision(self.adaptive), (144, goal))
++        extra = dict(self.film, backend="any", seed=47, scene="abc", id="xyz",
++                     noise_pct=100, detail=False, renderer="test", box=[0, 1, 2, 3])
++        for n in (1, 32, 256, 4096):
++            controls = dict(extra, samples=n, **self.adaptive)
++            self.assertEqual(camera_precision(controls), (144, goal))
++            self.assertEqual(camera_plan(controls), (144, True))
++        for value, expected in ((0, goal), (.05, goal), (.1, .05), (.8, .17)):
++            self.assertEqual(camera_precision(dict(self.adaptive, adaptive_threshold=value)),
++                             (144, expected))
++
++    def test_bounds_and_monotone_error(self):
++        prev = 0
++        for i in range(101):
++            cap, goal = camera_precision(dict(self.adaptive, adaptive_threshold=i / 100))
++            self.assertTrue(cap == 144 and cap % 4 == 0)
++            self.assertTrue(prev <= goal <= .17)
++            prev = goal
++
++    def test_invalid_request_is_not_an_implicit_default(self):
++        for k, cases in (("adaptive_threshold", (False, -1, 1.1, math.inf, math.nan, "0.05", None)),
++                         ("use_adaptive_sampling", (0, 1, "True", None))):
++            for value in cases:
++                with self.subTest(k=k, value=value), self.assertRaises(ValueError):
++                    camera_precision(dict(self.adaptive, **{k: value}))
++
++    @patch.dict("os.environ", NB_INSTANCED_DETAIL="0")
++    def test_receipt_rejects_base_target_and_supports_layer_override(self):
++        _, goal = camera_precision(self.adaptive)
++        counts = [0] * 13
++        counts[4] = counts[12] = 1
++        frame = dict(min=4, max=12, mean=8, histogram=counts)
++        trace = dict(width=2, height=1, sample_group=4, reconstructed_guides=True, shared_filter=False,
++                     adaptive=dict(filter="inverse_cdf", detail="sample_confidence", tile=8,
++                                   pilot=4, frames=[frame] * 3, target=goal))
++        check_sampling(trace, 12, self.adaptive)
++        trace["adaptive"]["target"] = .17
++        with self.assertRaisesRegex(ValueError, "uniform adaptive"):
++            check_sampling(trace, 12, self.adaptive)
+diff --git a/crates/neoblender-render/src/huge/instanced/adaptive.metal b/crates/neoblender-render/src/huge/instanced/adaptive.metal
+--- a/crates/neoblender-render/src/huge/instanced/adaptive.metal
++++ b/crates/neoblender-render/src/huge/instanced/adaptive.metal
+@@ -80,6 +80,32 @@
+     // the specified error tolerance. Fade continuously for sparse films.
+     float fraction=min(1.f,coverage/max(1.f-target,1.e-6f));
+     denominator/=sqrt(max(fraction,1.e-6f));
++
++    // Estimate how much of the base budget the pilot would actually use.
++    // Partial border tiles contribute only their real pixels. A sparse film
++    // can spend unused paths in its hard tiles. A dense one cannot. This
++    // forecast controls a ceiling, not a minimum or a per-pixel override.
++    uint limit=batch.spp;
++    constexpr uint base_cap=48u;
++    if(batch.spp>base_cap && target<0.17f){
++        float work=0.f;
++        for(uint i=tid;i<count;i+=256u){
++            uint area=min(8u,batch.w-8u*(i%columns))*min(8u,batch.h-8u*(i/columns));
++            float paths=min(float(base_cap),stats[i].x/denominator);
++            uint groups=uint(ceil(paths/float(NB_GROUP)));
++            work+=float(area*max(pilot_count,groups*NB_GROUP));
++        }
++        threadgroup_barrier(mem_flags::mem_threadgroup);
++        totals[tid]=work;
++        for(uint stride=128u;stride;stride>>=1u){
++            threadgroup_barrier(mem_flags::mem_threadgroup);
++            if(tid<stride)totals[tid]+=totals[tid+stride];
++        }
++        threadgroup_barrier(mem_flags::mem_threadgroup);
++        float cost=totals[0]/float(batch.w*batch.h);
++        uint groups=uint(float(base_cap*base_cap)/(max(cost,1.f)*float(NB_GROUP)));
++        limit=min(batch.spp,max(base_cap,groups*NB_GROUP));
++    }
+     for(uint i=tid;i<count;i+=256u){
+         // The pilot contributes to the final average. Reusing a noisy
+         // variance from just this tile makes low outliers stop early.
+@@ -87,7 +113,7 @@
+         // flat tiles and at strong transitions in sampling demand.
+         float v=stats[i].x;
+         float base=denominator*float(pilot_count);
+-        if(v>base && v<denominator*float(batch.spp)){
++        if(v>base && v<denominator*float(limit)){
+             uint stride=(batch.w+7u)/8u;
+             uint2 p=uint2(i%stride,i/stride);
+             float total=v;
+@@ -100,7 +126,7 @@
+             }
+             v=total/float(num);
+         }
+-        float wanted=min(v/denominator,float(batch.spp));
++        float wanted=min(v/denominator,float(limit));
+ #ifdef NB_MEASURED_EDGES
+         // Give a dim, noisy tile a local relative error floor even when
+         // isolated specular paths dominate the frame average. Do not pool
+@@ -109,10 +135,10 @@
+         float local=stats[i].y/float(area);
+         float floor_energy=max(mean*target*target*target*target,1.e-20f);
+         float relative=stats[i].x/(max(local,floor_energy)*target*target);
+-        wanted=min(float(batch.spp),max(wanted,relative));
++        wanted=min(float(limit),max(wanted,relative));
+ #endif
+         uint groups=uint(ceil(wanted/float(NB_GROUP)));
+-        budgets[i]=min(batch.spp,max(pilot_count,groups*NB_GROUP));
++        budgets[i]=min(limit,max(pilot_count,groups*NB_GROUP));
+     }
+ }
+
+diff --git a/bench/integrated/volume_camera.py b/bench/integrated/volume_camera.py
+--- a/bench/integrated/volume_camera.py
++++ b/bench/integrated/volume_camera.py
+@@ -6,15 +6,15 @@
+ from scene_profile import flag
+
+
+-def request(width, height, saved):
++def request(width, height, saved, *, sampling=None):
+     """Return the gpu_bench ceiling and overrides for a single native film.
+
+     The caller supplies the seed and the input path. The native exporter has one
+     active Combined film, no per-view-layer sample overrides.
+     """
+-    cap, guides = release_policy.camera_plan(
+-        {"res": [width, height], "layers": [["Combined", True, 0]]}
+-    )
++    profile = dict(sampling or {}, res=[width, height], layers=[["Combined", True, 0]])
++    cap, guides = release_policy.camera_plan(profile)
++    _, goal = release_policy.camera_precision(profile)
+     return cap, {
+         "NB_DEVICE": "gpu",
+         "NB_PHYSICS_REFERENCE": 0,
+@@ -27,7 +27,7 @@
+         "NB_WAVEFRONT": 1,
+         "NB_ADAPTIVE": 0,
+         "NB_UNIFORM_CAMERA": 1,
+-        "NB_INSTANCED_NOISE": release_policy.NOISE_TARGET,
++        "NB_INSTANCED_NOISE": goal,
+         "NB_VOLUME_PROFILE": "scene",
+         "NB_SCENE_TRANSPORT": flag(saved),
+         "NB_STILL_EXACT_GUIDES": 0,
+@@ -38,14 +38,15 @@
+     }
+
+
+-def verify(receipt, width, height, cap):
++def verify(receipt, width, height, cap, *, sampling=None):
++    ceiling, goal = release_policy.camera_precision(sampling or {})
+     counts = receipt.get("histogram", [])
+     pilot = receipt.get("pilot", 0)
+     if (
+-        np.float32(receipt.get("target")) != np.float32(release_policy.NOISE_TARGET)
++        np.float32(receipt.get("target")) != np.float32(goal)
+         or receipt.get("cap") != cap
+         or not isinstance(pilot, int)
+-        or pilot != 4 or cap != release_policy.CAMERA_CAP
++        or pilot != 4 or cap != ceiling
+         or len(counts) != cap + 1
+         or any(type(n) is not int or n < 0 for n in counts)
+         or any(counts[:pilot]) or any(n and i % pilot for i, n in enumerate(counts))
+diff --git a/bench/unified/engine.py b/bench/unified/engine.py
+--- a/bench/unified/engine.py
++++ b/bench/unified/engine.py
+@@ -17,6 +17,14 @@
+
+ STAMP = ("import bpy; assert bpy.app.version_string=='5.3.0' and "
+          "bpy.app.build_hash.decode()=='02f0899d78e3'; print('UNIFIED_BLENDER_02f0899d78e3')")
++
++
++def camera_input(cfg):
++    """The same active sampling request passed to the two renderers before timing."""
++    target=cfg["threshold"]
++    if type(target) not in (int,float) or not 0 <= target <= 1:
++        raise ValueError("invalid relative camera error")
++    return dict(use_adaptive_sampling=target>0, adaptive_threshold=target)
+
+
+ def flags(scratch):
+@@ -181,6 +189,7 @@
+         active=self.transport["compositor"]
+         post=self.bg(t,"post",HUGE/("composite.py" if active else "plain_output.py"),
+                      dict(live=True,live_shared=True,denoise=guides,guides=guides,uniform=True,
++                          sampling_profile=self.transport,
+                           use_denoising=self.transport["use_denoising"],seed=seed,width=self.w,spp=cap,
+                           count=3,layer_sources=self.layers,source=next(iter(self.layers.values())),
+                           out=str(self.temp),compositor="project"),"compositor_entry.py" if active else None)
+@@ -199,7 +208,8 @@
+         # Never accept a stale film from another seed or from the other compiler.
+         dest=self.temp/(f"source-{seed}" if witness else f"embedded-{seed}")
+         dest.mkdir()
+-        cap,opts=volume_camera.request(self.w,self.h,self.cfg["saved"])
++        profile=camera_input(self.cfg)
++        cap,opts=volume_camera.request(self.w,self.h,self.cfg["saved"],sampling=profile)
+         env=dict(self.env,**{k:str(v) for k,v in opts.items()},SEED=str(seed))
+         if self.job["frames"]>1:
+             env["NB_BENCH_FRAME"]=str(self.frame)
+@@ -208,7 +218,7 @@
+         log=t.call("native",args,env)
+         require_effective(log,self.cfg["saved"])
+         rows=jsonlines(log,"CAMERA_RECEIPT ")
+-        means=[volume_camera.verify(r,self.w,self.h,cap) for r in rows]
++        means=[volume_camera.verify(r,self.w,self.h,cap,sampling=profile) for r in rows]
+         hot,=jsonlines(log,"BENCH_HOT ")
+         result,=[json.loads(s) for s in log.splitlines() if s.startswith("{") and '"first_ms"' in s]
+         check(result["device"]=="metal" and result["denoiser"]=="oidn-quality-metal"
+@@ -219,7 +229,7 @@
+             check(result["frame"]==self.frame,"timeline mismatch")
+         times=[result["first_ms"],*hot["ms"]]
+         path=dest/f"{self.source.stem}_{cap}spp.f32"
+-        doc=dict(result=result,hot=hot,camera=rows,frame_index=self.frame,
++        doc=dict(result=result,hot=hot,camera=rows,frame_index=self.frame,sampling=profile,
+                  linear=digest(path),png=digest(path.with_suffix(".png")),
+                  route=still_parity.route(log,witness))
+         write(t.path/"native.json",doc)
+diff --git a/bench/unified/run.py b/bench/unified/run.py
+--- a/bench/unified/run.py
++++ b/bench/unified/run.py
+@@ -17,6 +17,7 @@
+
+ from plan import (HERE, INTEGRATED, ROOT, VERSION, FRESH, CAMERA_CAP, NOISE_TARGET, check, checksum,
+                   data, digest, read, samples, sequence, write, clean_env)
++from release_policy import MAX_CAMERA_CAP
+ import audit
+ import still_build
+ from engine import Frame
+@@ -194,7 +195,8 @@
+     os.environ["NB_INSTANCED_DETAIL"]="0"
+     machine=studio_info(options.blender)
+     binding=dict(revision=revision,freeze=options.freeze,suite=checksum(plan),assets=assets,binaries=binaries,
+-                 studio=machine,flags=FRESH,camera=[CAMERA_CAP,NOISE_TARGET])
++                 studio=machine,flags=FRESH,camera=dict(base=CAMERA_CAP,target=NOISE_TARGET,
++                                                        ceiling=MAX_CAMERA_CAP,policy="relative_budget_v1"))
+     if (out/"run.json").exists():
+         run=data(out/"run.json")
+         check({k:run[k] for k in binding}==binding,"mixed hosts, frozen identity, sources or binaries")
+diff --git a/bench/unified/test_studio.py b/bench/unified/test_studio.py
+--- a/bench/unified/test_studio.py
++++ b/bench/unified/test_studio.py
+@@ -77,13 +77,40 @@
+             cfg=engine.config(job,self.tmp,0,self.tmp)
+             self.assertEqual(cfg["scene"],"integrated")
+             if job["backend"]=="native":
+-                cap,opts=engine.volume_camera.request(*job["size"],cfg["saved"])
+-                self.assertEqual((cap,opts["NB_INSTANCED_NOISE"]),(48,.17))
++                profile=engine.camera_input(cfg)
++                cap,opts=engine.volume_camera.request(*job["size"],cfg["saved"],sampling=profile)
++                self.assertEqual((cap,opts["NB_INSTANCED_NOISE"]),
++                                 engine.volume_camera.release_policy.camera_precision(profile))
++                self.assertEqual(profile["use_adaptive_sampling"],job["threshold"]>0)
++                if not job["threshold"]:
++                    self.assertEqual((cap,opts["NB_INSTANCED_NOISE"]),(48,.17))
++                else:
++                    self.assertLess(opts["NB_INSTANCED_NOISE"],.17)
++                    self.assertGreaterEqual(cap,48)
+                 self.assertEqual(opts["NB_UNIFORM_CAMERA"],1)
+                 self.assertEqual(opts["NB_ADAPTIVE"],0)
+             else:
+                 self.assertNotIn("frames",cfg) # the compositor interprets this key as a list
+                 self.assertEqual((cfg["profile"],job["cycles"]),("scene",32))
++
++    def test_camera_request_replay(self):
++        cfg = dict(threshold=.03)
++        profile = engine.camera_input(cfg)
++        self.assertEqual(profile, engine.camera_input(dict(cfg, cycles=1, seed=5, id="new")))
++        for bad in (False, -.1, 2, "0.1", float("nan")):
++            with self.assertRaises(ValueError):
++                engine.camera_input(dict(cfg, threshold=bad))
++        job = next(x for x in self.suite["development"] if x["backend"] == "native")
++        saved = engine.config(job, self.tmp, 0, self.tmp)["saved"]
++        cam = engine.volume_camera
++        cap, opts = cam.request(7, 3, saved, sampling=profile)
++        receipt = dict(cap=cap, target=opts["NB_INSTANCED_NOISE"], pilot=4,
++                       histogram=[0] * 4 + [21] + [0] * (cap - 4))
++        self.assertEqual(cam.verify(receipt, 7, 3, cap, sampling=profile), 4)
++        with self.assertRaises(ValueError):
++            cam.verify(receipt, 7, 3, cap)
++        with self.assertRaises(ValueError):
++            cam.verify(dict(receipt, target=.17), 7, 3, cap, sampling=profile)
+
+     def test_unchanged_registration(self):
+         doc=plan.data(plan.INTEGRATED/"detail_regions.json")
+diff --git a/crates/neoblender-render/src/metal_pt/volume_camera.rs b/crates/neoblender-render/src/metal_pt/volume_camera.rs
+--- a/crates/neoblender-render/src/metal_pt/volume_camera.rs
++++ b/crates/neoblender-render/src/metal_pt/volume_camera.rs
+@@ -273,3 +273,59 @@
+         }
+     });
+ }
++
++#[cfg(test)]
++#[test]
++#[ignore = "requires an idle Metal ray-tracing GPU"]
++fn relative_camera_reclaims_only_unused_work_by_area() {
++    objc2::rc::autoreleasepool(|_| {
++        let g = gpu().unwrap();
++        let (w, h) = (9u32, 11u32);
++        let n = (w * h) as usize;
++        for (pattern, expected) in [
++            (0u32, [4u32; 4]),
++            (1, [4, 144, 4, 144]),
++            // 64 pixels request 48, the other 35 request four. Rounding
++            // 48 squared / (3212 / 99) down to a four-lane group gives 68.
++            (2, [68, 4, 4, 4]),
++            (3, [48; 4]),
++            (4, [4; 4]),
++        ] {
++            for intensity in [0.03125, 1., 16.] {
++                let camera = Camera::new(g, w, h, 144, 0.17 / 6.).unwrap();
++                let active = buf_with(&g.dev, &vec![u32::MAX; n]).unwrap();
++                let mut paths = Vec::<[f32; 8]>::new();
++                for sample in 0..LANES {
++                    for i in 0..n {
++                        let varied = match pattern {
++                            0 | 4 => false,
++                            1 => i % 9 == 8,
++                            2 => i % 9 < 8 && i / 9 < 8,
++                            _ => true,
++                        };
++                        let v = intensity * if pattern == 4 {
++                            0.
++                        } else if varied {
++                            if sample == 0 { 16. } else { 0. }
++                        } else {
++                            1.
++                        };
++                        paths.push([v, v, v, 1., 0., 0., 0., 0.]);
++                    }
++                }
++                let src = buf_with(&g.dev, &paths).unwrap();
++                let cb = g.queue.commandBuffer().unwrap();
++                let enc = cb.computeCommandEncoder().unwrap();
++                let p = Params { width: w, height: h, sample_count: LANES, ..Default::default() };
++                camera.encode(&enc, &p, h as usize, &src, &active, None);
++                enc.endEncoding();
++                cb.commit();
++                cb.waitUntilCompleted();
++                assert_eq!(cb.status(), MTLCommandBufferStatus::Completed);
++                // SAFETY: the completed command wrote exactly four 8x8 tile budgets.
++                let budgets = unsafe { std::slice::from_raw_parts(camera.budgets.contents().as_ptr().cast::<u32>(), 4) };
++                assert_eq!(budgets, expected, "pattern={pattern}, intensity={intensity}");
++            }
++        }
++    });
++}
