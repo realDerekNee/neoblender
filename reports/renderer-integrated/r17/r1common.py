@@ -23,3 +23,13 @@ def stock():
     l.launch=launch
     try:return l.cycles()
     finally:l.launch=regular
+def split_pick(tag,exe='gpu_bench'):
+    if tag!='speedFc':return pick(tag,exe)
+    assert ram.is_mount() and str(ram)==l.read(w/'ram.json')['path']
+    b=l.read(r/'builds/speedFc.json')
+    assert b['stage']==tag and b['source']=='79a4157bebd7290c5c049b7f1ebcbc71731b3a5c'
+    assert b['parent']==l.read(r/'builds/speedR1.json')['tree']
+    l.binary=ram/tag/'bin'/'gpu_bench'
+    assert l.digest(l.binary.parent/exe)==b['sha256'][exe]
+    l.head=b['tree']
+    return l.binary.parent/exe

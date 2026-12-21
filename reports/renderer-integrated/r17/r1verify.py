@@ -12,8 +12,11 @@ def linear(z):
 def group(rows):
     leases={d['owner']:d['label'] for d in csv.DictReader((r/'leases.csv').open()) if d['exit']=='0' and int(d['lease_s'])<=570}
     out=[]
-    ss=['baseline','before','off','on','r1off','r1on','joff','jon']
+    primary=['baseline','before','off','on','r1off','r1on','joff','jon']
     for key,bunch in itertools.groupby(sorted(rows,key=lambda t:t['label']),key=lambda t:t['label']):
+        split=key in ('splitPhone','splitClass','splitMonster')
+        ss=['baseline','r1off','r1on','fcoff','fcon'] if split else primary
+        stages=['tests','speedR1','speedR1','speedFc','speedFc'] if split else ['tests','directional','emit','emit','speedR1','speedR1','auxR1','auxR1']
         data=list(bunch)
         first=data[0]
         scene=first['scene']
@@ -48,8 +51,8 @@ def group(rows):
             elif glass:
                 chk(z['guides'] and z['flags']['NB_GUIDE_BOUNDED']==1,'bounded guides')
             else:
-                chk(z['stage']==dict(zip(ss,['tests','directional','emit','emit','speedR1','speedR1','auxR1','auxR1']))[z['tag']],'comparison')
-                chk(not z['emit'] and bool(z['flags'].get('NB_STILL_EMITTER_COVERAGE',0))==(z['tag'] in ('on','r1on','jon')),'inactive branch')
+                chk(z['stage']==dict(zip(ss,stages))[z['tag']],'comparison')
+                chk(not z['emit'] and bool(z['flags'].get('NB_STILL_EMITTER_COVERAGE',0))==(z['tag'] in ('on','r1on','jon','fcon')),'inactive branch')
         for arm in tags:
             trial=[x for x in data if x['tag']==arm]
             chk([x['seed'] for x in trial]==expected,'missing seed or order')

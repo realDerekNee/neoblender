@@ -2,11 +2,13 @@
 from r1common import *
 import subprocess as sp,re,tempfile,atexit
 label,_,part=sys.argv[1:]
-assert part in ("cargo","drain","cpu","cpuComplete")
+assert part in ("cargo","drain","cpu","cpuComplete","specialization")
 space()
 start(label)
-here=ram/'auxR1/src'
-pick('auxR1')
+fc=part=='specialization'
+cargo_dir=ram/('fcbuild' if fc else 'r1build')
+here=ram/('speedFc' if fc else 'auxR1')/'src'
+split_pick('speedFc' if fc else 'auxR1')
 assert not any(key.startswith(('NB_CORE_PACED','NB_RENDER_CORE','MTL_')) for key in os.environ)
 assert (here/'Cargo.lock').exists() and shutil.disk_usage(ram).free>=1500*2**20
 assert Path.cwd().parent.name=='.worktrees'
@@ -15,7 +17,7 @@ tmp=Path.cwd().parent/('.'+secrets.token_hex(2))
 tmp.mkdir(mode=0o700,exist_ok=False)
 atexit.register(shutil.rmtree,tmp)
 assert len(str(tmp)+'/nbd-unit-absent-99999/sock/ffffffffffffffff.sock')<104
-env=dict(os.environ,CARGO_TARGET_DIR=str(ram/'r1build'),CARGO_PROFILE_RELEASE_LTO='false',CARGO_PROFILE_RELEASE_CODEGEN_UNITS='8',TMPDIR=str(tmp),RAYON_NUM_THREADS='4')
+env=dict(os.environ,CARGO_TARGET_DIR=str(cargo_dir),CARGO_PROFILE_RELEASE_LTO='false',CARGO_PROFILE_RELEASE_CODEGEN_UNITS='8',TMPDIR=str(tmp),RAYON_NUM_THREADS='4')
 def bridge_child(pid,cargo):
     # The bridge gives its Blender daemon a new process group. Verify the
     # explicit test-only socket, its owner process, and the full parent chain.
@@ -25,7 +27,7 @@ def bridge_child(pid,cargo):
     if not re.search(r'--socket /tmp/nb_bridge_test_'+parent+r'_\d+/test_daemon\.sock(?:\s|$)',cmd[1]):return False
     info=sp.check_output(['ps','-ww','-p',parent,'-o','ppid=,comm='],text=True).split(None,1)
     if len(info)!=2:return False
-    if int(info[0])!=cargo or not info[1].startswith(str(ram/'r1build/release/deps/neoblender_bridge-')):return False
+    if int(info[0])!=cargo or not info[1].startswith(str(cargo_dir/'release/deps/neoblender_bridge-')):return False
     l.log('verified bridge test child',pid,parent,cargo)
     return True
 def cloned_daemon(pid,cargo):
@@ -38,8 +40,8 @@ def cloned_daemon(pid,cargo):
     owner=m.group(1)
     if os.getsid(int(owner))!=cargo:return False
     parent=sp.check_output(['ps','-ww','-p',owner,'-o','ppid=,comm='],text=True).split(None,1)
-    if len(parent)!=2 or int(parent[0])!=cargo or not parent[1].startswith(str(ram/'r1build/release/deps/daemon-')):return False
-    if l.digest(exe)!=l.digest(ram/'r1build/release/neoblender'):return False
+    if len(parent)!=2 or int(parent[0])!=cargo or not parent[1].startswith(str(cargo_dir/'release/deps/daemon-')):return False
+    if l.digest(exe)!=l.digest(cargo_dir/'release/neoblender'):return False
     l.log('verified CLI test executable',pid,owner,cargo)
     return True
 def test(label,cmd,sec):
@@ -69,7 +71,7 @@ def test(label,cmd,sec):
                                 continue
                             if exe=='neoblender-copy' and cloned_daemon(pid,sub.pid):continue
                             if exe=='Blender' and bridge_child(pid,sub.pid):continue
-                            if exe=='neoblender' and sp.check_output(['ps','-p',pid,'-o','comm='],text=True).strip()==str(ram/'r1build/release/neoblender'):continue
+                            if exe=='neoblender' and sp.check_output(['ps','-p',pid,'-o','comm='],text=True).strip()==str(cargo_dir/'release/neoblender'):continue
                         except (ProcessLookupError,sp.CalledProcessError):continue
                         other.append((pid,exe))
                     hazard=l.api.workers.screen(other,running=True)
@@ -86,6 +88,13 @@ def test(label,cmd,sec):
     l.log(label,'rc',rc,'sha256',l.digest(path))
     return text,rc
 base=['cargo','test','--release','--locked','--offline','--features','neoblender-render/huge-scenes,neoblender-render/bench-linear','-j3']
+if fc:
+    # Pipeline identity only. This test never renders a speaker, launches a film, or issues scene-specific work.
+    single,status=test('specialization-cache',base+['-p','neoblender-render','--lib','core_metal_emitter_pipelines_do_not_leak_across_stills','--','--ignored','--test-threads=1'],220)
+    assert status==0 and '1 passed; 0 failed' in single
+    whole,status=test('specialization-workspace',base+['--workspace','--no-fail-fast','--','--test-threads=1'],225)
+    assert 'bounded_guide_tiles_cover_every_lane_once ... ok' in whole
+    raise SystemExit(status)
 if part=='cpu':
     patch=r.parent/'r16/series/14-cpu.patch'
     assert l.digest(patch)=='3335f72d0c117e1a452a356d2eab30299d9987cfa1094072cb2aa3807eea5013'

@@ -4,6 +4,7 @@ from datetime import datetime,timezone,timedelta
 import collections
 tz=timezone(timedelta(hours=8))
 reasons={
+ 'abSpring':'R1 叠加版实例引擎 62725 在第二帧触发 GPU Hang，WindowServer 受影响。该补充票不入主表，后续实例对照停止。',
  'guideCpu':'CPU 补丁已使窗口对照通过。测试副本漏带 llms.txt 及中文说明，四项文档测试找不到文件。补同树原文后另跑全量。',
  'movie1':'开始 Cycles 帧 13 时 WindowServer 671 触发 GPU Hang，Blender 56722 为恢复受影响方。未重排，记录首段 13 帧，不作比例。',
  'water':'第三个 2048 样本参考块均值偏离，合并器按原阈值拒绝。整票废弃。',
