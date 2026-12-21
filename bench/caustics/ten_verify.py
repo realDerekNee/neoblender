@@ -9,6 +9,61 @@ from pathlib import Path
 from statistics import median
 
 
+def diagnostics(folder, batches):
+    import hashlib
+
+    assert batches["t08"]["excluded"] and batches["t10"]["excluded"]
+    assert not batches["t11"]["excluded"]
+    jobs = batches["t08"]["jobs"]
+    with (folder / "t08-quality.csv").open() as fp:
+        checks = list(csv.DictReader(fp))
+    assert len(checks) == 8 and len({(r["tag"], r["build"]) for r in checks}) == 8
+    for r in checks:
+        assert r["use"] == "image diagnostic only" and not {"ms", "first", "trace", "denoise"} & r.keys()
+        task = jobs[r["tag"] + "/" + r["build"]]
+        assert task["result"]["raw"] == r["raw"] and task["result"]["png"] == r["png"]
+        assert task["request"]["binary"] == r["binary"] and task["result"]["input"] == r["input"]
+        assert math.isclose(float(r["avg_spp"]), task["result"]["avg_spp"])
+        assert len(r["reference"]) == 64
+    for scene in ("perfume_glass", "water"):
+        group = [r for r in checks if r["scene"] == scene]
+        assert len({r["reference"] for r in group}) == 1
+        for seed in {r["seed"] for r in group}:
+            a, b = sorted([r for r in group if r["seed"] == seed], key=lambda r: r["build"])
+            assert a["build"] == "b14" and b["build"] == "g14c"
+            assert a["input"] == b["input"] and a["spp"] == b["spp"]
+            assert jobs[a["tag"] + "/b14"]["request"]["flags"] == jobs[b["tag"] + "/g14c"]["request"]["flags"]
+    for tag, key, scene in (
+        ("t01", "water-42-3-ba/g14a", "water"),
+        ("t06", "spring-17431-3-ab/b14", "spring"),
+        ("t09", "perfume_glass-2027-4-ba/g14c", "perfume"),
+        ("t10", "junk-17431-3-ba/b14", "junk"),
+    ):
+        j = batches[tag]["jobs"][key]
+        assert batches[tag]["excluded"] and any("GPU Hang" in s for s in j["events"])
+        assert json.loads((folder / (scene + "-request.json")).read_text()) == j["request"]
+        assert hashlib.sha256((folder / (scene + "-hang.log")).read_bytes()).hexdigest() == j["log_sha256"]
+    jrec = json.loads((folder / "junk-image-only.json").read_text())
+    assert batches["t11"]["details"]["junk_image_only/reference.json"] == jrec
+    assert jrec["owner"] == batches["t11"]["ticket"]["pid"]
+    assert batches["t11"]["ticket"]["acquired"] <= jrec["end"] <= batches["t11"]["ticket"]["finished"]
+    assert jrec["t10_candidate"]["raw"] == batches["t10"]["jobs"]["junk-17431-3-ba/g14c"]["result"]["linear"]
+    with (folder / "identity.csv").open() as fp:
+        for r in csv.DictReader(fp):
+            pair = []
+            for side in ("left", "right"):
+                k, b = r[side].split("-")
+                (result,) = [
+                    j["result"]
+                    for path, j in batches[k]["jobs"].items()
+                    if path.startswith(r["scene"] + "-") and path.endswith("/" + b)
+                ]
+                pair.append(result)
+            for ext, field in [("png", "png"), ("f32", "raw")]:
+                assert str(pair[0][field] == pair[1][field]) == r["identical_" + ext]
+    print("verified 8 image-only rows, FIFO reference owner, identity controls and 4 R10 fault logs")
+
+
 def verify(folder):
     builds = json.loads((folder / "builds.json").read_text())
     with (folder / "metrics.csv").open() as fp:
@@ -95,6 +150,7 @@ def verify(folder):
             )
             print(key, tag, b["scope"], "equal=" + b["same_raw"], label)
     assert len(keys) == len(rows)
+    diagnostics(folder, batches)
     print("verified", len(batches), "tickets", len(rows) // 2, "pairs")
 
 

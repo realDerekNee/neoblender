@@ -4177,5 +4177,551 @@
       }
     },
     "excluded": true
+  },
+  "t11": {
+    "ticket": {
+      "pid": 52555,
+      "build": "g14c",
+      "head": "1458ecdc802da8571b0c753793793767eefe1b62",
+      "requests": [
+        "water_ref:117:1:ab"
+      ],
+      "joined": "2026-12-21T08:00:00+08:00",
+      "completed": [
+        "water_ref:117:1:ab"
+      ],
+      "acquired": "2026-12-21T08:05:22+08:00",
+      "finished": "2026-12-21T08:06:17+08:00",
+      "held": 55.106
+    },
+    "fifo_log_pst": [
+      "2026-12-20 16:05:22  take   nb-caustics-final      pid 52555  \u7b49\u4e86 5m22s     nb-caustics R10 t11",
+      "2026-12-20 16:06:17  free   nb-caustics-final      pid 52555  \u62ff\u4e86 55s       nb-caustics R10 t11"
+    ],
+    "details": {
+      "junk_image_only/reference.json": {
+        "rev": "r14",
+        "streams": {
+          "256-233.rgb": "be73ac0fec943806b1501e0abedb84aced58d483591d316f9fbe7d2089d23a3d",
+          "256-9941.rgb": "04d3842db26bacccefc6e7f7aa7fac2c91547ec8a21f19dd8ca80129ac78c9f2"
+        },
+        "linear": "a7602a6f3ffe81e7f0c9dff24e57a298641a43c98cf3c1179936f953722f283d",
+        "owner": 52555,
+        "end": "2026-12-21T08:05:23+08:00",
+        "native": "a7c75dfe7a8f6142432a0c6d24a62d5a29fc01096c6e256e8c6c8fc1da8b3c50",
+        "source": "197988106ac3232219cf62d2b26de9541a8326fde960abd0718e043049467afb",
+        "frame": 1,
+        "spp": 32,
+        "seed": 17431,
+        "earlier_r14": {
+          "raw": "424b67f966f82d7779184f216df2f22d8e6acf3a26b24301e3438a122a165518",
+          "png": "d8341177160bd8e92651d2b747610c4283a36bd43ee27ee97a7dedf8613a6faf",
+          "quality": {
+            "noise_pct": 16.763616116139946,
+            "nrmse_pct": 16.764869771844744,
+            "bias_pct": -0.4649827938112833,
+            "rgb_pct": [
+              -0.34170319416414613,
+              -0.5282347454827806,
+              -0.5808273803954452
+            ],
+            "worst_pct": 0.5808273803954452,
+            "negative": 0,
+            "psnr": 34.5434360433969
+          }
+        },
+        "t10_candidate": {
+          "raw": "19729919fdf44b7b8007644a90efc14a56113b90d86c07cadd55912755652f71",
+          "png": "e6f22398cf91f1fd7abf8efb8c85b3bd2093a92f63f22e9f89f283e105633d89",
+          "quality": {
+            "noise_pct": 16.751917915573408,
+            "nrmse_pct": 16.75317027381502,
+            "bias_pct": -0.4645689025778168,
+            "rgb_pct": [
+              -0.34118039481724577,
+              -0.5278930028663873,
+              -0.5804975404624481
+            ],
+            "worst_pct": 0.5804975404624481,
+            "negative": 0,
+            "psnr": 34.549499676753484
+          }
+        }
+      }
+    },
+    "jobs": {
+      "water_ref/chunk0": {
+        "request": {
+          "start": "2026-12-21T08:05:23+08:00",
+          "owner": 52555,
+          "command": [
+            "/Applications/Blender.app/Contents/MacOS/Blender",
+            "-b",
+            "--factory-startup",
+            "-Y",
+            "-t",
+            "4",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/../nb-caustics/target/caustics/water.blend",
+            "--python-exit-code",
+            "1",
+            "-P",
+            "bench/caustics/cycles.py",
+            "--",
+            "water",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t11/water_ref",
+            "chunk0",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t11/water_ref",
+            "scene"
+          ],
+          "flags": {
+            "CAUSTICS_REFERENCE_SEED": 117
+          },
+          "binary": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+        },
+        "log_sha256": "92c9d4d4de0fde7ea53226b0f1b24d58f4f79c4d12e96a80a993e94e19ea234a",
+        "events": [
+          "2026-12-20T16:05:24 lock 52555 Blender NB_PHYSICS_REFERENCE 0"
+        ],
+        "result": {
+          "scene": "water",
+          "device": "metal",
+          "gpus": [
+            "Apple M4 Pro (GPU - 20 cores)"
+          ],
+          "w": 640,
+          "h": 360,
+          "blender": "5.3.0",
+          "glossy": 1.0,
+          "clamp": 10.0,
+          "view": "AgX",
+          "transport": {
+            "controls": [
+              0.0,
+              10.0,
+              1.0
+            ],
+            "depth": [
+              12,
+              4,
+              4,
+              12,
+              0,
+              8
+            ],
+            "source": {
+              "sample_clamp_direct": 0.0,
+              "sample_clamp_indirect": 10.0,
+              "blur_glossy": 1.0,
+              "max_bounces": 12,
+              "glossy_bounces": 4,
+              "diffuse_bounces": 4,
+              "transmission_bounces": 12,
+              "volume_bounces": 0,
+              "transparent_max_bounces": 8
+            },
+            "device": "GPU",
+            "metal": [
+              "Apple M4 Pro (GPU - 20 cores)"
+            ],
+            "seed": 117,
+            "minimum": [
+              0,
+              0
+            ],
+            "caustics": [
+              true,
+              true
+            ],
+            "frame": 0,
+            "view": "AgX",
+            "dither": 0.0
+          },
+          "seed": 117,
+          "offset": 0,
+          "spp": 2048,
+          "total_ms": 11512.29437510483,
+          "path": "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t11/water_ref/chunk_000000_2048.exr"
+        }
+      },
+      "water_ref/chunk2048": {
+        "request": {
+          "start": "2026-12-21T08:05:36+08:00",
+          "owner": 52555,
+          "command": [
+            "/Applications/Blender.app/Contents/MacOS/Blender",
+            "-b",
+            "--factory-startup",
+            "-Y",
+            "-t",
+            "4",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/../nb-caustics/target/caustics/water.blend",
+            "--python-exit-code",
+            "1",
+            "-P",
+            "bench/caustics/cycles.py",
+            "--",
+            "water",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t11/water_ref",
+            "chunk2048",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t11/water_ref",
+            "scene"
+          ],
+          "flags": {
+            "CAUSTICS_REFERENCE_SEED": 117
+          },
+          "binary": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+        },
+        "log_sha256": "3aa8d3c3437854aa410ab26392e1e96165e7d6ef4be37d683e88801ed00846d5",
+        "events": [
+          "2026-12-20T16:05:37 lock 52555 Blender NB_PHYSICS_REFERENCE 0"
+        ],
+        "result": {
+          "scene": "water",
+          "device": "metal",
+          "gpus": [
+            "Apple M4 Pro (GPU - 20 cores)"
+          ],
+          "w": 640,
+          "h": 360,
+          "blender": "5.3.0",
+          "glossy": 1.0,
+          "clamp": 10.0,
+          "view": "AgX",
+          "transport": {
+            "controls": [
+              0.0,
+              10.0,
+              1.0
+            ],
+            "depth": [
+              12,
+              4,
+              4,
+              12,
+              0,
+              8
+            ],
+            "source": {
+              "sample_clamp_direct": 0.0,
+              "sample_clamp_indirect": 10.0,
+              "blur_glossy": 1.0,
+              "max_bounces": 12,
+              "glossy_bounces": 4,
+              "diffuse_bounces": 4,
+              "transmission_bounces": 12,
+              "volume_bounces": 0,
+              "transparent_max_bounces": 8
+            },
+            "device": "GPU",
+            "metal": [
+              "Apple M4 Pro (GPU - 20 cores)"
+            ],
+            "seed": 117,
+            "minimum": [
+              0,
+              0
+            ],
+            "caustics": [
+              true,
+              true
+            ],
+            "frame": 0,
+            "view": "AgX",
+            "dither": 0.0
+          },
+          "seed": 117,
+          "offset": 2048,
+          "spp": 2048,
+          "total_ms": 11607.299583032727,
+          "path": "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t11/water_ref/chunk_002048_2048.exr"
+        }
+      },
+      "water_ref/chunk4096": {
+        "request": {
+          "start": "2026-12-21T08:05:49+08:00",
+          "owner": 52555,
+          "command": [
+            "/Applications/Blender.app/Contents/MacOS/Blender",
+            "-b",
+            "--factory-startup",
+            "-Y",
+            "-t",
+            "4",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/../nb-caustics/target/caustics/water.blend",
+            "--python-exit-code",
+            "1",
+            "-P",
+            "bench/caustics/cycles.py",
+            "--",
+            "water",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t11/water_ref",
+            "chunk4096",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t11/water_ref",
+            "scene"
+          ],
+          "flags": {
+            "CAUSTICS_REFERENCE_SEED": 117
+          },
+          "binary": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+        },
+        "log_sha256": "33e322ae9ebc33d619b7a6bde454ec4a6e001cd0c07ae071c2d5d1d82db12eb4",
+        "events": [
+          "2026-12-20T16:05:50 lock 52555 Blender NB_PHYSICS_REFERENCE 0"
+        ],
+        "result": {
+          "scene": "water",
+          "device": "metal",
+          "gpus": [
+            "Apple M4 Pro (GPU - 20 cores)"
+          ],
+          "w": 640,
+          "h": 360,
+          "blender": "5.3.0",
+          "glossy": 1.0,
+          "clamp": 10.0,
+          "view": "AgX",
+          "transport": {
+            "controls": [
+              0.0,
+              10.0,
+              1.0
+            ],
+            "depth": [
+              12,
+              4,
+              4,
+              12,
+              0,
+              8
+            ],
+            "source": {
+              "sample_clamp_direct": 0.0,
+              "sample_clamp_indirect": 10.0,
+              "blur_glossy": 1.0,
+              "max_bounces": 12,
+              "glossy_bounces": 4,
+              "diffuse_bounces": 4,
+              "transmission_bounces": 12,
+              "volume_bounces": 0,
+              "transparent_max_bounces": 8
+            },
+            "device": "GPU",
+            "metal": [
+              "Apple M4 Pro (GPU - 20 cores)"
+            ],
+            "seed": 117,
+            "minimum": [
+              0,
+              0
+            ],
+            "caustics": [
+              true,
+              true
+            ],
+            "frame": 0,
+            "view": "AgX",
+            "dither": 0.0
+          },
+          "seed": 117,
+          "offset": 4096,
+          "spp": 2048,
+          "total_ms": 11608.639457961544,
+          "path": "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t11/water_ref/chunk_004096_2048.exr"
+        }
+      },
+      "water_ref/chunk6144": {
+        "request": {
+          "start": "2026-12-21T08:06:02+08:00",
+          "owner": 52555,
+          "command": [
+            "/Applications/Blender.app/Contents/MacOS/Blender",
+            "-b",
+            "--factory-startup",
+            "-Y",
+            "-t",
+            "4",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/../nb-caustics/target/caustics/water.blend",
+            "--python-exit-code",
+            "1",
+            "-P",
+            "bench/caustics/cycles.py",
+            "--",
+            "water",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t11/water_ref",
+            "chunk6144",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t11/water_ref",
+            "scene"
+          ],
+          "flags": {
+            "CAUSTICS_REFERENCE_SEED": 117
+          },
+          "binary": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+        },
+        "log_sha256": "ccee6af79072584889a73c9a779730fcf2fe05d8a5c4aa91816ac84816803ead",
+        "events": [
+          "2026-12-20T16:06:03 lock 52555 Blender NB_PHYSICS_REFERENCE 0"
+        ],
+        "result": {
+          "scene": "water",
+          "device": "metal",
+          "gpus": [
+            "Apple M4 Pro (GPU - 20 cores)"
+          ],
+          "w": 640,
+          "h": 360,
+          "blender": "5.3.0",
+          "glossy": 1.0,
+          "clamp": 10.0,
+          "view": "AgX",
+          "transport": {
+            "controls": [
+              0.0,
+              10.0,
+              1.0
+            ],
+            "depth": [
+              12,
+              4,
+              4,
+              12,
+              0,
+              8
+            ],
+            "source": {
+              "sample_clamp_direct": 0.0,
+              "sample_clamp_indirect": 10.0,
+              "blur_glossy": 1.0,
+              "max_bounces": 12,
+              "glossy_bounces": 4,
+              "diffuse_bounces": 4,
+              "transmission_bounces": 12,
+              "volume_bounces": 0,
+              "transparent_max_bounces": 8
+            },
+            "device": "GPU",
+            "metal": [
+              "Apple M4 Pro (GPU - 20 cores)"
+            ],
+            "seed": 117,
+            "minimum": [
+              0,
+              0
+            ],
+            "caustics": [
+              true,
+              true
+            ],
+            "frame": 0,
+            "view": "AgX",
+            "dither": 0.0
+          },
+          "seed": 117,
+          "offset": 6144,
+          "spp": 2048,
+          "total_ms": 11561.308083124459,
+          "path": "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t11/water_ref/chunk_006144_2048.exr"
+        }
+      },
+      "water_ref/combine": {
+        "request": {
+          "start": "2026-12-21T08:06:16+08:00",
+          "owner": 52555,
+          "command": [
+            "/Applications/Blender.app/Contents/MacOS/Blender",
+            "-b",
+            "--factory-startup",
+            "-Y",
+            "-t",
+            "4",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/../nb-caustics/target/caustics/water.blend",
+            "--python-exit-code",
+            "1",
+            "-P",
+            "bench/caustics/cycles.py",
+            "--",
+            "water",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t11/water_ref",
+            "combine",
+            "/Users/dereknee/Documents/flowith/.worktrees/nb-caustics-final/target/paired/t11/water_ref",
+            "scene"
+          ],
+          "flags": {
+            "CAUSTICS_REFERENCE_SEED": 117
+          },
+          "binary": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+        },
+        "log_sha256": "3618b875f8326bbc881893af7f12241d3d11522d0467133ff200b44c19ee22bc",
+        "events": [
+          "2026-12-20T16:06:16 lock 52555 Blender NB_PHYSICS_REFERENCE 0"
+        ],
+        "result": {
+          "scene": "water",
+          "device": "metal",
+          "gpus": [
+            "Apple M4 Pro (GPU - 20 cores)"
+          ],
+          "w": 640,
+          "h": 360,
+          "blender": "5.3.0",
+          "glossy": 1.0,
+          "clamp": 10.0,
+          "view": "AgX",
+          "transport": {
+            "controls": [
+              0.0,
+              10.0,
+              1.0
+            ],
+            "depth": [
+              12,
+              4,
+              4,
+              12,
+              0,
+              8
+            ],
+            "source": {
+              "sample_clamp_direct": 0.0,
+              "sample_clamp_indirect": 10.0,
+              "blur_glossy": 1.0,
+              "max_bounces": 12,
+              "glossy_bounces": 4,
+              "diffuse_bounces": 4,
+              "transmission_bounces": 12,
+              "volume_bounces": 0,
+              "transparent_max_bounces": 8
+            },
+            "device": "GPU",
+            "metal": [
+              "Apple M4 Pro (GPU - 20 cores)"
+            ],
+            "seed": 117,
+            "minimum": [
+              0,
+              0
+            ],
+            "caustics": [
+              true,
+              true
+            ],
+            "frame": 0,
+            "view": "AgX",
+            "dither": 0.0
+          },
+          "seed": 117,
+          "spp": 8192,
+          "means": [
+            0.3322294354438782,
+            0.33221861720085144,
+            0.3324490785598755,
+            0.33222076296806335
+          ],
+          "denoise": false,
+          "adaptive": false,
+          "seed_source": "117"
+        }
+      }
+    },
+    "excluded": false
   }
 }
