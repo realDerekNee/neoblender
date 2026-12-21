@@ -1,0 +1,73 @@
+{
+  "first": 0,
+  "stop": 8,
+  "times": [
+    11.7663641248364,
+    11.303666415857151,
+    11.303173250053078,
+    11.294381459010765,
+    11.3084027080331,
+    11.292430208064616,
+    11.318990707863122,
+    11.321335582993925
+  ],
+  "tile_size": 512,
+  "seconds": 91.18908325000666,
+  "linear": true,
+  "reference": true,
+  "build": "02f0899d78e3",
+  "render": 90.90874445671216,
+  "transport": {
+    "controls": [
+      0.0,
+      30.0,
+      1.0
+    ],
+    "depth": [
+      12,
+      4,
+      4,
+      12,
+      0,
+      8
+    ],
+    "source": {
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 30.0,
+      "blur_glossy": 1.0,
+      "max_bounces": 12,
+      "glossy_bounces": 4,
+      "diffuse_bounces": 4,
+      "transmission_bounces": 12,
+      "volume_bounces": 0,
+      "transparent_max_bounces": 8
+    },
+    "device": "GPU",
+    "metal": [
+      "Apple M4 Pro (GPU - 20 cores)"
+    ],
+    "seed": 587,
+    "minimum": [
+      0,
+      0
+    ],
+    "caustics": [
+      true,
+      true
+    ],
+    "frame": 0,
+    "view": "AgX",
+    "dither": 0.0
+  },
+  "device": [
+    "Apple M4 Pro (GPU - 20 cores)"
+  ],
+  "blender": "5.3.0",
+  "spp": 256,
+  "source": "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr19/tmp/frames-yw1c_fmw/v13/film.blend",
+  "movie": "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr19/tmp/frames-yw1c_fmw/film/cycles256-000-007.mp4",
+  "tree": "d3601e7fc5ad98982a85cf9bdc7262512b5b5bea",
+  "owner": "4660",
+  "blend": "3a1bab1be9567279413820cddd16422370a3a5afff630856acb76a8b6f4b8439",
+  "sha": "7eff76cfd226d7cb5b9cf64ddffa8160e212f6073fc02303d970fc0d8585e90a"
+}

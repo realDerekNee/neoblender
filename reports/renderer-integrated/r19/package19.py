@@ -8,13 +8,13 @@ if out.resolve()!=r:
     for f in r.rglob('*'):
         if f.is_symlink() or not f.is_file():continue
         path=f.relative_to(r)
-        plot=len(path.parts)==1 and f.name.startswith('uniform-') and f.suffix=='.png'
-        if not plot and (f.name.startswith('job-') or f.suffix not in ('.md','.py','.csv','.patch','.json','.sh','.txt','.log','.jsonl')):continue
+        plot=len(path.parts)==1 and f.name.startswith(('uniform-','detail-')) and f.suffix=='.png'
+        if not plot and (f.name.startswith('job-') or f.suffix not in ('.md','.py','.rs','.csv','.patch','.json','.sh','.txt','.log','.jsonl')):continue
         if path.parts[0]=='evidence':
             if not (r/'evidence'/path.parts[1]/'manifest.json').exists():continue
             if f.name in ('inputs.json','data.jsonl','settings.json','native.json','programs.json'):continue
-            if f.suffix in ('.txt','.jsonl','.log') and path.as_posix()!='evidence/allC/qa/workspace.log':continue
-        if f.stat().st_size>900000:continue
+            if f.suffix in ('.txt','.jsonl','.log') and path.as_posix() not in ('evidence/allC/qa/workspace.log','evidence/testVis/qa/workspace.log'):continue
+        if f.stat().st_size>(6000000 if plot else 900000):continue
         dst=out/path
         assert out.resolve() in dst.resolve().parents
         dst.parent.mkdir(parents=True,exist_ok=True)

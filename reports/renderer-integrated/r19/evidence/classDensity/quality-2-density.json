@@ -1,0 +1,66 @@
+{
+  "source": {
+    "source": "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr19/input/classroom/classroom.blend",
+    "sha256": "5c526ea3f280566e80253673c9955640527cd0f247ea41b1742620b5bc39f7a4",
+    "size": 32045332
+  },
+  "scene": "classroom",
+  "owner": "95433",
+  "tree": "e2357a441336d713388282e1f8f3dd59599ebb09",
+  "binary": "2a67bf8ec879f236291914cc27f1f53deec3286d7a28a3b8ea5e0552a4cba668",
+  "machine": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1623573.\nPages active:                                 907257.\nPages inactive:                              1259653.\nPages speculative:                              7129.\nPages throttled:                                   0.\nPages wired down:                             251821.\nPages purgeable:                               10672.\n\"Translation faults\":                    24975513466.\nPages copy-on-write:                      1614960563.\nPages zero filled:                       26998577071.\nPages reactivated:                          35305843.\nPages purged:                               10501615.\nFile-backed pages:                           1206291.\nAnonymous pages:                              967748.\nPages stored in compressor:                   200150.\nPages occupied by compressor:                  98231.\nDecompressions:                             15485397.\nCompressions:                              250889654.\nPageins:                                   121128324.\nPageouts:                                       2092.\nSwapins:                                       49913.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 91%"
+  },
+  "stage": "density",
+  "diagnostic": true,
+  "order": 2,
+  "cy_raw": "5e2cdce7de793c437972edd3013ee9f90cfd6c52384acdeee0763dfcd48f8280",
+  "neo_raw": "39ca91b85cc083552146e27cfea904b81461300e26ad2a898e255d2dc2e949d1",
+  "reference": "d9b856d41cfe295b86e6b997c8edfc15cf7a722c4e0fb653cf91e3ca1f067001",
+  "seed": 7927,
+  "cap": 12,
+  "budgets": {
+    "interior": 12
+  },
+  "neo": {
+    "noise_pct": 28.842752038535917,
+    "nrmse_pct": 28.845558739608197,
+    "bias_pct": 0.44359449514634536,
+    "rgb_pct": [
+      0.9182850728369086,
+      0.6040385812389802,
+      -0.4543618176695869
+    ],
+    "worst_pct": 0.9182850728369086,
+    "negative": 0,
+    "psnr": 18.12654337257728
+  },
+  "cycles": {
+    "noise_pct": 17.016173747350468,
+    "nrmse_pct": 17.016174202097474,
+    "bias_pct": 0.007407498720682614,
+    "rgb_pct": [
+      0.00686340129792042,
+      0.00740770985559915,
+      0.00822194190813581
+    ],
+    "worst_pct": 0.00822194190813581,
+    "negative": 0,
+    "psnr": 22.710884026473643
+  },
+  "ms": [
+    3528.662082972005,
+    3337.2943750582635,
+    3338.0718750413507
+  ],
+  "cy_ms": [
+    3676.793084014207,
+    3154.34241713956,
+    3161.2835000269115
+  ],
+  "warm": 3337.683125049807,
+  "cy_warm": 3157.8129585832357,
+  "quality": false
+}

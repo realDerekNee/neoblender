@@ -1,0 +1,37 @@
+{
+  "command": [
+    "/Applications/Blender.app/Contents/MacOS/Blender",
+    "-b",
+    "--factory-startup",
+    "-Y",
+    "-t",
+    "4",
+    "--python-exit-code",
+    "1",
+    "-P",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr19/src/bench/integrated/compat/compositor_entry.py",
+    "-P",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr19/src/bench/huge/composite.py",
+    "--",
+    "{\"scene\": \"lone-monk_cycles_and_exposure-node_demo\", \"blend\": \"/Users/dereknee/Documents/flowith/.scene-library/dl/lone-monk/lone-monk_cycles_and_exposure-node_demo.blend\", \"height\": 1080, \"profile\": \"scene\", \"live\": true, \"live_shared\": true, \"denoise\": true, \"guides\": true, \"use_denoising\": false, \"seed\": 7927, \"width\": 1440, \"spp\": 12, \"count\": 3, \"layer_sources\": {\"View Layer\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr19/tmp/loneTail-_y99raum/tmp7rvn4x7b/layer0\"}, \"source\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr19/tmp/loneTail-_y99raum/tmp7rvn4x7b/layer0\", \"out\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr19/tmp/loneTail-_y99raum/post2\", \"compositor\": \"project\"}"
+  ],
+  "owner": "98123",
+  "head": "4a9a901edaef026e160dad56c13dd1e7a8d338ab",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_MATERIAL_NODES": 1,
+    "NB_PACK_IMAGES": 1,
+    "NB_LARGE_ATLAS": 1,
+    "NB_CLAMP_INDIRECT": 1,
+    "NB_PHYSICS_REFERENCE": 0,
+    "INTEGRATED_FOOTPRINT": 1,
+    "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+    "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1,
+    "NB_COMPARE_FILTERS": 1,
+    "NB_OIDN_QUALITY": "high",
+    "NB_OIDN_PREFILTER": "none",
+    "R17_OWN_INSTANCED": "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr19/bin/tailProbe/instanced",
+    "R17_LAYER_LIMITS": "{\"View Layer\": [12]}"
+  },
+  "program": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+}

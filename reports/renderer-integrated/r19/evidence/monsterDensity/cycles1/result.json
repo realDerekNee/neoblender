@@ -1,0 +1,191 @@
+{
+  "result": {
+    "transport": {
+      "backend": "GPU",
+      "rt": "ON",
+      "devices": [
+        "Apple M4 Pro (GPU - 20 cores)"
+      ],
+      "optimization": "FULL",
+      "res": [
+        1080,
+        1080
+      ],
+      "max_bounces": 18,
+      "diffuse_bounces": 6,
+      "glossy_bounces": 6,
+      "transmission_bounces": 18,
+      "transparent_max_bounces": 12,
+      "volume_bounces": 0,
+      "blur_glossy": 1.0,
+      "sample_clamp_direct": 0.0,
+      "sample_clamp_indirect": 10.0,
+      "pixel_filter_type": "BLACKMAN_HARRIS",
+      "filter_width": 1.5,
+      "use_denoising": false,
+      "use_adaptive_sampling": false,
+      "use_light_tree": false,
+      "caustics_reflective": true,
+      "caustics_refractive": true,
+      "sampling_pattern": "TABULATED_SOBOL",
+      "scene": "Scene",
+      "camera": "Camera",
+      "frame": 1,
+      "view": "Filmic",
+      "look": "High Contrast",
+      "exposure": 0.30000001192092896,
+      "gamma": 1.149999976158142,
+      "compositor": false,
+      "layers": [
+        [
+          "View Layer",
+          true,
+          0
+        ]
+      ]
+    },
+    "persistent": true,
+    "cpu_threads": [
+      "FIXED",
+      4
+    ],
+    "configured": [
+      "CPU",
+      "AUTO"
+    ],
+    "project_device": [
+      "CPU",
+      "AUTO"
+    ],
+    "saved_engine": "CYCLES",
+    "pinned_seed_channels": 0,
+    "project": {
+      "name": "Scene",
+      "scenes": [
+        "Scene"
+      ],
+      "version": [
+        2,
+        93,
+        10
+      ],
+      "camera": "Camera",
+      "frame": 1,
+      "engine": "CYCLES",
+      "resolution": [
+        1080,
+        1080,
+        100
+      ],
+      "layers": [
+        [
+          "View Layer",
+          true
+        ]
+      ],
+      "objects": 46,
+      "materials": 20,
+      "trees": 22,
+      "nodes": {
+        "NodeFrame": 7,
+        "ShaderNodeOutputMaterial": 21,
+        "ShaderNodeBsdfPrincipled": 30,
+        "ShaderNodeBsdfDiffuse": 1,
+        "ShaderNodeSeparateColor": 10,
+        "ShaderNodeMath": 27,
+        "ShaderNodeNormalMap": 14,
+        "ShaderNodeMapping": 15,
+        "ShaderNodeCombineColor": 10,
+        "ShaderNodeTexCoord": 16,
+        "ShaderNodeTexImage": 42,
+        "ShaderNodeMixShader": 11,
+        "ShaderNodeLayerWeight": 15,
+        "ShaderNodeRGBCurve": 4,
+        "ShaderNodeMix": 9,
+        "NodeReroute": 4,
+        "ShaderNodeGroup": 1,
+        "ShaderNodeValToRGB": 2,
+        "ShaderNodeBump": 5,
+        "ShaderNodeRGB": 3,
+        "ShaderNodeTexBrick": 1,
+        "ShaderNodeInvert": 4,
+        "ShaderNodeTexGradient": 2,
+        "ShaderNodeEmission": 1,
+        "ShaderNodeBlackbody": 1,
+        "ShaderNodeHueSaturation": 2,
+        "ShaderNodeTexVoronoi": 1,
+        "ShaderNodeDisplacement": 1,
+        "ShaderNodeSeparateXYZ": 2,
+        "ShaderNodeCombineXYZ": 2,
+        "ShaderNodeTexNoise": 2,
+        "NodeGroupOutput": 2,
+        "NodeGroupInput": 3,
+        "GeometryNodeSetShadeSmooth": 2,
+        "GeometryNodeInputMeshEdgeAngle": 1,
+        "GeometryNodeInputEdgeSmooth": 1,
+        "GeometryNodeInputShadeSmooth": 1,
+        "FunctionNodeBooleanMath": 1,
+        "FunctionNodeCompare": 1
+      },
+      "glass": [],
+      "images": 23,
+      "missing": [],
+      "particles": [],
+      "texts": [
+        [
+          "README",
+          false
+        ]
+      ],
+      "script_fail": false,
+      "script_reason": "",
+      "linked": [],
+      "compositor": [],
+      "original": {
+        "samples": 32,
+        "max_bounces": 18,
+        "diffuse_bounces": 6,
+        "glossy_bounces": 6,
+        "transmission_bounces": 18,
+        "transparent_max_bounces": 12,
+        "volume_bounces": 0,
+        "blur_glossy": 1.0,
+        "sample_clamp_direct": 0.0,
+        "sample_clamp_indirect": 10.0,
+        "pixel_filter_type": "BLACKMAN_HARRIS",
+        "filter_width": 1.5,
+        "use_denoising": false,
+        "use_adaptive_sampling": false
+      }
+    },
+    "rows": [
+      {
+        "ms": [
+          2967.8719169460237,
+          2087.8093750216067,
+          2088.9418341685086
+        ],
+        "seed": 17431,
+        "spp": 32,
+        "rgb_sha256": "46f88251317915737733c1782284ffa1f15b5919bf10400ddb8d5728c0126e79"
+      }
+    ],
+    "blender": "5.3.0",
+    "version": "02f0899d78e3",
+    "open_ms": 240.03345798701048,
+    "prep_ms": 269.5255000144243,
+    "first_footprint": 9748745648,
+    "build_queries": null,
+    "metal": null
+  },
+  "peak": [
+    9748762032,
+    9928282672,
+    0
+  ],
+  "after": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1604706.\nPages active:                                 914830.\nPages inactive:                              1270519.\nPages speculative:                              7177.\nPages throttled:                                   0.\nPages wired down:                             252204.\nPages purgeable:                               10678.\n\"Translation faults\":                    24980346783.\nPages copy-on-write:                      1615141806.\nPages zero filled:                       27005486142.\nPages reactivated:                          35306249.\nPages purged:                               10502501.\nFile-backed pages:                           1217494.\nAnonymous pages:                              975032.\nPages stored in compressor:                   200144.\nPages occupied by compressor:                  98229.\nDecompressions:                             15485503.\nCompressions:                              250889654.\nPageins:                                   121157349.\nPageouts:                                       2092.\nSwapins:                                       49913.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 91%"
+  }
+}

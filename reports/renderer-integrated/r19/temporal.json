@@ -1,0 +1,37 @@
+{
+  "tree": "d3601e7fc5ad98982a85cf9bdc7262512b5b5bea",
+  "serial_owner": "2302",
+  "neo_total_s": 151.090463208,
+  "neo_frames": 181,
+  "cycles_paired_s": 41.7032338748686,
+  "cycles_render_s": 41.42043908382766,
+  "reference_untimed_s": 91.18908325000666,
+  "paired": 8,
+  "failed": "seq008",
+  "complete": false,
+  "award": false,
+  "neo": {
+    "psnr": 28.890744718369618,
+    "center": 7.828857060185185,
+    "moving": 27.00154770862181,
+    "rms": 4.976756648990989,
+    "adjacent": 7,
+    "worst_noise": 14.197784423828125,
+    "worst_bias": 3.1044812202453613,
+    "worst_channel": 3.3601834774017334
+  },
+  "cycles": {
+    "psnr": 34.13583320398705,
+    "center": 2.8724988747427984,
+    "moving": 22.55344848815011,
+    "rms": 2.6581182695606445,
+    "adjacent": 7,
+    "worst_noise": 10.823721885681152,
+    "worst_bias": 0.28268784284591675,
+    "worst_channel": 0.4311629831790924
+  },
+  "linear_pass": 0,
+  "noise_pass": 0,
+  "display_pass": false,
+  "residual_ratio": 1.8722856337816707
+}

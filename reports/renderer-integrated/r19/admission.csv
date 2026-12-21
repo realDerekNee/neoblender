@@ -19,4 +19,5 @@ integrated,-,density,no,no,Flat lamp MIS on new shader
 integrated,-,sensor,no,no,Single-slot capture for temporal checks
 integrated,-,probe,no,no,Unmodified film diagnostic
 integrated,-,checked,no,no,Density-corrected film diagnostic
-integrated,-,guideFast,no,no,Noisy guides without adaptive sampling for isolation only
+integrated,-,guideFast,no,no,"Device hang waiting for FILM 1, rejected"
+integrated,-,tailProbe,no,no,"Same-input filter only, no subsequent tracing. Never score as a frame."

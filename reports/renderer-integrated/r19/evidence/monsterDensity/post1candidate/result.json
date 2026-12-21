@@ -1,0 +1,225 @@
+{
+  "result": {
+    "rows": [
+      {
+        "ms": 3714.0095829963684,
+        "phases_ms": {
+          "trace_handoff": 3706.6682500299066,
+          "normalize": 6.280041998252273,
+          "blender": 1.061290968209505
+        },
+        "sha": "ea69d3df1c7c3b1d78fd5c94d27b77e63cd1eac7dbc91182daca19f553d06169"
+      },
+      {
+        "ms": 3499.81875019148,
+        "phases_ms": {
+          "trace_handoff": 3492.2056670766324,
+          "normalize": 7.300416007637978,
+          "blender": 0.31266710720956326
+        },
+        "sha": "ea69d3df1c7c3b1d78fd5c94d27b77e63cd1eac7dbc91182daca19f553d06169"
+      },
+      {
+        "ms": 3503.52470879443,
+        "phases_ms": {
+          "trace_handoff": 3496.326208813116,
+          "normalize": 6.846125004813075,
+          "blender": 0.3523749765008688
+        },
+        "sha": "ea69d3df1c7c3b1d78fd5c94d27b77e63cd1eac7dbc91182daca19f553d06169"
+      }
+    ],
+    "trace": {
+      "apple9": true,
+      "archive": {
+        "bytes": 1667040,
+        "entries": [
+          "trace_instanced",
+          "reconstruct_instanced"
+        ],
+        "errors": [],
+        "fallback": false,
+        "ir_ms": 477.220625,
+        "key": "00000001000003ff-b58313bb92c72b5128cdef3d665c5ac9",
+        "matched_preview": false,
+        "status": "hit",
+        "total_ms": 478.411833,
+        "write_ms": 0.0
+      },
+      "attribute_wait_ms": 8.3e-05,
+      "bootstrap_ms": 0.0,
+      "border": null,
+      "bvh_ready_ms": 98.41675,
+      "camera_passes": null,
+      "compact": false,
+      "continuations": [],
+      "cycles_directional": true,
+      "denoise_ao": false,
+      "denoise_guides": true,
+      "denoise_ms": [
+        493.188542,
+        293.127959,
+        295.510625
+      ],
+      "denoiser": "metal_oidn",
+      "device": "Apple M4 Pro",
+      "distance_lights": 9,
+      "effective_controls": [
+        [
+          18.0,
+          6.0,
+          6.0,
+          18.0
+        ],
+        [
+          12.0,
+          0.0,
+          1.0,
+          1.5
+        ],
+        [
+          0.0,
+          10.0,
+          1.0,
+          1.0
+        ]
+      ],
+      "environment": null,
+      "film_ao": false,
+      "filter_isolated": true,
+      "geometry_wait_ms": 4.2e-05,
+      "handoff_ms": [
+        1.3422079999999998,
+        0.8211660000000001,
+        0.675166
+      ],
+      "height": 1080,
+      "intervals": [
+        [
+          1201714.2551605,
+          1201714.2827546666
+        ],
+        [
+          1201714.28472525,
+          1201714.2849535001
+        ]
+      ],
+      "lamp_defines": "#define NB_FULL_SURFACE_LIGHTS 1\n",
+      "load_ms": 522.7129160000001,
+      "lobe_slots": 8,
+      "material_queries": false,
+      "max_registers": 22,
+      "metal": 4084793344,
+      "metal_rt": true,
+      "ms": [
+        3212.001625,
+        3198.161125,
+        3200.034
+      ],
+      "noisy_guides": false,
+      "pipeline_ready_ms": 522.618791,
+      "pixel_filter": "BLACKMAN_HARRIS",
+      "prep_ms": 58.479957999999996,
+      "query": true,
+      "reconstructed_guides": true,
+      "replay": null,
+      "resolve_ms": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "ribbon": false,
+      "sample_group": 1,
+      "scattered_filter": false,
+      "scattering": false,
+      "seed": 17431,
+      "setup_ms": 35.938041,
+      "shadow_variants": 0,
+      "shadow_vm": false,
+      "shared_film": true,
+      "shared_filter": true,
+      "specialized_layouts": 13,
+      "spp": 12,
+      "staged": false,
+      "stages": 1,
+      "submission_ms": [
+        264.533041510731,
+        265.52166673354805,
+        266.326375072822,
+        264.47666669264436,
+        267.76233315467834,
+        266.0172914620489,
+        266.7906666174531,
+        266.1429166328162,
+        265.7459166366607,
+        267.09350012242794,
+        265.5007499270141,
+        265.4233332723379,
+        266.78737509064376,
+        265.72833326645195,
+        266.79404149763286,
+        264.8676249664277,
+        267.05699996091425,
+        265.74708335101604,
+        266.78199996240437,
+        264.5921250805259,
+        266.8812498450279,
+        265.76116657815874,
+        266.85837493278086,
+        266.3104583043605,
+        265.23775001987815,
+        266.8134584091604,
+        264.9127501063049,
+        266.99787518009543,
+        266.52879174798727,
+        265.90741658583283,
+        266.56366675160825,
+        267.2229167073965,
+        265.50562493503094,
+        267.21541676670313,
+        266.15516655147076,
+        266.996500082314
+      ],
+      "texture_ms": 27.311042,
+      "timestamps": [],
+      "trace_ms": [
+        3191.3344578351825,
+        3194.166832836345,
+        3196.0573338437825
+      ],
+      "variance_filter": true,
+      "wave_bands": 1,
+      "width": 1080
+    },
+    "compositor": false,
+    "configured": [
+      "CPU",
+      "AUTO"
+    ],
+    "project_device": [
+      "CPU",
+      "AUTO"
+    ],
+    "prep_ms": 778.9804160129279,
+    "passes": [
+      0
+    ],
+    "view": "Filmic",
+    "look": "High Contrast",
+    "exposure": 0.30000001192092896,
+    "gamma": 1.149999976158142,
+    "camera": "Camera",
+    "frame": 1,
+    "version": "02f0899d78e3"
+  },
+  "peak": [
+    5384983040,
+    5660792448,
+    4773841800
+  ],
+  "after": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1581867.\nPages active:                                 901741.\nPages inactive:                              1306814.\nPages speculative:                              7131.\nPages throttled:                                   0.\nPages wired down:                             251883.\nPages purgeable:                               10678.\n\"Translation faults\":                    24981107517.\nPages copy-on-write:                      1615170422.\nPages zero filled:                       27006319665.\nPages reactivated:                          35306257.\nPages purged:                               10502531.\nFile-backed pages:                           1253683.\nAnonymous pages:                              962003.\nPages stored in compressor:                   200144.\nPages occupied by compressor:                  98229.\nDecompressions:                             15485513.\nCompressions:                              250889654.\nPageins:                                   121170437.\nPageouts:                                       2092.\nSwapins:                                       49913.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 91%"
+  }
+}

@@ -42,7 +42,7 @@ for t in facts['physical']:
 assert len(facts['physical'])==8
 assert not any(s['rc'] or s['skipped'] or s['failures'] for s in load('evidence/qaPass/suites.json'))
 assert sum(s['count'] for s in load('evidence/qaPass/suites.json'))==480
-assert len(table('replay.csv'))==34
+assert len(table('replay.csv'))==36
 for stage,parent,tree,sha in csv.reader((r/'local.csv').open()):
     assert sha==digest('series/'+stage+'.patch')
 spring=table('spring.csv')
