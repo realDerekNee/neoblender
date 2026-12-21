@@ -5,7 +5,8 @@ candidate. Keep a separate record for raw film comparisons. The raw entry
 point preserves its existing behavior.
 
 Run every invocation under the local GPU queue. Use a fresh work directory
-per source file and build. Regenerate the exports after a node schema change.
+per source file and build. Regenerate exports when node schemas or light controls change.
+The per-light MIS switch and bounce limit require a fresh capture.
 The reference and export steps are outside the frame clock.
 
 ```bash
