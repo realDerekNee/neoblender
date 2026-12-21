@@ -9043,6 +9043,19 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             device const MatG &m = mats[tri.mat];
             float3 p = surface_point(c, o, d, wh.x, htri, wh.y, wh.z);
             bool paired = FC_HAS_TRANSMISSION && tri.gn.w > 1.5f && is_paired_hit(c,as_type<uint>(wr.o_skip.w),htri,wh.x,p);
+#ifdef NB_PACKED_LOBES
+            // Tag the last complete pilot group only. A compacted ray
+            // still carries its physical film index. Edges may see both
+            // materials, so concurrent samples OR into a per-pixel word.
+            uint pilot_end = P.replay_stride_minus_one >> 8;
+            if (camera_ray && pilot_end && P.sample_start + P.sample_count == pilot_end &&
+                (P.packed_refine >> 2) == 20u + P.width * P.height && m.base.w <= 0.10f) {
+                bool glass = m.p1.z > 0.5f;
+                bool glossy = m.p1.x > 0.5f || fabs(m.p1.y - 1.f) > 1.e-4f;
+                if (glass || glossy)
+                    atomic_fetch_or_explicit(ctrl + 20u + pixel_idx, glass ? 2u : 1u, memory_order_relaxed);
+            }
+#endif
             // Two transmissions followed by another transmissive interface
             // establish a layered footprint before the next BSDF draw or
             // roulette. Include specular views of the stack. Require no
@@ -9723,6 +9736,34 @@ inline uint still_neighbors_flat(uint i, uint w, uint h, bool planes, uint edge_
 
 // Cycles shared adaptive criterion: half-buffer error and 3x3 neighbour check.
 // Host dispatches only at Adaptive::next_stop; stopped pixels never resume.
+#ifdef NB_PACKED_LOBES
+// An ordinary adaptive check owns every decision before the extension.
+// Reuse its dilation, active mask and compaction after this pass too.
+kernel void specular_reserve(constant Params &P [[buffer(0)]],
+                             device const float4 *sum [[buffer(1)]],
+                             device const float4 *half_sum [[buffer(2)]],
+                             device const float4 *aov [[buffer(3)]],
+                             device const uint *active [[buffer(4)]],
+                             device uint *own [[buffer(5)]],
+                             device const uint *tags [[buffer(8)]],
+                             uint i [[thread_position_in_grid]]) {
+    if (i >= P.width * P.height) return;
+    if (!active[i]) { own[i] = 1u; return; }
+    uint kind = tags[20u + i] & ((P.replay_stride_minus_one >> 2u) & 3u);
+    float n = max(1.f, aov[i].w);
+    float3 y = float3(.2126f, .7152f, .0722f);
+    float mean = dot(sum[i].xyz, y) / n;
+    float var = max(0.f, sum[i].w / n - mean * mean) / max(1.f, n - 1.f);
+    float diff = dot(abs(sum[i].xyz - 2.f * half_sum[i].xyz), y) / n;
+    float threshold = P.adaptive_threshold * P.adaptive_threshold;
+    // A dark reflection with SNR below six, or disagreeing half films.
+    // Through glass compare absolute uncertainty to the adaptive target.
+    bool glossy = (kind & 1u) && (mean * mean < 36.f * var || diff > .2f * mean);
+    bool glass = (kind & 2u) &&
+        (var > .35f * threshold * (mean + .25f) || diff * diff > threshold * (mean + .25f));
+    own[i] = glossy || glass ? 0u : 1u;
+}
+#endif
 kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4 *sum [[buffer(1)]],
     device const float4 *half_sum [[buffer(2)]], device const float4 *aov [[buffer(3)]],
     device const uint *active [[buffer(4)]],device uint *own [[buffer(5)]],device const float4 *normals [[buffer(6)]],
