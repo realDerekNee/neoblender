@@ -1,0 +1,108 @@
+Base 120fbf53860a0c48f964619dea13a8543343a9ca
+Tree 2be5f84d3a44f804981a4c54cf388dced09d823f
+metal_budget:: metal_still:: huge::instanced:: bounded_guide guide_dispatch --include-ignored --test-threads=1
+waiting 66231 test-22wide
+start 66231 Tue Dec 22 02:49:57 2026
+
+running 97 tests
+test huge::instanced::adaptive::tests::detail_follows_actual_counts_including_partial_tiles ... ok
+test huge::instanced::adaptive::tests::packed_tail_matches_original_tile_and_sample_sequences ... ok
+test huge::instanced::adaptive::tests::partial_tiles_are_weighted_by_area ... ok
+test huge::instanced::bands::tests::each_adaptive_path_fits_a_single_queue_slot_even_on_a_slow_device ... ok
+test huge::instanced::bands::tests::sparse_spans_cover_partial_tiles_and_respect_both_limits ... ok
+test huge::instanced::features::tests::camera_bump_is_independent_of_volume_boundaries ... ok
+test huge::instanced::features::tests::classify_emitting_groups_without_treating_black_as_light ... ok
+test huge::instanced::features::tests::reserve_all_dynamic_lobes_even_for_dark_materials ... ok
+test huge::instanced::features::tests::unproved_socket_or_advanced_closure_uses_full_shader ... ok
+test huge::instanced::footprint::tests::gaussian_proposal_preserves_six_sigma_support ... ok
+test huge::instanced::footprint::tests::project_filters_keep_their_bandwidth ... ok
+test huge::instanced::footprint::tests::same_energy_centroid_and_bandwidth_at_frame_edges ... ok
+test huge::instanced::guides::tests::camera_lanes_sum_in_order_and_normalize_once ... ok
+test huge::instanced::guides::tests::contrast_is_exposure_invariant_and_skips_flat_and_tiny_images ... ok
+test huge::instanced::guides::tests::contrast_needs_a_measured_edge_and_protects_indirect_spikes ... ok
+test huge::instanced::guides::tests::filtered_layer_preserves_channel_sums_and_spatial_ratios ... ok
+test huge::instanced::guides::tests::guide_blocks_do_not_mix_pixels_at_a_partial_boundary ... ok
+test huge::instanced::guides::tests::isolated_test_is_relative_to_nearby_radiance ... ok
+test huge::instanced::guides::tests::only_a_dominant_indirect_contribution_can_relax_an_edge ... ok
+test huge::instanced::guides::tests::primary_match_leaves_indirect_outliers_out_of_the_gain ... ok
+test huge::instanced::guides::tests::scattered_footprint_tracks_path_evidence_and_preserves_energy ... ok
+test huge::instanced::guides::tests::single_path_hdr_spike_needs_both_neighborhoods_to_be_isolated ... ok
+test huge::instanced::guides::tests::variance_filter_conserves_color_and_respects_edges ... ok
+test huge::instanced::moments::tests::integrates_ggx_without_resampling_the_roughness_or_ior_axis ... ok
+test huge::instanced::motion::tests::affine_updates_require_a_finite_inverse ... ok
+test huge::instanced::motion::tests::camera_updates_cannot_override_transport ... ok
+test huge::instanced::pipeline::tests::invalid_plans_never_reach_the_compiler ... ok
+test huge::instanced::pipeline::tests::preview_requires_both_source_and_pipeline_family ... ok
+test huge::instanced::pipeline::tests::regroup_surface_hits_without_enabling_media_or_losing_special_shadow_paths ... ok
+test huge::instanced::registers::tests::all_live_leaf_inputs_and_zero_survive_reuse ... ok
+test huge::instanced::registers::tests::occlusion_pairing_respects_sample_domain_and_register_lifetimes ... ok
+test huge::instanced::tests::batching_respects_the_sampling_budget_and_working_set ... ok
+test huge::instanced::tests::delta_must_preserve_bindings_and_indices ... ok
+test huge::instanced::tests::depth_cutoff_belongs_to_an_extended_film ... ok
+test huge::instanced::tests::homogeneous_extinction_requires_position_independent_operands ... ok
+test huge::instanced::tests::lamp_specialization_requires_uniform_kind_and_complete_visibility ... ok
+test huge::instanced::tests::last_segment_must_keep_emission_and_any_unknown ... ok
+test huge::instanced::tests::medium_dispatch_keeps_sparse_ids_and_shared_layouts ... ok
+test huge::instanced::tests::one_varying_domain_keeps_the_medium_step_loop ... ok
+test huge::instanced::tests::only_constant_zero_density_can_skip_shadow_extinction ... ok
+test huge::instanced::tests::oversized_principled_alpha_keeps_the_shadow_interpreter ... ok
+test huge::instanced::tests::shadow_proof_rejects_variable_null_weights ... ok
+test huge::instanced::tests::shadow_specialization_tracks_only_relevant_visibility_tests ... ok
+test huge::instanced::tests::sparse_tails_stop_sorting_before_the_transport_limit ... ok
+test huge::instanced::tests::specialize_only_live_shadow_inputs ... ok
+test huge::instanced::tests::transparent_depth_needs_ordered_shadow_hits ... ok
+test huge::instanced::tests::variant_keeps_short_layouts_and_interprets_long_ones ... ok
+test huge::instanced::tests::wave_commands_bound_all_sample_lanes_even_on_the_last_band ... ok
+test huge::instanced::world::tests::bright_source_proposal_wraps_in_longitude_only ... ok
+test huge::instanced::world::tests::conditional_mass_matches_interpolated_spherical_pdf ... ok
+test huge::instanced::world::tests::lookup_bounds_cover_plateaus_and_narrow_peaks ... ok
+test huge::instanced::world::tests::projected_sky_contrast_counts_solid_angle_once ... ok
+test metal_budget::tests::costly_rows_are_seen_in_advance_and_reset_on_a_new_frame ... ok
+test metal_budget::tests::dense_packed_jobs_forget_sparse_camera_positions ... ok
+test metal_budget::tests::feedback_does_not_grow_on_partial_or_invalid_samples ... ok
+test metal_budget::tests::strip_bounds_cover_ragged_frames_and_every_sample_group ... ok
+test metal_budget::tests::whole_wide_rows_can_grow_but_short_tails_cannot ... ok
+test metal_pt::bounded_guide_tiles_cover_every_lane_once ... ok
+test metal_pt::core_metal_bounded_guide_drains_and_never_replays ... ok
+test metal_still::edge_recovery_stays_on_the_same_rgb_segment ... ok
+test metal_still::emitter_tiles_cover_odd_sparse_queues_and_bound_absolute_path_ids ... ok
+test metal_still::glass_detail_rejects_missed_paths_and_unstable_estimates ... ok
+test metal_still::glass_edges_require_local_contrast_and_precision ... ok
+test metal_still::glass_midpoints_keep_half_buffers_balanced ... ok
+test metal_still::glass_residuals_follow_an_edge_without_crossing_it ... ok
+test metal_still::glass_residuals_require_local_signal_and_bound_chromaticity ... ok
+test metal_still::glass_schedule_never_skips_or_overshoots_a_check ... ok
+test metal_still::local_gain_flat_delta_and_border ... ok
+test metal_still::near_black_missed_reflections_do_not_punch_holes_in_an_edge ... ok
+test metal_still::paired_residuals_never_spread_to_another_channel ... ok
+test metal_still::paired_residuals_require_neighbours_on_both_sides ... ok
+test metal_still::second_decision_is_bounded_and_opt_in ... ok
+test metal_still::specular_budget_respects_original_checks_and_never_extends_the_cap ... ok
+test metal_still::tests::bands_cover_the_film_without_crossing_a_row ... ok
+test metal_still::tests::benchmark_stops_before_a_second_metal_submission ... ok
+test metal_still::tests::explicit_serial_drains_each_submission_for_legacy_and_core ... ok
+test metal_still::tests::only_transient_failures_replay_once ... ok
+test metal_still::tests::packing_preserves_sample_groups_and_checkpoints ... ok
+test metal_still::tests::reference_backoff_needs_an_idle_interval ... ok
+test metal_still::tests::serial_720p_limits_group_size_for_both_paths ... ok
+test metal_still::tests::short_pilot_respects_fixed_samples_and_only_restores_explicit_requests ... ok
+test metal_still::tests::small_wavefronts_preserve_resolve_groups_and_reference_boundaries ... ok
+test metal_still::tests::split_only_with_room_for_the_whole_wavefront_pass ... ok
+test metal_still::tests::still_dispatch_budget_is_bounded ... ok
+test metal_still::tile_budget_busy_time_needs_completed_commands_and_a_wall_limit ... ok
+test metal_still::tile_budget_early_checks_never_cross_an_explicit_cap ... ok
+test metal_still::tile_budget_glass_floor_is_explicit_and_never_overrides_regular_schedules ... ok
+test metal_still::tile_budget_glass_strips_never_expand_or_skip_the_packed_tail ... ok
+test metal_still::tile_budget_neighbors_do_not_override_ordinary_minima_or_glass ... ok
+test metal_still::tile_budget_only_raises_with_sustained_headroom ... ok
+test metal_still::tile_budget_opaque_tail_never_exceeds_a_single_strip ... ok
+test metal_still::tile_budget_partial_rows_use_only_real_paths ... ok
+test metal_still::tile_budget_split_gap_never_shortens_the_desktop_pause ... ok
+test metal_still::tile_budget_texture_full_queue_and_compaction ... ok
+test metal_still::tile_budget_walk_packets_cover_partial_tails_without_aliasing ... ok
+test metal_still::tile_budget_walk_preserves_all_samples_and_commands ... ok
+test metal_still::trace_rows_cover_dense_and_compacted_sample_ranges_once ... ok
+
+test result: ok. 97 passed; 0 failed; 0 ignored; 0 measured; 418 filtered out; finished in 0.18s
+
+exit 0 Tue Dec 22 02:49:57 2026

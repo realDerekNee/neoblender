@@ -15,6 +15,10 @@ def main():
     bins = [Counter(), Counter()]
     peaks, totals = {}, Counter()
     digest = hashlib.sha256()
+    # The first run predates the six supplemental columns. Reconstruct
+    # its byte stream from the common columns and the recorded deltas.
+    baseline = hashlib.sha256()
+    distances = {tuple(r[:3]): r[3:] for r in info['min_dist_delta']}
     count = 0
     keys = ['stages', 'steps', 'last_step', 'depth', 'transparent', 'shadow', 'queries',
             'rays', 'nodes', 'max_nodes', 'max_instances', 'stack', 'repeats', 'self', 'main', 'ao']
@@ -23,6 +27,8 @@ def main():
             raise ValueError('changed replay file')
     with gzip.open(ROOT/'scan-cpu.csv.gz', 'rt') as stream:
         reader = csv.DictReader(stream)
+        names = reader.fieldnames[:reader.fieldnames.index('bin1')]
+        baseline.update((','.join(names)+'\n').encode())
         for i, row in enumerate(reader):
             pos = [int(row[k]) for k in ('x', 'y', 'sample')]
             if pos != [i % 2538, 214 + i // 5076, 6 + (i // 2538) % 2]:
@@ -45,9 +51,17 @@ def main():
                 totals[k] += value
                 if k not in peaks or peaks[k][0] < value:
                     peaks[k] = value, pos
+            if tuple(pos) in distances:
+                old, new = distances.pop(tuple(pos))
+                if row['min_dist'] != new:
+                    raise ValueError(f'inconsistent distance at {pos}')
+                row['min_dist'] = old
+            baseline.update((','.join(row[k] for k in names)+'\n').encode())
             common = [row[k] for k in info['counters']]
             digest.update((','.join(common)+'\n').encode())
             count += 1
+    if distances or baseline.hexdigest() != info['unguarded_sha256']:
+        raise ValueError('pre-guard replay mismatch')
     if count != 2538 * 28 * 2 or digest.hexdigest() != info['common_sha256']:
         raise ValueError('coverage or pre/post counters mismatch')
     for j, hist in enumerate(bins):

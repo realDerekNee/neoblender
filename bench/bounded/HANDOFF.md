@@ -4,19 +4,28 @@
 
 常规源码从 `0fef68d8` 开出，顺序为 `fa9c3570`（统一 Metal 调度）、`9279941e`（实例遍历保护）、`642e1dec`（保存续跑前检查原地光线）。这三笔适用于分支起点的常规源码。R20、R21 报告中的实验树有额外改动，在实验树上只用下方生成的**一份**完整补丁。不要再叠三笔常规源码提交。
 
-在本线工作树根目录运行，仓库须已有集成线报告提交 `ad730ab0` 和它记录的历史基底。脚本校验每步的补丁摘要和 Git 树，全程使用临时索引，只输出一份新文件。
+**今晚 R22 用 `--stage r22`**。在本线工作树根目录运行，确保同一仓库已有集成线的 `120fbf53` 及其祖先。脚本全程使用临时索引，只输出一份新文件。R22 直接从提交树生成，省去历史报告的还原。R20 和 R21 的选项需要归档提交 `ad730ab0` 和它记录的历史基底。
 
 ```sh
-python3 -B bench/bounded/port.py target/bounded.patch --stage candidate
+python3 -B bench/bounded/port.py target/bounded.patch --stage r22
 ```
 
-|选择|原树|加保护后的树|
+|选择|原提交或树|加保护后的树|
 |---|---|---|
+|`r22`，统一源码|提交 120fbf53|2be5f84d|
 |`candidate`，R21 主候选|7151916d|5542966c|
 |`hard7d92a8`，R21 追加 R4|c0a6459b|90837087|
 |`prior`，R20|a41ffdea|c258878d|
 
-在对应集成候选的干净副本用 `git apply --check` 核对，再用 `git apply` 应用。后续各线有改动时保留候选自己的采样、降噪、通道和材质代码。补丁只涉及渲染 crate 的七个文件。R21 的 `82ae56fd` 和 `1dc7dbc0` 已折进共用的行成本预判与压紧队列重置。旧 `bands::Scheduler` 和两套反馈不能同时运行。补丁保留 R21 的 Depth 通道。
+在对应集成候选的干净副本用 `git apply --check` 核对，再用 `git apply` 应用。集成线若已取 R4 的完整补丁，不要再次应用。两个版本通过 `git patch-id --stable` 得到相同的 `460ed9bda09f31998aff02760957a030ab3dae7d`。R22 从 `120fbf53` 直接应用后的完整树为 `2be5f84d3a44f804981a4c54cf388dced09d823f`。后续各线有改动时保留候选自己的采样、降噪、通道和材质代码。补丁只涉及渲染 crate 的七个文件。R21 的 `82ae56fd` 和 `1dc7dbc0` 已折进共用的行成本预判与压紧队列重置。旧 `bands::Scheduler` 和两套反馈不能同时运行。补丁保留 R21 的 Depth 通道。
+
+[R22 定向测试](evidence/r22-tests.txt)在单独的 `2be5f84d` 副本编译，97 项通过，含全部实例模块测试和真实 Metal 排空检查。复核命令如下，包含 GPU 小测试，需先持有本机队列。
+
+```sh
+cargo test --locked --release -p neoblender-render --features huge-scenes,bench-linear --lib -- \
+  metal_budget:: metal_still:: huge::instanced:: bounded_guide guide_dispatch \
+  --include-ignored --test-threads=1
+```
 
 ## 默认与开关
 

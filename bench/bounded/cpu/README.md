@@ -1,6 +1,6 @@
 # Scanlands 的主机端检查
 
-在仓库根目录运行 `python3 -B bench/bounded/cpu/check.py` 即可核对[压缩记录](../evidence/scan-cpu.csv.gz)和[两次重放的摘要](../evidence/scan-cpu.json)。每行是一个像素的一个样本，包含该路径中独立光线的累计数据和最坏单次求交数据。检查器要求坐标、样本号、总量和续跑桶完整，还核对保护前后共有计数列的摘要。
+在仓库根目录运行 `python3 -B bench/bounded/cpu/check.py` 即可核对[压缩记录](../evidence/scan-cpu.csv.gz)和[两次重放的摘要](../evidence/scan-cpu.json)。每行是一个像素的一个样本，包含该路径中独立光线的累计数据和最坏单次求交数据。检查器要求坐标、样本号、总量和续跑桶完整，还核对保护前后共有计数列的摘要。按差异表还原保护前逐行数据，核对两个原始 CSV 的 SHA-256。
 
 ## 重放范围
 

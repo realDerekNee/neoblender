@@ -34,7 +34,7 @@ python3 -B bench/bounded/intervals.py bench/bounded/evidence small 17431 1 1 45 
 
 ## 接入正式集成树
 
-在本分支工作树运行 [port.py](port.py) 生成自包含补丁，详见[接入说明](HANDOFF.md)。测量时需要完整时间戳的程序，可在**另一份全新的、已叠补丁的候选源码副本**执行 `python3 -B bench/bounded/instrument.py <副本目录>`，按下方示例编译观察器并链接。官方构建只取调度补丁。
+在本分支工作树运行 `python3 -B bench/bounded/port.py target/bounded.patch --stage r22` 生成自包含补丁，详见[接入说明](HANDOFF.md)。测量时需要完整时间戳的程序，可在**另一份全新的、已叠补丁的候选源码副本**执行 `python3 -B bench/bounded/instrument.py <副本目录>`，按下方示例编译观察器并链接。官方构建只取调度补丁。
 
 ## 重建 R20 测量候选
 
