@@ -150,8 +150,8 @@
         "untuned": true,
         "build": "9ef956ac45db03830974ec944cadf104a9fc4a34",
         "source": "neoblender-renderer/integrated/r14/final2/final/summary.csv:14",
-        "reason_en": "did not finish: compositor channel combination not supported",
-        "reason_zh": "未测完：合成通道组合不支持"
+        "reason_en": "did not finish: compositor input not supported",
+        "reason_zh": "未测完：合成输入不支持"
       },
       {
         "id": "scanlands",
@@ -165,8 +165,8 @@
         "untuned": true,
         "build": "9ef956ac45db03830974ec944cadf104a9fc4a34",
         "source": "neoblender-renderer/integrated/r14/final2/final/summary.csv:15",
-        "reason_en": "did not finish: AO / bevel node queries not supported on the instance path",
-        "reason_zh": "未测完：实例几何查询（AO／倒角）不支持"
+        "reason_en": "did not finish: AO / bevel nodes not supported",
+        "reason_zh": "未测完：AO／倒角节点不支持"
       }
     ]
   },
@@ -339,5 +339,5 @@
     "freeze2_en": "FREEZE-2 (9ef956ac): CPU and Metal, product and strict tiers 45/45 each, small lights 6/6 each",
     "source": "integrated/r14/final2/TESTS.md; physics audit on FREEZE 556902f7: neoblender-readme-renderer/physics-audit-r12-README.md"
   },
-  "hero_variant": "B"
+  "hero_variant": "A"
 }

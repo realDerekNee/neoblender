@@ -1,17 +1,17 @@
 <!-- results:hero -->
 <p align="center">
-  <img src="docs/images/readme/hero-zh.webp" width="100%" alt="NeoBlender：和 Cycles 同画质，5 个已知场景更快；没调过的新工程还在追。四台手机由 NeoBlender 路径追踪，一道光扫过机身。">
+  <img src="docs/images/readme/hero-zh.webp" width="100%" alt="NeoBlender：Cycles 画质，最高快 3.7 倍。四台手机由 NeoBlender 路径追踪，一道光扫过机身。">
 </p>
 <!-- /results:hero -->
 
-<h3 align="center">和 Blender Cycles 出同一张图，只用它的一小部分时间。</h3>
+<h3 align="center">给 AI Agent 用的路径追踪渲染器，逐个场景和 Blender Cycles 实测对比。</h3>
 
 <p align="center"><a href="README.md">English</a> · <a href="#快速上手">快速上手</a> · <a href="#跑分">跑分</a> · <a href="#功能清单">功能清单</a> · <a href="SKILL.md">Agent 技能说明</a> · <a href="docs/ARCHITECTURE.md">架构</a></p>
 
 <!-- results:scoreboard -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/scoreboard-zh-dark.svg">
-  <img src="docs/images/readme/scoreboard-zh-light.svg" width="100%" alt="10 个场景中 5 个同画质快过 Blender Cycles。Spring 3.68×；手机 2.12×；Classroom 1.24×；Monster 1.24×；Junk Shop 1.04×；香水：200% 细节未过；巴塞罗那馆：噪声和偏差超限；独行僧：慢于 Cycles，噪声和偏差超限；赛车：未测完：合成通道组合不支持；扫描地貌：未测完：实例几何查询（AO／倒角）不支持。">
+  <img src="docs/images/readme/scoreboard-zh-light.svg" width="100%" alt="10 个场景中 5 个同画质快过 Blender Cycles。Spring 3.68×；手机 2.12×；Classroom 1.24×；Monster 1.24×；Junk Shop 1.04×；香水：200% 细节未过；巴塞罗那馆：噪声和偏差超限；独行僧：慢于 Cycles，噪声和偏差超限；赛车：未测完：合成输入不支持；扫描地貌：未测完：AO／倒角节点不支持。">
 </picture>
 <!-- /results:scoreboard -->
 
@@ -197,8 +197,8 @@ MCP 服务提供 5 个工具：`nb_eval`（一次调用完成建模、检查、�
 | 香水（玻璃、暗部与倒影） | — | — | 200% 细节未过 |
 | 巴塞罗那馆（建筑、阳光与玻璃，没调过） | — | — | 噪声和偏差超限 |
 | 独行僧（室内外与曝光，没调过） | — | — | 慢于 Cycles，噪声和偏差超限 |
-| 赛车（车漆与反射，没调过） | — | — | 未测完：合成通道组合不支持 |
-| 扫描地貌（风景与地貌，没调过） | — | — | 未测完：实例几何查询（AO／倒角）不支持 |
+| 赛车（车漆与反射，没调过） | — | — | 未测完：合成输入不支持 |
+| 扫描地貌（风景与地貌，没调过） | — | — | 未测完：AO／倒角节点不支持 |
 
 **机器**：Mac mini M4 Pro（20 核 GPU，64 GB）。**引擎**：NeoBlender Metal 对 Cycles Metal，Blender 5.3.0。**同画质门槛**：同一张高样本 Cycles 参考；噪声不高于 Cycles，整图偏差 ≤2%（每通道 ≤3%）。**版本**：FREEZE-2 `9ef956ac45db03830974ec944cadf104a9fc4a34`（`explore/renderer-integrated`），十个场景同机同批。
 <!-- /results:suite-table -->

@@ -1,17 +1,17 @@
 <!-- results:hero -->
 <p align="center">
-  <img src="docs/images/readme/hero-en.webp" width="100%" alt="NeoBlender: Faster than Cycles on 5 known scenes at the same image quality; new, untuned projects are still catching up. Four phones path-traced by NeoBlender, a strip of light sweeping across their backs.">
+  <img src="docs/images/readme/hero-en.webp" width="100%" alt="NeoBlender: Cycles quality. Up to 3.7× faster. Four phones path-traced by NeoBlender, a strip of light sweeping across their backs.">
 </p>
 <!-- /results:hero -->
 
-<h3 align="center">The path tracer that makes the same image as Blender Cycles, in a fraction of the time.</h3>
+<h3 align="center">A path tracer for AI agents, timed scene by scene against Blender Cycles.</h3>
 
 <p align="center"><a href="README.zh-CN.md">简体中文</a> · <a href="#quickstart">Quickstart</a> · <a href="#benchmarks">Benchmarks</a> · <a href="#features">Features</a> · <a href="SKILL.md">Agent skill</a> · <a href="docs/ARCHITECTURE.md">Architecture</a></p>
 
 <!-- results:scoreboard -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/scoreboard-en-dark.svg">
-  <img src="docs/images/readme/scoreboard-en-light.svg" width="100%" alt="Faster than Blender Cycles at equal image quality on 5 of 10 scenes. Spring 3.68×; Phone 2.12×; Classroom 1.24×; Monster 1.24×; Junk Shop 1.04×; Perfume: 200% detail check failed; Barcelona Pavilion: noise and bias over the limit; Lone Monk: slower than Cycles; noise and bias over the limit; Racing car: did not finish: compositor channel combination not supported; Scanlands: did not finish: AO / bevel node queries not supported on the instance path.">
+  <img src="docs/images/readme/scoreboard-en-light.svg" width="100%" alt="Faster than Blender Cycles at equal image quality on 5 of 10 scenes. Spring 3.68×; Phone 2.12×; Classroom 1.24×; Monster 1.24×; Junk Shop 1.04×; Perfume: 200% detail check failed; Barcelona Pavilion: noise and bias over the limit; Lone Monk: slower than Cycles; noise and bias over the limit; Racing car: did not finish: compositor input not supported; Scanlands: did not finish: AO / bevel nodes not supported.">
 </picture>
 <!-- /results:scoreboard -->
 
@@ -197,8 +197,8 @@ The MCP server exposes five tools: `nb_eval` (build, lint, preview and export in
 | Perfume (Glass, shadows and reflections) | — | — | 200% detail check failed |
 | Barcelona Pavilion (Architecture, daylight and glass, untuned) | — | — | noise and bias over the limit |
 | Lone Monk (Interior and exterior exposure, untuned) | — | — | slower than Cycles; noise and bias over the limit |
-| Racing car (Automotive paint and reflections, untuned) | — | — | did not finish: compositor channel combination not supported |
-| Scanlands (Landscape and terrain, untuned) | — | — | did not finish: AO / bevel node queries not supported on the instance path |
+| Racing car (Automotive paint and reflections, untuned) | — | — | did not finish: compositor input not supported |
+| Scanlands (Landscape and terrain, untuned) | — | — | did not finish: AO / bevel nodes not supported |
 
 **Machine**: Mac mini M4 Pro (20-core GPU, 64 GB). **Engines**: NeoBlender Metal vs Cycles Metal, Blender 5.3.0. **Equal-quality bar**: same high-sample Cycles reference; noise no higher than Cycles, bias ≤2% (≤3% per channel). **Build**: FREEZE-2 `9ef956ac45db03830974ec944cadf104a9fc4a34` (`explore/renderer-integrated`), all ten scenes on the same machine in the same batch.
 <!-- /results:suite-table -->
