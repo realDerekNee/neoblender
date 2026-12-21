@@ -56,6 +56,14 @@ class GuideValidation(unittest.TestCase):
         with self.assertRaises(ValueError):
             inspect(self.root, "api", 4, False)
 
+    def test_metal_gpu_banner_still_requires_api_banner(self):
+        log = self.fixture("shader", 4, True).replace("Metal Shader", "Metal GPU")
+        (self.root / "log").write_text(log)
+        inspect(self.root, "shader", 4, True)
+        (self.root / "log").write_text(log.replace("Metal API Validation Enabled", ""))
+        with self.assertRaises(ValueError):
+            inspect(self.root, "shader", 4, True)
+
 
 if __name__ == "__main__":
     unittest.main()

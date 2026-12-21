@@ -50,7 +50,9 @@ def inspect(folder, level, lanes, bounded):
         raise ValueError(f"{folder}: validation failure or wrong controls")
     if not re.search(r"Metal API Validation Enabled", log, re.I):
         raise ValueError(f"{folder}: Metal debug layer not confirmed")
-    if level == "shader" and not re.search(r"shader validation enabled", log, re.I):
+    # MTL_SHADER_VALIDATION reports "Metal GPU Validation Enabled" on this
+    # runtime. The API banner alone must not qualify a shader-validation test.
+    if level == "shader" and not re.search(r"Metal (GPU|Shader) Validation Enabled", log, re.I):
         raise ValueError(f"{folder}: Metal shader validation not confirmed")
     summaries = (json.loads(line) for line in log.splitlines() if line.startswith("{"))
     summary, = [s for s in summaries if s.get("mode") == "still"]
