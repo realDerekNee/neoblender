@@ -410,6 +410,9 @@ impl Shadows {
 /// archive by arbitrary scene sizes. Position, color and power stay dynamic.
 fn lamp_defines(lamps: &[[[f32; 4]; 6]]) -> String {
     let mut code = String::new();
+    if lamps.iter().any(|l| l[4][3] >= 64.) {
+        code.push_str("#define NB_LAMP_POLICY 1\n");
+    }
     if lamps.len() <= 1 {
         code.push_str(&format!("#define NB_FIXED_LAMP_COUNT {}u\n", lamps.len()));
     }
@@ -1801,6 +1804,12 @@ mod tests {
         assert!(single.contains("NB_FIXED_LAMP_COUNT 1u"));
         assert!(single.contains("NB_FIXED_LAMP_KIND 2u"));
         assert!(single.contains("NB_FULL_SURFACE_LIGHTS"));
+        assert!(!single.contains("NB_LAMP_POLICY"));
+        let mut limited = sun;
+        limited[4][3] += 64. + 128. * 3.;
+        let encoded = lamp_defines(&[sun, limited]);
+        assert!(encoded.contains("NB_LAMP_POLICY"));
+        assert!(encoded.contains("NB_FULL_SURFACE_LIGHTS"));
         let many = lamp_defines(&[area, area]);
         assert!(!many.contains("NB_FIXED_LAMP_COUNT"));
         assert!(many.contains("NB_FIXED_LAMP_KIND 0u"));

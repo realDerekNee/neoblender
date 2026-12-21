@@ -578,7 +578,7 @@ inline float4 sample_world(thread const SceneBuffers &b,float2 u,thread float3 &
 #endif
 
 struct SampledLamp{float3 dir,le;float dist,misPdf,total,referencePdf;uint mask;bool shadow;};
-__attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBuffers &b,uint count,float3 p,float3 u,bool spatialMis=false,uint receiver=0u,bool surface=true,float skyColumn=-1.f){
+__attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBuffers &b,uint count,float3 p,float3 u,bool spatialMis=false,uint receiver=0u,bool surface=true,float skyColumn=-1.f,uint bounce=0u){
     SampledLamp v={};
 #ifdef NB_FIXED_LAMP_COUNT
     count=NB_FIXED_LAMP_COUNT;
@@ -610,7 +610,13 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
         f-=a;
         if(f>0.f)continue;
         uint kind=lamp_kind(l);
-        v.mask=uint(l.power.w);v.shadow=l.z.w>0.f;
+#ifdef NB_LAMP_POLICY
+        // Cycles tests the bounce limit after the light draw. Rejecting
+        // here leaves selection probabilities of all other lamps intact.
+        uint flags=uint(l.power.w),limit=flags>>7u;
+        if(limit!=0u && bounce>=limit)return v;
+#endif
+        v.mask=uint(l.power.w)&63u;v.shadow=l.z.w>0.f;
         v.le=l.power.xyz*(total/a);
         if(kind==2u){
             float2 xy=polar(u.yz)*tan(l.y.w*.5f);
@@ -642,6 +648,10 @@ __attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBu
             v.le*=lamp_range(l,v.dist);
 #endif
         }
+#ifdef NB_LAMP_POLICY
+        // An emitter excluded from BSDF sampling has no competing PDF.
+        if(flags&64u)v.misPdf=INFINITY;
+#endif
         if(reference_lamp(v.shadow,spatialMis,v.mask))v.misPdf*=restricted_probability(count)*total/a;
 #if NB_PAIR_VISIBILITY
         // A competing continuous diffuse draw can hit a finite softbox.
@@ -679,6 +689,9 @@ inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,floa
     for(uint i=0;i<count;i++){
         constant LampData &l=b.lights[i];
         if((uint(l.power.w)&mask)==0u)continue;
+#ifdef NB_LAMP_POLICY
+        if(mask!=1u && (uint(l.power.w)&64u))continue;
+#endif
         uint kind=lamp_kind(l);
         float3 center=l.center.xyz-p;
         float area,jac,scale=1.f;
@@ -1517,7 +1530,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             auto span=medium_span(b,medium,r.origin,r.direction,h.distance,target);
             if(maxc(span.weight)>0.f){
                 float3 p=r.origin+span.t*r.direction;
-                SampledLamp lamp=draw_lamp(b,batch.lights,p,next4(stream,net).xyz,false,0u,false);
+                SampledLamp lamp=draw_lamp(b,batch.lights,p,next4(stream,net).xyz,false,0u,false,-1.f,info.depth.x);
                 if((lamp.mask&32u)&&maxc(lamp.le)>0.f){
                     float g=span.g;
                     float den=max(1.e-7f,1.f+g*g-2.f*g*dot(r.direction,lamp.dir));
@@ -1689,7 +1702,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                     // A sole remaining lobe has one visibility class.
                     entrySpatialMis=info.depth.x==0u && cl.n==2 && amount==1.f;
 #endif
-                    SampledLamp light=draw_lamp(b,batch.lights,p,next4(stream,net).xyz,entrySpatialMis,receiver);
+                    SampledLamp light=draw_lamp(b,batch.lights,p,next4(stream,net).xyz,entrySpatialMis,receiver,true,-1.f,info.depth.x);
                     lamp.total=light.total;
                     if(maxc(light.le)>0.f){
                         float4 eval=visible_bsdf(cl,wi,light.dir,light.mask);
@@ -1756,7 +1769,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
 #endif
 #endif
             }
-            lamp=draw_lamp(b,batch.lights,p,lu.xyz,previousSpatialMis,receiver,true,skyColumn);
+            lamp=draw_lamp(b,batch.lights,p,lu.xyz,previousSpatialMis,receiver,true,skyColumn,info.depth.x);
         }
         if(maxc(lamp.le)>0.f){
             float4 eval=visible_bsdf(cl,wi,lamp.dir,lamp.mask);
