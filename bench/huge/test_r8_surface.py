@@ -38,6 +38,24 @@ class TestSurface(unittest.TestCase):
     def surface(self, previous=None):
         return Surface(HERE, {}, self.atlas, self.bindings, previous)
 
+    def test_shifted_coordinate_width_survives_instancing_and_rest_remap(self):
+        with patch.object(sys, "path", [str(HERE), *sys.path]):
+            from generated_coords import bind_generated
+        c = self.surface()
+        middle = c.coord("Generated")
+        narrow = c.coord("Generated", 1)
+        c.bump_width = 0.5
+        self.assertEqual(c.coord("Generated"), middle)
+        wide = c.coord("Generated", 1)
+        self.assertNotEqual(narrow, wide)
+        self.assertEqual(c.coord("Generated", 1), wide)
+        m = {"node_graph": {"ops": c.ops}, "channels": []}
+        bind_generated(m)
+        ops = m["node_graph"]["ops"]
+        self.assertEqual(ops[middle], ["channel_data", 0, [], []])
+        self.assertEqual(ops[narrow], ["channel_data", 5, [], [(0.1, 0, 0, 0)]])
+        self.assertEqual(ops[wide], ["channel_data", 5, [], [(0.5, 0, 0, 0)]])
+
     def test_missing_file_on_first_capture_and_edit(self):
         self.atlas.layout.return_value = (0, 0, False)
         for previous in (None, {}):

@@ -170,11 +170,14 @@ impl Generator<'_> {
     );
         let specialize = !profile && !layouts.bodies.is_empty() && (!shadows.scattering || !layouts.fallback);
         let source = if specialize {
-            source
-                .replace("// NB_COMPILED_GRAPH", &layouts.source())
-                .replace("// NB_MEDIUM_GRAPH", &layouts.medium_source())
+            source.replace("// NB_COMPILED_GRAPH", &layouts.source())
         } else {
             source
+        };
+        let source = if !profile && shadows.scattering && layouts.media != 0 {
+            source.replace("// NB_MEDIUM_GRAPH", &layouts.medium_source())
+        } else {
+            source.replace("// NB_MEDIUM_GRAPH", "return node_eval(g,q,r);")
         };
         // Material layouts determine the shader. Neither mesh upload nor acceleration
         // structure construction needs it. Joining a scoped worker also fences error
