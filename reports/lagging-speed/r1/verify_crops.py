@@ -57,9 +57,10 @@ def inputs(raw, batch, code, scene):
 def check(raw):
     if not __debug__:
         raise RuntimeError("run with assertions enabled")
-    data = inputs(raw, "two", "s", "speaker_light")
-    top = [data[arm] for arm in ("ref", "cy-0", "plain-2027", "focus-2027", "fine-2027")]
-    verify_sheet(HERE / "speaker-led.png", top, (454, 53, 650, 129))
+    for batch, name in (("two", "speaker-led.png"), ("stock", "stock-led.png")):
+        data = inputs(raw, batch, "s", "speaker_light")
+        top = [data[arm] for arm in ("ref", "cy-0", "plain-2027", "focus-2027", "fine-2027")]
+        verify_sheet(HERE / name, top, (454, 53, 650, 129))
     for variant in records("crops.csv"):
         prefix, batch, arm = (variant[k] for k in ("tag", "batch", "arm"))
         data = inputs(raw, batch, "p", "perfume_glass")

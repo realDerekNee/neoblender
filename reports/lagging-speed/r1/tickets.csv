@@ -30,4 +30,4 @@ owner,job,wait_start,taken,released,seconds,exit_code
 40224,lag-speed/guides emit before,1797841206,1797842885,1797842957,72.23,75
 41868,lag-speed/guides bound after,1797841574,1797842957,1797842988,30.92,
 42648,lag-speed/checks bound,1797841746,1797843173,1797843235,61.06,0
-45668,lag-speed/batch stock,1797842403,,,,
+45668,lag-speed/batch stock,1797842403,1797843921,1797844011,89.94,0
