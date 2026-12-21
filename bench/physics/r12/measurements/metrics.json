@@ -1,0 +1,239 @@
+{
+  "commit": "556902f7f6995a235da414600b6c153308e971a6",
+  "gates": {
+    "white": 9,
+    "physics": {
+      "common": 45,
+      "needle": 6,
+      "public_mean": 9,
+      "public_spatial": 7,
+      "spatial_misses_pct": {
+        "port2": 26.314687578762054,
+        "port60": 6.756058967314581
+      }
+    },
+    "product": {
+      "common": 45,
+      "needle": 6,
+      "public_mean": 9,
+      "public_spatial": 7,
+      "spatial_misses_pct": {
+        "port2": 26.314687578762054,
+        "port60": 6.756058967314581
+      }
+    },
+    "scan": {
+      "roughness": 104,
+      "legacy_energy": 26,
+      "legacy_both": 21,
+      "legacy_misses": [
+        "r8446",
+        "r257",
+        "r4324",
+        "r8136",
+        "r10265"
+      ]
+    },
+    "nodes": {
+      "passed": 89,
+      "graphs": 83,
+      "nonblocking_local_pct": {
+        "Hair": 14.787716268794021,
+        "PrincipledHair": 8.920487103591324
+      }
+    }
+  },
+  "r5": {
+    "screen_pass": 643,
+    "retries": 357,
+    "n": 1000,
+    "usable": 987,
+    "passed": 979,
+    "near_noise": 8,
+    "strong": 0,
+    "black_both": 13,
+    "black_one": 0,
+    "rate_pct": 99.18946301925025,
+    "reasons": {
+      "spatial": 7,
+      "clamp": 1
+    },
+    "misses_by_node": {
+      "coat": 1,
+      "diffuse": 0,
+      "glass": 2,
+      "metal": 1,
+      "mix": 0,
+      "principled": 0,
+      "sss": 4,
+      "transmission": 0
+    },
+    "misses": [
+      "r87",
+      "r257",
+      "r9881",
+      "r9453",
+      "r3921",
+      "r3411",
+      "r1932",
+      "r4015"
+    ],
+    "excluded": [
+      "r1755",
+      "r1076",
+      "r7987",
+      "r6335",
+      "r6460",
+      "r2424",
+      "r1833",
+      "r3741",
+      "r1238",
+      "r9764",
+      "r10776",
+      "r130",
+      "r2520"
+    ],
+    "absolute_delta_pct": {
+      "median": 0.10170621237688415,
+      "p95": 0.4864195505958513,
+      "maximum": 1.3459375958514985
+    },
+    "absolute_nrmse_pct": {
+      "median": 2.227559981359532,
+      "p95": 5.351634135375011,
+      "maximum": 12.131105670359862
+    },
+    "absolute_clip_gap_pp": {
+      "median": 0.0,
+      "p95": 0.08332045088819129,
+      "maximum": 1.076339822543304
+    }
+  },
+  "r6": {
+    "screen_pass": 555,
+    "retries": 445,
+    "n": 1000,
+    "usable": 987,
+    "passed": 929,
+    "near_noise": 58,
+    "strong": 0,
+    "black_both": 13,
+    "black_one": 0,
+    "rate_pct": 94.12360688956434,
+    "reasons": {
+      "energy+spatial": 11,
+      "spatial": 47
+    },
+    "misses_by_node": {
+      "coat": 5,
+      "diffuse": 1,
+      "glass": 25,
+      "metal": 6,
+      "mix": 1,
+      "principled": 1,
+      "sss": 7,
+      "transmission": 12
+    },
+    "misses": [
+      "r2432",
+      "r1153",
+      "r9752",
+      "r11229",
+      "r6323",
+      "r10698",
+      "r4722",
+      "r1785",
+      "r772",
+      "r6836",
+      "r4324",
+      "r7743",
+      "r6598",
+      "r8223",
+      "r11363",
+      "r10386",
+      "r8719",
+      "r8058",
+      "r1093",
+      "r5102",
+      "r542",
+      "r4254",
+      "r7253",
+      "r6337",
+      "r1583",
+      "r87",
+      "r4361",
+      "r8446",
+      "r8554",
+      "r4105",
+      "r8654",
+      "r10847",
+      "r4038",
+      "r6608",
+      "r1765",
+      "r257",
+      "r4202",
+      "r9563",
+      "r10449",
+      "r6719",
+      "r5540",
+      "r5857",
+      "r8681",
+      "r9881",
+      "r9420",
+      "r2859",
+      "r185",
+      "r884",
+      "r2448",
+      "r1909",
+      "r9152",
+      "r9453",
+      "r8136",
+      "r6125",
+      "r6852",
+      "r3411",
+      "r1932",
+      "r4015"
+    ],
+    "excluded": [
+      "r1755",
+      "r1076",
+      "r7987",
+      "r6335",
+      "r6460",
+      "r2424",
+      "r1833",
+      "r3741",
+      "r1238",
+      "r9764",
+      "r10776",
+      "r130",
+      "r2520"
+    ],
+    "absolute_delta_pct": {
+      "median": 0.11777944463657875,
+      "p95": 0.6530936707899837,
+      "maximum": 138.83001593544165
+    },
+    "absolute_nrmse_pct": {
+      "median": 2.6086285626837835,
+      "p95": 6.7504052122048686,
+      "maximum": 2290.706792956849
+    },
+    "absolute_clip_gap_pp": {
+      "median": 0.0,
+      "p95": 0.0,
+      "maximum": 3.450669749938129e-08
+    }
+  },
+  "monster_control": {
+    "rgb8_rmse": [
+      3.1007488825814904,
+      3.067967216172,
+      3.067967216172,
+      3.0366153303652164,
+      3.0366153303652164,
+      2.981697187580769
+    ],
+    "reduction_pct": 3.839449742915213
+  }
+}
