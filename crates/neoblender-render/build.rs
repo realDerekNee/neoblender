@@ -15,7 +15,13 @@ fn compile_metallib(src_rel: &str, name: &str, fast_math: bool) {
     }
 
     let air_path = out_dir.join(format!("{name}.air"));
-    let mut args = vec!["-sdk", "macosx", "metal", "-c", "-O2"];
+    let embedded = name.starts_with("still_");
+    // Xcode can retain the placeholder metal driver after its toolchain is installed.
+    let mut args = Vec::new();
+    if embedded {
+        args.push("--no-cache");
+    }
+    args.extend(["-sdk", "macosx", "metal", "-c", "-O2"]);
     if fast_math {
         args.push("-ffast-math");
     } else {
@@ -31,6 +37,7 @@ fn compile_metallib(src_rel: &str, name: &str, fast_math: bool) {
 
     let link_ok = compile_ok
         && Command::new("xcrun")
+            .args(embedded.then_some("--no-cache"))
             .args(["-sdk", "macosx", "metallib"])
             .arg(&air_path)
             .arg("-o")
@@ -41,7 +48,25 @@ fn compile_metallib(src_rel: &str, name: &str, fast_math: bool) {
 
     if !link_ok {
         // Fallback to runtime Metal source compilation when Metal CLI tools are unavailable.
-        let _ = std::fs::write(&lib_path, []);
+        std::fs::write(&lib_path, []).expect("invalidate unavailable metallib");
+        if embedded {
+            println!("cargo:warning={name} unavailable, using the runtime Metal compiler");
+        }
+    }
+}
+
+#[cfg(feature = "still-metallib")]
+fn still_libraries(plain: &std::path::Path) {
+    const FLAGS: &str = include_str!("src/metal_pt/still.defines");
+    println!("cargo:rerun-if-changed=src/metal_pt/still.defines");
+    for (name, extra, src) in [
+        ("still_base", "", plain),
+        ("still_packed", "#define NB_STILL_EXTRAS 1\n#define NB_PACKED_LOBES 1\n", std::path::Path::new("src/metal_pt.metal")),
+    ] {
+        let path = plain.with_file_name(format!("{name}.metal"));
+        let body = std::fs::read_to_string(src).expect("read still shader");
+        std::fs::write(&path, format!("{FLAGS}{extra}{body}")).expect("write still shader");
+        compile_metallib(path.to_str().expect("Metal source path"), name, true);
     }
 }
 
@@ -99,6 +124,8 @@ fn main() {
     println!("cargo:rerun-if-changed=src/metal_pt.metal");
     println!("cargo:rerun-if-changed=src/metal_post.metal");
     let plain = generic_still_source();
+    #[cfg(feature = "still-metallib")]
+    still_libraries(&plain);
     compile_metallib(plain.to_str().expect("Metal source path"), "metal_pt", true);
     compile_metallib("src/metal_post.metal", "metal_post", false);
     #[cfg(feature = "cuda")]
