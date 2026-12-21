@@ -1,0 +1,47 @@
+{
+  "film": {
+    "commit": "e26e840a11b218a58f54018e180b7b4fcf157e05",
+    "count": 3,
+    "tests": [
+      "test film::tests::film_is_linear_and_view_is_in_stops ... ok",
+      "test film::tests::probe_only_develops_color_once_and_never_bakes_view_ev ... ok",
+      "test film::tests::reject_negative_film - should panic ... ok"
+    ],
+    "binary": "32e21ef403f2db63303d26bd1ce61615fff6f659d3cf397f90e2f0b630e33d3a"
+  },
+  "transport": {
+    "commit": "e26e840a11b218a58f54018e180b7b4fcf157e05",
+    "count": 8,
+    "tests": [
+      "test metal_pt::caustics::tests::r7_authored_glass_matches_cycles_on_both_sides ... ok",
+      "test pathtracer::glass_exit_roulette_preserves_clamps_and_rough_interfaces ... ok",
+      "test pathtracer::r8_flat_selection_is_normalized_and_supports_mesh_only ... ok",
+      "test pathtracer::transport::tests::r7_defaults_distinguish_omitted_values_and_zero ... ok",
+      "test pathtracer::transport::tests::r7_strict_closure_constants_do_not_escape_into_product ... ok",
+      "test pathtracer::transport::tests::r7_volume_steps_are_independent_of_surface_limits ... ok",
+      "test pathtracer::transport::tests::r8_light_selection_is_per_scene_and_never_overrides_reference ... ok",
+      "test pathtracer::transport::tests::r8_packet_shift_is_independent_of_light_selection ... ok"
+    ],
+    "binary": "bfc58dd640faef76ee7122c23c3a7d34044b4943089f369c41082c3d6bce41f1"
+  },
+  "maps": {
+    "commit": "e26e840a11b218a58f54018e180b7b4fcf157e05",
+    "count": 14,
+    "tests": [
+      "test_bump_only_mapped_image (test_height_fields.HeightFields.test_bump_only_mapped_image) ... ok",
+      "test_encoded_mip_uses_pair_rounding_and_drops_odd_edge_before_flip (test_height_fields.HeightFields.test_encoded_mip_uses_pair_rounding_and_drops_odd_edge_before_flip) ... ok",
+      "test_height_storage (test_height_fields.HeightFields.test_height_storage) ... ok",
+      "test_invalid (test_height_fields.HeightFields.test_invalid) ... ok",
+      "test_mix_before_luminance_and_wrap (test_height_fields.HeightFields.test_mix_before_luminance_and_wrap) ... ok",
+      "test_native_product_preserves_grids_and_rejects_colored_masks (test_height_fields.HeightFields.test_native_product_preserves_grids_and_rejects_colored_masks) ... ok",
+      "test_nested_mix_reuses_only_an_identical_unscaled_base (test_height_fields.HeightFields.test_nested_mix_reuses_only_an_identical_unscaled_base) ... ok",
+      "test_nested_mix_shared_tile (test_height_fields.HeightFields.test_nested_mix_shared_tile) ... ok",
+      "test_no_geometry_displacement_or_disabled_masking (test_height_fields.HeightFields.test_no_geometry_displacement_or_disabled_masking) ... ok",
+      "test_shared_blue_displacement_and_modulated_bump (test_height_fields.HeightFields.test_shared_blue_displacement_and_modulated_bump) ... ok",
+      "test_tangent_height_is_independent_of_rgb (test_height_fields.HeightFields.test_tangent_height_is_independent_of_rgb) ... ok",
+      "test_y_and_transfer (test_height_fields.HeightFields.test_y_and_transfer) ... ok",
+      "test_mix_preserves_literal_precision_and_clamp_order (test_source_colors.SourceColorTests.test_mix_preserves_literal_precision_and_clamp_order) ... ok",
+      "test_uv_image_keeps_original_grid_and_byte_space_mip (test_source_colors.SourceColorTests.test_uv_image_keeps_original_grid_and_byte_space_mip) ... ok"
+    ]
+  }
+}
