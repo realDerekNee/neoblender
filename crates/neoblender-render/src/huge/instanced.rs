@@ -1353,6 +1353,7 @@ fn render_inner<'scope>(
         // A sparse adaptive tail can fill the queue cheaply. The next
         // frame always starts with a dense pilot, even for a static view.
         let mut scheduler = wave.then(|| bands::Scheduler::for_frame(max_span, w * group));
+        let mut row_costs = if sparse { vec![0.; h as usize] } else { Vec::new() };
         // Every command from frame i-1 has completed, including resolve and
         // handoff. Only change shared storage inside this quiescent interval.
         if let Some(path) = updates.as_deref() {
@@ -1430,7 +1431,8 @@ fn render_inner<'scope>(
                     let count = wanted.min(rows);
                     (count, w * count)
                 } else {
-                    bands::fit(&widths, first_row, wanted, rows * w)
+                    let limit = bands::limit_by_cost(&row_costs, first_row, wanted);
+                    bands::fit(&widths, first_row, limit, rows * w)
                 };
                 if height == 0 {
                     return Err("wave queue cannot fit one row".into());
@@ -1760,6 +1762,11 @@ fn render_inner<'scope>(
                     if let Some(scheduler) = &mut scheduler {
                         rows_per_band.push(height);
                         scheduler.observe(height, measured);
+                        // Completed rows are never read again in this group.
+                        // Packed jobs do not correspond to sensor rows.
+                        if sparse && slots == 0 && measured.is_finite() && measured > 0. {
+                            row_costs[first_row as usize..next_row as usize].fill(measured / f64::from(height));
+                        }
                     }
                 }
                 if phase == 1 {
@@ -1976,6 +1983,7 @@ fn render_inner<'scope>(
         report["wave_capacity_paths"] = json!(rows * w * group);
         if sparse {
             report["wave_active_widths"] = json!(widths_per_group);
+            report["wave_prior_limit_ms"] = json!(bands::HIGH_MS);
         }
         report["wave_bands_per_group"] = json!(bands_per_group);
         report["wave_rows"] = json!(rows_per_band);

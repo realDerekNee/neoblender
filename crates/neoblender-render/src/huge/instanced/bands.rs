@@ -2,6 +2,7 @@
 //! Absolute pixel addresses and sample lanes are unchanged by partitioning.
 
 pub(super) const TARGET_MS: f64 = 36.;
+pub(super) const HIGH_MS: f64 = 1.25 * TARGET_MS;
 
 pub(super) struct Scheduler {
     capacity: u32,
@@ -27,7 +28,7 @@ impl Scheduler {
         // Shrink immediately on a slow band. Only grow on a full band,
         // at most twofold. The short tail also pays the full-frame resolve,
         // so never extrapolate a throughput increase from it.
-        if gpu_ms > 1.25 * TARGET_MS || (gpu_ms < 0.75 * TARGET_MS && rows == self.rows) {
+        if gpu_ms > HIGH_MS || (gpu_ms < 0.75 * TARGET_MS && rows == self.rows) {
             let estimate = (rows as f64 * TARGET_MS / gpu_ms) as u32;
             self.rows = estimate.clamp(1, self.capacity.min(self.rows * 2));
         }
@@ -48,6 +49,21 @@ pub(super) fn active_widths(width: u32, budgets: &[u32], sample: u32) -> Vec<u32
                 .sum()
         })
         .collect()
+}
+
+/// The next ordinary sample group visits a subset of the same pixels.
+/// Use the previous cost of *these* rows to anticipate an expensive
+/// region even if the preceding band was cheap. Resolve and queue
+/// overhead are included. Always make progress on a single costly row.
+pub(super) fn limit_by_cost(costs: &[f64], first: u32, wanted: u32) -> u32 {
+    let mut elapsed = 0.;
+    for (i, cost) in costs[first as usize..][..wanted as usize].iter().enumerate() {
+        elapsed += cost;
+        if elapsed > HIGH_MS {
+            return (i as u32).max(1);
+        }
+    }
+    wanted
 }
 
 /// A camera path may enqueue at most one continuation at each stage.
@@ -86,6 +102,18 @@ mod tests {
             assert_eq!(y, height);
         }
         sizes
+    }
+
+    #[test]
+    fn use_costs_at_the_requested_rows_and_always_progress() {
+        let mut costs = [0.25; 48];
+        costs[16..24].fill(8.);
+        costs[24] = HIGH_MS * 2.;
+        assert_eq!(limit_by_cost(&costs, 0, 48), 21);
+        assert_eq!(limit_by_cost(&costs, 16, 8), 5);
+        assert_eq!(limit_by_cost(&costs, 20, 2), 2);
+        assert_eq!(limit_by_cost(&costs, 24, 4), 1);
+        assert_eq!(limit_by_cost(&costs, 25, 23), 23);
     }
 
     #[test]
