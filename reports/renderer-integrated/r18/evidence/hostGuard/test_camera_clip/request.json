@@ -1,0 +1,17 @@
+{
+  "command": [
+    "/Applications/Blender.app/Contents/MacOS/Blender",
+    "-b",
+    "--factory-startup",
+    "-Y",
+    "--python-exit-code",
+    "1",
+    "-P",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/host-checks/validated/neoblender_bridge/test_camera_clip.py"
+  ],
+  "owner": "26708",
+  "head": "a9348255dfbdb1a52fc91223189111067ef529e0",
+  "exclusive_preflight": true,
+  "flags": {},
+  "program": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+}

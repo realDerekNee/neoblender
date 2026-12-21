@@ -10,7 +10,7 @@ def validate(tag):
             rows=[x for x in raw if x['level']==lvl and x['lanes']==lanes]
             assert [z['bounded'] for z in rows]==[False,True] and len(set(z['digest'] for z in rows))==1
     assert all(x['tree']==l.head and x['program']==l.digest(l.binary) for x in raw)
-    for key in ('drainC','hostGuard'):
+    for key in ('drainC','qaPass'):
         assert l.read(r/f'evidence/{key}/manifest.json')['rc']==0
     tests=r/'evidence'
     assert '1 passed; 0 failed' in (tests/'drainC/qa/bounded.log').read_text()

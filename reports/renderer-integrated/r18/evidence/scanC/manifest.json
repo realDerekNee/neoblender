@@ -1,0 +1,78 @@
+{
+  "label": "scanC",
+  "task": "bands18",
+  "owner": "30933",
+  "rc": 76,
+  "files": [
+    [
+      "1-capture0/features.json",
+      1880,
+      "497bc8f1bb02e1c0031f203dca22b853e790f11d6da6911b948569284d5e0168"
+    ],
+    [
+      "1-capture0/graphs.json",
+      296628,
+      "dc525167f60afd15106223955206f08ba639330a2a734730029c35a32a6d5e09"
+    ],
+    [
+      "1-capture0/request.json",
+      1417,
+      "7cbb81fee99b15229c33c3bc9f6b0fbe767a9739d498ba4a60053bf85cd711c8"
+    ],
+    [
+      "1-capture0/result.json",
+      2968,
+      "6c4a6b82d35f5d0ffa1ccc4ff2596d24d8483ded196d051f9865fb5459eb902c"
+    ],
+    [
+      "1-capture0/run.log",
+      14287,
+      "b4bad15b95344c4331f08ba61b357e52e4f6bd31c806897ae9ff6c0eb04a0b48"
+    ],
+    [
+      "continuous.json",
+      67935,
+      "f3efa60316ce57c85df49a4aac93b93880673117be4731ff8c5669b2dfed2d88"
+    ],
+    [
+      "cycles1/32-17431.png",
+      6638322,
+      "46bae9c37ab9e37b22a9ba05422ffa5f0a6a657a4773c2e01bf34c222319356e"
+    ],
+    [
+      "cycles1/request.json",
+      1426,
+      "375774e990ce83ba38551bd7458cdba8acb11f1bfa8046a37899ef726acd2426"
+    ],
+    [
+      "cycles1/result.json",
+      7579,
+      "213e744506ec2b338fc612a9a82cd3ffb8c82a0dd56c9d2d7af547615bcd703c"
+    ],
+    [
+      "cycles1/run.log",
+      6240,
+      "1940310f034ea61428aee5a5e9df3e6c4a983a2ea1a4455248335924c48f2071"
+    ],
+    [
+      "input.json",
+      1904,
+      "4c95298c3c8661888653b3e4e0c764b41638ab094629209332143b9db032a252"
+    ],
+    [
+      "post1/0.png",
+      6219082,
+      "bbd9845bdab75a67f6e3ab838634819bde008c9d1aa3134d6b5b1cc28f352315"
+    ],
+    [
+      "post1/request.json",
+      1760,
+      "f57a06b7a45386f6775943a1547d34cb4a13ceac15675e3bca9dfd59672144b9"
+    ],
+    [
+      "post1/run.log",
+      2373,
+      "f366e127db867ae8963a200c112bbb31c7f715c04d76b24ceb85ec452bd38bb3"
+    ]
+  ]
+}

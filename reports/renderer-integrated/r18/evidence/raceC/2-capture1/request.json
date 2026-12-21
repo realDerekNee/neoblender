@@ -1,0 +1,32 @@
+{
+  "command": [
+    "/Applications/Blender.app/Contents/MacOS/Blender",
+    "-b",
+    "--factory-startup",
+    "-Y",
+    "-t",
+    "4",
+    "--python-exit-code",
+    "1",
+    "-P",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/src/bench/integrated/compat/instance_entry.py",
+    "-P",
+    "/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/src/bench/huge/instanced.py",
+    "--",
+    "{\"scene\": \"splash-pokedstudio\", \"blend\": \"/Users/dereknee/Documents/flowith/.scene-library/dl/racing-car/x/splash-pokedstudio.blend\", \"height\": 1080, \"profile\": \"scene\", \"view_layer\": \"rim\", \"out\": \"/Users/dereknee/Documents/flowith/.worktrees/nb-integrated-r4/.integrate/rr18/tmp/raceC-mfubi_55/tmphktn0usy/layer1\", \"bulk_mesh\": true, \"edits\": null, \"seal\": false, \"pillow\": \"/Users/dereknee/Documents/flowith/.worktrees/.nb-venv/lib/python3.12/site-packages\"}"
+  ],
+  "owner": "28033",
+  "head": "17a1ed98f89499cb87f0c54cd1f17a671311c33c",
+  "exclusive_preflight": true,
+  "flags": {
+    "NB_MATERIAL_NODES": 1,
+    "NB_PACK_IMAGES": 1,
+    "NB_LARGE_ATLAS": 1,
+    "NB_CLAMP_INDIRECT": 1,
+    "NB_PHYSICS_REFERENCE": 0,
+    "INTEGRATED_FOOTPRINT": 1,
+    "CYCLES_METAL_SPECIALIZATION_LEVEL": 0,
+    "CYCLES_METAL_DISABLE_BINARY_ARCHIVES": 1
+  },
+  "program": "53c8e8266f4e3f619a7c3e87c3a8d34a846339d50f55ebe193cf9ad3528153da"
+}

@@ -1,0 +1,123 @@
+[
+  {
+    "package": "bench/caustics",
+    "count": 42,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "0db1d2940314db59569b0c83f85e726a54cb6e0beadc20bc46935597de0d1f95",
+    "failures": []
+  },
+  {
+    "package": "bench/core",
+    "count": 57,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "5f21042b563e2ef677e8b4aef8b0b62b4b1b2c3bd84481ef998d48b2bd2cf5fd",
+    "failures": []
+  },
+  {
+    "package": "bench/eval/tests",
+    "count": 7,
+    "skipped": 0,
+    "rc": 1,
+    "sha256": "05b8e7d9f9d11397cd9a6ec245485cbfc342cd6a093b4934fe7093a7286c49a8",
+    "failures": [
+      "ERROR: test_end_to_end_paid_path_on_localhost (test_offline.OfflineTests.test_end_to_end_paid_path_on_localhost)"
+    ]
+  },
+  {
+    "package": "bench/huge",
+    "count": 125,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "af19ecde1645bfdcf149557cfcd4c3664be51b2c7efc49102f16b9bd5c2c62af",
+    "failures": []
+  },
+  {
+    "package": "bench/integrated",
+    "count": 91,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "996aaab792d4e9ecc7def7e64100fb6690e3cac5884193ae1bdfb7d55cedcb59",
+    "failures": []
+  },
+  {
+    "package": "bench/integrated/compat",
+    "count": 6,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "dba4ff294795be67e523507646c2fcc02e6c315528eee5b82c351c653cf434a8",
+    "failures": []
+  },
+  {
+    "package": "bench/production",
+    "count": 83,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "9bd2c27311f3078216b916176db8149ce8b0c92e82d4db2d34626532ccfd2d3e",
+    "failures": []
+  },
+  {
+    "package": "bench/video_denoise",
+    "count": 39,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "50f42d85569d9a2b9ee5d693595c2fb8532d8ad93acea0e67d4b3cd8ae499843",
+    "failures": []
+  },
+  {
+    "package": "bench/volume/v5",
+    "count": 4,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "ab3030b6e6d38a480763550b888ad81633a83175db65e907508a6e5c9d7741ca",
+    "failures": []
+  },
+  {
+    "package": "bench/volume/v9",
+    "count": 5,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "381910c63c2d7d47119b8499793dd02c46431d31aed4563f64589e84ce900437",
+    "failures": []
+  },
+  {
+    "package": "reports/video-10x/round3",
+    "count": 1,
+    "skipped": 0,
+    "rc": 1,
+    "sha256": "5ff1fad258516c29852eae2d9ef9bd11846283e0dc3df39a066a3b7c277c02cc",
+    "failures": [
+      "ERROR: test_delivery (unittest.loader._FailedTest.test_delivery)"
+    ]
+  },
+  {
+    "package": "reports/video-10x/round10",
+    "count": 4,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "8667e0615df3a6c87e4fbe3b152b437de77c633627817580a799c949d4bd33ed",
+    "failures": []
+  },
+  {
+    "package": "reports/video-10x/round12",
+    "count": 5,
+    "skipped": 0,
+    "rc": 1,
+    "sha256": "b020712c9db3f465cdaa88f6fd73e396bff851a129a58a7e037faea26c9973a3",
+    "failures": [
+      "ERROR: test_changed_last_column_only_at_tail (test_protocol.TrialChecks.test_changed_last_column_only_at_tail)",
+      "ERROR: test_cooldown_precedes_even_the_first_shared_lock_attempt_after_failure (test_protocol.TrialChecks.test_cooldown_precedes_even_the_first_shared_lock_attempt_after_failure)",
+      "ERROR: test_failed_prefix_is_not_carried_into_a_fresh_denoiser (test_protocol.TrialChecks.test_failed_prefix_is_not_carried_into_a_fresh_denoiser)",
+      "ERROR: test_fifo_ticket_per_measurement_and_release_on_failure (test_protocol.TrialChecks.test_fifo_ticket_per_measurement_and_release_on_failure)"
+    ]
+  },
+  {
+    "package": "reports/video-10x/round13",
+    "count": 4,
+    "skipped": 0,
+    "rc": 0,
+    "sha256": "7ed6968a6e2878689875373c9b7ee483d032232040444806a2b18ac01278bcee",
+    "failures": []
+  }
+]

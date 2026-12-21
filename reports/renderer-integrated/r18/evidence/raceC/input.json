@@ -1,0 +1,17 @@
+{
+  "source": {
+    "source": "racing-car/x/splash-pokedstudio.blend",
+    "sha256": "9dc8c2eaf1def129f37f11cdb4610c5c1a17d08d85d6d1cf0dcc335d392a2adc",
+    "size": 58525268
+  },
+  "scene": "racing-car",
+  "owner": "28033",
+  "tree": "17a1ed98f89499cb87f0c54cd1f17a671311c33c",
+  "binary": "006a580dc0a5343788eadd276c5c3016b42ef44a1065a58b2abae1655206775a",
+  "machine": {
+    "swap": "vm.swapusage: total = 2048.00M  used = 896.19M  free = 1151.81M  (encrypted)",
+    "vm": "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                  1847902.\nPages active:                                 900208.\nPages inactive:                              1030886.\nPages speculative:                             13067.\nPages throttled:                                   0.\nPages wired down:                             257531.\nPages purgeable:                               12206.\n\"Translation faults\":                    24695917528.\nPages copy-on-write:                      1606332889.\nPages zero filled:                       26672300512.\nPages reactivated:                          35272667.\nPages purged:                               10450448.\nFile-backed pages:                            982554.\nAnonymous pages:                              961607.\nPages stored in compressor:                   199593.\nPages occupied by compressor:                  98071.\nDecompressions:                             15477187.\nCompressions:                              250887537.\nPageins:                                   118749690.\nPageouts:                                       2092.\nSwapins:                                       49889.\nSwapouts:                                     203602.",
+    "pressure": "The system has 68719476736 (4194304 pages with a page size of 16384).\nSystem-wide memory free percentage: 91%"
+  },
+  "stage": "candidate"
+}
