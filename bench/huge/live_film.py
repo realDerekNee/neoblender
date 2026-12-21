@@ -3,22 +3,43 @@
 import json
 import os
 import subprocess
+from contextlib import ExitStack
+
+import shared_film
 from pathlib import Path
 
 
 class LiveFilm:
-    def __init__(self, job):
+    def __init__(self, job, spec=None):
         root = Path(__file__).resolve().parents[2]
         exe = root / "target/release/examples/instanced"
         self.folder = Path(job["source"])
         self.count = job["count"]
-        self.proc = subprocess.Popen(
-            [str(exe), str(self.folder), str(job["spp"]), str(job["seed"]),
-             str(self.count), "live"],
-            env=dict(os.environ, NB_LIVE_FILM="1"),
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-        )
-        self._expect("READY")
+        self.w, self.h = job["width"], job["height"]
+        self.stack = ExitStack()
+        self.fd = None
+        self.proc = None
+        env = dict(os.environ, NB_LIVE_FILM="1")
+        env.pop("NB_FILM_FD", None)
+        try:
+            if job.get("live_shared", True):
+                if spec is None:
+                    spec = json.loads((self.folder / "native.json").read_text())
+                self.pixel_bytes = 64 if spec.get("camera_passes") else 48
+                if (self.w, self.h) != (spec["width"], spec["height"]):
+                    raise ValueError("live film dimensions")
+                self.fd = self.stack.enter_context(shared_film.allocate(self.folder, 1, spec))
+                env["NB_FILM_FD"] = str(self.fd)
+            self.proc = subprocess.Popen(
+                [str(exe), str(self.folder), str(job["spp"]), str(job["seed"]),
+                 str(self.count), "live"],
+                env=env, pass_fds=() if self.fd is None else (self.fd,),
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+            )
+            self._expect("READY")
+        except BaseException:
+            self.close()
+            raise
 
     def _expect(self, message):
         line = self.proc.stdout.readline().strip()
@@ -30,7 +51,12 @@ class LiveFilm:
         self.proc.stdin.write(f"FRAME {index}\n")
         self.proc.stdin.flush()
         self._expect(f"FILM {index}")
-        return self.folder / f"live-{index}.film"
+        # At FILM the GPU is fenced. Blender finishes consuming the only
+        # slot before issuing another FRAME, even when multiple layers run.
+        if self.fd is not None:
+            return shared_film.reader(self.fd, self.w, self.h, 1, 0, self.pixel_bytes)
+        from film_planes import open_film
+        return open_film(self.folder / f"live-{index}.film", self.w, self.h)
 
     def finish(self):
         output, _ = self.proc.communicate(timeout=30)
@@ -39,9 +65,13 @@ class LiveFilm:
         result = json.loads(output[7:])
         if len(result["ms"]) != self.count:
             raise ValueError("incomplete live frame count")
+        result["shared_film"] = self.fd is not None
+        self.close()
         return result
 
     def close(self):
-        if self.proc.poll() is None:
-            self.proc.kill()
-        self.proc.wait()
+        if self.proc is not None:
+            if self.proc.poll() is None:
+                self.proc.kill()
+            self.proc.wait()
+        self.stack.close()

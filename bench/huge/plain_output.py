@@ -11,7 +11,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "integrated"))
-from film_planes import open_film, unpack
+from film_planes import unpack
 from live_film import LiveFilm
 from release_policy import compositor_active
 
@@ -37,9 +37,9 @@ def main(job):
     try:
         for i in range(job["count"]):
             begin = time.perf_counter()
-            path = live.frame(i)
+            handle = live.frame(i)
             received = time.perf_counter()
-            with open_film(path, w, h) as film:
+            with handle as film:
                 pixels = unpack(film, w, h, job["spp"], {0})[0]
             normalized = time.perf_counter()
             image.pixels.foreach_set(pixels.ravel())

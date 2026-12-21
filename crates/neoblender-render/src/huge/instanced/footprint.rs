@@ -96,6 +96,45 @@ pub(super) fn table(radius: f32) -> Vec<[f32; 4]> {
     values
 }
 
+/// One proposal per pixel cell. At most five Gaussian filters overlap.
+/// The outermost cells also own the tail outside the film. Each sample
+/// carries inverse proposal density for the exact camera-domain integral.
+pub(super) fn gaussian(width: f32) -> Vec<[f32; 4]> {
+    let sigma = f64::from(width) * 0.25;
+    let bound = 6. * sigma;
+    let mut result = Vec::with_capacity(3 * QUANTILES);
+    for cell in 0..3 {
+        let begin = if cell == 0 { -bound } else { -0.5 };
+        let dx = (0.5 - begin) / N as f64;
+        let proposal = |x: f64| -> f64 {
+            (-cell..=2)
+                .map(|offset| {
+                    let z = (x - f64::from(offset)) / sigma;
+                    if z.abs() > 6. {
+                        0.
+                    } else {
+                        (-0.5 * z * z).exp()
+                    }
+                })
+                .sum()
+        };
+        let mut cdf = vec![0.; N + 1];
+        for i in 0..N {
+            cdf[i + 1] = cdf[i] + dx * proposal(begin + (i as f64 + 0.5) * dx);
+        }
+        let mut bin = 0;
+        for i in 0..QUANTILES {
+            let t = (i as f64 + 0.5) * cdf[N] / QUANTILES as f64;
+            while bin + 1 < N && cdf[bin + 1] < t {
+                bin += 1;
+            }
+            let x = begin + (bin as f64 + (t - cdf[bin]) / (cdf[bin + 1] - cdf[bin])) * dx;
+            result.push([x as f32, (cdf[N] / proposal(x)) as f32, 0., 0.]);
+        }
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,6 +148,29 @@ mod tests {
             let variance = offsets.iter().map(|x| x * x).sum::<f32>() / 1024.;
             assert!(offsets.iter().sum::<f32>().abs() < 0.001);
             assert!((variance.sqrt() - sigma).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn gaussian_proposal_preserves_six_sigma_support() {
+        let t = gaussian(1.5);
+        for dst in 0..9_i32 {
+            let (mut mass, mut centroid, mut second) = (0.0, 0.0, 0.0);
+            for src in (dst - 2).max(0)..=(dst + 2).min(8) {
+                let start = src.min(8 - src).min(2) as usize * QUANTILES;
+                for a in &t[start..start + QUANTILES] {
+                    let x = (src - dst) as f64 + f64::from(a[0]) * if src >= 7 { -1. } else { 1. };
+                    if x.abs() <= 2.25 {
+                        let w = f64::from(a[1]) * (-0.5 * (x / 0.375).powi(2)).exp() / QUANTILES as f64;
+                        mass += w;
+                        centroid += w * x;
+                        second += w * x * x;
+                    }
+                }
+            }
+            assert!((mass - 0.375 * std::f64::consts::TAU.sqrt()).abs() < 0.001);
+            assert!(centroid.abs() < 0.001);
+            assert!((second / mass - 0.375 * 0.375).abs() < 0.001);
         }
     }
 

@@ -23,6 +23,20 @@ class SharedFilmTests(unittest.TestCase):
                 film.size(*shape)
         self.assertEqual(film.stride(1, 1), mmap.PAGESIZE)
 
+    def test_extended_stride(self):
+        self.assertEqual(film.stride(256, 2, 64), 32768)
+        with self.assertRaises(ValueError):
+            film.size(64, 64, 1, 0)
+
+    @unittest.skipUnless(sys.platform == "darwin", "POSIX shm on the Metal host")
+    def test_extended_live_slot(self):
+        spec = dict(width=512, height=2, camera_passes=[0, 1, 1, 0])
+        with film.allocate(None, 1, spec) as fd:
+            with film.reader(fd, 512, 2, 1, 0, 64) as frame:
+                self.assertEqual(len(frame), 512 * 2 * 64)
+            with self.assertRaises(ValueError):
+                film.reader(fd, 512, 2, 1, 0, 48)
+
     def test_full_take_budget(self):
         self.assertEqual(film.size(2164, 1080, 25), 25 * film.stride(2164, 1080))
 
