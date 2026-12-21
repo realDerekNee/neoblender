@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use std::io::Write;
 
 mod archive;
+mod bands;
 mod features;
 mod footprint;
 mod guides;
@@ -1075,7 +1076,9 @@ fn render_inner<'scope>(
     } else {
         h
     };
-    let bands = h.div_ceil(rows);
+    let mut scheduler = wave.then(|| bands::Scheduler::new(rows, w * group));
+    let mut rows_per_band = Vec::new();
+    let mut bands_per_group = Vec::new();
     // Queue entries keep an absolute film address. Ranks and path records
     // are local to a band, so only their peak live span needs storage.
     let continuations = if wave {
@@ -1245,11 +1248,20 @@ fn render_inner<'scope>(
             // instead owns one band through every bounce, reusing the queues
             // only after the preceding command completed successfully.
             let mut counts_by_depth = vec![0u32; stages - 1];
-            for command in 0..bands + u32::from(deferred) {
-                let phase = usize::from(command == bands);
-                let first_row = if phase == 0 { command * rows } else { 0 };
-                let height = rows.min(h - first_row);
-                let last = command + 1 == bands + u32::from(deferred);
+            let mut next_row = 0;
+            let mut pending = deferred;
+            let mut bands = 0u32;
+            while next_row < h || pending {
+                let phase = usize::from(next_row == h);
+                let first_row = if phase == 0 { next_row } else { 0 };
+                let height = scheduler.as_ref().map_or(h, |s| s.next_rows(h - first_row));
+                if phase == 0 {
+                    next_row += height;
+                    bands += 1;
+                } else {
+                    pending = false;
+                }
+                let last = next_row == h && !pending;
                 if let Some((active, ..)) = &continuations {
                     unsafe {
                         active.contents().as_ptr().cast::<u8>().write_bytes(0, 4096);
@@ -1473,6 +1485,10 @@ fn render_inner<'scope>(
                 busy += measured;
                 if !split && !profile {
                     submission_ms.push(measured);
+                    if let Some(scheduler) = &mut scheduler {
+                        rows_per_band.push(height);
+                        scheduler.observe(height, measured);
+                    }
                 }
                 if phase == 1 {
                     shadow += measured;
@@ -1486,6 +1502,9 @@ fn render_inner<'scope>(
                         *count += alive;
                     }
                 }
+            }
+            if wave && !split && !profile {
+                bands_per_group.push(bands);
             }
             if wave && sample == 0 {
                 stream_counts.push(counts_by_depth);
@@ -1588,7 +1607,15 @@ fn render_inner<'scope>(
         Value::Null
     };
     let mut report = json!({"geometry_wait_ms":geometry_wait_ms,"bootstrap_ms":bootstrap_ms,"setup_ms":setup_ms,"timestamps":timestamps,"archive":cache,"staged":staged,"attribute_wait_ms":wait_ms,"texture_ms":texture_ms,"shared_filter":reconstruct,"effective_controls":effective,"specialized_layouts":if specialize {layouts.bodies.len()} else {0},"sample_group":group,"compact":!features.extended,"lobe_slots":features.slots(),"border":spec.border,"continuations":stream_counts,"stages":stages,"ribbon":round,"query":query,"resolve_ms":shadows_ms,"shadow_variants":shadows.bodies.len(),"shadow_vm":shadows.fallback,"scattering":shadows.scattering,"device":d.name().to_string(),"metal_rt":d.supportsRaytracing(),"apple9":d.supportsFamily(MTLGPUFamily::Apple9),"replay":diagnostic,"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"pipeline_ready_ms":pipeline_ms,"bvh_ready_ms":bvh_done,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs});
-    report["wave_bands"] = json!(bands);
+    // The scalar reports the peak. Exact per-pass boundaries are recorded
+    // alongside the command timestamps, in frame, sample and row order.
+    report["wave_bands"] = json!(bands_per_group.iter().max().copied().unwrap_or(h.div_ceil(rows)));
+    if wave && !split && !profile {
+        report["wave_target_ms"] = json!(bands::TARGET_MS);
+        report["wave_capacity_rows"] = json!(rows);
+        report["wave_bands_per_group"] = json!(bands_per_group);
+        report["wave_rows"] = json!(rows_per_band);
+    }
     report["combined_only"] = json!(combined_only);
     report["submission_ms"] = json!(submission_ms);
     if clean.is_some() {
